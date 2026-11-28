@@ -13,7 +13,7 @@ import { Archive, ArchiveRestore, ArrowUpRight, BookOpen, Bot, BotMessageSquare,
 import { Copyable } from "./copyable";
 import { Dispatch, Sent as SentTo, TaskBack } from "./dispatched";
 import { handBack, toldOf } from "./dispatch";
-import { Children, forwardRef, memo, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { Children, createContext, forwardRef, memo, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { givenTurn, linkNicks } from "./channel/lib";
 import { AfterContext, ChannelContext } from "./context";
 import { parseGiven, type GivenRec } from "./given";
@@ -74,34 +74,64 @@ export const dayOf = (ms?: number, short?: boolean) => {
   return f.format(ms);
 };
 
+/** A message of a run under one head (a sender's several, kumo, 2026-11-28): its number and time
+ *  are shown on the head alone, never under or beside the face (docs/前端设计规范.md "消息时间").
+ *  The run keeps which one a pointer is over, or a finger pressed last (Run, runLine). */
+type Hot = { time?: number; n?: number };
+const RunCtx = createContext<{ hot?: Hot; set: (h?: Hot) => void } | null>(null);
+
+/** A run under one head: what its head's When shows (the message a pointer is over); spread box on
+ *  the element that holds the whole run. */
+export function Run({ className, children }: { className?: string; children: ReactNode }) {
+  const [hot, set] = useState<Hot>();
+  const value = useMemo(() => ({ hot, set }), [hot]);
+  return (
+    <RunCtx.Provider value={value}>
+      <div className={className} onPointerLeave={() => set(undefined)}>
+        {children}
+      </div>
+    </RunCtx.Provider>
+  );
+}
+
+/** The run this is in, if any. */
+export const useRun = () => useContext(RunCtx);
+
+/** Props for message (time, n) of run: a pointer over it, or a finger pressing its blank (toggled),
+ *  shows its number and time on the run's head. */
+export function runLine(run: ReturnType<typeof useRun>, time?: number, n?: number) {
+  if (!run) return {};
+  return {
+    onPointerEnter: (e: React.PointerEvent) => void (e.pointerType === "mouse" && run.set({ time, n })),
+    onClick: (e: React.MouseEvent) => {
+      if (!noHover() || !onBlank(e)) return;
+      run.set(run.hot?.n === n ? undefined : { time, n });
+    },
+  };
+}
+
+/** A message's element in a run (runLine on a div). */
+export const RunLine = forwardRef<HTMLDivElement, React.HTMLAttributes<HTMLDivElement> & { time?: number; n?: number }>(function RunLine({ time, n, ...rest }, ref) {
+  const run = runLine(useRun(), time, n);
+  return <div ref={ref} {...rest} {...run} />;
+});
+
 /** When a message was said, on its head's inner side (beside the name, toward the middle; kumo,
  *  2026-11-16), its number in the channel before it (n; kumo, 2026-11-26): not shown till a
  *  pointer is over its row (WhenRow), or a finger presses the row's blank (where there is no
- *  hover), which shows it till pressed again: a line of a run, its own alone (pressWhen). Its place is kept: showing it moves nothing. lead: the head of a run of several
- *  messages (an agent's): shown over the head or the first message alone ([data-lead]), each
- *  other one with its own (Gutter). */
-export const When = ({ time, n, lead }: { time?: number; n?: number; lead?: boolean }) =>
-  time ? (
-    <span className={cn("shrink-0 text-xs leading-4 text-ink-4 tabular-nums opacity-0 transition-opacity duration-(--dur-2) group-data-[when]/msg:opacity-100", lead ? "group-has-[[data-lead]:hover]/msg:opacity-100 group-has-[[data-lead][data-when]]/msg:opacity-100" : "group-hover/msg:opacity-100")}>
+ *  hover), which shows it till pressed again. Its place is kept: showing it moves nothing. lead:
+ *  the head of a run of several messages (an agent's): shown over the head or the first message.
+ *  In a run (Run), the message a pointer is over or a finger pressed: each one's number and time
+ *  here, on the head, and nowhere else (kumo, 2026-11-28). */
+export const When = ({ time, n, lead }: { time?: number; n?: number; lead?: boolean }) => {
+  const hot = useRun()?.hot;
+  if (hot) (time = hot.time), (n = hot.n);
+  return time ? (
+    <span className={cn("shrink-0 text-xs leading-4 text-ink-4 tabular-nums opacity-0 transition-opacity duration-(--dur-2) group-data-[when]/msg:opacity-100", hot ? "opacity-100" : lead ? "group-has-[[data-lead]:hover]/msg:opacity-100 group-has-[[data-lead][data-when]]/msg:opacity-100" : "group-hover/msg:opacity-100")}>
       {[n !== undefined && `#${n}`, dayOf(time), clock(time)].filter(Boolean).join(" ")}
     </span>
   ) : null;
-
-/** The time and number of a message with no head of its own (one under another's head: kumo,
- *  2026-11-26, a pointer over it showed none, or the first's), in the empty place of the face
- *  beside it, as Slack does: shown over the message itself (group/line), or as When is by a
- *  press. Put in an element that is relative; right: the face's place on the right. slot: put in
- *  that place itself (a sender's row of its own, group/msg), not beside it, kept to it: what is
- *  wider than it goes toward the bubble, never out past the face's edge (kumo, 2026-11-27). */
-export const Gutter = ({ time, n, right, slot }: { time?: number; n?: number; right?: boolean; slot?: boolean }) =>
-  time || n !== undefined ? (
-    <span aria-hidden className={cn("pointer-events-none absolute top-0.5 flex w-max min-w-7 flex-col text-[10px] leading-[13px] whitespace-nowrap text-ink-4 tabular-nums opacity-0 transition-opacity duration-(--dur-2)", slot ? "group-hover/msg:opacity-100 group-data-[when]/msg:opacity-100" : "group-hover/line:opacity-100 group-data-[when]/line:opacity-100", slot ? (right ? "right-0 items-end" : "left-0 items-start") : right ? "left-full ml-2.5 items-start" : "right-full mr-2.5 items-end")}>
-      {/* As the head's, its number first (kumo, 2026-11-26: the time over it read the other way). */}
-      {n !== undefined && <span>#{n}</span>}
-      {time && dayOf(time, true) ? <span>{dayOf(time, true)}</span> : null}
-      {time ? <span>{clock(time)}</span> : null}
-    </span>
-  ) : null;
+};
 
 /** Whether a press at e is on a message's blank: not on its words, a key, a link, a picture, code
  *  or a bubble, and no words being selected. */
@@ -255,14 +285,13 @@ const Sender = forwardRef<HTMLDivElement, { who: You | From; time?: number; n?: 
   const face = <Face who={who} />;
   const press = jump ?? (mine && !left ? () => go({ name: "settings" }) : undefined);
   const row = useWhenRow();
+  const run = runLine(useRun(), time, n);
   // Only the one looking on the right; everyone else, a letter too, on the left with the agents
   // (kumo, 2026-11-16; before, every sender was on the right).
   return (
-    <div ref={ref} {...row} className={cn(row.className, "flex items-start gap-2.5", left ? "pr-6 sm:pr-10" : "flex-row-reverse pl-6 sm:pl-10")}>
+    <div ref={ref} {...row} onPointerEnter={run.onPointerEnter} onClick={(e) => (row.onClick(e), run.onClick?.(e))} className={cn(row.className, "flex items-start gap-2.5", left ? "pr-6 sm:pr-10" : "flex-row-reverse pl-6 sm:pl-10")}>
       {bare ? (
-        <span className="relative w-7 shrink-0 self-stretch">
-          <Gutter time={time} n={n} right={!left} slot />
-        </span>
+        <span className="w-7 shrink-0" />
       ) : card ? (
         <>
           <button ref={faceKey} type="button" aria-label={tip} aria-haspopup="dialog" aria-expanded={carded} {...menuKeys} onPointerDown={(e) => ((cardWas.current = carded), menu && lp.onPointerDown(e))} onClick={() => (setCarded(!(cardWas.current ?? carded)), (cardWas.current = null))} className="g-press grid shrink-0 rounded-full select-none [-webkit-touch-callout:none]">

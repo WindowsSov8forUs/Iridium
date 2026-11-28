@@ -33,7 +33,7 @@ import { fromSatori, PLACE_DRAG, SESSION_DRAG, sourceOf, withDevice, yours, type
 import { shownAs } from "../files";
 import { Gallery } from "../gallery";
 import { shotsOf, type Said } from "../gallery-lib";
-import { Assistant, Attached, clock, Compaction, Gutter, Letter, Line, MsgRow, Pending, When, YouBubble } from "../said";
+import { Assistant, Attached, clock, Compaction, Letter, Line, MsgRow, Pending, Run, RunLine, When, YouBubble } from "../said";
 import { ShellRuns } from "../shell";
 import { Stick, toEnd } from "../stick";
 import { justMade } from "./adding";
@@ -740,9 +740,9 @@ export const GroupView = memo(function GroupView({ g, channel, agents, who, reco
   if (a?.kind === "iridium") return <EventLines msgs={msgs} channel={channel} may={may} />;
   if (!a || a.kind === "person")
     return (
-      <div className="flex flex-col gap-1.5">
+      <Run className="flex flex-col gap-1.5">
         {g.lines.map((l, i) => (l.m && l.m.author.kind === "person" ? <PersonLine key={l.key} m={l.m} a={l.m.author} bare={i > 0 || !!g.bare} channel={channel} who={who} call={call} may={may} quote={quote} quoted={quoted} old={old} jump={jump} /> : l.sent ? <div key={l.key}>{pending?.(l.sent, i > 0 || !!g.bare)}</div> : null))}
-      </div>
+      </Run>
     );
   if (a.kind === "script") return <ScriptGroup msgs={msgs} bare={g.bare} channel={channel} agents={agents} quote={quote} quoted={quoted} old={old} jump={jump} />;
   const now = agents.find((x) => x.session === a.session);
@@ -760,7 +760,7 @@ export const GroupView = memo(function GroupView({ g, channel, agents, who, reco
           {agent ? <ChannelFace id={a.session} agent={agent} size={28} logo={16} /> : <ChannelFace id={a.session} agent={"claude"} size={28} none={<span />} />}
         </span>
       )}
-      <div className="flex min-w-0 flex-1 flex-col gap-1.5">
+      <Run className="flex min-w-0 flex-1 flex-col gap-1.5">
         <div data-lead="" className={cn("flex h-4 min-w-0 items-center gap-1.5", g.bare && "hidden")}>
           <span className="shrink-0 text-xs font-medium text-ink-2">{now?.nick || a.nick}</span>
           <span className="min-w-0 truncate text-xs text-ink-4">{/* What it runs as now; that not known just now (its kind's name alone: its state between
@@ -777,8 +777,10 @@ export const GroupView = memo(function GroupView({ g, channel, agents, who, reco
           const session = m.src?.session ?? a.session;
           const line = (props: { work?: Work; did?: Did; span?: { from: number; to: number } }) => <WorkLine channel={channel} n={m.n} session={session} may={may} esc={agents.length === 1} {...props} />;
           return (
-            <div
+            <RunLine
               key={m.n}
+              time={m.time}
+              n={m.n}
               data-seq={m.n}
               // Its own time and number beside it, over it; the first's are on the head (When lead).
               data-lead={m === msgs[0] && !g.bare ? "" : undefined}
@@ -787,7 +789,6 @@ export const GroupView = memo(function GroupView({ g, channel, agents, who, reco
               // head with it where it is the first of its sender's run.
               ref={(el) => void (el && born?.delete(m.n) && pushIn(m === msgs[0] ? (el.closest<HTMLElement>("[data-row]") ?? el) : el))}
             >
-              {(m !== msgs[0] || g.bare) && <Gutter time={m.time} n={m.n} />}
               {/* An ask: its card while open, a line once over, who answered it there. */}
               {m.kind === "ask" && (m.ask ? <AskInline session={a.session} ask={m.ask} cwd={listed?.cwd ?? ""} off={!may} /> : <AskDone asked={m.asked} answer={m.answer} text={m.text} />)}
               {/* What an older message says was done before it, where the one before has no line of its own for it. */}
@@ -816,10 +817,10 @@ export const GroupView = memo(function GroupView({ g, channel, agents, who, reco
                 </Foldable>
               )}
               {m.work && line({ work: m.work })}
-            </div>
+            </RunLine>
           );
         })}
-      </div>
+      </Run>
     </MsgRow>
   );
 }, sameGroup);
@@ -880,7 +881,7 @@ function ScriptGroup({ msgs, bare, channel, agents, quote, quoted, old, jump }: 
   return (
     <MsgRow className="flex min-w-0 items-start gap-2.5">
       {bare ? <span className="w-7 shrink-0" /> : <ServerFace size={28} />}
-      <div className="flex min-w-0 flex-1 flex-col gap-1.5">
+      <Run className="flex min-w-0 flex-1 flex-col gap-1.5">
         <div data-lead="" className={cn("flex h-4 min-w-0 items-center gap-1.5", bare && "hidden")}>
           <span className="min-w-0 truncate text-xs font-medium text-ink-2">Iridium</span>
           <When time={msgs[0]?.time} n={msgs[0]?.n} lead />
@@ -888,8 +889,7 @@ function ScriptGroup({ msgs, bare, channel, agents, quote, quoted, old, jump }: 
         {msgs.map((m) => {
           const w = msgWords(m);
           return (
-            <div key={m.n} data-seq={m.n} data-lead={m === msgs[0] && !bare ? "" : undefined} className="group/line relative">
-              {(m !== msgs[0] || bare) && <Gutter time={m.time} n={m.n} />}
+            <RunLine key={m.n} time={m.time} n={m.n} data-seq={m.n} data-lead={m === msgs[0] && !bare ? "" : undefined} className="group/line relative">
               {m.quote !== undefined && (
                 <div className="mb-1">
                   <Quoted n={m.quote} q={quoted(m.quote)} channel={channel} jump={jump} />
@@ -907,11 +907,10 @@ function ScriptGroup({ msgs, bare, channel, agents, quote, quoted, old, jump }: 
                   </Copyable>
                 )}
               </Foldable>
-
-            </div>
+            </RunLine>
           );
         })}
-      </div>
+      </Run>
     </MsgRow>
   );
 }
