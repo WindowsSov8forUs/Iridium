@@ -15,6 +15,18 @@ import { AGY_DATA_URI, CLAUDE, DSH, DSH_VIEWBOX, OPENAI, OPENAI_VIEWBOX, PI, PI_
 
 export const cn = (...xs: (string | false | null | undefined)[]) => xs.filter(Boolean).join(" ");
 
+/** A menu's item (every menu, a right click's too: kumo, 2026-11-28, one place to change them
+ *  all): highlighted or its submenu open, drawn picked, never grey. */
+const MENU_BASE = "cursor-default items-center gap-2.5 rounded-md text-base outline-none select-none data-highlighted:g-picked data-popup-open:g-picked data-disabled:opacity-40";
+export const MENU_ITEM = `flex h-8 px-2.5 ${MENU_BASE} pointer-coarse:h-9`;
+/** One that may run to two lines (a hint under its name). */
+export const MENU_ROW = `flex min-h-8 px-2.5 py-1 ${MENU_BASE} pointer-coarse:min-h-11`;
+/** One picked of several (a radio item), its check at the right end. */
+export const MENU_PICK = `flex h-8 pr-2 pl-2.5 ${MENU_BASE} pointer-coarse:h-9`;
+export const MENU_PICK_ROW = `flex min-h-8 py-1 pr-2 pl-2.5 ${MENU_BASE} pointer-coarse:min-h-11`;
+/** An icon alone (a reaction, more). */
+export const MENU_KEY = `grid size-8 place-items-center ${MENU_BASE} pointer-coarse:size-10`;
+
 /** The shell of what floats over a chat's foot and top: the composer, the work bar. SHELL_LINE: as
  *  tall as the composer with one line in it (its keys and their padding). */
 export const SHELL = "glass float rounded-[20px]";

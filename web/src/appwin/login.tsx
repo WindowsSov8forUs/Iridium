@@ -32,7 +32,7 @@ import { Menu } from "@base-ui/react/menu";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import type { Agent } from "../api/types.gen";
 import { Crop } from "../profile";
-import { agentName, cn, CopyKey, FaceChangeOver, IconKey, IrMark, Logo, SureKey, Switch, Tip, useMedia, usePointAnchor, MenuPortal } from "../ui";
+import { agentName, cn, CopyKey, MENU_ITEM, FaceChangeOver, IconKey, IrMark, Logo, SureKey, Switch, Tip, useMedia, usePointAnchor, MenuPortal } from "../ui";
 import { ask, clipboardKeys, followTheme, onAnswer, whenReady } from "./bridge";
 import { Fold, useFolding } from "./fold";
 import { AppSplash } from "./splash";
@@ -1150,7 +1150,7 @@ function useServerMenu() {
                         closeOnClick={!asks}
                         onClick={asks ? () => setArmed(it.label) : it.run}
                         className={cn(
-                          "flex h-8 cursor-default items-center gap-2.5 rounded-md px-2.5 text-sm outline-none select-none data-highlighted:g-picked",
+                          MENU_ITEM,
                           red && "text-err",
                         )}
                       >

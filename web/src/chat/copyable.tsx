@@ -10,14 +10,14 @@ import { useContext, useRef, useState, type ComponentType, type ReactNode } from
 import { FoldMenu } from "./foldstate";
 import { t } from "../i18n";
 import { toast } from "../toast";
-import { own, useEver, useLongPress, usePointAnchor, MenuPortal } from "../ui";
+import { own, useEver, useLongPress, usePointAnchor, MenuPortal, MENU_ITEM } from "../ui";
 import type { Act } from "./react";
 
 /** What a channel's message has besides, once react.tsx is loaded. */
 export const acts: { Top?: ComponentType<{ act: Act }>; Foot?: ComponentType<{ act: Act }>; Under?: ComponentType<{ act: Act }> } = {};
 
 const ITEM =
-  "flex h-8 cursor-default items-center gap-2.5 rounded-md px-2.5 text-base outline-none select-none data-highlighted:g-picked pointer-coarse:h-9";
+  MENU_ITEM;
 
 /** children with 复制 (copy) in a menu of their own, and 引用 (quote) first given quote; with
  *  nothing to copy, children alone. */

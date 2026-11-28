@@ -26,7 +26,7 @@ import { listKept } from "./chat/channel/adding";
 import { LinkDot } from "./link";
 import { errText, toast } from "./toast";
 import { manages, useMachines, useMe, useSaidLine, useUpdate } from "./data";
-import { agentName, ago, cn, fine, IconKey, IrMark, keep, kept, Lamp, lampOf, Logo, own, sessionStatusText, statusText, tilde, Tip, titleOf, useEver, untitled, useLongPress, useMenuAt, useMinute, usePointAnchor, MenuPortal } from "./ui";
+import { agentName, ago, cn, fine, IconKey, IrMark, keep, kept, Lamp, lampOf, Logo, own, sessionStatusText, statusText, tilde, Tip, titleOf, useEver, untitled, useLongPress, useMenuAt, useMinute, usePointAnchor, MenuPortal, MENU_ITEM } from "./ui";
 import { AppName } from "./appkey";
 import { MAKING, patchSessions } from "./pending";
 import { clearFavorites, favoriteAt, inOpenFavorites, isFavorite, placeFavorite, setFavorite, setFavoritesColor, setFavoritesName, useFavorites, useFavoritesColor, useFavoritesName } from "./favorites";
@@ -1656,7 +1656,7 @@ export function MenuItems({ lead = [], items, tags, children, foot, label, final
     const red = !!it.sure && armed === it.label;
     const props = {
       style: { "--i": i } as CSSProperties,
-      className: cn("flex h-8 cursor-default items-center gap-2.5 rounded-md px-2.5 text-base outline-none select-none data-highlighted:g-picked pointer-coarse:h-9", red && "text-err"),
+      className: cn(MENU_ITEM, red && "text-err"),
     };
     const label = (
       <>

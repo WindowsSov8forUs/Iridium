@@ -38,7 +38,7 @@ import { SecretHere } from "./secret";
 import { showSecret } from "./secrets";
 import { Group, Item } from "./rows";
 import { errText, toast, toasts } from "./toast";
-import { agentName, AGENTS as AGENT_MARKS, ago, CopyKey, IconKey, Logo, own, Switch, Tip, useLongPress, useMenuAt, usePointAnchor, intoView, SureKey, MenuPortal } from "./ui";
+import { agentName, AGENTS as AGENT_MARKS, ago, CopyKey, IconKey, Logo, own, Switch, Tip, useLongPress, useMenuAt, usePointAnchor, intoView, SureKey, MenuPortal, MENU_ROW } from "./ui";
 import { MenuItems, type MenuItem } from "./sidebar";
 
 export const systems: Record<string, string> = {
@@ -635,7 +635,7 @@ function PasskeyRow({
     <Menu.Item
       key={d || "auto"}
       onClick={() => void set(d)}
-      className="flex min-h-8 cursor-default items-center gap-2.5 rounded-md px-2.5 py-1 text-base outline-none select-none data-highlighted:g-picked pointer-coarse:min-h-11"
+      className={MENU_ROW}
     >
       <Icon size={15} className="shrink-0 text-ink-2" />
       <span className="flex min-w-0 flex-1 flex-col">

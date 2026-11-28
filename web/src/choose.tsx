@@ -3,7 +3,7 @@
 import { Select } from "@base-ui/react/select";
 import { Check, ChevronDown } from "lucide-react";
 import type { ReactNode } from "react";
-import { cn, popupPortal } from "./ui";
+import { cn, popupPortal, MENU_ROW } from "./ui";
 
 const SelectPortal = popupPortal(Select.Portal);
 
@@ -23,7 +23,7 @@ export function Choose({ value, options, onChange, label, disabled, className }:
         <Select.Positioner side="bottom" align="end" sideOffset={6} collisionPadding={8} alignItemWithTrigger={false} className="z-50">
           <Select.Popup className="g-unfold glass thick float max-h-(--available-height) min-w-(--anchor-width) overflow-y-auto rounded-lg p-1.5 text-ink outline-none">
             {options.map((o) => (
-              <Select.Item key={o.value} value={o.value} disabled={o.disabled} className="flex min-h-8 cursor-default items-center gap-2.5 rounded-md px-2.5 py-1 text-base outline-none select-none data-disabled:opacity-40 data-highlighted:g-picked pointer-coarse:min-h-11">
+              <Select.Item key={o.value} value={o.value} disabled={o.disabled} className={MENU_ROW}>
                 <span className="flex min-w-0 flex-1 flex-col">
                   <Select.ItemText>{o.label}</Select.ItemText>
                   {o.hint && <span className="text-xs text-ink-3">{o.hint}</span>}

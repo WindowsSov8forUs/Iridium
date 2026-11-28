@@ -15,7 +15,7 @@ import { SecretHere } from "../secret";
 import { useSecret } from "../secrets";
 import { t } from "../i18n";
 import { errText, toast } from "../toast";
-import { cn, tilde, Tip, MenuPortal } from "../ui";
+import { cn, tilde, Tip, MenuPortal, MENU_ITEM } from "../ui";
 import { argOf, inputOf, kindOf } from "./fold";
 import { Markdown } from "./markdown";
 
@@ -190,7 +190,7 @@ function Decide({ a, cwd, busy, send }: { a: Ask; cwd: string; busy: boolean; se
                   <MenuPortal>
                     <Menu.Positioner side="top" align="end" sideOffset={6} collisionPadding={8} className="z-50">
                       <Menu.Popup className="g-unfold glass thick float rounded-lg p-1.5 text-ink outline-none">
-                        <Menu.Item onClick={() => send({ option: "always" })} className="flex h-8 cursor-default items-center gap-2.5 rounded-md px-2.5 text-base outline-none data-highlighted:g-picked pointer-coarse:h-9">
+                        <Menu.Item onClick={() => send({ option: "always" })} className={MENU_ITEM}>
                           {t("ask.always")}
                           {a.pattern && <span className="font-mono text-xs text-ink-3">{a.pattern}</span>}
                         </Menu.Item>

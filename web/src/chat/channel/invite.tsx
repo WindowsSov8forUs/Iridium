@@ -21,7 +21,7 @@ import { MachineFace, type Machine } from "../../machines";
 import { picked, RoleFace, RoleLine, roleStart, useRoles, type RoleNow } from "../../roles";
 import { useList, useSession } from "../../store";
 import { toast } from "../../toast";
-import { AGENTS, agentName, cn, Logo, MenuPortal, useLongPress } from "../../ui";
+import { AGENTS, agentName, cn, Logo, MenuPortal, useLongPress, MENU_ITEM } from "../../ui";
 import { useMembers } from "./gate";
 import { memberError } from "./key";
 import { Deeper, usePages } from "./pages";
@@ -57,7 +57,7 @@ function Points({ fig }: { fig: Fig }) {
   return null;
 }
 
-export const ITEM = "flex h-8 cursor-default items-center gap-2.5 rounded-md px-2.5 text-base outline-none select-none data-highlighted:g-picked data-popup-open:g-picked pointer-coarse:h-9";
+export const ITEM = MENU_ITEM;
 export const POPUP = "g-unfold glass thick float rounded-lg text-ink outline-none";
 
 /** How many agents a channel holds (internal/server MaxAgents). */
