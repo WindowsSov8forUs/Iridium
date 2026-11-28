@@ -781,6 +781,7 @@ export const GroupView = memo(function GroupView({ g, channel, agents, who, reco
               key={m.n}
               time={m.time}
               n={m.n}
+              tail={m !== msgs[0] || g.bare}
               data-seq={m.n}
               // Its own time and number beside it, over it; the first's are on the head (When lead).
               data-lead={m === msgs[0] && !g.bare ? "" : undefined}
@@ -889,7 +890,7 @@ function ScriptGroup({ msgs, bare, channel, agents, quote, quoted, old, jump }: 
         {msgs.map((m) => {
           const w = msgWords(m);
           return (
-            <RunLine key={m.n} time={m.time} n={m.n} data-seq={m.n} data-lead={m === msgs[0] && !bare ? "" : undefined} className="group/line relative">
+            <RunLine key={m.n} time={m.time} n={m.n} tail={m !== msgs[0] || bare} data-seq={m.n} data-lead={m === msgs[0] && !bare ? "" : undefined} className="group/line relative">
               {m.quote !== undefined && (
                 <div className="mb-1">
                   <Quoted n={m.quote} q={quoted(m.quote)} channel={channel} jump={jump} />

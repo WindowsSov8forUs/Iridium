@@ -110,11 +110,89 @@ export function runLine(run: ReturnType<typeof useRun>, time?: number, n?: numbe
   };
 }
 
-/** A message's element in a run (runLine on a div). */
-export const RunLine = forwardRef<HTMLDivElement, React.HTMLAttributes<HTMLDivElement> & { time?: number; n?: number }>(function RunLine({ time, n, ...rest }, ref) {
+/** A message's element in a run (runLine on a div). tail: one under the run's head (no face of
+ *  its own): its number and time at the end of its own words (Tail), not on the head. */
+export const RunLine = forwardRef<HTMLDivElement, React.HTMLAttributes<HTMLDivElement> & { time?: number; n?: number; tail?: boolean }>(function RunLine({ time, n, tail, children, className, ...rest }, ref) {
   const run = runLine(useRun(), time, n);
-  return <div ref={ref} {...rest} {...run} />;
+  if (tail)
+    return (
+      <div ref={ref} {...rest} className={cn(className, "group/tail relative")}>
+        {children}
+        <Tail time={time} n={n} />
+      </div>
+    );
+  return (
+    <div ref={ref} {...rest} className={className} {...run}>
+      {children}
+    </div>
+  );
 });
+
+/** The last line's end of the words in el (not in skip): where the last character is, and the
+ *  ground under it (a bubble's, else the page's), relative to el. */
+function lastEnd(el: HTMLElement, skip: Element): { x: number; y: number; h: number; ground: string } | undefined {
+  const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT, { acceptNode: (n) => (skip.contains(n) || !n.textContent?.trim() ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT) });
+  let last: Text | null = null;
+  for (let n = walk.nextNode(); n; n = walk.nextNode()) last = n as Text;
+  if (!last) return undefined;
+  const text = last.textContent!.replace(/\s+$/, "");
+  const r = document.createRange();
+  r.setStart(last, Math.max(0, text.length - 1));
+  r.setEnd(last, text.length);
+  const rects = r.getClientRects();
+  const b = rects[rects.length - 1] ?? r.getBoundingClientRect();
+  const box = el.getBoundingClientRect();
+  let ground = "var(--paper)";
+  for (let p = last.parentElement; p && p !== el.parentElement; p = p.parentElement) {
+    const c = getComputedStyle(p).backgroundColor;
+    if (c && c !== "transparent" && !c.endsWith(", 0)")) {
+      ground = c;
+      break;
+    }
+  }
+  return { x: b.right - box.left, y: b.top - box.top, h: b.height, ground };
+}
+
+/** A message's number and time at the end of its last line (kumo, 2026-11-28): after its words
+ *  where the line has room; where it is full, over the line's end, on a ground fading in from
+ *  the left that covers the last words under it. Shown as When is (a pointer over the message, a
+ *  press where there is no hover); placed as it shows, never moving anything. */
+export function Tail({ time, n }: { time?: number; n?: number }) {
+  const me = useRef<HTMLSpanElement>(null);
+  const [at, setAt] = useState<{ left?: number; top: number; ground?: string }>();
+  useEffect(() => {
+    const el = me.current?.parentElement;
+    if (!el) return;
+    const place = () => {
+      const s = me.current;
+      if (!s) return;
+      const end = lastEnd(el, s);
+      const w = s.offsetWidth;
+      const h = s.offsetHeight;
+      if (!end) return setAt({ top: 0 });
+      const top = end.y + (end.h - h) / 2;
+      setAt(end.x + 6 + w <= el.clientWidth ? { left: end.x + 6, top } : { top, ground: end.ground });
+    };
+    el.addEventListener("pointerenter", place);
+    el.addEventListener("click", place);
+    return () => (el.removeEventListener("pointerenter", place), el.removeEventListener("click", place));
+  }, []);
+  if (!time && n === undefined) return null;
+  const over = at && at.left === undefined;
+  return (
+    <span
+      ref={me}
+      aria-hidden
+      style={at ? { top: at.top, ...(at.left !== undefined ? { left: at.left } : { right: 0 }), ...(over ? ({ "--tail-ground": at.ground } as CSSProperties) : {}) } : { top: 0, right: 0 }}
+      className={cn(
+        "pointer-events-none absolute text-xs leading-4 whitespace-nowrap text-ink-4 tabular-nums opacity-0 transition-opacity duration-(--dur-2) group-hover/tail:opacity-100 group-data-[when]/tail:opacity-100 group-data-[when]/msg:opacity-100",
+        over && "bg-[linear-gradient(to_right,transparent,var(--tail-ground)_1.5rem)] pl-7",
+      )}
+    >
+      {[n !== undefined && `#${n}`, time && dayOf(time), time && clock(time)].filter(Boolean).join(" ")}
+    </span>
+  );
+}
 
 /** When a message was said, on its head's inner side (beside the name, toward the middle; kumo,
  *  2026-11-16), its number in the channel before it (n; kumo, 2026-11-26): not shown till a
@@ -285,7 +363,8 @@ const Sender = forwardRef<HTMLDivElement, { who: You | From; time?: number; n?: 
   const face = <Face who={who} />;
   const press = jump ?? (mine && !left ? () => go({ name: "settings" }) : undefined);
   const row = useWhenRow();
-  const run = runLine(useRun(), time, n);
+  const runAt = runLine(useRun(), time, n);
+  const run: Partial<typeof runAt> = bare ? {} : runAt;
   // Only the one looking on the right; everyone else, a letter too, on the left with the agents
   // (kumo, 2026-11-16; before, every sender was on the right).
   return (
@@ -318,7 +397,7 @@ const Sender = forwardRef<HTMLDivElement, { who: You | From; time?: number; n?: 
         )}
       </Tip>
       )}
-      <div className={cn("flex min-w-0 flex-col gap-1", left ? "items-start" : "items-end")}>
+      <div className={cn("flex min-w-0 flex-col gap-1", left ? "items-start" : "items-end", bare && "group/tail relative")}>
         <div className={cn("flex max-w-full min-w-0 items-center gap-1", bare && "hidden")}>
           {/* The time on the inner side: after the name on the left, before it on the right. */}
           {!left && <When time={time} n={n} />}
@@ -334,6 +413,7 @@ const Sender = forwardRef<HTMLDivElement, { who: You | From; time?: number; n?: 
         </div>
         {children}
         {under}
+        {bare && <Tail time={time} n={n} />}
       </div>
       {menuEver && menu?.(menuAt, () => setMenuAt(null))}
     </div>
