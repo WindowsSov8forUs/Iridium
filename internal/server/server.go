@@ -3,6 +3,7 @@
 package server
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -53,7 +54,9 @@ type Server struct {
 	m   *session.Manager
 	hub *hub.Hub
 
-	turns        origins      // whose turn each session runs (origin.go)
+	turns origins // whose turn each session runs (origin.go)
+	// stoppedBy: who stopped each session's turn, by name, till its calls are closed (closeCalls).
+	stoppedBy    sync.Map
 	terminalsSeq atomic.Int64 // the "terminals" state's count (terminalsChanged)
 	// CLI runs the ir of a session at another machine (POST /v1/internal/cli); nil: none.
 	CLI CLIAt
@@ -644,7 +647,21 @@ func (s *Server) interrupt(w http.ResponseWriter, r *http.Request) {
 		who += " agent " + c.session
 	}
 	s.logf("server: %s: interrupt asked by %s", id, who)
-	s.done(w, s.m.Interrupt(ctx, id))
+	// Who stopped it, for the line its channel gets (kumo, 2026-11-28: not a bare 未发话).
+	if c.session != id {
+		name := c.Name
+		if c.Host() && !c.byAgent() {
+			name = "Iridium"
+		} else if c.session != "" {
+			name = "@" + cmp.Or(s.ch.Nick(c.session), c.session)
+		}
+		s.stoppedBy.Store(id, name)
+	}
+	err := s.m.Interrupt(ctx, id)
+	if err != nil {
+		s.stoppedBy.Delete(id)
+	}
+	s.done(w, err)
 }
 
 // stopTask stops one background task of a session's agent (api.Task.Stop).

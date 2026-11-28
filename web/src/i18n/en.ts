@@ -292,6 +292,7 @@ export const en: Dict = {
   "channel.goOn": "Continue",
   "channel.event.silent": "#{seq}: {nick} said nothing",
   "channel.event.silentWhy": "#{seq}: {nick} said nothing: {reason}",
+  "channel.event.silentStopped": "#{seq}: {nick} stopped by {by}",
   "channel.reason.balance": "no balance left",
   "channel.reason.auth": "sign-in refused",
   "channel.reason.rate": "too many requests",

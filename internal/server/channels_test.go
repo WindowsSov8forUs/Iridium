@@ -755,6 +755,10 @@ func TestChannelSendCheckAndRecv(t *testing.T) {
 	l.send("web", ch, api.Send{Text: "@kid begin (say nothing)"})
 	l.waitSaid("web", ch, "iridium", "@kid 被叫起", "未在频道发话")
 	l.waitSaid("web", ch, "@claude ", "kid, which you started, was called in the channel")
+	// Stopped by someone: said so, and by whom (kumo, 2026-11-28).
+	l.s.stoppedBy.Store(kid, "kumo")
+	l.send("web", ch, api.Send{Text: "@kid again (say nothing)"})
+	l.waitSaid("web", ch, "iridium", "@kid 被叫起", "被 kumo 叫停")
 }
 
 // A channel's face: given by one of its people, served to whoever sees it; a session's is its

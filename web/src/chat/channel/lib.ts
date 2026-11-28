@@ -51,7 +51,7 @@ export type ScriptDone = "add" | "remove" | "enabled" | "disabled" | "changed" |
 
 /** The line's words by event (i18n: channel.event.*), their slots in braces: {nick} {from}
  *  {recv} {people} {seq} {reason} {by} {script} {old}; reasons: the server's usual reasons (余额不足…) in them. */
-export type EventWords = Record<"join" | "leave" | "rename" | "recv" | "on" | "wake" | "everyone" | "added" | "removed" | "undelivered" | "stopped" | "silent" | "silentWhy" | "by" | "sep", string> & {
+export type EventWords = Record<"join" | "leave" | "rename" | "recv" | "on" | "wake" | "everyone" | "added" | "removed" | "undelivered" | "stopped" | "silent" | "silentWhy" | "silentStopped" | "by" | "sep", string> & {
   /** A script added, removed, turned on or off, changed, renamed: each with who did it in its words. */
   script?: Record<ScriptDone, string>;
   reasons?: Record<string, string>;
@@ -114,7 +114,7 @@ export function eventParts(e: ChEvent, w: EventWords): EventPart[] | undefined {
       out = fill(w[e.type]);
       break;
     case "silent":
-      out = fill(e.reason ? w.silentWhy : w.silent);
+      out = fill(e.reason === "stopped" ? w.silentStopped : e.reason ? w.silentWhy : w.silent);
       break;
     case "people": {
       const bits = [e.everyone ? fill(w.everyone) : [], e.added?.length ? fill(w.added) : [], e.removed?.length ? fill(w.removed) : []].filter((b) => b.length);
@@ -141,7 +141,7 @@ export function eventParts(e: ChEvent, w: EventWords): EventPart[] | undefined {
     default:
       return undefined;
   }
-  if (e.by && e.type !== "profile" && e.type !== "script") out.push(...fill(w.by));
+  if (e.by && e.type !== "profile" && e.type !== "script" && e.reason !== "stopped") out.push(...fill(w.by));
   // Words side by side are one piece; none by whom, no space before the rest.
   const one = out.reduce<EventPart[]>((all, p) => (typeof p === "string" && typeof all.at(-1) === "string" ? [...all.slice(0, -1), (all.at(-1) as string) + p] : [...all, p]), []);
   if (typeof one[0] === "string") one[0] = one[0].trimStart();

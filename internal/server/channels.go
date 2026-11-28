@@ -642,6 +642,12 @@ func (s *Server) answering(id string, taken []string, self bool) (called, bool) 
 // for is told in its channel.
 func (s *Server) closeCalls(id string, over []called) {
 	done := map[string]bool{}
+	// Stopped by someone: said so, by whom, not as a silence (kumo, 2026-11-28).
+	var by any
+	stopped := false
+	if len(over) > 0 {
+		by, stopped = s.stoppedBy.LoadAndDelete(id)
+	}
 	for _, c := range over {
 		if c.Spoke || done[c.Channel] || !s.ch.Speaks(c.Channel, id) {
 			continue
@@ -652,14 +658,21 @@ func (s *Server) closeCalls(id string, over []called) {
 		// (kumo, 2026-11-15: not a bare 未发话).
 		why, words := s.turnError(id), ""
 		// Called by another agent and nothing to say: nothing is told either (kumo, 2026-11-16);
-		// only one a person called, or one whose turn failed, leaves its line.
-		if why == "" && (c.React || s.agentSaid(c.Channel, c.Seq)) {
+		// only one a person called, one stopped, or one whose turn failed, leaves its line.
+		if !stopped && why == "" && (c.React || s.agentSaid(c.Channel, c.Seq)) {
 			continue
 		}
-		if why != "" {
-			words = "：" + why
+		ev := channel.Event{Type: "silent", Member: store.AgentMember(id), Nick: nick, Seq: c.Seq, Reason: why}
+		switch {
+		case stopped:
+			ev.Reason, ev.By = "stopped", by.(string)
+			words = fmt.Sprintf("被叫起（#%d），被 %s 叫停", c.Seq, ev.By)
+		case why != "":
+			words = fmt.Sprintf("被叫起（#%d），未在频道发话：%s", c.Seq, why)
+		default:
+			words = fmt.Sprintf("被叫起（#%d），未在频道发话", c.Seq)
 		}
-		s.sat.Note(c.Channel, fmt.Sprintf("@%s 被叫起（#%d），未在频道发话%s", nick, c.Seq, words), "", &channel.Event{Type: "silent", Member: store.AgentMember(id), Nick: nick, Seq: c.Seq, Reason: why})
+		s.sat.Note(c.Channel, "@"+nick+" "+words, "", &ev)
 		// Started by another agent for this channel: that one is told too.
 		if sp := s.spawnedOf(id); sp != nil && sp.By != "" && sp.By != id && sp.Channel == c.Channel {
 			if in, err := assemble.ChannelSilent(nick, cmp.Or(s.channelName(c.Channel), c.Channel), c.Seq); err == nil {
