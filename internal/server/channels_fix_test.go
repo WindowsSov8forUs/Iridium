@@ -170,7 +170,7 @@ func TestChannelAnswerAsWritten(t *testing.T) {
 	}
 	l.noCalls(second)
 	for _, m := range l.said("web", ch) {
-		if strings.Contains(m, "未在频道发话") {
+		if strings.Contains(m, "无回复（#") {
 			t.Errorf("a line that it said nothing: %s", m)
 		}
 	}
@@ -188,7 +188,7 @@ func TestChannelCallClosedWhenCutShort(t *testing.T) {
 	// Open while the turn runs, as a message that joined it leaves it.
 	l.s.calls.add(second, called{Channel: ch, Seq: 1, Input: "0190a7c0-0000-7000-8000-000000000001"})
 	l.want(200, "web", "POST", "/v1/internal/sessions/"+second+"/stop", nil, nil)
-	l.waitSaid("web", ch, "@claude2 被叫起（#1）")
+	l.waitSaid("web", ch, "@claude2 ", "（#1）")
 	l.noCalls(second)
 	if code, _ := l.send("web", second, api.Send{Text: "unrelated"}); code != 200 {
 		t.Fatalf("send to the second after the stop: %d", code)
@@ -215,7 +215,7 @@ func TestCallsOldClosed(t *testing.T) {
 		t.Fatalf("send: %d", code)
 	}
 	l.waitReply("web", second, "ok: a new turn")
-	l.waitSaid("web", ch, "@claude2 被叫起（#1）")
+	l.waitSaid("web", ch, "@claude2 ", "（#1）")
 	for _, m := range l.said("web", ch) {
 		if strings.Contains(m, "a new turn") {
 			t.Errorf("a later turn's reply said in the channel: %s", m)
@@ -262,7 +262,7 @@ func TestChannelRelayStopped(t *testing.T) {
 	all = l.said("web", ch)
 	var stoppedAt string
 	for _, m := range all {
-		if strings.Contains(m, "被叫起") {
+		if strings.Contains(m, "无回复（#") || strings.Contains(m, "出错：") {
 			t.Errorf("a reply that was said is told as none: %s", m)
 		}
 		if _, rest, ok := strings.Cut(m, "已暂停 #"); ok {

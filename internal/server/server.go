@@ -647,7 +647,7 @@ func (s *Server) interrupt(w http.ResponseWriter, r *http.Request) {
 		who += " agent " + c.session
 	}
 	s.logf("server: %s: interrupt asked by %s", id, who)
-	// Who stopped it, for the line its channel gets (kumo, 2026-11-28: not a bare 未发话).
+	// Who stopped it, for the line its channel gets (kumo, 2026-11-28: not a bare 无回复).
 	if c.session != id {
 		name := c.Name
 		if c.Host() && !c.byAgent() {

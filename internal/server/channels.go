@@ -655,7 +655,7 @@ func (s *Server) closeCalls(id string, over []called) {
 		done[c.Channel] = true
 		nick := s.ch.Nick(id)
 		// Its turn ended in an error (no balance left, a key refused): the channel is told why
-		// (kumo, 2026-11-15: not a bare 未发话).
+		// (kumo, 2026-11-15: not a bare 无回复).
 		why, words := s.turnError(id), ""
 		// Called by another agent and nothing to say: nothing is told either (kumo, 2026-11-16);
 		// only one a person called, one stopped, or one whose turn failed, leaves its line.
@@ -666,11 +666,11 @@ func (s *Server) closeCalls(id string, over []called) {
 		switch {
 		case stopped:
 			ev.Reason, ev.By = "stopped", by.(string)
-			words = fmt.Sprintf("被叫起（#%d），被 %s 叫停", c.Seq, ev.By)
+			words = fmt.Sprintf("已被 %s 停止（#%d）", ev.By, c.Seq)
 		case why != "":
-			words = fmt.Sprintf("被叫起（#%d），未在频道发话：%s", c.Seq, why)
+			words = fmt.Sprintf("出错：%s（#%d）", why, c.Seq)
 		default:
-			words = fmt.Sprintf("被叫起（#%d），未在频道发话", c.Seq)
+			words = fmt.Sprintf("无回复（#%d）", c.Seq)
 		}
 		s.sat.Note(c.Channel, "@"+nick+" "+words, "", &ev)
 		// Started by another agent for this channel: that one is told too.

@@ -84,7 +84,7 @@ func TestBackgroundReportSaidWhereCalled(t *testing.T) {
 	if n := l.count(ch, "report: brep1"); n != 1 {
 		t.Errorf("the report said %d times:\n%s", n, strings.Join(l.said("web", ch), "\n"))
 	}
-	if n := l.count(ch, "未在频道发话"); n != 0 {
+	if n := l.count(ch, "无回复（#"); n != 0 {
 		t.Errorf("told it said nothing:\n%s", strings.Join(l.said("web", ch), "\n"))
 	}
 }
@@ -99,7 +99,7 @@ func TestBackgroundSilentFirstTurn(t *testing.T) {
 	}
 	task := l.waitHeld(second, 1)
 	time.Sleep(heldGrace + 500*time.Millisecond)
-	if n := l.count(ch, "未在频道发话"); n != 0 {
+	if n := l.count(ch, "无回复（#"); n != 0 {
 		t.Fatalf("told it said nothing while its task ran:\n%s", strings.Join(l.said("web", ch), "\n"))
 	}
 	if len(l.held(second)) != 1 {
@@ -108,7 +108,7 @@ func TestBackgroundSilentFirstTurn(t *testing.T) {
 	l.stopTask(second, task)
 	l.waitSaid("web", ch, "report: "+task)
 	l.noCalls(second)
-	if n := l.count(ch, "未在频道发话"); n != 0 {
+	if n := l.count(ch, "无回复（#"); n != 0 {
 		t.Errorf("told it said nothing:\n%s", strings.Join(l.said("web", ch), "\n"))
 	}
 }
@@ -146,7 +146,7 @@ func TestBackgroundOtherTurnsMeanwhile(t *testing.T) {
 	l.stopTask(second, task)
 	l.waitSaid("web", ch, "report: "+task)
 	l.noCalls(second)
-	if n := l.count(ch, "未在频道发话"); n != 0 {
+	if n := l.count(ch, "无回复（#"); n != 0 {
 		t.Errorf("told it said nothing:\n%s", strings.Join(l.said("web", ch), "\n"))
 	}
 }
@@ -194,7 +194,7 @@ func TestBackgroundReportsAcrossChannels(t *testing.T) {
 		t.Errorf("a report said in the wrong channel:\n%s\n--\n%s", strings.Join(l.said("web", ch), "\n"), strings.Join(l.said("web", other), "\n"))
 	}
 	for _, c := range []string{ch, other} {
-		if n := l.count(c, "未在频道发话"); n != 0 {
+		if n := l.count(c, "无回复（#"); n != 0 {
 			t.Errorf("told it said nothing:\n%s", strings.Join(l.said("web", c), "\n"))
 		}
 	}
@@ -215,7 +215,7 @@ func TestBackgroundTaskStoppedNoReport(t *testing.T) {
 		t.Fatal("closed before it was waited out")
 	}
 	l.noCalls(second)
-	if n := l.count(ch, "未在频道发话"); n != 0 {
+	if n := l.count(ch, "无回复（#"); n != 0 {
 		t.Errorf("told it said nothing:\n%s", strings.Join(l.said("web", ch), "\n"))
 	}
 }
