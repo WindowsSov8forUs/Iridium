@@ -423,7 +423,7 @@ export function UsagePage() {
   const total = useGlide(m.value(sum), !!u, metric);
   const hit = hitRate(sum);
   const chip = (key: string, label: ReactNode, clear: () => void, mark?: ReactNode, className?: string) => (
-    <button key={key} type="button" onClick={clear} className={cn("g-pop g-press flex h-5 min-w-0 items-center gap-1 rounded-full bg-fill px-2 text-ink-2 hover:bg-fill-2", className)}>
+    <button key={key} type="button" onClick={clear} className={cn("g-pop g-press flex h-5 min-w-0 items-center gap-1 rounded-full bg-fill px-2 text-ink-2 hover:g-picked", className)}>
       {mark}
       <span className="truncate">{label}</span>
       <X size={11} className="shrink-0" />
@@ -748,7 +748,7 @@ function HarnessKey({ a, on, onToggle, onOnly }: { a: Agent; on: boolean; onTogg
         aria-label={agentName(a)}
         {...hold}
         className={cn(
-          "g-press grid size-7 place-items-center rounded-full transition-[opacity,filter,background-color] duration-(--dur-2) hover:bg-fill pointer-coarse:size-9",
+          "g-press grid size-7 place-items-center rounded-full transition-[opacity,filter,background-color] duration-(--dur-2) hover:g-picked pointer-coarse:size-9",
           PRESS,
           !on && "opacity-30 grayscale hover:opacity-60",
         )}
@@ -1173,7 +1173,7 @@ function LoginRow({ x, u, color, whole, on, many, metric, peek, onPeek, onToggle
   return (
     <div data-row={x.id} className="g-fade -mx-1.5 flex min-w-0 items-center">
       {many ? (
-        <button type="button" aria-pressed={on} aria-label={w.name} {...hold} className={cn("g-press flex min-w-0 flex-1 items-center gap-2.5 rounded-md px-1.5 py-1.5 text-left outline-offset-1 transition-colors duration-(--dur-2) hover:bg-fill", PRESS)}>
+        <button type="button" aria-pressed={on} aria-label={w.name} {...hold} className={cn("g-press flex min-w-0 flex-1 items-center gap-2.5 rounded-md px-1.5 py-1.5 text-left outline-offset-1 transition-colors duration-(--dur-2) hover:g-picked", PRESS)}>
           {models}
           {/* The row's words over its figures only: over the avatar, its models instead. */}
           <Tip

@@ -83,7 +83,7 @@ type State = {
 /** The app's own update, left of the close key: nothing, 下载中 37%, 重启以更新到 v…, or 更新失败
  *  (pressed: looked for again). */
 function UpdateKey({ st }: { st: State }) {
-  const key = "g-press flex h-7 items-center gap-1 rounded-md px-2 text-xs font-medium text-ink-2 hover:bg-fill hover:text-ink";
+  const key = "g-press flex h-7 items-center gap-1 rounded-md px-2 text-xs font-medium text-ink-2 hover:g-picked hover:text-ink";
   if (st.update)
     return (
       <button type="button" className={key} onClick={() => ask("ir:update:restart")}>
@@ -494,7 +494,7 @@ function Row({
       onContextMenu={onContextMenu}
       className={cn(
         "group flex min-h-13 items-center gap-1 rounded-md pr-2",
-        onClick && "hover:bg-fill",
+        onClick && "hover:g-picked",
         active && "bg-fill",
       )}
     >
@@ -1050,7 +1050,7 @@ function Retitle({ s }: { s: Server }) {
       type="button"
       aria-label="编辑名称"
       onClick={() => setEditing(true)}
-      className="-mx-1 max-w-full truncate rounded-sm px-1 text-left hover:bg-fill"
+      className="-mx-1 max-w-full truncate rounded-sm px-1 text-left hover:g-picked"
     >
       {s.title || s.host}
     </button>
@@ -1150,7 +1150,7 @@ function useServerMenu() {
                         closeOnClick={!asks}
                         onClick={asks ? () => setArmed(it.label) : it.run}
                         className={cn(
-                          "flex h-8 cursor-default items-center gap-2.5 rounded-md px-2.5 text-sm outline-none select-none data-highlighted:bg-fill",
+                          "flex h-8 cursor-default items-center gap-2.5 rounded-md px-2.5 text-sm outline-none select-none data-highlighted:g-picked",
                           red && "text-err",
                         )}
                       >

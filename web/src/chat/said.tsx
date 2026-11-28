@@ -992,7 +992,7 @@ function StepView({ s, session, cwd, lifted, num }: { s: Step; session: string; 
         className={cn("group/step flex w-full min-w-0 items-center gap-2 text-left outline-none", num !== undefined && "px-1.5")}
       >
         {num !== undefined && <span className="w-6 shrink-0 text-right text-xs text-ink-4 tabular-nums">{num}</span>}
-        <span className="grid h-7 shrink-0 place-items-center rounded-sm group-hover/step:bg-fill group-focus-visible/step:bg-fill pointer-coarse:h-9 [&>*]:[grid-area:1/1] [&>*]:transition-[opacity,rotate] [&>*]:duration-(--dur-1)">
+        <span className="grid h-7 shrink-0 place-items-center rounded-sm group-hover/step:g-picked group-focus-visible/step:g-picked pointer-coarse:h-9 [&>*]:[grid-area:1/1] [&>*]:transition-[opacity,rotate] [&>*]:duration-(--dur-1)">
           <StepIcon s={s} className="group-hover/step:opacity-0 group-focus-visible/step:opacity-0 pointer-coarse:opacity-0" />
           <ChevronRight size={14} aria-hidden className={cn("text-ink-3 opacity-0 group-hover/step:opacity-100 group-focus-visible/step:opacity-100 pointer-coarse:opacity-100", shown && "rotate-90")} />
         </span>

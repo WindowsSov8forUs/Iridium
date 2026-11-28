@@ -309,7 +309,7 @@ export function IconKey({ label, className, children, tipSide, ...rest }: Compon
       <button
         type="button"
         aria-label={label}
-        className={cn("g-press grid size-8 shrink-0 place-items-center rounded-md text-ink-2 hover:bg-fill hover:text-ink disabled:opacity-40 pointer-coarse:size-10", className)}
+        className={cn("g-press grid size-8 shrink-0 place-items-center rounded-md text-ink-2 hover:g-picked hover:text-ink disabled:opacity-40 pointer-coarse:size-10", className)}
         {...rest}
       >
         {children}

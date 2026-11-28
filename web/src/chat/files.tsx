@@ -152,11 +152,11 @@ export function Preview({ kind, name, view, href, className, label, tip, childre
         <div className="flex h-12 shrink-0 items-center gap-2 border-b border-edge pr-2 pl-4">
           <Dialog.Title className="min-w-0 flex-1 truncate text-sm font-medium">{name}</Dialog.Title>
           <Tip label={t("msg.download")}>
-            <a href={href} download={name} aria-label={t("msg.download")} className="g-press grid size-8 place-items-center rounded-full text-ink-2 hover:bg-fill hover:text-ink">
+            <a href={href} download={name} aria-label={t("msg.download")} className="g-press grid size-8 place-items-center rounded-full text-ink-2 hover:g-picked hover:text-ink">
               <Download size={15} />
             </a>
           </Tip>
-          <Dialog.Close aria-label={t("msg.close")} className="g-press grid size-8 place-items-center rounded-full text-ink-2 hover:bg-fill hover:text-ink">
+          <Dialog.Close aria-label={t("msg.close")} className="g-press grid size-8 place-items-center rounded-full text-ink-2 hover:g-picked hover:text-ink">
             <X size={15} />
           </Dialog.Close>
         </div>
@@ -215,7 +215,7 @@ export function FileCard({ name, detail, href, view, mime, code, onRemove, progr
   const Icon = code ? FileCode2 : FileText;
   const kind = view && href ? previewKind(name, mime) : undefined;
   return (
-    <span className={cn("relative my-1 flex w-full max-w-[340px] items-center gap-3 overflow-hidden rounded-lg py-2 pr-1.5 pl-3 shadow-[0_0_0_0.5px_var(--edge),0_0_0_1px_var(--edge)]", kind && "has-[>.peek:hover]:bg-fill")}>
+    <span className={cn("relative my-1 flex w-full max-w-[340px] items-center gap-3 overflow-hidden rounded-lg py-2 pr-1.5 pl-3 shadow-[0_0_0_0.5px_var(--edge),0_0_0_1px_var(--edge)]", kind && "has-[>.peek:hover]:g-picked")}>
       {kind && view && href && (
         <Preview kind={kind} name={name} view={view} href={href} label={`${name} · ${t(kind === "pdf" ? "msg.openTab" : "msg.preview")}`} className="peek absolute inset-0 rounded-lg">
           {null}
@@ -228,7 +228,7 @@ export function FileCard({ name, detail, href, view, mime, code, onRemove, progr
       </span>
       {href && (
         <Tip label={t("msg.download")}>
-          <a href={href} download={name} aria-label={t("msg.download")} className="g-press relative grid size-8 shrink-0 place-items-center rounded-md text-ink-2 hover:bg-fill-2 hover:text-ink pointer-coarse:size-10">
+          <a href={href} download={name} aria-label={t("msg.download")} className="g-press relative grid size-8 shrink-0 place-items-center rounded-md text-ink-2 hover:g-picked hover:text-ink pointer-coarse:size-10">
             <Download size={16} />
           </a>
         </Tip>

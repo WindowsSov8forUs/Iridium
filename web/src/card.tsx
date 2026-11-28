@@ -52,7 +52,7 @@ export function CardHead({ icon, title, tag, summary, mono, open, setOpen, keys,
 
 /** The second key: deny, cancel, keep planning. */
 export function SecondKey({ className, ...p }: ComponentProps<"button">) {
-  return <button type="button" {...p} className={cn("g-press h-8 rounded-md bg-fill px-3 text-sm hover:bg-fill-2 disabled:opacity-50 pointer-coarse:h-10", className)} />;
+  return <button type="button" {...p} className={cn("g-press h-8 rounded-md bg-fill px-3 text-sm hover:g-picked disabled:opacity-50 pointer-coarse:h-10", className)} />;
 }
 
 /** The main key: allow, approve, confirm; busy, it spins. */

@@ -21,7 +21,7 @@ export function FileBrowserKey({ machine, path }: { machine: string; path: strin
       <FileBrowserTrigger
         place={{ machine, path }}
         aria-label={t("browse.title")}
-        className="g-press grid size-8 shrink-0 place-items-center rounded-md text-ink-3 hover:bg-fill hover:text-ink pointer-coarse:size-10"
+        className="g-press grid size-8 shrink-0 place-items-center rounded-md text-ink-3 hover:g-picked hover:text-ink pointer-coarse:size-10"
       >
         <FolderOpen size={17} />
       </FileBrowserTrigger>

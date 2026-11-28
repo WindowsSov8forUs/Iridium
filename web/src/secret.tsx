@@ -47,7 +47,7 @@ function SecretCard({ secret }: { secret: Secret }) {
                 <code className="min-w-0 flex-1 font-mono text-xs leading-5 break-all text-ink select-all" data-secret>
                   {value}
                 </code>
-                <button type="button" onClick={copy} aria-label={t("msg.copy")} className={cn("g-press -my-0.5 grid size-7 shrink-0 place-items-center rounded-md hover:bg-fill-2", copied ? "text-ink" : "text-ink-2")}>
+                <button type="button" onClick={copy} aria-label={t("msg.copy")} className={cn("g-press -my-0.5 grid size-7 shrink-0 place-items-center rounded-md hover:g-picked", copied ? "text-ink" : "text-ink-2")}>
                   {copied ? <Check size={15} /> : <Copy size={15} />}
                 </button>
               </div>

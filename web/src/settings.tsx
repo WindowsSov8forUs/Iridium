@@ -36,7 +36,7 @@ export function SettingsPage({ theme, setTheme, initial = "main", shown = true }
   const [picture, setPicture] = useState<string | null>(null);
   const back = () => setPage("main");
   const nav = (label: string, onClick: () => void, end?: ReactNode, ahead?: () => void) => (
-    <button type="button" onClick={onClick} onPointerEnter={ahead} onPointerDown={ahead} onFocus={ahead} className="g-press -mx-1.5 flex min-h-10 items-center gap-3 rounded-md px-1.5 py-1 text-left hover:bg-fill">
+    <button type="button" onClick={onClick} onPointerEnter={ahead} onPointerDown={ahead} onFocus={ahead} className="g-press -mx-1.5 flex min-h-10 items-center gap-3 rounded-md px-1.5 py-1 text-left hover:g-picked">
       <span className="min-w-0 flex-1 truncate text-sm">{label}</span>
       {end}
       <ChevronRight size={15} className="shrink-0 text-ink-4" />

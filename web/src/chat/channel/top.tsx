@@ -128,7 +128,7 @@ export function TopRight({ id }: { id: string }) {
         <Tip label={t("channel.ready")} side="bottom">
           <Menu.Trigger
             render={
-              <button ref={key} type="button" aria-label={t("channel.ready")} {...keyAhead} className="g-press flex h-8 items-center gap-1 rounded-md px-2 text-ink-2 hover:bg-fill hover:text-ink data-popup-open:bg-fill pointer-coarse:h-10">
+              <button ref={key} type="button" aria-label={t("channel.ready")} {...keyAhead} className="g-press flex h-8 items-center gap-1 rounded-md px-2 text-ink-2 hover:g-picked hover:text-ink data-popup-open:g-picked pointer-coarse:h-10">
                 {/* Who is looking, their faces in place of the icon and how many they are: one key,
                     not two side by side; the members' count said nothing (kumo, 2026-11-25). The
                     names at the menu's head. */}
@@ -167,7 +167,7 @@ export function TopRight({ id }: { id: string }) {
             <Tip label={t("channel.invite")} side="bottom">
               <Menu.Trigger
                 render={
-                  <button type="button" aria-label={t("channel.invite")} {...keyAhead} className="g-press grid size-8 place-items-center rounded-md text-ink-2 hover:bg-fill hover:text-ink data-popup-open:bg-fill pointer-coarse:size-10">
+                  <button type="button" aria-label={t("channel.invite")} {...keyAhead} className="g-press grid size-8 place-items-center rounded-md text-ink-2 hover:g-picked hover:text-ink data-popup-open:g-picked pointer-coarse:size-10">
                     <Plus size={16} />
                   </button>
                 }
@@ -224,7 +224,7 @@ function MemberList({ id, viewers, ask, script, inviteFirst, done }: { id: strin
     plus && label === first ? (
       <div className="flex items-center">
         <div className={cn(HEAD, "min-w-0 flex-1 pt-1")}>{label}</div>
-        <button type="button" aria-label={t("channel.invite")} onClick={invite} className="g-press grid size-8 shrink-0 place-items-center rounded-md text-ink-2 hover:bg-fill hover:text-ink">
+        <button type="button" aria-label={t("channel.invite")} onClick={invite} className="g-press grid size-8 shrink-0 place-items-center rounded-md text-ink-2 hover:g-picked hover:text-ink">
           <Plus size={15} />
         </button>
       </div>

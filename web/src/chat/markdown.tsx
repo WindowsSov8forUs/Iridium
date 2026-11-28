@@ -30,7 +30,7 @@ function CodeBlock({ className, children }: ComponentProps<"code"> & ExtraProps)
         aria-label={copied ? t("msg.copied") : t("msg.copy")}
         title={lang}
         onClick={() => void navigator.clipboard.writeText(code).then(() => (setCopied(true), setTimeout(() => setCopied(false), 1500)))}
-        className="g-press absolute top-1 right-1 grid size-7 place-items-center rounded-sm text-ink-3 opacity-0 transition-opacity group-hover/code:opacity-100 hover:bg-fill-2 hover:text-ink focus-visible:opacity-100 pointer-coarse:opacity-100"
+        className="g-press absolute top-1 right-1 grid size-7 place-items-center rounded-sm text-ink-3 opacity-0 transition-opacity group-hover/code:opacity-100 hover:g-picked hover:text-ink focus-visible:opacity-100 pointer-coarse:opacity-100"
       >
         {copied ? <Check size={14} /> : <Copy size={14} />}
       </button>

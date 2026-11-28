@@ -631,7 +631,7 @@ export function Sidebar(p: Props) {
 export function SideKey({ label, onClick, className }: { label: string; onClick?: () => void; className?: string }) {
   return (
     <Tip label={label} side="bottom">
-      <button type="button" aria-label={label} onClick={onClick} className={cn("g-press -m-2 grid shrink-0 place-items-center rounded-md p-2 hover:bg-fill", className)}>
+      <button type="button" aria-label={label} onClick={onClick} className={cn("g-press -m-2 grid shrink-0 place-items-center rounded-md p-2 hover:g-picked", className)}>
         <IrMark size={18} className="text-ink" />
       </button>
     </Tip>
@@ -653,7 +653,7 @@ export function HeadKeys(p: Pick<Props, "filesKey" | "searching" | "onSearch" | 
           onPointerEnter={p.panelsCode}
           onClick={p.onSearch}
           className={cn(
-            "g-press grid size-8 shrink-0 place-items-center rounded-md text-ink-3 hover:bg-fill hover:text-ink pointer-coarse:size-10",
+            "g-press grid size-8 shrink-0 place-items-center rounded-md text-ink-3 hover:g-picked hover:text-ink pointer-coarse:size-10",
             p.searching && "bg-fill text-ink",
           )}
         >
@@ -1656,7 +1656,7 @@ export function MenuItems({ lead = [], items, tags, children, foot, label, final
     const red = !!it.sure && armed === it.label;
     const props = {
       style: { "--i": i } as CSSProperties,
-      className: cn("flex h-8 cursor-default items-center gap-2.5 rounded-md px-2.5 text-base outline-none select-none data-highlighted:bg-fill pointer-coarse:h-9", red && "text-err"),
+      className: cn("flex h-8 cursor-default items-center gap-2.5 rounded-md px-2.5 text-base outline-none select-none data-highlighted:g-picked pointer-coarse:h-9", red && "text-err"),
     };
     const label = (
       <>
@@ -1699,7 +1699,7 @@ function TagDots({ tags, i }: { tags: Tags; i: number }) {
             key={c}
             onClick={() => tags.set(on ? "" : c)}
             aria-label={on ? t("color.off", { color: name }) : t("color.tagged", { color: name })}
-            className="group/tag grid size-7 cursor-default place-items-center rounded-full outline-none select-none data-highlighted:bg-fill pointer-coarse:size-9"
+            className="group/tag grid size-7 cursor-default place-items-center rounded-full outline-none select-none data-highlighted:g-picked pointer-coarse:size-9"
           >
             <span
               className={cn(
@@ -1741,7 +1741,7 @@ function Empty() {
       {t(listed ? "nav.empty" : "nav.offline")}
       {/* No row to press a "+" on: the file browser, 在此新建 in it (kumo, 2026-11-25). */}
       {listed && (
-        <FileBrowserTrigger place={{ path: "" }} className="g-press flex h-8 items-center gap-1.5 rounded-md bg-fill px-3 text-sm text-ink-2 hover:bg-fill-2 hover:text-ink pointer-coarse:h-10">
+        <FileBrowserTrigger place={{ path: "" }} className="g-press flex h-8 items-center gap-1.5 rounded-md bg-fill px-3 text-sm text-ink-2 hover:g-picked hover:text-ink pointer-coarse:h-10">
           <FolderPlus size={15} />
           {t("browse.title")}
         </FileBrowserTrigger>
@@ -1753,4 +1753,4 @@ function Empty() {
 /** A group's or a folder's "+": seen while it is open, or while its row is hovered (a mouse only;
  *  kumo, 2026-11-16); kept while its popover is. Unseen, it takes no press, its place kept. */
 const plusKey = (open: boolean) =>
-  cn("g-press -mr-1 grid size-6 place-items-center rounded-sm text-ink-3 group-hover:text-ink-2 hover:bg-fill-2 data-popup-open:bg-fill-2 data-popup-open:text-ink-2 pointer-coarse:size-8", !open && "invisible group-hover:visible data-popup-open:visible");
+  cn("g-press -mr-1 grid size-6 place-items-center rounded-sm text-ink-3 group-hover:text-ink-2 hover:g-picked data-popup-open:g-picked data-popup-open:text-ink-2 pointer-coarse:size-8", !open && "invisible group-hover:visible data-popup-open:visible");

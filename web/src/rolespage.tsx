@@ -29,7 +29,7 @@ import { errText, toast } from "./toast";
 import { cn, MenuPortal } from "./ui";
 
 /** A value typed in a line's right: no box till pointed at or typed in. */
-const TYPE_IN = "no-ring h-8 w-44 min-w-0 rounded-md bg-transparent px-2 text-right text-sm outline-none placeholder:text-ink-3 hover:bg-wash focus:bg-fill";
+const TYPE_IN = "no-ring h-8 w-44 min-w-0 rounded-md bg-transparent px-2 text-right text-sm outline-none placeholder:text-ink-3 hover:g-picked focus:bg-fill";
 const POPUP = "g-unfold glass thick float rounded-lg p-1.5 text-ink outline-none";
 
 /** The agents a role may be at machine (""; the host): those it runs and has on, the host's
@@ -182,7 +182,7 @@ export function RoleFold({ role, gone }: { role: Role; gone: () => void }) {
               if (o && r) setUp(r.top + r.height / 2 > window.innerHeight / 2);
             }}
           >
-            <Menu.Trigger ref={modelKey} aria-label={t("composer.model")} className="g-press -mr-1 flex h-8 min-w-0 cursor-default items-center gap-1 rounded-md px-2 text-sm text-ink-2 outline-none hover:bg-wash data-popup-open:bg-wash">
+            <Menu.Trigger ref={modelKey} aria-label={t("composer.model")} className="g-press -mr-1 flex h-8 min-w-0 cursor-default items-center gap-1 rounded-md px-2 text-sm text-ink-2 outline-none hover:g-picked data-popup-open:g-picked">
               <span className="min-w-0 truncate">{v.name || roleModel(role, asked?.models)}</span>
               <ChevronDown size={14} className="shrink-0 text-ink-4" />
             </Menu.Trigger>
@@ -222,7 +222,7 @@ function SureText({ label, sure, run }: { label: string; sure: string; run: () =
     return () => clearTimeout(timer);
   }, [armed]);
   return (
-    <button type="button" onClick={() => (armed ? (setArmed(false), run()) : setArmed(true))} onBlur={() => setArmed(false)} className={cn("g-press h-8 rounded-md px-2.5 text-sm pointer-coarse:h-10", armed ? "bg-fill text-err" : "text-ink-3 hover:bg-wash hover:text-ink-2")}>
+    <button type="button" onClick={() => (armed ? (setArmed(false), run()) : setArmed(true))} onBlur={() => setArmed(false)} className={cn("g-press h-8 rounded-md px-2.5 text-sm pointer-coarse:h-10", armed ? "bg-fill text-err" : "text-ink-3 hover:g-picked hover:text-ink-2")}>
       {armed ? sure : label}
     </button>
   );

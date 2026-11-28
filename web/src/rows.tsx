@@ -67,7 +67,7 @@ export function Field({ label, children, onClick, open }: { label: ReactNode; ch
     </>
   );
   return onClick ? (
-    <button type="button" onClick={onClick} aria-expanded={open} className="g-press -mx-2 flex min-h-11 items-center gap-3 rounded-md px-2 text-left hover:bg-wash">
+    <button type="button" onClick={onClick} aria-expanded={open} className="g-press -mx-2 flex min-h-11 items-center gap-3 rounded-md px-2 text-left hover:g-picked">
       {body}
     </button>
   ) : (

@@ -33,7 +33,7 @@ export const errText = (e: unknown) => {
   return e instanceof Error ? e.message : String(e);
 };
 
-const toastKey = "g-press ml-1 h-7 shrink-0 rounded-full bg-fill px-3 text-xs font-medium hover:bg-fill-2";
+const toastKey = "g-press ml-1 h-7 shrink-0 rounded-full bg-fill px-3 text-xs font-medium hover:g-picked";
 
 /** Progress ring with the percentage inset (spins while the total size is unknown); a visually
  *  hidden <progress> carries the semantics for assistive technology. */

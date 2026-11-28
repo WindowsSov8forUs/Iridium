@@ -608,7 +608,7 @@ function Empty({ below, onSheet, onMe, onSide }: { below: number; onSheet?: () =
         {onSheet ? (
           <div className={PICK}>
             {/* Where the attach key is: the file browser (kumo, 2026-11-25). The words: the sheet. */}
-            <FileBrowserTrigger place={{ machine: "", path: "" }} aria-label={t("browse.title")} className={cn(PICK_KEY, "g-press rounded-md hover:bg-fill hover:text-ink")}>
+            <FileBrowserTrigger place={{ machine: "", path: "" }} aria-label={t("browse.title")} className={cn(PICK_KEY, "g-press rounded-md hover:g-picked hover:text-ink")}>
               <FolderOpen size={17} />
             </FileBrowserTrigger>
             <button type="button" onClick={onSheet} className={cn(PICK_WORDS, "cursor-text text-left")}>
@@ -630,7 +630,7 @@ function Empty({ below, onSheet, onMe, onSide }: { below: number; onSheet?: () =
       <div data-app-drag className="absolute inset-x-0 top-0 z-2 flex h-12 items-center justify-end pr-2 pointer-coarse:h-13">
         {/* A phone's key to its sheet, where a chat's bar has it. */}
         {onSheet && (
-          <button type="button" aria-label={t("nav.sidebar")} onClick={onSheet} className="g-press ml-2 flex items-center gap-2.5 rounded-md p-2 hover:bg-fill">
+          <button type="button" aria-label={t("nav.sidebar")} onClick={onSheet} className="g-press ml-2 flex items-center gap-2.5 rounded-md p-2 hover:g-picked">
             <IrMark size={18} className="text-ink" />
             <span className="text-base font-semibold">Iridium</span>
           </button>
@@ -648,7 +648,7 @@ function Empty({ below, onSheet, onMe, onSide }: { below: number; onSheet?: () =
         )}
         {(
           <Menu.Root>
-            <Menu.Trigger render={<button type="button" aria-label={t("top.more")} className="g-press grid size-8 place-items-center rounded-md text-ink-2 hover:bg-fill hover:text-ink data-popup-open:bg-fill pointer-coarse:size-10" />}>
+            <Menu.Trigger render={<button type="button" aria-label={t("top.more")} className="g-press grid size-8 place-items-center rounded-md text-ink-2 hover:g-picked hover:text-ink data-popup-open:g-picked pointer-coarse:size-10" />}>
               <Ellipsis size={17} />
             </Menu.Trigger>
             <MenuPortal>

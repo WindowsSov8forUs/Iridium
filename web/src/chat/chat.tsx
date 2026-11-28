@@ -232,14 +232,14 @@ const Bar = memo(function Bar({ s, onSheet, onMe, onSide, onBack, recordOnly }: 
       <div className="flex h-12 items-center gap-1 pr-2 pl-2 pointer-coarse:h-13">
         <div className="flex min-w-0 flex-1 items-center gap-2.5 pl-2">
           {onBack && (
-            <button type="button" aria-label={t("nav.back")} onClick={onBack} className="g-press -ml-1 grid size-8 shrink-0 place-items-center rounded-md text-ink-2 hover:bg-fill hover:text-ink pointer-coarse:size-10">
+            <button type="button" aria-label={t("nav.back")} onClick={onBack} className="g-press -ml-1 grid size-8 shrink-0 place-items-center rounded-md text-ink-2 hover:g-picked hover:text-ink pointer-coarse:size-10">
               <ArrowLeft size={17} />
             </button>
           )}
           {s && (
             <>
               {onSheet && !onBack && (
-                <button type="button" aria-label={t("nav.sidebar")} onClick={onSheet} className={cn("g-press -m-2 grid place-items-center rounded-md p-2 hover:bg-fill", late)}>
+                <button type="button" aria-label={t("nav.sidebar")} onClick={onSheet} className={cn("g-press -m-2 grid place-items-center rounded-md p-2 hover:g-picked", late)}>
                   <IrMark size={18} className="text-ink" />
                 </button>
               )}
@@ -283,7 +283,7 @@ const Bar = memo(function Bar({ s, onSheet, onMe, onSide, onBack, recordOnly }: 
               <Tip label={t("top.more")} side="bottom">
                 <Menu.Trigger
                   render={
-                    <button ref={more} type="button" aria-label={t("top.more")} {...moreAhead} className={cn("g-press grid size-8 place-items-center rounded-md text-ink-2 hover:bg-fill hover:text-ink data-popup-open:bg-fill pointer-coarse:size-10", late)}>
+                    <button ref={more} type="button" aria-label={t("top.more")} {...moreAhead} className={cn("g-press grid size-8 place-items-center rounded-md text-ink-2 hover:g-picked hover:text-ink data-popup-open:g-picked pointer-coarse:size-10", late)}>
                       <Ellipsis size={17} />
                     </button>
                   }
@@ -334,7 +334,7 @@ function FaceKey({ s, stack, solo, className, ...rest }: { s: Session; stack?: {
     <Popover.Root open={open} onOpenChange={setOpen}>
       <Popover.Trigger
         render={
-          <button {...rest} type="button" aria-label={titleOf(s)} className={cn("g-press -m-1 grid place-items-center rounded-full p-1 hover:bg-fill data-popup-open:bg-fill", className)}>
+          <button {...rest} type="button" aria-label={titleOf(s)} className={cn("g-press -m-1 grid place-items-center rounded-full p-1 hover:g-picked data-popup-open:g-picked", className)}>
             {face}
           </button>
         }

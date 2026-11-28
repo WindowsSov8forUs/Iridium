@@ -23,7 +23,7 @@ export const personaHead = (v?: string) => (v ?? "").trim().split("\n")[0]?.trim
 export function PersonaRow({ value, open, className }: { value?: string; open: () => void; className?: string }) {
   const head = personaHead(value);
   return (
-    <button type="button" onClick={open} className={cn("g-press -mx-1.5 flex min-h-10 items-center gap-3 rounded-md px-1.5 py-1 text-left hover:bg-fill", className)}>
+    <button type="button" onClick={open} className={cn("g-press -mx-1.5 flex min-h-10 items-center gap-3 rounded-md px-1.5 py-1 text-left hover:g-picked", className)}>
       <span className="shrink-0 text-sm">{t("profile.persona")}</span>
       <span className={cn("min-w-0 flex-1 truncate text-right text-sm", head ? "text-ink-2" : "text-ink-3")}>{head || t("profile.personaNone")}</span>
       <ChevronRight size={15} className="shrink-0 text-ink-4" />
@@ -42,7 +42,7 @@ export function HostPersonas({ take, className }: { take: (p: HostPersona) => vo
     <section className={cn("flex flex-col pt-3", className)}>
       <h3 className="m-0 mb-1 text-xs font-medium text-ink-3">{t("profile.personaImport")}</h3>
       {list.map((p) => (
-        <button key={`${p.machine ?? ""}\n${p.agent}\n${p.id}`} type="button" onClick={() => take(p)} className="g-press -mx-1.5 flex min-h-11 flex-col justify-center rounded-md px-1.5 py-1 text-left hover:bg-fill">
+        <button key={`${p.machine ?? ""}\n${p.agent}\n${p.id}`} type="button" onClick={() => take(p)} className="g-press -mx-1.5 flex min-h-11 flex-col justify-center rounded-md px-1.5 py-1 text-left hover:g-picked">
           <span className="flex w-full min-w-0 items-baseline gap-2">
             <span className="min-w-0 flex-1 truncate text-sm">{p.name}</span>
             {whence(p) && <span className="shrink-0 text-xs text-ink-3">{whence(p)}</span>}

@@ -635,7 +635,7 @@ function PasskeyRow({
     <Menu.Item
       key={d || "auto"}
       onClick={() => void set(d)}
-      className="flex min-h-8 cursor-default items-center gap-2.5 rounded-md px-2.5 py-1 text-base outline-none select-none data-highlighted:bg-fill pointer-coarse:min-h-11"
+      className="flex min-h-8 cursor-default items-center gap-2.5 rounded-md px-2.5 py-1 text-base outline-none select-none data-highlighted:g-picked pointer-coarse:min-h-11"
     >
       <Icon size={15} className="shrink-0 text-ink-2" />
       <span className="flex min-w-0 flex-1 flex-col">
@@ -653,7 +653,7 @@ function PasskeyRow({
         >
           <Menu.Trigger
             aria-label={t("passkey.device")}
-            className="g-press grid size-8 shrink-0 place-items-center rounded-lg bg-fill text-ink-2 outline-none hover:bg-fill-2 focus-visible:ring-2 focus-visible:ring-edge data-popup-open:bg-fill-2 data-popup-open:text-ink"
+            className="g-press grid size-8 shrink-0 place-items-center rounded-lg bg-fill text-ink-2 outline-none hover:g-picked focus-visible:ring-2 focus-visible:ring-edge data-popup-open:g-picked data-popup-open:text-ink"
           >
             <Mark size={16} />
           </Menu.Trigger>

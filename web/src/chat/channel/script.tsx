@@ -314,7 +314,7 @@ const LABEL = "flex flex-col gap-1.5 py-1.5 text-sm";
 /** A chip that is pressed in or out (an agent called, a sender, an event). */
 function Chip({ on, onClick, children }: { on: boolean; onClick: () => void; children: ReactNode }) {
   return (
-    <button type="button" aria-pressed={on} onClick={onClick} className={cn("g-press flex h-7 max-w-full min-w-0 items-center gap-1.5 rounded-full px-2.5 text-sm pointer-coarse:h-9", on ? "bg-ink text-on-ink" : "bg-fill text-ink-2 hover:bg-fill-2")}>
+    <button type="button" aria-pressed={on} onClick={onClick} className={cn("g-press flex h-7 max-w-full min-w-0 items-center gap-1.5 rounded-full px-2.5 text-sm pointer-coarse:h-9", on ? "bg-ink text-on-ink" : "bg-fill text-ink-2 hover:g-picked")}>
       {children}
     </button>
   );

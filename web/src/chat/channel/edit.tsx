@@ -194,7 +194,7 @@ export function SelfEdit({ back }: { back?: () => void }) {
   );
 }
 
-const KEY = "g-press flex h-7 shrink-0 items-center gap-1.5 rounded-md bg-fill px-2.5 text-sm hover:bg-fill-2 disabled:opacity-50 pointer-coarse:h-9";
+const KEY = "g-press flex h-7 shrink-0 items-center gap-1.5 rounded-md bg-fill px-2.5 text-sm hover:g-picked disabled:opacity-50 pointer-coarse:h-9";
 
 /** The role the session is kept as (docs/channels.md "角色"): none, 存为角色 (its card, model
  *  and effort kept to start sessions as); one, its name, 更新角色 (taken from the session
@@ -286,7 +286,7 @@ function Memories({ session, done }: { session: string; done: () => void }) {
                 aria-label={t(sure === m.id ? "profile.forgetSure" : "profile.forget")}
                 onClick={() => forget(m.id)}
                 onBlur={() => setSure(null)}
-                className={cn("g-press grid size-7 shrink-0 place-items-center rounded-md hover:bg-fill pointer-coarse:size-9", sure === m.id ? "bg-fill text-err" : "text-ink-3 hover:text-ink")}
+                className={cn("g-press grid size-7 shrink-0 place-items-center rounded-md hover:g-picked pointer-coarse:size-9", sure === m.id ? "bg-fill text-err" : "text-ink-3 hover:text-ink")}
               >
                 <Trash2 size={14} />
               </button>

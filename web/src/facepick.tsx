@@ -122,7 +122,7 @@ export function FacePick({ label, preview, set, disabled, upload, still }: { lab
             {shown === "emoji" ? (
               <>
                 {EMOJI.map((e) => (
-                  <button key={e} type="button" disabled={off} onClick={() => void give(e)} className="g-press grid size-8 place-items-center rounded-md text-[18px] leading-none hover:bg-fill pointer-coarse:size-10">
+                  <button key={e} type="button" disabled={off} onClick={() => void give(e)} className="g-press grid size-8 place-items-center rounded-md text-[18px] leading-none hover:g-picked pointer-coarse:size-10">
                     {e}
                   </button>
                 ))}
@@ -142,11 +142,11 @@ export function FacePick({ label, preview, set, disabled, upload, still }: { lab
             ) : (
               <>
                 {COLOURS.map((c) => (
-                  <button key={c} type="button" disabled={off} aria-label={c} onClick={() => void give(c)} className="g-press grid size-8 place-items-center rounded-md hover:bg-fill pointer-coarse:size-10">
+                  <button key={c} type="button" disabled={off} aria-label={c} onClick={() => void give(c)} className="g-press grid size-8 place-items-center rounded-md hover:g-picked pointer-coarse:size-10">
                     <span className="size-5 rounded-full shadow-[inset_0_0_0_0.5px_var(--edge)]" style={{ background: c }} />
                   </button>
                 ))}
-                <label className={cn("g-press relative grid size-8 cursor-pointer place-items-center rounded-md text-ink-2 hover:bg-fill hover:text-ink pointer-coarse:size-10", off && "pointer-events-none opacity-40")} aria-label={t("profile.colourOther")}>
+                <label className={cn("g-press relative grid size-8 cursor-pointer place-items-center rounded-md text-ink-2 hover:g-picked hover:text-ink pointer-coarse:size-10", off && "pointer-events-none opacity-40")} aria-label={t("profile.colourOther")}>
                   <span className="size-5 rounded-full shadow-[inset_0_0_0_0.5px_var(--edge)]" style={{ background: "conic-gradient(#e5484d, #f5d90a, #46a758, #0090ff, #8e4ec6, #e5484d)" }} />
                   <input ref={other} type="color" defaultValue="#2f4f6f" disabled={off} className="absolute inset-0 size-full cursor-pointer opacity-0" />
                 </label>

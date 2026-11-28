@@ -111,7 +111,7 @@ export function WorkKey({ id }: { id: string }) {
       <Tip label={label} side="bottom">
         <Menu.Trigger
           render={
-            <button type="button" aria-label={`${label} ${ws.length}`} className="g-fade g-press flex h-8 items-center gap-1 rounded-md px-2 text-ink-2 hover:bg-fill hover:text-ink data-popup-open:bg-fill pointer-coarse:h-10">
+            <button type="button" aria-label={`${label} ${ws.length}`} className="g-fade g-press flex h-8 items-center gap-1 rounded-md px-2 text-ink-2 hover:g-picked hover:text-ink data-popup-open:g-picked pointer-coarse:h-10">
               <span className="flex items-center">
                 {faces.map((w, i) => (
                   <span key={w.a.session} className="relative grid rounded-full ring-2 ring-paper" style={{ marginLeft: i ? -5 : 0, zIndex: 3 - i }}>
@@ -183,7 +183,7 @@ function StopSure({ label, run }: { label: string; run: () => Promise<unknown> }
         void run().finally(() => setBusy(false));
       }}
       onBlur={() => setArmed(false)}
-      className={cn("g-press grid h-6 shrink-0 place-items-center rounded-md text-xs outline-none disabled:opacity-40 pointer-coarse:h-8", armed ? "bg-fill px-2 text-err" : "w-6 text-ink-3 hover:bg-fill hover:text-ink pointer-coarse:w-8")}
+      className={cn("g-press grid h-6 shrink-0 place-items-center rounded-md text-xs outline-none disabled:opacity-40 pointer-coarse:h-8", armed ? "bg-fill px-2 text-err" : "w-6 text-ink-3 hover:g-picked hover:text-ink pointer-coarse:w-8")}
     >
       {armed ? t("bar.sure") : <Square size={10} fill="currentColor" />}
     </button>
@@ -233,7 +233,7 @@ function Group({ w, now, since, may, stage, jump, record }: { w: Worker<AgentRow
         )}
         {replying && jump ? (
           <Tip label={t("bar.locate")} side="top">
-            <Menu.Item aria-label={t("bar.locate")} onClick={jump} className="g-press grid size-6 shrink-0 place-items-center rounded-md text-ink-3 outline-none data-highlighted:bg-fill data-highlighted:text-ink pointer-coarse:size-8">
+            <Menu.Item aria-label={t("bar.locate")} onClick={jump} className="g-press grid size-6 shrink-0 place-items-center rounded-md text-ink-3 outline-none data-highlighted:g-picked data-highlighted:text-ink pointer-coarse:size-8">
               <LocateFixed size={13} aria-hidden />
             </Menu.Item>
           </Tip>

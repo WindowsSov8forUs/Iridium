@@ -27,7 +27,7 @@ export { reactionLine, recalls } from "./reactions";
  *  bubble with a face beside it (left, right), its reactions under the bubble. */
 export type Act = { channel: string; seq?: number; key?: BlockOf; may: boolean; side?: "left" | "right" };
 
-const ITEM = "flex h-8 cursor-default items-center gap-2.5 rounded-md px-2.5 text-base outline-none select-none data-highlighted:bg-fill pointer-coarse:h-9";
+const ITEM = "flex h-8 cursor-default items-center gap-2.5 rounded-md px-2.5 text-base outline-none select-none data-highlighted:g-picked pointer-coarse:h-9";
 const POPUP = "g-unfold glass thick float rounded-lg text-ink outline-none";
 
 /** act's number, as given or as its block is known; and what the server is to be told it is by. */
@@ -60,7 +60,7 @@ export function ReactRows({ act }: { act: Act }) {
   if (!act.may || !id) return null;
   const has = (e: string) => list.some((r) => r.emoji === e && r.users.some(mine));
   const key = (e: string) => (
-    <Menu.Item key={e} onClick={() => toggle(act, id, e, has(e))} aria-label={e} aria-pressed={has(e)} className={cn("grid size-8 cursor-default place-items-center rounded-md text-md leading-none outline-none select-none data-highlighted:bg-fill pointer-coarse:size-10", has(e) && "bg-fill-2")}>
+    <Menu.Item key={e} onClick={() => toggle(act, id, e, has(e))} aria-label={e} aria-pressed={has(e)} className={cn("grid size-8 cursor-default place-items-center rounded-md text-md leading-none outline-none select-none data-highlighted:g-picked pointer-coarse:size-10", has(e) && "bg-fill-2")}>
       {e}
     </Menu.Item>
   );
@@ -70,7 +70,7 @@ export function ReactRows({ act }: { act: Act }) {
       <div className="grid grid-cols-6 justify-items-center">
         {recent.slice(0, ROW - 1).map(key)}
         <Menu.SubmenuRoot>
-          <Menu.SubmenuTrigger aria-label={t("top.more")} className="grid size-8 cursor-default place-items-center rounded-md text-ink-2 outline-none select-none data-highlighted:bg-fill data-popup-open:bg-fill pointer-coarse:size-10">
+          <Menu.SubmenuTrigger aria-label={t("top.more")} className="grid size-8 cursor-default place-items-center rounded-md text-ink-2 outline-none select-none data-highlighted:g-picked data-popup-open:g-picked pointer-coarse:size-10">
             <SmilePlus size={17} />
           </Menu.SubmenuTrigger>
           <MenuPortal>

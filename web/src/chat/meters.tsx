@@ -127,7 +127,7 @@ export function ContextRing({ session, summary, tokens, open, onOpenChange, comp
       <Tip label={label}>
         <Popover.Trigger
           render={
-            <button type="button" aria-label={label} className={cn("g-press flex shrink-0 items-center gap-1.5 rounded-md text-xs text-ink-3 tabular-nums hover:bg-fill hover:text-ink-2 data-popup-open:bg-fill", compact ? "-my-1 h-6 px-1 pointer-coarse:h-8" : "h-7 px-1.5 pointer-coarse:h-9")}>
+            <button type="button" aria-label={label} className={cn("g-press flex shrink-0 items-center gap-1.5 rounded-md text-xs text-ink-3 tabular-nums hover:g-picked hover:text-ink-2 data-popup-open:g-picked", compact ? "-my-1 h-6 px-1 pointer-coarse:h-8" : "h-7 px-1.5 pointer-coarse:h-9")}>
               <Ring pct={pct} size={compact ? 13 : 16} />
               {!phone && `${pct}%`}
             </button>
@@ -281,7 +281,7 @@ export function QuotaBars({ agent, machine, live, using, open, onOpenChange, com
       <Tip label={title}>
         <Popover.Trigger
           render={
-            <button type="button" aria-label={label} {...hold} className={cn("g-press flex shrink-0 items-center rounded-md select-none hover:bg-fill data-popup-open:bg-fill [-webkit-touch-callout:none]", compact ? "-my-1 h-6 px-1 pointer-coarse:h-8" : "h-7 px-1.5 pointer-coarse:h-9")}>
+            <button type="button" aria-label={label} {...hold} className={cn("g-press flex shrink-0 items-center rounded-md select-none hover:g-picked data-popup-open:g-picked [-webkit-touch-callout:none]", compact ? "-my-1 h-6 px-1 pointer-coarse:h-8" : "h-7 px-1.5 pointer-coarse:h-9")}>
               {!windows.length ? (
                 <span className={cn("text-xs text-ink-3 tabular-nums transition-opacity", stale && "opacity-50")}>{balance.map((b) => money(b.currency, b.total)).join(" · ")}</span>
               ) : phone ? (
@@ -359,7 +359,7 @@ export function QuotaBars({ agent, machine, live, using, open, onOpenChange, com
             {t("quota.read", { ago: ago(q.at) })}
             {idle && ` · ${t("quota.idle")}`}
           </p>
-          <button type="button" onClick={() => toUsage()} className="g-press -my-1 -mr-1.5 flex shrink-0 items-center gap-0.5 rounded-md px-1.5 py-1 text-xs text-ink-2 hover:bg-fill hover:text-ink">
+          <button type="button" onClick={() => toUsage()} className="g-press -my-1 -mr-1.5 flex shrink-0 items-center gap-0.5 rounded-md px-1.5 py-1 text-xs text-ink-2 hover:g-picked hover:text-ink">
             {t("quota.stats")}
             <ChevronRight size={12} />
           </button>
@@ -422,7 +422,7 @@ export function ModeKey({ mode, open, onOpenChange }: { mode: ReturnType<typeof 
       <Tip label={t("composer.mode")}>
         <Menu.Trigger
           render={
-            <button type="button" aria-label={`${t("composer.mode")}: ${label}`} className="g-press flex h-7 min-w-0 shrink-0 items-center gap-1 rounded-md px-2 text-xs whitespace-nowrap text-ink-3 hover:bg-fill hover:text-ink data-popup-open:bg-fill pointer-coarse:h-9">
+            <button type="button" aria-label={`${t("composer.mode")}: ${label}`} className="g-press flex h-7 min-w-0 shrink-0 items-center gap-1 rounded-md px-2 text-xs whitespace-nowrap text-ink-3 hover:g-picked hover:text-ink data-popup-open:g-picked pointer-coarse:h-9">
               {marked ? (
                 <ModeMark key={mode.now} agent={mode.agent} id={mode.now} size={16} className="g-fade shrink-0" />
               ) : (
@@ -440,7 +440,7 @@ export function ModeKey({ mode, open, onOpenChange }: { mode: ReturnType<typeof 
           <Menu.Popup finalFocus={false} className="g-unfold glass thick float min-w-52 rounded-lg p-1.5 text-ink outline-none">
             <Menu.RadioGroup value={mode.now} onValueChange={(v) => void mode.set(v as string)} className="g-stagger flex flex-col">
               {mode.modes.map((m, i) => (
-                <Menu.RadioItem key={m.id} value={m.id} closeOnClick style={{ "--i": i } as CSSProperties} className="flex h-8 cursor-default items-center gap-2.5 rounded-md pr-2 pl-2.5 text-base outline-none select-none data-highlighted:bg-fill pointer-coarse:h-9">
+                <Menu.RadioItem key={m.id} value={m.id} closeOnClick style={{ "--i": i } as CSSProperties} className="flex h-8 cursor-default items-center gap-2.5 rounded-md pr-2 pl-2.5 text-base outline-none select-none data-highlighted:g-picked pointer-coarse:h-9">
                   <ModeMark agent={mode.agent} id={m.id} size={16} className="shrink-0 text-ink-3" />
                   <span className="flex-1">{modeName(m)}</span>
                   <Menu.RadioItemIndicator className="text-ink">
@@ -653,7 +653,7 @@ export function featKeys(keys: AttachedKey[], press: (next: AttachedKey, want: R
         aria-label={name}
         disabled={feat.disabled}
         onClick={() => cycle && press(cycle.next, cycle.want)}
-        className={cn("g-press grid size-7 shrink-0 place-items-center rounded-md transition-colors duration-(--dur-2) disabled:opacity-40 pointer-coarse:size-10", feat.pressed ? "bg-fill text-[#ff4a17] hover:bg-fill-2" : "text-ink-4 hover:bg-fill hover:text-ink-2")}
+        className={cn("g-press grid size-7 shrink-0 place-items-center rounded-md transition-colors duration-(--dur-2) disabled:opacity-40 pointer-coarse:size-10", feat.pressed ? "bg-fill text-[#ff4a17] hover:g-picked" : "text-ink-4 hover:g-picked hover:text-ink-2")}
       >
         <span key={cur?.press ?? ""} className="g-pop grid place-items-center">
           <KeyMark icon={cur?.icon ?? feat.icon} size={16} className={cn("transition-transform duration-(--dur-2) ease-(--ease-spring)", feat.pressed && "scale-110")} />
@@ -760,7 +760,7 @@ export function ModelKey({ s, open, onOpenChange }: { s: LiveSession; open?: boo
         <Menu.Trigger
           disabled={!models.length}
           render={
-            <button type="button" aria-label={`${t("composer.model")}: ${label}${level ? ` · ${levelName(level)}` : ""}${on.length ? ` · ${name}` : ""}`} className="g-press flex h-7 min-w-0 items-center gap-1 rounded-md px-2 text-xs text-ink-3 hover:bg-fill hover:text-ink data-popup-open:bg-fill disabled:hover:bg-transparent pointer-coarse:h-9">
+            <button type="button" aria-label={`${t("composer.model")}: ${label}${level ? ` · ${levelName(level)}` : ""}${on.length ? ` · ${name}` : ""}`} className="g-press flex h-7 min-w-0 items-center gap-1 rounded-md px-2 text-xs text-ink-3 hover:g-picked hover:text-ink data-popup-open:g-picked disabled:hover:bg-transparent pointer-coarse:h-9">
               {/* No icon: the model's name says what this is. */}
               <span key={label} className="g-fade truncate">
                 {label}
@@ -828,7 +828,7 @@ export function ModelList({ models, value, pickModel, levels, level, setEffort, 
                 <div className="truncate px-2.5 pt-2 pb-0.5 text-xs text-ink-3 select-none first:pt-1">{m.group}</div>
               )}
               {/* A pick closes the menu (Base UI keeps a radio item's open by default). */}
-              <Menu.RadioItem value={m.value} closeOnClick style={{ "--i": i } as CSSProperties} className="flex min-h-8 cursor-default items-center gap-2.5 rounded-md pr-2 pl-2.5 text-base outline-none select-none data-highlighted:bg-fill pointer-coarse:min-h-11">
+              <Menu.RadioItem value={m.value} closeOnClick style={{ "--i": i } as CSSProperties} className="flex min-h-8 cursor-default items-center gap-2.5 rounded-md pr-2 pl-2.5 text-base outline-none select-none data-highlighted:g-picked pointer-coarse:min-h-11">
                 {/* The name alone: no model's blurb under it (the user, 2026-11-06). */}
                 <span className="min-w-0 flex-1 truncate py-1">{m.name}</span>
                 <Menu.RadioItemIndicator className="text-ink">

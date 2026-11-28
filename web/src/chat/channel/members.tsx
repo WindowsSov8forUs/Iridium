@@ -35,7 +35,7 @@ import { fromOf, hasMore, recvLabel, toggle, withFrom } from "./scripts";
 import { CARD_POP, ProfileCard, type CardKey } from "./profilecard";
 import { Deeper, Paged, usePages } from "./pages";
 
-const ITEM = "flex h-8 cursor-default items-center gap-2.5 rounded-md px-2.5 text-base outline-none select-none data-highlighted:bg-fill data-popup-open:bg-fill pointer-coarse:h-9";
+const ITEM = "flex h-8 cursor-default items-center gap-2.5 rounded-md px-2.5 text-base outline-none select-none data-highlighted:g-picked data-popup-open:g-picked pointer-coarse:h-9";
 const POPUP = "g-unfold glass thick float rounded-lg text-ink outline-none";
 const BUSY = new Set(["running", "compacting", "starting", "waiting"]);
 
@@ -84,7 +84,7 @@ export function AgentFace({ channel, a, call, record, may, talk, size = 28 }: { 
           setMenuAt({ x: e.clientX, y: roomBelow(e.clientY) });
         }}
         style={{ width: size, height: size }}
-        className="g-press grid shrink-0 place-items-center rounded-full bg-fill select-none hover:bg-fill-2 [-webkit-touch-callout:none]"
+        className="g-press grid shrink-0 place-items-center rounded-full bg-fill select-none hover:g-picked [-webkit-touch-callout:none]"
       >
         {/* The lamp on the round face's own lower right edge, whatever is drawn in it (a logo is
             smaller than the face). */}
@@ -174,7 +174,7 @@ function Pick({ icon, label, now, value, options, set, i }: { icon: ReactNode; l
         {options.map((o, j) => (
           <div key={o.value} className="contents">
             {o.group && o.group !== options[j - 1]?.group && <div className="truncate px-2.5 pt-2 pb-0.5 text-xs text-ink-3 select-none first:pt-1">{o.group}</div>}
-            <Menu.RadioItem value={o.value} closeOnClick style={{ "--i": j } as CSSProperties} className="flex min-h-8 cursor-default items-center gap-2.5 rounded-md pr-2 pl-2.5 text-base outline-none select-none data-highlighted:bg-fill pointer-coarse:min-h-11">
+            <Menu.RadioItem value={o.value} closeOnClick style={{ "--i": j } as CSSProperties} className="flex min-h-8 cursor-default items-center gap-2.5 rounded-md pr-2 pl-2.5 text-base outline-none select-none data-highlighted:g-picked pointer-coarse:min-h-11">
               {o.mark}
               <span className="min-w-0 flex-1 truncate py-1">{o.label}</span>
               <Menu.RadioItemIndicator className="text-ink">

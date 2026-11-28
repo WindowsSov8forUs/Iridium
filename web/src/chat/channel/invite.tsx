@@ -57,7 +57,7 @@ function Points({ fig }: { fig: Fig }) {
   return null;
 }
 
-export const ITEM = "flex h-8 cursor-default items-center gap-2.5 rounded-md px-2.5 text-base outline-none select-none data-highlighted:bg-fill data-popup-open:bg-fill pointer-coarse:h-9";
+export const ITEM = "flex h-8 cursor-default items-center gap-2.5 rounded-md px-2.5 text-base outline-none select-none data-highlighted:g-picked data-popup-open:g-picked pointer-coarse:h-9";
 export const POPUP = "g-unfold glass thick float rounded-lg text-ink outline-none";
 
 /** How many agents a channel holds (internal/server MaxAgents). */
@@ -138,19 +138,19 @@ export function AddAgents({ id, wake, setWake, done, apps }: { id: string; wake:
         // As wide as the menu is without it: the row scrolls, it does not widen the menu.
         <div className="no-bar mb-1 flex w-0 min-w-full gap-1 overflow-x-auto">
           {host && (
-            <button type="button" aria-pressed={picked === ""} onClick={() => setPicked("")} className={cn("g-press flex h-7 shrink-0 items-center gap-1.5 rounded-md px-2 text-sm text-ink-2 outline-none select-none hover:bg-fill disabled:opacity-40 disabled:grayscale aria-pressed:bg-fill aria-pressed:text-ink pointer-coarse:h-9")}>
+            <button type="button" aria-pressed={picked === ""} onClick={() => setPicked("")} className={cn("g-press flex h-7 shrink-0 items-center gap-1.5 rounded-md px-2 text-sm text-ink-2 outline-none select-none hover:g-picked disabled:opacity-40 disabled:grayscale aria-pressed:g-picked aria-pressed:text-ink pointer-coarse:h-9")}>
               <MachineFace m={host} size={14} />
               <span className="max-w-32 truncate">{t("term.local")}</span>
             </button>
           )}
           {apps && (
-            <button type="button" aria-pressed={onApps} onClick={() => setPicked(APPS)} className={cn("g-press flex h-7 shrink-0 items-center gap-1.5 rounded-md px-2 text-sm text-ink-2 outline-none select-none hover:bg-fill disabled:opacity-40 disabled:grayscale aria-pressed:bg-fill aria-pressed:text-ink pointer-coarse:h-9")}>
+            <button type="button" aria-pressed={onApps} onClick={() => setPicked(APPS)} className={cn("g-press flex h-7 shrink-0 items-center gap-1.5 rounded-md px-2 text-sm text-ink-2 outline-none select-none hover:g-picked disabled:opacity-40 disabled:grayscale aria-pressed:g-picked aria-pressed:text-ink pointer-coarse:h-9")}>
               <UsersRound size={14} />
               <span className="max-w-32 truncate">{t("channel.app")}</span>
             </button>
           )}
           {others.map((x) => (
-            <button key={x.id} type="button" disabled={!x.online} aria-pressed={x.id === picked} onClick={() => setPicked(x.id)} className={cn("g-press flex h-7 shrink-0 items-center gap-1.5 rounded-md px-2 text-sm text-ink-2 outline-none select-none hover:bg-fill disabled:opacity-40 disabled:grayscale aria-pressed:bg-fill aria-pressed:text-ink pointer-coarse:h-9")}>
+            <button key={x.id} type="button" disabled={!x.online} aria-pressed={x.id === picked} onClick={() => setPicked(x.id)} className={cn("g-press flex h-7 shrink-0 items-center gap-1.5 rounded-md px-2 text-sm text-ink-2 outline-none select-none hover:g-picked disabled:opacity-40 disabled:grayscale aria-pressed:g-picked aria-pressed:text-ink pointer-coarse:h-9")}>
               <MachineFace m={x} size={14} />
               <span className="max-w-32 truncate">{x.name}</span>
             </button>

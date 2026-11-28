@@ -13,7 +13,7 @@ export function AssembledChip() {
       <button
         type="button"
         onClick={assembledFull}
-        className="g-press flex h-6 max-w-40 shrink-0 items-center gap-1.5 rounded-full bg-fill pr-2.5 pl-1 text-xs text-ink-2 hover:bg-fill-2 hover:text-ink"
+        className="g-press flex h-6 max-w-40 shrink-0 items-center gap-1.5 rounded-full bg-fill pr-2.5 pl-1 text-xs text-ink-2 hover:g-picked hover:text-ink"
       >
         {p.face ? (
           <img src={p.face} alt="" width={15} height={15} className="size-[15px] shrink-0 rounded-full object-cover" />

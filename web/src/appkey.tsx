@@ -127,7 +127,7 @@ export function AppName() {
             }
           : undefined
       }
-      className="-mx-1.5 min-w-0 truncate rounded-sm px-1.5 py-0.5 text-left text-base font-semibold tracking-[-0.01em] hover:bg-fill"
+      className="-mx-1.5 min-w-0 truncate rounded-sm px-1.5 py-0.5 text-left text-base font-semibold tracking-[-0.01em] hover:g-picked"
     >
       {name}
     </button>

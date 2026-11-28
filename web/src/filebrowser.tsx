@@ -301,7 +301,7 @@ function PathBar({ dir, machine, typed, onType, onVisit, inside }: {
                   onPointerDown={warm}
                   onFocus={warm}
                   onClick={() => !current && onVisit(folder)}
-                  className={cn("g-press flex h-7 items-center rounded-sm px-1.5 text-sm whitespace-nowrap focus-visible:-outline-offset-2 pointer-coarse:h-9", current ? "font-semibold text-ink" : "text-ink-2 hover:bg-fill-2")}
+                  className={cn("g-press flex h-7 items-center rounded-sm px-1.5 text-sm whitespace-nowrap focus-visible:-outline-offset-2 pointer-coarse:h-9", current ? "font-semibold text-ink" : "text-ink-2 hover:g-picked")}
                 >
                   {i === 0 && !parent(folder) ? label : label.slice(label.lastIndexOf("/") + 1)}
                 </button>
@@ -590,7 +590,7 @@ const FolderRow = memo(function FolderRow({ name, type, path, index, count, offs
           aria-label={name === ".." ? t("browse.up") : undefined}
           aria-current={selected || undefined}
           aria-keyshortcuts="Shift+F10"
-          className={cn(folderRowClass, "hover:bg-fill select-none aria-[current=true]:bg-fill aria-[current=true]:font-medium [-webkit-touch-callout:none]")}
+          className={cn(folderRowClass, "hover:g-picked select-none aria-[current=true]:g-picked aria-[current=true]:font-medium [-webkit-touch-callout:none]")}
           {...lp}
           onPointerEnter={warm}
           onPointerDown={(e) => {
@@ -643,7 +643,7 @@ function FilePreview({ file, dir, machine, title }: {
         <span className="shrink-0 text-xs text-ink-3 tabular-nums">{size(file.size)}</span>
         <Tip label={t("msg.download")}>
           <a
-            className="g-press grid size-8 shrink-0 place-items-center rounded-md text-ink-2 hover:bg-fill hover:text-ink pointer-coarse:size-10"
+            className="g-press grid size-8 shrink-0 place-items-center rounded-md text-ink-2 hover:g-picked hover:text-ink pointer-coarse:size-10"
             aria-label={t("msg.download")}
             {...fileDownload(machine, filePath, file.name)}
           >
@@ -654,7 +654,7 @@ function FilePreview({ file, dir, machine, title }: {
       <div className="min-h-0 flex-1 overflow-auto overscroll-contain" key={url}>
         {image ? <ImagePreview url={url} name={file.name} /> : kind === "pdf" ? (
           <div className="grid h-full place-items-center">
-            <a href={url} target="_blank" rel="noreferrer" className="g-press inline-flex items-center gap-2 rounded-md bg-fill px-3 py-2 text-sm hover:bg-fill-2">
+            <a href={url} target="_blank" rel="noreferrer" className="g-press inline-flex items-center gap-2 rounded-md bg-fill px-3 py-2 text-sm hover:g-picked">
               <ExternalLink size={15} />{t("msg.openTab")}
             </a>
           </div>

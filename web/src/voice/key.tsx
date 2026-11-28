@@ -91,7 +91,7 @@ export function VoiceDock({ side = "top", className }: { side?: "top" | "bottom"
   return (
     <span className={cn("g-pop flex shrink-0 items-center", className)}>
       <Tip label={v.muted ? t("voice.unmute") : t("voice.mute")} side={side}>
-        <button type="button" aria-label={v.muted ? t("voice.unmute") : t("voice.mute")} aria-pressed={v.muted} onClick={() => mute(!v.muted)} className={cn("g-press grid size-8 place-items-center rounded-md hover:bg-fill pointer-coarse:size-10", v.muted ? "text-err" : "text-ink-2 hover:text-ink")}>
+        <button type="button" aria-label={v.muted ? t("voice.unmute") : t("voice.mute")} aria-pressed={v.muted} onClick={() => mute(!v.muted)} className={cn("g-press grid size-8 place-items-center rounded-md hover:g-picked pointer-coarse:size-10", v.muted ? "text-err" : "text-ink-2 hover:text-ink")}>
           {v.muted ? <MicOff size={17} /> : <Mic size={17} />}
         </button>
       </Tip>
@@ -99,7 +99,7 @@ export function VoiceDock({ side = "top", className }: { side?: "top" | "bottom"
         <Tip label={group ? t("voice.inGroup", { name: group.name }) : t("voice.in")} side={side}>
           <Popover.Trigger
             render={
-              <button type="button" aria-label={t("voice.in")} className="g-press relative grid size-8 place-items-center rounded-md text-ink hover:bg-fill data-popup-open:bg-fill pointer-coarse:size-10">
+              <button type="button" aria-label={t("voice.in")} className="g-press relative grid size-8 place-items-center rounded-md text-ink hover:g-picked data-popup-open:g-picked pointer-coarse:size-10">
                 <AudioLines size={17} />
                 <span aria-hidden className={cn("absolute top-1.5 right-1.5 size-1.5 rounded-full pointer-coarse:top-2.5 pointer-coarse:right-2.5", v.status === "on" ? "bg-run" : "bg-need")} />
               </button>
@@ -126,7 +126,7 @@ export function VoiceDock({ side = "top", className }: { side?: "top" | "bottom"
               </li>
             ))}
           </ul>
-          <button type="button" onClick={() => (leave(), setOpen(false))} className="g-press mt-2 flex h-8 w-full items-center justify-center gap-1.5 rounded-md bg-fill text-sm text-err hover:bg-fill-2 pointer-coarse:h-10">
+          <button type="button" onClick={() => (leave(), setOpen(false))} className="g-press mt-2 flex h-8 w-full items-center justify-center gap-1.5 rounded-md bg-fill text-sm text-err hover:g-picked pointer-coarse:h-10">
             <PhoneOff size={15} />
             {t("voice.leave")}
           </button>

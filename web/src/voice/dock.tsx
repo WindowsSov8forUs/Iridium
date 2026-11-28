@@ -39,7 +39,7 @@ export function VoiceMark({ guild }: { guild: number }) {
   const here = v.room === String(guild) && v.status !== "off";
   return (
     <Tip label={t("voice.here", { n: there })} side="bottom">
-      <button type="button" disabled={here} aria-label={t("voice.here", { n: there })} onClick={(e) => (e.stopPropagation(), join(String(guild)))} className="g-pop g-press flex h-6 items-center gap-0.5 rounded-sm px-1 text-xs text-run tabular-nums hover:bg-fill-2 disabled:hover:bg-transparent pointer-coarse:h-8">
+      <button type="button" disabled={here} aria-label={t("voice.here", { n: there })} onClick={(e) => (e.stopPropagation(), join(String(guild)))} className="g-pop g-press flex h-6 items-center gap-0.5 rounded-sm px-1 text-xs text-run tabular-nums hover:g-picked disabled:hover:bg-transparent pointer-coarse:h-8">
         <AudioLines size={12} />
         {there}
       </button>

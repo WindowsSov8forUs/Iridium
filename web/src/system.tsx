@@ -98,7 +98,7 @@ export function UpdateItem({ manages, shown }: { manages: boolean; shown: boolea
           disabled={pct !== null || u.phase === "restarting"}
           onClick={() => setAsk(true)}
           aria-haspopup="dialog"
-          className="g-press -mx-1.5 flex min-h-10 w-[calc(100%+0.75rem)] items-center gap-3 rounded-md px-1.5 py-1 text-left hover:bg-fill disabled:hover:bg-transparent"
+          className="g-press -mx-1.5 flex min-h-10 w-[calc(100%+0.75rem)] items-center gap-3 rounded-md px-1.5 py-1 text-left hover:g-picked disabled:hover:bg-transparent"
         >
           <span className="flex min-w-0 flex-1 items-center gap-1.5 text-sm">
             <span className="size-1.5 shrink-0 rounded-full bg-err" aria-hidden />
@@ -150,7 +150,7 @@ export function SignOut() {
       (e) => toast(t("me.logout"), { error: true, description: errText(e) }),
     );
   return (
-    <button type="button" onClick={() => (sure ? out() : setSure(true))} onBlur={() => setSure(false)} className={cn("g-press -mr-1.5 mt-2 flex h-8 max-w-full items-center gap-1.5 self-end rounded-md px-2 text-sm hover:bg-fill hover:text-ink pointer-coarse:h-10", sure ? "text-ink" : "text-ink-3")}>
+    <button type="button" onClick={() => (sure ? out() : setSure(true))} onBlur={() => setSure(false)} className={cn("g-press -mr-1.5 mt-2 flex h-8 max-w-full items-center gap-1.5 self-end rounded-md px-2 text-sm hover:g-picked hover:text-ink pointer-coarse:h-10", sure ? "text-ink" : "text-ink-3")}>
       <LogOut size={14} className="shrink-0" />
       <span key={String(sure)} className="g-fade min-w-0 truncate">{sure ? t("me.logoutSure") : t("me.logout")}</span>
     </button>
