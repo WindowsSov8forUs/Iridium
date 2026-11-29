@@ -20,7 +20,8 @@ import (
 // event {type, seq, time, data} per line, the file zstd-compressed (session.vN.jsonl.zstd). Kept:
 // what you said (user/message of source "user"; a slash command you ran, command/run, with its
 // answer, command/done, as a local command's output), what the model said and thought and its
-// tool calls (assistant/message), tool results (tool/result), compaction (compaction/summary),
+// tool calls (assistant/message), tool results (tool/result), a tool called from code that gave
+// pictures (tool/ptc-dispatch), compaction (compaction/summary),
 // a turn stopped (turn/end aborted or interrupted) or failed (error, max-tokens). Skipped: the
 // user/messages dsh writes for the model (runtime and time snapshots, notices of a changed
 // permission or plan mode, the compaction's checkpoint), the system prompt, requests, steps, jobs
@@ -33,7 +34,7 @@ var dshName = regexp.MustCompile(`^session(\.v(\d+))?\.jsonl(\.zstd?)?$`)
 // dshKept is the events that give blocks; others are not parsed.
 var dshKept = map[string]bool{
 	"user/message": true, "assistant/message": true, "tool/result": true, "turn/end": true,
-	"compaction/summary": true, "command/run": true, "command/done": true,
+	"compaction/summary": true, "command/run": true, "command/done": true, "tool/ptc-dispatch": true,
 }
 
 var dshPrefix = []byte(`{"type":"`)
@@ -87,6 +88,10 @@ type dshData struct {
 	Args      string `json:"args"`
 	Kind      string `json:"kind"`
 	Text      string `json:"text"`
+	// tool/ptc-dispatch: a tool called from code (run_code), its result (content) beside it
+	SubCallID string          `json:"subCallId"`
+	Arguments json.RawMessage `json:"arguments"`
+	IsError   bool            `json:"isError"`
 }
 
 type dshContent struct {
@@ -192,6 +197,18 @@ func dshBlocks(off int64, raw []byte, max int, sources Sources) []api.Block {
 		}
 		text, n := clip(joined(d.Message.Content), max)
 		add(api.Block{Kind: api.BlockKindResult, ID: d.Message.ToolCallID, Text: text, Length: n, Error: d.Message.IsError, Images: pictures(d.Message.Content, max < 0)})
+	case "tool/ptc-dispatch":
+		// A call from code (run_code calling tools.read_image) is a step of its own only when it
+		// gave pictures: run_code's own result has only what the code printed, so the pictures
+		// are here or nowhere (otae-c, 2026-11-28: a remote dsh's read_image showed none).
+		imgs := pictures(d.Content, max < 0)
+		if len(imgs) == 0 || d.SubCallID == "" {
+			break
+		}
+		in, n := clip(dshArguments(d.Arguments), max)
+		add(api.Block{Kind: api.BlockKindTool, ID: d.SubCallID, Name: d.Name, Input: in, Length: n})
+		text, tn := clip(joined(d.Content), max)
+		add(api.Block{Kind: api.BlockKindResult, ID: d.SubCallID, Text: text, Length: tn, Error: d.IsError, Images: imgs})
 	case "compaction/summary":
 		text, n := clip(joined(d.Summary), max)
 		b := api.Block{Kind: api.BlockKindSystem, Event: api.SystemEventCompact, Text: text, Length: n}

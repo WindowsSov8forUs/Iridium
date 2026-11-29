@@ -134,6 +134,8 @@ func TestDshEvents(t *testing.T) {
 		{line("turn/end", `{"turn":1,"reason":{"kind":"completed"}}`), ""},
 		{line("compaction/summary", `{"compactionId":"c","turn":3,"summary":[{"type":"text","text":"s"}]}`), "system:compact"},
 		{line("request/header", `{"header":{}}`), ""},
+		{line("tool/ptc-dispatch", `{"subCallId":"r:ptc:1","name":"pwsh","arguments":{"command":"ls"},"isError":false,"content":[{"type":"text","text":"a"}]}`), ""},
+		{line("tool/ptc-dispatch", `{"subCallId":"r:ptc:2","name":"read_image","arguments":{"path":"a.png"},"isError":false,"content":[{"type":"text","text":"Read image"},{"type":"image","attachment":{"attachmentId":"sha256:ab","width":10,"height":20}}]}`), "tool result"},
 		{[]byte(`not json`), "system:unreadable"},
 	} {
 		blocks := Dsh(7, c.raw, Clip, nil)
@@ -143,6 +145,9 @@ func TestDshEvents(t *testing.T) {
 		for _, b := range blocks {
 			if b.Event == api.SystemEventCompact && (b.Compact == nil || !b.Compact.Auto) {
 				t.Errorf("compaction of the agent's own: %+v", b)
+			}
+			if b.Kind == api.BlockKindResult && (b.ID != "r:ptc:2" || len(b.Images) != 1 || b.Images[0].Handle != "sha256:ab" || b.Images[0].W != 10) {
+				t.Errorf("a picture read from code: %+v", b)
 			}
 			if b.Event == api.SystemEventAPIError && b.Text != "rate limited" {
 				t.Errorf("error: %+v", b)

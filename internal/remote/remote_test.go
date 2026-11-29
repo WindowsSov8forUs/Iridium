@@ -357,3 +357,27 @@ func TestRelayEnd(t *testing.T) {
 		t.Fatal("still there after it was ended")
 	}
 }
+
+// A line longer than the executor's window (a picture in base64) comes whole, the lines after it
+// too, though cut where a character spans the window's end (otae-c, 2026-11-28: it never came,
+// and the turn never ended here).
+func TestRelayLongLine(t *testing.T) {
+	r := newRig(t, "go")
+	long := strings.Repeat("图a", 900_000) // over 3 MiB, the window's end inside a character
+	src := filepath.Join(r.state, "long.txt")
+	if err := os.WriteFile(src, []byte(long+"\nafter\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(r.root, "ul")
+	spec := hold.Spec{Argv: []string{"/bin/sh", "-c", "cat " + src + "; exec sleep 60"}, Env: os.Environ(), Cwd: r.state}
+	if err := hold.Prepare(dir, spec); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.machine().Launcher().Start(context.Background(), platform.Unit{Name: "ul"}); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the line after", func() bool { return strings.HasSuffix(readOut(dir), "\nafter\n") })
+	if got := readOut(dir); got != long+"\nafter\n" {
+		t.Fatalf("the mirror: %d bytes, want %d", len(got), len(long)+7)
+	}
+}

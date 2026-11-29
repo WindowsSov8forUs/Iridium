@@ -24,6 +24,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/coder/websocket"
 
@@ -719,6 +720,19 @@ func (h *holder) untail(c *wire.Conn) {
 	h.poke()
 }
 
+// runeEnd is where b's last whole UTF-8 character ends.
+func runeEnd(b []byte) int {
+	for k := len(b) - 1; k >= 0 && k >= len(b)-utf8.UTFMax; k-- {
+		if utf8.RuneStart(b[k]) {
+			if utf8.FullRune(b[k:]) {
+				return len(b)
+			}
+			return k
+		}
+	}
+	return len(b)
+}
+
 func (h *holder) push(c *wire.Conn, n int) {
 	ctx := context.Background()
 	f, err := os.Open(filepath.Join(h.dir, fileOut))
@@ -752,6 +766,11 @@ func (h *holder) push(c *wire.Conn, n int) {
 			data = buf[:n]
 			if i := strings.LastIndexByte(string(data), '\n'); i >= 0 {
 				data = data[:i+1]
+			} else if n == len(buf) {
+				// One line longer than the window (a picture in base64): pushed in pieces, each
+				// ending at a whole character (the data goes as a string). Held back, it was never
+				// pushed and the turn never ended here (otae-c, 2026-11-28).
+				data = data[:runeEnd(data)]
 			} else if !ended || n == 0 {
 				data = nil
 			}
