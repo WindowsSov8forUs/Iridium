@@ -121,6 +121,7 @@ type Server struct {
 	answers answers // what each agent writes, said in turn where it was called (channels.go)
 	twins   twins   // the messages of other channels that are ones agents are saying in their own (liveSaid)
 	recalls recalls // the channels a message was taken back in (reactions.go)
+	halts   halts   // why each session's last turn failed, as its agent told it (halts.go)
 	// channelsSeq: the state "channels", up by one at each change of a channel's members.
 	channelsSeq atomic.Int64
 	// scripts: the channels' scripts running and waiting (scripts.go); scriptsSeq, the state
@@ -197,9 +198,12 @@ func New(cfg config.Config, m *session.Manager, h *hub.Hub, logf func(string, ..
 	// are said where it was called before the call closes.
 	s.sat.OnTaken(s.answers.took)
 	s.sat.OnTurnStart(func(id string) { s.answers.add(id, func() { s.twins.drop(id); s.turnBegan(id) }) })
-	s.sat.OnTurnEnd(func(id, _ string, _ []string, background bool) {
+	s.sat.OnTurnEnd(func(id, _ string, _ []string, background bool, failed string) {
 		taken, self := s.answers.ended(id)
-		s.answers.add(id, func() { s.turnEnded(id, taken, self, background) })
+		s.answers.add(id, func() {
+			s.halts.fail(id, failed)
+			s.turnEnded(id, taken, self, background)
+		})
 	})
 	m.SetInChannel(s.inSharedChannel)
 	m.SetChannelOf(s.channelOf)

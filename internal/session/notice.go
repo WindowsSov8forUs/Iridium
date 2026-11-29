@@ -1,6 +1,10 @@
 package session
 
-import "github.com/kumoSleeping/iridium/internal/api"
+import (
+	"strings"
+
+	"github.com/kumoSleeping/iridium/internal/api"
+)
 
 // NoticeKind is what happened in a session, for those that pass it on: plugins, bots.
 type NoticeKind string
@@ -53,6 +57,8 @@ type Notice struct {
 	Asked bool
 	// Denied: at a turn's end, how many of its calls auto mode denied.
 	Denied int
+	// Failed, at a turn's end: why it failed, as its agent said (agent.TurnFailed); "" it did not.
+	Failed string
 	// Waiting, at a turn's end: the inputs that still wait in the queue, which the turn did not
 	// take (what was given before it ended and is not among them, it took).
 	Waiting []string
@@ -84,4 +90,18 @@ func (m *Manager) notify(ns ...Notice) {
 			f(n)
 		}
 	}
+}
+
+// failedWords is why a turn failed, said short: its first line that says something, at most 500
+// characters (an API's error may be a whole HTML page).
+func failedWords(why string) string {
+	for _, l := range strings.Split(why, "\n") {
+		if l = strings.TrimSpace(l); l != "" {
+			if r := []rune(l); len(r) > 500 {
+				l = string(r[:500]) + "…"
+			}
+			return l
+		}
+	}
+	return ""
 }

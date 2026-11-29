@@ -6,6 +6,7 @@
 package pi
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	_ "embed"
@@ -123,6 +124,7 @@ type Driver struct {
 	asks    []api.Ask
 	tools   map[string]string // started, not ended: their names
 	reply   string
+	turnErr string // why the run's last model call failed (stopReason error); "" it did not
 	run     agent.Tokens
 	cost    float64
 	priced  bool
@@ -155,7 +157,7 @@ func (d *Driver) reset() {
 	d.tools = map[string]string{}
 	d.state = agent.Idle
 	d.starting, d.startedBy, d.waiting, d.asks = false, "", nil, nil
-	d.reply, d.run, d.cost, d.priced, d.context, d.compact = "", agent.Tokens{}, 0, false, 0, false
+	d.reply, d.run, d.cost, d.priced, d.context, d.compact, d.turnErr = "", agent.Tokens{}, 0, false, 0, false, ""
 	d.effort, d.model, d.session = "", "", ""
 }
 
@@ -665,7 +667,10 @@ type record struct {
 		Content  json.RawMessage `json:"content"`
 		Provider string          `json:"provider"`
 		Model    string          `json:"model"`
-		Usage    *struct {
+		// StopReason "error": the model call failed, ErrorMessage why (a 429, no balance).
+		StopReason   string `json:"stopReason"`
+		ErrorMessage string `json:"errorMessage"`
+		Usage        *struct {
 			Input      int `json:"input"`
 			Output     int `json:"output"`
 			CacheRead  int `json:"cacheRead"`
@@ -876,6 +881,15 @@ func (d *Driver) message(m *record) {
 	if msg == nil || msg.Role != "assistant" {
 		return // the system prompt, your messages, tool results
 	}
+	// pi records a failed call as an assistant message of no words and may retry; the last one
+	// says (TurnFailed at the end). Its record has it, but nothing read it out.
+	switch msg.StopReason {
+	case "error":
+		d.turnErr = cmp.Or(msg.ErrorMessage, "pi: error")
+	case "aborted":
+	default:
+		d.turnErr = ""
+	}
 	if msg.Provider != "" && msg.Model != "" {
 		if model := msg.Provider + "/" + msg.Model; model != d.model {
 			d.model = model
@@ -937,6 +951,10 @@ func (d *Driver) end(compactOnly bool) {
 	}
 	d.state = agent.Idle
 	d.emitLocked(agent.StateChange{State: agent.Idle})
+	if d.turnErr != "" {
+		d.emitLocked(agent.TurnFailed{Why: d.turnErr})
+		d.turnErr = ""
+	}
 	d.emitLocked(agent.TurnEnd{Reply: d.reply, CompactOnly: compactOnly})
 	d.reply = ""
 }
@@ -948,6 +966,7 @@ func (d *Driver) move(s agent.State, input string) {
 	}
 	d.state = s
 	if was == agent.Idle {
+		d.turnErr = ""
 		d.reply = ""
 		d.emitLocked(agent.TurnStart{Input: input})
 	}

@@ -190,6 +190,9 @@ type (
 		Background  bool
 		CompactOnly bool
 	}
+	// TurnFailed: the turn going on ends in an error (an API's: no balance, a key refused, a
+	// limit), Why its words; told before its TurnEnd. Claude's is in its record (api_error).
+	TurnFailed  struct{ Why string }
 	StateChange struct{ State State }
 	// TextDelta is text the agent is writing; MessageDone seals the draft with the whole message.
 	TextDelta   struct{ Text string }
@@ -270,6 +273,7 @@ type (
 
 func (TurnStart) event()      {}
 func (TurnEnd) event()        {}
+func (TurnFailed) event()     {}
 func (StateChange) event()    {}
 func (TextDelta) event()      {}
 func (MessageDone) event()    {}

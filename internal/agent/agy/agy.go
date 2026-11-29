@@ -1129,6 +1129,13 @@ func (d *Driver) response(f *frame, replay bool) {
 			if len(d.outstanding) == 0 && d.starting && d.state == agent.Idle {
 				d.starting = false
 			}
+			// The prompt of the turn going on failed (an API's error): the turn is over, and why
+			// is told (it stayed running before, its words only in the log).
+			if !replay && len(d.outstanding) == 0 && d.state != agent.Idle {
+				d.sealLocked()
+				d.emitLocked(agent.TurnFailed{Why: f.Error.Message})
+				d.settled()
+			}
 		}
 		return
 	}

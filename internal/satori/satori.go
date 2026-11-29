@@ -203,7 +203,7 @@ type Service struct {
 	log *channel.Service // what was said in the channels (Channels)
 	// onSaid is told each message an agent said, as it is sent out (OnSaid).
 	onSaid    func(channel.Message)
-	onTurnEnd func(session, reply string, waiting []string, background bool)
+	onTurnEnd func(session, reply string, waiting []string, background bool, failed string)
 	onTaken   func(session, input string)
 	onBegan   func(session string)
 	onAsk     func(ch string, seq int64, session string, a api.Ask)
@@ -249,8 +249,9 @@ func (s *Service) OnAsk(f func(ch string, seq int64, session string, a api.Ask))
 // OnTurnEnd has f told each turn of a session that ends, after its reply was said: the
 // session, the reply's words ("" if it said none), and the inputs that still wait in its queue
 // (session.Notice.Waiting), and whether background tasks of its agent went on as it ended
-// (session.Notice.Background). A turn cut short by its process ending is told too, with no reply.
-func (s *Service) OnTurnEnd(f func(session, reply string, waiting []string, background bool)) {
+// (session.Notice.Background), and why it failed (session.Notice.Failed, "" it did not). A turn
+// cut short by its process ending is told too, with no reply.
+func (s *Service) OnTurnEnd(f func(session, reply string, waiting []string, background bool, failed string)) {
 	s.onTurnEnd = f
 }
 

@@ -1410,6 +1410,9 @@ func (d *Driver) completed(raw json.RawMessage) {
 	}
 	d.state = agent.Idle
 	d.emitLocked(agent.StateChange{State: agent.Idle})
+	if t.Error != nil && t.Error.Message != "" && (t.Status == "failed" || reply == t.Error.Message) {
+		d.emitLocked(agent.TurnFailed{Why: t.Error.Message})
+	}
 	d.emitLocked(agent.TurnEnd{Reply: reply, Background: len(d.subagents) > 0, CompactOnly: compact})
 	d.reply.final, d.reply.last = "", ""
 }

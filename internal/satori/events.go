@@ -267,14 +267,20 @@ func (s *Service) handle(n session.Notice, at time.Time) {
 		}
 		s.flush(n.Session, "reply", origin, n.Denied)
 		s.rest(n.Session, origin)
+		// Its turn failed (an API's error, as its agent told it): told in its own channel as its
+		// process ending badly is (otae-c, 2026-11-29: dsh, pi stopped with no word of why). The
+		// channels it is in beside are told by who called it there (server closeCalls).
+		if n.Failed != "" {
+			s.tellError(n.Session, []string{n.Session}, n.Failed, origin)
+		}
 		if s.onTurnEnd != nil {
-			s.onTurnEnd(n.Session, n.Text, n.Waiting, n.Background)
+			s.onTurnEnd(n.Session, n.Text, n.Waiting, n.Background, n.Failed)
 		}
 	case session.NoticeEnded:
 		s.rest(n.Session, origin)
 		// Cut short: nothing was its reply.
 		if s.onTurnEnd != nil {
-			s.onTurnEnd(n.Session, "", n.Waiting, false)
+			s.onTurnEnd(n.Session, "", n.Waiting, false, "")
 		}
 	case session.NoticeAsk:
 		st, err := s.b.Session(n.Session)
@@ -338,14 +344,19 @@ func (s *Service) handle(n session.Notice, at time.Time) {
 	case session.NoticeError:
 		// Told where its asks are (kumo, 2026-11-15): its own channel and each it is in beside,
 		// so those who called it see why it stopped.
-		for _, ch := range s.askChannels(n.Session) {
-			m := Message{ID: "error:" + n.Session + ":" + fmt.Sprint(time.Now().UnixNano()), Content: Escape(s.b.Mask(n.Text)), CreatedAt: time.Now().UnixMilli()}
-			m.User = s.agentOf(n.Session)
-			if l, ok := s.noteIn(ch, n.Session, channel.KindError, n.Text, "", origin); ok {
-				m.ID = strconv.FormatInt(l.Seq, 10)
-			}
-			s.emit(s.channelSession(ch), Event{Type: "message-created", Message: &m, User: m.User}, nil, "error", origin)
+		s.tellError(n.Session, s.askChannels(n.Session), n.Text, origin)
+	}
+}
+
+// tellError says session's agent's error text in channels, as its message of kind error.
+func (s *Service) tellError(session string, channels []string, text string, origin string) {
+	for _, ch := range channels {
+		m := Message{ID: "error:" + session + ":" + fmt.Sprint(time.Now().UnixNano()), Content: Escape(s.b.Mask(text)), CreatedAt: time.Now().UnixMilli()}
+		m.User = s.agentOf(session)
+		if l, ok := s.noteIn(ch, session, channel.KindError, text, "", origin); ok {
+			m.ID = strconv.FormatInt(l.Seq, 10)
 		}
+		s.emit(s.channelSession(ch), Event{Type: "message-created", Message: &m, User: m.User}, nil, "error", origin)
 	}
 }
 

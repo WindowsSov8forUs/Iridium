@@ -57,7 +57,7 @@
 
 ## 频道里的事
 
-成员变了，频道里记一行 Iridium 自己的话（`kind` 是 `note`），文字给只认字的应用看，消息的 `_data.event` 给页面按自己的语言说：`recall`（`seq` 被 `by` 撤回，见“撤回”）、`join`（agent 加入：`member`、`nick`、`name`）、`leave`、`rename`（`from` 旧名、`nick` 新名）、`on`（`on` 是新的唤醒；2026-11-23 前是 `recv`，`recv` 是接收集）、`people`（`added`、`removed`、`everyone`）、`script`（`name`；`what`：`add`、`remove`、`enabled`、`disabled`，或改了的字段；改名时 `from` 旧名）、`undelivered`（`seq` 没送到 `nick`）、`stopped`（`seq` 没转交）、`silent`（`nick` 被 `seq` 叫起，回合结束时没在频道发话；回合因出错结束时 `reason` 写原因：余额不足、认证失败、请求太频繁，或错误的第一行，文字里接在“未在频道发话：”后面，kumo，2026-11-15）；`by` 是谁做的。建会话时一并配好的成员不记。这些行不进给 agent 的上下文。
+成员变了，频道里记一行 Iridium 自己的话（`kind` 是 `note`），文字给只认字的应用看，消息的 `_data.event` 给页面按自己的语言说：`recall`（`seq` 被 `by` 撤回，见“撤回”）、`join`（agent 加入：`member`、`nick`、`name`）、`leave`、`rename`（`from` 旧名、`nick` 新名）、`on`（`on` 是新的唤醒；2026-11-23 前是 `recv`，`recv` 是接收集）、`people`（`added`、`removed`、`everyone`）、`script`（`name`；`what`：`add`、`remove`、`enabled`、`disabled`，或改了的字段；改名时 `from` 旧名）、`undelivered`（`seq` 没送到 `nick`）、`stopped`（`seq` 没转交）、`silent`（`nick` 被 `seq` 叫起，回合结束时没在频道发话；回合因出错结束时 `reason` 写原因：余额不足、认证失败、请求太频繁，或错误的第一行，文字里接在“未在频道发话：”后面，kumo，2026-11-15；原因 Claude 取自它的记录，Codex、pi、dsh、agy 由驱动在回合结束时报（`agent.TurnFailed`），同时在它自己的频道记一条错误消息，otae-c，2026-11-29）；`by` 是谁做的。建会话时一并配好的成员不记。这些行不进给 agent 的上下文。
 
 ## 叫起谁（两个以上 agent，或无 agent 的频道）
 

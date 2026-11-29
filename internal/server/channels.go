@@ -497,6 +497,7 @@ func (s *Server) turnBegan(id string) {
 	over := s.calls.take(id, func(c called) bool { return c.old })
 	unlock()
 	s.closeCalls(id, over)
+	s.halts.over(id)
 }
 
 // turnEnded: a turn of session's agent ended (also one cut short, its process gone); taken, the
@@ -622,8 +623,13 @@ func (s *Server) closeCalls(id string, over []called) {
 		done[c.Channel] = true
 		nick := s.ch.Nick(id)
 		// Its turn ended in an error (no balance left, a key refused): the channel is told why
-		// (kumo, 2026-11-15: not a bare 无回复).
-		why, words := s.turnError(id), ""
+		// (kumo, 2026-11-15: not a bare 无回复). As its agent told it (every agent but Claude,
+		// whose record has it): its own channel has its error line already.
+		told := s.halts.why(id)
+		if told != "" && c.Channel == id {
+			continue
+		}
+		why, words := cmp.Or(errorWords(s.MaskText(told)), s.turnError(id)), ""
 		// Called by another agent and nothing to say: nothing is told either (kumo, 2026-11-16);
 		// only one a person called, one stopped, or one whose turn failed, leaves its line.
 		if !stopped && why == "" && (c.React || s.agentSaid(c.Channel, c.Seq)) {

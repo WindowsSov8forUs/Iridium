@@ -206,6 +206,7 @@ type Hosted struct {
 	manual        *manualAsk // the latest ask for it (manual.go)
 	turnAt        time.Time  // when the running or last turn began
 	turnDenied    int        // calls auto mode denied in this turn
+	turnFailed    string     // why this turn failed, as its agent said (agent.TurnFailed); "" it did not
 
 	hadTurn  bool // the agent has the running turn: its end is told when the process ends
 	turnSeen bool // a turn began since this process started
@@ -902,7 +903,7 @@ func (h *Hosted) onEvent(e agent.Event) {
 		}
 		if !replay {
 			h.turnAt = time.Now()
-			h.turnDenied = 0
+			h.turnDenied, h.turnFailed = 0, ""
 		}
 		if !replay {
 			h.shownLater() // activity: out of the archive
@@ -976,8 +977,13 @@ func (h *Hosted) onEvent(e agent.Event) {
 			}
 			h.manualTurnOverLocked(note)
 		}
-		note(Notice{Kind: NoticeTurnEnd, Text: transcript.WithoutNameLines(e.Reply), Background: e.Background, Denied: h.turnDenied, Waiting: h.waitingLocked()})
+		failed := h.turnFailed
+		h.turnFailed = ""
+		note(Notice{Kind: NoticeTurnEnd, Text: transcript.WithoutNameLines(e.Reply), Background: e.Background, Denied: h.turnDenied, Waiting: h.waitingLocked(), Failed: failed})
 		h.takenLocked(note) // given after its last words: the next turn's
+	case agent.TurnFailed:
+		h.logf("turn failed: %s", e.Why)
+		h.turnFailed = failedWords(e.Why)
 	case agent.AskOpen:
 		if !replay && e.Ask.Kind == "permission" && h.allowedLocked(e.Ask) {
 			id := e.Ask.RequestID
