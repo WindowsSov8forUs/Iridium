@@ -365,7 +365,6 @@ export const zh = {
   "channel.nick": "称呼",
   "channel.nickBad": "仅字母、数字、_ 和 -，至多 32 个",
   "channel.nickTaken": "称呼已占用",
-  "channel.full": "agent 已满",
   "channel.forbidden": "无权限",
   "channel.viewing": "正在看",
   "channel.members": "成员",

@@ -20,7 +20,6 @@ var (
 	ErrNoMember = errors.New("no such member")
 	ErrMember   = errors.New("already in the channel")
 	ErrChannel  = errors.New("no such channel")
-	ErrFull     = errors.New("the channel has as many agents as it may")
 )
 
 // written makes channel's default members rows of their own, once someone changes them:
@@ -169,7 +168,7 @@ func (s *Service) SetNick(session, nick string) error {
 // harness. full: given the channel's agents now, there is no room for another (nil: any
 // number). One at a time, so that two joining at once do not both find room; a join that fails
 // leaves the nick as it was.
-func (s *Service) Join(channel, session string, on []api.Trigger, nick string, base func(session string) string, full func(agents []string) bool) (Member, error) {
+func (s *Service) Join(channel, session string, on []api.Trigger, nick string, base func(session string) string) (Member, error) {
 	s.jmu.Lock()
 	defer s.jmu.Unlock()
 	if s.Speaks(channel, session) {
@@ -181,9 +180,6 @@ func (s *Service) Join(channel, session string, on []api.Trigger, nick string, b
 	}
 	if nick != "" && !deliver.ValidNick(nick) {
 		return Member{}, ErrNick
-	}
-	if full != nil && full(s.Agents(channel)) {
-		return Member{}, ErrFull
 	}
 	if err := s.written(channel, base); err != nil {
 		return Member{}, err

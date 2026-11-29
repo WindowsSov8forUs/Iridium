@@ -365,7 +365,6 @@ export const en: Dict = {
   "channel.nick": "Nick",
   "channel.nickBad": "Letters, digits, _ and - only, 32 at most",
   "channel.nickTaken": "Nick taken",
-  "channel.full": "No room for another agent",
   "channel.forbidden": "No permission",
   "channel.viewing": "Viewing",
   "channel.members": "Members",

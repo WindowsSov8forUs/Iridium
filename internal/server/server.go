@@ -450,9 +450,6 @@ func (s *Server) create(ctx context.Context, c caller, req api.NewSession) (stri
 	setup, first := req.Members, ""
 	if setup != nil {
 		first, req.Text, req.Members = req.Text, "", nil
-		if len(setup.Agents) >= MaxAgents {
-			return "", &createError{errFull}
-		}
 		for _, a := range append([]api.NewMember{{Nick: setup.Nick}}, setup.Agents...) {
 			if a.Nick != "" && !deliver.ValidNick(a.Nick) {
 				return "", &createError{fmt.Errorf("%w: %w", session.ErrBadRequest, channel.ErrNick)}
@@ -744,8 +741,8 @@ func (s *Server) stateKeys(c caller, keys []string) (carried []string, ignored [
 }
 
 // MaxWatch is how many states one stream carries: the page's own, and a channel's agents'
-// (their sessions and contexts, MaxAgents of them).
-const MaxWatch = 40
+// (their sessions and contexts; a channel's agents are not limited, this only bounds a stream).
+const MaxWatch = 512
 
 // watchStates sends c the states keys name (at most MaxWatch) and the drafts,
 // through emit ("state" or "draft", the JSON), till ctx ends: Satori's /v1/events for ir_web.

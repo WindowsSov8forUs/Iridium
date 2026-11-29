@@ -176,31 +176,3 @@ func TestErrorWords(t *testing.T) {
 		}
 	}
 }
-
-// A channel takes MaxAgents invited; those its agents start are not counted among them.
-func TestLaunchedNotCounted(t *testing.T) {
-	t.Parallel()
-	l := start(t)
-	ch := l.create(200, "web", api.NewSession{Agent: api.AgentClaude, Cwd: l.work, Text: "first"})
-	l.waitReply("web", ch, "ok: first")
-	for range MaxAgents - 1 {
-		l.want(200, "web", "POST", "/v1/internal/channels/"+ch+"/members", api.NewMember{Agent: api.AgentClaude}, nil)
-	}
-	l.want(409, "web", "POST", "/v1/internal/channels/"+ch+"/members", api.NewMember{Agent: api.AgentClaude}, nil)
-	child := l.create(200, "agent-in:"+ch, api.NewSession{Agent: api.AgentClaude, Cwd: l.work})
-	l.want(200, "agent-in:"+ch, "POST", "/v1/internal/channels/"+ch+"/members", api.NewMember{Agent: api.AgentClaude}, nil)
-	if ids := l.memberIDs(ch); len(ids) != MaxAgents+2 || !slices.Contains(ids, child) {
-		t.Errorf("%d agents (%v), want %d", len(ids), ids, MaxAgents+2)
-	}
-	// Still no room for one more invited by a person.
-	l.want(409, "web", "POST", "/v1/internal/channels/"+ch+"/members", api.NewMember{Agent: api.AgentClaude}, nil)
-	// All told, MaxAll.
-	full := l.s.full(ch, true)
-	many := slices.Clone(l.memberIDs(ch))
-	for i := len(many); i < MaxAll; i++ {
-		many = append(many, ch) // the channel's own counts, always
-	}
-	if !full(many) || full(many[:MaxAll-1]) {
-		t.Errorf("launched: full at %d of %d", len(many), MaxAll)
-	}
-}

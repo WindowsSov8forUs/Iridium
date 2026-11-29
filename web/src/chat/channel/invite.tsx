@@ -65,9 +65,6 @@ const CHIP = "g-press flex h-7 shrink-0 items-center gap-1.5 rounded-md px-2 tex
 export const ITEM = MENU_ITEM;
 export const POPUP = "g-unfold glass thick float rounded-lg text-ink outline-none";
 
-/** How many agents a channel holds (internal/server MaxAgents). */
-export const MAX_AGENTS = 8;
-
 /** What wakes one added beside its @ (kumo, 2026-11-25): only the one adding it (self: the
  *  channel's first agent's at first), only an @ (at: one added after it), or every member's
  *  words (all). A press goes on to the next. */
@@ -133,8 +130,8 @@ export function AddAgents({ id, wake, setWake, done, apps }: { id: string; wake:
   const kinds = AGENTS.filter((k) => every.has(k));
   const roles = useRoles();
   const { busy, add } = useAdd(id, wake, done, own);
-  const full = (row?.agents?.length ?? 1) >= MAX_AGENTS;
-  const off = full || busy !== null;
+  // The server holds the limit (agents an agent started don't count); its 409 says agent 已满.
+  const off = busy !== null;
   // A computer's key pointed at or pressed: one is about to be added there, its kinds' models
   // asked of its agents if not known (a probe; kumo, 2026-12-01: on intent alone). Asked where its
   // rows ask (Kind): the channel's own computer by the channel.

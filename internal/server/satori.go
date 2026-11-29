@@ -495,8 +495,6 @@ func (b satoriBackend) Fault(err error) (int, string) {
 		return http.StatusForbidden, "outside"
 	case errors.Is(err, files.ErrTooLarge), errors.Is(err, files.ErrTooLong):
 		return http.StatusRequestEntityTooLarge, "too_large"
-	case errors.Is(err, errFull):
-		return http.StatusConflict, "full"
 	case errors.As(err, new(*createError)), errors.Is(err, session.ErrBadRequest), errors.Is(err, files.ErrBad), errors.Is(err, files.ErrNotFile),
 		errors.Is(err, pathsafe.ErrRelative), errors.Is(err, files.ErrChecksum):
 		return http.StatusBadRequest, "bad_request"

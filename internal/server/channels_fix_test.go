@@ -2,7 +2,6 @@ package server
 
 import (
 	"encoding/json"
-	"errors"
 	"fmt"
 	"slices"
 	"strconv"
@@ -540,39 +539,14 @@ func TestChannelArchivedAgentPassedOver(t *testing.T) {
 	_ = r
 }
 
-// Two joining at once do not both find the last place; one that does not join keeps its nick
-// and is not marked as started for the channel.
-func TestChannelJoinFullAndRolledBack(t *testing.T) {
+// One that does not join keeps its nick and is not marked as started for the channel.
+func TestChannelJoinRolledBack(t *testing.T) {
 	t.Parallel()
 	l := start(t)
 	ch := l.create(200, "web", api.NewSession{Agent: api.AgentClaude, Cwd: l.work, Text: "first"})
 	l.waitReply("web", ch, "ok: first")
 	other := l.create(200, "web", api.NewSession{Agent: api.AgentClaude, Cwd: l.work, Text: "other"})
 	l.waitReply("web", other, "ok: other")
-	// Full but for one place.
-	for i := range MaxAgents - 2 {
-		id := fmt.Sprintf("filler-%d", i)
-		if _, err := l.s.ch.Join(ch, id, nil, "", func(string) string { return "filler" }, atMost(MaxAgents)); err != nil {
-			t.Fatal(err)
-		}
-	}
-	errs := make(chan error, 2)
-	for _, id := range []string{"racer-a", "racer-b"} {
-		go func() {
-			_, err := l.s.ch.Join(ch, id, nil, "", func(string) string { return "racer" }, atMost(MaxAgents))
-			errs <- err
-		}()
-	}
-	a, b := <-errs, <-errs
-	if (a == nil) == (b == nil) {
-		t.Fatalf("two joining for the last place: %v, %v", a, b)
-	}
-	if n := len(l.s.ch.Agents(ch)); n != MaxAgents {
-		t.Errorf("%d agents in a channel of at most %d", n, MaxAgents)
-	}
-	if _, err := l.s.ch.Join(ch, "late", nil, "latecomer", func(string) string { return "late" }, atMost(MaxAgents)); !errors.Is(err, channel.ErrFull) || l.s.ch.Nick("late") != "" {
-		t.Errorf("joining a full channel: %v, its nick %q", err, l.s.ch.Nick("late"))
-	}
 	// A session there is that does not join (what it would receive is no such thing): the nick
 	// asked for it is not set.
 	l.want(422, "web", "POST", "/v1/internal/channels/"+other+"/members", api.NewMember{Session: ch, Nick: "newname", On: onFrom("bogus")}, nil)
