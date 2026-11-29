@@ -151,6 +151,12 @@ func (h *Hosted) refreshContext() {
 	if err != nil {
 		return
 	}
+	if c.Max == 0 {
+		// An agent not told its window yet (dsh resumed, or this daemon new): the last one known.
+		if old := h.savedContext(); old != nil {
+			c.Max = old.Max
+		}
+	}
 	if err := writeJSON(filepath.Join(h.dir, fileContext), c); err != nil {
 		h.logf("context: %v", err)
 	}

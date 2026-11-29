@@ -2,4 +2,4 @@
 111 {"jsonrpc":"2.0","id":"p-2","method":"session/working-directory/get","params":{"sessionId":"5f0c1d2e-0002-4000-8000-000000000002"}}
 775 {"jsonrpc":"2.0","id":"p-3","method":"session/query","params":{"sessionId":"5f0c1d2e-0002-4000-8000-000000000002","contentBlocks":[{"type":"text","text":"/permission danger-full-access"}]}}
 2763 {"jsonrpc":"2.0","id":"p-4","method":"session/prompt","params":{"sessionId":"5f0c1d2e-0002-4000-8000-000000000002","contentBlocks":[{"type":"text","text":"[web] SLOW first message"}]}}
-43433 {"jsonrpc":"2.0","id":"p-5","method":"session/prompt","params":{"sessionId":"5f0c1d2e-0002-4000-8000-000000000002","contentBlocks":[{"type":"text","text":"[web] steered in"}]}}
+43433 {"jsonrpc":"2.0","id":"p-5","method":"session/prompt","params":{"sessionId":"5f0c1d2e-0002-4000-8000-000000000002","contentBlocks":[{"type":"text","text":"[web] steered in"}],"steer":true}}

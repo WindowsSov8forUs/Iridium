@@ -424,8 +424,9 @@ func TestTurn(t *testing.T) {
 	}
 }
 
-// A message while the run goes waits in dsh's inbox and runs as dsh's next turn, in the same
-// run: one turn of Iridium's, both messages taken.
+// A message while the run goes is sent marked steer; a stock dsh (as recorded) ignores the mark,
+// it waits in dsh's inbox and runs as dsh's next turn, in the same run: one turn of Iridium's,
+// both messages taken.
 func TestSteer(t *testing.T) {
 	h := replay(t, "steer", newSetup("5f0c1d2e-0002-4000-8000-000000000002"))
 	var taken []string

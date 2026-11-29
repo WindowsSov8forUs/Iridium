@@ -229,7 +229,9 @@ func (d *Driver) reset() {
 	d.subagents, d.tasks = nil, nil
 	d.state = agent.Idle
 	d.starting, d.started, d.outstanding, d.asks = false, "", "", nil
-	d.reply, d.run, d.context, d.window, d.compact = "", agent.Tokens{}, 0, 0, false
+	// The window is kept: dsh tells it (request/context) only when it changes from what the
+	// session recorded, so a resumed session's requests say nothing of it.
+	d.reply, d.run, d.context, d.compact = "", agent.Tokens{}, 0, false
 	d.model, d.effort, d.version, d.perm, d.plan, d.planKnown = "", "", "", "", false, false
 	d.failed, d.ending = nil, false
 }
@@ -628,7 +630,7 @@ func (d *Driver) waitPrompted(ctx context.Context) error {
 }
 
 // Send writes a message: session/prompt, or session/query for the commands dsh runs itself
-// (RunsItself). One while a run goes waits in dsh's inbox and runs next in the same run.
+// (RunsItself). One while a run goes is marked steer: it joins the run at its next step.
 func (d *Driver) Send(ctx context.Context, m agent.Message) error {
 	text := m.Text.String()
 	if m.ID == "" || (text == "" && len(m.Images) == 0) {
@@ -683,7 +685,13 @@ func (d *Driver) Send(ctx context.Context, m agent.Message) error {
 		<-c.ch
 		close(prompted)
 	}()
-	if err := d.write(request(id, method, map[string]any{"sessionId": d.sessionID(), "contentBlocks": blocks})); err != nil {
+	params := map[string]any{"sessionId": d.sessionID(), "contentBlocks": blocks}
+	if busy && !command {
+		// Into the running turn at its next step (the plugin's server; a stock one ignores it
+		// and runs it next, as a followup). session/query takes no other key.
+		params["steer"] = true
+	}
+	if err := d.write(request(id, method, params)); err != nil {
 		d.mu.Lock()
 		delete(d.pending, id)
 		if d.outstanding == m.ID {
