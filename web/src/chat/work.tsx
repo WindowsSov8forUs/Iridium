@@ -27,19 +27,24 @@ export { allStepsOf, readSteps, stepsOf };
 
 /** A compaction as one of the line's steps (kumo, 2026-11-26: a tool's row with its icon, each
  *  agent's own, not a rule across the channel): going on, the seconds so far, counted from when it
- *  began; done, the context before and after it. */
-function Compact({ since, done }: { since?: number; done?: Block }) {
+ *  began; done, the context before and after it. Several done are one step: the context before
+ *  the first and after the last, and how many (else a long run's line is all compactions). */
+function Compact({ since, done }: { since?: number; done?: Block[] }) {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     if (done) return;
     const timer = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(timer);
   }, [!!done]);
-  const c = done?.compact;
-  const says = done ? (c?.before ? (c.after ? `${tok(c.before)} → ${tok(c.after)}` : tok(c.before)) : "") : since && now - since >= 3000 ? took(now - since) : "";
-  const label = t(done ? (c?.auto ? "sys.compactAuto" : "sys.compact") : "sys.compacting");
+  const first = done?.[0]?.compact;
+  const last = done?.at(-1)?.compact;
+  const n = done?.length ?? 0;
+  const ms = done?.reduce((a, b) => a + (b.compact?.ms ?? 0), 0) ?? 0;
+  const span = first?.before ? (last?.after ? `${tok(first.before)} → ${tok(last.after)}` : tok(first.before)) : "";
+  const says = done ? [span, n > 1 ? `×${n}` : ""].filter(Boolean).join(" ") : since && now - since >= 3000 ? took(now - since) : "";
+  const label = t(done ? (done.every((b) => b.compact?.auto) ? "sys.compactAuto" : "sys.compact") : "sys.compacting");
   return (
-    <span role={done ? undefined : "status"} title={done ? [label, c?.ms ? took(c.ms) : ""].filter(Boolean).join(" · ") : undefined} className="g-fade flex shrink-0 items-center gap-1.5 whitespace-nowrap">
+    <span role={done ? undefined : "status"} title={done ? [label, ms ? took(ms) : ""].filter(Boolean).join(" · ") : undefined} className="g-fade flex shrink-0 items-center gap-1.5 whitespace-nowrap">
       <FoldVertical size={14} aria-hidden className={cn("shrink-0", done ? "text-ink-3" : "animate-pulse text-(--compact)")} />
       {!done && <span className="text-ink-2">{label}</span>}
       {says && <span className="text-xs tabular-nums">{says}</span>}
@@ -313,9 +318,7 @@ export function WorkLine({ channel, n, session, work, did, span, may, esc }: { c
             )
           )}
         </button>
-        {compacted.map((b) => (
-          <Compact key={b.at} done={b} />
-        ))}
+        {compacted.length > 0 && <Compact done={compacted} />}
         {compacting && <Compact since={since || undefined} />}
         {/* What was done, by its sorts, as before (kumo, 2026-11-24): each pressed opens its own
             steps alone. */}

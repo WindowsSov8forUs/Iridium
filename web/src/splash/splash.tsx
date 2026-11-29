@@ -104,7 +104,10 @@ export function Splash({ show = true, fig = null, scene = "", className }: { sho
     });
     const press = (ev: PointerEvent) => {
       const t = ev.target as Element | null;
-      if (t?.closest?.("button, a, input, textarea, [role=menu], [role=dialog], [role=listbox], [data-sheet-pull], nav, aside")) return;
+      // Nor the strip that drags the desktop app's window: a pointerdown prevented here has no
+      // mousedown after it, and the window's drag goes by that (otae-c, 2026-11-29: the home
+      // page's top bar did not drag it, a chat's did).
+      if (t?.closest?.("button, a, input, textarea, [role=menu], [role=dialog], [role=listbox], [data-sheet-pull], [data-app-drag], nav, aside")) return;
       // Over the pane there may be a page that scrolls (the settings, a list): a press in one is
       // its own, never the splash's (kumo, 2026-11-26: a finger's drag taken here, the settings
       // would not scroll). Nor one while the splash is not shown.

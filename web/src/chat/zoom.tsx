@@ -40,6 +40,10 @@ export function Viewer({ src, name, close, corner, under, size, step, foot }: { 
   // The picture fit to the window (scale 1), from its own size and the window's; none until it loads.
   const [base, setBase] = useState({ w: 0, h: 0 });
   const baseNow = useRef(base);
+  // The file itself has come (whole): till then its thumbnail shows alone, the file unseen under
+  // it at the same place and size; a half-drawn file over it at a size of its own was a second
+  // picture (otae-c, 2026-11-28).
+  const [loaded, setLoaded] = useState(false);
   // The scale laid out (its width and height); the transform has the rest, scale / drawn.
   const [drawn, setDrawn] = useState(1);
   const now = useRef({ scale: 1, offset: ORIGIN });
@@ -129,7 +133,7 @@ export function Viewer({ src, name, close, corner, under, size, step, foot }: { 
     st.addEventListener("wheel", wheel, { passive: false });
     st.addEventListener("gesturestart", gStart);
     st.addEventListener("gesturechange", gChange);
-    const re = new ResizeObserver(() => (measure(), set(now.current.scale, now.current.offset)));
+    const re = new ResizeObserver(() => (img.current?.complete && measure(), set(now.current.scale, now.current.offset)));
     re.observe(st);
     return () => {
       st.removeEventListener("wheel", wheel);
@@ -216,6 +220,11 @@ export function Viewer({ src, name, close, corner, under, size, step, foot }: { 
   };
   const shutLater = useRef<ReturnType<typeof setTimeout>>(undefined);
   useEffect(() => () => clearTimeout(shutLater.current), []);
+  // Come before this page listened (from the cache).
+  useEffect(() => {
+    if (img.current?.complete && img.current.naturalWidth) (measure(), setLoaded(true));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   // Still for a moment (its easing over), the scale goes into its size: drawn anew, sharp.
   const moving = live || scale !== drawn;
@@ -230,8 +239,8 @@ export function Viewer({ src, name, close, corner, under, size, step, foot }: { 
   const transform = [zoomed ? `translate(${offset.x}px, ${offset.y}px)` : "", Math.abs(rest - 1) > 1e-6 ? `scale(${rest})` : ""].join(" ").trim();
   // Laid out at drawn, its margins taking the growth back: its place is its fit's, in the middle.
   // Its thumbnail at its fit, till it has come.
-  const k = !base.w && under && size ? fitIn(size.w, size.h, stage.current?.clientWidth ?? window.innerWidth, stage.current?.clientHeight ?? window.innerHeight) : 0;
-  const laid = base.w ? { width: base.w * drawn, height: base.h * drawn, maxWidth: "none", maxHeight: "none", margin: `${(-base.h * (drawn - 1)) / 2}px ${(-base.w * (drawn - 1)) / 2}px` } : undefined;
+  const k = !loaded && under && size ? fitIn(size.w, size.h, stage.current?.clientWidth ?? window.innerWidth, stage.current?.clientHeight ?? window.innerHeight) : 0;
+  const laid = loaded && base.w ? { width: base.w * drawn, height: base.h * drawn, maxWidth: "none", maxHeight: "none", margin: `${(-base.h * (drawn - 1)) / 2}px ${(-base.w * (drawn - 1)) / 2}px` } : undefined;
   return (
     <div
       ref={stage}
@@ -247,10 +256,11 @@ export function Viewer({ src, name, close, corner, under, size, step, foot }: { 
         src={src}
         alt={name}
         draggable={false}
-        onLoad={measure}
-        style={{ ...laid, transform: transform || undefined }}
+        onLoad={() => (measure(), setLoaded(true))}
+        style={k > 0 ? { width: size!.w * k, height: size!.h * k } : { ...laid, transform: transform || undefined }}
         className={cn(
           "block max-h-[calc(100dvh-96px)] [grid-area:1/1] max-w-[calc(100vw-64px)] object-contain shadow-(--shadow-float) sm:max-h-[calc(100dvh-128px)] sm:max-w-[calc(100vw-128px)]",
+          k > 0 && "opacity-0",
           moving && "[will-change:transform]",
           // Eased only toward a scale asked; the one laid out takes its place at once.
           !live && scale !== drawn && "transition-transform duration-150 ease-out",

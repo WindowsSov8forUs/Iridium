@@ -226,6 +226,9 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer({ s,
   const grow = () => {
     const el = box.current;
     if (!el) return;
+    // Measured without a scrollbar: one there (a long draft's) narrows the lines measured, and
+    // the box, its bar then hidden, was not as tall as its words (otae-c, 2026-11-29).
+    el.style.overflowY = "hidden";
     el.style.height = "auto";
     const need = el.scrollHeight;
     el.style.height = `${Math.min(need, 220)}px`;
@@ -239,6 +242,21 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer({ s,
   // Before it is painted: a frame after, the composer was still as tall as the words just sent
   // while their bubble was already above it.
   useLayoutEffect(grow, [text]);
+  // Its width changed (the pane, the sidebar, the keys beside it): its lines wrap anew, so its
+  // height is measured again; else a draft restored at one width kept that width's height.
+  useLayoutEffect(() => {
+    const el = box.current;
+    if (!el) return;
+    let w = el.offsetWidth;
+    const ro = new ResizeObserver(() => {
+      if (el.offsetWidth === w) return;
+      w = el.offsetWidth;
+      grow();
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   // On a computer the caret is here as a chat opens; a phone would bring up its keyboard.
   useEffect(() => void (fine() && box.current?.focus({ preventScroll: true })), [s.id]);
 

@@ -86,10 +86,19 @@ export function MentionMarks({ text, box, className, names }: { text: string; bo
   useLayoutEffect(() => {
     const el = box.current;
     if (!el) return;
-    const sync = () => back.current && (back.current.scrollTop = el.scrollTop);
+    // Its lines as wide as the box's: a scrollbar there (a long draft) narrows them, so the words
+    // drawn here stop as far to the right (else they wrapped elsewhere than the caret's).
+    const sync = () => {
+      const b = back.current;
+      if (!b) return;
+      b.style.right = `${Math.max(0, el.offsetWidth - el.clientWidth)}px`;
+      b.scrollTop = el.scrollTop;
+    };
     sync();
     el.addEventListener("scroll", sync);
-    return () => el.removeEventListener("scroll", sync);
+    const ro = new ResizeObserver(sync);
+    ro.observe(el);
+    return () => (el.removeEventListener("scroll", sync), ro.disconnect());
   }, [box, text]);
   const b = boxed(text, names);
   const parts: ReactNode[] = [];
