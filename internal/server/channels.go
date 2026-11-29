@@ -605,7 +605,8 @@ func (s *Server) answering(id string, taken []string, self bool) (called, bool) 
 }
 
 // closeCalls closes calls over of session id, whose turn ended (turnEnded): each it said nothing
-// for is told in its channel.
+// for is told in its channel; one whose turn was stopped (by a person, another agent) as stopped,
+// not as said nothing.
 func (s *Server) closeCalls(id string, over []called) {
 	done := map[string]bool{}
 	// Stopped by someone: said so, by whom, not as a silence (kumo, 2026-11-28).
@@ -639,16 +640,24 @@ func (s *Server) closeCalls(id string, over []called) {
 			words = fmt.Sprintf("无回复（#%d）", c.Seq)
 		}
 		s.sat.Note(c.Channel, "@"+nick+" "+words, "", &ev)
-		// Started by another agent for this channel: that one is told too.
-		if sp := s.spawnedOf(id); sp != nil && sp.By != "" && sp.By != id && sp.Channel == c.Channel {
-			if in, err := assemble.ChannelSilent(nick, cmp.Or(s.channelName(c.Channel), c.Channel), c.Seq); err == nil {
-				ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
-				if _, _, err := s.m.SendAs(ctx, sp.By, session.NewInputID(), in.String(), session.From(gate.HostID, "Iridium"), true); err != nil {
-					s.logf("server: channel %s: telling %s that %s said nothing: %v", c.Channel, sp.By, id, err)
-				}
-				cancel()
-			}
+		// Started by another agent for this channel: that one is told too, unless it stopped it.
+		if sp := s.spawnedOf(id); sp != nil && sp.By != "" && sp.By != id && sp.Channel == c.Channel && !(stopped && ev.By == stopperName(s, sp.By)) {
+			s.tellSilent(sp.By, id, nick, c)
 		}
+	}
+}
+
+// tellSilent tells session by, which started session id for c's channel, that id said nothing
+// there for c.
+func (s *Server) tellSilent(by, id, nick string, c called) {
+	in, err := assemble.ChannelSilent(nick, cmp.Or(s.channelName(c.Channel), c.Channel), c.Seq)
+	if err != nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	if _, _, err := s.m.SendAs(ctx, by, session.NewInputID(), in.String(), session.From(gate.HostID, "Iridium"), true); err != nil {
+		s.logf("server: channel %s: telling %s that %s said nothing: %v", c.Channel, by, id, err)
 	}
 }
 

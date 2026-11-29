@@ -818,3 +818,22 @@ func TestViewersNotHost(t *testing.T) {
 		t.Errorf("gone: %+v", v)
 	}
 }
+
+// One called in a channel and stopped by a person before it said anything there: its line says
+// it was stopped, not that it said nothing (otae-c, 2026-11-29).
+func TestChannelStoppedNotSilent(t *testing.T) {
+	t.Parallel()
+	l, ch, second := two(t)
+	if code, r := l.send("web", ch, api.Send{Text: "@claude2 HOLD"}); code != 200 || r.Seq == 0 {
+		t.Fatalf("calling it: %d %+v", code, r)
+	}
+	l.running(second)
+	l.want(200, "web", "POST", "/v1/internal/sessions/"+second+"/interrupt", nil, nil)
+	l.waitSaid("web", ch, "iridium", "@claude2 已被 Iridium 停止")
+	if n := l.count(ch, "无回复"); n != 0 {
+		t.Errorf("stopped told as said nothing %d times", n)
+	}
+	// Its next turn, not stopped and silent: said nothing, as before.
+	l.send("web", ch, api.Send{Text: "@claude2 again (say nothing)"})
+	l.waitSaid("web", ch, "iridium", "@claude2 无回复")
+}
