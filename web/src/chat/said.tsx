@@ -120,6 +120,14 @@ export const RunLine = forwardRef<HTMLDivElement, React.HTMLAttributes<HTMLDivEl
   );
 });
 
+/** The day over a run of messages (the channel's TimeMark): 今天, 昨天, else its date as dayOf
+ *  says it (never a weekday alone: otae, 2026-11-30). */
+export const markDay = (ms: number) => {
+  const now = new Date();
+  const days = Math.round((new Date(now.toDateString()).getTime() - new Date(new Date(ms).toDateString()).getTime()) / 86_400_000);
+  return days === 0 ? t("channel.mark.today") : days === 1 ? t("channel.mark.yesterday") : dayOf(ms);
+};
+
 /** When a message was said, on its head's inner side (beside the name, toward the middle; kumo,
  *  2026-11-16), its number in the channel before it (n; kumo, 2026-11-26): not shown till a
  *  pointer is over its row (WhenRow), or a finger presses the row's blank (where there is no
