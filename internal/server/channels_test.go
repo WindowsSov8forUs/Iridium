@@ -277,13 +277,15 @@ func TestChannelOfSeveral(t *testing.T) {
 	}
 	// What it sent says where it is from: the stretch of its own record since it was called.
 	// (What an agent writes where it was called is there as it writes it, and points at its
-	// record once it is whole: a moment.)
+	// record once it is whole: a moment.) That message alone, by its id: the fake agents' echoes
+	// of it (the first answers, naming the second, which answers again) carry its words too, and
+	// the latest of them may still be being written.
 	var page satori.BidiList[satori.Message]
 	pointed := false
 	for deadline := time.Now().Add(5 * time.Second); !pointed && time.Now().Before(deadline); time.Sleep(30 * time.Millisecond) {
 		l.wantSat(200, "web", "message.list", map[string]any{"channel_id": ch, "limit": 200}, &page)
 		for _, m := range page.Data {
-			if raw, _ := json.Marshal(m.Data); strings.Contains(m.Content, "seen, @claude go on") && m.User.Nick == "claude2" {
+			if raw, _ := json.Marshal(m.Data); m.ID == sent[0].ID {
 				var d satori.LogData
 				_ = json.Unmarshal(raw, &d)
 				pointed = d.Session == second && d.To > 0 && (d.From == nil || d.To > *d.From)
