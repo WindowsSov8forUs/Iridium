@@ -155,6 +155,9 @@ func (s *Server) pairAsk(w http.ResponseWriter, r *http.Request) {
 	m = cleanPair(m)
 	if s.Remote != nil && s.Remote.Self != "" && m.MachineID == s.Remote.Self {
 		m.Agents = nil // an app on the host: its agents are the host's (decision 22)
+		m.OnHost = true
+		home, err := os.UserHomeDir()
+		m.HostHome = err == nil && m.Home != "" && filepath.Clean(m.Home) == filepath.Clean(home)
 	}
 	kind := api.NeedAppJoin
 	var old *api.App
@@ -361,6 +364,7 @@ func cleanPair(m api.PairRequest) api.PairRequest {
 		m.Shell = &on
 	}
 	m.NoShell, m.AgentShell = false, false
+	m.OnHost, m.HostHome = false, false // Iridium's to say (pairAsk)
 	if len(m.Agents) > 8 {
 		m.Agents = m.Agents[:8]
 	}

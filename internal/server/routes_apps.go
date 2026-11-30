@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -205,6 +207,7 @@ func (s *Server) apps(w http.ResponseWriter, r *http.Request) {
 	a := s.gate().Access()
 	out := api.Apps{Apps: []api.App{}, Logins: []api.Login{}, Invites: []api.PendingInvite{}, Full: true}
 	computers := s.computers()
+	hostHome, _ := os.UserHomeDir()
 	host, _ := s.gate().Endpoint(gate.HostID)
 	h := s.appOf(host)
 	h.Computer = s.hostComputer()
@@ -227,6 +230,9 @@ func (s *Server) apps(w http.ResponseWriter, r *http.Request) {
 		app.Trusted = s.appTrusted(e.ID)
 		if m := computers[e.ID]; m != nil {
 			app.Computer, app.Online = m, m.Online
+			// On Iridium's machine (its hello said Iridium's machine id), as Iridium's user.
+			app.OnHost = m.Under == api.HostID
+			app.HostHome = app.OnHost && m.Home != "" && filepath.Clean(m.Home) == filepath.Clean(hostHome)
 			// One paired before its type was said is a computer all the same: one word for it.
 			if app.Type == "" {
 				app.Type = api.TypeComputer

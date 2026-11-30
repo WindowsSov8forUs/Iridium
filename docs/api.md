@@ -332,7 +332,7 @@ Web Push 已删（kumo，2026-11-26）：没有 `/v1/internal/web/push/*`，配�
 | `POST /v1/internal/pair` | `PairRequest` → `Pairing` | 不用登录。配对关着 403 `pair_closed`（本机 socket 来的不看窗口，`ir pair` 不给地址时）；带 `login {id, name?}` 的，批准时一并建好这个登录、已批准（已有的不动），ID 不合法 422 `bad_login`；每来源（IP，IPv6 按 /64）最多 4 个待批、总共 20 个，多了 403 `too_many_pending`；名字不合法 422 `bad_name`。回配对码 `code` 和 `request` |
 | `GET /v1/internal/pair/{request}` | → `PairState` | `pending`、`allowed`（带 `token`，只给一次）、`denied`、`expired`；不认识的 422 `no_such_request` |
 
-旧应用申请里的 `wants` 照收不用。批准的应用是信任的（电脑除外）。`machineId` 和主机的一样就去掉它报的 agent。批准的答复可带 `agentsOff`：一开始就关掉的 agent。名字已有应用时是 `app_update`：允许即给那个应用换新 TOKEN，旧的作废、连接断开，用量和信任照旧；答复带 `name` 则作为新应用、用这个名字接入。
+旧应用申请里的 `wants` 照收不用。批准的应用是信任的（电脑除外）。`machineId` 和主机的一样就去掉它报的 agent，需要里的 `pair.onHost` 为真；`home` 还和 Iridium 的家目录一样时 `pair.hostHome` 也为真（多半是同一个系统用户，能读 Iridium 的库和密钥）。两者都按申请方自己说的，不是证明；申请里带的这两项不算。已配对的电脑同样带 `onHost`、`hostHome`（按它 hello 说的），别的应用不知道。批准的答复可带 `agentsOff`：一开始就关掉的 agent。名字已有应用时是 `app_update`：允许即给那个应用换新 TOKEN，旧的作废、连接断开，用量和信任照旧；答复带 `name` 则作为新应用、用这个名字接入。
 
 ## 身份
 

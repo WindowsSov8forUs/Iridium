@@ -795,6 +795,13 @@ export interface App {
    */
   computer?: Computer;
   /**
+   * OnHost, HostHome: a computer whose executor says (in its hello) it is on Iridium's own
+   * machine; and that its home is Iridium's home folder, so it runs as Iridium's OS user (or one
+   * sharing that home). As it says them: not proof. Not known of an app that is no computer.
+   */
+  onHost?: boolean;
+  hostHome?: boolean;
+  /**
    * Owner: whose computer it is, the login of ir_web that allowed its pairing (or set it later,
    * PUT /v1/internal/apps/{id}/owner); one there before 2026-11-30, the first login's; nil for one
    * paired at the host since, and for any app not a computer.
@@ -1214,6 +1221,13 @@ export interface PairRequest {
    * Login: the login it speaks as (Satori-User-ID), approved with it; nil: none (ir join).
    */
   login?: PairLogin;
+  /**
+   * OnHost, HostHome: what Iridium makes of what it says (never what it sends): its MachineID is
+   * Iridium's own machine's; and its Home Iridium's home folder there too, so it runs as
+   * Iridium's OS user (or one sharing that home). Both as the app says them: not proof.
+   */
+  onHost?: boolean;
+  hostHome?: boolean;
 }
 /**
  * PairLogin is the login a pairing app speaks as. Name: ID when not given.

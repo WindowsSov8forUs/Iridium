@@ -43,6 +43,11 @@ type App struct {
 	// runs agents or command lines (an executor: ir join, a dsh plugin) last said in its hello;
 	// nil for any other app.
 	Computer *Computer `json:"computer,omitempty"`
+	// OnHost, HostHome: a computer whose executor says (in its hello) it is on Iridium's own
+	// machine; and that its home is Iridium's home folder, so it runs as Iridium's OS user (or one
+	// sharing that home). As it says them: not proof. Not known of an app that is no computer.
+	OnHost   bool `json:"onHost,omitempty"`
+	HostHome bool `json:"hostHome,omitempty"`
 	// Owner: whose computer it is, the login of ir_web that allowed its pairing (or set it later,
 	// PUT /v1/internal/apps/{id}/owner); one there before 2026-11-30, the first login's; nil for one
 	// paired at the host since, and for any app not a computer.
@@ -395,6 +400,11 @@ type PairRequest struct {
 	Wants json.RawMessage `json:"wants,omitempty" tstype:"-"`
 	// Login: the login it speaks as (Satori-User-ID), approved with it; nil: none (ir join).
 	Login *PairLogin `json:"login,omitempty"`
+	// OnHost, HostHome: what Iridium makes of what it says (never what it sends): its MachineID is
+	// Iridium's own machine's; and its Home Iridium's home folder there too, so it runs as
+	// Iridium's OS user (or one sharing that home). Both as the app says them: not proof.
+	OnHost   bool `json:"onHost,omitempty"`
+	HostHome bool `json:"hostHome,omitempty"`
 }
 
 // PairLogin is the login a pairing app speaks as. Name: ID when not given.

@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"os"
 	"encoding/json"
 	"slices"
 	"strings"
@@ -51,10 +52,22 @@ func TestAgentsOffAndHomeScope(t *testing.T) {
 	if off, _ := l.s.st.AgentsOff(as.Apps[i].ID); !slices.Equal(off, []string{"dsh"}) {
 		t.Fatalf("turned off as allowed: %v", off)
 	}
-	// On the host: no agents.
-	_, nd = ask(api.PairRequest{Name: "here", OS: "linux", Home: "/home/me", MachineID: "host-hash", Agents: dsh})
-	if len(nd.Pair.Agents) != 0 {
+	// On the host: no agents; said to be on Iridium's machine, its home another user's or Iridium's.
+	_, nd = ask(api.PairRequest{Name: "here", OS: "linux", Home: "/nonexistent/other", MachineID: "host-hash", Agents: dsh})
+	if len(nd.Pair.Agents) != 0 || !nd.Pair.OnHost || nd.Pair.HostHome {
 		t.Fatalf("an app on the host: %+v", nd.Pair)
+	}
+	l.want(200, "socket", "POST", "/v1/internal/needs/"+nd.ID, api.NeedAnswer{Allow: false}, nil)
+	home, _ := os.UserHomeDir()
+	_, nd = ask(api.PairRequest{Name: "here", OS: "linux", Home: home, MachineID: "host-hash"})
+	if !nd.Pair.OnHost || !nd.Pair.HostHome {
+		t.Fatalf("an app on the host as Iridium's user: %+v", nd.Pair)
+	}
+	l.want(200, "socket", "POST", "/v1/internal/needs/"+nd.ID, api.NeedAnswer{Allow: false}, nil)
+	// What an app says of it itself counts for nothing.
+	_, nd = ask(api.PairRequest{Name: "there", OS: "linux", Home: home, MachineID: "other", OnHost: true, HostHome: true})
+	if nd.Pair.OnHost || nd.Pair.HostHome {
+		t.Fatalf("taken from the app: %+v", nd.Pair)
 	}
 	l.want(200, "socket", "POST", "/v1/internal/needs/"+nd.ID, api.NeedAnswer{Allow: false}, nil)
 	// A bot: trusted as it is allowed.
@@ -93,6 +106,29 @@ func TestAgentsOffAndHomeScope(t *testing.T) {
 	}
 	if c := box(); len(c.Agents) != 1 || c.Agents[0].Off {
 		t.Fatalf("on at first: %+v", c.Agents)
+	}
+	// One on Iridium's machine (its hello says so), with Iridium's home: on the host, as its user;
+	// box, of no machine said, neither.
+	near := l.newApp("near")
+	nexe, err := executor.New(executor.Options{URL: "ws" + strings.TrimPrefix(l.base, "http") + "/v1/internal/exec", Token: near.Token, State: t.TempDir(), Logf: t.Logf, MachineID: "host-hash"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	nctx, ncancel := context.WithCancel(context.Background())
+	ndone := make(chan struct{})
+	go func() { _ = nexe.Run(nctx); close(ndone) }()
+	defer func() { ncancel(); <-ndone; nexe.Close() }()
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		var as api.Apps
+		l.want(200, "socket", "GET", "/v1/internal/apps", nil, &as)
+		i := slices.IndexFunc(as.Apps, func(a api.App) bool { return a.ID == near.App.ID })
+		j := slices.IndexFunc(as.Apps, func(a api.App) bool { return a.ID == app.App.ID })
+		if i >= 0 && as.Apps[i].OnHost && as.Apps[i].HostHome && j >= 0 && !as.Apps[j].OnHost {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("on the host: %+v", as.Apps)
+		}
 	}
 	// Only who approves turns it off: not an agent, not an app.
 	l.want(403, "agent", "PUT", "/v1/internal/apps/box/agents", api.AppAgents{Off: []string{"dsh"}}, nil)
