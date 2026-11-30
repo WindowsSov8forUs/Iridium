@@ -153,7 +153,7 @@ func (s *Server) eventWakes(ch string, seq int64, ev *channel.Event, text string
 func (s *Server) wakeFor(ch, to string, seq int64, words string, lk link) {
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
-	if _, err := s.deliverTo(ctx, ch, to, seq, words, "", session.From(gate.HostID, "Iridium"), nil, lk); err != nil {
+	if _, err := s.deliverTo(ctx, ch, to, seq, words, "", session.From(gate.HostID, "Iridium"), nil, lk, nil); err != nil {
 		s.logf("server: channel %s: a subscription of %s: %v", ch, to, err)
 	}
 }

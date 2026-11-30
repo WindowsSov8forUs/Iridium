@@ -13,6 +13,7 @@ import (
 	"github.com/kumoSleeping/iridium/internal/channel"
 	"github.com/kumoSleeping/iridium/internal/ctx/assemble"
 	"github.com/kumoSleeping/iridium/internal/deliver"
+	"github.com/kumoSleeping/iridium/internal/gate"
 	"github.com/kumoSleeping/iridium/internal/satori"
 	"github.com/kumoSleeping/iridium/internal/session"
 	"github.com/kumoSleeping/iridium/internal/store"
@@ -86,6 +87,8 @@ func (s *Server) giveReaction(c caller, who satori.User, ch string, seq int64, e
 	r := assemble.Reaction{Seq: seq, Who: cmp.Or(who.Name, who.ID), Emoji: emoji, Text: m.Text}
 	// Who it is from, as the agent reads a message's sender: Iridium's own line.
 	sender := session.From(api.SourceIridium, api.SourceIridium)
+	// The turn it begins is the reacting one's doing (origin.go).
+	o := s.originFor(c, c.session)
 	for _, t := range targets {
 		if from.Session == "" && !passes(from) {
 			// A person wakes only the agents it may use.
@@ -96,22 +99,20 @@ func (s *Server) giveReaction(c caller, who satori.User, ch string, seq int64, e
 		ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 		var err error
 		if by[t].Direct() && !s.multi(ch) {
-			err = s.giveReactionAlone(ctx, ch, t, r, sender)
+			err = s.giveReactionAlone(ctx, ch, t, r, sender, o)
 		} else {
-			_, err = s.deliverAs(ctx, ch, t, seq, m.Text, "", sender, nil, s.chain.reach(from, lk), &r)
+			_, err = s.deliverAs(ctx, ch, t, seq, m.Text, "", sender, nil, s.chain.reach(from, lk), &r, &o)
 		}
 		cancel()
 		if err != nil {
 			s.logf("server: channel %s: a reaction to %d to %s: %v", ch, seq, t, err)
-			continue
 		}
-		s.noteOrigin(c, t, c.session)
 	}
 }
 
 // giveReactionAlone gives the agent of session to, alone in its channel ch, the line of reaction
 // r: no channel's context, which such an agent is never given.
-func (s *Server) giveReactionAlone(ctx context.Context, ch, to string, r assemble.Reaction, from string) error {
+func (s *Server) giveReactionAlone(ctx context.Context, ch, to string, r assemble.Reaction, from string, by gate.Identity) error {
 	in, err := assemble.Reacted(r)
 	if err != nil {
 		return err
@@ -122,7 +123,9 @@ func (s *Server) giveReactionAlone(ctx context.Context, ch, to string, r assembl
 			s.logf("server: channel %s: keeping what %s was given: %v", ch, to, err)
 		}
 	}
+	s.noteInput(to, id, by)
 	if _, _, err := s.m.SendAs(ctx, to, id, in.String(), from, true); err != nil {
+		s.unnoteInput(id)
 		_ = s.st.RemoveInjection(to, id)
 		return err
 	}

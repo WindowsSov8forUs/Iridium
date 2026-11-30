@@ -110,6 +110,9 @@ type Hosted struct {
 
 	startMu   sync.Mutex // one start at a time
 	replaying atomic.Bool
+	// caught: the driver caught up with what an earlier daemon saw (the replay is over): what
+	// it says of the turn going on is so.
+	caught atomic.Bool
 	// shownMu: one at a time for what looks at the shown marker and then sets it (ended's note
 	// of the size against a bringing back); hidSeq: up by one each time it is archived, so that
 	// a showing asked before that (shownLater) is not done after it.
@@ -439,6 +442,7 @@ func (h *Hosted) launch(ctx context.Context, proc int) error {
 	h.shownAt = h.lastActive
 	h.mu.Unlock()
 	h.drv.Attach(in.WriteLine, proc)
+	h.caught.Store(true)
 	m.wg.Add(1)
 	go h.loop(proc, pm.OutStart, pm.OutStart)
 	go h.attached(ready)
@@ -492,6 +496,7 @@ func (h *Hosted) adopt() error {
 		seen.Proc == pm.Proc && seen.Offset >= pm.OutStart && seen.Offset <= replay {
 		replay = seen.Offset
 	}
+	h.caught.Store(replay <= pm.OutStart)
 	h.m.wg.Add(1)
 	go h.loop(pm.Proc, pm.OutStart, replay)
 	go h.attached(ready)
@@ -563,6 +568,7 @@ func (h *Hosted) loop(proc int, outStart, replay int64) {
 		n := feed()
 		if !caught && tail.Offset() >= replay {
 			caught = true
+			h.caught.Store(true)
 			h.mu.Lock()
 			idle := h.live && h.turn == agent.Idle
 			h.mu.Unlock()
@@ -902,7 +908,7 @@ func (h *Hosted) onEvent(e agent.Event) {
 			h.shownLater() // activity: out of the archive
 		}
 		h.takenLocked(note) // given as the turn before went idle: this turn's
-		note(Notice{Kind: NoticeTurnStart, From: h.turnFrom, Via: h.turnVia})
+		note(Notice{Kind: NoticeTurnStart, From: h.turnFrom, Via: h.turnVia, Input: e.Input})
 	case agent.Taken:
 		h.hadTurn = true
 		// A message that runs on its own in the turn: its use is counted to who sent it.

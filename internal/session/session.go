@@ -242,6 +242,18 @@ func (m *Manager) MachineOf(id string) (machine string, ok bool) {
 	return h.meta.Machine, true
 }
 
+// InTurn: hosted session id's agent has a turn going on (begun, not ended); known false for a
+// session Iridium does not host (now), or one whose earlier output is still being read again.
+func (m *Manager) InTurn(id string) (in, known bool) {
+	h, err := m.get(id)
+	if err != nil || !h.caught.Load() {
+		return false, false
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.hadTurn, true
+}
+
 // TurnFrom is who began hosted session id's latest turn: the terminal, and the session whose agent
 // sent the message that began it, if one did. ok is false for a session Iridium does not host, or
 // one with no turn yet.
@@ -401,7 +413,7 @@ func (m *Manager) create(ctx context.Context, req api.NewSession, from, name str
 		return mt.ID, err
 	}
 	if strings.TrimSpace(req.Text) != "" {
-		if _, err := m.Send(ctx, mt.ID, req.Text, from); err != nil {
+		if _, _, err := m.SendAs(ctx, mt.ID, req.Input, req.Text, from, false); err != nil {
 			return mt.ID, err
 		}
 	}

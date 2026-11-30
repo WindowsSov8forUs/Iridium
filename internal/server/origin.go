@@ -2,32 +2,58 @@ package server
 
 import (
 	"encoding/json"
+	"slices"
 	"sync"
+	"time"
 
 	"github.com/kumoSleeping/iridium/internal/gate"
 	"github.com/kumoSleeping/iridium/internal/session"
 )
 
-// The login a turn is for (decision 18, draft 二「权限」): set as a person's message (or new
-// session) starts it; a message an agent sends with ir from session S, or a session it starts,
-// is for S's own turn's login, down the chain to the first person. An agent's ir acts as that
-// login (within its app's), not as whoever first opened the session.
+// The login a turn is for (decision 18, draft 二「权限」): of the input that began it. A person's
+// message is for that person; a message an agent sends with ir from session S, or a session it
+// starts, for S's own turn's login, down the chain to the first person. An agent's ir acts as
+// that login (within its app's), not as whoever first opened the session.
 //
-// Kept in memory, and for a turn going on in the store too (meta "origin:<session>", the
-// identity alone: app, login, name), so that a turn running or waiting on an ask across a restart
-// is for the same login after it (kumo, 2026-11-30: a basic login's own question left its needs
-// as the daemon restarted). Written as it is noted, forgotten as the turn ends (a note made after
-// the turn began, an input joining it, stays till the next turn's end). Each ask keeps the login
-// of the turn that raised it ("askorigin:<session>:<request>") till it is over: who may answer it
-// does not change as others speak meanwhile. What is not kept (a turn the agent began itself after
-// a restart, a session from before this) the opener stands in for, or in a channel a basic login
-// enters a basic login with no channels (fail closed).
+// An origin belongs to an input, not to the session (kumo, 2026-11-30): it is noted for the input
+// before it is given (noteInput), and a turn takes the origins of the inputs that began and joined
+// it: the one its agent's driver says began it (session.NoticeTurnStart's Input), those given
+// since the last turn ended, and those given while it runs (session.NoticeTaken). Several: the
+// less trusted (lesser), never the more. A turn begun with no input (a background task's end, a
+// wake-up it set), or by one no one's (a subscription's event, a script's words), is selfBegun's.
+// None is for a turn after its end.
+//
+// Kept in memory, and for a turn going on in the store too (meta "origin:<session>", the identity
+// alone: app, login, name), so that a turn running or waiting on an ask across a restart is for
+// the same login after it: written as the turn begins and as an input joins it, forgotten as it
+// ends. Each ask keeps the login of the turn that raised it ("askorigin:<session>:<request>")
+// till it is over: who may answer it does not change as others speak meanwhile.
 type origins struct {
 	mu sync.Mutex
-	m  map[string]gate.Identity
-	// noted: a session's origin was noted since its turn began (an input for the next turn,
-	// or one joining it): its end forgets nothing kept.
-	noted map[string]bool
+	// turn: by session, the turn going on, as seen begun.
+	turn map[string]*turnOf
+	// pending: by session, the inputs given with no turn seen going on: they begin the next.
+	pending map[string][]string
+	// inputs: by input id, whose it is (noteInput).
+	inputs map[string]noted
+	pruned time.Time
+	// last: by session, whose the input given to it last was: outside a basic login's channel,
+	// whose a turn it begins itself is, as before.
+	last map[string]gate.Identity
+	// ended: by session, whose its turn that ended last was: what its agent wrote in it is of that.
+	ended map[string]gate.Identity
+}
+
+// turnOf is a turn going on.
+type turnOf struct {
+	self   bool           // begun with no input
+	base   *gate.Identity // whose it is as a whole: kept across a restart, or set (tests)
+	inputs []string       // that began and joined it, in order
+}
+
+type noted struct {
+	o  gate.Identity
+	at time.Time
 }
 
 // keptOrigin is an identity as the store keeps it.
@@ -39,6 +65,10 @@ type keptOrigin struct {
 
 func originKey(id string) string             { return "origin:" + id }
 func askOriginKey(id, request string) string { return "askorigin:" + id + ":" + request }
+
+// noOne is the origin of a turn whose is not known, in a channel a basic login enters: a basic
+// login with no channels.
+func noOne() gate.Identity { return gate.Identity{App: gate.WebApp, Login: unknownOrigin, Name: "?"} }
 
 // keepOrigin keeps o under key ("" forgets it).
 func (s *Server) keepOrigin(key string, o *gate.Identity) {
@@ -70,9 +100,9 @@ func (s *Server) keptOriginOf(key string) (gate.Identity, bool) {
 	return gate.Identity{App: k.App, Login: k.Login, Name: k.Name}, true
 }
 
-// noteOrigin records whose turn session id now runs: c's, or for an agent's ir (via: the session
-// it runs in, c.session or the request's caller) that session's turn's.
-func (s *Server) noteOrigin(c caller, id, via string) {
+// originFor is whose an input c gives now is: c's, or for an agent's ir (via: the session it runs
+// in, c.session or the request's caller) that session's turn's.
+func (s *Server) originFor(c caller, via string) gate.Identity {
 	o := c.Identity
 	if via == "" {
 		via = c.session
@@ -83,45 +113,109 @@ func (s *Server) noteOrigin(c caller, id, via string) {
 		}
 	}
 	o.Session = ""
+	return o
+}
+
+// noteInput notes that input, about to be given to session id, is o's: the turn it begins or
+// joins is (at most) o's.
+func (s *Server) noteInput(id, input string, o gate.Identity) {
+	o.Session = ""
+	now := time.Now()
 	s.turns.mu.Lock()
-	if s.turns.m == nil {
-		s.turns.m, s.turns.noted = map[string]gate.Identity{}, map[string]bool{}
+	defer s.turns.mu.Unlock()
+	s.turns.init()
+	if input != "" {
+		s.turns.inputs[input] = noted{o, now}
 	}
-	s.turns.m[id] = o
-	s.turns.noted[id] = true
-	s.turns.mu.Unlock()
-	if s.m != nil {
-		if at, ok := s.m.Where(id); ok && !at.Bare {
-			s.keepOrigin(originKey(id), &o)
+	if id != "" {
+		s.turns.last[id] = o
+	}
+	// One never given (a desktop's, one that failed) is let go of after a day.
+	if now.Sub(s.turns.pruned) > time.Hour {
+		s.turns.pruned = now
+		for k, n := range s.turns.inputs {
+			if now.Sub(n.at) > 24*time.Hour {
+				delete(s.turns.inputs, k)
+			}
 		}
 	}
 }
 
-// originNotice keeps the kept origins with the turns (the Manager's notices, as they happen):
-// a turn's end forgets its own, unless one was noted for the next; an ask keeps its turn's; one
-// over forgets it.
+// unnoteInput forgets input, not given after all.
+func (s *Server) unnoteInput(input string) {
+	s.turns.mu.Lock()
+	delete(s.turns.inputs, input)
+	s.turns.mu.Unlock()
+}
+
+func (o *origins) init() {
+	if o.turn == nil {
+		o.turn, o.pending, o.inputs = map[string]*turnOf{}, map[string][]string{}, map[string]noted{}
+		o.last, o.ended = map[string]gate.Identity{}, map[string]gate.Identity{}
+	}
+}
+
+// originNotice follows the turns (the Manager's notices, as they happen): which inputs each is
+// of; the kept origin with it; an ask keeps its turn's; one over forgets it.
 func (s *Server) originNotice(n session.Notice) {
+	id := n.Session
 	switch n.Kind {
+	case session.NoticeTaken:
+		s.turns.mu.Lock()
+		s.turns.init()
+		t := s.turns.turn[id]
+		if t != nil {
+			t.inputs = append(t.inputs, n.Text)
+		} else {
+			s.turns.pending[id] = append(s.turns.pending[id], n.Text)
+		}
+		s.turns.mu.Unlock()
+		if t != nil {
+			s.keepTurn(id)
+		}
 	case session.NoticeTurnStart:
 		s.turns.mu.Lock()
-		delete(s.turns.noted, n.Session)
-		s.turns.mu.Unlock()
-	case session.NoticeTurnEnd, session.NoticeEnded:
-		s.turns.mu.Lock()
-		next := s.turns.noted[n.Session]
-		s.turns.mu.Unlock()
-		if !next {
-			s.keepOrigin(originKey(n.Session), nil)
+		s.turns.init()
+		t := &turnOf{self: n.Input == ""}
+		if n.Input != "" {
+			t.inputs = append(t.inputs, n.Input)
 		}
+		for _, in := range s.turns.pending[id] {
+			if in != n.Input {
+				t.inputs = append(t.inputs, in)
+			}
+		}
+		delete(s.turns.pending, id)
+		s.turns.turn[id] = t
+		s.turns.mu.Unlock()
+		s.keepTurn(id)
+	case session.NoticeTurnEnd, session.NoticeEnded:
+		o, ok := s.originNow(id, true)
+		s.turns.mu.Lock()
+		s.turns.init()
+		delete(s.turns.turn, id)
+		delete(s.turns.pending, id)
+		if ok {
+			s.turns.ended[id] = o
+		}
+		s.turns.mu.Unlock()
+		s.keepOrigin(originKey(id), nil)
 	case session.NoticeAsk:
 		if n.Ask == nil {
 			return
 		}
-		if o, ok := s.originOf(n.Session); ok && o.Login != unknownOrigin {
-			s.keepOrigin(askOriginKey(n.Session, n.Ask.RequestID), &o)
+		if o, ok := s.originNow(id, true); ok && o.Login != unknownOrigin {
+			s.keepOrigin(askOriginKey(id, n.Ask.RequestID), &o)
 		}
 	case session.NoticeAskDone:
-		s.keepOrigin(askOriginKey(n.Session, n.RequestID), nil)
+		s.keepOrigin(askOriginKey(id, n.RequestID), nil)
+	}
+}
+
+// keepTurn keeps whose session id's turn going on is, as it is now.
+func (s *Server) keepTurn(id string) {
+	if o, ok := s.originNow(id, true); ok {
+		s.keepOrigin(originKey(id), &o)
 	}
 }
 
@@ -133,33 +227,122 @@ func (s *Server) askOriginOf(id, request string) (gate.Identity, bool) {
 	return s.originOf(id)
 }
 
-// originOf is whose turn session id runs: as noted, else its opener (the host if none).
-func (s *Server) originOf(id string) (gate.Identity, bool) {
+// originOf is whose turn session id runs: of the inputs that began and joined it; with none seen
+// going on, as kept (one going on across a restart), else as one it began itself (selfBegun).
+func (s *Server) originOf(id string) (gate.Identity, bool) { return s.originNow(id, false) }
+
+// originNow is originOf; on: a turn is known to go on (a notice of it, its usage), so that one
+// kept is of it.
+func (s *Server) originNow(id string, on bool) (gate.Identity, bool) {
 	s.turns.mu.Lock()
-	o, ok := s.turns.m[id]
+	var t turnOf
+	live := s.turns.turn[id]
+	if live != nil {
+		t = *live
+		t.inputs = slices.Clone(live.inputs)
+	}
+	pending := slices.Clone(s.turns.pending[id])
+	s.turns.mu.Unlock()
+	if live != nil {
+		return s.turnOrigin(id, t)
+	}
+	// None seen begun: one going on before a restart, as kept, with what was given since.
+	if k, ok := s.keptOriginOf(originKey(id)); ok {
+		if on {
+			return s.turnOrigin(id, turnOf{base: &k, inputs: pending})
+		}
+		if in, known := s.inTurn(id); in || !known {
+			return s.turnOrigin(id, turnOf{base: &k, inputs: pending})
+		}
+		s.keepOrigin(originKey(id), nil) // its turn ended as the daemon was down
+	}
+	return s.turnOrigin(id, turnOf{self: true, inputs: pending})
+}
+
+// inTurn: session id's agent has a turn going on; known: as far as Iridium can tell (it hosts it,
+// past reading again what it said before a restart).
+func (s *Server) inTurn(id string) (in, known bool) {
+	if s.m == nil {
+		return false, false
+	}
+	return s.m.InTurn(id)
+}
+
+// turnOrigin is whose turn t of session id is: the lesser of whose it is as a whole, of its
+// agent's own (self), and of each input's (one no one's is as its agent's own).
+func (s *Server) turnOrigin(id string, t turnOf) (gate.Identity, bool) {
+	var o *gate.Identity
+	add := func(x gate.Identity, ok bool) {
+		switch {
+		case !ok:
+		case o == nil:
+			o = &x
+		default:
+			y := s.lesser(*o, x)
+			o = &y
+		}
+	}
+	if t.base != nil {
+		add(*t.base, true)
+	}
+	if t.self {
+		add(s.selfBegun(id))
+	}
+	for _, in := range t.inputs {
+		s.turns.mu.Lock()
+		n, ok := s.turns.inputs[in]
+		s.turns.mu.Unlock()
+		if ok {
+			add(n.o, true)
+		} else {
+			add(s.selfBegun(id))
+		}
+	}
+	if o == nil {
+		add(s.selfBegun(id))
+	}
+	if o == nil {
+		return gate.Identity{}, false
+	}
+	return *o, true
+}
+
+// lesser is whose a turn of a's that b's input joins (or the other way) is: never the more
+// trusted. The same one, or both trusted: a's (the first's); one trusted: the other's; two
+// others, not trusted: a basic login with no channels (neither's channels).
+func (s *Server) lesser(a, b gate.Identity) gate.Identity {
+	if a.App == b.App && a.Login == b.Login {
+		return a
+	}
+	ta, tb := s.trustedID(a), s.trustedID(b)
+	switch {
+	case ta && tb:
+		return a
+	case ta:
+		return b
+	case tb:
+		return a
+	}
+	return noOne()
+}
+
+// selfBegun is whose a turn session id's agent begins itself is (no input: a background task's
+// end, a wake-up it set; or one no one gave, as a subscription's event): in a channel a basic
+// login enters, a basic login with no channels, whoever spoke last (kumo, 2026-11-30: fail
+// closed); elsewhere, as before, whose the input given to it last was, else its opener's (the
+// host if none). The one rule for it: change it here.
+func (s *Server) selfBegun(id string) (gate.Identity, bool) {
+	if s.st != nil && s.basicAround(id) {
+		return noOne(), true
+	}
+	s.turns.mu.Lock()
+	o, ok := s.turns.last[id]
 	s.turns.mu.Unlock()
 	if ok {
 		return o, true
 	}
 	if s.st == nil {
 		return gate.Identity{}, false
-	}
-	// A turn going on before a restart: as it was kept.
-	if o, ok := s.keptOriginOf(originKey(id)); ok {
-		s.turns.mu.Lock()
-		if s.turns.m == nil {
-			s.turns.m, s.turns.noted = map[string]gate.Identity{}, map[string]bool{}
-		}
-		if _, there := s.turns.m[id]; !there {
-			s.turns.m[id] = o
-		}
-		s.turns.mu.Unlock()
-		return o, true
-	}
-	// Not known (a turn begun with none kept), in a channel a basic login enters: a basic one's,
-	// not its opener's or the host's (kumo, 2026-11-30: fail closed) till a person speaks to it.
-	if s.basicAround(id) {
-		return gate.Identity{App: gate.WebApp, Login: unknownOrigin, Name: "?"}, true
 	}
 	op := s.st.Opener(id)
 	if op == "" || op == gate.HostID {
@@ -171,12 +354,25 @@ func (s *Server) originOf(id string) (gate.Identity, bool) {
 	return gate.Identity{}, false
 }
 
+// saidOrigin is whose turn session id's agent wrote what it says now in: the one going on, else
+// the one that ended last (words said as it ended are of it).
+func (s *Server) saidOrigin(id string) (gate.Identity, bool) {
+	s.turns.mu.Lock()
+	_, live := s.turns.turn[id]
+	o, ended := s.turns.ended[id]
+	s.turns.mu.Unlock()
+	if !live && ended {
+		return o, true
+	}
+	return s.originOf(id)
+}
+
 // Owner is the ID usage of session id's turn is counted to: its origin's (session.Options.Owner).
 func (s *Server) Owner(id string) string {
 	if s == nil {
 		return ""
 	}
-	o, ok := s.originOf(id)
+	o, ok := s.originNow(id, true)
 	if !ok {
 		return ""
 	}

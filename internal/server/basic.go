@@ -39,8 +39,9 @@ func basicAnswers(kind string) bool { return kind == "question" }
 // login asks of it with no one asked (ClassState.Warn).
 var unattendedModes = []string{"auto", "dontAsk", "bypassPermissions", "danger-full-access"}
 
-// unknownOrigin is the login a turn is taken to be for when it is not known (after a restart)
-// and its session is in a channel a basic login enters: a basic one with no channels.
+// unknownOrigin is the login a turn is taken to be for when it is no one's (its agent began it,
+// origin.go selfBegun) in a channel a basic login enters, or joined by two not trusted: a basic
+// one with no channels.
 const unknownOrigin = "\x00unknown"
 
 // errBasic: what one not trusted may not do.

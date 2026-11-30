@@ -77,7 +77,8 @@ func Main() (code int, ok bool) {
 //   - BGREPORT sends a shell command to the background and ends the turn; the command ends after
 //     bgReport, and the agent begins a turn of its own (no message) that says "report: <task>",
 //     as Claude does when a task of its ends. BGSTAY: the same, the command going on till
-//     stop_task stops it. BGQUIET: as BGSTAY, and no turn follows its end.
+//     stop_task stops it. BGQUIET: as BGSTAY, and no turn follows its end. BGASKING: as BGSTAY,
+//     and the turn its end begins asks to run `ls` first (as ASK), saying the report once answered.
 //
 // /compact compacts for three seconds (a compacting status, then the boundary with its figures).
 // /clear (as the whole message, its source prefix aside) clears it as Claude's own does: a
@@ -262,6 +263,8 @@ func Claude() int {
 	bgSince := map[string]time.Time{}  // a subagent's id: when it began
 	bgShells := map[string]time.Time{} // a shell command's id: when it ends
 	bgReports := map[string]bool{}     // a task's id: its end begins a turn that reports it
+	bgAsks := map[string]bool{}        // a task's id: that turn asks first (BGASKING)
+	selfAsk := ""                      // the task whose turn of its own waits on its ask
 	var bgDue <-chan time.Time         // BGREPORT's command ends
 	bgDueID := ""
 	tellBg := func() {
@@ -285,6 +288,12 @@ func Claude() int {
 		}
 		delete(bgReports, id)
 		begin(nil)
+		if bgAsks[id] {
+			delete(bgAsks, id)
+			selfAsk = id
+			ask("ask-bg", "ls")
+			return
+		}
 		assistant("report: " + id)
 		end(nil, "success")
 	}
@@ -401,6 +410,13 @@ func Claude() int {
 				}
 			}
 		case "control_response":
+			if selfAsk != "" && pending == nil {
+				open = []any{}
+				assistant("report: " + selfAsk)
+				end(nil, "success")
+				selfAsk = ""
+				continue
+			}
 			if pending != nil {
 				open = []any{}
 				text := textOf(pending)
@@ -626,7 +642,7 @@ func Claude() int {
 				}
 				finish(f, nil)
 				continue
-			case strings.HasSuffix(text, "BGREPORT"), strings.HasSuffix(text, "BGSTAY"), strings.HasSuffix(text, "BGQUIET"):
+			case strings.HasSuffix(text, "BGREPORT"), strings.HasSuffix(text, "BGSTAY"), strings.HasSuffix(text, "BGQUIET"), strings.HasSuffix(text, "BGASKING"):
 				// A shell command sent to the background, the turn over at once with its words; the
 				// command's end begins a turn of the agent's own that reports it (not BGQUIET's).
 				bgRuns++
@@ -642,6 +658,7 @@ func Claude() int {
 				tellBg()
 				say(map[string]any{"type": "system", "subtype": "task_started", "task_id": sid, "tool_use_id": scall, "description": "Build", "is_backgrounded": true, "task_type": "local_bash"})
 				bgReports[sid] = !strings.HasSuffix(text, "BGQUIET")
+				bgAsks[sid] = strings.HasSuffix(text, "BGASKING")
 				if strings.HasSuffix(text, "BGREPORT") {
 					bgDue, bgDueID = time.After(bgReport), sid
 				}

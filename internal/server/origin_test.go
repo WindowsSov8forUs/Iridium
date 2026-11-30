@@ -4,11 +4,13 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -244,4 +246,204 @@ func TestOriginAcrossRestarts(t *testing.T) {
 	if code := l.do("agent-in:"+agent, "GET", "/v1/internal/settings", nil, nil); code != 403 {
 		t.Fatalf("its agent's ir, none kept: %d", code)
 	}
+}
+
+// noteOrigin: a turn of c's (by an agent's ir, via: of that session's turn's) goes on in session
+// id now, as if a message of theirs began it, till its end.
+func (s *Server) noteOrigin(c caller, id, via string) {
+	o := s.originFor(c, via)
+	s.turns.mu.Lock()
+	s.turns.init()
+	s.turns.turn[id] = &turnOf{base: &o}
+	s.turns.last[id] = o
+	s.turns.mu.Unlock()
+	s.keepOrigin(originKey(id), &o)
+}
+
+// forget forgets all in memory, as a restart does.
+func (o *origins) forget() {
+	o.mu.Lock()
+	o.turn, o.pending, o.inputs, o.last, o.ended = nil, nil, nil, nil, nil
+	o.mu.Unlock()
+}
+
+// The case kumo raised (2026-11-30): in a channel a basic login enters, the basic one sets a
+// background task going; a trusted one then speaks to the agent (its own turn trusted); the turn
+// the agent begins itself as the task ends is a basic login's with no channels, not the trusted
+// one's who spoke last: no settings, no new session, a credential only as a trusted one allows.
+func TestSelfBegunTurnNotTheLastSpeakers(t *testing.T) {
+	t.Parallel()
+	w := newTrustWorld(t)
+	l, s := w.l, w.l.s
+	agent, nick := w.helperA, "@"+s.ch.Nick(w.helperA)
+	l.want(200, "socket", "PUT", "/v1/internal/secrets/TOKEN", api.SetSecret{Value: "v-123"}, nil)
+	say := func(k byte, words string) {
+		t.Helper()
+		if code := w.sat(k, "message.create", map[string]any{"channel_id": w.a, "content": nick + " " + words}, nil); code != 200 {
+			t.Fatalf("%c says %q: %d", k, words, code)
+		}
+	}
+	asked := func() api.Ask {
+		t.Helper()
+		for end := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+			if st, err := s.m.State(agent); err == nil && len(st.Asks) > 0 {
+				return st.Asks[0]
+			}
+			if time.Now().After(end) {
+				t.Fatal("no ask")
+			}
+		}
+	}
+	allow := func(a api.Ask) {
+		t.Helper()
+		if code := w.sat('H', "internal/button", map[string]any{"id": "ask:" + agent + ":" + a.RequestID, "option": "allow"}, nil); code != 200 {
+			t.Fatalf("the host allows it: %d", code)
+		}
+		for end := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+			if st, err := s.m.State(agent); err == nil && len(st.Asks) == 0 && st.Status == api.StatusIdle && s.handed.now(agent) == "" {
+				return
+			}
+			if time.Now().After(end) {
+				t.Fatal("its turn not over")
+			}
+		}
+	}
+	in := "agent-in:" + agent
+
+	say('B', "build it BGASKING")
+	task := ""
+	for end := time.Now().Add(10 * time.Second); task == ""; time.Sleep(20 * time.Millisecond) {
+		if h := l.held(agent); len(h) == 1 && len(h[0].Tasks) == 1 {
+			if st, err := s.m.State(agent); err == nil && st.Status == api.StatusIdle {
+				task = h[0].Tasks[0]
+			}
+		}
+		if time.Now().After(end) {
+			t.Fatalf("no task held: %+v", l.held(agent))
+		}
+	}
+
+	// The trusted one's own turn: trusted.
+	say('T', "look ASK")
+	a := asked()
+	if o, ok := s.originOf(agent); !ok || o.Login != w.kumo {
+		t.Fatalf("the trusted one's turn: %+v %v", o, ok)
+	}
+	if code := l.do(in, "GET", "/v1/internal/settings", nil, nil); code != 200 {
+		t.Fatalf("its agent's ir in the trusted one's turn: %d", code)
+	}
+	allow(a)
+
+	// The task ends: a turn of its own, waiting on its ask.
+	l.want(200, "socket", "POST", "/v1/internal/sessions/"+agent+"/tasks/"+task+"/stop", nil, nil)
+	asked()
+	if o, ok := s.originOf(agent); !ok || o.Login != unknownOrigin || s.trustedID(o) {
+		t.Fatalf("the turn it began itself: %+v %v", o, ok)
+	}
+	if code := l.do(in, "GET", "/v1/internal/settings", nil, nil); code != 403 {
+		t.Fatalf("settings by its agent's ir: %d", code)
+	}
+	if code := l.do(in, "POST", "/v1/channel.create", map[string]any{"_data": map[string]any{"cwd": l.work}}, nil); code != 403 {
+		t.Fatalf("a session made by its agent's ir: %d", code)
+	}
+	var p api.Pending
+	if code := l.do(in, "POST", "/v1/internal/secrets/use", api.UseSecrets{Names: []string{"TOKEN"}, Command: "x"}, &p); code != 202 || !p.Need.Always {
+		t.Fatalf("a credential used by its agent's ir: %d %+v", code, p.Need)
+	}
+	if o, ok := s.keptOriginOf(originKey(agent)); !ok || o.Login != unknownOrigin {
+		t.Fatalf("kept for it: %+v %v", o, ok)
+	}
+	allow(asked())
+	for end := time.Now().Add(10 * time.Second); s.st.Kept(originKey(agent)) != ""; time.Sleep(20 * time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatal("kept after its end")
+		}
+	}
+}
+
+// An input joining a turn: never the more trusted. A trusted one's joining a basic one's turn
+// leaves it the basic one's; a basic one's joining a trusted one's makes it the basic one's for
+// the rest of it; two not trusted, neither's channels. Given before the turn began, as joining
+// it. Begun with none, in a basic login's channel, no one's (whoever spoke last); elsewhere, as
+// before, the last one's. Its end ends it all.
+func TestJoinedInputNeverRaisesATurn(t *testing.T) {
+	t.Parallel()
+	w := newTrustWorld(t)
+	l, s := w.l, w.l.s
+	guest := gate.Identity{App: gate.WebApp, Login: w.guest, Name: "guest"}
+	kumo := gate.Identity{App: gate.WebApp, Login: w.kumo, Name: "kumo"}
+	bot := gate.Identity{App: w.bot.App.ID, Login: "main", Name: "main"}
+	n := 0
+	give := func(id string, o gate.Identity) string {
+		n++
+		in := fmt.Sprintf("00000000-0000-4000-8000-%012d", n)
+		s.noteInput(id, in, o)
+		s.originNotice(session.Notice{Session: id, Kind: session.NoticeTaken, Text: in})
+		return in
+	}
+	start := func(id, input string) {
+		s.originNotice(session.Notice{Session: id, Kind: session.NoticeTurnStart, Input: input})
+	}
+	end := func(id string) { s.originNotice(session.Notice{Session: id, Kind: session.NoticeTurnEnd}) }
+	is := func(id, what, login string, settings int) {
+		t.Helper()
+		if o, ok := s.originOf(id); !ok || o.Login != login {
+			t.Fatalf("%s: %+v %v, want %s", what, o, ok, login)
+		}
+		if k, _ := s.keptOriginOf(originKey(id)); k.Login != login && !strings.HasPrefix(what, "no turn") {
+			t.Fatalf("%s, kept: %+v", what, k)
+		}
+		if code := l.do("agent-in:"+id, "GET", "/v1/internal/settings", nil, nil); code != settings {
+			t.Fatalf("%s: settings by its agent's ir: %d", what, code)
+		}
+	}
+	a := w.helperA
+	end(a) // the world's turn noted for the guest: over
+
+	start(a, give(a, guest))
+	is(a, "the guest's turn", w.guest, 403)
+	give(a, kumo)
+	is(a, "the guest's turn, the trusted one's words joining it", w.guest, 403)
+	end(a)
+	if s.st.Kept(originKey(a)) != "" {
+		t.Fatal("kept after its end")
+	}
+
+	start(a, give(a, kumo))
+	is(a, "the trusted one's turn", w.kumo, 200)
+	give(a, guest)
+	is(a, "the trusted one's turn, the guest's words joining it", w.guest, 403)
+	give(a, kumo)
+	is(a, "…and the trusted one's again", w.guest, 403)
+	end(a)
+
+	first := give(a, kumo)
+	give(a, guest)
+	start(a, first)
+	is(a, "the trusted one's turn, the guest's given before it began", w.guest, 403)
+	end(a)
+
+	start(a, give(a, guest))
+	give(a, bot)
+	is(a, "the guest's turn, an app not trusted joining it", unknownOrigin, 403)
+	end(a)
+
+	give(a, kumo)
+	start(a, "")
+	is(a, "a turn it began itself, the trusted one's words given as it began", unknownOrigin, 403)
+	end(a)
+	s.noteInput(a, "", kumo)
+	start(a, "")
+	is(a, "a turn it began itself after the trusted one spoke", unknownOrigin, 403)
+	end(a)
+	is(a, "no turn after the trusted one spoke", unknownOrigin, 403)
+
+	// Elsewhere (C: none basic): as before, the last one's.
+	c := w.helperC
+	start(c, give(c, kumo))
+	is(c, "the trusted one's turn in C", w.kumo, 200)
+	end(c)
+	start(c, "")
+	is(c, "a turn it began itself in C", w.kumo, 200)
+	end(c)
 }

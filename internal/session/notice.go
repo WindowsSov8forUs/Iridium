@@ -59,6 +59,9 @@ type Notice struct {
 	// From, on a turn's start and an ask: the terminal that began the turn; Via, the session whose
 	// agent sent the message that began it (ir send, ir new), if one did.
 	From, Via string
+	// Input, on a turn's start: the input that began it, as its agent's driver tells; "": none
+	// (the agent began it itself), or not told.
+	Input string
 }
 
 // Watch calls f with every notice from now on, in order per session. f runs on the session's

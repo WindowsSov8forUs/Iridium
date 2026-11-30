@@ -1134,7 +1134,8 @@ func (s *Server) launch(c caller, by, id, first string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
 	from := session.From(gate.HostID, "@"+s.ch.Nick(by))
-	if _, err := s.deliverTo(ctx, ch, id, seq, first, "", from, nil, s.chain.reach(deliver.From{Session: by}, s.chain.of(ch, by))); err != nil {
+	o := s.originFor(c, by)
+	if _, err := s.deliverTo(ctx, ch, id, seq, first, "", from, nil, s.chain.reach(deliver.From{Session: by}, s.chain.of(ch, by)), &o); err != nil {
 		s.logf("server: channel %s: %s's first words to %s: %v", ch, by, id, err)
 		return s.firstWords(c, by, id, first)
 	}
@@ -1796,10 +1797,11 @@ func (s *Server) greet(c caller, ch, id string, seq int64) {
 	by := s.satoriUser(c).Name
 	words := cmp.Or(by, "Iridium") + greetAsk
 	lk := s.chain.person(ch, c.ID())
+	o := s.originFor(c, c.session)
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 		defer cancel()
-		if _, err := s.deliverTo(ctx, ch, id, seq, words, "", session.From(gate.HostID, ""), nil, lk); err != nil {
+		if _, err := s.deliverTo(ctx, ch, id, seq, words, "", session.From(gate.HostID, ""), nil, lk, &o); err != nil {
 			s.logf("server: channel %s: greeting from %s: %v", ch, id, err)
 		}
 	}()
@@ -2540,17 +2542,17 @@ func (s *Server) sendChannelAs(ctx context.Context, c caller, from, ch string, r
 	var firstErr error
 	var failed []string
 	sent := 0
+	// The turn it begins is the sender's doing: the woken agent's ir acts as that login, the
+	// channel's own agent's only when it is the one woken (origin.go).
+	origin := s.originFor(c, c.session)
 	for _, t := range wake {
-		queued, err := s.deliverTo(ctx, ch, t, seq, text+s.onText(texts[t]), req.ID, from, images, s.chain.reach(who, lk))
+		queued, err := s.deliverTo(ctx, ch, t, seq, text+s.onText(texts[t]), req.ID, from, images, s.chain.reach(who, lk), &origin)
 		if err != nil {
 			s.logf("server: channel %s: message %d to %s: %v", ch, seq, t, err)
 			firstErr = cmp.Or(firstErr, err)
 			failed = append(failed, t)
 			continue
 		}
-		// The turn it begins is the sender's doing: the woken agent's ir acts as that login, the
-		// channel's own agent's only when it is the one woken (origin.go).
-		s.noteOrigin(c, t, c.session)
 		sent++
 		out.Queued = out.Queued || queued
 	}
@@ -2756,14 +2758,14 @@ func whoOf(m channel.Message, by map[string]channel.Member) string {
 // agent of session to: under its number, with what the channel said since the agent last read
 // it. from: who it is from, as Send takes it; lk: where the turn it begins stands in the
 // channel's run.
-func (s *Server) deliverTo(ctx context.Context, ch, to string, seq int64, said, input, from string, images []agent.Image, lk link) (bool, error) {
-	return s.deliverAs(ctx, ch, to, seq, said, input, from, images, lk, nil)
+func (s *Server) deliverTo(ctx context.Context, ch, to string, seq int64, said, input, from string, images []agent.Image, lk link, origin *gate.Identity) (bool, error) {
+	return s.deliverAs(ctx, ch, to, seq, said, input, from, images, lk, nil, origin)
 }
 
 // deliverAs is deliverTo; react: what is given is a reaction to message seq (said, its words),
 // not the message: it is the reaction's line, with what was said since the agent last read the
 // channel, all of it, before or after seq (docs/channels.md "表情").
-func (s *Server) deliverAs(ctx context.Context, ch, to string, seq int64, said, input, from string, images []agent.Image, lk link, react *assemble.Reaction) (bool, error) {
+func (s *Server) deliverAs(ctx context.Context, ch, to string, seq int64, said, input, from string, images []agent.Image, lk link, react *assemble.Reaction, origin *gate.Identity) (bool, error) {
 	// One at a time for an agent: each is given what it has not seen, once.
 	defer s.chain.lock(to)()
 	said = satori.ForwardWords(said) // a forward in it as lines
@@ -2902,8 +2904,14 @@ func (s *Server) deliverAs(ctx context.Context, ch, to string, seq int64, said, 
 			s.logf("server: channel %s: keeping what %s was given: %v", ch, to, err)
 		}
 	}
+	// Whose it is, noted before it is given: the turn it begins or joins is (at most) theirs. None:
+	// no one's (a subscription's event, a script's words), as a turn the agent begins itself.
+	if origin != nil {
+		s.noteInput(to, id, *origin)
+	}
 	_, queued, err := s.m.SendAs(ctx, to, id, in.String(), from, true, images...)
 	if err != nil {
+		s.unnoteInput(id)
 		// Not given: not kept as given, or the next time would take the standing words as had.
 		if err := s.st.RemoveInjection(to, id); err != nil {
 			s.logf("server: channel %s: forgetting what %s was not given: %v", ch, to, err)
@@ -3151,18 +3159,21 @@ func (s *Server) passOn(m channel.Message, sender string) {
 		return
 	}
 	from := session.From(gate.HostID, "@"+by[sender].Nick)
+	// Its turn goes on for whom the sender's turn it was said in was for.
+	o, ok := s.saidOrigin(sender)
+	if !ok {
+		o = localIdentity
+	}
 	go func() {
 		for _, t := range wake {
 			ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
-			_, err := s.deliverTo(ctx, m.Channel, t, m.Seq, m.Text+s.onText(texts[t]), "", from, nil, s.chain.reach(who, lk))
+			_, err := s.deliverTo(ctx, m.Channel, t, m.Seq, m.Text+s.onText(texts[t]), "", from, nil, s.chain.reach(who, lk), &o)
 			cancel()
 			if err != nil {
 				s.logf("server: channel %s: message %d to %s: %v", m.Channel, m.Seq, t, err)
 				s.sat.Note(m.Channel, fmt.Sprintf("未送达 #%d → @%s：%s", m.Seq, by[t].Nick, strings.TrimSpace(err.Error())), lk.origin, &channel.Event{Type: "undelivered", Seq: m.Seq, Nick: by[t].Nick})
 				continue
 			}
-			// Its turn goes on for whom the sender's does.
-			s.noteOrigin(caller{Identity: localIdentity, socket: true, agent: true, session: sender}, t, sender)
 		}
 	}()
 }

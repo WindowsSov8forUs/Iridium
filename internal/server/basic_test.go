@@ -341,26 +341,23 @@ func TestTellIn(t *testing.T) {
 	}
 }
 
-// Whose turn it is, not in memory (as after a restart): as kept while the turn goes on; none kept
-// (a turn the agent began itself, one from before origins were kept), in a channel a basic login
-// enters a basic login with no channels, not the host; elsewhere as before.
+// Whose turn it is, not in memory (as after a restart), its agent idle: what is kept is of a turn
+// that ended meanwhile, not used (and let go of); none, in a channel a basic login enters, a basic
+// login with no channels, not the host; elsewhere as before.
 func TestUnknownOriginFailsClosed(t *testing.T) {
 	t.Parallel()
 	w := newTrustWorld(t)
 	s := w.l.s
-	s.turns.mu.Lock()
-	s.turns.m = nil
-	s.turns.mu.Unlock()
-	if o, ok := s.originOf(w.helperA); !ok || o.Login != w.guest {
-		t.Fatalf("A's agent, as kept: %+v %v", o, ok)
+	if s.st.Kept(originKey(w.helperA)) == "" {
+		t.Fatal("the guest's turn not kept")
 	}
-	s.turns.mu.Lock()
-	s.turns.m = nil
-	s.turns.mu.Unlock()
-	s.keepOrigin(originKey(w.helperA), nil)
+	s.turns.forget()
 	o, ok := s.originOf(w.helperA)
 	if !ok || o.Login != unknownOrigin || s.trustedID(o) {
 		t.Fatalf("A's agent: %+v %v", o, ok)
+	}
+	if s.st.Kept(originKey(w.helperA)) != "" {
+		t.Fatal("kept for a turn not going on")
 	}
 	if o, _ := s.originOf(w.helperC); !o.Host() {
 		t.Fatalf("C's agent: %+v", o)

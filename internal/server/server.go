@@ -456,6 +456,17 @@ func (s *Server) create(ctx context.Context, c caller, req api.NewSession) (stri
 			}
 		}
 	}
+	// Its first words are its maker's (or, by an agent's ir, its turn's): noted before they are
+	// given (origin.go).
+	via := c.session
+	if via == "" && c.socket {
+		via = req.Caller
+	}
+	by := s.originFor(c, via)
+	if strings.TrimSpace(req.Text) != "" {
+		req.Input = session.NewInputID()
+		s.noteInput("", req.Input, by)
+	}
 	id, err := s.m.Create(ctx, req, s.fromOf(c, req.Caller))
 	if id != "" && err == nil && setup != nil {
 		err = s.setUp(ctx, c, id, *setup, first)
@@ -470,11 +481,7 @@ func (s *Server) create(ctx context.Context, c caller, req api.NewSession) (stri
 		}
 	}
 	if id != "" {
-		via := c.session
-		if via == "" && c.socket {
-			via = req.Caller
-		}
-		s.noteOrigin(c, id, via)
+		s.noteInput(id, "", by)
 		if err := s.st.SetOpener(id, c.ID()); err != nil {
 			s.logf("server: opener of %s: %v", id, err)
 		}
@@ -536,7 +543,7 @@ func (s *Server) sendAs(ctx context.Context, c caller, from, id string, req api.
 					if err := s.st.SetOpener(nid, c.ID()); err != nil {
 						s.logf("server: opener of %s: %v", nid, err)
 					}
-					s.noteOrigin(c, nid, via)
+					s.noteInput(nid, "", s.originFor(c, via))
 				}
 				return api.SendReply{Session: id, Command: true}, err
 			}
@@ -551,7 +558,6 @@ func (s *Server) sendAs(ctx context.Context, c caller, from, id string, req api.
 				if via == "" && c.socket {
 					via = req.Caller
 				}
-				s.noteOrigin(c, solo, via)
 				text, images, err := s.files.Message(id, req.Text, req.Attachments)
 				if err != nil {
 					return api.SendReply{}, fileErr{err}
@@ -559,8 +565,10 @@ func (s *Server) sendAs(ctx context.Context, c caller, from, id string, req api.
 				if req.ID == "" {
 					req.ID = session.NewInputID()
 				}
+				s.noteInput(solo, req.ID, s.originFor(c, via))
 				input, queued, err := s.m.SendAs(ctx, solo, req.ID, satori.ForwardWords(text), from, true, images...)
 				if err != nil {
+					s.unnoteInput(req.ID)
 					return api.SendReply{}, err
 				}
 				return api.SendReply{Input: input, Queued: queued, Command: s.m.RunsItself(solo, text)}, nil
@@ -605,7 +613,7 @@ func (s *Server) sendAs(ctx context.Context, c caller, from, id string, req api.
 	if via == "" && c.socket {
 		via = req.Caller
 	}
-	s.noteOrigin(c, id, via)
+	by := s.originFor(c, via)
 	// Attachments and all: Claude would clear itself just the same.
 	if session.IsClear(req.Text) {
 		nid, err := s.m.Clear(ctx, id, from)
@@ -613,7 +621,7 @@ func (s *Server) sendAs(ctx context.Context, c caller, from, id string, req api.
 			if err := s.st.SetOpener(nid, c.ID()); err != nil {
 				s.logf("server: opener of %s: %v", nid, err)
 			}
-			s.noteOrigin(c, nid, via)
+			s.noteInput(nid, "", by)
 		}
 		return api.SendReply{Session: nid}, err
 	}
@@ -635,8 +643,10 @@ func (s *Server) sendAs(ctx context.Context, c caller, from, id string, req api.
 		seq = s.sat.Input(st.Session, req.ID, rawText, u, c.ID(), channel.Data{Device: s.deviceOfCaller(c), Quote: quote, Files: s.files.Refs(id, req.Attachments)})
 	}
 	named := s.names(id, seq, rawText, readerOf(c)) // the logins it names (ats.go)
+	s.noteInput(id, req.ID, by)
 	input, queued, err := s.m.SendAs(ctx, id, req.ID, held+satori.ForwardWords(text)+s.onText(texts), from, true, images...)
 	if err != nil {
+		s.unnoteInput(req.ID)
 		if seq != 0 {
 			s.ch.Unsay(id, seq) // not sent: not said
 			s.unnames(id, seq, named)

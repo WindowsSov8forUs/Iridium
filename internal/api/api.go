@@ -478,6 +478,9 @@ type NewSession struct {
 	Name string `json:"-"`
 	// ForChannel: started directly for a shared channel (not of the JSON; set by the server).
 	ForChannel bool `json:"-"`
+	// Input: the id Text is given under (not of the JSON; set by the server, which notes whose
+	// it is first); "": one is made.
+	Input string `json:"-"`
 }
 
 // Send gives the session a message: a new turn when idle; while a turn runs it joins that turn
