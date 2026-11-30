@@ -208,6 +208,15 @@ type Hosted struct {
 	hadTurn  bool // the agent has the running turn: its end is told when the process ends
 	turnSeen bool // a turn began since this process started
 
+	// endUntold: the agent went idle, the end of its turn not yet told (its TurnEnd is the next
+	// event). heldTaken: inputs given meanwhile, which that turn never took: told taken
+	// (NoticeTaken) after its end, as the turn they begin is the next (a channel's message given
+	// then had its call closed by the end before, its answer said nowhere). noteMu: an input told
+	// taken and the events' notices, one at a time, in the order they are made.
+	endUntold bool
+	heldTaken []string
+	noteMu    sync.Mutex
+
 	ctxSum   *api.ContextSummary
 	tokens   api.InputTokens // the input its recorded turns read (store.SessionInput)
 	ctxAsked time.Time       // when the context was last asked for: within a turn, at most every ctxEvery
@@ -642,6 +651,8 @@ func (h *Hosted) ended(e *hold.Exit) {
 	h.newSession, h.base = false, nil
 	hadTurn := h.hadTurn
 	h.hadTurn = false
+	var taken []Notice
+	h.takenLocked(func(n Notice) { n.Session = h.id; taken = append(taken, n) })
 	if e != nil && !asked && (e.From == "holder" || e.Signal != nil || (e.Code != nil && *e.Code != 0)) {
 		h.errText = describe(e) + errTail(h.dir)
 	}
@@ -667,6 +678,16 @@ func (h *Hosted) ended(e *hold.Exit) {
 		h.mu.Unlock()
 		h.m.notify(Notice{Session: h.id, Kind: NoticeEnded, Waiting: waiting})
 	}
+	h.m.notify(taken...)
+}
+
+// takenLocked tells taken (note) the inputs given while the agent's turn was over and its end
+// not yet told, now that it is (or another came first); with h.mu held.
+func (h *Hosted) takenLocked(note func(Notice)) {
+	for _, id := range h.heldTaken {
+		note(Notice{Kind: NoticeTaken, Text: id})
+	}
+	h.heldTaken, h.endUntold = nil, false
 }
 
 func (h *Hosted) stop(ctx context.Context) error {
@@ -760,6 +781,11 @@ func (h *Hosted) idleSince() (bool, time.Time) {
 // onEvent is the driver's emit.
 func (h *Hosted) onEvent(e agent.Event) {
 	replay := h.replaying.Load()
+	if f := h.m.o.OnEvent; f != nil && !replay {
+		f(h.id, e)
+	}
+	h.noteMu.Lock()
+	defer h.noteMu.Unlock()
 	var notes []Notice
 	note := func(n Notice) {
 		if !replay {
@@ -876,6 +902,7 @@ func (h *Hosted) onEvent(e agent.Event) {
 		if !replay {
 			h.shownLater() // activity: out of the archive
 		}
+		h.takenLocked(note) // given as the turn before went idle: this turn's
 		note(Notice{Kind: NoticeTurnStart, From: h.turnFrom, Via: h.turnVia})
 	case agent.Taken:
 		h.hadTurn = true
@@ -896,6 +923,13 @@ func (h *Hosted) onEvent(e agent.Event) {
 	case agent.StateChange:
 		if h.turn != e.State {
 			h.turnSince = time.Now()
+		}
+		switch {
+		case replay:
+		case e.State == agent.Idle && h.turn != agent.Idle:
+			h.endUntold = true // its TurnEnd comes next
+		case e.State != agent.Idle:
+			h.takenLocked(note)
 		}
 		h.turn = e.State
 		h.lastActive = time.Now()
@@ -938,6 +972,7 @@ func (h *Hosted) onEvent(e agent.Event) {
 			h.manualTurnOverLocked(note)
 		}
 		note(Notice{Kind: NoticeTurnEnd, Text: transcript.WithoutNameLines(e.Reply), Background: e.Background, Denied: h.turnDenied, Waiting: h.waitingLocked()})
+		h.takenLocked(note) // given after its last words: the next turn's
 	case agent.AskOpen:
 		if !replay && e.Ask.Kind == "permission" && h.allowedLocked(e.Ask) {
 			id := e.Ask.RequestID

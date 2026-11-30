@@ -68,6 +68,9 @@ type Options struct {
 	// ClearPoll: how often a session whose agent cleared itself is looked at, for its process
 	// quiet and then gone (clearedInside); 0 is half a second.
 	ClearPoll time.Duration
+	// OnEvent, tests only: told each event of a hosted session's agent, live, before the session
+	// takes it; it may hold it there (a turn's end held back after its last words).
+	OnEvent func(session string, e agent.Event)
 	// Tag names an interactive terminal (by ID) in the source tag "[name] "; nil or "" is the ID.
 	Tag func(terminal string) string
 	// Owner is the person a session's turn is for (its ID, as usage is kept by), down the chain of

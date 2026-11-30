@@ -263,8 +263,20 @@ func (h *Hosted) writeLine(ctx context.Context, in store.Input, line assemble.In
 	case <-ctx.Done():
 		return ctx.Err()
 	}
-	// Told before it is written: whatever the agent says to it is told after this.
-	h.m.notify(Notice{Session: h.id, Kind: NoticeTaken, Text: in.ID})
+	// Told before it is written: whatever the agent says to it is told after this. Given as the
+	// agent's turn is over and its end not yet told: told after that end (takenLocked), the
+	// turn it begins being the next.
+	h.noteMu.Lock()
+	h.mu.Lock()
+	after := h.endUntold
+	if after {
+		h.heldTaken = append(h.heldTaken, in.ID)
+	}
+	h.mu.Unlock()
+	if !after {
+		h.m.notify(Notice{Session: h.id, Kind: NoticeTaken, Text: in.ID})
+	}
+	h.noteMu.Unlock()
 	if err := h.drv.Send(ctx, agent.Message{ID: in.ID, Text: line, Human: true, Images: images}); err != nil {
 		return err
 	}
