@@ -128,6 +128,8 @@ type Server struct {
 	cardsSeq atomic.Int64
 	// listDue: the list of sessions is to be made again shortly (listSoon).
 	listDue atomic.Bool
+	// unreadDue: the unread is to be told again shortly (unreadSoon, unread.go).
+	unreadDue atomic.Bool
 	// memorySeq: the state "memory", up by one when an agent's memory changes; rolesSeq: the
 	// state "roles", when a role does.
 	memorySeq atomic.Int64
@@ -222,7 +224,8 @@ func New(cfg config.Config, m *session.Manager, h *hub.Hub, logf func(string, ..
 	s.w.Store(web)
 	h.Set("update", s.updateState())
 	h.Set("terminals", int64(0))
-	s.atsChanged() // who was named and has not read it (ats.go)
+	s.atsChanged()    // who was named and has not read it (ats.go)
+	s.unreadChanged() // how much each login has not read (unread.go)
 	return s
 }
 
@@ -684,7 +687,7 @@ func (s *Server) stop(w http.ResponseWriter, r *http.Request) {
 	s.done(w, s.m.Stop(r.Context(), r.PathValue("id")))
 }
 
-var stateKey = regexp.MustCompile(`^(list|guilds|needs|pairing|update|terminals|machines|voice|channels|avatars|faces|ats|memory|roles|favorites|cards|scripts|(session|context|reads|viewers):[0-9a-zA-Z_-]{1,128})$`)
+var stateKey = regexp.MustCompile(`^(list|guilds|needs|pairing|update|terminals|machines|voice|channels|avatars|faces|ats|unread|memory|roles|favorites|cards|scripts|(session|context|reads|viewers):[0-9a-zA-Z_-]{1,128})$`)
 
 // stateKeys splits the states a WATCH asks for into those it carries and those it leaves
 // out (unknown, or not this caller's: needs and pairing are a person's on ir_web or at the

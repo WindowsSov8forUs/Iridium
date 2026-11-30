@@ -54,7 +54,7 @@ import type {
 } from "./types.gen";
 import type { Device, Passkeys, PasskeyDevice, ShellOutput, ShellRun, ShellStarted } from "./types.gen";
 import type { Quota, SecretInfo, Secrets, SetSecret, Usage } from "./types.gen";
-import type { AgentChoices, Block, ChannelMembers, ChannelReads, Injection, MemberPatch, NewMember } from "./types.gen";
+import type { AgentChoices, Block, ChannelMembers, ChannelReads, Injection, ReadsDone, MemberPatch, NewMember } from "./types.gen";
 import type { Favorites, FavoritesPatch, MemberCard, Memory, Profile as Card, ProfilePatch, Self } from "./types.gen";
 import type { NewScript, Script, ScriptPatch, ScriptRun } from "./types.gen";
 import type { GitHubBinding, GitHubDevice, GitHubDeviceState, GitHubList, SetGitHub } from "./types.gen";
@@ -337,6 +337,8 @@ export const api = {
   /** How far each member has read the channel; read: this login has read it up to message seq. */
   reads: (id: string) => get<ChannelReads>(`/v1/internal/channels/${enc(id)}/reads`),
   read: (id: string, seq: number) => write<ChannelReads>("POST", `/v1/internal/channels/${enc(id)}/read`, { seq }),
+  /** 全部已读: every channel the caller sees read to its end (POST /v1/internal/reads). */
+  readAll: () => write<ReadsDone>("POST", "/v1/internal/reads", {}),
   /** Go on where agents passing message seq on were paused (已暂停): the count begins anew. */
   goOn: (id: string, seq: number) => write<{ ok: boolean }>("POST", `/v1/internal/channels/${enc(id)}/continue`, { seq }),
   /** A channel's people set ("*" everyone, "<app>/*", "<app>/<login>"); the caller stays one. */

@@ -31,7 +31,7 @@ import { back as stepBack, close, go, onTurn, needTab, openChat, openManage, ope
 import { Pager, TABS_H } from "./pager";
 import { atLeft, GRIP, PULL, Sheet } from "./sheet";
 import { LinkDot } from "./link";
-import { HeadKeys, MenuItems, SideKey, Sidebar } from "./sidebar";
+import { allReadItem, HeadKeys, MenuItems, SideKey, Sidebar } from "./sidebar";
 import { keepShut, shutKept } from "./sideshut";
 import { useConfirms, useList } from "./store";
 import { follow, opened } from "./stream";
@@ -595,7 +595,7 @@ const PICK_WORDS = "min-w-0 flex-1 self-center truncate px-0.5 py-1 text-md lead
 /** The main pane with nothing open: the splash in its middle, a box where a chat's composer is. */
 function Empty({ below, onSheet, onMe, onSide }: { below: number; onSheet?: () => void; onMe?: () => void; onSide?: () => void }) {
   // What ⋯ has with no chat open (kumo, 2026-11-25): the list, the settings, the usage.
-  const lead = [...(onSheet ? [{ icon: <ListTree size={15} />, label: t("nav.sidebar"), run: onSheet }] : []), ...(onMe ? [{ icon: <Settings size={15} />, label: t("nav.me"), run: onMe }] : []), { icon: <BarChart3 size={15} />, label: t("usage.title"), run: () => openUsage() }, { icon: <Gamepad2 size={15} />, label: t("game.open"), run: openGame }];
+  const lead = [...(onSheet ? [{ icon: <ListTree size={15} />, label: t("nav.sidebar"), run: onSheet }] : []), ...(onMe ? [{ icon: <Settings size={15} />, label: t("nav.me"), run: onMe }] : []), { icon: <BarChart3 size={15} />, label: t("usage.title"), run: () => openUsage() }, allReadItem(), { icon: <Gamepad2 size={15} />, label: t("game.open"), run: openGame }];
   return (
     <div className="relative grid h-full place-items-center transition-[padding] duration-(--dur-3) ease-(--ease-out)" style={{ paddingBottom: below }}>
       {/* Where a chat's composer is, its look: pressed, the file browser, a channel made in the

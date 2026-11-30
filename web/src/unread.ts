@@ -11,13 +11,19 @@
 // app or login opened is quiet unless said otherwise, yours is not; said in its menu, kept in
 // this browser.
 //
+// The same on each device (otae, 2026-11-30): for a channel this login has read part of, its
+// count is the daemon's (the carried state "unread": the words since its place that are not its
+// own), so reading it on one device clears it on the others, and a page that was shut shows how
+// many came. A channel it never read is counted here, as all were before. A turn this page saw
+// end, and 免打扰, are still this browser's.
+//
 // Named (docs/channels.md "有人 @ 我"): the channels where a message I have not read names me
 // (the carried state "ats", kept by the daemon, the same on every device). Such a channel's
 // badge is red though it is quiet, and it is in the title's count; the chat in front of me has
 // read it, which the daemon is told.
 import { useSyncExternalStore } from "react";
 import { api } from "./api/client";
-import type { ChannelAt, ChannelAts, LastSaid, Me, Session } from "./api/types.gen";
+import type { ChannelAt, ChannelAts, ChannelUnreads, LastSaid, Me, Session } from "./api/types.gen";
 import { onMove, route } from "./route";
 import { getCarried, onCarried } from "./store";
 import { keep, kept, lampOf } from "./ui";
@@ -28,19 +34,43 @@ const page = (): Here => {
   return { chat: r.name === "chat" ? r.id : "", visible: document.visibilityState === "visible", focused: document.hasFocus() };
 };
 
+/** What this page counted: a channel the daemon has no place of mine in (all it counts), else a
+ *  turn it saw end (1). */
 const unread = new Map<string, number>();
 const quiet = new Set<string>();
 const told = new Set<() => void>();
 /** Where I am named and have not read it, by channel; the sessions the list has. */
 let named: ChannelAts = {};
+/** The daemon's count of each channel I have read part of (the carried state "unread"). */
+let server: ChannelUnreads = {};
+/** The chats in front of me now: none of them unread. */
+let inFront = new Set<string>();
 const listed = new Set<string>();
+/** How much of session id is unread: the daemon's count where it has one (a turn this page saw
+ *  end, one more where that is nothing), else this page's; nothing while it is in front. */
+const count = (id: string) => {
+  if (inFront.has(id)) return 0;
+  const sv = server[id];
+  if (!sv) return unread.get(id) ?? 0;
+  return sv.n > 0 ? sv.n : unread.has(id) ? 1 : 0;
+};
+/** The sessions something is unread in. */
+const unreadIds = () => {
+  const ids = new Set<string>();
+  for (const id of unread.keys()) if (count(id) > 0) ids.add(id);
+  for (const id of Object.keys(server)) if (listed.has(id) && count(id) > 0) ids.add(id);
+  return ids;
+};
 /** How many the title counts: those unread and not quiet, and those that name me, quiet or not. */
 export const attention = () => {
   let n = 0;
-  for (const id of unread.keys()) if (!quiet.has(id) || named[id]) n++;
-  for (const id of Object.keys(named)) if (!unread.has(id) && listed.has(id)) n++;
+  const ids = unreadIds();
+  for (const id of ids) if (!quiet.has(id) || named[id]) n++;
+  for (const id of Object.keys(named)) if (!ids.has(id) && listed.has(id)) n++;
   return n;
 };
+/** Whether anything is unread or names me: 全部已读 is offered. */
+export const anyUnread = () => unreadIds().size > 0 || Object.keys(named).length > 0;
 const changed = () => {
   const n = attention();
   document.title = n ? `(${n}) Iridium` : "Iridium";
@@ -53,10 +83,24 @@ export const onUnread = listen;
 
 /** How much of session id is unread: 0 none. */
 export function useUnread(id: string): number {
-  const get = () => unread.get(id) ?? 0;
+  const get = () => count(id);
   return useSyncExternalStore(listen, get, get);
 }
-export const unreadOf = (id: string) => unread.get(id) ?? 0;
+export const unreadOf = (id: string) => count(id);
+
+/** 标为已读: session id read to its end, here and on my other devices (the daemon clamps the
+ *  number to its last message). */
+export async function markRead(id: string) {
+  await api.read(id, server[id]?.end || 2 ** 40);
+  if (unread.delete(id)) changed();
+}
+
+/** 全部已读: every channel I see read to its end, on every device; this page's own counts go too. */
+export async function markAllRead() {
+  await api.readAll();
+  unread.clear();
+  changed();
+}
 
 /** The message of channel id that names me and I have not read; none: undefined. */
 export function useAt(id: string): ChannelAt | undefined {
@@ -176,15 +220,27 @@ export function watchUnread(here: () => Here = page, read: (id: string, seq: num
     changed();
     see(here());
   };
-  const off = onCarried((key) => key === "ats" && name());
+  const counted = () => {
+    const now = getCarried<ChannelUnreads>("unread") ?? {};
+    if (now === server) return;
+    server = now;
+    changed();
+  };
+  const off = onCarried((key) => (key === "ats" ? name() : key === "unread" ? counted() : undefined));
   name();
+  counted();
   const look = () => {
     const h = here();
     see(h);
-    if (!h.visible || !h.chat) return;
-    let any = false;
-    for (const id of [...unread.keys()]) if (front(h, id)) any = unread.delete(id) || any;
-    if (any) (changed(), later());
+    const was = inFront;
+    inFront = new Set(h.visible && h.chat ? [h.chat, ...[...inOf].flatMap(([id, chs]) => (chs.includes(h.chat) ? [id] : []))] : []);
+    let any = was.size !== inFront.size || [...was].some((id) => !inFront.has(id));
+    if (h.visible && h.chat) {
+      let gone = false;
+      for (const id of [...unread.keys()]) if (front(h, id)) gone = unread.delete(id) || gone;
+      if (gone) (later(), (any = true));
+    }
+    if (any) changed();
   };
   const take = (list: Session[], me: Pick<Me, "id"> = { id: "local" }) => {
     const h = here();
@@ -214,11 +270,13 @@ export function watchUnread(here: () => Here = page, read: (id: string, seq: num
       const at = s.last?.at ?? 0;
       const wasAt = ats.get(s.id);
       if (wasAt !== at) (ats.set(s.id, at), later());
-      // First seen by this page: what it said since a page last saw it counts one.
-      const spoke = !!s.last && wasAt !== undefined && at > wasAt && !mine(s.last, me);
-      const ended = was !== undefined && was !== now && BUSY.has(was) && (now === "idle" || now === "error") && !unread.has(s.id);
+      // First seen by this page: what it said since a page last saw it counts one. One the
+      // daemon counts is its count; a turn seen end with nothing in it, one mark here.
+      const counts = !!server[s.id];
+      const spoke = !counts && !!s.last && wasAt !== undefined && at > wasAt && !mine(s.last, me);
+      const ended = was !== undefined && was !== now && BUSY.has(was) && (now === "idle" || now === "error") && !unread.has(s.id) && !(server[s.id]?.n ?? 0);
       if (!(spoke || ended) || front(h, s.id)) continue;
-      unread.set(s.id, (unread.get(s.id) ?? 0) + 1);
+      unread.set(s.id, counts ? 1 : (unread.get(s.id) ?? 0) + 1);
       moved = true;
     }
     if (moved) (changed(), later());
@@ -240,6 +298,8 @@ export function watchUnread(here: () => Here = page, read: (id: string, seq: num
       quiet.clear();
       listed.clear();
       named = {};
+      server = {};
+      inFront = new Set();
     },
   };
 }

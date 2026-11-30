@@ -1,14 +1,15 @@
 // Unread counts and 免打扰 (src/unread.ts): what is said off screen is counted, yours is not;
 // another's session is quiet unless said otherwise.
-import { afterEach, expect, test } from "vitest";
+import { afterEach, expect, test, vi } from "vitest";
+import { api } from "../src/api/client";
 import type { Session } from "../src/api/types.gen";
 import { setCarried } from "../src/store";
-import { anothers, atOf, attention, badge, isQuiet, setQuiet, unreadOf, watchUnread } from "../src/unread";
+import { anothers, atOf, attention, badge, isQuiet, markAllRead, markRead, setQuiet, unreadOf, watchUnread } from "../src/unread";
 
 const s = (id: string, more: Partial<Session> = {}): Session => ({ id, agent: "claude", cwd: "/w", status: "idle", hosted: true, live: true, updatedAt: 1, ...more });
 const me = { id: "web/kumo" };
 let w: ReturnType<typeof watchUnread> | undefined;
-afterEach(() => (w?.stop(), localStorage.clear(), setCarried("ats", null)));
+afterEach(() => (w?.stop(), localStorage.clear(), setCarried("ats", null), setCarried("unread", null), vi.restoreAllMocks()));
 
 test("what is said off screen is counted, a turn's end once, yours never", () => {
   let chat = "b";
@@ -113,4 +114,35 @@ test("a chat opened by go is read at once (kumo, 2026-11-16: the badge stayed)",
   go({ name: "chat", id: "a" });
   expect(unreadOf("a")).toBe(0);
   go({ name: "home" });
+});
+
+test("a channel the daemon counts: its count on every device; a turn's end one here; read there, read here", async () => {
+  w = watchUnread(() => ({ chat: "", visible: true, focused: true }));
+  const list = (at: number, status: Session["status"] = "idle") => [s("a", { status, last: { role: "assistant", text: "x", at } }), s("b", { last: { role: "assistant", text: "x", at } })];
+  w.take(list(1), me);
+  // The daemon counts a (read there before): 4 words since; b is this page's to count.
+  setCarried("unread", { a: { read: 2, end: 9, n: 4 } });
+  w.take(list(2), me);
+  expect([unreadOf("a"), unreadOf("b")]).toEqual([4, 1]);
+  expect(attention()).toBe(2);
+  // Read on another device: none here either; a turn this page sees end, one.
+  setCarried("unread", { a: { read: 9, end: 9, n: 0 } });
+  expect(unreadOf("a")).toBe(0);
+  w.take(list(2, "running"), me);
+  w.take(list(2), me);
+  expect(unreadOf("a")).toBe(1);
+  // A page shut meanwhile shows what came, the daemon's count, not one.
+  w.stop();
+  setCarried("unread", { a: { read: 9, end: 20, n: 7 } });
+  w = watchUnread(() => ({ chat: "", visible: true, focused: true }));
+  w.take(list(3), me);
+  expect(unreadOf("a")).toBe(7);
+  // 标为已读: told the daemon; 全部已读: and this page's own counts go.
+  const read = vi.spyOn(api, "read").mockResolvedValue({} as never);
+  const all = vi.spyOn(api, "readAll").mockResolvedValue({ channels: ["a", "b"] });
+  await markRead("a");
+  expect(read).toHaveBeenCalledWith("a", 20);
+  await markAllRead();
+  expect(all).toHaveBeenCalled();
+  expect(unreadOf("b")).toBe(0);
 });
