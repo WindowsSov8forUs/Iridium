@@ -331,11 +331,15 @@ func (s *Server) entriesFollow(ch string, before, after []string) {
 	s.publishList()
 }
 
-// unattended are lines for the channels of chs with an agent in an approval mode that asks
-// nobody (unattendedModes).
-func (s *Server) unattended(chs []string) []string {
-	var out []string
+// unattended are the agents of the channels chs in an approval mode that asks nobody
+// (unattendedModes).
+func (s *Server) unattended(chs []string) []api.ClassWarn {
+	var out []api.ClassWarn
 	for _, ch := range chs {
+		name := ""
+		if own, ok := s.ch.Own(ch); ok {
+			name = own.Name
+		}
 		for _, a := range s.ch.Agents(ch) {
 			st, err := s.m.State(a)
 			if err != nil {
@@ -348,11 +352,7 @@ func (s *Server) unattended(chs []string) []string {
 				}
 			}
 			if slices.Contains(unattendedModes, mode) {
-				name := ch
-				if own, ok := s.ch.Own(ch); ok && own.Name != "" {
-					name = own.Name
-				}
-				out = append(out, fmt.Sprintf("%s：@%s 以 %s 运行，操作不经确认", name, s.ch.Nick(a), mode))
+				out = append(out, api.ClassWarn{Channel: ch, Name: name, Agent: st.Agent, Nick: s.ch.Nick(a), Mode: mode})
 			}
 		}
 	}

@@ -917,14 +917,26 @@ export interface SetClass {
   channels?: string[];
 }
 /**
- * ClassState answers PUT …/class: the login's class and channels now. Warn: a line (shown as it
- * is) for each agent of a channel given that runs unattended (an approval mode that asks nobody):
- * what a basic login asks of it there it does with no one asked.
+ * ClassState answers PUT …/class: the login's class and channels now. Warn: each agent of a
+ * channel given that runs unattended (an approval mode that asks nobody): what a basic login
+ * asks of it there it does with no one asked.
  */
 export interface ClassState {
   class: Class;
   channels: string[];
-  warn?: string[];
+  warn?: ClassWarn[];
+}
+/**
+ * ClassWarn is an agent that runs unattended in a channel a basic login is given: the channel
+ * (its id, its name), the agent's kind, its nick there, its approval mode (the agent's own id
+ * for it: auto, dontAsk, bypassPermissions, danger-full-access).
+ */
+export interface ClassWarn {
+  channel: string;
+  name?: string;
+  agent: Agent;
+  nick: string;
+  mode: string;
 }
 /**
  * Class is a login of ir_web's (docs/api.md "身份"): trusted, everything; basic, only the

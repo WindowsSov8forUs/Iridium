@@ -338,7 +338,7 @@ Web Push 已删（kumo，2026-11-26）：没有 `/v1/internal/web/push/*`，配�
 
 没有权限范围和 agent 名单（kumo，2026-11-30）。只分信任和基本：
 
-- 主机信任。网页的登录是信任或基本（`Login.class`）：2026-11-30 前的都是信任的；邀请时定（`NewInvite{name, class, channels}`，不说是信任的；邀请里没写的是基本、没有频道）。信任的人本人随时改：`PUT /v1/internal/apps/ir_web/logins/{login}/class {class, channels}`，回 `{class, channels, warn}`。给的频道要是自己的频道（不是 agent 的会话，不是私聊；会话列表里这样的行带 `grantable`，私聊带 `dm`）；最后一个信任的登录不能把自己改成基本；`warn` 列出给的频道里不经确认运行的 agent（auto、dontAsk、bypassPermissions、danger-full-access）。agent 要的邀请，批的人在卡上定（默认基本，给它被叫起的那个频道）。
+- 主机信任。网页的登录是信任或基本（`Login.class`）：2026-11-30 前的都是信任的；邀请时定（`NewInvite{name, class, channels}`，不说是信任的；邀请里没写的是基本、没有频道）。信任的人本人随时改：`PUT /v1/internal/apps/ir_web/logins/{login}/class {class, channels}`，回 `{class, channels, warn}`。给的频道要是自己的频道（不是 agent 的会话，不是私聊；会话列表里这样的行带 `grantable`，私聊带 `dm`）；最后一个信任的登录不能把自己改成基本；`warn` 列出给的频道里不经确认运行的 agent：`[{channel, name, agent, nick, mode}]`，`mode` 是 agent 自己的模式 id（auto、dontAsk、bypassPermissions、danger-full-access），怎么称呼由网页定。agent 要的邀请，批的人在卡上定（默认基本，给它被叫起的那个频道）。
 - 基本的（还有不信任的应用、基本登录发起的回合里的 agent）：只看见给它的频道（不信任的应用：人里写了它的），不直接看 agent 的会话和记录（频道里 agent 的头像可以：`GET channels/<它的会话>/avatar`），没有文件夹组，只看见和它同在一个频道的成员；在那里说话、点名和叫起已在频道里的 agent，传文件，答自己发起的回合的提问。不能：建频道或会话、加减 agent 或 Bot、改成员和频道、邀请、开私聊（已在的照旧）、脚本、命令行、浏览文件、用电脑、改会话的模式和强度等、答工具审批、手动审批和计划（批计划就是让它动手，由频道里信任的人批）。它发起的回合里 agent 新开的会话只能进它所在的那个频道；用凭据每次都要信任的人本人允许（没有“本会话”）；GitHub 只用自己绑的（没绑照旧用机器的登录），不能指定别人的。
 - 成员和进入一致：基本登录进哪些频道只看 `login_channels`。给它一个频道（类别接口、邀请），频道的成员没把它算进去（全体成员、网页的全部登录）就把它本人加进成员；拿走一个频道，就把它本人从成员里去掉（去掉后没人了留主机，不变成全体）。反过来，信任的人本人在成员里点名一个基本登录，它就进这个频道；去掉就出去。只算点它本人，全体成员、网页的全部登录不算。改成信任的，频道清空，成员里的名字不动。
 - 有基本登录的频道里，agent 在别处的提问和报错不在这里说，只在叫起它的频道说。

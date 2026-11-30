@@ -54,7 +54,7 @@ func TestClassRoute(t *testing.T) {
 	path := "/v1/internal/apps/ir_web/logins/" + w.guest + "/class"
 	var st api.ClassState
 	l.want(200, "socket", "PUT", path, api.SetClass{Class: api.ClassBasic, Channels: []string{w.a, w.b, w.a}}, &st)
-	if len(st.Channels) != 2 || len(st.Warn) != 2 || !strings.Contains(st.Warn[0], "auto") || !strings.Contains(st.Warn[0], "不经确认") {
+	if len(st.Channels) != 2 || len(st.Warn) != 2 || st.Warn[0].Mode != "auto" || st.Warn[0].Agent != api.AgentClaude || st.Warn[0].Channel != w.a || st.Warn[0].Nick != l.s.ch.Nick(w.helperA) {
 		t.Fatalf("A and B, their agents unattended (Claude's auto): %+v", st)
 	}
 	for _, bad := range [][]string{{w.helperA}, {"nosuch"}, {w.otherAgent}} {

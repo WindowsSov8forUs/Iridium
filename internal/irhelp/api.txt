@@ -199,7 +199,7 @@ PUT internal/apps/{id}/agents {off} -> {off}  agents turned off at an app's comp
 PUT internal/apps/{id}/owner {login?, clear?} -> {ok}  whose computer it is: login (a login of ir_web, id or name), else the caller's own; clear: nobody's; person only
 POST internal/computers/{id}/grant {shell?, roots?} -> Computer  command lines on (or off: shell false), more folders served (whole paths there); anything more is confirmed at that computer's terminal (403 declined); person only
 PUT internal/apps/{id}/trusted {trusted} -> {trusted}  an app (and its logins) trusted: every channel; else only those whose people name it; person only
-PUT internal/apps/ir_web/logins/{login}/class {class, channels?} -> {class, channels, warn?}  a login trusted, or basic entering only these channels (each one of its own); person only
+PUT internal/apps/ir_web/logins/{login}/class {class, channels?} -> {class, channels, warn?: [{channel, name, agent, nick, mode}]}  a login trusted, or basic entering only these channels (each one of its own); person only
 DELETE internal/apps/{id} - -> {ok}  remove an app, an ir_web login or an invite; person only
 DELETE internal/apps/{id}/logins/{login} - -> {ok}  remove a login; person only
 POST internal/invites {name?, class?, channels?} -> Invite  a one-time ir_web link (10 min): a trusted login, or basic in these channels; an agent gets 202 {need}
