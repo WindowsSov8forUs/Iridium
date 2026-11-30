@@ -139,6 +139,9 @@ type Props = {
   openContext: () => boolean;
   /** /clear went on in session id. */
   cleared: (id: string) => void;
+  /** The + at the left (kumo, 2026-11-30): given pick (choose files), what it draws; none, the
+   *  paperclip. */
+  plus?: (pick: () => void) => ReactNode;
   /** Unseen: the mode and model keys whose menus /mode and /model open (chat.tsx Under). */
   tools?: ReactNode;
   /** When the channel has exactly one agent, its session: enables agent slash commands, /model,
@@ -161,7 +164,7 @@ const everyoneRows = (): AgentRow[] => [
   { session: "", member: "agent:*", agent: "" as Agent, nick: ALL_AGENTS, name: t("channel.atAgents"), status: "idle", on: [] },
 ];
 
-export const Composer = forwardRef<ComposerHandle, Props>(function Composer({ s, solo, turn, onSent, onSentDone, cycleMode, openModel, openMode, openUsage, openContext, cleared, tools, nicks, quote, unquote, people }, ref) {
+export const Composer = forwardRef<ComposerHandle, Props>(function Composer({ s, solo, turn, onSent, onSentDone, cycleMode, openModel, openMode, openUsage, openContext, cleared, tools, nicks, quote, unquote, people, plus }, ref) {
   const hasSolo = !!solo;
   const multi = (nicks?.length ?? 0) > 1;
   // The quote as last shown: its row keeps its words while it shuts.
@@ -580,11 +583,14 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer({ s,
             e.target.value = "";
           }}
         />
-        {!noFiles && (
-          <IconKey label={t("composer.attach")} onClick={pickFiles}>
-            <Paperclip size={17} />
-          </IconKey>
-        )}
+        {!noFiles &&
+          (plus ? (
+            plus(pickFiles)
+          ) : (
+            <IconKey label={t("composer.attach")} onClick={pickFiles}>
+              <Paperclip size={17} />
+            </IconKey>
+          ))}
         {/* What is named lies on a soft mark, its logo or folder in the slot before its name: the
             box's own letters clear over it. */}
         <div className="min-w-0 flex-1 py-[1.5px] pointer-coarse:py-[5.5px]">

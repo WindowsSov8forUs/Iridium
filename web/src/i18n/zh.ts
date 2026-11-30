@@ -211,6 +211,8 @@ export const zh = {
   "composer.placeholder": "说点什么…",
   "composer.atList": "提及",
   "composer.atSessions": "会话",
+  "composer.add": "添加",
+  "composer.file": "文件",
   "composer.attach": "添加文件",
   "composer.uploading": "正在上传",
   "composer.goneSession": "会话已不在",

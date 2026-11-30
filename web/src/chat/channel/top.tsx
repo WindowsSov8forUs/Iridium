@@ -66,8 +66,10 @@ const check = (on: boolean) => <span className="grid size-3.5 place-items-center
 
 /** The bar's right (the user, 2026-11-13): who is looking now, their faces, pressed their names;
  *  the members, a key with the faces and the count of who is looking, opening the list of them. */
-export function TopRight({ id }: { id: string }) {
-  useLang();
+/** What the add panel draws, fetched ahead (its key pointed at, pressed): the kinds' choices here
+ *  and at the other computers (invite.tsx), its agents' own model menus (members.tsx MemberItems:
+ *  at their machine, none: here), the roles. */
+function useAddAhead(id: string) {
   const qc = useQueryClient();
   const list = useList();
   // The first screen can arrive before the sidebar's list.
@@ -77,8 +79,6 @@ export function TopRight({ id }: { id: string }) {
   const kinds = row?.machine ? (here?.online ? here.agents.map((a) => a.agent as Agent) : []) : local;
   const machines = useMachines(!!row?.machine);
   const members = useMembers(id);
-  // The other computers' kinds too, where they would run (invite.tsx); its agents' own model
-  // menus too (members.tsx MemberItems: at their machine, none: here).
   const ahead = () => {
     prefetchRoles();
     prefetchChoices(qc, kinds, { channel: id });
@@ -86,6 +86,42 @@ export function TopRight({ id }: { id: string }) {
     for (const m of machines) if (m.online && m.id !== row?.machine) prefetchChoices(qc, m.agents.map((a) => a.agent as Agent), { machine: m.id });
   };
   const keyAhead = useAhead(ahead, [id, kinds.join(" "), members?.members.length]);
+  return { ahead, keyAhead, members };
+}
+
+/** The composer's + (kumo, 2026-11-30, in place of the paperclip): the add panel the bar's +
+ *  opens, upward, 文件 first among its sources; pressed, it picks files. One who may not add
+ *  members: the + picks files at once. */
+export function AddKey({ id, pick }: { id: string; pick: () => void }) {
+  useLang();
+  const { ahead, keyAhead, members } = useAddAhead(id);
+  const may = mayAct(members);
+  const [open, setOpen] = useState(false);
+  const key = (
+    <button type="button" aria-label={t("composer.add")} {...(may ? keyAhead : {})} onClick={may ? undefined : pick} className="g-press grid size-8 shrink-0 place-items-center rounded-full text-ink-2 hover:g-picked hover:text-ink data-popup-open:g-picked pointer-coarse:size-10">
+      <Plus size={18} />
+    </button>
+  );
+  if (!may) return <Tip label={t("composer.attach")}>{key}</Tip>;
+  return (
+    <Menu.Root open={open} onOpenChange={(o) => (setOpen(o), o && ahead())}>
+      <Tip label={t("composer.add")}>
+        <Menu.Trigger render={key} />
+      </Tip>
+      <MenuPortal>
+        <Menu.Positioner side="top" align="start" sideOffset={8} collisionPadding={8} className="z-50">
+          <Menu.Popup finalFocus={false} className={cn(POPUP, SUB, "w-[min(344px,calc(100vw-16px))]")}>
+            <Invite id={id} done={() => setOpen(false)} file={() => (setOpen(false), pick())} />
+          </Menu.Popup>
+        </Menu.Positioner>
+      </MenuPortal>
+    </Menu.Root>
+  );
+}
+
+export function TopRight({ id }: { id: string }) {
+  useLang();
+  const { ahead, keyAhead, members } = useAddAhead(id);
   // Who is looking, the one looking counted in from the first draw (kumo, 2026-11-26): as the page
   // comes back its own viewing is not told yet, the key not the bare icon meanwhile. Not the
   // host's own page: it is no one looking (server viewing).
@@ -309,18 +345,18 @@ function Commands({ id, scripts, script }: { id: string; scripts: Script[]; scri
 
 /** What the + beside the members' key opens (kumo, 2026-11-25): the agents to add (invite.tsx),
  *  then the people (an app a submenu of its logins). */
-function Invite({ id, done }: { id: string; done: () => void }) {
+function Invite({ id, done, file }: { id: string; done: () => void; file?: () => void }) {
   return (
     <Paged>
       <div className="g-stagger flex flex-col">
-        <InviteBody id={id} done={done} />
+        <InviteBody id={id} done={done} file={file} />
       </div>
     </Paged>
   );
 }
 
 /** 邀请's rows: in the +'s own panel (Invite), or a page of the members' list on a phone. */
-function InviteBody({ id, done }: { id: string; done: () => void }) {
+function InviteBody({ id, done, file }: { id: string; done: () => void; file?: () => void }) {
   const qc = useQueryClient();
   const members = useMembers(id);
   const d = useApps().data;
@@ -357,6 +393,7 @@ function InviteBody({ id, done }: { id: string; done: () => void }) {
   return (
     <AddAgents
       id={id}
+      file={file}
       wake={wake}
       setWake={setWake}
       done={done}
