@@ -40,6 +40,10 @@ import type {
   Settings,
   SettingsPatch,
   AppAgents,
+  AppTrust,
+  Class,
+  ClassState,
+  SetClass,
   MachineGrant,
   SetOwner,
   Computer,
@@ -513,7 +517,12 @@ export const api = {
 
   // --- the apps and their logins (docs/api.md "应用"), the confirmations agents ask for ---
   apps: () => get<Apps>("/v1/internal/apps"),
-  invite: (name: string) => write<Invite>("POST", "/v1/internal/invites", { ...(name ? { name } : {}) } satisfies NewInvite),
+  /** POST /v1/internal/invites: a trusted login's, or a basic one's entering channels (docs/api.md "身份"). */
+  invite: (name: string, class_: Class = "trusted", channels: string[] = []) => write<Invite>("POST", "/v1/internal/invites", { ...(name ? { name } : {}), class: class_, ...(class_ === "basic" ? { channels } : {}) } satisfies NewInvite),
+  /** PUT …/logins/{login}/class: the login trusted, or basic entering channels; its warnings back. */
+  setClass: (login: string, class_: Class, channels: string[] = []) => write<ClassState>("PUT", `/v1/internal/apps/ir_web/logins/${enc(login)}/class`, { class: class_, ...(class_ === "basic" ? { channels } : {}) } satisfies SetClass),
+  /** PUT /v1/internal/apps/{id}/trusted: the app (and its logins) trusted or not. */
+  setTrusted: (id: string, trusted: boolean) => write<AppTrust>("PUT", `/v1/internal/apps/${enc(id)}/trusted`, { trusted } satisfies AppTrust),
   revoke: (id: string) => write<{ ok: boolean }>("DELETE", `/v1/internal/apps/${enc(id)}`),
   /** DELETE /v1/internal/apps/{app}/logins/{login}: another app's login asks again as it next speaks. */
   removeLogin: (app: string, login: string) => write<{ ok: boolean }>("DELETE", `/v1/internal/apps/${enc(app)}/logins/${enc(login)}`),

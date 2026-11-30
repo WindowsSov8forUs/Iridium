@@ -8,10 +8,12 @@ import { KeyRound, Link2, LockKeyhole, ShieldQuestion, Terminal as TermIcon } fr
 import { ConfirmIcon, confirmName, confirmTitle, isPair } from "./confirmname";
 import { useRef, useState, type ReactNode } from "react";
 import { api } from "./api/client";
-import type { Agent, ExecAgent, Need } from "./api/types.gen";
+import type { Agent, Class, ExecAgent, Need } from "./api/types.gen";
 import type { Machine } from "./machines";
 import { CardDetails, CardFrame, CardHead, Facts, MainKey, SecondKey } from "./card";
-import { useMachines, useWhoList } from "./data";
+import { useHome, useMachines, useWhoList } from "./data";
+import { Unfold } from "./rows";
+import { BotWarning, ChannelPicker, ClassPills, onIridium, sendable } from "./trust";
 import { t, useLang } from "./i18n";
 import { openChat } from "./route";
 import { showSecret } from "./secrets";
@@ -29,6 +31,7 @@ export function ConfirmCard({ c, at: here }: { c: Need; at: string }) {
   if (c.kind === "machine_grant") return <MachineGrantCard c={c} />;
   if (isPair(c)) return <PairCard c={c} />;
   if (c.kind === "login_join") return <AppNeedCard c={c} />;
+  if (c.kind === "invite") return <InviteNeedCard c={c} at={here} />;
   return <SecretGiveCard c={c} at={here} />;
 }
 
@@ -84,6 +87,74 @@ function SecretGiveCard({ c, at: here }: { c: Need; at: string }) {
               [t("confirm.until"), at(c.expiresAt)],
             ]}
           />
+          <p className="m-0 text-xs break-words text-ink-3">{t("confirm.inviteHint")}</p>
+        </CardDetails>
+      )}
+    </CardFrame>
+  );
+}
+
+/** An agent's ir invite (docs/api.md "身份"): the one allowing it says the class of the login it
+ *  makes, 基本 at first with the channel the agent was called in (Need.channels), or 信任. The
+ *  link goes to this page alone, where it was allowed. */
+function InviteNeedCard({ c, at: here }: { c: Need; at: string }) {
+  const { who, facts } = useAsked(c);
+  const [cls, setCls] = useState<Class>("basic");
+  const [channels, setChannels] = useState<string[]>(() => c.channels ?? []);
+  const [open, setOpen] = useState(false);
+  const [busy, setBusy] = useState<"allow" | "deny" | null>(null);
+  const [leaving, setLeaving] = useState(false);
+  const ok = sendable(cls, channels);
+  const answer = async (allow: boolean) => {
+    setBusy(allow ? "allow" : "deny");
+    try {
+      const r = await api.answerConfirm(c.id, allow, allow ? { class: cls, ...(cls === "basic" ? { channels } : {}) } : undefined);
+      setLeaving(true);
+      if (r.invite) showSecret({ invite: r.invite, at: here });
+      else if (r.state === "failed") toast(t("err.confirm"), { error: true, description: r.error });
+      else toast(allow ? t("toast.allowed") : t("toast.denied"));
+    } catch (e) {
+      toast(t("err.confirm"), { error: true, description: errText(e) });
+    } finally {
+      setBusy(null);
+    }
+  };
+  return (
+    <CardFrame label={confirmTitle(c)} leaving={leaving}>
+      <CardHead
+        icon={<Link2 size={16} />}
+        title={confirmTitle(c)}
+        tag={c.name}
+        summary={t("confirm.asked", { who })}
+        open={open}
+        setOpen={setOpen}
+        keys={
+          <>
+            <SecondKey disabled={!!busy} onClick={() => void answer(false)}>
+              {t("ask.deny")}
+            </SecondKey>
+            <MainKey busy={busy === "allow"} disabled={!!busy || !ok} onClick={() => void answer(true)}>
+              {t("confirm.allow")}
+            </MainKey>
+          </>
+        }
+        extra={
+          <div className="flex flex-col">
+            <div className="flex min-h-8 items-center gap-2">
+              <span className="min-w-0 flex-1 text-sm">{t("class.title")}</span>
+              <ClassPills value={cls} onChange={setCls} />
+            </div>
+            <Unfold open={cls === "basic"}>
+              <div className="no-bar max-h-44 overflow-y-auto pl-2">
+                <ChannelPicker picked={channels} set={setChannels} dense />
+              </div>
+            </Unfold>
+          </div>
+        }
+      />
+      {open && (
+        <CardDetails>
+          <Facts rows={facts} />
           <p className="m-0 text-xs break-words text-ink-3">{t("confirm.inviteHint")}</p>
         </CardDetails>
       )}
@@ -340,6 +411,7 @@ function PairCard({ c }: { c: Need }) {
   };
   const m = c.pair;
   const machines = useMachines();
+  const home = useHome().data;
   return (
     <CardFrame label={confirmTitle(c)} leaving={leaving}>
       <CardHead
@@ -374,6 +446,7 @@ function PairCard({ c }: { c: Need }) {
               </>
             )}
             {m?.login && <p className="m-0 text-xs text-ink-3">{t("confirm.pairLogin", { login: m.login.name || m.login.id })}</p>}
+            {!computer && <BotWarning here={onIridium(m, home)} />}
             {carried.length > 0 && <Carried agents={carried} off={off} setOff={setOff} />}
           </>
         }
