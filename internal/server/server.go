@@ -222,6 +222,8 @@ func New(cfg config.Config, m *session.Manager, h *hub.Hub, logf func(string, ..
 	m.Watch(s.tasksChanged)
 	// Which input each agent was handed last, as it is handed (basic.go handed).
 	m.Watch(s.handed.notice)
+	// Whose turn each runs, kept across a restart while it goes on (origin.go).
+	m.Watch(s.originNotice)
 	lctx, lstop := context.WithCancel(context.Background())
 	s.stopList = lstop
 	go s.watchList(lctx)

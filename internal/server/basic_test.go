@@ -284,11 +284,36 @@ func TestBasicAnswers(t *testing.T) {
 	if len(ns.Pending) != 1 || ns.Pending[0].Kind != api.NeedAsk {
 		t.Fatalf("its needs: its own turn's question: %+v", ns.Pending)
 	}
-	// Of another's turn (the host's): not its.
+	// Another speaking to the agent meanwhile: the ask stays of the turn that raised it (kept as
+	// the ask is told: waited for here).
+	for end := time.Now().Add(5 * time.Second); l.s.st.Kept(askOriginKey(w.helperA, q.RequestID)) == ""; time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatal("the ask's origin not kept")
+		}
+	}
 	l.s.noteOrigin(caller{Identity: localIdentity}, w.helperA, "")
+	if err := l.s.mayAnswerUntrusted(w.basicCaller(), w.helperA, q.RequestID); err != nil {
+		t.Fatalf("its question, after another spoke: %v", err)
+	}
+	for _, b := range []string{"#0.1", "#1.0", "#submit"} {
+		if code := w.sat('H', "internal/button", map[string]any{"id": "ask:" + w.helperA + ":" + q.RequestID + b}, nil); code != 200 {
+			t.Fatalf("the host answers it (%s): %d", b, code)
+		}
+	}
+	for end := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		if st, err := l.s.m.State(w.helperA); err == nil && len(st.Asks) == 0 && st.Status == api.StatusIdle && len(st.Queue) == 0 && l.s.handed.now(w.helperA) == "" {
+			break
+		}
+		if time.Now().After(end) {
+			t.Fatal("the answered question still there")
+		}
+	}
+	// A question of another's turn (a trusted one's): not its.
+	q = ask('T', "please QUESTION")
 	if err := l.s.mayAnswerUntrusted(w.basicCaller(), w.helperA, q.RequestID); err == nil {
 		t.Fatal("may answer another's turn's question")
 	}
+	ns = api.Needs{}
 	w.get('B', "/v1/internal/needs", &ns)
 	if len(ns.Pending) != 0 {
 		t.Fatalf("another's turn's ask in its needs: %+v", ns.Pending)
@@ -316,8 +341,9 @@ func TestTellIn(t *testing.T) {
 	}
 }
 
-// After a restart (its turn's login not known), an agent in a channel a basic login enters acts
-// as a basic login with no channels, not as the host; elsewhere as before.
+// Whose turn it is, not in memory (as after a restart): as kept while the turn goes on; none kept
+// (a turn the agent began itself, one from before origins were kept), in a channel a basic login
+// enters a basic login with no channels, not the host; elsewhere as before.
 func TestUnknownOriginFailsClosed(t *testing.T) {
 	t.Parallel()
 	w := newTrustWorld(t)
@@ -325,6 +351,13 @@ func TestUnknownOriginFailsClosed(t *testing.T) {
 	s.turns.mu.Lock()
 	s.turns.m = nil
 	s.turns.mu.Unlock()
+	if o, ok := s.originOf(w.helperA); !ok || o.Login != w.guest {
+		t.Fatalf("A's agent, as kept: %+v %v", o, ok)
+	}
+	s.turns.mu.Lock()
+	s.turns.m = nil
+	s.turns.mu.Unlock()
+	s.keepOrigin(originKey(w.helperA), nil)
 	o, ok := s.originOf(w.helperA)
 	if !ok || o.Login != unknownOrigin || s.trustedID(o) {
 		t.Fatalf("A's agent: %+v %v", o, ok)

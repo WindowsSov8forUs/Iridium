@@ -832,7 +832,11 @@ func (s *Server) answersIn(c caller, id string) bool {
 	}
 	if !s.trusted(c) {
 		// The asks of its own turns alone, in a channel it enters (mayAnswerUntrusted).
-		if o, ok := s.originOf(id); !ok || o.ID() != c.ID() || o.App != c.App {
+		st, err := s.m.State(id)
+		if err != nil || !slices.ContainsFunc(st.Asks, func(a api.Ask) bool {
+			o, ok := s.askOriginOf(id, a.RequestID)
+			return ok && o.ID() == c.ID() && o.App == c.App
+		}) {
 			return false
 		}
 		return slices.ContainsFunc(append([]string{id}, s.ch.In(id)...), func(ch string) bool { return s.entersHere(c, ch) })

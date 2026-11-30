@@ -201,7 +201,7 @@ func (s *Server) mayAnswerUntrusted(c caller, id, request string) error {
 	if c.byAgent() || !basicAnswers(s.m.AskKind(id, request)) {
 		return errBasic
 	}
-	if o, ok := s.originOf(id); !ok || o.ID() != c.ID() || o.App != c.App {
+	if o, ok := s.askOriginOf(id, request); !ok || o.ID() != c.ID() || o.App != c.App {
 		return errBasic
 	}
 	for _, ch := range append([]string{id}, s.ch.In(id)...) {
