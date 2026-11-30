@@ -20,8 +20,8 @@ const ITEM =
   MENU_ITEM;
 
 /** children with 复制 (copy) in a menu of their own, and 引用 (quote) first given quote; with
- *  nothing to copy, children alone. when: the message's number and time, the menu's first line. */
-export function Copyable({ copy, children, className, quote, act, when }: { copy?: string; children: ReactNode; className?: string; quote?: () => void; act?: Act; when?: string }) {
+ *  nothing to copy, children alone. */
+export function Copyable({ copy, children, className, quote, act }: { copy?: string; children: ReactNode; className?: string; quote?: () => void; act?: Act }) {
   const [at, setAt] = useState<{ x: number; y: number } | null>(null);
   const down = useRef({ x: 0, y: 0 });
   // Words chosen before the right button went down: WebKit (Safari, the desktop app on a Mac)
@@ -32,8 +32,6 @@ export function Copyable({ copy, children, className, quote, act, when }: { copy
   const ever = useEver(at !== null);
   if (copy === undefined) return <div className={className}>{children}</div>;
   const anchor = usePointAnchor(at);
-  // Its number in the channel and when it was said: the menu's first line (kumo, 2026-11-30).
-  const said = when;
   return (
     <div
       className={className}
@@ -57,7 +55,6 @@ export function Copyable({ copy, children, className, quote, act, when }: { copy
         <MenuPortal>
           <Menu.Positioner anchor={anchor} side="bottom" align="start" sideOffset={4} collisionPadding={8} className="z-50">
             <Menu.Popup finalFocus={false} className="g-unfold glass thick float min-w-48 rounded-lg p-1.5 text-ink outline-none">
-              {said && <div className="truncate px-2.5 pt-1 pb-0.5 text-xs text-ink-3 tabular-nums">{said}</div>}
               {quote && (
                 <Menu.Item onClick={quote} className={ITEM}>
                   <span className="text-ink-2">

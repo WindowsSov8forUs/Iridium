@@ -120,9 +120,6 @@ export const RunLine = forwardRef<HTMLDivElement, React.HTMLAttributes<HTMLDivEl
   );
 });
 
-/** A message's number in its channel and when it was said, as words: "#12 11月26日 09:23". */
-export const whenOf = (m: { n?: number; time?: number }) => [m.n !== undefined && `#${m.n}`, m.time && dayOf(m.time), m.time && clock(m.time)].filter(Boolean).join(" ");
-
 /** When a message was said, on its head's inner side (beside the name, toward the middle; kumo,
  *  2026-11-16), its number in the channel before it (n; kumo, 2026-11-26): not shown till a
  *  pointer is over its row (WhenRow), or a finger presses the row's blank (where there is no
