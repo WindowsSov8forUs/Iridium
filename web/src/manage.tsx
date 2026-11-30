@@ -17,7 +17,7 @@ import { MainKey, SecondKey } from "./card";
 import { ConfirmCard, ConfirmIcon, confirmName, confirmTitle } from "./confirms";
 import { isPair } from "./confirmname";
 import { SecretsPane, secretsQ } from "./credentials";
-import { isComputer, manages as managesApps, useAgents, useApps, useHome, useMe, useSettings } from "./data";
+import { isComputer, manages as managesApps, useAgents, useApps, useMe, useSettings } from "./data";
 import { CacheRows } from "./device/page";
 import { ahead as cacheAhead } from "./device/state";
 import { CacheTotal } from "./device/total";
@@ -37,7 +37,7 @@ import { useConfirms, usePairing } from "./store";
 import { errText, toast } from "./toast";
 import { agentName, ago, Avatar, AvatarKey, cn, CopyKey, FaceChangeOver, IconKey, IrMark, Logo, ServerFace, SureKey, Switch, Tip } from "./ui";
 import { useQuery } from "./api/query";
-import { BotWarning, ChannelPicker, ClassLines, ClassPills, onIridium, sendable, useClass } from "./trust";
+import { BotWarning, ChannelPicker, ClassLines, ClassPills, sendable, useClass } from "./trust";
 
 /** Where a secret made here (an invite's link) shows. */
 const HERE = "manage";
@@ -391,7 +391,6 @@ function PairDetail({ c }: { c: Need }) {
     }
   };
   const flip = (list: string[], set: (v: string[]) => void, a: string) => set(list.includes(a) ? list.filter((x) => x !== a) : [...list, a]);
-  const home = useHome().data;
   return (
     <div className="flex flex-col">
       <Head
@@ -409,7 +408,7 @@ function PairDetail({ c }: { c: Need }) {
           <span className="font-mono text-2xl font-semibold tracking-[0.3em] text-ink tabular-nums">{c.code}</span>
         </Field>
         {m?.login && <Field label={t("manage.logins")}>{m.login.name || m.login.id}</Field>}
-        {!m?.os && <BotWarning here={onIridium(m, home)} className="pb-2" />}
+        {!m?.os && <BotWarning here={!!m?.hostHome} className="pb-2" />}
       </Block>
       {carried.length > 0 && (
         <Block title={t("manage.carried")}>
@@ -784,7 +783,7 @@ export function AppDetail({ a, logins }: { a: App; logins: Login[] }) {
           <Switch label={t("class.trusted")} on={trusted} onChange={trust} />
         </Field>
         <p className="m-0 pb-1 text-xs leading-5 text-ink-3">{t("app.untrusted")}</p>
-        <BotWarning className="pb-2" />
+        <BotWarning here={!!a.hostHome} className="pb-2" />
       </Block>
       {logins.length > 0 && (
         <Block title={t("manage.logins")}>

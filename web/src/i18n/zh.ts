@@ -1090,17 +1090,18 @@ export const zh = {
   "err.config": "保存失败",
   // 身份 (docs/api.md "身份"; kumo, 2026-11-30): trusted and basic.
   "ask.waitTrusted": "等待信任成员批准",
-  "ask.waitAsker": "等待发起者回答",
+  "ask.waitAsker": "等待其他成员回答",
   "class.title": "身份",
   "class.trusted": "信任",
   "class.basic": "基本",
   "class.channels": "可进入的频道",
   "class.noChannels": "无可给的频道",
   "class.lastTrusted": "已是最后一个信任登录",
+  "class.warn": "{channel}：{agent} 为「{mode}」，操作不经确认",
   "class.failed": "未改动",
   "app.untrusted": "未信任时只看见成员里有它的频道",
   "bot.sameUser": "Bot 与 Iridium 在同一台电脑、同一系统用户下运行时，能直接读取 Iridium 的数据库和密钥文件",
-  "bot.sameUserHere": "此 Bot 与 Iridium 在同一台电脑、同一系统用户下，能直接读取 Iridium 的数据库和密钥文件",
+  "bot.sameUserHere": "此 Bot 报的电脑和主目录与 Iridium 相同，多半是同一系统用户，能直接读取 Iridium 的数据库和密钥文件",
 } as const;
 
 export type Key = keyof typeof zh;

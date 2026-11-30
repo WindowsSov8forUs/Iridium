@@ -17,7 +17,6 @@ import { t } from "../i18n";
 import { errText, toast } from "../toast";
 import { cn, tilde, Tip, MenuPortal, MENU_ITEM } from "../ui";
 import { useTrusted } from "../data";
-import { useQuery } from "../api/query";
 import { useCarried } from "../store";
 import { argOf, inputOf, kindOf } from "./fold";
 import { Markdown } from "./markdown";
@@ -47,21 +46,19 @@ function useAnswer(session: string, toasts = true) {
   return { busy, leaving, answer };
 }
 
-/** What an ask waits on, for one not trusted, in place of its keys (docs/api.md "身份"): a basic
- *  login answers only the questions of turns it began, which are its needs (GET needs gives it
- *  those alone); a plan, a tool approval, a manual ask are a trusted member's. None: it may
- *  answer. */
-function useWait(session: string, a: Ask): string | undefined {
+/** What an open ask shows, for one not trusted, in place of its keys (docs/api.md "身份"):
+ *  undefined, its keys; "", none and no words (its needs not come yet: not taken for another's);
+ *  else what it waits on. A basic login answers the questions of turns it began alone, which are
+ *  exactly its needs (the stream's "needs", as GET needs); a plan, a tool approval, a manual ask
+ *  are a trusted member's. */
+export function useWait(session: string, a: Ask): string | undefined {
   const trusted = useTrusted();
-  const carried = useCarried<Needs>("needs");
-  const id = a.card?.id ?? `ask:${session}:${a.requestId}`;
-  // The stream does not carry "needs" to a basic login yet (refused): asked for here instead,
-  // again while this one is not among them (its need may come a moment after its message).
-  const own = (n?: Needs | null) => !!n?.pending.some((c) => c.id === id);
-  const asked = useQuery({ queryKey: ["needs", "of", id], queryFn: api.confirms, enabled: !trusted && a.kind === "question" && !carried, refetchInterval: (q) => (own(q.state.data) ? false : 3_000), retry: false });
+  const needs = useCarried<Needs>("needs");
   if (trusted) return undefined;
-  if (a.kind === "question") return own(carried) || own(asked.data) ? undefined : t("ask.waitAsker");
-  return t("ask.waitTrusted");
+  if (a.kind !== "question") return t("ask.waitTrusted");
+  if (!needs) return "";
+  const id = a.card?.id ?? `ask:${session}:${a.requestId}`;
+  return needs.pending.some((c) => c.id === id) ? undefined : t("ask.waitAsker");
 }
 
 /** An ask in the conversation, among its agent's words (kumo, 2026-11-27: in it, not over the
@@ -76,6 +73,13 @@ export function AskInline({ session, ask, cwd, off }: { session: string; ask: As
       {ask.kind === "question" ? <Question a={ask} busy={b} wait={wait} send={(r) => void answer(ask, r)} /> : <Decide a={ask} cwd={cwd} busy={b} wait={wait} send={(r) => void answer(ask, r)} />}
     </div>
   );
+}
+
+/** An ask's message in a channel: open while its message carries the live ask (message.list's
+ *  _data.ask, there only till it is answered or its turn is over), its card; else what it asked
+ *  and how it went, the same past line for everyone (who answered what, or that none did). */
+export function AskLine({ session, m, cwd, off }: { session: string; m: { ask?: Ask; asked?: Parameters<typeof AskDone>[0]["asked"]; answer?: Parameters<typeof AskDone>[0]["answer"]; text: string }; cwd: string; off?: boolean }) {
+  return m.ask ? <AskInline session={session} ask={m.ask} cwd={cwd} off={off} /> : <AskDone asked={m.asked} answer={m.answer} text={m.text} />;
 }
 
 /** What an answer's option says done, by its id and the ask's kind; "" for one that is its own
@@ -169,7 +173,7 @@ function titleOf(a: Ask): string {
 /** An approval or a plan: allow (with "always" for approvals) or deny, a reason in the details. A
  *  manual ask (session/manual.go): Claude, a step denied by auto mode, asks to be switched to
  *  manual approval for a while; its reason the summary, agree or refuse. */
-/** wait: no keys, what it waits on in their place (useWait). */
+/** wait: no keys, what it waits on in their place, if anything (useWait). */
 function Decide({ a, cwd, busy, wait, send }: { a: Ask; cwd: string; busy: boolean; wait?: string; send: (r: Reply) => void }) {
   const [open, setOpen] = useState(false);
   const [why, setWhy] = useState("");
@@ -192,7 +196,7 @@ function Decide({ a, cwd, busy, wait, send }: { a: Ask; cwd: string; busy: boole
         open={open}
         setOpen={setOpen}
         keys={
-          wait ? (
+          wait !== undefined ? (
             <span className="flex h-8 items-center text-xs text-ink-3 pointer-coarse:h-10">{wait}</span>
           ) : (
             <>
@@ -259,7 +263,7 @@ function Decide({ a, cwd, busy, wait, send }: { a: Ask; cwd: string; busy: boole
               )}
             </dl>
           )}
-          {!manual && !wait && <input value={why} onChange={(e) => setWhy(e.target.value)} placeholder={t("ask.reason")} aria-label={t("ask.reason")} disabled={busy} className="no-ring h-8 rounded-md bg-fill px-2.5 text-sm placeholder:text-ink-3" />}
+          {!manual && wait === undefined && <input value={why} onChange={(e) => setWhy(e.target.value)} placeholder={t("ask.reason")} aria-label={t("ask.reason")} disabled={busy} className="no-ring h-8 rounded-md bg-fill px-2.5 text-sm placeholder:text-ink-3" />}
         </CardDetails>
       )}
     </>
@@ -338,7 +342,7 @@ function Question({ a, busy, wait, send }: { a: Ask; busy: boolean; wait?: strin
             <div className="ml-4 flex flex-col gap-px">
               {q.options.map((o, j) => {
                 const on = picked[i]!.includes(j) && !typed;
-                if (wait)
+                if (wait !== undefined)
                   return (
                     <div key={j} className="flex w-full items-center gap-2.5 px-2.5 py-1.5 text-sm pointer-coarse:py-2.5">
                       <Mark n={j + 1} on={false} square={!!q.multiSelect} />
@@ -367,7 +371,7 @@ function Question({ a, busy, wait, send }: { a: Ask; busy: boolean; wait?: strin
                   </button>
                 );
               })}
-              {!wait && (
+              {wait === undefined && (
                 <label className="flex items-center gap-2.5 rounded-md py-0.5 pr-0.5 pl-2.5 focus-within:bg-fill/70">
                   <PenLine size={13} className="shrink-0 text-ink-4" />
                   <input

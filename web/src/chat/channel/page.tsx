@@ -23,7 +23,7 @@ import { also, carries, events, opened, type SatoriEvent } from "../../stream";
 import { errText, toast } from "../../toast";
 import { agentName, cn, lampOf, PopSurface, ServerFace } from "../../ui";
 import { useSecret } from "../../secrets";
-import { AskDone, AskInline, Asks } from "../asks";
+import { AskLine, Asks } from "../asks";
 import { placeDropped } from "../at";
 import { Composer, type ComposerHandle } from "../composer";
 import { Copyable } from "../copyable";
@@ -806,7 +806,7 @@ export const GroupView = memo(function GroupView({ g, channel, agents, who, reco
               ref={(el) => void (el && born?.delete(m.n) && pushIn(m === msgs[0] ? (el.closest<HTMLElement>("[data-row]") ?? el) : el))}
             >
               {/* An ask: its card while open, a line once over, who answered it there. */}
-              {m.kind === "ask" && (m.ask ? <AskInline session={a.session} ask={m.ask} cwd={listed?.cwd ?? ""} off={!may} /> : <AskDone asked={m.asked} answer={m.answer} text={m.text} />)}
+              {m.kind === "ask" && <AskLine session={a.session} m={m} cwd={listed?.cwd ?? ""} off={!may} />}
               {/* What an older message says was done before it, where the one before has no line of its own for it. */}
               {/* No work of its own (said before messages carried it, or a twin where it was called): its steps from its record, by the span it says, as before. */}
               {!m.work && !hidden?.has(m.n) && (m.did || (m.src?.from !== undefined && !!m.src.to)) && line({ ...(m.did ? { did: m.did } : {}), ...(m.src?.from !== undefined && m.src.to ? { span: { from: m.src.from, to: m.src.to } } : {}) })}

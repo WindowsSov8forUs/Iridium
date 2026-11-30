@@ -9,7 +9,7 @@ import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { api, ApiError, queryClient } from "../src/api/client";
 import type { Ask, Login, Me, Need, Session } from "../src/api/types.gen";
-import { Asks } from "../src/chat/asks";
+import { AskLine, Asks } from "../src/chat/asks";
 import { ChannelCard } from "../src/chat/channel/channelcard";
 import { AgentCard } from "../src/chat/channel/members";
 import { memberMenu } from "../src/chat/channel/menu";
@@ -28,7 +28,9 @@ import { ChannelPicker, grantable, offered, sendable } from "../src/trust";
 
 const row = (id: string, title: string, more: Partial<Session> = {}) => ({ id, title, agent: "", cwd: "/w", status: "idle", hosted: false, live: false, updatedAt: 1, bare: true, ...more }) as Session;
 // Channels of their own (bare), one archived; an agent's own session; a subagent's.
-const LIST = [row("c2", "Beta"), row("c1", "Alpha"), row("old", "Old", { archived: true }), row("a1", "agent", { agent: "claude", bare: false }), row("sub", "sub", { subagent: true })];
+// The list as the server marks it: channels a basic login may be given (grantable), one given
+// before and no longer so, two people's, an agent's own session, a subagent's.
+const LIST = [row("c2", "Beta", { grantable: true }), row("c1", "Alpha", { grantable: true }), row("old", "Old", { archived: true }), row("dm", "kumo · mika", { dm: true }), row("a1", "agent", { agent: "claude", bare: false }), row("sub", "sub", { subagent: true })];
 
 const BASIC: Me = { id: "m1", name: "mika", app: "ir_web", login: "m1", web: true, public: true, usedToday: 0 };
 const TRUSTED: Me = { id: "k1", name: "kumo", app: "ir_web", login: "k1", web: true, trusted: true, public: true, usedToday: 0 };
@@ -71,7 +73,7 @@ afterEach(() => {
 });
 
 describe("the channels a basic login may be given", () => {
-  test("offered: channels of their own, by name; not an agent's session, a subagent's or an archived one, unless already given", () => {
+  test("offered: exactly those the server marks grantable, by name; one no longer so while it is given", () => {
     expect(LIST.filter(grantable).map((s) => s.id)).toEqual(["c2", "c1"]);
     expect(offered(LIST, []).map((s) => s.id)).toEqual(["c1", "c2"]);
     expect(offered(LIST, ["old"]).map((s) => s.id)).toEqual(["c1", "c2", "old"]);
@@ -115,14 +117,15 @@ describe("a login's class in 管理", () => {
 
   test("基本 at once, a channel given: the server's warn lines under it", async () => {
     as(TRUSTED);
-    const put = vi.spyOn(api, "setClass").mockResolvedValueOnce({ class: "basic", channels: [] }).mockResolvedValueOnce({ class: "basic", channels: ["c1"], warn: ["Alpha：@builder 以 auto 运行，操作不经确认"] });
+    const put = vi.spyOn(api, "setClass").mockResolvedValueOnce({ class: "basic", channels: [] }).mockResolvedValueOnce({ class: "basic", channels: ["c1"], warn: [{ channel: "c1", name: "Alpha", agent: "claude", nick: "builder", mode: "bypassPermissions" }] });
     const el = await draw(<LoginDetail l={mika} />);
     await click(radio(el, t("class.basic")));
     expect(put).toHaveBeenLastCalledWith("m1", "basic", []);
     expect(radio(el, t("class.basic"))!.getAttribute("aria-checked")).toBe("true");
     await click(box(el, "Alpha"));
     expect(put).toHaveBeenLastCalledWith("m1", "basic", ["c1"]);
-    expect(el.querySelector('[role="status"]')?.textContent).toContain("@builder 以 auto 运行");
+    // Worded here, the mode by the product's name for it.
+    expect(el.querySelector('[role="status"]')?.textContent).toBe(t("class.warn", { channel: "Alpha", agent: "@builder", mode: t("mode.bypass") }));
     expect(box(el, "Alpha")!.getAttribute("aria-checked")).toBe("true");
   });
 
@@ -220,5 +223,68 @@ describe("a basic login's page: what it may not do is not there", () => {
   test("basic: a plan says what it waits on", async () => {
     as(BASIC);
     expect((await draw(<Asks session="a1" asks={[plan]} cwd="/w" />)).textContent).toContain(t("ask.waitTrusted"));
+  });
+});
+
+// An ask's message in a channel, as a basic login sees it (docs/api.md "身份"): open while the
+// message carries the live ask; hers when it is among her needs (the stream's "needs").
+describe("a basic login's asks", () => {
+  const q: Ask = { requestId: "q1", kind: "question", tool: "AskUserQuestion", input: { questions: [{ question: "Which color?", options: [{ label: "Red" }, { label: "Blue" }] }] } };
+  const mine: Need = { id: "ask:a1:q1", kind: "ask", asker: "claude", session: "a1", createdAt: 1, expiresAt: 2, origin: "m1" };
+  const line = (m: Parameters<typeof AskLine>[0]["m"]) => draw(<AskLine session="a1" m={m} cwd="/w" />);
+  const keys = (el: HTMLElement) => el.querySelectorAll("button").length;
+  beforeEach(() => as(BASIC));
+  afterEach(() => setCarried("needs", null));
+
+  test("open and hers: its keys", async () => {
+    setCarried("needs", { pending: [mine] });
+    const el = await line({ ask: q, text: "" });
+    expect(keys(el)).toBeGreaterThan(0);
+    expect(el.textContent).not.toContain(t("ask.waitAsker"));
+  });
+  test("open and not hers: no keys, what it waits on", async () => {
+    setCarried("needs", { pending: [] });
+    const el = await line({ ask: q, text: "" });
+    expect(keys(el)).toBe(0);
+    expect(el.textContent).toContain(t("ask.waitAsker"));
+  });
+  test("open, her needs not come yet: no keys, and not drawn as another's", async () => {
+    const el = await line({ ask: q, text: "" });
+    expect(keys(el)).toBe(0);
+    expect(el.textContent).not.toContain(t("ask.waitAsker"));
+    // They come: hers, its keys.
+    await act(async () => setCarried("needs", { pending: [mine] }));
+    expect(keys(el)).toBeGreaterThan(0);
+  });
+  for (const a of [
+    { requestId: "p1", kind: "plan", tool: "ExitPlanMode", input: { plan: "1. do it" } },
+    { requestId: "t1", kind: "permission", tool: "Bash", input: { command: "ls" } },
+    { requestId: "m1", kind: "manual", tool: "", input: { reason: "npx", steps: 2 }, description: "npx" },
+  ] as Ask[])
+    test(`open ${a.kind}, even of her own turn: a trusted member's`, async () => {
+      setCarried("needs", { pending: [{ ...mine, id: `ask:a1:${a.requestId}` }] });
+      const el = await line({ ask: a, text: "" });
+      // Its head's own key (its details) stays; none that answers.
+      for (const k of [t("ask.approve"), t("ask.keepPlanning"), t("ask.allow"), t("ask.deny"), t("ask.agree"), t("ask.refuse")]) expect(keyOf(el, k)).toBeUndefined();
+      expect(el.querySelectorAll("button")).toHaveLength(1);
+      expect(el.textContent).toContain(t("ask.waitTrusted"));
+    });
+  for (const me of [BASIC, TRUSTED])
+    test(`closed, answered: the past line, who answered what (${me.trusted ? "trusted" : "basic"})`, async () => {
+      as(me);
+      setCarried("needs", { pending: [] });
+      const el = await line({ asked: { kind: "question", tool: "AskUserQuestion", summary: "Which color?" }, answer: { name: "mika", label: "Red" }, text: "" });
+      expect(el.querySelector('[role="alertdialog"]')).toBeNull();
+      expect(el.textContent).toContain("Which color?");
+      expect(el.textContent).toContain("Red");
+      expect(el.textContent).toContain("mika");
+      expect(el.textContent).not.toContain(t("ask.waitAsker"));
+    });
+  test("closed, not answered: the past line says so, waiting on no one", async () => {
+    setCarried("needs", { pending: [] });
+    const el = await line({ asked: { kind: "question", tool: "AskUserQuestion", summary: "Which color?" }, text: "" });
+    expect(el.querySelector('[role="alertdialog"]')).toBeNull();
+    expect(el.textContent).toContain(t("ask.over"));
+    expect(el.textContent).not.toContain(t("ask.waitAsker"));
   });
 });

@@ -1090,15 +1090,16 @@ export const en: Dict = {
   "err.config": "Save failed",
   // 身份 (docs/api.md "身份"; kumo, 2026-11-30): trusted and basic.
   "ask.waitTrusted": "Waiting for a trusted member",
-  "ask.waitAsker": "Waiting for whoever began the turn",
+  "ask.waitAsker": "Waiting for another member",
   "class.title": "Access",
   "class.trusted": "Trusted",
   "class.basic": "Basic",
   "class.channels": "Channels",
   "class.noChannels": "No channels to give",
   "class.lastTrusted": "The last trusted login",
+  "class.warn": "{channel}: {agent} on “{mode}”, acting without confirmation",
   "class.failed": "Not changed",
   "app.untrusted": "Not trusted: only the channels it is a member of",
   "bot.sameUser": "A bot on Iridium's computer as the same system user can read Iridium's database and key files",
-  "bot.sameUserHere": "This bot is on Iridium's computer as the same system user: it can read Iridium's database and key files",
+  "bot.sameUserHere": "This bot reports Iridium's computer and home folder, likely the same system user: it can read Iridium's database and key files",
 };

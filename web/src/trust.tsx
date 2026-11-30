@@ -6,7 +6,8 @@ import { useQueryClient } from "@tanstack/react-query";
 import { Check } from "lucide-react";
 import { useRef, useState } from "react";
 import { ApiError, api } from "./api/client";
-import type { Class, Login, PairRequest, Session } from "./api/types.gen";
+import type { Class, ClassWarn, Login, Session } from "./api/types.gen";
+import { modeName } from "./modes";
 import { Face } from "./chat/channel/face";
 import { t } from "./i18n";
 import { Pills } from "./pills";
@@ -14,13 +15,12 @@ import { useList } from "./store";
 import { errText } from "./toast";
 import { cn, Logo, titleOf } from "./ui";
 
-/** A channel a basic login may be given, as the server takes it (internal/server basic.go
- *  grantable): a channel of its own, no agent's session (Session.bare); not a subagent's, not
- *  archived. Two people's (私聊) the list does not tell apart: the server refuses one. */
-export const grantable = (s: Session) => !!s.bare && !s.subagent && !s.archived;
+/** A channel a basic login may be given: as the server's list marks it (Session.grantable, the
+ *  class route's own test: a channel of its own, not an agent's session, not two people's). */
+export const grantable = (s: Session) => !!s.grantable;
 
-/** The channels offered: those grantable, by name; and any of picked the list has that is no
- *  longer (archived since), so that what was given still shows, to be taken off. */
+/** The channels offered: those grantable, by name; and any of picked the list has that no
+ *  longer is, so that what was given still shows, to be taken off. */
 export function offered(list: Session[], picked: readonly string[]): Session[] {
   const name = (s: Session) => titleOf(s).toLowerCase();
   const ok = list.filter(grantable).sort((a, b) => name(a).localeCompare(name(b)) || a.id.localeCompare(b.id));
@@ -80,7 +80,7 @@ export function ChannelPicker({ picked, set, dense }: { picked: readonly string[
 
 /** What a change of class said back: the server's lines on agents run unattended in the channels
  *  given, shown as they are; or why it was not made. */
-export type ClassNote = { warn?: string[]; error?: string };
+export type ClassNote = { warn?: ClassWarn[]; error?: string };
 
 /** A login's class and channels in 管理, changed at once (PUT …/class): drawn changed as it is
  *  pressed, put back if refused (the last trusted login making itself basic: 409). The answer to
@@ -123,22 +123,32 @@ export function ClassLines({ note }: { note: ClassNote }) {
     <div role="status" className="g-fade flex flex-col gap-0.5 pb-2 text-xs leading-5">
       {note.error && <p className="m-0 text-ink-3">{note.error}</p>}
       {note.warn?.map((w) => (
-        <p key={w} className="m-0 text-err">
-          {w}
-        </p>
+        <WarnLine key={`${w.channel} ${w.nick}`} w={w} />
       ))}
     </div>
   );
 }
 
-/** A Bot paired from the same system user as Iridium's on its computer: its home is the home
- *  Iridium has (a request says its own; one on another computer with the same path is taken for
- *  it too: a warning more, not less). */
-export const onIridium = (pair: Pick<PairRequest, "home"> | undefined, home: string | undefined) => !!pair?.home && !!home && pair.home === home;
+/** An agent run unattended in a channel given (ClassWarn): the channel, the agent as a name is
+ *  drawn inline (@nick and its logo), its mode by the product's name for it. */
+export function WarnLine({ w }: { w: ClassWarn }) {
+  const [before, after = ""] = t("class.warn", { channel: w.name || w.channel, mode: modeName({ id: w.mode }), agent: "\u0000" }).split("\u0000");
+  return (
+    <p className="m-0 text-err">
+      {before}
+      <span className="inline-flex items-baseline gap-1 align-baseline">
+        <span>@{w.nick}</span>
+        <Logo agent={w.agent} size={12} className="self-center" />
+      </span>
+      {after}
+    </p>
+  );
+}
 
 /** Where a Bot or an app is paired or set up (kumo, 2026-11-30): one run on Iridium's computer as
- *  its system user reads Iridium's database and key files. Always there; red when the pairing
- *  says it is so. */
+ *  its system user reads Iridium's database and key files. Always there; red when it says it is
+ *  on Iridium's machine with Iridium's home folder (hostHome: as it reports, likely the same user,
+ *  not proof). */
 export function BotWarning({ here, className }: { here?: boolean; className?: string }) {
   return <p className={cn("m-0 text-xs leading-5", here ? "text-err" : "text-ink-3", className)}>{t(here ? "bot.sameUserHere" : "bot.sameUser")}</p>;
 }

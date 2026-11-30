@@ -11,9 +11,9 @@ import { api } from "./api/client";
 import type { Agent, Class, ExecAgent, Need } from "./api/types.gen";
 import type { Machine } from "./machines";
 import { CardDetails, CardFrame, CardHead, Facts, MainKey, SecondKey } from "./card";
-import { useHome, useMachines, useWhoList } from "./data";
+import { useMachines, useWhoList } from "./data";
 import { Unfold } from "./rows";
-import { BotWarning, ChannelPicker, ClassPills, onIridium, sendable } from "./trust";
+import { BotWarning, ChannelPicker, ClassPills, sendable } from "./trust";
 import { t, useLang } from "./i18n";
 import { openChat } from "./route";
 import { showSecret } from "./secrets";
@@ -411,7 +411,6 @@ function PairCard({ c }: { c: Need }) {
   };
   const m = c.pair;
   const machines = useMachines();
-  const home = useHome().data;
   return (
     <CardFrame label={confirmTitle(c)} leaving={leaving}>
       <CardHead
@@ -446,7 +445,7 @@ function PairCard({ c }: { c: Need }) {
               </>
             )}
             {m?.login && <p className="m-0 text-xs text-ink-3">{t("confirm.pairLogin", { login: m.login.name || m.login.id })}</p>}
-            {!computer && <BotWarning here={onIridium(m, home)} />}
+            {!computer && <BotWarning here={!!m?.hostHome} />}
             {carried.length > 0 && <Carried agents={carried} off={off} setOff={setOff} />}
           </>
         }
