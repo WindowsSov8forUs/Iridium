@@ -235,7 +235,7 @@ ir run [--secret 名,…] -- 命令 …   {{名}}、{{file:名}} 换进参数，
 
 - Web Push 整个删掉（kumo，2026-11-26）：没有总开关、默认事件、工作区/文件夹/会话的通知菜单，service worker 不再收推送；库里的 `push_subscriptions`、`push_rules` 两张表留着不读。网页自己也不弹通知；未读点、标题数字、图标角标照旧。
 - 应用的接口是 **Satori with ir**（`docs/satori.md`）：会话是 channel，文件夹组是 guild，登录是 login。Iridium 自己的接口在 `/v1/internal/*`（`docs/api.md`）。
-- 官方应用（`ir join`、dsh 插件、QQ 桥）的安装命令在各自的文档里（`docs/exec.md`、`docs/qq.md`）；Iridium 不下载、不运行。QQ 桥要重写成 Satori 客户端，在那之前不能用（`docs/qq.md`）。
+- 官方应用（`ir join`、dsh 插件）的安装命令在各自的文档里（`docs/exec.md`）；Iridium 不下载、不运行。
 
 ## 别的机器
 

@@ -324,7 +324,7 @@ Web Push 已删（kumo，2026-11-26）：没有 `/v1/internal/web/push/*`，配�
 
 ## 配对
 
-配对是应用唯一的来路（`ir join`、`ir pair`、dsh 插件、QQ 桥都走它）。
+配对是应用唯一的来路（`ir join`、`ir pair`、dsh 插件都走它）。
 
 | 请求 | 正文 → 回答 | 说明 |
 |---|---|---|
