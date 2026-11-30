@@ -46,7 +46,9 @@ func (s *Service) members(ctx context.Context, c Caller, guild, channel string) 
 		}
 	}
 	for _, lg := range s.b.Logins(c.App) {
-		out = append(out, GuildMember{User: &User{ID: lg.ID, Name: lg.Name}})
+		if s.seesUser(c, lg.ID) {
+			out = append(out, GuildMember{User: &User{ID: lg.ID, Name: lg.Name}})
+		}
 	}
 	return out, nil
 }

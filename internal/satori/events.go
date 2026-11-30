@@ -356,6 +356,9 @@ func (s *Service) askChannels(session string) []string {
 	if s.log != nil {
 		out = append(out, s.log.In(session)...)
 	}
+	if r, ok := s.b.(Restrictor); ok {
+		out = slices.DeleteFunc(out, func(ch string) bool { return !r.TellIn(session, ch) })
+	}
 	return out
 }
 

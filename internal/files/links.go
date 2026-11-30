@@ -311,3 +311,12 @@ func (s *Service) LinkInfo(id string) (api.FileRef, error) {
 
 // IsLink: ref is a file link's id.
 func IsLink(ref string) bool { return linkID.MatchString(ref) }
+
+// LinkSession is the session file link id was attached in; ok false: id is no link.
+func (s *Service) LinkSession(id string) (session string, ok bool) {
+	l, err := s.linkOf(id)
+	if err != nil {
+		return "", false
+	}
+	return l.Session, true
+}

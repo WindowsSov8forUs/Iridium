@@ -161,6 +161,21 @@ var (
 	KeepMax = 10000
 )
 
+// Restrictor is a Backend that keeps some callers from some people, and some channels from what
+// an agent in them does elsewhere (docs/api.md "身份").
+type Restrictor interface {
+	// SeesUser: c may know of user id (a login's, an app's, the host's, "agent:<session>").
+	SeesUser(c Caller, id string) bool
+	// TellIn: an ask or error of session's agent is told in channel ch, one it is in.
+	TellIn(session, ch string) bool
+}
+
+// seesUser is Restrictor's SeesUser, true for a Backend that is none.
+func (s *Service) seesUser(c Caller, id string) bool {
+	r, ok := s.b.(Restrictor)
+	return !ok || r.SeesUser(c, id)
+}
+
 // RecordGuard is a Backend that keeps some records from some callers: an agent's ir does not
 // read the record of another agent it shares a channel with (docs/channels.md "隔离").
 type RecordGuard interface {
@@ -561,10 +576,13 @@ func (s *Service) userGet(_ context.Context, c Caller, body []byte) (any, error)
 	}
 	// An agent as a channel's member: its session, if c sees it.
 	if id, ok := store.SessionOfMember(req.UserID); ok {
-		if _, err := s.channel(c, id); err != nil {
+		if _, err := s.channel(c, id); err != nil && !s.seesUser(c, req.UserID) {
 			return nil, refuse(http.StatusUnprocessableEntity, "no_such_user", "no user "+req.UserID)
 		}
 		return *s.agentOf(id), nil
+	}
+	if !s.seesUser(c, req.UserID) {
+		return nil, refuse(http.StatusUnprocessableEntity, "no_such_user", "no user "+req.UserID)
 	}
 	for _, l := range s.b.Logins(c.App) {
 		if l.ID == req.UserID {

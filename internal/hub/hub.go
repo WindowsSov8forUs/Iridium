@@ -133,6 +133,8 @@ type Sub struct {
 	// Filter, if set before Serve, gives what this stream may see of a state's JSON (a terminal
 	// that sees only some sessions gets only those in "list").
 	Filter func(key string, value []byte) []byte
+	// Drafts, if set before Serve, says whether this stream gets session's drafts.
+	Drafts func(session string) bool
 }
 
 // Subscribe opens a stream for keys. Every key is due at once: the whole state on connect, and
@@ -167,6 +169,9 @@ func (s *Sub) mark(key string) {
 }
 
 func (s *Sub) draft(d api.DraftEvent) {
+	if s.Drafts != nil && !s.Drafts(d.Session) {
+		return
+	}
 	s.mu.Lock()
 	if n := len(s.drafts); n > 0 && s.drafts[n-1].Session == d.Session && s.drafts[n-1].Proc == d.Proc && s.drafts[n-1].N == d.N {
 		s.drafts[n-1].Text += d.Text
