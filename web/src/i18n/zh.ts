@@ -1089,6 +1089,8 @@ export const zh = {
   "manage.saved": "已保存",
   "err.config": "保存失败",
   // 身份 (docs/api.md "身份"; kumo, 2026-11-30): trusted and basic.
+  "ask.waitTrusted": "等待信任成员批准",
+  "ask.waitAsker": "等待发起者回答",
   "class.title": "身份",
   "class.trusted": "信任",
   "class.basic": "基本",

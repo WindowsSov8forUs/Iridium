@@ -8,7 +8,7 @@ import { Menu } from "@base-ui/react/menu";
 import { ArrowUp, Check, ChevronDown, ClipboardList, FilePen, Globe, Hand, LoaderCircle, MessageCircleQuestionMark, PenLine, ShieldQuestion, SquareTerminal } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { api } from "../api/client";
-import type { Ask, CardAnswer, Need } from "../api/types.gen";
+import type { Ask, CardAnswer, Need, Needs } from "../api/types.gen";
 import { CardDetails, CardFrame, CardHead, SecondKey } from "../card";
 import { ConfirmCard } from "../confirms";
 import { SecretHere } from "../secret";
@@ -16,6 +16,9 @@ import { useSecret } from "../secrets";
 import { t } from "../i18n";
 import { errText, toast } from "../toast";
 import { cn, tilde, Tip, MenuPortal, MENU_ITEM } from "../ui";
+import { useTrusted } from "../data";
+import { useQuery } from "../api/query";
+import { useCarried } from "../store";
 import { argOf, inputOf, kindOf } from "./fold";
 import { Markdown } from "./markdown";
 
@@ -44,15 +47,33 @@ function useAnswer(session: string, toasts = true) {
   return { busy, leaving, answer };
 }
 
+/** What an ask waits on, for one not trusted, in place of its keys (docs/api.md "身份"): a basic
+ *  login answers only the questions of turns it began, which are its needs (GET needs gives it
+ *  those alone); a plan, a tool approval, a manual ask are a trusted member's. None: it may
+ *  answer. */
+function useWait(session: string, a: Ask): string | undefined {
+  const trusted = useTrusted();
+  const carried = useCarried<Needs>("needs");
+  const id = a.card?.id ?? `ask:${session}:${a.requestId}`;
+  // The stream does not carry "needs" to a basic login yet (refused): asked for here instead,
+  // again while this one is not among them (its need may come a moment after its message).
+  const own = (n?: Needs | null) => !!n?.pending.some((c) => c.id === id);
+  const asked = useQuery({ queryKey: ["needs", "of", id], queryFn: api.confirms, enabled: !trusted && a.kind === "question" && !carried, refetchInterval: (q) => (own(q.state.data) ? false : 3_000), retry: false });
+  if (trusted) return undefined;
+  if (a.kind === "question") return own(carried) || own(asked.data) ? undefined : t("ask.waitAsker");
+  return t("ask.waitTrusted");
+}
+
 /** An ask in the conversation, among its agent's words (kumo, 2026-11-27: in it, not over the
  *  composer; the head over its run says whose): open, its card, flat, keys and all; off: shown,
  *  not to be answered. No toast: the line it becomes says it. */
 export function AskInline({ session, ask, cwd, off }: { session: string; ask: Ask; cwd: string; off?: boolean }) {
   const { busy, answer } = useAnswer(session, false);
   const b = busy === ask.requestId;
+  const wait = useWait(session, ask);
   return (
     <div inert={off} role="alertdialog" aria-label={titleOf(ask)} className={cn("@container rounded-lg border border-edge p-2.5 pl-3", off && "opacity-60")}>
-      {ask.kind === "question" ? <Question a={ask} busy={b} send={(r) => void answer(ask, r)} /> : <Decide a={ask} cwd={cwd} busy={b} send={(r) => void answer(ask, r)} />}
+      {ask.kind === "question" ? <Question a={ask} busy={b} wait={wait} send={(r) => void answer(ask, r)} /> : <Decide a={ask} cwd={cwd} busy={b} wait={wait} send={(r) => void answer(ask, r)} />}
     </div>
   );
 }
@@ -113,11 +134,17 @@ export function Asks({ session, asks, cwd, confirms = [] }: { session: string; a
       ))}
       {asks.map((a) => (
         <CardFrame key={a.requestId} leaving={leaving === a.requestId} label={titleOf(a)}>
-          {a.kind === "question" ? <Question a={a} busy={busy === a.requestId} send={(r) => void answer(a, r)} /> : <Decide a={a} cwd={cwd} busy={busy === a.requestId} send={(r) => void answer(a, r)} />}
+          <AskBody session={session} a={a} cwd={cwd} busy={busy === a.requestId} send={(r) => void answer(a, r)} />
         </CardFrame>
       ))}
     </div>
   );
+}
+
+/** An ask's card inside its frame, its keys, or what it waits on (useWait). */
+function AskBody({ session, a, cwd, busy, send }: { session: string; a: Ask; cwd: string; busy: boolean; send: (r: Reply) => void }) {
+  const wait = useWait(session, a);
+  return a.kind === "question" ? <Question a={a} busy={busy} wait={wait} send={send} /> : <Decide a={a} cwd={cwd} busy={busy} wait={wait} send={send} />;
 }
 
 const ICON: Record<string, ReactNode> = {
@@ -142,7 +169,8 @@ function titleOf(a: Ask): string {
 /** An approval or a plan: allow (with "always" for approvals) or deny, a reason in the details. A
  *  manual ask (session/manual.go): Claude, a step denied by auto mode, asks to be switched to
  *  manual approval for a while; its reason the summary, agree or refuse. */
-function Decide({ a, cwd, busy, send }: { a: Ask; cwd: string; busy: boolean; send: (r: Reply) => void }) {
+/** wait: no keys, what it waits on in their place (useWait). */
+function Decide({ a, cwd, busy, wait, send }: { a: Ask; cwd: string; busy: boolean; wait?: string; send: (r: Reply) => void }) {
   const [open, setOpen] = useState(false);
   const [why, setWhy] = useState("");
   const input = JSON.stringify(a.input ?? {});
@@ -164,43 +192,47 @@ function Decide({ a, cwd, busy, send }: { a: Ask; cwd: string; busy: boolean; se
         open={open}
         setOpen={setOpen}
         keys={
-          <>
-            <SecondKey disabled={busy} onClick={() => send({ option: isPlan ? "reject" : "deny", message: why.trim() || undefined })}>
-              {isPlan ? t("ask.keepPlanning") : manual ? t("ask.refuse") : t("ask.deny")}
-            </SecondKey>
-            <div className="flex">
-              <button
-                type="button"
-                disabled={busy}
-                onClick={() => send({ option: isPlan ? "approve" : "allow" })}
-                className={cn("g-press flex h-8 items-center gap-1.5 bg-ink pr-2.5 pl-3 text-sm font-medium text-on-ink disabled:opacity-60 pointer-coarse:h-10", a.kind === "permission" ? "rounded-l-md" : "rounded-md pr-3")}
-              >
-                {busy && <LoaderCircle size={13} className="animate-spin" />}
-                {isPlan ? t("ask.approve") : manual ? t("ask.agree") : t("ask.allow")}
-              </button>
-              {a.kind === "permission" && (
-                <Menu.Root>
-                  <Menu.Trigger
-                    disabled={busy}
-                    aria-label={t("ask.always")}
-                    className="grid h-8 w-7 place-items-center rounded-r-md bg-ink text-on-ink/80 shadow-[inset_1px_0_0_color-mix(in_oklch,var(--on-ink)_22%,transparent)] hover:text-on-ink pointer-coarse:h-10 pointer-coarse:w-9"
-                  >
-                    <ChevronDown size={14} />
-                  </Menu.Trigger>
-                  <MenuPortal>
-                    <Menu.Positioner side="top" align="end" sideOffset={6} collisionPadding={8} className="z-50">
-                      <Menu.Popup className="g-unfold glass thick float rounded-lg p-1.5 text-ink outline-none">
-                        <Menu.Item onClick={() => send({ option: "always" })} className={MENU_ITEM}>
-                          {t("ask.always")}
-                          {a.pattern && <span className="font-mono text-xs text-ink-3">{a.pattern}</span>}
-                        </Menu.Item>
-                      </Menu.Popup>
-                    </Menu.Positioner>
-                  </MenuPortal>
-                </Menu.Root>
-              )}
-            </div>
-          </>
+          wait ? (
+            <span className="flex h-8 items-center text-xs text-ink-3 pointer-coarse:h-10">{wait}</span>
+          ) : (
+            <>
+              <SecondKey disabled={busy} onClick={() => send({ option: isPlan ? "reject" : "deny", message: why.trim() || undefined })}>
+                {isPlan ? t("ask.keepPlanning") : manual ? t("ask.refuse") : t("ask.deny")}
+              </SecondKey>
+              <div className="flex">
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => send({ option: isPlan ? "approve" : "allow" })}
+                  className={cn("g-press flex h-8 items-center gap-1.5 bg-ink pr-2.5 pl-3 text-sm font-medium text-on-ink disabled:opacity-60 pointer-coarse:h-10", a.kind === "permission" ? "rounded-l-md" : "rounded-md pr-3")}
+                >
+                  {busy && <LoaderCircle size={13} className="animate-spin" />}
+                  {isPlan ? t("ask.approve") : manual ? t("ask.agree") : t("ask.allow")}
+                </button>
+                {a.kind === "permission" && (
+                  <Menu.Root>
+                    <Menu.Trigger
+                      disabled={busy}
+                      aria-label={t("ask.always")}
+                      className="grid h-8 w-7 place-items-center rounded-r-md bg-ink text-on-ink/80 shadow-[inset_1px_0_0_color-mix(in_oklch,var(--on-ink)_22%,transparent)] hover:text-on-ink pointer-coarse:h-10 pointer-coarse:w-9"
+                    >
+                      <ChevronDown size={14} />
+                    </Menu.Trigger>
+                    <MenuPortal>
+                      <Menu.Positioner side="top" align="end" sideOffset={6} collisionPadding={8} className="z-50">
+                        <Menu.Popup className="g-unfold glass thick float rounded-lg p-1.5 text-ink outline-none">
+                          <Menu.Item onClick={() => send({ option: "always" })} className={MENU_ITEM}>
+                            {t("ask.always")}
+                            {a.pattern && <span className="font-mono text-xs text-ink-3">{a.pattern}</span>}
+                          </Menu.Item>
+                        </Menu.Popup>
+                      </Menu.Positioner>
+                    </MenuPortal>
+                  </Menu.Root>
+                )}
+              </div>
+            </>
+          )
         }
       />
       {open && (
@@ -227,7 +259,7 @@ function Decide({ a, cwd, busy, send }: { a: Ask; cwd: string; busy: boolean; se
               )}
             </dl>
           )}
-          {!manual && <input value={why} onChange={(e) => setWhy(e.target.value)} placeholder={t("ask.reason")} aria-label={t("ask.reason")} disabled={busy} className="no-ring h-8 rounded-md bg-fill px-2.5 text-sm placeholder:text-ink-3" />}
+          {!manual && !wait && <input value={why} onChange={(e) => setWhy(e.target.value)} placeholder={t("ask.reason")} aria-label={t("ask.reason")} disabled={busy} className="no-ring h-8 rounded-md bg-fill px-2.5 text-sm placeholder:text-ink-3" />}
         </CardDetails>
       )}
     </>
@@ -254,7 +286,9 @@ function Mark({ n, on, square }: { n: number; on: boolean; square: boolean }) {
 /** Questions: each its options as keys, picked, then sent: no answer on a pick alone (a tap landed
  *  on one as the card came in and answered it, the user 2026-11-08). Your own words answer too. The card's option ids are
  *  "<question>.<option>", by place. */
-function Question({ a, busy, send }: { a: Ask; busy: boolean; send: (r: Reply) => void }) {
+/** wait: its questions and options shown, nothing to pick or send, what it waits on under them
+ *  (useWait). */
+function Question({ a, busy, wait, send }: { a: Ask; busy: boolean; wait?: string; send: (r: Reply) => void }) {
   const qs = ((a.input as { questions?: Q[] } | null)?.questions ?? []).filter((q) => q?.question);
   const [picked, setPicked] = useState<number[][]>(() => qs.map(() => []));
   const [own, setOwn] = useState<string[]>(() => qs.map(() => ""));
@@ -304,6 +338,16 @@ function Question({ a, busy, send }: { a: Ask; busy: boolean; send: (r: Reply) =
             <div className="ml-4 flex flex-col gap-px">
               {q.options.map((o, j) => {
                 const on = picked[i]!.includes(j) && !typed;
+                if (wait)
+                  return (
+                    <div key={j} className="flex w-full items-center gap-2.5 px-2.5 py-1.5 text-sm pointer-coarse:py-2.5">
+                      <Mark n={j + 1} on={false} square={!!q.multiSelect} />
+                      <span className="flex min-w-0 flex-1 flex-col">
+                        <span>{o.label}</span>
+                        {o.description && <span className="text-xs leading-[18px] text-ink-3">{o.description}</span>}
+                      </span>
+                    </div>
+                  );
                 return (
                   <button
                     key={j}
@@ -323,30 +367,33 @@ function Question({ a, busy, send }: { a: Ask; busy: boolean; send: (r: Reply) =
                   </button>
                 );
               })}
-              <label className="flex items-center gap-2.5 rounded-md py-0.5 pr-0.5 pl-2.5 focus-within:bg-fill/70">
-                <PenLine size={13} className="shrink-0 text-ink-4" />
-                <input
-                  value={own[i]}
-                  onChange={(e) => setOwn((w) => w.map((x, j) => (j === i ? e.target.value : x)))}
-                  placeholder={t("ask.own")}
-                  aria-label={t("ask.own")}
-                  className="no-ring h-8 min-w-0 flex-1 bg-transparent text-sm placeholder:text-ink-3"
-                />
-                {last && (
-                  // The composer's send key: an arrow in a rounded square.
-                  <Tip label={t("ask.send")}>
-                    <button type="submit" aria-label={t("ask.send")} disabled={busy || !ready} className="group/send g-press grid size-8 shrink-0 place-items-center pointer-coarse:size-10">
-                      <span className="grid size-7 place-items-center rounded-[9px] bg-ink text-on-ink transition-opacity duration-(--dur-1) group-disabled/send:opacity-25 pointer-coarse:size-8 pointer-coarse:rounded-[10px]">
-                        {busy ? <LoaderCircle size={14} className="animate-spin" /> : <ArrowUp size={16} strokeWidth={2.25} />}
-                      </span>
-                    </button>
-                  </Tip>
-                )}
-              </label>
+              {!wait && (
+                <label className="flex items-center gap-2.5 rounded-md py-0.5 pr-0.5 pl-2.5 focus-within:bg-fill/70">
+                  <PenLine size={13} className="shrink-0 text-ink-4" />
+                  <input
+                    value={own[i]}
+                    onChange={(e) => setOwn((w) => w.map((x, j) => (j === i ? e.target.value : x)))}
+                    placeholder={t("ask.own")}
+                    aria-label={t("ask.own")}
+                    className="no-ring h-8 min-w-0 flex-1 bg-transparent text-sm placeholder:text-ink-3"
+                  />
+                  {last && (
+                    // The composer's send key: an arrow in a rounded square.
+                    <Tip label={t("ask.send")}>
+                      <button type="submit" aria-label={t("ask.send")} disabled={busy || !ready} className="group/send g-press grid size-8 shrink-0 place-items-center pointer-coarse:size-10">
+                        <span className="grid size-7 place-items-center rounded-[9px] bg-ink text-on-ink transition-opacity duration-(--dur-1) group-disabled/send:opacity-25 pointer-coarse:size-8 pointer-coarse:rounded-[10px]">
+                          {busy ? <LoaderCircle size={14} className="animate-spin" /> : <ArrowUp size={16} strokeWidth={2.25} />}
+                        </span>
+                      </button>
+                    </Tip>
+                  )}
+                </label>
+              )}
             </div>
           </fieldset>
         );
       })}
+      {wait && <p className="m-0 pl-[26px] text-xs text-ink-3">{wait}</p>}
     </form>
   );
 }

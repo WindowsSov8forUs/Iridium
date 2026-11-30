@@ -1089,6 +1089,8 @@ export const en: Dict = {
   "manage.saved": "Saved",
   "err.config": "Save failed",
   // 身份 (docs/api.md "身份"; kumo, 2026-11-30): trusted and basic.
+  "ask.waitTrusted": "Waiting for a trusted member",
+  "ask.waitAsker": "Waiting for whoever began the turn",
   "class.title": "Access",
   "class.trusted": "Trusted",
   "class.basic": "Basic",
