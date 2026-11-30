@@ -500,6 +500,20 @@ func TestResources(t *testing.T) {
 	if len(page.Data) != 2 || page.Data[0].ID != "2" || page.Next != "3" || page.Prev != "3" {
 		t.Errorf("after 1, 2: %+v", page)
 	}
+	// As ir api's k=v sends them: the count a string; a token given as a number.
+	for _, req := range []map[string]any{{"channel_id": "s1", "next": "1", "direction": "after", "limit": "2"}, {"channel_id": "s1", "next": 1, "direction": "after", "limit": 2}} {
+		page = BidiList[Message]{}
+		if status, e := r.as("u1", "message.list", req, &page); status != 200 || len(page.Data) != 2 || page.Data[0].ID != "2" || page.Next != "3" {
+			t.Errorf("after 1, 2, given %v: %d %v %+v", req, status, e, page)
+		}
+	}
+	if status, _ := r.as("u1", "message.list", map[string]any{"channel_id": "s1", "limit": "two"}, nil); status != 400 {
+		t.Errorf("limit not a number: %d", status)
+	}
+	page = BidiList[Message]{}
+	if r.as("u1", "internal/block.list", map[string]any{"channel_id": "s1", "next": 10, "direction": "after", "limit": "2"}, &page); len(page.Data) != 2 || page.Data[0].ID != "10.0" {
+		t.Errorf("blocks after 10, 2, as strings: %+v", page)
+	}
 	page = BidiList[Message]{}
 	r.as("u1", "message.list", map[string]any{"channel_id": "s1", "next": "3", "direction": "around", "limit": 2}, &page)
 	if len(page.Data) != 4 || page.Data[0].ID != "1" || page.Data[3].ID != "4" || page.Prev != "" || page.Next != "4" {

@@ -466,9 +466,9 @@ const (
 func (s *Service) messageList(_ context.Context, c Caller, body []byte) (any, error) {
 	var req struct {
 		ChannelID string `json:"channel_id"`
-		Next      string `json:"next"`
+		Next      Token  `json:"next"`
 		Direction string `json:"direction"`
-		Limit     int    `json:"limit"`
+		Limit     Num    `json:"limit"`
 		Order     string `json:"order"`
 		Data      struct {
 			Q string `json:"q"`
@@ -484,7 +484,7 @@ func (s *Service) messageList(_ context.Context, c Caller, body []byte) (any, er
 	s.Settled(settleWait)
 	if q := strings.TrimSpace(req.Data.Q); q != "" {
 		// Iridium's own: the messages that have these words, the latest of them; not paged.
-		found, err := s.log.Search(st.ID, q, min(max(req.Limit, 0), ListMax))
+		found, err := s.log.Search(st.ID, q, min(max(int(req.Limit), 0), ListMax))
 		if err != nil {
 			return nil, err
 		}
@@ -509,7 +509,7 @@ func (s *Service) messageList(_ context.Context, c Caller, body []byte) (any, er
 	}
 	at := int64(-1)
 	if req.Next != "" {
-		n, err := strconv.ParseInt(req.Next, 10, 64)
+		n, err := strconv.ParseInt(string(req.Next), 10, 64)
 		if err != nil || n < 0 {
 			return nil, bad("next")
 		}
@@ -517,7 +517,7 @@ func (s *Service) messageList(_ context.Context, c Caller, body []byte) (any, er
 	} else if dir != "before" {
 		return nil, bad("with no next, the direction is before")
 	}
-	limit := req.Limit
+	limit := int(req.Limit)
 	if limit <= 0 {
 		limit = ListLimit
 	}

@@ -624,6 +624,47 @@ func TestChannelBare(t *testing.T) {
 }
 
 // A bare channel opened by a person can make its remote group appear in the sidebar.
+// A channel with no title: the agent a message is for is asked first thing, each turn, to name it,
+// its nick with it in one step while that is a default one; once people named it, not.
+func TestChannelUntitledToDo(t *testing.T) {
+	t.Parallel()
+	l := start(t)
+	var made satori.Channel
+	l.wantSat(200, "web", "channel.create", map[string]any{"_data": map[string]any{"cwd": l.work}}, &made)
+	ch := made.ID
+	var ms api.ChannelMembers
+	l.want(200, "web", "POST", "/v1/internal/channels/"+ch+"/members", api.NewMember{Agent: api.AgentClaude}, &ms)
+	agent, nick := ms.Members[len(ms.Members)-1].Session, ms.Members[len(ms.Members)-1].Nick
+	todo := "To do now, before replying: this channel has no title"
+	if channel.IsDefaultNick(nick) {
+		todo += " and `" + nick + "` is a placeholder nick"
+	}
+	given := func(words string) string {
+		t.Helper()
+		if code, _ := l.send("web", ch, api.Send{Text: "@" + nick + " " + words}); code != 200 {
+			t.Fatalf("send: %d", code)
+		}
+		l.waitSaid("web", agent, "@"+nick+" "+words)
+		bs := l.page("web", agent).Blocks
+		for i := len(bs) - 1; i >= 0; i-- {
+			if strings.Contains(bs[i].Text, words) {
+				return bs[i].Text
+			}
+		}
+		t.Fatalf("%q not given: %+v", words, bs)
+		return ""
+	}
+	for _, words := range []string{"one", "two"} {
+		if got := given(words); !strings.Contains(got, "<channel-context>\n"+todo) || !strings.Contains(got, "channel.update channel_id="+ch) {
+			t.Errorf("untitled, %s: %s", words, got)
+		}
+	}
+	l.wantSat(200, "socket", "channel.update", map[string]any{"channel_id": ch, "data": map[string]any{"name": "hall"}}, nil)
+	if got := given("three"); strings.Contains(got, "To do now") {
+		t.Errorf("titled: %s", got)
+	}
+}
+
 func TestRemoteBareChannelOwn(t *testing.T) {
 	t.Parallel()
 	l := start(t)

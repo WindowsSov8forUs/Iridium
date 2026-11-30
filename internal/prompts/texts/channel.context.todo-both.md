@@ -1,0 +1,1 @@
+To do now, before replying: this channel has no title and `{{you}}` is a placeholder nick. Name both in one step, no need to ask: `ir api channel.update channel_id={{channel}} data.name="<title>" && ir api PATCH internal/self nick=<name>` (title short, specific, in the user's language; nick one word of letters, digits, _ or -), then answer as yourself.

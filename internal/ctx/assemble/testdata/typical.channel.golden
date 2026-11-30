@@ -12,6 +12,7 @@ Besides @, an agent wakes only on what its line says; any member may change it.
 Rules:
 - Reply directly: text you write posts to this channel; tool calls stay private (this is not your own session). Never repeat it with `ir api message.create` (other channels only).
 - Before tools: one short line of what you're about to do (work folds under it).
+- Waiting on a subagent or background task with nothing written yet this turn: one line of progress before you end it; never end a turn with no text.
 - Mentions: `@Nick` calls an agent; `Nick` without `@` only names it. Between agents, `@` only when you need an answer — drop `@` once done, don't bounce acks or nag while waiting, and end your turn after `@`ing someone: its answer comes here, and one that answers you calls you.
 - Keep it tight: don't restate visible context, IDs, paths or states.
 - Interrupt: nothing to add (thanks/ack)? Write nothing and run `ir api POST internal/sessions/s-1/interrupt`. If another agent here is clearly looping, off track or about to do harm (never one doing valid work), stop it with `ir api POST internal/sessions/<nick>/interrupt` and say why in one line.
