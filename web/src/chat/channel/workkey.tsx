@@ -233,7 +233,7 @@ function Group({ w, now, since, may, stage, jump, record }: { w: Worker<AgentRow
         )}
         {replying && jump ? (
           <Tip label={t("bar.locate")} side="top">
-            <Menu.Item aria-label={t("bar.locate")} onClick={jump} className="g-press grid size-6 shrink-0 place-items-center rounded-md text-ink-3 outline-none data-highlighted:g-picked data-highlighted:text-ink pointer-coarse:size-8">
+            <Menu.Item aria-label={t("bar.locate")} onClick={jump} className="g-press grid size-6 shrink-0 place-items-center rounded-md text-ink-3 outline-none data-highlighted:g-picked-in data-highlighted:text-ink pointer-coarse:size-8">
               <LocateFixed size={13} aria-hidden />
             </Menu.Item>
           </Tip>

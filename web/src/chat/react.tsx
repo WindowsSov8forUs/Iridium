@@ -60,7 +60,7 @@ export function ReactRows({ act }: { act: Act }) {
   if (!act.may || !id) return null;
   const has = (e: string) => list.some((r) => r.emoji === e && r.users.some(mine));
   const key = (e: string) => (
-    <Menu.Item key={e} onClick={() => toggle(act, id, e, has(e))} aria-label={e} aria-pressed={has(e)} className={cn(MENU_KEY, "text-md leading-none", has(e) && "g-picked")}>
+    <Menu.Item key={e} onClick={() => toggle(act, id, e, has(e))} aria-label={e} aria-pressed={has(e)} className={cn(MENU_KEY, "text-md leading-none", has(e) && "g-picked-in")}>
       {e}
     </Menu.Item>
   );

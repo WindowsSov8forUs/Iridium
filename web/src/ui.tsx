@@ -17,7 +17,7 @@ export const cn = (...xs: (string | false | null | undefined)[]) => xs.filter(Bo
 
 /** A menu's item (every menu, a right click's too: kumo, 2026-11-28, one place to change them
  *  all): highlighted or its submenu open, drawn picked, never grey. */
-const MENU_BASE = "cursor-default items-center gap-2.5 rounded-md text-base outline-none select-none data-highlighted:g-picked data-popup-open:g-picked data-disabled:opacity-40";
+const MENU_BASE = "cursor-default items-center gap-2.5 rounded-md text-base outline-none select-none data-highlighted:g-picked-in data-popup-open:g-picked-in data-disabled:opacity-40";
 export const MENU_ITEM = `flex h-8 px-2.5 ${MENU_BASE} pointer-coarse:h-9`;
 /** One that may run to two lines (a hint under its name). */
 export const MENU_ROW = `flex min-h-8 px-2.5 py-1 ${MENU_BASE} pointer-coarse:min-h-11`;

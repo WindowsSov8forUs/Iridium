@@ -1699,7 +1699,7 @@ function TagDots({ tags, i }: { tags: Tags; i: number }) {
             key={c}
             onClick={() => tags.set(on ? "" : c)}
             aria-label={on ? t("color.off", { color: name }) : t("color.tagged", { color: name })}
-            className="group/tag grid size-7 cursor-default place-items-center rounded-full outline-none select-none data-highlighted:g-picked pointer-coarse:size-9"
+            className="group/tag grid size-7 cursor-default place-items-center rounded-full outline-none select-none data-highlighted:g-picked-in pointer-coarse:size-9"
           >
             <span
               className={cn(

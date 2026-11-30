@@ -27,6 +27,9 @@
   --rail-edge: oklch(0 0 0 / 0.055);
   --picked: oklch(1 0 0);
   --picked-shadow: 0 0 0 0.5px oklch(0 0 0 / 0.1), 0 1px 2px oklch(0 0 0 / 0.06), 0 4px 10px -3px oklch(0 0 0 / 0.08);
+  /* The same within its own box (a menu's item: kumo, 2026-11-30, a scrolling menu cut the
+     shadow off): a hairline inside, nothing out past its edge. */
+  --picked-in: inset 0 0 0 1px oklch(0 0 0 / 0.1);
   --wash: oklch(0 0 0 / 0.036);
   --disc: oklch(0.996 0 0);
   --disc-edge: oklch(0 0 0 / 0.08);
@@ -111,6 +114,7 @@
   --rail-edge: oklch(1 0 0 / 0.06);
   --picked: oklch(0.235 0 0);
   --picked-shadow: inset 0 0.5px 0 oklch(1 0 0 / 0.11), 0 0 0 0.5px oklch(1 0 0 / 0.08), 0 2px 6px oklch(0 0 0 / 0.35);
+  --picked-in: inset 0 0 0 1px oklch(1 0 0 / 0.1);
   --wash: oklch(1 0 0 / 0.045);
   --disc: oklch(0.21 0 0);
   --disc-edge: oklch(1 0 0 / 0.09);
@@ -895,6 +899,11 @@ html[data-slicing="1"] * {
 @utility g-picked {
   background-color: var(--picked);
   box-shadow: var(--picked-shadow);
+}
+/* g-picked drawn within its box alone (a menu's item, a scroller's key): nothing to cut off. */
+@utility g-picked-in {
+  background-color: var(--picked);
+  box-shadow: var(--picked-in);
 }
 /* A mark's round ground: paper with a hairline (see --disc). */
 @utility g-disc {
