@@ -442,6 +442,32 @@ html[data-turn] .g-turn-stay.glass.thick,
 html[data-turn] .g-turn-stay .glass.thick {
   background: var(--glass-thick-solid);
 }
+/* The composer's own glass frosted from the turn's first frame (otae, 2026-11-30: solid for the
+   turn, its blur came a beat after the next chat): named alone, its snapshot is its tint and words,
+   and its group, rounded as it is, blurs the snapshots under it, as the glass does the page. */
+html[data-turn] .vt-stack .vt-shell {
+  view-transition-name: chat-shell;
+}
+::view-transition-group(chat-shell) {
+  animation: none;
+  border-radius: 20px;
+  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(1.6);
+  backdrop-filter: blur(var(--glass-blur)) saturate(1.6);
+}
+::view-transition-old(chat-shell) {
+  animation: none;
+  opacity: 0;
+}
+::view-transition-new(chat-shell) {
+  animation: none;
+}
+@media (prefers-reduced-transparency: no-preference) {
+  @supports not (-moz-appearance: none) {
+    html[data-turn] .g-turn-stay .glass.vt-shell {
+      background: var(--glass);
+    }
+  }
+}
 /* The rest of the window, the root's snapshots: the new one alone, as it is. Old and new laid on
    each other blend by adding light, and what did not change (the sidebar) went a shade lighter
    for a blink (the user, 2026-11-06). */
