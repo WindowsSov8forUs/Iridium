@@ -536,7 +536,7 @@ function Pending() {
 
 /** A new invite: its name, its class (信任 at first, as an invite with none said was before
  *  2026-11-30: kumo's choice to confirm), a basic one's channels; not made while basic has none. */
-function NewInvite({ done }: { done: (id?: string) => void }) {
+export function NewInvite({ done }: { done: (id?: string) => void }) {
   const qc = useQueryClient();
   const [name, setName] = useState("");
   const [cls, setCls] = useState<Class>("trusted");
@@ -635,7 +635,7 @@ function InviteLink({ id }: { id: string }) {
   );
 }
 
-function LoginDetail({ l }: { l: Login }) {
+export function LoginDetail({ l }: { l: Login }) {
   const qc = useQueryClient();
   const me = useMe().data;
   // Trusted: anyone's, all of it. A basic login sees its own alone (ManagePage): no class to
@@ -745,7 +745,7 @@ function PasskeysFold({ login }: { login: Login }) {
 }
 
 
-function AppDetail({ a, logins }: { a: App; logins: Login[] }) {
+export function AppDetail({ a, logins }: { a: App; logins: Login[] }) {
   const qc = useQueryClient();
   const [sub, setSub] = useState("");
   // 信任, drawn changed as it is pressed (PUT …/trusted), back as it was if refused.
