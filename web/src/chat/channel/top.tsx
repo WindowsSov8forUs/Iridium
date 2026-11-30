@@ -36,6 +36,8 @@ import { triggerWords, useRecvName } from "./recv";
 import { WorkKey } from "./workkey";
 import { actsOf } from "./menu";
 import { appAll, hasApp, hasLogin, loginOf, peopleOf, pressApp, pressLogin } from "./setup";
+import { PersonItems, usePersonActs } from "./person";
+import { userOf } from "./lib";
 
 const SUB = "no-bar max-h-[min(480px,50dvh,var(--available-height))] min-w-60 max-w-[calc(100vw-16px)] overflow-y-auto p-1.5";
 const HEAD = "truncate px-2.5 pt-2 pb-0.5 text-xs text-ink-3 select-none first:pt-1";
@@ -60,6 +62,44 @@ function Sub({ icon, label, lead, now, i, bare, children }: { icon: ReactNode; l
       <div className="g-stagger flex flex-col">{children}</div>
     </Deeper>
   );
+}
+
+/** A person in the members' list (a login brought in, one looking): pressed or pointed at, what
+ *  may be done to them (person.tsx PersonItems), as an agent's row opens its own. Nothing to do
+ *  (oneself with no @): a plain row. */
+function PersonSub({ member, name, face, call, mine }: { member: string; name: string; face: ReactNode; call?: (name: string) => void; mine?: boolean }) {
+  const user = userOf(member);
+  const acts = usePersonActs(user, name, call, !mine);
+  if (!acts.length)
+    return (
+      <div className="flex h-8 items-center gap-2.5 px-2.5 text-base pointer-coarse:h-9">
+        <span className="grid">{face}</span>
+        <span className="min-w-0 flex-1 truncate">{name}</span>
+      </div>
+    );
+  return (
+    <Sub icon={face} label={name} i={0}>
+      <PersonItems user={user} name={name} call={call} dm={!mine} />
+    </Sub>
+  );
+}
+
+/** The apps brought into a channel, other than ir_web and the host (every new channel's), each
+ *  with its logins there: all its approved ones where it came in whole (app/*), else those
+ *  named. An app in whole with no login yet: itself, a row. */
+function useAppGroups(members?: ChannelMembers) {
+  const d = useApps().data;
+  const people = peopleOf(members);
+  const out: { app: string; name: string; rows: { member: string; name: string; avatar?: string }[] }[] = [];
+  for (const a of d?.apps ?? []) {
+    if (a.web || a.host || isComputer(a)) continue;
+    const whole = hasApp(people, a.id);
+    const logins = (d?.logins ?? []).filter((l) => l.app === a.id && (l.approvedAt || 0) > 0 && (whole || hasLogin(people, a.id, l.id)));
+    const rows = logins.map((l) => ({ member: `${a.id}/${l.id}`, name: l.name, avatar: l.avatar }));
+    if (whole && !rows.length) rows.push({ member: `${a.id}/*`, name: a.name, avatar: a.avatar });
+    if (rows.length) out.push({ app: a.id, name: a.name, rows });
+  }
+  return out;
 }
 
 const check = (on: boolean) => <span className="grid size-3.5 place-items-center text-ink">{on && <Check size={14} />}</span>;
@@ -198,6 +238,7 @@ function MemberList({ id, viewers, ask, script, inviteFirst, done }: { id: strin
   const members = useMembers(id);
   const may = mayAct(members);
   const agents = (members?.members ?? []).filter((m) => m.session);
+  const groups = useAppGroups(members);
   // What the channel's page lends: its composer's @, its way to a session's record.
   const lent = actsOf(id);
   const qc = useQueryClient();
@@ -219,7 +260,7 @@ function MemberList({ id, viewers, ask, script, inviteFirst, done }: { id: strin
     if (plus && inviteFirst) invite();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [plus, inviteFirst]);
-  const first = agents.length > 0 ? t("channel.agents") : viewers.length > 0 ? t("channel.viewing") : "";
+  const first = agents.length > 0 ? t("channel.agents") : groups[0]?.name ?? (viewers.length > 0 ? t("channel.viewing") : "");
   const head = (label: string) =>
     plus && label === first ? (
       <div className="flex items-center">
@@ -251,15 +292,24 @@ function MemberList({ id, viewers, ask, script, inviteFirst, done }: { id: strin
           </Sub>
         );
       })}
-      {/* Who is looking under the agents (kumo, 2026-11-27): one coming or going moves no row above. */}
+      {/* Each app brought in, by its name, its logins under it (kumo, 2026-11-30): all of them
+          where it came in whole, else those named. ir_web's and the host's are every new
+          channel's: not listed. */}
+      {groups.map((g) => (
+        <div key={g.app} className="contents">
+          {head(g.name)}
+          {g.rows.map((r) => (
+            <PersonSub key={r.member} member={r.member} name={r.name} face={<Avatar src={r.avatar} name={r.name} size={16} />} call={may ? lent.call : undefined} />
+          ))}
+        </div>
+      ))}
+      {/* Who is looking under the agents (kumo, 2026-11-27): one coming or going moves no row
+          above. Each opens as an agent does (kumo, 2026-11-30). */}
       {viewers.length > 0 && (
         <>
           {head(t("channel.viewing"))}
           {viewers.map((v) => (
-            <div key={v.member} className="flex h-8 items-center gap-2.5 px-2.5 text-base pointer-coarse:h-9">
-              <MemberFace member={v.member} name={v.name} size={18} />
-              <span className="min-w-0 flex-1 truncate">{v.name}</span>
-            </div>
+            <PersonSub key={v.member} member={v.member} name={v.name ?? ""} face={<MemberFace member={v.member} name={v.name} size={16} />} call={may ? lent.call : undefined} mine={v.member === members?.me} />
           ))}
         </>
       )}

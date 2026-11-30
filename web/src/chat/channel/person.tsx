@@ -48,18 +48,39 @@ export function PersonCard({ user, name, avatar, app, call, dm: other = true }: 
   return <ProfileCard face={<Avatar src={avatar ?? card?.avatar} name={name} size={56} host={isHost(user)} />} name={name} sub={app} keys={keys} />;
 }
 
-/** A person's face's menu, the right button or a finger held down (kumo, 2026-11-16: an agent's
- *  face has one, a person's had none): 提及, 私聊, as their card has them. */
-export function PersonMenu({ user, name, call, dm: other = true, at, close }: { user: string; name: string; call?: (name: string) => void; dm?: boolean; at: { x: number; y: number } | null; close: () => void }) {
+/** What may be done to a person from a menu (their face's, the members' list): 提及, 私聊, as
+ *  their card has them. One implementation for every menu that has them. */
+export function usePersonActs(user: string, name: string, call?: (name: string) => void, other = true) {
   const dm = mayDM(user, useApps().data?.logins ?? []) && other;
-  const anchor = usePointAnchor(at);
   // After a frame: the menu shuts first, and what opens is not shut with it.
   const later = (f: () => void) => () => requestAnimationFrame(f);
   const talk = () => void api.dm(user).then((r) => openChat(r.channel), (e) => toast(t("err.action"), { error: true, description: errText(e) }));
-  const items = [
+  return [
     call && { icon: <AtSign size={15} />, label: t("channel.call"), run: later(() => call(name)) },
     dm && { icon: <MessageCircle size={15} />, label: t("channel.dm"), run: talk },
   ].filter((x) => !!x);
+}
+
+/** usePersonActs as a menu's items. */
+export function PersonItems({ user, name, call, dm = true }: { user: string; name: string; call?: (name: string) => void; dm?: boolean }) {
+  const items = usePersonActs(user, name, call, dm);
+  return (
+    <>
+      {items.map((x, i) => (
+        <Menu.Item key={x.label} onClick={x.run} style={{ "--i": i } as CSSProperties} className={ITEM}>
+          <span className="text-ink-2">{x.icon}</span>
+          <span className="flex-1">{x.label}</span>
+        </Menu.Item>
+      ))}
+    </>
+  );
+}
+
+/** A person's face's menu, the right button or a finger held down (kumo, 2026-11-16: an agent's
+ *  face has one, a person's had none): 提及, 私聊, as their card has them. */
+export function PersonMenu({ user, name, call, dm: other = true, at, close }: { user: string; name: string; call?: (name: string) => void; dm?: boolean; at: { x: number; y: number } | null; close: () => void }) {
+  const anchor = usePointAnchor(at);
+  const items = usePersonActs(user, name, call, other);
   if (!items.length) return null;
   return (
     <Menu.Root open={at !== null} onOpenChange={(o) => !o && close()}>
@@ -67,12 +88,7 @@ export function PersonMenu({ user, name, call, dm: other = true, at, close }: { 
         <Menu.Positioner anchor={anchor} side="bottom" align="start" sideOffset={4} collisionPadding={8} className="z-50">
           <Menu.Popup finalFocus={false} className={cn(POPUP, "min-w-52 p-1.5")}>
             <div className="g-stagger flex flex-col">
-              {items.map((x, i) => (
-                <Menu.Item key={x.label} onClick={x.run} style={{ "--i": i } as CSSProperties} className={ITEM}>
-                  <span className="text-ink-2">{x.icon}</span>
-                  <span className="flex-1">{x.label}</span>
-                </Menu.Item>
-              ))}
+              <PersonItems user={user} name={name} call={call} dm={other} />
             </div>
           </Menu.Popup>
         </Menu.Positioner>
