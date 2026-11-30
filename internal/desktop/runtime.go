@@ -39,8 +39,8 @@ func Runtime(ctx context.Context, o RuntimeOptions) int {
 	// (selfupdate.go, kumo, 2026-11-26), and this loop starts again on it.
 	c, _ := loadConfig()
 	j := &Joins{Logf: logf, Record: &Record{Kind: "runtime"}, Update: c.NoServer && !CanShow()}
-	j.Ask = func(ctx context.Context, q string) bool {
-		return askWindow(ctx, "", q, []executor.Item{{Kind: "text", Value: q}})[0]
+	j.Ask = func(ctx context.Context, server, q string) bool {
+		return askWindow(ctx, server, "", []executor.Item{{Kind: "text", Value: q}})[0]
 	}
 	j.AskEach = func(ctx context.Context, server, by string, items []executor.Item) []bool {
 		return askWindow(ctx, server, by, items)
