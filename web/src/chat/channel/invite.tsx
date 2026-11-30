@@ -11,7 +11,7 @@
 import { Menu } from "@base-ui/react/menu";
 import { useQueryClient } from "@tanstack/react-query";
 import { useQuery } from "../../api/query";
-import { LoaderCircle, Mail, Plus, UsersRound, Paperclip } from "lucide-react";
+import { LoaderCircle, Mail, Plus, UsersRound } from "lucide-react";
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { api } from "../../api/client";
 import type { Agent, ChannelMembers, Role, Trigger } from "../../api/types.gen";
@@ -105,7 +105,7 @@ export function useAdd(id: string, wake?: Wake, done?: () => void) {
 /** The tab of the apps among the computers' (AddAgents). */
 const APPS = "\u0000apps";
 
-export function AddAgents({ id, wake, setWake, done, apps, file }: { id: string; wake: Wake; setWake: (w: Wake) => void; done?: () => void; apps?: ReactNode; file?: () => void }) {
+export function AddAgents({ id, wake, setWake, done, apps }: { id: string; wake: Wake; setWake: (w: Wake) => void; done?: () => void; apps?: ReactNode }) {
   useLang();
   const row = useList()?.find((x) => x.id === id);
   const own = (useSession(id) ?? row)?.machine ?? "";
@@ -137,19 +137,11 @@ export function AddAgents({ id, wake, setWake, done, apps, file }: { id: string;
   useEffect(() => roles.forEach((r) => r.avatar && figAhead({ key: r.id, src: r.avatar })), [roles]);
   return (
     <>
-      {(machines.length > 1 || apps || file) && (
+      {(machines.length > 1 || apps) && (
         // As wide as the menu is without it: the row scrolls, it does not widen the menu. Room
         // round the keys for a picked one's hairline and shadow, which a scroller clips (kumo,
         // 2026-11-30): padded, and as much taken back outside.
         <div className="no-bar -mx-1 -mt-1 flex w-0 min-w-[calc(100%+0.5rem)] gap-1 overflow-x-auto px-1 pt-1 pb-2">
-          {/* Files, one source among the others (kumo, 2026-11-30): pressed, picked from this
-              device and attached to what is being written. */}
-          {file && (
-            <button type="button" onClick={file} className={CHIP}>
-              <Paperclip size={14} />
-              <span>{t("composer.file")}</span>
-            </button>
-          )}
           {host && (
             <button type="button" aria-pressed={picked === ""} onClick={() => setPicked("")} className={CHIP}>
               <MachineFace m={host} size={14} />

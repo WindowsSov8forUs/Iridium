@@ -60,7 +60,6 @@ import { PersonCard, PersonMenu, useNamed } from "./person";
 import { NickLink, Nicks, NickWords, SeqRefs, type Seqs } from "./nick";
 import { useRecalled } from "../reactions";
 import { lendWork, unlendWork } from "./workkey";
-import { AddKey } from "./top";
 
 // At work: in a turn. Not "starting" (its harness coming up, no turn yet: an invited agent's face
 // flashed up as if to speak and went; kumo, 2026-11-16).
@@ -551,7 +550,6 @@ function ChannelComposer({ composer, s, solo, agents, people, quote, unquote, on
       openUsage={() => openUsage((solo ?? s).machine)}
       openContext={() => false}
       cleared={openChat}
-      plus={(pick) => <AddKey id={s.id} pick={pick} />}
       tools={
         solo ? (
           <span aria-hidden className="invisible flex w-0 overflow-hidden">

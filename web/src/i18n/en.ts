@@ -211,8 +211,6 @@ export const en: Dict = {
   "composer.placeholder": "Say something…",
   "composer.atList": "Mention",
   "composer.atSessions": "Sessions",
-  "composer.add": "Add",
-  "composer.file": "File",
   "composer.attach": "Add files",
   "composer.uploading": "Uploading",
   "composer.goneSession": "Session gone",
