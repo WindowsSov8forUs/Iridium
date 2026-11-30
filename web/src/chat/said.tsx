@@ -144,7 +144,8 @@ function lastEnd(el: HTMLElement, skip: Element): { x: number; y: number; h: num
   const box = el.getBoundingClientRect();
   let ground = "var(--paper)";
   for (let p = last.parentElement; p && p !== el.parentElement; p = p.parentElement) {
-    const c = getComputedStyle(p).backgroundColor;
+    // A bubble's ground is an element of its own under the words (data-bubble-bg).
+    const c = getComputedStyle(p.querySelector(":scope > [data-bubble-bg]") ?? p).backgroundColor;
     if (c && c !== "transparent" && !c.endsWith(", 0)")) {
       ground = c;
       break;
@@ -155,11 +156,11 @@ function lastEnd(el: HTMLElement, skip: Element): { x: number; y: number; h: num
 
 /** A message's number and time at the end of its last line (kumo, 2026-11-28): after its words
  *  where the line has room; where it is full, over the line's end, on a ground fading in from
- *  the left that covers the last words under it. Shown as When is (a pointer over the message, a
+ *  the left that covers the last words under it; beside a message of one line. Shown as When is (a pointer over the message, a
  *  press where there is no hover); placed as it shows, never moving anything. */
 export function Tail({ time, n }: { time?: number; n?: number }) {
   const me = useRef<HTMLSpanElement>(null);
-  const [at, setAt] = useState<{ left?: number; top: number; ground?: string }>();
+  const [at, setAt] = useState<{ left?: number; right?: number; top: number; ground?: string }>();
   useEffect(() => {
     const el = me.current?.parentElement;
     if (!el) return;
@@ -171,19 +172,27 @@ export function Tail({ time, n }: { time?: number; n?: number }) {
       const h = s.offsetHeight;
       if (!end) return setAt({ top: 0 });
       const top = end.y + (end.h - h) / 2;
-      setAt(end.x + 6 + w <= el.clientWidth ? { left: end.x + 6, top } : { top, ground: end.ground });
+      if (end.x + 6 + w <= el.clientWidth) return setAt({ left: end.x + 6, top });
+      // One line of words would be covered by it: beside it instead, on the side its row has room.
+      const box = el.getBoundingClientRect();
+      const row = el.parentElement?.getBoundingClientRect();
+      if (row && end.y < end.h * 1.5) {
+        if (box.left - row.left >= w + 8) return setAt({ right: el.clientWidth + 6, top });
+        if (row.right - box.right >= w + 8) return setAt({ left: el.clientWidth + 6, top });
+      }
+      setAt({ top, ground: end.ground });
     };
     el.addEventListener("pointerenter", place);
     el.addEventListener("click", place);
     return () => (el.removeEventListener("pointerenter", place), el.removeEventListener("click", place));
   }, []);
   if (!time && n === undefined) return null;
-  const over = at && at.left === undefined;
+  const over = at && at.left === undefined && at.right === undefined;
   return (
     <span
       ref={me}
       aria-hidden
-      style={at ? { top: at.top, ...(at.left !== undefined ? { left: at.left } : { right: 0 }), ...(over ? ({ "--tail-ground": at.ground } as CSSProperties) : {}) } : { top: 0, right: 0 }}
+      style={at ? { top: at.top, ...(at.left !== undefined ? { left: at.left } : { right: at.right ?? 0 }), ...(over ? ({ "--tail-ground": at.ground } as CSSProperties) : {}) } : { top: 0, right: 0 }}
       className={cn(
         "pointer-events-none absolute text-xs leading-4 whitespace-nowrap text-ink-4 tabular-nums opacity-0 transition-opacity duration-(--dur-2) group-hover/tail:opacity-100 group-data-[when]/tail:opacity-100 group-data-[when]/msg:opacity-100",
         over && "bg-[linear-gradient(to_right,transparent,var(--tail-ground)_1.5rem)] pl-7",
