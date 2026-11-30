@@ -113,6 +113,8 @@ DELETE internal/memory/{id} - -> {ok}  forget one
 GET internal/favorites - -> Favorites  the channels you favoured (a session's is its id), in your order: the page lists them first; your own alone
 PUT internal/favorites {channels} -> Favorites  your favorites made this whole list (at most 200), in its order; [] none
 PATCH internal/favorites {color?, name?} -> Favorites  your favorites' colour tag (red, orange, yellow, green, blue, purple; "" none) or name (one line, at most 40 characters; "" the page's own)
+GET internal/prefs - -> Prefs  your settings for the page, your login's own (an agent's: the defaults): sidebar nested (groups and folders one in another by their folders; the default) or flat
+PATCH internal/prefs {sidebar?} -> Prefs  change them (sidebar: nested or flat); person only
 POST internal/roles {session | name, agent, machine?, model?, preset?, persona?, avatar?} -> Role  keep a role: from a session as it is now (its card, agent, model, preset; the session is the role's from then on), or as given; no effort or mode: those are each start's; no intro: each of its sessions writes its own; person only
 PATCH internal/roles/{id} {name?, model?, preset?, persona?, avatar?, sort?, session?} -> Role  change a role (its agent stays); session: take its card (persona, face) from that session again, not its model; person only
 DELETE internal/roles/{id} - -> {ok}  take a role away, its memory with it; its sessions stay; person only

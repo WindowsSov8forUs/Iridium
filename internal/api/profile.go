@@ -197,3 +197,24 @@ type RolePatch struct {
 	Sort    *float64 `json:"sort,omitempty"`
 	Session string   `json:"session,omitempty"`
 }
+
+// Prefs are the caller's own settings for the page (GET/PATCH internal/prefs), kept by its login
+// so they follow it to every device. An agent and an app with no login have none: the defaults.
+type Prefs struct {
+	// Sidebar: how the sidebar draws the groups and their folders (kumo, 2026-11-30).
+	Sidebar SidebarView `json:"sidebar"`
+}
+
+// SidebarView is how the sidebar draws the groups and their folders: by their folders, one in
+// another (nested, the default), or one level of each (flat: a/b one row, every group at the top).
+type SidebarView string
+
+const (
+	SidebarNested SidebarView = "nested"
+	SidebarFlat   SidebarView = "flat"
+)
+
+// PrefsPatch changes the caller's settings for the page.
+type PrefsPatch struct {
+	Sidebar *SidebarView `json:"sidebar,omitempty"`
+}

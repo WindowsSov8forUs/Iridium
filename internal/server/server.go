@@ -133,6 +133,9 @@ type Server struct {
 	// favoritesSeq: the state "favorites", up by one when anyone's favorites change; each page
 	// asks again for its own (favorites.go).
 	favoritesSeq atomic.Int64
+	// prefsSeq: the state "prefs", up by one when anyone's settings for the page change; each
+	// page asks again for its own (prefs.go).
+	prefsSeq atomic.Int64
 	// stopList stops giving Satori the session list (its channel events).
 	stopList func()
 
@@ -281,6 +284,7 @@ func (s *Server) Handler(local bool) http.Handler {
 	mux.HandleFunc("GET /v1/internal/exec", s.execConnect)
 	s.pairRoutes(mux)
 	s.serverFaceRoutes(mux)
+	s.prefsRoutes(mux)
 	s.machineRoutes(mux)
 	s.discoverRoutes(mux)
 	s.fileRoutes(mux, local)
@@ -682,7 +686,7 @@ func (s *Server) stop(w http.ResponseWriter, r *http.Request) {
 	s.done(w, s.m.Stop(r.Context(), r.PathValue("id")))
 }
 
-var stateKey = regexp.MustCompile(`^(list|guilds|needs|pairing|update|terminals|machines|voice|channels|avatars|faces|ats|memory|roles|favorites|cards|scripts|(session|context|reads|viewers):[0-9a-zA-Z_-]{1,128})$`)
+var stateKey = regexp.MustCompile(`^(list|guilds|needs|pairing|update|terminals|machines|voice|channels|avatars|faces|ats|memory|roles|favorites|prefs|cards|scripts|(session|context|reads|viewers):[0-9a-zA-Z_-]{1,128})$`)
 
 // stateKeys splits the states a WATCH asks for into those it carries and those it leaves
 // out (unknown, or not this caller's: needs and pairing are a person's on ir_web or at the

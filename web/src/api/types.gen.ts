@@ -2278,6 +2278,29 @@ export interface RolePatch {
   sort?: number /* float64 */;
   session?: string;
 }
+/**
+ * Prefs are the caller's own settings for the page (GET/PATCH internal/prefs), kept by its login
+ * so they follow it to every device. An agent and an app with no login have none: the defaults.
+ */
+export interface Prefs {
+  /**
+   * Sidebar: how the sidebar draws the groups and their folders (kumo, 2026-11-30).
+   */
+  sidebar: SidebarView;
+}
+/**
+ * SidebarView is how the sidebar draws the groups and their folders: by their folders, one in
+ * another (nested, the default), or one level of each (flat: a/b one row, every group at the top).
+ */
+export type SidebarView = string;
+export const SidebarNested: SidebarView = "nested";
+export const SidebarFlat: SidebarView = "flat";
+/**
+ * PrefsPatch changes the caller's settings for the page.
+ */
+export interface PrefsPatch {
+  sidebar?: SidebarView;
+}
 
 //////////
 // source: scripts.go
