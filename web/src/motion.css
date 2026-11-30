@@ -430,6 +430,20 @@ html[data-turn="prev"]::view-transition-new(page) {
 ::view-transition-new(chat-stack) {
   animation: none;
 }
+/* The top bar's glass frosted from the turn's first frame (otae, 2026-11-30: solid for the turn,
+   its blur a beat after the next chat): its snapshot is its tint and words, its group blurs the
+   snapshots under it, as the glass does the page. */
+::view-transition-group(chat-bar) {
+  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(1.6);
+  backdrop-filter: blur(var(--glass-blur)) saturate(1.6);
+}
+@media (prefers-reduced-transparency: no-preference) {
+  @supports not (-moz-appearance: none) {
+    html[data-turn] .g-turn-stay.glass.vt-bar {
+      background: var(--glass);
+    }
+  }
+}
 html[data-turn] .g-turn-stay.glass,
 html[data-turn] .g-turn-stay .glass {
   background: var(--glass-solid);
