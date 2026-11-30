@@ -17,7 +17,7 @@ import { useAgent } from "../data";
 import { t, useLang } from "../i18n";
 import { useContextState } from "../store";
 import { errText, toast } from "../toast";
-import { agentName, ago, cn, PHONE, PopSurface, Tip, tokens as tok, useLongPress, useMedia, useMinute, MenuPortal, MENU_PICK, MENU_PICK_ROW } from "../ui";
+import { agentName, ago, cn, PHONE, PopSurface, Tip, tokens as tok, useLongPress, useMedia, useMinute, MenuPortal, MENU_LABEL, MENU_PICK, MENU_PICK_ROW } from "../ui";
 import { choicesQ, notePicked } from "./choices";
 import { EffortSlider, levelName, noteLevelNames } from "./effort";
 import { hasMark, ModeMark, modeName } from "../modes";
@@ -825,7 +825,7 @@ export function ModelList({ models, value, pickModel, levels, level, setEffort, 
               {/* Each provider's models under its name (dsh), when there is more than one
                   (the user, 2026-11-09). */}
               {grouped && m.group && m.group !== models[i - 1]?.group && (
-                <div className="truncate px-2.5 pt-2 pb-0.5 text-xs text-ink-3 select-none first:pt-1">{m.group}</div>
+                <div className={MENU_LABEL}>{m.group}</div>
               )}
               {/* A pick closes the menu (Base UI keeps a radio item's open by default). */}
               <Menu.RadioItem value={m.value} closeOnClick style={{ "--i": i } as CSSProperties} className={MENU_PICK_ROW}>

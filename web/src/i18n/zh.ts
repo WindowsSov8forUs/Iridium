@@ -74,6 +74,9 @@ export const zh = {
 
   "menu.rename": "改名",
   "menu.split": "按子文件夹拆开",
+  "menu.view": "显示方式",
+  "menu.viewFlat": "平铺",
+  "menu.viewNested": "层级",
   "game.open": "Game",
   "game.quit": "退出游戏",
   "menu.home": "回到主页",

@@ -16,17 +16,19 @@
 // session in it (Session.own) not archived; a session one started (ir new, Session.launcher) hangs
 // under the topmost listed one it came from, a whole session, listed always (docs/exec.md
 // "远端工作区", the user, 2026-11-10). One 未归类, this machine's.
-import type { Workspace } from "./api/types.gen";
+import type { SidebarView, Workspace } from "./api/types.gen";
 import type { Places } from "./guilds";
 import type { Session } from "./api/types.gen";
 
 /** pinned: above the sessions at its group's root, or its parent's (reorder.ts). sessions: its
- *  own; children: the folders in it (pinned first), each named by its path under it. */
-export type Folder = { key: string; name: string; path: string; sessions: Session[]; children: Folder[]; pinned?: boolean };
+ *  own; children: the folders in it (pinned first), each named by its path under it; groups: the
+ *  groups whose folders are in it (nested view: nestGroups), after its folders. */
+export type Folder = { key: string; name: string; path: string; sessions: Session[]; children: Folder[]; pinned?: boolean; groups?: WsNode[] };
 export type Row = { kind: "session"; s: Session } | { kind: "folder"; f: Folder };
 /** machine: the machine its folder is at, by ID; none for this machine's, nor 未归类. only: it holds
- *  only the sessions right in its folder (Workspace.only). */
-export type WsNode = { key: string; id: number; name: string; root: string; rows: Row[]; count: number; machine?: string; only?: boolean };
+ *  only the sessions right in its folder (Workspace.only). groups: the groups whose folders are in
+ *  its own, in none of its folders listed (nested view: nestGroups), after its folders. */
+export type WsNode = { key: string; id: number; name: string; root: string; rows: Row[]; count: number; machine?: string; only?: boolean; groups?: WsNode[] };
 /** A workflow run at work under the session that started it, as Claude Code's /workflows shows it:
  *  its name, the phase its latest agent at work is in, how many of the agents seen so far are done,
  *  and those at work. */
@@ -36,7 +38,11 @@ export type Run = { id: string; name: string; phase: string; done: number; total
  *  runs, one row a run (the user, 2026-11-06). hung: the sessions others started, under the topmost
  *  listed one (standing). unlisted: those not listed, in 归档 or found by the jump box (a group at
  *  another machine no one opened a session in, their subagents too). */
-export type Tree = { workspaces: WsNode[]; archived: Session[]; where: Map<string, string>; kids: Map<string, Session[]>; runs: Map<string, Run[]>; hung: Map<string, Session[]>; unlisted: Set<string>; member: Map<string, string> };
+/** workspaces: every group listed, in the order dragged to; top: those drawn at the top (all of
+ *  them in the flat view; in the nested, those in no other's folder: the rest under those, WsNode
+ *  and Folder groups); up: a group drawn under another's, the rows to open to show it, from the
+ *  top. */
+export type Tree = { workspaces: WsNode[]; top: WsNode[]; up: Map<string, string[]>; archived: Session[]; where: Map<string, string>; kids: Map<string, Session[]>; runs: Map<string, Run[]>; hung: Map<string, Session[]>; unlisted: Set<string>; member: Map<string, string> };
 
 /** The channel a session was spawned for and is still a member of (Session.spawned, Session.in):
  *  not a row of its own (kumo, 2026-11-15), reached from that channel's members; the jump box still
@@ -62,6 +68,85 @@ export const remotePath = (path: string) => path !== "" && !path.startsWith("/")
 export const machineOf = (path: string) => (remotePath(path) ? path.slice(0, path.indexOf(":")) : undefined);
 
 const under = (path: string, root: string) => root !== "" && (path === root || path.startsWith(root.endsWith("/") ? root : root + "/"));
+
+/** A path without the slashes at its end, but a root's ("/", "C:/", "<machine>:/"); "\\" as "/". */
+const trimPath = (p: string) => {
+  let q = p.replaceAll("\\", "/");
+  while (q.length > 1 && q.endsWith("/") && !q.endsWith(":/")) q = q.slice(0, -1);
+  return q;
+};
+
+/** Whether folder path is in folder root, below it (not root itself), at the same computer: both
+ *  as groups' paths are written ("/…" here, "<machine>:<path>" at another). By whole names: /a/bc
+ *  is not in /a/b. */
+export function nestedIn(path: string, root: string): boolean {
+  const p = trimPath(path);
+  const r = trimPath(root);
+  return r !== "" && p !== r && machineOf(p) === machineOf(r) && p.startsWith(r.endsWith("/") ? r : r + "/");
+}
+
+/** Each group in another's folder under the deepest such (nested view; kumo, 2026-11-30): in that
+ *  one's deepest folder listed holding it, else at its root; never under 未归类, nor one that holds
+ *  only its own folder's sessions (/, a home, a drive's root, one split: Workspace.only), as the
+ *  server does not put them there. In the order nodes are in. Gives those at the top and, for each
+ *  under another, the rows to open to show it (Tree.up). */
+export function nestGroups(nodes: WsNode[]): { top: WsNode[]; up: Map<string, string[]> } {
+  const parent = new Map<WsNode, WsNode>();
+  for (const w of nodes) {
+    if (w.id === 0) continue;
+    let best: WsNode | undefined;
+    for (const o of nodes) if (o !== w && o.id !== 0 && !o.only && nestedIn(w.root, o.root) && (!best || trimPath(o.root).length > trimPath(best.root).length)) best = o;
+    if (best) parent.set(w, best);
+  }
+  const at = new Map<WsNode, string[]>();
+  for (const w of nodes) {
+    const p = parent.get(w);
+    if (!p) continue;
+    const fs = foldersHolding(p, w.root);
+    const f = fs.at(-1);
+    if (f) (f.groups ??= []).push(w);
+    else (p.groups ??= []).push(w);
+    at.set(w, [p.key, ...fs.map((x) => x.key)]);
+  }
+  const up = new Map<string, string[]>();
+  const chain = (w: WsNode): string[] => {
+    const p = parent.get(w);
+    return p ? [...chain(p), ...at.get(w)!] : [];
+  };
+  for (const w of parent.keys()) up.set(w.key, chain(w));
+  return { top: nodes.filter((w) => !parent.has(w)), up };
+}
+
+/** The folder a group's folder is in, as groups' paths are written; "" for a root's. */
+const parentOf = (root: string) => {
+  const r = trimPath(root);
+  const i = r.lastIndexOf("/");
+  if (i < 0 || r === "/" || r.endsWith(":/")) return "";
+  const d = r.slice(0, i);
+  return d === "" ? "/" : d.endsWith(":") ? d + "/" : d;
+};
+
+/** For groups of the same name, what tells each apart after it (flat view; kumo, 2026-11-30): the
+ *  end of its parent folder's path as shown (shown: ~ for a home), the fewest names that tell
+ *  those of different parents apart, all of it when it takes all or when all have the same (at
+ *  different computers: git ~/kumo and git ~/kumo). Those of a name no other has: none. By key. */
+export function nameSuffixes(nodes: Pick<WsNode, "key" | "id" | "name" | "root">[], shown: (path: string) => string): Map<string, string> {
+  const out = new Map<string, string>();
+  const byName = new Map<string, typeof nodes>();
+  for (const w of nodes) if (w.id !== 0) byName.set(w.name, [...(byName.get(w.name) ?? []), w]);
+  for (const same of byName.values()) {
+    if (same.length < 2) continue;
+    const parents = same.map((w) => (parentOf(w.root) ? shown(parentOf(w.root)) : ""));
+    const segs = parents.map((p) => p.split("/").filter(Boolean));
+    const most = Math.max(1, ...segs.map((x) => x.length));
+    const end = (i: number, n: number) => (n >= segs[i]!.length ? parents[i]! : segs[i]!.slice(-n).join("/"));
+    const told = (n: number) => same.every((_, i) => same.every((_, j) => i === j || parents[i] === parents[j] || end(i, n) !== end(j, n)));
+    let n = parents.every((p) => p === parents[0]) ? most : 1;
+    while (n < most && !told(n)) n++;
+    same.forEach((w, i) => parents[i] && out.set(w.key, end(i, n)));
+  }
+  return out;
+}
 const rel = (path: string, root: string) => (path === root ? "" : path.slice(root.length).replace(/^\/+/, ""));
 
 /** Where the sessions not archived stand in the list (docs/exec.md "远端工作区"). rows: listed on
@@ -185,7 +270,9 @@ function bySeen<T>(xs: T[], key: (x: T) => string, at: (x: T) => number, seen: M
 
 /** places: where the rows were put by hand (from the carried "guilds"): the groups' rows by key, the
  *  folders by path. */
-export function buildTree(all: Session[], workspaces: Workspace[], unsorted: string, now = Date.now(), seen = SEEN, places: Places = { groups: [], order: {}, pinned: [] }): Tree {
+/** view: the sidebar's (prefs.ts): nested, folders in folders and groups in groups by their paths;
+ *  flat, one level of each (a folder a/b one row, named so; every group at the top). */
+export function buildTree(all: Session[], workspaces: Workspace[], unsorted: string, now = Date.now(), seen = SEEN, places: Places = { groups: [], order: {}, pinned: [] }, view: SidebarView = "nested"): Tree {
   const list = all.filter((s) => !s.subagent);
   const byId = new Map(list.map((s) => [s.id, s]));
   const kids = new Map<string, Session[]>();
@@ -249,12 +336,13 @@ export function buildTree(all: Session[], workspaces: Workspace[], unsorted: str
     }
     // A folder in another one listed is under it, named by its path there: the nearest one listed,
     // the directories between with no session of their own in its name, not rows of their own
-    // ("b/c" under "a" for a/b/c) (the user, 2026-11-10).
+    // ("b/c" under "a" for a/b/c) (the user, 2026-11-10). Flat: each at the top, by its whole path
+    // under the group's (kumo, 2026-11-30).
     const top: Folder[] = [];
     for (const [r, f] of folders) {
       const segs = r.split("/");
       let parent: Folder | undefined;
-      for (let i = segs.length - 1; i > 0 && !parent; i--) {
+      for (let i = segs.length - 1; i > 0 && !parent && view !== "flat"; i--) {
         const up = segs.slice(0, i).join("/");
         parent = folders.get(up);
         if (parent) f.name = r.slice(up.length + 1);
@@ -285,6 +373,8 @@ export function buildTree(all: Session[], workspaces: Workspace[], unsorted: str
   const n = places.groups.length;
   const rank = (w: WsNode) => (w.id === 0 ? n + 2 : places.groups.indexOf(w.key) + 1 || n + 1);
   nodes.sort((a, b) => rank(a) - rank(b));
+  // Nested: a group in another's folder drawn under it (nestGroups); flat: all at the top.
+  const { top, up } = view === "flat" ? { top: nodes, up: new Map<string, string[]>() } : nestGroups(nodes);
   // In 归档: one of this machine's, one a person opened, one in a group listed, one another started
   // (restored with it); not those of a group at another machine no one opened (DSH Desktop's
   // archive there).
@@ -301,7 +391,7 @@ export function buildTree(all: Session[], workspaces: Workspace[], unsorted: str
   const hung = new Map([...st.hung].filter(([at]) => st.rows.has(at)));
   const listed = new Set([...live, ...[...hung.values()].flat(), ...archived].map((s) => s.id).concat([...member.keys()]));
   const unlisted = new Set(all.filter((s) => (s.subagent ? !!s.parent && byId.has(s.parent) && !listed.has(s.parent) : !listed.has(s.id))).map((s) => s.id));
-  return { workspaces: nodes, archived, where, kids, runs, hung, unlisted, member };
+  return { workspaces: nodes, top, up, archived, where, kids, runs, hung, unlisted, member };
 }
 
 /** The group listed that holds path (a group path, "<machine>:…" at another machine), as the server
@@ -375,5 +465,10 @@ export const folderKey = (f: Folder, order: Places["order"]) => order[f.path] ||
 const withUnder = (t: Tree, s: Session): Session[] => [s, ...(t.kids.get(s.id) ?? []), ...(t.runs.get(s.id) ?? []).flatMap((r) => r.working)];
 export const family = (t: Tree, s: Session): Session[] => [...withUnder(t, s), ...(t.hung.get(s.id) ?? []).flatMap((h) => withUnder(t, h))];
 
+/** A group's sessions and those of the groups drawn under it, as the sidebar draws them: its rows
+ *  (a folder's sessions, then the groups under that folder), then the groups at its root. */
+const drawnIn = (w: WsNode): Session[] => [...w.rows.flatMap((r) => (r.kind === "session" ? [r.s] : drawnFolder(r.f))), ...(w.groups ?? []).flatMap(drawnIn)];
+const drawnFolder = (f: Folder): Session[] => [...f.children.filter((c) => c.pinned).flatMap(drawnFolder), ...f.sessions, ...f.children.filter((c) => !c.pinned).flatMap(drawnFolder), ...(f.groups ?? []).flatMap(drawnIn)];
+
 /** The sessions as the sidebar shows them from top to bottom, for Alt+↑↓ and the jump box. */
-export const flat = (t: Tree) => t.workspaces.flatMap((w) => w.rows.flatMap((r) => (r.kind === "session" ? [r.s] : folderSessions(r.f)))).flatMap((s) => family(t, s));
+export const flat = (t: Tree) => t.top.flatMap(drawnIn).flatMap((s) => family(t, s));

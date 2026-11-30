@@ -13,20 +13,21 @@ import { Archive, ArchiveRestore, Bookmark, BookmarkMinus, BookmarkX, Bot, Check
 import { ConfirmIcon, confirmName, confirmTitle } from "./confirmname";
 import { Fragment, lazy, memo, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactElement, type ReactNode, type RefObject } from "react";
 import { api } from "./api/client";
-import type { Agent, Color, Guilds, Need, Session } from "./api/types.gen";
+import type { Agent, Color, Guilds, Need, Session, SidebarView } from "./api/types.gen";
 import { NO_GUILDS, placesOf, withGroupOrder, withMark, type Places } from "./guilds";
 import { colorVar, COLORS, useFolderColors } from "./colors";
 import { ahead, behind } from "./chats";
 import { t, useLang } from "./i18n";
 import { useMoves } from "./motion";
-import { allFolders, folderSessions, foldersHolding, foldMore, groupHolding, machineOf, remotePath, type Folder as FolderNode, type Tree, type WsNode } from "./tree";
+import { allFolders, folderSessions, foldersHolding, foldMore, groupHolding, machineOf, nameSuffixes, remotePath, type Folder as FolderNode, type Tree, type WsNode } from "./tree";
+import { setSidebarView, useSidebarView } from "./prefs";
 import { createAt, onOpenPlace, type Place } from "./places";
 import { FileBrowserTrigger } from "./filebrowser-trigger";
 import { listKept } from "./chat/channel/adding";
 import { LinkDot } from "./link";
 import { errText, toast } from "./toast";
 import { manages, useMachines, useMe, useSaidLine, useUpdate } from "./data";
-import { agentName, ago, cn, fine, IconKey, IrMark, keep, kept, Lamp, lampOf, Logo, own, sessionStatusText, statusText, tilde, Tip, titleOf, useEver, untitled, useLongPress, useMenuAt, useMinute, usePointAnchor, MenuPortal, MENU_ITEM } from "./ui";
+import { agentName, ago, cn, fine, IconKey, IrMark, keep, kept, Lamp, lampOf, Logo, own, sessionStatusText, statusText, tilde, Tip, titleOf, useEver, untitled, useLongPress, useMenuAt, useMinute, usePointAnchor, MenuPortal, MENU_ITEM, MENU_LABEL, MENU_PICK } from "./ui";
 import { AppName } from "./appkey";
 import { MAKING, patchSessions } from "./pending";
 import { clearFavorites, favoriteAt, inOpenFavorites, isFavorite, placeFavorite, setFavorite, setFavoritesColor, setFavoritesName, useFavorites, useFavoritesColor, useFavoritesName } from "./favorites";
@@ -166,7 +167,14 @@ export function Sidebar(p: Props) {
   const asked = new Set(p.confirms.flatMap((c) => (c.session && listed.has(c.session) ? [hungAt.get(c.session) ?? c.session] : [])));
   for (const [at, ss] of p.tree.hung) if (ss.some((s) => lampOf(s) === "waiting")) asked.add(at);
   const loose = p.confirms.filter((c) => !c.session || !listed.has(c.session));
-  const last = p.tree.workspaces.at(-1);
+  // Nested or flat (prefs.ts; the tree is built so): flat, same-named groups told apart by the
+  // end of their parent folder's path after the name (tree.ts nameSuffixes).
+  const view = useSidebarView();
+  const suffixes = useMemo(
+    () => (view === "flat" ? nameSuffixes(p.tree.workspaces, (path) => (remotePath(path) ? shownPath(path, machines).label : tilde(path))) : new Map<string, string>()),
+    [view, p.tree.workspaces, machines],
+  );
+  const last = p.tree.top.at(-1);
   const lastOpen = last ? p.expanded(last.key) && last.rows.length > 0 : loose.length > 0;
   // A folder, or a group's root, with many sessions: the first few and a row for the rest (tree.ts
   // foldRest), opened by hand; one open, pinned, at work or waiting on you shown wherever it is.
@@ -178,6 +186,9 @@ export function Sidebar(p: Props) {
   };
   const roots = (w: WsNode) => w.rows.flatMap((r) => (r.kind === "session" ? [r.s] : []));
   const tops = (w: WsNode) => w.rows.flatMap((r) => (r.kind === "folder" ? [r.f] : []));
+  // The keys of what a group's or a folder's row folds: its folders and the groups drawn under it.
+  const folderKeys = (fs: FolderNode[]): string[] => allFolders(fs).flatMap((f) => [f.key, ...(f.groups ?? []).flatMap(groupKeysOf)]);
+  const groupKeysOf = (w: WsNode): string[] => [w.key, ...folderKeys(tops(w)), ...(w.groups ?? []).flatMap(groupKeysOf)];
   const foldShape = (ss: Session[], key: string) => {
     const f = fold(ss, key);
     return `${f.list.map((s) => s.id)}${f.rest ? `+${f.rest}` : f.less ? "-" : ""}`;
@@ -239,7 +250,7 @@ export function Sidebar(p: Props) {
     [cross, mixed],
   );
   const favOpen = p.expanded(FAV);
-  const shape = [favs.length ? `${favOpen}:${favOpen ? favs.map((s) => s.id).join(",") : ""}` : "", loose.map((c) => c.id).join(","), ...p.tree.workspaces.map((w) => `${w.key}:${p.expanded(w.key)}:${foldShape(roots(w), w.key)}:${allFolders(tops(w)).map((f) => `${f.key}${p.expanded(f.key)}${foldShape(f.sessions, f.key)}`).join(",")}`), archOpen, p.tree.archived.length, archShown].join("|");
+  const shape = [favs.length ? `${favOpen}:${favOpen ? favs.map((s) => s.id).join(",") : ""}` : "", loose.map((c) => c.id).join(","), ...p.tree.workspaces.map((w) => `${w.key}:${p.expanded(w.key)}:${foldShape(roots(w), w.key)}:${allFolders(tops(w)).map((f) => `${f.key}${p.expanded(f.key)}${foldShape(f.sessions, f.key)}`).join(",")}`), view, [...p.tree.up].map(([k, up]) => `${k}<${up.at(-1)}`).join(","), archOpen, p.tree.archived.length, archShown].join("|");
   useMoves(list, true)(shape);
   // Dragged to a new place (reorder.ts): the sessions beside each other, by the key of their
   // group's root or folder, and the groups, as last drawn. The page shows the new order at once.
@@ -312,6 +323,8 @@ export function Sidebar(p: Props) {
         // A folder in another one: those it is in opened too.
         const fs = foldersHolding(w, path);
         const f = fs.at(-1);
+        // One drawn under another group: that one and its folders opened too.
+        for (const k of tree.up.get(w.key) ?? []) if (!expanded(k)) toggle(k);
         if (!expanded(w.key)) toggle(w.key);
         for (const x of fs) if (!expanded(x.key)) toggle(x.key);
         reveal?.();
@@ -334,6 +347,7 @@ export function Sidebar(p: Props) {
     const { tree, expanded, toggle } = now.current;
     const w = tree.workspaces.find((x) => x.rows.some((r) => (r.kind === "session" ? r.s.id === p.selected : folderSessions(r.f).some((s) => s.id === p.selected))));
     if (!w) return;
+    for (const k of tree.up.get(w.key) ?? []) if (!expanded(k)) toggle(k);
     if (!expanded(w.key)) toggle(w.key);
     const fs = allFolders(w.rows.flatMap((r) => (r.kind === "folder" ? [r.f] : []))).filter((f) => folderSessions(f).some((s) => s.id === p.selected));
     for (const f of fs) if (!expanded(f.key)) toggle(f.key);
@@ -391,24 +405,25 @@ export function Sidebar(p: Props) {
     );
   };
 
-  const group = (w: WsNode, i: number, ws: WsNode[]) => {
+  // At a machine no longer paired: no "+" (nowhere to open it).
+  const gone = (path: string) => !!machineOf(path) && !machines.some((m) => m.id === machineOf(path));
+  // A group's row and what is in it. inside: drawn under another group (nested view), a step in at
+  // that depth, as a folder there is, dragged among those beside it there (lane); none: at the top.
+  const groupBody = (w: WsNode, inside?: { depth: number; lane: string }) => {
     const open = p.expanded(w.key);
-    // A gap after what is open above; folded groups one under another stay close (the user,
-    // 2026-11-08).
-    const prev = ws[i - 1];
-    const apart = prev ? p.expanded(prev.key) && prev.rows.length > 0 : loose.length > 0 || (favs.length > 0 && favOpen);
+    // Its rows a step in from its own: at the top, under its folder at the far left.
+    const base = inside ? Math.min(inside.depth + 1, MAX_IN) : 0;
     // A folder of the group and its sessions; pinned ones above the sessions at the root.
     const firstRoot = roots(w)[0];
-    // At a machine no longer paired: no "+" (nowhere to open it).
-    const gone = (path: string) => !!machineOf(path) && !machines.some((m) => m.id === machineOf(path));
     // A folder of the group and its sessions, the folders in it under them, a step in each (none
     // past MAX_IN); pinned ones above the sessions at the root, or at the folder they are in. Those
-    // hung under a session (dispatched) are under it wherever it is.
+    // hung under a session (dispatched) are under it wherever it is; the groups drawn under the
+    // folder last.
     const folderEl = (f: FolderNode, lane: string, level: number): ReactNode => {
       const at = Math.min(level, MAX_IN);
       const first = f.sessions[0];
       const fOpen = p.expanded(f.key);
-      const fKeys = allFolders([f]).map((x) => x.key);
+      const fKeys = folderKeys([f]);
       return (
         <div key={f.key} role="group">
           <FolderRow
@@ -423,7 +438,9 @@ export function Sidebar(p: Props) {
             lane={lane}
             place={placeFolderAt}
             pin={pinFolderOn}
-            newSub={gone(f.path) ? undefined : () => setPlusOpen(f.key)}
+            // Not in the flat view: a subfolder made would be a row of its own elsewhere (kumo,
+            // 2026-11-30); the "+"'s folder picker makes one there.
+            newSub={gone(f.path) || view === "flat" ? undefined : () => setPlusOpen(f.key)}
             // As a workspace's: not its count, the "+" that opens a session in the folder
             // (the user, 2026-11-06).
             plus={!gone(f.path) && p.wsPlus(
@@ -440,20 +457,25 @@ export function Sidebar(p: Props) {
               {f.children.flatMap((c) => (c.pinned ? [folderEl(c, f.key, level + 1)] : []))}
               {folded(f.sessions, f.key, at + 1, (s) => row(s, at + 1, !!w.machine, undefined, f.key, first && f.children.length > 0 ? dropMark({ kind: "s", id: first.id, lane: f.key }) : undefined))}
               {f.children.flatMap((c) => (c.pinned ? [] : [folderEl(c, f.key, level + 1)]))}
+              {f.groups?.map((g) => nested(g, Math.min(level + 1, MAX_IN), f.key))}
             </>
           )}
         </div>
       );
     };
-    const wKeys = [w.key, ...allFolders(tops(w)).map((x) => x.key)];
+    const wKeys = groupKeysOf(w);
     return (
-      <div key={w.key} className={apart ? "mt-4" : "mt-1"} role="group">
+      <>
         <WsRow
           flip={`w:${w.key}`}
           machine={machines.find((m) => m.id === w.machine)}
           remote={!!w.machine}
           id={w.id}
           name={w.name}
+          suffix={suffixes.get(w.key)}
+          depth={inside?.depth}
+          lane={inside?.lane ?? ""}
+          view={view}
           sessions={w.rows.flatMap((r) => (r.kind === "session" ? [r.s] : folderSessions(r.f)))}
           hung={hungOf(w.rows.flatMap((r) => (r.kind === "session" ? [r.s] : folderSessions(r.f))))}
           root={w.root}
@@ -461,7 +483,7 @@ export function Sidebar(p: Props) {
           open={open}
           onToggle={() => (open && p.foldBack(wKeys), p.toggle(w.key))}
           foldBack={foldBackOf(wKeys)}
-          newSub={w.id !== 0 && !gone(w.root) ? () => setPlusOpen(w.key) : undefined}
+          newSub={w.id !== 0 && !gone(w.root) && view !== "flat" ? () => setPlusOpen(w.key) : undefined}
           wkey={w.key}
           place={placeGroup}
           // Not its count: the "+" that opens a session here, at the row's end (the user,
@@ -473,20 +495,38 @@ export function Sidebar(p: Props) {
                 {/* Who is in the group's voice; the way in is its menu. */}
                 <VoiceMark guild={w.id} />
                 {p.wsPlus(
-              w,
-              <button type="button" onClick={(e) => e.stopPropagation()} aria-label={t("nav.newHere", { ws: w.name })} className={plusKey(open)}>
-                <Plus size={15} />
-              </button>,
-              plusOpen === w.key,
-              (o) => setPlusOpen(o ? w.key : null),
-            )}
+                  w,
+                  <button type="button" onClick={(e) => e.stopPropagation()} aria-label={t("nav.newHere", { ws: w.name })} className={plusKey(open)}>
+                    <Plus size={15} />
+                  </button>,
+                  plusOpen === w.key,
+                  (o) => setPlusOpen(o ? w.key : null),
+                )}
               </>
             )
           }
         />
-        {open && w.rows.flatMap((r) => (r.kind === "folder" && r.f.pinned ? [folderEl(r.f, w.key, 0)] : []))}
-        {open && folded(roots(w), w.key, 0, (s) => row(s, 0, !!w.machine, undefined, w.key, firstRoot && dropMark({ kind: "s", id: firstRoot.id, lane: w.key })))}
-        {open && w.rows.flatMap((r) => (r.kind === "folder" && !r.f.pinned ? [folderEl(r.f, w.key, 0)] : []))}
+        {open && w.rows.flatMap((r) => (r.kind === "folder" && r.f.pinned ? [folderEl(r.f, w.key, base)] : []))}
+        {open && folded(roots(w), w.key, base, (s) => row(s, base, !!w.machine, undefined, w.key, firstRoot && dropMark({ kind: "s", id: firstRoot.id, lane: w.key })))}
+        {open && w.rows.flatMap((r) => (r.kind === "folder" && !r.f.pinned ? [folderEl(r.f, w.key, base)] : []))}
+        {open && w.groups?.map((g) => nested(g, base, w.key))}
+      </>
+    );
+  };
+  // A group drawn under another's (nested view): at depth, dragged among those beside it in lane.
+  const nested = (w: WsNode, depth: number, lane: string): ReactNode => (
+    <div key={w.key} role="group">
+      {groupBody(w, { depth, lane })}
+    </div>
+  );
+  const group = (w: WsNode, i: number, ws: WsNode[]) => {
+    // A gap after what is open above; folded groups one under another stay close (the user,
+    // 2026-11-08).
+    const prev = ws[i - 1];
+    const apart = prev ? p.expanded(prev.key) && prev.rows.length > 0 : loose.length > 0 || (favs.length > 0 && favOpen);
+    return (
+      <div key={w.key} className={apart ? "mt-4" : "mt-1"} role="group">
+        {groupBody(w)}
       </div>
     );
   };
@@ -590,7 +630,7 @@ export function Sidebar(p: Props) {
             ))}
           </div>
         )}
-        {p.tree.workspaces.map(group)}
+        {p.tree.top.map(group)}
         {p.tree.archived.length > 0 && (
           <div className={lastOpen ? "mt-4" : "mt-1"} role="group">
             <Row depth={0} flip="archive" head expanded={p.expanded("archive")} onClick={() => p.toggle("archive")} icon={<TrashLid open={p.expanded("archive")} />} label={<span className="text-ink-2">{t("nav.archive")}</span>} end={<Count n={p.tree.archived.length} faint />} />
@@ -607,7 +647,7 @@ export function Sidebar(p: Props) {
             )}
           </div>
         )}
-        {!p.tree.workspaces.length && !loose.length && <Empty />}
+        {!p.tree.top.length && !loose.length && <Empty />}
       </div>
       {!p.noFoot && <Foot me={p.me} />}
     </aside>
@@ -859,9 +899,12 @@ function DropLine({ list }: { list: RefObject<HTMLDivElement | null> }) {
 }
 
 /** A group's row; its menu (right click, long-press): its sessions archived, as a folder's (the
- *  user, 2026-11-08: a group is a folder now), rename, its path copied, open or folded. 未归类
- *  itself (id 0): its sessions archived. */
-function WsRow({ flip, id, name, root, sessions, hung, machine, remote, folders, open, onToggle, foldBack, newSub, end, wkey, place }: { flip: string; id: number; name: string; root: string; sessions: Session[]; hung: Session[]; machine?: Machine; remote?: boolean; folders?: boolean; open: boolean; onToggle: () => void; foldBack?: () => void; newSub?: () => void; end: ReactNode; wkey: string; place: (key: string, target: string, edge: Edge) => void }) {
+ *  user, 2026-11-08: a group is a folder now), rename, its path copied, open or folded, and the
+ *  sidebar's view (显示方式: 平铺, 层级; kumo, 2026-11-30). 未归类 itself (id 0): its sessions
+ *  archived. suffix: after its name, in grey, what tells it from another of its name (flat view).
+ *  depth: drawn under another group, a step in there as a folder is (nested view); lane: the rows
+ *  it is dragged among ("" those at the top). */
+function WsRow({ flip, id, name, suffix, depth, lane, view, root, sessions, hung, machine, remote, folders, open, onToggle, foldBack, newSub, end, wkey, place }: { flip: string; id: number; name: string; suffix?: string; depth?: number; lane: string; view: SidebarView; root: string; sessions: Session[]; hung: Session[]; machine?: Machine; remote?: boolean; folders?: boolean; open: boolean; onToggle: () => void; foldBack?: () => void; newSub?: () => void; end: ReactNode; wkey: string; place: (key: string, target: string, edge: Edge) => void }) {
   const machines = useMachines();
   const me = useMe().data;
   const real = id !== 0 && manages(me);
@@ -869,7 +912,7 @@ function WsRow({ flip, id, name, root, sessions, hung, machine, remote, folders,
   const [renaming, setRenaming] = useState(false);
   // Held and moved: dragged among all groups' rows, as with a mouse (reorder.ts touchDrag).
   const movable = real && !renaming;
-  const lp = useLongPress((p) => setAt({ x: p.x, y: p.y }), { onHeldMove: movable ? (row, from, pid) => (setAt(null), touchDrag({ kind: "ws", id: wkey, lane: "" }, row, from, pid)) : undefined });
+  const lp = useLongPress((p) => setAt({ x: p.x, y: p.y }), { onHeldMove: movable ? (row, from, pid) => (setAt(null), touchDrag({ kind: "ws", id: wkey, lane }, row, from, pid)) : undefined });
   const anchor = usePointAnchor(at);
   const failed = (e: unknown) => toast(t("err.action"), { error: true, description: errText(e) });
   // The group's voice, its way in (kumo, 2026-11-16).
@@ -897,8 +940,25 @@ function WsRow({ flip, id, name, root, sessions, hung, machine, remote, folders,
         ]
       : []),
   ];
-  const menu = items.length > 0 || !!tags;
-  // Dragged among all groups' rows, by its key (tree.ts WsNode.key).
+  // The sidebar's view, mine (prefs.ts): one picked of two, no word after either, nothing said
+  // as it changes (kumo, 2026-11-30).
+  const viewPick = (
+    <Menu.Group style={{ "--i": items.length } as CSSProperties} className={cn("flex flex-col", items.length > 0 && "mt-1.5 border-t border-edge pt-1.5")}>
+      <Menu.GroupLabel className={MENU_LABEL}>{t("menu.view")}</Menu.GroupLabel>
+      <Menu.RadioGroup value={view} onValueChange={(v) => setSidebarView(v as SidebarView)} className="flex flex-col">
+        {(["flat", "nested"] as const).map((v) => (
+          <Menu.RadioItem key={v} value={v} closeOnClick className={MENU_PICK}>
+            <span className="flex-1">{t(v === "flat" ? "menu.viewFlat" : "menu.viewNested")}</span>
+            <Menu.RadioItemIndicator className="text-ink">
+              <Check size={14} />
+            </Menu.RadioItemIndicator>
+          </Menu.RadioItem>
+        ))}
+      </Menu.RadioGroup>
+    </Menu.Group>
+  );
+  // Dragged among the groups' rows beside it (all at the top; those under the same group, nested),
+  // by its key (tree.ts WsNode.key).
   const dim = useDragged("ws", wkey);
   const dragging = movable
     ? {
@@ -908,10 +968,10 @@ function WsRow({ flip, id, name, root, sessions, hung, machine, remote, folders,
           // Dropped on a chat: the group named there (chat.tsx), so a copy too.
           if (id) e.dataTransfer.setData(PLACE_DRAG, JSON.stringify({ path: root, name }));
           e.dataTransfer.effectAllowed = "copyMove";
-          startDrag({ kind: "ws", id: wkey, lane: "" }, e.currentTarget as HTMLElement);
+          startDrag({ kind: "ws", id: wkey, lane }, e.currentTarget as HTMLElement);
         },
         onDragEnd: endDrag,
-        ...dropTarget("ws", wkey, "", (d, edge) => place(d.id, wkey, edge)),
+        ...dropTarget("ws", wkey, lane, (d, edge) => place(d.id, wkey, edge)),
       }
     : {};
   // Its "+" popover is a portal, but React events bubble through it: a press in it must not fold
@@ -919,11 +979,13 @@ function WsRow({ flip, id, name, root, sessions, hung, machine, remote, folders,
   return (
     <>
       <Row
-        depth={0}
+        depth={depth ?? 0}
         flip={flip}
         // No chevron, on a phone either (the user, 2026-11-08): its sessions shown under it, or not.
         expanded={open}
-        reveal
+        // At the top: its folder at the far left, its name a size up; under another group, a step
+        // in as a folder there is.
+        reveal={depth === undefined}
         icon={<WsMark open={open} remote={!!remote} color={color} />}
         onClick={() => !renaming && onToggle()}
         label={
@@ -932,6 +994,7 @@ function WsRow({ flip, id, name, root, sessions, hung, machine, remote, folders,
           ) : (
             <span className="flex min-w-0 items-center">
               <span className="truncate font-medium">{name}</span>
+              {suffix && <span className="ml-1.5 min-w-0 shrink-0 truncate text-sm text-ink-3">{suffix}</span>}
               {/* At another machine: its Bot's face after the name, its link said at the head. */}
               {machine && (
                 <Tip label={machine.name} side="bottom">
@@ -945,19 +1008,17 @@ function WsRow({ flip, id, name, root, sessions, hung, machine, remote, folders,
         }
         end={end && !renaming && <span className="flex items-center" onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>{end}</span>}
         dim={dim}
-        extra={{ ...(menu ? { ...lp, onContextMenu: (e: React.MouseEvent) => !lp.onContextMenu(e) && own(e) && (e.preventDefault(), setAt({ x: e.clientX, y: e.clientY })), onClickCapture: lp.onClickCapture } : {}), ...dragging }}
+        extra={{ ...lp, onContextMenu: (e: React.MouseEvent) => !lp.onContextMenu(e) && own(e) && (e.preventDefault(), setAt({ x: e.clientX, y: e.clientY })), onClickCapture: lp.onClickCapture, ...dragging }}
       />
-      {menu && (
-        <Menu.Root open={at !== null} onOpenChange={(o) => !o && setAt(null)}>
-          <MenuPortal>
-            <Menu.Positioner anchor={anchor} side="bottom" align="start" sideOffset={4} collisionPadding={8} className="z-50">
-              {/* No 删除 (the user, 2026-11-08): a group is the folder its sessions are in; it goes
-                  once none is shown. */}
-              <MenuItems items={items} tags={tags} />
-            </Menu.Positioner>
-          </MenuPortal>
-        </Menu.Root>
-      )}
+      <Menu.Root open={at !== null} onOpenChange={(o) => !o && setAt(null)}>
+        <MenuPortal>
+          <Menu.Positioner anchor={anchor} side="bottom" align="start" sideOffset={4} collisionPadding={8} className="z-50">
+            {/* No 删除 (the user, 2026-11-08): a group is the folder its sessions are in; it goes
+                once none is shown. */}
+            <MenuItems items={items} foot={viewPick} tags={tags} />
+          </Menu.Positioner>
+        </MenuPortal>
+      </Menu.Root>
     </>
   );
 }

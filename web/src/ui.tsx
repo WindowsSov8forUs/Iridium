@@ -24,6 +24,8 @@ export const MENU_ROW = `flex min-h-8 px-2.5 py-1 ${MENU_BASE} pointer-coarse:mi
 /** One picked of several (a radio item), its check at the right end. */
 export const MENU_PICK = `flex h-8 pr-2 pl-2.5 ${MENU_BASE} pointer-coarse:h-9`;
 export const MENU_PICK_ROW = `flex min-h-8 py-1 pr-2 pl-2.5 ${MENU_BASE} pointer-coarse:min-h-11`;
+/** The name over a few items of a menu that go together (a provider's models, the sidebar's view). */
+export const MENU_LABEL = "truncate px-2.5 pt-2 pb-0.5 text-xs text-ink-3 select-none first:pt-1";
 /** An icon alone (a reaction, more). */
 export const MENU_KEY = `grid size-8 place-items-center ${MENU_BASE} pointer-coarse:size-10`;
 
