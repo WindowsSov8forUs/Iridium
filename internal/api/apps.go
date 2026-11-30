@@ -122,8 +122,25 @@ type Login struct {
 	UsedToday   int64  `json:"usedToday"`
 	Device      Device `json:"device,omitempty"`
 	// Class: a login of ir_web's, trusted or basic (docs/api.md "身份"); another app's are what
-	// their app is.
-	Class Class `json:"class,omitempty"`
+	// their app is. Channels: a basic one's, the channels it enters (to who manages only).
+	Class    Class    `json:"class,omitempty"`
+	Channels []string `json:"channels,omitempty"`
+}
+
+// SetClass is PUT /v1/internal/apps/ir_web/logins/{login}/class: the login trusted, or basic with
+// the channels it enters (each a channel of its own, not an agent's session nor two people's).
+type SetClass struct {
+	Class    Class    `json:"class"`
+	Channels []string `json:"channels,omitempty"`
+}
+
+// ClassState answers PUT …/class: the login's class and channels now. Warn: a line (shown as it
+// is) for each agent of a channel given that runs unattended (an approval mode that asks nobody):
+// what a basic login asks of it there it does with no one asked.
+type ClassState struct {
+	Class    Class    `json:"class"`
+	Channels []string `json:"channels"`
+	Warn     []string `json:"warn,omitempty"`
 }
 
 // Class is a login of ir_web's (docs/api.md "身份"): trusted, everything; basic, only the
@@ -232,10 +249,13 @@ type Me struct {
 	Public    bool   `json:"public"` // a public origin is set: passkeys are on
 }
 
-// NewInvite asks for a slot for a new login of ir_web, a trusted one. An agent's goes to a
-// confirmation that a trusted person (or the host) allows.
+// NewInvite asks for a slot for a new login of ir_web: trusted (the default), or basic with the
+// channels it is to enter. An agent's goes to a confirmation that a trusted person (or the host)
+// allows, who picks its class and channels there (NeedAnswer).
 type NewInvite struct {
-	Name string `json:"name,omitempty"`
+	Name     string   `json:"name,omitempty"`
+	Class    Class    `json:"class,omitempty"`
+	Channels []string `json:"channels,omitempty"`
 }
 
 // AppTrust is PUT /v1/internal/apps/{id}/trusted: the app (and its logins) trusted or not.
@@ -317,6 +337,9 @@ type Need struct {
 	// the app or login of ir_web that began the turn, if known.
 	Card   *Card  `json:"card,omitempty"`
 	Origin string `json:"origin,omitempty"`
+	// Channels: invite, the channels the asking agent was called in, which a basic login it
+	// makes enters unless the answer says other ones.
+	Channels []string `json:"channels,omitempty"`
 }
 
 // Needs is the carried state "needs" (GET /v1/internal/needs): the pending ones, oldest first, as the
@@ -345,6 +368,9 @@ type NeedAnswer struct {
 	Name string `json:"name,omitempty"`
 	// AgentsOff: app_join, the agents it carries (Need.Pair's) turned off there from the start.
 	AgentsOff []string `json:"agentsOff,omitempty"`
+	// Class, Channels: invite, the login it makes (none said: basic, with Need.Channels).
+	Class    Class    `json:"class,omitempty"`
+	Channels []string `json:"channels,omitempty"`
 }
 
 // PairRequest is what an app says of itself asking to pair (POST /v1/internal/pair; no login): its name,

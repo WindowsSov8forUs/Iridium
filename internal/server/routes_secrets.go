@@ -298,6 +298,9 @@ func (s *Server) knownSession(c caller, session string) bool {
 	if c.machine() {
 		return true
 	}
+	if !s.trusted(c) {
+		return false // a turn of one not trusted: a trusted person allows each use (basic.go)
+	}
 	id := ""
 	if session != "" {
 		id = s.st.Opener(session)
@@ -366,9 +369,10 @@ func (s *Server) useSecrets(w http.ResponseWriter, r *http.Request) {
 					return
 				}
 			}
-			if sec.Always || (!own && !s.vault.allowed(s, session, n)) {
+			untrusted := !s.trusted(c)
+			if sec.Always || untrusted || (!own && !s.vault.allowed(s, session, n)) {
 				need = append(need, n)
-				always = always || sec.Always
+				always = always || sec.Always || untrusted // no "this session" for it
 			}
 		}
 	}

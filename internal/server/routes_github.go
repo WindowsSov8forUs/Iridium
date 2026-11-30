@@ -66,7 +66,11 @@ func (s *Server) listGitHub(w http.ResponseWriter, r *http.Request) {
 	if c.session != "" {
 		turn = s.turnMember(c.session)
 	}
+	trusted := s.trusted(c)
 	for _, g := range all {
+		if !trusted && g.Member != githubMember(c) && g.Member != turn {
+			continue // one not trusted: its own alone (basic.go)
+		}
 		out.Bindings = append(out.Bindings, api.GitHubBinding{Member: g.Member, Name: s.terminalName(g.Member), Login: g.Login, ID: g.ID, Avatar: g.Avatar, At: g.At})
 		if g.Member == turn {
 			out.Turn = g.Member

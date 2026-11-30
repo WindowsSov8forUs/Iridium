@@ -92,9 +92,13 @@ func TestSecrets(t *testing.T) {
 	once.Confirm = p.Need.ID
 	l.want(200, in, "POST", "/v1/internal/secrets/use", once, &vals)
 	l.want(202, in, "POST", "/v1/internal/secrets/use", once, &p) // spent
+	// Its app gone, its turn is no trusted one's (basic.go): each use asks, "this session" does
+	// not hold.
+	if !p.Need.Always {
+		t.Fatalf("a turn of one not trusted, not every time: %+v", p.Need)
+	}
 	l.want(200, "socket", "POST", "/v1/internal/needs/"+p.Need.ID, api.NeedAnswer{Allow: true, ForSession: true}, nil)
-	l.want(200, in, "POST", "/v1/internal/secrets/use", one, nil) // for the rest of the session
-	l.want(200, in, "POST", "/v1/internal/secrets/use", one, nil)
+	l.want(202, in, "POST", "/v1/internal/secrets/use", one, nil)
 
 	// Every time: any session asks, and "this session" does not hold.
 	l.want(200, "web", "PUT", "/v1/internal/secrets/GITHUB_TOKEN", api.SetSecret{Always: ptr(true)}, nil)

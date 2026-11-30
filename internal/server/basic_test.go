@@ -1,0 +1,516 @@
+package server
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/kumoSleeping/iridium/internal/api"
+	"github.com/kumoSleeping/iridium/internal/gate"
+	"github.com/kumoSleeping/iridium/internal/satori"
+	"github.com/kumoSleeping/iridium/internal/session"
+	"github.com/kumoSleeping/iridium/internal/webapp"
+)
+
+// sat is a Satori method (or one of Iridium's own on /v1/) by caller k of trustWorld: the status
+// and the answer into out.
+func (w *trustWorld) sat(k byte, method string, body, out any) int {
+	b, _ := json.Marshal(body)
+	code, raw := w.do(k, "POST", "/v1/"+method, b, "")
+	if out != nil {
+		json.Unmarshal([]byte(raw), out)
+	}
+	return code
+}
+
+// get is GET path (/v1/…) by caller k: the status, the answer into out.
+func (w *trustWorld) get(k byte, path string, out any) int {
+	code, raw := w.do(k, "GET", path, nil, "")
+	if out != nil {
+		json.Unmarshal([]byte(raw), out)
+	}
+	return code
+}
+
+func (w *trustWorld) basicCaller() caller {
+	return caller{Identity: gate.Identity{App: gate.WebApp, Login: w.guest, Name: "guest"}}
+}
+
+// A trusted person sets a login's class and a basic one's channels: each a channel of its own
+// (not an agent's session, not two people's), one there; the last trusted login does not make
+// itself basic; an agent running unattended in a channel given is warned of.
+func TestClassRoute(t *testing.T) {
+	t.Parallel()
+	w := newTrustWorld(t)
+	l := w.l
+	path := "/v1/internal/apps/ir_web/logins/" + w.guest + "/class"
+	var st api.ClassState
+	l.want(200, "socket", "PUT", path, api.SetClass{Class: api.ClassBasic, Channels: []string{w.a, w.b, w.a}}, &st)
+	if len(st.Channels) != 2 || len(st.Warn) != 2 || !strings.Contains(st.Warn[0], "auto") || !strings.Contains(st.Warn[0], "不经确认") {
+		t.Fatalf("A and B, their agents unattended (Claude's auto): %+v", st)
+	}
+	for _, bad := range [][]string{{w.helperA}, {"nosuch"}, {w.otherAgent}} {
+		l.want(400, "socket", "PUT", path, api.SetClass{Class: api.ClassBasic, Channels: bad}, nil)
+	}
+	l.want(400, "socket", "PUT", path, api.SetClass{Class: "admin"}, nil)
+	if got := w.l.s.loginTrustOf(w.guest).channels; len(got) != 2 {
+		t.Fatalf("a refused change changed it: %v", got)
+	}
+	// Seen by who manages; not by the rest.
+	var as api.Apps
+	l.want(200, "socket", "GET", "/v1/internal/apps", nil, &as)
+	for _, lg := range as.Logins {
+		if lg.ID == w.guest && (lg.Class != api.ClassBasic || len(lg.Channels) != 2) {
+			t.Errorf("as listed: %+v", lg)
+		}
+	}
+	as = api.Apps{}
+	w.get('B', "/v1/internal/apps", &as)
+	for _, lg := range as.Logins {
+		if lg.Class != "" || lg.Channels != nil {
+			t.Errorf("a basic login sees classes: %+v", lg)
+		}
+	}
+	// Trusted: its channels go.
+	l.want(200, "socket", "PUT", path, api.SetClass{Class: api.ClassTrusted, Channels: []string{w.a}}, &st)
+	if st.Class != api.ClassTrusted || len(st.Channels) != 0 || !l.s.trusted(w.basicCaller()) {
+		t.Fatalf("trusted: %+v", st)
+	}
+	l.want(200, "socket", "PUT", path, api.SetClass{Class: api.ClassBasic, Channels: []string{w.a}}, nil)
+	// The last trusted login does not make itself basic; another may make it so.
+	self := "/v1/internal/apps/ir_web/logins/" + w.kumo + "/class"
+	b, _ := json.Marshal(api.SetClass{Class: api.ClassBasic})
+	if code, raw := w.do('T', "PUT", "/v1"+strings.TrimPrefix(self, "/v1"), b, ""); code != 409 {
+		t.Fatalf("the last trusted login made itself basic: %d %s", code, raw)
+	}
+	second := l.addPanel("second")
+	_ = second
+	if code, raw := w.do('T', "PUT", self, b, ""); code != 200 {
+		t.Fatalf("one of two trusted ones made itself basic: %d %s", code, raw)
+	}
+}
+
+// An invite says the class and channels of the login that takes it; an agent's invite is basic
+// in the channel it was called in unless the person allowing it says otherwise.
+func TestInviteBasic(t *testing.T) {
+	t.Parallel()
+	w := newTrustWorld(t)
+	l := w.l
+	var inv api.Invite
+	l.want(200, "socket", "POST", "/v1/internal/invites", api.NewInvite{Name: "pad", Class: api.ClassBasic, Channels: []string{w.a}}, &inv)
+	l.want(400, "socket", "POST", "/v1/internal/invites", api.NewInvite{Class: api.ClassBasic, Channels: []string{w.helperA}}, nil)
+	var slot []byte
+	for _, i := range l.s.web().Invites() {
+		if i.Name == "pad" {
+			slot = i.Perms
+		}
+	}
+	info, err := l.s.gate().CreateWebLogin("pad")
+	if err != nil {
+		t.Fatal(err)
+	}
+	l.s.joined(webapp.Joined{Endpoint: info, Perms: slot})
+	if lt := l.s.loginTrustOf(info.ID); lt.trusted || len(lt.channels) != 1 || lt.channels[0] != w.a {
+		t.Fatalf("the invite's class and channels: %s %+v", slot, lt)
+	}
+	// An agent's (of a trusted one's turn: a basic one's invites none), as it is called in A.
+	if code := l.do("agent-in:"+w.helperA, "POST", "/v1/internal/invites", api.NewInvite{Name: "nope"}, nil); code != 403 {
+		t.Fatalf("an agent of a basic login's turn asks for an invite: %d", code)
+	}
+	l.s.noteOrigin(caller{Identity: gate.Identity{App: gate.WebApp, Login: w.kumo, Name: "kumo"}}, w.helperA, "")
+	l.s.calls.add(w.helperA, called{Channel: w.a, Seq: 1})
+	var p api.Pending
+	l.want(202, "agent-in:"+w.helperA, "POST", "/v1/internal/invites", api.NewInvite{Name: "pal"}, &p)
+	if len(p.Need.Channels) != 1 || p.Need.Channels[0] != w.a {
+		t.Fatalf("the need's channels: %+v", p.Need)
+	}
+	var r api.NeedReply
+	l.want(200, "socket", "POST", "/v1/internal/needs/"+p.Need.ID, api.NeedAnswer{Allow: true}, &r)
+	var got inviteSlot
+	for _, i := range l.s.web().Invites() {
+		if i.Name == "pal" {
+			json.Unmarshal(i.Perms, &got)
+		}
+	}
+	if got.Class != api.ClassBasic || len(got.Channels) != 1 || got.Channels[0] != w.a {
+		t.Fatalf("allowed as asked: %+v", got)
+	}
+	l.want(202, "agent-in:"+w.helperA, "POST", "/v1/internal/invites", api.NewInvite{Name: "pam"}, &p)
+	l.want(200, "socket", "POST", "/v1/internal/needs/"+p.Need.ID, api.NeedAnswer{Allow: true, Class: api.ClassTrusted}, nil)
+	for _, i := range l.s.web().Invites() {
+		if i.Name == "pam" {
+			got = inviteSlot{}
+			json.Unmarshal(i.Perms, &got)
+		}
+	}
+	if got.Class != api.ClassTrusted {
+		t.Fatalf("allowed as trusted: %+v", got)
+	}
+}
+
+// An agent of a turn a basic login started starts a session only into the channel it works for,
+// one the login enters; never an existing one, never elsewhere.
+func TestBasicLaunch(t *testing.T) {
+	t.Parallel()
+	w := newTrustWorld(t)
+	l := w.l
+	in := "agent-in:" + w.helperA
+	l.want(200, in, "POST", "/v1/internal/channels/"+w.a+"/members", api.NewMember{Agent: api.AgentClaude, Nick: "pal"}, nil)
+	l.want(403, in, "POST", "/v1/internal/channels/"+w.a+"/members", api.NewMember{Session: w.otherAgent}, nil)
+	l.want(403, in, "POST", "/v1/internal/channels/"+w.a+"/members", api.NewMember{Agent: api.AgentClaude, Cwd: "/"}, nil)
+	if code := l.do(in, "POST", "/v1/internal/channels/"+w.b+"/members", api.NewMember{Agent: api.AgentClaude}, nil); code == 200 {
+		t.Fatal("into a channel the login does not enter")
+	}
+	// ir new: into the channel it is called in, which the login enters; called nowhere, no.
+	body := createBody(api.NewSession{Agent: api.AgentClaude, Cwd: l.work, Text: "hi"})
+	if code := l.sat(in, "channel.create", body, nil); code != 403 {
+		t.Fatalf("ir new called nowhere: %d", code)
+	}
+	l.s.calls.add(w.helperA, called{Channel: w.a, Seq: 1})
+	var ch satori.Channel
+	if code := l.sat(in, "channel.create", body, &ch); code != 200 || !l.s.ch.Speaks(w.a, ch.ID) {
+		t.Fatalf("ir new into A: %d %+v", code, ch)
+	}
+	// A person not trusted makes none.
+	if code := w.sat('B', "channel.create", createBody(api.NewSession{Agent: api.AgentClaude, Cwd: l.work}), nil); code != 403 {
+		t.Fatalf("a basic login makes a session: %d", code)
+	}
+}
+
+// A basic login answers the questions of a turn it started; not a tool approval, not a question
+// of another's turn.
+func TestBasicAnswers(t *testing.T) {
+	t.Parallel()
+	w := newTrustWorld(t)
+	l := w.l
+	nick := l.s.ch.Nick(w.helperA)
+	ask := func(k byte, text string) api.Ask {
+		t.Helper()
+		if code := w.sat(k, "message.create", map[string]any{"channel_id": w.a, "content": "@" + nick + " " + text}, nil); code != 200 {
+			t.Fatalf("said: %d", code)
+		}
+		for end := time.Now().Add(10 * time.Second); time.Now().Before(end); time.Sleep(20 * time.Millisecond) {
+			if st, err := l.s.m.State(w.helperA); err == nil && len(st.Asks) > 0 {
+				return st.Asks[0]
+			}
+		}
+		t.Fatal("no ask")
+		return api.Ask{}
+	}
+	button := func(k byte, a api.Ask, option string) int {
+		return w.sat(k, "internal/button", map[string]any{"id": "ask:" + w.helperA + ":" + a.RequestID, "option": option}, nil)
+	}
+	// A tool approval of its own turn: not its.
+	a := ask('B', "please ASK")
+	if code := button('B', a, "allow"); code == 200 {
+		t.Fatalf("a basic login approves a tool: %d", code)
+	}
+	if err := l.s.mayAnswerUntrusted(w.basicCaller(), w.helperA, a.RequestID); err == nil {
+		t.Fatal("may approve a tool")
+	}
+	if code := button('H', a, "allow"); code != 200 {
+		t.Fatalf("the host approves it: %d", code)
+	}
+	for end := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		if st, err := l.s.m.State(w.helperA); err == nil && len(st.Asks) == 0 && st.Status == api.StatusIdle && len(st.Queue) == 0 {
+			break
+		}
+		if time.Now().After(end) {
+			t.Fatal("the approved ask still there")
+		}
+	}
+	// A question of its own turn: its.
+	q := ask('B', "please QUESTION")
+	if err := l.s.mayAnswerUntrusted(w.basicCaller(), w.helperA, q.RequestID); err != nil {
+		t.Fatalf("its own turn's question: %v", err)
+	}
+	var ns api.Needs
+	w.get('B', "/v1/internal/needs", &ns)
+	if len(ns.Pending) != 1 || ns.Pending[0].Kind != api.NeedAsk {
+		t.Fatalf("its needs: its own turn's question: %+v", ns.Pending)
+	}
+	// Of another's turn (the host's): not its.
+	l.s.noteOrigin(caller{Identity: localIdentity}, w.helperA, "")
+	if err := l.s.mayAnswerUntrusted(w.basicCaller(), w.helperA, q.RequestID); err == nil {
+		t.Fatal("may answer another's turn's question")
+	}
+	w.get('B', "/v1/internal/needs", &ns)
+	if len(ns.Pending) != 0 {
+		t.Fatalf("another's turn's ask in its needs: %+v", ns.Pending)
+	}
+}
+
+// What an agent in a channel with one not trusted asks or fails at elsewhere is not told there;
+// what it was called there for is.
+func TestTellIn(t *testing.T) {
+	t.Parallel()
+	w := newTrustWorld(t)
+	s := w.l.s
+	if !s.restricted(w.a) || s.restricted(w.b) || s.restricted(w.c) {
+		t.Fatal("restricted: A (a basic login, an app not trusted) alone")
+	}
+	if !s.tellIn(w.helperA, w.helperA) || !s.tellIn(w.helperB, w.b) {
+		t.Fatal("its own channel, one with no one not trusted")
+	}
+	if s.tellIn(w.helperA, w.a) {
+		t.Fatal("A, where it was not called")
+	}
+	s.calls.add(w.helperA, called{Channel: w.a, Seq: 1})
+	if !s.tellIn(w.helperA, w.a) {
+		t.Fatal("A, where it was called")
+	}
+}
+
+// After a restart (its turn's login not known), an agent in a channel a basic login enters acts
+// as a basic login with no channels, not as the host; elsewhere as before.
+func TestUnknownOriginFailsClosed(t *testing.T) {
+	t.Parallel()
+	w := newTrustWorld(t)
+	s := w.l.s
+	s.turns.mu.Lock()
+	s.turns.m = nil
+	s.turns.mu.Unlock()
+	o, ok := s.originOf(w.helperA)
+	if !ok || o.Login != unknownOrigin || s.trustedID(o) {
+		t.Fatalf("A's agent: %+v %v", o, ok)
+	}
+	if o, _ := s.originOf(w.helperC); !o.Host() {
+		t.Fatalf("C's agent: %+v", o)
+	}
+	if code := w.l.do("agent-in:"+w.helperA, "GET", "/v1/internal/secrets", nil, nil); code != 403 {
+		t.Fatalf("a credential's list by an agent of an unknown turn: %d", code)
+	}
+	if s.Owner(w.helperA) == unknownOrigin {
+		t.Fatal("usage counted to no one")
+	}
+}
+
+// A turn of a basic login uses a credential only as a trusted person allows it, each time.
+func TestBasicSecrets(t *testing.T) {
+	t.Parallel()
+	w := newTrustWorld(t)
+	l := w.l
+	l.want(200, "socket", "PUT", "/v1/internal/secrets/TOKEN", api.SetSecret{Value: "v-123"}, nil)
+	in := "agent-in:" + w.helperA
+	use := api.UseSecrets{Names: []string{"TOKEN"}, Command: "x"}
+	var p api.Pending
+	l.want(202, in, "POST", "/v1/internal/secrets/use", use, &p)
+	if !p.Need.Always {
+		t.Fatalf("not every time: %+v", p.Need)
+	}
+	if code := w.sat('B', "internal/needs/"+p.Need.ID, api.NeedAnswer{Allow: true}, nil); code != 403 {
+		t.Fatalf("the basic login allows it: %d", code)
+	}
+	l.want(200, "socket", "POST", "/v1/internal/needs/"+p.Need.ID, api.NeedAnswer{Allow: true, ForSession: true}, nil)
+	once := use
+	once.Confirm = p.Need.ID
+	l.want(200, in, "POST", "/v1/internal/secrets/use", once, nil)
+	l.want(202, in, "POST", "/v1/internal/secrets/use", use, nil) // no "this session"
+	// A trusted one's turn: at once, as before.
+	l.s.noteOrigin(caller{Identity: gate.Identity{App: gate.WebApp, Login: w.kumo}}, w.helperA, "")
+	l.want(200, in, "POST", "/v1/internal/secrets/use", use, nil)
+}
+
+// What a basic login is shown: its channel, the people who share it, its own GitHub, no folder
+// group, no agent's session, nothing of B.
+func TestBasicLists(t *testing.T) {
+	t.Parallel()
+	w := newTrustWorld(t)
+	l := w.l
+	other, err := l.s.gate().CreateWebLogin("stranger")
+	if err != nil {
+		t.Fatal(err)
+	}
+	l.s.joined(webapp.Joined{Endpoint: other, Perms: []byte(`{"class":"basic"}`)}) // in none
+	// A's people by name: not every login of ir_web.
+	l.want(200, "socket", "PUT", "/v1/internal/channels/"+w.a+"/people", api.People{People: []string{"ir_web/" + w.kumo, "ir_web/" + w.guest, "local/local"}}, nil)
+	var page satori.List[satori.Channel]
+	w.sat('B', "channel.list", map[string]any{"_data": map[string]any{"all": true}}, &page)
+	page.Data = slices.DeleteFunc(page.Data, func(c satori.Channel) bool { return c.Type != satori.ChannelText })
+	if len(page.Data) != 1 || page.Data[0].ID != w.a {
+		t.Fatalf("channel.list: %+v", page.Data)
+	}
+	var gs satori.List[satori.Guild]
+	w.sat('B', "guild.list", nil, &gs)
+	if len(gs.Data) != 1 || gs.Data[0].ID != satori.Loose {
+		t.Fatalf("guild.list: %+v", gs.Data)
+	}
+	var ms satori.List[satori.GuildMember]
+	w.sat('B', "guild.member.list", map[string]any{"_data": map[string]any{"channel_id": w.a}}, &ms)
+	for _, m := range ms.Data {
+		if m.User != nil && m.User.ID == other.ID {
+			t.Errorf("a login sharing no channel listed: %+v", m)
+		}
+	}
+	if code := w.sat('B', "user.get", map[string]any{"user_id": other.ID}, nil); code != 422 {
+		t.Errorf("user.get of one sharing no channel: %d", code)
+	}
+	if code := w.sat('B', "user.get", map[string]any{"user_id": w.kumo}, nil); code != 200 {
+		t.Errorf("user.get of one sharing A: %d", code)
+	}
+	if code := w.get('B', "/v1/internal/members/"+other.ID, nil); code != 422 {
+		t.Errorf("the card of one sharing no channel: %d", code)
+	}
+	var as api.Apps
+	w.get('B', "/v1/internal/apps", &as)
+	for _, lg := range as.Logins {
+		if lg.ID == other.ID {
+			t.Errorf("GET apps lists one sharing no channel: %+v", lg)
+		}
+	}
+	for _, a := range as.Apps {
+		if a.ID == w.pc.App.ID || a.Computer != nil {
+			t.Errorf("GET apps lists a computer: %+v", a)
+		}
+	}
+	if code := w.get('B', "/v1/internal/sessions/"+w.helperA, nil); code != 422 {
+		t.Errorf("A's agent's session: %d", code)
+	}
+	w.sat('H', "message.create", map[string]any{"channel_id": w.b, "content": "secret words"}, nil)
+	var found []api.RecallHit
+	w.sat('B', "internal/recall", map[string]any{"q": "secret words"}, &found)
+	for _, h := range found {
+		if h.Channel != w.a {
+			t.Errorf("recall out of A: %+v", h)
+		}
+	}
+	// A file link given elsewhere is not had through A; one A's agent gave is.
+	f := filepath.Join(l.work, "note.txt")
+	if err := os.WriteFile(f, []byte("note"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var elsewhere, here api.FileLink
+	l.want(200, "socket", "POST", "/v1/internal/links", map[string]string{"path": f}, &elsewhere)
+	l.want(200, "agent-in:"+w.helperA, "POST", "/v1/internal/links", map[string]string{"path": f}, &here)
+	byLink := func(k byte, link api.FileLink) int {
+		return w.get(k, "/v1/internal/sessions/"+w.a+"/files/"+strings.TrimPrefix(link.Link, "ir:")+"/info", nil)
+	}
+	if byLink('B', elsewhere) == 200 || byLink('T', elsewhere) != 200 {
+		t.Error("a link given elsewhere: to the trusted one alone")
+	}
+	if here.Link == elsewhere.Link {
+		t.Fatal("one link for both")
+	}
+	if code := byLink('B', here); code != 200 {
+		t.Errorf("a link A's agent gave: %d", code)
+	}
+	// A prefix of an id it does not see is no prefix to it.
+	if id, err := l.s.sessionArg(context.Background(), w.basicCaller(), w.b[:8]); err != nil || id != w.b[:8] {
+		t.Errorf("B's prefix resolved for the basic login: %q %v", id, err)
+	}
+}
+
+// The states and drafts a basic login is carried are A's alone: the list, a session's, its
+// reads, who is looking; no needs, no draft of an agent at work; it is not counted looking at B.
+func TestBasicStream(t *testing.T) {
+	t.Parallel()
+	w := newTrustWorld(t)
+	s := w.l.s
+	c := w.basicCaller()
+	keys := []string{"list", "session:" + w.a, "session:" + w.b, "session:" + w.helperA, "context:" + w.helperA, "reads:" + w.b, "viewers:" + w.b, "needs", "faces", "ats", "session:nosuch"}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	got := map[string]string{}
+	drafts := 0
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_ = s.watchStates(ctx, c, keys, func(kind string, data []byte) error {
+			if kind == "draft" {
+				drafts++
+				return nil
+			}
+			var st api.StateEvent
+			json.Unmarshal(data, &st)
+			v, _ := json.Marshal(st.Value)
+			if st.Ignored != "" {
+				v = []byte("ignored:" + st.Ignored)
+			}
+			got[st.Key] = string(v)
+			return nil
+		})
+	}()
+	time.Sleep(300 * time.Millisecond)
+	s.hub.Draft(w.helperA, 1, 1, "working for B")
+	s.viewers.mu.Lock()
+	_, looking := s.viewers.of[w.b]
+	s.viewers.mu.Unlock()
+	<-done
+	if looking {
+		t.Error("counted looking at B")
+	}
+	if drafts != 0 {
+		t.Errorf("%d drafts of an agent's work", drafts)
+	}
+	var l []api.Session
+	json.Unmarshal([]byte(got["list"]), &l)
+	if len(l) != 1 || l[0].ID != w.a {
+		t.Errorf("list: %s", got["list"])
+	}
+	for _, k := range []string{"session:" + w.b, "session:" + w.helperA, "context:" + w.helperA, "reads:" + w.b, "session:nosuch"} {
+		if got[k] != "null" {
+			t.Errorf("%s: %s", k, got[k])
+		}
+	}
+	if got["session:"+w.a] == "null" || got["session:"+w.a] == "" {
+		t.Errorf("its channel's state: %q", got["session:"+w.a])
+	}
+	if got["needs"] != "ignored:forbidden" {
+		t.Errorf("needs: %s", got["needs"])
+	}
+	_ = session.ErrNotFound
+}
+
+// The events a basic login is sent are of A alone: what is said in B never comes; an ask its
+// agent makes for B's work is not told in A.
+func TestBasicEvents(t *testing.T) {
+	t.Parallel()
+	w := newTrustWorld(t)
+	l := w.l
+	ws := l.satoriDial(http.Header{"Authorization": {"Bearer " + w.webTok}, HeaderLogin: {w.guest}, satori.HeaderPlatform: {gate.WebApp}})
+	ws.send(satori.OpIdentify, satori.Identify{})
+	var ready satori.Ready
+	if op, err := ws.read(&ready); op != satori.OpReady || err != nil {
+		t.Fatalf("READY: %d %v", op, err)
+	}
+	// An agent of A and of B both at work for B, asking there: told in B, not in A.
+	nickB := l.s.ch.Nick(w.helperB)
+	l.want(200, "socket", "POST", "/v1/internal/channels/"+w.b+"/members", api.NewMember{Session: w.helperA}, nil)
+	w.sat('H', "message.create", map[string]any{"channel_id": w.b, "content": "secret for B"}, nil)
+	w.sat('H', "message.create", map[string]any{"channel_id": w.b, "content": "@" + l.s.ch.Nick(w.helperA) + " please ASK"}, nil)
+	_ = nickB
+	for end := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		if st, err := l.s.m.State(w.helperA); err == nil && len(st.Asks) > 0 {
+			break
+		}
+		if time.Now().After(end) {
+			t.Fatal("no ask")
+		}
+	}
+	w.sat('H', "message.create", map[string]any{"channel_id": w.a, "content": "for A"}, nil)
+	for {
+		ev := ws.event(func(satori.Event) bool { return true })
+		if ev.Channel != nil && ev.Channel.ID != w.a {
+			t.Fatalf("an event of another channel: %+v", ev)
+		}
+		if ev.Message != nil && strings.Contains(ev.Message.Content, "secret") || ev.Message != nil && strings.Contains(ev.Message.Content, "ls") {
+			t.Fatalf("B's words or ask in A: %+v", ev.Message)
+		}
+		if ev.Message != nil && strings.Contains(ev.Message.Content, "for A") {
+			break
+		}
+	}
+	var log satori.BidiList[satori.Message]
+	w.sat('B', "message.list", map[string]any{"channel_id": w.a}, &log)
+	for _, m := range log.Data {
+		if strings.Contains(m.Content, "ls") || strings.Contains(m.Content, "secret") {
+			t.Errorf("A's log tells of B's work: %+v", m)
+		}
+	}
+}

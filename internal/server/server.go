@@ -744,13 +744,17 @@ func (s *Server) watchStates(ctx context.Context, c caller, keys []string, emit 
 	}
 	// Whoever watches who is looking at a channel is looking at it (channels.go "viewers").
 	for _, k := range carried {
-		if ch, ok := strings.CutPrefix(k, "viewers:"); ok && !c.byAgent() {
+		if ch, ok := strings.CutPrefix(k, "viewers:"); ok && !c.byAgent() && s.seesID(c, ch) {
 			defer s.viewing(c, ch)()
 		}
 	}
 	sub := s.hub.Subscribe(carried)
 	defer sub.Close()
 	sub.Filter = s.streamFilter(c)
+	if !s.trusted(c) {
+		// The drafts of what it sees alone: not an agent's at work for another channel.
+		sub.Drafts = func(id string) bool { return s.seesID(c, id) }
+	}
 	// A session's state carries its transcript's tail: the credentials' values masked, as every
 	// answer that carries a transcript is (routes_secrets.go).
 	masked := func(kind string, data []byte) error {

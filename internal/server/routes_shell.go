@@ -35,11 +35,11 @@ func (s *Server) shellRoutes(mux *http.ServeMux) {
 	})
 }
 
-// shellers lets through who runs or reads command lines: the host, a login of ir_web (its
-// session's $), an agent (ir sh).
+// shellers lets through who runs or reads command lines: the host, a trusted login of ir_web (its
+// session's $), an agent of a trusted one's turn (ir sh).
 func (s *Server) shellers(h http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		if c := callerOf(r); !c.Host() && !c.Web() && !c.agent && c.session == "" {
+		if c := callerOf(r); !c.Host() && !c.Web() && !c.agent && c.session == "" || !s.trusted(c) {
 			forbid(w, errors.New("command lines are the host's, ir_web's and agents'"))
 			return
 		}
@@ -202,7 +202,11 @@ func (s *Server) shellRead(w http.ResponseWriter, r *http.Request) {
 func (s *Server) shellStop(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := agentCtx(r)
 	defer cancel()
-	s.settle(w, s.m.ShellStop(ctx, r.PathValue("run")))
+	if err := s.m.ShellStop(ctx, r.PathValue("run")); errors.Is(err, session.ErrNoRun) {
+		s.shellError(w, err) // 422, as GET of one not there (it was a 500)
+	} else {
+		s.settle(w, err)
+	}
 }
 
 func (s *Server) shellError(w http.ResponseWriter, err error) {

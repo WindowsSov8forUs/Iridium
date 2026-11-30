@@ -47,6 +47,11 @@ func (s *Server) originOf(id string) (gate.Identity, bool) {
 	if s.st == nil {
 		return gate.Identity{}, false
 	}
+	// Not known (since a restart), in a channel a basic login enters: a basic one's, not its
+	// opener's or the host's (kumo, 2026-11-30: fail closed) till a person speaks to it again.
+	if s.basicAround(id) {
+		return gate.Identity{App: gate.WebApp, Login: unknownOrigin, Name: "?"}, true
+	}
 	op := s.st.Opener(id)
 	if op == "" || op == gate.HostID {
 		return gate.HostIdentity, op != ""
@@ -65,6 +70,9 @@ func (s *Server) Owner(id string) string {
 	o, ok := s.originOf(id)
 	if !ok {
 		return ""
+	}
+	if o.Login == unknownOrigin {
+		return s.st.Opener(id) // counted to who opened it, as before
 	}
 	return o.ID()
 }

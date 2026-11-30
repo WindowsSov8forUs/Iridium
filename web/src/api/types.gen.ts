@@ -890,9 +890,28 @@ export interface Login {
   device?: Device;
   /**
    * Class: a login of ir_web's, trusted or basic (docs/api.md "身份"); another app's are what
-   * their app is.
+   * their app is. Channels: a basic one's, the channels it enters (to who manages only).
    */
   class?: Class;
+  channels?: string[];
+}
+/**
+ * SetClass is PUT /v1/internal/apps/ir_web/logins/{login}/class: the login trusted, or basic with
+ * the channels it enters (each a channel of its own, not an agent's session nor two people's).
+ */
+export interface SetClass {
+  class: Class;
+  channels?: string[];
+}
+/**
+ * ClassState answers PUT …/class: the login's class and channels now. Warn: a line (shown as it
+ * is) for each agent of a channel given that runs unattended (an approval mode that asks nobody):
+ * what a basic login asks of it there it does with no one asked.
+ */
+export interface ClassState {
+  class: Class;
+  channels: string[];
+  warn?: string[];
 }
 /**
  * Class is a login of ir_web's (docs/api.md "身份"): trusted, everything; basic, only the
@@ -1002,11 +1021,14 @@ export interface Me {
   public: boolean; // a public origin is set: passkeys are on
 }
 /**
- * NewInvite asks for a slot for a new login of ir_web, a trusted one. An agent's goes to a
- * confirmation that a trusted person (or the host) allows.
+ * NewInvite asks for a slot for a new login of ir_web: trusted (the default), or basic with the
+ * channels it is to enter. An agent's goes to a confirmation that a trusted person (or the host)
+ * allows, who picks its class and channels there (NeedAnswer).
  */
 export interface NewInvite {
   name?: string;
+  class?: Class;
+  channels?: string[];
 }
 /**
  * AppTrust is PUT /v1/internal/apps/{id}/trusted: the app (and its logins) trusted or not.
@@ -1112,6 +1134,11 @@ export interface Need {
    */
   card?: Card;
   origin?: string;
+  /**
+   * Channels: invite, the channels the asking agent was called in, which a basic login it
+   * makes enters unless the answer says other ones.
+   */
+  channels?: string[];
 }
 /**
  * Needs is the carried state "needs" (GET /v1/internal/needs): the pending ones, oldest first, as the
@@ -1151,6 +1178,11 @@ export interface NeedAnswer {
    * AgentsOff: app_join, the agents it carries (Need.Pair's) turned off there from the start.
    */
   agentsOff?: string[];
+  /**
+   * Class, Channels: invite, the login it makes (none said: basic, with Need.Channels).
+   */
+  class?: Class;
+  channels?: string[];
 }
 /**
  * PairRequest is what an app says of itself asking to pair (POST /v1/internal/pair; no login): its name,

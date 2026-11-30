@@ -49,7 +49,11 @@ func (s *Server) sessionArg(ctx context.Context, c caller, arg string) (string, 
 		return arg, nil
 	}
 	var hits []string
+	trusted := s.trusted(c)
 	for _, ss := range list {
+		if !trusted && !s.seenBy(c, ss) {
+			continue // what it does not see is not counted for it either
+		}
 		if ss.ID == arg {
 			return arg, nil
 		}

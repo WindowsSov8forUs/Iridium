@@ -210,6 +210,10 @@ func (b satoriBackend) Patch(ctx context.Context, c satori.Caller, id string, p 
 	if _, err := b.s.using(cl, id); err != nil {
 		return err
 	}
+	// One not trusted changes no channel; an agent of its turn names its own session.
+	if !b.s.trusted(cl) && (cl.session == "" || cl.session != id) {
+		return errBasic
+	}
 	if err := b.s.inChannel(cl, id); err != nil {
 		return err
 	}
@@ -380,6 +384,10 @@ func (b satoriBackend) Press(ctx context.Context, c satori.Caller, sid, from, id
 	if _, err := b.s.using(callerAs(c), sid); err != nil {
 		return "", err
 	}
+	// A key pressed changes a session's settings: a trusted one's (basic.go).
+	if err := b.s.needTrust(callerAs(c)); err != nil {
+		return "", err
+	}
 	if err := b.s.inChannel(callerAs(c), sid); err != nil {
 		return "", err
 	}
@@ -416,7 +424,7 @@ func (b satoriBackend) Upload(c satori.Caller, id, name string, size int64, body
 }
 
 func (b satoriBackend) File(c satori.Caller, id, ref string) (string, error) {
-	return b.s.files.Lookup(id, ref)
+	return b.s.lookupAs(callerAs(c), id, ref)
 }
 
 func (b satoriBackend) ServeFile(w http.ResponseWriter, r *http.Request, path string) {
@@ -424,8 +432,20 @@ func (b satoriBackend) ServeFile(w http.ResponseWriter, r *http.Request, path st
 }
 
 // MayReadRecord: whoever sees a session reads its record, an agent too (docs/channels.md
-// "读记录"): read only, its secrets masked as everywhere.
-func (b satoriBackend) MayReadRecord(c satori.Caller, id string) bool { return true }
+// "读记录"): read only, its secrets masked as everywhere. Not a person or app not trusted: an
+// agent's record is its work in every channel it is in (basic.go).
+func (b satoriBackend) MayReadRecord(c satori.Caller, id string) bool {
+	cl := callerAs(c)
+	return b.s.trusted(cl) || cl.byAgent()
+}
+
+// SeesUser: c may know of user id (basic.go seesUser).
+func (b satoriBackend) SeesUser(c satori.Caller, id string) bool {
+	return b.s.seesUser(callerAs(c), id)
+}
+
+// TellIn: an ask or error of session's agent is told in channel ch (basic.go tellIn).
+func (b satoriBackend) TellIn(session, ch string) bool { return b.s.tellIn(session, ch) }
 
 func (b satoriBackend) AgentAvatar(id string) string { return b.s.AgentAvatar(id) }
 

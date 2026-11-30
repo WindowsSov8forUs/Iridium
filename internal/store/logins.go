@@ -221,3 +221,22 @@ func (s *Store) SetAppTrusted(id string, trusted bool) (bool, error) {
 	n, err := res.RowsAffected()
 	return n > 0, err
 }
+
+// BasicChannels are the channels some basic login of ir_web enters.
+func (s *Store) BasicChannels() (map[string]bool, error) {
+	rows, err := s.db.Query(`SELECT DISTINCT c.channel FROM login_channels c JOIN logins l ON l.app = ? AND l.id = c.login
+		WHERE l.class <> ?`, gate.WebApp, ClassTrusted)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]bool{}
+	for rows.Next() {
+		var ch string
+		if err := rows.Scan(&ch); err != nil {
+			return nil, err
+		}
+		out[ch] = true
+	}
+	return out, rows.Err()
+}

@@ -52,7 +52,7 @@ func TestUntrustedApp(t *testing.T) {
 		t.Fatalf("the channel that names it: %+v", list)
 	}
 	l.want(200, app.Token, "GET", "/v1/internal/sessions/"+inA, nil, nil)
-	// An agent of A: it uses it (names it, wakes it).
+	// An agent of A: it names and wakes it, and does not see its session itself.
 	var ms api.ChannelMembers
 	l.want(200, "web", "POST", "/v1/internal/channels/"+inA+"/members", api.NewMember{Agent: api.AgentClaude, Nick: "helper"}, &ms)
 	helper := ""
@@ -61,8 +61,9 @@ func TestUntrustedApp(t *testing.T) {
 			helper = m.Session
 		}
 	}
-	if _, err := l.s.using(caller{Identity: gate.Identity{App: app.App.ID}}, helper); helper == "" || err != nil {
-		t.Fatalf("an agent of its channel: %q %v", helper, err)
+	bc := caller{Identity: gate.Identity{App: app.App.ID}}
+	if helper == "" || !l.s.mayWake(bc, inA, helper) || l.s.seesID(bc, helper) {
+		t.Fatalf("an agent of its channel: woken, its session not seen: %q", helper)
 	}
 	if code, _ := l.send(app.Token, inA, api.Send{Text: "@helper hi"}); code != 200 {
 		t.Fatalf("it names an agent of its channel: %d", code)
@@ -218,7 +219,7 @@ func TestInviteClass(t *testing.T) {
 		l.s.joined(j)
 		return l.s.trusted(caller{Identity: gate.Identity{App: gate.WebApp, Login: info.ID}})
 	}
-	if _, err := l.s.makeInvite("pad"); err != nil {
+	if _, err := l.s.makeInvite("pad", inviteSlot{Class: api.ClassTrusted}); err != nil {
 		t.Fatal(err)
 	}
 	var slot []byte

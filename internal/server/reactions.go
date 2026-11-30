@@ -89,7 +89,7 @@ func (s *Server) giveReaction(c caller, who satori.User, ch string, seq int64, e
 	for _, t := range targets {
 		if from.Session == "" && !passes(from) {
 			// A person wakes only the agents it may use.
-			if _, err := s.using(c, t); err != nil {
+			if s.wakeCheck(c, ch, t) != nil {
 				continue
 			}
 		}

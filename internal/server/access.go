@@ -272,7 +272,7 @@ func (s *Server) using(c caller, id string) (*api.SessionState, error) {
 	if !s.seenBy(c, st.Session) {
 		return nil, errNoSession
 	}
-	if !st.Bare && id != c.session && !s.isDM(id) && !s.trusted(c) && !s.enters(c, id) {
+	if !st.Bare && id != c.session && !s.isDM(id) && !s.trusted(c) && !s.entersHere(c, id) {
 		return st, &access.Denied{Reason: "it is seen beside an agent here, not used"}
 	}
 	return st, nil
@@ -321,10 +321,14 @@ func (s *Server) manages(h http.HandlerFunc) http.HandlerFunc {
 	}
 }
 
-// checkCreate checks a new session: an agent on at its computer, made by one trusted.
+// checkCreate checks a new session: an agent on at its computer, made by one trusted, or by an
+// agent of a turn of one not trusted into the channel it works for (launches).
 func (s *Server) checkCreate(c caller, req *api.NewSession) error {
 	if err := s.checkMachine(req); err != nil {
 		return err
+	}
+	if !s.trusted(c) && s.launches(c, req) {
+		return nil
 	}
 	return s.needTrust(c)
 }
@@ -403,7 +407,7 @@ func (s *Server) loginOf(info gate.EndpointInfo) api.Login {
 		App: gate.WebApp, ID: info.ID, Name: info.Name, Avatar: info.Avatar, Passkeys: passkeys,
 		Sessions: sessions, Online: info.Online > 0, Connections: info.Online, CreatedAt: ms(info.CreatedAt), LastSeenAt: ms(info.LastSeenAt),
 		ApprovedAt: ms(info.ApprovedAt), UsedToday: s.usedToday(info.ID), Device: s.deviceOf(info.ID),
-		Class: s.classOf(info.ID),
+		Class: s.classOf(info.ID), Channels: s.loginTrustOf(info.ID).channels,
 	}
 }
 

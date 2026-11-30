@@ -25,13 +25,17 @@ import (
 //
 // Trusted: every session and channel, every agent. A basic login: only the channels it was given
 // (store.LoginChannels). An app not trusted: only the channels whose people name it or its
-// logins (not everyone's). One not seen is not there for the caller (not listed, not found).
+// logins (not everyone's). Neither sees an agent's session itself, only the channels: it names
+// and wakes the agents there (mayWake). One not seen is not there for the caller (not listed, not
+// found). What else one not trusted may and may not do: basic.go.
 
 // trust is what is known of who is trusted, read from the store as first asked.
 type trust struct {
 	mu     sync.Mutex
 	logins map[string]loginTrust // by a login of ir_web's ID
 	apps   map[string]bool       // by an app's ID
+	// basicIn: the channels some basic login of ir_web enters; nil, not read yet.
+	basicIn map[string]bool
 }
 
 // loginTrust is a login of ir_web's class, and a basic one's channels.
@@ -97,7 +101,45 @@ func (s *Server) trustChanged(id string) {
 	s.trust.mu.Lock()
 	delete(s.trust.logins, id)
 	delete(s.trust.apps, id)
+	s.trust.basicIn = nil
 	s.trust.mu.Unlock()
+}
+
+// basicIn reports whether some basic login of ir_web enters channel ch.
+func (s *Server) basicIn(ch string) bool {
+	s.trust.mu.Lock()
+	defer s.trust.mu.Unlock()
+	if s.trust.basicIn == nil {
+		if s.st == nil {
+			return false
+		}
+		in, err := s.st.BasicChannels()
+		if err != nil {
+			s.logf("server: the channels of basic logins: %v", err)
+			return true // not known: as if one were there
+		}
+		s.trust.basicIn = in
+	}
+	return s.trust.basicIn[ch]
+}
+
+// restricted: channel ch has one not trusted among its people: a basic login of ir_web, or an
+// app not trusted (or a login of one) named in it. What an agent there does elsewhere is not told
+// there (TellIn).
+func (s *Server) restricted(ch string) bool {
+	if s.basicIn(ch) {
+		return true
+	}
+	if s.ch == nil {
+		return false
+	}
+	for _, m := range s.ch.People(ch) {
+		app, _, ok := strings.Cut(m, "/")
+		if ok && app != gate.WebApp && app != gate.HostID && m != channel.Everyone && !s.appTrusted(app) {
+			return true
+		}
+	}
+	return false
 }
 
 // trustedID reports whether id is trusted: the host; a trusted login of ir_web; a trusted app's
@@ -143,20 +185,22 @@ func (s *Server) needTrust(c caller) error {
 	return errNotTrusted
 }
 
-// enters: c, not trusted, may enter channel (or session) id, or id is an agent's session in one
-// it enters (it uses the agents there): a basic login of ir_web its channels; an app's TOKEN, or a
-// login of it, those whose people name the app or that login (everyone, "*", does not count).
-func (s *Server) enters(c caller, id string) bool {
-	if s.entersHere(c, id) {
-		return true
+// mayWake: c may name and wake agent's session in channel ch: it sees ch, and agent is one of ch's
+// agents. One not trusted does not see the agent's session itself (seenBy).
+func (s *Server) mayWake(c caller, ch, agent string) bool {
+	if s.trusted(c) || s.ch == nil {
+		return s.trusted(c)
 	}
-	if s.ch == nil {
+	st, err := s.m.State(ch)
+	if err != nil || !s.seenBy(c, st.Session) {
 		return false
 	}
-	return slices.ContainsFunc(s.ch.In(id), func(ch string) bool { return s.entersHere(c, ch) })
+	return agent == ch || slices.Contains(s.ch.Agents(ch), agent)
 }
 
-// entersHere: c may enter channel id itself (enters).
+// entersHere: c, not trusted, may enter channel id: a basic login of ir_web its channels; an
+// app's TOKEN, or a login of it, those whose people name the app or that login (everyone, "*",
+// does not count).
 func (s *Server) entersHere(c caller, id string) bool {
 	switch {
 	case c.Web():
@@ -172,11 +216,14 @@ func (s *Server) entersHere(c caller, id string) bool {
 	return false
 }
 
-// guildSeen: c sees folder group w: a trusted one every one; anyone else one that holds a session
-// or channel it sees.
+// guildSeen: c sees folder group w: a trusted one every one; a basic login none (its channels a
+// list of their own); an app not trusted one that holds a channel it sees.
 func (s *Server) guildSeen(c caller, w api.Workspace) bool {
 	if s.trusted(c) {
 		return true
+	}
+	if c.Web() {
+		return false
 	}
 	l, err := s.m.List(context.Background())
 	if err != nil {
@@ -185,15 +232,16 @@ func (s *Server) guildSeen(c caller, w api.Workspace) bool {
 	return slices.ContainsFunc(l, func(x api.Session) bool { return x.Workspace == w.ID && s.seenBy(c, x) })
 }
 
-// seenBy: c sees session (or channel) st: a trusted one every one, anyone else those it enters;
-// an agent also its channels and those in them with it (fellow). Two people's channel
+// seenBy: c sees session (or channel) st: a trusted one every one, anyone else the channels it
+// enters (entersHere: never an agent's session by being in one of them); an agent also its
+// channels and those in them with it (fellow). Two people's channel
 // (docs/channels.md "私聊") is seen by exactly those two, whatever folder it is listed in and
 // whoever asks, the host too.
 func (s *Server) seenBy(c caller, st api.Session) bool {
 	if s.isDM(st.ID) {
 		return s.ch.Has(st.ID, c.App, c.Login)
 	}
-	return s.trusted(c) || s.enters(c, st.ID) || s.fellow(c, st.ID)
+	return s.trusted(c) || s.entersHere(c, st.ID) || s.fellow(c, st.ID)
 }
 
 // fellow: c is a session's agent, and id is a channel it is in or the session of an agent in one
@@ -233,7 +281,7 @@ func (s *Server) sessionGuard(next http.Handler) http.Handler {
 			next.ServeHTTP(w, r)
 			return
 		}
-		id, _, _ := strings.Cut(rest, "/")
+		id, sub, _ := strings.Cut(rest, "/")
 		c := callerOf(r)
 		if c.Host() && !s.isDM(id) {
 			next.ServeHTTP(w, r)
@@ -244,6 +292,11 @@ func (s *Server) sessionGuard(next http.Handler) http.Handler {
 			_, err = s.seeing(c, id)
 		} else {
 			_, err = s.using(c, id)
+		}
+		if _, seen := s.seeing(c, id); seen == nil {
+			if e := s.sessionRoute(c, r.Method, id, sub); e != nil {
+				err = e
+			}
 		}
 		// A session not there at all its route answers (some find one not loaded yet).
 		if err != nil && (errors.Is(err, errNoSession) || !errors.Is(err, session.ErrNotFound)) {
@@ -327,7 +380,8 @@ func (s *Server) stateFilter(c caller) func(key string, v []byte) []byte {
 			return b
 		case strings.HasPrefix(key, "session:"), strings.HasPrefix(key, "context:"), strings.HasPrefix(key, "reads:"), strings.HasPrefix(key, "viewers:"):
 			_, id, _ := strings.Cut(key, ":")
-			if st, err := s.m.State(id); err == nil && !s.seenBy(c, st.Session) {
+			// Not there (or gone): nothing, to one that does not see every session.
+			if st, err := s.m.State(id); err != nil || !s.seenBy(c, st.Session) {
 				return []byte("null")
 			}
 		}

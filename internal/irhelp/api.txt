@@ -199,12 +199,13 @@ PUT internal/apps/{id}/agents {off} -> {off}  agents turned off at an app's comp
 PUT internal/apps/{id}/owner {login?, clear?} -> {ok}  whose computer it is: login (a login of ir_web, id or name), else the caller's own; clear: nobody's; person only
 POST internal/computers/{id}/grant {shell?, roots?} -> Computer  command lines on (or off: shell false), more folders served (whole paths there); anything more is confirmed at that computer's terminal (403 declined); person only
 PUT internal/apps/{id}/trusted {trusted} -> {trusted}  an app (and its logins) trusted: every channel; else only those whose people name it; person only
+PUT internal/apps/ir_web/logins/{login}/class {class, channels?} -> {class, channels, warn?}  a login trusted, or basic entering only these channels (each one of its own); person only
 DELETE internal/apps/{id} - -> {ok}  remove an app, an ir_web login or an invite; person only
 DELETE internal/apps/{id}/logins/{login} - -> {ok}  remove a login; person only
-POST internal/invites {name?} -> Invite  a one-time ir_web link for a trusted login (10 min); an agent gets 202 {need}
+POST internal/invites {name?, class?, channels?} -> Invite  a one-time ir_web link (10 min): a trusted login, or basic in these channels; an agent gets 202 {need}
 GET internal/needs - -> Needs  waiting for a person; person only  view=pending.id,pending.kind,pending.name
 GET internal/needs/{id}?wait - -> NeedState  how a need went; wait up to 60 s
-POST internal/needs/{id} {allow, value?, forSession?, name?, agentsOff?} -> NeedReply  allow or deny; person only
+POST internal/needs/{id} {allow, value?, forSession?, name?, agentsOff?, class?, channels?} -> NeedReply  allow or deny; person only
 GET internal/pairing - -> PairWindow  whether pairing is on; person only
 PUT internal/pairing {open} -> PairWindow  pairing on (till turned off) or off; person only
 POST internal/pair {name, type?, os?, arch?, program?, agents?, shell?, noShell?, agentShell?, home?, machineId?} -> {code, request}  ask to pair

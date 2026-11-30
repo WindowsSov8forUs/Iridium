@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"strings"
 	"sync"
 	"time"
 
@@ -77,6 +78,13 @@ func (s *Server) needsFor(c caller, l []api.Need) []api.Need {
 		case api.NeedAsk:
 			if c.Host() {
 				out = append(out, n)
+				continue
+			}
+			if !s.trusted(c) {
+				// One not trusted: the questions and plans of turns it started (basic.go).
+				if s.mayAnswerUntrusted(c, n.Session, strings.TrimPrefix(n.ID, "ask:"+n.Session+":")) == nil {
+					out = append(out, n)
+				}
 				continue
 			}
 			if st, err := s.m.State(n.Session); err == nil && s.mayUse(c, st.Session) {

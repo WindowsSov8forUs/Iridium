@@ -62,8 +62,8 @@ func (s *Server) fileRoutes(mux *http.ServeMux, local bool) {
 	if local {
 		mux.HandleFunc("POST /v1/internal/sessions/{id}/attach", s.use(s.attachPath))
 		mux.HandleFunc("POST /v1/internal/links", s.linkPath)
-		mux.HandleFunc("GET /v1/internal/files", s.listDir)
-		mux.HandleFunc("POST /v1/internal/files/copy", s.copyFile)
+		mux.HandleFunc("GET /v1/internal/files", s.trustedOnly(s.listDir))
+		mux.HandleFunc("POST /v1/internal/files/copy", s.trustedOnly(s.copyFile))
 	} else {
 		mux.HandleFunc("GET /v1/internal/web/files", s.panelOnly(s.browseFiles))
 		mux.HandleFunc("GET /v1/internal/web/files/content", s.panelOnly(s.browseFile))
@@ -71,7 +71,7 @@ func (s *Server) fileRoutes(mux *http.ServeMux, local bool) {
 }
 
 func (s *Server) lookup(w http.ResponseWriter, r *http.Request) (string, bool) {
-	p, err := s.files.Lookup(r.PathValue("id"), r.PathValue("ref"))
+	p, err := s.lookupAs(callerOf(r), r.PathValue("id"), r.PathValue("ref"))
 	if err != nil {
 		s.fileError(w, err)
 		return "", false

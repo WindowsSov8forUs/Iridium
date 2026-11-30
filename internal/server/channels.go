@@ -748,22 +748,22 @@ func errorWords(text string) string {
 func (s *Server) channelRoutes(mux *http.ServeMux) {
 	s.scriptRoutes(mux)
 	mux.HandleFunc("GET /v1/internal/channels/{id}/members", s.membersGet)
-	mux.HandleFunc("POST /v1/internal/channels/{id}/members", s.memberAdd)
-	mux.HandleFunc("PATCH /v1/internal/channels/{id}/members/{member}", s.memberPatch)
-	mux.HandleFunc("DELETE /v1/internal/channels/{id}/members/{member}", s.memberRemove)
-	mux.HandleFunc("POST /v1/internal/channels/{id}/archived/{member}", s.memberRestore)
-	mux.HandleFunc("PUT /v1/internal/channels/{id}/people", s.peoplePut)
+	mux.HandleFunc("POST /v1/internal/channels/{id}/members", s.trustedOr(s.launching, s.memberAdd))
+	mux.HandleFunc("PATCH /v1/internal/channels/{id}/members/{member}", s.trustedOr(s.itself("member"), s.memberPatch))
+	mux.HandleFunc("DELETE /v1/internal/channels/{id}/members/{member}", s.trustedOnly(s.memberRemove))
+	mux.HandleFunc("POST /v1/internal/channels/{id}/archived/{member}", s.trustedOnly(s.memberRestore))
+	mux.HandleFunc("PUT /v1/internal/channels/{id}/people", s.trustedOnly(s.peoplePut))
 	mux.HandleFunc("GET /v1/internal/channels/{id}/avatar", s.avatarGet)
-	mux.HandleFunc("PUT /v1/internal/channels/{id}/avatar", s.avatarPut)
-	mux.HandleFunc("DELETE /v1/internal/channels/{id}/avatar", s.avatarPut)
+	mux.HandleFunc("PUT /v1/internal/channels/{id}/avatar", s.trustedOnly(s.avatarPut))
+	mux.HandleFunc("DELETE /v1/internal/channels/{id}/avatar", s.trustedOnly(s.avatarPut))
 	mux.HandleFunc("GET /v1/internal/channels/{id}/reads", s.readsGet)
 	mux.HandleFunc("POST /v1/internal/channels/{id}/read", s.readPost)
 	mux.HandleFunc("POST /v1/internal/reads", s.readsPost)
 	mux.HandleFunc("GET /v1/internal/unread", s.unreadGet)
 	mux.HandleFunc("POST /v1/internal/channels/{id}/continue", s.goOn)
 	mux.HandleFunc("GET /v1/internal/ats", s.atsGet)
-	mux.HandleFunc("GET /v1/internal/agents/{agent}/choices", s.agentChoices)
-	mux.HandleFunc("POST /v1/internal/dm", s.dmPost)
+	mux.HandleFunc("GET /v1/internal/agents/{agent}/choices", s.trustedOnly(s.agentChoices))
+	mux.HandleFunc("POST /v1/internal/dm", s.trustedOnly(s.dmPost))
 	mux.HandleFunc("GET /v1/internal/sessions/{id}/injections", s.use(s.injections))
 	s.profileRoutes(mux)
 }
@@ -829,6 +829,13 @@ func (s *Server) mayAnswer(c caller, id string) error {
 func (s *Server) answersIn(c caller, id string) bool {
 	if c.byAgent() {
 		return false // people and apps answer; an agent, only where it may use the session
+	}
+	if !s.trusted(c) {
+		// The asks of its own turns alone, in a channel it enters (mayAnswerUntrusted).
+		if o, ok := s.originOf(id); !ok || o.ID() != c.ID() || o.App != c.App {
+			return false
+		}
+		return slices.ContainsFunc(append([]string{id}, s.ch.In(id)...), func(ch string) bool { return s.entersHere(c, ch) })
 	}
 	for _, ch := range s.ch.In(id) {
 		st, err := s.m.State(ch)
@@ -967,6 +974,11 @@ func (s *Server) memberAdd(w http.ResponseWriter, r *http.Request) {
 	}
 	var req api.NewMember
 	if !readJSON(w, r, &req) {
+		return
+	}
+	// One not trusted: only its turn's agent, a new one into the channel it works for (basic.go).
+	if !s.trusted(c) && (req.Session != "" || req.Cwd != "" || !s.launchIn(c, ch, req.Machine)) {
+		s.error(w, errBasic)
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 60*time.Second)
@@ -2432,7 +2444,7 @@ func (s *Server) sendChannelAs(ctx context.Context, c caller, from, ch string, r
 	}
 	var wake []string
 	for _, t := range routed {
-		if _, err := s.using(c, t); err != nil && sender == "" {
+		if err := s.wakeCheck(c, ch, t); err != nil && sender == "" {
 			if slices.ContainsFunc(list, func(a deliver.Agent) bool { return a.Session == t && slices.Contains(namedNicks, a.Nick) }) {
 				return api.SendReply{}, err
 			}
@@ -3534,7 +3546,7 @@ func (b satoriBackend) EditGiven(c satori.Caller, ch string, seq int64, old stri
 			if i < 0 {
 				continue
 			}
-			if _, err := s.using(callerAs(c), id); err != nil {
+			if err := s.wakeCheck(callerAs(c), ch, id); err != nil {
 				return n, err
 			}
 			if text != nil {
@@ -3827,4 +3839,11 @@ func (s *Server) memberRestore(w http.ResponseWriter, r *http.Request) {
 	}
 	s.membersChanged()
 	reply(w, http.StatusOK, out)
+}
+
+// in reports whether session's agent has a call open in channel ch.
+func (k *calls) in(session, ch string) bool {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	return slices.ContainsFunc(k.load(session), func(c called) bool { return c.Channel == ch })
 }

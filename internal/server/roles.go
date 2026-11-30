@@ -25,13 +25,13 @@ import (
 // chooses to remember is the role's, shared by all its sessions.
 
 func (s *Server) roleRoutes(mux *http.ServeMux) {
-	mux.HandleFunc("GET /v1/internal/roles", s.rolesGet)
-	mux.HandleFunc("POST /v1/internal/roles", s.rolePost)
-	mux.HandleFunc("PATCH /v1/internal/roles/{id}", s.rolePatch)
-	mux.HandleFunc("DELETE /v1/internal/roles/{id}", s.roleDelete)
+	mux.HandleFunc("GET /v1/internal/roles", s.trustedOnly(s.rolesGet))
+	mux.HandleFunc("POST /v1/internal/roles", s.trustedOnly(s.rolePost))
+	mux.HandleFunc("PATCH /v1/internal/roles/{id}", s.trustedOnly(s.rolePatch))
+	mux.HandleFunc("DELETE /v1/internal/roles/{id}", s.trustedOnly(s.roleDelete))
 	mux.HandleFunc("DELETE /v1/internal/sessions/{id}/role", s.roleLeave)
 	mux.HandleFunc("GET /v1/internal/roles/{id}/avatar", s.roleFace)
-	mux.HandleFunc("GET /v1/internal/personas", s.personasGet)
+	mux.HandleFunc("GET /v1/internal/personas", s.trustedOnly(s.personasGet))
 	mux.HandleFunc("GET /v1/internal/favorites", s.favoritesGet)
 	mux.HandleFunc("PUT /v1/internal/favorites", s.favoritesPut)
 	mux.HandleFunc("PATCH /v1/internal/favorites", s.favoritesPatch)

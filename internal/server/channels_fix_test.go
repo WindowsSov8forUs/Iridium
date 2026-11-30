@@ -609,8 +609,6 @@ func TestDirectSeenByItsTwo(t *testing.T) {
 	t.Parallel()
 	l := start(t)
 	bot := l.newApp("bot")
-	// The Bot is not trusted: no channel names it.
-	l.want(200, "socket", "PUT", "/v1/internal/apps/bot/trusted", api.AppTrust{Trusted: false}, nil)
 	ids := make(chan string, 8)
 	for range 8 {
 		go func() {
@@ -626,6 +624,12 @@ func TestDirectSeenByItsTwo(t *testing.T) {
 		if id := <-ids; id != dm || id == "" {
 			t.Fatalf("the same two at once: %q and %q", dm, id)
 		}
+	}
+	// Then not trusted: no channel names it, it starts no two people's channel; the one it is in
+	// stays its.
+	l.want(200, "socket", "PUT", "/v1/internal/apps/bot/trusted", api.AppTrust{Trusted: false}, nil)
+	if code := l.asLogin(bot.Token, "", "POST", "/v1/internal/dm", map[string]string{"user": "local"}, nil); code != 403 {
+		t.Errorf("one not trusted starts a two people's channel: %d", code)
 	}
 	listed := func(as string) bool {
 		var page satori.List[satori.Channel]

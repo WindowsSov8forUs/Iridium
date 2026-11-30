@@ -55,12 +55,12 @@ const (
 )
 
 func (s *Server) scriptRoutes(mux *http.ServeMux) {
-	mux.HandleFunc("GET /v1/internal/channels/{id}/scripts", s.scriptsGet)
-	mux.HandleFunc("POST /v1/internal/channels/{id}/scripts", s.scriptAdd)
-	mux.HandleFunc("PATCH /v1/internal/channels/{id}/scripts/{name}", s.scriptPatch)
-	mux.HandleFunc("DELETE /v1/internal/channels/{id}/scripts/{name}", s.scriptRemove)
-	mux.HandleFunc("GET /v1/internal/channels/{id}/scripts/{name}/runs", s.scriptRunsGet)
-	mux.HandleFunc("POST /v1/internal/channels/{id}/scripts/{name}/run", s.scriptTry)
+	mux.HandleFunc("GET /v1/internal/channels/{id}/scripts", s.trustedOnly(s.scriptsGet))
+	mux.HandleFunc("POST /v1/internal/channels/{id}/scripts", s.trustedOnly(s.scriptAdd))
+	mux.HandleFunc("PATCH /v1/internal/channels/{id}/scripts/{name}", s.trustedOnly(s.scriptPatch))
+	mux.HandleFunc("DELETE /v1/internal/channels/{id}/scripts/{name}", s.trustedOnly(s.scriptRemove))
+	mux.HandleFunc("GET /v1/internal/channels/{id}/scripts/{name}/runs", s.trustedOnly(s.scriptRunsGet))
+	mux.HandleFunc("POST /v1/internal/channels/{id}/scripts/{name}/run", s.trustedOnly(s.scriptTry))
 }
 
 // ---- the API ----
