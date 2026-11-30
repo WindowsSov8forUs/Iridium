@@ -83,6 +83,30 @@ func TestCLIAtMachine(t *testing.T) {
 	if code, _, _, _ := run("irs_BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB", "api", "channel.list"); code != http.StatusUnauthorized {
 		t.Errorf("an unknown session TOKEN: %d", code)
 	}
+	// A computer (its executor has connected): its own TOKEN connects its executor and nothing
+	// more; its sessions' TOKENs (an agent's ir there, a shell its agent runs) work as before.
+	if err := l.s.st.SetMachine(botID, []byte(`{}`)); err != nil {
+		t.Fatal(err)
+	}
+	if code, out, errs, exit := run(tok, "api", "channel.list"); code != 200 || exit != 0 || !strings.Contains(out, own[:8]) {
+		t.Fatalf("an agent's ir at the computer: %d %d %q %q", code, exit, out, errs)
+	}
+	for _, path := range []string{"/v1/internal/exec", "/api/exec"} {
+		// The dsh plugin asks whether its TOKEN is refused (401 only) by a plain GET (422 here: not
+		// a WebSocket); an older one at /api/exec.
+		if code := l.do(b.Token, "GET", path, nil, nil); code == http.StatusUnauthorized || code == http.StatusForbidden || code == http.StatusNotFound {
+			t.Errorf("GET %s with the computer's TOKEN: %d", path, code)
+
+		}
+	}
+	for _, path := range []string{"/v1/internal/me", "/v1/internal/apps"} {
+		if code := l.do(b.Token, "GET", path, nil, nil); code != http.StatusForbidden {
+			t.Errorf("GET %s with the computer's TOKEN: %d", path, code)
+		}
+	}
+	if code := l.do(b.Token, "POST", "/v1/channel.list", map[string]any{}, nil); code != http.StatusForbidden {
+		t.Errorf("Satori with the computer's TOKEN: %d", code)
+	}
 	// Its Bot revoked: its sessions' TOKENs go with it.
 	l.want(200, "socket", "DELETE", "/v1/internal/apps/"+botID, nil, nil)
 	if code, _, _, _ := run(tok, "api", "channel.list"); code != http.StatusUnauthorized {
