@@ -1817,7 +1817,15 @@ func (s *Server) setPeople(c caller, ch string, people []string) error {
 			people = append(people, me)
 		}
 	}
-	return s.ch.SetPeople(ch, people, s.harnessOf)
+	before := s.ch.People(ch)
+	if err := s.ch.SetPeople(ch, people, s.harnessOf); err != nil {
+		return err
+	}
+	// Set by a trusted person in person: the basic logins named enter it (basic.go).
+	if s.panel(c) {
+		s.entriesFollow(ch, before, s.ch.People(ch))
+	}
+	return nil
 }
 
 // setNewPeople makes the people of channel ch, just made by c, people; none named, the

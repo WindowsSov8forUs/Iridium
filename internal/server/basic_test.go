@@ -750,3 +750,63 @@ func TestOwnPasskeysListed(t *testing.T) {
 		}
 	}
 }
+
+// People and entry agree: a trusted person naming a basic login among a channel's people gives it
+// the channel, taking the name out takes it away (only its own name counts); the class route
+// giving a channel names it there where it is not taken in already, taking one away takes its
+// name out (a channel left with no one keeps the host, not everyone).
+func TestPeopleAndEntry(t *testing.T) {
+	t.Parallel()
+	w := newTrustWorld(t)
+	l := w.l
+	d := l.create(200, "socket", api.NewSession{Cwd: l.work})
+	people := func(ch string, p ...string) {
+		t.Helper()
+		l.want(200, "socket", "PUT", "/v1/internal/channels/"+ch+"/people", api.People{People: p}, nil)
+	}
+	enters := func(ch string) bool { return slices.Contains(l.s.loginTrustOf(w.guest).channels, ch) }
+	guest, kumo := "ir_web/"+w.guest, "ir_web/"+w.kumo
+	// People → entry.
+	people(d, kumo, "local/local")
+	people(d, kumo, "ir_web/*", "local/local")
+	if enters(d) {
+		t.Fatal("all of ir_web named: an entry")
+	}
+	people(d, kumo, guest, "local/local")
+	if !enters(d) {
+		t.Fatal("named by a trusted person: no entry")
+	}
+	if code := w.get('B', "/v1/internal/sessions/"+d, nil); code != 200 {
+		t.Fatalf("its new channel: %d", code)
+	}
+	people(d, kumo, "local/local")
+	if enters(d) {
+		t.Fatal("its name taken out: still an entry")
+	}
+	people(d, kumo, w.kumo+"/x", "local/local") // no login of ir_web's own name: nothing
+	// A trusted login named: no entry.
+	people(d, kumo, guest, "local/local")
+	l.want(200, "socket", "PUT", "/v1/internal/apps/ir_web/logins/"+w.guest+"/class", api.SetClass{Class: api.ClassTrusted}, nil)
+	if len(l.s.loginTrustOf(w.guest).channels) != 0 || !slices.Contains(l.s.ch.People(d), guest) {
+		t.Fatal("made trusted: no entries, its name where it was")
+	}
+	// Entry → people.
+	people(d, kumo, "local/local")
+	l.want(200, "socket", "PUT", "/v1/internal/apps/ir_web/logins/"+w.guest+"/class", api.SetClass{Class: api.ClassBasic, Channels: []string{w.a, d}}, nil)
+	if !slices.Contains(l.s.ch.People(d), guest) {
+		t.Fatalf("given D: not named there: %v", l.s.ch.People(d))
+	}
+	if slices.Contains(l.s.ch.People(w.a), guest) {
+		t.Fatalf("given A, which takes all of ir_web in: named all the same: %v", l.s.ch.People(w.a))
+	}
+	l.want(200, "socket", "PUT", "/v1/internal/apps/ir_web/logins/"+w.guest+"/class", api.SetClass{Class: api.ClassBasic, Channels: []string{w.a}}, nil)
+	if slices.Contains(l.s.ch.People(d), guest) || !slices.Contains(l.s.ch.People(d), kumo) {
+		t.Fatalf("D taken away: %v", l.s.ch.People(d))
+	}
+	// The only one named, taken away: the host stays, not everyone.
+	people(d, guest)
+	l.want(200, "socket", "PUT", "/v1/internal/apps/ir_web/logins/"+w.guest+"/class", api.SetClass{Class: api.ClassBasic, Channels: []string{w.a}}, nil)
+	if got := l.s.ch.People(d); slices.Contains(got, "*") || len(got) == 0 {
+		t.Fatalf("left with: %v", got)
+	}
+}

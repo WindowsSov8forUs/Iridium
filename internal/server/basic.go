@@ -231,6 +231,7 @@ func (s *Server) setClass(id string, class api.Class, channels []string) (api.Cl
 			out.Channels = append(out.Channels, ch)
 		}
 	}
+	was := s.loginTrustOf(id)
 	if ok, err := s.st.SetLoginClass(id, string(class)); err != nil {
 		return out, err
 	} else if !ok {
@@ -240,6 +241,9 @@ func (s *Server) setClass(id string, class api.Class, channels []string) (api.Cl
 		return out, err
 	}
 	s.trustChanged(id)
+	if class == api.ClassBasic {
+		s.peopleFollow(id, was.channels, out.Channels)
+	}
 	s.publishList()
 	s.terminalsChanged()
 	out.Warn = s.unattended(out.Channels)
@@ -247,6 +251,85 @@ func (s *Server) setClass(id string, class api.Class, channels []string) (api.Cl
 }
 
 var errNoLogin = errors.New("no such login of ir_web")
+
+// People and entry agree (kumo, 2026-11-30). What a basic login enters is its login_channels,
+// the one source; a channel's people say who speaks there. Given a channel (the class route, an
+// invite), it is named among the channel's people if they do not take it in already (everyone,
+// all of ir_web); a channel taken away, its name is taken out of them (the rest stay; one left
+// with no people at all keeps the host, not everyone). The other way, a trusted person naming a
+// basic login among a channel's people gives it the channel; taking the name out takes it away
+// (entriesFollow). Only its own name counts, never everyone or all of ir_web. Made trusted, a
+// login keeps no channels, its name where it is.
+
+// peopleFollow names basic login id among the people of the channels it was given (now, not
+// before) and takes its name out of those taken away.
+func (s *Server) peopleFollow(id string, before, now []string) {
+	me := channel.PersonMember(gate.WebApp, id)
+	for _, ch := range now {
+		if !slices.Contains(before, ch) && !s.ch.Has(ch, gate.WebApp, id) {
+			if err := s.ch.SetPeople(ch, append(s.ch.People(ch), me), s.harnessOf); err != nil {
+				s.logf("server: naming %s in %s: %v", id, ch, err)
+			}
+		}
+	}
+	for _, ch := range before {
+		if slices.Contains(now, ch) {
+			continue
+		}
+		if people := s.ch.People(ch); slices.Contains(people, me) {
+			people = slices.DeleteFunc(people, func(p string) bool { return p == me })
+			if len(people) == 0 {
+				people = []string{channel.PersonMember(gate.HostID, gate.HostID)} // not everyone
+			}
+			if err := s.ch.SetPeople(ch, people, s.harnessOf); err != nil {
+				s.logf("server: taking %s out of %s: %v", id, ch, err)
+			}
+		}
+	}
+	s.membersChanged()
+}
+
+// entriesFollow: channel ch's people, before and after, were set by a trusted person in person:
+// a basic login of ir_web named in them now (by its own name) enters ch, one no longer named
+// does not.
+func (s *Server) entriesFollow(ch string, before, after []string) {
+	basic := func(p string) (string, bool) {
+		app, login, ok := strings.Cut(p, "/")
+		if !ok || app != gate.WebApp || login == "*" {
+			return "", false
+		}
+		if _, ok := s.gate().Endpoint(login); !ok || s.loginTrustOf(login).trusted {
+			return "", false
+		}
+		return login, true
+	}
+	change := func(id string, in bool) {
+		chs := slices.Clone(s.loginTrustOf(id).channels)
+		if in == slices.Contains(chs, ch) || in && !s.grantable(ch) {
+			return
+		}
+		if in {
+			chs = append(chs, ch)
+		} else {
+			chs = slices.DeleteFunc(chs, func(x string) bool { return x == ch })
+		}
+		if err := s.st.SetLoginChannels(id, chs); err != nil {
+			s.logf("server: %s's channels: %v", id, err)
+		}
+		s.trustChanged(id)
+	}
+	for _, p := range after {
+		if id, ok := basic(p); ok && !slices.Contains(before, p) {
+			change(id, true)
+		}
+	}
+	for _, p := range before {
+		if id, ok := basic(p); ok && !slices.Contains(after, p) {
+			change(id, false)
+		}
+	}
+	s.publishList()
+}
 
 // unattended are lines for the channels of chs with an agent in an approval mode that asks
 // nobody (unattendedModes).
