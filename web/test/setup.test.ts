@@ -87,3 +87,23 @@ describe("the new session's chips", () => {
     expect(pressLogin(["ir_web/me", "koishi/*"], apps, of, "ir_web", "u2", me)).toEqual(["*"]);
   });
 });
+
+// A basic login is in a channel by its own name alone (docs/api.md "身份"): 全部 does not bring it
+// in, and naming everyone else does not gather it into 全部.
+describe("a login apart (basic)", () => {
+  const apart = (m: string) => m === "ir_web/mika";
+  const loginsOf = (app: string) => (app === "ir_web" ? ["kumo", "mika"] : []);
+  test("checked only when named", () => {
+    expect(hasLogin(["ir_web/*"], "ir_web", "mika", apart)).toBe(false);
+    expect(hasLogin(["*"], "ir_web", "mika", apart)).toBe(false);
+    expect(hasLogin(["ir_web/*", "ir_web/mika"], "ir_web", "mika", apart)).toBe(true);
+    expect(hasLogin(["ir_web/*"], "ir_web", "kumo", apart)).toBe(true);
+  });
+  test("pressed: its own name in or out, 全部 kept", () => {
+    expect(pressLogin(["ir_web/*", "local/*"], ["ir_web", "local"], loginsOf, "ir_web", "mika", undefined, apart)).toEqual(["ir_web/*", "local/*", "ir_web/mika"]);
+    expect(pressLogin(["ir_web/*", "ir_web/mika"], ["ir_web"], loginsOf, "ir_web", "mika", undefined, apart)).toEqual(["ir_web/*"]);
+  });
+  test("everyone else named: gathered into 全部, its name kept apart", () => {
+    expect(pressLogin(["ir_web/mika"], ["ir_web"], loginsOf, "ir_web", "kumo", undefined, apart)).toEqual(["ir_web/mika", "ir_web/*"]);
+  });
+});

@@ -13,8 +13,13 @@ export const everyone = (people: string[]) => !people.length || people.includes(
 /** A channel's people as its members say them: those that are no agent's. */
 export const peopleOf = (m?: Pick<ChannelMembers, "members">) => (m?.members ?? []).filter((x) => !x.session && !x.member.startsWith("agent:")).map((x) => x.member);
 
-/** Whether login of app is among people: named, or its app's all are. */
-export const hasLogin = (people: string[], app: string, login: string) => everyone(people) || people.includes(appAll(app)) || people.includes(loginOf(app, login));
+/** A member brought in by its own name alone (a basic login: docs/api.md "身份", its name among a
+ *  channel's people gives it the channel; everyone or its app's all do not). None: no such one. */
+export type Apart = (member: string) => boolean;
+const none: Apart = () => false;
+
+/** Whether login of app is among people: named, or its app's all are (one apart: named). */
+export const hasLogin = (people: string[], app: string, login: string, apart: Apart = none) => people.includes(loginOf(app, login)) || (!apart(loginOf(app, login)) && (everyone(people) || people.includes(appAll(app))));
 /** Whether all of app's logins are among people. */
 export const hasApp = (people: string[], app: string) => everyone(people) || people.includes(appAll(app));
 
@@ -40,8 +45,9 @@ export function keepMe(people: string[], me?: string): string[] {
 
 /** An app's all turned on or off: on, its single logins go (they are among its all); off, none of
  *  the app's stay but me. */
-export function setApp(people: string[], app: string, on: boolean, me?: string): string[] {
-  const rest = people.filter((p) => p !== EVERYONE && p !== appAll(app) && !p.startsWith(`${app}/`));
+export function setApp(people: string[], app: string, on: boolean, me?: string, apart: Apart = none): string[] {
+  // On, the names of those apart stay: its all does not bring them in.
+  const rest = people.filter((p) => p !== EVERYONE && p !== appAll(app) && (!p.startsWith(`${app}/`) || (on && apart(p))));
   return keepMe(on ? [...rest, appAll(app)] : rest, me);
 }
 
@@ -60,20 +66,25 @@ export function setLogin(people: string[], app: string, login: string, on: boole
 const spelled = (people: string[], apps: string[]) => (everyone(people) ? apps.map(appAll) : people);
 /** people as few as they say: an app whose logins are all named, its all; every listed app's
  *  all, everyone. */
-function gathered(people: string[], apps: string[], loginsOf: (app: string) => string[]): string[] {
+function gathered(people: string[], apps: string[], loginsOf: (app: string) => string[], apart: Apart = none): string[] {
   let out = people;
+  // Those apart are never gathered into an all: their names stay as they are.
   for (const a of apps) {
-    const ls = loginsOf(a);
-    if (ls.length && !out.includes(appAll(a)) && ls.every((l) => out.includes(loginOf(a, l)))) out = [...out.filter((p) => !p.startsWith(`${a}/`)), appAll(a)];
+    const ls = loginsOf(a).filter((l) => !apart(loginOf(a, l)));
+    if (ls.length && !out.includes(appAll(a)) && ls.every((l) => out.includes(loginOf(a, l)))) out = [...out.filter((p) => !p.startsWith(`${a}/`) || apart(p)), appAll(a)];
   }
-  return apps.length && apps.every((a) => out.includes(appAll(a))) ? [EVERYONE] : out;
+  return apps.length && apps.every((a) => out.includes(appAll(a))) && !out.some(apart) ? [EVERYONE] : out;
 }
 
 /** A login's chip pressed (the new session's people, lit or not): everyone is each app's all
  *  first, and all lit is everyone again. apps: those listed; loginsOf: an app's logins, by id. */
-export const pressLogin = (people: string[], apps: string[], loginsOf: (app: string) => string[], app: string, login: string, me?: string) =>
-  gathered(setLogin(spelled(people, apps), app, login, !hasLogin(people, app, login), loginsOf(app), me), apps, loginsOf);
+export const pressLogin = (people: string[], apps: string[], loginsOf: (app: string) => string[], app: string, login: string, me?: string, apart: Apart = none) => {
+  // One apart: its own name in or out, the rest as they are.
+  const it = loginOf(app, login);
+  if (apart(it)) return people.includes(it) ? people.filter((p) => p !== it) : [...spelled(people, apps), it];
+  return gathered(setLogin(spelled(people, apps), app, login, !hasLogin(people, app, login, apart), loginsOf(app).filter((l) => !apart(loginOf(app, l))), me), apps, loginsOf, apart);
+};
 
 /** An app's 全选 pressed: all its logins in, or (all in already) none but me. */
-export const pressApp = (people: string[], apps: string[], loginsOf: (app: string) => string[], app: string, me?: string) =>
-  gathered(setApp(spelled(people, apps), app, !hasApp(people, app), me), apps, loginsOf);
+export const pressApp = (people: string[], apps: string[], loginsOf: (app: string) => string[], app: string, me?: string, apart: Apart = none) =>
+  gathered(setApp(spelled(people, apps), app, !hasApp(people, app), me, apart), apps, loginsOf, apart);

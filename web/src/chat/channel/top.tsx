@@ -9,7 +9,7 @@ import { useQuery } from "../../api/query";
 import { Archive, Check, PencilLine, Plus, Users } from "lucide-react";
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { api } from "../../api/client";
-import type { Agent, ChannelMember, ChannelMembers, Script, Viewer } from "../../api/types.gen";
+import type { Agent, ChannelMember, ChannelMembers, Login, Script, Viewer } from "../../api/types.gen";
 import { agentsQ, isComputer, useApps, useMachines, useMe, useTrusted } from "../../data";
 import { t, useLang } from "../../i18n";
 import { useMachine } from "../../machines";
@@ -396,19 +396,34 @@ function InviteBody({ id, done }: { id: string; done: () => void }) {
   const loginsOf = (app: string) => (d?.logins ?? []).filter((l) => l.app === app);
   const idsOf = (app: string) => loginsOf(app).map((l) => l.id);
   const setPeople = (p: string[]) => run(() => api.setPeople(id, p));
+  // A basic login (docs/api.md "身份"): in by the channels it is given, which the people follow
+  // (its own name in them; 全部 does not bring it in, nor is it gathered into 全部). Its row is
+  // that: checked while it enters this channel, a press giving or taking the channel (the class
+  // route, as its detail in 管理 does); none where it may not be given (an agent's own session).
+  const basic = new Set((d?.logins ?? []).filter((l) => l.class === "basic").map((l) => loginOf(l.app, l.id)));
+  const apart = (m: string) => basic.has(m);
+  const grantable = !!useList()?.find((x) => x.id === id)?.grantable;
+  const enters = (l: Login) => !!l.channels?.includes(id);
+  const entry = (l: Login) =>
+    void api.setClass(l.id, "basic", enters(l) ? (l.channels ?? []).filter((c) => c !== id) : [...(l.channels ?? []), id]).then(
+      () => qc.invalidateQueries({ queryKey: ["apps"] }),
+      (e) => toast(t("err.action"), { error: true, description: errText(e) }),
+    );
+  const shown = (app: string) => loginsOf(app).filter((l) => !apart(loginOf(app, l.id)) || grantable);
+  const isIn = (app: string, l: Login) => (apart(loginOf(app, l.id)) ? enters(l) : hasLogin(people, app, l.id, apart));
   // What wakes the one added (kumo, 2026-11-25): the channel's first agent, only the one adding
   // it; one added after, only its @. As the panel opens; a press changes it.
   const [picked, setWake] = useState<Wake | null>(null);
   const wake: Wake = picked ?? ((members?.members ?? []).some((m) => m.session) ? "at" : "self");
   const loginRows = (app: string) => (
     <>
-      <Menu.Item closeOnClick={false} disabled={members?.me === appAll(app)} onClick={() => setPeople(pressApp(people, ids, idsOf, app, members?.me))} className={ITEM}>
+      <Menu.Item closeOnClick={false} disabled={members?.me === appAll(app)} onClick={() => setPeople(pressApp(people, ids, idsOf, app, members?.me, apart))} className={ITEM}>
         {check(hasApp(people, app))}
         <span className="flex-1 font-medium">{t("channel.everyone")}</span>
       </Menu.Item>
-      {loginsOf(app).map((l) => (
-        <Menu.Item key={l.id} closeOnClick={false} disabled={members?.me === loginOf(app, l.id)} onClick={() => setPeople(pressLogin(people, ids, idsOf, app, l.id, members?.me))} className={ITEM}>
-          {check(hasLogin(people, app, l.id))}
+      {shown(app).map((l) => (
+        <Menu.Item key={l.id} closeOnClick={false} disabled={members?.me === loginOf(app, l.id)} onClick={() => (apart(loginOf(app, l.id)) ? entry(l) : setPeople(pressLogin(people, ids, idsOf, app, l.id, members?.me, apart)))} className={ITEM}>
+          {check(isIn(app, l))}
           <Avatar src={l.avatar} name={l.name} size={16} />
           <span className="min-w-0 flex-1 truncate">{l.name}</span>
         </Menu.Item>
@@ -428,7 +443,7 @@ function InviteBody({ id, done }: { id: string; done: () => void }) {
           <>
             {apps.map((a) => {
             const name = a.web ? t("term.panel") : a.name;
-            const now = hasApp(people, a.id) ? t("channel.everyone") : String(loginsOf(a.id).filter((l) => hasLogin(people, a.id, l.id)).length || "");
+            const now = hasApp(people, a.id) ? t("channel.everyone") : String(shown(a.id).filter((l) => isIn(a.id, l)).length || "");
             const icon = <Avatar src={a.avatar} name={a.name} size={16} type={a.type} host={!!a.host} />;
             return (
               <Sub key={a.id} icon={icon} label={name} now={now} i={0} bare>
