@@ -33,7 +33,7 @@ import { fromSatori, PLACE_DRAG, SESSION_DRAG, sourceOf, withDevice, yours, type
 import { shownAs } from "../files";
 import { Gallery } from "../gallery";
 import { shotsOf, type Said } from "../gallery-lib";
-import { Assistant, Attached, clock, Compaction, Letter, Line, MsgRow, Pending, Run, RunLine, When, YouBubble } from "../said";
+import { Assistant, Attached, clock, Compaction, Letter, Line, MsgRow, Pending, Run, RunLine, When, whenOf, YouBubble } from "../said";
 import { ShellRuns } from "../shell";
 import { Stick, toEnd } from "../stick";
 import { justMade } from "./adding";
@@ -781,7 +781,6 @@ export const GroupView = memo(function GroupView({ g, channel, agents, who, reco
               key={m.n}
               time={m.time}
               n={m.n}
-              tail={m !== msgs[0] || g.bare}
               data-seq={m.n}
               // Its own time and number beside it, over it; the first's are on the head (When lead).
               data-lead={m === msgs[0] && !g.bare ? "" : undefined}
@@ -806,7 +805,7 @@ export const GroupView = memo(function GroupView({ g, channel, agents, who, reco
               {said && m.kind !== "error" && m.kind !== "ask" && (
                 <Foldable scope={channel} id={`m${m.n}`} auto={!seen && (((fold?.(m) ?? false) && longWords(w.words)) || (old?.(m) ?? false))} lines={linesOf(w.words)}>
                   {(wrap) => (
-                    <Copyable copy={withForwards(w.words, w.forwards)} quote={quote && (() => quote(m))} act={m.kind === "error" || m.kind === "ask" ? undefined : { channel, seq: m.n, may }}>
+                    <Copyable copy={withForwards(w.words, w.forwards)} when={whenOf(m)} quote={quote && (() => quote(m))} act={m.kind === "error" || m.kind === "ask" ? undefined : { channel, seq: m.n, may }}>
                       {wrap(
                         <>
                           <Assistant b={blockFor(m, agents)} session={m.input ? channel : a.session} draft={seen ? { live: !!m.writing } : undefined} />
@@ -837,7 +836,7 @@ function PersonLine({ m, a, bare, channel, who, call, may, quote, quoted, old, j
     <div data-seq={m.n}>
       <Foldable scope={channel} id={`m${m.n}`} auto={old?.(m) ?? false} lines={linesOf(w.words)}>
         {(wrap) => (
-          <Copyable copy={withForwards(w.words, w.forwards)} quote={quote && (() => quote(m))} act={{ channel, seq: m.n, may, side: by.mine ? "right" : "left" }}>
+          <Copyable copy={withForwards(w.words, w.forwards)} when={whenOf(m)} quote={quote && (() => quote(m))} act={{ channel, seq: m.n, may, side: by.mine ? "right" : "left" }}>
             {by.who.kind === "letter" ? (
               <Letter
                 src={by.who}
@@ -890,7 +889,7 @@ function ScriptGroup({ msgs, bare, channel, agents, quote, quoted, old, jump }: 
         {msgs.map((m) => {
           const w = msgWords(m);
           return (
-            <RunLine key={m.n} time={m.time} n={m.n} tail={m !== msgs[0] || bare} data-seq={m.n} data-lead={m === msgs[0] && !bare ? "" : undefined} className="group/line relative">
+            <RunLine key={m.n} time={m.time} n={m.n} data-seq={m.n} data-lead={m === msgs[0] && !bare ? "" : undefined} className="group/line relative">
               {m.quote !== undefined && (
                 <div className="mb-1">
                   <Quoted n={m.quote} q={quoted(m.quote)} channel={channel} jump={jump} />
@@ -898,7 +897,7 @@ function ScriptGroup({ msgs, bare, channel, agents, quote, quoted, old, jump }: 
               )}
               <Foldable scope={channel} id={`m${m.n}`} auto={old?.(m) ?? false} lines={linesOf(w.words)}>
                 {(wrap) => (
-                  <Copyable copy={withForwards(w.words, w.forwards)} quote={quote && (() => quote(m))} act={{ channel, seq: m.n, may: !!quote }}>
+                  <Copyable copy={withForwards(w.words, w.forwards)} when={whenOf(m)} quote={quote && (() => quote(m))} act={{ channel, seq: m.n, may: !!quote }}>
                     {wrap(
                       <>
                         <Assistant b={blockFor(m, agents)} session={channel} />
