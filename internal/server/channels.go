@@ -1208,7 +1208,8 @@ func (s *Server) bareChannel(id string) (api.Session, bool) {
 
 func (s *Server) bareRow(c store.Channel) api.Session {
 	row := api.Session{ID: c.ID, Cwd: c.Cwd, Machine: c.Machine, Title: c.Name, Status: api.StatusIdle, Bare: true,
-		UpdatedAt: max(c.Created, s.st.ChannelTouched(c.ID))}
+		UpdatedAt: max(c.Created, s.st.ChannelTouched(c.ID)), DM: s.isDM(c.ID)}
+	row.Grantable = s.grantable(c.ID) // the class route's own test (basic.go)
 	// Its last words under its name in the list, as a session's are (kumo, 2026-11-16: an
 	// agent's reply there was not shown): who said them, what.
 	if m, ok := s.ch.Latest(c.ID); ok {

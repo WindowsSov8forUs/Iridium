@@ -60,6 +60,21 @@ func TestClassRoute(t *testing.T) {
 		l.want(400, "socket", "PUT", path, api.SetClass{Class: api.ClassBasic, Channels: bad}, nil)
 	}
 	l.want(400, "socket", "PUT", path, api.SetClass{Class: "admin"}, nil)
+	// The list marks what may be given: A, not an agent's session, not two people's channel.
+	var dm struct {
+		Channel string `json:"channel"`
+	}
+	if code, raw := w.do('T', "POST", "/v1/internal/dm", []byte(`{"user":"local"}`), ""); code != 200 || json.Unmarshal([]byte(raw), &dm) != nil {
+		t.Fatalf("dm: %d %s", code, raw)
+	}
+	l.want(400, "socket", "PUT", path, api.SetClass{Class: api.ClassBasic, Channels: []string{dm.Channel}}, nil)
+	row := map[string]api.Session{}
+	for _, ss := range l.sessions("socket") {
+		row[ss.ID] = ss
+	}
+	if !row[w.a].Grantable || row[w.a].DM || row[w.helperA].Grantable || !row[dm.Channel].DM || row[dm.Channel].Grantable {
+		t.Errorf("the list's marks: A %+v, its agent %+v, two people's %+v", row[w.a].Grantable, row[w.helperA].Grantable, row[dm.Channel])
+	}
 	if got := w.l.s.loginTrustOf(w.guest).channels; len(got) != 2 {
 		t.Fatalf("a refused change changed it: %v", got)
 	}

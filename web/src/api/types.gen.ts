@@ -153,6 +153,12 @@ export interface Session {
    */
   bare?: boolean;
   /**
+   * DM: a channel of two people (docs/channels.md "私聊"). Grantable: one a basic login may be
+   * given (PUT …/class takes these alone): a channel of its own, not two people's.
+   */
+  dm?: boolean;
+  grantable?: boolean;
+  /**
    * Agents: of a session whose channel has several agents (docs/channels.md), all of them in
    * the order they joined, itself first. In: the channels it is in beside its own. Spawned:
    * where it was started, if for a channel.
