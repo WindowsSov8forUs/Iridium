@@ -1948,6 +1948,10 @@ export interface DirListing {
    * the entries are only paths leading to open directories.
    */
   open: boolean;
+  /**
+   * ReadOnly: this user may not make anything in it (kumo, 2026-11-30: 新建 greyed there).
+   */
+  readOnly?: boolean;
 }
 /**
  * Copy copies a file (local ir only): POST /v1/internal/files/copy streams CopyProgress lines.

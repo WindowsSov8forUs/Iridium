@@ -618,6 +618,8 @@ export const en: Dict = {
   "err.effort": "Failed to change the thinking effort",
   "err.ultracode": "Failed to switch UltraCode",
   "err.feature": "Failed to switch {name}",
+  "err.noPermission": "No permission",
+  "err.exists": "Already exists",
   "err.mkdir": "Failed to create the folder",
   "err.newSession": "Failed to start the session",
   "err.upload": "Some files failed to upload",

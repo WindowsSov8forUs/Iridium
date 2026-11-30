@@ -58,6 +58,14 @@ function parent(dir: string) {
   return /^[A-Za-z]:$/.test(up) ? up + "/" : up;
 }
 
+/** Why a folder was not made, in a few words: the usual ones by the server's code, else its words. */
+function mkdirWhy(e: unknown): string {
+  const code = e instanceof ApiError ? (e.body as { code?: string } | undefined)?.code : undefined;
+  if (code === "no_permission" || code === "outside" || (e instanceof ApiError && e.status === 403)) return t("err.noPermission");
+  if (code === "exists" || (e instanceof ApiError && e.status === 409)) return t("err.exists");
+  return errText(e);
+}
+
 /** Ancestor paths from root to dir for the breadcrumb buttons, stopping at parent()'s root. */
 function pathTrail(dir: string) {
   const parts: string[] = [];
@@ -76,7 +84,7 @@ export default function FileBrowser({ machine: initialMachine, path: initialPath
   const [typed, setTyped] = useState<string | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
   const folders = useQuery(filesQ(machine, path));
-  const canCreate = !!folders.data?.path && folders.data.open;
+  const canCreate = !!folders.data?.path && folders.data.open && !folders.data.readOnly;
   // Derive the open file from the listing so a refresh picks up a new version or drops a deleted
   // file; if a refresh fails, the last listing stays cached so the open preview is kept.
   const file = useMemo(() => selected ? folders.data?.entries.find((entry) => entry.name === selected && entry.type === "file") : undefined, [folders.data, selected]);
@@ -127,7 +135,7 @@ export default function FileBrowser({ machine: initialMachine, path: initialPath
       .mkdir({ path: dir, name, ...(machine ? { machine } : {}) })
       .then(
         () => (void queryClient.invalidateQueries({ queryKey: ["browse-files", machine] }), visit(join(dir, name))),
-        (e) => toast(t("err.mkdir"), { error: true, description: errText(e) }),
+        (e) => toast(t("err.mkdir"), { error: true, description: mkdirWhy(e) }),
       )
       .finally(() => setMaking(false));
   };

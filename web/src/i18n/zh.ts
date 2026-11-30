@@ -618,6 +618,8 @@ export const zh = {
   "err.effort": "切换思考强度失败",
   "err.ultracode": "切换 UltraCode 失败",
   "err.feature": "切换 {name} 失败",
+  "err.noPermission": "无权限",
+  "err.exists": "已存在",
   "err.mkdir": "创建文件夹失败",
   "err.newSession": "创建会话失败",
   "err.upload": "部分文件上传失败",
