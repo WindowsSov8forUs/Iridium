@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/go-webauthn/webauthn/webauthn"
 	"github.com/kumoSleeping/iridium/internal/api"
 	"github.com/kumoSleeping/iridium/internal/gate"
 	"github.com/kumoSleeping/iridium/internal/satori"
@@ -722,6 +723,30 @@ func TestBasicNeedsStream(t *testing.T) {
 		}
 		if len(ns.Pending) == 1 {
 			break
+		}
+	}
+}
+
+// The public list gives a login its own passkeys' count (no one else's).
+func TestOwnPasskeysListed(t *testing.T) {
+	t.Parallel()
+	w := newTrustWorld(t)
+	l := w.l
+	pk := []webapp.Passkey{{Credential: webauthn.Credential{ID: []byte("k1")}}, {Credential: webauthn.Credential{ID: []byte("k2")}}}
+	if err := l.s.st.Web().Apply(webapp.Change{Creds: []webapp.Cred{{Login: w.guest, Passkeys: pk}, {Login: w.kumo, Passkeys: pk[:1]}}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.s.SetPublicOrigin("https://ir.example.com"); err != nil { // ir_web again, from the store
+		t.Fatal(err)
+	}
+	var as api.Apps
+	w.get('B', "/v1/internal/apps", &as)
+	for _, lg := range as.Logins {
+		switch {
+		case lg.ID == w.guest && lg.Passkeys != 2:
+			t.Errorf("its own: %+v", lg)
+		case lg.ID == w.kumo && lg.Passkeys != 0:
+			t.Errorf("another's: %+v", lg)
 		}
 	}
 }

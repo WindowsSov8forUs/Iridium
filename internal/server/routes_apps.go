@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -261,9 +262,18 @@ func (s *Server) apps(w http.ResponseWriter, r *http.Request) {
 			CreatedAt: ms(i.CreatedAt), ExpiresAt: ms(i.ExpiresAt)})
 	}
 	if c := callerOf(r); !s.manager(c) {
+		full := out
 		out = publicApps(out)
 		if !s.trusted(c) {
 			out = s.sharedApps(c, out)
+		}
+		// Its own row with its passkeys' count, as the whole list has it.
+		for i, l := range out.Logins {
+			if c.Web() && l.App == gate.WebApp && l.ID == c.Login {
+				if j := slices.IndexFunc(full.Logins, func(x api.Login) bool { return x.App == l.App && x.ID == l.ID }); j >= 0 {
+					out.Logins[i].Passkeys = full.Logins[j].Passkeys
+				}
+			}
 		}
 	}
 	reply(w, http.StatusOK, out)
