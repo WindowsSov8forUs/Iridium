@@ -108,3 +108,9 @@ func (s *Store) AppIDs() (map[string]bool, error) {
 	}
 	return out, rows.Err()
 }
+
+// HasMachine reports whether terminal's executor has ever connected.
+func (s *Store) HasMachine(terminal string) bool {
+	var n int
+	return s.db.QueryRow(`SELECT 1 FROM machines WHERE terminal = ?`, terminal).Scan(&n) == nil
+}

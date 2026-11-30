@@ -411,6 +411,9 @@ var schema = []string{
 	`CREATE TABLE IF NOT EXISTS favorite_colors (member TEXT PRIMARY KEY, color TEXT NOT NULL);`,
 	// 50: the name each member gave its favorites' folder ("" or none: 收藏; kumo, 2026-11-26).
 	`CREATE TABLE IF NOT EXISTS favorite_names (member TEXT PRIMARY KEY, name TEXT NOT NULL);`,
+	// 51: trusted and basic in place of permissions (docs/api.md "身份", kumo, 2026-11-30); the
+	// scopes and agent lists (logins.perms, apps.perms) are no longer read.
+	trustSchema,
 }
 
 // idleConns is how many connections to the database are kept open while unused.

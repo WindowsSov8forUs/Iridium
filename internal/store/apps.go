@@ -71,6 +71,39 @@ const appsSchema = `ALTER TABLE logins RENAME TO web_sessions;
 	DELETE FROM push_subscriptions WHERE terminal <> 'local'
 		AND terminal NOT IN (SELECT id FROM logins WHERE app = 'ir_web');`
 
+// trustSchema is migration 51 (docs/api.md "身份", kumo, 2026-11-30): no scopes or agent lists,
+// two classes of people instead.
+//
+//   - A login of ir_web is trusted or basic (class); every one there is trusted. A new row is
+//     basic till the server says otherwise (its invite's class, as the login joins).
+//   - A basic login enters only its channels (login_channels).
+//   - An app is trusted when it was given all (or nothing, as one paired before 0.2); one given
+//     less is not, and enters only the channels whose people name it or its logins.
+//   - A computer's owner is kept (it was in memory only, lost at each start): the first login of
+//     ir_web for every computer there, who approved it not being known.
+//   - An invite not yet taken that gave less than all goes (what it would give is no more); the
+//     rest make trusted logins.
+const trustSchema = `ALTER TABLE logins ADD COLUMN class TEXT NOT NULL DEFAULT 'basic';
+	UPDATE logins SET class = 'trusted' WHERE app = 'ir_web';
+	CREATE TABLE IF NOT EXISTS login_channels (
+		login   TEXT NOT NULL,
+		channel TEXT NOT NULL,
+		PRIMARY KEY (login, channel)
+	);
+	CREATE INDEX IF NOT EXISTS login_channels_channel ON login_channels (channel);
+	ALTER TABLE apps ADD COLUMN owner TEXT NOT NULL DEFAULT '';
+	UPDATE apps SET owner = IFNULL((SELECT id FROM logins WHERE app = 'ir_web' AND approved_at IS NOT NULL
+			ORDER BY created_at, id LIMIT 1), '')
+		WHERE type = 'computer' OR id IN (SELECT terminal FROM machines);
+	ALTER TABLE apps ADD COLUMN trusted INTEGER NOT NULL DEFAULT 0;
+	UPDATE apps SET trusted = 1 WHERE perms = '' OR NOT json_valid(perms)
+		OR (EXISTS (SELECT 1 FROM json_each(apps.perms, '$.agents') WHERE value = '*')
+			AND EXISTS (SELECT 1 FROM json_each(apps.perms, '$.scope') WHERE value = '*'));
+	DELETE FROM invites WHERE login = '' AND perms <> '' AND json_valid(perms) AND json_type(perms, '$._perms') = 'object'
+		AND NOT (EXISTS (SELECT 1 FROM json_each(invites.perms, '$._perms.agents') WHERE value = '*')
+			AND EXISTS (SELECT 1 FROM json_each(invites.perms, '$._perms.scope') WHERE value = '*'));
+	UPDATE invites SET perms = '{"class":"trusted"}' WHERE login = '';`
+
 // Gate is the store as the core's (package gate's) Store: apps and the logins of ir_web.
 func (s *Store) Gate() gate.Store { return gateStore{s} }
 
@@ -98,9 +131,9 @@ func fromNanos(n int64) time.Time {
 
 func (g gateStore) Load() (gate.State, error) {
 	st := gate.State{Endpoints: []gate.Endpoint{}}
-	rows, err := g.s.db.Query(`SELECT id, name, kind, type, token_hash, avatar, avatar_version, created_at, last_seen_at, approved_at FROM (
-			SELECT id, name, 'channel' AS kind, type, IFNULL(token_hash, '') AS token_hash, avatar, avatar_version, created_at, last_seen_at, 0 AS approved_at FROM apps
-			UNION ALL SELECT id, name, 'panel', '', '', avatar, avatar_version, created_at, last_active, IFNULL(approved_at, 0) FROM logins WHERE app = ?
+	rows, err := g.s.db.Query(`SELECT id, name, kind, type, owner, token_hash, avatar, avatar_version, created_at, last_seen_at, approved_at FROM (
+			SELECT id, name, 'channel' AS kind, type, owner, IFNULL(token_hash, '') AS token_hash, avatar, avatar_version, created_at, last_seen_at, 0 AS approved_at FROM apps
+			UNION ALL SELECT id, name, 'panel', '', '', '', avatar, avatar_version, created_at, last_active, IFNULL(approved_at, 0) FROM logins WHERE app = ?
 		) ORDER BY created_at, id`, gate.WebApp)
 	if err != nil {
 		return st, err
@@ -109,7 +142,7 @@ func (g gateStore) Load() (gate.State, error) {
 	for rows.Next() {
 		var e gate.Endpoint
 		var created, seen, approved int64
-		if err := rows.Scan(&e.ID, &e.Name, &e.Kind, &e.Type, &e.TokenHash, &e.Avatar, &e.AvatarVersion, &created, &seen, &approved); err != nil {
+		if err := rows.Scan(&e.ID, &e.Name, &e.Kind, &e.Type, &e.Owner, &e.TokenHash, &e.Avatar, &e.AvatarVersion, &created, &seen, &approved); err != nil {
 			return st, err
 		}
 		e.CreatedAt, e.LastSeenAt, e.ApprovedAt = fromNanos(created), fromNanos(seen), fromNanos(approved)
@@ -119,7 +152,8 @@ func (g gateStore) Load() (gate.State, error) {
 }
 
 // Apply is one transaction: the deletions, then the upserts. An app or login deleted takes its
-// permissions, and an app its logins, with it; a login of ir_web its passkeys (in its row).
+// permissions and channels, and an app its logins, with it; a login of ir_web its passkeys (in its
+// row).
 func (g gateStore) Apply(c gate.Change) error {
 	return g.s.Tx(func(tx *sql.Tx) error {
 		for _, id := range c.DeleteEndpoints {
@@ -127,6 +161,7 @@ func (g gateStore) Apply(c gate.Change) error {
 				`DELETE FROM apps WHERE id = ?1`,
 				`DELETE FROM logins WHERE app = ?1 OR (app = 'ir_web' AND id = ?1)`,
 				`DELETE FROM permissions WHERE terminal = ?1`,
+				`DELETE FROM login_channels WHERE login = ?1`,
 			} {
 				if _, err := tx.Exec(q, id); err != nil {
 					return err
@@ -150,12 +185,12 @@ func (g gateStore) Apply(c gate.Change) error {
 				if e.TokenHash != "" {
 					token = e.TokenHash
 				}
-				_, err = tx.Exec(`INSERT INTO apps (id, name, type, token_hash, avatar, avatar_version, created_at, last_seen_at)
-					VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-					ON CONFLICT (id) DO UPDATE SET name = excluded.name, type = excluded.type, token_hash = excluded.token_hash,
-						avatar = excluded.avatar, avatar_version = excluded.avatar_version, created_at = excluded.created_at,
-						last_seen_at = excluded.last_seen_at`,
-					e.ID, e.Name, e.Type, token, e.Avatar, e.AvatarVersion, nanos(e.CreatedAt), nanos(e.LastSeenAt))
+				_, err = tx.Exec(`INSERT INTO apps (id, name, type, owner, token_hash, avatar, avatar_version, created_at, last_seen_at)
+					VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+					ON CONFLICT (id) DO UPDATE SET name = excluded.name, type = excluded.type, owner = excluded.owner,
+						token_hash = excluded.token_hash, avatar = excluded.avatar, avatar_version = excluded.avatar_version,
+						created_at = excluded.created_at, last_seen_at = excluded.last_seen_at`,
+					e.ID, e.Name, e.Type, e.Owner, token, e.Avatar, e.AvatarVersion, nanos(e.CreatedAt), nanos(e.LastSeenAt))
 			}
 			if err != nil {
 				return err

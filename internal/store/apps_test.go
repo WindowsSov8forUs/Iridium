@@ -185,22 +185,34 @@ func TestMigrateToApps(t *testing.T) {
 	if box.Kind != gate.KindChannel || box.Type != "computer" || box.AvatarVersion != "av2" {
 		t.Errorf("box: %+v", box)
 	}
-	// Invites: the --owner one carries Claude as its perms; the setup link is still one.
+	// Invites (51): the --owner one (Claude's, 26) and the plain one make trusted logins; the
+	// setup link is still one.
 	inv := map[string]webapp.Invite{}
 	for _, i := range wst.Invites {
 		inv[i.ID] = i
 	}
-	var perms struct {
-		ClaudeOwner struct {
-			By string `json:"by"`
-			At int64  `json:"at"`
-		} `json:"claudeOwner"`
+	for _, id := range []string{f.Owner, f.Plain} {
+		if string(inv[id].Perms) != `{"class":"trusted"}` {
+			t.Errorf("invite %s: %s", id, inv[id].Perms)
+		}
 	}
-	if err := json.Unmarshal(inv[f.Owner].Perms, &perms); err != nil || perms.ClaudeOwner.By != "local" || perms.ClaudeOwner.At != f.T0.UnixMilli() {
-		t.Errorf("owner invite's perms %s: %v", inv[f.Owner].Perms, err)
-	}
-	if inv[f.Plain].Perms != nil || !inv["setup"].Setup || inv[f.Owner].Name != "phone" {
+	if !inv["setup"].Setup || inv[f.Owner].Name != "phone" {
 		t.Errorf("invites: %+v", inv)
+	}
+	// Trust (51): the logins of ir_web trusted, the apps given all trusted, the computer the first
+	// login's.
+	for _, id := range []string{f.Mac, f.Pad} {
+		if c, err := s.LoginClass(id); err != nil || c != ClassTrusted {
+			t.Errorf("%s's class: %q %v", id, c, err)
+		}
+	}
+	for _, id := range []string{f.QQ, f.Box} {
+		if ok, err := s.AppTrusted(id); err != nil || !ok {
+			t.Errorf("%s not trusted: %v", id, err)
+		}
+	}
+	if box.Owner != f.Mac || qq.Owner != "" {
+		t.Errorf("owners: box %q, qq %q", box.Owner, qq.Owner)
 	}
 	if len(wst.Sessions) != 1 || wst.Sessions[0].Login != f.Mac {
 		t.Errorf("web sessions: %+v", wst.Sessions)
