@@ -818,7 +818,7 @@ export function ModelList({ models, value, pickModel, levels, level, setEffort, 
     <>
       {/* The models scroll inside, the foot stays; as high as there is room above, short of the
           top by 40px, at most 640px (the user, 2026-11-06). */}
-      <Scrolled bar={phone} className={cn("-mr-1 min-h-0 pr-1", phone && "max-h-[calc(min(480px,50dvh)-9.5rem)] shrink-0 touch-pan-y")}>
+      <Scrolled bar={phone} className={cn("-m-1.5 min-h-0 p-1.5", phone && "max-h-[calc(min(480px,50dvh)-9.5rem)] shrink-0 touch-pan-y")}>
         <Menu.RadioGroup value={value} onValueChange={(x) => pickModel(x as string)} className="g-stagger flex flex-col">
           {models.map((m, i) => (
             <Fragment key={m.value}>
