@@ -169,12 +169,15 @@ func TestChannelOfSeveral(t *testing.T) {
 		t.Errorf("the default as named: %+v, pick %q, model %q", m, first.Pick, first.Model)
 	}
 	// An agent that names no default: the model its kind last ran there, listed or not; the
-	// level one given none ran at. Kept choices from before, still listing "default": merged.
+	// level last picked for each model, by the id it ran as or its value; the level kept
+	// before for the kind as a whole is not read. Kept choices from before, still listing
+	// "default": merged.
 	_ = l.s.st.Keep(session.RanKey(api.AgentDsh, ""), "pro")
-	_ = l.s.st.Keep(session.RanEffortKey(api.AgentDsh, ""), "high")
+	_ = l.s.st.Keep(session.EffortKey(api.AgentDsh, "", "pro"), "high")
+	_ = l.s.st.Keep("ran-effort:dsh:", "low")
 	var ran api.AgentChoices
 	l.want(200, "web", "GET", "/v1/internal/agents/dsh/choices", nil, &ran)
-	if ran.Ran != "pro" || ran.Effort != "high" || len(ran.Models) != 2 || ran.Models[0].Value != "pro" {
+	if ran.Ran != "pro" || len(ran.Picked) != 1 || ran.Picked["pro"] != "high" || len(ran.Models) != 2 || ran.Models[0].Value != "pro" {
 		t.Errorf("the model last ran: %+v", ran)
 	}
 	_ = l.s.st.Keep(choicesKey(api.AgentDsh, ""), `{"models":[{"value":"default","name":"Default","resolved":"flash-1"},{"value":"flash","name":"Flash","resolved":"flash-1"}],"efforts":[]}`)

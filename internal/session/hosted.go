@@ -186,9 +186,12 @@ type Hosted struct {
 	// next: the session it goes on in, once taken up, for the open page to follow.
 	clearedTo, next string
 
-	effort        string
-	preset        string        // the agent preset set for it (dsh); "": the agent's default
-	effortNow     string        // the level the agent says it runs at
+	effort    string
+	preset    string // the agent preset set for it (dsh); "": the agent's default
+	effortNow string // the level the agent says it runs at
+	// effortPick: a level a person picked (Create's, SetEffort's), kept as the model's it runs
+	// (EffortKey) once that is known; the level the agent says it runs at is never kept.
+	effortPick    string
 	ultracode     *bool         // set for it (Claude); nil: never set
 	applied       agent.Applied // what the process said it applies, last read; none once it ends
 	appliedRead   bool          // the process answered get_settings, Known or not (none: ultracode cannot be had)
@@ -1418,20 +1421,23 @@ func (h *Hosted) readApplied(proc int) {
 }
 
 // RanKey is where the model the sessions of kind at machine last ran is kept (Store.Kept), for
-// what a new one of an agent that names no default is expected to run; RanEffortKey, the level
-// one with no model and no effort set last ran at.
+// what a new one of an agent that names no default is expected to run.
 func RanKey(kind api.Agent, machine string) string { return "ran:" + string(kind) + ":" + machine }
 
-func RanEffortKey(kind api.Agent, machine string) string {
-	return "ran-effort:" + string(kind) + ":" + machine
+// EffortKey is where the level last picked for model (the id the agent runs it as) of kind at
+// machine is kept: the effort a new session of that model is offered (AgentChoices.Picked). Per
+// model (otae, 2026-11-30: Fable set to medium made every later Opus start at medium); the
+// "ran-effort:<kind>:<machine>" kept before, an unset session's own level, is not read.
+func EffortKey(kind api.Agent, machine, model string) string {
+	return "effort:" + string(kind) + ":" + machine + ":" + model
 }
 
-// ranLocked keeps, when run, the model h runs now as its kind's last (RanKey), and its level if
-// neither was set for it.
+// ranLocked keeps, when run, the model h runs now as its kind's last (RanKey), and a level a
+// person picked for it since (effortPick) as that model's (EffortKey).
 func (h *Hosted) ranLocked() func() {
-	st, kind, machine, model, level := h.m.o.Store, h.meta.Agent, h.meta.Machine, h.model, ""
-	if (h.meta.Model == "" || h.meta.Model == "default") && h.effort == "" {
-		level = h.effortNow
+	st, kind, machine, model, pick := h.m.o.Store, h.meta.Agent, h.meta.Machine, h.model, ""
+	if model != "" && model != "default" {
+		pick, h.effortPick = h.effortPick, ""
 	}
 	return func() {
 		if st == nil || model == "" || model == "default" {
@@ -1440,8 +1446,8 @@ func (h *Hosted) ranLocked() func() {
 		if key := RanKey(kind, machine); st.Kept(key) != model {
 			_ = st.Keep(key, model)
 		}
-		if key := RanEffortKey(kind, machine); level != "" && st.Kept(key) != level {
-			_ = st.Keep(key, level)
+		if key := EffortKey(kind, machine, model); pick != "" && st.Kept(key) != pick {
+			_ = st.Keep(key, pick)
 		}
 	}
 }

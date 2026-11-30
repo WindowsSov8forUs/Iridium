@@ -5,6 +5,7 @@
 // one over another (the user, 2026-11-06); the popovers still say them.
 import { Menu } from "@base-ui/react/menu";
 import { Popover } from "@base-ui/react/popover";
+import { useQueryClient } from "@tanstack/react-query";
 import { Check, ChevronDown, ChevronRight, Workflow } from "lucide-react";
 import { useQuery } from "../api/query";
 import { Fragment, useLayoutEffect, useRef, useState, type CSSProperties, type MouseEvent, type ReactNode } from "react";
@@ -17,7 +18,7 @@ import { t, useLang } from "../i18n";
 import { useContextState } from "../store";
 import { errText, toast } from "../toast";
 import { agentName, ago, cn, PHONE, PopSurface, Tip, tokens as tok, useLongPress, useMedia, useMinute, MenuPortal } from "../ui";
-import { choicesQ, rememberEffort } from "./choices";
+import { choicesQ, notePicked } from "./choices";
 import { EffortSlider, levelName, noteLevelNames } from "./effort";
 import { hasMark, ModeMark, modeName } from "../modes";
 import { openUsage } from "../route";
@@ -498,10 +499,8 @@ function Scrolled({ className, bar, children }: { className?: string; bar?: bool
   );
 }
 
-/** ran: the model its kind last ran there, for an agent that names no default; effortOwn: the
- *  level a session given no effort ran at with the default model (AgentChoices, for a session
- *  whose agent has said nothing yet). */
-type ModelOf = Pick<LiveSession, "agent" | "model" | "pick" | "models" | "efforts" | "effort" | "effortNow"> & { ran?: string; effortOwn?: string };
+/** ran: the model its kind last ran there, for an agent that names no default. */
+type ModelOf = Pick<LiveSession, "agent" | "model" | "pick" | "models" | "efforts" | "effort" | "effortNow"> & { ran?: string };
 
 /** What the model key shows, from the session's state (want: a model just picked, not yet in it).
  *  No model is called "default" (the user, 2026-11-16): def is the one the agent runs with none
@@ -533,9 +532,9 @@ export function modelView(s: ModelOf, want?: string | null) {
   const value = cur?.value ?? pick;
   const levels = cur?.efforts?.length ? cur.efforts : cur?.noEffort ? [] : (s.efforts ?? []);
   const takes = (l?: string) => (l && (!levels.length || levels.includes(l)) ? l : "");
-  // The level set, while this model takes it; else the one the agent says it runs at; before it
-  // says, the one its kind runs the default model at.
-  const level = takes(s.effort) || s.effortNow || (cur && cur === def ? takes(s.effortOwn) : "");
+  // The level set, while this model takes it; else the one the agent says it runs at (before it
+  // says: not known; the level an earlier one said is not taken for it, otae, 2026-11-30).
+  const level = takes(s.effort) || s.effortNow || "";
   return { models, cur, def, name, value, levels, level };
 }
 
@@ -676,6 +675,7 @@ export function featKeys(keys: AttachedKey[], press: (next: AttachedKey, want: R
  *  wants is shown at once, till the session says it is so. */
 export function useModelMenu(s: LiveSession) {
   const lang = useLang();
+  const qc = useQueryClient();
   // A model just picked: the row shown, and what was sent for it ("": the agent's own).
   const [want, setWant] = useState<{ value: string; sent: string } | null>(null);
   // A key pressed shows at once, till the session says it is so (or the press failed).
@@ -696,7 +696,7 @@ export function useModelMenu(s: LiveSession) {
     return !x || x.pressed === pressWant[p];
   });
   if (reached.length) setPressWant((m) => Object.fromEntries(Object.entries(m).filter(([p]) => !reached.includes(p))));
-  const v = modelView(said || !asked?.models.length ? s : { ...s, models: asked.models, efforts: s.efforts ?? asked.efforts, ran: asked.ran, effortOwn: asked.effort }, want?.value);
+  const v = modelView(said || !asked?.models.length ? s : { ...s, models: asked.models, efforts: s.efforts ?? asked.efforts, ran: asked.ran }, want?.value);
   const { models, levels, level } = v;
   // Not known yet: the agent's name alone, till it says its model.
   const label = v.name || agentName(s.agent);
@@ -714,9 +714,9 @@ export function useModelMenu(s: LiveSession) {
   const setEffort = async (effort: string) => {
     try {
       await api.effort(s.id, effort);
-      // The next of its kind started with it too (kumo, 2026-11-27: set high here, a new Claude
-      // came at medium): not only one picked as it was added.
-      rememberEffort(s.agent, effort);
+      // The next of its model started with it too (kumo, 2026-11-27: set high here, a new Claude
+      // came at medium): not only one picked as it was added; its model's alone (otae, 2026-11-30).
+      notePicked(qc, s.agent, s.model || s.pick || "", effort);
       return true;
     } catch (e) {
       toast(t("err.effort"), { error: true, description: errText(e) });

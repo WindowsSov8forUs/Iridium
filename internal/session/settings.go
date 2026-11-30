@@ -214,8 +214,17 @@ func (m *Manager) SetEffort(ctx context.Context, id, effort string) error {
 	}
 	h.mu.Lock()
 	h.effort = effort
+	if effort != "" {
+		h.effortPick = effort
+	}
 	proc := h.proc
+	// Running on: picked for the model it runs now (a restart, or one not running: once it says).
+	keep := func() {}
+	if live && !restart {
+		keep = h.ranLocked()
+	}
 	h.mu.Unlock()
+	keep()
 	h.publish()
 	if restart {
 		h.restartForMode()

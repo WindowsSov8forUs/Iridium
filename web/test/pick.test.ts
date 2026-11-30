@@ -2,7 +2,9 @@
 // answered with before the server is; a fresh answer kept over it.
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { api } from "../src/api/client";
-import { draftEffort, draftName, lastEffort, rememberEffort } from "../src/chat/choices";
+import { QueryClient } from "@tanstack/react-query";
+import type { AgentChoices } from "../src/api/types.gen";
+import { draftEffort, draftName, notePicked, pickedEffort } from "../src/chat/choices";
 import { choicesQ, defaultFirst, draftDefault } from "../src/chat/channel/pick";
 
 afterEach(() => (localStorage.clear(), vi.restoreAllMocks()));
@@ -62,15 +64,23 @@ describe("remembered starting effort", () => {
     ],
     efforts: ["low", "medium", "high"],
   };
-  test("kept per agent kind in this browser", () => {
-    expect(lastEffort("claude")).toBe("");
-    rememberEffort("claude", "high");
-    expect(lastEffort("claude")).toBe("high");
-    expect(lastEffort("codex")).toBe("");
-    rememberEffort("claude", "medium");
-    expect(lastEffort("claude")).toBe("medium");
-    rememberEffort("claude", "");
-    expect(lastEffort("claude")).toBe("medium");
+  test("each model its own: one picked for Fable leaves Opus's", () => {
+    const fable = { ...asked, models: [...asked.models, { value: "fable", name: "Fable", resolved: "claude-fable-5", efforts: ["low", "medium", "high"] }] };
+    expect(pickedEffort(fable, "")).toBe("");
+    const qc = new QueryClient();
+    const key = ["agent-choices", "claude", "c1", ""];
+    qc.setQueryData<AgentChoices>(key, fable);
+    notePicked(qc, "claude", "claude-fable-5", "medium");
+    const got = qc.getQueryData<AgentChoices>(key);
+    expect([pickedEffort(got, "fable"), pickedEffort(got, "opus"), pickedEffort(got, "")]).toEqual(["medium", "", ""]);
+    // The default (none named) is the model it runs; by its value or the id it resolves to.
+    notePicked(qc, "claude", "", "high");
+    const now = qc.getQueryData<AgentChoices>(key);
+    expect([pickedEffort(now, ""), pickedEffort(now, "claude-opus-5-5"), pickedEffort(now, "fable")]).toEqual(["high", "high", "medium"]);
+    // Another kind's untouched; nothing picked, nothing noted.
+    notePicked(qc, "codex", "", "low");
+    notePicked(qc, "claude", "sonnet", "");
+    expect(qc.getQueryData<AgentChoices>(key)?.picked).toEqual({ fable: "medium", opus: "high" });
   });
   test("sent only when the target model takes that level", () => {
     expect(draftEffort(asked, "", "high")).toBe("high");

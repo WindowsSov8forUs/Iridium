@@ -14,7 +14,7 @@ import { api, ApiError } from "./api/client";
 import type { Agent, HostPersona, Role, RolePatch } from "./api/types.gen";
 import { MainKey } from "./card";
 import { defaultFirst } from "./chat/channel/pick";
-import { choicesQ } from "./chat/choices";
+import { choicesQ, pickedEffort } from "./chat/choices";
 import { validNick } from "./chat/channel/lib";
 import { ModelList, modelView, presetName } from "./chat/meters";
 import { Choose } from "./choose";
@@ -143,7 +143,7 @@ export function RoleFold({ role, gone }: { role: Role; gone: () => void }) {
     }
   };
   const asked = useQuery(choicesQ(role.agent, placeOf(role))).data;
-  const v = modelView({ agent: role.agent, models: asked?.models.length ? asked.models : undefined, efforts: asked?.efforts, pick: role.model, model: role.model, ran: asked?.ran, effortOwn: asked?.effort });
+  const v = modelView({ agent: role.agent, models: asked?.models.length ? asked.models : undefined, efforts: asked?.efforts, pick: role.model, model: role.model, ran: asked?.ran, effort: pickedEffort(asked, role.model ?? "") });
   const presets = asked?.presets?.presets ?? [];
   const head = personaHead(role.persona);
   const drop = () => (setPicture((old) => (old && URL.revokeObjectURL(old), null)), setOpen(""));

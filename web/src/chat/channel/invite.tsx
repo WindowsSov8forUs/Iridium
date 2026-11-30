@@ -25,7 +25,7 @@ import { AGENTS, agentName, cn, Logo, MenuPortal, useLongPress } from "../../ui"
 import { useMembers } from "./gate";
 import { memberError } from "./key";
 import { Deeper, usePages } from "./pages";
-import { choicesQ, draftDefault, draftEffort, draftName, rememberEffort, useLastEffort, type At } from "../choices";
+import { choicesQ, draftDefault, draftEffort, draftName, notePicked, pickedEffort, type At } from "../choices";
 import { CARD_POP, ProfileCard } from "./profilecard";
 import { DraftModels, type Draft } from "./pick";
 import { ahead as figAhead } from "../../splash/engine";
@@ -83,6 +83,7 @@ export function useAdd(id: string, wake?: Wake, done?: () => void) {
     setBusy(as ? `role:${as.role}` : m ? `${m.id}/${agent}` : agent);
     try {
       qc.setQueryData<ChannelMembers>(["members", id], await api.addMember(id, { ...(as ?? { agent, ...(model ? { model } : {}), ...(effort ? { effort } : {}), ...(preset ? { preset } : {}) }), ...(attach ? { attach } : {}), ...(m ? { machine: m.id, cwd: m.home } : {}), ...(wake ? { on: wakeOn(wake, me) } : {}), greet: true }));
+      if (!as) notePicked(qc, agent, model, effort);
       // Added: the panel goes, its menus with it (kumo, 2026-11-25: it stayed over the channel).
       done?.();
     } catch (e) {
@@ -187,7 +188,7 @@ function RoleRow({ role, at, i, off, busy, add, wake, setWake }: { role: Role; a
   const pages = usePages();
   const held = useHeld();
   const asked = useQuery(choicesQ(role.agent, at)).data;
-  const effort = draftEffort(asked, role.model ?? "", useLastEffort(role.agent));
+  const effort = draftEffort(asked, role.model ?? "", pickedEffort(asked, role.model ?? ""));
   const shown = effort ? picked(role, { effort }) : role;
   const addRole = () => add(effort);
   const style = { "--i": i } as CSSProperties;
@@ -250,11 +251,12 @@ function Kind({ id, k, m, lacks, i, off, busy, add, wake, setWake }: { id: strin
   const held = useHeld();
   // Where its models are asked: the channel's own place, or the computer it would run at.
   const at = m ? { machine: m.id } : { channel: id };
-  const remembered = useLastEffort(k);
   const [p, setP] = useState<{ model: string } & Draft>({ model: "" });
-  const effort = p.effort ?? remembered;
   const asked = useQuery({ ...choicesQ(k, at), enabled: !lacks }).data;
   const { send } = draftDefault(asked);
+  // The level set in its menu, else the one last picked for the model (each model its own).
+  const level = (model: string) => p.effort ?? pickedEffort(asked, model);
+  const effort = level(p.model || send);
   const row = (
     <>
       {busy ? <LoaderCircle size={16} className="animate-spin text-ink-3" /> : <Logo agent={k} size={16} />}
@@ -265,9 +267,8 @@ function Kind({ id, k, m, lacks, i, off, busy, add, wake, setWake }: { id: strin
   const cls = cn(ITEM, "data-disabled:opacity-40");
   const plain = () => void add(k, p.model || send, draftEffort(asked, p.model || send, effort), p.preset, undefined, m, p.attach);
   const pick = (x: Draft) => {
-    if (x.effort) rememberEffort(k, x.effort);
     if (x.model !== undefined) {
-      void add(k, x.model, draftEffort(asked, x.model, x.effort ?? effort), p.preset, undefined, m, p.attach);
+      void add(k, x.model, draftEffort(asked, x.model, x.effort ?? level(x.model)), p.preset, undefined, m, p.attach);
       return;
     }
     setP({ ...p, ...x });
@@ -307,13 +308,13 @@ function Kind({ id, k, m, lacks, i, off, busy, add, wake, setWake }: { id: strin
 /** A kind's models as the panel's page (the phone's layout: no menu beside the row): one picked
  *  adds it with that one (add), the effort set first. */
 function KindPage({ k, at, add, off, wake, setWake }: { k: Agent; at: At; add: (model: string, effort: string, preset?: string, attach?: string) => void; off: boolean } & Waking) {
-  const remembered = useLastEffort(k);
+  const asked = useQuery(choicesQ(k, at)).data;
   const [p, setP] = useState<{ model: string } & Draft>({ model: "" });
-  const effort = p.effort ?? remembered;
+  const level = (model: string) => p.effort ?? pickedEffort(asked, model);
+  const effort = level(p.model);
   const pick = (x: Draft) => {
-    if (x.effort) rememberEffort(k, x.effort);
     if (x.model !== undefined) {
-      add(x.model, x.effort ?? effort, p.preset, p.attach);
+      add(x.model, x.effort ?? level(x.model), p.preset, p.attach);
       return;
     }
     setP({ ...p, ...x });

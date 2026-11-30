@@ -1538,10 +1538,11 @@ func (s *Server) agentChoices(w http.ResponseWriter, r *http.Request) {
 // nameChoices makes out say which model a new session of kind at machine runs when given none:
 // the one its models mark Default (kept ones from before may still list "default": NamedModels);
 // an agent that names none: Ran, the model its kind last ran there, a row added for one not
-// listed. Effort: the level one given neither ran at.
+// listed. Picked: the level last picked for each model (session.EffortKey), by the id it ran as,
+// else by its value.
 func (s *Server) nameChoices(out *api.AgentChoices, kind api.Agent, machine string) {
 	out.Models = api.NamedModels(out.Models)
-	out.Effort = s.st.Kept(session.RanEffortKey(kind, machine))
+	defer s.pickedEfforts(out, kind, machine)
 	if _, ok := api.DefaultModel(out.Models); ok {
 		return
 	}
@@ -1556,6 +1557,26 @@ func (s *Server) nameChoices(out *api.AgentChoices, kind api.Agent, machine stri
 		}
 	}
 	out.Models, out.Ran = append([]api.Model{{Value: ran, Name: ran}}, out.Models...), ran
+}
+
+// pickedEfforts puts in out.Picked the level last picked for each of its models at machine.
+func (s *Server) pickedEfforts(out *api.AgentChoices, kind api.Agent, machine string) {
+	prefix := session.EffortKey(kind, machine, "")
+	kept, err := s.st.KeptUnder(prefix)
+	if err != nil || len(kept) == 0 {
+		return
+	}
+	for _, m := range out.Models {
+		for _, id := range []string{m.Resolved, m.Value} {
+			if v := kept[prefix+id]; id != "" && v != "" {
+				if out.Picked == nil {
+					out.Picked = map[string]string{}
+				}
+				out.Picked[m.Value] = v
+				break
+			}
+		}
+	}
 }
 
 // presetsWait is how long the presets of kind at machine are waited for before the kept ones

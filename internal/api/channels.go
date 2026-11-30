@@ -209,13 +209,15 @@ type People struct {
 // Presets: an agent with presets (dsh): those a session of it there listed last.
 // A new one given no model runs the one of Models marked Default; an agent that names none (pi):
 // Ran, the model its kind last ran there, one of Models. Neither: not known till it starts.
-// Effort: the level one given none last ran at there with that model.
+// Picked: the level last picked there for each model (by its Value; one a person set, as a
+// session was started or after, never the level the agent says it runs at), for a new session of
+// it; a model with none: none is sent, the agent's own goes.
 type AgentChoices struct {
-	Models  []Model  `json:"models"`
-	Efforts []string `json:"efforts"`
-	Presets *Presets `json:"presets,omitempty"`
-	Ran     string   `json:"ran,omitempty"`
-	Effort  string   `json:"effort,omitempty"`
+	Models  []Model           `json:"models"`
+	Efforts []string          `json:"efforts"`
+	Presets *Presets          `json:"presets,omitempty"`
+	Ran     string            `json:"ran,omitempty"`
+	Picked  map[string]string `json:"picked,omitempty"`
 	// Attached: the keys a new session may start with, as a running one's (SessionState.Attached),
 	// all off (Claude's UltraCode, OMD's Ultra): a pick is one button's id (NewSession.Attach).
 	Attached []Attached `json:"attached,omitempty"`

@@ -624,19 +624,18 @@ describe("model key", () => {
     const bare = modelView({ agent: "claude" });
     expect([bare.name, bare.value, bare.models.some((m) => /default/i.test(m.value + m.name))]).toEqual(["", "", false]);
   });
-  test("an agent that names no default: the model its kind last ran; the level it ran at", () => {
+  test("an agent that names no default: the model its kind last ran; its level not known till it says", () => {
     const pi: Model[] = [
       { value: "a/x", name: "X", efforts: ["low", "high"] },
       { value: "b/y", name: "Y", efforts: ["low", "high"] },
     ];
     expect(modelView({ agent: "pi", models: pi }).name).toBe("");
-    const v = modelView({ agent: "pi", models: pi, ran: "b/y", effortOwn: "high" });
-    expect([v.name, v.value, v.def?.value, v.level]).toEqual(["Y", "b/y", "b/y", "high"]);
-    // Another model picked: its level is not known; one the model does not take is not named.
-    expect(modelView({ agent: "pi", models: pi, ran: "b/y", effortOwn: "high", pick: "a/x", model: "a/x" }).level).toBe("");
-    expect(modelView({ agent: "pi", models: pi, ran: "b/y", effortOwn: "max" }).level).toBe("");
-    // What the session says goes first.
-    expect(modelView({ agent: "pi", models: pi, ran: "b/y", effortOwn: "high", effortNow: "low" }).level).toBe("low");
+    const v = modelView({ agent: "pi", models: pi, ran: "b/y" });
+    expect([v.name, v.value, v.def?.value, v.level]).toEqual(["Y", "b/y", "b/y", ""]);
+    // What the session says goes; one set first, while the model takes it.
+    expect(modelView({ agent: "pi", models: pi, ran: "b/y", effortNow: "low" }).level).toBe("low");
+    expect(modelView({ agent: "pi", models: pi, ran: "b/y", effort: "high", effortNow: "low" }).level).toBe("high");
+    expect(modelView({ agent: "pi", models: pi, ran: "b/y", effort: "max" }).level).toBe("");
   });
   test("a model set: ticked by its value, its own levels; one that takes none has no slider", () => {
     const v = modelView({ ...base, pick: "opus", model: "claude-opus-5-5", effort: "high", effortNow: "low" });

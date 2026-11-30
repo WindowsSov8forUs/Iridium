@@ -218,7 +218,7 @@ agent 用 `ir sh <机器>[:目录] [--cwd 目录] [--timeout 2m] -- 命令`（`P
 - 模型和强度怎么显示：
   - `models[]` 带 `resolved`（这个值实际跑的完整 id，Claude 的 `resolvedModel`）和 `efforts`（这个模型收的强度）；`noEffort` 是不收强度（Haiku 4.5）。两样都没有就是 agent 没说，用 `SessionState.efforts`。
   - 不出现“默认”（用户，2026-11-16）：`model` 是在用的模型，常是完整 id；agent 还没报时是设的值，没设就是 `models` 里 `default: true` 的那个。`pick` 是设的值，没设是空，不回 `default`（写入照旧收 `""` 和 `default`）。`models` 里没有 `default` 这一项：它并进所指向的模型（`resolved` 对上的那行标 `default: true`），不在表里就按真名加一行（描述 ` · ` 前那段，再不行用 id）。Codex、dsh 自己报的默认同样标 `default`。
-  - `GET /v1/internal/agents/{agent}/choices` → `AgentChoices`：还没开的会话能选的模型，同上。agent 没说默认时（pi）带 `ran`：这台机器上这种 agent 上次跑的模型（会话报模型时记在 `meta` 的 `ran:<agent>:<机器>`），表里没有就加一行。`effort`：没设模型和强度的会话上次跑的那一档。
+  - `GET /v1/internal/agents/{agent}/choices` → `AgentChoices`：还没开的会话能选的模型，同上。agent 没说默认时（pi）带 `ran`：这台机器上这种 agent 上次跑的模型（会话报模型时记在 `meta` 的 `ran:<agent>:<机器>`），表里没有就加一行。`picked`：这台机器上每个模型（按 `value`）上次有人选的强度（新建时给的或会话里改的，记在 `meta` 的 `effort:<agent>:<机器>:<模型 id>`；agent 自报的默认档不记），网页邀请/新建时按要跑的模型带上；没记的模型不带，用 agent 自己的。旧的 `ran-effort:` 不再读。
   - `effortNow`：Claude 握手后、换模型或强度后读 `get_settings` 的 `applied`（也拿到 `applied.model`，第一回合前就有）；Codex 取 `thread/start` 的 `reasoningEffort`；pi 取 `get_state` 的 `thinkingLevel`。没设过强度时显示它，但不记进库。
   - `ultracode`：`{on, active, available}`，`on` 是开没开（`ultracodeRequested`），`active` 是开了且生效，`available` 是这个模型能不能开（读到之前、进程没在跑时算能；CLI 不认 `get_settings` 算不能）。进程一结束，读到的就作废，下个进程再问。
   - `attached`：挂在会话页面上的元素（2026-11-11），每段 `{place, from, content}`：`content` 按语言（`""` 不分语言），`from` 是 `ir`（Claude 的 UltraCode）、`m:<机器>`（执行端的插件，如 OMD 的 Ultra）或 `a:<应用>`。`place` 现在网页只画 `effort`：第一个按钮是强度滑条右边的键，其余的在键按下时排在滑条下面一行。按钮按下：`POST /v1/internal/button {id: "att:<会话>:<from>:<按钮 id>"}`。见 `docs/exec.md`“挂元素”。
