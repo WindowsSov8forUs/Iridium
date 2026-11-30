@@ -19,6 +19,7 @@ import { t, useLang } from "../../i18n";
 import { ModeMark, modeName } from "../../modes";
 import { useList, useSession } from "../../store";
 import { errText, toast } from "../../toast";
+import { useTrusted } from "../../data";
 import { openChat } from "../../route";
 import { agentName, cn, Lamp, own, PopSurface, sessionStatusText, useEver, useLongPress, useMenuAt, usePointAnchor, MenuPortal, MENU_ITEM, MENU_PICK_ROW } from "../../ui";
 import { levelName } from "../effort";
@@ -129,11 +130,14 @@ export function AgentCard({ channel, a, call, record, may, talk, done }: { chann
 function CardOf({ channel, a, call, record, may, talk, done, edit }: Parameters<typeof AgentCard>[0] & { edit: () => void }) {
   const mine = ownAgent(channel, a);
   const qc = useQueryClient();
+  // A basic login sees no agent's own session or record and changes no agent (docs/api.md "身份"):
+  // its card keeps 提及, and 发消息 where that is this channel's composer.
+  const trusted = useTrusted();
   const keys: CardKey[] = [];
-  if (!mine || (talk && may)) keys.push({ icon: <MessageCircle size={14} />, label: t("channel.talk"), run: () => (done(), mine ? talk?.() : openChat(a.session)) });
+  if ((!mine && trusted) || (talk && may)) keys.push({ icon: <MessageCircle size={14} />, label: t("channel.talk"), run: () => (done(), mine ? talk?.() : openChat(a.session)) });
   if (call && a.nick) keys.push({ icon: <AtSign size={14} />, label: t("channel.call"), run: () => (done(), call(a.nick)) });
-  if (may) keys.push({ icon: <PencilLine size={14} />, label: t("profile.edit"), run: edit, ahead: () => prefetchEdit(qc, channel, a.session, true) });
-  if (mine && record) keys.push({ icon: <ScrollText size={14} />, label: t("channel.session"), run: () => (done(), record(a.session)) });
+  if (may && trusted) keys.push({ icon: <PencilLine size={14} />, label: t("profile.edit"), run: edit, ahead: () => prefetchEdit(qc, channel, a.session, true) });
+  if (mine && record && trusted) keys.push({ icon: <ScrollText size={14} />, label: t("channel.session"), run: () => (done(), record(a.session)) });
   return (
     <ProfileCard
       face={
@@ -344,6 +348,18 @@ export function MemberItems({ channel, a, may, call, record, ask }: { channel: s
   const real = useSession(a.session);
   const row = useList()?.find((x) => x.id === a.session);
   const s = real ?? (row && ghostOf(row));
+  // A basic login's: 提及 alone; it sees no agent's own session to read the rest from (docs/api.md
+  // "身份").
+  const trusted = useTrusted();
+  if (!trusted)
+    return call && a.nick ? (
+      <Menu.Item onClick={() => requestAnimationFrame(() => call(a.nick))} style={{ "--i": 0 } as CSSProperties} className={ITEM}>
+        <span className="text-ink-2">
+          <AtSign size={15} />
+        </span>
+        <span className="flex-1">{t("channel.call")}</span>
+      </Menu.Item>
+    ) : null;
   if (!s) return null;
   return <Items channel={channel} a={a} s={s} may={may} call={call} record={record} ask={ask} />;
 }
@@ -351,8 +367,10 @@ export function MemberItems({ channel, a, may, call, record, ask }: { channel: s
 function Items({ channel, a, s, may, call, record, ask }: Parameters<typeof MemberItems>[0] & { s: LiveSession }) {
   useLang();
   const qc = useQueryClient();
+  // A basic login's: 提及 alone (docs/api.md "身份"; menu.ts memberMenu).
+  const trusted = useTrusted();
   // What its items open in the popover at its face, asked as the menu opens: 编辑资料.
-  useAhead(() => prefetchEdit(qc, channel, a.session, true), [a.session, channel]);
+  useAhead(() => trusted && prefetchEdit(qc, channel, a.session, true), [a.session, channel, trusted]);
   const mode = useMode(s);
   const m = useModelMenu(s);
   const mine = ownAgent(channel, a);
@@ -370,7 +388,7 @@ function Items({ channel, a, s, may, call, record, ask }: Parameters<typeof Memb
   // Each after a frame: the menu shuts first, and what opens is not shut with it.
   const later = (f: () => void) => () => requestAnimationFrame(f);
   // Its session: by the page's own way there; with none, opened, unless it is this one.
-  const view = record ? () => record(a.session) : mine ? undefined : () => openChat(a.session);
+  const view = !trusted ? undefined : record ? () => record(a.session) : mine ? undefined : () => openChat(a.session);
   const item = (i: number, icon: ReactNode, label: string, run: () => void, o: { tone?: string; disabled?: boolean; note?: string; key?: string; keep?: boolean } = {}) => (
     <Menu.Item key={o.key ?? label} onClick={run} closeOnClick={!o.keep} disabled={o.disabled} style={{ "--i": i } as CSSProperties} className={cn(ITEM, o.tone, "data-disabled:text-ink-3")}>
       <span className={o.disabled ? "text-ink-4" : (o.tone ?? "text-ink-2")}>{icon}</span>
@@ -420,7 +438,7 @@ function Items({ channel, a, s, may, call, record, ask }: Parameters<typeof Memb
     // The session the channel is stays in it: shown, not offered.
     remove: (i, disabled) => item(i, <UserMinus size={15} />, t("channel.remove"), later(() => ask("remove")), disabled ? { disabled, note: t("channel.ownAgent") } : { tone: "text-err" }),
   };
-  const list = memberMenu({ may, own: mine, call: !!call && !!a.nick, models: m.models.length, modes: mode.modes.length, busy: BUSY.has(s.status), session: !!view });
+  const list = memberMenu({ may: may && trusted, own: mine, call: !!call && !!a.nick, models: m.models.length, modes: mode.modes.length, busy: BUSY.has(s.status), session: !!view });
   return <>{list.map((x, i) => draw[x.key](i, x.disabled))}</>;
 }
 

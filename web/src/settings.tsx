@@ -71,10 +71,11 @@ export function SettingsPage({ theme, setTheme, initial = "main", shown = true }
           <Item label={t("me.lang")}>
             <LangSwitch lang={lang} />
           </Item>
-          {/* 应用管理, 凭据 and 角色 in one window (kumo, 2026-11-27). */}
+          {/* 应用管理, 凭据 and 角色 in one window (kumo, 2026-11-27); a basic login's, its own login's
+              passkeys and GitHub (docs/api.md "身份"). */}
           {nav(
             t("manage.title"),
-            () => openManage(manages ? "accounts" : "roles"),
+            () => openManage("accounts"),
             confirms.length > 0 && <span className="size-2 shrink-0 rounded-full bg-need" aria-label={t("nav.needsYou")} />,
           )}
           {nav(t("cache.title"), () => go({ name: "cache" }), <CacheTotal />, cacheAhead)}

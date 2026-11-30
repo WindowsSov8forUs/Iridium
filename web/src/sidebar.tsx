@@ -26,7 +26,7 @@ import { FileBrowserTrigger } from "./filebrowser-trigger";
 import { listKept } from "./chat/channel/adding";
 import { LinkDot } from "./link";
 import { errText, toast } from "./toast";
-import { manages, useMachines, useMe, useSaidLine, useUpdate } from "./data";
+import { manages, useMachines, useMe, useSaidLine, useTrusted, useUpdate } from "./data";
 import { agentName, ago, cn, fine, IconKey, IrMark, keep, kept, Lamp, lampOf, Logo, own, sessionStatusText, statusText, tilde, Tip, titleOf, useEver, untitled, useLongPress, useMenuAt, useMinute, usePointAnchor, MenuPortal, MENU_ITEM, MENU_LABEL, MENU_PICK } from "./ui";
 import { AppName } from "./appkey";
 import { MAKING, patchSessions } from "./pending";
@@ -152,6 +152,9 @@ const FAV_HEAD = "fav-head";
 
 export function Sidebar(p: Props) {
   const machines = useMachines();
+  // A basic login's list is its channels, flat (app.tsx, tree.ts flatTree): no group's or folder's
+  // row, no "+", nothing dragged into a new place (docs/api.md "身份").
+  const trusted = useTrusted();
   saidNow = useSaidLine();
   const list = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(() => clampWidth(Number(kept(WIDTH_KEY)) || WIDTH.start));
@@ -630,7 +633,13 @@ export function Sidebar(p: Props) {
             ))}
           </div>
         )}
-        {p.tree.top.map(group)}
+        {trusted
+          ? p.tree.top.map(group)
+          : p.tree.top.map((w) => (
+              <div key={w.key} className={loose.length > 0 || (favs.length > 0 && favOpen) ? "mt-4" : "mt-1"} role="group">
+                {roots(w).map((s) => row(s, 0))}
+              </div>
+            ))}
         {p.tree.archived.length > 0 && (
           <div className={lastOpen ? "mt-4" : "mt-1"} role="group">
             <Row depth={0} flip="archive" head expanded={p.expanded("archive")} onClick={() => p.toggle("archive")} icon={<TrashLid open={p.expanded("archive")} />} label={<span className="text-ink-2">{t("nav.archive")}</span>} end={<Count n={p.tree.archived.length} faint />} />
@@ -1458,7 +1467,8 @@ const SessionRow = memo(function SessionRow({ s, where, depth, flip, selected, o
       (err) => toast(t("err.action"), { error: true, description: errText(err) }),
     );
   };
-  const mark = s.archived ? (
+  const trusted = useTrusted();
+  const mark = s.archived && trusted ? (
     <IconKey label={t("menu.unarchive")} onClick={restore} className="-mr-1 size-6 text-ink-3 pointer-coarse:size-8">
       <ArchiveRestore size={14} />
     </IconKey>
@@ -1569,12 +1579,21 @@ export function Rename({ s, done, className }: { s: Session; done: () => void; c
 
 /** A session's actions: pin, rename, stop its agent while it works, archive; restore an archived
  *  one. */
-export function sessionActions(s: Session, rename: () => void): { icon: ReactNode; label: string; run: () => void }[] {
+export function sessionActions(s: Session, rename: () => void, trusted = true): { icon: ReactNode; label: string; run: () => void }[] {
   const run = (f: () => Promise<unknown>, done?: string) => () =>
     void f().then(
       () => done && toast(done),
       (e) => toast(t("err.action"), { error: true, description: errText(e) }),
     );
+  // A basic login changes nothing of a channel (docs/api.md "身份"): its own 收藏, 标为已读 and 免打扰,
+  // the ID.
+  if (!trusted)
+    return [
+      ...(!s.archived || isFavorite(s.id) ? [isFavorite(s.id) ? { icon: <BookmarkMinus size={15} />, label: t("menu.unfavorite"), run: () => setFavorite(s.id, false) } : { icon: <Bookmark size={15} />, label: t("menu.favorite"), run: () => setFavorite(s.id, true) }] : []),
+      ...(unreadOf(s.id) > 0 || atOf(s.id) ? [{ icon: <CheckCheck size={15} />, label: t("menu.markRead"), run: run(() => markRead(s.id)) }] : []),
+      { icon: <Moon size={15} />, label: t(isQuiet(s.id) ? "menu.unquiet" : "menu.quiet"), run: () => setQuiet(s.id, !isQuiet(s.id)) },
+      { icon: <Copy size={15} />, label: t("menu.copyId"), run: run(() => navigator.clipboard.writeText(s.id), t("toast.copied")) },
+    ];
   // Archive first, the one most used (the user, 2026-11-06).
   return [
     s.archived
@@ -1598,8 +1617,9 @@ export function allReadItem(): MenuItem {
   return { icon: <CheckCheck size={15} />, label: t("menu.allRead"), sure: t("menu.allReadSure"), run: () => void markAllRead().catch((e) => toast(t("err.action"), { error: true, description: errText(e) })) };
 }
 
-/** A session's colour tag, set from its menu. */
-export function sessionTags(s: Session): Tags {
+/** A session's colour tag, set from its menu: a trusted person's (none for a basic login). */
+export function sessionTags(s: Session, trusted = true): Tags | undefined {
+  if (!trusted) return undefined;
   return { value: s.color, set: (c) => void patchSessions(s.id, { color: c as Color }).catch((e) => toast(t("err.action"), { error: true, description: errText(e) })) };
 }
 
@@ -1680,13 +1700,14 @@ function FolderRow({ f, depth, label, hung, open, onToggle, foldBack, newSub, pl
 }
 
 function SessionMenu({ s, at, close, rename }: { s: Session; at: { x: number; y: number } | null; close: () => void; rename: () => void }) {
-  const items = sessionActions(s, rename);
+  const trusted = useTrusted();
+  const items = sessionActions(s, rename, trusted);
   const anchor = usePointAnchor(at);
   return (
     <Menu.Root open={at !== null} onOpenChange={(o) => !o && close()}>
       <MenuPortal>
         <Menu.Positioner anchor={anchor} side="bottom" align="start" sideOffset={4} collisionPadding={8} className="z-50">
-          <MenuItems items={items} tags={sessionTags(s)} />
+          <MenuItems items={items} tags={sessionTags(s, trusted)} />
         </Menu.Positioner>
       </MenuPortal>
     </Menu.Root>
@@ -1804,12 +1825,14 @@ export function Marked({ color, children }: { color?: Color; children: ReactNode
 function Empty() {
   const listed = useList() !== undefined;
   const down = useLink().live === false;
+  // The file browser to make one in: a trusted person's (docs/api.md "身份").
+  const trusted = useTrusted();
   if (!listed && !down) return null;
   return (
     <div className="g-fade flex flex-col items-center gap-3 px-2 pt-10 text-center text-sm text-ink-3">
       {t(listed ? "nav.empty" : "nav.offline")}
       {/* No row to press a "+" on: the file browser, 在此新建 in it (kumo, 2026-11-25). */}
-      {listed && (
+      {listed && trusted && (
         <FileBrowserTrigger place={{ path: "" }} className="g-press flex h-8 items-center gap-1.5 rounded-md bg-fill px-3 text-sm text-ink-2 hover:g-picked hover:text-ink pointer-coarse:h-10">
           <FolderPlus size={15} />
           {t("browse.title")}

@@ -10,7 +10,7 @@ import { Archive, Check, PencilLine, Plus, Users } from "lucide-react";
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { api } from "../../api/client";
 import type { Agent, ChannelMember, ChannelMembers, Script, Viewer } from "../../api/types.gen";
-import { agentsQ, isComputer, useApps, useMachines, useMe } from "../../data";
+import { agentsQ, isComputer, useApps, useMachines, useMe, useTrusted } from "../../data";
 import { t, useLang } from "../../i18n";
 import { useMachine } from "../../machines";
 import { prefetchRoles } from "../../roles";
@@ -119,7 +119,11 @@ export function TopRight({ id }: { id: string }) {
   const members = useMembers(id);
   // The other computers' kinds too, where they would run (invite.tsx); its agents' own model
   // menus too (members.tsx MemberItems: at their machine, none: here).
+  // A basic login adds no agent and no one, and sets no agent's model (docs/api.md "身份"):
+  // nothing of that asked ahead, no + (hidden, not greyed).
+  const trusted = useTrusted();
   const ahead = () => {
+    if (!trusted) return;
     prefetchRoles();
     prefetchChoices(qc, kinds, { channel: id });
     for (const m of members?.members ?? []) if (m.session && m.agent) prefetchChoices(qc, [m.agent as Agent], { machine: list?.find((x) => x.id === m.session)?.machine || undefined });
@@ -147,7 +151,7 @@ export function TopRight({ id }: { id: string }) {
   const [script, setScript] = useState<ScriptPage | null>(null);
   // The + open by itself on a channel just made with no agent (create.tsx), once it may be
   // pressed (its members known).
-  const may = mayAct(members);
+  const may = mayAct(members) && trusted;
   const [adding, setAdding] = useState(false);
   // In the phone's layout no + of its own (kumo + Neon, 2026-11-26): the members' list has it at
   // its first row's end, pushing 邀请 as its next page; opened by itself, the list opens on it.
@@ -162,7 +166,7 @@ export function TopRight({ id }: { id: string }) {
   }, [id, may, phone]);
   // ⋯'s 添加 Agent on a phone: the computer's + panel, under the members' key.
   useEffect(() => onPressAdd((at) => at === id && may && (ahead(), setAdding(true))));
-  // Asked for as the bar is drawn: the list and each card open whole.
+  // Asked for as the bar is drawn: the list and each card open whole (a trusted person's).
   useScripts(id);
   return (
     <span className="g-fade flex shrink-0 items-center gap-0.5">
@@ -240,9 +244,12 @@ export function TopRight({ id }: { id: string }) {
  *  each pressed its card (script), and 新建脚本; who is looking under the agents; then 邀请. */
 function MemberList({ id, intend, viewers, ask, script, inviteFirst, done }: { id: string; intend: () => void; viewers: Viewer[]; ask: (a: Ask) => void; script: (p: ScriptPage) => void; inviteFirst?: boolean; done: () => void }) {
   const list = useList();
+  // A basic login: the members to see and @, nothing to change, no scripts (docs/api.md "身份").
+  const trusted = useTrusted();
   const scripts = useScripts(id) ?? [];
   const members = useMembers(id);
-  const may = mayAct(members);
+  const speaks = mayAct(members);
+  const may = speaks && trusted;
   const agents = (members?.members ?? []).filter((m) => m.session);
   const groups = useAppGroups(members);
   // What the channel's page lends: its composer's @, its way to a session's record.
@@ -294,7 +301,7 @@ function MemberList({ id, intend, viewers, ask, script, inviteFirst, done }: { i
         const a: AgentRow = { session: m.session!, member: m.member, agent, nick: m.nick ?? "", name: m.name ?? agentName(agent), status: m.status ?? row?.status ?? "idle", on: onOf(m.on) };
         return (
           <Sub key={m.member} icon={<Face id={m.session!} agent={agent} size={16} />} lead={<ContextMark session={m.session!} />} label={m.nick || agentName(agent)} i={0}>
-            <MemberItems channel={id} a={a} may={may} call={lent.call} record={lent.record} ask={(kind) => ask({ kind, a })} />
+            <MemberItems channel={id} a={a} may={may} call={lent.call} record={trusted ? lent.record : undefined} ask={(kind) => ask({ kind, a })} />
           </Sub>
         );
       })}
@@ -305,7 +312,7 @@ function MemberList({ id, intend, viewers, ask, script, inviteFirst, done }: { i
         <div key={g.app} className="contents">
           {head(g.name)}
           {g.rows.map((r) => (
-            <PersonSub key={r.member} member={r.member} name={r.name} face={<Avatar src={r.avatar} name={r.name} size={16} />} call={may ? lent.call : undefined} />
+            <PersonSub key={r.member} member={r.member} name={r.name} face={<Avatar src={r.avatar} name={r.name} size={16} />} call={speaks ? lent.call : undefined} />
           ))}
         </div>
       ))}
@@ -315,7 +322,7 @@ function MemberList({ id, intend, viewers, ask, script, inviteFirst, done }: { i
         <>
           {head(t("channel.viewing"))}
           {viewers.map((v) => (
-            <PersonSub key={v.member} member={v.member} name={v.name ?? ""} face={<MemberFace member={v.member} name={v.name} size={16} />} call={may ? lent.call : undefined} mine={v.member === members?.me} />
+            <PersonSub key={v.member} member={v.member} name={v.name ?? ""} face={<MemberFace member={v.member} name={v.name} size={16} />} call={speaks ? lent.call : undefined} mine={v.member === members?.me} />
           ))}
         </>
       )}
@@ -323,7 +330,7 @@ function MemberList({ id, intend, viewers, ask, script, inviteFirst, done }: { i
       {/* The channel's commands (docs/channels.md "命令"), if it has any: a row each, pressed its
           card. What wakes an agent is not listed here (kumo, 2026-11-24): it is the agent's own,
           in its 唤醒 and its 编辑资料. */}
-      <Commands id={id} scripts={scripts} script={script} />
+      {trusted && <Commands id={id} scripts={scripts} script={script} />}
       {/* Its agents taken out and archived (kumo, 2026-11-27), at the foot: one pressed back at work here. */}
       {may && (members?.archived?.length ?? 0) > 0 && (
         <Sub icon={<Archive size={15} />} label={t("channel.archived")} now={String(members!.archived!.length)} i={0}>
@@ -441,7 +448,8 @@ function InviteBody({ id, done }: { id: string; done: () => void }) {
 export default function ChannelMenu({ id, from = 0, face }: { id: string; from?: number; face?: boolean }) {
   useLang();
   const members = useMembers(id);
-  const may = mayAct(members);
+  const trusted = useTrusted();
+  const may = mayAct(members) && trusted;
   if (!may || !face) return null;
   return (
     <Menu.Item onClick={() => requestAnimationFrame(() => openEdit({ channel: id }))} style={{ "--i": from } as CSSProperties} className={ITEM}>

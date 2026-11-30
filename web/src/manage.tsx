@@ -11,13 +11,13 @@ import { useQueryClient } from "@tanstack/react-query";
 import { ChevronLeft, ChevronRight, FolderOpen, Link2, Monitor, PencilLine, Plus, X, Trash2 } from "lucide-react";
 import { useLayoutEffect, useState, type ReactNode } from "react";
 import { api } from "./api/client";
-import type { Agent, App, Computer, ExecAgent, Login, Need, PendingInvite, Role } from "./api/types.gen";
+import type { Agent, App, Class, Computer, ExecAgent, Login, Need, PendingInvite, Role } from "./api/types.gen";
 import { AddComputer, clock, nameError, ofWeb, OpenFolder, PasskeyList, passkeysQ, Rename, usePasskeys, revoke, setOwner, systems, useFacePick, useGrant } from "./apps";
 import { MainKey, SecondKey } from "./card";
 import { ConfirmCard, ConfirmIcon, confirmName, confirmTitle } from "./confirms";
 import { isPair } from "./confirmname";
 import { SecretsPane, secretsQ } from "./credentials";
-import { isComputer, manages as managesApps, useAgents, useApps, useMe, useSettings } from "./data";
+import { isComputer, manages as managesApps, useAgents, useApps, useHome, useMe, useSettings } from "./data";
 import { CacheRows } from "./device/page";
 import { ahead as cacheAhead } from "./device/state";
 import { CacheTotal } from "./device/total";
@@ -37,6 +37,7 @@ import { useConfirms, usePairing } from "./store";
 import { errText, toast } from "./toast";
 import { agentName, ago, Avatar, AvatarKey, cn, CopyKey, FaceChangeOver, IconKey, IrMark, Logo, ServerFace, SureKey, Switch, Tip } from "./ui";
 import { useQuery } from "./api/query";
+import { BotWarning, ChannelPicker, ClassLines, ClassPills, onIridium, sendable, useClass } from "./trust";
 
 /** Where a secret made here (an invite's link) shows. */
 const HERE = "manage";
@@ -77,14 +78,19 @@ export function ManagePage({ tab, theme, setTheme }: { tab: ManageTab; theme: Th
   const all = useComputers();
   const computers = manages ? all : [];
   const host = computers.find((a) => a.host);
-  const logins = manages ? (data?.logins ?? []).filter(ofWeb) : [];
+  // A basic login's 管理 (docs/api.md "身份"; kumo, 2026-11-30): Iridium's settings and its own
+  // login (its passkeys, its GitHub), nothing of anyone else's.
+  const logins = (data?.logins ?? []).filter((l) => ofWeb(l) && (manages || l.id === me?.login));
   const apps = manages ? (data?.apps ?? []).filter((a) => !isComputer(a) && !a.web && !a.host) : [];
   const invites = manages ? (data?.invites ?? []) : [];
   const appLogins = (id: string) => (data?.logins ?? []).filter((l) => l.app === id);
   // The row a part of the old routes (#/settings/apps …, a need's) stands for.
   const firstOf = (x: ManageTab): string => {
     const mine = logins.find((l) => l.id === me?.login) ?? logins[0];
-    if (x === "ir" || x === "public") return IR;
+    // 公网访问 is in Iridium's (#/manage/public), a trusted person's only.
+    if (x === "ir" || (x === "public" && manages)) return IR;
+    // A basic login's: its own login, any part asked for.
+    if (!manages) return mine ? `l:${mine.id}` : IR;
     if (x === "apps" && apps[0]) return `p:${apps[0].id}`;
     if ((x === "computers" || x === "secrets") && host) return `c:${host.id}`;
     if ((x === "agents" || x === "roles" || !mine) && infos[0]) return `a:${infos[0].agent}`;
@@ -105,7 +111,7 @@ export function ManagePage({ tab, theme, setTheme }: { tab: ManageTab; theme: Th
   const invite = k === "i" ? invites.find((i) => i.id === id) : undefined;
   const app = k === "p" ? apps.find((a) => a.id === id) : undefined;
   const computer = k === "c" ? computers.find((a) => a.id === id) : undefined;
-  const agent = k === "a" ? infos.find((x) => x.agent === id)?.agent : undefined;
+  const agent = k === "a" && manages ? infos.find((x) => x.agent === id)?.agent : undefined;
   const need = k === "q" ? needs.find((c) => c.id === id) : undefined;
   // One removed or answered (here or elsewhere): back to none chosen.
   if (sel && data && !sel.startsWith("new:") && sel !== IR && !login && !invite && !app && !computer && !agent && !need) setSel("");
@@ -130,7 +136,7 @@ export function ManagePage({ tab, theme, setTheme }: { tab: ManageTab; theme: Th
       <Group>
         <Row face={<IrMark size={24} className="text-ink" />} name="Iridium" on={lit === IR} onClick={() => setSel(IR)} />
       </Group>
-      {manages && (
+      {logins.length + invites.length > 0 && (
         <Group title={t("manage.members")}>
           {logins.map((l) => (
             <Row key={l.id} face={<Avatar src={l.avatar} name={l.name} size={24} />} name={l.name} line={<><Seen online={l.online} at={l.lastSeenAt || l.createdAt || 0} />{!l.approvedAt && <span>{t("apps.pending")}</span>}</>} on={lit === `l:${l.id}`} onClick={() => setSel(`l:${l.id}`)} />
@@ -138,7 +144,7 @@ export function ManagePage({ tab, theme, setTheme }: { tab: ManageTab; theme: Th
           {invites.map((i) => (
             <Row key={i.id} face={<Pending />} name={i.setup ? t("term.setup") : i.name || t("manage.unusedInvite")} faint line={i.expiresAt ? t("term.until", { time: clock(i.expiresAt) }) : undefined} on={lit === `i:${i.id}`} onClick={() => setSel(`i:${i.id}`)} />
           ))}
-          {me?.public && <AddRow label={t("manage.invite")} on={at === NEW_INVITE} onClick={() => setSel(NEW_INVITE)} />}
+          {manages && me?.public && <AddRow label={t("manage.invite")} on={at === NEW_INVITE} onClick={() => setSel(NEW_INVITE)} />}
         </Group>
       )}
       {manages && (
@@ -158,12 +164,14 @@ export function ManagePage({ tab, theme, setTheme }: { tab: ManageTab; theme: Th
           <AddRow label={t("manage.invite")} on={at === NEW_COMPUTER} onClick={() => setSel(NEW_COMPUTER)} />
         </Group>
       )}
-      <Group title={t("manage.agents")}>
-        {infos.map((x) => {
-          const n = roles.filter((r) => r.agent === x.agent).length;
-          return <Row key={x.agent} face={<AgentFace a={x.agent} size={24} />} name={agentName(x.agent)} line={n ? t("manage.roleCount", { n }) : undefined} on={lit === `a:${x.agent}`} onClick={() => setSel(`a:${x.agent}`)} />;
-        })}
-      </Group>
+      {manages && (
+        <Group title={t("manage.agents")}>
+          {infos.map((x) => {
+            const n = roles.filter((r) => r.agent === x.agent).length;
+            return <Row key={x.agent} face={<AgentFace a={x.agent} size={24} />} name={agentName(x.agent)} line={n ? t("manage.roleCount", { n }) : undefined} on={lit === `a:${x.agent}`} onClick={() => setSel(`a:${x.agent}`)} />;
+          })}
+        </Group>
+      )}
     </>
   );
 
@@ -332,6 +340,16 @@ function Block({ title, children }: { title?: string; children: ReactNode }) {
   );
 }
 
+/** What a line unfolds, under a small title of its own as a block's (a basic login's channels). */
+function Under({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <div className="flex flex-col">
+      <span className="pt-1 pb-1 text-[11px] leading-4 text-ink-4">{title}</span>
+      {children}
+    </div>
+  );
+}
+
 /** A need's face: its icon on a round ground. */
 function NeedFace({ c, size }: { c: Need; size: number }) {
   return (
@@ -373,6 +391,7 @@ function PairDetail({ c }: { c: Need }) {
     }
   };
   const flip = (list: string[], set: (v: string[]) => void, a: string) => set(list.includes(a) ? list.filter((x) => x !== a) : [...list, a]);
+  const home = useHome().data;
   return (
     <div className="flex flex-col">
       <Head
@@ -390,6 +409,7 @@ function PairDetail({ c }: { c: Need }) {
           <span className="font-mono text-2xl font-semibold tracking-[0.3em] text-ink tabular-nums">{c.code}</span>
         </Field>
         {m?.login && <Field label={t("manage.logins")}>{m.login.name || m.login.id}</Field>}
+        {!m?.os && <BotWarning here={onIridium(m, home)} className="pb-2" />}
       </Block>
       {carried.length > 0 && (
         <Block title={t("manage.carried")}>
@@ -514,14 +534,20 @@ function Pending() {
   );
 }
 
+/** A new invite: its name, its class (信任 at first, as an invite with none said was before
+ *  2026-11-30: kumo's choice to confirm), a basic one's channels; not made while basic has none. */
 function NewInvite({ done }: { done: (id?: string) => void }) {
   const qc = useQueryClient();
   const [name, setName] = useState("");
+  const [cls, setCls] = useState<Class>("trusted");
+  const [channels, setChannels] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
+  const ok = sendable(cls, channels);
   const make = async () => {
+    if (!ok) return;
     setBusy(true);
     try {
-      const inv = await api.invite(name.trim());
+      const inv = await api.invite(name.trim(), cls, channels);
       showSecret({ invite: inv, at: HERE });
       await qc.invalidateQueries({ queryKey: ["apps"] });
       done(inv.id);
@@ -543,10 +569,18 @@ function NewInvite({ done }: { done: (id?: string) => void }) {
         <Field label={t("term.name")}>
           <input autoFocus value={name} maxLength={12} onChange={(e) => setName(e.target.value)} placeholder={t("manage.nameLater")} aria-label={t("term.name")} className="no-ring h-9 w-full min-w-0 rounded-md bg-fill px-2.5 text-sm placeholder:text-ink-3" />
         </Field>
+        <Field label={t("class.title")}>
+          <ClassPills value={cls} onChange={setCls} />
+        </Field>
+        <Unfold open={cls === "basic"}>
+          <Under title={t("class.channels")}>
+            <ChannelPicker picked={channels} set={setChannels} />
+          </Under>
+        </Unfold>
       </Block>
       <div className="flex justify-end gap-2 pt-3">
         <SecondKey onClick={() => done()}>{t("me.cancel")}</SecondKey>
-        <MainKey type="submit" busy={busy}>
+        <MainKey type="submit" busy={busy} disabled={!ok}>
           {t("manage.makeLink")}
         </MainKey>
       </div>
@@ -604,19 +638,25 @@ function InviteLink({ id }: { id: string }) {
 function LoginDetail({ l }: { l: Login }) {
   const qc = useQueryClient();
   const me = useMe().data;
+  // Trusted: anyone's, all of it. A basic login sees its own alone (ManagePage): no class to
+  // change, nothing removed, its name and face its profile's (PUT me/profile).
+  const trusted = managesApps(me);
   const apps = useApps().data?.apps ?? [];
   const gh = useQuery(githubQ).data?.bindings.find((b) => b.member === l.id);
   const [open, setOpen] = useState<"" | "passkeys" | "github">("");
   const flip = (x: "passkeys" | "github") => setOpen((o) => (o === x ? "" : x));
   useQuery({ ...passkeysQ(l.id), enabled: !!me?.public }); // asked ahead: it unfolds whole
-  const face = useFacePick((b) => api.profile({ avatar: b }, l.id).then(() => qc.invalidateQueries({ queryKey: ["apps"] })));
+  const face = useFacePick((b) => api.profile({ avatar: b }, trusted ? l.id : undefined).then(() => qc.invalidateQueries({ queryKey: ["apps"] })));
   const mine = l.id === me?.login;
   const computers = apps.filter((a) => a.owner?.id === l.id);
+  // Its class, and a basic one's channels: changed at once, what the server says of it under it.
+  const cls = useClass(l);
+  const basic = cls.now.class === "basic";
   return (
     <div className="flex flex-col">
       <Head
         face={<AvatarKey label={t("term.avatar")} onClick={face.open} src={l.avatar} name={l.name} size={40} />}
-        name={<Name id={l.id} name={l.name} />}
+        name={<Name id={l.id} name={l.name} fixed={!trusted} />}
         figures={
           <>
             {mine && <span>{t("term.this")}</span>}
@@ -625,13 +665,29 @@ function LoginDetail({ l }: { l: Login }) {
           </>
         }
         keys={
-          <SureKey label={t("apps.removeLogin")} sure={t("term.revokeSure")} run={() => void revoke(qc, l.id, l.name)} className="size-8">
-            <Trash2 size={15} />
-          </SureKey>
+          trusted && (
+            <SureKey label={t("apps.removeLogin")} sure={t("term.revokeSure")} run={() => void revoke(qc, l.id, l.name)} className="size-8">
+              <Trash2 size={15} />
+            </SureKey>
+          )
         }
       />
       {face.crop}
       {face.input}
+      {trusted && (
+        <Block>
+          <Field label={t("class.title")}>
+            <ClassPills value={cls.now.class} onChange={(c) => c !== cls.now.class && void cls.put({ class: c, channels: [] })} />
+          </Field>
+          <ClassLines note={{ error: cls.note.error }} />
+          <Unfold open={basic}>
+            <Under title={t("class.channels")}>
+              <ChannelPicker picked={cls.now.channels} set={(ids) => void cls.put({ class: "basic", channels: ids })} />
+              <ClassLines note={{ warn: cls.note.warn }} />
+            </Under>
+          </Unfold>
+        </Block>
+      )}
       <Block>
         {me?.public && (
           <>
@@ -692,6 +748,17 @@ function PasskeysFold({ login }: { login: Login }) {
 function AppDetail({ a, logins }: { a: App; logins: Login[] }) {
   const qc = useQueryClient();
   const [sub, setSub] = useState("");
+  // 信任, drawn changed as it is pressed (PUT …/trusted), back as it was if refused.
+  const [trusted, setTrusted] = useState(!!a.trusted);
+  const [seen, setSeen] = useState(!!a.trusted);
+  if (!!a.trusted !== seen) (setSeen(!!a.trusted), setTrusted(!!a.trusted));
+  const trust = (on: boolean) => {
+    setTrusted(on);
+    void api.setTrusted(a.id, on).then(
+      () => qc.invalidateQueries({ queryKey: ["apps"] }),
+      (e) => (setTrusted(!on), toast(t("class.trusted"), { error: true, description: errText(e) })),
+    );
+  };
   const face = useFacePick((b) => api.profile({ avatar: b }, a.id).then(() => qc.invalidateQueries({ queryKey: ["apps"] })));
   return (
     <div className="flex flex-col">
@@ -711,6 +778,14 @@ function AppDetail({ a, logins }: { a: App; logins: Login[] }) {
       />
       {face.crop}
       {face.input}
+      <Block>
+        <Field label={t("class.trusted")}>
+          <span className="flex-1" />
+          <Switch label={t("class.trusted")} on={trusted} onChange={trust} />
+        </Field>
+        <p className="m-0 pb-1 text-xs leading-5 text-ink-3">{t("app.untrusted")}</p>
+        <BotWarning className="pb-2" />
+      </Block>
       {logins.length > 0 && (
         <Block title={t("manage.logins")}>
           {logins.map((l) => (

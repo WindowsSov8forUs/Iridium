@@ -26,7 +26,7 @@ import { t } from "../i18n";
 import { errText, toast } from "../toast";
 import { stopTurn } from "./live";
 import { useList } from "../store";
-import { useHome, useMachines, useWorkspaces } from "../data";
+import { useHome, useMachines, useTrusted, useWorkspaces } from "../data";
 import { ago, agentName, cn, fine, IconKey, keep, kept, OwnPopup, SHELL, SHELL_LINE, tilde, Tip, titleOf, useMinute } from "../ui";
 import { MentionMarks, mentionOf, PlaceIcon, SessionFace } from "./mention";
 import { atWord } from "./refs";
@@ -339,6 +339,7 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer({ s,
   const list = /^\/\S*$/.test(text) && text !== shut ? (text === "/" ? cmds : matching(cmds, text.slice(1))) : [];
   const sessions = useList();
   const machines = useMachines();
+  const trusted = useTrusted();
   const workspaces = useWorkspaces().data ?? [];
   const home = useHome().data; // ~ typed after the @ is this; named, a whole path
   // & names a session or a place; @ calls a member of the channel, by nick, or all of them.
@@ -357,9 +358,10 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer({ s,
   // A path typed after the @: its folder and those in it, asked for as the picker does (~ the
   // daemon's to resolve, the folder named by the path it gives); else each
   // machine's DSH workspaces, while the list is open (online ones with dsh).
-  const path = word ? atPath(word.q, machines, home) : null;
+  // Folders and DSH's workspaces are a trusted person's (docs/api.md "身份").
+  const path = word && trusted ? atPath(word.q, machines, home) : null;
   const folders = useQuery({ ...foldersQ(path?.dir ?? "", path?.m?.id), enabled: !!path });
-  const dsh = useQueries({ queries: machines.map((m) => ({ queryKey: ["dshWorkspaces", m.id], queryFn: () => api.dshWorkspaces(m.id), enabled: !!word && !path && hasDsh(m), retry: false, staleTime: 30_000 })) });
+  const dsh = useQueries({ queries: machines.map((m) => ({ queryKey: ["dshWorkspaces", m.id], queryFn: () => api.dshWorkspaces(m.id), enabled: !!word && !path && trusted && hasDsh(m), retry: false, staleTime: 30_000 })) });
   const sections: AtSection[] = !word
     ? []
     : path
@@ -399,7 +401,8 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer({ s,
   const secretish = shown || atOpen ? null : findSecretish(text, notSecret);
   const uploading = atts.some((a) => !a.ref && !a.error);
   const empty = !text.trim() && !atts.length;
-  const shellable = useShellable(s);
+  // $ and a command line: a trusted person's (docs/api.md "身份").
+  const shellable = useShellable(s) && trusted;
 
   /** Page-handled commands for the channel's sole agent: true when done here. */
   const own = (words: string) => {

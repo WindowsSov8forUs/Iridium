@@ -9,7 +9,7 @@ import { api } from "../../api/client";
 import type { ChannelMembers } from "../../api/types.gen";
 import { t } from "../../i18n";
 import { openChat } from "../../route";
-import { isComputer, selfQ, useApps } from "../../data";
+import { isComputer, selfQ, useApps, useTrusted } from "../../data";
 import { useQueryClient } from "@tanstack/react-query";
 import { errText, toast } from "../../toast";
 import { Avatar, cn, isHost, usePointAnchor, MenuPortal } from "../../ui";
@@ -30,7 +30,9 @@ export function PersonCard({ user, name, avatar, app, call, dm: other = true }: 
   const [busy, setBusy] = useState(false);
   // 编辑资料 of one's own: the card turns into it in place (kumo, 2026-11-16: no settings page).
   const [edit, setEdit] = useState(false);
-  const dm = mayDM(user, useApps().data?.logins ?? []) && other;
+  // 私聊 is opened by a trusted person (docs/api.md "身份": a basic login starts none).
+  const trusted = useTrusted();
+  const dm = mayDM(user, useApps().data?.logins ?? []) && other && trusted;
   const card = useCard(user);
   const qc = useQueryClient();
   const talk = () => {
@@ -51,7 +53,8 @@ export function PersonCard({ user, name, avatar, app, call, dm: other = true }: 
 /** What may be done to a person from a menu (their face's, the members' list): 提及, 私聊, as
  *  their card has them. One implementation for every menu that has them. */
 export function usePersonActs(user: string, name: string, call?: (name: string) => void, other = true) {
-  const dm = mayDM(user, useApps().data?.logins ?? []) && other;
+  const trusted = useTrusted();
+  const dm = mayDM(user, useApps().data?.logins ?? []) && other && trusted;
   // After a frame: the menu shuts first, and what opens is not shut with it.
   const later = (f: () => void) => () => requestAnimationFrame(f);
   const talk = () => void api.dm(user).then((r) => openChat(r.channel), (e) => toast(t("err.action"), { error: true, description: errText(e) }));

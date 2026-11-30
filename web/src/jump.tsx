@@ -10,7 +10,7 @@ import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react"
 import { api } from "./api/client";
 import { useQuery } from "./api/query";
 import type { ExternalSession, Session } from "./api/types.gen";
-import { useMachines, useSaidLine } from "./data";
+import { useMachines, useSaidLine, useTrusted } from "./data";
 import { t } from "./i18n";
 import { openChat, recent } from "./route";
 import { useList } from "./store";
@@ -58,11 +58,13 @@ export function Jump({ close, tree, open }: { close: () => void; tree: Tree; ope
     return () => clearTimeout(id);
   }, [typed]);
 
-  // Driven by what is typed inside the search box (popdata.test.ts meta.inside).
+  // Driven by what is typed inside the search box (popdata.test.ts meta.inside). Sessions not
+  // listed yet, to adopt: a trusted person's (docs/api.md "身份").
+  const trusted = useTrusted();
   const extQ = useQuery({
     queryKey: ["external-sessions", debounced],
     queryFn: ({ signal }) => api.searchExternal(debounced, 30, signal),
-    enabled: debounced.length > 0,
+    enabled: debounced.length > 0 && trusted,
     staleTime: 15_000,
     meta: { inside: true },
   });

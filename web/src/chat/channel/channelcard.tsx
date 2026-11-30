@@ -10,6 +10,7 @@ import { useState } from "react";
 import { PencilLine } from "lucide-react";
 import type { Agent } from "../../api/types.gen";
 import { t, useLang } from "../../i18n";
+import { useTrusted } from "../../data";
 import { useList } from "../../store";
 import { cn, titleOf } from "../../ui";
 import { EditBody } from "./edit";
@@ -21,7 +22,9 @@ import { ProfileCard, type CardKey } from "./profilecard";
 export function ChannelCard({ id, agent, done }: { id: string; agent: Agent; done: () => void }) {
   useLang();
   const members = useMembers(id);
-  const may = mayAct(members);
+  // 编辑资料: a trusted person's (docs/api.md "身份": a basic login changes no channel).
+  const trusted = useTrusted();
+  const may = mayAct(members) && trusted;
   const row = useList()?.find((x) => x.id === id);
   const [edit, setEdit] = useState(false);
   // Asked as 编辑资料 asks (one query): what it shows is what is being changed there.

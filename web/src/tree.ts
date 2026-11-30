@@ -472,3 +472,14 @@ const drawnFolder = (f: Folder): Session[] => [...f.children.filter((c) => c.pin
 
 /** The sessions as the sidebar shows them from top to bottom, for Alt+↑↓ and the jump box. */
 export const flat = (t: Tree) => t.top.flatMap(drawnIn).flatMap((s) => family(t, s));
+
+/** A basic login's list (docs/api.md "身份"; kumo, 2026-11-30): its channels in one group with no
+ *  row of its own, no folder: the pinned first, then the latest (where dragged to, else its last
+ *  activity). Not the flat view (prefs.ts), which keeps groups and folders, one level of each. */
+export function flatTree(t: Tree): Tree {
+  const all = t.top.flatMap(drawnIn);
+  if (!all.length) return { ...t, workspaces: [], top: [], up: new Map() };
+  all.sort((a, b) => Number(!!b.pinned) - Number(!!a.pinned) || (b.order || b.updatedAt) - (a.order || a.updatedAt));
+  const w: WsNode = { key: "w0", id: 0, name: "", root: "", rows: all.map((s) => ({ kind: "session", s })), count: all.length };
+  return { ...t, workspaces: [w], top: [w], up: new Map() };
+}

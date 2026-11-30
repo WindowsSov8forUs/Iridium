@@ -14,6 +14,7 @@ import type { Agent, NewScript, Script, ScriptBy, ScriptRun } from "../../api/ty
 import { t, useLang } from "../../i18n";
 import { Segmented } from "../../me";
 import { openChat } from "../../route";
+import { useTrusted } from "../../data";
 import { useCarried, useList } from "../../store";
 import { errText, toast } from "../../toast";
 import { ago, cn, CopyKey, IconKey, isHost, PopSurface, titleOf, useMinute } from "../../ui";
@@ -33,14 +34,16 @@ const runsKey = (channel: string, name: string) => ["scriptRuns", channel, name]
 export function useScripts(channel: string): Script[] | undefined {
   const seq = useCarried<number>("scripts");
   const qc = useQueryClient();
-  const q = useQuery({ queryKey: scriptsKey(channel), queryFn: () => api.scripts(channel), staleTime: 5_000, retry: false, enabled: !!channel });
+  // A trusted person's (docs/api.md "身份"): none asked for a basic login.
+  const trusted = useTrusted();
+  const q = useQuery({ queryKey: scriptsKey(channel), queryFn: () => api.scripts(channel), staleTime: 5_000, retry: false, enabled: !!channel && trusted });
   const first = useRef(true);
   useEffect(() => {
     if (first.current) return void (first.current = false);
     void qc.invalidateQueries({ queryKey: scriptsKey(channel) });
     void qc.invalidateQueries({ queryKey: ["scriptRuns", channel] });
   }, [seq, channel, qc]);
-  return q.data;
+  return trusted ? q.data : undefined;
 }
 
 /** A channel's scripts asked for ahead (the members' key pointed at): its list and their cards

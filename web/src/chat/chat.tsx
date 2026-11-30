@@ -15,7 +15,7 @@ import { AppKey, WinKeys } from "../appkey";
 import { AssembledChip } from "../assembled";
 import { chatOf, firstScreen, fresh, stateAhead, type Draft as Drafted } from "../chats";
 import { newChannel } from "../create";
-import { LOCAL_ME, useMachines, useMe, useWhoList, useWorkspaces } from "../data";
+import { LOCAL_ME, useMachines, useMe, useTrusted, useWhoList, useWorkspaces } from "../data";
 import { t, useLang } from "../i18n";
 import { LinkDot } from "../link";
 import { back as goBack, go, openChat, openRecord, openUsage } from "../route";
@@ -224,9 +224,13 @@ const Bar = memo(function Bar({ s, onSheet, onMe, onSide, onBack, recordOnly }: 
   const more = useRef<HTMLButtonElement>(null);
   const moreAhead = useAhead(ChannelMenu.ahead, []);
   const usageHere = () => openUsage(s?.machine);
+  // A basic login makes nothing and changes no channel (docs/api.md "身份"): no 新建, no 添加
+  // Agent, no rename.
+  const trusted = useTrusted();
   // 回到主页 (kumo, 2026-11-25): the pane with no chat open, its splash.
-  const lead = [{ icon: <House size={15} />, label: t("menu.home"), run: () => go({ name: "home" }) }, onSheet ? { icon: <Plus size={15} />, label: t("channel.addAgent"), run: () => s && requestAnimationFrame(() => pressAdd(s.id)) } : { icon: <Plus size={15} />, label: t("menu.new"), run: () => s && void newChannel(groupPath(s), machines, s.workspace ?? undefined).then((id) => id && openChat(id)) }, ...(onSheet ? [{ icon: <ListTree size={15} />, label: t("nav.sidebar"), run: onSheet }] : []), ...(onMe ? [{ icon: <Settings size={15} />, label: t("nav.me"), run: onMe }] : []), { icon: <BarChart3 size={15} />, label: t("usage.title"), run: usageHere }, allReadItem(), { icon: <Gamepad2 size={15} />, label: t("game.open"), run: openGame }];
-  const acts = s ? [...sessionActions(s, () => setRenaming(true))] : [];
+  const make = !trusted ? [] : onSheet ? [{ icon: <Plus size={15} />, label: t("channel.addAgent"), run: () => s && requestAnimationFrame(() => pressAdd(s.id)) }] : [{ icon: <Plus size={15} />, label: t("menu.new"), run: () => s && void newChannel(groupPath(s), machines, s.workspace ?? undefined).then((id) => id && openChat(id)) }];
+  const lead = [{ icon: <House size={15} />, label: t("menu.home"), run: () => go({ name: "home" }) }, ...make, ...(onSheet ? [{ icon: <ListTree size={15} />, label: t("nav.sidebar"), run: onSheet }] : []), ...(onMe ? [{ icon: <Settings size={15} />, label: t("nav.me"), run: onMe }] : []), { icon: <BarChart3 size={15} />, label: t("usage.title"), run: usageHere }, allReadItem(), { icon: <Gamepad2 size={15} />, label: t("game.open"), run: openGame }];
+  const acts = s ? [...sessionActions(s, () => setRenaming(true), trusted)] : [];
   return (
     <header data-app-drag className="g-turn-stay vt-bar glass absolute inset-x-0 top-0 z-20 shadow-[0_0.5px_0_var(--edge)]">
       <div className="flex h-12 items-center gap-1 pr-2 pl-2 pointer-coarse:h-13">
@@ -254,7 +258,7 @@ const Bar = memo(function Bar({ s, onSheet, onMe, onSide, onBack, recordOnly }: 
                   <Rename s={s} done={() => setRenaming(false)} className="h-7 font-semibold" />
                 </span>
               ) : (
-                <h1 className={cn("m-0 min-w-0 truncate text-base font-semibold", late, untitled(s) && "text-ink-3")} onDoubleClick={() => setRenaming(true)}>
+                <h1 className={cn("m-0 min-w-0 truncate text-base font-semibold", late, untitled(s) && "text-ink-3")} onDoubleClick={trusted ? () => setRenaming(true) : undefined}>
                   {titleOf(s)}
                 </h1>
               )}
@@ -291,7 +295,7 @@ const Bar = memo(function Bar({ s, onSheet, onMe, onSide, onBack, recordOnly }: 
               </Tip>
               <MenuPortal>
                 <Menu.Positioner side="bottom" align="end" sideOffset={6} collisionPadding={8} className="z-50">
-                  <MenuItems lead={lead} items={acts} tags={sessionTags(s)} className="min-w-56">
+                  <MenuItems lead={lead} items={acts} tags={sessionTags(s, trusted)} className="min-w-56">
                     {!recordOnly && (
                       <Suspense fallback={null}>
                         <ChannelMenu id={s.id} from={lead.length} face={!!onSheet} />

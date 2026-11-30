@@ -4,9 +4,10 @@
 import { QueryClientProvider } from "@tanstack/react-query";
 import { act, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
-import { afterEach, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { queryClient, speakAs } from "../src/api/client";
 import { t } from "../src/i18n";
+import { LOCAL_ME } from "../src/data";
 import { isOpen, WorkLine } from "../src/chat/work";
 import { collectSpans, resetSpans, restoreSpans, seedSpans } from "../src/chat/spans";
 
@@ -23,6 +24,8 @@ function draw(node: ReactNode): HTMLDivElement {
 }
 /** The line: the one row of a fixed height. */
 const lineOf = (el: HTMLElement) => el.firstElementChild!.firstElementChild as HTMLElement;
+// The host: trusted, its agents' records read (a basic login's line does not open).
+beforeEach(() => void queryClient.setQueryData(["me"], LOCAL_ME));
 afterEach(() => {
   for (const r of roots.splice(0)) act(() => r.unmount());
   vi.unstubAllGlobals();

@@ -37,15 +37,16 @@ export const agentsQ = { queryKey: ["agents"], staleTime: 3_600_000, ...keptQuer
 export const selfQ = { queryKey: ["self"], queryFn: () => api.self(), retry: false };
 export const useAgents = () => useQuery(agentsQ);
 export const useAgent = (a: string) => useAgents().data?.find((x: AgentInfo) => x.agent === a);
-export const useSettings = () => useQuery({ queryKey: ["settings"], staleTime: 60_000, ...keptQuery("settings", orNone(api.settings)) });
+/** Iridium's settings: a trusted person's (docs/api.md "身份"); none asked for a basic login. */
+export const useSettings = () => useQuery({ queryKey: ["settings"], staleTime: 60_000, enabled: manages(useMe().data), ...keptQuery("settings", orNone(api.settings)) });
 /** The update: as the stream carries it, else as asked for. */
 export function useUpdate(): { data: UpdateState | null | undefined } {
   const carried = useUpdateState();
   const q = useQuery({ queryKey: ["update"], queryFn: orNone(api.update), staleTime: 3_600_000, enabled: carried === undefined });
   return { data: carried ?? q.data };
 }
-/** The home folder, as the folder picker resolves ~. */
-export const useHome = () => useQuery({ queryKey: ["folders", "~"], queryFn: () => api.folders("~"), staleTime: 60_000, select: (f) => (setHome(f.path), f.path) });
+/** The home folder, as the folder picker resolves ~: a trusted person's (folders are theirs alone). */
+export const useHome = () => useQuery({ queryKey: ["folders", "~"], queryFn: () => api.folders("~"), staleTime: 60_000, enabled: manages(useMe().data), select: (f) => (setHome(f.path), f.path) });
 
 /** The host, as the page is with no gate in front (and while /v1/internal/me has not answered). */
 export const LOCAL_ME: Me = { id: "local", name: "Iridium", app: "local", host: true, public: false, usedToday: 0 };
@@ -81,7 +82,9 @@ export function keptQuery<T>(name: string, fn: () => Promise<T>) {
     initialDataUpdatedAt: 0,
   };
 }
-const ME_KEY = "ir:me1";
+// 2: Me.trusted (2026-11-30); one kept before it had none, and a trusted login's page drew as a
+// basic one's till the answer came.
+const ME_KEY = "ir:me2";
 const WHO_KEY = "ir:who1";
 
 /** Who this page is: GET /v1/internal/me, else the gate's session (a login of ir_web), else the host. */
@@ -115,8 +118,12 @@ export const useMe = () =>
     },
   });
 
-/** The host and ir_web's logins manage the apps (until S2's permissions). */
-export const manages = (me?: Me | null) => !!me && (!!me.host || !!me.web);
+/** Trusted (docs/api.md "身份"): the host, or a trusted login of ir_web; it manages and makes.
+ *  A basic login is shown only what it may do: its channels, speaking there (kumo, 2026-11-30:
+ *  hidden, not greyed). Not known yet: not trusted. */
+export const manages = (me?: Me | null) => !!me && (!!me.host || !!me.trusted);
+/** manages(), of the one looking. */
+export const useTrusted = () => manages(useMe().data);
 
 /** The last count of app changes acted on (useApps). */
 let terminalsSeen: number | undefined;

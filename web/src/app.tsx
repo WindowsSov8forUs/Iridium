@@ -18,7 +18,7 @@ import { firstScreen, watchTurns } from "./chats";
 import { NewHere } from "./create";
 import { onCreateAt, type BrowseAt } from "./places";
 import { listFromDevice } from "./device/first";
-import { agentsQ, LOCAL_ME, selfQ, useApps, useHome, useMe, useSettings, useUpdate, useWorkspaces } from "./data";
+import { agentsQ, LOCAL_ME, manages, type Me, selfQ, useApps, useHome, useMe, useSettings, useUpdate, useWorkspaces } from "./data";
 import { FileWindow } from "./file-window";
 import { FileBrowserHandle, FileBrowserTrigger, loadFileBrowser } from "./filebrowser-trigger";
 import { t, useLang } from "./i18n";
@@ -36,7 +36,7 @@ import { keepShut, shutKept } from "./sideshut";
 import { useConfirms, useList } from "./store";
 import { follow, opened } from "./stream";
 import { ToastList, toasts } from "./toast";
-import { buildTree, flat, FOLD_STEP } from "./tree";
+import { buildTree, flat, flatTree, FOLD_STEP } from "./tree";
 import { usePlaces } from "./reorder";
 import { useSidebarView } from "./prefs";
 import { reloadAgain } from "./upgrade";
@@ -116,8 +116,9 @@ const loadPanels = () => {
   for (const p of [SettingsPage, ManagePage, CachePage, UsagePage, Jump]) void p.load().catch(() => {});
   void queryClient.prefetchQuery(agentsQ);
   void queryClient.prefetchQuery({ ...selfQ, staleTime: 30_000 });
-  // The credentials' rows too: their page slid in empty and filled after.
-  void queryClient.prefetchQuery({ queryKey: ["secrets"], queryFn: api.secrets, staleTime: 30_000 });
+  // The credentials' rows too: their page slid in empty and filled after. The host's alone
+  // (docs/api.md "身份": GET secrets).
+  if (queryClient.getQueryData<Me>(["me"])?.host) void queryClient.prefetchQuery({ queryKey: ["secrets"], queryFn: api.secrets, staleTime: 30_000 });
 };
 
 // Once idle, the later parts' files into the cache (vite.config.ts LATER); then their code runs from
@@ -132,7 +133,9 @@ const loadPanels = () => {
 // minute; asked each minute only while the page is in front).
 if (typeof document !== "undefined") document.addEventListener("visibilitychange", () => !document.hidden && void queryClient.invalidateQueries({ queryKey: quotaQ.queryKey }));
 opened.add(() => void queryClient.invalidateQueries({ queryKey: quotaQ.queryKey }));
-void settled().then(() => (prefetchRoles(), movesAhead(), void queryClient.prefetchQuery(agentsQ), void queryClient.prefetchQuery(quotaQ), void SettingsPage.load().catch(() => {}), void queryClient.prefetchQuery({ ...selfQ, staleTime: 30_000 })));
+// The roles and the quota: a trusted person's (docs/api.md "身份"), not asked for a basic login.
+const trustedNow = () => manages(queryClient.getQueryData<Me>(["me"]));
+void settled().then(() => (trustedNow() && (prefetchRoles(), void queryClient.prefetchQuery(quotaQ)), movesAhead(), void queryClient.prefetchQuery(agentsQ), void SettingsPage.load().catch(() => {}), void queryClient.prefetchQuery({ ...selfQ, staleTime: 30_000 })));
 // The device's own cache: its worker, its sweeps (device/boot.ts), after the first screen.
 void settled().then(() => import("./device/boot"));
 void prefetch().then((all) => {
@@ -235,9 +238,15 @@ export function App() {
   // Each minute too: a subagent long quiet is let go.
   const minute = useMinute();
   const places = usePlaces();
-  // Nested or flat, my login's own (prefs.ts).
+  // Trusted, or a basic login (docs/api.md "身份"): a basic one's list is its channels, flat
+  // (tree.ts flatTree), not by its view; a trusted one's nested or flat, its login's own (prefs.ts).
+  const trusted = manages(useMe().data);
+  const flatOnly = !trusted;
   const view = useSidebarView();
-  const treeNow = useMemo(() => buildTree(list ?? [], ws.data ?? [], t("nav.unsorted"), Math.max(minute, Date.now()), undefined, places, view), [list, ws.data, t("nav.unsorted"), minute, places, view]);
+  const treeNow = useMemo(() => {
+    const tree = buildTree(list ?? [], ws.data ?? [], t("nav.unsorted"), Math.max(minute, Date.now()), undefined, places, view);
+    return flatOnly ? flatTree(tree) : tree;
+  }, [list, ws.data, t("nav.unsorted"), minute, places, view, flatOnly]);
   // The list reorders at most once a beat as sessions work (motion.ts usePaced); what you did
   // yourself (a row dragged, a session made) is drawn at once.
   const tree = usePaced(treeNow, flat(treeNow).map((s) => s.id).join());
@@ -370,8 +379,9 @@ export function App() {
   // browser on each open, even if reopened mid-exit.
   const [filesHandle] = useState(() => Dialog.createHandle<BrowseAt>());
   const [filesRound, setFilesRound] = useState(0);
-  // Any host or web login sees the key; the file routes enforce the login's scope per request.
-  const filesAllowed = meNow?.host || meNow?.web;
+  // The file browser and what is made from it (在此新建) are a trusted person's (docs/api.md
+  // "身份"): a basic login has neither key nor window.
+  const filesAllowed = trusted;
   // A place no listed group holds, pressed (places.ts): the file browser there, 在此新建 in it.
   useEffect(() => onCreateAt((p) => filesAllowed && filesHandle.openWithPayload(p)), [filesAllowed, filesHandle]);
   const filesKey = filesAllowed ? (
@@ -421,7 +431,7 @@ export function App() {
       chatCode={chatCode}
       panelsCode={loadPanels}
       filesKey={filesKey}
-      wsPlus={(w, trigger, o, setO) => <NewHere key={w.key} w={{ id: w.id, name: w.name, path: w.root }} trigger={trigger} open={o} setOpen={setO} opened={(id) => openChat(id)} sub={filesAllowed ? (at) => filesHandle.openWithPayload(at) : undefined} />}
+      wsPlus={(w, trigger, o, setO) => trusted && <NewHere key={w.key} w={{ id: w.id, name: w.name, path: w.root }} trigger={trigger} open={o} setOpen={setO} opened={(id) => openChat(id)} sub={filesAllowed ? (at) => filesHandle.openWithPayload(at) : undefined} />}
       me={me}
       reveal={phone ? onSheet : undefined}
       shut={shut}
@@ -443,7 +453,7 @@ export function App() {
           {under.name === "chat" ? (
             <ChatPage key={`${under.id}:${under.record ? "r" : "c"}`} id={under.id} record={under.record} sheet={below} onSheet={phone ? onSheet : undefined} onMe={phone || shut ? onMe : undefined} onSide={shut ? onUnshut : undefined} />
           ) : (
-            <Empty below={below} onSheet={phone ? onSheet : undefined} onMe={phone || shut ? onMe : undefined} onSide={shut ? onUnshut : undefined} />
+            <Empty below={below} onSheet={phone ? onSheet : undefined} onMe={phone || shut ? onMe : undefined} onSide={shut ? onUnshut : undefined} browse={trusted} />
           )}
         </Suspense>
       </FileBrowserHandle.Provider>
@@ -596,7 +606,9 @@ const PICK_KEY = "grid size-8 shrink-0 place-items-center text-ink-3 pointer-coa
 const PICK_WORDS = "min-w-0 flex-1 self-center truncate px-0.5 py-1 text-md leading-[21px] text-ink-4";
 
 /** The main pane with nothing open: the splash in its middle, a box where a chat's composer is. */
-function Empty({ below, onSheet, onMe, onSide }: { below: number; onSheet?: () => void; onMe?: () => void; onSide?: () => void }) {
+/** browse: the box opens the file browser (a trusted person's); else a phone's is the sheet's alone
+ *  and a computer has none. */
+function Empty({ below, onSheet, onMe, onSide, browse }: { below: number; onSheet?: () => void; onMe?: () => void; onSide?: () => void; browse: boolean }) {
   // What ⋯ has with no chat open (kumo, 2026-11-25): the list, the settings, the usage.
   const lead = [...(onSheet ? [{ icon: <ListTree size={15} />, label: t("nav.sidebar"), run: onSheet }] : []), ...(onMe ? [{ icon: <Settings size={15} />, label: t("nav.me"), run: onMe }] : []), { icon: <BarChart3 size={15} />, label: t("usage.title"), run: () => openUsage() }, allReadItem(), { icon: <Gamepad2 size={15} />, label: t("game.open"), run: openGame }];
   return (
@@ -611,15 +623,17 @@ function Empty({ below, onSheet, onMe, onSide }: { below: number; onSheet?: () =
         {onSheet ? (
           <div className={PICK}>
             {/* Where the attach key is: the file browser (kumo, 2026-11-25). The words: the sheet. */}
-            <FileBrowserTrigger place={{ machine: "", path: "" }} aria-label={t("browse.title")} className={cn(PICK_KEY, "g-press rounded-md hover:g-picked hover:text-ink")}>
-              <FolderOpen size={17} />
-            </FileBrowserTrigger>
+            {browse && (
+              <FileBrowserTrigger place={{ machine: "", path: "" }} aria-label={t("browse.title")} className={cn(PICK_KEY, "g-press rounded-md hover:g-picked hover:text-ink")}>
+                <FolderOpen size={17} />
+              </FileBrowserTrigger>
+            )}
             <button type="button" onClick={onSheet} className={cn(PICK_WORDS, "cursor-text text-left")}>
               {t("empty.swipe")}
             </button>
           </div>
         ) : (
-          <FileBrowserTrigger place={{ machine: "", path: "" }} className={PICK}>
+          browse && <FileBrowserTrigger place={{ machine: "", path: "" }} className={PICK}>
             <span className={PICK_KEY}>
               <FolderOpen size={17} />
             </span>

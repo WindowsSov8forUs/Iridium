@@ -8,6 +8,7 @@ import { api, queryClient } from "../src/api/client";
 import type { Session } from "../src/api/types.gen";
 import { Sidebar } from "../src/sidebar";
 import { buildTree } from "../src/tree";
+import { LOCAL_ME } from "../src/data";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -19,6 +20,8 @@ describe("sidebar fold resets expanded sessions", () => {
     vi.spyOn(api, "favorites").mockResolvedValue({ channels: [] });
     vi.spyOn(api, "apps").mockResolvedValue({ apps: [], logins: [], invites: [] });
     vi.spyOn(api, "me").mockResolvedValue({ id: "me", host: true } as never);
+    // Trusted from the first draw: its groups and folders (a basic login's list is flat).
+    queryClient.setQueryData(["me"], LOCAL_ME);
     vi.spyOn(api, "workspaces").mockResolvedValue([]);
     vi.spyOn(api, "settings").mockResolvedValue({} as never);
   });

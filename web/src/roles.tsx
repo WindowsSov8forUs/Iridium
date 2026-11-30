@@ -16,7 +16,7 @@ import { choicesQ, draftDefault, type At } from "./chat/choices";
 import { t } from "./i18n";
 import { zh, type Key } from "./i18n/zh";
 import { getCarried, useCarried } from "./store";
-import { keptQuery } from "./data";
+import { keptQuery, useTrusted } from "./data";
 import { agentName, cn, Logo } from "./ui";
 
 /** The model and effort menu an agent not yet started has (the invite menu's): fetched when a
@@ -27,8 +27,10 @@ export const DraftModels = lazyAhead(() => import("./chat/channel/pick").then((m
  *  changes: the carried "roles", a count (internal/server rolesChanged). */
 export function useRoles(): Role[] {
   const v = useCarried<number>("roles") ?? 0;
-  const q = useQuery({ ...rolesQ(v), placeholderData: keepPreviousData });
-  return q.data ?? NONE;
+  // A trusted person's (docs/api.md "身份"): none for a basic login.
+  const trusted = useTrusted();
+  const q = useQuery({ ...rolesQ(v), placeholderData: keepPreviousData, enabled: trusted });
+  return (trusted && q.data) || NONE;
 }
 
 /** The roles as asked for, by the carried "roles" count. */
