@@ -68,8 +68,11 @@ func (s *Server) settleMissed() {
 	for _, id := range s.calls.olds() {
 		st, err := s.m.State(id)
 		// At work still: its turn goes on, and says its words where it was called as it writes
-		// them (calls.answering).
-		if err != nil || st.Status == api.StatusRunning || st.Status == api.StatusCompacting || st.Status == api.StatusStarting {
+		// them (calls.answering). Waiting on an ask it raised too: its turn is not over, the
+		// person's answer goes on with it, and its end closes the call (it was told
+		// 「无回复」 with its question open, and the reply after the answer said nowhere).
+		if err != nil || st.Status == api.StatusRunning || st.Status == api.StatusCompacting || st.Status == api.StatusStarting ||
+			st.Status == api.StatusWaiting || len(st.Asks) > 0 {
 			continue
 		}
 		// Held for tasks that are over: as any call whose turn ended meanwhile. With one running

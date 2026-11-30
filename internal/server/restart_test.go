@@ -22,6 +22,7 @@ import (
 type daemon struct {
 	base string
 	stop func()
+	srv  *Server
 }
 
 func runDaemon(t *testing.T, cfg config.Config, st *store.Store, l *platform.Direct) *daemon {
@@ -43,7 +44,7 @@ func runDaemon(t *testing.T, cfg config.Config, st *store.Store, l *platform.Dir
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() { done <- srv.Serve(ctx, tcp, unix) }()
-	d := &daemon{base: "http://" + tcp.Addr().String()}
+	d := &daemon{base: "http://" + tcp.Addr().String(), srv: srv}
 	d.stop = func() { cancel(); <-done; srv.Close(); m.Close() }
 	return d
 }
