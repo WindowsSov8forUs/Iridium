@@ -225,6 +225,35 @@ func TestBasicAnswers(t *testing.T) {
 			t.Fatal("the approved ask still there")
 		}
 	}
+	// A plan of its own turn: not its either (approving it lets the agent act); told in A, where
+	// a trusted one answers it.
+	p := ask('B', "please PLAN")
+	if p.Kind != "plan" || basicAnswers(p.Kind) {
+		t.Fatalf("a plan: %+v", p)
+	}
+	if code := button('B', p, "approve"); code == 200 {
+		t.Fatalf("a basic login approves a plan: %d", code)
+	}
+	for end := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		var raw string
+		if w.l.sat("socket", "message.list", map[string]any{"channel_id": w.a}, &raw); strings.Contains(raw, "ask:"+w.helperA+":"+p.RequestID) {
+			break
+		}
+		if time.Now().After(end) {
+			t.Fatal("the plan not told in A")
+		}
+	}
+	if code := button('T', p, "approve"); code != 200 {
+		t.Fatalf("a trusted one in A approves it: %d", code)
+	}
+	for end := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		if st, err := l.s.m.State(w.helperA); err == nil && len(st.Asks) == 0 && st.Status == api.StatusIdle && len(st.Queue) == 0 {
+			break
+		}
+		if time.Now().After(end) {
+			t.Fatal("the approved plan still there")
+		}
+	}
 	// A question of its own turn: its.
 	q := ask('B', "please QUESTION")
 	if err := l.s.mayAnswerUntrusted(w.basicCaller(), w.helperA, q.RequestID); err != nil {

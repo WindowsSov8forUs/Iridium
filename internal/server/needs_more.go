@@ -81,7 +81,7 @@ func (s *Server) needsFor(c caller, l []api.Need) []api.Need {
 				continue
 			}
 			if !s.trusted(c) {
-				// One not trusted: the questions and plans of turns it started (basic.go).
+				// One not trusted: the questions of turns it started (basic.go).
 				if s.mayAnswerUntrusted(c, n.Session, strings.TrimPrefix(n.ID, "ask:"+n.Session+":")) == nil {
 					out = append(out, n)
 				}

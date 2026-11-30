@@ -22,12 +22,17 @@ import (
 // What one not trusted may do (docs/api.md "身份"; kumo, 2026-11-30): a basic login of ir_web,
 // an agent in a turn one started, an app not trusted. It sees only its channels (perms.go
 // seenBy) and the people who share one with it; there it speaks, names and wakes the agents
-// already in it, and answers the questions and plans of turns it started itself. It makes no
+// already in it, and answers the questions of turns it started itself. It makes no
 // channel or session (but an agent in its turn starts one into the channel it works for), adds
 // or removes no agent or bot, changes no people, settings or channel, invites nobody, starts no
 // two people's channel, runs no script or command line, browses no files, uses no computer and
 // answers no tool approval or manual ask. Its turns use a credential only as a trusted person
 // allows it each time.
+
+// basicAnswers: an ask of kind one not trusted may answer (of a turn it started): a question.
+// Not a tool approval, a manual ask or a plan (kumo, 2026-11-30: approving a plan lets the agent
+// begin to act, as a tool approval does): those a trusted person answers, told where it was called.
+func basicAnswers(kind string) bool { return kind == "question" }
 
 // unattendedModes are the approval modes that ask nobody: an agent in one does what a basic
 // login asks of it with no one asked (ClassState.Warn).
@@ -178,15 +183,9 @@ func (s *Server) launches(c caller, req *api.NewSession) bool {
 }
 
 // mayAnswerUntrusted: c, not trusted, answers ask request of session id: a person (no agent), a
-// question or plan (no tool approval, no manual ask), of a turn it started itself, in a channel
-// it sees.
+// question (basicAnswers), of a turn it started itself, in a channel it sees.
 func (s *Server) mayAnswerUntrusted(c caller, id, request string) error {
-	if c.byAgent() {
-		return errBasic
-	}
-	switch s.m.AskKind(id, request) {
-	case "question", "plan":
-	default:
+	if c.byAgent() || !basicAnswers(s.m.AskKind(id, request)) {
 		return errBasic
 	}
 	if o, ok := s.originOf(id); !ok || o.ID() != c.ID() || o.App != c.App {

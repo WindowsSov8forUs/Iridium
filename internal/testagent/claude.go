@@ -59,6 +59,7 @@ func Main() (code int, ok bool) {
 //
 //   - ASK asks to run `ls` first and goes on once answered; ASKASK then asks for `ls -la` too.
 //     Both suggest the rule "ls *".
+//   - PLAN asks to leave plan mode with a plan (ExitPlanMode): an ask of kind plan.
 //   - QUESTION asks two questions (AskUserQuestion: a color, one of Red or Blue; sizes, any of S,
 //     M, L) and answers "ok: answers <question>=<answer>; ...", by question.
 //   - WAIT runs for half a second (an interrupt ends it at once); messages that come meanwhile
@@ -214,6 +215,11 @@ func Claude() int {
 		open = []any{req}
 		// As the CLI does: the call in an assistant message (its usage the context so far), then the ask.
 		say(map[string]any{"type": "assistant", "parent_tool_use_id": nil, "message": map[string]any{"role": "assistant", "content": []any{map[string]any{"type": "tool_use", "id": "toolu_" + id, "name": "Bash", "input": map[string]any{"command": command}}}, "usage": map[string]any{"input_tokens": 10}}})
+		say(req)
+	}
+	plan := func(id string) {
+		req := map[string]any{"type": "control_request", "request_id": id, "request": map[string]any{"subtype": "can_use_tool", "tool_name": "ExitPlanMode", "input": map[string]any{"plan": "1. do it"}, "tool_use_id": "toolu_" + id}}
+		open = []any{req}
 		say(req)
 	}
 	question := func(id string) {
@@ -485,6 +491,10 @@ func Claude() int {
 			case strings.HasSuffix(text, "QUESTION"):
 				pending, asked = f, 1
 				question("ask-q")
+				continue
+			case strings.HasSuffix(text, "PLAN"):
+				pending, asked = f, 1
+				plan("ask-p")
 				continue
 			case strings.HasSuffix(text, "ASK"):
 				pending, asked = f, 1
