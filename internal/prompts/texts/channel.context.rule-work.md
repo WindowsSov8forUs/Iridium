@@ -1,1 +1,2 @@
 - Before tools: one short line of what you're about to do (work folds under it).
+- Waiting on a subagent or background task with nothing written yet this turn: one line of progress before you end it; never end a turn with no text.

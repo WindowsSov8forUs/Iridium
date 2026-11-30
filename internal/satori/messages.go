@@ -208,9 +208,9 @@ func (s *Service) inputMessage(c Caller, st *api.SessionState, id string, none e
 func (s *Service) blockList(_ context.Context, c Caller, body []byte) (any, error) {
 	var req struct {
 		ChannelID string `json:"channel_id"`
-		Next      string `json:"next"`
+		Next      Token  `json:"next"`
 		Direction string `json:"direction"`
-		Limit     int    `json:"limit"`
+		Limit     Num    `json:"limit"`
 		Order     string `json:"order"`
 		Data      struct {
 			Blocks bool `json:"blocks"`
@@ -235,7 +235,7 @@ func (s *Service) blockList(_ context.Context, c Caller, body []byte) (any, erro
 	}
 	at := int64(-1)
 	if req.Next != "" {
-		n, err := strconv.ParseInt(req.Next, 10, 64)
+		n, err := strconv.ParseInt(string(req.Next), 10, 64)
 		if err != nil || n < 0 {
 			return nil, bad("next")
 		}
@@ -288,7 +288,7 @@ func (s *Service) blockList(_ context.Context, c Caller, body []byte) (any, erro
 			}
 		}
 	}
-	limit := req.Limit
+	limit := int(req.Limit)
 	if before != nil {
 		bs, more := before.Blocks, before.More
 		start := before.Start

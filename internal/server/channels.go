@@ -1551,10 +1551,11 @@ func (s *Server) agentChoices(w http.ResponseWriter, r *http.Request) {
 // nameChoices makes out say which model a new session of kind at machine runs when given none:
 // the one its models mark Default (kept ones from before may still list "default": NamedModels);
 // an agent that names none: Ran, the model its kind last ran there, a row added for one not
-// listed. Effort: the level one given neither ran at.
+// listed. Picked: the level last picked for each model (session.EffortKey), by the id it ran as,
+// else by its value.
 func (s *Server) nameChoices(out *api.AgentChoices, kind api.Agent, machine string) {
 	out.Models = api.NamedModels(out.Models)
-	out.Effort = s.st.Kept(session.RanEffortKey(kind, machine))
+	defer s.pickedEfforts(out, kind, machine)
 	if _, ok := api.DefaultModel(out.Models); ok {
 		return
 	}
@@ -1569,6 +1570,26 @@ func (s *Server) nameChoices(out *api.AgentChoices, kind api.Agent, machine stri
 		}
 	}
 	out.Models, out.Ran = append([]api.Model{{Value: ran, Name: ran}}, out.Models...), ran
+}
+
+// pickedEfforts puts in out.Picked the level last picked for each of its models at machine.
+func (s *Server) pickedEfforts(out *api.AgentChoices, kind api.Agent, machine string) {
+	prefix := session.EffortKey(kind, machine, "")
+	kept, err := s.st.KeptUnder(prefix)
+	if err != nil || len(kept) == 0 {
+		return
+	}
+	for _, m := range out.Models {
+		for _, id := range []string{m.Resolved, m.Value} {
+			if v := kept[prefix+id]; id != "" && v != "" {
+				if out.Picked == nil {
+					out.Picked = map[string]string{}
+				}
+				out.Picked[m.Value] = v
+				break
+			}
+		}
+	}
 }
 
 // presetsWait is how long the presets of kind at machine are waited for before the kept ones
@@ -2610,24 +2631,23 @@ func by0(list []deliver.Agent, id string) (deliver.Agent, bool) {
 	return deliver.Agent{}, false
 }
 
-// titleNow is the channel's title to put after message said as agent me (session to) gets it,
-// when it is due (session.TitleDue: every few messages, after a compaction): to one agent only,
-// the first the message calls by @ (any it reaches, called by none); not once people named it
-// (kumo, 2026-11-26).
-func (s *Server) titleNow(ch, to, said string, list []deliver.Agent, me channel.Member) (assemble.Injection, bool) {
+// titleFor is channel ch's title as agent me (session to) gets message said, and whether it is
+// that agent's to give it: to one agent only, the first the message calls by @ (any it reaches,
+// called by none); not at a greeting, not once people named it (kumo, 2026-11-26).
+func (s *Server) titleFor(ch, said string, list []deliver.Agent, me channel.Member) (string, bool) {
 	var nicks []string
 	for _, a := range list {
 		nicks = append(nicks, a.Nick)
 	}
 	if at := deliver.Mentions(said, nicks); len(at) > 0 && !strings.EqualFold(at[0], me.Nick) {
-		return assemble.Injection{}, false
+		return "", false
 	}
 	if strings.HasSuffix(said, greetAsk) {
-		return assemble.Injection{}, false
+		return "", false
 	}
 	o := s.st.Overlay(ch)
 	if o.Name != "" && !o.AgentNamed {
-		return assemble.Injection{}, false
+		return "", false
 	}
 	title := o.Name
 	if title == "" {
@@ -2635,6 +2655,12 @@ func (s *Server) titleNow(ch, to, said string, list []deliver.Agent, me channel.
 			title = c
 		}
 	}
+	return title, true
+}
+
+// titleNow is the channel's title (titleFor's) to put after the message the agent of session to
+// gets, when it is due (session.TitleDue: every few messages, after a compaction).
+func (s *Server) titleNow(ch, to, title string) (assemble.Injection, bool) {
 	// One with no title yet is told so at each message, not every few (kumo, 2026-11-26: a
 	// channel stayed untitled through its first four).
 	if title != "" && !s.m.TitleDue(to) {
@@ -2723,6 +2749,13 @@ func (s *Server) deliverAs(ctx context.Context, ch, to string, seq int64, said, 
 	// Still under the name Iridium gave it: it names itself first, where it has ir to. A role's
 	// session has its role's name.
 	cc.Rename = channel.IsDefaultNick(me.Nick) && s.m.HasIR(to) && s.st.RoleOf(to) == ""
+	// The channel has no title yet and it is this agent's to give: a to-do at the context's top,
+	// each turn till it has one (with its nick, where that is a default one).
+	title, titles := "", false
+	if react == nil {
+		title, titles = s.titleFor(ch, said, list, me)
+	}
+	cc.Untitled = titles && title == "" && s.m.HasIR(to)
 	// Where the channel is, and each agent that works elsewhere (the user, 2026-11-18).
 	home, homeOK := s.channelPlace(ch)
 	if homeOK {
@@ -2791,8 +2824,8 @@ func (s *Server) deliverAs(ctx context.Context, ch, to string, seq int64, said, 
 	if err != nil {
 		return false, err
 	}
-	if react == nil {
-		if t, ok := s.titleNow(ch, to, said, list, me); ok {
+	if titles {
+		if t, ok := s.titleNow(ch, to, title); ok {
 			in = in.Then(t)
 		}
 	}

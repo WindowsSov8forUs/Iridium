@@ -50,7 +50,7 @@ const STYLE = by(/Style sample/);
 const pending = (await sock("GET", "/api/needs")).pending;
 if (!pending.some((c) => c.kind === "app_join")) {
   await sock("PUT", "/api/pairing", { open: true });
-  await sock("POST", "/api/pair", { name: "qq-bot", type: "bot", program: "iridium-qq", wants: { agents: ["codex"], scope: ["*"] } });
+  await sock("POST", "/api/pair", { name: "koishi", type: "bot", program: "koishi", wants: { agents: ["codex"], scope: ["*"] } });
 }
 // Open, so the key shows its time left: pairing is closed between runs.
 await sock("PUT", "/api/pairing", { open: true });

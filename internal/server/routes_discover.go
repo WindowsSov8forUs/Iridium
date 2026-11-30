@@ -1,16 +1,20 @@
 package server
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"io/fs"
 	"net/http"
+	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 
 	"github.com/kumoSleeping/iridium/internal/api"
 	"github.com/kumoSleeping/iridium/internal/discover"
 	"github.com/kumoSleeping/iridium/internal/gate"
+	"github.com/kumoSleeping/iridium/internal/pathsafe"
 	"github.com/kumoSleeping/iridium/internal/store"
 )
 
@@ -145,22 +149,43 @@ func (s *Server) makeFolder(w http.ResponseWriter, r *http.Request) {
 		s.remoteMkdir(w, r, req)
 		return
 	}
-	if s.Discover == nil {
-		refuse(w, http.StatusUnprocessableEntity, "not_here", "no folders here")
+	// Where the file browser shows (kumo, 2026-11-30: a folder it showed, made in, was "not a
+	// folder you may pick"): any folder in the caller's scope, no hidden one; what the system
+	// lets this user write.
+	c := callerOf(r)
+	name := strings.TrimSpace(req.Name)
+	if name == "" || name == "." || name == ".." || strings.ContainsAny(name, `/\`+"\x00") || pathsafe.BrowserHidden(name) {
+		fail(w, http.StatusBadRequest, "not a folder name")
 		return
 	}
-	if dir, err := s.Folders.Resolve(req.Path); err == nil {
-		if err := s.inScope(callerOf(r), gate.HostID, filepath.Join(dir, req.Name)); err != nil {
-			s.error(w, err)
-			return
-		}
-	}
-	p, err := s.Folders.Make(req.Path, req.Name)
+	dir, err := s.hostPath(c, cmp.Or(req.Path, "~"))
 	if err != nil {
-		s.discoverError(w, err)
+		s.error(w, err)
 		return
 	}
-	reply(w, http.StatusOK, api.FolderReply{Path: p})
+	p := filepath.Join(dir, name)
+	real, err := filepath.EvalSymlinks(dir)
+	if err == nil {
+		err = pathsafe.CheckBrowser(p, filepath.Join(real, name))
+	}
+	if err == nil {
+		err = s.inScope(c, gate.HostID, p)
+	}
+	if err == nil {
+		err = os.Mkdir(p, 0o755)
+	}
+	switch {
+	case err == nil:
+		reply(w, http.StatusOK, api.FolderReply{Path: p})
+	case errors.Is(err, fs.ErrExist):
+		refuse(w, http.StatusConflict, "exists", err.Error())
+	case errors.Is(err, fs.ErrPermission):
+		refuse(w, http.StatusForbidden, "no_permission", err.Error())
+	case errors.Is(err, fs.ErrNotExist):
+		refuse(w, http.StatusUnprocessableEntity, "no_such_path", err.Error())
+	default:
+		s.fileError(w, err)
+	}
 }
 
 func (s *Server) discoverDone(w http.ResponseWriter, err error) {

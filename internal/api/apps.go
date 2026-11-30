@@ -1,7 +1,7 @@
 package api
 
 // Apps and their logins (0.2, docs/next/k_glossary.md "应用"): an app connects with its TOKEN (a
-// QQ bridge, a dsh plugin, an executor), ir_web is the built-in one whose logins are browsers with a
+// dsh plugin, an executor, Koishi), ir_web is the built-in one whose logins are browsers with a
 // passkey, and the host is the machine Iridium runs on: listed with them, never managed. See
 // docs/api.md.
 

@@ -50,7 +50,7 @@ func (s *Service) blockOutline(_ context.Context, c Caller, body []byte) (any, e
 		ChannelID string `json:"channel_id"`
 		From      string `json:"from"`
 		To        string `json:"to"`
-		Limit     int    `json:"limit"`
+		Limit     Num    `json:"limit"`
 	}
 	if err := decode(body, &req); err != nil {
 		return nil, err
@@ -77,7 +77,7 @@ func (s *Service) blockOutline(_ context.Context, c Caller, body []byte) (any, e
 	if err != nil {
 		return nil, err
 	}
-	limit := req.Limit
+	limit := int(req.Limit)
 	if limit <= 0 {
 		limit = OutlineTurns
 	}

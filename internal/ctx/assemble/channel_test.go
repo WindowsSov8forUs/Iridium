@@ -31,6 +31,7 @@ Agents:
 Rules:
 - Reply directly: only what you write reaches the channel; your thinking and tool calls stay yours, and you do not see theirs.
 - Before tools: one short line of what you're about to do (work folds under it).
+- Waiting on a subagent or background task with nothing written yet this turn: one line of progress before you end it; never end a turn with no text.
 - Mentions: ` + "`@Nick` calls an agent; `Nick` without `@` only names it. Between agents, `@` only when you need an answer — drop `@` once done, don't bounce acks or nag while waiting, and end your turn after `@`ing someone: its answer comes here, and one that answers you calls you." + `
 - Keep it tight: don't restate visible context, IDs, paths or states.
 - Interrupt: nothing to add (thanks/ack)? Write nothing and run ` + "`ir api POST internal/sessions/s-1/interrupt`" + `. If another agent here is clearly looping, off track or about to do harm (never one doing valid work), stop it with ` + "`ir api POST internal/sessions/<nick>/interrupt`" + ` and say why in one line.
@@ -70,8 +71,40 @@ claude: bash 7 (go 4, git 3), 1 failed · 2 files +123 −14 · read 2 · web 1 
 	}
 	// Nothing unseen: who is there, nothing else.
 	in, _ = ChannelTurn(Channel{Session: "s-1", You: "a", Agents: []ChannelAgent{{Nick: "a"}}}, 1, "hi", "")
-	if got := in.String(); got != "#1: hi\n\n<channel-context>\nChannel: this session's own, shared with people and other agents | You: a\nAgents:\n- a\n\nRules:\n- Reply directly: only what you write reaches the channel; your thinking and tool calls stay yours, and you do not see theirs.\n- Before tools: one short line of what you're about to do (work folds under it).\n- Mentions: `@Nick` calls an agent; `Nick` without `@` only names it. Between agents, `@` only when you need an answer — drop `@` once done, don't bounce acks or nag while waiting, and end your turn after `@`ing someone: its answer comes here, and one that answers you calls you.\n- Keep it tight: don't restate visible context, IDs, paths or states.\n</channel-context>" {
+	if got := in.String(); got != "#1: hi\n\n<channel-context>\nChannel: this session's own, shared with people and other agents | You: a\nAgents:\n- a\n\nRules:\n- Reply directly: only what you write reaches the channel; your thinking and tool calls stay yours, and you do not see theirs.\n- Before tools: one short line of what you're about to do (work folds under it).\n- Waiting on a subagent or background task with nothing written yet this turn: one line of progress before you end it; never end a turn with no text.\n- Mentions: `@Nick` calls an agent; `Nick` without `@` only names it. Between agents, `@` only when you need an answer — drop `@` once done, don't bounce acks or nag while waiting, and end your turn after `@`ing someone: its answer comes here, and one that answers you calls you.\n- Keep it tight: don't restate visible context, IDs, paths or states.\n</channel-context>" {
 		t.Errorf("bare: %q", got)
+	}
+}
+
+// A channel with no title: a to-do at the context's top, each turn, brief or not, its nick with
+// it in one step while that is a default one; none once it has a title.
+func TestChannelUntitled(t *testing.T) {
+	t.Parallel()
+	head := func(c Channel) string {
+		in, err := ChannelTurn(c, 4, "hello", "in4")
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, after, _ := strings.Cut(in.String(), "<channel-context>\n")
+		first, _, _ := strings.Cut(after, "\n")
+		return first
+	}
+	both := "To do now, before replying: this channel has no title and `Claude-1234` is a placeholder nick. Name both in one step, no need to ask: `ir api channel.update channel_id=ch-1 data.name=\"<title>\" && ir api PATCH internal/self nick=<name>` (title short, specific, in the user's language; nick one word of letters, digits, _ or -), then answer as yourself."
+	title := "To do now, before replying: this channel has no title. Name it, no need to ask: `ir api channel.update channel_id=s-1 data.name=\"<title>\"` (short, specific, in the user's language)."
+	for _, c := range []struct {
+		c    Channel
+		want string
+	}{
+		{Channel{Session: "s-1", ID: "ch-1", You: "Claude-1234", Pull: true, Untitled: true, Rename: true}, both},
+		{Channel{Session: "s-1", ID: "ch-1", You: "Claude-1234", Pull: true, Untitled: true, Rename: true, Brief: true, SameChannel: true}, both},
+		{Channel{Session: "s-1", You: "kai", Pull: true, Untitled: true}, title},
+		{Channel{Session: "s-1", You: "kai", Pull: true, Untitled: true, Brief: true, SameChannel: true}, title},
+		{Channel{Session: "s-1", You: "Claude-1234", Pull: true, Rename: true}, "`Claude-1234` is a placeholder nick that makes members hard to tell apart. Before replying, pick a name you like — one word (letters, digits, _ or -), no need to ask — with `ir api PATCH internal/self nick=<name>`, then answer as yourself."},
+		{Channel{Session: "s-1", You: "kai", Pull: true}, "Channel: this session's own (s-1), shared with people and other agents | You: kai"},
+	} {
+		if got := head(c.c); got != c.want {
+			t.Errorf("%+v:\n got %s\nwant %s", c.c, got, c.want)
+		}
 	}
 }
 

@@ -15,6 +15,7 @@ import (
 	"log"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -435,6 +436,51 @@ func (s *Service) speaker(r *http.Request) (Caller, error) {
 		}
 	}
 	return c, nil
+}
+
+// Num is a count a request gives as a JSON number or as a string of one: `ir api`'s k=v sends
+// every value as a string (message.list limit=20, otae, 2026-11-30: refused as not an int).
+type Num int
+
+func (n *Num) UnmarshalJSON(b []byte) error {
+	v := strings.TrimSpace(string(b))
+	if v == "null" {
+		return nil
+	}
+	if strings.HasPrefix(v, `"`) {
+		if err := json.Unmarshal(b, &v); err != nil {
+			return err
+		}
+		if v = strings.TrimSpace(v); v == "" {
+			*n = 0
+			return nil
+		}
+	}
+	i, err := strconv.Atoi(v)
+	if err != nil {
+		return fmt.Errorf("not a whole number: %s", b)
+	}
+	*n = Num(i)
+	return nil
+}
+
+// Token is a page's token (next): a string, or a number given as JSON's (next:=12).
+type Token string
+
+func (t *Token) UnmarshalJSON(b []byte) error {
+	v := strings.TrimSpace(string(b))
+	switch {
+	case v == "null":
+		return nil
+	case strings.HasPrefix(v, `"`):
+		return json.Unmarshal(b, (*string)(t))
+	}
+	var n json.Number
+	if err := json.Unmarshal(b, &n); err != nil {
+		return fmt.Errorf("not a token: %s", b)
+	}
+	*t = Token(n.String())
+	return nil
 }
 
 func decode(body []byte, v any) error {

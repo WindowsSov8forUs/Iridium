@@ -172,3 +172,29 @@ func TestAgentScopeIsRead(t *testing.T) {
 		t.Fatalf("write in an agent's scope: %v", err)
 	}
 }
+
+// A folder the system refuses is said as such (CodeNoPermission), not as the computer's folders
+// refusing it (CodeDenied, which asks to allow the folder); one in the way as there already.
+func TestMkdirError(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root writes anywhere")
+	}
+	base := t.TempDir()
+	locked := filepath.Join(base, "locked")
+	if err := os.Mkdir(locked, 0o555); err != nil {
+		t.Fatal(err)
+	}
+	if err := mkdirError(os.MkdirAll(filepath.Join(locked, "x"), 0o755)); !wire.IsCode(err, wire.CodeNoPermission) {
+		t.Errorf("refused: %v", err)
+	}
+	file := filepath.Join(base, "f")
+	if err := os.WriteFile(file, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := mkdirError(os.Mkdir(file, 0o755)); !wire.IsCode(err, wire.CodeExists) {
+		t.Errorf("in the way: %v", err)
+	}
+	if err := mkdirError(nil); err != nil {
+		t.Error(err)
+	}
+}

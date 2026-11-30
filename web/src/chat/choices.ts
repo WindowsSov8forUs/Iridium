@@ -5,7 +5,7 @@
 // and the server answers with what it kept.
 import { type QueryClient } from "@tanstack/react-query";
 import { useQuery } from "../api/query";
-import { useSyncExternalStore, type ReactElement } from "react";
+import type { ReactElement } from "react";
 import { api } from "../api/client";
 import type { Agent, AgentChoices, Model } from "../api/types.gen";
 import { agentName } from "../ui";
@@ -14,41 +14,34 @@ export type At = { channel?: string; machine?: string };
 
 // 2: no model called "default" in them (the user, 2026-11-16); what was kept before is not read.
 const keyOf = (agent: Agent, at: At) => `ir:choices2:${agent}:${at.machine ?? ""}:${at.channel ?? ""}`;
-const effortKey = (agent: Agent) => `ir:effort:${agent}`;
-const effortSubs = new Set<() => void>();
+/** model's entry among asked's models: by its value, else the id it resolves to; "": the one a
+ *  new one given none runs (draftDefault). */
+const entryOf = (asked: AgentChoices, model: string) => (model ? (asked.models.find((x) => x.value === model) ?? asked.models.find((x) => x.resolved === model)) : draftDefault(asked).def);
 
-/** The effort last picked when starting an agent of kind in this browser; "" when none. */
-export function lastEffort(agent: Agent): string {
-  try {
-    return localStorage.getItem(effortKey(agent)) ?? "";
-  } catch {
-    return "";
-  }
+/** The level last picked for model where asked was asked (AgentChoices.picked: per model, otae,
+ *  2026-11-30: Fable set to medium made every later Opus start at medium); "" none, the agent's
+ *  own goes. */
+export function pickedEffort(asked: AgentChoices | undefined, model: string): string {
+  const m = asked && entryOf(asked, model);
+  return (m && asked.picked?.[m.value]) || "";
 }
 
-/** Keeps level as the effort last picked for agent in this browser (kumo, 2026-11-27). */
-export function rememberEffort(agent: Agent, level: string) {
+/** level picked for agent's model (a session's, one added with it): its kind's choices say it at
+ *  once; the server keeps it as the session runs it. */
+export function notePicked(qc: QueryClient, agent: Agent, model: string, level: string) {
   if (!level) return;
-  try {
-    if (localStorage.getItem(effortKey(agent)) === level) return;
-    localStorage.setItem(effortKey(agent), level);
-  } catch {
-    return;
-  }
-  for (const fn of effortSubs) fn();
+  qc.setQueriesData<AgentChoices>({ queryKey: ["agent-choices", agent] }, (old) => {
+    const m = old && entryOf(old, model);
+    return old && m && old.picked?.[m.value] !== level ? { ...old, picked: { ...old.picked, [m.value]: level } } : old;
+  });
 }
-
-const subEffort = (fn: () => void) => (effortSubs.add(fn), () => void effortSubs.delete(fn));
-
-/** lastEffort(agent), updated as it changes in this page. */
-export const useLastEffort = (agent: Agent) => useSyncExternalStore(subEffort, () => lastEffort(agent));
 
 /** Effort to send for model ("" = the agent's default) given its kind's choices: level when the
  *  model takes it (or choices are not known yet), else "". */
 export function draftEffort(asked: AgentChoices | undefined, model: string, level: string): string {
   if (!level) return "";
   if (!asked) return level;
-  const m = model ? (asked.models.find((x) => x.value === model) ?? asked.models.find((x) => x.resolved === model)) : draftDefault(asked).def;
+  const m = entryOf(asked, model);
   if (m?.noEffort) return "";
   const levels = m?.efforts?.length ? m.efforts : (asked.efforts ?? []);
   return !levels.length || levels.includes(level) ? level : "";

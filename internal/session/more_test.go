@@ -264,6 +264,47 @@ func TestSettings(t *testing.T) {
 	}
 }
 
+// The level a person picks is kept as the model's it runs (EffortKey), not its kind's: one picked
+// for a model leaves another's alone (otae, 2026-11-30: Fable at medium made Opus start at
+// medium); the level the agent says it runs at, none set, is never kept.
+func TestPickedEffortPerModel(t *testing.T) {
+	t.Parallel()
+	r := newRig(t, nil)
+	kept := func() map[string]string {
+		k, err := r.store.KeptUnder("effort:")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return k
+	}
+	def, haiku := EffortKey(api.AgentClaude, "", "fake-model"), EffortKey(api.AgentClaude, "", "fake-haiku")
+	// None set: it says it runs at medium, its model is kept as its kind's last, no level.
+	id, err := r.m.Create(bg, api.NewSession{Cwd: r.cwd}, "网页")
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.waitState(id, "the level it runs at", func(s *api.SessionState) bool { return s.EffortNow == "medium" })
+	waitFor(t, "the model it ran", func() bool { return r.store.Kept(RanKey(api.AgentClaude, "")) == "fake-model" })
+	if k := kept(); len(k) != 0 {
+		t.Fatalf("the agent's own level kept: %v", k)
+	}
+	// Picked as it is started, for one model: that model's alone.
+	if _, err := r.m.Create(bg, api.NewSession{Cwd: r.cwd, Model: "haiku", Effort: "low"}, "网页"); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "haiku's level", func() bool { return kept()[haiku] == "low" })
+	if k := kept(); len(k) != 1 {
+		t.Fatalf("another model's level: %v", k)
+	}
+	// Picked on a running session: the model it runs, the other's as it was.
+	if err := r.m.SetEffort(bg, id, "high"); err != nil {
+		t.Fatal(err)
+	}
+	if k := kept(); k[def] != "high" || k[haiku] != "low" || len(k) != 2 {
+		t.Fatalf("levels picked: %v", k)
+	}
+}
+
 // A new Claude session says the model and the level in use before any turn (get_settings);
 // ultracode is set alone, remembered, given to the next start, and refused where the model cannot
 // take it.

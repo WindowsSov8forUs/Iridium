@@ -1554,14 +1554,16 @@ export interface People {
  * Presets: an agent with presets (dsh): those a session of it there listed last.
  * A new one given no model runs the one of Models marked Default; an agent that names none (pi):
  * Ran, the model its kind last ran there, one of Models. Neither: not known till it starts.
- * Effort: the level one given none last ran at there with that model.
+ * Picked: the level last picked there for each model (by its Value; one a person set, as a
+ * session was started or after, never the level the agent says it runs at), for a new session of
+ * it; a model with none: none is sent, the agent's own goes.
  */
 export interface AgentChoices {
   models: Model[];
   efforts: string[];
   presets?: Presets;
   ran?: string;
-  effort?: string;
+  picked?: { [key: string]: string};
   /**
    * Attached: the keys a new session may start with, as a running one's (SessionState.Attached),
    * all off (Claude's UltraCode, OMD's Ultra): a pick is one button's id (NewSession.Attach).
@@ -1946,6 +1948,10 @@ export interface DirListing {
    * the entries are only paths leading to open directories.
    */
   open: boolean;
+  /**
+   * ReadOnly: this user may not make anything in it (kumo, 2026-11-30: 新建 greyed there).
+   */
+  readOnly?: boolean;
 }
 /**
  * Copy copies a file (local ir only): POST /v1/internal/files/copy streams CopyProgress lines.

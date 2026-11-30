@@ -13,6 +13,7 @@ import (
 	"github.com/kumoSleeping/iridium/internal/agents"
 	"github.com/kumoSleeping/iridium/internal/api"
 	"github.com/kumoSleeping/iridium/internal/harness"
+	"github.com/kumoSleeping/iridium/internal/pathsafe"
 	"github.com/kumoSleeping/iridium/internal/remote"
 	"github.com/kumoSleeping/iridium/internal/remote/wire"
 )
@@ -129,7 +130,9 @@ func (s *Server) remoteMkdir(w http.ResponseWriter, r *http.Request, req api.New
 	if mc == nil {
 		return
 	}
-	if req.Name == "" || req.Name == "." || req.Name == ".." || strings.ContainsAny(req.Name, `/\:*?"<>|`+"\x00") {
+	// As here (makeFolder): no hidden one; what fails said by the same codes, 无权限, 已存在.
+	name := strings.TrimSpace(req.Name)
+	if name == "" || name == "." || name == ".." || strings.ContainsAny(name, `/\:*?"<>|`+"\x00") || pathsafe.BrowserHidden(name) {
 		fail(w, http.StatusBadRequest, "not a folder name")
 		return
 	}
@@ -138,18 +141,35 @@ func (s *Server) remoteMkdir(w http.ResponseWriter, r *http.Request, req api.New
 		fail(w, http.StatusBadRequest, "not an absolute path")
 		return
 	}
-	p := remote.Join(hi.Sep, dir, req.Name)
+	p := remote.Join(hi.Sep, dir, name)
 	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
 	defer cancel()
 	if _, err := mc.Stat(ctx, p); err == nil {
-		fail(w, http.StatusConflict, "already there")
+		refuse(w, http.StatusConflict, "exists", p+": already there")
 		return
 	}
 	if err := mc.Mkdir(ctx, p); err != nil {
-		s.remoteError(w, err)
+		switch {
+		case wire.IsCode(err, wire.CodeExists):
+			refuse(w, http.StatusConflict, "exists", err.Error())
+		case wire.IsCode(err, wire.CodeNoPermission), refusedThere(err):
+			refuse(w, http.StatusForbidden, "no_permission", err.Error())
+		default:
+			s.remoteError(w, err)
+		}
 		return
 	}
 	reply(w, http.StatusOK, api.FolderReply{Path: pagePath(hi, p)})
+}
+
+// refusedThere: err is a computer's system refusing a folder by its permissions, as an executor
+// from before CodeNoPermission says it (CodeFailed, the error's words: Unix's, Windows').
+func refusedThere(err error) bool {
+	if !wire.IsCode(err, wire.CodeFailed) {
+		return false
+	}
+	msg := strings.ToLower(err.Error())
+	return strings.Contains(msg, "permission denied") || strings.Contains(msg, "access is denied") || strings.Contains(msg, "operation not permitted")
 }
 
 // agentWorkspaces is GET /v1/internal/computers/{id}/{agent}/workspaces: the folders a new session

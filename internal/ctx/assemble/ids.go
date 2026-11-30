@@ -42,6 +42,8 @@ const (
 	idChannelAgain       = "channel.context.again"        // in place of those, given before: which channel this is
 	idChannelAgainID     = "channel.context.again-id"     // the same when the channel has no custom name (avoid repeating its id)
 	idChannelRename      = "channel.context.rename"       // its nick is a default one: name itself first
+	idChannelTodoTitle   = "channel.context.todo-title"   // the channel has no title: name it first
+	idChannelTodoBoth    = "channel.context.todo-both"    // no title and a default nick: both first, in one step
 	idChannelSendUnseen  = "channel.send.unseen"          // heads what an agent's ir is answered with: said since it last read
 	idChannelSendBehind  = "channel.send.behind"          // its ir refused: too far behind
 	idChannelSendNamed   = "channel.send.named"           // its ir refused: something unseen names it

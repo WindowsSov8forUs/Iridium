@@ -209,7 +209,7 @@ func (s *Service) list(path string, browser bool, scope ...string) (api.DirListi
 	if err != nil {
 		return api.DirListing{}, err
 	}
-	out := api.DirListing{Path: path, Entries: []api.DirEntry{}, Open: true}
+	out := api.DirListing{Path: path, Entries: []api.DirEntry{}, Open: true, ReadOnly: !writable(real)}
 	for _, e := range ents {
 		if browser && pathsafe.BrowserHidden(e.Name()) {
 			continue

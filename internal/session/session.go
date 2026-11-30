@@ -377,6 +377,7 @@ func (m *Manager) create(ctx context.Context, req api.NewSession, from, name str
 	m.mu.Unlock()
 	h.mu.Lock()
 	h.newSession, h.unborn = true, true
+	h.effortPick = req.Effort // picked as it was started: its model's once it says which
 	h.mu.Unlock()
 	h.show() // Iridium's own: shown from the start
 	if req.Workspace != 0 {

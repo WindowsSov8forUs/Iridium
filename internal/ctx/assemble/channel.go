@@ -38,15 +38,19 @@ type ProfileChange struct{ Who, What, To string }
 // it speaks in the channel with ir; none: the channel is the agent's own.
 type Channel struct {
 	// Rename: You is a nick Iridium gave it for now (channel.IsDefaultNick): it is asked to give
-	// itself one first (kumo, 2026-11-16). Only to one with ir.
-	Rename bool
-	ID     string
-	Name   string
-	You    string
-	Agents []ChannelAgent
-	Plan   strategy.Plan
-	Pull   bool
-	Zone   *time.Location
+	// itself one first (kumo, 2026-11-16). Only to one with ir. Untitled: the channel has no
+	// title yet and this agent is the one to give it (only with ir): asked to first, at each
+	// turn till it has one, with its nick in the same step where Rename holds too (otae,
+	// 2026-11-30: "title: none yet" after the words alone went unheeded).
+	Rename   bool
+	Untitled bool
+	ID       string
+	Name     string
+	You      string
+	Agents   []ChannelAgent
+	Plan     strategy.Plan
+	Pull     bool
+	Zone     *time.Location
 	// Did: what an agent did before saying a message, by the message's number. Work: what each
 	// agent did in all since this one last read the channel, what it has not spoken of yet too.
 	Did  map[int64]activity.Activity
@@ -333,12 +337,17 @@ func Reacted(r Reaction) (Injection, error) {
 func contextPieces(c Channel) []piece {
 	self := c.channel()
 	var body []piece
-	if c.Rename {
+	switch {
+	case c.Untitled && c.Rename:
+		body = append(body, text(idChannelTodoBoth, "you", c.You, "channel", self))
+	case c.Untitled:
+		body = append(body, text(idChannelTodoTitle, "channel", self))
+	case c.Rename:
 		body = append(body, text(idChannelRename, "you", c.You))
 	}
 	switch {
 	case !c.Brief:
-		if c.Rename {
+		if c.Rename || c.Untitled {
 			body = append(body, text(idNL))
 		}
 		body = append(body, staticPieces(c)...)
@@ -381,7 +390,7 @@ func contextPieces(c Channel) []piece {
 		}
 		news = append(news, text(idNL))
 	}
-	if len(news) > 0 && (!c.Brief || c.Rename) {
+	if len(news) > 0 && (!c.Brief || c.Rename || c.Untitled) {
 		body = append(body, text(idNL)) // a blank line after the standing words
 	}
 	body = append(body, news...)

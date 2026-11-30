@@ -169,12 +169,15 @@ func TestChannelOfSeveral(t *testing.T) {
 		t.Errorf("the default as named: %+v, pick %q, model %q", m, first.Pick, first.Model)
 	}
 	// An agent that names no default: the model its kind last ran there, listed or not; the
-	// level one given none ran at. Kept choices from before, still listing "default": merged.
+	// level last picked for each model, by the id it ran as or its value; the level kept
+	// before for the kind as a whole is not read. Kept choices from before, still listing
+	// "default": merged.
 	_ = l.s.st.Keep(session.RanKey(api.AgentDsh, ""), "pro")
-	_ = l.s.st.Keep(session.RanEffortKey(api.AgentDsh, ""), "high")
+	_ = l.s.st.Keep(session.EffortKey(api.AgentDsh, "", "pro"), "high")
+	_ = l.s.st.Keep("ran-effort:dsh:", "low")
 	var ran api.AgentChoices
 	l.want(200, "web", "GET", "/v1/internal/agents/dsh/choices", nil, &ran)
-	if ran.Ran != "pro" || ran.Effort != "high" || len(ran.Models) != 2 || ran.Models[0].Value != "pro" {
+	if ran.Ran != "pro" || len(ran.Picked) != 1 || ran.Picked["pro"] != "high" || len(ran.Models) != 2 || ran.Models[0].Value != "pro" {
 		t.Errorf("the model last ran: %+v", ran)
 	}
 	_ = l.s.st.Keep(choicesKey(api.AgentDsh, ""), `{"models":[{"value":"default","name":"Default","resolved":"flash-1"},{"value":"flash","name":"Flash","resolved":"flash-1"}],"efforts":[]}`)
@@ -621,6 +624,47 @@ func TestChannelBare(t *testing.T) {
 }
 
 // A bare channel opened by a person can make its remote group appear in the sidebar.
+// A channel with no title: the agent a message is for is asked first thing, each turn, to name it,
+// its nick with it in one step while that is a default one; once people named it, not.
+func TestChannelUntitledToDo(t *testing.T) {
+	t.Parallel()
+	l := start(t)
+	var made satori.Channel
+	l.wantSat(200, "web", "channel.create", map[string]any{"_data": map[string]any{"cwd": l.work}}, &made)
+	ch := made.ID
+	var ms api.ChannelMembers
+	l.want(200, "web", "POST", "/v1/internal/channels/"+ch+"/members", api.NewMember{Agent: api.AgentClaude}, &ms)
+	agent, nick := ms.Members[len(ms.Members)-1].Session, ms.Members[len(ms.Members)-1].Nick
+	todo := "To do now, before replying: this channel has no title"
+	if channel.IsDefaultNick(nick) {
+		todo += " and `" + nick + "` is a placeholder nick"
+	}
+	given := func(words string) string {
+		t.Helper()
+		if code, _ := l.send("web", ch, api.Send{Text: "@" + nick + " " + words}); code != 200 {
+			t.Fatalf("send: %d", code)
+		}
+		l.waitSaid("web", agent, "@"+nick+" "+words)
+		bs := l.page("web", agent).Blocks
+		for i := len(bs) - 1; i >= 0; i-- {
+			if strings.Contains(bs[i].Text, words) {
+				return bs[i].Text
+			}
+		}
+		t.Fatalf("%q not given: %+v", words, bs)
+		return ""
+	}
+	for _, words := range []string{"one", "two"} {
+		if got := given(words); !strings.Contains(got, "<channel-context>\n"+todo) || !strings.Contains(got, "channel.update channel_id="+ch) {
+			t.Errorf("untitled, %s: %s", words, got)
+		}
+	}
+	l.wantSat(200, "socket", "channel.update", map[string]any{"channel_id": ch, "data": map[string]any{"name": "hall"}}, nil)
+	if got := given("three"); strings.Contains(got, "To do now") {
+		t.Errorf("titled: %s", got)
+	}
+}
+
 func TestRemoteBareChannelOwn(t *testing.T) {
 	t.Parallel()
 	l := start(t)

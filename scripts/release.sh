@@ -3,10 +3,10 @@
 # already: npm run build and npm run build:app in web/): for each platform a static, stripped binary
 # packed as iridium-<os>-<arch>.tar.gz (the binary, README.md, LICENSE, icon.png), on Linux and Windows the
 # same binary bare as iridium-app-<os>-<arch>[.exe] (the desktop app's download and update; macOS's
-# is a bundle, scripts/app-bundle.sh), the official QQ plugin as iridium-qq-<os>-<arch>.tar.gz
-# (not Windows), install.sh and install.ps1 (the install script installing this release), ir-computer as
-# bare binaries ir-computer-<os>-<arch>[.exe], SHA256SUMS, and notes.md: the commits since the last tag (what the
-# settings page shows), then after the marker internal/update.NotesEnd the sizes and how to install.
+# is a bundle, scripts/app-bundle.sh), install.sh and install.ps1 (the install script installing
+# this release), ir-computer as bare binaries ir-computer-<os>-<arch>[.exe], SHA256SUMS, and
+# notes.md: the commits since the last tag (what the settings page shows), then after the marker
+# internal/update.NotesEnd the sizes and how to install.
 #
 #   scripts/release.sh v1.2.0 dist          both steps
 #   scripts/release.sh v1.2.0 dist build    the binaries and archives, a row of the notes each in dist/rows
@@ -46,7 +46,7 @@ build() {
 	# at a time they took most of the release's time. A row of the notes each, put in order once all
 	# are done.
 	mkdir -p "$rows"
-	platform() { # os arch: Iridium's archive, its desktop app's download, the QQ plugin
+	platform() { # os arch: Iridium's archive, its desktop app's download
 		os=$1 arch=$2
 		name=iridium-$os-$arch
 		ext=
@@ -61,14 +61,6 @@ build() {
 		echo "| $os/$arch | $(mib "$(size "$stage/iridium$ext")") | $(mib "$(size "$out/$name.tar.gz")") |" >"$rows/iridium-$os-$arch"
 		# The desktop app's download on Linux and Windows: the binary itself.
 		[ "$os" = darwin ] || cp "$stage/iridium$ext" "$out/iridium-app-$os-$arch$ext"
-		rm -rf "$stage"
-		[ "$os" = windows ] && return 0
-		# The official QQ plugin: not in Iridium's archive; 终端管理 installs it from here when asked.
-		stage=$(mktemp -d)
-		CGO_ENABLED=0 GOOS=$os GOARCH=$arch "$GO" build -trimpath \
-			-ldflags "-s -w -X github.com/kumoSleeping/iridium/internal/version.Version=$version" \
-			-o "$stage/iridium-qq" ./cmd/iridium-qq
-		"$TAR" -C "$stage" -czf "$out/iridium-qq-$os-$arch.tar.gz" --owner=0 --group=0 --numeric-owner .
 		rm -rf "$stage"
 }
 # ir-computer: the program another computer runs to join (docs/exec.md), a bare binary each, so a

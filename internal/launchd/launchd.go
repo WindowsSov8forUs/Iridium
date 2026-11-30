@@ -1,7 +1,7 @@
 // Package launchd is macOS's counterpart of a systemd user unit: a LaunchAgent, a plist in
 // ~/Library/LaunchAgents that launchd starts at login and keeps running, loaded and unloaded with
-// launchctl. Iridium's daemon (iridium install), its tunnel (ir public) and the QQ plugin run as
-// one on macOS.
+// launchctl. Iridium's daemon (iridium install) and its tunnel (ir public) run as one on
+// macOS.
 package launchd
 
 import (

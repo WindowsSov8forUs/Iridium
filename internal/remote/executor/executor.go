@@ -488,9 +488,23 @@ func (e *Executor) handle(ctx context.Context, method string, params json.RawMes
 		if err != nil {
 			return nil, err
 		}
-		return struct{}{}, os.MkdirAll(path, 0o755)
+		return struct{}{}, mkdirError(os.MkdirAll(path, 0o755))
 	}
 	return nil, &wire.Error{Code: wire.CodeUnsupported, Message: method}
+}
+
+// mkdirError is err of making a folder as the other side tells it: one the system refused
+// (CodeNoPermission), one there already (CodeExists), else as it is.
+func mkdirError(err error) error {
+	switch {
+	case err == nil:
+		return nil
+	case errors.Is(err, fs.ErrPermission):
+		return &wire.Error{Code: wire.CodeNoPermission, Message: err.Error()}
+	case errors.Is(err, fs.ErrExist):
+		return &wire.Error{Code: wire.CodeExists, Message: err.Error()}
+	}
+	return err
 }
 
 // ---- holders ----

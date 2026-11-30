@@ -31,7 +31,7 @@ export function DraftModels({ agent, at, model, effort, preset, attach, set }: {
   const lang = useLang();
   const asked = useQuery(choicesQ(agent, at)).data;
   const known = asked?.models.length ? asked.models : undefined;
-  const v = modelView({ agent, models: known, efforts: asked?.efforts, pick: model, model, effort, ran: asked?.ran, effortOwn: asked?.effort });
+  const v = modelView({ agent, models: known, efforts: asked?.efforts, pick: model, model, effort, ran: asked?.ran });
   const presets = asked?.presets?.presets ?? [];
   const now = preset || asked?.presets?.default || presets[0]?.id || "";
   // The key's buttons pressed by their ids: a key for some presets alone, off under another.
