@@ -284,8 +284,27 @@ func TestExecPair(t *testing.T) {
 	if st, err := os.Stat(filepath.Join(work, "new")); err != nil || !st.IsDir() || made.Path != filepath.Join(work, "new") {
 		t.Fatalf("made there: %+v %v", made, err)
 	}
-	l.want(409, "socket", "POST", "/v1/internal/folders", api.NewFolder{Machine: m.ID, Path: work, Name: "new"}, nil)
+	// What fails there said as here: one there (已存在), one the system refuses (无权限), a hidden
+	// name refused.
+	var e api.Error
+	if l.want(409, "socket", "POST", "/v1/internal/folders", api.NewFolder{Machine: m.ID, Path: work, Name: "new"}, &e); e.Code != "exists" {
+		t.Errorf("one there: %+v", e)
+	}
 	l.want(400, "socket", "POST", "/v1/internal/folders", api.NewFolder{Machine: m.ID, Path: work, Name: "a/b"}, nil)
+	l.want(400, "socket", "POST", "/v1/internal/folders", api.NewFolder{Machine: m.ID, Path: work, Name: ".secret"}, nil)
+	if _, err := os.Stat(filepath.Join(work, ".secret")); err == nil {
+		t.Error("a hidden folder made there")
+	}
+	if os.Geteuid() != 0 {
+		locked := filepath.Join(work, "locked")
+		if err := os.Mkdir(locked, 0o555); err != nil {
+			t.Fatal(err)
+		}
+		e = api.Error{}
+		if l.want(403, "socket", "POST", "/v1/internal/folders", api.NewFolder{Machine: m.ID, Path: locked, Name: "x"}, &e); e.Code != "no_permission" {
+			t.Errorf("refused by the system there: %+v", e)
+		}
+	}
 	cancel()
 	<-done
 	exe.Close()

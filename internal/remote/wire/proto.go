@@ -24,12 +24,15 @@ type Frame struct {
 
 // Error codes.
 const (
-	CodeNotFound    = "not_found"
-	CodeExists      = "exists"
-	CodeDenied      = "denied"
-	CodeBadRequest  = "bad_request"
-	CodeUnsupported = "unsupported"
-	CodeFailed      = "failed"
+	CodeNotFound = "not_found"
+	CodeExists   = "exists"
+	CodeDenied   = "denied"
+	// CodeNoPermission: the system there refused it (its files' permissions), not the folders
+	// the computer serves (CodeDenied).
+	CodeNoPermission = "no_permission"
+	CodeBadRequest   = "bad_request"
+	CodeUnsupported  = "unsupported"
+	CodeFailed       = "failed"
 )
 
 // Error is a request's failure as the other side gave it.
