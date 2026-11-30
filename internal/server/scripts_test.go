@@ -116,11 +116,12 @@ func TestScripts(t *testing.T) {
 	l.want(200, "web", "POST", "/v1/internal/channels/"+ch+"/members", api.NewMember{Agent: api.AgentClaude, Nick: "guest"}, nil)
 	l.waitSaid("web", ch, "iridium", "welcome")
 
-	// A time.
-	l.want(200, "web", "POST", path, api.NewScript{Name: "tick", Run: `echo "tick $IR_TRIGGER"`, On: []api.Trigger{{Cron: "*/5 * * * *"}}}, nil)
-	l.s.cronTick(time.Date(2026, 11, 17, 9, 3, 0, 0, time.Local))
-	l.s.cronTick(time.Date(2026, 11, 17, 9, 5, 0, 0, time.Local))
-	l.s.cronTick(time.Date(2026, 11, 17, 9, 5, 0, 0, time.Local))
+	// A time: one minute of a leap day, so the server's own loop, ticking on the wall clock as
+	// the test runs, does not fire it too (*/5 did, in a run that crossed a fifth minute).
+	l.want(200, "web", "POST", path, api.NewScript{Name: "tick", Run: `echo "tick $IR_TRIGGER"`, On: []api.Trigger{{Cron: "5 9 29 2 *"}}}, nil)
+	l.s.cronTick(time.Date(2028, 2, 29, 9, 3, 0, 0, time.Local))
+	l.s.cronTick(time.Date(2028, 2, 29, 9, 5, 0, 0, time.Local))
+	l.s.cronTick(time.Date(2028, 2, 29, 9, 5, 0, 0, time.Local))
 	l.waitSaid("web", ch, "iridium", "tick cron")
 	time.Sleep(300 * time.Millisecond)
 	n := 0
