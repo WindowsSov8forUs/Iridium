@@ -183,7 +183,7 @@ function StopSure({ label, run }: { label: string; run: () => Promise<unknown> }
         void run().finally(() => setBusy(false));
       }}
       onBlur={() => setArmed(false)}
-      className={cn("g-press grid h-6 shrink-0 place-items-center rounded-md text-xs outline-none disabled:opacity-40 pointer-coarse:h-8", armed ? "bg-fill px-2 text-err" : "w-6 text-ink-3 hover:g-picked hover:text-ink pointer-coarse:w-8")}
+      className={cn("g-press grid h-6 shrink-0 place-items-center rounded-md text-xs outline-none disabled:opacity-40 pointer-coarse:h-8", armed ? "g-picked px-2 text-err" : "w-6 text-ink-3 hover:g-picked hover:text-ink pointer-coarse:w-8")}
     >
       {armed ? t("bar.sure") : <Square size={10} fill="currentColor" />}
     </button>

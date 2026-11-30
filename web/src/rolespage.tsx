@@ -222,7 +222,7 @@ function SureText({ label, sure, run }: { label: string; sure: string; run: () =
     return () => clearTimeout(timer);
   }, [armed]);
   return (
-    <button type="button" onClick={() => (armed ? (setArmed(false), run()) : setArmed(true))} onBlur={() => setArmed(false)} className={cn("g-press h-8 rounded-md px-2.5 text-sm pointer-coarse:h-10", armed ? "bg-fill text-err" : "text-ink-3 hover:g-picked hover:text-ink-2")}>
+    <button type="button" onClick={() => (armed ? (setArmed(false), run()) : setArmed(true))} onBlur={() => setArmed(false)} className={cn("g-press h-8 rounded-md px-2.5 text-sm pointer-coarse:h-10", armed ? "g-picked text-err" : "text-ink-3 hover:g-picked hover:text-ink-2")}>
       {armed ? sure : label}
     </button>
   );

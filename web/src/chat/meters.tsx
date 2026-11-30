@@ -653,7 +653,7 @@ export function featKeys(keys: AttachedKey[], press: (next: AttachedKey, want: R
         aria-label={name}
         disabled={feat.disabled}
         onClick={() => cycle && press(cycle.next, cycle.want)}
-        className={cn("g-press grid size-7 shrink-0 place-items-center rounded-md transition-colors duration-(--dur-2) disabled:opacity-40 pointer-coarse:size-10", feat.pressed ? "bg-fill text-[#ff4a17] hover:g-picked" : "text-ink-4 hover:g-picked hover:text-ink-2")}
+        className={cn("g-press grid size-7 shrink-0 place-items-center rounded-md transition-colors duration-(--dur-2) disabled:opacity-40 pointer-coarse:size-10", feat.pressed ? "g-picked text-[#ff4a17] hover:g-picked" : "text-ink-4 hover:g-picked hover:text-ink-2")}
       >
         <span key={cur?.press ?? ""} className="g-pop grid place-items-center">
           <KeyMark icon={cur?.icon ?? feat.icon} size={16} className={cn("transition-transform duration-(--dur-2) ease-(--ease-spring)", feat.pressed && "scale-110")} />

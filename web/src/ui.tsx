@@ -216,7 +216,7 @@ export function SureKey({ label, sure, run, className, children }: { label: stri
     return () => clearTimeout(t);
   }, [armed]);
   return (
-    <IconKey label={armed ? sure : label} onClick={() => (armed ? (setArmed(false), run()) : setArmed(true))} onBlur={() => setArmed(false)} className={cn(className, armed && "bg-fill text-err hover:text-err")}>
+    <IconKey label={armed ? sure : label} onClick={() => (armed ? (setArmed(false), run()) : setArmed(true))} onBlur={() => setArmed(false)} className={cn(className, armed && "g-picked text-err hover:text-err")}>
       {children}
     </IconKey>
   );

@@ -495,7 +495,7 @@ function Row({
       className={cn(
         "group flex min-h-13 items-center gap-1 rounded-md pr-2",
         onClick && "hover:g-picked",
-        active && "bg-fill",
+        active && "g-picked-in",
       )}
     >
       {onClick ? (

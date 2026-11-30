@@ -654,7 +654,7 @@ export function HeadKeys(p: Pick<Props, "filesKey" | "searching" | "onSearch" | 
           onClick={p.onSearch}
           className={cn(
             "g-press grid size-8 shrink-0 place-items-center rounded-md text-ink-3 hover:g-picked hover:text-ink pointer-coarse:size-10",
-            p.searching && "bg-fill text-ink",
+            p.searching && "g-picked text-ink",
           )}
         >
           <Search size={17} />

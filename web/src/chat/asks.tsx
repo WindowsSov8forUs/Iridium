@@ -312,7 +312,7 @@ function Question({ a, busy, send }: { a: Ask; busy: boolean; send: (r: Reply) =
                     onClick={() => pick(i, j)}
                     className={cn(
                       "group flex w-full items-center gap-2.5 rounded-md border-0 px-2.5 py-1.5 text-left text-sm transition-colors duration-(--dur-1) pointer-coarse:py-2.5",
-                      on ? "bg-fill" : "hover:g-picked/70",
+                      on ? "g-picked-in" : "hover:g-picked/70",
                     )}
                   >
                     <Mark n={j + 1} on={on} square={!!q.multiSelect} />

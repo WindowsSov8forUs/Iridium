@@ -286,7 +286,7 @@ function Memories({ session, done }: { session: string; done: () => void }) {
                 aria-label={t(sure === m.id ? "profile.forgetSure" : "profile.forget")}
                 onClick={() => forget(m.id)}
                 onBlur={() => setSure(null)}
-                className={cn("g-press grid size-7 shrink-0 place-items-center rounded-md hover:g-picked pointer-coarse:size-9", sure === m.id ? "bg-fill text-err" : "text-ink-3 hover:text-ink")}
+                className={cn("g-press grid size-7 shrink-0 place-items-center rounded-md hover:g-picked pointer-coarse:size-9", sure === m.id ? "g-picked text-err" : "text-ink-3 hover:text-ink")}
               >
                 <Trash2 size={14} />
               </button>

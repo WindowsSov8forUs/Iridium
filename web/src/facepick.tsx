@@ -105,10 +105,10 @@ export function FacePick({ label, preview, set, disabled, upload, still }: { lab
               <ImagePlus size={15} />
             </IconKey>
           )}
-          <IconKey label={t("profile.emoji")} disabled={off} aria-expanded={open === "emoji"} onClick={() => toggle("emoji")} className={cn("size-7", open === "emoji" && "bg-fill text-ink")}>
+          <IconKey label={t("profile.emoji")} disabled={off} aria-expanded={open === "emoji"} onClick={() => toggle("emoji")} className={cn("size-7", open === "emoji" && "g-picked text-ink")}>
             <Smile size={15} />
           </IconKey>
-          <IconKey label={t("profile.colour")} disabled={off} aria-expanded={open === "colour"} onClick={() => toggle("colour")} className={cn("size-7", open === "colour" && "bg-fill text-ink")}>
+          <IconKey label={t("profile.colour")} disabled={off} aria-expanded={open === "colour"} onClick={() => toggle("colour")} className={cn("size-7", open === "colour" && "g-picked text-ink")}>
             <Palette size={15} />
           </IconKey>
           <IconKey label={t("profile.remove")} disabled={off} onClick={() => void give("")} className="size-7">

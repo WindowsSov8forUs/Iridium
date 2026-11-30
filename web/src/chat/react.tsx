@@ -165,7 +165,7 @@ function Chip({ r, on, ring, press }: { r: ReactionSum; on: boolean; ring?: bool
           e.preventDefault();
           setOpen(true);
         }}
-        className={cn("g-fade inline-flex h-6 items-center rounded-full text-xs select-none [-webkit-touch-callout:none] pointer-coarse:h-7", on ? "bg-fill-2 text-ink shadow-[inset_0_0_0_0.5px_var(--edge)]" : "bg-fill text-ink-3", ring && "ring-2 ring-paper")}
+        className={cn("g-fade inline-flex h-6 items-center rounded-full text-xs select-none [-webkit-touch-callout:none] pointer-coarse:h-7", on ? "g-picked text-ink" : "bg-fill text-ink-3", ring && "ring-2 ring-paper")}
       >
         <button type="button" disabled={!press} onClick={press} aria-label={r.emoji} aria-pressed={on} className="g-press grid h-full place-items-center pr-1 pl-2 text-sm leading-none">
           {r.emoji}

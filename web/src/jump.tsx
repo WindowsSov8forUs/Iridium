@@ -157,7 +157,7 @@ export function Jump({ close, tree, open }: { close: () => void; tree: Tree; ope
             tabIndex={-1}
             onPointerMove={() => i === sel || setPick(i)}
             onClick={() => go(s.id)}
-            className={cn("flex h-[30px] w-full cursor-default items-center gap-2 rounded-md px-2 text-left pointer-coarse:h-10", i === sel && "bg-fill", s.archived && "opacity-55")}
+            className={cn("flex h-[30px] w-full cursor-default items-center gap-2 rounded-md px-2 text-left pointer-coarse:h-10", i === sel && "g-picked-in", s.archived && "opacity-55")}
           >
             <LogoLamp agent={s.agent} status={lampOf(s)} />
             <span className="min-w-0 shrink truncate text-base">{titleOf(s)}</span>
@@ -185,7 +185,7 @@ export function Jump({ close, tree, open }: { close: () => void; tree: Tree; ope
                   disabled={adopting === s.id}
                   onPointerMove={() => i === sel || setPick(i)}
                   onClick={() => void adopt(s)}
-                  className={cn("flex h-[30px] w-full cursor-default items-center gap-2 rounded-md px-2 text-left pointer-coarse:h-10", i === sel && "bg-fill")}
+                  className={cn("flex h-[30px] w-full cursor-default items-center gap-2 rounded-md px-2 text-left pointer-coarse:h-10", i === sel && "g-picked-in")}
                 >
                   <LogoLamp agent={s.agent} status="idle" />
                   <span className="min-w-0 shrink truncate text-base text-ink-2">{s.title || s.id}</span>

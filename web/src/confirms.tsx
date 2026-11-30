@@ -441,7 +441,7 @@ function Carried({ agents, off, setOff }: { agents: string[]; off: string[]; set
         {agents.map((a) => {
           const no = off.includes(a);
           return (
-            <button key={a} type="button" aria-pressed={!no} onClick={() => setOff(no ? off.filter((x) => x !== a) : [...off, a])} className={`g-press h-6 max-w-full truncate rounded-full px-2 text-xs ${no ? "bg-fill text-ink-4 line-through" : "bg-fill-2 text-ink"}`}>
+            <button key={a} type="button" aria-pressed={!no} onClick={() => setOff(no ? off.filter((x) => x !== a) : [...off, a])} className={`g-press h-6 max-w-full truncate rounded-full px-2 text-xs ${no ? "text-ink-4 line-through" : "g-picked text-ink"}`}>
               {agentName(a as Agent)}
             </button>
           );
@@ -455,7 +455,7 @@ function Wants({ wants, struck, setStruck }: { wants: Perms; struck: string[]; s
   const chip = (key: string, label: string) => {
     const off = struck.includes(key);
     return (
-      <button key={key} type="button" aria-pressed={!off} onClick={() => setStruck(off ? struck.filter((k) => k !== key) : [...struck, key])} className={`g-press h-6 max-w-full truncate rounded-full px-2 text-xs ${off ? "bg-fill text-ink-4 line-through" : "bg-fill-2 text-ink"}`}>
+      <button key={key} type="button" aria-pressed={!off} onClick={() => setStruck(off ? struck.filter((k) => k !== key) : [...struck, key])} className={`g-press h-6 max-w-full truncate rounded-full px-2 text-xs ${off ? "text-ink-4 line-through" : "g-picked text-ink"}`}>
         {label}
       </button>
     );
