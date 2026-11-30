@@ -48,6 +48,9 @@ type trustRow struct {
 	nf bool
 	// id: what an app's {id} is ($KUMO a login there; else none there).
 	id string
+	// agents: of a channel's route, those not trusted that may also ask of an agent of A (its
+	// whole session id), never of B's; they ask of both.
+	agents string
 }
 
 var trustTable = map[string]trustRow{
@@ -86,7 +89,7 @@ var trustTable = map[string]trustRow{
 	"DELETE internal/channels/{id}/members/{member}": {who: "HT"},
 	"POST internal/channels/{id}/archived/{member}":  {who: "HT"},
 	"PUT internal/channels/{id}/people":              {who: "HT", body: `{"people":["*"]}`},
-	"GET internal/channels/{id}/avatar":              {who: "HTBAP", nf: true},
+	"GET internal/channels/{id}/avatar":              {who: "HTBAP", nf: true, agents: "BAP"}, // an agent of A: its face
 	"PUT internal/channels/{id}/avatar":              {who: "HT"},
 	"DELETE internal/channels/{id}/avatar":           {who: "HT"},
 	"GET internal/channels/{id}/reads":               {who: "HTBAP"},
@@ -417,7 +420,10 @@ var pathParam = regexp.MustCompile(`\{[a-z]+\}`)
 
 // target is what a call is of: id, a session's ({id} of sessions/…), ch a channel's ({id} of
 // channels/…, $CH), agent an agent's session ($AGENT, a member); name says it in a failure.
-type target struct{ id, ch, agent, name string }
+type target struct {
+	id, ch, agent, name string
+	agentOK             bool // an agent of A asked of, for the row's agents
+}
 
 // targets are what caller k asks of for row r of route p: the trusted ones C (its agent's session
 // for a session's route); the rest A, which a row may let it through, then B, and for a
@@ -437,6 +443,10 @@ func (w *trustWorld) targets(k byte, p string, r trustRow) []target {
 		if session && k != 'A' {
 			out = append(out, target{id: w.helperA, ch: w.a, agent: w.helperA, name: "A's agent"})
 		}
+	}
+	if r.agents != "" {
+		out = append(out, target{id: w.helperA, ch: w.a, agent: w.helperA, name: "A's agent", agentOK: strings.IndexByte(r.agents, k) >= 0},
+			target{id: w.helperB, ch: w.b, agent: w.helperB, name: "B's agent"})
 	}
 	return out
 }
@@ -561,7 +571,7 @@ func TestTrustTable(t *testing.T) {
 				code, raw := w.do(k, method, path, body, ctype)
 				o := outcome(code, raw, r.nf)
 				want := "no"
-				if allowed && j == 0 {
+				if allowed && j == 0 || tg.agentOK {
 					want = "ok"
 				}
 				cells++

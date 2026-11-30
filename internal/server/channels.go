@@ -1965,7 +1965,16 @@ func (s *Server) AgentAvatar(id string) string {
 }
 
 func (s *Server) avatarGet(w http.ResponseWriter, r *http.Request) {
-	ch, st, err := s.seeingChannel(callerOf(r), r.PathValue("id"))
+	c := callerOf(r)
+	ch, st, err := s.seeingChannel(c, r.PathValue("id"))
+	if errors.Is(err, errNoSession) {
+		// An agent of a channel one not trusted enters: its face alone, not its session (basic.go).
+		if id := r.PathValue("id"); s.seesUser(c, store.AgentMember(id)) { // its whole id
+			if x, e := s.m.State(id); e == nil {
+				ch, st, err = id, x, nil
+			}
+		}
+	}
 	if err != nil {
 		s.error(w, err)
 		return
