@@ -717,7 +717,11 @@ func TestChannelAgentWordsAreSaid(t *testing.T) {
 	if code != 200 {
 		t.Fatalf("send: %d", code)
 	}
-	l.waitSaid("web", ch, " @claude2 ", fmt.Sprintf("ok: #%d: @claude2 answer", r.Seq))
+	reply := fmt.Sprintf("ok: #%d: @claude2 answer", r.Seq)
+	l.waitSaid("web", ch, " @claude2 ", reply)
+	// The fake agents echo what they are given, names and all: their answers may call one another
+	// once more, a turn going on as this looks (the second's "ok: #<n>: ok: …", not yet its
+	// reply). Only those above are looked at.
 	kinds := map[string]string{}
 	all, err := l.s.ch.Between(ch, 0, 0, 200)
 	if err != nil {
@@ -732,7 +736,12 @@ func TestChannelAgentWordsAreSaid(t *testing.T) {
 			if m.D.Sent {
 				k += " sent"
 			}
-			kinds[strings.SplitN(m.Text, ":", 2)[0]] = k
+			switch {
+			case m.Text == "over to @claude":
+				kinds["over to @claude"] = k
+			case strings.HasPrefix(m.Text, reply):
+				kinds["ok"] = k
+			}
 		}
 	}
 	if kinds["over to @claude"] != "said sent" || kinds["ok"] != "said final sent" {
@@ -740,14 +749,21 @@ func TestChannelAgentWordsAreSaid(t *testing.T) {
 	}
 	var page satori.BidiList[satori.Message]
 	l.wantSat(200, "web", "message.list", map[string]any{"channel_id": ch, "limit": 200}, &page)
+	listed := 0
 	for _, m := range page.Data {
 		raw, _ := json.Marshal(m.Data)
+		if m.User.Nick == "claude2" && strings.HasPrefix(m.Content, reply) {
+			listed++
+		}
 		switch {
 		case m.ID == sent[0].ID && !strings.Contains(string(raw), `"kind":"progress"`):
 			t.Errorf("what it sent with ir as listed: %s", raw)
-		case m.User.Nick == "claude2" && strings.HasPrefix(m.Content, "ok: ") && !strings.Contains(string(raw), `"kind":"reply"`):
+		case m.User.Nick == "claude2" && strings.HasPrefix(m.Content, reply) && !strings.Contains(string(raw), `"kind":"reply"`):
 			t.Errorf("what was said for it as listed: %s", raw)
 		}
+	}
+	if listed != 1 {
+		t.Errorf("its reply listed %d times", listed)
 	}
 }
 
