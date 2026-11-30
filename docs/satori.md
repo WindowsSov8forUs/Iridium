@@ -44,7 +44,7 @@
 - Iridium 自己加的：`channel_id` 认 ID 开头（`Resolver`，见 `api.md`“会话 ID”；不认 `self`）；`message.create` 的 `_data.text` 代替 `content`（纯文字，这边转义），`_data.paths` 是主机上的文件（只认本机 socket 的 `ir`）。
 
 - 用哪个登录说话：`POST /v1/meta` 只回一个。主机的 `ir` 是 `local/local`；agent 的是它那一回合的登录（主机开的就是 `local/local`）；远端会话的 `ir` 也是那一回合的登录，不知道时用 `local/local` 的名义。
-- 能做什么不看这个名义，看真正的调用方（`Caller.Self`），和 `/v1/internal` 一样：远端会话的 `ir` 按那台电脑的权限（再交上那一回合登录的），agent 的消息总是插话，agent 的改名不盖人起的。
+- 能做什么不看这个名义，看真正的调用方（`Caller.Self`），和 `/v1/internal` 一样：远端会话的 `ir` 按那一回合的登录，agent 的消息总是插话，agent 的改名不盖人起的。
 - 标准方法照样要 `Satori-Platform`、`Satori-User-ID`，`ir` 按 meta 带上。
 
 ## 记录
@@ -129,8 +129,8 @@
 - 没有 `guild-*`、`login-updated` 事件。`channel.update` 只改名字、位置和 Iridium 自己的（`_data`），`channel.delete` 是归档（不删记录）；文件夹（分类频道）由会话所在的目录生出，不能建也不能删。没有 `guild.update`：组的改名、顺序、拆开是 `PATCH /v1/internal/guilds/{id}`。
 - 没有 META 信令、webhook、`proxy_urls`。
 - 自定义 op：6 WATCH、7 STATE（见上），只给网页和主机的连接。
-- 发起登录不叫 `referrer`，放在 `_data.origin`，目前是应用 ID。服务端已按回合记下发起的登录（agent 的 `ir` 按它算权限），事件里还没带出来。
-- 权限：每个登录按“登录的 ∩ 应用的”权限；范围外的会话（channel）和文件夹组（guild）看不见。
+- 发起登录不叫 `referrer`，放在 `_data.origin`，目前是应用 ID。服务端已按回合记下发起的登录（agent 的 `ir` 按它算），事件里还没带出来。
+- 看得见什么：信任的全部；不信任的应用（和它的登录）只看见人里写了它的频道，文件夹组只看见装着这些频道的（`docs/api.md`“身份”）。
 - `message.create` 里的 `<message>` 各发一条（`<message forward>` 除外）；`data:` 资源存成上传的文件；`https:` 资源不下载，转成文字。
 
 ## 接 Koishi 等框架
