@@ -346,7 +346,7 @@ Web Push 已删（kumo，2026-11-26）：没有 `/v1/internal/web/push/*`，配�
 - 电脑的 TOKEN 只连 `/v1/internal/exec`，别的一律 403。
 - 管理（批申请、开配对、邀请、看所有用量、改别人的资料和 Passkey）：主机或信任的网页登录，批申请要本人在场，agent 的 `ir` 不能批。
 - agent 的 `ir`（会话 TOKEN 或 socket 上带会话的）按这一回合的发起者算。另外看得到它所在的频道和同频道别的 agent 的会话，只读。
-- 看不见的会话不存在：列表里没有，hub 的 `list`、`session:`、`context:`、`reads:`、`viewers:`、草稿过滤掉，按 ID 访问回“没有这个会话”，ID 前缀也不算它。所有 `/v1/internal/sessions/{id}/…` 都在路由前统一查。谁能调哪条路由，测试里一张表（`internal/server/trust_table_test.go`），新路由不写一行测试就失败。
+- 看不见的会话不存在：列表里没有，hub 的 `list`、`session:`、`context:`、`reads:`、`viewers:` 过滤掉（草稿只给它进的频道里正在说的那条的字，不给调用的输入；说到哪个频道定不下来时不给），按 ID 访问回“没有这个会话”，ID 前缀也不算它。所有 `/v1/internal/sessions/{id}/…` 都在路由前统一查。谁能调哪条路由，测试里一张表（`internal/server/trust_table_test.go`），新路由不写一行测试就失败。
 - Claude 和别的 agent 一样（2026-11-27 起没有“本人的”，旧库里的 `claudeOwner` 不再读）。
 
 ## 需要（`Need`）

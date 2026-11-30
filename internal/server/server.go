@@ -61,8 +61,9 @@ type Server struct {
 	m   *session.Manager
 	hub *hub.Hub
 
-	turns origins // whose turn each session runs (origin.go)
-	trust trust   // who is trusted, as read from the store (perms.go)
+	turns  origins // whose turn each session runs (origin.go)
+	trust  trust   // who is trusted, as read from the store (perms.go)
+	handed handed  // the input each agent was last handed, its turn going on (basic.go)
 	// stoppedBy: who stopped each session's turn, by name, till its calls are closed (closeCalls).
 	stoppedBy    sync.Map
 	terminalsSeq atomic.Int64 // the "terminals" state's count (terminalsChanged)
@@ -219,6 +220,8 @@ func New(cfg config.Config, m *session.Manager, h *hub.Hub, logf func(string, ..
 	m.Watch(s.chain.saw)
 	// A call held for its agent's background tasks is let go once they are over (calls.settle).
 	m.Watch(s.tasksChanged)
+	// Which input each agent was handed last, as it is handed (basic.go handed).
+	m.Watch(s.handed.notice)
 	lctx, lstop := context.WithCancel(context.Background())
 	s.stopList = lstop
 	go s.watchList(lctx)
@@ -752,8 +755,8 @@ func (s *Server) watchStates(ctx context.Context, c caller, keys []string, emit 
 	defer sub.Close()
 	sub.Filter = s.streamFilter(c)
 	if !s.trusted(c) {
-		// The drafts of what it sees alone: not an agent's at work for another channel.
-		sub.Drafts = func(id string) bool { return s.seesID(c, id) }
+		// The drafts of what is said in a channel it enters, as said there (basic.go draftsFor).
+		sub.Drafts = s.draftsFor(c)
 	}
 	// A session's state carries its transcript's tail: the credentials' values masked, as every
 	// answer that carries a transcript is (routes_secrets.go).

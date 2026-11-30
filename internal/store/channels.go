@@ -822,6 +822,14 @@ func (s *Store) RemoveInjection(session, input string) error {
 }
 
 // Injections are session's latest limit injections, newest first.
+// InjectionChannel is the channel input of session was given from; ok false: none (it was no
+// channel's message).
+func (s *Store) InjectionChannel(session, input string) (string, bool) {
+	var ch string
+	err := s.db.QueryRow(`SELECT channel FROM injections WHERE session = ? AND input = ? ORDER BY id DESC LIMIT 1`, session, input).Scan(&ch)
+	return ch, err == nil && ch != ""
+}
+
 func (s *Store) Injections(session string, limit int) ([]Injection, error) {
 	if limit <= 0 || limit > InjectionsKept {
 		limit = InjectionsKept

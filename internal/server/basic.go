@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/kumoSleeping/iridium/internal/access"
 	"github.com/kumoSleeping/iridium/internal/agents"
@@ -132,9 +133,21 @@ func (s *Server) wakeCheck(c caller, ch, t string) error {
 
 // tellIn: an ask or error of session's agent is told in channel ch (docs/channels.md "提问"):
 // its own, and those it is in beside, but of a channel with one not trusted in it (restricted)
-// only one it was called in, so that what it does elsewhere is not shown there.
+// only one it was called in (or the one the input it works on came from), so that what it does
+// elsewhere is not shown there.
 func (s *Server) tellIn(session, ch string) bool {
-	return ch == session || !s.restricted(ch) || s.calls.in(session, ch)
+	return ch == session || !s.restricted(ch) || s.calls.in(session, ch) || s.workingFor(session) == ch
+}
+
+// workingFor is the channel the input session's agent was handed last came from (handed, its
+// injection): the call of it is made as the input is given, which may be after the agent asks.
+func (s *Server) workingFor(id string) string {
+	in := s.handed.now(id)
+	if in == "" || s.st == nil {
+		return ""
+	}
+	ch, _ := s.st.InjectionChannel(id, in)
+	return ch
 }
 
 // sessionRoute: what one not trusted may do at /v1/internal/sessions/{id}/sub, beyond seeing or
@@ -429,4 +442,69 @@ func (s *Server) lookupAs(c caller, id, ref string) (string, error) {
 		}
 	}
 	return s.files.Lookup(id, ref)
+}
+
+// handed is, by session, the input its agent was handed last in the turn going on: told
+// (session.NoticeTaken) before the input is sent, so before anything the agent writes for it;
+// none once its turn is over. Kept as the notices come, not after Satori's queue.
+type handed struct {
+	mu sync.Mutex
+	of map[string]string
+}
+
+// notice is the Manager's notice n (Manager.Watch: told as it happens).
+func (h *handed) notice(n session.Notice) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	switch n.Kind {
+	case session.NoticeTaken:
+		if h.of == nil {
+			h.of = map[string]string{}
+		}
+		h.of[n.Session] = n.Text
+	case session.NoticeTurnEnd, session.NoticeEnded:
+		delete(h.of, n.Session)
+	}
+}
+
+func (h *handed) now(session string) string {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.of[session]
+}
+
+// draftsFor is a stream's draft filter for c, not trusted: of each draft (an agent's message
+// being written) only what the channel it enters will show of it once said: its words, as the
+// message written there; not a call's input (the channel shows a step, not that). Whether a
+// draft is told in such a channel is decided at its first piece, once: the turn's input the
+// agent was handed last (handed) came from that channel (its injection, kept before the input is
+// sent), which is where what it writes for it is said (calls.answering). Not known then (a turn
+// it began itself, a restart since, an input of its own session), no draft: the message comes
+// whole as it is said.
+func (s *Server) draftsFor(c caller) func(api.DraftEvent) bool {
+	type at struct {
+		proc, n int
+		ok      bool
+	}
+	var mu sync.Mutex
+	latest := map[string]at{}
+	return func(d api.DraftEvent) bool {
+		if d.Tool != nil {
+			return false
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		if a, ok := latest[d.Session]; ok && a.proc == d.Proc && a.n == d.N {
+			return a.ok
+		}
+		ok := s.seesID(c, d.Session) || s.draftToldIn(c, d.Session)
+		latest[d.Session] = at{d.Proc, d.N, ok}
+		return ok
+	}
+}
+
+// draftToldIn: what session's agent writes now is said in a channel c enters (draftsFor).
+func (s *Server) draftToldIn(c caller, id string) bool {
+	ch := s.workingFor(id)
+	return ch != "" && ch != id && s.ch != nil && s.ch.Speaks(ch, id) && s.entersHere(c, ch)
 }

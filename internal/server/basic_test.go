@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -218,7 +219,8 @@ func TestBasicAnswers(t *testing.T) {
 		t.Fatalf("the host approves it: %d", code)
 	}
 	for end := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
-		if st, err := l.s.m.State(w.helperA); err == nil && len(st.Asks) == 0 && st.Status == api.StatusIdle && len(st.Queue) == 0 {
+		// Its turn ended (the notice told too): the next words begin a turn of their own.
+		if st, err := l.s.m.State(w.helperA); err == nil && len(st.Asks) == 0 && st.Status == api.StatusIdle && len(st.Queue) == 0 && l.s.handed.now(w.helperA) == "" {
 			break
 		}
 		if time.Now().After(end) {
@@ -240,14 +242,16 @@ func TestBasicAnswers(t *testing.T) {
 			break
 		}
 		if time.Now().After(end) {
-			t.Fatal("the plan not told in A")
+			st, _ := l.s.m.State(w.helperA)
+			t.Fatalf("the plan not told in A (tellIn %v, working for %q, asks %+v)", l.s.tellIn(w.helperA, w.a), l.s.workingFor(w.helperA), st.Asks)
 		}
 	}
 	if code := button('T', p, "approve"); code != 200 {
 		t.Fatalf("a trusted one in A approves it: %d", code)
 	}
 	for end := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
-		if st, err := l.s.m.State(w.helperA); err == nil && len(st.Asks) == 0 && st.Status == api.StatusIdle && len(st.Queue) == 0 {
+		// Its turn ended (the notice told too): the next words begin a turn of their own.
+		if st, err := l.s.m.State(w.helperA); err == nil && len(st.Asks) == 0 && st.Status == api.StatusIdle && len(st.Queue) == 0 && l.s.handed.now(w.helperA) == "" {
 			break
 		}
 		if time.Now().After(end) {
@@ -541,5 +545,121 @@ func TestBasicEvents(t *testing.T) {
 		if strings.Contains(m.Content, "ls") || strings.Contains(m.Content, "secret") {
 			t.Errorf("A's log tells of B's work: %+v", m)
 		}
+	}
+}
+
+// A basic login is carried the drafts of what is said in a channel it enters, as it is written:
+// an agent's turn called in A, by itself or by a trusted one; not of the same agent's turn called
+// in B, nor of one in the agent's own session, nor a call's input being written.
+func TestBasicDrafts(t *testing.T) {
+	t.Parallel()
+	w := newTrustWorld(t)
+	l := w.l
+	s := l.s
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	var mu sync.Mutex
+	var text strings.Builder
+	tools := 0
+	// Drafts go to who watches the agent's session (its state null to it, its drafts not).
+	go s.watchStates(ctx, w.basicCaller(), []string{"list", "session:" + w.helperA}, func(kind string, data []byte) error {
+		if kind != "draft" {
+			return nil
+		}
+		var d api.DraftEvent
+		json.Unmarshal(data, &d)
+		mu.Lock()
+		defer mu.Unlock()
+		if d.Tool != nil {
+			tools++
+		}
+		if d.Session == w.helperA {
+			text.WriteString(d.Text)
+		}
+		return nil
+	})
+	got := func() string {
+		mu.Lock()
+		defer mu.Unlock()
+		return text.String()
+	}
+	nick := "@" + l.s.ch.Nick(w.helperA)
+	saidIn := func(k byte, ch, words string) {
+		t.Helper()
+		if code := w.sat(k, "message.create", map[string]any{"channel_id": ch, "content": nick + " " + words}, nil); code != 200 {
+			t.Fatalf("said in %s: %d", ch, code)
+		}
+	}
+	idle := func() {
+		t.Helper()
+		for end := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+			if st, err := s.m.State(w.helperA); err == nil && st.Status == api.StatusIdle && len(st.Queue) == 0 && s.handed.now(w.helperA) == "" {
+				return
+			}
+			if time.Now().After(end) {
+				t.Fatal("not idle")
+			}
+		}
+	}
+	drafted := func(words string) bool {
+		l.waitSaid("socket", w.a, words, "ok:") // said whole by now: its drafts came before
+		for end := time.Now().Add(5 * time.Second); time.Now().Before(end); time.Sleep(20 * time.Millisecond) {
+			if strings.Contains(got(), words) {
+				return true
+			}
+		}
+		return false
+	}
+	time.Sleep(200 * time.Millisecond) // the stream subscribed
+	saidIn('B', w.a, "alpha")
+	if !drafted("alpha") {
+		t.Fatalf("its own call in A not drafted: %q", got())
+	}
+	idle()
+	saidIn('T', w.a, "bravo")
+	if !drafted("bravo") {
+		t.Fatalf("a trusted one's call in A not drafted: %q", got())
+	}
+	idle()
+	// The same agent called in B, then in its own session: nothing of either.
+	l.want(200, "socket", "POST", "/v1/internal/channels/"+w.b+"/members", api.NewMember{Session: w.helperA}, nil)
+	saidIn('T', w.b, "charlie")
+	l.waitSaid("socket", w.b, "charlie", "ok:")
+	idle()
+	if code := w.sat('H', "message.create", map[string]any{"channel_id": w.helperA, "content": "delta"}, nil); code != 200 {
+		t.Fatalf("said to it: %d", code)
+	}
+	l.waitReply("socket", w.helperA, "ok: delta")
+	if strings.Contains(got(), "charlie") || strings.Contains(got(), "delta") {
+		t.Fatalf("drafts of a turn not told in A: %q", got())
+	}
+	if mu.Lock(); tools != 0 {
+		t.Errorf("%d drafts of a call's input", tools)
+	}
+	mu.Unlock()
+	// As the agent writes for an input from A: its words drafted, a call's input not; for one
+	// from B, nothing; after its turn's end (a turn it begins itself), nothing.
+	inputOf := func(ch string) string {
+		rows, _ := s.st.Injections(w.helperA, 0)
+		for _, in := range rows {
+			if in.Channel == ch {
+				return in.Input
+			}
+		}
+		t.Fatalf("no input from %s", ch)
+		return ""
+	}
+	f := s.draftsFor(w.basicCaller())
+	s.handed.notice(session.Notice{Session: w.helperA, Kind: session.NoticeTaken, Text: inputOf(w.a)})
+	if !f(api.DraftEvent{Session: w.helperA, Proc: 9, N: 1, Text: "x"}) || f(api.DraftEvent{Session: w.helperA, Proc: 9, N: 2, Tool: &api.DraftTool{ID: "t", Name: "Bash"}}) {
+		t.Error("for A: the words, not a call's input")
+	}
+	s.handed.notice(session.Notice{Session: w.helperA, Kind: session.NoticeTaken, Text: inputOf(w.b)})
+	if f(api.DraftEvent{Session: w.helperA, Proc: 9, N: 3, Text: "x"}) {
+		t.Error("for B")
+	}
+	s.handed.notice(session.Notice{Session: w.helperA, Kind: session.NoticeTurnEnd})
+	if f(api.DraftEvent{Session: w.helperA, Proc: 9, N: 4, Text: "x"}) {
+		t.Error("its turn over")
 	}
 }
