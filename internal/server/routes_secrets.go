@@ -223,7 +223,7 @@ func (s *Server) setSecret(w http.ResponseWriter, r *http.Request) {
 		forbid(w, errHostSecrets)
 		return
 	}
-	if !c.panel() {
+	if !s.panel(c) {
 		if req.Scope != "" || req.Workspaces != nil || req.Always != nil {
 			forbid(w, errors.New("only a web panel sets who may use a credential"))
 			return

@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"crypto/rand"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"math/big"
@@ -12,7 +11,6 @@ import (
 	"os"
 	"path"
 	"path/filepath"
-	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -191,7 +189,7 @@ func (s *Server) pairAsk(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	code := pairCode()
-	nd := s.asks.addNeed(api.Need{Kind: kind, Name: m.Name, Code: code, Pair: &m, Asker: m.Name, App: old, Wants: m.Wants})
+	nd := s.asks.addNeed(api.Need{Kind: kind, Name: m.Name, Code: code, Pair: &m, Asker: m.Name, App: old})
 	req := randHex(16)
 	ps.reqs[req] = &pairReq{need: nd.ID, source: source, at: now}
 	ps.mu.Unlock()
@@ -248,7 +246,7 @@ func (s *Server) pairToken(nd, tok string) {
 }
 
 // checkPairAnswer checks an answer allowing pairing need nd before it is taken: the name it makes
-// an app by is free, the app it updates is there, it gives no more than asked.
+// an app by is free, the app it updates is there.
 func (s *Server) checkPairAnswer(w http.ResponseWriter, nd api.Need, a api.NeedAnswer) bool {
 	if nd.Kind == api.NeedAppUpdate && a.Name == "" {
 		if _, ok := s.gate().Endpoint(nd.App.ID); !ok {
@@ -261,24 +259,18 @@ func (s *Server) checkPairAnswer(w http.ResponseWriter, nd api.Need, a api.NeedA
 		s.gateDone(w, err)
 		return false
 	}
-	return s.checkGiven(w, nd, a)
-}
-
-// checkGiven checks that an answer gives no more than need nd asked for.
-func (s *Server) checkGiven(w http.ResponseWriter, nd api.Need, a api.NeedAnswer) bool {
-	if a.Perms == nil {
-		return true
-	}
-	if nd.Wants != nil && !permsWithin(cleanPerms(a.Perms), *nd.Wants) {
-		refuse(w, http.StatusUnprocessableEntity, "too_wide", "an approval gives what was asked for or less")
-		return false
-	}
 	return true
 }
 
+// newAppTrusted: an app a trusted person allows to pair is trusted (kumo, 2026-11-30: as one was
+// given all by default before; the pairing card says nothing of it yet). A computer never is.
+const newAppTrusted = true
+
 // pairAllowed makes what an allowed pairing need nd gives: a new app by its name (or the one
 // the answer gave), or for app_update the app there with a new TOKEN, its old one void, its
-// usage and permissions as they were. pairer: the login of ir_web that allowed it ("" the host's ir), a computer's owner from now.
+// usage and trust as they were. pairer: the login of ir_web that allowed it ("" the host's ir), a
+// computer's owner from now. A new app is trusted as newAppTrusted says; a computer is not (its
+// TOKEN is its executor's alone, computerOnly).
 func (s *Server) pairAllowed(nd api.Need, a api.NeedAnswer, pairer string) (*api.Token, error) {
 	computer := nd.Pair != nil && nd.Pair.OS != ""
 	if nd.Kind == api.NeedAppUpdate && a.Name == "" {
@@ -313,15 +305,11 @@ func (s *Server) pairAllowed(nd api.Need, a api.NeedAnswer, pairer string) (*api
 			return nil, err
 		}
 	}
-	perms := cmp.Or(a.Perms, nd.Wants)
-	if perms != nil {
-		p := cleanPerms(perms)
-		if info.Name != nd.Name {
-			p.Scope = renamedScope(p.Scope, nd.Name, info.Name)
-		}
-		if err := s.setAppPerms(info.ID, p); err != nil {
+	if newAppTrusted && !computer {
+		if _, err := s.st.SetAppTrusted(info.ID, true); err != nil {
 			return nil, err
 		}
+		s.trustChanged(info.ID)
 	}
 	if off := cleanAgents(a.AgentsOff); len(off) > 0 {
 		if _, err := s.st.SetAgentsOff(info.ID, off); err != nil {
@@ -349,41 +337,8 @@ func (s *Server) pairLogin(app string, nd api.Need) error {
 	return err
 }
 
-func (s *Server) setAppPerms(id string, p api.Perms) error {
-	b, err := json.Marshal(p)
-	if err != nil {
-		return err
-	}
-	return s.st.SetAppPerms(id, b)
-}
-
-// appPerms is what app id was given; nil for all (one paired before 0.2).
-func (s *Server) appPerms(id string) *api.Perms {
-	b, err := s.st.AppPerms(id)
-	if err != nil || len(b) == 0 {
-		return nil
-	}
-	var p api.Perms
-	if json.Unmarshal(b, &p) != nil {
-		return nil
-	}
-	return &p
-}
-
-// renamedScope is scope with the places at app was (by its name) at app now: one allowed by another
-// name than it asked with keeps its home.
-func renamedScope(scope []string, was, now string) []string {
-	out := slices.Clone(scope)
-	for i, p := range out {
-		if rest, ok := strings.CutPrefix(p, was+":"); ok {
-			out[i] = now + ":" + rest
-		}
-	}
-	return out
-}
-
 // cleanPair keeps what a pairing request says within bounds: its name as given (the gate judges
-// it), a known system, short strings, a few agents, what it wants.
+// it), a known system, short strings, a few agents; what it wants (from before) dropped.
 func cleanPair(m api.PairRequest) api.PairRequest {
 	switch m.OS {
 	case "windows", "darwin", "linux":
@@ -412,65 +367,13 @@ func cleanPair(m api.PairRequest) api.PairRequest {
 	for i := range m.Agents {
 		m.Agents[i].Agent, m.Agents[i].Version = truncRunes(m.Agents[i].Agent, 32), truncRunes(m.Agents[i].Version, 32)
 	}
-	w := cleanPerms(m.Wants)
-	m.Wants = &w
+	m.Wants = nil
 	if m.Login != nil {
 		l := api.PairLogin{ID: m.Login.ID, Name: truncRunes(strings.TrimSpace(m.Login.Name), loginMaxLen)}
 		l.Name = cmp.Or(l.Name, l.ID)
 		m.Login = &l
 	}
 	return m
-}
-
-// cleanPerms is p within bounds: nil is all; a list with "*" is ["*"]; no repeats.
-func cleanPerms(p *api.Perms) api.Perms {
-	if p == nil {
-		return api.Perms{Agents: []string{api.PermsAll}, Scope: []string{api.PermsAll}}
-	}
-	list := func(in []string, n, max int) []string {
-		out := []string{}
-		for _, v := range in {
-			v = truncRunes(strings.TrimSpace(v), max)
-			if v == api.PermsAll {
-				return []string{api.PermsAll}
-			}
-			if v != "" && !slices.Contains(out, v) && len(out) < n {
-				out = append(out, v)
-			}
-		}
-		return out
-	}
-	return api.Perms{Agents: list(p.Agents, 16, 32), Scope: list(p.Scope, 32, 1024)}
-}
-
-// permsWithin reports whether given is no more than wanted: its agents among wanted's, each of
-// its places within one of wanted's.
-func permsWithin(given, wanted api.Perms) bool {
-	if !slices.Contains(wanted.Agents, api.PermsAll) {
-		for _, a := range given.Agents {
-			if !slices.Contains(wanted.Agents, a) {
-				return false
-			}
-		}
-	}
-	if slices.Contains(wanted.Scope, api.PermsAll) {
-		return true
-	}
-	for _, g := range given.Scope {
-		if !slices.ContainsFunc(wanted.Scope, func(w string) bool { return placeWithin(g, w) }) {
-			return false
-		}
-	}
-	return true
-}
-
-// placeWithin: place p ("应用名:路径") is at or under place w.
-func placeWithin(p, w string) bool {
-	if p == w {
-		return true
-	}
-	w = strings.TrimRight(w, `/\`)
-	return strings.HasPrefix(p, w) && len(p) > len(w) && (p[len(w)] == '/' || p[len(w)] == '\\')
 }
 
 func truncRunes(s string, n int) string {

@@ -137,6 +137,8 @@ func (h *harness) open(origin string) {
 		OnRevoke:       func(id string) { h.revoked = append(h.revoked, id); h.w.Forget(id) },
 		OnTerminals:    func() { h.shown.Add(1) },
 		LoginNameTaken: func(name string) bool { return h.w.NameTaken(name) },
+		// As the server's: its logins (trusted, all here) and the host manage.
+		Manager: func(id gate.Identity) bool { return id.Host() || id.Web() },
 	})
 	if err != nil {
 		h.t.Fatal(err)

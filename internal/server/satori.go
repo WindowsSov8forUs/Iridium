@@ -136,7 +136,7 @@ func (b satoriBackend) Who(r *http.Request) (satori.Caller, bool) {
 
 func (b satoriBackend) AppByToken(r *http.Request, tok string) (satori.Caller, bool) {
 	info, ok := b.s.gate().ByTokenFrom(r, tok)
-	if !ok || info.Host() || info.Kind != gate.KindChannel {
+	if !ok || info.Host() || info.Kind != gate.KindChannel || b.s.isComputer(info) {
 		return satori.Caller{}, false
 	}
 	return satori.Caller{App: info.ID, AppName: info.Name}, true
@@ -283,8 +283,7 @@ func (s *Server) satoriUser(c caller) satori.User {
 }
 
 func (b satoriBackend) SeesGuild(c satori.Caller, w api.Workspace) bool {
-	cl := callerAs(c)
-	return cl.Host() || len(b.s.scopeWorkspaces(b.s.permsFor(cl), []api.Workspace{w})) == 1
+	return b.s.guildSeen(callerAs(c), w)
 }
 
 func (b satoriBackend) Workspaces() ([]api.Workspace, error) {
@@ -294,8 +293,7 @@ func (b satoriBackend) Workspaces() ([]api.Workspace, error) {
 	return b.s.Discover.Workspaces()
 }
 
-// Sees: every session, until S2's scopes (decision 17: the login's within its app's).
-// Sees: the session is in the login's scope within its app's (S2).
+// Sees: the caller sees the session (seenBy).
 func (b satoriBackend) Sees(c satori.Caller, id string) bool {
 	// Where it is alone, not its whole state: asked for every event of every connection.
 	at, ok := b.s.m.Where(id)
@@ -503,7 +501,7 @@ func (b satoriBackend) Marks() []api.FolderMark {
 
 // MarkFolder: the panels' and the host's, as a group's name.
 func (b satoriBackend) MarkFolder(c satori.Caller, path string, p api.FolderPatch) error {
-	if !callerAs(c).CanManage() {
+	if !b.s.manager(callerAs(c)) {
 		return access.ErrManage
 	}
 	if b.s.Discover == nil {

@@ -156,9 +156,9 @@ GET internal/external/sessions?q&limit - -> ExternalSession[]  search unsynced s
 POST internal/external/adopt {id, agent, machine?, cwd?, title?, updatedAt?, archived?} -> {id, ok}  adopt an unsynced external session into Iridium
 
 # files
-GET internal/web/files?path&machine - -> DirListing  list a directory in the login's scope (allowed root or home by default); person only  view=entries.name,entries.size,entries.type
-  An ancestor outside the open scope has open=false and lists only paths to open directories.
-GET internal/web/files/content?path&machine&download - -> file  read a regular file in the login's scope (Range works); person only
+GET internal/web/files?path&machine - -> DirListing  list a directory (a computer's first shared root or home by default); trusted person only  view=entries.name,entries.size,entries.type
+  An ancestor outside a computer's shared roots has open=false and lists only paths to them.
+GET internal/web/files/content?path&machine&download - -> file  read a regular file (Range works); trusted person only
 GET internal/sessions/{id}/files/{ref}?download - -> file  a file of the session (Range works)
 GET internal/sessions/{id}/files/{ref}/thumb?size - -> image  thumbnail, longest side 32-4096 (1024)
 GET internal/sessions/{id}/files/{ref}/info - -> FileRef  name, path, size, mime, sha256
@@ -190,26 +190,24 @@ DELETE internal/github/{member} - -> {ok}  unbind another's; person only
 GET internal/github/token?user - -> GitHubToken  the token your git and gh use (ir github alone; 204 none bound)
 
 # apps (admin)
-GET internal/me - -> Me  the caller: app, login, host, web, rules
+GET internal/me - -> Me  the caller: app, login, host, web, trusted
 PUT internal/me/profile {name?, avatar?, removeAvatar?} -> EndpointInfo  own name, avatar (base64); the host's too: unset it is Iridium
 PUT internal/me/device {device} -> {device}  own device: computer|laptop|phone|none
-PUT internal/me/perms {agents, scope} -> 202 {need}  an app asks for new permissions; apps only
-PUT internal/apps/{id}/profile {name?, avatar?, removeAvatar?} -> EndpointInfo  an app's name, avatar; host or web
-PUT internal/apps/{id}/device {device} -> {device}  a browser's or the host's device (an app has none); host or web
+PUT internal/apps/{id}/profile {name?, avatar?, removeAvatar?} -> EndpointInfo  an app's name, avatar; trusted
+PUT internal/apps/{id}/device {device} -> {device}  a browser's or the host's device (an app has none); trusted
 PUT internal/apps/{id}/agents {off} -> {off}  agents turned off at an app's computer; person only
 PUT internal/apps/{id}/owner {login?, clear?} -> {ok}  whose computer it is: login (a login of ir_web, id or name), else the caller's own; clear: nobody's; person only
 POST internal/computers/{id}/grant {shell?, roots?} -> Computer  command lines on (or off: shell false), more folders served (whole paths there); anything more is confirmed at that computer's terminal (403 declined); person only
-PUT internal/apps/{id}/perms {agents, scope} -> Perms  an app's permissions; person only
-PUT internal/apps/{id}/logins/{login}/perms {agents, scope} -> Perms  a login's; person only
+PUT internal/apps/{id}/trusted {trusted} -> {trusted}  an app (and its logins) trusted: every channel; else only those whose people name it; person only
 DELETE internal/apps/{id} - -> {ok}  remove an app, an ir_web login or an invite; person only
 DELETE internal/apps/{id}/logins/{login} - -> {ok}  remove a login; person only
-POST internal/invites {name?, perms?} -> Invite  a one-time ir_web link (10 min); an agent gets 202 {need}
+POST internal/invites {name?} -> Invite  a one-time ir_web link for a trusted login (10 min); an agent gets 202 {need}
 GET internal/needs - -> Needs  waiting for a person; person only  view=pending.id,pending.kind,pending.name
 GET internal/needs/{id}?wait - -> NeedState  how a need went; wait up to 60 s
-POST internal/needs/{id} {allow, value?, forSession?, name?, perms?, agentsOff?} -> NeedReply  allow or deny; person only
+POST internal/needs/{id} {allow, value?, forSession?, name?, agentsOff?} -> NeedReply  allow or deny; person only
 GET internal/pairing - -> PairWindow  whether pairing is on; person only
 PUT internal/pairing {open} -> PairWindow  pairing on (till turned off) or off; person only
-POST internal/pair {name, type?, os?, arch?, program?, agents?, shell?, noShell?, agentShell?, home?, machineId?, wants?} -> {code, request}  ask to pair
+POST internal/pair {name, type?, os?, arch?, program?, agents?, shell?, noShell?, agentShell?, home?, machineId?} -> {code, request}  ask to pair
 GET internal/pair/{request} - -> {status, token?}  pairing outcome; token given once
 GET internal/exec - -> ws  an executor's connection; its app TOKEN only
 

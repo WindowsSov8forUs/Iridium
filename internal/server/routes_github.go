@@ -77,7 +77,7 @@ func (s *Server) listGitHub(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) bindGitHub(w http.ResponseWriter, r *http.Request) {
 	c := callerOf(r)
-	if !c.panel() {
+	if !c.person() {
 		forbid(w, errGitHubPanel)
 		return
 	}
@@ -100,16 +100,20 @@ func (s *Server) bindGitHub(w http.ResponseWriter, r *http.Request) {
 	reply(w, http.StatusOK, b)
 }
 
-// unbindGitHub: one's own; a person on a panel any (a trusted team: kumo, 2026-11-26).
+// unbindGitHub: one's own, in person; another's, a trusted person (docs/api.md "身份").
 func (s *Server) unbindGitHub(w http.ResponseWriter, r *http.Request) {
 	c := callerOf(r)
-	if !c.panel() {
+	if !c.person() {
 		forbid(w, errGitHubPanel)
 		return
 	}
 	member := r.PathValue("member")
 	if member == "" {
 		member = githubMember(c)
+	}
+	if member != githubMember(c) && !s.panel(c) {
+		forbid(w, errors.New("only a trusted person unbinds another's GitHub"))
+		return
 	}
 	if err := s.st.DeleteGitHub(member); err != nil {
 		s.error(w, err)
@@ -120,15 +124,16 @@ func (s *Server) unbindGitHub(w http.ResponseWriter, r *http.Request) {
 }
 
 // githubToken: the token an agent's git or gh is to use now: user's when it names one (its
-// member ID, name or GitHub login), else the person's its turn runs for; none: 204 (git and gh
-// go on as the machine's own).
+// member ID, name or GitHub login; another's only in a trusted one's turn), else the person's its
+// turn runs for; none: 204 (git and gh go on as the machine's own).
 func (s *Server) githubToken(w http.ResponseWriter, r *http.Request) {
 	c := callerOf(r)
 	if c.session == "" && !c.machine() {
 		forbid(w, errGitHubAgent)
 		return
 	}
-	member := s.turnMember(c.session)
+	own := s.turnMember(c.session)
+	member := own
 	if u := strings.TrimSpace(r.URL.Query().Get("user")); u != "" {
 		all, err := s.st.GitHubs()
 		if err != nil {
@@ -147,6 +152,11 @@ func (s *Server) githubToken(w http.ResponseWriter, r *http.Request) {
 		}
 		if member == "" {
 			refuse(w, http.StatusUnprocessableEntity, "no_github", fmt.Sprintf("no GitHub bound for %q; bound: %s", u, strings.Join(names, ", ")))
+			return
+		}
+		// Another's only for a turn of a trusted one's (docs/api.md "身份").
+		if member != own && !s.trusted(c) {
+			forbid(w, errors.New("only a turn of a trusted login uses another's GitHub"))
 			return
 		}
 	}

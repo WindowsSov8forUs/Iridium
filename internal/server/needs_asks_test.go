@@ -9,23 +9,23 @@ import (
 	"github.com/kumoSleeping/iridium/internal/gate"
 )
 
-// The needs queue carries every session's open asks, for whoever may use the session (its agent,
-// its scope), answered at the session's card.
+// The needs queue carries every session's open asks, for whoever may use the session (one that
+// sees it), answered at the session's card.
 func TestNeedsAsks(t *testing.T) {
 	t.Parallel()
 	l := start(t)
 	now := time.Now()
-	bot := l.newApp("bot")
-	for _, id := range []string{"u1", "u2"} {
-		l.s.st.AddLogin(bot.App.ID, id, id, 20, now)
-		if ok, err := l.s.st.ApproveLogin(bot.App.ID, id, now); !ok || err != nil {
+	// u1 a login of an app not trusted (no channel names it), u2 of a trusted one.
+	narrow, bot := l.newApp("narrow"), l.newApp("bot")
+	l.want(200, "socket", "PUT", "/v1/internal/apps/narrow/trusted", api.AppTrust{Trusted: false}, nil)
+	for _, a := range []api.Token{narrow, bot} {
+		l.s.st.AddLogin(a.App.ID, "u", "u", 20, now)
+		if ok, err := l.s.st.ApproveLogin(a.App.ID, "u", now); !ok || err != nil {
 			t.Fatal(ok, err)
 		}
 	}
-	codexOnly, _ := json.Marshal(api.Perms{Agents: []string{"codex"}, Scope: []string{"*"}})
-	l.s.st.SetLoginPermsOf(bot.App.ID, "u1", codexOnly)
-	u1 := caller{Identity: gate.Identity{App: bot.App.ID, Login: "u1"}}
-	u2 := caller{Identity: gate.Identity{App: bot.App.ID, Login: "u2"}}
+	u1 := caller{Identity: gate.Identity{App: narrow.App.ID, Login: "u"}}
+	u2 := caller{Identity: gate.Identity{App: bot.App.ID, Login: "u"}}
 
 	cr := l.create(200, "socket", api.NewSession{Agent: api.AgentClaude, Cwd: l.work, Text: "please ASK"})
 	var ask api.Need

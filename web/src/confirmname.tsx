@@ -1,6 +1,6 @@
 // What the sidebar's 需要你 shows of a need (confirms.tsx draws its card): its title, the name it
 // is for, its icon. Apart from the cards, so the first screen does not carry them.
-import { Bot, FolderLock, KeyRound, ShieldQuestion, Link2, LockKeyhole, Monitor, RefreshCw, SlidersHorizontal, Terminal as TermIcon, UserPlus } from "lucide-react";
+import { Bot, FolderLock, KeyRound, ShieldQuestion, Link2, LockKeyhole, Monitor, RefreshCw, Terminal as TermIcon, UserPlus } from "lucide-react";
 import type { Need } from "./api/types.gen";
 import { t } from "./i18n";
 
@@ -14,8 +14,6 @@ export const confirmTitle = (c: Need) => {
       return t("confirm.pair", { name });
     case "app_update":
       return t("confirm.update", { name });
-    case "app_change":
-      return t("confirm.change", { name });
     case "login_join":
       return t("confirm.login", { name: `${c.app?.name ?? ""}/${name}` });
     case "invite":
@@ -49,9 +47,7 @@ export function ConfirmIcon({ c, size, className }: { c: Need; size: number; cla
       : c.pair?.os
         ? Monitor
         : Bot
-    : c.kind === "app_change"
-      ? SlidersHorizontal
-      : c.kind === "login_join"
+    : c.kind === "login_join"
         ? UserPlus
         : c.kind === "invite"
           ? Link2

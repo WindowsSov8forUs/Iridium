@@ -41,10 +41,10 @@ type caller struct {
 	web string
 }
 
-// panel reports whether the caller may approve apps, widen permissions and see secrets: a person
-// on a login of ir_web, or at the host (ir, or the page with no public origin). Until S2: what 0.1
-// let a panel and 本机 do.
-func (c caller) panel() bool { return !c.agent && (c.Web() || c.Host()) }
+// person reports whether a person sent it, on a login of ir_web or at the host (ir, or the page
+// with no public origin), whatever its class: what is its own (its GitHub). What a trusted one
+// may do in person is Server.panel.
+func (c caller) person() bool { return !c.agent && (c.Web() || c.Host()) }
 
 // byAgent reports whether an agent sent it, not a person: its ir (the agent flag), or anything
 // that names the session it runs in (a session's own TOKEN, ir inside a session).
@@ -149,6 +149,7 @@ func (s *Server) openGate() error {
 		Open:           openPath,
 		LoginNameTaken: func(name string) bool { w := s.web(); return w != nil && w.NameTaken(name) },
 		Host:           hostStore{s},
+		Manager:        func(id gate.Identity) bool { return s.manager(caller{Identity: id}) },
 		Logger:         s.gateLog(),
 	})
 	if err != nil {
@@ -186,6 +187,7 @@ func (s *Server) terminalsChanged() {
 // revoked forgets a revoked app's or login's web sessions and its machine. An executor's
 // connection ends now, not when it next connects.
 func (s *Server) revoked(id string) {
+	s.trustChanged(id)
 	if w := s.web(); w != nil {
 		w.Forget(id)
 	}
@@ -259,8 +261,9 @@ func forbid(w http.ResponseWriter, err error) bool {
 	return false
 }
 
-// using is session id if the caller may use it (start, write to, answer, steer): one whose agent
-// and folder its Perms allow. Every terminal sees every session.
+// using is session id if the caller may use it (start, write to, answer, steer): one it sees; an
+// agent's session it sees only as one beside it in a channel (fellow) not, but its own and a
+// channel with no agent of its own (Bare) yes. No agent is kept from anyone (docs/api.md "身份").
 func (s *Server) using(c caller, id string) (*api.SessionState, error) {
 	st, err := s.m.State(id)
 	if err != nil {
@@ -269,13 +272,10 @@ func (s *Server) using(c caller, id string) (*api.SessionState, error) {
 	if !s.seenBy(c, st.Session) {
 		return nil, errNoSession
 	}
-	if !c.Host() || c.far != "" {
-		if st.Bare {
-			return st, nil // no agent of its own to have the right to: whoever sees it uses it
-		}
-		err = s.checkPerms(c, st.Agent, st.Machine, st.Cwd)
+	if !st.Bare && id != c.session && !s.isDM(id) && !s.trusted(c) && !s.enters(c, id) {
+		return st, &access.Denied{Reason: "it is seen beside an agent here, not used"}
 	}
-	return st, err
+	return st, nil
 }
 
 // use lets h act on session {id} only for a caller that may use it.
@@ -310,10 +310,10 @@ func (s *Server) stopping(h http.HandlerFunc) http.HandlerFunc {
 	}
 }
 
-// manages lets h through for panels and 本机 only.
+// manages lets h through for those who manage only (manager).
 func (s *Server) manages(h http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		if !callerOf(r).CanManage() {
+		if !s.manager(callerOf(r)) {
 			s.error(w, access.ErrManage)
 			return
 		}
@@ -321,21 +321,12 @@ func (s *Server) manages(h http.HandlerFunc) http.HandlerFunc {
 	}
 }
 
-// checkCreate checks a new session: its agent and folder within the caller's Perms.
+// checkCreate checks a new session: an agent on at its computer, made by one trusted.
 func (s *Server) checkCreate(c caller, req *api.NewSession) error {
 	if err := s.checkMachine(req); err != nil {
 		return err
 	}
-	if c.Host() && c.far == "" {
-		return nil
-	}
-	app := gate.HostID
-	if req.Machine != "" {
-		if info, ok := s.gate().Find(req.Machine); ok {
-			app = info.ID
-		}
-	}
-	return s.checkPerms(c, req.Agent, app, req.Cwd)
+	return s.needTrust(c)
 }
 
 // checkMachine: a session at another machine runs no agent turned off there (its app's page),
@@ -360,7 +351,7 @@ func (s *Server) checkSend(c caller, id string) error {
 // mayWatch checks the states an event stream asks for. It has answered when false.
 func (s *Server) mayWatch(w http.ResponseWriter, c caller, keys []string) bool {
 	for _, k := range keys {
-		if (k == "needs" || k == "pairing" || k == "public") && !c.panel() {
+		if (k == "needs" || k == "pairing" || k == "public") && !s.panel(c) {
 			return forbid(w, errors.New("only a person on ir_web or at the host sees what waits for one"))
 		}
 	}
@@ -412,7 +403,7 @@ func (s *Server) loginOf(info gate.EndpointInfo) api.Login {
 		App: gate.WebApp, ID: info.ID, Name: info.Name, Avatar: info.Avatar, Passkeys: passkeys,
 		Sessions: sessions, Online: info.Online > 0, Connections: info.Online, CreatedAt: ms(info.CreatedAt), LastSeenAt: ms(info.LastSeenAt),
 		ApprovedAt: ms(info.ApprovedAt), UsedToday: s.usedToday(info.ID), Device: s.deviceOf(info.ID),
-		Perms: s.loginPermsOf(gate.WebApp, info.ID),
+		Class: s.classOf(info.ID),
 	}
 }
 
@@ -425,6 +416,7 @@ func (s *Server) meOf(c caller, info gate.EndpointInfo) api.Me {
 		m.Device = s.deviceOf(info.ID) // an app has none (k_glossary "电脑")
 	}
 	m.Named = id.Host() && s.gate().HostNamed()
+	m.Trusted = s.trusted(c)
 	return m
 }
 

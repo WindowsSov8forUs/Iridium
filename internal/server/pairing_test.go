@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -213,18 +214,21 @@ func TestExecPair(t *testing.T) {
 	if code := l.public("GET", "/v1/internal/pair/"+p.Request, "", nil, nil); code != 422 {
 		t.Fatalf("the TOKEN twice: %d", code)
 	}
-	var me api.Me
-	if code := l.public("GET", "/v1/internal/me", st.Token, nil, &me); code != 200 || me.Name != "home-pc-2" {
-		t.Fatalf("the executor's app: %d %+v", code, me)
+	// A computer's TOKEN is its executor's: nothing but /v1/internal/exec (Satori's events neither).
+	var refused api.Error
+	if code := l.public("GET", "/v1/internal/me", st.Token, nil, &refused); code != 403 || refused.Code != "no_permission" {
+		t.Fatalf("the executor's app asks who it is: %d %+v", code, refused)
 	}
 	if code := l.public("GET", "/v1/internal/me", old.Token, nil, nil); code != 200 {
 		t.Fatalf("the app by the name it asked with: %d", code)
 	}
 	var as api.Apps
 	l.want(200, "socket", "GET", "/v1/internal/apps", nil, &as)
-	if i := slices.IndexFunc(as.Apps, func(a api.App) bool { return a.Name == "home-pc-2" }); i < 0 || as.Apps[i].Type != "computer" ||
-		as.Apps[i].Perms == nil || !slices.Equal(as.Apps[i].Perms.Agents, []string{"*"}) {
+	if i := slices.IndexFunc(as.Apps, func(a api.App) bool { return a.Name == "home-pc-2" }); i < 0 || as.Apps[i].Type != "computer" || as.Apps[i].Trusted {
 		t.Fatalf("listed: %+v", as.Apps)
+	}
+	if _, ok := (satoriBackend{l.s}).AppByToken(httptest.NewRequest("GET", "/v1/events", nil), st.Token); ok {
+		t.Fatal("the computer's TOKEN opens Satori's events")
 	}
 
 	// It connects: listed with the agents Iridium runs there, online; gone, still listed, away.
@@ -259,11 +263,11 @@ func TestExecPair(t *testing.T) {
 	if c := m.Computer; m.Name != "home-pc-2" || c.OS != "linux" && c.OS != "darwin" || len(c.Agents) != 2 || c.Agents[0].Agent != "dsh" || c.Agents[1].Agent != "claude" || c.Home == "" || c.SeenAt == 0 {
 		t.Fatalf("the machine: %+v %+v", m, c)
 	}
-	// The app it made sees it in the list too, without what manages it.
+	// Another app sees it in the list too, without what manages it.
 	var pub api.Apps
-	if l.public("GET", "/v1/internal/apps", st.Token, nil, &pub); pub.Full || len(pub.Invites) != 0 ||
+	if l.public("GET", "/v1/internal/apps", old.Token, nil, &pub); pub.Full || len(pub.Invites) != 0 ||
 		!slices.ContainsFunc(pub.Apps, func(a api.App) bool {
-			return a.ID == m.ID && a.Computer != nil && a.Perms == nil
+			return a.ID == m.ID && a.Computer != nil && !a.Trusted
 		}) {
 		t.Fatalf("the public list: %+v", pub)
 	}
@@ -335,16 +339,16 @@ func TestExecPair(t *testing.T) {
 }
 
 // An app by a name there already: the person updates that one (the same app, a new TOKEN, the old
-// one void, its usage and permissions as they were), or allows it by another name; a new one gets
-// what it asked for or less, never more.
+// one void, its usage and trust as they were), or allows it by another name. What an older app
+// wants is read and dropped; a new one is trusted (newAppTrusted).
 func TestUpdatePairing(t *testing.T) {
 	t.Parallel()
 	l := start(t)
 	l.want(200, "socket", "PUT", "/v1/internal/public", api.SetPublic{Origin: "https://ir.example.com"}, nil)
 	l.s.SetPairing(true)
-	ask := func(name string, wants *api.Perms) (api.Pairing, api.Need) {
+	ask := func(name string, wants string) (api.Pairing, api.Need) {
 		t.Helper()
-		code, p, e := l.pairFrom("", api.PairRequest{Name: name, Type: "bot", Program: "my-bot 1.0", Wants: wants})
+		code, p, e := l.pairFrom("", api.PairRequest{Name: name, Type: "bot", Program: "my-bot 1.0", Wants: json.RawMessage(wants)})
 		if code != 200 {
 			t.Fatalf("pair: %d %+v", code, e)
 		}
@@ -358,61 +362,37 @@ func TestUpdatePairing(t *testing.T) {
 		}
 		return st.Token
 	}
-	wants := &api.Perms{Agents: []string{"codex", "pi"}, Scope: []string{"home-pc:/work"}}
-	p, cf := ask("helper", wants)
-	if cf.Kind != api.NeedAppJoin || cf.Pair.Type != "bot" || cf.Pair.Program != "my-bot 1.0" || !slices.Equal(cf.Wants.Agents, []string{"codex", "pi"}) {
+	p, cf := ask("helper", `{"agents":["codex","pi"],"scope":["home-pc:/work"]}`)
+	if cf.Kind != api.NeedAppJoin || cf.Pair.Type != "bot" || cf.Pair.Program != "my-bot 1.0" || cf.Pair.Wants != nil {
 		t.Fatalf("the card: %+v %+v", cf, cf.Pair)
 	}
-	// More than it asked for: refused, it stays waiting.
-	for _, more := range []api.Perms{{Agents: []string{"claude"}, Scope: []string{"home-pc:/work"}}, {Agents: []string{"codex"}, Scope: []string{"*"}}, {Agents: []string{"*"}, Scope: []string{"home-pc:/work"}}, {Agents: []string{"codex"}, Scope: []string{"home-pc:/"}}} {
-		var e api.Error
-		if l.want(422, "socket", "POST", "/v1/internal/needs/"+cf.ID, api.NeedAnswer{Allow: true, Perms: &more}, &e); e.Code != "too_wide" {
-			t.Fatalf("more: %+v", e)
-		}
-	}
-	less := api.Perms{Agents: []string{"codex"}, Scope: []string{"home-pc:/work/a"}}
-	l.want(200, "socket", "POST", "/v1/internal/needs/"+cf.ID, api.NeedAnswer{Allow: true, Perms: &less}, nil)
+	l.want(200, "socket", "POST", "/v1/internal/needs/"+cf.ID, api.NeedAnswer{Allow: true}, nil)
 	first := token(p)
 	var me api.Me
-	if code := l.public("GET", "/v1/internal/me", first, nil, &me); code != 200 || me.Name != "helper" {
+	if code := l.public("GET", "/v1/internal/me", first, nil, &me); code != 200 || me.Name != "helper" || !me.Trusted {
 		t.Fatalf("the app: %d %+v", code, me)
 	}
 	id := me.ID
-	permsOf := func(id string) *api.Perms {
-		var as api.Apps
-		l.want(200, "socket", "GET", "/v1/internal/apps", nil, &as)
-		for _, a := range as.Apps {
-			if a.ID == id {
-				return a.Perms
-			}
-		}
-		t.Fatalf("%s not listed", id)
-		return nil
-	}
-	if got := permsOf(id); got == nil || !slices.Equal(got.Agents, less.Agents) || !slices.Equal(got.Scope, less.Scope) {
-		t.Fatalf("given: %+v", got)
-	}
+	// Made not trusted, it stays so as it pairs again.
+	l.want(200, "socket", "PUT", "/v1/internal/apps/helper/trusted", api.AppTrust{Trusted: false}, nil)
 
-	// Again by the same name: an update; allowed, the same app, a new TOKEN, the old one void, what
-	// it had kept though it asks for all.
-	p, cf = ask("helper", nil)
+	// Again by the same name: an update; allowed, the same app, a new TOKEN, the old one void.
+	p, cf = ask("helper", "")
 	if cf.Kind != api.NeedAppUpdate || cf.App == nil || cf.App.ID != id {
 		t.Fatalf("the update's card: %+v", cf)
 	}
 	l.want(200, "socket", "POST", "/v1/internal/needs/"+cf.ID, api.NeedAnswer{Allow: true}, nil)
 	second := token(p)
-	if code := l.public("GET", "/v1/internal/me", second, nil, &me); code != 200 || me.ID != id || me.Name != "helper" {
+	me = api.Me{}
+	if code := l.public("GET", "/v1/internal/me", second, nil, &me); code != 200 || me.ID != id || me.Name != "helper" || me.Trusted {
 		t.Fatalf("updated: %d %+v", code, me)
 	}
 	if code := l.public("GET", "/v1/internal/me", first, nil, nil); code != 401 {
 		t.Fatalf("the old TOKEN: %d", code)
 	}
-	if got := permsOf(id); got == nil || !slices.Equal(got.Agents, less.Agents) {
-		t.Fatalf("kept: %+v", got)
-	}
 
 	// Allowed by another name: a new app; by one taken, refused and still waiting.
-	p, cf = ask("helper", nil)
+	p, cf = ask("helper", "")
 	var e api.Error
 	if l.want(422, "socket", "POST", "/v1/internal/needs/"+cf.ID, api.NeedAnswer{Allow: true, Name: "HELPER"}, &e); e.NameError != "taken" {
 		t.Fatalf("a taken name: %+v", e)
@@ -424,43 +404,10 @@ func TestUpdatePairing(t *testing.T) {
 	if code := l.public("GET", "/v1/internal/me", second, nil, nil); code != 200 {
 		t.Fatalf("the one by the name: %d", code)
 	}
-
-	// The app asks for other permissions: an app_change need; allowed with less, it has that.
-	var pend api.Pending
-	l.want(202, second, "PUT", "/v1/internal/me/perms", api.Perms{Agents: []string{"codex", "pi"}, Scope: []string{"*"}}, &pend)
-	if pend.Need.Kind != api.NeedAppChange || pend.Need.Has == nil || !slices.Equal(pend.Need.Has.Agents, less.Agents) {
-		t.Fatalf("the change: %+v", pend.Need)
-	}
-	l.want(403, "socket", "PUT", "/v1/internal/me/perms", api.Perms{}, nil)
-	given := api.Perms{Agents: []string{"pi"}, Scope: []string{"*"}}
-	l.want(200, "socket", "POST", "/v1/internal/needs/"+pend.Need.ID, api.NeedAnswer{Allow: true, Perms: &given}, nil)
-	if got := permsOf(id); !slices.Equal(got.Agents, []string{"pi"}) || !slices.Equal(got.Scope, []string{"*"}) {
-		t.Fatalf("changed: %+v", got)
-	}
+	// No permissions to ask for any more.
+	l.want(404, second, "PUT", "/v1/internal/me/perms", map[string]any{}, nil)
 }
 
-func TestPermsWithin(t *testing.T) {
-	t.Parallel()
-	all := api.Perms{Agents: []string{"*"}, Scope: []string{"*"}}
-	some := api.Perms{Agents: []string{"codex"}, Scope: []string{"pc:/a", `win:C:\w`}}
-	for _, c := range []struct {
-		given, wanted api.Perms
-		ok            bool
-	}{
-		{all, all, true}, {some, all, true}, {all, some, false},
-		{api.Perms{Agents: []string{}, Scope: []string{"pc:/a/b"}}, some, true},
-		{api.Perms{Agents: []string{}, Scope: []string{`win:C:\w\x`}}, some, true},
-		{api.Perms{Agents: []string{}, Scope: []string{"pc:/ab"}}, some, false},
-		{api.Perms{Agents: []string{"pi"}, Scope: []string{}}, some, false},
-	} {
-		if got := permsWithin(c.given, c.wanted); got != c.ok {
-			t.Errorf("%+v within %+v: %v", c.given, c.wanted, got)
-		}
-	}
-}
-
-// An older executor's two switches become shell (agentShell && !noShell); a newer one's shell is
-// taken as said.
 func TestCleanPairShell(t *testing.T) {
 	t.Parallel()
 	on, off := true, false

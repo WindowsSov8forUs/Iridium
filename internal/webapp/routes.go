@@ -378,7 +378,7 @@ func (w *Web) apiJoinVerify(rw http.ResponseWriter, r *http.Request, key string)
 	w.removeSetupFile()
 	w.log.Info("webapp: login joined", "endpoint", info.ID, "name", info.Name, "client", key, "setup", inv.Setup, "perms", len(inv.Perms) > 0)
 	if w.cfg.OnJoin != nil {
-		w.cfg.OnJoin(Joined{Endpoint: info, Perms: inv.Perms})
+		w.cfg.OnJoin(Joined{Endpoint: info, Perms: inv.Perms, Setup: inv.Setup})
 	}
 	http.SetCookie(rw, sessionCookie(token))
 	writeJSON(rw, http.StatusOK, map[string]any{"ok": true, "name": info.Name})

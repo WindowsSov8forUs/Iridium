@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"encoding/json"
 	"slices"
 	"strings"
 	"testing"
@@ -14,11 +15,10 @@ import (
 	"github.com/kumoSleeping/iridium/internal/remote/wire"
 )
 
-// A computer with agents pairs: all is its scope unless it asks for another (kumo, 2026-11-18:
-// not its home alone, which hid from its agents the channels they were in), one it asks for
-// kept by the name it is allowed by. Its agents are on till turned off in its page; one turned off
-// is marked in the list and not started there. One on the host carries none; one without agents
-// gets all.
+// A computer with agents pairs; what an older one wants (2026-11-30: no permissions) is read and
+// dropped. Its agents are on till turned off in its page; one turned off is marked in the list and
+// not started there. One on the host carries none. A bot allowed is trusted (newAppTrusted), a
+// computer never.
 func TestAgentsOffAndHomeScope(t *testing.T) {
 	t.Parallel()
 	l := startWith(t, func(s *Server, _ config.Config, _ string) {
@@ -36,38 +36,34 @@ func TestAgentsOffAndHomeScope(t *testing.T) {
 		return p, l.pending()
 	}
 	dsh := []api.ExecAgent{{Agent: "dsh", Version: "0.2.2"}}
-	_, nd := ask(api.PairRequest{Name: "open", OS: "linux", Home: "/home/open", MachineID: "other", Agents: dsh})
-	if nd.Wants == nil || !slices.Equal(nd.Wants.Scope, []string{"*"}) || !slices.Equal(nd.Wants.Agents, []string{"*"}) {
-		t.Fatalf("all as the scope asked: %+v", nd.Wants)
-	}
-	l.want(200, "socket", "POST", "/v1/internal/needs/"+nd.ID, api.NeedAnswer{Allow: false}, nil)
-	_, nd = ask(api.PairRequest{Name: "lab", OS: "linux", Home: "/home/lab", MachineID: "other", Agents: dsh, Wants: &api.Perms{Agents: []string{"*"}, Scope: []string{"lab:/home/lab"}}})
-	if nd.Wants == nil || !slices.Equal(nd.Wants.Scope, []string{"lab:/home/lab"}) {
-		t.Fatalf("the scope asked: %+v", nd.Wants)
+	_, nd := ask(api.PairRequest{Name: "lab", OS: "linux", Home: "/home/lab", MachineID: "other", Agents: dsh, Wants: json.RawMessage(`{"agents":["*"],"scope":["lab:/home/lab"]}`)})
+	if nd.Pair == nil || nd.Pair.Wants != nil {
+		t.Fatalf("what it wants dropped: %+v", nd.Pair)
 	}
 	// Allowed by another name, dsh off from the start.
 	l.want(200, "socket", "POST", "/v1/internal/needs/"+nd.ID, api.NeedAnswer{Allow: true, Name: "lab-pc", AgentsOff: []string{"dsh"}}, nil)
 	var as api.Apps
 	l.want(200, "socket", "GET", "/v1/internal/apps", nil, &as)
 	i := slices.IndexFunc(as.Apps, func(a api.App) bool { return a.Name == "lab-pc" })
-	if i < 0 || as.Apps[i].Perms == nil || !slices.Equal(as.Apps[i].Perms.Scope, []string{"lab-pc:/home/lab"}) {
-		t.Fatalf("the home kept by the new name: %+v", as.Apps)
+	if i < 0 || as.Apps[i].Trusted {
+		t.Fatalf("a computer, not trusted: %+v", as.Apps)
 	}
 	if off, _ := l.s.st.AgentsOff(as.Apps[i].ID); !slices.Equal(off, []string{"dsh"}) {
 		t.Fatalf("turned off as allowed: %v", off)
 	}
-	// On the host: no agents, all.
+	// On the host: no agents.
 	_, nd = ask(api.PairRequest{Name: "here", OS: "linux", Home: "/home/me", MachineID: "host-hash", Agents: dsh})
-	if len(nd.Pair.Agents) != 0 || !slices.Equal(nd.Wants.Scope, []string{"*"}) {
-		t.Fatalf("an app on the host: %+v %+v", nd.Pair, nd.Wants)
+	if len(nd.Pair.Agents) != 0 {
+		t.Fatalf("an app on the host: %+v", nd.Pair)
 	}
 	l.want(200, "socket", "POST", "/v1/internal/needs/"+nd.ID, api.NeedAnswer{Allow: false}, nil)
-	// No agents (a bot): all.
+	// A bot: trusted as it is allowed.
 	_, nd = ask(api.PairRequest{Name: "bot", Type: "bot"})
-	if !slices.Equal(nd.Wants.Scope, []string{"*"}) {
-		t.Fatalf("a bot: %+v", nd.Wants)
+	l.want(200, "socket", "POST", "/v1/internal/needs/"+nd.ID, api.NeedAnswer{Allow: true}, nil)
+	l.want(200, "socket", "GET", "/v1/internal/apps", nil, &as)
+	if i := slices.IndexFunc(as.Apps, func(a api.App) bool { return a.Name == "bot" }); i < 0 || !as.Apps[i].Trusted {
+		t.Fatalf("the bot trusted: %+v", as.Apps)
 	}
-	l.want(200, "socket", "POST", "/v1/internal/needs/"+nd.ID, api.NeedAnswer{Allow: false}, nil)
 
 	// An executor connects: its agents listed, dsh marked off.
 	app := l.newApp("box")

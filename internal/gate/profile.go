@@ -32,7 +32,7 @@ func (g *Gate) ServeProfile(w http.ResponseWriter, r *http.Request, id string) {
 		return
 	case id == "":
 		id = caller.ID()
-	case id != caller.ID() && !caller.CanManage():
+	case id != caller.ID() && !g.manages(caller):
 		writeJSON(w, http.StatusForbidden, apiError{"forbidden"})
 		return
 	}

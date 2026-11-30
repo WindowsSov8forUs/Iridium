@@ -8,7 +8,6 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -21,6 +20,7 @@ import (
 	"github.com/kumoSleeping/iridium/internal/remote"
 	"github.com/kumoSleeping/iridium/internal/remote/executor"
 	"github.com/kumoSleeping/iridium/internal/remote/wire"
+	"github.com/kumoSleeping/iridium/internal/store"
 )
 
 // Web file browsing: list a folder, read a Range slice, honor the host guard, refuse app tokens.
@@ -161,9 +161,15 @@ func TestFileBrowserScope(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	l.want(http.StatusOK, "socket", http.MethodPut, "/v1/internal/apps/"+gate.WebApp+"/logins/"+login.ID+"/perms", api.Perms{
-		Scope: []string{here, first, second, hiddenRoot, "pc:" + there, "pc:" + here, "pc:" + remoteBranch, "pc:" + hiddenRoot, "pc:" + denied},
-	}, nil)
+	// Basic, with no channels: the files are not for it.
+	basic := caller{Identity: gate.Identity{App: gate.WebApp, Login: login.ID}}
+	if _, err := l.s.browserScope(basic, gate.HostID); err == nil {
+		t.Fatal("a basic login browses the files")
+	}
+	if _, err := l.s.st.SetLoginClass(login.ID, store.ClassTrusted); err != nil {
+		t.Fatal(err)
+	}
+	l.s.trustChanged(login.ID)
 	c := caller{Identity: gate.Identity{App: gate.WebApp, Login: login.ID}}
 	mux := http.NewServeMux()
 	l.s.fileRoutes(mux, false)
@@ -181,56 +187,35 @@ func TestFileBrowserScope(t *testing.T) {
 		}
 		return w
 	}
+	// Trusted: the host's folders, any (no scope); another computer's, its shared roots alone.
 	for machine, dir := range map[string]string{"": here, "pc": there} {
-		w := req(t, "", machine, "", http.StatusOK)
+		w := req(t, "", machine, dir, http.StatusOK)
 		var list api.DirListing
 		if err := json.Unmarshal(w.Body.Bytes(), &list); err != nil {
 			t.Fatalf("listing at %q: %v", machine, err)
 		}
 		if !list.Open || filepath.FromSlash(list.Path) != dir || len(list.Entries) != 1 || list.Entries[0].Name != name {
-			t.Fatalf("starting folder at %q: %+v, want %s with %s", machine, list, dir, name)
+			t.Fatalf("folder at %q: %+v, want %s with %s", machine, list, dir, name)
 		}
 		if w := req(t, "/content", machine, filepath.Join(dir, name), http.StatusPartialContent); w.Body.String() != content[:7] {
 			t.Fatalf("preview at %q: %q", machine, w.Body)
 		}
 	}
-	assertNavigation := func(machine, path string, want ...string) {
-		t.Helper()
-		w := req(t, "", machine, path, http.StatusOK)
-		var list api.DirListing
-		if err := json.Unmarshal(w.Body.Bytes(), &list); err != nil {
-			t.Fatal(err)
-		}
-		var names []string
-		for _, e := range list.Entries {
-			if e.Type != "dir" || e.Mtime != 0 || e.Size != 0 {
-				t.Fatalf("navigation entry includes filesystem data: %+v", e)
-			}
-			names = append(names, e.Name)
-		}
-		if list.Open || filepath.FromSlash(list.Path) != path || !slices.Equal(names, want) {
-			t.Fatalf("navigation at %q on %q: %+v, want %v", path, machine, list, want)
-		}
-	}
-	assertNavigation("", l.work, "here", "host-branch")
-	assertNavigation("", hostBranch, "first", "second")
-	assertNavigation("pc", l.work, "remote-branch", "shared")
-	assertNavigation("pc", shared, "there")
-	assertNavigation("pc", remoteBranch, "project")
+	req(t, "", "", there, http.StatusOK)
+	req(t, "", "", first, http.StatusOK)
+	req(t, "/content", "", filepath.Join(l.work, name), http.StatusPartialContent)
 	req(t, "", "pc", remoteProject, http.StatusOK)
 	for _, machine := range []string{"", "pc"} {
-		req(t, "/content", machine, filepath.Join(l.work, name), http.StatusForbidden)
 		req(t, "", machine, hiddenRoot, http.StatusForbidden)
 	}
+	req(t, "/content", "pc", filepath.Join(l.work, name), http.StatusForbidden)
 	req(t, "", "pc", denied, http.StatusForbidden)
-	req(t, "", "", there, http.StatusForbidden)
-	req(t, "/content", "", filepath.Join(there, name), http.StatusForbidden)
-	req(t, "", "pc", here, http.StatusForbidden) // The login has it, the computer does not share it.
-	req(t, "/content", "pc", filepath.Join(sibling, name), http.StatusForbidden)
-	req(t, "", "pc", there+string(filepath.Separator)+".."+string(filepath.Separator)+"sibling", http.StatusForbidden)
+	req(t, "", "pc", here, http.StatusForbidden) // The computer does not share it.
+	req(t, "/content", "pc", filepath.Join(sibling, name), http.StatusPartialContent)
+	req(t, "", "pc", there+string(filepath.Separator)+".."+string(filepath.Separator)+"sibling", http.StatusOK)
 	t.Run("symlink", func(t *testing.T) {
 		link := filepath.Join(there, "linked")
-		if err := os.Symlink(sibling, link); err != nil {
+		if err := os.Symlink(here, link); err != nil { // out of what the computer shares
 			t.Skipf("no directory links: %v", err)
 		}
 		req(t, "", "pc", link, http.StatusForbidden)

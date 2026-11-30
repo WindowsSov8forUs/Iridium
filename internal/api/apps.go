@@ -1,5 +1,7 @@
 package api
 
+import "encoding/json"
+
 // Apps and their logins (0.2, docs/next/k_glossary.md "应用"): an app connects with its TOKEN (a
 // dsh plugin, an executor, Koishi), ir_web is the built-in one whose logins are browsers with a
 // passkey, and the host is the machine Iridium runs on: listed with them, never managed. See
@@ -30,10 +32,10 @@ type App struct {
 	Connections int   `json:"connections,omitempty"` // its live connections (a Bot's)
 	CreatedAt   int64 `json:"createdAt,omitempty"`
 	LastSeenAt  int64 `json:"lastSeenAt,omitempty"`
-	// Perms: what an app was given as it paired (nil: all, as one paired before 0.2). Not the
-	// host's or ir_web's.
-	Perms     *Perms `json:"perms,omitempty"`
-	UsedToday int64  `json:"usedToday"` // tokens of the turns it started today
+	// Trusted: the app and its logins see every channel (docs/api.md "身份"); else only those
+	// whose people name it or its logins. Not the host's or ir_web's.
+	Trusted   bool  `json:"trusted,omitempty"`
+	UsedToday int64 `json:"usedToday"` // tokens of the turns it started today
 	// Device: what the host runs on, as the badge on its messages' avatar shows; a browser's own
 	// (Login.Device). Not another app's: a computer or a Bot has no device (k_glossary "电脑").
 	Device Device `json:"device,omitempty"`
@@ -42,8 +44,8 @@ type App struct {
 	// nil for any other app.
 	Computer *Computer `json:"computer,omitempty"`
 	// Owner: whose computer it is, the login of ir_web that allowed its pairing (or set it later,
-	// PUT /v1/internal/apps/{id}/owner); nil for one paired at the host or before 0.2.60, and for
-	// any app not a computer.
+	// PUT /v1/internal/apps/{id}/owner); one there before 2026-11-30, the first login's; nil for one
+	// paired at the host since, and for any app not a computer.
 	Owner *AppOwner `json:"owner,omitempty"`
 }
 
@@ -119,9 +121,19 @@ type Login struct {
 	ApprovedAt  int64  `json:"approvedAt,omitempty"` // 0: waits to be approved
 	UsedToday   int64  `json:"usedToday"`
 	Device      Device `json:"device,omitempty"`
-	// Perms: what it was given (nil: all); what it may use is this within its app's.
-	Perms *Perms `json:"perms,omitempty"`
+	// Class: a login of ir_web's, trusted or basic (docs/api.md "身份"); another app's are what
+	// their app is.
+	Class Class `json:"class,omitempty"`
 }
+
+// Class is a login of ir_web's (docs/api.md "身份"): trusted, everything; basic, only the
+// channels it was given.
+type Class string
+
+const (
+	ClassTrusted Class = "trusted"
+	ClassBasic   Class = "basic"
+)
 
 // Device is what an app or login runs on, set in its settings (PUT /v1/internal/me/device, ir apps
 // device): a computer, the default, a laptop, a phone, or none shown (no badge).
@@ -191,7 +203,7 @@ type PendingInvite struct {
 
 // Apps is GET /v1/internal/apps (ir apps): the host first, ir_web (with a public origin), the apps; the
 // logins of ir_web; the invites not taken. Public (draft 二「消息」): any caller gets the apps
-// (names, types, avatars, online, computers) and the approved logins; their perms and
+// (names, types, avatars, online, computers) and the approved logins; their classes and
 // usage, the logins waiting and the invites only one that manages (Full).
 type Apps struct {
 	Apps    []App           `json:"apps"`
@@ -211,19 +223,24 @@ type Me struct {
 	Host   bool   `json:"host,omitempty"`
 	// Named: the host has a name and face of its own (the desktop app's user), shown instead of
 	// Iridium's.
-	Named     bool   `json:"named,omitempty"`
-	Web       bool   `json:"web,omitempty"` // a login of ir_web
+	Named bool `json:"named,omitempty"`
+	Web   bool `json:"web,omitempty"` // a login of ir_web
+	// Trusted: it sees every channel and manages (docs/api.md "身份"); the host always.
+	Trusted   bool   `json:"trusted,omitempty"`
 	UsedToday int64  `json:"usedToday"`
 	Device    Device `json:"device,omitempty"`
 	Public    bool   `json:"public"` // a public origin is set: passkeys are on
 }
 
-// NewInvite asks for a slot for a new login of ir_web. An agent's goes to a confirmation that one
-// who may approve (or the host) allows.
+// NewInvite asks for a slot for a new login of ir_web, a trusted one. An agent's goes to a
+// confirmation that a trusted person (or the host) allows.
 type NewInvite struct {
 	Name string `json:"name,omitempty"`
-	// Perms: what the login that takes it may use (nil: all); set as the slot is made.
-	Perms *Perms `json:"perms,omitempty"`
+}
+
+// AppTrust is PUT /v1/internal/apps/{id}/trusted: the app (and its logins) trusted or not.
+type AppTrust struct {
+	Trusted bool `json:"trusted"`
 }
 
 // Invite is a new invite of ir_web. URL holds the secret: only a login of ir_web (or a person's
@@ -243,23 +260,12 @@ type Token struct {
 	Token string `json:"token,omitempty"`
 }
 
-// Perms is what an app or login asks for or is given (0.2 "权限"): the agents it may use and the
-// places it may use, each ["*"] for all. Claude is an agent like the others.
-type Perms struct {
-	Agents []string `json:"agents"`
-	Scope  []string `json:"scope"`
-}
-
-// PermsAll is the word for all in Perms' lists.
-const PermsAll = "*"
-
 // NeedKind is what a Need waits for a person to decide.
 type NeedKind string
 
 const (
 	NeedAppJoin   NeedKind = "app_join"   // an app asks to pair
 	NeedAppUpdate NeedKind = "app_update" // an app asks to pair by the name of one there: a new TOKEN for it
-	NeedAppChange NeedKind = "app_change" // an app asks for other permissions
 	NeedLoginJoin NeedKind = "login_join" // a login an app spoke as the first time
 	NeedInvite    NeedKind = "invite"     // an agent's ir invite
 	NeedSecretSet NeedKind = "secret_set" // an agent's ir secret set: a person types the value
@@ -274,12 +280,12 @@ const (
 
 // Need is what waits for a person (docs/next/k_glossary.md "需要"): an app's or a login's request,
 // or what an agent's ir asked for that only a person may give. It waits in the carried state
-// "needs" till the host or a login of ir_web that may approve answers it. No secrets.
+// "needs" till the host or a trusted login of ir_web answers it. No secrets.
 type Need struct {
 	ID   string   `json:"id"`
 	Kind NeedKind `json:"kind"`
 	// Name: the invite's name; secret_set: the secret's; app_join: the name the app asks for;
-	// app_update, app_change: the app's; login_join: the login's.
+	// app_update: the app's; login_join: the login's.
 	Name      string `json:"name,omitempty"`
 	Asker     string `json:"asker"`             // who asked (the app or login, or 主机)
 	Session   string `json:"session,omitempty"` // the session whose agent asked, if known
@@ -303,12 +309,8 @@ type Need struct {
 	Shell   bool   `json:"shell,omitempty"`
 	Path    string `json:"path,omitempty"`
 	// App: app_update, the app by that name now (its system, last seen, whether online: an update
-	// while it is online may be someone else's); app_change, login_join: the app asking.
+	// while it is online may be someone else's); login_join: the app asking.
 	App *App `json:"app,omitempty"`
-	// Wants: app_join, app_change: what it asks for; the answer may give less, never more.
-	// app_change: Has, what it has now.
-	Wants *Perms `json:"wants,omitempty"`
-	Has   *Perms `json:"has,omitempty"`
 	// Login: login_join, the login's ID within App.
 	Login string `json:"login,omitempty"`
 	// Card: ask, the ask as a card (its id "ask:<session>:<request>" is the need's). Origin: ask,
@@ -341,8 +343,6 @@ type NeedAnswer struct {
 	ForSession bool `json:"forSession,omitempty"`
 	// Name: app_join, app_update allowed as a new app by this name in place of the one asked for.
 	Name string `json:"name,omitempty"`
-	// Perms: app_join, app_change, what it gets: within Need.Wants. nil: as asked.
-	Perms *Perms `json:"perms,omitempty"`
 	// AgentsOff: app_join, the agents it carries (Need.Pair's) turned off there from the start.
 	AgentsOff []string `json:"agentsOff,omitempty"`
 }
@@ -351,9 +351,8 @@ type NeedAnswer struct {
 // what it is shown as, and what it wants. An executor (ir join) says its machine too. Shell is
 // what it means to say in its hello (Computer's), so the card tells whether command lines would run
 // there; an older one says NoShell and AgentShell instead (shell: AgentShell without NoShell),
-// which the Iridium turns into Shell. Home and MachineID, as its hello will say them: one with
-// agents gets its home as its scope unless it asks for another (decision 17); one on the host
-// (its MachineID the host's) carries none.
+// which the Iridium turns into Shell. Home and MachineID, as its hello will say them: one on the
+// host (its MachineID the host's) carries no agents.
 type PairRequest struct {
 	Name       string      `json:"name"`
 	Type       string      `json:"type,omitempty"` // bot, script…: what an app is shown as; one that says OS is a computer
@@ -366,7 +365,8 @@ type PairRequest struct {
 	AgentShell bool        `json:"agentShell,omitempty"`
 	Home       string      `json:"home,omitempty"`
 	MachineID  string      `json:"machineId,omitempty"`
-	Wants      *Perms      `json:"wants,omitempty"` // nil: all; one carrying agents, its home
+	// Wants: what an app asked for before there were no permissions (2026-11-30); read, unused.
+	Wants json.RawMessage `json:"wants,omitempty" tstype:"-"`
 	// Login: the login it speaks as (Satori-User-ID), approved with it; nil: none (ir join).
 	Login *PairLogin `json:"login,omitempty"`
 }

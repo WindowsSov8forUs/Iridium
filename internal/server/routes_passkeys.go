@@ -33,7 +33,7 @@ func (s *Server) passkeyLogin(h func(w http.ResponseWriter, r *http.Request, log
 			refuse(w, http.StatusUnprocessableEntity, "no_such_login", "no such login of ir_web")
 			return
 		}
-		if c.byAgent() || !(c.CanManage() || (c.Web() && c.ID() == info.ID)) {
+		if c.byAgent() || !(s.manager(c) || (c.Web() && c.ID() == info.ID)) {
 			forbid(w, errPasskeys)
 			return
 		}

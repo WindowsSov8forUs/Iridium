@@ -11,7 +11,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { ChevronLeft, ChevronRight, FolderOpen, Link2, Monitor, PencilLine, Plus, X, Trash2 } from "lucide-react";
 import { useLayoutEffect, useState, type ReactNode } from "react";
 import { api } from "./api/client";
-import type { Agent, App, Computer, ExecAgent, Login, Need, Perms, PendingInvite, Role } from "./api/types.gen";
+import type { Agent, App, Computer, ExecAgent, Login, Need, PendingInvite, Role } from "./api/types.gen";
 import { AddComputer, clock, nameError, ofWeb, OpenFolder, PasskeyList, passkeysQ, Rename, usePasskeys, revoke, setOwner, systems, useFacePick, useGrant } from "./apps";
 import { MainKey, SecondKey } from "./card";
 import { ConfirmCard, ConfirmIcon, confirmName, confirmTitle } from "./confirms";
@@ -352,22 +352,18 @@ function NeedDetail({ c }: { c: Need }) {
   );
 }
 
-/** An app or a computer asking to join: its code to check against the one it shows, what it
- *  asks for (an agent turned off is not given), the agents it brings (one turned off is off there
- *  from the start); 拒绝 or 允许 at the foot. The TOKEN goes to it, never here. */
+/** An app or a computer asking to join: its code to check against the one it shows, the agents
+ *  it brings (one turned off is off there from the start); 拒绝 or 允许 at the foot. The TOKEN goes
+ *  to it, never here. */
 function PairDetail({ c }: { c: Need }) {
   const m = c.pair;
-  const wants = c.wants;
-  const asked = wants ? (wants.agents.includes(ALL) ? AGENTS : wants.agents) : [];
-  const [no, setNo] = useState<string[]>([]);
   const carried = m?.agents?.map((a) => a.agent) ?? [];
   const [off, setOff] = useState<string[]>([]);
   const [busy, setBusy] = useState<"" | "allow" | "deny">("");
   const answer = async (allow: boolean) => {
     setBusy(allow ? "allow" : "deny");
-    const perms = wants && no.length ? { agents: asked.filter((a) => !no.includes(a)), scope: wants.scope } : undefined;
     try {
-      const r = await api.answerConfirm(c.id, allow, allow ? { ...(perms ? { perms } : {}), ...(off.length ? { agentsOff: off } : {}) } : undefined);
+      const r = await api.answerConfirm(c.id, allow, allow && off.length ? { agentsOff: off } : undefined);
       if (r.state === "failed") toast(t("err.confirm"), { error: true, description: r.error });
       else toast(allow ? t("confirm.pairDone", { name: r.name ?? c.name ?? "" }) : t("toast.denied"));
     } catch (e) {
@@ -395,16 +391,6 @@ function PairDetail({ c }: { c: Need }) {
         </Field>
         {m?.login && <Field label={t("manage.logins")}>{m.login.name || m.login.id}</Field>}
       </Block>
-      {asked.length > 0 && (
-        <Block>
-          <AgentLines>
-            {asked.map((a) => (
-              <AgentLine key={a} a={a} on={!no.includes(a)} onChange={() => flip(no, setNo, a)} />
-            ))}
-          </AgentLines>
-          <Field label={t("manage.folders")}>{wants!.scope.includes(ALL) ? t("manage.all") : wants!.scope.join("、")}</Field>
-        </Block>
-      )}
       {carried.length > 0 && (
         <Block title={t("manage.carried")}>
           <AgentLines>
@@ -480,12 +466,7 @@ function IrDetail({ theme, setTheme, publicOpen }: { theme: ThemePref; setTheme:
   );
 }
 
-// --- who may use what ---
-
-/** The agents a permission list offers by name; others it was given show too. */
-const AGENTS: Agent[] = ["claude", "codex", "dsh", "pi", "agy"];
-const ALL = "*";
-const permsOf = (p?: Perms): Perms => p ?? { agents: [ALL], scope: [ALL] };
+// --- agents as lines ---
 
 /** An agent as a line of its own (kumo, 2026-11-27: side by side there was no room for more):
  *  its mark and name, faint when off; its switch at the right, or the state as words. */
@@ -504,89 +485,6 @@ function AgentLine({ a, on, onChange }: { a: string; on: boolean; onChange?: (on
 /** The agents, one a line, with no name over them: their marks say what they are. */
 function AgentLines({ children }: { children: ReactNode }) {
   return <div className="flex flex-col py-1 text-sm">{children}</div>;
-}
-
-/** Agent and 目录 of a login or an app: an agent's dot pressed turns it on or off, saved at once;
- *  the folders open under their line, all or some, each added or taken off saved at once. */
-function Access({ perms, save }: { perms?: Perms; save: (p: Perms) => Promise<Perms> }) {
-  const qc = useQueryClient();
-  const was = permsOf(perms);
-  const [p, setP] = useState<Perms>(was);
-  const said = JSON.stringify(was);
-  const [seen, setSeen] = useState(said);
-  if (said !== seen) (setSeen(said), setP(was));
-  const [folders, setFolders] = useState(false);
-  const [place, setPlace] = useState("");
-  const put = async (next: Perms) => {
-    const before = p;
-    setP(next);
-    try {
-      setP(await save(next));
-      void qc.invalidateQueries({ queryKey: ["apps"] });
-    } catch (e) {
-      setP(before);
-      toast(t("apps.perms"), { error: true, description: errText(e) });
-    }
-  };
-  const all = p.agents.includes(ALL);
-  const isOn = (a: string) => all || p.agents.includes(a);
-  const shown = [...new Set([...AGENTS, ...p.agents.filter((a) => a !== ALL)])];
-  const flip = (a: string) => {
-    const on = isOn(a);
-    const now = all ? shown : p.agents;
-    let agents = on ? now.filter((x) => x !== a) : [...now, a];
-    if (shown.every((x) => agents.includes(x))) agents = [ALL];
-    void put({ ...p, agents });
-  };
-  const allScope = p.scope.includes(ALL);
-  const addPlace = () => {
-    const v = place.trim();
-    if (v && !p.scope.includes(v)) void put({ ...p, scope: [...p.scope.filter((x) => x !== ALL), v] });
-    setPlace("");
-  };
-  return (
-    <>
-      <AgentLines>
-        {shown.map((a) => (
-          <AgentLine key={a} a={a} on={isOn(a)} onChange={() => flip(a)} />
-        ))}
-      </AgentLines>
-      <Field label={t("manage.folders")} onClick={() => setFolders(!folders)}>
-        <span className="truncate">{allScope ? t("manage.all") : p.scope.length ? p.scope.join("、") : t("apps.scopeNone")}</span>
-      </Field>
-      {folders && (
-        <div className="g-fade flex flex-col gap-1 pb-2">
-          <div className="flex min-h-9 items-center gap-2">
-            <span className="min-w-0 flex-1 text-sm">{t("apps.allScope")}</span>
-            <Switch label={t("apps.allScope")} on={allScope} onChange={(on) => void put({ ...p, scope: on ? [ALL] : [] })} />
-          </div>
-          {!allScope &&
-            p.scope.map((s) => (
-              <div key={s} className="flex min-h-8 items-center gap-2">
-                <code className="min-w-0 flex-1 truncate font-mono text-xs">{s}</code>
-                <IconKey label={t("apps.scopeRemove")} onClick={() => void put({ ...p, scope: p.scope.filter((x) => x !== s) })} className="size-6">
-                  <X size={13} />
-                </IconKey>
-              </div>
-            ))}
-          {!allScope && (
-            <form
-              className="flex gap-1.5"
-              onSubmit={(e) => {
-                e.preventDefault();
-                addPlace();
-              }}
-            >
-              <input value={place} onChange={(e) => setPlace(e.target.value)} placeholder={t("apps.scopePlaceholder")} aria-label={t("apps.scopeAdd")} className="no-ring h-8 min-w-0 flex-1 rounded-md bg-fill px-2.5 font-mono text-xs placeholder:font-sans placeholder:text-ink-3" />
-              <SecondKey type="submit" disabled={!place.trim()}>
-                {t("apps.scopeAdd")}
-              </SecondKey>
-            </form>
-          )}
-        </div>
-      )}
-    </>
-  );
 }
 
 /** A name in the head, its pencil after it renaming it in place. */
@@ -735,9 +633,6 @@ function LoginDetail({ l }: { l: Login }) {
       {face.crop}
       {face.input}
       <Block>
-        <Access perms={l.perms} save={(p) => api.loginPerms("ir_web", l.id, p)} />
-      </Block>
-      <Block>
         {me?.public && (
           <>
             <Field label={t("manage.passkeys")} onClick={() => flip("passkeys")} open={open === "passkeys"}>
@@ -816,9 +711,6 @@ function AppDetail({ a, logins }: { a: App; logins: Login[] }) {
       />
       {face.crop}
       {face.input}
-      <Block>
-        <Access perms={a.perms} save={(p) => api.appPerms(a.id, p)} />
-      </Block>
       {logins.length > 0 && (
         <Block title={t("manage.logins")}>
           {logins.map((l) => (
@@ -826,7 +718,6 @@ function AppDetail({ a, logins }: { a: App; logins: Login[] }) {
               <FoldRow face={<Avatar src={l.avatar} name={l.name} size={24} />} name={l.name} line={<Seen online={l.online} at={l.lastSeenAt || l.createdAt || 0} />} open={sub === l.id} onClick={() => setSub(sub === l.id ? "" : l.id)} />
               <Unfold open={sub === l.id}>
                 <div className="flex flex-col pl-9">
-                  <Access perms={l.perms} save={(p) => api.loginPerms(a.id, l.id, p)} />
                   <Field label={t("apps.removeLogin")}>
                     <span className="flex-1" />
                     <SureKey label={t("apps.removeLogin")} sure={t("term.revokeSure")} run={() => void revoke(qc, l.id, l.name).then(() => setSub(""))} className="size-8">

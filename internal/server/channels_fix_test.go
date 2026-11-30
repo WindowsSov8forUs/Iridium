@@ -406,11 +406,11 @@ func TestChannelRecvAfterRefusal(t *testing.T) {
 	l.want(200, "web", "PUT", "/v1/internal/channels/"+ch+"/people", api.People{People: []string{"*"}}, nil)
 	every := onFrom("*")
 	l.want(200, "agent-in:"+second, "PATCH", "/v1/internal/channels/"+ch+"/members/agent:"+second, api.MemberPatch{On: &every}, nil)
-	// A Bot whose perms leave Claude out names it: refused.
+	// A Bot not trusted, which the channel's people do not name, names it: refused.
 	bot := l.newApp("bot").Token
-	l.want(200, "socket", "PUT", "/v1/internal/apps/bot/perms", api.Perms{Agents: []string{"codex"}, Scope: []string{"*"}}, nil)
-	if code, _ := l.send(bot, ch, api.Send{Text: "@claude for you"}); code != 403 {
-		t.Fatalf("a Bot without the right to Claude names it: %d", code)
+	l.want(200, "socket", "PUT", "/v1/internal/apps/bot/trusted", api.AppTrust{Trusted: false}, nil)
+	if code, _ := l.send(bot, ch, api.Send{Text: "@claude for you"}); code == 200 {
+		t.Fatalf("a Bot that does not enter the channel names it: %d", code)
 	}
 	code, r := l.send("web", ch, api.Send{Text: "the next one said"})
 	if code != 200 {
@@ -609,11 +609,8 @@ func TestDirectSeenByItsTwo(t *testing.T) {
 	t.Parallel()
 	l := start(t)
 	bot := l.newApp("bot")
-	// The Bot sees one folder only: not the home folder the channel is listed in.
-	scope, _ := json.Marshal(api.Perms{Agents: []string{"*"}, Scope: []string{"local:" + l.work}})
-	if err := l.s.st.SetAppPerms(bot.App.ID, scope); err != nil {
-		t.Fatal(err)
-	}
+	// The Bot is not trusted: no channel names it.
+	l.want(200, "socket", "PUT", "/v1/internal/apps/bot/trusted", api.AppTrust{Trusted: false}, nil)
 	ids := make(chan string, 8)
 	for range 8 {
 		go func() {
@@ -782,12 +779,13 @@ func TestChannelMemberRights(t *testing.T) {
 		l.want(403, as, "DELETE", "/v1/internal/channels/"+ch+"/members/agent:"+second, nil, nil)
 		l.want(200, as, "PATCH", "/v1/internal/channels/"+ch+"/members/agent:"+second, api.MemberPatch{Nick: &nick}, nil)
 	}
-	// A Bot whose perms leave Claude out is one of the people, and may not rename a Claude session.
+	// A Bot not trusted, whose people everyone names (not it by name), sees neither the channel nor
+	// the session: it renames neither.
 	bot := l.newApp("bot").Token
-	l.want(200, "socket", "PUT", "/v1/internal/apps/bot/perms", api.Perms{Agents: []string{"codex"}, Scope: []string{"*"}}, nil)
+	l.want(200, "socket", "PUT", "/v1/internal/apps/bot/trusted", api.AppTrust{Trusted: false}, nil)
 	other := "bots"
-	if code := l.asLogin(bot, "", "PATCH", "/v1/internal/channels/"+ch+"/members/agent:"+second, api.MemberPatch{Nick: &other}, nil); code != 403 {
-		t.Errorf("a nick set by one with no right to the session: %d", code)
+	if code := l.asLogin(bot, "", "PATCH", "/v1/internal/channels/"+ch+"/members/agent:"+second, api.MemberPatch{Nick: &other}, nil); code == 200 {
+		t.Errorf("a nick set by one that does not enter the channel: %d", code)
 	}
 	if got := l.s.ch.Nick(second); got != "renamed" {
 		t.Errorf("its nick: %q", got)

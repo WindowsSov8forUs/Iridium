@@ -75,6 +75,10 @@ type Config struct {
 	// renamed may not take. nil: none. Called without the gate's lock (ir_web calls in holding its own).
 	LoginNameTaken func(name string) bool
 
+	// Manager: the identity manages, so may change another's profile (the server's: a trusted
+	// login of ir_web or the host). nil: the host alone.
+	Manager func(Identity) bool
+
 	// Host keeps the host's own name and face (host.go). nil: the host is Iridium, unchangeable.
 	Host HostStore
 
@@ -93,7 +97,6 @@ type Gate struct {
 	mu   sync.Mutex // guards st and host; held across store.Apply
 	st   *memState
 	host HostProfile // the host's own name and face (host.go)
-
 
 	connMu sync.Mutex
 	conns  map[*conn]struct{}
@@ -123,7 +126,7 @@ func (id Identity) Host() bool { return id.App == HostID }
 func (id Identity) Web() bool { return id.App == WebApp && id.Login != "" }
 
 // ID is the identity's storage ID, which permissions, usage and openers are kept by: the login's
-// for ir_web, else the app's (HostID for the host). Another app's login counts as its app till S2.
+// for ir_web, else the app's (HostID for the host). Another app's login counts as its app.
 func (id Identity) ID() string {
 	if id.Web() {
 		return id.Login
@@ -131,10 +134,14 @@ func (id Identity) ID() string {
 	return id.App
 }
 
-// CanManage reports whether the identity may manage apps: ir_web's logins and the host. (Until
-// S2's permissions: what 0.1 let panels and 本机 do.) An agent's ir has the identity of the host
-// or of its session's opener: the server keeps it from approving (decision 15).
-func (id Identity) CanManage() bool { return id.Host() || id.Web() }
+// manages reports whether id may change another's profile: as Config.Manager says, else the host
+// alone.
+func (g *Gate) manages(id Identity) bool {
+	if g.cfg.Manager != nil {
+		return g.cfg.Manager(id)
+	}
+	return id.Host()
+}
 
 // HostIdentity is the host's identity.
 var HostIdentity = Identity{App: HostID, Name: HostName}
@@ -428,7 +435,6 @@ func (g *Gate) sweep() {
 type apiError struct {
 	Code string `json:"code"`
 }
-
 
 func writeJSON(w http.ResponseWriter, status int, v any) {
 	h := w.Header()

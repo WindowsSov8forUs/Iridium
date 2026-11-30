@@ -59,6 +59,7 @@ type Server struct {
 	hub *hub.Hub
 
 	turns origins // whose turn each session runs (origin.go)
+	trust trust   // who is trusted, as read from the store (perms.go)
 	// stoppedBy: who stopped each session's turn, by name, till its calls are closed (closeCalls).
 	stoppedBy    sync.Map
 	terminalsSeq atomic.Int64 // the "terminals" state's count (terminalsChanged)
@@ -712,7 +713,7 @@ func (s *Server) stateKeys(c caller, keys []string) (carried []string, ignored [
 		switch {
 		case !stateKey.MatchString(k):
 			ignored = append(ignored, api.StateEvent{Key: k, Ignored: "unknown"})
-		case (k == "needs" || k == "pairing" || k == "public") && !c.panel():
+		case (k == "needs" || k == "pairing" || k == "public") && !s.panel(c):
 			ignored = append(ignored, api.StateEvent{Key: k, Ignored: "forbidden"})
 		case !slices.Contains(carried, k):
 			carried = append(carried, k)

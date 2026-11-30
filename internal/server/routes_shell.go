@@ -5,10 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/kumoSleeping/iridium/internal/access"
 	"io/fs"
 	"net/http"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -27,7 +25,7 @@ func (s *Server) shellRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /v1/internal/shell/{run}", s.shellers(s.shellRead))
 	mux.HandleFunc("DELETE /v1/internal/shell/{run}", s.shellers(s.shellStop))
 	// An agent's ir sh (draft 二「远端执行命令」: agents only, and the host): at an app's computer by
-	// ID or name, where its owner lets command lines run, in a folder within the caller's scope.
+	// ID or name, where its owner lets command lines run, for a trusted one.
 	mux.HandleFunc("POST /v1/internal/computers/{id}/shell", func(w http.ResponseWriter, r *http.Request) {
 		if c := callerOf(r); !c.Host() && !c.agent && c.session == "" {
 			forbid(w, errors.New("command lines at another computer are agents' (ir sh)"))
@@ -65,15 +63,9 @@ func (s *Server) machineShell(w http.ResponseWriter, r *http.Request) {
 			id = mc.ID()
 		}
 	}
-	if c := callerOf(r); !c.Host() {
-		p := s.permsFor(c)
-		if id == "host" || id == gate.HostID {
-			id = ""
-		}
-		if !slices.Contains(p.Scope, api.PermsAll) && (req.Cwd == "" || strings.HasPrefix(req.Cwd, "~") || !s.scopeHas(p.Scope, id, req.Cwd)) {
-			s.error(w, &access.Denied{Reason: name + ":" + req.Cwd + " is out of this one's scope"})
-			return
-		}
+	if err := s.needTrust(callerOf(r)); err != nil {
+		s.error(w, err)
+		return
 	}
 	stream := strings.Contains(r.Header.Get("Accept"), ndjson)
 	ctx, cancel := agentCtx(r)

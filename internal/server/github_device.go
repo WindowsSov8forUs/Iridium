@@ -74,7 +74,7 @@ func githubPost(ctx context.Context, path string, form url.Values, out any) erro
 
 func (s *Server) beginGitHubDevice(w http.ResponseWriter, r *http.Request) {
 	c := callerOf(r)
-	if !c.panel() {
+	if !c.person() {
 		forbid(w, errGitHubPanel)
 		return
 	}
@@ -116,7 +116,7 @@ func (s *Server) beginGitHubDevice(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) pollGitHubDevice(w http.ResponseWriter, r *http.Request) {
 	c := callerOf(r)
-	if !c.panel() {
+	if !c.person() {
 		forbid(w, errGitHubPanel)
 		return
 	}

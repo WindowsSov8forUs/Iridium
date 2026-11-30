@@ -45,7 +45,6 @@ import type {
   Computer,
   Apps,
   PairWindow,
-  Perms,
   UpdateState,
   PublicState,
   StartPublic,
@@ -516,16 +515,12 @@ export const api = {
   revoke: (id: string) => write<{ ok: boolean }>("DELETE", `/v1/internal/apps/${enc(id)}`),
   /** DELETE /v1/internal/apps/{app}/logins/{login}: another app's login asks again as it next speaks. */
   removeLogin: (app: string, login: string) => write<{ ok: boolean }>("DELETE", `/v1/internal/apps/${enc(app)}/logins/${enc(login)}`),
-  /** PUT /v1/internal/apps/{id}/perms: what an app may use (agents, scope). */
-  appPerms: (id: string, p: Perms) => write<Perms>("PUT", `/v1/internal/apps/${enc(id)}/perms`, p),
   /** PUT /v1/internal/apps/{id}/agents: the agents an app carries turned off there. */
   appAgents: (id: string, off: string[]) => write<AppAgents>("PUT", `/v1/internal/apps/${enc(id)}/agents`, { off } satisfies AppAgents),
   /** Command lines on or off, more folders, at computer id: anything more is confirmed at its terminal (403 declined). */
   grantMachine: (id: string, g: MachineGrant) => write<Computer>("POST", `/v1/internal/computers/${enc(id)}/grant`, g satisfies MachineGrant),
   /** PUT /v1/internal/apps/{id}/owner: computer id is the caller's (or o.login's), or nobody's (o.clear). */
   setOwner: (id: string, o: SetOwner) => write<{ ok: boolean }>("PUT", `/v1/internal/apps/${enc(id)}/owner`, o satisfies SetOwner),
-  /** PUT /v1/internal/apps/{app}/logins/{login}/perms: what a login may use, within its app's. */
-  loginPerms: (app: string, login: string, p: Perms) => write<Perms>("PUT", `/v1/internal/apps/${enc(app)}/logins/${enc(login)}/perms`, p),
   /** A login of 网页's passkeys, one per device (docs/web.md "Passkey"), and its links to add one. */
   passkeys: (login: string) => get<Passkeys>(`/v1/internal/apps/ir_web/logins/${enc(login)}/passkeys`),
   /** A one-time link that adds a passkey to the login (shown once, with its QR code). */

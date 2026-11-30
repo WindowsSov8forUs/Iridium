@@ -247,6 +247,12 @@ func (s *Server) TerminalsChanged() { s.terminalsChanged() }
 // computerOf is app id's computer; nil if it has none.
 func (s *Server) computerOf(id string) *api.Computer { return s.computers()[id] }
 
+// isComputer reports whether app info is a computer: it paired as one, or its executor has
+// connected.
+func (s *Server) isComputer(info gate.EndpointInfo) bool {
+	return info.Kind == gate.KindChannel && !info.Host() && (info.Type == api.TypeComputer || s.st != nil && s.st.HasMachine(info.ID))
+}
+
 // putAgents turns agents app {id} carries off or on (PUT /v1/internal/apps/{id}/agents): the ones listed
 // off, the rest on. One turned off is not started there, nor offered for new sessions; its sessions
 // running go on.

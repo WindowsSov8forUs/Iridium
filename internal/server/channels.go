@@ -1325,16 +1325,8 @@ func (s *Server) createChannel(ctx context.Context, c caller, req api.NewSession
 // createChannelAs is createChannel under the id given; made: the channel is there, whatever
 // came of setting it up.
 func (s *Server) createChannelAs(ctx context.Context, c caller, req api.NewSession, id string) (made bool, err error) {
-	if !c.Host() {
-		app := gate.HostID
-		if req.Machine != "" {
-			if info, ok := s.gate().Find(req.Machine); ok {
-				app = info.ID
-			}
-		}
-		if !s.scopeHas(s.permsFor(c).Scope, app, req.Cwd) {
-			return false, &access.Denied{Reason: fmt.Sprintf("%s is out of this one's scope", req.Cwd)}
-		}
+	if err := s.needTrust(c); err != nil {
+		return false, err
 	}
 	setup := api.ChannelSetup{}
 	if req.Members != nil {
@@ -1652,7 +1644,7 @@ func (s *Server) askChoices(ctx context.Context, c caller, kind api.Agent, machi
 	}
 	tried := 0
 	for _, ss := range list {
-		if ss.Agent != kind || !ss.Hosted || ss.Machine != machine || (!c.Host() && !s.sees(s.permsFor(c), ss)) {
+		if ss.Agent != kind || !ss.Hosted || ss.Machine != machine || !s.seenBy(c, ss) {
 			continue
 		}
 		if tried++; tried > choicesTried {

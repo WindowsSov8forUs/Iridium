@@ -113,6 +113,7 @@ type Config struct {
 type Joined struct {
 	Endpoint gate.EndpointInfo
 	Perms    []byte
+	Setup    bool // it came by the first-run link
 }
 
 // Web is ir_web: the middleware in front of the core, and the WebAuthn relying party.

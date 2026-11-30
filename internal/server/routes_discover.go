@@ -13,7 +13,6 @@ import (
 
 	"github.com/kumoSleeping/iridium/internal/api"
 	"github.com/kumoSleeping/iridium/internal/discover"
-	"github.com/kumoSleeping/iridium/internal/gate"
 	"github.com/kumoSleeping/iridium/internal/pathsafe"
 	"github.com/kumoSleeping/iridium/internal/store"
 )
@@ -112,11 +111,15 @@ func (s *Server) patch(ctx context.Context, id string, req api.SessionPatch) err
 
 func (s *Server) folders(w http.ResponseWriter, r *http.Request) {
 	if mid := r.URL.Query().Get("machine"); mid != "" {
-		if err := s.remoteScope(callerOf(r), mid, r.URL.Query().Get("path")); err != nil {
+		if err := s.needTrust(callerOf(r)); err != nil {
 			s.error(w, err)
 			return
 		}
 		s.remoteFolders(w, r, mid, r.URL.Query().Get("path"))
+		return
+	}
+	if err := s.needTrust(callerOf(r)); err != nil {
+		s.error(w, err)
 		return
 	}
 	if s.Discover == nil {
@@ -128,10 +131,6 @@ func (s *Server) folders(w http.ResponseWriter, r *http.Request) {
 		s.discoverError(w, err)
 		return
 	}
-	if err := s.scopeFolders(callerOf(r), gate.HostID, &l); err != nil {
-		s.error(w, err)
-		return
-	}
 	reply(w, http.StatusOK, l)
 }
 
@@ -140,19 +139,18 @@ func (s *Server) makeFolder(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &req) {
 		return
 	}
+	// A trusted one's (docs/api.md "身份"), here or at another computer.
+	c := callerOf(r)
+	if err := s.needTrust(c); err != nil {
+		s.error(w, err)
+		return
+	}
 	if req.Machine != "" {
-		// TODO: Check the new directory against the login's scope. A traversable parent is not a write grant.
-		if err := s.remoteScope(callerOf(r), req.Machine, req.Path); err != nil {
-			s.error(w, err)
-			return
-		}
 		s.remoteMkdir(w, r, req)
 		return
 	}
 	// Where the file browser shows (kumo, 2026-11-30: a folder it showed, made in, was "not a
-	// folder you may pick"): any folder in the caller's scope, no hidden one; what the system
-	// lets this user write.
-	c := callerOf(r)
+	// folder you may pick"): any folder, no hidden one; what the system lets this user write.
 	name := strings.TrimSpace(req.Name)
 	if name == "" || name == "." || name == ".." || strings.ContainsAny(name, `/\`+"\x00") || pathsafe.BrowserHidden(name) {
 		fail(w, http.StatusBadRequest, "not a folder name")
@@ -167,9 +165,6 @@ func (s *Server) makeFolder(w http.ResponseWriter, r *http.Request) {
 	real, err := filepath.EvalSymlinks(dir)
 	if err == nil {
 		err = pathsafe.CheckBrowser(p, filepath.Join(real, name))
-	}
-	if err == nil {
-		err = s.inScope(c, gate.HostID, p)
 	}
 	if err == nil {
 		err = os.Mkdir(p, 0o755)

@@ -65,13 +65,7 @@ func (s *Server) askNeeds() []api.Need {
 
 // mayUse reports whether c may use session st (answer it, send to it): using's checks.
 func (s *Server) mayUse(c caller, st api.Session) bool {
-	if c.Host() {
-		return true
-	}
-	if !s.sees(s.permsFor(c), st) {
-		return false
-	}
-	return s.checkPerms(c, st.Agent, st.Machine, st.Cwd) == nil
+	return c.Host() || s.seenBy(c, st)
 }
 
 // needsFor is what of l caller c sees: applications for a person on ir_web or at the host, asks of
@@ -89,7 +83,7 @@ func (s *Server) needsFor(c caller, l []api.Need) []api.Need {
 				out = append(out, n)
 			}
 		default:
-			if c.panel() {
+			if s.panel(c) {
 				out = append(out, n)
 			}
 		}

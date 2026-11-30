@@ -8,7 +8,7 @@ import { KeyRound, Link2, LockKeyhole, ShieldQuestion, Terminal as TermIcon } fr
 import { ConfirmIcon, confirmName, confirmTitle, isPair } from "./confirmname";
 import { useRef, useState, type ReactNode } from "react";
 import { api } from "./api/client";
-import type { Agent, ExecAgent, Need, Perms } from "./api/types.gen";
+import type { Agent, ExecAgent, Need } from "./api/types.gen";
 import type { Machine } from "./machines";
 import { CardDetails, CardFrame, CardHead, Facts, MainKey, SecondKey } from "./card";
 import { useMachines, useWhoList } from "./data";
@@ -28,7 +28,7 @@ export function ConfirmCard({ c, at: here }: { c: Need; at: string }) {
   if (c.kind === "secret_use") return <SecretUseCard c={c} />;
   if (c.kind === "machine_grant") return <MachineGrantCard c={c} />;
   if (isPair(c)) return <PairCard c={c} />;
-  if (c.kind === "app_change" || c.kind === "login_join") return <AppNeedCard c={c} />;
+  if (c.kind === "login_join") return <AppNeedCard c={c} />;
   return <SecretGiveCard c={c} at={here} />;
 }
 
@@ -311,18 +311,16 @@ export const machineLine = (c: Need) =>
 
 /** An app asks to pair (draft 二「接入」): allowed when its code matches the one shown there; the
  *  TOKEN goes to it, never to this page. app_update: an app by that name is there; allowing gives
- *  it a new TOKEN (the old one void, its usage and permissions as they were). */
+ *  it a new TOKEN (the old one void, its usage as it was). */
 function PairCard({ c }: { c: Need }) {
   const computer = !!c.pair?.os;
   const update = c.kind === "app_update";
   const { facts } = useAsked(c);
   const [asNew, setAsNew] = useState(false);
   const [newName, setNewName] = useState("");
-  const [struck, setStruck] = useState<string[]>([]);
   // The agents it carries, struck: turned off there from the start (app_join).
   const [off, setOff] = useState<string[]>([]);
   const carried = (!update && c.pair?.agents?.map((a) => a.agent)) || [];
-  const given = c.wants && struck.length ? { agents: c.wants.agents.filter((a) => !struck.includes(`a:${a}`)), scope: c.wants.scope.filter((p) => !struck.includes(`s:${p}`)) } : undefined;
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState<"allow" | "deny" | null>(null);
   const [leaving, setLeaving] = useState(false);
@@ -330,7 +328,7 @@ function PairCard({ c }: { c: Need }) {
     setBusy(allow ? "allow" : "deny");
     try {
       const name = update && asNew ? newName.trim() : "";
-      const r = await api.answerConfirm(c.id, allow, allow ? { ...(name ? { name } : {}), ...(given ? { perms: given } : {}), ...(off.length ? { agentsOff: off } : {}) } : undefined);
+      const r = await api.answerConfirm(c.id, allow, allow ? { ...(name ? { name } : {}), ...(off.length ? { agentsOff: off } : {}) } : undefined);
       setLeaving(true);
       if (r.state === "failed") toast(t("err.confirm"), { error: true, description: r.error });
       else toast(allow ? t("confirm.pairDone", { name: r.name ?? (name || c.name) ?? "" }) : t("toast.denied"));
@@ -377,7 +375,6 @@ function PairCard({ c }: { c: Need }) {
             )}
             {m?.login && <p className="m-0 text-xs text-ink-3">{t("confirm.pairLogin", { login: m.login.name || m.login.id })}</p>}
             {carried.length > 0 && <Carried agents={carried} off={off} setOff={setOff} />}
-            {(!update || asNew) && c.wants && <Wants wants={c.wants} struck={struck} setStruck={setStruck} />}
           </>
         }
       />
@@ -428,10 +425,6 @@ function Compare({ c, was }: { c: Need; was?: Machine }) {
   );
 }
 
-const ALL = "*";
-const permWord = (v: string, kind: "a" | "s") => (v === ALL ? t(kind === "a" ? "apps.allAgents" : "apps.allScope") : v);
-
-/** What a pairing app asks for, each a chip a person may strike out: what is allowed is the rest. */
 /** The agents a computer asking to pair carries: each a chip, tapped off to turn it off there. */
 function Carried({ agents, off, setOff }: { agents: string[]; off: string[]; setOff: (s: string[]) => void }) {
   return (
@@ -451,44 +444,10 @@ function Carried({ agents, off, setOff }: { agents: string[]; off: string[]; set
   );
 }
 
-function Wants({ wants, struck, setStruck }: { wants: Perms; struck: string[]; setStruck: (s: string[]) => void }) {
-  const chip = (key: string, label: string) => {
-    const off = struck.includes(key);
-    return (
-      <button key={key} type="button" aria-pressed={!off} onClick={() => setStruck(off ? struck.filter((k) => k !== key) : [...struck, key])} className={`g-press h-6 max-w-full truncate rounded-full px-2 text-xs ${off ? "text-ink-4 line-through" : "g-picked text-ink"}`}>
-        {label}
-      </button>
-    );
-  };
-  return (
-    <div className="flex flex-col gap-1">
-      <span className="text-xs text-ink-3">{t("confirm.wants")}</span>
-      <div className="flex flex-wrap gap-1">
-        {wants.agents.map((a) => chip(`a:${a}`, permWord(a, "a")))}
-        {wants.scope.map((p) => chip(`s:${p}`, permWord(p, "s")))}
-      </div>
-    </div>
-  );
-}
-
-/** What app_change asks for over what it has: each more (+) and less (−). */
-const changeLines = (c: Need): [string, ReactNode][] => {
-  const has = c.has ?? { agents: [ALL], scope: [ALL] };
-  const wants = c.wants ?? { agents: [], scope: [] };
-  const diff = (a: string[], b: string[], kind: "a" | "s") => [...b.filter((v) => !a.includes(v)).map((v) => `+ ${permWord(v, kind)}`), ...a.filter((v) => !b.includes(v)).map((v) => `− ${permWord(v, kind)}`)].join("、");
-  const rows: [string, ReactNode][] = [];
-  const agents = diff(has.agents, wants.agents, "a");
-  const scope = diff(has.scope, wants.scope, "s");
-  if (agents) rows.push([t("apps.agentsShort"), agents]);
-  if (scope) rows.push([t("apps.scope"), scope]);
-  return rows;
-};
-
-/** An app asks for other permissions (app_change), or a login of an app spoke the first time
- *  (login_join): allow or deny. (0.2 S1c draws what changes.) */
+/** A login of an app spoke the first time (login_join): allow or deny. */
 function AppNeedCard({ c }: { c: Need }) {
   const { facts } = useAsked(c);
-  const [open, setOpen] = useState(c.kind === "app_change");
+  const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState<"allow" | "deny" | null>(null);
   const [leaving, setLeaving] = useState(false);
   const answer = async (allow: boolean) => {
@@ -510,7 +469,7 @@ function AppNeedCard({ c }: { c: Need }) {
         icon={<ConfirmIcon c={c} size={16} />}
         title={confirmTitle(c)}
         tag={c.app?.name}
-        summary={c.kind === "login_join" ? t("confirm.loginHint") : t("confirm.changeHint")}
+        summary={t("confirm.loginHint")}
         open={open}
         setOpen={setOpen}
         keys={
@@ -526,7 +485,7 @@ function AppNeedCard({ c }: { c: Need }) {
       />
       {open && (
         <CardDetails>
-          <Facts rows={[...(c.kind === "app_change" ? changeLines(c) : []), ...facts.slice(-1)]} />
+          <Facts rows={facts.slice(-1)} />
         </CardDetails>
       )}
     </CardFrame>

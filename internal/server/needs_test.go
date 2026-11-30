@@ -9,7 +9,6 @@ import (
 	"net/url"
 	"slices"
 	"testing"
-	"time"
 
 	"github.com/kumoSleeping/iridium/internal/api"
 	"github.com/kumoSleeping/iridium/internal/gate"
@@ -116,22 +115,22 @@ func TestLoginJoin(t *testing.T) {
 	}
 }
 
-// Who approves (decision 15): a person at the host, or on a login of ir_web that may use every
-// agent everywhere. Never an agent's ir, an app, or a login kept to some places.
+// Who approves (decision 15): a person at the host, or on a trusted login of ir_web. Never an
+// agent's ir, an app, or a basic login.
 func TestApprovers(t *testing.T) {
 	t.Parallel()
 	l := start(t)
-	panel := func(id string) gate.EndpointInfo { return gate.EndpointInfo{ID: id, Name: id, Kind: gate.KindPanel} }
-	l.s.joined(webapp.Joined{Endpoint: panel("owner0000000000a")})
-	l.s.joined(webapp.Joined{Endpoint: panel("kept00000000000a")})
-	l.s.joined(webapp.Joined{Endpoint: panel("guest0000000000a")})
-	kept, _ := json.Marshal(api.Perms{Agents: []string{"*"}, Scope: []string{"pc:/work"}})
-	if _, err := l.s.st.AddLogin(gate.WebApp, "kept00000000000a", "kept", 20, time.Now()); err != nil {
+	owner := l.addPanel("owner")
+	kept, err := l.s.gate().CreateWebLogin("kept")
+	if err != nil {
 		t.Fatal(err)
 	}
-	if err := l.s.st.SetLoginPerms("kept00000000000a", kept); err != nil {
+	l.s.joined(webapp.Joined{Endpoint: kept, Perms: []byte(`{"_perms":{"agents":["*"],"scope":["pc:/work"]}}`)})
+	guest, err := l.s.gate().CreateWebLogin("guest")
+	if err != nil {
 		t.Fatal(err)
 	}
+	l.s.joined(webapp.Joined{Endpoint: guest, Perms: []byte(`{"class":"trusted"}`)})
 	web := func(id string) caller { return caller{Identity: gate.Identity{App: gate.WebApp, Login: id, Name: id}} }
 	for name, c := range map[string]struct {
 		c    caller
@@ -140,10 +139,10 @@ func TestApprovers(t *testing.T) {
 		"host's ir":    {caller{Identity: localIdentity, socket: true}, true},
 		"host's page":  {caller{Identity: localIdentity}, true},
 		"agent":        {caller{Identity: localIdentity, socket: true, agent: true}, false},
-		"agent in web": {caller{Identity: web("owner0000000000a").Identity, socket: true, agent: true, session: "s"}, false},
-		"owner":        {web("owner0000000000a"), true},
-		"kept":         {web("kept00000000000a"), false},
-		"guest":        {web("guest0000000000a"), true},
+		"agent in web": {caller{Identity: web(owner).Identity, socket: true, agent: true, session: "s"}, false},
+		"owner":        {web(owner), true},
+		"kept":         {web(kept.ID), false},
+		"guest":        {web(guest.ID), true},
 		"app":          {caller{Identity: gate.Identity{App: "app0000000000000", Name: "bot"}}, false},
 	} {
 		if got := l.s.mayApprove(c.c); got != c.want {
@@ -164,15 +163,19 @@ func TestApprovers(t *testing.T) {
 	l.want(403, "agent", "GET", "/v1/internal/needs", nil, nil)
 	l.want(403, app.Token, "DELETE", "/v1/internal/apps/bot", nil, nil)
 	l.want(403, "agent", "DELETE", "/v1/internal/apps/bot", nil, nil)
-	// What an app may use: set by whoever approves, cleaned; never by an agent or an app.
-	l.want(403, "agent", "PUT", "/v1/internal/apps/bot/perms", api.Perms{}, nil)
-	l.want(403, app.Token, "PUT", "/v1/internal/apps/bot/perms", api.Perms{}, nil)
-	var p api.Perms
-	l.want(200, "socket", "PUT", "/v1/internal/apps/bot/perms", api.Perms{Agents: []string{"codex", "codex", " "}, Scope: []string{"pc:/w"}}, &p)
-	if got := l.s.appPerms(app.App.ID); got == nil || len(got.Agents) != 1 || got.Agents[0] != "codex" || got.Scope[0] != "pc:/w" || len(p.Agents) != 1 {
-		t.Fatalf("perms set: %+v %+v", got, p)
+	// Whether an app is trusted: set by whoever approves; never by an agent or an app. Not the
+	// host's.
+	l.want(403, "agent", "PUT", "/v1/internal/apps/bot/trusted", api.AppTrust{}, nil)
+	l.want(403, app.Token, "PUT", "/v1/internal/apps/bot/trusted", api.AppTrust{}, nil)
+	l.want(200, "socket", "PUT", "/v1/internal/apps/bot/trusted", api.AppTrust{Trusted: false}, nil)
+	if l.s.appTrusted(app.App.ID) {
+		t.Fatal("still trusted")
 	}
-	l.want(422, "socket", "PUT", "/v1/internal/apps/主机/perms", api.Perms{}, nil)
+	l.want(200, "socket", "PUT", "/v1/internal/apps/bot/trusted", api.AppTrust{Trusted: true}, nil)
+	if !l.s.appTrusted(app.App.ID) {
+		t.Fatal("not trusted again")
+	}
+	l.want(422, "socket", "PUT", "/v1/internal/apps/主机/trusted", api.AppTrust{}, nil)
 	if l.want(422, "socket", "POST", "/v1/internal/needs/x", api.NeedAnswer{}, &e); e.Code != "no_such_need" {
 		t.Fatalf("no such need: %+v", e)
 	}

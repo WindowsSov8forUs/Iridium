@@ -2,7 +2,6 @@ package server
 
 import (
 	"encoding/json"
-	"slices"
 	"strings"
 	"time"
 
@@ -108,7 +107,7 @@ func (s *Server) facesNow() map[string]string {
 // facesFor is the state "faces" as caller c sees it: the faces of the channels it sees, as
 // avatarGet serves them.
 func (s *Server) facesFor(c caller, v []byte) []byte {
-	if (c.Host() || slices.Contains(s.permsFor(c).Scope, api.PermsAll)) && !s.dms.any() {
+	if s.trusted(c) && !s.dms.any() {
 		return v
 	}
 	var m map[string]string

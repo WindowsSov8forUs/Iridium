@@ -421,6 +421,10 @@ func (l *live) newApp(name string) api.Token {
 	if err != nil {
 		l.t.Fatal(err)
 	}
+	// Trusted, as one allowed to pair is (newAppTrusted).
+	if _, err := l.s.st.SetAppTrusted(info.ID, true); err != nil {
+		l.t.Fatal(err)
+	}
 	return api.Token{App: l.s.appOf(info), Token: tok}
 }
 
@@ -429,6 +433,10 @@ func (l *live) addPanel(name string) string {
 	l.t.Helper()
 	info, err := l.s.gate().CreateWebLogin(name)
 	if err != nil {
+		l.t.Fatal(err)
+	}
+	// Trusted, as one by an invite is (joined).
+	if _, err := l.s.st.SetLoginClass(info.ID, store.ClassTrusted); err != nil {
 		l.t.Fatal(err)
 	}
 	return info.ID

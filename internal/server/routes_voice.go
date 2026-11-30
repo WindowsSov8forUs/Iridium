@@ -5,7 +5,6 @@ import (
 	"net/http"
 	"strconv"
 
-	"github.com/kumoSleeping/iridium/internal/api"
 	"github.com/kumoSleeping/iridium/internal/voice"
 )
 
@@ -38,7 +37,7 @@ func (s *Server) voiceRoom(w http.ResponseWriter, r *http.Request) (string, bool
 	return strconv.FormatInt(id, 10), true
 }
 
-// seesGuild reports whether folder group id is there and in the caller's scope.
+// seesGuild reports whether folder group id is there and the caller sees it (guildSeen).
 func (s *Server) seesGuild(c caller, id int64) bool {
 	if s.Discover == nil {
 		return false
@@ -49,7 +48,7 @@ func (s *Server) seesGuild(c caller, id int64) bool {
 	}
 	for _, w := range ws {
 		if w.ID == id {
-			return c.Host() || len(s.scopeWorkspaces(s.permsFor(c), []api.Workspace{w})) == 1
+			return s.guildSeen(c, w)
 		}
 	}
 	return false

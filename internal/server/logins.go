@@ -1,7 +1,6 @@
 package server
 
 import (
-	"encoding/json"
 	"net/http"
 	"strings"
 	"time"
@@ -26,11 +25,16 @@ const (
 	loginMaxLen   = 64
 )
 
-// withLogin puts the login an app speaks as into the caller, once approved; else refuses.
+// withLogin puts the login an app speaks as into the caller, once approved; else refuses. A
+// computer's own TOKEN is its executor's: it connects (/v1/internal/exec) and nothing more.
 func (s *Server) withLogin(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		login := r.Header.Get(HeaderLogin)
 		id, ok := gate.FromContext(r.Context())
+		if ok && id.Session == "" && s.computerToken(id) && r.URL.Path != execPath {
+			refuse(w, http.StatusForbidden, "no_permission", "a computer's TOKEN is its executor's: "+execPath+" only")
+			return
+		}
 		if ok && id.App == gate.WebApp && id.Session == "" {
 			// ir_web speaks only for its logins, which joined by invites (approved as they did).
 			info, there := s.gate().Seen(login)
@@ -96,15 +100,14 @@ func validLogin(id string) bool {
 	return !strings.ContainsFunc(id, unicode.IsControl)
 }
 
-// loginPerms is what login id of ir_web was given; nil for all.
-func (s *Server) loginPerms(id string) *api.Perms {
-	b, err := s.st.LoginPerms(id)
-	if err != nil || len(b) == 0 {
-		return nil
+// execPath is where an executor connects.
+const execPath = "/v1/internal/exec"
+
+// computerToken reports whether id is a computer's own TOKEN (an app that is a computer).
+func (s *Server) computerToken(id gate.Identity) bool {
+	if id.App == "" || id.Host() || id.App == gate.WebApp {
+		return false
 	}
-	var p api.Perms
-	if json.Unmarshal(b, &p) != nil {
-		return nil
-	}
-	return &p
+	info, ok := s.gate().Endpoint(id.App)
+	return ok && s.isComputer(info)
 }

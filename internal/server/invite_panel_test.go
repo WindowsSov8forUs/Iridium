@@ -7,7 +7,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
-	"time"
 
 	"github.com/kumoSleeping/iridium/internal/api"
 	"github.com/kumoSleeping/iridium/internal/gate"
@@ -29,24 +28,20 @@ func as(t *testing.T, c caller, h http.HandlerFunc, method, id string, body, out
 	return w.Code
 }
 
-// Who makes an invite: one that approves (a person at the host, a login of ir_web that may use
-// every agent everywhere); not a login kept to some places. An agent's asks, and waits for one
-// that approves to allow it.
+// Who makes an invite: one that approves (a person at the host, a trusted login of ir_web); not a
+// basic login. An agent's asks, and waits for one that approves to allow it.
 func TestInvitesFromPanels(t *testing.T) {
 	t.Parallel()
 	l := start(t)
-	panel := func(id string) gate.EndpointInfo { return gate.EndpointInfo{ID: id, Name: id, Kind: gate.KindPanel} }
-	l.s.joined(webapp.Joined{Endpoint: panel("owner0000000000a")})
-	l.s.joined(webapp.Joined{Endpoint: panel("kept00000000000a")})
-	kept, _ := json.Marshal(api.Perms{Agents: []string{"*"}, Scope: []string{"pc:/work"}})
-	if _, err := l.s.st.AddLogin(gate.WebApp, "kept00000000000a", "kept", 20, time.Now()); err != nil {
+	owner := l.addPanel("owner")
+	kept, err := l.s.gate().CreateWebLogin("kept")
+	if err != nil {
 		t.Fatal(err)
 	}
-	if err := l.s.st.SetLoginPerms("kept00000000000a", kept); err != nil {
-		t.Fatal(err)
-	}
+	// Joined by an invite that says no class: basic.
+	l.s.joined(webapp.Joined{Endpoint: kept})
 	who := func(id string) gate.Identity { return gate.Identity{App: gate.WebApp, Login: id, Name: id} }
-	full, narrow := caller{Identity: who("owner0000000000a")}, caller{Identity: who("kept00000000000a")}
+	full, narrow := caller{Identity: who(owner)}, caller{Identity: who(kept.ID)}
 	l.want(200, "socket", "PUT", "/v1/internal/public", api.SetPublic{Origin: "https://ir.example.com"}, nil)
 	invited := func(name string) bool {
 		t.Helper()
@@ -63,12 +58,12 @@ func TestInvitesFromPanels(t *testing.T) {
 	if code := as(t, full, l.s.invite, "POST", "", api.NewInvite{Name: "own"}, nil); code != 200 || !invited("own") {
 		t.Fatalf("an invite from a login that approves: %d", code)
 	}
-	// A login kept to some places makes no slot: it would invite a wider one.
+	// A basic login makes no slot.
 	if code := as(t, narrow, l.s.invite, "POST", "", api.NewInvite{Name: "plain"}, nil); code != 403 {
 		t.Fatalf("an invite from a login that may not approve: %d", code)
 	}
 
-	// An agent's: a confirmation, no secret. The kept login may not answer it; it stays waiting.
+	// An agent's: a confirmation, no secret. The basic login may not answer it; it stays waiting.
 	var p api.Pending
 	l.want(202, "agent", "POST", "/v1/internal/invites", api.NewInvite{Name: "pad"}, &p)
 	if code := as(t, narrow, l.s.approver(l.s.answerNeed), "POST", p.Need.ID, api.NeedAnswer{Allow: true}, nil); code != 403 {

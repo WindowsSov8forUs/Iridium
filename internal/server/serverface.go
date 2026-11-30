@@ -31,7 +31,7 @@ func (s *Server) serverFaceGet(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) serverFacePut(w http.ResponseWriter, r *http.Request) {
-	if !callerOf(r).CanManage() {
+	if !s.manager(callerOf(r)) {
 		refuse(w, http.StatusForbidden, "forbidden", "managers only")
 		return
 	}

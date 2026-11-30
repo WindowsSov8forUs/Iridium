@@ -1,12 +1,10 @@
 package server
 
 import (
-	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -16,6 +14,7 @@ import (
 	"github.com/kumoSleeping/iridium/internal/gate"
 	"github.com/kumoSleeping/iridium/internal/satori"
 	"github.com/kumoSleeping/iridium/internal/secrets"
+	"github.com/kumoSleeping/iridium/internal/store"
 	"github.com/kumoSleeping/iridium/internal/webapp"
 )
 
@@ -25,9 +24,9 @@ import (
 func (s *Server) appRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /v1/internal/me", s.me)
 	mux.HandleFunc("PUT /v1/internal/me/profile", func(w http.ResponseWriter, r *http.Request) { s.gate().ServeProfile(w, r, "") })
-	// Another's: ir_web's logins and the host only (the gate checks).
+	// Another's: who manages only (the gate checks, by Config.Manager).
 	mux.HandleFunc("PUT /v1/internal/apps/{id}/profile", func(w http.ResponseWriter, r *http.Request) { s.gate().ServeProfile(w, r, r.PathValue("id")) })
-	// The device it runs on: its own, or (ir_web's logins and the host) another's.
+	// The device it runs on: its own, or (who manages) another's.
 	mux.HandleFunc("PUT /v1/internal/me/device", func(w http.ResponseWriter, r *http.Request) { s.setDevice(w, r, "") })
 	mux.HandleFunc("PUT /v1/internal/apps/{id}/device", func(w http.ResponseWriter, r *http.Request) { s.setDevice(w, r, r.PathValue("id")) })
 	// The list is public (draft 二「消息」); what manages them only to one that manages (apps).
@@ -35,18 +34,15 @@ func (s *Server) appRoutes(mux *http.ServeMux) {
 	s.passkeyRoutes(mux)
 	mux.HandleFunc("DELETE /v1/internal/apps/{id}", s.approver(s.revoke))
 	mux.HandleFunc("DELETE /v1/internal/apps/{id}/logins/{login}", s.approver(s.removeLogin))
-	// What an app may use (agents, scope): whoever approves sets it (S2 enforces it).
-	mux.HandleFunc("PUT /v1/internal/apps/{id}/perms", s.approver(s.putAppPerms))
-	mux.HandleFunc("PUT /v1/internal/apps/{id}/logins/{login}/perms", s.approver(s.putLoginPerms))
+	// An app (and its logins) trusted or not: a trusted person sets it.
+	mux.HandleFunc("PUT /v1/internal/apps/{id}/trusted", s.approver(s.putAppTrusted))
 	mux.HandleFunc("POST /v1/internal/invites", s.manage(s.invite))
-	// An app asks for other permissions: an app_change need.
-	mux.HandleFunc("PUT /v1/internal/me/perms", s.askChange)
 	mux.HandleFunc("GET /v1/internal/needs", s.listNeeds) // needs_more.go
 	mux.HandleFunc("POST /v1/internal/needs/{id}", s.approver(s.answerNeed))
 	// How one went, never a secret: for whoever manages, and any ir on the socket (an agent's in a
 	// session an app opened waits for its ir run's too).
 	mux.HandleFunc("GET /v1/internal/needs/{id}", func(w http.ResponseWriter, r *http.Request) {
-		if c := callerOf(r); !c.CanManage() && !c.socket {
+		if c := callerOf(r); !s.manager(c) && !c.socket {
 			forbid(w, errManageApps)
 			return
 		}
@@ -131,14 +127,14 @@ func (s *Server) appRoutes(mux *http.ServeMux) {
 	})
 }
 
-// errManageApps answers an app that would manage the others.
-var errManageApps = errors.New("only ir_web's logins and the host manage apps")
+// errManageApps answers one that would manage and does not.
+var errManageApps = errors.New("only ir_web's trusted logins and the host manage")
 
-// manage lets ir_web's logins and the host (also an agent's ir, to read or to ask a person)
-// through; apps manage nothing.
+// manage lets who manages through (manager: also an agent's ir of a turn of one's, to read or to
+// ask a person); apps manage nothing.
 func (s *Server) manage(h http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		if !callerOf(r).CanManage() {
+		if !s.manager(callerOf(r)) {
 			forbid(w, errManageApps)
 			return
 		}
@@ -146,11 +142,11 @@ func (s *Server) manage(h http.HandlerFunc) http.HandlerFunc {
 	}
 }
 
-// admin lets a person through who manages: on a login of ir_web or at the host, never an agent's
-// ir (decision 15).
+// admin lets a person through who manages: on a trusted login of ir_web or at the host, never an
+// agent's ir (decision 15).
 func (s *Server) admin(h http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		if c := callerOf(r); !c.CanManage() || c.agent {
+		if !s.panel(callerOf(r)) {
 			forbid(w, errManageApps)
 			return
 		}
@@ -170,31 +166,20 @@ func (s *Server) approver(h http.HandlerFunc) http.HandlerFunc {
 }
 
 // errApprove answers one that may not approve.
-var errApprove = errors.New("only the host, or a login of ir_web that may use every agent everywhere, approves")
+var errApprove = errors.New("only the host, or a person on a trusted login of ir_web, approves")
 
-// mayApprove: the caller may answer needs and open pairing (decision 15): a person at the host, or
-// on a login of ir_web that may use all agents with the whole scope. Never an agent.
+// mayApprove: the caller may answer needs, open pairing and say who is trusted (decision 15): a
+// person at the host or on a trusted login of ir_web (panel). Never an agent.
 func (s *Server) mayApprove(c caller) bool {
-	switch {
-	case c.agent || c.session != "":
-		return false
-	case c.Host():
-		return true
-	case !c.Web():
-		return false
-	}
-	if p := s.loginPerms(c.ID()); p != nil {
-		return slices.Contains(p.Agents, api.PermsAll) && slices.Contains(p.Scope, api.PermsAll)
-	}
-	return true
+	return c.session == "" && s.panel(c)
 }
 
-// panelOnly lets through what may approve, widen and see secrets: a person on a login of ir_web,
+// panelOnly lets through what may widen and see secrets: a person on a trusted login of ir_web,
 // or at the host.
 func (s *Server) panelOnly(h http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		if !callerOf(r).panel() {
-			forbid(w, errors.New("only a person on ir_web or at the host may do this"))
+		if !s.panel(callerOf(r)) {
+			forbid(w, errors.New("only a person on a trusted login of ir_web or at the host may do this"))
 			return
 		}
 		h(w, r)
@@ -237,7 +222,7 @@ func (s *Server) apps(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		app := s.appOf(e)
-		app.Perms = s.appPerms(e.ID)
+		app.Trusted = s.appTrusted(e.ID)
 		if m := computers[e.ID]; m != nil {
 			app.Computer, app.Online = m, m.Online
 			// One paired before its type was said is a computer all the same: one word for it.
@@ -261,20 +246,20 @@ func (s *Server) apps(w http.ResponseWriter, r *http.Request) {
 	}
 	for _, l := range others {
 		out.Logins = append(out.Logins, api.Login{App: l.App, ID: l.ID, Name: l.Name, CreatedAt: ms(l.CreatedAt),
-			LastSeenAt: ms(l.LastActive), ApprovedAt: ms(l.ApprovedAt), Perms: s.loginPermsOf(l.App, l.ID)})
+			LastSeenAt: ms(l.LastActive), ApprovedAt: ms(l.ApprovedAt)})
 	}
 	for _, i := range s.web().Invites() {
 		out.Invites = append(out.Invites, api.PendingInvite{ID: i.ID, Name: i.Name, Setup: i.Setup,
 			CreatedAt: ms(i.CreatedAt), ExpiresAt: ms(i.ExpiresAt)})
 	}
-	if !callerOf(r).CanManage() {
+	if !s.manager(callerOf(r)) {
 		out = publicApps(out)
 	}
 	reply(w, http.StatusOK, out)
 }
 
 // publicApps is what every caller sees of the list: the apps and the approved logins, who they
-// are and whether they are online, the apps' computers; not their rules, perms or usage, nor the
+// are and whether they are online, the apps' computers; not their trust or usage, nor the
 // logins waiting or the invites.
 func publicApps(in api.Apps) api.Apps {
 	out := api.Apps{Apps: make([]api.App, 0, len(in.Apps)), Logins: []api.Login{}, Invites: []api.PendingInvite{}}
@@ -328,57 +313,27 @@ func (s *Server) removeRef(ref string) error {
 	return s.gate().Revoke(info.ID)
 }
 
-// putAppPerms sets what app {id} may use: any within bounds (the approver gives as they see fit,
-// not only less than it once asked for). Not the host's or ir_web's.
-func (s *Server) putAppPerms(w http.ResponseWriter, r *http.Request) {
+// putAppTrusted makes app {id} (and its logins) trusted or not. Not the host or ir_web, nor a
+// computer (its TOKEN is its executor's alone).
+func (s *Server) putAppTrusted(w http.ResponseWriter, r *http.Request) {
 	info, ok := s.gate().Find(r.PathValue("id"))
-	if !ok || info.Kind != gate.KindChannel || info.Host() {
+	if !ok || info.Kind != gate.KindChannel || info.Host() || s.isComputer(info) {
 		refuse(w, http.StatusUnprocessableEntity, "no_such_app", "no such app")
 		return
 	}
-	var p api.Perms
-	if !readJSON(w, r, &p) {
+	var req api.AppTrust
+	if !readJSON(w, r, &req) {
 		return
 	}
-	p = cleanPerms(&p)
-	if err := s.setAppPerms(info.ID, p); err != nil {
+	if _, err := s.st.SetAppTrusted(info.ID, req.Trusted); err != nil {
 		s.error(w, err)
 		return
 	}
-	s.logf("server: %s set %s's permissions", callerOf(r).Name, info.Name)
+	s.trustChanged(info.ID)
+	s.logf("server: %s made %s %s", callerOf(r).Name, info.Name, map[bool]string{true: "trusted", false: "not trusted"}[req.Trusted])
 	s.terminalsChanged()
-	reply(w, http.StatusOK, p)
-}
-
-// putLoginPerms sets what login {login} of app {id} (ir_web's too) may use, within its app's.
-func (s *Server) putLoginPerms(w http.ResponseWriter, r *http.Request) {
-	app := r.PathValue("id")
-	if app != gate.WebApp {
-		info, ok := s.gate().Find(app)
-		if !ok || info.Kind != gate.KindChannel || info.Host() {
-			refuse(w, http.StatusUnprocessableEntity, "no_such_app", "no such app")
-			return
-		}
-		app = info.ID
-	}
-	var p api.Perms
-	if !readJSON(w, r, &p) {
-		return
-	}
-	p = cleanPerms(&p)
-	b, _ := json.Marshal(p)
-	ok, err := s.st.SetLoginPermsOf(app, r.PathValue("login"), b)
-	switch {
-	case err != nil:
-		s.error(w, err)
-		return
-	case !ok:
-		refuse(w, http.StatusUnprocessableEntity, "no_such_login", "no such login")
-		return
-	}
-	s.logf("server: %s set %s/%s's permissions", callerOf(r).Name, app, r.PathValue("login"))
-	s.terminalsChanged()
-	reply(w, http.StatusOK, p)
+	s.publishList()
+	reply(w, http.StatusOK, req)
 }
 
 // removeLogin removes login {login} of app {id}: for another app's, it asks again as it next speaks.
@@ -431,7 +386,7 @@ func (s *Server) setDevice(w http.ResponseWriter, r *http.Request, ref string) {
 		refuse(w, http.StatusUnprocessableEntity, "no_such_app", "no such app or login")
 		return
 	}
-	if info.ID != c.ID() && !c.CanManage() {
+	if info.ID != c.ID() && !s.manager(c) {
 		forbid(w, errors.New("only ir_web's logins and the host set another's device"))
 		return
 	}
@@ -477,16 +432,15 @@ func (s *Server) invite(w http.ResponseWriter, r *http.Request) {
 		s.gateDone(w, err)
 		return
 	}
-	if !c.panel() {
+	if c.agent {
 		s.ask(w, c, api.NeedInvite, req.Name)
 		return
 	}
-	// A login slot is made by whoever approves (a narrowed login may not invite a wider one).
 	if !s.mayApprove(c) {
 		forbid(w, errApprove)
 		return
 	}
-	inv, err := s.makeInvite(req.Name, req.Perms)
+	inv, err := s.makeInvite(req.Name)
 	if err != nil {
 		s.gateDone(w, err)
 		return
@@ -501,20 +455,21 @@ func (s *Server) ask(w http.ResponseWriter, c caller, kind api.NeedKind, name st
 	reply(w, http.StatusAccepted, api.Pending{Need: cf})
 }
 
-// makeInvite makes a slot for a login of ir_web; given: what the login that takes it may use
-// (nil: all), kept with the invite (_perms) and given as it joins.
-func (s *Server) makeInvite(name string, given *api.Perms) (*api.Invite, error) {
-	var perms []byte
-	if given != nil {
-		p := cleanPerms(given)
-		var err error
-		if perms, err = json.Marshal(struct {
-			Perms *api.Perms `json:"_perms"`
-		}{&p}); err != nil {
-			return nil, err
-		}
+// inviteSlot is what an invite keeps for the login that takes it (webapp.Invite.Perms): its class.
+// One that says none, or says it badly, makes a basic login with no channels (as one taken from
+// before 2026-11-30 said less than all).
+type inviteSlot struct {
+	Class api.Class `json:"class"`
+}
+
+// makeInvite makes a slot for a trusted login of ir_web (the only kind made yet; docs/api.md
+// "身份").
+func (s *Server) makeInvite(name string) (*api.Invite, error) {
+	slot, err := json.Marshal(inviteSlot{Class: api.ClassTrusted})
+	if err != nil {
+		return nil, err
 	}
-	inv, err := s.web().CreateInvite(name, perms)
+	inv, err := s.web().CreateInvite(name, slot)
 	if err != nil {
 		return nil, err
 	}
@@ -526,19 +481,20 @@ func (s *Server) makeInvite(name string, given *api.Perms) (*api.Invite, error) 
 	return out, nil
 }
 
-// joined is the gate's word that a login of ir_web registered: it takes its invite's perms.
+// joined is the gate's word that a login of ir_web registered: it takes its invite's class (the
+// first-run link's, trusted). Its row was made basic; till this is done it sees nothing.
 func (s *Server) joined(j webapp.Joined) {
-	if len(j.Perms) == 0 {
-		return
+	class := store.ClassBasic
+	var slot inviteSlot
+	if j.Setup || json.Unmarshal(j.Perms, &slot) == nil && slot.Class == api.ClassTrusted {
+		class = store.ClassTrusted
 	}
-	var slot struct {
-		Perms *api.Perms `json:"_perms"`
+	if _, err := s.st.SetLoginClass(j.Endpoint.ID, class); err != nil {
+		s.logf("server: the new login %s's class: %v", j.Endpoint.ID, err)
 	}
-	if json.Unmarshal(j.Perms, &slot) == nil && slot.Perms != nil {
-		b, _ := json.Marshal(slot.Perms)
-		if _, err := s.st.SetLoginPermsOf(gate.WebApp, j.Endpoint.ID, b); err != nil {
-			s.logf("server: what the new login %s may use: %v", j.Endpoint.ID, err)
-		}
+	s.trustChanged(j.Endpoint.ID)
+	if class != store.ClassTrusted {
+		s.logf("server: the new login %s is basic: its invite gave no class", j.Endpoint.Name)
 	}
 }
 
@@ -567,8 +523,6 @@ func (s *Server) answerNeed(w http.ResponseWriter, r *http.Request) {
 			return
 		case (cf.Kind == api.NeedAppJoin || cf.Kind == api.NeedAppUpdate) && !s.checkPairAnswer(w, cf, a):
 			return
-		case cf.Kind == api.NeedAppChange && !s.checkGiven(w, cf, a):
-			return
 		}
 	}
 	cf, ok = s.asks.take(id)
@@ -585,7 +539,7 @@ func (s *Server) answerNeed(w http.ResponseWriter, r *http.Request) {
 		_, err = s.st.DeleteLogin(cf.App.ID, cf.Login)
 	case !a.Allow:
 	case cf.Kind == api.NeedInvite:
-		out.Invite, err = s.makeInvite(cf.Name, nil)
+		out.Invite, err = s.makeInvite(cf.Name)
 		if err == nil {
 			st.Name, st.ExpiresAt = out.Invite.Name, out.Invite.ExpiresAt
 		}
@@ -606,9 +560,6 @@ func (s *Server) answerNeed(w http.ResponseWriter, r *http.Request) {
 			st.State, err = "denied", nil
 			a.Allow = false
 		}
-	case cf.Kind == api.NeedAppChange:
-		err = s.setAppPerms(cf.App.ID, cleanPerms(cmp.Or(a.Perms, cf.Wants)))
-		s.terminalsChanged()
 	case cf.Kind == api.NeedLoginJoin:
 		var there bool
 		if there, err = s.st.ApproveLogin(cf.App.ID, cf.Login, time.Now()); err == nil && !there {
@@ -648,34 +599,6 @@ func (s *Server) needState(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	reply(w, http.StatusOK, st)
-}
-
-// askChange is an app asking for other permissions (PUT /v1/internal/me/perms): an app_change need, 202.
-// Only an app's own TOKEN asks; what it has stays till a person allows it.
-func (s *Server) askChange(w http.ResponseWriter, r *http.Request) {
-	var p api.Perms
-	if !readJSON(w, r, &p) {
-		return
-	}
-	c := callerOf(r)
-	if c.Host() || c.Web() || c.session != "" || c.socket {
-		refuse(w, http.StatusForbidden, "no_permission", "only an app asks for its permissions")
-		return
-	}
-	info, ok := s.gate().Endpoint(c.App)
-	if !ok {
-		refuse(w, http.StatusUnprocessableEntity, "no_such_app", "no such app")
-		return
-	}
-	wants := cleanPerms(&p)
-	app := s.appOf(info)
-	has := cleanPerms(s.appPerms(info.ID))
-	if old, ok := s.asks.find(func(n api.Need) bool { return n.Kind == api.NeedAppChange && n.App != nil && n.App.ID == info.ID }); ok {
-		s.asks.drop(old.ID)
-	}
-	nd := s.asks.addNeed(api.Need{Kind: api.NeedAppChange, Name: info.Name, Asker: info.Name, App: &app, Wants: &wants, Has: &has})
-	s.logf("server: %s asks for other permissions, need %s", info.Name, nd.ID)
-	reply(w, http.StatusAccepted, api.Pending{Need: nd})
 }
 
 func (s *Server) publicState(w http.ResponseWriter, r *http.Request) {

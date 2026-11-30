@@ -1352,9 +1352,9 @@ func TestLineupMemberFails(t *testing.T) {
 	}
 }
 
-// An agent whose app's scope has not the channel (one at another computer, kumo, 2026-11-18):
-// it sees the channel it is in and the agents in it with it, and no more; what it may do to
-// their sessions is still its scope's.
+// An agent whose app is not trusted and not named in the channel (one at another computer, kumo,
+// 2026-11-18): it sees the channel it is in and the agents in it with it, and no more; it uses none
+// of their sessions.
 func TestMemberSeesItsChannel(t *testing.T) {
 	t.Parallel()
 	l := start(t)
@@ -1379,7 +1379,7 @@ func TestMemberSeesItsChannel(t *testing.T) {
 		t.Fatalf("members: %+v", ms)
 	}
 	app := l.newApp("far")
-	l.want(200, "socket", "PUT", "/v1/internal/apps/far/perms", api.Perms{Agents: []string{"*"}, Scope: []string{"主机:" + a}}, nil)
+	l.want(200, "socket", "PUT", "/v1/internal/apps/far/trusted", api.AppTrust{Trusted: false}, nil)
 	state := func(id string) api.Session {
 		st, err := l.s.m.State(id)
 		if err != nil {
@@ -1398,10 +1398,10 @@ func TestMemberSeesItsChannel(t *testing.T) {
 	}
 	// The app itself, no agent's session with it: its scope alone.
 	if l.s.seenBy(caller{Identity: gate.Identity{App: app.App.ID}}, state(ch)) {
-		t.Error("the app sees the channel out of its scope")
+		t.Error("the app sees a channel that does not name it")
 	}
 	if _, err := l.s.using(in, near); err == nil {
-		t.Error("it may use a session out of its scope")
+		t.Error("it may use a session it sees only beside it")
 	}
 }
 

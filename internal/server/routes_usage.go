@@ -43,7 +43,7 @@ func (s *Server) usage(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case ref == "me":
 		only = []string{c.ID()}
-	case ref == "" && !c.CanManage():
+	case ref == "" && !s.manager(c):
 		only = []string{c.ID()}
 	case ref != "":
 		info, ok := s.gate().Find(ref)
@@ -51,7 +51,7 @@ func (s *Server) usage(w http.ResponseWriter, r *http.Request) {
 			refuse(w, http.StatusUnprocessableEntity, "no_such_app", "no such app")
 			return
 		}
-		if info.ID != c.ID() && !c.CanManage() {
+		if info.ID != c.ID() && !s.manager(c) {
 			forbid(w, errors.New("only ir_web's logins and the host see another's usage"))
 			return
 		}

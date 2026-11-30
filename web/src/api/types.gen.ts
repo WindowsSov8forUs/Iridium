@@ -772,10 +772,10 @@ export interface App {
   createdAt?: number /* int64 */;
   lastSeenAt?: number /* int64 */;
   /**
-   * Perms: what an app was given as it paired (nil: all, as one paired before 0.2). Not the
-   * host's or ir_web's.
+   * Trusted: the app and its logins see every channel (docs/api.md "身份"); else only those
+   * whose people name it or its logins. Not the host's or ir_web's.
    */
-  perms?: Perms;
+  trusted?: boolean;
   usedToday: number /* int64 */; // tokens of the turns it started today
   /**
    * Device: what the host runs on, as the badge on its messages' avatar shows; a browser's own
@@ -790,8 +790,8 @@ export interface App {
   computer?: Computer;
   /**
    * Owner: whose computer it is, the login of ir_web that allowed its pairing (or set it later,
-   * PUT /v1/internal/apps/{id}/owner); nil for one paired at the host or before 0.2.60, and for
-   * any app not a computer.
+   * PUT /v1/internal/apps/{id}/owner); one there before 2026-11-30, the first login's; nil for one
+   * paired at the host since, and for any app not a computer.
    */
   owner?: AppOwner;
 }
@@ -889,10 +889,18 @@ export interface Login {
   usedToday: number /* int64 */;
   device?: Device;
   /**
-   * Perms: what it was given (nil: all); what it may use is this within its app's.
+   * Class: a login of ir_web's, trusted or basic (docs/api.md "身份"); another app's are what
+   * their app is.
    */
-  perms?: Perms;
+  class?: Class;
 }
+/**
+ * Class is a login of ir_web's (docs/api.md "身份"): trusted, everything; basic, only the
+ * channels it was given.
+ */
+export const ClassTrusted = "trusted";
+export const ClassBasic = "basic";
+export type Class = typeof ClassTrusted | typeof ClassBasic;
 /**
  * Device is what an app or login runs on, set in its settings (PUT /v1/internal/me/device, ir apps
  * device): a computer, the default, a laptop, a phone, or none shown (no badge).
@@ -959,7 +967,7 @@ export interface PendingInvite {
 /**
  * Apps is GET /v1/internal/apps (ir apps): the host first, ir_web (with a public origin), the apps; the
  * logins of ir_web; the invites not taken. Public (draft 二「消息」): any caller gets the apps
- * (names, types, avatars, online, computers) and the approved logins; their perms and
+ * (names, types, avatars, online, computers) and the approved logins; their classes and
  * usage, the logins waiting and the invites only one that manages (Full).
  */
 export interface Apps {
@@ -985,20 +993,26 @@ export interface Me {
    */
   named?: boolean;
   web?: boolean; // a login of ir_web
+  /**
+   * Trusted: it sees every channel and manages (docs/api.md "身份"); the host always.
+   */
+  trusted?: boolean;
   usedToday: number /* int64 */;
   device?: Device;
   public: boolean; // a public origin is set: passkeys are on
 }
 /**
- * NewInvite asks for a slot for a new login of ir_web. An agent's goes to a confirmation that one
- * who may approve (or the host) allows.
+ * NewInvite asks for a slot for a new login of ir_web, a trusted one. An agent's goes to a
+ * confirmation that a trusted person (or the host) allows.
  */
 export interface NewInvite {
   name?: string;
-  /**
-   * Perms: what the login that takes it may use (nil: all); set as the slot is made.
-   */
-  perms?: Perms;
+}
+/**
+ * AppTrust is PUT /v1/internal/apps/{id}/trusted: the app (and its logins) trusted or not.
+ */
+export interface AppTrust {
+  trusted: boolean;
 }
 /**
  * Invite is a new invite of ir_web. URL holds the secret: only a login of ir_web (or a person's
@@ -1022,24 +1036,11 @@ export interface Token {
   token?: string;
 }
 /**
- * Perms is what an app or login asks for or is given (0.2 "权限"): the agents it may use and the
- * places it may use, each ["*"] for all. Claude is an agent like the others.
- */
-export interface Perms {
-  agents: string[];
-  scope: string[];
-}
-/**
- * PermsAll is the word for all in Perms' lists.
- */
-export const PermsAll = "*";
-/**
  * NeedKind is what a Need waits for a person to decide.
  */
 export type NeedKind = string;
 export const NeedAppJoin: NeedKind = "app_join"; // an app asks to pair
 export const NeedAppUpdate: NeedKind = "app_update"; // an app asks to pair by the name of one there: a new TOKEN for it
-export const NeedAppChange: NeedKind = "app_change"; // an app asks for other permissions
 export const NeedLoginJoin: NeedKind = "login_join"; // a login an app spoke as the first time
 export const NeedInvite: NeedKind = "invite"; // an agent's ir invite
 export const NeedSecretSet: NeedKind = "secret_set"; // an agent's ir secret set: a person types the value
@@ -1057,14 +1058,14 @@ export const NeedAsk: NeedKind = "ask";
 /**
  * Need is what waits for a person (docs/next/k_glossary.md "需要"): an app's or a login's request,
  * or what an agent's ir asked for that only a person may give. It waits in the carried state
- * "needs" till the host or a login of ir_web that may approve answers it. No secrets.
+ * "needs" till the host or a trusted login of ir_web answers it. No secrets.
  */
 export interface Need {
   id: string;
   kind: NeedKind;
   /**
    * Name: the invite's name; secret_set: the secret's; app_join: the name the app asks for;
-   * app_update, app_change: the app's; login_join: the login's.
+   * app_update: the app's; login_join: the login's.
    */
   name?: string;
   asker: string; // who asked (the app or login, or 主机)
@@ -1098,15 +1099,9 @@ export interface Need {
   path?: string;
   /**
    * App: app_update, the app by that name now (its system, last seen, whether online: an update
-   * while it is online may be someone else's); app_change, login_join: the app asking.
+   * while it is online may be someone else's); login_join: the app asking.
    */
   app?: App;
-  /**
-   * Wants: app_join, app_change: what it asks for; the answer may give less, never more.
-   * app_change: Has, what it has now.
-   */
-  wants?: Perms;
-  has?: Perms;
   /**
    * Login: login_join, the login's ID within App.
    */
@@ -1153,10 +1148,6 @@ export interface NeedAnswer {
    */
   name?: string;
   /**
-   * Perms: app_join, app_change, what it gets: within Need.Wants. nil: as asked.
-   */
-  perms?: Perms;
-  /**
    * AgentsOff: app_join, the agents it carries (Need.Pair's) turned off there from the start.
    */
   agentsOff?: string[];
@@ -1166,9 +1157,8 @@ export interface NeedAnswer {
  * what it is shown as, and what it wants. An executor (ir join) says its machine too. Shell is
  * what it means to say in its hello (Computer's), so the card tells whether command lines would run
  * there; an older one says NoShell and AgentShell instead (shell: AgentShell without NoShell),
- * which the Iridium turns into Shell. Home and MachineID, as its hello will say them: one with
- * agents gets its home as its scope unless it asks for another (decision 17); one on the host
- * (its MachineID the host's) carries none.
+ * which the Iridium turns into Shell. Home and MachineID, as its hello will say them: one on the
+ * host (its MachineID the host's) carries no agents.
  */
 export interface PairRequest {
   name: string;
@@ -1182,7 +1172,6 @@ export interface PairRequest {
   agentShell?: boolean;
   home?: string;
   machineId?: string;
-  wants?: Perms; // nil: all; one carrying agents, its home
   /**
    * Login: the login it speaks as (Satori-User-ID), approved with it; nil: none (ir join).
    */

@@ -5,12 +5,9 @@ import (
 	"io"
 	"net/http"
 	"os"
-	"slices"
 	"sync"
 	"time"
 
-	"github.com/kumoSleeping/iridium/internal/access"
-	"github.com/kumoSleeping/iridium/internal/api"
 	"github.com/kumoSleeping/iridium/internal/files"
 	"github.com/kumoSleeping/iridium/internal/gate"
 	"github.com/kumoSleeping/iridium/internal/pathsafe"
@@ -21,28 +18,10 @@ import (
 // browseTimeout caps one remote list, stat or read call for the web file browser.
 const browseTimeout = 20 * time.Second
 
-// browserScope is the login's allowed roots on app, nil when the whole computer is in scope, or
-// access.Denied when the computer is out of scope.
+// browserScope is the roots the caller may browse on app: nil, the whole computer, for one
+// trusted; access.Denied for anyone else (docs/api.md "身份": no scopes).
 func (s *Server) browserScope(c caller, app string) ([]string, error) {
-	p := s.permsFor(c)
-	if slices.Contains(p.Scope, api.PermsAll) {
-		return nil, nil
-	}
-	var roots []string
-	for _, place := range p.Scope {
-		at, root := s.parsePlace(place)
-		if at != app {
-			continue
-		}
-		if root == "" {
-			return nil, nil
-		}
-		roots = append(roots, root)
-	}
-	if len(roots) == 0 {
-		return nil, &access.Denied{Reason: "this computer is out of this login's scope"}
-	}
-	return roots, nil
+	return nil, s.needTrust(c)
 }
 
 // browserLocation is a resolved web file-browser target: the computer (nil for the host), its
