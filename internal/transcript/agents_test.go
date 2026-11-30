@@ -178,3 +178,16 @@ func TestFindAgents(t *testing.T) {
 		t.Errorf("pi: %q %v", got, err)
 	}
 }
+
+// A pi answer stopped by an interrupt is marked so in its record (otae-c, 2026-11-30).
+func TestPiAborted(t *testing.T) {
+	line := []byte(`{"type":"message","id":"a","timestamp":"2026-11-10T01:23:42.423Z","message":{"role":"assistant","content":[{"type":"text","text":"half"}],"stopReason":"aborted"}}`)
+	b := piBlocks(0, line, -1, nil)
+	if len(b) != 2 || b[0].Kind != api.BlockKindAssistant || b[1].Event != api.SystemEventInterrupted {
+		t.Errorf("%+v", b)
+	}
+	line = []byte(`{"type":"message","id":"a","timestamp":"2026-11-10T01:23:42.423Z","message":{"role":"assistant","content":[{"type":"text","text":"done"}],"stopReason":"stop"}}`)
+	if b := piBlocks(0, line, -1, nil); len(b) != 1 {
+		t.Errorf("%+v", b)
+	}
+}

@@ -36,6 +36,7 @@ type piLine struct {
 		Content    json.RawMessage `json:"content"`
 		ToolCallID string          `json:"toolCallId"`
 		IsError    bool            `json:"isError"`
+		StopReason string          `json:"stopReason"` // an assistant's: "aborted" a stop
 		Command    string          `json:"command"`
 		Output     string          `json:"output"`
 		ExitCode   *int            `json:"exitCode"`
@@ -147,6 +148,10 @@ func piBlocks(off int64, raw []byte, max int, sources Sources) []api.Block {
 				text, n := clip(input, max)
 				add(api.Block{Kind: api.BlockKindTool, ID: i.ID, Name: i.Name, Input: text, Length: n})
 			}
+		}
+		// Stopped while it wrote (an interrupt): marked, as the other agents' records are.
+		if m.StopReason == "aborted" {
+			add(api.Block{Kind: api.BlockKindSystem, Event: api.SystemEventInterrupted})
 		}
 	case "toolResult":
 		all := joined(m.Content)
