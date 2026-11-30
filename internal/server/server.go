@@ -719,7 +719,7 @@ func (s *Server) stateKeys(c caller, keys []string) (carried []string, ignored [
 		switch {
 		case !stateKey.MatchString(k):
 			ignored = append(ignored, api.StateEvent{Key: k, Ignored: "unknown"})
-		case (k == "needs" || k == "pairing" || k == "public") && !s.panel(c):
+		case (k == "pairing" || k == "public") && !s.panel(c), k == "needs" && !s.watchesNeeds(c):
 			ignored = append(ignored, api.StateEvent{Key: k, Ignored: "forbidden"})
 		case !slices.Contains(carried, k):
 			carried = append(carried, k)

@@ -355,7 +355,7 @@ func (s *Server) checkSend(c caller, id string) error {
 // mayWatch checks the states an event stream asks for. It has answered when false.
 func (s *Server) mayWatch(w http.ResponseWriter, c caller, keys []string) bool {
 	for _, k := range keys {
-		if (k == "needs" || k == "pairing" || k == "public") && !s.panel(c) {
+		if (k == "pairing" || k == "public") && !s.panel(c) || k == "needs" && !s.watchesNeeds(c) {
 			return forbid(w, errors.New("only a person on ir_web or at the host sees what waits for one"))
 		}
 	}

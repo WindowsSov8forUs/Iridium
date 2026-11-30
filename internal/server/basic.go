@@ -508,3 +508,7 @@ func (s *Server) draftToldIn(c caller, id string) bool {
 	ch := s.workingFor(id)
 	return ch != "" && ch != id && s.ch != nil && s.ch.Speaks(ch, id) && s.entersHere(c, ch)
 }
+
+// watchesNeeds: c's stream carries "needs": a person who manages (all of them, needsFor), or one
+// not trusted (its own turns' questions alone, needsFor). Not a trusted app's.
+func (s *Server) watchesNeeds(c caller) bool { return s.panel(c) || !s.trusted(c) && !c.byAgent() }

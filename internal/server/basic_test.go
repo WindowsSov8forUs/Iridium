@@ -440,7 +440,7 @@ func TestBasicLists(t *testing.T) {
 }
 
 // The states and drafts a basic login is carried are A's alone: the list, a session's, its
-// reads, who is looking; no needs, no draft of an agent at work; it is not counted looking at B.
+// reads, who is looking; no one else's needs, no draft of an agent at work; it is not counted looking at B.
 func TestBasicStream(t *testing.T) {
 	t.Parallel()
 	w := newTrustWorld(t)
@@ -494,8 +494,8 @@ func TestBasicStream(t *testing.T) {
 	if got["session:"+w.a] == "null" || got["session:"+w.a] == "" {
 		t.Errorf("its channel's state: %q", got["session:"+w.a])
 	}
-	if got["needs"] != "ignored:forbidden" {
-		t.Errorf("needs: %s", got["needs"])
+	if got["needs"] != `{"pending":[]}` {
+		t.Errorf("needs, none of its own: %s", got["needs"])
 	}
 	_ = session.ErrNotFound
 }
@@ -661,5 +661,52 @@ func TestBasicDrafts(t *testing.T) {
 	s.handed.notice(session.Notice{Session: w.helperA, Kind: session.NoticeTurnEnd})
 	if f(api.DraftEvent{Session: w.helperA, Proc: 9, N: 4, Text: "x"}) {
 		t.Error("its turn over")
+	}
+}
+
+// A basic login's stream carries "needs", as GET needs gives them to it: the questions of turns
+// it started, nothing else (no pairing, no one else's ask).
+func TestBasicNeedsStream(t *testing.T) {
+	t.Parallel()
+	w := newTrustWorld(t)
+	l := w.l
+	ws := l.satoriDial(http.Header{"Authorization": {"Bearer " + w.webTok}, HeaderLogin: {w.guest}, satori.HeaderPlatform: {gate.WebApp}})
+	ws.send(satori.OpIdentify, satori.Identify{})
+	if op, err := ws.read(nil); op != satori.OpReady || err != nil {
+		t.Fatalf("READY: %d %v", op, err)
+	}
+	ws.send(satori.OpWatch, map[string]any{"keys": []string{"needs"}})
+	// Others' needs: a pairing, the host's question to C's agent.
+	if code, _ := w.do('H', "POST", "/v1/internal/pair", []byte(`{"name":"newbot"}`), ""); code != 200 {
+		t.Fatalf("pair: %d", code)
+	}
+	w.sat('H', "message.create", map[string]any{"channel_id": w.c, "content": "@" + l.s.ch.Nick(w.helperC) + " please QUESTION"}, nil)
+	// Its own.
+	w.sat('B', "message.create", map[string]any{"channel_id": w.a, "content": "@" + l.s.ch.Nick(w.helperA) + " please QUESTION"}, nil)
+	for {
+		var body satori.State
+		op, err := ws.read(&body)
+		if err != nil {
+			t.Fatalf("no needs with its question: %v", err)
+		}
+		var st api.StateEvent
+		json.Unmarshal(body.Data, &st)
+		if op != satori.OpState || body.Type != "state" || st.Key != "needs" {
+			continue
+		}
+		if st.Ignored != "" {
+			t.Fatalf("needs %s", st.Ignored)
+		}
+		b, _ := json.Marshal(st.Value)
+		var ns api.Needs
+		json.Unmarshal(b, &ns)
+		for _, n := range ns.Pending {
+			if n.Kind != api.NeedAsk || n.Session != w.helperA || n.Card == nil || n.Card.Kind != "question" {
+				t.Fatalf("a need not its own: %+v", n)
+			}
+		}
+		if len(ns.Pending) == 1 {
+			break
+		}
 	}
 }
