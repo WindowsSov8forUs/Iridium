@@ -93,7 +93,8 @@ type Copy struct {
 	From string `json:"from"`
 	To   string `json:"to"`
 	// FromMachine, ToMachine: that side is at another machine's executor (a Bot's ID or name),
-	// its path as that machine writes it; "": this one. Written there whole, so at most 4 MB.
+	// its path as that machine writes it; "": this one. Written there in pieces; to an executor
+	// from before that (no wire.CapWritePart), whole, at most 4 MB.
 	FromMachine string `json:"fromMachine,omitempty"`
 	ToMachine   string `json:"toMachine,omitempty"`
 }

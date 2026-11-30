@@ -113,6 +113,10 @@ const (
 	CapGrant    = "grant"
 	CapPersonas = "agent.personas"
 	CapPersona  = "session.persona"
+	// CapWritePart: fs.write.part, fs.write.done and fs.write.drop (WritePartParams): a file
+	// written in pieces of at most MaxRead to a part beside its place, put there whole as it is
+	// done; else one fs.write, its frame within MaxFrame (at most 4 MB).
+	CapWritePart = "fs.write.part"
 )
 
 // AgentInfo is an agent installed there and how to start it. Argv is the program part, to which
@@ -273,6 +277,19 @@ type WriteFileParams struct {
 	Data    []byte `json:"data"`
 	SHA256  string `json:"sha256"`
 	Replace bool   `json:"replace"`
+}
+
+// WritePartParams: fs.write.part, Data written at Offset (the part's size so far: 0 begins it
+// anew) of the part Upload (an ID this side makes, 16 to 64 hex digits) of the file at Path;
+// fs.write.done, the part checked against SHA256 (the whole file's) and put at Path, never over a
+// file unless Replace; fs.write.drop, the part removed.
+type WritePartParams struct {
+	Path    string `json:"path"`
+	Upload  string `json:"upload"`
+	Offset  int64  `json:"offset,omitempty"`
+	Data    []byte `json:"data,omitempty"`
+	SHA256  string `json:"sha256,omitempty"`
+	Replace bool   `json:"replace,omitempty"`
 }
 
 // MaxRead is the most one fs.read returns.

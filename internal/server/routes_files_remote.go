@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -18,8 +19,8 @@ import (
 	"github.com/kumoSleeping/iridium/internal/remote/wire"
 )
 
-// remoteWriteMax is the most a copy writes at another machine: in one fs.write, its frame within
-// wire.MaxFrame in base64.
+// remoteWriteMax is the most a copy writes at a machine whose executor writes no file in pieces
+// (one from before wire.CapWritePart): in one fs.write, its frame within wire.MaxFrame in base64.
 const remoteWriteMax = 4 << 20
 
 // listAt is GET /v1/internal/files?machine=: one level of a folder at another machine, its own path.
@@ -83,8 +84,9 @@ func (sd side) base(p string) string {
 }
 
 // copyAcross is POST /v1/internal/files/copy with a side at another machine: the file read in pieces,
-// written beside its place and linked in here, or whole there (at most remoteWriteMax); never over
-// a file; to may be a directory, which takes from's name. The same lines as copyFile.
+// written beside its place and linked in, here or there (an executor from before
+// wire.CapWritePart: whole, at most remoteWriteMax); never over a file; to may be a directory,
+// which takes from's name. The same lines as copyFile.
 func (s *Server) copyAcross(w http.ResponseWriter, r *http.Request, req api.Copy) {
 	ctx := r.Context()
 	from, to := side{path: req.From}, side{path: req.To}
@@ -134,7 +136,7 @@ func (s *Server) copyAcross(w http.ResponseWriter, r *http.Request, req api.Copy
 		}
 		size = st.Size
 	}
-	if to.mc != nil && size > remoteWriteMax {
+	if to.mc != nil && !to.mc.Has(wire.CapWritePart) && size > remoteWriteMax {
 		fail(w, http.StatusRequestEntityTooLarge, fmt.Sprintf("%d bytes: to another machine at most %d for now", size, remoteWriteMax))
 		return
 	}
@@ -173,7 +175,7 @@ func (s *Server) copyAcross(w http.ResponseWriter, r *http.Request, req api.Copy
 	res, err := copyPieces(ctx, from, to, size, func(done int64) {
 		_ = enc.Encode(api.CopyProgress{Done: done, Size: size})
 		_ = rc.Flush()
-	})
+	}, s.copyPiece)
 	if err != nil {
 		res = api.CopyProgress{Error: err.Error()}
 	}
@@ -181,8 +183,12 @@ func (s *Server) copyAcross(w http.ResponseWriter, r *http.Request, req api.Copy
 }
 
 // copyPieces reads from in wire.MaxRead pieces into to, telling progress at most four times a
-// second; the last line's path, size and sha256.
-func copyPieces(ctx context.Context, from, to side, size int64, progress func(int64)) (api.CopyProgress, error) {
+// second; the last line's path, size and sha256. To a machine that writes in pieces
+// (wire.CapWritePart) each piece goes as it is read, to a part beside the place, put there once
+// whole and checked; cut off, the part is dropped and nothing is at the place. To one from before,
+// the whole file in one fs.write (at most remoteWriteMax). piece, when set, is told each piece
+// written (tests).
+func copyPieces(ctx context.Context, from, to side, size int64, progress, piece func(int64)) (res api.CopyProgress, err error) {
 	var src io.ReaderAt
 	if from.mc == nil {
 		f, err := os.Open(from.path)
@@ -193,7 +199,8 @@ func copyPieces(ctx context.Context, from, to side, size int64, progress func(in
 		src = f
 	}
 	var dst io.Writer
-	var buf []byte // for a target there: written whole at the end
+	var buf []byte    // for a target there with no pieces: written whole at the end
+	var upload string // for one that takes pieces: the part's ID
 	var tmp *os.File
 	if to.mc == nil {
 		f, err := os.CreateTemp(filepath.Dir(to.path), ".ir-copy-*")
@@ -203,6 +210,34 @@ func copyPieces(ctx context.Context, from, to side, size int64, progress func(in
 		tmp = f
 		defer func() { tmp.Close(); os.Remove(tmp.Name()) }()
 		dst = f
+	} else if to.mc.Has(wire.CapWritePart) {
+		raw := make([]byte, 16)
+		_, _ = rand.Read(raw)
+		upload = hex.EncodeToString(raw)
+		var at int64
+		dst = writerFunc(func(p []byte) (int, error) {
+			// A piece is sent whole whatever the request does: a write cut off midway closes the
+			// executor's connection (and every session over it); a request gone ends the copy
+			// between pieces.
+			if err := ctx.Err(); err != nil {
+				return 0, err
+			}
+			c, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
+			defer cancel()
+			if err := to.mc.WritePart(c, to.path, upload, at, p); err != nil {
+				return 0, err
+			}
+			at += int64(len(p))
+			return len(p), nil
+		})
+		defer func() {
+			if err != nil {
+				// Given up (cut off too): its part goes, whatever the request's context.
+				c, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+				_ = to.mc.WriteDrop(c, to.path, upload)
+				cancel()
+			}
+		}()
 	} else {
 		dst = writerFunc(func(p []byte) (int, error) { buf = append(buf, p...); return len(p), nil })
 	}
@@ -233,6 +268,9 @@ func copyPieces(ctx context.Context, from, to side, size int64, progress func(in
 		}
 		h.Write(b)
 		done += int64(len(b))
+		if piece != nil {
+			piece(done)
+		}
 		if time.Since(last) >= 250*time.Millisecond {
 			progress(done)
 			last = time.Now()
@@ -245,8 +283,18 @@ func copyPieces(ctx context.Context, from, to side, size int64, progress func(in
 		if err := os.Link(tmp.Name(), to.path); err != nil { // never over a file
 			return api.CopyProgress{}, err
 		}
-	} else if err := to.mc.WriteFile(ctx, to.path, buf, false); err != nil {
-		return api.CopyProgress{}, err
+	} else {
+		// As a piece is: never cut off midway (above).
+		c, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
+		defer cancel()
+		if upload != "" {
+			err = to.mc.WriteDone(c, to.path, upload, hex.EncodeToString(h.Sum(nil)), false)
+		} else {
+			err = to.mc.WriteFile(c, to.path, buf, false)
+		}
+		if err != nil {
+			return api.CopyProgress{}, err
+		}
 	}
 	return api.CopyProgress{Done: done, Size: done, Path: to.path, Sha256: hex.EncodeToString(h.Sum(nil))}, nil
 }

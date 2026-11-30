@@ -62,10 +62,12 @@ type Options struct {
 	// MachineID is what the hello says of this computer (wire.Hello.MachineID); "":
 	// machineid.Hash().
 	MachineID string
-	// NoRun: it says no run in its caps, as an older executor (tests).
-	NoRun   bool
-	Env     []string // nil: os.Environ(); the hello gives it without secrets (helloEnv)
-	Program string   // what the hello says it is; "": iridium-executor
+	// NoRun: it says no run in its caps, as an older executor (tests). NoWritePart: no
+	// fs.write.part, as one from before it (tests).
+	NoRun       bool
+	NoWritePart bool
+	Env         []string // nil: os.Environ(); the hello gives it without secrets (helloEnv)
+	Program     string   // what the hello says it is; "": iridium-executor
 	// IR: an ir program (this binary) for the agents started with their session's own TOKEN: linked
 	// as <State>/bin/ir, first on their PATH (docs/exec.md "远端的 ir"). "": none.
 	IR string
@@ -287,6 +289,9 @@ func (e *Executor) hello() wire.Hello {
 	if e.o.NoRun {
 		caps = []string{wire.CapGrant}
 	}
+	if !e.o.NoWritePart {
+		caps = append(caps, wire.CapWritePart)
+	}
 	e.mu.Lock()
 	shell, roots := e.shell, slices.Clone(e.roots)
 	var agents []wire.AgentInfo
@@ -413,6 +418,7 @@ func bad(format string, a ...any) error {
 func (e *Executor) handle(ctx context.Context, method string, params json.RawMessage) (any, error) {
 	var p struct {
 		Hold, Path, Line, Cwd, SHA256 string
+		Upload                        string
 		Seq, From, Offset, Length     int64
 		Head                          int
 		Argv, Env, Scope              []string
@@ -483,6 +489,12 @@ func (e *Executor) handle(ctx context.Context, method string, params json.RawMes
 		return e.read(p.Path, p.Offset, p.Length, read)
 	case "fs.write":
 		return struct{}{}, e.write(p.Path, p.Data, p.SHA256, p.Replace)
+	case "fs.write.part":
+		return struct{}{}, e.writePart(p.Path, p.Upload, p.Offset, p.Data)
+	case "fs.write.done":
+		return struct{}{}, e.writeDone(p.Path, p.Upload, p.SHA256, p.Replace)
+	case "fs.write.drop":
+		return struct{}{}, e.writeDrop(p.Path, p.Upload)
 	case "fs.mkdir":
 		path, err := e.allowed(p.Path)
 		if err != nil {
@@ -1082,6 +1094,117 @@ func (e *Executor) write(path string, data []byte, sum string, replace bool) err
 		return err
 	}
 	return os.Rename(tmp, p)
+}
+
+// partOf is the part of upload for the file at p (wire.CapWritePart): beside it, hidden, so a
+// copy cut off midway leaves nothing at p's name.
+func partOf(p, upload string) (string, error) {
+	if len(upload) < 16 || len(upload) > 64 || strings.Trim(upload, "0123456789abcdef") != "" {
+		return "", bad("upload: not an id")
+	}
+	return filepath.Join(filepath.Dir(p), "."+filepath.Base(p)+"."+upload+".part"), nil
+}
+
+// writePart writes data at offset of the part of upload for path: offset 0 begins it anew, any
+// other must be its size so far (a piece lost or sent twice is refused, not written out of place).
+func (e *Executor) writePart(path, upload string, offset int64, data []byte) error {
+	p, err := e.allowed(path)
+	if err != nil {
+		return err
+	}
+	part, err := partOf(p, upload)
+	if err != nil {
+		return err
+	}
+	if len(data) > wire.MaxRead {
+		return bad("a piece of %d bytes, more than %d", len(data), wire.MaxRead)
+	}
+	flag := os.O_WRONLY
+	if offset == 0 {
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			return mkdirError(err)
+		}
+		flag |= os.O_CREATE | os.O_TRUNC
+	}
+	f, err := os.OpenFile(part, flag, 0o600)
+	if errors.Is(err, fs.ErrNotExist) {
+		return bad("no part of %s begun", path)
+	}
+	if err != nil {
+		return mkdirError(err)
+	}
+	defer f.Close()
+	if st, err := f.Stat(); err != nil {
+		return err
+	} else if st.Size() != offset {
+		return bad("the part of %s is %d bytes, not %d", path, st.Size(), offset)
+	}
+	if _, err := f.WriteAt(data, offset); err != nil {
+		return err
+	}
+	return f.Close()
+}
+
+// writeDone puts the part of upload at path once its sha256 is sum: never over a file unless
+// replace (linked in, as a copy here is; where links are not had, moved after a look).
+func (e *Executor) writeDone(path, upload, sum string, replace bool) error {
+	p, err := e.allowed(path)
+	if err != nil {
+		return err
+	}
+	part, err := partOf(p, upload)
+	if err != nil {
+		return err
+	}
+	f, err := os.Open(part)
+	if errors.Is(err, fs.ErrNotExist) {
+		return bad("no part of %s begun", path)
+	}
+	if err != nil {
+		return err
+	}
+	h := sha256.New()
+	_, err = io.Copy(h, f)
+	f.Close()
+	if err != nil {
+		return err
+	}
+	if hex.EncodeToString(h.Sum(nil)) != sum {
+		os.Remove(part)
+		return bad("sha256 does not match")
+	}
+	if replace {
+		return os.Rename(part, p)
+	}
+	err = os.Link(part, p)
+	switch {
+	case err == nil:
+		return os.Remove(part)
+	case errors.Is(err, fs.ErrExist):
+		os.Remove(part)
+		return &wire.Error{Code: wire.CodeExists, Message: path}
+	}
+	if _, err := os.Lstat(p); err == nil {
+		os.Remove(part)
+		return &wire.Error{Code: wire.CodeExists, Message: path}
+	}
+	return os.Rename(part, p)
+}
+
+// writeDrop removes the part of upload for path (a copy given up).
+func (e *Executor) writeDrop(path, upload string) error {
+	p, err := e.allowed(path)
+	if err != nil {
+		return err
+	}
+	part, err := partOf(p, upload)
+	if err != nil {
+		return err
+	}
+	if err := os.Remove(part); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	return nil
 }
 
 // ---- helpers ----

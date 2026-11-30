@@ -49,6 +49,8 @@ type Server struct {
 	// choosing: the kinds whose choices are being asked for behind a reply (agentChoices), by
 	// choicesKey.
 	choosing sync.Map
+	// copyPiece, when set (tests), is told each piece a copy across machines wrote (copyPieces).
+	copyPiece func(done int64)
 
 	cfg config.Config
 	m   *session.Manager

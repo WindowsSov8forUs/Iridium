@@ -1961,7 +1961,8 @@ export interface Copy {
   to: string;
   /**
    * FromMachine, ToMachine: that side is at another machine's executor (a Bot's ID or name),
-   * its path as that machine writes it; "": this one. Written there whole, so at most 4 MB.
+   * its path as that machine writes it; "": this one. Written there in pieces; to an executor
+   * from before that (no wire.CapWritePart), whole, at most 4 MB.
    */
   fromMachine?: string;
   toMachine?: string;

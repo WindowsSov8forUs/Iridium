@@ -120,6 +120,21 @@ func (m *Machine) WriteFile(ctx context.Context, path string, data []byte, repla
 	return m.Call(ctx, "fs.write", wire.WriteFileParams{Path: path, Data: data, SHA256: hex.EncodeToString(sum[:]), Replace: replace}, nil)
 }
 
+// WritePart writes data at offset of the part upload of path there (wire.CapWritePart: Has it
+// first); WriteDone puts the part at path once its sha256 is sum, never over a file unless
+// replace; WriteDrop removes it.
+func (m *Machine) WritePart(ctx context.Context, path, upload string, offset int64, data []byte) error {
+	return m.Call(ctx, "fs.write.part", wire.WritePartParams{Path: path, Upload: upload, Offset: offset, Data: data}, nil)
+}
+
+func (m *Machine) WriteDone(ctx context.Context, path, upload, sum string, replace bool) error {
+	return m.Call(ctx, "fs.write.done", wire.WritePartParams{Path: path, Upload: upload, SHA256: sum, Replace: replace}, nil)
+}
+
+func (m *Machine) WriteDrop(ctx context.Context, path, upload string) error {
+	return m.Call(ctx, "fs.write.drop", wire.WritePartParams{Path: path, Upload: upload}, nil)
+}
+
 func (m *Machine) Mkdir(ctx context.Context, path string) error {
 	return m.Call(ctx, "fs.mkdir", wire.PathParams{Path: path}, nil)
 }
