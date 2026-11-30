@@ -350,3 +350,30 @@ func TestTriggersOf(t *testing.T) {
 		}
 	}
 }
+
+// A message taken back as a channel's messages are given (Given) is never stamped before a giving
+// that did not see it: the taking back is whole (stamped and written) while no giving looks, and
+// the giving after it sees it.
+func TestRecallWhileGiven(t *testing.T) {
+	s, _, _ := rig(t)
+	m, _, err := s.Say(Message{ChannelMessage: store.ChannelMessage{Channel: "c", Kind: KindUser, Author: "u", Text: "secret"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var before int64
+	s.Given(func(at int64) { before = at })
+	s.recalling = func() {
+		if s.rmu.TryRLock() {
+			s.rmu.RUnlock()
+			t.Error("a giving could look while a message was being taken back")
+		}
+	}
+	if _, err := s.Recall("c", m.Seq, "someone"); err != nil {
+		t.Fatal(err)
+	}
+	s.Given(func(at int64) {
+		if rs := s.Recalls("c", before-1); len(rs) != 1 || rs[0].Seq != m.Seq || rs[0].At < before || rs[0].At > at {
+			t.Errorf("taken back, as the next giving sees it: %+v (given before at %d, now at %d)", rs, before, at)
+		}
+	})
+}

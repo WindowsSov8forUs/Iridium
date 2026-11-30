@@ -2801,9 +2801,10 @@ func (s *Server) deliverAs(ctx context.Context, ch, to string, seq int64, said, 
 	}
 	// What it was given and was taken back since it was last given something here. This giving is
 	// of now, as they are looked for: stamped once its words were made, one taken back between was
-	// before it, and never told (TestReactionsAndRecall failed three times in ten of it).
-	givenAt := time.Now().UnixMilli()
-	cc.Recalled = s.recalledFor(to, ch, me.Seen)
+	// before it, and never told (TestReactionsAndRecall failed three times in ten of it). Stamped
+	// and looked for as one (channel.Given): one taken back meanwhile is seen now or stamped after.
+	var givenAt int64
+	s.ch.Given(func(at int64) { givenAt, cc.Recalled = at, s.recalledFor(to, ch, me.Seen) })
 	var line int64 // where its record is as it is given this
 	if st, err := s.m.State(to); err == nil {
 		line = st.End

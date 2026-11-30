@@ -377,6 +377,12 @@ type Service struct {
 
 	jmu sync.Mutex // one agent joins at a time (Join)
 
+	// rmu: a message taken back (Recall) whole, its time stamped and written, and the giving of a
+	// channel's messages to an agent stamped with what was taken back looked at then (Given), one
+	// at a time. recalling: tests, told in Recall as it holds rmu.
+	rmu       sync.RWMutex
+	recalling func()
+
 	// The members as written, all of them, read once and again after a change (members.go).
 	imu   sync.Mutex
 	index *index

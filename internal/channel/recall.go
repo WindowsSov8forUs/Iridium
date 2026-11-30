@@ -3,6 +3,7 @@ package channel
 import (
 	"errors"
 	"strings"
+	"time"
 	"unicode"
 	"unicode/utf8"
 
@@ -41,7 +42,12 @@ func (s *Service) Recall(channel string, seq int64, by string) (Message, error) 
 	if s.OnRecall != nil {
 		s.OnRecall(channel)
 	}
+	s.rmu.Lock()
+	if s.recalling != nil {
+		s.recalling()
+	}
 	done, err := s.st.RecallChannelMessage(channel, seq, by)
+	s.rmu.Unlock()
 	if err != nil {
 		return Message{}, err
 	}
@@ -49,6 +55,17 @@ func (s *Service) Recall(channel string, seq int64, by string) (Message, error) 
 		return Message{}, ErrNoMessage
 	}
 	return m, nil
+}
+
+// Given runs f with the time (ms) a giving of channel messages to an agent is stamped with, f
+// looking at what was taken back by then (Recalls): one taken back as it is given is either
+// written before, for f to see, or stamped after that time, to be seen the next time; never
+// stamped before it and written after f looked, seen by neither (an agent never told a message
+// it was given is gone: TestReactionsAndRecall, two runs in eighty).
+func (s *Service) Given(f func(at int64)) {
+	s.rmu.RLock()
+	defer s.rmu.RUnlock()
+	f(time.Now().UnixMilli())
 }
 
 // Recalls are the messages of channel taken back after at (ms).
