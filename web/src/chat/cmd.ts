@@ -126,7 +126,7 @@ function irApiOf(verb: string | undefined, method: string | undefined, args: str
       case "agents":
         return "ir-machines";
       case "me":
-        return sub === "perms" ? "ir-access" : "ir-profile";
+        return "ir-profile";
       case "pair":
       case "pairing":
       case "invites":
