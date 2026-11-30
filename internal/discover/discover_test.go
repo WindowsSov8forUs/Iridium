@@ -412,8 +412,8 @@ func TestClassification(t *testing.T) {
 		t.Fatal("B, still hidden, classified")
 	}
 
-	// A new session in /w/a/b/c: the outermost group holding it is A's (B's, inside A's folder and
-	// empty, is gone).
+	// A new session in /w/a/b/c: the deepest group holding it is B's (in A's folder, a group of its
+	// own: kumo, 2026-11-30).
 	newClaude := func(id, cwd string, at time.Time) {
 		dir := filepath.Join(r.home, ".claude", "projects", filepath.Base(cwd)+"-x")
 		os.MkdirAll(dir, 0o700)
@@ -428,11 +428,12 @@ func TestClassification(t *testing.T) {
 	now := time.Now().Add(time.Second)
 	newClaude(idD, "/w/a/b/c", now)
 	r.x.Scan()
-	if d, _ := r.assignment(idD); d.Workspace != wsA.ID || d.Manual {
-		t.Errorf("D in /w/a/b/c: %+v, want the outermost folder's workspace %d", d, wsA.ID)
+	if d, _ := r.assignment(idD); d.Workspace != wsB.ID || d.Manual {
+		t.Errorf("D in /w/a/b/c: %+v, want the deepest folder's workspace %d", d, wsB.ID)
 	}
-	// Then one in /w (none holds it: a group of its own, and A's and C's go into it), one started
-	// by C's session outside C's folder (its own folder's group, not C's: a group is a folder).
+	// Then one in /w (none holds it: a group of its own; A's, B's and C's stay as they are), one
+	// started by C's session outside C's folder (its own folder's group, not C's: a group is a
+	// folder).
 	newClaude(idE, "/w", now)
 	newClaude(idF, "/somewhere/else", now)
 	r.register(600, idF, "/somewhere/else")
@@ -443,9 +444,9 @@ func TestClassification(t *testing.T) {
 	for _, w := range groups {
 		at[w.Path] = w.ID
 	}
-	for _, id := range []string{idA, idC, idD, idE} {
-		if a, _ := r.assignment(id); a.Workspace == 0 || a.Workspace != at["/w"] || a.Manual {
-			t.Errorf("%s: %+v, want the group of /w (%v)", id, a, at)
+	for id, p := range map[string]string{idA: "/w/a", idC: "/w/c", idD: "/w/a/b", idE: "/w"} {
+		if a, _ := r.assignment(id); a.Workspace == 0 || a.Workspace != at[p] || a.Manual {
+			t.Errorf("%s: %+v, want the group of %s (%v)", id, a, p, at)
 		}
 	}
 	if f, _ := r.assignment(idF); f.Workspace == 0 || f.Workspace != at["/somewhere/else"] {
@@ -457,13 +458,13 @@ func TestClassification(t *testing.T) {
 	r.x.Patch(idA, api.SessionPatch{Workspace: &else_})
 	r.grow(idD)
 	r.x.Scan()
-	if d, _ := r.assignment(idD); d.Workspace != at["/w"] {
+	if d, _ := r.assignment(idD); d.Workspace != at["/w/a/b"] {
 		t.Errorf("D moved: %+v", d)
 	}
 	if a, _ := r.assignment(idA); a.Workspace != else_ || !a.Manual {
 		t.Errorf("A moved back: %+v", a)
 	}
-	if ws, _ := r.x.Workspaces(); len(ws) != 2 {
+	if ws, _ := r.x.Workspaces(); len(ws) != 5 {
 		t.Errorf("workspaces: %+v", ws)
 	}
 	r.x.publishGuilds()
@@ -475,11 +476,12 @@ func TestClassification(t *testing.T) {
 	for _, w := range carried.Guilds {
 		byPath[w.Path] = w.Name
 	}
-	if len(carried.Guilds) != 2 || byPath["/w"] != "w" || byPath["/somewhere/else"] != "else" {
+	if len(carried.Guilds) != 5 || byPath["/w"] != "w" || byPath["/w/a/b"] != "B" || byPath["/somewhere/else"] != "else" {
 		t.Errorf("carried guilds: %s", r.hub.Get("guilds"))
 	}
 	// A group moved goes there in Workspaces and the carried state; a folder marked is carried.
-	last := carried.Guilds[1].ID
+	n := len(carried.Guilds)
+	last := carried.Guilds[n-1].ID
 	if err := r.x.MoveGroup(last, 0); err != nil {
 		t.Fatal(err)
 	}
@@ -489,7 +491,7 @@ func TestClassification(t *testing.T) {
 	if err := r.x.MoveGroup(last, 9); err != nil {
 		t.Fatal(err)
 	}
-	if ws, _ := r.x.Workspaces(); ws[1].ID != last {
+	if ws, _ := r.x.Workspaces(); ws[n-1].ID != last {
 		t.Errorf("moved last: %+v", ws)
 	}
 	red, yes, key := api.Color("red"), true, 5.0
@@ -500,7 +502,7 @@ func TestClassification(t *testing.T) {
 		t.Error("a colour on a folder at another machine")
 	}
 	json.Unmarshal(r.hub.Get("guilds"), &carried)
-	if len(carried.Folders) != 1 || carried.Folders[0] != (api.FolderMark{Path: "/w/a", Color: red, Pinned: true, Order: 5}) || carried.Guilds[1].ID != last {
+	if len(carried.Folders) != 1 || carried.Folders[0] != (api.FolderMark{Path: "/w/a", Color: red, Pinned: true, Order: 5}) || carried.Guilds[n-1].ID != last {
 		t.Errorf("carried marks: %s", r.hub.Get("guilds"))
 	}
 }

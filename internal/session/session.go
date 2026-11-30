@@ -46,7 +46,7 @@ type Discovery interface {
 
 // grouper is a Discovery that puts a new session in its folder's group at once (discover.Index).
 type grouper interface {
-	GroupFor(cwd string, prefer int64) int64
+	GroupFor(cwd string) int64
 }
 
 type Options struct {

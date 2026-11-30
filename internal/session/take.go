@@ -352,23 +352,22 @@ func (m *Manager) publishStates(ids []string) {
 	}
 }
 
-// intoGroup puts a new session in its folder's group at once (plan: 新会话进调用者的工作区, if
-// the caller's holds its folder): not left in none till discovery sees its transcript.
+// intoGroup puts a new session in its folder's group at once (the deepest group holding its
+// folder): not left in none till discovery sees its transcript. Without discovery, the caller's.
 func (m *Manager) intoGroup(id, cwd, caller string) {
-	var prefer int64
-	if caller != "" {
-		prefer = m.o.Store.Overlay(caller).Workspace
-	}
 	g, ok := m.o.Discovery.(grouper)
 	if !ok {
-		if prefer != 0 {
+		if caller == "" {
+			return
+		}
+		if prefer := m.o.Store.Overlay(caller).Workspace; prefer != 0 {
 			if _, err := m.o.Store.AssignIfNew(id, prefer); err != nil {
 				m.o.Logf("session %s: %v", id, err)
 			}
 		}
 		return
 	}
-	if ws := g.GroupFor(cwd, prefer); ws != 0 {
+	if ws := g.GroupFor(cwd); ws != 0 {
 		if _, err := m.o.Store.AssignAuto(id, ws); err != nil {
 			m.o.Logf("session %s: %v", id, err)
 		}

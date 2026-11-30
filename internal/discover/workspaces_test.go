@@ -126,8 +126,8 @@ func TestLooseRemote(t *testing.T) {
 	}
 }
 
-// A session its caller starts goes in the caller's group only if that holds its folder: one at
-// another machine is grouped by its own folder there (the page hangs it under its launcher).
+// A session made is put in the deepest group holding its folder, its machine's: one at another
+// machine is grouped by its own folder there (the page hangs it under its launcher).
 func TestGroupForAcrossMachines(t *testing.T) {
 	st, err := store.Open(filepath.Join(t.TempDir(), "iridium.db"))
 	if err != nil {
@@ -137,40 +137,40 @@ func TestGroupForAcrossMachines(t *testing.T) {
 	x := New(Options{Store: st, Home: "/home/u", Logf: t.Logf})
 	remoteGroup, _ := st.CreateWorkspace("Starmod", "m:C:/Code/Starmod")
 	localGroup, _ := st.CreateWorkspace("ir", "/home/u/ir")
-	if got := x.GroupFor("/home/u/ir/web", remoteGroup); got != localGroup {
-		t.Errorf("here, from a session at m's group: %d, want %d", got, localGroup)
+	webGroup, _ := st.CreateWorkspace("web", "/home/u/ir/web")
+	if got := x.GroupFor("/home/u/ir/docs"); got != localGroup {
+		t.Errorf("here: %d, want %d", got, localGroup)
 	}
-	if got := x.GroupFor("m:C:/Code/Starmod/x", localGroup); got != remoteGroup {
-		t.Errorf("at m, from a session here: %d, want %d", got, remoteGroup)
+	if got := x.GroupFor("/home/u/ir/web/src"); got != webGroup {
+		t.Errorf("here, in a group inside another: %d, want the deepest, %d", got, webGroup)
 	}
-	if got := x.GroupFor("m:D:/x", localGroup); got == localGroup || got == remoteGroup || got == 0 {
-		t.Errorf("at m, elsewhere: %d", got)
+	if got := x.GroupFor("m:C:/Code/Starmod/x"); got != remoteGroup {
+		t.Errorf("at m: %d, want %d", got, remoteGroup)
 	}
-	if got := x.GroupFor("/srv/other", localGroup); got == localGroup || got == 0 {
-		t.Errorf("here, elsewhere than its caller's folder: %d", got)
+	if got := x.GroupFor("m:/home/u/ir/x"); got == localGroup || got == webGroup || got == 0 {
+		t.Errorf("at m, at a path a group here has: %d", got)
+	}
+	if got := x.GroupFor("/srv/other"); got == localGroup || got == 0 {
+		t.Errorf("here, elsewhere: %d", got)
 	}
 }
 
-// Groups of subfolders made before their parent's (an executor's sessions all seen at once, the
-// oldest in a subfolder) go into it, as folders there: what discovery put in them moves, a group
-// left empty is dropped; one with a session you moved there stays with it. A home folder's group
-// holds only its own, at a machine not connected too.
-func TestNest(t *testing.T) {
+// nestRig is an index of a store of its own, and a way to show it sessions at machine m (oldest
+// first, as added; put in group ws, if not 0).
+func nestRig(t *testing.T) (*Index, *store.Store, func(id, cwd string, ws int64)) {
+	t.Helper()
 	st, err := store.Open(filepath.Join(t.TempDir(), "iridium.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { st.Close() })
 	x := New(Options{Store: st, Home: "/home/u", Logf: t.Logf})
-	group := func(path string) int64 {
-		id, err := st.CreateWorkspace(filepath.Base(path), path)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return id
-	}
+	x.filed["m"] = map[string]bool{}
+	at := time.Now().Add(-time.Hour)
 	add := func(id, cwd string, ws int64) {
-		x.entries[id] = &entry{onDisk: onDisk{id: id, agent: api.AgentDsh}, glimpse: glimpse{cwd: cwd}, mtime: time.Now(), machine: "m"}
+		at = at.Add(time.Second)
+		x.entries[id] = &entry{onDisk: onDisk{id: id, agent: api.AgentDsh}, glimpse: glimpse{cwd: cwd}, mtime: at, machine: "m"}
+		x.filed["m"][id] = true
 		if _, err := st.Show(string(api.AgentDsh), id); err != nil {
 			t.Fatal(err)
 		}
@@ -180,71 +180,113 @@ func TestNest(t *testing.T) {
 			}
 		}
 	}
-	uc := group("m:C:/Code/Ds_Benchmark/UC")
-	hy4 := group("m:C:/Code/Ds_Benchmark/hy4")
-	deep := group("m:C:/Code/Ds_Benchmark/hy4/x")
-	kept := group("m:C:/Code/Ds_Benchmark/kept")
-	home := group("m:C:/Users/o")
-	docs := group("m:C:/Users/o/Documents/a")
-	bench := group("m:C:/Code/Ds_Benchmark")
-	filed := map[string]bool{}
-	for _, s := range []struct {
-		id, cwd string
-		ws      int64
-	}{
-		{"uc", `C:\Code\Ds_Benchmark\UC`, uc},
-		{"hy4", `C:\Code\Ds_Benchmark\hy4`, hy4},
-		{"deep", `C:\Code\Ds_Benchmark\hy4\x`, deep},
-		{"auto", `C:\Code\Ds_Benchmark\kept`, kept},
-		{"moved", `C:\Code\Ds_Benchmark\kept`, 0},
-		{"home", `C:\Users\o`, home},
-		{"docs", `C:\Users\o\Documents\a`, docs},
-		{"bench", `C:\Code\Ds_Benchmark`, bench},
-		{"fresh", `C:\Code\Ds_Benchmark\UC\y`, 0},
-	} {
-		add(s.id, s.cwd, s.ws)
-		filed[s.id] = true
-	}
-	x.filed["m"] = filed
-	if err := st.Move("moved", kept); err != nil {
+	return x, st, add
+}
+
+// pathsOf is where each session is, by its group's folder.
+func pathsOf(t *testing.T, st *store.Store) map[string]string {
+	t.Helper()
+	a, err := st.Assignments()
+	if err != nil {
 		t.Fatal(err)
 	}
-	x.classify()
-	a, _ := st.Assignments()
-	for _, id := range []string{"uc", "hy4", "deep", "auto", "bench", "fresh"} {
-		if a[id].Workspace != bench || a[id].Manual {
-			t.Errorf("%s: %+v, want in Ds_Benchmark's group %d", id, a[id], bench)
-		}
-	}
-	if a["moved"].Workspace != kept || !a["moved"].Manual {
-		t.Errorf("moved: %+v, want left in %d", a["moved"], kept)
-	}
-	want := map[string]int64{"home": home, "docs": docs}
-	for id, ws := range want {
-		if a[id].Workspace != ws {
-			t.Errorf("%s: %+v, want left in %d", id, a[id], ws)
-		}
-	}
 	ws, _ := st.Workspaces()
-	left := map[int64]bool{}
+	path := map[int64]string{}
 	for _, w := range ws {
-		left[w.ID] = true
+		path[w.ID] = w.Path
 	}
-	for _, id := range []int64{uc, hy4, deep} {
-		if left[id] {
-			t.Errorf("group %d left, want dropped", id)
+	out := map[string]string{}
+	for id, x := range a {
+		out[id] = path[x.Workspace]
+	}
+	return out
+}
+
+// A group in another's folder stays a group of its own, with its sessions, as the other is made
+// and as discovery looks again (kumo, 2026-11-30: B at A/B was moved into A once A was a group).
+// What lies in which is the page's. A new session goes in the deepest group holding it.
+func TestNoNest(t *testing.T) {
+	x, st, add := nestRig(t)
+	b, err := st.CreateWorkspace("B", "m:/p/A/B")
+	if err != nil {
+		t.Fatal(err)
+	}
+	add("b1", "/p/A/B", b)
+	add("b2", "/p/A/B/sub", b)
+	x.classify()
+	add("a", "/p/A", 0) // A becomes a group
+	x.classify()
+	add("deep", "/p/A/B/new", 0)
+	add("beside", "/p/A/other", 0)
+	for range 3 {
+		x.classify()
+	}
+	got := pathsOf(t, st)
+	want := map[string]string{"b1": "m:/p/A/B", "b2": "m:/p/A/B", "a": "m:/p/A", "deep": "m:/p/A/B", "beside": "m:/p/A"}
+	for id, p := range want {
+		if got[id] != p {
+			t.Errorf("%s: in %q, want %q", id, got[id], p)
 		}
 	}
-	for _, id := range []int64{kept, home, docs, bench} {
-		if !left[id] {
-			t.Errorf("group %d dropped, want left", id)
+	if _, err := st.Workspace(b); err != nil {
+		t.Errorf("B: %v, want kept", err)
+	}
+}
+
+// Groups made before (by an older Iridium, or one after another) are left as they are, those in
+// another's folder too: nothing moved, none dropped. Sessions seen at once (an executor paired)
+// make one group of the outermost folder of theirs holding the others, not one a subfolder; a
+// home folder's group holds only its own.
+func TestNoNestKept(t *testing.T) {
+	x, st, add := nestRig(t)
+	group := func(path string) int64 {
+		id, err := st.CreateWorkspace(filepath.Base(path), path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	uc := group("m:C:/Code/Ds_Benchmark/UC")
+	hy4 := group("m:C:/Code/Ds_Benchmark/hy4")
+	bench := group("m:C:/Code/Ds_Benchmark")
+	add("uc", `C:\Code\Ds_Benchmark\UC`, uc)
+	add("hy4", `C:\Code\Ds_Benchmark\hy4`, hy4)
+	add("bench", `C:\Code\Ds_Benchmark`, bench)
+	add("fresh", `C:\Code\Ds_Benchmark\UC\y`, 0)
+	x.classify()
+	got := pathsOf(t, st)
+	for id, p := range map[string]string{"uc": "m:C:/Code/Ds_Benchmark/UC", "hy4": "m:C:/Code/Ds_Benchmark/hy4", "bench": "m:C:/Code/Ds_Benchmark", "fresh": "m:C:/Code/Ds_Benchmark/UC"} {
+		if got[id] != p {
+			t.Errorf("%s: in %q, want %q", id, got[id], p)
+		}
+	}
+	for _, id := range []int64{uc, hy4, bench} {
+		if _, err := st.Workspace(id); err != nil {
+			t.Errorf("group %d: %v, want kept", id, err)
+		}
+	}
+
+	// Seen at once: the subfolders' oldest, their parent's last.
+	x, st, add = nestRig(t)
+	add("x", `D:\Work\proj\a\x`, 0)
+	add("a", `D:\Work\proj\a`, 0)
+	add("b", `D:\Work\proj\b`, 0)
+	add("proj", `D:\Work\proj`, 0)
+	add("home", `C:\Users\o`, 0)
+	add("docs", `C:\Users\o\Documents\a`, 0)
+	x.classify()
+	got = pathsOf(t, st)
+	for id, p := range map[string]string{"x": "m:D:/Work/proj", "a": "m:D:/Work/proj", "b": "m:D:/Work/proj", "proj": "m:D:/Work/proj", "home": "m:C:/Users/o", "docs": "m:C:/Users/o/Documents/a"} {
+		if got[id] != p {
+			t.Errorf("at once, %s: in %q, want %q", id, got[id], p)
 		}
 	}
 }
 
 // A group split at its folder keeps only the sessions right in it; those in its subfolders are
 // grouped again by their folders, a subfolder's in its parent's, and the split group swallows them
-// no more. One of this machine's you put in a group there stays where you put it.
+// no more. One of this machine's you put in a group there stays where you put it; a session in
+// that group's folder goes in it, the deepest.
 func TestSplitAndFollow(t *testing.T) {
 	st, err := store.Open(filepath.Join(t.TempDir(), "iridium.db"))
 	if err != nil {
@@ -273,10 +315,13 @@ func TestSplitAndFollow(t *testing.T) {
 	x.classify()
 	a, _ := st.Assignments()
 	code := a["root"].Workspace
-	for _, id := range []string{"otc", "bench", "hy4"} {
+	for _, id := range []string{"bench", "hy4"} {
 		if a[id].Workspace != code || a[id].Manual {
 			t.Errorf("%s: %+v, want in Code's group %d", id, a[id], code)
 		}
+	}
+	if a["otc"].Workspace != otc || a["otc"].Manual {
+		t.Errorf("otc: %+v, want in its folder's group %d", a["otc"], otc)
 	}
 	if a["coord"].Workspace != otc || !a["coord"].Manual {
 		t.Errorf("coord: %+v, want left in %d", a["coord"], otc)

@@ -16,17 +16,20 @@ import (
 )
 
 // classify puts each session shown for the first time in a folder group (a workspace; the
-// user, 2026-11-08: a group is only a folder), once: its launcher's, if the group's folder holds
-// it or it is the launcher's subagent; else the group of the outermost folder holding it; else a new group of its own folder. The
-// home folder and / hold only sessions right in them, so one session there does not swallow every
-// project. Hidden ones (the archive) wait for their first activity. Oldest first, so a launcher
-// seen in the same look is put somewhere before the sessions it started. A session in none
-// (made before groups were folders, or its group deleted) is put in one too, unless you moved it
-// there; so is one discovery put in a group of another machine (its executor paired again, a new
-// terminal ID: its sessions came back under it; or put with its caller's across machines, as once
-// was: the user, 2026-11-10). A dsh session in none of DSH Desktop's workspaces there (loose: its
-// 未分组) stays in none, not listed (the user, 2026-11-10). Then groups inside another's folder go
-// into it (nest).
+// user, 2026-11-08: a group is only a folder), once: a subagent its launcher's; else the group of
+// the deepest folder holding it; else a new group of its own folder, or of the outermost folder
+// of the sessions seen in this same look that holds it (an executor's sessions all seen at once
+// make one group, not one a subfolder). The home folder and / hold only sessions right in them, so
+// one session there does not swallow every project. Hidden ones (the archive) wait for their first
+// activity. Oldest first, so a launcher seen in the same look is put somewhere before the sessions
+// it started. A session in none (made before groups were folders, or its group deleted) is put in
+// one too, unless you moved it there; so is one discovery put in a group of another machine (its
+// executor paired again, a new terminal ID: its sessions came back under it; or put with its
+// caller's across machines, as once was: the user, 2026-11-10). A dsh session in none of DSH
+// Desktop's workspaces there (loose: its 未分组) stays in none, not listed (the user, 2026-11-10).
+// A group is never moved into another, nor its sessions: which group lies in which is the page's,
+// from their folders (kumo, 2026-11-30; it was stored once, a group made later swallowing those
+// already in its folder).
 func (x *Index) classify() {
 	assigned, err := x.o.Store.Assignments()
 	if err != nil {
@@ -42,7 +45,6 @@ func (x *Index) classify() {
 	if ws, err := x.o.Store.Workspaces(); err == nil {
 		roots = x.rootsOf(ws)
 	}
-	defer x.nest(roots, assigned)
 	type fresh struct {
 		id, cwd, launcher string
 		sub               bool
@@ -73,14 +75,22 @@ func (x *Index) classify() {
 	for _, n := range news {
 		ws := int64(0)
 		// A subagent goes with its parent wherever it works.
-		if a, ok := assigned[n.launcher]; ok && n.launcher != "" && a.Workspace != 0 && (n.sub || x.holds(roots[a.Workspace], n.cwd)) {
+		if a, ok := assigned[n.launcher]; ok && n.sub && n.launcher != "" && a.Workspace != 0 {
 			ws = a.Workspace
 		}
 		if ws == 0 {
-			ws = x.outer(x.groupOf(n.cwd, roots), roots)
+			ws = x.groupOf(n.cwd, roots)
 		}
 		if ws == 0 {
-			w, err := x.groupFor(n.cwd)
+			// The outermost folder of this look's sessions holding it: made before those in its
+			// subfolders are put, so they go in it.
+			dir := n.cwd
+			for _, o := range news {
+				if len(o.cwd) < len(dir) && x.holds(o.cwd, n.cwd) {
+					dir = o.cwd
+				}
+			}
+			w, err := x.groupFor(dir)
 			if err != nil {
 				x.o.Logf("discover: a group for %s: %v", n.cwd, err)
 				continue
@@ -214,80 +224,17 @@ func (x *Index) groupOf(cwd string, roots map[int64]string) int64 {
 	return best
 }
 
-// outer is the outermost group holding group id's folder: a subfolder's sessions are a folder in
-// its parent's group (the user, 2026-11-08). id itself if none does.
-func (x *Index) outer(id int64, roots map[int64]string) int64 {
-	if id == 0 {
-		return id
-	}
-	best := id
-	for ws, root := range roots {
-		if len(root) < len(roots[best]) && x.holds(root, roots[id]) {
-			best = ws
-		}
-	}
-	return best
-}
-
-// nest puts each group inside another group's folder into the outermost such: a group is
-// made for the first session seen in its folder, oldest first, so one of a subfolder may be made
-// before its parent's (an executor's sessions all seen at once). Sessions you moved stay, with
-// their group; one left empty is dropped.
-func (x *Index) nest(roots map[int64]string, assigned map[string]store.Assignment) {
-	held := map[int64]bool{} // groups a session you moved is in
-	for _, a := range assigned {
-		if a.Manual {
-			held[a.Workspace] = true
-		}
-	}
-	for id := range roots {
-		to := x.outer(id, roots)
-		if to == id {
-			continue
-		}
-		auto := false
-		for _, a := range assigned {
-			if a.Workspace == id && !a.Manual {
-				auto = true
-				break
-			}
-		}
-		if !auto && held[id] {
-			continue
-		}
-		moved, dropped, err := x.o.Store.Nest(id, to)
-		if err != nil {
-			x.o.Logf("discover: %v", err)
-			return
-		}
-		for _, s := range moved {
-			assigned[s] = store.Assignment{Workspace: to}
-		}
-		if len(moved) > 0 {
-			x.Changed(moved...)
-		}
-		if dropped {
-			delete(roots, id)
-			x.Changed()
-		}
-	}
-}
-
 // GroupFor is the group a session in cwd goes in as it is made (the session manager, before its
-// transcript is there): prefer (its caller's) if it holds cwd; else the outermost holding it; else
-// a new group of cwd. 0 if it cannot be had. One started from a session at another machine is
-// grouped by its own folder there; the page hangs it under its launcher (the user, 2026-11-10).
-func (x *Index) GroupFor(cwd string, prefer int64) int64 {
+// transcript is there): the deepest holding it; else a new group of cwd. 0 if it cannot be had.
+// One started from a session at another machine is grouped by its own folder there; the page
+// hangs it under its launcher (the user, 2026-11-10).
+func (x *Index) GroupFor(cwd string) int64 {
 	ws, err := x.o.Store.Workspaces()
 	if err != nil {
 		x.o.Logf("discover: %v", err)
 		return 0
 	}
-	roots := x.rootsOf(ws)
-	if prefer != 0 && x.holds(roots[prefer], cwd) {
-		return prefer
-	}
-	if id := x.outer(x.groupOf(cwd, roots), roots); id != 0 {
+	if id := x.groupOf(cwd, x.rootsOf(ws)); id != 0 {
 		return id
 	}
 	w, err := x.groupFor(cwd)
