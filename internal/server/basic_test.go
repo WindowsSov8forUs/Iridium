@@ -371,6 +371,30 @@ func TestUnknownOriginFailsClosed(t *testing.T) {
 	}
 }
 
+// 公网访问 through an agent's ir (docs/public.md): an agent of a trusted one's turn reads its state
+// and does nothing else to it; of a basic one's turn, not even that. Opening, closing and its
+// steps are a trusted person's in person.
+func TestPublicByAgents(t *testing.T) {
+	t.Parallel()
+	w := newTrustWorld(t)
+	l := w.l
+	in := "agent-in:" + w.helperA
+	changes := []struct{ method, path string }{{"POST", "/v1/internal/public/flow"}, {"POST", "/v1/internal/public/flow/answer"}, {"POST", "/v1/internal/public/flow/retry"}, {"DELETE", "/v1/internal/public"}, {"PUT", "/v1/internal/public"}, {"POST", "/v1/internal/public/tunnel"}}
+	for _, who := range []string{w.guest, w.kumo} {
+		l.s.noteOrigin(caller{Identity: gate.Identity{App: gate.WebApp, Login: who}}, w.helperA, "")
+		trusted := who == w.kumo
+		code := l.do(in, "GET", "/v1/internal/public", nil, nil)
+		if trusted && code != 200 || !trusted && code != 403 {
+			t.Errorf("its state read by the agent of %s's turn: %d", who, code)
+		}
+		for _, c := range changes {
+			if code := l.do(in, c.method, c.path, map[string]any{}, nil); code != 403 {
+				t.Errorf("%s %s by the agent of %s's turn: %d", c.method, c.path, who, code)
+			}
+		}
+	}
+}
+
 // A turn of a basic login uses a credential only as a trusted person allows it, each time.
 func TestBasicSecrets(t *testing.T) {
 	t.Parallel()
@@ -552,7 +576,7 @@ func TestBasicStream(t *testing.T) {
 	w := newTrustWorld(t)
 	s := w.l.s
 	c := w.basicCaller()
-	keys := []string{"list", "session:" + w.a, "session:" + w.b, "session:" + w.helperA, "context:" + w.helperA, "reads:" + w.b, "viewers:" + w.b, "needs", "faces", "ats", "unread", "prefs", "session:nosuch"}
+	keys := []string{"list", "session:" + w.a, "session:" + w.b, "session:" + w.helperA, "context:" + w.helperA, "reads:" + w.b, "viewers:" + w.b, "needs", "faces", "ats", "unread", "prefs", "public", "session:nosuch"}
 	// Its place in A and in B (as before it lost B), and the trusted one's in B.
 	for _, ch := range []string{w.a, w.b} {
 		if code := w.sat('H', "message.create", map[string]any{"channel_id": ch, "content": "one"}, nil); code != 200 {
@@ -618,6 +642,9 @@ func TestBasicStream(t *testing.T) {
 	}
 	if got["prefs"] == "" || strings.HasPrefix(got["prefs"], "ignored") {
 		t.Errorf("prefs: %q", got["prefs"])
+	}
+	if got["public"] != "ignored:forbidden" {
+		t.Errorf("public, a trusted person's: %q", got["public"])
 	}
 	_ = session.ErrNotFound
 }

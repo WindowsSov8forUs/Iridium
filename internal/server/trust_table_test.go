@@ -227,6 +227,11 @@ var trustTable = map[string]trustRow{
 	"PUT internal/settings":                         {who: "HT", skip: true},
 	"GET internal/public":                           {who: "HT"},
 	"PUT internal/public":                           {who: "H", skip: true},
+	"DELETE internal/public":                        {who: "HT"}, // a person in person; no flow here: 409 past the guard
+	"POST internal/public/flow":                     {who: "HT", body: `{"method":"url","url":"https://x.example"}`},
+	"POST internal/public/flow/answer":              {who: "HT", body: `{"host":"x"}`},
+	"POST internal/public/flow/retry":               {who: "HT"},
+	"POST internal/public/tunnel":                   {who: "H"}, // the host's own ir; no tunnel here: 409
 	"GET internal/update":                           {who: "HTBAP"},
 	"POST internal/update/check":                    {who: "HT", skip: true},
 	"POST internal/update":                          {who: "HT", skip: true},
