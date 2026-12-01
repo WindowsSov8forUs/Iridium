@@ -902,6 +902,21 @@ html[data-slicing="1"] * {
   box-shadow: var(--picked-shadow);
 }
 /* g-picked for a menu's item: its shadow within the menu's padding (--picked-in). */
+/* g-picked for a row of a list whose rows touch (the sidebar's): the paper drawn two pixels short of
+   the row above and below, so the chosen row and the one under the pointer beside it are two
+   cards with air between, not one slab with a seam (kumo, 2026-12-01). The row keeps its height. */
+@utility g-picked-row {
+  isolation: isolate;
+  &::before {
+    content: "";
+    position: absolute;
+    inset: 2px 0;
+    z-index: -1;
+    border-radius: inherit;
+    background-color: var(--picked);
+    box-shadow: var(--picked-shadow);
+  }
+}
 @utility g-picked-in {
   background-color: var(--picked);
   box-shadow: var(--picked-in);
