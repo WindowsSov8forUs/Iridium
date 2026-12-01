@@ -124,6 +124,8 @@ describe("新建子文件夹 in the menus", () => {
     vi.spyOn(api, "favorites").mockResolvedValue({ channels: [] });
     vi.spyOn(api, "apps").mockResolvedValue({ apps: [], logins: [], invites: [] });
     vi.spyOn(api, "me").mockResolvedValue({ id: "me", host: true } as never);
+    // The host's page, known before it is drawn (a basic login's list has no group rows).
+    queryClient.setQueryData(["me"], { id: "me", host: true });
     vi.spyOn(api, "workspaces").mockResolvedValue([]);
     vi.spyOn(api, "settings").mockResolvedValue({} as never);
   });
