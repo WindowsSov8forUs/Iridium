@@ -85,7 +85,7 @@ $ ir public
 邀请      ir invite
 ```
 
-- 谁能跑：开、关、换方式只有本人，在终端里（照旧，agent 不能替你跑）或网页上点。看状态（开着时的 `ir public`）agent 也能。
+- 谁能跑：开、关、换方式只有信任的人本人，在终端里（照旧，agent 不能替你跑）或网页上点。看状态（开着时的 `ir public`）信任的人发起的回合里的 agent 也能；基本登录、不信任的应用和它们回合里的 agent 不能。
 
 ## 本机窗口
 
@@ -132,7 +132,7 @@ cloudflared 由 Iridium 跑，不再装成单独的系统服务（以前 Mac 是
 
 步骤在守护进程里跑（`public.Flow`），记在状态目录的 `cloudflared/flow.json`；页面关了照样往下走，停在出错或要回答的那一步。
 
-- `GET /v1/internal/public`：`PublicState`，加了方式（`method`）、隧道在不在跑（`tunnel`）、步骤（`flow`：每一步 `key`、`state`（wait、run、ask、done、fail）、`note`；授权链接 `link`；问子域名时 `ask` 和 `domain`；自己的地址时本机地址 `local`）。事件里的 `public` 是同一份。agent 可读。
+- `GET /v1/internal/public`：`PublicState`，加了方式（`method`）、隧道在不在跑（`tunnel`）、步骤（`flow`：每一步 `key`、`state`（wait、run、ask、done、fail）、`note`；授权链接 `link`；问子域名时 `ask` 和 `domain`；自己的地址时本机地址 `local`）。事件里的 `public` 是同一份，只给信任的人本人。信任的人发起的回合里的 agent 可读（`GET`）。
 - `POST /v1/internal/public/flow {method, host?|url?}`：开始或接着做；`POST …/flow/answer {host}`：回答子域名；`POST …/flow/retry`：从停下的那一步接着做；`DELETE /v1/internal/public`：关闭。只有本人（网页上管理的登录，或主机上本人的 `ir`）。
 - 外网检查：`/_ir/health?probe=<随机串>`，检查进行中这个串有效，不管 Host 都回答 `{ok, probe, outside}`；`outside` 为否（回环或本机地址、没有转发头）就不通过。
 - 子域名撞名：用授权时拿到的令牌查 Cloudflare 的 DNS 记录，指向本机这条隧道的复用，别的不动、再问名字。关闭时删的也只是指向这条隧道的那条记录。
