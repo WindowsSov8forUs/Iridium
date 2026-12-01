@@ -99,7 +99,9 @@ func TestUnreadAcrossDevices(t *testing.T) {
 			}
 		}
 	}
-	if u, _ := unread("bob"); u != b {
+	// His place and his count as they were; the channel's end may have moved on meanwhile (an
+	// agent's work line, made as a turn of it begins, is a message too).
+	if u, _ := unread("bob"); u.Read != b.Read || u.N != b.N {
 		t.Errorf("bob's after ann read: %+v, was %+v", u, b)
 	}
 	// 全部已读: Bob's every channel at its end, his marks gone; an agent's refused.
