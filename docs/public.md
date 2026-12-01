@@ -35,6 +35,7 @@ Cloudflare：
 - **能到**，而且是 HTTPS。不通写原因：超时、不可达 502、不是 HTTPS。
 - **是这台 Iridium**：回答里带着这次的随机串。否则“不是这台 Iridium”。
 - **认得出是外来的**：Iridium 回答它把这个请求看成本机还是外来（Host 不是回环名，或带转发头）。看成本机的写“无法区分外网请求”，直接拒绝，不给“仍然开启”：否则这条管道转进来的请求会被桌面窗口那条“回环当本机”的规则（`docs/app.md`“公网下的窗口”）放过，绕过 Passkey。
+- **转发标明来源**（otae-c，2026-12-01）：再经公网地址发两次检查，Host 写成 `127.0.0.1:<端口>` 和监听的本机地址（`listen` 是具体地址时），不带转发头。哪次到了 Iridium 还被看成本机，就是保留 Host、不加头的转发器，写“转发未标明来源”（`forwarded_unmarked`），拒绝：这样的转发器后面，所有访客对限流、日志来说也都像本机。Cloudflare（Host 不对就不转）和加 `X-Forwarded-For` 的反代都能过。这一关不代替本机 cookie。
 
 检查期间还没有公网地址，网页层只认回环名字的 Host：检查的那几十秒里，只为这个地址放行 `/_ir/health`。
 
@@ -56,7 +57,7 @@ Cloudflare：
 ## 命令行
 
 ```
-ir public                                  # 关着：问方式，按步骤走；开着：地址、方式、状态
+ir public                                  # 关着：问方式，按步骤走；开着：地址、方式、状态，和一次性本机链接
 ir public cloudflare [--host ir.example.com]
 ir public url https://ir.example.com
 ir public off
@@ -66,6 +67,7 @@ ir public off
 - 终端里每一步同一行原地更新；不是终端时每步打一行。
 - 出错停在那一步，退出码非 0；再跑一次接着做。
 - 最后打地址和一行 `邀请  ir invite`，不在流程里生成邀请。
+- 开着时，本人跑（不是 agent）还打一行“本机”：本机浏览器用的一次性链接（2 分钟、一次），见“本机窗口”。
 
 ```
 $ ir public
@@ -92,7 +94,11 @@ $ ir public
 开了公网地址，本机的窗口照旧不用登录（otae-c，2026-11-30）：Host 是回环名或本机的这个地址、来源是同一地址、没有转发头的请求，就是本机自己。以前要 `public.localWindow` 这个开关，只有桌面应用开公网时写；用 `ir public` 开的没有它，窗口报 `bad_host`，重启后“此电脑”换成公网地址、没登录，像是不见了。现在规则一直生效，这个字段不再读。
 
 - 桌面应用“此电脑”永远是 `http://127.0.0.1:<端口>`（`listen` 是具体地址就用那个地址）。以前换成了公网地址的，启动时换回来；列表里另有一项同一地址的，去掉（移除一项时会连同本机一起删）。
-- 安全靠外网检查：经隧道、反代来的请求不能看起来像本机，否则检查不通过（“无法区分外网请求”）。
+- 地址和头只是必要条件（otae-c，2026-12-01）：还要本机 cookie `ir_local`。不加转发头、保留 Host 的转发器（socat、`ssh -R`、TCP 模式的 frp、没开 `forwardfor` 的 HAProxy、`proxy_set_header Host $host` 又不加 `X-Forwarded-For` 的 nginx）后面，外网的人写 `Host: 127.0.0.1` 就和本机一样，只凭地址会被当成本机、绕过 Passkey。
+- cookie 的值是状态目录里 `local-window` 文件的密钥（0600，没有就生成）。桌面应用经本机 socket 拿（`POST /v1/internal/public/local`，只给主机自己的 `ir`，agent 不行），在建页面前设好。本机的浏览器（包括 `ssh -L` 过来的）：在这台电脑上运行 `ir public`，打开它打印的“本机”链接（`/_ir/local?code=…`，2 分钟内、只能用一次；错的、用过的、过期的一律 403，不说是哪种），换到 cookie。Passkey 在回环地址上用不了（它只认公网地址），所以只有这条路。
+- 开公网地址时不换密钥：它只给过本机的人（socket、socket 给的码），带不进没当过主机的人；换了反而让正在开公网的桌面窗口掉线。删掉这个文件（下次打开网页层时）就换。
+- 没开公网地址（只本机模式）照旧不要 cookie：回环上的就是本机。在这种模式前面自己接转发器，外网的人就是本机，这是用户自己的事；要从外网用就开公网地址。
+- 外网检查还会挡住这种转发器（见“外网检查”）。
 - `listen` 设成局域网或 Tailscale 地址时，同理：从本机自己的这个地址来的才算本机，局域网里别的机器不算。
 
 ## 关闭
@@ -133,6 +139,7 @@ cloudflared 由 Iridium 跑，不再装成单独的系统服务（以前 Mac 是
 步骤在守护进程里跑（`public.Flow`），记在状态目录的 `cloudflared/flow.json`；页面关了照样往下走，停在出错或要回答的那一步。
 
 - `GET /v1/internal/public`：`PublicState`，加了方式（`method`）、隧道在不在跑（`tunnel`）、步骤（`flow`：每一步 `key`、`state`（wait、run、ask、done、fail）、`note`；授权链接 `link`；问子域名时 `ask` 和 `domain`；自己的地址时本机地址 `local`）。事件里的 `public` 是同一份，只给信任的人本人。信任的人发起的回合里的 agent 可读（`GET`）。
+- `POST /v1/internal/public/local`：本机窗口的入口（一次性链接和本机 cookie），只限主机自己的 `ir`（socket，本人），信任的网页登录也不行：经网络要本机 cookie 就又是那个洞。`GET /_ir/local?code=` 换 cookie，只在本机地址、没有转发头时答。
 - `POST /v1/internal/public/flow {method, host?|url?}`：开始或接着做；`POST …/flow/answer {host}`：回答子域名；`POST …/flow/retry`：从停下的那一步接着做；`DELETE /v1/internal/public`：关闭。只有本人（网页上管理的登录，或主机上本人的 `ir`）。
 - 外网检查：`/_ir/health?probe=<随机串>`，检查进行中这个串有效，不管 Host 都回答 `{ok, probe, outside}`；`outside` 为否（回环或本机地址、没有转发头）就不通过。
 - 子域名撞名：用授权时拿到的令牌查 Cloudflare 的 DNS 记录，指向本机这条隧道的复用，别的不动、再问名字。关闭时删的也只是指向这条隧道的那条记录。

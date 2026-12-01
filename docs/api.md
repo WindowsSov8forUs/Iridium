@@ -411,6 +411,7 @@ agent 调 `ir invite`、`ir secret set` 时秘密不进它的对话：变成一�
 | `POST /v1/internal/public/flow/answer` | `PublicAnswer` → `PublicState` | 回答问的子域名（`flow.ask`）。只有本人 |
 | `POST /v1/internal/public/flow/retry` | → `PublicState` | 从停下的那一步接着做。只有本人 |
 | `DELETE /v1/internal/public` | → `PublicState` | 关闭：清 `public.origin`；Cloudflare 的隧道和它的 DNS 记录一起删。只有本人 |
+| `POST /v1/internal/public/local` | → `LocalWindow` | 公网开着时本机窗口的入口：一次性本机链接 `link`（2 分钟、一次）、本机 cookie（`cookie`、`cookieValue`，给桌面应用）；只限主机的 `ir`，agent 不行。见 `docs/public.md`“本机窗口” |
 | `POST /v1/internal/public/tunnel` | → `{ok}` | 隧道当场对上 `ir public` 写的 `public.json`（起或停）；只限主机的 `ir`。见 `docs/public.md`“隧道” |
 | `PUT /v1/internal/public` | `SetPublic` → `PublicState` | 设 `public.origin`（`""` 关掉）：写进配置文件，门马上换成新的，旧门放进来的连接全断开。要面板权 |
 

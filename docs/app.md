@@ -95,6 +95,8 @@ curl 只装程序，`sh -s --` 后面的交给 `ir`。见 `docs/exec.md`。
 
 公网下的窗口（2026-11-22；otae-c，2026-11-30 起不再要开关）：开了公网地址后，Host 是回环名（或本机的这个地址）、来自同一地址、没有转发头（`Cf-Connecting-IP`、`X-Forwarded-For` 等）的请求仍按“只本机”处理，就是本机登录，窗口不被挡。以前要配置 `public.localWindow: true`，只有桌面应用开公网时写，用 `ir public` 开的就没有，窗口报 `bad_host`、重启后本机一项变成公网地址、要登录（用户反馈，macOS v0.2.89）；这个字段不再读。见 `docs/public.md`“本机窗口”。隧道的配置写明 `httpHostHeader` 为公网主机名，经隧道来的永远不是回环 Host。
 
+本机 cookie（otae-c，2026-12-01）：开了公网地址，光凭回环 Host 和没有转发头已经不算本机（转发器后面的外网请求也能这样），还要本机 cookie。应用经本机 socket 向守护进程要（`POST /v1/internal/public/local`），在建本机的页面之前设进页面的 cookie（只给本机地址，HttpOnly、SameSite=Strict）；守护进程刚启动好时再设一次，之前建的本机页面重新载入。所以窗口照旧不用登录。
+
 公网访问（otae-c，2026-11-30，取代 11-22 的应用内流程）：应用不自己跑开公网的流程，地球键只是状态灯和跳转，流程在本机网页里，见 `docs/public.md`。
 
 ## 应用的键
