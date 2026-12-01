@@ -235,8 +235,8 @@ func TestBasicAnswers(t *testing.T) {
 		t.Fatalf("the host approves it: %d", code)
 	}
 	for end := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
-		// Its turn ended (the notice told too): the next words begin a turn of their own.
-		if st, err := l.s.m.State(w.helperA); err == nil && len(st.Asks) == 0 && st.Status == api.StatusIdle && len(st.Queue) == 0 && l.s.handed.now(w.helperA) == "" {
+		// Its turn ended: the next words begin a turn of their own (told taken after its end).
+		if st, err := l.s.m.State(w.helperA); err == nil && len(st.Asks) == 0 && st.Status == api.StatusIdle && len(st.Queue) == 0 {
 			break
 		}
 		if time.Now().After(end) {
@@ -266,8 +266,8 @@ func TestBasicAnswers(t *testing.T) {
 		t.Fatalf("a trusted one in A approves it: %d", code)
 	}
 	for end := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
-		// Its turn ended (the notice told too): the next words begin a turn of their own.
-		if st, err := l.s.m.State(w.helperA); err == nil && len(st.Asks) == 0 && st.Status == api.StatusIdle && len(st.Queue) == 0 && l.s.handed.now(w.helperA) == "" {
+		// Its turn ended: the next words begin a turn of their own (told taken after its end).
+		if st, err := l.s.m.State(w.helperA); err == nil && len(st.Asks) == 0 && st.Status == api.StatusIdle && len(st.Queue) == 0 {
 			break
 		}
 		if time.Now().After(end) {
@@ -301,7 +301,7 @@ func TestBasicAnswers(t *testing.T) {
 		}
 	}
 	for end := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
-		if st, err := l.s.m.State(w.helperA); err == nil && len(st.Asks) == 0 && st.Status == api.StatusIdle && len(st.Queue) == 0 && l.s.handed.now(w.helperA) == "" {
+		if st, err := l.s.m.State(w.helperA); err == nil && len(st.Asks) == 0 && st.Status == api.StatusIdle && len(st.Queue) == 0 {
 			break
 		}
 		if time.Now().After(end) {
@@ -639,7 +639,7 @@ func TestBasicDrafts(t *testing.T) {
 	idle := func() {
 		t.Helper()
 		for end := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
-			if st, err := s.m.State(w.helperA); err == nil && st.Status == api.StatusIdle && len(st.Queue) == 0 && s.handed.now(w.helperA) == "" {
+			if st, err := s.m.State(w.helperA); err == nil && st.Status == api.StatusIdle && len(st.Queue) == 0 {
 				return
 			}
 			if time.Now().After(end) {

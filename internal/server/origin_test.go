@@ -153,12 +153,12 @@ func TestOriginAcrossRestarts(t *testing.T) {
 	idle := func(l *live) {
 		t.Helper()
 		for end := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
-			if st, err := l.s.m.State(agent); err == nil && len(st.Asks) == 0 && st.Status == api.StatusIdle && len(st.Queue) == 0 && l.s.handed.now(agent) == "" {
+			if st, err := l.s.m.State(agent); err == nil && len(st.Asks) == 0 && st.Status == api.StatusIdle && len(st.Queue) == 0 {
 				return
 			}
 			if time.Now().After(end) {
 				st, _ := l.s.m.State(agent)
-				t.Fatalf("not idle: %s asks %d queue %d handed %q", st.Status, len(st.Asks), len(st.Queue), l.s.handed.now(agent))
+				t.Fatalf("not idle: %s asks %d queue %d", st.Status, len(st.Asks), len(st.Queue))
 			}
 		}
 	}
@@ -300,7 +300,7 @@ func TestSelfBegunTurnNotTheLastSpeakers(t *testing.T) {
 			t.Fatalf("the host allows it: %d", code)
 		}
 		for end := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
-			if st, err := s.m.State(agent); err == nil && len(st.Asks) == 0 && st.Status == api.StatusIdle && s.handed.now(agent) == "" {
+			if st, err := s.m.State(agent); err == nil && len(st.Asks) == 0 && st.Status == api.StatusIdle {
 				return
 			}
 			if time.Now().After(end) {
