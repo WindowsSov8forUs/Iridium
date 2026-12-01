@@ -248,10 +248,15 @@ func TestAdmin(t *testing.T) {
 		}
 	}
 
-	// ir public: looking is anyone's; turning it on or off a person's, at a terminal.
+	// ir public: looking is anyone's; turning it on or off a person's, at a terminal. A person's
+	// also gets this machine's one-time link; an agent's not.
 	for _, e := range []adminEnv{agent, func() adminEnv { p := person; p.tty = false; return p }()} {
-		if code, out, _ := runAs(e, "public"); code != 0 || !strings.Contains(out, "地址  https://ir.example.com") {
+		code, out, _ := runAs(e, "public")
+		if code != 0 || !strings.Contains(out, "地址  https://ir.example.com") {
 			t.Fatalf("public's state without a terminal: %d %q", code, out)
+		}
+		if strings.Contains(out, "/_ir/local?code=") == e.agent {
+			t.Fatalf("this machine's link (agent %v): %q", e.agent, out)
 		}
 		for _, args := range [][]string{{"public", "off"}, {"public", "url", "https://x.example"}, {"public", "cloudflare"}} {
 			if code, _, errs := runAs(e, args...); code != 2 || !strings.Contains(errs, "终端") {

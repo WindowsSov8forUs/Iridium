@@ -7,6 +7,8 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/http/cookiejar"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -16,6 +18,7 @@ import (
 	"github.com/kumoSleeping/iridium/internal/api"
 	"github.com/kumoSleeping/iridium/internal/config"
 	"github.com/kumoSleeping/iridium/internal/store"
+	"github.com/kumoSleeping/iridium/internal/webapp"
 )
 
 // live is a test daemon on a random port and its socket.
@@ -351,9 +354,34 @@ func TestPublicOrigin(t *testing.T) {
 	if b, err := os.ReadFile(filepath.Join(l.cfg.StatePath(), "setup-token")); err != nil || !strings.HasPrefix(string(b), "https://ir.example.com/_ir/join#") {
 		t.Fatalf("setup link: %v", err)
 	}
-	// This machine's own window on loopback stays the host's (otae-c, 2026-11-30); the same
+	// This machine's own window on loopback stays the host's (otae-c, 2026-11-30) with its cookie
+	// (otae-c, 2026-12-01), had over the socket by the host's own ir; without it, not; the same
 	// passed on by a tunnel does not.
-	l.want(200, "web", "GET", "/v1/internal/agents", nil, nil)
+	l.want(421, "web", "GET", "/v1/internal/agents", nil, nil)
+	l.want(403, "agent", "POST", "/v1/internal/public/local", nil, nil)
+	var lw api.LocalWindow
+	l.want(200, "socket", "POST", "/v1/internal/public/local", nil, &lw)
+	if lw.Cookie != webapp.LocalCookie || lw.CookieValue == "" || !strings.HasPrefix(lw.Link, "http://127.0.0.1:") || !strings.Contains(lw.Link, webapp.LocalPath+"?code=") || lw.Expires <= time.Now().UnixMilli() {
+		t.Fatalf("the way in: %+v", lw)
+	}
+	if code := l.doWith("web", "GET", "/v1/internal/agents", nil, nil, http.Header{"Cookie": {lw.Cookie + "=" + lw.CookieValue}}); code != 200 {
+		t.Fatalf("with the cookie: %d", code)
+	}
+	// A browser here: the link once, then its cookie.
+	jar, _ := cookiejar.New(nil)
+	browser := &http.Client{Jar: jar, Timeout: 10 * time.Second}
+	u, _ := url.Parse(lw.Link) // the test listens on a port of its own
+	u.Host = strings.TrimPrefix(l.base, "http://")
+	link := u.String()
+	if resp, err := browser.Get(link); err != nil || resp.StatusCode != 200 {
+		t.Fatalf("the link: %v %v", resp, err)
+	}
+	if resp, err := browser.Get(l.base + "/v1/internal/agents"); err != nil || resp.StatusCode != 200 {
+		t.Fatalf("after the link: %v %v", resp, err)
+	}
+	if resp, err := (&http.Client{Timeout: 10 * time.Second}).Get(link); err != nil || resp.StatusCode != 403 {
+		t.Fatalf("the link again: %v %v", resp, err)
+	}
 	req, _ := http.NewRequest("GET", l.base+"/v1/internal/agents", nil)
 	req.Header.Set("Cf-Connecting-Ip", "203.0.113.9")
 	if resp, err := http.DefaultClient.Do(req); err != nil || resp.StatusCode != 421 {

@@ -1354,6 +1354,24 @@ export interface SetPublic {
   origin: string;
 }
 /**
+ * LocalWindow answers POST /v1/internal/public/local (the host's own ir on the socket): the way in
+ * for this machine's own window while the public address is on (docs/public.md "本机窗口").
+ */
+export interface LocalWindow {
+  /**
+   * Link is this machine's address with a one-time code: opened within Expires (Unix ms), once,
+   * it gives the browser the local window's cookie.
+   */
+  link: string;
+  expires: number /* int64 */;
+  /**
+   * Cookie is that cookie's name and value, for a window set up on this machine (the desktop
+   * app's); never shown.
+   */
+  cookie: string;
+  cookieValue: string;
+}
+/**
  * PublicState is GET /v1/internal/public.
  */
 export interface PublicState {
@@ -1408,7 +1426,8 @@ export interface PublicStep {
    * Note is the step's word at its right: a version, a domain, an address; or a code, with a
    * number after a space for some, each page and ir saying it in its own language: running,
    * checking <seconds>, download_failed, unauthorized, no_domain, dns_taken, bad_name, error,
-   * not_address, not_https, timeout, unreachable <status>, not_this, not_outside.
+   * not_address, not_https, timeout, unreachable <status>, not_this, not_outside,
+   * forwarded_unmarked.
    */
   note?: string;
 }

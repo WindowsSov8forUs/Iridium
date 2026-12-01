@@ -738,6 +738,7 @@ export const zh = {
   "public.note.unreachable": "不可达 {n}",
   "public.note.not_this": "不是这台 Iridium",
   "public.note.not_outside": "无法区分外网请求",
+  "public.note.forwarded_unmarked": "转发未标明来源",
   "cache.images": "图片",
   "cache.faces": "头像",
   "cache.chats": "会话",

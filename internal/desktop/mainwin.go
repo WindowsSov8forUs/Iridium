@@ -251,6 +251,7 @@ func (u *ui) homePage() *mygo.Page {
 
 // newPane makes p an Iridium's page in w, at link.
 func (u *ui) newPane(p *pane, w *mygo.Window, address, link string) error {
+	localCookie(address, appLog()) // this computer's: its window the host's (localcookie.go)
 	c, _ := loadConfig()
 	u.mu.Lock()
 	u.nwin++

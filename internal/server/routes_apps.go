@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -112,6 +113,27 @@ func (s *Server) appRoutes(mux *http.ServeMux) {
 		s.logf("server: %s turned the public address off", callerOf(r).Name)
 		s.publicState(w, r)
 	}))
+	// This machine's own window, the public address on (docs/public.md "本机窗口"): a one-time
+	// link for a browser here, and the cookie for the desktop app's window. The host's own ir on
+	// the socket alone, as the person at this machine (otae-c, 2026-12-01). Not a trusted login of
+	// ir_web, nor the local window itself: one that asks for this machine's cookie over the network
+	// is the hole it closes again.
+	mux.HandleFunc("POST /v1/internal/public/local", func(w http.ResponseWriter, r *http.Request) {
+		if !callerOf(r).machine() {
+			forbid(w, errors.New("only the host's ir gets this machine's way in"))
+			return
+		}
+		web := s.web()
+		if web == nil {
+			fail(w, http.StatusConflict, "no ir_web here")
+			return
+		}
+		reply(w, http.StatusOK, api.LocalWindow{
+			Link:    s.localBase() + webapp.LocalPath + "?code=" + web.LocalCode(),
+			Expires: time.Now().Add(webapp.LocalCodeLife).UnixMilli(),
+			Cookie:  webapp.LocalCookie, CookieValue: web.LocalSecret(),
+		})
+	})
 	// The tunnel made to match public.json now (ir public, after writing or removing it).
 	mux.HandleFunc("POST /v1/internal/public/tunnel", func(w http.ResponseWriter, r *http.Request) {
 		if !callerOf(r).machine() {
@@ -130,6 +152,19 @@ func (s *Server) appRoutes(mux *http.ServeMux) {
 		}
 		reply(w, http.StatusOK, map[string]bool{"ok": true})
 	})
+}
+
+// localBase is this machine's own address of Iridium's: where it listens, loopback for any
+// address (as the desktop app's window has it).
+func (s *Server) localBase() string {
+	host, port, err := net.SplitHostPort(s.cfg.Listen)
+	if err != nil {
+		return "http://" + s.cfg.Listen
+	}
+	if ip := net.ParseIP(host); host == "" || ip != nil && ip.IsUnspecified() {
+		host = "127.0.0.1"
+	}
+	return "http://" + net.JoinHostPort(host, port)
 }
 
 // errManageApps answers one that would manage and does not.

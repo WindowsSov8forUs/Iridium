@@ -99,8 +99,8 @@ type Config struct {
 	// Open says which requests pass with no login, as no one (gate.Config.Open's).
 	Open func(*http.Request) bool
 
-	// LocalWindow is no longer read: the rule it turned on always holds (otae-c, 2026-11-30;
-	// docs/public.md "本机窗口"). Was: with a public origin, a request to a loopback name from a loopback peer that
+	// LocalWindow is no longer read: the window is this machine's with its cookie (localwindow.go;
+	// otae-c, 2026-11-30, 2026-12-01; docs/public.md "本机窗口"). Was: with a public origin, a request to a loopback name from a loopback peer that
 	// did not come through a proxy (no forwarding headers) is served as in the local-only mode:
 	// the host. The desktop app's window on http://127.0.0.1 (config public.localWindow).
 	LocalWindow bool
@@ -136,6 +136,9 @@ type Web struct {
 
 	flows *flows
 	apps  appLogins // the desktop app's logins (applogin.go)
+
+	localSecret string     // the local window's cookie value (localwindow.go)
+	codes       localCodes // one-time codes for it
 
 	reqMu sync.Mutex
 	reqs  map[*inFlight]struct{}
@@ -175,6 +178,11 @@ func New(cfg Config) (*Web, error) {
 	for _, h := range cfg.Hosts {
 		w.hosts = append(w.hosts, strings.ToLower(h))
 	}
+	secret, err := loadLocalSecret(cfg.StateDir)
+	if err != nil {
+		return nil, fmt.Errorf("webapp: the local window's secret: %w", err)
+	}
+	w.localSecret = secret
 	if cfg.PublicOrigin != "" {
 		if cfg.Token == "" {
 			return nil, errors.New("webapp: Config.Token is required with a public origin")
@@ -370,11 +378,21 @@ func (w *Web) Handler(core, app http.Handler) http.Handler {
 			writeJSON(rw, http.StatusOK, map[string]any{"ok": true, "probe": p, "outside": !localWindow(r) && !ownAddress(r)})
 			return
 		}
-		// This machine's own window (loopback, or its own address, not passed on by a proxy): as
-		// in the local-only mode, a public origin or not. The public address's check refuses a
-		// tunnel whose requests look like this (Probe above).
-		if w.public && !token && (localWindow(r) || ownAddress(r)) {
-			w.serveLocal(rw, r, site)
+		// Looks like this machine's own window: to loopback, or to its own address, from there,
+		// passed on by no proxy. Anyone may write that through a forwarder that keeps the Host and
+		// adds no header (otae-c, 2026-12-01): with a public origin it is this machine's only with
+		// its cookie too (localwindow.go); the code for the cookie is had there alone.
+		looksLocal := localWindow(r) || ownAddress(r)
+		if looksLocal && r.URL.Path == LocalPath {
+			w.localExchange(rw, r)
+			return
+		}
+		if w.public && !token && looksLocal {
+			if w.hasLocalCookie(r) {
+				w.serveLocal(rw, r, site)
+			} else {
+				w.notLocal(rw, r, site)
+			}
 			return
 		}
 		if !w.hostAllowed(r.Host) && !(token && loopbackName(hostOnly(r.Host))) && !(!w.public && ownAddress(r)) {
@@ -472,8 +490,8 @@ func localWindow(r *http.Request) bool {
 	return err == nil && ip.Unmap().IsLoopback()
 }
 
-// serveLocal serves a local window's request as the local-only mode does (Config.LocalWindow):
-// the host's page and API; of /_ir, only what that mode answers.
+// serveLocal serves this machine's own window (with a public origin, its cookie: localwindow.go)
+// as the local-only mode does: the host's page and API; of /_ir, only what that mode answers.
 func (w *Web) serveLocal(rw http.ResponseWriter, r *http.Request, site http.HandlerFunc) {
 	p := r.URL.Path
 	if (p == "/_ir" || strings.HasPrefix(p, Prefix)) && !strings.HasPrefix(p, gate.AvatarPrefix) {

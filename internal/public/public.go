@@ -34,6 +34,9 @@ type Options struct {
 	UnitDir string // user systemd units: ~/.config/systemd/user
 	Unit    string // the tunnel's unit; "" is iridium-cloudflared
 	Port    int    // the daemon's port on 127.0.0.1
+	// Listen is the address the daemon listens on when it is one of this machine's own, not
+	// loopback ("192.168.1.5:7810"); "" for loopback or every address.
+	Listen  string
 	Machine string // names the tunnel iridium-<machine>; "" is the host name
 	Home    string // the user's home, where a cloudflared too old for $HOME might write cert.pem
 

@@ -1084,15 +1084,23 @@ func TestLocalModeOwnAddress(t *testing.T) {
 			t.Errorf("%s from %s %v: %d, want %d", c.host, c.remote, c.header, got, c.want)
 		}
 	}
-	// With a public origin too: the machine's own window, as on loopback; another machine not.
+	// With a public origin too: the machine's own window, as on loopback, with its cookie
+	// (localwindow.go); another machine not, cookie or not.
 	p := newHarness(t, testOrigin)
-	for remote, want := range map[string]int{"192.168.1.5:5000": 200, "192.168.1.9:5000": 421} {
+	for _, c := range []struct {
+		remote string
+		cookie bool
+		want   int
+	}{{"192.168.1.5:5000", true, 200}, {"192.168.1.5:5000", false, 421}, {"192.168.1.9:5000", true, 421}} {
 		r := httptest.NewRequest("GET", "/v1/internal/x", nil)
-		r.Host, r.RemoteAddr = "192.168.1.5:7810", remote
+		r.Host, r.RemoteAddr = "192.168.1.5:7810", c.remote
+		if c.cookie {
+			r.AddCookie(&http.Cookie{Name: LocalCookie, Value: p.w.LocalSecret()})
+		}
 		w := httptest.NewRecorder()
 		p.h.ServeHTTP(w, r)
-		if w.Code != want {
-			t.Errorf("public, from %s: %d, want %d", remote, w.Code, want)
+		if w.Code != c.want {
+			t.Errorf("public, from %s, cookie %v: %d, want %d", c.remote, c.cookie, w.Code, c.want)
 		}
 	}
 }

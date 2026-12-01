@@ -256,6 +256,20 @@ func (u *ui) startLocal(address string, logf func(string, ...any)) {
 	if err != nil {
 		logf("local: %v", err)
 	}
+	// Its window's cookie, now that it answers: its pages made before load again with it.
+	if err == nil && localCookie(address, logf) {
+		u.mu.Lock()
+		var ps []*mygo.Page
+		for _, p := range u.panes {
+			if u.shows[p.name] == address {
+				ps = append(ps, p.page())
+			}
+		}
+		u.mu.Unlock()
+		for _, p := range ps {
+			p.Reload()
+		}
+	}
 	u.redraw()
 	u.mu.Lock()
 	waiting := u.waiting

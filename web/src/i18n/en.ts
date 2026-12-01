@@ -738,6 +738,7 @@ export const en: Dict = {
   "public.note.unreachable": "Unreachable {n}",
   "public.note.not_this": "Not this Iridium",
   "public.note.not_outside": "Cannot tell outside requests",
+  "public.note.forwarded_unmarked": "The forwarder does not say where requests come from",
   "cache.images": "Pictures",
   "cache.faces": "Avatars",
   "cache.chats": "Chats",

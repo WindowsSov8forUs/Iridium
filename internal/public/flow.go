@@ -463,6 +463,14 @@ func (f *Flow) check(ctx context.Context, origin string) error {
 		case got.Probe == token && !got.Outside:
 			return f.fail("check", "not_outside", nil)
 		case got.Probe == token:
+			// The same through it with the Host this machine's own window has, and no header of
+			// a proxy's (otae-c, 2026-12-01): a forwarder that keeps what the sender writes and
+			// adds nothing would make anyone outside look like this machine (its rate limits, its
+			// logs, the window's address). One that refuses such a Host, or marks where the
+			// request came from, passes.
+			if f.forwardsUnmarked(ctx, origin, token) {
+				return f.fail("check", "forwarded_unmarked", nil)
+			}
 			if err := f.SetOrigin(ctx, "https://"+u.Host); err != nil {
 				return f.fail("check", "error", err)
 			}
@@ -486,12 +494,33 @@ func (f *Flow) check(ctx context.Context, origin string) error {
 	}
 }
 
+// forwardsUnmarked: through origin, a check written with this machine's own Host (loopback, the
+// address it listens on) comes to Iridium looking like this machine's own window.
+func (f *Flow) forwardsUnmarked(ctx context.Context, origin, token string) bool {
+	hosts := []string{fmt.Sprintf("127.0.0.1:%d", f.O.Port)}
+	if f.O.Listen != "" {
+		hosts = append(hosts, f.O.Listen)
+	}
+	for _, h := range hosts {
+		if got, _ := f.probeAs(ctx, origin, token, h); got.Probe == token && !got.Outside {
+			return true
+		}
+	}
+	return false
+}
+
 // probe asks once: what came back, or why nothing did.
 func (f *Flow) probe(ctx context.Context, origin, token string) (health, string) {
+	return f.probeAs(ctx, origin, token, "")
+}
+
+// probeAs is probe with host as the request's Host ("": origin's).
+func (f *Flow) probeAs(ctx context.Context, origin, token, host string) (health, string) {
 	var h health
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, origin+"/_ir/health?probe="+token, nil)
+	req.Host = host
 	resp, err := f.O.HTTP.Do(req)
 	if err != nil {
 		return h, "timeout"

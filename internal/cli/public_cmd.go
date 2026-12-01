@@ -46,6 +46,13 @@ func publicCmd(e adminEnv, args []string, stdout, stderr io.Writer) int {
 	person := e.tty && !e.agent
 	if len(args) == 0 && st.Origin != "" {
 		printPublic(stdout, st)
+		// This machine's browser: a link of its own, once, for a while (docs/public.md "本机窗口").
+		var lw api.LocalWindow
+		if !e.agent {
+			if _, err := e.call("POST", "/v1/internal/public/local", nil, &lw); err == nil {
+				fmt.Fprintf(stdout, "本机  %s（%s 前有效，用一次）\n", lw.Link, time.UnixMilli(lw.Expires).Format("15:04"))
+			}
+		}
 		return 0
 	}
 	if !person {
@@ -93,7 +100,7 @@ var stepName = map[string]string{"cloudflared": "cloudflared", "login": "授权"
 
 var noteWords = map[string]string{"running": "运行中", "checking": "检查中 %s 秒", "download_failed": "下载失败", "unauthorized": "未授权",
 	"no_domain": "读不到域名", "dns_taken": "已有 DNS 记录", "bad_name": "只用字母、数字和 -", "error": "出错", "not_address": "不是地址",
-	"not_https": "不是 HTTPS", "timeout": "超时", "unreachable": "不可达 %s", "not_this": "不是这台 Iridium", "not_outside": "无法区分外网请求"}
+	"not_https": "不是 HTTPS", "timeout": "超时", "unreachable": "不可达 %s", "not_this": "不是这台 Iridium", "not_outside": "无法区分外网请求", "forwarded_unmarked": "转发未标明来源"}
 
 var noteCode = regexp.MustCompile(`^([a-z_]+)(?: (\d+))?$`)
 

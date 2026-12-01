@@ -27,6 +27,11 @@ type flowRig struct {
 	records map[string]string // host → content
 	deleted []string
 	outside bool
+	// fwd is what is before Iridium for a check whose Host is not the public one: "" a proxy that
+	// marks it (X-Forwarded-For: seen from outside), "cloudflare" (refused: no such site), "pass"
+	// (a pass-through forwarder: it looks like this machine's own).
+	fwd     string
+	hosts   []string // the Hosts the checks came with
 	origins []string
 	tunnels int
 }
@@ -59,7 +64,18 @@ func newFlowRig(t *testing.T) *flowRig {
 				fmt.Fprint(w, `{"ok":true}`)
 				return
 			}
-			json.NewEncoder(w).Encode(health{OK: true, Probe: p, Outside: r.outside})
+			r.hosts = append(r.hosts, req.Host)
+			outside := r.outside
+			if !strings.HasSuffix(req.Host, ".example.com") {
+				switch r.fwd {
+				case "cloudflare":
+					http.Error(w, "error code: 1003", http.StatusForbidden)
+					return
+				case "pass":
+					outside = false
+				}
+			}
+			json.NewEncoder(w).Encode(health{OK: true, Probe: p, Outside: outside})
 		default:
 			http.NotFound(w, req)
 		}
@@ -69,6 +85,9 @@ func newFlowRig(t *testing.T) *flowRig {
 	f.O.HTTP = &http.Client{Transport: roundTrip(func(req *http.Request) (*http.Response, error) {
 		req = req.Clone(req.Context())
 		req.Header.Set("X-Test-Host", req.URL.Hostname())
+		if req.Host == "" {
+			req.Host = req.URL.Host
+		}
 		req.URL.Scheme, req.URL.Host = target.Scheme, target.Host
 		return http.DefaultTransport.RoundTrip(req)
 	})}
@@ -199,6 +218,35 @@ func TestFlowURL(t *testing.T) {
 	st = r.until("done", func(st api.PublicFlow) bool { return st.Done && !st.Running })
 	if fmt.Sprint(r.origins) != "[https://ir.example.com]" || r.f.Method() != "url" || r.tunnels != 0 {
 		t.Fatalf("url: %+v %v", st, r.origins)
+	}
+}
+
+// A pass-through forwarder (otae-c, 2026-12-01): the honest check passes, the same with this
+// machine's own Host (loopback, its listen address) comes as this machine's window: refused,
+// nothing set. Cloudflare (no such site for that Host) and a proxy that marks where the request
+// came from pass.
+func TestFlowForwarder(t *testing.T) {
+	for _, c := range []struct {
+		fwd  string
+		note string
+	}{{"pass", "forwarded_unmarked"}, {"cloudflare", ""}, {"", ""}} {
+		r := newFlowRig(t)
+		r.fwd = c.fwd
+		r.f.O.Listen = "192.168.1.5:7810"
+		r.f.Start(api.StartPublic{Method: "url", URL: "https://ir.example.com"})
+		st := r.until("stops", idle)
+		r.mu.Lock()
+		hosts, origins := fmt.Sprint(r.hosts), fmt.Sprint(r.origins)
+		r.mu.Unlock()
+		if c.note != "" {
+			if stepOf(st, "check").State != "fail" || stepOf(st, "check").Note != c.note || origins != "[]" {
+				t.Errorf("%q: %+v %v", c.fwd, st, origins)
+			}
+			continue
+		}
+		if !st.Done || origins != "[https://ir.example.com]" || hosts != "[ir.example.com 127.0.0.1:7810 192.168.1.5:7810]" {
+			t.Errorf("%q: %+v origins %v hosts %v", c.fwd, st, origins, hosts)
+		}
 	}
 }
 

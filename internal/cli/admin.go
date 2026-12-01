@@ -199,7 +199,7 @@ func publicOptions(cfg config.Config) (public.Options, error) {
 	if err != nil {
 		return public.Options{}, err
 	}
-	_, portText, err := net.SplitHostPort(cfg.Listen)
+	host, portText, err := net.SplitHostPort(cfg.Listen)
 	if err != nil {
 		return public.Options{}, fmt.Errorf("listen %q: %w", cfg.Listen, err)
 	}
@@ -217,6 +217,9 @@ func publicOptions(cfg config.Config) (public.Options, error) {
 		Systemctl: func(ctx context.Context, args ...string) error {
 			return runSystemctl(ctx, args...)
 		},
+	}
+	if ip := net.ParseIP(host); ip != nil && !ip.IsLoopback() && !ip.IsUnspecified() {
+		o.Listen = cfg.Listen
 	}
 	if runtime.GOOS == "windows" {
 		o.BinDir = o.Dir // no ~/.local/bin on the PATH there

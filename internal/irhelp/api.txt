@@ -221,6 +221,7 @@ POST internal/public/flow {method, host?, url?} -> PublicState  turn the public 
 POST internal/public/flow/answer {host} -> PublicState  the subdomain asked for (flow.ask); a person only
 POST internal/public/flow/retry - -> PublicState  go on from the step that stopped; a person only
 DELETE internal/public - -> PublicState  turn it off: origin cleared; the Cloudflare tunnel and its DNS record deleted; a person only
+POST internal/public/local - -> LocalWindow  this machine's window with the public address on: a one-time local link (2 minutes, once) and the cookie; the host's own ir, person only
 POST internal/public/tunnel - -> {ok}  start or stop the tunnel to match what ir public set up; the host's own ir
 GET internal/update - -> UpdateState  versions and update progress  view=current,latest,available,phase,error
 POST internal/update/check - -> UpdateState  check for a release now (downloads nothing); person only
