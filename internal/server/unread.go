@@ -69,7 +69,9 @@ func (s *Server) unreadSoon() {
 	}
 	time.AfterFunc(unreadDelay, func() {
 		s.unreadDue.Store(false)
-		s.unreadChanged()
+		if !s.closed.Load() { // a server closed meanwhile (its store may be too) tells nothing
+			s.unreadChanged()
+		}
 	})
 }
 

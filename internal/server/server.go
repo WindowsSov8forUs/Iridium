@@ -141,6 +141,8 @@ type Server struct {
 	listDue atomic.Bool
 	// unreadDue: the unread is to be told again shortly (unreadSoon, unread.go).
 	unreadDue atomic.Bool
+	// closed: Close was called; what was to be told later is not (unreadSoon).
+	closed atomic.Bool
 	// memorySeq: the state "memory", up by one when an agent's memory changes; rolesSeq: the
 	// state "roles", when a role does.
 	memorySeq atomic.Int64
@@ -249,6 +251,7 @@ func New(cfg config.Config, m *session.Manager, h *hub.Hub, logf func(string, ..
 
 // Close closes ir_web and the gate and stops Satori's events.
 func (s *Server) Close() {
+	s.closed.Store(true)
 	if a := s.localExec.Swap(nil); a != nil {
 		_ = a.Close()
 	}

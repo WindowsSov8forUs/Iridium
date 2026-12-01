@@ -189,7 +189,7 @@ func (s *Server) names(ch string, seq int64, text string, author string) []strin
 func (s *Server) unnames(ch string, seq int64, members []string) {
 	any := false
 	for _, m := range members {
-		if a, ok := s.atsOf(m)[ch]; ok && a.Seq == seq {
+		if a, ok := s.marksOf(m)[ch]; ok && a.Seq == seq {
 			had, _ := s.st.ClearChannelAts(ch, m, seq)
 			any = any || had
 		}
@@ -214,8 +214,23 @@ func (s *Server) readTo(ch, reader string, seq int64, end bool) {
 	}
 }
 
-// atsOf are reader's marks, by channel.
-func (s *Server) atsOf(reader string) api.ChannelAts {
+// atsOf are p's marks, by channel.
+func (s *Server) atsOf(p person) api.ChannelAts {
+	out := s.marksOf(p.member)
+	// Of the channels it sees now: one not trusted keeps no mark of a channel it was taken out of.
+	c := caller{Identity: gate.Identity{App: p.app, Login: p.login, Name: p.name}}
+	if !s.trusted(c) {
+		for ch := range out {
+			if !s.seesID(c, ch) {
+				delete(out, ch)
+			}
+		}
+	}
+	return out
+}
+
+// marksOf are reader's marks as kept, of whatever channel.
+func (s *Server) marksOf(reader string) api.ChannelAts {
 	out := api.ChannelAts{}
 	rows, err := s.st.ChannelAts(reader)
 	if err != nil {
@@ -232,7 +247,7 @@ func (s *Server) atsOf(reader string) api.ChannelAts {
 func (s *Server) atsChanged() {
 	all := map[string]api.ChannelAts{}
 	for _, p := range s.persons() {
-		if a := s.atsOf(p.member); len(a) > 0 {
+		if a := s.atsOf(p); len(a) > 0 {
 			all[p.member] = a
 		}
 	}
@@ -255,5 +270,5 @@ func (s *Server) atsGet(w http.ResponseWriter, r *http.Request) {
 		reply(w, http.StatusOK, api.ChannelAts{})
 		return
 	}
-	reply(w, http.StatusOK, s.atsOf(readerOf(c)))
+	reply(w, http.StatusOK, s.atsOf(personOf(c)))
 }

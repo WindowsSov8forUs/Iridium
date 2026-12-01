@@ -14,6 +14,7 @@ import (
 
 	"github.com/go-webauthn/webauthn/webauthn"
 	"github.com/kumoSleeping/iridium/internal/api"
+	"github.com/kumoSleeping/iridium/internal/channel"
 	"github.com/kumoSleeping/iridium/internal/gate"
 	"github.com/kumoSleeping/iridium/internal/satori"
 	"github.com/kumoSleeping/iridium/internal/session"
@@ -396,6 +397,65 @@ func TestBasicSecrets(t *testing.T) {
 	l.want(200, in, "POST", "/v1/internal/secrets/use", use, nil)
 }
 
+// A basic login's unread and marks are of the channels it enters now (one it read or was named
+// in before it lost it is not told); 全部已读 moves its place in those alone; its page settings
+// are its own.
+func TestBasicUnreadAndPrefs(t *testing.T) {
+	t.Parallel()
+	w := newTrustWorld(t)
+	s := w.l.s
+	for _, ch := range []string{w.a, w.b} {
+		for _, words := range []string{"one", "two"} {
+			if code := w.sat('H', "message.create", map[string]any{"channel_id": ch, "content": words}, nil); code != 200 {
+				t.Fatalf("said: %d", code)
+			}
+		}
+	}
+	member := channel.PersonMember(gate.WebApp, w.guest)
+	// What it had of B (as before it lost B): a place, a mark.
+	if _, err := s.st.SetChannelRead(w.b, member, "guest", 1); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.st.AddChannelAt(w.b, member, 2, false); err != nil {
+		t.Fatal(err)
+	}
+	if code := w.sat('B', "internal/channels/"+w.a+"/read", api.Read{Seq: 1}, nil); code != 200 {
+		t.Fatalf("it reads A: %d", code)
+	}
+	var u api.ChannelUnreads
+	if code, raw := w.do('B', "GET", "/v1/internal/unread", nil, ""); code != 200 || json.Unmarshal([]byte(raw), &u) != nil || len(u) != 1 || u[w.a].End == 0 {
+		t.Fatalf("its unread: %d %s", code, raw)
+	}
+	if code, raw := w.do('B', "GET", "/v1/internal/ats", nil, ""); code != 200 || strings.Contains(raw, w.b) {
+		t.Fatalf("its marks: %d %s", code, raw)
+	}
+	var done api.ReadsDone
+	if code, raw := w.do('B', "POST", "/v1/internal/reads", nil, ""); code != 200 || json.Unmarshal([]byte(raw), &done) != nil || !slices.Equal(done.Channels, []string{w.a}) {
+		t.Fatalf("all read: %d %s", code, raw)
+	}
+	reads, _ := s.st.ChannelReads(w.b)
+	for _, r := range reads {
+		if r.Reader == member && r.Seq != 1 {
+			t.Fatalf("its place in B moved: %+v", r)
+		}
+	}
+	if u := s.unreadOf(personOf(w.basicCaller())); len(u) != 1 || u[w.a].Read != u[w.a].End {
+		t.Fatalf("its unread after: %+v", u)
+	}
+	// Its settings: its own.
+	if code, _ := w.do('B', "PATCH", "/v1/internal/prefs", []byte(`{"sidebar":"flat"}`), ""); code != 200 {
+		t.Fatalf("its settings: %d", code)
+	}
+	var mine, kumo api.Prefs
+	_, raw := w.do('B', "GET", "/v1/internal/prefs", nil, "")
+	json.Unmarshal([]byte(raw), &mine)
+	_, raw = w.do('T', "GET", "/v1/internal/prefs", nil, "")
+	json.Unmarshal([]byte(raw), &kumo)
+	if mine.Sidebar != api.SidebarFlat || kumo.Sidebar != api.SidebarNested {
+		t.Fatalf("its %+v, the trusted one's %+v", mine, kumo)
+	}
+}
+
 // What a basic login is shown: its channel, the people who share it, its own GitHub, no folder
 // group, no agent's session, nothing of B.
 func TestBasicLists(t *testing.T) {
@@ -492,7 +552,16 @@ func TestBasicStream(t *testing.T) {
 	w := newTrustWorld(t)
 	s := w.l.s
 	c := w.basicCaller()
-	keys := []string{"list", "session:" + w.a, "session:" + w.b, "session:" + w.helperA, "context:" + w.helperA, "reads:" + w.b, "viewers:" + w.b, "needs", "faces", "ats", "session:nosuch"}
+	keys := []string{"list", "session:" + w.a, "session:" + w.b, "session:" + w.helperA, "context:" + w.helperA, "reads:" + w.b, "viewers:" + w.b, "needs", "faces", "ats", "unread", "prefs", "session:nosuch"}
+	// Its place in A and in B (as before it lost B), and the trusted one's in B.
+	for _, ch := range []string{w.a, w.b} {
+		if code := w.sat('H', "message.create", map[string]any{"channel_id": ch, "content": "one"}, nil); code != 200 {
+			t.Fatalf("said: %d", code)
+		}
+		s.st.SetChannelRead(ch, channel.PersonMember(gate.WebApp, w.guest), "guest", 1)
+	}
+	s.st.SetChannelRead(w.b, channel.PersonMember(gate.WebApp, w.kumo), "kumo", 1)
+	s.unreadChanged()
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
 	got := map[string]string{}
@@ -542,6 +611,13 @@ func TestBasicStream(t *testing.T) {
 	}
 	if got["needs"] != `{"pending":[]}` {
 		t.Errorf("needs, none of its own: %s", got["needs"])
+	}
+	var u api.ChannelUnreads
+	if json.Unmarshal([]byte(got["unread"]), &u); len(u) != 1 || u[w.a].End == 0 {
+		t.Errorf("unread, A's alone: %s", got["unread"])
+	}
+	if got["prefs"] == "" || strings.HasPrefix(got["prefs"], "ignored") {
+		t.Errorf("prefs: %q", got["prefs"])
 	}
 	_ = session.ErrNotFound
 }
