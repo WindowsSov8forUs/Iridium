@@ -758,6 +758,8 @@ func (s *Server) channelRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("DELETE /v1/internal/channels/{id}/avatar", s.avatarPut)
 	mux.HandleFunc("GET /v1/internal/channels/{id}/reads", s.readsGet)
 	mux.HandleFunc("POST /v1/internal/channels/{id}/read", s.readPost)
+	mux.HandleFunc("POST /v1/internal/reads", s.readsPost)
+	mux.HandleFunc("GET /v1/internal/unread", s.unreadGet)
 	mux.HandleFunc("POST /v1/internal/channels/{id}/continue", s.goOn)
 	mux.HandleFunc("GET /v1/internal/ats", s.atsGet)
 	mux.HandleFunc("GET /v1/internal/agents/{agent}/choices", s.agentChoices)
@@ -1274,6 +1276,9 @@ func (s *Server) channelLast(id string, rec *api.LastSaid) (*api.LastSaid, bool)
 func (s *Server) channelListChanged(m channel.Message) {
 	if (m.Kind == channel.KindUser || m.Kind == channel.KindSaid) && (s.listsChannel(m.Channel) || m.D.Held) {
 		s.listSoon()
+	}
+	if m.Kind == channel.KindUser || m.Kind == channel.KindSaid {
+		s.unreadSoon() // a channel's end moved (unread.go)
 	}
 }
 
@@ -2134,6 +2139,7 @@ func (s *Server) readPost(w http.ResponseWriter, r *http.Request) {
 	}
 	if moved {
 		s.readsChanged(ch)
+		s.unreadSoon() // its other devices (unread.go)
 	}
 	s.readTo(ch, readerOf(c), seq, seq >= s.ch.End(ch)) // what named it up to there (ats.go)
 	reply(w, http.StatusOK, s.readsOf(ch))

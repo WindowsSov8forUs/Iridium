@@ -1514,6 +1514,28 @@ export interface ChannelAt {
  */
 export type ChannelAts = { [key: string]: ChannelAt};
 /**
+ * ChannelUnread is how much of a channel the caller has not read (the carried state "unread", GET
+ * /v1/internal/unread; the same on each of its devices): Read, how far it has; End, the
+ * channel's last message; N, how many words after Read are not its own (a person's or an
+ * agent's).
+ */
+export interface ChannelUnread {
+  read: number /* int64 */;
+  end: number /* int64 */;
+  n: number /* int64 */;
+}
+/**
+ * ChannelUnreads are the caller's, by channel: those it has read part of (a channel it never
+ * read is not in it).
+ */
+export type ChannelUnreads = { [key: string]: ChannelUnread};
+/**
+ * ReadsDone answers POST /v1/internal/reads (all read): the channels that moved.
+ */
+export interface ReadsDone {
+  channels: string[];
+}
+/**
  * Outline is a session's record by turn (POST internal/block.outline): between what an agent
  * did in counts and the record whole. Start, End: the lines of the record it spans; More: there
  * are earlier turns.
@@ -1961,7 +1983,8 @@ export interface Copy {
   to: string;
   /**
    * FromMachine, ToMachine: that side is at another machine's executor (a Bot's ID or name),
-   * its path as that machine writes it; "": this one. Written there whole, so at most 4 MB.
+   * its path as that machine writes it; "": this one. Written there in pieces; to an executor
+   * from before that (no wire.CapWritePart), whole, at most 4 MB.
    */
   fromMachine?: string;
   toMachine?: string;

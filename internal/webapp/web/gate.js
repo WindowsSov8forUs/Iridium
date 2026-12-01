@@ -33,7 +33,7 @@ const S = {
   cancelled: ['已取消，或超时', 'Cancelled, or timed out'],
   provider: ['系统 Passkey 服务出错', 'The system passkey service failed'],
   browser: ['浏览器拒绝了', 'The browser refused'],
-  appAsk: ['「{name}」上的 Iridium 应用请求以你的身份登录', 'The Iridium app on "{name}" asks to sign in as you'],
+  appAsk: ['「{name}」上的 Iridium 应用请求以你的身份登录 {server}', 'The Iridium app on "{name}" asks to sign in to {server} as you'],
   appCheck: ['核对应用里显示的代码', 'Check it against the code the app shows'],
   allow: ['允许', 'Allow'],
   deny: ['拒绝', 'Deny'],
@@ -320,7 +320,7 @@ async function showApp(id) {
   if (r.status !== 200 || r.data.answered) return done(t('appExpired'));
   view('app');
   const ask = $('app-ask');
-  ask.replaceChildren(Object.assign(document.createElement('strong'), { textContent: t('appAsk').replace('{name}', r.data.name) }),
+  ask.replaceChildren(Object.assign(document.createElement('strong'), { textContent: t('appAsk').replace('{server}', location.host).replace('{name}', r.data.name) }),
     Object.assign(document.createElement('span'), { textContent: t('appCheck') }));
   $('app-code').textContent = r.data.code;
   const answer = (allow) => async () => {

@@ -172,6 +172,25 @@ type ChannelAt struct {
 // ChannelAts are the caller's own, by channel: the carried state "ats", GET /v1/internal/ats.
 type ChannelAts map[string]ChannelAt
 
+// ChannelUnread is how much of a channel the caller has not read (the carried state "unread", GET
+// /v1/internal/unread; the same on each of its devices): Read, how far it has; End, the
+// channel's last message; N, how many words after Read are not its own (a person's or an
+// agent's).
+type ChannelUnread struct {
+	Read int64 `json:"read"`
+	End  int64 `json:"end"`
+	N    int64 `json:"n"`
+}
+
+// ChannelUnreads are the caller's, by channel: those it has read part of (a channel it never
+// read is not in it).
+type ChannelUnreads map[string]ChannelUnread
+
+// ReadsDone answers POST /v1/internal/reads (all read): the channels that moved.
+type ReadsDone struct {
+	Channels []string `json:"channels"`
+}
+
 // Outline is a session's record by turn (POST internal/block.outline): between what an agent
 // did in counts and the record whole. Start, End: the lines of the record it spans; More: there
 // are earlier turns.

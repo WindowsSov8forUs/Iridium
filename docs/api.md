@@ -141,7 +141,7 @@ Iridium 自己的接口都在 `/v1/internal/` 下：Satori 规范的 internal �
 | `POST /v1/internal/sessions/{id}/attach` | `{path}` → `FileRef` | 把本机文件当这个会话的附件（`ir api message.create -a`），不复制 |
 | `POST /v1/internal/links` | `{path}` → `FileLink` | 给本机文件一个文件链接（`ir attach`），见“文件链接” |
 | `GET /v1/internal/files?path=<目录>[&machine=<机器>]` | → `DirListing` | 列一层；带 `machine` 是那台机器上的目录（它自己的写法，空是家目录） |
-| `POST /v1/internal/files/copy` | `{from, to, fromMachine?, toMachine?}` → NDJSON | 拷文件（`ir cp`）：每 250ms 一行 `CopyProgress`，最后一行带 `path`、`sha256` 或 `error`。由 Iridium 拷，`ir` 断了也接着拷；同样的请求再来就接上。一边在别的机器（`fromMachine`、`toMachine`）时：不接续，写到那边的先限 4MB（413），目标已有文件 409 |
+| `POST /v1/internal/files/copy` | `{from, to, fromMachine?, toMachine?}` → NDJSON | 拷文件（`ir cp`）：每 250ms 一行 `CopyProgress`，最后一行带 `path`、`sha256` 或 `error`。由 Iridium 拷，`ir` 断了也接着拷；同样的请求再来就接上。一边在别的机器（`fromMachine`、`toMachine`）时：不接续；写到那边的分块写进目标旁的分片，完了核对 sha256 再放到目标（不覆盖），中途断了不留任何文件在目标名下（执行端 `fs.write.part`）；没有这个能力的旧执行端仍限 4MB（413）；目标已有文件 409 |
 | `POST /v1/internal/cli` | `CLIRun{args, cwd}` → NDJSON `CLIOutput` | 执行端上的会话里 agent 的 `ir`（只认会话 TOKEN，见 `docs/exec.md`“远端的 ir”）：这边照常跑这条 `ir`，算那台机器的 Bot、代表这个会话；输出按行流回（`out`、`err`），最后一行 `exit` |
 
 规则：
@@ -282,6 +282,8 @@ Web Push 已删（kumo，2026-11-26）：没有 `/v1/internal/web/push/*`，配�
 
 - 携带状态 `channels`：一个只增的数，任何频道的成员变了就加一；页面据此重读成员。
 - 携带状态 `ats`：同 `GET /v1/internal/ats`，每条连接只带自己的那份；标记出现、读掉都整份重发。
+- `GET /v1/internal/unread` → `ChannelUnreads`：`{频道ID: {read, end, n}}`，我读过一部分的频道（`channel_reads` 有我的位置）：读到哪、最后一条、之后不是我说的话（人或 agent 的，撤回的不算）有几条；从没读过的不在里面，网页自己数。携带状态 `unread` 同它，每条连接只带自己的那份；读了（`…/read`、`/reads`）和频道有新话时（攒 300ms）整份重发（otae，2026-11-30）。
+- `POST /v1/internal/reads` → `ReadsDone {channels}`（全部已读）：我看得到的每个频道读到最后一条（一个事务），点到我的标记一起清掉，`reads:<频道>`、`ats`、`unread` 各推一次；回挪动了的频道。agent 的 `ir` 403。
 - 会话列表里：几个 agent 的频道带 `agents`；订阅了别的频道的会话带 `in`；为频道新开的会话带 `spawned {by, channel}`；无 agent 的频道带 `bare`。
 - 发消息的回答多一个 `seq`：这条消息在频道里的编号。几个 agent 的频道里还有 `said: true`（没有可等的输入）；agent 用 `ir` 发的带 `unseen`（它没读过的消息，文字）。落后太多回 409 `behind`。
 - `ChannelMembers.joined`：调用者在不在群里；`me`：调用者作为成员的写法。不在群里的只能读，写的接口回 403。

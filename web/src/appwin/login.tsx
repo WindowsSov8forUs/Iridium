@@ -37,6 +37,7 @@ import { ask, clipboardKeys, followTheme, onAnswer, whenReady } from "./bridge";
 import { Fold, useFolding } from "./fold";
 import { AppSplash } from "./splash";
 import { WinKeyPair } from "../winkey";
+import { busyAfter, ranOut, waitFor, type Stage } from "./busy";
 
 type Link = { up: boolean; rtt?: number; since: string };
 type Server = {
@@ -125,6 +126,8 @@ export function Login() {
   const [full, setFull] = useState(false); // the window maximised or full screen
   const [me, setMe] = useState<Me>({});
   const [busy, setBusy] = useState(""); // a server being logged in to; "+" one typed; "local"
+  // How far the wait is (busy.ts): it ends by its time if nothing answers it.
+  const [stage, setStage] = useState<Stage>("asked");
   const [note, setNote] = useState<Note | null>(null);
 
   useEffect(() => {
@@ -140,13 +143,13 @@ export function Login() {
         setSt(s);
         // A server removed while its login waited: its wait gone with it (gui.go stopLogin).
         // Kept, it held every later 连接 back with nothing shown (StarFreedomX, 2026-11-23).
-        const left = (b: string) =>
-          b === "" ||
-          b === "+" ||
-          b === "local" ||
-          s.servers.some((x) => x.url === b);
-        setBusy((b) => (left(b) ? b : ""));
-        setNote((n) => (n?.server && !left(n.server) ? null : n));
+        // Logged in by now (its "done" lost, or come another way): the wait over too, its code
+        // with it (busy.ts).
+        setBusy((b) => busyAfter(b, s.servers));
+        setNote((n) => {
+          const of = n?.server ? s.servers.find((x) => x.url === n.server) : undefined;
+          return n?.server && (!of || of.loggedIn) ? null : n;
+        });
         if (s.me) setMe((m) => ({ ...s.me, ...m }));
         setPart((p) => p ?? (s.servers.length === 0 ? "who" : "add"));
       }
@@ -156,6 +159,7 @@ export function Login() {
         // An address typed is in the list now: its wait is its row's, the field put away. One
         // the app began (an Iridium's window at its login page, gui.go needlogin) spins its row too.
         if (server) setBusy((b) => (b === "+" || b === "" ? server : b));
+        setStage("code");
       }
       // Logged in (gui.go "done"): the wait over, its spinner and its code gone (kumo,
       // 2026-11-22: it spun on, and the next 添加服务器 spun before anything was typed).
@@ -166,6 +170,16 @@ export function Login() {
     whenReady(() => ask("ir:hello"));
     return stop;
   }, []);
+
+  // A wait nothing answers ends by its time (busy.ts), said where its code would be.
+  useEffect(() => {
+    if (!busy) return;
+    const t = setTimeout(() => {
+      setBusy("");
+      setNote({ text: ranOut(stage), error: true, server: busy === "+" || busy === "local" ? undefined : busy });
+    }, waitFor(busy, stage));
+    return () => clearTimeout(t);
+  }, [busy, stage]);
 
   const go = (p: Part) => (setNote(null), setPart(p));
   // 本机与授权 in two columns when there is room (820 points and more), else one at a time.
@@ -179,6 +193,7 @@ export function Login() {
     // address still being checked, or the same one again, does not.
     if (!to || busy === "+" || busy === "local" || busy === to) return;
     setBusy(key);
+    setStage("asked");
     setNote(null);
     if (!ask("ir:login:" + to))
       (setBusy(""), setNote({ text: "无法连接应用", error: true }));
@@ -263,6 +278,7 @@ export function Login() {
                     note={note}
                     enter={() => {
                       setBusy("local");
+                      setStage("asked");
                       setNote(null);
                       ask(
                         "ir:enter:" +

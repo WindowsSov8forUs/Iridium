@@ -77,7 +77,7 @@ func gui(o Options) int {
 	// What the runtime is asked for more of this computer comes here to be answered (askfile.go).
 	go answerAsks(context.Background(), func(ctx context.Context, server, by string, items []executor.Item) []bool {
 		if len(items) == 1 && items[0].Kind == "text" {
-			return []bool{u.ask(ctx, items[0].Value)}
+			return []bool{u.ask(ctx, server, items[0].Value)}
 		}
 		return u.askEach(ctx, server, by, items)
 	})
@@ -1049,7 +1049,18 @@ func isServer(c Config, origin string) bool { return serverOf(c, origin) != "" }
 
 // ask asks the person here, in a dialog of this computer's, never on a page: an Iridium asking
 // for more than it was given (docs/exec.md "放开").
-func (u *ui) ask(ctx context.Context, q string) bool { return u.confirm(ctx, q+"。允许？") }
+func (u *ui) ask(ctx context.Context, server, q string) bool {
+	return u.confirm(ctx, askWords(server, q))
+}
+
+// askWords is a question from the Iridium at server put to the person here: which Iridium asks
+// first (otae, 2026-11-30: a dialog said what, not for whom).
+func askWords(server, q string) string {
+	if h := hostOf(server); h != "" {
+		q = h + "：" + q
+	}
+	return q + "。允许？"
+}
 
 // confirm is a question to the person here, in a dialog of this computer's: allowed or not.
 func (u *ui) confirm(ctx context.Context, q string) bool {

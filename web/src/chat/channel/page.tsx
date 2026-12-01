@@ -33,7 +33,7 @@ import { fromSatori, PLACE_DRAG, SESSION_DRAG, sourceOf, withDevice, yours, type
 import { shownAs } from "../files";
 import { Gallery } from "../gallery";
 import { shotsOf, type Said } from "../gallery-lib";
-import { Assistant, Attached, clock, Compaction, Letter, Line, MsgRow, Pending, Run, RunLine, When, YouBubble } from "../said";
+import { Assistant, Attached, clock, Compaction, Letter, Line, markDay, MsgRow, Pending, Run, RunLine, When, YouBubble } from "../said";
 import { ShellRuns } from "../shell";
 import { Stick, toEnd } from "../stick";
 import { justMade } from "./adding";
@@ -954,14 +954,12 @@ const SCRIPT_KEYS = { add: "scriptAdd", remove: "scriptRemove", enabled: "script
 const WHAT_KEYS = ["name", "nick", "persona", "avatar"] as const;
 
 /** The time said over a run (rows.ts grouped: a while since the row before, a day changed, the
- *  channel's first): today's by its clock, yesterday's so, this week's by its day, older by its
- *  date (kumo, 2026-11-26). One line, its height the same whatever it says. */
+ *  channel's first): today's by its clock, yesterday's so, older by its date as a message's own
+ *  time says it (dayOf), not by a weekday alone (kumo, 2026-11-26; otae, 2026-11-30: "周六 13:28"
+ *  said no date). One line, its height the same whatever it says. */
 function TimeMark({ at }: { at: number }) {
   useLang();
-  const d = new Date(at), now = new Date();
-  const days = Math.round((new Date(now.toDateString()).getTime() - new Date(d.toDateString()).getTime()) / 86_400_000);
-  const l = document.documentElement.lang === "en" ? "en" : "zh-CN";
-  const day = days === 0 ? t("channel.mark.today") : days === 1 ? t("channel.mark.yesterday") : days > 1 && days < 7 ? new Intl.DateTimeFormat(l, { weekday: "short" }).format(d) : new Intl.DateTimeFormat(l, { ...(d.getFullYear() !== now.getFullYear() ? { year: "numeric" } : {}), month: l === "en" ? "short" : "long", day: "numeric" }).format(d);
+  const day = markDay(at);
   return <div className="mb-3 flex h-4 items-center justify-center text-xs leading-4 text-ink-4 tabular-nums">{`${day} ${clock(at)}`}</div>;
 }
 

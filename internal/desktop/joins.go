@@ -19,8 +19,10 @@ var prog = join.Program{Name: "iridium --join", Self: "ir-app", Usage: usage}
 // Joins runs this computer's join to each Iridium that is on, each in its own goroutine, keeps
 // the last thing each said for the tray, and sets on each what its owner allows, at once (Sync).
 type Joins struct {
-	Ask     func(context.Context, string) bool // nil: none here to ask (a grant is turned down)
-	Changed func()                             // a status changed
+	// Ask asks the person here q, from the Iridium at server; nil: none here to ask (a grant is
+	// turned down).
+	Ask     func(ctx context.Context, server, q string) bool
+	Changed func() // a status changed
 	// AskEach asks the person here about a request from the Iridium at server, item by item (the
 	// app's panel); nil: Ask.
 	AskEach func(ctx context.Context, server, by string, items []executor.Item) []bool
@@ -269,6 +271,6 @@ func (j *Joins) askFor(address string) func(context.Context, string) bool {
 		if c, _ := loadConfig(); c.server(address) != nil && c.server(address).AlwaysAllow {
 			return true
 		}
-		return j.Ask(ctx, q)
+		return j.Ask(ctx, address, q)
 	}
 }

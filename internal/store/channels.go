@@ -511,6 +511,70 @@ func (s *Store) ChannelReads(channel string) ([]ChannelRead, error) {
 	return out, rows.Err()
 }
 
+// Unread is how much of a channel a reader has not read: how far it has (Read), the channel's last
+// message (End), and how many words after Read were not its own (N: a person's or an agent's,
+// "user" and "said", none taken back).
+type Unread struct {
+	Channel      string
+	Read, End, N int64
+}
+
+// UnreadOf is, for each channel reader has read part of, how much it has not (channel_reads; a
+// channel it never read is not in it). mine: the authors that are reader itself (its member, its
+// login's ID: a person's words are written under either).
+func (s *Store) UnreadOf(reader string, mine ...string) ([]Unread, error) {
+	not := append([]string{reader}, mine...)
+	marks := strings.TrimSuffix(strings.Repeat("?, ", len(not)), ", ")
+	args := []any{}
+	for _, a := range not {
+		args = append(args, a)
+	}
+	args = append(args, reader)
+	rows, err := s.db.Query(`SELECT r.channel, r.seq,
+		(SELECT COALESCE(MAX(m.seq), 0) FROM channel_messages m WHERE m.channel = r.channel),
+		(SELECT COUNT(*) FROM channel_messages m WHERE m.channel = r.channel AND m.seq > r.seq AND m.gone = 0
+			AND m.kind IN ('user', 'said') AND m.author NOT IN (`+marks+`))
+		FROM channel_reads r WHERE r.reader = ?`, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Unread
+	for rows.Next() {
+		var u Unread
+		if err := rows.Scan(&u.Channel, &u.Read, &u.End, &u.N); err != nil {
+			return nil, err
+		}
+		out = append(out, u)
+	}
+	return out, rows.Err()
+}
+
+// SetChannelReadsToEnd moves reader's place in each of channels to its last message, in one
+// transaction (mark all read): the channels that moved. One with no message stays as it is.
+func (s *Store) SetChannelReadsToEnd(reader, name string, channels []string) ([]string, error) {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	var moved []string
+	at := now()
+	for _, ch := range channels {
+		res, err := tx.Exec(`INSERT INTO channel_reads (channel, reader, name, seq, at)
+			SELECT ?, ?, ?, MAX(seq), ? FROM channel_messages WHERE channel = ? HAVING MAX(seq) IS NOT NULL
+			ON CONFLICT (channel, reader) DO UPDATE SET seq = excluded.seq, name = excluded.name, at = excluded.at WHERE excluded.seq > channel_reads.seq`,
+			ch, reader, name, at, ch)
+		if err != nil {
+			return nil, err
+		}
+		if n, _ := res.RowsAffected(); n > 0 {
+			moved = append(moved, ch)
+		}
+	}
+	return moved, tx.Commit()
+}
+
 // ---- faces ----
 
 // PutAvatar keeps image (as stored: gate.MakeAvatar) under key, with its version.

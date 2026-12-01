@@ -497,7 +497,7 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer({ s,
           }}
         />
       )}
-    <div className={cn(SHELL, SHELL_LINE, "rest relative @container")}>
+    <div className={cn(SHELL, SHELL_LINE, "vt-shell rest relative @container")}>
       {/* The message answered: its row opens and shuts as the attachments' does, no × (docs/
           前端设计规范.md): Esc, a Backspace in an empty box, or a press on it put it away. */}
       <div aria-hidden={!quote || undefined} className={cn("g-reveal", snap && "g-snap")} data-open={quote ? "" : undefined}>
