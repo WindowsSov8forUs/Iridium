@@ -512,6 +512,8 @@ export const en: Dict = {
   "role.agent": "Agent",
   "role.computer": "Computer",
   "channel.app": "App",
+  "row.back": "Previous",
+  "row.on": "Next",
   "channel.read": "Read",
   "channel.dm": "Direct message",
   "channel.talk": "Message",

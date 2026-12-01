@@ -27,6 +27,7 @@ import { memberError } from "./key";
 import { Deeper, usePages } from "./pages";
 import { choicesQ, draftDefault, draftEffort, draftName, notePicked, pickedEffort, prefetchChoices, type At } from "../choices";
 import { ahead } from "../../prefetch";
+import { PagedRow } from "../../pagedrow";
 import { CARD_POP, ProfileCard } from "./profilecard";
 import { DraftModels, type Draft } from "./pick";
 import { ahead as figAhead } from "../../splash/engine";
@@ -101,7 +102,8 @@ export function useAdd(id: string, wake?: Wake, done?: () => void, own?: string)
 }
 
 /** The agents to add, inside a menu (kumo, 2026-11-25): the computers in one row at its top
- *  (scrolled sideways, no bar; the channel's own picked as it opens), then the templates (roles)
+ *  (no bar; paged by keys at its ends, kumo 2026-12-01: PagedRow; the channel's own picked as it
+ *  opens, brought into view), then the templates (roles)
  *  and the kinds of agent of the one picked. Every template and every kind any computer has
  *  keeps its row whichever is picked, one the picked computer lacks drawn faint and not pressed:
  *  the menu is as tall for each computer. */
@@ -142,10 +144,10 @@ export function AddAgents({ id, wake, setWake, done, apps }: { id: string; wake:
   return (
     <>
       {(machines.length > 1 || apps) && (
-        // As wide as the menu is without it: the row scrolls, it does not widen the menu. Room
-        // round the keys for a picked one's hairline and shadow, which a scroller clips (kumo,
+        // As wide as the menu is without it: the row pages (PagedRow), it does not widen the menu.
+        // Room round the keys for a picked one's hairline and shadow, which a scroller clips (kumo,
         // 2026-11-30): padded, and as much taken back outside.
-        <div className="no-bar -mx-1 -mt-1 flex w-0 min-w-[calc(100%+0.5rem)] gap-1 overflow-x-auto px-1 pt-1 pb-2">
+        <PagedRow className="-mx-1 -mt-1 w-0 min-w-[calc(100%+0.5rem)]" row="gap-1 px-1 pt-1 pb-2" picked={picked}>
           {host && (
             <button type="button" aria-pressed={picked === ""} onClick={() => setPicked("")} className={CHIP}>
               <MachineFace m={host} size={14} />
@@ -164,7 +166,7 @@ export function AddAgents({ id, wake, setWake, done, apps }: { id: string; wake:
               <span className="max-w-32 truncate">{x.name}</span>
             </button>
           ))}
-        </div>
+        </PagedRow>
       )}
       {/* The agents and the apps in one place, as tall as the taller: the panel is as tall for
           each tab. */}

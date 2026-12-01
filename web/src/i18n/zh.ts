@@ -512,6 +512,8 @@ export const zh = {
   "role.agent": "Agent",
   "role.computer": "电脑",
   "channel.app": "应用",
+  "row.back": "上一页",
+  "row.on": "下一页",
   "channel.read": "已读",
   "channel.dm": "私聊",
   "channel.talk": "发消息",
