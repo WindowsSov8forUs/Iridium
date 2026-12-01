@@ -49,11 +49,18 @@ export function rowPage(spans: Span[], v: View, dir: 1 | -1, room = KEY_ROOM): n
   return clamp(v, at < v.at ? at : v.at - v.width + 2 * room);
 }
 
-/** Where the row goes for span to be seen whole, clear of the keys at its ends; null: it is. */
-export function rowShow(s: Span, v: View, room = KEY_ROOM): number | null {
+/** Where the row goes for span to be seen whole, clear of the keys at its ends; null: it is.
+ *  spans (the row's keys): going on, a key leads whole past the key back, as on every page (kumo,
+ *  2026-12-01: the one before the picked was cut under ‹ as the menu opened). */
+export function rowShow(s: Span, v: View, room = KEY_ROOM, spans?: Span[]): number | null {
   const { back, on } = rowEdges(v);
   if (s.left < v.at + (back ? room : 0) - 0.5) return clamp(v, s.left - room);
-  if (s.right > v.at + v.width - (on ? room : 0) + 0.5) return clamp(v, s.right - v.width + room);
+  if (s.right > v.at + v.width - (on ? room : 0) + 0.5) {
+    const to = s.right - v.width + room;
+    if (to <= 0) return 0;
+    const lead = spans?.find((x) => x.left - room >= to - 0.5 && x.left <= s.left + 0.5);
+    return clamp(v, lead ? lead.left - room : to);
+  }
   return null;
 }
 
@@ -105,14 +112,14 @@ export function PagedRow({ className, row, picked, children }: { className?: str
     // Not drawn yet (the computers still to come): when it is.
     const on = el.querySelector<HTMLElement>(":scope > [aria-pressed=true]");
     if (!on) return;
-    const to = rowShow(spanOf(on), viewOf(el));
+    const to = rowShow(spanOf(on), viewOf(el), KEY_ROOM, keysOf(el).map(spanOf));
     if (to !== null) go(to, !shown.current);
     // A menu opening focuses its first key a frame later, which scrolls the row back to it: put
     // again once that is done.
     if (!shown.current)
       requestAnimationFrame(() =>
         requestAnimationFrame(() => {
-          const again = ref.current && on.isConnected ? rowShow(spanOf(on), viewOf(ref.current)) : null;
+          const again = ref.current && on.isConnected ? rowShow(spanOf(on), viewOf(ref.current), KEY_ROOM, keysOf(ref.current).map(spanOf)) : null;
           if (again !== null) go(again, true);
         }),
       );

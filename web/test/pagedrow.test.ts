@@ -58,4 +58,13 @@ describe("a paged row", () => {
     expect(first).toBe(0);
     expect(rowShow(spans[9]!, at(0))).toBe(max);
   });
+  test("brought into view going on, a key leads whole past the key back (none cut under it)", () => {
+    for (const i of [4, 5, 6, 7, 8]) {
+      const to = rowShow(spans[i]!, at(0), KEY_ROOM, spans);
+      // At the row's very end the room after the last key does it (rowLast).
+      if (to === null || to === 0 || to === max) continue;
+      expect(whole(to)).toContain(i);
+      expect(spans.some((s) => s.left < to + KEY_ROOM && s.right > to + KEY_ROOM)).toBe(false);
+    }
+  });
 });
