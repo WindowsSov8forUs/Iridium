@@ -2,6 +2,7 @@
 // the invite form's submit rules, a login's class changed with the server's warnings and the last
 // trusted login's refusal, an agent's invite need's defaults; and every entry point a basic login
 // does not have, absent for it and there for a trusted one.
+import { Dialog } from "@base-ui/react/dialog";
 import { Tooltip } from "@base-ui/react/tooltip";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { act, type ReactNode } from "react";
@@ -18,7 +19,7 @@ import { TopRight } from "../src/chat/channel/top";
 import { WorkLine } from "../src/chat/work";
 import { ConfirmCard } from "../src/confirms";
 import { t } from "../src/i18n";
-import { LoginDetail, NewInvite } from "../src/manage";
+import { LoginDetail, ManagePage, NewInvite } from "../src/manage";
 import { sessionActions, sessionTags, Sidebar } from "../src/sidebar";
 import { setCarried } from "../src/store";
 import { buildTree, flat, flatTree } from "../src/tree";
@@ -199,6 +200,7 @@ const ENTRIES = (trusted: boolean): Entry[] => [
   { name: "the channel card's 编辑资料", draw: () => draw(<ChannelCard id="c1" agent={"" as never} done={() => {}} />), present: has(t("profile.edit")) },
   { name: "a running work line's stop key", draw: () => draw(<WorkLine channel="c1" n={1} session="a1" work={{ steps: 2, running: true, tool: "Bash", from: 1 }} may />), present: (el) => el.querySelectorAll("button").length > 1 },
   { name: "a plan's approve key", draw: () => draw(<Asks session="a1" asks={[plan]} cwd="/w" />), present: has(t("ask.approve")) },
+  { name: "管理 › Iridium's 公网访问 (asked for by its address, unfolded)", draw: () => draw(<Dialog.Root open><ManagePage tab="public" theme="auto" setTheme={() => {}} /></Dialog.Root>), present: has(t("public.title")) },
   { name: "a login's class and removal in 管理", draw: () => draw(<LoginDetail l={{ app: "ir_web", id: "m1", name: "mika", online: false, usedToday: 0, class: "basic" }} />), present: (el) => !!radio(el, t("class.basic")) },
 ];
 
