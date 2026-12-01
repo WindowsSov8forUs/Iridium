@@ -716,7 +716,7 @@ export function useModelMenu(s: LiveSession) {
       await api.effort(s.id, effort);
       // The next of its model started with it too (kumo, 2026-11-27: set high here, a new Claude
       // came at medium): not only one picked as it was added; its model's alone (otae, 2026-11-30).
-      notePicked(qc, s.agent, s.model || s.pick || "", effort);
+      notePicked(qc, s.agent, s.model || s.pick || "", effort, { machine: s.machine || undefined });
       return true;
     } catch (e) {
       toast(t("err.effort"), { error: true, description: errText(e) });

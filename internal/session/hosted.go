@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"maps"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -1283,8 +1282,8 @@ func (h *Hosted) state(o store.Overlay, archived bool) api.SessionState {
 		s.Tokens = &t
 	}
 	s.Pick, s.EffortNow, s.Next, s.Preset = h.meta.Model, h.effortNow, h.next, h.preset
-	for _, m := range h.models {
-		s.Models = append(s.Models, api.Model{Value: m.Value, Name: m.Name, Description: m.Description, Resolved: m.Resolved, Efforts: slices.Clone(m.Efforts), NoEffort: m.NoEffort, EffortNames: maps.Clone(m.EffortNames), Group: m.Group, Default: m.Default})
+	if len(h.models) > 0 {
+		s.Models = apiModels(h.models)
 	}
 	h.m.channelState(h.refLocked(), &s)
 	api.NameModel(&s)

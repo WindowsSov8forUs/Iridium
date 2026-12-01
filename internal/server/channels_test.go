@@ -19,6 +19,7 @@ import (
 
 	"github.com/kumoSleeping/iridium/internal/api"
 	"github.com/kumoSleeping/iridium/internal/channel"
+	"github.com/kumoSleeping/iridium/internal/config"
 	"github.com/kumoSleeping/iridium/internal/gate"
 	"github.com/kumoSleeping/iridium/internal/satori"
 	"github.com/kumoSleeping/iridium/internal/session"
@@ -77,7 +78,8 @@ func (l *live) waitSaid(as, id string, parts ...string) []string {
 // on, four times at most.
 func TestChannelOfSeveral(t *testing.T) {
 	t.Parallel()
-	l := start(t)
+	// The stub pi never answers: its models asked of it not waited for long.
+	l := startWith(t, func(s *Server, _ config.Config, _ string) { s.probeWait = time.Second })
 	ch := l.create(200, "web", api.NewSession{Agent: api.AgentClaude, Cwd: l.work, Text: "first"})
 	l.waitReply("web", ch, "ok: first")
 
@@ -149,7 +151,7 @@ func TestChannelOfSeveral(t *testing.T) {
 	var pi api.AgentChoices
 	l.want(200, "web", "GET", "/v1/internal/agents/pi/choices", nil, &pi)
 	if len(pi.Models) != 0 || pi.Attached != nil {
-		t.Errorf("choices of a kind that never ran: %+v", pi)
+		t.Errorf("choices of a kind that never ran and does not say them: %+v", pi)
 	}
 	// What was kept is answered at once, with the presets kept beside, no session of it asked.
 	_ = l.s.st.Keep(choicesKey(api.AgentDsh, ""), `{"models":[{"value":"flash","name":"Flash"}],"efforts":[]}`)

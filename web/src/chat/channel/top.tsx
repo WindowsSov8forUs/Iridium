@@ -125,7 +125,9 @@ export function TopRight({ id }: { id: string }) {
     for (const m of members?.members ?? []) if (m.session && m.agent) prefetchChoices(qc, [m.agent as Agent], { machine: list?.find((x) => x.id === m.session)?.machine || undefined });
     for (const m of machines) if (m.online && m.id !== row?.machine) prefetchChoices(qc, m.agents.map((a) => a.agent as Agent), { machine: m.id });
   };
-  const keyAhead = useAhead(ahead, [id, kinds.join(" "), members?.members.length]);
+  // Again as a computer comes (kumo, 2026-12-01: its agents' models are asked of it the first time,
+  // a while; asked once the page is idle, they are there as the + opens).
+  const keyAhead = useAhead(ahead, [id, kinds.join(" "), members?.members.length, machines.map((m) => (m.online ? `${m.id}:${m.agents.map((a) => a.agent).join(",")}` : "")).join(" ")]);
   // Who is looking, the one looking counted in from the first draw (kumo, 2026-11-26): as the page
   // comes back its own viewing is not told yet, the key not the bare icon meanwhile. Not the
   // host's own page: it is no one looking (server viewing).

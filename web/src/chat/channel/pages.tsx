@@ -94,15 +94,21 @@ export function PageOf({ pages, id, title, bare, children }: { pages: Pages; id:
 }
 
 /** A row opening a next level: row, what the row shows (its icon, name, what is picked); title,
- *  the page's head; popup, the submenu's surface; bare: no › at its end. */
-export function Deeper({ row, title, i, popup, bare, disabled, children }: { row: ReactNode; title: string; i: number; popup: string; bare?: boolean; disabled?: boolean; children: ReactNode }) {
+ *  the page's head; popup, the submenu's surface; bare: no › at its end. As pages: wait, what a
+ *  press does instead while what the page shows is still to come; opened, it has come for such a
+ *  press: the page goes in. */
+export function Deeper({ row, title, i, popup, bare, disabled, wait, opened, children }: { row: ReactNode; title: string; i: number; popup: string; bare?: boolean; disabled?: boolean; wait?: () => void; opened?: boolean; children: ReactNode }) {
   const pages = useContext(Ctx);
   const id = useId();
   const style = { "--i": i } as CSSProperties;
+  useEffect(() => {
+    if (opened && pages && !pages.stack.some((p) => p.id === id)) pages.push({ id, title });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [opened]);
   if (pages) {
     return (
       <>
-        <Menu.Item closeOnClick={false} disabled={disabled} onClick={() => pages.push({ id, title })} style={style} className={cn(ITEM, "data-disabled:opacity-40")}>
+        <Menu.Item closeOnClick={false} disabled={disabled} onClick={() => (wait ? wait() : pages.push({ id, title }))} style={style} className={cn(ITEM, "data-disabled:opacity-40")}>
           {row}
         </Menu.Item>
         <PageOf pages={pages} id={id} title={title}>

@@ -14,7 +14,7 @@ import { useQuery } from "../../api/query";
 import { LoaderCircle, Mail, Plus, UsersRound } from "lucide-react";
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { api } from "../../api/client";
-import type { Agent, ChannelMembers, Role, Trigger } from "../../api/types.gen";
+import type { Agent, AgentChoices, ChannelMembers, Role, Trigger } from "../../api/types.gen";
 import { agentsQ, useMachines } from "../../data";
 import { t, useLang } from "../../i18n";
 import { MachineFace, type Machine } from "../../machines";
@@ -25,7 +25,8 @@ import { AGENTS, agentName, cn, Logo, MenuPortal, useLongPress, MENU_ITEM } from
 import { useMembers } from "./gate";
 import { memberError } from "./key";
 import { Deeper, usePages } from "./pages";
-import { choicesQ, draftDefault, draftEffort, draftName, notePicked, pickedEffort, type At } from "../choices";
+import { choicesQ, draftDefault, draftEffort, draftName, notePicked, pickedEffort, prefetchChoices, type At } from "../choices";
+import { ahead } from "../../prefetch";
 import { CARD_POP, ProfileCard } from "./profilecard";
 import { DraftModels, type Draft } from "./pick";
 import { ahead as figAhead } from "../../splash/engine";
@@ -78,7 +79,7 @@ const wakeOn = (w: Wake, me?: string): Trigger[] => (w === "all" ? [{ message: {
  *  roleStart gives; busy is then "role:<id>"). m: at that computer, in its home folder (busy:
  *  "<machine>/<agent>"). wake: what wakes it beside its @ (Wake; none given, only its @). attach:
  *  the key it starts with pressed (a button's id, pick.tsx). */
-export function useAdd(id: string, wake?: Wake, done?: () => void) {
+export function useAdd(id: string, wake?: Wake, done?: () => void, own?: string) {
   const qc = useQueryClient();
   const me = useMembers(id)?.me;
   const [busy, setBusy] = useState<string | null>(null);
@@ -86,7 +87,8 @@ export function useAdd(id: string, wake?: Wake, done?: () => void) {
     setBusy(as ? `role:${as.role}` : m ? `${m.id}/${agent}` : agent);
     try {
       qc.setQueryData<ChannelMembers>(["members", id], await api.addMember(id, { ...(as ?? { agent, ...(model ? { model } : {}), ...(effort ? { effort } : {}), ...(preset ? { preset } : {}) }), ...(attach ? { attach } : {}), ...(m ? { machine: m.id, cwd: m.home } : {}), ...(wake ? { on: wakeOn(wake, me) } : {}), greet: true }));
-      if (!as) notePicked(qc, agent, model, effort);
+      // Its level kept for the computer it runs at (own: the channel's).
+      if (!as) notePicked(qc, agent, model, effort, m ? { machine: m.id } : { channel: id, machine: own || undefined });
       // Added: the panel goes, its menus with it (kumo, 2026-11-25: it stayed over the channel).
       done?.();
     } catch (e) {
@@ -111,6 +113,7 @@ export function AddAgents({ id, wake, setWake, done, apps }: { id: string; wake:
   const row = useList()?.find((x) => x.id === id);
   const own = (useSession(id) ?? row)?.machine ?? "";
   const machines = useMachines(true);
+  const qc = useQueryClient();
   const [picked, setPicked] = useState(own);
   const onApps = picked === APPS;
   const m = machines.find((x) => x.id === picked);
@@ -127,7 +130,7 @@ export function AddAgents({ id, wake, setWake, done, apps }: { id: string; wake:
   const every = new Set<Agent>([...local, ...machines.flatMap((x) => (x.id ? x.agents.map((a) => a.agent as Agent) : []))]);
   const kinds = AGENTS.filter((k) => every.has(k));
   const roles = useRoles();
-  const { busy, add } = useAdd(id, wake, done);
+  const { busy, add } = useAdd(id, wake, done, own);
   const full = (row?.agents?.length ?? 1) >= MAX_AGENTS;
   const off = full || busy !== null;
   // Where one added runs when not at the channel's own computer: the one picked, its home folder.
@@ -156,7 +159,7 @@ export function AddAgents({ id, wake, setWake, done, apps }: { id: string; wake:
             </button>
           )}
           {others.map((x) => (
-            <button key={x.id} type="button" disabled={!x.online} aria-pressed={x.id === picked} onClick={() => setPicked(x.id)} className={CHIP}>
+            <button key={x.id} type="button" disabled={!x.online} aria-pressed={x.id === picked} onClick={() => setPicked(x.id)} className={CHIP} {...ahead(() => x.online && prefetchChoices(qc, kindsOf(x), { machine: x.id }))}>
               <MachineFace m={x} size={14} />
               <span className="max-w-32 truncate">{x.name}</span>
             </button>
@@ -246,31 +249,45 @@ export function RolePreview({ role, at, off, busy, add, wake, setWake }: { role:
   );
 }
 
-/** One kind's row: its name and the model a press of it uses (not known yet: the name alone,
- *  and no menu: a press adds it as it is). lacks: the computer picked has no such agent; its
- *  name alone, nothing asked of it. Its models open beside it, with no mark of it at the row's
- *  end (kumo, 2026-11-25); in the phone's layout (Paged), pressed, they are the panel's next page.
- *  */
-function Kind({ id, k, m, lacks, i, off, busy, add, wake, setWake }: { id: string; k: Agent; m?: Machine; lacks?: boolean; i: number; off: boolean; busy: boolean; add: ReturnType<typeof useAdd>["add"] } & Waking) {
+/** One kind's row: its name and the model a press of it uses. Its models open beside it, with no
+ *  mark of it at the row's end (kumo, 2026-11-25); in the phone's layout (Paged), pressed, they are
+ *  the panel's next page. lacks: the computer picked has no such agent; its name alone, nothing
+ *  asked of it. Its models not known (KindShape): while they are asked for (the first time at
+ *  another computer its agent is started there and asked, kumo 2026-12-01), a press waits for them
+ *  and opens them as they come, never adding it as it is; known to be none (an agent that cannot
+ *  say them there), the name alone and a press adds it as it is. */
+export function Kind({ id, k, m, lacks, i, off, busy, add, wake, setWake }: { id: string; k: Agent; m?: Machine; lacks?: boolean; i: number; off: boolean; busy: boolean; add: ReturnType<typeof useAdd>["add"] } & Waking) {
   const pages = usePages();
   const held = useHeld();
   // Where its models are asked: the channel's own place, or the computer it would run at.
   const at = m ? { machine: m.id } : { channel: id };
   const [p, setP] = useState<{ model: string } & Draft>({ model: "" });
-  const asked = useQuery({ ...choicesQ(k, at), enabled: !lacks }).data;
+  const q = useQuery({ ...choicesQ(k, at), enabled: !lacks });
+  const asked = q.data;
+  const shape = kindShape(asked, q.isFetching, lacks);
+  // Pressed while its models were being asked for: they open as they come (or, none, it is added).
+  const [wanted, setWanted] = useState(false);
   const { send } = draftDefault(asked);
   // The level set in its menu, else the one last picked for the model (each model its own).
   const level = (model: string) => p.effort ?? pickedEffort(asked, model);
   const effort = level(p.model || send);
+  const plain = () => void add(k, p.model || send, draftEffort(asked, p.model || send, effort), p.preset, undefined, m, p.attach);
+  useEffect(() => {
+    if (!wanted || shape === "asking") return;
+    setWanted(false);
+    if (shape === "models") {
+      if (!pages) held.set(true);
+    } else if (!off) plain();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [wanted, shape]);
   const row = (
     <>
-      {busy ? <LoaderCircle size={16} className="animate-spin text-ink-3" /> : <Logo agent={k} size={16} />}
+      {busy || wanted ? <LoaderCircle size={16} className="animate-spin text-ink-3" /> : <Logo agent={k} size={16} />}
       <span className="min-w-0 flex-1 truncate">{lacks ? agentName(k) : draftName(k, asked)}</span>
     </>
   );
   const style = { "--i": i } as CSSProperties;
   const cls = cn(ITEM, "data-disabled:opacity-40");
-  const plain = () => void add(k, p.model || send, draftEffort(asked, p.model || send, effort), p.preset, undefined, m, p.attach);
   const pick = (x: Draft) => {
     if (x.model !== undefined) {
       void add(k, x.model, draftEffort(asked, x.model, x.effort ?? level(x.model)), p.preset, undefined, m, p.attach);
@@ -280,16 +297,22 @@ function Kind({ id, k, m, lacks, i, off, busy, add, wake, setWake }: { id: strin
   };
   const of: Fig = { key: `kind:${k}`, agent: k };
   const fig = pointing(of);
-  if (pages && asked?.models.length)
+  if (pages && shape !== "plain")
     return (
-      <Deeper row={row} title={agentName(k)} i={i} popup="" disabled={off}>
+      <Deeper row={row} title={agentName(k)} i={i} popup="" disabled={off} opened={wanted && shape === "models"} wait={shape === "asking" ? () => setWanted(true) : undefined}>
         <Points fig={of} />
         <KindPage k={k} at={at} add={(model, eff, preset, attach) => (void add(k, model || send, draftEffort(asked, model || send, eff), preset, undefined, m, attach), pages.pop())} off={off} wake={wake} setWake={setWake} />
       </Deeper>
     );
-  if (!asked?.models.length)
+  if (shape === "plain")
     return (
       <Menu.Item closeOnClick={false} disabled={off} onClick={plain} style={style} className={cls} {...fig}>
+        {row}
+      </Menu.Item>
+    );
+  if (shape === "asking")
+    return (
+      <Menu.Item closeOnClick={false} disabled={off} onClick={() => setWanted(true)} style={style} className={cls} {...fig}>
         {row}
       </Menu.Item>
     );
@@ -308,6 +331,15 @@ function Kind({ id, k, m, lacks, i, off, busy, add, wake, setWake }: { id: strin
       </MenuPortal>
     </Menu.SubmenuRoot>
   );
+}
+
+/** What a kind's row is (Kind): its models known, a menu of them (models); being asked for, with
+ *  none known yet, a row whose press waits for them (asking); none there, or the computer picked
+ *  has no such agent, the name alone, a press adding it as it is (plain). */
+export function kindShape(asked: AgentChoices | undefined, fetching: boolean, lacks?: boolean): "models" | "asking" | "plain" {
+  if (lacks) return "plain";
+  if (asked?.models.length) return "models";
+  return fetching ? "asking" : "plain";
 }
 
 /** A kind's models as the panel's page (the phone's layout: no menu beside the row): one picked

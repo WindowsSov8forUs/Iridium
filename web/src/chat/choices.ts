@@ -3,7 +3,7 @@
 // a session whose agent has not said its models yet (meters.tsx ModelKey). They pop at once
 // (kumo, 2026-11-15: not looked up as the menu opens): kept in this browser for the next visit,
 // and the server answers with what it kept.
-import { type QueryClient } from "@tanstack/react-query";
+import { type Query, type QueryClient } from "@tanstack/react-query";
 import { useQuery } from "../api/query";
 import type { ReactElement } from "react";
 import { api } from "../api/client";
@@ -27,10 +27,13 @@ export function pickedEffort(asked: AgentChoices | undefined, model: string): st
 }
 
 /** level picked for agent's model (a session's, one added with it): its kind's choices say it at
- *  once; the server keeps it as the session runs it. */
-export function notePicked(qc: QueryClient, agent: Agent, model: string, level: string) {
+ *  once; the server keeps it as the session runs it, each computer's apart (#102). at: where it
+ *  runs: the choices asked there (by its machine; "" this one), and its channel's; none: every
+ *  place's. */
+export function notePicked(qc: QueryClient, agent: Agent, model: string, level: string, at?: At) {
   if (!level) return;
-  qc.setQueriesData<AgentChoices>({ queryKey: ["agent-choices", agent] }, (old) => {
+  const there = (key: readonly unknown[]) => !at || key[3] === (at.machine ?? "") || (!!at.channel && key[2] === at.channel);
+  qc.setQueriesData<AgentChoices>({ queryKey: ["agent-choices", agent], predicate: (q) => there(q.queryKey) }, (old) => {
     const m = old && entryOf(old, model);
     return old && m && old.picked?.[m.value] !== level ? { ...old, picked: { ...old.picked, [m.value]: level } } : old;
   });
@@ -71,7 +74,9 @@ export const choicesQ = (agent: Agent, at: At) => ({
   },
   initialData: () => stored(agent, at),
   initialDataUpdatedAt: 0,
-  staleTime: 60_000,
+  // None known yet (kumo, 2026-12-01: the agent at another computer is asked for them the first
+  // time, which takes a while): asked again at each look till they are.
+  staleTime: (q: Query<AgentChoices>) => (q.state.data?.models.length ? 60_000 : 0),
 });
 
 /** Each kind's choices asked for ahead, as the menu that leads to them opens. */

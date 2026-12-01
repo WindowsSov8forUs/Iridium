@@ -1504,9 +1504,16 @@ func (s *Server) setUp(ctx context.Context, c caller, id string, setup api.Chann
 // choicesTried is how many sessions of a kind are asked for their models, the latest first.
 const choicesTried = 30
 
+// probeWait is how long agentChoices waits for a kind's models asked of the agent where none of
+// its sessions there said them: a Claude starting at another computer, its answer relayed.
+const probeWait = 20 * time.Second
+
 // agentChoices is what a new agent of kind {agent} may be started with: at ?machine= (none:
 // here), or where ?channel= runs. No harness lists its models before it runs, so they are those
-// the latest hosted session of the kind there has.
+// the latest hosted session of the kind there has; none there (kumo, 2026-12-01: a Claude added
+// at another computer had no model to pick), the agent's own there, its process started and
+// asked (session.ProbeModels), kept as a session's would be. One that cannot be asked: none, and
+// the page adds it as it is.
 func (s *Server) agentChoices(w http.ResponseWriter, r *http.Request) {
 	c := callerOf(r)
 	kind, machine := api.Agent(r.PathValue("agent")), r.URL.Query().Get("machine")
@@ -1543,6 +1550,9 @@ func (s *Server) agentChoices(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		s.fault(w, err)
 		return
+	}
+	if got == nil {
+		got = s.probeChoices(r.Context(), kind, machine)
 	}
 	if got != nil {
 		out = *got
@@ -1674,6 +1684,25 @@ func (s *Server) askChoices(ctx context.Context, c caller, kind api.Agent, machi
 		}
 	}
 	return nil, nil
+}
+
+// probeChoices are the models and efforts of kind at machine as the agent there says them
+// (session.ProbeModels), kept (choicesKey); nil when it cannot say them in time, or at all (an
+// executor without the agent, one turned off, agy).
+func (s *Server) probeChoices(ctx context.Context, kind api.Agent, machine string) *api.AgentChoices {
+	ctx, cancel := context.WithTimeout(ctx, cmp.Or(s.probeWait, probeWait))
+	defer cancel()
+	models, efforts, err := s.m.ProbeModels(ctx, kind, machine)
+	if err != nil || len(models) == 0 {
+		return nil
+	}
+	out := api.AgentChoices{Models: models, Efforts: append([]string{}, efforts...)}
+	if b, err := json.Marshal(out); err == nil {
+		if err := s.st.Keep(choicesKey(kind, machine), string(b)); err != nil {
+			s.logf("server: keeping the choices of %s: %v", kind, err)
+		}
+	}
+	return &out
 }
 
 // knownModels are the models kept for agent a at machine (keepChoices); nil if none.

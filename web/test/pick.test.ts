@@ -82,6 +82,21 @@ describe("remembered starting effort", () => {
     notePicked(qc, "claude", "sonnet", "");
     expect(qc.getQueryData<AgentChoices>(key)?.picked).toEqual({ fable: "medium", opus: "high" });
   });
+  test("each computer its own (#102): one picked at another computer leaves this one's", () => {
+    const qc = new QueryClient();
+    const here = ["agent-choices", "claude", "c1", ""];
+    const box = ["agent-choices", "claude", "", "m1"];
+    const boxCh = ["agent-choices", "claude", "c2", ""];
+    for (const k of [here, box, boxCh]) qc.setQueryData<AgentChoices>(k, asked);
+    notePicked(qc, "claude", "opus", "low", { machine: "m1" });
+    expect([pickedEffort(qc.getQueryData(box), "opus"), pickedEffort(qc.getQueryData(here), "opus"), pickedEffort(qc.getQueryData(boxCh), "opus")]).toEqual(["low", "", ""]);
+    // One added at a channel whose computer is m1: that computer's, and the channel's.
+    notePicked(qc, "claude", "opus", "high", { channel: "c2", machine: "m1" });
+    expect([pickedEffort(qc.getQueryData(box), "opus"), pickedEffort(qc.getQueryData(here), "opus"), pickedEffort(qc.getQueryData(boxCh), "opus")]).toEqual(["high", "", "high"]);
+    // Here: this computer's places.
+    notePicked(qc, "claude", "opus", "max", {});
+    expect([pickedEffort(qc.getQueryData(box), "opus"), pickedEffort(qc.getQueryData(here), "opus")]).toEqual(["high", "max"]);
+  });
   test("sent only when the target model takes that level", () => {
     expect(draftEffort(asked, "", "high")).toBe("high");
     expect(draftEffort(asked, "claude-opus-5-5", "xhigh")).toBe("xhigh");

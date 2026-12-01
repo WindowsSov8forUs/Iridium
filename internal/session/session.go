@@ -111,6 +111,9 @@ type Manager struct {
 	listRunning bool
 	listAgain   bool
 
+	probeMu sync.Mutex
+	probes  map[string]*modelProbe // ProbeModels', by agent and machine
+
 	tune     atomic.Pointer[Tunables] // tune.go
 	annotate atomic.Pointer[Annotate] // carry.go
 	inChan   atomic.Pointer[func(string) bool]

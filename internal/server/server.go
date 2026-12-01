@@ -53,6 +53,9 @@ type Server struct {
 	choosing sync.Map
 	// copyPiece, when set (tests), is told each piece a copy across machines wrote (copyPieces).
 	copyPiece func(done int64)
+	// probeWait: how long agentChoices waits for a kind's models asked of the agent itself
+	// (session.ProbeModels) where no session of it said them; 0: probeWait.
+	probeWait time.Duration
 
 	cfg config.Config
 	m   *session.Manager
