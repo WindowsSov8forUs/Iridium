@@ -25,7 +25,7 @@ import { AGENTS, agentName, cn, Logo, MenuPortal, useLongPress, MENU_ITEM } from
 import { useMembers } from "./gate";
 import { memberError } from "./key";
 import { Deeper, usePages } from "./pages";
-import { choicesQ, draftDefault, draftEffort, draftName, notePicked, pickedEffort, prefetchChoices, type At } from "../choices";
+import { choicesQ, draftDefault, draftEffort, draftName, notePicked, pickedEffort, intendChoices, type At } from "../choices";
 import { ahead } from "../../prefetch";
 import { PagedRow } from "../../pagedrow";
 import { CARD_POP, ProfileCard } from "./profilecard";
@@ -135,6 +135,10 @@ export function AddAgents({ id, wake, setWake, done, apps }: { id: string; wake:
   const { busy, add } = useAdd(id, wake, done, own);
   const full = (row?.agents?.length ?? 1) >= MAX_AGENTS;
   const off = full || busy !== null;
+  // A computer's key pointed at or pressed: one is about to be added there, its kinds' models
+  // asked of its agents if not known (a probe; kumo, 2026-12-01: on intent alone). Asked where its
+  // rows ask (Kind): the channel's own computer by the channel.
+  const intend = (x: Machine) => intendChoices(qc, kindsOf(x), x.id === own ? { channel: id } : { machine: x.id });
   // Where one added runs when not at the channel's own computer: the one picked, its home folder.
   const to = m && picked !== own ? m : undefined;
   // The panel gone: the splash is the channel's own again. The templates' faces asked for as it
@@ -149,7 +153,7 @@ export function AddAgents({ id, wake, setWake, done, apps }: { id: string; wake:
         // 2026-11-30): padded, and as much taken back outside.
         <PagedRow className="-mx-1 -mt-1 w-0 min-w-[calc(100%+0.5rem)]" row="gap-1 px-1 pt-1 pb-2" picked={picked}>
           {host && (
-            <button type="button" aria-pressed={picked === ""} onClick={() => setPicked("")} className={CHIP}>
+            <button type="button" aria-pressed={picked === ""} onClick={() => setPicked("")} className={CHIP} {...ahead(() => intend(host))}>
               <MachineFace m={host} size={14} />
               <span className="max-w-32 truncate">{t("term.local")}</span>
             </button>
@@ -161,7 +165,7 @@ export function AddAgents({ id, wake, setWake, done, apps }: { id: string; wake:
             </button>
           )}
           {others.map((x) => (
-            <button key={x.id} type="button" disabled={!x.online} aria-pressed={x.id === picked} onClick={() => setPicked(x.id)} className={CHIP} {...ahead(() => x.online && prefetchChoices(qc, kindsOf(x), { machine: x.id }))}>
+            <button key={x.id} type="button" disabled={!x.online} aria-pressed={x.id === picked} onClick={() => setPicked(x.id)} className={CHIP} {...ahead(() => x.online && intend(x))}>
               <MachineFace m={x} size={14} />
               <span className="max-w-32 truncate">{x.name}</span>
             </button>

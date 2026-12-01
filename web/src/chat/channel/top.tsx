@@ -25,8 +25,8 @@ import { mayAct, useMembers } from "./gate";
 import { AddAgents, ITEM, POPUP, type Wake } from "./invite";
 import { Deeper, PageOf, Paged, usePaged, usePages } from "./pages";
 import { onAskAdd, onPressAdd, takeAdd } from "./adding";
-import { prefetchChoices } from "./pick";
-import { useAhead } from "../../prefetch";
+import { intendChoices, prefetchChoices } from "./pick";
+import { ahead as prefetchAhead, useAhead } from "../../prefetch";
 import { memberError } from "./key";
 import type { AgentRow } from "./lib";
 import { MemberAsks, MemberItems, type Ask } from "./members";
@@ -127,6 +127,10 @@ export function TopRight({ id }: { id: string }) {
   };
   // Again as a computer comes (kumo, 2026-12-01: its agents' models are asked of it the first time,
   // a while; asked once the page is idle, they are there as the + opens).
+  // About to add one (the + pointed at or pressed): the kinds of the computer the panel opens on
+  // asked of their agents there if not known (a probe; never for a page merely open).
+  const intend = () => intendChoices(qc, kinds, { channel: id });
+  const plusAhead = { onPointerEnter: () => (ahead(), intend()), onPointerDown: () => (ahead(), intend()), onFocus: () => (ahead(), intend()) };
   const keyAhead = useAhead(ahead, [id, kinds.join(" "), members?.members.length, machines.map((m) => (m.online ? `${m.id}:${m.agents.map((a) => a.agent).join(",")}` : "")).join(" ")]);
   // Who is looking, the one looking counted in from the first draw (kumo, 2026-11-26): as the page
   // comes back its own viewing is not told yet, the key not the bare icon meanwhile. Not the
@@ -151,7 +155,7 @@ export function TopRight({ id }: { id: string }) {
   const [listOpen, setListOpen] = useState(false);
   const [inviteFirst, setInviteFirst] = useState(false);
   useEffect(() => {
-    const take = () => may && takeAdd(id) && (ahead(), phone ? (setInviteFirst(true), setListOpen(true)) : setAdding(true));
+    const take = () => may && takeAdd(id) && (ahead(), intend(), phone ? (setInviteFirst(true), setListOpen(true)) : setAdding(true));
     take();
     return onAskAdd(take);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -195,7 +199,7 @@ export function TopRight({ id }: { id: string }) {
             <Menu.Popup finalFocus={false} className={cn(POPUP, SUB, "w-[min(344px,calc(100vw-16px))]")}>
               <Paged>
                 <div className="g-stagger flex flex-col">
-                  <MemberList id={id} viewers={viewers} ask={setAsked} script={(p) => requestAnimationFrame(() => setScript(p))} inviteFirst={inviteFirst} done={() => setListOpen(false)} />
+                  <MemberList id={id} intend={intend} viewers={viewers} ask={setAsked} script={(p) => requestAnimationFrame(() => setScript(p))} inviteFirst={inviteFirst} done={() => setListOpen(false)} />
                 </div>
               </Paged>
             </Menu.Popup>
@@ -209,7 +213,7 @@ export function TopRight({ id }: { id: string }) {
             <Tip label={t("channel.invite")} side="bottom">
               <Menu.Trigger
                 render={
-                  <button type="button" aria-label={t("channel.invite")} {...keyAhead} className="g-press grid size-8 place-items-center rounded-md text-ink-2 hover:g-picked hover:text-ink data-popup-open:g-picked pointer-coarse:size-10">
+                  <button type="button" aria-label={t("channel.invite")} {...plusAhead} className="g-press grid size-8 place-items-center rounded-md text-ink-2 hover:g-picked hover:text-ink data-popup-open:g-picked pointer-coarse:size-10">
                     <Plus size={16} />
                   </button>
                 }
@@ -234,7 +238,7 @@ export function TopRight({ id }: { id: string }) {
 /** The members: each agent a submenu, the menu its face has (members.tsx MemberItems; what it
  *  asks with, ask, drawn by the bar); the commands of its IR,
  *  each pressed its card (script), and 新建脚本; who is looking under the agents; then 邀请. */
-function MemberList({ id, viewers, ask, script, inviteFirst, done }: { id: string; viewers: Viewer[]; ask: (a: Ask) => void; script: (p: ScriptPage) => void; inviteFirst?: boolean; done: () => void }) {
+function MemberList({ id, intend, viewers, ask, script, inviteFirst, done }: { id: string; intend: () => void; viewers: Viewer[]; ask: (a: Ask) => void; script: (p: ScriptPage) => void; inviteFirst?: boolean; done: () => void }) {
   const list = useList();
   const scripts = useScripts(id) ?? [];
   const members = useMembers(id);
@@ -267,7 +271,7 @@ function MemberList({ id, viewers, ask, script, inviteFirst, done }: { id: strin
     plus && label === first ? (
       <div className="flex items-center">
         <div className={cn(HEAD, "min-w-0 flex-1 pt-1")}>{label}</div>
-        <button type="button" aria-label={t("channel.invite")} onClick={invite} className="g-press grid size-8 shrink-0 place-items-center rounded-md text-ink-2 hover:g-picked hover:text-ink">
+        <button type="button" aria-label={t("channel.invite")} onClick={invite} {...prefetchAhead(intend)} className="g-press grid size-8 shrink-0 place-items-center rounded-md text-ink-2 hover:g-picked hover:text-ink">
           <Plus size={15} />
         </button>
       </div>

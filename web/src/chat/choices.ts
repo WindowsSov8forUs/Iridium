@@ -60,11 +60,12 @@ function stored(agent: Agent, at: At): AgentChoices | undefined {
   }
 }
 
-/** The query of agent's choices at at: answered at once with what was kept here, then fresh. */
-export const choicesQ = (agent: Agent, at: At) => ({
+/** The query of agent's choices at at: answered at once with what was kept here, then fresh.
+ *  probe: its fetch asks the agent there when nothing is known (intendChoices alone). */
+export const choicesQ = (agent: Agent, at: At, probe = false) => ({
   queryKey: ["agent-choices", agent, at.channel ?? "", at.machine ?? ""],
   queryFn: async () => {
-    const got = await api.agentChoices(agent, at);
+    const got = await api.agentChoices(agent, at, probe);
     try {
       if (got.models.length) localStorage.setItem(keyOf(agent, at), JSON.stringify(got));
     } catch {
@@ -79,9 +80,22 @@ export const choicesQ = (agent: Agent, at: At) => ({
   staleTime: (q: Query<AgentChoices>) => (q.state.data?.models.length ? 60_000 : 0),
 });
 
-/** Each kind's choices asked for ahead, as the menu that leads to them opens. */
+/** Each kind's choices asked for ahead, as the menu that leads to them opens: what is known, the
+ *  agent never started for it. */
 export function prefetchChoices(qc: QueryClient, kinds: Agent[], at: At) {
   for (const k of kinds) void qc.prefetchQuery(choicesQ(k, at));
+}
+
+/** Each kind's choices where one is about to be added (kumo, 2026-12-01: the + pointed at or
+ *  pressed, for the computer it opens on; a computer's key, for that one's): those not known are
+ *  asked of the agent there, which starts it there once (the server: a probe, kept after; after a
+ *  failure, not again for a while). A reading under way is let end first. */
+export function intendChoices(qc: QueryClient, kinds: Agent[], at: At) {
+  for (const k of kinds)
+    void (async () => {
+      const read = await qc.fetchQuery(choicesQ(k, at)).catch(() => undefined);
+      if (!read?.models.length) await qc.fetchQuery({ ...choicesQ(k, at, true), staleTime: 0 }).catch(() => undefined);
+    })();
 }
 
 /** What a new agent of a kind is started with when given no model, from its kind's choices: def,

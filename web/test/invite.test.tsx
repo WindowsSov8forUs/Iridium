@@ -94,7 +94,7 @@ describe("a kind's row", () => {
     const add = vi.fn();
     await draw(add);
     await tick(10);
-    expect(asked).toHaveBeenCalledWith("claude", { machine: "m1" });
+    expect(asked).toHaveBeenCalledWith("claude", { machine: "m1" }, false);
     expect(row().textContent).toBe("Claude");
     expect(row().hasAttribute("aria-haspopup")).toBe(false);
     await act(async () => row().click());

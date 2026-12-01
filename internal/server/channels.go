@@ -1511,9 +1511,9 @@ const probeWait = 20 * time.Second
 // agentChoices is what a new agent of kind {agent} may be started with: at ?machine= (none:
 // here), or where ?channel= runs. No harness lists its models before it runs, so they are those
 // the latest hosted session of the kind there has; none there (kumo, 2026-12-01: a Claude added
-// at another computer had no model to pick), the agent's own there, its process started and
-// asked (session.ProbeModels), kept as a session's would be. One that cannot be asked: none, and
-// the page adds it as it is.
+// at another computer had no model to pick), with ?probe=1 (on intent only) the agent's own
+// there, its process started and asked (session.ProbeModels), kept as a session's would be. One
+// that cannot be asked: none, and the page adds it as it is.
 func (s *Server) agentChoices(w http.ResponseWriter, r *http.Request) {
 	c := callerOf(r)
 	kind, machine := api.Agent(r.PathValue("agent")), r.URL.Query().Get("machine")
@@ -1552,7 +1552,7 @@ func (s *Server) agentChoices(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if got == nil {
-		got = s.probeChoices(r.Context(), kind, machine)
+		got = s.probeChoices(r.Context(), kind, machine, r.URL.Query().Get("probe") == "1")
 	}
 	if got != nil {
 		out = *got
@@ -1688,11 +1688,14 @@ func (s *Server) askChoices(ctx context.Context, c caller, kind api.Agent, machi
 
 // probeChoices are the models and efforts of kind at machine as the agent there says them
 // (session.ProbeModels), kept (choicesKey); nil when it cannot say them in time, or at all (an
-// executor without the agent, one turned off, agy).
-func (s *Server) probeChoices(ctx context.Context, kind api.Agent, machine string) *api.AgentChoices {
+// executor without the agent, one turned off, agy), or within a failure's backoff. start: asked
+// for on intent (?probe=1: the page's + or a computer's key pointed at or pressed), its process
+// started there if need be; else only what a probe said lately, nothing started (a page's reading
+// ahead as it idles).
+func (s *Server) probeChoices(ctx context.Context, kind api.Agent, machine string, start bool) *api.AgentChoices {
 	ctx, cancel := context.WithTimeout(ctx, cmp.Or(s.probeWait, probeWait))
 	defer cancel()
-	models, efforts, err := s.m.ProbeModels(ctx, kind, machine)
+	models, efforts, err := s.m.ProbeModels(ctx, kind, machine, start)
 	if err != nil || len(models) == 0 {
 		return nil
 	}

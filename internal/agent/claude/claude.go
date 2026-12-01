@@ -114,8 +114,11 @@ func (d *Driver) Spawn(o agent.SpawnOptions) (hold.Spec, error) {
 	argv = append(argv,
 		"-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
 		"--permission-prompt-tool", "stdio", "--include-partial-messages",
-		"--append-system-prompt-file", prompt, "--system-prompt-snapshot", "off",
 	)
+	if prompt != "" {
+		argv = append(argv, "--append-system-prompt-file", prompt)
+	}
+	argv = append(argv, "--system-prompt-snapshot", "off")
 	if o.Model != "" {
 		argv = append(argv, "--model", o.Model)
 	}
@@ -130,7 +133,10 @@ func (d *Driver) Spawn(o agent.SpawnOptions) (hold.Spec, error) {
 	// classifier does not count the system prompt as the user asking, and refused it. The rule
 	// joins the user's own; it does not replace them.
 	settings := map[string]any{}
-	if o.Session != "" {
+	if o.Probe {
+		// Asked for its models alone: the user's hooks (SessionStart's among them) not run for it.
+		settings["disableAllHooks"] = true
+	} else if o.Session != "" {
 		settings["permissions"] = map[string]any{"allow": []string{titleRule(o.Session)}}
 	}
 	if o.Ultracode != nil {

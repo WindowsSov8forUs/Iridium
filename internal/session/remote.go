@@ -297,6 +297,10 @@ func (m *Manager) machineChanged(id string) {
 	if mc := m.o.Remote.Find(id); mc != nil {
 		if _, online := mc.Hello(); !online {
 			m.Unattach(FromMachine(id))
+		} else {
+			// Connected again: its models asked for anew, the probes a daemon left there stopped.
+			m.probesAgain(mc.ID())
+			m.leftProbes(mc.ID())
 		}
 	}
 	m.mu.Lock()

@@ -9,7 +9,7 @@ import { t, useLang } from "../../i18n";
 import { choicesQ, type At } from "../choices";
 import { featKeys, ModelList, modelView, nextPick, presetName, startKeys } from "../meters";
 
-export { choicesQ, draftDefault, prefetchChoices } from "../choices";
+export { choicesQ, draftDefault, intendChoices, prefetchChoices } from "../choices";
 
 /** models with def first; listed in groups (dsh's providers), its group first, def at its head. */
 export function defaultFirst(models: Model[], def?: Model): Model[] {

@@ -354,9 +354,11 @@ export const api = {
   dm: (user: string) => write<{ channel: string }>("POST", "/v1/internal/dm", { user }),
   /** What the channel gave session id's agent, the newest first. */
   injections: (id: string) => get<Injection[]>(`${S(id)}/injections`),
-  /** What a new agent of a kind may start with, where a channel runs or at a machine. */
-  agentChoices: (agent: string, at: { channel?: string; machine?: string }) =>
-    get<AgentChoices>(`/v1/internal/agents/${encodeURIComponent(agent)}/choices?${new URLSearchParams(Object.entries(at).filter(([, v]) => v) as [string, string][])}`),
+  /** What a new agent of a kind may start with, where a channel runs or at a machine. probe: on
+   *  intent (one about to be added there), the agent there is asked if nothing is known; else only
+   *  what is known (docs/channels.md "别的电脑的 agent"). */
+  agentChoices: (agent: string, at: { channel?: string; machine?: string }, probe?: boolean) =>
+    get<AgentChoices>(`/v1/internal/agents/${encodeURIComponent(agent)}/choices?${new URLSearchParams([...(Object.entries(at).filter(([, v]) => v) as [string, string][]), ...(probe ? [["probe", "1"] as [string, string]] : [])])}`),
   /** A block's whole text: internal/block.get, untruncated. */
   block: async (id: string, at: string): Promise<{ text: string }> => ({ text: blockOf(await sat<SatoriMessage>("internal/block.get", { channel_id: id, message_id: at })).text ?? "" }),
   /** A session started: Satori's channel.create, its group guild_id, its launcher data.parent_id. */

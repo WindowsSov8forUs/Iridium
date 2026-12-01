@@ -106,3 +106,24 @@ describe("remembered starting effort", () => {
     expect(draftEffort(asked, "", "")).toBe("");
   });
 });
+
+// kumo, 2026-12-01: a probe starts an agent on someone's computer; only one about to be added there
+// asks for it, a page reading ahead never does.
+describe("choices asked on intent", () => {
+  test("a reading never probes; intent reads first, then probes only what is not known", async () => {
+    const { intendChoices, prefetchChoices } = await import("../src/chat/choices");
+    const known = { models: [{ value: "haiku", name: "Haiku" }], efforts: [] };
+    const asked = vi.spyOn(api, "agentChoices").mockImplementation(async (agent, _at, probe) => (agent === "claude" || probe ? known : { models: [], efforts: [] }) as never);
+    const qc = new QueryClient();
+    prefetchChoices(qc, ["claude", "codex"], { machine: "m1" });
+    await new Promise((r) => setTimeout(r, 0));
+    expect(asked.mock.calls.every((c) => !c[2])).toBe(true);
+    asked.mockClear();
+    intendChoices(qc, ["claude", "codex"], { machine: "m1" });
+    await new Promise((r) => setTimeout(r, 0));
+    await new Promise((r) => setTimeout(r, 0));
+    // Claude known (fresh): nothing asked; Codex read again (none known), then probed.
+    expect(asked.mock.calls.map((c) => `${c[0]}:${!!c[2]}`)).toEqual(["codex:false", "codex:true"]);
+    expect(qc.getQueryData<AgentChoices>(["agent-choices", "codex", "", "m1"])?.models.length).toBe(1);
+  });
+});

@@ -83,6 +83,10 @@ type SpawnOptions struct {
 	// it yet, as for one taken up from the agent's own store: the agent is to give its history
 	// again, as Record events (agy: session/load rather than session/resume).
 	History bool
+	// Probe: started only to say what it offers (its hello: models), with no turn, and stopped
+	// (session.ProbeModels): no system prompt (SystemPromptFile ""), and what of the user's own
+	// would run as it starts is kept from running where the agent lets it (Claude's hooks).
+	Probe bool
 }
 
 // Host is an agent's host composing its launch or serving it in-process.
@@ -396,6 +400,17 @@ func SetEnv(env []string, k, v string) []string {
 		}
 	}
 	return append(out, k+"="+v)
+}
+
+// UnsetEnv is env without k.
+func UnsetEnv(env []string, k string) []string {
+	out := env[:0:0]
+	for _, kv := range env {
+		if _, ok := cutKey(kv, k); !ok {
+			out = append(out, kv)
+		}
+	}
+	return out
 }
 
 // GetEnv is k's value in env.
