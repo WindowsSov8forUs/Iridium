@@ -379,7 +379,7 @@ func TestPublicByAgents(t *testing.T) {
 	w := newTrustWorld(t)
 	l := w.l
 	in := "agent-in:" + w.helperA
-	changes := []struct{ method, path string }{{"POST", "/v1/internal/public/flow"}, {"POST", "/v1/internal/public/flow/answer"}, {"POST", "/v1/internal/public/flow/retry"}, {"DELETE", "/v1/internal/public"}, {"PUT", "/v1/internal/public"}, {"POST", "/v1/internal/public/tunnel"}}
+	changes := []struct{ method, path string }{{"POST", "/v1/internal/public/flow"}, {"POST", "/v1/internal/public/flow/answer"}, {"POST", "/v1/internal/public/flow/retry"}, {"DELETE", "/v1/internal/public"}, {"PUT", "/v1/internal/public"}, {"POST", "/v1/internal/public/tunnel"}, {"POST", "/v1/internal/public/local"}}
 	for _, who := range []string{w.guest, w.kumo} {
 		l.s.noteOrigin(caller{Identity: gate.Identity{App: gate.WebApp, Login: who}}, w.helperA, "")
 		trusted := who == w.kumo

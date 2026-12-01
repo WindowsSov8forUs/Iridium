@@ -367,6 +367,23 @@ func TestPublicOrigin(t *testing.T) {
 	if code := l.doWith("web", "GET", "/v1/internal/agents", nil, nil, http.Header{"Cookie": {lw.Cookie + "=" + lw.CookieValue}}); code != 200 {
 		t.Fatalf("with the cookie: %d", code)
 	}
+	// With it, a person at this computer, as the desktop window was: 管理 (Iridium's settings) and
+	// approving what waits, in person (panel, mayApprove); without it, 421 for both. Same origin,
+	// as the window's page sends.
+	window := http.Header{"Cookie": {lw.Cookie + "=" + lw.CookieValue}, "Origin": {l.base}, "Sec-Fetch-Site": {"same-origin"}}
+	var waits api.Pending
+	l.want(202, "agent", "POST", "/v1/internal/invites", api.NewInvite{Name: "win"}, &waits)
+	for _, c := range []struct {
+		hdr  http.Header
+		want int
+	}{{nil, 421}, {window, 200}} {
+		if code := l.doWith("web", "GET", "/v1/internal/settings", nil, nil, c.hdr); code != c.want {
+			t.Fatalf("管理, cookie %v: %d", c.hdr != nil, code)
+		}
+		if code := l.doWith("web", "POST", "/v1/internal/needs/"+waits.Need.ID, api.NeedAnswer{Allow: false}, nil, c.hdr); code != c.want {
+			t.Fatalf("approving, cookie %v: %d", c.hdr != nil, code)
+		}
+	}
 	// A browser here: the link once, then its cookie.
 	jar, _ := cookiejar.New(nil)
 	browser := &http.Client{Jar: jar, Timeout: 10 * time.Second}

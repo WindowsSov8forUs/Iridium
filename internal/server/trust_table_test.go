@@ -232,6 +232,7 @@ var trustTable = map[string]trustRow{
 	"POST internal/public/flow/answer":              {who: "HT", body: `{"host":"x"}`},
 	"POST internal/public/flow/retry":               {who: "HT"},
 	"POST internal/public/tunnel":                   {who: "H"}, // the host's own ir; no tunnel here: 409
+	"POST internal/public/local":                    {who: "H"}, // this machine's cookie: the socket in person, never over the network
 	"GET internal/update":                           {who: "HTBAP"},
 	"POST internal/update/check":                    {who: "HT", skip: true},
 	"POST internal/update":                          {who: "HT", skip: true},
