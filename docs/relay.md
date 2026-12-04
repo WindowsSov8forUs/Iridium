@@ -70,7 +70,7 @@ agent 写的话先进它自己的频道，再抄到叫它的频道：
 “会话自己就是频道”（频道 ID 等于会话 ID，里面只有它一个 agent 时送话不走频道回合）不再新建，分两版去掉（kumo，2026-12-05）。
 
 - 这一版：带 agent 的 `channel.create` 是“建频道＋加成员”（`createWith`），网页从 2026-11-25 起就只这样建。库里已有的旧会话照旧能用，认它们的代码都留着（`Member.Direct`、`multi`、`soloAgent`、`wakesOwn`、`heldWords`、`firstWords`、`started`、`sendAs` 里直接送话那一支）。测试里要旧会话的，用 `Server.OwnSessions` 按旧法开；别处没有入口。
-- 这一版同时带迁移的演练：只在库的副本上跑，对数、出报告，不动真库。`ir api POST internal/rehearsal/own`（管理的人；`store.RehearseOwn`，`internal/store/own.go`）。
+- 这一版同时带迁移的演练：只在库的副本上跑，对数、出报告，不动真库。`ir api POST internal/rehearsal/own`（管理的人，或在其回合里的 agent；`store.RehearseOwn`，`internal/store/own.go`）。
   - 搬哪些：不是独立频道、会话的 agent 是它的成员或在里面说过话、里面有没撤掉的话的频道。为某个频道开的、还在那个频道里、自己频道里没人说过话的会话不搬（它已经是成员）。
   - 怎么搬：给它建一个新 ID 的频道（名字用会话的名字，没有就用标题；文件夹、电脑问会话）。人、Iridium、别的 agent 的消息整行改到新频道，编号不变。会话自己的 agent 的话和工作在新频道里补一份（同一个编号，`data` 改成“说在频道里”的样子：`sent`、`from`–`to`，`ref` 是 `own:<会话>:<编号>`），自己频道里的那份打上 `said_in`；提问和报错两边各留一份。它在别的频道说的话（已有 `said_in`）不动。
   - 成员：人照抄一份，别的 agent 的行改到新频道，会话自己加进新频道（`send` 是 `ir`，订阅照它在自己频道里的）。`spawned:<会话>` 记新频道，`own:<会话>` 记搬到了哪。

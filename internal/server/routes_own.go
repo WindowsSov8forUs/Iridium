@@ -15,11 +15,12 @@ import (
 // sessions that are their own channel, run on a copy of the database (iridium.rehearsal.db in
 // the state folder, in place of the last one) and told of: how many were moved, the checks that
 // did not hold, the report as text (kept beside the copy, iridium.rehearsal.txt). The database
-// itself is only read. A person who manages.
+// itself is only read. One who manages: a person, or an agent in a turn of one's (it writes nothing
+// that is used, and the agent that works on the move is the one that reads the report).
 func (s *Server) ownRehearsal(w http.ResponseWriter, r *http.Request) {
 	c := callerOf(r)
-	if !s.panel(c) {
-		forbid(w, errors.New("only a person who manages rehearses a move: not an agent's ir"))
+	if !s.manager(c) {
+		forbid(w, errors.New("only one who manages rehearses a move"))
 		return
 	}
 	if !s.rehearsing.CompareAndSwap(false, true) {
