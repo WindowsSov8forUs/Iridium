@@ -54,7 +54,7 @@ func TestChannelAts(t *testing.T) {
 	host := l.s.Tag(gate.HostID)
 	ch := l.create(200, "web", api.NewSession{Agent: api.AgentClaude, Cwd: l.work, Text: "first"})
 	l.waitReply("web", ch, "ok: first")
-	l.want(200, "web", "PUT", "/v1/internal/channels/"+ch+"/people", api.People{People: []string{"*"}}, nil)
+	l.nameIn(ch, bot.App.ID) // an app's logins are where it is named
 	every := onFrom("*")
 	l.want(200, "web", "PATCH", "/v1/internal/channels/"+ch+"/members/agent:"+ch, api.MemberPatch{On: &every}, nil)
 	ats := func(as string) api.ChannelAt {
@@ -202,7 +202,7 @@ func TestChannelAtsAmongSeveral(t *testing.T) {
 	var ms api.ChannelMembers
 	l.want(200, "web", "POST", "/v1/internal/channels/"+ch+"/members", api.NewMember{Agent: api.AgentClaude}, &ms)
 	second := ms.Members[len(ms.Members)-1].Session
-	l.want(200, "web", "PUT", "/v1/internal/channels/"+ch+"/people", api.People{People: []string{"*"}}, nil)
+	l.nameIn(ch, bot.App.ID) // an app's logins are where it is named
 	mark := func() api.ChannelAt {
 		var out api.ChannelAts
 		l.asLogin(bot.Token, "ann", "GET", "/v1/internal/ats", nil, &out)

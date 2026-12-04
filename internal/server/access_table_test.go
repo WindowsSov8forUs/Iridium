@@ -28,8 +28,7 @@ import (
 
 // Who may do what (docs/api.md "身份"), every route and Satori method by every kind of caller:
 // H the host's socket, T a login of ir_web not a guest, B a guest in channel A (not B), A an
-// agent in a turn B started, C a computer's own TOKEN (an app is no guest: as T, but for what is
-// a person's in person). A row
+// agent in a turn B started, P an app (its login) named in A, C a computer's own TOKEN. A row
 // says who gets past (its letters); one not there is refused (401, 403) or does not find what
 // it asks for (404, or 422 of a session, user or guild it does not see). Where a route names a
 // channel ({id}, $CH), the callers a guest ask of A, then of B, which none of them gets; the
@@ -39,7 +38,7 @@ import (
 // with no row fails, so that a route added later is thought of here. A row is one line.
 
 type accessRow struct {
-	who  string // H T B A C: who gets past
+	who  string // H T B A P C: who gets past
 	body string // the body ($CH the channel, $WORK the work folder, $KUMO the login not a guest); "" {}
 	// skip: the callers let past are not called (it would update Iridium, reach the network,
 	// end the test's own way in); the others are.
@@ -58,50 +57,50 @@ type accessRow struct {
 var accessTable = map[string]accessRow{
 	// Satori.
 	"POST channel.create":         {who: "HT", body: `{"_data":{"cwd":"$WORK"}}`},
-	"POST channel.list":           {who: "HTBA"},
-	"POST channel.get":            {who: "HTBA", body: `{"channel_id":"$CH"}`},
+	"POST channel.list":           {who: "HTBAP"},
+	"POST channel.get":            {who: "HTBAP", body: `{"channel_id":"$CH"}`},
 	"POST channel.update":         {who: "HT", body: `{"channel_id":"$CH","data":{"name":"x"}}`},
 	"POST channel.delete":         {who: "HT", body: `{"channel_id":"$DEL"}`},
-	"POST guild.list":             {who: "HTBA"},
-	"POST guild.get":              {who: "HTBA", body: `{"guild_id":"loose"}`},
-	"POST guild.member.list":      {who: "HTBA", body: `{"_data":{"channel_id":"$CH"}}`},
+	"POST guild.list":             {who: "HTBAP"},
+	"POST guild.get":              {who: "HTBAP", body: `{"guild_id":"loose"}`},
+	"POST guild.member.list":      {who: "HTBAP", body: `{"_data":{"channel_id":"$CH"}}`},
 	"POST guild.member.get":       {who: "TBA", body: `{"user_id":"$KUMO","_data":{"channel_id":"$CH"}}`}, // the host and an app: their own app's logins
-	"POST message.list":           {who: "HTBA", body: `{"channel_id":"$CH"}`},
-	"POST message.get":            {who: "HTBA", body: `{"channel_id":"$CH","message_id":"1"}`},
-	"POST message.update":         {who: "HTBA", body: `{"channel_id":"$CH","message_id":"999","content":"x"}`},
-	"POST message.delete":         {who: "HTBA", body: `{"channel_id":"$CH","message_id":"999"}`},
-	"POST message.create":         {who: "HTBA", body: `{"channel_id":"$CH","content":"hi"}`},
-	"POST reaction.create":        {who: "HTBA", body: `{"channel_id":"$CH","message_id":"1","emoji":"x"}`},
-	"POST reaction.delete":        {who: "HTBA", body: `{"channel_id":"$CH","message_id":"1","emoji":"x"}`},
-	"POST reaction.list":          {who: "HTBA", body: `{"channel_id":"$CH","message_id":"1","emoji":"x"}`},
-	"POST reaction.clear":         {who: "HTBA", body: `{"channel_id":"$CH","message_id":"1"}`},
-	"POST meta":                   {who: "HTBA"},
-	"POST login.get":              {who: "HTBA"},
-	"POST user.get":               {who: "HTBA", body: `{"user_id":"$KUMO"}`},
-	"POST upload.create":          {who: "HTBA", body: "multipart"},
+	"POST message.list":           {who: "HTBAP", body: `{"channel_id":"$CH"}`},
+	"POST message.get":            {who: "HTBAP", body: `{"channel_id":"$CH","message_id":"1"}`},
+	"POST message.update":         {who: "HTBAP", body: `{"channel_id":"$CH","message_id":"999","content":"x"}`},
+	"POST message.delete":         {who: "HTBAP", body: `{"channel_id":"$CH","message_id":"999"}`},
+	"POST message.create":         {who: "HTBAP", body: `{"channel_id":"$CH","content":"hi"}`},
+	"POST reaction.create":        {who: "HTBAP", body: `{"channel_id":"$CH","message_id":"1","emoji":"x"}`},
+	"POST reaction.delete":        {who: "HTBAP", body: `{"channel_id":"$CH","message_id":"1","emoji":"x"}`},
+	"POST reaction.list":          {who: "HTBAP", body: `{"channel_id":"$CH","message_id":"1","emoji":"x"}`},
+	"POST reaction.clear":         {who: "HTBAP", body: `{"channel_id":"$CH","message_id":"1"}`},
+	"POST meta":                   {who: "HTBAP"},
+	"POST login.get":              {who: "HTBAP"},
+	"POST user.get":               {who: "HTBAP", body: `{"user_id":"$KUMO"}`},
+	"POST upload.create":          {who: "HTBAP", body: "multipart"},
 	"POST internal/block.list":    {who: "HTA", body: `{"channel_id":"$AGENT"}`},
 	"POST internal/block.get":     {who: "HTA", body: `{"channel_id":"$AGENT","message_id":"1"}`},
 	"POST internal/block.outline": {who: "HTA", body: `{"channel_id":"$AGENT"}`},
 	"POST internal/button":        {who: "HT", body: `{"id":"ask:$AGENT:nosuch","option":"allow"}`},
 
 	// Channels.
-	"GET internal/channels/{id}/members":             {who: "HTBA"},
+	"GET internal/channels/{id}/members":             {who: "HTBAP"},
 	"POST internal/channels/{id}/members":            {who: "HT", body: `{"session":"$OTHER"}`},
 	"PATCH internal/channels/{id}/members/{member}":  {who: "HTA", body: `{"nick":"renamed"}`}, // an agent: itself
 	"DELETE internal/channels/{id}/members/{member}": {who: "HT"},
 	"POST internal/channels/{id}/archived/{member}":  {who: "HT"},
 	"PUT internal/channels/{id}/people":              {who: "HT", body: `{"people":["*"]}`},
-	"GET internal/channels/{id}/avatar":              {who: "HTBA", nf: true, agents: "BAP"}, // an agent of A: its face
+	"GET internal/channels/{id}/avatar":              {who: "HTBAP", nf: true, agents: "BAP"}, // an agent of A: its face
 	"PUT internal/channels/{id}/avatar":              {who: "HT"},
 	"DELETE internal/channels/{id}/avatar":           {who: "HT"},
-	"GET internal/channels/{id}/reads":               {who: "HTBA"},
-	"POST internal/channels/{id}/read":               {who: "HTB", body: `{"seq":1}`},
-	"POST internal/channels/{id}/continue":           {who: "HTB", body: `{"seq":1}`},
-	"GET internal/ats":                               {who: "HTBA"},
-	"GET internal/unread":                            {who: "HTBA"},
-	"POST internal/reads":                            {who: "HTB"},
+	"GET internal/channels/{id}/reads":               {who: "HTBAP"},
+	"POST internal/channels/{id}/read":               {who: "HTBP", body: `{"seq":1}`},
+	"POST internal/channels/{id}/continue":           {who: "HTBP", body: `{"seq":1}`},
+	"GET internal/ats":                               {who: "HTBAP"},
+	"GET internal/unread":                            {who: "HTBAP"},
+	"POST internal/reads":                            {who: "HTBP"},
 	"POST internal/dm":                               {who: "HT", body: `{"user":"local"}`},
-	"GET internal/channels/{id}/profile":             {who: "HTBA"},
+	"GET internal/channels/{id}/profile":             {who: "HTBAP"},
 	"PATCH internal/channels/{id}":                   {who: "HT", body: `{"intro":"x"}`},
 	"GET internal/channels/{id}/scripts":             {who: "HT"},
 	"POST internal/channels/{id}/scripts":            {who: "HT", body: `{"name":"","run":""}`},
@@ -110,33 +109,33 @@ var accessTable = map[string]accessRow{
 	"GET internal/channels/{id}/scripts/{name}/runs": {who: "HT"},
 	"POST internal/channels/{id}/scripts/{name}/run": {who: "HT"},
 	"GET internal/agents/{agent}/choices":            {who: "HT"},
-	"GET internal/agents":                            {who: "HTBA"},
-	"GET internal/members/{who}":                     {who: "HTBA"},
+	"GET internal/agents":                            {who: "HTBAP"},
+	"GET internal/members/{who}":                     {who: "HTBAP"},
 	"PATCH internal/members/{who}":                   {who: "HTA", body: `{"intro":"x"}`}, // an agent: itself
-	"GET internal/self":                              {who: "HTBA"},
-	"PATCH internal/self":                            {who: "HTBA", body: `{"intro":"x"}`},
-	"POST internal/recall":                           {who: "HTBA", body: `{"q":"x"}`},
-	"POST internal/remember":                         {who: "HTBA", body: `{"text":"x"}`}, // an agent's alone: the rest a 400 of its own
+	"GET internal/self":                              {who: "HTBAP"},
+	"PATCH internal/self":                            {who: "HTBAP", body: `{"intro":"x"}`},
+	"POST internal/recall":                           {who: "HTBAP", body: `{"q":"x"}`},
+	"POST internal/remember":                         {who: "HTBAP", body: `{"text":"x"}`}, // an agent's alone: the rest a 400 of its own
 	"GET internal/memory":                            {who: "HTA"},
 	"DELETE internal/memory/{id}":                    {who: "HTA", nf: true},
-	"GET internal/favorites":                         {who: "HTBA"},
-	"PUT internal/favorites":                         {who: "HTBA", body: `{"channels":[]}`},
-	"PATCH internal/favorites":                       {who: "HTBA", body: `{}`},
+	"GET internal/favorites":                         {who: "HTBAP"},
+	"PUT internal/favorites":                         {who: "HTBAP", body: `{"channels":[]}`},
+	"PATCH internal/favorites":                       {who: "HTBAP", body: `{}`},
 	"GET internal/roles":                             {who: "HT"},
 	"POST internal/roles":                            {who: "HT"},
 	"PATCH internal/roles/{id}":                      {who: "HT", nf: true},
 	"DELETE internal/roles/{id}":                     {who: "HT", nf: true},
-	"GET internal/roles/{id}/avatar":                 {who: "HTBA", nf: true},
+	"GET internal/roles/{id}/avatar":                 {who: "HTBAP", nf: true},
 	"GET internal/personas":                          {who: "HT"},
 	"PATCH internal/guilds/{id}":                     {who: "HT", skip: true}, // not there without folder discovery (tests): manages() refuses the rest
 	"GET internal/guilds/{id}/voice":                 {who: "HT", skip: true}, // no folder group here to see
 	"GET internal/guilds/{id}/voice/members":         {who: "HT", skip: true},
 
 	// Sessions, by a channel's id: a guest reads the channel it enters and adds a file.
-	"GET internal/sessions/{id}":                      {who: "HTBA"},
-	"GET internal/sessions/{id}/first":                {who: "HTBA"},
-	"GET internal/sessions/{id}/image":                {who: "HTBA"},
-	"GET internal/sessions/{id}/commands":             {who: "HTBA"},
+	"GET internal/sessions/{id}":                      {who: "HTBAP"},
+	"GET internal/sessions/{id}/first":                {who: "HTBAP"},
+	"GET internal/sessions/{id}/image":                {who: "HTBAP"},
+	"GET internal/sessions/{id}/commands":             {who: "HTBAP"},
 	"GET internal/sessions/{id}/injections":           {who: "HT"},
 	"GET internal/sessions/{id}/manual":               {who: "HT", skip: true}, // no manual ask to see here
 	"POST internal/sessions/{id}/manual":              {who: ""},
@@ -153,21 +152,21 @@ var accessTable = map[string]accessRow{
 	"PUT internal/sessions/{id}/effort":               {who: "HT", body: `{"effort":"x"}`},
 	"PUT internal/sessions/{id}/ultracode":            {who: "HT"},
 	"PUT internal/sessions/{id}/preset":               {who: "HT"},
-	"PUT internal/sessions/{id}/attach/{place}":       {who: ""}, // a non-guest app's: none of these
+	"PUT internal/sessions/{id}/attach/{place}":       {who: ""}, // an app's alone, and every app is a guest (sessionRoute): no one
 	"DELETE internal/sessions/{id}/attach/{place}":    {who: ""},
 	"POST internal/sessions/{id}/queue/{input}/steer": {who: "HT"},
 	"POST internal/sessions/{id}/continue":            {who: "HT"},
 	"DELETE internal/sessions/{id}/role":              {who: "HT"},
 	"POST internal/sessions/{id}/shell":               {who: "HT", body: `{"line":"true"}`},
-	"GET internal/sessions/{id}/files/{ref}":          {who: "HTBA"},
-	"GET internal/sessions/{id}/files/{ref}/thumb":    {who: "HTBA"},
-	"GET internal/sessions/{id}/files/{ref}/info":     {who: "HTBA"},
-	"POST internal/sessions/{id}/uploads":             {who: "HTBA", body: `{"name":"a.txt","size":1}`},
+	"GET internal/sessions/{id}/files/{ref}":          {who: "HTBAP"},
+	"GET internal/sessions/{id}/files/{ref}/thumb":    {who: "HTBAP"},
+	"GET internal/sessions/{id}/files/{ref}/info":     {who: "HTBAP"},
+	"POST internal/sessions/{id}/uploads":             {who: "HTBAP", body: `{"name":"a.txt","size":1}`},
 	"POST internal/sessions/{id}/attach":              {who: "H", body: `{"path":"/nonexistent"}`},
-	"PUT internal/uploads/{upload}":                   {who: "HTBA"},
-	"GET internal/uploads/{upload}":                   {who: "HTBA"},
-	"POST internal/uploads/{upload}/complete":         {who: "HTBA"},
-	"DELETE internal/uploads/{upload}":                {who: "HTBA"},
+	"PUT internal/uploads/{upload}":                   {who: "HTBAP"},
+	"GET internal/uploads/{upload}":                   {who: "HTBAP"},
+	"POST internal/uploads/{upload}/complete":         {who: "HTBAP"},
+	"DELETE internal/uploads/{upload}":                {who: "HTBAP"},
 
 	// Files, command lines, computers.
 	"POST internal/links":                            {who: "HA", body: `{"path":"/nonexistent"}`},
@@ -195,7 +194,7 @@ var accessTable = map[string]accessRow{
 	"PUT internal/secrets/{name}":                      {who: "HTA", body: `{"note":"x"}`},
 	"DELETE internal/secrets/{name}":                   {who: "H"},
 	"POST internal/secrets/use":                        {who: "HA", body: `{"names":["NOSUCH"],"command":"x"}`},
-	"GET internal/github":                              {who: "HTBA"},
+	"GET internal/github":                              {who: "HTBAP"},
 	"PUT internal/github":                              {who: "HTB"},
 	"POST internal/github/device":                      {who: "HTB", skip: true},
 	"POST internal/github/device/{id}":                 {who: "HTB", nf: true},
@@ -205,9 +204,9 @@ var accessTable = map[string]accessRow{
 	"GET internal/github/pull/{owner}/{repo}/{number}": {who: "HTB", skip: true},
 
 	// Apps, logins, needs.
-	"GET internal/me":                                 {who: "HTBA"},
-	"PUT internal/me/profile":                         {who: "HTBA", body: `{"name":""}`},
-	"PUT internal/me/device":                          {who: "HTBA", body: `{"device":"phone"}`}, // an app: a 422 of its own
+	"GET internal/me":                                 {who: "HTBAP"},
+	"PUT internal/me/profile":                         {who: "HTBAP", body: `{"name":""}`},
+	"PUT internal/me/device":                          {who: "HTBAP", body: `{"device":"phone"}`}, // an app: a 422 of its own
 	"PUT internal/apps/{id}/profile":                  {who: "HT", body: `{"name":""}`, id: "$KUMO"},
 	"PUT internal/apps/{id}/device":                   {who: "HT", body: `{"device":"phone"}`, id: "$KUMO"},
 	"PUT internal/apps/{id}/agents":                   {who: "HT", body: `{"off":[]}`},
@@ -217,20 +216,20 @@ var accessTable = map[string]accessRow{
 	"POST internal/apps/{id}/token":                   {who: "HTA"},
 	"DELETE internal/apps/{id}":                       {who: "HT"},
 	"DELETE internal/apps/{id}/logins/{login}":        {who: "HT"},
-	"GET internal/apps/{id}/logins/{login}/avatar":    {who: "HTBA", nf: true},
+	"GET internal/apps/{id}/logins/{login}/avatar":    {who: "HTBAP", nf: true},
 	"PUT internal/apps/{id}/logins/{login}/avatar":    {who: "HT"},
 	"DELETE internal/apps/{id}/logins/{login}/avatar": {who: "HT"},
-	"GET internal/apps":                               {who: "HTBA"},
-	"GET internal/usage":                              {who: "HTBA"},
+	"GET internal/apps":                               {who: "HTBAP"},
+	"GET internal/usage":                              {who: "HTBAP"},
 	"POST internal/quota/refresh":                     {who: "HT", body: `{"agent":"pi"}`},
 	"POST internal/usage/reassign":                    {who: "HT", body: `{"from":["gone"],"to":"$KUMO"}`},
 	"GET internal/quota":                              {who: "HT"},
 	"POST internal/invites":                           {who: "HT"},
-	"GET internal/needs":                              {who: "HTB"},
+	"GET internal/needs":                              {who: "HTBP"},
 	"GET internal/needs/{id}":                         {who: "HTA"},
 	"POST internal/needs/{id}":                        {who: "HT", body: `{"allow":false}`},
-	"POST internal/pair":                              {who: "HTBA", body: `{"name":""}`}, // always open (kumo, 2026-12-02): past the guards, a bad name
-	"GET internal/pair/{request}":                     {who: "HTBA"},
+	"POST internal/pair":                              {who: "HTBAP", body: `{"name":""}`}, // always open (kumo, 2026-12-02): past the guards, a bad name
+	"GET internal/pair/{request}":                     {who: "HTBAP"},
 	"GET internal/settings":                           {who: "HT"},
 	"PUT internal/settings":                           {who: "HT", skip: true},
 	"GET internal/public":                             {who: "HT"},
@@ -241,10 +240,10 @@ var accessTable = map[string]accessRow{
 	"POST internal/public/flow/retry":                 {who: "HT"},
 	"POST internal/public/tunnel":                     {who: "H"}, // the host's own ir; no tunnel here: 409
 	"POST internal/public/local":                      {who: "H"}, // this machine's cookie: the socket in person, never over the network
-	"GET internal/update":                             {who: "HTBA"},
+	"GET internal/update":                             {who: "HTBAP"},
 	"POST internal/update/check":                      {who: "HT", skip: true},
 	"POST internal/update":                            {who: "HT", skip: true},
-	"GET internal/face":                               {who: "HTBA", nf: true},
+	"GET internal/face":                               {who: "HTBAP", nf: true},
 	"PUT internal/face":                               {who: "HT"},
 	"DELETE internal/face":                            {who: "HT"},
 
@@ -375,7 +374,7 @@ func newAccessWorldAs(t *testing.T, folders bool) *accessWorld {
 }
 
 // caller letters, in the table's order.
-const accessCallers = "HTBAC"
+const accessCallers = "HTBAPC"
 
 // do sends method path (an /v1/ path) with body as caller k; the status and the body.
 func (w *accessWorld) do(k byte, method, path string, body []byte, ctype string) (int, string) {
@@ -401,6 +400,10 @@ func (w *accessWorld) do(k byte, method, path string, body []byte, ctype string)
 			}
 			req.Header.Set(HeaderLogin, login)
 			req.Header.Set(satori.HeaderPlatform, gate.WebApp)
+		case 'P':
+			req.Header.Set("Authorization", "Bearer "+w.bot.Token)
+			req.Header.Set(HeaderLogin, "main")
+			req.Header.Set(satori.HeaderPlatform, w.bot.App.ID)
 		case 'C':
 			req.Header.Set("Authorization", "Bearer "+w.pc.Token)
 		}

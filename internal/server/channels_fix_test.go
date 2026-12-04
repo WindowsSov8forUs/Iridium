@@ -30,8 +30,9 @@ func TestChannelWakeOrigin(t *testing.T) {
 	if o, ok := l.s.originOf(second); !ok || !o.Host() {
 		t.Fatalf("the second agent's turn before anyone woke it: %+v %v", o, ok)
 	}
-	bot := l.newApp("bot").Token
-	l.want(200, "web", "PUT", "/v1/internal/channels/"+ch+"/people", api.People{People: []string{"*"}}, nil)
+	tok := l.newApp("bot")
+	bot := tok.Token
+	l.nameIn(ch, tok.App.ID)
 	code, r := l.send(bot, ch, api.Send{Text: "@claude2 from the bot"})
 	if code != 200 {
 		t.Fatalf("the bot names the second agent: %d %+v", code, r)
@@ -575,19 +576,23 @@ func TestChannelSlashWords(t *testing.T) {
 	}
 }
 
-// Two people's channel is seen by exactly the two, whatever folders anyone may see; the same
-// two asking at once get the same one.
+// Two people's channel is seen by exactly the two, whatever folders anyone may see, an app's
+// login one of them (the other opened it: an app opens none); the same two asking at once get the
+// same one.
 func TestDirectSeenByItsTwo(t *testing.T) {
 	t.Parallel()
 	l := start(t)
 	bot := l.newApp("bot")
+	if ok, err := l.s.st.AddApprovedLogin(bot.App.ID, "main", "main", time.Now()); !ok || err != nil {
+		t.Fatal(ok, err)
+	}
 	ids := make(chan string, 8)
 	for range 8 {
 		go func() {
 			var out struct {
 				Channel string `json:"channel"`
 			}
-			l.asLogin(bot.Token, "", "POST", "/v1/internal/dm", map[string]string{"user": "local"}, &out)
+			l.do("socket", "POST", "/v1/internal/dm", map[string]string{"user": bot.App.ID + "/main"}, &out)
 			ids <- out.Channel
 		}()
 	}
@@ -607,10 +612,10 @@ func TestDirectSeenByItsTwo(t *testing.T) {
 		}
 		return false
 	}
-	// Its two: the Bot, out of whose scope its folder is, and the host.
+	// Its two: the Bot's login, which no other channel names, and the host.
 	var ms api.ChannelMembers
-	if code := l.asLogin(bot.Token, "", "GET", "/v1/internal/channels/"+dm+"/members", nil, &ms); code != 200 || !ms.Joined || len(ms.Members) != 2 {
-		t.Errorf("one of the two, out of its scope: %d %+v", code, ms)
+	if code := l.asLogin(bot.Token, "main", "GET", "/v1/internal/channels/"+dm+"/members", nil, &ms); code != 200 || !ms.Joined || len(ms.Members) != 2 {
+		t.Errorf("one of the two, named nowhere else: %d %+v", code, ms)
 	}
 	if code := l.sat(bot.Token, "message.create", map[string]any{"channel_id": dm, "content": "hello"}, nil); code != 200 {
 		t.Errorf("one of the two speaks: %d", code)
@@ -618,7 +623,7 @@ func TestDirectSeenByItsTwo(t *testing.T) {
 	if !listed(bot.Token) || !listed("socket") {
 		t.Errorf("listed to its two: the Bot %v, the host %v", listed(bot.Token), listed("socket"))
 	}
-	// Anyone else, though it sees every folder: not there.
+	// Anyone else: not there (the host sees every other channel, TestDirect).
 	other := l.newApp("other").Token
 	if code := l.asLogin(other, "", "GET", "/v1/internal/channels/"+dm+"/members", nil, nil); code != 422 {
 		t.Errorf("one who is not of the two reads its members: %d", code)

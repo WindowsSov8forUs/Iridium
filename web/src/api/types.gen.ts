@@ -976,9 +976,9 @@ export interface Login {
   usedToday: number /* int64 */;
   device?: Device;
   /**
-   * Guest: a login of ir_web in 访客模式 (docs/api.md "身份"); another app's never. Guilds: a
-   * guest's folder groups, each channel in which it enters; Channels: those it was given one by
-   * one (to who manages only).
+   * Guest: a login of ir_web in 访客模式 (docs/api.md "身份"); not said of another app's, limited
+   * as every app is (Me.Guest). Guilds: a guest's folder groups, each channel in which it
+   * enters; Channels: those it was given one by one (to who manages only).
    */
   guest?: boolean;
   guilds?: number /* int64 */[];
@@ -1192,8 +1192,8 @@ export interface Me {
   named?: boolean;
   web?: boolean; // a login of ir_web
   /**
-   * Guest: 访客模式, it sees only the channels it is given and manages nothing (docs/api.md
-   * "身份"); the host never.
+   * Guest: it sees only the channels it is given (an app, every one: those whose people name it)
+   * and manages nothing (docs/api.md "身份"); the host never.
    */
   guest?: boolean;
   usedToday: number /* int64 */;

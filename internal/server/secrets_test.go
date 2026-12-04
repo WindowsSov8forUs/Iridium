@@ -74,17 +74,21 @@ func TestSecrets(t *testing.T) {
 		t.Fatalf("uses: %+v", list)
 	}
 
-	// A session an app opened: at once, Claude's as any other's. Once the app is gone, a
-	// confirmation.
-	gone := l.newApp("gone")
-	its := l.create(200, gone.Token, api.NewSession{Agent: api.AgentClaude, Cwd: l.work, Text: "token " + val + " here"})
+	// A turn an app started, in a channel that names it: as a guest's turn (kumo, 2026-12-04:
+	// every app limited): each use asks, "this session" does not hold.
+	its := l.create(200, "web", api.NewSession{Agent: api.AgentClaude, Cwd: l.work, Text: "first"})
+	l.waitReply("web", its, "ok: first")
+	l.nameIn(its, tok.App.ID)
+	every := onFrom("*")
+	l.want(200, "web", "PATCH", "/v1/internal/channels/"+its+"/members/agent:"+its, api.MemberPatch{On: &every}, nil)
+	if code, _ := l.send(bot, its, api.Send{Text: "token " + val + " here"}); code != 200 {
+		t.Fatalf("the app speaks: %d", code)
+	}
 	l.waitReply("web", its, "ok: token [secret:GITHUB_TOKEN] here") // masked already
 	in := "agent-in:" + its
 	one := api.UseSecrets{Names: []string{"GITHUB_TOKEN"}, Command: "gh auth"}
-	l.want(200, in, "POST", "/v1/internal/secrets/use", one, nil)
-	l.want(200, "socket", "DELETE", "/v1/internal/apps/gone", nil, nil)
 	l.want(202, in, "POST", "/v1/internal/secrets/use", one, &p)
-	if p.Need.Kind != api.NeedSecretUse || p.Need.Session != its || p.Need.Command != "gh auth" || len(p.Need.Secrets) != 1 {
+	if p.Need.Kind != api.NeedSecretUse || p.Need.Session != its || p.Need.Command != "gh auth" || len(p.Need.Secrets) != 1 || !p.Need.Always {
 		t.Fatalf("use pending: %+v", p.Need)
 	}
 	l.want(200, "socket", "POST", "/v1/internal/needs/"+p.Need.ID, api.NeedAnswer{Allow: true}, nil)
@@ -92,10 +96,8 @@ func TestSecrets(t *testing.T) {
 	once.Confirm = p.Need.ID
 	l.want(200, in, "POST", "/v1/internal/secrets/use", once, &vals)
 	l.want(202, in, "POST", "/v1/internal/secrets/use", once, &p) // spent
-	// Its app gone, its turn is no not a guest one's (guest.go): each use asks, "this session" does
-	// not hold.
 	if !p.Need.Always {
-		t.Fatalf("a turn of a guest, not every time: %+v", p.Need)
+		t.Fatalf("a turn of an app, not every time: %+v", p.Need)
 	}
 	l.want(200, "socket", "POST", "/v1/internal/needs/"+p.Need.ID, api.NeedAnswer{Allow: true, ForSession: true}, nil)
 	l.want(202, in, "POST", "/v1/internal/secrets/use", one, nil)

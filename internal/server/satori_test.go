@@ -100,7 +100,8 @@ func (w *satoriWS) event(ok func(satori.Event) bool) satori.Event {
 
 // Satori with ir against a real daemon: the login by header (a new one waits), the events over the
 // WebSocket by the app's TOKEN, a message into a session and its reply, an ask answered by its
-// button, an upload, and the app removed closing its stream.
+// button (a tool approval by one not a guest, a question by the app), an upload, and the app
+// removed closing its stream.
 func TestSatori(t *testing.T) {
 	t.Parallel()
 	l := startWith(t, func(s *Server, cfg config.Config, work string) {
@@ -212,9 +213,12 @@ func TestSatori(t *testing.T) {
 	if code, e := l.satoriCall(app, "alice", "message.get", map[string]string{"channel_id": id, "message_id": sent[0].ID}, &m); code != 200 || m.User == nil || m.User.ID != "alice" || m.Channel == nil {
 		t.Errorf("message.get by its input: %d %+v %+v", code, e, m)
 	}
-	// channel.update renames it.
-	if code, e := l.satoriCall(app, "alice", "channel.update", map[string]any{"channel_id": id, "data": map[string]string{"name": "renamed"}}, nil); code != 200 {
-		t.Fatalf("channel.update: %d %+v", code, e)
+	// channel.update renames it: not the app's to do (kumo, 2026-12-04: every app limited).
+	if code, e := l.satoriCall(app, "alice", "channel.update", map[string]any{"channel_id": id, "data": map[string]string{"name": "renamed"}}, nil); code != 403 {
+		t.Fatalf("channel.update by the app: %d %+v", code, e)
+	}
+	if code := l.patch("socket", id, api.SessionPatch{Name: new("renamed")}); code != 200 {
+		t.Fatalf("channel.update: %d", code)
 	}
 	var chn satori.Channel
 	if l.satoriCall(app, "alice", "channel.get", map[string]string{"channel_id": id}, &chn); chn.Name != "renamed" {
@@ -226,7 +230,8 @@ func TestSatori(t *testing.T) {
 		t.Errorf("message.list: %+v", page.Data)
 	}
 
-	// An ask: its buttons; the one pressed answers it, and the turn goes on.
+	// An ask: its buttons; the one pressed answers it, and the turn goes on. A tool approval is
+	// not the app's to answer: one not a guest does.
 	l.satoriCall(app, "alice", "message.create", map[string]string{"channel_id": id, "content": "please ASK"}, nil)
 	ask := w.event(func(ev satori.Event) bool {
 		return ev.XData != nil && ev.XData.Kind == "ask" && ev.Type == "message-created"
@@ -234,9 +239,10 @@ func TestSatori(t *testing.T) {
 	if !strings.Contains(ask.Message.Content, `#allow"`) {
 		t.Fatalf("the ask: %+v", ask.Message)
 	}
-	if code, e := l.satoriCall(app, "alice", "internal/button", map[string]string{"id": ask.Message.ID + "#allow"}, nil); code != 200 {
-		t.Fatalf("press: %d %+v", code, e)
+	if code, e := l.satoriCall(app, "alice", "internal/button", map[string]string{"id": ask.Message.ID + "#allow"}, nil); code != 403 {
+		t.Fatalf("a tool approval pressed by the app: %d %+v", code, e)
 	}
+	l.wantSat(200, "web", "internal/button", map[string]any{"id": ask.Message.ID + "#allow"}, nil)
 	var gotBtn, gotUpd, gotReply bool
 	for !(gotBtn && gotUpd && gotReply) {
 		w.event(func(ev satori.Event) bool {

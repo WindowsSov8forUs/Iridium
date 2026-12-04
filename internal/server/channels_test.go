@@ -432,22 +432,25 @@ func TestChannelOfSeveral(t *testing.T) {
 	l.waitSaid("web", second, fmt.Sprintf("ok: #%d: to all of you", r.Seq))
 }
 
-// A channel's people: everyone unless chosen. One who is not among them still reads it, and
-// neither speaks in it nor changes it; anyone among them changes who is.
+// A channel's people: everyone unless chosen. One not a guest who is not among them still reads
+// it, and neither speaks in it nor changes it; anyone among them changes who is. A Bot is among
+// them only by name (kumo, 2026-12-04: everyone does not count for an app), else it does not see
+// the channel at all.
 func TestChannelPeople(t *testing.T) {
 	t.Parallel()
 	l := start(t)
 	ch := l.create(200, "web", api.NewSession{Agent: api.AgentClaude, Cwd: l.work, Text: "first"})
 	l.waitReply("web", ch, "ok: first")
-	bot := l.newApp("bot").Token
-	// New: the panel's and the host's, no Bot's (the user, 2026-11-13); everyone, once chosen.
-	if code, _ := l.send(bot, ch, api.Send{Text: "from the bot"}); code != 403 {
+	tok := l.newApp("bot")
+	bot := tok.Token
+	// New: the panel's and the host's, no Bot's (the user, 2026-11-13); the Bot, once named.
+	if code, _ := l.send(bot, ch, api.Send{Text: "from the bot"}); code == 200 {
 		t.Fatalf("a Bot speaks in a new channel: %d", code)
 	}
-	l.want(200, "web", "PUT", "/v1/internal/channels/"+ch+"/people", api.People{People: []string{"*"}}, nil)
+	l.nameIn(ch, tok.App.ID)
 	// Said, not given: its agent is woken by its maker's words alone; given with what next wakes it.
 	if code, _ := l.send(bot, ch, api.Send{Text: "from the bot"}); code != 200 {
-		t.Fatalf("everyone speaks: %d", code)
+		t.Fatalf("the Bot named speaks: %d", code)
 	}
 	l.send("web", ch, api.Send{Text: "and from me"})
 	l.waitSaid("web", ch, "ok: Said here since you were last woken", "from the bot", "Now:\nand from me")
@@ -475,7 +478,9 @@ func TestChannelPeople(t *testing.T) {
 		t.Errorf("read past the end: %+v", reads)
 	}
 
-	// The page chooses the people: itself. The bot reads, and that is all.
+	// The page chooses the people: itself. Another login not a guest reads, and that is all; the
+	// Bot, named no more, does not see it.
+	pad := l.addPanel("pad")
 	var ms api.ChannelMembers
 	l.want(200, "web", "GET", "/v1/internal/channels/"+ch+"/members", nil, &ms)
 	me := ms.Me
@@ -487,21 +492,24 @@ func TestChannelPeople(t *testing.T) {
 	if !ms.Joined || len(ms.Members) != 2 || ms.Members[1].Member != me && ms.Members[0].Member != me {
 		t.Fatalf("people chosen: %+v", ms)
 	}
-	if code, _ := l.send(bot, ch, api.Send{Text: "again"}); code != 403 {
+	if code := l.satAs(pad, "message.create", map[string]any{"channel_id": ch, "content": "again"}, nil); code != 403 {
 		t.Errorf("one not among them speaks: %d", code)
 	}
-	if code := l.sat(bot, "message.list", map[string]any{"channel_id": ch}, nil); code != 200 {
+	if code := l.satAs(pad, "message.list", map[string]any{"channel_id": ch}, nil); code != 200 {
 		t.Errorf("one not among them reads: %d", code)
 	}
 	var theirs api.ChannelMembers
-	if l.asLogin(bot, "main", "GET", "/v1/internal/channels/"+ch+"/members", nil, &theirs); theirs.Joined {
+	if l.asLogin(l.s.webToken, pad, "GET", "/v1/internal/channels/"+ch+"/members", nil, &theirs); theirs.Joined {
 		t.Errorf("joined: %+v", theirs)
 	}
-	if code := l.asLogin(bot, "main", "PUT", "/v1/internal/channels/"+ch+"/people", api.People{}, nil); code != 403 {
+	if code := l.asLogin(l.s.webToken, pad, "PUT", "/v1/internal/channels/"+ch+"/people", api.People{}, nil); code != 403 {
 		t.Errorf("one not among them changes them: %d", code)
 	}
-	if code := l.asLogin(bot, "main", "POST", "/v1/internal/sessions/"+ch+"/interrupt", nil, nil); code != 403 {
+	if code := l.asLogin(l.s.webToken, pad, "POST", "/v1/internal/sessions/"+ch+"/interrupt", nil, nil); code != 403 {
 		t.Errorf("one not among them stops the agent: %d", code)
+	}
+	if code := l.sat(bot, "message.list", map[string]any{"channel_id": ch}, nil); code != 422 {
+		t.Errorf("the Bot named no more reads: %d", code)
 	}
 	if code, _ := l.send("web", ch, api.Send{Text: "mine"}); code != 200 {
 		t.Errorf("one of them speaks: %d", code)
@@ -512,8 +520,11 @@ func TestChannelPeople(t *testing.T) {
 		t.Errorf("the host speaks: %d", code)
 	}
 	l.want(200, "web", "PUT", "/v1/internal/channels/"+ch+"/people", api.People{}, &ms)
-	if code, _ := l.send(bot, ch, api.Send{Text: "back"}); code != 200 {
+	if code := l.satAs(pad, "message.create", map[string]any{"channel_id": ch, "content": "back"}, nil); code != 200 {
 		t.Errorf("everyone again: %d", code)
+	}
+	if code, _ := l.send(bot, ch, api.Send{Text: "back"}); code == 200 {
+		t.Errorf("everyone's, the Bot not named, speaks: %d", code)
 	}
 }
 
@@ -587,8 +598,9 @@ func TestChannelBare(t *testing.T) {
 		t.Fatalf("members with an agent: %+v", ms)
 	}
 	agent, nick := ms.Members[2].Session, ms.Members[2].Nick
-	bot := l.newApp("bot").Token
-	l.want(200, "web", "PUT", "/v1/internal/channels/"+ch+"/people", api.People{People: []string{"*"}}, nil)
+	tok := l.newApp("bot")
+	bot := tok.Token
+	l.nameIn(ch, tok.App.ID)
 	var sent []satori.Message
 	l.wantSat(200, bot, "message.create", map[string]any{"channel_id": ch, "content": `<at id="agent:` + agent + `"/> look at this`}, &sent)
 	l.waitSaid("web", agent, "@"+nick+" look at this")
@@ -600,7 +612,14 @@ func TestChannelBare(t *testing.T) {
 	}
 	l.wantSat(200, "agent-in:"+agent, "message.create", map[string]any{"channel_id": ch, "content": "looked"}, &sent)
 	l.waitSaid(bot, ch, "@"+nick+" looked")
-	// An agent's name for it does not cover the one it has; a channel with none takes it.
+	// An agent's name for it does not cover the one it has; a channel with none takes it. In a turn
+	// of one not a guest's (one an app began may do neither).
+	if code := l.sat("agent-in:"+agent, "channel.update", map[string]any{"channel_id": ch, "data": map[string]any{"name": "mine"}}, nil); code != 403 {
+		t.Errorf("an agent renames, in a turn the app began: %d", code)
+	}
+	l.send("web", ch, api.Send{Text: "@" + nick + " and now"})
+	l.waitSaid("web", agent, "@"+nick+" and now")
+	l.idle(agent)
 	l.wantSat(200, "agent-in:"+agent, "channel.update", map[string]any{"channel_id": ch, "data": map[string]any{"name": "mine"}}, nil)
 	var unnamed, got2 satori.Channel
 	l.wantSat(200, "agent-in:"+agent, "channel.create", map[string]any{"data": map[string]any{"name": "made by an agent"}, "_data": map[string]any{"cwd": l.work}}, &unnamed)
@@ -1038,20 +1057,24 @@ func TestChannelForward(t *testing.T) {
 	}
 }
 
-// Two people's channel: the same two, the same one; no agent; its people the two.
+// Two people's channel: the same two, the same one; no agent; its people the two. An app starts
+// none (kumo, 2026-12-04: every app limited).
 func TestDirect(t *testing.T) {
 	t.Parallel()
 	l := start(t)
-	bot := l.newApp("bot").Token
+	pad := l.addPanel("pad")
+	dm := func(user string, out any) int {
+		return l.asLogin(l.s.webToken, pad, "POST", "/v1/internal/dm", map[string]string{"user": user}, out)
+	}
 	var a, b struct {
 		Channel string `json:"channel"`
 	}
 	var e api.Error
-	if code := l.asLogin(bot, "", "POST", "/v1/internal/dm", map[string]string{"user": "local"}, &e); code != 200 {
+	if code := dm("local", &e); code != 200 {
 		t.Fatalf("dm: %d %+v", code, e)
 	}
-	l.asLogin(bot, "", "POST", "/v1/internal/dm", map[string]string{"user": "local"}, &a)
-	l.asLogin(bot, "", "POST", "/v1/internal/dm", map[string]string{"user": "local"}, &b)
+	dm("local", &a)
+	dm("local", &b)
 	if a.Channel == "" || a.Channel != b.Channel {
 		t.Fatalf("dm: %q then %q", a.Channel, b.Channel)
 	}
@@ -1060,10 +1083,13 @@ func TestDirect(t *testing.T) {
 	if len(ms.Members) != 2 || !ms.Multi || ms.Members[0].Member == ms.Members[1].Member {
 		t.Errorf("members: %+v", ms)
 	}
-	if code := l.asLogin(bot, "", "POST", "/v1/internal/dm", map[string]string{"user": "nobody"}, nil); code != 422 {
+	if code := dm("nobody", nil); code != 422 {
 		t.Errorf("no such user: %d", code)
 	}
 	l.want(400, "socket", "POST", "/v1/internal/dm", map[string]string{"user": "local"}, nil)
+	if code := l.asLogin(l.newApp("bot").Token, "", "POST", "/v1/internal/dm", map[string]string{"user": "local"}, nil); code != 403 {
+		t.Errorf("an app starts one: %d", code)
+	}
 }
 
 // A session called before its record had anything: what it says there is from line 0, kept as

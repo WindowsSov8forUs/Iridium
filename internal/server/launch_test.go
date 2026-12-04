@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/kumoSleeping/iridium/internal/api"
 	"github.com/kumoSleeping/iridium/internal/satori"
@@ -84,9 +85,9 @@ func TestStartedIsSpokenToInItsChannel(t *testing.T) {
 	}
 }
 
-// An agent's ask is told in every channel it is in: an app there gets it and may answer it
-// though it has no right to the agent itself, and it closes everywhere; one not among the
-// channel's people may not (docs/channels.md "提问").
+// An agent's ask is told in every channel it is in; in one with an app (or a guest) among its
+// people, only where it was called (docs/channels.md "提问"). An app there hears it and its error,
+// and does not answer it (a tool approval: one not a guest answers it); it closes everywhere.
 func TestAskInEveryChannel(t *testing.T) {
 	t.Parallel()
 	l := start(t)
@@ -95,9 +96,8 @@ func TestAskInEveryChannel(t *testing.T) {
 	room := made.ID
 	var ms api.ChannelMembers
 	l.want(200, "web", "POST", "/v1/internal/channels/"+room+"/members", api.NewMember{Agent: api.AgentClaude}, &ms)
-	agent := ms.Members[len(ms.Members)-1].Session
-	// An app with no right to Claude: it cannot use the agent's session. One of the channel's
-	// people: it hears the channels it is in (kumo, 2026-12-02).
+	agent, nick := ms.Members[len(ms.Members)-1].Session, ms.Members[len(ms.Members)-1].Nick
+	// An app, one of the channel's people: it hears the channels it is in (kumo, 2026-12-02).
 	bot := l.newApp("bot")
 	l.want(200, "web", "PUT", "/v1/internal/channels/"+room+"/people", api.People{People: []string{"ir_web/*", "local/*", bot.App.ID + "/*"}}, nil)
 	var me satori.Meta
@@ -109,7 +109,7 @@ func TestAskInEveryChannel(t *testing.T) {
 		t.Fatalf("READY: %d %v", op, err)
 	}
 
-	if code, _ := l.send("web", agent, api.Send{Text: "please ASK"}); code != 200 {
+	if code, _ := l.send("web", room, api.Send{Text: "@" + nick + " please ASK"}); code != 200 {
 		t.Fatalf("send: %d", code)
 	}
 	ask := w.event(func(ev satori.Event) bool {
@@ -132,27 +132,29 @@ func TestAskInEveryChannel(t *testing.T) {
 		t.Errorf("message.get of the ask in the room: %+v", m)
 	}
 
-	// Not among the room's people: refused.
-	l.want(200, "web", "PUT", "/v1/internal/channels/"+room+"/people", api.People{People: []string{"ir_web/*"}}, nil)
-	if code := l.sat(bot.Token, "internal/button", map[string]any{"id": card + "#allow"}, nil); code == 200 {
-		t.Fatalf("answered by one not in the room")
-	}
-	l.want(200, "web", "PUT", "/v1/internal/channels/"+room+"/people", api.People{People: []string{"ir_web/*", "local/*", bot.App.ID + "/*"}}, nil)
-	l.wantSat(200, bot.Token, "internal/button", map[string]any{"id": card + "#allow"}, nil)
-	w.event(func(ev satori.Event) bool {
-		return ev.Type == "message-updated" && ev.Message != nil && ev.Message.ID == card && ev.Channel != nil && ev.Channel.ID == room
-	})
-	l.waitReply("web", agent, "ok: please ASK")
-	var st api.SessionState
-	if l.want(200, "web", "GET", "/v1/internal/sessions/"+agent, nil, &st); len(st.Asks) != 0 {
-		t.Errorf("still asking: %+v", st.Asks)
-	}
-
 	// Its errors are told where its asks are: in the room too.
 	l.s.sat.Notice(session.Notice{Session: agent, Kind: session.NoticeError, Text: "API Error: 402 Insufficient Balance"})
 	w.event(func(ev satori.Event) bool {
 		return ev.Type == "message-created" && ev.XData != nil && ev.XData.Kind == "error" && ev.Channel != nil && ev.Channel.ID == room
 	})
+
+	// The app answers no tool approval; one not a guest does, and the app hears it closed.
+	if code := l.sat(bot.Token, "internal/button", map[string]any{"id": card + "#allow"}, nil); code == 200 {
+		t.Fatalf("a tool approval answered by an app")
+	}
+	l.wantSat(200, "web", "internal/button", map[string]any{"id": card + "#allow"}, nil)
+	w.event(func(ev satori.Event) bool {
+		return ev.Type == "message-updated" && ev.Message != nil && ev.Message.ID == card && ev.Channel != nil && ev.Channel.ID == room
+	})
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		var st api.SessionState
+		if l.want(200, "web", "GET", "/v1/internal/sessions/"+agent, nil, &st); len(st.Asks) == 0 && st.Status == api.StatusIdle {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("still asking: %+v", st.Asks)
+		}
+	}
 }
 
 // A turn ended in an error is said short: the usual ones by name, else its first line.

@@ -2,6 +2,7 @@ package server
 
 import (
 	"cmp"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -20,14 +21,16 @@ import (
 
 // Trust (docs/api.md "身份"; kumo, 2026-11-30), in place of 0.2's permissions (scopes and agent
 // lists, gone). The host is not a guest; a login of ir_web is a guest or not; an app, and its
-// logins with it, never one (kumo, 2026-12-04: no 访客模式 of an app). An agent's ir is the login
-// its turn is for (origin.go).
+// logins with it, always is, by a fixed rule (kumo, 2026-12-04: every app limited, no switch).
+// An agent's ir is the login its turn is for (origin.go).
 //
 // Not guests: every session and channel, every agent. A guest: only the channels in the folder
 // groups it was given (store.LoginGuilds; those made there later too, none moved out), and those
-// given one by one (store.LoginChannels). It does not see an agent's session itself, only the
-// channels: it names and wakes the agents there (mayWake). One not seen is not there for the caller (not listed, not
-// found). What else a guest may and may not do: guest.go.
+// given one by one (store.LoginChannels). An app: only the channels whose people name it or one
+// of its logins (not everyone's). Neither sees an agent's session itself, only the channels: it
+// names and wakes the agents there (mayWake). Two people's channel is seen by its two, an app's
+// login too. One not seen is not there for the caller (not listed, not found). What else a guest
+// may and may not do: guest.go.
 
 // guestCache is what is known of who is not a guest, read from the store as first asked.
 type guestCache struct {
@@ -181,30 +184,41 @@ func (s *Server) guildOf(id string) (int64, bool) {
 	return g, g != 0
 }
 
-// restricted: channel ch has a guest login of ir_web among its people. What an agent there does
-// elsewhere is not told there (TellIn).
-func (s *Server) restricted(ch string) bool { return s.guestIn(ch) }
+// restricted: channel ch has a guest among its people: a guest login of ir_web, or an app (or
+// a login of one) named in it. What an agent there does elsewhere is not told there (TellIn).
+func (s *Server) restricted(ch string) bool {
+	if s.guestIn(ch) {
+		return true
+	}
+	if s.ch == nil {
+		return false
+	}
+	for _, m := range s.ch.People(ch) {
+		app, _, ok := strings.Cut(m, "/")
+		if ok && app != gate.WebApp && app != gate.HostID && m != channel.Everyone {
+			return true
+		}
+	}
+	return false
+}
 
-// nonGuestID reports whether id is not a guest: the host; a login of ir_web not a guest; an
-// app's own TOKEN or login (an app there, never a computer: its TOKEN is its executor's alone).
+// nonGuestID reports whether id is not a guest: the host; a login of ir_web not a guest. Never an
+// app's TOKEN or login (kumo, 2026-12-04), nor a computer's (its TOKEN is its executor's alone).
 func (s *Server) nonGuestID(id gate.Identity) bool {
 	switch {
 	case id.Host():
 		return true
 	case id.Web():
 		return s.loginAccessOf(id.Login).nonGuest
-	case id.App == "" || id.App == gate.WebApp:
-		return false
 	}
-	info, ok := s.gate().Find(id.App)
-	return ok && info.Kind == gate.KindChannel && !s.isComputer(info)
+	return false
 }
 
 // nonGuest reports whether c is nonGuest (an agent's ir: the login its turn is for).
 func (s *Server) nonGuest(c caller) bool { return s.nonGuestID(c.Identity) }
 
 // manager: c manages (approves in person, sees every app's usage, invites…): the host or a non-guest
-// login of ir_web, or an agent of a turn of one's. An app, not a guest or not, manages nothing.
+// login of ir_web, or an agent of a turn of one's. An app manages nothing.
 func (s *Server) manager(c caller) bool { return (c.Host() || c.Web()) && s.nonGuest(c) }
 
 // panel: c is a manager in person: never an agent's ir.
@@ -214,7 +228,7 @@ func (s *Server) panel(c caller) bool { return !c.agent && s.manager(c) }
 func (s *Server) guestLogin(id string) bool { return !s.loginAccessOf(id).nonGuest }
 
 // errNonGuestOnly: what only one not a guest may do.
-var errNonGuestOnly = &access.Denied{Reason: "only a login not a guest, app or the host may do this"}
+var errNonGuestOnly = &access.Denied{Reason: "only a login not a guest or the host may do this"}
 
 // needNonGuest is an error unless c is not a guest.
 func (s *Server) needNonGuest(c caller) error {
@@ -238,8 +252,8 @@ func (s *Server) mayWake(c caller, ch, agent string) bool {
 }
 
 // entersHere: c, a guest, may enter channel id: a guest login of ir_web its channels (those of
-// the folder groups it was given, and those given one by one). No one else is a guest that enters
-// any.
+// the folder groups it was given, and those given one by one); an app's TOKEN, or a login of it,
+// those whose people name the app or that login (named).
 func (s *Server) entersHere(c caller, id string) bool {
 	return s.enters(c, id, func() (int64, bool) { return s.guildOf(id) })
 }
@@ -248,7 +262,7 @@ func (s *Server) entersHere(c caller, id string) bool {
 // some, guildOf: a channel of its own, listed in one).
 func (s *Server) enters(c caller, id string, guild func() (int64, bool)) bool {
 	if !c.Web() {
-		return false
+		return s.named(c, id)
 	}
 	t := s.loginAccessOf(c.Login)
 	if slices.Contains(t.channels, id) {
@@ -262,8 +276,8 @@ func (s *Server) enters(c caller, id string, guild func() (int64, bool)) bool {
 }
 
 // named: c, an app's TOKEN or a login of it, is one of channel id's people by name: the app or
-// that login (everyone, "*", does not count). What it hears of (satoriBackend.Member), not what
-// it may see or do.
+// that login (everyone, "*", does not count): what it enters (enters) and hears of
+// (satoriBackend.Member).
 func (s *Server) named(c caller, id string) bool {
 	if c.App == "" || c.Host() || c.App == gate.WebApp || s.ch == nil {
 		return false
@@ -276,9 +290,20 @@ func (s *Server) named(c caller, id string) bool {
 	return false
 }
 
-// guildSeen: c sees folder group w: one not a guest every one; a guest those it was given.
+// guildSeen: c sees folder group w: one not a guest every one; a guest login those it was given;
+// an app one that holds a channel it sees.
 func (s *Server) guildSeen(c caller, w api.Workspace) bool {
-	return s.nonGuest(c) || c.Web() && slices.Contains(s.loginAccessOf(c.Login).guilds, w.ID)
+	if s.nonGuest(c) {
+		return true
+	}
+	if c.Web() {
+		return slices.Contains(s.loginAccessOf(c.Login).guilds, w.ID)
+	}
+	l, err := s.m.List(context.Background())
+	if err != nil {
+		return false
+	}
+	return slices.ContainsFunc(l, func(x api.Session) bool { return x.Workspace == w.ID && s.seenBy(c, x) })
 }
 
 // seenBy: c sees session (or channel) st: one not a guest every one, anyone else the channels it

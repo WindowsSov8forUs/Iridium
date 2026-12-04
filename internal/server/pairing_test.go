@@ -242,13 +242,11 @@ func TestExecPair(t *testing.T) {
 	if c := m.Computer; m.Name != "home-pc-2" || c.OS != "linux" && c.OS != "darwin" || len(c.Agents) != 2 || c.Agents[0].Agent != "dsh" || c.Agents[1].Agent != "claude" || c.Home == "" || c.SeenAt == 0 {
 		t.Fatalf("the machine: %+v %+v", m, c)
 	}
-	// Another app sees it in the list too, without what manages it.
+	// An app (limited: it shares no channel with it) does not see it in the list.
 	var pub api.Apps
 	if l.public("GET", "/v1/internal/apps", old.Token, nil, &pub); pub.Full || len(pub.Invites) != 0 ||
-		!slices.ContainsFunc(pub.Apps, func(a api.App) bool {
-			return a.ID == m.ID && a.Computer != nil
-		}) {
-		t.Fatalf("the public list: %+v", pub)
+		slices.ContainsFunc(pub.Apps, func(a api.App) bool { return a.ID == m.ID }) {
+		t.Fatalf("the list to an app: %+v", pub)
 	}
 	// Its folders, for the picker; one made there.
 	work := t.TempDir()
@@ -319,7 +317,7 @@ func TestExecPair(t *testing.T) {
 
 // An app by a name there already: the person updates that one (the same app, a new TOKEN, the old
 // one void, its usage as it was), or allows it by another name. What an older app wants is read
-// and dropped; an app is not a guest.
+// and dropped; an app is a guest, as every one is.
 func TestUpdatePairing(t *testing.T) {
 	t.Parallel()
 	l := start(t)
@@ -347,7 +345,7 @@ func TestUpdatePairing(t *testing.T) {
 	l.want(200, "socket", "POST", "/v1/internal/needs/"+cf.ID, api.NeedAnswer{Allow: true}, nil)
 	first := token(p)
 	var me api.Me
-	if code := l.public("GET", "/v1/internal/me", first, nil, &me); code != 200 || me.Name != "helper" || me.Guest {
+	if code := l.public("GET", "/v1/internal/me", first, nil, &me); code != 200 || me.Name != "helper" || !me.Guest {
 		t.Fatalf("the app: %d %+v", code, me)
 	}
 	id := me.ID
@@ -359,7 +357,7 @@ func TestUpdatePairing(t *testing.T) {
 	l.want(200, "socket", "POST", "/v1/internal/needs/"+cf.ID, api.NeedAnswer{Allow: true}, nil)
 	second := token(p)
 	me = api.Me{}
-	if code := l.public("GET", "/v1/internal/me", second, nil, &me); code != 200 || me.ID != id || me.Name != "helper" || me.Guest {
+	if code := l.public("GET", "/v1/internal/me", second, nil, &me); code != 200 || me.ID != id || me.Name != "helper" || !me.Guest {
 		t.Fatalf("updated: %d %+v", code, me)
 	}
 	if code := l.public("GET", "/v1/internal/me", first, nil, nil); code != 401 {

@@ -72,35 +72,43 @@ func TestAppHearsItsChannels(t *testing.T) {
 	}
 }
 
-// An app's login that makes a channel with an agent and its words (channel.create) is one of its
-// people from the start, though it said everyone: it hears the agent's reply (kumo, 2026-12-02).
-func TestAppHearsTheChannelItMade(t *testing.T) {
+// An agent woken by an app in its channel brings a new agent into that channel, as a guest's
+// does: the new one's own channel is not the app's (its people do not name it), and the app sees
+// it only as a member of the channel it is in (kumo, 2026-12-04: every app limited).
+func TestAppTurnLaunch(t *testing.T) {
 	t.Parallel()
 	l := start(t)
-	var tok api.Token
-	l.want(200, "socket", "POST", "/v1/internal/apps", api.NewApp{Name: "nonebot"}, &tok)
-	bot := l.botOf(tok.App.ID)
-	w := l.satoriDial(nil)
-	w.send(satori.OpIdentify, satori.Identify{Token: tok.Token})
-	if op, err := w.read(nil); op != satori.OpReady || err != nil {
-		t.Fatalf("READY: %d %v", op, err)
+	var made satori.Channel
+	l.wantSat(200, "web", "channel.create", map[string]any{"data": map[string]any{"name": "room"}, "_data": map[string]any{"cwd": l.work}}, &made)
+	room := made.ID
+	var ms api.ChannelMembers
+	l.want(200, "web", "POST", "/v1/internal/channels/"+room+"/members", api.NewMember{Agent: api.AgentClaude}, &ms)
+	agent, nick := ms.Members[len(ms.Members)-1].Session, ms.Members[len(ms.Members)-1].Nick
+	bot := l.newApp("bot")
+	l.nameIn(room, bot.App.ID)
+	if code, _ := l.send(bot.Token, room, api.Send{Text: "@" + nick + " hi"}); code != 200 {
+		t.Fatalf("the app wakes the agent: %d", code)
 	}
-	for _, people := range [][]string{nil, {"*"}} {
-		var made satori.Channel
-		ext := map[string]any{"cwd": l.work, "agent": "claude", "text": "hello there"}
-		if people != nil {
-			ext["members"] = map[string]any{"people": people}
+	l.waitSaid("web", agent, "@"+nick+" hi")
+	l.idle(agent)
+	if o, ok := l.s.originOf(agent); !ok || o.App != bot.App.ID {
+		t.Fatalf("the agent's turn: %+v %v", o, ok)
+	}
+	l.want(200, "agent-in:"+agent, "POST", "/v1/internal/channels/"+room+"/members", api.NewMember{Agent: api.AgentClaude, Nick: "pal"}, &ms)
+	pal := ms.Members[len(ms.Members)-1].Session
+	if pal == "" || pal == agent {
+		t.Fatalf("members: %+v", ms)
+	}
+	for _, p := range l.s.ch.People(pal) {
+		if strings.HasPrefix(p, bot.App.ID+"/") {
+			t.Errorf("the new one's people name the app: %v", l.s.ch.People(pal))
 		}
-		if code, e := l.satoriCall(tok, bot, "channel.create", map[string]any{"_data": ext}, &made); code != 200 || made.ID == "" {
-			t.Fatalf("channel.create (%v): %d %+v", people, code, e)
-		}
-		if !slices.Contains(l.s.ch.People(made.ID), tok.App.ID+"/*") {
-			t.Fatalf("its people (%v): %v", people, l.s.ch.People(made.ID))
-		}
-		w.event(func(ev satori.Event) bool {
-			return ev.Type == "message-created" && ev.Channel != nil && ev.Channel.ID == made.ID && ev.XData != nil && ev.XData.Kind == "reply" &&
-				strings.Contains(ev.Message.Content, "hello there")
-		})
+	}
+	if code := l.sat(bot.Token, "channel.get", map[string]any{"channel_id": pal}, nil); code == 200 {
+		t.Errorf("the app sees the new one's session: %d", code)
+	}
+	if code := l.sat(bot.Token, "channel.get", map[string]any{"channel_id": room}, nil); code != 200 {
+		t.Errorf("the app's channel: %d", code)
 	}
 }
 

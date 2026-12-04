@@ -24,7 +24,7 @@ func TestUnreadAcrossDevices(t *testing.T) {
 	}
 	ch := l.create(200, "web", api.NewSession{Agent: api.AgentClaude, Cwd: l.work, Text: "first"})
 	l.waitReply("web", ch, "ok: first")
-	l.want(200, "web", "PUT", "/v1/internal/channels/"+ch+"/people", api.People{People: []string{"*"}}, nil)
+	l.nameIn(ch, bot.App.ID) // an app's logins read only where it is named
 	unread := func(who string) (api.ChannelUnread, bool) {
 		t.Helper()
 		var out api.ChannelUnreads

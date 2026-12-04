@@ -18,7 +18,7 @@ import (
 
 // A computer with agents pairs; what an older one wants (2026-11-30: no permissions) is read and
 // dropped. Its agents are on till turned off in its page; one turned off is marked in the list and
-// not started there. One on the host carries none. A bot allowed is not a guest (an app never is).
+// not started there. One on the host carries none. A bot allowed is a guest, as every app is.
 func TestAgentsOffAndHomeScope(t *testing.T) {
 	t.Parallel()
 	l := startWith(t, func(s *Server, _ config.Config, _ string) {
@@ -68,14 +68,14 @@ func TestAgentsOffAndHomeScope(t *testing.T) {
 		t.Fatalf("taken from the app: %+v", nd.Pair)
 	}
 	l.want(200, "socket", "POST", "/v1/internal/needs/"+nd.ID, api.NeedAnswer{Allow: false}, nil)
-	// A bot: not a guest as it is allowed.
+	// A bot: a guest though it is allowed (kumo, 2026-12-04: every app limited).
 	p, nd := ask(api.PairRequest{Name: "bot", Type: "bot"})
 	l.want(200, "socket", "POST", "/v1/internal/needs/"+nd.ID, api.NeedAnswer{Allow: true}, nil)
 	var pst api.PairState
 	l.public("GET", "/v1/internal/pair/"+p.Request, "", nil, &pst)
 	var bot api.Me
-	if code := l.public("GET", "/v1/internal/me", pst.Token, nil, &bot); code != 200 || bot.Guest {
-		t.Fatalf("the bot not a guest: %d %+v", code, bot)
+	if code := l.public("GET", "/v1/internal/me", pst.Token, nil, &bot); code != 200 || !bot.Guest {
+		t.Fatalf("the bot a guest: %d %+v", code, bot)
 	}
 
 	// An executor connects: its agents listed, dsh marked off.

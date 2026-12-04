@@ -11,11 +11,13 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/kumoSleeping/iridium/internal/api"
+	"github.com/kumoSleeping/iridium/internal/channel"
 	"github.com/kumoSleeping/iridium/internal/config"
 	"github.com/kumoSleeping/iridium/internal/store"
 	"github.com/kumoSleeping/iridium/internal/webapp"
@@ -148,8 +150,9 @@ func (l *live) waitReply(as, id, text string) {
 	}
 }
 
-// What apps may do: everything, Claude as any agent (within their Perms). Every app sees every
-// session.
+// What apps may do (kumo, 2026-12-04: every app limited): in the channels that name them, speak
+// and wake the agents there, Claude as any agent. An app sees no other channel and manages
+// nothing.
 func TestAppsAndClaude(t *testing.T) {
 	t.Parallel()
 	l := start(t)
@@ -164,11 +167,15 @@ func TestAppsAndClaude(t *testing.T) {
 	}
 	var me api.Me
 	l.want(200, bot, "GET", "/v1/internal/me", nil, &me)
-	if me.ID != botID || me.App != botID || me.Login != "" || me.Name != "bot" || me.Web || me.Host {
+	if me.ID != botID || me.App != botID || me.Login != "" || me.Name != "bot" || me.Web || me.Host || !me.Guest {
 		t.Fatalf("me: %+v", me)
 	}
 
-	// It sees 本机's Claude session and reads it.
+	// It sees 本机's Claude session once named there, and reads it.
+	if list := l.sessions(bot); len(list) != 0 {
+		t.Fatalf("named nowhere, its list: %+v", list)
+	}
+	l.nameIn(mine, botID)
 	list := l.sessions(bot)
 	if len(list) != 1 || list[0].ID != mine {
 		t.Fatalf("its list: %+v", list)
@@ -190,16 +197,21 @@ func TestAppsAndClaude(t *testing.T) {
 		t.Errorf("the rules route: %d", code)
 	}
 
-	// Another app runs Claude, nothing held back (no approvals forced, every command).
+	// Another app wakes Claude in a channel that names it; it makes none.
 	own := l.newApp("mybot")
-	its := l.create(200, own.Token, api.NewSession{Agent: api.AgentClaude, Cwd: l.work, Text: "hello"})
-	l.waitReply(own.Token, its, "ok: hello")
-	meta, _ := os.ReadFile(filepath.Join(l.cfg.StatePath(), "hold", its, "session.json"))
-	if strings.Contains(string(meta), `"mode":"manual"`) {
-		t.Errorf("approvals forced on: %s", meta)
+	l.create(403, own.Token, api.NewSession{Agent: api.AgentClaude, Cwd: l.work, Text: "hello"})
+	its := l.create(200, "web", api.NewSession{Agent: api.AgentClaude, Cwd: l.work, Text: "first"})
+	l.waitReply("web", its, "ok: first")
+	l.nameIn(its, own.App.ID)
+	every := onFrom("*")
+	l.want(200, "web", "PATCH", "/v1/internal/channels/"+its+"/members/agent:"+its, api.MemberPatch{On: &every}, nil)
+	if code, _ := l.send(own.Token, its, api.Send{Text: "hello"}); code != 200 {
+		t.Fatalf("it speaks where it is named: %d", code)
 	}
-	page := l.page(own.Token, its)
-	if len(page.Blocks) < 1 || page.Blocks[0].From != "mybot" || page.Blocks[0].FromLogin != "main" || page.Blocks[0].FromTerminal != own.App.ID || page.Blocks[0].Text != "hello" {
+	l.waitReply(own.Token, its, "ok: hello")
+	page := l.page("web", its)
+	if i := slices.IndexFunc(page.Blocks, func(b api.Block) bool { return b.Text == "hello" }); i < 0 || page.Blocks[i].From != "mybot" ||
+		page.Blocks[i].FromLogin != "main" || page.Blocks[i].FromTerminal != own.App.ID {
 		t.Fatalf("blocks: %+v", page.Blocks)
 	}
 	inLog, _ := os.ReadFile(filepath.Join(l.cfg.StatePath(), "hold", its, "in.log"))
@@ -208,8 +220,8 @@ func TestAppsAndClaude(t *testing.T) {
 	}
 	st := l.s.st
 	waitUsage(t, st, own.App.ID)
-	// The first app sees it too.
-	l.want(200, bot, "GET", "/v1/internal/sessions/"+its, nil, nil)
+	// The first app, not named there, does not see it.
+	l.want(422, bot, "GET", "/v1/internal/sessions/"+its, nil, nil)
 
 	var as api.Apps
 	l.want(200, "agent", "GET", "/v1/internal/apps", nil, &as)
@@ -466,7 +478,17 @@ func (l *live) newApp(name string) api.Token {
 	return api.Token{App: l.s.appOf(info), Token: tok}
 }
 
-// addPanel adds a login of ir_web named name, as one joined by an invite: its ID.
+// nameIn puts app among channel ch's people, beside those there (everyone's: the DefaultPeople),
+// as one not a guest does: an app sees and speaks only where it is named (kumo, 2026-12-04).
+func (l *live) nameIn(ch, app string) {
+	l.t.Helper()
+	people := slices.DeleteFunc(l.s.ch.People(ch), func(p string) bool { return p == channel.Everyone })
+	if len(people) == 0 {
+		people = slices.Clone(DefaultPeople)
+	}
+	l.want(200, "web", "PUT", "/v1/internal/channels/"+ch+"/people", api.People{People: append(people, channel.AppMember(app))}, nil)
+}
+
 // addGuest adds a login of ir_web in 访客模式, given no channel: its ID.
 func (l *live) addGuest(name string) string {
 	l.t.Helper()
@@ -483,6 +505,7 @@ func (l *live) satAs(login, method string, body, out any) int {
 	return l.doWith(l.s.webToken, "POST", "/v1/"+method, body, out, http.Header{"Satori-Platform": {"ir_web"}, "Satori-User-ID": {login}})
 }
 
+// addPanel adds a login of ir_web named name, as one joined by an invite: its ID.
 func (l *live) addPanel(name string) string {
 	l.t.Helper()
 	info, err := l.s.gate().CreateWebLogin(name)

@@ -129,9 +129,9 @@ type Login struct {
 	ApprovedAt  int64  `json:"approvedAt,omitempty"` // 0: waits to be approved
 	UsedToday   int64  `json:"usedToday"`
 	Device      Device `json:"device,omitempty"`
-	// Guest: a login of ir_web in 访客模式 (docs/api.md "身份"); another app's never. Guilds: a
-	// guest's folder groups, each channel in which it enters; Channels: those it was given one by
-	// one (to who manages only).
+	// Guest: a login of ir_web in 访客模式 (docs/api.md "身份"); not said of another app's, limited
+	// as every app is (Me.Guest). Guilds: a guest's folder groups, each channel in which it
+	// enters; Channels: those it was given one by one (to who manages only).
 	Guest    bool     `json:"guest,omitempty"`
 	Guilds   []int64  `json:"guilds,omitempty"`
 	Channels []string `json:"channels,omitempty"`
@@ -331,8 +331,8 @@ type Me struct {
 	// Iridium's.
 	Named bool `json:"named,omitempty"`
 	Web   bool `json:"web,omitempty"` // a login of ir_web
-	// Guest: 访客模式, it sees only the channels it is given and manages nothing (docs/api.md
-	// "身份"); the host never.
+	// Guest: it sees only the channels it is given (an app, every one: those whose people name it)
+	// and manages nothing (docs/api.md "身份"); the host never.
 	Guest     bool   `json:"guest,omitempty"`
 	UsedToday int64  `json:"usedToday"`
 	Device    Device `json:"device,omitempty"`

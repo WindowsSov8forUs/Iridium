@@ -26,7 +26,8 @@ func (l *live) who(as, id string) api.App {
 	return api.App{}
 }
 
-// Claude is an agent like the others: any app runs it. ir token and POST
+// Claude is an agent like the others: whoever makes a session runs it (an app makes none, kumo
+// 2026-12-04; it wakes one where it is named, TestAppsAndClaude). ir token and POST
 // /v1/internal/terminals/tokens are gone: an app comes by pairing only (docs/next/decisions.md 9).
 func TestClaudeLikeAnyAgent(t *testing.T) {
 	t.Parallel()
@@ -37,8 +38,8 @@ func TestClaudeLikeAnyAgent(t *testing.T) {
 		}
 	}
 	l.want(403, "agent", "POST", "/v1/internal/invites", api.NewInvite{}, nil) // no public origin
-	app := l.newApp("mine")
-	l.create(200, app.Token, api.NewSession{Agent: api.AgentClaude, Cwd: l.work})
+	l.create(200, "socket", api.NewSession{Agent: api.AgentClaude, Cwd: l.work})
+	l.create(403, l.newApp("mine").Token, api.NewSession{Agent: api.AgentClaude, Cwd: l.work})
 }
 
 // Invites are listed; ir_web with them, after the host, once there is a public origin.

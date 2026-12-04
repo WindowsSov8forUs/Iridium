@@ -1,9 +1,7 @@
 package server
 
 import (
-	"os"
-	"path/filepath"
-	"strings"
+	"slices"
 	"testing"
 
 	"github.com/kumoSleeping/iridium/internal/api"
@@ -11,8 +9,9 @@ import (
 	"github.com/kumoSleeping/iridium/internal/discover"
 )
 
-// An app's requests are its own, by its TOKEN: nothing held back (Claude as any agent); its tag,
-// its usage; files in and out. What an agent does through ir in its session is the app's too.
+// An app's requests are its own, by its TOKEN, in a channel that names it (it makes none,
+// kumo 2026-12-04): Claude as any agent; its tag, its usage; files in and out. What an agent does
+// through ir in a turn the app started is the app's too, limited as a guest's agent is.
 func TestAppSessionsAndAgents(t *testing.T) {
 	t.Parallel()
 	l := startWith(t, func(s *Server, cfg config.Config, work string) {
@@ -22,17 +21,21 @@ func TestAppSessionsAndAgents(t *testing.T) {
 	})
 	tok := l.newApp("bot")
 	bot, botID := tok.Token, tok.App.ID
-	created := l.create(200, bot, api.NewSession{Agent: api.AgentClaude, Cwd: l.work, Text: "hi"})
-	sid := created
-	l.waitReply(bot, sid, "ok: hi")
-	page := l.page(bot, sid)
-	// As its login (an app speaks Satori as one): app·login.
-	if b := page.Blocks[0]; b.From != "bot" || b.FromLogin != "main" || b.FromTerminal != botID || b.Text != "hi" {
-		t.Fatalf("the app's message: %+v", page.Blocks[0])
+	l.create(403, bot, api.NewSession{Agent: api.AgentClaude, Cwd: l.work, Text: "hi"})
+	sid := l.create(200, "web", api.NewSession{Agent: api.AgentClaude, Cwd: l.work, Text: "first"})
+	l.waitReply("web", sid, "ok: first")
+	l.nameIn(sid, botID)
+	every := onFrom("*")
+	l.want(200, "web", "PATCH", "/v1/internal/channels/"+sid+"/members/agent:"+sid, api.MemberPatch{On: &every}, nil)
+	if code, _ := l.send(bot, sid, api.Send{Text: "hi"}); code != 200 {
+		t.Fatalf("the app speaks where it is named: %d", code)
 	}
-	meta, _ := os.ReadFile(filepath.Join(l.cfg.StatePath(), "hold", sid, "session.json"))
-	if strings.Contains(string(meta), `"mode":"manual"`) {
-		t.Errorf("approvals forced on an app's session: %s", meta)
+	l.waitReply(bot, sid, "ok: hi")
+	page := l.page("web", sid)
+	// As its login (an app speaks Satori as one): app·login.
+	if i := slices.IndexFunc(page.Blocks, func(b api.Block) bool { return b.Text == "hi" }); i < 0 ||
+		page.Blocks[i].From != "bot" || page.Blocks[i].FromLogin != "main" || page.Blocks[i].FromTerminal != botID {
+		t.Fatalf("the app's message: %+v", page.Blocks)
 	}
 	waitUsage(t, l.s.st, botID)
 
@@ -53,7 +56,7 @@ func TestAppSessionsAndAgents(t *testing.T) {
 		t.Errorf("ir send's message: %q %q %v", id, tag, ok)
 	}
 	l.waitReply(bot, sid, "ok: by ir send")
-	page = l.page(bot, sid)
+	page = l.page("web", sid)
 	if b := page.Blocks[len(page.Blocks)-2]; b.From != "ir:"+sid || b.FromTerminal != botID {
 		t.Errorf("ir send's block: %+v", b)
 	}
@@ -63,7 +66,7 @@ func TestAppSessionsAndAgents(t *testing.T) {
 		t.Errorf("the public list: %+v", pub)
 	}
 	l.want(403, as, "DELETE", "/v1/internal/apps/nobot", nil, nil)
-	l.want(200, as, "GET", "/v1/internal/files?path="+l.work, nil, nil)
+	l.want(403, as, "GET", "/v1/internal/files?path="+l.work, nil, nil)
 	l.want(403, as, "PATCH", "/v1/internal/guilds/1", api.GuildPatch{Name: new("x")}, nil)
 	// One in a session 本机 opened stays 本机.
 	mine := l.create(200, "socket", api.NewSession{Agent: api.AgentClaude, Cwd: l.work, Text: "mine"})

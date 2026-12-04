@@ -1804,9 +1804,11 @@ const greetAsk = " 邀请你加入了这个频道。用一两句话跟大家打�
 // is one too (setPeople).
 var DefaultPeople = []string{channel.AppMember(api.WebApp), channel.AppMember(gate.HostID)}
 
-// setPeople makes people channel ch's, c with them (the host is one always).
+// setPeople makes people channel ch's, c with them (the host is one always). Not an app's login
+// (an agent's ir in a turn an app began): an app is among a channel's people only as one not a
+// guest names it (kumo, 2026-12-04: every app limited).
 func (s *Server) setPeople(c caller, ch string, people []string) error {
-	if len(people) > 0 && !slices.Contains(people, channel.Everyone) && !c.Host() {
+	if len(people) > 0 && !slices.Contains(people, channel.Everyone) && c.App == gate.WebApp {
 		if me := memberOf(c); !slices.Contains(people, me) && !slices.Contains(people, channel.AppMember(c.App)) {
 			people = append(people, me)
 		}
@@ -1823,40 +1825,13 @@ func (s *Server) setPeople(c caller, ch string, people []string) error {
 }
 
 // setNewPeople makes the people of channel ch, just made by c, people; none named, the
-// DefaultPeople and c's app (a Bot that makes one speaks in it, as any of its logins).
-// An app's login that makes a channel is one of its people from the start, so that it hears the
-// channel it made (kumo, 2026-12-02: an app hears the channels it is in; everyone is no one's):
-// "everyone" asked by it is the DefaultPeople and it.
+// DefaultPeople. An app makes no channel (kumo, 2026-12-04), nor is one of a channel an agent
+// of its turn starts.
 func (s *Server) setNewPeople(c caller, ch string, people []string) error {
-	app := !c.Host() && c.App != "" && c.App != gate.WebApp
-	if len(people) == 0 || app && slices.Contains(people, channel.Everyone) {
-		people = slices.DeleteFunc(slices.Clone(people), func(p string) bool { return p == channel.Everyone })
-		for _, p := range DefaultPeople {
-			if !slices.Contains(people, p) {
-				people = append(people, p)
-			}
-		}
-		if m := channel.AppMember(c.App); app && !slices.Contains(people, m) {
-			people = append(people, m)
-		}
-	}
-	return s.setPeople(c, ch, people)
-}
-
-// appFirstWords makes app login c one of channel id's people when its words are the channel's first
-// (kumo, 2026-12-02): it hears what answers them; "everyone" there is the DefaultPeople and it.
-func (s *Server) appFirstWords(c caller, id string) {
-	if c.Host() || c.App == "" || c.App == gate.WebApp || s.ch == nil || s.ch.End(id) > 0 || s.named(c, id) {
-		return
-	}
-	people := slices.DeleteFunc(s.ch.People(id), func(p string) bool { return p == channel.Everyone })
 	if len(people) == 0 {
 		people = slices.Clone(DefaultPeople)
 	}
-	people = append(people, memberOf(c))
-	if err := s.ch.SetPeople(id, people, s.harnessOf); err != nil {
-		s.logf("server: %s, its first words' app %s: %v", id, memberOf(c), err)
-	}
+	return s.setPeople(c, ch, people)
 }
 
 func (s *Server) memberPatch(w http.ResponseWriter, r *http.Request) {

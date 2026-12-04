@@ -15,7 +15,8 @@ func TestNeedsAsks(t *testing.T) {
 	t.Parallel()
 	l := start(t)
 	now := time.Now()
-	// u1 a guest given no channel, u2 a login of an app.
+	// u1 a guest given no channel, u2 a login of an app (limited as a guest), u3 a login of ir_web
+	// not a guest.
 	bot := l.newApp("bot")
 	l.s.st.AddLogin(bot.App.ID, "u", "u", 20, now)
 	if ok, err := l.s.st.ApproveLogin(bot.App.ID, "u", now); !ok || err != nil {
@@ -23,6 +24,7 @@ func TestNeedsAsks(t *testing.T) {
 	}
 	u1 := caller{Identity: gate.Identity{App: gate.WebApp, Login: l.addGuest("narrow")}}
 	u2 := caller{Identity: gate.Identity{App: bot.App.ID, Login: "u"}}
+	u3 := caller{Identity: gate.Identity{App: gate.WebApp, Login: l.addPanel("pad")}}
 
 	cr := l.create(200, "socket", api.NewSession{Agent: api.AgentClaude, Cwd: l.work, Text: "please ASK"})
 	var ask api.Need
@@ -39,8 +41,8 @@ func TestNeedsAsks(t *testing.T) {
 		t.Fatalf("the ask: %+v", ask)
 	}
 	all := l.s.asks.everything().Pending
-	if len(l.s.needsFor(u1, all)) != 0 || len(l.s.needsFor(u2, all)) != 1 {
-		t.Fatalf("an ask for who may use its session only: u1 %+v, u2 %+v", l.s.needsFor(u1, all), l.s.needsFor(u2, all))
+	if len(l.s.needsFor(u1, all)) != 0 || len(l.s.needsFor(u2, all)) != 0 || len(l.s.needsFor(u3, all)) != 1 {
+		t.Fatalf("an ask for who may use its session only: u1 %+v, u2 %+v, u3 %+v", l.s.needsFor(u1, all), l.s.needsFor(u2, all), l.s.needsFor(u3, all))
 	}
 	// The stream's "needs" as its caller sees it.
 	if f := l.s.streamFilter(u1); string(f("needs", mustJSON(l.s.asks.everything()))) != `{"pending":[]}` {

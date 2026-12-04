@@ -20,8 +20,9 @@ import (
 	"github.com/kumoSleeping/iridium/internal/store"
 )
 
-// What a guest may do (docs/api.md "身份"; kumo, 2026-11-30): a guest login of ir_web, an
-// agent in a turn one started. It sees only its channels (perms.go
+// What a guest may do (docs/api.md "身份"; kumo, 2026-11-30): a guest login of ir_web, an app
+// (its TOKEN and its logins: every one, kumo 2026-12-04), an agent in a turn one of them started.
+// It sees only its channels (perms.go
 // seenBy) and the people who share one with it; there it speaks, names and wakes the agents
 // already in it, and answers the questions of turns it started itself. It makes no
 // channel or session (but an agent in its turn starts one into the channel it works for), adds
@@ -45,7 +46,7 @@ var unattendedModes = []string{"auto", "dontAsk", "bypassPermissions", "danger-f
 const unknownOrigin = "\x00unknown"
 
 // errGuest: what a guest may not do.
-var errGuest = &access.Denied{Reason: "not for a guest or its agents"}
+var errGuest = &access.Denied{Reason: "not for a guest, an app or their agents"}
 
 // grantable: channel id may be given to a guest: a channel of its own (not an agent's
 // session, whose state is the agent's record, its work everywhere), not two people's.
@@ -666,5 +667,5 @@ func (s *Server) draftToldIn(c caller, id string) bool {
 }
 
 // watchesNeeds: c's stream carries "needs": a person who manages (all of them, needsFor), or one
-// a guest (its own turns' questions alone, needsFor). Not an app's.
+// a guest or an app (its own turns' questions alone, needsFor).
 func (s *Server) watchesNeeds(c caller) bool { return s.panel(c) || !s.nonGuest(c) && !c.byAgent() }
