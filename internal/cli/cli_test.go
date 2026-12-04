@@ -261,8 +261,15 @@ func TestCreateWithAgent(t *testing.T) {
 	if r := ir("api", "internal/sessions/"+agent, "--wait"); r.code != 0 || !strings.Contains(r.out, "again") {
 		t.Errorf("wait: %+v", r)
 	}
-	if r := ir("api", "message.list", "channel_id="+ch); !strings.Contains(r.out, "hello") || strings.Count(r.out, "ok: #") < 2 {
-		t.Errorf("message.list: %+v", r)
+	// Said in the channel: its last words there a moment after its turn's end.
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(50 * time.Millisecond) {
+		r := ir("api", "message.list", "channel_id="+ch)
+		if strings.Contains(r.out, "hello") && strings.Count(r.out, "ok: #") >= 2 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("message.list: %+v", r)
+		}
 	}
 }
 
