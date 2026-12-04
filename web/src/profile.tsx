@@ -177,7 +177,7 @@ export function AvatarCrop({ src, onBack }: { src: string; onBack: () => void })
 /** Round crop: drag to place, slide to zoom. Sent as a 256px PNG; the gate stores 128px. The picture
  *  always covers the circle: it cannot be dragged, nor zoomed back, to leave a gap (the user,
  *  2026-11-06). The preview is the picture whole, as drawn into the PNG. */
-export function Crop({ src, onCancel, onDone }: { src: string; onCancel: () => void; onDone: (b: Blob) => void }) {
+export function Crop({ src, onCancel, onDone, take }: { src: string; onCancel: () => void; onDone: (b: Blob) => void; take?: { current: (() => Promise<Blob | null>) | null } }) {
   const [zoom, setZoom] = useState(1);
   const [pos, setPos] = useState({ x: 0, y: 0 });
   const [nat, setNat] = useState<{ w: number; h: number } | null>(null);
@@ -197,23 +197,29 @@ export function Crop({ src, onCancel, onDone }: { src: string; onCancel: () => v
     const my = Math.max(0, (h0 * z - H) / 2);
     return { x: Math.min(mx, Math.max(-mx, p.x)), y: Math.min(my, Math.max(-my, p.y)) };
   };
-  const done = () => {
-    const img = im.current!;
-    const c = document.createElement("canvas");
-    c.width = OW;
-    c.height = OH;
-    const g = c.getContext("2d")!;
-    const k = OW / W;
-    const w = w0 * zoom;
-    const h = h0 * zoom;
-    g.drawImage(img, ((W - w) / 2 + pos.x) * k, ((H - h) / 2 + pos.y) * k, w * k, h * k);
-    // A face as small as it goes
-    // (kumo, 2026-11-23: every upload made small; the daemon keeps 128 px of it, gate.MakeAvatar):
-    // a JPEG where nothing shows through, else WebP (PNG where the browser makes no WebP: Safari).
-    const opaque = g.getImageData(0, 0, OW, OH).data.every((x, i) => i % 4 !== 3 || x === 255);
-    if (opaque) c.toBlob((b) => b && onDone(b), "image/jpeg", 0.88);
-    else c.toBlob((b) => b && onDone(b), "image/webp", 0.9);
-  };
+  // The picture as it is framed now, as 完成 makes it.
+  const cropped = () =>
+    new Promise<Blob | null>((res) => {
+      const img = im.current;
+      if (!img || !nat) return res(null);
+      const c = document.createElement("canvas");
+      c.width = OW;
+      c.height = OH;
+      const g = c.getContext("2d")!;
+      const k = OW / W;
+      const w = w0 * zoom;
+      const h = h0 * zoom;
+      g.drawImage(img, ((W - w) / 2 + pos.x) * k, ((H - h) / 2 + pos.y) * k, w * k, h * k);
+      // A face as small as it goes
+      // (kumo, 2026-11-23: every upload made small; the daemon keeps 128 px of it, gate.MakeAvatar):
+      // a JPEG where nothing shows through, else WebP (PNG where the browser makes no WebP: Safari).
+      const opaque = g.getImageData(0, 0, OW, OH).data.every((x, i) => i % 4 !== 3 || x === 255);
+      if (opaque) c.toBlob(res, "image/jpeg", 0.88);
+      else c.toBlob(res, "image/webp", 0.9);
+    });
+  const done = () => void cropped().then((b) => b && onDone(b));
+  // Lent to the one that shows it: a form sent while it is open takes it as framed (NewApp).
+  if (take) take.current = cropped;
   return (
     <div className="flex flex-col items-center gap-3 p-3">
       <div

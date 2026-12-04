@@ -46,6 +46,7 @@ type pairReq struct {
 	source string
 	at     time.Time
 	token  string // once allowed, till the app takes it
+	login  string // once allowed, the ID of the login it was given
 	taken  bool
 }
 
@@ -172,7 +173,7 @@ func (s *Server) pairState(w http.ResponseWriter, r *http.Request) {
 	case st.State == "denied":
 		out.Status = "denied"
 	case st.State == "allowed" && q.token != "":
-		out.Status, out.Token = "allowed", q.token
+		out.Status, out.Token, out.Login = "allowed", q.token, q.login
 		q.token, q.taken = "", true
 	case st.State == "allowed":
 		out.Status = "expired"
@@ -189,14 +190,14 @@ func (s *Server) prunePairsLocked(now time.Time) {
 	}
 }
 
-// pairToken keeps tok for the request of pairing need nd.
-func (s *Server) pairToken(nd, tok string) {
+// pairToken keeps tok and the login's ID for the request of pairing need nd.
+func (s *Server) pairToken(nd, tok, login string) {
 	ps := s.pairs
 	ps.mu.Lock()
 	defer ps.mu.Unlock()
 	for _, q := range ps.reqs {
 		if q.need == nd {
-			q.token = tok
+			q.token, q.login = tok, login
 		}
 	}
 }
@@ -242,11 +243,12 @@ func (s *Server) pairAllowed(nd api.Need, a api.NeedAnswer, pairer string) (*api
 		if s.Remote != nil {
 			s.Remote.Drop(info.ID)
 		}
-		if err := s.pairLogin(info.ID, nd); err != nil {
+		login, err := s.pairLogin(info.ID, nd)
+		if err != nil {
 			return nil, err
 		}
 		s.terminalsChanged()
-		return &api.Token{App: s.appOf(info), Token: tok}, nil
+		return &api.Token{App: s.appOf(info), Token: tok, Login: login}, nil
 	}
 	typ := ""
 	if nd.Pair != nil {
@@ -272,26 +274,44 @@ func (s *Server) pairAllowed(nd api.Need, a api.NeedAnswer, pairer string) (*api
 			return nil, err
 		}
 	}
-	if err := s.pairLogin(info.ID, nd); err != nil {
+	login, err := s.pairLogin(info.ID, nd)
+	if err != nil {
 		return nil, err
 	}
 	s.terminalsChanged()
-	return &api.Token{App: s.appOf(info), Token: tok}, nil
+	return &api.Token{App: s.appOf(info), Token: tok, Login: login}, nil
 }
 
-// pairLogin approves the login pairing need nd asked for, as the person allowed the app with it:
-// a new one approved; one the app had already stays as it is (waiting, it waits for its own need).
-func (s *Server) pairLogin(app string, nd api.Need) error {
+// pairLogin approves the login pairing need nd asked for, as the person allowed the app with it,
+// and says its ID. Its ID is Iridium's, never what the app asked for (kumo, 2026-12-04: the bots
+// of two Iridiums were all "bot", and Koishi took them for one): what it asked is its name. One
+// the app had already by that ID or name (paired again) stays as it is (waiting, it waits for its
+// own need).
+func (s *Server) pairLogin(app string, nd api.Need) (string, error) {
 	if nd.Pair == nil || nd.Pair.Login == nil {
-		return nil
+		return "", nil
 	}
 	l := nd.Pair.Login
-	added, err := s.st.AddApprovedLogin(app, l.ID, l.Name, time.Now())
-	if err == nil && added {
-		s.sat.LoginEvent(app, "login-added", satori.LoginInfo{ID: l.ID, Name: l.Name})
+	name := cmp.Or(l.Name, l.ID)
+	ls, err := s.st.Logins()
+	if err != nil {
+		return "", err
 	}
-	return err
+	for _, x := range ls {
+		if x.App == app && (x.ID == l.ID || x.Name == l.ID || x.Name == name) {
+			return x.ID, nil
+		}
+	}
+	id := newLoginID()
+	if _, err := s.st.AddApprovedLogin(app, id, name, time.Now()); err != nil {
+		return "", err
+	}
+	s.sat.LoginEvent(app, "login-added", satori.LoginInfo{ID: id, Name: name})
+	return id, nil
 }
+
+// newLoginID is the ID of a login Iridium makes for an app: random, as ir_web's are.
+func newLoginID() string { return gate.NewID(10) }
 
 // cleanPair keeps what a pairing request says within bounds: its name as given (the gate judges
 // it), a known system, short strings, a few agents; what it wants (from before) dropped.

@@ -417,7 +417,9 @@ func (o *Options) pair(ctx context.Context) (string, error) {
 	if o.Bot {
 		who = api.PairRequest{Name: name, Type: o.Type, Program: o.Program}
 		if o.Login != "" {
-			who.Login = &api.PairLogin{ID: o.Login}
+			// What it asks is the login's name; its ID is Iridium's, given back as it is allowed
+			// (an older Iridium takes this as the ID).
+			who.Login = &api.PairLogin{ID: o.Login, Name: o.Login}
 		}
 	} else {
 		if o.Agents == nil {
@@ -479,6 +481,9 @@ func (o *Options) pair(ctx context.Context) (string, error) {
 				o.say("配对码已过期，重新申请")
 				break poll
 			case st.Status == "allowed" && st.Token != "":
+				if st.Login != "" {
+					o.Login = st.Login
+				}
 				return st.Token, nil
 			case st.Status == "denied":
 				return "", errDenied

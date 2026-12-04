@@ -852,3 +852,48 @@ func TestChannelTurnFailedTold(t *testing.T) {
 	l.waitSaid("web", ch, "iridium", "@claude2 出错：认证失败")
 	l.waitSaid("web", second, "401 Unauthorized: invalid api key")
 }
+
+// People spelled another way are not news: one login gathered into everyone (or its app's all)
+// is still in, not removed (kumo, 2026-12-04: "全体成员，已移出：Ir-Web（kumo）").
+func TestPeopleGatheredNotRemoved(t *testing.T) {
+	t.Parallel()
+	l := start(t)
+	ch := l.create(200, "socket", api.NewSession{Cwd: l.work})
+	people := func(p ...string) *channel.Event {
+		t.Helper()
+		l.want(200, "socket", "PUT", "/v1/internal/channels/"+ch+"/people", api.People{People: p}, nil)
+		last, _ := l.s.ch.Get(ch, l.s.ch.End(ch))
+		if last.Kind != channel.KindNote || last.D.Event == nil || last.D.Event.Type != "people" {
+			t.Fatalf("after %v, the channel's line: %+v", p, last.ChannelMessage)
+		}
+		return last.D.Event
+	}
+	people("ir_web/kumo", "bot/main")
+	if ev := people("*"); !ev.Everyone || len(ev.Removed) > 0 || len(ev.Added) > 0 {
+		t.Errorf("everyone: %+v", ev)
+	}
+	if ev := people("bot/*", "ir_web/kumo"); ev.Everyone || len(ev.Removed) > 0 || len(ev.Added) > 0 {
+		t.Errorf("from everyone to some: %+v", ev)
+	}
+	if ev := people("ir_web/kumo"); !slices.Equal(ev.Removed, []string{"bot/*"}) || len(ev.Added) > 0 {
+		t.Errorf("an app's all gone: %+v", ev)
+	}
+}
+
+// An agent as a Satori user: its name is what it is called by (its nick, Claude-1b31 till it
+// gives itself one), what it runs as in _data.runs, never in its name (kumo, 2026-12-04).
+func TestAgentUserName(t *testing.T) {
+	t.Parallel()
+	l := start(t)
+	ch := l.create(200, "web", api.NewSession{Agent: api.AgentClaude, Cwd: l.work, Text: "first"})
+	l.waitReply("web", ch, "ok: first")
+	var u satori.User
+	l.wantSat(200, "web", "user.get", map[string]any{"user_id": "agent:" + ch}, &u)
+	if u.Name == "" || u.Name != u.Nick || u.XData == nil || u.XData.Runs == "" || u.XData.Runs == u.Name {
+		t.Fatalf("the agent as a user: %+v %+v", u, u.XData)
+	}
+	l.want(200, "web", "PATCH", "/v1/internal/channels/"+ch+"/members/agent:"+ch, api.MemberPatch{Nick: ptr("tester")}, nil)
+	if l.wantSat(200, "web", "user.get", map[string]any{"user_id": "agent:" + ch}, &u); u.Name != "tester" || u.Nick != "tester" {
+		t.Fatalf("named: %+v", u)
+	}
+}

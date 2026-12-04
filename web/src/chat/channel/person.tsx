@@ -148,6 +148,8 @@ export function useNamed({ channel, agents, members, may, call, record, talk }: 
     }),
     [channel, sig, people, may, me],
   );
-  const others = useMemo(() => people.filter((p) => p.member !== me), [people, me]);
+  // An app's all is no one to @ (kumo, 2026-12-04): Iridium marks logins, so its row would put
+  // the very "@name" its login's does, twice in the list. Its logins are there.
+  const others = useMemo(() => people.filter((p) => p.member !== me && !p.member.endsWith("/*")), [people, me]);
   return { named, others };
 }

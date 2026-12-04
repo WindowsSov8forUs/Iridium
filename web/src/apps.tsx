@@ -452,6 +452,7 @@ export function useFacePick(
 ) {
   const [picture, setPicture] = useState<string | null>(null);
   const file = useRef<HTMLInputElement>(null);
+  const take = useRef<(() => Promise<Blob | null>) | null>(null);
   const drop = () =>
     setPicture((old) => (old && URL.revokeObjectURL(old), null));
   const save = async (blob: Blob) => {
@@ -464,6 +465,14 @@ export function useFacePick(
   };
   return {
     open: () => file.current?.click(),
+    /** A picture still being cropped, taken as it is framed and given to upload, as 完成 would;
+     *  its blob (none open: null). For a form sent before 完成 (kumo, 2026-12-04: 新建's face was
+     *  lost so). */
+    finish: async (): Promise<Blob | null> => {
+      const b = picture ? await take.current?.() : null;
+      if (b) await save(b);
+      return b ?? null;
+    },
     input: (
       <input
         ref={file}
@@ -485,7 +494,7 @@ export function useFacePick(
     ),
     crop: picture && (
       <div className="g-fade flex justify-center py-2">
-        <Crop src={picture} onCancel={drop} onDone={(b) => void save(b)} />
+        <Crop src={picture} onCancel={drop} onDone={(b) => void save(b)} take={take} />
       </div>
     ),
   };

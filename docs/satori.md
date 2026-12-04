@@ -6,16 +6,16 @@
 
 | Satori | Iridium |
 | --- | --- |
-| `platform`（`Satori-Platform`） | 应用 ID |
-| `login.user.id`（`Satori-User-ID`） | 登录 ID（应用里的），名字是登录的名字 |
+| `platform`（`Satori-Platform`） | 一律 `iridium`（kumo，2026-11-16，同 QQ 的都说 `qq`）；请求头里写应用 ID 也认 |
+| `login.user.id`（`Satori-User-ID`） | 登录 ID（应用里的），名字是登录的名字。配对和新建带的登录，ID 由 Iridium 生成（16 位小写字母数字，同网页的登录），应用报的只当名字（kumo，2026-12-04：两个 Iridium 上的 bot 都叫 `bot`，Koishi 按 `platform:user.id` 认 bot，当成了一个） |
 | `login.sn` | 每条链路按顺序给；HTTP 的 `login.get` 按登录的先后 |
 | `login.adapter` | `iridium` |
 | `channel` | 会话（它自己的频道），`id` 即会话 ID，`type` 0；无 agent 的频道也是 `type` 0，`_data.bare`；`parent_id` 是它所在的上一层：子 agent 的上级、派出它的拉起者（没被拖出来时），否则它的文件夹；会话所在的文件夹是分类频道，`type` 2，`id` 是 `folder:<分组用的路径>`（本机绝对路径，或 `机器:路径`），`_data` 是 `FolderMark`（`path`、颜色、置顶、拖到的位置） |
 | `guild` | 网页的文件夹组（`id` 是组号）；不在组里的会话归 `loose`（未分组） |
-| `user` | 频道里的 agent（`agent:<会话ID>`，`is_bot`，`name` 是它现在用什么跑的，`nick` 是叫它的名字，全局唯一），以及说话的应用、登录、主机；`user.get` 也认 `claude`、`codex`… |
+| `user` | 频道里的 agent（`agent:<会话ID>`，`is_bot`，`name`、`nick` 都是叫它的名字，全局唯一，它没起时是 `Claude-1b31` 这样的占位；它现在用什么跑的在 `_data.runs`，kumo，2026-12-04），以及说话的应用、登录、主机；`user.get` 也认 `claude`、`codex`… |
 | `message` | 频道里说的一句话（`docs/channels.md`），`id` 是它在频道里的编号；提问的卡片是 `ask:<会话>:<请求>` |
 
-鉴权：应用用 `Authorization: Bearer <应用 TOKEN>`（过 gate）。网页也是应用（一视同仁）：浏览器凭 cookie，`Satori-Platform: ir_web`、`Satori-User-ID: <登录 ID>`；没开公网时主机自己的页面是平台 `local` 的登录 `local`。这两种连接只代表这一个登录。会话 TOKEN 403 `no_login`。`Satori-Platform` 不是本应用 ID、没有 `Satori-User-ID`：403 `no_such_login`。新登录第一次说话：403 `login_pending`，产生“登录加入”需要（和 `/v1/internal/*` 一样）；配对时带上的登录（`ir pair --login`，默认 `bot`）随应用一并批准，READY 里一开始就有。
+鉴权：应用用 `Authorization: Bearer <应用 TOKEN>`（过 gate）。网页也是应用（一视同仁）：浏览器凭 cookie，`Satori-Platform: ir_web`、`Satori-User-ID: <登录 ID>`；没开公网时主机自己的页面是平台 `local` 的登录 `local`。这两种连接只代表这一个登录。会话 TOKEN 403 `no_login`。`Satori-Platform` 不是本应用 ID、没有 `Satori-User-ID`：403 `no_such_login`。新登录第一次说话：403 `login_pending`，产生“登录加入”需要（和 `/v1/internal/*` 一样）；配对时带上的登录（`ir pair --login <名字>`，默认同应用的名字）随应用一并批准，READY 里一开始就有，它的 ID 随 TOKEN 一起交还（`PairState.login`）。再配对一次（更新）时，应用已有 ID 或名字同它报的那个的登录照旧，不另建。之前建的登录（`bot`）不改 ID。
 
 ## HTTP `POST /v1/{资源}.{方法}`
 
@@ -143,12 +143,12 @@ bot 的名字和头像由 Iridium 定（kumo，2026-12-02，同 Discord、QQ）�
 
 Koishi（`adapter-satori`）、NoneBot（`nonebot-adapter-satori`）、satori-python 这类客户端把登录当作 bot 自己：会话是频道，agent（`claude`…）和人是频道里的用户，bot 用 `message.create` 回话，前端显示为 `应用·登录`。
 
-手填（kumo，2026-12-02，标准的 Satori 接法）：网页 管理 → 应用 → 新建，起名、选头像、创建；应用的详情里给出地址和 TOKEN（TOKEN 只显示这一次，丢了按“重新生成”，旧的当场作废、连接断开）。应用自带已批准的登录 `bot`。Koishi 里 `adapter-satori` 的 `endpoint` 填地址，`token` 填 TOKEN。agent 也能替人建：`ir api POST internal/apps name=koishi secret=KOISHI_TOKEN --wait`，非访客在卡片上允许后 TOKEN 存成凭据，agent 只拿到凭据名和地址，用 `ir run --secret KOISHI_TOKEN -- …` 填进配置（kumo，2026-12-02）。
+手填（kumo，2026-12-02，标准的 Satori 接法）：网页 管理 → 应用 → 新建，起名、选头像、创建；应用的详情里给出地址和 TOKEN（TOKEN 只显示这一次，丢了按“重新生成”，旧的当场作废、连接断开）。应用自带一个已批准的登录（ID 由 Iridium 生成，名字同应用，`Token.login`）。Koishi 里 `adapter-satori` 的 `endpoint` 填地址，`token` 填 TOKEN。agent 也能替人建：`ir api POST internal/apps name=koishi secret=KOISHI_TOKEN --wait`，非访客在卡片上允许后 TOKEN 存成凭据，agent 只拿到凭据名和地址，用 `ir run --secret KOISHI_TOKEN -- …` 填进配置（kumo，2026-12-02）。
 
 也可以配对（本机或别的程序，TOKEN 直接写进文件）：
 
 ```
-ir pair --name koishi --env ~/koishi/.env:IR_TOKEN   # 本机；网页上允许一次，连同登录 bot
+ir pair --name koishi --env ~/koishi/.env:IR_TOKEN   # 本机；网页上允许一次，连同一个登录，打印它的 ID
 ```
 
 Koishi 的 `koishi.yml`：`adapter-satori` 的 `endpoint` 是打印出的地址（本机 `http://127.0.0.1:7810`，不带 `/v1`），`token: ${{ env.IR_TOKEN }}`。命令要带前缀（频道 `type` 0，按群聊）。

@@ -21,11 +21,11 @@ import (
 // PairUsage is ir pair's help.
 const PairUsage = `ir pair [<地址>] --name <名字> (--into <文件> | --env <文件>:<变量>) [--login <ID>] [--type <类型>] [--program <程序>]
   替一个程序向 Iridium 申请接入：打印配对码，对方核对后允许，TOKEN 写进文件（0600），不打印。
-  之后程序带 Authorization: Bearer <TOKEN> 访问，以登录 <ID> 说话（Satori-User-ID）。
+  之后程序带 Authorization: Bearer <TOKEN> 访问，以打印出的登录 ID 说话（Satori-User-ID，也在 READY 的 logins 里）。
   不给地址：本机的 Iridium（经 socket）。配对一直开着；待批的太多时一直等。
   --into   文件里只有 TOKEN
   --env    在 .env 文件里写入或替换一行 <变量>=<TOKEN>，如 --env .env:IR_TOKEN
-  --login  随应用一并批准的登录，默认 bot；--login= 不带登录
+  --login  随应用一并批准的登录的名字，默认同 --name；ID 由 Iridium 分配；--login= 不带登录
   --type   显示用的类型，如 bot、script
 `
 
@@ -38,7 +38,7 @@ func PairMain(args []string, stdout, stderr io.Writer) int {
 	name := fs.String("name", "", "")
 	into := fs.String("into", "", "")
 	envTo := fs.String("env", "", "")
-	login := fs.String("login", "bot", "")
+	login := fs.String("login", "", "")
 	program := fs.String("program", "", "")
 	typ := fs.String("type", "", "")
 	var pos []string
@@ -55,6 +55,12 @@ func PairMain(args []string, stdout, stderr io.Writer) int {
 			break
 		}
 		pos, args = append(pos, fs.Arg(0)), fs.Args()[1:]
+	}
+	// No --login: the login is called as the app is; --login= alone: none.
+	loginSet := false
+	fs.Visit(func(f *flag.Flag) { loginSet = loginSet || f.Name == "login" })
+	if !loginSet {
+		*login = *name
 	}
 	if len(pos) > 1 || *name == "" || (*into == "") == (*envTo == "") {
 		fmt.Fprint(stderr, PairUsage)

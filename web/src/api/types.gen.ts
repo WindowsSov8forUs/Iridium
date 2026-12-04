@@ -1271,6 +1271,10 @@ export interface AppToken {
 export interface Token {
   app: App;
   token?: string;
+  /**
+   * Login: the ID of the login it was given (Iridium's), the one it speaks as.
+   */
+  login?: string;
 }
 /**
  * NeedKind is what a Need waits for a person to decide.
@@ -1512,6 +1516,10 @@ export interface Pairing {
 export interface PairState {
   status: string;
   token?: string;
+  /**
+   * Login: allowed, the ID Iridium gave the login it asked for (its name what it asked).
+   */
+  login?: string;
 }
 /**
  * NeedState is how a Need went, as the asker sees it: never a secret.

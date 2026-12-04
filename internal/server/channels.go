@@ -1402,14 +1402,16 @@ func (s *Server) peoplePut(w http.ResponseWriter, r *http.Request) {
 	}
 	after := s.ch.People(ch)
 	ev := channel.Event{Type: "people", Everyone: slices.Contains(after, channel.Everyone)}
+	// Added, removed: those who came in or went out, not an entry spelled another way (one login
+	// gathered into everyone or its app's all is still in).
 	for _, p := range after {
 		// The host is one always: its own entry (it chose the people) is not news.
-		if !slices.Contains(before, p) && p != channel.Everyone && !strings.HasPrefix(p, gate.HostID+"/") {
+		if !s.coveredBy(before, p) && p != channel.Everyone && !strings.HasPrefix(p, gate.HostID+"/") {
 			ev.Added = append(ev.Added, p)
 		}
 	}
 	for _, p := range before {
-		if !slices.Contains(after, p) && p != channel.Everyone && !strings.HasPrefix(p, gate.HostID+"/") {
+		if !s.coveredBy(after, p) && p != channel.Everyone && !strings.HasPrefix(p, gate.HostID+"/") {
 			ev.Removed = append(ev.Removed, p)
 		}
 	}

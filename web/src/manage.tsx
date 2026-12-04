@@ -754,8 +754,10 @@ function NewApp({ done }: { done: (id?: string) => void }) {
     if (!name.trim()) return;
     setBusy(true);
     try {
+      // A face still being cropped: as it is framed (not lost for want of 完成).
+      const avatar = (await pick.finish()) ?? face?.blob;
       const tok = await api.makeApp(name.trim());
-      if (face) await api.profile({ avatar: face.blob }, tok.app.id).catch((e) => toast(t("term.avatar"), { error: true, description: errText(e) }));
+      if (avatar) await api.profile({ avatar }, tok.app.id).catch((e) => toast(t("term.avatar"), { error: true, description: errText(e) }));
       showSecret({ token: tok, at: HERE });
       await qc.invalidateQueries({ queryKey: ["apps"] });
       done(tok.app.id);

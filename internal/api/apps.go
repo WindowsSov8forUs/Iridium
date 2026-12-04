@@ -396,6 +396,8 @@ type AppToken struct {
 type Token struct {
 	App   App    `json:"app"`
 	Token string `json:"token,omitempty"`
+	// Login: the ID of the login it was given (Iridium's), the one it speaks as.
+	Login string `json:"login,omitempty"`
 }
 
 // NeedKind is what a Need waits for a person to decide.
@@ -590,6 +592,8 @@ type Pairing struct {
 type PairState struct {
 	Status string `json:"status"`
 	Token  string `json:"token,omitempty"`
+	// Login: allowed, the ID Iridium gave the login it asked for (its name what it asked).
+	Login string `json:"login,omitempty"`
 }
 
 // NeedState is how a Need went, as the asker sees it: never a secret.

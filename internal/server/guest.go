@@ -334,20 +334,37 @@ func (s *Server) peopleFollow(id string, before, now []string) {
 	s.membersChanged()
 }
 
+// guestPerson: people entry p names one guest login of ir_web, which its own name alone brings
+// into a channel (everyone or ir_web's all do not); its ID.
+func (s *Server) guestPerson(p string) (string, bool) {
+	app, login, ok := strings.Cut(p, "/")
+	if !ok || app != gate.WebApp || login == "*" {
+		return "", false
+	}
+	if _, ok := s.gate().Endpoint(login); !ok || s.loginAccessOf(login).nonGuest {
+		return "", false
+	}
+	return login, true
+}
+
+// coveredBy: people entry p is among people: named, or (not a guest) everyone or its app's all
+// are.
+func (s *Server) coveredBy(people []string, p string) bool {
+	if slices.Contains(people, p) {
+		return true
+	}
+	if _, ok := s.guestPerson(p); ok {
+		return false
+	}
+	app, _, _ := strings.Cut(p, "/")
+	return slices.Contains(people, channel.Everyone) || slices.Contains(people, channel.AppMember(app))
+}
+
 // entriesFollow: channel ch's people, before and after, were set by one not a guest in person:
 // a guest login of ir_web named in them now (by its own name) enters ch, one no longer named
 // does not.
 func (s *Server) entriesFollow(ch string, before, after []string) {
-	guest := func(p string) (string, bool) {
-		app, login, ok := strings.Cut(p, "/")
-		if !ok || app != gate.WebApp || login == "*" {
-			return "", false
-		}
-		if _, ok := s.gate().Endpoint(login); !ok || s.loginAccessOf(login).nonGuest {
-			return "", false
-		}
-		return login, true
-	}
+	guest := s.guestPerson
 	change := func(id string, in bool) {
 		chs := slices.Clone(s.loginAccessOf(id).channels)
 		if in == slices.Contains(chs, ch) || in && !s.grantable(ch) {
