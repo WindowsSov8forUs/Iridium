@@ -36,6 +36,7 @@ type Stat struct {
 	Started   time.Time
 	UID       int
 	ProcStart string
+	exited    bool
 }
 
 // startIs says whether recorded (a registry's procStart) is this start: "" (none recorded) and a
@@ -101,6 +102,7 @@ func (p ProcFS) Stat(pid int) (Stat, error) {
 	if len(f) < 20 {
 		return s, errors.New("bad stat")
 	}
+	s.exited = f[0] == "Z" || f[0] == "X"
 	s.PPid, _ = strconv.Atoi(f[1])
 	s.Start, _ = strconv.ParseUint(f[19], 10, 64)
 	// Clock ticks are 100 a second on every Linux Go runs on (USER_HZ).

@@ -120,7 +120,7 @@ func (l Launcher) relay(unit string) *relay {
 	}
 	if strings.HasPrefix(m.id, LocalExecID+"-") {
 		if _, online := m.Hello(); !online {
-			return nil // a per-connection local-exec ID never reconnects after its process exits
+			return nil // only live local relays are kept while their executor is disconnected
 		}
 	}
 	dir := m.hub.Dir(unit)
@@ -201,6 +201,11 @@ func (m *Machine) newRelay(unit, dir string, rm relayMeta) (*relay, error) {
 		m.mu.Unlock()
 		fifo.Close()
 		return old, nil
+	}
+	if m.localExec && m.conn == nil {
+		m.mu.Unlock()
+		fifo.Close()
+		return nil, wire.ErrOffline
 	}
 	m.relays[unit] = r
 	m.mu.Unlock()

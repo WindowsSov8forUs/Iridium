@@ -91,8 +91,8 @@ export function AgentFace({ channel, a, call, record, may, talk, size = 28 }: { 
         className="g-press grid shrink-0 place-items-center rounded-full bg-fill select-none hover:g-picked [-webkit-touch-callout:none]"
       >
         {/* The lamp on the round face's own lower right edge, whatever is drawn in it (a logo is
-            smaller than the face). */}
-        <span className="relative grid size-full place-items-center">
+            smaller than the face); compacting, face and lamp dance together (g-wine). */}
+        <span className={cn("relative grid size-full place-items-center", a.status === "compacting" && "g-wine")}>
           <Face id={a.session} agent={a.agent} size={size} logo={Math.round(size * 0.57)} />
           {/* At work or waiting only: no red for a process that ended badly (its message says so,
               and the next one starts it again; kumo, 2026-12-03). */}

@@ -609,11 +609,12 @@ export function ServerFace({ size = 32, over }: { size?: number; over?: ReactNod
   );
 }
 
-/** A logo with its status lamp on the bottom-right corner; idle has none. ir: Iridium's mark in
+/** A logo with its status lamp on the bottom-right corner; idle has none; compacting, the whole of
+ *  it dancing (g-wine). ir: Iridium's mark in
  *  the agent's place (the phone's key to the session list). */
 export function LogoLamp({ agent, status, size = 16, ir, mark }: { agent: Agent; status: Status; size?: number; ir?: boolean; mark?: ReactNode }) {
   return (
-    <span className="relative inline-grid shrink-0 place-items-center" style={mark ? { minWidth: size, height: size } : { width: size, height: size }}>
+    <span className={cn("relative inline-grid shrink-0 place-items-center", status === "compacting" && "g-wine")} style={mark ? { minWidth: size, height: size } : { width: size, height: size }}>
       {mark ?? (ir ? <IrMark size={size} className="text-ink" /> : <Logo agent={agent} size={size} />)}
       {status !== "idle" && (
         <span key={status} className="lamp g-pop" data-s={LAMP[status]} role="img" aria-label={statusText(status)}>

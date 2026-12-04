@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"os"
 	"slices"
 	"strings"
 	"sync"
@@ -35,9 +36,15 @@ type Hub struct {
 	Self string
 	// NameOf is an app's name now, by its ID, for Find; nil: the name it connected with.
 	NameOf func(id string) string
+	// LocalProcessStart identifies a loopback executor's process by its OS start time.
+	// ErrNotExist confirms the process has gone. Other errors leave its state unknown.
+	LocalProcessStart func(pid int) (uint64, error)
 	// HoldWait: tests only, in place of the waits of a relay taking output an older executor
 	// holds back (relay.go unhold) and of its tick; 0: theirs.
 	HoldWait time.Duration
+
+	localMu            sync.Mutex // serializes local reconnects with expiry
+	localReconnectWait time.Duration
 
 	mu        sync.Mutex
 	machines  map[string]*Machine
@@ -165,15 +172,13 @@ func (h *Hub) serve(w http.ResponseWriter, r *http.Request, id, name string, for
 	if err != nil {
 		return
 	}
-	m := h.Machine(id)
-	m.mu.Lock()
-	m.name = name
-	m.mu.Unlock()
 	c := wire.NewConn(ws)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	helloed := make(chan *wire.Hello, 1)
-	c.OnRequest = func(_ context.Context, method string, params json.RawMessage) (any, error) {
+	helloed := make(chan *wire.Hello)
+	ready := make(chan struct{})
+	var m *Machine
+	c.OnRequest = func(ctx context.Context, method string, params json.RawMessage) (any, error) {
 		if method != "hello" {
 			return nil, &wire.Error{Code: wire.CodeUnsupported, Message: method}
 		}
@@ -187,52 +192,111 @@ func (h *Hub) serve(w http.ResponseWriter, r *http.Request, id, name string, for
 		if hi.Sep != "/" && hi.Sep != `\` {
 			return nil, &wire.Error{Code: wire.CodeBadRequest, Message: "sep must be / or \\"}
 		}
-		if forceLocal || (h.Self != "" && hi.MachineID == h.Self) {
-			// An app on the host: its agents are the host's own (decisions 22), not taken twice;
-			// kept aside, for a launch here it composes (Local).
-			if len(hi.Agents) > 0 {
-				h.logf("executor %s (%s): on this computer: its agents are not taken", name, id)
-			}
-			m.mu.Lock()
-			m.local, m.localExec, m.hostAgents = true, forceLocal, hi.Agents
-			m.mu.Unlock()
-			hi.Agents = nil
-		} else {
-			// Another computer: its files and command lines only. Its agents are its own
-			// Iridium's to drive, never this one's (kumo, 2026-12-04).
-			if len(hi.Agents) > 0 {
-				h.logf("executor %s (%s): another computer: its agents are not taken", name, id)
-			}
-			m.mu.Lock()
-			m.local, m.localExec, m.hostAgents = false, false, nil
-			m.mu.Unlock()
-			hi.Agents = nil
-			// Nor what an agent's host says it can do (session.attach, personas, dsh.inproc):
-			// a computer's own parts alone.
-			hi.Caps = slices.DeleteFunc(hi.Caps, func(c string) bool { return !slices.Contains(computerCaps, c) })
-		}
 		select {
 		case helloed <- &hi:
+		case <-ready:
+			return nil, &wire.Error{Code: wire.CodeBadRequest, Message: "already said hello"}
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+		select {
+		case <-ready:
+			return wire.HelloReply{Name: name, Version: version.Version}, nil
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+	c.OnEvent = func(event string, params json.RawMessage) {
+		select {
+		case <-ready:
+			if current, _ := m.Conn(); current == c {
+				m.event(event, params)
+			}
 		default:
 		}
-		return wire.HelloReply{Name: name, Version: version.Version}, nil
 	}
-	c.OnEvent = m.event
-	go func() {
-		select {
-		case hi := <-helloed:
-			m.connect(c, hi)
-			h.logf("executor %s (%s): connected, %s %s/%s, %d holders", name, id, hi.Program, hi.OS, hi.Arch, len(hi.Holds))
-		case <-time.After(30 * time.Second):
-			h.logf("executor %s: no hello", name)
-			c.Close()
-		case <-c.Done():
+	done := make(chan error, 1)
+	go func() { done <- c.Run(ctx) }()
+	select {
+	case hi := <-helloed:
+		states := make(map[string]wire.HoldState, len(hi.Holds))
+		for _, st := range hi.Holds {
+			states[st.Hold] = st
 		}
-	}()
-	err = c.Run(ctx)
-	if m.disconnect(c) {
-		h.logf("executor %s (%s): gone: %v", name, id, err)
+		if forceLocal {
+			process := h.localProcess(hi.PID)
+			h.localMu.Lock()
+			m = h.matchLocalMachine(process, states)
+			if m == nil {
+				m = h.Machine(id)
+			}
+			m.connect(c, hi, states, name, true, process, ready)
+			h.localMu.Unlock()
+		} else {
+			m = h.Machine(id)
+			m.connect(c, hi, states, name, false, localProcess{}, ready)
+		}
+		h.logf("executor %s (%s): connected, %s %s/%s, %d holders", name, m.id, hi.Program, hi.OS, hi.Arch, len(hi.Holds))
+		h.notifyChanged(m.id)
+	case <-time.After(30 * time.Second):
+		h.logf("executor %s: no hello", name)
+		cancel()
+		<-done
+		return
+	case <-done:
+		return
 	}
+	err = <-done
+	if m.disconnect(c) {
+		h.logf("executor %s (%s): gone: %v", name, m.id, err)
+	}
+}
+
+type localProcess struct {
+	pid   int
+	start uint64
+}
+
+func (h *Hub) localProcess(pid int) localProcess {
+	if h.LocalProcessStart != nil && pid > 0 {
+		if start, err := h.LocalProcessStart(pid); err == nil && start != 0 {
+			return localProcess{pid, start}
+		}
+	}
+	return localProcess{}
+}
+
+// matchLocalMachine matches a process identity or, without one, an existing holder. Desktop and
+// headless executors can connect at the same time. Called with localMu held.
+func (h *Hub) matchLocalMachine(process localProcess, states map[string]wire.HoldState) *Machine {
+	if process.pid == 0 && len(states) == 0 {
+		return nil
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for _, m := range h.machines {
+		m.mu.Lock()
+		if !m.localExec {
+			m.mu.Unlock()
+			continue
+		}
+		if process.pid != 0 && m.process.pid != 0 {
+			same := process == m.process
+			m.mu.Unlock()
+			if same {
+				return m
+			}
+			continue
+		}
+		for _, r := range m.relays {
+			if _, ok := states[r.hold()]; ok {
+				m.mu.Unlock()
+				return m
+			}
+		}
+		m.mu.Unlock()
+	}
+	return nil
 }
 
 // computerCaps are the optional parts of the protocol another computer is taken to speak: its
@@ -280,6 +344,7 @@ type Machine struct {
 	local      bool
 	localExec  bool
 	hostAgents []wire.AgentInfo
+	process    localProcess
 }
 
 // Local is a connected executor on this computer that has cap. When multiple local connections
@@ -444,9 +509,30 @@ func (m *Machine) Agent(a string) (wire.AgentInfo, bool) {
 	return wire.AgentInfo{}, false
 }
 
-func (m *Machine) connect(c *wire.Conn, hi *wire.Hello) {
+func (m *Machine) connect(c *wire.Conn, hi *wire.Hello, states map[string]wire.HoldState, name string, localExec bool, process localProcess, ready chan<- struct{}) {
+	local := localExec || (m.hub.Self != "" && hi.MachineID == m.hub.Self)
+	var hostAgents []wire.AgentInfo
+	if local {
+		// The host already discovers its own agents, but also needs them for local launches.
+		hostAgents, hi.Agents = hi.Agents, nil
+	} else {
+		// Another computer: its files and command lines only. Its agents are its own
+		// Iridium's to drive, never this one's (kumo, 2026-12-04).
+		if len(hi.Agents) > 0 {
+			m.hub.logf("executor %s (%s): another computer: its agents are not taken", name, m.id)
+		}
+		hi.Agents = nil
+		// Nor what an agent's host says it can do (session.attach, personas, dsh.inproc):
+		// a computer's own parts alone.
+		hi.Caps = slices.DeleteFunc(hi.Caps, func(c string) bool { return !slices.Contains(computerCaps, c) })
+	}
 	m.mu.Lock()
 	old := m.conn
+	m.name, m.local, m.localExec, m.hostAgents = name, local, localExec, hostAgents
+	// A transient lookup error during a holder-based reconnect does not erase its identity.
+	if process.pid != 0 {
+		m.process = process
+	}
 	m.conn, m.hello = c, hi
 	close(m.change)
 	m.change = make(chan struct{})
@@ -454,23 +540,17 @@ func (m *Machine) connect(c *wire.Conn, hi *wire.Hello) {
 	for _, r := range m.relays {
 		relays = append(relays, r)
 	}
+	close(ready)
 	m.mu.Unlock()
 	if old != nil {
-		old.Close()
-	}
-	states := map[string]wire.HoldState{}
-	for _, s := range hi.Holds {
-		states[s.Hold] = s
+		go old.Close()
 	}
 	for _, r := range relays {
 		r.connected(c, states)
 	}
-	m.hub.notifyChanged(m.id)
 }
 
 // disconnect forgets c if it is the machine's connection; false if a newer one replaced it.
-// For a local-exec connection (whose holds run in-process and die with it, and whose ID is
-// per-connection), active relays are ended immediately so hosted sessions cleanly return to idle.
 func (m *Machine) disconnect(c *wire.Conn) bool {
 	m.mu.Lock()
 	if m.conn != c {
@@ -480,28 +560,68 @@ func (m *Machine) disconnect(c *wire.Conn) bool {
 	m.conn = nil
 	close(m.change)
 	m.change = make(chan struct{})
-	var endRelays []*relay
-	localExec := m.localExec
-	if localExec {
-		for _, r := range m.relays {
-			endRelays = append(endRelays, r)
-		}
-	}
+	localExec, change, process := m.localExec, m.change, m.process
 	m.mu.Unlock()
-	for _, r := range endRelays {
-		r.end(hold.Exit{From: "holder"}, "local host disconnected")
-	}
 	m.hub.notifyChanged(m.id)
 	if localExec {
-		m.hub.mu.Lock()
-		m.mu.Lock()
-		if m.conn == nil && len(m.relays) == 0 && m.hub.machines[m.id] == m {
-			delete(m.hub.machines, m.id)
-		}
-		m.mu.Unlock()
-		m.hub.mu.Unlock()
+		go m.watchLocalProcess(change, process)
 	}
 	return true
+}
+
+func (m *Machine) watchLocalProcess(change <-chan struct{}, process localProcess) {
+	wait := 45 * time.Second
+	if process.pid != 0 {
+		wait = 5 * time.Second
+	}
+	if m.hub.localReconnectWait > 0 {
+		wait = m.hub.localReconnectWait
+	}
+	tick := time.NewTicker(wait)
+	defer tick.Stop()
+	for {
+		select {
+		case <-change:
+			return
+		case <-tick.C:
+		}
+		m.mu.Lock()
+		empty := len(m.relays) == 0
+		m.mu.Unlock()
+		if empty || process.pid == 0 {
+			m.expireLocal(change, "local host disconnected")
+			return
+		}
+		start, err := m.hub.LocalProcessStart(process.pid)
+		if errors.Is(err, os.ErrNotExist) || (err == nil && start != 0 && start != process.start) {
+			m.expireLocal(change, "local executor process exited")
+			return
+		}
+	}
+}
+
+func (m *Machine) expireLocal(change <-chan struct{}, why string) {
+	h := m.hub
+	h.localMu.Lock()
+	defer h.localMu.Unlock()
+	m.mu.Lock()
+	if m.change != change {
+		m.mu.Unlock()
+		return
+	}
+	relays := make([]*relay, 0, len(m.relays))
+	for _, r := range m.relays {
+		relays = append(relays, r)
+	}
+	m.mu.Unlock()
+	for _, r := range relays {
+		r.end(hold.Exit{From: "holder"}, why)
+	}
+	h.mu.Lock()
+	if h.machines[m.id] == m {
+		delete(h.machines, m.id)
+	}
+	h.mu.Unlock()
 }
 
 // changed is closed when the connection next comes or goes.

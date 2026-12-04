@@ -19,6 +19,7 @@ import { back as goBack, go, openChat, openUsage } from "../route";
 import { allReadItem, MenuItems, Rename, sessionActions, sessionTags, SideKey } from "../sidebar";
 import { useList, useSession } from "../store";
 import { groupPath } from "../tree";
+import { jeb } from "../fun";
 import { agentName, cn, IrMark, lampOf, LogoLamp, PopSurface, sessionStatusText, Tip, titleOf, untitled, MenuPortal } from "../ui";
 import { VoiceDock } from "../voice/dock";
 import { openGame } from "../game/open";
@@ -156,7 +157,7 @@ const Bar = memo(function Bar({ s, onSheet, onMe, onSide, onBack, recordOnly }: 
                   <Rename s={s} done={() => setRenaming(false)} className="h-7 font-semibold" />
                 </span>
               ) : (
-                <h1 className={cn("m-0 min-w-0 truncate text-base font-semibold", late, untitled(s) && "text-ink-3")} onDoubleClick={full ? () => setRenaming(true) : undefined}>
+                <h1 className={cn("m-0 min-w-0 truncate text-base font-semibold", late, untitled(s) ? "text-ink-3" : jeb(titleOf(s)))} onDoubleClick={full ? () => setRenaming(true) : undefined}>
                   {titleOf(s)}
                 </h1>
               )}

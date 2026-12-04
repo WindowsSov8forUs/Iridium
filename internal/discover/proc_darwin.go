@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/binary"
 	"errors"
+	"os"
 	"strings"
 	"syscall"
 	"time"
@@ -39,11 +40,14 @@ const lstart = "Mon Jan _2 15:04:05 2006"
 
 func (SysProcs) Stat(pid int) (Stat, error) {
 	k, err := unix.SysctlKinfoProc("kern.proc.pid", pid)
+	if errors.Is(err, unix.ESRCH) || errors.Is(err, unix.ENOENT) {
+		return Stat{}, os.ErrNotExist
+	}
 	if err != nil {
 		return Stat{}, err
 	}
 	if int(k.Proc.P_pid) != pid {
-		return Stat{}, errors.New("no such process")
+		return Stat{}, os.ErrNotExist
 	}
 	tv := k.Proc.P_starttime
 	started := time.Unix(int64(tv.Sec), int64(tv.Usec)*1000)

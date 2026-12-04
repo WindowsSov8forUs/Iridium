@@ -26,6 +26,7 @@ import { listKept } from "./chat/channel/adding";
 import { LinkDot } from "./link";
 import { errText, toast } from "./toast";
 import { manages, useMachines, useMe, useSaidLine, useManages, useUpdate } from "./data";
+import { jeb } from "./fun";
 import { agentName, ago, cn, fine, IconKey, IrMark, keep, kept, Lamp, lampOf, Logo, own, sessionStatusText, statusText, tilde, Tip, titleOf, useEver, untitled, useLongPress, useMenuAt, useMinute, usePointAnchor, MenuPortal, MENU_ITEM } from "./ui";
 import { AppName } from "./appkey";
 import { MAKING, patchSessions } from "./pending";
@@ -440,7 +441,7 @@ export function Sidebar(p: Props) {
           <FolderRow
             f={f}
             depth={at}
-            label={level === 0 && w.id === 0 ? <FolderLabel path={f.path} /> : f.name}
+            label={level === 0 && w.id === 0 ? <FolderLabel path={f.path} /> : <span className={jeb(f.name)}>{f.name}</span>}
             hung={hungOf(folderSessions(f))}
             open={fOpen}
             // Folding a folder folds any expanded sessions inside it too (otae-c, 2026-11-27).
@@ -982,7 +983,7 @@ function WsRow({ flip, id, name, root, sessions, hung, machine, remote, scratch,
             <WsRename id={id} name={name} done={() => setRenaming(false)} />
           ) : (
             <span className="flex min-w-0 items-center">
-              <span className="truncate font-medium">{name}</span>
+              <span className={cn("truncate font-medium", jeb(name))}>{name}</span>
               {/* At another machine: its Bot's face after the name, its link said at the head. */}
               {machine && (
                 <Tip label={machine.name} side="bottom">
@@ -1018,7 +1019,7 @@ function WsRow({ flip, id, name, root, sessions, hung, machine, remote, scratch,
 function FolderLabel({ path }: { path: string }) {
   const sp = shownPath(path, useMachines());
   // At another machine: its path there; the group's mark says which.
-  return <>{sp.m ? sp.label : tilde(path)}</>;
+  return <span className={jeb(path)}>{sp.m ? sp.label : tilde(path)}</span>;
 }
 
 function WsMark({ open, remote, color }: { open: boolean; remote: boolean; color?: Color }) {
@@ -1150,11 +1151,11 @@ let saidNow: ReturnType<typeof useSaidLine> = () => undefined;
  *  several agents) their own faces (FaceStack; the user, 2026-11-16: not their logos), else its
  *  agent's; what is unread of it a badge on its top right corner, red, or grey
  *  while it is quiet (unread.ts) and nothing unread names me, or archived (StarFreedomX,
- *  2026-11-27), 99+ past 99. */
-function RowFace({ s, group, solo, unread, quiet }: { s: Session; group?: { id: string; agent: Agent }[]; solo?: { id: string; agent: Agent }; unread: number; quiet: boolean }) {
+ *  2026-11-27), 99+ past 99; wine: its agent compacting, the face dancing (g-wine). */
+function RowFace({ s, group, solo, unread, quiet, wine }: { s: Session; group?: { id: string; agent: Agent }[]; solo?: { id: string; agent: Agent }; unread: number; quiet: boolean; wine?: boolean }) {
   const logo = group ? <FaceStack members={group} size={36} /> : solo ? <Face id={solo.id} agent={solo.agent} size={36} logo={20} low /> : <Logo agent={s.agent} size={20} />;
   return (
-    <span className={cn("relative grid size-9 place-items-center rounded-full", !group && "g-disc")}>
+    <span className={cn("relative grid size-9 place-items-center rounded-full", !group && "g-disc", wine && "g-wine")}>
       <Face id={s.id} agent={solo?.agent ?? s.agent} size={36} none={logo} className="place-items-center" low channel />
       {unread > 0 && (
         <span
@@ -1309,7 +1310,7 @@ function CrossRow({ k, item, srv, place }: { k: string; item: FavItem; srv: FavS
         }
         label={
           <span className="flex min-w-0 items-baseline">
-            <Marked color={item.color}>{item.untitled ? <span className="text-ink-3">{item.title}</span> : item.title}</Marked>
+            <Marked color={item.color}>{item.untitled ? <span className="text-ink-3">{item.title}</span> : <span className={jeb(item.title)}>{item.title}</span>}</Marked>
             <Tip label={srv.title} side="bottom">
               <ServerFace srv={srv} className="ml-1.5 -translate-y-[1.5px] self-center" />
             </Tip>
@@ -1488,7 +1489,7 @@ export const SessionRow = memo(function SessionRow({ s, where, depth, flip, sele
         icon={
           <Tip label={[multi ? multi.map((a, i) => `${agentName(members?.[i]?.agent ?? a.agent ?? s.agent)} ${a.nick ?? ""}`.trim()).join(", ") : agentName(solo?.agent ?? s.agent), machine?.name, s.subagent && t("row.subagent"), away ? t("status.offline") : status !== "idle" && told].filter(Boolean).join(" · ")} side="bottom">
             <span className="relative grid">
-              <RowFace s={s} group={multi?.map((a, i) => ({ id: a.session, agent: members?.[i]?.agent ?? a.agent ?? s.agent }))} solo={solo} unread={unread} quiet={(quiet && !at) || !!s.archived} />
+              <RowFace s={s} group={multi?.map((a, i) => ({ id: a.session, agent: members?.[i]?.agent ?? a.agent ?? s.agent }))} solo={solo} unread={unread} quiet={(quiet && !at) || !!s.archived} wine={status === "compacting"} />
               {remote && <CloudBadge label={machine?.name ?? t("nav.remoteFolder")} />}
               {/* A subagent: no word for it, a small agent badge on the logo's corner (the user, 2026-11-06). */}
               {s.subagent && (
@@ -1504,7 +1505,7 @@ export const SessionRow = memo(function SessionRow({ s, where, depth, flip, sele
             <Rename s={s} done={() => setRenaming(false)} />
           ) : (
             <span className="flex min-w-0 items-baseline">
-              <Marked color={s.color}>{untitled(s) ? <span className="text-ink-3">{title}</span> : title}</Marked>
+              <Marked color={s.color}>{untitled(s) ? <span className="text-ink-3">{title}</span> : <span className={jeb(title)}>{title}</span>}</Marked>
               {/* Lifted to the middle of the name's glyphs (the user, 2026-11-10). */}
               {remote && machine && <MachineFace m={machine} size={14} className={cn("ml-1.5 -translate-y-[1.5px] self-center", !machine.online && "opacity-50 grayscale")} />}
               {where && (

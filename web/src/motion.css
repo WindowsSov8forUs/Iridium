@@ -317,6 +317,66 @@
   }
 }
 
+/* --- wine: an agent compacting, its whole face (lamp and all) dancing as the "朋友的酒" meme's
+   pictures do to the song's DJ beat (otae-c, 2026-12-04): turning round about its upright axis,
+   as a coin spun on a table, and on each beat squashed down onto its bottom edge and springing
+   up. The turn is transform, the squash scale and translate, which apply after it. About 130 BPM (the beat it waits for is the song's),
+   a turn every four beats. Transform only: nothing around it moves. Only with 娱乐性功能 on
+   (fun.ts). --- */
+:root[data-fun] .g-wine {
+  animation:
+    g-wine-turn 1.84s linear infinite,
+    g-wine-beat 0.46s ease-in-out infinite;
+}
+@keyframes g-wine-turn {
+  from {
+    transform: perspective(160px) rotateY(0deg);
+  }
+  to {
+    transform: perspective(160px) rotateY(360deg);
+  }
+}
+@keyframes g-wine-beat {
+  0%,
+  100% {
+    scale: 1 1;
+    translate: 0 0;
+  }
+  18% {
+    scale: 1 0.7;
+    translate: 0 15%;
+  }
+  50% {
+    scale: 1 1.08;
+    translate: 0 -16%;
+  }
+}
+:root:has([data-still]) .g-wine {
+  animation: none;
+}
+
+/* --- jeb_: a session or folder so named, its name in a rainbow rolling sideways (otae-c,
+   2026-12-04); only with 娱乐性功能 on (fun.ts). The plain stops first, for a browser that cannot
+   go round the hues in oklch (its text would else be clear). --- */
+:root[data-fun] .g-jeb {
+  background-image: linear-gradient(90deg, #f43f5e, #f59e0b, #22c55e, #06b6d4, #6366f1, #d946ef, #f43f5e);
+  background-image: linear-gradient(90deg in oklch longer hue, oklch(0.68 0.19 25), oklch(0.68 0.19 25));
+  background-size: 200% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  -webkit-text-fill-color: transparent;
+  animation: g-jeb 2.4s linear infinite;
+}
+@keyframes g-jeb {
+  to {
+    background-position: 200% 0;
+  }
+}
+:root:has([data-still]) .g-jeb {
+  animation: none;
+}
+
 /* --- swap: the first child shown, or with data-on the last; both stay drawn, one fading and
    shrinking a little as the other grows in, so nothing is cut. --- */
 .g-swap {
@@ -593,6 +653,10 @@ html[data-turn] .vt-drawer {
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .g-wine,
+  .g-jeb {
+    animation: none !important;
+  }
   :root {
     --move: 100ms;
     --dur-4: 0ms;

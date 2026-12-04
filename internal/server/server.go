@@ -965,8 +965,8 @@ func (s *Server) execConnect(w http.ResponseWriter, r *http.Request) {
 	}
 	c := callerOf(r)
 	if c.App == gate.LocalExecApp {
-		// Give each local-exec connection a distinct Hub ID so a newly launched real desktop app
-		// does not sever a yielding headless host's active WebSocket before freeze/drain finishes.
+		// The hub reuses an ID for a reconnect that still has its holders. A new Desktop needs its
+		// own ID so it can connect while the headless host drains.
 		id := fmt.Sprintf("%s-%d", remote.LocalExecID, s.localExecSeq.Add(1))
 		s.Remote.ServeLocal(w, r, id, c.Name)
 		return

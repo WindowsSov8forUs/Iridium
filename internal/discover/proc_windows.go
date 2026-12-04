@@ -4,6 +4,7 @@ package discover
 
 import (
 	"errors"
+	"os"
 	"strings"
 	"sync"
 	"time"
@@ -93,13 +94,13 @@ func (WinProcs) Stat(pid int) (Stat, error) {
 		return Stat{}, err
 	}
 	defer windows.CloseHandle(h)
-	var created, exited, kernel, user windows.Filetime
-	if err := windows.GetProcessTimes(h, &created, &exited, &kernel, &user); err != nil {
+	created, err := processCreation(h)
+	if err != nil {
 		return Stat{}, err
 	}
 	s := Stat{
 		PPid:      ppid,
-		Start:     uint64(created.HighDateTime)<<32 | uint64(created.LowDateTime),
+		Start:     filetimeTicks(created),
 		Started:   time.Unix(0, created.Nanoseconds()),
 		UID:       -2,
 		ProcStart: "*",
@@ -112,6 +113,40 @@ func (WinProcs) Stat(pid int) (Stat, error) {
 		tok.Close()
 	}
 	return s, nil
+}
+
+// ProcessStart identifies a running process even when its PID can be reused.
+func ProcessStart(pid int) (uint64, error) {
+	h, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION|windows.SYNCHRONIZE, false, uint32(pid))
+	if errors.Is(err, windows.ERROR_INVALID_PARAMETER) {
+		return 0, os.ErrNotExist
+	}
+	if err != nil {
+		return 0, err
+	}
+	defer windows.CloseHandle(h)
+	created, err := processCreation(h)
+	if err != nil {
+		return 0, err
+	}
+	status, err := windows.WaitForSingleObject(h, 0)
+	if err != nil {
+		return 0, err
+	}
+	if status == windows.WAIT_OBJECT_0 {
+		return 0, os.ErrNotExist
+	}
+	return filetimeTicks(created), nil
+}
+
+func processCreation(h windows.Handle) (windows.Filetime, error) {
+	var created, exited, kernel, user windows.Filetime
+	err := windows.GetProcessTimes(h, &created, &exited, &kernel, &user)
+	return created, err
+}
+
+func filetimeTicks(t windows.Filetime) uint64 {
+	return uint64(t.HighDateTime)<<32 | uint64(t.LowDateTime)
 }
 
 func (WinProcs) Exe(pid int) string {

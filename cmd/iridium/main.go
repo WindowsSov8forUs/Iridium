@@ -180,7 +180,7 @@ func serveOnce(cfgPath string) (code int, socks []handoff.Socket) {
 	tag := func(id string) string { return srv.Tag(id) }
 	owner := func(id string) (string, string) { return srv.Owner(id) }
 	turnFor := func(id, input string) string { return srv.TurnFor(id, input) }
-	executors := &remote.Hub{Logf: log.Printf, Self: machineid.Hash()}
+	executors := &remote.Hub{Logf: log.Printf, Self: machineid.Hash(), LocalProcessStart: discover.ProcessStart}
 	// The harnesses' own channels (internal/harness): only here is an agent's own code wired in.
 	dshChannel := hdsh.New(hdsh.Options{
 		Remote:   executors,

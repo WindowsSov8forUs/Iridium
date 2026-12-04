@@ -4,7 +4,7 @@
 // in it needs to say nothing; moves.ts, rows that change places), or, when it must be its own,
 // added here with its reason in docs/动画.md.
 import { readdirSync, readFileSync, statSync } from "node:fs";
-import { join, relative } from "node:path";
+import { join, relative, sep } from "node:path";
 import { expect, test } from "vitest";
 
 const src = join(import.meta.dirname, "../src");
@@ -17,7 +17,7 @@ const code = (f: string) =>
 const using = (re: RegExp) =>
   files(src)
     .filter((f) => re.test(code(f)))
-    .map((f) => relative(src, f))
+    .map((f) => relative(src, f).split(sep).join("/"))
     .sort();
 
 test("an animation made by script only where it is listed", () => {

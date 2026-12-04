@@ -3,7 +3,7 @@
 // OwnPopup), which say so to what is in it (api/query.ts InPopup); every query goes through
 // api/query.ts, which tells one first drawn in a popup with no data yet, nor any on its way.
 import { readdirSync, readFileSync, statSync } from "node:fs";
-import { join, relative } from "node:path";
+import { join, relative, sep } from "node:path";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, createElement, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
@@ -17,7 +17,7 @@ const files = (dir: string): string[] => readdirSync(dir).flatMap((f) => (statSy
 const using = (re: RegExp) =>
   files(src)
     .filter((f) => re.test(readFileSync(f, "utf8")))
-    .map((f) => relative(src, f))
+    .map((f) => relative(src, f).split(sep).join("/"))
     .sort();
 
 test("every popup through ui.tsx's portals, which tell what is in them it is a popup's", () => {
