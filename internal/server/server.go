@@ -73,14 +73,16 @@ type Server struct {
 	terminalsSeq atomic.Int64 // the "terminals" state's count (terminalsChanged)
 	// terms: the terminals (terms.go); termsSeq, the "terms" state's count; termsMu, one
 	// machine's terminals brought in line at a time (termsSync).
-	terms *term.Registry
+	terms     *term.Registry
+	termsSeq  atomic.Int64
+	termsMu   sync.Mutex
+	termsOnce sync.Once
 	// ownSessions: a session with an agent is started as before 2026-12-05, a session that is
 	// its own channel. Nothing sets it but the tests of how such sessions, which kept data has,
 	// still work; it goes with them once they are moved (docs/relay.md "旧会话").
 	ownSessions atomic.Bool
-	termsSeq    atomic.Int64
-	termsMu     sync.Mutex
-	termsOnce   sync.Once
+	// rehearsing: a rehearsal of the old sessions' move runs (routes_own.go): one at a time.
+	rehearsing atomic.Bool
 	// CLI runs the ir of a session at another machine (POST /v1/internal/cli); nil: none.
 	CLI CLIAt
 	// tokenFor stands in for the session manager's SessionToken in tests.

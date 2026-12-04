@@ -233,6 +233,7 @@ var accessTable = map[string]accessRow{
 	"GET internal/usage":                              {who: "HTBAP"},
 	"POST internal/quota/refresh":                     {who: "HT", body: `{"agent":"pi"}`},
 	"POST internal/usage/reassign":                    {who: "HT", body: `{"from":["gone"],"to":"$KUMO"}`},
+	"POST internal/rehearsal/own":                     {who: "HT"},
 	"GET internal/quota":                              {who: "HT"},
 	"POST internal/invites":                           {who: "HT"},
 	"GET internal/needs":                              {who: "HTBP"},

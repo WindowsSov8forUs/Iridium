@@ -172,7 +172,14 @@ func TestOwnSessionMoved(t *testing.T) {
 	if len(now) <= len(after) || now[len(after)].Kind != channel.KindUser || now[len(after)].Seq <= after[len(after)-1].Seq {
 		t.Errorf("after it was spoken to: %+v", now[len(after):])
 	}
-	if own, err := st.ShownChannelMessages(old, 0, 0, 1000); err != nil || len(own) != 0 {
-		t.Errorf("the session's own channel shows %d messages (%v)", len(own), err)
+	// What it wrote for that is marked as said there, a moment after it is said.
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(30 * time.Millisecond) {
+		own, err := st.ShownChannelMessages(old, 0, 0, 1000)
+		if err == nil && len(own) == 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the session's own channel shows %d messages (%v): %+v", len(own), err, own)
+		}
 	}
 }
