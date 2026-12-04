@@ -30,12 +30,63 @@ func TestDevicesOpenersTokens(t *testing.T) {
 	if n, _ := s.TokensSince("z", 0); n != 0 {
 		t.Fatalf("none: %d", n)
 	}
-	// keep: only the sessions it keeps.
-	must(t, s.AddUsage(Usage{Terminal: "x", Session: "s2", Agent: "pi", Model: "m", Input: 7}))
+	// keep: only the rows of the computers it keeps; a row from before they said theirs (NULL) is
+	// where its session is now.
+	must(t, s.AddUsage(Usage{Terminal: "x", Session: "s2", Machine: "m1", Agent: "pi", Model: "m", Input: 7}))
 	day := func(time.Time) string { return "d" }
-	got, err := s.UsageBy(0, day, nil, func(id string) bool { return id == "s2" })
-	if err != nil || len(got) != 1 || got[0].Input != 7 || got[0].Agent != "pi" {
-		t.Fatalf("kept s2: %+v %v", got, err)
+	got, err := s.UsageBy(0, day, nil, UsageOf{Keep: func(m string) bool { return m == "m1" }})
+	if err != nil || len(got) != 1 || got[0].Input != 7 || got[0].Agent != "pi" || got[0].Machine != "m1" {
+		t.Fatalf("kept m1: %+v %v", got, err)
+	}
+	// A channel's: the turns for it; by channel, a row a channel.
+	must(t, s.AddUsage(Usage{Terminal: "x", Session: "s3", Channel: "c1", Agent: "pi", Model: "m", Input: 3}))
+	must(t, s.AddUsage(Usage{Terminal: "x", Session: "s4", Channel: "c1", Agent: "pi", Model: "m", Input: 4}))
+	got, err = s.UsageBy(0, day, nil, UsageOf{Channel: "c1"})
+	if err != nil || len(got) != 1 || got[0].Input != 7 || got[0].Turns != 2 {
+		t.Fatalf("c1's: %+v %v", got, err)
+	}
+	got, err = s.UsageBy(0, day, nil, UsageOf{ByChannel: true}, "x")
+	if err != nil || len(got) < 2 || got[len(got)-1].Day != "c1" || got[len(got)-1].Input != 7 {
+		t.Fatalf("by channel: %+v %v", got, err)
+	}
+	if _, err := s.db.Exec(`DELETE FROM usage WHERE session IN ('s3', 's4')`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.Exec(`UPDATE usage SET machine = NULL WHERE session = 's1'`); err != nil {
+		t.Fatal(err)
+	}
+	got, err = s.UsageBy(0, day, nil, UsageOf{MachineOf: func(id string) string { return map[string]string{"s1": "m2"}[id] }, Keep: func(m string) bool { return m == "m2" }})
+	if err != nil || len(got) != 2 || got[0].Machine != "m2" {
+		t.Fatalf("the old rows at m2: %+v %v", got, err)
+	}
+}
+
+// UsageMove: the rows of the terminals given are another's; with byOpener, the one who opened
+// their session's first.
+func TestUsageMove(t *testing.T) {
+	s, _ := open(t)
+	must(t, s.AddUsage(Usage{Terminal: "local", Session: "a", Agent: "claude", Model: "m", Input: 1}))
+	must(t, s.AddUsage(Usage{Terminal: "", Session: "b", Agent: "claude", Model: "m", Input: 2}))
+	must(t, s.AddUsage(Usage{Terminal: "Iridium", Session: "c", Agent: "claude", Model: "m", Input: 4}))
+	must(t, s.AddUsage(Usage{Terminal: "other", Session: "a", Agent: "claude", Model: "m", Input: 8}))
+	must(t, s.SetOpener("b", "otae"))
+	must(t, s.SetOpener("c", "local"))
+	n, err := s.UsageMove([]string{"local", "", "Iridium"}, "kumo", true)
+	if err != nil || n != 3 {
+		t.Fatalf("moved %d %v", n, err)
+	}
+	u, _ := s.UsageSince(0)
+	who := map[string]string{}
+	for _, r := range u {
+		who[r.Session+"/"+r.Terminal] = r.Terminal
+	}
+	for _, k := range []string{"a/kumo", "b/otae", "c/kumo", "a/other"} {
+		if _, ok := who[k]; !ok {
+			t.Fatalf("no %s: %v", k, who)
+		}
+	}
+	if n, _ := s.UsageMove([]string{"local"}, "kumo", false); n != 0 {
+		t.Fatalf("again: %d", n)
 	}
 }
 

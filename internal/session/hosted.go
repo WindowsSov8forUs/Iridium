@@ -165,6 +165,7 @@ type Hosted struct {
 	titleTurns        int
 	titleAfterCompact bool
 	turnFrom          string // who began the running turn
+	turnFor           string // the channel the running turn is for (Options.For)
 	turnVia           string // the session whose agent began it, if one did
 	draftN            int
 	toolDraft         string        // the tool call draft draftN is being written as, if one is
@@ -897,6 +898,10 @@ func (h *Hosted) onEvent(e agent.Event) {
 				h.turnFrom, h.turnVia = from, viaOf(tag)
 			}
 		}
+		h.turnFor = ""
+		if h.m.o.For != nil && !replay {
+			h.turnFor = h.m.o.For(h.id, e.Input)
+		}
 		h.draftN++
 		h.toolDraft = ""
 		h.lastActive = time.Now()
@@ -1061,13 +1066,13 @@ func (h *Hosted) onEvent(e agent.Event) {
 			})
 		}
 	case agent.TurnUsage:
-		base, from, model := h.base, h.turnFrom, h.model
+		base, from, model, ch := h.base, h.turnFrom, h.model, h.turnFor
 		if e.Total != nil {
 			h.base = e.Total
 		}
 		h.mu.Unlock()
 		if !replay {
-			h.recordUsage(e, base, from, model)
+			h.recordUsage(e, base, from, model, ch)
 			h.publish()
 		}
 		return
@@ -1121,7 +1126,7 @@ func (m *Manager) payer(id, from string) (who, via string) {
 
 // recordUsage writes the turn's usage rows, one per model: its share of the session's running
 // totals where the totals before it are known, else the result's tokens, without a cost.
-func (h *Hosted) recordUsage(e agent.TurnUsage, base *agent.Usage, from, model string) {
+func (h *Hosted) recordUsage(e agent.TurnUsage, base *agent.Usage, from, model, channel string) {
 	from, via := h.m.payer(h.id, from)
 	if base == nil {
 		h.mu.Lock()
@@ -1131,7 +1136,7 @@ func (h *Hosted) recordUsage(e agent.TurnUsage, base *agent.Usage, from, model s
 		h.mu.Unlock()
 	}
 	add := func(model string, t agent.Tokens, cost *float64) {
-		err := h.m.o.Store.AddUsage(store.Usage{Terminal: from, Via: via, Session: h.id, Agent: string(h.meta.Agent), Model: model, Input: t.Input, Output: t.Output, CacheRead: t.CacheRead, CacheWrite: t.CacheWrite, CostUSD: cost})
+		err := h.m.o.Store.AddUsage(store.Usage{Terminal: from, Via: via, Session: h.id, Machine: h.meta.Machine, Channel: channel, Agent: string(h.meta.Agent), Model: model, Input: t.Input, Output: t.Output, CacheRead: t.CacheRead, CacheWrite: t.CacheWrite, CostUSD: cost})
 		if err != nil {
 			h.logf("usage: %v", err)
 			return

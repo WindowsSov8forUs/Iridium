@@ -79,6 +79,10 @@ type Options struct {
 	// 2026-11-26). via: the app that person came by, where not Iridium's own (a computer's ir
 	// speaking as its owner, an app's login; kumo, 2026-12-03), "" else. nil: none.
 	Owner func(session string) (who, via string)
+	// For is the channel a session's turn is for, by the input that began it ("" none): where its
+	// agent was called, else its own (the session's ID); the turn's usage says it (kumo,
+	// 2026-12-04: what a channel cost). nil: none said.
+	For func(session, input string) string
 	// QuotaEvery: how often running agents' quota windows are read, on their own, not with a turn
 	// (the user, 2026-11-06); 0 is a minute.
 	QuotaEvery time.Duration
@@ -115,7 +119,9 @@ type Manager struct {
 
 	probeMu sync.Mutex
 	probes  map[string]*modelProbe // ProbeModels', by agent and machine
-	probing map[string]bool        // the probes' units running now
+	// quotaProbes: RefreshQuota's, by agent and machine.
+	quotaProbes map[string]*modelProbe
+	probing     map[string]bool // the probes' units running now
 	// probeNow: the probes' clock (tests); nil: time.Now.
 	probeNow func() time.Time
 

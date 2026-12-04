@@ -1,9 +1,11 @@
 package server
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -58,6 +60,11 @@ func (s *Server) usage(w http.ResponseWriter, r *http.Request) {
 		}
 		only = []string{info.ID}
 	}
+	// A row from before the rows said where they ran: where its session is now.
+	machineOf := func(id string) string {
+		mid, _ := s.m.MachineOf(id)
+		return mid
+	}
 	var keep func(string) bool
 	if ref := r.URL.Query().Get("machine"); ref != "" {
 		info, ok := s.gate().Find(ref)
@@ -65,16 +72,20 @@ func (s *Server) usage(w http.ResponseWriter, r *http.Request) {
 			refuse(w, http.StatusUnprocessableEntity, "no_such_app", "no such app")
 			return
 		}
-		at := map[string]bool{}
-		keep = func(id string) bool {
-			v, seen := at[id]
-			if !seen {
-				mid, ok := s.m.MachineOf(id)
-				v = ok && mid == info.ID
-				at[id] = v
-			}
-			return v
+		at := info.ID
+		if info.Host() {
+			at = ""
 		}
+		keep = func(m string) bool { return m == at }
+	}
+	of := store.UsageOf{MachineOf: machineOf, Keep: keep, ByChannel: by == "channel"}
+	// channel=<ID>: only the turns for that channel (kumo, 2026-12-04), for one who sees it.
+	if ch := r.URL.Query().Get("channel"); ch != "" {
+		if !s.seesUsageOf(c, ch) {
+			refuse(w, http.StatusNotFound, "not_found", "no such channel")
+			return
+		}
+		of.Channel = ch
 	}
 	now := time.Now()
 	y, m, d := now.Date()
@@ -98,7 +109,7 @@ func (s *Server) usage(w http.ResponseWriter, r *http.Request) {
 	if s.Prices != nil {
 		price = s.Prices.Cost
 	}
-	got, err := s.st.UsageBy(step(0).UnixMilli(), bucket, price, keep, only...)
+	got, err := s.st.UsageBy(step(0).UnixMilli(), bucket, price, of, only...)
 	if err != nil {
 		fail(w, http.StatusInternalServerError, err.Error())
 		return
@@ -111,7 +122,13 @@ func (s *Server) usage(w http.ResponseWriter, r *http.Request) {
 		if _, done := out.Terminals[id]; done || id == "" {
 			return
 		}
-		if info, ok := s.gate().Endpoint(id); ok {
+		// What Iridium itself wrote, counted so before 2026-11-26 (session.payer): this computer's,
+		// not one removed.
+		at := id
+		if id == api.SourceIridium {
+			at = api.HostID
+		}
+		if info, ok := s.gate().Endpoint(at); ok {
 			out.Terminals[id] = api.UsageWho{Name: info.Name, App: info.Identity().App, Avatar: info.Avatar, Host: info.Host(), Named: info.Host() && s.gate().HostNamed()}
 			return
 		}
@@ -123,12 +140,84 @@ func (s *Server) usage(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	for _, u := range got {
-		out.Rows = append(out.Rows, api.UsageRow{Day: u.Day, Terminal: u.Terminal, Via: u.Via, Agent: api.Agent(u.Agent), Model: u.Model, Turns: u.Turns, Input: u.Input, Output: u.Output, CacheRead: u.CacheRead, CacheWrite: u.CacheWrite, CostUSD: u.CostUSD})
+		out.Rows = append(out.Rows, api.UsageRow{Day: u.Day, Terminal: u.Terminal, Via: u.Via, Machine: u.Machine, Agent: api.Agent(u.Agent), Model: u.Model, Turns: u.Turns, Input: u.Input, Output: u.Output, CacheRead: u.CacheRead, CacheWrite: u.CacheWrite, CostUSD: u.CostUSD})
 		name(u.Terminal)
 		name(u.Via)
+		name(u.Machine)
+	}
+	if of.ByChannel {
+		out.Channels = map[string]string{}
+		for _, u := range got {
+			if _, done := out.Channels[u.Day]; !done && u.Day != "" {
+				if name := s.channelName(u.Day); name != "" {
+					out.Channels[u.Day] = name
+				}
+			}
+		}
 	}
 	for _, id := range only { // asked for: named even with no use
 		name(id)
 	}
 	reply(w, http.StatusOK, out)
+}
+
+// usageMove is POST /v1/internal/usage/reassign (api.UsageMove): usage counted to the host, to no
+// source or to one removed is counted to a login (kumo, 2026-12-04: the host's row was his own
+// ir and scripts, 来源不明 the sessions Iridium had not opened). A person who manages.
+func (s *Server) usageMove(w http.ResponseWriter, r *http.Request) {
+	c := callerOf(r)
+	if !s.panel(c) {
+		forbid(w, errors.New("only a person who manages moves usage: not an agent's ir"))
+		return
+	}
+	var req api.UsageMove
+	if !readJSON(w, r, &req) {
+		return
+	}
+	ref := req.To
+	if ref == "me" {
+		ref = c.ID()
+	}
+	to, ok := s.gate().Find(ref)
+	if !ok || len(req.From) == 0 || slices.Contains(req.From, to.ID) {
+		refuse(w, http.StatusBadRequest, "bad_request", "to: an app or a login there is (its id, its name, me), not one of from; from: the ids the rows have (local, \"\", Iridium, one removed)")
+		return
+	}
+	n, err := s.st.UsageMove(req.From, to.ID, req.Opener)
+	if err != nil {
+		s.fault(w, err)
+		return
+	}
+	s.logf("server: usage: %d rows of %q counted to %s (%s)", n, req.From, to.ID, c.ID())
+	reply(w, http.StatusOK, api.UsageMoved{Moved: n})
+}
+
+// seesUsageOf: c may ask for channel ch's usage: one who sees the channel.
+func (s *Server) seesUsageOf(c caller, ch string) bool { return s.seesID(c, ch) }
+
+// quotaRefresh is POST /v1/internal/quota/refresh (api.QuotaRefresh): the quota of an agent at a
+// computer read now, for one who opened its bars (kumo, 2026-12-04: they were as old as the last
+// process there); the answer is what GET /v1/internal/quota gives, after it.
+func (s *Server) quotaRefresh(w http.ResponseWriter, r *http.Request) {
+	var req api.QuotaRefresh
+	if !readJSON(w, r, &req) {
+		return
+	}
+	machine := ""
+	if req.Machine != "" {
+		info, ok := s.gate().Find(req.Machine)
+		if !ok {
+			refuse(w, http.StatusUnprocessableEntity, "no_such_app", "no such app")
+			return
+		}
+		if !info.Host() {
+			machine = info.ID
+		}
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
+	defer cancel()
+	if err := s.m.RefreshQuota(ctx, req.Agent, machine); err != nil && ctx.Err() == nil {
+		s.logf("server: quota of %s at %q: %v", req.Agent, machine, err)
+	}
+	reply(w, http.StatusOK, s.m.Quota())
 }

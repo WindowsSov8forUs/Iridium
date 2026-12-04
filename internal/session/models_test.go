@@ -113,3 +113,36 @@ func TestSettingsDefault(t *testing.T) {
 		}
 	}
 }
+
+// RefreshQuota with no process of the agent running: its process is started with no turn, asked
+// and stopped, and what it said is the quota read; not again within the minute; nothing left.
+func TestRefreshQuotaStartsOne(t *testing.T) {
+	t.Parallel()
+	r := newRig(t, nil)
+	if q := r.m.Quota(); len(q.Agents) != 0 {
+		t.Fatalf("read before any ran: %+v", q)
+	}
+	ctx, cancel := context.WithTimeout(bg, 30*time.Second)
+	defer cancel()
+	if err := r.m.RefreshQuota(ctx, api.AgentClaude, ""); err != nil {
+		t.Fatal(err)
+	}
+	q := r.m.Quota()
+	if len(q.Agents) != 1 || q.Agents[0].Agent != api.AgentClaude || q.Agents[0].Account != "user@example.com" || len(q.Agents[0].Windows) != 1 || q.Agents[0].Windows[0].Percent != 10 || q.Agents[0].Live {
+		t.Fatalf("the quota read: %+v", q)
+	}
+	at := q.Agents[0].At
+	time.Sleep(5 * time.Millisecond)
+	if err := r.m.RefreshQuota(ctx, api.AgentClaude, ""); err != nil {
+		t.Fatal(err)
+	}
+	if again := r.m.Quota().Agents[0].At; again != at {
+		t.Errorf("asked again within the minute: %d then %d", at, again)
+	}
+	if dirs, _ := filepath.Glob(filepath.Join(r.m.holdRoot(), "quota-*")); len(dirs) != 0 {
+		t.Errorf("its directory left: %v", dirs)
+	}
+	if got, _ := r.m.List(bg); len(got) != 0 {
+		t.Errorf("a session left: %+v", got)
+	}
+}

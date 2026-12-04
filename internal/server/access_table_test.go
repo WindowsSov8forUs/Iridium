@@ -222,6 +222,8 @@ var accessTable = map[string]accessRow{
 	"DELETE internal/apps/{id}/logins/{login}/avatar": {who: "HT"},
 	"GET internal/apps":                               {who: "HTBAP"},
 	"GET internal/usage":                              {who: "HTBAP"},
+	"POST internal/quota/refresh":                     {who: "HT", body: `{"agent":"pi"}`},
+	"POST internal/usage/reassign":                    {who: "HT", body: `{"from":["gone"],"to":"$KUMO"}`},
 	"GET internal/quota":                              {who: "HT"},
 	"POST internal/invites":                           {who: "HT"},
 	"GET internal/needs":                              {who: "HTBP"},

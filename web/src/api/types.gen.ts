@@ -2997,7 +2997,9 @@ export interface ApplyUpdate {
 export interface Usage {
   days: string[]; // "2006-01-02", oldest first, today last; by hour "2006-01-02T15"
   /**
-   * Rows: by day (Days' keys); by=weekhour, by weekday and hour, "1T14" (Monday 14:00; 7 Sunday).
+   * Rows: by day (Days' keys); by=weekhour, by weekday and hour, "1T14" (Monday 14:00; 7 Sunday);
+   * by=channel, by the channel the turns were for (its ID; "" not known, the turns before
+   * 2026-12-04), named in Channels.
    */
   rows: UsageRow[];
   /**
@@ -3005,6 +3007,10 @@ export interface Usage {
    * removed one is not). Until S2 adds the login to usage, a row is by one ID.
    */
   terminals: { [key: string]: UsageWho};
+  /**
+   * Channels: by=channel, the rows' channels' names (title, else nick), by ID; one deleted is not there.
+   */
+  channels?: { [key: string]: string};
 }
 /**
  * UsageRow is one day's use by one terminal of one agent's model. Turns counts each turn once per
@@ -3019,6 +3025,11 @@ export interface UsageRow {
    * "<app>/<login>"); "" for ir_web's logins and the host. Named in Terminals too.
    */
   via?: string;
+  /**
+   * Machine: the computer the turns ran at, an executor's ID (kumo, 2026-12-04); "" this one.
+   * Named in Terminals too.
+   */
+  machine?: string;
   agent: Agent;
   model: string;
   turns: number /* int */;
@@ -3042,4 +3053,30 @@ export interface UsageWho {
   avatar?: string;
   host?: boolean;
   named?: boolean; // the host with a name and face of its own (Me.Named)
+}
+/**
+ * QuotaRefresh is POST /v1/internal/quota/refresh: read agent Agent's quota at Machine (an
+ * executor's ID or name; "": this computer) now, for one looking at it; the answer is Quota.
+ */
+export interface QuotaRefresh {
+  agent: Agent;
+  machine?: string;
+}
+/**
+ * UsageMove is POST /v1/internal/usage/reassign: the usage counted to one of From (an app's or a
+ * login's ID as the rows have it: "local" the host, "" no source known, "Iridium" what Iridium
+ * itself wrote before 2026-11-26, one since removed) is counted to To from now on (an ID or a
+ * name, as GET internal/usage's app). Opener: a row whose session a login opened goes to that
+ * login rather than to To. A person who manages, never an agent's ir: it is not undone.
+ */
+export interface UsageMove {
+  from: string[];
+  to: string;
+  opener?: boolean;
+}
+/**
+ * UsageMoved is its answer: how many rows were moved.
+ */
+export interface UsageMoved {
+  moved: number /* int64 */;
 }

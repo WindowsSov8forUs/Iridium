@@ -189,12 +189,24 @@ func (m *Manager) probeModels(ctx context.Context, a api.Agent, machine string) 
 	default:
 		return nil, nil, ErrNoProbe
 	}
+	h, _, err := m.probeAsk(ctx, a, machine, info, "models", false)
+	if err != nil {
+		return nil, nil, err
+	}
+	return apiModels(h.Models), efforts, nil
+}
+
+// probeAsk starts agent a at machine ("": here) with no turn, in a holder as a session's, and
+// stops it once it said what it is (its Hello: models, login) and, quota asked for, its quota
+// windows (Driver.Quota, which costs none). Nothing of it is left there.
+func (m *Manager) probeAsk(ctx context.Context, a api.Agent, machine string, info agents.Info, tag string, quota bool) (agent.Hello, *agent.Usage, error) {
+	var none agent.Hello
 	b := make([]byte, 6)
 	_, _ = rand.Read(b)
-	unit := m.o.UnitPrefix + "models-" + hex.EncodeToString(b)
+	unit := m.o.UnitPrefix + tag + "-" + hex.EncodeToString(b)
 	dir := m.HoldDir(unit)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return nil, nil, err
+		return none, nil, err
 	}
 	defer os.RemoveAll(dir)
 	m.probeMu.Lock()
@@ -218,7 +230,7 @@ func (m *Manager) probeModels(ctx context.Context, a api.Agent, machine string) 
 		// At the other computer: in its home folder, where one added from a channel runs.
 		mc, err := m.probeAt(machine, info)
 		if err != nil {
-			return nil, nil, err
+			return none, nil, err
 		}
 		hi, _ := mc.Hello()
 		ai, _ := mc.Agent(string(a))
@@ -246,11 +258,11 @@ func (m *Manager) probeModels(ctx context.Context, a api.Agent, machine string) 
 	})
 	spec, err := drv.Spawn(o)
 	if err != nil {
-		return nil, nil, err
+		return none, nil, err
 	}
 	spec.StopGraceMS = 1000
 	if err := hold.Prepare(dir, spec); err != nil {
-		return nil, nil, err
+		return none, nil, err
 	}
 	u := platform.Unit{
 		Name:        unit,
@@ -259,7 +271,7 @@ func (m *Manager) probeModels(ctx context.Context, a api.Agent, machine string) 
 		StopTimeout: 10 * time.Second,
 	}
 	if err := launcher.Start(ctx, u); err != nil {
-		return nil, nil, err
+		return none, nil, err
 	}
 	in := hold.NewInput(dir)
 	defer func() {
@@ -300,15 +312,35 @@ func (m *Manager) probeModels(ctx context.Context, a api.Agent, machine string) 
 		feed() // after its end is seen: all it wrote
 		select {
 		case h := <-said:
-			return apiModels(h.Models), efforts, nil
+			if !quota {
+				return h, nil, nil
+			}
+			// Asked while its output is still read here: the answer comes in it.
+			type got struct {
+				u   *agent.Usage
+				err error
+			}
+			ans := make(chan got, 1)
+			go func() {
+				u, err := drv.Quota(ctx)
+				ans <- got{u, err}
+			}()
+			for {
+				feed()
+				select {
+				case g := <-ans:
+					return h, g.u, g.err
+				case <-time.After(m.o.Poll):
+				}
+			}
 		default:
 		}
 		if e != nil {
-			return nil, nil, fmt.Errorf("it %s before it said them: %s", describe(e), errTail(dir))
+			return none, nil, fmt.Errorf("it %s before it said them: %s", describe(e), errTail(dir))
 		}
 		select {
 		case <-ctx.Done():
-			return nil, nil, fmt.Errorf("it did not say them: %w", ctx.Err())
+			return none, nil, fmt.Errorf("it did not say them: %w", ctx.Err())
 		case <-time.After(m.o.Poll):
 		}
 	}
@@ -410,4 +442,99 @@ func apiModels(ms []agent.Model) []api.Model {
 		out = append(out, api.Model{Value: m.Value, Name: m.Name, Description: m.Description, Resolved: m.Resolved, Efforts: slices.Clone(m.Efforts), NoEffort: m.NoEffort, EffortNames: maps.Clone(m.EffortNames), Group: m.Group, Default: m.Default})
 	}
 	return out
+}
+
+// quotaProbeEvery: a place's quota is not asked again by a process of its own sooner than this.
+const quotaProbeEvery = time.Minute
+
+// RefreshQuota reads the quota of agent a at machine ("": here) now, asked for by someone looking
+// at it (kumo, 2026-12-04: the bars were as old as the last process there): through a running
+// process of each login there, as quotaLoop does; none running, a balance through a session's
+// driver (dsh: no process needed), else the agent's process started there with no turn and
+// stopped (probeAsk; Claude, Codex), at most once a quotaProbeEvery a place, one at a time. It
+// waits for what it started until ctx ends; Quota has what was read.
+func (m *Manager) RefreshQuota(ctx context.Context, a api.Agent, machine string) error {
+	info, ok := agents.Get(a)
+	if !ok {
+		return fmt.Errorf("no agent %q", a)
+	}
+	seen := map[string]bool{}
+	var live, idle []*Hosted
+	for _, h := range m.all() {
+		if h.meta.Agent != a || h.meta.Machine != machine {
+			continue
+		}
+		h.mu.Lock()
+		k, ok := h.quotaKeyLocked(), h.live && !h.starting
+		h.mu.Unlock()
+		if !ok {
+			idle = append(idle, h)
+		} else if !seen[k] {
+			seen[k] = true
+			live = append(live, h)
+		}
+	}
+	if len(live) > 0 {
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			for _, h := range live {
+				h.refreshQuota()
+			}
+		}()
+		select {
+		case <-done:
+			return nil
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	for _, h := range idle {
+		if h.refreshBalance(ctx) {
+			return nil
+		}
+	}
+	if !info.Quota || (a != api.AgentClaude && a != api.AgentCodex) {
+		return nil
+	}
+	key := string(a) + "\x00" + machine
+	m.probeMu.Lock()
+	p := m.quotaProbes[key]
+	if p != nil {
+		select {
+		case <-p.done:
+			if m.now().Sub(p.at) >= quotaProbeEvery {
+				p = nil
+			}
+		default:
+		}
+	}
+	if p == nil {
+		if m.quotaProbes == nil {
+			m.quotaProbes = map[string]*modelProbe{}
+		}
+		p = &modelProbe{done: make(chan struct{})}
+		m.quotaProbes[key] = p
+		m.wg.Add(1)
+		go func() {
+			defer m.wg.Done()
+			ctx, cancel := context.WithTimeout(m.ctx, probeFor)
+			defer cancel()
+			h, u, err := m.probeAsk(ctx, a, machine, info, "quota", true)
+			if err == nil && u != nil && len(u.Windows) > 0 {
+				m.setQuota(api.AgentQuota{Agent: a, Account: h.Account, Machine: machine, Plan: h.Plan, Windows: u.Windows})
+			} else if err != nil && !errors.Is(err, ErrNotInstalled) && !errors.Is(err, ErrOffline) && !errors.Is(err, ErrAgentOff) && m.ctx.Err() == nil {
+				m.o.Logf("session: the quota of %s at %q: %v", a, machine, err)
+			}
+			p.at, p.err = m.now(), err
+			close(p.done)
+		}()
+	}
+	m.probeMu.Unlock()
+	select {
+	case <-p.done:
+		return p.err
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 }

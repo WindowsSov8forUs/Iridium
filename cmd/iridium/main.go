@@ -179,6 +179,7 @@ func serveOnce(cfgPath string) (code int, socks []handoff.Socket) {
 	var srv *server.Server // names terminals in source tags, once it is there
 	tag := func(id string) string { return srv.Tag(id) }
 	owner := func(id string) (string, string) { return srv.Owner(id) }
+	turnFor := func(id, input string) string { return srv.TurnFor(id, input) }
 	executors := &remote.Hub{Logf: log.Printf, Self: machineid.Hash()}
 	// The harnesses' own channels (internal/harness): only here is an agent's own code wired in.
 	dshChannel := hdsh.New(hdsh.Options{
@@ -209,7 +210,7 @@ func serveOnce(cfgPath string) (code int, socks []handoff.Socket) {
 	})
 	defer dshChannel.Close()
 	channels := harness.Set{api.AgentDsh: dshChannel}
-	m, err := session.New(session.Options{Config: cfg, Store: st, Hub: h, Launcher: launcher(state), UnitPrefix: cfg.UnitPrefix, Discovery: d, Tag: tag, Owner: owner, Remote: executors, Channels: channels})
+	m, err := session.New(session.Options{Config: cfg, Store: st, Hub: h, Launcher: launcher(state), UnitPrefix: cfg.UnitPrefix, Discovery: d, Tag: tag, Owner: owner, For: turnFor, Remote: executors, Channels: channels})
 	if err != nil {
 		log.Print(err)
 		return 1, nil
