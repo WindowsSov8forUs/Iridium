@@ -228,7 +228,7 @@ ir run [--secret 名,…] -- 命令 …   {{名}}、{{file:名}} 换进参数，
 
 ## 别的机器
 
-- 不做节点（用户，2026-11-08）：不做两个 Iridium 之间对等互用。别的机器一律以执行端接入一个 Iridium，会话都由它托管，网页、`ir`、Bot 只连它；用哪台机器的 Claude、Codex 都在这一个 Iridium 上开。协议和做法见 `docs/exec.md`；实现有 dsh 插件和 `ir join`。
+- 别的机器的 agent 由那台机器自己的 Iridium 驱动，经服务端连接进这边的频道；执行端以后只管文件和终端（kumo，2026-12-04，取代 2026-11-08 的“不做节点、不做两个 Iridium 之间对等互用”）。服务端连接见 `docs/link.md`，执行端见 `docs/exec.md`（dsh 插件、`ir join`）。
 - 接入单向：那台机器跑 `ir join <地址>` 申请，这边核对配对码后允许。主机上的应用不带 Agent（主机的 agent 只归主机）。
 - 第三方插件不进核心（用户，2026-11-09）：OMD（oh-my-dsh）这类 DSH Desktop 插件，Iridium 只收 dsh 插件经 `held.*` 给的通用数据（附加功能：开关、可用与否、名字、选项），不写认识它们的代码；翻译放在 dsh 插件的可选子插件里（`adapters/omd.js`），有那个插件才启用。见 `docs/exec.md`“附加功能”。
 - `ir` 认位置 `应用名:路径`：`ir new <agent> <位置>`、`ir sh`、`ir cp`；列目录 `ir api internal/files path==… machine==<机器>`。`ir sh` 经执行端的 `run`，老执行端退回 hold 方式。

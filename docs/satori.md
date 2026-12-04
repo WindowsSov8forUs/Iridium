@@ -137,6 +137,10 @@
 - 点名给应用（kumo，2026-12-02）：话里的 `@名字`（规则同 `docs/channels.md`“@nick”：独立成词，不在代码和引用行里，取最长的）给应用的连接时写成 `<at id="…" name="…"/>`：登录是它的用户 ID，agent 是 `agent:<会话>`，`@全体成员` 是 `<at type="all"/>`，`@全体Agent` 是 `<at role="agent"/>`；事件和 `message.get`/`message.list` 都是。NoneBot 的 `to_me`、Koishi 的 `session.stripped.atSelf` 据此认出点到自己。网页和主机收到的还是原文。
 - `message.create` 里的 `<message>` 各发一条（`<message forward>` 除外）；`data:` 资源存成上传的文件；`https:` 资源不下载，转成文字。
 
+## 服务端连接
+
+另一个 Iridium 也是这样的应用：它连进来，把自己的 agent 作为它的登录带进这边的频道，agent 仍在它那边跑。见 `docs/link.md`。
+
 ## 接 Koishi 等框架
 
 别的应用的登录，用户 ID 是 `<应用 ID>/<登录 ID>`（kumo #270，2026-12-02：几个 bot 的登录都叫 `bot`，看起来是同一个）：消息作者、`<at id>`、表情、卡片里都是这个；只有它自己的应用收到的是它自己的登录 ID（同 `self_id`）。应用只有一个登录时，人看到的（作者、@ 列表、成员菜单、表情）是应用的名字和头像，`@应用名` 点的就是它；改名后都跟着变。收到的 `<at id="登录ID"/>` 照旧认。网页的登录、主机不变。
