@@ -12,6 +12,7 @@ import (
 // to it.
 func TestSendJoinsTurn(t *testing.T) {
 	_, work := rig(t)
+	own(t)
 	r := ir("api", "channel.create", "_data.agent=claude", "_data.cwd="+work, "_data.text=one WAIT")
 	if r.code != 0 {
 		t.Fatalf("new: %+v", r)

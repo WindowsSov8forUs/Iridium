@@ -21,6 +21,7 @@ import (
 // a line; its system prompt tells it how.
 func TestManualWait(t *testing.T) {
 	cfg, work := rig(t)
+	own(t)
 	r := ir("api", "channel.create", "_data.agent=claude", "_data.cwd="+work, "_data.text=go HOLD", "_data.mode=auto")
 	sid := strings.TrimSpace(strings.Split(r.out, "\n")[0])
 	if r.code != 0 || len(sid) != 36 {

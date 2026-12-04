@@ -69,6 +69,7 @@ func (r *chatRig) see(want ...string) string {
 // comes, the palette, an ask answered by its number, a message's menu, Ctrl+C.
 func TestChat(t *testing.T) {
 	_, work := rig(t)
+	own(t)
 	r := ir("api", "channel.create", "data.name=demo", "_data.agent=claude", "_data.cwd="+work, "_data.text=hello", "--wait")
 	if r.code != 0 {
 		t.Fatalf("channel.create: %+v", r)

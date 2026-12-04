@@ -449,8 +449,31 @@ func (s *Server) createAs(ctx context.Context, c caller, req api.NewSession) (st
 	if req.Caller == "" {
 		req.Caller = c.session
 	}
-	return s.create(ctx, c, req)
+	if !s.ownSessions.Load() {
+		return s.create(ctx, c, req)
+	}
+	// As before 2026-12-05 (OwnSessions): one an agent starts from inside its session has that
+	// agent in its channel, is called by the name it was given, and is told its first words by
+	// that agent (started).
+	alone := req.Agent != "" && req.Caller != "" && req.Members == nil
+	first := ""
+	if alone {
+		if req.Nick == "" && req.Role == "" {
+			req.Nick = deliver.NickFrom(req.Name)
+		}
+		first, req.Text = req.Text, ""
+	}
+	id, err := s.create(ctx, c, req)
+	if alone && id != "" && err == nil {
+		err = s.started(c, req.Caller, id, first)
+	}
+	return id, err
 }
+
+// OwnSessions has a session with an agent started as before 2026-12-05, a session that is its
+// own channel (on), or as now. Only for the tests of how such sessions, which kept data has,
+// still work, here and in other packages; it goes with them once they are moved.
+func (s *Server) OwnSessions(on bool) { s.ownSessions.Store(on) }
 
 // createWith makes a channel with an agent in it, for a request to start that agent (channel.create
 // with an agent; kumo, 2026-12-05: no session is a channel, as the page makes them since
