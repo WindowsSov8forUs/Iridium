@@ -1014,8 +1014,6 @@ export const zh = {
   "usage.cost": "费用",
   "usage.tokensMetric": "Token",
   "usage.view": "图表",
-  "usage.by": "按",
-  "usage.computers": "电脑",
   "usage.bars": "柱状图",
   "usage.heat": "热点图",
   "usage.hit": "缓存命中 {n}",

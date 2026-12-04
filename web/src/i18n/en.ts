@@ -1014,8 +1014,6 @@ export const en: Dict = {
   "usage.cost": "Cost",
   "usage.tokensMetric": "Tokens",
   "usage.view": "Chart",
-  "usage.by": "By",
-  "usage.computers": "Computers",
   "usage.bars": "Bars",
   "usage.heat": "Heat map",
   "usage.hit": "{n} cache hits",
