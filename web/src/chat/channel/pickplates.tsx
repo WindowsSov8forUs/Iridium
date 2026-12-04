@@ -6,7 +6,7 @@
 // words, no mark of its own on each (kumo, 2026-12-03: 删掉打钩). Where they are is read from
 // the page as drawn, again as the column changes size.
 import { useLayoutEffect, useRef, useState } from "react";
-import { PICK_SEQ } from "./dragpick";
+import { PICK_SEQ } from "./pickblank";
 
 /** A pickable message as drawn: its number, its own top and foot, and its row's (its sender's
  *  head over it, its face beside it: the top where it is the first of the row, the foot where the
