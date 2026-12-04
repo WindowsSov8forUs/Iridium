@@ -3,6 +3,7 @@
 频道是人和 agent 说话的地方，有自己的 ID 和记录，可以没有 agent。会话是一个托管 agent 的私有上下文，也就是 agent 用户 `agent:<会话ID>`，不属于任何频道。用户定的（2026-11-13，取代 11-12 的“频道就是最初那个会话”）。代码：`internal/channel`（记录、成员）、`internal/deliver`（叫起谁）、`internal/ctx/strategy`、`internal/ctx/assemble`、`internal/prompts`（给 agent 的上下文）、`internal/activity`（活动）、`internal/search`（搜索）、`internal/server/channels.go`（接口、路由）。
 
 - 资料卡、角色、记忆见本文“资料”“角色”“记忆”“agent 知道的自己”。
+- 频道里的话怎么交给 agent、agent 的话怎么回到频道，从头到尾见 `relay.md`。
 - 每个会话有一个自己的频道，ID 就是会话 ID：agent 在回合里说的话直接进这个频道（直出）。没人改过成员时，它的成员是所有登录加这个 agent，和以前的会话完全一样。
 - 会话可以订阅别的频道（`channel_members` 一行：收、发、已读位置）。在那里它只看到说出来的话。agent 写的话发到最近一次叫它的频道，和聊天一样：谁在哪里叫它，就在哪里回（kumo，2026-11-17，取代回合结束时替它补说最后一句）。工具调用和输出留在自己的频道里。`ir api message.create` 用来去别的频道说话。
 - 无 agent 的频道（`channels` 表一行）：`channel.create` 不带 `_data.agent`。列在它的文件夹里（`Session.bare`），里面的 agent 都是订阅来的。
