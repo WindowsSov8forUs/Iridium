@@ -162,8 +162,6 @@ func (g *Gate) SetOwner(id, login string) (EndpointInfo, error) {
 	if err := g.commitLocked(Change{Endpoints: []Endpoint{e}}); err != nil {
 		return EndpointInfo{}, err
 	}
-	// Who its TOKEN acts as changed: what it holds open as the one before ends.
-	g.closeConns(func(c *conn) bool { return c.via == id })
 	return infoOf(e), nil
 }
 

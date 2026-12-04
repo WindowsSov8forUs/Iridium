@@ -13,6 +13,7 @@ export type AppServer = {
   current: boolean;
   local?: boolean; // this computer's own Iridium: never joined, its state in status
   joined: boolean;
+  wants?: boolean; // its join is on with nothing to come in by: its page gets it a join code
   status: string; // the join's state, short
   shell: boolean;
   roots: string[]; // none: all
@@ -129,7 +130,8 @@ function greet() {
   if (greeted || !b || typeof b.invoke !== "function") return;
   greeted = true;
   b.invoke("wails:runtime:ready");
-  b.invoke("ir:hello");
+  // What this page can do, for the app: it hands a join code (appkey.tsx useGiveJoinCode).
+  b.invoke("ir:hello:joincode");
 }
 window.addEventListener("wails:runtime-config-ready", greet);
 greet();

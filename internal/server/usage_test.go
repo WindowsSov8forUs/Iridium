@@ -227,14 +227,13 @@ func TestUsageVia(t *testing.T) {
 	if len(own.Rows) != 2 {
 		t.Fatalf("the app's own, what came by it too: %+v", own.Rows)
 	}
-	// Whose a turn is, and what it came by: a computer's ir as its owner; an app's login.
+	// Whose a turn is, and what it came by: an app's login.
 	l.s.turns.mu.Lock()
 	l.s.turns.init()
-	l.s.turns.turn["s1"] = &turnOf{base: &gate.Identity{App: gate.WebApp, Login: "kumo", Via: "pc"}}
 	l.s.turns.turn["s2"] = &turnOf{base: &gate.Identity{App: botID, Login: "u1"}}
 	l.s.turns.turn["s3"] = &turnOf{base: &gate.Identity{App: gate.WebApp, Login: "kumo"}}
 	l.s.turns.mu.Unlock()
-	for id, want := range map[string][2]string{"s1": {"kumo", "pc"}, "s2": {botID + "/u1", botID}, "s3": {"kumo", ""}} {
+	for id, want := range map[string][2]string{"s2": {botID + "/u1", botID}, "s3": {"kumo", ""}} {
 		if w, v := l.s.Owner(id); w != want[0] || v != want[1] {
 			t.Errorf("Owner(%s) = %q, %q; want %v", id, w, v, want)
 		}

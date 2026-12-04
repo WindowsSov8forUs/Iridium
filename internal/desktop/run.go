@@ -25,6 +25,8 @@ type Terms struct {
 	NoShell bool     // no command lines
 	Agents  []string // the only agents started; none: all
 	Proxy   bool     // fetch iridium through them (Server.Proxy)
+	Code    string   // a join code to come in by (Server.Code)
+	Card    bool     // no code: pair by a card there (Server.Card)
 }
 
 // ParseTerms makes Terms of the flags' words: addresses normalized, folders made absolute.

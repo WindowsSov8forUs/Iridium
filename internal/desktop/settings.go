@@ -7,7 +7,7 @@ import (
 	"github.com/kumoSleeping/iridium/internal/join"
 )
 
-// What ir start, ir server, ir join and ir leave change: the settings the runtime follows (and
+// What ir start, ir server and a join (ir computer, the window, this computer's own Iridium) change: the settings the runtime follows (and
 // the window shows), app.json.
 
 // Fresh: no settings yet (ir has never been started or opened here).
@@ -64,6 +64,7 @@ func Join(t Terms) error {
 			}
 			e := c.server(a)
 			e.Off, e.NoShell, e.Roots, e.AgentsOff, e.Proxy = false, s.NoShell, s.Roots, s.AgentsOff, s.Proxy
+			e.Code, e.Card = t.Code, t.Card
 		}
 	})
 	return err
@@ -86,6 +87,26 @@ func Leave(address string) error {
 	}
 	return err
 }
+
+// JoinState is this computer's join to an Iridium, as the settings and the runtime say it.
+type JoinState struct {
+	URL    string
+	Status string // what the runtime last said of it; "": none yet
+	Up     bool   // connected now
+}
+
+// JoinStates are the Iridiums the settings join, each with its join's state; running false: no
+// runtime follows the settings here (nothing joins).
+func JoinStates() (out []JoinState, running bool) {
+	rec, running := RuntimeRecord()
+	for _, u := range Joined() {
+		out = append(out, JoinState{URL: u, Status: rec.Joins[u], Up: rec.Links[u].Up})
+	}
+	return out, running
+}
+
+// Normalize is address as the settings keep one.
+func Normalize(address string) (string, error) { return normalize(address) }
 
 // Joined are the Iridiums the settings join.
 func Joined() []string {

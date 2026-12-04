@@ -26,17 +26,13 @@ import (
 // runtime follows them live.
 
 const runtimeUsage = `  ir app                           Iridium's window (the desktop app); one open already comes forward
-  ir start [--headless] [--no-server] [--join <address> [options]]...
+  ir start [--headless] [--no-server]
                                    ir as this computer's service (at login, too), and its window
                                    unless --headless; --no-server: no Iridium of its own here
   ir stop                          the service stopped and taken away (the settings kept)
   ir server on|off                 this computer's own Iridium on or off
-  ir join <address> [--name <name>] [--roots <dir>,...] [--no-shell] [--agents <agent>,...] [--proxy]
-                                   this computer joined to that Iridium (an executor), kept
-  ir leave <address>               not joined to it any more
   ir status                        the version, and what runs here
-  ir serve [--no-server] [--join <address>]...
-                                   the same in this terminal, till it closes
+  ir serve [--no-server]           the same in this terminal, till it closes
 `
 
 // byAgent: does an agent run this (a session's ir), not a person at a terminal? What starts at
@@ -55,13 +51,13 @@ func byAgent() bool {
 
 func refuseAgent(cmd string) bool {
 	if byAgent() {
-		fmt.Fprintf(os.Stderr, "ir %s 改的是这台电脑的开机自启和接入，要人在终端里运行；agent 不能替你运行。\n", cmd)
+		fmt.Fprintf(os.Stderr, "ir %s 改的是这台电脑的开机自启和接入，要人在终端里运行；agent 不能替你运行（接入别的 Iridium：ir api help joined）。\n", cmd)
 		return true
 	}
 	return false
 }
 
-// runtimeCmd is ir's start, stop, server, join, leave; ok false: not one of them.
+// runtimeCmd is ir's start, stop, server, computer; ok false: not one of them.
 func runtimeCmd(args []string) (int, bool) {
 	if len(args) == 0 {
 		return 0, false
@@ -75,10 +71,8 @@ func runtimeCmd(args []string) (int, bool) {
 		return stopCmd(args[1:]), true
 	case "server":
 		return serverCmd(args[1:]), true
-	case "join":
-		return joinCmd(args[1:]), true
-	case "leave":
-		return leaveCmd(args[1:]), true
+	case "computer":
+		return computerCmd(args[1:]), true
 	case "status":
 		return statusCmd(args[1:]), true
 	case "serve":
@@ -87,7 +81,7 @@ func runtimeCmd(args []string) (int, bool) {
 	return 0, false
 }
 
-// startCmd is ir start: the settings changed as asked (--no-server, --join), the binary placed,
+// startCmd is ir start: the settings changed as asked (--no-server), the binary placed,
 // the service that runs the runtime written and started (again, on this binary, if it ran), and
 // the window opened unless --headless (or there is no screen).
 func startCmd(args []string) int {
@@ -96,30 +90,18 @@ func startCmd(args []string) int {
 	}
 	fs := flag.NewFlagSet("ir start", flag.ContinueOnError)
 	var rf runFlags
-	rf.register(fs)
+	rf.registerOwn(fs)
 	headless := fs.Bool("headless", false, "no window")
 	asIs := fs.Bool("as-is", false, "the settings as they are (the window's start: this computer's Iridium not turned on)")
-	proxy := fs.Bool("proxy", false, "fetch iridium through the Iridiums joined, not from GitHub")
 	unit := fs.String("unit", "iridium", "the service's name")
 	prefix, bin := placeFlags(fs)
 	fs.Usage = func() { fmt.Fprint(os.Stderr, "usage:\n"+runtimeUsage) }
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
-	t, err := rf.terms()
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "ir start: %v\n", err)
-		return 2
-	}
-	t.Proxy = *proxy
 	if !*asIs {
 		// ir start runs this computer's own Iridium unless --no-server: asked for here, in words.
 		if err := desktop.SetServer(!rf.noServer); err != nil {
-			return failedCmd("start", err)
-		}
-	}
-	if len(t.Addrs) > 0 {
-		if err := desktop.Join(t); err != nil {
 			return failedCmd("start", err)
 		}
 	}
@@ -221,48 +203,41 @@ func serverCmd(args []string) int {
 	return applied("server", config.DefaultPath())
 }
 
-// joinCmd is ir join <address> [options]: kept in the settings; ir started if it is not (with no
-// Iridium of its own when it never ran here: one only joining asked for none).
-func joinCmd(args []string) int {
-	if refuseAgent("join") {
+// computerCmd is ir computer <address> <code> [--proxy]: what the line a person's own page gives
+// ends in (docs/exec.md "接入码"), not a command of its own in the help. This computer joins that
+// Iridium as the code's maker's computer: kept in the settings, ir started if it is not (with no
+// Iridium of its own when it never ran here). A person runs it, never an agent.
+func computerCmd(args []string) int {
+	if refuseAgent("computer") {
 		return 2
 	}
-	fs := flag.NewFlagSet("ir join", flag.ContinueOnError)
-	var rf runFlags
-	rf.register(fs)
+	fs := flag.NewFlagSet("ir computer", flag.ContinueOnError)
+	cfg := fs.String("config", config.DefaultPath(), "this computer's Iridium's config file")
 	proxy := fs.Bool("proxy", false, "fetch iridium through that Iridium, not from GitHub")
-	fs.Usage = func() { fmt.Fprint(os.Stderr, "usage:\n"+runtimeUsage) }
-	if err := fs.Parse(joinArgs(args)); err != nil {
+	fs.Usage = func() {}
+	var pos []string
+	for rest := args; ; {
+		if err := fs.Parse(rest); err != nil {
+			return 2
+		}
+		if fs.NArg() == 0 {
+			break
+		}
+		pos, rest = append(pos, fs.Arg(0)), fs.Args()[1:]
+	}
+	if len(pos) != 2 {
+		fmt.Fprintln(os.Stderr, "ir computer: 这一行从网页上复制：管理 › 自己 › 添加电脑")
 		return 2
 	}
-	if len(rf.joins) == 0 {
-		fs.Usage()
-		return 2
-	}
-	t, err := rf.terms()
+	t, err := desktop.ParseTerms(pos[:1], "", "", false, "")
 	if err != nil {
-		return failedCmd("join", err)
+		return failedCmd("computer", err)
 	}
-	t.Proxy = *proxy
+	t.Code, t.Proxy = pos[1], *proxy
 	if err := desktop.Join(t); err != nil {
-		return failedCmd("join", err)
+		return failedCmd("computer", err)
 	}
-	return applied("join", rf.config)
-}
-
-// leaveCmd is ir leave <address>.
-func leaveCmd(args []string) int {
-	if len(args) != 1 {
-		fmt.Fprintln(os.Stderr, "usage: ir leave <address>")
-		return 2
-	}
-	if refuseAgent("leave") {
-		return 2
-	}
-	if err := desktop.Leave(args[0]); err != nil {
-		return failedCmd("leave", err)
-	}
-	return applied("leave", config.DefaultPath())
+	return applied("computer", *cfg)
 }
 
 // applied: the runtime takes the settings at once; one not running is started; with nothing left

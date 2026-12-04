@@ -47,6 +47,7 @@ const S = {
   back: ['返回', 'Back'],
   badCode: ['代码不对', 'Wrong code'],
   renewLocked: ['续期已锁定，1 小时后再试', 'Renewal locked. Try again in an hour.'],
+  cliAsk: ['「{name}」上的 ir 命令行请求以你的身份登录 {server}', 'ir at a terminal on "{name}" asks to sign in to {server} as you'],
   appAsk: ['「{name}」上的 Iridium 应用请求以你的身份登录 {server}', 'The Iridium app on "{name}" asks to sign in to {server} as you'],
   deviceAsk: ['新设备请求登录 {server}', 'A new device asks to sign in to {server}'],
   appCheck: ['核对对方显示的代码', 'Check it against the code it shows'],
@@ -554,10 +555,10 @@ async function showApp(id) {
   if (r.status !== 200 || r.data.answered) return done(t('appExpired'));
   view('app');
   const ask = $('app-ask');
-  const what = r.data.app
-    ? t('appAsk').replace('{server}', location.host).replace('{name}', r.data.name)
+  const what = r.data.app || r.data.cli
+    ? t(r.data.cli ? 'cliAsk' : 'appAsk').replace('{server}', location.host).replace('{name}', r.data.name)
     : t('deviceAsk').replace('{server}', location.host);
-  const from = [r.data.app ? '' : r.data.platform, r.data.place ? regionName(r.data.place) : ''].filter(Boolean).join('  ');
+  const from = [r.data.app || r.data.cli ? '' : r.data.platform, r.data.place ? regionName(r.data.place) : ''].filter(Boolean).join('  ');
   ask.replaceChildren(Object.assign(document.createElement('strong'), { textContent: what }),
     Object.assign(document.createElement('span'), { textContent: from ? `${from}\n${t('appCheck')}` : t('appCheck') }));
   $('app-code').textContent = r.data.code;

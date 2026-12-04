@@ -334,8 +334,13 @@ func (s *Server) apps(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 		}
-	} else if s.panel(c) && s.links != nil {
-		out.Links = s.links.List()
+	} else if s.panel(c) {
+		if s.links != nil {
+			out.Links = s.links.List()
+		}
+		if s.Joins != nil {
+			out.Joined, _ = s.Joins.List()
+		}
 	}
 	reply(w, http.StatusOK, out)
 }
@@ -637,6 +642,8 @@ func (s *Server) answerNeed(w http.ResponseWriter, r *http.Request) {
 			s.pairToken(id, tok.Token, tok.Login)
 			st.Name = tok.App.Name
 		}
+	case cf.Kind == api.NeedComputerJoin, cf.Kind == api.NeedComputerLeave:
+		err = s.joinedAllowed(cf, c)
 	case cf.Kind == api.NeedMachineGrant:
 		err = s.grantNeed(r.Context(), cf, c.Name)
 		if errors.Is(err, errGrantDeclined) {

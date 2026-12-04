@@ -1,7 +1,7 @@
 // Command iridium is the whole of Iridium in one binary: with no arguments (or `iridium app`) the
 // desktop app (internal/desktop), `iridium serve` the daemon alone, `iridium hold` the holder it
 // starts for each agent process, and run as ir it is the CLI.
-// `iridium join` (ir join) makes the machine an executor of another Iridium.
+// A machine joins another Iridium as a computer by `ir computer` (the line that Iridium's page gives).
 package main
 
 import (
@@ -237,6 +237,7 @@ func serveOnce(cfgPath string) (code int, socks []handoff.Socket) {
 	srv.CLI = func(args []string, stdout, stderr io.Writer, hc *http.Client, machine, session, cwd string) int {
 		return cli.RunAt(args, stdout, stderr, hc, cli.At{Machine: machine, Session: session, Cwd: cwd})
 	}
+	srv.Joins = joins{}
 	srv.Updater = newUpdater(cfg, h)
 	h.Set("update", srv.Updater.State())
 	srv.Prices = pricing.Open(state)

@@ -1,70 +1,37 @@
 import { describe, expect, it } from "vitest";
 import { installLine, irLine, joinArgs } from "../src/apps";
 
-// The 电脑 group's + (apps.tsx): the lines a person pastes on the computer that joins.
+// 添加电脑 (apps.tsx): the lines a person pastes on the computer that joins, a join code in them.
 const at = "https://ir.example.com";
+const code = "ABCDEFGHJKLMNPQR";
 
 describe("joinArgs", () => {
-  it("are ir's options for an executor of this Iridium, in order", () => {
-    expect(joinArgs(at, { keep: true })).toEqual([
-      "start",
-      "--no-server",
-      "--join",
-      at,
-    ]);
-    expect(
-      joinArgs(at, {
-        shell: false,
-        agents: ["claude", "codex"],
-        roots: " ~/work ",
-        proxy: true,
-      }),
-    ).toEqual([
-      "serve",
-      "--no-server",
-      "--join",
-      at,
-      "--no-shell",
-      "--agents",
-      "claude,codex",
-      "--roots",
-      "~/work",
-      "--proxy",
-    ]);
+  it("are ir's one entry for joining this Iridium by a code", () => {
+    expect(joinArgs(at, code)).toEqual(["computer", at, code]);
+    expect(joinArgs(at, code, true)).toEqual(["computer", at, code, "--proxy"]);
   });
 });
 
 describe("installLine", () => {
   it("installs from GitHub, then runs ir with the args; with proxy, the script of this Iridium", () => {
-    expect(installLine("unix", at, joinArgs(at, { keep: true }))).toBe(
-      "curl -fsSL https://github.com/kumoSleeping/Iridium/releases/latest/download/install.sh | sh -s -- start --no-server --join https://ir.example.com",
+    expect(installLine("unix", at, joinArgs(at, code))).toBe(
+      "curl -fsSL https://github.com/kumoSleeping/Iridium/releases/latest/download/install.sh | sh -s -- computer https://ir.example.com ABCDEFGHJKLMNPQR",
     );
-    expect(
-      installLine("unix", at, joinArgs(at, { keep: true, proxy: true }), true),
-    ).toBe(
-      "curl -fsSL 'https://ir.example.com/install?proxy' | sh -s -- start --no-server --join https://ir.example.com --proxy",
+    expect(installLine("unix", at, joinArgs(at, code, true), true)).toBe(
+      "curl -fsSL 'https://ir.example.com/install?proxy' | sh -s -- computer https://ir.example.com ABCDEFGHJKLMNPQR --proxy",
     );
-    expect(installLine("win", at, joinArgs(at, { keep: true }))).toBe(
-      'powershell -c "& ([scriptblock]::Create((irm https://github.com/kumoSleeping/Iridium/releases/latest/download/install.ps1))) start --no-server --join https://ir.example.com"',
+    expect(installLine("win", at, joinArgs(at, code))).toBe(
+      'powershell -c "& ([scriptblock]::Create((irm https://github.com/kumoSleeping/Iridium/releases/latest/download/install.ps1))) computer https://ir.example.com ABCDEFGHJKLMNPQR"',
     );
   });
   it("quotes a word that needs it, as each shell does", () => {
-    expect(
-      installLine("unix", at, joinArgs(at, { roots: "~/it's mine" })),
-    ).toContain("--roots '~/it'\\''s mine'");
-    expect(
-      installLine("win", at, joinArgs(at, { roots: "C:\\它's" })),
-    ).toContain("--roots 'C:\\它''s'");
+    expect(installLine("unix", at, ["computer", "it's"])).toContain("computer 'it'\\''s'");
+    expect(installLine("win", at, ["computer", "它's"])).toContain("computer '它''s'");
   });
 });
 
 describe("irLine", () => {
-  it("joins with ir join when kept running, else runs ir serve there", () => {
-    expect(irLine("unix", at, { keep: true, shell: false })).toBe(
-      "ir join https://ir.example.com --no-shell",
-    );
-    expect(irLine("unix", at, { keep: false })).toBe(
-      "ir serve --no-server --join https://ir.example.com",
-    );
+  it("is ir's entry, for a computer that has ir", () => {
+    expect(irLine("unix", at, code)).toBe("ir computer https://ir.example.com ABCDEFGHJKLMNPQR");
   });
 });

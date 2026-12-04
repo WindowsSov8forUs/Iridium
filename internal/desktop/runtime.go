@@ -13,7 +13,7 @@ import (
 
 // The runtime (docs/app.md "运行时"): ir as started (ir start), the user's service. It holds what
 // the settings (the app's config, app.json) say, followed live as they change (the window's
-// switches, ir server, ir join, ir leave): this computer's Iridium, a child process (iridium
+// switches, ir server, a join made or taken away): this computer's Iridium, a child process (iridium
 // serve) while it is on, and the joins to other Iridiums. The window is only a face on it: closing
 // or quitting the window leaves both running; ir stop ends them.
 
@@ -38,7 +38,7 @@ func Runtime(ctx context.Context, o RuntimeOptions) int {
 	// with no screen, an executor alone): elsewhere the app updates the binary itself from GitHub
 	// (selfupdate.go, kumo, 2026-11-26), and this loop starts again on it.
 	c, _ := loadConfig()
-	j := &Joins{Logf: logf, Record: &Record{Kind: "runtime"}, Update: c.NoServer && !CanShow()}
+	j := &Joins{Logf: logf, Record: &Record{Kind: "runtime"}, Update: c.NoServer && !CanShow(), Settings: true}
 	j.Ask = func(ctx context.Context, server, q string) bool {
 		return askWindow(ctx, server, "", []executor.Item{{Kind: "text", Value: q}})[0]
 	}

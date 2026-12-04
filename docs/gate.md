@@ -9,7 +9,7 @@ TCP 上的请求先过网页层（`internal/webapp`），再到核心的 `gate.W
 - **应用的 TOKEN**：`Authorization: Bearer ir_…`。坏的 401。
 - **会话 TOKEN**：`irs_…`，那台电脑上 agent 的 `ir`，代那个应用、那个会话（`Identity.Session`）。
 - **登录**：应用用 `Satori-User-ID` 指明在替哪个登录说话；第一次说话要批（403 `login_pending`），见服务端 `withLogin`。网页也一样：网页层带着 ir_web 自己的 TOKEN 和登录 ID 转发；ir_web 的登录只认已有的（入邀请时就批了），别的 403 `no_such_login`。
-- **电脑的 TOKEN**（2026-12-03）：只连执行端 `/v1/internal/exec`；电脑有主人（`owner`，ir_web 的登录）时，也是主人在那台电脑上的 `ir cli` 聊天：按主人的登录算（权限同那个登录，不多），只限聊天用的路由（Satori 的方法和 `/v1/events`，`/v1/internal/` 里 `me`、`apps`、`agents`、`roles`、`button`、`block.*`、会话的读取和 `model`/`effort`/`mode`/`interrupt`、文件读取、频道的 `members`/`people` 和移出成员；见 `internal/server/computerchat.go`）。别的（凭据、审批、邀请、设置）403：TOKEN 在那台电脑的磁盘上，那边跑的 agent 也读得到。`Satori-User-ID` 给了就得是主人。没主人的电脑照旧只连执行端。电脑被移除、换主人或清空主人，TOKEN 不再代表谁，它开着的长连接断开（`Identity.Via`）。
+- **电脑的 TOKEN**：只连执行端 `/v1/internal/exec`，别的一律 403，不代表任何人（kumo，2026-12-04；2026-12-03 那版让有主人的电脑的 TOKEN 以主人身份聊天，撤了：TOKEN 在那台电脑的磁盘上，没人批过它替人说话）。终端里的 `ir` 要连别的 Iridium 就登录：`ir login <地址>`，见 `docs/web.md`“命令行”。
 - **主机**：unix socket（本机的 `ir`；agent 的 `ir` 照旧按会话的发起人）；或下面那条信任边。
 - `Config.Open` 放行的路径（配对、`/v1/events` 由 IDENTIFY 带 TOKEN、图标和 manifest）：没 TOKEN 也进，算没人。
 - 其余 401。核心不读 Cookie，不查 Host、Origin，没有登录页。

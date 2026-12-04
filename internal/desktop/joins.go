@@ -3,6 +3,7 @@ package desktop
 import (
 	"bytes"
 	"context"
+	"errors"
 	"strings"
 	"sync"
 	"time"
@@ -14,7 +15,7 @@ import (
 
 // prog is how the app says itself in its pairing and hello: the Iridium marks it as the app's.
 // Update is off: the app updates as itself, not to its Iridium's release (update.go).
-var prog = join.Program{Name: "iridium --join", Self: "ir-app", Usage: usage}
+var prog = join.Program{Name: "Iridium", Self: "ir-app"}
 
 // Joins runs this computer's join to each Iridium that is on, each in its own goroutine, keeps
 // the last thing each said for the tray, and sets on each what its owner allows, at once (Sync).
@@ -36,6 +37,9 @@ type Joins struct {
 	Update bool
 	// Record, when set, is kept on disk with the joins' states (iridium status).
 	Record *Record
+	// Settings: the joins follow the settings on disk (the runtime): a code used, or a join
+	// taken away at its Iridium, is written back there.
+	Settings bool
 	// View: the window's. The joins run in the runtime (runtime.go), which follows the settings
 	// on disk: Sync does nothing here, Status is the runtime's.
 	View bool
@@ -44,6 +48,7 @@ type Joins struct {
 	mu      sync.Mutex
 	running map[string]context.CancelFunc
 	name    map[string]string // the computer's name each runs with: another, it starts again
+	code    map[string]string // what each was started with to come in by (comeBy): another, it starts again
 	terms   map[string]Server // what each may do here now
 	live    map[string]*executor.Executor
 	status  map[string]string
@@ -88,6 +93,7 @@ func (j *Joins) Sync(c Config) {
 	defer j.mu.Unlock()
 	if j.running == nil {
 		j.running, j.name, j.terms, j.live, j.status = map[string]context.CancelFunc{}, map[string]string{}, map[string]Server{}, map[string]*executor.Executor{}, map[string]string{}
+		j.code = map[string]string{}
 	}
 	want := map[string]Server{}
 	for _, s := range c.Servers {
@@ -96,7 +102,10 @@ func (j *Joins) Sync(c Config) {
 		}
 	}
 	for u, stop := range j.running {
-		if _, ok := want[u]; !ok || j.name[u] != c.Name {
+		// A join code that came since (the page's line run again, the app's login there), or a
+		// card to ask for: the join starts again with it.
+		s, ok := want[u]
+		if !ok || j.name[u] != c.Name || ((s.Code != "" || s.Card) && comeBy(s) != j.code[u]) {
 			stop()
 			delete(j.running, u)
 			delete(j.live, u)
@@ -107,13 +116,21 @@ func (j *Joins) Sync(c Config) {
 		j.terms[u] = s
 		if j.running[u] == nil {
 			ctx, stop := context.WithCancel(context.Background())
-			j.running[u], j.name[u] = stop, c.Name
+			j.running[u], j.name[u], j.code[u] = stop, c.Name, comeBy(s)
 			j.status[u] = "连接中"
 			go j.run(ctx, s, c.Name, agents)
 		} else if ex := j.live[u]; ex != nil {
 			ex.Set(!s.NoShell, s.Roots, s.AgentsOff)
 		}
 	}
+}
+
+// comeBy is what a join to s pairs by, as one string: its join code, and whether by a card.
+func comeBy(s Server) string {
+	if s.Card {
+		return s.Code + " card"
+	}
+	return s.Code
 }
 
 // Stop ends every join (the app quitting): the agents they started end with them.
@@ -156,6 +173,28 @@ func (j *Joins) run(ctx context.Context, s Server, name string, agents []wire.Ag
 	}
 	o := join.Options{
 		URL: address, Name: name, Roots: s.Roots, Shell: !s.NoShell, Base: base, Prog: j.prog(), Agents: agents, Proxy: s.Proxy,
+		Code: s.Code, Card: s.Card,
+		// The code answered (taken or not): out of the settings, never tried twice.
+		CodeDone: func() {
+			if !j.Settings {
+				return
+			}
+			_, _ = updateConfig(func(c *Config) {
+				if e := c.server(address); e != nil && e.Code == s.Code {
+					e.Code = ""
+				}
+			})
+		},
+		CardDone: func() {
+			if !j.Settings {
+				return
+			}
+			_, _ = updateConfig(func(c *Config) {
+				if e := c.server(address); e != nil {
+					e.Card = false
+				}
+			})
+		},
 		Out: lineWriter(func(l string) { j.set(address, l) }), Logf: j.Logf, Ask: j.askFor(address),
 		Widened: func(shell bool, roots, off []string) {
 			j.mu.Lock()
@@ -200,8 +239,30 @@ func (j *Joins) run(ctx context.Context, s Server, name string, agents []wire.Ag
 	// A join ends on its own only for good (another runs for the same Iridium here); it is tried
 	// again now and then, in case that one ends.
 	for ctx.Err() == nil {
-		if err := o.Run(ctx); err != nil && ctx.Err() == nil {
+		err := o.Run(ctx)
+		if err != nil && ctx.Err() == nil {
 			j.set(address, err.Error())
+		}
+		switch {
+		case errors.Is(err, join.ErrRemoved):
+			// Taken away at that Iridium: not joined here either, till asked again.
+			if !j.Settings {
+				<-ctx.Done()
+				break
+			}
+			_, _ = updateConfig(func(c *Config) {
+				if e := c.server(address); e != nil {
+					e.Off, e.Code, e.Card = true, "", false
+				}
+			})
+			<-ctx.Done()
+		case errors.Is(err, join.ErrNoCode):
+			// Nothing to come in by yet: it waits for a code (the app's page there, logged in,
+			// gets it one; Sync starts it again with it).
+			j.set(address, waitingCode)
+			<-ctx.Done()
+		case errors.Is(err, join.ErrBadCode):
+			<-ctx.Done()
 		}
 		select {
 		case <-ctx.Done():
@@ -209,6 +270,9 @@ func (j *Joins) run(ctx context.Context, s Server, name string, agents []wire.Ag
 		}
 	}
 }
+
+// waitingCode is a join's state while it is on with nothing to come in by.
+const waitingCode = "待接入"
 
 func (j *Joins) prog() join.Program {
 	p := prog

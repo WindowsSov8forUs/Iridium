@@ -28,6 +28,10 @@ export const confirmTitle = (c: Need) => {
       return t("need.appMake", { name });
     case "app_token":
       return t("need.appToken", { name });
+    case "computer_join":
+      return t("need.computerJoin");
+    case "computer_leave":
+      return t("need.computerLeave");
     case "ask":
       return t(c.card?.kind === "plan" ? "need.ask.plan" : c.card?.kind === "question" ? "need.ask.question" : "need.ask.permission");
   }
@@ -35,7 +39,10 @@ export const confirmTitle = (c: Need) => {
 };
 
 /** What a need names: the invite's or secret's name, the secrets a use wants, a pairing's code. */
-export const confirmName = (c: Need) => (c.kind === "machine_grant" ? c.path : c.kind === "secret_use" || c.kind === "app_make" || c.kind === "app_token" ? (c.secrets ?? []).join(", ") : isPair(c) ? c.code : c.kind === "login_join" ? undefined : c.name);
+export const confirmName = (c: Need) => (c.kind === "machine_grant" ? c.path : c.kind === "secret_use" || c.kind === "app_make" || c.kind === "app_token" ? (c.secrets ?? []).join(", ") : isPair(c) ? c.code : c.kind === "login_join" ? undefined : c.kind === "computer_join" || c.kind === "computer_leave" ? hostOf(c.name ?? "") : c.name);
+
+/** An address's host. */
+const hostOf = (address: string) => address.replace(/^[a-z]+:\/\//, "");
 
 /** A need's icon, as the sidebar and its card draw it. */
 export function ConfirmIcon({ c, size, className }: { c: Need; size: number; className?: string }) {
@@ -45,6 +52,8 @@ export function ConfirmIcon({ c, size, className }: { c: Need; size: number; cla
     ? Bot
     : c.kind === "app_token"
     ? RefreshCw
+    : c.kind === "computer_join" || c.kind === "computer_leave"
+    ? Monitor
     : c.kind === "machine_grant"
     ? c.shell
       ? TermIcon

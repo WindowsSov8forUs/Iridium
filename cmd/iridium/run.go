@@ -30,9 +30,16 @@ type multi []string
 func (m *multi) String() string     { return strings.Join(*m, " ") }
 func (m *multi) Set(v string) error { *m = append(*m, v); return nil }
 
-func (f *runFlags) register(fs *flag.FlagSet) {
+// registerOwn: the options of this computer's own Iridium alone (ir start).
+func (f *runFlags) registerOwn(fs *flag.FlagSet) {
 	fs.StringVar(&f.config, "config", config.DefaultPath(), "this computer's Iridium's config file")
 	fs.BoolVar(&f.noServer, "no-server", false, "no Iridium of this computer's own")
+}
+
+// register: those, and the joins said in words, as services written before 2026-12-04 run it
+// (iridium serve --no-server --join <address> …): read still, given out by nothing now.
+func (f *runFlags) register(fs *flag.FlagSet) {
+	f.registerOwn(fs)
 	fs.Var(&f.joins, "join", "join this Iridium too (repeatable)")
 	fs.StringVar(&f.name, "name", "", "this computer's name there")
 	fs.StringVar(&f.roots, "roots", "", "the only folders they may use, comma-separated")

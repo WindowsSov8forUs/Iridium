@@ -54,6 +54,15 @@
 - 桌面应用的登录是同一套（`internal/webapp/applogin.go`，`docs/app.md`“登录”），以前的“加设备链接”并进了这里和签发。
 - 一个客户端同时最多 5 个待批，全部最多 200 个。
 
+## 命令行（kumo，2026-12-04）
+
+终端里的 `ir`（聊天，`ir cli`）连别的 Iridium 用自己的设备登录，取代“电脑的 TOKEN 以主人身份说话”。
+
+- `ir login <地址>`：和添加设备同一套（`app/start` 带 `cli: true` 和电脑名），终端打印要打开的地址和代码，在已登录的设备上核对后允许；批准页写“「电脑名」上的 ir 命令行请求以你的身份登录”。只能人在终端里跑，agent 的 `ir` 不行。
+- 登录是这台终端自己的设备：`via` 是 `cli`（设备列表里写“命令行”，平台是“电脑名 · ir”），在身份页和别的设备一样能删。钥匙（ECDSA P-256）在本机生成，和设备 ID 一起存在 `<join 目录>/logins/<主机-端口>.json`（0600）；Cookie 10 分钟，用钥匙签名换下一个，和网页一样。
+- 钥匙在磁盘上，那台电脑上跑的 agent 和程序也读得到，所以这种登录只放聊天用的路由（`internal/server/clichat.go` 的 `chatRoutes`：Satori 的方法和 `/v1/events`，`/v1/internal/` 里 `me`、`apps`、`agents`、`roles`、`button`、`block.*`、会话的读取和 `model`/`effort`/`mode`/`interrupt`、文件读取、频道的 `members`/`people`），别的 403 `no_permission`；不能批准别的设备，到期不能用身份验证器续期（重新 `ir login`）。没有钥匙不给登录（400 `bad_key`）。
+- `ir cli`：本机 socket 有 Iridium 就用本机的；没有或 `--server <名字>` 时用登录过的那台，几台时列出来选。`ir logout <地址>` 在那边退出并删掉本机的文件。
+
 ## 通行密钥
 
 - 可选。从自己的身份页绑定（`POST …/passkeys/options`，再 `POST …/passkeys {flow, response}`）：登录本人在这台设备上。已有的照旧能用，不迁移。

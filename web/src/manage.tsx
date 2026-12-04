@@ -11,11 +11,11 @@
 // till it is made. Changed is saved at once.
 import { Dialog } from "@base-ui/react/dialog";
 import { useQueryClient } from "@tanstack/react-query";
-import { ChevronLeft, FolderOpen, Link2, PencilLine, Plus, RefreshCw, X, Trash2 } from "lucide-react";
+import { ChevronLeft, FolderOpen, Link2, PencilLine, Plus, RefreshCw, Server, X, Trash2 } from "lucide-react";
 import { useEffect, useLayoutEffect, useState, type ReactNode } from "react";
 import { api } from "./api/client";
-import type { Agent, App, Computer, ExecAgent, Login, Need, PendingInvite, Role, ServerLink, ServerLinkOffer } from "./api/types.gen";
-import { AddComputer, clock, nameError, ofWeb, OpenFolder, PasskeyList, passkeysQ, Rename, usePasskeys, revoke, setOwner, systems, useFacePick, useGrant } from "./apps";
+import type { Agent, App, Computer, ExecAgent, Joined, Login, Need, PendingInvite, Role, ServerLink, ServerLinkOffer } from "./api/types.gen";
+import { AddComputer, joinCodeAhead, clock, nameError, ofWeb, OpenFolder, PasskeyList, passkeysQ, Rename, usePasskeys, revoke, setOwner, systems, useFacePick, useGrant } from "./apps";
 import { MainKey, SecondKey } from "./card";
 import { ConfirmCard, ConfirmIcon, confirmName, confirmTitle } from "./confirms";
 import { isPair } from "./confirmname";
@@ -23,7 +23,7 @@ import { SecretsPane, secretsQ } from "./credentials";
 import { isComputer, manages as managesApps, useAgents, useApps, useMe, useSettings, useUpdate } from "./data";
 import { CacheRows } from "./device/page";
 import { AuthenticatorFold, AuthenticatorState, DevicesCount, DevicesFold, devicesQ } from "./devices";
-import { AddItemRow, ItemRow } from "./itemrow";
+import { AddItemRow, Disc, ItemRow } from "./itemrow";
 import { ahead as cacheAhead } from "./device/state";
 import { CacheTotal } from "./device/total";
 import { LangSwitch, ThemeSwitch, type ThemePref } from "./me";
@@ -37,7 +37,7 @@ import { RoleFace, RoleLine, useRoles } from "./roles";
 import { NewRoleFold, placeOf, RoleFold } from "./rolespage";
 import { Field, SureFoot, Unfold } from "./rows";
 import { MachineQuota } from "./chat/meters";
-import { ahead } from "./prefetch";
+import { ahead, useAhead } from "./prefetch";
 import { quotaAt, useQuota, useRefreshAt } from "./quota";
 import { type ManageTab } from "./route";
 import { showSecret, useSecret } from "./secrets";
@@ -200,7 +200,7 @@ export function ManagePage({ tab, theme, setTheme }: { tab: ManageTab; theme: Th
 
   const detail =
     at === IR ? (
-      <IrDetail theme={theme} setTheme={setTheme} publicOpen={tab === "public"} host={host} unowned={unowned} open={(id) => choose(`c:${id}`)} add={me?.host && !me.login ? addComputer : undefined} />
+      <IrDetail theme={theme} setTheme={setTheme} publicOpen={tab === "public"} host={host} unowned={unowned} joined={manages ? (data?.joined ?? []) : []} open={(id) => choose(`c:${id}`)} add={me?.host && !me.login ? addComputer : undefined} />
     ) : at === NEW_APP ? (
       <NewApp done={(made) => choose(made ?? "")} />
     ) : at === NEW_INVITE ? (
@@ -373,7 +373,7 @@ function NeedFace({ c, size }: { c: Need; size: number }) {
 function NeedDetail({ c }: { c: Need }) {
   if (c.kind === "app_join") return <PairDetail c={c} />;
   return (
-    <div className="@container pt-2">
+    <div className="@container pt-2 sm:pr-10">
       <ConfirmCard c={c} at="terminals" />
     </div>
   );
@@ -453,11 +453,13 @@ const NEW_ROLE_HERE = "\u0000new";
 
 /** This page's and its Iridium's: how it looks, its language, what this device keeps, the update,
  *  installing it, signing out. */
-function IrDetail({ theme, setTheme, publicOpen, host, unowned, open: openComputer, add }: { theme: ThemePref; setTheme: (v: ThemePref) => void; publicOpen?: boolean; host?: App; unowned: App[]; open: (id: string) => void; add?: () => void }) {
+function IrDetail({ theme, setTheme, publicOpen, host, unowned, joined, open: openComputer, add }: { theme: ThemePref; setTheme: (v: ThemePref) => void; publicOpen?: boolean; host?: App; unowned: App[]; joined: Joined[]; open: (id: string) => void; add?: () => void }) {
   const lang = useLang();
   const me = useMe().data;
   const irFace = useFacePick((b) => api.serverFace(b), t("apps.serverFace"));
   const [cache, setCache] = useState(false);
+  // 添加电脑's line has a join code in it: asked for ahead of that page.
+  const codeAhead = useAhead(add ? joinCodeAhead : undefined, []);
   return (
     <div className="flex flex-col">
       {/* Iridium's face: the picture set for it, else its mark; for one who manages, the key to
@@ -501,9 +503,10 @@ function IrDetail({ theme, setTheme, publicOpen, host, unowned, open: openComput
       {(host || add) && (
         <Block title={t("manage.computers")}>
           <ComputerRows computers={host ? [host] : []} open={openComputer} />
-          {add && <AddItemRow id="computer-add:ir" label={t("manage.addComputer")} onClick={add} />}
+          {add && <AddItemRow id="computer-add:ir" label={t("manage.addComputer")} onClick={add} extra={codeAhead} />}
         </Block>
       )}
+      <JoinedRows list={joined} />
       {/* Those of nobody (paired before computers were a person's): 归属 and removal in their detail. */}
       {unowned.length > 0 && (
         <Block title={t("manage.unowned")}>
@@ -512,6 +515,66 @@ function IrDetail({ theme, setTheme, publicOpen, host, unowned, open: openComput
       )}
     </div>
   );
+}
+
+/** This computer as a computer of other Iridiums (kumo, 2026-12-04): each it is joined to, how
+ *  its join stands, and its removal. It is joined by that Iridium's own line (添加电脑 there),
+ *  run here: no adding on this page. None joined: no block. The list comes with the apps; while
+ *  one is not connected yet (its code to be allowed there), it is read again every few seconds. */
+function JoinedRows({ list }: { list: Joined[] }) {
+  const qc = useQueryClient();
+  const waiting = list.some((j) => !j.connected);
+  useEffect(() => {
+    if (!waiting) return;
+    const id = setInterval(() => void qc.invalidateQueries({ queryKey: ["apps"] }), 4000);
+    return () => clearInterval(id);
+  }, [waiting, qc]);
+  if (!list.length) return null;
+  const leave = async (host: string) => {
+    try {
+      await api.leaveJoined(host);
+      await qc.invalidateQueries({ queryKey: ["apps"] });
+    } catch (e) {
+      toast(t("manage.leave"), { error: true, description: errText(e) });
+    }
+  };
+  return (
+    <Block title={t("manage.joined")}>
+      {list.map((j) => (
+        <ItemRow
+          key={j.url}
+          id={`joined:${j.host}`}
+          face={
+            <Disc>
+              <Server size={18} />
+            </Disc>
+          }
+          name={<span className="truncate">{j.host}</span>}
+          line={<JoinedState j={j} />}
+          end={
+            <SureKey label={t("manage.leave")} sure={t("manage.leaveSure")} run={() => void leave(j.host)}>
+              <Trash2 size={14} />
+            </SureKey>
+          }
+        />
+      ))}
+    </Block>
+  );
+}
+
+/** How a join stands, in a word: connected; the code a person there checks and allows; else what
+ *  the join last said, its first clause. */
+function JoinedState({ j }: { j: Joined }) {
+  if (j.connected)
+    return (
+      <>
+        <span className="size-1.5 shrink-0 rounded-full bg-run" aria-hidden />
+        {t("link.connected")}
+      </>
+    );
+  const said = (j.status ?? "").split("：")[0];
+  const code = /^配对码 (\S+)/.exec(said)?.[1];
+  return <>{code ? t("confirm.pairCode", { code }) : said || t("top.connecting")}</>;
 }
 
 // --- agents as lines ---
@@ -661,6 +724,8 @@ export function LoginDetail({ l, computers = [], open: openComputer = () => {}, 
   // change, nothing removed, its name and face its profile's (PUT me/profile).
   const full = managesApps(me);
   const gh = useQuery(githubQ).data?.bindings.find((b) => b.member === l.id);
+  // 添加电脑's line has a join code in it: asked for ahead of that page.
+  const codeAhead = useAhead(add ? joinCodeAhead : undefined, []);
   const [open, setOpen] = useState<"" | "passkeys" | "github" | "devices" | "auth">("");
   const flip = (x: "passkeys" | "github" | "devices" | "auth") => setOpen((o) => (o === x ? "" : x));
   useQuery({ ...passkeysQ(l.id), enabled: !!me?.public }); // asked ahead: it unfolds whole
@@ -734,7 +799,7 @@ export function LoginDetail({ l, computers = [], open: openComputer = () => {}, 
       {(computers.length > 0 || add) && (
         <Block title={t("manage.computers")}>
           <ComputerRows computers={computers} open={openComputer} />
-          {add && <AddItemRow id={`computer-add:${l.id}`} label={t("manage.addComputer")} onClick={add} />}
+          {add && <AddItemRow id={`computer-add:${l.id}`} label={t("manage.addComputer")} onClick={add} extra={codeAhead} />}
         </Block>
       )}
       {/* Its removal at its foot, never one's own (kumo, 2026-12-03: a trash key by the name was

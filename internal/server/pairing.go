@@ -49,6 +49,7 @@ type pairReq struct {
 	token  string // once allowed, till the app takes it
 	login  string // once allowed, the ID of the login it was given
 	taken  bool
+	direct bool // paired by a join code (joincode.go): no need was asked, allowed from the first
 }
 
 func newPairs() *pairs { return &pairs{reqs: map[string]*pairReq{}} }
@@ -79,6 +80,7 @@ func openPath(r *http.Request) bool {
 func (s *Server) pairRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /v1/internal/pair", s.pairAsk)
 	mux.HandleFunc("GET /v1/internal/pair/{request}", s.pairState)
+	mux.HandleFunc("POST /v1/internal/computers/code", s.joinCodeMake)
 	for _, p := range joinscript.Paths {
 		mux.HandleFunc("GET "+p, func(w http.ResponseWriter, r *http.Request) { joinscript.Serve(w, r, requestOrigin(r)) })
 	}
@@ -116,6 +118,10 @@ func (s *Server) pairAsk(w http.ResponseWriter, r *http.Request) {
 		m.OnHost = true
 		home, err := os.UserHomeDir()
 		m.HostHome = err == nil && m.Home != "" && filepath.Clean(m.Home) == filepath.Clean(home)
+	}
+	if m.JoinCode != "" {
+		s.pairByCode(w, m, s.gate().ClientKey(r), now)
+		return
 	}
 	kind := api.NeedAppJoin
 	var old *api.App
@@ -167,6 +173,12 @@ func (s *Server) pairState(w http.ResponseWriter, r *http.Request) {
 	q := ps.reqs[r.PathValue("request")]
 	if q == nil || q.taken {
 		refuse(w, http.StatusUnprocessableEntity, "no_such_request", "no such pairing request")
+		return
+	}
+	if q.direct {
+		out := api.PairState{Status: "allowed", Token: q.token, Login: q.login}
+		q.token, q.taken = "", true
+		reply(w, http.StatusOK, out)
 		return
 	}
 	st, ok := s.asks.wait(r.Context(), q.need, 0)
@@ -363,6 +375,7 @@ func cleanPair(m api.PairRequest) api.PairRequest {
 		on := m.AgentShell && !m.NoShell // an older executor's two
 		m.Shell = &on
 	}
+	m.JoinCode = truncRunes(strings.TrimSpace(m.JoinCode), 64)
 	m.NoShell, m.AgentShell = false, false
 	m.OnHost, m.HostHome = false, false // Iridium's to say (pairAsk)
 	// What agents an older one says it has: not taken, a computer is its files and command lines

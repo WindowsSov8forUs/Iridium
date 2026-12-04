@@ -73,7 +73,7 @@ func TestJoin(t *testing.T) {
 
 	var out lockedBuffer
 	base := t.TempDir()
-	o := join.Options{URL: l.base, Name: "win-pc", Base: base, Roots: []string{base}, HTTP: &http.Client{Transport: asHost("ir.example.com")}, Out: &out, Logf: t.Logf}
+	o := join.Options{URL: l.base, Name: "win-pc", Base: base, Roots: []string{base}, HTTP: &http.Client{Transport: asHost("ir.example.com")}, Out: &out, Logf: t.Logf, Card: true}
 	run := func(o join.Options) (context.CancelFunc, chan error) {
 		ctx, cancel := context.WithCancel(context.Background())
 		done := make(chan error, 1)

@@ -46,6 +46,7 @@ const (
 type appLogin struct {
 	name     string // the computer's, as the desktop app says; "" a browser's
 	app      bool   // the desktop app's
+	cli      bool   // ir at a terminal's (ir login)
 	machine  string // the desktop app's computer (machineid.Hash, as its executor's hello says it)
 	platform string // the asking browser ("Mac · Chrome"), as it said
 	place    string // its country (placeOf)
@@ -97,6 +98,8 @@ type appStartRequest struct {
 	// Machine: the desktop app's computer, as its executor's hello says it: the computer it joins
 	// as is the allowing login's (Session.Machine). Not read for a browser's.
 	Machine string `json:"machine,omitempty"`
+	// CLI: ir at a terminal (ir login), not the desktop app: name is its computer's.
+	CLI bool `json:"cli,omitempty"`
 }
 
 // apiAppStart: the app's first step; open to anyone (as pairing is), bounded in number.
@@ -114,8 +117,11 @@ func (w *Web) apiAppStart(rw http.ResponseWriter, r *http.Request, key string) {
 	if req.Device {
 		name, machine = "", ""
 	}
+	if req.CLI {
+		machine = "" // a terminal's login is not the app's: the computer there is not owned by it
+	}
 	control := func(r rune) bool { return r < 0x20 || r == 0x7f }
-	if err != nil || len(v) != sha256.Size || (name == "") != req.Device || utf8.RuneCountInString(name) > 40 || strings.ContainsFunc(name, control) ||
+	if err != nil || len(v) != sha256.Size || (name == "") != req.Device || req.CLI && req.Device || utf8.RuneCountInString(name) > 40 || strings.ContainsFunc(name, control) ||
 		len(machine) > 128 || strings.ContainsFunc(machine, control) {
 		writeJSON(rw, http.StatusBadRequest, apiError{"bad_request"})
 		return
@@ -155,10 +161,13 @@ func (w *Web) apiAppStart(rw http.ResponseWriter, r *http.Request, key string) {
 			}
 		}
 	}
-	l := &appLogin{name: name, app: !req.Device, machine: machine, platform: platformOf(r.UserAgent()), place: w.placeOf(r), device: deviceOfBrowser(r),
+	l := &appLogin{name: name, app: !req.Device && !req.CLI, cli: req.CLI, machine: machine, platform: platformOf(r.UserAgent()), place: w.placeOf(r), device: deviceOfBrowser(r),
 		client: key, verifier: v, code: code, expires: now.Add(AppLoginTTL)}
 	if l.app {
 		l.platform, l.device = name, DeviceComputer
+	}
+	if l.cli {
+		l.platform, l.device = name+" · ir", DeviceComputer
 	}
 	w.apps.m[id] = l
 	w.apps.mu.Unlock()
@@ -251,7 +260,16 @@ func (w *Web) apiAppFinish(rw http.ResponseWriter, r *http.Request, key string) 
 		writeJSON(rw, http.StatusForbidden, apiError{"expired"})
 		return
 	}
-	token, s := w.newSessionLocked(found.login, ViaDevice, nil, pub, r, now)
+	via := ViaDevice
+	if found.cli {
+		if len(pub) == 0 {
+			w.mu.Unlock()
+			writeJSON(rw, http.StatusBadRequest, apiError{"bad_key"}) // a terminal's login is its key's
+			return
+		}
+		via = ViaCLI
+	}
+	token, s := w.newSessionLocked(found.login, via, nil, pub, r, now)
 	s.App, s.Platform, s.Place, s.Device, s.Machine = found.app, found.platform, found.place, found.device, found.machine
 	err = w.commitLocked(Change{Sessions: []Session{s}})
 	w.mu.Unlock()
@@ -273,7 +291,9 @@ func (w *Web) apiAppFinish(rw http.ResponseWriter, r *http.Request, key string) 
 
 // approves: s may allow another device: not one that came in by another's allowing (添加设备),
 // nor the desktop app's from before (it came so).
-func (s Session) approves() bool { return s.Via != ViaDevice && !(s.Via == "" && s.App) }
+func (s Session) approves() bool {
+	return s.Via != ViaDevice && s.Via != ViaCLI && !(s.Via == "" && s.App)
+}
 
 type appIDRequest struct {
 	ID    string `json:"id"`
@@ -363,7 +383,7 @@ func (w *Web) apiAppInfo(rw http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.apps.mu.Lock()
-	reply := map[string]any{"name": l.name, "app": l.app, "platform": l.platform, "place": l.place, "code": l.code, "answered": l.answered}
+	reply := map[string]any{"name": l.name, "app": l.app, "cli": l.cli, "platform": l.platform, "place": l.place, "code": l.code, "answered": l.answered}
 	w.apps.mu.Unlock()
 	writeJSON(rw, http.StatusOK, reply)
 }

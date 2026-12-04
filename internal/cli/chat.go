@@ -31,8 +31,8 @@ const chatUsage = `usage: ir cli [-c <channel>] [--agent <agent>]... [--role <ro
   ir cli                  experimental: a channel picked from the list
   ir cli -c <channel>     that channel (its id, the start of it, or its name)
   ir cli --agent claude   a new channel with that agent; --agent, --role, --bot again for more
-  ir cli --server <name>  an Iridium this computer is paired with (its name or address; local:
-                          this computer's own), as the computer's owner there
+  ir cli --server <name>  an Iridium this terminal is logged in to (ir login <address>; its name
+                          or address; local: this computer's own)
   One message, its reply printed: ir api message.create channel_id=<id> _data.text=… --wait
   (a new channel: ir api channel.create _data.agent=claude _data.cwd=. _data.text=… --wait)
 `

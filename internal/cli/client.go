@@ -38,7 +38,7 @@ type env struct {
 	agent bool
 	// person: a person at a terminal runs it (the chat): no session of an agent's is named.
 	person bool
-	// server: the Iridium this computer is paired with that the chat talks to (chat_server.go);
+	// server: the Iridium this terminal is logged in to that the chat talks to (chat_server.go);
 	// "": this computer's own, on its socket.
 	server string
 }

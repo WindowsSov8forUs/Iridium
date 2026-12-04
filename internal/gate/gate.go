@@ -120,10 +120,6 @@ type Identity struct {
 	// Session: the request came with a session's own TOKEN (Config.SessionToken): the ir of an
 	// agent hosted at that app's machine. It acts as that app, for that session.
 	Session string
-	// Via: the computer whose own TOKEN the request came by, acting as its owner, a login of
-	// ir_web (the server's withLogin: the owner's ir at that computer). Its connections end as that
-	// computer is removed, renewed or given to another, as the login's do as it is removed.
-	Via string
 }
 
 // Host: the host (the local ir, or the page with no public origin); full rights.
@@ -374,12 +370,11 @@ func (g *Gate) hasWebLoginLocked() bool {
 // conn is a tracked long-lived connection.
 type conn struct {
 	endpoint string // closes when this app or login is revoked
-	via      string // and when this computer is (Identity.Via)
 	close    func()
 }
 
 // of: c ends with endpoint id.
-func (c *conn) of(id string) bool { return c.endpoint == id || c.via != "" && c.via == id }
+func (c *conn) of(id string) bool { return c.endpoint == id }
 
 // Track registers a long-lived connection (WebSocket, event stream) of request r, which
 // must have come through Wrap. closeFn is called once, from another goroutine, when its app or
@@ -387,7 +382,7 @@ func (c *conn) of(id string) bool { return c.endpoint == id || c.via != "" && c.
 // also ends as it logs out: package webapp cancels the request's context.)
 func (g *Gate) Track(r *http.Request, closeFn func()) (untrack func()) {
 	id, _ := FromContext(r.Context())
-	c := &conn{endpoint: id.ID(), via: id.Via, close: sync.OnceFunc(closeFn)}
+	c := &conn{endpoint: id.ID(), close: sync.OnceFunc(closeFn)}
 	if id.Host() {
 		c.endpoint = "" // the host is never removed
 	}
@@ -438,9 +433,7 @@ func (g *Gate) sweep() {
 		endpoints[id] = true
 	}
 	g.mu.Unlock()
-	g.closeConns(func(c *conn) bool {
-		return c.endpoint != "" && !endpoints[c.endpoint] || c.via != "" && !endpoints[c.via]
-	})
+	g.closeConns(func(c *conn) bool { return c.endpoint != "" && !endpoints[c.endpoint] })
 }
 
 // apiError is a refusal: its code (decision 8: 401 unauthenticated only for a TOKEN or login

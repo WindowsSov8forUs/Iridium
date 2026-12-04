@@ -26,16 +26,14 @@ const (
 )
 
 // withLogin puts the login an app speaks as into the caller, once approved; else refuses. A
-// computer's own TOKEN is its executor's: it connects (/v1/internal/exec); a person's computer's
-// is also its owner's chat there, as that login (computerchat.go).
+// computer's own TOKEN is its executor's: it connects (/v1/internal/exec) and nothing more
+// (kumo, 2026-12-04: it speaks for nobody; clichat.go).
 func (s *Server) withLogin(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		login := r.Header.Get(HeaderLogin)
 		id, ok := gate.FromContext(r.Context())
 		if ok && id.Session == "" && s.computerToken(id) && r.URL.Path != execPath {
-			if id, ok = s.asOwner(w, r, id); ok {
-				next.ServeHTTP(w, r.WithContext(gate.NewContext(r.Context(), id)))
-			}
+			refuse(w, http.StatusForbidden, "no_permission", "a computer's TOKEN is its executor's alone ("+execPath+"): a person's ir there logs in (ir login)")
 			return
 		}
 		if ok && id.App == gate.WebApp && id.Session == "" {

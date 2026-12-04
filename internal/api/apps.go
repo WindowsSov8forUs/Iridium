@@ -234,7 +234,7 @@ type BindPasskey struct {
 }
 
 // DeviceVia is how a device's login came: 签发 (issue), 添加设备 (device), 通行密钥 (passkey),
-// 续期 (renew); "" from before.
+// 续期 (renew), 命令行 (cli); "" from before.
 type DeviceVia string
 
 const (
@@ -242,6 +242,7 @@ const (
 	ViaDevice  DeviceVia = "device"
 	ViaPasskey DeviceVia = "passkey"
 	ViaRenew   DeviceVia = "renew"
+	ViaCLI     DeviceVia = "cli" // 命令行: ir at a terminal (ir login); only what the chat uses
 )
 
 // DeviceLogin is a device's login (设备登录) of a login of ir_web, as listed: 180 days from when it
@@ -315,6 +316,8 @@ type Apps struct {
 	Full    bool            `json:"full,omitempty"`
 	// Links: the Links out to other Iridiums (docs/link.md), to one that may make them.
 	Links []ServerLink `json:"links,omitempty"`
+	// Joined: the Iridiums this computer is a computer of (GET /v1/internal/joined), to the same.
+	Joined []Joined `json:"joined,omitempty"`
 }
 
 // Me is GET /v1/internal/me: who calls. App: the app (HostID for the host, WebApp for a browser); Login:
@@ -408,6 +411,10 @@ const (
 	// NeedMachineGrant: a computer turned down an agent's request (command lines off there, a
 	// path outside its folders): allowed, the computer asks the person at its terminal.
 	NeedMachineGrant NeedKind = "machine_grant"
+	// NeedComputerJoin, NeedComputerLeave: an agent asks that this computer join another Iridium
+	// as a computer there (Name: its address), or leave it (POST, DELETE /v1/internal/joined).
+	NeedComputerJoin  NeedKind = "computer_join"
+	NeedComputerLeave NeedKind = "computer_leave"
 	// NeedAsk: a session's question, approval or plan (Card), for whoever may use the session;
 	// answered through the card (POST /v1/internal/button), not POST /v1/internal/needs/{id}.
 	NeedAsk NeedKind = "ask"
@@ -510,6 +517,9 @@ type PairRequest struct {
 	Wants json.RawMessage `json:"wants,omitempty" tstype:"-"`
 	// Login: the login it speaks as (Satori-User-ID), approved with it; nil: none (ir join).
 	Login *PairLogin `json:"login,omitempty"`
+	// JoinCode: a computer's join code (POST /v1/internal/computers/code, in the line the page
+	// gave): it is that code's maker's computer at once, nobody asked; never kept or shown.
+	JoinCode string `json:"joinCode,omitempty"`
 	// Logins: the logins another Iridium offers (docs/link.md), approved with it, each by the
 	// ID it says (as a login an app first speaks as later is); not a computer's.
 	Logins []PairLogin `json:"logins,omitempty"`
@@ -579,6 +589,28 @@ type DshWorkspace struct {
 type Pairing struct {
 	Code    string `json:"code"`
 	Request string `json:"request"`
+}
+
+// Joined is this computer as a computer of another Iridium (GET /v1/internal/joined): that
+// Iridium's address, and the join as it is: connected, else what it last said (配对码 ABC-DEF,
+// 已断开, …).
+type Joined struct {
+	URL       string `json:"url"`
+	Host      string `json:"host"`
+	Connected bool   `json:"connected"`
+	Status    string `json:"status,omitempty"`
+}
+
+// NewJoined is POST /v1/internal/joined: the Iridium to join (its address).
+type NewJoined struct {
+	Address string `json:"address"`
+}
+
+// JoinCode is POST /v1/internal/computers/code: a code for one computer to join as the caller's
+// own (PairRequest.JoinCode), once, till ExpiresAt.
+type JoinCode struct {
+	Code      string `json:"code"`
+	ExpiresAt int64  `json:"expiresAt"`
 }
 
 // PairState is how a pairing request stands (GET /v1/internal/pair/{request}): pending, allowed (with the

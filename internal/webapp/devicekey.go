@@ -184,7 +184,8 @@ func (w *Web) apiRenew(rw http.ResponseWriter, r *http.Request, key string) {
 	// Expired: 续期, on this device (its key proved), with the authenticator alone.
 	cred := w.st.creds[s.Login]
 	locked := now.Before(s.RenewLockedUntil)
-	reply := renewReply{Code: "expired", Name: info.Name, Renew: len(cred.TOTP) > 0 && !locked, Locked: locked && len(cred.TOTP) > 0}
+	// A terminal's login (ViaCLI) is not renewed: it logs in again (ir login).
+	reply := renewReply{Code: "expired", Name: info.Name, Renew: len(cred.TOTP) > 0 && !locked && s.Via != ViaCLI, Locked: locked && len(cred.TOTP) > 0}
 	if req.Code == "" || !reply.Renew {
 		w.mu.Unlock()
 		writeJSON(rw, http.StatusForbidden, reply)

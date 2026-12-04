@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -66,14 +67,28 @@ func TestPairMain(t *testing.T) {
 	}
 }
 
-// ir join asks as a computer: its system, agents, home and computer's hash (decision 17: its home
-// is its scope; one on the host carries no agents).
+// A computer asks as one: its system, agents, home and computer's hash (decision 17: its home is
+// its scope; one on the host carries no agents). By a card when an agent asked for the join; by
+// a join code with no card, the code spent once answered, taken or not; with neither, nothing is
+// asked at all.
 func TestPairComputer(t *testing.T) {
+	pairPoll = 10 * time.Millisecond
 	var asked api.PairRequest
+	posts, bad := 0, false
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodPost {
+			posts++
+			asked = api.PairRequest{}
 			json.NewDecoder(r.Body).Decode(&asked)
-			json.NewEncoder(w).Encode(api.Pairing{Code: "1234", Request: "r1"})
+			switch {
+			case bad:
+				w.WriteHeader(http.StatusForbidden)
+				json.NewEncoder(w).Encode(api.Error{Code: "bad_code", Message: "used"})
+			case asked.JoinCode != "":
+				json.NewEncoder(w).Encode(api.Pairing{Request: "r2"})
+			default:
+				json.NewEncoder(w).Encode(api.Pairing{Code: "1234", Request: "r1"})
+			}
 			return
 		}
 		json.NewEncoder(w).Encode(api.PairState{Status: "allowed", Token: "ir_x"})
@@ -81,12 +96,35 @@ func TestPairComputer(t *testing.T) {
 	defer srv.Close()
 	var out bytes.Buffer
 	o := Options{URL: srv.URL, Name: "pc", Out: &out, Logf: t.Logf, Agents: []wire.AgentInfo{{Agent: "dsh", Version: "1"}}}
-	if _, err := o.pair(context.Background()); err != nil {
-		t.Fatal(err)
+	if _, err := o.pair(context.Background()); !errors.Is(err, ErrNoCode) || posts != 0 {
+		t.Fatalf("no code, no card: %v, %d asked", err, posts)
+	}
+	o.Card = true
+	if tok, err := o.pair(context.Background()); err != nil || tok != "ir_x" {
+		t.Fatal(tok, err)
 	}
 	home, _ := os.UserHomeDir()
-	if asked.Type != "computer" || asked.Home != home || asked.MachineID == "" || len(asked.Agents) != 1 || asked.Wants != nil {
+	if asked.Type != "computer" || asked.Home != home || asked.MachineID == "" || len(asked.Agents) != 1 || asked.Wants != nil || asked.JoinCode != "" {
 		t.Fatalf("asked as %+v", asked)
+	}
+	if !strings.Contains(out.String(), "1234") {
+		t.Fatalf("the card's code not said: %q", out.String())
+	}
+	// By a join code: sent, nothing to match said, the code spent.
+	out.Reset()
+	done := 0
+	o = Options{URL: srv.URL, Name: "pc", Out: &out, Logf: t.Logf, Agents: []wire.AgentInfo{}, Code: "THECODE", CodeDone: func() { done++ }}
+	if tok, err := o.pair(context.Background()); err != nil || tok != "ir_x" {
+		t.Fatal(tok, err)
+	}
+	if asked.JoinCode != "THECODE" || done != 1 || o.Code != "" || strings.Contains(out.String(), "配对码") {
+		t.Fatalf("by a code: asked %q, done %d, left %q, said %q", asked.JoinCode, done, o.Code, out.String())
+	}
+	// A code that is none: told so, spent all the same, no card raised in its place.
+	bad, o.Code = true, "USED"
+	before := posts
+	if _, err := o.pair(context.Background()); !errors.Is(err, ErrBadCode) || done != 2 || o.Code != "" || posts != before+1 {
+		t.Fatalf("a bad code: %v, done %d, left %q, asked %d", err, done, o.Code, posts-before)
 	}
 }
 

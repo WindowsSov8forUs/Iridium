@@ -18,7 +18,7 @@ import {
   Trash2,
   type LucideIcon } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { ApiError, api } from "./api/client";
+import { ApiError, api, queryClient } from "./api/client";
 import type {
   App,
   Computer,
@@ -28,6 +28,7 @@ import type {
   Passkey,
   SetOwner } from "./api/types.gen";
 import { CardFrame, CardHead, MainKey, SecondKey } from "./card";
+import { useApps } from "./data";
 import { t, useLang } from "./i18n";
 import { Code } from "./chat/hl";
 import { Segmented } from "./me";
@@ -36,7 +37,7 @@ import { ItemRow } from "./itemrow";
 import { SecretHere } from "./secret";
 import { Group, Item } from "./rows";
 import { errText, toast, toasts } from "./toast";
-import { agentName, AGENTS as AGENT_MARKS, ago, CopyKey, IconKey, Logo, own, Switch, Tip, useLongPress, useMenuAt, usePointAnchor, intoView, SureKey, MenuPortal, MENU_ROW } from "./ui";
+import { AGENTS as AGENT_MARKS, ago, CopyKey, IconKey, own, Switch, Tip, useLongPress, useMenuAt, usePointAnchor, intoView, SureKey, MenuPortal, MENU_ROW } from "./ui";
 import { MenuItems, type MenuItem } from "./sidebar";
 
 export const systems: Record<string, string> = {
@@ -75,26 +76,10 @@ export const ofWeb = (l: Login) => !l.app || l.app === "ir_web";
 /** A computer's system, as its join line is written: macOS and Linux one (sh), Windows another. */
 export type JoinOS = "unix" | "win";
 
-/** What the computer is asked (ir's options, docs/exec.md "安装"): kept running as its service
- *  (ir start, else ir serve in that terminal), command lines, only some agents (none given: all),
- *  only some folders ("": all), the downloads through this Iridium (proxy) and not GitHub. */
-export type JoinTerms = {
-  keep?: boolean;
-  shell?: boolean;
-  agents?: string[];
-  roots?: string;
-  proxy?: boolean;
-};
-
-/** ir's words for joining at: an executor only (--no-server), with the terms. */
-export function joinArgs(at: string, j: JoinTerms): string[] {
-  const a = [j.keep ? "start" : "serve", "--no-server", "--join", at];
-  if (j.shell === false) a.push("--no-shell");
-  if (j.agents?.length) a.push("--agents", j.agents.join(","));
-  const roots = j.roots?.trim();
-  if (roots) a.push("--roots", roots);
-  if (j.proxy) a.push("--proxy");
-  return a;
+/** ir's words for joining at with a join code (docs/exec.md "接入码"): the one entry the line
+ *  ends in; proxy: the downloads through this Iridium, not GitHub. */
+export function joinArgs(at: string, code: string, proxy = false): string[] {
+  return ["computer", at, code, ...(proxy ? ["--proxy"] : [])];
 }
 
 /** A word of sh or PowerShell: as it is when it is plain, else in single quotes. */
@@ -134,43 +119,44 @@ export function installLine(
     : `curl -fsSL ${url} | sh -s -- ${rest}`;
 }
 
-/** The line for a computer that has ir: kept running, ir join (to its service); else ir serve. */
-export function irLine(os: JoinOS, at: string, j: JoinTerms): string {
-  const a = joinArgs(at, j);
-  const words = j.keep ? ["join", ...a.slice(3)] : a;
-  return ["ir", ...words].map((w) => word(os, w)).join(" ");
+/** The line for a computer that has ir. */
+export function irLine(os: JoinOS, at: string, code: string, proxy = false): string {
+  return ["ir", ...joinArgs(at, code, proxy)].map((w) => word(os, w)).join(" ");
 }
 
-/** The 电脑 group's +, a page: the lines to run on a computer, for its system, and what they ask of
- *  that computer, one switch a row (docs/前端设计规范.md "设置"): kept running, command lines, each
- *  agent, the folders, downloads through this Iridium. Under them two lines, each with its copy key
- *  in its title's row, one line high, scrolled sideways (to its end at first): for a computer
- *  without ir (the install script, then ir) and for one with it. */
+/** A join code of this Iridium for the caller (POST /v1/internal/computers/code): asked for
+ *  ahead of the page that shows it (joinCodeAhead), again before it runs out, and once it was
+ *  used (a computer came). */
+export const joinCodeQ = { queryKey: ["joincode"], queryFn: () => api.joinCode(), staleTime: 8 * 60_000, refetchInterval: 8 * 60_000, gcTime: 8 * 60_000 };
+export const joinCodeAhead = () => void queryClient.prefetchQuery(joinCodeQ);
+
+/** 添加电脑, a page: the line to run on the computer, for its system; in it a code made for who
+ *  reads this, by which that computer is theirs at once (kumo, 2026-12-04: no options, no
+ *  pairing card). Two lines, each with its copy key in its title's row, one line high, scrolled
+ *  sideways (to its end at first): for a computer without ir (the install script, then ir) and
+ *  for one with it. What that computer may do is set on its own detail afterwards. */
 export function AddComputer({ onBack }: { onBack: () => void }) {
+  const qc = useQueryClient();
   const [os, setOs] = useState<JoinOS>(
     /Win/.test(navigator.platform) ? "win" : "unix",
   );
-  const [keep, setKeep] = useState(true);
-  const [shell, setShell] = useState(true);
   const [proxy, setProxy] = useState(false);
-  const [off, setOff] = useState<string[]>([]);
-  const [roots, setRoots] = useState("");
   const at = location.origin;
+  const code = useQuery(joinCodeQ).data?.code ?? "";
+  // A computer came (or went): the code may be spent, a new one for the next.
+  const n = useApps().data?.apps.length;
+  const was = useRef(n);
+  useEffect(() => {
+    if (was.current !== undefined && n !== undefined && n !== was.current) void qc.invalidateQueries({ queryKey: ["joincode"] });
+    was.current = n;
+  }, [n, qc]);
   const system = (v: JoinOS, label: string) => ({
     v,
     label,
     icon: <span className="px-1 text-xs">{label}</span>,
   });
-  const on = AGENT_MARKS.filter((a) => !off.includes(a));
-  const terms: JoinTerms = {
-    keep,
-    shell,
-    agents: off.length ? on : undefined,
-    roots,
-    proxy,
-  };
-  const line = installLine(os, at, joinArgs(at, terms), proxy);
-  const has = irLine(os, at, terms);
+  const line = installLine(os, at, joinArgs(at, code, proxy), proxy);
+  const has = irLine(os, at, code, proxy);
   return (
     <Page
       title={t("apps.addComputer")}
@@ -184,43 +170,6 @@ export function AddComputer({ onBack }: { onBack: () => void }) {
         items={[system("unix", "macOS / Linux"), system("win", "Windows")]}
       />
       <div className="flex flex-col">
-        <Item label={t("apps.joinKeep")}>
-          <Switch label={t("apps.joinKeep")} on={keep} onChange={setKeep} />
-        </Item>
-        <Item label={t("apps.joinShell")}>
-          <Switch label={t("apps.joinShell")} on={shell} onChange={setShell} />
-        </Item>
-        {AGENT_MARKS.map((a) => (
-          <Item
-            key={a}
-            label={
-              <span className="flex items-center gap-2">
-                <Logo agent={a} size={14} />
-                {agentName(a)}
-              </span>
-            }
-          >
-            <Switch
-              label={agentName(a)}
-              on={!off.includes(a)}
-              // One stays on: none would be every one.
-              disabled={on.length === 1 && !off.includes(a)}
-              onChange={(v) =>
-                setOff((o) => (v ? o.filter((x) => x !== a) : [...o, a]))
-              }
-            />
-          </Item>
-        ))}
-        <Item label={t("apps.joinFolders")}>
-          <input
-            value={roots}
-            onChange={(e) => setRoots(e.target.value)}
-            placeholder={t("apps.joinFoldersAll")}
-            spellCheck={false}
-            autoCapitalize="off"
-            className="no-ring h-8 w-48 min-w-0 rounded-md bg-fill px-2.5 font-mono text-xs placeholder:font-sans placeholder:text-ink-3"
-          />
-        </Item>
         <Item label={t("apps.joinProxy")}>
           <Switch label={t("apps.joinProxy")} on={proxy} onChange={setProxy} />
         </Item>

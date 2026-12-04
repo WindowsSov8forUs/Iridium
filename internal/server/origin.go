@@ -385,8 +385,8 @@ func (s *Server) TurnFor(id, input string) string {
 }
 
 // Owner is the ID usage of session id's turn is counted to: its origin's, and the app it came by
-// (session.Options.Owner): a computer's TOKEN speaking as its owner, that computer (the owner's
-// login counted); an app's login, that app, the login counted as "<app>/<login>" (usageLogin).
+// (session.Options.Owner): an app's login, that app, the login counted as "<app>/<login>"
+// (usageLogin).
 func (s *Server) Owner(id string) (who, via string) {
 	if s == nil {
 		return "", ""
@@ -398,10 +398,7 @@ func (s *Server) Owner(id string) (who, via string) {
 	if o.Login == unknownOrigin {
 		return s.st.Opener(id), "" // counted to who opened it, as before
 	}
-	switch {
-	case o.Via != "":
-		return o.ID(), o.Via
-	case !o.Web() && !o.Host() && o.Login != "":
+	if !o.Web() && !o.Host() && o.Login != "" {
 		return usageLogin(o.App, o.Login), o.App
 	}
 	return o.ID(), ""

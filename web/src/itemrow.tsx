@@ -33,7 +33,7 @@ export function ItemRow({ id, face, name, line, end, faded, onClick, extra }: { 
 }
 
 /** The + of a list in a login's detail: a faint row, its face a + on a disc. */
-export function AddItemRow({ id, label, onClick }: { id: string; label: string; onClick: () => void }) {
-  return <ItemRow id={id} face={<Disc faint><Plus size={20} /></Disc>} name={<span className="text-ink-3">{label}</span>} onClick={onClick} />;
+export function AddItemRow({ id, label, onClick, extra }: { id: string; label: string; onClick: () => void; extra?: Record<string, unknown> }) {
+  return <ItemRow id={id} face={<Disc faint><Plus size={20} /></Disc>} name={<span className="text-ink-3">{label}</span>} onClick={onClick} extra={extra} />;
 }
 

@@ -50,6 +50,13 @@ func run(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "ir cli: for a terminal\n%s", chatUsage)
 		return 2
 	}
+	// ir login, ir logout: this terminal's own login at another Iridium (login.go).
+	switch args[0] {
+	case "login":
+		return loginCmd(args[1:], stdout, stderr)
+	case "logout":
+		return logoutCmd(args[1:], stdout, stderr)
+	}
 	if admin, ok := adminCommands[args[0]]; ok { // admin.go
 		e, err := detect()
 		if err != nil {

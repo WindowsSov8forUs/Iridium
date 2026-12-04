@@ -3,7 +3,6 @@ package join
 import (
 	"bytes"
 	"fmt"
-	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -106,28 +105,4 @@ func oldComputer(goos string) string {
 		return ""
 	}
 	return filepath.Join(home, ".local", "bin", "ir-computer")
-}
-
-// leftover is a run by an old entry (--resident: an updated iridium's ir join): it removes the
-// entry and ends cleanly (an entry starts it again only after a failure), so it is not started
-// again.
-func (p Program) leftover(args []string, stdout, stderr io.Writer) int {
-	var u string
-	for _, a := range args {
-		if !strings.HasPrefix(a, "-") {
-			u = a
-			break
-		}
-	}
-	addr, err := Address(u)
-	if err != nil {
-		fmt.Fprintf(stderr, "%s: %v\n", p.Name, err)
-		return 0
-	}
-	o := Options{URL: addr, Out: stdout, Prog: p}
-	if _, err := removeEntry(runtime.GOOS, o.oldName(), sysRun, false); err != nil {
-		fmt.Fprintf(stderr, "%s: %v\n", p.Name, err)
-	}
-	fmt.Fprintf(stdout, "%s: 不再登录时运行，需要时在终端里运行 %s\n", p.Name, o.again())
-	return 0
 }

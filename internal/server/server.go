@@ -86,6 +86,8 @@ type Server struct {
 	Tunnel *public.Tunnel
 	// Flow turns the public address on (internal/public); nil: not here.
 	Flow *public.Flow
+	// Joins is this computer as a computer of other Iridiums (joined.go); nil: it joins none.
+	Joins Joins
 	// Prices, if set, prices the usage the agents gave no cost (GET /v1/internal/usage).
 	Prices *pricing.Catalog
 
@@ -98,6 +100,7 @@ type Server struct {
 	asks     *needs     // what waits for a person (needs.go)
 	more     *moreNeeds // asks' first sightings (needs_more.go)
 	pairs    *pairs     // apps asking to pair (pairing.go)
+	joins    *joinCodes // codes by which a computer joins as a person's own (joincode.go)
 	vault    *vault     // the credentials' masks and allowed uses (routes_secrets.go)
 
 	// Home is the home folder here, where the scratch folder is (places.go scratchAt); "": the
@@ -190,6 +193,7 @@ func New(cfg config.Config, m *session.Manager, h *hub.Hub, logf func(string, ..
 	h.Set("voice", map[string][]voice.Member{})
 	s.asks = newNeeds(h)
 	s.pairs = newPairs()
+	s.joins = newJoinCodes()
 	s.vault = newVault()
 	s.openLinks()
 	s.reloadSecrets()
@@ -328,6 +332,7 @@ func (s *Server) Handler(local bool) http.Handler {
 	s.sessionRoutes(mux)
 	s.channelRoutes(mux) // channels.go
 	s.linkRoutes(mux)    // links.go
+	s.joinedRoutes(mux)  // joined.go
 	s.voiceRoutes(mux)
 	mux.HandleFunc("GET /v1/internal/exec", s.execConnect)
 	s.pairRoutes(mux)

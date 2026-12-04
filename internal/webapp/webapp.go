@@ -58,6 +58,10 @@ const (
 	ViaDevice  = "device"  // 添加设备: another device of the login allowed it (applogin.go)
 	ViaPasskey = "passkey" // 通行密钥
 	ViaRenew   = "renew"   // 续期: an expired one renewed on the same device with the authenticator
+	// 命令行: ir at a terminal (ir login), allowed by another device of the login as 添加设备 is.
+	// Its key lies in a file there, where what runs on that computer reads it too: it is let to
+	// what the chat uses alone (Config.Chat), allows no device and is not renewed by a code.
+	ViaCLI = "cli"
 
 	// Headers ir_web speaks for a login with (Satori's), set on every browser request it forwards.
 	HeaderPlatform = "Satori-Platform"
@@ -114,6 +118,8 @@ type Config struct {
 
 	// Open says which requests pass with no login, as no one (gate.Config.Open's).
 	Open func(*http.Request) bool
+	// Chat says which requests a terminal's login (ViaCLI) may make: what the chat uses. nil: none.
+	Chat func(*http.Request) bool
 
 	// LocalWindow is no longer read: the window is this machine's with its cookie (localwindow.go;
 	// otae-c, 2026-11-30, 2026-12-01; docs/public.md "本机窗口"). Was: with a public origin, a request to a loopback name from a loopback peer that
@@ -454,6 +460,8 @@ func (w *Web) Handler(core, app http.Handler) http.Handler {
 		}
 		sess, until, ok := w.identifyCookie(r, w.now())
 		switch {
+		case ok && !crossSite && sess.Via == ViaCLI && !(toCore(r.URL.Path) && w.cfg.Chat != nil && w.cfg.Chat(r)):
+			writeJSON(rw, http.StatusForbidden, apiError{"no_permission"})
 		case ok && !crossSite:
 			r = stripped(r)
 			r.Header.Set("Authorization", "Bearer "+w.cfg.Token)

@@ -41,6 +41,11 @@ type Server struct {
 	Proxy bool `json:"proxy,omitempty"`
 	// AlwaysAllow: what this Iridium asks for here is allowed, not asked (the panel's 以后都允许).
 	AlwaysAllow bool `json:"alwaysAllow,omitempty"`
+	// Code: a join code of this Iridium, to come in by (the line its page gave, or its page in
+	// the app's window, logged in): used once, then gone from here. Card: with no code, it pairs
+	// by a card a person there allows (an agent here asked to join it).
+	Code string `json:"code,omitempty"`
+	Card bool   `json:"card,omitempty"`
 }
 
 // Config is the app's own, kept on this computer: what it joins and how. What an Iridium may do

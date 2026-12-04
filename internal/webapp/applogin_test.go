@@ -255,3 +255,75 @@ func TestAppLoginDeniedAndExpired(t *testing.T) {
 		wantStatus(t, h.do(req{method: "POST", path: "/_ir/api/app/start", noCookie: true, body: body}), http.StatusBadRequest)
 	}
 }
+
+// 命令行: ir at a terminal asks as the desktop app does (cli); allowed, its device's login is
+// bound to its key, is let to what the chat uses alone, and allows no device.
+func TestCLILogin(t *testing.T) {
+	h := newHarness(t, testOrigin)
+	h.w.cfg.Chat = func(r *http.Request) bool { return r.URL.Path == "/v1/internal/whoami" }
+	wantStatus(t, h.join(nil, h.setupToken(), ptr("Kumo")), http.StatusOK)
+	me, _ := h.whoami()
+	browser := h.cookie
+
+	ask := func(secret string) appPollReply {
+		t.Helper()
+		v := sha256.Sum256([]byte(secret))
+		w := h.do(req{method: "POST", path: "/_ir/api/app/start", noCookie: true, header: map[string]string{"Origin": "", "Sec-Fetch-Site": ""},
+			body: appStartRequest{Name: "box", CLI: true, Machine: "box-hash", Verifier: base64.RawURLEncoding.EncodeToString(v[:])}})
+		wantStatus(t, w, http.StatusOK)
+		s := decode[appStartReply](t, w)
+		h.secrets = append(h.secrets, s.ID)
+		h.cookie = browser
+		if info := decode[map[string]any](t, h.do(req{method: "POST", path: "/_ir/api/app/info", body: appIDRequest{ID: s.ID}})); info["cli"] != true || info["app"] != false || info["name"] != "box" {
+			t.Fatalf("info: %v", info)
+		}
+		wantStatus(t, h.do(req{method: "POST", path: "/_ir/api/app/answer", body: appIDRequest{ID: s.ID, Allow: true}}), http.StatusOK)
+		p, _ := h.pollApp(s.ID, secret)
+		if p.Status != "allowed" || p.Ticket == "" {
+			t.Fatalf("poll: %+v", p)
+		}
+		h.secrets = append(h.secrets, p.Ticket)
+		h.cookie = ""
+		return p
+	}
+	// No key, no login: a terminal's is its key's.
+	p := ask("one")
+	wantStatus(t, h.do(req{method: "POST", path: "/_ir/api/app/finish", body: appFinishRequest{Ticket: p.Ticket}}), http.StatusBadRequest)
+	if h.cookie != "" {
+		t.Fatal("a terminal's login with no key")
+	}
+	p = ask("two")
+	cli := newDevice(t)
+	w := h.do(req{method: "POST", path: "/_ir/api/app/finish", body: appFinishRequest{Ticket: p.Ticket, Key: cli.pub}})
+	wantStatus(t, w, http.StatusOK)
+	cli.id = decode[map[string]any](t, w)["device"].(string)
+	if d := h.w.Devices(me.Login, ""); len(d) != 2 || !slices.ContainsFunc(d, func(x DeviceInfo) bool {
+		return x.ID == cli.id && x.Via == ViaCLI && !x.App && x.Platform == "box · ir"
+	}) {
+		t.Fatalf("devices: %+v", d)
+	}
+	if h.w.AppOn("box-hash") != "" {
+		t.Fatal("a terminal's login taken for the desktop app's")
+	}
+	// What the chat uses, as the login; nothing else.
+	if got, code := h.whoami(); code != http.StatusOK || got.Login != me.Login {
+		t.Fatalf("the chat's route: %+v (%d)", got, code)
+	}
+	wantStatus(t, h.do(req{path: "/v1/internal/needs"}), http.StatusForbidden)
+	wantStatus(t, h.do(req{method: "POST", path: "/v1/internal/invites", body: map[string]any{}}), http.StatusForbidden)
+	// It allows no device.
+	v := sha256.Sum256([]byte("three"))
+	s := decode[appStartReply](t, h.do(req{method: "POST", path: "/_ir/api/app/start", noCookie: true, header: map[string]string{"Origin": "", "Sec-Fetch-Site": ""},
+		body: appStartRequest{Name: "other", CLI: true, Verifier: base64.RawURLEncoding.EncodeToString(v[:])}}))
+	wantStatus(t, h.do(req{method: "POST", path: "/_ir/api/app/answer", body: appIDRequest{ID: s.ID, Allow: true}}), http.StatusForbidden)
+	// Its key gets it the next cookie.
+	h.clock.Advance(time.Hour)
+	if _, code := h.whoami(); code != http.StatusUnauthorized {
+		t.Fatalf("its cookie after an hour: %d", code)
+	}
+	wantStatus(t, h.renew(cli, ""), http.StatusOK)
+	if _, code := h.whoami(); code != http.StatusOK {
+		t.Fatalf("after its key's proof: %d", code)
+	}
+	h.noSecretsLogged()
+}

@@ -4,7 +4,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -173,20 +172,6 @@ func TestRemoveOld(t *testing.T) {
 	ran = nil
 	if ok, _ := removeEntry("windows", o.oldName(), run, false); !ok || !slices.Equal(ran, []string{"schtasks /Query /TN iridium-join-ir.example.com", "schtasks /Delete /TN iridium-join-ir.example.com /F"}) {
 		t.Errorf("windows: %v %q", ok, ran)
-	}
-
-	// Run by the entry: removed, and it ends cleanly.
-	if runtime.GOOS == "linux" {
-		sysRun = run
-		defer func() { sysRun = runCmd }()
-		write()
-		var out, errs strings.Builder
-		if code := IRJoin.Main([]string{"https://ir.example.com", "--resident", "--state", "/s", "--headless"}, &out, &errs); code != 0 {
-			t.Fatalf("exit %d: %s", code, errs.String())
-		}
-		if _, err := os.Stat(unit); !os.IsNotExist(err) || !strings.Contains(out.String(), "ir join https://ir.example.com") {
-			t.Errorf("left: %v %q", err, out.String())
-		}
 	}
 }
 

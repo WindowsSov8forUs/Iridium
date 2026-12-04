@@ -175,6 +175,7 @@ func (s *Server) newWeb(origin string) (*webapp.Web, error) {
 		OnPasskey:    func(string) { s.terminalsChanged() },
 		OnAppDevice:  s.appLoggedIn,
 		Open:         openPath,
+		Chat:         chatRoute,
 		Logger:       s.gateLog(),
 	})
 }

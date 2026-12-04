@@ -30,6 +30,7 @@ export function ConfirmCard({ c, at: here }: { c: Need; at: string }) {
   if (c.kind === "secret_use") return <SecretUseCard c={c} />;
   if (c.kind === "app_make" || c.kind === "app_token") return <AppTokenCard c={c} />;
   if (c.kind === "machine_grant") return <MachineGrantCard c={c} />;
+  if (c.kind === "computer_join" || c.kind === "computer_leave") return <JoinedNeedCard c={c} />;
   if (isPair(c)) return <PairCard c={c} />;
   if (c.kind === "login_join") return <AppNeedCard c={c} />;
   if (c.kind === "invite") return <InviteNeedCard c={c} at={here} />;
@@ -254,6 +255,56 @@ function SecretSetCard({ c }: { c: Need }) {
 /** A computer turned down an agent's request (docs/exec.md "放开"): command lines off there, or a
  *  folder it does not serve. 放开 asks the computer, which asks the person at its terminal (y); the
  *  card waits for that answer, saying where it is given. */
+/** An agent asks that this computer join another Iridium as a computer there, or leave it
+ *  (POST, DELETE /v1/internal/joined): that Iridium's host, who asked. Allowed, the join pairs
+ *  there by a card of its own (管理 › Iridium › 已接入 says its code). */
+function JoinedNeedCard({ c }: { c: Need }) {
+  const { who, facts } = useAsked(c);
+  const [open, setOpen] = useState(false);
+  const [busy, setBusy] = useState<"allow" | "deny" | null>(null);
+  const [leaving, setLeaving] = useState(false);
+  const answer = async (allow: boolean) => {
+    setBusy(allow ? "allow" : "deny");
+    try {
+      const r = await api.answerConfirm(c.id, allow);
+      setLeaving(true);
+      if (r.state === "failed") toast(t("err.confirm"), { error: true, description: r.error });
+      else toast(allow ? t("toast.allowed") : t("toast.denied"));
+    } catch (e) {
+      toast(t("err.confirm"), { error: true, description: errText(e) });
+    } finally {
+      setBusy(null);
+    }
+  };
+  return (
+    <CardFrame label={confirmTitle(c)} leaving={leaving}>
+      <CardHead
+        icon={<ConfirmIcon c={c} size={16} />}
+        title={confirmTitle(c)}
+        tag={confirmName(c)}
+        summary={t("confirm.asked", { who })}
+        open={open}
+        setOpen={setOpen}
+        keys={
+          <>
+            <SecondKey disabled={!!busy} onClick={() => void answer(false)}>
+              {t("ask.deny")}
+            </SecondKey>
+            <MainKey busy={busy === "allow"} disabled={!!busy} onClick={() => void answer(true)}>
+              {t("confirm.allow")}
+            </MainKey>
+          </>
+        }
+      />
+      {open && (
+        <CardDetails>
+          <Facts rows={[[t("manage.endpoint"), <span className="font-mono text-xs break-all">{c.name}</span>], ...facts]} />
+        </CardDetails>
+      )}
+    </CardFrame>
+  );
+}
+
 function MachineGrantCard({ c }: { c: Need }) {
   const { who, facts } = useAsked(c);
   const [open, setOpen] = useState(false);

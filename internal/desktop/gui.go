@@ -473,6 +473,7 @@ func (u *ui) message(p *mygo.Page, msg, origin string, logf func(string, ...any)
 					s.LoggedIn, s.Name, s.Avatar = true, me.Name, smallFace(me.Avatar)
 				}
 			})
+			u.redraw()
 		}
 	case "home":
 		// The app's key of a page that does not know of the rail (one from before): 本机与授权.
@@ -492,10 +493,34 @@ func (u *ui) message(p *mygo.Page, msg, origin string, logf func(string, ...any)
 			}()
 		}
 	case "hello":
+		// arg: what the page can do. One from before cannot get the app a join code: this computer
+		// pairs with that Iridium by a card there, as it did.
+		if s := c.server(server); s != nil && wantsCode(*s) && !strings.Contains(arg, canJoinCode) {
+			c, _ = updateConfig(func(c *Config) {
+				if e := c.server(server); e != nil {
+					e.Card = true
+				}
+			})
+		}
 		reply(p, u.hello(c, server))
 		reply(p, u.favsPayload(c, server))
 		if a := u.partOf(server, p); a["assemble"].(map[string]any)["part"] != "" {
 			reply(p, a)
+		}
+	case "joincode":
+		// The page, logged in there, got its login a join code (POST internal/computers/code):
+		// this computer comes in as that login's own, nobody asked (kumo, 2026-12-04). The code is
+		// that Iridium's own to give and to take; whether this computer joins it at all stays the
+		// person's here: only while its join, turned on here, has nothing to come in by.
+		if s := c.server(server); s != nil && wantsCode(*s) && joinCodeLike(arg) {
+			if c, err := updateConfig(func(c *Config) {
+				if e := c.server(server); e != nil {
+					e.Code = arg
+				}
+			}); err == nil {
+				u.joins.Sync(c)
+				u.redraw()
+			}
 		}
 	case "switch":
 		for _, s := range c.Servers {
@@ -863,7 +888,9 @@ func (u *ui) hello(c Config, server string) map[string]any {
 			roots = []string{}
 		}
 		list = append(list, map[string]any{"url": s.URL, "host": hostOf(s.URL), "current": s.URL == server, "local": s.Local,
-			"joined": !s.Off && !s.Local, "status": status, "shell": !s.NoShell, "roots": roots, "agents": agents})
+			"joined": !s.Off && !s.Local, "status": status, "shell": !s.NoShell, "roots": roots, "agents": agents,
+			// wants: its join is on with nothing to come in by; its page gets it a join code.
+			"wants": wantsCode(s)})
 	}
 	title := ""
 	if s := c.server(server); s != nil {
@@ -1104,6 +1131,7 @@ func (u *ui) redraw() {
 		st := u.pageState(c)
 		reply(u.homePage(), st)
 		u.railRefresh()
+		u.codeWanted()
 		t1 := time.Now()
 		u.drawMenu(c)
 		if d := time.Since(t1); d > 30*time.Millisecond {

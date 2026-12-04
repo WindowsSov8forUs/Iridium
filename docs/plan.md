@@ -110,7 +110,7 @@ ir run [--secret 名,…] -- 命令 …
 ir apps [logins [应用]] | rename <应用> <新名> | rm <应用>   应用和登录；登录写 应用/登录
 ir needs | allow <id> | deny <id>   等人决定的事：应用接入、更新配对、应用变更、登录加入…
 ir invite [名字]             网页的一次性邀请链接
-ir join <地址> [--shell]     把这台电脑接入另一个 Iridium（执行端），对方核对配对码后允许
+ir login <地址> | logout <地址>   终端里的 ir（聊天）登录另一个 Iridium：那边已登录的设备核对代码后允许
 ir pair [地址] --name 名字 --into 文件|--env 文件:变量 [--login ID]   替程序申请接入（连同登录，默认 bot），允许后 TOKEN 写进文件，不打印；不给地址是本机
 ir profile <名字> [--name 新名] [--avatar 图片] [--device computer|laptop|phone|none]
 ```
@@ -224,15 +224,15 @@ ir run [--secret 名,…] -- 命令 …   {{名}}、{{file:名}} 换进参数，
 
 - Web Push 整个删掉（kumo，2026-11-26）：没有总开关、默认事件、工作区/文件夹/会话的通知菜单，service worker 不再收推送；库里的 `push_subscriptions`、`push_rules` 两张表留着不读。网页自己也不弹通知；未读点、标题数字、图标角标照旧。
 - 应用的接口是 **Satori with ir**（`docs/satori.md`）：会话是 channel，文件夹组是 guild，登录是 login。Iridium 自己的接口在 `/v1/internal/*`（`docs/api.md`）。
-- 官方应用（`ir join`、dsh 插件）的安装命令在各自的文档里（`docs/exec.md`）；Iridium 不下载、不运行。
+- 官方应用（电脑接入、dsh 插件）的安装命令在各自的文档里（`docs/exec.md`）；Iridium 不下载、不运行。
 
 ## 别的机器
 
-- 别的机器的 agent 由那台机器自己的 Iridium 驱动，经服务端连接进这边的频道；执行端以后只管文件和终端（kumo，2026-12-04，取代 2026-11-08 的“不做节点、不做两个 Iridium 之间对等互用”）。服务端连接见 `docs/link.md`，执行端见 `docs/exec.md`（dsh 插件、`ir join`）。
-- 接入单向：那台机器跑 `ir join <地址>` 申请，这边核对配对码后允许。主机上的应用不带 Agent（主机的 agent 只归主机）。
+- 别的机器的 agent 由那台机器自己的 Iridium 驱动，经服务端连接进这边的频道；执行端以后只管文件和终端（kumo，2026-12-04，取代 2026-11-08 的“不做节点、不做两个 Iridium 之间对等互用”）。服务端连接见 `docs/link.md`，执行端见 `docs/exec.md`（dsh 插件、接入码）。
+- 接入单向，电脑归个人（kumo，2026-12-04）：人在这边的网页拿带接入码的一行，在那台机器上跑，电脑直接归他；桌面应用登录即接入；agent 申请的走两边的请求卡。主机上的应用不带 Agent（主机的 agent 只归主机）。见 `docs/exec.md`“接入码”。
 - 第三方插件不进核心（用户，2026-11-09）：OMD（oh-my-dsh）这类 DSH Desktop 插件，Iridium 只收 dsh 插件经 `held.*` 给的通用数据（附加功能：开关、可用与否、名字、选项），不写认识它们的代码；翻译放在 dsh 插件的可选子插件里（`adapters/omd.js`），有那个插件才启用。见 `docs/exec.md`“附加功能”。
 - `ir` 认位置 `应用名:路径`：`ir new <agent> <位置>`、`ir sh`、`ir cp`；列目录 `ir api internal/files path==… machine==<机器>`。`ir sh` 经执行端的 `run`，老执行端退回 hold 方式。
-- 平台（用户，2026-11-08）：Linux、Mac 发布完整的 Iridium，也能 `ir join`；Windows 版不再发布，Windows 用 dsh 插件接入（`ir join` 的 Windows 代码留着，要的人自己构建）。不做代码签名和公证：命令行下载、`iridium push`、自更新都不经浏览器，不会被 Gatekeeper 拦；Mac arm64 要的 ad-hoc 签名 Go 链接时自带。Mac 上服务用 launchd，holder 各有一个监管进程（见 `deploy.md` “macOS”）。
+- 平台（用户，2026-11-08）：Linux、Mac 发布完整的 Iridium，也能当电脑接入；Windows 版不再发布，Windows 用 dsh 插件接入（接入的 Windows 代码留着，要的人自己构建）。不做代码签名和公证：命令行下载、`iridium push`、自更新都不经浏览器，不会被 Gatekeeper 拦；Mac arm64 要的 ad-hoc 签名 Go 链接时自带。Mac 上服务用 launchd，holder 各有一个监管进程（见 `deploy.md` “macOS”）。
 - 用户要用的都在这一个二进制里（2026-11-06）：`iridium install`、`ir update`、`ir public`，以及 `iridium push <用户@主机>`（经 ssh 把自己装到另一个账号或机器、或换成新版）和 `iridium node new <账号>`（在本机建账号、装一个 Iridium，sudo 一次）。脚本只给从源码构建的开发者用。
 
 ## 文件传输（网页、Bot、`ir` 共用）
