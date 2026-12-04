@@ -344,6 +344,7 @@ export const zh = {
   "work.thinking": "思考中",
   "work.agents": "已派出 {n} 个子代理",
   "work.agentSent": "已派出 1 个子代理",
+  "work.steps": "{n} 步",
   "work.bgShell": "后台命令",
   "bar.think": "思考中",
   "bar.write": "输出中",

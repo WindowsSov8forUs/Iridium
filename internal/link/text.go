@@ -119,3 +119,24 @@ func toB(els []satori.Element) []satori.Element {
 	}
 	return out
 }
+
+// ToBLive is ToB for a message as it is now: its words, the work it carries as B is told it (an
+// <iridium:work> with its steps, tool and times; where they are in the agent's record here is
+// not B's to know) or "", and whether that work goes on.
+func ToBLive(content string) (words, work string, running bool) {
+	els := satori.Parse(content)
+	for _, e := range els {
+		if e.Type != satori.Adapter+":work" {
+			continue
+		}
+		kv := []string{"steps", e.Attr("steps")}
+		running = e.Attr("running") == "true"
+		for _, k := range []string{"running", "tool", "agents", "at", "ms"} {
+			if v := e.Attr(k); v != "" {
+				kv = append(kv, k, v)
+			}
+		}
+		work = satori.String([]satori.Element{satori.Tag(satori.Adapter+":work", kv)})
+	}
+	return strings.TrimSpace(satori.String(toB(els))), work, running
+}

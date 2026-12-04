@@ -671,7 +671,13 @@ func (s *Server) sendAs(ctx context.Context, c caller, from, id string, req api.
 		if tag := s.m.SourceTag(from); tag != "" {
 			u.Name = tag // the name the agent sees it under
 		}
-		seq = s.sat.Input(st.Session, req.ID, rawText, u, c.ID(), channel.Data{Device: s.deviceOfCaller(c), Quote: quote, Files: s.files.Refs(id, req.Attachments)})
+		of := channel.Data{Device: s.deviceOfCaller(c), Quote: quote, Files: s.files.Refs(id, req.Attachments)}
+		if req.Twin != 0 {
+			seq = s.sat.SettleInput(st.Session, req.Twin, req.ID, rawText, c.ID(), of)
+		}
+		if seq == 0 {
+			seq = s.sat.Input(st.Session, req.ID, rawText, u, c.ID(), of)
+		}
 	}
 	named := s.names(id, seq, rawText, readerOf(c)) // the logins it names (ats.go)
 	s.noteInput(id, req.ID, by)

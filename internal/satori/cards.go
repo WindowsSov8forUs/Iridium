@@ -350,6 +350,14 @@ func (s *Service) serveInternal(w http.ResponseWriter, r *http.Request, name str
 		reply(w, http.StatusOK, struct{}{})
 		return
 	}
+	if rest, ok := strings.CutPrefix(req.ID, "far:"); ok {
+		if err := s.pressFar(c, rest, req.Message); err != nil {
+			s.fail(w, err)
+			return
+		}
+		reply(w, http.StatusOK, struct{}{})
+		return
+	}
 	if !strings.Contains(req.ID, "#") {
 		// A card answered whole.
 		id := cardSession(req.ID)

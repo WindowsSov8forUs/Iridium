@@ -506,6 +506,9 @@ type Send struct {
 	// Quote: the number of the channel's message it answers (Satori's <quote id/>). It calls no
 	// one: the agents its words name are given it.
 	Quote int64 `json:"quote,omitempty"`
+	// Twin: the message of the channel these words are already, written there as they came by
+	// an app's login (not of the JSON; satori applive.go): the one sent, no other made.
+	Twin int64 `json:"-"`
 }
 
 type SendReply struct {

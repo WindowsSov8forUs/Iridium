@@ -344,6 +344,7 @@ export const en: Dict = {
   "work.thinking": "Thinking",
   "work.agents": "{n} subagents sent",
   "work.agentSent": "1 subagent sent",
+  "work.steps": "{n} steps",
   "work.bgShell": "Background command",
   "bar.think": "Thinking",
   "bar.write": "Writing",

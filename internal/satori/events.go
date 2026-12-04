@@ -510,19 +510,20 @@ func (s *Service) hears(c Caller, e entry) bool {
 	return !ok || m.Member(c, e.session)
 }
 
-// Follow tells f, in order, each event kept after sn that a connection taking messages whole
-// (not Identify.Live) would carry, of any session, as it was kept: no login's view of it, its
-// files left out. In process, till ctx ends: what the server's own parts hear the channels by
-// (internal/link), not dialing its own socket. f is called from Follow's goroutine alone.
-func (s *Service) Follow(ctx context.Context, sn int64, f func(sn int64, session string, ev Event)) {
+// Follow tells f, in order, each event kept after sn that a connection taking messages live
+// (Identify.Live) would carry, of any session, as it was kept: no login's view of it, its files
+// left out; passing: one of a message as it changes (not kept: another follows). In process,
+// till ctx ends: what the server's own parts hear the channels by (internal/link), not dialing
+// its own socket. f is called from Follow's goroutine alone.
+func (s *Service) Follow(ctx context.Context, sn int64, f func(sn int64, session string, ev Event, passing bool)) {
 	for ctx.Err() == nil {
 		es, wake := s.out.after(sn)
 		for _, e := range es {
 			sn = max(sn, e.sn)
-			if e.to == toLive || e.app != "" || e.passing {
+			if e.to == toWhole || e.app != "" {
 				continue
 			}
-			f(e.sn, e.session, e.ev)
+			f(e.sn, e.session, e.ev, e.passing)
 		}
 		select {
 		case <-ctx.Done():
@@ -648,6 +649,10 @@ func (s *Service) serveEvents(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	go s.deliver(ctx, cancel, cn, cursor)
+	if !person(c.App) {
+		s.appUp(c.App, 1)
+		defer s.appUp(c.App, -1)
+	}
 	// WATCH: the states this stream carries now (each WATCH replaces the last).
 	stopWatch := func() {}
 	defer func() { stopWatch() }()

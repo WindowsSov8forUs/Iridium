@@ -137,7 +137,11 @@
 - 点名给应用（kumo，2026-12-02）：话里的 `@名字`（规则同 `docs/channels.md`“@nick”：独立成词，不在代码和引用行里，取最长的）给应用的连接时写成 `<at id="…" name="…"/>`：登录是它的用户 ID，agent 是 `agent:<会话>`，`@全体成员` 是 `<at type="all"/>`，`@全体Agent` 是 `<at role="agent"/>`；事件和 `message.get`/`message.list` 都是。NoneBot 的 `to_me`、Koishi 的 `session.stripped.atSelf` 据此认出点到自己。网页和主机收到的还是原文。
 - `message.create` 里的 `<message>` 各发一条（`<message forward>` 除外）；`data:` 资源存成上传的文件；`https:` 资源不下载，转成文字。
 
-## 服务端连接
+## 应用边写边发
+
+应用的登录可以发一条正在写的消息（`message.create` 带 `_data.writing`），用 `message.update` 接着写、写完，带着 `<iridium:work>`；这样的消息上的按钮（`far:<频道>:<消息>:<按钮>`）按下后作为 `interaction/button` 发给那个应用。另一个 Iridium 的 agent 就是这样出现在这边频道里的，细节在 `docs/link.md`“实时”。
+
+## Link
 
 另一个 Iridium 也是这样的应用：它连进来，把自己的 agent 作为它的登录带进这边的频道，agent 仍在它那边跑。见 `docs/link.md`。
 

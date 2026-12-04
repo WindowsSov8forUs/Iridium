@@ -9,6 +9,7 @@ import { Popover } from "@base-ui/react/popover";
 import { ChevronRight, FoldVertical, Plug } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from "react";
 import type { Block, SessionState } from "../api/types.gen";
+import { api } from "../api/client";
 import { useManages } from "../data";
 import { useCarriedPick } from "../store";
 import { t, useLang } from "../i18n";
@@ -367,6 +368,46 @@ export function WorkLine({ channel, n, session, work, did, span, may, esc }: { c
         {running && may && full && <StopKey session={session} esc={esc} />}
       </div>
       {opens && <StepList reveal={reveal} session={session} steps={all} only={only} open={open} card={card} setCard={setCard} wasOn={wasOn} clearWasOn={() => clearTimeout(wasOnTimer.current)} shut={() => toggle()} />}
+    </div>
+  );
+}
+
+/** The work a message of an agent of another Iridium carries (docs/link.md): what it is at now,
+ *  as WorkLine says it; done, how many steps and how long. Its steps are in that Iridium's
+ *  record, not here: nothing opens. */
+export function FarWork({ work: given, writing, channel, n, may }: { work?: Work; writing?: boolean; channel: string; n: number; may: boolean }) {
+  useLang();
+  // Being written with no work yet: the line is only where its stop key is.
+  const work: Work = given ?? { steps: 0, running: false, from: 0 };
+  const began = work.at ?? 0;
+  const [reached, setReached] = useState(() => !began || Date.now() - began >= REACH);
+  useEffect(() => {
+    if (reached || !work.running || work.steps) return;
+    const id = setTimeout(() => setReached(true), Math.max(0, REACH - (Date.now() - began)));
+    return () => clearTimeout(id);
+  }, [reached, began, work.running, work.steps]);
+  const going = work.running || !!writing;
+  if (!going && !work.steps) return null;
+  const idle = going && !work.steps;
+  return (
+    <div className={cn("flex min-w-0 items-center gap-1.5 text-sm text-ink-3 select-none", idle ? "h-[23px]" : "h-7 pointer-coarse:h-9")}>
+      {work.running && !work.steps && (
+        <span key={reached ? "r" : "c"} className="g-fade flex shrink-0 items-center gap-1.5">
+          {reached ? <KindIcon kind="thinking" /> : <Plug size={14} aria-hidden className="shrink-0 text-ink-3" />}
+          {reached ? t("work.thinking") : t("work.reaching")}
+        </span>
+      )}
+      {!!work.steps && work.tool && (
+        <span key={work.running ? `t${work.steps}` : "d"} className="g-fade flex min-w-0 items-center gap-1.5">
+          <KindIcon kind={kindOf(work.tool)} shell={isShell(work.tool)} />
+          {work.running && <span className="min-w-0 truncate text-ink-2">{work.tool}</span>}
+        </span>
+      )}
+      {!work.running && !!work.steps && <span className="shrink-0 tabular-nums">{t("work.steps", { n: work.steps })}</span>}
+      {!!work.agents && <span className="shrink-0 text-xs tabular-nums">{t("work.agents", { n: work.agents })}</span>}
+      {!work.running && !!work.ms && <span className="ml-auto shrink-0 pl-2 text-xs text-ink-4 tabular-nums">{tookWords(work.ms)}</span>}
+      {work.running && !!work.steps && !!work.at && <Elapsed since={work.at} />}
+      {going && may && <StopKey session={`far:${channel}:${n}`} stop={() => api.button(`far:${channel}:${n}:stop`)} />}
     </div>
   );
 }

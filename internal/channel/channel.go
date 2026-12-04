@@ -245,6 +245,9 @@ type Data struct {
 	// Work: what the agent did after saying it (or, of a KindWork, before it said anything),
 	// counted live.
 	Work *Work `json:"work,omitempty"`
+	// Far: written here live by an app's login (satori applive.go): an agent's words, of another
+	// Iridium: drawn as an agent's are, not as a person's bubble.
+	Far bool `json:"far,omitempty"`
 	// Edited: when its sender last changed its words once it was said (ms; Amend).
 	Edited int64 `json:"edited,omitempty"`
 }
@@ -327,7 +330,7 @@ func read(m store.ChannelMessage) Message {
 }
 
 func (d Data) encode() string {
-	if d.Session == "" && d.Block == "" && d.From == nil && d.To == 0 && len(d.Files) == 0 && !d.Final && !d.Sent && d.Quote == 0 && d.Card == "" && d.Activity == nil && d.Event == nil && d.Script == "" && !d.Held && !d.Writing && d.Work == nil && d.Edited == 0 {
+	if d.Session == "" && d.Block == "" && d.From == nil && d.To == 0 && len(d.Files) == 0 && !d.Final && !d.Sent && d.Quote == 0 && d.Card == "" && d.Activity == nil && d.Event == nil && d.Script == "" && !d.Held && !d.Writing && d.Work == nil && d.Edited == 0 && !d.Far {
 		return ""
 	}
 	b, _ := json.Marshal(d)

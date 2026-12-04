@@ -89,6 +89,7 @@ func (fakeLocal) Nick(string) string { return "claude" }
 func (fakeLocal) Speak(context.Context, string, string, string, string, string, string) error {
 	return nil
 }
+func (fakeLocal) Stop(context.Context, string, string, string, string) error { return nil }
 func (fakeLocal) Follow(ctx context.Context, _ int64, _ func(Said)) { <-ctx.Done() }
 func (fakeLocal) Last() int64                                       { return 7 }
 

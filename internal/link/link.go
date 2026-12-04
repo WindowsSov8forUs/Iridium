@@ -37,15 +37,20 @@ type Local interface {
 	// Speak says text in channel here as user (its ID and name at B) of app: a login of app
 	// here, made if new. id: the input's own ID, the same for the same message of B.
 	Speak(ctx context.Context, app, here, user, name, text, id string) error
-	// Follow tells f each message said in a channel here from after sn on, till ctx ends.
+	// Stop stops the turn of the agent in channel here, asked by user (its ID and name at B) of
+	// app: as that login may here.
+	Stop(ctx context.Context, app, here, user, name string) error
+	// Follow tells f each message of a channel here from after sn on, as it begins, changes and
+	// is said, till ctx ends.
 	Follow(ctx context.Context, sn int64, f func(Said))
 	// Last is the sn Follow hears from now on with.
 	Last() int64
 }
 
-// Said is a message said in a channel here, as Follow tells it: its event's sn, the channel, the
-// message's number there, who said it (Satori's user id: agent:<session> for an agent), what it
-// is (_data.kind: progress, reply, user…) and its content.
+// Said is a message of a channel here, as Follow tells it, live (as a page hears it: from when
+// it begins, as it changes): its event's sn, the channel, the message's number there, who said it
+// (Satori's user id: agent:<session> for an agent), what it is (the event's _data.kind: said or
+// work while live, progress or reply once said, user…) and its content.
 type Said struct {
 	SN      int64
 	Channel string
@@ -53,6 +58,13 @@ type Said struct {
 	Author  string
 	Kind    string
 	Content string
+	// Type: "created", "updated" (the whole of it as it is now) or "deleted". Writing: its
+	// words are still being written. Input: what it was sent as (an agent's words on their way
+	// to the channel: "t:…"). Passing: one of a message as it changes, another follows soon.
+	Type    string
+	Writing bool
+	Input   string
+	Passing bool
 }
 
 // Heartbeats.
@@ -394,6 +406,8 @@ func (m *Manager) stream(ctx context.Context, id string) (up bool, err error) {
 			}
 		case "message-created":
 			m.heard(sctx, id, ev, own)
+		case "interaction/button":
+			m.pressed(sctx, id, ev)
 		}
 		// How far it got, kept in memory; written with what it wrote, and as it stops.
 		m.change(id, false, func(l *Link) { l.SN = max(l.SN, ev.SN) })
@@ -480,6 +494,35 @@ func (m *Manager) heard(ctx context.Context, id string, ev satori.Event, own map
 		}
 		l.SN = max(l.SN, ev.SN)
 	})
+}
+
+// pressed: someone at B pressed a button of a message one of the offered logins wrote there
+// (B's internal/button "far:…"): "stop" stops that login's agent in the channel's mirror here,
+// as the one who pressed it may here.
+func (m *Manager) pressed(ctx context.Context, id string, ev satori.Event) {
+	if ev.Login == nil || ev.Login.User == nil || ev.Channel == nil || ev.Button == nil || ev.User == nil {
+		return
+	}
+	l, ok := m.get(id)
+	if !ok || l.App == "" {
+		return
+	}
+	mir := l.mirror(ev.Channel.ID, ev.Login.User.ID)
+	if mir == nil || !m.local.Exists(mir.Here) {
+		return
+	}
+	name := ev.User.Name
+	if name == "" {
+		name = ev.User.ID
+	}
+	switch ev.Button.ID {
+	case "stop":
+		sctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+		defer cancel()
+		if err := m.local.Stop(sctx, l.App, mir.Here, ev.User.ID, name); err != nil {
+			m.logf("link %s: %s stops the agent of %s: %v", id, ev.User.ID, mir.Here, err)
+		}
+	}
 }
 
 func kindOf(ev satori.Event) string {
@@ -605,9 +648,20 @@ func wsURL(u string) string {
 
 // ---- back to B ----
 
+// carried is a message of a mirror as it is at B: B's message for it, what it was last given,
+// whether its words are sent there.
+type carried struct {
+	b       string
+	content string
+	sent    bool
+}
+
 // follow hears the mirrors of link id here till ctx ends: what an agent says in one (its words
-// in a turn: progress, reply) is said in B's channel as the login it is offered as. Nothing else
-// goes back: not what B's people said (written here from B), not asks, errors or Iridium's lines.
+// in a turn, as they are written, and the work it does) is a message of B's channel by the login
+// it is offered as, from when it begins: written there live (B's message.create with
+// _data.writing, message.update as it grows), sent once it is whole here, its work changed after
+// (docs/link.md "实时"). Nothing else goes back: not what B's people said (written here from B),
+// not errors or Iridium's lines.
 func (m *Manager) follow(ctx context.Context, id string) {
 	l, ok := m.get(id)
 	if !ok {
@@ -617,9 +671,17 @@ func (m *Manager) follow(ctx context.Context, id string) {
 	if from == 0 {
 		from = m.local.Last()
 	}
+	live := map[string]*carried{} // "here seq": Follow's goroutine's alone
 	m.local.Follow(ctx, from, func(s Said) {
-		m.change(id, false, func(l *Link) { l.Local = max(l.Local, s.SN) })
-		if !strings.HasPrefix(s.Author, "agent:") || (s.Kind != "progress" && s.Kind != "reply") {
+		if !s.Passing {
+			m.change(id, false, func(l *Link) { l.Local = max(l.Local, s.SN) })
+		}
+		if !strings.HasPrefix(s.Author, "agent:") {
+			return
+		}
+		switch s.Kind {
+		case "said", "work", "progress", "reply":
+		default:
 			return
 		}
 		l, ok := m.get(id)
@@ -631,35 +693,109 @@ func (m *Manager) follow(ctx context.Context, id string) {
 			return
 		}
 		n, err := strconv.ParseInt(s.ID, 10, 64)
-		if err != nil || n <= mir.Sent {
+		if err != nil || n <= 0 {
 			return
 		}
-		content := ToB(s.Content)
-		if content == "" {
-			return
-		}
+		key := s.Channel + " " + s.ID
+		c := live[key]
 		ch, login := mir.Channel, mir.Login
-		for try := 0; ; try++ {
-			err = m.call(ctx, l, login, "message.create", map[string]any{"channel_id": ch, "content": content}, nil)
-			if err == nil || ctx.Err() != nil || try >= 3 {
-				break
+		if s.Type == "deleted" {
+			if c != nil {
+				delete(live, key)
+				if err := m.callB(ctx, l, login, "message.delete", map[string]any{"channel_id": ch, "message_id": c.b}); err != nil {
+					m.logf("link %s: message %s/%d taken back at B's channel %s: %v", id, s.Channel, n, ch, err)
+				}
 			}
+			return
+		}
+		if c == nil && n <= mir.Sent {
+			return // said there before (a restart): what it does after is not followed
+		}
+		words, work, running := ToBLive(s.Content)
+		// Whole here: its words written, and said in the mirror as the agent's (a message still
+		// "t:…" is its words on their way there); one of no words, when its work is over.
+		whole := !s.Writing && !strings.HasPrefix(s.Input, "t:")
+		if words == "" {
+			whole = !running
+		}
+		content := words + work
+		if c == nil {
+			if content == "" {
+				return
+			}
+			var made []satori.Message
+			err := m.callB(ctx, l, login, "message.create", map[string]any{"channel_id": ch, "content": content, "_data": map[string]any{"writing": true}}, &made)
+			if err != nil || len(made) == 0 || made[0].ID == "" {
+				m.logf("link %s: message %s/%d to B's channel %s: %v", id, s.Channel, n, ch, err)
+				return
+			}
+			// It speaks again: what it said before in this channel has its work done by now.
+			for k, o := range live {
+				if o.sent && strings.HasPrefix(k, s.Channel+" ") {
+					delete(live, k)
+				}
+			}
+			c = &carried{b: made[0].ID, content: content}
+			live[key] = c
+			if !whole {
+				return
+			}
+		}
+		if c.sent && words == "" {
+			return // B keeps its words; without them here there is nothing to say of it
+		}
+		if c.content == content && (c.sent || !whole) {
+			return
+		}
+		err = m.callB(ctx, l, login, "message.update", map[string]any{"channel_id": ch, "message_id": c.b, "content": content,
+			"_data": map[string]any{"writing": !whole && !c.sent}})
+		if err != nil {
+			m.logf("link %s: message %s/%d at B's channel %s: %v", id, s.Channel, n, ch, err)
 			var e *apiError
 			if errors.As(err, &e) && e.Status < 500 {
-				break // refused: not again
+				delete(live, key) // B has it no more
 			}
-			select {
-			case <-ctx.Done():
-			case <-time.After(time.Duration(try+1) * 2 * time.Second):
-			}
+			return
 		}
-		if err != nil {
-			m.logf("link %s: message %s/%d to B's channel %s: %v", id, s.Channel, n, ch, err)
+		c.content = content
+		if whole && !c.sent {
+			c.sent = true
+			m.change(id, true, func(l *Link) {
+				if mm := l.mirrorHere(s.Channel); mm != nil {
+					mm.Sent = max(mm.Sent, n)
+				}
+			})
 		}
-		m.change(id, true, func(l *Link) {
-			if mm := l.mirrorHere(s.Channel); mm != nil {
-				mm.Sent = max(mm.Sent, n)
-			}
-		})
+		// Sent, it may still be given work (the agent's next calls are this message's): kept
+		// till that is over, or it speaks again.
+		if c.sent && work != "" && !running {
+			delete(live, key)
+		}
+		if len(live) > 256 {
+			clear(live)
+		}
 	})
+}
+
+// callB is call, tried again a few times where B did not answer (not where it refused).
+func (m *Manager) callB(ctx context.Context, l Link, login, method string, body any, out ...any) error {
+	var err error
+	for try := 0; ; try++ {
+		var o any
+		if len(out) > 0 {
+			o = out[0]
+		}
+		err = m.call(ctx, l, login, method, body, o)
+		if err == nil || ctx.Err() != nil || try >= 3 {
+			return err
+		}
+		var e *apiError
+		if errors.As(err, &e) && e.Status < 500 {
+			return err // refused: not again
+		}
+		select {
+		case <-ctx.Done():
+		case <-time.After(time.Duration(try+1) * 2 * time.Second):
+		}
+	}
 }

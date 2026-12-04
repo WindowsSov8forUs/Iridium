@@ -442,6 +442,9 @@ func (s *Service) messageCreate(ctx context.Context, c Caller, body []byte) (any
 	if err != nil {
 		return nil, err
 	}
+	if req.Data.Writing {
+		return s.liveBegin(c, st, req.Content)
+	}
 	var groups [][]Element
 	var loose []Element
 	for _, e := range Parse(req.Content) {
@@ -666,17 +669,24 @@ func (s *Service) serveProxy(w http.ResponseWriter, r *http.Request, raw string)
 // messageUpdate changes the words of a message sent: a person's own, said in a channel, for
 // everyone (amend, kumo 2026-12-01: 编辑); else one while it waits in the queue (message.create's
 // id), which once the agent took it stays as it is (422 no_such_message).
-func (s *Service) messageUpdate(_ context.Context, c Caller, body []byte) (any, error) {
+func (s *Service) messageUpdate(ctx context.Context, c Caller, body []byte) (any, error) {
 	var req struct {
 		ChannelID string `json:"channel_id"`
 		MessageID string `json:"message_id"`
 		Content   string `json:"content"`
 		Data      struct {
-			Text *string `json:"text"`
+			Text    *string `json:"text"`
+			Writing bool    `json:"writing"`
 		} `json:"_data"`
 	}
 	if err := decode(body, &req); err != nil {
 		return nil, err
+	}
+	// An app's login's message as it is written, and the work it carries (applive.go).
+	if req.Data.Text == nil {
+		if done, err := s.liveUpdate(ctx, c, req.ChannelID, req.MessageID, req.Content, req.Data.Writing); done {
+			return struct{}{}, err
+		}
 	}
 	text := Plain(Parse(req.Content), nil)
 	if req.Data.Text != nil {
@@ -760,6 +770,12 @@ func (s *Service) messageDelete(_ context.Context, c Caller, body []byte) (any, 
 	m, logged := s.logged(st.ID, req.MessageID)
 	if !logged {
 		return s.queued(c, req.ChannelID, req.MessageID, nil)
+	}
+	// One its app's login is still writing (applive.go): never said, so no more, nothing recalled.
+	if who, ok, err := s.liveOf(c, st); ok && err == nil && m.D.Writing && m.Kind == channel_.KindUser && m.Author == who.ID {
+		s.dropLive(st.ID, m.Seq)
+		s.DropTwin(st.ID, m.Seq)
+		return struct{}{}, nil
 	}
 	if err := s.recall(c, st, m, acts); err != nil {
 		return nil, err

@@ -38,7 +38,7 @@ import { ShellRuns } from "../shell";
 import { Stick, toEnd } from "../stick";
 import { justMade } from "./adding";
 import { ChannelSplash } from "../../splash/splash";
-import { WorkLine } from "../work";
+import { FarWork, WorkLine } from "../work";
 import { askQueue, quoteAt, watchExtra, type AgentRow, type Did, type Msg, type Work, eventParts, personName, type EventWords } from "./lib";
 import { channelLog } from "./log";
 import { doneBefore, openAsks, readMarks, type Group, type Person } from "./rows";
@@ -815,6 +815,8 @@ function saidOf(m: Msg, channel: string): Said[] {
   return [{ words: fromSatori(msgWords(m).words), files: m.files, session, person: false }];
 }
 
+const NO_AGENTS: AgentRow[] = [];
+
 function blockFor(m: Msg, agents: AgentRow[]): Block {
   const nicks = agents.map((a) => a.nick);
   const sig = nicks.join(" ");
@@ -961,6 +963,13 @@ function PersonLine({ m, a, bare, channel, who, call, may, quote, edit, quoted, 
   const w = msgWords(m);
   const body = [...m.files.map((f) => <Attached key={f.ref} session={channel} f={f} />), ...(w.forwards.length ? [<Forwards key="forwards" fs={w.forwards} right={by.mine} />] : [])];
   const over = m.quote !== undefined ? <Quoted n={m.quote} q={quoted(m.quote)} channel={channel} jump={jump} /> : undefined;
+  // An agent's words of another Iridium (docs/link.md): drawn as an agent's, written as they come.
+  const far = !!m.far && !by.mine;
+  const wrote = useRef(false);
+  if (m.writing) wrote.current = true;
+  const said = !!w.words.trim();
+  const flow = far ? (said ? <Assistant b={blockFor(m, NO_AGENTS)} session={channel} draft={wrote.current ? { live: !!m.writing } : undefined} /> : null) : undefined;
+  const foot = far && (m.work || m.writing) ? <FarWork work={m.work} writing={m.writing} channel={channel} n={m.n} may={may} /> : undefined;
   return (
     <div data-seq={m.n}>
       <Foldable scope={channel} id={`m${m.n}`} auto={old?.(m) ?? false} lines={linesOf(w.words)}>
@@ -980,6 +989,8 @@ function PersonLine({ m, a, bare, channel, who, call, may, quote, edit, quoted, 
                     {m.edited && <EditedMark />}
                   </>,
                 )}
+                flow={flow === undefined || flow === null ? flow : wrap(flow)}
+                foot={foot}
                 quote={over}
                 menu={by.who.channel ? (at, close) => <PersonMenu user={a.id} name={a.name} call={may ? call : undefined} at={at} close={close} /> : undefined}
                 card={by.who.channel ? <PersonCard user={a.id} name={a.name} avatar={by.who.avatar} dm={false} call={may ? call : undefined} /> : undefined}
@@ -1000,6 +1011,8 @@ function PersonLine({ m, a, bare, channel, who, call, may, quote, edit, quoted, 
                     {m.edited && <EditedMark />}
                   </>,
                 )}
+                flow={flow === undefined || flow === null ? flow : wrap(flow)}
+                foot={foot}
                 quote={over}
                 menu={by.mine ? undefined : (at, close) => <PersonMenu user={a.id} name={a.name} call={may ? call : undefined} at={at} close={close} />}
                 card={<PersonCard user={a.id} name={a.name} avatar={by.who.avatar} dm={!by.mine} call={may && !by.mine ? call : undefined} />}

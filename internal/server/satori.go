@@ -362,7 +362,7 @@ func (b satoriBackend) Send(ctx context.Context, c satori.Caller, id, text strin
 		}
 		refs = append(refs, f.Ref)
 	}
-	req := api.Send{Text: text, Attachments: refs, Caller: o.Caller, ID: o.ID, Quote: o.Quote}
+	req := api.Send{Text: text, Attachments: refs, Caller: o.Caller, ID: o.ID, Quote: o.Quote, Twin: o.Twin}
 	if _, ok := c.Self.(caller); ok {
 		return s.sendAs(ctx, cl, s.fromOf(cl, o.Caller), id, req)
 	}

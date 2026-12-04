@@ -1,6 +1,7 @@
 package server
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"net/http"
@@ -11,6 +12,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/kumoSleeping/iridium/internal/access"
 	"github.com/kumoSleeping/iridium/internal/agents"
 	"github.com/kumoSleeping/iridium/internal/api"
 	"github.com/kumoSleeping/iridium/internal/channel"
@@ -191,10 +193,7 @@ func (x linkLocal) Speak(ctx context.Context, app, here, user, name, text, id st
 	s := x.s
 	// B's people are logins of B's app here: B's own user IDs, but "/" (another app's login at
 	// B, "<app>/<login>") is not in a login's ID here.
-	login := strings.ReplaceAll(user, "/", ":")
-	if len(login) > loginMaxLen {
-		login = login[:loginMaxLen]
-	}
+	login := loginOfB(user)
 	if _, err := s.st.AddApprovedLogin(app, login, name, time.Now()); err != nil {
 		return err
 	}
@@ -205,17 +204,57 @@ func (x linkLocal) Speak(ctx context.Context, app, here, user, name, text, id st
 	return err
 }
 
+// loginOfB is user, one of B's people, as a login's ID here: B's own user IDs, but "/" (another
+// app's login at B, "<app>/<login>") is not in a login's ID here.
+func loginOfB(user string) string {
+	login := strings.ReplaceAll(user, "/", ":")
+	if len(login) > loginMaxLen {
+		login = login[:loginMaxLen]
+	}
+	return login
+}
+
+func (x linkLocal) Stop(ctx context.Context, app, here, user, name string) error {
+	s := x.s
+	c := caller{Identity: gate.Identity{App: app, Login: loginOfB(user), Name: name}}
+	if err := s.inChannel(c, here); err != nil {
+		return err
+	}
+	var first error
+	for _, a := range s.ch.Agents(here) {
+		// The one whose turn it is (kumo, 2026-12-04: whoever called it stops it), as origin.go
+		// has it; another of B's people does not.
+		if o, ok := s.originOf(a); !ok || o.App != c.App || o.Login != c.Login {
+			first = cmp.Or(first, error(&access.Denied{Reason: "its turn is another's: the one who called it stops it"}))
+			continue
+		}
+		s.logf("server: %s: interrupt asked by %s %s (a link)", a, app, name)
+		marked := s.markStopped(c, a)
+		if err := s.m.Interrupt(ctx, a); err != nil {
+			if marked {
+				s.stoppedBy.Delete(a)
+			}
+			first = cmp.Or(first, err)
+		}
+	}
+	return first
+}
+
 func (x linkLocal) Follow(ctx context.Context, sn int64, f func(serverlink.Said)) {
-	x.s.sat.Follow(ctx, sn, func(sn int64, session string, ev satori.Event) {
-		if ev.Type != "message-created" || ev.Message == nil {
+	x.s.sat.Follow(ctx, sn, func(sn int64, session string, ev satori.Event, passing bool) {
+		typ, ok := strings.CutPrefix(ev.Type, "message-")
+		if !ok || ev.Message == nil {
 			return
 		}
-		out := serverlink.Said{SN: sn, Channel: session, ID: ev.Message.ID, Content: ev.Message.Content}
+		out := serverlink.Said{SN: sn, Channel: session, ID: ev.Message.ID, Content: ev.Message.Content, Type: typ, Passing: passing}
 		if ev.User != nil {
 			out.Author = ev.User.ID
 		}
 		if ev.XData != nil {
 			out.Kind = ev.XData.Kind
+		}
+		if d, ok := ev.Message.Data.(satori.LogData); ok {
+			out.Writing, out.Input = d.Writing, d.Input
 		}
 		f(out)
 	})

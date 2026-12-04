@@ -301,6 +301,8 @@ type LogData struct {
 	Asked *channel.Asked `json:"asked,omitempty"`
 	// Edited: when its sender last changed its words (ms; channel.Data.Edited): a page marks it.
 	Edited int64 `json:"edited,omitempty"`
+	// Far: an agent's words of another Iridium, written here live by an app's login (applive.go).
+	Far bool `json:"far,omitempty"`
 	// SaidIn: of a message of a session's own channel, the channel its agent's words were said in
 	// too, where it was called (docs/relay.md): read only with _data.all, no part of its own
 	// channel otherwise.
@@ -308,7 +310,7 @@ type LogData struct {
 }
 
 func logData(m channel.Message) LogData {
-	d := LogData{Writing: m.D.Writing, Kind: m.Kind, Session: m.D.Session, Block: m.D.Block, From: m.D.From, To: m.D.To, Card: m.D.Card, Event: m.D.Event, Quote: m.D.Quote, Device: m.D.Device, Script: m.D.Script, Answer: m.D.Answer, Asked: m.D.Asked, Edited: m.D.Edited, SaidIn: m.SaidIn}
+	d := LogData{Writing: m.D.Writing, Far: m.D.Far, Kind: m.Kind, Session: m.D.Session, Block: m.D.Block, From: m.D.From, To: m.D.To, Card: m.D.Card, Event: m.D.Event, Quote: m.D.Quote, Device: m.D.Device, Script: m.D.Script, Answer: m.D.Answer, Asked: m.D.Asked, Edited: m.D.Edited, SaidIn: m.SaidIn}
 	switch m.Kind {
 	case channel.KindUser:
 		if !strings.HasPrefix(m.Ref, "b:") {

@@ -22,8 +22,10 @@ export type Src = { session: string; block?: string; from?: number; to?: number 
  *  an agent's sent with ir, the same. A merged forward in its text is drawn apart (forward.ts
  *  msgWords). writing: an agent's, still being written (docs/next/ui.md: told as it begins and as
  *  it grows); work: what the agent did after it (<iridium:work>); a message of kind "work" is
- *  that alone, no words. did: what it did before it, as older messages say (<iridium:activity>). */
-export type Msg = { n: number; text: string; files: FileRef[]; time?: number; author: Author; kind?: string; did?: Did; work?: Work; writing?: boolean; event?: ChEvent; src?: Src; quote?: number; input?: string; ask?: Ask; card?: string; answer?: AskAnswer; asked?: Asked; edited?: number };
+ *  that alone, no words. did: what it did before it, as older messages say (<iridium:activity>).
+ *  far: a person's (an app's login's) that is an agent's words of another Iridium, written here
+ *  live (docs/link.md): it may be writing and carry work as an agent's own, and is drawn so. */
+export type Msg = { n: number; text: string; files: FileRef[]; time?: number; author: Author; kind?: string; did?: Did; work?: Work; writing?: boolean; event?: ChEvent; src?: Src; quote?: number; input?: string; ask?: Ask; card?: string; answer?: AskAnswer; asked?: Asked; edited?: number; far?: boolean };
 
 /** What an agent did after a message of its turn (<iridium:work>, internal/satori/live.go
  *  workElement): steps, its calls so far; running, while it goes on; tool, the latest call's name;
@@ -213,8 +215,9 @@ export function msgOf(m: ChannelMessage): Msg | undefined {
   // The message it answers: Satori's <quote id/> at its start.
   const q = /^<quote id="(\d+)"\s*\/>/.exec(m.content);
   const did = author.kind === "agent" ? didOf(m.content) : undefined;
-  const work = author.kind === "agent" ? workIn(m.content) : undefined;
-  return { n, text: b.text ?? "", files: b.files ?? [], author, ...(q ? { quote: Number(q[1]) } : {}), ...(m.created_at ? { time: m.created_at } : {}), ...(m._data?.kind ? { kind: m._data.kind } : {}), ...(m._data?.input ? { input: m._data.input } : {}), ...(m._data?.ask ? { ask: m._data.ask as Ask } : {}), ...(m._data?.card ? { card: m._data.card } : {}), ...(m._data?.answer ? { answer: m._data.answer } : {}), ...(m._data?.asked ? { asked: m._data.asked } : {}), ...(did ? { did } : {}), ...(work ? { work } : {}), ...(m._data?.writing ? { writing: true } : {}), ...(m._data?.edited ? { edited: m._data.edited } : {}), ...(m._data?.event && typeof m._data.event === "object" ? { event: m._data.event as ChEvent } : {}), ...(author.kind === "agent" && m._data?.session ? { src: { session: m._data.session, ...(m._data.block ? { block: m._data.block } : {}), ...(typeof m._data.from === "number" ? { from: m._data.from } : {}), ...(m._data.to ? { to: m._data.to } : {}) } } : {}) };
+  const far = author.kind === "person" && !!m._data?.far;
+  const work = author.kind === "agent" || far ? workIn(m.content) : undefined;
+  return { n, text: b.text ?? "", files: b.files ?? [], author, ...(q ? { quote: Number(q[1]) } : {}), ...(m.created_at ? { time: m.created_at } : {}), ...(m._data?.kind ? { kind: m._data.kind } : {}), ...(m._data?.input ? { input: m._data.input } : {}), ...(m._data?.ask ? { ask: m._data.ask as Ask } : {}), ...(m._data?.card ? { card: m._data.card } : {}), ...(m._data?.answer ? { answer: m._data.answer } : {}), ...(m._data?.asked ? { asked: m._data.asked } : {}), ...(did ? { did } : {}), ...(work ? { work } : {}), ...(m._data?.writing ? { writing: true } : {}), ...(far ? { far: true } : {}), ...(m._data?.edited ? { edited: m._data.edited } : {}), ...(m._data?.event && typeof m._data.event === "object" ? { event: m._data.event as ChEvent } : {}), ...(author.kind === "agent" && m._data?.session ? { src: { session: m._data.session, ...(m._data.block ? { block: m._data.block } : {}), ...(typeof m._data.from === "number" ? { from: m._data.from } : {}), ...(m._data.to ? { to: m._data.to } : {}) } } : {}) };
 }
 
 const NICK_RUNE = /[\p{L}\p{N}_-]/u;

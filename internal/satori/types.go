@@ -189,6 +189,8 @@ type Event struct {
 type EventData struct {
 	Kind   string `json:"kind,omitempty"`
 	Origin string `json:"origin,omitempty"`
+	// Words: of a button of a far message pressed (applive.go pressFar), what was written with it.
+	Words string `json:"words,omitempty"`
 }
 
 // List is a paged list.

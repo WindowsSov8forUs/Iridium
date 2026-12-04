@@ -72,14 +72,16 @@ export const stopTurn = (session: string): Promise<void> =>
  *  session's own agent or another of the channel alike. esc:
  *  Esc in the composer does the same (the session's own agent). */
 const stopGone = new Map<string, number>();
-export function StopKey({ session, esc }: { session: string; esc?: boolean }) {
+/** stop: what stops it, where it is not a session of this Iridium (a message of an agent of
+ *  another one, work.tsx FarWork): session is then only what tells its keys apart. */
+export function StopKey({ session, esc, stop }: { session: string; esc?: boolean; stop?: () => Promise<unknown> }) {
   const [stopping, setStopping] = useState(false);
   // Put in again at once (the turn's row moved under its first words): there already, no fading
   // in a second time.
   const [again] = useState(() => performance.now() - (stopGone.get(session) ?? -1e9) < 300);
   useEffect(() => () => void stopGone.set(session, performance.now()), [session]);
   return (
-    <IconKey label={t(esc ? "chat.stopEsc" : "channel.stop")} tipSide="left" disabled={stopping} onClick={() => (setStopping(true), void stopTurn(session).finally(() => setStopping(false)))} className={cn(!again && "g-fade", "ml-auto size-6 text-ink-3 pointer-coarse:size-8")}>
+    <IconKey label={t(esc ? "chat.stopEsc" : "channel.stop")} tipSide="left" disabled={stopping} onClick={() => (setStopping(true), void (stop ? stop().catch(() => {}) : stopTurn(session)).finally(() => setStopping(false)))} className={cn(!again && "g-fade", "ml-auto size-6 text-ink-3 pointer-coarse:size-8")}>
       {stopping ? <LoaderCircle size={12} className="animate-spin" /> : <Square size={10} fill="currentColor" />}
     </IconKey>
   );

@@ -2493,6 +2493,8 @@ func (s *Server) sendChannelAs(ctx context.Context, c caller, from, ch string, r
 	var seq int64
 	if relay != nil && relay.twin != 0 {
 		seq = s.sat.Settle(st.Session, relay.twin, req.ID, req.Text, lk.origin, of)
+	} else if req.Twin != 0 && sender == "" {
+		seq = s.sat.SettleInput(st.Session, req.Twin, req.ID, req.Text, lk.origin, of)
 	}
 	if seq == 0 {
 		seq = s.sat.Input(st.Session, req.ID, req.Text, u, lk.origin, of)
