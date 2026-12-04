@@ -742,20 +742,23 @@ func TestChannelAgentWordsAreSaid(t *testing.T) {
 	}
 }
 
-// Who may change a channel's members: a person among its people, never an agent, however its
-// request names itself. A nick, which is the session's everywhere, by whoever may use that
+// Who may change a channel's members: a person among its people; an agent of it takes an agent
+// out, never changes the people, however its request names itself. A nick, which is the session's everywhere, by whoever may use that
 // session; a person is not taken out one by one.
 func TestChannelMemberRights(t *testing.T) {
 	t.Parallel()
 	l, ch, second := two(t)
 	l.want(200, "web", "PUT", "/v1/internal/channels/"+ch+"/people", api.People{People: []string{"*"}}, nil)
-	// An agent, with or without the agent flag: neither the people, nor a member out. A nick it
+	// An agent, with or without the agent flag: not the people. A nick it
 	// may change: a card is any member's to change (docs/channels.md "资料").
 	nick := "renamed"
 	for _, as := range []string{"agent-in:" + second, "ir-in:" + second} {
 		l.want(403, as, "PUT", "/v1/internal/channels/"+ch+"/people", api.People{People: []string{"*"}}, nil)
-		l.want(403, as, "DELETE", "/v1/internal/channels/"+ch+"/members/agent:"+second, nil, nil)
 		l.want(200, as, "PATCH", "/v1/internal/channels/"+ch+"/members/agent:"+second, api.MemberPatch{Nick: &nick}, nil)
+		// The channel's own agent is no one's to take out; another's session is not an agent's to
+		// archive.
+		l.want(422, as, "DELETE", "/v1/internal/channels/"+ch+"/members/agent:"+ch, nil, nil)
+		l.want(403, as, "DELETE", "/v1/internal/channels/"+ch+"/members/agent:"+second+"?archive=1", nil, nil)
 	}
 	// A Bot a guest, whose people everyone names (not it by name), sees neither the channel nor
 	// the session: it renames neither.
@@ -774,6 +777,16 @@ func TestChannelMemberRights(t *testing.T) {
 	if !l.s.ch.Has(ch, "anyone", "at all") {
 		t.Errorf("everyone was taken out")
 	}
+	// An agent of the channel takes an agent out, itself too (kumo, 2026-12-04); once out of it,
+	// it is not one of the channel's any more.
+	var ms api.ChannelMembers
+	l.want(200, "agent-in:"+second, "DELETE", "/v1/internal/channels/"+ch+"/members/agent:"+second, nil, &ms)
+	for _, m := range ms.Members {
+		if m.Session == second {
+			t.Fatalf("still a member: %+v", ms)
+		}
+	}
+	l.want(403, "agent-in:"+second, "DELETE", "/v1/internal/channels/"+ch+"/members/agent:"+second, nil, nil)
 }
 
 // A session that is its agent's alone: what wakes it is as among several (its subscriptions);

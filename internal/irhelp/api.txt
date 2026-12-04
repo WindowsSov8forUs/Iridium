@@ -45,7 +45,7 @@ GET internal/ats - -> ChannelAts  per channel, the first message that names you 
 GET internal/unread - -> ChannelUnreads  per channel you have read part of: {read, end, n}, n the words after your place not yours; the same on each of your devices; person only
 POST internal/reads - -> ReadsDone  全部已读: every channel you see read to its end, its marks of you gone; the channels that moved; person only
 POST internal/dm {user} -> {channel}  the channel of you and one person (a login's user id; "local" the host): the same two, the same one; no agent, the two its people
-DELETE internal/channels/{id}/members/{member} {archive?} -> ChannelMembers  take a member out; its session stays as it is, or archive=1: archived in the same step (those hung under it too); person only
+DELETE internal/channels/{id}/members/{member} {archive?} -> ChannelMembers  take a member out; its session stays as it is, or archive=1: archived in the same step (those hung under it too). An agent of the channel takes an agent out too, itself as well (done with its work there); it archives only a session it started
 POST internal/channels/{id}/archived/{member} - -> ChannelMembers  bring back an agent the channel took out and archived (ChannelMembers.archived): out of the archive, in the channel again under its nick; person only
 GET internal/sessions/{id}/injections - -> Injection[]  what the agent was given by the channel, newest first: where each part came from  view=id,seq,at
 POST internal/block.list {channel_id, next?, direction?, limit?, order?, _data.blocks?} -> BidiList<Message>  a session's own record, a message a block (thinking, tool calls too)  view=id,content
