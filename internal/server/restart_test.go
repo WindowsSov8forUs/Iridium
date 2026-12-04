@@ -6,6 +6,8 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -13,6 +15,7 @@ import (
 	"github.com/kumoSleeping/iridium/internal/config"
 	"github.com/kumoSleeping/iridium/internal/hub"
 	"github.com/kumoSleeping/iridium/internal/platform"
+	"github.com/kumoSleeping/iridium/internal/satori"
 	"github.com/kumoSleeping/iridium/internal/session"
 	"github.com/kumoSleeping/iridium/internal/store"
 	"github.com/kumoSleeping/iridium/internal/testagent"
@@ -33,6 +36,9 @@ func runDaemon(t *testing.T, cfg config.Config, st *store.Store, l *platform.Dir
 	if err != nil {
 		t.Fatal(err)
 	}
+	// As the daemon does (cmd/iridium): the old sessions moved before any is taken up.
+	m.Load()
+	MoveOwn(cfg, m, t.Logf)
 	if err := m.Start(); err != nil {
 		t.Fatal(err)
 	}
@@ -50,8 +56,9 @@ func runDaemon(t *testing.T, cfg config.Config, st *store.Store, l *platform.Dir
 	return d
 }
 
-// After a restart, over HTTP: the open ask is back with its card and POST /v1/internal/button ends the
-// turn; the context and the quota come back as last read, on GET and on the stream.
+// After a restart, over HTTP: the open ask of a channel's agent is back with its card and POST
+// /v1/internal/button ends the turn, its reply said in the channel; the context and the quota
+// come back as last read, on GET and on the stream.
 func TestRestartOverHTTP(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
@@ -94,10 +101,16 @@ func TestRestartOverHTTP(t *testing.T) {
 	}
 
 	d := runDaemon(t, cfg, st, l)
-	created, _ := ownAt(t, d.srv, c, d.base, api.NewSession{Agent: api.AgentClaude, Cwd: work, Text: "first"})
-	id := created
+	created, _ := createAt(t, c, d.base, api.NewSession{Agent: api.AgentClaude, Cwd: work, Text: "first"})
+	// The channel made, and its agent's session: the ask, the context and the state are the
+	// session's; what is said to it is said in the channel.
+	ch := created
+	id := agentAt(t, c, d.base, ch)
 	before := wait(d.base, id, "the context", func(s api.SessionState) bool { return s.Context != nil && s.Status == api.StatusIdle })
-	sendAt(t, c, d.base, id, api.Send{Text: "please ASK"})
+	_, sent := sendAt(t, c, d.base, ch, api.Send{Text: "please ASK"})
+	if sent.Seq == 0 {
+		t.Fatalf("not said in the channel: %+v", sent)
+	}
 	wait(d.base, id, "the ask", func(s api.SessionState) bool { return s.Status == api.StatusWaiting })
 	d.stop()
 
@@ -143,7 +156,22 @@ func TestRestartOverHTTP(t *testing.T) {
 	if code := answerAt(t, c, d.base, api.CardAnswer{Card: s.Asks[0].Card.ID, Option: "allow"}); code != 200 {
 		t.Fatalf("answer: %d", code)
 	}
+	// The fake agent answers "ok: " and what it was given: the words under their number in the
+	// channel. Its reply is the session's last words, and is said in the channel.
+	reply := "ok: #" + itoa(sent.Seq) + ": please ASK"
 	wait(d.base, id, "the reply", func(s api.SessionState) bool {
-		return s.Last != nil && s.Last.Text == "ok: please ASK" && s.Status == api.StatusIdle
+		return s.Last != nil && strings.HasPrefix(s.Last.Text, reply) && s.Status == api.StatusIdle
 	})
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		var said satori.BidiList[satori.Message]
+		satAt(t, c, d.base, "message.list", map[string]any{"channel_id": ch}, &said)
+		if slices.ContainsFunc(said.Data, func(m satori.Message) bool {
+			return m.User != nil && m.User.ID == store.AgentMember(id) && strings.HasPrefix(m.Content, reply)
+		}) {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the reply not said in the channel: %+v", said.Data)
+		}
+	}
 }

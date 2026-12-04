@@ -532,6 +532,8 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer({ s,
       // turn's lamp says it.
       sent.gone = r.command && !r.queued;
       sent.seq = r.seq;
+      // Said to a session, which is no channel: said in the channel made for it, gone to.
+      if (r.session && r.session !== s.id) cleared(r.session);
     } catch (e) {
       sent.failed = errText(e);
     }

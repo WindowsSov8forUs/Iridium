@@ -276,11 +276,11 @@ Web Push 已删（kumo，2026-11-26）：没有 `/v1/internal/web/push/*`，配�
 
 ## 频道
 
-几个 agent 在一个频道里（`docs/channels.md`）。`{id}` 是频道：一个会话的 ID（它自己的频道），或无 agent 的频道的 ID。
+agent 在频道里（`docs/channels.md`）。`{id}` 是频道的 ID；给会话的 ID 时读到的是它的记录，不能往里加成员。
 
 | 接口 | 做什么 |
 | --- | --- |
-| `GET /v1/internal/channels/{id}/members` | `ChannelMembers {channel, multi, members}`：成员（`member`、`session`、`agent`、`name`、`nick`、`on`、`seen`、`status`）；`multi`：不止一个 agent，或是无 agent 的频道 |
+| `GET /v1/internal/channels/{id}/members` | `ChannelMembers {channel, members}`：成员（`member`、`session`、`agent`、`name`、`nick`、`on`、`seen`、`status`） |
 | `POST /v1/internal/channels/{id}/members` | `NewMember {session? | agent, cwd?, machine?, model?, mode?, effort?, preset?, nick?, on?}`：邀请一个已有的会话（`session`，要能用它；已在里面 409 `member`），或新开一个会话再邀请（不给 `cwd` 就在频道的文件夹）。agent 只在 Iridium 这台开（kumo，2026-12-04）：`machine` 只收 `host`（频道的文件夹在别的电脑上时用，开在 Iridium 的临时文件夹），别的电脑 400。能起这个 agent 的调用方都行，频道里的 agent 也行。满 8 个回 409 `full` |
 | `GET`、`POST /v1/internal/channels/{id}/scripts`；`PATCH`、`DELETE …/scripts/{name}`；`GET …/scripts/{name}/runs`；`POST …/scripts/{name}/run {text?}` | 频道的脚本（`Script`、`NewScript`、`ScriptPatch`、`ScriptRun`），见 `docs/channels.md`“脚本”；频道里的人和 agent 都能改；携带状态 `scripts` 在脚本变了、跑了一次时加一 |
 | `GET`、`PUT`、`DELETE /v1/internal/channels/{id}/avatar` | 频道（会话）的头像，见 `docs/channels.md`“头像” |
@@ -342,7 +342,6 @@ Web Push 已删（kumo，2026-11-26）：没有 `/v1/internal/web/push/*`，配�
 | `GET /v1/internal/usage?channel=<ID>`、`?by=channel` | → `Usage` | 回合记下了在哪台机器跑的（`rows.machine`，空是本机）和替哪个频道干的（2026-12-04 起）。`channel=`：只算替这个频道干的回合；`by=channel`：每行的 `day` 是频道 ID（空是之前没记的），名字在 `channels` |
 | `POST /v1/internal/quota/refresh` | `{agent}` → `Quota` | 现在读一次这个 agent 的额度，至多等 20 秒，答的是读完后的 `Quota`。管理权 |
 | `POST /v1/internal/usage/reassign` | `{from: [ID], to, opener?}` → `{moved}` | 把记在 `from`（记录里的 ID：`local` 本机、`""` 来源不明、`Iridium`、已删除的）名下的用量改记到 `to`（ID、名字或 `me`）；`opener`：会话是某个登录开的，记给那个登录。只有管理的人，agent 的 `ir` 不行；不能撤回 |
-| `POST /v1/internal/rehearsal/own` | → `{moved, failed, ms, copy, text}` | 演练“旧会话搬成频道”（`docs/relay.md`“旧会话”）：把库拷到状态目录的 `iridium.rehearsal.db`（覆盖上一次的），只在这份副本上搬，回报告（`text`，同时存 `iridium.rehearsal.txt`）。真库只读不写。管理的人，或在其回合里的 agent。 |
 | `GET /v1/internal/quota` | → `Quota` | 按 agent + 账号（Claude：邮箱和套餐）的额度窗口或余额（dsh）、读到的时间 `at`、`live`（有进程在跑）。能读到的：Claude 5 小时、7 天和单个模型的窗口；Codex 各窗口；agy 按模型组；dsh 余额；pi 没有。不推送：网页每分钟取一次，取不到就显示上次读到是多久前（kumo，2026-11-24）。管理权 |
 
 ## 配对

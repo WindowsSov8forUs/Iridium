@@ -13,7 +13,6 @@ import (
 	"github.com/kumoSleeping/iridium/internal/channel"
 	"github.com/kumoSleeping/iridium/internal/ctx/assemble"
 	"github.com/kumoSleeping/iridium/internal/deliver"
-	"github.com/kumoSleeping/iridium/internal/gate"
 	"github.com/kumoSleeping/iridium/internal/satori"
 	"github.com/kumoSleeping/iridium/internal/session"
 	"github.com/kumoSleeping/iridium/internal/store"
@@ -69,13 +68,13 @@ func (b satoriBackend) Reacted(c satori.Caller, who satori.User, ch string, seq 
 
 // giveReaction gives a reaction to the agents of channel ch whose receive set has its author
 // (deliver.Reacts): an agent's counts in the run as its words do, and goes nowhere past
-// MaxHops. The agent of a session alone in its channel gets the reaction's line alone.
+// MaxHops.
 func (s *Server) giveReaction(c caller, who satori.User, ch string, seq int64, emoji string) {
 	m, ok := s.ch.Get(ch, seq)
 	if !ok {
 		return
 	}
-	list, by := s.agentsOf(ch)
+	list, _ := s.agentsOf(ch)
 	from := deliver.From{Member: readerOf(c)}
 	if id, agent := store.SessionOfMember(who.ID); agent {
 		from = deliver.From{Member: who.ID, Session: id}
@@ -104,39 +103,12 @@ func (s *Server) giveReaction(c caller, who satori.User, ch string, seq int64, e
 			}
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
-		var err error
-		if by[t].Direct() && !s.multi(ch) {
-			err = s.giveReactionAlone(ctx, ch, t, r, sender, o)
-		} else {
-			_, err = s.deliverAs(ctx, ch, t, seq, m.Text, "", sender, nil, s.chain.reach(from, lk), &r, &o)
-		}
+		_, err := s.deliverAs(ctx, ch, t, seq, m.Text, "", sender, nil, s.chain.reach(from, lk), &r, &o)
 		cancel()
 		if err != nil {
 			s.logf("server: channel %s: a reaction to %d to %s: %v", ch, seq, t, err)
 		}
 	}
-}
-
-// giveReactionAlone gives the agent of session to, alone in its channel ch, the line of reaction
-// r: no channel's context, which such an agent is never given.
-func (s *Server) giveReactionAlone(ctx context.Context, ch, to string, r assemble.Reaction, from string, by gate.Identity) error {
-	in, err := assemble.Reacted(r)
-	if err != nil {
-		return err
-	}
-	id := session.NewInputID()
-	if rec, err := json.Marshal(in.Record()); err == nil {
-		if err := s.st.AddInjection(store.Injection{Session: to, Channel: ch, Input: id, Seq: r.Seq, Record: string(rec)}); err != nil {
-			s.logf("server: channel %s: keeping what %s was given: %v", ch, to, err)
-		}
-	}
-	s.noteInput(to, id, by)
-	if _, _, err := s.m.SendAs(ctx, to, id, in.String(), from, true); err != nil {
-		s.unnoteInput(id)
-		_ = s.st.RemoveInjection(to, id)
-		return err
-	}
-	return nil
 }
 
 // recalledFor are the numbers of the messages of channel ch, up to seen, that were taken back

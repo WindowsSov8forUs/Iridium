@@ -1,6 +1,7 @@
 package server
 
 import (
+	"regexp"
 	"slices"
 	"testing"
 
@@ -22,42 +23,67 @@ func TestAppSessionsAndAgents(t *testing.T) {
 	tok := l.newApp("bot")
 	bot, botID := tok.Token, tok.App.ID
 	l.create(403, bot, api.NewSession{Agent: api.AgentClaude, Cwd: l.work, Text: "hi"})
-	sid := l.create(200, "web", api.NewSession{Agent: api.AgentClaude, Cwd: l.work, Text: "first"})
-	l.waitReply("web", sid, "ok: first")
-	l.nameIn(sid, botID)
+	ch := l.create(200, "web", api.NewSession{Agent: api.AgentClaude, Cwd: l.work, Text: "first"})
+	l.waitReply("web", ch, "ok: first")
+	agent := l.agentOf(ch)
+	l.nameIn(ch, botID)
 	every := onFrom("*")
-	l.want(200, "web", "PATCH", "/v1/internal/channels/"+sid+"/members/agent:"+sid, api.MemberPatch{On: &every}, nil)
-	if code, _ := l.send(bot, sid, api.Send{Text: "hi"}); code != 200 {
+	l.want(200, "web", "PATCH", "/v1/internal/channels/"+ch+"/members/agent:"+agent, api.MemberPatch{On: &every}, nil)
+	if code, _ := l.send(bot, ch, api.Send{Text: "hi"}); code != 200 {
 		t.Fatalf("the app speaks where it is named: %d", code)
 	}
-	l.waitReply(bot, sid, "ok: hi")
-	page := l.page("web", sid)
-	// As its login (an app speaks Satori as one): app·login.
-	if i := slices.IndexFunc(page.Blocks, func(b api.Block) bool { return b.Text == "hi" }); i < 0 ||
+	l.waitReply(bot, ch, "ok: hi")
+	// As its login (an app speaks Satori as one): app·login, on the agent's record of the turn
+	// (the words under their number, as a channel gives them).
+	said := func(words string) func(api.Block) bool {
+		re := regexp.MustCompile(`^#\d+: ` + regexp.QuoteMeta(words) + `\n`)
+		return func(b api.Block) bool { return b.Kind == "user" && re.MatchString(b.Text) }
+	}
+	page := l.page("web", agent)
+	if i := slices.IndexFunc(page.Blocks, said("hi")); i < 0 ||
 		page.Blocks[i].From != "bot" || page.Blocks[i].FromLogin != "main" || page.Blocks[i].FromTerminal != botID {
 		t.Fatalf("the app's message: %+v", page.Blocks)
 	}
 	waitUsage(t, l.s.st, botID)
 
-	// Files: out and in; a file there is not is no such file.
-	l.want(422, bot, "GET", "/v1/internal/sessions/"+sid+"/files/nope", nil, nil)
-	l.want(200, bot, "POST", "/v1/internal/sessions/"+sid+"/uploads", api.NewUpload{Name: "a.txt", Size: 3}, nil)
+	// Files: out and in, the channel's; a file there is not is no such file.
+	l.want(422, bot, "GET", "/v1/internal/sessions/"+ch+"/files/nope", nil, nil)
+	l.want(200, bot, "POST", "/v1/internal/sessions/"+ch+"/uploads", api.NewUpload{Name: "a.txt", Size: 3}, nil)
 
-	// An agent's ir in the app's session is the app: its usage, no managing.
-	as := "agent-in:" + sid
-	_, sent := l.send(as, sid, api.Send{Text: "from inside"})
-	if id, tag, ok := l.s.st.Source(sent.Input); !ok || id != botID || tag != "ir:"+sid {
-		t.Errorf("the agent's message: %q %q %v", id, tag, ok)
+	// An agent's ir in the app's turn is the app: the agent it wakes in the channel works for the
+	// app (its usage: Owner, which the tests' session manager does not have), no managing. Its
+	// words reach that agent under its nick.
+	join := func(ch, nick string) string {
+		var ms api.ChannelMembers
+		l.want(200, "web", "POST", "/v1/internal/channels/"+ch+"/members", api.NewMember{Agent: api.AgentClaude, Nick: nick}, &ms)
+		i := slices.IndexFunc(ms.Members, func(m api.ChannelMember) bool { return m.Nick == nick })
+		if i < 0 || ms.Members[i].Session == "" {
+			t.Fatalf("the members with %s: %+v", nick, ms.Members)
+		}
+		return ms.Members[i].Session
 	}
-	// ir send names the session it runs in but no agent flag: still a letter from that session,
+	nick := l.s.ch.Nick(agent)
+	other := join(ch, "pal")
+	as := "agent-in:" + agent
+	if code, sent := l.send(as, ch, api.Send{Text: "@pal from inside"}); code != 200 || !sent.Said {
+		t.Fatalf("the agent's message: %d %+v", code, sent)
+	}
+	l.waitSaid("web", ch, "@pal ok: #", "from inside")
+	if who, via := l.s.Owner(other); who != botID+"/main" || via != botID {
+		t.Errorf("the turn the agent's message began: %q by %q, want the app's", who, via)
+	}
+	// ir send names the session it runs in but no agent flag: still that session's agent speaking,
 	// still the app's to count.
-	_, sent = l.send("ir-in:"+sid, sid, api.Send{Text: "by ir send"})
-	if id, tag, ok := l.s.st.Source(sent.Input); !ok || id != botID || tag != "ir:"+sid {
-		t.Errorf("ir send's message: %q %q %v", id, tag, ok)
+	if code, sent := l.send("ir-in:"+agent, ch, api.Send{Text: "@pal by ir send"}); code != 200 || !sent.Said {
+		t.Fatalf("ir send's message: %d %+v", code, sent)
 	}
-	l.waitReply(bot, sid, "ok: by ir send")
-	page = l.page("web", sid)
-	if b := page.Blocks[len(page.Blocks)-2]; b.From != "ir:"+sid || b.FromTerminal != botID {
+	l.waitSaid("web", ch, "@pal ok: #", "by ir send")
+	l.idle(other)
+	if who, via := l.s.Owner(other); who != botID+"/main" || via != botID {
+		t.Errorf("the turn ir send's message began: %q by %q, want the app's", who, via)
+	}
+	page = l.page("web", other)
+	if b := page.Blocks[len(page.Blocks)-2]; !said("@pal by ir send")(b) || b.From != "@"+nick {
 		t.Errorf("ir send's block: %+v", b)
 	}
 	// The list is public; what manages it is not.
@@ -71,9 +97,14 @@ func TestAppSessionsAndAgents(t *testing.T) {
 	// One in a session 本机 opened stays 本机.
 	mine := l.create(200, "socket", api.NewSession{Agent: api.AgentClaude, Cwd: l.work, Text: "mine"})
 	l.waitReply("socket", mine, "ok: mine")
-	_, sent = l.send("agent-in:"+mine, mine, api.Send{Text: "again"})
-	if id, tag, _ := l.s.st.Source(sent.Input); id != "local" || tag != "ir:"+mine {
-		t.Errorf("本机's session's agent: %q %q", id, tag)
+	its := l.agentOf(mine)
+	other = join(mine, "mate")
+	if code, sent := l.send("agent-in:"+its, mine, api.Send{Text: "@mate again"}); code != 200 || !sent.Said {
+		t.Fatalf("本机's session's agent's message: %d %+v", code, sent)
 	}
-	l.want(200, "agent-in:"+mine, "GET", "/v1/internal/apps", nil, nil)
+	l.waitSaid("web", mine, "@mate ok: #", "again")
+	if who, via := l.s.Owner(other); who != "local" || via != "" {
+		t.Errorf("本机's session's agent: %q by %q", who, via)
+	}
+	l.want(200, "agent-in:"+its, "GET", "/v1/internal/apps", nil, nil)
 }

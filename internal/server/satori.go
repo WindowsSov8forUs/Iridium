@@ -227,9 +227,9 @@ func (b satoriBackend) Patch(ctx context.Context, c satori.Caller, id string, p 
 	// An agent's name never covers one a person gave (as ir rename did).
 	if p.Name != nil && (cl.agent || cl.session != "") {
 		p.ByAgent = true
-		// A channel of several agents is named by people: an agent's title for it is let be.
-		// One that is no session's and has no name yet takes it (the agent that made it names it).
-		if c, own := b.s.ch.Own(id); b.s.multi(id) && !(own && c.Name == "") {
+		// A channel is named by people: an agent's title for it is let be. One with no name yet
+		// takes it (the agent that made it names it).
+		if c, is := b.s.ch.Own(id); is && c.Name != "" {
 			p.Name = nil
 		}
 	}
@@ -528,7 +528,7 @@ func (b satoriBackend) Fault(err error) (int, string) {
 }
 
 func (b satoriBackend) Create(ctx context.Context, c satori.Caller, req api.NewSession) (string, error) {
-	return b.s.createAs(ctx, callerAs(c), req)
+	return b.s.create(ctx, callerAs(c), req)
 }
 
 func (b satoriBackend) Marks() []api.FolderMark {

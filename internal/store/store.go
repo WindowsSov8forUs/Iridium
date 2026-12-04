@@ -474,6 +474,8 @@ var steps = map[int]func(*sql.Tx) error{35: indexChannelMessages, 37: nicksOfSes
 
 type Store struct {
 	db *sql.DB
+	// path is the database's file (MoveOwn copies it beside itself).
+	path string
 	// keyPath is the secrets' key file, by the database (secrets.go); key, once read or made.
 	keyPath string
 	kmu     sync.Mutex
@@ -498,7 +500,7 @@ func Open(path string) (*Store, error) {
 		db.Close()
 		return nil, fmt.Errorf("store %s: a copy before the upgrade: %w", path, err)
 	}
-	s := &Store{db: db, keyPath: filepath.Join(filepath.Dir(path), "secrets.key")}
+	s := &Store{db: db, path: path, keyPath: filepath.Join(filepath.Dir(path), "secrets.key")}
 	if err := s.migrate(); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("store %s: %w", path, err)
@@ -522,9 +524,14 @@ func backup(db *sql.DB, path string) error {
 	if _, err := os.Stat(bak); !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
-	// Into a file of its own first (VACUUM INTO takes an empty one), renamed once whole: a crash
-	// midway leaves no half copy under the name, and two openers do not collide.
-	f, err := os.CreateTemp(filepath.Dir(path), filepath.Base(bak)+".*")
+	return copyTo(db, bak)
+}
+
+// copyTo copies the database to dst (0600, by VACUUM INTO), in place of what is there: into a file
+// of its own first (VACUUM INTO takes an empty one), renamed once whole, so that a crash midway
+// leaves no half copy under the name, and two openers do not collide.
+func copyTo(db *sql.DB, dst string) error {
+	f, err := os.CreateTemp(filepath.Dir(dst), filepath.Base(dst)+".*")
 	if err != nil {
 		return err
 	}
@@ -534,7 +541,7 @@ func backup(db *sql.DB, path string) error {
 		os.Remove(tmp)
 		return err
 	}
-	if err := os.Rename(tmp, bak); err != nil {
+	if err := os.Rename(tmp, dst); err != nil {
 		os.Remove(tmp)
 		return err
 	}

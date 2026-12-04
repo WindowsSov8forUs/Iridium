@@ -172,7 +172,6 @@ func rig(t *testing.T) (config.Config, string) {
 	}
 	s = server.New(cfg, m, h, t.Logf)
 	s.Discover, s.Folders = d, discover.DefaultFolders(root)
-	rigServer = s
 	t.Cleanup(s.Close)
 	tcp, unix, err := s.Listen()
 	if err != nil {
@@ -192,18 +191,6 @@ func rig(t *testing.T) (config.Config, string) {
 	work := filepath.Join(root, "work")
 	os.MkdirAll(work, 0o700)
 	return cfg, work
-}
-
-// rigServer is the server of the rig made last.
-var rigServer *server.Server
-
-// own has the rig's channel.create with an agent make a session that is its own channel, as they
-// were made before 2026-12-05 and kept data has them, till the test ends: for the tests of ir
-// against such sessions. What it makes now is TestCreateWithAgent's.
-func own(t *testing.T) {
-	t.Helper()
-	rigServer.OwnSessions(true)
-	t.Cleanup(func() { rigServer.OwnSessions(false) })
 }
 
 type result struct {
@@ -269,32 +256,85 @@ func TestCreateWithAgent(t *testing.T) {
 	}
 }
 
-// The agent commands against the fake Claude, and wait's exit codes: 0 done, 2 needs you, 1
-// the agent ended badly.
+// agentOf is the session of channel ch's agent (its first), as ir shows the channel's members:
+// what channel.create with an agent prints is the channel's id, and a session's routes
+// (internal/sessions/…) take the agent's.
+func agentOf(t *testing.T, ch string) string {
+	t.Helper()
+	r := ir("api", "GET", "internal/channels/"+ch+"/members", "--json")
+	var got api.ChannelMembers
+	if err := json.Unmarshal([]byte(r.out), &got); err != nil {
+		t.Fatalf("members of %s: %v %+v", ch, err, r)
+	}
+	for _, m := range got.Members {
+		if m.Session != "" {
+			return m.Session
+		}
+	}
+	t.Fatalf("no agent in %s: %+v", ch, r)
+	return ""
+}
+
+// person runs ir as a person does, from no session: the rig's ir runs in caller-session, and the
+// tests may themselves be run from inside an agent's.
+func person(t *testing.T, args ...string) result {
+	t.Helper()
+	for _, k := range agents.SessionVars() {
+		if v := os.Getenv(k); v != "" {
+			t.Setenv(k, "")
+			defer t.Setenv(k, v)
+		}
+	}
+	return ir(args...)
+}
+
+// answered waits until the agent's answer to the message of channel ch that begins with words
+// (the last such) is said there, and is how that answer begins: the fake agent answers a
+// channel's turn with what it was given, "ok: #<the message's number>: <its words>".
+func answered(t *testing.T, ch, words string) string {
+	t.Helper()
+	var r result
+	for deadline := time.Now().Add(15 * time.Second); time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
+		r = ir("api", "message.list", "channel_id="+ch)
+		n := ""
+		for _, l := range strings.Split(r.out, "\n") {
+			if c := strings.SplitN(l, "\t", 3); len(c) == 3 && strings.HasPrefix(c[2], words) {
+				n = c[0]
+			}
+		}
+		if want := "ok: #" + n + ": " + words; n != "" && strings.Contains(r.out, "\t"+want) {
+			return want
+		}
+	}
+	t.Fatalf("no answer to %q in %s: %+v", words, ch, r)
+	return ""
+}
+
+// The agent commands against the fake Claude in a channel made with it (channel.create's id is
+// the channel's, the session routes take its agent's), and wait's exit codes: 0 done, 2 needs
+// you, 1 the agent ended badly.
 func TestAgentCommands(t *testing.T) {
 	cfg, work := rig(t)
-	own(t)
 
 	r := ir("api", "channel.create", "_data.agent=claude", "_data.cwd="+work, "_data.text=hello", "--wait")
 	lines := strings.Split(strings.TrimSpace(r.out), "\n")
-	if r.code != 0 || len(lines) != 2 || len(lines[0]) != 36 || lines[1] != "ok: hello" {
+	if r.code != 0 || len(lines) < 2 || len(lines[0]) != 36 || lines[1] != "ok: #1: hello" {
 		t.Fatalf("channel.create --wait: %+v", r)
 	}
-	sid := lines[0][:8]
-	var full string
-	for _, id := range (&env{}).idsFrom(t, cfg) {
-		if strings.HasPrefix(id, sid) {
-			full = id
-		}
+	// The channel, and its agent's session: a prefix of either id will do.
+	ch, full := lines[0], agentOf(t, lines[0])
+	cid, sid := ch[:8], full[:8]
+	if full == ch {
+		t.Fatalf("the agent's session is the channel %s", ch)
 	}
 	prompt, err := os.ReadFile(filepath.Join(cfg.StatePath(), "hold", full, "system-prompt.md"))
 	if err != nil || !strings.Contains(string(prompt), "Hosted by Iridium.") || !strings.Contains(string(prompt), "ir api [METHOD]") {
 		t.Errorf("system prompt %q %v", prompt, err)
 	}
 
-	// channel.create is the same start in Satori's words: its id, with --wait its reply; named.
+	// Named: the channel's name; channel.delete takes it.
 	r = ir("api", "channel.create", "data.name=helper", "_data.agent=claude", "_data.cwd="+work, "_data.text=hi", "--wait")
-	if lines := strings.Split(strings.TrimSpace(r.out), "\n"); r.code != 0 || len(lines) != 2 || len(lines[0]) != 36 || lines[1] != "ok: hi" {
+	if lines := strings.Split(strings.TrimSpace(r.out), "\n"); r.code != 0 || len(lines) < 2 || len(lines[0]) != 36 || lines[1] != "ok: #1: hi" {
 		t.Fatalf("channel.create --wait: %+v", r)
 	} else if g := ir("api", "channel.get", "channel_id="+lines[0], "--pick", "name"); !strings.Contains(g.out, "helper") {
 		t.Errorf("channel.create name: %+v", g)
@@ -302,33 +342,39 @@ func TestAgentCommands(t *testing.T) {
 		t.Errorf("channel.delete: %+v", d)
 	}
 
-	// An agent speaks where its session is: ir runs in the session it writes to here (in
-	// caller-session, another's, it is refused: below).
-	send := func(id, text string, more ...string) result {
-		t.Setenv("IRIDIUM_SESSION", full)
-		defer t.Setenv("IRIDIUM_SESSION", "caller-session")
-		return ir(append([]string{"api", "message.create", "channel_id=" + id, "_data.text=" + text}, more...)...)
-	}
-	if r := ir("api", "message.create", "channel_id="+sid, "_data.text=from outside"); r.code != 1 || !strings.Contains(r.err, "join it first") {
+	// An agent speaks where its session is: ir runs in caller-session here, which is not in the
+	// channel, and a session is no channel to speak in.
+	if r := ir("api", "message.create", "channel_id="+cid, "_data.text=from outside"); r.code != 1 || !strings.Contains(r.err, "join it first") {
 		t.Errorf("message.create from a session not in the channel: %+v", r)
 	}
-	if r := send(sid, "again", "--wait"); r.code != 0 || r.out != "ok: again\n" {
-		t.Errorf("message.create --wait: %+v", r)
+	if r := ir("api", "message.create", "channel_id="+sid, "_data.text=from outside"); r.code != 1 || !strings.Contains(r.err, "a session is no channel") {
+		t.Errorf("message.create at a session's id from a session: %+v", r)
 	}
-	// Without --wait it returns once the agent took it; wait then waits for that turn.
-	if r := send(sid, "third"); r.code != 0 || r.out != "" {
-		t.Errorf("message.create: %+v", r)
+	// A person's words are said in the channel and wake its agent, whose answer is said there;
+	// internal/sessions/{id} --wait, at the agent's session, prints it.
+	say := func(text string, more ...string) {
+		t.Helper()
+		if r := person(t, append([]string{"api", "message.create", "channel_id=" + cid, "_data.text=" + text}, more...)...); r.code != 0 || r.out != "" {
+			t.Errorf("message.create %q: %+v", text, r)
+		}
 	}
-	if r := ir("api", "internal/sessions/"+sid, "--wait"); r.code != 0 || r.out != "ok: third\n" {
-		t.Errorf("wait: %+v", r)
+	say("again")
+	if want, r := answered(t, ch, "again"), ir("api", "internal/sessions/"+sid, "--wait"); r.code != 0 || !strings.HasPrefix(r.out, want+"\n") {
+		t.Errorf("wait: %+v, not %q", r, want)
 	}
 	// _data.text is plain words: what looks like markup goes as it is.
-	if r := send(sid, "a <b> & c", "--wait"); r.code != 0 || r.out != "ok: a <b> & c\n" {
-		t.Errorf("_data.text escaped: %+v", r)
+	say("a <b> & c")
+	if want, r := answered(t, ch, "a <b> & c"), ir("api", "internal/sessions/"+sid, "--wait"); r.code != 0 || !strings.HasPrefix(r.out, want+"\n") {
+		t.Errorf("_data.text escaped: %+v, not %q", r, want)
 	}
 
 	// An ask: 2, and what it asks.
-	r = send(sid, "please ASK", "--wait")
+	say("please ASK")
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(50 * time.Millisecond) {
+		if r = ir("api", "internal/sessions/"+sid, "--wait"); r.code == 2 || time.Now().After(deadline) {
+			break
+		}
+	}
 	if r.code != 2 || !strings.Contains(r.out, "需要你：审批 Bash") || !strings.Contains(r.out, `"command":"ls"`) {
 		t.Fatalf("ask: %+v", r)
 	}
@@ -338,100 +384,85 @@ func TestAgentCommands(t *testing.T) {
 	if r := ir("api", "POST", "internal/button", "id=ask:"+full+":ask-1", "option=allow"); r.code != 0 {
 		t.Fatalf("answer: %+v", r)
 	}
-	if r := ir("api", "internal/sessions/"+sid, "--wait"); r.code != 0 || r.out != "ok: please ASK\n" {
+	if r := ir("api", "internal/sessions/"+sid, "--wait"); r.code != 0 || !strings.HasPrefix(r.out, answered(t, ch, "please ASK")+"\n") {
 		t.Errorf("wait after the answer: %+v", r)
 	}
 
 	// An attachment: its path in the message.
 	att := filepath.Join(work, "notes.txt")
 	os.WriteFile(att, []byte("notes"), 0o600)
-	if r := send(sid, "see", `_data.paths:=["`+att+`"]`, "--wait"); r.code != 0 || r.out != "ok: see\n\n[附件] `"+att+"`\n" {
-		t.Errorf("message.create _data.paths: %+v", r)
+	say("see", `_data.paths:=["`+att+`"]`)
+	if want, r := answered(t, ch, "see"), ir("api", "internal/sessions/"+sid, "--wait"); r.code != 0 || !strings.HasPrefix(r.out, want+"\n\n[附件] `"+att+"`\n") {
+		t.Errorf("message.create _data.paths: %+v, not %q", r, want)
 	}
 
 	ls := func(more ...string) result { return ir(append([]string{"api", "channel.list"}, more...)...) }
-	// A table of the view's fields; its first message names it.
-	if r := ls(); r.code != 0 || !strings.HasPrefix(r.out, "id\tname\t_data.status\t") || !strings.Contains(r.out, "\n"+full+"\thello\tidle\tclaude\t"+work+"\thello\n") {
+	// A table of the view's fields: the channel, under its folder's name while it has none; its
+	// agent's session is no line of the list.
+	if r := ls(); r.code != 0 || !strings.HasPrefix(r.out, "id\tname\t_data.status\t") || !strings.Contains(r.out, "\n"+ch+"\t"+filepath.Base(work)+"\tidle\t-\t"+work+"\t-\n") || strings.Contains(r.out, sid) {
 		t.Errorf("channel.list: %+v", r)
 	}
-	// Its folder first (a category channel), then the session.
-	if r := ir("api", "channel.list", "--json"); r.code != 0 || !strings.HasPrefix(r.out, `{"data":[{"id":"folder:`+work+`","type":2`) || !strings.Contains(r.out, `"_data":{"id":"`+full+`"`) {
+	// Its folder first (a category channel), then the channel.
+	if r := ir("api", "channel.list", "--json"); r.code != 0 || !strings.HasPrefix(r.out, `{"data":[{"id":"folder:`+work+`","type":2`) || !strings.Contains(r.out, `"_data":{"id":"`+ch+`"`) {
 		t.Errorf("channel.list --json: %+v", r)
 	}
-	// Archived (no shown marker): only with _data.all listed.
-	if st, err := store.Open(filepath.Join(cfg.StateDir, "iridium.db")); err == nil {
-		st.Hide("claude", full, 1<<40, 0)
-		st.Close()
-	}
-	if r := ls(); r.code != 0 || strings.Contains(r.out, sid) {
-		t.Errorf("channel.list with it archived: %+v", r)
-	}
-	if r := ls("_data.all:=true"); r.code != 0 || !strings.Contains(r.out, sid) {
+	// The agent's session: only with _data.all listed; its first message names it.
+	if r := ls("_data.all:=true"); r.code != 0 || !strings.Contains(r.out, "\n"+full+"\thello\tidle\tclaude\t"+work+"\thello\n") || !strings.Contains(r.out, "\n"+ch+"\t") {
 		t.Errorf("channel.list _data.all: %+v", r)
 	}
-	if st, err := store.Open(filepath.Join(cfg.StateDir, "iridium.db")); err == nil {
-		st.Show("claude", full)
-		st.Close()
-	}
-	// message.list: a message a line, its number, who said it and the words. ir runs in caller-session here,
-	// so what it sent is a letter from there; a prefix of the id will do.
-	if r := ir("api", "message.list", "channel_id="+sid[:6]); r.code != 0 || !strings.Contains(r.out, "\tir:caller-session\thello\n") || !strings.Contains(r.out, "\tok: again\n") {
+	// message.list: a message a line, its number, who said it and the words. The first was sent by
+	// ir in caller-session, a letter from there; a prefix of the id will do.
+	if r := ir("api", "message.list", "channel_id="+ch[:6]); r.code != 0 || !strings.Contains(r.out, "\tir:caller-session\thello\n") || !strings.Contains(r.out, "\t"+answered(t, ch, "again")) {
 		t.Errorf("message.list: %+v", r)
 	}
-	if r := ir("api", "message.list", "channel_id="+sid, "--grep", "AGAIN"); r.code != 0 || strings.Contains(r.out, "hello") || strings.Count(r.out, "again") != 2 {
+	if r := ir("api", "message.list", "channel_id="+cid, "--grep", "AGAIN"); r.code != 0 || strings.Contains(r.out, "hello") || strings.Count(r.out, "again") != 2 {
 		t.Errorf("message.list --grep: %+v", r)
 	}
 	// --grep: by its words, case aside, in every field; nothing found, nothing shown.
-	if r := ls("--grep", "OK: SEE"); r.code != 0 || !strings.Contains(r.out, "\n"+full+"\t") {
+	if r := ls("--grep", "OK: SEE"); r.code != 0 || !strings.Contains(r.out, "\n"+ch+"\t") {
 		t.Errorf("channel.list --grep: %+v", r)
 	}
 	if r := ls("--grep", "no-such-words"); r.code != 0 || r.out != "" {
 		t.Errorf("--grep nothing: %+v", r)
 	}
 	// Archived and back, as the sidebar's menu: out of the list, still there with _data.all.
-	if r := ir("api", "channel.delete", "channel_id="+sid); r.code != 0 {
+	if r := ir("api", "channel.delete", "channel_id="+cid); r.code != 0 {
 		t.Errorf("channel.delete: %+v", r)
 	}
-	if r := ls(); strings.Contains(r.out, sid) {
+	if r := ls(); strings.Contains(r.out, cid) {
 		t.Errorf("channel.list after channel.delete: %+v", r)
 	}
-	if r := ls("_data.all:=true", "--grep", "hello", "--pick", "id,_data.archived"); r.code != 0 || !strings.Contains(r.out, full+"\ttrue\n") {
+	if r := ls("_data.all:=true", "--grep", "OK: SEE", "--pick", "id,_data.archived"); r.code != 0 || !strings.Contains(r.out, ch+"\ttrue\n") {
 		t.Errorf("archived, found: %+v", r)
 	}
-	// Archived, its agent stops: a message while it is still stopping meets no holder.
-	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(10 * time.Millisecond) {
-		var st api.SessionState
-		if err := (&env{}).client(cfg).do("GET", "/v1/internal/sessions/"+full, nil, &st); err == nil && !st.Live {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("the archived session's agent still runs")
-		}
-	}
-	if r := ir("api", "channel.update", "channel_id="+sid, "_data.archived:=false"); r.code != 0 {
+	if r := ir("api", "channel.update", "channel_id="+cid, "_data.archived:=false"); r.code != 0 {
 		t.Errorf("_data.archived false: %+v", r)
 	}
-	if r := ls(); !strings.Contains(r.out, sid) {
+	if r := ls(); !strings.Contains(r.out, cid) {
 		t.Errorf("channel.list after it came back: %+v", r)
 	}
-	// A name, run in a session: the agent's, cleaned, over its first message; never over the user's.
-	// self: the session it runs in (caller-session is none here).
-	if r := ir("api", "channel.update", "channel_id="+sid, "data.name=「会话命名」。"); r.code != 0 {
+	// A name, run in a session: the agent's, cleaned, for a channel that has none; never over the
+	// user's.
+	if r := ir("api", "channel.update", "channel_id="+cid, "data.name=「会话命名」。"); r.code != 0 {
 		t.Errorf("data.name: %+v", r)
 	}
-	if r := ls(); !strings.Contains(r.out, full+"\t会话命名\t") {
+	if r := ls(); !strings.Contains(r.out, ch+"\t会话命名\t") {
 		t.Errorf("channel.list after the name: %+v", r)
 	}
 	// The user's own ir, in no session: a person's name.
 	for _, k := range agents.SessionVars() {
 		t.Setenv(k, "")
 	}
-	if _, err := (&env{}).client(cfg).satori("channel.update", map[string]any{"channel_id": full, "data": map[string]any{"name": "mine"}}); err != nil {
+	if _, err := (&env{}).client(cfg).satori("channel.update", map[string]any{"channel_id": ch, "data": map[string]any{"name": "mine"}}); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("IRIDIUM_SESSION", "caller-session")
-	if r := ir("api", "channel.update", "channel_id="+sid, "data.name=agent's"); r.code != 1 || !strings.Contains(r.err, "用户起的名") {
+	// An agent's name for a channel that has one is let be, with no error.
+	if r := ir("api", "channel.update", "channel_id="+cid, "data.name=agent's"); r.code != 0 {
 		t.Errorf("a name over the user's: %+v", r)
+	}
+	if r := ls(); !strings.Contains(r.out, ch+"\tmine\t") {
+		t.Errorf("channel.list after a name over the user's: %+v", r)
 	}
 	if r := ir("api", "internal/sessions/ffffffff", "--wait"); r.code != 1 || !strings.Contains(r.err, "no such session") {
 		t.Errorf("unknown id: %+v", r)
@@ -453,7 +484,13 @@ func TestAgentCommands(t *testing.T) {
 	}
 
 	// The agent crashes on this one: 1.
-	if r := send(sid, "now crash", "--wait"); r.code != 1 || !strings.Contains(r.err, "ended badly") {
+	say("now crash")
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(50 * time.Millisecond) {
+		if r = ir("api", "internal/sessions/"+sid, "--wait"); r.code == 1 || time.Now().After(deadline) {
+			break
+		}
+	}
+	if r.code != 1 || !strings.Contains(r.err, "ended badly") {
 		t.Errorf("crash: %+v", r)
 	}
 	if r := ir("api", "POST", "internal/sessions/"+sid+"/stop"); r.code != 0 || r.out != "ok: true\n" {
@@ -509,8 +546,6 @@ func (*env) client(cfg config.Config) *env {
 		return (&net.Dialer{}).DialContext(ctx, "unix", sock)
 	}}}}
 }
-
-func (e *env) idsFrom(t *testing.T, cfg config.Config) []string { return e.client(cfg).ids() }
 
 // Folder groups: a session makes its folder's group; listed, renamed through the API.
 func TestWorkspaceCommands(t *testing.T) {

@@ -202,8 +202,16 @@ func (s *Service) press(ctx context.Context, c Caller, id, words string) error {
 		s.forget(card)
 		s.noteAnswer(st.ID, cd, c, *ans)
 	}
-	s.emit(st.Session, Event{Type: "interaction/button", Button: &Button{ID: id}, User: &User{ID: c.Login, Name: c.LoginName}}, nil, "")
+	s.pressed(st.ID, Event{Type: "interaction/button", Button: &Button{ID: id}, User: &User{ID: c.Login, Name: c.LoginName}})
 	return nil
+}
+
+// pressed tells that a card of session's agent's ask was answered, where the ask is told
+// (askChannels): an app in a channel with the agent sees the ask there, not in the session's own.
+func (s *Service) pressed(session string, ev Event) {
+	for _, ch := range s.askChannels(session) {
+		s.emit(s.channelSession(ch), ev, nil, "")
+	}
 }
 
 // pressAttached is a button attached to a session's page pressed (rest: "<session>:<from>:<id>",
@@ -302,7 +310,7 @@ func (s *Service) AnswerAs(ctx context.Context, c Caller, ans api.CardAnswer) er
 	}
 	s.forget(ans.Card)
 	s.noteAnswer(st.ID, cd, c, ans)
-	s.emit(st.Session, Event{Type: "interaction/button", Button: &Button{ID: ans.Card}, User: &User{ID: c.Login, Name: c.LoginName}}, nil, "")
+	s.pressed(st.ID, Event{Type: "interaction/button", Button: &Button{ID: ans.Card}, User: &User{ID: c.Login, Name: c.LoginName}})
 	return nil
 }
 

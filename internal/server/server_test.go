@@ -131,8 +131,8 @@ func TestGuard(t *testing.T) {
 	}
 }
 
-// A turn over HTTP: the stream gives the session's state whole and the drafts; the page then
-// fetches the blocks after the end it knew.
+// A turn over HTTP, in a channel with one agent: the stream gives the agent's session's state
+// whole and the drafts; the page then fetches the blocks after the end it knew.
 func TestTurnOverHTTP(t *testing.T) {
 	t.Parallel()
 	s, cfg, work := setup(t)
@@ -147,11 +147,17 @@ func TestTurnOverHTTP(t *testing.T) {
 	base := "http://" + tcp.Addr().String()
 	c := &http.Client{Timeout: 10 * time.Second}
 
-	created, code := ownAt(t, s, c, base, api.NewSession{Agent: "claude", Cwd: work})
+	created, code := createAt(t, c, base, api.NewSession{Agent: "claude", Cwd: work})
 	if code != 200 || created == "" {
 		t.Fatalf("create: %d %+v", code, created)
 	}
-	id := created
+	// The channel made, and its agent's session: the stream, the record and the session's own
+	// routes are the agent's, what is said is the channel's.
+	ch := created
+	id := agentAt(t, c, base, ch)
+	if id == ch {
+		t.Fatalf("the agent's session is the channel %s", ch)
+	}
 	if code := call(t, c, "GET", base+"/v1/internal/sessions/nope", nil, nil); code != 422 {
 		t.Errorf("unknown session: %d", code)
 	}
@@ -164,14 +170,14 @@ func TestTurnOverHTTP(t *testing.T) {
 		}
 	}()
 
-	if code, sent := sendAt(t, c, base, id, api.Send{Text: "hello"}); code != 200 || sent.Input == "" {
+	if code, sent := sendAt(t, c, base, ch, api.Send{Text: "hello"}); code != 200 || sent.Input == "" {
 		t.Fatalf("send: %d", code)
 	}
 	var draft strings.Builder
 	sealed := ""
 	var last api.SessionState
 	gotList, gotBad := false, false
-	for deadline := time.After(10 * time.Second); last.Last == nil || last.Last.Text != "ok: hello" || last.Status != api.StatusIdle; {
+	for deadline := time.After(10 * time.Second); last.Last == nil || !strings.HasPrefix(last.Last.Text, "ok: #1: hello") || last.Status != api.StatusIdle; {
 		select {
 		case e := <-events:
 			switch e[0] {
@@ -202,20 +208,25 @@ func TestTurnOverHTTP(t *testing.T) {
 			t.Fatalf("no reply on the stream; last state %+v", last)
 		}
 	}
-	if draft.String() != "ok: hello" || !gotList || !gotBad || last.End == 0 {
-		t.Errorf("draft %q, list %v, bad key told %v, end %d", draft.String(), gotList, gotBad, last.End)
-	}
-	// The draft is sealed after its text, before the turn's end is told.
-	if sealed != "ok: hello" {
-		t.Errorf("draft sealed at %q", sealed)
-	}
-
+	// What the agent was given is a channel's turn: the words under their number, then the
+	// channel's context. The fake agent answers "ok: " and all of it.
 	page := pageAt(t, c, base, id)
-	if len(page.Blocks) != 2 || page.Blocks[0].From != "Iridium" || page.Blocks[0].Text != "hello" || page.End != last.End {
+	if len(page.Blocks) != 2 || page.Blocks[0].From != "Iridium" || !strings.HasPrefix(page.Blocks[0].Text, "#1: hello\n") || !strings.Contains(page.Blocks[0].Text, "<channel-context>") || page.End != last.End {
 		t.Fatalf("page: %+v", page)
 	}
+	reply := "ok: " + page.Blocks[0].Text
+	if draft.String() != reply || !gotList || !gotBad || last.End == 0 {
+		t.Errorf("draft %q, want %q, list %v, bad key told %v, end %d", draft.String(), reply, gotList, gotBad, last.End)
+	}
+	// The draft is sealed after its text, before the turn's end is told.
+	if sealed != reply {
+		t.Errorf("draft sealed at %q", sealed)
+	}
+	if page.Blocks[1].Text != reply {
+		t.Errorf("the reply in the record: %q, want %q", page.Blocks[1].Text, reply)
+	}
 	var full satori.Message
-	if code := satAt(t, c, base, "internal/block.get", map[string]any{"channel_id": id, "message_id": page.Blocks[1].At}, &full); code != 200 || !strings.Contains(full.Content, "ok: hello") {
+	if code := satAt(t, c, base, "internal/block.get", map[string]any{"channel_id": id, "message_id": page.Blocks[1].At}, &full); code != 200 || !strings.Contains(full.Content, "ok: #1: hello") {
 		t.Errorf("full: %d %+v", code, full)
 	}
 	if code := satAt(t, c, base, "internal/block.get", map[string]any{"channel_id": id, "message_id": "1.0"}, nil); code != 422 {
@@ -229,7 +240,7 @@ func TestTurnOverHTTP(t *testing.T) {
 	uc := &http.Client{Timeout: 10 * time.Second, Transport: &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 		return (&net.Dialer{}).DialContext(ctx, "unix", cfg.SocketPath())
 	}}}
-	if code, _ := sendAt(t, uc, "http://ir", id, api.Send{Text: "again"}); code != 200 {
+	if code, _ := sendAt(t, uc, "http://ir", ch, api.Send{Text: "again"}); code != 200 {
 		t.Fatalf("send over the socket: %d", code)
 	}
 	waitAfter := func(end int64) api.MessagePage {
@@ -249,18 +260,33 @@ func TestTurnOverHTTP(t *testing.T) {
 		}
 	}
 	after := waitAfter(page.End)
-	if after.Blocks[0].From != "Iridium" || after.Blocks[1].Text != "ok: again" {
-		t.Errorf("after: %+v", after.Blocks)
+	// Given under the number it has in the channel (after "hello" and the agent's reply).
+	var said satori.BidiList[satori.Message]
+	satAt(t, c, base, "message.list", map[string]any{"channel_id": ch}, &said)
+	n := ""
+	for _, m := range said.Data {
+		if m.Content == "again" {
+			n = m.ID
+		}
 	}
-	// An agent's ir in another session: its session is not in this one's channel, and it does
-	// not speak there (kumo, 2026-12-04; a letter from that session before).
-	req, _ := http.NewRequest("POST", "http://ir/v1/message.create", strings.NewReader(`{"channel_id":"`+id+`","_data":{"text":"from a session"}}`))
-	req.Header.Set(HeaderAgent, "1")
-	req.Header.Set(HeaderSession, "caller-1")
-	req.Header.Set(satori.HeaderPlatform, "local")
-	req.Header.Set(satori.HeaderUser, "local")
-	if resp, err := uc.Do(req); err != nil || resp.StatusCode != 403 {
-		t.Fatalf("an agent's send from another session: %v %v", resp, err)
+	if n == "" || n == "1" {
+		t.Fatalf("\"again\" in the channel under %q: %+v", n, said.Data)
+	}
+	if after.Blocks[0].From != "Iridium" || !strings.HasPrefix(after.Blocks[0].Text, "#"+n+": again") || after.Blocks[1].Text != "ok: "+after.Blocks[0].Text {
+		t.Errorf("after, \"again\" being #%s: %+v", n, after.Blocks)
+	}
+	// An agent's ir in another session: its session is not in this channel, and it does not
+	// speak there (kumo, 2026-12-04; a letter from that session before), nor to the agent's
+	// session (no channel is made for an agent that speaks to a session).
+	for _, to := range []string{ch, id} {
+		req, _ := http.NewRequest("POST", "http://ir/v1/message.create", strings.NewReader(`{"channel_id":"`+to+`","_data":{"text":"from a session"}}`))
+		req.Header.Set(HeaderAgent, "1")
+		req.Header.Set(HeaderSession, "caller-1")
+		req.Header.Set(satori.HeaderPlatform, "local")
+		req.Header.Set(satori.HeaderUser, "local")
+		if resp, err := uc.Do(req); err != nil || resp.StatusCode != 403 {
+			t.Fatalf("an agent's send from another session to %s: %v %v", to, resp, err)
+		}
 	}
 	// Ultracode, on the running agent (the fake Claude's model takes it).
 	if code := call(t, c, "PUT", base+"/v1/internal/sessions/"+id+"/ultracode", api.SetUltracode{Ultracode: true}, nil); code != 200 {
@@ -301,16 +327,21 @@ func TestTurnOverHTTP(t *testing.T) {
 	if _, _, err := s.Listen(); err == nil {
 		t.Error("listened twice on one socket")
 	}
-	// /clear is Iridium's: the reply names the session it goes on in, no input written.
-	code, cleared := sendAt(t, c, base, id, api.Send{Text: "/clear"})
-	if code != 200 || cleared.Session == "" || cleared.Session == id || cleared.Input != "" {
+	// /clear is Iridium's: the reply names the channel, whose agent goes on in a new session in
+	// the old one's place; no input written.
+	code, cleared := sendAt(t, c, base, ch, api.Send{Text: "/clear"})
+	if code != 200 || cleared.Session != ch || !cleared.Command || cleared.Input != "" {
 		t.Fatalf("clear: %d %+v", code, cleared)
 	}
-	if again := pageAt(t, c, base, cleared.Session); len(again.Blocks) != 0 {
+	next := agentAt(t, c, base, ch)
+	if next == id || next == ch {
+		t.Fatalf("clear: the channel's agent is %s still (the channel %s)", next, ch)
+	}
+	if again := pageAt(t, c, base, next); len(again.Blocks) != 0 {
 		t.Errorf("the cleared session has words: %+v", again.Blocks)
 	}
 	// The old one's agent is stopping already (archived): stop the new one.
-	if code := call(t, c, "POST", base+"/v1/internal/sessions/"+cleared.Session+"/stop", nil, nil); code != 200 {
+	if code := call(t, c, "POST", base+"/v1/internal/sessions/"+next+"/stop", nil, nil); code != 200 {
 		t.Errorf("stop: %d", code)
 	}
 	// Shutting down with the event stream still open ends it at once, and the socket goes. The

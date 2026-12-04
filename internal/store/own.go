@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"hash/fnv"
-	"os"
 	"regexp"
 	"sort"
 	"strconv"
@@ -15,14 +14,11 @@ import (
 	"github.com/kumoSleeping/iridium/internal/search"
 )
 
-// The sessions that are their own channel (docs/relay.md "旧会话"): a session started before
-// 2026-12-05 is spoken to in the channel of its own id. Since then an agent is a member of a
-// channel that is no session's, and a session's own channel only keeps its record. moveOwn makes
-// the old ones as the new: for each a channel of a new id, with what was said to the session and
-// by it, the session its member.
-//
-// This version only rehearses it (RehearseOwn): on a copy of the database, which is then looked
-// over and told of (OwnReport). The database itself is not written.
+// The sessions that were their own channel (docs/relay.md "旧会话"): a session started before
+// 2026-12-05 was spoken to in the channel of its own id. An agent is a member of a channel that
+// is no session's, and a session's own channel only keeps its record. MoveOwn makes the old ones
+// as the new, once, as the daemon first starts with it: for each a channel of a new id, with what
+// was said to the session and by it, the session its member.
 
 // OwnInfo is what the sessions know of a session that the database does not: the name it goes
 // by where nobody named it, the folder it runs in and the computer.
@@ -49,14 +45,14 @@ type OwnMoved struct {
 	Named   bool   `json:"named"`
 }
 
-// OwnReport is what a rehearsal found. Copy: the file the copy is. Skipped: the channels looked
-// at and left, by why. Rows: how many rows each table has more (or fewer) than before. Named:
-// "table.column", the rows that still name a moved session by its id after it (where the session
-// is meant, they are right to; where its channel was, they are what the move misses). Failed: the
-// checks that did not hold; none: every message of every moved session is in its channel under
-// the number it had, as it was.
+// OwnReport is what the move did. Backup: the copy of the database made before it. Skipped: the
+// channels looked at and left, by why. Rows: how many rows each table has more (or fewer) than
+// before. Named: "table.column", the rows that still name a moved session by its id after it
+// (where the session is meant, they are right to; where its channel was, they are what the move
+// misses). Failed: the checks that did not hold; none: every message of every moved session is in
+// its channel under the number it had, as it was. With one failed nothing was moved.
 type OwnReport struct {
-	Copy    string         `json:"copy"`
+	Backup  string         `json:"backup"`
 	Ms      int64          `json:"ms"`
 	Moved   []OwnMoved     `json:"moved"`
 	Skipped map[string]int `json:"skipped"`
@@ -69,48 +65,78 @@ type OwnReport struct {
 // what named the session as a channel is led to it.
 func ownKey(session string) string { return "own:" + session }
 
-// OwnChannel is the channel session's conversation was moved to; "": it was not moved.
+// ownDone is where it is kept that the move was made (when): it is made once.
+const ownDone = "moved:own"
+
+// OwnChannel is the channel made for session: the one its conversation was moved to, or one made
+// as it was first spoken to since (SetOwnChannel); "": none.
 func (s *Store) OwnChannel(session string) string { return s.Kept(ownKey(session)) }
 
-// RehearseOwn copies the database to dst (0600, in place of what is there), moves every session
-// that is its own channel to a channel of a new id (newID) in the copy, and tells what it found.
-// info is asked for what the database does not say of a session.
-func (s *Store) RehearseOwn(dst string, d OwnDefaults, newID func() string, info func(session string) OwnInfo) (OwnReport, error) {
+// SetOwnChannel keeps that channel ch was made for session, to be spoken to in.
+func (s *Store) SetOwnChannel(session, ch string) error { return s.Keep(ownKey(session), ch) }
+
+// MoveOwn moves every session that is its own channel to a channel of a new id (newID), once: a
+// database it was made in (or that had none to move) is left alone, and nil is given. info is
+// asked for what the database does not say of a session, before anything is written. The
+// database is copied beside itself first (<its file>.own.bak, 0600, in place of one left by a
+// move that failed); the move is one transaction, kept only if every check holds: with one that
+// does not (the report says which, and an error is given), or any error, the database is as it
+// was, and the next start tries again.
+func (s *Store) MoveOwn(d OwnDefaults, newID func() string, info func(session string) OwnInfo) (*OwnReport, error) {
+	if s.Kept(ownDone) != "" {
+		return nil, nil
+	}
 	began := time.Now()
-	rep := OwnReport{Copy: dst}
-	for _, p := range []string{dst, dst + "-wal", dst + "-shm"} {
-		if err := os.Remove(p); err != nil && !os.IsNotExist(err) {
-			return rep, err
+	tx, err := s.db.Begin()
+	if err != nil {
+		return nil, err
+	}
+	defer func() { tx.Rollback() }()
+	ids, err := ownCandidates(tx)
+	if err != nil {
+		return nil, err
+	}
+	infos := map[string]OwnInfo{}
+	for _, id := range ids {
+		if why, err := ownSkip(tx, id); err != nil {
+			return nil, err
+		} else if why == "" {
+			infos[id] = OwnInfo{}
 		}
 	}
-	// An empty file of the owner's alone first: VACUUM INTO takes one, and keeps its mode.
-	f, err := os.OpenFile(dst, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
-	if err != nil {
+	done := func() error {
+		if _, err := tx.Exec(`INSERT INTO meta (key, value) VALUES (?, ?)`, ownDone, strconv.FormatInt(now(), 10)); err != nil {
+			return err
+		}
+		return tx.Commit()
+	}
+	if len(infos) == 0 {
+		return nil, done() // none to move (a new database): no copy of it either
+	}
+	// Asked, and the copy made, with no transaction open: neither waits on the other.
+	if err := tx.Rollback(); err != nil {
+		return nil, err
+	}
+	if info != nil {
+		for id := range infos {
+			infos[id] = info(id)
+		}
+	}
+	rep := &OwnReport{Backup: s.path + ".own.bak"}
+	if err := copyTo(s.db, rep.Backup); err != nil {
+		return rep, fmt.Errorf("a copy before the move: %w", err)
+	}
+	if tx, err = s.db.Begin(); err != nil {
 		return rep, err
 	}
-	f.Close()
-	if _, err := s.db.Exec(`VACUUM INTO ?`, dst); err != nil {
-		os.Remove(dst)
-		return rep, err
-	}
-	db, err := sql.Open("sqlite", "file:"+dst+"?_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)&_txlock=immediate")
-	if err != nil {
-		return rep, err
-	}
-	defer db.Close()
-	tx, err := db.Begin()
-	if err != nil {
-		return rep, err
-	}
-	defer tx.Rollback()
-	if err := moveOwn(tx, &rep, d, newID, info); err != nil {
-		return rep, err
-	}
-	if err := tx.Commit(); err != nil {
+	if err := moveOwn(tx, rep, d, newID, func(id string) OwnInfo { return infos[id] }); err != nil {
 		return rep, err
 	}
 	rep.Ms = time.Since(began).Milliseconds()
-	return rep, nil
+	if len(rep.Failed) > 0 {
+		return rep, fmt.Errorf("%d checks did not hold: nothing was moved", len(rep.Failed))
+	}
+	return rep, done()
 }
 
 // ownTables are the tables that name a channel in a column of theirs, where a moved session's
@@ -143,6 +169,9 @@ func moveOwn(tx *sql.Tx, rep *OwnReport, d OwnDefaults, newID func() string, inf
 	if err != nil {
 		return err
 	}
+	// Which are moved is said of them all as they are now, before any is: a session started for
+	// another's own channel is that one's member whichever of the two comes first.
+	var move []string
 	for _, id := range ids {
 		why, err := ownSkip(tx, id)
 		if err != nil {
@@ -152,11 +181,10 @@ func moveOwn(tx *sql.Tx, rep *OwnReport, d OwnDefaults, newID func() string, inf
 			rep.Skipped[why]++
 			continue
 		}
-		var i OwnInfo
-		if info != nil {
-			i = info(id)
-		}
-		m, sum, err := moveOne(tx, id, newID(), i, d)
+		move = append(move, id)
+	}
+	for _, id := range move {
+		m, sum, err := moveOne(tx, id, newID(), info(id), d)
 		if err != nil {
 			return fmt.Errorf("session %s: %w", id, err)
 		}
@@ -190,9 +218,10 @@ func ownCandidates(tx *sql.Tx) ([]string, error) {
 }
 
 // ownSkip is why channel id is left as it is; "": it is a session's own with a conversation in
-// it, to be moved.
+// it, to be moved. One with another session's agent in it is that, said in or not: an agent is in
+// no session's own channel after the move.
 func ownSkip(tx *sql.Tx, id string) (string, error) {
-	var done, session, said, people, shown int
+	var done, session, said, people, others, shown int
 	var spawned sql.NullString
 	err := tx.QueryRow(`SELECT
 			EXISTS (SELECT 1 FROM meta WHERE key = ?2 AND value != ''),
@@ -200,9 +229,10 @@ func ownSkip(tx *sql.Tx, id string) (string, error) {
 				OR EXISTS (SELECT 1 FROM channel_messages WHERE channel = ?1 AND author = ?3),
 			EXISTS (SELECT 1 FROM channel_messages WHERE channel = ?1 AND gone = 0 AND said_in = ''),
 			EXISTS (SELECT 1 FROM channel_messages WHERE channel = ?1 AND gone = 0 AND kind = 'user'),
+			EXISTS (SELECT 1 FROM channel_members WHERE channel = ?1 AND member LIKE 'agent:%' AND member != ?3),
 			(SELECT COUNT(*) FROM shown WHERE session = ?1),
 			(SELECT value FROM meta WHERE key = ?4)`,
-		id, ownKey(id), AgentMember(id), "spawned:"+id).Scan(&done, &session, &said, &people, &shown, &spawned)
+		id, ownKey(id), AgentMember(id), "spawned:"+id).Scan(&done, &session, &said, &people, &others, &shown, &spawned)
 	if err != nil {
 		return "", err
 	}
@@ -211,6 +241,8 @@ func ownSkip(tx *sql.Tx, id string) (string, error) {
 		return "moved before", nil
 	case session == 0:
 		return "no session's (its agent neither a member nor an author in it)", nil
+	case others == 1:
+		return "", nil
 	case said == 0:
 		return "nothing said in it", nil
 	}
@@ -379,17 +411,27 @@ func moveOne(tx *sql.Tx, session, ch string, info OwnInfo, d OwnDefaults) (OwnMo
 		sum += sumOf(r)
 	}
 
-	// The list's row is the channel's: shown as the session was (archived with it), and the
-	// session is one started for it.
-	if _, err := tx.Exec(`INSERT INTO shown (agent, session, shown, size, quiet_until, at)
-		SELECT '', ?2, COALESCE(MAX(shown), 1), 0, 0, COALESCE(MAX(at), ?3) FROM shown WHERE session = ?1`, session, ch, created.Int64); err != nil {
-		return m, 0, err
-	}
+	// The list's row is the channel's: shown as the session was (archived with it). The session
+	// is its member, and as any member not in the archive itself, or the channel brought back
+	// would wake no one. At another computer the channel has who opened it, as one made there has.
 	sp, _ := json.Marshal(map[string]string{"channel": ch})
-	for _, kv := range [][2]string{{ownKey(session), ch}, {"spawned:" + session, string(sp)}} {
-		// Started for another channel before and no longer in it, or in it with a conversation
-		// of its own: where it was started stays as written.
-		if _, err := tx.Exec(`INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value WHERE meta.value = ''`, kv[0], kv[1]); err != nil {
+	for _, q := range []string{
+		`INSERT INTO shown (agent, session, shown, size, quiet_until, at)
+			SELECT '', ?2, COALESCE(MAX(shown), 1), 0, 0, COALESCE(MAX(at), ?3) FROM shown WHERE session = ?1`,
+		`UPDATE shown SET shown = 1, quiet_until = 0 WHERE session = ?1 AND shown = 0`,
+		`INSERT OR IGNORE INTO openers (session, terminal, at) SELECT ?2, terminal, at FROM openers WHERE session = ?1 AND ?4 != ''`,
+		`INSERT INTO meta (key, value) VALUES ('own:' || ?1, ?2) ON CONFLICT (key) DO UPDATE SET value = excluded.value`,
+		// It is one started for the channel. Started for another before and in it still (with a
+		// conversation of its own beside; that channel may be a session's own, moved before this
+		// one): where it was started stays as written. No longer in it: started for this one, by
+		// whom it was.
+		`INSERT INTO meta (key, value) VALUES ('spawned:' || ?1, ?5) ON CONFLICT (key) DO UPDATE
+			SET value = CASE WHEN json_valid(meta.value) THEN json_set(meta.value, '$.channel', ?2) ELSE excluded.value END
+			WHERE NOT json_valid(meta.value) OR NOT EXISTS (SELECT 1 FROM channel_members
+				WHERE member = 'agent:' || ?1 AND channel NOT IN (?1, ?2) AND channel IN (json_extract(meta.value, '$.channel'),
+					(SELECT channel FROM own_map WHERE session = json_extract(meta.value, '$.channel'))))`,
+	} {
+		if _, err := tx.Exec(q, session, ch, created.Int64, info.Machine, string(sp)); err != nil {
 			return m, 0, err
 		}
 	}
@@ -726,7 +768,7 @@ func (r OwnReport) Text() string {
 			unnamed++
 		}
 	}
-	fmt.Fprintf(&b, "copy: %s (%d ms)\n", r.Copy, r.Ms)
+	fmt.Fprintf(&b, "copy made before the move: %s (%d ms in all)\n", r.Backup, r.Ms)
 	fmt.Fprintf(&b, "sessions moved to a channel: %d (%d with no name of their own)\n", len(r.Moved), unnamed)
 	fmt.Fprintf(&b, "messages: %d moved, %d copied (the agents' own), %d kept (said in another channel)\n", moved, copied, kept)
 	section := func(title string, m map[string]int) {

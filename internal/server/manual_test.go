@@ -15,7 +15,8 @@ import (
 func TestManualAsk(t *testing.T) {
 	t.Parallel()
 	l := start(t)
-	id := l.create(200, "web", api.NewSession{Agent: api.AgentClaude, Cwd: l.work, Text: "go HOLD", Mode: "auto"})
+	ch := l.create(200, "web", api.NewSession{Agent: api.AgentClaude, Cwd: l.work, Text: "go HOLD", Mode: "auto"})
+	id := l.agentOf(ch)
 	var st api.SessionState
 	for end := time.Now().Add(10 * time.Second); st.Status != api.StatusRunning; time.Sleep(20 * time.Millisecond) {
 		if time.Now().After(end) {
@@ -41,13 +42,13 @@ func TestManualAsk(t *testing.T) {
 		if time.Now().After(end) {
 			t.Fatal("no message of the ask")
 		}
-		asked, _ = l.s.ch.ByRef(id, card)
+		asked, _ = l.s.ch.ByRef(ch, card)
 	}
 	if asked.Kind != channel.KindAsk {
 		t.Fatalf("the ask's message: %+v", asked)
 	}
 	var ats api.ChannelAts
-	for end := time.Now().Add(5 * time.Second); ats[id].Seq != asked.Seq; time.Sleep(20 * time.Millisecond) {
+	for end := time.Now().Add(5 * time.Second); ats[ch].Seq != asked.Seq; time.Sleep(20 * time.Millisecond) {
 		if time.Now().After(end) {
 			t.Fatalf("not called: %+v, want #%d", ats, asked.Seq)
 		}
@@ -77,7 +78,7 @@ func TestManualAsk(t *testing.T) {
 		t.Fatalf("approved: %s %+v", st.Mode, st.Asks)
 	}
 	// The turn's end: auto again.
-	l.send("web", id, api.Send{Text: "go on"})
+	l.send("web", ch, api.Send{Text: "go on"})
 	for end := time.Now().Add(10 * time.Second); st.Mode != "auto"; time.Sleep(20 * time.Millisecond) {
 		if time.Now().After(end) {
 			t.Fatalf("not back: %s %s", st.Status, st.Mode)
@@ -92,8 +93,9 @@ func TestManualAsk(t *testing.T) {
 func TestApprovalStep(t *testing.T) {
 	t.Parallel()
 	l := start(t)
-	id := l.create(200, "web", api.NewSession{Agent: api.AgentClaude, Cwd: l.work, Text: "hi", Mode: "auto"})
-	l.waitReply("web", id, "ok: hi")
+	ch := l.create(200, "web", api.NewSession{Agent: api.AgentClaude, Cwd: l.work, Text: "hi", Mode: "auto"})
+	l.waitReply("web", ch, "ok: hi")
+	id := l.agentOf(ch)
 
 	l.want(403, "web", "POST", "/v1/internal/sessions/"+id+"/approval", api.ApprovalAsk{Reason: "x"}, nil)
 	l.want(403, "agent", "POST", "/v1/internal/sessions/"+id+"/approval", api.ApprovalAsk{Reason: "x"}, nil)
@@ -109,7 +111,7 @@ func TestApprovalStep(t *testing.T) {
 		t.Fatalf("manual at once, nothing asked: %s %+v", st.Mode, st.Asks)
 	}
 
-	l.send("web", id, api.Send{Text: "please ASK"})
+	l.send("web", ch, api.Send{Text: "please ASK"})
 	var ap api.Approvals
 	for end := time.Now().Add(10 * time.Second); len(ap.Pending) == 0; time.Sleep(20 * time.Millisecond) {
 		if time.Now().After(end) {

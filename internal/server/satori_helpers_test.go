@@ -65,15 +65,9 @@ func createBody(n api.NewSession) map[string]any {
 	return b
 }
 
-// create starts session n as as: its id; code what channel.create answered. With an agent: a
-// session that is its own channel, as they were made before 2026-12-05 and kept data has them
-// (Server.ownSessions); what channel.create makes of an agent now is made by make.
+// create is make.
 func (l *live) create(code int, as string, n api.NewSession) string {
 	l.t.Helper()
-	if n.Agent != "" || n.Role != "" {
-		l.s.ownSessions.Store(true)
-		defer l.s.ownSessions.Store(false)
-	}
 	return l.make(code, as, n)
 }
 
@@ -204,14 +198,6 @@ func satAt(t *testing.T, c *http.Client, base, method string, body, out any) int
 }
 
 // createAt starts session n at base as the page: its id.
-// ownAt is createAt at s for a session that is its own channel, as they were made before
-// 2026-12-05 and kept data has them (Server.ownSessions).
-func ownAt(t *testing.T, s *Server, c *http.Client, base string, n api.NewSession) (string, int) {
-	t.Helper()
-	s.ownSessions.Store(true)
-	defer s.ownSessions.Store(false)
-	return createAt(t, c, base, n)
-}
 
 func createAt(t *testing.T, c *http.Client, base string, n api.NewSession) (string, int) {
 	t.Helper()
@@ -277,4 +263,40 @@ func pageAt(t *testing.T, c *http.Client, base, id string) api.MessagePage {
 func answerAt(t *testing.T, c *http.Client, base string, a api.CardAnswer) int {
 	t.Helper()
 	return satAt(t, c, base, "internal/button", map[string]any{"id": a.Card, "option": a.Option, "choices": a.Choices, "words": a.Words, "message": a.Message}, nil)
+}
+
+// agentOf is the session of channel ch's one agent: what channel.create with an agent started
+// for it (no session is a channel).
+func (l *live) agentOf(ch string) string {
+	l.t.Helper()
+	ids := l.memberIDs(ch)
+	if len(ids) != 1 {
+		l.t.Fatalf("channel %s has %d agents, not one: %v", ch, len(ids), ids)
+	}
+	return ids[0]
+}
+
+// agentAt is agentOf for a test without a live: at base, as the page.
+func agentAt(t *testing.T, c *http.Client, base, ch string) string {
+	t.Helper()
+	req, _ := http.NewRequest("GET", base+"/v1/internal/channels/"+ch+"/members", nil)
+	req.Header.Set(satori.HeaderPlatform, "local")
+	req.Header.Set(satori.HeaderUser, "local")
+	resp, err := c.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	var ms api.ChannelMembers
+	json.NewDecoder(resp.Body).Decode(&ms)
+	var ids []string
+	for _, m := range ms.Members {
+		if m.Session != "" {
+			ids = append(ids, m.Session)
+		}
+	}
+	if len(ids) != 1 {
+		t.Fatalf("channel %s has %d agents, not one: %+v", ch, len(ids), ms)
+	}
+	return ids[0]
 }

@@ -176,10 +176,6 @@ func TestChannelReaction(t *testing.T) {
 	if !strings.HasPrefix(got, "#7 [kumo reacted 👍 to: the tests pass xxx") || !strings.Contains(got, "…]\n\n<channel-context>\nTaken back since you last read the channel, gone for everyone: #3, #5.\n") {
 		t.Errorf("got %q", got)
 	}
-	alone, _ := Reacted(Reaction{Seq: 2, Who: "kumo", Emoji: "🎉", Text: "done"})
-	if alone.String() != "#2 [kumo reacted 🎉 to: done]" {
-		t.Errorf("alone: %q", alone.String())
-	}
 }
 
 func TestChannelOverhear(t *testing.T) {

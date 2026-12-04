@@ -186,22 +186,21 @@ func (h *Hosted) write(ctx context.Context, in store.Input, images []agent.Image
 			line = line.Then(t)
 		}
 	}
-	if t, ok := h.titleNow(in.Text); ok {
-		line = line.Then(t)
-	}
+	h.titleTurn(in.Text)
 	return h.writeLine(ctx, in, line, images)
 }
 
-// titleEvery: a session's title is put after every this many messages to its agent, and after
-// the first message following a compaction (assemble.TitleNow).
+// titleEvery: a channel's title is put after every this many messages to an agent, and after
+// the first message following a compaction (assemble.TitleNowOf): the server puts it after a
+// channel's message (TitleDue, TitleGiven).
 const titleEvery = 5
 
 // channelTurn is how a channel's message given to an agent begins (assemble.ChannelTurn,
 // ChannelReaction): its number.
 var channelTurn = regexp.MustCompile(`^#\d+[: ]`)
 
-// TitleDue: the title is due after the next message to session id (titleNow's rule), for a
-// channel's message, which the server makes. TitleGiven tells it was put after one.
+// TitleDue: the title is due after the next message to session id. TitleGiven tells it was put
+// after one.
 func (m *Manager) TitleDue(id string) bool {
 	h, err := m.get(id)
 	if err != nil {
@@ -221,32 +220,15 @@ func (m *Manager) TitleGiven(id string) {
 	}
 }
 
-// titleNow is the line with the session's title to put after a message of words, when it is due:
-// every titleEvery messages and after a compaction; only where the agent titles the session (not
-// in a channel with other agents, whose title is people's), and not once the user named it.
-func (h *Hosted) titleNow(words string) (assemble.Injection, bool) {
+// titleTurn counts a message of words given to the agent toward the next telling of the title
+// (TitleDue); a command is none.
+func (h *Hosted) titleTurn(words string) {
 	if strings.HasPrefix(words, "/") {
-		return assemble.Injection{}, false
+		return
 	}
 	h.mu.Lock()
 	h.titleTurns++
-	due := h.titleAfterCompact || h.titleTurns >= titleEvery
-	shown := h.said.title
 	h.mu.Unlock()
-	// A channel's message (#n…): the server says the title there, to one agent of those called
-	// (TitleDue).
-	if !due || channelTurn.MatchString(words) || h.meta.ForChannel || h.m.inChannel(h.id) {
-		return assemble.Injection{}, false
-	}
-	o := h.m.o.Store.Overlay(h.id)
-	h.mu.Lock()
-	h.titleTurns, h.titleAfterCompact = 0, false
-	h.mu.Unlock()
-	if o.Name != "" && !o.AgentNamed {
-		return assemble.Injection{}, false
-	}
-	t, err := assemble.TitleNow(cmp.Or(o.Name, shown))
-	return t, err == nil
 }
 
 // writeLine gives the agent line, input in as the agent is to see it (assemble.Message),

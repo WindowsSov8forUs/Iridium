@@ -7,6 +7,7 @@ import (
 	"io"
 	"mime/multipart"
 	"net/http"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -199,8 +200,11 @@ func TestSatori(t *testing.T) {
 	if d, ok := said.Message.Data.(map[string]any); !ok || d["input"] == nil || d["input"] == "" {
 		t.Errorf("the person's message has no input: %+v", said.Message.Data)
 	}
-	if reply.Message.Content != "ok: hello &amp; bye" || reply.Channel.ID != id || reply.Login.User.ID != "alice" || reply.User.ID != "agent:"+id || reply.XData.Origin != app.App.ID {
-		t.Fatalf("the reply: %+v %+v", reply, reply.Message)
+	// The reply is its agent's, a session of its own: what it was given, the words under their
+	// number (then the channel's context).
+	agent := l.agentOf(id)
+	if !regexp.MustCompile(`^ok: #\d+: hello &amp; bye\n`).MatchString(reply.Message.Content) || reply.Channel.ID != id || reply.Login.User.ID != "alice" || reply.User.ID != "agent:"+agent || reply.XData.Origin != app.App.ID {
+		t.Fatalf("the reply: %+v %+v %+v %+v %+v", reply, reply.Message, reply.Channel, reply.User, reply.XData)
 	}
 	if strings.HasPrefix(reply.Message.ID, "live:") {
 		t.Errorf("the reply's id is not its block's: %s", reply.Message.ID)
@@ -243,6 +247,7 @@ func TestSatori(t *testing.T) {
 		t.Fatalf("a tool approval pressed by the app: %d %+v", code, e)
 	}
 	l.wantSat(200, "web", "internal/button", map[string]any{"id": ask.Message.ID + "#allow"}, nil)
+	asked := regexp.MustCompile(`^ok: #\d+: please ASK\n`)
 	var gotBtn, gotUpd, gotReply bool
 	for !(gotBtn && gotUpd && gotReply) {
 		w.event(func(ev satori.Event) bool {
@@ -254,7 +259,7 @@ func TestSatori(t *testing.T) {
 				gotUpd = true
 				return true
 			}
-			if ev.XData != nil && ev.XData.Kind == "reply" && ev.Message != nil && ev.Message.Content == "ok: please ASK" {
+			if ev.XData != nil && ev.XData.Kind == "reply" && ev.Message != nil && asked.MatchString(ev.Message.Content) {
 				gotReply = true
 				return true
 			}

@@ -17,6 +17,7 @@ func TestScripts(t *testing.T) {
 	l := start(t)
 	ch := l.create(200, "web", api.NewSession{Agent: api.AgentClaude, Cwd: l.work, Text: "first"})
 	l.waitReply("web", ch, "ok: first")
+	first := l.agentOf(ch)
 	path := "/v1/internal/channels/" + ch + "/scripts"
 
 	// A word that calls the agent.
@@ -46,7 +47,7 @@ func TestScripts(t *testing.T) {
 	_, sr := l.send("web", ch, api.Send{Text: "大肥鱼 在吗"})
 	l.waitSaid("web", ch, "iridium", "有人喊你：大肥鱼 在吗")
 	// One thing wakes an agent once: the words woke it, the script naming it as well does not.
-	l.waitSaid("web", ch, "ok: 大肥鱼 在吗")
+	l.waitSaid("web", ch, fmt.Sprintf("ok: #%d: 大肥鱼 在吗", sr.Seq))
 	time.Sleep(300 * time.Millisecond)
 	for _, m := range l.said("web", ch) {
 		if strings.Contains(m, "ok: ") && strings.Contains(m, "有人喊你") {
@@ -60,16 +61,16 @@ func TestScripts(t *testing.T) {
 	}
 
 	// A command: said in the channel, given to the script, not to the agent.
-	l.want(200, "agent-in:"+ch, "POST", path, api.NewScript{Name: "echo", Run: `echo "args=$IR_ARGS by $IR_FROM"`, On: []api.Trigger{{Command: "/echo"}}}, &x)
-	if x.Made.Session != ch || x.Made.Nick == "" || x.Made.Model == "" {
+	l.want(200, "agent-in:"+first, "POST", path, api.NewScript{Name: "echo", Run: `echo "args=$IR_ARGS by $IR_FROM"`, On: []api.Trigger{{Command: "/echo"}}}, &x)
+	if x.Made.Session != first || x.Made.Nick == "" || x.Made.Model == "" {
 		t.Errorf("made by an agent: %+v", x.Made)
 	}
-	l.idle(ch)
+	l.idle(first)
 	l.send("web", ch, api.Send{Text: "/echo hi there"})
 	l.waitSaid("web", ch, "iridium", "args=hi there by ")
 	time.Sleep(300 * time.Millisecond)
 	for _, m := range l.said("web", ch) {
-		if strings.Contains(m, "ok: /echo") {
+		if strings.Contains(m, "ok: ") && strings.Contains(m, "/echo") {
 			t.Errorf("the command went to the agent: %s", m)
 		}
 	}
@@ -101,9 +102,9 @@ func TestScripts(t *testing.T) {
 		t.Errorf("off: %+v", x)
 	}
 	l.waitSaid("web", ch, "iridium", "停用了命令「fish」")
-	l.idle(ch)
+	l.idle(first)
 	_, sr = l.send("web", ch, api.Send{Text: "大肥鱼 again"})
-	l.waitSaid("web", ch, "@claude", fmt.Sprintf("ok: 大肥鱼 again"))
+	l.waitSaid("web", ch, "@claude", fmt.Sprintf("ok: #%d: 大肥鱼 again", sr.Seq))
 	time.Sleep(300 * time.Millisecond)
 	for _, m := range l.said("web", ch) {
 		if strings.Contains(m, "有人喊你：大肥鱼 again") {
@@ -152,7 +153,7 @@ func TestScriptHops(t *testing.T) {
 	ch := l.create(200, "web", api.NewSession{Agent: api.AgentClaude, Cwd: l.work, Text: "first"})
 	l.waitReply("web", ch, "ok: first")
 	l.want(200, "web", "POST", "/v1/internal/channels/"+ch+"/scripts", api.NewScript{Name: "again", Run: `echo "@claude again"`,
-		On: []api.Trigger{{Message: &api.MessageTrigger{From: []string{"agent:" + ch}}}}}, nil)
+		On: []api.Trigger{{Message: &api.MessageTrigger{From: []string{"agent:" + l.agentOf(ch)}}}}}, nil)
 	l.send("web", ch, api.Send{Text: "go"})
 	l.waitSaid("web", ch, "已暂停", fmt.Sprint(deliver.MaxIdle))
 }

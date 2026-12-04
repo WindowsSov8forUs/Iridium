@@ -1701,12 +1701,10 @@ export interface ChannelMember {
   role?: string;
 }
 /**
- * ChannelMembers are a channel's members: Channel, its id; Multi, it has more than one agent or
- * is no session's (people call its agents by @nick; an agent then gets only what it is given).
+ * ChannelMembers are a channel's members: Channel, its id.
  */
 export interface ChannelMembers {
   channel: string;
-  multi: boolean;
   members: ChannelMember[];
   /**
    * Joined: the caller is one of its people (may speak, answer, change the members); not

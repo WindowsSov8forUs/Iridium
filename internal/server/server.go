@@ -77,12 +77,6 @@ type Server struct {
 	termsSeq  atomic.Int64
 	termsMu   sync.Mutex
 	termsOnce sync.Once
-	// ownSessions: a session with an agent is started as before 2026-12-05, a session that is
-	// its own channel. Nothing sets it but the tests of how such sessions, which kept data has,
-	// still work; it goes with them once they are moved (docs/relay.md "旧会话").
-	ownSessions atomic.Bool
-	// rehearsing: a rehearsal of the old sessions' move runs (routes_own.go): one at a time.
-	rehearsing atomic.Bool
 	// CLI runs the ir of a session at another machine (POST /v1/internal/cli); nil: none.
 	CLI CLIAt
 	// tokenFor stands in for the session manager's SessionToken in tests.
@@ -143,6 +137,8 @@ type Server struct {
 	// joining: the sessions started for a channel and not in it yet, each with that channel
 	// (channelOf): listed as in it from the first.
 	joining sync.Map
+	// ownMu: one at a time finds or makes the channel a session is spoken to in (channelFor).
+	ownMu   sync.Mutex
 	answers answers // what each agent writes, said in turn where it was called (channels.go)
 	twins   twins   // the messages of other channels that are ones agents are saying in their own (liveSaid)
 	recalls recalls // the channels a message was taken back in (reactions.go)
@@ -232,7 +228,6 @@ func New(cfg config.Config, m *session.Manager, h *hub.Hub, logf func(string, ..
 			s.turnEnded(id, taken, self, background)
 		})
 	})
-	m.SetInChannel(s.inSharedChannel)
 	m.SetChannelOf(s.channelOf)
 	m.SetSpawned(s.spawnedOf)
 	m.SetBare(s.bareChannels, s.bareChannel)
@@ -445,38 +440,6 @@ type createError struct{ err error }
 func (e *createError) Error() string { return e.err.Error() }
 func (e *createError) Unwrap() error { return e.err }
 
-// createAs makes what req asks for as c (Satori's channel.create): a channel's id. With an agent:
-// a channel with that agent in it (createWith).
-func (s *Server) createAs(ctx context.Context, c caller, req api.NewSession) (string, error) {
-	if req.Caller == "" {
-		req.Caller = c.session
-	}
-	if !s.ownSessions.Load() {
-		return s.create(ctx, c, req)
-	}
-	// As before 2026-12-05 (OwnSessions): one an agent starts from inside its session has that
-	// agent in its channel, is called by the name it was given, and is told its first words by
-	// that agent (started).
-	alone := req.Agent != "" && req.Caller != "" && req.Members == nil
-	first := ""
-	if alone {
-		if req.Nick == "" && req.Role == "" {
-			req.Nick = deliver.NickFrom(req.Name)
-		}
-		first, req.Text = req.Text, ""
-	}
-	id, err := s.create(ctx, c, req)
-	if alone && id != "" && err == nil {
-		err = s.started(c, req.Caller, id, first)
-	}
-	return id, err
-}
-
-// OwnSessions has a session with an agent started as before 2026-12-05, a session that is its
-// own channel (on), or as now. Only for the tests of how such sessions, which kept data has,
-// still work, here and in other packages; it goes with them once they are moved.
-func (s *Server) OwnSessions(on bool) { s.ownSessions.Store(on) }
-
 // createWith makes a channel with an agent in it, for a request to start that agent (channel.create
 // with an agent; kumo, 2026-12-05: no session is a channel, as the page makes them since
 // 2026-11-25): the channel in req's folder, then the agent started for it as its first member
@@ -586,22 +549,11 @@ func (s *Server) create(ctx context.Context, c caller, req api.NewSession) (stri
 	}
 	// With an agent: a channel with it in it. Only an agent started for a channel (addAgent) is
 	// a session started here.
-	if !req.ForChannel && !s.ownSessions.Load() {
+	if !req.ForChannel {
 		return s.createWith(ctx, c, req)
 	}
 	if err := s.checkCreate(c, &req); err != nil {
 		return "", err
-	}
-	// A channel of more than its own agent and everyone: made whole, then its first words said
-	// in it, so that they reach whom they name.
-	setup, first := req.Members, ""
-	if setup != nil {
-		first, req.Text, req.Members = req.Text, "", nil
-		for _, a := range append([]api.NewMember{{Nick: setup.Nick}}, setup.Agents...) {
-			if a.Nick != "" && !deliver.ValidNick(a.Nick) {
-				return "", &createError{fmt.Errorf("%w: %w", session.ErrBadRequest, channel.ErrNick)}
-			}
-		}
 	}
 	// Its first words are its maker's (or, by an agent's ir, its turn's): noted before they are
 	// given (origin.go).
@@ -615,16 +567,10 @@ func (s *Server) create(ctx context.Context, c caller, req api.NewSession) (stri
 		s.noteInput("", req.Input, by)
 	}
 	id, err := s.m.Create(ctx, req, s.fromOf(c, req.Caller))
-	if id != "" && err == nil && setup != nil {
-		err = s.setUp(ctx, c, id, *setup, first)
-	} else if id != "" && err == nil {
-		// Its people as any new channel's (DefaultPeople); its agent woken by its maker's words.
+	if id != "" && err == nil {
+		// Who sees its record: the people any new channel has (DefaultPeople).
 		if err := s.setNewPeople(c, id, nil); err != nil {
 			s.logf("server: %s: its people: %v", id, err)
-		}
-		on := makerOn(c)
-		if _, err := s.ch.Change(id, store.AgentMember(id), nil, &on, s.harnessOf); err != nil {
-			s.logf("server: %s: its subscriptions: %v", id, err)
 		}
 	}
 	if id != "" {
@@ -648,6 +594,71 @@ func (s *Server) get(w http.ResponseWriter, r *http.Request) {
 	reply(w, http.StatusOK, st)
 }
 
+// channelFor is the channel that what is said to session id is said in. No session is a channel
+// (kumo, 2026-12-05): the one made for it (store.OwnChannel: by the move of the sessions that
+// were their own channel, or here before) while it is in it; else one made now as c, in the
+// session's folder, with the session as its member, woken by what its maker says (a session
+// found on this computer that a person speaks to, one taken out of its channels). An agent
+// makes none by speaking: it speaks in a channel it is in.
+func (s *Server) channelFor(ctx context.Context, c caller, id string) (string, error) {
+	st, err := s.using(c, id)
+	if err != nil {
+		return "", err
+	}
+	if st.Subagent {
+		return "", session.ErrSubagent
+	}
+	s.ownMu.Lock()
+	defer s.ownMu.Unlock()
+	if ch := s.st.OwnChannel(id); ch != "" && s.ch.Speaks(ch, id) {
+		if _, is := s.ch.Own(ch); is {
+			return ch, nil
+		}
+	}
+	if c.session != "" {
+		return "", &access.Denied{Reason: "a session is no channel: say it in a channel your session is in (ir api POST message.create channel_id=<channel>)"}
+	}
+	// Spoken to, it is out of the archive (as one taken up was): a channel passes over an agent
+	// whose session is there.
+	if st.Archived {
+		if err := s.m.SetArchived(ctx, id, false); err != nil {
+			return "", err
+		}
+	}
+	ch := session.NewChannelID()
+	room := api.NewSession{Cwd: st.Cwd, Machine: st.Machine, Workspace: st.Workspace, Members: &api.ChannelSetup{}}
+	if made, err := s.createChannelAs(ctx, c, room, ch); !made || err != nil {
+		if made {
+			s.unmake(ch)
+		}
+		return "", err
+	}
+	cst, err := s.m.State(ch)
+	if err == nil {
+		_, err = s.addAgent(ctx, c, ch, cst, api.NewMember{Session: id, On: makerOn(c)})
+	}
+	if err != nil {
+		s.unmake(ch)
+		return "", err
+	}
+	if err := s.st.SetOwnChannel(id, ch); err != nil {
+		s.logf("server: channel %s, made for %s: %v", ch, id, err)
+	}
+	// Its channel's member, as one started for it: no row of its own in the list. One started for
+	// a channel it is still in stays that channel's.
+	if sp := s.spawnedOf(id); sp == nil || !s.ch.Speaks(sp.Channel, id) {
+		by := ""
+		if sp != nil {
+			by = sp.By
+		}
+		s.keepSpawned(id, api.Spawned{By: by, Channel: ch})
+	}
+	s.m.Refresh([]string{ch, id})
+	s.membersChanged()
+	s.logf("server: channel %s made for session %s, spoken to", ch, id)
+	return ch, nil
+}
+
 // errFiles wraps what the files service refused of a message's attachments.
 var errFiles = errors.New("attachments")
 
@@ -667,159 +678,86 @@ func (s *Server) sendAs(ctx context.Context, c caller, from, id string, req api.
 	if _, ok := s.scriptCommandOf(id, strings.TrimSpace(req.Text)); ok {
 		return s.sayCommand(c, from, id, req)
 	}
+	// A session is no channel (kumo, 2026-12-05): what is said to one is said in the channel
+	// made for it (channelFor), and the answer names that channel.
+	if _, is := s.ch.Own(id); !is {
+		// Its own commands reach it as ever, in no channel.
+		if c.session == "" && s.isCommand(id, req.Text) {
+			return s.command(ctx, c, from, "", id, req)
+		}
+		ch, err := s.channelFor(ctx, c, id)
+		if err != nil {
+			return api.SendReply{}, err
+		}
+		r, err := s.sendAs(ctx, c, from, ch, req)
+		if r.Session == "" {
+			r.Session = ch
+		}
+		return r, err
+	}
 	// An agent speaks where its session is (kumo, 2026-12-04: as in any chat, one is in a group
-	// before one speaks in it): its own channel, or one it has joined. From outside it was told
-	// none of the channel's rules nor who is there, and its words went to whoever its turn's
-	// login woke (docs/relay.md).
-	if c.session != "" && c.session != id && !s.ch.Speaks(id, c.session) {
+	// before one speaks in it): a channel it has joined. From outside it was told none of the
+	// channel's rules nor who is there, and its words went to whoever its turn's login woke
+	// (docs/relay.md).
+	if c.session != "" && !s.ch.Speaks(id, c.session) {
 		return api.SendReply{}, s.notInChannel(c, id)
 	}
-	// A channel of several agents: said there, given to those it wakes (channels.go). A command
-	// is the sole agent's own when the channel has one agent.
-	command := strings.HasPrefix(strings.TrimSpace(req.Text), "/")
-	if _, own := s.ch.Own(id); own {
-		// In a bare channel with exactly one agent, /clear replaces that agent session in place
-		// (keeping the channel and its history) and agent slash commands route straight to it.
-		if solo := s.soloAgent(id); command && solo != "" {
-			if session.IsClear(req.Text) {
-				if err := s.checkSend(c, solo); err != nil {
-					return api.SendReply{}, err
-				}
-				if err := s.inChannel(c, id); err != nil {
-					return api.SendReply{}, err
-				}
-				via := c.session
-				if via == "" && c.socket {
-					via = req.Caller
-				}
-				nid, err := s.m.Clear(ctx, solo, from)
-				if nid != "" && nid != solo {
-					if err := s.st.SetOpener(nid, c.ID()); err != nil {
-						s.logf("server: opener of %s: %v", nid, err)
-					}
-					s.noteInput(nid, "", s.originFor(c, via))
-				}
-				return api.SendReply{Session: id, Command: true}, err
-			}
-			if s.m.IsCommand(solo, req.Text) {
-				if err := s.checkSend(c, solo); err != nil {
-					return api.SendReply{}, err
-				}
-				if err := s.inChannel(c, id); err != nil {
-					return api.SendReply{}, err
-				}
-				via := c.session
-				if via == "" && c.socket {
-					via = req.Caller
-				}
-				text, images, err := s.files.Message(id, req.Text, req.Attachments)
-				if err != nil {
-					return api.SendReply{}, fileErr{err}
-				}
-				if req.ID == "" {
-					req.ID = session.NewInputID()
-				}
-				s.noteInput(solo, req.ID, s.originFor(c, via))
-				input, queued, err := s.m.SendAs(ctx, solo, req.ID, satori.ForwardWords(text), from, true, images...)
-				if err != nil {
-					s.unnoteInput(req.ID)
-					return api.SendReply{}, err
-				}
-				return api.SendReply{Input: input, Queued: queued, Command: s.m.RunsItself(solo, text)}, nil
-			}
-		}
-		command = false // no sole agent to run it: words as any
+	// Said there, given to those it wakes (channels.go). In a channel with exactly one agent,
+	// /clear and that agent's slash commands are its own.
+	if solo := s.soloAgent(id); solo != "" && s.isCommand(solo, req.Text) {
+		return s.command(ctx, c, from, id, solo, req)
 	}
-	// Among several, only a command of the channel's own agent is its alone; words that merely
-	// begin with a slash ("/home/x is broken @codex") are said in the channel as any.
-	if s.multi(id) && !(command && s.m.IsCommand(id, req.Text)) {
-		return s.sendChannel(ctx, c, from, id, req)
-	}
-	// One agent: woken as among several (docs/channels.md "订阅事件"): by what names it or by one
-	// of its subscriptions; else said in its channel and held for it, given before what next
-	// wakes it. Its own commands, and another session's agent writing to it, reach it as ever.
-	held, texts := "", []api.Trigger(nil)
-	if !c.byAgent() && !(command && s.m.IsCommand(id, req.Text)) && !session.IsClear(req.Text) {
-		woken, t := s.wakesOwn(id, c, req.Text)
-		if !woken {
-			return s.sendChannel(ctx, c, from, id, req)
-		}
-		held, texts = s.heldWords(id), t
-	}
-	// Keep the original words and quote ref for the channel log; prepend quoted lines only to
-	// what is handed to the agent.
-	rawText := req.Text
-	var quote int64
-	if req.Quote > 0 {
-		if q, ok := s.ch.Get(id, req.Quote); ok {
-			quote = q.Seq
-			req.Text = quoted(satori.ForwardWords(q.Text)) + req.Text
-		}
-		req.Quote = 0
-	}
-	if err := s.checkSend(c, id); err != nil {
+	return s.sendChannel(ctx, c, from, id, req)
+}
+
+// isCommand: text is /clear or a command of session id's agent, which goes straight to it.
+func (s *Server) isCommand(id, text string) bool {
+	return strings.HasPrefix(strings.TrimSpace(text), "/") && (session.IsClear(text) || s.m.IsCommand(id, text))
+}
+
+// command gives session to its own command (isCommand), said in channel ch as c ("": to the
+// session itself, in no channel). /clear replaces the session in place: a channel keeps its
+// member and its history and the answer names the channel; with no channel it names the new
+// session.
+func (s *Server) command(ctx context.Context, c caller, from, ch, to string, req api.Send) (api.SendReply, error) {
+	if err := s.checkSend(c, to); err != nil {
 		return api.SendReply{}, err
 	}
-	if err := s.inChannel(c, id); err != nil {
+	at := cmp.Or(ch, to)
+	if err := s.inChannel(c, at); err != nil {
 		return api.SendReply{}, err
 	}
 	via := c.session
 	if via == "" && c.socket {
 		via = req.Caller
 	}
-	by := s.originFor(c, via)
-	// Attachments and all: Claude would clear itself just the same.
 	if session.IsClear(req.Text) {
-		nid, err := s.m.Clear(ctx, id, from)
-		if nid != "" && nid != id {
+		nid, err := s.m.Clear(ctx, to, from)
+		if nid != "" && nid != to {
 			if err := s.st.SetOpener(nid, c.ID()); err != nil {
 				s.logf("server: opener of %s: %v", nid, err)
 			}
-			s.noteInput(nid, "", by)
+			s.noteInput(nid, "", s.originFor(c, via))
 		}
-		return api.SendReply{Session: nid}, err
+		if ch == "" {
+			return api.SendReply{Session: nid, Command: true}, err
+		}
+		return api.SendReply{Session: ch, Command: true}, err
 	}
-	text, images, err := s.files.Message(id, req.Text, req.Attachments)
+	text, images, err := s.files.Message(at, req.Text, req.Attachments)
 	if err != nil {
 		return api.SendReply{}, fileErr{err}
 	}
-	// Said in the channel first, under the input's id, then given to the agent: the others who
-	// see it see what was said too (Satori's message-created), before what the agent answers.
 	if req.ID == "" {
 		req.ID = session.NewInputID()
 	}
-	var seq int64
-	u := s.satoriUser(c)
-	if st, err := s.m.State(id); err == nil && !command {
-		if tag := s.m.SourceTag(from); tag != "" {
-			u.Name = tag // the name the agent sees it under
-		}
-		of := channel.Data{Device: s.deviceOfCaller(c), Quote: quote, Files: s.files.Refs(id, req.Attachments)}
-		if req.Twin != 0 {
-			seq = s.sat.SettleInput(st.Session, req.Twin, req.ID, rawText, c.ID(), of)
-		}
-		if seq == 0 {
-			seq = s.sat.Input(st.Session, req.ID, rawText, u, c.ID(), of)
-		}
-	}
-	named := s.names(id, seq, rawText, readerOf(c)) // the logins it names (ats.go)
-	s.noteInput(id, req.ID, by)
-	input, queued, err := s.m.SendAs(ctx, id, req.ID, held+satori.ForwardWords(text)+s.onText(texts), from, true, images...)
+	s.noteInput(to, req.ID, s.originFor(c, via))
+	input, queued, err := s.m.SendAs(ctx, to, req.ID, satori.ForwardWords(text), from, true, images...)
 	if err != nil {
 		s.unnoteInput(req.ID)
-		if seq != 0 {
-			s.ch.Unsay(id, seq) // not sent: not said
-			s.unnames(id, seq, named)
-		}
 		return api.SendReply{}, err
 	}
-	if seq != 0 {
-		go s.heard(id, seq, rawText, readerOf(c), u.Name, s.chain.of(id, "")) // its scripts
-	}
-	if input == session.HandedInput {
-		return api.SendReply{Desktop: true, Seq: seq}, nil
-	}
-	return api.SendReply{Input: input, Queued: queued, Seq: seq, Command: s.m.RunsItself(id, text)}, nil
+	return api.SendReply{Input: input, Queued: queued, Command: s.m.RunsItself(to, text)}, nil
 }
 
 func (s *Server) interrupt(w http.ResponseWriter, r *http.Request) {

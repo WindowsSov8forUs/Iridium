@@ -1,3 +1,0 @@
-
-
-Session title: none yet

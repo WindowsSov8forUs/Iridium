@@ -18,22 +18,25 @@ import (
 )
 
 // Claude's ir asks for manual approval with --wait: it waits for a person's answer and says it in
-// a line; its system prompt tells it how.
+// a line; its system prompt tells it how. The agent is the one of a channel made with it: the
+// routes are its session's, not the channel's.
 func TestManualWait(t *testing.T) {
 	cfg, work := rig(t)
-	own(t)
 	r := ir("api", "channel.create", "_data.agent=claude", "_data.cwd="+work, "_data.text=go HOLD", "_data.mode=auto")
-	sid := strings.TrimSpace(strings.Split(r.out, "\n")[0])
-	if r.code != 0 || len(sid) != 36 {
+	ch := strings.TrimSpace(strings.Split(r.out, "\n")[0])
+	if r.code != 0 || len(ch) != 36 {
 		t.Fatalf("channel.create: %+v", r)
 	}
+	sid := agentOf(t, ch)
 	prompt, err := os.ReadFile(filepath.Join(cfg.StatePath(), "hold", sid, "system-prompt.md"))
 	if err != nil || !strings.Contains(string(prompt), "internal/sessions/"+sid+"/approval") {
 		t.Errorf("system prompt %q %v", prompt, err)
 	}
 	t.Setenv("IRIDIUM_SESSION", sid)
 	done := make(chan result, 1)
-	go func() { done <- ir("api", "POST", "internal/sessions/"+sid+"/manual", "reason=npx is needed", "--wait") }()
+	go func() {
+		done <- ir("api", "POST", "internal/sessions/"+sid+"/manual", "reason=npx is needed", "--wait")
+	}()
 
 	// The person answers, at the socket (no agent, no session).
 	sock := cfg.SocketPath()

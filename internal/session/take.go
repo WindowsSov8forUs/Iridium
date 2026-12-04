@@ -89,6 +89,20 @@ func (m *Manager) Where(id string) (api.Session, bool) {
 	return api.Session{}, false
 }
 
+// Told is what State says of session id that the database does not (its title, folder and
+// computer), its title read from its record now: of one not taken up yet (Load), State has none.
+func (m *Manager) Told(id string) (title, cwd, machine string) {
+	h, err := m.get(id)
+	if err != nil {
+		s, _, _ := m.found(id)
+		return s.Title, s.Cwd, s.Machine
+	}
+	if f := h.transcript(); f != nil {
+		title, _ = f.Title()
+	}
+	return title, h.meta.Cwd, h.meta.Machine
+}
+
 // HasIR: session id's agent has an ir that reaches Iridium: one Iridium hosts.
 func (m *Manager) HasIR(id string) bool {
 	_, err := m.get(id)

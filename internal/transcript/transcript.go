@@ -47,8 +47,9 @@ func fromSource(b *api.Block, text, sender, tag string) {
 	b.Text = withoutTitleNow(strings.TrimPrefix(text, "["+tag+"] "))
 }
 
-// titleNow is the line Iridium puts after a message now and then (internal/ctx/assemble TitleNow,
-// prompts title.now, title.none): the session's title, for the agent, not part of the words.
+// titleNow is the line Iridium puts after a message now and then (internal/ctx/assemble
+// TitleNowOf): the channel's title, for the agent, not part of the words. A record written
+// before 2026-12-05 may have a session's ("Session title: …").
 var titleNow = regexp.MustCompile(`\n\n(?:Session|Channel \S+) title: (?:"[^\n]*"|none yet)$`)
 
 // secretStored is the line Iridium puts after a message once a credential was stored from its

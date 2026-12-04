@@ -55,13 +55,14 @@ func TestSettings(t *testing.T) {
 	// A new session starts in the agent's default mode, now plan.
 	created := l.create(200, "web", api.NewSession{Agent: api.AgentClaude, Cwd: l.work, Text: "hi"})
 	l.waitReply("web", created, "ok: hi")
+	agent := l.agentOf(created)
 	var ss api.SessionState
-	l.want(200, "web", "GET", "/v1/internal/sessions/"+created, nil, &ss)
+	l.want(200, "web", "GET", "/v1/internal/sessions/"+agent, nil, &ss)
 	if ss.Mode != "plan" {
 		t.Errorf("new session's mode %q, want plan", ss.Mode)
 	}
 	// Its agent is told the user's language.
-	if b, err := os.ReadFile(filepath.Join(state, "hold", created, "system-prompt.md")); err != nil || !strings.Contains(string(b), "- User's language: Chinese\n") {
+	if b, err := os.ReadFile(filepath.Join(state, "hold", agent, "system-prompt.md")); err != nil || !strings.Contains(string(b), "- User's language: Chinese\n") {
 		t.Errorf("system prompt %q %v", b, err)
 	}
 

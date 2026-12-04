@@ -471,17 +471,11 @@ func (s *Server) patchAgent(c caller, id, in string, p api.ProfilePatch) error {
 // channel of several it is in.
 func (s *Server) noteChannels(c caller, id, in string) []string {
 	for _, ch := range []string{in, s.hereOf(c)} {
-		if ch != "" && (ch == id || s.ch.Speaks(ch, id)) && s.multi(ch) {
+		if ch != "" && ch != id && s.ch.Speaks(ch, id) {
 			return []string{ch}
 		}
 	}
-	var out []string
-	for _, ch := range append([]string{id}, s.ch.In(id)...) {
-		if s.multi(ch) {
-			out = append(out, ch)
-		}
-	}
-	return out
+	return s.ch.In(id)
 }
 
 // patchChannel changes the card of channel ch as p says, for c.
@@ -518,7 +512,7 @@ func (s *Server) patchChannel(ctx context.Context, c caller, ch string, p api.Pr
 	if c.session != "" {
 		s.toldNow(c.session, "channel:"+ch, what...)
 	}
-	if s.multi(ch) {
+	if _, is := s.ch.Own(ch); is {
 		s.profileNote(c, ch, "", "", what)
 	}
 	s.cardsChanged(len(faces) > 0)
@@ -714,7 +708,7 @@ func (s *Server) selfChannels(id string, limit int) []api.MeChannel {
 				}
 			}
 		}
-		if ch == id && mc.At == 0 && !s.multi(ch) {
+		if ch == id && mc.At == 0 {
 			continue // its own session, nothing said yet
 		}
 		out = append(out, mc)

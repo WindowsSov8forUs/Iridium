@@ -8,7 +8,7 @@ import (
 func TestSystemPrompt(t *testing.T) {
 	t.Parallel()
 	p := SystemPrompt("zh")
-	for _, want := range []string{"ir api [METHOD]", "ir api help secrets", "ir api POST internal/links path=<path>", "](ir:id)", "](ir:session/<id>)", "`ir api channel.update channel_id=<id> data.name=\"<title>\"` (this session: `s1`", "Discover routes progressively", "`ir api help <METHOD path | satori.method>`", "`ir sh <id> --stop` ends it", "- User's language: Chinese\n"} {
+	for _, want := range []string{"ir api [METHOD]", "ir api help secrets", "ir api POST internal/links path=<path>", "](ir:id)", "](ir:session/<id>)", "`ir api channel.update channel_id=<its id> data.name=\"<title>\"`", "Discover routes progressively", "`ir api help <METHOD path | satori.method>`", "`ir sh <id> --stop` ends it", "- User's language: Chinese\n"} {
 		if !strings.Contains(p, want) {
 			t.Errorf("no %q in:\n%s", want, p)
 		}

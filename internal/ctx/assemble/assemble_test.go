@@ -142,7 +142,7 @@ func TestRecord(t *testing.T) {
 	for _, p := range in.Parts() {
 		sources = append(sources, p.Source)
 	}
-	want := "prompts:iridium.open prompts:host.intro prompts:cli prompts:cli.host prompts:cli.discover prompts:host.secrets-files prompts:shell.ir prompts:links prompts:links.files prompts:names prompts:title prompts:runtime prompts:lang prompts:self.session prompts:iridium.close"
+	want := "prompts:iridium.open prompts:host.intro prompts:cli prompts:cli.host prompts:cli.discover prompts:host.secrets-files prompts:shell.ir prompts:links prompts:links.files prompts:names prompts:title.channel prompts:runtime prompts:lang prompts:self.session prompts:iridium.close"
 	if got := strings.Join(sources, " "); got != want {
 		t.Errorf("parts %s", got)
 	}
@@ -184,7 +184,7 @@ func TestBuildErrors(t *testing.T) {
 	if _, err := build(KindSystem, text(idLang)); err == nil {
 		t.Error("a slot without a value")
 	}
-	if _, err := build(KindSystem, text(idTitle, "x", "y")); err == nil {
+	if _, err := build(KindSystem, text(idTitleChannel, "x", "y")); err == nil {
 		t.Error("a value without a slot")
 	}
 	if _, err := build(KindSystem, help("no")); err == nil {
@@ -206,13 +206,12 @@ func TestPolicy(t *testing.T) {
 		return strings.Join(s, " ")
 	}
 	for w, want := range map[Where]string{
-		{}:                                   "iridium.open host.intro cli cli.host cli.discover host.secrets-files shell.ir links links.files names title iridium.close",
-		{IR: true, Lang: "en"}:               "iridium.open host.intro cli cli.host cli.discover host.secrets-files shell.ir links links.files names title runtime lang iridium.close",
-		{Remote: true, IR: true}:             "iridium.open remote.intro cli cli.remote cli.discover shell.ir links names title iridium.close",
-		{Remote: true, Lang: "zh"}:           "iridium.open remote.intro-bare links names title runtime lang iridium.close",
-		{Remote: true, IR: true, Lang: "xx"}: "iridium.open remote.intro cli cli.remote cli.discover shell.ir links names title iridium.close",
-		// Started for a channel: the title asked for is a channel's, never its session's.
-		{ForChannel: true}: "iridium.open host.intro cli cli.host cli.discover host.secrets-files shell.ir links links.files names title.channel iridium.close",
+		// The title asked for is a channel's, never a session's: no session is a channel.
+		{}:                                   "iridium.open host.intro cli cli.host cli.discover host.secrets-files shell.ir links links.files names title.channel iridium.close",
+		{IR: true, Lang: "en"}:               "iridium.open host.intro cli cli.host cli.discover host.secrets-files shell.ir links links.files names title.channel runtime lang iridium.close",
+		{Remote: true, IR: true}:             "iridium.open remote.intro cli cli.remote cli.discover shell.ir links names title.channel iridium.close",
+		{Remote: true, Lang: "zh"}:           "iridium.open remote.intro-bare links names title.channel runtime lang iridium.close",
+		{Remote: true, IR: true, Lang: "xx"}: "iridium.open remote.intro cli cli.remote cli.discover shell.ir links names title.channel iridium.close",
 	} {
 		if got := ids(w); got != want {
 			t.Errorf("%+v: %s", w, got)
@@ -226,7 +225,7 @@ func TestTypicalGolden(t *testing.T) {
 	t.Parallel()
 	self := &Self{Nick: "Claude-1234", IR: true, Memory: []SelfMemory{{At: 1764000000000, From: "#12", Text: "kumo wants short UI copy"}},
 		Channels: []SelfChannel{{ID: "ch-uuid", Name: "ir 问题", At: 1764000000000, With: []string{"Codex-5678"}, Last: "build fixed"}}}
-	in, err := System(Where{Session: "s-1", IR: true, Lang: "zh", Self: self, Auto: true, Folder: "/home/k/ir", OS: "linux", ForChannel: true})
+	in, err := System(Where{Session: "s-1", IR: true, Lang: "zh", Self: self, Auto: true, Folder: "/home/k/ir", OS: "linux"})
 	golden(t, "typical.system", in, err)
 	var p strategy.Plan
 	p.Full = []strategy.Full{{Msg: strategy.Msg{Seq: 2, Who: "kumo", Text: "CI is red since this morning", At: 3600_000}}}

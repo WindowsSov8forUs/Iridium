@@ -50,9 +50,6 @@ type meta struct {
 	Launcher string `json:"launcher,omitempty"`
 	// Machine: the executor it runs at, by terminal ID (docs/exec.md); "": here. Cwd is its path there.
 	Machine string `json:"machine,omitempty"`
-	// ForChannel: started directly for a shared channel: the title line after a message is the
-	// server's to give there (titleNow), before membership is recorded too.
-	ForChannel bool `json:"forChannel,omitempty"`
 }
 
 // agentID is the id the agent's records name the session by.
@@ -352,7 +349,7 @@ func (h *Hosted) launch(ctx context.Context, proc int) error {
 		return err
 	}
 	prompt := filepath.Join(h.dir, filePrompt)
-	where := assemble.Where{Session: h.id, Lang: m.tuned().Lang, Self: m.self(h.id), Folder: h.meta.Cwd, OS: runtime.GOOS, Auto: h.meta.Agent == api.AgentClaude, ForChannel: h.meta.ForChannel}
+	where := assemble.Where{Session: h.id, Lang: m.tuned().Lang, Self: m.self(h.id), Folder: h.meta.Cwd, OS: runtime.GOOS, Auto: h.meta.Agent == api.AgentClaude}
 	system, err := assemble.System(where)
 	if err != nil {
 		return err

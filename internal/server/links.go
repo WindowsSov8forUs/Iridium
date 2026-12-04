@@ -197,7 +197,7 @@ func (x linkLocal) Mirror(ctx context.Context, app, name string, o serverlink.Of
 	host := caller{Identity: gate.HostIdentity}
 	people := append(slices.Clone(DefaultPeople), channel.AppMember(app))
 	member := api.NewMember{Role: o.Role, Agent: o.Agent, Cwd: o.Cwd, On: []api.Trigger{}}
-	id, err := s.createAs(ctx, host, api.NewSession{Name: name, Members: &api.ChannelSetup{People: people, Agents: []api.NewMember{member}}})
+	id, err := s.create(ctx, host, api.NewSession{Name: name, Members: &api.ChannelSetup{People: people, Agents: []api.NewMember{member}}})
 	if id == "" {
 		return "", err
 	}

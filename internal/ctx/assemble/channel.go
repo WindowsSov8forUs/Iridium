@@ -391,12 +391,6 @@ func ChannelReaction(c Channel, r Reaction) (Injection, error) {
 	return build(KindTurnPrefix, append(reactionPieces(r), contextPieces(c)...)...)
 }
 
-// Reacted is the line of a reaction alone: for the agent of a session that is its channel's only
-// one, which is given no channel's context.
-func Reacted(r Reaction) (Injection, error) {
-	return build(KindMessage, reactionPieces(r)...)
-}
-
 // contextPieces are the channel's context after the words that call the agent: the standing
 // words first (unless Brief), then what changed since it last read the channel. Empty (nil) when
 // Brief holds in the same channel and there is nothing new to report, saving tokens each turn.

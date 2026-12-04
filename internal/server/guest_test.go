@@ -743,7 +743,8 @@ func TestGuestEvents(t *testing.T) {
 
 // A guest is carried the drafts of what is said in a channel it enters, as it is written:
 // an agent's turn called in A, by itself or by one not a guest; not of the same agent's turn called
-// in B, nor of one in the agent's own session, nor a call's input being written.
+// in B, nor of one in the channel made for the agent by speaking to its session, nor a call's
+// input being written.
 func TestGuestDrafts(t *testing.T) {
 	t.Parallel()
 	w := newAccessWorld(t)
@@ -814,15 +815,25 @@ func TestGuestDrafts(t *testing.T) {
 		t.Fatalf("a non-guest's call in A not drafted: %q", got())
 	}
 	idle()
-	// The same agent called in B, then in its own session: nothing of either.
+	// The same agent called in B, then spoken to by its session (said in a channel made for it,
+	// which the guest does not enter): nothing of either.
 	l.want(200, "socket", "POST", "/v1/internal/channels/"+w.b+"/members", api.NewMember{Session: w.helperA}, nil)
 	saidIn('T', w.b, "charlie")
 	l.waitSaid("socket", w.b, "charlie", "ok:")
 	idle()
-	if code := w.sat('H', "message.create", map[string]any{"channel_id": w.helperA, "content": "delta"}, nil); code != 200 {
-		t.Fatalf("said to it: %d", code)
+	var told []struct {
+		Data api.SendReply `json:"_data"`
 	}
-	l.waitReply("socket", w.helperA, "ok: delta")
+	if code := w.sat('H', "message.create", map[string]any{"channel_id": w.helperA, "content": "delta"}, &told); code != 200 || len(told) == 0 {
+		t.Fatalf("said to it: %d %+v", code, told)
+	}
+	own := told[len(told)-1].Data.Session
+	if own == "" || own == w.helperA || own == w.a || own == w.b {
+		t.Fatalf("said to it: the channel made for it is %q", own)
+	}
+	// Its answer begins with the number its words have there ("ok: #1 …").
+	l.waitSaid("socket", own, "ok: #", "delta")
+	idle()
 	if strings.Contains(got(), "charlie") || strings.Contains(got(), "delta") {
 		t.Fatalf("drafts of a turn not told in A: %q", got())
 	}
