@@ -35,12 +35,12 @@ const quota = (pct: number, at: number): Quota => ({
   ],
 });
 
-/** The server: POST quota/refresh answered with next (after wait ms), every ask kept. */
-function serve(next: Quota, wait = 0) {
+/** The server: POST quota/refresh answered with next (once wait is let go), every ask kept. */
+function serve(next: Quota, wait?: Promise<void>) {
   const asked: { url: string; body?: unknown }[] = [];
   vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
     asked.push({ url: String(url), body: init?.body ? JSON.parse(String(init.body)) : undefined });
-    if (wait) await new Promise((r) => setTimeout(r, wait));
+    if (wait) await wait;
     const body = String(url).includes("/quota") ? next : {};
     return new Response(JSON.stringify(body), { headers: { "content-type": "application/json" } });
   });
@@ -78,7 +78,9 @@ test("one read out at a time an agent, none again within a minute; its answer is
 
 test("the bars pointed at read again; the popover opens with the last read, the new one comes in its place", async () => {
   queryClient.setQueryData(["quota"], quota(10, Date.now() - 3 * HOUR));
-  const asked = serve(quota(60, Date.now()), 600);
+  // Answered when the test says, not after a time: a busy machine is then no part of it.
+  let answer!: () => void;
+  const asked = serve(quota(60, Date.now()), new Promise<void>((r) => (answer = r)));
   const host = draw(<QuotaBars agent="claude" live={false} using={[]} />);
   const key = host.querySelector<HTMLButtonElement>("button[aria-label]")!;
   expect(key.getAttribute("aria-label")).toContain("10%");
@@ -94,7 +96,8 @@ test("the bars pointed at read again; the popover opens with the last read, the 
   // Out a while: said in its read time's place.
   await act(() => new Promise((r) => setTimeout(r, 450)));
   expect(pop().textContent).toContain(t("quota.reading"));
-  await act(() => new Promise((r) => setTimeout(r, 300)));
+  answer();
+  await flush();
   await flush();
   expect(document.querySelector('[role="meter"]')!.getAttribute("aria-valuenow")).toBe("60");
   expect(pop().textContent).not.toContain(t("quota.reading"));
