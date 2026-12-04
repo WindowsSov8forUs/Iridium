@@ -510,6 +510,32 @@ func (s *Service) hears(c Caller, e entry) bool {
 	return !ok || m.Member(c, e.session)
 }
 
+// Follow tells f, in order, each event kept after sn that a connection taking messages whole
+// (not Identify.Live) would carry, of any session, as it was kept: no login's view of it, its
+// files left out. In process, till ctx ends: what the server's own parts hear the channels by
+// (internal/link), not dialing its own socket. f is called from Follow's goroutine alone.
+func (s *Service) Follow(ctx context.Context, sn int64, f func(sn int64, session string, ev Event)) {
+	for ctx.Err() == nil {
+		es, wake := s.out.after(sn)
+		for _, e := range es {
+			sn = max(sn, e.sn)
+			if e.to == toLive || e.app != "" || e.passing {
+				continue
+			}
+			f(e.sn, e.session, e.ev)
+		}
+		select {
+		case <-ctx.Done():
+		case <-wake:
+		case <-s.done:
+			return
+		}
+	}
+}
+
+// LastSN is the sn of the event kept last: Follow from it hears what comes from now on.
+func (s *Service) LastSN() int64 { return s.out.last() }
+
 // conn is one app's event stream.
 type conn struct {
 	ws   *websocket.Conn
