@@ -24,7 +24,11 @@ func TestServerLink(t *testing.T) {
 	b, a := start(t), start(t)
 
 	// B: an app for A, made by hand; a channel whose people name A's login "helper".
-	tok := b.newApp("alpha")
+	// The app made as a person makes one (the route: it has a login of its own, named as the app
+	// is; newApp's short cut has none, and A's login would go by the app's name there, as it does
+	// not on a real one: the test instance, 2026-12-04).
+	var tok api.Token
+	b.want(200, "socket", "POST", "/v1/internal/apps", api.NewApp{Name: "alpha"}, &tok)
 	room := b.create(200, "socket", api.NewSession{Cwd: b.work})
 	b.want(200, "socket", "PUT", "/v1/internal/channels/"+room+"/people",
 		api.People{People: append(slices.Clone(DefaultPeople), channel.PersonMember(tok.App.ID, "helper"))}, nil)
@@ -80,8 +84,8 @@ func TestServerLink(t *testing.T) {
 		}
 	}
 
-	// Someone at B names it (its app has one login: called by the app's name, as a bot is).
-	if code, _ := b.send("socket", room, api.Send{Text: "@alpha first LONGWAIT"}); code != 200 {
+	// Someone at B names it: by its login's name (the app's own login has the app's).
+	if code, _ := b.send("socket", room, api.Send{Text: "@helper first LONGWAIT"}); code != 200 {
 		t.Fatalf("said at B: %d", code)
 	}
 	// At A: a channel for B's room, the agent in it, woken.
@@ -174,7 +178,7 @@ func TestServerLink(t *testing.T) {
 	if count(b, room) != bn+1 || count(a, mir.Here) != an+1 {
 		t.Fatalf("again after a restart:\nB: %s\nA: %s", strings.Join(b.said("socket", room), "\n"), strings.Join(a.said("socket", mir.Here), "\n"))
 	}
-	b.send("socket", room, api.Send{Text: "@alpha second"})
+	b.send("socket", room, api.Send{Text: "@helper second"})
 	b.waitSaid("socket", room, tok.App.ID+"/helper", "ok: ", "second")
 	time.Sleep(time.Second)
 	if count(b, room) != bn+3 || count(a, mir.Here) != an+3 || len(view().Mirrors) != 1 {
