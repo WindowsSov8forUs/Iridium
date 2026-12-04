@@ -5,28 +5,23 @@
 import { Menu } from "@base-ui/react/menu";
 import { Popover } from "@base-ui/react/popover";
 import { ArrowLeft, BarChart3, Ellipsis, Gamepad2, House, ListTree, Plus, Settings } from "lucide-react";
-import { lazy, memo, Suspense, useEffect, useMemo, useRef, useState, type ComponentProps } from "react";
+import { lazy, memo, Suspense, useRef, useState, type ComponentProps } from "react";
 import { lazyAhead, useAhead } from "../prefetch";
-import type { Device, Session, SessionState as LiveSession } from "../api/types.gen";
-import { keepPreviousData } from "@tanstack/react-query";
-import { api } from "../api/client";
-import { useQuery } from "../api/query";
 import { AppKey, WinKeys } from "../appkey";
 import { AssembledChip } from "../assembled";
-import { chatOf, firstScreen, fresh, stateAhead, type Draft as Drafted } from "../chats";
+import { chatOf } from "../chats";
+import type { Session } from "../api/types.gen";
 import { newChannel } from "../create";
-import { LOCAL_ME, useMachines, useMe, useManages, useWhoList, useWorkspaces } from "../data";
+import { useMachines, useManages } from "../data";
 import { t, useLang } from "../i18n";
 import { LinkDot } from "../link";
-import { back as goBack, go, openChat, openRecord, openUsage } from "../route";
+import { back as goBack, go, openChat, openUsage } from "../route";
 import { allReadItem, MenuItems, Rename, sessionActions, sessionTags, SideKey } from "../sidebar";
 import { useList, useSession } from "../store";
-import { drafts, opened } from "../stream";
 import { groupPath } from "../tree";
 import { agentName, cn, IrMark, lampOf, LogoLamp, PopSurface, sessionStatusText, Tip, titleOf, untitled, MenuPortal } from "../ui";
 import { VoiceDock } from "../voice/dock";
 import { openGame } from "../game/open";
-import { Activity } from "./atwork";
 import { ChannelCard } from "./channel/channelcard";
 import { EditBody } from "./channel/edit";
 import { closeEdit, useEditing } from "./channel/editing";
@@ -34,16 +29,10 @@ import { Face, FaceStack } from "./channel/face";
 import { isMulti } from "./channel/lib";
 import { ChannelPage } from "./channel/page";
 import { CARD_POP } from "./channel/profilecard";
-import { renameOnly } from "./cmd";
-import { Crash } from "./crash";
-import { folded, foldKey } from "./fold";
-import { Draft } from "./markdown";
-import { sourceOf, withDevice } from "./refs";
-import { SystemPrompt } from "./context";
-import { givenOf } from "./given";
-import { Said } from "./said";
-import { Stick } from "./stick";
 import { pressAdd } from "./channel/adding";
+import { RecordBody, useRecord } from "./record";
+import { showRecord } from "./recordopen";
+import { RecordWindow } from "./recordwindow";
 
 // Top bar's channel controls, loaded lazily: ⋯'s 编辑资料 on a phone (ChannelMenu) and the
 // viewers/members keys at the bar's right (TopRight).
@@ -52,97 +41,30 @@ import { pressAdd } from "./channel/adding";
 const ChannelMenu = lazyAhead(() => import("./channel/top").then((m) => m.default));
 const TopRight = lazy(() => import("./channel/top").then((m) => ({ default: m.TopRight })));
 
-const BUSY = new Set(["running", "compacting", "starting", "waiting"]);
-const turning = (s: { status: string }) => BUSY.has(s.status);
-const ghostOf = (row: Session): LiveSession => ({ ...row, asks: [], tasks: [], queue: [], end: 0, proc: -1 });
-const renamesDraft = (d: Drafted) => !!d.tool && renameOnly({ name: d.tool.name, input: d.text });
-
 /** sheet: on a phone, the sidebar's sheet is out this tall (sheet.tsx): the bottom stack sinks out
- *  under it. record: true opens the read-only TranscriptView for this session. */
+ *  under it. record: true opens the read-only TranscriptView for this session (its address,
+ *  ?record=1; its keys in the chat open the record's window, recordwindow.tsx). */
 export function ChatPage({ id, record, sheet = 0, onSheet, onMe, onSide }: { id: string; record?: boolean; sheet?: number; onSheet?: () => void; onMe?: () => void; onSide?: () => void }) {
   const list = useList();
   const row = list?.find((x) => x.id === id);
   const real = useSession(id);
   const s = real ?? row;
+  // A session's record, from a key in it (查看会话, a subagent's row): in a window over it.
+  const win = <RecordWindow key="win" />;
   if (record || s?.subagent || s?.status === "elsewhere") {
-    return <TranscriptView key="record" id={id} sheet={sheet} onSheet={onSheet} onMe={onMe} onSide={onSide} onBack={record ? goBack : undefined} />;
+    return [<TranscriptView key="record" id={id} sheet={sheet} onSheet={onSheet} onMe={onMe} onSide={onSide} onBack={record ? goBack : undefined} />, win];
   }
-  return (
-    <ChannelPage
-      key="channel"
-      id={id}
-      sheet={sheet}
-      record={openRecord}
-      bar={(cur) => <Bar s={cur} onSheet={onSheet} onMe={onMe} onSide={onSide} />}
-    />
-  );
+  return [<ChannelPage key="channel" id={id} sheet={sheet} record={showRecord} bar={(cur) => <Bar s={cur} onSheet={onSheet} onMe={onMe} onSide={onSide} />} />, win];
 }
 
 /** Minimal read-only transcript viewer for subagents, external (elsewhere) sessions, and inspecting
- *  an agent's raw session record (?record=1). Never touches channelLog or merging. */
+ *  an agent's raw session record (?record=1). Never touches channelLog or merging. Its record as
+ *  the record's window draws it (record.tsx). */
 function TranscriptView({ id, sheet = 0, onSheet, onMe, onSide, onBack }: { id: string; sheet?: number; onSheet?: () => void; onMe?: () => void; onSide?: () => void; onBack?: () => void }) {
   useLang();
-  const list = useList();
-  const row = list?.find((x) => x.id === id);
-  const real = useSession(id);
-  const ghost = useMemo(() => row && ghostOf(row), [row]);
-  const s = real ?? ghost;
-  const [lost, setLost] = useState(false);
-  useEffect(() => {
-    if (!real) void stateAhead(id).then((there) => !there && setLost(true));
-  }, [id]);
-  const had = useRef(false);
-  if (real) had.current = true;
-  else if (had.current && !lost) setLost(true);
-  if (real && lost) setLost(false);
   const [chat] = useState(() => chatOf(id));
-  const log = chat.log;
-  const [, redraw] = useState(0);
-  const changed = () => redraw((n) => n + 1);
-  const me = useMe().data;
-  const self = me ?? LOCAL_ME;
-  const terminals = useWhoList();
-  const workspaces = useWorkspaces().data;
-  const scroller = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    let live = true;
-    const more = () => void (log.loaded ? log.newer() : firstScreen(id, chat, undefined, true).then(() => (log.loaded ? undefined : log.newer()))).then(() => live && changed(), () => {});
-    if (!fresh(log.came)) more();
-    const hear = (d: { session: string }) => d.session === id && (log.wrote(d as never), changed());
-    const back = () => (log.dropDrafts(), more());
-    drafts.add(hear);
-    opened.add(back);
-    return () => {
-      live = false;
-      drafts.delete(hear);
-      opened.delete(back);
-    };
-  }, [id]);
-
-  const end = s?.end ?? 0;
-  useEffect(() => {
-    if (!log.loaded || end <= log.end) return;
-    if (!log.fromTail(s?.tail)) return void log.newer().then(changed, () => {});
-    changed();
-  }, [end, log.loaded]);
-  useEffect(() => void (real && (log.procIs(real.proc), changed())), [real?.proc]);
-
-  const busy = !!s && turning(s);
-  const wasBusy = useRef(busy);
-  useEffect(() => {
-    if (wasBusy.current && !busy) {
-      const upTo = log.mark();
-      void log.newer().then(() => (log.dropDrafts(upTo), changed()), () => {});
-    }
-    wasBusy.current = busy;
-  }, [busy]);
-
-  const shown = useMemo(() => folded(log.blocks, busy), [log.blocks, busy]);
-  // What its agent was given, kept (given.ts): asked again as a message comes to it.
-  const lastIn = log.blocks.findLast((b) => b.kind === "user")?.id ?? "";
-  const injections = useQuery({ queryKey: ["injections", id, lastIn], queryFn: () => api.injections(id), retry: false, placeholderData: keepPreviousData, meta: { inside: true } });
-  const given = useMemo(() => givenOf(injections.data), [injections.data]);
+  const r = useRecord(id, chat);
+  const { s, row, list, lost } = r;
 
   if (!s) {
     const gone = lost && list !== undefined && !row;
@@ -154,38 +76,13 @@ function TranscriptView({ id, sheet = 0, onSheet, onMe, onSide, onBack }: { id: 
     );
   }
 
-  const cwd = s.cwd ?? row?.cwd ?? "";
-  const asGiven = (b: { id?: string }) => (b.id ? given.byInput.get(b.id) : undefined);
-  const running = shown.flatMap((b) => (b.kind === "running" ? [b.tool] : []));
-  const rows = shown.filter((b) => b.kind !== "running");
-  const textDrafts = log.drafts.filter((d) => !d.tool && d.text.trim());
-  const toolDrafts = log.drafts.filter((d) => d.tool && !renamesDraft(d));
-  const source = (b: { from?: string; fromTerminal?: string; fromDevice?: Device }) => withDevice(sourceOf(b.from, b.fromTerminal, self, terminals, list ?? [], workspaces ?? [], s), b.fromDevice);
   const elsewhere = s.status === "elsewhere";
   const hasFooter = s.subagent || elsewhere;
   const bottomH = hasFooter ? 72 : 24;
-  const grew = `${log.blocks.at(-1)?.at} ${log.drafts.length} ${log.drafts.at(-1)?.text.length}`;
 
   return (
     <div className="relative h-full">
-      <Stick scroller={scroller} tail={grew} older={() => log.older()} draw={changed} place={chat.place} bottom={bottomH} style={{ paddingTop: 64, paddingBottom: bottomH + 20 }}>
-        <div data-column className="mx-auto flex max-w-(--chat-w) flex-col gap-5 px-4 sm:px-6">
-          {/* Its system prompt, as given, where its record is read to its start. */}
-          {given.verbatim && given.system && log.loaded && !log.more && <SystemPrompt text={given.system} />}
-          {rows.map((b) => (
-            <Said key={b.kind === "fold" ? (foldKey(b.steps) ?? b.at) : b.at} b={b} session={id} cwd={cwd} source={source} onJump={openChat} given={given.verbatim ? asGiven : undefined} />
-          ))}
-          {textDrafts.map((d) => (
-            <div key={`${d.proc}.${d.n}`} className="g-fade min-w-0 pr-6">
-              <Draft text={d.text} live={!d.whole && busy} />
-            </div>
-          ))}
-          {log.loaded && busy && (
-            <Activity calls={toolDrafts} running={running} cwd={cwd} quiet={s.status !== "waiting" && !textDrafts.some((d) => !d.whole)} grew={grew} under />
-          )}
-          {s.status === "error" && s.error && <Crash error={s.error} />}
-        </div>
-      </Stick>
+      <RecordBody id={id} r={{ ...r, s }} top={64} bottom={bottomH} onJump={openChat} />
       <Bar s={s} onSheet={onSheet} onMe={onMe} onSide={onSide} onBack={onBack} recordOnly />
       {hasFooter && (
         <div inert={sheet > 0} className="g-turn-stay g-sink vt-stack absolute inset-x-0 bottom-0 z-10 px-2.5 pb-[max(14px,calc(env(safe-area-inset-bottom)+6px))] sm:px-5">

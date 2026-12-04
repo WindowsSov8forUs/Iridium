@@ -537,6 +537,7 @@ export const zh = {
   "channel.atMembers": "频道成员",
   "channel.atAgents": "频道里的 agent",
   "channel.session": "查看会话",
+  "channel.recordUnseen": "不含 agent 程序自带的系统提示、工具定义和压缩摘要",
   "channel.readBy": "已读：{names}",
   "channel.forward": "聊天记录 · {n} 条",
   "channel.forwardMore": "还有 {n} 条",
