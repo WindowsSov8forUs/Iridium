@@ -9,6 +9,7 @@ import { Jump } from "../src/jump";
 import { setCarried } from "../src/store";
 import { buildTree } from "../src/tree";
 import { LOCAL_ME } from "../src/data";
+import { t } from "../src/i18n";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -34,6 +35,7 @@ describe("Jump external Desktop session search", () => {
     const searchSpy = vi.spyOn(api, "searchExternal").mockResolvedValue([
       { id: "s-known", agent: "dsh", cwd: "/work", title: "DSH rewrite", updatedAt: 100 },
       { id: "s-ext", agent: "dsh", cwd: "C:/Code/dsh", title: "Windows rewrite debug", updatedAt: 200 },
+      { id: "s-bare", agent: "dsh", cwd: "C:/Code/rewrite", updatedAt: 150 },
     ]);
     const adoptSpy = vi.spyOn(api, "adoptExternal").mockResolvedValue({ id: "s-ext", ok: true });
     const close = vi.fn();
@@ -68,6 +70,19 @@ describe("Jump external Desktop session search", () => {
     expect(extBtn).toBeTruthy();
     expect(host.querySelector("#jump-ext-s-known")).toBeNull();
     expect(extBtn!.textContent).toContain("Windows rewrite debug");
+    // One with no name is named as any conversation is (ui.tsx titleOf), not by its id.
+    const bare = host.querySelector<HTMLElement>("#jump-ext-s-bare")!;
+    expect(bare.textContent).toContain(t("session.new"));
+    expect(bare.textContent).not.toContain("s-bare");
+    // One pick over both lists: the listed conversation first, the keys going on into the unsynced.
+    const picked = () => [...host.querySelectorAll('[role="option"][aria-selected="true"]')].map((o) => o.id);
+    expect(picked()).toEqual(["jump-s-known"]);
+    const key = (k: string) => act(async () => void input.dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true })));
+    await key("ArrowDown");
+    expect(picked()).toEqual(["jump-ext-s-ext"]);
+    await key("ArrowUp");
+    await key("ArrowUp");
+    expect(picked()).toEqual(["jump-ext-s-bare"]);
 
     // Clicking adopts and closes Jump.
     await act(async () => extBtn!.click());

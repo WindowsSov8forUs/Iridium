@@ -26,7 +26,7 @@ import { t, useLang } from "./i18n";
 import { onAppTheme } from "./irapp";
 import { applyTheme, initialTheme, keepTheme, keepThemeHere, MeKey, useTellLang, type ThemePref } from "./me";
 import { motion, movesAhead, pageTurn, usePaced } from "./motion";
-import { prefetch, settled } from "./prefetch";
+import { ahead, prefetch, settled } from "./prefetch";
 import { prefetchRoles } from "./roles";
 import { quotaQ } from "./quota";
 import { back as stepBack, close, go, onTurn, needTab, openChat, openManage, openUsage, over, quietDialog, route, useRoute, type ManageTab, type Route } from "./route";
@@ -41,7 +41,7 @@ import { buildTree, flat, guestTree, FOLD_STEP, scratchKeys } from "./tree";
 import { usePlaces } from "./reorder";
 import { SESSION_DROP } from "./chat/refs";
 import { reloadAgain } from "./upgrade";
-import { cn, IrMark, kept, keep, params, PHONE, useEver, useMedia, useMinute, DialogPortal, MenuPortal } from "./ui";
+import { cn, IconKey, IrMark, kept, keep, params, PHONE, useEver, useMedia, useMinute, DialogPortal, MenuPortal } from "./ui";
 import { loadTermWindow, termsQ, useShownTerm } from "./tty/open";
 import { watchUnread } from "./unread";
 import { tellRail } from "./railstatus";
@@ -135,6 +135,8 @@ const loadPanels = () => {
   // (docs/api.md "身份": GET secrets).
   if (queryClient.getQueryData<Me>(["me"])?.host) void queryClient.prefetchQuery({ queryKey: ["secrets"], queryFn: api.secrets, staleTime: 30_000 });
 };
+/** The usage's key pointed at or pressed: its code, and the figures it first draws. */
+const usageAhead = () => (loadPanels(), void import("./usage").then((m) => m.usageAhead()).catch(() => {}));
 
 // Once idle, the later parts' files into the cache (vite.config.ts LATER); then their code runs from
 // it, so a turn that ends fetches its chat on the list too, and the settings and the jump box open at
@@ -576,11 +578,21 @@ export function App() {
           {main}
           {phone && (
             <Sheet open={sheetIsOut} setOpen={setSheet} size="half" raised={jumping && !setsOut} name="phone" head={GRIP + SHEET_HEAD} from={() => true} onPull={(x) => setPulled(atLeft(x) ? "me" : "sessions")} label={setsOut ? t("nav.me") : t("nav.sessions")} onHeight={setSheetH}>
-              {/* Its head: the sessions' keys at the right, nothing else; dragged, it sizes the
-                  sheet (kumo, 2026-12-01: the one tab, 会话, gone, and the room it took). The list's
-                  rows end 4px further right: its "+" in line with theirs (the user, 2026-11-08). */}
+              {/* Its head: the sessions' keys at the right; dragged, it sizes the sheet (kumo,
+                  2026-12-01: the one tab, 会话, gone, and the room it took). The list's rows end
+                  4px further right: its "+" in line with theirs (the user, 2026-11-08). At its
+                  left, a phone's alone (kumo, 2026-12-05), the settings and the usage: each the
+                  window the chat's ⋯ opens, the sheet put away as it comes. */}
               <div className="absolute inset-0 flex flex-col">
-                <div className="flex shrink-0 items-end justify-end px-3" style={{ height: SHEET_HEAD }}>
+                <div className="flex shrink-0 items-end justify-between px-3" style={{ height: SHEET_HEAD }}>
+                  <span className="-mb-1 -ml-1 flex gap-0.5">
+                    <IconKey label={t("nav.me")} className="text-ink-3" {...ahead(loadPanels)} onClick={() => (setSheet(false), onMe())}>
+                      <Settings size={17} />
+                    </IconKey>
+                    <IconKey label={t("usage.title")} className="text-ink-3" {...ahead(usageAhead)} onClick={() => (setSheet(false), openUsage())}>
+                      <BarChart3 size={17} />
+                    </IconKey>
+                  </span>
                   <span className="-mr-1 -mb-1 flex">
                     <HeadKeys filesKey={filesKey} searching={jumping} onSearch={() => setJumping((j) => !j)} panelsCode={loadPanels} />
                   </span>

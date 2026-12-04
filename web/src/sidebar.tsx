@@ -678,28 +678,15 @@ export function SideKey({ label, onClick, className }: { label: string; onClick?
   );
 }
 
-/** Search (Jump box, ⌘K / Ctrl+K) and the file browser. On a phone the keys stand right of the
- *  sheet's tabs. */
+/** The search (jump.tsx; ⌘K / Ctrl+K) and the file browser, at the right of the list's head; on
+ *  a phone, of the sheet's (app.tsx), the settings and the usage at its left. */
 export function HeadKeys(p: Pick<Props, "filesKey" | "searching" | "onSearch" | "panelsCode">) {
-  const tip = `${t("nav.search")} ${t("nav.searchKey")}`;
   return (
     <span className="flex shrink-0 items-center gap-0.5">
-      <Tip label={tip}>
-        <button
-          type="button"
-          data-search-key=""
-          aria-label={t("nav.search")}
-          aria-pressed={p.searching}
-          onPointerEnter={p.panelsCode}
-          onClick={p.onSearch}
-          className={cn(
-            "g-press grid size-8 shrink-0 place-items-center rounded-md text-ink-3 hover:g-picked hover:text-ink pointer-coarse:size-10",
-            p.searching && "g-picked text-ink",
-          )}
-        >
-          <Search size={17} />
-        </button>
-      </Tip>
+      {/* data-search-key: a press on it is not one outside the search, which would close it first. */}
+      <IconKey label={`${t("nav.search")} ${t("nav.searchKey")}`} aria-label={t("nav.search")} aria-pressed={p.searching} data-search-key="" onPointerEnter={p.panelsCode} onClick={p.onSearch} className={cn("text-ink-3", p.searching && "g-picked text-ink")}>
+        <Search size={17} />
+      </IconKey>
       {p.filesKey}
     </span>
   );

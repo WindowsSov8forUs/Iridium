@@ -22,7 +22,7 @@ import { keepPreviousData, useQueryClient } from "@tanstack/react-query";
 import { useQuery } from "./api/query";
 import { ChevronRight, CircleHelp, LoaderCircle, UserX, X } from "lucide-react";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent, type PointerEvent, type ReactNode } from "react";
-import { api } from "./api/client";
+import { api, queryClient } from "./api/client";
 import type { Agent, Usage, UsageRow } from "./api/types.gen";
 import { hitRate } from "./chat/meters";
 import { t, useLang } from "./i18n";
@@ -44,6 +44,11 @@ const RANGES = [1, 7, 30] as const;
 /** The last days' usage. The last answer stays while another range loads. */
 const usageQ = (days: number, machine = "") => ({ queryKey: ["usage", days, machine], staleTime: 30_000, ...keptQuery(`usage:${days}:${machine}`, () => api.usage(days, undefined, days === 1 ? "hour" : undefined, machine || undefined)) });
 const useUsage = (days: number, machine: string) => useQuery({ ...usageQ(days, machine), placeholderData: keepPreviousData });
+/** The range the page opens on, days. */
+const FIRST_RANGE = 7;
+/** What the page first draws, asked for ahead of it as a key to it is pointed at or pressed
+ *  (docs/前端设计规范.md "弹窗、页面打开时就是完整的"): everyone's, as that key asks. */
+export const usageAhead = () => void queryClient.prefetchQuery(usageQ(FIRST_RANGE));
 /** The last days' usage by weekday and hour: the heat map's. */
 const heatQ = (days: number, machine = "") => ({ queryKey: ["usage", days, machine, "weekhour"], queryFn: () => api.usage(days, undefined, "weekhour", machine || undefined), staleTime: 30_000 });
 const rangeName = (days: number) => (days === 1 ? t("usage.last24h") : t("usage.lastDays", { n: days }));
@@ -295,7 +300,7 @@ export function UsagePage() {
   useLang();
   const [root, wide] = useWide();
   const chartH = wide ? CHART_WIDE : CHART_H;
-  const [days, setDays] = useState<number>(7);
+  const [days, setDays] = useState<number>(FIRST_RANGE);
   const [day, setDay] = useState<string | null>(null);
   const [metric, setMetric] = useKept<Metric>("usage.metric", ["cost", "tokens"], "cost");
   const [view, setView] = useKept<"bars" | "heat">("usage.view", ["bars", "heat"], "bars");

@@ -233,20 +233,14 @@ export function ManagePage({ tab, theme, setTheme }: { tab: ManageTab; theme: Th
     <div ref={root} className="relative flex min-h-0 flex-1 flex-col">
       {/* No title at its top left (kumo, 2026-11-27). Wide: no band of its own over the halves
           (kumo, 2026-11-27: the top needless), the close key at the right of the right half's
-          head (Head leaves it room). */}
+          head (Head leaves it room). Narrow: one row at its top and no more (kumo, 2026-12-05: a
+          row for the close key, a second for the way back, the top of a phone's settings mostly
+          empty): the close key at its right, still over both pages, and on the same row, at its
+          left, a detail's way back, sliding in with its page. */}
       <Dialog.Title className="sr-only">{t("manage.title")}</Dialog.Title>
-      {wide ? (
-        <Dialog.Close render={<IconKey label={t("nav.close")} className="absolute top-[22px] right-3 z-10" />}>
-          <X size={17} />
-        </Dialog.Close>
-      ) : (
-        <header className="flex h-12 shrink-0 items-center gap-1 px-3 pointer-coarse:h-13">
-          <span className="flex-1" />
-          <Dialog.Close render={<IconKey label={t("nav.close")} className="-mr-1" />}>
-            <X size={17} />
-          </Dialog.Close>
-        </header>
-      )}
+      <Dialog.Close render={<IconKey label={t("nav.close")} className={cn("absolute z-10", wide ? "top-[22px] right-3" : "top-2 right-2 pointer-coarse:top-1.5")} />}>
+        <X size={17} />
+      </Dialog.Close>
       {wide ? (
         <div className="grid min-h-0 flex-1 grid-cols-[16rem_minmax(0,1fr)] gap-2">
           <div className="no-bar flex min-h-0 flex-col overflow-y-auto border-r border-rail-edge bg-rail px-2 pt-3 pb-4">{list}</div>
@@ -254,21 +248,29 @@ export function ManagePage({ tab, theme, setTheme }: { tab: ManageTab; theme: Th
         </div>
       ) : at ? (
         <div key={at} className="g-slide flex min-h-0 flex-1 flex-col" data-dir={back ? "back" : undefined}>
-          <div className="flex h-9 shrink-0 items-center px-1.5">
-            <IconKey label={t("nav.back")} onClick={() => (up ? (setBack(true), setSel(up)) : (setSel(""), setAsked(false)))} className="size-8">
+          <div className={cn(TOP_ROW, "flex items-center px-3")}>
+            <IconKey label={t("nav.back")} onClick={() => (up ? (setBack(true), setSel(up)) : (setSel(""), setAsked(false)))} className="-ml-1">
               <ChevronLeft size={17} />
             </IconKey>
           </div>
           <div className="no-bar flex min-h-0 flex-1 flex-col overflow-y-auto px-4 pb-6">{detail}</div>
         </div>
       ) : (
-        <div className="no-bar min-h-0 flex-1 overflow-y-auto px-3 pb-6" data-dir="back">
-          {list}
-        </div>
+        <>
+          <div className={TOP_ROW} />
+          {/* Its first group right under that row: not its 12px over it too. */}
+          <div className="no-bar min-h-0 flex-1 overflow-y-auto px-3 pb-6 *:first:pt-0" data-dir="back">
+            {list}
+          </div>
+        </>
       )}
     </div>
   );
 }
+
+/** A narrow window's one row at its top, as tall as the other windows' heads (usage.tsx,
+ *  chat/forwardpage.tsx): the close key's, a detail's way back on it. */
+const TOP_ROW = "h-12 shrink-0 pointer-coarse:h-13";
 
 /** A group of the list, its name small and faint over it (成列的对象 get a title; hide: named
  *  for a reader alone, Iridium's one row). Its rows a tree's, as the sidebar's are. */
