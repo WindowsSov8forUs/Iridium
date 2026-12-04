@@ -63,22 +63,27 @@ func (s *Server) machineShell(w http.ResponseWriter, r *http.Request) {
 			id = mc.ID()
 		}
 	}
-	if err := s.needNonGuest(callerOf(r)); err != nil {
-		s.error(w, err)
-		return
-	}
 	stream := strings.Contains(r.Header.Get("Accept"), ndjson)
 	ctx, cancel := agentCtx(r)
 	defer cancel()
 	// The host itself (kumo, 2026-11-18): for an agent at another computer, which has no other
 	// way to the host's files and programs.
 	if name == "host" || name == gate.HostID {
+		if err := s.needNonGuest(callerOf(r)); err != nil {
+			s.error(w, err)
+			return
+		}
 		st, err := s.m.HostShell(ctx, req.Line, req.Cwd)
 		if err != nil {
 			s.shellError(w, err)
 			return
 		}
 		reply(w, http.StatusOK, st)
+		return
+	}
+	// A computer: its owner's alone (usesComputer).
+	if err := s.usesComputer(callerOf(r), id); err != nil {
+		s.error(w, err)
 		return
 	}
 	st, run, err := s.m.MachineShell(ctx, id, req.Line, req.Cwd, stream)

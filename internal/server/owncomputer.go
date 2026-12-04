@@ -3,6 +3,8 @@ package server
 import (
 	"net/http"
 
+	"github.com/kumoSleeping/iridium/internal/access"
+
 	"github.com/kumoSleeping/iridium/internal/api"
 )
 
@@ -22,6 +24,29 @@ func (s *Server) ownComputer(c caller, ref string) bool {
 	}
 	info, ok := s.gate().Find(ref)
 	return ok && s.isComputer(info) && info.Owner == c.Login
+}
+
+// errNotOwner: a computer is its owner's alone to use.
+var errNotOwner = &access.Denied{Reason: "a computer is used by its owner only (GET internal/apps: owner)"}
+
+// usesComputer: c may use computer ref (its ID or name): its files and folders, a command line
+// there (kumo, 2026-12-04: a computer is a person's own, handed over as the system user it runs
+// as, and nobody else's). Its owner: a person on that login, or, the login no guest, an agent of
+// a turn of its. The host, which runs this Iridium, any. One nobody owns (paired at the host, or
+// before computers had owners): who is no guest, as before, till a login takes it (PUT
+// internal/apps/{id}/owner); so what ref names that is no computer, for what comes after to say.
+func (s *Server) usesComputer(c caller, ref string) error {
+	if c.Host() {
+		return nil
+	}
+	info, ok := s.gate().Find(ref)
+	if !ok || !s.isComputer(info) || info.Owner == "" {
+		return s.needNonGuest(c)
+	}
+	if c.Web() && c.Login == info.Owner && (!c.byAgent() || s.nonGuest(c)) {
+		return nil
+	}
+	return errNotOwner
 }
 
 // owns: the request's path value param names a computer c owns.

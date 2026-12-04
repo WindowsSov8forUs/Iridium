@@ -66,6 +66,11 @@ func (s *Server) where(ctx context.Context, c caller, req *api.NewSession) error
 		machine = info.ID
 	}
 	own := hasBase && bm == machine
+	if machine != "" && !own {
+		if err := s.usesComputer(c, machine); err != nil {
+			return err
+		}
+	}
 	if machine == "" && dir == "" && !own {
 		p, err := s.scratchAt(ctx, "")
 		req.Machine, req.Cwd = "", p

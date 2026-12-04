@@ -15,6 +15,7 @@ import (
 
 	"github.com/kumoSleeping/iridium/internal/api"
 	"github.com/kumoSleeping/iridium/internal/config"
+	"github.com/kumoSleeping/iridium/internal/gate"
 	"github.com/kumoSleeping/iridium/internal/remote"
 	"github.com/kumoSleeping/iridium/internal/remote/executor"
 )
@@ -315,5 +316,129 @@ func TestGuestOwnComputer(t *testing.T) {
 	}
 	if _, ok := l.s.gate().Endpoint(mine); ok {
 		t.Fatal("still there")
+	}
+}
+
+// A computer is its owner's alone to use (kumo, 2026-12-04): its folders, its files, a command
+// line there are for the login that owns it and the agents of that login's turns, and for the
+// host; another login, a guest or not, and its agents are refused. A guest's own is the guest's
+// in person, never by an agent. One nobody owns is for who is no guest, as before.
+func TestComputerUsedByItsOwnerAlone(t *testing.T) {
+	t.Parallel()
+	l := startWith(t, func(s *Server, _ config.Config, _ string) {
+		s.Remote = &remote.Hub{Self: "host-hash"}
+		s.WatchMachines()
+	})
+	l.want(200, "socket", "PUT", "/v1/internal/public", api.SetPublic{Origin: "https://ir.example.com"}, nil)
+	var inv api.Invite
+	l.want(200, "socket", "POST", "/v1/internal/invites", api.NewInvite{Name: "kumo"}, &inv)
+	kumo := enter(l, inv.URL)
+	l.want(200, "socket", "POST", "/v1/internal/invites", api.NewInvite{Name: "otae"}, &inv)
+	otae := enter(l, inv.URL)
+	l.want(200, "socket", "POST", "/v1/internal/invites", api.NewInvite{Name: "pad", Guest: true}, &inv)
+	pad := enter(l, inv.URL)
+	var me, other, guest api.Me
+	kumo.do("GET", "/v1/internal/me", nil, &me)
+	otae.do("GET", "/v1/internal/me", nil, &other)
+	pad.do("GET", "/v1/internal/me", nil, &guest)
+
+	if code, _, e := l.pairFrom("", api.PairRequest{Name: "mac", OS: "darwin", MachineID: "mac-hash"}); code != 200 {
+		t.Fatalf("pair: %d %+v", code, e)
+	}
+	nd := l.pending()
+	l.s.asks.take(nd.ID)
+	tok, err := l.s.pairAllowed(nd, api.NeedAnswer{Allow: true}, me.Login)
+	if err != nil {
+		t.Fatal(err)
+	}
+	home := t.TempDir()
+	exe, err := executor.New(executor.Options{URL: "ws" + strings.TrimPrefix(l.base, "http") + "/v1/internal/exec", Token: tok.Token, State: t.TempDir(),
+		Logf: t.Logf, MachineID: "mac-hash", Home: home, Shell: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { _ = exe.Run(ctx); close(done) }()
+	t.Cleanup(func() { cancel(); <-done; exe.Close() })
+	mac := tok.App.ID
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		if mc := l.s.Remote.Find(mac); mc != nil {
+			if _, ok := mc.Hello(); ok {
+				break
+			}
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("mac never connected")
+		}
+	}
+
+	uses := []struct {
+		method, path string
+		body         any
+	}{
+		{"GET", "/v1/internal/folders?machine=" + mac, nil},
+		{"GET", "/v1/internal/web/files?machine=" + mac, nil},
+		{"POST", "/v1/internal/folders", api.NewFolder{Machine: mac, Path: "~", Name: "made"}},
+	}
+	// A command line there is an agent's ir sh or the host's, never a person's on the page.
+	shell := "/v1/internal/computers/" + mac + "/shell"
+	if code := l.do("socket", "POST", shell, api.ShellRun{Line: "true"}, nil); code == 403 {
+		t.Fatal("a command line there, refused to the host")
+	}
+	for who, b := range map[string]*browser{"its owner": kumo, "another login": otae, "a guest": pad} {
+		if code := b.do("POST", shell, api.ShellRun{Line: "true"}, nil); code != 403 {
+			t.Fatalf("a command line there by %s on the page: %d, want 403", who, code)
+		}
+	}
+	for _, u := range uses {
+		if code := kumo.do(u.method, u.path, u.body, nil); code != 200 {
+			t.Fatalf("%s %s by its owner: %d", u.method, u.path, code)
+		}
+		// (The made folder is there the second time: 409. The page's file browser is no route of the socket.)
+		if code := l.do("socket", u.method, u.path, u.body, nil); code != 200 && code != 409 && code != 404 {
+			t.Fatalf("%s %s by the host: %d", u.method, u.path, code)
+		}
+		for who, b := range map[string]*browser{"another login": otae, "a guest": pad} {
+			if code := b.do(u.method, u.path, u.body, nil); code != 403 {
+				t.Fatalf("%s %s by %s: %d, want 403", u.method, u.path, who, code)
+			}
+		}
+	}
+	// The agents of their turns: the owner's, not another's; a session placed there is refused
+	// to another the same way.
+	web := func(login string, agent bool) caller {
+		return caller{Identity: gate.Identity{App: gate.WebApp, Login: login}, agent: agent}
+	}
+	if err := l.s.usesComputer(web(me.Login, true), mac); err != nil {
+		t.Fatalf("an agent of its owner's turn: %v", err)
+	}
+	if err := l.s.usesComputer(web(other.Login, true), mac); err == nil {
+		t.Fatal("an agent of another's turn uses it")
+	}
+	req := api.NewSession{Agent: api.AgentClaude, Machine: mac, Cwd: "~"}
+	if err := l.s.where(context.Background(), web(other.Login, false), &req); err == nil {
+		t.Fatal("another places a session there")
+	}
+
+	// A guest's own: the guest in person, not an agent of its turn.
+	l.want(200, "socket", "PUT", "/v1/internal/apps/"+mac+"/owner", api.SetOwner{Login: guest.Login}, nil)
+	if code := pad.do("GET", "/v1/internal/folders?machine="+mac, nil, nil); code != 200 {
+		t.Fatalf("a guest's own, by the guest: %d", code)
+	}
+	if code := kumo.do("GET", "/v1/internal/folders?machine="+mac, nil, nil); code != 403 {
+		t.Fatalf("a guest's own, by another: %d", code)
+	}
+	if err := l.s.usesComputer(web(guest.Login, true), mac); err == nil {
+		t.Fatal("an agent of a guest's turn uses the guest's computer")
+	}
+
+	// Nobody's: who is no guest, as before.
+	l.want(200, "socket", "PUT", "/v1/internal/apps/"+mac+"/owner", api.SetOwner{Clear: true}, nil)
+	if code := otae.do("GET", "/v1/internal/folders?machine="+mac, nil, nil); code != 200 {
+		t.Fatalf("nobody's, by one not a guest: %d", code)
+	}
+	if code := pad.do("GET", "/v1/internal/folders?machine="+mac, nil, nil); code != 403 {
+		t.Fatalf("nobody's, by a guest: %d", code)
 	}
 }

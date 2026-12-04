@@ -108,15 +108,7 @@ func (s *Server) patch(ctx context.Context, id string, req api.SessionPatch) err
 
 func (s *Server) folders(w http.ResponseWriter, r *http.Request) {
 	if mid := r.URL.Query().Get("machine"); mid != "" {
-		if c := callerOf(r); s.ownComputer(c, mid) {
-			s.remoteFolders(w, r, mid, r.URL.Query().Get("path"))
-			return
-		}
-		if err := s.needNonGuest(callerOf(r)); err != nil {
-			s.error(w, err)
-			return
-		}
-		s.remoteFolders(w, r, mid, r.URL.Query().Get("path"))
+		s.remoteFolders(w, r, mid, r.URL.Query().Get("path")) // its owner's (machineAt)
 		return
 	}
 	if err := s.needNonGuest(callerOf(r)); err != nil {
@@ -140,18 +132,13 @@ func (s *Server) makeFolder(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &req) {
 		return
 	}
-	// One not a guest's (docs/api.md "身份"), here or at another computer.
-	c := callerOf(r)
-	if req.Machine != "" && s.ownComputer(c, req.Machine) {
-		s.remoteMkdir(w, r, req)
-		return
-	}
-	if err := s.needNonGuest(c); err != nil {
-		s.error(w, err)
-		return
-	}
+	// At a computer: its owner's (machineAt). Here: one not a guest's (docs/api.md "身份").
 	if req.Machine != "" {
 		s.remoteMkdir(w, r, req)
+		return
+	}
+	if err := s.needNonGuest(callerOf(r)); err != nil {
+		s.error(w, err)
 		return
 	}
 	// Where the file browser shows (kumo, 2026-11-30: a folder it showed, made in, was "not a
@@ -161,7 +148,7 @@ func (s *Server) makeFolder(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusBadRequest, "not a folder name")
 		return
 	}
-	dir, err := s.hostPath(c, cmp.Or(req.Path, "~"))
+	dir, err := s.hostPath(callerOf(r), cmp.Or(req.Path, "~"))
 	if err != nil {
 		s.error(w, err)
 		return

@@ -21,8 +21,13 @@ import (
 // Folders at another machine's executor (docs/exec.md), for the folder picker: the page sees its
 // paths '/'-separated (C:/Users/kumo), the executor gets its own separator. "" and "~" are its home.
 
-// machineAt is executor mid, connected; it has answered when nil.
-func (s *Server) machineAt(w http.ResponseWriter, mid string) (*remote.Machine, *wire.Hello) {
+// machineAt is executor mid, connected, for the request's caller to use (usesComputer); it has
+// answered when nil.
+func (s *Server) machineAt(w http.ResponseWriter, r *http.Request, mid string) (*remote.Machine, *wire.Hello) {
+	if err := s.usesComputer(callerOf(r), mid); err != nil {
+		s.error(w, err)
+		return nil, nil
+	}
 	if s.Remote == nil {
 		refuse(w, http.StatusUnprocessableEntity, "not_here", "no executors here")
 		return nil, nil
@@ -82,8 +87,8 @@ func parentPath(hi *wire.Hello, p string) string {
 
 // pageMachinePath is executor mid, connected, and page path as that machine writes it (~ for its
 // home, absolute); it has answered when nil.
-func (s *Server) pageMachinePath(w http.ResponseWriter, mid, path string) (*remote.Machine, *wire.Hello, string) {
-	mc, hi := s.machineAt(w, mid)
+func (s *Server) pageMachinePath(w http.ResponseWriter, r *http.Request, mid, path string) (*remote.Machine, *wire.Hello, string) {
+	mc, hi := s.machineAt(w, r, mid)
 	if mc == nil {
 		return nil, nil, ""
 	}
@@ -96,7 +101,7 @@ func (s *Server) pageMachinePath(w http.ResponseWriter, mid, path string) (*remo
 }
 
 func (s *Server) remoteFolders(w http.ResponseWriter, r *http.Request, mid, path string) {
-	mc, hi, dir := s.pageMachinePath(w, mid, path)
+	mc, hi, dir := s.pageMachinePath(w, r, mid, path)
 	if mc == nil {
 		return
 	}
@@ -126,7 +131,7 @@ func (s *Server) remoteFolders(w http.ResponseWriter, r *http.Request, mid, path
 }
 
 func (s *Server) remoteMkdir(w http.ResponseWriter, r *http.Request, req api.NewFolder) {
-	mc, hi := s.machineAt(w, req.Machine)
+	mc, hi := s.machineAt(w, r, req.Machine)
 	if mc == nil {
 		return
 	}
@@ -175,7 +180,7 @@ func refusedThere(err error) bool {
 // agentWorkspaces is GET /v1/internal/computers/{id}/{agent}/workspaces: the folders a new session
 // of agent there may open in, the host's own workspaces first.
 func (s *Server) agentWorkspaces(w http.ResponseWriter, r *http.Request) {
-	mc, hi := s.machineAt(w, r.PathValue("id"))
+	mc, hi := s.machineAt(w, r, r.PathValue("id"))
 	if mc == nil {
 		return
 	}
@@ -199,7 +204,7 @@ func (s *Server) agentWorkspaces(w http.ResponseWriter, r *http.Request) {
 // agentSync is POST /v1/internal/computers/{id}/{agent}/sync: refreshes workspaces, models, and
 // presets for agent at the remote computer.
 func (s *Server) agentSync(w http.ResponseWriter, r *http.Request) {
-	mc, _ := s.machineAt(w, r.PathValue("id"))
+	mc, _ := s.machineAt(w, r, r.PathValue("id"))
 	if mc == nil {
 		return
 	}

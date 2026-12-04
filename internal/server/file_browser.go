@@ -41,7 +41,7 @@ func (s *Server) browserAt(w http.ResponseWriter, r *http.Request) *browserLocat
 	app, c := gate.HostID, callerOf(r)
 	at := &browserLocation{}
 	if mid := q.Get("machine"); mid != "" {
-		at.machine, at.hello = s.machineAt(w, mid)
+		at.machine, at.hello = s.machineAt(w, r, mid)
 		if at.machine == nil {
 			return nil
 		}

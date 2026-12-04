@@ -25,7 +25,7 @@ const remoteWriteMax = 4 << 20
 
 // listAt is GET /v1/internal/files?machine=: one level of a folder at another machine, its own path.
 func (s *Server) listAt(w http.ResponseWriter, r *http.Request, machine, path string) {
-	mc, hi := s.machineAt(w, machine)
+	mc, hi := s.machineAt(w, r, machine)
 	if mc == nil {
 		return
 	}
@@ -103,7 +103,7 @@ func (s *Server) copyAcross(w http.ResponseWriter, r *http.Request, req api.Copy
 			sd.s.path = p
 			continue
 		}
-		mc, hi := s.machineAt(w, sd.machine)
+		mc, hi := s.machineAt(w, r, sd.machine)
 		if mc == nil {
 			return
 		}
