@@ -151,7 +151,7 @@ GET internal/folders?path&machine - -> Folders  subfolders (home by default)  vi
 POST internal/folders {path, name, machine?} -> {path}  make a folder
 PUT internal/computers/local/{agent}/config {sync?, path?} -> ComputerAgentState  an agent's settings on Iridium's own computer (sync new sessions, manual path)
 GET internal/external/sessions?q&limit - -> ExternalSession[]  search unsynced sessions in external host apps on demand
-POST internal/external/adopt {id, agent, machine?, cwd?, title?, updatedAt?, archived?} -> {id, ok}  adopt an unsynced external session into Iridium
+POST internal/external/adopt {id, agent, cwd?, title?, updatedAt?, archived?} -> {id, ok}  adopt an unsynced external session into Iridium
 
 # files
 GET internal/web/files?path&machine - -> DirListing  list a directory (a computer's first shared root or home by default); a person not a guest only  view=entries.name,entries.size,entries.type

@@ -5,7 +5,6 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"time"
@@ -101,14 +100,14 @@ func (x host) Fetch(ctx context.Context, as string) {
 	}
 }
 
-// Sessions are the sessions of agent a at machine, hosted or found.
-func (x host) Sessions(a api.Agent, machine string) []string {
+// Sessions are the sessions of agent a on this computer, hosted or found.
+func (x host) Sessions(a api.Agent) []string {
 	m := x.m
 	var ids []string
 	if d := m.o.Discovery; d != nil {
 		if l, err := d.Sessions(m.ctx); err == nil {
 			for _, s := range l {
-				if s.Agent == a && s.Machine == machine {
+				if s.Agent == a && s.Machine == "" {
 					ids = append(ids, s.ID)
 				}
 			}
@@ -116,7 +115,7 @@ func (x host) Sessions(a api.Agent, machine string) []string {
 	}
 	m.mu.Lock()
 	for id, h := range m.hosted {
-		if h.meta.Agent == a && h.meta.Machine == machine {
+		if h.meta.Agent == a && h.meta.Machine == "" {
 			ids = append(ids, id)
 		}
 	}
@@ -124,28 +123,22 @@ func (x host) Sessions(a api.Agent, machine string) []string {
 	return ids
 }
 
-// Rescan has discovery look again now at machine ("" this one): here, or at an executor.
-func (x host) Rescan(ctx context.Context, machine string) error {
-	sc, ok := x.m.o.Discovery.(scanner)
-	if !ok {
-		return nil
-	}
-	if machine == "" {
+// Rescan has discovery look again now.
+func (x host) Rescan(context.Context) error {
+	if sc, ok := x.m.o.Discovery.(scanner); ok {
 		sc.Scan()
-		return nil
 	}
-	return sc.ScanMachine(ctx, machine)
+	return nil
 }
 
-// scanner is a Discovery that looks again now: here, or at a machine.
+// scanner is a Discovery that looks again now.
 type scanner interface {
 	Scan()
-	ScanMachine(ctx context.Context, id string) error
 }
 
-// RunOnce runs r in a holder unit of its own, here or at machine, waits for its end (stopping it
-// when ctx ends) and gives what it printed.
-func (x host) RunOnce(ctx context.Context, machine string, r harness.Run) ([]byte, []byte, error) {
+// RunOnce runs r in a holder unit of its own, waits for its end (stopping it when ctx ends) and
+// gives what it printed.
+func (x host) RunOnce(ctx context.Context, r harness.Run) ([]byte, []byte, error) {
 	m := x.m
 	b := make([]byte, 6)
 	_, _ = rand.Read(b)
@@ -155,20 +148,7 @@ func (x host) RunOnce(ctx context.Context, machine string, r harness.Run) ([]byt
 		return nil, nil, err
 	}
 	defer os.RemoveAll(dir)
-	var launcher platform.Launcher = m.o.Launcher
-	if machine != "" {
-		if m.o.Remote == nil {
-			return nil, nil, fmt.Errorf("no machine %q", machine)
-		}
-		mc := m.o.Remote.Find(machine)
-		if mc == nil {
-			return nil, nil, fmt.Errorf("no machine %q", machine)
-		}
-		if _, ok := mc.Hello(); !ok {
-			return nil, nil, ErrOffline
-		}
-		launcher = mc.Launcher()
-	}
+	launcher := m.o.Launcher
 	spec := hold.Spec{Argv: r.Argv, Env: r.Env, Cwd: r.Cwd, StopGraceMS: 1000}
 	if err := hold.Prepare(dir, spec); err != nil {
 		return nil, nil, err

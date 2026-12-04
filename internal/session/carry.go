@@ -180,10 +180,10 @@ func (h *Hosted) catalogWindow() int {
 	now := cmp.Or(h.model, h.meta.Model)
 	h.mu.Unlock()
 	mo, ok := channelOf[harness.Models](h.m, h.meta.Agent)
-	if !ok {
+	if !ok || h.meta.Machine != "" {
 		return 0
 	}
-	cat, ok := mo.Cached(h.meta.Machine)
+	cat, ok := mo.Cached()
 	if !ok {
 		return 0
 	}

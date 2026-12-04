@@ -15,7 +15,6 @@ import (
 	"github.com/kumoSleeping/iridium/internal/dshhome"
 	"github.com/kumoSleeping/iridium/internal/remote"
 	"github.com/kumoSleeping/iridium/internal/remote/wire"
-	"github.com/kumoSleeping/iridium/internal/store"
 	"github.com/kumoSleeping/iridium/internal/transcript"
 )
 
@@ -597,50 +596,6 @@ func (x *Index) Sync(machine string) bool {
 	defer x.remoteMu.Unlock()
 	d := x.remotes[machine]
 	return d != nil && d.Sync
-}
-
-// ScanMachine looks again now at what is known of dsh at machine id (asked for: a "sync now"):
-// its registry, and its sessions that are listed. It finds no session: those are told of.
-func (x *Index) ScanMachine(ctx context.Context, id string) error {
-	if x.hub == nil {
-		return nil
-	}
-	mc := x.hub.Machine(id)
-	if _, _, ok := dshHome(mc); !ok {
-		return nil
-	}
-	defer x.lockMachine(id)()
-	d := x.at(id)
-	if d == nil {
-		return nil
-	}
-	x.scanRegistry(ctx, id, mc, d, false)
-	var vis store.Visibility
-	if x.o.Store != nil {
-		var err error
-		if vis, err = x.o.Store.Visibility(); err != nil {
-			return err
-		}
-	}
-	sizes := map[string]int64{}
-	run := limiter(remoteCalls)
-	for sid, s := range d.Sessions {
-		if vis != nil && !vis.Shown(string(api.AgentDsh), sid) {
-			continue
-		}
-		sizes[sid] = s.Size
-		run(func() { x.lookRemote(ctx, mc, d, sid, s) })
-	}
-	run(nil)
-	if ctx.Err() != nil {
-		return ctx.Err()
-	}
-	x.putRemote(id, d)
-	x.saveRemote(id, d)
-	for sid, was := range sizes {
-		x.follow(ctx, mc, id, d, sid, d.Sessions[sid], was)
-	}
-	return nil
 }
 
 // lookRemote looks at one session there: its transcript's name, size and time, and once its

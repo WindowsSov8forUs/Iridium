@@ -12,40 +12,32 @@ import (
 
 func TestComputerStateAndManualPath(t *testing.T) {
 	stateDir := t.TempDir()
-	synced := map[string]bool{}
+	synced := false
 	ch := New(Options{
 		StateDir: stateDir,
-		GetSync:  func(m string) bool { return synced[m] },
-		SetSync:  func(m string, on bool) { synced[m] = on },
+		GetSync:  func() bool { return synced },
+		SetSync:  func(on bool) { synced = on },
 	})
 	defer ch.Close()
 
-	// Remote computer: Sync is reported, PathNeeded is always false.
-	st := ch.ComputerState("pc1")
+	// Sync is reported, off till set.
+	st := ch.ComputerState()
 	if st.Sync == nil || *st.Sync {
-		t.Fatalf("remote default sync = %v, want false", st.Sync)
-	}
-	if st.PathNeeded {
-		t.Fatal("remote computer should never report PathNeeded")
+		t.Fatalf("default sync = %v, want false", st.Sync)
 	}
 
 	on := true
-	st, err := ch.SetComputerConfig(context.Background(), "pc1", harness.ComputerConfig{Sync: &on})
+	st, err := ch.SetComputerConfig(context.Background(), harness.ComputerConfig{Sync: &on})
 	if err != nil {
 		t.Fatalf("SetComputerConfig(sync): %v", err)
 	}
-	if st.Sync == nil || !*st.Sync || !synced["pc1"] {
-		t.Fatalf("expected sync=true, got st=%+v map=%v", st, synced["pc1"])
+	if st.Sync == nil || !*st.Sync || !synced {
+		t.Fatalf("expected sync=true, got st=%+v kept=%v", st, synced)
 	}
 
-	// Path on remote is rejected.
+	// Invalid path is rejected.
 	bad := "/tmp/nope"
-	if _, err := ch.SetComputerConfig(context.Background(), "pc1", harness.ComputerConfig{Path: &bad}); err == nil {
-		t.Fatal("expected error setting path on remote machine")
-	}
-
-	// Invalid path on host is rejected.
-	if _, err := ch.SetComputerConfig(context.Background(), "", harness.ComputerConfig{Path: &bad}); err == nil {
+	if _, err := ch.SetComputerConfig(context.Background(), harness.ComputerConfig{Path: &bad}); err == nil {
 		t.Fatal("expected error for invalid Desktop path")
 	}
 
@@ -61,7 +53,7 @@ func TestComputerStateAndManualPath(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	st, err = ch.SetComputerConfig(context.Background(), "", harness.ComputerConfig{Path: &root})
+	st, err = ch.SetComputerConfig(context.Background(), harness.ComputerConfig{Path: &root})
 	if err != nil {
 		t.Fatalf("SetComputerConfig(valid path): %v", err)
 	}
@@ -74,7 +66,7 @@ func TestComputerStateAndManualPath(t *testing.T) {
 
 	// Clearing path removes manual config.
 	empty := ""
-	st, err = ch.SetComputerConfig(context.Background(), "", harness.ComputerConfig{Path: &empty})
+	st, err = ch.SetComputerConfig(context.Background(), harness.ComputerConfig{Path: &empty})
 	if err != nil {
 		t.Fatalf("SetComputerConfig(clear path): %v", err)
 	}
@@ -85,16 +77,16 @@ func TestComputerStateAndManualPath(t *testing.T) {
 	// AdoptExternal delegates to Options.Adopt.
 	var adopted api.ExternalSession
 	ch2 := New(Options{
-		Adopt: func(_ context.Context, machine string, s DesktopSession) error {
-			adopted = api.ExternalSession{ID: s.ID, Machine: machine, Cwd: s.Cwd, Title: s.Title}
+		Adopt: func(_ context.Context, s DesktopSession) error {
+			adopted = api.ExternalSession{ID: s.ID, Cwd: s.Cwd, Title: s.Title}
 			return nil
 		},
 	})
 	defer ch2.Close()
-	if err := ch2.AdoptExternal(context.Background(), api.ExternalSession{ID: "s1", Agent: api.AgentDsh, Machine: "pc1", Cwd: "/p", Title: "hi"}); err != nil {
+	if err := ch2.AdoptExternal(context.Background(), api.ExternalSession{ID: "s1", Agent: api.AgentDsh, Cwd: "/p", Title: "hi"}); err != nil {
 		t.Fatalf("AdoptExternal: %v", err)
 	}
-	if adopted.ID != "s1" || adopted.Machine != "pc1" || adopted.Title != "hi" {
+	if adopted.ID != "s1" || adopted.Cwd != "/p" || adopted.Title != "hi" {
 		t.Fatalf("adopted = %+v", adopted)
 	}
 }

@@ -690,7 +690,7 @@ func (h *Hosted) efforts() []string {
 	models, now := h.models, cmp.Or(h.model, h.meta.Model)
 	h.mu.Unlock()
 	if mo, ok := channelOf[harness.Models](h.m, h.meta.Agent); ok {
-		if cat, ok := mo.Cached(h.meta.Machine); ok { // its machine's, as the page lists them
+		if cat, ok := mo.Cached(); ok && h.meta.Machine == "" { // as the page lists them
 			models, now = cat.Models, cmp.Or(now, cat.Default)
 		}
 	}

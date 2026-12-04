@@ -35,36 +35,30 @@ type catalogEntry struct {
 }
 
 // putCatalog stores a catalog pushed by desktop.models.changed.
-func (c *Channel) putCatalog(machine string, cat agent.Catalog) {
+func (c *Channel) putCatalog(cat agent.Catalog) {
 	c.presetMu.Lock()
-	if c.catalogs == nil {
-		c.catalogs = map[string]*catalogEntry{}
-	}
-	c.catalogs[machine] = &catalogEntry{at: time.Now(), cat: cat, inproc: true}
+	c.catalog = &catalogEntry{at: time.Now(), cat: cat, inproc: true}
 	c.presetMu.Unlock()
 }
 
-// invalidateCatalog clears the cached catalog for machine so the next read fetches fresh data.
-func (c *Channel) invalidateCatalog(machine string) {
+// invalidateCatalog clears the cached catalog so the next read fetches fresh data.
+func (c *Channel) invalidateCatalog() {
 	c.presetMu.Lock()
-	delete(c.catalogs, machine)
+	c.catalog = nil
 	c.presetMu.Unlock()
 }
 
-// Catalog is the models dsh offers at machine ("": this one).
-func (c *Channel) Catalog(ctx context.Context, machine string) (agent.Catalog, error) {
-	return c.catalog(ctx, machine, false)
+// Catalog is the models dsh offers.
+func (c *Channel) Catalog(ctx context.Context) (agent.Catalog, error) {
+	return c.catalogNow(ctx, false)
 }
 
-// catalog is Catalog; force: fetched now, not the one kept (after one running ends).
-func (c *Channel) catalog(ctx context.Context, machine string, force bool) (agent.Catalog, error) {
+// catalogNow is Catalog; force: fetched now, not the one kept (after one running ends).
+func (c *Channel) catalogNow(ctx context.Context, force bool) (agent.Catalog, error) {
 	for {
-		inprocMC := c.inprocHost(machine)
+		inprocMC := c.inprocHost()
 		c.presetMu.Lock()
-		if c.catalogs == nil {
-			c.catalogs = map[string]*catalogEntry{}
-		}
-		e := c.catalogs[machine]
+		e := c.catalog
 		if e != nil && e.busy != nil {
 			busy := e.busy
 			c.presetMu.Unlock()
@@ -89,9 +83,9 @@ func (c *Channel) catalog(ctx context.Context, machine string, force bool) (agen
 			return e.cat, e.err
 		}
 		busy := make(chan struct{})
-		c.catalogs[machine] = &catalogEntry{busy: busy}
+		c.catalog = &catalogEntry{busy: busy}
 		if e != nil && e.err == nil {
-			c.catalogs[machine].cat = e.cat
+			c.catalog.cat = e.cat
 		}
 		c.presetMu.Unlock()
 		var (
@@ -101,13 +95,13 @@ func (c *Channel) catalog(ctx context.Context, machine string, force bool) (agen
 		if inprocMC != nil {
 			cat, err = c.fetchInprocCatalog(ctx, inprocMC)
 		} else {
-			cat, err = c.probeCatalog(ctx, machine)
+			cat, err = c.probeCatalog(ctx)
 		}
 		if err != nil {
-			c.o.Logf("dsh: its models at %q: %v", machine, err)
+			c.o.Logf("dsh: its models: %v", err)
 		}
 		c.presetMu.Lock()
-		c.catalogs[machine] = &catalogEntry{at: time.Now(), cat: cat, err: err, inproc: inprocMC != nil}
+		c.catalog = &catalogEntry{at: time.Now(), cat: cat, err: err, inproc: inprocMC != nil}
 		c.presetMu.Unlock()
 		close(busy)
 		return cat, err
@@ -124,9 +118,9 @@ func (c *Channel) fetchInprocCatalog(ctx context.Context, mc *remote.Machine) (a
 	return rep.toCatalog(), nil
 }
 
-// Workspaces queries desktop.workspaces from an in-process Desktop host at machine.
-func (c *Channel) Workspaces(ctx context.Context, machine string) ([]DesktopWorkspace, error) {
-	mc := c.inprocHost(machine)
+// Workspaces queries desktop.workspaces from the in-process Desktop host.
+func (c *Channel) Workspaces(ctx context.Context) ([]DesktopWorkspace, error) {
+	mc := c.inprocHost()
 	if mc == nil {
 		return nil, harness.ErrOffline
 	}
@@ -140,8 +134,8 @@ func (c *Channel) Workspaces(ctx context.Context, machine string) ([]DesktopWork
 }
 
 // SearchSessions queries desktop.sessions (on-demand list/search) from an in-process Desktop host.
-func (c *Channel) SearchSessions(ctx context.Context, machine, query string, limit int) ([]DesktopSession, error) {
-	mc := c.inprocHost(machine)
+func (c *Channel) SearchSessions(ctx context.Context, query string, limit int) ([]DesktopSession, error) {
+	mc := c.inprocHost()
 	if mc == nil {
 		return nil, harness.ErrOffline
 	}
@@ -156,8 +150,8 @@ func (c *Channel) SearchSessions(ctx context.Context, machine, query string, lim
 
 // Freeze asks an in-process Desktop host (typically a headless fallback) to freeze
 // storage.backend.json writes before handing off to real DSH Desktop.
-func (c *Channel) Freeze(ctx context.Context, machine string) (DesktopFreezeReply, error) {
-	mc := c.inprocHost(machine)
+func (c *Channel) Freeze(ctx context.Context) (DesktopFreezeReply, error) {
+	mc := c.inprocHost()
 	if mc == nil {
 		return DesktopFreezeReply{}, harness.ErrOffline
 	}
@@ -166,22 +160,19 @@ func (c *Channel) Freeze(ctx context.Context, machine string) (DesktopFreezeRepl
 	return desktopFreeze(ctx, mc)
 }
 
-// probeCatalog runs dsh's probe at machine, as a unit of its own, and reads what it printed.
-func (c *Channel) probeCatalog(ctx context.Context, machine string) (agent.Catalog, error) {
+// probeCatalog runs dsh's probe, as a unit of its own, and reads what it printed.
+func (c *Channel) probeCatalog(ctx context.Context) (agent.Catalog, error) {
 	h := c.h()
 	if h == nil {
 		return agent.Catalog{}, fmt.Errorf("dsh: not started")
 	}
 	ctx, cancel := context.WithTimeout(ctx, catalogWait)
 	defer cancel()
-	if machine != "" {
-		return agent.Catalog{}, fmt.Errorf("no dsh at %q: it runs on Iridium's own computer", machine)
-	}
 	var run harness.Run
 	{
 		env := agent.ForeignEnv(h.AgentEnv())
 		var argv []string
-		if mc := c.hostOf(""); mc != nil {
+		if mc := c.inprocHost(); mc != nil {
 			if ai, ok := mc.HostAgent(string(api.AgentDsh)); ok && len(ai.Argv) > 0 {
 				argv = append([]string{}, ai.Argv...) // Desktop's own dsh, as its launches
 				env = agentdsh.HostEnv(argv, env)
@@ -208,7 +199,7 @@ func (c *Channel) probeCatalog(ctx context.Context, machine string) (agent.Catal
 		home, _ := os.UserHomeDir()
 		run = harness.Run{Argv: append(argv, agentdsh.ProbeArgs(patch)...), Env: env, Cwd: home}
 	}
-	out, errOut, err := h.RunOnce(ctx, machine, run)
+	out, errOut, err := h.RunOnce(ctx, run)
 	if err != nil {
 		if ctx.Err() != nil {
 			return agent.Catalog{}, fmt.Errorf("dsh: the probe of its models did not end")
@@ -225,82 +216,83 @@ func (c *Channel) probeCatalog(ctx context.Context, machine string) (agent.Catal
 	return cat, nil
 }
 
-// State populates s with the cached model catalog for session r's machine.
+// State populates s with the cached model catalog (a session that ran at another computer, by
+// an Iridium before: none).
 func (c *Channel) State(r harness.Ref, s *api.SessionState) {
-	if !ours(r) {
+	if !ours(r) || r.Machine != "" {
 		return
 	}
-	c.catalogState(r.Machine, s)
+	c.catalogState(s)
 }
 
-// Cached is dsh's models at machine as last probed, stale or not; false if never had.
-func (c *Channel) Cached(machine string) (agent.Catalog, bool) {
+// Cached is dsh's models as last probed, stale or not; false if never had.
+func (c *Channel) Cached() (agent.Catalog, bool) {
 	c.presetMu.Lock()
 	defer c.presetMu.Unlock()
-	e := c.catalogs[machine]
+	e := c.catalog
 	if e == nil || len(e.cat.Models) == 0 {
 		return agent.Catalog{}, false
 	}
 	return e.cat, true
 }
 
-// Warm fetches dsh's models at machine in the background if they are not cached/fresh, then shows
-// them in its dsh sessions whose agent has not said its own.
-func (c *Channel) Warm(machine string) {
-	inproc := c.inprocHost(machine) != nil
+// Warm fetches dsh's models in the background if they are not cached/fresh, then shows them in
+// its dsh sessions whose agent has not said its own.
+func (c *Channel) Warm() {
+	inproc := c.inprocHost() != nil
 	c.presetMu.Lock()
-	e := c.catalogs[machine]
+	e := c.catalog
 	fresh := e != nil && (e.busy != nil || (inproc && e.inproc && e.err == nil) || (!inproc && (e.err == nil && time.Since(e.at) < catalogFor || e.err != nil && time.Since(e.at) < catalogFailFor)))
 	c.presetMu.Unlock()
 	if fresh || c.h() == nil {
 		return
 	}
 	go func() {
-		if _, err := c.Catalog(c.ctx, machine); err == nil {
-			c.refreshMachine(machine)
+		if _, err := c.Catalog(c.ctx); err == nil {
+			c.refreshSessions()
 		}
 	}()
 }
 
-// refreshMachine shows its dsh sessions at machine again, hosted or not.
-func (c *Channel) refreshMachine(machine string) {
+// refreshSessions shows its dsh sessions again, hosted or not.
+func (c *Channel) refreshSessions() {
 	h := c.h()
 	if h == nil {
 		return
 	}
-	if ids := h.Sessions(api.AgentDsh, machine); len(ids) > 0 {
+	if ids := h.Sessions(api.AgentDsh); len(ids) > 0 {
 		h.Refresh(ids)
 	}
 }
 
-// Sync reads again what the dsh at machine (an executor's ID; "" this one) offers, at once, not
-// as kept (the user, 2026-11-09: a key in a group's menu, not three minutes' wait): its workspaces
-// and sessions, its models, probed now with DSH Desktop's settings as they are, and its presets;
-// its sessions there show them. A running agent keeps its own till it starts again.
-func (c *Channel) Sync(ctx context.Context, machine string) error {
+// Sync reads again what dsh offers, at once, not as kept (the user, 2026-11-09: not three
+// minutes' wait): its workspaces and sessions, its models, probed now with DSH Desktop's settings
+// as they are, and its presets; its sessions show them. A running agent keeps its own till it
+// starts again.
+func (c *Channel) Sync(ctx context.Context) error {
 	h := c.h()
 	if h == nil {
 		return fmt.Errorf("dsh: not started")
 	}
 	c.presetMu.Lock()
-	delete(c.presets, machine)
+	c.presets = nil
 	c.presetMu.Unlock()
 	// Its workspaces and sessions too (the user, 2026-11-09), not at the next look.
-	if err := h.Rescan(ctx, machine); err != nil {
+	if err := h.Rescan(ctx); err != nil {
 		return err
 	}
-	if _, err := c.catalog(ctx, machine, true); err != nil {
+	if _, err := c.catalogNow(ctx, true); err != nil {
 		return err
 	}
-	c.refreshMachine(machine)
+	c.refreshSessions()
 	return nil
 }
 
-// catalogState gives a dsh session its machine's models as last probed (over what its agent said
-// at its start: a sync shows at once; one picked that its agent has not restarts it), and the
-// default as its model while its agent has said none (not started yet).
-func (c *Channel) catalogState(machine string, s *api.SessionState) {
-	cat, ok := c.Cached(machine)
+// catalogState gives a dsh session the models as last probed (over what its agent said at its
+// start: a sync shows at once; one picked that its agent has not restarts it), and the default
+// as its model while its agent has said none (not started yet).
+func (c *Channel) catalogState(s *api.SessionState) {
+	cat, ok := c.Cached()
 	if !ok {
 		return
 	}
@@ -313,11 +305,11 @@ func (c *Channel) catalogState(machine string, s *api.SessionState) {
 	}
 }
 
-// ProbedAt is when dsh's models at machine were last probed; zero if never.
-func (c *Channel) ProbedAt(machine string) time.Time {
+// ProbedAt is when dsh's models were last probed; zero if never.
+func (c *Channel) ProbedAt() time.Time {
 	c.presetMu.Lock()
 	defer c.presetMu.Unlock()
-	if e := c.catalogs[machine]; e != nil {
+	if e := c.catalog; e != nil {
 		return e.at
 	}
 	return time.Time{}

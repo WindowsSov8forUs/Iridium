@@ -69,15 +69,15 @@ func TestInprocPlugin(t *testing.T) {
 	}
 
 	ch := r.m.o.Channels[api.AgentDsh].(*hdsh.Channel)
-	cat, err := ch.Catalog(bg, "")
+	cat, err := ch.Catalog(bg)
 	if err != nil || cat.Default != "p/m" || len(cat.Models) != 2 {
 		t.Fatalf("desktop.models: cat=%+v err=%v", cat, err)
 	}
-	ws, err := ch.Workspaces(bg, "")
+	ws, err := ch.Workspaces(bg)
 	if err != nil || len(ws) != 1 || ws[0].Path != "/work/ir" {
 		t.Fatalf("desktop.workspaces: ws=%+v err=%v", ws, err)
 	}
-	found, err := ch.SearchSessions(bg, "", "Rew", 10)
+	found, err := ch.SearchSessions(bg, "Rew", 10)
 	if err != nil || len(found) != 1 || found[0].ID != id {
 		t.Fatalf("desktop.sessions: found=%+v err=%v", found, err)
 	}

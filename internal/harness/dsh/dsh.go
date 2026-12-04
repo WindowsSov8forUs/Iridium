@@ -30,15 +30,15 @@ type Options struct {
 	// EnsureHeadless, when set, overrides Headless.Ensure for tests.
 	EnsureHeadless func(ctx context.Context) (string, bool)
 
-	// Discovery hooks for per-computer "sync new sessions" and on-demand session adopt.
-	GetSync func(machine string) bool
-	SetSync func(machine string, on bool)
-	Adopt   func(ctx context.Context, machine string, s DesktopSession) error
+	// Discovery hooks for this computer's "sync new sessions" and on-demand session adopt.
+	GetSync func() bool
+	SetSync func(on bool)
+	Adopt   func(ctx context.Context, s DesktopSession) error
 
 	// Optional event hooks (called off the WS reader goroutine).
-	OnWorkspaces func(machine string, params json.RawMessage)
-	OnSessions   func(machine string, params json.RawMessage)
-	OnConfig     func(machine string, cfg DesktopConfigEvent)
+	OnWorkspaces func(params json.RawMessage)
+	OnSessions   func(params json.RawMessage)
+	OnConfig     func(cfg DesktopConfigEvent)
 }
 
 // Channel is dsh's channel.
@@ -55,11 +55,11 @@ type Channel struct {
 	localUp  map[string]bool // local CapInproc machine ID -> headless flag
 
 	presetMu sync.Mutex
-	presets  map[string]presetList    // by machine
-	catalogs map[string]*catalogEntry // by machine
+	presets  *presetList   // nil: none kept
+	catalog  *catalogEntry // nil: never asked
 
 	keyMu sync.Mutex
-	keys  map[string]startKeys // what desktop.config last told (keys.go), by executor id
+	keys  map[string][]api.Attached // what desktop.config last told (keys.go), by executor id
 
 	imageMu    sync.Mutex
 	images     map[string][]byte // pictures read (image.go), by sha256
@@ -127,7 +127,7 @@ func (c *Channel) localHeadlessBusy() bool {
 	if h == nil {
 		return false
 	}
-	for _, id := range h.Sessions(api.AgentDsh, "") {
+	for _, id := range h.Sessions(api.AgentDsh) {
 		if r, ok := h.Ref(id); ok && r.Live {
 			return true
 		}
@@ -179,72 +179,75 @@ func (c *Channel) onMachineChanged(id string) {
 	}
 }
 
-// machineKey maps a remote.Hub machine ID to the channel's cache key ("" for a local executor).
-func (c *Channel) machineKey(id string) string {
-	if c.o.Remote != nil {
-		if mc := c.o.Remote.Machine(id); mc != nil && mc.IsLocal() {
-			return ""
-		}
+// here: executor id is one on this computer (DSH Desktop's door, the headless fallback's). What
+// any other says is not taken: dsh is driven on Iridium's own computer alone (kumo, 2026-12-04).
+func (c *Channel) here(id string) bool {
+	if c.o.Remote == nil {
+		return false
 	}
-	return id
+	mc := c.o.Remote.Machine(id)
+	return mc != nil && mc.IsLocal()
 }
 
-func (c *Channel) onModelsChanged(machine string, params json.RawMessage) {
-	key := c.machineKey(machine)
-	var rep DesktopModelsReply
-	if len(params) > 0 && json.Unmarshal(params, &rep) == nil && len(rep.Models) > 0 {
-		c.putCatalog(key, rep.toCatalog())
-		go c.refreshMachine(key)
+func (c *Channel) onModelsChanged(id string, params json.RawMessage) {
+	if !c.here(id) {
 		return
 	}
-	c.invalidateCatalog(key)
+	var rep DesktopModelsReply
+	if len(params) > 0 && json.Unmarshal(params, &rep) == nil && len(rep.Models) > 0 {
+		c.putCatalog(rep.toCatalog())
+		go c.refreshSessions()
+		return
+	}
+	c.invalidateCatalog()
 	go func() {
-		if _, err := c.catalog(c.ctx, key, true); err == nil {
-			c.refreshMachine(key)
+		if _, err := c.catalogNow(c.ctx, true); err == nil {
+			c.refreshSessions()
 		}
 	}()
 }
 
-func (c *Channel) onPresetsChanged(machine string, _ json.RawMessage) {
-	key := c.machineKey(machine)
+func (c *Channel) onPresetsChanged(id string, _ json.RawMessage) {
+	if !c.here(id) {
+		return
+	}
 	c.presetMu.Lock()
-	delete(c.presets, key)
+	c.presets = nil
 	c.presetMu.Unlock()
 }
 
-func (c *Channel) onWorkspacesChanged(machine string, params json.RawMessage) {
-	if c.o.OnWorkspaces != nil {
-		go c.o.OnWorkspaces(c.machineKey(machine), params)
+func (c *Channel) onWorkspacesChanged(id string, params json.RawMessage) {
+	if c.o.OnWorkspaces != nil && c.here(id) {
+		go c.o.OnWorkspaces(params)
 	}
 }
 
-func (c *Channel) onSessionsChanged(machine string, params json.RawMessage) {
-	if c.o.OnSessions != nil {
-		go c.o.OnSessions(c.machineKey(machine), params)
+func (c *Channel) onSessionsChanged(id string, params json.RawMessage) {
+	if c.o.OnSessions != nil && c.here(id) {
+		go c.o.OnSessions(params)
 	}
 }
 
-func (c *Channel) onDesktopConfig(machine string, params json.RawMessage) {
+func (c *Channel) onDesktopConfig(id string, params json.RawMessage) {
 	var cfg DesktopConfigEvent
-	if json.Unmarshal(params, &cfg) != nil {
+	if json.Unmarshal(params, &cfg) != nil || !c.here(id) {
 		return
 	}
-	key := c.machineKey(machine)
-	if c.putKeys(machine, key, cfg.Keys) {
-		// The sessions there not started yet show the keys as now told.
+	if c.putKeys(id, cfg.Keys) {
+		// The sessions not started yet show the keys as now told.
 		if h := c.h(); h != nil {
 			go func() {
-				for _, id := range h.Sessions(api.AgentDsh, key) {
+				for _, id := range h.Sessions(api.AgentDsh) {
 					h.ShowAgain(id)
 				}
 			}()
 		}
 	}
-	if key == "" && c.o.StateDir != "" {
+	if c.o.StateDir != "" {
 		go c.persistDesktopPath(cfg)
 	}
 	if c.o.OnConfig != nil {
-		go c.o.OnConfig(key, cfg)
+		go c.o.OnConfig(cfg)
 	}
 }
 
@@ -297,7 +300,7 @@ func (c *Channel) h() harness.Host {
 // ours: r is a dsh session.
 func ours(r harness.Ref) bool { return r.Agent == api.AgentDsh }
 
-// spawnPresets is a launch's Presets: the machine's, as the page lists them.
-func (c *Channel) spawnPresets(ctx context.Context, machine string) func() ([]agent.Preset, string, error) {
-	return func() ([]agent.Preset, string, error) { return c.Presets(ctx, machine) }
+// spawnPresets is a launch's Presets, as the page lists them.
+func (c *Channel) spawnPresets(ctx context.Context) func() ([]agent.Preset, string, error) {
+	return func() ([]agent.Preset, string, error) { return c.Presets(ctx) }
 }

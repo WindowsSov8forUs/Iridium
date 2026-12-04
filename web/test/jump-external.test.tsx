@@ -33,7 +33,7 @@ describe("Jump external Desktop session search", () => {
     const tree = buildTree(existing, [{ id: 1, name: "ir", path: "/work" }], "未归类", 0);
     const searchSpy = vi.spyOn(api, "searchExternal").mockResolvedValue([
       { id: "s-known", agent: "dsh", cwd: "/work", title: "DSH rewrite", updatedAt: 100 },
-      { id: "s-ext", agent: "dsh", machine: "m1", cwd: "C:/Code/dsh", title: "Windows rewrite debug", updatedAt: 200 },
+      { id: "s-ext", agent: "dsh", cwd: "C:/Code/dsh", title: "Windows rewrite debug", updatedAt: 200 },
     ]);
     const adoptSpy = vi.spyOn(api, "adoptExternal").mockResolvedValue({ id: "s-ext", ok: true });
     const close = vi.fn();
@@ -74,7 +74,6 @@ describe("Jump external Desktop session search", () => {
     expect(adoptSpy).toHaveBeenCalledWith({
       id: "s-ext",
       agent: "dsh",
-      machine: "m1",
       cwd: "C:/Code/dsh",
       title: "Windows rewrite debug",
       updatedAt: 200,

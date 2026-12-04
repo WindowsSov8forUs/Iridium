@@ -152,7 +152,7 @@ func (m *Manager) probeModels(ctx context.Context, a api.Agent) ([]api.Model, []
 		efforts = slices.Clone(info.Efforts)
 	}
 	if mo, ok := channelOf[harness.Models](m, a); ok {
-		cat, err := mo.Catalog(ctx, "")
+		cat, err := mo.Catalog(ctx)
 		if err != nil {
 			return nil, nil, err
 		}

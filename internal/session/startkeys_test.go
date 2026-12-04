@@ -25,12 +25,12 @@ type starter struct {
 
 func (k *starter) Agent() api.Agent  { return api.AgentAgy }
 func (k *starter) Bind(harness.Host) {}
-func (k *starter) StartKeys(string) []api.Attached {
+func (k *starter) StartKeys() []api.Attached {
 	k.mu.Lock()
 	defer k.mu.Unlock()
 	return slices.Clone(k.keys)
 }
-func (k *starter) DefaultPreset(string) string {
+func (k *starter) DefaultPreset() string {
 	k.mu.Lock()
 	defer k.mu.Unlock()
 	return k.def

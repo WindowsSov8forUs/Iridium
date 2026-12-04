@@ -12,7 +12,7 @@ import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react"
 import { api } from "./api/client";
 import { useQuery } from "./api/query";
 import type { ExternalSession, Session } from "./api/types.gen";
-import { useMachines, useManages } from "./data";
+import { useManages } from "./data";
 import { t } from "./i18n";
 import { openChat, recent } from "./route";
 import { useList } from "./store";
@@ -45,7 +45,6 @@ export function jumpList(all: Session[], order: Session[], typed: string, open: 
 /** tree: the sidebar's order (none: the list's own). */
 export function Jump({ close, tree, open, chatCode }: { close: () => void; tree?: Tree; open: string | null; chatCode: () => void }) {
   const all = useList() ?? [];
-  const machines = useMachines();
   const [typed, setTyped] = useState("");
   const [debounced, setDebounced] = useState("");
   const [pick, setPick] = useState(0);
@@ -97,11 +96,6 @@ export function Jump({ close, tree, open, chatCode }: { close: () => void; tree?
     } finally {
       setAdopting("");
     }
-  };
-
-  const machineName = (id?: string) => {
-    if (!id) return "Iridium";
-    return machines.find((m) => m.id === id)?.name ?? id;
   };
 
   const root = useRef<HTMLDivElement>(null);
@@ -168,9 +162,9 @@ export function Jump({ close, tree, open, chatCode }: { close: () => void; tree?
             </div>
             {ext.map((s, j) => {
               const i = list.length + j;
-              const place = [machineName(s.machine), s.cwd ? tilde(s.cwd) : ""].filter(Boolean).join(" ");
+              const place = ["Iridium", s.cwd ? tilde(s.cwd) : ""].filter(Boolean).join(" ");
               return (
-                <div key={`${s.machine ?? ""}:${s.id}`} role="none" onPointerMove={() => i === sel || setPick(i)}>
+                <div key={s.id} role="none" onPointerMove={() => i === sel || setPick(i)}>
                   <Row
                     depth={0}
                     flip={`jump-ext:${s.id}`}

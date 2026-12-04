@@ -26,7 +26,7 @@ func (m *Manager) Presets(ctx context.Context, a api.Agent) ([]agent.Preset, str
 	if !ok {
 		return nil, "", fmt.Errorf("%w: no presets of %s here", ErrNotInstalled, a)
 	}
-	return p.Presets(ctx, "")
+	return p.Presets(ctx)
 }
 
 // checkPreset: preset ("" the default) is one agent a has; the default with it.
@@ -85,7 +85,7 @@ func (m *Manager) PagePresets(ctx context.Context, a api.Agent) (api.Presets, er
 // 2026-11-09).
 func (m *Manager) warmModels(a api.Agent) {
 	if mo, ok := channelOf[harness.Models](m, a); ok {
-		mo.Warm("")
+		mo.Warm()
 	}
 }
 
@@ -95,7 +95,7 @@ func (m *Manager) Catalog(ctx context.Context, a api.Agent) (agent.Catalog, erro
 	if !ok {
 		return agent.Catalog{}, fmt.Errorf("%w: %s says no models", ErrBadRequest, a)
 	}
-	return mo.Catalog(ctx, "")
+	return mo.Catalog(ctx)
 }
 
 // Sync reads again at once what agent a offers: its presets, models, workspaces and sessions
@@ -105,7 +105,7 @@ func (m *Manager) Sync(ctx context.Context, a api.Agent) error {
 	if !ok {
 		return fmt.Errorf("%w: %s has nothing to sync", ErrBadRequest, a)
 	}
-	return s.Sync(ctx, "")
+	return s.Sync(ctx)
 }
 
 // AgentComputerState returns this computer's state reported by agent a's channel (harness.ComputerStater).
@@ -114,7 +114,7 @@ func (m *Manager) AgentComputerState(a api.Agent) (harness.ComputerState, bool) 
 	if !ok {
 		return harness.ComputerState{}, false
 	}
-	return cs.ComputerState(""), true
+	return cs.ComputerState(), true
 }
 
 // SetAgentComputerConfig updates this computer's configuration via agent a's channel (harness.ComputerStater).
@@ -123,7 +123,7 @@ func (m *Manager) SetAgentComputerConfig(ctx context.Context, a api.Agent, cfg h
 	if !ok {
 		return harness.ComputerState{}, fmt.Errorf("%w: %s has no computer settings", ErrBadRequest, a)
 	}
-	return cs.SetComputerConfig(ctx, "", cfg)
+	return cs.SetComputerConfig(ctx, cfg)
 }
 
 // SearchExternal queries all channels that support on-demand external session search.

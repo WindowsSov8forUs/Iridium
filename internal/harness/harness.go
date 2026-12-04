@@ -60,21 +60,21 @@ type Host interface {
 	Fetch(ctx context.Context, as string)
 	// Refresh shows sessions ids again (their state recomputed).
 	Refresh(ids []string)
-	// Sessions are the sessions of agent a at machine, hosted or found.
-	Sessions(a api.Agent, machine string) []string
-	// RunOnce runs r once in a unit of its own, at machine ("" here), and gives what it printed
-	// (its output, its errors); it is stopped when ctx ends.
-	RunOnce(ctx context.Context, machine string, r Run) (out, errOut []byte, err error)
+	// Sessions are the sessions of agent a on this computer, hosted or found.
+	Sessions(a api.Agent) []string
+	// RunOnce runs r once in a unit of its own and gives what it printed (its output, its
+	// errors); it is stopped when ctx ends.
+	RunOnce(ctx context.Context, r Run) (out, errOut []byte, err error)
 	// Program is agent a's program here (the config's, else its name), AgentEnv the environment
 	// agents start from here.
 	Program(a api.Agent) string
 	AgentEnv() []string
-	// Rescan has discovery look again now at machine ("" this one).
-	Rescan(ctx context.Context, machine string) error
+	// Rescan has discovery look again now.
+	Rescan(ctx context.Context) error
 	Logf(format string, args ...any)
 }
 
-// Run is what RunOnce runs: Argv in Env at Cwd, as the machine it runs at has them.
+// Run is what RunOnce runs: Argv in Env at Cwd.
 type Run struct {
 	Argv []string
 	Env  []string
@@ -132,27 +132,27 @@ type LocalHost interface {
 	LocalExecutor(ctx context.Context, r Ref) (machineID string, ok bool)
 }
 
-// Models are the models an agent offers at a machine, as it says them (a probe), kept by the
-// channel. Warm asks again in the background if what is kept is old.
+// Models are the models an agent offers, as it says them (a probe), kept by the channel. Warm
+// asks again in the background if what is kept is old.
 type Models interface {
-	Catalog(ctx context.Context, machine string) (agent.Catalog, error)
+	Catalog(ctx context.Context) (agent.Catalog, error)
 	// Cached is the catalog as last had, old or not; false if never.
-	Cached(machine string) (agent.Catalog, bool)
-	Warm(machine string)
+	Cached() (agent.Catalog, bool)
+	Warm()
 }
 
-// Presets are the agent presets an agent has at a machine, and the default.
+// Presets are the agent presets an agent has, and the default.
 type Presets interface {
-	Presets(ctx context.Context, machine string) ([]agent.Preset, string, error)
+	Presets(ctx context.Context) ([]agent.Preset, string, error)
 }
 
 // StartKeyer: the keys (api.Attached at a place, as a running session's: OMD's Ultra) a session
-// of the agent at machine may be started with, all off, each with the presets it is for (Presets;
-// none: any), as last told (not asked: called with a session's lock held); none: nil.
-// DefaultPreset is the preset a session given none runs with there, as known now ("": not known).
+// of the agent may be started with, all off, each with the presets it is for (Presets; none:
+// any), as last told (not asked: called with a session's lock held); none: nil. DefaultPreset is
+// the preset a session given none runs with, as known now ("": not known).
 type StartKeyer interface {
-	StartKeys(machine string) []api.Attached
-	DefaultPreset(machine string) string
+	StartKeys() []api.Attached
+	DefaultPreset() string
 }
 
 // Imager reads a picture a session's record names by a handle of its agent's own (dsh's
@@ -162,14 +162,14 @@ type Imager interface {
 	Image(ctx context.Context, r Ref, handle string) (data []byte, done bool, err error)
 }
 
-// Syncer reads again at once what an agent at a machine offers (its presets, models,
-// workspaces and sessions), not as kept.
+// Syncer reads again at once what an agent offers (its presets, models, workspaces and
+// sessions), not as kept.
 type Syncer interface {
-	Sync(ctx context.Context, machine string) error
+	Sync(ctx context.Context) error
 }
 
-// ComputerState is per-computer configuration state reported by an agent channel (e.g.
-// "sync new sessions" toggle and optional manual host-app path fallback on the host).
+// ComputerState is an agent channel's configuration on this computer (e.g. "sync new sessions"
+// toggle and optional manual host-app path fallback).
 type ComputerState struct {
 	Sync       *bool
 	PathNeeded bool
@@ -177,16 +177,17 @@ type ComputerState struct {
 	Version    string
 }
 
-// ComputerConfig updates per-computer configuration for an agent channel.
+// ComputerConfig updates an agent channel's configuration on this computer.
 type ComputerConfig struct {
 	Sync *bool
 	Path *string
 }
 
-// ComputerStater reports and updates per-computer agent settings (sync switch, manual path).
+// ComputerStater reports and updates an agent's settings on this computer (sync switch, manual
+// path).
 type ComputerStater interface {
-	ComputerState(machine string) ComputerState
-	SetComputerConfig(ctx context.Context, machine string, cfg ComputerConfig) (ComputerState, error)
+	ComputerState() ComputerState
+	SetComputerConfig(ctx context.Context, cfg ComputerConfig) (ComputerState, error)
 }
 
 // SessionSearcher searches and adopts unsynced sessions held by external host apps.

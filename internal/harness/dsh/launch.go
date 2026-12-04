@@ -10,20 +10,14 @@ import (
 	"github.com/kumoSleeping/iridium/internal/remote"
 )
 
-// inprocHost is the executor connected on this computer (machine "") speaking CapInproc:
-// sessions run inside DSH Desktop's own process via @dsh-desktop holds (no child process, no
-// --patch). None at another computer: dsh is driven on Iridium's own computer alone (kumo,
-// 2026-12-04).
-func (c *Channel) inprocHost(machine string) *remote.Machine {
-	if c.o.Remote == nil || machine != "" {
+// inprocHost is the executor connected on this computer speaking CapInproc: sessions run inside
+// DSH Desktop's own process via @dsh-desktop holds (no child process, no --patch). None at
+// another computer: dsh is driven on Iridium's own computer alone (kumo, 2026-12-04).
+func (c *Channel) inprocHost() *remote.Machine {
+	if c.o.Remote == nil {
 		return nil
 	}
 	return c.o.Remote.Local(CapInproc)
-}
-
-// hostOf is the connected DSH Desktop host at machine ("": this computer).
-func (c *Channel) hostOf(machine string) *remote.Machine {
-	return c.inprocHost(machine)
 }
 
 // LocalExecutor implements harness.LocalHost: when a local DSH Desktop speaking CapInproc is
@@ -33,7 +27,7 @@ func (c *Channel) LocalExecutor(ctx context.Context, r harness.Ref) (string, boo
 	if !ours(r) || r.Machine != "" {
 		return "", false
 	}
-	if mc := c.inprocHost(""); mc != nil {
+	if mc := c.inprocHost(); mc != nil {
 		return mc.ID(), true
 	}
 	if c.o.EnsureHeadless != nil {
@@ -41,7 +35,7 @@ func (c *Channel) LocalExecutor(ctx context.Context, r harness.Ref) (string, boo
 	}
 	if c.headless != nil {
 		if err := c.headless.Ensure(ctx); err == nil {
-			if mc := c.inprocHost(""); mc != nil {
+			if mc := c.inprocHost(); mc != nil {
 				return mc.ID(), true
 			}
 		} else if !errors.Is(err, ErrNoDesktop) && !errors.Is(err, ErrDesktopRuns) {
@@ -54,12 +48,11 @@ func (c *Channel) LocalExecutor(ctx context.Context, r harness.Ref) (string, boo
 // Prepare gives a dsh launch its models catalog and, when DSH Desktop speaking CapInproc is
 // connected on this computer, routes the session in-process via @dsh-desktop.
 func (c *Channel) Prepare(ctx context.Context, r harness.Ref, o *agent.SpawnOptions) error {
-	if !ours(r) {
+	if !ours(r) || r.Machine != "" {
 		return nil
 	}
-	machine := r.Machine
-	o.Catalog = func() (agent.Catalog, error) { return c.Catalog(c.ctx, machine) }
-	if mc := c.inprocHost(machine); mc != nil {
+	o.Catalog = func() (agent.Catalog, error) { return c.Catalog(c.ctx) }
+	if mc := c.inprocHost(); mc != nil {
 		version := ""
 		if ai, ok := mc.HostAgent(string(api.AgentDsh)); ok {
 			version = ai.Version
@@ -68,7 +61,7 @@ func (c *Channel) Prepare(ctx context.Context, r harness.Ref, o *agent.SpawnOpti
 			Inproc:  true,
 			Argv:    []string{inprocArgv0},
 			Version: version,
-			Presets: c.spawnPresets(ctx, machine),
+			Presets: c.spawnPresets(ctx),
 		}
 	}
 	return nil
@@ -76,7 +69,7 @@ func (c *Channel) Prepare(ctx context.Context, r harness.Ref, o *agent.SpawnOpti
 
 // ProvidedHere reports whether DSH Desktop on this computer (connected or discoverable) provides dsh.
 func (c *Channel) ProvidedHere() bool {
-	if c.inprocHost("") != nil {
+	if c.inprocHost() != nil {
 		return true
 	}
 	if c.o.StateDir != "" {

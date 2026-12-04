@@ -87,7 +87,7 @@ func TestInprocChannelCatalogPrepareAndEvents(t *testing.T) {
 		Remote:   hub,
 		StateDir: stateDir,
 		Logf:     t.Logf,
-		OnConfig: func(_ string, cfg DesktopConfigEvent) { configCh <- cfg },
+		OnConfig: func(cfg DesktopConfigEvent) { configCh <- cfg },
 	})
 	defer ch.Close()
 
@@ -138,11 +138,11 @@ func TestInprocChannelCatalogPrepareAndEvents(t *testing.T) {
 	}
 
 	// 3. Catalog fetches via desktop.models once, stays cached (zero subprocess probe), and updates on event.
-	cat, err := ch.Catalog(context.Background(), "")
+	cat, err := ch.Catalog(context.Background())
 	if err != nil || len(cat.Models) != 1 || cat.Models[0].Name != "DeepSeek Flash" || cat.Models[0].Context != 1048576 {
 		t.Fatalf("Catalog 1: cat=%+v err=%v", cat, err)
 	}
-	if _, err := ch.Catalog(context.Background(), ""); err != nil {
+	if _, err := ch.Catalog(context.Background()); err != nil {
 		t.Fatalf("Catalog 2: %v", err)
 	}
 	if modelsCalls.Load() != 1 {
@@ -157,25 +157,25 @@ func TestInprocChannelCatalogPrepareAndEvents(t *testing.T) {
 	}
 	deadline := time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
-		if c, ok := ch.Cached(""); ok && c.Default == "deepseek-official/deepseek-chat" {
+		if c, ok := ch.Cached(); ok && c.Default == "deepseek-official/deepseek-chat" {
 			break
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	if c, ok := ch.Cached(""); !ok || c.Default != "deepseek-official/deepseek-chat" {
+	if c, ok := ch.Cached(); !ok || c.Default != "deepseek-official/deepseek-chat" {
 		t.Fatalf("expected pushed catalog update, got ok=%v cat=%+v", ok, c)
 	}
 
 	// 4. Workspaces, SearchSessions, Freeze RPCs.
-	ws, err := ch.Workspaces(context.Background(), "")
+	ws, err := ch.Workspaces(context.Background())
 	if err != nil || len(ws) != 1 || ws[0].ID != "ws1" {
 		t.Fatalf("Workspaces: %+v err=%v", ws, err)
 	}
-	ss, err := ch.SearchSessions(context.Background(), "", "Rew", 10)
+	ss, err := ch.SearchSessions(context.Background(), "Rew", 10)
 	if err != nil || len(ss) != 1 || ss[0].ID != "s1" {
 		t.Fatalf("SearchSessions: %+v err=%v", ss, err)
 	}
-	fr, err := ch.Freeze(context.Background(), "")
+	fr, err := ch.Freeze(context.Background())
 	if err != nil || !fr.Frozen {
 		t.Fatalf("Freeze: %+v err=%v", fr, err)
 	}

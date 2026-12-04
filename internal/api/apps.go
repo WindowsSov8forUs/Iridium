@@ -558,7 +558,6 @@ type ComputerAgentState struct {
 type ExternalSession struct {
 	ID        string `json:"id"`
 	Agent     Agent  `json:"agent"`
-	Machine   string `json:"machine,omitempty"` // "" = host
 	Cwd       string `json:"cwd,omitempty"`
 	Title     string `json:"title,omitempty"`
 	UpdatedAt int64  `json:"updatedAt,omitempty"`

@@ -1472,7 +1472,6 @@ export interface ComputerAgentState {
 export interface ExternalSession {
   id: string;
   agent: Agent;
-  machine?: string; // "" = host
   cwd?: string;
   title?: string;
   updatedAt?: number /* int64 */;

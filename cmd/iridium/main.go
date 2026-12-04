@@ -186,10 +186,11 @@ func serveOnce(cfgPath string) (code int, socks []handoff.Socket) {
 		Remote:   executors,
 		StateDir: state,
 		Logf:     log.Printf,
-		GetSync:  d.Sync,
-		SetSync:  d.SetSync,
-		Adopt: func(ctx context.Context, machine string, s hdsh.DesktopSession) error {
-			return d.Adopt(ctx, machine, discover.DesktopSession{
+		// "": this computer's (discovery keeps what it mirrored of other computers by their ids).
+		GetSync: func() bool { return d.Sync("") },
+		SetSync: func(on bool) { d.SetSync("", on) },
+		Adopt: func(ctx context.Context, s hdsh.DesktopSession) error {
+			return d.Adopt(ctx, "", discover.DesktopSession{
 				ID:       s.ID,
 				Cwd:      s.Cwd,
 				Title:    s.Title,
@@ -202,7 +203,7 @@ func serveOnce(cfgPath string) (code int, socks []handoff.Socket) {
 				Archived: s.Archived,
 			})
 		},
-		OnConfig: func(_ string, cfg hdsh.DesktopConfigEvent) {
+		OnConfig: func(cfg hdsh.DesktopConfigEvent) {
 			if cfg.SyncNewSessions != nil && srv != nil {
 				srv.TerminalsChanged()
 			}
