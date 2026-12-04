@@ -71,10 +71,12 @@ export function workers<A extends { session: string }>(agents: A[], phase: (a: A
 export const MAX = 3;
 export const folded = <T>(ws: T[], max = MAX): { shown: T[]; more: number } => ({ shown: ws.slice(0, max), more: Math.max(0, ws.length - max) });
 
-/** A subagent's own session, where the list has it: Claude's by the call that started it, Codex's
+/** A subagent's own session, where the list has it: Claude's by the call that started it, or by
+ *  its id ("agent-" and the task's: one gone on with after it stopped is a task of the call that
+ *  went on with it, not the one that started it; kumo, 2026-12-04: it was listed twice); Codex's
  *  and dsh's by its id. */
 export const subOf = (list: Session[] | undefined, parent: string, task: Pick<Task, "id" | "call">): Session | undefined =>
-  list?.find((s) => s.subagent && ((!!task.call && s.parent === parent && s.call === task.call) || s.id === task.id));
+  list?.find((s) => s.subagent && ((!!task.call && s.parent === parent && s.call === task.call) || s.id === task.id || (s.parent === parent && s.id === `agent-${task.id}`)));
 
 /** The subagents at work no task of their agent's stands for (the members' old 在干活的子代理,
  *  folded in: kumo, 2026-11-26), as tasks of the agent they are under: a sub of the channel's own

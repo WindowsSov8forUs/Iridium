@@ -104,6 +104,11 @@ describe("looseSubs: the subagents at work no task stands for", () => {
     const m = looseSubs(list, "ch", ["a"], () => [{ id: "t", call: "c1" }, { id: "s2" }], (s) => s.id !== "s3");
     expect(m.size).toBe(0);
   });
+  test("one gone on with after it stopped: its task is of another call, the same by its id", () => {
+    const list = [sub("agent-t9", "a", { call: "c-started" })];
+    expect(looseSubs(list, "ch", ["a"], () => [{ id: "t9", call: "c-went-on" }], all).size).toBe(0);
+    expect(looseSubs(list, "ch", ["a"], () => [{ id: "t8", call: "c-went-on" }], all).size).toBe(1);
+  });
   test("no agents, none", () => {
     expect(looseSubs([sub("s1", "ch")], "ch", [], () => [], all).size).toBe(0);
   });
