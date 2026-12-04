@@ -70,9 +70,6 @@ type NewMember struct {
 	Role    string `json:"role,omitempty"`
 	Persona string `json:"persona,omitempty"`
 	Avatar  string `json:"avatar,omitempty"`
-	// RemoteRole: as NewSession's, a role of the Iridium of its own that the computer it runs at
-	// (Machine, none: the channel's) runs.
-	RemoteRole string `json:"remoteRole,omitempty"`
 	// Text: its first words, said in the channel by the one inviting it as "@nick text" once it
 	// is in (one call: no @ before it has joined). Given, it does not greet.
 	Text string `json:"text,omitempty"`

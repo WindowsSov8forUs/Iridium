@@ -49,9 +49,7 @@ type Server struct {
 	// farCopied: attachments copied ahead to agents at other computers (attach_remote.go).
 	farCopied farCopies
 	// personas: the agents' hosts' personas, kept a while (personas.go).
-	personas personasCache
-	// remoteRoles: the roles of the computers' own Iridiums, kept a while (remoteroles.go).
-	remoteRoles   remoteRolesCache
+	personas      personasCache
 	browserRanges browserRangeLog // recently logged 206 range reads (file_browser.go)
 	// choosing: the kinds whose choices are being asked for behind a reply (agentChoices), by
 	// choicesKey.
@@ -437,7 +435,7 @@ func (s *Server) createAs(ctx context.Context, c caller, req api.NewSession) (st
 		// Called by the name it was given (kumo, 2026-11-16: not claude2), unless it was given a
 		// nick; its first words said in its channel by the agent that started it, once that one
 		// is in it (started).
-		if req.Nick == "" && req.Role == "" && req.RemoteRole == "" {
+		if req.Nick == "" && req.Role == "" {
 			req.Nick = deliver.NickFrom(req.Name)
 		}
 		first, req.Text = req.Text, ""
@@ -462,10 +460,6 @@ func (s *Server) create(ctx context.Context, c caller, req api.NewSession) (stri
 	}
 	// As a role: its agent, model and card, where the request says nothing (roles.go).
 	if _, err := s.asRole(&req); err != nil {
-		return "", err
-	}
-	// As a role of the Iridium its computer runs: the same, asked of that computer (remoteroles.go).
-	if err := s.asRemoteRole(ctx, &req); err != nil {
 		return "", err
 	}
 	ctx = context.WithValue(ctx, cardCaller{}, c)

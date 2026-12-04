@@ -77,7 +77,7 @@ func RunJoins(ctx context.Context, t Terms, update bool, logf func(string, ...an
 	if len(t.Addrs) == 0 {
 		return fmt.Errorf("no Iridium to join")
 	}
-	j := &Joins{Terminal: true, Logf: logf, Update: update, Iridium: localSocket()}
+	j := &Joins{Terminal: true, Logf: logf, Update: update}
 	for _, a := range t.Agents {
 		if !slices.ContainsFunc(j.Agents(), func(i wire.AgentInfo) bool { return i.Agent == a }) {
 			logf("--agents %s: not found here", a)

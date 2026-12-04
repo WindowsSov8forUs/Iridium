@@ -39,10 +39,7 @@ type Joins struct {
 	// View: the window's. The joins run in the runtime (runtime.go), which follows the settings
 	// on disk: Sync does nothing here, Status is the runtime's.
 	View bool
-	// Iridium: the socket of this computer's own Iridium, whose roles the Iridiums joined may
-	// start here (join.Options.Iridium); "": none.
-	Iridium string
-	Logf    func(string, ...any)
+	Logf func(string, ...any)
 
 	mu      sync.Mutex
 	running map[string]context.CancelFunc
@@ -158,7 +155,7 @@ func (j *Joins) run(ctx context.Context, s Server, name string, agents []wire.Ag
 		return
 	}
 	o := join.Options{
-		URL: address, Name: name, Roots: s.Roots, Shell: !s.NoShell, Base: base, Prog: j.prog(), Agents: agents, Proxy: s.Proxy, Iridium: j.Iridium,
+		URL: address, Name: name, Roots: s.Roots, Shell: !s.NoShell, Base: base, Prog: j.prog(), Agents: agents, Proxy: s.Proxy,
 		Out: lineWriter(func(l string) { j.set(address, l) }), Logf: j.Logf, Ask: j.askFor(address),
 		Widened: func(shell bool, roots, off []string) {
 			j.mu.Lock()

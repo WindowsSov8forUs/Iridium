@@ -124,7 +124,6 @@ DELETE internal/sessions/{id}/role - -> {ok}  the session is no role's from now 
 GET internal/roles/{id}/avatar - -> image  a role's face; 404 none
 GET internal/roles - -> Role[]  the roles kept to start sessions as (channel.create _data.role=<name>; POST internal/channels/{id}/members role=<name>): name, agent, model  view=name,agent,model
 GET internal/personas - -> HostPersona[]  the personas the agents' hosts give where they run (dsh's persona plugin), each whole: one to take as a persona (persona=<its text>); none: empty  view=name,from,machineName,description
-GET internal/computers/{id}/roles - -> Role[]  the roles of the Iridium that computer runs of its own (faces as data: URLs): one is started there with remoteRole=<its id> and machine=<the computer>; none: empty  view=name,agent,model
 
 # session settings
 PUT internal/sessions/{id}/model {model} -> {ok}  model ("" the agent's own, the one SessionState.models marks default; values in SessionState.models)

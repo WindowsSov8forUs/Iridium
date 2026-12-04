@@ -275,7 +275,6 @@ Web Push 已删（kumo，2026-11-26）：没有 `/v1/internal/web/push/*`，配�
 | `GET /v1/internal/channels/{id}/profile`、`PATCH /v1/internal/channels/{id}` | 频道的资料卡 |
 | `POST /v1/internal/recall`、`POST /v1/internal/remember`、`GET /v1/internal/memory`、`DELETE /v1/internal/memory/{id}` | 查记录、记忆，见“记忆” |
 | `GET`、`POST /v1/internal/roles`、`PATCH`、`DELETE /v1/internal/roles/{id}`、`DELETE /v1/internal/sessions/{id}/role` | 角色，见“角色” |
-| `GET /v1/internal/computers/{id}/roles` | `Role[]`：那台电脑自己跑的 Iridium 的角色（它的执行端报了 `iridium.roles`），只列在那台跑、用它带着的 agent 的；`machine` 是那台，`avatar` 是 data: URL。每台按 30 秒缓存，没有就是空表。邀请成员（`POST /v1/internal/channels/{id}/members`）和 `channel.create` 带 `remoteRole`（那边的角色 ID，`machine` 是那台）就以它开：开的时候再问那台一次，agent、模型、预设、称呼、设定、头像照它，同以本机角色开；不和 `role` 同给（kumo，2026-12-03；`docs/exec.md`“电脑自己的角色”） |
 | `GET /v1/internal/personas` | `HostPersona[]`：各台电脑上 agent 的宿主给的人格（报了 `agent.personas` 的执行端，本机的在前，每台按 30 秒缓存），`{machine, machineName, agent, id, name, description?, text, from?}`，整段 `text` 拿来当设定；没有就是空表（otae，2026-11-22；`docs/exec.md`） |
 | `GET /v1/internal/channels/{id}/reads` | `ChannelReads {channel, end, readers[]}`：每个成员读到第几条（`docs/channels.md`“已读”） |
 | `POST /v1/internal/channels/{id}/read` | `Read {seq}`：我读到这条了；只给人。读到的位置之前点到我的标记一并清掉 |

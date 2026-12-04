@@ -19,8 +19,7 @@ import type { Agent, AgentChoices, ChannelMembers, Role, Trigger } from "../../a
 import { agentsQ, useMachines } from "../../data";
 import { t, useLang } from "../../i18n";
 import { MachineFace, type Machine } from "../../machines";
-import { computerRolesQ, picked, prefetchComputerRoles, remoteStart, RoleFace, RoleLine, roleStart, useRoles, type RoleAs, type RoleNow } from "../../roles";
-import { useQueries } from "../../api/queries";
+import { picked, RoleFace, RoleLine, roleStart, useRoles, type RoleAs, type RoleNow } from "../../roles";
 import { useList, useSession } from "../../store";
 import { toast } from "../../toast";
 import { AGENTS, agentName, cn, Logo, MenuPortal, useLongPress, MENU_ITEM } from "../../ui";
@@ -76,7 +75,7 @@ const wakeOn = (w: Wake, me?: string): Trigger[] => (w === "all" ? [{ message: {
 
 /** Adds an agent to channel id and keeps the members it answers with; it says hello as it
  *  joins (greet; kumo, 2026-11-16). as: as a role (what
- *  roleStart or remoteStart gives; busy is then "role:<id>"). m: at that computer ("host": Iridium's), in its
+ *  roleStart gives; busy is then "role:<id>"). m: at that computer ("host": Iridium's), in its
  *  scratch folder, ~/Iridium, the server's default (kumo, 2026-12-03; busy:
  *  "<machine>/<agent>"). wake: what wakes it beside its @ (Wake; none given, only its @). attach:
  *  the key it starts with pressed (a button's id, pick.tsx). */
@@ -85,7 +84,7 @@ export function useAdd(id: string, wake?: Wake, done?: () => void, own?: string)
   const me = useMembers(id)?.me;
   const [busy, setBusy] = useState<string | null>(null);
   const add = async (agent: Agent, model: string, effort: string, preset = "", as?: RoleAs, m?: Machine, attach = "") => {
-    setBusy(as ? `role:${as.role ?? as.remoteRole}` : m ? `${m.id}/${agent}` : agent);
+    setBusy(as ? `role:${as.role}` : m ? `${m.id}/${agent}` : agent);
     try {
       qc.setQueryData<ChannelMembers>(["members", id], await api.addMember(id, { ...(as ?? { agent, ...(model ? { model } : {}), ...(effort ? { effort } : {}), ...(preset ? { preset } : {}) }), ...(attach ? { attach } : {}), ...(m ? { machine: m.id || "host" } : {}), ...(wake ? { on: wakeOn(wake, me) } : {}), greet: true }));
       // Its level kept for the computer it runs at (own: the channel's).
@@ -134,13 +133,7 @@ export function AddAgents({ id, wake, setWake, done, apps }: { id: string; wake:
   const every = new Set<Agent>([...local, ...machines.flatMap((x) => (x.id ? x.agents.map((a) => a.agent as Agent) : []))]);
   const kinds = AGENTS.filter((k) => every.has(k));
   const roles = useRoles();
-  // The computers that run an Iridium of their own, each its roles (asked ahead: top.tsx).
-  const owning = others.filter((x) => x.online && x.roles);
-  const theirs = useQueries({ queries: owning.map((x) => computerRolesQ(x.id)) });
-  const lists = owning.map((x, i) => ({ x, roles: theirs[i]?.data ?? [] })).filter((l) => l.roles.length > 0);
-  const mine = lists.some((l) => l.x.id === picked);
-  // The roles shown: the computer picked's own, else this Iridium's.
-  const shown = mine ? (lists.find((l) => l.x.id === picked)?.roles ?? []) : roles;
+  const shown = roles;
   const { busy, add } = useAdd(id, wake, done, own);
   // The server holds the limit (agents an agent started don't count); its 409 says agent 已满.
   const off = busy !== null;
@@ -154,8 +147,6 @@ export function AddAgents({ id, wake, setWake, done, apps }: { id: string; wake:
   // is drawn: one pointed at is there to be drawn.
   useEffect(() => () => panelGone(), []);
   useEffect(() => roles.forEach((r) => r.avatar && figAhead({ key: r.id, src: r.avatar })), [roles]);
-  const faces = lists.flatMap((l) => l.roles.map((r) => (r.avatar ? `${r.id} ${r.avatar.length}` : ""))).join(",");
-  useEffect(() => lists.forEach((l) => l.roles.forEach((r) => r.avatar && figAhead({ key: r.id, src: r.avatar }))), [faces]);
   return (
     <>
       {(machines.length > 1 || apps) && (
@@ -176,7 +167,7 @@ export function AddAgents({ id, wake, setWake, done, apps }: { id: string; wake:
             </button>
           )}
           {others.map((x) => (
-            <button key={x.id} type="button" disabled={!x.online} aria-pressed={x.id === picked} onClick={() => setPicked(x.id)} className={CHIP} {...ahead(() => x.online && (intend(x), prefetchComputerRoles([x])))}>
+            <button key={x.id} type="button" disabled={!x.online} aria-pressed={x.id === picked} onClick={() => setPicked(x.id)} className={CHIP} {...ahead(() => x.online && intend(x))}>
               <MachineFace m={x} size={14} />
               <span className="max-w-32 truncate">{x.name}</span>
             </button>
@@ -197,11 +188,11 @@ export function AddAgents({ id, wake, setWake, done, apps }: { id: string; wake:
               <RoleRow
                 key={r.id}
                 role={r}
-                at={mine ? (picked === own ? { channel: id } : { machine: picked }) : to ? { machine: to.id } : { channel: id }}
+                at={to ? { machine: to.id } : { channel: id }}
                 i={i}
-                off={off || !has.includes(r.agent) || (!mine && !!r.machine && r.machine !== picked)}
+                off={off || !has.includes(r.agent) || (!!r.machine && r.machine !== picked)}
                 busy={busy === `role:${r.id}`}
-                add={(effort) => void add(r.agent, "", "", "", mine ? remoteStart(r, { effort }) : roleStart(r, { effort }), to)}
+                add={(effort) => void add(r.agent, "", "", "", roleStart(r, { effort }), to)}
                 {...waking}
               />
             ))}

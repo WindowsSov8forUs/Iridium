@@ -42,16 +42,6 @@ const rolesQ = (v: number) => ({ queryKey: ["roles", v], staleTime: 30_000, ...k
 export const prefetchRoles = () => void queryClient.prefetchQuery(rolesQ(getCarried<number>("roles") ?? 0));
 const NONE: Role[] = [];
 
-/** The roles of the Iridium a computer runs of its own (docs/exec.md iridium.roles; kumo,
- *  2026-12-03): listed for it in the + panel in place of this Iridium's. */
-export const computerRolesQ = (machine: string) => ({ queryKey: ["computer-roles", machine], staleTime: 30_000, queryFn: () => api.computerRoles(machine).catch((e) => (missing(e) ? [] : Promise.reject(e))) });
-
-/** The computers that run an Iridium of their own: their roles asked for ahead (as the + is
- *  pointed at, and once the page is idle), so the panel is whole as it opens. */
-export const prefetchComputerRoles = (ms: { id: string; online: boolean; roles?: boolean }[]) => {
-  for (const m of ms) if (m.id && m.online && m.roles) void queryClient.prefetchQuery(computerRolesQ(m.id));
-};
-
 /** What a start as a role takes for that one session: its model and preset ("" or none: the
  *  role's), its effort ("" or none: the agent's own), the key it starts with pressed (attach: a
  *  button's id; "" or none, none). */
@@ -77,15 +67,8 @@ export const effortName = (level: string, m?: Model) => (`effort.${level}` in zh
  *  what is not set is left out. agent false: its agent is shown beside it (its logo), not named. */
 export const roleLine = (role: RoleNow, models?: Model[], agent = true) => [agent ? agentName(role.agent) : "", roleModel(role, models), role.effort ? effortName(role.effort, modelOf(role, models)) : ""].filter(Boolean).join(" · ");
 
-/** What a start as a role sends: a role of this Iridium's (role) or of the Iridium its computer
- *  runs (remoteRole), and what pick changes of it. */
-export type RoleAs = { role?: string; remoteRole?: string; model?: string; effort?: string; preset?: string; attach?: string };
-
-/** What starting as role sends for a role of the Iridium its computer runs (computerRolesQ). */
-export function remoteStart(role: Role, pick: RolePick = {}): RoleAs {
-  const { role: id, ...rest } = roleStart(role, pick);
-  return { remoteRole: id, ...rest };
-}
+/** What a start as a role sends: the role, and what pick changes of it. */
+export type RoleAs = { role?: string; model?: string; effort?: string; preset?: string; attach?: string };
 
 /** What starting as role sends, in a new session (NewSession) or an invite (NewMember): the
  *  role, and only what pick changes of it. */

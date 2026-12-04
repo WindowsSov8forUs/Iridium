@@ -88,9 +88,6 @@ type Computer struct {
 	// Grant: it takes a grant (POST /v1/internal/machines/{id}/grant): Shell and Roots widened from
 	// here, confirmed at its terminal.
 	Grant bool `json:"grant,omitempty"`
-	// Roles: an Iridium of its own runs there, whose roles may be started there as they are
-	// (GET /v1/internal/computers/{id}/roles; docs/exec.md iridium.roles).
-	Roles bool `json:"roles,omitempty"`
 	// Latency: the connection's last round trip (ms), by its heartbeat; 0 not known.
 	Latency int64 `json:"latency,omitempty"`
 	// Program: what connects it, as its hello says (ir join and its version).

@@ -107,14 +107,12 @@ func latencyMoved(was, now time.Duration) bool {
 // with its app (Drop) is not found: nothing to keep.
 func (s *Server) machineSeen(id string) {
 	var hi *wire.Hello
-	ok, local := false, false
+	ok := false
 	if mc := s.Remote.Find(id); mc != nil {
 		hi, ok = mc.Hello()
-		local = mc.IsLocal()
 	}
 	if ok && hi != nil {
-		m := keptComputer{Computer: api.Computer{OS: hi.OS, Arch: hi.Arch, Program: hi.Program, Home: hi.Home, Sep: hi.Sep, Agents: []api.ExecAgent{}, Shell: hi.ShellOn(), Roots: hi.Roots, Grant: slices.Contains(hi.Caps, wire.CapGrant),
-			Roles: slices.Contains(hi.Caps, wire.CapRoles) && !local}, MachineID: hi.MachineID}
+		m := keptComputer{Computer: api.Computer{OS: hi.OS, Arch: hi.Arch, Program: hi.Program, Home: hi.Home, Sep: hi.Sep, Agents: []api.ExecAgent{}, Shell: hi.ShellOn(), Roots: hi.Roots, Grant: slices.Contains(hi.Caps, wire.CapGrant)}, MachineID: hi.MachineID}
 		for _, a := range hi.Agents {
 			// Only what Iridium runs at an executor.
 			if info, ok := agents.Get(api.Agent(a.Agent)); ok && info.FindRemote != nil {
@@ -377,7 +375,6 @@ func (s *Server) machineRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("PUT /v1/internal/apps/{id}/agents", s.approver(s.putAgents))
 	mux.HandleFunc("PUT /v1/internal/apps/{id}/owner", s.approverOr(s.owns("id"), s.putOwner))
 	mux.HandleFunc("POST /v1/internal/computers/{id}/grant", s.approverOr(s.owns("id"), s.postGrant))
-	mux.HandleFunc("GET /v1/internal/computers/{id}/roles", s.nonGuestOnly(s.computerRolesGet))
 	mux.HandleFunc("GET /v1/internal/computers/{id}/{agent}/workspaces", s.nonGuestOnly(s.agentWorkspaces))
 	mux.HandleFunc("POST /v1/internal/computers/{id}/{agent}/sync", s.nonGuestOnly(s.agentSync))
 	mux.HandleFunc("PUT /v1/internal/computers/{id}/{agent}/config", s.approver(s.putAgentConfig))

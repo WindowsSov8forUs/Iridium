@@ -56,7 +56,7 @@
 - `shell`（2026-11-10）：命令行开关，主人定，默认开（kumo，2026-11-18；此前默认关、`--shell` 才开，`--shell` 照收、不起作用），`ir join --no-shell` 关。开着：网页上的人（`$`）和这边 agent 的 `ir sh` 都能在那台机器上执行命令；关着：只启动自己的 agent，`hold.start` 的 `argv` 必须以某个 agent 的 `argv` 开头，否则报 `denied`，`run` 也报 `denied`。没有 `shell` 的旧执行端按旧的两个字段算：`shell = agentShell && !noShell`（旧的 `noShell` 只启动 agent，`agentShell` 让 agent 也能 `ir sh`）。新执行端两套都报，给旧 Iridium 看。dsh 插件仍报旧的两个。
 - `roots`（2026-11-17）：可访问的文件夹（那边的完整路径），有 `grant` 能力的执行端才报；不报为不知道。
 - `machineId`（2026-11-10）：这台电脑标识的哈希（Linux `/etc/machine-id`，Mac `IOPlatformUUID`，Windows `MachineGuid`；`sha256("iridium machine " + 标识)` 的前 16 字节，hex）。和这边自己的一样，就是主机上的应用：去掉它报的 agent（主机的 agent 只归主机），连接照收。环境变量 `IRIDIUM_MACHINE_ID` 换掉标识（测试、和主实例在同一台电脑的 ir-test 用；`none` 表示没有）。只防误操作，不防伪造。
-- `caps`（2026-11-09）：会讲的可选部分。`held`：`held.list`、`held.send`、`held.get`、`held.set` 和事件 `held.changed`（见“可选”）；`agent.prepare`：`agent.presets`、`agent.prepare`（2026-11-11，见“dsh 插件”）；`session.attach`：发事件 `session.attach`、收事件 `session.button`（见“挂元素”）。dsh 插件报这三项（`held` 在 dsh 有 `agents` 服务时）；没有的就没有这些功能，旧名（`dsh.*`、`held.features`）不再认。`run`（2026-11-10）：见“命令”；`ir join`、exec-mini 报，dsh 插件不报。`iridium.roles`（2026-12-03）：见“电脑自己的角色”。
+- `caps`（2026-11-09）：会讲的可选部分。`held`：`held.list`、`held.send`、`held.get`、`held.set` 和事件 `held.changed`（见“可选”）；`agent.prepare`：`agent.presets`、`agent.prepare`（2026-11-11，见“dsh 插件”）；`session.attach`：发事件 `session.attach`、收事件 `session.button`（见“挂元素”）。dsh 插件报这三项（`held` 在 dsh 有 `agents` 服务时）；没有的就没有这些功能，旧名（`dsh.*`、`held.features`）不再认。`run`（2026-11-10）：见“命令”；`ir join`、exec-mini 报，dsh 插件不报。
 
 **接入就是让这边能在那台机器上以那个账户运行程序。** `hold.start` 的 `argv` 由这边定，执行端不加限制（`shell` 关着时除外）；`roots` 只管文件读写，管不住进程。所以同不同意由那台机器的主人决定：装插件、跑 `ir join` 就是同意；不想让这边执行命令，就带 `--no-shell`；只开放部分文件夹，带 `--roots`。默认两样都不限（kumo，2026-11-18：这边和那台电脑是同一个人的，默认的限制只是添堵），凭据文件照旧不给（见“文件”）。
 
@@ -98,14 +98,6 @@
 - 一种 agent 一台电脑同时只问一个，答过的 10 分钟内照答；失败后 1、5、30 分钟（之后每次 30 分钟）内不再起，这期间直接答“没有”；问到了或那台电脑重连就重新算。
 - 起的是什么：那边的 agent 程序本身，家目录里，那边的环境（这边的 `IRIDIUM_TOKEN` 去掉，不发 TOKEN，执行端也就不放 `ir`）；没有系统提示，不写任何启动文件到那边（scratch 不动；pi 用 `auto`，不放审批扩展）；不发消息，没有回合。这边的托管目录用完即删，不建会话、不进列表、不记用量、不通知谁；守护进程中途退出留下的，下次启动（本机）或那台电脑重连（那边）时停掉删掉。
 - 它自己启动时做的事照做：Claude 带 `--settings '{"disableAllHooks":true}'`，用户的 hooks（`SessionStart` 在内）不跑（不认这个键的旧版 Claude 会跑）；Claude 在第一回合前不写记录，Codex 第一回合前不写 rollout（以代码和驱动里的注释为据，未用真 agent 实测）；pi 启动时照常加载它自己的扩展，第一回合前是否写会话文件未实测。
-
-## 电脑自己的角色（kumo，2026-12-03）
-
-接入的电脑自己也可能跑着一个 Iridium（同一个二进制），有自己的角色。这边加成员时选了那台，列的是那台的角色，不是这边的；加进来的就照那个角色在那台跑。
-
-- `iridium.roles {id?}` → `{roles: [{id, name, agent, model?, preset?, persona?, avatar?}]}`：执行端经那台 Iridium 的 unix socket（`ir join` 用本机配置的 socket，桌面应用用它自己的）读 `GET /v1/internal/roles`，只回在那台跑的（`machine` 为空），`avatar` 是取来的头像转成的 data: URL（每张最多 2MB，一次最多约 6MB）；给了 `id` 只回那一个。
-- `caps` 报 `iridium.roles` 只在握手时那台 Iridium 答得上；没设 socket、没在跑都不报。握手时还没起来的（桌面应用、`iridium run` 里它和接入一起启动，接入先连上；kumo，2026-12-03），执行端每 5 秒看一次，答得上了就断开重连，重新握手时报上。和这边在同一台电脑上的不算（它的角色就是这边的）。
-- 这边：`GET /v1/internal/computers/{id}/roles` 列出（只列用它带着、没关掉的 agent 的），`remoteRole` 开会话时再问一次，照角色抄一份：agent、默认模型、预设、名字当称呼、设定、头像。思考强度、审批模式照旧当场选。这边不记那个角色，会话也不算这边哪个角色的。
 
 ## 命令（可选，`run`，2026-11-10）
 

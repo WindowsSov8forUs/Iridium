@@ -79,9 +79,6 @@ type Options struct {
 	// Live is told each executor as it is made (one each time it pairs again): the desktop app
 	// sets what its owner allows on it, at once (executor.Set).
 	Live func(*executor.Executor)
-	// Iridium: the socket of this computer's own Iridium, if one runs here, whose roles the
-	// Iridium joined may start here (executor.Options.Iridium); "": none.
-	Iridium string
 	// Proxy: it follows its Iridium's release through that Iridium (<origin>/install/…), not from
 	// GitHub: a computer that cannot reach GitHub (ir join --proxy).
 	Proxy bool
@@ -156,7 +153,6 @@ func (p Program) Main(args []string, stdout, stderr io.Writer) int {
 	}
 	o := Options{URL: u, Name: *name, Shell: !*noShell, Base: *base, Out: stdout, Prog: p}
 	// This computer's own Iridium, if one runs here: its roles are offered to the one joined.
-	o.Iridium = cmp.Or(os.Getenv("IRIDIUM_SOCKET"), hostConfig().SocketPath())
 	if o.Base == "" {
 		o.Base, err = BaseDir()
 	} else {
@@ -333,7 +329,7 @@ func (o *Options) Run(ctx context.Context) error {
 		var ex *executor.Executor
 		ex, err = executor.New(executor.Options{
 			URL: wsURL(o.URL), Token: tok, State: o.stateDir(), Roots: o.Roots, Deny: []string{o.tokenDir()},
-			Agents: o.Agents, Shell: o.Shell, Program: o.program(), HTTPClient: o.HTTP, Logf: o.logf, IR: selfExe(), Iridium: o.Iridium,
+			Agents: o.Agents, Shell: o.Shell, Program: o.program(), HTTPClient: o.HTTP, Logf: o.logf, IR: selfExe(),
 			Connected: func(name string) {
 				o.say("已连接 %s（%s）：关闭此窗口即断开", o.URL, name)
 				if !told {

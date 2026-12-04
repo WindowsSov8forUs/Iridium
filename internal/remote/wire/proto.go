@@ -107,15 +107,12 @@ func (h *Hello) ShellOn() bool {
 // CapGrant: grant (GrantParams), Roots in its hello, and it takes the event denied (DeniedEvent).
 // CapPersonas: agent.personas (the personas its host has, to take as a persona of Iridium's).
 // CapPersona: host supports per-session persona override (--persona own).
-// CapRoles: iridium.roles (RolesParams): the roles of the Iridium of its own computer, reached
-// at that one's socket; said only while that Iridium answers as the hello is made.
 const (
 	CapRun      = "run"
 	CapAttach   = "session.attach"
 	CapGrant    = "grant"
 	CapPersonas = "agent.personas"
 	CapPersona  = "session.persona"
-	CapRoles    = "iridium.roles"
 	// CapWritePart: fs.write.part, fs.write.done and fs.write.drop (WritePartParams): a file
 	// written in pieces of at most MaxRead to a part beside its place, put there whole as it is
 	// done; else one fs.write, its frame within MaxFrame (at most 4 MB).
@@ -338,29 +335,6 @@ type Persona struct {
 	Description string `json:"description,omitempty"`
 	Text        string `json:"text"`
 	From        string `json:"from,omitempty"`
-}
-
-// RolesParams is iridium.roles: the roles of the Iridium of the executor's own computer that run
-// there (none kept for another of its computers); ID: that one alone.
-type RolesParams struct {
-	ID string `json:"id,omitempty"`
-}
-
-// RolesReply answers iridium.roles: the roles, by that Iridium's order; none: empty.
-type RolesReply struct {
-	Roles []Role `json:"roles"`
-}
-
-// Role is one role of that Iridium's (its api.Role): what it runs (Agent, its default Model and
-// dsh's Preset) and its card (Persona; Avatar, its face as a data: URL, none: it has none).
-type Role struct {
-	ID      string `json:"id"`
-	Name    string `json:"name"`
-	Agent   string `json:"agent"`
-	Model   string `json:"model,omitempty"`
-	Preset  string `json:"preset,omitempty"`
-	Persona string `json:"persona,omitempty"`
-	Avatar  string `json:"avatar,omitempty"`
 }
 
 // AttachParams is session.attach, from the executor: Content (Satori elements; a string, or one

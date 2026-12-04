@@ -79,9 +79,6 @@ type Options struct {
 	// IR: an ir program (this binary) for the agents started with their session's own TOKEN: linked
 	// as <State>/bin/ir, first on their PATH (docs/exec.md "远端的 ir"). "": none.
 	IR string
-	// Iridium: the socket of this computer's own Iridium, if one runs here: its roles are given
-	// (iridium.roles, roles.go), said in the hello while it answers. "": none.
-	Iridium string
 	// HTTPClient dials the Iridium; nil: http.DefaultClient.
 	HTTPClient *http.Client
 	// Connected is told each time the hello is answered: the terminal name the Iridium knows it by.
@@ -244,37 +241,12 @@ func (e *Executor) session(ctx context.Context) error {
 	if e.o.Replied != nil {
 		e.o.Replied(named)
 	}
-	if e.o.Iridium != "" && !slices.Contains(h.Caps, wire.CapRoles) {
-		go e.lateIridium(ctx, c)
-	}
 	return <-done
 }
 
 // rolesLook is how often a connection whose hello said no roles looks whether this computer's
 // own Iridium answers now (a var for tests).
 var rolesLook = 5 * time.Second
-
-// lateIridium: this computer's own Iridium was not up as the hello was said (started with it, in
-// the same process: kumo, 2026-12-03, Otae-1's roles never shown): once it answers, the
-// connection is made again, its hello saying its roles.
-func (e *Executor) lateIridium(ctx context.Context, c *wire.Conn) {
-	t := time.NewTicker(rolesLook)
-	defer t.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-c.Done():
-			return
-		case <-t.C:
-		}
-		if e.iridiumUp() {
-			e.o.Logf("executor: this computer's Iridium answers now: connecting again to say its roles")
-			c.Close()
-			return
-		}
-	}
-}
 
 // Close ends every process it runs, as its own exit would (their pipes go with it).
 func (e *Executor) Close() {
@@ -335,9 +307,6 @@ func (e *Executor) hello() wire.Hello {
 	}
 	if !e.o.NoWritePart {
 		caps = append(caps, wire.CapWritePart)
-	}
-	if e.iridiumAnswers() {
-		caps = append(caps, wire.CapRoles)
 	}
 	e.mu.Lock()
 	shell, roots := e.shell, slices.Clone(e.roots)
@@ -495,12 +464,6 @@ func (e *Executor) handle(ctx context.Context, method string, params json.RawMes
 			return nil, bad("%v", err)
 		}
 		return e.stopRun(rp.Run)
-	case "iridium.roles":
-		var rp wire.RolesParams
-		if err := json.Unmarshal(params, &rp); err != nil {
-			return nil, bad("%v", err)
-		}
-		return e.iridiumRoles(ctx, rp.ID)
 	case "grant":
 		var gp wire.GrantParams
 		if err := json.Unmarshal(params, &gp); err != nil {

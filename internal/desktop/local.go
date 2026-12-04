@@ -34,16 +34,6 @@ func localPath() string {
 	return config.DefaultPath()
 }
 
-// localSocket is the socket of this computer's Iridium (the joins give its roles); "": its config
-// not read.
-func localSocket() string {
-	cfg, err := config.Load(localPath())
-	if err != nil {
-		return ""
-	}
-	return cfg.SocketPath()
-}
-
 // localAddress is where the window finds this computer's Iridium: its public address when it has
 // one (on loopback its page answers that host only), else its listening address on loopback.
 func localAddress() (string, error) {

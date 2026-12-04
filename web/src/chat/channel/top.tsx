@@ -13,7 +13,7 @@ import type { Agent, ChannelMember, ChannelMembers, Login, Script, Viewer } from
 import { agentsQ, isComputer, useApps, useMachines, useMe, useManages } from "../../data";
 import { t, useLang } from "../../i18n";
 import { useMachine } from "../../machines";
-import { prefetchComputerRoles, prefetchRoles } from "../../roles";
+import { prefetchRoles } from "../../roles";
 import { useCarried, useList, useSession } from "../../store";
 import { errText, toast } from "../../toast";
 import { change } from "../../pending";
@@ -125,7 +125,6 @@ export function TopRight({ id }: { id: string }) {
   const ahead = () => {
     if (!full) return;
     prefetchRoles();
-    prefetchComputerRoles(machines);
     prefetchChoices(qc, kinds, { channel: id });
     for (const m of members?.members ?? []) if (m.session && m.agent) prefetchChoices(qc, [m.agent as Agent], { machine: list?.find((x) => x.id === m.session)?.machine || undefined });
     for (const m of machines) if (m.online && m.id !== row?.machine) prefetchChoices(qc, m.agents.map((a) => a.agent as Agent), { machine: m.id });
@@ -136,7 +135,7 @@ export function TopRight({ id }: { id: string }) {
   // asked of their agents there if not known (a probe; never for a page merely open).
   const intend = () => intendChoices(qc, kinds, { channel: id });
   const plusAhead = { onPointerEnter: () => (ahead(), intend()), onPointerDown: () => (ahead(), intend()), onFocus: () => (ahead(), intend()) };
-  const keyAhead = useAhead(ahead, [id, kinds.join(" "), members?.members.length, machines.map((m) => (m.online ? `${m.id}:${m.agents.map((a) => a.agent).join(",")}${m.roles ? ":roles" : ""}` : "")).join(" ")]);
+  const keyAhead = useAhead(ahead, [id, kinds.join(" "), members?.members.length, machines.map((m) => (m.online ? `${m.id}:${m.agents.map((a) => a.agent).join(",")}` : "")).join(" ")]);
   // Who is looking, the one looking counted in from the first draw (kumo, 2026-11-26): as the page
   // comes back its own viewing is not told yet, the key not the bare icon meanwhile. Not the
   // host's own page: it is no one looking (server viewing).

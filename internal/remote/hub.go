@@ -198,9 +198,15 @@ func (h *Hub) serve(w http.ResponseWriter, r *http.Request, id, name string, for
 			m.mu.Unlock()
 			hi.Agents = nil
 		} else {
+			// Another computer: its files and command lines only. Its agents are its own
+			// Iridium's to drive, never this one's (kumo, 2026-12-04).
+			if len(hi.Agents) > 0 {
+				h.logf("executor %s (%s): another computer: its agents are not taken", name, id)
+			}
 			m.mu.Lock()
 			m.local, m.localExec, m.hostAgents = false, false, nil
 			m.mu.Unlock()
+			hi.Agents = nil
 		}
 		select {
 		case helloed <- &hi:

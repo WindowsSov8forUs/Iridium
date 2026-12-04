@@ -179,7 +179,6 @@ var accessTable = map[string]accessRow{
 	"POST internal/computers/{id}/shell":             {who: "H", body: `{"line":"true"}`},
 	"GET internal/shell/{run}":                       {who: "HT"},
 	"DELETE internal/shell/{run}":                    {who: "HT"},
-	"GET internal/computers/{id}/roles":              {who: "HT"},
 	"GET internal/computers/{id}/{agent}/workspaces": {who: "HT"},
 	"POST internal/computers/{id}/{agent}/sync":      {who: "HT"},
 	"PUT internal/computers/{id}/{agent}/config":     {who: "HT"},

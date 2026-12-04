@@ -604,12 +604,6 @@ export interface NewSession {
   nick?: string;
   persona?: string;
   avatar?: string;
-  /**
-   * RemoteRole: start it as this role of the Iridium of its own that the computer Machine runs
-   * (its id there; GET internal/computers/{id}/roles): asked of that computer as it starts, its
-   * agent, model, preset, name, persona and face taken as Role's are. Not with Role.
-   */
-  remoteRole?: string;
 }
 /**
  * Send gives the session a message: a new turn when idle; while a turn runs it joins that turn
@@ -919,11 +913,6 @@ export interface Computer {
    * here, confirmed at its terminal.
    */
   grant?: boolean;
-  /**
-   * Roles: an Iridium of its own runs there, whose roles may be started there as they are
-   * (GET /v1/internal/computers/{id}/roles; docs/exec.md iridium.roles).
-   */
-  roles?: boolean;
   /**
    * Latency: the connection's last round trip (ms), by its heartbeat; 0 not known.
    */
@@ -1725,11 +1714,6 @@ export interface NewMember {
   role?: string;
   persona?: string;
   avatar?: string;
-  /**
-   * RemoteRole: as NewSession's, a role of the Iridium of its own that the computer it runs at
-   * (Machine, none: the channel's) runs.
-   */
-  remoteRole?: string;
   /**
    * Text: its first words, said in the channel by the one inviting it as "@nick text" once it
    * is in (one call: no @ before it has joined). Given, it does not greet.

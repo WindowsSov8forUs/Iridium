@@ -38,7 +38,7 @@ func Runtime(ctx context.Context, o RuntimeOptions) int {
 	// with no screen, an executor alone): elsewhere the app updates the binary itself from GitHub
 	// (selfupdate.go, kumo, 2026-11-26), and this loop starts again on it.
 	c, _ := loadConfig()
-	j := &Joins{Logf: logf, Record: &Record{Kind: "runtime"}, Update: c.NoServer && !CanShow(), Iridium: localSocket()}
+	j := &Joins{Logf: logf, Record: &Record{Kind: "runtime"}, Update: c.NoServer && !CanShow()}
 	j.Ask = func(ctx context.Context, server, q string) bool {
 		return askWindow(ctx, server, "", []executor.Item{{Kind: "text", Value: q}})[0]
 	}

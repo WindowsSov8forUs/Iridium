@@ -478,10 +478,6 @@ type NewSession struct {
 	Nick    string `json:"nick,omitempty"`
 	Persona string `json:"persona,omitempty"`
 	Avatar  string `json:"avatar,omitempty"`
-	// RemoteRole: start it as this role of the Iridium of its own that the computer Machine runs
-	// (its id there; GET internal/computers/{id}/roles): asked of that computer as it starts, its
-	// agent, model, preset, name, persona and face taken as Role's are. Not with Role.
-	RemoteRole string `json:"remoteRole,omitempty"`
 	// Name: the name channel.create gives it (its data.name), for one an agent starts to be
 	// called by in its channel when it gives no Nick. Not of the JSON: set by the Satori side.
 	Name string `json:"-"`
