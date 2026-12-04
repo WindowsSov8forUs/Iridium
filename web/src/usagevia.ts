@@ -50,3 +50,19 @@ export function grouped<T extends { id: string }>(u: Usage | undefined, xs: read
   }
   return [...out].filter(([, list]) => list.length > 0).map(([id, list]) => ({ id, xs: list }));
 }
+
+/** This computer's key among the computers (byMachine): the rows' "" machine. */
+export const HERE = "\u0002";
+
+/** usage by the computer its turns ran at (UsageRow.machine; kumo, 2026-12-04), each row's source
+ *  its computer: an executor's ID (named in terminals), HERE for this one's. The page's list and
+ *  colours by computer, the same chart and keys. */
+export function byMachine(u: Usage): Usage;
+export function byMachine(u: Usage | undefined): Usage | undefined;
+export function byMachine(u: Usage | undefined): Usage | undefined {
+  if (!u) return u;
+  return { ...u, rows: u.rows.map((r) => ({ ...r, terminal: r.machine || HERE, via: undefined })) };
+}
+
+/** A computer's ID as the quota names it from its key in byMachine: "" this one. */
+export const machineOfKey = (key: string) => (key === HERE ? "" : key);

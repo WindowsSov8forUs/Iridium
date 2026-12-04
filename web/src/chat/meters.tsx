@@ -8,21 +8,21 @@ import { Popover } from "@base-ui/react/popover";
 import { useQueryClient } from "@tanstack/react-query";
 import { Check, ChevronDown, ChevronRight, Workflow } from "lucide-react";
 import { useQuery } from "../api/query";
-import { Fragment, useLayoutEffect, useRef, useState, type CSSProperties, type MouseEvent, type ReactNode } from "react";
+import { Fragment, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type MouseEvent, type PointerEvent, type ReactNode } from "react";
 import type { SessionState as LiveSession } from "../api/types.gen";
 import { api } from "../api/client";
-import type { Agent, AgentQuota, Attached, Context, ContextCategory, InputTokens, Model, Preset } from "../api/types.gen";
+import type { Agent, AgentQuota, Attached, Context, ContextCategory, InputTokens, Model, Preset, QuotaWindow } from "../api/types.gen";
 import { parse, type El } from "../satori";
 import { useAgent } from "../data";
 import { t, useLang } from "../i18n";
 import { useCarriedPick, useContextState } from "../store";
 import { errText, toast } from "../toast";
-import { agentName, ago, cn, PHONE, PopSurface, Tip, tokens as tok, useLongPress, useMedia, useMinute, MenuPortal, MENU_LABEL, MENU_PICK, MENU_PICK_ROW } from "../ui";
+import { agentName, ago, cn, Logo, PHONE, PopSurface, Tip, tokens as tok, useLongPress, useMedia, useMinute, MenuPortal, MENU_LABEL, MENU_PICK, MENU_PICK_ROW } from "../ui";
 import { choicesQ, notePicked } from "./choices";
 import { EffortSlider, levelName, noteLevelNames } from "./effort";
 import { hasMark, ModeMark, modeName } from "../modes";
 import { openUsage } from "../route";
-import { quotaKey, useQuota, windowFor, windowName } from "../quota";
+import { quotaAt, quotaKey, refreshQuota, useQuota, useReading, windowFor, windowName } from "../quota";
 
 const k = (n: number) => (n >= 100_000 ? `${Math.round(n / 1000)}k` : n >= 1000 ? `${(n / 1000).toFixed(1)}k` : `${n}`);
 
@@ -268,20 +268,121 @@ export function barRows<W extends { group: string; model?: string }>(windows: W[
   return [...(all.length ? [all] : []), ...windows.filter((w) => w.model).map((w) => [w])];
 }
 
-/** compact: the phone's bars wherever it is (after an agent's model name, the user, 2026-11-13);
- *  pressed, the popover. */
-export function QuotaBars({ agent, machine, live, using, open, onOpenChange, compact }: { agent: Agent; machine?: string; live: boolean; using: (string | undefined)[]; open?: boolean; onOpenChange?: (o: boolean) => void; compact?: boolean }) {
+/** The small bars of windows, one over another as barRows puts them (the phone's, a computer's row
+ *  in the usage): each window's fill gliding to its new percent; faded when stale. */
+export function MiniBars({ q, windows, stale, className }: { q: AgentQuota; windows: QuotaWindow[]; stale: boolean; className?: string }) {
+  return (
+    <span className={cn("flex w-9 flex-col gap-[3px] transition-opacity", stale && "opacity-50", className)}>
+      {barRows(windows).map((row) => (
+        <span key={row.map((w) => quotaKey(q, w)).join()} className="flex gap-[3px]">
+          {row.map((w) => {
+            const pct = Math.round(w.percent);
+            return (
+              <span key={quotaKey(q, w)} className="relative block h-[3px] min-w-0 flex-1 overflow-hidden rounded-full bg-fill-2">
+                <span className={cn("absolute inset-y-0 left-0 w-full origin-left rounded-full transition-transform duration-(--dur-3)", quotaTone(pct)[0])} style={{ transform: `scaleX(${Math.min(100, pct) / 100})` }} />
+              </span>
+            );
+          })}
+        </span>
+      ))}
+    </span>
+  );
+}
+
+/** Whether an account's windows are no longer fresh: no process of the agent runs (the daemon says,
+ *  else live), or they were read long ago. */
+export function quotaAge(q: AgentQuota, live = false) {
+  const idle = !(q.live ?? live);
+  return { idle, stale: idle || Date.now() - q.at > STALE };
+}
+
+/** An account's quota as the bars' popover says it: its balance, each window (its name, a wide bar
+ *  gliding to a new percent, the percent, when it resets), when it was read (读取中 while it is read
+ *  again: refreshQuota); toUsage: the key to the usage at its foot. The popover's, a computer's
+ *  card's, the usage page's (MachineQuota). */
+export function QuotaDetail({ q, windows, live, toUsage }: { q: AgentQuota; windows: QuotaWindow[]; live?: boolean; toUsage?: () => void }) {
   const lang = useLang();
+  const { idle, stale } = quotaAge(q, live);
+  const reading = useReading(q.agent, q.machine ?? "");
+  const balance = q.balance ?? [];
+  return (
+    <>
+      {balance.length > 0 && (
+        <ul className={cn("m-0 grid list-none gap-2 p-0", windows.length > 0 && "mb-3")}>
+          {balance.map((b) => (
+            <li key={b.currency} className="grid gap-0.5">
+              <div className="flex items-baseline justify-between gap-3 text-sm">
+                <span className="min-w-0 truncate text-ink-2">{t("quota.balance")}</span>
+                <span className="text-base font-semibold tabular-nums">{money(b.currency, b.total)}</span>
+              </div>
+              <span className="text-xs text-ink-3 tabular-nums">{t("quota.balanceParts", { paid: money(b.currency, b.toppedUp), given: money(b.currency, b.granted) })}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+      <ul className="m-0 grid list-none gap-3 p-0">
+        {windows.map((w) => {
+          const pct = Math.round(w.percent);
+          const [fill, text] = quotaTone(pct);
+          const name = windowName(q.agent, w);
+          const time = resetIn(w.resetsAt, lang);
+          return (
+            <li key={quotaKey(q, w)} className="grid gap-1.5">
+              <div className="flex items-baseline justify-between gap-3 text-sm">
+                <span className="min-w-0 truncate text-ink-2">{name}</span>
+                <span className={cn("tabular-nums transition-colors duration-(--dur-2)", pct >= 80 ? text : "text-ink")}>{pct}%</span>
+              </div>
+              <span role="meter" aria-label={name} aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100} className="relative block h-1.5 overflow-hidden rounded-full bg-fill-2">
+                {/* Read again, the fill glides to the new percent. */}
+                <span className={cn("absolute inset-y-0 left-0 w-full origin-left rounded-full transition-[transform,background-color] duration-(--dur-3) ease-(--ease-out)", pct >= 80 ? fill : "bg-ink-2")} style={{ transform: `scaleX(${Math.min(100, pct) / 100})` }} />
+              </span>
+              {time && <span className="text-xs text-ink-3 tabular-nums">{t("quota.resets", { time })}</span>}
+            </li>
+          );
+        })}
+      </ul>
+      <div className="mt-3 flex items-center gap-3">
+        <p className={cn("m-0 min-w-0 flex-1 truncate text-xs transition-colors duration-(--dur-2)", stale && !reading ? "text-ink-4" : "text-ink-3")}>
+          {/* Being read: said as a state in its place (a quick read says nothing), then the new time. */}
+          <span key={String(reading)} className="g-fade">
+            {reading ? t("quota.reading") : t("quota.read", { ago: ago(q.at) })}
+            {!reading && idle && ` · ${t("quota.idle")}`}
+          </span>
+        </p>
+        {toUsage && (
+          <button type="button" onClick={toUsage} className="g-press -my-1 -mr-1.5 flex shrink-0 items-center gap-0.5 rounded-md px-1.5 py-1 text-xs text-ink-2 hover:g-picked hover:text-ink">
+            {t("quota.stats")}
+            <ChevronRight size={12} />
+          </button>
+        )}
+      </div>
+    </>
+  );
+}
+
+/** compact: the phone's bars wherever it is (after an agent's model name, the user, 2026-11-13);
+ *  pressed, the popover. Pointed at, pressed or opened, the quota is read again (refreshQuota):
+ *  the popover opens with the last read at once, the new one gliding in. */
+export function QuotaBars({ agent, machine, live, using, open, onOpenChange, compact }: { agent: Agent; machine?: string; live: boolean; using: (string | undefined)[]; open?: boolean; onOpenChange?: (o: boolean) => void; compact?: boolean }) {
+  useLang();
   const phone = useMedia(PHONE) || !!compact;
   useMinute(); // "read 5 min ago" and the fading, again each minute
   const quota = useQuota();
+  // A non-guest's alone (useQuota): a guest reads none.
+  const refresh = () => quota && refreshQuota(agent, machine ?? "");
+  // Opened from elsewhere (/usage), as pressed.
+  useEffect(() => {
+    if (open) refresh();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open]);
+  const opened = (o: boolean) => (o && refresh(), onOpenChange?.(o));
   // Held down (a finger), or the right button: the usage, at the bars (the user, 2026-11-08).
   const toUsage = () => {
     onOpenChange?.(false);
     openUsage(machine);
   };
   const lp = useLongPress(() => toUsage());
-  const hold = { ...lp, onContextMenu: (e: MouseEvent) => (e.preventDefault(), toUsage()) };
+  const hold = { ...lp, onPointerDown: (e: PointerEvent) => (refresh(), lp.onPointerDown(e)), onPointerEnter: refresh, onFocus: refresh, onContextMenu: (e: MouseEvent) => (e.preventDefault(), toUsage()) };
   const q: AgentQuota | undefined = quota?.agents.filter((a) => a.agent === agent && (a.machine ?? "") === (machine ?? "")).sort((a, b) => b.at - a.at)[0];
   const windows = (q?.windows ?? []).filter((w) => windowFor(w, using)); // all shown: no setting hides one (the user, 2026-11-06)
   // dsh has no windows but money: its balance where the bars would be (the user, 2026-11-08).
@@ -290,20 +391,18 @@ export function QuotaBars({ agent, machine, live, using, open, onOpenChange, com
   if (!q || (!windows.length && !balance.length))
     // No bars, but /usage still opens the popover, from where they would be.
     return (
-      <Popover.Root open={open} onOpenChange={onOpenChange}>
+      <Popover.Root open={open} onOpenChange={opened}>
         <Popover.Trigger nativeButton={false} render={<span aria-hidden className="h-7 w-0 shrink-0 pointer-coarse:h-9" />} />
         <PopSurface side="top" align="start" className="w-[min(300px,calc(100vw-16px))] p-3.5">
           <p className="m-0 text-sm text-ink-3">{t("quota.none")}</p>
         </PopSurface>
       </Popover.Root>
     );
-  // Faded once no process of the agent runs (the daemon says, else this session), or read long ago.
-  const idle = !(q.live ?? live);
-  const stale = idle || Date.now() - q.at > STALE;
+  const { stale } = quotaAge(q, live);
   const title = windows.length ? t("quota.title") : t("quota.balance");
   const label = `${title}: ${[...windows.map((w) => `${windowName(agent, w)} ${Math.round(w.percent)}%`), ...balance.map((b) => money(b.currency, b.total))].join(", ")}`;
   return (
-    <Popover.Root open={open} onOpenChange={onOpenChange}>
+    <Popover.Root open={open} onOpenChange={opened}>
       <Tip label={title}>
         <Popover.Trigger
           render={
@@ -311,20 +410,7 @@ export function QuotaBars({ agent, machine, live, using, open, onOpenChange, com
               {!windows.length ? (
                 <span className={cn("text-xs text-ink-3 tabular-nums transition-opacity", stale && "opacity-50")}>{balance.map((b) => money(b.currency, b.total)).join(" · ")}</span>
               ) : phone ? (
-                <span className={cn("flex w-9 flex-col gap-[3px] transition-opacity", stale && "opacity-50")}>
-                  {barRows(windows).map((row) => (
-                    <span key={row.map((w) => quotaKey(q, w)).join()} className="flex gap-[3px]">
-                      {row.map((w) => {
-                        const pct = Math.round(w.percent);
-                        return (
-                          <span key={quotaKey(q, w)} className="relative block h-[3px] min-w-0 flex-1 overflow-hidden rounded-full bg-fill-2">
-                            <span className={cn("absolute inset-y-0 left-0 w-full origin-left rounded-full transition-transform duration-(--dur-3)", quotaTone(pct)[0])} style={{ transform: `scaleX(${Math.min(100, pct) / 100})` }} />
-                          </span>
-                        );
-                      })}
-                    </span>
-                  ))}
-                </span>
+                <MiniBars q={q} windows={windows} stale={stale} />
               ) : (
                 <span className={cn("flex items-center gap-3 transition-opacity @max-md:gap-2", stale && "opacity-50")}>
                   {windows.map((w) => {
@@ -347,51 +433,36 @@ export function QuotaBars({ agent, machine, live, using, open, onOpenChange, com
         />
       </Tip>
       <PopSurface side="top" align="start" className="w-[min(300px,calc(100vw-16px))] p-3.5">
-        {balance.length > 0 && (
-          <ul className={cn("m-0 grid list-none gap-2 p-0", windows.length > 0 && "mb-3")}>
-            {balance.map((b) => (
-              <li key={b.currency} className="grid gap-0.5">
-                <div className="flex items-baseline justify-between gap-3 text-sm">
-                  <span className="min-w-0 truncate text-ink-2">{t("quota.balance")}</span>
-                  <span className="text-base font-semibold tabular-nums">{money(b.currency, b.total)}</span>
-                </div>
-                <span className="text-xs text-ink-3 tabular-nums">{t("quota.balanceParts", { paid: money(b.currency, b.toppedUp), given: money(b.currency, b.granted) })}</span>
-              </li>
-            ))}
-          </ul>
-        )}
-        <ul className="m-0 grid list-none gap-3 p-0">
-          {windows.map((w) => {
-            const pct = Math.round(w.percent);
-            const [fill, text] = quotaTone(pct);
-            const name = windowName(agent, w);
-            const time = resetIn(w.resetsAt, lang);
-            return (
-              <li key={quotaKey(q, w)} className="grid gap-1.5">
-                <div className="flex items-baseline justify-between gap-3 text-sm">
-                  <span className="min-w-0 truncate text-ink-2">{name}</span>
-                  <span className={cn("tabular-nums", pct >= 80 ? text : "text-ink")}>{pct}%</span>
-                </div>
-                <span role="meter" aria-label={name} aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100} className="relative block h-1.5 overflow-hidden rounded-full bg-fill-2">
-                  <span className={cn("absolute inset-y-0 left-0 w-full origin-left rounded-full", pct >= 80 ? fill : "bg-ink-2")} style={{ transform: `scaleX(${Math.min(100, pct) / 100})` }} />
-                </span>
-                {time && <span className="text-xs text-ink-3 tabular-nums">{t("quota.resets", { time })}</span>}
-              </li>
-            );
-          })}
-        </ul>
-        <div className="mt-3 flex items-center gap-3">
-          <p className={cn("m-0 min-w-0 flex-1 text-xs", stale ? "text-ink-4" : "text-ink-3")}>
-            {t("quota.read", { ago: ago(q.at) })}
-            {idle && ` · ${t("quota.idle")}`}
-          </p>
-          <button type="button" onClick={() => toUsage()} className="g-press -my-1 -mr-1.5 flex shrink-0 items-center gap-0.5 rounded-md px-1.5 py-1 text-xs text-ink-2 hover:g-picked hover:text-ink">
-            {t("quota.stats")}
-            <ChevronRight size={12} />
-          </button>
-        </div>
+        <QuotaDetail q={q} windows={windows} live={live} toUsage={toUsage} />
       </PopSurface>
     </Popover.Root>
+  );
+}
+
+/** The quota of every account read at a computer (machine: its ID, "" this one), each under its
+ *  agent's mark, name and account, as the bars' popover says it (QuotaDetail), with its read time:
+ *  a computer's card (manage.tsx), the usage page opened for it or a computer's row there. Nothing
+ *  read there: nothing drawn. */
+export function MachineQuota({ machine, className }: { machine: string; className?: string }) {
+  useLang();
+  useMinute();
+  const qs = quotaAt(useQuota(), machine);
+  if (!qs.length) return null;
+  return (
+    <div className={cn("grid gap-4", className)}>
+      {qs.map((q) => (
+        <section key={`${q.agent}:${q.account ?? ""}`} aria-label={agentName(q.agent)} className="grid content-start gap-2">
+          <div className="flex min-w-0 items-center gap-2 text-sm">
+            <Logo agent={q.agent} size={14} />
+            <span className="shrink-0 font-medium">{agentName(q.agent)}</span>
+            {(q.account || q.plan) && <span className="min-w-0 truncate text-xs text-ink-3">{[q.account, q.plan].filter(Boolean).join(" ")}</span>}
+          </div>
+          <div>
+            <QuotaDetail q={q} windows={q.windows} />
+          </div>
+        </section>
+      ))}
+    </div>
   );
 }
 
