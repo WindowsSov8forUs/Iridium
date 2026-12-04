@@ -1477,10 +1477,22 @@ func (s *Server) setUp(ctx context.Context, c caller, id string, setup api.Chann
 			failed = cmp.Or(failed, err)
 		}
 	}
-	for _, a := range setup.Agents {
+	s.addOthers(ctx, c, id, st, setup.Agents)
+	s.membersChanged()
+	if strings.TrimSpace(first) != "" {
+		if _, err := s.sendAs(ctx, c, s.fromOf(c, ""), id, api.Send{Text: first}); err != nil {
+			return err
+		}
+	}
+	return failed
+}
+
+// addOthers puts agents in new channel id (st: its state). One that cannot be started leaves the
+// channel without it: the channel is made and stays, and says who is not in it and why (kumo,
+// 2026-11-18: answered with an error, the page stayed where it was and each press made another).
+func (s *Server) addOthers(ctx context.Context, c caller, id string, st *api.SessionState, agents []api.NewMember) error {
+	for _, a := range agents {
 		if _, err := s.addAgent(ctx, c, id, st, a); err != nil {
-			// The channel is made and stays; it says who is not in it and why (kumo, 2026-11-18:
-			// answered with an error, the page stayed where it was and each press made another).
 			s.logf("server: channel %s: adding %s: %v", id, a.Agent, err)
 			who := cmp.Or(a.Nick, string(a.Agent), a.Role, a.Session)
 			if a.Machine != "" {
@@ -1490,13 +1502,7 @@ func (s *Server) setUp(ctx context.Context, c caller, id string, setup api.Chann
 			s.sat.Note(id, fmt.Sprintf("%s 未加入：%s", who, s.MaskText(err.Error())), c.ID(), nil)
 		}
 	}
-	s.membersChanged()
-	if strings.TrimSpace(first) != "" {
-		if _, err := s.sendAs(ctx, c, s.fromOf(c, ""), id, api.Send{Text: first}); err != nil {
-			return err
-		}
-	}
-	return failed
+	return nil
 }
 
 // choicesTried is how many sessions of a kind are asked for their models, the latest first.

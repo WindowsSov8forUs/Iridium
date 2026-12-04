@@ -439,28 +439,101 @@ type createError struct{ err error }
 func (e *createError) Error() string { return e.err.Error() }
 func (e *createError) Unwrap() error { return e.err }
 
-// createAs starts session req as c (Satori's channel.create): its id. One an agent starts from
-// inside its session has that agent in its channel (started).
+// createAs makes what req asks for as c (Satori's channel.create): a channel's id. With an agent:
+// a channel with that agent in it (createWith).
 func (s *Server) createAs(ctx context.Context, c caller, req api.NewSession) (string, error) {
 	if req.Caller == "" {
 		req.Caller = c.session
 	}
-	alone := req.Agent != "" && req.Caller != "" && req.Members == nil
-	first := ""
-	if alone {
-		// Called by the name it was given (kumo, 2026-11-16: not claude2), unless it was given a
-		// nick; its first words said in its channel by the agent that started it, once that one
-		// is in it (started).
-		if req.Nick == "" && req.Role == "" {
-			req.Nick = deliver.NickFrom(req.Name)
+	return s.create(ctx, c, req)
+}
+
+// createWith makes a channel with an agent in it, for a request to start that agent (channel.create
+// with an agent; kumo, 2026-12-05: no session is a channel, as the page makes them since
+// 2026-11-25): the channel in req's folder, then the agent started for it as its first member
+// (addAgent), woken by what its maker says unless the setup says what wakes it, then the setup's
+// other agents, then req.Text said in it. The agent not started: no channel.
+//
+// Started by an agent from inside its session (no setup): that agent is in the channel too, as
+// whoever makes a group is in it (kumo, 2026-12-04), the new one is called by the name it was
+// given unless it was given a nick (kumo, 2026-11-16: not claude2), and the first words are said
+// by the agent that started it, calling it.
+func (s *Server) createWith(ctx context.Context, c caller, req api.NewSession) (string, error) {
+	setup := api.ChannelSetup{}
+	if req.Members != nil {
+		setup = *req.Members
+	}
+	// The agent that starts it, if one does: in it, and the one that says its first words.
+	by := ""
+	if st, err := s.m.State(req.Caller); req.Members == nil && req.Caller != "" && err == nil && !st.Archived && !st.Subagent && !st.Bare {
+		by = st.Session.ID
+	}
+	first := api.NewMember{Agent: req.Agent, Model: req.Model, Mode: req.Mode, Effort: req.Effort, Preset: req.Preset, Attach: req.Attach,
+		Role: req.Role, Persona: req.Persona, Avatar: req.Avatar, Nick: cmp.Or(setup.Nick, req.Nick), On: setup.On}
+	if first.Nick == "" && req.Role == "" && req.Caller != "" && req.Members == nil {
+		first.Nick = deliver.NickFrom(req.Name)
+	}
+	if first.On == nil {
+		first.On = makerOn(c)
+	}
+	for _, a := range append([]api.NewMember{first}, setup.Agents...) {
+		if a.Nick != "" && !deliver.ValidNick(a.Nick) {
+			return "", &createError{fmt.Errorf("%w: %w", session.ErrBadRequest, channel.ErrNick)}
 		}
-		first, req.Text = req.Text, ""
 	}
-	id, err := s.create(ctx, c, req)
-	if alone && id != "" && err == nil {
-		err = s.started(c, req.Caller, id, first)
+	id := session.NewChannelID()
+	room := api.NewSession{Cwd: req.Cwd, Machine: req.Machine, Workspace: req.Workspace, Caller: req.Caller, Members: &api.ChannelSetup{People: setup.People}}
+	if made, err := s.createChannelAs(ctx, c, room, id); !made || err != nil {
+		if made {
+			s.unmake(id)
+		}
+		return "", err
 	}
-	return id, err
+	st, err := s.m.State(id)
+	if err != nil {
+		s.unmake(id)
+		return "", &createError{err}
+	}
+	agent, err := s.addAgent(ctx, c, id, st, first)
+	if err != nil {
+		s.unmake(id)
+		return "", &createError{err}
+	}
+	failed := s.addOthers(ctx, c, id, st, setup.Agents)
+	if by != "" {
+		if m, err := s.ch.Join(id, by, nil, "", s.harnessOf); err != nil {
+			s.logf("server: channel %s: %s, which started it, is not in it: %v", id, by, err)
+			by = ""
+		} else {
+			s.logf("server: channel %s: %s, which started it, is in it as @%s", id, by, m.Nick)
+		}
+	}
+	s.m.Refresh([]string{id, agent})
+	s.membersChanged()
+	text := req.Text
+	if strings.TrimSpace(text) == "" {
+		return id, failed
+	}
+	from := s.fromOf(c, by)
+	if nick := s.ch.Nick(agent); by != "" && nick != "" {
+		text = "@" + nick + " " + text
+	} else {
+		// Not an agent of the channel: its first words are its maker's, whoever that is.
+		c.session = ""
+	}
+	if _, err := s.sendAs(ctx, c, from, id, api.Send{Text: text}); err != nil {
+		return id, err
+	}
+	return id, failed
+}
+
+// unmake takes back channel id, made a moment ago for an agent that was not started.
+func (s *Server) unmake(id string) {
+	if err := s.ch.Remove(id); err != nil {
+		s.logf("server: channel %s: taking it back: %v", id, err)
+	}
+	s.m.RefreshSoon([]string{id})
+	s.membersChanged()
 }
 
 // create starts session req as c: its id.
@@ -481,6 +554,11 @@ func (s *Server) create(ctx context.Context, c caller, req api.NewSession) (stri
 	ctx = context.WithValue(ctx, cardCaller{}, c)
 	if req.Agent == "" {
 		return s.createChannel(ctx, c, req)
+	}
+	// With an agent: a channel with it in it. Only an agent started for a channel (addAgent) is
+	// a session started here.
+	if !req.ForChannel {
+		return s.createWith(ctx, c, req)
 	}
 	if err := s.checkCreate(c, &req); err != nil {
 		return "", err
