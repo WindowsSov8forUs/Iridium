@@ -45,10 +45,16 @@ export function drawnIn(column: HTMLElement): Drawn[] {
   const els = [...column.querySelectorAll<HTMLElement>(`[${PICK_SEQ}]`)];
   return els.map((el, i) => {
     const r = el.getBoundingClientRect();
+    // What it holds, not the air its own box has round it for the pointer (copyable.tsx: 6px,
+    // under the next one's): a plate ending in a row went 3px into the next bubble, one grey
+    // with it (kumo, 2026-12-04).
+    const cs = getComputedStyle(el);
+    const top = r.top + (parseFloat(cs.paddingTop) || 0);
+    const bottom = r.bottom - (parseFloat(cs.paddingBottom) || 0);
     // Its sender's row: an agent's (its face and head beside and over its messages), else the
     // conversation's row it is in (a person's run of bubbles).
     const row = el.parentElement?.closest<HTMLElement>("[data-row]") ?? rowOf(el, column);
-    const d: Drawn = { seq: Number(el.getAttribute(PICK_SEQ)), top: r.top - base, bottom: r.bottom - base };
+    const d: Drawn = { seq: Number(el.getAttribute(PICK_SEQ)), top: top - base, bottom: bottom - base };
     if (row) {
       const rr = row.getBoundingClientRect();
       if (!(i > 0 && row.contains(els[i - 1]!))) d.rowTop = rr.top - base;

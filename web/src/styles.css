@@ -540,7 +540,8 @@ body {
 
 /* A message picked, on its grey plate (chat/channel/pickplates.tsx): its bubble the paper of a
    chosen row, so it is not lost in the plate (kumo, 2026-12-03). */
-[data-picked] [data-bubble-bg] {
+[data-picked] [data-bubble-bg],
+[data-picked] [data-pick-paper] {
   background-color: var(--picked);
   box-shadow: var(--picked-in);
 }

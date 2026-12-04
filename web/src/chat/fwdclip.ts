@@ -7,7 +7,7 @@
 // from the server and go as the merged forward 转发 sends (forward.ts forwardContent).
 import { api, escapeSatori, type ChannelPage } from "../api/client";
 import { msgOf } from "./channel/lib";
-import { forwardContent, fwdMsgOf, type FwdMsg } from "./forward";
+import { fileOwners, forwardContent, fwdMsgOf, type FwdMsg } from "./forward";
 import { fwdRefs } from "./fwdlink";
 
 /** The clipboard's format of its own (Chrome's web custom formats). */
@@ -113,7 +113,8 @@ export async function fetchFwd(channel: string, seqs: readonly number[], get: Ge
     if (!more.length) break;
     for (const cm of more) {
       const m = want.has(Number(cm.id)) ? msgOf(cm) : undefined;
-      if (m) got.set(m.n, fwdMsgOf(m));
+      // Its files with it: whose each is, from its content as the server wrote it.
+      if (m) got.set(m.n, fwdMsgOf(m, undefined, fileOwners(cm.content)));
     }
     to = Number(more.at(-1)!.id);
   }

@@ -12,13 +12,14 @@ import { t, useLang } from "../i18n";
 import { useListRow } from "../store";
 import { IconKey, ServerFace } from "../ui";
 import { Face as ChannelFace, MemberFace } from "./channel/face";
-import { ForwardCard, ForwardHead } from "./forwardcard";
+import type { FileRef } from "../api/types.gen";
+import { ForwardCard, ForwardHead, type FwdAt } from "./forwardcard";
 import { forwardCount, type Fwd, type FwdMsg } from "./forward";
 import { Markdown } from "./markdown";
-import { MsgRow, Run, YouBubble } from "./said";
+import { Attached, MsgRow, Run, YouBubble } from "./said";
 
 /** The window's body: the forward on top of the stack, a forward inside it pushed over it. */
-export default function ForwardPage({ f }: { f: Fwd }) {
+export default function ForwardPage({ f, at }: { f: Fwd; at?: FwdAt }) {
   useLang();
   const [stack, setStack] = useState<Fwd[]>([f]);
   const [back, setBack] = useState(false);
@@ -41,7 +42,7 @@ export default function ForwardPage({ f }: { f: Fwd }) {
       <div key={stack.length} data-dir={back ? "back" : undefined} className="g-slide flex min-h-0 flex-1 flex-col overflow-y-auto">
         <div className="flex w-full flex-col gap-4 px-4 pt-2 pb-6">
           {top.msgs.map((m, i) => (
-            <ForwardMsg key={`${m.id}:${i}`} m={m} open={(g) => (setBack(false), setStack((s) => [...s, g]))} />
+            <ForwardMsg key={`${m.id}:${i}`} m={m} at={at} open={(g) => (setBack(false), setStack((s) => [...s, g]))} />
           ))}
         </div>
       </div>
@@ -50,11 +51,19 @@ export default function ForwardPage({ f }: { f: Fwd }) {
 }
 
 /** One message of a forward, as the channel drew it. */
-function ForwardMsg({ m, open }: { m: FwdMsg; open: (f: Fwd) => void }) {
+function ForwardMsg({ m, open, at }: { m: FwdMsg; open: (f: Fwd) => void; at?: FwdAt }) {
   const d = useApps().data;
   const session = m.user.startsWith("agent:") ? m.user.slice(6) : undefined;
   const listed = useListRow(session);
   const inner = m.forwards.map((g, j) => <ForwardCard key={j} f={g} open={open} />);
+  // Its files (kumo, 2026-12-04: a picture forwarded was only its name): those of the message
+  // the forward is in, by their refs; one not there (gone, or no place given), its name.
+  const files = (m.files ?? []).map((x) => ({ x, f: at?.files.find((f) => f.ref === x.ref) }));
+  // An agent's, shown in its words by a file link: drawn there, as its reply had it.
+  const linked: FileRef[] = session ? files.flatMap(({ x, f }) => (f && x.link ? [{ ...f, path: `ir:${x.link}` }] : [])) : [];
+  const under = files
+    .filter(({ x, f }) => !(session && f && x.link))
+    .map(({ x, f }) => (f && at ? <Attached key={x.ref} session={at.session} f={f} /> : <span key={x.ref} className="text-sm text-ink-3">[{x.name}]</span>));
   // A person's: its face and its bubble, its files' names in its words.
   if (!session && m.user !== "iridium" && !m.user.startsWith("script:")) {
     const i = m.user.indexOf("/");
@@ -62,6 +71,7 @@ function ForwardMsg({ m, open }: { m: FwdMsg; open: (f: Fwd) => void }) {
     return (
       <Run>
         <YouBubble text={m.text} who={{ kind: "you", name: m.who || login?.name || "?", avatar: login?.avatar, device: "none" }} left>
+          {under}
           {inner}
         </YouBubble>
       </Run>
@@ -81,7 +91,8 @@ function ForwardMsg({ m, open }: { m: FwdMsg; open: (f: Fwd) => void }) {
         <div className="flex h-4 min-w-0 items-center">
           <span className="truncate text-xs font-medium text-ink-2">{m.who || "?"}</span>
         </div>
-        {m.text && <Markdown text={m.text} className="w-full" />}
+        {m.text && <Markdown text={m.text} className="w-full" session={linked.length ? at?.session : undefined} files={linked} />}
+        {under.length > 0 && <div className="flex min-w-0 flex-col items-start gap-1.5">{under}</div>}
         {inner.length > 0 && <div className="flex min-w-0 flex-col gap-1.5">{inner}</div>}
       </Run>
     </MsgRow>

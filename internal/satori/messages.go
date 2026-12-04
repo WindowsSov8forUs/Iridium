@@ -10,6 +10,7 @@ import (
 	gomime "mime"
 	"net/http"
 	"net/url"
+	"os"
 	"slices"
 	"strconv"
 	"strings"
@@ -501,9 +502,10 @@ func (s *Service) sendOne(ctx context.Context, c Caller, st *api.SessionState, e
 	})
 	// A merged forward is kept as written: a page draws it as a card, an agent is given it as
 	// lines (ForwardWords).
+	// The files of its messages go with it: made this message's own (forwardFiles).
 	for i, e := range els {
 		if e.Type == "message" && e.Has("forward") {
-			els[i] = Text(String([]Element{e}))
+			els[i] = Text(String([]Element{s.forwardFiles(c, st.ID, e, &refs)}))
 		}
 	}
 	text := Plain(els, func(e Element) string {
@@ -551,6 +553,68 @@ func (s *Service) sendOne(ctx context.Context, c Caller, st *api.SessionState, e
 	}
 	return []Message{{ID: id, Content: String(els), Channel: s.channelMasked(ss), Guild: s.guildOf(ss),
 		User: &User{ID: c.Login, Name: c.LoginName}, Data: r}}, nil
+}
+
+// MaxForwardFiles is the most files a message's forwards carry.
+const MaxForwardFiles = 40
+
+// forwardFiles is forward e (or a message of one) with the files in its messages made files of
+// the message it goes in, in session id (kumo, 2026-12-04: a picture forwarded was only its
+// name): each a file element naming a file c may read, by ref and of (the session it is a file
+// of) or by its internal: URL as message.list gives it; copied to id as an upload, its ref
+// added to refs, its element left as <img|video|audio|file ref title [link]/> (link: the file
+// link it was shown by, ir:<link>). One c may not read, or past MaxForwardFiles: its name in
+// brackets.
+func (s *Service) forwardFiles(c Caller, id string, e Element, refs *[]string) Element {
+	out := e
+	out.Children = make([]Element, 0, len(e.Children))
+	for _, ch := range e.Children {
+		switch ch.Type {
+		case "message":
+			ch = s.forwardFiles(c, id, ch, refs)
+		case "img", "image", "video", "audio", "file":
+			ch = s.forwardFile(c, id, ch, refs)
+		}
+		out.Children = append(out.Children, ch)
+	}
+	return out
+}
+
+func (s *Service) forwardFile(c Caller, id string, e Element, refs *[]string) Element {
+	name := cmp.Or(e.Attr("title"), e.Type)
+	gone := Text("[" + name + "]")
+	of, ref := e.Attr("of"), e.Attr("ref")
+	if app, login, path, ok := parseInternal(e.Attr("src")); ok && app == c.App && login == c.Login {
+		of, ref, _ = fileOf(path)
+	}
+	if of == "" || ref == "" || strings.Contains(ref, "/") || len(*refs) >= MaxForwardFiles || !s.b.Sees(c, of) {
+		return gone
+	}
+	p, err := s.b.File(c, of, ref)
+	if err != nil {
+		return gone
+	}
+	f, err := os.Open(p)
+	if err != nil {
+		return gone
+	}
+	defer f.Close()
+	fi, err := f.Stat()
+	if err != nil || fi.IsDir() {
+		return gone
+	}
+	now, err := s.b.Upload(c, id, name, fi.Size(), f)
+	if err != nil {
+		return gone
+	}
+	*refs = append(*refs, now)
+	kv := []string{"ref", now, "title", name}
+	if l, ok := strings.CutPrefix(cmp.Or(e.Attr("link"), e.Attr("path")), "ir:"); ok && l != "" {
+		kv = append(kv, "link", l)
+	} else if l := e.Attr("link"); l != "" {
+		kv = append(kv, "link", l)
+	}
+	return Tag(e.Type, kv)
 }
 
 // dataURL stores the file a data: URL holds as an upload to session id: its ref.

@@ -202,6 +202,8 @@
 
 消息里 Markdown 和 Satori 的元素可以混着写（2026-11-13）：Markdown 没有的用 Satori 的（`<at>`），两边都有的随便用哪个（图片 `![](…)` 或 `<img src/>`）。Iridium 叫起谁时把 `<at>` 读成 `@称呼`（`satori.AtWords`），网页显示时把 Satori 元素换成 Markdown 再画（`web/src/chat/refs.ts` `fromSatori`）；代码里的照原样。
 
+转发里的文件（kumo，2026-12-04：转发的图只剩文件名）：转发里每条消息的文件写成文件元素 `<img|video|audio|file ref of title [link]/>`（`ref`、`of` 是那个文件和它所在的会话；也认 `message.list` 给的 `src="internal:…"`），发出时服务端把发送者读得到的每个文件复制成这条新消息自己的文件，元素改成只带新 `ref`（`link` 是原来在字里用的文件链接 `ir:<link>`）；读不到的、超过 40 个的写成 `[文件名]`。网页在“聊天记录”窗口里按 `ref` 从这条消息的文件里找出来画，这些文件不再画在消息下面；给 agent 的那几行里是 `[文件名]`，文件本身照常作为这条消息的附件。
+
 合并转发（Satori 的 `<message forward>`，kumo，2026-11-21）：里面每条是带 `<author>` 的 `<message>`，可以再套转发。`message.create` 顶层的 `<message forward>` 和它前后的话是同一条消息（别的顶层 `<message>` 仍各是一条），频道照原样记下，侧栏预览只显示可读文字。给 agent 时换成几行（`satori.ForwardWords`）：一行 `[聊天记录]`，下面每条“谁: 话”，多出的行和里面的转发缩进两格。网页画成卡片（见“网页”）。
 
 ## 记录里的转发

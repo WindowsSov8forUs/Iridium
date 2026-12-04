@@ -10,6 +10,7 @@ import (
 	pngpkg "image/png"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"slices"
 	"strings"
@@ -23,6 +24,7 @@ import (
 	"github.com/kumoSleeping/iridium/internal/satori"
 	"github.com/kumoSleeping/iridium/internal/session"
 	"github.com/kumoSleeping/iridium/internal/store"
+	"github.com/kumoSleeping/iridium/internal/testagent"
 )
 
 // said are channel id's messages as as sees them: "<n> <who> <words>" each. All of them
@@ -1758,5 +1760,52 @@ func TestArchivedBack(t *testing.T) {
 	l.want(200, "web", "DELETE", "/v1/internal/channels/"+ch+"/members/agent:"+second, nil, &ms)
 	if len(ms.Archived) != 0 {
 		t.Fatalf("listed without being archived: %+v", ms.Archived)
+	}
+}
+
+// A forward's messages' files go with it (kumo, 2026-12-04: a picture forwarded was only its
+// name): each file element naming a file the sender may read (ref and of, or its internal: URL)
+// is copied to the message the forward goes in, its element left with the new ref; one the sender
+// may not read, or not there, is its name in brackets.
+func TestChannelForwardFiles(t *testing.T) {
+	t.Parallel()
+	l := start(t)
+	from := l.create(200, "socket", api.NewSession{Cwd: l.work})
+	to := l.create(200, "socket", api.NewSession{Cwd: l.work})
+	l.wantSat(200, "socket", "message.create", map[string]any{"channel_id": from,
+		"content": `look<img src="data:image/png;base64,` + testagent.TinyPNG + `" title="a.png"/>`}, nil)
+	last := func(ch string) satori.Message {
+		t.Helper()
+		var page satori.BidiList[satori.Message]
+		l.wantSat(200, "socket", "message.list", map[string]any{"channel_id": ch, "limit": 50}, &page)
+		if len(page.Data) == 0 {
+			t.Fatalf("no message in %s", ch)
+		}
+		return page.Data[len(page.Data)-1]
+	}
+	// The file as message.list gives it: its internal: URL, its session and ref in it.
+	file := regexp.MustCompile(`<img src="(internal:[^"]+/files/([^/"]+)/([^/"]+))"`)
+	m := file.FindStringSubmatch(last(from).Content)
+	if m == nil {
+		t.Fatalf("the picture as listed: %s", last(from).Content)
+	}
+	src, of, ref := m[1], m[2], m[3]
+	fwd := `<message forward><message id="1"><author id="local" name="me"/>look` +
+		`<img ref="` + ref + `" of="` + of + `" title="a.png" link="abcdefghij"/>` +
+		`<img src="` + src + `" title="again.png"/>` +
+		`<img ref="nosuchref" of="` + of + `" title="gone.png"/>` +
+		`<file ref="` + ref + `" of="no-such-session" title="far.bin"/></message></message>`
+	l.wantSat(200, "socket", "message.create", map[string]any{"channel_id": to, "content": "see " + fwd}, nil)
+	got := last(to).Content
+	kept := regexp.MustCompile(`<img ref="([^"]+)" title="a\.png" link="abcdefghij"/><img ref="([^"]+)" title="again\.png"/>\[gone\.png\]\[far\.bin\]`).FindStringSubmatch(satori.Unescape(got))
+	if kept == nil || kept[1] == ref || strings.Contains(got, `of=`) {
+		t.Fatalf("the forward as kept: %s", got)
+	}
+	// Both are files of the new message, in its channel, and read there.
+	for _, r := range kept[1:] {
+		if !strings.Contains(got, "/files/"+to+"/"+r+`"`) {
+			t.Errorf("%s is not a file of the message: %s", r, got)
+		}
+		l.want(200, "socket", "GET", "/v1/internal/sessions/"+to+"/files/"+r, nil, nil)
 	}
 }

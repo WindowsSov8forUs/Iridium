@@ -131,8 +131,11 @@ export function Reactions({ act }: { act: Act }) {
   if (!shown.length) return null;
   return (
     <div className="g-reveal relative" data-open={open && list.length ? "" : undefined}>
-      <div className="min-h-0 overflow-hidden">
-        <div className={cn("flex flex-wrap gap-1 pt-1", act.side === "left" && "pl-[46px]", act.side === "right" && "justify-end pr-[46px]")}>
+      {/* The clip the row slides open in reaches past the chips by their shadow (--picked-shadow:
+          7px aside, 11px down), given back in margins so nothing moves; it takes no press itself
+          (it lies over the next row's top). Cut at the chip's own edge before (kumo, 2026-12-04). */}
+      <div className="pointer-events-none -mx-2 -mb-3 min-h-0 overflow-hidden px-2 pb-3">
+        <div className={cn("flex flex-wrap gap-1 pt-1 *:pointer-events-auto", act.side === "left" && "pl-[46px]", act.side === "right" && "justify-end pr-[46px]")}>
           {shown.map((r) => (
             <Chip key={r.emoji} r={r} on={r.users.some(mine)} press={act.may && id ? () => toggle(act, id, r.emoji, r.users.some(mine)) : undefined} />
           ))}

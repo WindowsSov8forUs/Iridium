@@ -7,7 +7,7 @@
 // thoughts folded to a line.
 import { LongWords } from "./longwords";
 import { Forwards } from "./forwardcard";
-import { msgWords, splitForwards } from "./forward";
+import { fwdFileRefs, msgWords, splitForwards } from "./forward";
 import { linesOf } from "./channel/folds";
 import { Archive, ArchiveRestore, ArrowUpRight, BookOpen, Bot, BotMessageSquare, ChartColumn, ChevronRight, CircleStop, CircleX, Clock, CloudDownload, CloudUpload, Cpu, Earth, FileCode, FileDiff, FilePen, Files as FilesIcon, FileText, FlaskConical, FolderGit2, FolderOpen, Folders, FoldVertical, GitBranch, GitCommitHorizontal, GitPullRequest, Globe, Hammer, History, Hourglass, KeyRound, Laptop, Link2, List, ListChecks, LoaderCircle, LockKeyhole, MessageCircleQuestionMark, MessageSquarePlus, Monitor, MonitorSmartphone, MousePointerClick, Network, Package, PencilLine, Plug, Reply, RotateCcw, RotateCw, Search, Send, ServerCog, SlidersHorizontal, Smartphone, SquareTerminal, Terminal, Trash2, type LucideIcon, UserRound, Workflow as WorkflowIcon, Wrench, X } from "lucide-react";
 import { Copyable } from "./copyable";
@@ -612,7 +612,9 @@ export const Assistant = memo(function Assistant({ b, session, draft }: { b: Blo
   const end = seqs ? Math.max(seqs.end, Number(b.at) || 0) : 0;
   const text = names ? linkNicks(said, names, end) : said;
   // A file link's file shows where the words put it; the rest (file lines) under them.
-  const under = b.files?.filter((f) => !isLink(f)) ?? [];
+  // Those its forwards' messages carry are drawn in the forward.
+  const inside = fw.forwards.length ? fwdFileRefs(fw.forwards) : undefined;
+  const under = b.files?.filter((f) => !isLink(f) && !inside?.has(f.ref)) ?? [];
   // data-at: where a quote of it is gone to on a session's page (channel/jump.ts).
   return (
     <div data-at={b.at} ref={draft?.rise} className="flex min-w-0 flex-col items-start gap-2 pr-6">
@@ -621,7 +623,7 @@ export const Assistant = memo(function Assistant({ b, session, draft }: { b: Blo
       ) : (
         text && <Markdown text={text} className="w-full" session={session} files={b.files ?? undefined} />
       )}
-      {!draft?.live && <Forwards fs={fw.forwards} />}
+      {!draft?.live && <Forwards fs={fw.forwards} at={{ session, files: b.files ?? [] }} />}
       {!draft?.live && !!under.length && <Files session={session} files={under} />}
     </div>
   );

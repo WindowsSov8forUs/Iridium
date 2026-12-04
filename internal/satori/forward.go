@@ -16,6 +16,10 @@ const forwardHead = "[聊天记录]"
 // forwardText is forward e as an agent reads it: forwardHead, then a line per message, "who:
 // words", the words' further lines (a forward inside, too) set in by two spaces.
 func forwardText(e Element, ref func(e Element) string) string {
+	// A file of one of its messages: its name in brackets (the file itself is the message's).
+	if ref == nil {
+		ref = func(e Element) string { return "[" + cmp.Or(e.Attr("title"), e.Type) + "]" }
+	}
 	var b strings.Builder
 	b.WriteString(forwardHead + "\n")
 	for _, m := range e.Children {

@@ -52,7 +52,7 @@ import { around, goTo, seqEl } from "./jump";
 import { LazyRows } from "./lazyrows";
 import { PickPlates } from "./pickplates";
 import { Forwards, quoteText } from "../forwardcard";
-import { fwdMsgOf, msgWords, withForwards } from "../forward";
+import { fwdFileRefs, fwdMsgOf, msgWords, withForwards } from "../forward";
 import { clipOf, writeClip } from "../fwdclip";
 import { PickBar } from "./pickbar";
 import { pickable, stepPick, type Ends } from "./pickrange";
@@ -961,7 +961,9 @@ export const GroupView = memo(function GroupView({ g, channel, agents, who, reco
 function PersonLine({ m, a, bare, channel, who, call, may, quote, edit, quoted, old, jump }: { m: Msg; a: Extract<Msg["author"], { kind: "person" }>; bare: boolean; channel: string; who: Who; call: (nick: string) => void; may: boolean; quote?: (m: Msg) => void; edit?: (m: Msg) => void; quoted: (n: number) => { who: string; text: string } | undefined; old?: (m: Msg) => boolean; jump?: (n: number) => void }) {
   const by = who(a);
   const w = msgWords(m);
-  const body = [...m.files.map((f) => <Attached key={f.ref} session={channel} f={f} />), ...(w.forwards.length ? [<Forwards key="forwards" fs={w.forwards} right={by.mine} />] : [])];
+  // Its files; those its forwards' messages carry are drawn in the forward, not under it.
+  const inside = w.forwards.length ? fwdFileRefs(w.forwards) : undefined;
+  const body = [...m.files.filter((f) => !inside?.has(f.ref)).map((f) => <Attached key={f.ref} session={channel} f={f} />), ...(w.forwards.length ? [<Forwards key="forwards" fs={w.forwards} right={by.mine} at={{ session: channel, files: m.files }} />] : [])];
   const over = m.quote !== undefined ? <Quoted n={m.quote} q={quoted(m.quote)} channel={channel} jump={jump} /> : undefined;
   // An agent's words of another Iridium (docs/link.md): drawn as an agent's, written as they come.
   const far = !!m.far && !by.mine;
