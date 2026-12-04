@@ -11,7 +11,7 @@ import type { ChannelMessage } from "../src/api/client";
 import { boxed, edited, MARK } from "../src/chat/boxed";
 import { msgOf, type Msg } from "../src/chat/channel/lib";
 import { pickable, stepPick } from "../src/chat/channel/pickrange";
-import { dragPick, dragRange, headAt, onBlank, PICK_SEQ, seqAt, startsPick } from "../src/chat/channel/dragpick";
+import { headAt, onBlank, PICK_SEQ, pressPick, seqAt } from "../src/chat/channel/pickblank";
 import { Copyable } from "../src/chat/copyable";
 import { splitForwards } from "../src/chat/forward";
 import { ForwardCard } from "../src/chat/forwardcard";
@@ -243,16 +243,10 @@ describe("a forward, pressed", () => {
   });
 });
 
-describe("a drag from blank picks messages", () => {
-  test("a mouse's main button on blank starts one; on words, a key, by a finger, or another button, not", () => {
-    const mouse = { button: 0, pointerType: "mouse" };
-    expect(startsPick(mouse, true)).toBe(true);
-    expect(startsPick(mouse, false)).toBe(false);
-    expect(startsPick({ button: 0, pointerType: "touch" }, true)).toBe(false);
-    expect(startsPick({ button: 2, pointerType: "mouse" }, true)).toBe(false);
+describe("blank in the conversation", () => {
+  test("no letter under the press: blank; a link or a code block is not", () => {
     const p = document.createElement("p");
     p.innerHTML = "<a href='#'>x</a><pre>y</pre>";
-    // No letter under it (as laid out here): blank; a link or a code block is not.
     expect(onBlank(p, 1, 1)).toBe(true);
     expect(onBlank(p.querySelector("a")!, 1, 1)).toBe(false);
     expect(onBlank(p.querySelector("pre")!, 1, 1)).toBe(false);
@@ -264,14 +258,7 @@ describe("a drag from blank picks messages", () => {
     expect(seqAt(ms, 300)).toBe(5);
     expect(seqAt([], 3)).toBeUndefined();
   });
-  test("the range from where it started to where it is, the picked before kept; dragged back, it shrinks", () => {
-    const order = [1, 2, 4, 5, 8];
-    expect(dragRange(order, new Set(), 2, 5)).toEqual({ picked: new Set([2, 4, 5]), ends: { start: 2, end: 5 } });
-    expect(dragRange(order, new Set(), 2, 2)).toEqual({ picked: new Set([2]), ends: { start: 2, end: 2 } });
-    expect(dragRange(order, new Set([8]), 4, 1)).toEqual({ picked: new Set([1, 2, 4, 8]), ends: { start: 1, end: 4 } });
-    expect(dragRange(order, new Set(), 3, 5)).toBeNull();
-  });
-  test("drawn: pressed on blank and moved, the messages passed are picked; let go, the click after it eaten", () => {
+  test("drawn: a drag from blank picks nothing, picking or not; picking, a press on blank picks the one by it", () => {
     const scroller = document.createElement("div");
     const rows = [1, 2, 3].map((n) => {
       const el = document.createElement("div");
@@ -282,38 +269,37 @@ describe("a drag from blank picks messages", () => {
     });
     Object.defineProperty(scroller, "clientWidth", { value: 400 });
     document.body.append(scroller);
-    const set = vi.fn();
-    const stop = dragPick(scroller, { may: () => true, order: () => [1, 2, 3], picked: () => null, set, pane: () => ({ top: -1000, bottom: 1000 }) });
     const ev = (type: string, y: number, target: EventTarget = window) => target.dispatchEvent(new PointerEvent(type, { bubbles: true, pointerId: 1, pointerType: "mouse", button: 0, clientX: 300, clientY: y }));
-    ev("pointerdown", 60, rows[0]!);
-    ev("pointermove", 62);
-    expect(set).not.toHaveBeenCalled();
+    // Not picking: neither a drag nor a press on blank picks (kumo, 2026-12-04: a drag fell into 多选).
+    const toggle = vi.fn();
+    let picked: Set<number> | null = null;
+    const stop = pressPick(scroller, { may: () => true, order: () => [1, 2, 3], picked: () => picked, toggle });
+    ev("pointerdown", 45, scroller);
     ev("pointermove", 160);
-    expect(set).toHaveBeenLastCalledWith(new Set([1, 2, 3]), { start: 1, end: 3 });
-    ev("pointermove", 110);
-    expect(set).toHaveBeenLastCalledWith(new Set([1, 2]), { start: 1, end: 2 });
-    ev("pointerup", 110);
+    ev("pointerup", 160);
+    ev("pointerdown", 145, scroller);
+    ev("pointerup", 145);
+    expect(toggle).not.toHaveBeenCalled();
+    // A click after a drag is the page's own: not eaten.
     const clicked = vi.fn();
     rows[1]!.addEventListener("click", clicked);
     rows[1]!.click();
-    expect(clicked).not.toHaveBeenCalled();
-    // A press that does not move picks nothing.
-    set.mockClear();
-    ev("pointerdown", 60, rows[0]!);
+    expect(clicked).toHaveBeenCalled();
+    // Picking: a drag from blank still picks nothing.
+    picked = new Set([1]);
+    ev("pointerdown", 145, scroller);
+    ev("pointermove", 60);
     ev("pointerup", 60);
-    expect(set).not.toHaveBeenCalled();
-    stop();
-    // Picking, a press on blank in a message's own box is its own press (copyable.tsx): not
-    // toggled here too, which put it back (kumo, 2026-12-03); on blank outside any, the one by it.
-    const toggle = vi.fn();
-    const stop2 = dragPick(scroller, { may: () => true, order: () => [1, 2, 3], picked: () => new Set([1]), set, toggle, pane: () => ({ top: -1000, bottom: 1000 }) });
+    expect(toggle).not.toHaveBeenCalled();
+    // A press in a message's own box is its own press (copyable.tsx): not toggled here too, which
+    // put it back (kumo, 2026-12-03); on blank outside any, the one by it.
     ev("pointerdown", 110, rows[1]!);
     ev("pointerup", 110);
     expect(toggle).not.toHaveBeenCalled();
     ev("pointerdown", 145, scroller);
     ev("pointerup", 145);
     expect(toggle).toHaveBeenCalledWith(3);
-    stop2();
+    stop();
     scroller.remove();
   });
 });

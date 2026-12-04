@@ -19,7 +19,7 @@ import { caretAt, cn, lastTouched, own, useEver, useLongPress, useMedia, usePoin
 import { PickText, pickingText } from "./picktext";
 import { offerPickText } from "./picktext-lib";
 import { FIRE, swipeFires, swipeShift, swipeWay } from "./reply-lib";
-import { onBlank, PICK_SEQ } from "./channel/dragpick";
+import { onBlank, PICK_SEQ } from "./channel/pickblank";
 import type { Act } from "./react";
 
 /** What a channel's message has besides, once react.tsx is loaded. */

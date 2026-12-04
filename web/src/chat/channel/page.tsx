@@ -56,8 +56,7 @@ import { fwdMsgOf, msgWords, withForwards } from "../forward";
 import { clipOf, writeClip } from "../fwdclip";
 import { PickBar } from "./pickbar";
 import { pickable, stepPick, type Ends } from "./pickrange";
-import { dragPick } from "./dragpick";
-import { paneOf } from "../joystick";
+import { pressPick } from "./pickblank";
 import { mayAct, useMembers } from "./gate";
 import { NotJoined } from "./key";
 import { Face as ChannelFace, MemberFace } from "./face";
@@ -401,22 +400,16 @@ export function ChannelPage({ id, sheet = 0, bar, record }: { id: string; sheet?
     const foot = seqEl(scroller.current, e.end)?.getBoundingClientRect();
     return { ...(top?.height ? { start: top.top } : {}), ...(foot?.height ? { end: foot.bottom } : {}) };
   };
-  // A mouse's drag from blank in the conversation picks messages (dragpick.ts; kumo, 2026-12-03).
+  // While picking, a press on blank by a message picks it or puts it back (pickblank.ts).
   const mayNow = useRef(may);
   mayNow.current = may;
   useEffect(() => {
     const el = scroller.current;
     if (!el) return;
-    return dragPick(el, {
+    return pressPick(el, {
       may: () => mayNow.current,
       order: () => log.msgs.filter(pickable).map((m) => m.n),
       picked: () => pickNow.current.picked,
-      set: (p, e) => {
-        pickNow.current = { ...pickNow.current, picked: p, ends: e };
-        setPicked(p);
-        setEnds(e);
-      },
-      pane: () => paneOf(el, stack.current),
       toggle: (n) => pickValueRef.current?.toggle(n),
     });
     // Its scroller as it is drawn: none while the channel loads, so looked at again each time.
