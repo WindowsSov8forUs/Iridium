@@ -879,3 +879,21 @@ func TestPeopleGatheredNotRemoved(t *testing.T) {
 		t.Errorf("an app's all gone: %+v", ev)
 	}
 }
+
+// An agent as a Satori user: its name is what it is called by (its nick, Claude-1b31 till it
+// gives itself one), what it runs as in _data.runs, never in its name (kumo, 2026-12-04).
+func TestAgentUserName(t *testing.T) {
+	t.Parallel()
+	l := start(t)
+	ch := l.create(200, "web", api.NewSession{Agent: api.AgentClaude, Cwd: l.work, Text: "first"})
+	l.waitReply("web", ch, "ok: first")
+	var u satori.User
+	l.wantSat(200, "web", "user.get", map[string]any{"user_id": "agent:" + ch}, &u)
+	if u.Name == "" || u.Name != u.Nick || u.XData == nil || u.XData.Runs == "" || u.XData.Runs == u.Name {
+		t.Fatalf("the agent as a user: %+v %+v", u, u.XData)
+	}
+	l.want(200, "web", "PATCH", "/v1/internal/channels/"+ch+"/members/agent:"+ch, api.MemberPatch{Nick: ptr("tester")}, nil)
+	if l.wantSat(200, "web", "user.get", map[string]any{"user_id": "agent:" + ch}, &u); u.Name != "tester" || u.Nick != "tester" {
+		t.Fatalf("named: %+v", u)
+	}
+}

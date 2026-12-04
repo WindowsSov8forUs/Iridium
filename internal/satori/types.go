@@ -87,11 +87,18 @@ type Login struct {
 
 // User is an agent (is_bot) or someone who spoke: a login, an app, the host.
 type User struct {
-	ID     string `json:"id"`
-	Name   string `json:"name,omitempty"`
-	Nick   string `json:"nick,omitempty"`
-	Avatar string `json:"avatar,omitempty"`
-	IsBot  bool   `json:"is_bot,omitempty"`
+	ID     string    `json:"id"`
+	Name   string    `json:"name,omitempty"`
+	Nick   string    `json:"nick,omitempty"`
+	Avatar string    `json:"avatar,omitempty"`
+	IsBot  bool      `json:"is_bot,omitempty"`
+	XData  *UserData `json:"_data,omitempty"`
+}
+
+// UserData is what Iridium says of a user beside Satori's fields. Runs: an agent's, what it runs
+// as now (the harness, the model, the effort: "Opus 5.5 High"), never its name.
+type UserData struct {
+	Runs string `json:"runs,omitempty"`
 }
 
 // GuildMember is a member of a guild: an agent (its session's user, its nick), or a login of the

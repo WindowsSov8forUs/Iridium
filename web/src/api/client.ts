@@ -66,8 +66,11 @@ import type { Favorites, FavoritesPatch, MemberCard, Memory, Profile as Card, Pr
 import type { NewScript, Script, ScriptPatch, ScriptRun } from "./types.gen";
 import type { Approvals, GitHubBinding, GitHubDevice, GitHubDeviceState, GitHubList, GitHubPull, SetGitHub } from "./types.gen";
 
+/** A user as Satori says it: an agent's name and nick are what it is called by, what it runs as
+ *  (the model) in _data.runs (docs/satori.md). */
+export type SatoriUser = { id: string; name?: string; nick?: string; is_bot?: boolean; _data?: { runs?: string } };
 /** A message of a channel's log (Satori's message.list): id its number there. */
-export type ChannelMessage = { id: string; content: string; created_at?: number; user?: { id: string; name?: string; nick?: string; is_bot?: boolean }; _data?: { kind?: string; ask?: unknown; card?: string; event?: unknown; session?: string; block?: string; from?: number; to?: number; input?: string; device?: Device; script?: string; reactions?: ReactionSum[]; writing?: boolean; answer?: AskAnswer; asked?: Asked; edited?: number } };
+export type ChannelMessage = { id: string; content: string; created_at?: number; user?: SatoriUser; _data?: { kind?: string; ask?: unknown; card?: string; event?: unknown; session?: string; block?: string; from?: number; to?: number; input?: string; device?: Device; script?: string; reactions?: ReactionSum[]; writing?: boolean; answer?: AskAnswer; asked?: Asked; edited?: number } };
 /** How an ask was answered (channel.Answer): who, the option's id, what was chosen in words. */
 export type AskAnswer = { by?: string; name?: string; option?: string; label?: string; at: number };
 /** What an ask asked, kept past its close (channel.Asked). */
