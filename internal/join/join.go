@@ -318,7 +318,7 @@ func (o *Options) Run(ctx context.Context) error {
 		return fmt.Errorf("another %s runs here: %v", o.again(), err)
 	}
 	defer unlock()
-	told := false
+	told, up := false, false
 	for {
 		tok, err := o.token(ctx)
 		if err != nil {
@@ -331,10 +331,20 @@ func (o *Options) Run(ctx context.Context) error {
 			URL: wsURL(o.URL), Token: tok, State: o.stateDir(), Roots: o.Roots, Deny: []string{o.tokenDir()},
 			Agents: o.Agents, Shell: o.Shell, Program: o.program(), HTTPClient: o.HTTP, Logf: o.logf, IR: selfExe(),
 			Connected: func(name string) {
+				up = true
 				o.say("已连接 %s（%s）：关闭此窗口即断开", o.URL, name)
 				if !told {
 					told = true
 					o.say("%s", o.grants(ex))
+				}
+			},
+			// Said once as it drops (it dials again by itself, and says 已连接 when it is back):
+			// nothing was said, and the app's menu went on saying 已连接 of one long gone (kumo,
+			// 2026-12-04: connected here, offline at the server).
+			Disconnected: func(err error) {
+				if up {
+					up = false
+					o.say("已断开 %s：%v", o.URL, err)
 				}
 			},
 			Denied: o.denied, Ask: o.ask(), AskEach: o.AskEach, Widened: o.Widened,

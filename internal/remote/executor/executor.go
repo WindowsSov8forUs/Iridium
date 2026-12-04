@@ -99,6 +99,7 @@ type Executor struct {
 
 	mu    sync.Mutex
 	conn  *wire.Conn
+	up    *wire.Conn // conn, once its hello is answered
 	holds map[string]*holder
 	runs  map[string]*running // run's, by their ID
 	// shell and roots are what it has now: Options' widened by grants.
@@ -222,6 +223,9 @@ func (e *Executor) session(ctx context.Context) error {
 		if e.conn == c {
 			e.conn = nil
 		}
+		if e.up == c {
+			e.up = nil
+		}
 		for _, h := range e.holds {
 			h.untail(c)
 		}
@@ -230,11 +234,18 @@ func (e *Executor) session(ctx context.Context) error {
 	}()
 	var named wire.HelloReply
 	h := e.hello()
-	if err := c.Call(ctx, "hello", h, &named); err != nil {
+	// Not for ever: one dialed whose hello is never answered is dialed again.
+	hctx, cancel := context.WithTimeout(ctx, helloWait)
+	err = c.Call(hctx, "hello", h, &named)
+	cancel()
+	if err != nil {
 		c.Close()
 		<-done
 		return fmt.Errorf("hello: %w", err)
 	}
+	e.mu.Lock()
+	e.up = c
+	e.mu.Unlock()
 	if e.o.Connected != nil {
 		e.o.Connected(named.Name)
 	}
@@ -243,6 +254,10 @@ func (e *Executor) session(ctx context.Context) error {
 	}
 	return <-done
 }
+
+// helloWait is how long a hello's answer is waited for (the Iridium ends one that has said none
+// in 30 s; a var for tests).
+var helloWait = 40 * time.Second
 
 // rolesLook is how often a connection whose hello said no roles looks whether this computer's
 // own Iridium answers now (a var for tests).
@@ -1317,9 +1332,14 @@ func exitOf(ps *os.ProcessState, err error) wire.Exit {
 // Link is the connection to the Iridium as it is now: up or not, its last round trip (0 before
 // the first ping), for the desktop app's list (kumo, 2026-11-22: connection and its steadiness
 // are what matter of a join).
+// Up once the Iridium has answered its hello (it takes the computer for connected then), not
+// from the dial: one dialed and never answered was shown connected (kumo, 2026-12-04).
 func (e *Executor) Link() (up bool, rtt time.Duration) {
 	e.mu.Lock()
 	c := e.conn
+	if c != e.up {
+		c = nil
+	}
 	e.mu.Unlock()
 	if c == nil {
 		return false, 0

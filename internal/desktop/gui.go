@@ -1239,7 +1239,9 @@ func brief(line string) string {
 		return "配对码 " + code
 	case strings.Contains(line, "runs here"):
 		return "已由其他程序接入"
-	case strings.HasPrefix(line, "连接中"), strings.HasPrefix(line, "已断开"):
+	case strings.HasPrefix(line, "已断开"):
+		return "已断开" // its address and why are in the log
+	case strings.HasPrefix(line, "连接中"):
 		return line
 	case strings.Contains(line, "没开配对"):
 		return "未开配对"
