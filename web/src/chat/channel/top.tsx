@@ -10,11 +10,10 @@ import { Archive, Check, PencilLine, Plus, Users } from "lucide-react";
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { api } from "../../api/client";
 import type { Agent, ChannelMember, ChannelMembers, Login, Script, Viewer } from "../../api/types.gen";
-import { agentsQ, isComputer, useApps, useMachines, useMe, useManages } from "../../data";
+import { agentsQ, isComputer, useApps, useMe, useManages } from "../../data";
 import { t, useLang } from "../../i18n";
-import { useMachine } from "../../machines";
 import { prefetchRoles } from "../../roles";
-import { useCarried, useList, useSession } from "../../store";
+import { useCarried, useList } from "../../store";
 import { errText, toast } from "../../toast";
 import { change } from "../../pending";
 import { agentName, Avatar, cn, ServerFace, Tip, MenuPortal } from "../../ui";
@@ -110,15 +109,10 @@ export function TopRight({ id }: { id: string }) {
   useLang();
   const qc = useQueryClient();
   const list = useList();
-  // The first screen can arrive before the sidebar's list.
-  const row = useSession(id) ?? list?.find((x) => x.id === id);
-  const here = useMachine(row?.machine);
   const local = (useQuery(agentsQ).data ?? []).filter((a) => !a.missing).map((a) => a.agent);
-  const kinds = row?.machine ? (here?.online ? here.agents.map((a) => a.agent as Agent) : []) : local;
-  const machines = useMachines(!!row?.machine);
+  const kinds = local;
   const members = useMembers(id);
-  // The other computers' kinds too, where they would run (invite.tsx); its agents' own model
-  // menus too (members.tsx MemberItems: at their machine, none: here).
+  // Its agents' own model menus too (members.tsx MemberItems).
   // A guest adds no agent and no one, and sets no agent's model (docs/api.md "身份"):
   // nothing of that asked ahead, no + (hidden, not greyed).
   const full = useManages();
@@ -127,7 +121,6 @@ export function TopRight({ id }: { id: string }) {
     prefetchRoles();
     prefetchChoices(qc, kinds, { channel: id });
     for (const m of members?.members ?? []) if (m.session && m.agent) prefetchChoices(qc, [m.agent as Agent], { machine: list?.find((x) => x.id === m.session)?.machine || undefined });
-    for (const m of machines) if (m.online && m.id !== row?.machine) prefetchChoices(qc, m.agents.map((a) => a.agent as Agent), { machine: m.id });
   };
   // Again as a computer comes (kumo, 2026-12-01: its agents' models are asked of it the first time,
   // a while; asked once the page is idle, they are there as the + opens).
@@ -135,7 +128,7 @@ export function TopRight({ id }: { id: string }) {
   // asked of their agents there if not known (a probe; never for a page merely open).
   const intend = () => intendChoices(qc, kinds, { channel: id });
   const plusAhead = { onPointerEnter: () => (ahead(), intend()), onPointerDown: () => (ahead(), intend()), onFocus: () => (ahead(), intend()) };
-  const keyAhead = useAhead(ahead, [id, kinds.join(" "), members?.members.length, machines.map((m) => (m.online ? `${m.id}:${m.agents.map((a) => a.agent).join(",")}` : "")).join(" ")]);
+  const keyAhead = useAhead(ahead, [id, kinds.join(" "), members?.members.length]);
   // Who is looking, the one looking counted in from the first draw (kumo, 2026-11-26): as the page
   // comes back its own viewing is not told yet, the key not the bare icon meanwhile. Not the
   // host's own page: it is no one looking (server viewing).

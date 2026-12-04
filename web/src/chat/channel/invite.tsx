@@ -117,13 +117,12 @@ export function AddAgents({ id, wake, setWake, done, apps }: { id: string; wake:
   const own = (useSession(id) ?? row)?.machine ?? "";
   const machines = useMachines(true);
   const qc = useQueryClient();
-  const [picked, setPicked] = useState(own);
+  const [picked, setPicked] = useState("");
   const onApps = picked === APPS;
   const m = machines.find((x) => x.id === picked);
   // The tabs (kumo, 2026-11-25): Iridium's own first, then the apps (the people: 网页, the Bots),
   // then the other computers.
   const host = machines.find((x) => !x.id);
-  const others = machines.filter((x) => x.id);
   const waking = { wake, setWake };
   const info = useQuery(agentsQ).data;
   const local = info?.filter((a) => !a.missing).map((a) => a.agent) ?? [];
@@ -149,7 +148,7 @@ export function AddAgents({ id, wake, setWake, done, apps }: { id: string; wake:
   useEffect(() => roles.forEach((r) => r.avatar && figAhead({ key: r.id, src: r.avatar })), [roles]);
   return (
     <>
-      {(machines.length > 1 || apps) && (
+      {apps && (
         // As wide as the menu is without it: the row pages (PagedRow), it does not widen the menu.
         // Room round the keys for a picked one's hairline and shadow, which a scroller clips (kumo,
         // 2026-11-30): padded, and as much taken back outside.
@@ -166,12 +165,6 @@ export function AddAgents({ id, wake, setWake, done, apps }: { id: string; wake:
               <span className="max-w-32 truncate">{t("channel.app")}</span>
             </button>
           )}
-          {others.map((x) => (
-            <button key={x.id} type="button" disabled={!x.online} aria-pressed={x.id === picked} onClick={() => setPicked(x.id)} className={CHIP} {...ahead(() => x.online && intend(x))}>
-              <MachineFace m={x} size={14} />
-              <span className="max-w-32 truncate">{x.name}</span>
-            </button>
-          ))}
         </PagedRow>
       )}
       {/* The tab picked: the apps, or the roles of the computer picked (this Iridium's, or that
