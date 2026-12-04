@@ -1,0 +1,81 @@
+commit c804133c85189cd184bb84d516e6848db70db56e
+Author: kumoSleeping <zjr2992@outlook.com>
+Date:   Fri Dec 4 20:20:11 2026 +0900
+
+    An agent runs on Iridium's own computer alone: the code that ran one at another computer is gone
+
+    A computer that joins has files and command lines, nothing else (kumo,
+    2026-12-04). What only served agents there is removed:
+
+    - agent: SpawnOptions.Remote and the executor paths of each driver.
+    - session: remote spawn, transcript syncing, per-machine probes, presets,
+      start keys and quota; a session that ran at another computer stays listed
+      and readable, never started (ErrOtherComputer); a holder left of one is
+      stopped as its computer connects.
+    - hub: another computer's hello keeps run, grant and chunked writes only;
+      its events are not handled. The local door (DSH Desktop here) is as before.
+    - executor, join, desktop: no agents found, said or switched (--agents is
+      read from an old service's line and followed by nothing).
+    - server: PUT apps/{id}/agents, computers/{id}/{agent}/workspaces and sync,
+      attachments copied there, ?machine= of choices and quota refresh; a role
+      has no machine.
+    - web: the agent switches of a computer and of a pairing, a role's computer,
+      DSH workspaces in the @ list, quota by machine.
+
+    Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+
+ cmd/iridium/ircmd.go                               |   2 +-
+ cmd/iridium/run.go                                 |   8 +-
+ cmd/iridium/run_test.go                            |   4 +-
+ docs/api.md                                        |  12 +-
+ docs/exec.md                                       |   9 +-
+ ...256\276\350\256\241\350\247\204\350\214\203.md" |   4 +-
+ internal/agent/agent.go                            |  15 --
+ internal/agent/agy/agy.go                          |  24 +-
+ internal/agent/claude/claude.go                    |   5 +-
+ internal/agent/claude/claude_test.go               |  16 --
+ internal/agent/codex/codex_test.go                 |  19 --
+ internal/agent/codex/giveup_test.go                |   6 +-
+ internal/agent/dsh/dsh.go                          |  18 +-
+ internal/agent/dsh/inproc_test.go                  |  31 +--
+ internal/agent/launch.go                           |  44 +---
+ internal/agent/launch_test.go                      |  28 ---
+ internal/agent/pi/pi.go                            |   7 +-
+ internal/agent/pi/pi_test.go                       |  30 ---
+ internal/agents/agents.go                          | 207 +---------------
+ internal/agents/agents_test.go                     | 149 ------------
+ internal/api/api.go                                |  15 +-
+ internal/api/apps.go                               |  26 +-
+ internal/api/channels.go                           |  10 +-
+ internal/api/profile.go                            |   3 +-
+ internal/api/usage.go                              |   7 +-
+ internal/desktop/config.go                         |   5 +-
+ internal/desktop/gui.go                            |  47 +---
+ internal/desktop/joins.go                          |  31 +--
+ internal/desktop/main.go                           |   2 +-
+ internal/desktop/run.go                            |  29 +--
+ internal/desktop/runtime.go                        |   4 +-
+ internal/desktop/settings.go                       |   7 +-
+ internal/desktop/settings_test.go                  |   2 +-
+ internal/discover/remote.go                        |  65 -----
+ internal/harness/dsh/catalog.go                    |  30 +--
+ internal/harness/dsh/dsh.go                        |  15 --
+ internal/harness/dsh/image.go                      |  24 +-
+ internal/harness/dsh/image_test.go                 |   4 +-
+ internal/harness/dsh/keys_test.go                  |  12 +-
+ internal/harness/dsh/launch.go                     |  26 +-
+ internal/harness/dsh/manage.go                     |   9 +-
+ internal/harness/dsh/presets.go                    |  23 +-
+ internal/irhelp/api.txt                            |   5 +-
+ internal/join/agents.go                            | 167 -------------
+ internal/join/join.go                              |  29 +--
+ internal/join/join_test.go                         |  86 -------
+ internal/join/pair_test.go                         |   7 +-
+ internal/remote/executor/executor.go               |  89 ++-----
+ internal/remote/executor/grant.go                  |  12 +-
+ internal/remote/executor/grant_test.go             |  23 --
+ internal/remote/executor/noshell_test.go           |  33 +--
+ internal/remote/executor/secrets.go                |   8 +-
+ internal/remote/hub.go                             |  16 +-
+ internal/remote/run_test.go                        |   7 +-
+@0,23,main

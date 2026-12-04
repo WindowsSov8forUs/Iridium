@@ -1,0 +1,49 @@
+[?1049h[22;0;0t[>4;2m[?1h=[?2004h[1;24r[?12h[?12l[22;2t[22;1t[27m[23m[29m[m[H[2J[?25l[24;1H"/etc/passwd" [readonly] 27 lines, 1363 bytes[1;1Hroot:x:0:0:root:/root:/usr/bin/fish
+daemon:x:1:1:daemon:/usr/sbin:/usr/sbin/nologin
+bin:x:2:2:bin:/bin:/usr/sbin/nologin
+sys:x:3:3:sys:/dev:/usr/sbin/nologin
+sync:x:4:65534:sync:/bin:/bin/sync
+games:x:5:60:games:/usr/games:/usr/sbin/nologin
+man:x:6:12:man:/var/cache/man:/usr/sbin/nologin
+lp:x:7:7:lp:/var/spool/lpd:/usr/sbin/nologin
+mail:x:8:8:mail:/var/mail:/usr/sbin/nologin
+news:x:9:9:news:/var/spool/news:/usr/sbin/nologin
+uucp:x:10:10:uucp:/var/spool/uucp:/usr/sbin/nologin
+proxy:x:13:13:proxy:/bin:/usr/sbin/nologin
+www-data:x:33:33:www-data:/var/www:/usr/sbin/nologin
+backup:x:34:34:backup:/var/backups:/usr/sbin/nologin
+list:x:38:38:Mailing List Manager:/var/list:/usr/sbin/nologin
+irc:x:39:39:ircd:/run/ircd:/usr/sbin/nologin
+_apt:x:42:65534::/nonexistent:/usr/sbin/nologin
+nobody:x:65534:65534:nobody:/nonexistent:/usr/sbin/nologin
+systemd-network:x:998:998:systemd Network Management:/:/usr/sbin/nologin
+dhcpcd:x:100:65534:DHCP Client Daemon:/usr/lib/dhcpcd:/bin/false
+systemd-timesync:x:991:991:systemd Time Synchronization:/:/usr/sbin/nologin
+messagebus:x:990:990:System Message Bus:/nonexistent:/usr/sbin/nologin
+sshd:x:989:65534:sshd user:/run/sshd:/usr/sbin/nologin[1;1H[?25h[?4m[?25l[24;1H[K[24;1H:set nu[1;1H[38;5;130m      1 [mroot:x:0:0:root:/root:/usr/bin/fish
+[38;5;130m      2 [mdaemon:x:1:1:daemon:/usr/sbin:/usr/sbin/nologin
+[38;5;130m      3 [mbin:x:2:2:bin:/bin:/usr/sbin/nologin
+[38;5;130m      4 [msys:x:3:3:sys:/dev:/usr/sbin/nologin
+[38;5;130m      5 [msync:x:4:65534:sync:/bin:/bin/sync
+[38;5;130m      6 [mgames:x:5:60:games:/usr/games:/usr/sbin/nologin
+[38;5;130m      7 [mman:x:6:12:man:/var/cache/man:/usr/sbin/nologin
+[38;5;130m      8 [mlp:x:7:7:lp:/var/spool/lpd:/usr/sbin/nologin
+[38;5;130m      9 [mmail:x:8:8:mail:/var/mail:/usr/sbin/nologin
+[38;5;130m     10 [mnews:x:9:9:news:/var/spool/news:/usr/sbin/nologin
+[38;5;130m     11 [muucp:x:10:10:uucp:/var/spool/uucp:/usr/sbin/nologin
+[38;5;130m     12 [mproxy:x:13:13:proxy:/bin:/usr/sbin/nologin
+[38;5;130m     13 [mwww-data:x:33:33:www-data:/var/www:/usr/sbin/nologin
+[38;5;130m     14 [mbackup:x:34:34:backup:/var/backups:/usr/sbin/nologin
+[38;5;130m     15 [mlist:x:38:38:Mailing List Manager:/var/list:/usr/sbin/nologin
+[38;5;130m     16 [mirc:x:39:39:ircd:/run/ircd:/usr/sbin/nologin
+[38;5;130m     17 [m_apt:x:42:65534::/nonexistent:/usr/sbin/nologin
+[38;5;130m     18 [mnobody:x:65534:65534:nobody:/nonexistent:/usr/sbin/nologin
+[38;5;130m     19 [msystemd-network:x:998:998:systemd Network Management:/:/usr/sbin/nologin[20;1H[38;5;130m     20 [mdhcpcd:x:100:65534:DHCP Client Daemon:/usr/lib/dhcpcd:/bin/false
+[38;5;130m     21 [msystemd-timesync:x:991:991:systemd Time Synchronization:/:/usr/sbin/noloo[22;1Hgin[22;4H[K[23;1H[38;5;130m     22 [mmessagebus:x:990:990:System Message Bus:/nonexistent:/usr/sbin/nologin[1;9H[?25h[?25l[1;23r[1;1H[5M[1;24r[19;1H[38;5;130m     23 [msshd:x:989:65534:sshd user:/run/sshd:/usr/sbin/nologin
+[38;5;130m     24 [mrhodium:x:1000:1000::/home/rhodium:/usr/bin/fish
+[38;5;130m     25 [miridium:x:1001:1001:Iridium:/home/iridium:/usr/bin/fish
+[38;5;130m     26 [mir:x:1002:1002::/home/ir:/bin/bash
+[38;5;130m     27 [mnova:x:101:104::/var/lib/nova:/bin/bash[24;1H[K[23;9H[?25h[?25l
+[31mW10: Warning: Changing a readonly file[?2004l[>4;m[?2004h[>4;2m[1;23r[m[23;1H
+[1;24r[23;1H[38;5;130m     28 [mappended line[24;1H[K[23;21H[?25h[?25l
+:q![?2004l[>4;m[23;2t[23;1t[24;1H[K[24;1H[?2004l[?1l>[?1049l[23;0;0t[?25h[>4;m

@@ -59,7 +59,7 @@
 - `shell`（2026-11-10）：命令行开关，主人定，默认开（kumo，2026-11-18；此前默认关、`--shell` 才开，`--shell` 照收、不起作用），接入后在那台电脑的详情里关（应用里是“授权操作”下的开关）。开着：网页上的人（`$`）和这边 agent 的 `ir sh` 都能在那台机器上执行命令；关着：只启动自己的 agent，`hold.start` 的 `argv` 必须以某个 agent 的 `argv` 开头，否则报 `denied`，`run` 也报 `denied`。没有 `shell` 的旧执行端按旧的两个字段算：`shell = agentShell && !noShell`（旧的 `noShell` 只启动 agent，`agentShell` 让 agent 也能 `ir sh`）。新执行端两套都报，给旧 Iridium 看。dsh 插件仍报旧的两个。
 - `roots`（2026-11-17）：可访问的文件夹（那边的完整路径），有 `grant` 能力的执行端才报；不报为不知道。
 - `machineId`（2026-11-10）：这台电脑标识的哈希（Linux `/etc/machine-id`，Mac `IOPlatformUUID`，Windows `MachineGuid`；`sha256("iridium machine " + 标识)` 的前 16 字节，hex）。和这边自己的一样，就是主机上的应用：去掉它报的 agent（主机的 agent 只归主机），连接照收。环境变量 `IRIDIUM_MACHINE_ID` 换掉标识（测试、和主实例在同一台电脑的 ir-test 用；`none` 表示没有）。只防误操作，不防伪造。
-- `caps`（2026-11-09）：会讲的可选部分。`held`：`held.list`、`held.send`、`held.get`、`held.set` 和事件 `held.changed`（见“可选”）；`agent.prepare`：`agent.presets`、`agent.prepare`（2026-11-11，见“dsh 插件”）；`session.attach`：发事件 `session.attach`、收事件 `session.button`（见“挂元素”）。dsh 插件报这三项（`held` 在 dsh 有 `agents` 服务时）；没有的就没有这些功能，旧名（`dsh.*`、`held.features`）不再认。`run`（2026-11-10）：见“命令”；`ir join`、exec-mini 报，dsh 插件不报。
+- `caps`（2026-11-09）：会讲的可选部分。`held`：`held.list`、`held.send`、`held.get`、`held.set` 和事件 `held.changed`（见“可选”）；`agent.prepare`：`agent.presets`、`agent.prepare`（2026-11-11，见“dsh 插件”）；`session.attach`：发事件 `session.attach`、收事件 `session.button`（见“挂元素”）。dsh 插件报这三项（`held` 在 dsh 有 `agents` 服务时）；没有的就没有这些功能，旧名（`dsh.*`、`held.features`）不再认。`run`（2026-11-10）：见“命令”；`ir join`、exec-mini 报，dsh 插件不报。`term`（2026-12-04）：见“终端”；Linux、macOS 的执行端报，Windows 不报。
 
 **接入就是让这边能在那台机器上以那个账户运行程序。** `hold.start` 的 `argv` 由这边定，执行端不加限制（`shell` 关着时除外）；`roots` 只管文件读写，管不住进程。所以同不同意由那台机器的主人决定：装插件、跑 `ir join` 就是同意；不想让这边执行命令，就带 `--no-shell`；只开放部分文件夹，带 `--roots`。默认两样都不限（kumo，2026-11-18：这边和那台电脑是同一个人的，默认的限制只是添堵），凭据文件照旧不给（见“文件”）。
 
@@ -119,6 +119,27 @@ agent 的 `ir sh`：每条命令一个新进程，不经托管进程，不写文
 - 连接断了，执行端结束这条连接要的全部命令；这边告诉 `ir sh` 连接断了、命令已停。
 - 进程退出后它留在后台、还占着输出的（`x &`），2 秒后一起结束。
 - 这边：`POST /v1/internal/computers/{id}/shell` 带 `Accept: application/x-ndjson`，执行端有 `run` 时回 NDJSON 流（`api.ShellEvent`：`out`、`err`，最后一行 `done` 带 `exit`、`signal` 或 `error`）；没有 `run` 时回 `ShellStarted`，照旧轮询 `GET /v1/internal/shell/{run}`。`ir sh` 断开（`--timeout` 到了）就 `run.stop`。
+
+## 终端（可选，`term`，2026-12-04）
+
+一个伪终端里跑一个程序，归执行端：连接断了照跑，连回来接上（`docs/term.md`）。有 `term` 的电脑上 `ir sh` 走这里，不走 `run`。`shell` 关着一律 `denied`；关掉时已开的全部结束。
+
+| 请求 | 参数 → 回答 |
+|---|---|
+| `term.open` | `{term, line?, cwd?, cols, rows, agent?, meta?}` → `{}`：`term` 是这边定的编号；`line` 给了是 `/bin/sh -c line`，不给是登录 shell（`$SHELL -l`）；`agent` 为真时环境里加 `PAGER=cat` 等；`meta` 原样存着，`term.list` 里还回来（这边重启后靠它知道是谁开的）。开了就听它的事件 |
+| `term.in` | `{term, data}` → `{}`：键入的字节（base64） |
+| `term.resize` | `{term, cols, rows}` → `{}` |
+| `term.close` | `{term}` → `{}`：先挂断（SIGHUP），2 秒后还在就 KILL |
+| `term.attach` | `{term, from}` → `{}`：这条连接从此听它；先补发 `from` 之后还留着的输出，已结束的再补 `term.exit` |
+| `term.list` | → `{terms: [{term, line?, cwd?, cols, rows, agent?, meta?, started, base, end, exit?}]}`：那边的终端，结束的留十分钟；`base`、`end` 是还留着的输出的起止偏移 |
+
+| 事件 | 参数 |
+|---|---|
+| `term.out` | `{term, at, data}`：程序写的字节（base64，可能切在字符中间），`at` 是它在全部输出里的偏移 |
+| `term.exit` | `{term, code, signal?, error?}`，最后一条 |
+
+- 每个终端留最后 1 MB 输出；`term.attach` 的 `from` 比 `base` 小时从 `base` 补起，这边告诉网页中间缺了一段。
+- 执行端退出，它的终端全部结束。
 
 ## 文件（必需）
 

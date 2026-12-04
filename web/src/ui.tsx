@@ -209,7 +209,9 @@ function held(row: HTMLElement, from: { x: number; y: number }, id: number, onMo
 
 /** A key that takes something away for good: pressed once it turns red and its name becomes
  *  sure, only a second press does it (docs/前端设计规范.md "确认在原处"); left alone a moment, or the
- *  focus gone, it is as it was. No × anywhere: its sign is the caller's (a bin). */
+ *  focus gone, it is as it was. No × anywhere: its sign is the caller's (a bin). The red is said
+ *  over the key's own grey (text-err!): by the sheet's order alone the grey won, and the armed
+ *  key was never red. */
 export function SureKey({ label, sure, run, className, children }: { label: string; sure: string; run: () => void; className?: string; children: ReactNode }) {
   const [armed, setArmed] = useState(false);
   useEffect(() => {
@@ -218,7 +220,7 @@ export function SureKey({ label, sure, run, className, children }: { label: stri
     return () => clearTimeout(t);
   }, [armed]);
   return (
-    <IconKey label={armed ? sure : label} onClick={() => (armed ? (setArmed(false), run()) : setArmed(true))} onBlur={() => setArmed(false)} className={cn(className, armed && "g-picked text-err hover:text-err")}>
+    <IconKey label={armed ? sure : label} onClick={() => (armed ? (setArmed(false), run()) : setArmed(true))} onBlur={() => setArmed(false)} className={cn(className, armed && "g-picked text-err! hover:text-err!")}>
       {children}
     </IconKey>
   );

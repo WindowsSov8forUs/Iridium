@@ -19,7 +19,7 @@ const shUsage = `usage: ir sh <computer>[:<dir>] [--] <command line>
   the command line in a terminal of its own at that computer (host: Iridium's own; its name or
   id), in dir (else its home): what it wrote, as a person would see it, and its exit code as ir's.
   Still running when it goes quiet (it waits to be typed to, or takes long): its screen, a last
-  line with the terminal's ID, and exit code 3; it runs on, read and typed to by that ID:
+  line with the terminal's ID, and exit code 75; it runs on, read and typed to by that ID:
        ir sh <terminal>                   its screen, once it has ended or gone quiet
        ir sh <terminal> -- <text>         text typed into it, then Enter
        ir sh <terminal> --keys <key>...   keys typed: enter tab esc space backspace delete up down
@@ -28,7 +28,7 @@ const shUsage = `usage: ir sh <computer>[:<dir>] [--] <command line>
        ir sh <terminal> --stop            ended
        ir sh                              the terminals there are
   Typing is done only by one who has read the terminal as it is now: if it changed since (its
-  program wrote, somebody typed), nothing is typed, its screen is given, and the exit code is 4.
+  program wrote, somebody typed), nothing is typed, its screen is given, and the exit code is 77.
   --wait <seconds>: how long at most a call waits for it to end or go quiet (100).
 `
 
@@ -39,8 +39,8 @@ const cpUsage = `usage: ir cp <from> <to>
 
 // What ir sh exits with beside the command line's own code: it still runs; nothing was typed.
 const (
-	exitRunning = 3
-	exitRefused = 4
+	exitRunning = 75
+	exitRefused = 77
 )
 
 // cmdSh is ir sh.
@@ -52,8 +52,16 @@ func cmdSh(e *env, args []string) int {
 	if len(args) == 0 {
 		return shList(e)
 	}
-	at, rest := args[0], args[1:]
 	wait := 0
+	// --wait may come first too.
+	if len(args) >= 3 && args[0] == "--wait" {
+		n, err := strconv.Atoi(args[1])
+		if err != nil || n < 0 {
+			return e.failf("--wait takes seconds")
+		}
+		wait, args = n, args[2:]
+	}
+	at, rest := args[0], args[1:]
 	// Its own flags come before the --, or where there is none before anything else.
 	var mode string
 	var keys []string
@@ -167,6 +175,8 @@ func shList(e *env) int {
 		switch {
 		case t.Ended != 0 && t.Exit != nil:
 			state = "exit " + strconv.Itoa(*t.Exit)
+		case t.Ended != 0 && t.Signal != "":
+			state = "SIG" + t.Signal
 		case t.Ended != 0:
 			state = "ended"
 		}

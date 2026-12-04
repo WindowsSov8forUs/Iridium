@@ -26,6 +26,7 @@ import { api } from "../api/client";
 import type { Block, Device, FileRef, Result } from "../api/types.gen";
 import type { Sent } from "../chats";
 import { errText, toast } from "../toast";
+import { showTerm, termAhead, termNamed, termState, useTerms } from "../tty/open";
 import { t } from "../i18n";
 import { agentName, Avatar, Badge, cn, IconKey, Logo, own, PopSurface, tilde, Tip, titleOf, useEver, useLongPress, useMenuAt, PopoverPortal } from "../ui";
 import { useHome, useMachines } from "../data";
@@ -1142,6 +1143,23 @@ const Lead = ({ mark, dim, children }: { mark: string; dim?: boolean; children: 
   </div>
 );
 
+/** The key to the terminal an ir sh step names (the one it reads or types into, or the one its
+ *  answer says still runs), while that terminal is there: its window (tty/open.ts showTerm). */
+function TermKey({ command, answer }: { command: string; answer?: string }) {
+  const id = termNamed(command, answer);
+  const x = useTerms().find((it) => it.id === id);
+  if (!x) return null;
+  return (
+    <div className="mt-0.5 ml-[7px] flex pl-3 shadow-[inset_1px_0_0_var(--edge)]">
+      <button type="button" onPointerEnter={termAhead} onFocus={termAhead} onPointerDown={termAhead} onClick={() => showTerm(x.id)} className="g-press flex h-7 min-w-0 items-center gap-1.5 rounded-md px-2 text-xs text-ink-2 hover:g-picked hover:text-ink">
+        <SquareTerminal size={13} aria-hidden className="shrink-0" />
+        <span className="font-mono">{x.id}</span>
+        <span className={x.ended ? "text-ink-3" : ""}>{termState(x)}</span>
+      </button>
+    </div>
+  );
+}
+
 export function StepCard({ s, session }: { s: Step; session: string }) {
   const rawCmd = (() => {
     if (s.kind !== "tool" || !isShell(s.name)) return undefined;
@@ -1172,6 +1190,8 @@ export function StepCard({ s, session }: { s: Step; session: string }) {
           {/* The sessions it names by id, each a card going there (ir send, ir wait); not a list's
               many (ir ls): the sidebar has those. ir new's is under its line (Opened). */}
           {!newOfCall(s) && <NamedCards text={s.input ?? ""} also={s.result?.text} />}
+          {/* The terminal an ir sh names, while it is kept: its window (docs/term.md). */}
+          {rawCmd !== undefined && <TermKey command={rawCmd} answer={s.result?.text} />}
         </>
       )}
     </div>

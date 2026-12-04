@@ -1,0 +1,12 @@
+bash-5.2$ echo hello
+hello
+bash-5.2$ ls --color /
+bin   home            lib64       media  proc  srv  var
+boot  initrd.img      log         mnt    root  sys  vmlinuz
+dev   initrd.img.old  lost+found  opt    run   tmp  vmlinuz.old
+etc   lib             map         patch  sbin  usr
+bash-5.2$ echo hello
+hello
+bash-5.2$ exit
+exit
+@0,11,main

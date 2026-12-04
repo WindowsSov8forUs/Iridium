@@ -1,0 +1,4 @@
+中文测试：这是一段很长的中文文字，用来测试终端在第八十列附近折行的时候宽字符是怎么处理的，以及之后的内容是否对齐。
+abc
+aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+emoji 😀 ok é é 

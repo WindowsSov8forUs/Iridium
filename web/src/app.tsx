@@ -41,7 +41,8 @@ import { buildTree, flat, guestTree, FOLD_STEP, scratchKeys } from "./tree";
 import { usePlaces } from "./reorder";
 import { SESSION_DROP } from "./chat/refs";
 import { reloadAgain } from "./upgrade";
-import { cn, IrMark, kept, keep, params, PHONE, useMedia, useMinute, DialogPortal, MenuPortal } from "./ui";
+import { cn, IrMark, kept, keep, params, PHONE, useEver, useMedia, useMinute, DialogPortal, MenuPortal } from "./ui";
+import { loadTermWindow, termsQ, useShownTerm } from "./tty/open";
 import { watchUnread } from "./unread";
 import { tellRail } from "./railstatus";
 import { usePart } from "./crossfav";
@@ -93,6 +94,16 @@ function GameMount() {
     </Suspense>
   );
 }
+// A terminal's window (tty/window.tsx): loaded as one is first opened, xterm.js with it.
+const TermWindow = lazy(() => loadTermWindow() as Promise<{ default: ComponentType }>);
+function TermMount() {
+  const ever = useEver(!!useShownTerm());
+  return ever && (
+    <Suspense fallback={null}>
+      <TermWindow />
+    </Suspense>
+  );
+}
 const FileBrowserKey = part(() => import("./filebrowser-key").then((m) => m.FileBrowserKey));
 const FileBrowser = part(() => loadFileBrowser().then((m) => m.default));
 /** The page of the settings' dialog a route is: the settings, or one of their own pages. */
@@ -139,7 +150,7 @@ if (typeof document !== "undefined") document.addEventListener("visibilitychange
 opened.add(() => void queryClient.invalidateQueries({ queryKey: quotaQ.queryKey }));
 // The roles and the quota: a non-guest's (docs/api.md "身份"), not asked for a guest.
 const fullNow = () => manages(queryClient.getQueryData<Me>(["me"]));
-void settled().then(() => (fullNow() && (prefetchRoles(), void queryClient.prefetchQuery(quotaQ)), movesAhead(), void queryClient.prefetchQuery(agentsQ), void SettingsPage.load().catch(() => {}), void queryClient.prefetchQuery({ ...selfQ, staleTime: 30_000 })));
+void settled().then(() => (fullNow() && (prefetchRoles(), void queryClient.prefetchQuery(quotaQ)), movesAhead(), void queryClient.prefetchQuery(agentsQ), void SettingsPage.load().catch(() => {}), void queryClient.prefetchQuery({ ...selfQ, staleTime: 30_000 }), void queryClient.prefetchQuery(termsQ)));
 // This device's cookie kept fresh by its key (devicekey.ts), from the start: it lasts minutes.
 void import("./devicekey").then((m) => m.keepFresh());
 // The device's own cache: its worker, its sweeps (device/boot.ts), after the first screen.
@@ -468,6 +479,7 @@ export function App() {
         </Suspense>
       </FileBrowserHandle.Provider>
       <GameMount />
+      <TermMount />
     </main>
   );
 

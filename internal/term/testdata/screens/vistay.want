@@ -1,0 +1,22 @@
+      9 tcpmux          1/tcp                           # TCP port service multiplexer
+     10 echo            7/udp
+     11 discard         9/tcp           sink null
+     12 discard         9/udp           sink null
+     13 systat          11/tcp          users
+     14 daytime         13/tcp
+     15 daytime         13/udp
+     16 netstat         15/tcp
+     17 qotd            17/tcp          quote
+     18 chargen         19/tcp          ttytst source
+     19 chargen         19/udp          ttytst source
+     20 ftp-data        20/tcp
+     21 ftp             21/tcp
+     22 Session terminated, killing shell...
+     23 ssh             22/tcp                          # SSH Remote Login Protocol
+     24 telnet          23/tcp
+     25 smtp            25/tcp          mail
+     26 time            37/tcp          timserver
+     27 time            37/udp          timserver
+     28 whois           43/tcp          nicname
+@
+@44,14,alt

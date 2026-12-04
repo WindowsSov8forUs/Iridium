@@ -1,0 +1,80 @@
+[33mcommit c804133c85189cd184bb84d516e6848db70db56e[m
+Author: kumoSleeping <zjr2992@outlook.com>
+Date:   Fri Dec 4 20:20:11 2026 +0900
+
+    An agent runs on Iridium's own computer alone: the code that ran one at another computer is gone
+    
+    A computer that joins has files and command lines, nothing else (kumo,
+    2026-12-04). What only served agents there is removed:
+    
+    - agent: SpawnOptions.Remote and the executor paths of each driver.
+    - session: remote spawn, transcript syncing, per-machine probes, presets,
+      start keys and quota; a session that ran at another computer stays listed
+      and readable, never started (ErrOtherComputer); a holder left of one is
+      stopped as its computer connects.
+    - hub: another computer's hello keeps run, grant and chunked writes only;
+      its events are not handled. The local door (DSH Desktop here) is as before.
+    - executor, join, desktop: no agents found, said or switched (--agents is
+      read from an old service's line and followed by nothing).
+    - server: PUT apps/{id}/agents, computers/{id}/{agent}/workspaces and sync,
+      attachments copied there, ?machine= of choices and quota refresh; a role
+      has no machine.
+    - web: the agent switches of a computer and of a pairing, a role's computer,
+      DSH workspaces in the @ list, quota by machine.
+    
+    Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+
+ cmd/iridium/ircmd.go                               |   2 [32m+[m[31m-[m
+ cmd/iridium/run.go                                 |   8 [32m+[m[31m-[m
+ cmd/iridium/run_test.go                            |   4 [32m+[m[31m-[m
+ docs/api.md                                        |  12 [32m+[m[31m-[m
+ docs/exec.md                                       |   9 [32m+[m[31m-[m
+ ...256\276\350\256\241\350\247\204\350\214\203.md" |   4 [32m+[m[31m-[m
+ internal/agent/agent.go                            |  15 [31m--[m
+ internal/agent/agy/agy.go                          |  24 [32m+[m[31m-[m
+ internal/agent/claude/claude.go                    |   5 [32m+[m[31m-[m
+ internal/agent/claude/claude_test.go               |  16 [31m--[m
+ internal/agent/codex/codex_test.go                 |  19 [31m--[m
+ internal/agent/codex/giveup_test.go                |   6 [32m+[m[31m-[m
+ internal/agent/dsh/dsh.go                          |  18 [32m+[m[31m-[m
+ internal/agent/dsh/inproc_test.go                  |  31 [32m+[m[31m--[m
+ internal/agent/launch.go                           |  44 [32m+[m[31m---[m
+ internal/agent/launch_test.go                      |  28 [31m---[m
+ internal/agent/pi/pi.go                            |   7 [32m+[m[31m-[m
+ internal/agent/pi/pi_test.go                       |  30 [31m---[m
+ internal/agents/agents.go                          | 207 [32m+[m[31m---------------[m
+ internal/agents/agents_test.go                     | 149 [31m------------[m
+ internal/api/api.go                                |  15 [32m+[m[31m-[m
+ internal/api/apps.go                               |  26 [32m+[m[31m-[m
+ internal/api/channels.go                           |  10 [32m+[m[31m-[m
+ internal/api/profile.go                            |   3 [32m+[m[31m-[m
+ internal/api/usage.go                              |   7 [32m+[m[31m-[m
+ internal/desktop/config.go                         |   5 [32m+[m[31m-[m
+ internal/desktop/gui.go                            |  47 [32m+[m[31m---[m
+ internal/desktop/joins.go                          |  31 [32m+[m[31m--[m
+ internal/desktop/main.go                           |   2 [32m+[m[31m-[m
+ internal/desktop/run.go                            |  29 [32m+[m[31m--[m
+ internal/desktop/runtime.go                        |   4 [32m+[m[31m-[m
+ internal/desktop/settings.go                       |   7 [32m+[m[31m-[m
+ internal/desktop/settings_test.go                  |   2 [32m+[m[31m-[m
+ internal/discover/remote.go                        |  65 [31m-----[m
+ internal/harness/dsh/catalog.go                    |  30 [32m+[m[31m--[m
+ internal/harness/dsh/dsh.go                        |  15 [31m--[m
+ internal/harness/dsh/image.go                      |  24 [32m+[m[31m-[m
+ internal/harness/dsh/image_test.go                 |   4 [32m+[m[31m-[m
+ internal/harness/dsh/keys_test.go                  |  12 [32m+[m[31m-[m
+ internal/harness/dsh/launch.go                     |  26 [32m+[m[31m-[m
+ internal/harness/dsh/manage.go                     |   9 [32m+[m[31m-[m
+ internal/harness/dsh/presets.go                    |  23 [32m+[m[31m-[m
+ internal/irhelp/api.txt                            |   5 [32m+[m[31m-[m
+ internal/join/agents.go                            | 167 [31m-------------[m
+ internal/join/join.go                              |  29 [32m+[m[31m--[m
+ internal/join/join_test.go                         |  86 [31m-------[m
+ internal/join/pair_test.go                         |   7 [32m+[m[31m-[m
+ internal/remote/executor/executor.go               |  89 [32m++[m[31m-----[m
+ internal/remote/executor/grant.go                  |  12 [32m+[m[31m-[m
+ internal/remote/executor/grant_test.go             |  23 [31m--[m
+ internal/remote/executor/noshell_test.go           |  33 [32m+[m[31m--[m
+ internal/remote/executor/secrets.go                |   8 [32m+[m[31m-[m
+ internal/remote/hub.go                             |  16 [32m+[m[31m-[m
+ internal/remote/run_test.go                        |   7 [32m+[m[31m-[m

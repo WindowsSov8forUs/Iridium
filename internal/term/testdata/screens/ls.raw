@@ -1,0 +1,60 @@
+total 349080
+drwxr-xr-x  2 root root       36864 Nov 19 22:34 [0m[01;34m.[0m
+drwxr-xr-x 12 root root        4096 Sep 29 22:34 [01;34m..[0m
+lrwxrwxrwx  1 root root           6 Aug 25  2025 [01;36mThunar[0m -> thunar
+lrwxrwxrwx  1 root root           1 Nov  8  2025 [01;36mX11[0m -> .
+-rwxr-xr-x  1 root root     2917688 Jul  4 01:13 [01;32mXtigervnc[0m
+-rwxr-xr-x  1 root root     2131520 Sep  5 14:52 [01;32mXvfb[0m
+lrwxrwxrwx  1 root root          22 Jul  4 01:13 [01;36mXvnc[0m -> /etc/alternatives/Xvnc
+-rwxr-xr-x  1 root root       55720 Jun  5  2025 [01;32m[[0m
+lrwxrwxrwx  1 root root          31 Nov 10  2022 [01;36macorn[0m -> ../share/nodejs/acorn/bin/acorn
+lrwxrwxrwx  1 root root          26 Mar  4  2025 [01;36maddr2line[0m -> x86_64-linux-gnu-addr2line
+lrwxrwxrwx  1 root root          25 Oct 29 08:30 [01;36manimate[0m -> /etc/alternatives/animate
+lrwxrwxrwx  1 root root          29 Oct 29 08:30 [01;36manimate-im7[0m -> /etc/alternatives/animate-im7
+lrwxrwxrwx  1 root root          14 Oct 29 08:30 [01;36manimate-im7.q16[0m -> magick-im7.q16
+lrwxrwxrwx  1 root root           6 May  2  2025 [01;36mapropos[0m -> whatis
+-rwxr-xr-x  1 root root       18752 Jun 25  2025 [01;32mapt[0m
+-rwxr-xr-x  1 root root       92552 Jun 25  2025 [01;32mapt-cache[0m
+-rwxr-xr-x  1 root root       27016 Jun 25  2025 [01;32mapt-cdrom[0m
+-rwxr-xr-x  1 root root       31040 Jun 25  2025 [01;32mapt-config[0m
+lrwxrwxrwx  1 root root          29 Jun 25  2025 [01;36mapt-extracttemplates[0m -> /lib/apt/apt-extracttemplates
+-rwxr-xr-x  1 root root      301456 Jun 25  2025 [01;32mapt-ftparchive[0m
+-rwxr-xr-x  1 root root       59784 Jun 25  2025 [01;32mapt-get[0m
+-rwxr-xr-x  1 root root         230 Oct  7  2024 [01;32mapt-listchanges[0m
+-rwxr-xr-x  1 root root       63880 Jun 25  2025 [01;32mapt-mark[0m
+-rwxr-xr-x  1 root root       39240 Jun 25  2025 [01;32mapt-sortpkgs[0m
+lrwxrwxrwx  1 root root          19 Mar  4  2025 [01;36mar[0m -> x86_64-linux-gnu-ar
+lrwxrwxrwx  1 root root          45 May 27  2024 [01;36marborist[0m -> ../share/nodejs/@npmcli/arborist/bin/index.js
+-rwxr-xr-x  1 root root       43464 Jun  5  2025 [01;32march[0m
+lrwxrwxrwx  1 root root          19 Mar  4  2025 [01;36mas[0m -> x86_64-linux-gnu-as
+-rwxr-xr-x  1 root root       14800 Mar  9  2024 [01;32matobm[0m
+lrwxrwxrwx  1 root root          21 Feb  4  2025 [01;36mawk[0m -> /etc/alternatives/awk
+-rwxr-xr-x  1 root root       63944 Jun  5  2025 [01;32mb2sum[0m
+lrwxrwxrwx  1 root root          25 Feb 14  2025 [01;36mbabeljs[0m -> /etc/alternatives/babeljs
+lrwxrwxrwx  1 root root          39 Feb 14  2025 [01;36mbabeljs-7[0m -> ../share/nodejs/@babel/cli/bin/babel.js
+lrwxrwxrwx  1 root root          56 Feb 14  2025 [01;36mbabeljs-7-external-helpers[0m -> ../share/nodejs/@babel/cli/bin/babel-external-helpers.js
+lrwxrwxrwx  1 root root          45 Feb 14  2025 [01;36mbabeljs-7-node[0m -> ../share/nodejs/@babel/node/bin/babel-node.js
+lrwxrwxrwx  1 root root          49 Feb 14  2025 [01;36mbabeljs-7-parser[0m -> ../share/nodejs/@babel/parser/bin/babel-parser.js
+lrwxrwxrwx  1 root root          42 Feb 14  2025 [01;36mbabeljs-external-helpers[0m -> /etc/alternatives/babeljs-external-helpers
+lrwxrwxrwx  1 root root          30 Feb 14  2025 [01;36mbabeljs-node[0m -> /etc/alternatives/babeljs-node
+lrwxrwxrwx  1 root root          32 Feb 14  2025 [01;36mbabeljs-parser[0m -> /etc/alternatives/babeljs-parser
+-rwxr-xr-x  1 root root       47528 Jun  5  2025 [01;32mbase32[0m
+-rwxr-xr-x  1 root root       47528 Jun  5  2025 [01;32mbase64[0m
+-rwxr-xr-x  1 root root       43432 Jun  5  2025 [01;32mbasename[0m
+-rwxr-xr-x  1 root root       59816 Jun  5  2025 [01;32mbasenc[0m
+-rwxr-xr-x  1 root root     1298416 Jul 13 01:58 [01;32mbash[0m
+-rwxr-xr-x  1 root root        6944 Jul 13 01:58 [01;32mbashbug[0m
+-rwxr-xr-x  1 root root       43672 Sep 17  2024 [01;32mbdftopcf[0m
+-rwxr-xr-x  1 root root       14792 Sep 17  2024 [01;32mbdftruncate[0m
+-rwxr-xr-x  1 root root      109584 Mar  9  2024 [01;32mbitmap[0m
+-rwxr-xr-x  1 root root       43408 Aug  1 00:34 [01;32mbits[0m
+-rwxr-xr-x  1 root root       14760 Mar  9  2024 [01;32mbmtoa[0m
+lrwxrwxrwx  1 root root          35 Jun 16  2025 [01;36mbrowserslist[0m -> ../share/nodejs/browserslist/cli.js
+-rwxr-xr-x  1 root root       47744 Jan 10  2024 [01;32mbuildhash[0m
+lrwxrwxrwx  1 root root           5 Aug 20  2024 [01;36mbunzip2[0m -> bzip2
+-rwxr-xr-x  1 root root      100888 Apr 14  2026 [01;32mbusctl[0m
+-rwxr-xr-x  1 root root      826128 Jul 13 02:12 [01;32mbusybox[0m
+-rwxr-xr-x  1 root root       80248 Aug 26 20:04 [01;32mbwrap[0m
+lrwxrwxrwx  1 root root           5 Aug 20  2024 [01;36mbzcat[0m -> bzip2
+lrwxrwxrwx  1 root root           6 Aug 20  2024 [01;36mbzcmp[0m -> bzdiff
+-rwxr-xr-x  1 root root        2225 Aug 20  2024 [01;32mbzdiff[0m

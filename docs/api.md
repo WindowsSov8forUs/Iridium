@@ -197,7 +197,22 @@ Iridium 自己的接口都在 `/v1/internal/` 下：Satori 规范的 internal �
 - 进程照托管 agent 的方式起（本机的 `platform.Launcher`，别的机器经执行端），目录是托管目录下的 `sh-<id>`；结束 10 分钟后删。
 - 机器不在线：409；机器的主人关着命令行（`Machine.shell` 为假）：403 `no_shell`；目录不存在：422 `no_such_path`。
 
-agent 用 `ir sh <机器>[:目录] [--cwd 目录] [--timeout 2m] -- 命令`（`POST /v1/internal/computers/{id}/shell`，`{id}` 是机器 ID 或名字，`cwd` 省略为那边的家目录；没有这台机器 422 `no_such_machine`）：原样打出输出，退出码就是它的；超时停掉它，退出码 124。执行端有 `run` 时请求带 `Accept: application/x-ndjson`，回 `ShellEvent` 的 NDJSON 流，边跑边出（`docs/exec.md`“命令”）；没有时照旧回 `ShellStarted` 再轮询。只在主人开了 `shell` 的机器上能用（默认关；否则 403 `no_shell`）。`ir apps` 列出应用，带电脑的另列系统、连接、agent（关掉的标“关”）、能否 `ir sh`、家目录。系统提示里只有 `ir --help` 的一行。
+agent 用 `ir sh <电脑>[:目录] -- 命令`：2026-12-04 起在终端里跑（`docs/term.md`），不再走上面的路由；那台电脑开不了终端时（Windows、没有 `term` 的旧执行端）才退回 `POST /v1/internal/computers/{id}/shell`，跑到结束，不能中途输入。只在主人开了 `shell` 的电脑上能用（默认关；否则 403 `no_shell`）。
+
+终端的路由（应用和它的登录一概 403；别人电脑的终端按编号问是 422 `no_such_terminal`）：
+
+| 请求 | 正文 → 回答 | 说明 |
+|---|---|---|
+| `GET /v1/internal/terms` | → `Term[]` | 调用者用得了的终端，结束的留十分钟。有变化时 hub 键 `terms`（一个计数）加一 |
+| `POST /v1/internal/terms` | `{computer?, cwd?, cols?, rows?}` → `Term` | 人开一个登录 shell；`computer` 省略是 Iridium 自己这台。只给人 |
+| `POST /v1/internal/terms/run` | `{computer, line, cwd?, wait?}` → `TermScreen` | `computer` 是电脑的 ID 或名字，`host` 是 Iridium 自己这台。一条命令一个新终端，等它结束或安静下来（`wait` 秒，默认 100），回屏幕；还在跑时 `running: true` 带 `term` |
+| `GET /v1/internal/terms/{id}` | → `Term` | |
+| `GET /v1/internal/terms/{id}/screen?wait&full&now` | → `TermScreen` | 读屏幕（记下“读过”）；`full` 给全部，`now` 不等 |
+| `POST /v1/internal/terms/{id}/input` | `{text?, raw?, keys?, wait?}` → `TermScreen` | 输入 `text` 加回车（`raw` 为真不加），或按 `keys` 里的键。agent 没读过现在的样子时不输入，`refused: true` 带当前屏幕 |
+| `DELETE /v1/internal/terms/{id}` | → `{ok}` | 结束它 |
+| `GET /v1/internal/terms/{id}/ws?from=N` | WebSocket | 网页画终端用，只给人；帧见 `docs/term.md` |
+
+`ir apps` 列出应用，带电脑的另列系统、连接、agent（关掉的标“关”）、能否 `ir sh`、家目录。系统提示里只有 `ir --help` 的一行。
 
 ## 会话设置
 

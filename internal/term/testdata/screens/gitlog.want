@@ -1,0 +1,47 @@
+* 46c2d975 (HEAD -> relay) Terminals: a program in a pseudo-terminal at a computer, read by an agent as a screen, typed to only by one who has read it as it is
+* 513c768b The harness interfaces take no machine: an agent's channel speaks of this computer alone
+* c804133c An agent runs on Iridium's own computer alone: the code that ran one at another computer is gone
+* e3581061 A computer is a person's own: joined by a join code or the app's login, never by ir join; a terminal's ir logs in
+* da4f2ee4 Link: made by B's address alone, paired there by a code; its row, form and detail in 管理
+* 64c2082f A computer says when its connection to the Iridium drops, and is up only once its hello is answered
+* 9a5e8852 Web: a reaction's chip is not cut at its edge; picked messages' plate ends in the gap, not in the next bubble; a forward opens whole and carries its messages' files
+* 20c92911 Link: an agent's asks are cards at B, a question answered from there by the one who called it; approvals pop up only at the one whose turn raised them
+* 5177eb3d Link: an agent's words are written at B as they come, with their work, and may be stopped from there
+* 1aaf30fd The link's test makes B's app by the route, and names A's login by its own name
+* 431e4ac0 服务端连接 is called Link on the page and in the glossary (kumo, 2026-12-04)
+* a162ae04 Add panel: no other computer among its keys, agents are added on Iridium's own computer; nothing asked ahead of other computers
+* bfb3ca32 No agent is started at another computer: the tests of it gone, the others told so; pairing takes no agents; TestToDesktop by this computer's own door
+* 1a6f6008 Another computer's agents are not taken; the roles of a joined computer's own Iridium gone (iridium.roles, remoteRole)
+* 741c035e A computer is used by its owner alone: its files, folders and command lines for the owner's login and the agents of its turns, and the host
+* 8a5857a6 link.md: the page's own word for where B makes the TOKEN
+* d283b560 (link) Docs: link.md, the server connection; plan.md's "no nodes" superseded
+* 4b0eaf22 Server links: this Iridium dials out to another as an app and offers its agents there
+* 30c28a2b Satori: Follow, the event stream in process
+* c460eebf 应用 is called 服务端连接 on the page and in the glossary (kumo, 2026-12-04)
+* 9ac78adb Every app limited, by a fixed rule: only the channels whose people name it, no switch
+* e1057d2b ir-computer gone: its program, its builds in the release script and workflow, its own way to update
+* 22ca305f No 访客模式 of an app: the switch, its route and its column gone; an app and its logins are never guests
+* ed2e62ed Usage: the 来源 / 电脑 switch taken out again (kumo, 2026-12-04); the list is by source alone
+* 35340ad4 Quota: an account with a balance alone has no windows, not null; the usage by computer crashed on it
+*   4032d829 Merge branch 'relay-mark' into relay
+|\
+| * ff146cd4 (relay-mark) Migration 60 marks the copies kept before, and drops those of a session started for a channel
+| * b722641d What an agent said in another channel is marked in its own: no part of it to anyone that reads it
+* |   86b8bb77 Merge branch 'usage-web' into relay
+|\ \
+| * | 27f7e9bf (usage-web) Quota read when its bars are opened; a computer's quota on its detail and its usage; the usage by computer
+* | | ce1fd142 Work key: a subagent gone on with after it stopped is one row, its task matched by its id too
+| |/
+|/|
+* | ab2c339f self and here are gone whole: no alias, no refusal of their own, no word of them in help or docs
+* | 61a180fb sessions/self is taken as the caller's own session, said in no prompt or help; channel_id=self stays refused
+* | bb8d2302 Revert "self is the agent itself where only a session can be meant (internal/sessions/self/…); never a channel"
+* | dbae1203 relay.md: no self, an agent writes its own id
+* | 1c01564b self is the agent itself where only a session can be meant (internal/sessions/self/…); never a channel
+|/
+*   8d30008a Merge record-window: 查看会话 opens the record in a window
+|\
+| * eafa0578 (record-window) 查看会话 opens a session's record in a window over the page, not its page
+* | 0970cdda Usage: the computer a turn ran at and the channel it was for in its row (machine=, channel=, by=channel); usage counted to another (usage/reassign); a quota read on demand with no process running (quota/refresh)
+* | 834ac491 irhelp's test: channel.create's line as it reads now
+@0,23,main

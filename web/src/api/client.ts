@@ -59,6 +59,7 @@ import type {
 import type { AuthenticatorCode, AuthenticatorSetup, BindPasskey, Device, Devices, PasskeyCeremony, Passkeys, PasskeyDevice, ShellOutput, ShellRun, ShellStarted } from "./types.gen";
 import type { Agent, Quota, QuotaRefresh, SecretInfo, Secrets, SetSecret, Usage } from "./types.gen";
 import type { JoinCode, NewServerLink, ServerLink } from "./types.gen";
+import type { NewTerm, Term, TermScreen } from "./types.gen";
 import type { AgentChoices, Block, ChannelMembers, ChannelReads, Injection, ReadsDone, MemberPatch, NewMember } from "./types.gen";
 import type { Favorites, FavoritesPatch, MemberCard, Memory, Profile as Card, ProfilePatch, Self } from "./types.gen";
 import type { NewScript, Script, ScriptPatch, ScriptRun } from "./types.gen";
@@ -414,6 +415,12 @@ export const api = {
   shell: (id: string, line: string, cwd?: string) => write<ShellStarted>("POST", `${S(id)}/shell`, { line, ...(cwd ? { cwd } : {}) } satisfies ShellRun),
   shellRead: (run: string, from: number) => get<ShellOutput>(`/v1/internal/shell/${enc(run)}?from=${from}`),
   shellStop: (run: string) => write<{ ok: boolean }>("DELETE", `/v1/internal/shell/${enc(run)}`),
+  /** The terminals at the computers this login may run command lines at (docs/term.md). */
+  terms: () => get<Term[]>("/v1/internal/terms"),
+  /** A shell opened at a computer ("": Iridium's own), for the terminal's window. */
+  termNew: (p: NewTerm) => write<Term>("POST", "/v1/internal/terms", p),
+  /** A terminal's program ended. */
+  termStop: (id: string) => write<TermScreen>("DELETE", `/v1/internal/terms/${enc(id)}`),
   /** One of session id's asks answered by its card (docs/api.md "卡片"): an option, a choice per question, own words. */
   answer: (_id: string, a: CardAnswer) => sat<object>("internal/button", { id: a.card, option: a.option, choices: a.choices, words: a.words, message: a.message }),
   /** A button attached to a session's page pressed (its id "att:<session>:<from>:<id>"). */

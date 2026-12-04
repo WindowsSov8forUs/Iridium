@@ -1,0 +1,49 @@
+[?1049h[22;0;0t[24;1H[?1h=[4mLS[24m(1)                            User Commands                            [4mLS[24m(1)[m
+[m
+[1mNAME[0m[m
+       ls - list directory contents[m
+[m
+[1mSYNOPSIS[0m[m
+       [1mls [22m[[4mOPTION[24m]... [[4mFILE[24m]...[m
+[m
+[1mDESCRIPTION[0m[m
+       List  information  about  the  FILEs (the current directory by default).[m
+       Sort entries alphabetically if none of [1m-cftuvSUX [22mnor  [1m--sort  [22mis  speci‐[m
+       fied.[m
+[m
+       Mandatory arguments to long options are mandatory for short options too.[m
+[m
+       [1m-a[22m, [1m--all[0m[m
+              do not ignore entries starting with .[m
+[m
+       [1m-A[22m, [1m--almost-all[0m[m
+              do not list implied . and ..[m
+[m
+       [1m--author[0m[m
+              with [1m-l[22m, print the author of each file[m
+[7m Manual page ls(1) line 1 (press h for help or q to quit)[27m[K[K[m
+       [1m-b[22m, [1m--escape[0m[m
+              print C-style escapes for nongraphic characters[m
+[m
+       [1m--block-size[22m=[4mSIZE[0m[m
+              with   [1m-l[22m,   scale  sizes  by  SIZE  when  printing  them;  e.g.,[m
+              '--block-size=M'; see SIZE format below[m
+[m
+       [1m-B[22m, [1m--ignore-backups[0m[m
+              do not list implied entries ending with ~[m
+[m
+       [1m-c     [22mwith [1m-lt[22m: sort by, and show, ctime (time of last change  of  file[m
+              status information); with [1m-l[22m: show ctime and sort by name; other‐[m
+              wise: sort by ctime, newest first[m
+[m
+       [1m-C     [22mlist entries by columns[m
+[m
+       [1m--color[22m[=[4mWHEN[24m][m
+              color the output WHEN; more info below[m
+[m
+       [1m-d[22m, [1m--directory[0m[m
+              list directories themselves, not their contents[m
+[m
+[7m Manual page ls(1) line 24 (press h for help or q to quit)[27m[K[K       [1m-D[22m, [1m--dired[0m[m
+[7m Manual page ls(1) line 25 (press h for help or q to quit)[27m[K[K              generate output designed for Emacs' dired mode[m
+[7m Manual page ls(1) line 26 (press h for help or q to quit)[27m[K[K[?1l>[?1049l[23;0;0t

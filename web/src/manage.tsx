@@ -21,6 +21,7 @@ import { ConfirmCard, ConfirmIcon, confirmName, confirmTitle } from "./confirms"
 import { isPair } from "./confirmname";
 import { SecretsPane, secretsQ } from "./credentials";
 import { isComputer, manages as managesApps, useAgents, useApps, useMe, useSettings, useUpdate } from "./data";
+import { TermRows } from "./tty/rows";
 import { CacheRows } from "./device/page";
 import { AuthenticatorFold, AuthenticatorState, DevicesCount, DevicesFold, devicesQ } from "./devices";
 import { AddItemRow, Disc, ItemRow } from "./itemrow";
@@ -1277,6 +1278,8 @@ function ComputerDetail({ a, want = "" }: { a: App; want?: string }) {
           </section>
         </div>
       </div>
+      {/* Its terminals (docs/term.md): a shell opened where command lines run, by who may. */}
+      <TermRows computer={a.id} may={a.host ? managesApps(me) : !!m?.shell && a.online && m.os !== "windows" && (!!me?.host || (!!me?.login && a.owner?.id === me.login))} />
       <Block>
         {!a.host && m && (
           <Field label={t("manage.owner")}>

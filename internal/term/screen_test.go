@@ -1,6 +1,9 @@
 package term
 
 import (
+	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -125,4 +128,55 @@ func FuzzScreen(f *testing.F) {
 		_, _ = s.Write(in)
 		s.Lines()
 	})
+}
+
+// What real programs wrote to a terminal of 80 by 24 (testdata/screens/*.raw: ls, git, vi, less,
+// man, nano, bash, python, wide characters…), read as xterm.js reads it (*.want, made with
+// @xterm/headless 6.0.0: its lines, then the cursor and which screen): the page draws with
+// xterm.js, and an agent must be told the same.
+func TestScreenAsXterm(t *testing.T) {
+	raws, _ := filepath.Glob("testdata/screens/*.raw")
+	if len(raws) < 10 {
+		t.Fatalf("%d recordings", len(raws))
+	}
+	for _, f := range raws {
+		t.Run(strings.TrimSuffix(filepath.Base(f), ".raw"), func(t *testing.T) {
+			in, err := os.ReadFile(f)
+			if err != nil {
+				t.Fatal(err)
+			}
+			want, err := os.ReadFile(strings.TrimSuffix(f, ".raw") + ".want")
+			if err != nil {
+				t.Fatal(err)
+			}
+			// In pieces of every size, as it would come.
+			for _, piece := range []int{len(in), 1, 7, 4096} {
+				s := NewScreen(80, 24)
+				for i := 0; i < len(in); i += piece {
+					_, _ = s.Write(in[i:min(len(in), i+piece)])
+				}
+				which := "main"
+				if s.onAlt {
+					which = "alt"
+				}
+				got := text(s) + fmt.Sprintf("\n@%d,%d,%s\n", s.b.x, s.b.y, which)
+				if got == string(want) {
+					continue
+				}
+				gl, wl := strings.Split(got, "\n"), strings.Split(string(want), "\n")
+				for i := range max(len(gl), len(wl)) {
+					var g, w string
+					if i < len(gl) {
+						g = gl[i]
+					}
+					if i < len(wl) {
+						w = wl[i]
+					}
+					if g != w {
+						t.Fatalf("in pieces of %d, line %d of %d/%d:\n got %q\nwant %q", piece, i+1, len(gl), len(wl), g, w)
+					}
+				}
+			}
+		})
+	}
 }

@@ -1,0 +1,61 @@
+total 349080
+drwxr-xr-x  2 root root       36864 Nov 19 22:34 .
+drwxr-xr-x 12 root root        4096 Sep 29 22:34 ..
+lrwxrwxrwx  1 root root           6 Aug 25  2025 Thunar -> thunar
+lrwxrwxrwx  1 root root           1 Nov  8  2025 X11 -> .
+-rwxr-xr-x  1 root root     2917688 Jul  4 01:13 Xtigervnc
+-rwxr-xr-x  1 root root     2131520 Sep  5 14:52 Xvfb
+lrwxrwxrwx  1 root root          22 Jul  4 01:13 Xvnc -> /etc/alternatives/Xvnc
+-rwxr-xr-x  1 root root       55720 Jun  5  2025 [
+lrwxrwxrwx  1 root root          31 Nov 10  2022 acorn -> ../share/nodejs/acorn/bin/acorn
+lrwxrwxrwx  1 root root          26 Mar  4  2025 addr2line -> x86_64-linux-gnu-addr2line
+lrwxrwxrwx  1 root root          25 Oct 29 08:30 animate -> /etc/alternatives/animate
+lrwxrwxrwx  1 root root          29 Oct 29 08:30 animate-im7 -> /etc/alternatives/animate-im7
+lrwxrwxrwx  1 root root          14 Oct 29 08:30 animate-im7.q16 -> magick-im7.q16
+lrwxrwxrwx  1 root root           6 May  2  2025 apropos -> whatis
+-rwxr-xr-x  1 root root       18752 Jun 25  2025 apt
+-rwxr-xr-x  1 root root       92552 Jun 25  2025 apt-cache
+-rwxr-xr-x  1 root root       27016 Jun 25  2025 apt-cdrom
+-rwxr-xr-x  1 root root       31040 Jun 25  2025 apt-config
+lrwxrwxrwx  1 root root          29 Jun 25  2025 apt-extracttemplates -> /lib/apt/apt-extracttemplates
+-rwxr-xr-x  1 root root      301456 Jun 25  2025 apt-ftparchive
+-rwxr-xr-x  1 root root       59784 Jun 25  2025 apt-get
+-rwxr-xr-x  1 root root         230 Oct  7  2024 apt-listchanges
+-rwxr-xr-x  1 root root       63880 Jun 25  2025 apt-mark
+-rwxr-xr-x  1 root root       39240 Jun 25  2025 apt-sortpkgs
+lrwxrwxrwx  1 root root          19 Mar  4  2025 ar -> x86_64-linux-gnu-ar
+lrwxrwxrwx  1 root root          45 May 27  2024 arborist -> ../share/nodejs/@npmcli/arborist/bin/index.js
+-rwxr-xr-x  1 root root       43464 Jun  5  2025 arch
+lrwxrwxrwx  1 root root          19 Mar  4  2025 as -> x86_64-linux-gnu-as
+-rwxr-xr-x  1 root root       14800 Mar  9  2024 atobm
+lrwxrwxrwx  1 root root          21 Feb  4  2025 awk -> /etc/alternatives/awk
+-rwxr-xr-x  1 root root       63944 Jun  5  2025 b2sum
+lrwxrwxrwx  1 root root          25 Feb 14  2025 babeljs -> /etc/alternatives/babeljs
+lrwxrwxrwx  1 root root          39 Feb 14  2025 babeljs-7 -> ../share/nodejs/@babel/cli/bin/babel.js
+lrwxrwxrwx  1 root root          56 Feb 14  2025 babeljs-7-external-helpers -> ../share/nodejs/@babel/cli/bin/babel-external-helpers.js
+lrwxrwxrwx  1 root root          45 Feb 14  2025 babeljs-7-node -> ../share/nodejs/@babel/node/bin/babel-node.js
+lrwxrwxrwx  1 root root          49 Feb 14  2025 babeljs-7-parser -> ../share/nodejs/@babel/parser/bin/babel-parser.js
+lrwxrwxrwx  1 root root          42 Feb 14  2025 babeljs-external-helpers -> /etc/alternatives/babeljs-external-helpers
+lrwxrwxrwx  1 root root          30 Feb 14  2025 babeljs-node -> /etc/alternatives/babeljs-node
+lrwxrwxrwx  1 root root          32 Feb 14  2025 babeljs-parser -> /etc/alternatives/babeljs-parser
+-rwxr-xr-x  1 root root       47528 Jun  5  2025 base32
+-rwxr-xr-x  1 root root       47528 Jun  5  2025 base64
+-rwxr-xr-x  1 root root       43432 Jun  5  2025 basename
+-rwxr-xr-x  1 root root       59816 Jun  5  2025 basenc
+-rwxr-xr-x  1 root root     1298416 Jul 13 01:58 bash
+-rwxr-xr-x  1 root root        6944 Jul 13 01:58 bashbug
+-rwxr-xr-x  1 root root       43672 Sep 17  2024 bdftopcf
+-rwxr-xr-x  1 root root       14792 Sep 17  2024 bdftruncate
+-rwxr-xr-x  1 root root      109584 Mar  9  2024 bitmap
+-rwxr-xr-x  1 root root       43408 Aug  1 00:34 bits
+-rwxr-xr-x  1 root root       14760 Mar  9  2024 bmtoa
+lrwxrwxrwx  1 root root          35 Jun 16  2025 browserslist -> ../share/nodejs/browserslist/cli.js
+-rwxr-xr-x  1 root root       47744 Jan 10  2024 buildhash
+lrwxrwxrwx  1 root root           5 Aug 20  2024 bunzip2 -> bzip2
+-rwxr-xr-x  1 root root      100888 Apr 14  2026 busctl
+-rwxr-xr-x  1 root root      826128 Jul 13 02:12 busybox
+-rwxr-xr-x  1 root root       80248 Aug 26 20:04 bwrap
+lrwxrwxrwx  1 root root           5 Aug 20  2024 bzcat -> bzip2
+lrwxrwxrwx  1 root root           6 Aug 20  2024 bzcmp -> bzdiff
+-rwxr-xr-x  1 root root        2225 Aug 20  2024 bzdiff
+@0,23,main

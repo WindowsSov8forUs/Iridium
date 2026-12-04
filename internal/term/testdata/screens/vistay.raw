@@ -1,0 +1,79 @@
+[?1049h[22;0;0t[>4;2m[?1h=[?2004h[1;24r[?12h[?12l[22;2t[22;1t[27m[23m[29m[m[H[2J[?25l[24;1H"/etc/services" [readonly] 365 lines, 12990 bytes[1;1H# Network services, Internet style
+#
+# Updated from https://www.iana.org/assignments/service-names-port-numbers/servii[4;1Hce-names-port-numbers.xhtml .
+#
+# New ports will be added on request if they have been officially assigned
+# by IANA and used in the real-world or are needed by a debian package.
+# If you need a huge list of used numbers please install the nmap package.
+
+tcpmux[10C1/tcp[27C# TCP port service multiplexer
+echo[12C7/tcp
+echo[12C7/udp
+discard[9C9/tcp[11Csink null
+discard[9C9/udp[11Csink null
+systat[10C11/tcp[10Cusers
+daytime[9C13/tcp
+daytime[9C13/udp
+netstat[9C15/tcp
+qotd[12C17/tcp[10Cquote
+chargen[9C19/tcp[10Cttytst source
+chargen[9C19/udp[10Cttytst source
+ftp-data[8C20/tcp
+ftp[13C21/tcp[1;1H[?25h[?4m[?25l[24;1H[K[24;1H:set nu[1;1H[38;5;130m      1 [m# Network services, Internet style
+[38;5;130m      2 [m#
+[38;5;130m      3 [m# Updated from https://www.iana.org/assignments/service-names-port-numbee[4;1Hrs/service-names-port-numbers.xhtml .
+[38;5;130m      4 [m#
+[38;5;130m      5 [m# New ports will be added on request if they have been officially assignn[7;1Hed[7;3H[K[8;1H[38;5;130m      6 [m# by IANA and used in the real-world or are needed by a debian package.
+[38;5;130m      7 [m# If you need a huge list of used numbers please install the nmap packagg[10;1He.[10;3H[K[11;1H[38;5;130m      8 [m[11;17H[K[12;1H[38;5;130m      9 [mtcpmux          1/tcp[27C# TCP port service multii[13;1Hplexe[13;7H[K[14;1H[38;5;130m     10 [mecho            7/tcp[14;33H[K[15;1H[38;5;130m     11 [mecho            7/udp[15;33H[K[16;1H[38;5;130m     12 [mdiscard         9/tcp[11Csink null
+[38;5;130m     13 [mdiscard         9/udp[11Csink null
+[38;5;130m     14 [msystat          11/tcp[10Cusers
+[38;5;130m     15 [mdaytime         13/tcp[19;33H[K[20;1H[38;5;130m     16 [mdaytime         13/udp[20;33H[K[21;1H[38;5;130m     17 [mnetstat         15/tcp[21;33H[K[22;1H[38;5;130m     18 [mqotd            17/tcp[10Cquote
+[38;5;130m     19 [mchargen         19/tcp[10Cttytst source[1;9H[?25h[14;9H[?25l[24;1H[31mW10: Warning: Changing a readonly file[m
+[97m[41mE325: ATTENTION[m
+Found a swap file by the name "/var/tmp/services.swp"
+[10Cowned by: iridium   dated: Fri Dec 04 20:57:03 2026
+[9Cfile name: /etc/services
+[10Cmodified: YES
+[9Cuser name: iridium   host name: Kumo-2
+[8Cprocess ID: 274510
+While opening file "/etc/services"
+[13Cdated: Sun Mar 16 07:55:22 2025
+
+(1) Another program may be editing the same file.  If this is the case,
+    be careful not to end up with two different instances of the same
+    file when making changes.  Quit, or continue with caution.
+(2) An edit session for this file crashed.
+    If this is the case, use ":recover" or "vim -r /etc/services"
+    to recover the changes (see ":help recovery").
+    If you did this already, delete the swap file "/var/tmp/services.swp"
+    to avoid this message.
+
+[32mPress ENTER or type command to continue[?25h[27m[23m[29m[m[H[2J[?25l[1;1H[38;5;130m      1 [m# Network services, Internet style
+[38;5;130m      2 [m#
+[38;5;130m      3 [m# Updated from https://www.iana.org/assignments/service-names-port-numbee[4;1Hrs/service-names-port-numbers.xhtml .
+[38;5;130m      4 [m#
+[38;5;130m      5 [m# New ports will be added on request if they have been officially assignn[7;1Hed
+[38;5;130m      6 [m# by IANA and used in the real-world or are needed by a debian package.
+[38;5;130m      7 [m# If you need a huge list of used numbers please install the nmap packagg[10;1He.
+[38;5;130m      8 
+      9 [mtcpmux[10C1/tcp[27C# TCP port service multii[13;1Hplexer
+[38;5;130m     10 [mecho[12C7/udp
+[38;5;130m     11 [mdiscard[9C9/tcp[11Csink null
+[38;5;130m     12 [mdiscard[9C9/udp[11Csink null
+[38;5;130m     13 [msystat[10C11/tcp[10Cusers
+[38;5;130m     14 [mdaytime[9C13/tcp
+[38;5;130m     15 [mdaytime[9C13/udp
+[38;5;130m     16 [mnetstat[9C15/tcp
+[38;5;130m     17 [mqotd[12C17/tcp[10Cquote
+[38;5;130m     18 [mchargen[9C19/tcp[10Cttytst source
+[38;5;130m     19 [mchargen[9C19/udp[10Cttytst source[14;9H[?25h[?25l[1;23r[1;1H[11M[1;24r[13;1H[38;5;130m     20 [mftp-data[8C20/tcp
+[38;5;130m     21 [mftp[13C21/tcp
+[38;5;130m     22 [mfsp[13C21/udp[10Cfspd
+[38;5;130m     23 [mssh[13C22/tcp[26C# SSH Remote Login Protoo[17;1Hcol
+[38;5;130m     24 [mtelnet[10C23/tcp
+[38;5;130m     25 [msmtp[12C25/tcp[10Cmail
+[38;5;130m     26 [mtime[12C37/tcp[10Ctimserver
+[38;5;130m     27 [mtime[12C37/udp[10Ctimserver
+[38;5;130m     28 [mwhois[11C43/tcp[10Cnicname
+[38;5;130m     29 [mtacacs[10C49/tcp[26C# Login Host Protocol (T[23;1H[94m@                                                                               [14;9H[?25h
+Session terminated, killing shell...
