@@ -16,10 +16,11 @@ import (
 	"github.com/kumoSleeping/iridium/internal/remote/wire"
 )
 
-// A computer with agents pairs; what an older one wants (2026-11-30: no permissions) is read and
-// dropped. Its agents are on till turned off in its page; one turned off is marked in the list and
-// not started there. One on the host carries none. A bot allowed is a guest, as every app is.
-func TestAgentsOffAndHomeScope(t *testing.T) {
+// A computer pairs: the agents it says it has are not taken (kumo, 2026-12-04: an agent is its
+// own Iridium's to drive), in its card, in its hello, and none is started there; what an older
+// one wants (2026-11-30: no permissions) is read and dropped. One on the host is said to be, its
+// home Iridium's or not. A bot allowed is a guest, as every app is.
+func TestComputerCarriesNoAgents(t *testing.T) {
 	t.Parallel()
 	l := startWith(t, func(s *Server, _ config.Config, _ string) {
 		s.Remote = &remote.Hub{Self: "host-hash"}
@@ -39,16 +40,15 @@ func TestAgentsOffAndHomeScope(t *testing.T) {
 	if nd.Pair == nil || nd.Pair.Wants != nil {
 		t.Fatalf("what it wants dropped: %+v", nd.Pair)
 	}
-	// Allowed by another name, dsh off from the start.
-	l.want(200, "socket", "POST", "/v1/internal/needs/"+nd.ID, api.NeedAnswer{Allow: true, Name: "lab-pc", AgentsOff: []string{"dsh"}}, nil)
+	if len(nd.Pair.Agents) != 0 {
+		t.Fatalf("the agents it says it has, taken: %+v", nd.Pair.Agents)
+	}
+	// Allowed by another name.
+	l.want(200, "socket", "POST", "/v1/internal/needs/"+nd.ID, api.NeedAnswer{Allow: true, Name: "lab-pc"}, nil)
 	var as api.Apps
 	l.want(200, "socket", "GET", "/v1/internal/apps", nil, &as)
-	i := slices.IndexFunc(as.Apps, func(a api.App) bool { return a.Name == "lab-pc" })
-	if i < 0 {
+	if i := slices.IndexFunc(as.Apps, func(a api.App) bool { return a.Name == "lab-pc" }); i < 0 {
 		t.Fatalf("the computer listed: %+v", as.Apps)
-	}
-	if off, _ := l.s.st.AgentsOff(as.Apps[i].ID); !slices.Equal(off, []string{"dsh"}) {
-		t.Fatalf("turned off as allowed: %v", off)
 	}
 	// On the host: no agents; said to be on Iridium's machine, its home another user's or Iridium's.
 	_, nd = ask(api.PairRequest{Name: "here", OS: "linux", Home: "/nonexistent/other", MachineID: "host-hash", Agents: dsh})
@@ -78,7 +78,7 @@ func TestAgentsOffAndHomeScope(t *testing.T) {
 		t.Fatalf("the bot a guest: %d %+v", code, bot)
 	}
 
-	// An executor connects: its agents listed, dsh marked off.
+	// An executor connects saying it has dsh: not taken, none listed.
 	app := l.newApp("box")
 	exe, err := executor.New(executor.Options{URL: "ws" + strings.TrimPrefix(l.base, "http") + "/v1/internal/exec", Token: app.Token, State: t.TempDir(), Logf: t.Logf,
 		Agents: []wire.AgentInfo{{Agent: "dsh", Version: "0.2.2", Argv: []string{"node", "bin.js"}}}})
@@ -104,8 +104,8 @@ func TestAgentsOffAndHomeScope(t *testing.T) {
 			}
 		}
 	}
-	if c := box(); len(c.Agents) != 1 || c.Agents[0].Off {
-		t.Fatalf("on at first: %+v", c.Agents)
+	if c := box(); len(c.Agents) != 0 {
+		t.Fatalf("another computer's agents taken: %+v", c.Agents)
 	}
 	// One on Iridium's machine (its hello says so), with Iridium's home: on the host, as its user;
 	// box, of no machine said, neither.
@@ -130,28 +130,9 @@ func TestAgentsOffAndHomeScope(t *testing.T) {
 			t.Fatalf("on the host: %+v", as.Apps)
 		}
 	}
-	// Only who approves turns it off: not an agent, not an app.
-	l.want(403, "agent", "PUT", "/v1/internal/apps/box/agents", api.AppAgents{Off: []string{"dsh"}}, nil)
-	l.want(403, app.Token, "PUT", "/v1/internal/apps/box/agents", api.AppAgents{Off: []string{"dsh"}}, nil)
-	l.want(422, "socket", "PUT", "/v1/internal/apps/nope/agents", api.AppAgents{Off: []string{"dsh"}}, nil)
-	var got api.AppAgents
-	l.want(200, "socket", "PUT", "/v1/internal/apps/box/agents", api.AppAgents{Off: []string{"dsh", "dsh", " "}}, &got)
-	if !slices.Equal(got.Off, []string{"dsh"}) {
-		t.Fatalf("set: %+v", got)
-	}
-	if c := box(); !c.Agents[0].Off {
-		t.Fatalf("marked off: %+v", c.Agents)
-	}
+	// None is started there.
 	var e api.Error
-	if l.wantSat(403, "socket", "channel.create", createBody(api.NewSession{Agent: api.AgentDsh, Machine: "box", Cwd: "/"}), &e); !strings.Contains(e.Message, "turned off") {
-		t.Fatalf("started though off: %+v", e)
-	}
-	// On again: no longer refused for being off.
-	l.want(200, "socket", "PUT", "/v1/internal/apps/box/agents", api.AppAgents{Off: nil}, nil)
-	if c := box(); c.Agents[0].Off {
-		t.Fatalf("on again: %+v", c.Agents)
-	}
-	if code := l.sat("socket", "channel.create", createBody(api.NewSession{Agent: api.AgentDsh, Machine: "box", Cwd: "/"}), nil); code == 403 {
-		t.Fatal("refused once on again")
+	if code := l.sat("socket", "channel.create", createBody(api.NewSession{Agent: api.AgentDsh, Machine: "box", Cwd: "/"}), &e); code == 200 || !strings.Contains(e.Message, "own computer") {
+		t.Fatalf("started at another computer: %d %+v", code, e)
 	}
 }

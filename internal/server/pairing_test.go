@@ -167,7 +167,7 @@ func TestExecPair(t *testing.T) {
 	}
 	cf := l.pending()
 	if cf.Kind != api.NeedAppUpdate || cf.Code != p.Code || cf.App == nil || cf.App.ID != old.App.ID || cf.Pair == nil || cf.Pair.Type != "computer" ||
-		cf.Pair.OS != "windows" || cf.Pair.Agents[0].Version != "0.2.2" || cf.Pair.Shell == nil || !*cf.Pair.Shell || cf.Pair.AgentShell {
+		cf.Pair.OS != "windows" || len(cf.Pair.Agents) != 0 || cf.Pair.Shell == nil || !*cf.Pair.Shell || cf.Pair.AgentShell {
 		t.Fatalf("the card: %+v %+v", cf, cf.Pair)
 	}
 	// An agent may not answer; the person at the host allows it, by a free name.
@@ -239,7 +239,7 @@ func TestExecPair(t *testing.T) {
 		}
 	}
 	m := machine(true)
-	if c := m.Computer; m.Name != "home-pc-2" || c.OS != "linux" && c.OS != "darwin" || len(c.Agents) != 2 || c.Agents[0].Agent != "dsh" || c.Agents[1].Agent != "claude" || c.Home == "" || c.SeenAt == 0 {
+	if c := m.Computer; m.Name != "home-pc-2" || c.OS != "linux" && c.OS != "darwin" || len(c.Agents) != 0 || c.Home == "" || c.SeenAt == 0 {
 		t.Fatalf("the machine: %+v %+v", m, c)
 	}
 	// An app (limited: it shares no channel with it) does not see it in the list.

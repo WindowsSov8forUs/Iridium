@@ -116,14 +116,13 @@ func TestJoin(t *testing.T) {
 		l.want(200, "socket", "GET", "/v1/internal/needs", nil, &cs)
 	}
 	cf := cs.Pending[0]
-	if cf.Kind != api.NeedAppJoin || cf.Pair == nil || cf.Pair.Type != "computer" || cf.Pair.Agents[0].Agent != "dsh" || cf.Pair.Agents[0].Version != "0.2.2" ||
+	if cf.Kind != api.NeedAppJoin || cf.Pair == nil || cf.Pair.Type != "computer" || len(cf.Pair.Agents) != 0 ||
 		!strings.Contains(out.String(), "配对码 "+cf.Code+"：") {
 		t.Fatalf("the card %+v %+v; it said:\n%s", cf, cf.Pair, out.String())
 	}
 	l.want(200, "socket", "POST", "/v1/internal/needs/"+cf.ID, api.NeedAnswer{Allow: true}, nil)
 	hi := online()
-	if len(hi.Agents) != 1 || hi.Agents[0].Agent != "dsh" || hi.Agents[0].Version != "0.2.2" || hi.Agents[0].Scope == "" ||
-		!strings.HasPrefix(hi.Program, "iridium ") || hi.Scratch == "" {
+	if len(hi.Agents) != 0 || !strings.HasPrefix(hi.Program, "iridium ") || hi.Scratch == "" {
 		t.Fatalf("hello: %+v", hi)
 	}
 	tokFile := filepath.Join(o.Base, "tokens", strings.NewReplacer(":", "-").Replace(strings.TrimPrefix(l.base, "http://")))

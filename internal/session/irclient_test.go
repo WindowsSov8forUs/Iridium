@@ -104,10 +104,12 @@ func TestSessionToken(t *testing.T) {
 	}
 }
 
-// desktopFinder stands in for discovery: one dsh session at m1, open in DSH Desktop there.
+// desktopFinder stands in for discovery: one dsh session open in DSH Desktop, at m1, or (here)
+// on this computer.
 type desktopFinder struct {
-	id  string
-	cwd string
+	id   string
+	cwd  string
+	here bool
 }
 
 func (f desktopFinder) Sessions(context.Context) ([]api.Session, error) { return nil, nil }
@@ -120,10 +122,15 @@ func (f desktopFinder) Found(id string) (api.Session, *transcript.File, bool) {
 	if cwd == "" {
 		cwd = `C:\w`
 	}
-	return api.Session{ID: id, Agent: api.AgentDsh, Machine: "m1", Status: api.StatusElsewhere, Live: true, Cwd: cwd}, nil, true
+	machine := "m1"
+	if f.here {
+		machine = ""
+	}
+	return api.Session{ID: id, Agent: api.AgentDsh, Machine: machine, Status: api.StatusElsewhere, Live: true, Cwd: cwd}, nil, true
 }
 
-// A dsh session on a remote Desktop speaking dsh.inproc runs through an @dsh-desktop hold (no
+// A dsh session of this computer's DSH Desktop, whose plugin is connected by this computer's own
+// door (ServeLocal) speaking dsh.inproc, runs through an @dsh-desktop hold (no
 // held.send forwarding, no --profile sdk or --patch files): the fake inproc handler receives the
 // @dsh-desktop argv directly.
 func TestToDesktop(t *testing.T) {
@@ -134,8 +141,8 @@ func TestToDesktop(t *testing.T) {
 	const id = "dddddddd-dddd-4ddd-8ddd-dddddddddddd"
 	there := t.TempDir()
 	hub := &remote.Hub{Logf: t.Logf}
-	r := newRig(t, func(_ *config.Config, o *Options) { o.Remote = hub; o.Discovery = desktopFinder{id: id, cwd: there} })
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) { hub.Serve(w, req, "m1", "pc") }))
+	r := newRig(t, func(_ *config.Config, o *Options) { o.Remote = hub; o.Discovery = desktopFinder{id: id, cwd: there, here: true} })
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) { hub.ServeLocal(w, req, "m1", "pc") }))
 	t.Cleanup(srv.Close)
 	desktop := filepath.Join(there, "desktop")
 	os.MkdirAll(desktop, 0o700)

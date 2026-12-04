@@ -21,7 +21,7 @@ import (
 // list; asked counts the times.
 func fakeHost(t *testing.T, hub *remote.Hub, id string, caps []string, list []wire.Persona) *atomic.Int32 {
 	t.Helper()
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { hub.Serve(w, r, id, "pc-"+id) }))
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { hub.ServeLocal(w, r, id, "pc-"+id) }))
 	t.Cleanup(srv.Close)
 	ctx := context.Background()
 	ws, _, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(srv.URL, "http"), nil)
@@ -60,7 +60,7 @@ func fakeHost(t *testing.T, hub *remote.Hub, id string, caps []string, list []wi
 	return nil
 }
 
-// Personas come from the agents' hosts alone (agent.personas; otae, 2026-11-22): one that says
+// Personas come from the agents' hosts on this computer alone (agent.personas; otae, 2026-11-22): one that says
 // the cap is asked, its answer kept a while; one that does not is not; none: an empty list.
 func TestHostPersonas(t *testing.T) {
 	t.Parallel()
@@ -77,7 +77,7 @@ func TestHostPersonas(t *testing.T) {
 	})
 	older := fakeHost(t, hub, "m2", []string{wire.CapAttach}, []wire.Persona{{ID: "x", Name: "x", Text: "x"}})
 	l.want(200, "web", "GET", "/v1/internal/personas", nil, &got)
-	if len(got) != 1 || got[0].ID != "overclock" || got[0].Text != "你是超频。\n\n## 语言风格\n直接" || got[0].Machine != "m1" || got[0].Agent != api.AgentDsh || got[0].From != "OMD" {
+	if len(got) != 1 || got[0].ID != "overclock" || got[0].Text != "你是超频。\n\n## 语言风格\n直接" || got[0].Machine != "" || got[0].Agent != api.AgentDsh || got[0].From != "OMD" {
 		t.Fatalf("the personas: %+v", got)
 	}
 	l.want(200, "web", "GET", "/v1/internal/personas", nil, &got)

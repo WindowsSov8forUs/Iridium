@@ -16,11 +16,10 @@ import (
 	"github.com/kumoSleeping/iridium/internal/session"
 )
 
-// Started with no folder chosen (kumo, 2026-12-03): in the computer's scratch folder, ~/Iridium,
-// made there as it is first wanted. An agent added at another computer than the channel's with
-// no folder: that computer's (through its executor's fs.mkdir); one added here ("host") to a
-// channel at another computer: this computer's; a channel made with no folder: this computer's.
-// A folder said is kept, and the channel's own computer still means the channel's folder.
+// Started with no folder chosen (kumo, 2026-12-03): in this computer's scratch folder, ~/Iridium,
+// made as it is first wanted: a channel made with no folder. One added to a channel with a folder
+// works in the channel's; a folder said is kept. No agent is added at another computer (kumo,
+// 2026-12-04), and nothing is made there for one.
 func TestScratchFolder(t *testing.T) {
 	t.Parallel()
 	hub := &remote.Hub{}
@@ -44,7 +43,7 @@ func TestScratchFolder(t *testing.T) {
 	t.Cleanup(func() { cancel(); <-done; exe.Close() })
 	box := tok.App.ID
 	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
-		if c := l.s.computerOf(box); c != nil && len(c.Agents) > 0 {
+		if c := l.s.computerOf(box); c != nil {
 			if _, ok := hub.Machine(box).Hello(); ok {
 				break
 			}
@@ -65,21 +64,12 @@ func TestScratchFolder(t *testing.T) {
 		return ms.Members[i].Cwd
 	}
 
-	// At box, no folder: box's ~/Iridium, made there.
+	// At box: no agent is started at another computer (kumo, 2026-12-04), nothing made there.
 	there := filepath.Join(home, api.ScratchDir)
-	if isDir(there) {
-		t.Fatal("made before it was wanted")
-	}
 	ch := l.create(200, "web", api.NewSession{Agent: api.AgentClaude, Cwd: l.work})
 	var ms api.ChannelMembers
-	l.want(200, "web", "POST", "/v1/internal/channels/"+ch+"/members", api.NewMember{Agent: api.AgentClaude, Nick: "far", Machine: box}, &ms)
-	if got := cwdOf(ms, "far"); got != there || !isDir(there) {
-		t.Errorf("at box: in %q (made: %v), want %q", got, isDir(there), there)
-	}
-	// Again: it is there, nothing refused.
-	l.want(200, "web", "POST", "/v1/internal/channels/"+ch+"/members", api.NewMember{Agent: api.AgentClaude, Nick: "far2", Machine: box}, &ms)
-	if got := cwdOf(ms, "far2"); got != there {
-		t.Errorf("at box again: %q", got)
+	if code := l.do("web", "POST", "/v1/internal/channels/"+ch+"/members", api.NewMember{Agent: api.AgentClaude, Nick: "far", Machine: box}, nil); code == 200 || isDir(there) {
+		t.Fatalf("one added at box: %d (its scratch folder made: %v)", code, isDir(there))
 	}
 	// Here, the channel's own computer: the channel's folder, "host" or none.
 	l.want(200, "web", "POST", "/v1/internal/channels/"+ch+"/members", api.NewMember{Agent: api.AgentClaude, Nick: "near", Machine: "host"}, &ms)
@@ -97,15 +87,8 @@ func TestScratchFolder(t *testing.T) {
 	if st, err := l.s.m.State(bare); err != nil || st.Cwd != here || st.Machine != "" || !isDir(here) {
 		t.Fatalf("a channel with no folder: %+v %v", st, err)
 	}
-	// A channel at box; one added "host" with no folder: this computer's.
-	far := l.create(200, "web", api.NewSession{Machine: box, Cwd: home})
-	l.want(200, "web", "POST", "/v1/internal/channels/"+far+"/members", api.NewMember{Agent: api.AgentClaude, Nick: "back", Machine: "host"}, &ms)
-	i := slices.IndexFunc(ms.Members, func(m api.ChannelMember) bool { return m.Nick == "back" })
-	if i < 0 || ms.Members[i].Cwd != here || ms.Members[i].Machine != "" {
-		t.Errorf("here from a channel at box: %+v", ms.Members)
-	}
 	// A folder said is the folder.
-	l.want(200, "web", "POST", "/v1/internal/channels/"+far+"/members", api.NewMember{Agent: api.AgentClaude, Nick: "said", Machine: "host", Cwd: l.work}, &ms)
+	l.want(200, "web", "POST", "/v1/internal/channels/"+ch+"/members", api.NewMember{Agent: api.AgentClaude, Nick: "said", Machine: "host", Cwd: l.work}, &ms)
 	if got := cwdOf(ms, "said"); got != l.work {
 		t.Errorf("a folder said: %q", got)
 	}

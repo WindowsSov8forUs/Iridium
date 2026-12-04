@@ -108,7 +108,6 @@ func (s *Server) pairAsk(w http.ResponseWriter, r *http.Request) {
 	}
 	m = cleanPair(m)
 	if s.Remote != nil && s.Remote.Self != "" && m.MachineID == s.Remote.Self {
-		m.Agents = nil // an app on the host: its agents are the host's (decision 22)
 		m.OnHost = true
 		home, err := os.UserHomeDir()
 		m.HostHome = err == nil && m.Home != "" && filepath.Clean(m.Home) == filepath.Clean(home)
@@ -327,12 +326,9 @@ func cleanPair(m api.PairRequest) api.PairRequest {
 	}
 	m.NoShell, m.AgentShell = false, false
 	m.OnHost, m.HostHome = false, false // Iridium's to say (pairAsk)
-	if len(m.Agents) > 8 {
-		m.Agents = m.Agents[:8]
-	}
-	for i := range m.Agents {
-		m.Agents[i].Agent, m.Agents[i].Version = truncRunes(m.Agents[i].Agent, 32), truncRunes(m.Agents[i].Version, 32)
-	}
+	// What agents an older one says it has: not taken, a computer is its files and command lines
+	// (kumo, 2026-12-04).
+	m.Agents = nil
 	m.Wants = nil
 	if m.Login != nil {
 		l := api.PairLogin{ID: m.Login.ID, Name: truncRunes(strings.TrimSpace(m.Login.Name), loginMaxLen)}
