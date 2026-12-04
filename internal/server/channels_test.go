@@ -25,11 +25,14 @@ import (
 	"github.com/kumoSleeping/iridium/internal/store"
 )
 
-// said are channel id's messages as as sees them: "<n> <who> <words>" each.
+// said are channel id's messages as as sees them: "<n> <who> <words>" each. All of them
+// (_data.all): of an agent's own channel, what it said in another channel too (docs/relay.md),
+// as these tests look there for what an agent was given and wrote; what a reader of the channel
+// is given is aside_test.go's.
 func (l *live) said(as, id string) []string {
 	l.t.Helper()
 	var page satori.BidiList[satori.Message]
-	l.wantSat(200, as, "message.list", map[string]any{"channel_id": id, "limit": 200}, &page)
+	l.wantSat(200, as, "message.list", map[string]any{"channel_id": id, "limit": 200, "_data": map[string]any{"all": true}}, &page)
 	var out []string
 	for _, m := range page.Data {
 		// One being written, or said where its agent was called and not yet whole there, is not

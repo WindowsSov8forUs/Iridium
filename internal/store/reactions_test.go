@@ -55,7 +55,7 @@ func TestRecallChannelMessage(t *testing.T) {
 	if !ok || !m.Gone || m.Text != "" || m.Ref != "in-1" {
 		t.Errorf("the row: %+v", m)
 	}
-	if found, _ := s.SearchChannelMessages("c", "secret", 10); len(found) != 1 || found[0].Seq != other {
+	if found, _ := s.SearchChannelMessages("c", "secret", 10, false); len(found) != 1 || found[0].Seq != other {
 		t.Errorf("found: %+v", found)
 	}
 	if by, _ := s.Reactions("c", []int64{seq}); len(by[seq]) != 0 {

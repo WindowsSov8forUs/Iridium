@@ -121,6 +121,21 @@ func (o *outbox) last() int64 {
 	return o.seq
 }
 
+// told: message id of session was told those who take messages live (live), those who take them
+// whole (whole), as far as the outbox keeps; neither for one it has nothing of.
+func (o *outbox) told(session, id string) (live, whole bool) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	for _, e := range o.list {
+		if e.session != session || e.ev.Message == nil || e.ev.Message.ID != id {
+			continue
+		}
+		live = live || e.to != toWhole
+		whole = whole || e.to != toLive
+	}
+	return live, whole
+}
+
 // message is the latest message kept with id in session id.
 func (o *outbox) message(session, id string) (entry, bool) {
 	o.mu.Lock()
@@ -408,7 +423,7 @@ func (s *Service) emitOf(ss api.Session, of string, ev Event, files []api.FileRe
 		ev.XData = nil
 		ev.XType = ""
 	}
-	s.out.add(entry{at: time.Now(), session: ss.ID, of: of, ev: ev, files: files})
+	s.add(ss, entry{at: time.Now(), session: ss.ID, of: of, ev: ev, files: files})
 }
 
 // emitTo is emitOf for some of the connections only (toLive, toWhole); passing as entry's.
@@ -418,7 +433,63 @@ func (s *Service) emitTo(to int, passing bool, ss api.Session, of string, ev Eve
 	ev.Guild = s.guildOf(ss)
 	ev.XType = "iridium"
 	ev.XData = &EventData{Kind: kind, Origin: origin}
-	s.out.add(entry{at: time.Now(), session: ss.ID, of: of, ev: ev, files: files, to: to, passing: passing})
+	s.add(ss, entry{at: time.Now(), session: ss.ID, of: of, ev: ev, files: files, to: to, passing: passing})
+}
+
+// add keeps e, an event of ss, in the outbox; not one of a message of ss's channel said in
+// another channel too (elsewhere).
+func (s *Service) add(ss api.Session, e entry) {
+	s.emu.Lock()
+	defer s.emu.Unlock()
+	if s.elsewhere(ss.ID, e.ev) {
+		return
+	}
+	s.out.add(e)
+}
+
+// elsewhere: ev tells of a message of channel ch (made, changed) that is said in another channel
+// too (channel.Service.Mark): no part of ch to anyone (docs/relay.md). Its words are told there.
+func (s *Service) elsewhere(ch string, ev Event) bool {
+	if s.log == nil || ev.Message == nil || (ev.Type != "message-created" && ev.Type != "message-updated") {
+		return false
+	}
+	n, err := strconv.ParseInt(ev.Message.ID, 10, 64)
+	return err == nil && n > 0 && s.log.SaidIn(ch, n) != ""
+}
+
+// SaidElsewhere: message seq of session's own channel, what its agent wrote (words, or work of
+// none yet), is said in channel there too, where the agent was called (the twin of it made as it
+// was written, or what the server said there for it): marked so (channel.Service.Mark), and no
+// part of its own channel from now on. Those who were told of it there (as it began to be
+// written; whole, once said) are told it is gone; nothing more of it is told there (elsewhere).
+// A message is made in its own channel before it is known where it is said: it comes and goes.
+func (s *Service) SaidElsewhere(session string, seq int64, there string) {
+	if s.log == nil || there == "" || there == session {
+		return
+	}
+	id := strconv.FormatInt(seq, 10)
+	// Marked and what was told of it looked at as one: an event of it kept before is among
+	// those, one after is not kept (add).
+	s.emu.Lock()
+	marked := s.log.Mark(session, seq, there)
+	live, whole := s.out.told(session, id)
+	s.emu.Unlock()
+	m, ok := s.log.Get(session, seq)
+	if !marked || !ok {
+		return
+	}
+	to := toAll
+	switch {
+	case live && !whole:
+		to = toLive
+	case whole && !live:
+		to = toWhole
+	}
+	ss := s.channelSession(session)
+	msg := Message{ID: id, User: s.authorOf(m, nil), CreatedAt: m.At, Data: logData(m)}
+	ev := Event{Type: "message-deleted", Message: &msg, User: msg.User, Timestamp: time.Now().UnixMilli(), Channel: s.channelMasked(ss), Guild: s.guildOf(ss),
+		XType: "iridium", XData: &EventData{Kind: logData(m).Kind}}
+	s.out.add(entry{at: time.Now(), session: session, ev: ev, to: to})
 }
 
 // hears: login c of an app (not the page's nor the host's) is told e, a message's event (its

@@ -224,6 +224,11 @@ type Service struct {
 	picks   map[string]map[int][]string // an ask's card: the options pressed so far, by group
 	words   map[string]map[int]string   // an ask's card: own words so far, by group
 	live    map[string]*saying          // session: what its agent is at in its turn (live.go); the worker's
+
+	// emu: an event of a message is looked at (elsewhere) and kept in the outbox, or a message
+	// marked as said elsewhere and its taking away kept (SaidElsewhere), one at a time: none is
+	// told after the taking away that should have come before it.
+	emu sync.Mutex
 }
 
 // OnSaid has f told each thing an agent says in a channel, after the event of it is kept; f
@@ -531,10 +536,11 @@ const Platform = "iridium"
 
 // person: app's logins are people (the page's, the host's), not a bot of an app.
 // Asider is a Backend that knows the sessions that are no channel of their own (docs/relay.md):
-// started for a channel and still in it, nobody having spoken in their own. Their agents' words
-// are said in the channels that call them; the copy in their own is no conversation. To all but
-// the page (which draws a member's record from it) such a session is not listed, its own
-// channel reads empty and tells of no message, unless all of it is asked for (_data.all).
+// started for a channel and still in it, nobody having spoken in their own; or with nothing in
+// their own but what their agent said in other channels (marked: LogData.SaidIn). Their agents'
+// words are said in the channels that call them; the copy in their own is no conversation. To
+// all but the page such a session is not listed, its own channel reads empty and tells of no
+// message, unless all of it is asked for (_data.all).
 type Asider interface {
 	Aside(session string) bool
 }

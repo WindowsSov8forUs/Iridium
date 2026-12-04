@@ -1248,10 +1248,17 @@ func (s *Server) inSharedChannel(id string) bool {
 // (listsChannel) and a session's (a bare one's row is made whole by bareChannels), unless its
 // record's (rec) are later: its agent's own may not be read into the channel yet. A session alone
 // in its channel: its record's, unless a held message or a person's words are newer, or the last
-// words were taken back.
+// words were taken back; or its agent said words in other channels (docs/relay.md), which its
+// record has too: then its channel's last of its own.
 func (s *Server) channelLast(id string, rec *api.LastSaid) (*api.LastSaid, bool) {
 	if _, bare := s.ch.Own(id); bare {
 		return nil, false
+	}
+	if !s.listsChannel(id) && s.ch.Marked(id) {
+		if m, ok := s.ch.Latest(id); ok {
+			return s.lastSaid(m), true
+		}
+		return nil, true
 	}
 	if !s.listsChannel(id) {
 		// A held message, or a person's words not in its record yet: its agent writes them there
@@ -3021,7 +3028,7 @@ func (s *Server) unread(ch string, me channel.Member, before int64, by map[strin
 	for _, m := range rows {
 		// One an agent is writing now is not said yet: it, and what came after it, is given
 		// once it is whole (docs/next/ui.md).
-		if m.D.Writing && m.Author != me.Member {
+		if m.D.Writing && m.Author != me.Member && m.SaidIn == "" {
 			break
 		}
 		upTo = max(upTo, m.Seq)
@@ -3029,6 +3036,17 @@ func (s *Server) unread(ch string, me channel.Member, before int64, by map[strin
 			continue
 		}
 		id, agent := store.SessionOfMember(m.Author)
+		if m.SaidIn != "" {
+			// Its agent's words said in another channel (docs/relay.md): not said here; what it
+			// did for them is still what it did meanwhile.
+			if a := m.D.Activity; agent && a != nil {
+				if work[id] == nil {
+					work[id] = &activity.Activity{}
+				}
+				work[id].Sum(*a)
+			}
+			continue
+		}
 		msgs = append(msgs, strategy.Msg{Seq: m.Seq, Who: whoOf(m, by), Agent: agent, Text: fileNames(satori.ForwardWords(m.Text), m.D.Files), At: m.At})
 		if me.Nick != "" && len(deliver.Mentions(m.Text, []string{me.Nick})) > 0 {
 			named = true
@@ -3188,7 +3206,8 @@ func (s *Server) passOn(m channel.Message, sender string) {
 // writes is said where it was called, as a person answers where they were spoken to (kumo,
 // 2026-11-17). Which inputs it had been given by then is taken now, in order with its words;
 // the rest is done in its turn of answers, after what it wrote before and before its turn's end
-// closes the call.
+// closes the call. Said there, m is no part of its own channel any more (marked: docs/relay.md);
+// so too where those words were said there already (the same words read twice).
 func (s *Server) answer(id string, m channel.Message) {
 	taken, self := s.answers.given(id)
 	text, nick, final := m.Text, s.ch.Nick(id), m.D.Final
@@ -3198,7 +3217,14 @@ func (s *Server) answer(id string, m channel.Message) {
 		c, ok := s.answering(id, taken, self)
 		// Its own channel may have the same words twice (heard live, then read from its record
 		// as another): they are said for a call once.
-		ok = ok && c.Channel != m.Channel && s.ch.Speaks(c.Channel, id) && s.answers.first(id, c, text, m.Seq)
+		there := ok && c.Channel != m.Channel && s.ch.Speaks(c.Channel, id)
+		ok = there && s.answers.first(id, c, text, m.Seq)
+		// Marked in its own channel only (what an agent writes is written there first).
+		mark := func(where string) {
+			if m.Channel == id {
+				s.sat.SaidElsewhere(id, m.Seq, where)
+			}
+		}
 		w := &written{final: final}
 		if ok {
 			if st, err := s.m.State(id); err == nil {
@@ -3214,6 +3240,9 @@ func (s *Server) answer(id string, m channel.Message) {
 				whole := m
 				whole.D.Writing = false
 				s.sat.TwinNow(tw.channel, tw.seq, whole, false, "")
+				mark(tw.channel)
+			} else if there {
+				mark(c.Channel) // said there already
 			}
 			return
 		}
@@ -3224,10 +3253,13 @@ func (s *Server) answer(id string, m channel.Message) {
 		defer cancel()
 		if rep, err := s.sendChannelAs(ctx, caller{Identity: localIdentity, socket: true, agent: true, session: id}, session.From(gate.HostID, "@"+nick), c.Channel, api.Send{Text: text}, w); err != nil {
 			s.logf("server: channel %s: saying what %s wrote: %v", c.Channel, id, err)
-		} else if rep.Seq != 0 && (!has || tw.channel != c.Channel) {
-			// Record the message made here as m's twin so any work added to m after this updates
-			// this message instead of making a second one.
-			s.twins.put(id, m.Seq, twin{c.Channel, rep.Seq})
+		} else if rep.Seq != 0 {
+			if !has || tw.channel != c.Channel {
+				// Record the message made here as m's twin so any work added to m after this
+				// updates this message instead of making a second one.
+				s.twins.put(id, m.Seq, twin{c.Channel, rep.Seq})
+			}
+			mark(c.Channel)
 		}
 	})
 }
@@ -3710,6 +3742,8 @@ func (s *Server) liveSaid(m channel.Message, passing bool) {
 		}
 		if seq := s.sat.Twin(c.Channel, m, s.chain.of(c.Channel, id).origin); seq != 0 {
 			s.twins.put(id, m.Seq, twin{c.Channel, seq})
+			// Said there as it is written: no part of its own channel (docs/relay.md).
+			s.sat.SaidElsewhere(id, m.Seq, c.Channel)
 		}
 	})
 }
