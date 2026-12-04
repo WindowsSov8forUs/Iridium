@@ -10,6 +10,7 @@ import (
 	"github.com/kumoSleeping/iridium/internal/api"
 	"github.com/kumoSleeping/iridium/internal/satori"
 	"github.com/kumoSleeping/iridium/internal/session"
+	"github.com/kumoSleeping/iridium/internal/store"
 )
 
 // memberIDs are channel ch's agents' sessions.
@@ -26,58 +27,97 @@ func (l *live) memberIDs(ch string) []string {
 	return out
 }
 
-// A session an agent starts from inside its own (ir api channel.create) is a session as any, a
-// row of its own (kumo, 2026-12-04; put into the starter's channel before, docs/channels.md
-// "拉起"): not started for a channel, in none but its own; the agent that started it is in its
-// channel; its launcher kept.
-func TestStartedIsItsOwnChannel(t *testing.T) {
+// What channel.create makes of an agent (kumo, 2026-12-05: no session is a channel): a channel
+// that is no session's, the agent started for it as its first member and woken by what its maker
+// says, its first words given to it as a channel's turn. One an agent starts from inside its
+// session (kumo, 2026-12-04: a channel of its own, not put into the one it works for) has that
+// agent in it too, its launcher kept. An agent that cannot be started: no channel.
+func TestCreateWithAgentIsAChannel(t *testing.T) {
 	t.Parallel()
 	l := start(t)
-	parent := l.create(200, "web", api.NewSession{Agent: api.AgentClaude, Cwd: l.work, Text: "first"})
-	l.waitReply("web", parent, "ok: first")
-
-	child := l.create(200, "agent-in:"+parent, api.NewSession{Agent: api.AgentClaude, Cwd: l.work})
-	if ids := l.memberIDs(parent); !slices.Equal(ids, []string{parent}) {
-		t.Fatalf("the parent's channel: %v, want %s alone", ids, parent)
+	ch := l.make(200, "web", api.NewSession{Agent: api.AgentClaude, Cwd: l.work, Text: "first"})
+	ids := l.memberIDs(ch)
+	if len(ids) != 1 || ids[0] == ch {
+		t.Fatalf("the channel's agents: %v (the channel %s)", ids, ch)
 	}
-	if ids := l.memberIDs(child); !slices.Equal(ids, []string{child, parent}) {
-		t.Fatalf("the child's channel: %v, want %s and %s", ids, child, parent)
+	agent := ids[0]
+	l.waitSaid("web", ch, "ok: #", "first")
+	if _, own := l.s.ch.Own(ch); !own {
+		t.Errorf("not a channel of its own")
+	}
+	for _, ss := range l.sessions("web") {
+		switch ss.ID {
+		case ch:
+			if !ss.Bare || ss.Agent != "" {
+				t.Errorf("the channel as listed: %+v", ss)
+			}
+		case agent:
+			if ss.Spawned == nil || ss.Spawned.Channel != ch {
+				t.Errorf("its agent as listed: %+v %+v", ss, ss.Spawned)
+			}
+		}
+	}
+	// Given as a channel's turn: the channel's context with it.
+	rows, err := l.s.st.Injections(agent, 0)
+	if err != nil || !slices.ContainsFunc(rows, func(in store.Injection) bool {
+		return in.Channel == ch && in.Seq == 1 && strings.Contains(in.Record, "prompts:channel.context.open")
+	}) {
+		t.Errorf("what it was given first: %v %+v", err, rows)
+	}
+	// Its maker's words wake it, unnamed.
+	l.send("web", ch, api.Send{Text: "again"})
+	l.waitSaid("web", ch, "ok: #", "again")
+
+	child := l.make(200, "agent-in:"+agent, api.NewSession{Agent: api.AgentClaude, Cwd: l.work})
+	kids := l.memberIDs(child)
+	if len(kids) != 2 || kids[1] != agent || kids[0] == child || kids[0] == agent {
+		t.Fatalf("the started one's channel: %v, want a new agent and %s", kids, agent)
+	}
+	if ids := l.memberIDs(ch); !slices.Equal(ids, []string{agent}) {
+		t.Errorf("the starter's channel: %v, want %s alone", ids, agent)
 	}
 	var ms api.ChannelMembers
 	l.want(200, "web", "GET", "/v1/internal/channels/"+child+"/members", nil, &ms)
-	if i := slices.IndexFunc(ms.Members, func(m api.ChannelMember) bool { return m.Session == parent }); i < 0 || len(ms.Members[i].On) != 0 || ms.Members[i].Nick == "" {
+	if i := slices.IndexFunc(ms.Members, func(m api.ChannelMember) bool { return m.Session == agent }); i < 0 || len(ms.Members[i].On) != 0 || ms.Members[i].Nick == "" {
 		t.Errorf("the one that started it as a member: %+v", ms.Members)
 	}
 	for _, ss := range l.sessions("web") {
-		if ss.ID == child && (ss.Spawned != nil || ss.Launcher != parent || !ss.Own || len(ss.In) != 0) {
-			t.Errorf("the started one as listed: %+v %+v", ss, ss.Spawned)
+		if ss.ID == kids[0] && ss.Launcher != agent {
+			t.Errorf("the started one's launcher: %q, want %s", ss.Launcher, agent)
 		}
 	}
-	// A person's ir, or the page: a session of its own, nobody else in its channel.
-	alone := l.create(200, "web", api.NewSession{Agent: api.AgentClaude, Cwd: l.work})
-	if ids := l.memberIDs(alone); !slices.Equal(ids, []string{alone}) {
-		t.Errorf("one the page started: %v", ids)
+	// Not started: no channel left behind.
+	before := len(l.s.ch.Owns())
+	l.make(400, "web", api.NewSession{Agent: "nope", Cwd: l.work})
+	if n := len(l.s.ch.Owns()); n != before {
+		t.Errorf("%d channels after an agent that was not started, %d before", n, before)
 	}
 }
 
 // One an agent starts with words and a name (channel.create data.name): called by the name
-// (kumo, 2026-11-16: not claude2), the words said to it in its own channel by the agent that
+// (kumo, 2026-11-16: not claude2), the words said to it in the new channel by the agent that
 // started it, its answer said there.
 func TestStartedIsSpokenToInItsChannel(t *testing.T) {
 	t.Parallel()
 	l := start(t)
-	parent := l.create(200, "web", api.NewSession{Agent: api.AgentClaude, Cwd: l.work, Text: "first"})
-	l.waitReply("web", parent, "ok: first")
+	parent := l.make(200, "web", api.NewSession{Agent: api.AgentClaude, Cwd: l.work, Text: "first"})
+	l.waitSaid("web", parent, "ok: #", "first")
+	starter := l.memberIDs(parent)[0]
 	// As Satori's channel.create gives it (data.name as Name).
-	c := caller{Identity: localIdentity, socket: true, agent: true, session: parent}
+	c := caller{Identity: localIdentity, socket: true, agent: true, session: starter}
 	id, err := l.s.createAs(context.Background(), c, api.NewSession{Agent: api.AgentClaude, Cwd: l.work, Text: "say hi", Name: "子会话 helper"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if nick := l.s.ch.Nick(id); nick != "子会话helper" {
+	ids := l.memberIDs(id)
+	if len(ids) != 2 || ids[1] != starter {
+		t.Fatalf("its agents: %v", ids)
+	}
+	if nick := l.s.ch.Nick(ids[0]); nick != "子会话helper" {
 		t.Errorf("its nick: %q", nick)
 	}
-	l.waitSaid("web", id, "@子会话helper say hi", "ok: #", "say hi")
+	l.waitSaid("web", id, "@子会话helper say hi")
+	l.waitSaid("web", id, "ok: #", "say hi")
 	for _, w := range l.said("web", parent) {
 		if strings.Contains(w, "say hi") {
 			t.Errorf("said in the starter's channel too: %q", w)

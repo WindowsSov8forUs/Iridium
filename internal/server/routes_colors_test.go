@@ -36,7 +36,7 @@ func TestColors(t *testing.T) {
 	defer srv.Close()
 	c, base := srv.Client(), srv.URL
 
-	created, code := createAt(t, c, base, api.NewSession{Agent: api.AgentClaude, Cwd: work})
+	created, code := ownAt(t, s, c, base, api.NewSession{Agent: api.AgentClaude, Cwd: work})
 	if code != 200 {
 		t.Fatalf("new session: %d", code)
 	}

@@ -34,7 +34,7 @@ func TestUploadSendAndFetch(t *testing.T) {
 	base := "http://" + tcp.Addr().String()
 	c := &http.Client{Timeout: 10 * time.Second}
 
-	created, code := createAt(t, c, base, api.NewSession{Agent: "claude", Cwd: work, Caller: "some-caller"})
+	created, code := ownAt(t, s, c, base, api.NewSession{Agent: "claude", Cwd: work, Caller: "some-caller"})
 	if code != 200 {
 		t.Fatalf("create: %d", code)
 	}

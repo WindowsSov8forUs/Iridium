@@ -73,10 +73,14 @@ type Server struct {
 	terminalsSeq atomic.Int64 // the "terminals" state's count (terminalsChanged)
 	// terms: the terminals (terms.go); termsSeq, the "terms" state's count; termsMu, one
 	// machine's terminals brought in line at a time (termsSync).
-	terms     *term.Registry
-	termsSeq  atomic.Int64
-	termsMu   sync.Mutex
-	termsOnce sync.Once
+	terms *term.Registry
+	// ownSessions: a session with an agent is started as before 2026-12-05, a session that is
+	// its own channel. Nothing sets it but the tests of how such sessions, which kept data has,
+	// still work; it goes with them once they are moved (docs/relay.md "旧会话").
+	ownSessions atomic.Bool
+	termsSeq    atomic.Int64
+	termsMu     sync.Mutex
+	termsOnce   sync.Once
 	// CLI runs the ir of a session at another machine (POST /v1/internal/cli); nil: none.
 	CLI CLIAt
 	// tokenFor stands in for the session manager's SessionToken in tests.
@@ -557,7 +561,7 @@ func (s *Server) create(ctx context.Context, c caller, req api.NewSession) (stri
 	}
 	// With an agent: a channel with it in it. Only an agent started for a channel (addAgent) is
 	// a session started here.
-	if !req.ForChannel {
+	if !req.ForChannel && !s.ownSessions.Load() {
 		return s.createWith(ctx, c, req)
 	}
 	if err := s.checkCreate(c, &req); err != nil {

@@ -65,8 +65,20 @@ func createBody(n api.NewSession) map[string]any {
 	return b
 }
 
-// create starts session n as as: its id; code what channel.create answered.
+// create starts session n as as: its id; code what channel.create answered. With an agent: a
+// session that is its own channel, as they were made before 2026-12-05 and kept data has them
+// (Server.ownSessions); what channel.create makes of an agent now is made by make.
 func (l *live) create(code int, as string, n api.NewSession) string {
+	l.t.Helper()
+	if n.Agent != "" || n.Role != "" {
+		l.s.ownSessions.Store(true)
+		defer l.s.ownSessions.Store(false)
+	}
+	return l.make(code, as, n)
+}
+
+// make is channel.create of n as as: the channel's id.
+func (l *live) make(code int, as string, n api.NewSession) string {
 	l.t.Helper()
 	var ch satori.Channel
 	l.wantSat(code, as, "channel.create", createBody(n), &ch)
@@ -192,6 +204,15 @@ func satAt(t *testing.T, c *http.Client, base, method string, body, out any) int
 }
 
 // createAt starts session n at base as the page: its id.
+// ownAt is createAt at s for a session that is its own channel, as they were made before
+// 2026-12-05 and kept data has them (Server.ownSessions).
+func ownAt(t *testing.T, s *Server, c *http.Client, base string, n api.NewSession) (string, int) {
+	t.Helper()
+	s.ownSessions.Store(true)
+	defer s.ownSessions.Store(false)
+	return createAt(t, c, base, n)
+}
+
 func createAt(t *testing.T, c *http.Client, base string, n api.NewSession) (string, int) {
 	t.Helper()
 	var ch satori.Channel

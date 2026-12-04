@@ -64,7 +64,7 @@ func TestRestartWithAskOpen(t *testing.T) {
 		t.Fatalf("channel: %d", code)
 	}
 	ch := made.ID
-	agent, _ := createAt(t, c, d.base, api.NewSession{Agent: api.AgentClaude, Cwd: work, Text: "own"})
+	agent, _ := ownAt(t, d.srv, c, d.base, api.NewSession{Agent: api.AgentClaude, Cwd: work, Text: "own"})
 	wait("its first turn", func() bool { s := state(d.base, agent); return s.Status == api.StatusIdle && s.Last != nil })
 	if code := call(t, c, "POST", d.base+"/v1/internal/channels/"+ch+"/members", api.NewMember{Session: agent}, nil); code != 200 {
 		t.Fatalf("invite: %d", code)

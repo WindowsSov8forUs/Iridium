@@ -147,7 +147,7 @@ func TestTurnOverHTTP(t *testing.T) {
 	base := "http://" + tcp.Addr().String()
 	c := &http.Client{Timeout: 10 * time.Second}
 
-	created, code := createAt(t, c, base, api.NewSession{Agent: "claude", Cwd: work})
+	created, code := ownAt(t, s, c, base, api.NewSession{Agent: "claude", Cwd: work})
 	if code != 200 || created == "" {
 		t.Fatalf("create: %d %+v", code, created)
 	}

@@ -94,7 +94,7 @@ func TestRestartOverHTTP(t *testing.T) {
 	}
 
 	d := runDaemon(t, cfg, st, l)
-	created, _ := createAt(t, c, d.base, api.NewSession{Agent: api.AgentClaude, Cwd: work, Text: "first"})
+	created, _ := ownAt(t, d.srv, c, d.base, api.NewSession{Agent: api.AgentClaude, Cwd: work, Text: "first"})
 	id := created
 	before := wait(d.base, id, "the context", func(s api.SessionState) bool { return s.Context != nil && s.Status == api.StatusIdle })
 	sendAt(t, c, d.base, id, api.Send{Text: "please ASK"})

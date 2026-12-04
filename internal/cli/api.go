@@ -353,6 +353,20 @@ func (e *env) stream(body io.Reader) int {
 
 const ndjson = "application/x-ndjson"
 
+// firstAgent is the session of channel's first agent ("" with none, or when it cannot be asked).
+func (e *env) firstAgent(channel string) string {
+	var ms api.ChannelMembers
+	if err := e.do("GET", "/v1/internal/channels/"+url.PathEscape(channel)+"/members", nil, &ms); err != nil {
+		return ""
+	}
+	for _, m := range ms.Members {
+		if m.Session != "" {
+			return m.Session
+		}
+	}
+	return ""
+}
+
 // then is what ir does past an answer, as --wait says (-1: nothing; else the exit code): a
 // session started with a message (channel.create) is waited on until the agent took it,
 // with --wait until its turn ends, the reply printed; what waits for a person (202 {need}: an
@@ -380,13 +394,19 @@ func (e *env) then(c *apiCall, raw []byte) int {
 			fmt.Fprintln(e.err, "its card can be given at the start: _data.nick=<nick> _data.avatar=<emoji> (ir api help profile)")
 		}
 		text := b.Data.Text
+		// What is made is a channel; the agent started for it (its first member) is what is
+		// waited on. None: a channel with no agent, nothing to wait for.
+		agent := ""
+		if b.Data.Agent != "" || b.Data.Role != "" {
+			agent = e.firstAgent(made.ID)
+		}
 		switch {
-		case strings.TrimSpace(text) == "":
+		case strings.TrimSpace(text) == "" || agent == "":
 			return exitDone
 		case c.wait:
-			return e.waitTurn(made.ID, anyInput)
+			return e.waitTurn(agent, anyInput)
 		}
-		return e.waitTaken(made.ID, anyInput)
+		return e.waitTaken(agent, anyInput)
 	case c.method == "GET" && c.wait && sessionPath.MatchString(c.path):
 		var st api.SessionState
 		if json.Unmarshal(raw, &st) != nil || st.ID == "" {

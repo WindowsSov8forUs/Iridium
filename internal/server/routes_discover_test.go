@@ -61,7 +61,7 @@ func TestWorkspacesAndFolders(t *testing.T) {
 	if code := call(t, c, "POST", base+"/v1/internal/workspaces", map[string]string{"path": made.Path}, nil); code != http.StatusNotFound {
 		t.Errorf("a workspace made by hand: %d", code)
 	}
-	created, code := createAt(t, c, base, api.NewSession{Agent: api.AgentClaude, Cwd: made.Path, Text: "hi"})
+	created, code := ownAt(t, s, c, base, api.NewSession{Agent: api.AgentClaude, Cwd: made.Path, Text: "hi"})
 	if code != 200 {
 		t.Fatalf("new session: %d", code)
 	}

@@ -15,6 +15,7 @@ import (
 // httpRig is a server on the TCP address, no public origin: every request is the host's.
 type httpRig struct {
 	t    *testing.T
+	s    *Server
 	base string
 	work string
 }
@@ -29,7 +30,7 @@ func newHTTPRig(t *testing.T) *httpRig {
 	done := make(chan struct{})
 	go func() { s.Serve(ctx, tcp, unix); close(done) }()
 	t.Cleanup(func() { cancel(); <-done })
-	return &httpRig{t: t, base: "http://" + tcp.Addr().String(), work: work}
+	return &httpRig{t: t, s: s, base: "http://" + tcp.Addr().String(), work: work}
 }
 
 func (p *httpRig) do(method, path string, body, out any) int {
@@ -59,7 +60,7 @@ func (p *httpRig) do(method, path string, body, out any) int {
 func TestQueueRoutes(t *testing.T) {
 	t.Parallel()
 	p := newHTTPRig(t)
-	created, _ := createAt(p.t, http.DefaultClient, p.base, api.NewSession{Agent: api.AgentClaude, Cwd: p.work, Text: "one HOLD"})
+	created, _ := ownAt(p.t, p.s, http.DefaultClient, p.base, api.NewSession{Agent: api.AgentClaude, Cwd: p.work, Text: "one HOLD"})
 	id, sentInput := created, ""
 	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(10 * time.Millisecond) {
 		var s api.SessionState
