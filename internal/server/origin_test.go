@@ -374,7 +374,7 @@ func TestJoinedInputNeverRaisesATurn(t *testing.T) {
 	l, s := w.l, w.l.s
 	guest := gate.Identity{App: gate.WebApp, Login: w.guest, Name: "guest"}
 	kumo := gate.Identity{App: gate.WebApp, Login: w.kumo, Name: "kumo"}
-	bot := gate.Identity{App: w.bot.App.ID, Login: "main", Name: "main"}
+	other := gate.Identity{App: gate.WebApp, Login: w.l.addGuest("other"), Name: "other"}
 	n := 0
 	give := func(id string, o gate.Identity) string {
 		n++
@@ -426,8 +426,8 @@ func TestJoinedInputNeverRaisesATurn(t *testing.T) {
 	end(a)
 
 	start(a, give(a, guest))
-	give(a, bot)
-	is(a, "the guest's turn, an app in 访客模式 joining it", unknownOrigin, 403)
+	give(a, other)
+	is(a, "the guest's turn, another guest joining it", unknownOrigin, 403)
 	end(a)
 
 	give(a, kumo)

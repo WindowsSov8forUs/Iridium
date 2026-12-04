@@ -8,18 +8,15 @@ import (
 	"testing"
 	"time"
 
-	"github.com/kumoSleeping/iridium/internal/access"
 	"github.com/kumoSleeping/iridium/internal/api"
-	"github.com/kumoSleeping/iridium/internal/channel"
 	"github.com/kumoSleeping/iridium/internal/gate"
 	"github.com/kumoSleeping/iridium/internal/satori"
 	"github.com/kumoSleeping/iridium/internal/webapp"
 )
 
-// An app a guest (one given less than all before 2026-11-30) sees only the channels whose
-// people name it or its logins: everyone's ("*") does not count. It makes no session, opens no
-// folder and runs no command line. A app not a guest sees every one, as the host does.
-func TestGuestApp(t *testing.T) {
+// An app is no guest (kumo, 2026-12-04: no 访客模式 of an app): it and its logins see every
+// session, as the host does, named in its people or not.
+func TestAppNoGuest(t *testing.T) {
 	t.Parallel()
 	l := start(t)
 	a, b := filepath.Join(l.work, "a"), filepath.Join(l.work, "b")
@@ -35,88 +32,28 @@ func TestGuestApp(t *testing.T) {
 
 	app := l.newApp("bot")
 	if n := len(l.sessions(app.Token)); n < 2 {
-		t.Fatalf("an app not a guest sees every session: %d", n)
+		t.Fatalf("an app sees every session: %d", n)
 	}
-	l.want(200, "socket", "PUT", "/v1/internal/apps/bot/guest", api.AppGuest{Guest: true}, nil)
-	if list := l.sessions(app.Token); len(list) != 0 {
-		t.Fatalf("named nowhere, it sees: %+v", list)
-	}
-	// Everyone's channel is not one that names it.
-	l.want(200, "web", "PUT", "/v1/internal/channels/"+inA+"/people", api.People{People: []string{"*"}}, nil)
-	if list := l.sessions(app.Token); len(list) != 0 {
-		t.Fatalf("everyone's channel: %+v", list)
-	}
-	l.want(200, "web", "PUT", "/v1/internal/channels/"+inA+"/people", api.People{People: []string{channel.AppMember(app.App.ID), "local/local"}}, nil)
-	if list := l.sessions(app.Token); len(list) != 1 || list[0].ID != inA {
-		t.Fatalf("the channel that names it: %+v", list)
-	}
-	l.want(200, app.Token, "GET", "/v1/internal/sessions/"+inA, nil, nil)
-	// An agent of A: it names and wakes it, and does not see its session itself.
-	var ms api.ChannelMembers
-	l.want(200, "web", "POST", "/v1/internal/channels/"+inA+"/members", api.NewMember{Agent: api.AgentClaude, Nick: "helper"}, &ms)
-	helper := ""
-	for _, m := range ms.Members {
-		if m.Nick == "helper" {
-			helper = m.Session
-		}
-	}
-	bc := caller{Identity: gate.Identity{App: app.App.ID}}
-	if helper == "" || !l.s.mayWake(bc, inA, helper) || l.s.seesID(bc, helper) {
-		t.Fatalf("an agent of its channel: woken, its session not seen: %q", helper)
-	}
-	if code, _ := l.send(app.Token, inA, api.Send{Text: "@helper hi"}); code != 200 {
-		t.Fatalf("it names an agent of its channel: %d", code)
-	}
-	if sb := (satoriBackend{l.s}); !sb.Sees(satori.Caller{App: app.App.ID}, inA) || sb.Sees(satori.Caller{App: app.App.ID}, inB) {
-		t.Fatal("Satori's channels")
-	}
-	if code, _ := l.send(app.Token, inA, api.Send{Text: "hello"}); code != 200 {
-		t.Fatalf("it speaks where it is named: %d", code)
-	}
-	l.want(422, app.Token, "GET", "/v1/internal/sessions/"+inB, nil, nil)
-	if code := l.sat(app.Token, "message.list", map[string]any{"channel_id": inB}, nil); code != 422 {
-		t.Errorf("message.list where it is not named: %d", code)
-	}
-	l.want(422, app.Token, "POST", "/v1/internal/sessions/"+inB+"/stop", nil, nil)
-	// No new session, no folders, no command lines.
-	l.create(403, app.Token, api.NewSession{Agent: api.AgentClaude, Cwd: a, Text: "x"})
-	l.want(403, app.Token, "GET", "/v1/internal/folders?path="+a, nil, nil)
+	l.want(200, app.Token, "GET", "/v1/internal/sessions/"+inB, nil, nil)
 	c := caller{Identity: gate.Identity{App: app.App.ID, Name: "bot"}}
-	if err := l.s.needNonGuest(c); !access.IsDenied(err) {
-		t.Fatalf("an app in 访客模式: %v", err)
+	if err := l.s.needNonGuest(c); err != nil {
+		t.Fatalf("an app: %v", err)
 	}
-	// The host sees both.
-	l.want(200, "socket", "GET", "/v1/internal/sessions/"+inB, nil, nil)
-
-	// Its logins: the app named, every one; one login named, that one.
 	now := time.Now()
-	for _, id := range []string{"u1", "u2"} {
-		l.s.st.AddLogin(app.App.ID, id, id, 20, now)
-		if ok, err := l.s.st.ApproveLogin(app.App.ID, id, now); !ok || err != nil {
-			t.Fatal(ok, err)
-		}
+	l.s.st.AddLogin(app.App.ID, "u1", "u1", 20, now)
+	if ok, err := l.s.st.ApproveLogin(app.App.ID, "u1", now); !ok || err != nil {
+		t.Fatal(ok, err)
 	}
-	st := func(id string) api.Session {
-		s, err := l.s.m.State(id)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return s.Session
+	st, err := l.s.m.State(inB)
+	if err != nil {
+		t.Fatal(err)
 	}
-	u1 := caller{Identity: gate.Identity{App: app.App.ID, Login: "u1"}}
-	u2 := caller{Identity: gate.Identity{App: app.App.ID, Login: "u2"}}
-	if !l.s.seenBy(u1, st(inA)) || !l.s.seenBy(u2, st(inA)) {
-		t.Fatal("the app named: its logins")
+	if !l.s.seenBy(caller{Identity: gate.Identity{App: app.App.ID, Login: "u1"}}, st.Session) {
+		t.Fatal("an app's login: every session")
 	}
-	l.want(200, "web", "PUT", "/v1/internal/channels/"+inB+"/people", api.People{People: []string{channel.PersonMember(app.App.ID, "u1"), "local/local"}}, nil)
-	if !l.s.seenBy(u1, st(inB)) || l.s.seenBy(u2, st(inB)) || l.s.seenBy(c, st(inB)) {
-		t.Fatal("one login named: that one alone")
-	}
-
-	// Not a guest again: every one.
-	l.want(200, "socket", "PUT", "/v1/internal/apps/bot/guest", api.AppGuest{Guest: false}, nil)
-	if !l.s.seenBy(u2, st(inB)) || l.s.needNonGuest(c) != nil {
-		t.Fatal("not a guest again")
+	// One that is no app there (removed since, never there) is not let past as one.
+	if l.s.needNonGuest(caller{Identity: gate.Identity{App: "gone", Name: "gone"}}) == nil {
+		t.Fatal("an app not there")
 	}
 }
 

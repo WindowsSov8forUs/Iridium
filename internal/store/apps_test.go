@@ -221,15 +221,9 @@ func TestMigrateToApps(t *testing.T) {
 	if !inv["setup"].Setup || inv[f.Owner].Name != "phone" {
 		t.Errorf("invites: %+v", inv)
 	}
-	// 51, 56: the logins of ir_web not guests, the apps given all not guests, the computer the
-	// first login's.
+	// 51, 56: the logins of ir_web not guests, the computer the first login's.
 	for _, id := range []string{f.Mac, f.Pad} {
 		if g, err := s.LoginGuest(id); err != nil || g {
-			t.Errorf("%s, a guest: %v", id, err)
-		}
-	}
-	for _, id := range []string{f.QQ, f.Box} {
-		if ok, err := s.AppGuest(id); err != nil || ok {
 			t.Errorf("%s, a guest: %v", id, err)
 		}
 	}

@@ -462,6 +462,8 @@ var schema = []string{
 	// (step 2).
 	`ALTER TABLE channel_messages ADD COLUMN said_in TEXT NOT NULL DEFAULT '';
 	CREATE INDEX channel_messages_said_in ON channel_messages (channel, seq) WHERE said_in != '';`,
+	// 61: no 访客模式 of an app (kumo, 2026-12-04: never asked for; the people's alone).
+	`ALTER TABLE apps DROP COLUMN guest;`,
 }
 
 // idleConns is how many connections to the database are kept open while unused.

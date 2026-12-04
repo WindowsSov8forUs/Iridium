@@ -797,7 +797,7 @@ func (s *Server) stateKeys(c caller, keys []string) (carried []string, ignored [
 // watchStates sends c the states keys name (at most api.MaxWatch) and the drafts,
 // through emit ("state" or "draft", the JSON), till ctx ends: Satori's /v1/events for ir_web.
 // What c is let see is read as it begins; c's trust changing (a login made a guest or not, a
-// guest's channels, an app not a guest or not: guestChanged) begins it again on the same
+// guest's channels: guestChanged) begins it again on the same
 // connection, every state sent whole as now filtered. A state that did not change is not sent
 // again by the hub, so a list filtered for what it was before stayed on the page (kumo, 2026-12-02).
 func (s *Server) watchStates(ctx context.Context, c caller, keys []string, emit func(kind string, data []byte) error) error {

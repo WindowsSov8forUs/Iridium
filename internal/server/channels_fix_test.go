@@ -405,11 +405,9 @@ func TestChannelRecvAfterRefusal(t *testing.T) {
 	l.want(200, "web", "PUT", "/v1/internal/channels/"+ch+"/people", api.People{People: []string{"*"}}, nil)
 	every := onFrom("*")
 	l.want(200, "agent-in:"+second, "PATCH", "/v1/internal/channels/"+ch+"/members/agent:"+second, api.MemberPatch{On: &every}, nil)
-	// A Bot a guest, which the channel's people do not name, names it: refused.
-	bot := l.newApp("bot").Token
-	l.want(200, "socket", "PUT", "/v1/internal/apps/bot/guest", api.AppGuest{Guest: true}, nil)
-	if code, _ := l.send(bot, ch, api.Send{Text: "@claude for you"}); code == 200 {
-		t.Fatalf("a Bot that does not enter the channel names it: %d", code)
+	// A guest the channel was not given to names it: refused.
+	if code := l.satAs(l.addGuest("pad"), "message.create", map[string]any{"channel_id": ch, "_data": map[string]any{"text": "@claude for you"}}, nil); code == 200 {
+		t.Fatalf("a guest that does not enter the channel names it: %d", code)
 	}
 	code, r := l.send("web", ch, api.Send{Text: "the next one said"})
 	if code != 200 {
@@ -599,12 +597,6 @@ func TestDirectSeenByItsTwo(t *testing.T) {
 			t.Fatalf("the same two at once: %q and %q", dm, id)
 		}
 	}
-	// Then a guest: no channel names it, it starts no two people's channel; the one it is in
-	// stays its.
-	l.want(200, "socket", "PUT", "/v1/internal/apps/bot/guest", api.AppGuest{Guest: true}, nil)
-	if code := l.asLogin(bot.Token, "", "POST", "/v1/internal/dm", map[string]string{"user": "local"}, nil); code != 403 {
-		t.Errorf("a guest starts a two people's channel: %d", code)
-	}
 	listed := func(as string) bool {
 		var page satori.List[satori.Channel]
 		l.wantSat(200, as, "channel.list", map[string]any{"guild_id": "loose"}, &page)
@@ -760,12 +752,10 @@ func TestChannelMemberRights(t *testing.T) {
 		l.want(422, as, "DELETE", "/v1/internal/channels/"+ch+"/members/agent:"+ch, nil, nil)
 		l.want(403, as, "DELETE", "/v1/internal/channels/"+ch+"/members/agent:"+second+"?archive=1", nil, nil)
 	}
-	// A Bot a guest, whose people everyone names (not it by name), sees neither the channel nor
-	// the session: it renames neither.
-	bot := l.newApp("bot").Token
-	l.want(200, "socket", "PUT", "/v1/internal/apps/bot/guest", api.AppGuest{Guest: true}, nil)
+	// A guest the channel was not given to sees neither the channel nor the session: it renames
+	// neither.
 	other := "bots"
-	if code := l.asLogin(bot, "", "PATCH", "/v1/internal/channels/"+ch+"/members/agent:"+second, api.MemberPatch{Nick: &other}, nil); code == 200 {
+	if code := l.asLogin(l.s.webToken, l.addGuest("pad"), "PATCH", "/v1/internal/channels/"+ch+"/members/agent:"+second, api.MemberPatch{Nick: &other}, nil); code == 200 {
 		t.Errorf("a nick set by one that does not enter the channel: %d", code)
 	}
 	if got := l.s.ch.Nick(second); got != "renamed" {

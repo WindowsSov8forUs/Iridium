@@ -1846,7 +1846,7 @@ func (s *Server) setNewPeople(c caller, ch string, people []string) error {
 // appFirstWords makes app login c one of channel id's people when its words are the channel's first
 // (kumo, 2026-12-02): it hears what answers them; "everyone" there is the DefaultPeople and it.
 func (s *Server) appFirstWords(c caller, id string) {
-	if c.Host() || c.App == "" || c.App == gate.WebApp || s.ch == nil || s.ch.End(id) > 0 || s.enters(c, id, func() (int64, bool) { return 0, false }) {
+	if c.Host() || c.App == "" || c.App == gate.WebApp || s.ch == nil || s.ch.End(id) > 0 || s.named(c, id) {
 		return
 	}
 	people := slices.DeleteFunc(s.ch.People(id), func(p string) bool { return p == channel.Everyone })

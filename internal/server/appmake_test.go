@@ -31,7 +31,7 @@ func TestMakeApp(t *testing.T) {
 	kumo := enter(l, inv.URL)
 
 	var tok api.Token
-	if code := kumo.do("POST", "/v1/internal/apps", api.NewApp{Name: "koishi"}, &tok); code != 200 || tok.Token == "" || tok.App.Name != "koishi" || tok.App.Guest {
+	if code := kumo.do("POST", "/v1/internal/apps", api.NewApp{Name: "koishi"}, &tok); code != 200 || tok.Token == "" || tok.App.Name != "koishi" {
 		t.Fatalf("made: %d %+v", code, tok)
 	}
 	bot := l.botOf(tok.App.ID)

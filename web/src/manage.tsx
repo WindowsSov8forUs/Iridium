@@ -849,18 +849,6 @@ function AppToken({ a }: { a: App }) {
 
 export function AppDetail({ a, logins }: { a: App; logins: Login[] }) {
   const qc = useQueryClient();
-  // 访客模式 (on: only the channels whose people name it), drawn changed as it is pressed
-  // (PUT …/guest), back as it was if refused.
-  const [guest, setGuest] = useState(!!a.guest);
-  const [seen, setSeen] = useState(!!a.guest);
-  if (!!a.guest !== seen) (setSeen(!!a.guest), setGuest(!!a.guest));
-  const toGuest = (on: boolean) => {
-    setGuest(on);
-    void api.setAppGuest(a.id, on).then(
-      () => qc.invalidateQueries({ queryKey: ["apps"] }),
-      (e) => (setGuest(!on), toast(t("guest.mode"), { error: true, description: errText(e) })),
-    );
-  };
   const face = useFacePick((b) => api.profile({ avatar: b }, a.id).then(() => qc.invalidateQueries({ queryKey: ["apps"] })));
   return (
     <div className="flex flex-1 flex-col">
@@ -875,10 +863,11 @@ export function AppDetail({ a, logins }: { a: App; logins: Login[] }) {
       />
       {face.crop}
       {face.input}
-      <Block>
-        <GuestField on={guest} onChange={toGuest} />
-        <BotWarning here={!!a.hostHome} className="pb-2" />
-      </Block>
+      {a.hostHome && (
+        <Block>
+          <BotWarning here className="pb-2" />
+        </Block>
+      )}
       <AppToken a={a} />
       {/* One login: the app is one bot, its face and name the head's (kumo, 2026-12-02). Several
           (an app that brought them): each a row, its face changed by pressing it, removed by its

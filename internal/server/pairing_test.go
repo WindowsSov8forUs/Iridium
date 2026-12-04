@@ -203,7 +203,7 @@ func TestExecPair(t *testing.T) {
 	}
 	var as api.Apps
 	l.want(200, "socket", "GET", "/v1/internal/apps", nil, &as)
-	if i := slices.IndexFunc(as.Apps, func(a api.App) bool { return a.Name == "home-pc-2" }); i < 0 || as.Apps[i].Type != "computer" || as.Apps[i].Guest {
+	if i := slices.IndexFunc(as.Apps, func(a api.App) bool { return a.Name == "home-pc-2" }); i < 0 || as.Apps[i].Type != "computer" {
 		t.Fatalf("listed: %+v", as.Apps)
 	}
 	if _, ok := (satoriBackend{l.s}).AppByToken(httptest.NewRequest("GET", "/v1/events", nil), st.Token); ok {
@@ -246,7 +246,7 @@ func TestExecPair(t *testing.T) {
 	var pub api.Apps
 	if l.public("GET", "/v1/internal/apps", old.Token, nil, &pub); pub.Full || len(pub.Invites) != 0 ||
 		!slices.ContainsFunc(pub.Apps, func(a api.App) bool {
-			return a.ID == m.ID && a.Computer != nil && !a.Guest
+			return a.ID == m.ID && a.Computer != nil
 		}) {
 		t.Fatalf("the public list: %+v", pub)
 	}
@@ -318,8 +318,8 @@ func TestExecPair(t *testing.T) {
 }
 
 // An app by a name there already: the person updates that one (the same app, a new TOKEN, the old
-// one void, its usage and trust as they were), or allows it by another name. What an older app
-// wants is read and dropped; a new one is not a guest (newAppGuest).
+// one void, its usage as it was), or allows it by another name. What an older app wants is read
+// and dropped; an app is not a guest.
 func TestUpdatePairing(t *testing.T) {
 	t.Parallel()
 	l := start(t)
@@ -351,9 +351,6 @@ func TestUpdatePairing(t *testing.T) {
 		t.Fatalf("the app: %d %+v", code, me)
 	}
 	id := me.ID
-	// Made a guest, it stays so as it pairs again.
-	l.want(200, "socket", "PUT", "/v1/internal/apps/helper/guest", api.AppGuest{Guest: true}, nil)
-
 	// Again by the same name: an update; allowed, the same app, a new TOKEN, the old one void.
 	p, cf = ask("helper", "")
 	if cf.Kind != api.NeedAppUpdate || cf.App == nil || cf.App.ID != id {
@@ -362,7 +359,7 @@ func TestUpdatePairing(t *testing.T) {
 	l.want(200, "socket", "POST", "/v1/internal/needs/"+cf.ID, api.NeedAnswer{Allow: true}, nil)
 	second := token(p)
 	me = api.Me{}
-	if code := l.public("GET", "/v1/internal/me", second, nil, &me); code != 200 || me.ID != id || me.Name != "helper" || !me.Guest {
+	if code := l.public("GET", "/v1/internal/me", second, nil, &me); code != 200 || me.ID != id || me.Name != "helper" || me.Guest {
 		t.Fatalf("updated: %d %+v", code, me)
 	}
 	if code := l.public("GET", "/v1/internal/me", first, nil, nil); code != 401 {

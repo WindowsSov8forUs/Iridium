@@ -90,15 +90,8 @@ func TestFacesKeptForGood(t *testing.T) {
 		t.Errorf("under the new version: %q", got)
 	}
 
-	// A login of an app in 访客模式, which no channel names, sees none of the faces.
-	bot := l.newApp("bot")
-	now := time.Now()
-	l.s.st.AddLogin(bot.App.ID, "u1", "u1", 20, now)
-	if ok, err := l.s.st.ApproveLogin(bot.App.ID, "u1", now); !ok || err != nil {
-		t.Fatal(ok, err)
-	}
-	l.want(200, "socket", "PUT", "/v1/internal/apps/bot/guest", api.AppGuest{Guest: true}, nil)
-	u1 := caller{Identity: gate.Identity{App: bot.App.ID, Login: "u1"}}
+	// A guest given no channel sees none of the faces.
+	u1 := caller{Identity: gate.Identity{App: gate.WebApp, Login: l.addGuest("u1")}}
 	if got := string(l.s.streamFilter(u1)(facesKey, l.s.hub.Get(facesKey))); got != "{}" {
 		t.Errorf("a login that sees nothing: %s", got)
 	}

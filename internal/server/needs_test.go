@@ -163,19 +163,6 @@ func TestApprovers(t *testing.T) {
 	l.want(403, "agent", "GET", "/v1/internal/needs", nil, nil)
 	l.want(403, app.Token, "DELETE", "/v1/internal/apps/bot", nil, nil)
 	l.want(403, "agent", "DELETE", "/v1/internal/apps/bot", nil, nil)
-	// Whether an app is not a guest: set by whoever approves; never by an agent or an app. Not the
-	// host's.
-	l.want(403, "agent", "PUT", "/v1/internal/apps/bot/guest", api.AppGuest{}, nil)
-	l.want(403, app.Token, "PUT", "/v1/internal/apps/bot/guest", api.AppGuest{}, nil)
-	l.want(200, "socket", "PUT", "/v1/internal/apps/bot/guest", api.AppGuest{Guest: true}, nil)
-	if l.s.appNonGuest(app.App.ID) {
-		t.Fatal("still not a guest")
-	}
-	l.want(200, "socket", "PUT", "/v1/internal/apps/bot/guest", api.AppGuest{Guest: false}, nil)
-	if !l.s.appNonGuest(app.App.ID) {
-		t.Fatal("a guest again")
-	}
-	l.want(422, "socket", "PUT", "/v1/internal/apps/主机/guest", api.AppGuest{}, nil)
 	if l.want(422, "socket", "POST", "/v1/internal/needs/x", api.NeedAnswer{}, &e); e.Code != "no_such_need" {
 		t.Fatalf("no such need: %+v", e)
 	}

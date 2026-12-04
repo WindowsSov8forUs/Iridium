@@ -32,10 +32,7 @@ type App struct {
 	Connections int   `json:"connections,omitempty"` // its live connections (a Bot's)
 	CreatedAt   int64 `json:"createdAt,omitempty"`
 	LastSeenAt  int64 `json:"lastSeenAt,omitempty"`
-	// Guest: 访客模式, the app and its logins see only the channels whose people name it or its
-	// logins (docs/api.md "身份"); else every channel. Not the host's, ir_web's or a computer's.
-	Guest     bool  `json:"guest,omitempty"`
-	UsedToday int64 `json:"usedToday"` // tokens of the turns it started today
+	UsedToday   int64 `json:"usedToday"` // tokens of the turns it started today
 	// Device: what the host runs on, as the badge on its messages' avatar shows; a browser's own
 	// (Login.Device). Not another app's: a computer or a Bot has no device (k_glossary "电脑").
 	Device Device `json:"device,omitempty"`
@@ -132,9 +129,9 @@ type Login struct {
 	ApprovedAt  int64  `json:"approvedAt,omitempty"` // 0: waits to be approved
 	UsedToday   int64  `json:"usedToday"`
 	Device      Device `json:"device,omitempty"`
-	// Guest: a login of ir_web in 访客模式 (docs/api.md "身份"); another app's are what their app
-	// is. Guilds: a guest's folder groups, each channel in which it enters; Channels: those it was
-	// given one by one (to who manages only).
+	// Guest: a login of ir_web in 访客模式 (docs/api.md "身份"); another app's never. Guilds: a
+	// guest's folder groups, each channel in which it enters; Channels: those it was given one by
+	// one (to who manages only).
 	Guest    bool     `json:"guest,omitempty"`
 	Guilds   []int64  `json:"guilds,omitempty"`
 	Channels []string `json:"channels,omitempty"`
@@ -354,11 +351,6 @@ type NewInvite struct {
 	// Login: 签发 again for this login there (its ID or name): the link logs in one more device
 	// of it; Name, Guest, Guilds and Channels are not read then.
 	Login string `json:"login,omitempty"`
-}
-
-// AppGuest is PUT /v1/internal/apps/{id}/guest: the app (and its logins) in 访客模式 or not.
-type AppGuest struct {
-	Guest bool `json:"guest"`
 }
 
 // Invite is a new invite of ir_web. URL holds the secret: only a login of ir_web (or a person's

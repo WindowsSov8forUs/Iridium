@@ -50,8 +50,6 @@ func (s *Server) appRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /v1/internal/apps/{id}/logins/{login}/avatar", s.loginAvatarGet)
 	mux.HandleFunc("PUT /v1/internal/apps/{id}/logins/{login}/avatar", s.approver(s.loginAvatarPut))
 	mux.HandleFunc("DELETE /v1/internal/apps/{id}/logins/{login}/avatar", s.approver(s.loginAvatarPut))
-	// An app (and its logins) in 访客模式 or not: one not a guest sets it.
-	mux.HandleFunc("PUT /v1/internal/apps/{id}/guest", s.approver(s.putAppGuest))
 	// A login of ir_web in 访客模式 or not, a guest's channels: one not a guest sets them (guest.go).
 	mux.HandleFunc("PUT /v1/internal/apps/ir_web/logins/{login}/guest", s.approver(s.putGuest))
 	mux.HandleFunc("POST /v1/internal/invites", s.manage(s.invite))
@@ -287,8 +285,6 @@ func (s *Server) apps(w http.ResponseWriter, r *http.Request) {
 				app.Type = api.TypeComputer
 			}
 		}
-		// 访客模式: an app's, not a computer's (its TOKEN is its executor's alone).
-		app.Guest = app.Type != api.TypeComputer && !s.appNonGuest(e.ID)
 		// Whose computer it is, from its pairing on (before its executor first said hello).
 		if o, ok := s.gate().Endpoint(e.Owner); ok && e.Owner != "" && o.Kind == gate.KindPanel && app.Type == api.TypeComputer {
 			app.Owner = &api.AppOwner{ID: o.ID, Name: o.Name}
@@ -395,29 +391,6 @@ func (s *Server) removeRef(ref string) error {
 		}
 	}
 	return s.gate().Revoke(info.ID)
-}
-
-// putAppGuest puts app {id} (and its logins) in 访客模式 or takes it out. Not the host or ir_web,
-// nor a computer (its TOKEN is its executor's alone).
-func (s *Server) putAppGuest(w http.ResponseWriter, r *http.Request) {
-	info, ok := s.gate().Find(r.PathValue("id"))
-	if !ok || info.Kind != gate.KindChannel || info.Host() || s.isComputer(info) {
-		refuse(w, http.StatusUnprocessableEntity, "no_such_app", "no such app")
-		return
-	}
-	var req api.AppGuest
-	if !readJSON(w, r, &req) {
-		return
-	}
-	if _, err := s.st.SetAppGuest(info.ID, req.Guest); err != nil {
-		s.error(w, err)
-		return
-	}
-	s.guestChanged(info.ID)
-	s.logf("server: %s made %s %s", callerOf(r).Name, info.Name, map[bool]string{true: "a guest", false: "not a guest"}[req.Guest])
-	s.terminalsChanged()
-	s.publishList()
-	reply(w, http.StatusOK, req)
 }
 
 // removeLogin removes login {login} of app {id}: for another app's, it asks again as it next speaks.

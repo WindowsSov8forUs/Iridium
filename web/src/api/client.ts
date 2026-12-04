@@ -40,7 +40,6 @@ import type {
   Settings,
   SettingsPatch,
   AppAgents,
-  AppGuest,
   AppToken,
   Token,
   NewApp,
@@ -536,8 +535,6 @@ export const api = {
     write<Invite>("POST", "/v1/internal/invites", { ...(name ? { name } : {}), ...(guest ? { guest, guilds } : {}) } satisfies NewInvite),
   /** PUT …/logins/{login}/guest: the login in 访客模式 entering folder groups, or not; its warnings back. */
   setGuest: (login: string, guest: boolean, guilds: number[] = [], channels: string[] = []) => write<GuestState>("PUT", `/v1/internal/apps/ir_web/logins/${enc(login)}/guest`, { guest, ...(guest ? { guilds, channels } : {}) } satisfies SetGuest),
-  /** PUT /v1/internal/apps/{id}/guest: the app (and its logins) in 访客模式 or not. */
-  setAppGuest: (id: string, guest: boolean) => write<AppGuest>("PUT", `/v1/internal/apps/${enc(id)}/guest`, { guest } satisfies AppGuest),
   /** POST /v1/internal/apps: an app made by hand (a Bot by Satori), its TOKEN once. */
   makeApp: (name: string) => write<Token>("POST", "/v1/internal/apps", { name } satisfies NewApp),
   /** POST /v1/internal/apps/{id}/token: a new TOKEN, once; the old one void. */

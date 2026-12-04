@@ -388,7 +388,7 @@ func TestTellIn(t *testing.T) {
 	w := newAccessWorld(t)
 	s := w.l.s
 	if !s.restricted(w.a) || s.restricted(w.b) || s.restricted(w.c) {
-		t.Fatal("restricted: A (a guest, an app in 访客模式) alone")
+		t.Fatal("restricted: A (a guest in it) alone")
 	}
 	if !s.tellIn(w.helperA, w.helperA) || !s.tellIn(w.helperB, w.b) {
 		t.Fatal("its own channel, one with no a guest")

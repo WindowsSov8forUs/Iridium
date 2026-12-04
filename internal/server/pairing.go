@@ -219,15 +219,10 @@ func (s *Server) checkPairAnswer(w http.ResponseWriter, nd api.Need, a api.NeedA
 	return true
 }
 
-// newAppGuest: whether an app one allows to pair starts in 访客模式: not (kumo, 2026-11-30: as one
-// was given all by default before; the pairing card says nothing of it yet).
-const newAppGuest = false
-
 // pairAllowed makes what an allowed pairing need nd gives: a new app by its name (or the one
 // the answer gave), or for app_update the app there with a new TOKEN, its old one void, its
-// usage and 访客模式 as they were. pairer: the login of ir_web that allowed it ("" the host's ir), a
-// computer's owner from now. A new app is a guest as newAppGuest says; a computer is left as
-// the store makes it (its TOKEN is its executor's alone, computerOnly).
+// usage as it was. pairer: the login of ir_web that allowed it ("" the host's ir), a computer's
+// owner from now.
 func (s *Server) pairAllowed(nd api.Need, a api.NeedAnswer, pairer string) (*api.Token, error) {
 	computer := nd.Pair != nil && nd.Pair.OS != ""
 	if nd.Kind == api.NeedAppUpdate && a.Name == "" {
@@ -262,12 +257,6 @@ func (s *Server) pairAllowed(nd api.Need, a api.NeedAnswer, pairer string) (*api
 		if info, err = s.gate().SetOwner(info.ID, pairer); err != nil {
 			return nil, err
 		}
-	}
-	if !newAppGuest && !computer {
-		if _, err := s.st.SetAppGuest(info.ID, false); err != nil {
-			return nil, err
-		}
-		s.guestChanged(info.ID)
 	}
 	if off := cleanAgents(a.AgentsOff); len(off) > 0 {
 		if _, err := s.st.SetAgentsOff(info.ID, off); err != nil {

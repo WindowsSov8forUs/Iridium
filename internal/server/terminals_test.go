@@ -463,14 +463,26 @@ func (l *live) newApp(name string) api.Token {
 	if err != nil {
 		l.t.Fatal(err)
 	}
-	// Not a guest, as one allowed to pair is (newAppGuest).
-	if _, err := l.s.st.SetAppGuest(info.ID, false); err != nil {
-		l.t.Fatal(err)
-	}
 	return api.Token{App: l.s.appOf(info), Token: tok}
 }
 
 // addPanel adds a login of ir_web named name, as one joined by an invite: its ID.
+// addGuest adds a login of ir_web in 访客模式, given no channel: its ID.
+func (l *live) addGuest(name string) string {
+	l.t.Helper()
+	info, err := l.s.gate().CreateWebLogin(name)
+	if err != nil {
+		l.t.Fatal(err)
+	}
+	return info.ID
+}
+
+// satAs calls a Satori method as login id of ir_web.
+func (l *live) satAs(login, method string, body, out any) int {
+	l.t.Helper()
+	return l.doWith(l.s.webToken, "POST", "/v1/"+method, body, out, http.Header{"Satori-Platform": {"ir_web"}, "Satori-User-ID": {login}})
+}
+
 func (l *live) addPanel(name string) string {
 	l.t.Helper()
 	info, err := l.s.gate().CreateWebLogin(name)

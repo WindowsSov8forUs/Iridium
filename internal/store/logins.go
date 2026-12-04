@@ -132,8 +132,8 @@ func (s *Store) TouchLogin(app, id string, now time.Time) error {
 
 // 访客模式 (docs/api.md "身份"; kumo, 2026-12-02): a login of ir_web is a guest or not
 // (logins.guest); a guest enters only the channels in the folder groups it was given
-// (login_guilds) and those it was given one by one (login_channels). An app is a guest or not
-// (apps.guest): its logins are what it is. The host never is (the server's).
+// (login_guilds) and those it was given one by one (login_channels). An app never is, nor the
+// host.
 
 // LoginGuest reports whether login id of ir_web is a guest; one not there (or not known) is.
 func (s *Store) LoginGuest(id string) (bool, error) {
@@ -243,26 +243,6 @@ func (s *Store) GuestGuilds() (map[int64]bool, error) {
 		out[g] = true
 	}
 	return out, rows.Err()
-}
-
-// AppGuest reports whether app id is in 访客模式; one not there is.
-func (s *Store) AppGuest(id string) (bool, error) {
-	guest := true
-	err := s.db.QueryRow(`SELECT guest FROM apps WHERE id = ?`, id).Scan(&guest)
-	if errors.Is(err, sql.ErrNoRows) {
-		return true, nil
-	}
-	return guest, err
-}
-
-// SetAppGuest puts app id in 访客模式 or takes it out: false if there is none.
-func (s *Store) SetAppGuest(id string, guest bool) (bool, error) {
-	res, err := s.db.Exec(`UPDATE apps SET guest = ? WHERE id = ?`, guest, id)
-	if err != nil {
-		return false, err
-	}
-	n, err := res.RowsAffected()
-	return n > 0, err
 }
 
 // GuestChannels are the channels some guest login of ir_web enters.

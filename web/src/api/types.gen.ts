@@ -846,11 +846,6 @@ export interface App {
   connections?: number /* int */; // its live connections (a Bot's)
   createdAt?: number /* int64 */;
   lastSeenAt?: number /* int64 */;
-  /**
-   * Guest: 访客模式, the app and its logins see only the channels whose people name it or its
-   * logins (docs/api.md "身份"); else every channel. Not the host's, ir_web's or a computer's.
-   */
-  guest?: boolean;
   usedToday: number /* int64 */; // tokens of the turns it started today
   /**
    * Device: what the host runs on, as the badge on its messages' avatar shows; a browser's own
@@ -981,9 +976,9 @@ export interface Login {
   usedToday: number /* int64 */;
   device?: Device;
   /**
-   * Guest: a login of ir_web in 访客模式 (docs/api.md "身份"); another app's are what their app
-   * is. Guilds: a guest's folder groups, each channel in which it enters; Channels: those it was
-   * given one by one (to who manages only).
+   * Guest: a login of ir_web in 访客模式 (docs/api.md "身份"); another app's never. Guilds: a
+   * guest's folder groups, each channel in which it enters; Channels: those it was given one by
+   * one (to who manages only).
    */
   guest?: boolean;
   guilds?: number /* int64 */[];
@@ -1221,12 +1216,6 @@ export interface NewInvite {
    * of it; Name, Guest, Guilds and Channels are not read then.
    */
   login?: string;
-}
-/**
- * AppGuest is PUT /v1/internal/apps/{id}/guest: the app (and its logins) in 访客模式 or not.
- */
-export interface AppGuest {
-  guest: boolean;
 }
 /**
  * Invite is a new invite of ir_web. URL holds the secret: only a login of ir_web (or a person's

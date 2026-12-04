@@ -20,9 +20,8 @@ import (
 // A non-guest person in person, or the host, makes one and renews its TOKEN; each TOKEN is
 // shown once. An agent asks for either as it asks for a credential: a need a non-guest person
 // allows, the TOKEN then stored as a credential (ir run --secret), never shown to the agent. A
-// new app is as a paired one: not a guest (newAppGuest), its one login approved with it, so that
+// new app is as a paired one, its one login approved with it, so that
 // its READY lists one to speak as.
-
 
 func (s *Server) appMakeRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /v1/internal/apps", s.makeApp)
@@ -69,22 +68,15 @@ func (s *Server) makeApp(w http.ResponseWriter, r *http.Request) {
 	}
 	s.logf("server: %s made the app %s by hand", c.Name, info.Name)
 	app := s.appOf(info)
-	app.Guest = !s.appNonGuest(info.ID)
 	reply(w, http.StatusOK, api.Token{App: app, Token: tok, Login: login})
 }
 
-// newApp makes app name with its TOKEN, as a paired one is (not a guest), and its one login (its
+// newApp makes app name with its TOKEN, as a paired one is, and its one login (its
 // ID, the last).
 func (s *Server) newApp(name string) (gate.EndpointInfo, string, string, error) {
 	info, tok, err := s.gate().CreateApp(name, "")
 	if err != nil {
 		return info, "", "", err
-	}
-	if !newAppGuest {
-		if _, err := s.st.SetAppGuest(info.ID, false); err != nil {
-			return info, "", "", err
-		}
-		s.guestChanged(info.ID)
 	}
 	// Its one login: its ID Iridium's (newLoginID), its name the app's. The app is one bot (kumo,
 	// 2026-12-02): Satori says the login by the app's name and face.

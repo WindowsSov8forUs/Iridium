@@ -94,11 +94,10 @@ func TestMigrateToGuest(t *testing.T) {
 			t.Errorf("login %s, a guest: %v %v", id, g, err)
 		}
 	}
-	for id, want := range map[string]bool{"old": true, "koishi": true, "spaced": true, "broken": true, "box": true,
-		"narrowagents": false, "narrowscope": false, "legacy": false} {
-		if got, err := s.AppGuest(id); err != nil || got == want {
-			t.Errorf("app %s a guest: %v, want %v (%v)", id, got, !want, err)
-		}
+	// 61: an app is no guest, whatever it was given before: the column is gone.
+	var n int
+	if err := s.db.QueryRow(`SELECT count(*) FROM pragma_table_info('apps') WHERE name IN ('guest', 'trusted')`).Scan(&n); err != nil || n != 0 {
+		t.Errorf("apps' columns of what it was given: %d (%v)", n, err)
 	}
 	if ch, err := s.LoginChannels("narrow"); err != nil || len(ch) != 0 {
 		t.Errorf("channels of one: %v %v", ch, err)

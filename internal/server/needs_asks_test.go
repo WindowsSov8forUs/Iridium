@@ -15,16 +15,13 @@ func TestNeedsAsks(t *testing.T) {
 	t.Parallel()
 	l := start(t)
 	now := time.Now()
-	// u1 a login of an app in 访客模式 (no channel names it), u2 of one not a guest.
-	narrow, bot := l.newApp("narrow"), l.newApp("bot")
-	l.want(200, "socket", "PUT", "/v1/internal/apps/narrow/guest", api.AppGuest{Guest: true}, nil)
-	for _, a := range []api.Token{narrow, bot} {
-		l.s.st.AddLogin(a.App.ID, "u", "u", 20, now)
-		if ok, err := l.s.st.ApproveLogin(a.App.ID, "u", now); !ok || err != nil {
-			t.Fatal(ok, err)
-		}
+	// u1 a guest given no channel, u2 a login of an app.
+	bot := l.newApp("bot")
+	l.s.st.AddLogin(bot.App.ID, "u", "u", 20, now)
+	if ok, err := l.s.st.ApproveLogin(bot.App.ID, "u", now); !ok || err != nil {
+		t.Fatal(ok, err)
 	}
-	u1 := caller{Identity: gate.Identity{App: narrow.App.ID, Login: "u"}}
+	u1 := caller{Identity: gate.Identity{App: gate.WebApp, Login: l.addGuest("narrow")}}
 	u2 := caller{Identity: gate.Identity{App: bot.App.ID, Login: "u"}}
 
 	cr := l.create(200, "socket", api.NewSession{Agent: api.AgentClaude, Cwd: l.work, Text: "please ASK"})

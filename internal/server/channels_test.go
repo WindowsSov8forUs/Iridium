@@ -1399,8 +1399,7 @@ func TestMemberSeesItsChannel(t *testing.T) {
 	if away == "" || near == "" {
 		t.Fatalf("members: %+v", ms)
 	}
-	app := l.newApp("far")
-	l.want(200, "socket", "PUT", "/v1/internal/apps/far/guest", api.AppGuest{Guest: true}, nil)
+	far := gate.Identity{App: gate.WebApp, Login: l.addGuest("far")}
 	state := func(id string) api.Session {
 		st, err := l.s.m.State(id)
 		if err != nil {
@@ -1408,7 +1407,7 @@ func TestMemberSeesItsChannel(t *testing.T) {
 		}
 		return st.Session
 	}
-	in := caller{Identity: gate.Identity{App: app.App.ID}, agent: true, session: away}
+	in := caller{Identity: far, agent: true, session: away}
 	for _, id := range []string{ch, near, away} {
 		if !l.s.seenBy(in, state(id)) {
 			t.Errorf("%s of its channel not seen", id)
@@ -1417,9 +1416,9 @@ func TestMemberSeesItsChannel(t *testing.T) {
 	if l.s.seenBy(in, state(apart)) {
 		t.Error("a session of no channel of its seen")
 	}
-	// The app itself, no agent's session with it: its scope alone.
-	if l.s.seenBy(caller{Identity: gate.Identity{App: app.App.ID}}, state(ch)) {
-		t.Error("the app sees a channel that does not name it")
+	// The guest itself, no agent's session with it: what it was given alone.
+	if l.s.seenBy(caller{Identity: far}, state(ch)) {
+		t.Error("the guest sees a channel it was not given")
 	}
 	if _, err := l.s.using(in, near); err == nil {
 		t.Error("it may use a session it sees only beside it")
