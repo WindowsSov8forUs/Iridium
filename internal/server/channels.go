@@ -310,6 +310,19 @@ func (k *calls) current(session string) string {
 	return cs[len(cs)-1].Channel
 }
 
+// queued are the inputs of session's open calls that wait in its queue still: no turn took them.
+func (k *calls) queued(session string) []string {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	var out []string
+	for _, c := range k.load(session) {
+		if !c.Held && waits(k.st, c, nil) {
+			out = append(out, c.Input)
+		}
+	}
+	return out
+}
+
 // answering is session's latest open call whose input its agent had been given (taken: the
 // inputs given before the words it wrote, answers.took): what it wrote answers that call, and is
 // said in its channel. Not one given after (its last turn's words heard late, as the next turn
@@ -518,6 +531,16 @@ func (s *Server) turnEnded(id string, taken []string, self, background bool) {
 	s.closeCalls(id, over)
 	if wait {
 		s.sweepLater(id)
+	}
+	// A call that waited for this turn (another channel's, deliverAs): its own turn now, whether
+	// this one ended by itself or was stopped. A stop pauses what waits in the queue; it was of
+	// this turn, not of the message that waited behind it.
+	if waiting := s.calls.queued(id); len(waiting) > 0 {
+		go func() {
+			if err := s.m.Requeue(context.Background(), id, waiting); err != nil {
+				s.logf("server: %s: the calls that waited for its turn: %v", id, err)
+			}
+		}()
 	}
 }
 
@@ -2923,7 +2946,18 @@ func (s *Server) deliverAs(ctx context.Context, ch, to string, seq int64, said, 
 	if origin != nil {
 		s.noteInput(to, id, *origin)
 	}
-	_, queued, err := s.m.SendAs(ctx, to, id, in.String(), from, true, images...)
+	// At work for another channel: not joined into that turn. It waits for the turn's end and is
+	// a turn of its own after it, so that what the agent writes for each channel is said in that
+	// channel (kumo, 2026-12-05: joined into the turn, all it wrote from then on, the answer to
+	// the first channel too, was said in the second). For the channel it is at work for, and in
+	// a turn no channel called it for, it joins the turn as before.
+	steer := true
+	if taken, self := s.answers.given(to); !self {
+		if c, ok := s.answering(to, taken, false); ok && c.Channel != ch {
+			steer = false
+		}
+	}
+	_, queued, err := s.m.SendAs(ctx, to, id, in.String(), from, steer, images...)
 	if err != nil {
 		s.unnoteInput(id)
 		// Not given: not kept as given, or the next time would take the standing words as had.
