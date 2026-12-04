@@ -635,10 +635,6 @@ func (s *Server) memberCardPatch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	in := r.URL.Query().Get("channel")
-	if in == self || in == here {
-		s.error(w, s.noAlias(c, in))
-		return
-	}
 	if err := s.patchAgent(c, id, in, p); err != nil {
 		s.profileFault(w, err)
 		return

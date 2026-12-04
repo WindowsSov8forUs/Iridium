@@ -159,16 +159,6 @@ func (s *Service) sessionOf(c Caller, id string) (string, error) {
 	return r.Resolve(context.Background(), c, id)
 }
 
-// guildID is the guild id names for c: an id as it is; self, once c's own session's guild, is
-// refused as the Resolver refuses it for a channel (kumo, 2026-11-27: a name is a name).
-func (s *Service) guildID(c Caller, id string) (string, error) {
-	if id != "self" {
-		return id, nil
-	}
-	_, err := s.sessionOf(c, id)
-	return "", err
-}
-
 func (s *Service) channelGet(ctx context.Context, c Caller, body []byte) (any, error) {
 	var req struct {
 		ChannelID string `json:"channel_id"`
@@ -250,9 +240,6 @@ func (s *Service) channelList(ctx context.Context, c Caller, body []byte) (any, 
 	if err != nil {
 		return nil, err
 	}
-	if req.GuildID, err = s.guildID(c, req.GuildID); err != nil {
-		return nil, err
-	}
 	var in []api.Session
 	for _, ss := range l {
 		if !req.Data.All && s.aside(c, ss.ID) {
@@ -322,11 +309,6 @@ func (s *Service) guildGet(_ context.Context, c Caller, body []byte) (any, error
 	if err := decode(body, &req); err != nil {
 		return nil, err
 	}
-	id, err := s.guildID(c, req.GuildID)
-	if err != nil {
-		return nil, err
-	}
-	req.GuildID = id
 	for _, g := range s.guilds(c) {
 		if g.ID == req.GuildID {
 			return g, nil

@@ -25,7 +25,7 @@ type Where struct {
 	// Folder: the folder it runs in, as written there; "": not said. OS: that computer's system
 	// ("linux", "darwin", "windows"). Computer: its name, at another machine (Remote).
 	Folder, OS, Computer string
-	// Session is the session's id, which the commands it is told name it by: ir takes no "self"
+	// Session is the session's id, which the commands it is told name it by
 	// (kumo, 2026-11-27).
 	Session string
 }

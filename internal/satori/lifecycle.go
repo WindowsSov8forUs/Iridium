@@ -289,10 +289,7 @@ func (s *Service) channelCreate(ctx context.Context, c Caller, body []byte) (any
 	}
 	n := req.Ext
 	n.Workspace, n.Name = 0, req.Data.Name
-	g, err := s.guildID(c, req.GuildID)
-	if err != nil {
-		return nil, err
-	}
+	g := req.GuildID
 	if g != "" && g != Loose {
 		if !s.guildThere(c, g) {
 			return nil, refuse(http.StatusUnprocessableEntity, "no_such_guild", "no guild "+g)

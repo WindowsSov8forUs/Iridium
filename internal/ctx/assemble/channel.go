@@ -85,7 +85,7 @@ type Channel struct {
 	// given something here, as they read now (told as a message taken back is, kumo 2026-12-01).
 	Edited []Edited
 	// Session: the agent's own session, which the commands it is told name it by, and the
-	// channel's when ID is none (ir takes no "self", kumo 2026-11-27).
+	// channel's when ID is none.
 	Session string
 }
 

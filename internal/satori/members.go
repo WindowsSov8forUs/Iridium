@@ -124,10 +124,7 @@ func (s *Service) guildOfRequest(c Caller, guild, channel string) (string, error
 	if guild == "" && channel != "" {
 		return "", nil
 	}
-	g, err := s.guildID(c, guild)
-	if err != nil {
-		return "", err
-	}
+	g := guild
 	if g == "" {
 		return "", bad("guild_id")
 	}
