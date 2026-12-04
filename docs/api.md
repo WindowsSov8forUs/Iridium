@@ -84,7 +84,7 @@ Iridium 自己的接口都在 `/v1/internal/` 下：Satori 规范的 internal �
 
 - 托管目录 `seen.json` 记着上一个 Iridium 读 `out.log` 读到哪（每秒最多写一次，退出时写一次）。那之前的输出重放，只为恢复驱动的状态；之后的（停机期间回合结束、用量、提问）照新来的处理。没有这个文件的（旧版）当全读过。
 - 再发一次握手。Claude 回 `initialize` 时带 `pending_permission_requests`（还在等答复的提问，原样的 `control_request`），挂着的提问以它为准：没答的回来，带卡片，照常能答；答过的不再出现。
-- 上下文（托管目录 `context.json`）和额度（状态目录 `quota.json`）是上次读到的值和读的时间（`at`）。上下文随回合读（回合结束、长回合里每隔一阵）；额度不随回合，每分钟单独读一次：每个 agent、账号和机器找一个在跑的进程问（Claude `get_usage`，Codex `account/rateLimits/read`，都不花额度），没有在跑的进程就不自己读（2026-11-06 定）；有人展开额度条时主动读一次（`POST /v1/internal/quota/refresh`，kumo，2026-12-04）：Claude、Codex 在那台机器起一个不跑回合的进程问完就停，同一处一分钟至多一次；额度的 `live` 要等这个 agent、账号和机器又有进程在跑。
+- 上下文（托管目录 `context.json`）和额度（状态目录 `quota.json`）是上次读到的值和读的时间（`at`）。上下文随回合读（回合结束、长回合里每隔一阵）；额度不随回合，每分钟单独读一次：每个 agent、账号和机器找一个在跑的进程问（Claude `get_usage`，Codex `account/rateLimits/read`，都不花额度），没有在跑的进程就不自己读（2026-11-06 定）；有人展开额度条、打开电脑的详情或为它打开用量时主动读一次（`POST /v1/internal/quota/refresh`，kumo，2026-12-04）：Claude、Codex 在那台机器起一个不跑回合的进程问完就停，同一处一分钟至多一次；额度的 `live` 要等这个 agent、账号和机器又有进程在跑。
 - 托管进程在停机期间已经退出的：不补读它的输出，按它的退出处理。
 
 ## 状态灯（`Status`）

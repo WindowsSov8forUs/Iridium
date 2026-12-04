@@ -568,6 +568,7 @@ export const en: Dict = {
   "quota.balance": "Balance",
   "quota.balanceParts": "Paid {paid} · granted {given}",
   "quota.stats": "Usage stats",
+  "quota.reading": "Reading",
 
   "mode.default": "Ask every time",
   "mode.acceptEdits": "Accept edits",
@@ -1013,6 +1014,8 @@ export const en: Dict = {
   "usage.cost": "Cost",
   "usage.tokensMetric": "Tokens",
   "usage.view": "Chart",
+  "usage.by": "By",
+  "usage.computers": "Computers",
   "usage.bars": "Bars",
   "usage.heat": "Heat map",
   "usage.hit": "{n} cache hits",

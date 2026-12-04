@@ -12,7 +12,7 @@
 import { Dialog } from "@base-ui/react/dialog";
 import { useQueryClient } from "@tanstack/react-query";
 import { ChevronLeft, FolderOpen, Link2, PencilLine, Plus, RefreshCw, X, Trash2 } from "lucide-react";
-import { useLayoutEffect, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useState, type ReactNode } from "react";
 import { api } from "./api/client";
 import type { Agent, App, Computer, ExecAgent, Login, Need, PendingInvite, Role } from "./api/types.gen";
 import { AddComputer, clock, nameError, ofWeb, OpenFolder, PasskeyList, passkeysQ, Rename, usePasskeys, revoke, setOwner, systems, useFacePick, useGrant } from "./apps";
@@ -36,6 +36,9 @@ import { PublicField, usePublic } from "./publicaccess";
 import { RoleFace, RoleLine, useRoles } from "./roles";
 import { NewRoleFold, placeOf, RoleFold } from "./rolespage";
 import { Field, SureFoot, Unfold } from "./rows";
+import { MachineQuota } from "./chat/meters";
+import { ahead } from "./prefetch";
+import { quotaAt, useQuota, useRefreshAt } from "./quota";
 import { type ManageTab } from "./route";
 import { showSecret, useSecret } from "./secrets";
 import { useConfirms } from "./store";
@@ -932,9 +935,14 @@ const osName = (m?: Computer) => (m?.os ? (systems[m.os] ?? m.os) : "");
 /** Computers as rows of a detail (a person's, Iridium's): face, name, online or last seen and the
  *  system, no version (docs/前端设计规范.md "电脑列表"); pressed, its detail. */
 function ComputerRows({ computers, open }: { computers: App[]; open: (id: string) => void }) {
-  return computers.map((a) => (
+  return computers.map((a) => <ComputerRow key={a.id} a={a} open={open} />);
+}
+
+/** A computer's row: pointed at or pressed, its quota read again for its detail (useRefreshAt). */
+function ComputerRow({ a, open }: { a: App; open: (id: string) => void }) {
+  const refresh = useRefreshAt(a.host ? "" : a.id, a.computer?.agents);
+  return (
     <ItemRow
-      key={a.id}
       id={`computer:${a.id}`}
       face={<ComputerFace a={a} size={FACE} />}
       name={<span className="truncate">{a.host ? "Iridium" : a.name}</span>}
@@ -945,8 +953,9 @@ function ComputerRows({ computers, open }: { computers: App[]; open: (id: string
         </>
       }
       onClick={() => open(a.id)}
+      extra={ahead(refresh)}
     />
-  ));
+  );
 }
 
 function ComputerFace({ a, size }: { a: App; size: number }) {
@@ -981,6 +990,11 @@ function ComputerDetail({ a, want = "" }: { a: App; want?: string }) {
     );
   const m = a.computer;
   const may = !a.host && !!m?.grant && a.online;
+  // Its accounts' quota (kumo, 2026-12-04): what was read there, read again as it opens.
+  const machine = a.host ? "" : a.id;
+  const quota = quotaAt(useQuota(), machine).length > 0;
+  const refresh = useRefreshAt(machine, m?.agents);
+  useEffect(() => void refresh(), [machine]); // eslint-disable-line react-hooks/exhaustive-deps
   return (
     <div className="flex flex-1 flex-col">
       <Head
@@ -1041,6 +1055,15 @@ function ComputerDetail({ a, want = "" }: { a: App; want?: string }) {
         )}
         {folders && m && <OpenFolder a={a} m={m} grant={grant} done={() => setFolders(false)} />}
       </Block>
+      {/* Read there for the first time as it opens: slides open, pushing nothing at once. */}
+      <div className={cn("grid transition-[grid-template-rows,opacity] duration-(--dur-3) ease-(--ease-out)", quota ? "grid-rows-[1fr] border-b border-edge" : "grid-rows-[0fr] opacity-0")}>
+        <div className="min-h-0 overflow-hidden">
+          <section className="flex flex-col py-2">
+            <span className="pt-1 text-[11px] leading-4 text-ink-4">{t("quota.title")}</span>
+            <MachineQuota machine={machine} className="px-2 pt-2 pb-1" />
+          </section>
+        </div>
+      </div>
       <Block>
         {!a.host && m && (
           <Field label={t("manage.owner")}>

@@ -24,7 +24,7 @@ import { ChevronRight, CircleHelp, LoaderCircle, UserX, X } from "lucide-react";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent, type PointerEvent, type ReactNode } from "react";
 import { api } from "./api/client";
 import type { Agent, Usage, UsageRow } from "./api/types.gen";
-import { hitRate } from "./chat/meters";
+import { hitRate, MachineQuota, MiniBars, quotaAge } from "./chat/meters";
 import { t, useLang } from "./i18n";
 import { LocalMark } from "./me";
 import { motion, reduced } from "./motion";
@@ -33,7 +33,9 @@ import { hueColor, useHues } from "./hues";
 import { keptQuery, useMachines } from "./data";
 import { useUsageMachine } from "./route";
 import { agentName, AGENTS, Avatar, cn, IconKey, keep, kept, Logo, PopSurface, ServerFace, Tip, tokens } from "./ui";
-import { byVia, grouped, groupOf, IRIDIUM } from "./usagevia";
+import { byMachine, byVia, grouped, groupOf, HERE, IRIDIUM, machineOfKey } from "./usagevia";
+import { quotaAt, useQuota, useRefreshAt } from "./quota";
+import { ahead } from "./prefetch";
 import { Pills } from "./pills";
 
 export const dollars = (n: number) => (n >= 1000 ? `$${Math.round(n).toLocaleString("en-US")}` : n >= 100 ? `$${Math.round(n)}` : `$${n.toFixed(2)}`);
@@ -62,6 +64,8 @@ const totalOf = (s: Sum) => s.input + s.output + s.cacheRead + s.cacheWrite;
 
 /** What the page goes by: what the turns cost, or their tokens. */
 type Metric = "cost" | "tokens";
+/** What the list and the colours go by: who began the turns, or the computer they ran at. */
+type By = "source" | "machine";
 type Measure = { value: (s: Sum) => number; fmt: (n: number) => string };
 const MEASURES: Record<Metric, Measure> = { cost: { value: (s) => s.cost, fmt: dollars }, tokens: { value: totalOf, fmt: tokens } };
 
@@ -214,6 +218,8 @@ const weekdayName = (wd: number, narrow = false) => {
 /** A login in the usage: its avatar and name; "" (who began the turns not known) and removed
  *  ones said so. The avatar takes the login's colour as a tint, not a ring. */
 function who(u: Usage | undefined, id: string): { name: string; mark: (size: number, tint?: string) => ReactNode } {
+  // This computer, by computer: Iridium and its mark (docs/前端设计规范.md "称呼").
+  if (id === HERE) return { name: "Iridium", mark: (n) => <ServerFace size={n} /> };
   const x = u?.terminals[id];
   if (x) return { name: x.host && !x.named ? t("me.local") : x.name, mark: (n, tint) => (x.host && !x.named ? <LocalMark size={n} tint={tint} /> : <Avatar src={x.avatar} name={x.name} size={n} tint={tint} />) };
   const Icon = id ? UserX : CircleHelp;
@@ -299,6 +305,9 @@ export function UsagePage() {
   const [day, setDay] = useState<string | null>(null);
   const [metric, setMetric] = useKept<Metric>("usage.metric", ["cost", "tokens"], "cost");
   const [view, setView] = useKept<"bars" | "heat">("usage.view", ["bars", "heat"], "bars");
+  // What the list and the colours are by: who began the turns, or the computer they ran at (kumo,
+  // 2026-12-04).
+  const [by, setByKept] = useKept<By>("usage.by", ["source", "machine"], "source");
   // Those taken out of the chart; none at first: everyone is in, and so is one first seen later.
   const [off, setOff] = useState<ReadonlySet<string>>(() => new Set());
   // The groups of sources folded (usagevia.ts): none at first.
@@ -311,16 +320,18 @@ export function UsagePage() {
   // Asked for at a session at another computer: that computer's sessions only, its name by the title.
   const machine = useUsageMachine();
   const at = useMachines().find((x) => x.id === machine);
+  const computers = useMachines(true);
+  const quota = useQuota();
   const q = useUsage(days, machine);
   // What came by an app, a source of its own (usagevia.ts).
-  const u = useMemo(() => byVia(q.data), [q.data]);
+  const u = useMemo(() => (by === "machine" ? byMachine(q.data) : byVia(q.data)), [q.data, by]);
   const m = MEASURES[metric];
   // The range of what is shown: a range chosen shows only once its figures came, the page changing
   // all at once, the bars rising (the user, 2026-11-08: not half the old and half the new).
   const range = u ? (hourly(u.days[0] ?? "") ? 1 : u.days.length) : days;
   const heat = view === "heat" && range > 1;
   const hq = useQuery({ ...heatQ(range, machine), enabled: heat, placeholderData: keepPreviousData });
-  const hu = useMemo(() => byVia(hq.data), [hq.data]);
+  const hu = useMemo(() => (by === "machine" ? byMachine(hq.data) : byVia(hq.data)), [hq.data, by]);
   // The other ranges asked for once this one is in: chosen, they are at hand.
   const qc = useQueryClient();
   const came = !!u;
@@ -414,6 +425,8 @@ export function UsagePage() {
     },
   };
   const everyone = () => setOff(new Set());
+  // Another list: everyone in it, nothing floating.
+  const setBy = (v: By) => v !== by && (setOff(new Set()), setPeek(null), setFolded(new Set()), setByKept(v));
   // A group's sources alone in the chart; when they already are, everyone back.
   const onlyGroup = (gid: string) => {
     const others = s.order.filter((o) => groupOf(u, o) !== gid);
@@ -453,6 +466,18 @@ export function UsagePage() {
       ]}
     />
   );
+  // The list's head: 来源 or 电脑, kept as the measure and the chart are.
+  const byPills = (
+    <Pills
+      label={t("usage.by")}
+      value={by}
+      onChange={setBy}
+      options={[
+        { value: "source", label: t("usage.sources") },
+        { value: "machine", label: t("usage.computers") },
+      ]}
+    />
+  );
   const viewPills = range > 1 && (
     <Pills
       label={t("usage.view")}
@@ -482,6 +507,25 @@ export function UsagePage() {
     day && chip("day", dayLabel(day), () => setDay(null), undefined, "shrink-0"),
     !all && chip("who", solo !== undefined ? who(u, solo).name : t("usage.picked", { n: shown.length }), everyone, solo !== undefined && <Dot color={colors.get(solo)!} on />, "shrink-0"),
   ];
+  // The computer the page is opened for (a session's there): its accounts' quota at the top, read
+  // again as it opens (kumo, 2026-12-04). A computer's row has its own beside it.
+  const top = machine || undefined;
+  const topQuota = top !== undefined && quotaAt(quota, top).length > 0;
+  const refreshTop = useRefreshAt(top ?? "", computers.find((x) => x.id === top)?.agents);
+  useEffect(() => {
+    if (top !== undefined) refreshTop();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [top]);
+  const quotaTop = (
+    // Read there for the first time as it opens, its room slides open; its gap under it its own
+    // (pb), taken back while shut (-mb): nothing else moves at once.
+    <div inert={!topQuota || undefined} className={cn("grid transition-[grid-template-rows,opacity] duration-(--dur-3) ease-(--ease-out)", wide ? "-mb-5" : "-mb-4", topQuota ? "grid-rows-[1fr]" : "grid-rows-[0fr] opacity-0")}>
+      <section aria-label={t("quota.title")} className={cn("flex min-h-0 flex-col gap-1 overflow-hidden", wide ? "pb-5" : "pb-4")}>
+        <span className="text-[11px] leading-4 text-ink-4">{t("quota.title")}</span>
+        {top !== undefined && <MachineQuota machine={top} className={cn("pt-1 pb-1", wide && "grid-cols-[repeat(auto-fill,minmax(15rem,1fr))] gap-x-8")} />}
+      </section>
+    </div>
+  );
   const figure = u && <Figure text={metric === "cost" ? dollars(total) : tokens(Math.round(total))} k={metric} />;
   const chart = !u ? (
     <StacksWaiting days={days} h={chartH} />
@@ -508,7 +552,7 @@ export function UsagePage() {
       )}
       {/* Iridium's own first, then each app another's came by, whose under it (usagevia.ts);
           an app's own alone, its row with no head over it. */}
-      {grouped(u, s.byLogin).map((g) => {
+      {(() => {
         const row = (x: LoginSum) => (
           <LoginRow
             key={x.id}
@@ -523,8 +567,12 @@ export function UsagePage() {
             onPeek={(o) => setPeek(o ? x.id : (c) => (c === x.id ? null : c))}
             onToggle={() => toggle(x.id)}
             onOnly={() => only(x.id)}
+            machine={by === "machine" ? machineOfKey(x.id) : undefined}
           />
         );
+        // By computer: one a row, no groups.
+        if (by === "machine") return s.byLogin.map(row);
+        return grouped(u, s.byLogin).map((g) => {
         if (g.id !== IRIDIUM && g.xs.length === 1 && g.xs[0]!.id === g.id) return row(g.xs[0]!);
         const open = !folded.has(g.id);
         return (
@@ -533,7 +581,8 @@ export function UsagePage() {
             {open && <div className="g-fade flex flex-col pl-5">{g.xs.map(row)}</div>}
           </div>
         );
-      })}
+        });
+      })()}
     </section>
   );
   return (
@@ -566,6 +615,7 @@ export function UsagePage() {
       <div className={cn("no-bar min-h-0 flex-1 overflow-y-auto pb-4", wide ? "pt-2" : "pt-3")}>
         <div className={cn("flex flex-col", wide ? "gap-5 px-5" : "gap-4 px-3")}>
           {q.isError && <p className="m-0 text-sm text-ink-3">{errText(q.error)}</p>}
+          {quotaTop}
           {wide ? (
             <>
               {/* With the room (kumo, 2026-11-25): the figures in a column of their own, the chart
@@ -602,7 +652,7 @@ export function UsagePage() {
               </section>
               <div className="grid grid-cols-2 items-start gap-8 border-t border-edge pt-3">
                 <div className="flex min-w-0 flex-col gap-1">
-                  <span className="text-[11px] leading-4 text-ink-4">{t("usage.sources")}</span>
+                  <div className="flex">{byPills}</div>
                   {list}
                 </div>
                 {u && s.order.length > 0 && <ModelTable logins={s.byLogin.filter((x) => on(x.id))} />}
@@ -651,6 +701,7 @@ export function UsagePage() {
                 )}
                 <div className="flex flex-col gap-1">{chart}</div>
               </section>
+              <div className="-mb-2 flex">{byPills}</div>
               {list}
             </>
           )}
@@ -1171,8 +1222,14 @@ function ShareBar({ share, color }: { share: number; color: string }) {
  *  colour. The row pressed takes it out of the chart or puts it back; right-clicked or held, it is
  *  the only one in (the user, 2026-11-12: as before its models folded open under it); out, the whole row faint and grey. Its models
  *  float out of its avatar, in a panel over the page (no row grows). */
-function LoginRow({ x, u, color, whole, on, many, metric, peek, onPeek, onToggle, onOnly }: { x: LoginSum; u: Usage | undefined; color: string; whole: number; on: boolean; many: boolean; metric: Metric; peek: boolean; onPeek: (o: boolean) => void; onToggle: () => void; onOnly: () => void }) {
+/** machine: the row is a computer's (its ID, "" this one): its accounts' quota beside its name as
+ *  small bars, in full over its models; pointed at or pressed, read again. */
+function LoginRow({ x, u, color, whole, on, many, metric, peek, onPeek, onToggle, onOnly, machine }: { x: LoginSum; u: Usage | undefined; color: string; whole: number; on: boolean; many: boolean; metric: Metric; peek: boolean; onPeek: (o: boolean) => void; onToggle: () => void; onOnly: () => void; machine?: string }) {
   const w = who(u, x.id);
+  const quota = useQuota();
+  const qs = machine === undefined ? [] : quotaAt(quota, machine).filter((q) => q.windows.length > 0);
+  const refresh = useRefreshAt(machine ?? "", useMachines(true).find((m) => m.id === machine)?.agents);
+  const reads = machine === undefined ? {} : ahead(() => void refresh());
   const v = MEASURES[metric].value(x.sum);
   const cost = x.sum.cost > 0 ? dollars(x.sum.cost) : "";
   const main = metric === "cost" ? cost || "—" : tokens(totalOf(x.sum));
@@ -1184,6 +1241,16 @@ function LoginRow({ x, u, color, whole, on, many, metric, peek, onPeek, onToggle
     <span className={cn("flex min-w-0 flex-1 flex-col py-0.5 transition-[opacity,filter] duration-(--dur-2)", !on && OUT)}>
       <span className="flex w-full items-baseline gap-2">
         <span className="min-w-0 flex-1 truncate text-sm font-medium">{w.name}</span>
+        {qs.length > 0 && (
+          <span className="flex shrink-0 items-center gap-2 self-center" aria-hidden>
+            {qs.map((q) => (
+              <span key={`${q.agent}:${q.account ?? ""}`} className="flex items-center gap-1">
+                <Logo agent={q.agent} size={11} />
+                <MiniBars q={q} windows={q.windows} stale={quotaAge(q).stale} className="w-7" />
+              </span>
+            ))}
+          </span>
+        )}
         <span className="shrink-0 text-xs text-ink-3 tabular-nums">{second}</span>
         <span className="shrink-0 text-sm font-semibold tabular-nums">{main}</span>
       </span>
@@ -1192,9 +1259,9 @@ function LoginRow({ x, u, color, whole, on, many, metric, peek, onPeek, onToggle
       </span>
     </span>
   );
-  const models = <Models open={peek} onOpen={onPeek} x={x} name={w.name} mark={<span className={cn("grid transition-[opacity,filter] duration-(--dur-2)", !on && OUT)}>{w.mark(26, color)}</span>} small={w.mark(20, color)} />;
+  const models = <Models open={peek} onOpen={onPeek} x={x} name={w.name} top={machine !== undefined && <MachineQuota machine={machine} className="border-b border-edge pb-3 mb-3" />} mark={<span className={cn("grid transition-[opacity,filter] duration-(--dur-2)", !on && OUT)}>{w.mark(26, color)}</span>} small={w.mark(20, color)} />;
   return (
-    <div data-row={x.id} className="g-fade -mx-1.5 flex min-w-0 items-center">
+    <div data-row={x.id} className="g-fade -mx-1.5 flex min-w-0 items-center" {...reads}>
       {many ? (
         <button type="button" aria-pressed={on} aria-label={w.name} {...hold} className={cn("g-press flex min-w-0 flex-1 items-center gap-2.5 rounded-md px-1.5 py-1.5 text-left outline-offset-1 transition-colors duration-(--dur-2) hover:g-picked", PRESS)}>
           {models}
@@ -1254,7 +1321,8 @@ const OUT = "opacity-35 grayscale";
 /** A login's avatar, and its models in a panel floating out of it (the user, 2026-11-12: no key
  *  of their own): with the pointer over it only; each one's hit rate, tokens and cost, the login's
  *  own over them. A press on the avatar is the row's. */
-function Models({ open, onOpen, x, name, mark, small }: { open: boolean; onOpen: (o: boolean) => void; x: LoginSum; name: string; mark: ReactNode; small: ReactNode }) {
+/** top: what goes over it all (a computer's quota). */
+function Models({ open, onOpen, x, name, mark, small, top }: { open: boolean; onOpen: (o: boolean) => void; x: LoginSum; name: string; mark: ReactNode; small: ReactNode; top?: ReactNode }) {
   const hit = hitRate(x.sum);
   const cost = x.sum.cost > 0 ? dollars(x.sum.cost) : "";
   return (
@@ -1275,6 +1343,7 @@ function Models({ open, onOpen, x, name, mark, small }: { open: boolean; onOpen:
         {mark}
       </Popover.Trigger>
       <PopSurface side="right" align="start" sideOffset={8} className="w-[min(320px,calc(100vw-16px))] p-3">
+        {top}
         <div className="flex min-w-0 items-center gap-2 pb-2">
           {small}
           <span className="min-w-0 flex-1 truncate text-sm font-medium">{name}</span>
@@ -1325,11 +1394,11 @@ function ModelTable({ logins }: { logins: LoginSum[] }) {
   const rows = [...all.values()].filter((m) => totalOf(m.sum) > 0).sort((a, b) => b.sum.cost - a.sum.cost || totalOf(b.sum) - totalOf(a.sum));
   return (
     <section aria-label={t("usage.model")} className="g-fade grid grid-cols-[0.875rem_minmax(0,1fr)_auto_auto_auto] items-center gap-x-3 gap-y-2 text-xs tabular-nums">
-      {/* Its head on the list's head's line, the model's name first under it, as 来源 is. */}
-      <span className="col-span-2 text-[11px] leading-4 text-ink-4">{t("usage.model")}</span>
-      <span className="text-right text-[11px] leading-4 text-ink-4">{t("usage.colHit")}</span>
-      <span className="text-right text-[11px] leading-4 text-ink-4">{t("usage.tokensMetric")}</span>
-      <span className="text-right text-[11px] leading-4 text-ink-4">{t("usage.cost")}</span>
+      {/* Its head on the list's head's line (as tall as its 来源 / 电脑 switch), the model's name first under it. */}
+      <span className="col-span-2 text-[11px] leading-6 pointer-coarse:leading-8 text-ink-4">{t("usage.model")}</span>
+      <span className="text-right text-[11px] leading-6 pointer-coarse:leading-8 text-ink-4">{t("usage.colHit")}</span>
+      <span className="text-right text-[11px] leading-6 pointer-coarse:leading-8 text-ink-4">{t("usage.tokensMetric")}</span>
+      <span className="text-right text-[11px] leading-6 pointer-coarse:leading-8 text-ink-4">{t("usage.cost")}</span>
       {rows.map((md) => (
         <ModelLine key={md.key} md={md} />
       ))}
