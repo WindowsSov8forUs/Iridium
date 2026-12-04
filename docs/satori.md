@@ -20,7 +20,7 @@
 ## HTTP `POST /v1/{资源}.{方法}`
 
 - `message.create {channel_id, content}`：发进会话（插入正在跑的回合），发送者显示为 `应用·登录`。`<img>`/`<file>` 的 `src` 是本登录在这个会话 `upload.create` 得到的 `internal:` 地址时，作为附件；`data:` 地址存成上传的文件再作附件；其余元素按意思转成文字。顶层的 `<message>` 各发一条；合并转发 `<message forward>` 不拆，和前后的话是一条，照原样记下（`docs/channels.md`“元素”）。回 `[Message]`，`id` 是这条输入的 ID，拿去 `message.get` 能取到它（进了记录取记录里那块，还在排队取排队里的）。
-- `message.get`、`message.list`：频道里说的话，一句一条，不含思考和工具调用。`message.list` 是 BidiList，翻页标记是消息的编号；`limit` 默认 50，至多 500；没有 `next` 时只能 `before`。多一个 `_data {start, end, more}`：这页第一条和最后一条的编号、前面还有没有。`_data.q` 给词时只回有这些词的消息（`docs/channels.md`“搜索”）。`message.get` 的 `message_id` 也认输入的 ID 和提问的卡片。
+- `message.get`、`message.list`：频道里说的话，一句一条，不含思考和工具调用，不含说在别处的（`_data.all` 才含，见“说在别处的话”）。`message.list` 是 BidiList，翻页标记是消息的编号；`limit` 默认 50，至多 500；没有 `next` 时只能 `before`。多一个 `_data {start, end, more}`：这页第一条和最后一条的编号、前面还有没有。`_data.q` 给词时只回有这些词的消息（`docs/channels.md`“搜索”）。`message.get` 的 `message_id` 也认输入的 ID 和提问的卡片。
 - `POST /v1/internal/block.list`、`block.get`（参数同上）：一个会话自己的记录，一块一条消息，内容见下面“记录”；翻页标记是记录里行的偏移，`limit` 按块数、在行首截，可能略多。`_data {start, end, more}`：这页从哪行起、读时记录到哪、前面还有没有。网页读记录走它。agent 也能读别的会话的（只读，打码）。
 - `channel.get`、`channel.list {guild_id?, next?, _data?: {all}}`（不给 `guild_id` 是全部；先列文件夹，再列会话；不列归档和子 agent，`_data.all` 都列）、`guild.get`、`guild.list`（只列范围里的）、`guild.member.list {guild_id, next?}`、`guild.member.get {guild_id, user_id}`（组里各会话的 agent：`user` 是 `agent:<会话>`，带 `nick` 和 `joined_at`；再加本应用的登录。`_data.channel_id` 只列那个频道的成员，`joined_at` 是加入频道的时间，2026-11-13）、`login.get`、`user.get`。`channel.get`、`channel.list` 的每个 channel 带 `_data`：会话本身（同 `GET /v1/internal/sessions` 的一项，名字、标题、最后一句打码）；`guild.get`、`guild.list` 的 guild 带 `_data`：文件夹组（`path`、`only`），`loose` 没有。网页拿不到携带状态 `guilds` 时用 `guild.list` 的 `_data`。
 - `channel.create {guild_id?, data?: {name, parent_id}, _data: {agent, cwd, text?, model?, mode?, effort?, preset?}}`（2026-11-11）：开一个会话；不带 `_data.agent` 是建一个无 agent 的频道（`_data.cwd` 是它列在哪个文件夹，2026-11-13）。`guild_id` 是文件夹组（不给或 `loose` 按目录归组），`data.parent_id` 是拉起者（不给是发话的会话自己，`ir` 开的就挂在自己下面），`data.name` 是名字；`_data` 是 agent 怎么起。回这个会话的 Channel（同 `channel.get`），随后照常有 `channel-added`。`ir api channel.create` 先印 ID，带 `text` 等 agent 接了再返回，`--wait` 等到这一回合结束。
@@ -108,7 +108,8 @@
 - 消息在它记录里找到时再来一次 `message-updated`（多了 `_data.block`）。
 - 没带 `_live` 的连接照旧：每条话写完后一次 `message-created`（`progress`、`reply`），没有 `work` 的消息事件。`message.list` 对谁都带 `_data.writing` 和 `<iridium:work>`。
 - 别的频道叫它、它在那里回的话也一样：它在自己频道开始写时，那个频道里就有同一句话的一条消息（写完前 `_data.input` 以 `t:` 开头），随着写、随着干活更新；写完后这条消息就是发到那里的那条（`input` 换成输入的 ID，带上 `from`、`to`），不另建。
-- 为某个频道开的会话（邀请进来的 agent），自己的频道里没人说过话的，不算一个频道（kumo，2026-12-04，`relay.md`）：`channel.list` 不列，`message.list` 读出来是空的，它的消息事件不发；它的话在叫它的频道里。带 `_data.all` 照旧给。只对应用和 `ir` 这样；网页照旧。有人在它自己的频道里说过话，就是一个平常的频道。
+- 为某个频道开的会话（邀请进来的 agent），自己的频道里没人说过话的，不算一个频道（kumo，2026-12-04，`relay.md`）：`channel.list` 不列，`message.list` 读出来是空的，它的消息事件不发；它的话在叫它的频道里。带 `_data.all` 照旧给。只对应用和 `ir` 这样；网页照旧。有人在它自己的频道里说过话，就是一个平常的频道。自己的频道里只有说在别处的话（下一条）、没人说过话的会话也一样。
+- 说在别处的话（`relay.md` 第 1 步）：agent 写的话先进它自己的频道，再说到叫它的频道；自己频道里那条带 `_data.said_in`（说在了哪个频道），不算这个频道的：`message.list`、`message.get`、`_data.q` 都不给，带 `_data.all` 才给；对谁都一样，网页也是。它在自己频道里写着时已经发过的事件，打上标记时补一条 `message-deleted`，此后不再发它的事件。
 
 `_type` 固定 `iridium`，`_data.origin` 是发起这个回合的应用或网页登录（知道时）。`message.id` 是消息在频道里的编号（提问是卡片的 ID）。几个 agent 的频道里，每个 agent 的话都发，`user` 是说话的那个。
 

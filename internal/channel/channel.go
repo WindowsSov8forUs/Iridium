@@ -945,10 +945,51 @@ func (s *Service) List(channel string, before, after int64, limit int) ([]Messag
 	return out, nil
 }
 
+// Shown is List of the channel's own messages alone (Shown): what its readers are given (Satori's
+// message.list, a page). List has those said in another channel too (SaidIn), as what reads a
+// session's own channel inside Iridium needs them: the words heard live and found in the record
+// (Heard, Begin), the reply a restart missed (missed.go).
+func (s *Service) Shown(channel string, before, after int64, limit int) ([]Message, error) {
+	s.Touch(channel)
+	rows, err := s.st.ShownChannelMessages(channel, before, after, limit)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]Message, len(rows))
+	for i, r := range rows {
+		out[i] = read(r)
+	}
+	return out, nil
+}
+
+// Mark says message seq of a session's own channel was said in channel there too, where its agent
+// was called (docs/relay.md): from now on no part of its own channel to its readers. False if it
+// was so already.
+func (s *Service) Mark(channel string, seq int64, there string) bool {
+	ok, err := s.st.MarkSaidIn(channel, seq, there)
+	if err != nil {
+		s.logf("channel %s: marking %d said in %s: %v", channel, seq, there, err)
+	}
+	return ok
+}
+
+// SaidIn is where message seq of channel was said too (store.ChannelMessage.SaidIn); "" none.
+func (s *Service) SaidIn(channel string, seq int64) string { return s.st.SaidIn(channel, seq) }
+
+// Marked: channel (a session's own) has messages said in another channel too (Mark).
+func (s *Service) Marked(channel string) bool { return s.st.ChannelMarked(channel) }
+
+// Copies: channel (a session's own) has messages said in another channel too (Mark), and no
+// words of its own beside: nobody's, not its agent's said there.
+func (s *Service) Copies(channel string) bool {
+	return s.st.ChannelMarked(channel) && !s.st.ChannelOwnWords(channel)
+}
+
 // Latest is channel's last message that someone said (a person's, an agent's; not Iridium's own
-// lines), if any; it does not touch the channel (List does).
+// lines, nor words said in another channel too), if any; it does not touch the channel (List
+// does).
 func (s *Service) Latest(channel string) (Message, bool) {
-	rows, err := s.st.ChannelMessages(channel, 0, -1, 20)
+	rows, err := s.st.ShownChannelMessages(channel, 0, -1, 20)
 	if err != nil {
 		return Message{}, false
 	}
@@ -960,10 +1001,11 @@ func (s *Service) Latest(channel string) (Message, bool) {
 	return Message{}, false
 }
 
-// Search are channel's messages that have all of words, the latest limit of them, in order.
-func (s *Service) Search(channel, words string, limit int) ([]Message, error) {
+// Search are channel's messages that have all of words, the latest limit of them, in order;
+// all: those said in another channel too (Mark) among them.
+func (s *Service) Search(channel, words string, limit int, all bool) ([]Message, error) {
 	s.Touch(channel)
-	rows, err := s.st.SearchChannelMessages(channel, words, limit)
+	rows, err := s.st.SearchChannelMessages(channel, words, limit, all)
 	if err != nil {
 		return nil, err
 	}

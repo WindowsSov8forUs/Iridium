@@ -301,10 +301,14 @@ type LogData struct {
 	Asked *channel.Asked `json:"asked,omitempty"`
 	// Edited: when its sender last changed its words (ms; channel.Data.Edited): a page marks it.
 	Edited int64 `json:"edited,omitempty"`
+	// SaidIn: of a message of a session's own channel, the channel its agent's words were said in
+	// too, where it was called (docs/relay.md): read only with _data.all, no part of its own
+	// channel otherwise.
+	SaidIn string `json:"said_in,omitempty"`
 }
 
 func logData(m channel.Message) LogData {
-	d := LogData{Writing: m.D.Writing, Kind: m.Kind, Session: m.D.Session, Block: m.D.Block, From: m.D.From, To: m.D.To, Card: m.D.Card, Event: m.D.Event, Quote: m.D.Quote, Device: m.D.Device, Script: m.D.Script, Answer: m.D.Answer, Asked: m.D.Asked, Edited: m.D.Edited}
+	d := LogData{Writing: m.D.Writing, Kind: m.Kind, Session: m.D.Session, Block: m.D.Block, From: m.D.From, To: m.D.To, Card: m.D.Card, Event: m.D.Event, Quote: m.D.Quote, Device: m.D.Device, Script: m.D.Script, Answer: m.D.Answer, Asked: m.D.Asked, Edited: m.D.Edited, SaidIn: m.SaidIn}
 	switch m.Kind {
 	case channel.KindUser:
 		if !strings.HasPrefix(m.Ref, "b:") {
@@ -433,6 +437,10 @@ func (s *Service) messageGet(_ context.Context, c Caller, body []byte) (any, err
 	var req struct {
 		ChannelID string `json:"channel_id"`
 		MessageID string `json:"message_id"`
+		Data      struct {
+			// All: one of a session's own channel said in another too (LogData.SaidIn) is had.
+			All bool `json:"all"`
+		} `json:"_data"`
 	}
 	if err := decode(body, &req); err != nil {
 		return nil, err
@@ -457,7 +465,7 @@ func (s *Service) messageGet(_ context.Context, c Caller, body []byte) (any, err
 	s.Settled(settleWait)
 	s.log.Touch(st.ID)
 	m, ok := s.logged(st.ID, req.MessageID)
-	if !ok {
+	if !ok || (m.SaidIn != "" && !req.Data.All) {
 		return nil, errNoMessage(req.MessageID)
 	}
 	out := []Message{s.logMessage(c, m, s.channelMasked(st.Session), s.guildOf(st.Session), nil)}
@@ -488,7 +496,8 @@ func (s *Service) messageList(_ context.Context, c Caller, body []byte) (any, er
 		Data      struct {
 			Q string `json:"q"`
 			// All: of a session that is no channel of its own (Asider), its agent's words as its
-			// own channel keeps them.
+			// own channel keeps them; of any session's own, the words its agent said in another
+			// channel too (LogData.SaidIn) among its own.
 			All bool `json:"all"`
 		} `json:"_data"`
 	}
@@ -505,7 +514,7 @@ func (s *Service) messageList(_ context.Context, c Caller, body []byte) (any, er
 	s.Settled(settleWait)
 	if q := strings.TrimSpace(req.Data.Q); q != "" {
 		// Iridium's own: the messages that have these words, the latest of them; not paged.
-		found, err := s.log.Search(st.ID, q, min(max(int(req.Limit), 0), ListMax))
+		found, err := s.log.Search(st.ID, q, min(max(int(req.Limit), 0), ListMax), req.Data.All)
 		if err != nil {
 			return nil, err
 		}
@@ -545,9 +554,13 @@ func (s *Service) messageList(_ context.Context, c Caller, body []byte) (any, er
 	limit = min(limit, ListMax)
 	var before, after []channel.Message
 	moreBefore, moreAfter := false, false
+	list := s.log.Shown
+	if req.Data.All {
+		list = s.log.List
+	}
 	if dir == "before" || dir == "around" {
 		// One more than asked: whether there are earlier ones.
-		before, err = s.log.List(st.ID, max(at, 0), -1, limit+1)
+		before, err = list(st.ID, max(at, 0), -1, limit+1)
 		if err != nil {
 			return nil, err
 		}
@@ -560,7 +573,7 @@ func (s *Service) messageList(_ context.Context, c Caller, body []byte) (any, er
 		if dir == "around" {
 			from = at - 1 // the message itself is on the page
 		}
-		after, err = s.log.List(st.ID, 0, max(from, 0), limit+1)
+		after, err = list(st.ID, 0, max(from, 0), limit+1)
 		if err != nil {
 			return nil, err
 		}

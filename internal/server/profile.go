@@ -925,7 +925,7 @@ func (s *Server) recall(w http.ResponseWriter, r *http.Request) {
 		if err != nil || !s.seenBy(c, st.Session) {
 			continue
 		}
-		ms, err := s.ch.Search(ch, q, limit)
+		ms, err := s.ch.Search(ch, q, limit, false)
 		if err != nil {
 			continue
 		}
@@ -968,7 +968,8 @@ func (s *Server) saidBy(c caller, member, id string) []api.RecallHit {
 		n := 0
 		for i := len(ms) - 1; i >= 0 && n < 2; i-- {
 			m := ms[i]
-			if m.Gone || (m.Kind != channel.KindUser && m.Kind != channel.KindSaid) {
+			// One said in another channel too is that one's (docs/relay.md).
+			if m.Gone || m.SaidIn != "" || (m.Kind != channel.KindUser && m.Kind != channel.KindSaid) {
 				continue
 			}
 			if m.Author != member && !strings.HasSuffix(member, "/"+m.Author) && m.Author != strings.TrimSuffix(member, "/*") {

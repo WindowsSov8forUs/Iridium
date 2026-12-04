@@ -470,11 +470,20 @@ func (b satoriBackend) Relay(session string, blk api.Block) (satori.Relay, bool)
 	return b.s.relayOf(session, blk)
 }
 
-// Aside (satori.Asider): session id was started for a channel, is still in it, and nobody has
-// spoken in its own.
+// Aside (satori.Asider): nobody has spoken in session id's own channel, and it was started for a
+// channel and is still in it, or what its own channel has is only what its agent said in other
+// channels (docs/relay.md: marked so) with no word of its own.
 func (b satoriBackend) Aside(id string) bool {
-	sp := b.s.spawnedOf(id)
-	return sp != nil && sp.Channel != "" && sp.Channel != id && b.s.ch.Speaks(sp.Channel, id) && !b.s.ch.Spoken(id)
+	if b.s.ch.Spoken(id) {
+		return false
+	}
+	if sp := b.s.spawnedOf(id); sp != nil && sp.Channel != "" && sp.Channel != id && b.s.ch.Speaks(sp.Channel, id) {
+		return true
+	}
+	if _, bare := b.s.ch.Own(id); bare {
+		return false
+	}
+	return b.s.ch.Copies(id)
 }
 
 // Fault: decision 28, what is not there is 422 with its code; 404 is the routes'.

@@ -259,3 +259,69 @@ func TestLiveTwinPersistsSteps(t *testing.T) {
 		t.Fatalf("twin steps not persisted: %q", got.Content)
 	}
 }
+
+// A message of an agent's own channel said in another channel too (SaidElsewhere, docs/relay.md):
+// made there as it began to be written, it is taken away from those told of it; nothing more of
+// it is told there, as it grows or once whole, to those that take messages live or whole; listed
+// only with _data.all, which says where it was said.
+func TestSaidElsewhere(t *testing.T) {
+	r := newRig(t)
+	r.f.addSession("s1", 2)
+	whole := r.dial(nil)
+	whole.send(OpIdentify, Identify{Token: "ir_good"})
+	whole.want(OpReady, nil)
+	w := r.dial(nil)
+	w.send(OpIdentify, Identify{Token: "ir_good", Live: true})
+	w.want(OpReady, nil)
+	n := func(k session.NoticeKind, text string) {
+		r.s.Notice(session.Notice{Session: "s1", Kind: k, Text: text})
+	}
+	n(session.NoticeTurnStart, "")
+	if c := liveEvents(t, w, 1)[0]; c.Type != "message-created" || c.Message.ID != "3" {
+		t.Fatalf("its turn begun: %+v %+v", c, c.Message)
+	}
+	r.s.SaidElsewhere("s1", 3, "room")
+	r.s.SaidElsewhere("s1", 3, "room") // once only
+	if d := liveEvents(t, w, 1)[0]; d.Type != "message-deleted" || d.Message.ID != "3" {
+		t.Fatalf("taken away: %+v %+v", d, d.Message)
+	}
+	n(session.NoticeWriting, "I will look.")
+	r.f.addBlock("s1", api.Block{Kind: api.BlockKindAssistant, Text: "I will look."})
+	n(session.NoticeMessage, "I will look.")
+	n(session.NoticeTurnEnd, "")
+	r.s.Settled(3 * time.Second)
+	r.s.Note("s1", "a line after", "", nil)
+	for _, c := range []*ws{w, whole} {
+		ev := liveEvents(t, c, 1)[0]
+		if ev.Type != "message-created" || ev.Message.Content != "a line after" {
+			t.Errorf("told of the message said elsewhere: %+v %+v", ev, ev.Message)
+		}
+	}
+	var l List[Message]
+	if status, e := r.as("u1", "message.list", map[string]any{"channel_id": "s1"}, &l); status != 200 {
+		t.Fatal(status, e)
+	}
+	for _, m := range l.Data {
+		if m.ID == "3" {
+			t.Errorf("listed: %+v", m)
+		}
+	}
+	if status, e := r.as("u1", "message.list", map[string]any{"channel_id": "s1", "_data": map[string]any{"all": true}}, &l); status != 200 {
+		t.Fatal(status, e)
+	}
+	found := false
+	for _, m := range l.Data {
+		if d, ok := m.Data.(map[string]any); ok && m.ID == "3" {
+			found = d["said_in"] == "room"
+		}
+	}
+	if !found {
+		t.Errorf("not listed with all, or not where it was said: %+v", l.Data)
+	}
+	if status, _ := r.as("u1", "message.get", map[string]any{"channel_id": "s1", "message_id": "3"}, nil); status != 422 {
+		t.Errorf("message.get of it: %d", status)
+	}
+	if status, _ := r.as("u1", "message.get", map[string]any{"channel_id": "s1", "message_id": "3", "_data": map[string]any{"all": true}}, nil); status != 200 {
+		t.Errorf("message.get of it with all: %d", status)
+	}
+}

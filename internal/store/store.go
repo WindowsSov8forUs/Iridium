@@ -456,13 +456,19 @@ var schema = []string{
 	// called, its own channel when spoken to there; '' in the rows before.
 	`ALTER TABLE usage ADD COLUMN channel TEXT NOT NULL DEFAULT '';
 	CREATE INDEX usage_channel ON usage (channel, at);`,
+	// 60: a message of a session's own channel said in another channel as well, where its agent
+	// was called, says which (docs/relay.md step 1): no part of its own channel to its readers.
+	// Its step marks the copies there are and drops those of the sessions started for a channel
+	// (step 2).
+	`ALTER TABLE channel_messages ADD COLUMN said_in TEXT NOT NULL DEFAULT '';
+	CREATE INDEX channel_messages_said_in ON channel_messages (channel, seq) WHERE said_in != '';`,
 }
 
 // idleConns is how many connections to the database are kept open while unused.
 const idleConns = 16
 
 // steps run in Go after the migration of their version, in the same transaction.
-var steps = map[int]func(*sql.Tx) error{35: indexChannelMessages, 37: nicksOfSessions}
+var steps = map[int]func(*sql.Tx) error{35: indexChannelMessages, 37: nicksOfSessions, 60: copiesSaidElsewhere}
 
 type Store struct {
 	db *sql.DB
