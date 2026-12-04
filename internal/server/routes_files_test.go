@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/kumoSleeping/iridium/internal/api"
+	"github.com/kumoSleeping/iridium/internal/satori"
 )
 
 // The web page's way: upload in chunks, send it with a message, find it in the reply, fetch it.
@@ -34,11 +35,14 @@ func TestUploadSendAndFetch(t *testing.T) {
 	base := "http://" + tcp.Addr().String()
 	c := &http.Client{Timeout: 10 * time.Second}
 
-	created, code := ownAt(t, s, c, base, api.NewSession{Agent: "claude", Cwd: work, Caller: "some-caller"})
+	created, code := createAt(t, c, base, api.NewSession{Agent: "claude", Cwd: work, Caller: "some-caller"})
 	if code != 200 {
 		t.Fatalf("create: %d", code)
 	}
+	// The page uploads to the channel and sends there; what the agent was given is in the record
+	// of its session.
 	id := created
+	agent := agentAt(t, c, base, id)
 
 	img := image.NewRGBA(image.Rect(0, 0, 40, 20))
 	for x := range 40 {
@@ -92,7 +96,7 @@ func TestUploadSendAndFetch(t *testing.T) {
 	}
 	var page api.MessagePage
 	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
-		page = pageAt(t, c, base, id)
+		page = pageAt(t, c, base, agent)
 		if len(page.Blocks) == 2 {
 			break
 		}
@@ -103,14 +107,52 @@ func TestUploadSendAndFetch(t *testing.T) {
 	if !strings.Contains(page.Blocks[0].Text, "[附件] `"+placed+"`") {
 		t.Errorf("message %q", page.Blocks[0].Text)
 	}
-	if sent := page.Blocks[0]; len(sent.Files) != 1 || sent.Files[0].Ref != got.File.Ref || !sent.Files[0].Thumb {
+	// In the channel, the message has the file under the ref it was sent with, as a picture with
+	// a thumbnail.
+	var said satori.BidiList[satori.Message]
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		said = satori.BidiList[satori.Message]{}
+		satAt(t, c, base, "message.list", map[string]any{"channel_id": id}, &said)
+		// The reply whole, not one still being written.
+		var d satori.LogData
+		if len(said.Data) == 2 {
+			raw, _ := json.Marshal(said.Data[1].Data)
+			json.Unmarshal(raw, &d)
+		}
+		if d.Kind == "reply" && !d.Writing {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("no reply in the channel: %+v", said.Data)
+		}
+	}
+	if m := said.Data[0].Content; !strings.HasPrefix(m, "look<img ") || strings.Count(m, "<img ") != 1 || !strings.Contains(m, "/files/"+id+"/"+got.File.Ref+`"`) || !strings.Contains(m, `title="shot.png"`) || !strings.Contains(m, " thumb ") {
+		t.Fatalf("the channel's message: %q", m)
+	}
+	// In the agent's record the same file is under a ref of the agent's session (a ref is one
+	// session's), fetched there as the same bytes.
+	sent := page.Blocks[0]
+	if len(sent.Files) != 1 || sent.Files[0].Ref == "" || sent.Files[0].Path != placed || sent.Files[0].Kind != api.FileKindImage || !sent.Files[0].Thumb {
 		t.Fatalf("message files %+v", sent.Files)
 	}
-	// The fake agent says the message back, attachment line and all: quoted, it gives no file.
+	if resp, err := c.Get(base + "/v1/internal/sessions/" + agent + "/files/" + sent.Files[0].Ref); err != nil {
+		t.Fatal(err)
+	} else {
+		body, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		if resp.StatusCode != 200 || !bytes.Equal(body, data) {
+			t.Errorf("the record's file fetched: %d, %d bytes", resp.StatusCode, len(body))
+		}
+	}
+	// The fake agent says the message back, attachment line and all: quoted, it gives no file,
+	// in its record nor in the channel.
 	if reply := page.Blocks[1]; len(reply.Files) != 0 {
 		t.Errorf("reply files %+v", reply.Files)
 	}
-	in, _ := os.ReadFile(filepath.Join(cfg.StatePath(), "hold", id, "in.log"))
+	if m := said.Data[1].Content; !strings.Contains(m, "ok: #1: look") || strings.Contains(m, "<img ") || strings.Contains(m, "<file ") {
+		t.Errorf("the reply in the channel: %q", m)
+	}
+	in, _ := os.ReadFile(filepath.Join(cfg.StatePath(), "hold", agent, "in.log"))
 	if !bytes.Contains(in, []byte(`"type":"image"`)) || !bytes.Contains(in, []byte(`"media_type":"image/png"`)) {
 		t.Errorf("no image block went to the agent")
 	}
@@ -141,5 +183,5 @@ func TestUploadSendAndFetch(t *testing.T) {
 	if code := call(t, c, "POST", base+"/v1/internal/sessions/"+id+"/attach", api.AttachPath{Path: placed}, nil); code != 404 && code != 405 {
 		t.Errorf("attach over TCP: %d", code)
 	}
-	call(t, c, "POST", base+"/v1/internal/sessions/"+id+"/stop", nil, nil)
+	call(t, c, "POST", base+"/v1/internal/sessions/"+agent+"/stop", nil, nil)
 }

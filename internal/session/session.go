@@ -128,7 +128,6 @@ type Manager struct {
 
 	tune     atomic.Pointer[Tunables] // tune.go
 	annotate atomic.Pointer[Annotate] // carry.go
-	inChan   atomic.Pointer[func(string) bool]
 	chanOf   atomic.Pointer[func(string) ([]api.ChannelAgent, []string)]
 	spawned  atomic.Pointer[func(string) *api.Spawned]
 	cleared  atomic.Pointer[func(old, next string)]
@@ -373,7 +372,7 @@ func (m *Manager) create(ctx context.Context, req api.NewSession, from, name str
 	if _, err := m.o.Store.Workspace(req.Workspace); req.Workspace != 0 && err != nil {
 		return "", err
 	}
-	mt := meta{ID: newUUID(), Agent: req.Agent, Cwd: cwd, Created: time.Now().UnixMilli(), Model: req.Model, Mode: req.Mode, Launcher: req.Caller, ForChannel: req.ForChannel || (req.Members != nil && len(req.Members.Agents) > 0)}
+	mt := meta{ID: newUUID(), Agent: req.Agent, Cwd: cwd, Created: time.Now().UnixMilli(), Model: req.Model, Mode: req.Mode, Launcher: req.Caller}
 	if h := m.byAgentID(req.Caller); req.Caller != "" && h != nil {
 		mt.Launcher = h.id // a hosted Codex session calls itself by its thread
 	}

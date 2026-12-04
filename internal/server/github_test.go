@@ -29,7 +29,7 @@ func TestGitHub(t *testing.T) {
 
 	l := start(t)
 	ch := l.create(200, "web", api.NewSession{Agent: api.AgentClaude, Cwd: l.work, Text: "first"})
-	agent := "agent-in:" + ch
+	agent := "agent-in:" + l.agentOf(ch)
 
 	// Nothing bound: the agent's git and gh go on as the machine's.
 	l.want(204, agent, "GET", "/v1/internal/github/token", nil, nil)
@@ -109,7 +109,8 @@ func TestGitHubDevice(t *testing.T) {
 
 	l := start(t)
 	ch := l.create(200, "web", api.NewSession{Agent: api.AgentClaude, Cwd: l.work, Text: "first"})
-	l.want(403, "agent-in:"+ch, "POST", "/v1/internal/github/device", nil, nil)
+	agent := "agent-in:" + l.agentOf(ch)
+	l.want(403, agent, "POST", "/v1/internal/github/device", nil, nil)
 
 	var d api.GitHubDevice
 	l.want(200, "web", "POST", "/v1/internal/github/device", nil, &d)
@@ -138,7 +139,7 @@ func TestGitHubDevice(t *testing.T) {
 		t.Fatalf("done: %+v", st)
 	}
 	var got api.GitHubToken
-	l.want(200, "agent-in:"+ch, "GET", "/v1/internal/github/token", nil, &got)
+	l.want(200, agent, "GET", "/v1/internal/github/token", nil, &got)
 	if got.Token != tok {
 		t.Fatalf("token kept: %+v", got)
 	}
@@ -175,7 +176,7 @@ func TestGitHubPull(t *testing.T) {
 	ch := l.create(200, "web", api.NewSession{Agent: api.AgentClaude, Cwd: l.work, Text: "first"})
 	const path = "/v1/internal/github/pull/kumoSleeping/Iridium/123"
 	l.want(204, "web", "GET", path, nil, nil)
-	l.want(403, "agent-in:"+ch, "GET", path, nil, nil)
+	l.want(403, "agent-in:"+l.agentOf(ch), "GET", path, nil, nil)
 	l.want(200, "web", "PUT", "/v1/internal/github", api.SetGitHub{Token: tok}, nil)
 	var p api.GitHubPull
 	l.want(200, "web", "GET", path, nil, &p)

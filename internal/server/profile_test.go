@@ -52,8 +52,9 @@ func TestProfileCards(t *testing.T) {
 		t.Errorf("the members: %+v", ms.Members)
 	}
 	// Another agent's, by its nick. "here" is no id.
+	first := l.memberIDs(ch)[0]
 	l.want(200, "agent-in:"+second, "PATCH", "/v1/internal/members/claude", map[string]any{"avatar": "🐟"}, &p)
-	if p.Session != ch || !strings.Contains(p.Avatar, "v=g") {
+	if p.Session != first || first == second || !strings.Contains(p.Avatar, "v=g") {
 		t.Errorf("another's card: %+v", p)
 	}
 	l.want(400, "agent-in:"+second, "PATCH", "/v1/internal/self", map[string]any{"intro": "no intros any more"}, nil)
@@ -126,21 +127,23 @@ func TestProfileChangesTold(t *testing.T) {
 func TestMemoryAndRoles(t *testing.T) {
 	t.Parallel()
 	l, ch, second := two(t)
+	first := l.memberIDs(ch)[0]
 	var kept struct{ ID int64 }
-	l.want(200, "agent-in:"+ch, "POST", "/v1/internal/remember", api.Remember{Text: "kumo wants short answers (#1)"}, &kept)
-	l.want(400, "agent-in:"+ch, "POST", "/v1/internal/remember", api.Remember{Text: strings.Repeat("x", api.MemoryMax+1)}, nil)
+	l.want(200, "agent-in:"+first, "POST", "/v1/internal/remember", api.Remember{Text: "kumo wants short answers (#1)"}, &kept)
+	l.want(400, "agent-in:"+first, "POST", "/v1/internal/remember", api.Remember{Text: strings.Repeat("x", api.MemoryMax+1)}, nil)
 	l.want(400, "web", "POST", "/v1/internal/remember", api.Remember{Text: "not an agent"}, nil)
 	var mem []api.Memory
-	l.want(200, "agent-in:"+ch, "GET", "/v1/internal/memory", nil, &mem)
-	if len(mem) != 1 || mem[0].ID != kept.ID || mem[0].Session != ch || mem[0].Channel != ch || mem[0].Seq == 0 {
+	l.want(200, "agent-in:"+first, "GET", "/v1/internal/memory", nil, &mem)
+	// Kept outside a call: where it was kept is its own session (hereOf), not the channel.
+	if len(mem) != 1 || mem[0].ID != kept.ID || mem[0].Session != first || mem[0].Channel != first || mem[0].Seq == 0 {
 		t.Fatalf("its memory: %+v", mem)
 	}
 	var hits []api.RecallHit
-	l.want(200, "agent-in:"+ch, "POST", "/v1/internal/recall", api.Recall{Q: "short"}, &hits)
+	l.want(200, "agent-in:"+first, "POST", "/v1/internal/recall", api.Recall{Q: "short"}, &hits)
 	if len(hits) == 0 || hits[0].Kind != "memory" {
 		t.Errorf("recalled: %+v", hits)
 	}
-	l.want(200, "agent-in:"+ch, "POST", "/v1/internal/recall", api.Recall{Q: "first"}, &hits)
+	l.want(200, "agent-in:"+first, "POST", "/v1/internal/recall", api.Recall{Q: "first"}, &hits)
 	if len(hits) == 0 || hits[0].Kind != "message" || hits[0].Channel != ch || !strings.Contains(hits[0].Get, "message.get") {
 		t.Errorf("recalled of the channel: %+v", hits)
 	}
@@ -151,9 +154,9 @@ func TestMemoryAndRoles(t *testing.T) {
 	}
 	// Kept as a role: its card and its memory go with it; a session started as it has them.
 	l.want(200, "web", "PATCH", "/v1/internal/members/claude", map[string]any{"avatar": "🐟"}, nil)
-	l.want(403, "agent-in:"+ch, "POST", "/v1/internal/roles", api.NewRole{Session: ch}, nil)
+	l.want(403, "agent-in:"+first, "POST", "/v1/internal/roles", api.NewRole{Session: first}, nil)
 	var role api.Role
-	l.want(200, "web", "POST", "/v1/internal/roles", api.NewRole{Session: ch}, &role)
+	l.want(200, "web", "POST", "/v1/internal/roles", api.NewRole{Session: first}, &role)
 	if role.Name != "claude" || role.Agent != api.AgentClaude || role.Avatar == "" || role.Memories != 1 {
 		t.Fatalf("the role: %+v", role)
 	}
@@ -162,7 +165,7 @@ func TestMemoryAndRoles(t *testing.T) {
 	if len(roles) != 1 {
 		t.Fatalf("the roles: %+v", roles)
 	}
-	third := l.create(200, "web", api.NewSession{Role: "claude", Cwd: l.work, Text: "hello"})
+	third := l.agentOf(l.create(200, "web", api.NewSession{Role: "claude", Cwd: l.work, Text: "hello"}))
 	// Its name taken: hex digits of its session's id after it, not a number (kumo, 2026-11-17),
 	// and no name of Iridium's it is asked to change.
 	if got, want := l.s.ch.Nick(third), channel.NickWithID("claude", third, func(string) bool { return false }); got != want || got == "claude" || channel.IsDefaultNick(got) {
@@ -175,7 +178,7 @@ func TestMemoryAndRoles(t *testing.T) {
 	}
 	// A person forgets a memory.
 	l.want(200, "web", "DELETE", "/v1/internal/memory/"+itoa(kept.ID)+"?session="+third, nil, nil)
-	l.want(200, "agent-in:"+ch, "GET", "/v1/internal/memory", nil, &mem)
+	l.want(200, "agent-in:"+first, "GET", "/v1/internal/memory", nil, &mem)
 	if len(mem) != 0 {
 		t.Errorf("forgotten: %+v", mem)
 	}
@@ -199,8 +202,8 @@ func TestRolePersona(t *testing.T) {
 		t.Fatalf("a role made from nothing: %+v", role)
 	}
 	// Started as it: its card, the effort given for this once, else none of the role's.
-	one := l.create(200, "web", api.NewSession{Role: "reviewer", Cwd: l.work, Effort: "high"})
-	two := l.create(200, "web", api.NewSession{Role: "reviewer", Cwd: l.work})
+	one := l.agentOf(l.create(200, "web", api.NewSession{Role: "reviewer", Cwd: l.work, Effort: "high"}))
+	two := l.agentOf(l.create(200, "web", api.NewSession{Role: "reviewer", Cwd: l.work}))
 	if st, _ := l.s.m.State(one); st.Effort != "high" {
 		t.Errorf("the effort given: %q", st.Effort)
 	}
@@ -222,7 +225,7 @@ func TestRolePersona(t *testing.T) {
 	}
 	// Kept from a session: no effort comes with it (the field is gone), its persona does.
 	l.want(200, "web", "PATCH", "/v1/internal/members/claude", map[string]any{"persona": "leads"}, nil)
-	l.want(200, "web", "POST", "/v1/internal/roles", api.NewRole{Session: ch}, &role)
+	l.want(200, "web", "POST", "/v1/internal/roles", api.NewRole{Session: l.memberIDs(ch)[0]}, &role)
 	if role.Persona != "leads" {
 		t.Errorf("kept from a session: %+v", role)
 	}
@@ -267,7 +270,7 @@ func TestRoleKeepsModelFace(t *testing.T) {
 		t.Errorf("a role with no face of its own, not its model's: %+v", given)
 	}
 	l.want(200, "web", "GET", "/v1/internal/roles/"+given.ID+"/avatar", nil, nil)
-	_ = ch
+	first := l.memberIDs(ch)[0]
 	// One started now: its face is its model's once its agent has said the model, and the pages
 	// are told to ask for the faces again then (faceFollows), no turn of it needed.
 	_, v, _ := l.s.avatarOf(second, func() *api.SessionState { st, _ := l.s.m.State(second); return st }())
@@ -280,7 +283,7 @@ func TestRoleKeepsModelFace(t *testing.T) {
 		followed := false
 		l.s.faceMu.Lock()
 		for id, seen := range l.s.faceSeen {
-			followed = followed || (id != second && id != ch && seen == v)
+			followed = followed || (id != second && id != first && seen == v)
 		}
 		l.s.faceMu.Unlock()
 		if followed && l.s.avatarsSeq.Load() > seq {
@@ -309,12 +312,14 @@ func given(t *testing.T, l *live, id string, n int) []store.Injection {
 	}
 }
 
-// A session's own channel has a card of its own (kumo, 2026-11-16): its face and
-// background changed there are not its agent's; one it has not been given is its agent's, or
-// with several agents in it none: the page draws theirs (the user, 2026-11-16).
+// A channel has a card of its own, apart from its agents' (kumo, 2026-11-16): one it has not been
+// given a face has none, with one agent in it or several: the page draws theirs (the user,
+// 2026-11-16; no session is a channel, kumo, 2026-12-05); its face changed there is not its
+// agent's.
 func TestChannelCardApart(t *testing.T) {
 	t.Parallel()
 	l, ch, second := two(t)
+	first := l.memberIDs(ch)[0]
 	l.want(200, "web", "PATCH", "/v1/internal/members/claude", map[string]any{"avatar": "🤖", "persona": "the agent"}, nil)
 	var p api.Profile
 	l.want(200, "web", "GET", "/v1/internal/channels/"+ch+"/profile", nil, &p)
@@ -325,40 +330,49 @@ func TestChannelCardApart(t *testing.T) {
 		t.Error("a face of a channel of two agents, none of its own")
 	}
 	l.want(200, "web", "DELETE", "/v1/internal/channels/"+ch+"/members/agent:"+second, nil, nil)
+	p = api.Profile{}
 	l.want(200, "web", "GET", "/v1/internal/channels/"+ch+"/profile", nil, &p)
-	agentFace, _, _ := l.s.face(store.ChannelProfileKey(ch), "")
-	if !strings.Contains(p.Avatar, "of=channel") || p.Persona != "" || p.Session != "" {
+	agentFace, _, ok := l.s.face(store.ChannelProfileKey(first), "")
+	if !ok || !strings.Contains(string(agentFace), "🤖") {
+		t.Fatalf("the agent's face: %q", agentFace)
+	}
+	if p.Kind != api.CardKindChannel || p.Avatar != "" || p.Persona != "" || p.Session != "" {
 		t.Fatalf("the channel's card before it has its own: %+v", p)
 	}
-	if img, _, ok := l.s.channelFace(ch, nil); !ok || string(img) != string(agentFace) {
-		t.Errorf("its face before it has its own: %q, want the agent's", img)
+	if img, _, ok := l.s.channelFace(ch, nil); ok {
+		t.Errorf("a face of a channel of one agent before it has its own: %q", img)
 	}
+	p = api.Profile{}
 	l.want(200, "web", "PATCH", "/v1/internal/channels/"+ch, map[string]any{"avatar": "🏠"}, &p)
-	if p.Avatar == "" {
+	if !strings.Contains(p.Avatar, "of=channel") {
 		t.Errorf("the channel's card: %+v", p)
 	}
 	if img, _, ok := l.s.channelFace(ch, nil); !ok || !strings.Contains(string(img), "🏠") {
 		t.Errorf("the channel's face: %q", img)
 	}
-	if img, _, _ := l.s.face(store.ChannelProfileKey(ch), ""); string(img) != string(agentFace) {
+	if img, _, _ := l.s.face(store.ChannelProfileKey(first), ""); string(img) != string(agentFace) {
 		t.Errorf("the agent's face changed with the channel's: %q", img)
 	}
 	var mc api.MemberCard
 	l.want(200, "web", "GET", "/v1/internal/members/claude", nil, &mc)
-	if mc.Persona != "the agent" {
+	if mc.Persona != "the agent" || mc.Session != first {
 		t.Errorf("the agent's card: %+v", mc)
 	}
 	l.want(200, "web", "GET", "/v1/internal/channels/"+ch+"/avatar?of=channel", nil, nil)
 }
 
-// An agent changes a face with the face's own route too (kumo, 2026-11-17: it was refused there).
+// An agent changes a face with the face's own route too (kumo, 2026-11-17: it was refused there):
+// the channel's it is in, and another agent's there.
 func TestAgentPutsFace(t *testing.T) {
 	t.Parallel()
 	l, ch, second := two(t)
+	first := l.memberIDs(ch)[0]
 	png := "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
-	l.want(200, "agent-in:"+second, "PUT", "/v1/internal/channels/"+ch+"/avatar", map[string]any{"avatar": png}, nil)
-	if _, _, ok := l.s.face(store.ChannelProfileKey(ch), ""); !ok {
-		t.Fatal("no face after an agent's PUT")
+	for _, id := range []string{ch, first} {
+		l.want(200, "agent-in:"+second, "PUT", "/v1/internal/channels/"+id+"/avatar", map[string]any{"avatar": png}, nil)
+		if _, _, ok := l.s.face(store.ChannelProfileKey(id), ""); !ok {
+			t.Fatalf("no face of %s after an agent's PUT", id)
+		}
+		l.want(200, "agent-in:"+second, "DELETE", "/v1/internal/channels/"+id+"/avatar", nil, nil)
 	}
-	l.want(200, "agent-in:"+second, "DELETE", "/v1/internal/channels/"+ch+"/avatar", nil, nil)
 }

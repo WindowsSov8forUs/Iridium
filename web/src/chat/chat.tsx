@@ -5,7 +5,7 @@
 import { Menu } from "@base-ui/react/menu";
 import { Popover } from "@base-ui/react/popover";
 import { ArrowLeft, BarChart3, Ellipsis, Gamepad2, House, ListTree, Plus, Settings } from "lucide-react";
-import { lazy, memo, Suspense, useRef, useState, type ComponentProps } from "react";
+import { lazy, memo, Suspense, useEffect, useRef, useState, type ComponentProps } from "react";
 import { lazyAhead, useAhead } from "../prefetch";
 import { AppKey, WinKeys } from "../appkey";
 import { AssembledChip } from "../assembled";
@@ -20,7 +20,7 @@ import { allReadItem, MenuItems, Rename, sessionActions, sessionTags, SideKey } 
 import { TermMenu } from "../tty/menu";
 import { termsAhead } from "../tty/open";
 import { useList, useSession } from "../store";
-import { groupPath } from "../tree";
+import { groupPath, memberOf } from "../tree";
 import { jeb } from "../fun";
 import { agentName, cn, IrMark, lampOf, LogoLamp, PopSurface, sessionStatusText, Tip, titleOf, untitled, MenuPortal } from "../ui";
 import { VoiceDock } from "../voice/dock";
@@ -52,12 +52,21 @@ export function ChatPage({ id, record, sheet = 0, onSheet, onMe, onSide }: { id:
   const row = list?.find((x) => x.id === id);
   const real = useSession(id);
   const s = real ?? row;
+  // No session is a channel: one that is the only agent of the channel it was started for (or
+  // moved to) is opened as that channel, whatever names the session (an address kept from
+  // before, ir:session/<id>, a key of its card).
+  const home = !record && row && !row.bare ? memberOf(row) : undefined;
+  const host = home ? list?.find((x) => x.id === home) : undefined;
+  const at = host?.bare && host.agents?.length === 1 && host.agents[0]!.session === id ? host.id : undefined;
+  useEffect(() => {
+    if (at) openChat(at);
+  }, [at]);
   // A session's record, from a key in it (查看会话, a subagent's row): in a window over it.
   const win = <RecordWindow key="win" />;
   if (record || s?.subagent || s?.status === "elsewhere") {
     return [<TranscriptView key="record" id={id} sheet={sheet} onSheet={onSheet} onMe={onMe} onSide={onSide} onBack={record ? goBack : undefined} />, win];
   }
-  return [<ChannelPage key="channel" id={id} sheet={sheet} record={showRecord} bar={(cur) => <Bar s={cur} onSheet={onSheet} onMe={onMe} onSide={onSide} />} />, win];
+  return [<ChannelPage key="channel" id={at ?? id} sheet={sheet} record={showRecord} bar={(cur) => <Bar s={cur} onSheet={onSheet} onMe={onMe} onSide={onSide} />} />, win];
 }
 
 /** Minimal read-only transcript viewer for subagents, external (elsewhere) sessions, and inspecting

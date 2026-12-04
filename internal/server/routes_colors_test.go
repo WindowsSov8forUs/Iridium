@@ -14,9 +14,9 @@ import (
 	"github.com/kumoSleeping/iridium/internal/store"
 )
 
-// Colour tags from a row's menu (channel.update): a session's on its row in the list, a folder's
-// on its category channel, carried in "guilds"; one that is none of api.Colors, or a folder not
-// absolute, is refused.
+// Colour tags from a row's menu (channel.update): a channel's on its row in the list (not on its
+// agent's session's), a folder's on its category channel, carried in "guilds"; one that is none
+// of api.Colors, or a folder not absolute, is refused.
 func TestColors(t *testing.T) {
 	t.Parallel()
 	s, cfg, work := setup(t)
@@ -36,16 +36,32 @@ func TestColors(t *testing.T) {
 	defer srv.Close()
 	c, base := srv.Client(), srv.URL
 
-	created, code := ownAt(t, s, c, base, api.NewSession{Agent: api.AgentClaude, Cwd: work})
+	created, code := createAt(t, c, base, api.NewSession{Agent: api.AgentClaude, Cwd: work})
 	if code != 200 {
 		t.Fatalf("new session: %d", code)
 	}
+	agent := agentAt(t, c, base, created)
+	// The channel's row and its agent's session's: the tag is the channel's alone.
 	color := func() api.Color {
 		l := sessionsAt(t, c, base)
-		if len(l) != 1 {
+		if len(l) != 2 {
 			t.Fatalf("sessions: %+v", l)
 		}
-		return l[0].Color
+		var of *api.Color
+		for i, row := range l {
+			switch row.ID {
+			case created:
+				of = &l[i].Color
+			case agent:
+				if row.Color != "" {
+					t.Fatalf("the agent's session tagged: %+v", row)
+				}
+			}
+		}
+		if of == nil {
+			t.Fatalf("the channel not listed: %+v", l)
+		}
+		return *of
 	}
 	wait := func(want api.Color) {
 		t.Helper()

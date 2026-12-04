@@ -105,7 +105,7 @@ func TestStartedIsSpokenToInItsChannel(t *testing.T) {
 	starter := l.memberIDs(parent)[0]
 	// As Satori's channel.create gives it (data.name as Name).
 	c := caller{Identity: localIdentity, socket: true, agent: true, session: starter}
-	id, err := l.s.createAs(context.Background(), c, api.NewSession{Agent: api.AgentClaude, Cwd: l.work, Text: "say hi", Name: "子会话 helper"})
+	id, err := l.s.create(context.Background(), c, api.NewSession{Agent: api.AgentClaude, Cwd: l.work, Text: "say hi", Name: "子会话 helper"})
 	if err != nil {
 		t.Fatal(err)
 	}

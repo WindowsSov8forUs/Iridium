@@ -17,12 +17,9 @@ const (
 	idHostManual       = "host.manual"        // Claude: how to ask for manual approval, auto mode having denied a step
 	idShellIR          = "shell.ir"           // a command line at a computer reaches the Iridium there, with its host's rights
 	idNames            = "names"              // how words name a session or a folder
-	idTitle            = "title"              // the Title section: title the session
-	idTitleChannel     = "title.channel"      // the Title section of an agent started for a channel
-	idTitleNow         = "title.now"          // after a message, now and then: the session's title as it is
-	idTitleNone        = "title.none"         // the same for a session with none yet
-	idTitleNowOf       = "title.now-channel"  // the same, of a channel the agent is in beside its own
-	idTitleNoneOf      = "title.none-channel" // and of one with none yet
+	idTitleChannel     = "title.channel"      // the Title section: title the channel a message names
+	idTitleNowOf       = "title.now-channel"  // after a message, now and then: the channel's title as it is
+	idTitleNoneOf      = "title.none-channel" // the same for a channel with none yet
 	idSecretStored     = "secret.stored"      // after a message: a credential a person stored from its session's composer, its name and glimpse
 	idLang             = "lang"               // the user's language: {{language}}
 	idLangZh           = "lang.zh"            // a language's name, for lang

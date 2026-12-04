@@ -15,6 +15,7 @@ import (
 	"github.com/kumoSleeping/iridium/internal/discover"
 	"github.com/kumoSleeping/iridium/internal/pathsafe"
 	"github.com/kumoSleeping/iridium/internal/store"
+	"github.com/kumoSleeping/iridium/internal/transcript"
 )
 
 // discoverRoutes are the workspaces, what lies over a session, and the folder picker
@@ -91,6 +92,10 @@ func (s *Server) patch(ctx context.Context, id string, req api.SessionPatch) err
 	req.Detach = nil
 	// A channel that is no session's is named in its own row.
 	if _, own := s.ch.Own(id); own && req.Name != nil {
+		// An agent's title for it, as a session's is taken: one line, without the quotes around it.
+		if req.ByAgent {
+			*req.Name = transcript.CleanName(*req.Name)
+		}
 		if err := s.ch.Rename(id, *req.Name); err != nil {
 			return managerErr{err}
 		}

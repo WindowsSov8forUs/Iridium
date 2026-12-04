@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -74,15 +75,25 @@ func TestSatoriOnSocket(t *testing.T) {
 			ch = &list.Data[i]
 		}
 	}
-	if ch == nil || ch.Data == nil || ch.Data.Agent != api.AgentClaude || ch.Data.Cwd != l.work || ch.Data.Last == nil {
-		t.Fatalf("channel: %+v", ch)
+	// The channel, which is no session's: its folder, its last words, and its agent (a session
+	// of its own) named in it.
+	agent := l.agentOf(made)
+	if ch == nil || ch.Data == nil || !ch.Data.Bare || ch.Data.Cwd != l.work || ch.Data.Last == nil ||
+		len(ch.Data.Agents) != 1 || ch.Data.Agents[0].Agent != api.AgentClaude || ch.Data.Agents[0].Session != agent {
+		t.Fatalf("channel: %+v %+v", ch, ch.Data)
 	}
 
-	// message.create from the host's ir: into the session, as POST .../send had it.
+	// message.create from the host's ir: said in the channel, and given to its agent as words
+	// (Satori's content decoded), under their number.
 	if code, raw := l.irSatori("socket", "local/local", "message.create", map[string]any{"channel_id": made, "content": "two &lt; three"}, nil); code != 200 {
 		t.Fatalf("message.create: %d %s", code, raw)
 	}
-	l.waitReply("web", made, "ok: two < three")
+	l.waitReply("web", made, "ok: two &lt; three")
+	var ast api.SessionState
+	l.want(200, "web", "GET", "/v1/internal/sessions/"+agent, nil, &ast)
+	if ast.Last == nil || !regexp.MustCompile(`^ok: #\d+: two < three\s`).MatchString(ast.Last.Text) {
+		t.Fatalf("what its agent was given: %+v", ast.Last)
+	}
 
 	// Archived: out of the list, but for _data.all; and back.
 	yes, no := true, false
@@ -105,14 +116,24 @@ func TestSatoriOnSocket(t *testing.T) {
 		t.Fatal("not back")
 	}
 
-	// A name a person gave (the host's ir, not an agent's) stands against an agent's.
+	// A name a person gave (the host's ir, not an agent's) stands against an agent's. A channel's:
+	// the agent's is let be, nothing changed. Its own session's: refused.
 	l.irSatori("socket", "local/local", "channel.update", map[string]any{"channel_id": made, "data": map[string]any{"name": "Mine"}}, nil)
-	if code, raw := l.irSatori("agent-in:"+made, "local/local", "channel.update", map[string]any{"channel_id": made, "data": map[string]any{"name": "Agent's"}}, nil); code != 409 {
-		t.Fatalf("agent over a person's name: %d %s", code, raw)
+	if code, raw := l.irSatori("agent-in:"+agent, "local/local", "channel.update", map[string]any{"channel_id": made, "data": map[string]any{"name": "Agent's"}}, nil); code != 200 {
+		t.Fatalf("agent over a person's name of the channel: %d %s", code, raw)
 	}
 	var st api.SessionState
+	// A channel's name is its row's title.
 	l.want(200, "socket", "GET", "/v1/internal/sessions/"+made, nil, &st)
-	if st.Name != "Mine" {
-		t.Fatalf("name: %q", st.Name)
+	if c, _ := l.s.ch.Own(made); st.Title != "Mine" || c.Name != "Mine" {
+		t.Fatalf("name: %q %q", st.Title, c.Name)
+	}
+	l.irSatori("socket", "local/local", "channel.update", map[string]any{"channel_id": agent, "data": map[string]any{"name": "Mine too"}}, nil)
+	if code, raw := l.irSatori("agent-in:"+agent, "local/local", "channel.update", map[string]any{"channel_id": agent, "data": map[string]any{"name": "Agent's"}}, nil); code != 409 {
+		t.Fatalf("agent over a person's name: %d %s", code, raw)
+	}
+	l.want(200, "socket", "GET", "/v1/internal/sessions/"+agent, nil, &st)
+	if st.Name != "Mine too" {
+		t.Fatalf("its session's name: %q", st.Name)
 	}
 }

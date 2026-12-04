@@ -68,8 +68,12 @@ func ownKey(session string) string { return "own:" + session }
 // ownDone is where it is kept that the move was made (when): it is made once.
 const ownDone = "moved:own"
 
-// OwnChannel is the channel session's conversation was moved to; "": it was not moved.
+// OwnChannel is the channel made for session: the one its conversation was moved to, or one made
+// as it was first spoken to since (SetOwnChannel); "": none.
 func (s *Store) OwnChannel(session string) string { return s.Kept(ownKey(session)) }
+
+// SetOwnChannel keeps that channel ch was made for session, to be spoken to in.
+func (s *Store) SetOwnChannel(session, ch string) error { return s.Keep(ownKey(session), ch) }
 
 // MoveOwn moves every session that is its own channel to a channel of a new id (newID), once: a
 // database it was made in (or that had none to move) is left alone, and nil is given. info is

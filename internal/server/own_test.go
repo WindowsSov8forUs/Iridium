@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -14,6 +15,7 @@ import (
 	"github.com/kumoSleeping/iridium/internal/api"
 	"github.com/kumoSleeping/iridium/internal/channel"
 	"github.com/kumoSleeping/iridium/internal/config"
+	"github.com/kumoSleeping/iridium/internal/discover"
 	"github.com/kumoSleeping/iridium/internal/hub"
 	"github.com/kumoSleeping/iridium/internal/platform"
 	"github.com/kumoSleeping/iridium/internal/session"
@@ -349,5 +351,156 @@ func TestMoveOwnOnCopy(t *testing.T) {
 	t.Logf("\n%s", text)
 	if !strings.Contains(string(text), "checks: all hold") {
 		t.Errorf("the move was not made")
+	}
+}
+
+// No session is a channel: what a person says to a session is said in a channel made for it,
+// with the session as its member, and answered there. A session Iridium only found on this
+// computer is taken up so (it was resumed as a channel of its own before 2026-12-05): the answer
+// names the channel, what is said to the session next goes to the same one, and its own command
+// (/clear) goes to it in no channel. No agent joins a session's own channel, and a channel is no
+// agent to add to another.
+func TestSpokenToSession(t *testing.T) {
+	t.Parallel()
+	// The session manager's discovery is this index, as the daemon's is.
+	var ix *discover.Index
+	srv, cfg, work := setupWith(t, func(o *session.Options) {
+		empty := t.TempDir()
+		ix = discover.New(discover.Options{ClaudeDir: o.Config.ClaudeHome, CodexHome: empty, PiSessions: empty, DshHome: empty, Store: o.Store, Hub: o.Hub, Procs: discover.ProcFS{Root: empty}, Logf: t.Logf, Settle: 10 * time.Millisecond})
+		o.Discovery = ix
+	})
+	st := srv.st
+	// A record Iridium did not write: a session of this folder, found.
+	const found = "0c7a52d1-3e6b-4f0a-9d1c-5b2e8a4f6c3d"
+	record, err := os.ReadFile("testdata/own/record.jsonl")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := strings.ReplaceAll(strings.ReplaceAll(string(record), "/the/folder/the/old/session/was/in", work), oldSession, found)
+	p := filepath.Join(cfg.ClaudeHome, "projects", strings.ReplaceAll(work, "/", "-"), found+".jsonl")
+	os.MkdirAll(filepath.Dir(p), 0o700)
+	if err := os.WriteFile(p, []byte(rec), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ix.SetOnChange(srv.m.Refresh)
+	if err := ix.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer ix.Close()
+	srv.Discover = ix
+	web := httptest.NewServer(srv.Handler(false))
+	defer web.Close()
+	d := struct{ base string }{web.URL}
+	c := web.Client()
+	row := func(id string) (api.Session, bool) {
+		for _, s := range sessionsAt(t, c, d.base) {
+			if s.ID == id {
+				return s, true
+			}
+		}
+		return api.Session{}, false
+	}
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(30 * time.Millisecond) {
+		if s, ok := row(found); ok && !s.Hosted {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the session is not found: %+v", sessionsAt(t, c, d.base))
+		}
+	}
+	// said waits for words of the session's agent in channel ch with these parts.
+	said := func(ch, by string, parts ...string) {
+		t.Helper()
+		for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(30 * time.Millisecond) {
+			ms, err := st.ShownChannelMessages(ch, 0, 0, 1000)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, m := range ms {
+				ok := m.Kind == channel.KindSaid && m.Author == store.AgentMember(by) && !strings.Contains(m.Data, `"writing"`)
+				for _, p := range parts {
+					ok = ok && strings.Contains(m.Text, p)
+				}
+				if ok {
+					return
+				}
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("no words of %s with %q in %s: %+v", by, parts, ch, ms)
+			}
+		}
+	}
+	post := func(path string, body string) int {
+		req, _ := http.NewRequest("POST", d.base+path, strings.NewReader(body))
+		req.Header.Set("Satori-Platform", "local")
+		req.Header.Set("Satori-User-ID", "local")
+		req.Header.Set("Content-Type", "application/json")
+		resp, err := c.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		io.Copy(io.Discard, resp.Body)
+		return resp.StatusCode
+	}
+
+	// Spoken to: a channel is made for it in its folder, it is that channel's member, and it
+	// answers there, given the words as a channel's turn.
+	code, r := sendAt(t, c, d.base, found, api.Send{Text: "hello again"})
+	ch := r.Session
+	if code != 200 || ch == "" || ch == found {
+		t.Fatalf("spoken to: %d %+v", code, r)
+	}
+	said(ch, found, "ok: #", "hello again")
+	if a := agentAt(t, c, d.base, ch); a != found {
+		t.Errorf("the channel's agent is %s", a)
+	}
+	if s, ok := row(ch); !ok || !s.Bare || s.Cwd != work {
+		t.Errorf("the channel made for it: %+v", s)
+	}
+	if s, ok := row(found); !ok || !s.Hosted || s.Spawned == nil || s.Spawned.Channel != ch {
+		t.Errorf("the session, its member: %+v %+v", s, s.Spawned)
+	}
+	if st.OwnChannel(found) != ch {
+		t.Errorf("the channel kept for it: %q", st.OwnChannel(found))
+	}
+	// Its own channel is its record: what it held before, nothing of what was said in the
+	// channel made for it.
+	ms, err := st.ShownChannelMessages(found, 0, 0, 1000)
+	if err != nil || len(ms) == 0 {
+		t.Errorf("its own channel, its record from before: %+v (%v)", ms, err)
+	}
+	for _, m := range ms {
+		if strings.Contains(m.Text, "hello again") {
+			t.Errorf("its own channel shows what was said in the channel made for it: %+v", m)
+		}
+	}
+	// Spoken to again: the same channel.
+	if code, r := sendAt(t, c, d.base, found, api.Send{Text: "and once more"}); code != 200 || r.Session != ch {
+		t.Fatalf("spoken to again: %d %+v, the channel %s", code, r, ch)
+	}
+	said(ch, found, "ok: #", "and once more")
+
+	// No agent joins a session's own channel; a channel is no agent of another.
+	if code := post("/v1/internal/channels/"+found+"/members", `{"agent":"claude"}`); code != 400 {
+		t.Errorf("an agent added to a session: %d", code)
+	}
+	other, _ := createAt(t, c, d.base, api.NewSession{Cwd: work})
+	if code := post("/v1/internal/channels/"+other+"/members", `{"session":"`+ch+`"}`); code != 400 {
+		t.Errorf("a channel added to a channel as an agent: %d", code)
+	}
+
+	// Its own command goes to it in no channel: cleared, the session it goes on in is the
+	// channel's member in its place, and no other channel is made.
+	before := len(sessionsAt(t, c, d.base))
+	code, r = sendAt(t, c, d.base, found, api.Send{Text: "/clear"})
+	if code != 200 || !r.Command || r.Session == "" || r.Session == found || r.Session == ch {
+		t.Fatalf("cleared: %d %+v", code, r)
+	}
+	if a := agentAt(t, c, d.base, ch); a != r.Session {
+		t.Errorf("the channel's agent after the clear is %s, not %s", a, r.Session)
+	}
+	if now := len(sessionsAt(t, c, d.base)); now != before+1 {
+		t.Errorf("%d rows after the clear, %d before: one more, the new session", now, before)
 	}
 }

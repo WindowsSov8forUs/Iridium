@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -136,8 +137,31 @@ func (l *live) want(code int, as, method, path string, body any, out any) {
 	}
 }
 
+// waitReply waits until text is the last thing the agent of id said and it is idle. id a channel
+// (of one agent): the fake agent answers "ok: " and what it was given, which in a channel is the
+// message under its number ("ok: #3 …"): a message of the channel that begins so and has the
+// words, and every agent of the channel idle.
 func (l *live) waitReply(as, id, text string) {
 	l.t.Helper()
+	if _, is := l.s.ch.Own(id); is {
+		if words, ok := strings.CutPrefix(text, "ok: "); ok {
+			l.waitSaid(as, id, "ok: #", words)
+		} else {
+			l.waitSaid(as, id, text)
+		}
+		for _, a := range l.memberIDs(id) {
+			for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+				st, err := l.s.m.State(a)
+				if err == nil && st.Status == api.StatusIdle {
+					break
+				}
+				if time.Now().After(deadline) {
+					l.t.Fatalf("%s, of %s, not idle after %q: %+v %v", a, id, text, st, err)
+				}
+			}
+		}
+		return
+	}
 	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
 		var st api.SessionState
 		l.do(as, "GET", "/v1/internal/sessions/"+id, nil, &st)
@@ -204,24 +228,29 @@ func TestAppsAndClaude(t *testing.T) {
 	l.waitReply("web", its, "ok: first")
 	l.nameIn(its, own.App.ID)
 	every := onFrom("*")
-	l.want(200, "web", "PATCH", "/v1/internal/channels/"+its+"/members/agent:"+its, api.MemberPatch{On: &every}, nil)
+	l.want(200, "web", "PATCH", "/v1/internal/channels/"+its+"/members/agent:"+l.agentOf(its), api.MemberPatch{On: &every}, nil)
 	if code, _ := l.send(own.Token, its, api.Send{Text: "hello"}); code != 200 {
 		t.Fatalf("it speaks where it is named: %d", code)
 	}
 	l.waitReply(own.Token, its, "ok: hello")
-	page := l.page("web", its)
-	if i := slices.IndexFunc(page.Blocks, func(b api.Block) bool { return b.Text == "hello" }); i < 0 || page.Blocks[i].From != "mybot" ||
+	// Its words are given to the channel's agent under their number, as its own: who said them
+	// is on the agent's record of that turn, and the agent reads the tag before them.
+	agent := l.agentOf(its)
+	page := l.page("web", agent)
+	hello := regexp.MustCompile(`^#\d+: hello\n`)
+	if i := slices.IndexFunc(page.Blocks, func(b api.Block) bool { return b.Kind == "user" && hello.MatchString(b.Text) }); i < 0 || page.Blocks[i].From != "mybot" ||
 		page.Blocks[i].FromLogin != "main" || page.Blocks[i].FromTerminal != own.App.ID {
 		t.Fatalf("blocks: %+v", page.Blocks)
 	}
-	inLog, _ := os.ReadFile(filepath.Join(l.cfg.StatePath(), "hold", its, "in.log"))
-	if !strings.Contains(string(inLog), `[mybot] hello`) {
+	inLog, _ := os.ReadFile(filepath.Join(l.cfg.StatePath(), "hold", agent, "in.log"))
+	if !regexp.MustCompile(`"\[mybot\] #\d+: hello\\n`).Match(inLog) {
 		t.Errorf("the agent did not see the tag: %s", inLog)
 	}
 	st := l.s.st
 	waitUsage(t, st, own.App.ID)
-	// The first app, not named there, does not see it.
+	// The first app, not named there, does not see it, nor its agent's session.
 	l.want(422, bot, "GET", "/v1/internal/sessions/"+its, nil, nil)
+	l.want(422, bot, "GET", "/v1/internal/sessions/"+agent, nil, nil)
 
 	var as api.Apps
 	l.want(200, "agent", "GET", "/v1/internal/apps", nil, &as)

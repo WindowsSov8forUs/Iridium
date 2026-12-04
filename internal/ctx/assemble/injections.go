@@ -44,18 +44,9 @@ func Denied(message, ask string) (Injection, error) {
 	return build(KindToolResult, deniedPieces(message, ask)...)
 }
 
-// TitleNow is the line put after a message now and then (every few turns, and after a
-// compaction): the session's title as it is, so that the agent sees it beside the work at hand
-// and renames the session when the subject has moved on (kumo, 2026-11-26). "": none yet.
-func TitleNow(title string) (Injection, error) {
-	if title == "" {
-		return build(KindMessage, text(idTitleNone))
-	}
-	return build(KindMessage, text(idTitleNow, "title", title))
-}
-
-// TitleNowOf is TitleNow for channel ch, one the agent is in beside its own session: which
-// channel it is said.
+// TitleNowOf is the line put after a channel's message now and then (every few turns, and after
+// a compaction): the title of channel ch as it is, so that the agent sees it beside the work at
+// hand and renames the channel when the subject has moved on (kumo, 2026-11-26). "": none yet.
 func TitleNowOf(title, ch string) (Injection, error) {
 	if title == "" {
 		return build(KindMessage, text(idTitleNoneOf, "channel", ch))

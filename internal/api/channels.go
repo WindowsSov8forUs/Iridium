@@ -30,11 +30,9 @@ type ChannelMember struct {
 	Role   string `json:"role,omitempty"`
 }
 
-// ChannelMembers are a channel's members: Channel, its id; Multi, it has more than one agent or
-// is no session's (people call its agents by @nick; an agent then gets only what it is given).
+// ChannelMembers are a channel's members: Channel, its id.
 type ChannelMembers struct {
 	Channel string          `json:"channel"`
-	Multi   bool            `json:"multi"`
 	Members []ChannelMember `json:"members"`
 	// Joined: the caller is one of its people (may speak, answer, change the members); not
 	// joined, it only reads. Me: the member the caller is as a login ("<app>/<login>").

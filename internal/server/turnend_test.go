@@ -31,12 +31,16 @@ func TestNextMessageAtTurnEnd(t *testing.T) {
 	l := serveLive(t, s, cfg, work, nil)
 	ch := l.create(200, "web", api.NewSession{Agent: api.AgentClaude, Cwd: l.work, Text: "first"})
 	l.waitReply("web", ch, "ok: first")
-	// One of its own first, then asked in: no channel is its home (homeOf), where words with no call
-	// open would be said anyway.
-	second := l.create(200, "web", api.NewSession{Agent: api.AgentClaude, Cwd: l.work, Text: "own"})
-	l.waitReply("web", second, "ok: own")
+	// One started for a channel of its own first, then asked in: in two channels, neither is its
+	// home (homeOf), where words with no call open would be said anyway.
+	own := l.create(200, "web", api.NewSession{Agent: api.AgentClaude, Cwd: l.work, Text: "own"})
+	l.waitReply("web", own, "ok: own")
+	second := l.agentOf(own)
 	l.want(200, "web", "POST", "/v1/internal/channels/"+ch+"/members", api.NewMember{Session: second}, nil)
 	l.idle(second)
+	if home := l.s.homeOf(second); home != "" {
+		t.Fatalf("its home: %s, want none", home)
+	}
 	held.Store(second)
 	armed.Store(true)
 	code, one := l.send("web", ch, api.Send{Text: "@claude2 one"})

@@ -21,7 +21,7 @@ import (
 	"github.com/kumoSleeping/iridium/internal/store"
 )
 
-// makerOn is what a new session's own agent is subscribed to: the words of whoever made it
+// makerOn is what a new channel's first agent is subscribed to: the words of whoever made it
 // (kumo, 2026-11-23). Made at the panel or the host: of all the panel's logins and the host's
 // (one person, at any of their browsers); by another app's login: of that login. An agent that
 // makes one acts for its turn's login.
@@ -31,43 +31,6 @@ func makerOn(c caller) []api.Trigger {
 		from = slices.Clone(DefaultPeople)
 	}
 	return []api.Trigger{{Message: &api.MessageTrigger{From: from}}}
-}
-
-// wakesOwn: what c says in session id's own channel, where it is the only agent, wakes it: it
-// names it, or it is for one of its subscriptions; texts, the words of those that are.
-func (s *Server) wakesOwn(id string, c caller, text string) (bool, []api.Trigger) {
-	m, ok := s.memberRow(id, store.AgentMember(id))
-	if !ok {
-		return true, nil
-	}
-	a := deliver.Agent{Session: id, Nick: s.ch.Nick(id), On: m.On()}
-	d := deliver.Route(satori.AtWords(text, s.ch.Nick), deliver.From{Member: readerOf(c)}, []deliver.Agent{a})
-	return len(d.Wake) > 0, d.Texts[id]
-}
-
-// heldWords are what was said in session id's own channel since its agent was last woken there
-// and was not given to it (channel.Data.Held), as lines before the words that wake it now.
-func (s *Server) heldWords(id string) string {
-	ms, err := s.ch.List(id, 0, -1, 30)
-	if err != nil {
-		return ""
-	}
-	var held []string
-	for i := len(ms) - 1; i >= 0; i-- {
-		m := ms[i]
-		if m.Kind != channel.KindUser {
-			continue // the agent's own words, Iridium's lines: not what it was not given
-		}
-		if !m.D.Held {
-			break
-		}
-		held = append(held, fmt.Sprintf("#%d %s: %s", m.Seq, cmpOr(m.Name, m.Author), satori.ForwardWords(m.Text)))
-	}
-	if len(held) == 0 {
-		return ""
-	}
-	slices.Reverse(held)
-	return "Said here since you were last woken, not given to you then:\n" + strings.Join(held, "\n") + "\n\nNow:\n"
 }
 
 // onText is what the entries of an agent's on that woke it ask of it, a line each after what woke

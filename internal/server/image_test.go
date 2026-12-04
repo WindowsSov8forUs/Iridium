@@ -17,7 +17,8 @@ import (
 func TestImageRoute(t *testing.T) {
 	t.Parallel()
 	l := start(t)
-	created := l.create(200, "web", api.NewSession{Agent: api.AgentClaude, Cwd: l.work, Text: "PICTURE"})
+	// The picture is in the record of the agent's session, read by that session's id.
+	created := l.agentOf(l.create(200, "web", api.NewSession{Agent: api.AgentClaude, Cwd: l.work, Text: "PICTURE"}))
 	at := ""
 	for deadline := time.Now().Add(10 * time.Second); at == "" && time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
 		var page api.MessagePage

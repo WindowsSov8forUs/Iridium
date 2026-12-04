@@ -59,17 +59,6 @@ func (h *Hosted) updateTail(f *transcript.File, old, size int64) {
 // Annotate fills in blocks' Files (files.Service.AnnotateBlocks): what they name that exists.
 type Annotate func(session, cwd string, blocks []api.Block)
 
-// SetInChannel has f say whether a session's channel has other agents in it
-// (docs/channels.md): the title line after a message is then the server's to give (titleNow).
-func (m *Manager) SetInChannel(f func(id string) bool) { m.inChan.Store(&f) }
-
-func (m *Manager) inChannel(id string) bool {
-	if f := m.inChan.Load(); f != nil {
-		return (*f)(id)
-	}
-	return false
-}
-
 // SetChannelOf has f say, of a session, the agents of its channel where it has several
 // (session and nick) and the channels it is in beside its own; List marks the sessions with it.
 func (m *Manager) SetChannelOf(f func(id string) (agents []api.ChannelAgent, in []string)) {

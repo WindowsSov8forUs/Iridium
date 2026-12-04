@@ -38,7 +38,11 @@ func TestAppHearsItsChannels(t *testing.T) {
 	if code, _ := l.send("web", open, api.Send{Text: "not for bots"}); code != 200 {
 		t.Fatalf("send: %d", code)
 	}
-	nick := l.s.ch.Nick(room)
+	agent := l.agentOf(room)
+	nick := l.s.ch.Nick(agent)
+	if nick == "" {
+		t.Fatalf("the room's agent has no nick")
+	}
 	if code, _ := l.send("web", room, api.Send{Text: "@koishi hi @" + nick + " and @全体成员, not `@koishi` nor x@koishi"}); code != 200 {
 		t.Fatalf("send: %d", code)
 	}
@@ -48,7 +52,7 @@ func TestAppHearsItsChannels(t *testing.T) {
 		}
 		return ev.Type == "message-created" && ev.Channel != nil && ev.Channel.ID == room && ev.XData != nil && ev.XData.Kind == "user"
 	})
-	want := `<at id="` + bot + `" name="koishi"/> hi <at id="agent:` + room + `" name="` + nick + `"/> and <at type="all"/>, not ` + "`@koishi` nor x@koishi"
+	want := `<at id="` + bot + `" name="koishi"/> hi <at id="agent:` + agent + `" name="` + nick + `"/> and <at type="all"/>, not ` + "`@koishi` nor x@koishi"
 	if got.Message.Content != want {
 		t.Fatalf("content:\n got %s\nwant %s", got.Message.Content, want)
 	}

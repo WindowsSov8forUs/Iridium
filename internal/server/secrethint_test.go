@@ -10,7 +10,7 @@ import (
 	"github.com/kumoSleeping/iridium/internal/ctx/assemble"
 )
 
-// A credential stored from a session's composer (PUT internal/secrets/{name} with its session):
+// A credential stored from a channel's composer (PUT internal/secrets/{name} with the channel):
 // its agent is told, after the next message it is given (one not naming it too), the name, the
 // glimpse and its note, once; never the value, and the masker leaves the glimpse as it is. In a
 // channel of several, each of its agents, the next time it is given something there.
@@ -25,7 +25,8 @@ func TestSecretStoredHint(t *testing.T) {
 	l.send("web", id, api.Send{Text: "hello"})
 	l.waitReply("web", id, "ok: hello")
 	const hint = "Stored as a credential: OPENAI_KEY (sk-a…9f) — OpenAI, for the evals. Write {{OPENAI_KEY}} in its place"
-	if n := toldIn(t, l, id, hint, value); n != 1 {
+	agent := l.agentOf(id)
+	if n := toldIn(t, l, agent, hint, value); n != 1 {
 		t.Fatalf("told %d times, want once", n)
 	}
 	if m := l.s.MaskText(hint); m != hint {
@@ -33,7 +34,7 @@ func TestSecretStoredHint(t *testing.T) {
 	}
 	l.send("web", id, api.Send{Text: "again"})
 	l.waitReply("web", id, "ok: again")
-	if n := toldIn(t, l, id, hint, value); n != 1 {
+	if n := toldIn(t, l, agent, hint, value); n != 1 {
 		t.Fatalf("told again: %d", n)
 	}
 

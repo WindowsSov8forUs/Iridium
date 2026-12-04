@@ -14,18 +14,21 @@ import (
 func TestMissedReplySaid(t *testing.T) {
 	t.Parallel()
 	l, ch, second := two(t)
-	// What it wrote, in its own channel alone: as a turn replayed leaves it.
-	if code, _ := l.send("web", second, api.Send{Text: "the answer"}); code != 200 {
-		t.Fatalf("send: %d", code)
+	// What it wrote, said nowhere in the channel: a turn of its own, in the channel made for it by
+	// speaking to its session. As a turn replayed leaves it.
+	code, sent := l.send("web", second, api.Send{Text: "the answer"})
+	if code != 200 || sent.Session == "" || sent.Session == ch || sent.Session == second {
+		t.Fatalf("send: %d %+v", code, sent)
 	}
-	l.waitReply("web", second, "ok: the answer")
+	l.waitReply("web", sent.Session, "ok: the answer")
 	l.idle(second)
 	// Its turn's end done with first: else, handled late, it closed the call put below as one
 	// its turn never answered, before the missed reply was looked for (on a loaded box).
 	l.settled(second)
+	// Its answer begins with the number its words had where they were said ("ok: #1 …").
 	count := func() (n int) {
 		for _, m := range l.said("web", ch) {
-			if strings.Contains(m, "ok: the answer") {
+			if strings.Contains(m, "ok: #") && strings.Contains(m, "the answer") {
 				n++
 			}
 		}
@@ -36,7 +39,7 @@ func TestMissedReplySaid(t *testing.T) {
 	}
 	l.s.calls.add(second, called{Channel: ch, Seq: 1, old: true})
 	l.s.settleMissed()
-	l.waitSaid("web", ch, "ok: the answer")
+	l.waitSaid("web", ch, "ok: #", "the answer")
 	l.noCalls(second)
 	// Looked for again (another call kept from before): the channel has those words.
 	l.s.calls.add(second, called{Channel: ch, Seq: 1, old: true})

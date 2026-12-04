@@ -28,10 +28,6 @@ type Where struct {
 	// Session is the session's id, which the commands it is told name it by
 	// (kumo, 2026-11-27).
 	Session string
-	// ForChannel: started for a channel, as every agent is since 2026-12-05: no channel is its
-	// session's, so the title it is asked for is that of the channel a message names
-	// (idTitleChannel), not its session's.
-	ForChannel bool
 }
 
 // systems are the systems' names as an agent is told them.
@@ -91,11 +87,9 @@ func systemPieces(w Where) []piece {
 		ps = append(ps, text(idLinksFiles))
 	}
 	ps = append(ps, text(idNames))
-	if w.ForChannel {
-		ps = append(ps, text(idTitleChannel))
-	} else {
-		ps = append(ps, text(idTitle, "session", w.Session))
-	}
+	// No channel is its session's: the title it is asked for is that of the channel a message
+	// names.
+	ps = append(ps, text(idTitleChannel))
 	if ir {
 		ps = append(ps, collabPieces(w.Self)...)
 	}

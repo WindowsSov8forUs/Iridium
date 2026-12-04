@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"slices"
@@ -18,12 +19,13 @@ import (
 )
 
 // An agent woken in a channel acts for whoever woke it: its ir has that login's rights, not
-// those of whoever its last turn was for; the channel's own agent, not woken, is as it was.
+// those of whoever its last turn was for; the channel's first agent, not woken, is as it was.
 func TestChannelWakeOrigin(t *testing.T) {
 	t.Parallel()
 	l := start(t)
 	ch := l.create(200, "web", api.NewSession{Agent: api.AgentClaude, Cwd: l.work, Text: "first"})
 	l.waitReply("web", ch, "ok: first")
+	first := l.agentOf(ch)
 	var ms api.ChannelMembers
 	l.want(200, "web", "POST", "/v1/internal/channels/"+ch+"/members", api.NewMember{Agent: api.AgentClaude}, &ms)
 	second := ms.Members[len(ms.Members)-1].Session
@@ -41,12 +43,13 @@ func TestChannelWakeOrigin(t *testing.T) {
 	if o, ok := l.s.originOf(second); !ok || o.Host() || o.App == "" {
 		t.Errorf("the woken agent's turn is for %+v, not the bot", o)
 	}
-	if o, ok := l.s.originOf(ch); !ok || !o.Host() {
-		t.Errorf("the channel's own agent, not woken, is now for %+v", o)
+	if o, ok := l.s.originOf(first); !ok || !o.Host() {
+		t.Errorf("the channel's first agent, not woken, is now for %+v", o)
 	}
 }
 
-// two is a channel of two agents: its own, and a second one in it by a subscription.
+// two is a channel of two agents: the one it was made with (l.memberIDs(ch)[0], @claude, woken
+// by what its maker says), and a second one in it by a subscription (@claude2).
 func two(t *testing.T) (l *live, ch, second string) {
 	t.Helper()
 	l = start(t)
@@ -87,6 +90,18 @@ func (l *live) noCalls(id string) {
 	}
 }
 
+// ownTurn gives session id's agent words outside every channel, through the manager: a turn no
+// channel called it for, as a line of Iridium's own to an agent begins one. A person's words
+// begin none any more: said to a session, they are said in a channel made for it (channelFor).
+// A call of a channel joins such a turn; it waits for one another channel began
+// (elsewhere_test.go).
+func (l *live) ownTurn(id, text string) {
+	l.t.Helper()
+	if _, _, err := l.s.m.SendWith(context.Background(), id, text, session.From(gate.HostID, "Iridium"), true); err != nil {
+		l.t.Fatalf("words for %s alone: %v", id, err)
+	}
+}
+
 // A call waits for the turn that takes its message. Sent while the agent is in a turn of its
 // own, the message joins that turn (kumo, 2026-11-19: nothing waits for a turn's end): the call
 // is answered by it, what the agent writes from then on said in the channel as it writes it.
@@ -94,9 +109,7 @@ func (l *live) noCalls(id string) {
 func TestChannelCallWaitsForItsTurn(t *testing.T) {
 	t.Parallel()
 	l, ch, second := two(t)
-	if code, _ := l.send("web", second, api.Send{Text: "its own work WAIT"}); code != 200 {
-		t.Fatalf("send to the second: %d", code)
-	}
+	l.ownTurn(second, "its own work WAIT")
 	l.running(second)
 	code, r := l.send("web", ch, api.Send{Text: "@claude2 when you can"})
 	if code != 200 || r.Queued {
@@ -106,9 +119,7 @@ func TestChannelCallWaitsForItsTurn(t *testing.T) {
 	l.noCalls(second)
 	l.idle(second)
 
-	if code, _ := l.send("web", second, api.Send{Text: "more of its own QUOTA"}); code != 200 {
-		t.Fatalf("send to the second: %d", code)
-	}
+	l.ownTurn(second, "more of its own QUOTA")
 	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(10 * time.Millisecond) {
 		var st api.SessionState
 		if l.do("web", "GET", "/v1/internal/sessions/"+second, nil, &st); st.Status != api.StatusRunning && st.Last != nil && st.Last.Text == "You've hit your limit" {
@@ -177,23 +188,23 @@ func TestChannelAnswerAsWritten(t *testing.T) {
 }
 
 // A turn cut short (the agent stopped) closes its calls: the channel is told the agent said
-// nothing, and what it says in a later turn of its own is not said there.
+// nothing, and what it says in a later turn, one of another channel (the one made for what a
+// person says to it alone), is not said there.
 func TestChannelCallClosedWhenCutShort(t *testing.T) {
 	t.Parallel()
 	l, ch, second := two(t)
-	if code, _ := l.send("web", second, api.Send{Text: "its own work HOLD"}); code != 200 {
-		t.Fatalf("send to the second: %d", code)
-	}
+	l.ownTurn(second, "its own work HOLD")
 	l.running(second)
 	// Open while the turn runs, as a message that joined it leaves it.
 	l.s.calls.add(second, called{Channel: ch, Seq: 1, Input: "0190a7c0-0000-7000-8000-000000000001"})
 	l.want(200, "web", "POST", "/v1/internal/sessions/"+second+"/stop", nil, nil)
 	l.waitSaid("web", ch, "@claude2 ", "（#1）")
 	l.noCalls(second)
-	if code, _ := l.send("web", second, api.Send{Text: "unrelated"}); code != 200 {
-		t.Fatalf("send to the second after the stop: %d", code)
+	code, own := l.send("web", second, api.Send{Text: "unrelated"})
+	if code != 200 || own.Session == "" || own.Session == ch || own.Session == second {
+		t.Fatalf("send to the second after the stop: %d %+v", code, own)
 	}
-	l.waitReply("web", second, "ok: unrelated")
+	l.waitReply("web", own.Session, "ok: unrelated")
 	time.Sleep(200 * time.Millisecond)
 	for _, m := range l.said("web", ch) {
 		if strings.Contains(m, "unrelated") {
@@ -211,10 +222,12 @@ func TestCallsOldClosed(t *testing.T) {
 	// As a new process reads them.
 	l.s.calls.of = nil
 	l.s.calls.open()
-	if code, _ := l.send("web", second, api.Send{Text: "a new turn"}); code != 200 {
-		t.Fatalf("send: %d", code)
+	// A turn of another channel: the one made for what a person says to it alone.
+	code, own := l.send("web", second, api.Send{Text: "a new turn"})
+	if code != 200 || own.Session == "" || own.Session == ch || own.Session == second {
+		t.Fatalf("send: %d %+v", code, own)
 	}
-	l.waitReply("web", second, "ok: a new turn")
+	l.waitReply("web", own.Session, "ok: a new turn")
 	l.waitSaid("web", ch, "@claude2 ", "（#1）")
 	for _, m := range l.said("web", ch) {
 		if strings.Contains(m, "a new turn") {
@@ -243,20 +256,19 @@ func (l *live) seenOf(ch, id string) int64 {
 func TestChannelRelayStopped(t *testing.T) {
 	t.Parallel()
 	l, ch, second := two(t)
+	first := l.memberIDs(ch)[0]
 	// One line of agents: a person calls the second alone, into a turn of its own that runs,
-	// naming someone nobody is called yet; the channel's own agent takes that name meanwhile.
+	// naming someone nobody is called yet; the channel's first agent takes that name meanwhile.
 	// The fake agents echo: the second's reply names the first, whose echo names the second...
 	at, helper := []api.Trigger{}, "helper"
-	l.want(200, "web", "PATCH", "/v1/internal/channels/"+ch+"/members/agent:"+ch, api.MemberPatch{On: &at}, nil)
-	if code, _ := l.send("web", second, api.Send{Text: "its own work WAIT"}); code != 200 {
-		t.Fatalf("send to the second: %d", code)
-	}
+	l.want(200, "web", "PATCH", "/v1/internal/channels/"+ch+"/members/agent:"+first, api.MemberPatch{On: &at}, nil)
+	l.ownTurn(second, "its own work WAIT")
 	l.running(second)
 	code, r := l.send("web", ch, api.Send{Text: "@claude2 ask @helper back"})
 	if code != 200 || r.Queued {
 		t.Fatalf("send: %d %+v", code, r)
 	}
-	l.want(200, "web", "PATCH", "/v1/internal/channels/"+ch+"/members/agent:"+ch, api.MemberPatch{Nick: &helper}, nil)
+	l.want(200, "web", "PATCH", "/v1/internal/channels/"+ch+"/members/agent:"+first, api.MemberPatch{Nick: &helper}, nil)
 	all := l.waitSaid("web", ch, "iridium", "已暂停 #")
 	time.Sleep(300 * time.Millisecond)
 	all = l.said("web", ch)
@@ -295,8 +307,9 @@ func TestInterruptPeerByNick(t *testing.T) {
 	l, ch, second := two(t)
 	l.want(200, "agent-in:"+second, "POST", "/v1/internal/sessions/claude/interrupt", nil, nil)
 	l.want(200, "agent-in:"+second, "POST", "/v1/internal/sessions/@claude/interrupt", nil, nil)
-	if id := l.s.peerByNick(caller{session: second}, "claude"); id != ch {
-		t.Errorf("claude is %q, not the channel's agent %s", id, ch)
+	first := l.memberIDs(ch)[0]
+	if id := l.s.peerByNick(caller{session: second}, "claude"); id != first {
+		t.Errorf("claude is %q, not the channel's first agent %s", id, first)
 	}
 	if id := l.s.peerByNick(caller{session: second}, "nobody"); id != "" {
 		t.Errorf("nobody is %q", id)
@@ -349,6 +362,7 @@ func TestChainsByChannel(t *testing.T) {
 func TestChannelSeenOnlyWhatWasGiven(t *testing.T) {
 	t.Parallel()
 	l, ch, second := two(t)
+	first := l.memberIDs(ch)[0]
 	code, r := l.send("web", ch, api.Send{Text: "plain words"})
 	if code != 200 {
 		t.Fatalf("send: %d", code)
@@ -366,12 +380,10 @@ func TestChannelSeenOnlyWhatWasGiven(t *testing.T) {
 	}
 
 	// Its turn runs; it is called into it; someone speaks meanwhile (to nobody: the channel's
-	// own agent takes only what names it); its reply is said for it.
+	// first agent takes only what names it); its reply is said for it.
 	at := []api.Trigger{}
-	l.want(200, "web", "PATCH", "/v1/internal/channels/"+ch+"/members/agent:"+ch, api.MemberPatch{On: &at}, nil)
-	if code, _ := l.send("web", second, api.Send{Text: "its own work WAIT"}); code != 200 {
-		t.Fatalf("send to the second: %d", code)
-	}
+	l.want(200, "web", "PATCH", "/v1/internal/channels/"+ch+"/members/agent:"+first, api.MemberPatch{On: &at}, nil)
+	l.ownTurn(second, "its own work WAIT")
 	l.running(second)
 	code, call := l.send("web", ch, api.Send{Text: "@claude2 join in"})
 	if code != 200 || call.Queued {
@@ -379,7 +391,7 @@ func TestChannelSeenOnlyWhatWasGiven(t *testing.T) {
 	}
 	// Another agent speaks meanwhile (without @ing claude2, so neither woken nor overheard).
 	var betweenMsgs []satori.Message
-	l.wantSat(200, "agent-in:"+ch, "message.create", map[string]any{"channel_id": ch, "content": "said meanwhile"}, &betweenMsgs)
+	l.wantSat(200, "agent-in:"+first, "message.create", map[string]any{"channel_id": ch, "content": "said meanwhile"}, &betweenMsgs)
 	var betweenSeq int64
 	if len(betweenMsgs) > 0 {
 		betweenSeq, _ = strconv.ParseInt(betweenMsgs[0].ID, 10, 64)
@@ -418,16 +430,43 @@ func TestChannelRecvAfterRefusal(t *testing.T) {
 }
 
 // A session cleared goes on as a new one: that one is in the channels the old was in, under
-// its nick, and has the members of the old one's own channel; the old one, in the archive, is
-// in none and is given nothing.
+// its nick; the old one, in the archive, is in none and is given nothing. Cleared where it is
+// the one agent: the channel made for what a person says to it alone (among several, /clear is
+// words).
 func TestChannelClearKeepsMembership(t *testing.T) {
 	t.Parallel()
 	l, ch, second := two(t)
-	// A turn of its own, so that there is something to clear.
-	if code, _ := l.send("web", second, api.Send{Text: "work"}); code != 200 {
-		t.Fatalf("send to the second: %d", code)
+	first := l.memberIDs(ch)[0]
+	// agents are channel id's agents' nicks, by their sessions.
+	agents := func(id string) map[string]string {
+		t.Helper()
+		var ms api.ChannelMembers
+		l.want(200, "web", "GET", "/v1/internal/channels/"+id+"/members", nil, &ms)
+		in := map[string]string{}
+		for _, m := range ms.Members {
+			if m.Session != "" {
+				in[m.Session] = m.Nick
+			}
+		}
+		return in
 	}
-	l.waitReply("web", second, "ok: work")
+	// called is the session called nick in channel id.
+	called := func(id, nick string) string {
+		t.Helper()
+		for session, n := range agents(id) {
+			if n == nick {
+				return session
+			}
+		}
+		return ""
+	}
+	// A turn in the channel made for what is said to it alone: something to clear, and a channel
+	// it is the one agent of.
+	code, own := l.send("web", second, api.Send{Text: "work"})
+	if code != 200 || own.Session == "" || own.Session == ch || own.Session == second {
+		t.Fatalf("send to the second: %d %+v", code, own)
+	}
+	l.waitReply("web", own.Session, "ok: work")
 	// Words of its in the channel before the clear.
 	code, br := l.send("web", ch, api.Send{Text: "@claude2 before"})
 	if code != 200 {
@@ -436,11 +475,16 @@ func TestChannelClearKeepsMembership(t *testing.T) {
 	before := fmt.Sprintf("ok: #%d: @claude2 before", br.Seq)
 	l.waitSaid("web", ch, " @claude2 ", before)
 	l.idle(second)
+	// Its own command, given to the session itself: no channel is made for it, and the answer
+	// names the session it goes on in.
 	code, r := l.send("web", second, api.Send{Text: "/clear"})
-	if code != 200 || r.Session == "" || r.Session == second {
+	if code != 200 || !r.Command {
 		t.Fatalf("clear: %d %+v", code, r)
 	}
-	next := r.Session
+	next := called(ch, "claude2")
+	if next == "" || next == second || r.Session != next {
+		t.Fatalf("@claude2 after the clear is %q (the old session %s, the answer %+v): %+v", next, second, r, agents(ch))
+	}
 	// Its words from before are the member's as it is now: the new session's, under its nick.
 	var page satori.BidiList[satori.Message]
 	l.wantSat(200, "web", "message.list", map[string]any{"channel_id": ch, "limit": 200}, &page)
@@ -456,16 +500,11 @@ func TestChannelClearKeepsMembership(t *testing.T) {
 	if !found {
 		t.Errorf("its words from before the clear are gone")
 	}
-	var ms api.ChannelMembers
-	l.want(200, "web", "GET", "/v1/internal/channels/"+ch+"/members", nil, &ms)
-	in := map[string]string{}
-	for _, m := range ms.Members {
-		if m.Session != "" {
-			in[m.Session] = m.Nick
-		}
-	}
-	if in[next] != "claude2" || len(in) != 2 {
+	if in := agents(ch); in[next] != "claude2" || in[first] != "claude" || len(in) != 2 {
 		t.Fatalf("the channel's agents after the clear: %+v (the new session %s, the old %s)", in, next, second)
+	}
+	if in := agents(own.Session); len(in) != 1 || in[next] == "" {
+		t.Errorf("the agents of the channel it was cleared in: %+v, want the new session %s alone", in, next)
 	}
 	if got := l.s.ch.In(second); len(got) != 0 {
 		t.Errorf("the old session is still in %v", got)
@@ -483,21 +522,14 @@ func TestChannelClearKeepsMembership(t *testing.T) {
 		t.Errorf("the old session was given more: %+v", p.Blocks)
 	}
 
-	// The channel's own session cleared: its members are the new one's.
-	l.idle(ch)
-	code, r = l.send("web", ch, api.Send{Text: "/clear"})
-	if code != 200 || r.Session == "" || r.Session == ch {
-		t.Fatalf("clear of the channel's own: %d %+v", code, r)
+	// The channel's first agent cleared: the channel stays, the new session in it under its nick.
+	l.idle(first)
+	code, r = l.send("web", first, api.Send{Text: "/clear"})
+	if code != 200 || !r.Command || r.Session == "" || r.Session == ch || r.Session == first {
+		t.Fatalf("clear of the channel's first: %d %+v", code, r)
 	}
-	l.want(200, "web", "GET", "/v1/internal/channels/"+r.Session+"/members", nil, &ms)
-	in = map[string]string{}
-	for _, m := range ms.Members {
-		if m.Session != "" {
-			in[m.Session] = m.Nick
-		}
-	}
-	if in[r.Session] != "claude" || in[next] != "claude2" || len(in) != 2 {
-		t.Errorf("the new channel's agents: %+v", in)
+	if in, now := agents(ch), called(ch, "claude"); now == "" || now == first || in[next] != "claude2" || len(in) != 2 {
+		t.Errorf("the channel's agents after its first was cleared: %+v (@claude is %q, the old session %s)", in, now, first)
 	}
 }
 
@@ -520,8 +552,9 @@ func (l *live) idle(id string) {
 func TestChannelArchivedAgentPassedOver(t *testing.T) {
 	t.Parallel()
 	l, ch, second := two(t)
+	first := l.memberIDs(ch)[0]
 	l.wantSat(200, "web", "channel.delete", map[string]any{"channel_id": second}, nil)
-	if list, _ := l.s.agentsOf(ch); len(list) != 1 || list[0].Session != ch {
+	if list, _ := l.s.agentsOf(ch); len(list) != 1 || list[0].Session != first {
 		t.Fatalf("the agents messages go to: %+v", list)
 	}
 	code, r := l.send("web", ch, api.Send{Text: "@claude2 are you there"})
@@ -532,8 +565,8 @@ func TestChannelArchivedAgentPassedOver(t *testing.T) {
 	if p := l.page("web", second); len(p.Blocks) != 0 {
 		t.Errorf("an archived agent was given: %+v", p.Blocks)
 	}
-	if !l.s.counts(ch, ch) || l.s.counts(ch, second) {
-		t.Errorf("which count: the own %v, the archived %v", l.s.counts(ch, ch), l.s.counts(ch, second))
+	if !l.s.counts(ch, first) || l.s.counts(ch, second) {
+		t.Errorf("which count: the first %v, the archived %v", l.s.counts(ch, first), l.s.counts(ch, second))
 	}
 	_ = r
 }
@@ -544,35 +577,44 @@ func TestChannelJoinRolledBack(t *testing.T) {
 	l := start(t)
 	ch := l.create(200, "web", api.NewSession{Agent: api.AgentClaude, Cwd: l.work, Text: "first"})
 	l.waitReply("web", ch, "ok: first")
+	agent := l.agentOf(ch)
 	other := l.create(200, "web", api.NewSession{Agent: api.AgentClaude, Cwd: l.work, Text: "other"})
 	l.waitReply("web", other, "ok: other")
 	// A session there is that does not join (what it would receive is no such thing): the nick
 	// asked for it is not set.
-	l.want(422, "web", "POST", "/v1/internal/channels/"+other+"/members", api.NewMember{Session: ch, Nick: "newname", On: onFrom("bogus")}, nil)
-	other = ch
-	if nick := l.s.ch.Nick(other); nick == "newname" {
+	var raw string
+	if code := l.do("web", "POST", "/v1/internal/channels/"+other+"/members", api.NewMember{Session: agent, Nick: "newname", On: onFrom("bogus")}, &raw); code != 422 {
+		t.Fatalf("a session joining to receive no such thing: %d %s", code, raw)
+	}
+	if nick := l.s.ch.Nick(agent); nick == "newname" || nick == "" {
 		t.Errorf("the nick of one that did not join: %q", nick)
+	}
+	if ids := l.memberIDs(other); slices.Contains(ids, agent) {
+		t.Errorf("it joined all the same: %v", ids)
 	}
 }
 
-// Among several agents only a command of the channel's own agent goes to it alone: words that
-// merely begin with a slash are said in the channel and reach whom they name.
+// Among several agents words that merely begin with a slash are said in the channel and reach
+// whom they name. A command goes to the agent alone where the channel has one agent.
 func TestChannelSlashWords(t *testing.T) {
 	t.Parallel()
 	l, ch, second := two(t)
+	first := l.memberIDs(ch)[0]
 	code, r := l.send("web", ch, api.Send{Text: "/home/x is broken @claude2"})
 	if code != 200 || !r.Said || r.Seq == 0 {
 		t.Fatalf("words beginning with a slash: %d %+v", code, r)
 	}
 	l.waitSaid("web", second, fmt.Sprintf("ok: #%d: /home/x is broken @claude2", r.Seq))
-	// A command is the own agent's still.
-	if code, r = l.send("web", ch, api.Send{Text: "/compact"}); code != 200 || r.Said {
-		t.Fatalf("a command: %d %+v", code, r)
-	}
 	for text, want := range map[string]bool{"/clear": true, "/compact now": true, "/home/x": false, "/ what": false, "/nosuchcommand": false, "plain": false} {
-		if got := l.s.m.IsCommand(ch, text); got != want {
+		if got := l.s.m.IsCommand(first, text); got != want {
 			t.Errorf("IsCommand(%q) = %v", text, got)
 		}
+	}
+	// A command is the agent's still in a channel of one: not said there, given to it.
+	solo := l.create(200, "web", api.NewSession{Agent: api.AgentClaude, Cwd: l.work, Text: "first"})
+	l.waitReply("web", solo, "ok: first")
+	if code, r = l.send("web", solo, api.Send{Text: "/compact"}); code != 200 || r.Said || r.Input == "" {
+		t.Fatalf("a command: %d %+v", code, r)
 	}
 }
 
@@ -672,12 +714,13 @@ func TestChannelRelayByInput(t *testing.T) {
 func TestChannelAgentWordsAreSaid(t *testing.T) {
 	t.Parallel()
 	l, ch, second := two(t)
+	first := l.memberIDs(ch)[0]
 	var sent []satori.Message
 	l.wantSat(200, "agent-in:"+second, "message.create", map[string]any{"channel_id": ch, "content": "over to @claude"}, &sent)
 	l.waitSaid("web", ch, "@claude ", "ok: #"+sent[0].ID+": over to @claude")
-	l.idle(ch)
+	l.idle(first)
 	n := 0
-	for _, b := range l.page("web", ch).Blocks {
+	for _, b := range l.page("web", first).Blocks {
 		if b.Kind == api.BlockKindUser && strings.HasPrefix(b.Text, "#"+sent[0].ID+": ") {
 			n++
 		}
@@ -752,9 +795,7 @@ func TestChannelMemberRights(t *testing.T) {
 	for _, as := range []string{"agent-in:" + second, "ir-in:" + second} {
 		l.want(403, as, "PUT", "/v1/internal/channels/"+ch+"/people", api.People{People: []string{"*"}}, nil)
 		l.want(200, as, "PATCH", "/v1/internal/channels/"+ch+"/members/agent:"+second, api.MemberPatch{Nick: &nick}, nil)
-		// The channel's own agent is no one's to take out; another's session is not an agent's to
-		// archive.
-		l.want(422, as, "DELETE", "/v1/internal/channels/"+ch+"/members/agent:"+ch, nil, nil)
+		// Another's session is not an agent's to archive.
 		l.want(403, as, "DELETE", "/v1/internal/channels/"+ch+"/members/agent:"+second+"?archive=1", nil, nil)
 	}
 	// A guest the channel was not given to sees neither the channel nor the session: it renames
@@ -784,22 +825,32 @@ func TestChannelMemberRights(t *testing.T) {
 	l.want(403, "agent-in:"+second, "DELETE", "/v1/internal/channels/"+ch+"/members/agent:"+second, nil, nil)
 }
 
-// A session that is its agent's alone: what wakes it is as among several (its subscriptions);
-// what did not is given with what next does, and it has read to the end then.
+// A channel of one agent: what wakes it is as among several (its subscriptions); what did not
+// is given with what next does, as what it has not read of the channel, and it has read to the
+// end then.
 func TestReadsOfOneAgent(t *testing.T) {
 	t.Parallel()
 	l := start(t)
 	ch := l.create(200, "web", api.NewSession{Agent: api.AgentClaude, Cwd: l.work, Text: "first"})
 	l.waitReply("web", ch, "ok: first")
+	agent := l.agentOf(ch)
 	at := []api.Trigger{}
-	l.want(200, "web", "PATCH", "/v1/internal/channels/"+ch+"/members/agent:"+ch, api.MemberPatch{On: &at}, nil)
-	if code, _ := l.send("web", ch, api.Send{Text: "more"}); code != 200 {
+	l.want(200, "web", "PATCH", "/v1/internal/channels/"+ch+"/members/agent:"+agent, api.MemberPatch{On: &at}, nil)
+	code, more := l.send("web", ch, api.Send{Text: "more"})
+	if code != 200 {
 		t.Fatalf("send: %d", code)
 	}
-	// Only @ now (kumo, 2026-11-23: a set of one agent's was not minded): held, given with what
-	// names it next.
-	l.send("web", ch, api.Send{Text: "@claude and"})
-	l.waitSaid("web", ch, "ok: Said here since you were last woken", ": more", "Now:\n@claude and")
+	// Only @ now (kumo, 2026-11-23: a set of one agent's was not minded): not given, so not read.
+	time.Sleep(200 * time.Millisecond)
+	if seen := l.seenOf(ch, agent); seen >= more.Seq {
+		t.Errorf("read to %d with nothing given; what did not wake it is %d", seen, more.Seq)
+	}
+	if n := l.count(ch, "more"); n != 1 {
+		t.Errorf("words that do not wake it are in the channel %d times, answered or not said", n)
+	}
+	// Given with what names it next.
+	_, and := l.send("web", ch, api.Send{Text: "@claude and"})
+	l.waitSaid("web", ch, fmt.Sprintf("ok: #%d: @claude and", and.Seq), "]: more\n")
 	var reads api.ChannelReads
 	l.want(200, "web", "GET", "/v1/internal/channels/"+ch+"/reads", nil, &reads)
 	if len(reads.Readers) != 1 || reads.Readers[0].Seq != reads.End || reads.End < 4 {
@@ -895,13 +946,14 @@ func TestAgentUserName(t *testing.T) {
 	l := start(t)
 	ch := l.create(200, "web", api.NewSession{Agent: api.AgentClaude, Cwd: l.work, Text: "first"})
 	l.waitReply("web", ch, "ok: first")
+	agent := l.agentOf(ch)
 	var u satori.User
-	l.wantSat(200, "web", "user.get", map[string]any{"user_id": "agent:" + ch}, &u)
+	l.wantSat(200, "web", "user.get", map[string]any{"user_id": "agent:" + agent}, &u)
 	if u.Name == "" || u.Name != u.Nick || u.XData == nil || u.XData.Runs == "" || u.XData.Runs == u.Name {
 		t.Fatalf("the agent as a user: %+v %+v", u, u.XData)
 	}
-	l.want(200, "web", "PATCH", "/v1/internal/channels/"+ch+"/members/agent:"+ch, api.MemberPatch{Nick: ptr("tester")}, nil)
-	if l.wantSat(200, "web", "user.get", map[string]any{"user_id": "agent:" + ch}, &u); u.Name != "tester" || u.Nick != "tester" {
+	l.want(200, "web", "PATCH", "/v1/internal/channels/"+ch+"/members/agent:"+agent, api.MemberPatch{Nick: ptr("tester")}, nil)
+	if l.wantSat(200, "web", "user.get", map[string]any{"user_id": "agent:" + agent}, &u); u.Name != "tester" || u.Nick != "tester" {
 		t.Fatalf("named: %+v", u)
 	}
 }

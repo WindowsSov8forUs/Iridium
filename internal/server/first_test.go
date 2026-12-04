@@ -9,13 +9,15 @@ import (
 	"github.com/kumoSleeping/iridium/internal/satori"
 )
 
-// A channel's first screen in one answer: its state, members, reads, newest log, other agents'
-// states and the work under all agents' words; ?record=1 returns the session's raw transcript.
+// A channel's first screen in one answer: its state, members, reads, newest log, its agents'
+// states and the work under all agents' words; ?record=1 of an agent's session returns that
+// session's raw transcript.
 func TestFirstScreen(t *testing.T) {
 	t.Parallel()
 	l := start(t)
 	ch := l.create(200, "web", api.NewSession{Agent: api.AgentClaude, Cwd: l.work, Text: "first"})
 	l.waitReply("web", ch, "ok: first")
+	agent := l.agentOf(ch)
 
 	type first struct {
 		Session  api.SessionState                 `json:"session"`
@@ -48,15 +50,16 @@ func TestFirstScreen(t *testing.T) {
 		one.Log == nil || len(one.Log.Data) == 0 || len(one.Log.Data) != len(log1.Data) {
 		t.Fatalf("one agent channel: %+v", one)
 	}
-	if len(one.Sessions) != 0 {
-		t.Errorf("one agent, extra sessions: %+v", one.Sessions)
+	// The channel is no session: its one agent's state comes with it, and no other.
+	if len(one.Sessions) != 1 || one.Sessions[agent].ID != agent {
+		t.Errorf("one agent, its sessions: %+v", one.Sessions)
 	}
-	// ?record=1 returns the raw transcript page (TranscriptView).
+	// ?record=1 returns the raw transcript page (TranscriptView): the agent's session's.
 	var recFirst first
-	l.want(200, "web", "GET", "/v1/internal/sessions/"+ch+"/first?record=1", nil, &recFirst)
+	l.want(200, "web", "GET", "/v1/internal/sessions/"+agent+"/first?record=1", nil, &recFirst)
 	var rec satori.BidiList[satori.Message]
-	l.wantSat(200, "web", "internal/block.list", map[string]any{"channel_id": ch}, &rec)
-	if recFirst.Session.ID != ch || recFirst.Page == nil || len(recFirst.Page.Data) != len(rec.Data) || recFirst.Log != nil {
+	l.wantSat(200, "web", "internal/block.list", map[string]any{"channel_id": agent}, &rec)
+	if recFirst.Session.ID != agent || recFirst.Page == nil || len(rec.Data) == 0 || len(recFirst.Page.Data) != len(rec.Data) || recFirst.Log != nil {
 		t.Fatalf("record view: %+v", recFirst)
 	}
 	l.want(422, "web", "GET", "/v1/internal/sessions/none/first", nil, nil)
@@ -66,7 +69,7 @@ func TestFirstScreen(t *testing.T) {
 	l.want(200, "web", "POST", "/v1/internal/channels/"+ch+"/members", api.NewMember{Agent: api.AgentClaude}, &ms)
 	second := ""
 	for _, m := range ms.Members {
-		if m.Session != "" && m.Session != ch {
+		if m.Session != "" && m.Session != agent {
 			second = m.Session
 		}
 	}
@@ -77,12 +80,12 @@ func TestFirstScreen(t *testing.T) {
 	l.want(200, "web", "GET", "/v1/internal/sessions/"+ch+"/first", nil, &two)
 	var log satori.BidiList[satori.Message]
 	l.wantSat(200, "web", "message.list", map[string]any{"channel_id": ch}, &log)
-	if two.Log == nil || len(two.Log.Data) == 0 || len(two.Log.Data) != len(log.Data) || two.Reads == nil || two.Reads.Channel != ch || two.Sessions[second].ID != second || two.Page != nil {
+	if two.Log == nil || len(two.Log.Data) == 0 || len(two.Log.Data) != len(log.Data) || two.Reads == nil || two.Reads.Channel != ch || two.Sessions[second].ID != second || two.Sessions[agent].ID != agent || two.Page != nil {
 		t.Fatalf("two agents: %+v", two)
 	}
 
-	// Bare channel with one agent: /first brings its log & agent state, and /clear replaces the
-	// sole agent in place while keeping the channel and its history.
+	// A channel made with a named agent: /first brings its log & agent state, and /clear replaces
+	// the sole agent in place while keeping the channel and its history.
 	bare := l.create(200, "web", api.NewSession{
 		Cwd: l.work,
 		Members: &api.ChannelSetup{

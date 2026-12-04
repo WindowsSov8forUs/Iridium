@@ -54,9 +54,10 @@ func TestChannelAts(t *testing.T) {
 	host := l.s.Tag(gate.HostID)
 	ch := l.create(200, "web", api.NewSession{Agent: api.AgentClaude, Cwd: l.work, Text: "first"})
 	l.waitReply("web", ch, "ok: first")
+	first := l.agentOf(ch)
 	l.nameIn(ch, bot.App.ID) // an app's logins are where it is named
 	every := onFrom("*")
-	l.want(200, "web", "PATCH", "/v1/internal/channels/"+ch+"/members/agent:"+ch, api.MemberPatch{On: &every}, nil)
+	l.want(200, "web", "PATCH", "/v1/internal/channels/"+ch+"/members/agent:"+first, api.MemberPatch{On: &every}, nil)
 	ats := func(as string) api.ChannelAt {
 		t.Helper()
 		var out api.ChannelAts
@@ -115,10 +116,16 @@ func TestChannelAts(t *testing.T) {
 	l.waitReply("web", ch, "ok: ping @ann, here")
 	// The agent's own words name her too, once they are told as its reply: a moment after its
 	// turn's end is seen. Waited for, so that it is not after she has read (below).
-	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
-		if m, ok := l.s.ch.Get(ch, r.Seq+1); ok && m.D.Final {
-			break
+	told := false
+	for deadline := time.Now().Add(10 * time.Second); !told && time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+		for q := r.Seq + 1; q <= l.s.ch.End(ch); q++ {
+			if m, ok := l.s.ch.Get(ch, q); ok && m.Author == "agent:"+first && m.D.Final {
+				told = true
+			}
 		}
+	}
+	if !told {
+		t.Fatalf("the agent's reply to #%d was not told as its turn's last", r.Seq)
 	}
 	time.Sleep(100 * time.Millisecond)
 	if a := ats("ann"); a.Seq != r.Seq || a.Everyone {
@@ -127,7 +134,7 @@ func TestChannelAts(t *testing.T) {
 	if a := ats("web"); a.Seq != 0 {
 		t.Errorf("the author has a mark: %+v", a)
 	}
-	if a := ats("agent-in:" + ch); a.Seq != 0 {
+	if a := ats("agent-in:" + first); a.Seq != 0 {
 		t.Errorf("an agent has a mark: %+v", a)
 	}
 	if b := string(l.s.hub.Get("ats")); !strings.Contains(b, bot.App.ID+"/ann") {
@@ -202,6 +209,7 @@ func TestChannelAtsAmongSeveral(t *testing.T) {
 	var ms api.ChannelMembers
 	l.want(200, "web", "POST", "/v1/internal/channels/"+ch+"/members", api.NewMember{Agent: api.AgentClaude}, &ms)
 	second := ms.Members[len(ms.Members)-1].Session
+	first := l.memberIDs(ch)[0]
 	l.nameIn(ch, bot.App.ID) // an app's logins are where it is named
 	mark := func() api.ChannelAt {
 		var out api.ChannelAts
@@ -225,7 +233,7 @@ func TestChannelAtsAmongSeveral(t *testing.T) {
 	end := int64(-1)
 	for quiet := 0; quiet < 5; time.Sleep(50 * time.Millisecond) {
 		var s1, s2 api.SessionState
-		l.want(200, "web", "GET", "/v1/internal/sessions/"+ch, nil, &s1)
+		l.want(200, "web", "GET", "/v1/internal/sessions/"+first, nil, &s1)
 		l.want(200, "web", "GET", "/v1/internal/sessions/"+second, nil, &s2)
 		had := mark().Seq != 0
 		l.asLogin(bot.Token, "ann", "POST", "/v1/internal/channels/"+ch+"/read", api.Read{Seq: 1 << 40}, nil)
@@ -255,8 +263,9 @@ func TestAgentSpeaksWhereItIs(t *testing.T) {
 	ch := l.create(200, "web", api.NewSession{Agent: api.AgentClaude, Cwd: l.work, Text: "first"})
 	l.waitReply("web", ch, "ok: first")
 	l.want(200, "web", "POST", "/v1/internal/channels/"+ch+"/members", api.NewMember{Agent: api.AgentClaude}, nil)
-	other := l.create(200, "web", api.NewSession{Agent: api.AgentClaude, Cwd: l.work, Text: "elsewhere"})
-	l.waitReply("web", other, "ok: elsewhere")
+	elsewhere := l.create(200, "web", api.NewSession{Agent: api.AgentClaude, Cwd: l.work, Text: "elsewhere"})
+	l.waitReply("web", elsewhere, "ok: elsewhere")
+	other := l.agentOf(elsewhere)
 	as := "agent-in:" + other
 	var raw string
 	if code := l.sat(as, "message.create", map[string]any{"channel_id": ch, "content": "a letter"}, &raw); code != 403 || !strings.Contains(raw, "/members session="+other) {

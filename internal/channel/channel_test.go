@@ -217,7 +217,7 @@ func TestSubscriptions(t *testing.T) {
 		t.Fatalf("before anyone joined")
 	}
 	m, err := s.Join("a", "b", nil, "", base)
-	if err != nil || m.Nick != "claude2" || m.Triggers != "[]" || m.Direct() {
+	if err != nil || m.Nick != "claude2" || m.Triggers != "[]" {
 		t.Fatalf("join: %+v %v", m, err)
 	}
 	if _, err := s.Join("a", "b", nil, "", base); !errors.Is(err, ErrMember) {
@@ -227,7 +227,7 @@ func TestSubscriptions(t *testing.T) {
 		t.Errorf("joining its own: %v", err)
 	}
 	ms, _ := s.Members("a")
-	if len(ms) != 3 || ms[1].Nick != "claude" || !ms[1].Direct() || ms[2].Session != "b" {
+	if len(ms) != 3 || ms[1].Nick != "claude" || ms[1].Session != "a" || ms[2].Session != "b" {
 		t.Fatalf("members: %+v", ms)
 	}
 	// The same nick in another channel; a third agent's is its own.

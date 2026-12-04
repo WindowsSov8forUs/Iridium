@@ -771,19 +771,17 @@ func (s *Server) channelRoutes(mux *http.ServeMux) {
 	s.profileRoutes(mux)
 }
 
-// channelOf is what the list of sessions marks session id with: the agents of its channel, where
-// it has several (its own first) or is no session's, and the channels it is in beside its own.
-// Each agent's kind (ChannelAgent.Agent) the list fills in, which knows it (markChannels).
+// channelOf is what the list of sessions marks id with: a channel's agents, and the channels a
+// session is in. Each agent's kind (ChannelAgent.Agent) the list fills in, which knows it
+// (markChannels).
 func (s *Server) channelOf(id string) (agents []api.ChannelAgent, in []string) {
-	ms, _ := s.ch.Members(id)
-	for _, m := range ms {
-		if m.Agent() {
-			agents = append(agents, api.ChannelAgent{Session: m.Session, Nick: m.Nick})
+	if _, is := s.ch.Own(id); is {
+		ms, _ := s.ch.Members(id)
+		for _, m := range ms {
+			if m.Agent() {
+				agents = append(agents, api.ChannelAgent{Session: m.Session, Nick: m.Nick})
+			}
 		}
-	}
-	// A session's own channel lists them from two on; one that is no session's (bare), any.
-	if _, bare := s.ch.Own(id); len(agents) < 2 && !bare {
-		agents = nil
 	}
 	in = s.ch.In(id)
 	// Started for a channel and not in it yet (addAgent, launch: its process starts, and the
@@ -815,6 +813,26 @@ func (s *Server) notInChannel(c caller, ch string) error {
 // always; an agent of the channel; else the caller's login, as the channel's people name it.
 // Whoever is not may still read.
 func (s *Server) inChannel(c caller, ch string) error {
+	if c.Host() && !c.byAgent() {
+		return nil
+	}
+	// A session is no channel: whoever is one of the people of a channel it is in may act on
+	// it; in none, its own record's (everyone who may use it).
+	if _, is := s.ch.Own(ch); !is && !s.ch.Speaks(ch, cmp.Or(c.session, c.Session)) {
+		if in := s.ch.In(ch); len(in) > 0 {
+			for _, x := range in {
+				if s.inOne(c, x) == nil {
+					return nil
+				}
+			}
+			return errNotMember
+		}
+	}
+	return s.inOne(c, ch)
+}
+
+// inOne is inChannel of ch itself.
+func (s *Server) inOne(c caller, ch string) error {
 	if c.Host() && !c.byAgent() {
 		return nil
 	}
@@ -888,15 +906,6 @@ func (s *Server) harnessOf(id string) string {
 	return string(st.Agent)
 }
 
-// multi: channel ch has more than one agent, or is no session's: what is said in it is given
-// to its agents by the rules, not to one session.
-func (s *Server) multi(ch string) bool {
-	if _, own := s.ch.Own(ch); own {
-		return true
-	}
-	return len(s.ch.Agents(ch)) > 1
-}
-
 // soloAgent returns the single agent session in channel ch, or "" if ch has 0 or 2+ agents.
 func (s *Server) soloAgent(ch string) string {
 	as := s.ch.Agents(ch)
@@ -945,7 +954,6 @@ func (s *Server) membersOf(c caller, ch string) (api.ChannelMembers, error) {
 		}
 		out.Members = append(out.Members, am)
 	}
-	out.Multi = s.multi(ch)
 	out.Archived = s.archivedOf(ch)
 	return out, nil
 }
@@ -1052,6 +1060,11 @@ func (s *Server) addAgent(ctx context.Context, c caller, ch string, st *api.Sess
 	if req.Nick != "" && !deliver.ValidNick(req.Nick) {
 		return "", channel.ErrNick
 	}
+	// A session is no channel: no agent joins one (what is said to it makes it a channel:
+	// channelFor).
+	if _, is := s.ch.Own(ch); !is {
+		return "", fmt.Errorf("%w: %s is a session, not a channel: an agent joins a channel", session.ErrBadRequest, ch)
+	}
 	id, started := req.Session, false
 	if id != "" {
 		full, err := s.sessionArg(ctx, c, id)
@@ -1064,6 +1077,9 @@ func (s *Server) addAgent(ctx context.Context, c caller, ch string, st *api.Sess
 		}
 		if s.ch.Speaks(ch, id) {
 			return "", channel.ErrMember
+		}
+		if _, is := s.ch.Own(id); is {
+			return "", fmt.Errorf("%w: %s is a channel, not an agent's session", session.ErrBadRequest, id)
 		}
 	} else {
 		ns := api.NewSession{Agent: req.Agent, Cwd: cmp.Or(req.Cwd, st.Cwd), Machine: st.Machine, Model: req.Model, Mode: req.Mode,
@@ -1104,57 +1120,6 @@ func (s *Server) addAgent(ctx context.Context, c caller, ch string, st *api.Sess
 	s.logf("server: channel %s: %s joined as @%s (%s)", ch, id, m.Nick, m.Triggers)
 	s.m.Refresh([]string{ch, id})
 	return id, nil
-}
-
-// started: session by's agent started session id (ir api channel.create from inside its own).
-// It is a session as any, a row in the list as one a person starts (kumo, 2026-12-04: a channel
-// of its own, not put into the one by works for; that is what inviting does). The agent that
-// made it is in its channel, as whoever makes a group is in it: first, the words it was started
-// with, are said there by by, calling it, and what it answers is said there. by not an agent's
-// session (a person's shell, one gone): as any new session, its words its own.
-func (s *Server) started(c caller, by, id, first string) error {
-	st, err := s.m.State(by)
-	if by == "" || by == id || err != nil || st.Archived || st.Subagent || st.Bare {
-		return s.firstWords(c, by, id, first)
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
-	defer cancel()
-	// Its own row, not hung under the one that started it.
-	if err := s.m.Detach(ctx, id); err != nil {
-		s.logf("server: %s, started by %s: its own row: %v", id, by, err)
-	}
-	m, err := s.ch.Join(id, by, nil, "", s.harnessOf)
-	if err != nil {
-		return &createError{err}
-	}
-	s.logf("server: channel %s: %s, which started it, is in it as @%s", id, by, m.Nick)
-	s.m.Refresh([]string{id, by})
-	s.membersChanged()
-	if strings.TrimSpace(first) == "" {
-		return nil
-	}
-	nick := s.ch.Nick(id)
-	if nick == "" {
-		return s.firstWords(c, by, id, first)
-	}
-	_, err = s.sendAs(ctx, c, s.fromOf(c, by), id, api.Send{Text: "@" + nick + " " + first})
-	return err
-}
-
-// firstWords gives session id, started by session by, the words it was started with, as its
-// own (no channel).
-func (s *Server) firstWords(c caller, by, id, first string) error {
-	if strings.TrimSpace(first) == "" {
-		return nil
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
-	defer cancel()
-	// The words it is started with are its first, whoever starts it: not an agent speaking in a
-	// channel it is not in (sendAs).
-	from := s.fromOf(c, by)
-	c.session = ""
-	_, err := s.sendAs(ctx, c, from, id, api.Send{Text: first})
-	return err
 }
 
 // counts: session's agent is one channel ch gives messages to: the channel's own always; one in it by a subscription unless its session is in
@@ -1250,63 +1215,32 @@ func (s *Server) lastSaid(m channel.Message) *api.LastSaid {
 	return last
 }
 
-// listsChannel: channel ch is listed with the last words said in it, not its own agent's: one
-// that is no session's, or a session's with other agents in it (kumo, 2026-11-16: the list
-// showed the agent's last words, not the channel's, the people's and the others' after them).
-func (s *Server) listsChannel(ch string) bool {
-	if _, bare := s.ch.Own(ch); bare {
-		return true
-	}
-	return len(s.ch.Agents(ch)) > 1
-}
-
-// inSharedChannel reports whether session id belongs to a multi-agent or bare channel (or was
-// spawned for one), so its system prompt describes shared-channel rules instead of asking it to
-// name its own session.
-func (s *Server) inSharedChannel(id string) bool {
-	return s.multi(id) || len(s.ch.In(id)) > 0 || s.spawnedOf(id) != nil
-}
-
-// channelLast are the last words said in session id's channel, if it is listed with them
-// (listsChannel) and a session's (a bare one's row is made whole by bareChannels), unless its
-// record's (rec) are later: its agent's own may not be read into the channel yet. A session alone
-// in its channel: its record's, unless a held message or a person's words are newer, or the last
-// words were taken back; or its agent said words in other channels (docs/relay.md), which its
-// record has too: then its channel's last of its own.
+// channelLast are the last words session id is listed with, where they are not its record's
+// (rec); a channel's row is made whole by bareChannels. A session's own channel is its record
+// (docs/relay.md): its record's last words, unless a person's words there are newer (one found
+// on this computer, written at its own terminal), or the last words were taken back; or its
+// agent said words in other channels, which its record has too: then its channel's last of its
+// own.
 func (s *Server) channelLast(id string, rec *api.LastSaid) (*api.LastSaid, bool) {
-	if _, bare := s.ch.Own(id); bare {
+	if _, is := s.ch.Own(id); is {
 		return nil, false
 	}
-	if !s.listsChannel(id) && s.ch.Marked(id) {
+	if s.ch.Marked(id) {
 		if m, ok := s.ch.Latest(id); ok {
 			return s.lastSaid(m), true
 		}
 		return nil, true
 	}
-	if !s.listsChannel(id) {
-		// A held message, or a person's words not in its record yet: its agent writes them there
-		// only as it takes them in (Claude: after the call it runs, or once started), and the row
-		// lagged 5–10 s behind the chat (kumo, 2026-12-01).
-		if m, ok := s.ch.Latest(id); ok && (m.D.Held || m.Kind == channel.KindUser) && (rec == nil || m.At > rec.At) {
-			return s.lastSaid(m), true
-		}
-		return s.recordLast(id, rec)
+	if m, ok := s.ch.Latest(id); ok && m.Kind == channel.KindUser && (rec == nil || m.At > rec.At) {
+		return s.lastSaid(m), true
 	}
-	m, ok := s.ch.Latest(id)
-	if !ok {
-		return nil, false
-	}
-	last := s.lastSaid(m)
-	if rec != nil && rec.At > last.At {
-		return nil, false
-	}
-	return last, true
+	return s.recordLast(id, rec)
 }
 
 // channelListChanged: message m was added, promoted from KindWork, finalized, revised, or edited
 // in its channel. Refresh the sidebar list when the message can affect the row's preview.
 func (s *Server) channelListChanged(m channel.Message) {
-	if (m.Kind == channel.KindUser || m.Kind == channel.KindSaid) && (s.listsChannel(m.Channel) || m.D.Held) || m.Kind == channel.KindUser {
+	if m.Kind == channel.KindUser || m.Kind == channel.KindSaid {
 		s.listSoon()
 	}
 	if m.Kind == channel.KindUser || m.Kind == channel.KindSaid {
@@ -1474,8 +1408,8 @@ func (s *Server) peoplePut(w http.ResponseWriter, r *http.Request) {
 	reply(w, http.StatusOK, out)
 }
 
-// setUp makes new session id the channel setup says: its people, its own agent's nick and what
-// it receives, the other agents; then first, its first words, said in it. An agent that cannot
+// setUp makes new channel id as setup says: its people, its agents; then first, its first words,
+// said in it. An agent that cannot
 // be started leaves the channel without it, and a line of Iridium's in the channel says so.
 func (s *Server) setUp(ctx context.Context, c caller, id string, setup api.ChannelSetup, first string) error {
 	st, err := s.m.State(id)
@@ -1485,21 +1419,6 @@ func (s *Server) setUp(ctx context.Context, c caller, id string, setup api.Chann
 	if err := s.setNewPeople(c, id, setup.People); err != nil {
 		return fmt.Errorf("%w: %w", session.ErrBadRequest, err)
 	}
-	var failed error
-	// Its own agent (a session's channel): woken by what its maker says, unless told otherwise.
-	if _, bare := s.ch.Own(id); !bare {
-		var nick *string
-		if setup.Nick != "" {
-			nick = &setup.Nick
-		}
-		on := setup.On
-		if on == nil {
-			on = makerOn(c)
-		}
-		if _, err := s.ch.Change(id, store.AgentMember(id), nick, &on, s.harnessOf); err != nil {
-			failed = cmp.Or(failed, err)
-		}
-	}
 	s.addOthers(ctx, c, id, st, setup.Agents)
 	s.membersChanged()
 	if strings.TrimSpace(first) != "" {
@@ -1507,7 +1426,7 @@ func (s *Server) setUp(ctx context.Context, c caller, id string, setup api.Chann
 			return err
 		}
 	}
-	return failed
+	return nil
 }
 
 // addOthers puts agents in new channel id (st: its state). One that cannot be started leaves the
@@ -1964,9 +1883,9 @@ func (s *Server) roomKey(ch string) string {
 	return store.RoomProfileKey(ch)
 }
 
-// channelFace is channel ch's face as a channel (GET …?of=channel): a session's own channel's
-// own, else its agent's, as it was before it had one; one of several agents without a face of
-// its own has none: the page draws its agents' (the user, 2026-11-16).
+// channelFace is ch's face as a channel (GET …?of=channel): a channel's own, and without one
+// none: the page draws its agents' (the user, 2026-11-16). A session's: the one its own channel
+// was given when it was one (before 2026-12-05), else its agent's.
 func (s *Server) channelFace(ch string, st *api.SessionState) (image []byte, version string, ok bool) {
 	return s.channelFaceIn(liveFaces{s.st}, ch, st)
 }
@@ -2149,19 +2068,11 @@ func (s *Server) readsOf(ch string) api.ChannelReads {
 		out.Readers = append(out.Readers, api.Reader{Member: r.Reader, Name: r.Name, Seq: min(r.Seq, out.End), At: r.At})
 	}
 	ms, _ := s.ch.Members(ch)
-	multi := s.multi(ch)
 	for _, m := range ms {
 		if !m.Agent() {
 			continue
 		}
 		rd := api.Reader{Member: m.Member, Nick: m.Nick, Seq: m.Seen}
-		if m.Direct() {
-			if multi {
-				rd.Seq = min(max(m.Seen, s.st.ChannelLastBy(ch, m.Member)), out.End)
-			} else {
-				rd.Seq = out.End
-			}
-		}
 		if st, err := s.m.State(m.Session); err == nil {
 			rd.Agent, rd.Name = st.Agent, s.sessionName(st)
 		}
@@ -2443,10 +2354,7 @@ func (s *Server) sendChannelAs(ctx context.Context, c caller, from, ch string, r
 			if err != nil {
 				return api.SendReply{}, err
 			}
-			cc := assemble.Channel{Plan: strategy.Fold(msgs, strategy.Default), Zone: time.Local, Did: did, Session: sender}
-			if !me.Direct() {
-				cc.ID = ch
-			}
+			cc := assemble.Channel{ID: ch, Plan: strategy.Fold(msgs, strategy.Default), Zone: time.Local, Did: did, Session: sender}
 			if named || len(msgs) > BehindMax {
 				in, err := assemble.ChannelBehind(cc, len(msgs), named)
 				if err != nil {
@@ -2500,11 +2408,7 @@ func (s *Server) sendChannelAs(ctx context.Context, c caller, from, ch string, r
 		req.ID = session.NewInputID()
 	}
 	// An agent's words are an agent's (kind "said"), marked as sent; its turn's last are final.
-	// A person's that wake no agent of a session's own channel are held for it (heldWords).
 	of := channel.Data{Quote: quote, Sent: sender != "", Final: sender != "" && final}
-	if !s.multi(ch) && sender == "" && !slices.Contains(wake, ch) {
-		of.Held = true
-	}
 	// Its files, as the page draws them (the words given to the agents name them already).
 	of.Files = s.files.Refs(ch, req.Attachments)
 	if sender != "" && sender != ch {
@@ -2573,7 +2477,7 @@ func (s *Server) sendChannelAs(ctx context.Context, c caller, from, ch string, r
 		s.unnames(ch, seq, named)
 		return api.SendReply{}, firstErr
 	}
-	if s.multi(ch) && sender == "" && len(namedNicks) == 0 {
+	if sender == "" && len(namedNicks) == 0 {
 		s.overhear(ctx, ch, seq, req.Text, of.Files, u.Name, wake, list)
 	}
 	if sender != "" {
@@ -2744,13 +2648,7 @@ func (s *Server) titleNow(ch, to, title string) (assemble.Injection, bool) {
 	if title != "" && !s.m.TitleDue(to) {
 		return assemble.Injection{}, false
 	}
-	var t assemble.Injection
-	var err error
-	if ch == to {
-		t, err = assemble.TitleNow(title)
-	} else {
-		t, err = assemble.TitleNowOf(title, ch)
-	}
+	t, err := assemble.TitleNowOf(title, ch)
 	if err != nil {
 		return assemble.Injection{}, false
 	}
@@ -2780,7 +2678,7 @@ func (s *Server) deliverTo(ctx context.Context, ch, to string, seq int64, said, 
 func (s *Server) deliverAs(ctx context.Context, ch, to string, seq int64, said, input, from string, images []agent.Image, lk link, react *assemble.Reaction, origin *gate.Identity) (bool, error) {
 	// One at a time for an agent: each is given what it has not seen, once.
 	defer s.chain.lock(to)()
-	said = satori.ForwardWords(said)           // a forward in it as lines
+	said = satori.ForwardWords(said) // a forward in it as lines
 	list, by := s.agentsOf(ch)
 	me, ok := by[to]
 	if !ok {
@@ -2794,12 +2692,9 @@ func (s *Server) deliverAs(ctx context.Context, ch, to string, seq int64, said, 
 	if err != nil {
 		return false, err
 	}
-	cc := assemble.Channel{You: me.Nick, Plan: strategy.Fold(unseen, strategy.Default), Pull: true, Zone: time.Local, Did: did, Session: to}
-	if !me.Direct() {
-		// In it by a subscription: told which channel this is of and that what it writes is said
-		// there as it writes it; with ir, also that ir is for speaking elsewhere.
-		cc.ID, cc.Name, cc.Pull = ch, s.channelName(ch), s.m.HasIR(to)
-	}
+	// Told which channel this is of and that what it writes is said there as it writes it; with
+	// ir, also that ir is for speaking elsewhere.
+	cc := assemble.Channel{ID: ch, Name: s.channelName(ch), You: me.Nick, Plan: strategy.Fold(unseen, strategy.Default), Pull: s.m.HasIR(to), Zone: time.Local, Did: did, Session: to}
 	for _, a := range list {
 		if a.Session == to {
 			continue
@@ -2971,10 +2866,7 @@ func (s *Server) deliverAs(ctx context.Context, ch, to string, seq int64, said, 
 	} else {
 		s.seen(ch, to, seq)
 	}
-	if !me.Direct() {
-		s.calls.add(to, called{Channel: ch, Seq: seq, From: line, Input: id, React: react != nil})
-
-	}
+	s.calls.add(to, called{Channel: ch, Seq: seq, From: line, Input: id, React: react != nil})
 	s.chain.pass(ch, to, lk)
 	return queued, nil
 }
@@ -3006,11 +2898,7 @@ func (s *Server) overhearOne(ctx context.Context, ch, to string, seq int64, who 
 	if !ok {
 		return
 	}
-	if me.Direct() {
-		if ch != to {
-			return
-		}
-	} else if s.calls.current(to) != ch {
+	if s.calls.current(to) != ch {
 		return
 	}
 	pull := s.m.HasIR(to)

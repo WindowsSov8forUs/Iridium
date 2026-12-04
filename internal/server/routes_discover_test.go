@@ -56,26 +56,35 @@ func TestWorkspacesAndFolders(t *testing.T) {
 		t.Errorf("outside the home: %d", code)
 	}
 
-	// Groups: none made by hand (the user, 2026-11-08); a session in a folder makes its group,
-	// which is renamed and listed.
+	// Groups: none made by hand (the user, 2026-11-08); a channel made with an agent in a folder
+	// makes its group, which is renamed and listed. The channel and its agent's session are each
+	// a row, both in the group.
 	if code := call(t, c, "POST", base+"/v1/internal/workspaces", map[string]string{"path": made.Path}, nil); code != http.StatusNotFound {
 		t.Errorf("a workspace made by hand: %d", code)
 	}
-	created, code := ownAt(t, s, c, base, api.NewSession{Agent: api.AgentClaude, Cwd: made.Path, Text: "hi"})
+	created, code := createAt(t, c, base, api.NewSession{Agent: api.AgentClaude, Cwd: made.Path, Text: "hi"})
 	if code != 200 {
 		t.Fatalf("new session: %d", code)
 	}
+	agent := agentAt(t, c, base, created)
 	var list []api.Workspace
 	var sessions []api.Session
+	grouped := func() bool {
+		if len(list) != 1 || len(sessions) != 2 {
+			return false
+		}
+		ids := []string{sessions[0].ID, sessions[1].ID}
+		return slices.Contains(ids, created) && slices.Contains(ids, agent) && sessions[0].Workspace == list[0].ID && sessions[1].Workspace == list[0].ID
+	}
 	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
 		list, _ = d.Workspaces()
 		sessions = sessionsAt(t, c, base)
-		if len(list) == 1 && len(sessions) == 1 && sessions[0].Workspace == list[0].ID {
+		if grouped() {
 			break
 		}
 	}
-	if len(list) != 1 || list[0].Name != "proj" || list[0].Path != made.Path || len(sessions) != 1 || sessions[0].Workspace != list[0].ID {
-		t.Fatalf("the session's group: %+v %+v", list, sessions)
+	if !grouped() || list[0].Name != "proj" || list[0].Path != made.Path {
+		t.Fatalf("the channel's and its agent's group: %+v %+v", list, sessions)
 	}
 	if code := call(t, c, "PATCH", base+"/v1/internal/guilds/"+strconv.FormatInt(list[0].ID, 10), api.GuildPatch{Name: new("Project"), Position: new(0)}, nil); code != 200 {
 		t.Errorf("rename: %d", code)
@@ -84,10 +93,24 @@ func TestWorkspacesAndFolders(t *testing.T) {
 	if len(list) != 1 || list[0].Name != "Project" {
 		t.Errorf("workspaces: %+v", list)
 	}
-	// Opened on the page: a person's.
+	// Opened on the page: the agent's session is a person's; its channel is no session.
 	sessions = sessionsAt(t, c, base)
-	if len(sessions) != 1 || !sessions[0].Own {
-		t.Errorf("a session opened on the page not own: %+v", sessions)
+	if len(sessions) != 2 {
+		t.Fatalf("rows: %+v", sessions)
+	}
+	for _, row := range sessions {
+		switch row.ID {
+		case agent:
+			if !row.Own || row.Bare {
+				t.Errorf("a session opened on the page not own: %+v", row)
+			}
+		case created:
+			if !row.Bare || row.Own {
+				t.Errorf("the channel as listed: %+v", row)
+			}
+		default:
+			t.Errorf("a row of neither: %+v", row)
+		}
 	}
 	yes, name := true, "named"
 	if code := patchAt(t, c, base, created, api.SessionPatch{Pinned: &yes, Name: &name}); code != 200 {

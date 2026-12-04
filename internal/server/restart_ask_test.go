@@ -57,14 +57,15 @@ func TestRestartWithAskOpen(t *testing.T) {
 	}
 
 	d := runDaemon(t, cfg, st, l)
-	// A channel of no agent's own, an agent of its own session asked in (no home there: its words
-	// are said in it by its calls alone).
+	// A channel made with no agent, and an agent started for another channel asked into it (not
+	// woken there but by its name: its words are said in it by its calls alone).
 	var made satori.Channel
 	if code := satAt(t, c, d.base, "channel.create", map[string]any{"data": map[string]any{"name": "room"}, "_data": map[string]any{"cwd": work}}, &made); code != 200 {
 		t.Fatalf("channel: %d", code)
 	}
 	ch := made.ID
-	agent, _ := ownAt(t, d.srv, c, d.base, api.NewSession{Agent: api.AgentClaude, Cwd: work, Text: "own"})
+	home, _ := createAt(t, c, d.base, api.NewSession{Agent: api.AgentClaude, Cwd: work, Text: "own"})
+	agent := agentAt(t, c, d.base, home)
 	wait("its first turn", func() bool { s := state(d.base, agent); return s.Status == api.StatusIdle && s.Last != nil })
 	if code := call(t, c, "POST", d.base+"/v1/internal/channels/"+ch+"/members", api.NewMember{Session: agent}, nil); code != 200 {
 		t.Fatalf("invite: %d", code)

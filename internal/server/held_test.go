@@ -114,8 +114,8 @@ func TestBackgroundSilentFirstTurn(t *testing.T) {
 }
 
 // While the task runs: another call of the same channel is answered and closed, the held one
-// kept; what the agent does in its own session stays there; then the report is said where the
-// task was asked for.
+// kept; what the agent does for another channel (the one made for it by speaking to its session)
+// stays there; then the report is said where the task was asked for.
 func TestBackgroundOtherTurnsMeanwhile(t *testing.T) {
 	t.Parallel()
 	l, ch, second := two(t)
@@ -133,14 +133,16 @@ func TestBackgroundOtherTurnsMeanwhile(t *testing.T) {
 		t.Fatalf("held for %q, want %q", got, task)
 	}
 
-	if code, _ := l.send("web", second, api.Send{Text: "its own work"}); code != 200 {
-		t.Fatalf("send to the second: %d", code)
+	// Spoken to at its session: said in the channel made for it, and answered there.
+	code, own := l.send("web", second, api.Send{Text: "its own work"})
+	if code != 200 || own.Session == "" || own.Session == ch || own.Session == second {
+		t.Fatalf("send to the second: %d %+v", code, own)
 	}
-	l.waitReply("web", second, "ok: its own work")
+	l.waitReply("web", own.Session, "ok: its own work")
 	l.waitHeld(second, 1)
 	time.Sleep(300 * time.Millisecond)
 	if n := l.count(ch, "its own work"); n != 0 {
-		t.Fatalf("its own session's turn said in the channel:\n%s", strings.Join(l.said("web", ch), "\n"))
+		t.Fatalf("its turn for another channel said in this one:\n%s", strings.Join(l.said("web", ch), "\n"))
 	}
 
 	l.stopTask(second, task)
@@ -258,10 +260,13 @@ func TestOwnTurnSaidInItsChannel(t *testing.T) {
 func TestHeldCallAcrossRestart(t *testing.T) {
 	t.Parallel()
 	l, ch, second := two(t)
-	if code, _ := l.send("web", second, api.Send{Text: "the report"}); code != 200 {
-		t.Fatalf("send: %d", code)
+	// What it wrote, said nowhere in the channel: a turn in the channel made for it by speaking to
+	// its session.
+	code, own := l.send("web", second, api.Send{Text: "the report"})
+	if code != 200 || own.Session == "" || own.Session == ch || own.Session == second {
+		t.Fatalf("send: %d %+v", code, own)
 	}
-	l.waitReply("web", second, "ok: the report")
+	l.waitReply("web", own.Session, "ok: the report")
 	l.idle(second)
 	// That turn's end done with, as it was before the daemon stopped.
 	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(10 * time.Millisecond) {
@@ -276,8 +281,12 @@ func TestHeldCallAcrossRestart(t *testing.T) {
 	l.s.answers.add(second, func() { close(done) })
 	<-done
 	l.s.calls.add(second, called{Channel: ch, Seq: 1, Spoke: true, Held: true, Tasks: []string{"gone"}})
+	if n := l.count(ch, "the report"); n != 0 {
+		t.Fatalf("said in the channel before it was looked for:\n%s", strings.Join(l.said("web", ch), "\n"))
+	}
 	l.s.settleMissed()
-	l.waitSaid("web", ch, "ok: the report")
+	// Its answer begins with the number its words had where they were said ("ok: #1 …").
+	l.waitSaid("web", ch, "ok: #", "the report")
 	l.noCalls(second)
 
 	if code, _ := l.send("web", ch, api.Send{Text: "@claude2 build it BGSTAY"}); code != 200 {

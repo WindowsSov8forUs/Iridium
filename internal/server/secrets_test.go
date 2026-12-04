@@ -78,17 +78,18 @@ func TestSecrets(t *testing.T) {
 	// every app limited): each use asks, "this session" does not hold.
 	its := l.create(200, "web", api.NewSession{Agent: api.AgentClaude, Cwd: l.work, Text: "first"})
 	l.waitReply("web", its, "ok: first")
+	agent := l.agentOf(its)
 	l.nameIn(its, tok.App.ID)
 	every := onFrom("*")
-	l.want(200, "web", "PATCH", "/v1/internal/channels/"+its+"/members/agent:"+its, api.MemberPatch{On: &every}, nil)
+	l.want(200, "web", "PATCH", "/v1/internal/channels/"+its+"/members/agent:"+agent, api.MemberPatch{On: &every}, nil)
 	if code, _ := l.send(bot, its, api.Send{Text: "token " + val + " here"}); code != 200 {
 		t.Fatalf("the app speaks: %d", code)
 	}
 	l.waitReply("web", its, "ok: token [secret:GITHUB_TOKEN] here") // masked already
-	in := "agent-in:" + its
+	in := "agent-in:" + agent
 	one := api.UseSecrets{Names: []string{"GITHUB_TOKEN"}, Command: "gh auth"}
 	l.want(202, in, "POST", "/v1/internal/secrets/use", one, &p)
-	if p.Need.Kind != api.NeedSecretUse || p.Need.Session != its || p.Need.Command != "gh auth" || len(p.Need.Secrets) != 1 || !p.Need.Always {
+	if p.Need.Kind != api.NeedSecretUse || p.Need.Session != agent || p.Need.Command != "gh auth" || len(p.Need.Secrets) != 1 || !p.Need.Always {
 		t.Fatalf("use pending: %+v", p.Need)
 	}
 	l.want(200, "socket", "POST", "/v1/internal/needs/"+p.Need.ID, api.NeedAnswer{Allow: true}, nil)
@@ -116,18 +117,19 @@ func TestSecrets(t *testing.T) {
 	l.want(400, "web", "PUT", "/v1/internal/secrets/NAS_PASSWORD", api.SetSecret{Scope: "owner"}, nil)
 	// Some workspaces: the session is in none.
 	l.want(200, "web", "PUT", "/v1/internal/secrets/NAS_PASSWORD", api.SetSecret{Scope: api.ScopeWorkspaces, Workspaces: []int64{99}}, nil)
-	l.want(403, "agent-in:"+its, "POST", "/v1/internal/secrets/use", api.UseSecrets{Names: []string{"NAS_PASSWORD"}}, nil)
+	l.want(403, in, "POST", "/v1/internal/secrets/use", api.UseSecrets{Names: []string{"NAS_PASSWORD"}}, nil)
 	l.want(422, "agent", "POST", "/v1/internal/secrets/use", api.UseSecrets{Names: []string{"NOPE"}}, nil)
 	// Storing one is not saying who may use it.
 	l.want(403, bot, "PUT", "/v1/internal/secrets/NAS_PASSWORD", api.SetSecret{Scope: api.ScopeAll}, nil)
 
-	// What carries the transcript masks the value: the page of messages (as Satori's messages and
-	// as blocks), the state, the list, the stream.
+	// What carries the transcript masks the value: the page of messages (the channel's as Satori's
+	// messages, its agent's as blocks), the state, the list, the stream.
 	for _, call := range []struct {
 		method string
 		body   map[string]any
 	}{
-		{"internal/block.list", map[string]any{"channel_id": its, "_data": map[string]any{"blocks": true}}},
+		{"message.list", map[string]any{"channel_id": its}},
+		{"internal/block.list", map[string]any{"channel_id": agent, "_data": map[string]any{"blocks": true}}},
 		{"channel.list", map[string]any{"_data": map[string]any{"all": true}}},
 	} {
 		l.wantSat(200, "web", call.method, call.body, &raw)
@@ -135,10 +137,12 @@ func TestSecrets(t *testing.T) {
 			t.Fatalf("%s not masked: %.400s", call.method, raw)
 		}
 	}
-	if raw = l.wantRaw(200, "web", "GET", "/v1/internal/sessions/"+its, nil); strings.Contains(raw, val) || !strings.Contains(raw, "[secret:GITHUB_TOKEN]") {
-		t.Fatalf("the state not masked: %.400s", raw)
+	for _, id := range []string{its, agent} {
+		if raw = l.wantRaw(200, "web", "GET", "/v1/internal/sessions/"+id, nil); strings.Contains(raw, val) || !strings.Contains(raw, "[secret:GITHUB_TOKEN]") {
+			t.Fatalf("the state of %s not masked: %.400s", id, raw)
+		}
 	}
-	if ev := firstState(t, watchStates(t, l.base, nil, "session:"+its)); strings.Contains(ev, val) || !strings.Contains(ev, "[secret:GITHUB_TOKEN]") {
+	if ev := firstState(t, watchStates(t, l.base, nil, "session:"+agent)); strings.Contains(ev, val) || !strings.Contains(ev, "[secret:GITHUB_TOKEN]") {
 		t.Fatalf("stream not masked: %.400s", ev)
 	}
 
@@ -146,7 +150,7 @@ func TestSecrets(t *testing.T) {
 	l.want(403, "agent", "DELETE", "/v1/internal/secrets/GITHUB_TOKEN", nil, nil)
 	l.want(200, "socket", "DELETE", "/v1/internal/secrets/GITHUB_TOKEN", nil, nil)
 	l.want(422, "socket", "DELETE", "/v1/internal/secrets/GITHUB_TOKEN", nil, nil)
-	l.wantSat(200, "web", "internal/block.list", map[string]any{"channel_id": its, "_data": map[string]any{"blocks": true}}, &raw)
+	l.wantSat(200, "web", "internal/block.list", map[string]any{"channel_id": agent, "_data": map[string]any{"blocks": true}}, &raw)
 	if !strings.Contains(raw, val) {
 		t.Fatalf("still masked after delete: %.300s", raw)
 	}
