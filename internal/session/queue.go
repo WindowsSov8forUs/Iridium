@@ -394,6 +394,43 @@ func (h *Hosted) pauseLocked(items []api.Queued) {
 	}
 }
 
+// Requeue lets these inputs of session id's queue go where a stop paused them: now if no turn
+// runs, else when it ends. For a channel's message that waited for a turn another channel called
+// (the server's): the stop was of that turn, not of what waited behind it. The rest of the queue
+// stays as it is.
+func (m *Manager) Requeue(ctx context.Context, id string, inputs []string) error {
+	h, err := m.get(id)
+	if err != nil {
+		return err
+	}
+	h.qmu.Lock()
+	defer h.qmu.Unlock()
+	changed := false
+	for _, in := range inputs {
+		h.mu.Lock()
+		i := slices.IndexFunc(h.queue, func(q api.Queued) bool { return q.ID == in && q.Paused })
+		h.mu.Unlock()
+		if i < 0 {
+			continue
+		}
+		if err := m.o.Store.SetInputState(in, "queued"); err != nil {
+			return err
+		}
+		h.mu.Lock()
+		if i := slices.IndexFunc(h.queue, func(q api.Queued) bool { return q.ID == in }); i >= 0 {
+			h.queue[i].Paused = false
+			changed = true
+		}
+		h.mu.Unlock()
+	}
+	if !changed {
+		return nil
+	}
+	h.publish()
+	h.releaseLocked(ctx, false)
+	return nil
+}
+
 // Continue lets the paused queue go: now if no turn runs, else when it ends.
 func (m *Manager) Continue(ctx context.Context, id string) error {
 	h, err := m.get(id)
