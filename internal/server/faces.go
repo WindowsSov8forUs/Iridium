@@ -23,6 +23,10 @@ const facesKey = "faces"
 func (s *Server) facesChanged() {
 	s.hub.Set("avatars", s.avatarsSeq.Add(1))
 	s.facesSoon()
+	// What other Iridiums show of this one (its own face, an offered role's): carried over again.
+	if s.links != nil {
+		s.links.Faces()
+	}
 }
 
 // facesSoon works the faces out again shortly: several changes at once, once.

@@ -92,6 +92,14 @@ func (fakeLocal) Stop(context.Context, string, string, string, string) error { r
 func (fakeLocal) Answer(context.Context, string, string, int64, string, string, api.CardAnswer) error {
 	return nil
 }
+func (fakeLocal) Origin() string { return "" }
+func (fakeLocal) Back(string, string, []api.PairLogin) (string, string, error) {
+	return "app", "tok", nil
+}
+func (fakeLocal) Face() []byte                                      { return nil }
+func (fakeLocal) OfferFace(Offer) []byte                            { return nil }
+func (fakeLocal) PeerFace(string, []byte) error                     { return nil }
+func (fakeLocal) UserFace(string, string, []byte) error             { return nil }
 func (fakeLocal) Follow(ctx context.Context, _ int64, _ func(Said)) { <-ctx.Done() }
 func (fakeLocal) Last() int64                                       { return 7 }
 

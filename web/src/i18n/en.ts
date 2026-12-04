@@ -298,6 +298,10 @@ export const en: Dict = {
   "tty.failed": "The terminal did not open",
   "tty.gone": "The terminal has ended",
   "tty.offline": "Disconnected",
+  "tty.left": "Left",
+  "tty.down": "Down",
+  "tty.up": "Up",
+  "tty.right": "Right",
 
   "channel.agents": "Agents",
   "channel.event.join": "{nick} joined",
@@ -811,6 +815,7 @@ export const en: Dict = {
   "confirm.inviteHint": "Allowed, the link and QR code show here alone; the agent only learns how it went",
   "confirm.pair": "{name} asks to join",
   "confirm.pairCode": "Pairing code {code}",
+  "confirm.offerBack": "Agents offered in turn",
   "confirm.pairLogin": "Login: {login}, allowed with it",
   "confirm.pairHint": "Allow only if the code matches the one on that computer. The TOKEN goes to it alone",
   "confirm.update": "{name} pairs again",

@@ -482,6 +482,9 @@ type NeedAnswer struct {
 	ForSession bool `json:"forSession,omitempty"`
 	// Name: app_join, app_update allowed as a new app by this name in place of the one asked for.
 	Name string `json:"name,omitempty"`
+	// Offered: app_join, app_update of another Iridium that said where it is (PairRequest.Back):
+	// what this Iridium offers there in turn (docs/link.md "双向"); none: nothing, one way.
+	Offered []ServerLinkOffer `json:"offered,omitempty"`
 	// Guest, Channels: invite, the login it makes (Guest not said: a guest, with Need.Channels).
 	Guest    *bool    `json:"guest,omitempty"`
 	Channels []string `json:"channels,omitempty"`
@@ -515,6 +518,9 @@ type PairRequest struct {
 	// Logins: the logins another Iridium offers (docs/link.md), approved with it, each by the
 	// ID it says (as a login an app first speaks as later is); not a computer's.
 	Logins []PairLogin `json:"logins,omitempty"`
+	// Back: another Iridium's own address, where the one that allows it may link back to it
+	// (docs/link.md "双向"); "" it has none others reach.
+	Back string `json:"back,omitempty"`
 	// OnHost, HostHome: what Iridium makes of what it says (never what it sends): its MachineID is
 	// Iridium's own machine's; and its Home Iridium's home folder there too, so it runs as
 	// Iridium's OS user (or one sharing that home). Both as the app says them: not proof.
@@ -599,6 +605,9 @@ type PairState struct {
 	Token  string `json:"token,omitempty"`
 	// Login: allowed, the ID Iridium gave the login it asked for (its name what it asked).
 	Login string `json:"login,omitempty"`
+	// Back: allowed, the logins the Iridium that allowed it offers in turn: it links back with
+	// the TOKEN it is handed for them (POST /v1/internal/pair/back).
+	Back []PairLogin `json:"back,omitempty"`
 }
 
 // NeedState is how a Need went, as the asker sees it: never a secret.

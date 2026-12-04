@@ -7,7 +7,7 @@ import { Plus } from "lucide-react";
 import { t, useLang } from "../i18n";
 import { FIELD_LINE } from "../rows";
 import { cn, IconKey } from "../ui";
-import { openShell, showTerm, termAhead, termState, useTerms } from "./open";
+import { openShell, showTerm, termAhead, termName, termState, useTerms } from "./open";
 
 /** computer: its ID (the host's: "local"). may: a shell may be opened there by who looks. */
 export function TermRows({ computer, may }: { computer: string; may: boolean }) {
@@ -28,7 +28,7 @@ export function TermRows({ computer, may }: { computer: string; may: boolean }) 
           </div>
           {list.map((x) => (
             <button key={x.id} type="button" onPointerEnter={termAhead} onFocus={termAhead} onPointerDown={termAhead} onClick={() => showTerm(x.id)} className={FIELD_LINE}>
-              <span className={cn("min-w-0 flex-1 truncate text-sm", x.line && "font-mono text-[13px]")}>{x.line || t("tty.shell")}</span>
+              <span className={cn("min-w-0 flex-1 truncate text-sm", x.line && "font-mono text-[13px]")}>{termName(x)}</span>
               <span className="flex shrink-0 items-center gap-3 text-sm text-ink-2 tabular-nums">
                 <span className="max-w-32 truncate">{x.by}</span>
                 <span className={x.ended ? "text-ink-3" : ""}>{termState(x)}</span>

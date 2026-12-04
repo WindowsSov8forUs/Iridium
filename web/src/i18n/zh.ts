@@ -298,6 +298,10 @@ export const zh = {
   "tty.failed": "终端未打开",
   "tty.gone": "终端已结束",
   "tty.offline": "已断开",
+  "tty.left": "左",
+  "tty.down": "下",
+  "tty.up": "上",
+  "tty.right": "右",
 
   "channel.agents": "Agent",
   "channel.event.join": "{nick} 已加入",
@@ -811,6 +815,7 @@ export const zh = {
   "confirm.inviteHint": "允许后链接和二维码只显示在这里，agent 只知道结果",
   "confirm.pair": "{name} 请求接入",
   "confirm.pairCode": "配对码 {code}",
+  "confirm.offerBack": "提供给对方的 Agent",
   "confirm.pairLogin": "登录：{login}，一并批准",
   "confirm.pairHint": "与那台电脑上显示的配对码一致再允许。允许后 TOKEN 只发给它",
   "confirm.update": "{name} 重新配对",

@@ -51,6 +51,12 @@ func (s *Server) serverFacePut(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	s.facesChanged()
+	// The Iridiums that are apps here show this face as this one's there: told, they take it again.
+	for _, a := range s.gate().Access().Endpoints {
+		if a.Kind == gate.KindChannel && a.Type == linkAppType {
+			go s.botChanged(a.ID)
+		}
+	}
 	w.WriteHeader(http.StatusNoContent)
 }
 

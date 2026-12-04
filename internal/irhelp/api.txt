@@ -220,6 +220,7 @@ DELETE internal/apps/{id}/logins/{login} - -> {ok}  remove a login; person only
 GET internal/apps/{id}/logins/{login}/avatar - -> image  the face of an app's login (not ir_web's: PUT internal/apps/{id}/profile); 404 none
 PUT internal/apps/{id}/logins/{login}/avatar {avatar} -> {ok}  give it one: a PNG, JPEG or WebP image in base64 (or the image itself as the body), at most 2 MB; person only
 DELETE internal/apps/{id}/logins/{login}/avatar - -> {ok}  take it away; person only
+PUT internal/me/logins/{login}/avatar {avatar} -> {ok}  an app gives a login of its own a face (as above); the app's own TOKEN only
 POST internal/invites {name?, guest?, guilds?, login?} -> Invite  签发: a one-time ir_web link (10 min) that logs in the one device that opens it: a new login, a guest in these folder groups or not; login: one more device of that login there (lost devices, expired with nothing bound); an agent gets 202 {need} (not for login)
 GET internal/apps/ir_web/logins/{login}/devices - -> Devices  its devices' logins (30 days each), issued links not used yet, its authenticator; it or a person not a guest
 DELETE internal/apps/ir_web/logins/{login}/devices/{device} - -> {ok}  锁定: that device's login ends now, its open streams too; it or a person not a guest
@@ -231,6 +232,7 @@ GET internal/needs - -> Needs  waiting for a person; person only  view=pending.i
 GET internal/needs/{id}?wait - -> NeedState  how a need went; wait up to 60 s
 POST internal/needs/{id} {allow, value?, forSession?, name?, agentsOff?, guest?, channels?} -> NeedReply  allow or deny; person only (a guest: a new computer's pairing, its own then)
 POST internal/pair {name, type?, os?, arch?, program?, agents?, shell?, noShell?, agentShell?, home?, machineId?} -> {code, request}  ask to pair
+POST internal/pair/back {token} -> {ok}  another Iridium, allowed here with something offered to it in turn, hands over the TOKEN this one links back to it with; that Iridium's own TOKEN only
 GET internal/pair/{request} - -> {status, token?}  pairing outcome; token given once
 GET internal/exec - -> ws  an executor's connection; its app TOKEN only
 

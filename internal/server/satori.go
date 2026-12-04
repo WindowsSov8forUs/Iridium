@@ -566,6 +566,11 @@ func (b satoriBackend) EditQueued(c satori.Caller, id, input string, text *strin
 // Member: c, an app's login, is one of channel id's people (its own name or its app's; everyone
 // does not count): its message events are of those channels alone (satori.MemberSeer).
 func (b satoriBackend) Member(c satori.Caller, id string) bool {
+	// Another Iridium, linked back, does not hear the mirror of its own channel here (docs/link.md
+	// "双向"): it would mirror the mirror.
+	if b.s.links != nil && c.App != "" && b.s.links.PeerOf(id) == c.App {
+		return false
+	}
 	return b.s.named(callerAs(c), id)
 }
 

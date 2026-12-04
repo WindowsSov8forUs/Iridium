@@ -50,6 +50,9 @@ func (s *Server) appRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /v1/internal/apps/{id}/logins/{login}/avatar", s.loginAvatarGet)
 	mux.HandleFunc("PUT /v1/internal/apps/{id}/logins/{login}/avatar", s.approver(s.loginAvatarPut))
 	mux.HandleFunc("DELETE /v1/internal/apps/{id}/logins/{login}/avatar", s.approver(s.loginAvatarPut))
+	// An app's own login's face, given by the app itself with its TOKEN (another Iridium's, for
+	// the roles it offers here: internal/link showFaces).
+	mux.HandleFunc("PUT /v1/internal/me/logins/{login}/avatar", s.ownLoginAvatarPut)
 	// A login of ir_web in 访客模式 or not, a guest's channels: one not a guest sets them (guest.go).
 	mux.HandleFunc("PUT /v1/internal/apps/ir_web/logins/{login}/guest", s.approver(s.putGuest))
 	mux.HandleFunc("POST /v1/internal/invites", s.manage(s.invite))
@@ -600,7 +603,7 @@ func (s *Server) answerNeed(w http.ResponseWriter, r *http.Request) {
 		case cf.Kind == api.NeedSecretSet && (a.Value == "" || len(a.Value) > secrets.MaxValue):
 			refuse(w, http.StatusUnprocessableEntity, "bad_value", "type the value (64 KiB at most)")
 			return
-		case (cf.Kind == api.NeedAppJoin || cf.Kind == api.NeedAppUpdate) && !s.checkPairAnswer(w, cf, a):
+		case (cf.Kind == api.NeedAppJoin || cf.Kind == api.NeedAppUpdate) && !(s.checkPairAnswer(w, cf, a) && s.checkBackOffer(w, cf, a)):
 			return
 		}
 	}
@@ -640,6 +643,7 @@ func (s *Server) answerNeed(w http.ResponseWriter, r *http.Request) {
 		// The TOKEN goes to the asker alone, by its request; the person never sees it.
 		var tok *api.Token
 		if tok, err = s.pairAllowed(cf, a, pairerOf(c)); err == nil {
+			s.pairBacked(cf, a, tok.App.ID)
 			s.pairToken(id, tok.Token, tok.Login)
 			st.Name = tok.App.Name
 		}
@@ -847,6 +851,40 @@ func (s *Server) loginAvatarGet(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	serveFace(w, r, img, v)
+}
+
+// ownLoginAvatarPut gives a login of the app that calls a face (the body as loginAvatarPut's):
+// an app's own TOKEN only, of a login it has here.
+func (s *Server) ownLoginAvatarPut(w http.ResponseWriter, r *http.Request) {
+	c := callerOf(r)
+	if c.agent || c.App == "" || c.Host() || c.App == gate.WebApp {
+		forbid(w, errors.New("an app's own TOKEN only"))
+		return
+	}
+	if info, ok := s.gate().Endpoint(c.App); !ok || info.Kind != gate.KindChannel {
+		forbid(w, errors.New("an app's own TOKEN only"))
+		return
+	}
+	login := r.PathValue("login")
+	if _, there, err := s.st.Login(c.App, login); err != nil || !there {
+		if err != nil {
+			s.error(w, err)
+		} else {
+			refuse(w, http.StatusUnprocessableEntity, "no_such_login", "no such login: "+login)
+		}
+		return
+	}
+	img, v, good := avatarBody(w, r)
+	if !good {
+		return
+	}
+	if err := s.st.PutAvatar(loginAvatarKey(c.App, login), img, v); err != nil {
+		s.fault(w, err)
+		return
+	}
+	s.terminalsChanged()
+	go s.botChanged(c.App)
+	reply(w, http.StatusOK, map[string]any{"ok": true})
 }
 
 // loginAvatarPut gives an app's login a face (the body: a PNG, JPEG or WebP image, or JSON with

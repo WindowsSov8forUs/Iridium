@@ -22,6 +22,7 @@ import (
 	"github.com/kumoSleeping/iridium/internal/gate"
 	serverlink "github.com/kumoSleeping/iridium/internal/link"
 	"github.com/kumoSleeping/iridium/internal/satori"
+	"github.com/kumoSleeping/iridium/internal/store"
 )
 
 // Server connections (服务端连接, docs/link.md): this Iridium dials out to another one over Satori
@@ -209,6 +210,76 @@ func (x linkLocal) Mirror(ctx context.Context, app, name string, o serverlink.Of
 		}
 	}
 	return id, nil
+}
+
+func (x linkLocal) Origin() string { return x.s.origin() }
+
+// Back: B as an app here with a TOKEN of its own (a new one: the one it had, if any, is void),
+// its offered logins approved here as the person who made the link allowed B with them.
+func (x linkLocal) Back(app, name string, logins []api.PairLogin) (string, string, error) {
+	s := x.s
+	app, err := x.Peer(app, name)
+	if err != nil {
+		return "", "", err
+	}
+	_, tok, err := s.gate().RenewToken(app)
+	if err != nil {
+		return "", "", err
+	}
+	if err := s.pairLogins(app, api.Need{Pair: &api.PairRequest{Logins: cleanPair(api.PairRequest{Logins: logins}).Logins}}); err != nil {
+		return "", "", err
+	}
+	s.terminalsChanged()
+	return app, tok, nil
+}
+
+func (x linkLocal) Face() []byte {
+	img, _, ok, err := x.s.st.Avatar(serverFaceKey)
+	if err != nil || !ok {
+		return nil
+	}
+	return img
+}
+
+// OfferFace: an offered role's own face (not its model's mark: B draws a login with none by its
+// app's face); a kind of agent has none.
+func (x linkLocal) OfferFace(o serverlink.Offer) []byte {
+	if o.Role == "" {
+		return nil
+	}
+	r, ok := x.s.roleBy(o.Role)
+	if !ok {
+		return nil
+	}
+	img, _, ok := x.s.face(store.RoleProfileKey(r.ID), "")
+	if !ok {
+		return nil
+	}
+	return img
+}
+
+func (x linkLocal) PeerFace(app string, img []byte) error {
+	if _, err := x.s.gate().UpdateProfile(app, gate.Profile{Avatar: img}); err != nil {
+		return err
+	}
+	x.s.terminalsChanged()
+	return nil
+}
+
+func (x linkLocal) UserFace(app, user string, img []byte) error {
+	img, v, err := gate.MakeAvatar(img)
+	if err != nil {
+		return err
+	}
+	key := loginAvatarKey(app, loginOfB(user))
+	if _, had, ok, err := x.s.st.Avatar(key); err == nil && ok && had == v {
+		return nil
+	}
+	if err := x.s.st.PutAvatar(key, img, v); err != nil {
+		return err
+	}
+	x.s.terminalsChanged()
+	return nil
 }
 
 func (x linkLocal) Nick(here string) string {

@@ -1,6 +1,6 @@
 # Link（服务端之间的连接）
 
-一台机器上的 agent 只由那台机器自己的 Iridium 驱动：会话、审批、模型、用量、额度都归它（kumo，2026-12-04）。别的 Iridium 要用它：它的 Iridium（A）以 Satori 应用的身份连**出去**到那个 Iridium（B），agent 在 B 的频道里是成员。单向；反过来要另一条反向的连接。实现在 `internal/link`，server 侧的接线和路由在 `internal/server/links.go`。
+一台机器上的 agent 只由那台机器自己的 Iridium 驱动：会话、审批、模型、用量、额度都归它（kumo，2026-12-04）。别的 Iridium 要用它：它的 Iridium（A）以 Satori 应用的身份连**出去**到那个 Iridium（B），agent 在 B 的频道里是成员。一条连接是单向的；配对一次建两条，两边互为对方的应用（见“双向”，kumo，2026-12-05）。实现在 `internal/link`，server 侧的接线和路由在 `internal/server/links.go`。
 
 ## 配置（A 上）
 
@@ -16,7 +16,29 @@
 - 没成：`pairing` 是 `denied`（B 拒绝）、`expired`（10 分钟没人管）或 `refused`（B 不收，`error` 是原因，如名字不合法）。停在那里，`POST …/{id}/pair` 再申请一次（新的码）。B 连不上、待批太多时自己退避重试，`pairing: "asking"`。
 - B 上已有同名的应用（同一个 A 再配一次）：B 的人看到的是“更新”那张卡，允许后旧 TOKEN 作废。
 - 带 `token` 的照旧：B 上手工建一个应用（管理 → Link → 新建 → Bot），把 TOKEN 给 A；这时每个登录第一次说话（`login.get`）在 B 是新登录，`login_pending`，B 的人各批准一次。
-- 界面：A 的管理 → Link → 新建 → Iridium，填地址、勾要提供的角色和 agent；这条连接是 Link 组里的一行（配对码、已连接、已拒绝…），B 在 A 上的那个应用不另占一行。
+- 界面：A 的管理 → Link → 新建 → Iridium，填地址、勾要提供的 agent 种类（不列角色，kumo，2026-12-05；接口仍收 `role`）；这条连接是 Link 组里的一行（配对码、已连接、已拒绝…），B 在 A 上的那个应用不另占一行。
+
+## 双向
+
+配对一次，两边各有一条连到对方的连接（kumo，2026-12-05）。每条都是普通的 Satori 连接，互不依赖。
+
+1. A 的配对请求带 `back`：A 自己的公网地址（`public.origin`；没有就不带，这次只能单向）。
+2. B 的人在请求卡片上勾“提供给对方的 Agent”，点允许：`POST internal/needs/{id} {allow, offered}`。不勾就是不提供，只有 A → B 一条。
+3. A 取 TOKEN 时（`GET /v1/internal/pair/{request}`）同时拿到 `back`：B 要提供过来的登录。A 把 B 做成自己这里的一个应用（已有的换新 TOKEN）、批准这些登录，再用刚拿到的 TOKEN 调 B 的 `POST /v1/internal/pair/back {token}`，把 B 在 A 这里的 TOKEN 交过去。
+4. B 收到后建自己的连接：地址是配对请求里的 `back`，提供的是第 2 步勾的。B 上原来连到这个应用的连接被换掉。
+- B 记着“欠 A 一条回连”只在内存里，10 分钟；A 交不过去（B 连不上）下次拨号再交，B 说没有这回事（B 重启过）就算了，剩单向。
+- 不套娃：A 为 B 的频道建的镜像频道，B 连回来的那条连接听不到（`satoriBackend.Member`，`link.Manager.PeerOf`）。否则 B 会给“自己频道的镜像”再建镜像。
+- 页面上两边各是 Link 组里的一行，对方在这里的那个应用不另占一行。
+
+## 头像
+
+连接把头像带过去、带过来（kumo，2026-12-05）：
+
+- A 自己的头像（设置里那个服务器头像，`server:face`）是 A 的应用在 B 的头像：连上后 `PUT /v1/internal/me/profile`。
+- A 提供的角色的头像是那个登录在 B 的头像：`PUT /v1/internal/me/logins/{login}/avatar`（应用用自己的 TOKEN 给自己的登录）。agent 种类没有头像，B 按应用的头像画。
+- B 自己的头像是它在 A 这里那个应用的头像：连上时取 `GET /v1/internal/face`；B 换头像时给 Iridium 类型的应用发 `login-updated`，A 再取一次。
+- B 那边说话的人：第一次听到他说话时问 B（`user.get`），头像存成他在 A 这里那个登录的头像；一小时后再问一次。
+- 每样只在变了的时候传（按内容记着上次传的，不落盘：重启后各传一次）。A 这边头像变了（`facesChanged`）立刻再传。
 
 ## B 那边
 
@@ -55,6 +77,7 @@ M 里 agent 的提问（提问、计划、要批的一步）也带到 C：
 
 ## 还没做
 
+- B 上刚把登录加进频道的那一秒里 @ 它，这条消息带不到“被 @”（试验台见过一次，第二条正常），没查。
 - 查看会话（B 看不到 A 的记录，步骤点不开）；A 的出错和 Iridium 的提示行不过去。
 - 界面上改一条连接提供的 agent（现在删了重建）、看镜像频道。
 - 附件、表情、撤回、编辑不过去。

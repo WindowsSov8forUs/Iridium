@@ -97,6 +97,12 @@ export async function openShell(computer: string, from?: { channel?: string; cwd
   }
 }
 
+/** A terminal's name: a command line by its line; a shell as Shell and the four hex digits of its
+ *  id, which tell two shells apart (kumo, 2026-12-05). */
+export function termName(x: Term): string {
+  return x.line || t("tty.shell") + " " + x.id.replace(/^t-/, "");
+}
+
 /** How a terminal stands, in a word. */
 export function termState(x: Term): string {
   if (!x.ended) return t("tty.running");

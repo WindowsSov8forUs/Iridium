@@ -4,23 +4,24 @@
 // the key that ends it. Its body: xterm.js drawing the program's bytes as they come over the
 // terminal's socket, what is typed going back the same way. A person's shell takes the window's
 // size; an agent's command line keeps its own (it is read at that size) and scrolls sideways.
+// Under a finger (kumo, 2026-12-05): a drag scrolls it, no scrollbar is drawn, and a row of the
+// keys a phone's keyboard has not (Esc, Tab, Ctrl, the arrows) stands under it.
 // Escape is the program's key here, not the window's: the window shuts by its key or a press
 // outside, and the terminal runs on. Loaded as it is first wanted (tty/open.ts): xterm.js is in
 // this part alone.
 import { Dialog } from "@base-ui/react/dialog";
-import { FitAddon } from "@xterm/addon-fit";
 import { Terminal, type ITheme } from "@xterm/xterm";
 import "@xterm/xterm/css/xterm.css";
-import { Square, SquareTerminal, X } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Square, SquareTerminal, X } from "lucide-react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { api } from "../api/client";
 import type { Term } from "../api/types.gen";
 import { useMachines } from "../data";
 import { FileWindow } from "../file-window";
 import { t, useLang } from "../i18n";
 import { errText, toast } from "../toast";
-import { cn, IconKey, PHONE, SureKey, useMedia } from "../ui";
-import { hideTerm, termState, useShownTerm, useTerms } from "./open";
+import { cn, fine, IconKey, PHONE, SureKey, useMedia } from "../ui";
+import { hideTerm, termName, termState, useShownTerm, useTerms } from "./open";
 
 const stop = (e: { stopPropagation: () => void }) => e.stopPropagation();
 
@@ -43,7 +44,8 @@ export default function TermWindow() {
         hideTerm();
       }}
     >
-      <FileWindow className={phone ? "h-[min(640px,86dvh)]" : "h-[min(720px,90dvh)]"}>
+      {/* A phone's by the small viewport: a browser's bar sliding in or out does not resize it. */}
+      <FileWindow className={phone ? "h-[min(640px,86svh)]" : "h-[min(720px,90dvh)]"}>
         {/* Presses in it are its own: not the page's under it in React's tree. */}
         <div className="contents" onClick={stop} onDoubleClick={stop} onContextMenu={stop} onPointerDown={stop} onMouseDown={stop} onTouchStart={stop}>
           {at && <TermPage key={at.id} x={at} />}
@@ -65,7 +67,7 @@ function TermPage({ x }: { x: Term }) {
       <header className="flex h-12 shrink-0 items-center gap-1 px-3 pointer-coarse:h-13">
         <Dialog.Title className="flex min-w-0 flex-1 items-center gap-2 px-1 text-sm font-medium text-ink-2">
           <SquareTerminal size={17} aria-hidden className="shrink-0" />
-          <span className={cn("min-w-0 truncate", x.line && "font-mono text-[13px] font-normal")}>{x.line || t("tty.shell")}</span>
+          <span className={cn("min-w-0 truncate", x.line && "font-mono text-[13px] font-normal")}>{termName(x)}</span>
         </Dialog.Title>
         <span className="flex shrink-0 items-center gap-3 px-2 text-xs text-ink-3 tabular-nums">
           <span>{x.computer === "local" ? "Iridium" : (m?.name ?? "")}</span>
@@ -138,17 +140,69 @@ function mute(term: Terminal) {
   p.registerDcsHandler({ intermediates: "+", final: "q" }, yes);
 }
 
+/** What a key of the row under the terminal types: its bytes, or by the cursor keys' mode. */
+type Typed = string | ((app: boolean) => string);
+const ARROW = (c: string): Typed => (app) => "\x1b" + (app ? "O" : "[") + c;
+
+/** A character as typed with Ctrl held: its control code; one that has none, as it is. */
+function withCtrl(d: string): string {
+  if (d.length !== 1) return d;
+  if (d === " ") return "\x00";
+  if (d === "?") return "\x7f";
+  const c = d.toUpperCase().charCodeAt(0);
+  return c >= 64 && c <= 95 ? String.fromCharCode(c - 64) : d;
+}
+
+/** A key of the row: pressed, it types (held, again and again where it repeats) and takes no
+ *  focus from the terminal, so a phone's keyboard stays up. */
+function RowKey({ label, on, off, down, repeat, children }: { label: string; on?: boolean; off: boolean; down: () => void; repeat?: boolean; children: ReactNode }) {
+  const held = useRef<{ wait?: ReturnType<typeof setTimeout>; tick?: ReturnType<typeof setInterval> }>({});
+  const up = () => {
+    clearTimeout(held.current.wait);
+    clearInterval(held.current.tick);
+    held.current = {};
+  };
+  useEffect(() => up, []);
+  return (
+    <button
+      type="button"
+      aria-label={label}
+      aria-pressed={on}
+      disabled={off}
+      onMouseDown={(e) => e.preventDefault()}
+      onPointerDown={(e) => {
+        e.preventDefault();
+        up();
+        down();
+        if (repeat) held.current.wait = setTimeout(() => (held.current.tick = setInterval(down, 70)), 350);
+      }}
+      onPointerUp={up}
+      onPointerLeave={up}
+      onPointerCancel={up}
+      onContextMenu={(e) => e.preventDefault()}
+      className={cn("g-press no-ring grid h-9 min-w-0 flex-1 touch-none place-items-center rounded-md text-[13px] text-ink-2 select-none disabled:opacity-40", on && "g-picked text-ink")}
+    >
+      {children}
+    </button>
+  );
+}
+
 /** The terminal drawn: xterm.js on the terminal's socket, for as long as the window shows it. */
 function TermView({ x, onDown }: { x: Term; onDown: (down: boolean) => void }) {
+  useLang();
   const box = useRef<HTMLDivElement>(null);
   // A person's shell is as large as its window; a command line keeps the size it was opened at.
   const own = !x.line;
+  const touch = useMedia("(pointer: coarse)");
+  // The row's keys type through this; Ctrl held for the next character typed.
+  const type = useRef<(k: Typed) => void>(() => {});
+  const [ctrl, setCtrl] = useState(false);
+  const ctrlNow = useRef(false);
+  ctrlNow.current = ctrl;
   useEffect(() => {
     const el = box.current;
     if (!el) return;
     const term = new Terminal({ cols: x.cols, rows: x.rows, fontFamily: MONO, fontSize: 13, lineHeight: 1.25, cursorBlink: true, scrollback: 10000, macOptionIsMeta: true, theme: theme() });
-    const fit = new FitAddon();
-    term.loadAddon(fit);
     term.open(el);
     mute(term);
     let ws: WebSocket | null = null;
@@ -160,19 +214,105 @@ function TermView({ x, onDown }: { x: Term; onDown: (down: boolean) => void }) {
     const up = () => ws?.readyState === WebSocket.OPEN;
     const say = (m: object) => up() && ws!.send(JSON.stringify(m));
     const sized = () => say({ t: "resize", cols: term.cols, rows: term.rows });
+    const screen = el.querySelector<HTMLElement>(".xterm-screen");
+    /** A cell's size: xterm.js makes its screen as wide and tall as its cells are. */
+    const cell = () => {
+      const w = parseFloat(screen?.style.width ?? "") / term.cols;
+      const h = parseFloat(screen?.style.height ?? "") / term.rows;
+      return w > 0 && h > 0 ? { w, h } : null;
+    };
+    // As many columns and rows as its box holds, by the box's own size (not the window's as it
+    // unfolds); the scrollbar's room kept only where one is drawn (a mouse).
     const size = () => {
-      if (!own || over || !el.clientWidth) return;
-      try {
-        fit.fit();
-      } catch {
-        /* not laid out yet */
-      }
+      if (!own || over || gone) return;
+      const c = cell();
+      const css = getComputedStyle(el);
+      const w = parseFloat(css.width);
+      const h = parseFloat(css.height);
+      if (!c || !(w > 0) || !(h > 0)) return;
+      const cols = Math.max(2, Math.floor((w - (fine() ? 14 : 0)) / c.w));
+      const rows = Math.max(1, Math.floor(h / c.h));
+      if (cols !== term.cols || rows !== term.rows) term.resize(cols, rows);
+    };
+    // Its box changing size (a phone's keyboard coming up, the window dragged): once it rests.
+    let resting: ReturnType<typeof setTimeout> | undefined;
+    const later = () => (clearTimeout(resting), (resting = setTimeout(size, 60)));
+    type.current = (k) => {
+      if (over) return;
+      term.input(typeof k === "string" ? k : k(term.modes.applicationCursorKeysMode), true);
     };
     const heard = [
-      term.onData((d) => up() && ws!.send(enc.encode(d))),
+      term.onData((d) => {
+        if (ctrlNow.current) (setCtrl(false), (d = withCtrl(d)));
+        if (up()) ws!.send(enc.encode(d));
+      }),
       term.onBinary((d) => up() && ws!.send(Uint8Array.from(d, (c) => c.charCodeAt(0)))),
       term.onResize(() => own && sized()),
     ];
+
+    // A finger's drag scrolls it, line by line as far as the finger went, and on a while once let
+    // go: what was written before, or in a program that has the whole screen (less, vim) what a
+    // wheel is to it. Across, a command line's own scrolling (the browser's).
+    let from: { y: number; x: number; at: number } | null = null;
+    let owed = 0; // the part of a line dragged and not yet scrolled
+    let speed = 0; // px a ms, as the finger left
+    let glide = 0;
+    let dragged = false;
+    const scroll = (dy: number, x: number, y: number) => {
+      const c = cell();
+      if (!c) return;
+      owed += dy / c.h;
+      const lines = Math.trunc(owed);
+      if (!lines) return;
+      owed -= lines;
+      if (term.buffer.active.type !== "alternate") return term.scrollLines(lines);
+      // A program that reads the mouse (vim with its mouse on, tmux): the wheel, where the finger
+      // is, as xterm.js tells it (heard on its own element: its scroller under it keeps a wheel
+      // to itself). One that does not (less, man): an arrow key a line, as a wheel is there.
+      if (term.modes.mouseTrackingMode !== "none") for (let i = 0; i < Math.abs(lines); i++) term.element?.dispatchEvent(new WheelEvent("wheel", { deltaY: Math.sign(lines), deltaMode: WheelEvent.DOM_DELTA_LINE, clientX: x, clientY: y, bubbles: true, cancelable: true }));
+      else if (up()) ws!.send(enc.encode(("\x1b" + (term.modes.applicationCursorKeysMode ? "O" : "[") + (lines < 0 ? "A" : "B")).repeat(Math.abs(lines))));
+    };
+    const touchStart = (e: TouchEvent) => {
+      cancelAnimationFrame(glide);
+      const t = e.touches[0];
+      from = e.touches.length === 1 && t ? { y: t.clientY, x: t.clientX, at: e.timeStamp } : null;
+      owed = speed = 0;
+      dragged = false;
+    };
+    const touchMove = (e: TouchEvent) => {
+      const t = e.touches[0];
+      if (!from || !t) return;
+      const dy = from.y - t.clientY;
+      const dx = from.x - t.clientX;
+      if (!dragged && Math.abs(dy) < 6) return;
+      // Across more than along, in a command line wider than its window: the browser's.
+      if (!dragged && !own && Math.abs(dx) > Math.abs(dy)) return void (from = null);
+      dragged = true;
+      if (e.cancelable) e.preventDefault();
+      const dt = Math.max(1, e.timeStamp - from.at);
+      speed = 0.7 * (dy / dt) + 0.3 * speed;
+      scroll(dy, t.clientX, t.clientY);
+      from = { y: t.clientY, x: t.clientX, at: e.timeStamp };
+    };
+    const touchEnd = (e: TouchEvent) => {
+      const was = from;
+      from = null;
+      if (!was || !dragged || e.timeStamp - was.at > 80 || Math.abs(speed) < 0.2) return;
+      let last = performance.now();
+      const step = (now: number) => {
+        const dt = Math.min(40, now - last);
+        last = now;
+        scroll(speed * dt, was.x, was.y);
+        speed *= Math.pow(0.996, dt);
+        if (Math.abs(speed) > 0.03) glide = requestAnimationFrame(step);
+      };
+      glide = requestAnimationFrame(step);
+    };
+    el.addEventListener("touchstart", touchStart, { passive: true });
+    el.addEventListener("touchmove", touchMove, { passive: false });
+    el.addEventListener("touchend", touchEnd, { passive: true });
+    el.addEventListener("touchcancel", touchEnd, { passive: true });
+
     const connect = () => {
       const sock = new WebSocket(`${location.protocol === "https:" ? "wss:" : "ws:"}//${location.host}/v1/internal/terms/${encodeURIComponent(x.id)}/ws?from=${at}`);
       sock.binaryType = "arraybuffer";
@@ -220,7 +360,7 @@ function TermView({ x, onDown }: { x: Term; onDown: (down: boolean) => void }) {
       };
     };
     connect();
-    const ro = new ResizeObserver(size);
+    const ro = new ResizeObserver(later);
     ro.observe(el);
     const mo = new MutationObserver(() => (term.options.theme = theme()));
     mo.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
@@ -228,6 +368,13 @@ function TermView({ x, onDown }: { x: Term; onDown: (down: boolean) => void }) {
     return () => {
       gone = true;
       clearTimeout(again);
+      clearTimeout(resting);
+      cancelAnimationFrame(glide);
+      type.current = () => {};
+      el.removeEventListener("touchstart", touchStart);
+      el.removeEventListener("touchmove", touchMove);
+      el.removeEventListener("touchend", touchEnd);
+      el.removeEventListener("touchcancel", touchEnd);
       ro.disconnect();
       mo.disconnect();
       heard.forEach((h) => h.dispose());
@@ -235,9 +382,26 @@ function TermView({ x, onDown }: { x: Term; onDown: (down: boolean) => void }) {
       term.dispose();
     };
   }, [x.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  const key = (k: Typed) => () => type.current(k);
   return (
-    <div className={cn("relative min-h-0 flex-1 px-3 pb-3", !own && "overflow-auto")}>
-      <div ref={box} className={own ? "h-full w-full" : "h-max min-h-full w-max min-w-full"} />
-    </div>
+    <>
+      {/* Its box by the window's edges, not by what is in it: what it holds never sizes it.
+          xterm.js paints its scroller black under the page's paper, which showed as a hairline
+          round it where the window's width is no whole pixel: none. No scrollbar under a finger. */}
+      <div className={cn("relative min-h-0 flex-1", own ? "overflow-hidden" : "mx-3 mb-3 overflow-auto")}>
+        <div ref={box} className={cn("[&_.xterm-viewport]:bg-transparent! pointer-coarse:[&_.scrollbar]:hidden!", own ? "absolute inset-x-3 top-0 bottom-3 touch-none" : "h-max min-h-full w-max min-w-full touch-pan-x")} />
+      </div>
+      {touch && (
+        <div className="flex shrink-0 gap-1 px-3 pb-3">
+          <RowKey label="Esc" off={!!x.ended} down={key("\x1b")}>Esc</RowKey>
+          <RowKey label="Tab" off={!!x.ended} down={key("\t")}>Tab</RowKey>
+          <RowKey label="Ctrl" off={!!x.ended} on={ctrl} down={() => setCtrl((v) => !v)}>Ctrl</RowKey>
+          <RowKey label={t("tty.left")} off={!!x.ended} repeat down={key(ARROW("D"))}><ArrowLeft size={16} /></RowKey>
+          <RowKey label={t("tty.down")} off={!!x.ended} repeat down={key(ARROW("B"))}><ArrowDown size={16} /></RowKey>
+          <RowKey label={t("tty.up")} off={!!x.ended} repeat down={key(ARROW("A"))}><ArrowUp size={16} /></RowKey>
+          <RowKey label={t("tty.right")} off={!!x.ended} repeat down={key(ARROW("C"))}><ArrowRight size={16} /></RowKey>
+        </div>
+      )}
+    </>
   );
 }

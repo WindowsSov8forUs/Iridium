@@ -2,8 +2,10 @@ package link
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -46,6 +48,19 @@ type Local interface {
 	// Answer answers the ask that is message seq of channel here, as user (its ID and name at
 	// B) of app may here: by this Iridium's own rules of who answers what.
 	Answer(ctx context.Context, app, here string, seq int64, user, name string, ans api.CardAnswer) error
+	// Origin is this Iridium's own address as others reach it ("" none). Back makes B (app here,
+	// from before, or name) an app with a TOKEN of its own here, logins approved as its logins:
+	// the app and that TOKEN, for B to link back with.
+	Origin() string
+	Back(app, name string, logins []api.PairLogin) (id, token string, err error)
+	// Face is this Iridium's own face, an image (nil none set); OfferFace, the face of what o
+	// offers (its role's; nil none).
+	Face() []byte
+	OfferFace(o Offer) []byte
+	// PeerFace gives app, B as an app here, B's own face; UserFace gives user (its ID at B), a
+	// login of app here, the face it has at B.
+	PeerFace(app string, img []byte) error
+	UserFace(app, user string, img []byte) error
 	// Follow tells f each message of a channel here from after sn on, as it begins, changes and
 	// is said, till ctx ends.
 	Follow(ctx context.Context, sn int64, f func(Said))
@@ -100,8 +115,10 @@ type Manager struct {
 
 	mu     sync.Mutex
 	links  []Link
-	status map[string]*status // by link: how it stands now (not kept)
-	run    map[string]func()  // by link: stops its runner
+	status map[string]*status   // by link: how it stands now (not kept)
+	faces  map[string]string    // by link and whose: the face last carried over (its hash; not kept)
+	faceAt map[string]time.Time // by link and user of B: when B was last asked for its face
+	run    map[string]func()    // by link: stops its runner
 	ctx    context.Context
 	stop   context.CancelFunc
 	wg     sync.WaitGroup
@@ -131,7 +148,7 @@ func New(path string, local Local, logf func(string, ...any)) (*Manager, error) 
 		logf = log.Printf
 	}
 	ls, err := load(path)
-	m := &Manager{path: path, local: local, logf: logf, links: ls, status: map[string]*status{}, run: map[string]func(){},
+	m := &Manager{path: path, local: local, logf: logf, links: ls, status: map[string]*status{}, faces: map[string]string{}, faceAt: map[string]time.Time{}, run: map[string]func(){},
 		hc: &http.Client{Timeout: 30 * time.Second}}
 	return m, err
 }
@@ -322,6 +339,7 @@ func (m *Manager) dial(ctx context.Context, id string) {
 	}
 	wait := time.Second
 	for ctx.Err() == nil {
+		m.backOwed(ctx, id)
 		up, err := m.stream(ctx, id)
 		if ctx.Err() != nil {
 			break
@@ -422,7 +440,7 @@ func (m *Manager) paired(ctx context.Context, id string) bool {
 // pairAsk asks B to pair l: what B answers kept (the request and its code), or that it refused.
 // An error: B not reached, or busy (asked again).
 func (m *Manager) pairAsk(ctx context.Context, l Link) error {
-	req := api.PairRequest{Name: l.As, Type: "iridium", Program: "Iridium"}
+	req := api.PairRequest{Name: l.As, Type: "iridium", Program: "Iridium", Back: m.local.Origin()}
 	for _, o := range l.Offered {
 		req.Logins = append(req.Logins, api.PairLogin{ID: o.Login, Name: o.Login})
 	}
@@ -460,7 +478,7 @@ func (m *Manager) pairAfter(ctx context.Context, l Link) error {
 		if st.Token == "" {
 			return errors.New("B allowed the pairing and gave no TOKEN")
 		}
-		m.change(l.ID, true, func(l *Link) { l.Token, l.Pair = st.Token, nil })
+		m.change(l.ID, true, func(l *Link) { l.Token, l.Pair, l.Back = st.Token, nil, st.Back })
 		m.changed()
 		if m.OnTokens != nil {
 			m.OnTokens()
@@ -559,6 +577,7 @@ func (m *Manager) stream(ctx context.Context, id string) (up bool, err error) {
 				return
 			case <-ask:
 				m.askLogins(sctx, id)
+				m.showFaces(sctx, id, true)
 				last = time.Now()
 			case <-t.C:
 				if send(sctx, ws, satori.OpPing, struct{}{}) != nil {
@@ -567,6 +586,7 @@ func (m *Manager) stream(ctx context.Context, id string) (up bool, err error) {
 				}
 				if time.Since(last) >= AskAgain && m.waiting(id) {
 					m.askLogins(sctx, id)
+					m.showFaces(sctx, id, false)
 					last = time.Now()
 				}
 			}
@@ -674,6 +694,7 @@ func (m *Manager) heard(ctx context.Context, id string, ev satori.Event, own map
 	}
 	text := FromB(ev.Message.Content, login, m.local.Nick(here))
 	if strings.TrimSpace(text) != "" {
+		m.userFace(ctx, l, login, app, ev.User.ID)
 		name := ev.User.Name
 		if name == "" {
 			name = ev.User.ID
@@ -792,6 +813,253 @@ func (m *Manager) askLogins(ctx context.Context, id string) {
 		}
 		m.state(id, func(st *status) { st.logins[o.Login] = state })
 	}
+}
+
+// backOwed hands B the TOKEN it links back with, where link id's pairing was allowed with logins
+// B offers here in turn (docs/link.md "双向"): B is made an app here with a TOKEN, those logins
+// approved, and told it over this link's own TOKEN. B not reached: owed still, tried at the next
+// dial; B refusing it (it forgot what it offered: restarted since): not owed any more.
+func (m *Manager) backOwed(ctx context.Context, id string) {
+	l, ok := m.get(id)
+	if !ok || len(l.Back) == 0 || l.Token == "" {
+		return
+	}
+	app, tok, err := m.local.Back(l.App, l.Name, l.Back)
+	if err != nil {
+		m.logf("link %s: B as an app with a TOKEN here: %v", id, err)
+		return
+	}
+	if app != l.App {
+		m.change(id, true, func(l *Link) { l.App = app })
+	}
+	ctx, cancel := context.WithTimeout(ctx, time.Minute)
+	defer cancel()
+	body, _ := json.Marshal(map[string]string{"token": tok})
+	err = m.sendB(ctx, l, http.MethodPost, "/v1/internal/pair/back", "application/json", body)
+	var e *apiError
+	if err != nil && !(errors.As(err, &e) && e.Status >= 400 && e.Status < 500) {
+		m.logf("link %s: B's TOKEN here not handed over yet: %v", id, err)
+		return
+	}
+	if err != nil {
+		m.logf("link %s: B did not take its TOKEN here: %v", id, err)
+	} else {
+		m.logf("link %s: B links back as %d logins", id, len(l.Back))
+	}
+	m.change(id, true, func(l *Link) { l.Back = nil })
+	m.changed()
+}
+
+// ---- faces ----
+
+// A link carries faces both ways (kumo, 2026-12-05): this Iridium's own face is its app's at B,
+// and an offered role's face its login's there; B's own face is its app's here, and the face of
+// one who speaks at B that login's here. Each is carried once, and again when it changes.
+
+// faceNew: img is not what was last carried over as key (and is from now on).
+func (m *Manager) faceNew(key string, img []byte) bool {
+	sum := sha256.Sum256(img)
+	h := hex.EncodeToString(sum[:8])
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.faces[key] == h {
+		return false
+	}
+	m.faces[key] = h
+	return true
+}
+
+// faceLost: key was not carried over after all (tried again the next time).
+func (m *Manager) faceLost(key string) {
+	m.mu.Lock()
+	delete(m.faces, key)
+	m.mu.Unlock()
+}
+
+// PeerOf is the app here that the Iridium is whose channel is mirrored as channel here ("" here
+// is no mirror): what that Iridium, linked back, is not to hear again (it would mirror its own
+// channel's mirror, and so on).
+func (m *Manager) PeerOf(here string) string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, l := range m.links {
+		if l.App != "" && slices.ContainsFunc(l.Mirrors, func(x Mirror) bool { return x.Here == here }) {
+			return l.App
+		}
+	}
+	return ""
+}
+
+// Faces carries this Iridium's faces over the links that are up again: one of them changed.
+func (m *Manager) Faces() {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.stop == nil || m.ctx.Err() != nil {
+		return
+	}
+	for id, st := range m.status {
+		if st.connected {
+			m.wg.Go(func() { m.showFaces(m.ctx, id, false) })
+		}
+	}
+}
+
+// showFaces carries over what link id's stream being up lets it: this Iridium's face and its
+// approved logins' to B, and (peer) B's own face to its app here.
+func (m *Manager) showFaces(ctx context.Context, id string, peer bool) {
+	l, ok := m.get(id)
+	if !ok || l.Token == "" {
+		return
+	}
+	ctx, cancel := context.WithTimeout(ctx, time.Minute)
+	defer cancel()
+	if img := m.local.Face(); len(img) > 0 && m.faceNew(id+" own", img) {
+		body, _ := json.Marshal(map[string]string{"avatar": base64.StdEncoding.EncodeToString(img)})
+		if err := m.put(ctx, l, "/v1/internal/me/profile", "application/json", body); err != nil {
+			m.faceLost(id + " own")
+			m.logf("link %s: this Iridium's face at B: %v", id, err)
+		}
+	}
+	for _, o := range l.Offered {
+		m.mu.Lock()
+		st := m.status[id]
+		approved := st != nil && st.logins[o.Login] == "ok"
+		m.mu.Unlock()
+		img := m.local.OfferFace(o)
+		key := id + " login " + o.Login
+		if !approved || len(img) == 0 || !m.faceNew(key, img) {
+			continue
+		}
+		if err := m.put(ctx, l, "/v1/internal/me/logins/"+url.PathEscape(o.Login)+"/avatar", http.DetectContentType(img), img); err != nil {
+			m.faceLost(key)
+			m.logf("link %s: %s's face at B: %v", id, o.Login, err)
+		}
+	}
+	if !peer {
+		return
+	}
+	// B's own, which it gives anyone (a server's face); none set there, none here.
+	img, err := m.image(ctx, l, "/v1/internal/face")
+	if err != nil || len(img) == 0 || !m.faceNew(id+" peer", img) {
+		return
+	}
+	app, err := m.local.Peer(l.App, l.Name)
+	if err == nil {
+		if app != l.App {
+			m.change(id, true, func(l *Link) { l.App = app })
+		}
+		err = m.local.PeerFace(app, img)
+	}
+	if err != nil {
+		m.faceLost(id + " peer")
+		m.logf("link %s: B's face here: %v", id, err)
+	}
+}
+
+// faceAgain: how long the face of one who speaks at B is taken as it was, before B is asked again.
+const faceAgain = time.Hour
+
+// userFace gives user, one who spoke at B as login hears it, the face it has there (B's user.get:
+// its address there, with its version in it) as that login's of app here: asked once, and again
+// an hour on; taken over when its address is another.
+func (m *Manager) userFace(ctx context.Context, l Link, login, app, user string) {
+	key := l.ID + " user " + user
+	m.mu.Lock()
+	at, asked := m.faceAt[key]
+	if !asked || time.Since(at) >= faceAgain {
+		m.faceAt[key] = time.Now()
+	}
+	m.mu.Unlock()
+	if asked && time.Since(at) < faceAgain {
+		return
+	}
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	var u satori.User
+	if err := m.call(ctx, l, login, "user.get", map[string]any{"user_id": user}, &u); err != nil || u.Avatar == "" {
+		return
+	}
+	if !m.faceNew(key, []byte(u.Avatar)) {
+		return
+	}
+	img, err := m.image(ctx, l, u.Avatar)
+	if err == nil && len(img) > 0 {
+		err = m.local.UserFace(app, user, img)
+	}
+	if err != nil {
+		m.faceLost(key)
+		m.logf("link %s: %s's face here: %v", l.ID, user, err)
+	}
+}
+
+// maxFace is the most of an image taken from B.
+const maxFace = 4 << 20
+
+// image is the image at ref of B: a path there (asked with the TOKEN), or a data: URL. An
+// address elsewhere is not asked: B names only what is its own. None there: nil.
+func (m *Manager) image(ctx context.Context, l Link, ref string) ([]byte, error) {
+	if rest, ok := strings.CutPrefix(ref, "data:"); ok {
+		head, data, _ := strings.Cut(rest, ",")
+		if !strings.HasSuffix(head, ";base64") || len(data) > maxFace*4/3+4 {
+			return nil, errors.New("a data: URL not an image in base64")
+		}
+		return base64.StdEncoding.DecodeString(data)
+	}
+	if !strings.HasPrefix(ref, "/") || strings.HasPrefix(ref, "//") {
+		return nil, errors.New("not an address of B's own")
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, l.URL+ref, nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Authorization", "Bearer "+l.Token)
+	resp, err := m.hc.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusNotFound {
+		return nil, nil
+	}
+	if resp.StatusCode != http.StatusOK {
+		return nil, &apiError{Status: resp.StatusCode}
+	}
+	img, err := io.ReadAll(io.LimitReader(resp.Body, maxFace+1))
+	if err == nil && len(img) > maxFace {
+		err = errors.New("too large")
+	}
+	return img, err
+}
+
+// put sends body to path of B as link l's app.
+func (m *Manager) put(ctx context.Context, l Link, path, ct string, body []byte) error {
+	return m.sendB(ctx, l, http.MethodPut, path, ct, body)
+}
+
+// sendB sends body to path of B as link l's app, by method.
+func (m *Manager) sendB(ctx context.Context, l Link, method, path, ct string, body []byte) error {
+	req, err := http.NewRequestWithContext(ctx, method, l.URL+path, bytes.NewReader(body))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", ct)
+	req.Header.Set("Authorization", "Bearer "+l.Token)
+	resp, err := m.hc.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<16))
+	if resp.StatusCode/100 != 2 {
+		var e struct {
+			Code    string `json:"code"`
+			Error   string `json:"error"`
+			Message string `json:"message"`
+		}
+		_ = json.Unmarshal(raw, &e)
+		return &apiError{Status: resp.StatusCode, Code: cmp.Or(e.Code, e.Error), Msg: e.Message}
+	}
+	return nil
 }
 
 // apiError is a refusal by B.

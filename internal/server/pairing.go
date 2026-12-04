@@ -20,6 +20,7 @@ import (
 	"github.com/kumoSleeping/iridium/internal/api"
 	"github.com/kumoSleeping/iridium/internal/gate"
 	"github.com/kumoSleeping/iridium/internal/joinscript"
+	serverlink "github.com/kumoSleeping/iridium/internal/link"
 	"github.com/kumoSleeping/iridium/internal/satori"
 )
 
@@ -40,6 +41,16 @@ const (
 type pairs struct {
 	mu   sync.Mutex
 	reqs map[string]*pairReq // by request
+	// backs: by app (another Iridium, allowed): where it is and what this Iridium offers there
+	// in turn, till it hands over the TOKEN to link back with (pairBack).
+	backs map[string]pairBack
+}
+
+// pairBack is what an allowed Iridium is owed a link back by: its address, what is offered there.
+type pairBack struct {
+	url     string
+	offered []api.ServerLinkOffer
+	at      time.Time
 }
 
 type pairReq struct {
@@ -49,10 +60,11 @@ type pairReq struct {
 	token  string // once allowed, till the app takes it
 	login  string // once allowed, the ID of the login it was given
 	taken  bool
-	direct bool // paired by a join code (joincode.go): no need was asked, allowed from the first
+	direct bool            // paired by a join code (joincode.go): no need was asked, allowed from the first
+	back   []api.PairLogin // once allowed, the logins this Iridium offers the asker in turn
 }
 
-func newPairs() *pairs { return &pairs{reqs: map[string]*pairReq{}} }
+func newPairs() *pairs { return &pairs{reqs: map[string]*pairReq{}, backs: map[string]pairBack{}} }
 
 // openPath reports whether r is a pairing request, Satori's event stream (its IDENTIFY carries the
 // TOKEN), or the app's icons and manifest: the gate lets these through without a login. A browser
@@ -79,6 +91,7 @@ func openPath(r *http.Request) bool {
 
 func (s *Server) pairRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /v1/internal/pair", s.pairAsk)
+	mux.HandleFunc("POST /v1/internal/pair/back", s.pairBack)
 	mux.HandleFunc("GET /v1/internal/pair/{request}", s.pairState)
 	mux.HandleFunc("POST /v1/internal/computers/code", s.joinCodeMake)
 	for _, p := range joinscript.Paths {
@@ -189,7 +202,7 @@ func (s *Server) pairState(w http.ResponseWriter, r *http.Request) {
 	case st.State == "denied":
 		out.Status = "denied"
 	case st.State == "allowed" && q.token != "":
-		out.Status, out.Token, out.Login = "allowed", q.token, q.login
+		out.Status, out.Token, out.Login, out.Back = "allowed", q.token, q.login, q.back
 		q.token, q.taken = "", true
 	case st.State == "allowed":
 		out.Status = "expired"
@@ -204,6 +217,93 @@ func (s *Server) prunePairsLocked(now time.Time) {
 			delete(s.pairs.reqs, id)
 		}
 	}
+	for app, b := range s.pairs.backs {
+		if now.Sub(b.at) > NeedTTL {
+			delete(s.pairs.backs, app)
+		}
+	}
+}
+
+// backOffer is what answer a to pairing need nd has this Iridium offer the asker in turn, as a
+// link's offers are checked: none (nil) where it is no Iridium, said no address, or none is given.
+func (s *Server) backOffer(nd api.Need, a api.NeedAnswer) (serverlink.Link, bool, error) {
+	if nd.Pair == nil || nd.Pair.Type != linkAppType || nd.Pair.Back == "" || len(a.Offered) == 0 {
+		return serverlink.Link{}, false, nil
+	}
+	l, err := serverlink.Check(serverlink.NewLink{URL: nd.Pair.Back, Token: "-", Offered: a.Offered})
+	if err == nil {
+		err = s.checkOffers(l.Offered)
+	}
+	return l, err == nil, err
+}
+
+// pairBacked keeps what an allowed Iridium, app here from now, is owed a link back by, and has
+// its request say the logins: it hands over a TOKEN for them (pairBack).
+func (s *Server) pairBacked(nd api.Need, a api.NeedAnswer, app string) {
+	l, ok, _ := s.backOffer(nd, a)
+	if !ok {
+		return
+	}
+	b := pairBack{url: l.URL, at: time.Now()}
+	var logins []api.PairLogin
+	for _, o := range l.Offered {
+		b.offered = append(b.offered, api.ServerLinkOffer{Login: o.Login, Role: o.Role, Agent: o.Agent, Cwd: o.Cwd})
+		logins = append(logins, api.PairLogin{ID: o.Login, Name: o.Login})
+	}
+	ps := s.pairs
+	ps.mu.Lock()
+	defer ps.mu.Unlock()
+	ps.backs[app] = b
+	for _, q := range ps.reqs {
+		if q.need == nd.ID {
+			q.back = logins
+		}
+	}
+}
+
+// pairBack: an Iridium allowed here hands over the TOKEN this one links back to it with (POST
+// /v1/internal/pair/back {token}, by its own TOKEN here): the link is made, to the address its
+// pairing said, offering what the person who allowed it chose. A link there was to it is replaced.
+func (s *Server) pairBack(w http.ResponseWriter, r *http.Request) {
+	c := callerOf(r)
+	info, ok := s.gate().Endpoint(c.App)
+	if c.agent || c.Host() || !ok || info.Kind != gate.KindChannel || info.Type != linkAppType {
+		forbid(w, errors.New("another Iridium's own TOKEN only"))
+		return
+	}
+	var req struct {
+		Token string `json:"token"`
+	}
+	if !readJSON(w, r, &req) {
+		return
+	}
+	ps := s.pairs
+	ps.mu.Lock()
+	s.prunePairsLocked(time.Now())
+	b, owed := ps.backs[info.ID]
+	delete(ps.backs, info.ID)
+	ps.mu.Unlock()
+	if !owed || strings.TrimSpace(req.Token) == "" {
+		refuse(w, http.StatusUnprocessableEntity, "no_link_back", "nothing is offered to this Iridium in turn (or not any more)")
+		return
+	}
+	l, err := serverlink.Check(serverlink.NewLink{Name: info.Name, URL: b.url, Token: req.Token, Offered: b.offered})
+	if err != nil {
+		refuse(w, http.StatusBadRequest, "bad_request", err.Error())
+		return
+	}
+	l.App = info.ID
+	for _, old := range s.links.List() {
+		if old.App == info.ID {
+			_ = s.links.Remove(old.ID)
+		}
+	}
+	if _, err := s.links.Add(l); err != nil {
+		s.error(w, err)
+		return
+	}
+	s.logf("server: linked back to %s (%s) as %d logins", info.Name, l.URL, len(l.Offered))
+	reply(w, http.StatusOK, map[string]any{"ok": true})
 }
 
 // pairToken keeps tok and the login's ID for the request of pairing need nd.
@@ -230,6 +330,15 @@ func (s *Server) checkPairAnswer(w http.ResponseWriter, nd api.Need, a api.NeedA
 	}
 	if _, err := s.gate().CheckName(cmp.Or(a.Name, nd.Name)); err != nil {
 		s.gateDone(w, err)
+		return false
+	}
+	return true
+}
+
+// checkBackOffer checks what an answer offers the asker in turn, before it is taken.
+func (s *Server) checkBackOffer(w http.ResponseWriter, nd api.Need, a api.NeedAnswer) bool {
+	if _, _, err := s.backOffer(nd, a); err != nil {
+		refuse(w, http.StatusBadRequest, "bad_request", err.Error())
 		return false
 	}
 	return true
@@ -371,6 +480,10 @@ func cleanPair(m api.PairRequest) api.PairRequest {
 		m.Shell = &on
 	}
 	m.JoinCode = truncRunes(strings.TrimSpace(m.JoinCode), 64)
+	m.Back = truncRunes(strings.TrimSpace(m.Back), 512)
+	if m.OS != "" || m.Type != linkAppType {
+		m.Back = ""
+	}
 	m.NoShell, m.AgentShell = false, false
 	m.OnHost, m.HostHome = false, false // Iridium's to say (pairAsk)
 	// What agents an older one says it has: not taken, a computer is its files and command lines

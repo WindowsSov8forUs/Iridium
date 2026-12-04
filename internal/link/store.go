@@ -81,6 +81,8 @@ type Link struct {
 	Local   int64    `json:"local,omitempty"`
 	App     string   `json:"app,omitempty"`
 	Mirrors []Mirror `json:"mirrors,omitempty"`
+	// Back: the logins B offers here in turn, for which B is still owed its TOKEN here.
+	Back []api.PairLogin `json:"back,omitempty"`
 }
 
 // View is a link as a route gives it: never its TOKEN. OfferState, an offer and how its login
