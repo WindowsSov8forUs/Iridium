@@ -1,0 +1,762 @@
+package store
+
+import (
+	"database/sql"
+	"encoding/json"
+	"fmt"
+	"hash/fnv"
+	"os"
+	"regexp"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/kumoSleeping/iridium/internal/search"
+)
+
+// The sessions that are their own channel (docs/relay.md "旧会话"): a session started before
+// 2026-12-05 is spoken to in the channel of its own id. Since then an agent is a member of a
+// channel that is no session's, and a session's own channel only keeps its record. moveOwn makes
+// the old ones as the new: for each a channel of a new id, with what was said to the session and
+// by it, the session its member.
+//
+// This version only rehearses it (RehearseOwn): on a copy of the database, which is then looked
+// over and told of (OwnReport). The database itself is not written.
+
+// OwnInfo is what the sessions know of a session that the database does not: the name it goes
+// by where nobody named it, the folder it runs in and the computer.
+type OwnInfo struct {
+	Name, Cwd, Machine string
+}
+
+// OwnDefaults are the rows a channel nobody changed has (channel.Service.Members), as written:
+// Everyone the member everyone is, PersonRow a person's subscriptions, AgentOn the agent's.
+type OwnDefaults struct {
+	Everyone, PersonRow, AgentOn string
+}
+
+// OwnMoved is one session moved: the channel made for it; Moved the messages that are the
+// channel's now as they were (people's, Iridium's, other agents'), Copied its agent's own (a copy
+// in the channel, the session's marked as said there), Kept its agent's words said in another
+// channel, which stay; Named: it had a name of its own.
+type OwnMoved struct {
+	Session string `json:"session"`
+	Channel string `json:"channel"`
+	Moved   int    `json:"moved"`
+	Copied  int    `json:"copied"`
+	Kept    int    `json:"kept"`
+	Named   bool   `json:"named"`
+}
+
+// OwnReport is what a rehearsal found. Copy: the file the copy is. Skipped: the channels looked
+// at and left, by why. Rows: how many rows each table has more (or fewer) than before. Named:
+// "table.column", the rows that still name a moved session by its id after it (where the session
+// is meant, they are right to; where its channel was, they are what the move misses). Failed: the
+// checks that did not hold; none: every message of every moved session is in its channel under
+// the number it had, as it was.
+type OwnReport struct {
+	Copy    string         `json:"copy"`
+	Ms      int64          `json:"ms"`
+	Moved   []OwnMoved     `json:"moved"`
+	Skipped map[string]int `json:"skipped"`
+	Rows    map[string]int `json:"rows"`
+	Named   map[string]int `json:"named"`
+	Failed  []string       `json:"failed"`
+}
+
+// ownKey is where the channel a session was moved to is kept: once moved, not moved again, and
+// what named the session as a channel is led to it.
+func ownKey(session string) string { return "own:" + session }
+
+// OwnChannel is the channel session's conversation was moved to; "": it was not moved.
+func (s *Store) OwnChannel(session string) string { return s.Kept(ownKey(session)) }
+
+// RehearseOwn copies the database to dst (0600, in place of what is there), moves every session
+// that is its own channel to a channel of a new id (newID) in the copy, and tells what it found.
+// info is asked for what the database does not say of a session.
+func (s *Store) RehearseOwn(dst string, d OwnDefaults, newID func() string, info func(session string) OwnInfo) (OwnReport, error) {
+	began := time.Now()
+	rep := OwnReport{Copy: dst}
+	for _, p := range []string{dst, dst + "-wal", dst + "-shm"} {
+		if err := os.Remove(p); err != nil && !os.IsNotExist(err) {
+			return rep, err
+		}
+	}
+	// An empty file of the owner's alone first: VACUUM INTO takes one, and keeps its mode.
+	f, err := os.OpenFile(dst, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	if err != nil {
+		return rep, err
+	}
+	f.Close()
+	if _, err := s.db.Exec(`VACUUM INTO ?`, dst); err != nil {
+		os.Remove(dst)
+		return rep, err
+	}
+	db, err := sql.Open("sqlite", "file:"+dst+"?_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)&_txlock=immediate")
+	if err != nil {
+		return rep, err
+	}
+	defer db.Close()
+	tx, err := db.Begin()
+	if err != nil {
+		return rep, err
+	}
+	defer tx.Rollback()
+	if err := moveOwn(tx, &rep, d, newID, info); err != nil {
+		return rep, err
+	}
+	if err := tx.Commit(); err != nil {
+		return rep, err
+	}
+	rep.Ms = time.Since(began).Milliseconds()
+	return rep, nil
+}
+
+// ownTables are the tables that name a channel in a column of theirs, where a moved session's
+// id is its channel's from then on.
+var ownTables = []struct{ table, column string }{
+	{"channel_reactions", "channel"}, {"channel_recalls", "channel"}, {"channel_reads", "channel"},
+	{"channel_ats", "channel"}, {"channel_scripts", "channel"}, {"script_runs", "channel"},
+	{"favorites", "channel"}, {"login_channels", "channel"}, {"memories", "channel"},
+	{"usage", "channel"}, {"injections", "channel"}, {"profile_told", "channel"},
+	{"channel_messages", "said_in"},
+	// What the list keeps of a row: the row is the channel's.
+	{"names", "session"}, {"pins", "session"}, {"assignments", "session"}, {"session_colors", "session"},
+	{"session_order", "session"}, {"session_at", "session"}, {"public_links", "session"},
+	// A plugin's chat bound to it: bound to where it is spoken to.
+	{"chat_pointers", "session"}, {"chat_seen", "session"},
+}
+
+// moveOwn moves every session that is its own channel, in tx, and fills rep.
+func moveOwn(tx *sql.Tx, rep *OwnReport, d OwnDefaults, newID func() string, info func(string) OwnInfo) error {
+	rep.Skipped, rep.Rows, rep.Named = map[string]int{}, map[string]int{}, map[string]int{}
+	before, err := tableRows(tx)
+	if err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`CREATE TEMP TABLE own_map (session TEXT PRIMARY KEY, channel TEXT NOT NULL)`); err != nil {
+		return err
+	}
+	defer tx.Exec(`DROP TABLE IF EXISTS own_map`)
+	ids, err := ownCandidates(tx)
+	if err != nil {
+		return err
+	}
+	for _, id := range ids {
+		why, err := ownSkip(tx, id)
+		if err != nil {
+			return err
+		}
+		if why != "" {
+			rep.Skipped[why]++
+			continue
+		}
+		var i OwnInfo
+		if info != nil {
+			i = info(id)
+		}
+		m, sum, err := moveOne(tx, id, newID(), i, d)
+		if err != nil {
+			return fmt.Errorf("session %s: %w", id, err)
+		}
+		rep.Moved = append(rep.Moved, m)
+		if err := checkOne(tx, m, sum, rep); err != nil {
+			return err
+		}
+	}
+	if err := moveRest(tx); err != nil {
+		return err
+	}
+	after, err := tableRows(tx)
+	if err != nil {
+		return err
+	}
+	for t, n := range after {
+		if n != before[t] {
+			rep.Rows[t] = n - before[t]
+		}
+	}
+	return ownNamed(tx, rep)
+}
+
+// ownCandidates are the channels that are no channel of their own and have something: a message,
+// or their session's agent as a member written down.
+func ownCandidates(tx *sql.Tx) ([]string, error) {
+	return strs(tx, `SELECT channel FROM (
+			SELECT DISTINCT channel FROM channel_messages
+			UNION SELECT channel FROM channel_members WHERE member = 'agent:' || channel)
+		WHERE channel NOT IN (SELECT id FROM channels) ORDER BY channel`)
+}
+
+// ownSkip is why channel id is left as it is; "": it is a session's own with a conversation in
+// it, to be moved.
+func ownSkip(tx *sql.Tx, id string) (string, error) {
+	var done, session, said, people, shown int
+	var spawned sql.NullString
+	err := tx.QueryRow(`SELECT
+			EXISTS (SELECT 1 FROM meta WHERE key = ?2 AND value != ''),
+			EXISTS (SELECT 1 FROM channel_members WHERE channel = ?1 AND member = ?3)
+				OR EXISTS (SELECT 1 FROM channel_messages WHERE channel = ?1 AND author = ?3),
+			EXISTS (SELECT 1 FROM channel_messages WHERE channel = ?1 AND gone = 0 AND said_in = ''),
+			EXISTS (SELECT 1 FROM channel_messages WHERE channel = ?1 AND gone = 0 AND kind = 'user'),
+			(SELECT COUNT(*) FROM shown WHERE session = ?1),
+			(SELECT value FROM meta WHERE key = ?4)`,
+		id, ownKey(id), AgentMember(id), "spawned:"+id).Scan(&done, &session, &said, &people, &shown, &spawned)
+	if err != nil {
+		return "", err
+	}
+	switch {
+	case done == 1:
+		return "moved before", nil
+	case session == 0:
+		return "no session's (its agent neither a member nor an author in it)", nil
+	case said == 0:
+		return "nothing said in it", nil
+	}
+	// Started for a channel and still in it, nobody having spoken in its own: a member, whose own
+	// channel is its record already.
+	var sp struct {
+		Channel string `json:"channel"`
+	}
+	if spawned.Valid && json.Unmarshal([]byte(spawned.String), &sp) == nil && sp.Channel != "" && sp.Channel != id && people == 0 {
+		var in int
+		if err := tx.QueryRow(`SELECT EXISTS (SELECT 1 FROM channel_members WHERE channel = ? AND member = ?)`, sp.Channel, AgentMember(id)).Scan(&in); err != nil {
+			return "", err
+		}
+		if in == 1 {
+			return "a channel's member already", nil
+		}
+	}
+	return "", nil
+}
+
+// ownRow is a message of a session's own channel as moveOne reads it.
+type ownRow struct {
+	rowid, seq                          int64
+	author, name, kind, text, data, ref string
+	origin                              string
+	hop, at, edited                     int64
+	gone                                bool
+	saidIn                              string
+}
+
+// sumOf is what a message is to the check: its number, who said it, its kind, its words, when,
+// whether it is gone.
+func sumOf(r ownRow) uint64 {
+	h := fnv.New64a()
+	fmt.Fprintf(h, "%d\x00%s\x00%s\x00%s\x00%d\x00%t", r.seq, r.author, r.kind, r.text, r.at, r.gone)
+	return h.Sum64()
+}
+
+// moveOne moves session's conversation to channel ch, made for it. sum: its messages that are
+// the channel's after it, summed (sumOf), for checkOne.
+func moveOne(tx *sql.Tx, session, ch string, info OwnInfo, d OwnDefaults) (OwnMoved, uint64, error) {
+	m := OwnMoved{Session: session, Channel: ch}
+	agent := AgentMember(session)
+	var name, creator sql.NullString
+	var created, last, joined sql.NullInt64
+	var triggers sql.NullString
+	var members int
+	if err := tx.QueryRow(`SELECT
+			(SELECT name FROM names WHERE session = ?1),
+			(SELECT terminal FROM openers WHERE session = ?1),
+			(SELECT MIN(at) FROM channel_messages WHERE channel = ?1),
+			(SELECT MAX(seq) FROM channel_messages WHERE channel = ?1),
+			(SELECT triggers FROM channel_members WHERE channel = ?1 AND member = ?2),
+			(SELECT joined_at FROM channel_members WHERE channel = ?1 AND member = ?2),
+			(SELECT COUNT(*) FROM channel_members WHERE channel = ?1)`, session, agent).
+		Scan(&name, &creator, &created, &last, &triggers, &joined, &members); err != nil {
+		return m, 0, err
+	}
+	m.Named = name.String != ""
+	if !created.Valid {
+		created.Int64 = now()
+	}
+	if _, err := tx.Exec(`INSERT INTO channels (id, name, cwd, machine, creator, created_at) VALUES (?, ?, ?, ?, ?, ?)`,
+		ch, firstOf(name.String, info.Name), info.Cwd, info.Machine, creator.String, created.Int64); err != nil {
+		return m, 0, err
+	}
+	// Its members: the people as they are in the session's own (a copy: its own keeps its rows,
+	// as a member's own has them), the other agents moved, and the session itself, which says
+	// what it writes there (SendIR) and wakes on what it woke on.
+	if members == 0 {
+		if _, err := tx.Exec(`INSERT INTO channel_members (channel, member, triggers, send, seen, joined_at) VALUES (?, ?, ?, '', 0, ?)`,
+			ch, d.Everyone, d.PersonRow, created.Int64); err != nil {
+			return m, 0, err
+		}
+	}
+	for _, q := range []string{
+		`INSERT INTO channel_members (channel, member, triggers, send, seen, joined_at)
+			SELECT ?2, member, triggers, send, seen, joined_at FROM channel_members WHERE channel = ?1 AND member NOT LIKE 'agent:%' ORDER BY joined_at, rowid`,
+		`UPDATE channel_members SET channel = ?2 WHERE channel = ?1 AND member LIKE 'agent:%' AND member != ?3`,
+	} {
+		if _, err := tx.Exec(q, session, ch, agent); err != nil {
+			return m, 0, err
+		}
+	}
+	if !triggers.Valid {
+		triggers.String = d.AgentOn
+	}
+	if !joined.Valid {
+		joined.Int64 = created.Int64
+	}
+	if _, err := tx.Exec(`INSERT INTO channel_members (channel, member, triggers, send, seen, joined_at) VALUES (?, ?, ?, ?, ?, ?)`,
+		ch, agent, triggers.String, SendIR, last.Int64, joined.Int64); err != nil {
+		return m, 0, err
+	}
+
+	rows, err := tx.Query(`SELECT rowid, seq, author, name, kind, text, data, ref, origin, hop, at, edited_at, gone, said_in
+		FROM channel_messages WHERE channel = ? ORDER BY seq`, session)
+	if err != nil {
+		return m, 0, err
+	}
+	var all []ownRow
+	for rows.Next() {
+		var r ownRow
+		if err := rows.Scan(&r.rowid, &r.seq, &r.author, &r.name, &r.kind, &r.text, &r.data, &r.ref, &r.origin, &r.hop, &r.at, &r.edited, &r.gone, &r.saidIn); err != nil {
+			rows.Close()
+			return m, 0, err
+		}
+		all = append(all, r)
+	}
+	if err := rows.Close(); err != nil {
+		return m, 0, err
+	}
+	var sum uint64
+	// from: where in the agent's record what led to its words began: past the last words of the
+	// turn before (Data.From of what an agent says in a channel).
+	var from int64
+	for _, r := range all {
+		switch {
+		case r.author != agent:
+			// A person's, Iridium's, another agent's: the channel's, the row itself (its place in
+			// the search index with it). A person's words name no record: they are no session's.
+			data := r.data
+			if r.kind == "user" {
+				data = withoutRecord(data, session)
+			}
+			if _, err := tx.Exec(`UPDATE channel_messages SET channel = ?, data = ? WHERE rowid = ?`, ch, data, r.rowid); err != nil {
+				return m, 0, err
+			}
+			m.Moved++
+		case r.saidIn != "":
+			// Said in another channel: that channel's, and its own keeps the copy.
+			m.Kept++
+			continue
+		default:
+			// The agent's own: a copy in the channel under the number it had; the words and the
+			// work of its record are marked as said there, an ask and an error stay as both.
+			data, ref := r.data, r.ref
+			if r.kind == "said" || r.kind == "work" {
+				at, final := blockOf(r.data)
+				data = asSaidThere(r.data, r.kind == "said", from, at)
+				if final && at >= 0 {
+					from = at + 1
+				}
+				if ref != "" {
+					ref = "own:" + session + ":" + strconv.FormatInt(r.seq, 10)
+				}
+			}
+			res, err := tx.Exec(`INSERT INTO channel_messages (`+messageCols+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '')`,
+				ch, r.seq, r.author, r.name, r.kind, r.text, data, ref, r.origin, r.hop, r.at, r.edited, r.gone)
+			if err != nil {
+				return m, 0, err
+			}
+			if !r.gone {
+				id, _ := res.LastInsertId()
+				if _, err := tx.Exec(`INSERT INTO channel_fts (rowid, terms) VALUES (?, ?)`, id, search.Terms(indexed(r.text, data))); err != nil {
+					return m, 0, err
+				}
+			}
+			if r.kind == "said" || r.kind == "work" {
+				if _, err := tx.Exec(`UPDATE channel_messages SET said_in = ? WHERE rowid = ?`, ch, r.rowid); err != nil {
+					return m, 0, err
+				}
+			}
+			m.Copied++
+		}
+		sum += sumOf(r)
+	}
+
+	// The list's row is the channel's: shown as the session was (archived with it), and the
+	// session is one started for it.
+	if _, err := tx.Exec(`INSERT INTO shown (agent, session, shown, size, quiet_until, at)
+		SELECT '', ?2, COALESCE(MAX(shown), 1), 0, 0, COALESCE(MAX(at), ?3) FROM shown WHERE session = ?1`, session, ch, created.Int64); err != nil {
+		return m, 0, err
+	}
+	sp, _ := json.Marshal(map[string]string{"channel": ch})
+	for _, kv := range [][2]string{{ownKey(session), ch}, {"spawned:" + session, string(sp)}} {
+		// Started for another channel before and no longer in it, or in it with a conversation
+		// of its own: where it was started stays as written.
+		if _, err := tx.Exec(`INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value WHERE meta.value = ''`, kv[0], kv[1]); err != nil {
+			return m, 0, err
+		}
+	}
+	_, err = tx.Exec(`INSERT INTO own_map (session, channel) VALUES (?, ?)`, session, ch)
+	return m, sum, err
+}
+
+// firstOf is the first of them that is not empty.
+func firstOf(of ...string) string {
+	for _, s := range of {
+		if s != "" {
+			return s
+		}
+	}
+	return ""
+}
+
+// withoutRecord is a person's message's data without the place in session's record it had.
+func withoutRecord(data, session string) string {
+	if data == "" || !strings.Contains(data, `"block"`) {
+		return data
+	}
+	var d map[string]json.RawMessage
+	if json.Unmarshal([]byte(data), &d) != nil {
+		return data
+	}
+	if string(d["session"]) == strconv.Quote(session) {
+		delete(d, "session")
+	}
+	delete(d, "block")
+	if len(d) == 0 {
+		return ""
+	}
+	b, err := json.Marshal(d)
+	if err != nil {
+		return data
+	}
+	return string(b)
+}
+
+// blockOf is the line of its record a message's block is at (-1: none) and whether it is its
+// turn's last words.
+func blockOf(data string) (at int64, final bool) {
+	var d struct {
+		Block string `json:"block"`
+		Final bool   `json:"final"`
+	}
+	if data == "" || json.Unmarshal([]byte(data), &d) != nil {
+		return -1, false
+	}
+	line, _, _ := strings.Cut(d.Block, ".")
+	n, err := strconv.ParseInt(line, 10, 64)
+	if d.Block == "" || err != nil {
+		return -1, d.Final
+	}
+	return n, d.Final
+}
+
+// asSaidThere is the data of the agent's message as the channel's copy has it (channel.Data of
+// what an agent says where it is a member): sent there, no block of its own; words name the
+// stretch of the record that led to them, from the turn's beginning to their own line.
+func asSaidThere(data string, words bool, from, at int64) string {
+	d := map[string]json.RawMessage{}
+	if data != "" && json.Unmarshal([]byte(data), &d) != nil {
+		return data
+	}
+	if len(d) == 0 {
+		return data // a message taken back: nothing of it is left
+	}
+	delete(d, "block")
+	d["sent"] = json.RawMessage("true")
+	if words && at >= 0 {
+		d["from"] = json.RawMessage(strconv.FormatInt(from, 10))
+		d["to"] = json.RawMessage(strconv.FormatInt(at, 10))
+	}
+	b, err := json.Marshal(d)
+	if err != nil {
+		return data
+	}
+	return string(b)
+}
+
+// checkOne: every message of the session's that is the channel's now is there under its number
+// as it was, and nothing a person said is left in the session's own.
+func checkOne(tx *sql.Tx, m OwnMoved, sum uint64, rep *OwnReport) error {
+	rows, err := tx.Query(`SELECT seq, author, kind, text, at, gone FROM channel_messages WHERE channel = ?`, m.Channel)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	var got uint64
+	n := 0
+	for rows.Next() {
+		var r ownRow
+		if err := rows.Scan(&r.seq, &r.author, &r.kind, &r.text, &r.at, &r.gone); err != nil {
+			return err
+		}
+		got += sumOf(r)
+		n++
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	if n != m.Moved+m.Copied || got != sum {
+		rep.Failed = append(rep.Failed, fmt.Sprintf("session %s: channel %s has %d messages, %d were to be there, or one is not as it was", m.Session, m.Channel, n, m.Moved+m.Copied))
+	}
+	var left, others int
+	if err := tx.QueryRow(`SELECT
+			(SELECT COUNT(*) FROM channel_messages WHERE channel = ?1 AND author != ?2),
+			(SELECT COUNT(*) FROM channel_messages WHERE channel = ?1 AND author = ?2 AND said_in = '' AND kind IN ('said', 'work'))`,
+		m.Session, AgentMember(m.Session)).Scan(&left, &others); err != nil {
+		return err
+	}
+	if left != 0 || others != 0 {
+		rep.Failed = append(rep.Failed, fmt.Sprintf("session %s: %d messages of others and %d unmarked of its agent left in its own channel", m.Session, left, others))
+	}
+	return nil
+}
+
+// channelInData finds a channel named in a message's data ("channel":"<id>": a forward's, a
+// quote's of another channel).
+var channelInData = regexp.MustCompile(`"channel":"([^"]+)"`)
+
+// moveRest: whatever names a moved session as a channel names its channel (own_map), in the
+// tables that name channels, the keys kept by channel, and the messages' data.
+func moveRest(tx *sql.Tx) error {
+	have := map[string]bool{}
+	tables, err := strs(tx, `SELECT name FROM sqlite_master WHERE type = 'table'`)
+	if err != nil {
+		return err
+	}
+	for _, t := range tables {
+		have[t] = true
+	}
+	for _, t := range ownTables {
+		if !have[t.table] {
+			continue // a table of an older database, dropped since
+		}
+		q := fmt.Sprintf(`UPDATE OR REPLACE %[1]s SET %[2]s = (SELECT channel FROM own_map WHERE session = %[1]s.%[2]s) WHERE %[2]s IN (SELECT session FROM own_map)`, t.table, t.column)
+		if _, err := tx.Exec(q); err != nil {
+			return fmt.Errorf("%s.%s: %w", t.table, t.column, err)
+		}
+	}
+	// The name is the channel's own column; the row of names stays the list's (whose it is: auto).
+	if _, err := tx.Exec(`UPDATE push_rules SET target = (SELECT channel FROM own_map WHERE session = push_rules.target)
+		WHERE scope = 'session' AND target IN (SELECT session FROM own_map)`); err != nil {
+		return err
+	}
+	// The channel's card and its pictures ("g:<id>", "b:g:<id>"); the agent's ("c:<id>") stay.
+	for _, t := range []string{"profiles", "avatars"} {
+		for _, p := range []string{"g:", "b:g:"} {
+			q := fmt.Sprintf(`UPDATE OR REPLACE %[1]s SET key = ?1 || (SELECT channel FROM own_map WHERE session = substr(%[1]s.key, ?2))
+				WHERE substr(key, 1, ?2 - 1) = ?1 AND substr(key, ?2) IN (SELECT session FROM own_map)`, t)
+			if _, err := tx.Exec(q, p, len(p)+1); err != nil {
+				return fmt.Errorf("%s: %w", t, err)
+			}
+		}
+	}
+	// Kept by channel: who was archived out of it ("archived:<channel>/<member>"); where a
+	// session was started ("spawned:<session>": its channel) and is called ("calls:<session>").
+	type kv struct{ key, value string }
+	var kept []kv
+	rows, err := tx.Query(`SELECT key, value FROM meta WHERE key LIKE 'archived:%' OR key LIKE 'spawned:%' OR key LIKE 'calls:%'`)
+	if err != nil {
+		return err
+	}
+	for rows.Next() {
+		var r kv
+		if err := rows.Scan(&r.key, &r.value); err != nil {
+			rows.Close()
+			return err
+		}
+		kept = append(kept, r)
+	}
+	if err := rows.Close(); err != nil {
+		return err
+	}
+	to := map[string]string{}
+	if err := each(tx, `SELECT session, channel FROM own_map`, func(s, c string) { to[s] = c }); err != nil {
+		return err
+	}
+	inJSON := func(v string) string {
+		return channelInData.ReplaceAllStringFunc(v, func(m string) string {
+			if c, ok := to[channelInData.FindStringSubmatch(m)[1]]; ok {
+				return `"channel":"` + c + `"`
+			}
+			return m
+		})
+	}
+	for _, r := range kept {
+		key, value := r.key, r.value
+		if rest, ok := strings.CutPrefix(key, "archived:"); ok {
+			if ch, member, ok := strings.Cut(rest, "/"); ok && to[ch] != "" {
+				key = "archived:" + to[ch] + "/" + member
+			}
+		} else if id, ok := strings.CutPrefix(key, "spawned:"); ok && to[id] != "" && strings.Contains(value, `"channel":"`+to[id]+`"`) {
+			continue // written by moveOne
+		} else {
+			value = inJSON(value)
+		}
+		if key == r.key && value == r.value {
+			continue
+		}
+		if _, err := tx.Exec(`DELETE FROM meta WHERE key = ?`, r.key); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)`, key, value); err != nil {
+			return err
+		}
+	}
+	// A message that names a channel in its data (a forward): the moved ones by their new ids.
+	type msg struct {
+		rowid int64
+		data  string
+	}
+	var msgs []msg
+	mrows, err := tx.Query(`SELECT rowid, data FROM channel_messages WHERE data LIKE '%"channel":"%'`)
+	if err != nil {
+		return err
+	}
+	for mrows.Next() {
+		var r msg
+		if err := mrows.Scan(&r.rowid, &r.data); err != nil {
+			mrows.Close()
+			return err
+		}
+		if d := inJSON(r.data); d != r.data {
+			msgs = append(msgs, msg{r.rowid, d})
+		}
+	}
+	if err := mrows.Close(); err != nil {
+		return err
+	}
+	for _, r := range msgs {
+		if _, err := tx.Exec(`UPDATE channel_messages SET data = ? WHERE rowid = ?`, r.data, r.rowid); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// ownNamed fills rep.Named: by "table.column", the rows whose column is a moved session's id
+// still. The tables that name channels have none, or the move missed them (told as failed).
+func ownNamed(tx *sql.Tx, rep *OwnReport) error {
+	tables, err := strs(tx, `SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE 'channel_fts%' ORDER BY name`)
+	if err != nil {
+		return err
+	}
+	channels := map[string]bool{}
+	for _, t := range ownTables {
+		channels[t.table+"."+t.column] = true
+	}
+	for _, t := range tables {
+		cols, err := strs(tx, fmt.Sprintf(`SELECT name FROM pragma_table_info('%s') WHERE type LIKE 'TEXT%%'`, t))
+		if err != nil {
+			return err
+		}
+		for _, c := range cols {
+			var n int
+			if err := tx.QueryRow(fmt.Sprintf(`SELECT COUNT(*) FROM "%s" WHERE "%s" IN (SELECT session FROM own_map)`, t, c)).Scan(&n); err != nil {
+				return err
+			}
+			if n == 0 {
+				continue
+			}
+			rep.Named[t+"."+c] = n
+			if channels[t+"."+c] {
+				rep.Failed = append(rep.Failed, fmt.Sprintf("%s.%s: %d rows name a moved session where its channel is meant", t, c, n))
+			}
+		}
+	}
+	return nil
+}
+
+// tableRows is how many rows each table has.
+func tableRows(tx *sql.Tx) (map[string]int, error) {
+	tables, err := strs(tx, `SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE 'channel_fts_%'`)
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]int{}
+	for _, t := range tables {
+		var n int
+		if err := tx.QueryRow(fmt.Sprintf(`SELECT COUNT(*) FROM "%s"`, t)).Scan(&n); err != nil {
+			return nil, err
+		}
+		out[t] = n
+	}
+	return out, nil
+}
+
+// strs is q's one column of text.
+func strs(tx *sql.Tx, q string, args ...any) ([]string, error) {
+	rows, err := tx.Query(q, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var s string
+		if err := rows.Scan(&s); err != nil {
+			return nil, err
+		}
+		out = append(out, s)
+	}
+	return out, rows.Err()
+}
+
+// each calls f with q's two columns of text, row by row.
+func each(tx *sql.Tx, q string, f func(a, b string)) error {
+	rows, err := tx.Query(q)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var a, b string
+		if err := rows.Scan(&a, &b); err != nil {
+			return err
+		}
+		f(a, b)
+	}
+	return rows.Err()
+}
+
+// Text is the report as a person reads it.
+func (r OwnReport) Text() string {
+	var b strings.Builder
+	var moved, copied, kept, unnamed int
+	for _, m := range r.Moved {
+		moved, copied, kept = moved+m.Moved, copied+m.Copied, kept+m.Kept
+		if !m.Named {
+			unnamed++
+		}
+	}
+	fmt.Fprintf(&b, "copy: %s (%d ms)\n", r.Copy, r.Ms)
+	fmt.Fprintf(&b, "sessions moved to a channel: %d (%d with no name of their own)\n", len(r.Moved), unnamed)
+	fmt.Fprintf(&b, "messages: %d moved, %d copied (the agents' own), %d kept (said in another channel)\n", moved, copied, kept)
+	section := func(title string, m map[string]int) {
+		if len(m) == 0 {
+			return
+		}
+		keys := make([]string, 0, len(m))
+		for k := range m {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		fmt.Fprintf(&b, "%s:\n", title)
+		for _, k := range keys {
+			fmt.Fprintf(&b, "  %s: %d\n", k, m[k])
+		}
+	}
+	section("left as they are", r.Skipped)
+	section("rows more than before, by table", r.Rows)
+	section("rows that name a moved session by its id still", r.Named)
+	if len(r.Failed) == 0 {
+		b.WriteString("checks: all hold\n")
+	} else {
+		fmt.Fprintf(&b, "checks failed: %d\n", len(r.Failed))
+		for i, f := range r.Failed {
+			if i == 50 {
+				fmt.Fprintf(&b, "  … %d more\n", len(r.Failed)-i)
+				break
+			}
+			fmt.Fprintf(&b, "  %s\n", f)
+		}
+	}
+	return b.String()
+}
