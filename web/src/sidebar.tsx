@@ -23,6 +23,7 @@ import { allFolders, folderSessions, foldersHolding, foldMore, groupHolding, mac
 import { createAt, onOpenPlace, type Place } from "./places";
 import { FileBrowserTrigger } from "./filebrowser-trigger";
 import { listKept } from "./chat/channel/adding";
+import { Paged } from "./chat/channel/pages";
 import { LinkDot } from "./link";
 import { errText, toast } from "./toast";
 import { manages, useMachines, useMe, useSaidLine, useManages, useUpdate } from "./data";
@@ -1709,7 +1710,7 @@ export type MenuItem = { icon: ReactNode; label: string } & (
 
 /** A menu's items; lead: before the children, at its top; foot: after the items, over the tags;
  *  label, finalFocus: on the popup itself (finalFocus defaults off). */
-export function MenuItems({ lead = [], items, tags, children, foot, label, finalFocus = false, className }: {
+export function MenuItems({ lead = [], items, tags, children, foot, label, finalFocus = false, className, paged }: {
   lead?: MenuItem[];
   items: MenuItem[];
   tags?: Tags;
@@ -1719,6 +1720,8 @@ export function MenuItems({ lead = [], items, tags, children, foot, label, final
   finalFocus?: Menu.Popup.Props["finalFocus"];
   /** More of its surface's classes (the chat bar's ⋯: wider). */
   className?: string;
+  /** A row of it opens a next level (pages.tsx Deeper): in the phone's layout its page here. */
+  paged?: boolean;
 }) {
   // The item pressed once that asks to be pressed again; the popup gone, so is this.
   const [armed, setArmed] = useState<string>();
@@ -1744,15 +1747,18 @@ export function MenuItems({ lead = [], items, tags, children, foot, label, final
       </Menu.Item>
     );
   };
+  const list = (
+    <div className="g-stagger flex flex-col">
+      {lead.map(item)}
+      {children}
+      {items.map((it, i) => item(it, lead.length + i))}
+      {foot}
+      {tags && <TagDots tags={tags} i={lead.length + items.length + (foot ? 1 : 0)} />}
+    </div>
+  );
   return (
     <Menu.Popup aria-label={label} finalFocus={finalFocus} className={cn("g-unfold glass thick float no-bar max-h-(--available-height) max-w-[calc(100vw-16px)] min-w-48 overflow-y-auto rounded-lg p-1.5 text-ink outline-none", className)}>
-      <div className="g-stagger flex flex-col">
-        {lead.map(item)}
-        {children}
-        {items.map((it, i) => item(it, lead.length + i))}
-        {foot}
-        {tags && <TagDots tags={tags} i={lead.length + items.length + (foot ? 1 : 0)} />}
-      </div>
+      {paged ? <Paged>{list}</Paged> : list}
     </Menu.Popup>
   );
 }

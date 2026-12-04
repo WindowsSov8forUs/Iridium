@@ -87,6 +87,50 @@ type Channel struct {
 	// Session: the agent's own session, which the commands it is told name it by, and the
 	// channel's when ID is none.
 	Session string
+	// Terms: the terminals still running that it opened or that are of this channel (docs/term.md
+	// "给 agent 的话"); TermsEnded: those it was told of that run no more, each as it is said
+	// ("t-1a2b (exit 0)"). Both are given only when they are not as it was last told.
+	Terms      []ChannelTerm
+	TermsEnded []string
+}
+
+// ChannelTerm is a terminal still running, as an agent is told of it.
+type ChannelTerm struct {
+	ID   string
+	At   string // the computer's name; "host": Iridium's own
+	Line string // its command line; "": a person's shell
+	By   string // who opened it
+	Own  bool   // the agent told did
+}
+
+// TermLine: how much of a terminal's command line an agent is told, in characters.
+const TermLine = 80
+
+// termPieces are the terminals still running and those ended since, a line each kind.
+func termPieces(c Channel) []piece {
+	var ps []piece
+	if len(c.Terms) > 0 {
+		var ts []string
+		for _, t := range c.Terms {
+			s := t.ID + " at " + t.At + ", "
+			if t.Own {
+				s += "yours"
+			} else {
+				s += t.By + "'s"
+			}
+			if t.Line != "" {
+				s += ": `" + cutWords(t.Line, TermLine) + "`"
+			} else {
+				s += ": a shell"
+			}
+			ts = append(ts, s)
+		}
+		ps = append(ps, text(idChannelTerms, "count", strconv.Itoa(len(ts)), "terms", strings.Join(ts, "; ")))
+	}
+	if len(c.TermsEnded) > 0 {
+		ps = append(ps, text(idChannelTermsEnded, "terms", strings.Join(c.TermsEnded, ", ")))
+	}
+	return ps
 }
 
 // EditedWords: how much of a changed message's words it is told, in characters; the rest it
@@ -392,6 +436,7 @@ func contextPieces(c Channel) []piece {
 	for _, e := range c.Edited {
 		news = append(news, text(idChannelEdited, "seq", n(e.Seq)), words(cutWords(e.Text, EditedWords)), text(idNL))
 	}
+	news = append(news, termPieces(c)...)
 	news = append(news, unseenPieces(c, self)...)
 	work := false
 	for _, w := range c.Work {

@@ -15,6 +15,7 @@ import (
 
 	"github.com/kumoSleeping/iridium/internal/api"
 	"github.com/kumoSleeping/iridium/internal/config"
+	"github.com/kumoSleeping/iridium/internal/ctx/assemble"
 	"github.com/kumoSleeping/iridium/internal/remote"
 	"github.com/kumoSleeping/iridium/internal/remote/executor"
 	"github.com/kumoSleeping/iridium/internal/session"
@@ -215,6 +216,126 @@ func TestTerminalShellAndStop(t *testing.T) {
 	if tm.Ended == 0 {
 		t.Fatalf("ended: %+v", tm)
 	}
+}
+
+// termsTold is what agent session ch was told of terminals with its turns: the running ones
+// (each time, as said) and the ended ones.
+func (l *live) termsTold(ch string) (running, ended []string) {
+	l.t.Helper()
+	rows, err := l.s.st.Injections(ch, 0)
+	if err != nil {
+		l.t.Fatal(err)
+	}
+	// The newest first: the oldest first here.
+	for i := len(rows) - 1; i >= 0; i-- {
+		var rec assemble.Record
+		if json.Unmarshal([]byte(rows[i].Record), &rec) != nil {
+			continue
+		}
+		// By its parts, not its text: another agent's answer it is shown may echo such a line.
+		for _, p := range rec.Parts {
+			switch {
+			case strings.HasSuffix(p.Source, "channel.context.terms"):
+				running = append(running, "("+p.Values["count"]+"): "+p.Values["terms"])
+			case strings.HasSuffix(p.Source, "channel.context.terms-ended"):
+				ended = append(ended, p.Values["terms"])
+			}
+		}
+	}
+	return running, ended
+}
+
+// An agent is told of the terminals still running, its own and its channel's, with the turn it is
+// given (docs/term.md "给 agent 的话"): how many, where, whose, what runs in each; once, and
+// again when they are not those it knows of, with the ones ended since. Its ir says how many of
+// its own still run; a shell of its own is a command line with no command.
+func TestTerminalsToldToAgents(t *testing.T) {
+	quickTerms(t)
+	t.Setenv("SHELL", "/bin/sh")
+	l := start(t)
+	ch := l.create(200, "web", api.NewSession{Cwd: l.work})
+	var ms api.ChannelMembers
+	l.want(200, "web", "POST", "/v1/internal/channels/"+ch+"/members", api.NewMember{Agent: api.AgentClaude, Nick: "main"}, &ms)
+	agent := ms.Members[len(ms.Members)-1].Session
+	as := "agent-in:" + agent
+	var sc api.TermScreen
+	l.want(200, as, "POST", "/v1/internal/terms/run", api.TermRun{Computer: "host", Line: "printf 'go? '; read x"}, &sc)
+	own := sc.Term
+	if !sc.Running || sc.Open != 1 {
+		t.Fatalf("its command line: %+v", sc)
+	}
+	sc = api.TermScreen{}
+	l.want(200, as, "POST", "/v1/internal/terms/run", api.TermRun{Computer: "host", Shell: true}, &sc)
+	sh := sc.Term
+	if !sc.Running || sc.Open != 2 {
+		t.Fatalf("its shell: %+v", sc)
+	}
+	l.want(400, as, "POST", "/v1/internal/terms/run", api.TermRun{Computer: "host"}, nil)
+	// A person's, opened from the channel's menu; one opened elsewhere is not the channel's.
+	var mine, other api.Term
+	l.want(200, "web", "POST", "/v1/internal/terms", api.NewTerm{Channel: ch}, &mine)
+	l.want(200, "web", "POST", "/v1/internal/terms", api.NewTerm{Channel: "no-such-channel"}, &other)
+	if mine.Channel != ch || other.Channel != "" {
+		t.Fatalf("a person's: %+v, %+v", mine, other)
+	}
+	var ts []api.Term
+	l.want(200, as, "GET", "/v1/internal/terms", nil, &ts)
+	if len(ts) != 4 || ts[0].At != "host" || ts[0].Session != agent {
+		t.Fatalf("listed %+v", ts)
+	}
+	say := func(text string) {
+		t.Helper()
+		l.send("web", ch, api.Send{Text: "@main " + text})
+		l.waitSaid("web", ch, "@main ", "ok: #", text)
+	}
+	say("again")
+	running, ended := l.termsTold(agent)
+	if len(running) != 1 || len(ended) != 0 || !strings.HasPrefix(running[0], "(3): ") {
+		t.Fatalf("told %q, ended %q", running, ended)
+	}
+	for _, want := range []string{own + " at host, yours: `printf 'go? '; read x`", sh + " at host, yours: a shell", mine.ID + " at host, ", "'s: a shell"} {
+		if !strings.Contains(running[0], want) {
+			t.Errorf("no %q in %q", want, running[0])
+		}
+	}
+	if strings.Contains(running[0], other.ID) {
+		t.Errorf("one of no channel told: %q", running[0])
+	}
+	// As it knows them: not again.
+	say("more")
+	if running, ended = l.termsTold(agent); len(running) != 1 || len(ended) != 0 {
+		t.Fatalf("told again: %q, ended %q", running, ended)
+	}
+	// One ended: the ones left, and that one.
+	sc = api.TermScreen{}
+	l.want(200, as, "DELETE", "/v1/internal/terms/"+sh, nil, &sc)
+	if sc.Running || sc.Open != 1 {
+		t.Fatalf("stopped: %+v", sc)
+	}
+	say("third")
+	running, ended = l.termsTold(agent)
+	if len(running) != 2 || !strings.HasPrefix(running[1], "(2): ") || strings.Contains(running[1], sh) || len(ended) != 1 || !strings.HasPrefix(ended[0], sh+" (") {
+		t.Fatalf("after one ended: %q, ended %q", running, ended)
+	}
+	// All ended: only that.
+	l.want(200, as, "DELETE", "/v1/internal/terms/"+own, nil, nil)
+	l.want(200, "web", "DELETE", "/v1/internal/terms/"+mine.ID, nil, nil)
+	l.want(200, "web", "DELETE", "/v1/internal/terms/"+other.ID, nil, nil)
+	say("fourth")
+	if running, ended = l.termsTold(agent); len(running) != 2 || len(ended) != 2 || !strings.Contains(ended[1], own) || !strings.Contains(ended[1], mine.ID) {
+		t.Fatalf("after all ended: %q, ended %q", running, ended)
+	}
+	// Another agent of the channel is told of the channel's, a person's opened from it, though
+	// it opened none.
+	l.want(200, "web", "POST", "/v1/internal/channels/"+ch+"/members", api.NewMember{Agent: api.AgentClaude, Nick: "guest"}, &ms)
+	guest := ms.Members[len(ms.Members)-1].Session
+	l.want(200, "web", "POST", "/v1/internal/terms", api.NewTerm{Channel: ch}, &mine)
+	l.send("web", ch, api.Send{Text: "@guest look"})
+	l.waitSaid("web", ch, "@guest ", "ok: ")
+	if running, ended = l.termsTold(guest); len(running) != 1 || len(ended) != 0 || !strings.HasPrefix(running[0], "(1): "+mine.ID+" at host, ") {
+		t.Fatalf("the guest was told %q, ended %q", running, ended)
+	}
+	l.want(200, "web", "DELETE", "/v1/internal/terms/"+mine.ID, nil, nil)
 }
 
 // Terminals at a person's computer: opened there by its executor; its owner's alone; where none

@@ -25,7 +25,7 @@ import { toast } from "../../toast";
 import { AGENTS, agentName, cn, Logo, MenuPortal, useLongPress, MENU_ITEM } from "../../ui";
 import { useMembers } from "./gate";
 import { memberError } from "./key";
-import { Deeper, usePages } from "./pages";
+import { Deeper, POPUP, usePages } from "./pages";
 import { choicesQ, draftDefault, draftEffort, draftName, HERE, notePicked, pickedEffort, intendChoices, type At } from "../choices";
 import { ahead } from "../../prefetch";
 import { PagedRow } from "../../pagedrow";
@@ -64,7 +64,7 @@ function Points({ fig }: { fig: Fig }) {
 const CHIP = "g-press flex h-7 shrink-0 items-center gap-1.5 rounded-md px-2 text-sm text-ink-2 outline-none select-none hover:g-picked disabled:opacity-40 disabled:grayscale aria-pressed:g-picked aria-pressed:text-ink pointer-coarse:h-9";
 
 export const ITEM = MENU_ITEM;
-export const POPUP = "g-unfold glass thick float rounded-lg text-ink outline-none";
+export { POPUP };
 
 /** What wakes one added beside its @ (kumo, 2026-11-25): only the one adding it (self: the
  *  channel's first agent's at first), only an @ (at: one added after it), or every member's

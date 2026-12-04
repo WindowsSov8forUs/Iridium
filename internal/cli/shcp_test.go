@@ -15,15 +15,39 @@ func TestShCp(t *testing.T) {
 	qa, qs := term.QuietAsking, term.QuietSilent
 	term.QuietAsking, term.QuietSilent = 200*time.Millisecond, time.Second
 	t.Cleanup(func() { term.QuietAsking, term.QuietSilent = qa, qs })
+	t.Setenv("SHELL", "/bin/sh")
 	_, work := rig(t)
+	if r := ir("sh"); !strings.Contains(r.out, "[no terminals.") {
+		t.Errorf("ir sh with none: %+v", r)
+	}
 	if r := ir("sh", "host:"+work, "--", "echo", "hi-$((40+2))", "&&", "pwd"); r.code != 0 || !strings.Contains(r.out, "hi-42") || !strings.Contains(r.out, work) {
 		t.Fatalf("ir sh: %+v", r)
 	}
 	if r := ir("sh", "host", "exit 4"); r.code != 4 {
 		t.Errorf("ir sh's exit code: %+v", r)
 	}
-	if r := ir("sh", "host"); r.code != 1 || !strings.Contains(r.err, "usage: ir sh") {
-		t.Errorf("ir sh with no command: %+v", r)
+	if r := ir("sh", "host", "--stop"); r.code != 1 || !strings.Contains(r.err, "usage: ir sh") {
+		t.Errorf("ir sh with a flag and no terminal: %+v", r)
+	}
+	if r := ir("sh", "nowhere", "--", "true"); r.code == 0 || !strings.Contains(r.err, "no such computer. Yours to use: host") {
+		t.Errorf("ir sh at no computer: %+v", r)
+	}
+	// No command line: a shell there, left running; typed to and ended as any.
+	if r := ir("sh", "host:"+work); r.code != 75 {
+		t.Errorf("a shell: %+v", r)
+	} else if i := strings.Index(r.out, "[still running: "); i < 0 {
+		t.Errorf("a shell: %+v", r)
+	} else {
+		sh := r.out[i+len("[still running: "):][:6]
+		if r := ir("sh", sh, "--", "pwd; echo sh-$((1+1))"); r.code != 75 || !strings.Contains(r.out, work) || !strings.Contains(r.out, "sh-2") {
+			t.Errorf("typed into the shell: %+v", r)
+		}
+		if r := ir("sh"); !strings.Contains(r.out, sh+"\thost\trunning\t") || !strings.Contains(r.out, "(a shell)") || !strings.Contains(r.out, "[1 running, ") || !strings.Contains(r.out, "--stop` ends it]") {
+			t.Errorf("ir sh lists the shell: %+v", r)
+		}
+		if r := ir("sh", sh, "--stop"); r.code != 1 || !strings.Contains(r.err, "SIGHUP") {
+			t.Errorf("the shell stopped: %+v", r)
+		}
 	}
 	// A command line that waits to be typed to is left running in its terminal, by its ID: read,
 	// typed to having read it, ended.
@@ -51,7 +75,7 @@ func TestShCp(t *testing.T) {
 	} else if r := ir("sh", r.out[i+len("[still running: "):][:6], "--stop"); r.code != 1 || !strings.Contains(r.err, "SIGHUP") {
 		t.Errorf("stopped: %+v", r)
 	}
-	if r := ir("sh"); !strings.Contains(r.out, "\tSIGHUP\t") || !strings.Contains(r.out, "\texit 6\t") {
+	if r := ir("sh"); !strings.Contains(r.out, "\tSIGHUP\t") || !strings.Contains(r.out, "\texit 6\t") || !strings.Contains(r.out, "[none running, ") {
 		t.Errorf("ir sh lists the ended: %+v", r)
 	}
 	src, dst := filepath.Join(work, "a.txt"), filepath.Join(work, "b.txt")

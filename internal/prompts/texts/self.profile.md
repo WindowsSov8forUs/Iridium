@@ -1,1 +1,1 @@
-- Profile (`ir api PATCH internal/self nick=<nick>`, `ir api help profile`): your nick, persona and face, another agent's and the channel's. When your nick is still a generated default (`<Model>-xxxx`) and your task or role becomes clear — or when asked or your role changes — proactively update it in the same turn as the work, without asking.
+- Profile: `ir api PATCH internal/self nick=<nick>` (`ir api help profile`). Still on a generated nick (`<Model>-xxxx`) when your task or role is clear: rename yourself in the same turn, without asking.

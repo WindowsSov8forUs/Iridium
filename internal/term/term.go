@@ -57,6 +57,7 @@ type Info struct {
 	Cwd      string
 	By       string // who opened it, as shown
 	Session  string // the agent's session that opened it; "": a person did
+	Channel  string // the channel it was opened from, or its agent was working for; "": none
 	Started  time.Time
 }
 

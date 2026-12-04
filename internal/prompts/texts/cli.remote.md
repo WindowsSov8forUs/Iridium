@@ -1,3 +1,3 @@
 - `ir api [METHOD] <path|satori.method> [k=v | k:=json | k==query]... [--wait]` — reaches the Iridium hosting this session over HTTPS, as this computer's app; a folder is this computer's.
-- `ir sh <computer>[:dir] -- <cmd>`, `ir cp <from> <to>` (paths: `<computer>:<path>`; `host`: Iridium's own) — `ir api`'s shell and files/copy, short.
+- `ir sh <computer>[:dir] -- <cmd>`, `ir cp <from> <to>` (paths: `<computer>:<path>`; `host`: Iridium's own). A command still running is left in a terminal `t-xxxx`: `ir sh` lists them, `ir sh <id>` reads one, `ir sh <id> --stop` ends it (`ir sh -h`).
 - Not from here: `ir run`, routes marked socket only, admin commands; ask a session on the host.

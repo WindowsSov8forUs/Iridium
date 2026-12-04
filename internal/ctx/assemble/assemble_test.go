@@ -142,7 +142,7 @@ func TestRecord(t *testing.T) {
 	for _, p := range in.Parts() {
 		sources = append(sources, p.Source)
 	}
-	want := "prompts:iridium.open prompts:host.intro prompts:cli prompts:cli.host prompts:cli.discover prompts:host.secrets-files prompts:shell.ir prompts:links prompts:links.files prompts:names prompts:title prompts:self.section prompts:self.helpers prompts:runtime prompts:lang prompts:self.session prompts:iridium.close"
+	want := "prompts:iridium.open prompts:host.intro prompts:cli prompts:cli.host prompts:cli.discover prompts:host.secrets-files prompts:shell.ir prompts:links prompts:links.files prompts:names prompts:title prompts:runtime prompts:lang prompts:self.session prompts:iridium.close"
 	if got := strings.Join(sources, " "); got != want {
 		t.Errorf("parts %s", got)
 	}
@@ -206,11 +206,11 @@ func TestPolicy(t *testing.T) {
 		return strings.Join(s, " ")
 	}
 	for w, want := range map[Where]string{
-		{}:                                   "iridium.open host.intro cli cli.host cli.discover host.secrets-files shell.ir links links.files names title self.section self.helpers iridium.close",
-		{IR: true, Lang: "en"}:               "iridium.open host.intro cli cli.host cli.discover host.secrets-files shell.ir links links.files names title self.section self.helpers runtime lang iridium.close",
-		{Remote: true, IR: true}:             "iridium.open remote.intro cli cli.remote cli.discover shell.ir links names title self.section self.helpers iridium.close",
+		{}:                                   "iridium.open host.intro cli cli.host cli.discover host.secrets-files shell.ir links links.files names title iridium.close",
+		{IR: true, Lang: "en"}:               "iridium.open host.intro cli cli.host cli.discover host.secrets-files shell.ir links links.files names title runtime lang iridium.close",
+		{Remote: true, IR: true}:             "iridium.open remote.intro cli cli.remote cli.discover shell.ir links names title iridium.close",
 		{Remote: true, Lang: "zh"}:           "iridium.open remote.intro-bare links names title runtime lang iridium.close",
-		{Remote: true, IR: true, Lang: "xx"}: "iridium.open remote.intro cli cli.remote cli.discover shell.ir links names title self.section self.helpers iridium.close",
+		{Remote: true, IR: true, Lang: "xx"}: "iridium.open remote.intro cli cli.remote cli.discover shell.ir links names title iridium.close",
 	} {
 		if got := ids(w); got != want {
 			t.Errorf("%+v: %s", w, got)

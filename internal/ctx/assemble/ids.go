@@ -80,7 +80,7 @@ const (
 	idNL           = "nl" // a line's end
 
 	// What an agent is told of itself (self.go).
-	idSelfSection      = "self.section"       // heads the Collaboration & Memory section
+	idSelfSection      = "self.section"       // heads the Memory & Profile section
 	idSelfWho          = "self.who"           // the nick it goes by
 	idSelfSession      = "self.session"       // its session's id: what ir takes for it
 	idSelfPersona      = "self.persona"       // before its persona's words
@@ -95,7 +95,6 @@ const (
 	idSelfTools        = "self.tools"         // how to look the records up
 	idSelfRemember     = "self.remember"      // how, and when, to remember
 	idSelfProfile      = "self.profile"       // profiles can be changed
-	idSelfHelpers      = "self.helpers"       // its own subagents first, a session through ir when it must be one
 
 	// The cards of a channel (channel.go).
 	idChannelScripts        = "channel.context.scripts"           // the scripts IR runs there
@@ -123,6 +122,10 @@ const (
 	idChannelRecalled    = "channel.context.recalled" // the messages it was given that were taken back since
 	idChannelEdited      = "channel.context.edited"   // one it was given whose sender changed it since: its number, then its words
 	idChannelReact       = "channel.context.react"    // how to react to a message, what a reaction it gets looks like
+
+	// Terminals (channel.go; docs/term.md "给 agent 的话").
+	idChannelTerms      = "channel.context.terms"       // those still running: its own and the channel's; how one is read and ended
+	idChannelTermsEnded = "channel.context.terms-ended" // those it was told of that run no more
 
 	// Live channel messages overheard by a running agent (channel.go).
 	idChannelOverhear      = "channel.overhear"

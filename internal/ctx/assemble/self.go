@@ -59,15 +59,14 @@ func (s *Self) day(at int64) string {
 	return time.UnixMilli(at).In(zone).Format("2006-01-02")
 }
 
-// collabPieces are the Collaboration & Memory section of an agent with ir: how to get help from
-// another agent; with what it is told of itself, how to look the records up, remember, change
-// profiles.
+// collabPieces are the Memory & Profile section of an agent told of itself, with ir: how to look
+// the records up, remember, change its profile. None without (kumo, 2026-12-05: how to get help
+// from another agent is not said; it is looked up when wanted).
 func collabPieces(s *Self) []piece {
-	ps := []piece{text(idSelfSection), text(idSelfHelpers)}
-	if s != nil && s.IR {
-		ps = append(ps, text(idSelfTools), text(idSelfRemember), text(idSelfProfile))
+	if s == nil || !s.IR {
+		return nil
 	}
-	return ps
+	return []piece{text(idSelfSection), text(idSelfTools), text(idSelfRemember), text(idSelfProfile)}
 }
 
 // selfPieces are what the system prompt's Runtime says of the agent itself; none for nil.

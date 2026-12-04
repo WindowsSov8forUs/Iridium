@@ -203,9 +203,9 @@ agent 用 `ir sh <电脑>[:目录] -- 命令`：2026-12-04 起在终端里跑（
 
 | 请求 | 正文 → 回答 | 说明 |
 |---|---|---|
-| `GET /v1/internal/terms` | → `Term[]` | 调用者用得了的终端，结束的留十分钟。有变化时 hub 键 `terms`（一个计数）加一 |
-| `POST /v1/internal/terms` | `{computer?, cwd?, cols?, rows?}` → `Term` | 人开一个登录 shell；`computer` 省略是 Iridium 自己这台。只给人 |
-| `POST /v1/internal/terms/run` | `{computer, line, cwd?, wait?}` → `TermScreen` | `computer` 是电脑的 ID 或名字，`host` 是 Iridium 自己这台。一条命令一个新终端，等它结束或安静下来（`wait` 秒，默认 100），回屏幕；还在跑时 `running: true` 带 `term` |
+| `GET /v1/internal/terms` | → `Term[]` | 调用者用得了的终端，结束的留十分钟；`at` 是电脑的名字（`host`：Iridium 自己这台），`channel` 是它属于的频道。有变化时 hub 键 `terms`（一个计数）加一 |
+| `POST /v1/internal/terms` | `{computer?, cwd?, channel?, cols?, rows?}` → `Term` | 人开一个登录 shell；`computer` 省略是 Iridium 自己这台；`channel` 是从哪个频道开的（看不到的频道不记）。只给人 |
+| `POST /v1/internal/terms/run` | `{computer, line?, shell?, cwd?, wait?}` → `TermScreen` | `computer` 是电脑的 ID 或名字，`host` 是 Iridium 自己这台。一条命令一个新终端，等它结束或安静下来（`wait` 秒，默认 100），回屏幕；还在跑时 `running: true` 带 `term`；`shell: true` 不带 `line` 是开一个 shell 留着；`open` 是这个会话开的还在跑的个数 |
 | `GET /v1/internal/terms/{id}` | → `Term` | |
 | `GET /v1/internal/terms/{id}/screen?wait&full&now` | → `TermScreen` | 读屏幕（记下“读过”）；`full` 给全部，`now` 不等 |
 | `POST /v1/internal/terms/{id}/input` | `{text?, raw?, keys?, wait?}` → `TermScreen` | 输入 `text` 加回车（`raw` 为真不加），或按 `keys` 里的键。agent 没读过现在的样子时不输入，`refused: true` 带当前屏幕 |

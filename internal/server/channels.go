@@ -2863,9 +2863,28 @@ func (s *Server) deliverAs(ctx context.Context, ch, to string, seq int64, said, 
 	// The standing words again only when they changed, were never given here, or may be gone
 	// from the agent's context since (a compaction): docs/channels.md "增量".
 	static := assemble.ChannelStaticKey(cc)
-	if last, sameCh, ok := s.lastInjection(to, ch); ok && last.Static == static && !s.compactedSince(to, last.Line) {
+	last, sameCh, known := s.lastInjection(to, ch)
+	known = known && !s.compactedSince(to, last.Line)
+	if known && last.Static == static {
 		cc.Brief = true
 		cc.SameChannel = sameCh
+	}
+	// The terminals still running, its own and the channel's (docs/term.md "给 agent 的话"): told
+	// when they are not the ones it knows of, and those ended since with them. Not with a
+	// reaction, which is kept as no turn's words.
+	var termIDs []string
+	if react == nil {
+		running := s.termsFor(to, ch, origin)
+		for _, t := range running {
+			termIDs = append(termIDs, t.ID)
+		}
+		var told []string
+		if known {
+			told = last.Terms
+		}
+		if !slices.Equal(told, termIDs) {
+			cc.Terms, cc.TermsEnded = running, s.termsEnded(told, termIDs)
+		}
 	}
 	var in assemble.Injection
 	if react != nil {
@@ -2887,7 +2906,7 @@ func (s *Server) deliverAs(ctx context.Context, ch, to string, seq int64, said, 
 	}
 	id := session.NewInputID()
 	rec := in.Record()
-	rec.Static, rec.Full, rec.Line = static, !cc.Brief, line
+	rec.Static, rec.Full, rec.Line, rec.Terms = static, !cc.Brief, line, termIDs
 	if rec, err := json.Marshal(rec); err == nil {
 		if err := s.st.AddInjection(store.Injection{Session: to, Channel: ch, Input: id, Seq: seq, At: givenAt, Record: string(rec)}); err != nil {
 			s.logf("server: channel %s: keeping what %s was given: %v", ch, to, err)

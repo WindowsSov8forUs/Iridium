@@ -109,6 +109,21 @@ func TestChannelUntitled(t *testing.T) {
 	}
 }
 
+// The terminals still running, and those ended since: a line each, with how one is read and ended.
+func TestChannelTerms(t *testing.T) {
+	c := Channel{Session: "s-1", ID: "ch-1", Name: "Room", You: "a", Brief: true, SameChannel: true,
+		Terms:      []ChannelTerm{{ID: "t-1a2b", At: "host", Line: "npm run dev", Own: true}, {ID: "t-3c4d", At: "Mac", By: "kumo"}},
+		TermsEnded: []string{"t-5e6f (exit 0)"}}
+	in, err := ChannelTurn(c, 5, "next", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "<channel-context>\nTerminals still running (2): t-1a2b at host, yours: `npm run dev`; t-3c4d at Mac, kumo's: a shell. `ir sh <id>` reads one, `ir sh <id> -- <text>` types into it, `ir sh <id> --stop` ends it; end yours once done with them.\nTerminals ended since you were told of them: t-5e6f (exit 0).\n"
+	if got := in.String(); !strings.Contains(got, want) {
+		t.Errorf("terminals:\n%s", got)
+	}
+}
+
 func TestChannelBriefSameChannel(t *testing.T) {
 	// Consecutive turn in the same channel with nothing new: omit <channel-context> completely.
 	in, err := ChannelTurn(Channel{Session: "s-1", ID: "ch-1", Name: "Room", You: "a", Brief: true, SameChannel: true}, 4, "hello", "in4")

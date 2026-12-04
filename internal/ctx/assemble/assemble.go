@@ -103,6 +103,8 @@ type Record struct {
 	Static string `json:"static,omitempty"`
 	Full   bool   `json:"full,omitempty"`
 	Line   int64  `json:"line,omitempty"`
+	// Terms: the terminals still running it knew of then (told then or before): their IDs.
+	Terms []string `json:"terms,omitempty"`
 	// Text: all of it as the agent got it (kumo, 2026-11-16: the record shows what it was given,
 	// not only where each part is from).
 	Text string `json:"text,omitempty"`

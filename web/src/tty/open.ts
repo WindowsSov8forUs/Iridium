@@ -6,7 +6,7 @@
 import { useEffect, useSyncExternalStore } from "react";
 import { api, queryClient } from "../api/client";
 import { useQuery } from "../api/query";
-import type { Term } from "../api/types.gen";
+import type { App, Me, Term } from "../api/types.gen";
 import { t } from "../i18n";
 import { useCarried } from "../store";
 import { errText, toast } from "../toast";
@@ -36,6 +36,9 @@ export const loadTermWindow = () => (code ??= import("./window").catch((e) => ((
 
 /** What a key that opens a terminal fetches as it is pointed at or pressed. */
 export const termAhead = () => void Promise.all([loadTermWindow(), queryClient.prefetchQuery(termsQ)]).catch(() => {});
+
+/** What a menu that lists terminals fetches while idle: the list alone, not the window's code. */
+export const termsAhead = () => void queryClient.prefetchQuery(termsQ).catch(() => {});
 
 let shown: string | null = null;
 let asked = 0;
@@ -69,12 +72,22 @@ export function hideTerm(): void {
 /** The terminal the window shows, null with none. */
 export const useShownTerm = () => useSyncExternalStore(hear, () => shown);
 
-/** A new shell at computer ("": Iridium's own), opened in the window. */
-export async function openShell(computer: string): Promise<void> {
+/** Whether who looks (me) may open a shell at app a's computer: Iridium's own, one who manages;
+ *  another, its owner (or the host), while it is connected with command lines on. Not Windows:
+ *  no terminal opens there (docs/term.md). */
+export function mayShell(a: App, me?: Me | null): boolean {
+  if (a.host) return !!me && (!!me.host || (!!me.web && !me.guest));
+  const m = a.computer;
+  return !!m?.shell && a.online && m.os !== "windows" && (!!me?.host || (!!me?.login && a.owner?.id === me.login));
+}
+
+/** A new shell at computer ("": Iridium's own), opened in the window. from: the channel whose
+ *  menu opened it (its agents are told of it while it runs) and the folder it starts in. */
+export async function openShell(computer: string, from?: { channel?: string; cwd?: string }): Promise<void> {
   try {
     await loadTermWindow();
     // A usual window's size till the page says its own, as it draws.
-    const made = await api.termNew({ ...(computer ? { computer } : {}), cols: 100, rows: 30 });
+    const made = await api.termNew({ ...(computer ? { computer } : {}), ...(from?.channel ? { channel: from.channel } : {}), ...(from?.cwd ? { cwd: from.cwd } : {}), cols: 100, rows: 30 });
     queryClient.setQueryData<Term[]>(["terms"], (l) => [...(l ?? []).filter((x) => x.id !== made.id), made]);
     shown = made.id;
     asked++;

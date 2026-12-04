@@ -1,11 +1,13 @@
 package server
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -15,6 +17,7 @@ import (
 
 	"github.com/kumoSleeping/iridium/internal/access"
 	"github.com/kumoSleeping/iridium/internal/api"
+	"github.com/kumoSleeping/iridium/internal/ctx/assemble"
 	"github.com/kumoSleeping/iridium/internal/gate"
 	"github.com/kumoSleeping/iridium/internal/pty"
 	"github.com/kumoSleeping/iridium/internal/remote"
@@ -84,12 +87,83 @@ var errNoComputer = errors.New("no such computer")
 
 func termInfo(t *term.Terminal) api.Term {
 	cols, rows := t.Size()
-	out := api.Term{ID: t.ID, Computer: t.Computer, Line: t.Line, Cwd: t.Cwd, By: t.By, Session: t.Session, Cols: cols, Rows: rows, Started: t.Started.UnixMilli()}
+	out := api.Term{ID: t.ID, Computer: t.Computer, Line: t.Line, Cwd: t.Cwd, By: t.By, Session: t.Session, Channel: t.Channel, Cols: cols, Rows: rows, Started: t.Started.UnixMilli()}
 	if out.Computer == "" {
 		out.Computer = api.HostID
 	}
 	if ended, x, at := t.Ended(); ended {
 		out.Ended, out.Exit, out.Signal = at.UnixMilli(), x.Code, x.Signal
+	}
+	return out
+}
+
+// termsFor are the terminals still running that the agent of session to is told of as it is given
+// a turn in channel ch: those it opened, and the channel's (a person's opened from its menu,
+// another agent's opened working for it), by their IDs. Only where the turn's caller (origin;
+// nil: one of the host's) may use them, as its ir will be asked.
+func (s *Server) termsFor(to, ch string, origin *gate.Identity) []assemble.ChannelTerm {
+	c := caller{Identity: localIdentity, agent: true, session: to}
+	if origin != nil && !origin.Host() {
+		c.Identity = *origin
+	}
+	if s.terms == nil || !termUser(c) {
+		return nil
+	}
+	var out []assemble.ChannelTerm
+	may := map[string]bool{}
+	for _, t := range s.terms.List() {
+		if ended, _, _ := t.Ended(); ended || t.Session != to && (t.Channel == "" || t.Channel != ch) {
+			continue
+		}
+		ok, asked := may[t.Computer]
+		if !asked {
+			ok = s.termsAt(c, t.Computer) == nil
+			may[t.Computer] = ok
+		}
+		if !ok {
+			continue
+		}
+		out = append(out, assemble.ChannelTerm{ID: t.ID, At: s.termAt(t.Computer), Line: t.Line, By: t.By, Own: t.Session == to})
+	}
+	slices.SortFunc(out, func(a, b assemble.ChannelTerm) int { return strings.Compare(a.ID, b.ID) })
+	return out
+}
+
+// termAt is computer ("": Iridium's own) as ir sh names it: host, or its name.
+func (s *Server) termAt(computer string) string {
+	if computer == "" {
+		return "host"
+	}
+	if info, ok := s.gate().Endpoint(computer); ok && info.Name != "" {
+		return info.Name
+	}
+	return computer
+}
+
+// termsEnded are those of told (terminals an agent knew to run) that run no more, each as it is
+// said: its ID and how it ended, where that is still kept. One that runs still and is not in now
+// (not this turn's caller's to use) is not said.
+func (s *Server) termsEnded(told, now []string) []string {
+	var out []string
+	for _, id := range told {
+		if slices.Contains(now, id) {
+			continue
+		}
+		t := s.terms.Get(id)
+		if t == nil {
+			out = append(out, id)
+			continue
+		}
+		ended, x, _ := t.Ended()
+		switch {
+		case !ended:
+		case x.Signal != "":
+			out = append(out, id+" (SIG"+x.Signal+")")
+		case x.Code != nil:
+			out = append(out, id+" (exit "+strconv.Itoa(*x.Code)+")")
+		default:
+			out = append(out, id)
+		}
 	}
 	return out
 }
@@ -131,7 +205,9 @@ func (s *Server) termList(w http.ResponseWriter, r *http.Request) {
 			may[t.Computer] = ok
 		}
 		if ok {
-			out = append(out, termInfo(t))
+			info := termInfo(t)
+			info.At = s.termAt(t.Computer)
+			out = append(out, info)
 		}
 	}
 	reply(w, http.StatusOK, out)
@@ -166,9 +242,13 @@ func (s *Server) termNew(w http.ResponseWriter, r *http.Request) {
 	if req.Cols < 2 || req.Rows < 1 {
 		req.Cols, req.Rows = 80, 24
 	}
+	// From a channel's menu: its agents are told of it (termsFor). One the caller does not see: none.
+	if req.Channel != "" && !s.seesID(c, req.Channel) {
+		req.Channel = ""
+	}
 	ctx, cancel := agentCtx(r)
 	defer cancel()
-	t, err := s.termOpen(ctx, c, computer, "", req.Cwd, min(req.Cols, 1000), min(req.Rows, 500))
+	t, err := s.termOpen(ctx, c, computer, "", req.Cwd, req.Channel, min(req.Cols, 1000), min(req.Rows, 500))
 	if err != nil {
 		s.termError(w, r, computer, err)
 		return
@@ -184,7 +264,7 @@ func (s *Server) termRun(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	req.Line = strings.TrimSpace(req.Line)
-	if req.Line == "" {
+	if req.Line == "" && !req.Shell {
 		fail(w, http.StatusBadRequest, "no command")
 		return
 	}
@@ -197,9 +277,9 @@ func (s *Server) termRun(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx, cancel := agentCtx(r)
-	t, err := s.termOpen(ctx, c, computer, req.Line, req.Cwd, term.AgentCols, term.AgentRows)
+	t, err := s.termOpen(ctx, c, computer, req.Line, req.Cwd, s.hereOf(c), term.AgentCols, term.AgentRows)
 	cancel()
-	if errors.Is(err, errNoTerm) {
+	if errors.Is(err, errNoTerm) && req.Line != "" {
 		s.runPlain(w, r, computer, req)
 		return
 	}
@@ -228,11 +308,26 @@ func (s *Server) screenOf(t *term.Terminal, rd string, all bool) api.TermScreen 
 	if !all {
 		dropped = 0 // it knows it reads the last screen
 	}
-	out := api.TermScreen{Term: t.ID, Text: term.Text(lines, dropped, most, "ir sh "+t.ID+" --full"), Running: running}
+	out := api.TermScreen{Term: t.ID, Text: term.Text(lines, dropped, most, "ir sh "+t.ID+" --full"), Running: running, Open: s.openBy(rd)}
 	if !running {
 		out.Exit, out.Signal, out.Error = x.Code, x.Signal, x.Error
 	}
 	return out
+}
+
+// openBy is how many terminals reader rd's session opened and still run; 0 for a person.
+func (s *Server) openBy(rd string) int {
+	id, ok := strings.CutPrefix(rd, "session:")
+	if !ok {
+		return 0
+	}
+	n := 0
+	for _, t := range s.terms.List() {
+		if ended, _, _ := t.Ended(); t.Session == id && !ended {
+			n++
+		}
+	}
+	return n
 }
 
 // termScreen is GET /v1/internal/terms/{id}/screen, ir sh <terminal>: the terminal read, once it
@@ -248,7 +343,7 @@ func (s *Server) termScreen(w http.ResponseWriter, r *http.Request, t *term.Term
 	}
 	if q.Has("full") {
 		lines, dropped, running, x := t.Screen(reader(callerOf(r)), 0)
-		out := api.TermScreen{Term: t.ID, Text: term.Text(lines, dropped, 0, ""), Running: running}
+		out := api.TermScreen{Term: t.ID, Text: term.Text(lines, dropped, 0, ""), Running: running, Open: s.openBy(reader(callerOf(r)))}
 		if !running {
 			out.Exit, out.Signal, out.Error = x.Code, x.Signal, x.Error
 		}
@@ -319,9 +414,9 @@ func (s *Server) termStop(w http.ResponseWriter, r *http.Request, t *term.Termin
 func (s *Server) termError(w http.ResponseWriter, r *http.Request, computer string, err error) {
 	switch {
 	case errors.Is(err, errNoComputer):
-		refuse(w, http.StatusUnprocessableEntity, "no_such_machine", "no such computer (ir apps lists them)")
+		refuse(w, http.StatusUnprocessableEntity, "no_such_machine", "no such computer. "+s.termPlaces(callerOf(r)))
 	case errors.Is(err, errNoTerm):
-		refuse(w, http.StatusUnprocessableEntity, "no_terminal", "no terminal opens at that computer (its Iridium is older, or it is Windows)")
+		refuse(w, http.StatusUnprocessableEntity, "no_terminal", "no terminal opens at that computer (its Iridium is older, or it is Windows): only a command line run to its end, ir sh <computer> -- <command line>")
 	case errors.Is(err, session.ErrOffline), errors.Is(err, wire.ErrOffline):
 		fail(w, http.StatusConflict, s.offlineText(computer))
 	case errors.Is(err, session.ErrNoShell), wire.IsCode(err, wire.CodeDenied):
@@ -336,6 +431,34 @@ func (s *Server) termError(w http.ResponseWriter, r *http.Request, computer stri
 	default:
 		s.error(w, err)
 	}
+}
+
+// termPlaces says where c may run command lines, by the names ir sh takes: host, and each
+// computer that is its to use (one not connected, and one of Windows, said so).
+func (s *Server) termPlaces(c caller) string {
+	var names []string
+	for id, m := range s.computers() {
+		info, ok := s.gate().Endpoint(id)
+		if !ok || !s.isComputer(info) || s.usesComputer(c, id) != nil {
+			continue
+		}
+		name := cmp.Or(info.Name, id)
+		switch {
+		case !m.Online:
+			name += " (not connected)"
+		case m.OS == "windows":
+			name += " (Windows: cmd.exe, no terminals)"
+		}
+		names = append(names, name)
+	}
+	slices.Sort(names)
+	if s.termsAt(c, "") == nil {
+		names = append([]string{"host"}, names...)
+	}
+	if len(names) == 0 {
+		return "None is yours to use"
+	}
+	return "Yours to use: " + strings.Join(names, ", ")
 }
 
 // offlineText says computer id is not connected, and since when if that is known.
@@ -354,10 +477,17 @@ func (s *Server) offlineText(id string) string {
 var termWait = 10 * time.Second
 
 // termOpen opens a terminal of cols by rows at computer ("" Iridium's own) for c, running line
-// ("": a shell) in cwd ("": the home there). errNoTerm where none opens.
-func (s *Server) termOpen(ctx context.Context, c caller, computer, line, cwd string, cols, rows int) (*term.Terminal, error) {
-	in := term.Info{ID: s.terms.NewID(), Computer: computer, Line: line, Cwd: cwd, By: c.Name, Session: c.session}
-	agent := line != ""
+// ("": a shell) in cwd ("": the home there); channel: the one it is opened from or its agent
+// works for ("": none). errNoTerm where none opens.
+func (s *Server) termOpen(ctx context.Context, c caller, computer, line, cwd, channel string, cols, rows int) (*term.Terminal, error) {
+	// Who opened it, as shown: an agent by its nick, not the login its turn is for.
+	by := c.Name
+	if c.session != "" && s.ch != nil {
+		by = cmp.Or(s.ch.Nick(c.session), by)
+	}
+	in := term.Info{ID: s.terms.NewID(), Computer: computer, Line: line, Cwd: cwd, By: by, Session: c.session, Channel: channel}
+	// An agent's (its command line, its shell): nothing pages in it.
+	agent := line != "" || c.byAgent()
 	if computer == "" {
 		env := term.Env(s.m.ShellEnv(), agent)
 		t := s.terms.Add(in, cols, rows)
@@ -391,7 +521,7 @@ func (s *Server) termOpen(ctx context.Context, c caller, computer, line, cwd str
 	case !mc.Has(wire.CapTerm):
 		return nil, errNoTerm
 	}
-	meta, _ := json.Marshal(termMeta{By: in.By, Session: in.Session})
+	meta, _ := json.Marshal(termMeta{By: in.By, Session: in.Session, Channel: in.Channel})
 	t := s.terms.Add(in, cols, rows)
 	far := newFarTerm(s, mc, t, -1)
 	t.Start(far)
@@ -431,6 +561,7 @@ func (s *Server) termWatch(t *term.Terminal) {
 type termMeta struct {
 	By      string `json:"by,omitempty"`
 	Session string `json:"session,omitempty"`
+	Channel string `json:"channel,omitempty"`
 }
 
 // farTerm is a terminal at another computer: what is typed goes there in order, by a goroutine
@@ -565,7 +696,7 @@ func (s *Server) termsSync(id string) {
 		case t == nil && st.Exit == nil:
 			var meta termMeta
 			_ = json.Unmarshal(st.Meta, &meta)
-			t = s.terms.Add(term.Info{ID: st.Term, Computer: id, Line: st.Line, Cwd: st.Cwd, By: meta.By, Session: meta.Session, Started: time.UnixMilli(st.Started)}, max(st.Cols, 2), max(st.Rows, 1))
+			t = s.terms.Add(term.Info{ID: st.Term, Computer: id, Line: st.Line, Cwd: st.Cwd, By: meta.By, Session: meta.Session, Channel: meta.Channel, Started: time.UnixMilli(st.Started)}, max(st.Cols, 2), max(st.Rows, 1))
 			far := newFarTerm(s, mc, t, st.End)
 			t.Start(far)
 			if err := mc.TermAttach(ctx, st.Term, st.Base, far); err != nil {

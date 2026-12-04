@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"net/url"
@@ -20,16 +21,21 @@ const shUsage = `usage: ir sh <computer>[:<dir>] [--] <command line>
   id), in dir (else its home): what it wrote, as a person would see it, and its exit code as ir's.
   Still running when it goes quiet (it waits to be typed to, or takes long): its screen, a last
   line with the terminal's ID, and exit code 75; it runs on, read and typed to by that ID:
+       ir sh <computer>[:<dir>]           no command line: a shell there, left running (75)
        ir sh <terminal>                   its screen, once it has ended or gone quiet
        ir sh <terminal> -- <text>         text typed into it, then Enter
        ir sh <terminal> --keys <key>...   keys typed: enter tab esc space backspace delete up down
                                           left right home end pageup pagedown ctrl-<letter>
        ir sh <terminal> --full            all it wrote, not its last screen
        ir sh <terminal> --stop            ended
-       ir sh                              the terminals there are
+       ir sh                              the terminals there are: running, and ended in the last
+                                          ten minutes
+  A terminal left running runs till it is ended: end yours once done with them.
   Typing is done only by one who has read the terminal as it is now: if it changed since (its
   program wrote, somebody typed), nothing is typed, its screen is given, and the exit code is 77.
   --wait <seconds>: how long at most a call waits for it to end or go quiet (100).
+  The command line is run by /bin/sh. A Windows computer has no terminals: there it is run by
+  cmd.exe /c, to its end (PowerShell: powershell -Command "..."), nothing typed into it.
 `
 
 const cpUsage = `usage: ir cp <from> <to>
@@ -116,9 +122,13 @@ func cmdSh(e *env, args []string) int {
 		if err != nil {
 			return e.fail(err)
 		}
-		return shScreen(e, out)
+		code := shScreen(e, out)
+		if mode == "--stop" && !out.Running && out.Open > 0 {
+			fmt.Fprintf(e.out, "[%d of the terminals you opened still run: `ir sh` lists them]\n", out.Open)
+		}
+		return code
 	}
-	if mode != "" || len(rest) == 0 {
+	if mode != "" {
 		fmt.Fprint(e.err, shUsage)
 		return exitError
 	}
@@ -128,7 +138,8 @@ func cmdSh(e *env, args []string) int {
 		return exitError
 	}
 	var out api.TermScreen
-	if err := e.do("POST", "/v1/internal/terms/run", api.TermRun{Computer: machine, Line: strings.Join(rest, " "), Cwd: dir, Wait: wait}, &out); err != nil {
+	// No command line: a shell there, which waits to be typed to.
+	if err := e.do("POST", "/v1/internal/terms/run", api.TermRun{Computer: machine, Line: strings.Join(rest, " "), Shell: len(rest) == 0, Cwd: dir, Wait: wait}, &out); err != nil {
 		return e.fail(err)
 	}
 	return shScreen(e, out)
@@ -148,6 +159,9 @@ func shScreen(e *env, s api.TermScreen) int {
 		return exitRefused
 	case s.Running:
 		fmt.Fprintf(e.out, "[still running: %s. `ir sh %s` reads its screen, `ir sh %s -- <text>` types into it, `ir sh %s --stop` ends it]\n", s.Term, s.Term, s.Term, s.Term)
+		if s.Open > 1 {
+			fmt.Fprintf(e.out, "[%d terminals you opened still run: `ir sh` lists them. End those you are done with]\n", s.Open)
+		}
 		return exitRunning
 	case s.Error != "":
 		fmt.Fprintf(e.err, "ir: %s\n", s.Error)
@@ -170,6 +184,7 @@ func shList(e *env) int {
 	if err := e.do("GET", "/v1/internal/terms", nil, &ts); err != nil {
 		return e.fail(err)
 	}
+	running := 0
 	for _, t := range ts {
 		state := "running"
 		switch {
@@ -184,7 +199,19 @@ func shList(e *env) int {
 		if what == "" {
 			what = "(a shell)"
 		}
-		fmt.Fprintf(e.out, "%s\t%s\t%s\t%s\t%s\n", t.ID, t.Computer, state, t.By, what)
+		fmt.Fprintf(e.out, "%s\t%s\t%s\t%s\t%s\n", t.ID, cmp.Or(t.At, t.Computer), state, t.By, what)
+		if t.Ended == 0 {
+			running++
+		}
+	}
+	// How many run, and what is done with one: said each time, for an agent that only lists.
+	switch {
+	case len(ts) == 0:
+		fmt.Fprintln(e.out, "[no terminals. `ir sh <computer> -- <command line>` runs one; `ir sh <computer>` opens a shell]")
+	case running == 0:
+		fmt.Fprintf(e.out, "[none running, %d ended (kept ten minutes). `ir sh <id>` reads one]\n", len(ts))
+	default:
+		fmt.Fprintf(e.out, "[%d running, %d ended (kept ten minutes). `ir sh <id>` reads one, `ir sh <id> -- <text>` types into it, `ir sh <id> --stop` ends it]\n", running, len(ts)-running)
 	}
 	return exitDone
 }

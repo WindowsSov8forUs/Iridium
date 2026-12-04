@@ -23,7 +23,7 @@ import { Face, MemberFace } from "./face";
 import { ContextMark } from "../meters";
 import { mayAct, useMembers } from "./gate";
 import { AddAgents, ITEM, POPUP, type Wake } from "./invite";
-import { Deeper, PageOf, Paged, usePaged, usePages } from "./pages";
+import { Deeper, PageOf, Paged, SUB, usePaged, usePages } from "./pages";
 import { onAskAdd, onPressAdd, takeAdd } from "./adding";
 import { intendChoices, prefetchChoices } from "./pick";
 import { ahead as prefetchAhead, useAhead } from "../../prefetch";
@@ -39,7 +39,6 @@ import { appAll, hasApp, hasLogin, loginOf, peopleOf, pressApp, pressLogin } fro
 import { PersonItems, usePersonActs } from "./person";
 import { userOf } from "./lib";
 
-const SUB = "no-bar max-h-[min(480px,50dvh,var(--available-height))] min-w-60 max-w-[calc(100vw-16px)] overflow-y-auto p-1.5";
 const HEAD = "truncate px-2.5 pt-2 pb-0.5 text-xs text-ink-3 select-none first:pt-1";
 
 /** bare: no mark at the row's end (the + panel's rows: kumo, 2026-11-25). */

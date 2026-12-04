@@ -43,7 +43,7 @@ func TestVerbatim(t *testing.T) {
 			t.Errorf("%s: %q", id, x.Body)
 		}
 	}
-	if x, _ := Get("title"); !strings.HasPrefix(x.Body, "\n## Title\n") || !strings.HasSuffix(x.Body, "set.\n") {
+	if x, _ := Get("title"); !strings.HasPrefix(x.Body, "\n## Title\n") || !strings.HasSuffix(x.Body, "shifts.\n") {
 		t.Errorf("title: %q", x.Body)
 	}
 }

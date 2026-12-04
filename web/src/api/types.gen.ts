@@ -3022,10 +3022,12 @@ export interface ShellEvent {
 export interface Term {
   id: string;
   computer: string; // the computer's ID; HostID for Iridium's own
+  at?: string; // in the list: the computer's name as ir sh takes it; "host" for Iridium's own
   line?: string; // the command line it runs; "": a shell
   cwd?: string; // the folder it was opened in; "": the home there
   by?: string; // who opened it
   session?: string; // the agent's session that opened it; "": a person did
+  channel?: string; // the channel it was opened from (a person's, from its menu) or its agent was working for
   cols: number /* int */;
   rows: number /* int */;
   started: number /* int64 */; // ms
@@ -3035,11 +3037,13 @@ export interface Term {
 }
 /**
  * NewTerm is POST /v1/internal/terms: a person's terminal opened at Computer ("" or HostID:
- * Iridium's own), a shell there, in Cwd ("" the home), of Cols by Rows (0: 80 by 24).
+ * Iridium's own), a shell there, in Cwd ("" the home), of Cols by Rows (0: 80 by 24). Channel: the
+ * channel it is opened from (one the caller sees), whose agents are told of it while it runs.
  */
 export interface NewTerm {
   computer?: string;
   cwd?: string;
+  channel?: string;
   cols?: number /* int */;
   rows?: number /* int */;
 }
@@ -3048,10 +3052,12 @@ export interface NewTerm {
  * its own at Computer (its ID or name; "host": Iridium's own), in Cwd ("" the home there). The
  * answer (TermScreen) comes when it has ended, or when it has gone quiet (a prompt: 5 s; nothing
  * written: 30 s), or after Wait seconds (0: 100): it runs on then, read and typed to by its ID.
+ * Shell, with no Line: a shell there (ir sh <computer>), left running as it waits to be typed to.
  */
 export interface TermRun {
   computer: string;
-  line: string;
+  line?: string;
+  shell?: boolean;
   cwd?: string;
   wait?: number /* int */;
 }
@@ -3071,12 +3077,15 @@ export interface TermType {
  * scrolled off too; after the first reading, the last screen of it unless all is asked for);
  * Running, with the Term to read and type to; or how it ended (Exit, Signal, Error). Refused:
  * what was to be typed was not, the terminal having changed since the caller read it (somebody
- * typed, or its program wrote): Text is how it is now, to be read before typing again.
+ * typed, or its program wrote): Text is how it is now, to be read before typing again. Open: how
+ * many terminals the agent's session that reads it opened and still run (this one counted while
+ * Running).
  */
 export interface TermScreen {
   term?: string;
   text: string;
   running?: boolean;
+  open?: number /* int */;
   exit?: number /* int */;
   signal?: string;
   error?: string;
