@@ -530,6 +530,25 @@ func (s *Service) logins(app string, sns map[string]int64) []Login {
 const Platform = "iridium"
 
 // person: app's logins are people (the page's, the host's), not a bot of an app.
+// Asider is a Backend that knows the sessions that are no channel of their own (docs/relay.md):
+// started for a channel and still in it, nobody having spoken in their own. Their agents' words
+// are said in the channels that call them; the copy in their own is no conversation. To all but
+// the page (which draws a member's record from it) such a session is not listed, its own
+// channel reads empty and tells of no message, unless all of it is asked for (_data.all).
+type Asider interface {
+	Aside(session string) bool
+}
+
+// aside: session is such a one, and c is not the page (a login of ir_web, the host's own
+// window): an app, or ir (Self).
+func (s *Service) aside(c Caller, session string) bool {
+	if person(c.App) && c.Self == nil {
+		return false
+	}
+	a, ok := s.b.(Asider)
+	return ok && a.Aside(session)
+}
+
 func person(app string) bool { return app == "ir_web" || app == "local" }
 
 // samePlatform: what Satori-Platform says names app.

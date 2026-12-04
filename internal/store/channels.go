@@ -301,6 +301,13 @@ func (s *Store) ChannelLastBy(channel, author string) int64 {
 	return n
 }
 
+// ChannelHasKind: channel has a message of kind that is not gone.
+func (s *Store) ChannelHasKind(channel, kind string) bool {
+	var n int
+	_ = s.db.QueryRow(`SELECT 1 FROM channel_messages WHERE channel = ? AND kind = ? AND gone = 0 LIMIT 1`, channel, kind).Scan(&n)
+	return n == 1
+}
+
 // UnanchoredMessages are channel's latest messages by author with no Ref, newest first: what
 // was said live and not yet found in the agent's record.
 func (s *Store) UnanchoredMessages(channel, author string, limit int) ([]ChannelMessage, error) {

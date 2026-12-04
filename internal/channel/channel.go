@@ -360,6 +360,8 @@ type Service struct {
 	// OnRecall, if set, is told a channel before a message of it is taken back (Recall): who
 	// keeps which channels have such must know before the store does, or one asking between
 	// is told there is none.
+	// spoken: the channels a person is known to have spoken in (Spoken): once so, kept.
+	spoken sync.Map
 	OnRecall func(channel string)
 	// OnPeople, if set, is told channel's people as they were and as they are, after SetPeople
 	// changed them.
@@ -545,6 +547,20 @@ func (s *Service) Speaks(channel, session string) bool {
 		return !own
 	}
 	return slices.Contains(s.In(session), channel)
+}
+
+// Spoken: a person has said something in channel (a message of kind user is there). A session
+// started for another channel, in whose own nobody spoke, has only its agent's words there, each
+// said where it was called: not a place anyone talks in (docs/relay.md).
+func (s *Service) Spoken(channel string) bool {
+	if _, ok := s.spoken.Load(channel); ok {
+		return true
+	}
+	if !s.st.ChannelHasKind(channel, KindUser) {
+		return false
+	}
+	s.spoken.Store(channel, true)
+	return true
 }
 
 // Nick is what session's agent is called by; "" if it has none yet (it is in no channel with

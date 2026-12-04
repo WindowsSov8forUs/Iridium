@@ -470,6 +470,13 @@ func (b satoriBackend) Relay(session string, blk api.Block) (satori.Relay, bool)
 	return b.s.relayOf(session, blk)
 }
 
+// Aside (satori.Asider): session id was started for a channel, is still in it, and nobody has
+// spoken in its own.
+func (b satoriBackend) Aside(id string) bool {
+	sp := b.s.spawnedOf(id)
+	return sp != nil && sp.Channel != "" && sp.Channel != id && b.s.ch.Speaks(sp.Channel, id) && !b.s.ch.Spoken(id)
+}
+
 // Fault: decision 28, what is not there is 422 with its code; 404 is the routes'.
 func (b satoriBackend) Fault(err error) (int, string) {
 	switch {

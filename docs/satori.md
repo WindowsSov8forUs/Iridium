@@ -108,6 +108,7 @@
 - 消息在它记录里找到时再来一次 `message-updated`（多了 `_data.block`）。
 - 没带 `_live` 的连接照旧：每条话写完后一次 `message-created`（`progress`、`reply`），没有 `work` 的消息事件。`message.list` 对谁都带 `_data.writing` 和 `<iridium:work>`。
 - 别的频道叫它、它在那里回的话也一样：它在自己频道开始写时，那个频道里就有同一句话的一条消息（写完前 `_data.input` 以 `t:` 开头），随着写、随着干活更新；写完后这条消息就是发到那里的那条（`input` 换成输入的 ID，带上 `from`、`to`），不另建。
+- 为某个频道开的会话（邀请进来的 agent），自己的频道里没人说过话的，不算一个频道（kumo，2026-12-04，`relay.md`）：`channel.list` 不列，`message.list` 读出来是空的，它的消息事件不发；它的话在叫它的频道里。带 `_data.all` 照旧给。只对应用和 `ir` 这样；网页照旧。有人在它自己的频道里说过话，就是一个平常的频道。
 
 `_type` 固定 `iridium`，`_data.origin` 是发起这个回合的应用或网页登录（知道时）。`message.id` 是消息在频道里的编号（提问是卡片的 ID）。几个 agent 的频道里，每个 agent 的话都发，`user` 是说话的那个。
 

@@ -255,6 +255,9 @@ func (s *Service) channelList(ctx context.Context, c Caller, body []byte) (any, 
 	}
 	var in []api.Session
 	for _, ss := range l {
+		if !req.Data.All && s.aside(c, ss.ID) {
+			continue // no channel of its own: reached from the one it is in
+		}
 		if req.GuildID == "" || guildIDOf(ss) == req.GuildID {
 			in = append(in, ss)
 		}

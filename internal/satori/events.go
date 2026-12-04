@@ -432,6 +432,9 @@ func (s *Service) hears(c Caller, e entry) bool {
 	if !strings.HasPrefix(t, "message-") && !strings.HasPrefix(t, "reaction-") && !strings.HasPrefix(t, "interaction/") {
 		return true
 	}
+	if strings.HasPrefix(t, "message-") && s.aside(c, e.session) {
+		return false // its words are told from the channel they are said in
+	}
 	m, ok := s.b.(MemberSeer)
 	return !ok || m.Member(c, e.session)
 }
