@@ -33,6 +33,9 @@ func runDaemon(t *testing.T, cfg config.Config, st *store.Store, l *platform.Dir
 	if err != nil {
 		t.Fatal(err)
 	}
+	// As the daemon does (cmd/iridium): the old sessions moved before any is taken up.
+	m.Load()
+	MoveOwn(cfg, m, t.Logf)
 	if err := m.Start(); err != nil {
 		t.Fatal(err)
 	}

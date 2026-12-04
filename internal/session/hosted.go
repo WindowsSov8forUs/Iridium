@@ -55,6 +55,12 @@ type meta struct {
 	ForChannel bool `json:"forChannel,omitempty"`
 }
 
+// forChannel: the session is one started for a channel: as written when it was started, or moved
+// to a channel since (store.MoveOwn), which the database says.
+func (h *Hosted) forChannel() bool {
+	return h.meta.ForChannel || h.m.o.Store.OwnChannel(h.id) != ""
+}
+
 // agentID is the id the agent's records name the session by.
 func (mt meta) agentID() string {
 	if info, ok := agents.Get(mt.Agent); ok && info.OwnID {
@@ -352,7 +358,7 @@ func (h *Hosted) launch(ctx context.Context, proc int) error {
 		return err
 	}
 	prompt := filepath.Join(h.dir, filePrompt)
-	where := assemble.Where{Session: h.id, Lang: m.tuned().Lang, Self: m.self(h.id), Folder: h.meta.Cwd, OS: runtime.GOOS, Auto: h.meta.Agent == api.AgentClaude, ForChannel: h.meta.ForChannel}
+	where := assemble.Where{Session: h.id, Lang: m.tuned().Lang, Self: m.self(h.id), Folder: h.meta.Cwd, OS: runtime.GOOS, Auto: h.meta.Agent == api.AgentClaude, ForChannel: h.forChannel()}
 	system, err := assemble.System(where)
 	if err != nil {
 		return err

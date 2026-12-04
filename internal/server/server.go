@@ -81,8 +81,6 @@ type Server struct {
 	// its own channel. Nothing sets it but the tests of how such sessions, which kept data has,
 	// still work; it goes with them once they are moved (docs/relay.md "旧会话").
 	ownSessions atomic.Bool
-	// rehearsing: a rehearsal of the old sessions' move runs (routes_own.go): one at a time.
-	rehearsing atomic.Bool
 	// CLI runs the ir of a session at another machine (POST /v1/internal/cli); nil: none.
 	CLI CLIAt
 	// tokenFor stands in for the session manager's SessionToken in tests.

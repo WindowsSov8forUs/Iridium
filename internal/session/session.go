@@ -108,6 +108,7 @@ type Manager struct {
 
 	mu     sync.Mutex
 	hosted map[string]*Hosted
+	loaded bool                      // Load was done
 	quota  map[string]api.AgentQuota // by quotaKey
 
 	wmu      sync.Mutex
@@ -187,16 +188,17 @@ func (m *Manager) holdRoot() string { return filepath.Join(m.o.Config.StatePath(
 // Store is the database the manager keeps its inputs and usage in.
 func (m *Manager) Store() *store.Store { return m.o.Store }
 
-// Start takes up the sessions an earlier daemon hosted, whose holders may still run, and starts
-// reaping idle agents.
-func (m *Manager) Start() error {
-	if err := os.MkdirAll(m.holdRoot(), 0o700); err != nil {
-		return err
+// Load makes the sessions an earlier daemon hosted known, none of them taken up: nothing of
+// theirs is read or written yet. Start does it where it was not done: a daemon does it apart
+// for what is to be done of them before any agent is heard (the server's MoveOwn).
+func (m *Manager) Load() {
+	m.mu.Lock()
+	done := m.loaded
+	m.loaded = true
+	m.mu.Unlock()
+	if done {
+		return
 	}
-	m.loadQuota()
-	m.sweepShellDirs()
-	m.leftProbes()
-	vis := m.visibility()
 	metas, _ := filepath.Glob(filepath.Join(m.holdRoot(), "*", fileMeta))
 	for _, p := range metas {
 		var mt meta
@@ -212,9 +214,26 @@ func (m *Manager) Start() error {
 		m.mu.Lock()
 		m.hosted[mt.ID] = h
 		m.mu.Unlock()
+	}
+}
+
+// Start takes up the sessions an earlier daemon hosted, whose holders may still run, and starts
+// reaping idle agents.
+func (m *Manager) Start() error {
+	if err := os.MkdirAll(m.holdRoot(), 0o700); err != nil {
+		return err
+	}
+	m.loadQuota()
+	m.sweepShellDirs()
+	m.leftProbes()
+	m.Load()
+	vis := m.visibility()
+	hs := m.all()
+	slices.SortFunc(hs, func(a, b *Hosted) int { return strings.Compare(a.id, b.id) })
+	for _, h := range hs {
 		h.adoptShown(vis)
 		if err := h.adopt(); err != nil {
-			m.o.Logf("session %s: %v", mt.ID, err)
+			m.o.Logf("session %s: %v", h.id, err)
 		}
 	}
 	m.wg.Add(2)

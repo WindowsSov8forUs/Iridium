@@ -224,6 +224,10 @@ func serveOnce(cfgPath string) (code int, socks []handoff.Socket) {
 		return 1, nil
 	}
 	defer d.Close()
+	// The sessions that were their own channel, moved to channels of their own (once): with the
+	// sessions known and none taken up, before anything is served.
+	m.Load()
+	server.MoveOwn(cfg, m, log.Printf)
 	if err := m.Start(); err != nil {
 		log.Print(err)
 		return 1, nil

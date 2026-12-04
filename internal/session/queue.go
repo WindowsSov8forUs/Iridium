@@ -235,7 +235,7 @@ func (h *Hosted) titleNow(words string) (assemble.Injection, bool) {
 	h.mu.Unlock()
 	// A channel's message (#n…): the server says the title there, to one agent of those called
 	// (TitleDue).
-	if !due || channelTurn.MatchString(words) || h.meta.ForChannel || h.m.inChannel(h.id) {
+	if !due || channelTurn.MatchString(words) || h.forChannel() || h.m.inChannel(h.id) {
 		return assemble.Injection{}, false
 	}
 	o := h.m.o.Store.Overlay(h.id)
