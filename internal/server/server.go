@@ -114,7 +114,7 @@ type Server struct {
 	localExec    atomic.Pointer[remote.LocalExecAuth]
 	localExecSeq atomic.Int64
 
-	// bin: ir-computer as served here (binaries()).
+	// bin: the release archives as served here (binaries()).
 	bin     *joinscript.Binaries
 	binOnce sync.Once
 

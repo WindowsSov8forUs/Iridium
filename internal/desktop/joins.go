@@ -28,7 +28,7 @@ type Joins struct {
 	AskEach func(ctx context.Context, server, by string, items []executor.Item) []bool
 	// Widened is told what server may do here after a request the person allowed.
 	Widened func(server string, shell bool, roots, off []string)
-	// Terminal: asked at the terminal it runs in (no window), as ir-computer asks, when Ask is nil.
+	// Terminal: asked at the terminal it runs in (no window), when Ask is nil.
 	Terminal bool
 	// Update: each join follows its Iridium's release (join.Program.Update); off where this
 	// computer's own Iridium runs in the process, or the app's window updates the binary itself

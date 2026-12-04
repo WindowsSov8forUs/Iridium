@@ -90,7 +90,7 @@ type Options struct {
 // Program is a program that joins: iridium (its executor, its desktop app, ir join), or
 // ir-computer (cmd/ir-computer, kept for the lines given out before).
 type Program struct {
-	Name  string // as a person types it: ir join, ir-computer
+	Name  string // as a person types it: ir join
 	Self  string // what it says it is in its pairing and hello, before the version: iridium
 	Usage string
 	// Update: connected to an Iridium of another release, it fetches that one's of itself and asks

@@ -4,7 +4,7 @@
 # packed as iridium-<os>-<arch>.tar.gz (the binary, README.md, LICENSE, icon.png), on Linux and Windows the
 # same binary bare as iridium-app-<os>-<arch>[.exe] (the desktop app's download and update; macOS's
 # is a bundle, scripts/app-bundle.sh), install.sh and install.ps1 (the install script installing
-# this release), ir-computer as bare binaries ir-computer-<os>-<arch>[.exe], SHA256SUMS, and
+# this release), SHA256SUMS, and
 # notes.md: the commits since the last tag (what the settings page shows), then after the marker
 # internal/update.NotesEnd the sizes and how to install.
 #
@@ -13,7 +13,6 @@
 #   scripts/release.sh v1.2.0 dist finish   from a dist the builds filled (release.yml: one per
 #                                           runner, put together): notes.md, SHA256SUMS, install scripts
 #   PLATFORMS="linux/amd64 linux/arm64"   which to build (default Linux, macOS and Windows, amd64 and arm64)
-#   COMPUTER_PLATFORMS="windows/amd64"    which ir-computer to build (default those and Windows)
 #   JOBS=3                                how many platforms are built at once
 #   TAR=gtar                              a GNU tar (a Mac's own tar has no --owner)
 set -eu
@@ -29,7 +28,6 @@ out=$(cd "$out" && pwd)
 size() { wc -c <"$1" | tr -d ' '; }
 mib() { awk -v n="$1" 'BEGIN { printf "%.1f MiB", n / 1048576 }'; }
 platforms=${PLATFORMS:-linux/amd64 linux/arm64 darwin/arm64 darwin/amd64 windows/amd64 windows/arm64}
-computers=${COMPUTER_PLATFORMS:-windows/amd64 windows/arm64 darwin/arm64 darwin/amd64 linux/amd64 linux/arm64}
 rows=$out/rows
 
 build() {
@@ -63,18 +61,6 @@ build() {
 		[ "$os" = darwin ] || cp "$stage/iridium$ext" "$out/iridium-app-$os-$arch$ext"
 		rm -rf "$stage"
 }
-# ir-computer: the program another computer runs to join (docs/exec.md), a bare binary each, so a
-# one-line script fetches and runs it. Windows too.
-computer() { # os arch
-	os=$1 arch=$2
-	ext=
-	[ "$os" = windows ] && ext=.exe
-	name=ir-computer-$os-$arch$ext
-	CGO_ENABLED=0 GOOS=$os GOARCH=$arch "$GO" build -trimpath \
-		-ldflags "-s -w -X github.com/kumoSleeping/iridium/internal/version.Version=$version" \
-		-o "$out/$name" ./cmd/ir-computer
-	echo "| $os/$arch | $(mib "$(size "$out/$name")") |" >"$rows/computer-$os-$arch"
-}
 # At most JOBS platforms at once (default 3): each build runs compilers on every core already, and
 # six at once ran a runner's memory out (a build killed without a word).
 jobs=${JOBS:-3}
@@ -86,11 +72,8 @@ reap() { # the oldest build under way
 	running=${running# }
 	wait "${first%%:*}" || failed="$failed ${first#*:}"
 }
-for p in $(printf '%s\n' $platforms $computers | awk '!seen[$0]++'); do
-	(
-		case " $platforms " in *" $p "*) platform "${p%/*}" "${p#*/}" ;; esac
-		case " $computers " in *" $p "*) computer "${p%/*}" "${p#*/}" ;; esac
-	) &
+for p in $platforms; do
+	platform "${p%/*}" "${p#*/}" &
 	running="${running:+$running }$!:$p"
 	set -- $running
 	[ $# -lt "$jobs" ] || reap
@@ -112,16 +95,8 @@ finish() {
 	for p in $platforms; do
 		cat "$rows/iridium-${p%/*}-${p#*/}" >>"$out/notes.md" || { echo "release: no build for $p" >&2; exit 1; }
 	done
-	{
-		echo
-		echo "| ir-computer | 二进制 |"
-		echo "|---|---|"
-	} >>"$out/notes.md"
-	for p in $computers; do
-		cat "$rows/computer-${p%/*}-${p#*/}" >>"$out/notes.md" || { echo "release: no ir-computer for $p" >&2; exit 1; }
-	done
 	rm -rf "$rows"
-	(cd "$out" && sha256sum iridium-*.tar.gz iridium-app-* ir-computer-* >SHA256SUMS)
+	(cd "$out" && sha256sum iridium-*.tar.gz iridium-app-* >SHA256SUMS)
 	# The install script as this release's own assets (internal/joinscript): installing this release
 	# from GitHub; an Iridium serves the same script with its own version.
 	tag="v${version#v}"

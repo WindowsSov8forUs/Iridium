@@ -218,7 +218,7 @@ agent 的 `ir sh`：每条命令一个新进程，不经托管进程，不写文
 - 主机上的命令行：`POST /v1/internal/computers/host/shell`，给不在主机上的 agent 用（它自己的工具只够得到它那台电脑）。别的电脑上的会话，提示词的 `Where:` 一行写了这条命令。
 - Mac 用 curl 下载的不带隔离标记，可直接运行；从终端起，文件夹的访问授权算在终端名下。
 
-**ir-computer（待删）**：`/join`、`/join.ps1` 和 `/join/ir-computer-*` 已删（用户，2026-11-22），之前给出去的旧命令不再能用。`cmd/ir-computer` 还在源码里、发布里还有 `ir-computer-*`，已经在跑的 ir-computer 更新时从 GitHub 下裸二进制；之后连同 `release.sh` 里那段一起删掉。
+**ir-computer（已删，kumo，2026-12-04）**：`cmd/ir-computer` 和发布里的 `ir-computer-*` 都没有了。还在跑的旧 ir-computer 不再能自己更新，换成 `ir`（安装脚本）再 `ir join`。
 
 ## 开发测试用的连接
 

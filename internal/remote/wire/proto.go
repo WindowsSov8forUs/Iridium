@@ -143,7 +143,7 @@ type HoldState struct {
 }
 
 // HelloReply answers hello: the name the Iridium knows it by, and the Iridium's version (an
-// ir-computer of another fetches that one's, from <origin>/join/, and asks to restart).
+// executor of an older release fetches that one's and restarts into it, join/update.go).
 type HelloReply struct {
 	Name    string `json:"name"`
 	Version string `json:"version,omitempty"`

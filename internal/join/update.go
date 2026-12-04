@@ -30,8 +30,8 @@ import (
 // Iridium (<origin>/install/, 2026-11-22), its progress shown, checks it against the release's
 // SHA256SUMS, puts it where it runs from (where the install script put it; inside Iridium.app on
 // macOS, the bundle signed again), and restarts into it: at once when nothing runs here, else
-// once what runs has ended, or sooner as the person at its terminal says (restartWhen). iridium takes the binary out of its release archive;
-// ir-computer (cmd/ir-computer, to be removed) fetches its own bare binary from GitHub.
+// once what runs has ended, or sooner as the person at its terminal says (restartWhen). It takes the
+// binary out of its release archive.
 
 // releases is where the releases are (tests change it).
 var releases = joinscript.ReleaseBase
@@ -62,7 +62,7 @@ func (o *Options) newer(ctx context.Context, ex *executor.Executor, r wire.Hello
 	offered.v = r.Version
 	offered.Unlock()
 	go func() {
-		o.say("%s 已是 %s（这里 %s），更新 %s", o.where(), r.Version, version.Version, o.selfName())
+		o.say("%s 已是 %s（这里 %s），更新 %s", o.where(), r.Version, version.Version, selfName)
 		if err := o.fetchSelf(ctx, selfExe(), r.Version); err != nil {
 			if ctx.Err() == nil {
 				o.say("更新失败：%v", err)
@@ -82,11 +82,11 @@ var idleEvery = 30 * time.Second
 // restartWhen restarts into v, fetched and in place (restart): at once while nothing runs here
 // (busy: the agents and command lines it started, which a restart ends, their pipes with it);
 // else the person here asked whether to end them now, and in any case once the last has ended.
-// One with no one to ask waited for a yes none could give: ir-computer started with no terminal
-// (curl … | sh from a service) stayed at v0.2.41 two weeks, holding back output its newer self
-// would have pushed (QGI, 2026-12-01).
+// One with no one to ask waited for a yes none could give: one started with no terminal (curl … |
+// sh from a service) stayed at v0.2.41 two weeks, holding back output its newer self would have
+// pushed (QGI, 2026-12-01).
 func (o *Options) restartWhen(ctx context.Context, busy func() int, v string, restart func()) {
-	name := o.selfName() + " " + v
+	name := selfName + " " + v
 	n := busy()
 	if n == 0 {
 		restart()
@@ -115,14 +115,8 @@ func (o *Options) restartWhen(ctx context.Context, busy func() int, v string, re
 	}
 }
 
-// selfName is the program that updates itself: ir-computer (cmd/ir-computer, to be removed with
-// it), else iridium.
-func (o *Options) selfName() string {
-	if o.prog().Self == "ir-computer" {
-		return "ir-computer"
-	}
-	return "iridium"
-}
+// selfName is the program that updates itself, as its version line says it.
+const selfName = "iridium"
 
 // fetchSelf fetches selfName v for this system from the Iridium into exe (where it runs from),
 // its progress shown; it must say it is v.
@@ -130,17 +124,10 @@ func (o *Options) fetchSelf(ctx context.Context, exe, v string) error {
 	if exe == "" {
 		return errors.New("where it runs from is not known")
 	}
-	name := o.selfName()
 	file := joinscript.ArchiveName(runtime.GOOS, runtime.GOARCH)
-	if name == "ir-computer" {
-		file = "ir-computer-" + runtime.GOOS + "-" + runtime.GOARCH
-		if runtime.GOOS == "windows" {
-			file += ".exe"
-		}
-	}
 	base := releases(v)
 	c := &http.Client{Timeout: 15 * time.Minute}
-	if o.Proxy && name != "ir-computer" {
+	if o.Proxy {
 		base = o.URL + joinscript.BinaryPrefix
 		if o.HTTP != nil {
 			c = &http.Client{Transport: o.HTTP.Transport, Timeout: 15 * time.Minute}
@@ -179,11 +166,7 @@ func (o *Options) fetchSelf(ctx context.Context, exe, v string) error {
 		return err
 	}
 	defer resp.Body.Close()
-	tmp := exe + ".new"
-	down := tmp
-	if name != "ir-computer" {
-		down = exe + ".tar.gz"
-	}
+	tmp, down := exe+".new", exe+".tar.gz"
 	f, err := os.OpenFile(down, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o755)
 	if err != nil {
 		return err
@@ -203,16 +186,14 @@ func (o *Options) fetchSelf(ctx context.Context, exe, v string) error {
 	if got := hex.EncodeToString(sum.Sum(nil)); got != want {
 		return fmt.Errorf("%s: sha256 %s, SHA256SUMS says %s", file, got, want)
 	}
-	if down != tmp {
-		if err := unpack(down, binaryIn(runtime.GOOS), tmp); err != nil {
-			return err
-		}
+	if err := unpack(down, binaryIn(runtime.GOOS), tmp); err != nil {
+		return err
 	}
 	vctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	out, err := exec.CommandContext(vctx, tmp, "version").Output()
-	if got := strings.TrimSpace(string(out)); err != nil || got != name+" "+v {
-		return fmt.Errorf("the one fetched says %q, not %s %s (%v)", got, name, v, err)
+	if got := strings.TrimSpace(string(out)); err != nil || got != selfName+" "+v {
+		return fmt.Errorf("the one fetched says %q, not %s %s (%v)", got, selfName, v, err)
 	}
 	if err := replaceExe(tmp, exe); err != nil {
 		return err

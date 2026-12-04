@@ -94,6 +94,19 @@ func TestUpdateArchive(t *testing.T) {
 			t.Errorf("proxy %v fetched %v", proxy, paths)
 		}
 	}
+	// One that says another version is not put in place.
+	releases = func(string) string { return srv.URL + "/gh/v1.0.1/" }
+	{
+		exe := filepath.Join(t.TempDir(), "iridium")
+		os.WriteFile(exe, []byte("old"), 0o755)
+		o := Options{URL: srv.URL, Out: io.Discard, Prog: Program{Name: "iridium --join", Self: "ir-app", Update: true}}
+		if err := o.fetchSelf(context.Background(), exe, "v1.0.2"); err == nil || !strings.Contains(err.Error(), "not iridium v1.0.2") {
+			t.Fatalf("another version: %v", err)
+		}
+		if b, _ := os.ReadFile(exe); string(b) != "old" {
+			t.Fatalf("another version in place: %q", b)
+		}
+	}
 	sums = sumsOf(map[string][]byte{archive: []byte("another")})
 	exe := filepath.Join(t.TempDir(), "iridium")
 	os.WriteFile(exe, []byte("old"), 0o755)
@@ -106,52 +119,14 @@ func TestUpdateArchive(t *testing.T) {
 	}
 }
 
-// Connected to an Iridium of another release, ir-computer fetches that one's of itself (GitHub),
-// its progress shown, checks it says that version, puts it in place and asks to restart.
+// By the hello's answer an executor updates itself for a newer release alone, and only the
+// program that is one (fetchSelf: TestUpdateArchive).
 func TestUpdate(t *testing.T) {
-	newer := []byte("#!/bin/sh\necho 'ir-computer v1.0.1'\n")
-	file := "ir-computer-" + runtime.GOOS + "-" + runtime.GOARCH
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.URL.Path {
-		case "/gh/" + file:
-			w.Write(newer)
-		case "/gh/SHA256SUMS":
-			w.Write(sumsOf(map[string][]byte{file: newer}))
-		default:
-			http.NotFound(w, r)
-		}
-	}))
-	defer srv.Close()
-	was := releases
-	releases = func(string) string { return srv.URL + "/gh/" }
-	defer func() { releases = was }()
 	wasV := version.Version
 	version.Version = "v1.0.0"
 	defer func() { version.Version = wasV }()
-
-	exe := filepath.Join(t.TempDir(), "ir-computer")
-	os.WriteFile(exe, []byte("old"), 0o755)
-	var out bytes.Buffer
-	o := Options{URL: srv.URL, Out: &out, Prog: Program{Name: "ir-computer", Self: "ir-computer", Update: true}}
-	if err := o.fetchSelf(context.Background(), exe, "v1.0.1"); err != nil {
-		t.Fatal(err)
-	}
-	if b, _ := os.ReadFile(exe); !bytes.Equal(b, newer) {
-		t.Fatalf("in place: %q", b)
-	}
-	if s := out.String(); !strings.Contains(s, "下载中 100%") || !strings.Contains(s, "下载完成") {
-		t.Errorf("progress: %q", s)
-	}
-	if _, err := os.Stat(exe + ".new"); !os.IsNotExist(err) {
-		t.Error("the download left")
-	}
-	// One that says another version is not put in place.
-	if err := o.fetchSelf(context.Background(), exe, "v1.0.2"); err == nil || !strings.Contains(err.Error(), "not ir-computer v1.0.2") {
-		t.Fatalf("another version: %v", err)
-	}
-
-	// By the hello's answer, nothing for the same version, a build of no release, or ir join (the
-	// rest replaces where this test runs from: fetchSelf above).
+	o := Options{Out: io.Discard, Prog: Program{Name: "iridium --join", Self: "ir-app", Update: true}}
+	// Nothing for the same version, a build of no release, or ir join.
 	ex, err := executor.New(executor.Options{State: t.TempDir()})
 	if err != nil {
 		t.Fatal(err)
@@ -172,13 +147,13 @@ func TestUpdate(t *testing.T) {
 }
 
 // Fetched and in place, it restarts at once while nothing runs here; else once what runs has
-// ended, whether or not anyone is here to ask (ir-computer with no terminal waited for a yes for
-// two weeks, QGI 2026-12-01); or sooner, as the person asked says.
+// ended, whether or not anyone is here to ask (one with no terminal waited for a yes for two
+// weeks, QGI 2026-12-01); or sooner, as the person asked says.
 func TestRestartWhenIdle(t *testing.T) {
 	was := idleEvery
 	idleEvery = 10 * time.Millisecond
 	defer func() { idleEvery = was }()
-	o := Options{Out: io.Discard, Prog: Program{Name: "ir-computer", Self: "ir-computer", Update: true}}
+	o := Options{Out: io.Discard, Prog: Program{Name: "iridium --join", Self: "ir-app", Update: true}}
 	o.Ask = func(context.Context, string) bool { t.Error("asked with nothing running"); return false }
 	restarted := false
 	o.restartWhen(context.Background(), func() int { return 0 }, "v1.0.1", func() { restarted = true })

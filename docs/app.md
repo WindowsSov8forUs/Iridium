@@ -1,6 +1,6 @@
 # 桌面应用
 
-`internal/desktop`（2026-11-20 起；11-22 并进 `iridium`）：Iridium 的桌面应用，和服务器是同一个程序（用户，2026-11-22）。Mac、Windows、Linux 桌面上直接运行 `iridium`（不带参数）就是它：本机跑一个 Iridium 服务器，窗口打开它的网页；也能切到别的 Iridium，并把这台电脑接入过去（同 `ir-computer`，代码是 `internal/join`）。只要服务器、不要窗口：`iridium serve`（或 `iridium install -now` 装成服务）。安卓另做。
+`internal/desktop`（2026-11-20 起；11-22 并进 `iridium`）：Iridium 的桌面应用，和服务器是同一个程序（用户，2026-11-22）。Mac、Windows、Linux 桌面上直接运行 `iridium`（不带参数）就是它：本机跑一个 Iridium 服务器，窗口打开它的网页；也能切到别的 Iridium，并把这台电脑接入过去（代码是 `internal/join`）。只要服务器、不要窗口：`iridium serve`（或 `iridium install -now` 装成服务）。安卓另做。
 
 用 mygo（`github.com/egoist/mygo`，2026-11-23 起；之前是 Wails v3），纯 Go，不用 cgo，三个系统都在 Linux 上交叉编译。图形库在第一次要窗口时才加载，服务、托管进程、`ir` 都不碰。发布构建带 `-X github.com/egoist/mygo.production=1`（`scripts/release.sh`），否则 mygo 当它是开发版，开着网页检查器。`ir-computer` 和一行命令先保留（用户，2026-11-20）。
 

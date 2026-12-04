@@ -58,7 +58,6 @@ jobs:
         env:
           VERSION: ${{ github.ref_name }}
           PLATFORMS: ${{ matrix.platforms }}
-          COMPUTER_PLATFORMS: ${{ matrix.platforms }}
         run: scripts/release.sh "$VERSION" dist build
       - uses: actions/upload-artifact@v4
         with:
@@ -92,7 +91,6 @@ jobs:
         env:
           VERSION: ${{ github.ref_name }}
           PLATFORMS: darwin/arm64 darwin/amd64
-          COMPUTER_PLATFORMS: darwin/arm64 darwin/amd64
           TAR: gtar # the runner's GNU tar: the archives as Linux's (a Mac's own tar has no --owner)
         run: |
           command -v gtar >/dev/null || brew install gnu-tar
@@ -129,7 +127,7 @@ jobs:
           scripts/release.sh "$VERSION" dist finish
           pre=""
           case "$VERSION" in *-*) pre="--prerelease" ;; esac
-          gh release create "$VERSION" dist/*.tar.gz dist/iridium-app-* dist/ir-computer-* dist/install.sh dist/install.ps1 dist/SHA256SUMS \
+          gh release create "$VERSION" dist/*.tar.gz dist/iridium-app-* dist/install.sh dist/install.ps1 dist/SHA256SUMS \
             --title "$VERSION" --notes-file dist/notes.md $pre
       # The dsh plugin went to npm here at Iridium's version, through v0.2.54. Since 2026-11-27 it
       # is a repository of its own (github.com/otae-1204/dsh-remote-iridium), published from there.
