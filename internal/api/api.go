@@ -487,6 +487,10 @@ type NewSession struct {
 	Name string `json:"-"`
 	// ForChannel: started directly for a shared channel (not of the JSON; set by the server).
 	ForChannel bool `json:"-"`
+	// JoinTo: the channel it is started for and joins once it is there (not of the JSON; set by
+	// the server): it is listed as in it from the first, not as a session of its own for the
+	// moment between.
+	JoinTo string `json:"-"`
 	// Input: the id Text is given under (not of the JSON; set by the server, which notes whose
 	// it is first); "": one is made.
 	Input string `json:"-"`
