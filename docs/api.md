@@ -160,7 +160,7 @@ Iridium 自己的接口都在 `/v1/internal/` 下：Satori 规范的 internal �
 ## `ir`（agent 用的部分）
 
 - 代码在 `internal/cli`；socket 用 `IRIDIUM_SOCKET`，没有就读配置（`IRIDIUM_CONFIG` 或默认位置）。`ir api` 原样透传（见 `plan.md`“ir”），接口说明在 `internal/irhelp/api.txt`。
-- 会话 ID（服务端认，2026-11-11）：`/v1/internal/sessions/{id}/…` 和 Satori 的 `channel_id` 可写 ID 的开头（唯一即可，不足 32 位才查）。几个会话同一个开头 400。没有 `self`、`here` 这类代称（kumo，2026-11-27：同一个 `self` 在 `interrupt` 里是 agent 自己、在 `members` 里却该是它说话的频道，agent 想写进频道的写进了自己的会话；名字就是名字）：写了回 400，说明里给出该写的 ID（调用者的会话，和它正被叫起的频道）。agent 的提示里直接写着它会话的 ID（系统提示 `Session:`）和频道的 ID（频道上下文），命令照抄。只有 `/v1/internal/sessions/self/…` 认 `self`（kumo，2026-12-04）：这里只可能是会话，指 agent 自己；`channel_id=self` 照旧 400，因为它可能在好几个频道里。改名在会话里跑算 agent 起的（`byAgent`），见 `plan.md`“会话标题”。
+- 会话 ID（服务端认，2026-11-11）：`/v1/internal/sessions/{id}/…` 和 Satori 的 `channel_id` 可写 ID 的开头（唯一即可，不足 32 位才查）。几个会话同一个开头 400。没有 `self`、`here` 这类代称（kumo，2026-11-27：同一个 `self` 在 `interrupt` 里是 agent 自己、在 `members` 里却该是它说话的频道，agent 想写进频道的写进了自己的会话；名字就是名字）：写了回 400，说明里给出该写的 ID（调用者的会话，和它正被叫起的频道）。agent 的提示里直接写着它会话的 ID（系统提示 `Session:`）和频道的 ID（频道上下文），命令照抄。改名在会话里跑算 agent 起的（`byAgent`），见 `plan.md`“会话标题”。
 - 输出给 agent 看：只打最后一段回复（`new --wait` 先一行 ID）；`cp` 一行 `路径 大小 sha256`；需要你时每个提问一行 `需要你：…`。进度只在 stderr 是终端时画。
 - `message.create`、`new` 不带 `--wait` 时等到 agent 接了这条消息（最多 15 秒）再返回，所以紧接着的 `ir wait` 等的是这一回合。
 - 回合在跑时发的话插进这一回合（和网页回车一样；2026-11-19 起没有“排到回合结束”的选项，`_data.steer` 已去掉）；`--wait` 等到这一回合结束，打印最后一段回复（可能还在说别的事）。只有命令（`/compact` 等）和等额度时发的话进待发队列：不带 `--wait` 马上返回，带 `--wait` 等它发出去、再等它那一回合（队列暂停了就退出码 2）。

@@ -18,10 +18,6 @@ import (
 // for), taken no more (kumo, 2026-11-27): the same word named the agent in one route and the
 // channel it speaks in in another, and what an agent meant for the channel went to its own
 // session. A name is a name: an id is written as it is.
-//
-// But for self where only a session can be meant, the routes under /v1/internal/sessions/ (kumo,
-// 2026-12-04): there it is the caller's own session, the agent itself. Never a channel: an agent
-// is in several, so a channel_id of self stays refused, and here is gone for good.
 const self, here = "self", "here"
 
 // fullID: an id this long is taken as it is (the page always sends whole ids).
@@ -33,9 +29,6 @@ func (s *Server) noAlias(c caller, arg string) error {
 		return fmt.Errorf("%w: %s is not an id; write the id", session.ErrBadRequest, arg)
 	}
 	msg := fmt.Sprintf("%s is not an id; write the id: this session is %s", arg, c.session)
-	if arg == self {
-		msg = fmt.Sprintf("self is you, never a channel (you may be in several); write the id: your session is %s", c.session)
-	}
 	if ch := s.hereOf(c); ch != c.session {
 		msg += ", the channel you are called in " + ch
 	}
@@ -90,14 +83,7 @@ func (s *Server) withSessionArg(r *http.Request) (*http.Request, error) {
 		return r, nil
 	}
 	arg, tail, _ := strings.Cut(rest, "/")
-	c := callerOf(r)
-	var id string
-	var err error
-	if arg == self && c.session != "" {
-		id = c.session // the agent itself
-	} else {
-		id, err = s.sessionArg(r.Context(), c, arg)
-	}
+	id, err := s.sessionArg(r.Context(), callerOf(r), arg)
 	if err != nil || id == arg {
 		return r, err
 	}

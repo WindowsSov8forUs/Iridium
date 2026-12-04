@@ -367,7 +367,7 @@ func TestAgentCommands(t *testing.T) {
 		t.Errorf("a name over the user's: %+v", r)
 	}
 	// self is no id: refused, the id to write in its place told.
-	if r := ir("api", "channel.update", "channel_id=self", "data.name=own"); r.code != 1 || !strings.Contains(r.err, "your session is caller-session") {
+	if r := ir("api", "channel.update", "channel_id=self", "data.name=own"); r.code != 1 || !strings.Contains(r.err, "this session is caller-session") {
 		t.Errorf("self: %+v", r)
 	}
 	if r := ir("api", "internal/sessions/ffffffff", "--wait"); r.code != 1 || !strings.Contains(r.err, "no such session") {
