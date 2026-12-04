@@ -72,7 +72,7 @@ POST internal/sessions/{id}/tasks/{task}/stop - -> {ok}  stop one background tas
 POST internal/sessions/{id}/stop - -> {ok}  stop the agent process; the next message restarts it
 POST internal/button {id, option?, choices?, words?, message?} -> {}  answer an ask: id its card (asks[].card.id); or press a button (<card>#<option>; one attached: att:<session>:<from>:<id>, SessionState.attached)
 POST internal/files/copy {from, to} -> ndjson  copy a file: from, to are paths here or app:path at an app's computer; prints path, size, sha256; run again to resume; socket only
-POST internal/computers/{id}/shell {line, cwd?} -> output  a command line at an app's computer (id or name), or at the host itself (host); --wait for its output and exit code; host or agents; a computer with an owner: only an agent of its owner's turn, and the host  [more]
+POST internal/terms/run {computer, line, cwd?, wait?} -> TermScreen  ir sh <computer>[:dir] -- <line>: a command line in a terminal of its own at a computer (id or name; host: Iridium's own), told as a person would see it: text, and exit; still running when it goes quiet (it waits to be typed to, or takes long): running, with term, read and typed to from then on (ir api help shell); who manages, and a computer's owner (an agent: of its owner's turn)  [more]
   Command lines off there (403 no_shell), or a path outside the folders it serves (403 denied, "not under the folders"): a card in your session asks the user to allow it, and the person at that computer confirms it there. Tell the user so, wait, try again; do not work around it. A computer not connected: someone starts it there with the line in 应用管理 → 电脑 → +: curl -fsSL https://github.com/kumoSleeping/Iridium/releases/latest/download/install.sh | sh -s -- start --no-server --join <iridium url> (with ir there already: ir join <iridium url>); you cannot start it from here.
 PATCH internal/guilds/{id} {name?, position?} -> {ok}  rename a folder group, move it (0 first); host or web
 GET internal/guilds/{id}/voice - -> ws  the folder group's voice: a member's connection (docs/voice.md); a login only
@@ -89,7 +89,7 @@ guild.get {guild_id} -> Guild  one folder group
 upload.create {channel_id} -> {field: url}  multipart: files for a session, each an internal: url for <img>/<file>
 
 # sessions
-GET internal/agents/{agent}/choices?machine&channel - -> AgentChoices  the models and efforts a new agent of that kind may start with (at a machine, or where a channel runs), as its latest session there said them; none known: empty. The model it runs given none: the one marked default, else ran (the one its kind last ran there); effort: the level it ran at; attached: the keys it may start with pressed, all off (as SessionState.attached; presets: a key for those presets alone), a button's id of one its attach
+GET internal/agents/{agent}/choices?channel - -> AgentChoices  the models and efforts a new agent of that kind may start with (channel: as that channel's agents), as its latest session there said them; none known: empty. The model it runs given none: the one marked default, else ran (the one its kind last ran there); effort: the level it ran at; attached: the keys it may start with pressed, all off (as SessionState.attached; presets: a key for those presets alone), a button's id of one its attach
 GET internal/agents - -> AgentInfo[]  agents that can start here, their modes  view=agent,modes,defaultMode,missing
 GET internal/sessions/{id}/first?record&since - -> {session, page?, members?, reads?, log?, sessions?, work?}  a session's first screen in one answer, each part as its own API gives it: state, the record's newest page, members; with another agent in the channel also reads, the log, the others' states and the work under their words
 GET internal/sessions/{id}/image?at&n - -> image  the n-th image a tool result gave the model
@@ -117,7 +117,7 @@ DELETE internal/memory/{id} - -> {ok}  forget one
 GET internal/favorites - -> Favorites  the channels you favoured (a session's is its id), in your order: the page lists them first; your own alone
 PUT internal/favorites {channels} -> Favorites  your favorites made this whole list (at most 200), in its order; [] none
 PATCH internal/favorites {color?, name?} -> Favorites  your favorites' colour tag (red, orange, yellow, green, blue, purple; "" none) or name (one line, at most 40 characters; "" the page's own)
-POST internal/roles {session | name, agent, machine?, model?, preset?, persona?, avatar?} -> Role  keep a role: from a session as it is now (its card, agent, model, preset; the session is the role's from then on), or as given; no effort or mode: those are each start's; no intro: each of its sessions writes its own; person only
+POST internal/roles {session | name, agent, model?, preset?, persona?, avatar?} -> Role  keep a role: from a session as it is now (its card, agent, model, preset; the session is the role's from then on), or as given; no effort or mode: those are each start's; no intro: each of its sessions writes its own; person only
 PATCH internal/roles/{id} {name?, model?, preset?, persona?, avatar?, sort?, session?} -> Role  change a role (its agent stays); session: take its card (persona, face) from that session again, not its model; person only
 DELETE internal/roles/{id} - -> {ok}  take a role away, its memory with it; its sessions stay; person only
 DELETE internal/sessions/{id}/role - -> {ok}  the session is no role's from now on: its card stays, what it remembered stays the role's; person only
@@ -142,6 +142,14 @@ POST internal/sessions/{id}/queue/{input}/steer - -> {ok}  send a queued input n
 POST internal/sessions/{id}/continue - -> {ok}  resume a paused queue
 
 # shell
+GET internal/terms - -> [Term]  the terminals at the computers you may run command lines at: people's shells and each ir sh, an ended one for ten minutes  view=id,computer,by,line,ended,exit
+GET internal/terms/{id} - -> Term  one terminal
+GET internal/terms/{id}/screen?wait&full&now - -> TermScreen  ir sh <terminal>: its screen as text, once it has ended or gone quiet (now: as it is); full: all it wrote, not the last screen
+POST internal/terms/{id}/input {text?, raw?, keys?, wait?} -> TermScreen  ir sh <terminal> -- <text>: text typed, then Enter (raw: no Enter), then keys (enter tab esc space backspace delete up down left right home end pageup pagedown ctrl-<letter>); done only if you have read the terminal as it is now: changed since (its program wrote, somebody typed), nothing is typed and the answer is refused, with its screen now: read it, then type again if that is still right
+DELETE internal/terms/{id} - -> TermScreen  ir sh <terminal> --stop: its program ended (a hangup, then for good)
+POST internal/terms {computer?, cwd?, cols?, rows?} -> Term  a shell opened at a computer (none: Iridium's own), for a page to draw; person only
+GET internal/terms/{id}/ws?from - -> WebSocket  a terminal's bytes for a page that draws it, and what is typed; person only
+POST internal/computers/{id}/shell {line, cwd?} -> output  the older way to run a command line at a computer, not in a terminal; host or agents
 POST internal/sessions/{id}/shell {line, cwd?} -> {run?, cwd}  run a command line in the session's folder; host or web
 GET internal/shell/{run}?from - -> {data, next, done, code?, signal?, err?}  output from byte offset from (64KB max)
 DELETE internal/shell/{run} - -> {ok}  stop a command line
@@ -169,7 +177,7 @@ POST internal/sessions/{id}/attach {path} -> FileRef  attach a local file to the
 POST internal/cli {args, cwd} -> ndjson  ir of a session at another computer, by its TOKEN; not on the socket
 
 # usage
-POST internal/quota/refresh {agent, machine?} -> Quota  read that agent's quota there now (machine: a computer's id|name; none: this one): through a running process of it, else one started with no turn and stopped (claude, codex; once a minute at most); waits up to 20s
+POST internal/quota/refresh {agent} -> Quota  read that agent's quota now: through a running process of it, else one started with no turn and stopped (claude, codex; once a minute at most); waits up to 20s
 POST internal/usage/reassign {from: [ids], to, opener?} -> {moved}  count the usage of from (ids as the rows have them: local, "" no source, Iridium, one removed) to app or login to (id|name|me); opener: a row whose session a login opened goes to that login; a person who manages only, not undone
 GET internal/quota - -> Quota  each agent's account as last read: quota windows (percent used, resetsAt) or balance; at: when read; live: a process of it runs  view=agents.agent,agents.account,agents.machine,agents.windows,agents.balance,agents.at  [more]
   What is read: claude (5-hour and weekly windows, and a model's own such as Fable's; account, plan), codex (its windows, by model), agy (a window per group of models), dsh (the DeepSeek balance, by currency); pi none. Read each minute through a running process of that agent, account and computer; none running, the last read stays and at says how old.

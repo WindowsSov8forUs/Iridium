@@ -3013,6 +3013,77 @@ export interface ShellEvent {
 }
 
 //////////
+// source: term.go
+
+/**
+ * Term is a terminal at a computer (docs/term.md): a program in a pseudo-terminal there, a
+ * person's shell or the command line of an ir sh.
+ */
+export interface Term {
+  id: string;
+  computer: string; // the computer's ID; HostID for Iridium's own
+  line?: string; // the command line it runs; "": a shell
+  cwd?: string; // the folder it was opened in; "": the home there
+  by?: string; // who opened it
+  session?: string; // the agent's session that opened it; "": a person did
+  cols: number /* int */;
+  rows: number /* int */;
+  started: number /* int64 */; // ms
+  ended?: number /* int64 */; // ms; 0 while it runs
+  exit?: number /* int */;
+  signal?: string; // the signal that ended it, without "SIG"
+}
+/**
+ * NewTerm is POST /v1/internal/terms: a person's terminal opened at Computer ("" or HostID:
+ * Iridium's own), a shell there, in Cwd ("" the home), of Cols by Rows (0: 80 by 24).
+ */
+export interface NewTerm {
+  computer?: string;
+  cwd?: string;
+  cols?: number /* int */;
+  rows?: number /* int */;
+}
+/**
+ * TermRun is POST /v1/internal/terms/run, ir sh <computer> -- <line>: Line run in a terminal of
+ * its own at Computer (its ID or name; "host": Iridium's own), in Cwd ("" the home there). The
+ * answer (TermScreen) comes when it has ended, or when it has gone quiet (a prompt: 5 s; nothing
+ * written: 30 s), or after Wait seconds (0: 100): it runs on then, read and typed to by its ID.
+ */
+export interface TermRun {
+  computer: string;
+  line: string;
+  cwd?: string;
+  wait?: number /* int */;
+}
+/**
+ * TermType is POST /v1/internal/terms/{id}/input, ir sh <terminal> -- <text>: Text typed into the
+ * terminal, then Enter (not with Raw), then Keys (enter, tab, esc, up, ctrl-c…). It is done only
+ * if the caller has read the terminal as it is now (TermScreen.Refused if not). Wait as TermRun's.
+ */
+export interface TermType {
+  text?: string;
+  raw?: boolean;
+  keys?: string[];
+  wait?: number /* int */;
+}
+/**
+ * TermScreen is a terminal as an agent reads it: Text, what a person would see on it (what
+ * scrolled off too; after the first reading, the last screen of it unless all is asked for);
+ * Running, with the Term to read and type to; or how it ended (Exit, Signal, Error). Refused:
+ * what was to be typed was not, the terminal having changed since the caller read it (somebody
+ * typed, or its program wrote): Text is how it is now, to be read before typing again.
+ */
+export interface TermScreen {
+  term?: string;
+  text: string;
+  running?: boolean;
+  exit?: number /* int */;
+  signal?: string;
+  error?: string;
+  refused?: boolean;
+}
+
+//////////
 // source: update.go
 
 /**

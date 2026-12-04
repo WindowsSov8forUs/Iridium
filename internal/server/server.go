@@ -39,6 +39,7 @@ import (
 	"github.com/kumoSleeping/iridium/internal/satori"
 	"github.com/kumoSleeping/iridium/internal/session"
 	"github.com/kumoSleeping/iridium/internal/store"
+	"github.com/kumoSleeping/iridium/internal/term"
 	"github.com/kumoSleeping/iridium/internal/transcript"
 	"github.com/kumoSleeping/iridium/internal/update"
 	"github.com/kumoSleeping/iridium/internal/voice"
@@ -70,6 +71,12 @@ type Server struct {
 	// stoppedBy: who stopped each session's turn, by name, till its calls are closed (closeCalls).
 	stoppedBy    sync.Map
 	terminalsSeq atomic.Int64 // the "terminals" state's count (terminalsChanged)
+	// terms: the terminals (terms.go); termsSeq, the "terms" state's count; termsMu, one
+	// machine's terminals brought in line at a time (termsSync).
+	terms     *term.Registry
+	termsSeq  atomic.Int64
+	termsMu   sync.Mutex
+	termsOnce sync.Once
 	// CLI runs the ir of a session at another machine (POST /v1/internal/cli); nil: none.
 	CLI CLIAt
 	// tokenFor stands in for the session manager's SessionToken in tests.
@@ -183,7 +190,8 @@ func New(cfg config.Config, m *session.Manager, h *hub.Hub, logf func(string, ..
 	if logf == nil {
 		logf = log.Printf
 	}
-	s := &Server{cfg: cfg, m: m, hub: h, st: m.Store(), files: newFiles(cfg, m, logf), logf: logf}
+	s := &Server{cfg: cfg, m: m, hub: h, st: m.Store(), files: newFiles(cfg, m, logf), logf: logf, terms: term.NewRegistry()}
+	h.Set("terms", 0)
 	s.calls.st = s.st
 	s.calls.open()
 	s.voice = voice.New(logf)
@@ -332,6 +340,11 @@ func (s *Server) Handler(local bool) http.Handler {
 	s.linkRoutes(mux)    // links.go
 	s.joinedRoutes(mux)  // joined.go
 	s.voiceRoutes(mux)
+	s.termRoutes(mux) // terms.go
+	if s.Remote != nil {
+		// A computer that connects: its terminals are heard again, or taken up.
+		s.termsOnce.Do(func() { s.Remote.OnChanged(func(id string) { go s.termsSync(id) }) })
+	}
 	mux.HandleFunc("GET /v1/internal/exec", s.execConnect)
 	s.pairRoutes(mux)
 	s.serverFaceRoutes(mux)

@@ -849,6 +849,9 @@ func (m *Manager) agentEnv() []string {
 	return env
 }
 
+// ShellEnv is what a command line at Iridium's own computer starts from: as its agents.
+func (m *Manager) ShellEnv() []string { return m.agentEnv() }
+
 // githubEnv is env with GitHub as the turn's person (ghenv): git's helper, Iridium's gh. Only
 // from the iridium binary itself (a test's binary is no ir).
 func (m *Manager) githubEnv(env []string) []string {

@@ -93,7 +93,7 @@ func (h *Hub) Machine(id string) *Machine {
 	}
 	m := h.machines[id]
 	if m == nil {
-		m = &Machine{hub: h, id: id, relays: map[string]*relay{}, runs: map[string]*Run{}, change: make(chan struct{})}
+		m = &Machine{hub: h, id: id, relays: map[string]*relay{}, runs: map[string]*Run{}, terms: map[string]TermSink{}, change: make(chan struct{})}
 		h.machines[id] = m
 	}
 	return m
@@ -238,7 +238,7 @@ func (h *Hub) serve(w http.ResponseWriter, r *http.Request, id, name string, for
 // computerCaps are the optional parts of the protocol another computer is taken to speak: its
 // command lines, its grant, its files in pieces. What a host of agents adds is this computer's
 // own door's alone.
-var computerCaps = []string{wire.CapRun, wire.CapGrant, wire.CapWritePart}
+var computerCaps = []string{wire.CapRun, wire.CapGrant, wire.CapWritePart, wire.CapTerm}
 
 // Drop ends executor id's connection, if it has one: its Bot was revoked. Connecting again, its
 // TOKEN is turned away before it gets here.
@@ -271,9 +271,10 @@ type Machine struct {
 	name   string
 	conn   *wire.Conn
 	hello  *wire.Hello
-	relays map[string]*relay // by unit
-	runs   map[string]*Run   // command lines running there (run), by ID
-	change chan struct{}     // closed and replaced when the connection comes or goes
+	relays map[string]*relay   // by unit
+	runs   map[string]*Run     // command lines running there (run), by ID
+	terms  map[string]TermSink // who hears of each terminal there, by its ID
+	change chan struct{}       // closed and replaced when the connection comes or goes
 	// local: it said it is on this computer (Hub.Self or ServeLocal); localExec: connected via
 	// the local loopback credential file; hostAgents: its agents then.
 	local      bool
@@ -554,6 +555,10 @@ func (m *Machine) event(name string, params json.RawMessage) {
 	}
 	if name == "run.out" || name == "run.exit" {
 		m.runEvent(name, params)
+		return
+	}
+	if name == "term.out" || name == "term.exit" {
+		m.termEvent(name, params)
 		return
 	}
 	var h wire.HoldParams

@@ -68,6 +68,8 @@ type Options struct {
 	// fs.write.part, as one from before it (tests).
 	NoRun       bool
 	NoWritePart bool
+	// NoTerm: it says no term in its caps, as one from before terminals (tests).
+	NoTerm bool
 	// HoldLongLines: a line of its output longer than the push's window is held back till the
 	// process ends, as an executor before v0.2.90 did (tests: the Iridium takes the rest itself,
 	// relay.go unhold).
@@ -99,7 +101,8 @@ type Executor struct {
 	conn  *wire.Conn
 	up    *wire.Conn // conn, once its hello is answered
 	holds map[string]*holder
-	runs  map[string]*running // run's, by their ID
+	runs  map[string]*running  // run's, by their ID
+	terms map[string]*terminal // terminals, by their ID
 	// shell and roots are what it has now: Options' widened by grants.
 	shell bool
 	roots []string
@@ -123,7 +126,7 @@ func New(o Options) (*Executor, error) {
 	if o.MachineID == "" {
 		o.MachineID = machineid.Hash()
 	}
-	e := &Executor{o: o, holds: map[string]*holder{}, runs: map[string]*running{}, shell: o.Shell, roots: slices.Clone(o.Roots), told: map[Denial]time.Time{}}
+	e := &Executor{o: o, holds: map[string]*holder{}, runs: map[string]*running{}, terms: map[string]*terminal{}, shell: o.Shell, roots: slices.Clone(o.Roots), told: map[Denial]time.Time{}}
 	if err := e.load(); err != nil {
 		return nil, err
 	}
@@ -226,6 +229,7 @@ func (e *Executor) session(ctx context.Context) error {
 		}
 		e.mu.Unlock()
 		e.dropRuns(c)
+		e.dropTerms(c)
 	}()
 	var named wire.HelloReply
 	h := e.hello()
@@ -278,6 +282,7 @@ func (e *Executor) Close() {
 	for _, cmd := range cmds {
 		killTree(cmd, true)
 	}
+	e.endTerms()
 	// Each killed hold's exit is written as its process is reaped: wait for that, so that
 	// nothing is written into the state folder after Close.
 	end := time.After(5 * time.Second)
@@ -314,6 +319,9 @@ func (e *Executor) hello() wire.Hello {
 	caps := []string{wire.CapRun, wire.CapGrant}
 	if e.o.NoRun {
 		caps = []string{wire.CapGrant}
+	}
+	if runtime.GOOS != "windows" && !e.o.NoTerm {
+		caps = append(caps, wire.CapTerm)
 	}
 	if !e.o.NoWritePart {
 		caps = append(caps, wire.CapWritePart)
@@ -392,7 +400,8 @@ func shQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) 
 
 // Set is what its owner allows now, at this computer (the desktop app's switches, kumo,
 // 2026-11-20): command lines, the folders served (none: all). At once for what starts from now
-// on; what runs keeps running. The connection is made again, so that its Iridium hears the hello
+// on; what runs keeps running, but terminals, which end with command lines turned off. The
+// connection is made again, so that its Iridium hears the hello
 // with them.
 func (e *Executor) Set(shell bool, roots []string) {
 	e.mu.Lock()
@@ -401,6 +410,9 @@ func (e *Executor) Set(shell bool, roots []string) {
 	e.mu.Unlock()
 	if !same {
 		e.o.Logf("executor: set: shell %v, roots %s", shell, strings.Join(roots, ", "))
+		if !shell {
+			e.endTerms() // a terminal is a command line that goes on
+		}
 		e.Drop()
 	}
 }
@@ -426,6 +438,9 @@ func (e *Executor) handle(ctx context.Context, method string, params json.RawMes
 	// ".browser" calls enforce the web file browser's dot-name rules on top of scope; an older
 	// executor rejects the unknown method so those rules are never silently skipped.
 	read := fileRead{scope: p.Scope, browser: strings.HasSuffix(method, ".browser")}
+	if strings.HasPrefix(method, "term.") {
+		return e.termCall(method, params)
+	}
 	switch method {
 	case "run":
 		var rp wire.RunParams
