@@ -117,6 +117,9 @@ test("a computer's quota: each account read there, its agent, account and read t
   const q = quota(10, Date.now() - 2 * HOUR);
   expect(quotaAt(q, "").map((a) => a.agent)).toEqual(["claude", "dsh"]);
   expect(quotaAt(q, "pc").map((a) => a.agent)).toEqual(["codex"]);
+  // A balance alone comes with windows null (dsh, as the server said it): none, not a crash.
+  const bare = { agents: [{ agent: "dsh", windows: null, balance: [{ currency: "CNY", total: 1 }], at: 1, live: false }] } as unknown as typeof q;
+  expect(quotaAt(bare, "").map((a) => a.windows)).toEqual([[]]);
   // Read again at a computer: those on there that report a quota, and any read there before.
   const infos = [{ agent: "claude", quota: true }, { agent: "pi", quota: false }, { agent: "codex", quota: true }] as AgentInfo[];
   expect(quotaAgents([{ agent: "claude" }, { agent: "pi" }, { agent: "codex", off: true }], infos, q, "")).toEqual(["claude", "dsh"]);

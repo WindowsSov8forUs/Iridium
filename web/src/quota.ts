@@ -90,7 +90,10 @@ export const forgetRefreshes = () => places.clear();
 /** The accounts read at machine ("" this computer) with something to show, in the agents' order
  *  (AGENTS), the newest read of one agent's accounts first. */
 export const quotaAt = (q: Quota | undefined, machine = ""): AgentQuota[] =>
-  (q?.agents ?? []).filter((a) => (a.machine ?? "") === machine && (a.windows.length > 0 || (a.balance?.length ?? 0) > 0)).sort((a, b) => AGENTS.indexOf(a.agent) - AGENTS.indexOf(b.agent) || b.at - a.at);
+  (q?.agents ?? [])
+    // One with a balance alone (dsh) has no windows at all: none, not null.
+    .map((a) => (a.windows ? a : { ...a, windows: [] }))
+    .filter((a) => (a.machine ?? "") === machine && (a.windows.length > 0 || (a.balance?.length ?? 0) > 0)).sort((a, b) => AGENTS.indexOf(a.agent) - AGENTS.indexOf(b.agent) || b.at - a.at);
 
 /** A quota window's key, for hiding it in the settings: agent, account, window. */
 export const quotaKey = (q: { agent: Agent; account?: string }, w: QuotaWindow) => [q.agent, q.account ?? "", w.group, w.model ?? ""].join(":");

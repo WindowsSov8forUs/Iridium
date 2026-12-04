@@ -458,7 +458,7 @@ export function MachineQuota({ machine, className }: { machine: string; classNam
             {(q.account || q.plan) && <span className="min-w-0 truncate text-xs text-ink-3">{[q.account, q.plan].filter(Boolean).join(" ")}</span>}
           </div>
           <div>
-            <QuotaDetail q={q} windows={q.windows} />
+            <QuotaDetail q={q} windows={q.windows ?? []} />
           </div>
         </section>
       ))}

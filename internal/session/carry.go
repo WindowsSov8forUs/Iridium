@@ -307,6 +307,9 @@ func (m *Manager) Quota() api.Quota {
 	q := api.Quota{Agents: []api.AgentQuota{}}
 	for k, a := range m.quota {
 		a.Live = live[k]
+		if a.Windows == nil {
+			a.Windows = []api.QuotaWindow{} // a balance alone (dsh): none, not null
+		}
 		q.Agents = append(q.Agents, a)
 	}
 	slices.SortFunc(q.Agents, func(a, b api.AgentQuota) int {
