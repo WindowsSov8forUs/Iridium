@@ -8,12 +8,12 @@ import { Bot, ScrollText } from "lucide-react";
 import { createContext, useContext, useRef, useState } from "react";
 import type { Agent, Session } from "../api/types.gen";
 import { t } from "../i18n";
-import { openChat } from "../route";
 import { useList } from "../store";
 import { working } from "../tree";
 import { cn, Lamp, Logo, PopSurface } from "../ui";
 import { CARD_POP, ProfileCard } from "./channel/profilecard";
 import { subFor, type Dispatched } from "./dispatch";
+import { recordAhead, showRecord } from "./recordopen";
 
 /** What a chat lends the subagents drawn in it: parent, its session; by, what its agent is
  *  called (who dispatched them); d, the dispatches on its page. */
@@ -60,8 +60,8 @@ export function SubTag({ agent, name, className }: { agent: Agent; name: string;
 }
 
 /** Its card, the one card (profilecard.tsx), read only: its name, 派遣 and its model, at work
- *  or handed back, who dispatched it; a key to its record when it has a session. No @, no
- *  message, nothing to edit. */
+ *  or handed back, who dispatched it; a key to its record (in the record's window,
+ *  recordopen.ts) when it has a session. No @, no message, nothing to edit. */
 export function SubCard({ sub, by, done }: { sub: Sub; by?: string; done?: () => void }) {
   const id = sub.session?.id;
   return (
@@ -76,7 +76,7 @@ export function SubCard({ sub, by, done }: { sub: Sub; by?: string; done?: () =>
         </>
       }
       note={by ? t("sub.by", { name: by }) : undefined}
-      keys={id ? [{ icon: <ScrollText size={14} />, label: t("channel.session"), run: () => (done?.(), openChat(id)) }] : []}
+      keys={id ? [{ icon: <ScrollText size={14} />, label: t("channel.session"), run: () => (done?.(), showRecord(id, sub.name)), ahead: () => void recordAhead(id) }] : []}
     />
   );
 }

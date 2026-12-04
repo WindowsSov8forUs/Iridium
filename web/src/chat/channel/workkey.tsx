@@ -7,7 +7,7 @@
 // its row (what its turn is at, or 后台, and how long; pressed, its tasks folded; ⌖ to the message
 // it writes; ■ stops the turn), its
 // tasks under it (sort, what, steps, how long; ■ where the agent stops one alone; a subagent's
-// pressed, its record). The members' old 在干活的子代理 are its tasks too. A task ended stays a
+// pressed, its record in a window over the page, recordwindow.tsx). The members' old 在干活的子代理 are its tasks too. A task ended stays a
 // moment, marked done. A stop key asks once (确认停止) before it stops. In a chat of one agent the
 // key is there only for its tasks: its turn has the message's own line.
 import { Menu } from "@base-ui/react/menu";
@@ -16,12 +16,13 @@ import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } fro
 import { api } from "../../api/client";
 import type { Session, SessionState, Status } from "../../api/types.gen";
 import { t } from "../../i18n";
-import { openRecord } from "../../route";
 import { useList } from "../../store";
 import { working } from "../../tree";
 import { errText, toast } from "../../toast";
+import { useAhead } from "../../prefetch";
 import { cn, Lamp, MenuPortal, PHONE, Tip, useMedia } from "../../ui";
 import { stopTurn } from "../live";
+import { recordAhead, showRecord } from "../recordopen";
 import { subName } from "../subwork";
 import { MemberFace } from "./face";
 import { ITEM, POPUP } from "./invite";
@@ -146,10 +147,7 @@ export function WorkKey({ id }: { id: string }) {
                     const m = writingOf(l.msgs, w.a.session);
                     return m ? () => l.jump(m.n) : undefined;
                   })()}
-                  record={(task) => {
-                    const s = subOf(list, w.a.session, task);
-                    return s ? () => openRecord(s.id) : undefined;
-                  }}
+                  record={(task) => subOf(list, w.a.session, task)}
                 />
               ))}
             </div>
@@ -205,7 +203,7 @@ const stageWord = (st: Stage) => (st.kind === "tool" ? st.tool : t(`bar.${st.kin
 /** One agent's group in the panel: its row, then its tasks. The row itself only folds its tasks
  *  (none, it is no key at all); going to its message and stopping it are keys of their own at its
  *  right (kumo + Neon, 2026-11-26: the whole row a jump was too easy to press). */
-function Group({ w, now, since, may, stage, jump, record }: { w: Worker<AgentRow>; now: number; since: number; may: boolean; stage: Stage; jump?: () => void; record: (t: Shown) => (() => void) | undefined }) {
+function Group({ w, now, since, may, stage, jump, record }: { w: Worker<AgentRow>; now: number; since: number; may: boolean; stage: Stage; jump?: () => void; record: (t: Shown) => Session | undefined }) {
   const replying = w.phase === "reply";
   const [shut, setShut] = useState(false);
   const folds = w.tasks.length > 0;
@@ -242,14 +240,18 @@ function Group({ w, now, since, may, stage, jump, record }: { w: Worker<AgentRow
         )}
         {replying && may ? <StopSure label={t("bar.stop")} run={() => stopTurn(w.a.session)} /> : <NoKey />}
       </div>
-      {!shut && w.tasks.map((x) => <TaskRow key={x.id} session={w.a.session} task={x} now={now} may={may} open={record(x)} />)}
+      {!shut && w.tasks.map((x) => <TaskRow key={x.id} session={w.a.session} task={x} now={now} may={may} sub={record(x)} />)}
     </>
   );
 }
 
 /** A task's row, under its agent's: its sort, what it does, its steps, how long; a subagent's
- *  with a session of its own opens its record. */
-function TaskRow({ session, task, now, may, open }: { session: string; task: Shown; now: number; may: boolean; open?: () => void }) {
+ *  with a session of its own (sub) opens its record in the record's window (recordopen.ts),
+ *  fetched ahead as the row is drawn and pointed at. */
+function TaskRow({ session, task, now, may, sub }: { session: string; task: Shown; now: number; may: boolean; sub?: Session }) {
+  const id = sub?.id;
+  const keys = useAhead(id ? () => void recordAhead(id) : undefined, [id]);
+  const open = sub && (() => showRecord(sub.id, subName(sub)));
   const kind = taskKind(task);
   const Icon = kindIcon[kind];
   const done = task.ended !== undefined;
@@ -268,7 +270,7 @@ function TaskRow({ session, task, now, may, open }: { session: string; task: Sho
     <div data-done={done || undefined} className={cn(ROW, "wb-task")}>
       {/* One whose record is not here to open (a subagent at another computer) is not pressed, but
           drawn as one that is: not faded as a key that cannot be (kumo, 2026-12-03). */}
-      <Menu.Item disabled={!open || done} onClick={open} className={cn(ITEM, "min-w-0 flex-1 gap-2 pl-8 data-disabled:data-highlighted:bg-transparent", !open && !done && "data-disabled:opacity-100")}>
+      <Menu.Item disabled={!open || done} onClick={open} {...keys} className={cn(ITEM, "min-w-0 flex-1 gap-2 pl-8 data-disabled:data-highlighted:bg-transparent", !open && !done && "data-disabled:opacity-100")}>
         {body}
       </Menu.Item>
       <NoKey />

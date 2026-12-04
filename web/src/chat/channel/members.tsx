@@ -28,6 +28,7 @@ import { EditBody } from "./edit";
 import { Face } from "./face";
 import { prefetchEdit } from "./gate";
 import { useAhead } from "../../prefetch";
+import { recordAhead, showRecord } from "../recordopen";
 import { memberError } from "./key";
 import { ownAgent, type AgentRow } from "./lib";
 import { memberMenu, type MenuKey } from "./menu";
@@ -58,7 +59,7 @@ function At({ anchor, open, onOpenChange, children, className }: { anchor: RefOb
 /** An agent's face beside what it said (the user, 2026-11-13): its harness's logo on a disc, its
  *  lamp on the corner. A press opens its card; the right button, or a finger held down, its menu. */
 /** talk: 发消息 for the channel's own agent, here already (its composer). */
-export function AgentFace({ channel, a, call, record, may, talk, size = 28 }: { channel: string; a: AgentRow; call?: (nick: string) => void; record?: (session: string) => void; may: boolean; talk?: () => void; size?: number }) {
+export function AgentFace({ channel, a, call, record, may, talk, size = 28 }: { channel: string; a: AgentRow; call?: (nick: string) => void; record?: (session: string, name?: string) => void; may: boolean; talk?: () => void; size?: number }) {
   const face = useRef<HTMLButtonElement>(null);
   const [menuAt, setMenuAt] = useMenuAt();
   const [detail, setDetail] = useState(false);
@@ -118,8 +119,8 @@ export function AgentFace({ channel, a, call, record, may, talk, size = 28 }: { 
  *  background, its face, nick, what it runs as, its state, its intro; not its context or usage,
  *  which have their own keys after its model's name (docs/前端设计规范.md "一样东西一个地方").
  *  Keys to talk to it in its own channel (its session: one channel bound to it), to call it here
- *  (@nick), 编辑资料 for one of the channel's people; in its own channel, to see its record. */
-export function AgentCard({ channel, a, call, record, may, talk, done }: { channel: string; a: AgentRow; call?: (nick: string) => void; record?: (session: string) => void; may: boolean; talk?: () => void; done: () => void }) {
+ *  (@nick), 编辑资料 for one of the channel's people, to see its record (its window). */
+export function AgentCard({ channel, a, call, record, may, talk, done }: { channel: string; a: AgentRow; call?: (nick: string) => void; record?: (session: string, name?: string) => void; may: boolean; talk?: () => void; done: () => void }) {
   // 编辑资料: the card turns into it, in its own popover (kumo, 2026-11-16: never a page).
   const [edit, setEdit] = useState(false);
   if (edit) return <EditBody editing={{ channel, agent: a.session }} back={() => setEdit(false)} done={done} />;
@@ -136,7 +137,9 @@ function CardOf({ channel, a, call, record, may, talk, done, edit }: Parameters<
   if ((!mine && full) || (talk && may)) keys.push({ icon: <MessageCircle size={14} />, label: t("channel.talk"), run: () => (done(), mine ? talk?.() : openChat(a.session)) });
   if (call && a.nick) keys.push({ icon: <AtSign size={14} />, label: t("channel.call"), run: () => (done(), call(a.nick)) });
   if (may && full) keys.push({ icon: <PencilLine size={14} />, label: t("profile.edit"), run: edit, ahead: () => prefetchEdit(qc, channel, a.session, true) });
-  if (mine && record && full) keys.push({ icon: <ScrollText size={14} />, label: t("channel.session"), run: () => (done(), record(a.session)) });
+  // Its record, what it was given and did, in a window over the page (recordopen.ts): every
+  // agent's, a member's of a channel of several too (docs/relay.md "要改成的样子" 3).
+  if (record && full) keys.push({ icon: <ScrollText size={14} />, label: t("channel.session"), run: () => (done(), record(a.session, a.nick)), ahead: () => void recordAhead(a.session) });
   return (
     <ProfileCard
       face={
@@ -342,7 +345,7 @@ function MemberMenu({ at, close, ...items }: { at: { x: number; y: number } | nu
  *  may: the one looking is of the channel's people; else only what reads is offered. call:
  *  "@nick" into the composer; record: its session's record, where the page has its own way
  *  there; ask: 移出, 编辑资料, opened by the one who draws the menu (MemberAsks). */
-export function MemberItems({ channel, a, may, call, record, ask }: { channel: string; a: AgentRow; may: boolean; call?: (nick: string) => void; record?: (session: string) => void; ask: (kind: AskKind) => void }) {
+export function MemberItems({ channel, a, may, call, record, ask }: { channel: string; a: AgentRow; may: boolean; call?: (nick: string) => void; record?: (session: string, name?: string) => void; ask: (kind: AskKind) => void }) {
   const real = useSession(a.session);
   const row = useList()?.find((x) => x.id === a.session);
   const s = real ?? (row && ghostOf(row));
@@ -385,8 +388,8 @@ function Items({ channel, a, s, may, call, record, ask }: Parameters<typeof Memb
   };
   // Each after a frame: the menu shuts first, and what opens is not shut with it.
   const later = (f: () => void) => () => requestAnimationFrame(f);
-  // Its session: by the page's own way there; with none, opened, unless it is this one.
-  const view = !full ? undefined : record ? () => record(a.session) : mine ? undefined : () => openChat(a.session);
+  // Its record: by the page's own way there; with none, its window all the same (recordopen.ts).
+  const view = !full ? undefined : () => (record ?? showRecord)(a.session, a.nick);
   const item = (i: number, icon: ReactNode, label: string, run: () => void, o: { tone?: string; disabled?: boolean; note?: string; key?: string; keep?: boolean } = {}) => (
     <Menu.Item key={o.key ?? label} onClick={run} closeOnClick={!o.keep} disabled={o.disabled} style={{ "--i": i } as CSSProperties} className={cn(ITEM, o.tone, "data-disabled:text-ink-3")}>
       <span className={o.disabled ? "text-ink-4" : (o.tone ?? "text-ink-2")}>{icon}</span>
@@ -432,7 +435,7 @@ function Items({ channel, a, s, may, call, record, ask }: Parameters<typeof Memb
     stop: (i) => item(i, <CircleStop size={15} />, t("channel.stop"), () => void stopTurn(a.session)),
     recv: (i) => <WakePick key="recv" channel={channel} a={a} set={setOn} i={i} />,
     edit: (i) => item(i, <PencilLine size={15} />, t("profile.edit"), later(() => ask("edit"))),
-    session: (i) => item(i, <ScrollText size={15} />, t("channel.session"), () => view?.()),
+    session: (i) => item(i, <ScrollText size={15} />, t("channel.session"), later(() => view?.())),
     // The session the channel is stays in it: shown, not offered.
     remove: (i, disabled) => item(i, <UserMinus size={15} />, t("channel.remove"), later(() => ask("remove")), disabled ? { disabled, note: t("channel.ownAgent") } : { tone: "text-err" }),
   };

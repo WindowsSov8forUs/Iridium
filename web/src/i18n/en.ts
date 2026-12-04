@@ -537,6 +537,7 @@ export const en: Dict = {
   "channel.atMembers": "Everyone in the channel",
   "channel.atAgents": "The channel's agents",
   "channel.session": "Open session",
+  "channel.recordUnseen": "Not included: the agent program's own system prompt, tool definitions and compaction summaries",
   "channel.readBy": "Read by {names}",
   "channel.forward": "Chat history · {n}",
   "channel.forwardMore": "{n} more",

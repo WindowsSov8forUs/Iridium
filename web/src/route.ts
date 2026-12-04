@@ -195,4 +195,3 @@ export function close(under: Route) {
 }
 
 export const openChat = (id: string) => go({ name: "chat", id }, route().name === "chat");
-export const openRecord = (id: string) => go({ name: "chat", id, record: true }, false);

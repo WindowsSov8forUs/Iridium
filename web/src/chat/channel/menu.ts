@@ -26,7 +26,7 @@ export function memberMenu(x: { may: boolean; own: boolean; call: boolean; model
 }
 
 /** What the page of a channel lends: call, "@nick" into its composer; record, a session's record. */
-export type ChannelActs = { call?: (nick: string) => void; record?: (session: string) => void };
+export type ChannelActs = { call?: (nick: string) => void; record?: (session: string, name?: string) => void };
 const acts = new Map<string, ChannelActs>();
 /** The page of channel lends these while it is drawn; returns what takes them back. */
 export function lendActs(channel: string, a: ChannelActs): () => void {
