@@ -127,6 +127,9 @@ type Server struct {
 	viewers viewers // who is looking at each channel now (channels.go)
 	dms     dms     // the channels that are two people's (channels.go)
 	calls   calls   // the channels each agent was called in by a subscription (channels.go)
+	// joining: the sessions started for a channel and not in it yet, each with that channel
+	// (channelOf): listed as in it from the first.
+	joining sync.Map
 	answers answers // what each agent writes, said in turn where it was called (channels.go)
 	twins   twins   // the messages of other channels that are ones agents are saying in their own (liveSaid)
 	recalls recalls // the channels a message was taken back in (reactions.go)
@@ -221,6 +224,11 @@ func New(cfg config.Config, m *session.Manager, h *hub.Hub, logf func(string, ..
 	m.SetCleared(s.cleared)
 	m.SetCreated(func(ctx context.Context, id string, req api.NewSession) error {
 		c, _ := ctx.Value(cardCaller{}).(caller)
+		// Started for a channel: known as its member before it is first listed (joiningTo).
+		if req.JoinTo != "" {
+			s.keepSpawned(id, api.Spawned{By: cmp.Or(req.Caller, c.session), Channel: req.JoinTo})
+			s.joining.Store(id, req.JoinTo)
+		}
 		return s.carded(c, id, req)
 	})
 	m.SetSelf(s.selfText)
@@ -427,9 +435,15 @@ func (s *Server) createAs(ctx context.Context, c caller, req api.NewSession) (st
 		}
 		first, req.Text = req.Text, ""
 	}
+	if alone {
+		req.JoinTo = s.launchTo(req.Caller)
+	}
 	id, err := s.create(ctx, c, req)
 	if alone && id != "" && err == nil {
 		err = s.launch(c, req.Caller, id, first)
+	}
+	if id != "" {
+		s.joining.Delete(id)
 	}
 	return id, err
 }

@@ -762,7 +762,14 @@ func (s *Server) channelOf(id string) (agents []api.ChannelAgent, in []string) {
 	if _, bare := s.ch.Own(id); len(agents) < 2 && !bare {
 		agents = nil
 	}
-	return agents, s.ch.In(id)
+	in = s.ch.In(id)
+	// Started for a channel and not in it yet (addAgent, launch: its process starts, and the
+	// list is told, before it joins): listed as in it already, or it is drawn as a session of
+	// its own for that moment, a row that comes and goes (kumo, 2026-12-04).
+	if ch, ok := s.joining.Load(id); ok && !slices.Contains(in, ch.(string)) {
+		in = append(slices.Clone(in), ch.(string))
+	}
+	return agents, in
 }
 
 // membersChanged tells the pages a channel's members changed: the list of sessions again, and
@@ -1034,11 +1041,13 @@ func (s *Server) addAgent(ctx context.Context, c caller, ch string, st *api.Sess
 			// agent started here, with this computer's agent and model.
 			ns.Machine, ns.Cwd = req.Machine, ""
 		}
+		ns.JoinTo = ch
 		var err error
 		if id, err = s.create(ctx, c, ns); err != nil {
 			return "", err
 		}
 		started = true
+		defer s.joining.Delete(id)
 		s.keepSpawned(id, api.Spawned{By: c.session, Channel: ch})
 	}
 	// Its nick with the joining: one that does not join keeps the nick it had.
@@ -1061,21 +1070,34 @@ func (s *Server) addAgent(ctx context.Context, c caller, ch string, st *api.Sess
 	return id, nil
 }
 
+// launchTo is the channel a session started by session by's agent joins (launch): the one whose
+// call by is answering, else by's own; "": by is no agent's session (a person's shell, one gone).
+func (s *Server) launchTo(by string) string {
+	st, err := s.m.State(by)
+	if by == "" || err != nil || st.Archived || st.Subagent || st.Bare {
+		return ""
+	}
+	if ch := s.calls.current(by); ch != "" && s.ch.Speaks(ch, by) {
+		return ch
+	}
+	return by
+}
+
 // launch puts session id, just started by session by's agent (ir new), in the channel by works
 // for (docs/channels.md "拉起"): the one whose call it is answering, else its own. It is there as
 // one invited by it (Spawned, recv at). Not joined: the session goes to the archive. first: the words it was started with, given it as a call
 // from by in that channel (as by's own words there would be), its answer said there (kumo,
 // 2026-11-16: not kept in its own session, a face that flashed up and went).
 func (s *Server) launch(c caller, by, id, first string) error {
-	st, err := s.m.State(by)
-	if err != nil || st.Archived || st.Subagent || st.Bare || by == id {
+	ch := s.launchTo(by)
+	// The channel it was listed as joining, when it was started (createAs): the same one.
+	if to, ok := s.joining.Load(id); ok {
+		ch = to.(string)
+	}
+	if ch == "" || by == id {
 		// Not an agent's session (a person's shell, one gone): as any new session, its words
 		// its own.
 		return s.firstWords(c, by, id, first)
-	}
-	ch := s.calls.current(by)
-	if ch == "" || !s.ch.Speaks(ch, by) {
-		ch = by
 	}
 	s.keepSpawned(id, api.Spawned{By: by, Channel: ch})
 	m, err := s.ch.Join(ch, id, nil, "", s.harnessOf)
