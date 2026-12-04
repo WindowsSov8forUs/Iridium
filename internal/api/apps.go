@@ -313,6 +313,8 @@ type Apps struct {
 	Logins  []Login         `json:"logins"`
 	Invites []PendingInvite `json:"invites"`
 	Full    bool            `json:"full,omitempty"`
+	// Links: the Links out to other Iridiums (docs/link.md), to one that may make them.
+	Links []ServerLink `json:"links,omitempty"`
 }
 
 // Me is GET /v1/internal/me: who calls. App: the app (HostID for the host, WebApp for a browser); Login:
@@ -508,6 +510,9 @@ type PairRequest struct {
 	Wants json.RawMessage `json:"wants,omitempty" tstype:"-"`
 	// Login: the login it speaks as (Satori-User-ID), approved with it; nil: none (ir join).
 	Login *PairLogin `json:"login,omitempty"`
+	// Logins: the logins another Iridium offers (docs/link.md), approved with it, each by the
+	// ID it says (as a login an app first speaks as later is); not a computer's.
+	Logins []PairLogin `json:"logins,omitempty"`
 	// OnHost, HostHome: what Iridium makes of what it says (never what it sends): its MachineID is
 	// Iridium's own machine's; and its Home Iridium's home folder there too, so it runs as
 	// Iridium's OS user (or one sharing that home). Both as the app says them: not proof.

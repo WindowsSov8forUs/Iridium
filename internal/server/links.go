@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"net/url"
+	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -45,6 +47,10 @@ func (s *Server) linkRoutes(mux *http.ServeMux) {
 			refuse(w, http.StatusBadRequest, "bad_request", err.Error())
 			return
 		}
+		if l.Token == "" {
+			// It pairs at B, by this Iridium's name there: the one given, else its own.
+			l.As = appName(cmp.Or(l.As, s.ownName()))
+		}
 		v, err := s.links.Add(l)
 		if err != nil {
 			s.error(w, err)
@@ -52,6 +58,19 @@ func (s *Server) linkRoutes(mux *http.ServeMux) {
 		}
 		s.logf("server: %s linked this Iridium to %s (%s)", callerOf(r).Name, l.URL, l.ID)
 		reply(w, http.StatusOK, v)
+	}))
+	// A pairing that ended (denied, expired, refused) asked of B again.
+	mux.HandleFunc("POST /v1/internal/serverlinks/{id}/pair", s.admin(func(w http.ResponseWriter, r *http.Request) {
+		switch err := s.links.Pair(r.PathValue("id")); {
+		case errors.Is(err, serverlink.ErrNoLink):
+			refuse(w, http.StatusUnprocessableEntity, "no_such_link", err.Error())
+		case errors.Is(err, serverlink.ErrBad):
+			refuse(w, http.StatusBadRequest, "bad_request", err.Error())
+		case err != nil:
+			s.error(w, err)
+		default:
+			reply(w, http.StatusOK, map[string]any{"ok": true})
+		}
 	}))
 	mux.HandleFunc("DELETE /v1/internal/serverlinks/{id}", s.admin(func(w http.ResponseWriter, r *http.Request) {
 		if err := s.links.Remove(r.PathValue("id")); err != nil {
@@ -64,6 +83,16 @@ func (s *Server) linkRoutes(mux *http.ServeMux) {
 		}
 		reply(w, http.StatusOK, map[string]any{"ok": true})
 	}))
+}
+
+// ownName is what this Iridium is called at another: its public address's host, else this
+// machine's name.
+func (s *Server) ownName() string {
+	if u, err := url.Parse(s.origin()); err == nil && u.Hostname() != "" {
+		return u.Hostname()
+	}
+	h, _ := os.Hostname()
+	return cmp.Or(h, "Iridium")
 }
 
 // checkOffers: each offer is a kept role here, or a kind of agent this Iridium runs.
@@ -97,6 +126,7 @@ func (s *Server) openLinks() {
 		s.logf("server: links: %v", err)
 	}
 	m.OnTokens = s.reloadSecrets
+	m.OnChange = s.terminalsChanged
 	s.links = m
 }
 

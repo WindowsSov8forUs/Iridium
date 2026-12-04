@@ -334,6 +334,8 @@ func (s *Server) apps(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 		}
+	} else if s.panel(c) && s.links != nil {
+		out.Links = s.links.List()
 	}
 	reply(w, http.StatusOK, out)
 }

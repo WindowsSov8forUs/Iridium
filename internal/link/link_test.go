@@ -54,7 +54,7 @@ func TestToB(t *testing.T) {
 }
 
 func TestCheck(t *testing.T) {
-	ok := NewLink{URL: "https://b.example.com/v1/", Token: "ir_secret", Offered: []Offer{{Role: "reviewer"}, {Agent: api.AgentCodex, Login: "cx"}}}
+	ok := NewLink{URL: "https://b.example.com/v1/", Token: "ir_secret", Offered: []OfferState{{Role: "reviewer"}, {Agent: api.AgentCodex, Login: "cx"}}}
 	l, err := Check(ok)
 	if err != nil {
 		t.Fatal(err)
@@ -64,12 +64,11 @@ func TestCheck(t *testing.T) {
 	}
 	for _, n := range []NewLink{
 		{URL: "ftp://b", Token: "t", Offered: ok.Offered},
-		{URL: "https://b", Token: "", Offered: ok.Offered},
 		{URL: "https://b", Token: "a b", Offered: ok.Offered},
 		{URL: "https://b", Token: "t"},
-		{URL: "https://b", Token: "t", Offered: []Offer{{Login: "x"}}},
-		{URL: "https://b", Token: "t", Offered: []Offer{{Login: "a/b", Agent: api.AgentClaude}}},
-		{URL: "https://b", Token: "t", Offered: []Offer{{Agent: api.AgentClaude}, {Agent: api.AgentClaude}}},
+		{URL: "https://b", Token: "t", Offered: []OfferState{{Login: "x"}}},
+		{URL: "https://b", Token: "t", Offered: []OfferState{{Login: "a/b", Agent: api.AgentClaude}}},
+		{URL: "https://b", Token: "t", Offered: []OfferState{{Agent: api.AgentClaude}, {Agent: api.AgentClaude}}},
 	} {
 		if _, err := Check(n); !errors.Is(err, ErrBad) {
 			t.Errorf("Check(%+v): %v", n, err)
@@ -103,7 +102,7 @@ func TestStore(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	l, err := Check(NewLink{URL: "http://127.0.0.1:1", Token: "ir_TOPSECRETTOKEN", Offered: []Offer{{Agent: api.AgentClaude}}})
+	l, err := Check(NewLink{URL: "http://127.0.0.1:1", Token: "ir_TOPSECRETTOKEN", Offered: []OfferState{{Agent: api.AgentClaude}}})
 	if err != nil {
 		t.Fatal(err)
 	}

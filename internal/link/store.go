@@ -7,6 +7,7 @@
 package link
 
 import (
+	"cmp"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
@@ -53,14 +54,28 @@ type Mirror struct {
 	Asks map[int64]string `json:"asks,omitempty"`
 }
 
+// Pair is a link's pairing at B (B's POST internal/pair, docs/link.md "建立"), while it has no
+// TOKEN: Request, what it asks after (who holds it takes the TOKEN: never given out); Code, what
+// both sides show; State: "" a person at B has not answered yet, else how it ended: denied,
+// expired, or refused (B took no request: Error says why). Ended, it stays so till asked again.
+type Pair struct {
+	Request string `json:"request,omitempty"`
+	Code    string `json:"code,omitempty"`
+	State   string `json:"state,omitempty"`
+	Error   string `json:"error,omitempty"`
+}
+
 // Link is one server connection as kept: B's address and TOKEN, what is offered there, and how
 // far it has got: SN, B's last event (IDENTIFY's, to resume); Local, this Iridium's last event
-// looked at (satori.Service.Follow); App, B as an app here.
+// looked at (satori.Service.Follow); App, B as an app here. Token "": not paired yet, it asks B to
+// pair as As (this Iridium's name there), Pair how that stands.
 type Link struct {
 	ID      string   `json:"id"`
 	Name    string   `json:"name"`
 	URL     string   `json:"url"`
 	Token   string   `json:"token"`
+	As      string   `json:"as,omitempty"`
+	Pair    *Pair    `json:"pair,omitempty"`
 	Offered []Offer  `json:"offered"`
 	SN      int64    `json:"sn,omitempty"`
 	Local   int64    `json:"local,omitempty"`
@@ -68,41 +83,16 @@ type Link struct {
 	Mirrors []Mirror `json:"mirrors,omitempty"`
 }
 
-// View is a link as a route gives it: never its TOKEN.
-type View struct {
-	ID      string       `json:"id"`
-	Name    string       `json:"name"`
-	URL     string       `json:"url"`
-	Offered []OfferState `json:"offered"`
-	// App: B as an app here (its logins: who spoke there); "" none yet.
-	App string `json:"app,omitempty"`
-	// Connected: its event stream to B is up now; Error: why the last try failed.
-	Connected bool         `json:"connected"`
-	Error     string       `json:"error,omitempty"`
-	Mirrors   []MirrorView `json:"mirrors,omitempty"`
-}
-
-// OfferState is an offer and how its login stands at B: "ok" approved, "pending" waiting for a
-// person there, "" not asked yet, else why it failed.
-type OfferState struct {
-	Offer
-	State string `json:"state,omitempty"`
-}
-
-// MirrorView is a mirror as listed.
-type MirrorView struct {
-	Channel string `json:"channel"`
-	Login   string `json:"login"`
-	Here    string `json:"here"`
-}
+// View is a link as a route gives it: never its TOKEN. OfferState, an offer and how its login
+// stands at B; MirrorView, a mirror as listed.
+type (
+	View       = api.ServerLink
+	OfferState = api.ServerLinkOffer
+	MirrorView = api.ServerLinkMirror
+)
 
 // NewLink is what POST internal/serverlinks takes.
-type NewLink struct {
-	Name    string  `json:"name,omitempty"`
-	URL     string  `json:"url"`
-	Token   string  `json:"token"`
-	Offered []Offer `json:"offered"`
-}
+type NewLink = api.NewServerLink
 
 // ErrBad is a link not right as given; ErrNoLink one not there.
 var (
@@ -124,15 +114,16 @@ func Check(n NewLink) (Link, error) {
 	u.Path = strings.TrimRight(u.Path, "/")
 	u.Path = strings.TrimSuffix(u.Path, "/v1")
 	tok := strings.TrimSpace(n.Token)
-	if tok == "" || strings.ContainsFunc(tok, unicode.IsSpace) {
-		return Link{}, bad("token: the TOKEN of this Iridium's app at B")
+	if strings.ContainsFunc(tok, unicode.IsSpace) {
+		return Link{}, bad("token: the TOKEN of this Iridium's app at B, or none (it pairs there)")
 	}
 	if len(n.Offered) == 0 {
 		return Link{}, bad("offered: at least one {login, role | agent}")
 	}
 	seen := map[string]bool{}
 	var offered []Offer
-	for _, o := range n.Offered {
+	for _, x := range n.Offered {
+		o := Offer{Login: x.Login, Role: x.Role, Agent: x.Agent, Cwd: x.Cwd}
 		o.Login = strings.TrimSpace(o.Login)
 		if o.Login == "" {
 			o.Login = strings.TrimSpace(o.Role)
@@ -156,7 +147,7 @@ func Check(n NewLink) (Link, error) {
 	if name == "" {
 		name = u.Hostname()
 	}
-	return Link{ID: newID(), Name: name, URL: u.String(), Token: tok, Offered: offered}, nil
+	return Link{ID: newID(), Name: name, URL: u.String(), Token: tok, As: strings.TrimSpace(n.As), Offered: offered}, nil
 }
 
 // ValidLogin: id may be a login's ID at B (as B's own check).
@@ -219,8 +210,17 @@ func save(path string, ls []Link) error {
 // view is l as given out.
 func (l Link) view() View {
 	v := View{ID: l.ID, Name: l.Name, URL: l.URL, App: l.App}
+	if l.Token == "" {
+		v.Pairing = "asking"
+		if p := l.Pair; p != nil {
+			v.Pairing, v.Code = cmp.Or(p.State, "pending"), p.Code
+			if p.State != "" {
+				v.Code, v.Error = "", p.Error
+			}
+		}
+	}
 	for _, o := range l.Offered {
-		v.Offered = append(v.Offered, OfferState{Offer: o})
+		v.Offered = append(v.Offered, OfferState{Login: o.Login, Role: o.Role, Agent: o.Agent, Cwd: o.Cwd})
 	}
 	for _, m := range l.Mirrors {
 		v.Mirrors = append(v.Mirrors, MirrorView{Channel: m.Channel, Login: m.Login, Here: m.Here})

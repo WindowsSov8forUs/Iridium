@@ -12,6 +12,7 @@ import (
 	"log"
 	"maps"
 	"net/http"
+	"net/url"
 	"slices"
 	"strconv"
 	"strings"
@@ -106,6 +107,16 @@ type Manager struct {
 	wg     sync.WaitGroup
 	// OnTokens, if set, is told when the TOKENs kept change (the server masks them).
 	OnTokens func()
+	// OnChange, if set, is told when what List says of a link changed (its pairing, its stream
+	// up or down, a login's state at B).
+	OnChange func()
+}
+
+// changed tells OnChange.
+func (m *Manager) changed() {
+	if m.OnChange != nil {
+		m.OnChange()
+	}
 }
 
 type status struct {
@@ -183,7 +194,10 @@ func (m *Manager) List() []View {
 	for _, l := range m.links {
 		v := l.view()
 		if st := m.status[l.ID]; st != nil {
-			v.Connected, v.Error = st.connected, st.err
+			v.Connected = st.connected
+			if v.Error == "" {
+				v.Error = st.err
+			}
 			for i := range v.Offered {
 				v.Offered[i].State = st.logins[v.Offered[i].Login]
 			}
@@ -242,7 +256,9 @@ func (m *Manager) Tokens() map[string]string {
 	defer m.mu.Unlock()
 	out := map[string]string{}
 	for _, l := range m.links {
-		out[l.ID] = l.Token
+		if l.Token != "" {
+			out[l.ID] = l.Token
+		}
 	}
 	return out
 }
@@ -282,9 +298,17 @@ func (m *Manager) change(id string, keep bool, f func(l *Link)) bool {
 // state sets how link id stands.
 func (m *Manager) state(id string, f func(st *status)) {
 	m.mu.Lock()
-	defer m.mu.Unlock()
-	if st := m.status[id]; st != nil {
-		f(st)
+	st := m.status[id]
+	if st == nil {
+		m.mu.Unlock()
+		return
+	}
+	was := fmt.Sprint(st.connected, st.err, st.logins)
+	f(st)
+	same := was == fmt.Sprint(st.connected, st.err, st.logins)
+	m.mu.Unlock()
+	if !same {
+		m.changed()
 	}
 }
 
@@ -293,6 +317,9 @@ func (m *Manager) state(id string, f func(st *status)) {
 // dial keeps link id's event stream from B up till ctx ends: IDENTIFY with the sn kept, PING
 // every PingEvery, dialed again with a growing wait when it drops.
 func (m *Manager) dial(ctx context.Context, id string) {
+	if !m.paired(ctx, id) {
+		return
+	}
 	wait := time.Second
 	for ctx.Err() == nil {
 		up, err := m.stream(ctx, id)
@@ -319,6 +346,164 @@ func (m *Manager) dial(ctx context.Context, id string) {
 	}
 	// Where it got to, kept as it stops.
 	m.change(id, true, func(*Link) {})
+}
+
+// ---- pairing ----
+
+// PairEvery is how often a pairing waiting for a person at B is asked after.
+var PairEvery = 2 * time.Second
+
+// Pair asks B to pair link id again, one whose pairing ended (denied, expired, refused).
+func (m *Manager) Pair(id string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	i := slices.IndexFunc(m.links, func(l Link) bool { return l.ID == id })
+	if i < 0 {
+		return ErrNoLink
+	}
+	l := &m.links[i]
+	if l.Token != "" || l.Pair == nil || l.Pair.State == "" {
+		return bad("link %s is paired, or its pairing waits", id)
+	}
+	l.Pair = nil
+	if err := save(m.path, m.links); err != nil {
+		return err
+	}
+	if stop := m.run[id]; stop != nil {
+		stop()
+	}
+	m.startLocked(id)
+	return nil
+}
+
+// paired gets link id its TOKEN, one that has none: it asks B to pair (the offered logins with
+// it), keeps the code B gives for a person here to read to one there, and asks after it till a
+// person at B answers. False: ctx ended, or the pairing ended without a TOKEN (kept so: Pair).
+func (m *Manager) paired(ctx context.Context, id string) bool {
+	wait := time.Second
+	for ctx.Err() == nil {
+		l, ok := m.get(id)
+		if !ok {
+			return false
+		}
+		if l.Token != "" {
+			return true
+		}
+		if l.Pair != nil && l.Pair.State != "" {
+			return false
+		}
+		var err error
+		pause := PairEvery
+		if l.Pair == nil {
+			err = m.pairAsk(ctx, l)
+			pause = 0
+		} else {
+			err = m.pairAfter(ctx, l)
+		}
+		if ctx.Err() != nil {
+			return false
+		}
+		if err != nil {
+			m.state(id, func(st *status) { st.err = err.Error() })
+			m.logf("link %s: pairing: %v", id, err)
+			pause, wait = wait, min(wait*2, BackoffMax)
+		} else {
+			m.state(id, func(st *status) { st.err = "" })
+			wait = time.Second
+		}
+		select {
+		case <-ctx.Done():
+		case <-time.After(pause):
+		}
+	}
+	return false
+}
+
+// pairAsk asks B to pair l: what B answers kept (the request and its code), or that it refused.
+// An error: B not reached, or busy (asked again).
+func (m *Manager) pairAsk(ctx context.Context, l Link) error {
+	req := api.PairRequest{Name: l.As, Type: "iridium", Program: "Iridium"}
+	for _, o := range l.Offered {
+		req.Logins = append(req.Logins, api.PairLogin{ID: o.Login, Name: o.Login})
+	}
+	var got api.Pairing
+	err := m.open(ctx, http.MethodPost, l.URL+"/v1/internal/pair", req, &got)
+	var e *apiError
+	switch {
+	case errors.As(err, &e) && e.Code != "too_many_pending" && e.Status >= 400 && e.Status < 500:
+		m.change(l.ID, true, func(l *Link) { l.Pair = &Pair{State: "refused", Error: e.Error()} })
+		m.changed()
+		return nil
+	case err != nil:
+		return err
+	case got.Request == "":
+		return errors.New("B gave no pairing request: not an Iridium at " + l.URL + "?")
+	}
+	m.change(l.ID, true, func(l *Link) { l.Pair = &Pair{Request: got.Request, Code: got.Code} })
+	m.changed()
+	return nil
+}
+
+// pairAfter asks how l's pairing stands at B: allowed, its TOKEN kept (given once); ended, kept so.
+func (m *Manager) pairAfter(ctx context.Context, l Link) error {
+	var st api.PairState
+	err := m.open(ctx, http.MethodGet, l.URL+"/v1/internal/pair/"+url.PathEscape(l.Pair.Request), nil, &st)
+	var e *apiError
+	if errors.As(err, &e) && e.Code == "no_such_request" {
+		st, err = api.PairState{Status: "expired"}, nil
+	}
+	if err != nil {
+		return err
+	}
+	switch st.Status {
+	case "allowed":
+		if st.Token == "" {
+			return errors.New("B allowed the pairing and gave no TOKEN")
+		}
+		m.change(l.ID, true, func(l *Link) { l.Token, l.Pair = st.Token, nil })
+		m.changed()
+		if m.OnTokens != nil {
+			m.OnTokens()
+		}
+	case "denied", "expired":
+		m.change(l.ID, true, func(l *Link) { l.Pair = &Pair{State: st.Status} })
+		m.changed()
+	}
+	return nil
+}
+
+// open calls B at u with no TOKEN (its pairing routes): its answer into out.
+func (m *Manager) open(ctx context.Context, method, u string, body, out any) error {
+	var rd io.Reader
+	if body != nil {
+		b, err := json.Marshal(body)
+		if err != nil {
+			return err
+		}
+		rd = bytes.NewReader(b)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, u, rd)
+	if err != nil {
+		return err
+	}
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	resp, err := m.hc.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if resp.StatusCode != http.StatusOK {
+		var e struct {
+			Code    string `json:"code"`
+			Message string `json:"message"`
+		}
+		_ = json.Unmarshal(raw, &e)
+		return &apiError{Status: resp.StatusCode, Code: e.Code, Msg: e.Message}
+	}
+	return json.Unmarshal(raw, out)
 }
 
 // stream is one connection of link id's event stream, till it drops or ctx ends; up: it got as

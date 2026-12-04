@@ -60,6 +60,7 @@ import type {
 } from "./types.gen";
 import type { AuthenticatorCode, AuthenticatorSetup, BindPasskey, Device, Devices, PasskeyCeremony, Passkeys, PasskeyDevice, ShellOutput, ShellRun, ShellStarted } from "./types.gen";
 import type { Agent, Quota, QuotaRefresh, SecretInfo, Secrets, SetSecret, Usage } from "./types.gen";
+import type { NewServerLink, ServerLink } from "./types.gen";
 import type { AgentChoices, Block, ChannelMembers, ChannelReads, Injection, ReadsDone, MemberPatch, NewMember } from "./types.gen";
 import type { Favorites, FavoritesPatch, MemberCard, Memory, Profile as Card, ProfilePatch, Self } from "./types.gen";
 import type { NewScript, Script, ScriptPatch, ScriptRun } from "./types.gen";
@@ -536,6 +537,11 @@ export const api = {
   setGuest: (login: string, guest: boolean, guilds: number[] = [], channels: string[] = []) => write<GuestState>("PUT", `/v1/internal/apps/ir_web/logins/${enc(login)}/guest`, { guest, ...(guest ? { guilds, channels } : {}) } satisfies SetGuest),
   /** POST /v1/internal/apps: an app made by hand (a Bot by Satori), its TOKEN once. */
   makeApp: (name: string) => write<Token>("POST", "/v1/internal/apps", { name } satisfies NewApp),
+  /** POST /v1/internal/serverlinks: a Link out to another Iridium; no TOKEN given, it pairs there. */
+  newLink: (p: NewServerLink) => write<ServerLink>("POST", "/v1/internal/serverlinks", p),
+  /** POST …/serverlinks/{id}/pair: a pairing that ended asked of the other Iridium again. */
+  pairLink: (id: string) => write<{ ok: boolean }>("POST", `/v1/internal/serverlinks/${enc(id)}/pair`),
+  removeLink: (id: string) => write<{ ok: boolean }>("DELETE", `/v1/internal/serverlinks/${enc(id)}`),
   /** POST /v1/internal/apps/{id}/token: a new TOKEN, once; the old one void. */
   renewAppToken: (id: string) => write<AppToken>("POST", `/v1/internal/apps/${enc(id)}/token`),
   revoke: (id: string) => write<{ ok: boolean }>("DELETE", `/v1/internal/apps/${enc(id)}`),

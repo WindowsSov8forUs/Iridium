@@ -11,6 +11,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -104,6 +105,10 @@ func (s *Server) pairAsk(w http.ResponseWriter, r *http.Request) {
 	now := time.Now()
 	if m.Login != nil && !validLogin(m.Login.ID) {
 		refuse(w, http.StatusUnprocessableEntity, "bad_login", "a login's ID: 1 to 64 characters, no / and no control characters")
+		return
+	}
+	if len(m.Logins) > loginsPending || slices.ContainsFunc(m.Logins, func(l api.PairLogin) bool { return !validLogin(l.ID) }) {
+		refuse(w, http.StatusUnprocessableEntity, "bad_login", "logins: at most 20, each ID 1 to 64 characters, no / and no control characters")
 		return
 	}
 	m = cleanPair(m)
@@ -238,6 +243,9 @@ func (s *Server) pairAllowed(nd api.Need, a api.NeedAnswer, pairer string) (*api
 			s.Remote.Drop(info.ID)
 		}
 		login, err := s.pairLogin(info.ID, nd)
+		if err == nil {
+			err = s.pairLogins(info.ID, nd)
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -263,6 +271,9 @@ func (s *Server) pairAllowed(nd api.Need, a api.NeedAnswer, pairer string) (*api
 		}
 	}
 	login, err := s.pairLogin(info.ID, nd)
+	if err == nil {
+		err = s.pairLogins(info.ID, nd)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -296,6 +307,34 @@ func (s *Server) pairLogin(app string, nd api.Need) (string, error) {
 	}
 	s.sat.LoginEvent(app, "login-added", satori.LoginInfo{ID: id, Name: name})
 	return id, nil
+}
+
+// pairLogins approves the logins pairing need nd offered (another Iridium's, PairRequest.Logins),
+// each by the ID it said: one waiting from before is approved, one approved stays as it is.
+func (s *Server) pairLogins(app string, nd api.Need) error {
+	if nd.Pair == nil {
+		return nil
+	}
+	now := time.Now()
+	for _, l := range nd.Pair.Logins {
+		x, there, err := s.st.Login(app, l.ID)
+		if err != nil {
+			return err
+		}
+		switch {
+		case there && !x.ApprovedAt.IsZero():
+			continue
+		case there:
+			_, err = s.st.ApproveLogin(app, l.ID, now)
+		default:
+			_, err = s.st.AddApprovedLogin(app, l.ID, cmp.Or(l.Name, l.ID), now)
+		}
+		if err != nil {
+			return err
+		}
+		s.sat.LoginEvent(app, "login-added", satori.LoginInfo{ID: l.ID, Name: cmp.Or(l.Name, l.ID)})
+	}
+	return nil
 }
 
 // newLoginID is the ID of a login Iridium makes for an app: random, as ir_web's are.
@@ -335,6 +374,13 @@ func cleanPair(m api.PairRequest) api.PairRequest {
 		l.Name = cmp.Or(l.Name, l.ID)
 		m.Login = &l
 	}
+	var ls []api.PairLogin
+	for _, l := range m.Logins {
+		if m.OS == "" && !slices.ContainsFunc(ls, func(x api.PairLogin) bool { return x.ID == l.ID }) {
+			ls = append(ls, api.PairLogin{ID: l.ID, Name: cmp.Or(truncRunes(strings.TrimSpace(l.Name), loginMaxLen), l.ID)})
+		}
+	}
+	m.Logins = ls
 	return m
 }
 

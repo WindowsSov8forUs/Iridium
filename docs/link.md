@@ -4,14 +4,22 @@
 
 ## 配置（A 上）
 
-- 一条连接：B 的地址、A 的应用在 B 的 TOKEN、提供哪些 agent（`offered`）。存在 A 的状态目录 `links.json`（0600，同 `ir join` 存配对的 TOKEN）；TOKEN 不从任何接口给出，也不打印，A 显示的文字里按凭据打码（`[secret:LINK_<ID>]`）。
-- 路由：`GET`、`POST /v1/internal/serverlinks`，`DELETE /v1/internal/serverlinks/{id}`。只有主机或非访客的网页登录本人（同公网入口），agent 的 `ir` 和应用都不行。
-- `POST {url, token, offered: [{login, role | agent, cwd?}], name?}`：每项是 A 的应用在 B 的一个登录（`login` 是它在 B 的 ID 和名字，不给时用角色名或 agent 种类），背后是 A 的一个角色（ID 或名字），没有角色就是一种 agent（`claude`、`codex`…）。不是某个会话：B 的频道成员要比 A 的任何一个会话活得久。
-- 列表里每项带连接是否在线、每个登录在 B 的状态（`ok`、`pending` 等 B 的人批准），和已有的镜像频道。删掉一条：断开、连同 TOKEN 忘掉；A 上建的频道和 B 的应用留着。
+- 一条连接：B 的地址、A 的应用在 B 的 TOKEN、提供哪些 agent（`offered`）。存在 A 的状态目录 `links.json`（0600）；TOKEN 不从任何接口给出，也不打印，A 显示的文字里按凭据打码（`[secret:LINK_<ID>]`）。
+- 路由：`GET`、`POST /v1/internal/serverlinks`，`POST /v1/internal/serverlinks/{id}/pair`，`DELETE /v1/internal/serverlinks/{id}`。只有主机或非访客的网页登录本人（同公网入口），agent 的 `ir` 和应用都不行。同一份列表也在 `GET /v1/internal/apps` 的 `links` 里（给能建的人），变了走 hub 的 `terminals`。
+- `POST {url, offered: [{login, role | agent, cwd?}], name?, as?, token?}`：每项是 A 的应用在 B 的一个登录（`login` 是它在 B 的 ID 和名字，不给时用角色名或 agent 种类），背后是 A 的一个角色（ID 或名字），没有角色就是一种 agent（`claude`、`codex`…）。不是某个会话：B 的频道成员要比 A 的任何一个会话活得久。
+- 列表里每项带连接是否在线、每个登录在 B 的状态（`ok`、`pending` 等 B 的人批准）、配对的状态，和已有的镜像频道。删掉一条：断开、连同 TOKEN 忘掉；A 上建的频道和 B 的应用留着。
+
+## 建立
+
+- 不抄 TOKEN（kumo，2026-12-04）：`POST` 不带 `token` 就是配对。A 向 B 的 `POST /v1/internal/pair` 申请（名字 `as`，不给时是 A 的公网地址的主机名，没有公网地址用机器名；类型 `iridium`；`logins` 是要提供的登录），B 回配对码；A 的列表里这条 `pairing: "pending"`、`code` 是配对码。B 的人在“请求”里看到同一个码和带来的登录，允许一次：应用建好、这些登录一并批准，A 轮询（2 秒一次）拿到 TOKEN 存下，接着连。
+- 配对请求的 `request`（凭它取 TOKEN）只存在 `links.json`，不从接口给出；A 重启后接着问。
+- 没成：`pairing` 是 `denied`（B 拒绝）、`expired`（10 分钟没人管）或 `refused`（B 不收，`error` 是原因，如名字不合法）。停在那里，`POST …/{id}/pair` 再申请一次（新的码）。B 连不上、待批太多时自己退避重试，`pairing: "asking"`。
+- B 上已有同名的应用（同一个 A 再配一次）：B 的人看到的是“更新”那张卡，允许后旧 TOKEN 作废。
+- 带 `token` 的照旧：B 上手工建一个应用（管理 → Link → 新建 → Bot），把 TOKEN 给 A；这时每个登录第一次说话（`login.get`）在 B 是新登录，`login_pending`，B 的人各批准一次。
+- 界面：A 的管理 → Link → 新建 → Iridium，填地址、勾要提供的角色和 agent；这条连接是 Link 组里的一行（配对码、已连接、已拒绝…），B 在 A 上的那个应用不另占一行。
 
 ## B 那边
 
-- B 上先建一个应用给 A（管理 → Link → 新建，或配对），把 TOKEN 给 A。A 连上后用每个登录说一次话（`login.get`），B 那边第一次是新登录：`login_pending`，B 的人在“需要”里批准一次。
 - 把登录写进 B 的频道的人里（`应用/登录`，或 `应用/*`），它才听得见那个频道（B 的固定规则：应用只在写了它的频道里读、说、听）。B 上按登录的名字点它（`@helper`）：手工建的应用自己带一个以应用名命名的登录，连接的登录是另一个，显示成 `应用名·登录名`（测试实例实跑，2026-12-04）。
 
 ## 对应
@@ -48,5 +56,5 @@ M 里 agent 的提问（提问、计划、要批的一步）也带到 C：
 ## 还没做
 
 - 查看会话（B 看不到 A 的记录，步骤点不开）；A 的出错和 Iridium 的提示行不过去。
-- 配对（B 的 TOKEN 现在手填）和界面（只有接口）。
+- 界面上改一条连接提供的 agent（现在删了重建）、看镜像频道。
 - 附件、表情、撤回、编辑不过去。

@@ -796,7 +796,9 @@ export interface Approval {
   need?: Need;
 }
 /**
- * Approvals is GET /v1/internal/approvals: what waits on the caller, a person, the oldest first.
+ * Approvals is GET /v1/internal/approvals: what waits on the caller, a person, the oldest first:
+ * of the turns the caller began alone (another's is its own asker's, though the caller may
+ * answer it by its card in the session).
  */
 export interface Approvals {
   pending: Approval[];
@@ -1162,6 +1164,10 @@ export interface Apps {
   logins: Login[];
   invites: PendingInvite[];
   full?: boolean;
+  /**
+   * Links: the Links out to other Iridiums (docs/link.md), to one that may make them.
+   */
+  links?: ServerLink[];
 }
 /**
  * Me is GET /v1/internal/me: who calls. App: the app (HostID for the host, WebApp for a browser); Login:
@@ -1411,6 +1417,11 @@ export interface PairRequest {
    * Login: the login it speaks as (Satori-User-ID), approved with it; nil: none (ir join).
    */
   login?: PairLogin;
+  /**
+   * Logins: the logins another Iridium offers (docs/link.md), approved with it, each by the
+   * ID it says (as a login an app first speaks as later is); not a computer's.
+   */
+  logins?: PairLogin[];
   /**
    * OnHost, HostHome: what Iridium makes of what it says (never what it sends): its MachineID is
    * Iridium's own machine's; and its Home Iridium's home folder there too, so it runs as
@@ -2431,6 +2442,69 @@ export interface GitHubPull {
   created: number /* int64 */;
   updated: number /* int64 */;
   url: string;
+}
+
+//////////
+// source: links.go
+
+/**
+ * ServerLink is a Link from this Iridium out to another one, B (docs/link.md), as listed (GET
+ * /v1/internal/serverlinks, and Apps.Links): never its TOKEN.
+ */
+export interface ServerLink {
+  id: string;
+  name: string;
+  url: string;
+  offered: ServerLinkOffer[];
+  /**
+   * App: B as an app here (its logins: who spoke there); "" none yet.
+   */
+  app?: string;
+  /**
+   * Connected: its event stream to B is up now; Error: why the last try failed.
+   */
+  connected: boolean;
+  error?: string;
+  /**
+   * Pairing: it has no TOKEN yet: "asking" (B not asked yet), "pending" (a person at B is to
+   * allow it: Code is what both sides show), "denied", "expired", "refused" (Error says why).
+   */
+  pairing?: string;
+  code?: string;
+  mirrors?: ServerLinkMirror[];
+}
+/**
+ * ServerLinkOffer is an agent offered to B: a login of this Iridium's app there (Login: its ID
+ * there), answered here by a kept role (Role: its ID or name) or else a kind of agent, working
+ * in Cwd ("" the channel's own folder). State, how the login stands at B: "ok" approved,
+ * "pending" waiting for a person there, "" not asked yet, else why it failed.
+ */
+export interface ServerLinkOffer {
+  login: string;
+  role?: string;
+  agent?: Agent;
+  cwd?: string;
+  state?: string;
+}
+/**
+ * ServerLinkMirror is B's channel Channel as login Login hears it, kept here as channel Here.
+ */
+export interface ServerLinkMirror {
+  channel: string;
+  login: string;
+  here: string;
+}
+/**
+ * NewServerLink is POST /v1/internal/serverlinks: B's address (URL) and what is offered there.
+ * Token, the TOKEN of an app made at B by hand; none, it pairs at B: a person there allows it by
+ * the code both sides show, named As there ("" this Iridium's own name).
+ */
+export interface NewServerLink {
+  name?: string;
+  url: string;
+  token?: string;
+  as?: string;
+  offered: ServerLinkOffer[];
 }
 
 //////////
