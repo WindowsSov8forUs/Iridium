@@ -63,6 +63,12 @@ func (s *Server) reloadSecrets() {
 	for n, v := range s.st.GitHubTokens() {
 		vals[n] = v
 	}
+	// The TOKENs of the links to other Iridiums (links.go).
+	if s.links != nil {
+		for id, v := range s.links.Tokens() {
+			vals["LINK_"+strings.ToUpper(id)] = v
+		}
+	}
 	s.vault.json.Store(secrets.NewMasker(vals, secrets.MinShown, true))
 	s.vault.text.Store(secrets.NewMasker(vals, secrets.MinShown, false))
 }

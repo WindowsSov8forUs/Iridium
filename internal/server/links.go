@@ -1,0 +1,224 @@
+package server
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+	"unicode"
+
+	"github.com/kumoSleeping/iridium/internal/agents"
+	"github.com/kumoSleeping/iridium/internal/api"
+	"github.com/kumoSleeping/iridium/internal/channel"
+	"github.com/kumoSleeping/iridium/internal/gate"
+	serverlink "github.com/kumoSleeping/iridium/internal/link"
+	"github.com/kumoSleeping/iridium/internal/satori"
+)
+
+// Server connections (服务端连接, docs/link.md): this Iridium dials out to another one over Satori
+// and offers agents of its own there (package link). Here: their routes (a person in person,
+// as the public address's), and the server as what a link needs of it (serverlink.Local).
+
+// linkRoutes are the links' routes: a person not a guest, in person (admin): never an agent's ir,
+// never an app. The TOKEN goes in and never out.
+func (s *Server) linkRoutes(mux *http.ServeMux) {
+	mux.HandleFunc("GET /v1/internal/serverlinks", s.admin(func(w http.ResponseWriter, r *http.Request) {
+		reply(w, http.StatusOK, s.links.List())
+	}))
+	mux.HandleFunc("POST /v1/internal/serverlinks", s.admin(func(w http.ResponseWriter, r *http.Request) {
+		var req serverlink.NewLink
+		if !readJSON(w, r, &req) {
+			return
+		}
+		l, err := serverlink.Check(req)
+		if err == nil {
+			err = s.checkOffers(l.Offered)
+		}
+		if err != nil {
+			refuse(w, http.StatusBadRequest, "bad_request", err.Error())
+			return
+		}
+		v, err := s.links.Add(l)
+		if err != nil {
+			s.error(w, err)
+			return
+		}
+		s.logf("server: %s linked this Iridium to %s (%s)", callerOf(r).Name, l.URL, l.ID)
+		reply(w, http.StatusOK, v)
+	}))
+	mux.HandleFunc("DELETE /v1/internal/serverlinks/{id}", s.admin(func(w http.ResponseWriter, r *http.Request) {
+		if err := s.links.Remove(r.PathValue("id")); err != nil {
+			if errors.Is(err, serverlink.ErrNoLink) {
+				refuse(w, http.StatusUnprocessableEntity, "no_such_link", err.Error())
+				return
+			}
+			s.error(w, err)
+			return
+		}
+		reply(w, http.StatusOK, map[string]any{"ok": true})
+	}))
+}
+
+// checkOffers: each offer is a kept role here, or a kind of agent this Iridium runs.
+func (s *Server) checkOffers(os []serverlink.Offer) error {
+	for _, o := range os {
+		if o.Role != "" {
+			r, ok := s.roleBy(o.Role)
+			if !ok {
+				return errors.New("offered " + o.Login + ": no role " + o.Role + " (GET internal/roles)")
+			}
+			if o.Agent != "" && string(o.Agent) != r.Agent {
+				return errors.New("offered " + o.Login + ": role " + r.Name + " is " + r.Agent + ", not " + string(o.Agent))
+			}
+			continue
+		}
+		if !slices.ContainsFunc(agents.Describe(), func(a api.AgentInfo) bool { return a.Agent == o.Agent }) {
+			return errors.New("offered " + o.Login + ": no agent " + string(o.Agent) + " (GET internal/agents)")
+		}
+	}
+	return nil
+}
+
+// openLinks makes the links kept in the state directory (not run yet: startLinks).
+func (s *Server) openLinks() {
+	path := ""
+	if dir := s.cfg.StatePath(); dir != "" {
+		path = filepath.Join(dir, serverlink.FileName)
+	}
+	m, err := serverlink.New(path, linkLocal{s}, s.logf)
+	if err != nil {
+		s.logf("server: links: %v", err)
+	}
+	m.OnTokens = s.reloadSecrets
+	s.links = m
+}
+
+// linkLocal is the server as a link's Local.
+type linkLocal struct{ s *Server }
+
+// linkAppType is the type B is shown as here: an Iridium.
+const linkAppType = "iridium"
+
+func (x linkLocal) Peer(app, name string) (string, error) {
+	g := x.s.gate()
+	if app != "" {
+		if info, ok := g.Endpoint(app); ok && info.Kind == gate.KindChannel {
+			return app, nil
+		}
+	}
+	base := appName(name)
+	var err error
+	for i := 1; i < 10; i++ {
+		n := base
+		if i > 1 {
+			n = base + strconv.Itoa(i)
+		}
+		var info gate.EndpointInfo
+		// Its TOKEN is nobody's: B speaks here only through the link.
+		info, _, err = g.CreateApp(n, linkAppType)
+		if err == nil {
+			x.s.logf("server: %s is an app here as %s (%s)", name, info.Name, info.ID)
+			return info.ID, nil
+		}
+		if !errors.Is(err, gate.ErrNameTaken) && !errors.Is(err, gate.ErrNameReserved) {
+			break
+		}
+		if errors.Is(err, gate.ErrNameReserved) {
+			base = "linked"
+		}
+	}
+	return "", err
+}
+
+// appName is name as an app's may be (gate.NormalizeName): what may not be in one left out, at
+// most gate.MaxNameLen-1 characters (a digit may follow); nothing left, "linked".
+func appName(name string) string {
+	var out []rune
+	for _, r := range strings.TrimSpace(name) {
+		if unicode.IsLetter(r) || unicode.IsNumber(r) || r == '-' || r == '_' || r == '.' || r == ' ' {
+			out = append(out, r)
+		}
+	}
+	if len(out) >= gate.MaxNameLen {
+		out = out[:gate.MaxNameLen-1]
+	}
+	n, err := gate.NormalizeName(string(out))
+	if err != nil {
+		return "linked"
+	}
+	return n
+}
+
+func (x linkLocal) Exists(here string) bool {
+	st, err := x.s.m.State(here)
+	return err == nil && !st.Archived
+}
+
+func (x linkLocal) Mirror(ctx context.Context, app, name string, o serverlink.Offer) (string, error) {
+	s := x.s
+	host := caller{Identity: gate.HostIdentity}
+	people := append(slices.Clone(DefaultPeople), channel.AppMember(app))
+	member := api.NewMember{Role: o.Role, Agent: o.Agent, Cwd: o.Cwd, On: []api.Trigger{}}
+	id, err := s.createAs(ctx, host, api.NewSession{Name: name, Members: &api.ChannelSetup{People: people, Agents: []api.NewMember{member}}})
+	if id == "" {
+		return "", err
+	}
+	if err != nil {
+		s.logf("server: channel %s for a link: %v", id, err)
+	}
+	if strings.TrimSpace(name) != "" {
+		if err := s.patch(ctx, id, api.SessionPatch{Name: &name}); err != nil {
+			s.logf("server: channel %s for a link: its name: %v", id, err)
+		}
+	}
+	return id, nil
+}
+
+func (x linkLocal) Nick(here string) string {
+	for _, a := range x.s.ch.Agents(here) {
+		if n := x.s.ch.Nick(a); n != "" {
+			return n
+		}
+	}
+	return ""
+}
+
+func (x linkLocal) Speak(ctx context.Context, app, here, user, name, text, id string) error {
+	s := x.s
+	// B's people are logins of B's app here: B's own user IDs, but "/" (another app's login at
+	// B, "<app>/<login>") is not in a login's ID here.
+	login := strings.ReplaceAll(user, "/", ":")
+	if len(login) > loginMaxLen {
+		login = login[:loginMaxLen]
+	}
+	if _, err := s.st.AddApprovedLogin(app, login, name, time.Now()); err != nil {
+		return err
+	}
+	c := satori.Caller{App: app, AppName: s.Tag(app), Login: login, LoginName: name}
+	sctx, cancel := context.WithTimeout(ctx, time.Minute)
+	defer cancel()
+	_, err := satoriBackend{s}.Send(sctx, c, here, text, nil, satori.SendOpts{ID: id})
+	return err
+}
+
+func (x linkLocal) Follow(ctx context.Context, sn int64, f func(serverlink.Said)) {
+	x.s.sat.Follow(ctx, sn, func(sn int64, session string, ev satori.Event) {
+		if ev.Type != "message-created" || ev.Message == nil {
+			return
+		}
+		out := serverlink.Said{SN: sn, Channel: session, ID: ev.Message.ID, Content: ev.Message.Content}
+		if ev.User != nil {
+			out.Author = ev.User.ID
+		}
+		if ev.XData != nil {
+			out.Kind = ev.XData.Kind
+		}
+		f(out)
+	})
+}
+
+func (x linkLocal) Last() int64 { return x.s.sat.LastSN() }

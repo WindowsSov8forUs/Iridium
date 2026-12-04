@@ -236,6 +236,9 @@ POST internal/public/flow/retry - -> PublicState  go on from the step that stopp
 DELETE internal/public - -> PublicState  turn it off: origin cleared; the Cloudflare tunnel and its DNS record deleted; a person only
 POST internal/public/local - -> LocalWindow  this machine's window with the public address on: a one-time local link (2 minutes, once) and the cookie; the host's own ir, person only
 POST internal/public/tunnel - -> {ok}  start or stop the tunnel to match what ir public set up; the host's own ir
+GET internal/serverlinks - -> ServerLink[]  the server connections: this Iridium dialed out to another (B), an app there, its agents offered as logins of that app (docs/link.md); each one's state, never its TOKEN; a person only  view=id,name,url,connected
+POST internal/serverlinks {url, token, offered, name?} -> ServerLink  link to B: url its address, token this Iridium's app's TOKEN there; offered [{login, role | agent, cwd?}]: each a login of the app at B (approved there once), answered here by a session of the role or agent in a channel kept for each of B's channels it is named in; a person only
+DELETE internal/serverlinks/{id} - -> {ok}  stop and forget one, its TOKEN with it; the channels it made here stay; a person only
 GET internal/update - -> UpdateState  versions and update progress  view=current,latest,available,phase,error
 POST internal/update/check - -> UpdateState  check for a release now (downloads nothing); person only
 POST internal/update {force?} -> UpdateState  install the update and restart; person only

@@ -1,0 +1,665 @@
+package link
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log"
+	"net/http"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/coder/websocket"
+
+	"github.com/kumoSleeping/iridium/internal/satori"
+)
+
+// Local is what a link needs of this Iridium (the server).
+type Local interface {
+	// Peer is B as an app here, named name: app (its ID, kept from before) if it is still there,
+	// else a new one, whose TOKEN nobody is given.
+	Peer(app, name string) (string, error)
+	// Exists: channel here is there, not archived.
+	Exists(here string) bool
+	// Mirror makes a channel here named name, for B's channel: app among its people beside the
+	// default ones, a session of o in it, woken only by what names it. Its ID.
+	Mirror(ctx context.Context, app, name string, o Offer) (string, error)
+	// Nick is what the agent in channel here is called by ("" none in it).
+	Nick(here string) string
+	// Speak says text in channel here as user (its ID and name at B) of app: a login of app
+	// here, made if new. id: the input's own ID, the same for the same message of B.
+	Speak(ctx context.Context, app, here, user, name, text, id string) error
+	// Follow tells f each message said in a channel here from after sn on, till ctx ends.
+	Follow(ctx context.Context, sn int64, f func(Said))
+	// Last is the sn Follow hears from now on with.
+	Last() int64
+}
+
+// Said is a message said in a channel here, as Follow tells it: its event's sn, the channel, the
+// message's number there, who said it (Satori's user id: agent:<session> for an agent), what it
+// is (_data.kind: progress, reply, user…) and its content.
+type Said struct {
+	SN      int64
+	Channel string
+	ID      string
+	Author  string
+	Kind    string
+	Content string
+}
+
+// Heartbeats.
+var (
+	// PingEvery: the app's PING (B closes a stream silent for 60 s).
+	PingEvery = 10 * time.Second
+	// DeadAfter: nothing from B for this long, the stream is dialed again.
+	DeadAfter = 45 * time.Second
+	// AskAgain: how often a login B has not approved yet is asked for again.
+	AskAgain = 30 * time.Second
+	// BackoffMax: the longest wait between dials.
+	BackoffMax = 30 * time.Second
+)
+
+// Manager runs the links kept at a path: each its event stream from B and its hearing of the
+// mirrors here, from Start till Close.
+type Manager struct {
+	path  string
+	local Local
+	logf  func(string, ...any)
+	hc    *http.Client
+
+	mu     sync.Mutex
+	links  []Link
+	status map[string]*status // by link: how it stands now (not kept)
+	run    map[string]func()  // by link: stops its runner
+	ctx    context.Context
+	stop   context.CancelFunc
+	wg     sync.WaitGroup
+	// OnTokens, if set, is told when the TOKENs kept change (the server masks them).
+	OnTokens func()
+}
+
+type status struct {
+	connected bool
+	err       string
+	logins    map[string]string // offered login: its state at B
+}
+
+// New is the links kept at path (a file in the state directory; "" none kept), not running.
+func New(path string, local Local, logf func(string, ...any)) (*Manager, error) {
+	if logf == nil {
+		logf = log.Printf
+	}
+	ls, err := load(path)
+	m := &Manager{path: path, local: local, logf: logf, links: ls, status: map[string]*status{}, run: map[string]func(){},
+		hc: &http.Client{Timeout: 30 * time.Second}}
+	return m, err
+}
+
+// Start runs every link kept.
+func (m *Manager) Start() {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.stop != nil {
+		return
+	}
+	m.ctx, m.stop = context.WithCancel(context.Background())
+	for _, l := range m.links {
+		m.startLocked(l.ID)
+	}
+}
+
+// Close stops every link and waits for them.
+func (m *Manager) Close() {
+	m.mu.Lock()
+	if m.stop != nil {
+		m.stop()
+	}
+	m.mu.Unlock()
+	m.wg.Wait()
+	m.mu.Lock()
+	m.stop, m.run = nil, map[string]func(){}
+	m.mu.Unlock()
+}
+
+// Restart stops every link and runs them again from what is kept: a daemon's restart, as far as
+// the links go; each dials B anew and resumes from the event it had last.
+func (m *Manager) Restart() {
+	m.Close()
+	if ls, err := load(m.path); err == nil && m.path != "" {
+		m.mu.Lock()
+		m.links = ls
+		m.mu.Unlock()
+	}
+	m.Start()
+}
+
+func (m *Manager) startLocked(id string) {
+	if m.stop == nil {
+		return
+	}
+	ctx, cancel := context.WithCancel(m.ctx)
+	m.run[id] = cancel
+	m.status[id] = &status{logins: map[string]string{}}
+	m.wg.Add(2)
+	go func() { defer m.wg.Done(); m.dial(ctx, id) }()
+	go func() { defer m.wg.Done(); m.follow(ctx, id) }()
+}
+
+// List is the links as given out: no TOKEN.
+func (m *Manager) List() []View {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := []View{}
+	for _, l := range m.links {
+		v := l.view()
+		if st := m.status[l.ID]; st != nil {
+			v.Connected, v.Error = st.connected, st.err
+			for i := range v.Offered {
+				v.Offered[i].State = st.logins[v.Offered[i].Login]
+			}
+		}
+		out = append(out, v)
+	}
+	return out
+}
+
+// Add keeps l (Check's) and runs it: its view. What this Iridium says from now on is what it
+// hears of the mirrors.
+func (m *Manager) Add(l Link) (View, error) {
+	l.Local = m.local.Last()
+	m.mu.Lock()
+	m.links = append(m.links, l)
+	err := save(m.path, m.links)
+	if err != nil {
+		m.links = m.links[:len(m.links)-1]
+		m.mu.Unlock()
+		return View{}, err
+	}
+	m.startLocked(l.ID)
+	m.mu.Unlock()
+	if m.OnTokens != nil {
+		m.OnTokens()
+	}
+	return l.view(), nil
+}
+
+// Remove stops link id and forgets it (its TOKEN with it). The mirrors here and B's app stay, as
+// channels and an app as any.
+func (m *Manager) Remove(id string) error {
+	m.mu.Lock()
+	i := slices.IndexFunc(m.links, func(l Link) bool { return l.ID == id })
+	if i < 0 {
+		m.mu.Unlock()
+		return ErrNoLink
+	}
+	if stop := m.run[id]; stop != nil {
+		stop()
+	}
+	delete(m.run, id)
+	delete(m.status, id)
+	m.links = slices.Delete(slices.Clone(m.links), i, i+1)
+	err := save(m.path, m.links)
+	m.mu.Unlock()
+	if m.OnTokens != nil {
+		m.OnTokens()
+	}
+	return err
+}
+
+// Tokens are the TOKENs kept, by link: the server masks them wherever it shows text.
+func (m *Manager) Tokens() map[string]string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := map[string]string{}
+	for _, l := range m.links {
+		out[l.ID] = l.Token
+	}
+	return out
+}
+
+// get is link id as kept now.
+func (m *Manager) get(id string) (Link, bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, l := range m.links {
+		if l.ID == id {
+			l.Offered = slices.Clone(l.Offered)
+			l.Mirrors = slices.Clone(l.Mirrors)
+			return l, true
+		}
+	}
+	return Link{}, false
+}
+
+// change changes link id by f and keeps it (keep: written to the file now).
+func (m *Manager) change(id string, keep bool, f func(l *Link)) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for i := range m.links {
+		if m.links[i].ID == id {
+			f(&m.links[i])
+			if keep {
+				if err := save(m.path, m.links); err != nil {
+					m.logf("link %s: %v", id, err)
+				}
+			}
+			return true
+		}
+	}
+	return false
+}
+
+// state sets how link id stands.
+func (m *Manager) state(id string, f func(st *status)) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if st := m.status[id]; st != nil {
+		f(st)
+	}
+}
+
+// ---- B's events ----
+
+// dial keeps link id's event stream from B up till ctx ends: IDENTIFY with the sn kept, PING
+// every PingEvery, dialed again with a growing wait when it drops.
+func (m *Manager) dial(ctx context.Context, id string) {
+	wait := time.Second
+	for ctx.Err() == nil {
+		up, err := m.stream(ctx, id)
+		if ctx.Err() != nil {
+			break
+		}
+		m.state(id, func(st *status) {
+			st.connected = false
+			if err != nil {
+				st.err = err.Error()
+			}
+		})
+		if err != nil {
+			m.logf("link %s: %v", id, err)
+		}
+		if up {
+			wait = time.Second
+		}
+		select {
+		case <-ctx.Done():
+		case <-time.After(wait):
+		}
+		wait = min(wait*2, BackoffMax)
+	}
+	// Where it got to, kept as it stops.
+	m.change(id, true, func(*Link) {})
+}
+
+// stream is one connection of link id's event stream, till it drops or ctx ends; up: it got as
+// far as READY.
+func (m *Manager) stream(ctx context.Context, id string) (up bool, err error) {
+	l, ok := m.get(id)
+	if !ok {
+		return false, ErrNoLink
+	}
+	ws, _, err := websocket.Dial(ctx, wsURL(l.URL)+"/v1/events", &websocket.DialOptions{
+		HTTPClient: m.hc, HTTPHeader: http.Header{"Authorization": {"Bearer " + l.Token}}})
+	if err != nil {
+		return false, fmt.Errorf("dial %s: %w", l.URL, err)
+	}
+	defer ws.CloseNow()
+	ws.SetReadLimit(16 << 20)
+	sctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	if err := send(sctx, ws, satori.OpIdentify, satori.Identify{Token: l.Token, SN: l.SN}); err != nil {
+		return false, err
+	}
+	rctx, rcancel := context.WithTimeout(sctx, DeadAfter)
+	_, b, err := ws.Read(rctx)
+	rcancel()
+	if err != nil {
+		if s := websocket.CloseStatus(err); s == 4004 {
+			return false, errors.New("B refused the TOKEN")
+		}
+		return false, err
+	}
+	var sig satori.Signal
+	var ready satori.Ready
+	if json.Unmarshal(b, &sig) != nil || sig.Op != satori.OpReady || json.Unmarshal(sig.Body, &ready) != nil {
+		return false, errors.New("no READY from B")
+	}
+	own := map[string]bool{}
+	for _, lg := range ready.Logins {
+		if lg.User != nil {
+			own[lg.User.ID] = true
+		}
+	}
+	m.state(id, func(st *status) { st.connected, st.err = true, "" })
+	// Its offered logins asked for (B approves a new one once), then again while they wait.
+	ask := make(chan struct{}, 1)
+	ask <- struct{}{}
+	go func() {
+		t := time.NewTicker(PingEvery)
+		defer t.Stop()
+		last := time.Time{}
+		for {
+			select {
+			case <-sctx.Done():
+				return
+			case <-ask:
+				m.askLogins(sctx, id)
+				last = time.Now()
+			case <-t.C:
+				if send(sctx, ws, satori.OpPing, struct{}{}) != nil {
+					cancel()
+					return
+				}
+				if time.Since(last) >= AskAgain && m.waiting(id) {
+					m.askLogins(sctx, id)
+					last = time.Now()
+				}
+			}
+		}
+	}()
+	for {
+		rctx, rcancel := context.WithTimeout(sctx, DeadAfter)
+		_, b, err := ws.Read(rctx)
+		rcancel()
+		if err != nil {
+			if ctx.Err() != nil {
+				return true, nil
+			}
+			return true, fmt.Errorf("stream: %w", err)
+		}
+		var sig satori.Signal
+		if json.Unmarshal(b, &sig) != nil || sig.Op != satori.OpEvent {
+			continue
+		}
+		var ev satori.Event
+		if json.Unmarshal(sig.Body, &ev) != nil {
+			continue
+		}
+		switch ev.Type {
+		case "login-added", "login-updated":
+			if ev.Login != nil && ev.Login.User != nil {
+				own[ev.Login.User.ID] = true
+			}
+			select {
+			case ask <- struct{}{}:
+			default:
+			}
+		case "message-created":
+			m.heard(sctx, id, ev, own)
+		}
+		// How far it got, kept in memory; written with what it wrote, and as it stops.
+		m.change(id, false, func(l *Link) { l.SN = max(l.SN, ev.SN) })
+	}
+}
+
+// heard writes ev, a message of B's channel as one of the offered logins hears it, into that
+// channel's mirror here (made the first time): not one of this app's own logins' (what this
+// Iridium said there), not one written before (Mirror.Heard).
+func (m *Manager) heard(ctx context.Context, id string, ev satori.Event, own map[string]bool) {
+	if ev.Login == nil || ev.Login.User == nil || ev.Channel == nil || ev.Message == nil || ev.User == nil {
+		return
+	}
+	login, ch := ev.Login.User.ID, ev.Channel.ID
+	l, ok := m.get(id)
+	if !ok {
+		return
+	}
+	o, offered := l.offer(login)
+	if !offered || own[ev.User.ID] {
+		return
+	}
+	if _, ok := l.offer(ev.User.ID); ok {
+		return
+	}
+	if kind := kindOf(ev); kind != "" && kind != "user" && kind != "progress" && kind != "reply" {
+		return // asks, errors, B's own lines: not in this path
+	}
+	n, err := strconv.ParseInt(ev.Message.ID, 10, 64)
+	if err != nil || n <= 0 {
+		return
+	}
+	mir := l.mirror(ch, login)
+	if mir != nil && n <= mir.Heard {
+		return
+	}
+	app, err := m.local.Peer(l.App, l.Name)
+	if err != nil {
+		m.logf("link %s: B as an app here: %v", id, err)
+		return
+	}
+	if app != l.App {
+		m.change(id, true, func(l *Link) { l.App = app })
+	}
+	here := ""
+	if mir != nil && m.local.Exists(mir.Here) {
+		here = mir.Here
+	}
+	if here == "" {
+		mctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+		name := ev.Channel.Name
+		if name == "" {
+			name = l.Name
+		}
+		here, err = m.local.Mirror(mctx, app, name, o)
+		cancel()
+		if err != nil {
+			m.logf("link %s: a channel here for %s: %v", id, ch, err)
+			return
+		}
+		m.logf("link %s: B's channel %s as %s hears it is %s here", id, ch, login, here)
+		m.change(id, true, func(l *Link) {
+			if mm := l.mirror(ch, login); mm != nil {
+				mm.Here, mm.Sent = here, 0
+				return
+			}
+			l.Mirrors = append(l.Mirrors, Mirror{Channel: ch, Login: login, Here: here})
+		})
+	}
+	text := FromB(ev.Message.Content, login, m.local.Nick(here))
+	if strings.TrimSpace(text) != "" {
+		name := ev.User.Name
+		if name == "" {
+			name = ev.User.ID
+		}
+		if err := m.local.Speak(ctx, app, here, ev.User.ID, name, text, inputID(id, ch, login, n)); err != nil {
+			m.logf("link %s: B's message %s/%d here: %v", id, ch, n, err)
+			return
+		}
+	}
+	m.change(id, true, func(l *Link) {
+		if mm := l.mirror(ch, login); mm != nil {
+			mm.Heard = max(mm.Heard, n)
+		}
+		l.SN = max(l.SN, ev.SN)
+	})
+}
+
+func kindOf(ev satori.Event) string {
+	if ev.XData == nil {
+		return ""
+	}
+	return ev.XData.Kind
+}
+
+// inputID is the input's ID for B's message n of channel ch as login heard it by link id: a UUID
+// of them, the same each time.
+func inputID(id, ch, login string, n int64) string {
+	h := sha256.Sum256([]byte(id + "\x00" + ch + "\x00" + login + "\x00" + strconv.FormatInt(n, 10)))
+	x := hex.EncodeToString(h[:16])
+	return x[0:8] + "-" + x[8:12] + "-" + x[12:16] + "-" + x[16:20] + "-" + x[20:32]
+}
+
+// waiting: one of link id's logins is not approved at B yet.
+func (m *Manager) waiting(id string) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	st := m.status[id]
+	if st == nil {
+		return false
+	}
+	for _, v := range st.logins {
+		if v != "ok" {
+			return true
+		}
+	}
+	return false
+}
+
+// askLogins speaks at B as each offered login of link id not approved there yet (login.get): a
+// new one is a login B's people approve once (login_pending); each one's state kept.
+func (m *Manager) askLogins(ctx context.Context, id string) {
+	l, ok := m.get(id)
+	if !ok {
+		return
+	}
+	for _, o := range l.Offered {
+		m.mu.Lock()
+		st := m.status[id]
+		done := st != nil && st.logins[o.Login] == "ok"
+		m.mu.Unlock()
+		if done {
+			continue
+		}
+		state := "ok"
+		if err := m.call(ctx, l, o.Login, "login.get", map[string]any{}, nil); err != nil {
+			state = err.Error()
+			var e *apiError
+			if errors.As(err, &e) && e.Code == "login_pending" {
+				state = "pending"
+			}
+		}
+		m.state(id, func(st *status) { st.logins[o.Login] = state })
+	}
+}
+
+// apiError is a refusal by B.
+type apiError struct {
+	Status int
+	Code   string
+	Msg    string
+}
+
+func (e *apiError) Error() string {
+	return fmt.Sprintf("B: %d %s %s", e.Status, e.Code, e.Msg)
+}
+
+// call calls B's Satori method as login of link l: its answer into out.
+func (m *Manager) call(ctx context.Context, l Link, login, method string, body, out any) error {
+	b, err := json.Marshal(body)
+	if err != nil {
+		return err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, l.URL+"/v1/"+method, bytes.NewReader(b))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer "+l.Token)
+	req.Header.Set(satori.HeaderPlatform, satori.Platform)
+	req.Header.Set(satori.HeaderUser, login)
+	resp, err := m.hc.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if resp.StatusCode != http.StatusOK {
+		var e struct {
+			Code    string `json:"code"`
+			Message string `json:"message"`
+		}
+		_ = json.Unmarshal(raw, &e)
+		return &apiError{Status: resp.StatusCode, Code: e.Code, Msg: e.Message}
+	}
+	if out != nil {
+		return json.Unmarshal(raw, out)
+	}
+	return nil
+}
+
+func send(ctx context.Context, ws *websocket.Conn, op int, body any) error {
+	b, err := json.Marshal(map[string]any{"op": op, "body": body})
+	if err != nil {
+		return err
+	}
+	wctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	return ws.Write(wctx, websocket.MessageText, b)
+}
+
+// wsURL is an http(s) address as ws(s).
+func wsURL(u string) string {
+	if rest, ok := strings.CutPrefix(u, "https://"); ok {
+		return "wss://" + rest
+	}
+	return "ws://" + strings.TrimPrefix(u, "http://")
+}
+
+// ---- back to B ----
+
+// follow hears the mirrors of link id here till ctx ends: what an agent says in one (its words
+// in a turn: progress, reply) is said in B's channel as the login it is offered as. Nothing else
+// goes back: not what B's people said (written here from B), not asks, errors or Iridium's lines.
+func (m *Manager) follow(ctx context.Context, id string) {
+	l, ok := m.get(id)
+	if !ok {
+		return
+	}
+	from := l.Local
+	if from == 0 {
+		from = m.local.Last()
+	}
+	m.local.Follow(ctx, from, func(s Said) {
+		m.change(id, false, func(l *Link) { l.Local = max(l.Local, s.SN) })
+		if !strings.HasPrefix(s.Author, "agent:") || (s.Kind != "progress" && s.Kind != "reply") {
+			return
+		}
+		l, ok := m.get(id)
+		if !ok {
+			return
+		}
+		mir := l.mirrorHere(s.Channel)
+		if mir == nil {
+			return
+		}
+		n, err := strconv.ParseInt(s.ID, 10, 64)
+		if err != nil || n <= mir.Sent {
+			return
+		}
+		content := ToB(s.Content)
+		if content == "" {
+			return
+		}
+		ch, login := mir.Channel, mir.Login
+		for try := 0; ; try++ {
+			err = m.call(ctx, l, login, "message.create", map[string]any{"channel_id": ch, "content": content}, nil)
+			if err == nil || ctx.Err() != nil || try >= 3 {
+				break
+			}
+			var e *apiError
+			if errors.As(err, &e) && e.Status < 500 {
+				break // refused: not again
+			}
+			select {
+			case <-ctx.Done():
+			case <-time.After(time.Duration(try+1) * 2 * time.Second):
+			}
+		}
+		if err != nil {
+			m.logf("link %s: message %s/%d to B's channel %s: %v", id, s.Channel, n, ch, err)
+		}
+		m.change(id, true, func(l *Link) {
+			if mm := l.mirrorHere(s.Channel); mm != nil {
+				mm.Sent = max(mm.Sent, n)
+			}
+		})
+	})
+}

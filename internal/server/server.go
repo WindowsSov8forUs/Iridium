@@ -32,6 +32,7 @@ import (
 	"github.com/kumoSleeping/iridium/internal/handoff"
 	"github.com/kumoSleeping/iridium/internal/hub"
 	"github.com/kumoSleeping/iridium/internal/joinscript"
+	serverlink "github.com/kumoSleeping/iridium/internal/link"
 	"github.com/kumoSleeping/iridium/internal/pricing"
 	"github.com/kumoSleeping/iridium/internal/public"
 	"github.com/kumoSleeping/iridium/internal/remote"
@@ -166,6 +167,8 @@ type Server struct {
 	favoritesSeq atomic.Int64
 	// stopList stops giving Satori the session list (its channel events).
 	stopList func()
+	// links: the server connections to other Iridiums (links.go, docs/link.md).
+	links *serverlink.Manager
 
 	// The channels' voice (routes_voice.go); voiceNow is the state "voice": the members of each
 	// room with someone in it.
@@ -190,6 +193,7 @@ func New(cfg config.Config, m *session.Manager, h *hub.Hub, logf func(string, ..
 	s.asks = newNeeds(h)
 	s.pairs = newPairs()
 	s.vault = newVault()
+	s.openLinks()
 	s.reloadSecrets()
 	m.SetAnnotate(s.files.AnnotateBlocks) // a page of messages and a state's tail name files
 	s.ch = channel.New(s.st, m, logf)
@@ -264,6 +268,7 @@ func New(cfg config.Config, m *session.Manager, h *hub.Hub, logf func(string, ..
 	h.Set("terminals", int64(0))
 	s.atsChanged()    // who was named and has not read it (ats.go)
 	s.unreadChanged() // how much each login has not read (unread.go)
+	s.links.Start()
 	return s
 }
 
@@ -282,6 +287,7 @@ func (s *Server) Close() {
 	if s.stopList != nil {
 		s.stopList()
 	}
+	s.links.Close()
 	s.answers.close()
 	s.sat.Close()
 }
@@ -323,6 +329,7 @@ func (s *Server) Handler(local bool) http.Handler {
 	s.settingsRoutes(mux)
 	s.sessionRoutes(mux)
 	s.channelRoutes(mux) // channels.go
+	s.linkRoutes(mux)    // links.go
 	s.voiceRoutes(mux)
 	mux.HandleFunc("GET /v1/internal/exec", s.execConnect)
 	s.pairRoutes(mux)

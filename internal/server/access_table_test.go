@@ -240,6 +240,9 @@ var accessTable = map[string]accessRow{
 	"POST internal/public/flow/retry":                 {who: "HT"},
 	"POST internal/public/tunnel":                     {who: "H"}, // the host's own ir; no tunnel here: 409
 	"POST internal/public/local":                      {who: "H"}, // this machine's cookie: the socket in person, never over the network
+	"GET internal/serverlinks":                        {who: "HT"},
+	"POST internal/serverlinks":                       {who: "HT"}, // a person in person: past the guard, a 400 for no url
+	"DELETE internal/serverlinks/{id}":                {who: "HT"}, // a 422 of its own: none there
 	"GET internal/update":                             {who: "HTBAP"},
 	"POST internal/update/check":                      {who: "HT", skip: true},
 	"POST internal/update":                            {who: "HT", skip: true},
