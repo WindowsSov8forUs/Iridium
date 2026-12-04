@@ -23,9 +23,6 @@ import (
 // new app is as a paired one: not a guest (newAppGuest), its one login approved with it, so that
 // its READY lists one to speak as.
 
-// newAppLogin is the login an app made by hand comes with, as ir pair's default (--login bot).
-// The app is one bot (kumo, 2026-12-02): Satori says the login by the app's name and face.
-const newAppLogin = "bot"
 
 func (s *Server) appMakeRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /v1/internal/apps", s.makeApp)
@@ -65,7 +62,7 @@ func (s *Server) makeApp(w http.ResponseWriter, r *http.Request) {
 		s.askForToken(w, c, api.Need{Kind: api.NeedAppMake, Name: strings.TrimSpace(req.Name)}, req.Secret)
 		return
 	}
-	info, tok, err := s.newApp(req.Name)
+	info, tok, login, err := s.newApp(req.Name)
 	if err != nil {
 		s.appNameDone(w, err)
 		return
@@ -73,24 +70,28 @@ func (s *Server) makeApp(w http.ResponseWriter, r *http.Request) {
 	s.logf("server: %s made the app %s by hand", c.Name, info.Name)
 	app := s.appOf(info)
 	app.Guest = !s.appNonGuest(info.ID)
-	reply(w, http.StatusOK, api.Token{App: app, Token: tok})
+	reply(w, http.StatusOK, api.Token{App: app, Token: tok, Login: login})
 }
 
-// newApp makes app name with its TOKEN, as a paired one is (not a guest), and its one login.
-func (s *Server) newApp(name string) (gate.EndpointInfo, string, error) {
+// newApp makes app name with its TOKEN, as a paired one is (not a guest), and its one login (its
+// ID, the last).
+func (s *Server) newApp(name string) (gate.EndpointInfo, string, string, error) {
 	info, tok, err := s.gate().CreateApp(name, "")
 	if err != nil {
-		return info, "", err
+		return info, "", "", err
 	}
 	if !newAppGuest {
 		if _, err := s.st.SetAppGuest(info.ID, false); err != nil {
-			return info, "", err
+			return info, "", "", err
 		}
 		s.guestChanged(info.ID)
 	}
-	added, err := s.st.AddApprovedLogin(info.ID, newAppLogin, newAppLogin, time.Now())
+	// Its one login: its ID Iridium's (newLoginID), its name the app's. The app is one bot (kumo,
+	// 2026-12-02): Satori says the login by the app's name and face.
+	login := newLoginID()
+	added, err := s.st.AddApprovedLogin(info.ID, login, info.Name, time.Now())
 	if err != nil {
-		return info, "", err
+		return info, "", "", err
 	}
 	if added {
 		for _, l := range (satoriBackend{s}).Logins(info.ID) {
@@ -98,7 +99,7 @@ func (s *Server) newApp(name string) (gate.EndpointInfo, string, error) {
 		}
 	}
 	s.terminalsChanged()
-	return info, tok, nil
+	return info, tok, login, nil
 }
 
 // renewAppToken is POST /v1/internal/apps/{id}/token: a new TOKEN for app {id}, once; the old one
@@ -164,7 +165,7 @@ func (s *Server) tokenAllowed(nd api.Need, c caller, st *api.NeedState) error {
 	var tok string
 	var err error
 	if nd.Kind == api.NeedAppMake {
-		info, tok, err = s.newApp(nd.Name)
+		info, tok, _, err = s.newApp(nd.Name)
 	} else {
 		if nd.App == nil {
 			return errors.New("no app")

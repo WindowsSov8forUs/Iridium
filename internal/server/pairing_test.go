@@ -464,8 +464,9 @@ func TestOpenIcons(t *testing.T) {
 }
 
 // An app may ask with the login it speaks as (ir pair --login): allowed, the login comes approved
-// with it, so its first Satori request goes through and READY/meta has it. A bad login ID is
-// refused at once; an update leaves a login there as it is.
+// with it, so its first Satori request goes through and READY/meta has it. Its ID is Iridium's,
+// told with the TOKEN; what it asked, its name (kumo, 2026-12-04). A bad login is refused at
+// once; an update leaves a login there as it is.
 func TestPairLogin(t *testing.T) {
 	t.Parallel()
 	l := start(t)
@@ -484,7 +485,7 @@ func TestPairLogin(t *testing.T) {
 	l.want(200, "socket", "POST", "/v1/internal/needs/"+nd.ID, api.NeedAnswer{Allow: true}, nil)
 	var st api.PairState
 	l.want(200, "socket", "GET", "/v1/internal/pair/"+p.Request, nil, &st)
-	if st.Status != "allowed" || st.Token == "" {
+	if st.Status != "allowed" || st.Token == "" || st.Login == "" || st.Login == "bot" {
 		t.Fatalf("the state: %+v", st)
 	}
 	var meta struct {
@@ -493,10 +494,10 @@ func TestPairLogin(t *testing.T) {
 			User     struct{ ID string } `json:"user"`
 		} `json:"logins"`
 	}
-	if code := l.public("POST", "/v1/meta", st.Token, nil, &meta); code != 200 || len(meta.Logins) != 1 || meta.Logins[0].User.ID != "bot" {
+	if code := l.public("POST", "/v1/meta", st.Token, nil, &meta); code != 200 || len(meta.Logins) != 1 || meta.Logins[0].User.ID != st.Login {
 		t.Fatalf("meta: %d %+v", code, meta)
 	}
-	hdr := http.Header{"Satori-Platform": {meta.Logins[0].Platform}, "Satori-User-ID": {"bot"}, "Authorization": {"Bearer " + st.Token}}
+	hdr := http.Header{"Satori-Platform": {meta.Logins[0].Platform}, "Satori-User-ID": {st.Login}, "Authorization": {"Bearer " + st.Token}}
 	if code := l.doWith("", "POST", "/v1/channel.list", map[string]any{}, nil, hdr); code != 200 {
 		t.Fatalf("channel.list as bot: %d", code)
 	}
@@ -514,14 +515,14 @@ func TestPairLogin(t *testing.T) {
 	}
 	n := 0
 	for _, x := range ls {
-		if x.ID == "bot" {
+		if x.ID == st.Login {
 			n++
 			if x.Name != "bot" || x.ApprovedAt.IsZero() {
 				t.Fatalf("bot changed: %+v", x)
 			}
 		}
 	}
-	if n != 1 {
+	if n != 1 || len(ls) != 1 {
 		t.Fatalf("logins: %+v", ls)
 	}
 }

@@ -657,7 +657,7 @@ func (s *Server) answerNeed(w http.ResponseWriter, r *http.Request) {
 		// The TOKEN goes to the asker alone, by its request; the person never sees it.
 		var tok *api.Token
 		if tok, err = s.pairAllowed(cf, a, pairerOf(c)); err == nil {
-			s.pairToken(id, tok.Token)
+			s.pairToken(id, tok.Token, tok.Login)
 			st.Name = tok.App.Name
 		}
 	case cf.Kind == api.NeedMachineGrant:
