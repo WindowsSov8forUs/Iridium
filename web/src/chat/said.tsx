@@ -391,11 +391,16 @@ export function QuoteLine({ who, words, icon: Icon = Reply }: { who?: ReactNode;
   );
 }
 
+/** Whether there is anything to draw among children: Children.count counts a false or a null as
+ *  one (`cond && <X />` with nothing), and the files' column (Sent, 340px) was then drawn empty
+ *  under a bubble with no files: on a phone, wider than the row. */
+const any = (children: ReactNode) => Children.toArray(children).length > 0;
+
 /** words: the text drawn another way than Worded's (a channel's, its nicks too: chat/channel). */
 export const YouBubble = forwardRef<HTMLDivElement, { text: string; who: You; failed?: boolean; children?: ReactNode; time?: number; n?: number; going?: Going; words?: ReactNode; left?: boolean; card?: ReactNode; menu?: FaceMenu; quote?: ReactNode; under?: ReactNode; bare?: boolean; flow?: ReactNode; foot?: ReactNode }>(function YouBubble({ text, who, failed, children, time, n, going, words, left, card, menu, quote, under, bare, flow, foot }, ref) {
   // What the words name, where they name it (Worded); the files under the bubble, a picture as
   // large as an agent's (kumo, 2026-11-17: one small in the bubble could not be made out).
-  const files = Children.count(children) > 0;
+  const files = any(children);
   // flow, foot: as Letter's (an agent's words of another Iridium: no bubble).
   const far = flow !== undefined || foot !== undefined;
   const bubble = !far && (!!text || !files);
@@ -448,8 +453,11 @@ export function Attached({ session, f }: { session: string; f: FileRef }) {
 export function Pending({ s, who, retry, drop, takeBack, bubbleRef, words, bare, quote }: { s: Sent; who: You; retry: () => Promise<void>; drop: () => void; takeBack?: () => Promise<unknown>; bubbleRef?: (el: HTMLDivElement | null) => void; words?: ReactNode; bare?: boolean; quote?: ReactNode }) {
   const [busy, setBusy] = useState(false);
   const w = msgWords(s);
+  // Its row as wide as the conversation's column, as its message's will be (PersonLine), what is
+  // under it at the right: sized by what it holds instead, a long one was wider than a phone's
+  // window till its message came, and jerked narrower then (kumo, 2026-12-05).
   return (
-    <div className="flex flex-col items-end gap-0.5">
+    <div className="flex flex-col gap-0.5">
       <YouBubble ref={bubbleRef} text={w.words} who={who} words={words} bare={bare} quote={quote} failed={s.failed !== undefined} going={s.failed !== undefined ? undefined : s.queued ? "queued" : s.at !== undefined || s.left !== undefined ? undefined : "sending"}>
         {s.files.map((f) =>
           f.url ? <Picture key={f.ref} src={f.url} full={f.url} name={f.name} w={f.w} h={f.h} /> : <SentFile key={f.ref} name={f.name} bytes={f.size} />,
@@ -458,12 +466,12 @@ export function Pending({ s, who, retry, drop, takeBack, bubbleRef, words, bare,
       </YouBubble>
       {/* One kept for the turn's end or the quota may be taken back while it waits. */}
       {s.failed === undefined && takeBack && (
-        <button type="button" disabled={busy} className="g-fade mr-[34px] cursor-pointer text-xs text-ink-3 hover:text-ink-2" onClick={() => (setBusy(true), void takeBack().catch((e) => toast(t("err.action"), { error: true, description: errText(e) })).finally(() => setBusy(false)))}>
+        <button type="button" disabled={busy} className="g-fade mr-[34px] cursor-pointer self-end text-xs text-ink-3 hover:text-ink-2" onClick={() => (setBusy(true), void takeBack().catch((e) => toast(t("err.action"), { error: true, description: errText(e) })).finally(() => setBusy(false)))}>
           {t("msg.takeBack")}
         </button>
       )}
       {s.failed !== undefined && (
-        <div className="mr-[34px] flex items-center gap-0.5">
+        <div className="mr-[34px] flex items-center gap-0.5 self-end">
           <span className="max-w-[280px] truncate text-xs text-err">{s.failed || t("err.send")}</span>
           <IconKey label={t("msg.dropUnsent")} onClick={drop} className="size-7">
             <X size={14} />
@@ -484,7 +492,7 @@ export function Pending({ s, who, retry, drop, takeBack, bubbleRef, words, bare,
  *  one of no words has no bubble. */
 export function Letter({ src, text, time, n, onJump, words, quote, card, menu, bare, flow, foot, children }: { src: From; text: string; time?: number; n?: number; onJump: (id: string) => void; words?: ReactNode; quote?: ReactNode; card?: ReactNode; menu?: FaceMenu; bare?: boolean; flow?: ReactNode; foot?: ReactNode; children?: ReactNode }) {
   // Its files as in your bubble (ir send -a); what it names, where it names it.
-  const files = Children.count(children) > 0;
+  const files = any(children);
   const far = flow !== undefined || foot !== undefined;
   return (
     <Sender who={src} time={time} n={n} left jump={!card && src.session ? () => onJump(src.session!) : undefined} card={card} menu={menu} bare={bare} wide={far}>
