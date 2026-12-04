@@ -404,6 +404,14 @@ func TestChannelOfSeveral(t *testing.T) {
 	if code := l.sat("agent-in:"+second, "message.list", map[string]any{"channel_id": ch}, nil); code != 200 {
 		t.Errorf("an agent reading a channel it is in: %d", code)
 	}
+	// But where only a session can be meant, self is the agent itself (kumo, 2026-12-04); a
+	// person has none.
+	var mine api.SessionState
+	if l.want(200, "agent-in:"+second, "GET", "/v1/internal/sessions/self", nil, &mine); mine.ID != second {
+		t.Errorf("sessions/self of the second agent: %q", mine.ID)
+	}
+	l.want(400, "web", "GET", "/v1/internal/sessions/self", nil, nil)
+	l.want(400, "agent-in:"+second, "GET", "/v1/internal/sessions/here", nil, nil)
 	// An agent leaves: the channel one agent's again; its session stays as it is.
 	ms = api.ChannelMembers{}
 	l.want(200, "web", "DELETE", "/v1/internal/channels/"+ch+"/members/agent:"+second, nil, &ms)
