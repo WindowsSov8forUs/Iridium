@@ -254,17 +254,13 @@ func TestCreateWithAgent(t *testing.T) {
 	if r := ir("api", "channel.create", "_data.agent=claude", "_data.cwd="+work, "_data.text=hi"); r.code != 0 || len(strings.TrimSpace(r.out)) != 36 {
 		t.Errorf("channel.create: %+v", r)
 	}
-	// A person's next words there wake it; its turn is waited on by its session.
+	// A person's next words there wake it, and are answered in the channel.
 	if r := ir("api", "message.create", "channel_id="+ch, "_data.text=again"); r.code != 0 {
 		t.Fatalf("message.create: %+v", r)
 	}
-	if r := ir("api", "internal/sessions/"+agent, "--wait"); r.code != 0 || !strings.Contains(r.out, "again") {
-		t.Errorf("wait: %+v", r)
-	}
-	// Said in the channel: its last words there a moment after its turn's end.
 	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(50 * time.Millisecond) {
 		r := ir("api", "message.list", "channel_id="+ch)
-		if strings.Contains(r.out, "hello") && strings.Count(r.out, "ok: #") >= 2 {
+		if strings.Contains(r.out, "hello") && strings.Contains(r.out, ": again") && strings.Count(r.out, "ok: #") >= 2 {
 			break
 		}
 		if time.Now().After(deadline) {
