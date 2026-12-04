@@ -9,7 +9,7 @@ import (
 	"github.com/kumoSleeping/iridium/internal/agent"
 )
 
-func TestSpawnInprocLocalAndRemote(t *testing.T) {
+func TestSpawnInprocLocal(t *testing.T) {
 	dir := t.TempDir()
 	sysPath := filepath.Join(dir, "system-prompt.md")
 	if err := os.WriteFile(sysPath, []byte("hello system prompt\n"), 0o600); err != nil {
@@ -71,35 +71,6 @@ func TestSpawnInprocLocalAndRemote(t *testing.T) {
 		t.Fatalf("resume without explicit model must pass --keep-model: %v", spec2.Argv)
 	}
 
-	// 3. Remote inproc triggered purely by Remote.Argv[0] == "@dsh-desktop", explicit model omits --keep-model.
-	var wrotePath string
-	drv3 := New(Options{})
-	spec3, err := drv3.Spawn(agent.SpawnOptions{
-		Session:          "sess-3",
-		Resume:           true,
-		Cwd:              `C:\work`,
-		Model:            "deepseek-official/deepseek-chat",
-		SystemPromptFile: sysPath,
-		Remote: &agent.Remote{
-			Argv:    []string{InprocArgv0},
-			Version: "0.2.2-rc.5",
-			Scratch: `C:\scratch`,
-			Join:    func(elem ...string) string { return filepath.Join(elem...) },
-			WriteFile: func(p string, data []byte) error {
-				wrotePath = p
-				return nil
-			},
-		},
-	})
-	if err != nil {
-		t.Fatalf("Spawn remote inproc: %v", err)
-	}
-	if slices.Contains(spec3.Argv, "--keep-model") {
-		t.Fatalf("explicit model must not pass --keep-model: %v", spec3.Argv)
-	}
-	if wrotePath == "" || !hasArgPair(spec3.Argv, "--system", wrotePath) {
-		t.Fatalf("expected remote system file written and passed, wrotePath=%q argv=%v", wrotePath, spec3.Argv)
-	}
 }
 
 func hasArgPair(argv []string, k, v string) bool {

@@ -24,20 +24,19 @@ import (
 // pickKey is where session id's pick is kept.
 func pickKey(id string) string { return "attach:" + id }
 
-// StartKeys are the keys a new session of agent a at machine ("" this one) may start with, all
-// off.
-func (m *Manager) StartKeys(a api.Agent, machine string) []api.Attached {
+// StartKeys are the keys a new session of agent a may start with, all off.
+func (m *Manager) StartKeys(a api.Agent) []api.Attached {
 	if info, _ := agents.Get(a); info.Ultracode {
 		return []api.Attached{ultracodeAttached(&api.Ultracode{Available: true})}
 	}
 	if sk, ok := channelOf[harness.StartKeyer](m, a); ok {
-		return sk.StartKeys(machine)
+		return sk.StartKeys("")
 	}
 	return nil
 }
 
 // startPick is what create does with req.Attach for session id, before its agent starts.
-func (m *Manager) startPick(id string, a api.Agent, machine, pick string) error {
+func (m *Manager) startPick(id string, a api.Agent, pick string) error {
 	if pick == "" {
 		return nil
 	}
@@ -52,8 +51,8 @@ func (m *Manager) startPick(id string, a api.Agent, machine, pick string) error 
 	if !ok {
 		return fmt.Errorf("%w: %s has no keys to start with", ErrBadRequest, a)
 	}
-	// Keys not told yet (its computer not there): taken as given, the agent's to refuse.
-	if keys := sk.StartKeys(machine); keys != nil && !slices.ContainsFunc(keys, func(k api.Attached) bool { return keyHas(k, pick) }) {
+	// Keys not told yet: taken as given, the agent's to refuse.
+	if keys := sk.StartKeys(""); keys != nil && !slices.ContainsFunc(keys, func(k api.Attached) bool { return keyHas(k, pick) }) {
 		return fmt.Errorf("%w: no key %q for %s", ErrBadRequest, pick, a)
 	}
 	return m.o.Store.Keep(pickKey(id), pick)

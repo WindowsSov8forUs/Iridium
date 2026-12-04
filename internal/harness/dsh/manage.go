@@ -86,7 +86,7 @@ func (c *Channel) SetComputerConfig(ctx context.Context, machine string, cfg har
 	return c.ComputerState(machine), nil
 }
 
-// SearchExternal queries local and online remote DSH Desktop hosts on demand for sessions matching query.
+// SearchExternal queries this computer's DSH Desktop host on demand for sessions matching query.
 func (c *Channel) SearchExternal(ctx context.Context, query string, limit int) ([]api.ExternalSession, error) {
 	if c.o.Remote == nil {
 		return nil, nil
@@ -105,13 +105,6 @@ func (c *Channel) SearchExternal(ctx context.Context, query string, limit int) (
 	var targets []target
 	if mc := c.inprocHost(""); mc != nil {
 		targets = append(targets, target{machine: "", mc: mc})
-	}
-	for _, id := range c.o.Remote.Online() {
-		mc := c.o.Remote.Machine(id)
-		if mc == nil || mc.IsLocal() || !mc.Has(CapInproc) {
-			continue
-		}
-		targets = append(targets, target{machine: id, mc: mc})
 	}
 	if len(targets) == 0 {
 		return nil, nil

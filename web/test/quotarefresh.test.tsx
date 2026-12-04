@@ -1,18 +1,18 @@
 // The quota read again as its bars are opened (quota.ts refreshQuota; kumo, 2026-12-04: entered,
 // the bars were hours old): pointed at, pressed or opened, the bars ask POST quota/refresh for their
-// agent and computer; one out at a time a place, none again within a minute; the answer goes into
-// the ["quota"] query, so the popover, open at once with the last read, takes the new values in
-// place. A computer's quota (MachineQuota): every account read there, each with its read time.
+// agent; one out at a time an agent, none again within a minute; the answer goes into the
+// ["quota"] query, so the popover, open at once with the last read, takes the new values in
+// place. Iridium's quota (AccountsQuota): every account read, each with its read time.
 import { QueryClientProvider } from "@tanstack/react-query";
 import { act, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { queryClient } from "../src/api/client";
 import type { AgentInfo, Quota } from "../src/api/types.gen";
-import { MachineQuota, QuotaBars } from "../src/chat/meters";
+import { AccountsQuota, QuotaBars } from "../src/chat/meters";
 import { LOCAL_ME } from "../src/data";
 import { t } from "../src/i18n";
-import { forgetRefreshes, quotaAgents, quotaAt, refreshQuota, REFRESH_EVERY } from "../src/quota";
+import { forgetRefreshes, quotaAgents, quotaRead, refreshQuota, REFRESH_EVERY } from "../src/quota";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -31,7 +31,6 @@ const HOUR = 3_600_000;
 const quota = (pct: number, at: number): Quota => ({
   agents: [
     { agent: "claude", account: "a@example.com", windows: [{ group: "session", percent: pct }, { group: "weekly", percent: 40 }], at, live: false },
-    { agent: "codex", machine: "pc", windows: [{ group: "session", percent: 70 }], at, live: false },
     { agent: "dsh", windows: [], balance: [{ currency: "CNY", total: 9.5, granted: 0, toppedUp: 9.5 }], at, live: false },
   ],
 });
@@ -61,18 +60,18 @@ afterEach(() => {
   document.body.innerHTML = "";
 });
 
-test("one read out at a time a place, none again within a minute; its answer is the quota's", async () => {
+test("one read out at a time an agent, none again within a minute; its answer is the quota's", async () => {
   const asked = serve(quota(55, Date.now()));
   const t0 = Date.now();
-  refreshQuota("claude", "", t0);
-  refreshQuota("claude", "", t0); // out: not again
-  refreshQuota("claude", "pc", t0); // another place
+  refreshQuota("claude", t0);
+  refreshQuota("claude", t0); // out: not again
+  refreshQuota("codex", t0); // another agent
   await flush();
-  expect(refreshes(asked).map((a) => a.body)).toEqual([{ agent: "claude" }, { agent: "claude", machine: "pc" }]);
+  expect(refreshes(asked).map((a) => a.body)).toEqual([{ agent: "claude" }, { agent: "codex" }]);
   expect(queryClient.getQueryData<Quota>(["quota"])?.agents[0]?.windows[0]?.percent).toBe(55);
-  refreshQuota("claude", "", t0 + REFRESH_EVERY - 1); // within the minute
+  refreshQuota("claude", t0 + REFRESH_EVERY - 1); // within the minute
   expect(refreshes(asked)).toHaveLength(2);
-  refreshQuota("claude", "", t0 + REFRESH_EVERY);
+  refreshQuota("claude", t0 + REFRESH_EVERY);
   await flush();
   expect(refreshes(asked)).toHaveLength(3);
 });
@@ -113,25 +112,26 @@ test("a guest's bars ask nothing", async () => {
   expect(refreshes(asked)).toHaveLength(0);
 });
 
-test("a computer's quota: each account read there, its agent, account and read time; none, nothing", () => {
+test("Iridium's quota: each account read, its agent, account and read time; none, nothing", () => {
   const q = quota(10, Date.now() - 2 * HOUR);
-  expect(quotaAt(q, "").map((a) => a.agent)).toEqual(["claude", "dsh"]);
-  expect(quotaAt(q, "pc").map((a) => a.agent)).toEqual(["codex"]);
+  expect(quotaRead(q).map((a) => a.agent)).toEqual(["claude", "dsh"]);
   // A balance alone comes with windows null (dsh, as the server said it): none, not a crash.
   const bare = { agents: [{ agent: "dsh", windows: null, balance: [{ currency: "CNY", total: 1 }], at: 1, live: false }] } as unknown as typeof q;
-  expect(quotaAt(bare, "").map((a) => a.windows)).toEqual([[]]);
-  // Read again at a computer: those on there that report a quota, and any read there before.
+  expect(quotaRead(bare).map((a) => a.windows)).toEqual([[]]);
+  // Read again: those Iridium's computer has that report a quota, and any read before.
   const infos = [{ agent: "claude", quota: true }, { agent: "pi", quota: false }, { agent: "codex", quota: true }] as AgentInfo[];
-  expect(quotaAgents([{ agent: "claude" }, { agent: "pi" }, { agent: "codex", off: true }], infos, q, "")).toEqual(["claude", "dsh"]);
-  expect(quotaAgents([], infos, q, "pc")).toEqual(["codex"]);
+  expect(quotaAgents([{ agent: "claude" }, { agent: "pi" }], infos, q)).toEqual(["claude", "dsh"]);
+  expect(quotaAgents([], infos, q)).toEqual(["claude", "dsh"]);
   queryClient.setQueryData(["quota"], q);
-  const here = draw(<MachineQuota machine="" />);
+  const here = draw(<AccountsQuota />);
   expect(here.querySelectorAll("section")).toHaveLength(2);
   expect(here.textContent).toContain("a@example.com");
   expect(here.querySelectorAll('[role="meter"]')).toHaveLength(2);
   expect(here.textContent).toContain(t("quota.read", { ago: t("ago.hour", { n: 2 }) }));
   expect(here.textContent).toContain(t("quota.balance"));
-  const pc = draw(<MachineQuota machine="pc" />);
-  expect(pc.querySelectorAll('[role="meter"]')).toHaveLength(1);
-  expect(draw(<MachineQuota machine="nowhere" />).textContent).toBe("");
+  queryClient.setQueryData(["quota"], { agents: [] });
+  expect(draw(<AccountsQuota />).textContent).toBe("");
+  // One that ran at another computer (before 2026-12-04): no account's bars are its own.
+  queryClient.setQueryData(["quota"], q);
+  expect(draw(<QuotaBars agent="claude" machine="pc" live={false} using={[]} compact />).textContent).toBe("");
 });

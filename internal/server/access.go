@@ -3,7 +3,6 @@ package server
 import (
 	"context"
 	"errors"
-	"fmt"
 	"log/slog"
 	"net/http"
 	"strings"
@@ -324,29 +323,13 @@ func (s *Server) manages(h http.HandlerFunc) http.HandlerFunc {
 	}
 }
 
-// checkCreate checks a new session: an agent on at its computer, made by one not a guest, or by an
-// agent of a turn of a guest into the channel it works for (launches).
+// checkCreate checks a new session: made by one not a guest, or by an agent of a turn of a guest
+// into the channel it works for (launches).
 func (s *Server) checkCreate(c caller, req *api.NewSession) error {
-	if err := s.checkMachine(req); err != nil {
-		return err
-	}
 	if !s.nonGuest(c) && s.launches(c, req) {
 		return nil
 	}
 	return s.needNonGuest(c)
-}
-
-// checkMachine: a session at another machine runs no agent turned off there (its app's page),
-// whoever asks.
-func (s *Server) checkMachine(req *api.NewSession) error {
-	if req.Machine == "" {
-		return nil
-	}
-	info, ok := s.gate().Find(req.Machine)
-	if !ok || info.Kind != gate.KindChannel || info.Host() {
-		return fmt.Errorf("no machine %q", req.Machine)
-	}
-	return s.agentOff(info.ID, req.Agent)
 }
 
 // checkSend checks a message for session id.

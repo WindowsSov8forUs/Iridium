@@ -506,7 +506,7 @@ func (b satoriBackend) Fault(err error) (int, string) {
 		return http.StatusUnprocessableEntity, "no_such_ask"
 	case errors.Is(err, files.ErrNoRef), errors.Is(err, files.ErrNoUpload), errors.Is(err, os.ErrNotExist), errors.Is(err, files.ErrChanged):
 		return http.StatusUnprocessableEntity, "no_such_file"
-	case errors.Is(err, session.ErrNotLive), errors.Is(err, session.ErrElsewhere), errors.Is(err, session.ErrSubagent):
+	case errors.Is(err, session.ErrNotLive), errors.Is(err, session.ErrElsewhere), errors.Is(err, session.ErrOtherComputer), errors.Is(err, session.ErrSubagent):
 		return http.StatusConflict, "not_live"
 	case errors.Is(err, store.ErrUserNamed):
 		return http.StatusConflict, "named" // an agent's name over one a person gave

@@ -1,4 +1,4 @@
-// The page's queries: TanStack's useQuery and useQueries with one check (docs/前端设计规范.md
+// The page's queries: TanStack's useQuery with one check (docs/前端设计规范.md
 // "弹窗、页面打开时就是完整的"). What a popup draws (a menu, a popover, a card, the settings, a
 // sheet's page: drawn under InPopup, which ui.tsx's surfaces set) is fetched before it opens. A
 // query first drawn in a popup with no data yet, and no fetch of it out, would start its first
@@ -6,8 +6,7 @@
 // the console, in tests as an error, in a built page only with window.__popcheck set
 // (web/scripts/motion/pop.mjs); each one into window.__late. A query on what is picked or typed
 // inside the popup says so with meta.inside, and its place in the popup is kept by design.
-// Nothing else imports useQuery from TanStack (web/test/popdata.test.ts); useQueries is in
-// api/queries.ts, apart: its code is the chat's alone.
+// Nothing else imports useQuery from TanStack (web/test/popdata.test.ts).
 import { useQuery as useQueryOf, useQueryClient, skipToken, type QueryClient, type QueryKey } from "@tanstack/react-query";
 import { createContext, use, useState } from "react";
 

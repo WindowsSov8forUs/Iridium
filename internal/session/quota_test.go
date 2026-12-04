@@ -1,6 +1,8 @@
 package session
 
 import (
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/kumoSleeping/iridium/internal/api"
@@ -8,10 +10,10 @@ import (
 	"github.com/kumoSleeping/iridium/internal/hub"
 )
 
-// A Codex session here and one at another machine report no account, and the other machine's
-// login may be another one: their windows are kept apart, each session's its own, not the last
-// written for both.
-func TestQuotaByMachine(t *testing.T) {
+// A session that ran at another computer, by an Iridium before this one, has no quota of this
+// computer's: what it says is not kept, and what was kept of its login before is dropped as the
+// quota is read again.
+func TestQuotaOfThisComputerAlone(t *testing.T) {
 	t.Parallel()
 	cfg := config.Default()
 	cfg.StateDir = t.TempDir()
@@ -22,23 +24,20 @@ func TestQuotaByMachine(t *testing.T) {
 	here.setQuota([]api.QuotaWindow{{Group: "session", Percent: 10}}, nil)
 	there.setQuota([]api.QuotaWindow{{Group: "session", Percent: 90}}, nil)
 
-	if got := m.Quota().Agents; len(got) != 2 {
-		t.Fatalf("windows %+v, want one for each machine", got)
+	if got := m.Quota().Agents; len(got) != 1 || got[0].Windows[0].Percent != 10 || !got[0].Live {
+		t.Fatalf("windows %+v, want this computer's alone", got)
 	}
-	for id, want := range map[string]float64{"here": 10, "there": 90} {
-		q, err := m.QuotaOf(id)
-		if err != nil || q == nil || q.Windows[0].Percent != want || !q.Live {
-			t.Fatalf("%s: %+v %v, want %v%% live", id, q, err, want)
-		}
-	}
-	if q, _ := m.QuotaOf("there"); q.Machine != "m1" {
-		t.Fatalf("machine %q", q.Machine)
+	if q, err := m.QuotaOf("there"); err != nil || q != nil {
+		t.Fatalf("the one that ran elsewhere: %+v %v", q, err)
 	}
 
-	// Saved and read again, still apart.
+	// What an Iridium before kept of another computer's login is not read.
+	if err := os.WriteFile(filepath.Join(cfg.StatePath(), fileQuota), []byte(`[{"agent":"codex","windows":[{"group":"session","percent":10}]},{"agent":"codex","machine":"m1","windows":[{"group":"session","percent":90}]}]`), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	m2 := &Manager{o: m.o, hosted: map[string]*Hosted{}, quota: map[string]api.AgentQuota{}}
 	m2.loadQuota()
-	if len(m2.quota) != 2 {
-		t.Fatalf("loaded %+v", m2.quota)
+	if got := m2.Quota().Agents; len(got) != 1 || got[0].Windows[0].Percent != 10 {
+		t.Fatalf("loaded %+v", got)
 	}
 }

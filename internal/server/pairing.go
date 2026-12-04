@@ -277,11 +277,6 @@ func (s *Server) pairAllowed(nd api.Need, a api.NeedAnswer, pairer string) (*api
 			return nil, err
 		}
 	}
-	if off := cleanAgents(a.AgentsOff); len(off) > 0 {
-		if _, err := s.st.SetAgentsOff(info.ID, off); err != nil {
-			return nil, err
-		}
-	}
 	login, err := s.pairLogin(info.ID, nd)
 	if err == nil {
 		err = s.pairLogins(info.ID, nd)

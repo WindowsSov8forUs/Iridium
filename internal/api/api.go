@@ -285,13 +285,9 @@ type Quota struct {
 // AgentQuota is one agent and account's windows. Live: a process of that agent and account runs,
 // so they are kept fresh; else they are the last read, and At says how old.
 type AgentQuota struct {
-	Agent   Agent  `json:"agent"`
-	Account string `json:"account,omitempty"` // the login the agent reports (Claude: e-mail)
-	// Machine: the executor whose login they are (its terminal ID; docs/exec.md), empty for this
-	// machine's. A session at another machine runs under that machine's login, which may be another
-	// account, and Codex reports none: its windows are that machine's, not shared with this one's.
-	Machine string        `json:"machine,omitempty"`
-	Plan    string        `json:"plan,omitempty"` // Claude: subscriptionType
+	Agent   Agent         `json:"agent"`
+	Account string        `json:"account,omitempty"` // the login the agent reports (Claude: e-mail)
+	Plan    string        `json:"plan,omitempty"`    // Claude: subscriptionType
 	Windows []QuotaWindow `json:"windows"`
 	Balance []Balance     `json:"balance,omitempty"` // dsh: the DeepSeek account's money, by currency
 	At      int64         `json:"at"`                // when they were read
@@ -465,8 +461,9 @@ type NewSession struct {
 	// Caller is the session that ran ir new (from IRIDIUM_SESSION, CLAUDE_CODE_SESSION_ID,
 	// CODEX_THREAD_ID…): the new session's Launcher, which it hangs under on the page.
 	Caller string `json:"caller,omitempty"`
-	// Machine: the executor to run it at (a terminal ID or name; docs/exec.md); empty: here. Cwd
-	// is then a path there.
+	// Machine: the computer the folder of a channel with no agent is at (a terminal ID or name;
+	// docs/exec.md); empty, or "host": here. Cwd is then a path there. With an agent: refused,
+	// agents run on Iridium's own computer.
 	Machine string `json:"machine,omitempty"`
 	// Members: the channel it begins as has more than itself and everyone (docs/channels.md):
 	// more agents, started in the same folder; its people chosen.

@@ -15,7 +15,6 @@ import (
 	"time"
 
 	"github.com/kumoSleeping/iridium/internal/api"
-	"github.com/kumoSleeping/iridium/internal/remote/wire"
 )
 
 // ir pair asks at /v1/internal/pair as an app (its name and program, nothing of the machine), waits while
@@ -95,7 +94,7 @@ func TestPairComputer(t *testing.T) {
 	}))
 	defer srv.Close()
 	var out bytes.Buffer
-	o := Options{URL: srv.URL, Name: "pc", Out: &out, Logf: t.Logf, Agents: []wire.AgentInfo{{Agent: "dsh", Version: "1"}}}
+	o := Options{URL: srv.URL, Name: "pc", Out: &out, Logf: t.Logf}
 	if _, err := o.pair(context.Background()); !errors.Is(err, ErrNoCode) || posts != 0 {
 		t.Fatalf("no code, no card: %v, %d asked", err, posts)
 	}
@@ -104,7 +103,7 @@ func TestPairComputer(t *testing.T) {
 		t.Fatal(tok, err)
 	}
 	home, _ := os.UserHomeDir()
-	if asked.Type != "computer" || asked.Home != home || asked.MachineID == "" || len(asked.Agents) != 1 || asked.Wants != nil || asked.JoinCode != "" {
+	if asked.Type != "computer" || asked.Home != home || asked.MachineID == "" || len(asked.Agents) != 0 || asked.Wants != nil || asked.JoinCode != "" {
 		t.Fatalf("asked as %+v", asked)
 	}
 	if !strings.Contains(out.String(), "1234") {
@@ -113,7 +112,7 @@ func TestPairComputer(t *testing.T) {
 	// By a join code: sent, nothing to match said, the code spent.
 	out.Reset()
 	done := 0
-	o = Options{URL: srv.URL, Name: "pc", Out: &out, Logf: t.Logf, Agents: []wire.AgentInfo{}, Code: "THECODE", CodeDone: func() { done++ }}
+	o = Options{URL: srv.URL, Name: "pc", Out: &out, Logf: t.Logf, Code: "THECODE", CodeDone: func() { done++ }}
 	if tok, err := o.pair(context.Background()); err != nil || tok != "ir_x" {
 		t.Fatal(tok, err)
 	}

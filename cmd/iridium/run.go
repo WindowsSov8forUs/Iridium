@@ -22,7 +22,7 @@ type runFlags struct {
 	name     string
 	roots    string
 	noShell  bool
-	agents   string
+	agents   string // --agents of an old service's line: read, followed by nothing
 }
 
 type multi []string
@@ -44,7 +44,7 @@ func (f *runFlags) register(fs *flag.FlagSet) {
 	fs.StringVar(&f.name, "name", "", "this computer's name there")
 	fs.StringVar(&f.roots, "roots", "", "the only folders they may use, comma-separated")
 	fs.BoolVar(&f.noShell, "no-shell", false, "no command lines from them")
-	fs.StringVar(&f.agents, "agents", "", "the only agents they may start, comma-separated")
+	fs.StringVar(&f.agents, "agents", "", "nothing now (agents run on Iridium's own computer)")
 }
 
 // serveArgs are the options again, as serve's arguments in a service (install): the config file
@@ -57,7 +57,7 @@ func (f *runFlags) serveArgs() []string {
 	for _, j := range f.joins {
 		a = append(a, "--join", j)
 	}
-	for _, kv := range [][2]string{{"--name", f.name}, {"--roots", f.roots}, {"--agents", f.agents}} {
+	for _, kv := range [][2]string{{"--name", f.name}, {"--roots", f.roots}} {
 		if kv[1] != "" {
 			a = append(a, kv[0], kv[1])
 		}
@@ -69,7 +69,7 @@ func (f *runFlags) serveArgs() []string {
 }
 
 func (f *runFlags) terms() (desktop.Terms, error) {
-	return desktop.ParseTerms(f.joins, f.name, f.roots, f.noShell, f.agents)
+	return desktop.ParseTerms(f.joins, f.name, f.roots, f.noShell)
 }
 
 // run is iridium with its options: the window where window (and it is not taken away), else

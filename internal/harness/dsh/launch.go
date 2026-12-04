@@ -10,19 +10,15 @@ import (
 	"github.com/kumoSleeping/iridium/internal/remote"
 )
 
-// inprocHost is a connected executor at machine ("": this computer) speaking CapInproc: sessions
-// run inside DSH Desktop's own process via @dsh-desktop holds (no child process, no --patch).
+// inprocHost is the executor connected on this computer (machine "") speaking CapInproc:
+// sessions run inside DSH Desktop's own process via @dsh-desktop holds (no child process, no
+// --patch). None at another computer: dsh is driven on Iridium's own computer alone (kumo,
+// 2026-12-04).
 func (c *Channel) inprocHost(machine string) *remote.Machine {
-	if c.o.Remote == nil {
+	if c.o.Remote == nil || machine != "" {
 		return nil
 	}
-	if machine == "" {
-		return c.o.Remote.Local(CapInproc)
-	}
-	if mc := c.machine(machine); mc != nil && mc.Has(CapInproc) {
-		return mc
-	}
-	return nil
+	return c.o.Remote.Local(CapInproc)
 }
 
 // hostOf is the connected DSH Desktop host at machine ("": this computer).
@@ -55,8 +51,8 @@ func (c *Channel) LocalExecutor(ctx context.Context, r harness.Ref) (string, boo
 	return "", false
 }
 
-// Prepare gives a dsh launch its machine's models catalog and, when DSH Desktop speaking CapInproc
-// is connected at that machine (or locally), routes the session in-process via @dsh-desktop.
+// Prepare gives a dsh launch its models catalog and, when DSH Desktop speaking CapInproc is
+// connected on this computer, routes the session in-process via @dsh-desktop.
 func (c *Channel) Prepare(ctx context.Context, r harness.Ref, o *agent.SpawnOptions) error {
 	if !ours(r) {
 		return nil
@@ -65,11 +61,7 @@ func (c *Channel) Prepare(ctx context.Context, r harness.Ref, o *agent.SpawnOpti
 	o.Catalog = func() (agent.Catalog, error) { return c.Catalog(c.ctx, machine) }
 	if mc := c.inprocHost(machine); mc != nil {
 		version := ""
-		if machine == "" {
-			if ai, ok := mc.HostAgent(string(api.AgentDsh)); ok {
-				version = ai.Version
-			}
-		} else if ai, ok := mc.Agent(string(api.AgentDsh)); ok {
+		if ai, ok := mc.HostAgent(string(api.AgentDsh)); ok {
 			version = ai.Version
 		}
 		o.Host = &agent.Host{

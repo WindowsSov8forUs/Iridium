@@ -39,7 +39,7 @@ func TestRefreshQuotaStartsOne(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(bg, 30*time.Second)
 	defer cancel()
-	if err := r.m.RefreshQuota(ctx, api.AgentClaude, ""); err != nil {
+	if err := r.m.RefreshQuota(ctx, api.AgentClaude); err != nil {
 		t.Fatal(err)
 	}
 	q := r.m.Quota()
@@ -48,7 +48,7 @@ func TestRefreshQuotaStartsOne(t *testing.T) {
 	}
 	at := q.Agents[0].At
 	time.Sleep(5 * time.Millisecond)
-	if err := r.m.RefreshQuota(ctx, api.AgentClaude, ""); err != nil {
+	if err := r.m.RefreshQuota(ctx, api.AgentClaude); err != nil {
 		t.Fatal(err)
 	}
 	if again := r.m.Quota().Agents[0].At; again != at {

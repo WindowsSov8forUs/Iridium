@@ -294,21 +294,6 @@ func (c *Channel) h() harness.Host {
 	return c.host
 }
 
-// machine is executor id, connected now; nil if not.
-func (c *Channel) machine(id string) *remote.Machine {
-	if c.o.Remote == nil || id == "" {
-		return nil
-	}
-	mc := c.o.Remote.Find(id)
-	if mc == nil {
-		return nil
-	}
-	if _, online := mc.Hello(); !online {
-		return nil
-	}
-	return mc
-}
-
 // ours: r is a dsh session.
 func ours(r harness.Ref) bool { return r.Agent == api.AgentDsh }
 

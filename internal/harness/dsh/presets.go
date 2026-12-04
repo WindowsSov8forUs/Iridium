@@ -10,7 +10,6 @@ import (
 	agentdsh "github.com/kumoSleeping/iridium/internal/agent/dsh"
 	"github.com/kumoSleeping/iridium/internal/api"
 	"github.com/kumoSleeping/iridium/internal/harness"
-	"github.com/kumoSleeping/iridium/internal/remote"
 )
 
 // Agent presets (dsh's): those the dsh where a session runs registers, not a list of Iridium's own
@@ -88,25 +87,5 @@ func (c *Channel) readPresets(ctx context.Context, machine string) ([]agent.Pres
 		}
 		return pkg.Presets()
 	}
-	if c.o.Remote == nil {
-		return nil, "", fmt.Errorf("no machine %q", machine)
-	}
-	mc := c.o.Remote.Find(machine)
-	if mc == nil {
-		return nil, "", fmt.Errorf("no machine %q", machine)
-	}
-	hi, ok := mc.Hello()
-	if !ok {
-		return nil, "", fmt.Errorf("%w: %s", harness.ErrOffline, machine)
-	}
-	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
-	defer cancel()
-	ai, ok := mc.Agent(string(api.AgentDsh))
-	if !ok || ai.Scope == "" {
-		return nil, "", fmt.Errorf("%w: dsh (not at %s)", harness.ErrNotInstalled, machine)
-	}
-	pkg := agentdsh.Package{Scope: ai.Scope, Version: ai.Version, Read: func(parts ...string) ([]byte, error) {
-		return mc.ReadFile(ctx, remote.Join(hi.Sep, append([]string{ai.Scope}, parts...)...), 16<<20)
-	}}
-	return pkg.Presets()
+	return nil, "", fmt.Errorf("no dsh at %q: it runs on Iridium's own computer", machine)
 }

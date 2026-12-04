@@ -12,7 +12,6 @@ import (
 	"github.com/kumoSleeping/iridium/internal/api"
 	"github.com/kumoSleeping/iridium/internal/remote"
 	"github.com/kumoSleeping/iridium/internal/remote/executor"
-	"github.com/kumoSleeping/iridium/internal/remote/wire"
 	"github.com/kumoSleeping/iridium/internal/session"
 )
 
@@ -32,8 +31,7 @@ func TestScratchFolder(t *testing.T) {
 	os.MkdirAll(home, 0o700)
 	env := append(os.Environ(), "CLAUDE_CONFIG_DIR="+filepath.Join(states, "claude"), "HOME="+home)
 	tok := l.newApp("box")
-	exe, err := executor.New(executor.Options{URL: "ws" + strings.TrimPrefix(l.base, "http") + "/v1/internal/exec", Token: tok.Token, State: filepath.Join(states, "state"), Home: home, Logf: t.Logf, Env: env,
-		Agents: []wire.AgentInfo{{Agent: "claude", Version: "2.1.318", Argv: []string{cfg.Programs["claude"]}}}})
+	exe, err := executor.New(executor.Options{URL: "ws" + strings.TrimPrefix(l.base, "http") + "/v1/internal/exec", Token: tok.Token, State: filepath.Join(states, "state"), Home: home, Logf: t.Logf, Env: env})
 	if err != nil {
 		t.Fatal(err)
 	}

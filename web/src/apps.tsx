@@ -47,10 +47,9 @@ export const systems: Record<string, string> = {
 };
 
 
-/** A machine's line: its system and agents, e.g. "Linux · claude 2.1 · codex". */
-/** A computer's agents, those not turned off, that have a mark. */
+/** A computer's agents that have a mark (Iridium's own computer alone has any). */
 export const marked = (m: Computer) =>
-  m.agents.filter((a) => !a.off && (AGENT_MARKS as string[]).includes(a.agent));
+  m.agents.filter((a) => (AGENT_MARKS as string[]).includes(a.agent));
 
 export const clock = (ms: number) =>
   new Date(ms).toLocaleTimeString(document.documentElement.lang || undefined, {

@@ -45,10 +45,10 @@ func Runtime(ctx context.Context, o RuntimeOptions) int {
 	j.AskEach = func(ctx context.Context, server, by string, items []executor.Item) []bool {
 		return askWindow(ctx, server, by, items)
 	}
-	j.Widened = func(server string, shell bool, roots, off []string) {
+	j.Widened = func(server string, shell bool, roots []string) {
 		_, _ = updateConfig(func(c *Config) {
 			if s := c.server(server); s != nil {
-				s.NoShell, s.Roots, s.AgentsOff = !shell, roots, off
+				s.NoShell, s.Roots = !shell, roots
 			}
 		})
 	}

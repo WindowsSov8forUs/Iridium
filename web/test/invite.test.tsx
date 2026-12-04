@@ -71,30 +71,29 @@ async function draw(add: () => void) {
 const row = () => [...document.querySelectorAll<HTMLElement>("[role=menuitem]")].find((e) => e.textContent?.startsWith("Claude"))!;
 
 describe("a kind's row", () => {
-  test("its shape: known models a menu, asked for a wait, none (or not there) its name alone", () => {
+  test("its shape: known models a menu, asked for a wait, none its name alone", () => {
     expect(kindShape(models, false)).toBe("models");
     expect(kindShape(models, true)).toBe("models");
     expect(kindShape(undefined, true)).toBe("asking");
     expect(kindShape({ models: [], efforts: [] }, true)).toBe("asking");
     expect(kindShape({ models: [], efforts: [] }, false)).toBe("plain");
     expect(kindShape(undefined, false)).toBe("plain");
-    expect(kindShape(models, false, true)).toBe("plain");
   });
 
-  test("models known at the other computer: the one a press uses named, a menu of them", async () => {
-    queryClient.setQueryData(["agent-choices", "claude", "", "m1"], models);
+  test("models known: the one a press uses named, a menu of them", async () => {
+    queryClient.setQueryData(["agent-choices", "claude", ""], models);
     vi.spyOn(api, "agentChoices").mockResolvedValue(models);
     await draw(vi.fn());
     expect(row().textContent).toBe("Claude · Opus 5.5");
     expect(row().getAttribute("aria-haspopup")).toBe("menu");
   });
 
-  test("none there: its name alone; a press adds it as it is", async () => {
+  test("none: its name alone; a press adds it as it is", async () => {
     const asked = vi.spyOn(api, "agentChoices").mockResolvedValue({ models: [], efforts: [] });
     const add = vi.fn();
     await draw(add);
     await tick(10);
-    expect(asked).toHaveBeenCalledWith("claude", { machine: "m1" }, false);
+    expect(asked).toHaveBeenCalledWith("claude", {}, false);
     expect(row().textContent).toBe("Claude");
     expect(row().hasAttribute("aria-haspopup")).toBe(false);
     await act(async () => row().click());

@@ -76,8 +76,8 @@ func (h *Hosted) findTranscript() (string, error) {
 	if info.OwnRecord {
 		return info.Find(where) // here, wherever the agent runs
 	}
-	if mc := h.machine(); mc != nil {
-		return h.findRemoteTranscript(mc)
+	if mt.Machine != "" {
+		return h.mirroredTranscript(), nil // ran at another computer: what was mirrored of it
 	}
 	return info.Find(where)
 }
@@ -318,10 +318,13 @@ func (h *Hosted) start(ctx context.Context) error {
 
 func (h *Hosted) launch(ctx context.Context, proc int) error {
 	m := h.m
+	if h.meta.Machine != "" {
+		return ErrOtherComputer
+	}
 	// Determine if a local session should run via a local executor (e.g. an in-process host
 	// connected over loopback WS) before checking/starting the holder unit.
 	via := ""
-	if h.meta.Machine == "" && m.o.Remote != nil {
+	if m.o.Remote != nil {
 		if lh, ok := channelOf[harness.LocalHost](m, h.meta.Agent); ok {
 			if id, ok := lh.LocalExecutor(ctx, h.ref()); ok {
 				via = id
@@ -350,21 +353,6 @@ func (h *Hosted) launch(ctx context.Context, proc int) error {
 	}
 	prompt := filepath.Join(h.dir, filePrompt)
 	where := assemble.Where{Session: h.id, Lang: m.tuned().Lang, Self: m.self(h.id), Folder: h.meta.Cwd, OS: runtime.GOOS, Auto: h.meta.Agent == api.AgentClaude}
-	if mc := h.machine(); mc != nil {
-		hi, _ := mc.Hello()
-		where.Remote, where.IR, where.OS = true, hi != nil && hi.IRClient, ""
-		if hi != nil {
-			where.OS = hi.OS
-		}
-		// The computer by the name its app goes by now, as places are written.
-		where.Computer = h.meta.Machine
-		if nameOf := m.o.Remote.NameOf; nameOf != nil {
-			where.Computer = cmp.Or(nameOf(h.meta.Machine), where.Computer)
-		}
-	}
-	if where.Self != nil && where.Remote && !where.IR {
-		where.Self.IR = false // no ir there to look things up with
-	}
 	system, err := assemble.System(where)
 	if err != nil {
 		return err
@@ -389,11 +377,7 @@ func (h *Hosted) launch(ctx context.Context, proc int) error {
 		o.Attach = h.launchPickLocked()
 	}
 	h.mu.Unlock()
-	if mc := h.machine(); mc != nil {
-		if err := h.remoteSpawn(mc, &o); err != nil {
-			return err
-		}
-	} else if via != "" {
+	if via != "" {
 		var err error
 		if o.Env, err = h.issueLocalIRToken(o.Env); err != nil {
 			return err
@@ -1185,7 +1169,6 @@ func (h *Hosted) transcript() *transcript.File {
 // readTranscript notes how far the transcript goes, and what was last said: when it grew, the
 // page fetches what came after its end.
 func (h *Hosted) readTranscript() {
-	h.syncRemote()
 	f := h.transcript()
 	if f == nil {
 		return

@@ -146,23 +146,18 @@ func TestRun(t *testing.T) {
 	waitFor(t, "the process ended", func() bool { return gone(pid) })
 }
 
-// An executor whose owner keeps command lines off runs none, by run or as a holder; one on this
-// very computer has its agents left out, its connection kept.
+// An executor whose owner keeps command lines off runs none, by run or as a holder.
 func TestRunShellOff(t *testing.T) {
 	t.Parallel()
 	self := machineid.Of("this computer")
 	r := newRigWith(t, "go", func(h *remote.Hub) { h.Self = self }, func(o *executor.Options) {
 		o.Shell = false
 		o.MachineID = self
-		o.Agents = []wire.AgentInfo{{Agent: "pi", Argv: []string{"/bin/pi"}}}
 	})
 	m := r.machine()
 	hi, ok := m.Hello()
 	if !ok || hi.ShellOn() || !hi.NoShell || hi.AgentShell || hi.MachineID != self {
 		t.Fatalf("the hello: %+v", hi)
-	}
-	if len(hi.Agents) != 0 {
-		t.Errorf("an app on the host keeps its agents: %+v", hi.Agents)
 	}
 	if _, err := m.Run(context.Background(), "id", "", nil); !wire.IsCode(err, wire.CodeDenied) {
 		t.Errorf("run with shell off: %v", err)

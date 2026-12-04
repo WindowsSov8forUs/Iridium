@@ -73,8 +73,8 @@ type Computer struct {
 	Arch string `json:"arch,omitempty"`
 	Home string `json:"home"`
 	Sep  string `json:"sep"`
-	// Agents: those Iridium runs there, as it reported them; Off, turned off in its app's page
-	// (PUT /v1/internal/apps/{id}/agents): not started there, not offered for new sessions.
+	// Agents: those Iridium runs there: the host's own. Another computer's are its own
+	// Iridium's, none here (kumo, 2026-12-04).
 	Agents []ExecAgent `json:"agents"`
 	// Online: its executor is connected; listed as its app's (App.Online), not here.
 	Online bool  `json:"-"`
@@ -102,12 +102,6 @@ type Computer struct {
 
 // TypeComputer is the type of an app that paired as a computer (PairRequest.OS said).
 const TypeComputer = "computer"
-
-// AppAgents is PUT /v1/internal/apps/{id}/agents: the agents an app carries that are turned off there.
-// Any it reports later is on till turned off.
-type AppAgents struct {
-	Off []string `json:"off"`
-}
 
 // Login is a login of an app as listed: ir_web's, a browser with a passkey; another app's, as it
 // spoke (Satori-User-ID), waiting till approved (ApprovedAt 0). No secrets.
@@ -488,8 +482,6 @@ type NeedAnswer struct {
 	ForSession bool `json:"forSession,omitempty"`
 	// Name: app_join, app_update allowed as a new app by this name in place of the one asked for.
 	Name string `json:"name,omitempty"`
-	// AgentsOff: app_join, the agents it carries (Need.Pair's) turned off there from the start.
-	AgentsOff []string `json:"agentsOff,omitempty"`
 	// Guest, Channels: invite, the login it makes (Guest not said: a guest, with Need.Channels).
 	Guest    *bool    `json:"guest,omitempty"`
 	Channels []string `json:"channels,omitempty"`
@@ -507,7 +499,7 @@ type PairRequest struct {
 	OS         string      `json:"os,omitempty"`   // windows | darwin | linux
 	Arch       string      `json:"arch,omitempty"`
 	Program    string      `json:"program,omitempty"`
-	Agents     []ExecAgent `json:"agents,omitempty"`
+	Agents     []ExecAgent `json:"agents,omitempty"` // said by one from before 2026-12-04: not taken
 	Shell      *bool       `json:"shell,omitempty"`
 	NoShell    bool        `json:"noShell,omitempty"`
 	AgentShell bool        `json:"agentShell,omitempty"`
@@ -543,7 +535,6 @@ type PairLogin struct {
 type ExecAgent struct {
 	Agent      string `json:"agent"`
 	Version    string `json:"version,omitempty"`
-	Off        bool   `json:"off,omitempty"`
 	Sync       *bool  `json:"sync,omitempty"`
 	PathNeeded bool   `json:"pathNeeded,omitempty"`
 	Path       string `json:"path,omitempty"`
@@ -572,17 +563,6 @@ type ExternalSession struct {
 	Title     string `json:"title,omitempty"`
 	UpdatedAt int64  `json:"updatedAt,omitempty"`
 	Archived  bool   `json:"archived,omitempty"`
-}
-
-// DshWorkspace is a folder a new dsh session at a machine may open in (GET
-// /v1/internal/machines/{id}/dsh/workspaces): one of dsh's workspaces there, as DSH Desktop's sidebar
-// has them, else a folder its sessions were in. Path is '/'-separated, as GET /v1/internal/folders gives.
-// Sessions: how many of its sessions Iridium lists (not archived, not kept from it), subagents aside.
-type DshWorkspace struct {
-	Title     string `json:"title"`
-	Path      string `json:"path"`
-	UpdatedAt int64  `json:"updatedAt,omitempty"` // ms
-	Sessions  int    `json:"sessions"`
 }
 
 // Pairing answers a pairing request: the code to show, and the request to ask after.

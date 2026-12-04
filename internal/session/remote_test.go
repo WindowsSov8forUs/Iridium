@@ -30,17 +30,18 @@ func presetIDs(l []agent.Preset) string {
 	return strings.Join(ids, " ")
 }
 
-// At a machine with the dsh plugin speaking dsh.inproc, presets come from Desktop's registry
+// With the dsh plugin on this computer speaking dsh.inproc (its own door), presets come from
+// Desktop's registry
 // (agent.presets), models come from desktop.models, broken presets are rejected, and Prepare sets
 // Host.Inproc without agent.prepare or patch files.
-func TestRemotePresets(t *testing.T) {
+func TestLocalHostPresets(t *testing.T) {
 	t.Parallel()
 	if _, err := exec.LookPath("node"); err != nil {
 		t.Skip("no node")
 	}
 	hub := &remote.Hub{Logf: t.Logf}
 	r := newRig(t, func(_ *config.Config, o *Options) { o.Remote = hub })
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) { hub.Serve(w, req, "m1", "pc") }))
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) { hub.ServeLocal(w, req, "m1", "pc") }))
 	t.Cleanup(srv.Close)
 	there := t.TempDir()
 	desktop := filepath.Join(there, "desktop")
@@ -62,8 +63,8 @@ func TestRemotePresets(t *testing.T) {
 	t.Cleanup(func() { _ = cmd.Process.Signal(syscall.SIGTERM); _ = cmd.Wait() })
 	waitFor(t, "the executor", func() bool { _, ok := hub.Machine("m1").Hello(); return ok })
 
-	launch := agent.SpawnOptions{Session: "x", Cwd: "/w", Remote: &agent.Remote{Argv: []string{"@dsh-desktop"}}}
-	if err := r.m.o.Channels[api.AgentDsh].(harness.Launcher).Prepare(bg, harness.Ref{ID: "x", As: "x", Agent: api.AgentDsh, Machine: "m1"}, &launch); err != nil {
+	launch := agent.SpawnOptions{Session: "x", Cwd: "/w"}
+	if err := r.m.o.Channels[api.AgentDsh].(harness.Launcher).Prepare(bg, harness.Ref{ID: "x", As: "x", Agent: api.AgentDsh}, &launch); err != nil {
 		t.Fatal(err)
 	}
 	if launch.Host == nil || !launch.Host.Inproc || launch.Host.Prepare != nil {
@@ -74,15 +75,15 @@ func TestRemotePresets(t *testing.T) {
 		t.Fatalf("desktop.models: %+v %v", cat, err)
 	}
 
-	l, def, err := r.m.Presets(bg, api.AgentDsh, "m1")
+	l, def, err := r.m.Presets(bg, api.AgentDsh)
 	if err != nil || def != "mine" || presetIDs(l) != "standard mine" || l[1].Name != "Mine" || l[1].Description != "My own" {
 		t.Fatalf("presets: %+v %q %v", l, def, err)
 	}
-	if _, err := r.m.checkPreset(bg, api.AgentDsh, "m1", "gone"); !errors.Is(err, ErrBadRequest) {
+	if _, err := r.m.checkPreset(bg, api.AgentDsh, "gone"); !errors.Is(err, ErrBadRequest) {
 		t.Errorf("a broken preset: %v", err)
 	}
 	// Spawn inproc uses @dsh-desktop --preset mine without any --patch.
-	spec, err := dsh.New(dsh.Options{}).Spawn(agent.SpawnOptions{Session: "x", Cwd: "/w", Preset: "mine", Host: launch.Host, Remote: launch.Remote})
+	spec, err := dsh.New(dsh.Options{}).Spawn(agent.SpawnOptions{Session: "x", Cwd: "/w", Preset: "mine", Host: launch.Host})
 	if err != nil || len(spec.Argv) < 3 || spec.Argv[0] != "@dsh-desktop" || spec.Argv[1] != "--preset" || spec.Argv[2] != "mine" {
 		t.Fatalf("inproc spawn: %+v %v", spec, err)
 	}

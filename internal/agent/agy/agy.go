@@ -144,8 +144,7 @@ type Driver struct {
 	effort   string // its thinking level
 	pick     struct{ model, effort string }
 	mode     string
-	remote   bool // agy runs at an executor: its login is there, not read here
-	// readFile reads a file where agy runs (here, or at its executor): a picture it read, whose
+	// readFile reads a file agy read (set as it is spawned): a picture it read, whose
 	// bytes its ACP does not carry.
 	readFile func(string) ([]byte, error)
 	models   []agent.Model
@@ -299,19 +298,14 @@ func (d *Driver) Spawn(o agent.SpawnOptions) (hold.Spec, error) {
 	}
 	model, effort := SplitEffort(o.Model)
 	d.mu.Lock()
-	d.want, d.mode, d.remote = w, mode, o.Remote != nil
+	d.want, d.mode = w, mode
 	d.readFile = os.ReadFile
-	if o.Remote != nil {
-		d.readFile = o.Remote.ReadFile
-	}
 	d.pick.model, d.pick.effort = model, cmp.Or(effort, o.Effort)
 	d.mu.Unlock()
 	env = agent.SetEnv(env, "AGY_CLI_DISABLE_AUTO_UPDATE", "1")
-	if o.Remote == nil {
-		d.mu.Lock()
-		d.usage, d.usageEnv = argv, env
-		d.mu.Unlock()
-	}
+	d.mu.Lock()
+	d.usage, d.usageEnv = argv, env
+	d.mu.Unlock()
 	env = agent.SetEnv(env, "IRIDIUM_SESSION", o.Session)
 	return hold.Spec{Argv: append(argv, "acp"), Env: env, Cwd: o.Cwd}, nil
 }
@@ -553,9 +547,6 @@ func (d *Driver) modelNow() string {
 
 // account is the e-mail agy is signed in with, from its login file; with d.mu held.
 func (d *Driver) account() string {
-	if d.remote {
-		return ""
-	}
 	t, err := readLogin(d.home)
 	if err != nil {
 		return ""
@@ -936,11 +927,8 @@ func (d *Driver) Quota(ctx context.Context) (*agent.Usage, error) {
 	}
 	u := &agent.Usage{Models: map[string]agent.ModelUsage{}}
 	d.mu.Lock()
-	remote, version, argv, env := d.remote, d.version, d.usage, d.usageEnv
+	version, argv, env := d.version, d.usage, d.usageEnv
 	d.mu.Unlock()
-	if remote {
-		return u, nil
-	}
 	if argv == nil { // a process an earlier daemon started: agy as found here
 		env = agent.SetEnv(agent.ForeignEnv(os.Environ()), "AGY_CLI_DISABLE_AUTO_UPDATE", "1")
 		if p, err := agent.LookPath("agy", env); err == nil {

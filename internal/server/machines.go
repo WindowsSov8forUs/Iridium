@@ -2,7 +2,6 @@ package server
 
 import (
 	"encoding/json"
-	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -11,7 +10,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/kumoSleeping/iridium/internal/access"
 	"github.com/kumoSleeping/iridium/internal/agents"
 	"github.com/kumoSleeping/iridium/internal/api"
 	"github.com/kumoSleeping/iridium/internal/gate"
@@ -113,12 +111,6 @@ func (s *Server) machineSeen(id string) {
 	}
 	if ok && hi != nil {
 		m := keptComputer{Computer: api.Computer{OS: hi.OS, Arch: hi.Arch, Program: hi.Program, Home: hi.Home, Sep: hi.Sep, Agents: []api.ExecAgent{}, Shell: hi.ShellOn(), Roots: hi.Roots, Grant: slices.Contains(hi.Caps, wire.CapGrant)}, MachineID: hi.MachineID}
-		for _, a := range hi.Agents {
-			// Only what Iridium runs at an executor.
-			if info, ok := agents.Get(api.Agent(a.Agent)); ok && info.FindRemote != nil {
-				m.Agents = append(m.Agents, api.ExecAgent{Agent: a.Agent, Version: a.Version})
-			}
-		}
 		if b, err := json.Marshal(m); err == nil {
 			if err := s.st.SetMachine(id, b); err != nil {
 				s.logf("server: keeping machine %s: %v", id, err)
@@ -234,18 +226,8 @@ func (s *Server) computers() map[string]*api.Computer {
 		}
 		m.SeenAt = r.At
 		m.Stale = staleExecutor(m.Program, version.Version)
-		off, _ := s.st.AgentsOff(r.Terminal)
-		for i := range m.Agents {
-			m.Agents[i].Off = slices.Contains(off, m.Agents[i].Agent)
-			if s.m != nil {
-				if st, ok := s.m.AgentComputerState(api.Agent(m.Agents[i].Agent), r.Terminal); ok {
-					m.Agents[i].Sync = st.Sync
-				}
-			}
-		}
-		if m.Agents == nil {
-			m.Agents = []api.ExecAgent{}
-		}
+		// Its agents are its own Iridium's (what one kept before said of them is not shown).
+		m.Agents = []api.ExecAgent{}
 		m.Online, m.Latency = false, 0
 		if s.Remote != nil {
 			if mc := s.Remote.Find(r.Terminal); mc != nil {
@@ -298,7 +280,7 @@ func (s *Server) hostComputer() *api.Computer {
 	for _, a := range agents.Describe() {
 		if !s.m.Missing(a.Agent) {
 			ea := api.ExecAgent{Agent: string(a.Agent)}
-			if st, ok := s.m.AgentComputerState(a.Agent, ""); ok {
+			if st, ok := s.m.AgentComputerState(a.Agent); ok {
 				ea.Sync = st.Sync
 				ea.PathNeeded = st.PathNeeded
 				ea.Path = st.Path
@@ -324,60 +306,10 @@ func (s *Server) isComputer(info gate.EndpointInfo) bool {
 	return info.Kind == gate.KindChannel && !info.Host() && (info.Type == api.TypeComputer || s.st != nil && s.st.HasMachine(info.ID))
 }
 
-// putAgents turns agents app {id} carries off or on (PUT /v1/internal/apps/{id}/agents): the ones listed
-// off, the rest on. One turned off is not started there, nor offered for new sessions; its sessions
-// running go on.
-func (s *Server) putAgents(w http.ResponseWriter, r *http.Request) {
-	info, ok := s.gate().Find(r.PathValue("id"))
-	if !ok || info.Kind != gate.KindChannel || info.Host() {
-		refuse(w, http.StatusUnprocessableEntity, "no_such_app", "no such app")
-		return
-	}
-	var req api.AppAgents
-	if !readJSON(w, r, &req) {
-		return
-	}
-	off := cleanAgents(req.Off)
-	if _, err := s.st.SetAgentsOff(info.ID, off); err != nil {
-		s.error(w, err)
-		return
-	}
-	s.logf("server: %s turned off %v at %s", callerOf(r).Name, off, info.Name)
-	s.terminalsChanged()
-	reply(w, http.StatusOK, api.AppAgents{Off: off})
-}
-
-// cleanAgents is a list of agents' names within bounds: short, no repeats, a few.
-func cleanAgents(in []string) []string {
-	out := []string{}
-	for _, a := range in {
-		a = truncRunes(strings.TrimSpace(a), 32)
-		if a != "" && !slices.Contains(out, a) && len(out) < 16 {
-			out = append(out, a)
-		}
-	}
-	return out
-}
-
-// agentOff is a refusal if agent a is turned off at app id.
-func (s *Server) agentOff(id string, a api.Agent) error {
-	if off, _ := s.st.AgentsOff(id); slices.Contains(off, string(a)) {
-		name := id
-		if info, ok := s.gate().Endpoint(id); ok {
-			name = info.Name
-		}
-		return &access.Denied{Reason: fmt.Sprintf("%s is turned off at %s", a, name)}
-	}
-	return nil
-}
-
 func (s *Server) machineRoutes(mux *http.ServeMux) {
-	mux.HandleFunc("PUT /v1/internal/apps/{id}/agents", s.approver(s.putAgents))
 	mux.HandleFunc("PUT /v1/internal/apps/{id}/owner", s.approverOr(s.owns("id"), s.putOwner))
 	mux.HandleFunc("POST /v1/internal/computers/{id}/grant", s.approverOr(s.owns("id"), s.postGrant))
-	mux.HandleFunc("GET /v1/internal/computers/{id}/{agent}/workspaces", s.nonGuestOnly(s.agentWorkspaces))
-	mux.HandleFunc("POST /v1/internal/computers/{id}/{agent}/sync", s.nonGuestOnly(s.agentSync))
-	mux.HandleFunc("PUT /v1/internal/computers/{id}/{agent}/config", s.approver(s.putAgentConfig))
+	mux.HandleFunc("PUT /v1/internal/computers/local/{agent}/config", s.approver(s.putAgentConfig)) // local: api.HostID
 	mux.HandleFunc("GET /v1/internal/external/sessions", s.panelOnly(s.searchExternal))
 	mux.HandleFunc("POST /v1/internal/external/adopt", s.panelOnly(s.adoptExternal))
 	// The routes' names before 0.2.60 (machines/{id}/…), answered as computers/{id}/… still.

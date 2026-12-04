@@ -79,13 +79,7 @@ func (e *Executor) denied() []string {
 		at(".aws"), at(".config", "gh"), at(".gnupg"), at(".netrc"), at(".npmrc"), at(".git-credentials"),
 		at(".docker", "config.json"),
 	}
-	dshHomes := []string{env("DSH_HOME", at(".dsh"))}
-	for _, a := range e.o.Agents {
-		if a.Agent == "dsh" && a.Home != "" {
-			dshHomes = append(dshHomes, a.Home)
-		}
-	}
-	for _, h := range dshHomes {
+	for _, h := range []string{env("DSH_HOME", at(".dsh"))} {
 		d = append(d, filepath.Join(h, ".credentials.yaml"), filepath.Join(h, ".env"), filepath.Join(h, "profiles"))
 	}
 	d = append(d, e.o.Deny...)

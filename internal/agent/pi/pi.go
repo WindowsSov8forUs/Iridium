@@ -185,10 +185,7 @@ func (d *Driver) Spawn(o agent.SpawnOptions) (hold.Spec, error) {
 	if err != nil {
 		return hold.Spec{}, err
 	}
-	prompt, err := o.PromptFile()
-	if err != nil {
-		return hold.Spec{}, fmt.Errorf("pi: %w", err)
-	}
+	prompt := o.SystemPromptFile
 	mode := o.Mode
 	if mode == "" {
 		mode = DefaultMode
@@ -211,7 +208,7 @@ func (d *Driver) Spawn(o agent.SpawnOptions) (hold.Spec, error) {
 		argv = append(argv, "--thinking", level)
 	}
 	if mode == "ask" {
-		if o.Remote == nil && o.SystemPromptFile == "" {
+		if o.SystemPromptFile == "" {
 			return hold.Spec{}, errors.New("pi: approval mode ask needs a directory for its extension")
 		}
 		ext, err := o.LaunchFile(ExtensionFile, approvalSource)

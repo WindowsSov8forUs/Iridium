@@ -26,7 +26,7 @@ import { AGENTS, agentName, cn, Logo, MenuPortal, useLongPress, MENU_ITEM } from
 import { useMembers } from "./gate";
 import { memberError } from "./key";
 import { Deeper, usePages } from "./pages";
-import { choicesQ, draftDefault, draftEffort, draftName, notePicked, pickedEffort, intendChoices, type At } from "../choices";
+import { choicesQ, draftDefault, draftEffort, draftName, HERE, notePicked, pickedEffort, intendChoices, type At } from "../choices";
 import { ahead } from "../../prefetch";
 import { PagedRow } from "../../pagedrow";
 import { CARD_POP, ProfileCard } from "./profilecard";
@@ -75,20 +75,19 @@ const wakeOn = (w: Wake, me?: string): Trigger[] => (w === "all" ? [{ message: {
 
 /** Adds an agent to channel id and keeps the members it answers with; it says hello as it
  *  joins (greet; kumo, 2026-11-16). as: as a role (what
- *  roleStart gives; busy is then "role:<id>"). m: at that computer ("host": Iridium's), in its
- *  scratch folder, ~/Iridium, the server's default (kumo, 2026-12-03; busy:
- *  "<machine>/<agent>"). wake: what wakes it beside its @ (Wake; none given, only its @). attach:
+ *  roleStart gives; busy is then "role:<id>"). m: Iridium's computer, for a channel whose folder
+ *  is at another: in Iridium's scratch folder, ~/Iridium, the server's default (kumo, 2026-12-03;
+ *  busy: "/<agent>"). wake: what wakes it beside its @ (Wake; none given, only its @). attach:
  *  the key it starts with pressed (a button's id, pick.tsx). */
-export function useAdd(id: string, wake?: Wake, done?: () => void, own?: string) {
+export function useAdd(id: string, wake?: Wake, done?: () => void) {
   const qc = useQueryClient();
   const me = useMembers(id)?.me;
   const [busy, setBusy] = useState<string | null>(null);
   const add = async (agent: Agent, model: string, effort: string, preset = "", as?: RoleAs, m?: Machine, attach = "") => {
     setBusy(as ? `role:${as.role}` : m ? `${m.id}/${agent}` : agent);
     try {
-      qc.setQueryData<ChannelMembers>(["members", id], await api.addMember(id, { ...(as ?? { agent, ...(model ? { model } : {}), ...(effort ? { effort } : {}), ...(preset ? { preset } : {}) }), ...(attach ? { attach } : {}), ...(m ? { machine: m.id || "host" } : {}), ...(wake ? { on: wakeOn(wake, me) } : {}), greet: true }));
-      // Its level kept for the computer it runs at (own: the channel's).
-      if (!as) notePicked(qc, agent, model, effort, m ? { machine: m.id } : { channel: id, machine: own || undefined });
+      qc.setQueryData<ChannelMembers>(["members", id], await api.addMember(id, { ...(as ?? { agent, ...(model ? { model } : {}), ...(effort ? { effort } : {}), ...(preset ? { preset } : {}) }), ...(attach ? { attach } : {}), ...(m ? { machine: "host" } : {}), ...(wake ? { on: wakeOn(wake, me) } : {}), greet: true }));
+      if (!as) notePicked(qc, agent, model, effort);
       // Added: the panel goes, its menus with it (kumo, 2026-11-25: it stayed over the channel).
       done?.();
     } catch (e) {
@@ -100,15 +99,11 @@ export function useAdd(id: string, wake?: Wake, done?: () => void, own?: string)
   return { busy, add };
 }
 
-/** The agents to add, inside a menu (kumo, 2026-11-25): the computers in one row at its top
- *  (no bar; paged by keys at its ends, kumo 2026-12-01: PagedRow; the channel's own picked as it
- *  opens, brought into view), then the templates (roles)
- *  and the kinds of agent of the one picked. Every template and every kind any computer has
- *  keeps its row whichever is picked, one the picked computer lacks drawn faint and not pressed:
- *  the menu is as tall for each computer. A computer that runs an Iridium of its own with roles
- *  (kumo, 2026-12-03) has its roles there in place of this Iridium's, in the same place (the
- *  lists laid over each other, the tallest holding it): one added runs there as that role. */
-/** The tab of the apps among the computers' (AddAgents). */
+/** The agents to add, inside a menu (kumo, 2026-11-25): Iridium and Link in one row at its top
+ *  (no bar; paged by keys at its ends, kumo 2026-12-01: PagedRow), then the templates (roles) and
+ *  the kinds of agent Iridium's computer has (kumo, 2026-12-04: an agent runs there alone). A
+ *  template whose kind it lacks is drawn faint and not pressed. */
+/** The tab of the apps beside Iridium's (AddAgents). */
 const APPS = "\u0000apps";
 
 export function AddAgents({ id, wake, setWake, done, apps }: { id: string; wake: Wake; setWake: (w: Wake) => void; done?: () => void; apps?: ReactNode }) {
@@ -120,28 +115,23 @@ export function AddAgents({ id, wake, setWake, done, apps }: { id: string; wake:
   const [picked, setPicked] = useState("");
   const onApps = picked === APPS;
   const m = machines.find((x) => x.id === picked);
-  // The tabs (kumo, 2026-11-25): Iridium's own first, then the apps (the people: 网页, the Bots),
-  // then the other computers.
+  // The tabs (kumo, 2026-11-25): Iridium's own first, then the apps (the people: 网页, the Bots).
   const host = machines.find((x) => !x.id);
   const waking = { wake, setWake };
   const info = useQuery(agentsQ).data;
-  const local = info?.filter((a) => !a.missing).map((a) => a.agent) ?? [];
-  const kindsOf = (x?: Machine): Agent[] => (!x || !x.id ? local : x.online ? x.agents.map((a) => a.agent as Agent) : []);
-  const has = kindsOf(m);
-  // The rows: the kinds any computer has, in the kinds' own order.
-  const every = new Set<Agent>([...local, ...machines.flatMap((x) => (x.id ? x.agents.map((a) => a.agent as Agent) : []))]);
-  const kinds = AGENTS.filter((k) => every.has(k));
+  const has = info?.filter((a) => !a.missing).map((a) => a.agent) ?? [];
+  // The rows: the kinds it has, in the kinds' own order.
+  const kinds = AGENTS.filter((k) => has.includes(k));
   const roles = useRoles();
   const shown = roles;
-  const { busy, add } = useAdd(id, wake, done, own);
+  const { busy, add } = useAdd(id, wake, done);
   // The server holds the limit (agents an agent started don't count); its 409 says agent 已满.
   const off = busy !== null;
-  // A computer's key pointed at or pressed: one is about to be added there, its kinds' models
-  // asked of its agents if not known (a probe; kumo, 2026-12-01: on intent alone). Asked where its
-  // rows ask (Kind): the channel's own computer by the channel.
-  const intend = (x: Machine) => intendChoices(qc, kindsOf(x), x.id === own ? { channel: id } : { machine: x.id });
-  // Where one added runs when not at the channel's own computer: the one picked, its scratch folder.
-  const to = m && picked !== own ? m : undefined;
+  // Iridium's key pointed at or pressed: one is about to be added, its kinds' models asked of its
+  // agents if not known (a probe; kumo, 2026-12-01: on intent alone). Asked as its rows ask (Kind).
+  const intend = () => intendChoices(qc, has, own ? HERE : { channel: id });
+  // A channel whose folder is at another computer: one added runs at Iridium's, its scratch folder.
+  const to = m && own ? m : undefined;
   // The panel gone: the splash is the channel's own again. The templates' faces asked for as it
   // is drawn: one pointed at is there to be drawn.
   useEffect(() => () => panelGone(), []);
@@ -154,7 +144,7 @@ export function AddAgents({ id, wake, setWake, done, apps }: { id: string; wake:
         // 2026-11-30): padded, and as much taken back outside.
         <PagedRow className="-mx-1 -mt-1 w-0 min-w-[calc(100%+0.5rem)]" row="gap-1 px-1 pt-1 pb-2" picked={picked}>
           {host && (
-            <button type="button" aria-pressed={picked === ""} onClick={() => setPicked("")} className={CHIP} {...ahead(() => intend(host))}>
+            <button type="button" aria-pressed={picked === ""} onClick={() => setPicked("")} className={CHIP} {...ahead(intend)}>
               <MachineFace m={host} size={14} />
               <span className="max-w-32 truncate">{t("term.local")}</span>
             </button>
@@ -167,8 +157,7 @@ export function AddAgents({ id, wake, setWake, done, apps }: { id: string; wake:
           )}
         </PagedRow>
       )}
-      {/* The tab picked: the apps, or the roles of the computer picked (this Iridium's, or that
-          computer's own) with the kinds right under them. The panel as tall as what it shows,
+      {/* The tab picked: the apps, or Iridium's roles with the kinds right under them. The panel as tall as what it shows,
           gliding as another tab is picked (kumo, 2026-12-03: it may change; three faces, then a
           gap, then the kinds). Its clip a little wider than its rows: a raised row's shadow at
           its edges kept. */}
@@ -181,9 +170,9 @@ export function AddAgents({ id, wake, setWake, done, apps }: { id: string; wake:
               <RoleRow
                 key={r.id}
                 role={r}
-                at={to ? { machine: to.id } : { channel: id }}
+                at={to ? HERE : { channel: id }}
                 i={i}
-                off={off || !has.includes(r.agent) || (!!r.machine && r.machine !== picked)}
+                off={off || !has.includes(r.agent)}
                 busy={busy === `role:${r.id}`}
                 add={(effort) => void add(r.agent, "", "", "", roleStart(r, { effort }), to)}
                 {...waking}
@@ -191,7 +180,7 @@ export function AddAgents({ id, wake, setWake, done, apps }: { id: string; wake:
             ))}
             {shown.length > 0 && <div role="separator" className="mx-2.5 my-1 border-t border-(--edge)" />}
             {kinds.map((k, i) => (
-              <Kind key={`${picked}/${k}`} id={id} k={k} m={to} lacks={!has.includes(k)} i={shown.length + i} off={off || !has.includes(k)} busy={busy === (to ? `${to.id}/${k}` : k)} add={add} {...waking} />
+              <Kind key={k} id={id} k={k} m={to} i={shown.length + i} off={off} busy={busy === (to ? `${to.id}/${k}` : k)} add={add} {...waking} />
             ))}
           </div>
         )}
@@ -263,20 +252,19 @@ export function RolePreview({ role, at, off, busy, add, wake, setWake }: { role:
 
 /** One kind's row: its name and the model a press of it uses. Its models open beside it, with no
  *  mark of it at the row's end (kumo, 2026-11-25); in the phone's layout (Paged), pressed, they are
- *  the panel's next page. lacks: the computer picked has no such agent; its name alone, nothing
- *  asked of it. Its models not known (KindShape): while they are asked for (the first time at
- *  another computer its agent is started there and asked, kumo 2026-12-01), a press waits for them
- *  and opens them as they come, never adding it as it is; known to be none (an agent that cannot
- *  say them there), the name alone and a press adds it as it is. */
-export function Kind({ id, k, m, lacks, i, off, busy, add, wake, setWake }: { id: string; k: Agent; m?: Machine; lacks?: boolean; i: number; off: boolean; busy: boolean; add: ReturnType<typeof useAdd>["add"] } & Waking) {
+ *  the panel's next page. Its models not known (KindShape): while they are asked for (the first
+ *  time its agent is started and asked, kumo 2026-12-01), a press waits for them and opens them as
+ *  they come, never adding it as it is; known to be none (an agent that cannot say them), the name
+ *  alone and a press adds it as it is. m: added at Iridium's computer (useAdd). */
+export function Kind({ id, k, m, i, off, busy, add, wake, setWake }: { id: string; k: Agent; m?: Machine; i: number; off: boolean; busy: boolean; add: ReturnType<typeof useAdd>["add"] } & Waking) {
   const pages = usePages();
   const held = useHeld();
-  // Where its models are asked: the channel's own place, or the computer it would run at.
-  const at = m ? { machine: m.id } : { channel: id };
+  // Who asks its models: one who sees the channel (HERE: a channel at another computer's folder).
+  const at = m ? HERE : { channel: id };
   const [p, setP] = useState<{ model: string } & Draft>({ model: "" });
-  const q = useQuery({ ...choicesQ(k, at), enabled: !lacks });
+  const q = useQuery(choicesQ(k, at));
   const asked = q.data;
-  const shape = kindShape(asked, q.isFetching, lacks);
+  const shape = kindShape(asked, q.isFetching);
   // Pressed while its models were being asked for: they open as they come (or, none, it is added).
   const [wanted, setWanted] = useState(false);
   const { send } = draftDefault(asked);
@@ -295,7 +283,7 @@ export function Kind({ id, k, m, lacks, i, off, busy, add, wake, setWake }: { id
   const row = (
     <>
       {busy || wanted ? <LoaderCircle size={16} className="animate-spin text-ink-3" /> : <Logo agent={k} size={16} />}
-      <span className="min-w-0 flex-1 truncate">{lacks ? agentName(k) : draftName(k, asked)}</span>
+      <span className="min-w-0 flex-1 truncate">{draftName(k, asked)}</span>
     </>
   );
   const style = { "--i": i } as CSSProperties;
@@ -346,10 +334,9 @@ export function Kind({ id, k, m, lacks, i, off, busy, add, wake, setWake }: { id
 }
 
 /** What a kind's row is (Kind): its models known, a menu of them (models); being asked for, with
- *  none known yet, a row whose press waits for them (asking); none there, or the computer picked
- *  has no such agent, the name alone, a press adding it as it is (plain). */
-export function kindShape(asked: AgentChoices | undefined, fetching: boolean, lacks?: boolean): "models" | "asking" | "plain" {
-  if (lacks) return "plain";
+ *  none known yet, a row whose press waits for them (asking); none, the name alone, a press
+ *  adding it as it is (plain). */
+export function kindShape(asked: AgentChoices | undefined, fetching: boolean): "models" | "asking" | "plain" {
   if (asked?.models.length) return "models";
   return fetching ? "asking" : "plain";
 }

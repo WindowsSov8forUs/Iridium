@@ -1503,32 +1503,30 @@ func (s *Server) setUp(ctx context.Context, c caller, id string, setup api.Chann
 const choicesTried = 30
 
 // probeWait is how long agentChoices waits for a kind's models asked of the agent where none of
-// its sessions there said them: a Claude starting at another computer, its answer relayed.
+// its sessions said them.
 const probeWait = 20 * time.Second
 
-// agentChoices is what a new agent of kind {agent} may be started with: at ?machine= (none:
-// here), or where ?channel= runs. No harness lists its models before it runs, so they are those
-// the latest hosted session of the kind there has; none there (kumo, 2026-12-01: a Claude added
-// at another computer had no model to pick), with ?probe=1 (on intent only) the agent's own
-// there, its process started and asked (session.ProbeModels), kept as a session's would be. One
-// that cannot be asked: none, and the page adds it as it is.
+// agentChoices is what a new agent of kind {agent} may be started with, on this computer (an
+// agent runs nowhere else). No harness lists its models before it runs, so they are those the
+// latest hosted session of the kind has; none (kumo, 2026-12-01: a Claude added had no model to
+// pick), with ?probe=1 (on intent only) the agent's own, its process started and asked
+// (session.ProbeModels), kept as a session's would be. One that cannot be asked: none, and the
+// page adds it as it is.
 func (s *Server) agentChoices(w http.ResponseWriter, r *http.Request) {
 	c := callerOf(r)
-	kind, machine := api.Agent(r.PathValue("agent")), r.URL.Query().Get("machine")
+	kind, machine := api.Agent(r.PathValue("agent")), ""
 	if ch := r.URL.Query().Get("channel"); ch != "" {
-		_, st, err := s.seeingChannel(c, ch)
-		if err != nil {
+		if _, _, err := s.seeingChannel(c, ch); err != nil {
 			s.error(w, err)
 			return
 		}
-		machine = st.Machine
 	}
 	out := api.AgentChoices{Models: []api.Model{}, Efforts: []string{}}
 	// What one said last, kept (keepChoices), at once (kumo, 2026-11-15: the invite menu's models
 	// pop as the chat's own do); the sessions are asked after, for the next time.
 	if kept := s.st.Kept(choicesKey(kind, machine)); kept != "" && json.Unmarshal([]byte(kept), &out) == nil && len(out.Models) > 0 {
 		out.Presets = s.presetsAt(r.Context(), kind, machine)
-		out.Attached = s.m.StartKeys(kind, machine)
+		out.Attached = s.m.StartKeys(kind)
 		s.nameChoices(&out, kind, machine)
 		reply(w, http.StatusOK, out)
 		// One asking of a kind at a place at a time: each makes the whole list, and a menu's
@@ -1550,13 +1548,13 @@ func (s *Server) agentChoices(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if got == nil {
-		got = s.probeChoices(r.Context(), kind, machine, r.URL.Query().Get("probe") == "1")
+		got = s.probeChoices(r.Context(), kind, r.URL.Query().Get("probe") == "1")
 	}
 	if got != nil {
 		out = *got
 	}
 	out.Presets = s.presetsAt(r.Context(), kind, machine)
-	out.Attached = s.m.StartKeys(kind, machine)
+	out.Attached = s.m.StartKeys(kind)
 	s.nameChoices(&out, kind, machine)
 	reply(w, http.StatusOK, out)
 }
@@ -1619,7 +1617,10 @@ func (s *Server) presetsAt(ctx context.Context, kind api.Agent, machine string) 
 	ask := func(ctx context.Context, wait time.Duration) (*api.Presets, error) {
 		ctx, cancel := context.WithTimeout(ctx, wait)
 		defer cancel()
-		p, err := s.m.PagePresets(ctx, kind, machine)
+		if machine != "" {
+			return nil, nil // of a session that ran at another computer: what was kept
+		}
+		p, err := s.m.PagePresets(ctx, kind)
 		if err != nil || len(p.Presets) == 0 {
 			return nil, err
 		}
@@ -1684,16 +1685,16 @@ func (s *Server) askChoices(ctx context.Context, c caller, kind api.Agent, machi
 	return nil, nil
 }
 
-// probeChoices are the models and efforts of kind at machine as the agent there says them
-// (session.ProbeModels), kept (choicesKey); nil when it cannot say them in time, or at all (an
-// executor without the agent, one turned off, agy), or within a failure's backoff. start: asked
-// for on intent (?probe=1: the page's + or a computer's key pointed at or pressed), its process
-// started there if need be; else only what a probe said lately, nothing started (a page's reading
-// ahead as it idles).
-func (s *Server) probeChoices(ctx context.Context, kind api.Agent, machine string, start bool) *api.AgentChoices {
+// probeChoices are the models and efforts of kind as the agent says them (session.ProbeModels),
+// kept (choicesKey); nil when it cannot say them in time, or at all (not installed, agy), or
+// within a failure's backoff. start: asked for on intent (?probe=1: the page's + pointed at or
+// pressed), its process started if need be; else only what a probe said lately, nothing started
+// (a page's reading ahead as it idles).
+func (s *Server) probeChoices(ctx context.Context, kind api.Agent, start bool) *api.AgentChoices {
+	const machine = ""
 	ctx, cancel := context.WithTimeout(ctx, cmp.Or(s.probeWait, probeWait))
 	defer cancel()
-	models, efforts, err := s.m.ProbeModels(ctx, kind, machine, start)
+	models, efforts, err := s.m.ProbeModels(ctx, kind, start)
 	if err != nil || len(models) == 0 {
 		return nil
 	}
@@ -2750,8 +2751,7 @@ func (s *Server) deliverTo(ctx context.Context, ch, to string, seq int64, said, 
 func (s *Server) deliverAs(ctx context.Context, ch, to string, seq int64, said, input, from string, images []agent.Image, lk link, react *assemble.Reaction, origin *gate.Identity) (bool, error) {
 	// One at a time for an agent: each is given what it has not seen, once.
 	defer s.chain.lock(to)()
-	said = satori.ForwardWords(said) // a forward in it as lines
-	said = s.farAttachments(ctx, to, ch, said) // at another computer: its attachments there
+	said = satori.ForwardWords(said)           // a forward in it as lines
 	list, by := s.agentsOf(ch)
 	me, ok := by[to]
 	if !ok {

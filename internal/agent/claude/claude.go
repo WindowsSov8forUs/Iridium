@@ -107,10 +107,7 @@ func (d *Driver) Spawn(o agent.SpawnOptions) (hold.Spec, error) {
 	if err != nil {
 		return hold.Spec{}, err
 	}
-	prompt, err := o.PromptFile()
-	if err != nil {
-		return hold.Spec{}, fmt.Errorf("claude: %w", err)
-	}
+	prompt := o.SystemPromptFile
 	argv = append(argv,
 		"-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
 		"--permission-prompt-tool", "stdio", "--include-partial-messages",

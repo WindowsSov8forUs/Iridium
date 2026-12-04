@@ -255,14 +255,13 @@ func (d *Driver) Spawn(o agent.SpawnOptions) (hold.Spec, error) {
 	if !slices.Contains(Modes, mode) {
 		return hold.Spec{}, fmt.Errorf("dsh: no approval mode %q (%s)", mode, strings.Join(Modes, ", "))
 	}
-	inproc := (o.Host != nil && (o.Host.Inproc || (len(o.Host.Argv) > 0 && o.Host.Argv[0] == InprocArgv0))) ||
-		(o.Remote != nil && len(o.Remote.Argv) > 0 && o.Remote.Argv[0] == InprocArgv0)
+	inproc := o.Host != nil && (o.Host.Inproc || (len(o.Host.Argv) > 0 && o.Host.Argv[0] == InprocArgv0))
 	if inproc {
 		return d.spawnInproc(o, env, mode)
 	}
 	var argv []string
 	var err error
-	if o.Remote == nil && o.Host != nil && len(o.Host.Argv) > 0 {
+	if o.Host != nil && len(o.Host.Argv) > 0 {
 		argv = slices.Clone(o.Host.Argv) // the host's own dsh (DSH Desktop's, on this computer)
 		env = HostEnv(argv, env)
 	} else if argv, err = o.Command("dsh", env); err != nil {
@@ -279,11 +278,6 @@ func (d *Driver) Spawn(o agent.SpawnOptions) (hold.Spec, error) {
 	}
 	var pkg Package
 	switch {
-	case o.Remote != nil:
-		r := o.Remote
-		pkg = Package{Scope: r.Scope, Version: r.Version, Read: func(parts ...string) ([]byte, error) {
-			return r.ReadFile(r.Join(append([]string{r.Scope}, parts...)...))
-		}}
 	case o.Host != nil && len(o.Host.Argv) > 0:
 		// The host's own dsh: its patches are made for it.
 		pkg = Package{Root: o.Host.Package, Scope: o.Host.Scope, Version: o.Host.Version}
@@ -330,7 +324,7 @@ func (d *Driver) Spawn(o agent.SpawnOptions) (hold.Spec, error) {
 		patches = append(patches, path)
 	}
 	cwd := o.Cwd
-	if cwd == "" && o.Remote == nil {
+	if cwd == "" {
 		cwd, _ = os.Getwd()
 	}
 	var cat agent.Catalog
@@ -404,7 +398,7 @@ func (d *Driver) spawnInproc(o agent.SpawnOptions, env []string, mode string) (h
 		argv = append(argv, "--keep-model")
 	}
 	cwd := o.Cwd
-	if cwd == "" && o.Remote == nil {
+	if cwd == "" {
 		cwd, _ = os.Getwd()
 	}
 	var cat agent.Catalog
@@ -425,9 +419,7 @@ func (d *Driver) spawnInproc(o agent.SpawnOptions, env []string, mode string) (h
 		return hold.Spec{}, fmt.Errorf("dsh: %s has no effort %q (%s)", model, o.Effort, strings.Join(m.Efforts, ", "))
 	}
 	version := ""
-	if o.Remote != nil && o.Remote.Version != "" {
-		version = o.Remote.Version
-	} else if o.Host != nil && o.Host.Version != "" {
+	if o.Host != nil && o.Host.Version != "" {
 		version = o.Host.Version
 	}
 	d.mu.Lock()

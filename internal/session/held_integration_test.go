@@ -32,9 +32,9 @@ func TestInprocPlugin(t *testing.T) {
 	}
 	const id = "dddddddd-dddd-4ddd-8ddd-dddddddddddd"
 	hub := &remote.Hub{Logf: t.Logf}
-	f := &heldFinder{desktopFinder: desktopFinder{id: id}}
+	f := &heldFinder{desktopFinder: desktopFinder{id: id, here: true}}
 	r := newRig(t, func(_ *config.Config, o *Options) { o.Remote = hub; o.Discovery = f })
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) { hub.Serve(w, req, "m1", "pc") }))
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) { hub.ServeLocal(w, req, "m1", "pc") }))
 	t.Cleanup(srv.Close)
 	there := t.TempDir()
 	desktop := filepath.Join(there, "desktop")
@@ -69,15 +69,15 @@ func TestInprocPlugin(t *testing.T) {
 	}
 
 	ch := r.m.o.Channels[api.AgentDsh].(*hdsh.Channel)
-	cat, err := ch.Catalog(bg, "m1")
+	cat, err := ch.Catalog(bg, "")
 	if err != nil || cat.Default != "p/m" || len(cat.Models) != 2 {
 		t.Fatalf("desktop.models: cat=%+v err=%v", cat, err)
 	}
-	ws, err := ch.Workspaces(bg, "m1")
+	ws, err := ch.Workspaces(bg, "")
 	if err != nil || len(ws) != 1 || ws[0].Path != "/work/ir" {
 		t.Fatalf("desktop.workspaces: ws=%+v err=%v", ws, err)
 	}
-	found, err := ch.SearchSessions(bg, "m1", "Rew", 10)
+	found, err := ch.SearchSessions(bg, "", "Rew", 10)
 	if err != nil || len(found) != 1 || found[0].ID != id {
 		t.Fatalf("desktop.sessions: found=%+v err=%v", found, err)
 	}

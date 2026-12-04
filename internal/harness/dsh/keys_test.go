@@ -61,9 +61,9 @@ func TestStartKeys(t *testing.T) {
 	if again := ch.StartKeys(""); again[0].Presets[0] != "coding" || again[0].Content["en"] == "" {
 		t.Fatalf("StartKeys not a copy: %+v", again)
 	}
-	got = waitKeys(t, ch, "far", func(k []api.Attached) bool { return len(k) == 1 })
-	if got[0].Presets[0] != "omd" {
-		t.Fatalf("far's keys: %+v", got)
+	// Another computer's are not taken: dsh is driven on this one alone.
+	if k := ch.StartKeys("far"); k != nil {
+		t.Fatalf("another computer's keys taken: %+v", k)
 	}
 	if k := ch.StartKeys(remote.LocalExecID); k != nil {
 		t.Fatalf("this computer's keys by its executor id: %+v", k)
@@ -74,13 +74,7 @@ func TestStartKeys(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitKeys(t, ch, "", func(k []api.Attached) bool { return k == nil })
-	if k := ch.StartKeys("far"); len(k) != 1 {
-		t.Fatalf("far's keys dropped with this computer's: %+v", k)
-	}
-
-	// The executor gone drops them.
 	far.Close()
-	waitKeys(t, ch, "far", func(k []api.Attached) bool { return k == nil })
 }
 
 func TestDefaultPresetFromCache(t *testing.T) {

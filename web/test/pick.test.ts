@@ -68,7 +68,7 @@ describe("remembered starting effort", () => {
     const fable = { ...asked, models: [...asked.models, { value: "fable", name: "Fable", resolved: "claude-fable-5", efforts: ["low", "medium", "high"] }] };
     expect(pickedEffort(fable, "")).toBe("");
     const qc = new QueryClient();
-    const key = ["agent-choices", "claude", "c1", ""];
+    const key = ["agent-choices", "claude", "c1"];
     qc.setQueryData<AgentChoices>(key, fable);
     notePicked(qc, "claude", "claude-fable-5", "medium");
     const got = qc.getQueryData<AgentChoices>(key);
@@ -82,20 +82,14 @@ describe("remembered starting effort", () => {
     notePicked(qc, "claude", "sonnet", "");
     expect(qc.getQueryData<AgentChoices>(key)?.picked).toEqual({ fable: "medium", opus: "high" });
   });
-  test("each computer its own (#102): one picked at another computer leaves this one's", () => {
+  test("one picked is every asker's: the choices are one computer's (kumo, 2026-12-04)", () => {
     const qc = new QueryClient();
-    const here = ["agent-choices", "claude", "c1", ""];
-    const box = ["agent-choices", "claude", "", "m1"];
-    const boxCh = ["agent-choices", "claude", "c2", ""];
-    for (const k of [here, box, boxCh]) qc.setQueryData<AgentChoices>(k, asked);
-    notePicked(qc, "claude", "opus", "low", { machine: "m1" });
-    expect([pickedEffort(qc.getQueryData(box), "opus"), pickedEffort(qc.getQueryData(here), "opus"), pickedEffort(qc.getQueryData(boxCh), "opus")]).toEqual(["low", "", ""]);
-    // One added at a channel whose computer is m1: that computer's, and the channel's.
-    notePicked(qc, "claude", "opus", "high", { channel: "c2", machine: "m1" });
-    expect([pickedEffort(qc.getQueryData(box), "opus"), pickedEffort(qc.getQueryData(here), "opus"), pickedEffort(qc.getQueryData(boxCh), "opus")]).toEqual(["high", "", "high"]);
-    // Here: this computer's places.
-    notePicked(qc, "claude", "opus", "max", {});
-    expect([pickedEffort(qc.getQueryData(box), "opus"), pickedEffort(qc.getQueryData(here), "opus")]).toEqual(["high", "max"]);
+    const any = ["agent-choices", "claude", ""];
+    const ch = ["agent-choices", "claude", "c1"];
+    const other = ["agent-choices", "codex", ""];
+    for (const k of [any, ch, other]) qc.setQueryData<AgentChoices>(k, asked);
+    notePicked(qc, "claude", "opus", "low");
+    expect([pickedEffort(qc.getQueryData(any), "opus"), pickedEffort(qc.getQueryData(ch), "opus"), pickedEffort(qc.getQueryData(other), "opus")]).toEqual(["low", "low", ""]);
   });
   test("sent only when the target model takes that level", () => {
     expect(draftEffort(asked, "", "high")).toBe("high");
@@ -107,23 +101,23 @@ describe("remembered starting effort", () => {
   });
 });
 
-// kumo, 2026-12-01: a probe starts an agent on someone's computer; only one about to be added there
-// asks for it, a page reading ahead never does.
+// kumo, 2026-12-01: a probe starts an agent; only one about to be added asks for it, a page
+// reading ahead never does.
 describe("choices asked on intent", () => {
   test("a reading never probes; intent reads first, then probes only what is not known", async () => {
     const { intendChoices, prefetchChoices } = await import("../src/chat/choices");
     const known = { models: [{ value: "haiku", name: "Haiku" }], efforts: [] };
     const asked = vi.spyOn(api, "agentChoices").mockImplementation(async (agent, _at, probe) => (agent === "claude" || probe ? known : { models: [], efforts: [] }) as never);
     const qc = new QueryClient();
-    prefetchChoices(qc, ["claude", "codex"], { machine: "m1" });
+    prefetchChoices(qc, ["claude", "codex"], {});
     await new Promise((r) => setTimeout(r, 0));
     expect(asked.mock.calls.every((c) => !c[2])).toBe(true);
     asked.mockClear();
-    intendChoices(qc, ["claude", "codex"], { machine: "m1" });
+    intendChoices(qc, ["claude", "codex"], {});
     await new Promise((r) => setTimeout(r, 0));
     await new Promise((r) => setTimeout(r, 0));
     // Claude known (fresh): nothing asked; Codex read again (none known), then probed.
     expect(asked.mock.calls.map((c) => `${c[0]}:${!!c[2]}`)).toEqual(["codex:false", "codex:true"]);
-    expect(qc.getQueryData<AgentChoices>(["agent-choices", "codex", "", "m1"])?.models.length).toBe(1);
+    expect(qc.getQueryData<AgentChoices>(["agent-choices", "codex", ""])?.models.length).toBe(1);
   });
 });

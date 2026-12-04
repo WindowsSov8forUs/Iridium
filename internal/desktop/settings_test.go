@@ -28,7 +28,7 @@ func TestSettings(t *testing.T) {
 	if Needed() {
 		t.Fatal("server off, nothing joined: still needed")
 	}
-	tm, _ := ParseTerms([]string{"a.example", "https://b.example"}, "nas", "", true, "")
+	tm, _ := ParseTerms([]string{"a.example", "https://b.example"}, "nas", "", true)
 	if err := Join(tm); err != nil || !Needed() {
 		t.Fatal(err)
 	}

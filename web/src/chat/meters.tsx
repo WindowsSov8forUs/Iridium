@@ -18,11 +18,11 @@ import { t, useLang } from "../i18n";
 import { useCarriedPick, useContextState } from "../store";
 import { errText, toast } from "../toast";
 import { agentName, ago, cn, Logo, PHONE, PopSurface, Tip, tokens as tok, useLongPress, useMedia, useMinute, MenuPortal, MENU_LABEL, MENU_PICK, MENU_PICK_ROW } from "../ui";
-import { choicesQ, notePicked } from "./choices";
+import { choicesQ, HERE, notePicked } from "./choices";
 import { EffortSlider, levelName, noteLevelNames } from "./effort";
 import { hasMark, ModeMark, modeName } from "../modes";
 import { openUsage } from "../route";
-import { quotaAt, quotaKey, refreshQuota, useQuota, useReading, windowFor, windowName } from "../quota";
+import { quotaKey, quotaRead, refreshQuota, useQuota, useReading, windowFor, windowName } from "../quota";
 
 const k = (n: number) => (n >= 100_000 ? `${Math.round(n / 1000)}k` : n >= 1000 ? `${(n / 1000).toFixed(1)}k` : `${n}`);
 
@@ -257,8 +257,8 @@ const quotaTone = (pct: number) => (pct >= 95 ? ["bg-err", "text-err"] : pct >= 
  *  or right-clicked, the bars open the usage instead (the user, 2026-11-08); the popover's foot
  *  has a key to it too, as a hold is not seen. */
 /** using: what the session names the model it uses (chat.tsx): a window of one model shows only
- *  where that model is in use. machine: where the session runs; the windows are that machine's
- *  login's (an executor's may be another account), not this one's. */
+ *  where that model is in use. machine: one that ran at another computer (before 2026-12-04):
+ *  no account's bars are its own. */
 /** The small bars' rows: one each; more than two, the agent's own windows side by side in the
  *  first (Claude's 5 小时 and 7 天) and each model's in a row of its own after (kumo, 2026-11-17:
  *  three stacked looked crowded). */
@@ -298,12 +298,12 @@ export function quotaAge(q: AgentQuota, live = false) {
 
 /** An account's quota as the bars' popover says it: its balance, each window (its name, a wide bar
  *  gliding to a new percent, the percent, when it resets), when it was read (读取中 while it is read
- *  again: refreshQuota); toUsage: the key to the usage at its foot. The popover's, a computer's
- *  card's, the usage page's (MachineQuota). */
+ *  again: refreshQuota); toUsage: the key to the usage at its foot. The popover's and Iridium's
+ *  card's (AccountsQuota). */
 export function QuotaDetail({ q, windows, live, toUsage }: { q: AgentQuota; windows: QuotaWindow[]; live?: boolean; toUsage?: () => void }) {
   const lang = useLang();
   const { idle, stale } = quotaAge(q, live);
-  const reading = useReading(q.agent, q.machine ?? "");
+  const reading = useReading(q.agent);
   const balance = q.balance ?? [];
   return (
     <>
@@ -369,7 +369,7 @@ export function QuotaBars({ agent, machine, live, using, open, onOpenChange, com
   useMinute(); // "read 5 min ago" and the fading, again each minute
   const quota = useQuota();
   // A non-guest's alone (useQuota): a guest reads none.
-  const refresh = () => quota && refreshQuota(agent, machine ?? "");
+  const refresh = () => quota && !machine && refreshQuota(agent);
   // Opened from elsewhere (/usage), as pressed.
   useEffect(() => {
     if (open) refresh();
@@ -383,7 +383,7 @@ export function QuotaBars({ agent, machine, live, using, open, onOpenChange, com
   };
   const lp = useLongPress(() => toUsage());
   const hold = { ...lp, onPointerDown: (e: PointerEvent) => (refresh(), lp.onPointerDown(e)), onPointerEnter: refresh, onFocus: refresh, onContextMenu: (e: MouseEvent) => (e.preventDefault(), toUsage()) };
-  const q: AgentQuota | undefined = quota?.agents.filter((a) => a.agent === agent && (a.machine ?? "") === (machine ?? "")).sort((a, b) => b.at - a.at)[0];
+  const q: AgentQuota | undefined = machine ? undefined : quota?.agents.filter((a) => a.agent === agent).sort((a, b) => b.at - a.at)[0];
   const windows = (q?.windows ?? []).filter((w) => windowFor(w, using)); // all shown: no setting hides one (the user, 2026-11-06)
   // dsh has no windows but money: its balance where the bars would be (the user, 2026-11-08).
   const balance = q?.balance ?? [];
@@ -439,14 +439,13 @@ export function QuotaBars({ agent, machine, live, using, open, onOpenChange, com
   );
 }
 
-/** The quota of every account read at a computer (machine: its ID, "" this one), each under its
- *  agent's mark, name and account, as the bars' popover says it (QuotaDetail), with its read time:
- *  a computer's card (manage.tsx), the usage page opened for it or a computer's row there. Nothing
- *  read there: nothing drawn. */
-export function MachineQuota({ machine, className }: { machine: string; className?: string }) {
+/** The quota of every account read, each under its agent's mark, name and account, as the bars'
+ *  popover says it (QuotaDetail), with its read time: Iridium's card (manage.tsx). Nothing read:
+ *  nothing drawn. */
+export function AccountsQuota({ className }: { className?: string }) {
   useLang();
   useMinute();
-  const qs = quotaAt(useQuota(), machine);
+  const qs = quotaRead(useQuota());
   if (!qs.length) return null;
   return (
     <div className={cn("grid gap-4", className)}>
@@ -780,7 +779,7 @@ export function useModelMenu(s: LiveSession) {
   // Its agent has not said its models yet (not started): those a session of its kind there said
   // last, the one it will run among them.
   const said = !!s.models?.length;
-  const asked = useQuery({ ...choicesQ(s.agent, { machine: s.machine || undefined }), enabled: !said }).data;
+  const asked = useQuery({ ...choicesQ(s.agent, HERE), enabled: !said }).data;
   const info = useAgent(s.agent);
   const own = attachedKeys(s, "effort", lang);
   // Before its agent runs (none attached yet), Claude's UltraCode, off: a press goes to Iridium's
@@ -812,7 +811,7 @@ export function useModelMenu(s: LiveSession) {
       await api.effort(s.id, effort);
       // The next of its model started with it too (kumo, 2026-11-27: set high here, a new Claude
       // came at medium): not only one picked as it was added; its model's alone (otae, 2026-11-30).
-      notePicked(qc, s.agent, s.model || s.pick || "", effort, { machine: s.machine || undefined });
+      notePicked(qc, s.agent, s.model || s.pick || "", effort);
       return true;
     } catch (e) {
       toast(t("err.effort"), { error: true, description: errText(e) });

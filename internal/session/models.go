@@ -10,7 +10,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strings"
 	"time"
 
 	"github.com/kumoSleeping/iridium/internal/agent"
@@ -19,24 +18,21 @@ import (
 	"github.com/kumoSleeping/iridium/internal/harness"
 	"github.com/kumoSleeping/iridium/internal/hold"
 	"github.com/kumoSleeping/iridium/internal/platform"
-	"github.com/kumoSleeping/iridium/internal/remote"
 )
 
-// The models an agent offers where a new one would run, before any session of it ran there
-// (kumo, 2026-12-01: a Claude added at another computer had no model to pick): asked of the agent
-// itself as a session's start asks it, its process started there with no turn and stopped once it
-// said them. Through the same holder a session runs in (hold.start at an executor), so every
-// executor that can start the agent can be asked; nothing new on the wire. Only on intent
-// (someone about to add one there: the page's + or a computer's key pointed at or pressed), never
-// because a page is open; a reading asks nothing (start false).
+// The models an agent offers, before any session of it ran (kumo, 2026-12-01: a Claude added had
+// no model to pick): asked of the agent itself as a session's start asks it, its process started
+// with no turn and stopped once it said them, through the same holder a session runs in. Only on
+// intent (someone about to add one: the page's +), never because a page is open; a reading asks
+// nothing (start false).
 
 const (
 	probeFor     = 45 * time.Second // the most one runs
 	probeKeptFor = 10 * time.Minute // what one said is given again for
 )
 
-// probeBackoff is how long after its n-th failure in a row (from 1) a probe of a kind at a computer
-// is not run again: 1, 5, then 30 minutes. A success, or the computer connecting again, starts over.
+// probeBackoff is how long after its n-th failure in a row (from 1) a probe of a kind is not run
+// again: 1, 5, then 30 minutes. A success starts over.
 func probeBackoff(n int) time.Duration {
 	switch {
 	case n <= 1:
@@ -49,7 +45,7 @@ func probeBackoff(n int) time.Duration {
 }
 
 // ErrNoProbe: the agent says its models only in a session of its own (agy: session/new's answer),
-// which a probe would leave behind there; known once a session of it ran there.
+// which a probe would leave behind; known once a session of it ran.
 var ErrNoProbe = errors.New("its models are said only in a session")
 
 // ErrNotProbed: nothing is known of the models, and a reading does not ask.
@@ -71,17 +67,17 @@ func (m *Manager) now() time.Time {
 	return time.Now()
 }
 
-// ProbeModels are the models agent a offers at machine ("": here) and its efforts, as the agent
-// says them: dsh's catalog (harness.Models), else its process started there and asked (Claude's
-// initialize, Codex's model/list, pi's get_available_models). start false: what one said lately,
-// else ErrNotProbed, nothing started. One at a time a place, what it said given again for a while;
+// ProbeModels are the models agent a offers and its efforts, as the agent says them: dsh's catalog
+// (harness.Models), else its process started and asked (Claude's initialize, Codex's model/list,
+// pi's get_available_models). start false: what one said lately, else ErrNotProbed, nothing
+// started. One at a time an agent, what it said given again for a while;
 // after a failure, the failure at once till its backoff (probeBackoff) is out. Waits until ctx
 // ends; the probe goes on without it, for the next one to ask.
-func (m *Manager) ProbeModels(ctx context.Context, a api.Agent, machine string, start bool) ([]api.Model, []string, error) {
+func (m *Manager) ProbeModels(ctx context.Context, a api.Agent, start bool) ([]api.Model, []string, error) {
 	if m.ctx.Err() != nil {
 		return nil, nil, m.ctx.Err()
 	}
-	key := string(a) + "\x00" + machine
+	key := string(a)
 	m.probeMu.Lock()
 	p := m.probes[key]
 	fails := 0
@@ -115,12 +111,12 @@ func (m *Manager) ProbeModels(ctx context.Context, a api.Agent, machine string, 
 			defer m.wg.Done()
 			ctx, cancel := context.WithTimeout(m.ctx, probeFor)
 			defer cancel()
-			models, efforts, err := m.probeModels(ctx, a, machine)
+			models, efforts, err := m.probeModels(ctx, a)
 			if err == nil && len(models) == 0 {
 				err = errors.New("it named none")
 			}
-			if err != nil && !errors.Is(err, ErrNoProbe) && !errors.Is(err, ErrNotInstalled) && !errors.Is(err, ErrOffline) && !errors.Is(err, ErrAgentOff) && m.ctx.Err() == nil {
-				m.o.Logf("session: the models of %s at %q: %v", a, machine, err)
+			if err != nil && !errors.Is(err, ErrNoProbe) && !errors.Is(err, ErrNotInstalled) && !errors.Is(err, ErrOffline) && m.ctx.Err() == nil {
+				m.o.Logf("session: the models of %s: %v", a, err)
 			}
 			p.at, p.models, p.efforts, p.err = m.now(), models, efforts, err
 			if err != nil {
@@ -145,24 +141,8 @@ func (m *Manager) ProbeModels(ctx context.Context, a api.Agent, machine string, 
 	}
 }
 
-// probesAgain forgets what the probes at machine said (a computer connected again: its agents may
-// be other ones now), their backoff with it.
-func (m *Manager) probesAgain(machine string) {
-	m.probeMu.Lock()
-	defer m.probeMu.Unlock()
-	for k, p := range m.probes {
-		if strings.HasSuffix(k, "\x00"+machine) {
-			select {
-			case <-p.done:
-				delete(m.probes, k)
-			default:
-			}
-		}
-	}
-}
-
 // probeModels is ProbeModels' asking, once.
-func (m *Manager) probeModels(ctx context.Context, a api.Agent, machine string) ([]api.Model, []string, error) {
+func (m *Manager) probeModels(ctx context.Context, a api.Agent) ([]api.Model, []string, error) {
 	info, ok := agents.Get(a)
 	if !ok {
 		return nil, nil, fmt.Errorf("no agent %q", a)
@@ -172,7 +152,7 @@ func (m *Manager) probeModels(ctx context.Context, a api.Agent, machine string) 
 		efforts = slices.Clone(info.Efforts)
 	}
 	if mo, ok := channelOf[harness.Models](m, a); ok {
-		cat, err := mo.Catalog(ctx, machine)
+		cat, err := mo.Catalog(ctx, "")
 		if err != nil {
 			return nil, nil, err
 		}
@@ -189,17 +169,17 @@ func (m *Manager) probeModels(ctx context.Context, a api.Agent, machine string) 
 	default:
 		return nil, nil, ErrNoProbe
 	}
-	h, _, err := m.probeAsk(ctx, a, machine, info, "models", false)
+	h, _, err := m.probeAsk(ctx, a, info, "models", false)
 	if err != nil {
 		return nil, nil, err
 	}
 	return apiModels(h.Models), efforts, nil
 }
 
-// probeAsk starts agent a at machine ("": here) with no turn, in a holder as a session's, and
-// stops it once it said what it is (its Hello: models, login) and, quota asked for, its quota
-// windows (Driver.Quota, which costs none). Nothing of it is left there.
-func (m *Manager) probeAsk(ctx context.Context, a api.Agent, machine string, info agents.Info, tag string, quota bool) (agent.Hello, *agent.Usage, error) {
+// probeAsk starts agent a with no turn, in a holder as a session's, and stops it once it said
+// what it is (its Hello: models, login) and, quota asked for, its quota windows (Driver.Quota,
+// which costs none). Nothing of it is left.
+func (m *Manager) probeAsk(ctx context.Context, a api.Agent, info agents.Info, tag string, quota bool) (agent.Hello, *agent.Usage, error) {
 	var none agent.Hello
 	b := make([]byte, 6)
 	_, _ = rand.Read(b)
@@ -224,29 +204,7 @@ func (m *Manager) probeAsk(ctx context.Context, a api.Agent, machine string, inf
 	// approval mode (pi's auto: no extension file), no TOKEN for an ir there.
 	o := agent.SpawnOptions{Probe: true, Session: newUUID(), Env: agent.UnsetEnv(m.agentEnv(), "IRIDIUM_TOKEN"), Program: m.o.Config.Programs[string(a)], Mode: info.DefaultMode}
 	launcher := m.o.Launcher
-	if machine == "" {
-		o.Cwd, _ = os.UserHomeDir()
-	} else {
-		// At the other computer: in its home folder, where one added from a channel runs.
-		mc, err := m.probeAt(machine, info)
-		if err != nil {
-			return none, nil, err
-		}
-		hi, _ := mc.Hello()
-		ai, _ := mc.Agent(string(a))
-		o.Cwd, o.Env, o.Program = hi.Home, agent.UnsetEnv(info.RemoteEnv(hi.Env, ai.Home), "IRIDIUM_TOKEN"), ""
-		o.Remote = &agent.Remote{
-			Argv: ai.Argv, Version: ai.Version, Scope: ai.Scope, Scratch: hi.Scratch,
-			Join: func(elem ...string) string { return remote.Join(hi.Sep, elem...) },
-			ReadFile: func(path string) ([]byte, error) {
-				return mc.ReadFile(ctx, path, 16<<20)
-			},
-			WriteFile: func(path string, data []byte) error {
-				return mc.WriteFile(ctx, path, data, true)
-			},
-		}
-		launcher = mc.Launcher()
-	}
+	o.Cwd, _ = os.UserHomeDir()
 	said := make(chan agent.Hello, 1)
 	drv := m.newDriver(a, func(e agent.Event) {
 		if h, ok := e.(agent.Hello); ok {
@@ -346,60 +304,18 @@ func (m *Manager) probeAsk(ctx context.Context, a api.Agent, machine string, inf
 	}
 }
 
-// probeAt is the executor machine a probe of agent info runs at: connected, the agent there and
-// not turned off, of a version that runs from here.
-func (m *Manager) probeAt(machine string, info agents.Info) (*remote.Machine, error) {
-	if m.o.Remote == nil {
-		return nil, fmt.Errorf("no machine %q", machine)
-	}
-	mc := m.o.Remote.Find(machine)
-	if mc == nil {
-		return nil, fmt.Errorf("no machine %q", machine)
-	}
-	if _, ok := mc.Hello(); !ok {
-		return nil, fmt.Errorf("%w: %s", ErrOffline, machine)
-	}
-	if info.FindRemote == nil {
-		return nil, fmt.Errorf("%s does not run at another machine yet", info.Name)
-	}
-	ai, ok := mc.Agent(string(info.Agent))
-	if !ok {
-		return nil, fmt.Errorf("%w: %s (not at %s)", ErrNotInstalled, info.Name, machine)
-	}
-	if err := m.agentOff(mc.ID(), info.Agent); err != nil {
-		return nil, err
-	}
-	if !info.RemoteVersionOK(ai.Version) {
-		return nil, fmt.Errorf("%s %s at %s: %s or later is needed", info.Name, ai.Version, machine, info.MinRemote)
-	}
-	return mc, nil
-}
-
-// leftProbes stops and clears the probes an earlier daemon left, ended in the middle of one: those
-// here (machine ""), or at machine as it connects (its holder taken up from the directory's
-// remote.FileRemote).
-func (m *Manager) leftProbes(machine string) {
+// leftProbes stops and clears the probes an earlier daemon left, ended in the middle of one.
+func (m *Manager) leftProbes() {
 	dirs, _ := filepath.Glob(filepath.Join(m.holdRoot(), "models-*"))
 	for _, dir := range dirs {
 		unit := m.o.UnitPrefix + filepath.Base(dir)
 		m.probeMu.Lock()
 		running := m.probing[unit]
 		m.probeMu.Unlock()
-		var rm struct {
-			Machine string `json:"machine"`
-		}
-		_ = readJSONFile(filepath.Join(dir, remote.FileRemote), &rm)
-		if running || rm.Machine != machine {
+		if running {
 			continue
 		}
 		launcher := m.o.Launcher
-		if machine != "" {
-			mc := m.o.Remote.Find(machine)
-			if mc == nil {
-				continue
-			}
-			launcher = mc.Launcher()
-		}
 		m.wg.Add(1)
 		go func() {
 			defer m.wg.Done()
@@ -444,16 +360,16 @@ func apiModels(ms []agent.Model) []api.Model {
 	return out
 }
 
-// quotaProbeEvery: a place's quota is not asked again by a process of its own sooner than this.
+// quotaProbeEvery: an agent's quota is not asked again by a process of its own sooner than this.
 const quotaProbeEvery = time.Minute
 
-// RefreshQuota reads the quota of agent a at machine ("": here) now, asked for by someone looking
-// at it (kumo, 2026-12-04: the bars were as old as the last process there): through a running
-// process of each login there, as quotaLoop does; none running, a balance through a session's
-// driver (dsh: no process needed), else the agent's process started there with no turn and
-// stopped (probeAsk; Claude, Codex), at most once a quotaProbeEvery a place, one at a time. It
-// waits for what it started until ctx ends; Quota has what was read.
-func (m *Manager) RefreshQuota(ctx context.Context, a api.Agent, machine string) error {
+// RefreshQuota reads the quota of agent a now, asked for by someone looking at it (kumo,
+// 2026-12-04: the bars were as old as the last process): through a running process of each
+// login, as quotaLoop does; none running, a balance through a session's driver (dsh: no process
+// needed), else the agent's process started with no turn and stopped (probeAsk; Claude, Codex),
+// at most once a quotaProbeEvery, one at a time. It waits for what it started until ctx ends;
+// Quota has what was read.
+func (m *Manager) RefreshQuota(ctx context.Context, a api.Agent) error {
 	info, ok := agents.Get(a)
 	if !ok {
 		return fmt.Errorf("no agent %q", a)
@@ -461,7 +377,7 @@ func (m *Manager) RefreshQuota(ctx context.Context, a api.Agent, machine string)
 	seen := map[string]bool{}
 	var live, idle []*Hosted
 	for _, h := range m.all() {
-		if h.meta.Agent != a || h.meta.Machine != machine {
+		if h.meta.Agent != a || h.meta.Machine != "" {
 			continue
 		}
 		h.mu.Lock()
@@ -497,7 +413,7 @@ func (m *Manager) RefreshQuota(ctx context.Context, a api.Agent, machine string)
 	if !info.Quota || (a != api.AgentClaude && a != api.AgentCodex) {
 		return nil
 	}
-	key := string(a) + "\x00" + machine
+	key := string(a)
 	m.probeMu.Lock()
 	p := m.quotaProbes[key]
 	if p != nil {
@@ -520,11 +436,11 @@ func (m *Manager) RefreshQuota(ctx context.Context, a api.Agent, machine string)
 			defer m.wg.Done()
 			ctx, cancel := context.WithTimeout(m.ctx, probeFor)
 			defer cancel()
-			h, u, err := m.probeAsk(ctx, a, machine, info, "quota", true)
+			h, u, err := m.probeAsk(ctx, a, info, "quota", true)
 			if err == nil && u != nil && len(u.Windows) > 0 {
-				m.setQuota(api.AgentQuota{Agent: a, Account: h.Account, Machine: machine, Plan: h.Plan, Windows: u.Windows})
-			} else if err != nil && !errors.Is(err, ErrNotInstalled) && !errors.Is(err, ErrOffline) && !errors.Is(err, ErrAgentOff) && m.ctx.Err() == nil {
-				m.o.Logf("session: the quota of %s at %q: %v", a, machine, err)
+				m.setQuota(api.AgentQuota{Agent: a, Account: h.Account, Plan: h.Plan, Windows: u.Windows})
+			} else if err != nil && !errors.Is(err, ErrNotInstalled) && !errors.Is(err, ErrOffline) && m.ctx.Err() == nil {
+				m.o.Logf("session: the quota of %s: %v", a, err)
 			}
 			p.at, p.err = m.now(), err
 			close(p.done)

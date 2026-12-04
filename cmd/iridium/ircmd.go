@@ -229,7 +229,7 @@ func computerCmd(args []string) int {
 		fmt.Fprintln(os.Stderr, "ir computer: 这一行从网页上复制：管理 › 自己 › 添加电脑")
 		return 2
 	}
-	t, err := desktop.ParseTerms(pos[:1], "", "", false, "")
+	t, err := desktop.ParseTerms(pos[:1], "", "", false)
 	if err != nil {
 		return failedCmd("computer", err)
 	}

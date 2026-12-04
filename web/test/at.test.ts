@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import type { DshWorkspace, Session, Workspace } from "../src/api/types.gen";
+import type { Session, Workspace } from "../src/api/types.gen";
 import type { Machine } from "../src/machines";
 import { arrowInto, atPath, atSections, baseName, pathSection, placeMention, typedPath } from "../src/chat/at";
 import { placeOf } from "../src/chat/mention";
@@ -79,22 +79,20 @@ describe("the @ list", () => {
     s("r1", 6, { workspace: 3, machine: "m1", cwd: "C:\\Code\\Bench", own: true }),
     s("r2", 7, { workspace: 4, machine: "m1", cwd: "C:\\Code\\Quiet" }),
   ];
-  const dsh: Record<string, DshWorkspace[]> = { m1: [{ title: "Bench", path: "C:/Code/Bench", sessions: 1 }, { title: "Other", path: "C:/Other", sessions: 0 }] };
   test("sections: the newest four sessions listed, this machine's groups, each machine's places", () => {
-    const out = atSections({ list, here: "here", workspaces: ws, machines: [win, mac], dsh }, "");
+    const out = atSections({ list, here: "here", workspaces: ws, machines: [win, mac] }, "");
     expect(out.map((x) => x.key)).toEqual(["sessions", "local", "m:m1"]);
     expect(out[0]!.rows.map((r) => (r.kind === "session" ? r.s.id : ""))).toEqual(["r1", "e", "d", "c"]);
     expect(out[1]!.rows.map((r) => (r.kind === "place" ? r.p.name : ""))).toEqual(["ir", "notes"]);
     // Quiet: a group at m1 no one opened, not listed; Bench once, by its group's name.
     expect(out[2]!.rows.map((r) => (r.kind === "place" ? [r.p.name, r.p.path, r.hint] : []))).toEqual([
       ["Bench", "C:/Code/Bench", "C:\\Code\\Bench"],
-      ["Other", "C:/Other", "C:\\Other"],
     ]);
   });
   test("typed: every section filtered, empty ones gone; a machine away faint", () => {
-    const out = atSections({ list, here: "here", workspaces: ws, machines: [win, mac], dsh }, "no");
+    const out = atSections({ list, here: "here", workspaces: ws, machines: [win, mac] }, "no");
     expect(out.map((x) => x.key)).toEqual(["local"]);
-    const off = atSections({ list, here: "here", workspaces: ws, machines: [{ ...win, online: false }], dsh: {} }, "bench");
+    const off = atSections({ list, here: "here", workspaces: ws, machines: [{ ...win, online: false }] }, "bench");
     expect(off.map((x) => [x.key, x.off])).toEqual([["sessions", undefined], ["m:m1", true]]);
     expect(off[1]!.rows.every((r) => r.off)).toBe(true);
   });

@@ -13,7 +13,7 @@ import (
 	"time"
 )
 
-const usage = "usage: iridium --join <address> [--name <name>] [--roots <dir>,...] [--no-shell] [--agents <agent>,...]\n"
+const usage = "usage: iridium --join <address> [--name <name>] [--roots <dir>,...] [--no-shell]\n"
 
 // Main is the window, with the tray; it returns when the app quits.
 func Main(o Options) int {

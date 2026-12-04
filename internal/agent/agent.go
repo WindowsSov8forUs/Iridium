@@ -67,9 +67,6 @@ type SpawnOptions struct {
 	// Attach: a key the session was started with pressed (api.NewSession.Attach: a button's id of
 	// its channel's StartKeys), given on its first launch alone; empty: none.
 	Attach string
-	// Remote: the agent runs at an executor (docs/exec.md), not here: Cwd and Env are its, and
-	// nothing of the agent is looked up on this machine. nil: here.
-	Remote *Remote
 	// Catalog: the models the agent offers where it runs, as it registers them (dsh: its
 	// providers'); nil, or an error: the driver's own idea.
 	Catalog func() (Catalog, error)
@@ -111,18 +108,6 @@ type Host struct {
 type Catalog struct {
 	Models  []Model
 	Default string
-}
-
-// Remote is the executor an agent runs at, as the driver needs it.
-type Remote struct {
-	Argv    []string // the agent's program part, as the executor gave it
-	Version string
-	Scope   string // dsh: the directory of its @deepseek-ai packages there
-	Scratch string // a directory there for launch files
-	Join    func(elem ...string) string
-	// ReadFile and WriteFile read and write a file there (small ones).
-	ReadFile  func(path string) ([]byte, error)
-	WriteFile func(path string, data []byte) error
 }
 
 // Preset is an agent preset dsh registers (a @deepseek-ai/dsh-agent-preset row): its id, the

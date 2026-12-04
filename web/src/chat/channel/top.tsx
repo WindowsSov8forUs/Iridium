@@ -14,6 +14,7 @@ import { agentsQ, isComputer, useApps, useMe, useManages } from "../../data";
 import { t, useLang } from "../../i18n";
 import { prefetchRoles } from "../../roles";
 import { useCarried, useList } from "../../store";
+import { HERE } from "../choices";
 import { errText, toast } from "../../toast";
 import { change } from "../../pending";
 import { agentName, Avatar, cn, ServerFace, Tip, MenuPortal } from "../../ui";
@@ -108,7 +109,6 @@ const check = (on: boolean) => <span className="grid size-3.5 place-items-center
 export function TopRight({ id }: { id: string }) {
   useLang();
   const qc = useQueryClient();
-  const list = useList();
   const local = (useQuery(agentsQ).data ?? []).filter((a) => !a.missing).map((a) => a.agent);
   const kinds = local;
   const members = useMembers(id);
@@ -120,7 +120,7 @@ export function TopRight({ id }: { id: string }) {
     if (!full) return;
     prefetchRoles();
     prefetchChoices(qc, kinds, { channel: id });
-    for (const m of members?.members ?? []) if (m.session && m.agent) prefetchChoices(qc, [m.agent as Agent], { machine: list?.find((x) => x.id === m.session)?.machine || undefined });
+    for (const m of members?.members ?? []) if (m.session && m.agent) prefetchChoices(qc, [m.agent as Agent], HERE);
   };
   // Again as a computer comes (kumo, 2026-12-01: its agents' models are asked of it the first time,
   // a while; asked once the page is idle, they are there as the + opens).

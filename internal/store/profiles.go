@@ -241,7 +241,7 @@ type Role struct {
 	Agent   string
 	Model   string
 	Preset  string
-	Machine string
+	Machine string // one kept before 2026-12-04 (a role at another computer): read by nothing
 	Sort    float64
 	Created int64
 }

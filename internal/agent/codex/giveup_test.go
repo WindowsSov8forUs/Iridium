@@ -70,7 +70,9 @@ func TestDetachDuringHandshake(t *testing.T) {
 			started <- s.Session
 		}
 	}})
-	if _, err := d.Spawn(agent.SpawnOptions{Session: "s1", Cwd: "/w", Remote: &agent.Remote{Argv: []string{"codex"}}}); err != nil {
+	fake := filepath.Join(t.TempDir(), "codex")
+	os.WriteFile(fake, []byte("#!/bin/sh\n"), 0o755)
+	if _, err := d.Spawn(agent.SpawnOptions{Session: "s1", Cwd: "/w", Program: fake}); err != nil {
 		t.Fatal(err)
 	}
 	asked := make(chan struct{}, 1)
@@ -78,7 +80,7 @@ func TestDetachDuringHandshake(t *testing.T) {
 	<-asked
 	d.Detach()
 	time.Sleep(50 * time.Millisecond) // the handshake's goroutine sees it fail
-	if _, err := d.Spawn(agent.SpawnOptions{Session: "s1", Cwd: "/w", Remote: &agent.Remote{Argv: []string{"codex"}}}); err != nil {
+	if _, err := d.Spawn(agent.SpawnOptions{Session: "s1", Cwd: "/w", Program: fake}); err != nil {
 		t.Fatal(err)
 	}
 	d.Attach(func(line []byte) error {

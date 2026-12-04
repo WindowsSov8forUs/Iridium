@@ -5,7 +5,6 @@ import { blockOf, type SatoriMessage } from "../satori";
 import type {
   ComputerAgentConfig,
   ComputerAgentState,
-  DshWorkspace,
   DirListing,
   ExternalSession,
   AgentInfo,
@@ -39,7 +38,6 @@ import type {
   Presets,
   Settings,
   SettingsPatch,
-  AppAgents,
   AppToken,
   Token,
   NewApp,
@@ -368,10 +366,10 @@ export const api = {
   dm: (user: string) => write<{ channel: string }>("POST", "/v1/internal/dm", { user }),
   /** What the channel gave session id's agent, the newest first. */
   injections: (id: string) => get<Injection[]>(`${S(id)}/injections`),
-  /** What a new agent of a kind may start with, where a channel runs or at a machine. probe: on
-   *  intent (one about to be added there), the agent there is asked if nothing is known; else only
-   *  what is known (docs/channels.md "别的电脑的 agent"). */
-  agentChoices: (agent: string, at: { channel?: string; machine?: string }, probe?: boolean) =>
+  /** What a new agent of a kind may start with (channel: asked by one who sees that channel).
+   *  probe: on intent (one about to be added), the agent is asked if nothing is known; else only
+   *  what is known. */
+  agentChoices: (agent: string, at: { channel?: string }, probe?: boolean) =>
     get<AgentChoices>(`/v1/internal/agents/${encodeURIComponent(agent)}/choices?${new URLSearchParams([...(Object.entries(at).filter(([, v]) => v) as [string, string][]), ...(probe ? [["probe", "1"] as [string, string]] : [])])}`),
   /** A block's whole text: internal/block.get, untruncated. */
   block: async (id: string, at: string): Promise<{ text: string }> => ({ text: blockOf(await sat<SatoriMessage>("internal/block.get", { channel_id: id, message_id: at })).text ?? "" }),
@@ -447,10 +445,8 @@ export const api = {
   /** machine: another machine's executor; its paths '/'-separated. */
   folders: (path: string, machine?: string) => get<Folders>(`/v1/internal/folders?path=${enc(path)}${machine ? `&machine=${enc(machine)}` : ""}`),
   mkdir: (f: NewFolder) => write<FolderReply>("POST", "/v1/internal/folders", f),
-  /** dsh's workspaces at another machine (DSH Desktop's), else its sessions' folders: '/'-separated. */
-  dshWorkspaces: (machine: string) => get<DshWorkspace[]>(`/v1/internal/computers/${enc(machine)}/dsh/workspaces`),
   /** Per-computer agent settings (sync new sessions toggle, host manual path fallback). */
-  putAgentConfig: (computer: string, agent: string, p: ComputerAgentConfig) => write<ComputerAgentState>("PUT", `/v1/internal/computers/${enc(computer)}/${enc(agent)}/config`, p),
+  putAgentConfig: (agent: string, p: ComputerAgentConfig) => write<ComputerAgentState>("PUT", `/v1/internal/computers/local/${enc(agent)}/config`, p),
   /** On-demand search of unsynced sessions held by external host apps (DSH Desktop). */
   searchExternal: (q: string, limit = 30, signal?: AbortSignal) => get<ExternalSession[]>(`/v1/internal/external/sessions?${new URLSearchParams({ q, limit: String(limit) })}`, { signal }),
   /** Adopt an unsynced external session into Iridium's list. */
@@ -555,7 +551,6 @@ export const api = {
   /** DELETE /v1/internal/apps/{app}/logins/{login}: another app's login asks again as it next speaks. */
   removeLogin: (app: string, login: string) => write<{ ok: boolean }>("DELETE", `/v1/internal/apps/${enc(app)}/logins/${enc(login)}`),
   /** PUT /v1/internal/apps/{id}/agents: the agents an app carries turned off there. */
-  appAgents: (id: string, off: string[]) => write<AppAgents>("PUT", `/v1/internal/apps/${enc(id)}/agents`, { off } satisfies AppAgents),
   /** Command lines on or off, more folders, at computer id: anything more is confirmed at its terminal (403 declined). */
   grantMachine: (id: string, g: MachineGrant) => write<Computer>("POST", `/v1/internal/computers/${enc(id)}/grant`, g satisfies MachineGrant),
   /** PUT /v1/internal/apps/{id}/owner: computer id is the caller's (or o.login's), or nobody's (o.clear). */
@@ -586,8 +581,8 @@ export const api = {
   usage: (days: number, terminal?: string, by?: "hour" | "weekhour", machine?: string) => get<Usage>(`/v1/internal/usage?days=${days}${terminal ? `&app=${enc(terminal)}` : ""}${by ? `&by=${by}` : ""}${machine ? `&machine=${enc(machine)}` : ""}`),
   /** GET /v1/internal/quota: each agent's account as last read, its quota windows or its balance. */
   quota: () => get<Quota>("/v1/internal/quota"),
-  /** POST /v1/internal/quota/refresh: agent's quota at machine ("" this computer) read now, at most 20 s; the answer is all of it, as quota. */
-  quotaRefresh: (agent: Agent, machine = "") => write<Quota>("POST", "/v1/internal/quota/refresh", { agent, ...(machine ? { machine } : {}) } satisfies QuotaRefresh),
+  /** POST /v1/internal/quota/refresh: agent's quota read now, at most 20 s; the answer is all of it, as quota. */
+  quotaRefresh: (agent: Agent) => write<Quota>("POST", "/v1/internal/quota/refresh", { agent } satisfies QuotaRefresh),
   confirms: () => get<Needs>("/v1/internal/needs"),
   /** extra: a secret-set's value, a secret-use's "this session". */
   answerConfirm: (id: string, allow: boolean, extra?: Omit<NeedAnswer, "allow">) => write<NeedReply>("POST", `/v1/internal/needs/${enc(id)}`, { allow, ...extra } satisfies NeedAnswer),

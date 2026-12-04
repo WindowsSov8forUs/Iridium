@@ -11,7 +11,6 @@ import (
 
 	"github.com/kumoSleeping/iridium/internal/agent"
 	agentdsh "github.com/kumoSleeping/iridium/internal/agent/dsh"
-	"github.com/kumoSleeping/iridium/internal/agents"
 	"github.com/kumoSleeping/iridium/internal/api"
 	"github.com/kumoSleeping/iridium/internal/harness"
 	"github.com/kumoSleeping/iridium/internal/remote"
@@ -175,8 +174,11 @@ func (c *Channel) probeCatalog(ctx context.Context, machine string) (agent.Catal
 	}
 	ctx, cancel := context.WithTimeout(ctx, catalogWait)
 	defer cancel()
+	if machine != "" {
+		return agent.Catalog{}, fmt.Errorf("no dsh at %q: it runs on Iridium's own computer", machine)
+	}
 	var run harness.Run
-	if machine == "" {
+	{
 		env := agent.ForeignEnv(h.AgentEnv())
 		var argv []string
 		if mc := c.hostOf(""); mc != nil {
@@ -205,30 +207,6 @@ func (c *Channel) probeCatalog(ctx context.Context, machine string) (agent.Catal
 		}
 		home, _ := os.UserHomeDir()
 		run = harness.Run{Argv: append(argv, agentdsh.ProbeArgs(patch)...), Env: env, Cwd: home}
-	} else {
-		mc := c.machine(machine)
-		if mc == nil {
-			if c.o.Remote == nil || c.o.Remote.Find(machine) == nil {
-				return agent.Catalog{}, fmt.Errorf("no machine %q", machine)
-			}
-			return agent.Catalog{}, harness.ErrOffline
-		}
-		hi, _ := mc.Hello()
-		ai, ok := mc.Agent(string(api.AgentDsh))
-		if !ok || len(ai.Argv) == 0 {
-			return agent.Catalog{}, fmt.Errorf("%w: dsh (not at %s)", harness.ErrNotInstalled, machine)
-		}
-		mod := remote.Join(hi.Sep, hi.Scratch, "catalog-probe", "probe.mjs")
-		patch := remote.Join(hi.Sep, hi.Scratch, "catalog-probe", "probe.yml")
-		if err := mc.WriteFile(ctx, mod, []byte(agentdsh.ProbeModule), true); err != nil {
-			return agent.Catalog{}, err
-		}
-		if err := mc.WriteFile(ctx, patch, agentdsh.ProbePatch(agentdsh.FileURL(mod)), true); err != nil {
-			return agent.Catalog{}, err
-		}
-		info, _ := agents.Get(api.AgentDsh)
-		argv := append(append([]string{}, ai.Argv...), agentdsh.ProbeArgs(patch)...)
-		run = harness.Run{Argv: argv, Env: info.RemoteEnv(hi.Env, ai.Home), Cwd: hi.Home}
 	}
 	out, errOut, err := h.RunOnce(ctx, machine, run)
 	if err != nil {

@@ -18,30 +18,28 @@ export const useQuota = () => {
   return full ? q : undefined;
 };
 
-/** Each place's (agent at a computer) last read asked for: when, and whether its answer is out. */
-const places = new Map<string, { at: number; out: boolean; slow: boolean }>();
-const placeSubs = new Set<() => void>();
-const told = () => placeSubs.forEach((f) => f());
-const placeKey = (agent: Agent, machine = "") => `${agent}\u0000${machine}`;
+/** Each agent's last read asked for: when, and whether its answer is out. */
+const reads = new Map<Agent, { at: number; out: boolean; slow: boolean }>();
+const readSubs = new Set<() => void>();
+const told = () => readSubs.forEach((f) => f());
 /** A read asked for again within this is not asked: the server's own limit too (docs/api.md). */
 export const REFRESH_EVERY = 60_000;
 /** Out longer than this, a read says so (a quick one shows nothing). */
 const SLOW = 400;
 
-/** agent's quota at machine ("" this computer) read now (POST internal/quota/refresh, kumo,
- *  2026-12-04: the bars were as old as the last process there), its answer the ["quota"] query's:
- *  as its bars are pointed at, pressed or opened. One out at a time a place, none again within a
- *  minute of the last; a failed one leaves the last read as it was. */
-export function refreshQuota(agent: Agent, machine = "", now = Date.now()) {
-  const k = placeKey(agent, machine);
-  const p = places.get(k);
+/** agent's quota read now (POST internal/quota/refresh, kumo, 2026-12-04: the bars were as old
+ *  as its last process), its answer the ["quota"] query's: as its bars are pointed at, pressed or
+ *  opened. One out at a time an agent, none again within a minute of the last; a failed one
+ *  leaves the last read as it was. */
+export function refreshQuota(agent: Agent, now = Date.now()) {
+  const p = reads.get(agent);
   if (p && (p.out || now - p.at < REFRESH_EVERY)) return;
   const at = { at: now, out: true, slow: false };
-  places.set(k, at);
+  reads.set(agent, at);
   told();
   const slow = setTimeout(() => at.out && ((at.slow = true), told()), SLOW);
   void api
-    .quotaRefresh(agent, machine)
+    .quotaRefresh(agent)
     .then(async (q) => {
       // One asked before this answer was made would come after it with less.
       await queryClient.cancelQueries({ queryKey: quotaQ.queryKey });
@@ -55,45 +53,43 @@ export function refreshQuota(agent: Agent, machine = "", now = Date.now()) {
     });
 }
 
-/** refreshQuota for each of agents at machine. */
-export const refreshAt = (machine: string, agents: readonly Agent[]) => agents.forEach((a) => refreshQuota(a, machine));
-
-/** Whether agent's quota at machine is being read for a while now (refreshQuota): its read time
- *  says 读取中 meanwhile. */
-export function useReading(agent: Agent, machine = ""): boolean {
+/** Whether agent's quota is being read for a while now (refreshQuota): its read time says 读取中
+ *  meanwhile. */
+export function useReading(agent: Agent): boolean {
   return useSyncExternalStore(
-    (f) => (placeSubs.add(f), () => placeSubs.delete(f)),
-    () => !!places.get(placeKey(agent, machine))?.slow,
+    (f) => (readSubs.add(f), () => readSubs.delete(f)),
+    () => !!reads.get(agent)?.slow,
   );
 }
 
-/** The agents whose quota may be read at a computer: those on there (its ExecAgents) that report a
- *  quota (AgentInfo.quota), and any read there before (dsh's balance). */
-export function quotaAgents(there: readonly { agent: string; off?: boolean }[], infos: readonly AgentInfo[] | undefined, q: Quota | undefined, machine = ""): Agent[] {
-  const on = there.filter((x) => !x.off).map((x) => x.agent as Agent);
-  const read = quotaAt(q, machine).map((x) => x.agent);
+/** The agents whose quota may be read: those Iridium's computer has (its ExecAgents) that report
+ *  a quota (AgentInfo.quota), and any read before (dsh's balance). */
+export function quotaAgents(has: readonly { agent: string }[], infos: readonly AgentInfo[] | undefined, q: Quota | undefined): Agent[] {
+  const on = has.map((x) => x.agent as Agent);
+  const read = quotaRead(q).map((x) => x.agent);
   return AGENTS.filter((a) => read.includes(a) || (on.includes(a) && !!infos?.find((i) => i.agent === a)?.quota));
 }
 
-/** A computer's quota read again (refreshQuota, each agent of quotaAgents): its card's key pointed
- *  at or pressed, the card or the usage opened for it. A guest's: nothing. */
-export function useRefreshAt(machine: string, there: readonly { agent: string; off?: boolean }[] | undefined) {
+/** Iridium's quota read again (refreshQuota, each agent of quotaAgents): its card's key pointed
+ *  at or pressed, the card opened. A guest's: nothing. */
+export function useRefreshQuota(has: readonly { agent: string }[] | undefined) {
   const full = useManages();
   const infos = useAgents().data ?? undefined;
   const q = useQuota();
-  return () => full && refreshAt(machine, quotaAgents(there ?? [], infos, q, machine));
+  return () => full && quotaAgents(has ?? [], infos, q).forEach((a) => refreshQuota(a));
 }
 
 /** Forgets what was asked (tests). */
-export const forgetRefreshes = () => places.clear();
+export const forgetRefreshes = () => reads.clear();
 
-/** The accounts read at machine ("" this computer) with something to show, in the agents' order
- *  (AGENTS), the newest read of one agent's accounts first. */
-export const quotaAt = (q: Quota | undefined, machine = ""): AgentQuota[] =>
+/** The accounts read with something to show, in the agents' order (AGENTS), the newest read of
+ *  one agent's accounts first. */
+export const quotaRead = (q: Quota | undefined): AgentQuota[] =>
   (q?.agents ?? [])
     // One with a balance alone (dsh) has no windows at all: none, not null.
     .map((a) => (a.windows ? a : { ...a, windows: [] }))
-    .filter((a) => (a.machine ?? "") === machine && (a.windows.length > 0 || (a.balance?.length ?? 0) > 0)).sort((a, b) => AGENTS.indexOf(a.agent) - AGENTS.indexOf(b.agent) || b.at - a.at);
+    .filter((a) => a.windows.length > 0 || (a.balance?.length ?? 0) > 0)
+    .sort((a, b) => AGENTS.indexOf(a.agent) - AGENTS.indexOf(b.agent) || b.at - a.at);
 
 /** A quota window's key, for hiding it in the settings: agent, account, window. */
 export const quotaKey = (q: { agent: Agent; account?: string }, w: QuotaWindow) => [q.agent, q.account ?? "", w.group, w.model ?? ""].join(":");

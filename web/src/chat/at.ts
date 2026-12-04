@@ -2,7 +2,7 @@
 // groups, each machine's workspaces and groups listed there; a path typed after the @ (/…, ~/…,
 // <machine>:…), that folder and the folders in it. A name is only a reference: it delivers
 // nothing, notifies no one, grants nothing.
-import type { DshWorkspace, Session, Workspace } from "../api/types.gen";
+import type { Session, Workspace } from "../api/types.gen";
 import type { Machine } from "../machines";
 import { homeAt } from "../machines";
 import { isHostName, splitPlace, type Place } from "../places";
@@ -49,8 +49,8 @@ export type AtHead = { kind: "sessions" } | { kind: "local" } | { kind: "machine
 export type AtRow = { key: string; off?: boolean } & ({ kind: "session"; s: Session } | { kind: "place"; p: NamedPlace; hint?: string; self?: boolean });
 export type AtSection = { key: string; head: AtHead; rows: AtRow[]; off?: boolean };
 
-/** What the list is drawn from. dsh: each machine's DSH workspaces, as asked for (by machine ID). */
-export type AtData = { list: Session[]; here: string; workspaces: Workspace[]; machines: Machine[]; dsh: Record<string, DshWorkspace[] | undefined> };
+/** What the list is drawn from. */
+export type AtData = { list: Session[]; here: string; workspaces: Workspace[]; machines: Machine[] };
 
 /** Places q finds: names that start with it first, then names, then paths that have it; as they were
  *  given in each. */
@@ -100,7 +100,6 @@ export function atSections(d: AtData, q: string): AtSection[] {
       rows.push({ p: { machine: m.id, path, name }, hint: nativeAt(m, path) });
     };
     for (const w of d.workspaces) if (w.path.startsWith(pre) && shown.has(w.path)) add(w.path.slice(pre.length), w.name);
-    for (const x of d.dsh[m.id] ?? []) add(x.path, d.workspaces.find((w) => w.path === pre + x.path)?.name || x.title || baseName(x.path));
     const found = rankPlaces(rows, q);
     if (!found.length) continue;
     const off = !m.online;

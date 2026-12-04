@@ -34,11 +34,12 @@ import { modeName } from "./modes";
 import { Pills } from "./pills";
 import { PublicField, usePublic } from "./publicaccess";
 import { RoleFace, RoleLine, useRoles } from "./roles";
-import { NewRoleFold, placeOf, RoleFold } from "./rolespage";
+import { NewRoleFold, RoleFold } from "./rolespage";
+import { HERE as ASKED_HERE } from "./chat/choices";
 import { Field, SureFoot, Unfold } from "./rows";
-import { MachineQuota } from "./chat/meters";
+import { AccountsQuota } from "./chat/meters";
 import { ahead, useAhead } from "./prefetch";
-import { quotaAt, useQuota, useRefreshAt } from "./quota";
+import { quotaRead, useQuota, useRefreshQuota } from "./quota";
 import { type ManageTab } from "./route";
 import { showSecret, useSecret } from "./secrets";
 import { useConfirms } from "./store";
@@ -379,18 +380,15 @@ function NeedDetail({ c }: { c: Need }) {
   );
 }
 
-/** An app or a computer asking to join: its code to check against the one it shows, the agents
- *  it brings (one turned off is off there from the start); 拒绝 or 允许 at the foot. The TOKEN goes
- *  to it, never here. */
+/** An app or a computer asking to join: its code to check against the one it shows; 拒绝 or 允许
+ *  at the foot. The TOKEN goes to it, never here. */
 function PairDetail({ c }: { c: Need }) {
   const m = c.pair;
-  const carried = m?.agents?.map((a) => a.agent) ?? [];
-  const [off, setOff] = useState<string[]>([]);
   const [busy, setBusy] = useState<"" | "allow" | "deny">("");
   const answer = async (allow: boolean) => {
     setBusy(allow ? "allow" : "deny");
     try {
-      const r = await api.answerConfirm(c.id, allow, allow && off.length ? { agentsOff: off } : undefined);
+      const r = await api.answerConfirm(c.id, allow);
       if (r.state === "failed") toast(t("err.confirm"), { error: true, description: r.error });
       else toast(allow ? t("confirm.pairDone", { name: r.name ?? c.name ?? "" }) : t("toast.denied"));
     } catch (e) {
@@ -399,7 +397,6 @@ function PairDetail({ c }: { c: Need }) {
       setBusy("");
     }
   };
-  const flip = (list: string[], set: (v: string[]) => void, a: string) => set(list.includes(a) ? list.filter((x) => x !== a) : [...list, a]);
   return (
     <div className="flex flex-col">
       <Head
@@ -425,15 +422,6 @@ function PairDetail({ c }: { c: Need }) {
         )}
         {!m?.os && <BotWarning here={!!m?.hostHome} className="pb-2" />}
       </Block>
-      {carried.length > 0 && (
-        <Block title={t("manage.carried")}>
-          <AgentLines>
-            {carried.map((a) => (
-              <AgentLine key={a} a={a} on={!off.includes(a)} onChange={() => flip(off, setOff, a)} />
-            ))}
-          </AgentLines>
-        </Block>
-      )}
       <div className="flex justify-end gap-2 pt-3">
         <SecondKey disabled={!!busy} onClick={() => void answer(false)}>
           {t("ask.deny")}
@@ -580,15 +568,14 @@ function JoinedState({ j }: { j: Joined }) {
 // --- agents as lines ---
 
 /** An agent as a line of its own (kumo, 2026-11-27: side by side there was no room for more):
- *  its mark and name, faint when off; its switch at the right, or the state as words. */
-function AgentLine({ a, on, onChange }: { a: string; on: boolean; onChange?: (on: boolean) => void }) {
+ *  its mark and name. */
+function AgentLine({ a }: { a: string }) {
   return (
     <span className="flex h-9 items-center gap-2 pointer-coarse:h-11">
-      <span className={cn("grid transition-[opacity,filter] duration-(--dur-2)", !on && "opacity-35 grayscale")}>
+      <span className="grid">
         <Logo agent={a as Agent} size={15} />
       </span>
-      <span className={cn("min-w-0 flex-1 truncate transition-colors duration-(--dur-2)", on ? "text-ink" : "text-ink-3")}>{agentName(a as Agent)}</span>
-      {onChange ? <Switch label={agentName(a as Agent)} on={on} onChange={onChange} /> : <span className={cn("text-xs", on ? "text-ink-2" : "text-ink-4")}>{on ? t("manage.on") : t("manage.off")}</span>}
+      <span className="min-w-0 flex-1 truncate text-ink">{agentName(a as Agent)}</span>
     </span>
   );
 }
@@ -1163,9 +1150,11 @@ function ComputerRows({ computers, open }: { computers: App[]; open: (id: string
   return computers.map((a) => <ComputerRow key={a.id} a={a} open={open} />);
 }
 
-/** A computer's row: pointed at or pressed, its quota read again for its detail (useRefreshAt). */
+/** A computer's row. Iridium's: pointed at or pressed, its quota read again for its detail
+ *  (useRefreshQuota). */
 function ComputerRow({ a, open }: { a: App; open: (id: string) => void }) {
-  const refresh = useRefreshAt(a.host ? "" : a.id, a.computer?.agents);
+  const refreshQuota = useRefreshQuota(a.computer?.agents);
+  const refresh = () => a.host && refreshQuota();
   return (
     <ItemRow
       id={`computer:${a.id}`}
@@ -1215,11 +1204,10 @@ function ComputerDetail({ a, want = "" }: { a: App; want?: string }) {
     );
   const m = a.computer;
   const may = !a.host && !!m?.grant && a.online;
-  // Its accounts' quota (kumo, 2026-12-04): what was read there, read again as it opens.
-  const machine = a.host ? "" : a.id;
-  const quota = quotaAt(useQuota(), machine).length > 0;
-  const refresh = useRefreshAt(machine, m?.agents);
-  useEffect(() => void refresh(), [machine]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Iridium's accounts' quota (kumo, 2026-12-04): what was read, read again as it opens.
+  const quota = quotaRead(useQuota()).length > 0 && !!a.host;
+  const refresh = useRefreshQuota(m?.agents);
+  useEffect(() => void (a.host && refresh()), [a.id]); // eslint-disable-line react-hooks/exhaustive-deps
   return (
     <div className="flex flex-1 flex-col">
       <Head
@@ -1259,7 +1247,7 @@ function ComputerDetail({ a, want = "" }: { a: App; want?: string }) {
         {m && m.agents.length > 0 && (
           <AgentLines>
             {m.agents.map((x) => (
-              <AgentLine key={x.agent} a={x.agent} on={!x.off} />
+              <AgentLine key={x.agent} a={x.agent} />
             ))}
           </AgentLines>
         )}
@@ -1280,12 +1268,12 @@ function ComputerDetail({ a, want = "" }: { a: App; want?: string }) {
         )}
         {folders && m && <OpenFolder a={a} m={m} grant={grant} done={() => setFolders(false)} />}
       </Block>
-      {/* Read there for the first time as it opens: slides open, pushing nothing at once. */}
+      {/* Read for the first time as it opens: slides open, pushing nothing at once. */}
       <div className={cn("grid transition-[grid-template-rows,opacity] duration-(--dur-3) ease-(--ease-out)", quota ? "grid-rows-[1fr] border-b border-edge" : "grid-rows-[0fr] opacity-0")}>
         <div className="min-h-0 overflow-hidden">
           <section className="flex flex-col py-2">
             <span className="pt-1 text-[11px] leading-4 text-ink-4">{t("quota.title")}</span>
-            <MachineQuota machine={machine} className="px-2 pt-2 pb-1" />
+            {a.host && <AccountsQuota className="px-2 pt-2 pb-1" />}
           </section>
         </div>
       </div>
@@ -1358,7 +1346,8 @@ function AgentDetail({ a, computers }: { a: Agent; computers: App[] }) {
   const s = useSettings().data;
   const qc = useQueryClient();
   const host = computers.find((c) => c.host)?.computer?.agents.find((x) => x.agent === a);
-  const there = computers.filter((c) => c.computer?.agents.some((x) => x.agent === a));
+  // Iridium's computer alone has agents (kumo, 2026-12-04).
+  const there = computers.filter((c) => c.host && c.computer?.agents.some((x) => x.agent === a));
   const mode = s?.modes?.[a] ?? "";
   const setMode = (v: string) =>
     void api.putSettings({ modes: { [a]: v } }).then(
@@ -1395,7 +1384,6 @@ function AgentDetail({ a, computers }: { a: Agent; computers: App[] }) {
                 {!c.host && <Seen online={c.online} at={Math.max(c.computer?.seenAt ?? 0, c.lastSeenAt ?? 0)} />}
                 {x.version && <span>{x.version}</span>}
                 <span>{osName(c.computer)}</span>
-                <span className={cn("w-4 shrink-0 text-right", x.off ? "text-ink-4" : "text-ink-2")}>{x.off ? t("manage.off") : t("manage.on")}</span>
               </>
             );
             if (!foldable) return <FoldRow key={c.id} id={c.id} face={<ComputerFace a={c} size={FACE} />} name={<span className={cn(!c.host && !c.online && "text-ink-3")}>{c.host ? "Iridium" : c.name}</span>} line={line} />;
@@ -1410,7 +1398,7 @@ function AgentDetail({ a, computers }: { a: Agent; computers: App[] }) {
                   onClick={() => setComp(comp === c.id ? "" : c.id)}
                 />
                 <Unfold open={comp === c.id}>
-                  <AgentComputerFold computer={c} agent={a} info={x} />
+                  <AgentComputerFold agent={a} info={x} />
                 </Unfold>
               </div>
             );
@@ -1420,7 +1408,7 @@ function AgentDetail({ a, computers }: { a: Agent; computers: App[] }) {
       <Block title={t("manage.roles")}>
           {roles.map((r) => (
             <div key={r.id} className="flex flex-col">
-              <FoldRow id={r.id} face={<RoleFace role={r} size={FACE} />} name={r.name} line={<RoleLine role={r} at={placeOf(r)} className="truncate" />} open={role === r.id} onClick={() => setRole(role === r.id ? "" : r.id)} />
+              <FoldRow id={r.id} face={<RoleFace role={r} size={FACE} />} name={r.name} line={<RoleLine role={r} at={ASKED_HERE} className="truncate" />} open={role === r.id} onClick={() => setRole(role === r.id ? "" : r.id)} />
               <Unfold open={role === r.id}>
                 <RoleFold role={r} gone={() => setRole("")} />
               </Unfold>
@@ -1437,10 +1425,10 @@ function AgentDetail({ a, computers }: { a: Agent; computers: App[] }) {
   );
 }
 
-/** Per-computer agent settings unfolded under a computer row in AgentDetail: "sync new sessions"
- *  toggle (bidirectional with the host app) and, only when the local host app is neither connected
- *  nor auto-discovered, the manual install path fallback. */
-function AgentComputerFold({ computer, agent, info }: { computer: App; agent: Agent; info: ExecAgent }) {
+/** An agent's settings at Iridium's computer, unfolded under its row in AgentDetail: "sync new
+ *  sessions" toggle (bidirectional with the host app) and, only when the local host app is neither
+ *  connected nor auto-discovered, the manual install path fallback. */
+function AgentComputerFold({ agent, info }: { agent: Agent; info: ExecAgent }) {
   const qc = useQueryClient();
   const [syncOn, setSyncOn] = useState(!!info.sync);
   const [savingSync, setSavingSync] = useState(false);
@@ -1463,7 +1451,7 @@ function AgentComputerFold({ computer, agent, info }: { computer: App; agent: Ag
     setSyncOn(next);
     setSavingSync(true);
     try {
-      const got = await api.putAgentConfig(computer.id, agent, { sync: next });
+      const got = await api.putAgentConfig(agent, { sync: next });
       if (got.sync !== undefined) setSyncOn(got.sync);
       void qc.invalidateQueries({ queryKey: ["apps"] });
     } catch (e) {
@@ -1479,7 +1467,7 @@ function AgentComputerFold({ computer, agent, info }: { computer: App; agent: Ag
     if (!dirty || savingPath) return;
     setSavingPath(true);
     try {
-      const got = await api.putAgentConfig(computer.id, agent, { path: pathVal.trim() });
+      const got = await api.putAgentConfig(agent, { path: pathVal.trim() });
       setPathVal(got.path ?? "");
       void qc.invalidateQueries({ queryKey: ["apps"] });
       toast(t("manage.saved"));
@@ -1499,12 +1487,12 @@ function AgentComputerFold({ computer, agent, info }: { computer: App; agent: Ag
       )}
       {info.pathNeeded && (
         <div className="flex flex-col gap-1.5 py-2 sm:flex-row sm:items-center sm:gap-3">
-          <label htmlFor={`path-${computer.id}-${agent}`} className="shrink-0 text-sm whitespace-nowrap">
+          <label htmlFor={`path-${agent}`} className="shrink-0 text-sm whitespace-nowrap">
             {t("manage.desktopPath")}
           </label>
           <div className="flex min-w-0 flex-1 items-center gap-1.5 sm:justify-end">
             <input
-              id={`path-${computer.id}-${agent}`}
+              id={`path-${agent}`}
               type="text"
               value={pathVal}
               disabled={savingPath}

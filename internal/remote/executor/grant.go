@@ -159,7 +159,6 @@ func (e *Executor) grant(ctx context.Context, p wire.GrantParams) (any, error) {
 const (
 	ItemShell  = "shell"  // command lines
 	ItemFolder = "folder" // a folder more (Value)
-	ItemAgent  = "agent"  // an agent turned off, to start (Value, its name)
 )
 
 // Item is one thing a request from the Iridium asks for.
@@ -175,8 +174,6 @@ func (it Item) String() string {
 		return "开启命令行"
 	case ItemFolder:
 		return "访问 " + it.Value
-	case ItemAgent:
-		return "启动 " + it.Value
 	}
 	return it.Kind
 }
@@ -222,15 +219,8 @@ func (e *Executor) widened() {
 	}
 	e.mu.Lock()
 	shell, roots := e.shell, slices.Clone(e.roots)
-	var off []string
-	for a, o := range e.off {
-		if o {
-			off = append(off, a)
-		}
-	}
 	e.mu.Unlock()
-	slices.Sort(off)
-	e.o.Widened(shell, roots, off)
+	e.o.Widened(shell, roots)
 }
 
 // ask asks the person at its terminal q, one question at a time: no one there (Options.Ask nil),

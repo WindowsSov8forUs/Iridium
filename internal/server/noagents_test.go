@@ -13,7 +13,6 @@ import (
 	"github.com/kumoSleeping/iridium/internal/config"
 	"github.com/kumoSleeping/iridium/internal/remote"
 	"github.com/kumoSleeping/iridium/internal/remote/executor"
-	"github.com/kumoSleeping/iridium/internal/remote/wire"
 )
 
 // A computer pairs: the agents it says it has are not taken (kumo, 2026-12-04: an agent is its
@@ -78,10 +77,9 @@ func TestComputerCarriesNoAgents(t *testing.T) {
 		t.Fatalf("the bot a guest: %d %+v", code, bot)
 	}
 
-	// An executor connects saying it has dsh: not taken, none listed.
+	// An executor connects: no agents listed at it.
 	app := l.newApp("box")
-	exe, err := executor.New(executor.Options{URL: "ws" + strings.TrimPrefix(l.base, "http") + "/v1/internal/exec", Token: app.Token, State: t.TempDir(), Logf: t.Logf,
-		Agents: []wire.AgentInfo{{Agent: "dsh", Version: "0.2.2", Argv: []string{"node", "bin.js"}}}})
+	exe, err := executor.New(executor.Options{URL: "ws" + strings.TrimPrefix(l.base, "http") + "/v1/internal/exec", Token: app.Token, State: t.TempDir(), Logf: t.Logf})
 	if err != nil {
 		t.Fatal(err)
 	}

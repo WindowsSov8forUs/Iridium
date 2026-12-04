@@ -84,8 +84,8 @@ func TestImageFromAttachments(t *testing.T) {
 			t.Errorf("%v %q: done %v %v", tc.r.Agent, tc.handle, done, err)
 		}
 	}
-	if _, done, err := c.Image(ctx, harness.Ref{Agent: api.AgentDsh, Machine: "m1"}, gone); !done || !errors.Is(err, harness.ErrOffline) {
-		t.Errorf("at a machine not connected: %v %v", done, err)
+	if _, done, err := c.Image(ctx, harness.Ref{Agent: api.AgentDsh, Machine: "m1"}, gone); !done || !errors.Is(err, harness.ErrGone) {
+		t.Errorf("of a session that ran at another computer: %v %v", done, err)
 	}
 }
 

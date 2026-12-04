@@ -21,7 +21,6 @@ import (
 	"github.com/kumoSleeping/iridium/internal/config"
 	"github.com/kumoSleeping/iridium/internal/remote"
 	"github.com/kumoSleeping/iridium/internal/remote/executor"
-	"github.com/kumoSleeping/iridium/internal/remote/wire"
 )
 
 // public sends a request by the public host with no login (or with a TOKEN).
@@ -210,9 +209,8 @@ func TestExecPair(t *testing.T) {
 		t.Fatal("the computer's TOKEN opens Satori's events")
 	}
 
-	// It connects: listed with the agents Iridium runs there, online; gone, still listed, away.
-	exe, err := executor.New(executor.Options{URL: "ws" + strings.TrimPrefix(l.base, "http") + "/v1/internal/exec", Token: st.Token, State: t.TempDir(), Logf: t.Logf,
-		Agents: []wire.AgentInfo{{Agent: "dsh", Version: "0.2.2", Argv: []string{"node", "bin.js"}}, {Agent: "claude", Version: "2.1.318", Argv: []string{"claude"}}, {Agent: "nope", Version: "1"}}})
+	// It connects: listed, online; gone, still listed, away.
+	exe, err := executor.New(executor.Options{URL: "ws" + strings.TrimPrefix(l.base, "http") + "/v1/internal/exec", Token: st.Token, State: t.TempDir(), Logf: t.Logf})
 	if err != nil {
 		t.Fatal(err)
 	}

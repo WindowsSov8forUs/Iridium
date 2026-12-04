@@ -4,6 +4,8 @@
 
 另一台机器（Windows、Mac、Linux）跑一个**执行端**：替这边启动 agent 进程、转发它的输入输出、读写文件。会话还是这边托管，网页、驱动、记录解析、卡片全部照旧。第一个实现是 dsh 插件 `dsh-remote-iridium`（2026-11-08 定）；第二个是 Iridium 二进制自己的 `ir join <地址>`（Linux、Mac）；第三个是单独的小程序 `ir-computer <地址>`（Windows、Mac、Linux，2026-11-13），2026-11-22 起由 `ir` 本身取代（`ir start --no-server --join <地址>`，见“安装”）。不做节点：别的机器都以执行端接入，见 `plan.md`“别的机器”（用户，2026-11-08）。
 
+**2026-12-04 起（kumo）**：agent 只由它所在那台机器上的 Iridium 驱动。接入的电脑只有文件和命令行：握手里报的 agent 不收，能力只留 `run`、`grant`、分块写，它发来的事件（`desktop.*`、`session.attach`）不处理（`internal/remote/hub.go`）。下面讲在那边跑 agent 的部分（镜像、进程、问模型、远端工作区、远端 DSH、挂元素、通道、远端的 ir）现在只用于本机的门（`ServeLocal`：这台电脑上的 DSH Desktop 用执行端协议接进来），别的电脑上不再发生。以前在别的电脑上跑过的会话照旧列着、能读，不能再启动；别的 Iridium 上的 agent 经 Link 用（`docs/link.md`）。
+
 执行端不懂会话、历史、审批，也不懂 agent 的协议：会话归这边托管，agent 的协议由这边现有的驱动讲。这边断开时，那边的回合照样跑完；断开期间不能发话、不能答审批。
 
 ## 镜像
@@ -155,12 +157,12 @@ agent 的 `ir sh`：每条命令一个新进程，不经托管进程，不写文
 ## 机器并进应用（0.2，2026-11-11）
 
 - 没有单独的“机器”：执行端就是一个带 Agent 的应用，`GET /v1/internal/apps` 里它的 `computer` 是最后一次 `hello` 报的情况加上在线、延迟。
-- 报上来的 agent 默认都开；应用详情的“带的 agent”里逐个开关（`PUT /v1/internal/apps/{id}/agents`），关掉的不在那里启动，也不在新会话里列。只做命令行的电脑：agent 全关、`shell` 开。
+- 接入的电脑不带 agent（kumo，2026-12-04）：握手里报的不收，`computer.agents` 只有 Iridium 这台有；逐个开关（`PUT /v1/internal/apps/{id}/agents`）和 `--agents` 都删了。
 - 电脑与应用分组列出（2026-11-13）：配对申请带 `os` 的为电脑（`type` 固定为 `computer`），其余为应用。连接按 hello 的 `machineId` 归入电脑：同一台电脑的其余连接带最早配对的那条的应用 ID（`computer.under`，主机上的带 `local`），列表据此把它们排在一起，平铺不分层级。`machineId` 存于 `machines.info`，不新增表。
 
 ## 网页（用户，2026-11-08）
 
-- 不做“添加 harness”：执行端连上就自动出现，终端列表里是一个 Bot，新会话的 agent 里多出它带的 agent。
+- 不做“添加 harness”：执行端连上就自动出现，终端列表里是一个 Bot。
 - 新会话选 agent：别的机器上的 agent 在 logo 右下角带那个 Bot 的头像（插件上传，默认按系统），旁边写机器名，以区分本机和多台机器；没连上的画淡，点了提示“未连接”。
 - 会话列表（用户，2026-11-10）：远端组名后带那个头像，组里会话不再带；不在远端组里的远端会话（挂在拉起者下面的）logo 右下角一朵云、名字后面带头像，头像按字形中线对齐。断开时状态灯显示“已断开”。
 
@@ -276,8 +278,7 @@ agent 的 `ir sh`：每条命令一个新进程，不经托管进程，不写文
 - 分组（用户，2026-11-08；2026-11-10 改）：Desktop 里不在任何工作区的会话（它的“未分组”）不归组（`workspace` 0，`loose`），不列，除非人开的或挂在拉起者下面；以前自动放进组的留在原组。读不到工作区登记表时照文件夹分组。执行端重新配对换了机器 ID，自动归到旧 ID 分组的会话改归新 ID 的分组。
 - 不同步（用户，2026-11-08）：插件在 dsh 设置里有自己的一页“Iridium”（`settings.section`，不在“插件”里；dsh web 和 DSH Desktop 共用这套设置外壳），上面是地址，下面每个工作区一个开关“同步到 Iridium”，最后一行是“未分组”（不在任何工作区里的会话，多是一次性的对话）。关掉的工作区按文件夹记在插件配置的 `unsynced`，未分组记在 `ungrouped: false`，随 `held.list` 报给这边（`unsynced`、`unsyncedUngrouped`）；这些会话（连同它们的子 agent）不列出，新会话的工作区列表里也没有，改了几秒内生效。只是这边不列，执行端照样能读那些文件。
 - 隐藏：撤了（2026-11-10）：组列不列由里面有没有人开的会话定，组的 `hidden`（库、`PATCH`）删掉。
-- 同步（用户，2026-11-09）：远端组右键菜单的“同步 DSH”（那台机器装了 dsh 才有，`POST /v1/internal/computers/{id}/dsh/sync`）立刻重读那台机器：工作区和会话（不等 30 秒的扫描）、模型和供应商（带 Desktop 此刻的设置重新探测，不用 3 分钟的缓存）、预设；那台机器的会话随即刷新。在跑的 agent 用的还是启动时的，下次启动才换。
-- 新会话：目录选择器在装了 dsh 的远端机器上，最上面列它的工作区（`GET /v1/internal/computers/{id}/dsh/workspaces`），每行名字、路径、会话数，点一下就在那里开（2026-11-10，见“远端工作区”）。
+- 同步（用户，2026-11-09）：远端组右键菜单的“同步 DSH”（那台机器装了 dsh 才有；2026-12-04 起接口已删）立刻重读那台机器：工作区和会话（不等 30 秒的扫描）、模型和供应商（带 Desktop 此刻的设置重新探测，不用 3 分钟的缓存）、预设；那台机器的会话随即刷新。在跑的 agent 用的还是启动时的，下次启动才换。
 - 插件在 Desktop 进程里用 dsh 自己的服务：`sessions.list()`、`agents.get()`、`sessionController.selectModel`（插件的 `held.js`），`workspaceRegistry` 的 `resolveByPath`、`create`、`attachSession`。`ir` 的接入没有 `held.list`：不显示 Desktop 里开着的。
 
 ## 挂元素（2026-11-11）

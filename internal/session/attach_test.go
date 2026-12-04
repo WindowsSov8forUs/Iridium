@@ -18,19 +18,19 @@ import (
 	"github.com/kumoSleeping/iridium/internal/remote/wire"
 )
 
-// An executor's plugin attaches to a session at its machine (session.attach): shown with the
-// session, replaced, taken away; a press of a button in it goes back to it (session.button, the
+// The plugin of an agent's host on this computer attaches to a session of it (session.attach):
+// shown with the session, replaced, taken away; a press of a button in it goes back to it (session.button, the
 // agent's own id), and what it attached goes when it does. One at another machine's session, or a
 // place of no shape, is let be; an app's is the caller's to tell.
 func TestAttach(t *testing.T) {
 	t.Parallel()
 	const id = "dddddddd-dddd-4ddd-8ddd-dddddddddddd"
-	hub := &remote.Hub{Logf: t.Logf}
+	hub := &remote.Hub{Logf: t.Logf, Self: "this-pc"}
 	r := newRig(t, func(_ *config.Config, o *Options) {
 		o.Remote = hub
-		o.Discovery = &heldFinder{desktopFinder: desktopFinder{id: id}}
+		o.Discovery = &heldFinder{desktopFinder: desktopFinder{id: id, here: true}}
 	})
-	x := startHolder(t, hub, []string{wire.CapAttach})
+	x := startHolderAs(t, hub, []string{wire.CapAttach}, "this-pc")
 	attach := func(session, place string, content any) {
 		t.Helper()
 		b, _ := json.Marshal(content)

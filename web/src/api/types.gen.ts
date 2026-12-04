@@ -382,12 +382,6 @@ export interface Quota {
 export interface AgentQuota {
   agent: Agent;
   account?: string; // the login the agent reports (Claude: e-mail)
-  /**
-   * Machine: the executor whose login they are (its terminal ID; docs/exec.md), empty for this
-   * machine's. A session at another machine runs under that machine's login, which may be another
-   * account, and Codex reports none: its windows are that machine's, not shared with this one's.
-   */
-  machine?: string;
   plan?: string; // Claude: subscriptionType
   windows: QuotaWindow[];
   balance?: Balance[]; // dsh: the DeepSeek account's money, by currency
@@ -586,8 +580,9 @@ export interface NewSession {
    */
   caller?: string;
   /**
-   * Machine: the executor to run it at (a terminal ID or name; docs/exec.md); empty: here. Cwd
-   * is then a path there.
+   * Machine: the computer the folder of a channel with no agent is at (a terminal ID or name;
+   * docs/exec.md); empty, or "host": here. Cwd is then a path there. With an agent: refused,
+   * agents run on Iridium's own computer.
    */
   machine?: string;
   /**
@@ -895,8 +890,8 @@ export interface Computer {
   home: string;
   sep: string;
   /**
-   * Agents: those Iridium runs there, as it reported them; Off, turned off in its app's page
-   * (PUT /v1/internal/apps/{id}/agents): not started there, not offered for new sessions.
+   * Agents: those Iridium runs there: the host's own. Another computer's are its own
+   * Iridium's, none here (kumo, 2026-12-04).
    */
   agents: ExecAgent[];
   seenAt: number /* int64 */; // when it last connected (ms)
@@ -938,13 +933,6 @@ export interface Computer {
  * TypeComputer is the type of an app that paired as a computer (PairRequest.OS said).
  */
 export const TypeComputer = "computer";
-/**
- * AppAgents is PUT /v1/internal/apps/{id}/agents: the agents an app carries that are turned off there.
- * Any it reports later is on till turned off.
- */
-export interface AppAgents {
-  off: string[];
-}
 /**
  * Login is a login of an app as listed: ir_web's, a browser with a passkey; another app's, as it
  * spoke (Satori-User-ID), waiting till approved (ApprovedAt 0). No secrets.
@@ -1395,10 +1383,6 @@ export interface NeedAnswer {
    */
   name?: string;
   /**
-   * AgentsOff: app_join, the agents it carries (Need.Pair's) turned off there from the start.
-   */
-  agentsOff?: string[];
-  /**
    * Guest, Channels: invite, the login it makes (Guest not said: a guest, with Need.Channels).
    */
   guest?: boolean;
@@ -1418,7 +1402,7 @@ export interface PairRequest {
   os?: string; // windows | darwin | linux
   arch?: string;
   program?: string;
-  agents?: ExecAgent[];
+  agents?: ExecAgent[]; // said by one from before 2026-12-04: not taken
   shell?: boolean;
   noShell?: boolean;
   agentShell?: boolean;
@@ -1462,7 +1446,6 @@ export interface PairLogin {
 export interface ExecAgent {
   agent: string;
   version?: string;
-  off?: boolean;
   sync?: boolean;
   pathNeeded?: boolean;
   path?: string;
@@ -1494,18 +1477,6 @@ export interface ExternalSession {
   title?: string;
   updatedAt?: number /* int64 */;
   archived?: boolean;
-}
-/**
- * DshWorkspace is a folder a new dsh session at a machine may open in (GET
- * /v1/internal/machines/{id}/dsh/workspaces): one of dsh's workspaces there, as DSH Desktop's sidebar
- * has them, else a folder its sessions were in. Path is '/'-separated, as GET /v1/internal/folders gives.
- * Sessions: how many of its sessions Iridium lists (not archived, not kept from it), subagents aside.
- */
-export interface DshWorkspace {
-  title: string;
-  path: string;
-  updatedAt?: number /* int64 */; // ms
-  sessions: number /* int */;
 }
 /**
  * Pairing answers a pairing request: the code to show, and the request to ask after.
@@ -1741,10 +1712,12 @@ export interface ChannelMembers {
 }
 /**
  * NewMember adds an agent to a channel: Session, a session there is; else a new session of
- * Agent (Model, Mode, Effort, Preset as NewSession's) started in Cwd at Machine (none: the
- * channel's folder; Machine "host": here), listed there as any session. Machine another computer
- * than the channel's and no Cwd: that computer's scratch folder (~/Iridium, made if not there). Nick: what it is called by ("": the one it
- * has, else one made); On: what wakes it beside what names it (none: nothing).
+ * Agent (Model, Mode, Effort, Preset as NewSession's) started in Cwd (none: the channel's
+ * folder), listed there as any session. Machine "host": here, in Iridium's scratch folder
+ * (~/Iridium, made if not there) when no Cwd is said, which a channel whose folder is at another
+ * computer needs; another computer: refused (an agent runs on Iridium's own computer; kumo,
+ * 2026-12-04). Nick: what it is called by ("": the one it has, else one made); On: what wakes it
+ * beside what names it (none: nothing).
  */
 export interface NewMember {
   session?: string;
@@ -2716,7 +2689,7 @@ export interface MemberCard extends Profile {
 }
 /**
  * Role is an agent kept to start sessions as: its name (the nick its sessions take), what it
- * runs (Agent, its default Model and dsh's Preset, at Machine), its card (Persona, Avatar as
+ * runs (Agent, its default Model and dsh's Preset), its card (Persona, Avatar as
  * Profile's; no intro: what it does each of its sessions writes, otae, 2026-11-23). ModelName: the model as shown. No effort and no mode: they are the
  * task's, chosen as a session starts (otae, 2026-11-21).
  */
@@ -2727,7 +2700,6 @@ export interface Role {
   model?: string;
   modelName?: string;
   preset?: string;
-  machine?: string;
   persona?: string;
   avatar?: string;
   memories?: number /* int */;
@@ -3143,12 +3115,11 @@ export interface UsageWho {
   named?: boolean; // the host with a name and face of its own (Me.Named)
 }
 /**
- * QuotaRefresh is POST /v1/internal/quota/refresh: read agent Agent's quota at Machine (an
- * executor's ID or name; "": this computer) now, for one looking at it; the answer is Quota.
+ * QuotaRefresh is POST /v1/internal/quota/refresh: read agent Agent's quota now, for one looking
+ * at it; the answer is Quota.
  */
 export interface QuotaRefresh {
   agent: Agent;
-  machine?: string;
 }
 /**
  * UsageMove is POST /v1/internal/usage/reassign: the usage counted to one of From (an app's or a

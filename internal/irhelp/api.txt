@@ -149,9 +149,7 @@ DELETE internal/shell/{run} - -> {ok}  stop a command line
 # groups and folders
 GET internal/folders?path&machine - -> Folders  subfolders (home by default)  view=path,parent,folders
 POST internal/folders {path, name, machine?} -> {path}  make a folder
-GET internal/computers/{id}/{agent}/workspaces - -> DshWorkspace[]  agent workspaces at that computer  view=title,path,sessions
-POST internal/computers/{id}/{agent}/sync - -> {ok}  re-read the agent at that computer
-PUT internal/computers/{id}/{agent}/config {sync?, path?} -> ComputerAgentState  set per-computer agent settings (sync new sessions, host manual path)
+PUT internal/computers/local/{agent}/config {sync?, path?} -> ComputerAgentState  an agent's settings on Iridium's own computer (sync new sessions, manual path)
 GET internal/external/sessions?q&limit - -> ExternalSession[]  search unsynced sessions in external host apps on demand
 POST internal/external/adopt {id, agent, machine?, cwd?, title?, updatedAt?, archived?} -> {id, ok}  adopt an unsynced external session into Iridium
 
@@ -199,7 +197,6 @@ PUT internal/me/profile {name?, avatar?, removeAvatar?} -> EndpointInfo  own nam
 PUT internal/me/device {device} -> {device}  own device: computer|laptop|phone|none
 PUT internal/apps/{id}/profile {name?, avatar?, removeAvatar?} -> EndpointInfo  an app's name, avatar; not a guest (a computer's: its owner too)
 PUT internal/apps/{id}/device {device} -> {device}  a browser's or the host's device (an app has none); not a guest
-PUT internal/apps/{id}/agents {off} -> {off}  agents turned off at an app's computer; person only
 PUT internal/apps/{id}/owner {login?, clear?} -> {ok}  whose computer it is: login (a login of ir_web, id or name), else the caller's own; clear: nobody's; person only (a guest: its own computer, to nobody)
 GET internal/joined - -> Joined[]  this computer as a computer of other Iridiums: each one's address, whether connected, else what its join last said (配对码 ABC-DEF: a person there checks it and allows); not a guest  view=host,connected,status
 POST internal/joined {address} -> Joined  join this computer to the Iridium at address, as a computer there (files and command lines for its owner there): it pairs by a card with a code, which a person there allows; an agent gets 202 {need}: --wait for a person here to allow it, then GET internal/joined for the code and the state. A person joins without a card by the line that Iridium's page gives (管理 › 添加电脑)

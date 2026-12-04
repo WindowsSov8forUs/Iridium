@@ -6,8 +6,6 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-
-	"github.com/kumoSleeping/iridium/internal/remote/wire"
 )
 
 // Options are what one start of iridium was given on its command line (docs/app.md "启动参数"):
@@ -23,14 +21,13 @@ type Terms struct {
 	Name    string   // this computer's name there; "": the host name
 	Roots   []string // the only folders served (absolute); none: all
 	NoShell bool     // no command lines
-	Agents  []string // the only agents started; none: all
 	Proxy   bool     // fetch iridium through them (Server.Proxy)
 	Code    string   // a join code to come in by (Server.Code)
 	Card    bool     // no code: pair by a card there (Server.Card)
 }
 
 // ParseTerms makes Terms of the flags' words: addresses normalized, folders made absolute.
-func ParseTerms(addrs []string, name, roots string, noShell bool, agents string) (Terms, error) {
+func ParseTerms(addrs []string, name, roots string, noShell bool) (Terms, error) {
 	t := Terms{Name: name, NoShell: noShell}
 	for _, a := range addrs {
 		n, err := normalize(a)
@@ -50,25 +47,12 @@ func ParseTerms(addrs []string, name, roots string, noShell bool, agents string)
 			t.Roots = append(t.Roots, abs)
 		}
 	}
-	for _, a := range strings.Split(agents, ",") {
-		if a = strings.TrimSpace(a); a != "" {
-			t.Agents = append(t.Agents, a)
-		}
-	}
 	return t, nil
 }
 
 // server is the list's entry for address under these terms, joined.
-func (t Terms) server(address string, agents []wire.AgentInfo) Server {
-	s := Server{URL: address, NoShell: t.NoShell, Roots: t.Roots, Proxy: t.Proxy}
-	if len(t.Agents) > 0 {
-		for _, a := range agents {
-			if !slices.Contains(t.Agents, a.Agent) {
-				s.AgentsOff = append(s.AgentsOff, a.Agent)
-			}
-		}
-	}
-	return s
+func (t Terms) server(address string) Server {
+	return Server{URL: address, NoShell: t.NoShell, Roots: t.Roots, Proxy: t.Proxy}
 }
 
 // RunJoins joins t's Iridiums till ctx ends, with no window (iridium serve --join): a grant one
@@ -80,14 +64,9 @@ func RunJoins(ctx context.Context, t Terms, update bool, logf func(string, ...an
 		return fmt.Errorf("no Iridium to join")
 	}
 	j := &Joins{Terminal: true, Logf: logf, Update: update}
-	for _, a := range t.Agents {
-		if !slices.ContainsFunc(j.Agents(), func(i wire.AgentInfo) bool { return i.Agent == a }) {
-			logf("--agents %s: not found here", a)
-		}
-	}
 	c := Config{Name: t.Name}
 	for _, a := range t.Addrs {
-		c.Servers = append(c.Servers, t.server(a, j.Agents()))
+		c.Servers = append(c.Servers, t.server(a))
 	}
 	j.Record = &Record{Kind: "serve"}
 	j.Sync(c)

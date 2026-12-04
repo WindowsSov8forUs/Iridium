@@ -36,8 +36,8 @@ type Options struct {
 	URL   string // the Iridium: https://host[:port]
 	Name  string
 	Roots []string
-	// Shell: command lines run here, a person's on that Iridium's page and its agents' (ir sh);
-	// else only the agents start here (docs/exec.md). The command line's default (kumo,
+	// Shell: command lines run here, a person's on that Iridium's page and agents' (ir sh); else
+	// none (docs/exec.md). The command line's default (kumo,
 	// 2026-11-18): off with --no-shell.
 	Shell bool
 	// Code: a join code of that Iridium (its page's line, or the desktop app's login there): it
@@ -51,11 +51,10 @@ type Options struct {
 	CardDone func()
 	// Base is where joins keep their state (BaseDir): tokens/<key>, the TOKENs; <key>/, the
 	// executor's own directory.
-	Base   string
-	Agents []wire.AgentInfo
-	HTTP   *http.Client // nil: a client with timeouts
-	Out    io.Writer    // what a person reads
-	Logf   func(string, ...any)
+	Base string
+	HTTP *http.Client // nil: a client with timeouts
+	Out  io.Writer    // what a person reads
+	Logf func(string, ...any)
 	// Bot: pair as an app that is not a computer (ir pair): its name, Type and Program only.
 	Bot     bool
 	Type    string
@@ -69,7 +68,7 @@ type Options struct {
 	// AskEach, Widened: the executor's (executor.Options): a request asked item by item, and
 	// what it allows after one widened it.
 	AskEach func(ctx context.Context, by string, items []executor.Item) []bool
-	Widened func(shell bool, roots, off []string)
+	Widened func(shell bool, roots []string)
 	// Live is told each executor as it is made (one each time it pairs again): the desktop app
 	// sets what its owner allows on it, at once (executor.Set).
 	Live func(*executor.Executor)
@@ -200,9 +199,6 @@ func (o *Options) program() string { return o.prog().Self + " " + version.Versio
 // Run pairs if there is no TOKEN, then runs the executor till ctx ends. A TOKEN the Iridium turns
 // down is forgotten and it pairs again.
 func (o *Options) Run(ctx context.Context) error {
-	if o.Agents == nil {
-		o.Agents = FindAgents(o.Logf)
-	}
 	if err := os.MkdirAll(o.stateDir(), 0o700); err != nil {
 		return err
 	}
@@ -233,7 +229,7 @@ func (o *Options) Run(ctx context.Context) error {
 		var ex *executor.Executor
 		ex, err = executor.New(executor.Options{
 			URL: wsURL(o.URL), Token: tok, State: o.stateDir(), Roots: o.Roots, Deny: []string{o.tokenDir()},
-			Agents: o.Agents, Shell: o.Shell, Program: o.program(), HTTPClient: o.HTTP, Logf: o.logf, IR: selfExe(),
+			Shell: o.Shell, Program: o.program(), HTTPClient: o.HTTP, Logf: o.logf, IR: selfExe(),
 			Connected: func(name string) {
 				up = true
 				o.say("已连接 %s（%s）：关闭此窗口即断开", o.URL, name)
@@ -364,16 +360,9 @@ func (o *Options) pair(ctx context.Context) (string, error) {
 			who.Login = &api.PairLogin{ID: o.Login, Name: o.Login}
 		}
 	} else {
-		if o.Agents == nil {
-			o.Agents = FindAgents(o.Logf)
-		}
-		// Its home and computer, as its hello will say them: with agents, its home is its scope
-		// there unless the person gives another; on that Iridium's own computer, it carries none.
+		// Its home and computer, as its hello will say them.
 		who.Home, _ = os.UserHomeDir()
 		who.MachineID = machineid.Hash()
-		for _, a := range o.Agents {
-			who.Agents = append(who.Agents, api.ExecAgent{Agent: a.Agent, Version: a.Version})
-		}
 	}
 	full := false
 	for {

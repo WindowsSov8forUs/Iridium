@@ -46,8 +46,6 @@ import (
 )
 
 type Server struct {
-	// farCopied: attachments copied ahead to agents at other computers (attach_remote.go).
-	farCopied farCopies
 	// personas: the agents' hosts' personas, kept a while (personas.go).
 	personas      personasCache
 	browserRanges browserRangeLog // recently logged 206 range reads (file_browser.go)
@@ -686,7 +684,6 @@ func (s *Server) sendAs(ctx context.Context, c caller, from, id string, req api.
 	}
 	named := s.names(id, seq, rawText, readerOf(c)) // the logins it names (ats.go)
 	s.noteInput(id, req.ID, by)
-	text = s.farAttachments(ctx, id, id, text) // at another computer: its attachments there
 	input, queued, err := s.m.SendAs(ctx, id, req.ID, held+satori.ForwardWords(text)+s.onText(texts), from, true, images...)
 	if err != nil {
 		s.unnoteInput(req.ID)
@@ -900,7 +897,7 @@ func (s *Server) error(w http.ResponseWriter, err error) {
 		refuse(w, http.StatusUnprocessableEntity, "no_such_session", err.Error())
 	case errors.Is(err, transcript.ErrNoBlock):
 		refuse(w, http.StatusUnprocessableEntity, "no_such_message", err.Error())
-	case errors.Is(err, session.ErrNotLive), errors.Is(err, session.ErrElsewhere), errors.Is(err, session.ErrSubagent):
+	case errors.Is(err, session.ErrNotLive), errors.Is(err, session.ErrElsewhere), errors.Is(err, session.ErrOtherComputer), errors.Is(err, session.ErrSubagent):
 		fail(w, http.StatusConflict, err.Error())
 	case errors.Is(err, context.DeadlineExceeded):
 		fail(w, http.StatusGatewayTimeout, "the agent did not answer in time")

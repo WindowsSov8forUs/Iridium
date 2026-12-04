@@ -3,8 +3,6 @@ package desktop
 import (
 	"fmt"
 	"slices"
-
-	"github.com/kumoSleeping/iridium/internal/join"
 )
 
 // What ir start, ir server and a join (ir computer, the window, this computer's own Iridium) change: the settings the runtime follows (and
@@ -52,18 +50,17 @@ func Needed() bool {
 // Join puts t's Iridiums in the settings, joined under t's terms (this computer's name too, when
 // given).
 func Join(t Terms) error {
-	agents := join.FindAgents(func(string, ...any) {})
 	_, err := updateConfig(func(c *Config) {
 		if t.Name != "" {
 			c.Name = t.Name
 		}
 		for _, a := range t.Addrs {
-			s := t.server(a, agents)
+			s := t.server(a)
 			if c.server(a) == nil {
 				c.Servers = append(c.Servers, Server{URL: a})
 			}
 			e := c.server(a)
-			e.Off, e.NoShell, e.Roots, e.AgentsOff, e.Proxy = false, s.NoShell, s.Roots, s.AgentsOff, s.Proxy
+			e.Off, e.NoShell, e.Roots, e.Proxy = false, s.NoShell, s.Roots, s.Proxy
 			e.Code, e.Card = t.Code, t.Card
 		}
 	})

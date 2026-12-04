@@ -195,29 +195,18 @@ func (s *Server) usageMove(w http.ResponseWriter, r *http.Request) {
 // seesUsageOf: c may ask for channel ch's usage: one who sees the channel.
 func (s *Server) seesUsageOf(c caller, ch string) bool { return s.seesID(c, ch) }
 
-// quotaRefresh is POST /v1/internal/quota/refresh (api.QuotaRefresh): the quota of an agent at a
-// computer read now, for one who opened its bars (kumo, 2026-12-04: they were as old as the last
-// process there); the answer is what GET /v1/internal/quota gives, after it.
+// quotaRefresh is POST /v1/internal/quota/refresh (api.QuotaRefresh): the quota of an agent read
+// now, for one who opened its bars (kumo, 2026-12-04: they were as old as the last process); the
+// answer is what GET /v1/internal/quota gives, after it.
 func (s *Server) quotaRefresh(w http.ResponseWriter, r *http.Request) {
 	var req api.QuotaRefresh
 	if !readJSON(w, r, &req) {
 		return
 	}
-	machine := ""
-	if req.Machine != "" {
-		info, ok := s.gate().Find(req.Machine)
-		if !ok {
-			refuse(w, http.StatusUnprocessableEntity, "no_such_app", "no such app")
-			return
-		}
-		if !info.Host() {
-			machine = info.ID
-		}
-	}
 	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
 	defer cancel()
-	if err := s.m.RefreshQuota(ctx, req.Agent, machine); err != nil && ctx.Err() == nil {
-		s.logf("server: quota of %s at %q: %v", req.Agent, machine, err)
+	if err := s.m.RefreshQuota(ctx, req.Agent); err != nil && ctx.Err() == nil {
+		s.logf("server: quota of %s: %v", req.Agent, err)
 	}
 	reply(w, http.StatusOK, s.m.Quota())
 }

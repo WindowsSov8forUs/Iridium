@@ -10,10 +10,13 @@ import { api } from "../api/client";
 import type { Agent, AgentChoices, Model } from "../api/types.gen";
 import { agentName } from "../ui";
 
-export type At = { channel?: string; machine?: string };
+/** Who asks: one who sees that channel (a guest's way to them); none: one who may ask of any. */
+export type At = { channel?: string };
+/** Asked by no channel. */
+export const HERE: At = {};
 
 // 2: no model called "default" in them (the user, 2026-11-16); what was kept before is not read.
-const keyOf = (agent: Agent, at: At) => `ir:choices2:${agent}:${at.machine ?? ""}:${at.channel ?? ""}`;
+const keyOf = (agent: Agent, at: At) => `ir:choices2:${agent}::${at.channel ?? ""}`;
 /** model's entry among asked's models: by its value, else the id it resolves to; "": the one a
  *  new one given none runs (draftDefault). */
 const entryOf = (asked: AgentChoices, model: string) => (model ? (asked.models.find((x) => x.value === model) ?? asked.models.find((x) => x.resolved === model)) : draftDefault(asked).def);
@@ -27,13 +30,10 @@ export function pickedEffort(asked: AgentChoices | undefined, model: string): st
 }
 
 /** level picked for agent's model (a session's, one added with it): its kind's choices say it at
- *  once; the server keeps it as the session runs it, each computer's apart (#102). at: where it
- *  runs: the choices asked there (by its machine; "" this one), and its channel's; none: every
- *  place's. */
-export function notePicked(qc: QueryClient, agent: Agent, model: string, level: string, at?: At) {
+ *  once, whoever asked them; the server keeps it as the session runs it. */
+export function notePicked(qc: QueryClient, agent: Agent, model: string, level: string) {
   if (!level) return;
-  const there = (key: readonly unknown[]) => !at || key[3] === (at.machine ?? "") || (!!at.channel && key[2] === at.channel);
-  qc.setQueriesData<AgentChoices>({ queryKey: ["agent-choices", agent], predicate: (q) => there(q.queryKey) }, (old) => {
+  qc.setQueriesData<AgentChoices>({ queryKey: ["agent-choices", agent] }, (old) => {
     const m = old && entryOf(old, model);
     return old && m && old.picked?.[m.value] !== level ? { ...old, picked: { ...old.picked, [m.value]: level } } : old;
   });
@@ -63,7 +63,7 @@ function stored(agent: Agent, at: At): AgentChoices | undefined {
 /** The query of agent's choices at at: answered at once with what was kept here, then fresh.
  *  probe: its fetch asks the agent there when nothing is known (intendChoices alone). */
 export const choicesQ = (agent: Agent, at: At, probe = false) => ({
-  queryKey: ["agent-choices", agent, at.channel ?? "", at.machine ?? ""],
+  queryKey: ["agent-choices", agent, at.channel ?? ""],
   queryFn: async () => {
     const got = await api.agentChoices(agent, at, probe);
     try {
@@ -75,8 +75,8 @@ export const choicesQ = (agent: Agent, at: At, probe = false) => ({
   },
   initialData: () => stored(agent, at),
   initialDataUpdatedAt: 0,
-  // None known yet (kumo, 2026-12-01: the agent at another computer is asked for them the first
-  // time, which takes a while): asked again at each look till they are.
+  // None known yet (kumo, 2026-12-01: the agent is asked for them the first time, which takes a
+  // while): asked again at each look till they are.
   staleTime: (q: Query<AgentChoices>) => (q.state.data?.models.length ? 60_000 : 0),
 });
 
@@ -86,10 +86,9 @@ export function prefetchChoices(qc: QueryClient, kinds: Agent[], at: At) {
   for (const k of kinds) void qc.prefetchQuery(choicesQ(k, at));
 }
 
-/** Each kind's choices where one is about to be added (kumo, 2026-12-01: the + pointed at or
- *  pressed, for the computer it opens on; a computer's key, for that one's): those not known are
- *  asked of the agent there, which starts it there once (the server: a probe, kept after; after a
- *  failure, not again for a while). A reading under way is let end first. */
+/** Each kind's choices as one is about to be added (kumo, 2026-12-01: the + pointed at or
+ *  pressed): those not known are asked of the agent, which starts it once (the server: a probe,
+ *  kept after; after a failure, not again for a while). A reading under way is let end first. */
 export function intendChoices(qc: QueryClient, kinds: Agent[], at: At) {
   for (const k of kinds)
     void (async () => {

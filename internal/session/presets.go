@@ -16,9 +16,9 @@ import (
 // Agent presets: those the agent registers where a session runs (agents.Info.Presets), as its
 // channel says them (harness.Presets), not a list of Iridium's own (the user, 2026-11-08).
 
-// Presets are the agent presets agent a has at machine ("": this one), and the default (one of
-// them); none for an agent without presets.
-func (m *Manager) Presets(ctx context.Context, a api.Agent, machine string) ([]agent.Preset, string, error) {
+// Presets are the agent presets agent a has, and the default (one of them); none for an agent
+// without presets.
+func (m *Manager) Presets(ctx context.Context, a api.Agent) ([]agent.Preset, string, error) {
 	if info, ok := agents.Get(a); !ok || !info.Presets {
 		return nil, "", nil
 	}
@@ -26,16 +26,16 @@ func (m *Manager) Presets(ctx context.Context, a api.Agent, machine string) ([]a
 	if !ok {
 		return nil, "", fmt.Errorf("%w: no presets of %s here", ErrNotInstalled, a)
 	}
-	return p.Presets(ctx, machine)
+	return p.Presets(ctx, "")
 }
 
-// checkPreset: preset ("" the default) is one agent a has at machine; the default with it.
-func (m *Manager) checkPreset(ctx context.Context, a api.Agent, machine, preset string) (string, error) {
+// checkPreset: preset ("" the default) is one agent a has; the default with it.
+func (m *Manager) checkPreset(ctx context.Context, a api.Agent, preset string) (string, error) {
 	info, _ := agents.Get(a)
 	if !info.Presets {
 		return "", fmt.Errorf("%w: %s has no presets", ErrBadRequest, info.Name)
 	}
-	list, def, err := m.Presets(ctx, a, machine)
+	list, def, err := m.Presets(ctx, a)
 	if err != nil {
 		return "", err
 	}
@@ -60,14 +60,16 @@ func (m *Manager) SessionPresets(ctx context.Context, id string) (api.Presets, e
 	} else {
 		return api.Presets{}, err
 	}
-	m.warmModels(a, machine) // the page opened it: its models too
-	return m.PagePresets(ctx, a, machine)
+	if machine != "" {
+		return api.Presets{Presets: []api.Preset{}}, nil // ran at another computer: none to pick
+	}
+	m.warmModels(a) // the page opened it: its models too
+	return m.PagePresets(ctx, a)
 }
 
-// PagePresets are the agent presets agent a has at machine, and the default, as the page has
-// them.
-func (m *Manager) PagePresets(ctx context.Context, a api.Agent, machine string) (api.Presets, error) {
-	list, def, err := m.Presets(ctx, a, machine)
+// PagePresets are the agent presets agent a has, and the default, as the page has them.
+func (m *Manager) PagePresets(ctx context.Context, a api.Agent) (api.Presets, error) {
+	list, def, err := m.Presets(ctx, a)
 	if err != nil {
 		return api.Presets{}, err
 	}
@@ -78,50 +80,50 @@ func (m *Manager) PagePresets(ctx context.Context, a api.Agent, machine string) 
 	return out, nil
 }
 
-// warmModels has agent a's channel ask again in the background for the models it offers at
-// machine, if what it keeps is old (harness.Models): the page offers a model before the first
-// message (the user, 2026-11-09).
-func (m *Manager) warmModels(a api.Agent, machine string) {
+// warmModels has agent a's channel ask again in the background for the models it offers, if what
+// it keeps is old (harness.Models): the page offers a model before the first message (the user,
+// 2026-11-09).
+func (m *Manager) warmModels(a api.Agent) {
 	if mo, ok := channelOf[harness.Models](m, a); ok {
-		mo.Warm(machine)
+		mo.Warm("")
 	}
 }
 
-// Catalog is the models agent a offers at machine ("": this one), as its channel says them.
-func (m *Manager) Catalog(ctx context.Context, a api.Agent, machine string) (agent.Catalog, error) {
+// Catalog is the models agent a offers, as its channel says them.
+func (m *Manager) Catalog(ctx context.Context, a api.Agent) (agent.Catalog, error) {
 	mo, ok := channelOf[harness.Models](m, a)
 	if !ok {
 		return agent.Catalog{}, fmt.Errorf("%w: %s says no models", ErrBadRequest, a)
 	}
-	return mo.Catalog(ctx, machine)
+	return mo.Catalog(ctx, "")
 }
 
-// Sync reads again at once what agent a at machine (an executor's ID; "" this one) offers: its
-// presets, models, workspaces and sessions (harness.Syncer).
-func (m *Manager) Sync(ctx context.Context, a api.Agent, machine string) error {
+// Sync reads again at once what agent a offers: its presets, models, workspaces and sessions
+// (harness.Syncer).
+func (m *Manager) Sync(ctx context.Context, a api.Agent) error {
 	s, ok := channelOf[harness.Syncer](m, a)
 	if !ok {
 		return fmt.Errorf("%w: %s has nothing to sync", ErrBadRequest, a)
 	}
-	return s.Sync(ctx, machine)
+	return s.Sync(ctx, "")
 }
 
-// AgentComputerState returns per-computer state reported by agent a's channel (harness.ComputerStater).
-func (m *Manager) AgentComputerState(a api.Agent, machine string) (harness.ComputerState, bool) {
+// AgentComputerState returns this computer's state reported by agent a's channel (harness.ComputerStater).
+func (m *Manager) AgentComputerState(a api.Agent) (harness.ComputerState, bool) {
 	cs, ok := channelOf[harness.ComputerStater](m, a)
 	if !ok {
 		return harness.ComputerState{}, false
 	}
-	return cs.ComputerState(machine), true
+	return cs.ComputerState(""), true
 }
 
-// SetAgentComputerConfig updates per-computer configuration via agent a's channel (harness.ComputerStater).
-func (m *Manager) SetAgentComputerConfig(ctx context.Context, a api.Agent, machine string, cfg harness.ComputerConfig) (harness.ComputerState, error) {
+// SetAgentComputerConfig updates this computer's configuration via agent a's channel (harness.ComputerStater).
+func (m *Manager) SetAgentComputerConfig(ctx context.Context, a api.Agent, cfg harness.ComputerConfig) (harness.ComputerState, error) {
 	cs, ok := channelOf[harness.ComputerStater](m, a)
 	if !ok {
 		return harness.ComputerState{}, fmt.Errorf("%w: %s has no computer settings", ErrBadRequest, a)
 	}
-	return cs.SetComputerConfig(ctx, machine, cfg)
+	return cs.SetComputerConfig(ctx, "", cfg)
 }
 
 // SearchExternal queries all channels that support on-demand external session search.

@@ -14,7 +14,6 @@
 // own shape under a veil drawn back as it goes; nothing is sent till all are up.
 import { ArrowUp, Box, Brain, ChartPie, Circle, CircleCheck, Eraser, FileCode2, FileText, FoldVertical, Gauge, LoaderCircle, Paperclip, PencilLine, RotateCw, ShieldCheck, X, type LucideIcon } from "lucide-react";
 import { QUOTE_LINE, QuoteLine } from "./said";
-import { useQueries } from "../api/queries";
 import { useQuery } from "../api/query";
 import { forwardRef, Fragment, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from "react";
 import type { Agent, Command, Script, SessionState as LiveSession } from "../api/types.gen";
@@ -33,7 +32,7 @@ import { MentionMarks, mentionOf, PlaceIcon, SessionFace } from "./mention";
 import { atWord } from "./refs";
 import { boxAt, boxed, edited, outOf, wordsAt } from "./boxed";
 import { arrowInto, atPath, atSections, pathSection, placeMention, typedPath, type AtHead, type AtRow, type AtSection, type NamedPlace } from "./at";
-import { MachineFace, MachineLink, type Machine } from "../machines";
+import { MachineFace, MachineLink } from "../machines";
 import { foldersQ } from "../create";
 import { CODE, previews, size, Zoom } from "./files";
 import { giveUp, upload } from "./upload";
@@ -45,8 +44,6 @@ import { NickList } from "./channel/nicklist";
 import { SaveSecret } from "./savesecret";
 import { clipFrom, FWD_TYPE, sendForm } from "./fwdclip";
 import { fwdLink, hasFwd } from "./fwdlink";
-
-const hasDsh = (m: Machine) => m.online && m.agents.some((a) => a.agent === "dsh");
 
 /** The words' box, as MentionMarks draws them under it too. */
 const BOX = "px-0.5 py-1 text-md leading-[21px]";
@@ -397,18 +394,16 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer({ s,
     caretAt(next.text, next.caret);
   };
   // A path typed after the @: its folder and those in it, asked for as the picker does (~ the
-  // daemon's to resolve, the folder named by the path it gives); else each
-  // machine's DSH workspaces, while the list is open (online ones with dsh).
-  // Folders and DSH's workspaces are a non-guest's (docs/api.md "身份").
+  // daemon's to resolve, the folder named by the path it gives). Folders are a non-guest's
+  // (docs/api.md "身份").
   const path = word && full ? atPath(word.q, machines, home) : null;
   const folders = useQuery({ ...foldersQ(path?.dir ?? "", path?.m?.id), enabled: !!path });
-  const dsh = useQueries({ queries: machines.map((m) => ({ queryKey: ["dshWorkspaces", m.id], queryFn: () => api.dshWorkspaces(m.id), enabled: !!word && !path && full && hasDsh(m), retry: false, staleTime: 30_000 })) });
   const sections: AtSection[] = !word
     ? []
     : path
       ? [pathSection(path, { path: folders.data?.path, folders: folders.data?.folders, missing: !!folders.error })]
       : sessions
-        ? atSections({ list: sessions, here: s.id, workspaces, machines, dsh: Object.fromEntries(machines.map((m, i) => [m.id, hasDsh(m) ? dsh[i]?.data : undefined])) }, word.q)
+        ? atSections({ list: sessions, here: s.id, workspaces, machines }, word.q)
         : [];
   const opts = sections.flatMap((x) => x.rows).filter((r) => !r.off);
   const sel = opts.length ? Math.min(at ?? (path?.part && opts.length > 1 && opts[0]!.kind === "place" && opts[0]!.self ? 1 : 0), opts.length - 1) : 0;

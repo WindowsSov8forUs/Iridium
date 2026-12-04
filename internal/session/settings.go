@@ -156,7 +156,7 @@ func (m *Manager) SetPreset(ctx context.Context, id, preset string) error {
 	if err != nil {
 		return err
 	}
-	def, err := m.checkPreset(ctx, h.meta.Agent, h.meta.Machine, preset)
+	def, err := m.checkPreset(ctx, h.meta.Agent, preset)
 	if err != nil {
 		return err
 	}

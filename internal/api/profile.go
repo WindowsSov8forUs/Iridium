@@ -147,7 +147,7 @@ type MemberCard struct {
 }
 
 // Role is an agent kept to start sessions as: its name (the nick its sessions take), what it
-// runs (Agent, its default Model and dsh's Preset, at Machine), its card (Persona, Avatar as
+// runs (Agent, its default Model and dsh's Preset), its card (Persona, Avatar as
 // Profile's; no intro: what it does each of its sessions writes, otae, 2026-11-23). ModelName: the model as shown. No effort and no mode: they are the
 // task's, chosen as a session starts (otae, 2026-11-21).
 type Role struct {
@@ -157,7 +157,6 @@ type Role struct {
 	Model     string `json:"model,omitempty"`
 	ModelName string `json:"modelName,omitempty"`
 	Preset    string `json:"preset,omitempty"`
-	Machine   string `json:"machine,omitempty"`
 	Persona   string `json:"persona,omitempty"`
 	Avatar    string `json:"avatar,omitempty"`
 	Memories  int    `json:"memories,omitempty"`

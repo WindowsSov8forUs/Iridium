@@ -5,7 +5,7 @@
 //    Iridium: pressed, its window comes and this one goes; the one used last ticked; 添加服务器,
 //    a field once pressed), 授权操作 under (each Iridium logged in to: its link, its switch, › to
 //    what it may do here).
-//  - one Iridium's 授权操作: 命令行, each agent, 文件夹.
+//  - one Iridium's 授权操作: 命令行, 文件夹.
 // A part is drawn once its state is there, never before.
 import {
   ArrowRight,
@@ -30,9 +30,8 @@ import {
 } from "lucide-react";
 import { Menu } from "@base-ui/react/menu";
 import { type ReactNode, useEffect, useRef, useState } from "react";
-import type { Agent } from "../api/types.gen";
 import { Crop } from "../profile";
-import { agentName, cn, MENU_ITEM, FaceChangeOver, IconKey, IrMark, Logo, SureKey, Switch, Tip, useMedia, usePointAnchor, MenuPortal } from "../ui";
+import { cn, MENU_ITEM, FaceChangeOver, IconKey, IrMark, SureKey, Switch, Tip, useMedia, usePointAnchor, MenuPortal } from "../ui";
 import { ask, clipboardKeys, followTheme, onAnswer, whenReady } from "./bridge";
 import { Fold, useFolding } from "./fold";
 import { AppSplash } from "./splash";
@@ -53,7 +52,6 @@ type Server = {
   joined?: boolean;
   shell?: boolean;
   roots?: string[];
-  agentsOff?: string[] | null;
   link?: Link;
   said?: string;
 };
@@ -64,7 +62,6 @@ type State = {
   current?: string; // the Iridium the window in front shows
   me?: Me;
   sysName?: string;
-  agents?: string[];
   server?: boolean;
   public?: boolean;
   publicAddress?: string;
@@ -246,7 +243,7 @@ export function Login() {
                 {granted.length > 0 && (
                   <div className="flex min-w-0 flex-col">
                     <Heading>授权设置</Heading>
-                    <ServerPage s={st.servers.find((s) => s.url === chosen)} agents={st.agents ?? []} />
+                    <ServerPage s={st.servers.find((s) => s.url === chosen)} />
                   </div>
                 )}
               </div>
@@ -299,7 +296,6 @@ export function Login() {
                 ) : (
                   <ServerPage
                     s={st.servers.find((s) => s.url === part.server)}
-                    agents={st.agents ?? []}
                     back={() => go("local")}
                   />
                 )}
@@ -1156,18 +1152,15 @@ function Heading({
 /** One server's own page: 授权操作, then what it may do here; 移除. */
 function ServerPage({
   s,
-  agents,
   back,
 }: {
   s?: Server;
-  agents: string[];
   back?: () => void; // none: beside the list (wide), no 返回
 }) {
   if (!s) return null;
   const terms = (t: object) =>
     ask("ir:terms:" + JSON.stringify({ url: s.url, ...t }));
   const roots = s.roots ?? [];
-  const off = s.agentsOff ?? [];
   const l = linkOf(s);
   return (
     <>
@@ -1228,20 +1221,6 @@ function ServerPage({
             />
           }
         />
-        {agents.map((a) => (
-          <Row
-            key={a}
-            icon={<Logo agent={a as Agent} size={16} />}
-            title={agentName(a as Agent)}
-            end={
-              <Switch
-                label={agentName(a as Agent)}
-                on={!off.includes(a)}
-                onChange={(v) => terms({ agents: { [a]: v } })}
-              />
-            }
-          />
-        ))}
         <Row
           icon={<Folder size={16} className="text-ink-2" />}
           title="文件夹"

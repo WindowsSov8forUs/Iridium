@@ -89,19 +89,10 @@ func (m *Manager) Where(id string) (api.Session, bool) {
 	return api.Session{}, false
 }
 
-// HasIR: session id's agent has an ir that reaches Iridium: here always; at another machine,
-// if its executor gives it one (wire.Hello.IRClient).
+// HasIR: session id's agent has an ir that reaches Iridium: one Iridium hosts.
 func (m *Manager) HasIR(id string) bool {
-	h, err := m.get(id)
-	if err != nil {
-		return false
-	}
-	mc := h.machine()
-	if mc == nil {
-		return true
-	}
-	hi, _ := mc.Hello()
-	return hi != nil && hi.IRClient
+	_, err := m.get(id)
+	return err == nil
 }
 
 // SetBare has all list the channels that are no session's (docs/channels.md), each as a session
@@ -209,11 +200,9 @@ func (m *Manager) take(ctx context.Context, id string) (*Hosted, error) {
 		return nil, fmt.Errorf("resuming a %s session is not supported yet", s.Agent)
 	}
 	if s.Machine != "" {
-		// At another machine (docs/exec.md): it is to be there now, its folder too.
-		if _, err := m.remoteFor(ctx, s.Machine, info, s.Cwd); err != nil {
-			return nil, err
-		}
-	} else if st, err := os.Stat(s.Cwd); err != nil || !st.IsDir() || !filepath.IsAbs(s.Cwd) {
+		return nil, ErrOtherComputer
+	}
+	if st, err := os.Stat(s.Cwd); err != nil || !st.IsDir() || !filepath.IsAbs(s.Cwd) {
 		return nil, fmt.Errorf("its folder is gone: %q", s.Cwd)
 	}
 	m.mu.Lock()
@@ -221,7 +210,7 @@ func (m *Manager) take(ctx context.Context, id string) (*Hosted, error) {
 	if h := m.hosted[id]; h != nil {
 		return h, nil // taken meanwhile
 	}
-	mt := meta{ID: id, Agent: s.Agent, Cwd: s.Cwd, Created: time.Now().UnixMilli(), Machine: s.Machine}
+	mt := meta{ID: id, Agent: s.Agent, Cwd: s.Cwd, Created: time.Now().UnixMilli()}
 	if info.OwnID {
 		mt.AgentID = id // the agent's own id to resume (Codex's thread)
 	}

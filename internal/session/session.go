@@ -195,7 +195,7 @@ func (m *Manager) Start() error {
 	}
 	m.loadQuota()
 	m.sweepShellDirs()
-	m.leftProbes("")
+	m.leftProbes()
 	vis := m.visibility()
 	metas, _ := filepath.Glob(filepath.Join(m.holdRoot(), "*", fileMeta))
 	for _, p := range metas {
@@ -240,8 +240,8 @@ func (m *Manager) get(id string) (*Hosted, error) {
 	return h, nil
 }
 
-// MachineOf is hosted session id's computer: its executor's app ID, "" here; ok false for a
-// session Iridium does not host.
+// MachineOf is hosted session id's computer: "" here, else the app ID of the computer it ran at
+// by an Iridium before (ErrOtherComputer); ok false for a session Iridium does not host.
 func (m *Manager) MachineOf(id string) (machine string, ok bool) {
 	h, err := m.get(id)
 	if err != nil {
@@ -337,31 +337,24 @@ func (m *Manager) create(ctx context.Context, req api.NewSession, from, name str
 	if !ok {
 		return "", fmt.Errorf("agent %s is not supported yet", req.Agent)
 	}
-	var machine string
 	if req.Machine != "" {
-		mc, err := m.remoteFor(ctx, req.Machine, info, req.Cwd)
-		if err != nil {
-			return "", err
-		}
-		machine = mc.ID()
-	} else if m.Missing(req.Agent) {
+		return "", fmt.Errorf("%w: agents run on Iridium's own computer", ErrBadRequest)
+	}
+	if m.Missing(req.Agent) {
 		// Not installed: say so at once, not after the wait for an agent updating itself (start).
 		return "", fmt.Errorf("%w: %s (%s is not on PATH)", ErrNotInstalled, info.Name, m.program(req.Agent))
 	}
 	if req.Mode != "" && !slices.Contains(info.Modes, req.Mode) {
 		return "", fmt.Errorf("%s has no approval mode %q (%s)", info.Name, req.Mode, strings.Join(info.Modes, ", "))
 	}
-	cwd := req.Cwd
-	if machine == "" {
-		if st, err := os.Stat(req.Cwd); err != nil || !st.IsDir() || !filepath.IsAbs(req.Cwd) {
-			return "", fmt.Errorf("not a directory: %q", req.Cwd)
-		}
-		cwd = filepath.Clean(req.Cwd)
+	if st, err := os.Stat(req.Cwd); err != nil || !st.IsDir() || !filepath.IsAbs(req.Cwd) {
+		return "", fmt.Errorf("not a directory: %q", req.Cwd)
 	}
+	cwd := filepath.Clean(req.Cwd)
 	if _, err := m.o.Store.Workspace(req.Workspace); req.Workspace != 0 && err != nil {
 		return "", err
 	}
-	mt := meta{ID: newUUID(), Agent: req.Agent, Cwd: cwd, Created: time.Now().UnixMilli(), Model: req.Model, Mode: req.Mode, Launcher: req.Caller, Machine: machine, ForChannel: req.ForChannel || (req.Members != nil && len(req.Members.Agents) > 0)}
+	mt := meta{ID: newUUID(), Agent: req.Agent, Cwd: cwd, Created: time.Now().UnixMilli(), Model: req.Model, Mode: req.Mode, Launcher: req.Caller, ForChannel: req.ForChannel || (req.Members != nil && len(req.Members.Agents) > 0)}
 	if h := m.byAgentID(req.Caller); req.Caller != "" && h != nil {
 		mt.Launcher = h.id // a hosted Codex session calls itself by its thread
 	}
@@ -374,14 +367,14 @@ func (m *Manager) create(ctx context.Context, req api.NewSession, from, name str
 		}
 	}
 	if req.Preset != "" {
-		if _, err := m.checkPreset(ctx, req.Agent, machine, req.Preset); err != nil {
+		if _, err := m.checkPreset(ctx, req.Agent, req.Preset); err != nil {
 			return "", err
 		}
 		if err := m.o.Store.UpdateSettings(mt.ID, func(s *store.Settings) { s.Preset = req.Preset }); err != nil {
 			return "", err
 		}
 	}
-	if err := m.startPick(mt.ID, req.Agent, machine, req.Attach); err != nil {
+	if err := m.startPick(mt.ID, req.Agent, req.Attach); err != nil {
 		return "", err
 	}
 	if prep != nil {
@@ -415,7 +408,7 @@ func (m *Manager) create(ctx context.Context, req api.NewSession, from, name str
 			return mt.ID, err
 		}
 	} else {
-		m.intoGroup(mt.ID, groupPath(mt.Machine, mt.Cwd), req.Caller)
+		m.intoGroup(mt.ID, mt.Cwd, req.Caller)
 	}
 	if err := h.start(ctx); err != nil {
 		return mt.ID, err
@@ -665,11 +658,15 @@ func (m *Manager) State(id string) (*api.SessionState, error) {
 	if err != nil {
 		st, err := m.foreignState(id, nil)
 		if err == nil {
-			m.warmModels(st.Agent, st.Machine)
+			if st.Machine == "" {
+				m.warmModels(st.Agent)
+			}
 		}
 		return st, err
 	}
-	m.warmModels(h.meta.Agent, h.meta.Machine)
+	if h.meta.Machine == "" {
+		m.warmModels(h.meta.Agent)
+	}
 	s := h.state(m.o.Store.Overlay(id), !h.shown())
 	return &s, nil
 }

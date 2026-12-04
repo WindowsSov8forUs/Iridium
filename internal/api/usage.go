@@ -50,11 +50,10 @@ type UsageWho struct {
 	Named  bool   `json:"named,omitempty"` // the host with a name and face of its own (Me.Named)
 }
 
-// QuotaRefresh is POST /v1/internal/quota/refresh: read agent Agent's quota at Machine (an
-// executor's ID or name; "": this computer) now, for one looking at it; the answer is Quota.
+// QuotaRefresh is POST /v1/internal/quota/refresh: read agent Agent's quota now, for one looking
+// at it; the answer is Quota.
 type QuotaRefresh struct {
-	Agent   Agent  `json:"agent"`
-	Machine string `json:"machine,omitempty"`
+	Agent Agent `json:"agent"`
 }
 
 // UsageMove is POST /v1/internal/usage/reassign: the usage counted to one of From (an app's or a

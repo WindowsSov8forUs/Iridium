@@ -40,7 +40,7 @@ func (s *Server) roleRoutes(mux *http.ServeMux) {
 // roleOut is role r as the API gives it.
 func (s *Server) roleOut(r store.Role) api.Role {
 	key := store.RoleProfileKey(r.ID)
-	out := api.Role{ID: r.ID, Name: r.Name, Agent: api.Agent(r.Agent), Model: r.Model, Preset: r.Preset, Machine: r.Machine}
+	out := api.Role{ID: r.ID, Name: r.Name, Agent: api.Agent(r.Agent), Model: r.Model, Preset: r.Preset}
 	out.Persona = s.st.Profile(key).Persona
 	info, _ := agents.Get(out.Agent)
 	out.ModelName = strings.TrimSpace(cmp.Or(info.Name, r.Agent) + " " + r.Model)
@@ -113,7 +113,7 @@ func (s *Server) roleFault(w http.ResponseWriter, err error) {
 	s.error(w, err)
 }
 
-// roleFrom fills r with what session id runs as now: its agent, model, preset and machine.
+// roleFrom fills r with what session id runs as now: its agent, model and preset.
 func (s *Server) roleFrom(r *store.Role, id string) error {
 	st, err := s.m.State(id)
 	if err != nil {
@@ -126,7 +126,7 @@ func (s *Server) roleFrom(r *store.Role, id string) error {
 	if model == "default" {
 		model = st.Model
 	}
-	r.Agent, r.Model, r.Preset, r.Machine = string(st.Agent), model, st.Preset, st.Machine
+	r.Agent, r.Model, r.Preset = string(st.Agent), model, st.Preset
 	return nil
 }
 
@@ -142,7 +142,7 @@ func (s *Server) rolePost(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &req) {
 		return
 	}
-	role := store.Role{ID: session.NewChannelID(), Name: strings.TrimSpace(req.Name), Agent: string(req.Agent), Model: req.Model, Preset: req.Preset, Machine: req.Machine,
+	role := store.Role{ID: session.NewChannelID(), Name: strings.TrimSpace(req.Name), Agent: string(req.Agent), Model: req.Model, Preset: req.Preset,
 		Sort: float64(s.rolesSeq.Add(1))}
 	if rs, err := s.st.Roles(); err == nil && len(rs) > 0 {
 		role.Sort = rs[len(rs)-1].Sort + 1
@@ -372,9 +372,6 @@ func (s *Server) asRole(req *api.NewSession) (*store.Role, error) {
 	}
 	req.Agent = api.Agent(role.Agent)
 	req.Model, req.Preset = cmp.Or(req.Model, role.Model), cmp.Or(req.Preset, role.Preset)
-	if req.Machine == "" && req.Cwd == "" {
-		req.Machine = role.Machine
-	}
 	return &role, nil
 }
 

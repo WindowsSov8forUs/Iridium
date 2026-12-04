@@ -75,5 +75,4 @@ test("each script and style has a brotli and a gzip twin; the libraries apart fr
   for (const c of Object.values(manifest)) for (const f of [c.file, ...(c.css ?? [])]) for (const ext of [".br", ".gz"]) expect([f + ext, existsSync(join(out, f + ext))]).toEqual([f + ext, true]);
   const names = Object.values(manifest).map((c) => c.file);
   expect(names.some((f) => /^assets\/lib-/.test(f))).toBe(true);
-  expect(names.some((f) => /^assets\/lib~chat-/.test(f))).toBe(true);
 });

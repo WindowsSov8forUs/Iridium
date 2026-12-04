@@ -14,14 +14,14 @@ import { api, ApiError } from "./api/client";
 import type { Agent, HostPersona, Role, RolePatch } from "./api/types.gen";
 import { MainKey } from "./card";
 import { defaultFirst } from "./chat/channel/pick";
-import { choicesQ, pickedEffort } from "./chat/choices";
+import { choicesQ, HERE, pickedEffort } from "./chat/choices";
 import { validNick } from "./chat/channel/lib";
 import { ModelList, modelView, presetName } from "./chat/meters";
 import { Choose } from "./choose";
 import { asDataURL, FacePick } from "./facepick";
 import { Crop } from "./profile";
 import { t, useLang } from "./i18n";
-import { agentsQ, useMachines } from "./data";
+import { agentsQ } from "./data";
 import { HostPersonas, PersonaEditor, personaHead } from "./persona";
 import { RoleFace, roleModel } from "./roles";
 import { Field, Unfold } from "./rows";
@@ -32,23 +32,17 @@ import { cn, MenuPortal } from "./ui";
 const TYPE_IN = "no-ring h-8 w-44 min-w-0 rounded-md bg-transparent px-2 text-right text-sm outline-none placeholder:text-ink-3 hover:g-picked focus:bg-fill";
 const POPUP = "g-unfold glass thick float rounded-lg p-1.5 text-ink outline-none";
 
-/** The agents a role may be at machine (""; the host): those it runs and has on, the host's
- *  installed ones. */
-function useKinds(machine: string): Agent[] {
-  const host = useQuery(agentsQ).data;
-  const ms = useMachines(true);
-  if (!machine) return (host ?? []).filter((a) => !a.missing).map((a) => a.agent);
-  return (ms.find((m) => m.id === machine)?.agents ?? []).map((a) => a.agent as Agent);
+/** The agents a role may be: those Iridium's computer has. */
+function useKinds(): Agent[] {
+  return (useQuery(agentsQ).data ?? []).filter((a) => !a.missing).map((a) => a.agent);
 }
 
-/** A new role for agent: its name, where it runs (with more than one computer), a host's persona
- *  taken (its name where none is typed, and its persona). Made, made is told it. */
+/** A new role for agent: its name, a host's persona taken (its name where none is typed, and its
+ *  persona). Made, made is told it. */
 export function NewRoleFold({ agent, made }: { agent: Agent; made: (r: Role) => void }) {
   useLang();
   const qc = useQueryClient();
-  const ms = useMachines(true);
-  const [machine, setMachine] = useState("");
-  const kinds = useKinds(machine);
+  const kinds = useKinds();
   const kind = kinds.includes(agent) ? agent : "";
   const [name, setName] = useState("");
   const [took, setTook] = useState<HostPersona | null>(null);
@@ -63,7 +57,7 @@ export function NewRoleFold({ agent, made }: { agent: Agent; made: (r: Role) => 
     if (!ok) return;
     setBusy(true);
     try {
-      const r = await api.newRole({ name: name.trim(), agent: kind, ...(machine ? { machine } : {}), ...(took ? { persona: took.text } : {}) });
+      const r = await api.newRole({ name: name.trim(), agent: kind, ...(took ? { persona: took.text } : {}) });
       qc.setQueriesData<Role[]>({ queryKey: ["roles"] }, (old) => (old ? [...old.filter((x) => x.id !== r.id), r] : old));
       made(r);
     } catch (e) {
@@ -85,11 +79,6 @@ export function NewRoleFold({ agent, made }: { agent: Agent; made: (r: Role) => 
           className={cn(TYPE_IN, "bg-fill", bad && "text-err")}
         />
       </Field>
-      {ms.length > 1 && (
-        <Field label={t("role.computer")}>
-          <Choose label={t("role.computer")} value={machine} onChange={(m) => setMachine(m)} options={ms.map((m) => ({ value: m.id, label: m.name }))} />
-        </Field>
-      )}
       {took && (
         <Field label={t("profile.persona")}>
           <span className="truncate">{took.name}</span>
@@ -104,10 +93,6 @@ export function NewRoleFold({ agent, made }: { agent: Agent; made: (r: Role) => 
     </div>
   );
 }
-
-/** Where a role's agent runs: its machine, else here. */
-export const placeOf = (r: Role) => (r.machine ? { machine: r.machine } : NO_PLACE);
-const NO_PLACE = {};
 
 /** What a refused change says: a name taken or not one, else the server's words. */
 const refused = (e: unknown) => (e instanceof ApiError && e.status === 409 ? t("channel.nickTaken") : e instanceof ApiError && e.status === 400 && /^name:/.test(e.message) ? t("channel.nickBad") : errText(e));
@@ -142,7 +127,7 @@ export function RoleFold({ role, gone }: { role: Role; gone: () => void }) {
       toast(t("err.action"), { error: true, description: errText(e) });
     }
   };
-  const asked = useQuery(choicesQ(role.agent, placeOf(role))).data;
+  const asked = useQuery(choicesQ(role.agent, HERE)).data;
   const v = modelView({ agent: role.agent, models: asked?.models.length ? asked.models : undefined, efforts: asked?.efforts, pick: role.model, model: role.model, ran: asked?.ran, effort: pickedEffort(asked, role.model ?? "") });
   const presets = asked?.presets?.presets ?? [];
   const head = personaHead(role.persona);

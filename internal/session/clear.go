@@ -40,13 +40,16 @@ func (m *Manager) Clear(ctx context.Context, id, from string) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	if h.meta.Machine != "" {
+		return "", ErrOtherComputer
+	}
 	if p, err := m.Messages(h.id, -1, -1); err == nil && len(p.Blocks) == 0 && !h.busy() {
 		return h.id, nil
 	}
 	h.mu.Lock()
 	mt, effort, ultracode, preset := h.meta, h.effort, h.ultracode, h.preset
 	h.mu.Unlock()
-	req := api.NewSession{Agent: mt.Agent, Cwd: mt.Cwd, Model: mt.Model, Mode: mt.Mode, Preset: preset, Caller: mt.Launcher, Machine: mt.Machine}
+	req := api.NewSession{Agent: mt.Agent, Cwd: mt.Cwd, Model: mt.Model, Mode: mt.Mode, Preset: preset, Caller: mt.Launcher}
 	var name string // the one the old was given, if it is to go to the archive
 	byHand := true  // one hung under its launcher stays hung (not put by hand)
 	if over, err := m.o.Store.Overlays(); err == nil {

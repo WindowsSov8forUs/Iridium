@@ -24,7 +24,7 @@ import { ChevronRight, CircleHelp, LoaderCircle, UserX, X } from "lucide-react";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent, type PointerEvent, type ReactNode } from "react";
 import { api } from "./api/client";
 import type { Agent, Usage, UsageRow } from "./api/types.gen";
-import { hitRate, MachineQuota } from "./chat/meters";
+import { hitRate } from "./chat/meters";
 import { t, useLang } from "./i18n";
 import { LocalMark } from "./me";
 import { motion, reduced } from "./motion";
@@ -34,7 +34,6 @@ import { keptQuery, useMachines } from "./data";
 import { useUsageMachine } from "./route";
 import { agentName, AGENTS, Avatar, cn, IconKey, keep, kept, Logo, PopSurface, ServerFace, Tip, tokens } from "./ui";
 import { byVia, grouped, groupOf, IRIDIUM } from "./usagevia";
-import { quotaAt, useQuota, useRefreshAt } from "./quota";
 import { Pills } from "./pills";
 
 export const dollars = (n: number) => (n >= 1000 ? `$${Math.round(n).toLocaleString("en-US")}` : n >= 100 ? `$${Math.round(n)}` : `$${n.toFixed(2)}`);
@@ -312,8 +311,6 @@ export function UsagePage() {
   // Asked for at a session at another computer: that computer's sessions only, its name by the title.
   const machine = useUsageMachine();
   const at = useMachines().find((x) => x.id === machine);
-  const computers = useMachines(true);
-  const quota = useQuota();
   const q = useUsage(days, machine);
   // What came by an app, a source of its own (usagevia.ts).
   const u = useMemo(() => byVia(q.data), [q.data]);
@@ -486,25 +483,6 @@ export function UsagePage() {
     day && chip("day", dayLabel(day), () => setDay(null), undefined, "shrink-0"),
     !all && chip("who", solo !== undefined ? who(u, solo).name : t("usage.picked", { n: shown.length }), everyone, solo !== undefined && <Dot color={colors.get(solo)!} on />, "shrink-0"),
   ];
-  // The computer the page is opened for (a session's there): its accounts' quota at the top, read
-  // again as it opens (kumo, 2026-12-04). A computer's row has its own beside it.
-  const top = machine || undefined;
-  const topQuota = top !== undefined && quotaAt(quota, top).length > 0;
-  const refreshTop = useRefreshAt(top ?? "", computers.find((x) => x.id === top)?.agents);
-  useEffect(() => {
-    if (top !== undefined) refreshTop();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [top]);
-  const quotaTop = (
-    // Read there for the first time as it opens, its room slides open; its gap under it its own
-    // (pb), taken back while shut (-mb): nothing else moves at once.
-    <div inert={!topQuota || undefined} className={cn("grid transition-[grid-template-rows,opacity] duration-(--dur-3) ease-(--ease-out)", wide ? "-mb-5" : "-mb-4", topQuota ? "grid-rows-[1fr]" : "grid-rows-[0fr] opacity-0")}>
-      <section aria-label={t("quota.title")} className={cn("flex min-h-0 flex-col gap-1 overflow-hidden", wide ? "pb-5" : "pb-4")}>
-        <span className="text-[11px] leading-4 text-ink-4">{t("quota.title")}</span>
-        {top !== undefined && <MachineQuota machine={top} className={cn("pt-1 pb-1", wide && "grid-cols-[repeat(auto-fill,minmax(15rem,1fr))] gap-x-8")} />}
-      </section>
-    </div>
-  );
   const figure = u && <Figure text={metric === "cost" ? dollars(total) : tokens(Math.round(total))} k={metric} />;
   const chart = !u ? (
     <StacksWaiting days={days} h={chartH} />
@@ -591,7 +569,6 @@ export function UsagePage() {
       <div className={cn("no-bar min-h-0 flex-1 overflow-y-auto pb-4", wide ? "pt-2" : "pt-3")}>
         <div className={cn("flex flex-col", wide ? "gap-5 px-5" : "gap-4 px-3")}>
           {q.isError && <p className="m-0 text-sm text-ink-3">{errText(q.error)}</p>}
-          {quotaTop}
           {wide ? (
             <>
               {/* With the room (kumo, 2026-11-25): the figures in a column of their own, the chart

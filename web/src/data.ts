@@ -190,8 +190,8 @@ export const isComputer = (a: Pick<App, "host" | "computer" | "type">) => !!a.ho
 
 const NO_MACHINES: Machine[] = [];
 const machinesOf = new WeakMap<Apps, { all: Machine[]; paired: Machine[] }>();
-/** The apps' computers as the page's machines (machines.tsx): connected or not; the agents turned
- *  off there left out (not offered for new sessions). Set includeHost to include Iridium. */
+/** The apps' computers as the page's machines (machines.tsx): connected or not. Set includeHost to
+ *  include Iridium. */
 export function useMachines(includeHost = false): Machine[] {
   const d = useApps().data;
   if (!d) return NO_MACHINES;
@@ -199,7 +199,7 @@ export function useMachines(includeHost = false): Machine[] {
   if (!ms) {
     const all = d.apps
       .filter((a) => a.computer)
-      .map((a) => ({ ...a.computer!, id: a.host ? "" : a.id, name: a.name, avatar: a.avatar, online: a.online, agents: a.computer!.agents.filter((x) => !x.off) }))
+      .map((a) => ({ ...a.computer!, id: a.host ? "" : a.id, name: a.name, avatar: a.avatar, online: a.online }))
       .sort((a, b) => a.name.toLowerCase().localeCompare(b.name.toLowerCase()));
     ms = { all, paired: all.filter((m) => m.id) };
     machinesOf.set(d, ms);

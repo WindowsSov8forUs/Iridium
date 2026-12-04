@@ -27,7 +27,7 @@ test("every popup through ui.tsx's portals, which tell what is in them it is a p
 
 test("every query through api/query.ts", () => {
   const re = /import\s*\{[^}]*\b(useQuery|useQueries|useSuspenseQuery|useSuspenseQueries|useInfiniteQuery)\b[^}]*\}\s*from\s*"@tanstack\/react-query"/;
-  expect(using(re)).toEqual(["api/queries.ts", "api/query.ts"]);
+  expect(using(re)).toEqual(["api/query.ts"]);
 });
 
 function Asks({ meta }: { meta?: Record<string, unknown> }) {

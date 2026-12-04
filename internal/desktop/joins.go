@@ -10,7 +10,6 @@ import (
 
 	"github.com/kumoSleeping/iridium/internal/join"
 	"github.com/kumoSleeping/iridium/internal/remote/executor"
-	"github.com/kumoSleeping/iridium/internal/remote/wire"
 )
 
 // prog is how the app says itself in its pairing and hello: the Iridium marks it as the app's.
@@ -28,7 +27,7 @@ type Joins struct {
 	// app's panel); nil: Ask.
 	AskEach func(ctx context.Context, server, by string, items []executor.Item) []bool
 	// Widened is told what server may do here after a request the person allowed.
-	Widened func(server string, shell bool, roots, off []string)
+	Widened func(server string, shell bool, roots []string)
 	// Terminal: asked at the terminal it runs in (no window), when Ask is nil.
 	Terminal bool
 	// Update: each join follows its Iridium's release (join.Program.Update); off where this
@@ -54,15 +53,6 @@ type Joins struct {
 	status  map[string]string
 
 	links map[string]Link // each join's connection, as last looked at (saveLocked)
-
-	agentsOnce sync.Once
-	agents     []wire.AgentInfo
-}
-
-// Agents are the agents installed here (looked for once).
-func (j *Joins) Agents() []wire.AgentInfo {
-	j.agentsOnce.Do(func() { j.agents = join.FindAgents(j.Logf) })
-	return j.agents
 }
 
 // Status is what the join to address said last.
@@ -83,12 +73,11 @@ func (j *Joins) Status(address string) string {
 }
 
 // Sync starts the joins of c's servers that are on and stops the others; on those running it
-// sets their terms (command lines, folders, agents) at once, what runs there kept running.
+// sets their terms (command lines, folders) at once, what runs there kept running.
 func (j *Joins) Sync(c Config) {
 	if j.View {
 		return
 	}
-	agents := j.Agents()
 	j.mu.Lock()
 	defer j.mu.Unlock()
 	if j.running == nil {
@@ -118,9 +107,9 @@ func (j *Joins) Sync(c Config) {
 			ctx, stop := context.WithCancel(context.Background())
 			j.running[u], j.name[u], j.code[u] = stop, c.Name, comeBy(s)
 			j.status[u] = "连接中"
-			go j.run(ctx, s, c.Name, agents)
+			go j.run(ctx, s, c.Name)
 		} else if ex := j.live[u]; ex != nil {
-			ex.Set(!s.NoShell, s.Roots, s.AgentsOff)
+			ex.Set(!s.NoShell, s.Roots)
 		}
 	}
 }
@@ -164,7 +153,7 @@ func (j *Joins) Stop() {
 	}
 }
 
-func (j *Joins) run(ctx context.Context, s Server, name string, agents []wire.AgentInfo) {
+func (j *Joins) run(ctx context.Context, s Server, name string) {
 	address := s.URL
 	base, err := join.BaseDir()
 	if err != nil {
@@ -172,7 +161,7 @@ func (j *Joins) run(ctx context.Context, s Server, name string, agents []wire.Ag
 		return
 	}
 	o := join.Options{
-		URL: address, Name: name, Roots: s.Roots, Shell: !s.NoShell, Base: base, Prog: j.prog(), Agents: agents, Proxy: s.Proxy,
+		URL: address, Name: name, Roots: s.Roots, Shell: !s.NoShell, Base: base, Prog: j.prog(), Proxy: s.Proxy,
 		Code: s.Code, Card: s.Card,
 		// The code answered (taken or not): out of the settings, never tried twice.
 		CodeDone: func() {
@@ -196,14 +185,14 @@ func (j *Joins) run(ctx context.Context, s Server, name string, agents []wire.Ag
 			})
 		},
 		Out: lineWriter(func(l string) { j.set(address, l) }), Logf: j.Logf, Ask: j.askFor(address),
-		Widened: func(shell bool, roots, off []string) {
+		Widened: func(shell bool, roots []string) {
 			j.mu.Lock()
 			t := j.terms[address]
-			t.NoShell, t.Roots, t.AgentsOff = !shell, roots, off
+			t.NoShell, t.Roots = !shell, roots
 			j.terms[address] = t
 			j.mu.Unlock()
 			if j.Widened != nil {
-				j.Widened(address, shell, roots, off)
+				j.Widened(address, shell, roots)
 			}
 		},
 		// Each executor made (again, as it pairs again) takes the terms as they are now.
@@ -214,7 +203,7 @@ func (j *Joins) run(ctx context.Context, s Server, name string, agents []wire.Ag
 			}
 			t := j.terms[address]
 			j.mu.Unlock()
-			ex.Set(!t.NoShell, t.Roots, t.AgentsOff)
+			ex.Set(!t.NoShell, t.Roots)
 		},
 	}
 	if j.AskEach != nil {

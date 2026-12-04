@@ -207,6 +207,9 @@ func (h *Hub) serve(w http.ResponseWriter, r *http.Request, id, name string, for
 			m.local, m.localExec, m.hostAgents = false, false, nil
 			m.mu.Unlock()
 			hi.Agents = nil
+			// Nor what an agent's host says it can do (session.attach, personas, dsh.inproc):
+			// a computer's own parts alone.
+			hi.Caps = slices.DeleteFunc(hi.Caps, func(c string) bool { return !slices.Contains(computerCaps, c) })
 		}
 		select {
 		case helloed <- &hi:
@@ -231,6 +234,11 @@ func (h *Hub) serve(w http.ResponseWriter, r *http.Request, id, name string, for
 		h.logf("executor %s (%s): gone: %v", name, id, err)
 	}
 }
+
+// computerCaps are the optional parts of the protocol another computer is taken to speak: its
+// command lines, its grant, its files in pieces. What a host of agents adds is this computer's
+// own door's alone.
+var computerCaps = []string{wire.CapRun, wire.CapGrant, wire.CapWritePart}
 
 // Drop ends executor id's connection, if it has one: its Bot was revoked. Connecting again, its
 // TOKEN is turned away before it gets here.
@@ -535,8 +543,12 @@ func (m *Machine) event(name string, params json.RawMessage) {
 	fns := slices.Clone(m.hub.handlers[name])
 	m.hub.mu.Unlock()
 	if len(fns) > 0 {
-		for _, f := range fns {
-			f(m.id, params)
+		// An agent's host's events (Hub.Handle): from one on this computer alone. Another
+		// computer drives no agent for this Iridium.
+		if m.IsLocal() {
+			for _, f := range fns {
+				f(m.id, params)
+			}
 		}
 		return
 	}

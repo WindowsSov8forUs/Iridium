@@ -127,13 +127,13 @@ func gui(o Options) int {
 	}
 	// --join: in the list, joined, under the terms given; the first shown on a first start.
 	for i, a := range o.Join.Addrs {
-		s := o.Join.server(a, u.joins.Agents())
+		s := o.Join.server(a)
 		if c2, err := updateConfig(func(c *Config) {
 			if c.server(a) == nil {
 				c.Servers = append(c.Servers, Server{URL: a})
 			}
 			e := c.server(a)
-			e.Off, e.NoShell, e.Roots, e.AgentsOff = false, s.NoShell, s.Roots, s.AgentsOff
+			e.Off, e.NoShell, e.Roots = false, s.NoShell, s.Roots
 			if o.Join.Name != "" {
 				c.Name = o.Join.Name
 			}
@@ -678,12 +678,6 @@ func (u *ui) local(p *mygo.Page, verb, arg string) {
 			if t.All {
 				s.Roots = nil
 			}
-			for a, on := range t.Agents {
-				s.AgentsOff = slices.DeleteFunc(s.AgentsOff, func(x string) bool { return x == a })
-				if !on {
-					s.AgentsOff = append(s.AgentsOff, a)
-				}
-			}
 		})
 		c, _ := loadConfig()
 		reply(p, state(c))
@@ -835,17 +829,13 @@ func (u *ui) login(p *mygo.Page, arg string) {
 func (u *ui) pageState(c Config) map[string]any {
 	list := []map[string]any{}
 	rec, _ := RuntimeRecord()
-	agents := []string{}
-	for _, a := range u.joins.Agents() {
-		agents = append(agents, a.Agent)
-	}
 	for _, s := range c.Servers {
 		roots := s.Roots
 		if roots == nil {
 			roots = []string{}
 		}
 		e := map[string]any{"url": s.URL, "host": hostOf(s.URL), "loggedIn": s.LoggedIn, "name": s.Name, "title": s.Title, "avatar": s.Avatar, "face": s.Face,
-			"joined": !s.Off && !s.Local, "shell": !s.NoShell, "roots": roots, "agentsOff": s.AgentsOff, "said": rec.Joins[s.URL]}
+			"joined": !s.Off && !s.Local, "shell": !s.NoShell, "roots": roots, "said": rec.Joins[s.URL]}
 		if l, ok := rec.Links[s.URL]; ok {
 			e["link"] = l // none: not joined yet, or no runtime; the row says 连接中
 		}
@@ -859,7 +849,7 @@ func (u *ui) pageState(c Config) map[string]any {
 	}
 	cu, _ := user.Current()
 	return u.upd.view().fields(map[string]any{"os": runtime.GOOS, "servers": list, "current": c.current(), "theme": c.Theme, "hasLocal": c.local() != nil,
-		"me": c.Me, "sysName": ownName(cu), "agents": agents, "server": c.serverOn(), "public": publicOn(),
+		"me": c.Me, "sysName": ownName(cu), "server": c.serverOn(), "public": publicOn(),
 		"publicAddress": publicAddress(), "hideLocal": c.HideLocal})
 }
 
@@ -873,10 +863,6 @@ func (u *ui) hello(c Config, server string) map[string]any {
 	// Each Iridium in the list, with this computer as joined to it: its state, what it may do here.
 	list := []map[string]any{}
 	for _, s := range c.Servers {
-		agents := []map[string]any{}
-		for _, a := range u.joins.Agents() {
-			agents = append(agents, map[string]any{"name": a.Agent, "on": !slices.Contains(s.AgentsOff, a.Agent)})
-		}
 		status := "未接入"
 		if s.Local {
 			status = u.localStatus()
@@ -888,7 +874,7 @@ func (u *ui) hello(c Config, server string) map[string]any {
 			roots = []string{}
 		}
 		list = append(list, map[string]any{"url": s.URL, "host": hostOf(s.URL), "current": s.URL == server, "local": s.Local,
-			"joined": !s.Off && !s.Local, "status": status, "shell": !s.NoShell, "roots": roots, "agents": agents,
+			"joined": !s.Off && !s.Local, "status": status, "shell": !s.NoShell, "roots": roots,
 			// wants: its join is on with nothing to come in by; its page gets it a join code.
 			"wants": wantsCode(s)})
 	}
@@ -906,13 +892,11 @@ func (u *ui) hello(c Config, server string) map[string]any {
 // once; widening (joining it, command lines on, a folder more) only once the person here allows it
 // in a dialog of this computer's.
 type terms struct {
-	URL    string `json:"url"` // the Iridium they are for; "": the page's own
-	Joined *bool  `json:"joined"`
-	// Agents: each named turned on or off.
-	Agents map[string]bool `json:"agents"`
-	Shell  *bool           `json:"shell"`
-	Roots  []string        `json:"roots"` // the folders kept: only fewer (a folder more is pickroot's)
-	All    bool            `json:"all"`   // every folder again
+	URL    string   `json:"url"` // the Iridium they are for; "": the page's own
+	Joined *bool    `json:"joined"`
+	Shell  *bool    `json:"shell"`
+	Roots  []string `json:"roots"` // the folders kept: only fewer (a folder more is pickroot's)
+	All    bool     `json:"all"`   // every folder again
 }
 
 func (u *ui) set(p *mygo.Page, server, arg string) {
@@ -930,11 +914,6 @@ func (u *ui) set(p *mygo.Page, server, arg string) {
 		return
 	}
 	var wider []string
-	for a, on := range t.Agents {
-		if on && slices.Contains(s.AgentsOff, a) {
-			wider = append(wider, "允许 "+hostOf(server)+" 在这台电脑上启动 "+a)
-		}
-	}
 	if t.Joined != nil && *t.Joined && s.Off {
 		wider = append(wider, "让这台电脑接入 "+hostOf(server))
 	}
@@ -980,12 +959,6 @@ func (u *ui) set(p *mygo.Page, server, arg string) {
 		}
 		if t.All {
 			s.Roots = nil
-		}
-		for a, on := range t.Agents {
-			s.AgentsOff = slices.DeleteFunc(s.AgentsOff, func(x string) bool { return x == a })
-			if !on {
-				s.AgentsOff = append(s.AgentsOff, a)
-			}
 		}
 	})
 	if err != nil {

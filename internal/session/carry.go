@@ -227,7 +227,7 @@ func (h *Hosted) refreshQuota() {
 }
 
 // refreshBalance reads the account's money, for a driver that has it (dsh); true if it did. Not
-// for a session at another machine: its key and files are there, not here (docs/exec.md "可选").
+// for a session that ran at another computer.
 func (h *Hosted) refreshBalance(ctx context.Context) bool {
 	b, ok := h.drv.(agent.Balancer)
 	if !ok || h.meta.Machine != "" {
@@ -245,20 +245,27 @@ func (h *Hosted) setQuota(w []api.QuotaWindow, balance []api.Balance) {
 	h.mu.Lock()
 	account, plan := h.account, h.plan
 	h.mu.Unlock()
-	h.m.setQuota(api.AgentQuota{Agent: h.meta.Agent, Account: account, Machine: h.meta.Machine, Plan: plan, Windows: w, Balance: balance})
+	if h.meta.Machine != "" {
+		return // ran at another computer: that login's, not this computer's
+	}
+	h.m.setQuota(api.AgentQuota{Agent: h.meta.Agent, Account: account, Plan: plan, Windows: w, Balance: balance})
 }
 
-// quotaKey tells one login's windows from another's: the agent, the account it reports, and the
-// machine whose login it is. The account alone does not: Codex reports none, and an executor's
-// session runs under that machine's login (its ~/.codex/auth.json), maybe another account.
-func quotaKey(a api.Agent, account, machine string) string {
-	return string(a) + "\x00" + account + "\x00" + machine
+// quotaKey tells one login's windows from another's: the agent and the account it reports.
+func quotaKey(a api.Agent, account string) string {
+	return string(a) + "\x00" + account
 }
 
-func keyOf(q api.AgentQuota) string { return quotaKey(q.Agent, q.Account, q.Machine) }
+func keyOf(q api.AgentQuota) string { return quotaKey(q.Agent, q.Account) }
 
-// quotaKeyLocked is the key of the session's login; h.mu held.
-func (h *Hosted) quotaKeyLocked() string { return quotaKey(h.meta.Agent, h.account, h.meta.Machine) }
+// quotaKeyLocked is the key of the session's login; h.mu held. One that ran at another computer
+// has none of this computer's.
+func (h *Hosted) quotaKeyLocked() string {
+	if h.meta.Machine != "" {
+		return "\x00elsewhere"
+	}
+	return quotaKey(h.meta.Agent, h.account)
+}
 
 func (m *Manager) setQuota(q api.AgentQuota) {
 	q.At = time.Now().UnixMilli()
@@ -279,18 +286,25 @@ func (m *Manager) loadQuota() {
 	if err != nil {
 		return
 	}
-	var saved []api.AgentQuota
+	// Machine: what an Iridium before this one read at another computer, under its login: not
+	// this computer's, dropped.
+	var saved []struct {
+		api.AgentQuota
+		Machine string `json:"machine"`
+	}
 	if json.Unmarshal(b, &saved) != nil {
 		return
 	}
 	m.mu.Lock()
 	for _, q := range saved {
-		m.quota[keyOf(q)] = q
+		if q.Machine == "" {
+			m.quota[keyOf(q.AgentQuota)] = q.AgentQuota
+		}
 	}
 	m.mu.Unlock()
 }
 
-// Quota is the windows and balances per agent, account and machine, as last read; live where a
+// Quota is the windows and balances per agent and account, as last read; live where a
 // process of theirs runs. Asked for (GET /v1/internal/quota), not carried: the page asks again
 // each minute (kumo, 2026-11-24).
 func (m *Manager) Quota() api.Quota {
@@ -318,7 +332,7 @@ func (m *Manager) Quota() api.Quota {
 	return q
 }
 
-// QuotaOf is the windows of the session's agent, account and machine, nil if none were read.
+// QuotaOf is the windows of the session's agent and account, nil if none were read.
 func (m *Manager) QuotaOf(id string) (*api.AgentQuota, error) {
 	h, err := m.get(id)
 	if err != nil {
@@ -335,8 +349,8 @@ func (m *Manager) QuotaOf(id string) (*api.AgentQuota, error) {
 	return nil, nil
 }
 
-// quotaLoop reads the windows again every QuotaEvery, through one running process of each agent,
-// account and machine.
+// quotaLoop reads the windows again every QuotaEvery, through one running process of each agent
+// and account.
 func (m *Manager) quotaLoop() {
 	defer m.wg.Done()
 	t := time.NewTicker(m.o.QuotaEvery)

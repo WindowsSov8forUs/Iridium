@@ -1,7 +1,6 @@
 package dsh
 
 import (
-	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -11,11 +10,8 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/kumoSleeping/iridium/internal/api"
 	"github.com/kumoSleeping/iridium/internal/dshhome"
 	"github.com/kumoSleeping/iridium/internal/harness"
-	"github.com/kumoSleeping/iridium/internal/remote"
-	"github.com/kumoSleeping/iridium/internal/remote/wire"
 	"github.com/kumoSleeping/iridium/internal/transcript"
 )
 
@@ -46,7 +42,8 @@ func (c *Channel) Image(ctx context.Context, r harness.Ref, handle string) ([]by
 	if r.Machine == "" {
 		data, err = c.localImage(elems)
 	} else {
-		data, err = c.remoteImage(ctx, r.Machine, elems)
+		// Ran at another computer, by an Iridium before: its pictures are there.
+		err = fmt.Errorf("dsh: attachment %s: %w", handle, harness.ErrGone)
 	}
 	if err != nil {
 		return nil, true, err
@@ -76,23 +73,6 @@ func (c *Channel) localImage(elems []string) ([]byte, error) {
 		return nil, fmt.Errorf("dsh: %s: %d bytes, more than %d", path, st.Size(), maxImage)
 	}
 	return os.ReadFile(path)
-}
-
-// remoteImage reads elems below dsh's home at machine, as dsh finds it there.
-func (c *Channel) remoteImage(ctx context.Context, machine string, elems []string) ([]byte, error) {
-	mc := c.machine(machine)
-	if mc == nil {
-		return nil, harness.ErrOffline
-	}
-	hi, _ := mc.Hello()
-	ai, _ := mc.Agent(string(api.AgentDsh))
-	home := cmp.Or(dshhome.Home(ai.Home, hi.Env), remote.Join(hi.Sep, hi.Home, ".dsh"))
-	path := remote.Join(hi.Sep, append([]string{home}, elems...)...)
-	data, err := mc.ReadFile(ctx, path, maxImage)
-	if we := (*wire.Error)(nil); errors.As(err, &we) && we.Code == wire.CodeNotFound {
-		return nil, fmt.Errorf("dsh: %s: %w", path, harness.ErrGone)
-	}
-	return data, err
 }
 
 // kept is the picture of sum read before, if it is still kept.
