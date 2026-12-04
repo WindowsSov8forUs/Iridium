@@ -287,7 +287,9 @@ func botUser(app, login string) string {
 }
 
 // shownNames are, by "<app>/<login>", the names apps' logins go by where it is not their own:
-// the app's name for an app's one approved login.
+// the app's name for an app's one approved login. Not another Iridium's (docs/link.md): its
+// logins are the agents it offers and its people who spoke, each by its own name from the first
+// (by the app's name, "@claude" called nobody till the app had a second login; 2026-12-05).
 func (s *Server) shownNames() map[string]string {
 	out := map[string]string{}
 	ls, err := s.st.Logins()
@@ -304,7 +306,7 @@ func (s *Server) shownNames() map[string]string {
 		if l.ApprovedAt.IsZero() || n[l.App] != 1 {
 			continue
 		}
-		if info, ok := s.gate().Endpoint(l.App); ok {
+		if info, ok := s.gate().Endpoint(l.App); ok && info.Type != linkAppType {
 			out[l.App+"/"+l.ID] = info.Name
 		}
 	}
