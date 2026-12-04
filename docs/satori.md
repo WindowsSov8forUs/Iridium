@@ -139,7 +139,7 @@
 
 ## 应用边写边发
 
-应用的登录可以发一条正在写的消息（`message.create` 带 `_data.writing`），用 `message.update` 接着写、写完，带着 `<iridium:work>`；这样的消息上的按钮（`far:<频道>:<消息>:<按钮>`）按下后作为 `interaction/button` 发给那个应用。另一个 Iridium 的 agent 就是这样出现在这边频道里的，细节在 `docs/link.md`“实时”。
+应用的登录可以发一条正在写的消息（`message.create` 带 `_data.writing`），用 `message.update` 接着写、写完，带着 `<iridium:work>`；这样的消息上的按钮（`far:<频道>:<消息>:<按钮>`）按下后作为 `interaction/button` 发给那个应用。应用的登录还能把它的 agent 的提问发成卡片（`message.create` 带 `_data.ask`，答案作为 `interaction/button` 的 `answer` 回给它）。另一个 Iridium 的 agent 就是这样出现在这边频道里的，细节在 `docs/link.md`“实时”“提问”。
 
 ## Link
 

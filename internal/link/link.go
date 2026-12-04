@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"maps"
 	"net/http"
 	"slices"
 	"strconv"
@@ -19,6 +20,7 @@ import (
 
 	"github.com/coder/websocket"
 
+	"github.com/kumoSleeping/iridium/internal/api"
 	"github.com/kumoSleeping/iridium/internal/satori"
 )
 
@@ -40,6 +42,9 @@ type Local interface {
 	// Stop stops the turn of the agent in channel here, asked by user (its ID and name at B) of
 	// app: as that login may here.
 	Stop(ctx context.Context, app, here, user, name string) error
+	// Answer answers the ask that is message seq of channel here, as user (its ID and name at
+	// B) of app may here: by this Iridium's own rules of who answers what.
+	Answer(ctx context.Context, app, here string, seq int64, user, name string, ans api.CardAnswer) error
 	// Follow tells f each message of a channel here from after sn on, as it begins, changes and
 	// is said, till ctx ends.
 	Follow(ctx context.Context, sn int64, f func(Said))
@@ -65,6 +70,11 @@ type Said struct {
 	Writing bool
 	Input   string
 	Passing bool
+	// Of an ask (Kind "ask"): Ask, the ask itself while it is open (api.Ask); Asked, what it
+	// asked, and Answer, how it went (channel.Asked, channel.Answer); ForApp and ForUser, whose
+	// turn raised it: a login of that app here, the user it is at that app's own Iridium.
+	Ask, Asked, Answer json.RawMessage
+	ForApp, ForUser    string
 }
 
 // Heartbeats.
@@ -522,6 +532,22 @@ func (m *Manager) pressed(ctx context.Context, id string, ev satori.Event) {
 		if err := m.local.Stop(sctx, l.App, mir.Here, ev.User.ID, name); err != nil {
 			m.logf("link %s: %s stops the agent of %s: %v", id, ev.User.ID, mir.Here, err)
 		}
+	case "answer":
+		// Its message at B, the ask's here.
+		if ev.Message == nil || ev.XData == nil || ev.XData.Answer == nil {
+			return
+		}
+		for n, b := range mir.Asks {
+			if b != ev.Message.ID {
+				continue
+			}
+			sctx, cancel := context.WithTimeout(ctx, time.Minute)
+			defer cancel()
+			if err := m.local.Answer(sctx, l.App, mir.Here, n, ev.User.ID, name, *ev.XData.Answer); err != nil {
+				m.logf("link %s: %s answers ask %s/%d: %v", id, ev.User.ID, mir.Here, n, err)
+			}
+			return
+		}
 	}
 }
 
@@ -680,7 +706,7 @@ func (m *Manager) follow(ctx context.Context, id string) {
 			return
 		}
 		switch s.Kind {
-		case "said", "work", "progress", "reply":
+		case "said", "work", "progress", "reply", "ask":
 		default:
 			return
 		}
@@ -694,6 +720,10 @@ func (m *Manager) follow(ctx context.Context, id string) {
 		}
 		n, err := strconv.ParseInt(s.ID, 10, 64)
 		if err != nil || n <= 0 {
+			return
+		}
+		if s.Kind == "ask" {
+			m.asked(ctx, l, *mir, n, s)
 			return
 		}
 		key := s.Channel + " " + s.ID
@@ -775,6 +805,61 @@ func (m *Manager) follow(ctx context.Context, id string) {
 			clear(live)
 		}
 	})
+}
+
+// asked carries an ask of the agent of mirror mir (message n here) to B: open, a message of B's
+// channel by its login with the ask itself (B's message.create with _data.ask: a page there
+// draws its card), for the one of B's people whose turn raised it, if it is one's; over, that
+// message says how it went (message.update with _data.answer). Its answer comes back as B's
+// interaction/button "answer" (pressed).
+func (m *Manager) asked(ctx context.Context, l Link, mir Mirror, n int64, s Said) {
+	b, open := mir.Asks[n]
+	switch {
+	case s.Type == "created" && len(s.Ask) > 0 && !open:
+		data := map[string]any{"ask": s.Ask}
+		if len(s.Asked) > 0 {
+			data["asked"] = s.Asked
+		}
+		if s.ForApp == l.App && s.ForUser != "" {
+			data["for"] = s.ForUser
+		}
+		var made []satori.Message
+		err := m.callB(ctx, l, mir.Login, "message.create", map[string]any{"channel_id": mir.Channel, "content": satori.Escape(satori.Plain(satori.Parse(s.Content), nil)), "_data": data}, &made)
+		if err != nil || len(made) == 0 || made[0].ID == "" {
+			m.logf("link %s: ask %s/%d to B's channel %s: %v", l.ID, s.Channel, n, mir.Channel, err)
+			return
+		}
+		m.change(l.ID, true, func(l *Link) {
+			if mm := l.mirrorHere(s.Channel); mm != nil {
+				if mm.Asks == nil {
+					mm.Asks = map[int64]string{}
+				}
+				mm.Asks[n] = made[0].ID
+			}
+		})
+	case s.Type != "created" && len(s.Ask) == 0 && open:
+		data := map[string]any{}
+		if len(s.Answer) > 0 {
+			data["answer"] = s.Answer
+		}
+		if err := m.callB(ctx, l, mir.Login, "message.update", map[string]any{"channel_id": mir.Channel, "message_id": b, "_data": data}); err != nil {
+			m.logf("link %s: ask %s/%d over at B's channel %s: %v", l.ID, s.Channel, n, mir.Channel, err)
+		}
+		// How it went may be told after it is over (the one who answered, noted once the agent
+		// took the answer): kept till then; one no one answered, till many came after it.
+		m.change(l.ID, true, func(l *Link) {
+			mm := l.mirrorHere(s.Channel)
+			if mm == nil {
+				return
+			}
+			if len(s.Answer) > 0 {
+				delete(mm.Asks, n)
+			}
+			for len(mm.Asks) > 32 {
+				delete(mm.Asks, slices.Min(slices.Collect(maps.Keys(mm.Asks))))
+			}
+		})
+	}
 }
 
 // callB is call, tried again a few times where B did not answer (not where it refused).

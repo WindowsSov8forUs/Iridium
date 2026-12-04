@@ -122,6 +122,12 @@ func TestApprovalStep(t *testing.T) {
 		t.Fatalf("the approval: %+v %+v", a, a.Ask)
 	}
 	l.want(403, "agent-in:"+id, "GET", "/v1/internal/approvals", nil, nil)
+	// Another person, who may answer it too, is not told: it is of the turn's own asker.
+	other := l.addPanel("other")
+	var theirs api.Approvals
+	if code := l.asLogin(l.s.webToken, other, "GET", "/v1/internal/approvals", nil, &theirs); code != 200 || len(theirs.Pending) != 0 {
+		t.Fatalf("another's approvals: %d %+v", code, theirs.Pending)
+	}
 
 	if code := l.answer("web", api.CardAnswer{Card: a.Ask.Card.ID, Option: session.OptionDeny}); code != 200 {
 		t.Fatalf("refused: %d", code)

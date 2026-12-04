@@ -1148,6 +1148,7 @@ export const zh = {
   // 身份 (docs/api.md "身份"; kumo, 2026-11-30): guest or not.
   "ask.waitNonGuest": "等待非访客批准",
   "ask.waitAsker": "等待其他成员回答",
+  "ask.waitFar": "等待对方批准",
   "guest.mode": "访客模式",
   "guest.tag": "访客",
   "guest.channels": "可进入的频道",

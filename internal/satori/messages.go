@@ -442,6 +442,9 @@ func (s *Service) messageCreate(ctx context.Context, c Caller, body []byte) (any
 	if err != nil {
 		return nil, err
 	}
+	if len(req.Data.Ask) > 0 {
+		return s.askBegin(c, st, req.Content, req.Data.Ask, req.Data.Asked, req.Data.For)
+	}
 	if req.Data.Writing {
 		return s.liveBegin(c, st, req.Content)
 	}
@@ -675,8 +678,9 @@ func (s *Service) messageUpdate(ctx context.Context, c Caller, body []byte) (any
 		MessageID string `json:"message_id"`
 		Content   string `json:"content"`
 		Data      struct {
-			Text    *string `json:"text"`
-			Writing bool    `json:"writing"`
+			Text    *string         `json:"text"`
+			Writing bool            `json:"writing"`
+			Answer  json.RawMessage `json:"answer"`
 		} `json:"_data"`
 	}
 	if err := decode(body, &req); err != nil {
@@ -684,7 +688,7 @@ func (s *Service) messageUpdate(ctx context.Context, c Caller, body []byte) (any
 	}
 	// An app's login's message as it is written, and the work it carries (applive.go).
 	if req.Data.Text == nil {
-		if done, err := s.liveUpdate(ctx, c, req.ChannelID, req.MessageID, req.Content, req.Data.Writing); done {
+		if done, err := s.liveUpdate(ctx, c, req.ChannelID, req.MessageID, req.Content, req.Data.Writing, req.Data.Answer); done {
 			return struct{}{}, err
 		}
 	}

@@ -90,6 +90,9 @@ func (fakeLocal) Speak(context.Context, string, string, string, string, string, 
 	return nil
 }
 func (fakeLocal) Stop(context.Context, string, string, string, string) error { return nil }
+func (fakeLocal) Answer(context.Context, string, string, int64, string, string, api.CardAnswer) error {
+	return nil
+}
 func (fakeLocal) Follow(ctx context.Context, _ int64, _ func(Said)) { <-ctx.Done() }
 func (fakeLocal) Last() int64                                       { return 7 }
 

@@ -24,7 +24,7 @@ Iridium 自己的接口都在 `/v1/internal/` 下：Satori 规范的 internal �
 | `POST /v1/internal/sessions/{id}/tasks/{task}/stop` | → `{ok}` | 停掉一个后台任务（`tasks[].stop` 为真的才行，Claude 的 `stop_task`），回合和别的任务照常 |
 | `POST /v1/internal/sessions/{id}/stop` | → `{ok}` | 停掉 agent 进程（关 stdin，写完记录自己退出）。会话还在，下一条消息再拉起。队列暂停 |
 | `POST /v1/internal/sessions/{id}/approval` | `ApprovalAsk{reason}` → `ApprovalState` | Claude 的 auto 模式拦下它要的一步时，一条命令：进程立刻切到 manual，只为下一步（见“一步审批”）；只有会话自己的 agent 能问，别人 403 |
-| `GET /v1/internal/approvals` | — → `Approvals` | 等这个人批的（`Approval`：`kind` `step` 是会话要跑的一步或旧的切换请求，`ask` 是它的卡；以后别的种类也进这里）；只给人 |
+| `GET /v1/internal/approvals` | — → `Approvals` | 等这个人批的（`Approval`：`kind` `step` 是会话要跑的一步或旧的切换请求，`ask` 是它的卡；以后别的种类也进这里）；只给人，只列这个人自己触发的回合提的（`origin.go`；别人触发的不列，会话里的卡照旧能答；kumo，2026-12-04） |
 | `POST /v1/internal/sessions/{id}/manual` | `ManualAsk{reason, steps?}` → `ManualState` | 已弃用，保留一个版本（2026-12-01，换成上面的 `approval`）：请人临时切换至手动审批（见“临时切换至 manual”）；只有会话自己的 agent（`self`）能问，别人 403 |
 | `GET /v1/internal/sessions/{id}/manual?wait=` | — → `ManualState` | 最近一次的结果：`pending`、`approved`、`refused`、`expired`；`wait` 最多等 60 秒 |
 | `GET /v1/internal/agents` | → `AgentInfo[]` | 能开的 agent：审批模式（`modes`、`defaultMode`、`modeSwitch`：now / next turn / restart）、有没有上下文分项、有没有额度窗口、能不能开 ultracode（`ultracode`）、程序装没装（`missing`：PATH 上找不到；这时 `channel.create` 立刻 400，不等 agent 自更新那 30 秒，网页把它画淡，点了只提示未安装） |

@@ -968,7 +968,9 @@ function PersonLine({ m, a, bare, channel, who, call, may, quote, edit, quoted, 
   const wrote = useRef(false);
   if (m.writing) wrote.current = true;
   const said = !!w.words.trim();
-  const flow = far ? (said ? <Assistant b={blockFor(m, NO_AGENTS)} session={channel} draft={wrote.current ? { live: !!m.writing } : undefined} /> : null) : undefined;
+  // Its ask, carried here: its card while open, a line once over, as an agent's own here.
+  const asks = far && !!(m.ask || m.asked);
+  const flow = asks ? <AskLine session={channel} m={m} cwd="" off={!may} far={{ mine: !!m.askFor && who({ kind: "person", id: m.askFor, name: "" }).mine }} /> : far ? (said ? <Assistant b={blockFor(m, NO_AGENTS)} session={channel} draft={wrote.current ? { live: !!m.writing } : undefined} /> : null) : undefined;
   const foot = far && (m.work || m.writing) ? <FarWork work={m.work} writing={m.writing} channel={channel} n={m.n} may={may} /> : undefined;
   return (
     <div data-seq={m.n}>

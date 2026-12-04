@@ -9,8 +9,8 @@ import (
 	"github.com/kumoSleeping/iridium/internal/session"
 )
 
-// Approvals (kumo, 2026-12-01; api.Approval): what waits on a person's yes or no, from every
-// session the caller may answer, in one list: the desktop app pops each up in turn, in the corner
+// Approvals (kumo, 2026-12-01; api.Approval): what waits on a person's yes or no, of the turns
+// that person began (the caller's own: whose turn raised each, origin.go), in one list: the desktop app pops each up in turn, in the corner
 // where the system's notifications are; a page shows the same as its session's card.
 
 func (s *Server) approvalRoutes(mux *http.ServeMux) {
@@ -38,8 +38,8 @@ func (s *Server) askApproval(w http.ResponseWriter, r *http.Request) {
 	reply(w, http.StatusOK, st)
 }
 
-// approvals lists what waits on the caller: the steps (and manual asks) of the sessions it may
-// answer, by sessions as the list has them.
+// approvals lists what waits on the caller: the steps (and manual asks) its own turns raised, in
+// the sessions it may answer, by sessions as the list has them.
 func (s *Server) approvals(w http.ResponseWriter, r *http.Request) {
 	c := callerOf(r)
 	if !c.person() {
@@ -66,6 +66,12 @@ func (s *Server) approvals(w http.ResponseWriter, r *http.Request) {
 			}
 			if s.mayAnswerAsk(c, ss.ID, a.RequestID) != nil {
 				break
+			}
+			// Told to the one whose turn raised it alone (origin.go; kumo, 2026-12-04: they
+			// popped up at everyone who might answer): another who may answer it has its card
+			// in the session.
+			if o, ok := s.askOriginOf(ss.ID, a.RequestID); !ok || o.App != c.App || o.ID() != c.ID() {
+				continue
 			}
 			if a.Card == nil {
 				a.Card = session.CardOf(ss.ID, a)

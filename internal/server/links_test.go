@@ -1,6 +1,7 @@
 package server
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"slices"
@@ -12,6 +13,8 @@ import (
 	"github.com/kumoSleeping/iridium/internal/channel"
 	"github.com/kumoSleeping/iridium/internal/gate"
 	serverlink "github.com/kumoSleeping/iridium/internal/link"
+	"github.com/kumoSleeping/iridium/internal/satori"
+	"github.com/kumoSleeping/iridium/internal/session"
 )
 
 // A server connection (docs/link.md), two Iridiums in one test: A, where the agent runs, dials
@@ -191,5 +194,143 @@ func TestServerLink(t *testing.T) {
 	a.want(422, "socket", "DELETE", "/v1/internal/serverlinks/"+id, nil, nil)
 	if b, _ := os.ReadFile(filepath.Join(a.cfg.StatePath(), serverlink.FileName)); strings.Contains(string(b), tok.Token) {
 		t.Errorf("the TOKEN kept after the link is gone")
+	}
+}
+
+// linkedPair is two Iridiums, A linked to B: B's app "alpha" made by hand, a room at B whose
+// people name A's login "helper" (A's claude), the login approved, the link up.
+func linkedPair(t *testing.T) (b, a *live, tok api.Token, room string, view func() serverlink.View) {
+	t.Helper()
+	b, a = start(t), start(t)
+	b.want(200, "socket", "POST", "/v1/internal/apps", api.NewApp{Name: "alpha"}, &tok)
+	room = b.create(200, "socket", api.NewSession{Cwd: b.work})
+	b.want(200, "socket", "PUT", "/v1/internal/channels/"+room+"/people",
+		api.People{People: append(slices.Clone(DefaultPeople), channel.PersonMember(tok.App.ID, "helper"))}, nil)
+	a.want(200, "socket", "POST", "/v1/internal/serverlinks", serverlink.NewLink{Name: "B", URL: b.base, Token: tok.Token,
+		Offered: []serverlink.Offer{{Login: "helper", Agent: api.AgentClaude}}}, nil)
+	var need api.Need
+	for deadline := time.Now().Add(10 * time.Second); need.ID == ""; time.Sleep(20 * time.Millisecond) {
+		var ns api.Needs
+		b.want(200, "socket", "GET", "/v1/internal/needs", nil, &ns)
+		for _, n := range ns.Pending {
+			if n.Kind == api.NeedLoginJoin && n.Login == "helper" {
+				need = n
+			}
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("no login waits at B: %+v", ns)
+		}
+	}
+	b.want(200, "socket", "POST", "/v1/internal/needs/"+need.ID, api.NeedAnswer{Allow: true}, nil)
+	view = func() serverlink.View {
+		t.Helper()
+		var vs []serverlink.View
+		a.want(200, "socket", "GET", "/v1/internal/serverlinks", nil, &vs)
+		if len(vs) != 1 {
+			t.Fatalf("links: %+v", vs)
+		}
+		return vs[0]
+	}
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		if v := view(); v.Connected && v.Offered[0].State == "ok" {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("not linked: %+v", view())
+		}
+	}
+	return b, a, tok, room, view
+}
+
+// An ask of A's agent in a turn one of B's people began is a card at B (docs/link.md "提问"): a
+// message of A's login there with the ask itself, for that person. A question is theirs to answer
+// from B, not another's of B; a step's approval waits on A's own people, and B is told how it
+// went. None of it is given to B's agents as words.
+func TestServerLinkAsks(t *testing.T) {
+	t.Parallel()
+	b, a, tok, room, view := linkedPair(t)
+	helper := tok.App.ID + "/helper"
+	type row struct {
+		id string
+		d  satori.LogData
+	}
+	// The asks' messages at B, as a page lists them.
+	asks := func() []row {
+		t.Helper()
+		var page satori.BidiList[satori.Message]
+		b.wantSat(200, "socket", "message.list", map[string]any{"channel_id": room, "limit": 200}, &page)
+		var out []row
+		for _, m := range page.Data {
+			var d satori.LogData
+			if raw, err := json.Marshal(m.Data); err == nil {
+				_ = json.Unmarshal(raw, &d)
+			}
+			if m.User != nil && m.User.ID == helper && d.Far && d.Asked != nil {
+				out = append(out, row{m.ID, d})
+			}
+		}
+		return out
+	}
+	wait := func(what string, n int, ok func(row) bool) row {
+		t.Helper()
+		for deadline := time.Now().Add(15 * time.Second); ; time.Sleep(30 * time.Millisecond) {
+			rs := asks()
+			if len(rs) == n && ok(rs[n-1]) {
+				return rs[n-1]
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("%s: %+v\nB: %s", what, rs, strings.Join(b.said("socket", room), "\n"))
+			}
+		}
+	}
+	other := b.addPanel("other")
+
+	// A question, of the turn B's host began.
+	if code, _ := b.send("socket", room, api.Send{Text: "@helper please QUESTION"}); code != 200 {
+		t.Fatalf("said at B: %d", code)
+	}
+	q := wait("the question at B", 1, func(r row) bool { return len(r.d.Ask) > 0 })
+	var ask api.Ask
+	if err := json.Unmarshal(q.d.Ask, &ask); err != nil || ask.Kind != "question" || ask.Card == nil || ask.Card.ID != "far:"+room+":"+q.id || q.d.For != gate.HostID || q.d.Asked.Kind != "question" {
+		t.Fatalf("the question: %v %+v card %+v for %q asked %+v", err, ask, ask.Card, q.d.For, q.d.Asked)
+	}
+	answer := map[string]any{"id": ask.Card.ID, "choices": []string{"0.1", "1.0"}}
+	// Another of B's people: not theirs; a message that is no ask: no such.
+	if code := b.satAs(other, "internal/button", answer, nil); code != 403 {
+		t.Errorf("another answers it at B: %d", code)
+	}
+	if code := b.sat("socket", "internal/button", map[string]any{"id": "far:" + room + ":1", "choices": []string{"0.1"}}, nil); code == 200 {
+		t.Errorf("a message that is no ask answered")
+	}
+	// The one who asked for the turn: answered at A as B's login, the agent goes on.
+	b.wantSat(200, "socket", "internal/button", answer, nil)
+	// (The tests' agent, answered, says its input back.)
+	b.waitSaid("socket", room, helper, "ok: ", "please QUESTION")
+	// Over, and who answered it (told as the agent took the answer, or just after).
+	if done := wait("the question over at B", 1, func(r row) bool { return len(r.d.Ask) == 0 && r.d.Answer != nil }); done.d.For != "" {
+		t.Errorf("an ask over still for %q", done.d.For)
+	}
+	mir := view().Mirrors[0]
+
+	// A step's approval: shown at B, not B's to give (a guest at A); A's own person gives it.
+	agent := a.s.ch.Agents(mir.Here)[0]
+	if code, _ := b.send("socket", room, api.Send{Text: "@helper please ASK"}); code != 200 {
+		t.Fatalf("said at B: %d", code)
+	}
+	p := wait("the step at B", 2, func(r row) bool { return len(r.d.Ask) > 0 })
+	if err := json.Unmarshal(p.d.Ask, &ask); err != nil || ask.Kind != "permission" || p.d.For != gate.HostID {
+		t.Fatalf("the step: %v %+v for %q", err, ask, p.d.For)
+	}
+	b.wantSat(200, "socket", "internal/button", map[string]any{"id": ask.Card.ID, "option": session.OptionAllow}, nil)
+	time.Sleep(time.Second)
+	var st api.SessionState
+	if a.want(200, "socket", "GET", "/v1/internal/sessions/"+agent, nil, &st); len(st.Asks) != 1 {
+		t.Fatalf("B's person approved A's step: %+v", st.Asks)
+	}
+	if code := a.answer("socket", api.CardAnswer{Card: session.AskCardID(agent, st.Asks[0].RequestID), Option: session.OptionAllow}); code != 200 {
+		t.Fatalf("A's person approves: %d", code)
+	}
+	if over := wait("the step over at B", 2, func(r row) bool { return len(r.d.Ask) == 0 && r.d.Answer != nil }); over.d.Answer.Option != session.OptionAllow {
+		t.Errorf("how the step went: %+v", over.d.Answer)
 	}
 }

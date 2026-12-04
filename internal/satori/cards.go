@@ -281,6 +281,31 @@ func (s *Service) forget(card string) {
 	s.mu.Unlock()
 }
 
+// AnswerAs answers a card whole as c (internal/button with no "#"; a link's, for one of the other
+// Iridium's people: internal/link).
+func (s *Service) AnswerAs(ctx context.Context, c Caller, ans api.CardAnswer) error {
+	id := cardSession(ans.Card)
+	if id == "" {
+		return refuse(http.StatusUnprocessableEntity, "no_such_ask", "no ask "+ans.Card)
+	}
+	st, err := s.askState(c, id)
+	if err != nil {
+		return err
+	}
+	// The card as it stood, for what was chosen in its words (noteAnswer).
+	var cd *api.Card
+	if j := slices.IndexFunc(st.Asks, func(a api.Ask) bool { return cardID(st.ID, a.RequestID) == ans.Card }); j >= 0 {
+		cd = session.CardOf(st.ID, st.Asks[j])
+	}
+	if err := s.b.Answer(ctx, c, ans); err != nil {
+		return err
+	}
+	s.forget(ans.Card)
+	s.noteAnswer(st.ID, cd, c, ans)
+	s.emit(st.Session, Event{Type: "interaction/button", Button: &Button{ID: ans.Card}, User: &User{ID: c.Login, Name: c.LoginName}}, nil, "")
+	return nil
+}
+
 // serveInternal serves /v1/internal/: button (an action button pressed: {id}, or a card answered
 // whole: {id: <card>, option, choices, words, message}).
 func (s *Service) serveInternal(w http.ResponseWriter, r *http.Request, name string) {
@@ -351,7 +376,7 @@ func (s *Service) serveInternal(w http.ResponseWriter, r *http.Request, name str
 		return
 	}
 	if rest, ok := strings.CutPrefix(req.ID, "far:"); ok {
-		if err := s.pressFar(c, rest, req.Message); err != nil {
+		if err := s.pressFar(c, rest, api.CardAnswer{Option: req.Option, Choices: req.Choices, Words: req.Words, Message: req.Message}); err != nil {
 			s.fail(w, err)
 			return
 		}
@@ -360,28 +385,10 @@ func (s *Service) serveInternal(w http.ResponseWriter, r *http.Request, name str
 	}
 	if !strings.Contains(req.ID, "#") {
 		// A card answered whole.
-		id := cardSession(req.ID)
-		if id == "" {
-			s.fail(w, refuse(http.StatusUnprocessableEntity, "no_such_ask", "no ask "+req.ID))
-			return
-		}
-		st, err := s.askState(c, id)
-		var cd *api.Card
-		ans := api.CardAnswer{Card: req.ID, Option: req.Option, Choices: req.Choices, Words: req.Words, Message: req.Message}
-		if err == nil {
-			// The card as it stood, for what was chosen in its words (noteAnswer).
-			if j := slices.IndexFunc(st.Asks, func(a api.Ask) bool { return cardID(st.ID, a.RequestID) == req.ID }); j >= 0 {
-				cd = session.CardOf(st.ID, st.Asks[j])
-			}
-			err = s.b.Answer(r.Context(), c, ans)
-		}
-		if err != nil {
+		if err := s.AnswerAs(r.Context(), c, api.CardAnswer{Card: req.ID, Option: req.Option, Choices: req.Choices, Words: req.Words, Message: req.Message}); err != nil {
 			s.fail(w, err)
 			return
 		}
-		s.forget(req.ID)
-		s.noteAnswer(st.ID, cd, c, ans)
-		s.emit(st.Session, Event{Type: "interaction/button", Button: &Button{ID: req.ID}, User: &User{ID: c.Login, Name: c.LoginName}}, nil, "")
 		reply(w, http.StatusOK, struct{}{})
 		return
 	}

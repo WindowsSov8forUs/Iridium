@@ -64,10 +64,13 @@ export function useWait(session: string, a: Ask): string | undefined {
 /** An ask in the conversation, among its agent's words (kumo, 2026-11-27: in it, not over the
  *  composer; the head over its run says whose): open, its card, flat, keys and all; off: shown,
  *  not to be answered. No toast: the line it becomes says it. */
-export function AskInline({ session, ask, cwd, off }: { session: string; ask: Ask; cwd: string; off?: boolean }) {
+/** far: an ask of an agent of another Iridium (docs/link.md): a question is answered here by the
+ *  one whose turn raised it (mine); the rest waits on that Iridium's own people. */
+export function AskInline({ session, ask, cwd, off, far }: { session: string; ask: Ask; cwd: string; off?: boolean; far?: { mine: boolean } }) {
   const { busy, answer } = useAnswer(session, false);
   const b = busy === ask.requestId;
-  const wait = useWait(session, ask);
+  const own = useWait(session, ask);
+  const wait = far ? (ask.kind !== "question" ? t("ask.waitFar") : far.mine ? undefined : t("ask.waitAsker")) : own;
   return (
     <div inert={off} role="alertdialog" aria-label={titleOf(ask)} className={cn("@container rounded-lg border border-edge p-2.5 pl-3", off && "opacity-60")}>
       {ask.kind === "question" ? <Question a={ask} busy={b} wait={wait} send={(r) => void answer(ask, r)} /> : <Decide a={ask} cwd={cwd} busy={b} wait={wait} send={(r) => void answer(ask, r)} />}
@@ -78,8 +81,8 @@ export function AskInline({ session, ask, cwd, off }: { session: string; ask: As
 /** An ask's message in a channel: open while its message carries the live ask (message.list's
  *  _data.ask, there only till it is answered or its turn is over), its card; else what it asked
  *  and how it went, the same past line for everyone (who answered what, or that none did). */
-export function AskLine({ session, m, cwd, off }: { session: string; m: { ask?: Ask; asked?: Parameters<typeof AskDone>[0]["asked"]; answer?: Parameters<typeof AskDone>[0]["answer"]; text: string }; cwd: string; off?: boolean }) {
-  return m.ask ? <AskInline session={session} ask={m.ask} cwd={cwd} off={off} /> : <AskDone asked={m.asked} answer={m.answer} text={m.text} />;
+export function AskLine({ session, m, cwd, off, far }: { session: string; m: { ask?: Ask; asked?: Parameters<typeof AskDone>[0]["asked"]; answer?: Parameters<typeof AskDone>[0]["answer"]; text: string }; cwd: string; off?: boolean; far?: { mine: boolean } }) {
+  return m.ask ? <AskInline session={session} ask={m.ask} cwd={cwd} off={off} far={far} /> : <AskDone asked={m.asked} answer={m.answer} text={m.text} />;
 }
 
 /** What an answer's option says done, by its id and the ask's kind; "" for one that is its own

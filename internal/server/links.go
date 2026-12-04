@@ -3,6 +3,7 @@ package server
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"path/filepath"
@@ -240,6 +241,27 @@ func (x linkLocal) Stop(ctx context.Context, app, here, user, name string) error
 	return first
 }
 
+// userOfB is loginOfB back: the user at B a login of its app here is (the first ":" of one was
+// its app's "/": an app's ID has none).
+func userOfB(login string) string { return strings.Replace(login, ":", "/", 1) }
+
+// Answer: the ask's card, answered as B's person: a login of B's app here, so a guest's rules
+// (mayAnswerAsk: the questions of the turns it began; a step's approval is this Iridium's own
+// people's).
+func (x linkLocal) Answer(ctx context.Context, app, here string, seq int64, user, name string, ans api.CardAnswer) error {
+	s := x.s
+	c := caller{Identity: gate.Identity{App: app, Login: loginOfB(user), Name: name}}
+	if err := s.inChannel(c, here); err != nil {
+		return err
+	}
+	msg, ok := s.ch.Get(here, seq)
+	if !ok || msg.Kind != channel.KindAsk || msg.D.Card == "" {
+		return errors.New("no ask " + here + "/" + strconv.FormatInt(seq, 10))
+	}
+	ans.Card = msg.D.Card
+	return s.sat.AnswerAs(ctx, satori.Caller{App: app, AppName: s.Tag(app), Login: c.Login, LoginName: name}, ans)
+}
+
 func (x linkLocal) Follow(ctx context.Context, sn int64, f func(serverlink.Said)) {
 	x.s.sat.Follow(ctx, sn, func(sn int64, session string, ev satori.Event, passing bool) {
 		typ, ok := strings.CutPrefix(ev.Type, "message-")
@@ -255,6 +277,22 @@ func (x linkLocal) Follow(ctx context.Context, sn int64, f func(serverlink.Said)
 		}
 		if d, ok := ev.Message.Data.(satori.LogData); ok {
 			out.Writing, out.Input = d.Writing, d.Input
+			if out.Kind == channel.KindAsk {
+				out.Ask = d.Ask
+				if d.Asked != nil {
+					out.Asked, _ = json.Marshal(d.Asked)
+				}
+				if d.Answer != nil {
+					out.Answer, _ = json.Marshal(d.Answer)
+				}
+				// Whose turn raised it (origin.go), while it is open.
+				if rest, isCard := strings.CutPrefix(d.Card, "ask:"); isCard && len(d.Ask) > 0 {
+					id, request, _ := strings.Cut(rest, ":")
+					if o, known := x.s.askOriginOf(id, request); known && o.Login != "" {
+						out.ForApp, out.ForUser = o.App, userOfB(o.Login)
+					}
+				}
+			}
 		}
 		f(out)
 	})

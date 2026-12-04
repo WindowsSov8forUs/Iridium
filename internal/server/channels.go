@@ -3012,6 +3012,11 @@ func (s *Server) unread(ch string, me channel.Member, before int64, by map[strin
 		if m.Author == me.Member || (m.Kind != channel.KindUser && m.Kind != channel.KindSaid) {
 			continue
 		}
+		// An ask of an agent of another Iridium (satori applive.go): a card for the people here,
+		// not its login's words.
+		if m.D.Far && m.D.Asked != nil {
+			continue
+		}
 		id, agent := store.SessionOfMember(m.Author)
 		if m.SaidIn != "" {
 			// Its agent's words said in another channel (docs/relay.md): not said here; what it

@@ -76,6 +76,12 @@ type SendOpts struct {
 	Quote int64 `json:"-"`
 	// Writing: an app's login begins a message it is still writing (applive.go): not sent yet.
 	Writing bool `json:"writing,omitempty"`
+	// Ask: an app's login says an ask of its agent (applive.go): the ask itself (api.Ask).
+	// With it: Asked, what it asked (channel.Asked), kept past its close; For, the user here it
+	// is for.
+	Ask   json.RawMessage `json:"ask,omitempty"`
+	Asked json.RawMessage `json:"asked,omitempty"`
+	For   string          `json:"for,omitempty"`
 	// Twin: the message of the channel these words are already, written there live by their
 	// sender (applive.go): the one sent, no other made.
 	Twin int64 `json:"-"`

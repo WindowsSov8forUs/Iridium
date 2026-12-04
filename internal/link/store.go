@@ -48,6 +48,9 @@ type Mirror struct {
 	Here    string `json:"here"`
 	Heard   int64  `json:"heard,omitempty"`
 	Sent    int64  `json:"sent,omitempty"`
+	// Asks: the asks of the agent here that are open at B: by their message's number here, B's
+	// message of each.
+	Asks map[int64]string `json:"asks,omitempty"`
 }
 
 // Link is one server connection as kept: B's address and TOKEN, what is offered there, and how

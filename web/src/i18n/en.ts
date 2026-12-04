@@ -1148,6 +1148,7 @@ export const en: Dict = {
   // 身份 (docs/api.md "身份"; kumo, 2026-11-30): guest or not.
   "ask.waitNonGuest": "Waiting for a non-guest member",
   "ask.waitAsker": "Waiting for another member",
+  "ask.waitFar": "Waiting for the other side",
   "guest.mode": "Guest mode",
   "guest.tag": "Guest",
   "guest.channels": "Channels",

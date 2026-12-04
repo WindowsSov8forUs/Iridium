@@ -4,13 +4,14 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"encoding/json"
 	"net/http"
-	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/kumoSleeping/iridium/internal/access"
 	"github.com/kumoSleeping/iridium/internal/api"
 	"github.com/kumoSleeping/iridium/internal/channel"
 	"github.com/kumoSleeping/iridium/internal/store"
@@ -32,7 +33,8 @@ var LiveStale = 3 * time.Minute
 type appLives struct {
 	mu    sync.Mutex
 	m     map[string]*appLive
-	conns map[string]int // by app: its event connections now
+	conns map[string]int      // by app: its event connections now
+	asks  map[string]*appLive // the asks apps have open here (askBegin)
 }
 
 // GoneAfter: an app with no connection for this long writes no more: what it was writing is left
@@ -112,9 +114,18 @@ func (s *Service) AppGone(app string) {
 			delete(s.alive.m, k)
 		}
 	}
+	var asks []*appLive
+	for _, l := range s.alive.asks {
+		if l.app == app {
+			asks = append(asks, l)
+		}
+	}
 	s.alive.mu.Unlock()
 	for _, l := range left {
 		s.leaveLive(l)
+	}
+	for _, l := range asks {
+		s.askEnd(l.ch, l.seq, nil)
 	}
 }
 
@@ -211,7 +222,7 @@ func (s *Service) liveBegin(c Caller, st *api.SessionState, content string) (any
 
 // liveUpdate is message.update of a message c, an app's login, wrote live (liveBegin), or of one
 // of its own that carries work. done false: not such a message (the update is another's matter).
-func (s *Service) liveUpdate(ctx context.Context, c Caller, chID, id, content string, writing bool) (bool, error) {
+func (s *Service) liveUpdate(ctx context.Context, c Caller, chID, id, content string, writing bool, answer json.RawMessage) (bool, error) {
 	st, err := s.channel(c, chID)
 	if err != nil {
 		return false, nil
@@ -223,6 +234,11 @@ func (s *Service) liveUpdate(ctx context.Context, c Caller, chID, id, content st
 	m, logged := s.logged(st.ID, id)
 	if !logged || m.Kind != channel.KindUser || m.Author != who.ID {
 		return false, nil
+	}
+	// An ask (askBegin): over, and how it went (told at once, or after).
+	if m.D.Far && m.D.Asked != nil {
+		s.askEnd(st.ID, m.Seq, answer)
+		return true, nil
 	}
 	els, work := splitWork(s.atNicks(Parse(content)))
 	text := Plain(els, nil)
@@ -291,18 +307,19 @@ func (s *Service) SettleInput(ss api.Session, twin int64, id, text, origin strin
 	return m.Seq
 }
 
-// pressFar is a button of a message an app's login wrote here live (liveBegin) pressed by c
-// (rest: "<channel>:<message>:<button>"): "stop", which a page draws on one whose agent is at
-// work, or one of the <button id> the message itself carries (an ask of that agent: applive's
-// content keeps them). Told to that app alone, as that login's event: interaction/button, its
-// button's id, the message, who pressed it; words: what they wrote with it (_data.words). What
-// comes of it is the app's own matter (the other Iridium's: who may stop or answer there).
-func (s *Service) pressFar(c Caller, rest, words string) error {
+// pressFar is c's press on a message an app's login wrote here live (rest:
+// "<channel>:<message>:stop": the stop key a page draws on one whose agent is at work), or its
+// answer to one that is an open ask (rest "<channel>:<message>", ans what it answers). Told to
+// that app alone, as that login's event: interaction/button, button.id "stop" or "answer", the
+// message, who pressed; an answer in _data.answer. What comes of it is the app's own matter (the
+// other Iridium's: who may stop or answer there).
+func (s *Service) pressFar(c Caller, rest string, ans api.CardAnswer) error {
 	ch, rest, _ := strings.Cut(rest, ":")
-	num, id, ok := strings.Cut(rest, ":")
+	num, id, _ := strings.Cut(rest, ":")
 	seq, err := strconv.ParseInt(num, 10, 64)
-	if !ok || err != nil || seq <= 0 || id == "" || s.log == nil {
-		return refuse(http.StatusUnprocessableEntity, "no_such_button", "no button far:"+ch+":"+rest)
+	none := refuse(http.StatusUnprocessableEntity, "no_such_button", "no button far:"+ch+":"+rest)
+	if err != nil || seq <= 0 || s.log == nil || (id != "" && id != "stop") {
+		return none
 	}
 	st, err := s.channel(c, ch)
 	if err != nil {
@@ -310,7 +327,7 @@ func (s *Service) pressFar(c Caller, rest, words string) error {
 	}
 	acts, isActs := s.b.(Acts)
 	if !isActs {
-		return refuse(http.StatusUnprocessableEntity, "no_such_button", "no button "+id)
+		return none
 	}
 	who, err := acts.Actor(c, st.ID)
 	if err != nil {
@@ -319,24 +336,83 @@ func (s *Service) pressFar(c Caller, rest, words string) error {
 	m, logged := s.log.Get(st.ID, seq)
 	app, login, isLogin := strings.Cut(m.Author, "/")
 	if !logged || !m.D.Far || !isLogin || person(app) {
-		return refuse(http.StatusUnprocessableEntity, "no_such_button", "no button "+id+" on message "+num)
+		return none
 	}
-	if id != "stop" && !slices.ContainsFunc(Parse(m.Text), func(e Element) bool { return hasButton(e, id) }) {
-		return refuse(http.StatusUnprocessableEntity, "no_such_button", "no button "+id+" on message "+num)
-	}
-	ev := Event{Type: "interaction/button", Timestamp: time.Now().UnixMilli(), Button: &Button{ID: id}, User: &User{ID: who.ID, Name: who.Name},
+	ev := Event{Type: "interaction/button", Timestamp: time.Now().UnixMilli(), Button: &Button{ID: "stop"}, User: &User{ID: who.ID, Name: who.Name},
 		Message: &Message{ID: num}, Channel: s.channelMasked(st.Session), Guild: s.guildOf(st.Session), XType: "iridium"}
-	if words != "" {
-		ev.XData = &EventData{Words: words}
+	if id == "" {
+		if len(m.D.FarAsk) == 0 {
+			return noAsk
+		}
+		if m.D.FarFor != who.ID {
+			return &access.Denied{Reason: "another's ask: the one whose turn raised it answers it"}
+		}
+		ev.Button, ev.XData = &Button{ID: "answer"}, &EventData{Answer: &ans}
 	}
 	s.out.add(entry{at: time.Now(), session: st.ID, ev: ev, app: app, login: login})
 	return nil
 }
 
-// hasButton: e is a <button id>, or has one in it.
-func hasButton(e Element, id string) bool {
-	if e.Type == "button" && e.Attr("id") == id {
-		return true
+// askBegin is message.create with _data.ask: an ask of c's agent, said in the channel as a
+// message of c's with the ask itself (a page draws its card); not sent to the channel's agents.
+func (s *Service) askBegin(c Caller, st *api.SessionState, content string, ask, asked json.RawMessage, user string) (any, error) {
+	who, ok, err := s.liveOf(c, st)
+	if err != nil {
+		return nil, err
 	}
-	return slices.ContainsFunc(e.Children, func(c Element) bool { return hasButton(c, id) })
+	if !ok {
+		return nil, bad("_data.ask: for an app's login")
+	}
+	if len(ask) > 256<<10 || !json.Valid(ask) {
+		return nil, bad("_data.ask: the ask")
+	}
+	// What it asked, kept from the first: such a message is an ask's for good (Far with Asked),
+	// never given to the agents here as that login's words.
+	was := &channel.Asked{}
+	if len(asked) > 0 && json.Unmarshal(asked, was) != nil {
+		return nil, bad("_data.asked: what it asked")
+	}
+	els, _ := splitWork(s.atNicks(Parse(content)))
+	var b [8]byte
+	_, _ = rand.Read(b[:])
+	m, _, err := s.log.Say(channel.Message{ChannelMessage: store.ChannelMessage{Channel: st.ID, Author: who.ID, Name: who.Name,
+		Kind: channel.KindUser, Text: Plain(els, nil), Ref: "w:" + hex.EncodeToString(b[:]), Origin: who.ID}, D: channel.Data{Far: true, FarAsk: ask, FarFor: user, Asked: was}})
+	if err != nil {
+		return nil, err
+	}
+	if m.Seq == 0 {
+		return nil, bad("the channel did not take the message")
+	}
+	s.keepAsk(st.ID, m.Seq, c.App)
+	s.tellLiveLocal("message-created", m, false, who.ID)
+	return []Message{{ID: strconv.FormatInt(m.Seq, 10), Content: String(els), Channel: s.channelMasked(st.Session), Guild: s.guildOf(st.Session),
+		User: &User{ID: c.Login, Name: c.LoginName}}}, nil
+}
+
+// askEnd: the ask message seq of ch says is over: no ask with it; how it went, if told (answer:
+// channel.Answer as the other Iridium has it).
+func (s *Service) askEnd(ch string, seq int64, answer json.RawMessage) {
+	s.alive.mu.Lock()
+	delete(s.alive.asks, liveKey(ch, seq))
+	s.alive.mu.Unlock()
+	now, ok := s.log.Revise(ch, seq, nil, func(d *channel.Data) {
+		d.FarAsk, d.FarFor = nil, ""
+		var w channel.Answer
+		if len(answer) > 0 && json.Unmarshal(answer, &w) == nil {
+			d.Answer = &w
+		}
+	}, "")
+	if ok {
+		s.tellLiveLocal("message-updated", now, false, now.Origin)
+	}
+}
+
+// keepAsk notes an open ask of app's (askBegin): over when the app is gone (AppGone).
+func (s *Service) keepAsk(ch string, seq int64, app string) {
+	s.alive.mu.Lock()
+	if s.alive.asks == nil {
+		s.alive.asks = map[string]*appLive{}
+	}
+	s.alive.asks[liveKey(ch, seq)] = &appLive{ch: ch, seq: seq, app: app}
+	s.alive.mu.Unlock()
 }

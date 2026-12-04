@@ -24,7 +24,9 @@ type Approval struct {
 	Need  *Need  `json:"need,omitempty"`
 }
 
-// Approvals is GET /v1/internal/approvals: what waits on the caller, a person, the oldest first.
+// Approvals is GET /v1/internal/approvals: what waits on the caller, a person, the oldest first:
+// of the turns the caller began alone (another's is its own asker's, though the caller may
+// answer it by its card in the session).
 type Approvals struct {
 	Pending []Approval `json:"pending"`
 }

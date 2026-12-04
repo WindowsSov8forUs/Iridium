@@ -248,6 +248,13 @@ type Data struct {
 	// Far: written here live by an app's login (satori applive.go): an agent's words, of another
 	// Iridium: drawn as an agent's are, not as a person's bubble.
 	Far bool `json:"far,omitempty"`
+	// FarAsk: of such a message (Far) that is an ask of that agent, open still: the ask itself
+	// (api.Ask as the other Iridium gives it), for a page to draw its card; none once it is over
+	// (then Asked and Answer say how it went). Never sent to the channel's agents.
+	FarAsk json.RawMessage `json:"far_ask,omitempty"`
+	// FarFor: of such an ask, the one here it is for (a user's ID: whose turn raised it, as the
+	// other Iridium says); none: no one's here.
+	FarFor string `json:"far_for,omitempty"`
 	// Edited: when its sender last changed its words once it was said (ms; Amend).
 	Edited int64 `json:"edited,omitempty"`
 }
@@ -330,7 +337,7 @@ func read(m store.ChannelMessage) Message {
 }
 
 func (d Data) encode() string {
-	if d.Session == "" && d.Block == "" && d.From == nil && d.To == 0 && len(d.Files) == 0 && !d.Final && !d.Sent && d.Quote == 0 && d.Card == "" && d.Activity == nil && d.Event == nil && d.Script == "" && !d.Held && !d.Writing && d.Work == nil && d.Edited == 0 && !d.Far {
+	if d.Session == "" && d.Block == "" && d.From == nil && d.To == 0 && len(d.Files) == 0 && !d.Final && !d.Sent && d.Quote == 0 && d.Card == "" && d.Activity == nil && d.Event == nil && d.Script == "" && !d.Held && !d.Writing && d.Work == nil && d.Edited == 0 && !d.Far && len(d.FarAsk) == 0 && d.FarFor == "" {
 		return ""
 	}
 	b, _ := json.Marshal(d)
@@ -364,7 +371,7 @@ type Service struct {
 	// keeps which channels have such must know before the store does, or one asking between
 	// is told there is none.
 	// spoken: the channels a person is known to have spoken in (Spoken): once so, kept.
-	spoken sync.Map
+	spoken   sync.Map
 	OnRecall func(channel string)
 	// OnPeople, if set, is told channel's people as they were and as they are, after SetPeople
 	// changed them.

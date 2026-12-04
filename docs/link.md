@@ -36,8 +36,17 @@ B 给应用的登录加了三样（`internal/satori/applive.go`），A 用它们
 
 停止：网页在这样一条消息还在写或还在干活时画停止键，按下是 `POST /v1/internal/button {id: "far:<频道>:<消息>:stop"}`；B 把它作为 `interaction/button`（`button.id` 是 `stop`，带消息、按的人）只发给那个应用、那个登录。A 收到后停掉 M 里的 agent：只有这一轮是他叫起来的那个人才停得了（`origin.go` 记的回合来源）。
 
+## 提问
+
+M 里 agent 的提问（提问、计划、要批的一步）也带到 C：
+
+- A 在 C 里以那个登录 `message.create`，带 `_data.ask`（提问本身，`api.Ask`）、`_data.asked`（问了什么，结束后留着）、`_data.for`（这一轮是 B 的谁叫起来的，B 的用户 ID；不是 B 的人触发的就不带）。B 存成一条带 `_data.far` 的消息，网页画成原生的提问卡片；不交给 C 里的 agent。
+- 谁能答按 A 自己的规矩：B 的人在 A 是访客，只能答自己叫起来的那一轮里的“提问”；计划和要批的一步归 A 的人，B 的卡片上不出键，写“等待对方批准”。不是自己触发的提问写“等待其他成员回答”。
+- 在 B 答：`POST /v1/internal/button {id: "far:<频道>:<消息>", option|choices|words}`，不是 `_data.for` 那个人 403；B 作为 `interaction/button`（`button.id` 是 `answer`，答案在 `_data.answer`）发给那个应用、那个登录，A 以 B 那个人的登录按自己的规矩去答。
+- 结束（答了、或那一轮先结束）：A `message.update` 那条消息，带 `_data.answer`（谁答的、选了什么，可以稍后再补一次）；B 的卡片变成一行。应用的连接断了 20 秒，开着的提问在 B 也按结束算。
+
 ## 还没做
 
-- 提问和审批（不转到 B）、查看会话（B 看不到 A 的记录，步骤点不开）。
+- 查看会话（B 看不到 A 的记录，步骤点不开）；A 的出错和 Iridium 的提示行不过去。
 - 配对（B 的 TOKEN 现在手填）和界面（只有接口）。
 - 附件、表情、撤回、编辑不过去。
