@@ -252,17 +252,15 @@ func TestTurnOverHTTP(t *testing.T) {
 	if after.Blocks[0].From != "Iridium" || after.Blocks[1].Text != "ok: again" {
 		t.Errorf("after: %+v", after.Blocks)
 	}
-	// An agent's ir in another session: a letter from that session, still 本机's.
+	// An agent's ir in another session: its session is not in this one's channel, and it does
+	// not speak there (kumo, 2026-12-04; a letter from that session before).
 	req, _ := http.NewRequest("POST", "http://ir/v1/message.create", strings.NewReader(`{"channel_id":"`+id+`","_data":{"text":"from a session"}}`))
 	req.Header.Set(HeaderAgent, "1")
 	req.Header.Set(HeaderSession, "caller-1")
 	req.Header.Set(satori.HeaderPlatform, "local")
 	req.Header.Set(satori.HeaderUser, "local")
-	if resp, err := uc.Do(req); err != nil || resp.StatusCode != 200 {
-		t.Fatalf("an agent's send: %v %v", resp, err)
-	}
-	if b := waitAfter(after.End).Blocks; b[0].From != "ir:caller-1" || b[0].FromTerminal != "local" || b[0].Text != "from a session" || b[1].Text != "ok: from a session" {
-		t.Errorf("an agent's send: %+v", b)
+	if resp, err := uc.Do(req); err != nil || resp.StatusCode != 403 {
+		t.Fatalf("an agent's send from another session: %v %v", resp, err)
 	}
 	// Ultracode, on the running agent (the fake Claude's model takes it).
 	if code := call(t, c, "PUT", base+"/v1/internal/sessions/"+id+"/ultracode", api.SetUltracode{Ultracode: true}, nil); code != 200 {

@@ -235,8 +235,15 @@ func TestAgentCommands(t *testing.T) {
 		t.Errorf("channel.delete: %+v", d)
 	}
 
+	// An agent speaks where its session is: ir runs in the session it writes to here (in
+	// caller-session, another's, it is refused: below).
 	send := func(id, text string, more ...string) result {
+		t.Setenv("IRIDIUM_SESSION", full)
+		defer t.Setenv("IRIDIUM_SESSION", "caller-session")
 		return ir(append([]string{"api", "message.create", "channel_id=" + id, "_data.text=" + text}, more...)...)
+	}
+	if r := ir("api", "message.create", "channel_id="+sid, "_data.text=from outside"); r.code != 1 || !strings.Contains(r.err, "join it first") {
+		t.Errorf("message.create from a session not in the channel: %+v", r)
 	}
 	if r := send(sid, "again", "--wait"); r.code != 0 || r.out != "ok: again\n" {
 		t.Errorf("message.create --wait: %+v", r)

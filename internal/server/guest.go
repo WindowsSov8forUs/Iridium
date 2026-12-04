@@ -207,16 +207,12 @@ func (s *Server) launchIn(c caller, ch string, machine string) bool {
 	return err == nil && (machine == "" || machine == st.Machine)
 }
 
-// launches: c, a guest, starts session req from its agent's session (ir new, alone): it
-// goes into the channel that agent works for, which must be one c enters.
+// launches: c, a guest, starts session req from its agent's session: only as a member it adds
+// to the channel that agent works for, which c enters (memberAdd, launchIn). A session of its
+// own (channel.create: a channel apart, kumo 2026-12-04; put into that channel before) a guest
+// makes none, by its agent neither.
 func (s *Server) launches(c caller, req *api.NewSession) bool {
-	if req.Agent == "" || req.Members != nil || req.Caller != c.session {
-		return false
-	}
-	if req.ForChannel {
-		return true // memberAdd checked where (launchIn)
-	}
-	return s.launchIn(c, s.calls.current(c.session), req.Machine)
+	return req.Agent != "" && req.Members == nil && req.Caller == c.session && req.ForChannel
 }
 
 // mayAnswerAsGuest: c, a guest, answers ask request of session id: a person (no agent), a

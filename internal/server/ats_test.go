@@ -246,10 +246,10 @@ func TestChannelAtsAmongSeveral(t *testing.T) {
 	}
 }
 
-// Another session's agent, not of the channel, writing to it with ir: the words are that agent's
-// (not the login its turn acts for, kumo 2026-11-21), and they reach the channel's own agent as a
-// letter does.
-func TestChannelLetterFromAnotherSession(t *testing.T) {
+// An agent speaks in the channels its session is in (kumo, 2026-12-04; a letter from outside
+// before): another session's agent is refused and told how to join; in, its words are its own
+// (not the login's its turn acts for, kumo 2026-11-21) and wake whom they name.
+func TestAgentSpeaksWhereItIs(t *testing.T) {
 	t.Parallel()
 	l := start(t)
 	ch := l.create(200, "web", api.NewSession{Agent: api.AgentClaude, Cwd: l.work, Text: "first"})
@@ -257,15 +257,28 @@ func TestChannelLetterFromAnotherSession(t *testing.T) {
 	l.want(200, "web", "POST", "/v1/internal/channels/"+ch+"/members", api.NewMember{Agent: api.AgentClaude}, nil)
 	other := l.create(200, "web", api.NewSession{Agent: api.AgentClaude, Cwd: l.work, Text: "elsewhere"})
 	l.waitReply("web", other, "ok: elsewhere")
+	as := "agent-in:" + other
+	var raw string
+	if code := l.sat(as, "message.create", map[string]any{"channel_id": ch, "content": "a letter"}, &raw); code != 403 || !strings.Contains(raw, "/members session="+other) {
+		t.Fatalf("from outside: %d %s", code, raw)
+	}
+	// Nor does it bring another in from outside; itself it does.
+	l.want(403, as, "POST", "/v1/internal/channels/"+ch+"/members", api.NewMember{Agent: api.AgentClaude}, nil)
+	l.want(200, as, "POST", "/v1/internal/channels/"+ch+"/members", api.NewMember{Session: other}, nil)
 	var sent []satori.Message
-	l.wantSat(200, "agent-in:"+other, "message.create", map[string]any{"channel_id": ch, "content": "a letter"}, &sent)
+	l.wantSat(200, as, "message.create", map[string]any{"channel_id": ch, "content": "@claude a letter"}, &sent)
 	if len(sent) != 1 {
 		t.Fatalf("sent: %+v", sent)
 	}
 	var got satori.Message
-	l.wantSat(200, "agent-in:"+other, "message.get", map[string]any{"channel_id": ch, "message_id": sent[0].ID}, &got)
+	l.wantSat(200, as, "message.get", map[string]any{"channel_id": ch, "message_id": sent[0].ID}, &got)
 	if got.User == nil || got.User.ID != "agent:"+other {
 		t.Fatalf("in the log as: %+v", got.User)
 	}
-	l.waitSaid("web", ch, "@claude ", fmt.Sprintf("ok: #%s: a letter", sent[0].ID))
+	l.waitSaid("web", ch, fmt.Sprintf("ok: #%s: @claude a letter", sent[0].ID))
+	// Done there, it takes itself out, and is outside again.
+	l.want(200, as, "DELETE", "/v1/internal/channels/"+ch+"/members/agent:"+other, nil, nil)
+	if code := l.sat(as, "message.create", map[string]any{"channel_id": ch, "content": "again"}, &raw); code != 403 {
+		t.Fatalf("out of it again: %d %s", code, raw)
+	}
 }

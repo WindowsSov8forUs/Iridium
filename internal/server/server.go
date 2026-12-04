@@ -419,7 +419,7 @@ func (e *createError) Error() string { return e.err.Error() }
 func (e *createError) Unwrap() error { return e.err }
 
 // createAs starts session req as c (Satori's channel.create): its id. One an agent starts from
-// inside its session (ir new) is in that agent's channel (launch).
+// inside its session has that agent in its channel (started).
 func (s *Server) createAs(ctx context.Context, c caller, req api.NewSession) (string, error) {
 	if req.Caller == "" {
 		req.Caller = c.session
@@ -428,22 +428,16 @@ func (s *Server) createAs(ctx context.Context, c caller, req api.NewSession) (st
 	first := ""
 	if alone {
 		// Called by the name it was given (kumo, 2026-11-16: not claude2), unless it was given a
-		// nick; its first words not its own session's but a call in the channel it joins, so
-		// that what it answers is said there (launch).
+		// nick; its first words said in its channel by the agent that started it, once that one
+		// is in it (started).
 		if req.Nick == "" && req.Role == "" && req.RemoteRole == "" {
 			req.Nick = deliver.NickFrom(req.Name)
 		}
 		first, req.Text = req.Text, ""
 	}
-	if alone {
-		req.JoinTo = s.launchTo(req.Caller)
-	}
 	id, err := s.create(ctx, c, req)
 	if alone && id != "" && err == nil {
-		err = s.launch(c, req.Caller, id, first)
-	}
-	if id != "" {
-		s.joining.Delete(id)
+		err = s.started(c, req.Caller, id, first)
 	}
 	return id, err
 }
@@ -548,6 +542,13 @@ func (s *Server) sendAs(ctx context.Context, c caller, from, id string, req api.
 	}
 	if _, ok := s.scriptCommandOf(id, strings.TrimSpace(req.Text)); ok {
 		return s.sayCommand(c, from, id, req)
+	}
+	// An agent speaks where its session is (kumo, 2026-12-04: as in any chat, one is in a group
+	// before one speaks in it): its own channel, or one it has joined. From outside it was told
+	// none of the channel's rules nor who is there, and its words went to whoever its turn's
+	// login woke (docs/relay.md).
+	if c.session != "" && c.session != id && !s.ch.Speaks(id, c.session) {
+		return api.SendReply{}, s.notInChannel(c, id)
 	}
 	// A channel of several agents: said there, given to those it wakes (channels.go). A command
 	// is the sole agent's own when the channel has one agent.

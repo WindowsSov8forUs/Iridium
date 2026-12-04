@@ -232,8 +232,8 @@ func TestInviteGuestJoined(t *testing.T) {
 	}
 }
 
-// An agent of a turn a guest started starts a session only into the channel it works for,
-// one the login enters; never an existing one, never elsewhere.
+// An agent of a turn a guest started brings a new agent only into the channel it works for,
+// one the login enters; never an existing one, never elsewhere, never a session of its own.
 func TestGuestLaunch(t *testing.T) {
 	t.Parallel()
 	w := newAccessWorld(t)
@@ -245,15 +245,15 @@ func TestGuestLaunch(t *testing.T) {
 	if code := l.do(in, "POST", "/v1/internal/channels/"+w.b+"/members", api.NewMember{Agent: api.AgentClaude}, nil); code == 200 {
 		t.Fatal("into a channel the login does not enter")
 	}
-	// ir new: into the channel it is called in, which the login enters; called nowhere, no.
+	// A session of its own (channel.create) it starts none, called there or not: a channel
+	// apart is not the login's to make (kumo, 2026-12-04; put into the channel before).
 	body := createBody(api.NewSession{Agent: api.AgentClaude, Cwd: l.work, Text: "hi"})
 	if code := l.sat(in, "channel.create", body, nil); code != 403 {
-		t.Fatalf("ir new called nowhere: %d", code)
+		t.Fatalf("a session of its own, called nowhere: %d", code)
 	}
 	l.s.calls.add(w.helperA, called{Channel: w.a, Seq: 1})
-	var ch satori.Channel
-	if code := l.sat(in, "channel.create", body, &ch); code != 200 || !l.s.ch.Speaks(w.a, ch.ID) {
-		t.Fatalf("ir new into A: %d %+v", code, ch)
+	if code := l.sat(in, "channel.create", body, nil); code != 403 {
+		t.Fatalf("a session of its own, called in A: %d", code)
 	}
 	// A person a guest makes none.
 	if code := w.sat('B', "channel.create", createBody(api.NewSession{Agent: api.AgentClaude, Cwd: l.work}), nil); code != 403 {
