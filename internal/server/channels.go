@@ -2210,11 +2210,20 @@ func (s *Server) memberRemove(w http.ResponseWriter, r *http.Request) {
 		s.error(w, err)
 		return
 	}
-	if c.byAgent() {
-		forbid(w, errors.New("an agent's ir may not change a channel's members"))
+	member := r.PathValue("member")
+	// An agent of the channel takes an agent out as a person does, itself too (kumo, 2026-12-04:
+	// its ir was refused, and one done with its work stayed till a person pressed 移出). It
+	// archives only a session it started itself; the people it never changes.
+	if c.byAgent() && !s.ch.Speaks(ch, c.session) {
+		forbid(w, errors.New("an agent's ir changes the members of a channel its agent is in"))
 		return
 	}
-	member := r.PathValue("member")
+	if id, _ := store.SessionOfMember(member); c.byAgent() && r.URL.Query().Get("archive") == "1" {
+		if sp := s.spawnedOf(id); c.session == "" || sp == nil || sp.By != c.session {
+			forbid(w, errors.New("an agent's ir archives only a session it started itself; without archive the member is only taken out"))
+			return
+		}
+	}
 	// Agents alone: the people are set whole (PUT …/people), which keeps whoever sets them in.
 	if _, ok := store.SessionOfMember(member); !ok {
 		refuse(w, http.StatusBadRequest, "bad_request", "member: an agent (agent:<session>); the people are set with PUT …/people")

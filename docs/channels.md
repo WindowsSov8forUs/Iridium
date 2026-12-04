@@ -22,7 +22,7 @@
 ## 成员
 
 - agent 是 `agent:<会话ID>`。人有三种写法：`*`（所有应用的所有登录）、`应用/*`（一个应用的全部登录）、`应用/登录`。
-- 人：2026-11-13 起新建的频道默认是面板的登录和 Iridium 的（`ir_web/*`、`local/*`），不带 Bot；建它的应用自己也在。新建页里可改（`channel.create` 的 `_data.members.people`）。之前的、没选过的频道是 `*`。选了人以后，没被选进来的仍然在侧栏看到、能读，但不能发消息、不能答提问和审批、不能停 agent、不能改成员（403）。Iridium（`local`）始终在里面；频道里的 agent 也在。群里任何人都能改成员（`PUT …/people`），改的人自己留在里面。agent 的 `ir` 不能改人、不能移出成员；`DELETE …/members/{member}` 只收 `agent:`。改 agent 的称呼要有用那个会话的权限。
+- 人：2026-11-13 起新建的频道默认是面板的登录和 Iridium 的（`ir_web/*`、`local/*`），不带 Bot；建它的应用自己也在。新建页里可改（`channel.create` 的 `_data.members.people`）。之前的、没选过的频道是 `*`。选了人以后，没被选进来的仍然在侧栏看到、能读，但不能发消息、不能答提问和审批、不能停 agent、不能改成员（403）。Iridium（`local`）始终在里面；频道里的 agent 也在。群里任何人都能改成员（`PUT …/people`），改的人自己留在里面。agent 的 `ir` 不能改人；`DELETE …/members/{member}` 只收 `agent:`，频道里的 agent 也能调（移出别的 agent，或自己退出；kumo，2026-12-04），带 `archive=1` 只能归档它自己拉起的会话。改 agent 的称呼要有用那个会话的权限。
 - agent 的 `user.name` 和 `user.nick` 都是叫它的名字（kumo，2026-12-04：名字就是名字，不放模型）；它现在用什么跑的（`Opus 5.5 High`，给人看）在 `user._data.runs`。给 agent 的频道上下文和成员接口只写 agent 种类、模型 ID 和思考强度（`agent claude, model claude-opus-5-5, effort high`），不写模型名（kumo，2026-11-24）。`nick` 是叫它的名字：字母、数字、`_`、`-`，至多 32 个。称呼是会话的（`agent_nicks`），整个 Iridium 里唯一（不分大小写），在哪个频道都一样；第一次进有别的 agent 的频道时自动起（`claude`、`claude2`）。`@` 只认 `nick`；Satori 的 `<at id="agent:<会话>"/>` 等同 `@nick`。
 - 每个 agent 在每个频道有自己的 `on`（见“唤醒”）。频道自己的 agent 默认是建会话的那一方说的话（2026-11-23 前建的会话是 `["*"]` 迁来的“全体成员”），邀请和拉起的默认 `[]`（只有被 @）。
 - 一个频道的 agent 不限数量（otae-c，2026-11-29：原为邀请的至多 8 个、连同拉起的至多 32 个）。
