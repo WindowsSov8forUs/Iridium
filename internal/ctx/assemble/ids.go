@@ -18,6 +18,7 @@ const (
 	idShellIR          = "shell.ir"           // a command line at a computer reaches the Iridium there, with its host's rights
 	idNames            = "names"              // how words name a session or a folder
 	idTitle            = "title"              // the Title section: title the session
+	idTitleChannel     = "title.channel"      // the Title section of an agent started for a channel
 	idTitleNow         = "title.now"          // after a message, now and then: the session's title as it is
 	idTitleNone        = "title.none"         // the same for a session with none yet
 	idTitleNowOf       = "title.now-channel"  // the same, of a channel the agent is in beside its own

@@ -4,7 +4,7 @@
 # A path or folder: ~/x, app:path at an app's computer, host:path; a relative one goes from your session's folder.
 
 # common
-channel.create {_data.agent?, _data.cwd, _data.text?, _data.model?, _data.mode?, _data.effort?, _data.preset?, _data.attach?, _data.role?, _data.nick?, _data.persona?, _data.avatar?, data.name?, data.parent_id?, guild_id?} -> Channel  start a session, a channel of its own (a row in the list); you are in it, as whoever makes a group is; _data.cwd=. your folder. Another agent to work with in this chat: invite it instead (POST internal/channels/{id}/members)
+channel.create {_data.agent?, _data.cwd, _data.text?, _data.model?, _data.mode?, _data.effort?, _data.preset?, _data.attach?, _data.role?, _data.nick?, _data.persona?, _data.avatar?, data.name?, data.parent_id?, guild_id?} -> Channel  make a channel (a row in the list), with _data.agent that agent started in it as its first member; its id is the channel's, not the agent's session's; you are in it, as whoever makes a group is; _data.cwd=. your folder. Another agent to work with in this chat: invite it instead (POST internal/channels/{id}/members)
   data.parent_id: the session it hangs under on the page (its launcher). Not given: the session your ir runs in, so one you start is your child: listed under you, archived with you. To start one of its own: channel.update data.parent_id:=null after.
   _data.cwd: . is your own folder and a relative path goes from it; ~ and ~/x the home; host:path here; app:path at that app's computer (GET internal/apps), where it then runs; an absolute path as it is.
   guild_id: a folder group's id (guild.list); not given: the deepest group holding its folder, else a new one of its folder.

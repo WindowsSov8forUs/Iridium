@@ -104,7 +104,7 @@ func TestFindAndCommon(t *testing.T) {
 		t.Errorf("a Satori method: %q", f)
 	}
 	// Notes stay out of lists; a word found in one brings that note along.
-	if f := Find([]string{"common"}); strings.Contains(f, "\n  ") || !strings.Contains(f, "guild_id?} -> Channel  start a session, a channel of its own (a row in the list); you are in it, as whoever makes a group is; _data.cwd=. your folder. Another agent to work with in this chat: invite it instead (POST internal/channels/{id}/members)  [more]\n") {
+	if f := Find([]string{"common"}); strings.Contains(f, "\n  ") || !strings.Contains(f, "guild_id?} -> Channel  make a channel (a row in the list), with _data.agent that agent started in it as its first member; its id is the channel's, not the agent's session's; you are in it, as whoever makes a group is; _data.cwd=. your folder. Another agent to work with in this chat: invite it instead (POST internal/channels/{id}/members)  [more]\n") {
 		t.Errorf("a topic with notes: %q", f)
 	}
 	if f := Find([]string{"launcher"}); !strings.Contains(f, "\n  data.parent_id: the session it hangs under") || !strings.Contains(f, "\n  data.parent_id:=null") || strings.Contains(f, "\n  _data.cwd:") {
