@@ -1,5 +1,5 @@
 # METHOD internal/x is /v1/internal/x; a bare name (channel.list) is POST /v1/<name>. Errors: {code, message}.
-# {id}, channel_id: an id, or its unique start; no self or here: your session's id and your channel's are in your context. person only: not an agent.
+# {id}, channel_id: an id, or its unique start; self only in internal/sessions/self/… (you, never a channel: channel_id=self is refused); your session's id and your channel's are in your context. person only: not an agent.
 # message.create: _data.text (plain words, escaped by the server) for content; _data.text=@- takes them from the standard input (a quoted here-document: <<'IR' … IR); _data.paths: local files (socket only). Only in a channel your session is in (403: join it first). In a channel of several agents: said there, given to whom it names (@nick; a name without @ calls no one); what you had not seen of it is printed; 409 behind: read what it prints, then send again.
 # A path or folder: ~/x, app:path at an app's computer, host:path; a relative one goes from your session's folder.
 
