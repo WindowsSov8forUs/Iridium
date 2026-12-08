@@ -147,3 +147,24 @@ func TestFindSeveralAndClosest(t *testing.T) {
 		t.Error("Known")
 	}
 }
+
+// A route marked "! " (GET internal/apps: an agent is told its person's computers, kumo
+// 2026-12-08) is known, its view kept, printed when named, but in no list, search or closest name.
+func TestHiddenRoute(t *testing.T) {
+	const line = "GET internal/apps - -> Apps"
+	r, ok := Match("GET", "internal/apps")
+	if !ok || !r.Hidden || len(r.View) == 0 || !Known("GET", "internal/apps") {
+		t.Fatalf("not known: %v %+v", ok, r)
+	}
+	if got := Find([]string{"GET", "internal/apps"}); !strings.HasPrefix(got, line) {
+		t.Errorf("named: %q", got)
+	}
+	for _, words := range [][]string{{"all"}, {"common"}, {"apps"}, {"computer"}, {"owner"}, {"GET", "internal/app"}} {
+		if got := Find(words); strings.Contains(got, line) {
+			t.Errorf("%v lists it:\n%s", words, got)
+		}
+	}
+	if strings.Contains(API, "GET internal/apps)") || strings.Contains(API, "GET internal/apps:") {
+		t.Error("a note points to GET internal/apps")
+	}
+}

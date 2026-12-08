@@ -22,7 +22,7 @@ Routes, e.g. ir api help message.list, sessions/<id>, self, terms/run (their fie
 - self GET/PATCH; members/<who> GET/PATCH; recall, remember POST; memory GET, memory/<id> DELETE
 - terms/run POST; terms GET, terms/<id> GET/DELETE, terms/<id>/screen GET, terms/<id>/input POST
 - files/copy POST; links POST; folders GET/POST; guilds/<id> PATCH
-- secrets GET, secrets/<name> PUT; usage, quota, apps, github GET
+- secrets GET, secrets/<name> PUT; usage, quota, github GET
 Memory:
 - ir api POST internal/recall q='<words>': search your memory and your channels' messages.
 - ir api POST internal/remember text='<note>': keep a note for your later contexts, at most 300 characters; only when needed.

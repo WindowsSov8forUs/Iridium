@@ -28,7 +28,7 @@ func (s *Server) ownComputer(c caller, ref string) bool {
 }
 
 // errNotOwner: a computer is its owner's alone to use.
-var errNotOwner = &access.Denied{Reason: "a computer is used by its owner only (GET internal/apps: owner)"}
+var errNotOwner = &access.Denied{Reason: "a computer is used by its owner only"}
 
 // usesComputer: c may use computer ref (its ID or name): its files and folders, a command line
 // there (kumo, 2026-12-04: a computer is a person's own, handed over as the system user it runs

@@ -8,7 +8,10 @@ import (
 )
 
 // API is the reference ir api help prints (api.txt): a route a line, under "# " headings; lines
-// indented under a route are its notes, which only ir api help <that route> prints.
+// indented under a route are its notes, which only ir api help <that route> prints. A route line
+// begun with "! " is the people's, not pointed out to agents (GET internal/apps: an agent is told
+// its person's computers, kumo 2026-12-08): ir api knows it (its view, Known) and ir api help
+// <that route> prints it, but no list, search or closest name has it.
 //
 //go:embed api.txt
 var API string
@@ -32,7 +35,7 @@ func Layers() string {
 	for _, h := range heads {
 		n := 0
 		for _, e := range es {
-			if e.head == "# "+h {
+			if e.head == "# "+h && !e.hidden {
 				n++
 			}
 		}
@@ -49,10 +52,12 @@ func Layers() string {
 // More marks a route line that has notes.
 const More = "[more]"
 
-// entry is a route of API: its heading, its line, its notes (unindented).
+// entry is a route of API: its heading, its line, its notes (unindented); hidden: not listed
+// ("! ").
 type entry struct {
 	head, line string
 	notes      []string
+	hidden     bool
 }
 
 // shown is e's line as listed: marked More when it has notes.
@@ -86,6 +91,8 @@ func entries() (out []entry, heads []string) {
 			if n := strings.TrimSpace(l); n != "" && len(out) > 0 {
 				out[len(out)-1].notes = append(out[len(out)-1].notes, n)
 			}
+		case strings.HasPrefix(l, "! "):
+			out = append(out, entry{head: head, line: strings.TrimPrefix(l, "! "), hidden: true})
 		case strings.TrimSpace(l) != "":
 			out = append(out, entry{head: head, line: l})
 		}
@@ -121,7 +128,7 @@ func Section(topic string) string {
 		}
 		b.WriteString("# " + h + "\n")
 		for _, e := range es {
-			if e.head == "# "+h {
+			if e.head == "# "+h && !e.hidden {
 				b.WriteString(e.shown() + "\n")
 			}
 		}
@@ -136,6 +143,9 @@ func all() string {
 	head := ""
 	es, _ := entries()
 	for _, e := range es {
+		if e.hidden {
+			continue
+		}
 		if e.head != head {
 			head = e.head
 			b.WriteString("\n" + head + "\n")
@@ -146,13 +156,15 @@ func all() string {
 }
 
 // Route is a line of API: its method and path (a Satori method: POST and the method's name),
-// the fields its answer shows by default (view=), the line as written and its notes.
+// the fields its answer shows by default (view=), the line as written and its notes; Hidden: the
+// people's, not listed ("! ").
 type Route struct {
 	Method, Path string
 	Satori       bool
 	View         []string
 	Line         string
 	Notes        []string
+	Hidden       bool
 }
 
 // Routes are API's routes, in order.
@@ -162,7 +174,7 @@ func Routes() []Route {
 	for _, e := range es {
 		l := e.line
 		f := strings.Fields(l)
-		r := Route{Line: l, Notes: e.notes}
+		r := Route{Line: l, Notes: e.notes, Hidden: e.hidden}
 		if isMethod(f[0]) && len(f) > 1 {
 			r.Method, r.Path = f[0], f[1]
 		} else {
@@ -350,6 +362,9 @@ func lines(words []string, notes bool) string {
 	head := ""
 	es, _ := entries()
 	for _, e := range es {
+		if e.hidden {
+			continue
+		}
 		all := strings.ToLower(e.line + "\n" + strings.Join(e.notes, "\n"))
 		hit := true
 		for _, w := range words {
@@ -407,7 +422,7 @@ func Closest(name string) string {
 	// The path renamed, or the start of others' (internal/computers): those.
 	for _, p := range []string{renamed.Replace(path), "internal/" + renamed.Replace(path)} {
 		for i, r := range rs {
-			if (r.Path == p || strings.HasPrefix(r.Path, p+"/")) && !gone(r) && !slices.Contains(near, i) {
+			if (r.Path == p || strings.HasPrefix(r.Path, p+"/")) && !gone(r) && !r.Hidden && !slices.Contains(near, i) {
 				near = append(near, i)
 			}
 		}
@@ -421,7 +436,7 @@ func Closest(name string) string {
 		type hit struct{ i, d int }
 		var hits []hit
 		for i, r := range rs {
-			if r.Satori != satori || gone(r) {
+			if r.Satori != satori || gone(r) || r.Hidden {
 				continue
 			}
 			d := min(pathDistance(path, r.Path), pathDistance("internal/"+path, r.Path))
