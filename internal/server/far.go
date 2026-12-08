@@ -293,8 +293,12 @@ func (s *Server) memberNode(req *api.NewMember) error {
 		return fmt.Errorf("%w: a session is added as it is, with no node", session.ErrBadRequest)
 	}
 	if req.Agent != agents.Link {
-		if req.Agent == "" || !slices.Contains(s.sharesOf(node), string(req.Agent)) {
-			return fmt.Errorf("%w: %s offers no agent %q here (GET internal/apps: its shares)", session.ErrBadRequest, s.nodeName(node), req.Agent)
+		if shares := s.sharesOf(node); req.Agent == "" || !slices.Contains(shares, string(req.Agent)) {
+			offers := "none"
+			if len(shares) > 0 {
+				offers = strings.Join(shares, ", ")
+			}
+			return fmt.Errorf("%w: %s offers no agent %q here (it offers: %s)", session.ErrBadRequest, s.nodeName(node), req.Agent, offers)
 		}
 		req.Agent, req.Login = agents.Link, string(req.Agent)
 	}
