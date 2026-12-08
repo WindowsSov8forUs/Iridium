@@ -235,6 +235,7 @@ func (r *Relay) Deliver(ctx context.Context, d Delivery) (bool, error) {
 			evs = append(evs, assemble.JoinedFrom(r.channelName(ch), ch, r.channelName(now)))
 		}
 	}
+	work.For = d.Origin
 	iw, keep := r.iridiumWords(to, true, work, evs...)
 	in := assemble.Of(r.compose.Iridium(iw), r.compose.Channel(cw))
 	id := session.NewInputID()

@@ -13,6 +13,7 @@ import (
 	"github.com/kumoSleeping/iridium/internal/ctx/assemble"
 	"github.com/kumoSleeping/iridium/internal/ctx/ledger"
 	"github.com/kumoSleeping/iridium/internal/deliver"
+	"github.com/kumoSleeping/iridium/internal/gate"
 	"github.com/kumoSleeping/iridium/internal/satori"
 	"github.com/kumoSleeping/iridium/internal/session"
 	"github.com/kumoSleeping/iridium/internal/store"
@@ -38,6 +39,10 @@ type Facts interface {
 	Session(session string) (SessionFacts, bool)
 	// RecentNames are the latest names agents of this Iridium chose, at most n (none: not known).
 	RecentNames(n int) []string
+	// Computers are the computers the turns of person may use, as session's agent is told them
+	// (docs/inputs.md "电脑"): whom (their name), which; false: none to tell (not a person of
+	// this Iridium's: no one, an app's login, another Iridium's person).
+	Computers(session string, person gate.Identity) (who string, cs []assemble.Computer, ok bool)
 }
 
 // SessionFacts are what a session's agent knows of itself: its system prompt's (Self) and its
@@ -70,6 +75,9 @@ func (f logFacts) ChannelName(ch string) (string, assemble.Member) {
 func (f logFacts) Guild(string) (assemble.Guild, bool) { return assemble.Guild{}, false }
 func (f logFacts) Session(string) (SessionFacts, bool) { return SessionFacts{}, false }
 func (f logFacts) RecentNames(int) []string            { return nil }
+func (f logFacts) Computers(string, gate.Identity) (string, []assemble.Computer, bool) {
+	return "", nil, false
+}
 
 // agentMembers are ch's agents as its members table has them.
 func (r *Relay) agentMembers(ch string) []assemble.Member {
@@ -537,17 +545,20 @@ func snapshot(f SessionFacts, l ledger.Session) ledger.Session {
 	return l
 }
 
-// workAt is the work channel of the turn an input goes to (Channel; "" not known) and whether
-// the input begins that turn (New).
+// workAt is the work channel of the turn an input goes to (Channel; "" not known), whether the
+// input begins that turn (New), and whose the input is (For; nil no one's).
 type workAt struct {
 	Channel string
 	New     bool
+	For     *gate.Identity
 }
 
 // iridiumWords are Iridium's words for session to now (docs/inputs.md): what changed since its
 // ledger, a name to choose (call: it is called; asked again every ledger.TodoEvery calls), and
 // events (those waiting for it, what its work channel is where it was compacted or the channel
-// is another than its last turn's (work), then evs); keep keeps its ledger once they were given.
+// is another than its last turn's (work), then evs); the computers of the person the input is for
+// (work.For) where it was not told them as they are since its last compaction; keep keeps its
+// ledger once they were given.
 // None for a session another Iridium runs: that one says them.
 func (r *Relay) iridiumWords(to string, call bool, work workAt, evs ...string) (w assemble.Iridium, keep func()) {
 	keep = func() {}
@@ -629,6 +640,21 @@ func (r *Relay) iridiumWords(to string, call bool, work workAt, evs ...string) (
 			l.Work = work.Channel
 		}
 	}
+	// The computers of the person the input is for, that it need not look them up (kumo,
+	// 2026-12-08): once for each person, again after a compaction or where they changed.
+	if p := work.For; p != nil {
+		if who, cs, ok := r.facts.Computers(to, *p); ok {
+			line := assemble.ComputersLine(who, cs)
+			if h := assemble.Hash(line); l.Computers[p.ID()] != h {
+				w.Computers = line
+				l.Computers = maps.Clone(l.Computers)
+				if l.Computers == nil {
+					l.Computers = map[string]string{}
+				}
+				l.Computers[p.ID()] = h
+			}
+		}
+	}
 	told := l.Notes
 	w.Events = append(append(append(w.Events, told...), mine...), evs...)
 	l.Notes = nil
@@ -639,8 +665,11 @@ func (r *Relay) iridiumWords(to string, call bool, work workAt, evs ...string) (
 		// kept since these words were made: told next time.
 		if cur, ok := r.ledger.SessionLedger(to); ok {
 			l.Back = cur.Back
-			// Compacted again meanwhile: told next time.
+			// Compacted again meanwhile: told next time, the computers too.
 			l.Compacted = max(0, cur.Compacted-compacted)
+			if l.Compacted > 0 {
+				l.Computers = nil
+			}
 			for _, n := range cur.Notes {
 				if !slices.Contains(told, n) {
 					l.Notes = append(l.Notes, n)
@@ -788,6 +817,7 @@ func (r *Relay) compacted(id string) {
 		return
 	}
 	l.Compacted++
+	l.Computers = nil
 	if err := r.ledger.PutSessionLedger(id, l); err != nil {
 		r.logf("relay: keeping the ledger of %s: %v", id, err)
 	}

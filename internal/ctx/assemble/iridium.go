@@ -18,6 +18,9 @@ type Iridium struct {
 	// (NameStarts).
 	TodoName bool
 	Avoid    []string
+	// Computers: the line of the computers the person this turn is for may use (ComputersLine;
+	// "" none to tell).
+	Computers string
 	// Events: lines of what happened (Event), in order.
 	Events []string
 }
@@ -29,7 +32,9 @@ type Changed struct {
 }
 
 // Empty: nothing to say.
-func (w Iridium) Empty() bool { return len(w.Changed) == 0 && !w.TodoName && len(w.Events) == 0 }
+func (w Iridium) Empty() bool {
+	return len(w.Changed) == 0 && !w.TodoName && w.Computers == "" && len(w.Events) == 0
+}
 
 // IridiumPart is w written: <iridium> with its sections changed, todo and events; an empty part
 // for nothing to say.
@@ -46,8 +51,38 @@ func IridiumPart(w Iridium) Part {
 	if w.TodoName {
 		p.Sections = append(p.Sections, Section{Name: "todo", Text: prompts.Must("todo-name", w.Avoid)})
 	}
+	p.Sections = append(p.Sections, Section{Name: "computers", Text: w.Computers})
 	p.Sections = append(p.Sections, Section{Name: "events", Text: strings.Join(w.Events, "\n")})
 	return p
+}
+
+// Computer is a computer the person a turn is for may use: by the name ir sh takes (host: this
+// Iridium's own), its system ("linux", "darwin", "windows"; "" not known), not connected now.
+type Computer struct {
+	Name, OS string
+	Offline  bool
+}
+
+// ComputersLine is the line in <iridium> of the computers person (their name) may use, so that
+// the agent need not look them up (kumo, 2026-12-08): each by its name, its system, whether it is
+// not connected; none, said so.
+func ComputersLine(person string, cs []Computer) string {
+	var list []string
+	for _, c := range cs {
+		var about []string
+		if o := systems[c.OS]; o != "" {
+			about = append(about, o)
+		}
+		if c.Offline {
+			about = append(about, "not connected")
+		}
+		if len(about) > 0 {
+			list = append(list, c.Name+" ("+strings.Join(about, ", ")+")")
+		} else {
+			list = append(list, c.Name)
+		}
+	}
+	return prompts.Must("computers", map[string]any{"Person": person, "List": list})
 }
 
 // PromptChanged is what tells a session the system prompt's section changed since it was given

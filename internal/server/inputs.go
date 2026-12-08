@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"fmt"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -155,6 +156,46 @@ func (f relayFacts) Session(id string) (relay.SessionFacts, bool) {
 func (f relayFacts) RecentNames(n int) []string {
 	names, _ := f.s.st.RecentAgentNames(n)
 	return names
+}
+
+// Computers are the computers the turns of person o may use, as session id's agent is told them
+// (docs/inputs.md "电脑"): those its ir may run command lines at then (usesComputer, termsAt), by
+// the names ir sh takes, as termPlaces lists them on a wrong name. This Iridium's own (host) only
+// to one whose driver runs at another computer: one here has its system in <self os>. Only a
+// login of ir_web's is a person here: no one (the host as no one, a script, a subscription), an
+// app's login and another Iridium's person have none to tell; nor is one told by this Iridium
+// that another runs (that one says its own words).
+func (f relayFacts) Computers(id string, o gate.Identity) (string, []assemble.Computer, bool) {
+	s := f.s
+	if !o.Web() {
+		return "", nil, false
+	}
+	if _, far := s.farOf(id); far {
+		return "", nil, false
+	}
+	o.Session = id
+	c := caller{Identity: o, agent: true, session: id}
+	remote := false
+	if st, err := s.m.State(id); err == nil && st.Computer != "" {
+		c.far, remote = st.Computer, true
+	}
+	var out []assemble.Computer
+	for cid, m := range s.computers() {
+		info, ok := s.gate().Endpoint(cid)
+		if !ok || !s.isComputer(info) || s.usesComputer(c, cid) != nil {
+			continue
+		}
+		out = append(out, assemble.Computer{Name: cmp.Or(info.Name, cid), OS: m.OS, Offline: !m.Online})
+	}
+	slices.SortFunc(out, func(a, b assemble.Computer) int { return cmp.Compare(a.Name, b.Name) })
+	if remote && s.termsAt(c, "") == nil {
+		out = append([]assemble.Computer{{Name: "host", OS: hostOS}}, out...)
+	}
+	who := o.Name
+	if info, ok := s.gate().Endpoint(o.Login); ok && info.Name != "" {
+		who = info.Name
+	}
+	return cmp.Or(who, o.Login), out, true
 }
 
 // hostName is this computer's name, as an agent here is told where it runs.

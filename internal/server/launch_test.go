@@ -57,10 +57,12 @@ func TestCreateWithAgentIsAChannel(t *testing.T) {
 			}
 		}
 	}
-	// Given as a channel's turn: the channel's context with it.
+	// Given as a channel's turn: the channel's context with it; of Iridium's words only the
+	// computers of the person it is for (none here).
 	rows, err := l.s.st.Injections(agent, 0)
 	if err != nil || !slices.ContainsFunc(rows, func(in store.Injection) bool {
-		return in.Channel == ch && in.Seq == 1 && strings.Contains(in.Record, `"kind":"channel"`) && !strings.Contains(in.Record, `"kind":"iridium"`)
+		return in.Channel == ch && in.Seq == 1 && strings.Contains(in.Record, `"kind":"channel"`) &&
+			strings.Contains(in.Record, `"kind":"iridium","sections":[{"name":"computers"`) && strings.Contains(in.Record, `has no computer joined here.\n\u003c/iridium\u003e`)
 	}) {
 		t.Errorf("what it was given first: %v %+v", err, rows)
 	}

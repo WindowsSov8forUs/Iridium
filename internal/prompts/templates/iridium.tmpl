@@ -17,6 +17,11 @@
 (a name as anime characters have: an everyday given name, or a thing whose meaning fits; short, easy to call{{if .}}; to keep names apart, not beginning with {{join . ", "}}{{end}})</todo>
 {{- end}}
 
+{{- /* The computers the person a turn is for may use (assemble.ComputersLine). */ -}}
+{{define "computers" -}}
+{{if .List}}{{body .Person}}'s computers: {{body (join .List ", ")}}{{else}}{{body .Person}} has no computer joined here.{{end}}
+{{- end}}
+
 {{- /* Events: one line each. */ -}}
 {{define "event-greet" -}}
 {{if .By}}{{.By}} invited you to this channel{{else}}You were added to this channel{{end}}: greet everyone in a sentence or two, saying who you are.

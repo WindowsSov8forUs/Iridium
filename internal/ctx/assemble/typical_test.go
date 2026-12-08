@@ -85,3 +85,18 @@ func TestWorkChannelGolden(t *testing.T) {
 		t.Errorf("nothing unseen: %q", got)
 	}
 }
+
+// The computers of the person a turn is for, for reviewers to read whole (testdata/computers.golden):
+// by the names ir sh takes, each one's system, one not connected said so; with the events after
+// it, the line a call of another channel ends with last. None: said so.
+func TestComputersGolden(t *testing.T) {
+	t.Parallel()
+	const ch = "88baf9d5-0000-4000-8000-000000000002"
+	line := ComputersLine("kumo", []Computer{{Name: "host", OS: "linux"}, {Name: "kumodeMacBoo", OS: "darwin"}, {Name: "kumo-win", OS: "windows", Offline: true}, {Name: "box"}})
+	got := Of(IridiumPart(Iridium{Computers: line, Events: []string{Compacted("ir 问题")}}),
+		ChannelPart(Channel{ID: ch, Pull: true, Msgs: []Msg{{Seq: 9, Author: "kumo", Body: `<at name="Mio"/> run it on the Mac`}}}))
+	golden(t, "computers", got.String())
+	if got := ComputersLine("a<b", nil); got != "a&lt;b has no computer joined here." {
+		t.Errorf("none: %q", got)
+	}
+}

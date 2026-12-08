@@ -704,7 +704,7 @@ const charsText = (n: number) => t("given.chars", { n: n.toLocaleString("en-US")
 
 /** The parts and sections the window names (docs/inputs.md "记账"); another (a fragment of a
  *  record kept before 0.2.112) as it is. */
-const GIVEN_NAMES = new Set(["system", "iridium", "channel", "message", "tool-result", "self", "glossary", "rules", "ir", "role", "memory", "changed", "todo", "events", "members", "more", "messages", "text", "tag", "words"]);
+const GIVEN_NAMES = new Set(["system", "iridium", "channel", "message", "tool-result", "self", "glossary", "rules", "ir", "role", "memory", "changed", "todo", "computers", "events", "members", "more", "messages", "text", "tag", "words"]);
 export const givenName = (name: string) => (GIVEN_NAMES.has(name) ? t(`given.${name}` as Key) : undefined);
 
 /** What a thing given costs (docs/inputs.md "记账"): its characters, small and quiet under it;
