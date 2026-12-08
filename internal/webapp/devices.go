@@ -77,7 +77,7 @@ func (w *Web) Devices(login, current string) []DeviceInfo {
 	return out
 }
 
-// LockDevice (锁定) ends device id of login: its row goes (no more cookies, no renewal), its cookie
+// LockDevice (删除 on the page) ends device id of login: its row goes (no more cookies, no renewal), its cookie
 // is refused at once and the requests it has open (streams, WebSockets) end now.
 func (w *Web) LockDevice(login, id string) error {
 	w.mu.Lock()

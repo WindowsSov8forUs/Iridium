@@ -9,13 +9,13 @@
 // settings, no roles, no quota (kumo, 2026-12-08). Changed is saved at once.
 import { Dialog } from "@base-ui/react/dialog";
 import { useQueryClient } from "@tanstack/react-query";
-import { Bot, ChevronLeft, Cpu, FolderOpen, HardDrive, IdCard, Inbox, KeyRound, Link2, Monitor, MonitorDown, Network, Palette, PencilLine, Plus, RefreshCw, Server, Share2, SquarePlus, Trash2, Users, type LucideIcon } from "lucide-react";
+import { Bot, ChevronLeft, Cpu, HardDrive, IdCard, Inbox, KeyRound, Link2, Monitor, MonitorDown, Network, Palette, PencilLine, Plus, RefreshCw, Server, Share2, SquarePlus, Trash2, Users, type LucideIcon } from "lucide-react";
 import { createContext, useContext, useEffect, useLayoutEffect, useState, type ReactNode } from "react";
 import { useWindowBack } from "./file-window";
 import { install, useInstall } from "./install";
 import { api } from "./api/client";
 import type { Agent, App, Computer, ExecAgent, Joined, Login, Need, PendingInvite, ServerLink } from "./api/types.gen";
-import { AddComputer, joinCodeAhead, clock, ofWeb, OpenFolder, PasskeyList, passkeysQ, Rename, usePasskeys, revoke, setOwner, systems, useFacePick, useGrant } from "./apps";
+import { AddComputer, ComputerFolders, joinCodeAhead, clock, ofWeb, PasskeyList, passkeysQ, Rename, usePasskeys, revoke, setOwner, systems, useFacePick, useGrant } from "./apps";
 import { MainKey, SecondKey } from "./card";
 import { ConfirmCard } from "./confirms";
 import { useLinkName, useOffers } from "./offers";
@@ -139,7 +139,7 @@ export function SettingsWindow({ tab, theme, setTheme }: { tab?: SettingsTab; th
   if (tab !== was) (setWas(tab), setPath(null));
   const asked = path ?? pathOf(tab);
   // Nothing asked for: the list's first line's page (oneself's), on a phone too (kumo, 2026-12-08:
-  // the list a rail of icons beside the page, nothing pushed over it).
+  // the list a rail beside the page, nothing pushed over it).
   const at = asked.length ? asked : ["me"];
   const cur = at[at.length - 1] ?? "";
   const lit = at[0] ?? "";
@@ -188,9 +188,10 @@ export function SettingsWindow({ tab, theme, setTheme }: { tab?: SettingsTab; th
   const list = (
     <div className="flex flex-col pb-4">
       <Group first>
-        {/* Oneself: face and name alone, no class written (kumo, 2026-12-08); on the rail its face. */}
+        {/* Oneself: face and name alone, no class written (kumo, 2026-12-08); on the rail its face, its
+            name under it. */}
         {!wide ? (
-          <RailKey label={me?.name ?? ""} icon={<Avatar src={me?.avatar} name={me?.name ?? ""} size={28} pattern={me?.id} />} on={lit === "me"} onClick={() => pick("me")} />
+          <RailKey label={me?.name ?? ""} tip={me?.name ?? ""} icon={<Avatar src={me?.avatar} name={me?.name ?? ""} size={28} pattern={me?.id} />} on={lit === "me"} onClick={() => pick("me")} />
         ) : (
         <ListRow
           depth={0}
@@ -290,7 +291,7 @@ export function SettingsWindow({ tab, theme, setTheme }: { tab?: SettingsTab; th
   const pane = (
     <div key={at.join(" ")} className={cn("flex min-h-0 flex-1 flex-col", (at.length > 1 || back) && "g-slide")} data-dir={back ? "back" : undefined}>
       <Nav.Provider value={nav}>
-        <div className="no-bar flex min-h-0 flex-1 flex-col overflow-y-auto px-4 pt-1 pb-6">
+        <div className="no-bar flex min-h-0 flex-1 flex-col overflow-y-auto px-4 pb-6">
           <div className="mx-auto flex w-full max-w-150 flex-1 flex-col">{page}</div>
         </div>
       </Nav.Provider>
@@ -301,10 +302,10 @@ export function SettingsWindow({ tab, theme, setTheme }: { tab?: SettingsTab; th
       {/* No title at its top left (kumo, 2026-11-27); no close key and no row of keys over it
           (kumo, 2026-12-06: a press beside it shuts it). One size up (styles.css .settings-scope). */}
       <Dialog.Title className="sr-only">{t("nav.me")}</Dialog.Title>
-      {/* The list at the left, the page at the right (macOS); a narrow window's list a rail of
-          icons alone, their names in their tips (kumo, 2026-12-08). */}
-      <div className={cn("grid min-h-0 flex-1", wide ? "grid-cols-[calc(176px*var(--s))_minmax(0,1fr)]" : "grid-cols-[auto_minmax(0,1fr)]")}>
-        <div className={cn("no-bar flex min-h-0 flex-col overflow-y-auto border-r border-rail-edge bg-rail pt-3", wide ? "px-2" : "items-center px-1.5")}>{list}</div>
+      {/* The list at the left, the page at the right (macOS); a narrow window's list a rail, each
+          key an icon over its name (kumo, 2026-12-08). */}
+      <div className={cn("grid min-h-0 flex-1", wide ? "grid-cols-[calc(176px*var(--s))_minmax(0,1fr)]" : "grid-cols-[calc(66px*var(--s))_minmax(0,1fr)]")}>
+        <div className={cn("no-bar flex min-h-0 flex-col overflow-y-auto border-r border-rail-edge bg-rail pt-3", wide ? "px-2" : "px-1")}>{list}</div>
         {pane}
       </div>
     </div>
@@ -328,17 +329,26 @@ const TONES: Record<Exclude<Top, "me">, string> = {
   links: tone(210),
 };
 
-/** A line of the list as a narrow window's rail draws it: its icon (oneself's face) alone, its name
- *  in its tip and for a reader; chosen, raised as the sidebar's chosen row; mark: a red dot (a
- *  request waiting, a newer release). */
-function RailKey({ label, icon, on, onClick, extra, mark }: { label: string; icon: ReactNode; on: boolean; onClick?: () => void; extra?: Record<string, unknown>; mark?: boolean }) {
-  return (
-    <Tip label={label} side="right">
-      <button type="button" aria-label={label} aria-current={on || undefined} onClick={onClick} {...extra} className={cn("g-press relative my-0.5 grid size-11 place-items-center rounded-md", on ? "g-picked" : "hover:g-picked")}>
+/** A line of the list as a narrow window's rail draws it: its icon (oneself's face) over its name,
+ *  centred (kumo, 2026-12-08), a long name on two short lines a step smaller, a person's on one,
+ *  cut with an ellipsis; tip: more than the name says (the browser's menu), in its tip and for a reader;
+ *  chosen, raised as the sidebar's chosen row; mark: a red dot (a request waiting, a newer release). */
+function RailKey({ label, tip, icon, on, onClick, extra, mark }: { label: string; tip?: string; icon: ReactNode; on: boolean; onClick?: () => void; extra?: Record<string, unknown>; mark?: boolean }) {
+  const key = (
+    <button type="button" aria-label={tip ?? label} aria-current={on || undefined} onClick={onClick} {...extra} className={cn("g-press my-px flex w-full flex-col items-center gap-1 rounded-md py-1.5", on ? "g-picked" : "hover:g-picked")}>
+      <span className="relative grid min-h-5 place-items-center">
         {icon}
-        {mark && <span className="absolute top-1.5 right-1.5 size-2 rounded-full bg-err shadow-[0_0_0_1.5px_var(--rail)]" aria-hidden />}
-      </button>
+        {mark && <span className="absolute -top-0.5 -right-1.5 size-2 rounded-full bg-err shadow-[0_0_0_1.5px_var(--rail)]" aria-hidden />}
+      </span>
+      <span className={cn("w-full text-center leading-[1.2]", label.length > 12 ? "text-[calc(8.5px*var(--s))]" : "text-[calc(9.5px*var(--s))]", on ? "text-ink" : "text-ink-2", tip === label ? "truncate px-1" : "line-clamp-2 text-balance break-words")}>{label}</span>
+    </button>
+  );
+  return tip ? (
+    <Tip label={tip} side="right">
+      {key}
     </Tip>
+  ) : (
+    key
   );
 }
 
@@ -371,19 +381,23 @@ function LooksPage({ theme, setTheme }: { theme: ThemePref; setTheme: (v: ThemeP
   );
 }
 
-/** 角色 (kumo, 2026-12-08): the roles' cards read only, by kind of agent; 管理角色 at the head's
- *  right shuts the settings and opens the roles' own page, where they are made and changed. */
+/** 角色 (kumo, 2026-12-08): the roles' cards, small, a kind's overlapped as the roles' page lays
+ *  them; 管理角色 at the head's right (kumo, 2026-12-08: not at the page's foot, scrolled to) and a
+ *  card pressed shut the settings and open the roles' own page (at that role), where they are
+ *  made and changed. */
 function RolesPage() {
+  const to = (id = "") => (stepBack(), openRoles(id));
   return (
     <div className="flex flex-1 flex-col">
-      <Head name={t("role.title")} />
-      <RolesPreview />
-      {/* 管理角色 at the page's foot, at its right (kumo, 2026-12-08: not in the head). */}
-      <div className="mt-auto flex justify-end pt-6">
-        <button type="button" onClick={() => (stepBack(), openRoles())} {...ahead(rolesBoardAhead)} className="g-press g-picked flex h-9 items-center rounded-md px-3.5 text-sm pointer-coarse:h-10">
-          {t("role.manage")}
-        </button>
-      </div>
+      <Head
+        name={t("role.title")}
+        keys={
+          <button type="button" onClick={() => to()} {...ahead(rolesBoardAhead)} className="g-press -mr-2 flex h-8 shrink-0 items-center rounded-md px-2 text-sm text-ink-3 hover:text-ink pointer-coarse:h-10">
+            {t("role.manage")}
+          </button>
+        }
+      />
+      <RolesPreview open={to} more={ahead(rolesBoardAhead)} />
     </div>
   );
 }
@@ -573,7 +587,7 @@ function InstallRow({ rail }: { rail?: boolean }) {
   const label = t(how === "key" ? (phone ? "settings.install" : "settings.installApp") : how === "ios" ? "settings.install" : "settings.installDock");
   const glyph = phone ? <SquarePlus size={16} className="shrink-0 text-ink-2" /> : <MonitorDown size={16} className="shrink-0 text-ink-2" />;
   // On the rail: its key, the browser's menu's name in its tip where it is kept there.
-  if (rail) return <RailKey label={how === "key" ? label : `${label} · ${t(how === "ios" ? "settings.installIos" : "settings.installMac")}`} icon={glyph} on={false} onClick={how === "key" ? () => void install() : undefined} />;
+  if (rail) return <RailKey label={label} tip={how === "key" ? undefined : `${label} · ${t(how === "ios" ? "settings.installIos" : "settings.installMac")}`} icon={glyph} on={false} onClick={how === "key" ? () => void install() : undefined} />;
   return (
     <ListRow
       depth={0}
@@ -642,13 +656,14 @@ function Seen({ online, at }: { online: boolean; at: number }) {
 
 /** A page's head: its back key where there is a way back (Nav) and its name large (with its
  *  rename key where it is renamed here), its figures and keys after it; no face at its right (kumo,
- *  2026-12-08). avatar: a face changed here (a key: pressed, a picture chosen), a line of its own
- *  under the head. */
+ *  2026-12-08). It stays at the pane's top, the page scrolling under it, its foot fading the page
+ *  out (kumo, 2026-12-08: no line; styles.css .page-head). avatar: a face changed here (a key:
+ *  pressed, a picture chosen), a line of its own under the head, scrolled with the page. */
 function Head({ name, figures, keys, avatar }: { name: ReactNode; figures?: ReactNode; keys?: ReactNode; avatar?: ReactNode }) {
   const nav = useContext(Nav);
   return (
     <>
-      <div className="flex min-h-16 items-center gap-3 pb-3">
+      <div className="page-head sticky top-0 z-10 -mx-4 flex min-h-17 items-center gap-3 px-4 pt-1 pb-3">
         {nav.back && (
           <IconKey label={t("nav.back")} onClick={nav.back} className="-ml-1.5 size-8 shrink-0">
             <ChevronLeft size={17} />
@@ -1584,17 +1599,28 @@ function ComputerFace({ a, size }: { a: App; size: number }) {
   return a.host ? <ServerFace size={size} /> : <Avatar src={a.avatar} name={a.name} size={size} />;
 }
 
-function ComputerDetail({ a }: { a: App }) {
+export function ComputerDetail({ a }: { a: App }) {
   const qc = useQueryClient();
   const me = useMe().data;
   const logins = useApps().data?.logins;
   const owner = logins?.find((l) => ofWeb(l) && l.id === a.owner?.id);
   const grant = useGrant(a);
   const [folders, setFolders] = useState(false);
+  // Command lines as asked, till what the computer says comes back (a yes there takes a while).
+  const [shellAsked, setShellAsked] = useState<boolean | null>(null);
   const face = useFacePick((b) => api.profile({ avatar: b }, a.id).then(() => qc.invalidateQueries({ queryKey: ["apps"] })));
   const hostFace = useFacePick((b) => api.serverFace(b), t("apps.serverFace"));
   const m = a.computer;
-  const may = !a.host && !!m?.grant && a.online;
+  // Who may change it: its owner, or who manages (the routes' own test, owncomputer.go), whether
+  // it is connected now or not (kumo, 2026-12-08: one's own computer drawn as text when it was
+  // away, nothing to press); away, a press says so.
+  const may = !a.host && (managesApps(me) || (!!me?.login && a.owner?.id === me.login));
+  const roots = m?.roots?.length ? m.roots.join("、") : t("grant.allFolders");
+  const setShell = async (on: boolean) => {
+    setShellAsked(on);
+    await grant({ shell: on });
+    setShellAsked(null);
+  };
   return (
     <div className="flex flex-1 flex-col">
       <Head
@@ -1605,11 +1631,13 @@ function ComputerDetail({ a }: { a: App }) {
                 <ServerFace size={40} over={<FaceChangeOver size={40} />} />
               </button>
             </Tip>
-          ) : (
+          ) : may ? (
             <AvatarKey label={t("term.avatar")} onClick={face.open} src={a.avatar} name={a.name} size={40} />
+          ) : (
+            <Avatar src={a.avatar} name={a.name} size={40} />
           )
         }
-        name={a.host ? "Iridium" : <Name id={a.id} name={a.name} />}
+        name={a.host ? "Iridium" : <Name id={a.id} name={a.name} fixed={!may} />}
         figures={
           <>
             {a.id === me?.app && !a.host && <span>{t("term.this")}</span>}
@@ -1640,20 +1668,24 @@ function ComputerDetail({ a }: { a: App }) {
         )}
         {!a.host && m && (
           <Field label={t("apps.shell")}>
-            {may ? <Switch label={t("apps.shell")} on={!!m.shell} onChange={(on) => void grant({ shell: on })} /> : <span className={m.shell ? "" : "text-ink-3"}>{m.shell ? t("manage.on") : t("manage.off")}</span>}
+            {may ? <Switch label={t("apps.shell")} on={shellAsked ?? !!m.shell} onChange={(on) => void setShell(on)} /> : <span className={m.shell ? "" : "text-ink-3"}>{m.shell ? t("manage.on") : t("manage.off")}</span>}
           </Field>
         )}
-        {!a.host && m && (
+        {!a.host && m && may && (
+          <>
+            <Field label={t("manage.folders")} onClick={() => setFolders((o) => !o)} open={folders}>
+              <span className="min-w-0 truncate">{roots}</span>
+            </Field>
+            <Unfold open={folders}>
+              <ComputerFolders a={a} m={m} grant={grant} />
+            </Unfold>
+          </>
+        )}
+        {!a.host && m && !may && (
           <Field label={t("manage.folders")}>
-            <span className="min-w-0 truncate">{m.roots?.length ? m.roots.join("、") : t("grant.allFolders")}</span>
-            {may && (
-              <IconKey label={t("grant.addFolder")} onClick={() => setFolders(true)} className="size-7">
-                <FolderOpen size={14} />
-              </IconKey>
-            )}
+            <span className="min-w-0 truncate">{roots}</span>
           </Field>
         )}
-        {folders && m && <OpenFolder a={a} m={m} grant={grant} done={() => setFolders(false)} />}
       </Block>
       {/* Its terminals (docs/term.md): a shell opened where command lines run, by who may. */}
       <TermRows computer={a.id} may={mayShell(a, me)} />
@@ -1661,13 +1693,13 @@ function ComputerDetail({ a }: { a: App }) {
         {!a.host && m && (
           <Field label={t("manage.owner")}>
             <span className="min-w-0 truncate">{a.owner ? (owner?.name ?? a.owner.name) : <span className="text-ink-3">{t("manage.none")}</span>}</span>
-            {me?.login && (
+            {me?.login && may && (
               <SecondKey onClick={() => void setOwner(qc, a.id, a.owner?.id === me.login ? { clear: true } : {})}>{a.owner?.id === me.login ? t("apps.notMine") : t("apps.mine")}</SecondKey>
             )}
           </Field>
         )}
       </Block>
-      {!a.host && (
+      {may && (
         <SureFoot label={t("apps.deleteComputer")} sure={t("term.revokeSure")} run={() => void revoke(qc, a.id, a.name)} />
       )}
     </div>

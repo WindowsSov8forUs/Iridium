@@ -99,11 +99,13 @@ func (h *Hello) ShellOn() bool { return h.Shell != nil && *h.Shell }
 // CapPersonas: agent.personas (the personas its host has, to take as a persona of Iridium's).
 // CapPersona: host supports per-session persona override (--persona own).
 const (
-	CapRun      = "run"
-	CapAttach   = "session.attach"
-	CapGrant    = "grant"
-	CapPersonas = "agent.personas"
-	CapPersona  = "session.persona"
+	CapRun    = "run"
+	CapAttach = "session.attach"
+	CapGrant  = "grant"
+	// CapGrantOnly: grant takes Only (GrantParams): its folders set whole, narrower too.
+	CapGrantOnly = "grant.only"
+	CapPersonas  = "agent.personas"
+	CapPersona   = "session.persona"
 	// CapTerm: terminals (docs/term.md): term.open, term.in, term.resize, term.close, term.list,
 	// term.attach and the events term.out, term.exit. Without it a command line runs by run.
 	CapTerm = "term"
@@ -433,11 +435,14 @@ type ButtonUser struct {
 // GrantParams is grant, to the executor: a person on the Iridium's page asks for command lines
 // (Shell) or for files under more folders (Roots, added to its own). Anything wider than it has
 // is asked of the person at its terminal (docs/exec.md "放开"); By is who asked, as it is shown
-// there. Shell false (not nil) turns command lines off, and that is not asked. It answers what it
-// has after (Grant), or CodeDenied: declined there, or no one there to ask.
+// there. Shell false (not nil) turns command lines off, and that is not asked. Only (CapGrantOnly):
+// Roots are all the folders it serves after, none being all of them; what is narrower is not
+// asked. It answers what it has after (Grant), or CodeDenied: declined there, or no one there to
+// ask.
 type GrantParams struct {
 	Shell *bool    `json:"shell,omitempty"`
 	Roots []string `json:"roots,omitempty"`
+	Only  bool     `json:"only,omitempty"`
 	By    string   `json:"by,omitempty"`
 }
 

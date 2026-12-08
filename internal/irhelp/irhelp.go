@@ -13,9 +13,9 @@ const Help = `ir: the host's Iridium on the command line (over its unix socket).
   ir run [--secret name,…] -- command …   a command line with secrets in it ({{name}}, {{file:name}}, env vars); their values masked in its output
 Admin, a person at a terminal:
   ir cli [-c <channel>] [--agent <agent>]... | login [<address>] [--as <name>] | logout [<address>]   experimental: a channel's chat (ir help cli) | this terminal logged in, here as a person (till then ir here speaks as no one), or at another Iridium
-  ir start [--headless] [--no-server] [--join <address>]... | stop | status   ir as this computer's service (at login too), its window unless --headless | stopped and taken away | what runs here
-  ir server on|off | join <address> [--no-shell] [--agents a,b] [--roots d,…] [--proxy] | leave <address>   this computer's own Iridium on or off | joined to another Iridium, kept | not any more
-  ir serve [--no-server] [--join <address>]...   the same in this terminal, till it closes
+  ir start [--headless] [--no-server] | stop | status | server on|off   ir as this computer's service (at login too), its window unless --headless | stopped and taken away | what runs here | this computer's own Iridium on or off
+  ir computer join <address> [--name n] [--roots a,b] [--no-shell] [--proxy] | ls | leave <address>   this computer a computer of another Iridium (a person there allows it), kept | those joined | not any more
+  ir serve [--no-server]   what ir start runs, in this terminal, till it closes
   ir public [cloudflare [--host <host>] | url <address> | off] | pair [<address>] --name n --env file:VAR   the public address (on: how; off: turned on step by step, a person at a terminal) | an app's TOKEN and login by pairing, into a file; no address: here (--help on each)
 `
 

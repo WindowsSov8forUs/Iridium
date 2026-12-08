@@ -121,11 +121,15 @@ export function useRecvOptions(channel: string, skip?: string): RecvOption[] {
   return out;
 }
 
+/** Apps as a channel's lines name them: all of this page's logins ("ir_web/*") are every member
+ *  it has, 全体成员, never the app's own name (Ir-Web: kumo, 2026-12-08); the host's, Iridium. */
+export const appsNamed = <A extends App>(apps: A[]): A[] => apps.map((a) => (a.web ? { ...a, name: t("channel.recvEveryone") } : a.host ? { ...a, name: "Iridium" } : a));
+
 /** An entry of channel's receive sets by name: an agent "@nick", an app, a login. */
 export function useRecvName(channel: string): (entry: string) => string {
   const members = useMembers(channel);
   const d = useApps().data;
-  const apps = (d?.apps ?? []).map((a) => (a.web ? { ...a, name: t("term.panel") } : a.host ? { ...a, name: "Iridium" } : a));
+  const apps = appsNamed(d?.apps ?? []);
   return (entry) => {
     if (entry === "*") return t("channel.recvEveryone");
     if (entry === ANY_AGENT) return t("on.anyAgentName");

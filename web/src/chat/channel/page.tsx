@@ -48,7 +48,7 @@ import { channelLog } from "./log";
 import { doneBefore, openAsks, readMarks, type Group, type Person } from "./rows";
 import { lendActs } from "./menu";
 import { onOf } from "./scripts";
-import { useRecvLabel } from "./recv";
+import { appsNamed, useRecvLabel } from "./recv";
 import { betweenAgents, linesOf, oldRead } from "./folds";
 import { Foldable } from "../longwords";
 import { foldsOnce, useReadTo } from "../foldstate";
@@ -1307,7 +1307,7 @@ function EventLine({ m, also = [], channel }: { m: Msg; also?: Msg[]; channel: s
   if (m.event?.type === "recall") return <Line>{byWords(m, "channel.event.recall")}</Line>;
   const parts = m.event && eventParts(m.event, words, actorName(m));
   if (!parts) return <Line>{m.text}</Line>;
-  const apps = (d?.apps ?? []).map((a) => (a.web ? { ...a, name: t("term.panel") } : a));
+  const apps = appsNamed(d?.apps ?? []);
   return (
     <Line>
       {parts.map((p, i) => (typeof p === "string" ? p : "by" in p ? <ActorLink key={i} a={m.author} name={p.by} /> : "nick" in p ? [p.nick, ...also.map((x) => x.event?.nick ?? "")].map((nick, j) => (j ? [t("channel.event.sep"), <NickLink key={`${i}.${j}`} nick={nick} />] : <NickLink key={i} nick={nick} />)) : "recv" in p ? whole(p.recv) : "on" in p ? onWhole(p.on) : p.people.map((x) => personName(x, apps, d?.logins ?? [])).join(t("channel.event.sep"))))}

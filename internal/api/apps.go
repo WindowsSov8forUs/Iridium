@@ -505,10 +505,12 @@ type Needs struct {
 
 // ComputerGrant is POST /v1/internal/computers/{id}/grant: command lines on (asked at that
 // computer) or off (Shell; nil: as they are), and more folders it serves files under (Roots, its
-// own whole paths; asked there).
+// own whole paths; asked there). Only: Roots are all its folders after (none: all of them), what
+// is wider asked there, what is narrower not.
 type ComputerGrant struct {
 	Shell *bool    `json:"shell,omitempty"`
 	Roots []string `json:"roots,omitempty"`
+	Only  bool     `json:"only,omitempty"`
 }
 
 // NeedAnswer is a person's answer to a Need (POST /v1/internal/needs/{id}).

@@ -301,7 +301,7 @@ func (h *Hub) matchLocalMachine(process localProcess, states map[string]wire.Hol
 // computerCaps are the optional parts of the protocol another computer is taken to speak: its
 // command lines (by PowerShell too), its grant, its files in pieces. What a host of agents adds is this computer's
 // own door's alone.
-var computerCaps = []string{wire.CapRun, wire.CapRunPS, wire.CapGrant, wire.CapWritePart, wire.CapTerm}
+var computerCaps = []string{wire.CapRun, wire.CapRunPS, wire.CapGrant, wire.CapGrantOnly, wire.CapWritePart, wire.CapTerm}
 
 // Drop ends executor id's connection, if it has one: its Bot was revoked. Connecting again, its
 // TOKEN is turned away before it gets here.

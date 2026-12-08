@@ -89,7 +89,7 @@ func (s *Server) listDevices(w http.ResponseWriter, r *http.Request, login gate.
 	reply(w, http.StatusOK, out)
 }
 
-// lockDevice is 锁定: the device's login ends now, its open streams with it.
+// lockDevice is 删除 (the page's key): the device's login ends now, its open streams with it.
 func (s *Server) lockDevice(w http.ResponseWriter, r *http.Request, login gate.EndpointInfo) {
 	if !s.deviceDone(w, s.web().LockDevice(login.ID, r.PathValue("device"))) {
 		return

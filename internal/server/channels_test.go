@@ -126,11 +126,12 @@ func TestChannelOfSeveral(t *testing.T) {
 	first := l.agentOf(ch)
 
 	// One agent: the default members, the panel's logins, the owner's among them (no Bot's), and
-	// its agent, a session of its own, woken by its maker's words (the panel's).
+	// its agent, a session of its own, woken by its maker's words (its login's, as the + panel's
+	// 仅自己; never all of the panel's, which 唤醒 has no row for).
 	var ms api.ChannelMembers
 	l.want(200, "web", "GET", "/v1/internal/channels/"+ch+"/members", nil, &ms)
 	if len(ms.Members) != 2 || ms.Members[0].Member != "ir_web/*" || first == ch || ms.Members[1].Session != first ||
-		channel.EncodeTriggers(ms.Members[1].On) != `[{"message":{"from":["ir_web/*"]}}]` || !ms.Joined {
+		channel.EncodeTriggers(ms.Members[1].On) != `[{"message":{"from":["`+ms.Me+`"]}}]` || !strings.HasPrefix(ms.Me, "ir_web/") || !ms.Joined {
 		t.Fatalf("default members: %+v", ms)
 	}
 

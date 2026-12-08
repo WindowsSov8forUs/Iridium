@@ -36,7 +36,7 @@ import { useList } from "./store";
 import { agentName, AGENTS, Avatar, cn, keep, kept, Logo, PeerFace, PopSurface, ServerFace, Tip, tokens } from "./ui";
 import { byVia, grouped, groupOf, IRIDIUM } from "./usagevia";
 import { Pills } from "./pills";
-import { quotaQ, quotaRead, useQuota } from "./quota";
+import { quotaQ, quotaRead, useQuota, useRefreshQuota } from "./quota";
 import { UsageQuota } from "./usagequota";
 import { WithNode } from "./nodebadge";
 
@@ -390,6 +390,10 @@ export function UsagePage() {
   // who used it in its span: the last 24 hours by hour (5 小时), the last 7 days (7 天).
   const here = !where.node && !where.session;
   const quota = quotaRead(useQuota());
+  // Opened, each agent's quota read again (refreshQuota: once a minute at most), drawn meanwhile
+  // as last read (docs/前端设计规范.md "额度在打开时读").
+  const refreshQuota = useRefreshQuota(useApps().data?.apps.find((a) => a.host)?.computer?.agents);
+  useEffect(() => void (here && refreshQuota()), [here]); // eslint-disable-line react-hooks/exhaustive-deps
   const hourQ = useQuery({ ...usageQ(1), enabled: here && quota.length > 0 }).data;
   const weekQ = useQuery({ ...usageQ(7), enabled: here && quota.length > 0 }).data;
   const hourU = useMemo(() => byVia(hourQ), [hourQ]);

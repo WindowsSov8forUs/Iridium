@@ -6,7 +6,9 @@ import type { Agent } from "../api/types.gen";
 import { agentName, Logo, Switch } from "../ui";
 import { ask, followTheme, onAnswer, whenReady } from "./bridge";
 
-type Item = { kind: "shell" | "folder" | "agent"; value?: string };
+type Item = { kind: "shell" | "folder" | "all" | "agent"; value?: string };
+/** An item's words: command lines, all its folders (executor's ItemAll), an agent, a folder. */
+const said = (it: Item) => (it.kind === "shell" ? "命令行" : it.kind === "all" ? "全部文件夹" : it.kind === "agent" ? agentName(it.value as Agent) : (it.value ?? ""));
 type Asking = { server: string; by: string; items: Item[] };
 
 export function AskPanel() {
@@ -54,15 +56,9 @@ export function AskPanel() {
               {it.kind === "agent" && (
                 <Logo agent={it.value as Agent} size={15} />
               )}
-              <span className="min-w-0 flex-1 truncate">
-                {it.kind === "shell"
-                  ? "命令行"
-                  : it.kind === "agent"
-                    ? agentName(it.value as Agent)
-                    : it.value}
-              </span>
+              <span className="min-w-0 flex-1 truncate">{said(it)}</span>
               <Switch
-                label={it.kind === "shell" ? "命令行" : (it.value ?? "")}
+                label={said(it)}
                 on={on[i] ?? false}
                 onChange={(v) => setOn(on.map((x, j) => (j === i ? v : x)))}
               />

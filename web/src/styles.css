@@ -226,11 +226,22 @@
 .settings-scope {
   --s: calc(var(--s-ui) * 15 / 13);
 }
+/* A settings page's head (manage.tsx Head): kept at the pane's top, the page scrolling under it;
+   its foot, the room under its line, fades the page out (kumo, 2026-12-08: no line). */
+.page-head {
+  background: linear-gradient(var(--paper) calc(100% - 1.25rem), transparent);
+}
+/* The page's own size again within another (the role cards in the settings' 角色: a card's
+   measures are the roles' page's, its insides must not grow with the settings). */
+.ui-scope {
+  --s: var(--s-ui);
+}
 :root,
 .chat-scope,
 .chat-body-text,
 .chat-input,
-.settings-scope {
+.settings-scope,
+.ui-scope {
   --spacing: calc(4px * var(--s));
   --text-xs: calc(11.5px * var(--s));
   --text-xs--line-height: round(calc(16px * var(--s)), 1px);
@@ -342,8 +353,8 @@ body {
 }
 /* A large window (file-window.tsx FileWindow; kumo, 2026-12-08: never against the screen's edges):
    centred in what the safe areas leave, a gap kept round it at every size, its rounded corners
-   always seen. Its size one of five kinds, set here only (data-win): s the boards and the home
-   panels; m the file browser, usage, terminal, records; l the roles; n the settings, upright,
+   always seen. Its size one of five kinds, set here only (data-win): s the home panels and
+   the history; m the file browser, usage, terminal, records; l the roles; n the settings, upright,
    taller than wide (kumo, 2026-12-08); fit, m's width, as tall as what is in it. A component layer: a caller's utility (the terminal's --win-vh) is
    over it. */
 @layer components {

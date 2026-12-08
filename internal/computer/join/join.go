@@ -61,7 +61,7 @@ type Options struct {
 	Program string
 	Login   string // the login it speaks as, approved with it (ir pair); "": none
 	Where   string // the Iridium as a person reads it; "": URL
-	// Prog is the program that runs it: the zero value is ir join.
+	// Prog is the program that runs it: the zero value is ir computer join.
 	Prog Program
 	// Ask asks the person here about a grant from the Iridium's page; nil: its terminal (ask).
 	Ask func(context.Context, string) bool
@@ -76,11 +76,11 @@ type Options struct {
 	// sets what its owner allows on it, at once (executor.Set).
 	Live func(*executor.Executor)
 	// Proxy: it follows its Iridium's release through that Iridium (<origin>/install/…), not from
-	// GitHub: a computer that cannot reach GitHub (ir join --proxy).
+	// GitHub: a computer that cannot reach GitHub (ir computer join --proxy).
 	Proxy bool
 }
 
-// Program is a program that joins: iridium (its executor, its desktop app, ir join), or
+// Program is a program that joins: iridium (its executor, its desktop app, ir computer join), or
 // ir-computer (cmd/ir-computer, kept for the lines given out before).
 type Program struct {
 	Name string // what it says of itself in an error: ir

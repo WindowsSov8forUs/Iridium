@@ -3,7 +3,7 @@
 // is its record, read-only (TranscriptView).
 import { Menu } from "@base-ui/react/menu";
 import { Popover } from "@base-ui/react/popover";
-import { ArrowLeft, BarChart3, Ellipsis, Gamepad2, Gauge, House, IdCard, Plus, Settings } from "lucide-react";
+import { ArrowLeft, BarChart3, Ellipsis, Gamepad2, House, IdCard, Plus, Settings } from "lucide-react";
 import { lazy, memo, Suspense, useRef, useState, type ComponentProps } from "react";
 import { AppKey, WinKeys } from "../appkey";
 import { AssembledChip } from "../assembled";
@@ -13,7 +13,6 @@ import { useManages } from "../data";
 import { t, useLang } from "../i18n";
 import { LinkDot } from "../link";
 import { back as goBack, go, openChat, openUsage } from "../route";
-import { openQuotaBoard } from "../quota";
 import { openRoles } from "../rolesopen";
 import { allReadItem, MenuItems, Rename, sessionActions, sessionTags, SideKey } from "../sidebar";
 import { useList, useSession } from "../store";
@@ -127,7 +126,7 @@ const Bar = memo(function Bar({ s, onSheet, onMe, onSide, onBack, recordOnly }: 
   // A node's channel: no agent added, no name changed here (docs/node.md "目标").
   const far = isFar(s?.id);
   const make = onSheet && !far ? [{ icon: <Plus size={15} />, label: t("channel.addAgent"), run: () => s && requestAnimationFrame(() => pressAdd(s.id)) }] : [];
-  const lead = [{ icon: <House size={15} />, label: t("nav.home"), run: () => go({ name: "home" }) }, ...make, ...(onSheet ? [{ icon: <Bars size={15} />, label: t("nav.sidebar"), run: onSheet }] : []), ...(onMe ? [{ icon: <Settings size={15} />, label: t("nav.me"), run: onMe }] : []), { icon: <BarChart3 size={15} />, label: t("usage.title"), run: usageHere }, { icon: <Gauge size={15} />, label: t("quota.title"), run: openQuotaBoard }, ...(full ? [{ icon: <IdCard size={15} />, label: t("role.title"), run: () => openRoles() }] : []), allReadItem(), { icon: <Gamepad2 size={15} />, label: t("game.open"), run: openGame }];
+  const lead = [{ icon: <House size={15} />, label: t("nav.home"), run: () => go({ name: "home" }) }, ...make, ...(onSheet ? [{ icon: <Bars size={15} />, label: t("nav.sidebar"), run: onSheet }] : []), ...(onMe ? [{ icon: <Settings size={15} />, label: t("nav.me"), run: onMe }] : []), { icon: <BarChart3 size={15} />, label: t("usage.title"), run: usageHere }, ...(full ? [{ icon: <IdCard size={15} />, label: t("role.title"), run: () => openRoles() }] : []), allReadItem(), { icon: <Gamepad2 size={15} />, label: t("game.open"), run: openGame }];
   const acts = s ? [...sessionActions(s, () => setRenaming(true), full)] : [];
   return (
     <header data-app-drag className="g-turn-stay vt-bar glass absolute inset-x-0 top-0 z-20 shadow-[0_0.5px_0_var(--edge)]">

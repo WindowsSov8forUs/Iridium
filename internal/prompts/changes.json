@@ -9,5 +9,6 @@
   {"id": 8, "version": "0.2.116", "section": "glossary", "reason": "Iridium 0.2.116: driver workspace, not driver directory; how the work channel is written to"},
   {"id": 9, "version": "0.2.116", "section": "self", "reason": "Iridium 0.2.116: driver-workspace in place of machine and driver-directory"},
   {"id": 10, "version": "0.2.118", "section": "rules", "reason": "Iridium 0.2.118: Iridium is no member of a channel and writes no messages there; who joined, left or was renamed comes as <event> among a channel's messages, and Iridium's own asks (a greeting) in <iridium>"},
-  {"id": 11, "version": "0.2.121", "section": "ir", "reason": "Iridium 0.2.121: apps is no longer among the routes listed; the computers of the person your turn is for are told in <iridium>"}
+  {"id": 11, "version": "0.2.120", "section": "ir", "reason": "Iridium 0.2.120: no shared or shared/<node>/<id> routes any more; another Iridium's channels are Satori calls with channel_id <node>/<id>, read and spoken in (ir api help shared)"},
+  {"id": 12, "version": "0.2.121", "section": "ir", "reason": "Iridium 0.2.121: apps is no longer among the routes listed; the computers of the person your turn is for are told in <iridium>"}
 ]

@@ -91,6 +91,68 @@ func TestGrant(t *testing.T) {
 	}
 }
 
+// Only: its folders set whole. Narrower is not asked (from all of them to some, a folder taken
+// off); all of them again, or a folder more, is asked item by item; what is changed is kept
+// (Widened), narrower too.
+func TestGrantOnly(t *testing.T) {
+	a, b := t.TempDir(), t.TempDir()
+	var asked [][]Item
+	answer := true
+	var kept [][]string
+	e, err := New(Options{State: t.TempDir(), Shell: true,
+		AskEach: func(_ context.Context, _ string, items []Item) []bool {
+			asked = append(asked, items)
+			yes := make([]bool, len(items))
+			for i := range yes {
+				yes[i] = answer
+			}
+			return yes
+		},
+		Widened: func(_ bool, roots []string) { kept = append(kept, roots) },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	grant := func(roots ...string) (wire.Grant, error) {
+		res, err := e.grant(ctx, wire.GrantParams{Roots: roots, Only: true})
+		if err != nil {
+			return wire.Grant{}, err
+		}
+		return res.(wire.Grant), nil
+	}
+	if !slices.Contains(e.hello().Caps, wire.CapGrantOnly) {
+		t.Fatal("the hello does not say grant.only")
+	}
+	// All of them to a and b: narrower, not asked.
+	if g, err := grant(a, b); err != nil || !slices.Equal(g.Roots, []string{a, b}) || len(asked) != 0 {
+		t.Fatalf("narrowed to a, b: %+v %v, asked %v", g, err, asked)
+	}
+	// b taken off: not asked.
+	if g, err := grant(a); err != nil || !slices.Equal(g.Roots, []string{a}) || len(asked) != 0 {
+		t.Fatalf("b taken off: %+v %v, asked %v", g, err, asked)
+	}
+	// All of them again, declined: as it was.
+	answer = false
+	if _, err := grant(); !wire.IsCode(err, wire.CodeDenied) || !slices.Equal(e.Roots(), []string{a}) {
+		t.Fatalf("all declined: %v, roots %v", err, e.Roots())
+	}
+	if len(asked) != 1 || asked[0][0].Kind != ItemAll {
+		t.Fatalf("asked %v", asked)
+	}
+	// b again, allowed; then all of them, allowed.
+	answer = true
+	if g, err := grant(a, b); err != nil || !slices.Equal(g.Roots, []string{a, b}) || len(asked) != 2 || asked[1][0] != (Item{Kind: ItemFolder, Value: b}) {
+		t.Fatalf("b again: %+v %v, asked %v", g, err, asked)
+	}
+	if g, err := grant(); err != nil || len(g.Roots) != 0 || len(e.Roots()) != 0 {
+		t.Fatalf("all of them: %+v %v", g, err)
+	}
+	if want := [][]string{{a, b}, {a}, {a, b}, nil}; !slices.EqualFunc(kept, want, slices.Equal) {
+		t.Fatalf("kept %v, want %v", kept, want)
+	}
+}
+
 func TestBrowseDenialNotice(t *testing.T) {
 	base := t.TempDir()
 	project, denied := filepath.Join(base, "project"), filepath.Join(base, "blocked")

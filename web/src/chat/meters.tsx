@@ -1025,9 +1025,10 @@ export function pickedKey(attached: Attached[] | undefined, lang: string, pick: 
 
 /** A role's card's line of what it starts at (roleboard.tsx, hand.tsx): what it says, then a word
  *  fainter (dsh's mode) or a key's mark (pickedKey), at the line's end. */
-export function CardRunsLine({ text, more, mark, className }: { text: string; more?: string; mark?: { name: string; icon?: string }; className?: string }) {
+export function CardRunsLine({ text, more, mark, lead, className }: { text: string; more?: string; mark?: { name: string; icon?: string }; lead?: ReactNode; className?: string }) {
   return (
     <small className={cn("relative flex min-w-0 items-center gap-1.5", className)}>
+      {text && lead}
       {text && <span className="min-w-0 truncate">{text}</span>}
       {more && <span className="min-w-0 truncate text-ink-4">{more}</span>}
       {mark && (
@@ -1037,6 +1038,20 @@ export function CardRunsLine({ text, more, mark, className }: { text: string; mo
         </span>
       )}
     </small>
+  );
+}
+
+/** The effort's chip before its level on a card (kumo, 2026-12-08: as the effort slider, small,
+ *  not signal bars): the slider's track, its liquid filled up to the level, the white knob there. */
+export function EffortBars({ level, levels }: { level: string; levels?: string[] }) {
+  const all = levels?.length ? levels : [level];
+  const f = all.length > 1 ? Math.max(0, all.indexOf(level)) / (all.length - 1) : 1;
+  const at = `calc(4.5px + (100% - 9px) * ${f})`;
+  return (
+    <span aria-hidden className="relative h-[9px] w-[30px] shrink-0 rounded-full bg-fill-2 shadow-[inset_0_1px_1.5px_oklch(0_0_0/0.14)]">
+      <span className="absolute inset-0 rounded-full" style={{ background: "var(--liquid)", clipPath: `inset(0 calc((100% - 9px) * ${1 - f}) 0 0 round 999px)` }} />
+      <span className="absolute top-1/2 size-[7px] -translate-1/2 rounded-full bg-white shadow-[0_0.5px_1.5px_oklch(0_0_0/0.3)]" style={{ left: at }} />
+    </span>
   );
 }
 

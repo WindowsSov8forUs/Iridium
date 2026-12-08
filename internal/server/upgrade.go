@@ -34,6 +34,7 @@ var upgrades = []upgradeStep{
 	{"0.2.111-usage-link", (*Server).upgradeUsageLink},
 	{"0.2.111-nicks", (*Server).upgradeNicks},
 	{"0.2.112-no-dm", (*Server).upgradeNoDM},
+	{"0.2.120-wake-web", (*Server).upgradeWakeWeb},
 }
 
 // gatedUpgrades run once the gate is open: they need the people (persons, Tag). 0.2.113's names
@@ -269,6 +270,20 @@ func (s *Server) upgradeNoDM() error {
 		return err
 	}
 	s.logf("server: upgrade: %d private chats made ordinary channels", n)
+	return nil
+}
+
+// upgradeWakeWeb: a channel made at the page before 0.2.120 had its first agent woken by all of
+// ir_web's logins ("ir_web/*", makerOn), a choice 唤醒 has no row for, said as the app (Ir-Web).
+// Each of ir_web's logins is a person now, and they are all the members the page has: every such
+// entry of a subscription's senders is everyone's ("*", 全体成员), as the page names it.
+func (s *Server) upgradeWakeWeb() error {
+	n, err := s.st.FromRenamed(channel.AppMember(api.WebApp), channel.Everyone)
+	if err != nil {
+		return err
+	}
+	s.ch.Reread()
+	s.logf("server: upgrade: %d subscriptions of all of ir_web made everyone's", n)
 	return nil
 }
 

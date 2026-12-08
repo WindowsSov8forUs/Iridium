@@ -25,12 +25,12 @@ import { useApps, useManages, useUpdate } from "../data";
 import { FileWindow } from "../file-window";
 import { t, tIn, useLang, type Lang } from "../i18n";
 import { createAt } from "../places";
-import { openQuotaBoard, quotaBoardAhead, useQuota } from "../quota";
+import { useQuota } from "../quota";
 import { openUsage } from "../route";
 import { useCarried, useList } from "../store";
 import { useRoles } from "../roles";
 import { agentName, AGENTS, Bars, cn, keep, kept, PopSurface, SHELL, SHELL_LINE, Logo, PHONE, tokens, useMedia } from "../ui";
-import { usageQ } from "../usage";
+import { usageAhead, usageQ } from "../usage";
 import { Face } from "../chat/channel/face";
 import { MiniBars } from "../chat/meters";
 import { mayShell, openTermAt, termAhead } from "../tty/open";
@@ -116,6 +116,14 @@ function Wave({ days, busy, walkers, faces, tall }: { days: { day: string; n: nu
   const lang = useLang();
   const vals = useTween(days.map((d) => d.n), 900);
   const [hover, setHover] = useState<number | null>(null);
+  // The day's readout not over a face nor while one is in a hand or the air (kumo, 2026-12-08):
+  // the pointer in the box, as the faces read it each frame (climbers.tsx).
+  const point = useRef<{ x: number; y: number } | null>(null);
+  const [near, setNear] = useState(false);
+  // The last day pointed at, drawn while it fades out.
+  const lastDay = useRef<number | null>(null);
+  if (hover !== null) lastDay.current = hover;
+  const day = lastDay.current;
   const box = useRef<HTMLDivElement>(null);
   const [w, setW] = useState(0);
   useLayoutEffect(() => {
@@ -172,7 +180,14 @@ function Wave({ days, busy, walkers, faces, tall }: { days: { day: string; n: nu
   return (
     <div ref={box} className="w-full">
       {w > 0 && now && (
-        <div className="relative">
+        <div
+          className="relative"
+          onPointerMove={(e) => {
+            const r = e.currentTarget.getBoundingClientRect();
+            point.current = { x: e.clientX - r.left, y: e.clientY - r.top };
+          }}
+          onPointerLeave={() => (point.current = null)}
+        >
         <svg
           viewBox={`0 0 ${w} ${H}`}
           width={w}
@@ -211,17 +226,17 @@ function Wave({ days, busy, walkers, faces, tall }: { days: { day: string; n: nu
         </svg>
         {walkers && walking && (
           <div className={cn("pointer-events-none absolute inset-0 transition-opacity duration-400 ease-(--ease-out)", faces ? "opacity-100" : "opacity-0")}>
-            <Climbers pool={walkers} y={yAt} width={w} from={x0} to={x0 + span} peaks={peaks} valleys={valleys} />
+            <Climbers pool={walkers} y={yAt} width={w} from={x0} to={x0 + span} peaks={peaks} valleys={valleys} point={point} onNear={setNear} />
           </div>
         )}
         {/* The day pointed at: over the faces walking (kumo, 2026-12-08: one passing hid it), its
             number on a little paper. */}
-        {hover !== null && at[hover] && (
-          <svg viewBox={`0 0 ${w} ${H}`} width={w} height={H} aria-hidden className="pointer-events-none absolute inset-0 overflow-visible">
-            <line x1={at[hover][0]} x2={at[hover][0]} y1={at[hover][1] + 8} y2={H} stroke="var(--ink)" strokeOpacity={0.15} />
-            <circle cx={at[hover][0]} cy={at[hover][1]} r={3.5} fill="var(--ink)" stroke="var(--paper)" strokeWidth={1.5} />
-            <rect x={at[hover][0] - (tokens(days[hover]!.n).length * 7.4 + 12) / 2} y={at[hover][1] - 29} width={tokens(days[hover]!.n).length * 7.4 + 12} height={19} rx={9.5} fill="var(--paper)" fillOpacity={0.92} />
-            <text x={at[hover][0]} y={at[hover][1] - 15.5} textAnchor="middle" className="fill-ink text-[12px] font-semibold tabular-nums">{tokens(days[hover]!.n)}</text>
+        {day !== null && at[day] && days[day] && (
+          <svg viewBox={`0 0 ${w} ${H}`} width={w} height={H} aria-hidden className={cn("pointer-events-none absolute inset-0 overflow-visible transition-opacity duration-150 ease-out", hover !== null && !near ? "opacity-100" : "opacity-0")}>
+            <line x1={at[day][0]} x2={at[day][0]} y1={at[day][1] + 8} y2={H} stroke="var(--ink)" strokeOpacity={0.15} />
+            <circle cx={at[day][0]} cy={at[day][1]} r={3.5} fill="var(--ink)" stroke="var(--paper)" strokeWidth={1.5} />
+            <rect x={at[day][0] - (tokens(days[day].n).length * 7.4 + 12) / 2} y={at[day][1] - 29} width={tokens(days[day].n).length * 7.4 + 12} height={19} rx={9.5} fill="var(--paper)" fillOpacity={0.92} />
+            <text x={at[day][0]} y={at[day][1] - 15.5} textAnchor="middle" className="fill-ink text-[12px] font-semibold tabular-nums">{tokens(days[day].n)}</text>
           </svg>
         )}
         </div>
@@ -580,14 +595,17 @@ export function Home({ onList }: { onList?: () => void } = {}) {
   const tight = phone || narrow;
   // A computer's capsule full, a size up.
   const big = !portrait && !tight;
+  // The 额度 keys open the usage window, whose 额度 has every agent's (kumo, 2026-12-08: no board
+  // of its own); its first figures asked for as they are pointed at.
+  const toUsage = () => openUsage();
   // The keys, each by a name of its own (the portrait bar pages them: Pager).
   const keyList: PagerItem[] = [
     // 进行中 not drawn for now (kumo, 2026-12-07); its panel (show("run")) stays. 电脑 and 在线 not
     // drawn (kumo, 2026-12-07, 12-08: the people online walk the line); their panel stays.
     // Portrait: each agent's group a key of its own, so the pages may part them (kumo, 2026-12-08).
     ...(portrait && quotaByAgent(sums?.quota).length
-      ? quotaByAgent(sums?.quota).map(([a, ws]) => ({ k: `quota:${a}`, el: <Seg phone big={false} open={openQuotaBoard} ahead={quotaBoardAhead} name={`${t("home.quota")} ${agentName(a)}`} pic={<QuotaGroup agent={a} wins={ws} small />} /> }))
-      : [{ k: "quota", el: <Seg phone={tight} big={big} open={openQuotaBoard} ahead={quotaBoardAhead} name={t("home.quota")} pic={<QuotaGroups wins={sums?.quota} small={tight} big={big} />} /> }]),
+      ? quotaByAgent(sums?.quota).map(([a, ws]) => ({ k: `quota:${a}`, el: <Seg phone big={false} open={toUsage} ahead={() => usageAhead()} name={`${t("home.quota")} ${agentName(a)}`} pic={<QuotaGroup agent={a} wins={ws} small />} /> }))
+      : [{ k: "quota", el: <Seg phone={tight} big={big} open={toUsage} ahead={() => usageAhead()} name={t("home.quota")} pic={<QuotaGroups wins={sums?.quota} small={tight} big={big} />} /> }]),
     ...(!shut ? [{ k: "files", el: <Seg phone={tight} big={big} open={() => createAt({ path: "" })} name={t("home.files")} pic={<Folder big={big} />} /> }] : []),
     ...(shell ? [{ k: "term", el: <Seg phone={tight} big={big} bare open={() => void openTermAt("")} ahead={termAhead} name={t("tty.title")} pic={<Prompt big={big} />} /> }] : []),
     { k: "game", el: <Seg phone={tight} big={big} bare open={openGame} name={t("game.open")} pic={<Pad small={tight} big={big} />} /> },
@@ -612,8 +630,9 @@ export function Home({ onList }: { onList?: () => void } = {}) {
     </div>
   );
 
+  // Never selected (kumo, 2026-12-08: a face dragged lit the number and the line grey).
   const top = waveShown && (
-    <div className="w-full">
+    <div className="w-full select-none [-webkit-touch-callout:none]">
       {/* The number, larger than the two small lines at its right (今日 tokens over 近 7 天 …,
           left-aligned to each other, the lower on the number's baseline: an inline-block's
           baseline is its last line's; kumo, 2026-12-08). */}

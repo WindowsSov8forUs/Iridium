@@ -52,10 +52,13 @@ func eventsNow(raw string) (string, bool) {
 	return string(b), true
 }
 
-// eventsOfNow names the events of every subscription kept as now (eventsNow): the agents'
-// (channel_members), the scripts' (channel_scripts), and those of the agents a channel archived
-// (meta "archived:<channel>/<member>": {"on": …}).
-func eventsOfNow(tx *sql.Tx) error {
+// eventsOfNow names the events of every subscription kept as now (eventsNow).
+func eventsOfNow(tx *sql.Tx) error { _, err := eachOn(tx, eventsNow); return err }
+
+// eachOn puts each subscription list kept (api.Trigger, as JSON) as now says it (changed false:
+// as it is): the agents' (channel_members), the scripts' (channel_scripts), and those of the
+// agents a channel archived (meta "archived:<channel>/<member>": {"on": …}). n: how many changed.
+func eachOn(tx *sql.Tx, now func(raw string) (string, bool)) (n int, err error) {
 	rewrite := func(sel, upd string) error {
 		rows, err := tx.Query(sel)
 		if err != nil {
@@ -72,8 +75,8 @@ func eventsOfNow(tx *sql.Tx) error {
 				rows.Close()
 				return err
 			}
-			if now, ok := eventsNow(raw); ok {
-				todo = append(todo, change{now, []any{a, b}})
+			if v, ok := now(raw); ok {
+				todo = append(todo, change{v, []any{a, b}})
 			}
 		}
 		rows.Close()
@@ -85,53 +88,103 @@ func eventsOfNow(tx *sql.Tx) error {
 				return err
 			}
 		}
+		n += len(todo)
 		return nil
 	}
 	if err := rewrite(`SELECT channel, member, triggers FROM channel_members WHERE member LIKE 'agent:%'`,
 		`UPDATE channel_members SET triggers = ? WHERE channel = ? AND member = ?`); err != nil {
-		return err
+		return n, err
 	}
 	if err := rewrite(`SELECT channel, name, triggers FROM channel_scripts`,
 		`UPDATE channel_scripts SET triggers = ? WHERE channel = ? AND name = ?`); err != nil {
-		return err
+		return n, err
 	}
 	// An archived agent's: its "on" within the value, the rest as it is.
 	rows, err := tx.Query(`SELECT key, value FROM meta WHERE key LIKE 'archived:%' AND value != ''`)
 	if err != nil {
-		return err
+		return n, err
 	}
 	kept := map[string]string{}
 	for rows.Next() {
 		var k, v string
 		if err := rows.Scan(&k, &v); err != nil {
 			rows.Close()
-			return err
+			return n, err
 		}
 		kept[k] = v
 	}
 	rows.Close()
 	if err := rows.Err(); err != nil {
-		return err
+		return n, err
 	}
 	for k, v := range kept {
 		var obj map[string]json.RawMessage
 		if json.Unmarshal([]byte(v), &obj) != nil || obj["on"] == nil {
 			continue
 		}
-		now, ok := eventsNow(string(obj["on"]))
+		on, ok := now(string(obj["on"]))
 		if !ok {
 			continue
 		}
-		obj["on"] = json.RawMessage(now)
+		obj["on"] = json.RawMessage(on)
 		b, err := json.Marshal(obj)
 		if err != nil {
-			return err
+			return n, err
 		}
 		if _, err := tx.Exec(`UPDATE meta SET value = ? WHERE key = ?`, string(b), k); err != nil {
-			return err
+			return n, err
 		}
+		n++
 	}
-	return nil
+	return n, nil
+}
+
+// fromRenamed is the subscriptions raw (api.Trigger, as JSON) with old among a message's senders
+// now instead, each once; changed false when none had old, or raw is no list of them.
+func fromRenamed(raw, old, now string) (string, bool) {
+	var on []api.Trigger
+	if json.Unmarshal([]byte(raw), &on) != nil {
+		return raw, false
+	}
+	changed := false
+	for _, t := range on {
+		if t.Message == nil || !slices.Contains(t.Message.From, old) {
+			continue
+		}
+		changed = true
+		var from []string
+		for _, e := range t.Message.From {
+			if e == old {
+				e = now
+			}
+			if !slices.Contains(from, e) {
+				from = append(from, e)
+			}
+		}
+		t.Message.From = from
+	}
+	if !changed {
+		return raw, false
+	}
+	b, err := json.Marshal(on)
+	if err != nil {
+		return raw, false
+	}
+	return string(b), true
+}
+
+// FromRenamed puts now where old is among the senders of a message subscription, in every
+// subscription list kept (the agents', the scripts', the archived agents'); n: how many lists.
+func (s *Store) FromRenamed(old, now string) (n int, err error) {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return 0, err
+	}
+	defer tx.Rollback()
+	if n, err = eachOn(tx, func(raw string) (string, bool) { return fromRenamed(raw, old, now) }); err != nil {
+		return 0, err
+	}
+	return n, tx.Commit()
 }
 
 // trimWords are the event entries of a subscription there are no more (kumo, 2026-12-07: an

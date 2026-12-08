@@ -11,7 +11,7 @@ import { Dialog } from "@base-ui/react/dialog";
 import { Menu } from "@base-ui/react/menu";
 import { Toast } from "@base-ui/react/toast";
 import { Tooltip } from "@base-ui/react/tooltip";
-import { BarChart3, Ellipsis, Gamepad2, Gauge, IdCard, Settings } from "lucide-react";
+import { BarChart3, Ellipsis, Gamepad2, IdCard, Settings } from "lucide-react";
 import { lazy, memo, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentType, type CSSProperties } from "react";
 import { api, queryClient } from "./api/client";
 import type { Workspace } from "./api/types.gen";
@@ -29,7 +29,7 @@ import { movesAhead, pageTurn, usePaced } from "./motion";
 import { ahead, prefetch, settled } from "./prefetch";
 import { rolesBoardAhead } from "./roles";
 import { closeRoles, openRoles, roleShown, showRole, useRolesOpen } from "./rolesopen";
-import { closeQuotaBoard, openQuotaBoard, quotaQ, useQuotaBoardOpen } from "./quota";
+import { quotaQ } from "./quota";
 import { back as stepBack, go, onTurn, needTab, openChat, openSettings, openUsage, over, quietDialog, route, useRoute, type Route, type SettingsTab } from "./route";
 import { atLeft, GRIP, Sheet } from "./sheet";
 import { LinkDot } from "./link";
@@ -90,22 +90,9 @@ const RecordWindow = part(() => import("./chat/recordwindow").then((m) => m.Reco
 const SettingsPanel = part(() => import("./settings").then((m) => m.SettingsPanel));
 const SettingsWindow = part(() => import("./manage").then((m) => m.SettingsWindow));
 const UsagePage = part(() => import("./usage").then((m) => m.UsagePage));
-// The 额度 board (quotaboard.tsx), from the home capsule and the ⋯ menu: the usage's window.
-const QuotaBoard = part(() => import("./quotaboard").then((m) => m.QuotaBoard));
-function QuotaMount() {
-  return (
-    <Dialog.Root open={useQuotaBoardOpen()} onOpenChange={(o) => !o && closeQuotaBoard()}>
-      <FileWindow size="s" className="@container">
-        <Suspense fallback={<Waiting />}>
-          <QuotaBoard />
-        </Suspense>
-      </FileWindow>
-    </Dialog.Root>
-  );
-}
 // The roles' page (roleboard.tsx; kumo, 2026-12-08), from the ⋯ menus' 角色, the empty channel's
-// + card and openSettings("roles"): the 额度 board's window, larger. Esc on a role is back to the
-// cards; on the cards, shut.
+// + card and openSettings("roles"): a large window. Esc on a role is back to the cards; on the
+// cards, shut.
 const RoleBoard = part(() => import("./roleboard").then((m) => m.RoleBoard));
 function RolesMount() {
   return (
@@ -176,7 +163,7 @@ export const loadChat = ChatPage.load;
 /** The settings and the jump box, their code run, the settings' answers asked: once idle, or a
  *  pointer on their key. */
 const loadPanels = () => {
-  for (const p of [SettingsPanel, SettingsWindow, UsagePage, QuotaBoard, Jump]) void p.load().catch(() => {});
+  for (const p of [SettingsPanel, SettingsWindow, UsagePage, Jump]) void p.load().catch(() => {});
   // The quota, which the window's kinds of agent show (a non-guest's).
   if (manages(queryClient.getQueryData<Me>(["me"]))) void queryClient.prefetchQuery(quotaQ);
   // The cache's figures, which the window's 这个浏览器 shows.
@@ -507,7 +494,6 @@ export function App() {
         </Suspense>
       </FileBrowserHandle.Provider>
       <GameMount />
-      <QuotaMount />
       <RolesMount />
       <WelcomeMount />
       <TermMount />
@@ -630,10 +616,10 @@ export function App() {
 /** The main pane with nothing open: the home page (home/home.tsx; kumo, 2026-12-07: no code
  *  band, no box), under the bar a chat has. */
 function Empty({ onSheet, onMe, onSide }: { onSheet?: () => void; onMe?: () => void; onSide?: () => void }) {
-  // What ⋯ has with no chat open (kumo, 2026-11-25): the list, the settings, the usage; the
-  // quota, the roles (a non-guest's).
+  // What ⋯ has with no chat open (kumo, 2026-11-25): the list, the settings, the usage (its 额度
+  // too); the roles (a non-guest's).
   const full = useManages();
-  const lead = [...(onSheet ? [{ icon: <Bars size={15} />, label: t("nav.sidebar"), run: onSheet }] : []), ...(onMe ? [{ icon: <Settings size={15} />, label: t("nav.me"), run: onMe }] : []), { icon: <BarChart3 size={15} />, label: t("usage.title"), run: () => openUsage() }, { icon: <Gauge size={15} />, label: t("quota.title"), run: openQuotaBoard }, ...(full ? [{ icon: <IdCard size={15} />, label: t("role.title"), run: () => openRoles() }] : []), allReadItem(), { icon: <Gamepad2 size={15} />, label: t("game.open"), run: openGame }];
+  const lead = [...(onSheet ? [{ icon: <Bars size={15} />, label: t("nav.sidebar"), run: onSheet }] : []), ...(onMe ? [{ icon: <Settings size={15} />, label: t("nav.me"), run: onMe }] : []), { icon: <BarChart3 size={15} />, label: t("usage.title"), run: () => openUsage() }, ...(full ? [{ icon: <IdCard size={15} />, label: t("role.title"), run: () => openRoles() }] : []), allReadItem(), { icon: <Gamepad2 size={15} />, label: t("game.open"), run: openGame }];
   return (
     // The phone's sheet comes over the home page, which stays where it is (kumo, 2026-12-08: it was
     // shoved up as the list came); the sheet's foot key at the home's foot (home.tsx onList).

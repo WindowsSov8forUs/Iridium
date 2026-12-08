@@ -3,8 +3,8 @@
 import { useSyncExternalStore } from "react";
 import { useQuery } from "./api/query";
 import { api, queryClient } from "./api/client";
-import type { Agent, AgentInfo, AgentQuota, Me, Quota, QuotaWindow } from "./api/types.gen";
-import { manages, useAgents, useManages } from "./data";
+import type { Agent, AgentInfo, AgentQuota, Quota, QuotaWindow } from "./api/types.gen";
+import { useAgents, useManages } from "./data";
 import { t } from "./i18n";
 import { agentName, AGENTS } from "./ui";
 
@@ -70,8 +70,8 @@ export function quotaAgents(has: readonly { agent: string }[], infos: readonly A
   return AGENTS.filter((a) => read.includes(a) || (on.includes(a) && !!infos?.find((i) => i.agent === a)?.quota));
 }
 
-/** Iridium's quota read again (refreshQuota, each agent of quotaAgents): its card's key pointed
- *  at or pressed, the card opened. A guest's: nothing. */
+/** Iridium's quota read again (refreshQuota, each agent of quotaAgents): the usage window opened
+ *  on everyone's here (usage.tsx). A guest's: nothing. */
 export function useRefreshQuota(has: readonly { agent: string }[] | undefined) {
   const full = useManages();
   const infos = useAgents().data ?? undefined;
@@ -119,24 +119,4 @@ export function windowName(agent: Agent, w: QuotaWindow): string {
   const base = w.group === "session" ? t("quota.session") : w.group === "weekly" ? t("quota.weekly") : w.group;
   if (agent === "agy" && w.model) return `${w.model} ${base}`;
   return `${agentName(agent)} ${base}${w.model ? ` ${w.model}` : ""}`;
-}
-
-/** The 额度 board (quotaboard.tsx, kumo, 2026-12-08): whether it is open. Only this is in the
- *  page's first load; the board's code comes once idle (app.tsx loadPanels) or as its key is
- *  pointed at (quotaBoardAhead). */
-let boardOpen = false;
-const boardSubs = new Set<() => void>();
-const setBoard = (on: boolean) => {
-  if (on === boardOpen) return;
-  boardOpen = on;
-  boardSubs.forEach((f) => f());
-};
-export const openQuotaBoard = () => setBoard(true);
-export const closeQuotaBoard = () => setBoard(false);
-export const useQuotaBoardOpen = () => useSyncExternalStore((f) => (boardSubs.add(f), () => void boardSubs.delete(f)), () => boardOpen);
-/** The board's key pointed at or pressed: its code and the quota asked for ahead, so it opens
- *  whole (a non-guest's; a guest's is the home sums', there already). */
-export function quotaBoardAhead() {
-  void import("./quotaboard").catch(() => {});
-  if (manages(queryClient.getQueryData<Me>(["me"]))) void queryClient.prefetchQuery(quotaQ);
 }

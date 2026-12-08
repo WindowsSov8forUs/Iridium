@@ -3,13 +3,23 @@
 //
 // Each walker does one thing at a time, its act. An act runs to its end and hands over to the one
 // it names, or is cut short by one of a higher rank alone (RANK): held > thrown > stomped, respawn
-// > leap, guard, arc > land > hop, rest > walk, in, out. Every act starts from where the walker is
-// drawn, so nothing jumps; the one change of place not walked or flown is a respawn's, made while
-// the walker is not seen at all.
+// > knocked > leap, guard > land > hop, vault > walk, in, out. Every act starts from where the
+// walker is drawn, so nothing jumps; the one change of place not walked or flown is a respawn's,
+// made while the walker is not seen at all.
 //
 // A frame, in order (tick): the director (who comes, who goes; a fight's start, its blow, its
-// end), then each walker's act moves it, the only writer of its place. Those standing too close
-// are eased apart, an input the standing acts take; one in the air or held is never pushed.
+// end), then each walker's act moves it, the only writer of its place; then those on their way
+// that still came into each other are set off as bodies (bumps), for their acts to move next frame.
+//
+// On the line nothing halts (kumo, 2026-12-08: 正常的动作是顺滑的，往前走或者缓慢移动都不停): a
+// walker's pace (v) is only ever eased toward the pace its act asks, at most ACC px/s², so it slows,
+// speeds up and turns round smoothly, and never stops dead but when it is stomped.
+//
+// They are bodies to each other, circles a face wide (kumo, 2026-12-08: 一定要跳过对面的人，不然就会被
+// 挤到；扔下去一定会撞到他，然后根据加速还会被弹走): one walking hops over one in its way, on at its
+// pace (vault); one flying bounces off another with the blow shared along the line between them,
+// one hit hard knocked off with a small hop (knocked), one let fall softly sliding off a head; one
+// held shoves aside those it is dragged into. A leap ending on a head is a fight's stomp, not this.
 import type { Agent } from "../api/types.gen";
 
 /** One who may walk: a face (an agent's session, or a picture), the picture it is (pic: two with
@@ -25,6 +35,13 @@ const ROOM = SIZE + GAP_PX;
 const CROUCH = 170;
 /** Gravity in the air (px/s²); the fastest a throw or a held face goes (px/s). */
 const G = 1500, FAST = 2600;
+/** The most a pace on the line changes (px/s²): a stop from a walk in about 0.3 s. */
+export const ACC = 150;
+/** A walk's pace (px/s, times a walker's own speed). */
+const PACE = 38;
+/** The least pace a walker goes at on its way (px/s), slowed as it may be; slower (SLOWEST) in a
+ *  hop or on guard. Only turning round passes through none. */
+const LEAST = 12, SLOWEST = 8;
 
 /** How a fight's target meets the leap: not at all (stomped), crouched (the leap bounces off),
  *  a step aside (the leap lands on the ground), a hop up to meet it (the leaper is knocked back). */
@@ -34,37 +51,45 @@ export type Act =
   | { k: "walk" }
   | { k: "in" }
   | { k: "out" }
-  | { k: "rest"; until: number }
-  /** At a peak: a hop where it stands, then a rest till until. */
+  /** At a peak: a hop going on slowly, slow till until. */
   | { k: "hop"; t0: number; ms: number; h: number; until: number }
   /** A soft squash on landing (hard 0…1), then on its way. */
   | { k: "land"; t0: number; hard: number }
   /** At another's head (follow: where it is now; else at x1), h above the straight way. */
   | { k: "leap"; t0: number; ms: number; x0: number; y0?: number; x1: number; h: number; foe: string; follow: boolean }
-  /** Met by a leap arriving L ms after t0. */
-  | { k: "guard"; how: Guard; t0: number; L: number; x0: number; x1: number }
-  /** A short arc from where it is to the ground at x1, then a landing. */
-  | { k: "arc"; t0: number; ms: number; x0: number; y0: number; x1: number; h: number }
+  /** Met by a leap arriving L ms after t0, going on slowly; a dodge's step aside (dx) on top of
+   *  that, off of it made so far. */
+  | { k: "guard"; how: Guard; t0: number; L: number; dx: number; off: number }
   /** Stomped: squashed, a tumble off with a turn, gone in a few sparks, then back elsewhere. */
   | { k: "stomped"; t0: number; x0: number; y0?: number; dir: 1 | -1 }
   /** Back: a soft drop from above onto the line. */
   | { k: "respawn"; t0: number }
   /** In a hand: following the pointer (the foot at the pointer and off), samples for the throw. */
   | { k: "held"; t0: number; offX: number; offY: number; tx: number; ty: number; samples: Sample[] }
-  /** In the air: gravity, bounced by the walls, the sky and the line. */
+  /** Over one in its way (kumo, 2026-12-08: 一定要跳过对面的人): an arc h high over its head, from
+   *  x0 on at its pace v0 and on to D past it, T s long, landing at its pace; then `then`. */
+  | { k: "vault"; t0: number; T: number; x0: number; v0: number; D: number; h: number; then: "walk" | "in" | "out" }
+  /** Hit by one flying (or pushed by one held): off with the blow, a small hop or slide, then
+   *  down to the line as one thrown. */
+  | { k: "knocked"; t0: number }
+  /** In the air: gravity, bounced by the walls, the sky, the line and the others. */
   | { k: "thrown" };
 export type Kind = Act["k"];
 
 /** Who may cut whom short: a higher rank alone. */
-export const RANK: Record<Kind, number> = { walk: 0, in: 0, out: 0, rest: 1, hop: 1, land: 2, leap: 3, guard: 3, arc: 3, stomped: 4, respawn: 4, thrown: 5, held: 6 };
+export const RANK: Record<Kind, number> = { walk: 0, in: 0, out: 0, hop: 1, vault: 1, land: 2, leap: 3, guard: 3, knocked: 4, stomped: 5, respawn: 5, thrown: 6, held: 7 };
 /** Whether an act of kind next may cut one of kind now short. */
 export const cuts = (now: Kind, next: Kind) => RANK[next] > RANK[now];
 /** On the line (their height is the line's, less a spring and their own lift). */
-const GROUND = new Set<Kind>(["walk", "in", "out", "rest", "hop", "land", "guard"]);
-/** Eased apart when too close. */
-const MOVABLE = new Set<Kind>(["walk", "in", "rest", "hop", "land"]);
-/** Standing in the way of one walking. */
-const SOLID = new Set<Kind>([...MOVABLE, "guard"]);
+export const GROUND = new Set<Kind>(["walk", "in", "out", "hop", "land", "guard"]);
+/** In the way of one walking (hopped over), and eased apart when too close. */
+const SOLID = new Set<Kind>(["walk", "in", "out", "hop", "land", "guard"]);
+/** A body the ones flying or held run into (kumo, 2026-12-08: 扔下去一定会撞到他): all but those in
+ *  a fight's script (a leap ends on a head as a stomp) and one stomped; one dropping back in is
+ *  run into, not moved. */
+const BODY = new Set<Kind>([...GROUND, "vault", "knocked", "thrown", "held", "respawn"]);
+/** A face's radius (px): two closer than SIZE between their middles overlap. */
+const R = SIZE / 2;
 
 export type State = {
   w: Walker;
@@ -74,7 +99,11 @@ export type State = {
   /** Its velocity (px/s): a throw's, else measured from the last frame. */
   vx: number;
   vy: number;
+  /** On the line: its pace along it (px/s, + to the right), eased, never stepped. */
+  v: number;
   dir: 1 | -1;
+  /** When it last turned back from one in its way (ms). */
+  turned: number;
   speed: number;
   act: Act;
   /** Height above the line, springing back to it (the ground moving under it, a lift let go). */
@@ -96,8 +125,10 @@ export type State = {
   spark: number;
 };
 
-export type Fight = { a: string; b: string; how: Guard };
-export type World = { t: number; ws: State[]; fight?: Fight; fightAt: number; goAt: number; comeAt: number; seen: Map<string, number>; rnd: () => number };
+export type Fight = { a: string; b: string; how: Guard; t0: number };
+/** fights: those going on (two at most, each walker in one at most); fightAt: when the next may
+ *  start (none while one is starting). */
+export type World = { t: number; ws: State[]; fights: Fight[]; fightAt: number; goAt: number; comeAt: number; seen: Map<string, number>; rnd: () => number };
 /** What the page gives each frame: who may walk, the line (g, and as it was the frame before),
  *  where they walk (a…b), the box's width, the highest a foot goes (sky, px; may be < 0, above
  *  the box), the line's turns; calm: no fights (less motion asked). */
@@ -137,20 +168,31 @@ export function inBounds(x: number, y: number, sc: Pick<Scene, "g" | "w" | "sky"
 export const pref = (w: Walker) => (w.person ? 0 : w.custom ? 1 : 2);
 /** How long one walks before one of them may go (s), how long till the next comes in after (s);
  *  sooner when a face of its own waits while a logo walks. Between two fights (s). */
-const STAY = [24, 40] as const, GAP = [3, 7] as const, BETTER = [4, 7] as const, FIGHTS = [20, 40] as const;
+const STAY = [24, 40] as const, GAP = [3, 7] as const, BETTER = [4, 7] as const;
+/** The first fight after the line is drawn, and between two (s; kumo, 2026-12-08: 时间有点长了). */
+const FIRST = [3, 6] as const, FIGHTS = [6, 12] as const;
+/** After one that ended with nobody down (braced, dodged, met, called off), the next soon (s). */
+const AGAIN = [1, 3] as const;
+/** Now and then a second fight starts with one, among the others (kumo, 2026-12-08). */
+const TWO = 0.35;
 
 export function makeWorld(rnd: () => number = Math.random): World {
-  return { t: 0, ws: [], fightAt: span([12, 24], rnd) * 1000, goAt: span(STAY, rnd) * 1000, comeAt: 0, seen: new Map(), rnd };
+  return { t: 0, ws: [], fights: [], fightAt: span(FIRST, rnd) * 1000, goAt: span(STAY, rnd) * 1000, comeAt: 0, seen: new Map(), rnd };
 }
 
 function make(w: Walker, x: number, y: number, dir: 1 | -1, act: Act, rnd: () => number, born: number): State {
-  return { w, x, y, vx: 0, vy: 0, dir, speed: 0.6 + rnd() * 0.5, act, up: 0, upV: 0, lastTurn: -1e9, born, hit: -1e9, sx: 1, sy: 1, rot: 0, op: 1, spark: -1 };
+  const speed = 0.6 + rnd() * 0.5;
+  // Already on its way.
+  const v = dir * speed * (act.k === "in" ? 42 : PACE);
+  return { w, x, y, vx: v, vy: 0, v, dir, turned: -1e9, speed, act, up: 0, upV: 0, lastTurn: -1e9, born, hit: -1e9, sx: 1, sy: 1, rot: 0, op: 1, spark: -1 };
 }
 
 /** Hands a walker to its next act (an act's own end, or a defined turn). One on the line keeps its
  *  height above the line as a spring that settles, so the change of act moves nothing. */
 export function set(s: State, act: Act, g: (x: number) => number) {
   s.bob = undefined;
+  // Down on the line from the air: on at the pace it came down with, held to a walk's.
+  if (GROUND.has(act.k) && !GROUND.has(s.act.k)) s.v = s.act.k === "vault" ? s.vx : clamp(s.vx, -60, 60);
   s.act = act;
   if (GROUND.has(act.k)) s.up = Math.max(0, g(s.x) - s.y);
   else ((s.up = 0), (s.upV = 0));
@@ -219,8 +261,9 @@ export function tick(wd: World, sc: Scene, dt: number) {
 
 function stepOnce(wd: World, sc: Scene, dt: number) {
   direct(wd, sc);
-  const push = pushes(wd, sc, dt);
+  const push = pushes(wd);
   for (const s of wd.ws) move(wd, s, sc, dt, push.get(s) ?? 0);
+  bumps(wd, sc);
   // Gone past the edge: off the line.
   const wide = sc.w;
   wd.ws = wd.ws.filter((s) => {
@@ -239,7 +282,7 @@ function direct(wd: World, sc: Scene) {
   const inPool = new Set(all.map((w) => w.key));
   // Who is no longer to be had walks off, once on its feet.
   for (const s of now)
-    if (!inPool.has(s.w.key) && ["walk", "rest", "hop", "land", "in"].includes(s.act.k)) {
+    if (!inPool.has(s.w.key) && ["walk", "hop", "land", "in"].includes(s.act.k)) {
       s.dir = s.x < (a + b) / 2 ? -1 : 1;
       s.with = undefined;
       set(s, { k: "out" }, g);
@@ -269,7 +312,7 @@ function direct(wd: World, sc: Scene) {
   } else if (!moving && (staying.length > want || t >= wd.goAt)) {
     // One goes: one too many, or another waits to take its place, as preferred or more so; the
     // least preferred first, on its feet. A person is never sent off.
-    const free = staying.filter((s) => !s.w.person && (s.act.k === "walk" || s.act.k === "rest"));
+    const free = staying.filter((s) => !s.w.person && s.act.k === "walk");
     const worst = Math.max(-1, ...free.map((s) => pref(s.w)));
     const can = worst >= 1 && (staying.length > want || best <= worst) ? free.filter((s) => pref(s.w) === worst) : [];
     const who = can[Math.floor(rnd() * can.length)];
@@ -284,16 +327,31 @@ function direct(wd: World, sc: Scene) {
   fights(wd, sc);
 }
 
-/** A fight's start, its blow and its end. One at a time; each walker in one at most. */
+/** Fights: each one's blow and end; a new one when it is time (two at most at once, each walker
+ *  in one at most, four walkers for two). */
 function fights(wd: World, sc: Scene) {
+  const { t, rnd } = wd;
+  for (const f of [...wd.fights]) fight(wd, sc, f);
+  if (sc.calm || t < wd.fightAt || wd.fights.length >= 2) return;
+  if (!start(wd, sc)) return void (wd.fightAt = t + 1000);
+  if (wd.fights.length < 2 && rnd() < TWO) start(wd, sc);
+  wd.fightAt = Infinity;
+}
+
+/** One fight's frame: called off if either was taken away; its blow when the leap arrives. */
+function fight(wd: World, sc: Scene, f: Fight) {
   const { t, rnd } = wd, { g } = sc;
-  const f = wd.fight;
-  if (f) {
+  {
     const A = find(wd, f.a), B = find(wd, f.b);
-    const over = () => ((wd.fight = undefined), (wd.fightAt = t + span(FIGHTS, rnd) * 1000));
+    // The next one: soon after one with nobody down (kumo, 2026-12-08), else counted from this
+    // one's start, a moment after its end at the soonest.
+    const over = (down = false) => {
+      wd.fights = wd.fights.filter((x) => x !== f);
+      wd.fightAt = Math.min(wd.fightAt, down ? Math.max(t + 1500, f.t0 + span(FIGHTS, rnd) * 1000) : t + span(AGAIN, rnd) * 1000);
+    };
     if (A?.act.k !== "leap") {
-      // The leaper was taken away (held, thrown): the target stands down.
-      if (B?.act.k === "guard") set(B, { k: "walk" }, g);
+      // The leaper was taken away (held, thrown): the target's guard runs out as it would (a step
+      // aside not cut halfway), then it walks on.
       return over();
     }
     if (B?.act.k !== "guard") {
@@ -307,74 +365,104 @@ function fights(wd: World, sc: Scene) {
     const away = (A.x <= B.x ? -1 : 1) as 1 | -1; // from B back toward where A came from
     // Bounced back down to a place on the line with room: back where it came from, a little
     // further, or (not after a stomp, where the stomped one goes) past the other.
-    const back = (dx: number, h: number, ms: number) => {
-      const room = (x: number) => x >= sc.a && x <= sc.b && wd.ws.every((o) => o === A || o === B || !SOLID.has(o.act.k) || Math.abs(o.x - x) >= ROOM);
+    // Flown as one knocked (a body among the others, kumo 2026-12-08), sent h up to come down there.
+    const back = (dx: number, h: number) => {
+      const room = (x: number) => x >= sc.a && x <= sc.b && wd.ws.every((o) => o === A || o === B || !SOLID.has(o.act.k) || Math.abs(o.x - x) >= ROOM + 4);
       const tries = [away * dx, away * dx * 1.5, away * dx * 2, ...(f.how === "none" ? [] : [-away * dx, -away * dx * 1.5])].map((d) => A.x + d);
-      set(A, { k: "arc", t0: t, ms, x0: A.x, y0: A.y, x1: tries.find(room) ?? clamp(A.x + away * dx, sc.a, sc.b), h }, g);
+      const x1 = tries.find(room) ?? clamp(A.x + away * dx, sc.a, sc.b);
+      const vy = -Math.sqrt(2 * G * h), T = (-vy + Math.sqrt(vy * vy + 2 * G * Math.max(0, g(x1) - A.y))) / G;
+      cut(A, { k: "knocked", t0: t }, g);
+      A.vx = (x1 - A.x) / T;
+      A.vy = vy;
     };
     if (f.how === "none") {
       cut(B, { k: "stomped", t0: t, x0: B.x, dir: (-away) as 1 | -1 }, g);
-      back(SIZE * 1.35, 24, 470);
+      back(SIZE * 1.35, 24);
     } else if (f.how === "brace") {
       B.hit = t;
-      back(SIZE * 1.6, 34, 560);
+      back(SIZE * 1.6, 34);
     } else if (f.how === "counter") {
       A.hit = t;
-      back(SIZE * 2, 42, 640);
+      back(SIZE * 2, 42);
     } else {
       // Stepped aside: nothing under the foot; on down to the line.
       cut(A, { k: "thrown" }, g);
     }
-    return over();
+    return over(f.how === "none");
   }
-  if (sc.calm || t < wd.fightAt) return;
-  // Who may start one: on its feet, seen, well inside the line.
-  const ok = (s: State) => (s.act.k === "walk" || s.act.k === "rest") && s.up < 0.5 && s.op > 0.9 && t - s.born > 1000 && s.x > sc.a + SIZE && s.x < sc.b - SIZE;
+}
+
+/** Starts a fight between two on their way not in one, near enough; false if there are none. */
+function start(wd: World, sc: Scene): boolean {
+  const { t, rnd } = wd, { g } = sc;
+  // Who may start one: on its feet (so in no fight), seen, well inside the line.
+  const ok = (s: State) => s.act.k === "walk" && s.up < 0.5 && s.op > 0.9 && t - s.born > 1000 && s.x > sc.a + SIZE && s.x < sc.b - SIZE;
   const can = wd.ws.filter(ok);
   const pairs: [State, State][] = [];
   for (const p of can) for (const q of can) if (p !== q && Math.abs(p.x - q.x) >= SIZE * 1.8 && Math.abs(p.x - q.x) <= 170) pairs.push([p, q]);
   const pair = pairs[Math.floor(rnd() * pairs.length)];
-  if (!pair) return void (wd.fightAt = t + 3000);
+  if (!pair) return false;
   const [A, B] = pair;
   const toward = (B.x > A.x ? 1 : -1) as 1 | -1;
   const r = rnd();
   let how: Guard = r < 0.45 ? "none" : r < 0.65 ? "brace" : r < 0.85 ? "dodge" : "counter";
-  let x1 = B.x;
+  let dx = 0;
   if (how === "dodge") {
     // Aside, away from the leap, where there is room.
-    x1 = B.x + toward * SIZE * 1.5;
-    if (x1 < sc.a || x1 > sc.b || wd.ws.some((o) => o !== A && o !== B && Math.abs(o.x - x1) < ROOM)) ((how = "brace"), (x1 = B.x));
+    dx = toward * SIZE * 1.5;
+    const x1 = B.x + dx;
+    if (x1 < sc.a || x1 > sc.b || wd.ws.some((o) => o !== A && o !== B && Math.abs(o.x - x1) < ROOM)) ((how = "brace"), (dx = 0));
   }
   const d = Math.abs(B.x - A.x), ms = 560 + d * 1.7;
   // High, but under the sky.
   const top = Math.min(A.y, B.y - SIZE);
   const h = Math.max(20, Math.min(48 + rnd() * 20, top - (sc.sky + 4)));
-  A.dir = toward;
-  B.dir = (-toward) as 1 | -1;
+  // The leaper keeps its way till it goes up; the other goes on its own way.
   A.with = B.with = undefined;
   set(A, { k: "leap", t0: t, ms, x0: A.x, x1: B.x, h, foe: B.w.key, follow: how !== "dodge" }, g);
-  set(B, { k: "guard", how, t0: t, L: CROUCH + ms, x0: B.x, x1 }, g);
-  wd.fight = { a: A.w.key, b: B.w.key, how };
+  set(B, { k: "guard", how, t0: t, L: CROUCH + ms, dx, off: 0 }, g);
+  wd.fights.push({ a: A.w.key, b: B.w.key, how, t0: t });
+  return true;
 }
 
-/** How far each standing walker is to be eased this frame, from the one beside it. */
-function pushes(wd: World, sc: Scene, dt: number): Map<State, number> {
+/** Two on their way that still came into each other (one landed just in front of another, a hop
+ *  met one turning): never left inside each other, never put apart at a stroke: one hopping
+ *  falls on as one knocked (and bounces off as a body), two on the line hop apart, a small squeeze. */
+function bumps(wd: World, sc: Scene) {
+  const on = wd.ws.filter((s) => (SOLID.has(s.act.k) || s.act.k === "vault") && s.op > 0.3);
+  for (const p of on)
+    for (const q of on) {
+      if (p === q || p.w.key > q.w.key || !SOLID.has(p.act.k) && p.act.k !== "vault" || !SOLID.has(q.act.k) && q.act.k !== "vault") continue;
+      const c = contact(p, q);
+      if (!c || c[2] < 0.5) continue;
+      for (const [s, o, way] of [[p, q, -1], [q, p, 1]] as const) {
+        const side = (Math.sign(o.x - s.x) || way) * -1;
+        if (s.act.k === "vault") {
+          s.vx = s.act.v0;
+          s.vy = -60;
+        } else if (q.act.k !== "vault" && p.act.k !== "vault") {
+          s.vx = side * Math.max(60, Math.abs(s.v) * 0.6);
+          s.vy = -110;
+        } else continue;
+        s.hit = wd.t;
+        const vx = s.vx, vy = s.vy;
+        if (cut(s, { k: "knocked", t0: wd.t }, sc.g)) ((s.vx = vx), (s.vy = vy));
+      }
+    }
+}
+
+/** Each walker on the line too close to the one beside it: a pace away from it (px/s), more the
+ *  closer, which its act eases into as any other. */
+function pushes(wd: World): Map<State, number> {
   const order = wd.ws.filter((s) => SOLID.has(s.act.k)).sort((p, q) => p.x - q.x);
-  const pos = order.map((s) => s.x);
-  for (let k = 0; k + 1 < order.length; k++) {
-    const l = order[k]!, r = order[k + 1]!, short = ROOM - (pos[k + 1]! - pos[k]!);
-    if (short <= 0) continue;
-    const ml = MOVABLE.has(l.act.k), mr = MOVABLE.has(r.act.k);
-    const step = Math.min(short / 2, 90 * dt);
-    if (ml && mr) ((pos[k]! -= step), (pos[k + 1]! += step));
-    else if (ml) pos[k]! -= step;
-    else if (mr) pos[k + 1]! += step;
-    // A bound held: one walking does not leave the line's ends; the other takes the push.
-    if (l.act.k !== "in" && ml && pos[k]! < sc.a && mr) ((pos[k + 1]! += sc.a - pos[k]!), (pos[k] = sc.a));
-    if (r.act.k !== "in" && mr && pos[k + 1]! > sc.b && ml) ((pos[k]! -= pos[k + 1]! - sc.b), (pos[k + 1] = sc.b));
-  }
   const m = new Map<State, number>();
-  order.forEach((s, i) => MOVABLE.has(s.act.k) && m.set(s, pos[i]! - s.x));
+  for (let k = 0; k + 1 < order.length; k++) {
+    const l = order[k]!, r = order[k + 1]!, short = ROOM - (r.x - l.x);
+    if (short <= 0) continue;
+    const p = Math.min(50, short * 3);
+    m.set(l, (m.get(l) ?? 0) - p);
+    m.set(r, (m.get(r) ?? 0) + p);
+  }
   return m;
 }
 
@@ -398,49 +486,71 @@ function move(wd: World, s: State, sc: Scene, dt: number, push: number) {
     }
   }
   const stand = (lift = 0) => void (s.y = g(s.x) - s.up - lift);
+  // Along the line at a pace eased toward the one asked (and away from one too close).
+  const cruise = (want: number, least = 0) => {
+    let w = want + push;
+    // Pushed or slowed, never below its least on its way: it turns round instead.
+    if (least && w * s.dir < least) w = s.dir * least;
+    s.v += clamp(w - s.v, -ACC * dt, ACC * dt);
+    s.x += s.v * dt;
+  };
+  // Inside the line's span: turned back at its ends (the pace eases round).
+  const keepIn = () => {
+    if (s.x < a && s.dir < 0) s.dir = 1;
+    if (s.x > b && s.dir > 0) s.dir = -1;
+  };
+  const slow = () => s.dir * PACE * s.speed * 0.35;
   switch (act.k) {
     case "walk": {
-      s.x += push;
       const lift = s.bob ? hopAt(t - s.bob.t0, s.bob.ms, s.bob.h) : 0;
       if (s.bob && t - s.bob.t0 > s.bob.ms) s.bob = undefined;
-      walk(wd, s, sc, dt);
-      // walk() may have handed it on (a peak's hop, a rest); either stands where it is.
+      keepIn();
+      const want = walk(wd, s, sc, dt);
+      // Over one in its way: the hop's first frame now.
+      if (s.act.k === "vault") {
+        vaultAt(s, s.act, t, g);
+        break;
+      }
+      cruise(want, LEAST);
+      // walk() may have handed it on (a peak's hop); that starts where it is.
       stand(s.act.k === "walk" ? lift : 0);
       break;
     }
-    case "rest":
-      s.x += push;
-      stand();
-      if (t >= act.until) set(s, { k: "walk" }, g);
-      break;
     case "hop":
-      s.x += push;
+      keepIn();
+      cruise(slow(), SLOWEST);
       stand(hopAt(t - act.t0, act.ms, act.h));
       if (t >= act.until) set(s, { k: "walk" }, g);
       break;
     case "in":
     case "out":
-      // Coming in or going: on at an even pace, past the line's faded end.
-      s.x += s.dir * 42 * s.speed * dt + (act.k === "in" ? push : 0);
+      // Coming in or going: on at an even pace, past the line's faded end; over one in its way.
+      if (over(wd, s, sc, dt, false) && s.act.k === "vault") {
+        vaultAt(s, s.act, t, g);
+        break;
+      }
+      cruise(s.dir * 42 * s.speed - push);
       stand();
       if (act.k === "in" && s.x >= a && s.x <= b) set(s, { k: "walk" }, g);
       break;
     case "land": {
-      s.x += push;
+      // Settling, and already easing back into its walk.
+      if (s.x < a) s.dir = 1;
+      else if (s.x > b) s.dir = -1;
+      else if (Math.abs(s.v) > 5) s.dir = s.v > 0 ? 1 : -1;
+      cruise(s.dir * PACE * s.speed);
       stand();
       const p = (t - act.t0) / 260, bump = Math.sin(Math.PI * c01(p));
       sy = 1 - 0.26 * act.hard * bump;
       sx = 1 + 0.16 * act.hard * bump;
-      if (p >= 1) {
-        if (s.x < a || s.x > b) ((s.dir = s.x < a ? 1 : -1), set(s, { k: "in" }, g));
-        else set(s, { k: "walk" }, g);
-      }
+      if (p >= 1) set(s, { k: s.x < a || s.x > b ? "in" : "walk" }, g);
       break;
     }
     case "leap": {
       const q = t - act.t0;
       if (q < CROUCH) {
-        // Gathering itself.
+        // Gathering itself, its way kept.
+        s.x += s.v * dt;
         stand();
         sy = 0.8;
         sx = 1.12;
@@ -461,6 +571,9 @@ function move(wd: World, s: State, sc: Scene, dt: number, push: number) {
     case "guard": {
       const q = t - act.t0, L = act.L;
       let lift = 0, end = L + 600;
+      // Going on, slower, its guard on the way (kumo, 2026-12-08: never a halt).
+      keepIn();
+      cruise(act.how === "none" ? s.dir * PACE * s.speed * 0.7 : slow(), SLOWEST);
       if (act.how === "brace") {
         // A crouch braced for it, let go after the blow.
         const c = c01((q - (L - 300)) / 200) * (1 - c01((q - (L + 80)) / 200));
@@ -468,9 +581,11 @@ function move(wd: World, s: State, sc: Scene, dt: number, push: number) {
         sx = 1 + 0.12 * c;
         end = L + 320;
       } else if (act.how === "dodge") {
-        const p = c01((q - (L - 360)) / 280);
-        s.x = act.x0 + (act.x1 - act.x0) * io3(p);
-        lift = 7 * Math.sin(Math.PI * p);
+        // A step aside on top of its going, eased in and out.
+        const p = c01((q - (L - 440)) / 400), off = act.dx * sine(p);
+        s.x += off - act.off;
+        act.off = off;
+        lift = 6 * Math.sin(Math.PI * p);
         end = L + 300;
       } else if (act.how === "counter") {
         // Up to meet it: the hop's top at the blow.
@@ -479,13 +594,6 @@ function move(wd: World, s: State, sc: Scene, dt: number, push: number) {
       }
       stand(lift);
       if (q > end) set(s, { k: "walk" }, g);
-      break;
-    }
-    case "arc": {
-      const p = c01((t - act.t0) / act.ms), e = glide(p);
-      s.x = act.x0 + (act.x1 - act.x0) * e;
-      s.y = clampAbove(s.x, act.y0 + (g(act.x1) - act.y0) * e - 4 * act.h * e * (1 - e), g);
-      if (p >= 1) ((s.x = act.x1), (s.y = g(act.x1)), set(s, { k: "land", t0: t, hard: 0.7 }, g));
       break;
     }
     case "stomped": {
@@ -546,30 +654,31 @@ function move(wd: World, s: State, sc: Scene, dt: number, push: number) {
       s.y = clampAbove(s.x, Math.max(s.y + dy, Math.min(s.y, sc.sky)), g);
       sx = sy = 1.14;
       rot = clamp(-s.vx * 0.012, -12, 12);
+      // Dragged into another: it is shoved aside, the held one going on after the pointer.
+      for (const o of wd.ws) {
+        if (o === s || !BODY.has(o.act.k) || o.op < 0.3) continue;
+        const c = contact(s, o);
+        if (!c) continue;
+        const [nx, ny] = c, ov = vel(o), rel = Math.max(0, s.vx * nx + s.vy * ny);
+        knock(wd, o, ov[0] + nx * (rel + 90), ov[1] + ny * (rel + 90), nx, sc);
+      }
       break;
     }
-    case "thrown": {
-      s.vy += G * dt;
-      s.vx *= 1 - 0.25 * dt;
-      s.x += s.vx * dt;
-      s.y += s.vy * dt;
-      const [lo, hi] = walls(sc.w);
-      // Off the walls and the sky: turned back, not put back (nothing jumps).
-      if (s.x < lo && s.vx < 0) s.vx = -s.vx * 0.45;
-      if (s.x > hi && s.vx > 0) s.vx = -s.vx * 0.45;
-      if (s.y < sc.sky && s.vy < 0) s.vy = -s.vy * 0.3;
-      const gy = g(s.x);
-      if (s.y >= gy) {
-        s.y = gy;
-        // Down on the line: a small bounce if it came fast, else a landing.
-        if (s.vy > 260) ((s.vy = -s.vy * 0.34), (s.vx *= 0.7));
-        else set(s, { k: "land", t0: t, hard: c01(0.3 + s.vy / 400) }, g);
-      }
+    case "vault": {
+      const p = vaultAt(s, act, t, g);
+      // Stretched going up, round coming down.
+      sy = 1 + 0.07 * Math.cos(Math.PI * p);
+      sx = 2 - sy;
+      if (p >= 1) ((s.vx = act.v0), set(s, { k: act.then }, g));
+      break;
+    }
+    case "knocked":
+    case "thrown":
+      fly(wd, s, sc, dt);
       rot = clamp(s.vx * 0.008, -10, 10);
       break;
-    }
   }
-  if (s.act.k !== "thrown") ((s.vx = (s.x - x0) / dt), (s.vy = (s.y - y0) / dt));
+  if (s.act.k !== "thrown" && s.act.k !== "knocked") ((s.vx = (s.x - x0) / dt), (s.vy = (s.y - y0) / dt));
   // How it looks: eased toward what the act asks, so a cut act never snaps it.
   const ke = 1 - Math.exp(-dt / 0.05), ko = 1 - Math.exp(-dt / 0.07);
   for (; rot - s.rot > 180; ) s.rot += 360;
@@ -582,56 +691,190 @@ function move(wd: World, s: State, sc: Scene, dt: number, push: number) {
   s.spark = spark;
 }
 
-/** Walking along the line: slower uphill, quicker down; a hop at a peak, a bounce in a valley;
- *  never into another; now and then with another. */
-function walk(wd: World, s: State, sc: Scene, dt: number) {
+/** Where two faces touch: the way from s's middle to o's, if they overlap (else undefined). */
+function contact(s: State, o: State): [number, number, number] | undefined {
+  const dx = o.x - s.x, dy = o.y - R - (s.y - R), d = Math.hypot(dx, dy);
+  if (d >= SIZE) return undefined;
+  return d < 1e-6 ? [s.dir, 0, SIZE] : [dx / d, dy / d, SIZE - d];
+}
+/** A walker's velocity as a body (px/s): on the line its pace, else as it moves. */
+const vel = (o: State): [number, number] => (GROUND.has(o.act.k) ? [o.v, 0] : [o.vx, o.vy]);
+/** Sends o off at (vx, vy) (px/s, held to 380): one flying goes on so; one on its feet is knocked
+ *  off it with a small hop, the harder the higher, sideways at least a little (nx: which way). */
+function knock(wd: World, o: State, vx: number, vy: number, nx: number, sc: Scene) {
+  const v = Math.hypot(vx, vy);
+  if (v > 380) ((vx *= 380 / v), (vy *= 380 / v));
+  o.hit = wd.t;
+  if (o.act.k === "thrown" || o.act.k === "knocked") return void ((o.vx = vx), (o.vy = vy));
+  const hard = Math.hypot(vx - vel(o)[0], vy);
+  if (!cut(o, { k: "knocked", t0: wd.t }, sc.g)) return;
+  const side = nx > 0.05 ? 1 : nx < -0.05 ? -1 : o.dir;
+  o.vx = side * Math.max(Math.abs(vx), 50) * (Math.sign(vx) === side || !vx ? 1 : -1);
+  if (Math.sign(o.vx) !== side) o.vx = side * 50;
+  o.vy = Math.min(vy, 0) - 60 - 0.25 * hard;
+}
+
+/** In the air (thrown, knocked): gravity, the walls and the sky, the others (a body bounces off
+ *  another, sending it off if it came hard), the line. In small steps, so a fast one never passes
+ *  through another. */
+function fly(wd: World, s: State, sc: Scene, dt: number) {
+  const { g } = sc, [lo, hi] = walls(sc.w);
+  // One knocked goes no faster than a knock sends it; one thrown, than a throw.
+  const most = s.act.k === "knocked" ? 420 : FAST;
+  const cap = () => {
+    const sp = Math.hypot(s.vx, s.vy);
+    if (sp > most) ((s.vx *= most / sp), (s.vy *= most / sp));
+  };
+  cap();
+  const n = Math.max(1, Math.ceil((Math.hypot(s.vx, s.vy) * dt) / 5)), h = dt / n;
+  for (let i = 0; i < n; i++) {
+    s.vy += G * h;
+    s.vx *= 1 - 0.25 * h;
+    s.x += s.vx * h;
+    s.y += s.vy * h;
+    // Off the walls and the sky: turned back, not put back (nothing jumps).
+    if (s.x < lo && s.vx < 0) s.vx = -s.vx * 0.45;
+    if (s.x > hi && s.vx > 0) s.vx = -s.vx * 0.45;
+    if (s.y < sc.sky && s.vy < 0) s.vy = -s.vy * 0.3;
+    cap();
+    for (const o of wd.ws) {
+      if (o === s || !BODY.has(o.act.k) || o.op < 0.3) continue;
+      const c = contact(s, o);
+      if (!c) continue;
+      const [nx, ny, pen] = c;
+      // Out of it, the way it came; never under the line (then aside).
+      s.x -= nx * pen;
+      s.y = clampAbove(s.x, s.y - ny * pen, g);
+      const still = contact(s, o);
+      if (still) s.x -= (nx >= 0 ? 1 : -1) * still[2];
+      const ov = vel(o), rel = (s.vx - ov[0]) * nx + (s.vy - ov[1]) * ny;
+      if (rel <= 0) continue;
+      const e = 0.55;
+      if (o.act.k !== "held" && rel > 120) {
+        // Hard: both go, along the line between them (as two of a weight).
+        const j = ((1 + e) * rel) / 2;
+        s.vx -= j * nx;
+        s.vy -= j * ny;
+        knock(wd, o, ov[0] + j * nx, ov[1] + j * ny, nx, sc);
+      } else {
+        // Soft: it bounces off, the other only feels it.
+        s.vx -= (1 + e) * rel * nx;
+        s.vy -= (1 + e) * rel * ny;
+        o.hit = wd.t;
+      }
+      // Come down on a head: off it sideways, not sat in it.
+      if (ny > 0.8 && Math.abs(s.vx - ov[0]) < 60) s.vx += (nx > 0.02 ? -1 : nx < -0.02 ? 1 : wd.rnd() < 0.5 ? -1 : 1) * 60;
+      cap();
+    }
+    const gy = g(s.x);
+    if (s.y >= gy) {
+      s.y = gy;
+      // Down on the line: a small bounce if it came fast, else a landing.
+      if (s.vy > 260) ((s.vy = -s.vy * 0.34), (s.vx *= 0.7));
+      else return void set(s, { k: "land", t0: wd.t, hard: c01(0.3 + s.vy / 400) }, g);
+    }
+  }
+}
+
+/** Where a vault has it at t: on at its pace, over and past; how far through it is (0…1). */
+function vaultAt(s: State, act: Extract<Act, { k: "vault" }>, t: number, g: (x: number) => number): number {
+  const tau = (t - act.t0) / 1000, p = c01(tau / act.T);
+  // Past its end within the frame: on at its pace (as it lands at it).
+  s.x = act.x0 + act.v0 * p * act.T + (act.D - act.v0 * act.T) * sine(p) + act.v0 * Math.max(0, tau - act.T);
+  s.y = clampAbove(s.x, g(s.x) - act.h * Math.sin(Math.PI * p) ** 0.7, g);
+  return p;
+}
+
+/** One on its way meets one in its way: over it, if there is room past it on the line (and it
+ *  is going on its way, not turning round). walking: the landing kept inside the line's span. */
+function over(wd: World, s: State, sc: Scene, dt: number, walking: boolean, o?: State): boolean {
+  const ahead = o ?? nearAhead(wd, s, ROOM + 8);
+  if (!ahead || s.v * s.dir < 5) return false;
+  // Not into another's hop: one at a time near each other.
+  if (wd.ws.some((q) => q !== s && q.act.k === "vault" && Math.abs(q.x - s.x) < 100)) return false;
+  // Only one it is catching up with or that comes at it.
+  if ((s.v - ahead.v) * s.dir < 3) return false;
+  // Where it lands: past it as it will be then, and past any just beyond it.
+  let T = 0.6, L = 0;
+  for (let round = 0; round < 2; round++) {
+    L = ahead.x + ahead.v * T + s.dir * (ROOM + 4);
+    for (let k = 0; k < 3; k++) {
+      const p = wd.ws.find((q) => q !== s && q !== ahead && SOLID.has(q.act.k) && Math.abs(q.x + q.v * T - L) < ROOM);
+      if (!p) break;
+      L = p.x + p.v * T + s.dir * (ROOM + 4);
+    }
+    T = clamp(0.4 + Math.abs(L - s.x) / 240, 0.5, 0.95);
+  }
+  if ((L - s.x) * s.dir <= 0 || wd.ws.some((q) => q !== s && SOLID.has(q.act.k) && Math.abs(q.x + q.v * T - L) < ROOM - 2)) return false;
+  if (walking && (L < sc.a || L > sc.b)) return false;
+  const then = s.act.k === "in" || s.act.k === "out" ? s.act.k : "walk";
+  // Begun a frame ago: this frame is its first step (no frame standing still).
+  set(s, { k: "vault", t0: wd.t - dt * 1000, T, x0: s.x, v0: s.v, D: L - s.x, h: SIZE + 16, then }, sc.g);
+  s.with = undefined;
+  return true;
+}
+/** The nearest on the line ahead of s within reach (px). */
+const nearAhead = (wd: World, s: State, reach: number) =>
+  wd.ws.filter((o) => o !== s && SOLID.has(o.act.k) && (o.x - s.x) * s.dir > 0 && Math.abs(o.x - s.x) < reach).sort((p, q) => Math.abs(p.x - s.x) - Math.abs(q.x - s.x))[0];
+
+/** Walking along the line: the pace it would go at (px/s): slower uphill, quicker down; a hop at
+ *  a peak, a bounce in a valley; never into another: behind one going its way at that one's pace,
+ *  else turned round; now and then keeping with another. */
+function walk(wd: World, s: State, sc: Scene, dt: number): number {
   const { t, rnd } = wd, { g, a, b } = sc;
-  // Keeping with another: a step behind it, its way.
+  // Keeping with another: its way, a step behind it (as one ahead is, below), caught up with if
+  // far; given up when a step behind it is off the line.
   const mate = s.with !== undefined ? wd.ws.find((o) => o.w.key === s.with && o.act.k === "walk") : undefined;
-  if (s.with !== undefined && !mate) s.with = undefined;
-  if (mate) {
-    s.dir = mate.dir;
-    const want = clamp(mate.x - mate.dir * ROOM, a, b);
-    s.x += clamp((want - s.x) / 8, -1, 1) * 60 * dt;
-    if (rnd() < 0.12 * dt) s.with = undefined;
-    return;
-  }
-  // Never into another (kumo, 2026-12-08): one near another ahead of it waits a moment or turns.
-  const close = wd.ws.find((o) => o !== s && SOLID.has(o.act.k) && o.with !== s.w.key && Math.abs(o.x - s.x) < ROOM && (o.x - s.x) * s.dir >= 0);
-  if (close) {
-    if (Math.abs(close.x - s.x) < SIZE * 0.8) s.x -= s.dir * 30 * dt;
-    s.x = clamp(s.x, a, b);
-    if (rnd() < 0.5) s.dir = (s.dir * -1) as 1 | -1;
-    else set(s, { k: "rest", until: t + 300 + rnd() * 500 }, g);
-    return;
-  }
+  if (s.with !== undefined && (!mate || mate.x - mate.dir * ROOM < a || mate.x - mate.dir * ROOM > b || rnd() < 0.12 * dt)) s.with = undefined;
+  else if (mate) s.dir = mate.dir;
   const slope = (g(s.x + s.dir * 4) - g(s.x)) / 4; // + is down on the page
-  const v = 38 * s.speed * clamp(1 + slope * 1.6, 0.35, 1.8);
-  const nx = s.x + s.dir * v * dt;
+  let pace = PACE * s.speed * clamp(1 + slope * 1.6, 0.35, 1.8);
+  if (s.with !== undefined && mate && Math.abs(mate.x - s.x) > ROOM + 30) pace = Math.max(pace, Math.abs(mate.v) + 10);
+  // Never through another (kumo, 2026-12-08: 一定要跳过对面的人): one it keeps with is followed at
+  // its pace; one close ahead that it catches up with or that comes at it is hopped over, on at
+  // its pace. Only with no room past it (the line's end, others) it turns round, eased, or (boxed
+  // in at the end) goes on slowly and the other turns.
+  // One coming back down where it goes: it turns from it.
+  if (t - s.turned > 900 && wd.ws.some((o) => o.act.k === "respawn" && (o.x - s.x) * s.dir > 0 && Math.abs(o.x - s.x) < ROOM + 30)) ((s.turned = t), (s.dir = (s.dir * -1) as 1 | -1), (s.with = undefined));
+  const ahead = nearAhead(wd, s, ROOM + 30);
+  if (ahead) {
+    const its = ahead.v * s.dir, gap = Math.abs(ahead.x - s.x);
+    if (ahead === mate || its > LEAST) pace = Math.min(pace, Math.max(LEAST, its + Math.max(0, gap - ROOM) * 1.2));
+    if (ahead !== mate && gap < ROOM + 8 && (s.v - ahead.v) * s.dir >= 3 && !over(wd, s, sc, dt, true, ahead)) {
+      const boxed = s.dir > 0 ? s.x <= a : s.x >= b;
+      if (!boxed && t - s.turned > 900) ((s.turned = t), (s.dir = (s.dir * -1) as 1 | -1), (s.with = undefined));
+    }
+    if (s.act.k === "vault") return s.v;
+  }
+  const nx = s.x + s.v * dt;
   const near = (xs: number[]) => xs.find((p) => (s.x - p) * (nx - p) <= 0);
   const peak = near(sc.peaks), valley = near(sc.valleys);
-  s.x = nx;
-  if (s.x < a) ((s.x = a), (s.dir = 1));
-  if (s.x > b) ((s.x = b), (s.dir = -1));
-  if (peak !== undefined && t - s.lastTurn > 1500) {
+  if (peak !== undefined && t - s.lastTurn > 1500 && s.x > a && s.x < b) {
     s.lastTurn = t;
     if (rnd() < 0.4) s.dir = (s.dir * -1) as 1 | -1;
     set(s, { k: "hop", t0: t, ms: 850, h: 12, until: t + 1000 + rnd() * 800 }, g);
-    return;
-  }
-  if (valley !== undefined && t - s.lastTurn > 1200) ((s.lastTurn = t), (s.bob = { t0: t, ms: 600, h: 4 }));
+  } else if (valley !== undefined && t - s.lastTurn > 1200) ((s.lastTurn = t), (s.bob = { t0: t, ms: 600, h: 4 }));
   // Now and then it falls in with one near it.
   if (rnd() < 0.09 * dt) {
     const o = wd.ws.find((o) => o !== s && o.act.k === "walk" && o.with !== s.w.key && Math.abs(o.x - s.x) < 120);
     if (o) s.with = o.w.key;
   }
+  return s.dir * pace;
 }
 
 /** Where one comes back: a place on the line with room, else anywhere on it. */
 function spot(wd: World, s: State, sc: Scene): number {
   const free: number[] = [];
-  for (let x = sc.a + SIZE / 2; x <= sc.b - SIZE / 2; x += 4) if (wd.ws.every((o) => o === s || Math.abs(o.x - x) >= ROOM + 4)) free.push(x);
+  for (let x = sc.a + SIZE / 2; x <= sc.b - SIZE / 2; x += 4) if (wd.ws.every((o) => o === s || Math.abs(o.x - x) >= ROOM + 40)) free.push(x);
   return free.length ? free[Math.floor(wd.rnd() * free.length)]! : sc.a + wd.rnd() * (sc.b - sc.a);
+}
+
+/** Whether the pointer (x, y in the box) is within a face's reach (its circle and 8 px), or a
+ *  face is in a hand or in the air: the line's readout of a day is not shown then. */
+export function nearFace(ws: State[], x?: number, y?: number): boolean {
+  if (ws.some((s) => s.act.k === "held" || s.act.k === "thrown" || s.act.k === "knocked")) return true;
+  if (x === undefined || y === undefined) return false;
+  return ws.some((s) => s.op > 0.3 && Math.hypot(s.x - x, s.y - R - y) < R + 8);
 }
 
 /** How a walker is drawn: its box's place (the foot's middle), scale from the foot, turn,

@@ -15,7 +15,7 @@ import (
 // English as the agents are told it.
 func (s *Server) senderWords(e string, zh bool) string {
 	switch {
-	case e == channel.Everyone:
+	case e == channel.Everyone, e == channel.AppMember(api.WebApp): // ir_web's logins: all the page's people
 		return cond(zh, "全体成员", "any member")
 	case e == api.AnyAgent:
 		return cond(zh, "任何 agent", "any agent")
@@ -24,8 +24,6 @@ func (s *Server) senderWords(e string, zh bool) string {
 		return "@" + s.ch.Shown(id)
 	case strings.HasPrefix(e, scriptMemberPrefix):
 		return "「" + strings.TrimPrefix(e, scriptMemberPrefix) + "」"
-	case e == channel.AppMember(api.WebApp):
-		return "Ir-Web"
 	case e == channel.AppMember(gate.HostID) || e == channel.PersonMember(gate.HostID, gate.HostID):
 		return s.Tag(gate.HostID) // the host's, before 0.2.115
 	case strings.HasSuffix(e, "/*"):

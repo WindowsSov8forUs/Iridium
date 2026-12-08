@@ -2,7 +2,7 @@
 # installs (or updates); the arguments given are then run as ir:
 #   irm <this script> | iex                                                   installs ir
 #   & ([scriptblock]::Create((irm <this script>))) start                      then: this computer's Iridium, run at login
-#   & ([scriptblock]::Create((irm <this script>))) start --no-server --join <address>   then: an executor of that one
+#   & ([scriptblock]::Create((irm <this script>))) computer <address> <code>   then: a computer of that one (the line its page gives)
 # Iridium {{RELEASE}}, from {{BASE}}, checked against that release's SHA256SUMS. In
 # %LOCALAPPDATA%\Iridium (iridium.exe, ir.cmd; that folder on the user's Path), with Iridium in the
 # Start menu. ASCII only (irm may read it in any code page).
@@ -128,7 +128,7 @@
     Write-Host 'Next:'
     Write-Host '  ir app                        Iridium (its window)'
     Write-Host '  ir start                      this computer''s Iridium (run at login)'
-    if ($origin) { Write-Host "  ir start --no-server --join $origin   an executor of $origin only" }
-    else { Write-Host '  ir start --no-server --join <address>   an executor of that one only' }
+    if ($origin) { Write-Host "  ir computer join $origin   a computer of $origin" }
+    else { Write-Host '  ir computer join <address>    a computer of that Iridium' }
     Write-Host '  ir status'
 } @args

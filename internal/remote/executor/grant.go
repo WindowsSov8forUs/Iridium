@@ -98,25 +98,38 @@ func (e *Executor) event(name string, params json.RawMessage) {
 var askFor = 80 * time.Second
 
 // grant widens or narrows what it has as p asks: wider only if the person at its terminal says so.
+// p.Only: p.Roots are all its folders after (none: all of them); else they are added.
 func (e *Executor) grant(ctx context.Context, p wire.GrantParams) (any, error) {
 	e.mu.Lock()
 	shell, roots := e.shell, slices.Clone(e.roots)
 	e.mu.Unlock()
 	wantShell := p.Shell != nil && *p.Shell && !shell
-	var more []string
+	// want: its folders after, as asked; more: those of them wider than it has, asked there
+	// (all of them: ItemAll).
+	var want, more []string
 	for _, r := range p.Roots {
 		if r == "" || !filepath.IsAbs(r) {
 			return nil, bad("not absolute: %s", r)
 		}
 		r = filepath.Clean(r)
+		if !slices.Contains(want, r) {
+			want = append(want, r)
+		}
 		if len(roots) > 0 && !covered(roots, r) && !slices.Contains(more, r) {
 			more = append(more, r)
 		}
 	}
-	if wantShell || len(more) > 0 {
+	all := p.Only && len(want) == 0 && len(roots) > 0
+	if !p.Only {
+		want = append(roots, more...)
+	}
+	if wantShell || len(more) > 0 || all {
 		var items []Item
 		if wantShell {
 			items = append(items, Item{Kind: ItemShell})
+		}
+		if all {
+			items = append(items, Item{Kind: ItemAll})
 		}
 		for _, r := range more {
 			items = append(items, Item{Kind: ItemFolder, Value: r})
@@ -125,17 +138,23 @@ func (e *Executor) grant(ctx context.Context, p wire.GrantParams) (any, error) {
 		if !slices.Contains(yes, true) {
 			return nil, &wire.Error{Code: wire.CodeDenied, Message: "declined at that computer"}
 		}
-		// What was allowed of it, item by item.
-		wantShell, more = false, nil
+		// What was allowed of it, item by item: a folder declined is not served.
+		wantShell, all = false, false
 		for i, it := range items {
-			if !yes[i] {
-				continue
+			switch {
+			case it.Kind == ItemShell:
+				wantShell = yes[i]
+			case it.Kind == ItemAll:
+				all = yes[i]
+			case !yes[i]:
+				want = slices.DeleteFunc(want, func(r string) bool { return r == it.Value })
 			}
-			if it.Kind == ItemShell {
-				wantShell = true
-			} else {
-				more = append(more, it.Value)
-			}
+		}
+		if p.Only && len(p.Roots) == 0 && !all {
+			want = roots // all of them declined: its folders stay
+		}
+		if p.Only && len(p.Roots) > 0 && len(want) == 0 {
+			want = roots // none of them allowed: none is not all of them
 		}
 	}
 	e.mu.Lock()
@@ -145,10 +164,14 @@ func (e *Executor) grant(ctx context.Context, p wire.GrantParams) (any, error) {
 	if p.Shell != nil && !*p.Shell {
 		e.shell = false
 	}
-	e.roots = append(e.roots, more...)
+	if p.Only && all {
+		want = nil
+	}
+	changed := e.shell != shell || !slices.Equal(want, roots)
+	e.roots = want
 	out := wire.Grant{Shell: e.shell, Roots: slices.Clone(e.roots)}
 	e.mu.Unlock()
-	if wantShell || len(more) > 0 {
+	if changed {
 		e.o.Logf("executor: granted: shell %v, roots %s", out.Shell, strings.Join(out.Roots, ", "))
 		e.widened()
 	}
@@ -159,6 +182,7 @@ func (e *Executor) grant(ctx context.Context, p wire.GrantParams) (any, error) {
 const (
 	ItemShell  = "shell"  // command lines
 	ItemFolder = "folder" // a folder more (Value)
+	ItemAll    = "all"    // all its folders, where it served some
 )
 
 // Item is one thing a request from the Iridium asks for.
@@ -174,6 +198,8 @@ func (it Item) String() string {
 		return "开启命令行"
 	case ItemFolder:
 		return "访问 " + it.Value
+	case ItemAll:
+		return "访问全部文件夹"
 	}
 	return it.Kind
 }
@@ -212,7 +238,7 @@ func (e *Executor) askEach(ctx context.Context, by string, items []Item) []bool 
 	return yes
 }
 
-// widened tells its owner what it allows now (Options.Widened).
+// widened tells its owner what it allows now (Options.Widened), after a grant changed it.
 func (e *Executor) widened() {
 	if e.o.Widened == nil {
 		return

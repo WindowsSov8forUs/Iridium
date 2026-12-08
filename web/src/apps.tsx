@@ -8,7 +8,8 @@ import {
   Check,
   ChevronLeft,
   EyeOff,
-  FolderOpen,
+  Folder,
+  HardDrive,
   Laptop,
   LoaderCircle,
   Monitor,
@@ -16,6 +17,7 @@ import {
   Plus,
   Smartphone,
   Trash2,
+  X,
   type LucideIcon } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { ApiError, api, queryClient } from "./api/client";
@@ -27,16 +29,15 @@ import type {
   ComputerGrant,
   Passkey,
   SetOwner } from "./api/types.gen";
-import { CardFrame, CardHead, MainKey, SecondKey } from "./card";
 import { useApps } from "./data";
 import { t, useLang } from "./i18n";
 import { Code } from "./chat/hl";
 import { Segmented } from "./me";
 import { Crop } from "./profile";
-import { ItemRow } from "./itemrow";
+import { Disc, ItemRow } from "./itemrow";
 import { Group, Item } from "./rows";
 import { errText, nameError, toast, toasts } from "./toast";
-import { AGENTS as AGENT_MARKS, ago, CopyKey, IconKey, own, Switch, Tip, useLongPress, useMenuAt, usePointAnchor, intoView, SureKey, MenuPortal, MENU_ROW } from "./ui";
+import { AGENTS as AGENT_MARKS, ago, CopyKey, IconKey, own, Switch, Tip, useLongPress, useMenuAt, usePointAnchor, fine, SureKey, MenuPortal, MENU_ROW } from "./ui";
 import { MenuItems, type MenuItem } from "./sidebar";
 
 export const systems: Record<string, string> = {
@@ -247,7 +248,8 @@ export async function setOwner(qc: QueryClient, id: string, o: SetOwner) {
 export function useGrant(a: App) {
   const qc = useQueryClient();
   return async (g: ComputerGrant) => {
-    const more = g.shell === true || !!g.roots?.length;
+    const m = a.computer;
+    const more = g.shell === true || (g.only ? widerRoots(m?.roots ?? [], g.roots ?? [], m?.sep) : !!g.roots?.length);
     const waiting = more
       ? toast(t("grant.waiting", { name: a.name }), { timeout: 90000 })
       : "";
@@ -266,7 +268,9 @@ export function useGrant(a: App) {
           ? t("grant.declined", { name: a.name })
           : code === "no_grant"
             ? t("grant.noGrant", { name: a.name })
-            : t("err.action"),
+            : code === "offline"
+              ? t("new.offline", { name: a.name })
+              : t("err.action"),
         { error: true, description: code ? undefined : errText(e) },
       );
       return false;
@@ -276,70 +280,74 @@ export function useGrant(a: App) {
   };
 }
 
-/** 开放文件夹, under a computer's row: the folders it serves now, and a whole path there to add
- *  (confirmed at its terminal). Enter adds it, Escape closes. */
-export function OpenFolder({
-  a,
-  m,
-  grant,
-  done,
-}: {
-  a: App;
-  m: Computer;
-  grant: (g: ComputerGrant) => Promise<boolean>;
-  done: () => void;
-}) {
+/** Whether folders next are wider than now (none: all of them) for a computer whose paths are
+ *  split by sep: asked at its terminal. */
+export function widerRoots(now: string[], next: string[], sep = "/"): boolean {
+  if (!now.length) return false;
+  if (!next.length) return true;
+  return next.some((r) => !now.some((o) => r === o || r.startsWith(o.endsWith(sep) ? o : o + sep)));
+}
+
+/** 目录 of a computer, unfolded under its line for who may change it (its owner, who manages):
+ *  全部文件夹, or the folders it serves, each taken off but the last; a whole path there added.
+ *  Narrower at once; wider (a folder more, all of them) confirmed at that computer. */
+export function ComputerFolders({ a, m, grant }: { a: App; m: Computer; grant: (g: ComputerGrant) => Promise<boolean> }) {
+  const roots = m.roots ?? [];
   const [path, setPath] = useState("");
   const [busy, setBusy] = useState(false);
+  const set = async (next: string[]) => {
+    if (busy) return false;
+    setBusy(true);
+    const ok = await grant({ roots: next, only: true });
+    setBusy(false);
+    return ok;
+  };
   const add = async () => {
     const p = path.trim();
-    if (!p || busy) return;
-    setBusy(true);
-    const ok = await grant({ roots: [p] });
-    setBusy(false);
-    if (ok) done();
+    if (p && (await set([...roots, p]))) setPath("");
   };
   return (
-    <div ref={intoView} className="g-fade py-2">
-      <CardFrame label={t("grant.addFolder")}>
-        <CardHead
-          icon={<FolderOpen size={16} />}
-          title={t("grant.addFolder")}
-          tag={a.name}
-          summary={`${t("grant.folders")}：${m.roots?.length ? m.roots.join("、") : t("grant.allFolders")}`}
-          keys={
-            <>
-              <SecondKey disabled={busy} onClick={done}>
-                {t("me.cancel")}
-              </SecondKey>
-              <MainKey
-                busy={busy}
-                disabled={busy || !path.trim()}
-                onClick={() => void add()}
-              >
-                {t("grant.allow")}
-              </MainKey>
-            </>
-          }
-          extra={
-            <input
-              autoFocus
-              value={path}
-              placeholder={
-                m.home ? `${m.home}${m.sep || "/"}…` : t("grant.folderPath")
-              }
-              aria-label={t("grant.folderPath")}
-              onChange={(e) => setPath(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.nativeEvent.isComposing) return;
-                if (e.key === "Enter") void add();
-                if (e.key === "Escape") done();
-              }}
-              className="no-ring h-8 w-full min-w-0 rounded-md g-field px-2 font-mono text-[length:calc(13px*var(--s))] select-text"
-            />
+    <div className="flex flex-col">
+      <ItemRow
+        id={`roots-all:${a.id}`}
+        face={<Disc><HardDrive size={18} /></Disc>}
+        name={<span className="truncate">{t("grant.allFolders")}</span>}
+        end={!roots.length && <Check size={16} className="mr-1 text-ink-2" aria-label={t("grant.allFolders")} />}
+        onClick={roots.length ? () => void set([]) : undefined}
+      />
+      {roots.map((r) => (
+        <ItemRow
+          key={r}
+          id={`root:${a.id}:${r}`}
+          face={<Disc><Folder size={18} /></Disc>}
+          name={<span className="truncate font-mono text-[length:calc(13px*var(--s))]">{r}</span>}
+          end={
+            roots.length > 1 && (
+              <IconKey label={t("grant.takeOff")} onClick={() => void set(roots.filter((x) => x !== r))} className="size-7">
+                <X size={15} />
+              </IconKey>
+            )
           }
         />
-      </CardFrame>
+      ))}
+      <div className="flex min-h-11 items-center gap-2 px-2">
+        <input
+          autoFocus={fine()}
+          value={path}
+          disabled={busy}
+          placeholder={m.home ? `${m.home}${m.sep || "/"}…` : t("grant.folderPath")}
+          aria-label={t("grant.folderPath")}
+          onChange={(e) => setPath(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.nativeEvent.isComposing) return;
+            if (e.key === "Enter") void add();
+          }}
+          className="no-ring h-8 w-full min-w-0 flex-1 rounded-md g-field px-2 font-mono text-[length:calc(13px*var(--s))] select-text placeholder:text-ink-3"
+        />
+        <IconKey label={t("grant.addFolder")} onClick={() => void add()} disabled={busy || !path.trim()} className="size-8 shrink-0">
+          {busy ? <LoaderCircle size={15} className="animate-spin" /> : <Plus size={16} />}
+        </IconKey>
+      </div>
     </div>
   );
 }
@@ -526,7 +534,7 @@ export function PasskeysPage({ login, onBack }: { login: Login; onBack: () => vo
     <Page
       title={t("passkey.title", { name: login.name })}
       onBack={onBack}
-      backLabel={t("term.panel")}
+      backLabel={t("manage.members")}
       busy={q.isFetching}
       right={
         <IconKey label={t("passkey.add")} onClick={() => void add()} tipSide="bottom" className="size-7">

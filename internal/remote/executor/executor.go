@@ -55,8 +55,8 @@ type Options struct {
 	// AskEach, when set, is asked in Ask's place, the request taken apart: each thing asked for
 	// (Item) allowed or not on its own (the desktop app's panel). Its answer is one bool an item.
 	AskEach func(ctx context.Context, by string, items []Item) []bool
-	// Widened is told what it allows after a request widened it (a grant), so that its owner's
-	// settings keep it.
+	// Widened is told what it allows after a request changed it (a grant, wider or narrower), so
+	// that its owner's settings keep it.
 	Widened func(shell bool, roots []string)
 	// Denied tells the person at its terminal of something it turned down (Denial), each once a
 	// minute at most.
@@ -336,12 +336,12 @@ func (e *Executor) hello() wire.Hello {
 	if home == "" {
 		home, _ = os.UserHomeDir()
 	}
-	caps := []string{wire.CapRun, wire.CapGrant}
+	caps := []string{wire.CapRun, wire.CapGrant, wire.CapGrantOnly}
 	if !e.o.NoRunPS {
 		caps = append(caps, wire.CapRunPS)
 	}
 	if e.o.NoRun {
-		caps = []string{wire.CapGrant}
+		caps = []string{wire.CapGrant, wire.CapGrantOnly}
 	}
 	if e.goos() != "windows" && !e.o.NoTerm {
 		caps = append(caps, wire.CapTerm)

@@ -1,5 +1,5 @@
-// Faces walk the home page's line (kumo, 2026-12-07): slower uphill, quicker down; at a peak a
-// pause and a hop, then on or back; in a valley a little bounce; now and then two keep together,
+// Faces walk the home page's line (kumo, 2026-12-07): slower uphill, quicker down; at a peak slower
+// and a hop, then on or back; in a valley a little bounce; never a halt; now and then two keep together,
 // one behind the other. 风味装饰 or not (kumo, 2026-12-08): the people online are the first of
 // them, so they say who is online. A small toy (kumo, 2026-12-08): now and then one leaps at
 // another's head, which may brace, step aside or hop up to meet it; a stomped one tumbles off, goes
@@ -18,7 +18,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Face } from "../chat/channel/face";
 import { Avatar, Logo } from "../ui";
-import { SIZE, drag, grab, look, makeWorld, release, tick, type Look, type Scene, type Walker, type World } from "./walk";
+import { SIZE, drag, grab, look, makeWorld, nearFace, release, tick, type Look, type Scene, type Walker, type World } from "./walk";
 
 export { hopAt, type Walker } from "./walk";
 
@@ -50,7 +50,9 @@ function paint(el: HTMLElement, l: Look) {
 
 /** walkers on the line y(x), the box `width` wide, between from and to; peaks and valleys: the x
  *  of its turns. pool: who may walk, in the order they are preferred. */
-export function Climbers({ pool, y, width, from, to, peaks, valleys }: { pool: Walker[]; y: (x: number) => number; width: number; from: number; to: number; peaks: number[]; valleys: number[] }) {
+/** point: the pointer in the box (or null), read each frame; onNear: told when it comes within a
+ *  face's reach, or one is held or flying, and when no longer (the line's readout hides then). */
+export function Climbers({ pool, y, width, from, to, peaks, valleys, point, onNear }: { pool: Walker[]; y: (x: number) => number; width: number; from: number; to: number; peaks: number[]; valleys: number[]; point?: React.RefObject<{ x: number; y: number } | null>; onNear?: (near: boolean) => void }) {
   const layer = useRef<HTMLDivElement>(null);
   // The highest a foot may go: the page's top above the line's box (measured), a face under it.
   const sky = useRef(-120);
@@ -59,6 +61,8 @@ export function Climbers({ pool, y, width, from, to, peaks, valleys }: { pool: W
   const world = useRef<World>(null!);
   world.current ??= makeWorld();
   const els = useRef(new Map<string, HTMLElement>());
+  const told = useRef(onNear);
+  told.current = onNear;
   const [shown, setShown] = useState<Walker[]>([]);
   const measure = () => {
     const el = layer.current;
@@ -75,7 +79,7 @@ export function Climbers({ pool, y, width, from, to, peaks, valleys }: { pool: W
     return () => ro.disconnect();
   }, []);
   useEffect(() => {
-    let raf = 0, last = performance.now(), keys = "";
+    let raf = 0, last = performance.now(), keys = "", wasNear = false;
     let before: ((x: number) => number) | undefined;
     const frame = (now: number) => {
       const wd = world.current, sc = { ...scene.current, sky: sky.current, before };
@@ -88,6 +92,8 @@ export function Climbers({ pool, y, width, from, to, peaks, valleys }: { pool: W
         const el = els.current.get(s.w.key);
         if (el) paint(el, look(s, sc.w, wd.t));
       }
+      const p = point?.current, isNear = nearFace(wd.ws, p?.x, p?.y);
+      if (isNear !== wasNear) ((wasNear = isNear), told.current?.(isNear));
       raf = requestAnimationFrame(frame);
     };
     raf = requestAnimationFrame(frame);
@@ -100,7 +106,7 @@ export function Climbers({ pool, y, width, from, to, peaks, valleys }: { pool: W
   };
   const sc = () => ({ ...scene.current, sky: sky.current });
   return (
-    <div ref={layer} aria-hidden className="pointer-events-none absolute inset-0 isolate">
+    <div ref={layer} aria-hidden className="pointer-events-none absolute inset-0 isolate select-none [-webkit-touch-callout:none] [&_img]:[-webkit-user-drag:none]">
       {shown.map((w) => {
         const logo = !w.person && !w.session && !w.avatar && !!w.agent;
         // A glyph face (an emoji on a pale ground, its version "g…") drawn larger, so the emoji
@@ -125,9 +131,13 @@ export function Climbers({ pool, y, width, from, to, peaks, valleys }: { pool: W
               measure();
               const [px, py] = at(e);
               if (!grab(world.current, key, px, py, e.timeStamp, sc())) return;
+              // No selection begun by it, none left from before.
               e.preventDefault();
+              getSelection()?.removeAllRanges();
               e.currentTarget.setPointerCapture(e.pointerId);
             }}
+            onMouseDown={(e) => e.preventDefault()}
+            onDragStart={(e) => e.preventDefault()}
             onPointerMove={(e) => {
               if (!e.currentTarget.hasPointerCapture(e.pointerId)) return;
               const [px, py] = at(e);

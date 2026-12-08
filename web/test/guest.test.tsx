@@ -26,7 +26,7 @@ import { setCarried } from "../src/store";
 import { buildTree, flat, guestTree, type Tree } from "../src/tree";
 import { watchUnread } from "../src/unread";
 import { ChannelPicker, grantable, offered, sendable } from "../src/guest";
-import { closeRoles, useRolesOpen } from "../src/rolesopen";
+import { closeRoles, roleShown, useRolesOpen } from "../src/rolesopen";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -294,7 +294,7 @@ describe("设置's Agent page; 角色 a page of the cards read only (kumo, 2026-
     await draw(<Dialog.Root open><SettingsWindow theme="auto" setTheme={() => {}} /></Dialog.Root>);
     expect(document.querySelector('button[aria-label="Agent"]')).toBeNull();
   });
-  test("角色 pressed: its page, the cards read only; 管理角色 there opens the roles' page", async () => {
+  test("角色 pressed: its page, the cards; 管理角色 in its head opens the roles' page, a card that role", async () => {
     as(FULL);
     queryClient.setQueryData(["agents"], [{ agent: "claude", modes: [] }]);
     queryClient.setQueryData(["roles", 0], [{ id: "r1", name: "builder", agent: "claude" }]);
@@ -308,8 +308,15 @@ describe("设置's Agent page; 角色 a page of the cards read only (kumo, 2026-
     expect(lamp.querySelector("[data-roles-open]")?.getAttribute("data-roles-open")).toBe("false");
     expect(document.body.textContent).toContain("builder");
     const manage = [...document.querySelectorAll("button")].find((b) => b.textContent === t("role.manage"));
+    // In the page's head (kumo, 2026-12-08: not at its foot), beside the title.
+    expect(manage?.closest(".page-head")?.textContent).toContain(t("role.title"));
     await click(manage);
     expect(lamp.querySelector("[data-roles-open]")?.getAttribute("data-roles-open")).toBe("true");
+    expect(roleShown()).toBe("");
+    await act(async () => closeRoles());
+    await click([...document.querySelectorAll("section button")].find((b) => b.textContent?.includes("builder")));
+    expect(lamp.querySelector("[data-roles-open]")?.getAttribute("data-roles-open")).toBe("true");
+    expect(roleShown()).toBe("r1");
     await act(async () => closeRoles());
   });
   test("a guest: no 角色", async () => {

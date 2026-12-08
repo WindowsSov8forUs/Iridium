@@ -199,9 +199,10 @@ function Pick({ icon, label, now, value, options, set, i }: { icon: ReactNode; l
 }
 
 /** 唤醒 (docs/channels.md "唤醒"): whose words wake it. What names it always does (its row
- *  checked, not to be pressed); then every member, web logins, other agents; non-web apps live
- *  under the bottom 应用 entry, switching pages in place (never a 3rd-level popup; kumo, 2026-11-27).
- *  The rest of what wakes it is in 编辑资料 (onedit.tsx). */
+ *  checked, not to be pressed, read as any checked row: not greyed); then every member, web
+ *  logins, other agents; non-web apps live under the bottom 应用 entry, switching pages in place
+ *  (never a 3rd-level popup; kumo, 2026-11-27). The rest of what wakes it is in 编辑资料
+ *  (onedit.tsx). */
 function WakePick({ channel, a, set, i }: { channel: string; a: AgentRow; set: (on: Trigger[]) => void; i: number }) {
   const outer = usePages();
   const { main, apps } = useRecvGroups(channel, a.session);
@@ -209,7 +210,7 @@ function WakePick({ channel, a, set, i }: { channel: string; a: AgentRow; set: (
   const from = fromOf(a.on);
   const flip = (entry: string) => () => set(withFrom(a.on, toggle(from, entry)));
   const row = (key: string, on: boolean, face: ReactNode, label: string, run?: () => void, j = 0) => (
-    <Menu.Item key={key} closeOnClick={false} disabled={!run} onClick={run} style={{ "--i": j } as CSSProperties} className={cn(ITEM, "data-disabled:text-ink-2")}>
+    <Menu.Item key={key} closeOnClick={false} disabled={!run} onClick={run} style={{ "--i": j } as CSSProperties} className={cn(ITEM, !run && "data-disabled:opacity-100!")}>
       <span className="grid size-3.5 shrink-0 place-items-center text-ink">{on && <Check size={14} />}</span>
       {face}
       <span className="min-w-0 flex-1 truncate">{label}</span>

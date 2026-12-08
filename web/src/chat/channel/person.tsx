@@ -96,13 +96,14 @@ export function usePeople(members?: ChannelMembers): AgentRow[] {
     const out: AgentRow[] = [];
     for (const a of apps?.apps ?? []) {
       if (isComputer(a)) continue;
-      const appName = a.web ? t("term.panel") : a.name;
-      if (hasApp(ps, a.id)) out.push({ session: "", member: `${a.id}/*`, agent: "" as AgentRow["agent"], nick: appName, name: t("channel.app"), status: "idle", on: [], avatar: a.avatar, person: true });
+      // All of this page's logins are no one to name: each of them is here (kumo, 2026-12-08:
+      // never Ir-Web).
+      if (hasApp(ps, a.id) && !a.web) out.push({ session: "", member: `${a.id}/*`, agent: "" as AgentRow["agent"], nick: a.name, name: t("channel.app"), status: "idle", on: [], avatar: a.avatar, person: true });
       for (const l of (apps?.logins ?? []).filter((x) => x.app === a.id)) {
         const member = `${a.id}/${l.id}`;
         // Of another Iridium (its app's login): its node's badge says so, not its app's name.
         const node = nodeOf(member, apps?.apps);
-        if (hasLogin(ps, a.id, l.id)) out.push({ session: "", member, agent: "" as AgentRow["agent"], nick: l.name, name: a.web || node ? "" : appName, status: "idle", on: [], avatar: l.avatar, person: true, ...(node ? { node } : {}) });
+        if (hasLogin(ps, a.id, l.id)) out.push({ session: "", member, agent: "" as AgentRow["agent"], nick: l.name, name: a.web || node ? "" : a.name, status: "idle", on: [], avatar: l.avatar, person: true, ...(node ? { node } : {}) });
       }
     }
     return out;

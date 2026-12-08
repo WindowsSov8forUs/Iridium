@@ -22,10 +22,11 @@ import (
 // one with no window. It changes the settings the runtime follows (internal/desktop, the same the
 // app's page changes) and reads what the runtime says of each join; the joining is the runtime's.
 
-const computerUsage = `  iridium computer join <address> [--name <name>] [--roots a,b] [--no-shell]
+const computerUsage = `  iridium computer join <address> [--name <name>] [--roots a,b] [--no-shell] [--proxy]
                                    this computer as a computer of that Iridium (its files and
                                    command lines there): a person there allows it by the code
-                                   shown; --name: its name there (default: the host name)
+                                   shown; --name: its name there (default: the host name);
+                                   --proxy: its updates through that Iridium, not GitHub
   iridium computer ls              the Iridiums joined: this computer's name, state, terms at each
   iridium computer leave <address> not joined there any more
 `
@@ -269,7 +270,7 @@ func computerCode(args []string) int {
 		return 2
 	}
 	if len(pos) != 2 {
-		fmt.Fprintln(os.Stderr, "ir computer: 这一行从网页上复制：管理 › 自己 › 添加电脑（或 iridium computer join <地址>）")
+		fmt.Fprintln(os.Stderr, "ir computer: 这一行从网页上复制：设置 › 电脑 › 添加电脑，或设置 › 自己的名字 › 添加电脑（或 iridium computer join <地址>）")
 		return 2
 	}
 	t, err := desktop.ParseTerms(pos[:1], "", "", false)

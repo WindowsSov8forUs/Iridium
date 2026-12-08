@@ -178,6 +178,25 @@ func TestMachineGrant(t *testing.T) {
 		t.Fatalf("declined: %+v", refusal)
 	}
 	l.want(http.StatusUnprocessableEntity, "socket", "POST", "/v1/internal/computers/box/grant", api.ComputerGrant{Roots: []string{"rel"}}, nil)
+	// Its folders set whole (Only): one taken off, not asked; all of them, asked there.
+	n = len(asked)
+	c = api.Computer{}
+	l.want(200, "socket", "POST", "/v1/internal/computers/box/grant", api.ComputerGrant{Roots: []string{other}, Only: true}, &c)
+	if !slices.Equal(c.Roots, []string{other}) || len(asked) != n {
+		t.Fatalf("narrowed: %+v, asked %d more", c, len(asked)-n)
+	}
+	l.want(http.StatusForbidden, "socket", "POST", "/v1/internal/computers/box/grant", api.ComputerGrant{Only: true}, &refusal)
+	if refusal.Code != "declined" || len(asked) != n+1 || !strings.Contains(asked[n], "全部文件夹") {
+		t.Fatalf("all declined: %+v, asked %q", refusal, asked)
+	}
+	mu.Lock()
+	answer = true
+	mu.Unlock()
+	c = api.Computer{}
+	l.want(200, "socket", "POST", "/v1/internal/computers/box/grant", api.ComputerGrant{Only: true}, &c)
+	if len(c.Roots) != 0 {
+		t.Fatalf("all of them: %+v", c)
+	}
 	// Not a person who may approve: refused.
 	l.want(http.StatusForbidden, "agent-in:s1", "POST", "/v1/internal/computers/box/grant", api.ComputerGrant{Shell: &on}, nil)
 }

@@ -225,3 +225,51 @@ func TestMigrateEvents(t *testing.T) {
 		t.Errorf("%d rows", i)
 	}
 }
+
+// A sender renamed in every subscription kept (the upgrade 0.2.120-wake-web): the agents', the
+// scripts', the archived agents'; each once where the new one was there already; the rest as it
+// was, a list without it untouched.
+func TestFromRenamed(t *testing.T) {
+	s, err := Open(filepath.Join(t.TempDir(), "iridium.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	for _, q := range []string{
+		`INSERT INTO channel_members (channel, member, triggers, seen, joined_at) VALUES
+			('c', 'ir_web/*', '', 0, 1),
+			('c', 'agent:a', '[{"message":{"from":["ir_web/*"]}}]', 0, 2),
+			('c', 'agent:b', '[{"message":{"from":["*","ir_web/*"],"words":["hi"]}},{"cron":"0 9 * * *"}]', 0, 3),
+			('c', 'agent:c', '[{"message":{"from":["ir_web/kumo"]}}]', 0, 4)`,
+		`INSERT INTO channel_scripts (channel, name, run, triggers, enabled, made, changed, created_at, changed_at) VALUES
+			('c', 'greet', 'echo hi', '[{"message":{"from":["ir_web/*"]}}]', 1, '{}', '{}', 1, 1)`,
+		`INSERT INTO meta (key, value) VALUES ('archived:c/agent:gone', '{"at":1,"nick":"gone","on":[{"message":{"from":["ir_web/*","agent:*"]}}]}')`,
+	} {
+		if _, err := s.db.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	n, err := s.FromRenamed("ir_web/*", "*")
+	if err != nil || n != 4 {
+		t.Fatalf("FromRenamed: %d %v", n, err)
+	}
+	for member, want := range map[string]string{
+		"ir_web/*": ``,
+		"agent:a":  `[{"message":{"from":["*"]}}]`,
+		"agent:b":  `[{"message":{"from":["*"],"words":["hi"]}},{"cron":"0 9 * * *"}]`,
+		"agent:c":  `[{"message":{"from":["ir_web/kumo"]}}]`,
+	} {
+		var got string
+		if err := s.db.QueryRow(`SELECT triggers FROM channel_members WHERE channel = 'c' AND member = ?`, member).Scan(&got); err != nil || got != want {
+			t.Errorf("%s: %s %v, want %s", member, got, err, want)
+		}
+	}
+	var script string
+	if err := s.db.QueryRow(`SELECT triggers FROM channel_scripts WHERE name = 'greet'`).Scan(&script); err != nil || script != `[{"message":{"from":["*"]}}]` {
+		t.Errorf("script: %s %v", script, err)
+	}
+	var kept map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(s.Kept("archived:c/agent:gone")), &kept); err != nil || string(kept["on"]) != `[{"message":{"from":["*","agent:*"]}}]` || string(kept["nick"]) != `"gone"` {
+		t.Errorf("archived: %s %v", s.Kept("archived:c/agent:gone"), err)
+	}
+}

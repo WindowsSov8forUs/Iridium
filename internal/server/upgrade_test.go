@@ -329,3 +329,59 @@ func TestUpgradeLinkLogins(t *testing.T) {
 		}
 	}
 }
+
+// 0.2.120: a channel made at the page woke its first agent by all of ir_web's logins
+// ("ir_web/*"), which 唤醒 has no row for and named as the app (Ir-Web); the step makes each such
+// sender everyone's ("*"), the rest as it was. A channel made now is woken by its maker's words:
+// a login's its own, no one's (the host's ir, logged in nowhere) everyone's.
+func TestUpgradeWakeWeb(t *testing.T) {
+	t.Parallel()
+	b := start(t)
+	ch := b.create(200, "socket", api.NewSession{Agent: api.AgentClaude, Cwd: b.work})
+	agent := store.AgentMember(b.agentOf(ch))
+	on := func() string {
+		var ms api.ChannelMembers
+		b.want(200, "web", "GET", "/v1/internal/channels/"+ch+"/members", nil, &ms)
+		for _, m := range ms.Members {
+			if m.Member == agent {
+				return channel.EncodeTriggers(m.On)
+			}
+		}
+		t.Fatalf("no %s in %+v", agent, ms)
+		return ""
+	}
+	if got := on(); !strings.HasPrefix(got, `[{"message":{"from":["ir_web/`) || strings.Contains(got, "/*") {
+		t.Fatalf("made by the host's ir, logged in: %s", got)
+	}
+	for c, want := range map[caller]string{
+		{Identity: gate.HostIdentity}:                             "*",
+		{Identity: gate.Identity{App: api.WebApp}}:                "*",
+		{Identity: gate.Identity{App: api.WebApp, Login: "kumo"}}: "ir_web/kumo",
+		{Identity: gate.Identity{App: "bot"}}:                     "bot/*",
+		{Identity: gate.Identity{App: "bot", Login: "u1"}}:        "bot/u1",
+	} {
+		if got := makerOn(c); len(got) != 1 || got[0].Message == nil || !slices.Equal(got[0].Message.From, []string{want}) {
+			t.Errorf("made by %+v: %s, want %s", c.Identity, channel.EncodeTriggers(got), want)
+		}
+	}
+	web := channel.AppMember(api.WebApp)
+	old := channel.EncodeTriggers([]api.Trigger{
+		{Message: &api.MessageTrigger{From: []string{web}}},
+		{Message: &api.MessageTrigger{From: []string{"*", web, "agent:*"}, Words: []string{"hi"}}},
+		{Cron: "0 9 * * *"},
+	})
+	if err := b.s.st.PutChannelMember(store.ChannelMember{Channel: ch, Member: agent, Triggers: old}); err != nil {
+		t.Fatal(err)
+	}
+	b.s.ch.Reread()
+	_ = b.s.st.Keep(upgradePrefix+"0.2.120-wake-web", "") // done as it was set up: again
+	b.s.upgrade(upgrades)
+	want := channel.EncodeTriggers([]api.Trigger{
+		{Message: &api.MessageTrigger{From: []string{"*"}}},
+		{Message: &api.MessageTrigger{From: []string{"*", "agent:*"}, Words: []string{"hi"}}},
+		{Cron: "0 9 * * *"},
+	})
+	if got := on(); got != want {
+		t.Fatalf("after the upgrade: %s, want %s", got, want)
+	}
+}

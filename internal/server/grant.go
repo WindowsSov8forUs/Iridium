@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -172,7 +173,13 @@ func (s *Server) postGrant(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	c := callerOf(r)
-	_, err = s.grantAt(r.Context(), id, wire.GrantParams{Shell: req.Shell, Roots: req.Roots, By: c.Name})
+	p := wire.GrantParams{Shell: req.Shell, Roots: req.Roots, Only: req.Only, By: c.Name}
+	if p.Only && s.Remote != nil {
+		p, err = onlyAsAdded(s.Remote.Find(id), p)
+	}
+	if err == nil {
+		_, err = s.grantAt(r.Context(), id, p)
+	}
 	switch {
 	case errors.Is(err, errGrantDeclined):
 		refuse(w, http.StatusForbidden, "declined", err.Error())
@@ -193,6 +200,31 @@ func (s *Server) postGrant(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	reply(w, http.StatusOK, m)
+}
+
+// onlyAsAdded is p (Only) for executor mc: as it is where it takes Only (wire.CapGrantOnly); to
+// an older one, folders added to those it has, if that is what p asks; else remote.ErrNoGrant.
+func onlyAsAdded(mc *remote.Machine, p wire.GrantParams) (wire.GrantParams, error) {
+	if mc == nil || mc.Has(wire.CapGrantOnly) {
+		return p, nil // not connected: grantAt says so
+	}
+	hi, ok := mc.Hello()
+	if !ok || hi == nil || len(hi.Roots) == 0 || len(p.Roots) == 0 {
+		return p, remote.ErrNoGrant
+	}
+	var more []string
+	for _, r := range hi.Roots {
+		if !slices.Contains(p.Roots, r) {
+			return p, remote.ErrNoGrant // narrower
+		}
+	}
+	for _, r := range p.Roots {
+		if !slices.Contains(hi.Roots, r) {
+			more = append(more, r)
+		}
+	}
+	p.Only, p.Roots = false, more
+	return p, nil
 }
 
 // sepOf is the separator a whole path p is written with.

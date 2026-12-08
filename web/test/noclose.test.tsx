@@ -153,7 +153,7 @@ const HAD: [unknown[], unknown][] = [
   [["joincode"], { code: "ABCD", expiresAt: Date.now() + 600_000 }],
 ];
 
-describe("设置 in the phone's layout (kumo, 2026-12-08: a rail of icons beside the page)", () => {
+describe("设置 in the phone's layout (kumo, 2026-12-08: a rail beside the page, each key an icon over its name)", () => {
   beforeEach(() => (layout(true), had()));
 
   /** A key of the rail, by its name. */
@@ -175,8 +175,8 @@ describe("设置 in the phone's layout (kumo, 2026-12-08: a rail of icons beside
     expect(anyClose()).toBe(false);
     expect(key()).toBeNull();
     expect(band()?.getAttribute("aria-label")).toBe(t("nav.close"));
-    // The rail: icons alone, no names written.
-    expect(rail(t("manage.computers"))?.textContent).toBe("");
+    // The rail: each key its icon over its name, no count written.
+    expect(rail(t("manage.computers"))?.textContent).toBe(t("manage.computers"));
     expect(popup()!.textContent ?? "").toContain(t("me.logout"));
     await open(rail(t("manage.computers")));
     expect(popup()!.textContent ?? "").toContain(t("manage.addComputer"));

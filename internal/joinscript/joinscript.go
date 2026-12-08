@@ -1,6 +1,6 @@
 // Package joinscript is the script that installs ir, Iridium's program, on another computer
 // (docs/exec.md "安装"): install.sh (macOS, Linux) and install.ps1 (Windows). It only installs;
-// what is given after it runs as ir (sh -s -- start --no-server --join <address>, …). The same
+// what is given after it runs as ir (sh -s -- computer <address> <code>, …). The same
 // script two ways:
 //
 //   - a release's own assets (scripts/release.sh, Render), installing that release from GitHub;

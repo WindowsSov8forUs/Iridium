@@ -7,7 +7,7 @@ Routes, e.g. ir api help message.list, sessions/<id>, self, terms/run (their fie
 - message.{list,get,create,update,delete}; reaction.{create,delete,list,clear}; block.{list,get,outline}
 - channels/<id>: PATCH; members GET/POST, members/<member> PATCH/DELETE; reads, profile GET; avatar GET/PUT/DELETE; scripts GET/POST, scripts/<name> PATCH/DELETE, scripts/<name>/run POST, scripts/<name>/runs GET
 - sessions: GET; <id> GET/PATCH; <id>/{interrupt,stop,confirm,continue,attach,uploads} POST; <id>/tasks/<task>/stop POST; <id>/{model,mode,effort,preset} PUT; <id>/{presets,commands,quota,first,image,injections} GET; <id>/rules GET/DELETE; <id>/queue/<input>/steer POST; <id>/files/<ref> GET
-- agents GET, agents/<agent>/choices GET; nodes GET; shared GET, shared/<node>/<id> GET; roles, personas GET
+- agents GET, agents/<agent>/choices GET; nodes GET (another Iridium's channels: Satori with channel_id <node>/<id>, ir api help shared); roles, personas GET
 - self GET/PATCH; members/<who> GET/PATCH; recall, remember POST; memory GET, memory/<id> DELETE
 - terms/run POST; terms GET, terms/<id> GET/DELETE, terms/<id>/screen GET, terms/<id>/input POST
 - files/copy POST; links POST; folders GET/POST; guilds/<id> PATCH

@@ -21,15 +21,16 @@ import (
 )
 
 // makerOn is what a new channel's first agent is subscribed to: the words of whoever made it
-// (kumo, 2026-11-23). Made at the panel or the host: of all the panel's logins and the host's
-// (one person, at any of their browsers); by another app's login: of that login. An agent that
-// makes one acts for its turn's login.
+// (kumo, 2026-11-23), its login ("ir_web/<login>" at the page, as the + panel's 仅自己): each of
+// ir_web's logins is a person of its own. Made by no one (the host's ir with no login), every
+// person's. An agent that makes one acts for its turn's login. Never all of ir_web ("ir_web/*"):
+// the page has no such choice, and named it as the app (Ir-Web) where 唤醒 says it.
 func makerOn(c caller) []api.Trigger {
-	from := []string{readerOf(c)}
-	if c.Host() || c.App == api.WebApp || c.App == "" {
-		from = slices.Clone(DefaultPeople)
+	from := readerOf(c)
+	if c.Login == "" && (c.Host() || c.App == api.WebApp || c.App == "") {
+		from = channel.Everyone
 	}
-	return []api.Trigger{{Message: &api.MessageTrigger{From: from}}}
+	return []api.Trigger{{Message: &api.MessageTrigger{From: []string{from}}}}
 }
 
 // onText is what the entries of an agent's on that woke it ask of it, a line each after what woke
