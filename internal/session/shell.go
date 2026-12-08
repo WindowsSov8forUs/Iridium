@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path"
 	"path/filepath"
 	"regexp"
@@ -18,6 +19,7 @@ import (
 	"time"
 
 	"github.com/kumoSleeping/iridium/internal/api"
+	"github.com/kumoSleeping/iridium/internal/cmdline"
 	"github.com/kumoSleeping/iridium/internal/hold"
 	"github.com/kumoSleeping/iridium/internal/platform"
 	"github.com/kumoSleeping/iridium/internal/remote"
@@ -33,6 +35,9 @@ import (
 var (
 	ErrNoShell = errors.New("command lines do not run on that machine")
 	ErrNoRun   = errors.New("no such run")
+	// ErrNoPS: a PowerShell line asked of a Windows computer whose Iridium is from before ir ps
+	// (no wire.CapRunPS): it would run it by cmd.exe.
+	ErrNoPS = errors.New("its Iridium is older: no PowerShell lines")
 )
 
 // shellKeep: how long an ended run's output stays to be read.
@@ -83,14 +88,14 @@ func (m *Manager) Shell(ctx context.Context, id, line, cwd string) (api.ShellSta
 		}
 		return api.ShellStarted{Cwd: dir}, nil
 	}
-	return m.startShell(ctx, launcher, env, osName, cwd, line)
+	return m.startShell(ctx, launcher, env, shellArgv(osName, "", line, false), cwd)
 }
 
-// MachineShell runs line at machine, in cwd ("" its home), for an agent (ir sh): only at a
-// machine whose owner lets command lines run there (Shell). With stream, at an executor that speaks
-// run (wire.CapRun) it runs so, and its Run is given (read it till it ends); else it runs as a
-// holder, read with ShellRead.
-func (m *Manager) MachineShell(ctx context.Context, machine, line, cwd string, stream bool) (api.ShellStarted, *remote.Run, error) {
+// MachineShell runs line at machine by shell with (cmdline's: "" its own), in cwd ("" its home),
+// for an agent (ir sh, ir cmd, ir ps): only at a machine whose owner lets command lines run there
+// (Shell). With stream, at an executor that speaks run (wire.CapRun) it runs so, and its Run is
+// given (read it till it ends); else it runs as a holder, read with ShellRead.
+func (m *Manager) MachineShell(ctx context.Context, machine, with, line, cwd string, stream bool) (api.ShellStarted, *remote.Run, error) {
 	line = strings.TrimSpace(line)
 	if line == "" {
 		return api.ShellStarted{}, nil, errors.New("no command")
@@ -113,22 +118,28 @@ func (m *Manager) MachineShell(ctx context.Context, machine, line, cwd string, s
 	if !hi.ShellOn() {
 		return api.ShellStarted{}, nil, ErrNoShell
 	}
+	if err := cmdline.Fits(hi.OS, with); err != nil {
+		return api.ShellStarted{}, nil, err
+	}
+	if with == cmdline.PS && mc.Has(wire.CapRun) && !mc.Has(wire.CapRunPS) {
+		return api.ShellStarted{}, nil, ErrNoPS
+	}
 	cwd = cmp.Or(cwd, hi.Home)
 	if stream && mc.Has(wire.CapRun) {
-		r, err := mc.Run(ctx, line, cwd, nil)
+		r, err := mc.Run(ctx, with, line, cwd, nil)
 		if err != nil {
 			return api.ShellStarted{}, nil, err
 		}
 		m.o.Logf("shell: running a command line at %s (%s)", machine, r.ID())
 		return api.ShellStarted{Run: r.ID(), Cwd: cwd}, r, nil
 	}
-	st, err := m.startShell(ctx, mc.Launcher(), hi.Env, hi.OS, cwd, line)
+	st, err := m.startShell(ctx, mc.Launcher(), hi.Env, shellArgv(hi.OS, with, line, false), cwd)
 	return st, nil, err
 }
 
-// HostShell runs line at the host, in cwd ("" its home), for an agent that is not there (ir sh at
-// "host"): a holder, read with ShellRead.
-func (m *Manager) HostShell(ctx context.Context, line, cwd string) (api.ShellStarted, error) {
+// HostShell runs line at the host by shell with (as MachineShell's), in cwd ("" its home), for an
+// agent that is not there (ir sh, ir cmd, ir ps at "host"): a holder, read with ShellRead.
+func (m *Manager) HostShell(ctx context.Context, with, line, cwd string) (api.ShellStarted, error) {
 	line = strings.TrimSpace(line)
 	if line == "" {
 		return api.ShellStarted{}, errors.New("no command")
@@ -137,11 +148,14 @@ func (m *Manager) HostShell(ctx context.Context, line, cwd string) (api.ShellSta
 	if err != nil {
 		return api.ShellStarted{}, err
 	}
-	return m.startShell(ctx, launcher, env, osName, cmp.Or(cwd, home), line)
+	if err := cmdline.Fits(osName, with); err != nil {
+		return api.ShellStarted{}, err
+	}
+	return m.startShell(ctx, launcher, env, shellArgv(osName, with, line, true), cmp.Or(cwd, home))
 }
 
-// startShell starts line in cwd with launcher: a holder of its own.
-func (m *Manager) startShell(ctx context.Context, launcher platform.Launcher, env []string, osName, cwd, line string) (api.ShellStarted, error) {
+// startShell starts argv in cwd with launcher: a holder of its own.
+func (m *Manager) startShell(ctx context.Context, launcher platform.Launcher, env []string, argv []string, cwd string) (api.ShellStarted, error) {
 	m.sweepShells()
 	b := make([]byte, 6)
 	_, _ = rand.Read(b)
@@ -151,7 +165,7 @@ func (m *Manager) startShell(ctx context.Context, launcher platform.Launcher, en
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return api.ShellStarted{}, err
 	}
-	spec := hold.Spec{Argv: shellArgv(osName, line), Env: env, Cwd: cwd, StopGraceMS: 2000}
+	spec := hold.Spec{Argv: argv, Env: env, Cwd: cwd, StopGraceMS: 2000}
 	if err := hold.Prepare(dir, spec); err != nil {
 		return api.ShellStarted{}, err
 	}
@@ -224,11 +238,18 @@ func (m *Manager) isDir(ctx context.Context, machine, dir string) error {
 	return nil
 }
 
-// shellArgv: a POSIX shell with its stderr in its stdout, or cmd.exe on Windows (whose stderr
-// comes at the end, with the exit).
-func shellArgv(osName, line string) []string {
+// shellArgv: a POSIX shell with its stderr in its stdout, or on Windows cmd.exe or PowerShell as
+// with says (cmdline's; whose stderr comes at the end, with the exit). here: it runs on this
+// computer, where pwsh is looked for on the PATH; elsewhere Windows PowerShell, which every
+// Windows has. Which shell fits the system is the caller's to see (terms/run): sh on Windows is
+// cmd.exe here, as it was, for the session's $.
+func shellArgv(osName, with, line string, here bool) []string {
 	if osName == "windows" {
-		return []string{"cmd.exe", "/d", "/s", "/c", line}
+		ps := "powershell.exe"
+		if with == cmdline.PS && here {
+			ps = cmdline.PowerShell(func(name string) string { p, _ := exec.LookPath(name); return p })
+		}
+		return cmdline.Windows(with, line, ps)
 	}
 	return []string{"/bin/sh", "-c", "exec 2>&1\n" + line}
 }

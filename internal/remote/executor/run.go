@@ -4,11 +4,11 @@ import (
 	"context"
 	"os"
 	"os/exec"
-	"runtime"
 	"sync"
 	"time"
 	"unicode/utf8"
 
+	"github.com/kumoSleeping/iridium/internal/cmdline"
 	"github.com/kumoSleeping/iridium/internal/remote/wire"
 )
 
@@ -31,12 +31,23 @@ type running struct {
 	stop sync.Once
 }
 
-// runShell is the argv that runs line: a POSIX shell, or cmd.exe on Windows.
-func runShell(line string) []string {
-	if runtime.GOOS == "windows" {
-		return []string{"cmd.exe", "/d", "/s", "/c", line}
+// runShell is the argv that runs line at a computer of system goos with env: a POSIX shell, or on
+// Windows cmd.exe or PowerShell, as shell says (wire.RunParams.Shell). A Windows shell asked of
+// another system, or sh of Windows, is an error: the Iridium asks neither (ir cmd, ir ps, ir sh).
+func runShell(goos, shell, line string, env []string) ([]string, error) {
+	if !cmdline.Known(shell) {
+		return nil, bad("no shell %q", shell)
 	}
-	return []string{"/bin/sh", "-c", line}
+	if goos == "windows" {
+		if shell == cmdline.Sh {
+			return nil, bad("Windows has no sh: cmd or ps")
+		}
+		return cmdline.Windows(shell, line, cmdline.PowerShell(func(name string) string { return lookPath(name, env) })), nil
+	}
+	if cmdline.ForWindows(shell) {
+		return nil, bad("%s is Windows' only: sh here", shell)
+	}
+	return []string{"/bin/sh", "-c", line}, nil
 }
 
 // startRun starts p on c, which hears of it.
@@ -48,6 +59,15 @@ func (e *Executor) startRun(c *wire.Conn, p wire.RunParams) (any, error) {
 	if p.Run == "" || p.Line == "" || c == nil {
 		return nil, bad("bad run")
 	}
+	env := p.Env
+	if env == nil {
+		env = helloEnv(e.o.Env)
+	}
+	env = startEnv(env, e.o.Env)
+	argv, err := runShell(e.goos(), p.Shell, p.Line, env)
+	if err != nil {
+		return nil, err
+	}
 	e.mu.Lock()
 	if e.runs[p.Run] != nil {
 		e.mu.Unlock()
@@ -56,16 +76,10 @@ func (e *Executor) startRun(c *wire.Conn, p wire.RunParams) (any, error) {
 	r := &running{c: c}
 	e.runs[p.Run] = r
 	e.mu.Unlock()
-	env := p.Env
-	if env == nil {
-		env = helloEnv(e.o.Env)
-	}
-	env = startEnv(env, e.o.Env)
 	cwd := p.Cwd
 	if cwd == "" {
 		cwd, _ = os.UserHomeDir()
 	}
-	argv := runShell(p.Line)
 	cmd := exec.Command(argv[0], argv[1:]...)
 	cmd.Env, cmd.Dir = env, cwd
 	if lp := lookPath(argv[0], env); lp != "" {

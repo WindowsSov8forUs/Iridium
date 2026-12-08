@@ -40,9 +40,9 @@ type Run struct {
 	ended  chan struct{}
 }
 
-// Run starts line at the machine, in cwd ("" its home), with env (nil: its own): only at an
-// executor that speaks run (Has(wire.CapRun)). Read it with Next till it ends; Stop ends it.
-func (m *Machine) Run(ctx context.Context, line, cwd string, env []string) (*Run, error) {
+// Run starts line at the machine, by shell (wire.RunParams.Shell), in cwd ("" its home), with env
+// (nil: its own): only at an executor that speaks run (Has(wire.CapRun)). Read it with Next till it ends; Stop ends it.
+func (m *Machine) Run(ctx context.Context, shell, line, cwd string, env []string) (*Run, error) {
 	c, err := m.Conn()
 	if err != nil {
 		return nil, err
@@ -53,7 +53,7 @@ func (m *Machine) Run(ctx context.Context, line, cwd string, env []string) (*Run
 	m.mu.Lock()
 	m.runs[r.id] = r
 	m.mu.Unlock()
-	if err := c.Call(ctx, "run", wire.RunParams{Run: r.id, Line: line, Cwd: cwd, Env: env}, nil); err != nil {
+	if err := c.Call(ctx, "run", wire.RunParams{Run: r.id, Line: line, Cwd: cwd, Env: env, Shell: shell}, nil); err != nil {
 		r.forget()
 		return nil, err
 	}

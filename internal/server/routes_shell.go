@@ -20,8 +20,8 @@ func (s *Server) shellRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /v1/internal/shell/{run}", s.shellers(s.shellRead))
 	mux.HandleFunc("DELETE /v1/internal/shell/{run}", s.shellers(s.shellStop))
 	// The old way to a command line at a computer, run to its end outside a terminal: gone (kumo,
-	// 2026-12-07). ir sh runs it in a terminal (terms/run), and there, where none opens
-	// (Windows), the same way.
+	// 2026-12-07). ir sh runs it in a terminal (terms/run), and where none opens (an older
+	// Iridium there; Windows: ir cmd, ir ps), the same way.
 	mux.HandleFunc("POST /v1/internal/computers/{id}/shell", func(w http.ResponseWriter, r *http.Request) {
 		refuse(w, http.StatusGone, "gone", "no longer supported: use ir sh <computer>[:dir] -- <line>")
 	})

@@ -70,6 +70,11 @@ type Options struct {
 	NoWritePart bool
 	// NoTerm: it says no term in its caps, as one from before terminals (tests).
 	NoTerm bool
+	// NoRunPS: it says no run.ps in its caps, as one from before ir ps (tests).
+	NoRunPS bool
+	// OS is the system it says it is and runs command lines as ("": runtime.GOOS); tests play a
+	// Windows one on Linux.
+	OS string
 	// HoldLongLines: a line of its output longer than the push's window is held back till the
 	// process ends, as an executor before v0.2.90 did (tests: the Iridium takes the rest itself,
 	// relay.go unhold).
@@ -318,16 +323,27 @@ func (e *Executor) Drop() {
 	}
 }
 
+// goos is the system it is (Options.OS).
+func (e *Executor) goos() string {
+	if e.o.OS != "" {
+		return e.o.OS
+	}
+	return runtime.GOOS
+}
+
 func (e *Executor) hello() wire.Hello {
 	home := e.o.Home
 	if home == "" {
 		home, _ = os.UserHomeDir()
 	}
 	caps := []string{wire.CapRun, wire.CapGrant}
+	if !e.o.NoRunPS {
+		caps = append(caps, wire.CapRunPS)
+	}
 	if e.o.NoRun {
 		caps = []string{wire.CapGrant}
 	}
-	if runtime.GOOS != "windows" && !e.o.NoTerm {
+	if e.goos() != "windows" && !e.o.NoTerm {
 		caps = append(caps, wire.CapTerm)
 	}
 	if !e.o.NoWritePart {
@@ -341,7 +357,7 @@ func (e *Executor) hello() wire.Hello {
 	}
 	e.mu.Unlock()
 	return wire.Hello{
-		Protocol: wire.Protocol, Program: e.o.Program, OS: runtime.GOOS, Arch: runtime.GOARCH,
+		Protocol: wire.Protocol, Program: e.o.Program, OS: e.goos(), Arch: runtime.GOARCH,
 		Home: home, Sep: string(filepath.Separator), Scratch: filepath.Join(e.o.State, "scratch"),
 		Env: helloEnv(e.o.Env), Holds: holds, IRClient: e.o.IR != "",
 		Shell: &shell, Roots: roots,

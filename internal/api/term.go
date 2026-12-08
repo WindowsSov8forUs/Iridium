@@ -32,10 +32,14 @@ type NewTerm struct {
 // answer (TermScreen) comes when it has ended, or when it has gone quiet (a prompt: 5 s; nothing
 // written: 30 s), or after Wait seconds (0: 100): it runs on then, read and typed to by its ID.
 // Shell, with no Line: a shell there (ir sh <computer>), left running as it waits to be typed to.
+// With, what runs Line (cmdline's names): "" or "sh" a POSIX shell, in a terminal; at a Windows
+// computer "cmd" cmd.exe (ir cmd) or "ps" PowerShell (ir ps), to its end, no terminal. One that
+// does not fit the computer's system is refused (422 use_cmd_or_ps, use_sh).
 type TermRun struct {
 	Computer string `json:"computer"`
 	Line     string `json:"line,omitempty"`
 	Shell    bool   `json:"shell,omitempty"`
+	With     string `json:"with,omitempty"`
 	Cwd      string `json:"cwd,omitempty"`
 	Wait     int    `json:"wait,omitempty"`
 }

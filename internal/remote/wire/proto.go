@@ -107,6 +107,8 @@ const (
 	// CapTerm: terminals (docs/term.md): term.open, term.in, term.resize, term.close, term.list,
 	// term.attach and the events term.out, term.exit. Without it a command line runs by run.
 	CapTerm = "term"
+	// CapRunPS: run takes RunParams.Shell, a line run by PowerShell on Windows (ir ps).
+	CapRunPS = "run.ps"
 	// CapWritePart: fs.write.part, fs.write.done and fs.write.drop (WritePartParams): a file
 	// written in pieces of at most MaxRead to a part beside its place, put there whole as it is
 	// done; else one fs.write, its frame within MaxFrame (at most 4 MB).
@@ -188,12 +190,14 @@ type Exit struct {
 // RunParams is run: command line Line run there now, in Cwd ("" its home), by its shell (sh -c,
 // cmd.exe /c on Windows), with Env (as hold.start's; none: its own). Run is this side's ID for it,
 // in the events. Its output comes as run.out events, then one run.exit; run.stop ends it, and so
-// does the connection's end.
+// does the connection's end. Shell, on Windows (CapRunPS): "ps" PowerShell, "cmd" or none cmd.exe
+// (cmdline's names); one without CapRunPS runs every line by cmd.exe.
 type RunParams struct {
-	Run  string   `json:"run"`
-	Line string   `json:"line"`
-	Cwd  string   `json:"cwd,omitempty"`
-	Env  []string `json:"env,omitempty"`
+	Run   string   `json:"run"`
+	Line  string   `json:"line"`
+	Cwd   string   `json:"cwd,omitempty"`
+	Env   []string `json:"env,omitempty"`
+	Shell string   `json:"shell,omitempty"`
 }
 
 // RunStopParams is run.stop: run ended, its whole tree.

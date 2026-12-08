@@ -1,0 +1,78 @@
+package cmdline
+
+import (
+	"slices"
+	"strings"
+	"testing"
+)
+
+func TestWindows(t *testing.T) {
+	line := `dir "C:\Program Files" & echo 中文`
+	if got := Windows(Cmd, line, "pwsh"); !slices.Equal(got, []string{"cmd.exe", "/d", "/s", "/c", line}) {
+		t.Errorf("cmd: %q", got)
+	}
+	if got := Windows("", line, "pwsh"); got[0] != "cmd.exe" {
+		t.Errorf("none said: %q", got)
+	}
+	ps := `Get-ChildItem "C:\Program Files" | % { $_.Name + ' 中文 😀' }; exit 3`
+	got := Windows(PS, ps, `C:\Program Files\PowerShell\7\pwsh.exe`)
+	want := []string{`C:\Program Files\PowerShell\7\pwsh.exe`, "-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-EncodedCommand"}
+	if len(got) != len(want)+1 || !slices.Equal(got[:len(want)], want) {
+		t.Fatalf("ps: %q", got)
+	}
+	// Nothing to quote: base64 alone.
+	if strings.ContainsAny(got[len(want)], ` "'&|`) {
+		t.Errorf("encoded: %q", got[len(want)])
+	}
+	script, err := Decode(got[len(want)])
+	if err != nil || script != prelude+ps || !strings.HasSuffix(script, "\n"+ps) {
+		t.Errorf("round trip: %q %v", script, err)
+	}
+	// UTF-16LE: "tr", the prelude's start, is 74 00 72 00.
+	if !strings.HasPrefix(Encode(""), "dABy") {
+		t.Errorf("not UTF-16LE: %q", Encode("")[:8])
+	}
+}
+
+func TestPowerShell(t *testing.T) {
+	if got := PowerShell(func(string) string { return "" }); got != "powershell.exe" {
+		t.Errorf("no pwsh: %q", got)
+	}
+	if got := PowerShell(nil); got != "powershell.exe" {
+		t.Errorf("none looked up: %q", got)
+	}
+	if got := PowerShell(func(n string) string {
+		if n == "pwsh" {
+			return `C:\pwsh\pwsh.exe`
+		}
+		return ""
+	}); got != `C:\pwsh\pwsh.exe` {
+		t.Errorf("pwsh: %q", got)
+	}
+}
+
+func TestKnown(t *testing.T) {
+	for _, w := range []string{"", Sh, Cmd, PS} {
+		if !Known(w) {
+			t.Errorf("%q not known", w)
+		}
+	}
+	if Known("bash") || Known("powershell") {
+		t.Error("an unknown shell is known")
+	}
+	if ForWindows("") || ForWindows(Sh) || !ForWindows(Cmd) || !ForWindows(PS) {
+		t.Error("ForWindows")
+	}
+	for _, c := range []struct {
+		goos, with string
+		want       error
+	}{
+		{"linux", "", nil}, {"darwin", Sh, nil}, {"linux", Cmd, ErrNotWindows}, {"darwin", PS, ErrNotWindows},
+		{"windows", Cmd, nil}, {"windows", PS, nil}, {"windows", "", ErrWindows}, {"windows", Sh, ErrWindows},
+		{"", PS, nil}, {"", Sh, nil},
+	} {
+		if err := Fits(c.goos, c.with); err != c.want {
+			t.Errorf("Fits(%q, %q) = %v", c.goos, c.with, err)
+		}
+	}
+}

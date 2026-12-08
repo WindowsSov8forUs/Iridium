@@ -4,11 +4,13 @@ import (
 	"context"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/kumoSleeping/iridium/internal/api"
+	"github.com/kumoSleeping/iridium/internal/cmdline"
 )
 
 // shellAll reads run until it is done: all its output and its end.
@@ -93,7 +95,28 @@ func TestShell(t *testing.T) {
 	}
 	r.waitState(id, "started", func(s *api.SessionState) bool { return s.Live })
 	testShell(t, r.m, id, r.cwd)
-	if _, _, err := r.m.MachineShell(bg, "", "true", "", true); err == nil {
+	if _, _, err := r.m.MachineShell(bg, "", "", "true", "", true); err == nil {
 		t.Error("ir sh ran with no machine")
+	}
+}
+
+// The argv of a command line run as a holder: sh with its stderr in its stdout; on Windows
+// cmd.exe, or PowerShell for ir ps (Windows PowerShell at another computer, where no PATH is
+// looked at from here).
+func TestShellArgv(t *testing.T) {
+	if got := shellArgv("linux", "", "echo hi", false); !slices.Equal(got, []string{"/bin/sh", "-c", "exec 2>&1\necho hi"}) {
+		t.Errorf("linux: %q", got)
+	}
+	for _, with := range []string{"", cmdline.Cmd} {
+		if got := shellArgv("windows", with, "dir", false); !slices.Equal(got, []string{"cmd.exe", "/d", "/s", "/c", "dir"}) {
+			t.Errorf("windows %q: %q", with, got)
+		}
+	}
+	got := shellArgv("windows", cmdline.PS, "Get-Date", false)
+	if got[0] != "powershell.exe" || got[len(got)-2] != "-EncodedCommand" {
+		t.Fatalf("windows ps: %q", got)
+	}
+	if script, err := cmdline.Decode(got[len(got)-1]); err != nil || !strings.HasSuffix(script, "\nGet-Date") {
+		t.Errorf("windows ps runs %q %v", script, err)
 	}
 }

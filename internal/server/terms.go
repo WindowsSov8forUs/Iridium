@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -17,6 +18,7 @@ import (
 
 	"github.com/kumoSleeping/iridium/internal/access"
 	"github.com/kumoSleeping/iridium/internal/api"
+	"github.com/kumoSleeping/iridium/internal/cmdline"
 	"github.com/kumoSleeping/iridium/internal/pty"
 	"github.com/kumoSleeping/iridium/internal/remote"
 	"github.com/kumoSleeping/iridium/internal/remote/wire"
@@ -180,15 +182,20 @@ func (s *Server) termNew(w http.ResponseWriter, r *http.Request) {
 	reply(w, http.StatusOK, termInfo(t))
 }
 
-// termRun is POST /v1/internal/terms/run: ir sh <computer> -- <line>.
+// termRun is POST /v1/internal/terms/run: ir sh <computer> -- <line>, and at a Windows computer
+// ir cmd and ir ps (kumo, 2026-12-08): there is no terminal there, the line runs to its end.
 func (s *Server) termRun(w http.ResponseWriter, r *http.Request) {
 	c := callerOf(r)
 	var req api.TermRun
 	if !readJSON(w, r, &req) {
 		return
 	}
+	if !cmdline.Known(req.With) {
+		fail(w, http.StatusBadRequest, "with: sh, cmd or ps")
+		return
+	}
 	req.Line = strings.TrimSpace(req.Line)
-	if req.Line == "" && !req.Shell {
+	if req.Line == "" && (!req.Shell || cmdline.ForWindows(req.With)) {
 		fail(w, http.StatusBadRequest, "no command")
 		return
 	}
@@ -200,8 +207,17 @@ func (s *Server) termRun(w http.ResponseWriter, r *http.Request) {
 	if err == nil {
 		err = s.termsAt(c, computer)
 	}
+	if err == nil {
+		// As its system is known now (its own hello, or the last it said): the system's own
+		// check comes as the line is sent there (MachineShell).
+		err = cmdline.Fits(s.systemOf(computer), req.With)
+	}
 	if err != nil {
 		s.termError(w, r, computer, err)
+		return
+	}
+	if cmdline.ForWindows(req.With) {
+		s.runPlain(w, r, computer, req)
 		return
 	}
 	ctx, cancel := agentCtx(r)
@@ -363,7 +379,16 @@ func (s *Server) termError(w http.ResponseWriter, r *http.Request, computer stri
 	case errors.Is(err, errNoComputer):
 		refuse(w, http.StatusUnprocessableEntity, "no_such_computer", err.Error()+". "+s.termPlaces(callerOf(r)))
 	case errors.Is(err, errNoTerm):
-		refuse(w, http.StatusUnprocessableEntity, "no_terminal", "no terminal opens at that computer (its Iridium is older, or it is Windows): only a command line run to its end, ir sh <computer> -- <command line>")
+		refuse(w, http.StatusUnprocessableEntity, "no_terminal", "no terminal opens at that computer (its Iridium is older): only a command line run to its end, ir sh <computer> -- <command line>")
+	case errors.Is(err, cmdline.ErrWindows):
+		name := s.termName(computer)
+		refuse(w, http.StatusUnprocessableEntity, "use_cmd_or_ps", fmt.Sprintf("%s is Windows: no sh, no terminals there. ir cmd %s -- <command line> runs it by cmd.exe, ir ps %s -- <command line> by PowerShell", name, name, name))
+	case errors.Is(err, cmdline.ErrNotWindows):
+		name := s.termName(computer)
+		refuse(w, http.StatusUnprocessableEntity, "use_sh", fmt.Sprintf("%s is not Windows (%s): ir cmd and ir ps are for Windows; ir sh %s -- <command line>", name, cmp.Or(s.systemOf(computer), "not known"), name))
+	case errors.Is(err, session.ErrNoPS):
+		name := s.termName(computer)
+		refuse(w, http.StatusUnprocessableEntity, "ps_unsupported", fmt.Sprintf("the Iridium at %s is older, from before ir ps: update it there. ir cmd %s -- <command line> runs by cmd.exe meanwhile", name, name))
 	case errors.Is(err, session.ErrOffline), errors.Is(err, wire.ErrOffline), errors.Is(err, errOffline):
 		refuse(w, http.StatusConflict, "offline", s.offlineText(computer))
 	case errors.Is(err, session.ErrNoShell), wire.IsCode(err, wire.CodeDenied):
@@ -380,6 +405,39 @@ func (s *Server) termError(w http.ResponseWriter, r *http.Request, computer stri
 	}
 }
 
+// hostOS is the system of this Iridium's own computer (tests play another).
+var hostOS = runtime.GOOS
+
+// systemOf is computer's system ("" this Iridium's own): as its hello says, else as it last said
+// ("" not known).
+func (s *Server) systemOf(computer string) string {
+	if computer == "" {
+		return hostOS
+	}
+	if s.Remote != nil {
+		if mc := s.Remote.Find(computer); mc != nil {
+			if hi, ok := mc.Hello(); ok && hi.OS != "" {
+				return hi.OS
+			}
+		}
+	}
+	if m := s.computerOf(computer); m != nil {
+		return m.OS
+	}
+	return ""
+}
+
+// termName is computer as ir sh takes it: host, or its name.
+func (s *Server) termName(computer string) string {
+	if computer == "" {
+		return "host"
+	}
+	if info, ok := s.gate().Endpoint(computer); ok && info.Name != "" {
+		return info.Name
+	}
+	return computer
+}
+
 // termPlaces says where c may run command lines, by the names ir sh takes: host, and each
 // computer that is its to use (one not connected, and one of Windows, said so).
 func (s *Server) termPlaces(c caller) string {
@@ -394,13 +452,17 @@ func (s *Server) termPlaces(c caller) string {
 		case !m.Online:
 			name += " (not connected)"
 		case m.OS == "windows":
-			name += " (Windows: cmd.exe, no terminals)"
+			name += " (Windows: ir cmd, ir ps)"
 		}
 		names = append(names, name)
 	}
 	slices.Sort(names)
 	if s.termsAt(c, "") == nil {
-		names = append([]string{"host"}, names...)
+		host := "host"
+		if hostOS == "windows" {
+			host += " (Windows: ir cmd, ir ps)"
+		}
+		names = append([]string{host}, names...)
 	}
 	if len(names) == 0 {
 		return "None is yours to use"
@@ -669,8 +731,8 @@ func (s *Server) termsSync(id string) {
 	}
 }
 
-// runPlain is a command line run where no terminal opens (Windows, an executor from before
-// terminals), the older way: to its end, its output as it wrote it. Not ended after req.Wait
+// runPlain is a command line run where no terminal opens (Windows: ir cmd, ir ps; an executor from
+// before terminals), the older way: to its end, its output as it wrote it. Not ended after req.Wait
 // seconds (0: term.Total), it is stopped: there is no terminal to leave it in.
 func (s *Server) runPlain(w http.ResponseWriter, r *http.Request, computer string, req api.TermRun) {
 	total := term.Total
@@ -683,9 +745,9 @@ func (s *Server) runPlain(w http.ResponseWriter, r *http.Request, computer strin
 	var run *remote.Run
 	var err error
 	if computer == "" {
-		st, err = s.m.HostShell(ctx, req.Line, req.Cwd)
+		st, err = s.m.HostShell(ctx, req.With, req.Line, req.Cwd)
 	} else {
-		st, run, err = s.m.MachineShell(ctx, computer, req.Line, req.Cwd, true)
+		st, run, err = s.m.MachineShell(ctx, computer, req.With, req.Line, req.Cwd, true)
 	}
 	if err != nil {
 		s.termError(w, r, computer, err)

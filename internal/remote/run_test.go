@@ -93,7 +93,7 @@ func TestRun(t *testing.T) {
 	}
 
 	// Its output, stdout and stderr apart, and its code; in the folder asked, else its home.
-	run, err := m.Run(ctx, "echo out; echo err >&2; printf 'é'; pwd; exit 3", r.state, nil)
+	run, err := m.Run(ctx, "", "echo out; echo err >&2; printf 'é'; pwd; exit 3", r.state, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -102,24 +102,24 @@ func TestRun(t *testing.T) {
 		t.Errorf("run: %q %q %+v", out, errs, last.Exit)
 	}
 	home, _ := os.UserHomeDir()
-	run, _ = m.Run(ctx, "pwd", "", nil)
+	run, _ = m.Run(ctx, "", "pwd", "", nil)
 	if out, _, _ := runAll(t, run); out != home+"\n" {
 		t.Errorf("in its home: %q", out)
 	}
 	// Not there: as a shell says.
-	run, _ = m.Run(ctx, "no-such-program-here", "", nil)
+	run, _ = m.Run(ctx, "", "no-such-program-here", "", nil)
 	if _, errs, last := runAll(t, run); last.Exit == nil || last.Exit.Code == nil || *last.Exit.Code != 127 || errs == "" {
 		t.Errorf("not there: %q %+v", errs, last.Exit)
 	}
 	// A folder that is not: it cannot start.
-	run, _ = m.Run(ctx, "true", filepath.Join(r.state, "none"), nil)
+	run, _ = m.Run(ctx, "", "true", filepath.Join(r.state, "none"), nil)
 	if _, _, last := runAll(t, run); last.Exit == nil || last.Exit.Error == "" || *last.Exit.Code != 127 {
 		t.Errorf("no folder: %+v", last.Exit)
 	}
 
 	// Stopped: TERM.
 	pidFile := filepath.Join(t.TempDir(), "pid")
-	run, err = m.Run(ctx, "echo $$ > "+pidFile+"; echo started; exec sleep 30", "", nil)
+	run, err = m.Run(ctx, "", "echo $$ > "+pidFile+"; echo started; exec sleep 30", "", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -133,7 +133,7 @@ func TestRun(t *testing.T) {
 
 	// The connection ends: the reader hears so, and the process there is ended.
 	os.Remove(pidFile)
-	run, err = m.Run(ctx, "echo $$ > "+pidFile+"; echo started; exec sleep 30", "", nil)
+	run, err = m.Run(ctx, "", "echo $$ > "+pidFile+"; echo started; exec sleep 30", "", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -159,7 +159,7 @@ func TestRunShellOff(t *testing.T) {
 	if !ok || hi.ShellOn() || hi.Shell == nil || hi.MachineID != self {
 		t.Fatalf("the hello: %+v", hi)
 	}
-	if _, err := m.Run(context.Background(), "id", "", nil); !wire.IsCode(err, wire.CodeDenied) {
+	if _, err := m.Run(context.Background(), "", "id", "", nil); !wire.IsCode(err, wire.CodeDenied) {
 		t.Errorf("run with shell off: %v", err)
 	}
 }
@@ -257,14 +257,14 @@ func TestExecMini(t *testing.T) {
 		t.Fatalf("the hello: %+v", hi)
 	}
 	ctx := context.Background()
-	run, err := m().Run(ctx, "echo out; echo err >&2; printf 'é'; exit 3", "", nil)
+	run, err := m().Run(ctx, "", "echo out; echo err >&2; printf 'é'; exit 3", "", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if out, errs, last := runAll(t, run); out != "out\né" || errs != "err\n" || last.Exit == nil || last.Exit.Code == nil || *last.Exit.Code != 3 {
 		t.Errorf("run: %q %q %+v", out, errs, last.Exit)
 	}
-	run, _ = m().Run(ctx, "echo started; exec sleep 30", "", nil)
+	run, _ = m().Run(ctx, "", "echo started; exec sleep 30", "", nil)
 	waitData(t, run, "started")
 	if err := run.Stop(ctx); err != nil {
 		t.Fatal(err)
@@ -273,7 +273,7 @@ func TestExecMini(t *testing.T) {
 		t.Errorf("stopped: %+v", last.Exit)
 	}
 	pidFile := filepath.Join(t.TempDir(), "pid")
-	run, _ = m().Run(ctx, "echo $$ > "+pidFile+"; echo started; exec sleep 30", "", nil)
+	run, _ = m().Run(ctx, "", "echo $$ > "+pidFile+"; echo started; exec sleep 30", "", nil)
 	waitData(t, run, "started")
 	pid := pidIn(t, pidFile)
 
