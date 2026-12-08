@@ -29,7 +29,7 @@ agent 读到的是屏幕上的字，不是字节：服务端把字节喂给一�
 
 命令在 `/bin/sh` 里跑。电脑名写错时，报错里列出调用者能用的电脑（没连上的、Windows 的注明）。
 
-**Windows**（kumo，2026-12-08）：开不了终端，也不用 `ir sh`。`ir cmd <电脑>[:目录] -- 命令` 交给 `cmd.exe /d /s /c`，`ir ps <电脑>[:目录] -- 命令` 交给 PowerShell，都是一次跑到结束、不能往里输入，`--wait` 是最多跑几秒（默认 100），到了就停。PowerShell 有 `pwsh` 用 `pwsh`，没有用自带的 `powershell.exe`，带 `-NoProfile -NonInteractive -ExecutionPolicy Bypass`，命令用 `-EncodedCommand`（UTF-16LE 的 base64）整条交过去，不经 cmd 的引号；前面加一句把输出设成 UTF-8。按电脑的系统认：`ir sh` 到 Windows 回 422 `use_cmd_or_ps`，`ir cmd`/`ir ps` 到别的系统（包括 Iridium 自己这台不是 Windows 时）回 422 `use_sh`，报错里写该用哪个。`ir ps` 到更早版本的 Windows 电脑（`caps` 里没有 `run.ps`，会把整条当 cmd 跑）回 422 `ps_unsupported`，叫人去更新那边；`ir cmd` 照旧能用。接口是 `POST internal/terms/run` 的 `with`：不给或 `sh`、`cmd`、`ps`。
+**Windows**（kumo，2026-12-08）：开不了终端，也不用 `ir sh`。`ir cmd <电脑>[:目录] -- 命令` 交给 `cmd.exe /d /s /c`，`ir ps <电脑>[:目录] -- 命令` 交给 PowerShell，都是一次跑到结束、不能往里输入，`--wait` 是最多跑几秒（默认 100），到了就停。PowerShell 有 `pwsh` 用 `pwsh`，没有用自带的 `powershell.exe`，带 `-NoProfile -NonInteractive -ExecutionPolicy Bypass`，命令转成 UTF-16LE 的 base64，用 `-Command` 里的一个脚本块整条交过去，不经 cmd 的引号（不用 `-EncodedCommand`：输出不是控制台时它把报错写成 CLIXML，5.1 加 `-OutputFormat Text` 也一样）；前面加一句把输出设成 UTF-8、pwsh 不带颜色，后面加一句：最后一条失败时退出码取那个程序自己的，没有就是 1。一行最多 11800 字（UTF-16 计）。按电脑的系统认：`ir sh` 到 Windows 回 422 `use_cmd_or_ps`，`ir cmd`/`ir ps` 到别的系统（包括 Iridium 自己这台不是 Windows 时）回 422 `use_sh`，报错里写该用哪个。`ir ps` 到更早版本的 Windows 电脑（`caps` 里没有 `run.ps`，会把整条当 cmd 跑）回 422 `ps_unsupported`，叫人去更新那边；`ir cmd` 照旧能用。接口是 `POST internal/terms/run` 的 `with`：不给或 `sh`、`cmd`、`ps`。
 
 调用的人中途走了（工具超时被杀），刚开的那条命令一并停掉：没人知道它的编号。
 

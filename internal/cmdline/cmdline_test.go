@@ -16,21 +16,25 @@ func TestWindows(t *testing.T) {
 	}
 	ps := `Get-ChildItem "C:\Program Files" | % { $_.Name + ' 中文 😀' }; exit 3`
 	got := Windows(PS, ps, `C:\Program Files\PowerShell\7\pwsh.exe`)
-	want := []string{`C:\Program Files\PowerShell\7\pwsh.exe`, "-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-OutputFormat", "Text", "-EncodedCommand"}
+	want := []string{`C:\Program Files\PowerShell\7\pwsh.exe`, "-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-OutputFormat", "Text", "-Command"}
 	if len(got) != len(want)+1 || !slices.Equal(got[:len(want)], want) {
 		t.Fatalf("ps: %q", got)
 	}
-	// Nothing to quote: base64 alone.
-	if strings.ContainsAny(got[len(want)], ` "'&|`) {
-		t.Errorf("encoded: %q", got[len(want)])
+	// Nothing Go or Windows would quote: no space, no ".
+	if strings.ContainsAny(got[len(want)], " \t\"") {
+		t.Errorf("quoted on the way: %q", got[len(want)])
 	}
-	script, err := Decode(got[len(want)])
-	if err != nil || script != prelude+ps || !strings.HasSuffix(script, "\n"+ps) {
+	script, err := Unwrap(got[len(want)])
+	if err != nil || script != prelude+ps+coda || !strings.Contains(script, "\n"+ps+"\n") {
 		t.Errorf("round trip: %q %v", script, err)
 	}
+	// The coda on a line of its own: a line ending in a comment does not swallow it.
+	if s := Script("Get-Item nope # why"); !strings.HasSuffix(s, "# why\nif(-not $?){if($LASTEXITCODE){exit $LASTEXITCODE};exit 1}") {
+		t.Errorf("coda: %q", s)
+	}
 	// UTF-16LE: "tr", the prelude's start, is 74 00 72 00.
-	if !strings.HasPrefix(Encode(""), "dABy") {
-		t.Errorf("not UTF-16LE: %q", Encode("")[:8])
+	if !strings.HasPrefix(Encode(prelude), "dABy") {
+		t.Errorf("not UTF-16LE: %q", Encode(prelude)[:8])
 	}
 }
 

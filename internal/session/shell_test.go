@@ -113,10 +113,10 @@ func TestShellArgv(t *testing.T) {
 		}
 	}
 	got := shellArgv("windows", cmdline.PS, "Get-Date", false)
-	if got[0] != "powershell.exe" || got[len(got)-2] != "-EncodedCommand" {
+	if got[0] != "powershell.exe" || got[len(got)-2] != "-Command" {
 		t.Fatalf("windows ps: %q", got)
 	}
-	if script, err := cmdline.Decode(got[len(got)-1]); err != nil || !strings.HasSuffix(script, "\nGet-Date") {
+	if script, err := cmdline.Unwrap(got[len(got)-1]); err != nil || !strings.Contains(script, "\nGet-Date\n") {
 		t.Errorf("windows ps runs %q %v", script, err)
 	}
 }

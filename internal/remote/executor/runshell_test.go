@@ -34,10 +34,10 @@ func TestRunShell(t *testing.T) {
 		t.Error("windows ran sh")
 	}
 	got, err := runShell("windows", cmdline.PS, "Get-Date", []string{"PATH=" + t.TempDir()})
-	if err != nil || got[0] != "powershell.exe" || got[len(got)-2] != "-EncodedCommand" {
+	if err != nil || got[0] != "powershell.exe" || got[len(got)-2] != "-Command" {
 		t.Fatalf("windows ps: %q %v", got, err)
 	}
-	if script, _ := cmdline.Decode(got[len(got)-1]); !strings.HasSuffix(script, "\nGet-Date") {
+	if script, _ := cmdline.Unwrap(got[len(got)-1]); !strings.Contains(script, "\nGet-Date\n") {
 		t.Errorf("windows ps runs %q", script)
 	}
 	dir := t.TempDir()

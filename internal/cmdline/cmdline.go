@@ -6,6 +6,7 @@ package cmdline
 import (
 	"encoding/base64"
 	"errors"
+	"strings"
 	"unicode/utf16"
 )
 
@@ -44,11 +45,13 @@ func Fits(goos, with string) error {
 }
 
 // Windows is the argv that runs line on Windows: by PowerShell (ps; ps names the program, pwsh or
-// powershell.exe), else by cmd.exe. -OutputFormat Text: an encoded command whose stderr is not a
-// console writes its errors as CLIXML otherwise.
+// powershell.exe), else by cmd.exe. PowerShell's: -Command, a script block made of the script
+// (Script) as base64, not -EncodedCommand: with its stderr not a console, an encoded command
+// writes its errors as CLIXML, and Windows PowerShell 5.1 does so even with -OutputFormat Text
+// (otae-1204 on #137, both tried). Nothing in it is quoted by anyone on the way: no space, no ".
 func Windows(with, line, ps string) []string {
 	if with == PS {
-		return []string{ps, "-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-OutputFormat", "Text", "-EncodedCommand", Encode(line)}
+		return []string{ps, "-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-OutputFormat", "Text", "-Command", Command(line)}
 	}
 	return []string{"cmd.exe", "/d", "/s", "/c", line}
 }
@@ -65,10 +68,10 @@ func CmdExeLine(argv []string) (string, bool) {
 }
 
 // The longest line with runs, in UTF-16 units as Windows counts: cmd.exe's own limit; PowerShell's
-// line, encoded (cmdline.Encode, after the prelude), under Windows' 32767 for a command line.
+// line, encoded (Command: the script as base64), under Windows' 32767 for a command line.
 const (
 	MostCmd = 8191
-	MostPS  = 12000
+	MostPS  = 11800
 )
 
 // TooLong is the most a line may be when line is longer than with takes on Windows, else 0; n is
@@ -87,14 +90,29 @@ func TooLong(with, line string) (n, most int) {
 
 // prelude goes before a PowerShell line: what it writes is UTF-8 (to its pipes, and what it pipes
 // to a program), as everything read from a computer is taken to be; no progress bars, which come
-// out as CLIXML when nobody watches.
+// out as CLIXML when nobody watches; pwsh's output plain, no ANSI colours ($PSStyle, 7.2 on).
 const prelude = "try{[Console]::OutputEncoding=New-Object Text.UTF8Encoding $false}catch{};" +
-	"$OutputEncoding=New-Object Text.UTF8Encoding $false;$ProgressPreference='SilentlyContinue'\n"
+	"$OutputEncoding=New-Object Text.UTF8Encoding $false;$ProgressPreference='SilentlyContinue';" +
+	"if($PSStyle){$PSStyle.OutputRendering='PlainText'}\n"
 
-// Encode is line as PowerShell's -EncodedCommand takes it, after the prelude: base64 of UTF-16LE.
-// Nothing in it is quoted by anyone on the way.
-func Encode(line string) string {
-	u := utf16.Encode([]rune(prelude + line))
+// coda goes after a PowerShell line, on a line of its own (a # comment ending the line ends
+// there): the line's last command failed, the run's exit code is a program's own (cmd /c exit 5:
+// 5), else 1. PowerShell's own is 1 whatever the program's. In the script, not after the block:
+// $? read after & { } is always true.
+const coda = "\nif(-not $?){if($LASTEXITCODE){exit $LASTEXITCODE};exit 1}"
+
+// Script is what PowerShell runs for line: the prelude, the line, the coda.
+func Script(line string) string { return prelude + line + coda }
+
+// Command is -Command's argument for line: a script block made of Script(line), carried as
+// Encode's base64. A space or " in it would be quoted on the way; there is none.
+func Command(line string) string {
+	return "&([ScriptBlock]::Create([Text.Encoding]::Unicode.GetString([Convert]::FromBase64String('" + Encode(Script(line)) + "'))))"
+}
+
+// Encode is s as base64 of UTF-16LE (as -EncodedCommand takes a script).
+func Encode(s string) string {
+	u := utf16.Encode([]rune(s))
 	b := make([]byte, 2*len(u))
 	for i, c := range u {
 		b[2*i], b[2*i+1] = byte(c), byte(c>>8)
@@ -102,7 +120,16 @@ func Encode(line string) string {
 	return base64.StdEncoding.EncodeToString(b)
 }
 
-// Decode is Encode undone: the script PowerShell runs (the prelude and the line).
+// Unwrap is Command undone: the script PowerShell runs.
+func Unwrap(command string) (string, error) {
+	_, b64, ok := strings.Cut(command, "('")
+	if b64, _, ok2 := strings.Cut(b64, "')"); ok && ok2 {
+		return Decode(b64)
+	}
+	return "", errors.New("not a cmdline.Command")
+}
+
+// Decode is Encode undone.
 func Decode(s string) (string, error) {
 	b, err := base64.StdEncoding.DecodeString(s)
 	if err != nil {

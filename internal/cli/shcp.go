@@ -61,8 +61,8 @@ const winUsage = `usage: ir %[1]s <computer>[:<dir>] [--wait <seconds>] [--] <co
 var (
 	cmdUsage = fmt.Sprintf(winUsage, "cmd", "cmd.exe", `As cmd.exe /d /s /c "<command line>": cmd's quoting and %VAR%.`, "ps", "PowerShell")
 	psUsage  = fmt.Sprintf(winUsage, "ps", "PowerShell", `pwsh where it is on the PATH, else Windows PowerShell; no profile, given the line whole
-  (-EncodedCommand: no cmd.exe quoting on the way); its output UTF-8. Exit code: exit <n>, else 0,
-  or 1 when the last command failed.`, "cmd", "cmd.exe")
+  (as base64: no cmd.exe quoting on the way); its output UTF-8 and plain, its errors text. Exit
+  code: exit <n>, else 0, or when the last command failed, that program's own code, else 1.`, "cmd", "cmd.exe")
 )
 
 const cpUsage = `usage: ir cp <from>... <to>

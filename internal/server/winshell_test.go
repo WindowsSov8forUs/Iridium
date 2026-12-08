@@ -77,8 +77,8 @@ func TestTermRunShells(t *testing.T) {
 	ran(api.TermRun{Computer: "win", Line: "Get-Date", With: "ps"}, `"powershell.exe"`)
 	// Past Windows' limit on a command line: refused, said how long.
 	refused(api.TermRun{Computer: "win", Line: strings.Repeat("x", 8192), With: "cmd"}, 422, "line_too_long", "the command line is 8192 characters: ir cmd takes at most 8191")
-	refused(api.TermRun{Computer: "win", Line: strings.Repeat("x", 12001), With: "ps"}, 422, "line_too_long", "ir ps takes at most 12000")
-	ran(api.TermRun{Computer: "win", Line: strings.Repeat("x", 12000), With: "ps"}, `"powershell.exe"`)
+	refused(api.TermRun{Computer: "win", Line: strings.Repeat("x", 11801), With: "ps"}, 422, "line_too_long", "ir ps takes at most 11800")
+	ran(api.TermRun{Computer: "win", Line: strings.Repeat("x", 11800), With: "ps"}, `"powershell.exe"`)
 	// One from before ir ps: cmd as it always ran, ps refused.
 	ran(api.TermRun{Computer: "oldwin", Line: "dir", With: "cmd"}, `"cmd.exe"`)
 	refused(api.TermRun{Computer: "oldwin", Line: "Get-Date", With: "ps"}, 422, "ps_unsupported", "the Iridium at oldwin is older")
