@@ -94,12 +94,13 @@ func TestQueueRoutes(t *testing.T) {
 		t.Fatalf("the command: %d %+v", code, cmd)
 	}
 	// Another channel it is in: what is said there joins the turn at work for the first (kumo,
-	// 2026-12-07); only the command waits.
+	// 2026-12-07); only the command waits. LATER: the fake agent keeps it for after its turn, so
+	// HOLD's turn goes on (one taken into it would end it 50ms on) while the queue is looked at.
 	other, _ := createAt(p.t, pageClient(p.s), p.base, api.NewSession{Cwd: p.work})
 	if code := p.do("POST", "/v1/internal/channels/"+other+"/members", api.NewMember{Session: id}, nil); code != 200 {
 		t.Fatalf("joined: %d", code)
 	}
-	code, later := sendAt(p.t, pageClient(p.s), p.base, other, api.Send{Text: "@" + nick + " later"})
+	code, later := sendAt(p.t, pageClient(p.s), p.base, other, api.Send{Text: "@" + nick + " later LATER"})
 	if code != 200 || later.Queued || later.Seq == 0 {
 		t.Fatalf("queued: %d %+v", code, later)
 	}
