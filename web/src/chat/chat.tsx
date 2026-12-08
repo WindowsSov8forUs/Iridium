@@ -15,11 +15,12 @@ import { LinkDot } from "../link";
 import { back as goBack, go, openChat, openUsage } from "../route";
 import { openRoles } from "../rolesopen";
 import { allReadItem, MenuItems, Rename, sessionActions, sessionTags, SideKey } from "../sidebar";
+import { PhoneIrKey } from "../irkey";
 import { useList, useSession } from "../store";
 import { isFar } from "../node";
 import { useNodeRow } from "../noderows";
 import { jeb } from "../fun";
-import { agentName, Bars, cn, IrMark, lampOf, LogoLamp, PopSurface, sessionStatusText, Tip, titleOf, untitled, MenuPortal } from "../ui";
+import { agentName, Bars, cn, lampOf, LogoLamp, PopSurface, sessionStatusText, Tip, titleOf, untitled, MenuPortal } from "../ui";
 import { VoiceDock } from "../voice/dock";
 import { openGame } from "../game/open";
 import { ChannelCard } from "./channel/channelcard";
@@ -139,11 +140,8 @@ const Bar = memo(function Bar({ s, onSheet, onMe, onSide, onBack, recordOnly }: 
           )}
           {s && (
             <>
-              {onSheet && !onBack && (
-                <button type="button" aria-label={t("nav.sidebar")} onClick={onSheet} className={cn("g-press -m-2 grid place-items-center rounded-md p-2 hover:g-picked", late)}>
-                  <IrMark size={18} className="text-ink" />
-                </button>
-              )}
+              {/* A phone's [Ir]: home, as 返回首页 (kumo, 2026-12-08; irkey.tsx). */}
+              {onSheet && !onBack && <PhoneIrKey home={false} className={cn("-m-2 grid place-items-center p-2", late)} />}
               {/* A computer's with the sidebar shut (kumo, 2026-11-26): [Ir] as on a phone, where the
                   sidebar's head has it (both 16px in, a 48px strip), so it stays put as it is pressed. */}
               {!onSheet && !onBack && onSide && <SideKey label={t("nav.unshut")} onClick={onSide} />}

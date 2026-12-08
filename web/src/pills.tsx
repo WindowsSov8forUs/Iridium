@@ -4,9 +4,9 @@ import { cn, Tip } from "./ui";
 
 /** A small switch: words, or marks with their names as tips, the one chosen on a lighter pill
  *  inside a soft one. */
-export function Pills<T extends string>({ label, value, onChange, options }: { label: string; value: T; onChange: (v: T) => void; options: { value: T; label: string; icon?: ReactNode }[] }) {
+export function Pills<T extends string>({ label, value, onChange, options, wrap }: { label: string; value: T; onChange: (v: T) => void; options: { value: T; label: string; icon?: ReactNode }[]; wrap?: boolean }) {
   return (
-    <div role="radiogroup" aria-label={label} className="flex shrink-0 rounded-full p-0.5">
+    <div role="radiogroup" aria-label={label} className={cn("flex rounded-full p-0.5", wrap ? "min-w-0 flex-wrap justify-end gap-y-0.5" : "shrink-0")}>
       {options.map((o) => {
         const key = (
           <button

@@ -169,7 +169,7 @@ export function AddComputer({ onBack }: { onBack?: () => void }) {
   );
   if (!onBack) return <div className="flex flex-col gap-5 px-2 pt-1 pb-2">{body}</div>;
   return (
-    <Page title={t("apps.addComputer")} onBack={onBack} backLabel={t("settings.terminals")}>
+    <Page title={t("apps.addComputer")} onBack={onBack} backLabel={t("manage.computers")}>
       {body}
     </Page>
   );
@@ -177,15 +177,9 @@ export function AddComputer({ onBack }: { onBack?: () => void }) {
 
 /** A command on one line, scrolled to its end: where the lines differ (the flags, the address). */
 function Line({ text, lang }: { text: string; lang: string }) {
-  const box = useRef<HTMLPreElement>(null);
-  useEffect(() => {
-    if (box.current) box.current.scrollLeft = box.current.scrollWidth;
-  }, [text]);
+  // The whole line, wrapped where it does not fit (kumo, 2026-12-08: only its tail was in sight).
   return (
-    <pre
-      ref={box}
-      className="no-bar m-0 overflow-x-auto shadow-[inset_1px_0_0_var(--edge)] px-3 py-2 text-[length:calc(13px*var(--s))] whitespace-pre"
-    >
+    <pre className="m-0 shadow-[inset_1px_0_0_var(--edge)] px-3 py-2 text-[length:calc(13px*var(--s))] break-all whitespace-pre-wrap">
       <code>
         <Code text={text} lang={lang} />
       </code>
@@ -193,7 +187,7 @@ function Line({ text, lang }: { text: string; lang: string }) {
   );
 }
 
-/** A page of 应用管理: its header (back, title, its key) and its scrolling body. */
+/** A page of 设置: its header (back, title, its key) and its scrolling body. */
 function Page({
   title,
   onBack,

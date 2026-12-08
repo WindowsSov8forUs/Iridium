@@ -210,6 +210,59 @@ describe("bodies (kumo, 2026-12-08: 一定要跳过对面的人 … 扔下去一
   });
 });
 
+describe("a crowd (kumo, 2026-12-08: 来回横跳卡住了)", () => {
+  // Faces bunched up on the line: on the flat, a slope and hills, mid-line and at either end;
+  // three, and eight. Each pair starts within 1.2 faces (or, harder, already in each other).
+  const lines = { flat: () => 150, slope: (x: number) => 260 - 0.35 * x, hills: line(0) };
+  const cases: [keyof typeof lines, number, "mid" | "left" | "right", "close" | "in"][] = [];
+  for (const ln of Object.keys(lines) as (keyof typeof lines)[]) {
+    for (const where of ["mid", "left", "right"] as const) cases.push([ln, 3, where, "close"]);
+    cases.push([ln, 8, "mid", "close"], [ln, 8, "mid", "in"], [ln, 3, "mid", "in"]);
+  }
+  it.each(cases)("on %s, %i at %s (%s): apart within 3 s, none hopping to and fro, nothing broken", (ln, n, where, how) => {
+    for (let sd = 0; sd < 6; sd++) {
+      const g = lines[ln], sc = scene(people(n), 0, { g }), rnd = seeded(100 + sd), wd = makeWorld(seeded(sd));
+      wd.fightAt = Infinity;
+      run(wd, sc, 1.5);
+      wd.goAt = Infinity;
+      const c = where === "mid" ? 400 : where === "left" ? 95 : 705;
+      wd.ws.forEach((s, i) => {
+        s.x = c + (i - (n - 1) / 2) * SIZE * (how === "close" ? 1 + 0.15 * rnd() : 0.5 + 0.6 * rnd());
+        s.dir = rnd() < 0.5 ? 1 : -1;
+        s.v = s.dir * 30;
+        s.y = g(s.x);
+      });
+      const starts = new Map<string, number[]>(), was = new Map<string, Kind>();
+      let apartAt = -1, worstOverlap = 0;
+      for (let f = 0; f < 60 * 8; f++) {
+        tick(wd, sc, DT);
+        let close = false;
+        for (const s of wd.ws) {
+          expect(s.y).toBeLessThanOrEqual(g(s.x) + 1e-6);
+          const k = s.act.k;
+          // A hop: off its feet, over another or knocked (one over another knocked down is one).
+          if ((k === "vault" || k === "knocked") && GROUND.has(was.get(s.w.key) ?? "walk")) starts.set(s.w.key, [...(starts.get(s.w.key) ?? []), f]);
+          was.set(s.w.key, k);
+          for (const o of wd.ws) {
+            if (o === s) continue;
+            const d = Math.hypot(o.x - s.x, o.y - s.y);
+            if (d < SIZE * 1.2) close = true;
+            if (apartAt >= 0 && GROUND.has(k) && GROUND.has(o.act.k) && wd.t - s.hit > 250 && wd.t - o.hit > 250) worstOverlap = Math.max(worstOverlap, SIZE - d);
+          }
+        }
+        if (!close && apartAt < 0) apartAt = f;
+      }
+      const where_ = `${ln} ${n} ${where} ${how} seed ${sd}`;
+      expect(apartAt, where_).toBeGreaterThanOrEqual(0);
+      expect(apartAt, where_).toBeLessThan(60 * 3);
+      // No more than three hops in any 5 s for any one.
+      for (const fs of starts.values()) for (const f0 of fs) expect(fs.filter((f) => f >= f0 && f < f0 + 300).length, where_).toBeLessThanOrEqual(3);
+      // Once apart, never in each other again on the line.
+      expect(worstOverlap, where_).toBeLessThanOrEqual(3);
+    }
+  });
+});
+
 describe("a fight", () => {
   it("is over when the leaper is taken in hand; the other's guard runs out, and it walks on", () => {
     const wd = makeWorld(seeded(5)), sc = scene(people(3), 0, { a: 250, b: 520 });

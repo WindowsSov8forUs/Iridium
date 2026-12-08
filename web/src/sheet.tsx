@@ -1,8 +1,9 @@
 // The sidebar on a phone (the user, 2026-11-06): a sheet from the window's foot, half its height,
 // over the composer, which stays where it is, covered (it sinks only if taller than the sheet; the
 // user, 2026-11-06). Nothing dims: the chat above is seen and scrolls as ever, and a tap on it puts
-// the sheet away, as picking a session does. The chat bar's Ir or ⋯ menu brings it out, the Ir
-// pressed again puts it away; Esc does too. No swipe brings it or puts it away (kumo, 2026-11-25).
+// the sheet away, as picking a session does. The home bar's Ir, the home's list key or a ⋯ menu
+// brings it out, the Ir pressed again puts it away; Esc does too; a swipe up on a composer or the
+// home's foot brings it (PULL). A chat bar's Ir goes home (irkey.tsx; kumo, 2026-12-08).
 // With no chat open it stays out, the whole window. While searching it stands taller, for the
 // keyboard. Its head, the row of its keys (no grip drawn, kumo 2026-11-25), dragged up or down sizes it at
 // once, no hold first, from LOW up to the chat's top bar, what it holds scrolling, with no bar; it

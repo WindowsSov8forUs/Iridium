@@ -22,13 +22,13 @@ import (
 // one with no window. It changes the settings the runtime follows (internal/desktop, the same the
 // app's page changes) and reads what the runtime says of each join; the joining is the runtime's.
 
-const computerUsage = `  iridium computer join <address> [--name <name>] [--roots a,b] [--no-shell] [--proxy]
+const computerUsage = `  ir computer join <address> [--name <name>] [--roots a,b] [--no-shell] [--proxy]
                                    this computer as a computer of that Iridium (its files and
                                    command lines there): a person there allows it by the code
                                    shown; --name: its name there (default: the host name);
                                    --proxy: its updates through that Iridium, not GitHub
-  iridium computer ls              the Iridiums joined: this computer's name, state, terms at each
-  iridium computer leave <address> not joined there any more
+  ir computer ls                   the Iridiums joined: this computer's name, state, terms at each
+  ir computer leave <address>      not joined there any more
 `
 
 // computerCmd is iridium computer: join, ls, leave; or the line a person's own page gives
@@ -74,7 +74,7 @@ var (
 	joinSettle, joinPoll, joinLimit = 3 * time.Second, 500 * time.Millisecond, 10 * time.Minute
 )
 
-// computerJoin is iridium computer join: the join put in the settings under the terms given (its
+// computerJoin is ir computer join: the join put in the settings under the terms given (its
 // name there only when given), paired by a card there unless paired already; the runtime started
 // if it is not; then its outcome: connected, the code to compare there while it waits, or
 // declined, or the name refused there (exit 1).
@@ -97,14 +97,14 @@ func computerJoin(args []string, stdout, stderr io.Writer) int {
 	if *name != "" {
 		n, err := gate.NormalizeName(*name)
 		if err != nil {
-			fmt.Fprintf(stderr, "iridium computer join: 名字 %q 不能用（%v）\n", *name, err)
+			fmt.Fprintf(stderr, "ir computer join: 名字 %q 不能用（%v）\n", *name, err)
 			return 2
 		}
 		*name = n
 	}
 	t, err := desktop.ParseTerms(pos, *name, *roots, *noShell)
 	if err != nil {
-		fmt.Fprintf(stderr, "iridium computer join: %v\n", err)
+		fmt.Fprintf(stderr, "ir computer join: %v\n", err)
 		return 2
 	}
 	set := map[string]bool{}
@@ -164,10 +164,10 @@ func waitJoin(ctx context.Context, a string, stdout, stderr io.Writer) int {
 			fmt.Fprintf(stdout, "已连接 %s，名字 %s\n", a, st.Name)
 			return 0
 		case st.Status == join.ErrNameTaken.Error():
-			fmt.Fprintf(stderr, "名字 %s 在 %s 已被占用：换一个，iridium computer join %s --name <名字>\n", st.Name, a, a)
+			fmt.Fprintf(stderr, "名字 %s 在 %s 已被占用：换一个，ir computer join %s --name <名字>\n", st.Name, a, a)
 			return 1
 		case strings.HasPrefix(st.Status, join.ErrBadName.Error()):
-			fmt.Fprintf(stderr, "%s：%s，iridium computer join %s --name <名字>\n", st.Status, st.Name, a)
+			fmt.Fprintf(stderr, "%s：%s，ir computer join %s --name <名字>\n", st.Status, st.Name, a)
 			return 1
 		case st.Status == join.ErrDenied.Error():
 			fmt.Fprintf(stderr, "%s 拒绝了配对\n", a)
@@ -176,7 +176,7 @@ func waitJoin(ctx context.Context, a string, stdout, stderr io.Writer) int {
 			tell(st.Status) // 配对码 1234：在 … 的网页上核对后允许; 无法配对 …
 		}
 		if time.Now().After(end) {
-			fmt.Fprintln(stdout, "等待中（iridium computer ls）")
+			fmt.Fprintln(stdout, "等待中（ir computer ls）")
 			return 0
 		}
 		if !pause(ctx, joinPoll) {
@@ -198,7 +198,7 @@ func pause(ctx context.Context, d time.Duration) bool {
 func computerLs(stdout io.Writer) int {
 	all, running := desktop.JoinStates()
 	if len(all) == 0 {
-		fmt.Fprintln(stdout, "未接入（iridium computer join <地址>）")
+		fmt.Fprintln(stdout, "未接入（ir computer join <地址>）")
 		return 0
 	}
 	tw := tabwriter.NewWriter(stdout, 0, 0, 2, ' ', 0)
@@ -270,7 +270,7 @@ func computerCode(args []string) int {
 		return 2
 	}
 	if len(pos) != 2 {
-		fmt.Fprintln(os.Stderr, "ir computer: 这一行从网页上复制：设置 › 电脑 › 添加电脑，或设置 › 自己的名字 › 添加电脑（或 iridium computer join <地址>）")
+		fmt.Fprintln(os.Stderr, "ir computer: 这一行从网页上复制：设置 › 电脑 › 添加电脑，或设置 › 自己的名字 › 添加电脑（或 ir computer join <地址>）")
 		return 2
 	}
 	t, err := desktop.ParseTerms(pos[:1], "", "", false)

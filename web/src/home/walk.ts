@@ -16,10 +16,13 @@
 // speeds up and turns round smoothly, and never stops dead but when it is stomped.
 //
 // They are bodies to each other, circles a face wide (kumo, 2026-12-08: 一定要跳过对面的人，不然就会被
-// 挤到；扔下去一定会撞到他，然后根据加速还会被弹走): one walking hops over one in its way, on at its
-// pace (vault); one flying bounces off another with the blow shared along the line between them,
-// one hit hard knocked off with a small hop (knocked), one let fall softly sliding off a head; one
-// held shoves aside those it is dragged into. A leap ending on a head is a fight's stomp, not this.
+// 挤到；扔下去一定会撞到他，然后根据加速还会被弹走): one walking hops over one coming at it, on at
+// its pace, down on clear ground (vault), and follows one going its way; one flying bounces off
+// another with the blow shared along the line between them, one hit hard by a throw knocked off
+// with a small hop (knocked), one let fall softly sliding off a head; one held shoves aside those
+// it is dragged into. A leap ending on a head is a fight's stomp, not this. Two on the line that
+// touch are bumped apart there, never by hops, and a crowd comes apart within moments, never
+// hopping or turning to and fro (kumo, 2026-12-08: 来回横跳卡住了; TURN_GAP, HOP_GAP, KNOCK_GAP).
 import type { Agent } from "../api/types.gen";
 
 /** One who may walk: a face (an agent's session, or a picture), the picture it is (pic: two with
@@ -42,6 +45,10 @@ const PACE = 38;
 /** The least pace a walker goes at on its way (px/s), slowed as it may be; slower (SLOWEST) in a
  *  hop or on guard. Only turning round passes through none. */
 const LEAST = 12, SLOWEST = 8;
+/** A crowd never ping-pongs (kumo, 2026-12-08: 来回横跳卡住了): one turned round from another does
+ *  not turn so again for TURN_GAP, one that hopped over another does not hop again for HOP_GAP, one
+ *  knocked off its feet is not knocked again for KNOCK_GAP (ms). */
+const TURN_GAP = 2000, HOP_GAP = 1500, KNOCK_GAP = 700;
 
 /** How a fight's target meets the leap: not at all (stomped), crouched (the leap bounces off),
  *  a step aside (the leap lands on the ground), a hop up to meet it (the leaper is knocked back). */
@@ -84,6 +91,10 @@ export const cuts = (now: Kind, next: Kind) => RANK[next] > RANK[now];
 export const GROUND = new Set<Kind>(["walk", "in", "out", "hop", "land", "guard"]);
 /** In the way of one walking (hopped over), and eased apart when too close. */
 const SOLID = new Set<Kind>(["walk", "in", "out", "hop", "land", "guard"]);
+/** In the air, not by its own hop. */
+const AIR = new Set<Kind>(["knocked", "thrown", "held"]);
+/** Those bumped apart on the line (not one on guard: a fight's script). */
+const BUMP = new Set<Kind>(["walk", "in", "out", "hop", "land"]);
 /** A body the ones flying or held run into (kumo, 2026-12-08: 扔下去一定会撞到他): all but those in
  *  a fight's script (a leap ends on a head as a stomp) and one stomped; one dropping back in is
  *  run into, not moved. */
@@ -102,8 +113,14 @@ export type State = {
   /** On the line: its pace along it (px/s, + to the right), eased, never stepped. */
   v: number;
   dir: 1 | -1;
-  /** When it last turned back from one in its way (ms). */
+  /** When it last turned back from one in its way (ms): not again within TURN_GAP. */
   turned: number;
+  /** When it last hopped over one (ms): not again within HOP_GAP. */
+  vaulted: number;
+  /** When it was last knocked off its feet by another (ms): not again within KNOCK_GAP. */
+  knockedAt: number;
+  /** Pressed aside by one come down on it (px/s, + right), fading: taken as a push. */
+  shove: number;
   speed: number;
   act: Act;
   /** Height above the line, springing back to it (the ground moving under it, a lift let go). */
@@ -184,7 +201,7 @@ function make(w: Walker, x: number, y: number, dir: 1 | -1, act: Act, rnd: () =>
   const speed = 0.6 + rnd() * 0.5;
   // Already on its way.
   const v = dir * speed * (act.k === "in" ? 42 : PACE);
-  return { w, x, y, vx: v, vy: 0, v, dir, turned: -1e9, speed, act, up: 0, upV: 0, lastTurn: -1e9, born, hit: -1e9, sx: 1, sy: 1, rot: 0, op: 1, spark: -1 };
+  return { w, x, y, vx: v, vy: 0, v, dir, turned: -1e9, vaulted: -1e9, knockedAt: -1e9, shove: 0, speed, act, up: 0, upV: 0, lastTurn: -1e9, born, hit: -1e9, sx: 1, sy: 1, rot: 0, op: 1, spark: -1 };
 }
 
 /** Hands a walker to its next act (an act's own end, or a defined turn). One on the line keeps its
@@ -262,7 +279,10 @@ export function tick(wd: World, sc: Scene, dt: number) {
 function stepOnce(wd: World, sc: Scene, dt: number) {
   direct(wd, sc);
   const push = pushes(wd);
-  for (const s of wd.ws) move(wd, s, sc, dt, push.get(s) ?? 0);
+  for (const s of wd.ws) {
+    move(wd, s, sc, dt, push.get(s) ?? 0);
+    s.shove = Math.abs(s.shove) < 2 ? 0 : s.shove * Math.exp(-dt / 0.25);
+  }
   bumps(wd, sc);
   // Gone past the edge: off the line.
   const wide = sc.w;
@@ -425,9 +445,11 @@ function start(wd: World, sc: Scene): boolean {
   return true;
 }
 
-/** Two on their way that still came into each other (one landed just in front of another, a hop
- *  met one turning): never left inside each other, never put apart at a stroke: one hopping
- *  falls on as one knocked (and bounces off as a body), two on the line hop apart, a small squeeze. */
+/** One hopping over that still came into another (one walked in under its landing): it falls on
+ *  as one knocked (and slides off as a body), never left inside it. Two on the line that touch
+ *  coming together (one came down just in front of another, faster than it could stop): a bump,
+ *  each a small squash and a step away from the other at once (a walker turns from it), then eased
+ *  apart by their paces (pushes); never sent hopping. */
 function bumps(wd: World, sc: Scene) {
   const on = wd.ws.filter((s) => (SOLID.has(s.act.k) || s.act.k === "vault") && s.op > 0.3);
   for (const p of on)
@@ -435,15 +457,23 @@ function bumps(wd: World, sc: Scene) {
       if (p === q || p.w.key > q.w.key || !SOLID.has(p.act.k) && p.act.k !== "vault" || !SOLID.has(q.act.k) && q.act.k !== "vault") continue;
       const c = contact(p, q);
       if (!c || c[2] < 0.5) continue;
+      if (BUMP.has(p.act.k) && BUMP.has(q.act.k)) {
+        const w = Math.sign(q.x - p.x) || 1, closing = (p.v - q.v) * w > 0;
+        // (Only coming together: once bumped they part, so it is never bumped again by this.)
+        if (!closing) continue;
+        for (const [s, side] of [[p, -w], [q, w]] as const) {
+          s.hit = wd.t;
+          s.v = side * Math.max(LEAST + 6, Math.abs(s.v) * 0.3);
+          if (s.act.k !== "in" && s.act.k !== "out") ((s.dir = side as 1 | -1), (s.turned = wd.t), (s.with = undefined));
+        }
+        continue;
+      }
       for (const [s, o, way] of [[p, q, -1], [q, p, 1]] as const) {
         const side = (Math.sign(o.x - s.x) || way) * -1;
-        if (s.act.k === "vault") {
-          s.vx = s.act.v0;
-          s.vy = -60;
-        } else if (q.act.k !== "vault" && p.act.k !== "vault") {
-          s.vx = side * Math.max(60, Math.abs(s.v) * 0.6);
-          s.vy = -110;
-        } else continue;
+        if (s.act.k !== "vault") continue;
+        if (GROUND.has(o.act.k)) o.shove = -side * 70;
+        s.vx = s.act.v0 + side * 40;
+        s.vy = -60;
         s.hit = wd.t;
         const vx = s.vx, vy = s.vy;
         if (cut(s, { k: "knocked", t0: wd.t }, sc.g)) ((s.vx = vx), (s.vy = vy));
@@ -456,6 +486,7 @@ function bumps(wd: World, sc: Scene) {
 function pushes(wd: World): Map<State, number> {
   const order = wd.ws.filter((s) => SOLID.has(s.act.k)).sort((p, q) => p.x - q.x);
   const m = new Map<State, number>();
+  for (const s of order) if (s.shove) m.set(s, s.shove);
   for (let k = 0; k + 1 < order.length; k++) {
     const l = order[k]!, r = order[k + 1]!, short = ROOM - (r.x - l.x);
     if (short <= 0) continue;
@@ -487,10 +518,12 @@ function move(wd: World, s: State, sc: Scene, dt: number, push: number) {
   }
   const stand = (lift = 0) => void (s.y = g(s.x) - s.up - lift);
   // Along the line at a pace eased toward the one asked (and away from one too close).
-  const cruise = (want: number, least = 0) => {
+  const cruise = (want: number, least = 0, turns = true) => {
     let w = want + push;
-    // Pushed or slowed, never below its least on its way: it turns round instead.
-    if (least && w * s.dir < least) w = s.dir * least;
+    // Pushed back by one too close in front: it turns from it (the push eases them apart).
+    if (least && turns && push * s.dir < -least && t - s.turned > 600) ((s.turned = t), (s.dir = (s.dir * -1) as 1 | -1), (s.with = undefined), (w = want * -1 + push));
+    // Slowed, never below its least on its way: it turns round instead.
+    else if (least && w * s.dir < least) w = s.dir * least;
     s.v += clamp(w - s.v, -ACC * dt, ACC * dt);
     s.x += s.v * dt;
   };
@@ -529,7 +562,12 @@ function move(wd: World, s: State, sc: Scene, dt: number, push: number) {
         vaultAt(s, s.act, t, g);
         break;
       }
-      cruise(s.dir * 42 * s.speed - push);
+      {
+        // Behind one going its way: at its pace, a step behind (eased apart as any other).
+        const o = nearAhead(wd, s, ROOM + 30);
+        const its = o ? o.v * s.dir : 0;
+        cruise(s.dir * (o && its > 0 ? Math.min(42 * s.speed, Math.max(SLOWEST, its + (Math.abs(o.x - s.x) - ROOM) * 1.2)) : 42 * s.speed), SLOWEST, false);
+      }
       stand();
       if (act.k === "in" && s.x >= a && s.x <= b) set(s, { k: "walk" }, g);
       break;
@@ -537,7 +575,12 @@ function move(wd: World, s: State, sc: Scene, dt: number, push: number) {
       // Settling, and already easing back into its walk.
       if (s.x < a) s.dir = 1;
       else if (s.x > b) s.dir = -1;
-      else if (Math.abs(s.v) > 5) s.dir = s.v > 0 ? 1 : -1;
+      else {
+        // The way it is going, unless one is close that way and none the other.
+        const d = (Math.abs(s.v) > 5 ? Math.sign(s.v) : s.dir) as 1 | -1;
+        const near = (dd: number) => wd.ws.some((o) => o !== s && (SOLID.has(o.act.k) || o.act.k === "respawn") && (o.x - s.x) * dd > 0 && Math.abs(o.x - s.x) < ROOM + 8);
+        s.dir = near(d) && !near(-d) ? (-d as 1 | -1) : d;
+      }
       cruise(s.dir * PACE * s.speed);
       stand();
       const p = (t - act.t0) / 260, bump = Math.sin(Math.PI * c01(p));
@@ -637,10 +680,14 @@ function move(wd: World, s: State, sc: Scene, dt: number, push: number) {
     }
     case "respawn": {
       const q = t - act.t0, p = c01(q / 700);
+      // Coming down where one has come under it: drifting aside from it as it falls (never onto it).
+      const under = wd.ws.find((o) => o !== s && (SOLID.has(o.act.k) || o.act.k === "respawn") && Math.abs(o.x - s.x) < ROOM + 4);
+      if (under) s.x = clamp(s.x + (s.x >= under.x ? 1 : -1) * 140 * dt, a, b);
       s.y = g(s.x) - 84 * (1 - p * p);
       op = c01(q / 280);
       sx = sy = 0.7 + 0.3 * out3(c01(q / 450));
-      if (p >= 1) ((s.y = g(s.x)), set(s, { k: "land", t0: t, hard: 0.55 }, g));
+      // Down at rest (not on with its drift).
+      if (p >= 1) ((s.y = g(s.x)), set(s, { k: "land", t0: t, hard: 0.55 }, g), (s.v = 0));
       break;
     }
     case "held": {
@@ -708,6 +755,7 @@ function knock(wd: World, o: State, vx: number, vy: number, nx: number, sc: Scen
   if (o.act.k === "thrown" || o.act.k === "knocked") return void ((o.vx = vx), (o.vy = vy));
   const hard = Math.hypot(vx - vel(o)[0], vy);
   if (!cut(o, { k: "knocked", t0: wd.t }, sc.g)) return;
+  o.knockedAt = wd.t;
   const side = nx > 0.05 ? 1 : nx < -0.05 ? -1 : o.dir;
   o.vx = side * Math.max(Math.abs(vx), 50) * (Math.sign(vx) === side || !vx ? 1 : -1);
   if (Math.sign(o.vx) !== side) o.vx = side * 50;
@@ -726,6 +774,9 @@ function fly(wd: World, s: State, sc: Scene, dt: number) {
     if (sp > most) ((s.vx *= most / sp), (s.vy *= most / sp));
   };
   cap();
+  // Wedged between two on their feet (it would sit there, carried along): out over the head on
+  // the emptier side, once.
+  let left = false, right = false;
   const n = Math.max(1, Math.ceil((Math.hypot(s.vx, s.vy) * dt) / 5)), h = dt / n;
   for (let i = 0; i < n; i++) {
     s.vy += G * h;
@@ -748,9 +799,19 @@ function fly(wd: World, s: State, sc: Scene, dt: number) {
       const still = contact(s, o);
       if (still) s.x -= (nx >= 0 ? 1 : -1) * still[2];
       const ov = vel(o), rel = (s.vx - ov[0]) * nx + (s.vy - ov[1]) * ny;
+      // One on its feet it rests on or presses is pressed aside (two it has come down between are
+      // wedged apart, so it falls through to the line; one walking into it is not carried on).
+      const feet = GROUND.has(o.act.k);
+      if (feet && (ny > 0.3 || rel <= 0)) o.shove = (nx > 0.02 ? 1 : nx < -0.02 ? -1 : o.dir) * 70;
+      if (feet && nx > 0.1) right = true;
+      if (feet && nx < -0.1) left = true;
       if (rel <= 0) continue;
-      const e = 0.55;
-      if (o.act.k !== "held" && rel > 120) {
+      // Off a head hardly a bounce: it slides off (not skating from head to head).
+      const e = ny > 0.5 ? 0.15 : 0.55;
+      // One on its feet is knocked off only by a throw (kumo, 2026-12-08: 扔下去一定会撞到他), never
+      // twice in a moment; one knocked only bounces off it (no chain of knocks through a crowd).
+      const fresh = wd.t - o.knockedAt > KNOCK_GAP;
+      if (o.act.k !== "held" && rel > 120 && (!feet || (fresh && s.act.k === "thrown"))) {
         // Hard: both go, along the line between them (as two of a weight).
         const j = ((1 + e) * rel) / 2;
         s.vx -= j * nx;
@@ -762,17 +823,33 @@ function fly(wd: World, s: State, sc: Scene, dt: number) {
         s.vy -= (1 + e) * rel * ny;
         o.hit = wd.t;
       }
-      // Come down on a head: off it sideways, not sat in it.
-      if (ny > 0.8 && Math.abs(s.vx - ov[0]) < 60) s.vx += (nx > 0.02 ? -1 : nx < -0.02 ? 1 : wd.rnd() < 0.5 ? -1 : 1) * 60;
+      // Come down on a head: off it sideways at once, not sat on it nor slid slowly over it.
+      if (ny > 0.5) {
+        const side = nx > 0.02 ? -1 : nx < -0.02 ? 1 : wd.rnd() < 0.5 ? -1 : 1;
+        s.vx = ov[0] + side * Math.max(Math.abs(s.vx - ov[0]) * (Math.sign(s.vx - ov[0]) === side ? 1 : 0), 110);
+      }
       cap();
     }
+    // On the line, or resting a hair above it against another (it would hover there): down.
     const gy = g(s.x);
-    if (s.y >= gy) {
+    if (s.y >= gy || (s.y >= gy - 1.5 && s.vy > -40)) {
       s.y = gy;
       // Down on the line: a small bounce if it came fast, else a landing.
       if (s.vy > 260) ((s.vy = -s.vy * 0.34), (s.vx *= 0.7));
-      else return void set(s, { k: "land", t0: wd.t, hard: c01(0.3 + s.vy / 400) }, g);
+      else {
+        set(s, { k: "land", t0: wd.t, hard: c01(0.3 + s.vy / 400) }, g);
+        // Down beside another: on no faster than it can stop (eased) before it touches it.
+        const way = Math.sign(s.v), o = way ? nearAhead(wd, s, ROOM + 40, way as 1 | -1, true) : undefined;
+        if (o) s.v = way * Math.min(Math.abs(s.v), Math.sqrt(2 * ACC * Math.max(0, Math.abs(o.x - s.x) - SIZE - 3)));
+        return;
+      }
     }
+  }
+  if (left && right && s.vy > -100) {
+    const crowd = (d: number) => wd.ws.filter((o) => o !== s && SOLID.has(o.act.k) && (o.x - s.x) * d > 0 && Math.abs(o.x - s.x) < 90).length;
+    const side = crowd(1) < crowd(-1) ? 1 : crowd(-1) < crowd(1) ? -1 : s.vx >= 0 ? 1 : -1;
+    s.vx = side * 140;
+    s.vy = -280;
   }
 }
 
@@ -789,33 +866,49 @@ function vaultAt(s: State, act: Extract<Act, { k: "vault" }>, t: number, g: (x: 
  *  is going on its way, not turning round). walking: the landing kept inside the line's span. */
 function over(wd: World, s: State, sc: Scene, dt: number, walking: boolean, o?: State): boolean {
   const ahead = o ?? nearAhead(wd, s, ROOM + 8);
-  if (!ahead || s.v * s.dir < 5) return false;
-  // Not into another's hop: one at a time near each other.
-  if (wd.ws.some((q) => q !== s && q.act.k === "vault" && Math.abs(q.x - s.x) < 100)) return false;
-  // Only one it is catching up with or that comes at it.
-  if ((s.v - ahead.v) * s.dir < 3) return false;
+  if (!ahead || s.v * s.dir < 5 || wd.t - s.vaulted < HOP_GAP) return false;
+  // Not into another's hop (one at a time near each other), nor while one flies by.
+  if (wd.ws.some((q) => q !== s && (q.act.k === "vault" ? Math.abs(q.x - s.x) < 100 : AIR.has(q.act.k) && Math.abs(q.x - s.x) < 60))) return false;
+  // Only one that comes at it or all but stands; one going its way is followed (walk).
+  // (One turning to go its way is followed too: it would walk on under the landing.)
+  if ((s.v - ahead.v) * s.dir < 3 || ahead.v * s.dir >= LEAST || ahead.dir === s.dir) return false;
   // Where it lands: past it as it will be then, and past any just beyond it.
   let T = 0.6, L = 0;
   for (let round = 0; round < 2; round++) {
     L = ahead.x + ahead.v * T + s.dir * (ROOM + 4);
     for (let k = 0; k < 3; k++) {
-      const p = wd.ws.find((q) => q !== s && q !== ahead && SOLID.has(q.act.k) && Math.abs(q.x + q.v * T - L) < ROOM);
+      const p = wd.ws.find((q) => q !== s && q !== ahead && SOLID.has(q.act.k) && Math.min(...at(q, T).map((x) => Math.abs(x - L))) < ROOM);
       if (!p) break;
       L = p.x + p.v * T + s.dir * (ROOM + 4);
     }
     T = clamp(0.4 + Math.abs(L - s.x) / 240, 0.5, 0.95);
   }
-  if ((L - s.x) * s.dir <= 0 || wd.ws.some((q) => q !== s && SOLID.has(q.act.k) && Math.abs(q.x + q.v * T - L) < ROOM - 2)) return false;
+  // Down on clear ground only: none on the line there then, none in the air or hopping coming
+  // down near it (else it does not hop: it follows, or turns).
+  const clear = wd.ws.every((q) => {
+    if (q === s) return true;
+    // (The one hopped over passes under it: where it will be then.)
+    if (q === ahead) return Math.abs(q.x + q.v * T - L) >= ROOM - 2;
+    if (SOLID.has(q.act.k)) return at(q, T).every((x) => Math.abs(x - L) >= ROOM - 2);
+    if (q.act.k === "vault") return Math.abs(q.act.x0 + q.act.D - L) >= ROOM + 4 && Math.abs(q.x - L) >= ROOM;
+    if (AIR.has(q.act.k)) return Math.abs(q.x - L) >= 60 && Math.abs(q.x + q.vx * Math.min(T, 0.4) - L) >= ROOM + 4;
+    if (BODY.has(q.act.k)) return Math.abs(q.x + q.vx * Math.min(T, 0.4) - L) >= ROOM + 4;
+    return true;
+  });
+  if ((L - s.x) * s.dir <= 0 || !clear) return false;
   if (walking && (L < sc.a || L > sc.b)) return false;
   const then = s.act.k === "in" || s.act.k === "out" ? s.act.k : "walk";
   // Begun a frame ago: this frame is its first step (no frame standing still).
   set(s, { k: "vault", t0: wd.t - dt * 1000, T, x0: s.x, v0: s.v, D: L - s.x, h: SIZE + 16, then }, sc.g);
   s.with = undefined;
+  s.vaulted = wd.t;
   return true;
 }
+/** Where one on the line may be T s from now: on at its pace, or gone its way (it may be turning). */
+const at = (q: State, T: number) => [q.x + q.v * T, q.x + q.dir * Math.max(q.v * q.dir, PACE * q.speed * 0.6) * T, q.x];
 /** The nearest on the line ahead of s within reach (px). */
-const nearAhead = (wd: World, s: State, reach: number) =>
-  wd.ws.filter((o) => o !== s && SOLID.has(o.act.k) && (o.x - s.x) * s.dir > 0 && Math.abs(o.x - s.x) < reach).sort((p, q) => Math.abs(p.x - s.x) - Math.abs(q.x - s.x))[0];
+const nearAhead = (wd: World, s: State, reach: number, dir = s.dir, falling = false) =>
+  wd.ws.filter((o) => o !== s && (SOLID.has(o.act.k) || (falling && o.act.k === "respawn")) && (o.x - s.x) * dir > 0 && Math.abs(o.x - s.x) < reach).sort((p, q) => Math.abs(p.x - s.x) - Math.abs(q.x - s.x))[0];
 
 /** Walking along the line: the pace it would go at (px/s): slower uphill, quicker down; a hop at
  *  a peak, a bounce in a valley; never into another: behind one going its way at that one's pace,
@@ -830,19 +923,28 @@ function walk(wd: World, s: State, sc: Scene, dt: number): number {
   const slope = (g(s.x + s.dir * 4) - g(s.x)) / 4; // + is down on the page
   let pace = PACE * s.speed * clamp(1 + slope * 1.6, 0.35, 1.8);
   if (s.with !== undefined && mate && Math.abs(mate.x - s.x) > ROOM + 30) pace = Math.max(pace, Math.abs(mate.v) + 10);
-  // Never through another (kumo, 2026-12-08: 一定要跳过对面的人): one it keeps with is followed at
-  // its pace; one close ahead that it catches up with or that comes at it is hopped over, on at
-  // its pace. Only with no room past it (the line's end, others) it turns round, eased, or (boxed
-  // in at the end) goes on slowly and the other turns.
+  // Never through another (kumo, 2026-12-08: 一定要跳过对面的人): one it keeps with or one going its
+  // way is followed at its pace; one close ahead that comes at it (or stands) is hopped over, on at
+  // its pace. Only with no hop (no clear ground past it, the line's end, a hop just made) it turns
+  // round, eased, or (boxed in at the end, or just turned) goes on slowly and the other gives way.
   // One coming back down where it goes: it turns from it.
-  if (t - s.turned > 900 && wd.ws.some((o) => o.act.k === "respawn" && (o.x - s.x) * s.dir > 0 && Math.abs(o.x - s.x) < ROOM + 30)) ((s.turned = t), (s.dir = (s.dir * -1) as 1 | -1), (s.with = undefined));
+  const comes = wd.ws.find((o) => o.act.k === "respawn" && (o.x - s.x) * s.dir > 0 && Math.abs(o.x - s.x) < ROOM + 30);
+  if (comes && (t - s.turned > TURN_GAP || Math.abs(comes.x - s.x) < ROOM + 4)) ((s.turned = t), (s.dir = (s.dir * -1) as 1 | -1), (s.with = undefined));
   const ahead = nearAhead(wd, s, ROOM + 30);
   if (ahead) {
     const its = ahead.v * s.dir, gap = Math.abs(ahead.x - s.x);
-    if (ahead === mate || its > LEAST) pace = Math.min(pace, Math.max(LEAST, its + Math.max(0, gap - ROOM) * 1.2));
-    if (ahead !== mate && gap < ROOM + 8 && (s.v - ahead.v) * s.dir >= 3 && !over(wd, s, sc, dt, true, ahead)) {
+    // (A step behind it: slower if nearer, quicker if further.)
+    if (ahead === mate || its > LEAST) pace = Math.min(pace, Math.max(LEAST, its + (gap - ROOM) * 1.2));
+    // How near it must turn to come round before it touches the other: its own stopping way, and
+    // the other's on toward it meanwhile.
+    const own = Math.max(0, s.v * s.dir), comes = Math.max(0, -ahead.v * s.dir);
+    const must = SIZE + 3 + (own * own) / (2 * ACC) + (comes * own) / ACC;
+    if (ahead !== mate && gap < Math.max(ROOM + 8, must + 4) && (s.v - ahead.v) * s.dir >= 3 && !over(wd, s, sc, dt, true, ahead)) {
+      // No hop: it turns round (eased); having just turned (no turning to and fro), it goes on at
+      // its least and the other gives way, unless they would touch: then it turns all the same.
       const boxed = s.dir > 0 ? s.x <= a : s.x >= b;
-      if (!boxed && t - s.turned > 900) ((s.turned = t), (s.dir = (s.dir * -1) as 1 | -1), (s.with = undefined));
+      if (!boxed && (t - s.turned > TURN_GAP || gap < must)) ((s.turned = t), (s.dir = (s.dir * -1) as 1 | -1), (s.with = undefined));
+      else pace = Math.min(pace, LEAST);
     }
     if (s.act.k === "vault") return s.v;
   }

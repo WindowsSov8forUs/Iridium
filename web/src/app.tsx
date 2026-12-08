@@ -33,6 +33,7 @@ import { quotaQ } from "./quota";
 import { back as stepBack, go, onTurn, needTab, openChat, openSettings, openUsage, over, quietDialog, route, useRoute, type Route, type SettingsTab } from "./route";
 import { atLeft, GRIP, Sheet } from "./sheet";
 import { LinkDot } from "./link";
+import { PhoneIrKey } from "./irkey";
 import { allReadItem, HeadKeys, MenuItems, SideKey, Sidebar } from "./sidebar";
 import { keepShut, shutKept } from "./sideshut";
 import { useConfirms, useList } from "./store";
@@ -44,7 +45,7 @@ import { usePlaces } from "./reorder";
 import { SESSION_DROP } from "./chat/refs";
 import { welcomeDue } from "./welcomedue";
 import { reloadAgain } from "./upgrade";
-import { Bars, cn, IconKey, IrMark, kept, keep, params, PHONE, useEver, useMedia, useMinute, DialogPortal, MenuPortal } from "./ui";
+import { Bars, cn, IconKey, kept, keep, params, PHONE, useEver, useMedia, useMinute, DialogPortal, MenuPortal } from "./ui";
 import { loadTermWindow, termsQ, useShownTerm } from "./tty/open";
 import { watchUnread } from "./unread";
 import { tellRail } from "./railstatus";
@@ -402,7 +403,7 @@ export function App() {
   // props change).
   const sheetNowFn = useRef(setSheet);
   sheetNowFn.current = setSheet;
-  // Pressed again while it is out, it is put away (kumo, 2026-11-25: no swipe brings or puts it away).
+  // The home's [Ir] and the foot's list key: pressed again while it is out, it is put away.
   const onSheet = useCallback(() => sheetNowFn.current(!sheetNow.current), []);
   // The ⋯ menu's 设置 and the phone's key: the settings window (kumo, 2026-12-07).
   const onMe = useCallback(() => openSettings(), []);
@@ -489,7 +490,7 @@ export function App() {
           {under.name === "chat" ? (
             <ChatPage key={`${under.id}:${under.record ? "r" : "c"}`} id={under.id} record={under.record} sheet={below} onSheet={phone ? onSheet : undefined} onMe={phone || shut ? onMe : undefined} onSide={shut ? onUnshut : undefined} />
           ) : (
-            <Empty onSheet={phone ? onSheet : undefined} onMe={phone || shut ? onMe : undefined} onSide={shut ? onUnshut : undefined} />
+            <Empty onSheet={phone ? onSheet : undefined} listOut={phone && sheetIsOut} onMe={phone || shut ? onMe : undefined} onSide={shut ? onUnshut : undefined} />
           )}
         </Suspense>
       </FileBrowserHandle.Provider>
@@ -615,7 +616,7 @@ export function App() {
 
 /** The main pane with nothing open: the home page (home/home.tsx; kumo, 2026-12-07: no code
  *  band, no box), under the bar a chat has. */
-function Empty({ onSheet, onMe, onSide }: { onSheet?: () => void; onMe?: () => void; onSide?: () => void }) {
+function Empty({ onSheet, listOut, onMe, onSide }: { onSheet?: () => void; listOut?: boolean; onMe?: () => void; onSide?: () => void }) {
   // What ⋯ has with no chat open (kumo, 2026-11-25): the list, the settings, the usage (its 额度
   // too); the roles (a non-guest's).
   const full = useManages();
@@ -628,14 +629,16 @@ function Empty({ onSheet, onMe, onSide }: { onSheet?: () => void; onMe?: () => v
         <Home onList={onSheet} />
       </Suspense>
       {/* The desktop app's keys where a chat's top bar has them (appkey.tsx); nothing in a browser.
-          The strip they are in drags the window. */}
-      <div data-app-drag className="absolute inset-x-0 top-0 z-2 flex h-12 items-center justify-end pr-2 pointer-coarse:h-13">
-        {/* A phone's key to its sheet, where a chat's bar has it. */}
+          The strip they are in drags the window. A header, as a chat's bar is: a press on it is no
+          tap on the page that puts the phone's sheet away (main's onClickCapture), else the [Ir]
+          pressed with the sheet out put it away and brought it back at once. */}
+      <header data-app-drag className="absolute inset-x-0 top-0 z-2 flex h-12 items-center justify-end pr-2 pointer-coarse:h-13">
+        {/* A phone's [Ir], where a chat's bar has it: here the sheet, as a swipe up on the foot;
+            pressed again while it is out, it is put away (irkey.tsx; in a chat it goes home). */}
         {onSheet && (
-          <button type="button" aria-label={t("nav.sidebar")} onClick={onSheet} className="g-press mr-1.5 ml-2 flex items-center gap-2.5 rounded-md p-2 hover:g-picked">
-            <IrMark size={18} className="text-ink" />
+          <PhoneIrKey home listOut={listOut} onList={onSheet} className="mr-1.5 ml-2 flex items-center gap-2.5 p-2">
             <span className="text-base font-semibold">Iridium</span>
-          </button>
+          </PhoneIrKey>
         )}
         {/* The link, as after a chat's name; ⋯ where a chat's bar has it, a computer's too (kumo,
             2026-11-25: its top bar's right was empty). */}
@@ -662,7 +665,7 @@ function Empty({ onSheet, onMe, onSide }: { onSheet?: () => void; onMe?: () => v
         )}
         <AppKey />
         <WinKeys />
-      </div>
+      </header>
     </div>
   );
 }
