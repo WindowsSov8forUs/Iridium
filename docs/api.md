@@ -212,7 +212,7 @@ Iridium 自己的接口都在 `/v1/internal/` 下：Satori 规范的 internal �
 - 进程照托管 agent 的方式起（本机的 `platform.Launcher`，别的机器经执行端），目录是托管目录下的 `sh-<id>`；结束 10 分钟后删。
 - 机器不在线：409；机器的主人关着命令行（`Machine.shell` 为假）：403 `no_shell`；目录不存在：422 `no_such_path`。
 
-agent 用 `ir sh <电脑>[:目录] -- 命令`：2026-12-04 起在终端里跑（`docs/term.md`）。只在主人开了 `shell` 的电脑上能用（默认关；否则 403 `no_shell`）。旧的 `POST /v1/internal/computers/{id}/shell` 2026-12-07 起回 410 `gone`。
+agent 用 `ir sh <电脑>[:目录] -- 命令`：2026-12-04 起在终端里跑（`docs/term.md`）；Windows 的电脑用 `ir cmd`、`ir ps`（2026-12-08）。只在主人开了 `shell` 的电脑上能用（默认关；否则 403 `no_shell`）。旧的 `POST /v1/internal/computers/{id}/shell` 2026-12-07 起回 410 `gone`。
 
 终端的路由（应用和它的登录一概 403；别人电脑的终端按编号问是 422 `no_such_terminal`）：
 

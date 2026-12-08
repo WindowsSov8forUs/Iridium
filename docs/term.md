@@ -27,7 +27,9 @@ agent 读到的是屏幕上的字，不是字节：服务端把字节喂给一�
 - `ir sh <电脑>[:目录]`（不带命令）：开一个 shell 留着，退出码 75，之后按编号读、输入、结束。
 - `ir sh`：列出终端（在跑的，和结束不到十分钟的），电脑写名字，人开的 shell 写 `(a shell)`；末尾一行写几个在跑、几个已结束、怎么读和结束。`ir sh --mine`：只列自己开的（agent 是它这个会话开的）。
 
-命令在 `/bin/sh` 里跑。Windows 的电脑开不了终端：命令交给 `cmd.exe /c` 一次跑完，不能往里输入（`ir sh -h` 里写了）。电脑名写错时，报错里列出调用者能用的电脑（没连上的、Windows 的注明）。
+命令在 `/bin/sh` 里跑。电脑名写错时，报错里列出调用者能用的电脑（没连上的、Windows 的注明）。
+
+**Windows**（kumo，2026-12-08）：开不了终端，也不用 `ir sh`。`ir cmd <电脑>[:目录] -- 命令` 交给 `cmd.exe /d /s /c`，`ir ps <电脑>[:目录] -- 命令` 交给 PowerShell，都是一次跑到结束、不能往里输入，`--wait` 是最多跑几秒（默认 100），到了就停。PowerShell 有 `pwsh` 用 `pwsh`，没有用自带的 `powershell.exe`，带 `-NoProfile -NonInteractive -ExecutionPolicy Bypass`，命令用 `-EncodedCommand`（UTF-16LE 的 base64）整条交过去，不经 cmd 的引号；前面加一句把输出设成 UTF-8。按电脑的系统认：`ir sh` 到 Windows 回 422 `use_cmd_or_ps`，`ir cmd`/`ir ps` 到别的系统（包括 Iridium 自己这台不是 Windows 时）回 422 `use_sh`，报错里写该用哪个。`ir ps` 到更早版本的 Windows 电脑（`caps` 里没有 `run.ps`，会把整条当 cmd 跑）回 422 `ps_unsupported`，叫人去更新那边；`ir cmd` 照旧能用。接口是 `POST internal/terms/run` 的 `with`：不给或 `sh`、`cmd`、`ps`。
 
 调用的人中途走了（工具超时被杀），刚开的那条命令一并停掉：没人知道它的编号。
 
@@ -53,7 +55,7 @@ agent 读到的是屏幕上的字，不是字节：服务端把字节喂给一�
 
 - 本机：服务端自己开 PTY（`internal/pty`，纯 Go，Linux 和 macOS）。服务端重启，本机的终端随之结束。
 - 别的电脑：执行端开（`caps` 里的 `term`）。`term.open`、`term.in`、`term.resize`、`term.close`、`term.list`、`term.attach`，事件 `term.out`（带偏移）、`term.exit`。终端归执行端：连接断了照跑，留最后 1 MB 输出，连回来从断点补发；服务端重启后按 `term.list` 原样接回（谁开的记在 `meta` 里；2026-12-06 前存的 `meta` 带的 `channel` 不读）。执行端重启，它的终端就没了，这边标为结束。
-- Windows 和旧执行端没有终端：`ir sh` 退回老办法（`run`，再老的是托管进程），跑到结束，超时就停，不能中途输入。
+- Windows 和旧执行端没有终端：`ir cmd`、`ir ps`（Windows）和旧执行端上的 `ir sh` 走老办法（`run`，再老的是托管进程），跑到结束，超时就停，不能中途输入。
 - 网页输入框里的 `$` 没动，仍是老办法。
 - 触屏（kumo，2026-12-05，`web/src/tty/window.tsx`）：xterm.js 不管手指拖动，网页自己接：一根手指上下拖，按拖过的行数滚（`scrollLines`），松手按速度再滑一段；全屏程序里读鼠标的（vim 开了 mouse、tmux）给它滚轮事件，不读的（less、man）每行发一个上下方向键。终端下面一排键发的是 Esc、Tab、方向键的字节（方向键看程序设的光标键模式）；Ctrl 亮着时下一个键入的字符换成它的控制码。格数自己算（框的宽高除以一格的宽高），不用 `@xterm/addon-fit`：触屏上不留滚动条那 14 像素。
 - CLI 补发统计（kumo，2026-12-06；`terminal-design.md` 六）：每个终端的环境里有 `IRIDIUM_TERM=<编号>`；终端记着最近 256 次回车是谁按的（网页的登录，或 agent 回合所为的登录）。在本机终端里跑的 Claude Code、Codex、pi，事后读它的记录（`internal/cliusage`），每回合按模型记一行用量（`source` 为 `cli`），算给这一回合前最后按回车的人，没人按过算给开终端的人。Iridium 托管的会话不算。

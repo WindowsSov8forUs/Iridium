@@ -108,7 +108,7 @@ agent 的 `ir sh`：每条命令一个新进程，不经托管进程，不写文
 
 | 请求 | 参数 → 回答 |
 |---|---|
-| `run` | `{run, line, cwd?, env?}` → `{}`：`run` 是这边定的 ID；`line` 交给那边的 shell（`/bin/sh -c`，Windows `cmd.exe /d /s /c`）；`cwd` 不给是家目录；`env` 同 `hold.start`（占位的密钥换回本机的值），不给用执行端自己的环境（去掉 `IRIDIUM_*`）。`shell` 关着报 `denied`，ID 重了报 `exists` |
+| `run` | `{run, line, cwd?, env?, shell?}` → `{}`：`run` 是这边定的 ID；`line` 交给那边的 shell（`/bin/sh -c`，Windows `cmd.exe /d /s /c`；Windows 上 `shell` 为 `ps` 时交给 PowerShell，见 `docs/term.md`，执行端在 `caps` 里报 `run.ps` 才认，2026-12-08）；`cwd` 不给是家目录；`env` 同 `hold.start`（占位的密钥换回本机的值），不给用执行端自己的环境（去掉 `IRIDIUM_*`）。`shell` 关着报 `denied`，ID 重了报 `exists` |
 | `run.stop` | `{run}` → `{}`：TERM 整棵进程树，2 秒后还在就 KILL；已结束的不报错 |
 
 | 事件 | 参数 |
@@ -118,7 +118,7 @@ agent 的 `ir sh`：每条命令一个新进程，不经托管进程，不写文
 
 - 连接断了，执行端结束这条连接要的全部命令；这边告诉 `ir sh` 连接断了、命令已停。
 - 进程退出后它留在后台、还占着输出的（`x &`），2 秒后一起结束。
-- 这边：开不了终端的电脑（Windows、没有 `term` 的旧执行端），`POST /v1/internal/terms/run` 经 `run` 跑到结束再回（`runPlain`）；调用者断开就 `run.stop`。`POST /v1/internal/computers/{id}/shell` 2026-12-07 起回 410 `gone`。
+- 这边：开不了终端的电脑（Windows 上的 `ir cmd`、`ir ps`，没有 `term` 的旧执行端），`POST /v1/internal/terms/run` 经 `run` 跑到结束再回（`runPlain`）；调用者断开就 `run.stop`。`POST /v1/internal/computers/{id}/shell` 2026-12-07 起回 410 `gone`。
 
 ## 终端（可选，`term`，2026-12-04）
 
