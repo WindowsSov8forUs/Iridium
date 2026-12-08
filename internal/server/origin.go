@@ -393,6 +393,24 @@ func (s *Server) saidOrigin(id string) (gate.Identity, bool) {
 	return s.originOf(id)
 }
 
+// joinedOrigin is whose session id's turn going on is once an input of o's joins it: the lesser
+// of the two, as turnOrigin makes it. None going on: o's, the turn it begins.
+func (s *Server) joinedOrigin(id string, o gate.Identity) gate.Identity {
+	o.Session = ""
+	s.turns.mu.Lock()
+	_, live := s.turns.turn[id]
+	s.turns.mu.Unlock()
+	if !live {
+		if in, _ := s.inTurn(id); !in {
+			return o
+		}
+	}
+	if x, ok := s.originOf(id); ok {
+		return s.lesser(x, o)
+	}
+	return o
+}
+
 // TurnFor is the channel session id's turn begun by input is for (session.Options.For): the one
 // its call came from (the input's injection); a turn it began itself, its home channel (homeOf,
 // as route.Router.Of); else none ("": the turn answers no call).

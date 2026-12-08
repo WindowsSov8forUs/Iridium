@@ -115,7 +115,7 @@ Iridium 不是频道成员，不在频道里写消息（kumo，2026-12-07）：`
 kumo 2026-12-08：agent 不用自己查这个人有哪些电脑、是什么系统。
 
 - 一行，在 `<iridium>` 里（`iridium.tmpl` 的 `computers`，`testdata/computers.golden`）：`kumo's computers: kumodeMacBoo (macOS), kumo-win (Windows, not connected)`；一台没有：`kumo has no computer joined here.`
-- 谁的：这份输入的人（`Delivery.Origin`：人发的话是他；agent 叫起的是那个 agent 回合的人）。只给 ir_web 的登录（本机登录的也算）；没人的（订阅、脚本、本机不登录）、应用的登录、别的 Ir 的人不给。时机 5（额度恢复、重启后接着做）不给。
+- 谁的：这份输入的人（`Delivery.Origin`：人发的话是他；agent 叫起的是那个 agent 回合的人）；插进正在跑的回合时，是这个回合插进后算作的人（`JoinedOrigin`：两人里较小的那个，`ir sh` 就按他），不是这份输入的人。只给 ir_web 的登录（本机登录的也算）；没人的（订阅、脚本、本机不登录）、应用的登录、别的 Ir 的人不给。时机 5（额度恢复、重启后接着做）不给。
 - 列哪些：和它的 `ir sh`/`ir cmd`/`ir ps`/`ir cp` 能用的一样（`usesComputer`、`termsAt`，同 422 `no_such_computer` 列的）；名字是这些命令认的名字，系统按 `<self os>` 的写法，没连上的写 `not connected`。`host`（这台 Iridium 自己）只给驱动在别的电脑上的 agent：在本机跑的 `<self os>` 里已有。
 - 什么时候：这个人在这个会话里的第一份输入（2、3 都算）；之后列表变了（加入、离开、改名、连上、断开）的下一份；压缩后的下一份。会话的账记着给过谁、给的那行的哈希（`Computers`），压缩清掉，重启后还在。
 - 系统提示里不再指向 `GET internal/apps`（`ir.tmpl` 的路由表、`ir api help` 里的指引）：给错了一看便知，不让它去查。路由还在，人和网页用。

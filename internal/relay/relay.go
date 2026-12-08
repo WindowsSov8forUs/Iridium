@@ -122,6 +122,9 @@ type Host interface {
 	NoteInput(session, input string, o gate.Identity)
 	UnnoteInput(input string)
 	SaidOrigin(session string) (gate.Identity, bool)
+	// JoinedOrigin is whose session's turn going on is once an input of o's joins it (the
+	// lesser, as ir acts in it); none going on, o's: the turn it begins.
+	JoinedOrigin(session string, o gate.Identity) gate.Identity
 	// Opener is the person who opened session (or whose agent started it), if known.
 	Opener(session string) (gate.Identity, bool)
 	// Person is the person a message's author is (its ID as the log has it); not one for

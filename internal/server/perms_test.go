@@ -251,6 +251,14 @@ func TestTurnOrigin(t *testing.T) {
 	if o, _ := l.s.originOf("S2"); !o.Host() {
 		t.Fatalf("the host's turn: %+v", o)
 	}
+	// Another's input joining a turn going on: the turn stays the first's (neither a guest);
+	// none going on, the input's own.
+	if o := l.s.joinedOrigin("S1", localIdentity); o.Login != "pad0000000000000" {
+		t.Errorf("joining S1's turn: %+v", o)
+	}
+	if o := l.s.joinedOrigin("S3", localIdentity); !o.Host() {
+		t.Errorf("no turn: %+v", o)
+	}
 }
 
 // What was open to any login of ir_web, now its own or a non-guest's: another login's passkey

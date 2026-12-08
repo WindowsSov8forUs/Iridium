@@ -91,6 +91,10 @@ func (h relayHost) CallBy(c session.Call, o *gate.Identity) session.Call { retur
 
 func (h relayHost) SaidOrigin(id string) (gate.Identity, bool) { return h.s.saidOrigin(id) }
 
+func (h relayHost) JoinedOrigin(id string, o gate.Identity) gate.Identity {
+	return h.s.joinedOrigin(id, o)
+}
+
 func (h relayHost) Names(ch string, seq int64, text, author string) []string {
 	return h.s.names(ch, seq, text, author)
 }

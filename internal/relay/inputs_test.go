@@ -495,4 +495,17 @@ func TestComputersTold(t *testing.T) {
 	if got := g.last("a"); strings.Contains(got, "computer") {
 		t.Errorf("no one's:\n%s", got)
 	}
+	// Joining a turn going on that stays u1's (as ir sh acts in it): u1's computers, as told
+	// already; not u2's, which the turn cannot use.
+	g.h.mu.Lock()
+	g.h.turns = map[string]gate.Identity{"a": {App: gate.WebApp, Login: "u1"}}
+	g.h.mu.Unlock()
+	f.comps["u2"] = []assemble.Computer{{Name: "pc", OS: "linux"}}
+	if got := by("u2", "nine"); strings.Contains(got, "computer") {
+		t.Errorf("joining u1's turn:\n%s", got)
+	}
+	f.comps["u1"] = []assemble.Computer{{Name: "mac", OS: "darwin"}}
+	if got := by("u2", "ten"); !strings.Contains(got, "u1's computers: mac (macOS)") || strings.Contains(got, "pc") {
+		t.Errorf("joining u1's turn, u1's changed:\n%s", got)
+	}
 }

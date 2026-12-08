@@ -235,7 +235,12 @@ func (r *Relay) Deliver(ctx context.Context, d Delivery) (bool, error) {
 			evs = append(evs, assemble.JoinedFrom(r.channelName(ch), ch, r.channelName(now)))
 		}
 	}
-	work.For = d.Origin
+	// The computers of the person the turn acts as (ir sh): joining one going on, the lesser of
+	// its and this input's.
+	if d.Origin != nil {
+		o := r.host.JoinedOrigin(to, *d.Origin)
+		work.For = &o
+	}
 	iw, keep := r.iridiumWords(to, true, work, evs...)
 	in := assemble.Of(r.compose.Iridium(iw), r.compose.Channel(cw))
 	id := session.NewInputID()

@@ -63,8 +63,12 @@ func (r *Relay) DeliverThere(ctx context.Context, d There) (bool, error) {
 			evs = append(evs, assemble.JoinedFrom(cmp.Or(d.Name, d.Channel), d.Channel, r.channelName(now)))
 		}
 	}
-	// Another Iridium's person has no computers here (Facts.Computers): none told.
-	work.For = d.Origin
+	// Another Iridium's person has no computers here (Facts.Computers): none told. Joining a turn
+	// going on, the computers of the one it acts as then.
+	if d.Origin != nil {
+		o := r.host.JoinedOrigin(to, *d.Origin)
+		work.For = &o
+	}
 	iw, keep := r.iridiumWords(to, true, work, evs...)
 	msgs, _ := assemble.Fit([]assemble.Msg{call}, true)
 	cw := assemble.Channel{ID: d.Channel, Name: d.Name, Ir: d.Ir, Msgs: msgs, Pull: r.host.HasIR(to)}

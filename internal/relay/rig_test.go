@@ -200,6 +200,9 @@ type fakeHost struct {
 	openers map[string]gate.Identity
 	// people: the persons' names "@name" calls (NamesPerson).
 	people []string
+	// turns: whose each session's turn going on is (JoinedOrigin: it stays theirs); none, the
+	// input's.
+	turns map[string]gate.Identity
 }
 
 func (h *fakeHost) HasIR(string) bool                 { return true }
@@ -238,6 +241,14 @@ func (h *fakeHost) Opener(id string) (gate.Identity, bool) {
 	return o, ok
 }
 func (h *fakeHost) SaidOrigin(string) (gate.Identity, bool) { return gate.Identity{}, false }
+func (h *fakeHost) JoinedOrigin(id string, o gate.Identity) gate.Identity {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if x, ok := h.turns[id]; ok {
+		return x
+	}
+	return o
+}
 func (h *fakeHost) Unnames(string, int64, []string) {}
 func (h *fakeHost) NamesPerson(text string) bool {
 	return slices.ContainsFunc(h.people, func(n string) bool { return strings.Contains(text, "@"+n) })
