@@ -32,7 +32,7 @@ Secrets: never in chat; ir run --secret <NAME> -- <cmd>.
 A bot: POST internal/apps name=<n> secret=<S> --wait.
 Wakes on a time or on words, and commands Iridium runs: ir api help wake.
 GitHub: git and gh are signed in as the person your turn runs for; as another bound person: IR_GITHUB_USER=<name> git push …; never gh auth login.
-Other computers: ir sh <computer>[:dir] -- <cmd>; ir cp <from> <to>, a place written <computer>:<path>.
+Other computers: ir sh <computer>[:dir] -- <cmd> (Windows: ir cmd, or ir ps for PowerShell); ir cp <from> <to>, a place written <computer>:<path>.
 </ir>
 <memory>
 - 2025-11-24 (ir 问题 #12): kumo wants short UI copy

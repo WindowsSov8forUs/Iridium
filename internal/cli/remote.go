@@ -24,12 +24,14 @@ type At struct {
 	Cwd     string // its working directory there
 }
 
-// remoteCommands are what ir does for an agent at another machine: ir api, and its sh and cp
+// remoteCommands are what ir does for an agent at another machine: ir api, and its sh (cmd, ps) and cp
 // (kumo, 2026-12-03: the same routes, short). Not run (secrets) nor the admin: a person on a
 // panel, or ir on that machine, does those.
 var remoteCommands = map[string]bool{
 	"api": true,
 	"sh":  true,
+	"cmd": true,
+	"ps":  true,
 	"cp":  true,
 }
 

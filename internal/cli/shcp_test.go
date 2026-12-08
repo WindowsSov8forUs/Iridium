@@ -32,6 +32,13 @@ func TestShCp(t *testing.T) {
 	if r := ir("sh", "nowhere", "--", "true"); r.code == 0 || !strings.Contains(r.err, "no such computer: nowhere. Yours to use: host") {
 		t.Errorf("ir sh at no computer: %+v", r)
 	}
+	// This computer is not Windows: no ir cmd, no ir ps here.
+	if r := ir("cmd", "host", "--", "dir"); r.code != 1 || !strings.Contains(r.err, "host is not Windows") || !strings.Contains(r.err, "ir sh host -- <command line>") {
+		t.Errorf("ir cmd at a computer not Windows: %+v", r)
+	}
+	if r := ir("sh", "--help"); !strings.Contains(r.out, "A Windows computer takes ir cmd or ir ps") {
+		t.Errorf("ir sh --help: %+v", r)
+	}
 	// No command line: a shell there, left running; typed to and ended as any.
 	if r := ir("sh", "host:"+work); r.code != 75 {
 		t.Errorf("a shell: %+v", r)

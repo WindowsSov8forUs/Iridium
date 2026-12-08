@@ -10,13 +10,15 @@ import (
 	"strings"
 
 	"github.com/kumoSleeping/iridium/internal/api"
+	"github.com/kumoSleeping/iridium/internal/cmdline"
 	"github.com/kumoSleeping/iridium/internal/place"
 	"github.com/kumoSleeping/iridium/internal/term"
 )
 
 // ir sh and ir cp, what an agent does most at a computer (kumo, 2026-12-03), here and at another
 // computer alike (remote.go): the same routes, the same rights. ir sh runs its command line in a
-// terminal (docs/term.md; kumo, 2026-12-04) and is told its screen as text.
+// terminal (docs/term.md; kumo, 2026-12-04) and is told its screen as text; at a Windows computer
+// ir cmd and ir ps run it to its end instead (kumo, 2026-12-08).
 
 const shUsage = `usage: ir sh <computer>[:<dir>] [--] <command line>
   the command line in a terminal of its own at that computer (host: this Iridium's own; its name,
@@ -42,9 +44,26 @@ const shUsage = `usage: ir sh <computer>[:<dir>] [--] <command line>
   Typing is done only by one who has read the terminal as it is now: if it changed since (its
   program wrote, somebody typed), nothing is typed, its screen is given, and the exit code is 77.
   --wait <seconds>: how long at most a call waits for it to end or go quiet (100).
-  The command line is run by /bin/sh. A Windows computer has no terminals: there it is run by
-  cmd.exe /c, to its end (PowerShell: powershell -Command "..."), nothing typed into it.
+  The command line is run by /bin/sh. A Windows computer takes ir cmd or ir ps instead (no
+  terminals there).
 `
+
+// winUsage is ir cmd's and ir ps's: what runs the line (cmd.exe, PowerShell) and the other's name.
+const winUsage = `usage: ir %[1]s <computer>[:<dir>] [--wait <seconds>] [--] <command line>
+  at a Windows computer (host: this Iridium's own, when it is Windows; its name, an old name of
+  it, or its id): the command line run by %[2]s, in dir (else its home), to its end: all it wrote,
+  and its exit code as ir's. Past 64 KB, its start and end. No terminal: nothing is typed into it.
+  --wait <seconds>: how long it may run (100); not ended by then, it is stopped.
+  %[3]s
+  ir %[4]s: by %[5]s instead. At a computer that is not Windows: ir sh.
+`
+
+var (
+	cmdUsage = fmt.Sprintf(winUsage, "cmd", "cmd.exe", `As cmd.exe /d /s /c "<command line>": cmd's quoting and %VAR%.`, "ps", "PowerShell")
+	psUsage  = fmt.Sprintf(winUsage, "ps", "PowerShell", `pwsh where it is on the PATH, else Windows PowerShell; no profile, given the line whole
+  (-EncodedCommand: no cmd.exe quoting on the way); its output UTF-8. Exit code: exit <n>, else 0,
+  or 1 when the last command failed.`, "cmd", "cmd.exe")
+)
 
 const cpUsage = `usage: ir cp <from>... <to>
   a file or a folder copied, or several into the folder <to> (made if not there): each
@@ -158,15 +177,7 @@ func cmdSh(e *env, args []string) int {
 		fmt.Fprint(e.err, shUsage)
 		return exitError
 	}
-	// <computer>[:<dir>] as a place is written (place.Split): a Windows path alone (C:\x) is a
-	// folder at the caller's own computer, never a computer named C.
-	machine, dir, ok := place.Split(at)
-	switch {
-	case !ok && strings.Contains(at, ":") && !strings.HasPrefix(at, ":"):
-		machine, dir = "", at
-	case !ok:
-		machine, dir = at, ""
-	}
+	machine, dir := runPlace(at)
 	if machine == "" && dir == "" {
 		fmt.Fprint(e.err, shUsage)
 		return exitError
@@ -174,6 +185,68 @@ func cmdSh(e *env, args []string) int {
 	var out api.TermScreen
 	// No command line: a shell there, which waits to be typed to.
 	if err := e.do("POST", "/v1/internal/terms/run", api.TermRun{Computer: machine, Line: strings.Join(rest, " "), Shell: len(rest) == 0, Cwd: dir, Wait: wait}, &out); err != nil {
+		return e.fail(err)
+	}
+	return shScreen(e, out)
+}
+
+// runPlace is <computer>[:<dir>] as a place is written (place.Split): a Windows path alone (C:\x)
+// is a folder at the caller's own computer, never a computer named C.
+func runPlace(at string) (machine, dir string) {
+	machine, dir, ok := place.Split(at)
+	switch {
+	case !ok && strings.Contains(at, ":") && !strings.HasPrefix(at, ":"):
+		machine, dir = "", at
+	case !ok:
+		machine, dir = at, ""
+	}
+	return machine, dir
+}
+
+// cmdCmd is ir cmd, cmdPs ir ps: at a Windows computer, the line run to its end by cmd.exe, by
+// PowerShell (kumo, 2026-12-08).
+func cmdCmd(e *env, args []string) int { return winRun(e, args, cmdline.Cmd, cmdUsage) }
+func cmdPs(e *env, args []string) int  { return winRun(e, args, cmdline.PS, psUsage) }
+
+// winRun is ir cmd and ir ps, with (cmdline's) running the line; usage, what is said when misused.
+func winRun(e *env, args []string, with, usage string) int {
+	if len(args) > 0 && (args[0] == "-h" || args[0] == "--help") {
+		fmt.Fprint(e.out, usage)
+		return exitDone
+	}
+	wait := 0
+	var at string
+	var rest []string
+	for i := 0; i < len(args); i++ {
+		switch a := args[i]; {
+		case a == "--wait" && i+1 < len(args):
+			n, err := strconv.Atoi(args[i+1])
+			if err != nil || n < 0 {
+				return e.failf("--wait takes seconds")
+			}
+			wait = n
+			i++
+			continue
+		case a == "--" && at != "":
+			rest = args[i+1:]
+		case at == "" && !strings.HasPrefix(a, "--"):
+			at = a
+			continue
+		case at != "" && !strings.HasPrefix(a, "--"):
+			rest = args[i:]
+		default:
+			fmt.Fprint(e.err, usage)
+			return exitError
+		}
+		break
+	}
+	machine, dir := runPlace(at)
+	if machine == "" && dir == "" || len(rest) == 0 {
+		fmt.Fprint(e.err, usage)
+		return exitError
+	}
+	var out api.TermScreen
+	if err := e.do("POST", "/v1/internal/terms/run", api.TermRun{Computer: machine, Line: strings.Join(rest, " "), With: with, Cwd: dir, Wait: wait}, &out); err != nil {
 		return e.fail(err)
 	}
 	return shScreen(e, out)

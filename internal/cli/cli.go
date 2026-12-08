@@ -30,6 +30,8 @@ func Main(args []string) int {
 var commands = map[string]func(e *env, args []string) int{
 	"api": cmdAPI, // api.go: the API as it is
 	"sh":  cmdSh,  // shcp.go: a command line at a computer (ir api's shell, short)
+	"cmd": cmdCmd, // shcp.go: a command line at a Windows computer, by cmd.exe
+	"ps":  cmdPs,  // shcp.go: a command line at a Windows computer, by PowerShell
 	"cp":  cmdCp,  // shcp.go: a file copied (ir api's files/copy, short)
 }
 
