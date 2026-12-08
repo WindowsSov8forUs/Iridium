@@ -142,7 +142,7 @@ func Run(dir string) int {
 	cmd := &exec.Cmd{
 		Path: path, Args: spec.Argv, Env: spec.Env, Dir: spec.Cwd,
 		Stdout: out, Stderr: errLog,
-		SysProcAttr: groupAttr(),
+		SysProcAttr: groupAttr(spec.Argv),
 	}
 	stdin, err := cmd.StdinPipe()
 	if err != nil {

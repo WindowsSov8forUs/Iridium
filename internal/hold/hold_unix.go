@@ -27,7 +27,7 @@ func openInput(dir string) (io.ReadCloser, error) {
 }
 
 // groupAttr starts the agent in a process group of its own.
-func groupAttr() *syscall.SysProcAttr { return &syscall.SysProcAttr{Setpgid: true} }
+func groupAttr([]string) *syscall.SysProcAttr { return &syscall.SysProcAttr{Setpgid: true} }
 
 func notifyStop(sigs chan<- os.Signal) {
 	signal.Notify(sigs, syscall.SIGTERM, syscall.SIGINT)

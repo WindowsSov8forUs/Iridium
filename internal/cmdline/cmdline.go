@@ -44,12 +44,24 @@ func Fits(goos, with string) error {
 }
 
 // Windows is the argv that runs line on Windows: by PowerShell (ps; ps names the program, pwsh or
-// powershell.exe), else by cmd.exe.
+// powershell.exe), else by cmd.exe. -OutputFormat Text: an encoded command whose stderr is not a
+// console writes its errors as CLIXML otherwise.
 func Windows(with, line, ps string) []string {
 	if with == PS {
-		return []string{ps, "-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-EncodedCommand", Encode(line)}
+		return []string{ps, "-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-OutputFormat", "Text", "-EncodedCommand", Encode(line)}
 	}
 	return []string{"cmd.exe", "/d", "/s", "/c", line}
+}
+
+// CmdExeLine is the Windows command line for argv if it is Windows' cmd.exe one (cmd.exe /d /s /c
+// line): the line in plain quotes, which /s strips, as cmd.exe reads it. Go's own quoting writes
+// a quote in it as \", which cmd.exe does not know (dir "C:\Program Files" breaks); the caller
+// sets it as SysProcAttr.CmdLine.
+func CmdExeLine(argv []string) (string, bool) {
+	if len(argv) != 5 || argv[0] != "cmd.exe" || argv[1] != "/d" || argv[2] != "/s" || argv[3] != "/c" {
+		return "", false
+	}
+	return `cmd.exe /d /s /c "` + argv[4] + `"`, true
 }
 
 // prelude goes before a PowerShell line: what it writes is UTF-8 (to its pipes, and what it pipes

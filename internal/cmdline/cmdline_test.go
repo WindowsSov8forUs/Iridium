@@ -16,7 +16,7 @@ func TestWindows(t *testing.T) {
 	}
 	ps := `Get-ChildItem "C:\Program Files" | % { $_.Name + ' 中文 😀' }; exit 3`
 	got := Windows(PS, ps, `C:\Program Files\PowerShell\7\pwsh.exe`)
-	want := []string{`C:\Program Files\PowerShell\7\pwsh.exe`, "-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-EncodedCommand"}
+	want := []string{`C:\Program Files\PowerShell\7\pwsh.exe`, "-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-OutputFormat", "Text", "-EncodedCommand"}
 	if len(got) != len(want)+1 || !slices.Equal(got[:len(want)], want) {
 		t.Fatalf("ps: %q", got)
 	}
@@ -31,6 +31,20 @@ func TestWindows(t *testing.T) {
 	// UTF-16LE: "tr", the prelude's start, is 74 00 72 00.
 	if !strings.HasPrefix(Encode(""), "dABy") {
 		t.Errorf("not UTF-16LE: %q", Encode("")[:8])
+	}
+}
+
+func TestCmdExeLine(t *testing.T) {
+	line := `dir "C:\Program Files" & echo "a b"`
+	got, ok := CmdExeLine(Windows(Cmd, line, "pwsh"))
+	if !ok || got != `cmd.exe /d /s /c "dir "C:\Program Files" & echo "a b""` {
+		t.Errorf("cmd: %q %v", got, ok)
+	}
+	if _, ok := CmdExeLine(Windows(PS, line, "pwsh")); ok {
+		t.Error("ps taken as cmd.exe")
+	}
+	if _, ok := CmdExeLine([]string{"cmd.exe", "/c", line}); ok {
+		t.Error("another cmd.exe argv taken")
 	}
 }
 

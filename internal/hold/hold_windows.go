@@ -21,6 +21,7 @@ import (
 
 	"golang.org/x/sys/windows"
 
+	"github.com/kumoSleeping/iridium/internal/cmdline"
 	"github.com/kumoSleeping/iridium/internal/platform"
 )
 
@@ -192,9 +193,15 @@ func (p *pipeInput) Close() error {
 	return err
 }
 
-// groupAttr starts the agent in a process group of its own: Ctrl+Break reaches it alone.
-func groupAttr() *syscall.SysProcAttr {
-	return &syscall.SysProcAttr{CreationFlags: syscall.CREATE_NEW_PROCESS_GROUP}
+// groupAttr starts the agent in a process group of its own: Ctrl+Break reaches it alone. It
+// shares the holder's console, hidden already (platform's CREATE_NO_WINDOW). A cmd.exe line
+// (a shell's) goes as cmd.exe reads it (cmdline.CmdExeLine), not Go's quoting.
+func groupAttr(argv []string) *syscall.SysProcAttr {
+	a := &syscall.SysProcAttr{CreationFlags: syscall.CREATE_NEW_PROCESS_GROUP}
+	if line, ok := cmdline.CmdExeLine(argv); ok {
+		a.CmdLine = line
+	}
+	return a
 }
 
 func notifyStop(sigs chan<- os.Signal) { platform.NotifyStop(sigs) }
