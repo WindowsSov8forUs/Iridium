@@ -217,6 +217,10 @@ func (s *Server) termRun(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if cmdline.ForWindows(req.With) {
+		if n, most := cmdline.TooLong(req.With, req.Line); most != 0 {
+			refuse(w, http.StatusUnprocessableEntity, "line_too_long", fmt.Sprintf("the command line is %d characters: ir %s takes at most %d (Windows' limit on a command line). Copy a script there (ir cp) and run that", n, req.With, most))
+			return
+		}
 		s.runPlain(w, r, computer, req)
 		return
 	}

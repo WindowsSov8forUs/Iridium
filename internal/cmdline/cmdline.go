@@ -64,6 +64,27 @@ func CmdExeLine(argv []string) (string, bool) {
 	return `cmd.exe /d /s /c "` + argv[4] + `"`, true
 }
 
+// The longest line with runs, in UTF-16 units as Windows counts: cmd.exe's own limit; PowerShell's
+// line, encoded (cmdline.Encode, after the prelude), under Windows' 32767 for a command line.
+const (
+	MostCmd = 8191
+	MostPS  = 12000
+)
+
+// TooLong is the most a line may be when line is longer than with takes on Windows, else 0; n is
+// its length as counted.
+func TooLong(with, line string) (n, most int) {
+	n = len(utf16.Encode([]rune(line)))
+	most = MostCmd
+	if with == PS {
+		most = MostPS
+	}
+	if n <= most {
+		return n, 0
+	}
+	return n, most
+}
+
 // prelude goes before a PowerShell line: what it writes is UTF-8 (to its pipes, and what it pipes
 // to a program), as everything read from a computer is taken to be; no progress bars, which come
 // out as CLIXML when nobody watches.

@@ -48,6 +48,30 @@ func TestCmdExeLine(t *testing.T) {
 	}
 }
 
+// The longest PowerShell line still fits Windows' command line, encoded, with a long path to it.
+func TestTooLong(t *testing.T) {
+	if _, most := TooLong(Cmd, strings.Repeat("x", MostCmd)); most != 0 {
+		t.Error("cmd at its most refused")
+	}
+	if n, most := TooLong(Cmd, strings.Repeat("中", MostCmd+1)); n != MostCmd+1 || most != MostCmd {
+		t.Errorf("cmd: %d %d", n, most)
+	}
+	if n, most := TooLong(PS, strings.Repeat("😀", MostPS/2+1)); n != MostPS+2 || most != MostPS {
+		t.Errorf("ps, counted in UTF-16: %d %d", n, most)
+	}
+	line := strings.Repeat("x", MostPS)
+	if _, most := TooLong(PS, line); most != 0 {
+		t.Error("ps at its most refused")
+	}
+	n := 0
+	for _, a := range Windows(PS, line, `C:\Program Files\PowerShell\7-preview\pwsh.exe`) {
+		n += len(a) + 3 // a space, quotes
+	}
+	if n > 32767 {
+		t.Errorf("ps at its most: %d", n)
+	}
+}
+
 func TestPowerShell(t *testing.T) {
 	if got := PowerShell(func(string) string { return "" }); got != "powershell.exe" {
 		t.Errorf("no pwsh: %q", got)
