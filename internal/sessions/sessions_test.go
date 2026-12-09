@@ -6,6 +6,7 @@ import (
 	"errors"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -420,4 +421,101 @@ func TestRemote(t *testing.T) {
 	if err := r.SetEffort(ctx, id, "low"); !errors.Is(err, ErrOffline) {
 		t.Fatalf("offline call: %v", err)
 	}
+}
+
+// stateCounter counts outgoing State RPCs on the real subscription/call path.
+type stateCounter struct {
+	Conn
+	calls atomic.Int32
+}
+
+func (c *stateCounter) Write(ctx context.Context, m Msg) error {
+	if m.M == "State" {
+		c.calls.Add(1)
+	}
+	return c.Conn.Write(ctx, m)
+}
+
+func TestRemoteStateCache(t *testing.T) {
+	r := NewRemote("peer")
+	r.Takes = []string{TakesIr}
+	r.Follow([]string{"s1", "s2"})
+	var workspace atomic.Int64
+	r.Here = func(st *api.SessionState) { st.Workspace = workspace.Load() }
+	pushed := make(chan struct{}, 1)
+	r.OnState = func(key string, value json.RawMessage) {
+		var st api.SessionState
+		if key == "session:s2" && json.Unmarshal(value, &st) == nil && !st.Offline {
+			pushed <- struct{}{}
+		}
+	}
+	connect := func(owns map[string]bool) (*hub.Hub, *stateCounter) {
+		t.Helper()
+		ctx, cancel := context.WithCancel(t.Context())
+		h := hub.New()
+		a, b := pipes()
+		wire := &stateCounter{Conn: b}
+		local := &fake{}
+		greeted := make(chan Hello, 1)
+		done := make(chan struct{})
+		served := make(chan error, 1)
+		go func() {
+			served <- Serve(ctx, a, local, NewFeed(local), h, peer{owns: owns, greeted: greeted}, "test", t.Logf)
+		}()
+		go func() { defer close(done); _ = r.Attach(ctx, wire) }()
+		t.Cleanup(func() { cancel(); <-done })
+		select {
+		case <-greeted:
+		case err := <-served:
+			t.Fatalf("handshake: %v", err)
+		}
+		return h, wire
+	}
+	missing := func(id string) {
+		t.Helper()
+		if _, err := r.State(id); !errors.Is(err, session.ErrNotFound) {
+			t.Fatalf("State(%s): %v", id, err)
+		}
+		if _, ok := r.Where(id); ok {
+			t.Fatalf("Where(%s) found a missing session", id)
+		}
+	}
+	h, first := connect(map[string]bool{"s2": true})
+	missing("s1")
+	missing("s2")
+	if n := first.calls.Load(); n != 2 {
+		t.Fatalf("two missing sessions: %d State RPCs, want 2", n)
+	}
+	if _, err := r.Open(t.Context(), Open{Resume: "s1"}); err != nil {
+		t.Fatal(err)
+	}
+	missing("s1")
+	if n := first.calls.Load(); n != 3 {
+		t.Fatalf("after Open: %d State RPCs, want 3", n)
+	}
+
+	h.Set("session:s2", api.SessionState{Session: api.Session{ID: "s2"}, Effort: "high"})
+	select {
+	case <-pushed:
+	case <-time.After(5 * time.Second):
+		t.Fatal("missing state push")
+	}
+	if st, err := r.State("s2"); err != nil || st.Effort != "high" || first.calls.Load() != 3 {
+		t.Fatalf("after push: %+v, %v; %d State RPCs", st, err, first.calls.Load())
+	}
+
+	_, second := connect(map[string]bool{"s1": true})
+	st, err := r.State("s1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	st.Effort = "changed by reader"
+	workspace.Store(7)
+	if st, err = r.State("s1"); err != nil || st.Workspace != 7 || st.Effort != "" {
+		t.Fatalf("cache hit with current overlay: %+v, %v", st, err)
+	}
+	if row, ok := r.Where("s1"); !ok || row.ID != "s1" || second.calls.Load() != 1 {
+		t.Fatalf("after reconnect: %+v, %v; %d State RPCs", row, ok, second.calls.Load())
+	}
+	missing("s2") // the previous connection's pushed state is no longer authoritative
 }
