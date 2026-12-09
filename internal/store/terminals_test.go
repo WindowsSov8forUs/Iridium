@@ -1,6 +1,7 @@
 package store
 
 import (
+	"context"
 	"testing"
 	"time"
 )
@@ -69,6 +70,28 @@ func TestDevicesOpenersTokens(t *testing.T) {
 	}
 	if got, _ = s.UsageBy(0, day, nil, UsageOf{Keep: func(m string) bool { return m == "m1" }}); len(got) != 1 {
 		t.Fatalf("m1's moved: %+v", got)
+	}
+}
+
+// A linked peer's usage is filtered by the ownership kept in this store.
+func TestUsageBySessionOwner(t *testing.T) {
+	s, _ := open(t)
+	s.db.SetMaxOpenConns(1)
+	must(t, s.Keep("driven:mine", "peer"))
+	for _, u := range []Usage{{Session: "mine", Input: 7}, {Session: "other", Input: 11}} {
+		must(t, s.AddUsage(u))
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	of := UsageOf{Sessions: func(id string) bool {
+		var owned bool
+		err := s.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM meta WHERE key = ? AND value = ?)`, "driven:"+id, "peer").Scan(&owned)
+		must(t, err)
+		return owned
+	}}
+	got, err := s.UsageBy(0, func(time.Time) string { return "day" }, nil, of)
+	if err != nil || len(got) != 1 || got[0].Input != 7 || got[0].Turns != 1 {
+		t.Fatalf("peer usage = %+v, %v", got, err)
 	}
 }
 
