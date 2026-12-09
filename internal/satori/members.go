@@ -36,7 +36,7 @@ func (s *Service) members(ctx context.Context, c Caller, guild, channel string) 
 			}
 		}
 	} else {
-		l, err := s.b.Sessions(ctx)
+		l, err := s.b.Sessions(ctx, c)
 		if err != nil {
 			return nil, err
 		}

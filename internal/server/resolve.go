@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/kumoSleeping/iridium/internal/api"
 	"github.com/kumoSleeping/iridium/internal/satori"
 	"github.com/kumoSleeping/iridium/internal/session"
 )
@@ -17,28 +18,52 @@ import (
 // fullID: an id this long is taken as it is (the page always sends whole ids).
 const fullID = 32
 
+// publishedSessions shares the publisher's work, including a publication already
+// requested by a completed write. Before the first list, build one for this reader.
+func (s *Server) publishedSessions(ctx context.Context) ([]api.Session, error) {
+	if s.Discover != nil && s.Discover.ListPending() {
+		return s.m.List(ctx)
+	}
+	s.m.SettleList()
+	if rows := s.m.Listed(); rows != nil {
+		return rows, nil
+	}
+	return s.m.List(ctx)
+}
+
+// sessionRows returns read-only rows. For group grants the workspace in each
+// row participates in access control; read those assignments with the list.
+func (s *Server) sessionRows(ctx context.Context, c caller) ([]api.Session, error) {
+	if s.isLinkCaller(c) || c.Web() && len(s.loginAccessOf(c.Login).guilds) != 0 {
+		return s.m.List(ctx)
+	}
+	return s.publishedSessions(ctx)
+}
+
 // sessionArg is the session arg names for c: the one whose id it is or starts, else arg as it
 // is (the route says it is not there). Two ids starting so: an error.
 func (s *Server) sessionArg(ctx context.Context, c caller, arg string) (string, error) {
 	if arg == "" || len(arg) >= fullID {
 		return arg, nil
 	}
-	list, err := s.m.List(ctx)
+	list, err := s.publishedSessions(ctx)
 	if err != nil {
 		return arg, nil
 	}
 	var hits []string
 	nonGuest := s.nonGuest(c)
 	for _, ss := range list {
-		if !nonGuest && !s.seenBy(c, ss) {
-			continue // what it does not see is not counted for it either
+		if !strings.HasPrefix(ss.ID, arg) {
+			continue
+		}
+		// The prefix comes from the list, visibility from the current channel and group.
+		if !nonGuest && !s.seenBy(c, api.Session{ID: ss.ID}) {
+			continue
 		}
 		if ss.ID == arg {
 			return arg, nil
 		}
-		if strings.HasPrefix(ss.ID, arg) {
-			hits = append(hits, ss.ID)
-		}
+		hits = append(hits, ss.ID)
 	}
 	switch len(hits) {
 	case 0:

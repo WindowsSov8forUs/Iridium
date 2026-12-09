@@ -234,7 +234,9 @@ func (b satoriBackend) User(id string) (satori.User, bool) {
 	return satori.User{ID: info.ID, Name: info.Name, Avatar: info.Avatar}, true
 }
 
-func (b satoriBackend) Sessions(ctx context.Context) ([]api.Session, error) { return b.s.m.List(ctx) }
+func (b satoriBackend) Sessions(ctx context.Context, c satori.Caller) ([]api.Session, error) {
+	return b.s.sessionRows(ctx, callerAs(c))
+}
 
 func (b satoriBackend) Session(id string) (*api.SessionState, error) { return b.s.ss.State(id) }
 

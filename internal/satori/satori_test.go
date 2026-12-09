@@ -142,7 +142,7 @@ func (f *fake) User(id string) (User, bool) {
 	return User{}, false
 }
 
-func (f *fake) Sessions(context.Context) ([]api.Session, error) {
+func (f *fake) Sessions(context.Context, Caller) ([]api.Session, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	var out []api.Session

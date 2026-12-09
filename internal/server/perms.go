@@ -315,11 +315,19 @@ func (s *Server) guildSeen(c caller, w api.Workspace) bool {
 	if c.Web() {
 		return slices.Contains(s.loginAccessOf(c.Login).guilds, w.ID)
 	}
-	l, err := s.m.List(context.Background())
+	l, err := s.publishedSessions(context.Background())
 	if err != nil {
 		return false
 	}
-	return slices.ContainsFunc(l, func(x api.Session) bool { return x.Workspace == w.ID && s.seenBy(c, x) })
+	// A channel can move between publications. Check its current assignment
+	// before exposing the group; the list supplies candidate IDs only.
+	assigned, err := s.st.Assignments()
+	if err != nil {
+		return false
+	}
+	return slices.ContainsFunc(l, func(x api.Session) bool {
+		return assigned[x.ID].Workspace == w.ID && s.seenBy(c, api.Session{ID: x.ID})
+	})
 }
 
 // linkShare is a place here whose folders a link shares: this computer (name "") or a computer

@@ -202,11 +202,11 @@ func (s *Service) folder(ctx context.Context, c Caller, id string) (Channel, err
 
 // visible are the sessions c sees, newest first; archived ones and subagents only if all.
 func (s *Service) visible(ctx context.Context, c Caller, all bool) ([]api.Session, error) {
-	l, err := s.b.Sessions(ctx)
+	l, err := s.b.Sessions(ctx, c)
 	if err != nil {
 		return nil, err
 	}
-	out := l[:0]
+	out := make([]api.Session, 0, len(l))
 	for _, ss := range l {
 		if (all || !ss.Archived && !ss.Subagent) && s.b.SeesListed(c, ss) {
 			out = append(out, ss)

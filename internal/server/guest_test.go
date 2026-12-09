@@ -776,8 +776,11 @@ func TestFolderGrants(t *testing.T) {
 	e := l.create(200, "socket", api.NewSession{Cwd: atHost(l.work)})
 	sees := func(id string) bool { return w.get('B', "/v1/internal/sessions/"+id, nil) == 200 }
 	listed := func(id string) bool {
-		ls, _ := s.m.List(context.Background())
-		return slices.ContainsFunc(s.filterSessions(c, ls), func(x api.Session) bool { return x.ID == id })
+		var ls []api.Session
+		if code := w.get('B', "/v1/internal/sessions", &ls); code != 200 {
+			t.Fatalf("guest session list: %d", code)
+		}
+		return slices.ContainsFunc(ls, func(x api.Session) bool { return x.ID == id })
 	}
 	if sees(e) || listed(e) || s.guestIn(e) {
 		t.Fatal("E, in no group of its: seen")

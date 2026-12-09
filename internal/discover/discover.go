@@ -129,6 +129,7 @@ type Index struct {
 	launchers map[string]string  // every launcher seen, by session id, kept after it exits
 	files     map[string]*transcript.File
 	changed   map[string]bool
+	notifying bool // a batch has left changed but OnChange has not finished
 	whole     bool // the list as a whole changed
 	regroup   bool // the groups alone changed (a computer came or went: Workspace.Offline)
 
@@ -532,6 +533,9 @@ func (x *Index) settle() {
 			return
 		case <-t.C:
 		}
+		// A scan updates both the index and the shown markers. Hand its batch
+		// to the list publisher only after both are visible.
+		x.scanMu.Lock()
 		x.mu.Lock()
 		whole, regroup := x.whole, x.regroup
 		ids := make([]string, 0, len(x.changed))
@@ -539,15 +543,28 @@ func (x *Index) settle() {
 			ids = append(ids, id)
 		}
 		x.changed, x.whole, x.regroup = map[string]bool{}, false, false
+		notify := (len(ids) > 0 || whole) && x.o.OnChange != nil
+		x.notifying = notify
 		x.mu.Unlock()
+		x.scanMu.Unlock()
 		if whole || regroup {
 			x.publishGuilds()
 		}
-		if (len(ids) > 0 || whole) && x.o.OnChange != nil {
+		if notify {
 			slices.Sort(ids)
 			x.o.OnChange(ids)
+			x.mu.Lock()
+			x.notifying = false
+			x.mu.Unlock()
 		}
 	}
+}
+
+// ListPending reports index changes that the session list publisher has not yet handled.
+func (x *Index) ListPending() bool {
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	return x.whole || len(x.changed) != 0 || x.notifying
 }
 
 // Changed says the list as a whole changed (workspaces): it is told at the next settle.

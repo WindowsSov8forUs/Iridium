@@ -339,7 +339,7 @@ func (m *Manager) Refresh(ids []string) {
 // discovery was busy) is answered at once; the sessions' own states are set first.
 func (m *Manager) RefreshSoon(ids []string) {
 	m.publishStates(ids)
-	go m.publishList()
+	m.publishList()
 }
 
 // publishStates sets the carried state of each session of ids.

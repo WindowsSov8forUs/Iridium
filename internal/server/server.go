@@ -671,7 +671,7 @@ func (s *Server) sessionsGet(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	l, err := s.m.List(r.Context())
+	l, err := s.sessionRows(r.Context(), c)
 	if err != nil {
 		s.error(w, err)
 		return

@@ -151,7 +151,7 @@ type Channels interface {
 // those (Service.channel).
 type Records interface {
 	// Sessions lists the rows; Session is one (an error Fault calls not there, if not).
-	Sessions(ctx context.Context) ([]api.Session, error)
+	Sessions(ctx context.Context, c Caller) ([]api.Session, error)
 	Session(id string) (*api.SessionState, error)
 	// Sees: c may see row id. What it may not see is not there for it. SeesListed is Sees of a
 	// row of the list, by its row: a list asks it of every row, and Sees makes each one's whole

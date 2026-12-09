@@ -1054,7 +1054,7 @@ func (s *Server) keptPresets(kind api.Agent, machine string) *api.Presets {
 // agent's login now (a session started before a login changed goes on saying the old one's). nil
 // when none says them.
 func (s *Server) askChoices(ctx context.Context, c caller, kind api.Agent, machine string) (*api.AgentChoices, error) {
-	list, err := s.m.List(ctx)
+	list, err := s.sessionRows(ctx, c)
 	if err != nil {
 		return nil, err
 	}

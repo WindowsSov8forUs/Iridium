@@ -1,7 +1,6 @@
 package server
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -66,15 +65,11 @@ func (s *Server) enteredChannels(c caller) []string {
 		}
 		return s.channelsOf(t.guilds, t.channels)
 	}
-	if s.m == nil {
-		return nil
-	}
-	l, err := s.m.List(context.Background())
-	if err != nil {
+	if s.ch == nil {
 		return nil
 	}
 	var out []string
-	for _, x := range l {
+	for _, x := range s.ch.Channels() {
 		if s.entersHere(c, x.ID) {
 			out = append(out, x.ID)
 		}
@@ -86,15 +81,15 @@ func (s *Server) enteredChannels(c caller) []string {
 // folder groups guilds, each once.
 func (s *Server) channelsOf(guilds []int64, chs []string) []string {
 	out := slices.Clone(chs)
-	if s.m == nil || len(guilds) == 0 {
+	if s.st == nil || s.ch == nil || len(guilds) == 0 {
 		return out
 	}
-	l, err := s.m.List(context.Background())
+	assigned, err := s.st.Assignments()
 	if err != nil {
 		return out
 	}
-	for _, x := range l {
-		if slices.Contains(guilds, x.Workspace) && s.grantable(x.ID) && !slices.Contains(out, x.ID) {
+	for _, x := range s.ch.Channels() {
+		if slices.Contains(guilds, assigned[x.ID].Workspace) && !slices.Contains(out, x.ID) {
 			out = append(out, x.ID)
 		}
 	}
