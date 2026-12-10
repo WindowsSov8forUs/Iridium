@@ -258,7 +258,34 @@ func TestTerminalAtAComputer(t *testing.T) {
 	}
 	p, _ := dialTerm(t, l.base, id, own)
 	p.until("go on? ")
+	var friend api.Me
+	if code := otae.do("GET", "/v1/internal/me", nil, &friend); code != 200 {
+		t.Fatalf("shared login: %d", code)
+	}
+	users := "/v1/internal/apps/" + pc + "/users"
+	if code := kumo.do("PUT", users, api.SetComputerUsers{Users: []string{friend.Login}}, nil); code != 200 {
+		t.Fatalf("share: %d", code)
+	}
+	opts := *own
+	opts.HTTPHeader = own.HTTPHeader.Clone()
+	opts.HTTPHeader.Set("Cookie", webapp.CookieName+"="+otae.cookie)
+	shared, code := dialTerm(t, l.base, id, &opts)
+	if code != 101 {
+		t.Fatalf("shared terminal: %d", code)
+	}
+	shared.until("go on? ")
+	if code := kumo.do("PUT", users, api.SetComputerUsers{Users: []string{}}, nil); code != 200 {
+		t.Fatalf("revoke share: %d", code)
+	}
 	p.typeIn("y\r")
+	select {
+	case data, open := <-shared.out:
+		if open {
+			t.Fatalf("shared stream delivered output after revocation: %q", data)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("shared stream still open after new output")
+	}
 	if x := p.told("exit"); x["exit"] != float64(3) {
 		t.Fatalf("the page was told %+v", x)
 	}

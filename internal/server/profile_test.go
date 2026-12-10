@@ -1,6 +1,7 @@
 package server
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
@@ -101,4 +102,44 @@ func TestMemoryAndRoles(t *testing.T) {
 	}
 	// No route makes a session a role's, or none's.
 	l.want(404, "web", "DELETE", "/v1/internal/sessions/"+third+"/role", nil, nil)
+}
+
+func TestSelfShowsEffectiveTurnAccess(t *testing.T) {
+	t.Parallel()
+	w := newAccessWorld(t)
+	s, pc := w.l.s, w.pc.App.ID
+	if _, err := s.gate().SetOwner(pc, w.kumo); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.gate().SetComputerUsers(pc, w.kumo, []string{w.guest}); err != nil {
+		t.Fatal(err)
+	}
+	self := func(who byte) api.Self {
+		t.Helper()
+		var out api.Self
+		if code := w.get(who, "/v1/internal/self", &out); code != 200 {
+			t.Fatalf("GET self: %d", code)
+		}
+		return out
+	}
+	hasPC := func(out api.Self) bool {
+		return slices.ContainsFunc(out.Computers, func(c api.CallComputer) bool { return c.Name == atRef("pc") })
+	}
+	for _, who := range []byte{'B', 'A'} {
+		out := self(who)
+		if out.ActsAs.Login != w.guest || !out.ActsAs.Guest || out.ActsAs.Unknown || !slices.Equal(out.ActsAs.Channels, []string{w.a}) || !hasPC(out) {
+			t.Fatalf("%c: actor %+v, computers %+v", who, out.ActsAs, out.Computers)
+		}
+	}
+	if err := s.gate().SetComputerUsers(pc, w.kumo, nil); err != nil {
+		t.Fatal(err)
+	}
+	if hasPC(self('A')) {
+		t.Fatal("revoked computer still listed in the guest's turn")
+	}
+	s.noteOrigin(caller{Identity: noOne()}, w.helperA, "")
+	out := self('A')
+	if !out.ActsAs.Unknown || !out.ActsAs.Guest || out.ActsAs.Login != "" || len(out.ActsAs.Channels)+len(out.ActsAs.Guilds) != 0 || hasPC(out) {
+		t.Fatalf("unattributed turn: %+v, %+v", out.ActsAs, out.Computers)
+	}
 }

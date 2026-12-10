@@ -1024,7 +1024,8 @@ func (s *Server) runPlain(w http.ResponseWriter, r *http.Request, computer strin
 // from the last (some were not kept: the page starts its drawing again), {"t":"exit",…} at its
 // end; up {"t":"resize","cols","rows"}. A person's alone: an agent reads the screen.
 func (s *Server) termSocket(w http.ResponseWriter, r *http.Request, t *term.Terminal) {
-	if c := callerOf(r); s.agentAsks(c) {
+	c := callerOf(r)
+	if s.agentAsks(c) {
 		forbid(w, errors.New("a terminal's bytes are for a page; an agent reads its screen (ir sh "+t.ID+")"))
 		return
 	}
@@ -1038,7 +1039,15 @@ func (s *Server) termSocket(w http.ResponseWriter, r *http.Request, t *term.Term
 	ctx, cancel := context.WithCancel(r.Context())
 	defer cancel()
 	// Who types here: a CLI agent given its prompt by them is counted to them (cliusage).
-	who := callerOf(r).ID()
+	who := c.ID()
+	// A paired computer can be unshared, transferred or removed while the page is open.
+	allowed := func() bool {
+		if t.Computer == "" {
+			return true
+		}
+		info, ok := s.gate().Endpoint(t.Computer)
+		return ok && s.isComputer(info) && mayUseComputer(c, info)
+	}
 	from, _ := strconv.ParseInt(r.URL.Query().Get("from"), 10, 64)
 	type msg struct {
 		T      string `json:"t"`
@@ -1053,13 +1062,16 @@ func (s *Server) termSocket(w http.ResponseWriter, r *http.Request, t *term.Term
 		b, _ := json.Marshal(m)
 		wctx, wcancel := context.WithTimeout(ctx, 30*time.Second)
 		defer wcancel()
+		if !allowed() {
+			return errNotOwner
+		}
 		return ws.Write(wctx, websocket.MessageText, b)
 	}
 	go func() {
 		defer cancel()
 		for {
 			typ, data, err := ws.Read(ctx)
-			if err != nil {
+			if err != nil || !allowed() {
 				return
 			}
 			if typ == websocket.MessageBinary {
@@ -1087,6 +1099,9 @@ func (s *Server) termSocket(w http.ResponseWriter, r *http.Request, t *term.Term
 	}
 	for {
 		for len(p) > 0 {
+			if !allowed() {
+				return
+			}
 			n := min(len(p), 64<<10)
 			wctx, wcancel := context.WithTimeout(ctx, 30*time.Second)
 			err := ws.Write(wctx, websocket.MessageBinary, p[:n])

@@ -2845,14 +2845,29 @@ export const PersonaMax = 5000;
  */
 export const MemoryMax = 300;
 /**
- * Self is what an agent's ir is told of itself (GET internal/me): its card, the channels it is
- * in, the contexts it had before it was cleared, what it chose to remember. A person gets the
- * card alone.
+ * Self is the caller's card and effective access (GET internal/self). An agent also gets its
+ * channels, earlier contexts and memories.
  */
 export interface Self extends Profile {
   channels?: MeChannel[];
   before?: MeBefore[];
   memory?: Memory[];
+  actsAs: SelfActor;
+  computers: CallComputer[]; // permitted computers on the answering node, by qualified name
+}
+/**
+ * SelfActor is the identity used for this request. Guilds and Channels are a guest's
+ * own grants. Unknown is a turn without an attributable login.
+ */
+export interface SelfActor {
+  app: string;
+  login?: string;
+  name?: string;
+  local?: boolean;
+  guest: boolean;
+  unknown: boolean;
+  guilds?: number /* int64 */[];
+  channels?: string[];
 }
 /**
  * MeChannel is a channel the agent is a member of: when it last spoke there (ms; 0 never), the others

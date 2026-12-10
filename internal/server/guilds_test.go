@@ -123,7 +123,14 @@ func TestCreateGuild(t *testing.T) {
 	if ws := l.s.st.Overlay(ch).Workspace; ws != 0 {
 		t.Fatalf("a channel at a computer put in group %d by itself", ws)
 	}
-	for who, b := range map[string]*browser{"another login": otae, "a guest": pad} {
+	var guest api.Me
+	if code := pad.do("GET", "/v1/internal/me", nil, &guest); code != 200 {
+		t.Fatalf("guest login: %d", code)
+	}
+	if code := kumo.do("PUT", "/v1/internal/apps/"+mac+"/users", api.SetComputerUsers{Users: []string{guest.Login}}, nil); code != 200 {
+		t.Fatalf("sharing: %d", code)
+	}
+	for who, b := range map[string]*browser{"another login": otae, "a shared guest": pad} {
 		if code := b.do("POST", route, api.NewGuild{Path: atRef("mac") + ":" + there}, nil); code != 403 {
 			t.Errorf("at mac, by %s: %d, want 403", who, code)
 		}
