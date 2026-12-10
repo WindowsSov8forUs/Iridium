@@ -46,6 +46,7 @@ import type {
   SetGuest,
   ComputerGrant,
   SetOwner,
+  SetComputerUsers,
   LocalLogin,
   LocalLoginReply,
   Computer,
@@ -672,6 +673,7 @@ export const api = {
   grantMachine: (id: string, g: ComputerGrant) => write<Computer>("POST", `/v1/internal/computers/${enc(id)}/grant`, g satisfies ComputerGrant),
   /** PUT /v1/internal/apps/{id}/owner: computer id is the caller's (or o.login's), or nobody's (o.clear). */
   setOwner: (id: string, o: SetOwner) => write<{ ok: boolean }>("PUT", `/v1/internal/apps/${enc(id)}/owner`, o satisfies SetOwner),
+  setComputerUsers: (id: string, users: string[]) => write<{ ok: boolean }>("PUT", `/v1/internal/apps/${enc(id)}/users`, { users } satisfies SetComputerUsers),
   /** POST /v1/internal/local/login: this machine's own page logs in as a person (docs/node.md "本机"): login, else name (a new one so named); its cookie set. */
   localLogin: (l: LocalLogin) => write<LocalLoginReply>("POST", "/v1/internal/local/login", l satisfies LocalLogin),
   /** DELETE /v1/internal/local/login: this machine's own page logs out (its device's login removed). */

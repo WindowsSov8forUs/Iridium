@@ -1,6 +1,7 @@
 // A computer's page in 设置 (manage.tsx ComputerDetail): its owner, and who manages, change its
 // face, its command lines and its folders by pressing them, connected now or not; anyone else reads
 // them as text (kumo, 2026-12-08: one's own computer drawn as text, nothing to press).
+import { Dialog } from "@base-ui/react/dialog";
 import { Tooltip } from "@base-ui/react/tooltip";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { act, type ReactNode } from "react";
@@ -9,7 +10,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { api, queryClient } from "../src/api/client";
 import type { App, Computer, Me } from "../src/api/types.gen";
 import { t } from "../src/i18n";
-import { ComputerDetail } from "../src/manage";
+import { ComputerDetail, SettingsWindow } from "../src/manage";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -38,7 +39,9 @@ async function draw(node: ReactNode): Promise<HTMLDivElement> {
 }
 const as = (me: Me) => queryClient.setQueryData(["me"], me);
 const shellSwitch = (el: HTMLElement) => el.querySelector<HTMLButtonElement>(`button[role="switch"][aria-label="${t("apps.shell")}"]`);
-const foldersLine = (el: HTMLElement) => [...el.querySelectorAll<HTMLButtonElement>("button[aria-expanded]")].find((b) => b.textContent?.startsWith(t("manage.folders")));
+const field = (el: HTMLElement, label: string) => [...el.querySelectorAll<HTMLButtonElement>("button[aria-expanded]")].find((b) => b.textContent?.startsWith(label));
+const foldersLine = (el: HTMLElement) => field(el, t("manage.folders"));
+const sharedLine = (el: HTMLElement) => field(el, t("share.with"));
 const faceKey = (el: HTMLElement) => el.querySelector<HTMLButtonElement>(`button[aria-label="${t("term.avatar")}"]`);
 const deleteKey = (el: HTMLElement) => [...el.querySelectorAll("button")].find((b) => b.textContent?.includes(t("apps.deleteComputer")));
 
@@ -71,17 +74,72 @@ describe("a computer's page", () => {
     expect(faceKey(el)).toBeTruthy();
     expect(shellSwitch(el)).toBeTruthy();
     expect(foldersLine(el)).toBeTruthy();
+    expect(sharedLine(el)).toBeTruthy();
   });
 
   test("anyone else: text, nothing to press", async () => {
     as(OTHER);
-    const el = await draw(<ComputerDetail a={MAC} />);
+    const shared = { ...MAC, users: [OTHER.id] };
+    queryClient.setQueryData(["apps"], { apps: [shared], logins: [OTHER], invites: [] });
+    const el = await draw(<ComputerDetail a={shared} />);
+    expect(sharedLine(el)).toBeUndefined();
+    expect(el.textContent).toContain(OTHER.name);
     expect(faceKey(el)).toBeNull();
     expect(shellSwitch(el)).toBeNull();
     expect(foldersLine(el)).toBeUndefined();
     expect(deleteKey(el)).toBeUndefined();
     expect(el.textContent).toContain(t("manage.on"));
     expect(el.textContent).toContain(t("grant.allFolders"));
+  });
+
+  test("a guest owner grants and revokes access from Settings with only the logins visible to them", async () => {
+    as(OWNER);
+    const hidden = "outside-channel";
+    let computer = { ...MAC, users: [hidden] };
+    const unrelated = { ...MAC, id: "unrelated", owner: { id: "elsewhere", name: "someone else" } };
+    const logins = [OWNER, OTHER, { ...ADMIN, app: "another-app" }];
+    const apps = () => ({ apps: [computer, unrelated], logins, invites: [] });
+    queryClient.setQueryData(["apps"], apps());
+    const writes: string[][] = [];
+    let saved!: () => void;
+    const saving = new Promise<void>((resolve) => { saved = resolve; });
+    vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+      if (url === "/v1/internal/apps/mac/users" && init?.method === "PUT") {
+        const { users } = JSON.parse(String(init.body));
+        writes.push(users);
+        if (writes.length === 2) return Response.json({ message: "update declined" }, { status: 409 });
+        await saving;
+        computer = { ...computer, users };
+        return Response.json({ ok: true });
+      }
+      if (url === "/v1/internal/apps") return Response.json(apps());
+      return new Response("{}", { status: 404 });
+    });
+
+    const el = await draw(<Dialog.Root open><SettingsWindow tab="computers" theme="auto" setTheme={() => {}} /></Dialog.Root>);
+    const row = el.querySelector<HTMLElement>('[data-flip="item:computer:mac"]')!;
+    expect(row.textContent).toContain(t("share.count", { n: 1 }));
+    expect(el.querySelector('[data-flip="item:computer:unrelated"]')).toBeNull();
+    await act(async () => row.click());
+    await act(async () => sharedLine(el)!.click());
+    const boxes = el.querySelectorAll<HTMLElement>('[role="checkbox"]');
+    expect([...boxes].map((box) => box.getAttribute("aria-label"))).toEqual([OTHER.name]);
+    expect(el.textContent).not.toContain(hidden);
+    const member = boxes[0];
+    await act(async () => member.click());
+    await act(async () => member.click());
+    expect(writes).toEqual([[hidden, OTHER.id]]);
+    await act(async () => {
+      saved();
+      await vi.waitFor(() => expect(queryClient.getQueryData(["apps"])).toMatchObject({ apps: [{ users: [hidden, OTHER.id] }, unrelated] }));
+    });
+    expect(member.getAttribute("aria-checked")).toBe("true");
+    await act(async () => member.dispatchEvent(new KeyboardEvent("keydown", { key: " ", bubbles: true })));
+    expect(writes).toEqual([[hidden, OTHER.id], [hidden]]);
+    expect(member.getAttribute("aria-checked")).toBe("true");
+    await act(async () => member.click());
+    expect(writes[2]).toEqual([hidden]);
+    expect(computer.users).toEqual([hidden]);
   });
 
   test("its folders: one taken off (not its last), or all of them again", async () => {

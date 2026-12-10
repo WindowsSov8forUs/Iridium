@@ -5,7 +5,7 @@
 // Link. A line opens its page, titled, its back key at the left of its head; what a page lists
 // opens a page of its own (成员 › a login, Bot › an app, Link › another Iridium, 电脑 › one), its
 // forms too. Wide (macOS): the list a sidebar at the left, the page at the right; narrow (iOS):
-// the list alone, a page pushed over it. A guest's: oneself, 外观, 缓存, 安装为应用. No agent's
+// the list alone, a page pushed over it. A guest's: oneself, its computers, 外观, 缓存, 安装为应用. No agent's
 // settings, no roles, no quota (kumo, 2026-12-08). Changed is saved at once.
 import { Dialog } from "@base-ui/react/dialog";
 import { useQueryClient } from "@tanstack/react-query";
@@ -15,7 +15,7 @@ import { useWindowBack } from "./file-window";
 import { install, useInstall } from "./install";
 import { api } from "./api/client";
 import type { Agent, App, Computer, ExecAgent, Joined, Login, Need, PendingInvite, ServerLink } from "./api/types.gen";
-import { AddComputer, ComputerFolders, joinCodeAhead, clock, ofWeb, PasskeyList, passkeysQ, Rename, usePasskeys, revoke, setOwner, systems, useFacePick, useGrant } from "./apps";
+import { AddComputer, ComputerFolders, ComputerUsers, joinCodeAhead, clock, ofWeb, PasskeyList, passkeysQ, Rename, usePasskeys, revoke, setOwner, systems, useFacePick, useGrant } from "./apps";
 import { MainKey, SecondKey } from "./card";
 import { ConfirmCard } from "./confirms";
 import { useLinkName, useOffers } from "./offers";
@@ -99,8 +99,8 @@ export function SettingsWindow({ tab, theme, setTheme }: { tab?: SettingsTab; th
   const needs = useConfirms();
   const update = useUpdate().data;
   const all = useComputers();
-  // A guest's: its own alone (kumo, 2026-12-02: a guest has computers of its own too).
-  const computers = manages ? all : all.filter((a) => !a.host && !!me?.login && a.owner?.id === me.login);
+  const loginID = me?.web && me.login;
+  const computers = manages ? all : all.filter((a) => !a.host && !!loginID && (a.owner?.id === loginID || a.users?.includes(loginID)));
   const ownedBy = (id: string) => computers.filter((a) => !a.host && a.owner?.id === id);
   const unowned = computers.filter((a) => !a.host && !a.owner);
   // One's own login (你); the others' are among the members, one who manages.
@@ -126,7 +126,13 @@ export function SettingsWindow({ tab, theme, setTheme }: { tab?: SettingsTab; th
   // A link the last request answered here gave (an invite's): 请求 stays, its page showing it, till
   // the page is left (kumo, 2026-12-08); leaving lets the link go.
   const held = useSecret()?.at === NEED_HERE;
-  const tops: Top[] = ["me", "looks", "cache", ...(manages ? ([...["ir", "roles", "computers", "agents"], ...(needs.length || held ? ["requests"] : []), "computers", ...(local ? ["secrets"] : []), "members", "apps", "links"] as Top[]) : [])];
+  const tops: Top[] = ["me", "looks", "cache"];
+  if (manages || computers.length) tops.push("computers");
+  if (manages) {
+    tops.push("ir", "roles", "agents", "members", "apps", "links");
+    if (needs.length || held) tops.push("requests");
+    if (local) tops.push("secrets");
+  }
   // The page a route's tab stands for (the agents and the roles are not here, kumo 2026-12-08: the
   // list); one not there, the list.
   const pathOf = (x?: SettingsTab): string[] => {
@@ -206,12 +212,12 @@ export function SettingsWindow({ tab, theme, setTheme }: { tab?: SettingsTab; th
         />
         )}
       </Group>
-      {manages && (
+      {(manages || computers.length > 0) && (
         <Group>
-          {row("ir", icon(Server, "ir"), "Iridium", update?.available ? <span className="size-1.5 rounded-full bg-err" aria-label={t("settings.updateReady")} /> : undefined, undefined, !!update?.available)}
-          {row("roles", icon(IdCard, "roles"), t("role.title"), n(roles.length), rolesBoardAhead)}
+          {manages && row("ir", icon(Server, "ir"), "Iridium", update?.available ? <span className="size-1.5 rounded-full bg-err" aria-label={t("settings.updateReady")} /> : undefined, undefined, !!update?.available)}
+          {manages && row("roles", icon(IdCard, "roles"), t("role.title"), n(roles.length), rolesBoardAhead)}
           {row("computers", icon(Monitor, "computers"), t("manage.computers"), n(computers.length), joinCodeAhead)}
-          {row("agents", icon(Cpu, "agents"), "Agent", n(kinds.filter((x) => !x.missing).length))}
+          {manages && row("agents", icon(Cpu, "agents"), "Agent", n(kinds.filter((x) => !x.missing).length))}
         </Group>
       )}
       <Group>
@@ -252,7 +258,7 @@ export function SettingsWindow({ tab, theme, setTheme }: { tab?: SettingsTab; th
     ) : cur === "requests" ? (
       <RequestsList needs={needs} />
     ) : cur === "computers" ? (
-      <ComputersList computers={computers.filter((a) => a.host || !!a.owner)} unowned={unowned} joined={data?.joined ?? []} />
+      <ComputersList computers={computers.filter((a) => a.host || !!a.owner)} unowned={unowned} joined={manages ? data?.joined ?? [] : []} />
     ) : cur === "secrets" ? (
       <SecretsList />
     ) : cur === "members" ? (
@@ -1595,6 +1601,7 @@ function ComputerRow({ a, owner }: { a: App; owner?: boolean }) {
           {!a.host && <Seen online={a.online} at={Math.max(a.computer?.seenAt ?? 0, a.lastSeenAt ?? 0) || a.createdAt || 0} />}
           <span>{osName(a.computer)}</span>
           {owner && a.owner && <span>{a.owner.name}</span>}
+          {!!a.users?.length && <span>{t("share.count", { n: a.users.length })}</span>}
         </>
       }
       onClick={() => nav.open(`c:${a.id}`)}
@@ -1705,6 +1712,7 @@ export function ComputerDetail({ a }: { a: App }) {
             )}
           </Field>
         )}
+        {!a.host && m && a.owner && <ComputerUsers a={a} m={m} logins={logins ?? []} may={may} />}
       </Block>
       {may && (
         <SureFoot label={t("apps.deleteComputer")} sure={t("term.revokeSure")} run={() => void revoke(qc, a.id, a.name)} />
