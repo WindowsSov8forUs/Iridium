@@ -79,9 +79,9 @@ test("on a beta, no update source: the switch still there, and it turns off", as
   act(() => root.unmount());
 });
 
-test("each release in the update notes uses the selected language", () => {
-  const body = "# v2.1.0\n\n## zh\n- 新增 二\n\n## en\n- Added two\n\n# v2.0.0\n\n## zh\n- 新增 一\n\n## en\n- Added one";
-  expect(updateNotes(body, "en")).toBe("v2.1.0\n\n- Added two\n\nv2.0.0\n\n- Added one");
-  expect(updateNotes(body, "zh")).toBe("v2.1.0\n\n- 新增 二\n\nv2.0.0\n\n- 新增 一");
-  expect(updateNotes("# b.123abcd\n\n- subject\n\n## zh\n更早记录已清理\n\n## en\nOlder records were pruned", "en")).toBe("b.123abcd\n\n- subject\n\nOlder records were pruned");
+test("update notes: each release in the page's language, the first without its heading (the title has it)", () => {
+  const body = "# v2.1.0\n\n## zh\n\n- 新增 二\n\n## en\n\n- Added two\n\n# v2.0.0\n\n## zh\n\n- 新增 一\n\n## en\n\n- Added one";
+  expect(updateNotes(body, "en")).toBe("- Added two\n\nv2.0.0\n\n- Added one");
+  expect(updateNotes(body, "zh")).toBe("- 新增 二\n\nv2.0.0\n\n- 新增 一");
+  expect(updateNotes("# b.123abcd\n\n- subject\n\n## zh\n\n仅列最近 10 个 Beta 版\n\n## en\n\nThe latest 10 betas only", "en")).toBe("- subject\n\nThe latest 10 betas only");
 });

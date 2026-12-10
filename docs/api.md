@@ -452,7 +452,7 @@ agent 调 `ir invite`、`ir secret set` 时秘密不进它的对话：变成一�
 
 | 请求 | 正文 → 回答 | 说明 |
 |---|---|---|
-| `GET /v1/internal/secrets` | → `Secrets` | 名字、说明、范围、谁存的、用量和最近 50 次使用。从不带值。主机和非访客的网页登录 |
+| `GET /v1/internal/secrets` | → `Secrets` | 名字、说明、范围、谁存的、用量和最近 50 次使用。从不带值。主机和非访客的网页登录，和它们回合里 agent 的 `ir` |
 | `PUT /v1/internal/secrets/{name}` | `SetSecret` → `SecretInfo` | 存或换（值、说明、范围、`always`）。不带值：已有的只改说明和范围。主机和非访客的网页登录（输入框认出的密钥点“存”也走这里）；agent 调的回 202 `Pending`（需要卡片带密码框，值由点“存”的那一处交上来，见下） |
 | `DELETE /v1/internal/secrets/{name}` | → `{ok}` | 主机本人 |
 | `POST /v1/internal/secrets/use` | `UseSecrets` → `SecretValues` | 只给 `ir run`，只走 unix socket：会话、名字、命令开头。查范围；要确认时回 202 `Pending`，`ir run` 等到同意后带 `confirm`（确认的 ID）再取，一个确认只能用一次。值只交给 `ir` 进程，它不打印 |
@@ -469,6 +469,7 @@ agent 调 `ir invite`、`ir secret set` 时秘密不进它的对话：变成一�
 - 存：meta 表 `github:<登录 ID>`，令牌与凭据同样加密（附加数据是键名）；绑定时先用 `GET https://api.github.com/user` 验过。令牌也进凭据的遮挡。
 - 代理环境（`internal/ghenv`，只本机代理，执行器上的不加）：`GIT_CONFIG_*` 给 `credential.https://github.com.helper` 先放一个空值、再放 `iridium ir github credential`；PATH 最前是 `<状态目录>/bin`，里面 `gh` 链到 iridium（以 gh 名启动即 `ir github gh`）。都不碰用户自己的文件。
 - 每次用时现取令牌：没人绑（或这一轮不为人跑），git 交回原来的凭据助手（`git credential fill`，去掉 Iridium 加的配置），gh 用它自己的登录。`IR_GITHUB_USER=<名字或 GitHub 用户名>` 换成另一个已绑定的人，只在非访客的回合里能换（2026-11-30）；找不到就报错。git 存/删我们给的凭据时不转给别的助手。
+- 别的 Iridium 叫起的一轮（替它跑的 agent）：令牌向叫起的那台要，按那边这一轮的人（`docs/link.md`“能用什么”）。
 - 不改提交作者。
 - 绑定走 GitHub 设备码（kumo 2026-11-27）：用 Iridium 的 OAuth App（kumoSleeping 名下，Client ID 写在程序里，配置 `github.clientId` 可换成自己的；不用 secret，不需要回调地址，内网也能用）。服务器向 GitHub 要码，页面显示码和 github.com/login/device，按 GitHub 给的间隔再问服务器；设备码只留在服务器内存里。权限 `repo read:org workflow`，令牌不过期。粘贴令牌留作备用。
 
@@ -526,9 +527,9 @@ GitHub 源：最新 Release 的 tag 是版本，正文（`<!-- iridium:assets --
  "platforms": {"linux-arm64": {"url": "…", "sha256": "…"}}}
 ```
 
-设置里的“Beta 更新”对应配置 `update.beta`，默认关闭。开启后，GitHub 源选择按发布时间最新的 Beta（如 `b.1a2b3c4`），提交和本机不同才提供更新，弹窗最多列出最近 10 版的增量日志。关闭后选择 `releases/latest`，按版本列出正式版日志。从 Beta 切回时，目标正式版必须高于该 Beta 构建时的基础正式版。旧客户端要接收新格式的 Beta，先升级到支持它的正式版。开着时守护进程每 10 分钟查一次，后台下载 beta，最近 5 分钟没人操作就装（`update.Auto`）；只装说明里库版本（`<!-- iridium:schema N -->`，清单的 `schema`）和本机相同的，别的只提示。自动装上的 beta 两次启动都没撑过 2 分钟就换回原来的程序（只换程序）并记进 `<程序>.refused`。改了这个开关，守护进程马上重查一次；关掉时丢掉已下载的 beta。
+Beta 版（`b.1a2b3c4`，CI 从 main 构建的 GitHub 预发布；kumo，2026-12-09，规则见 `docs/plan.md`“更新”）：设置的 `beta`（配置 `update.beta`，默认关）开着时读 release 列表（`/releases?per_page=50`），取按发布时间最新的一版：比本机的正式版（本机是正式版时是它自己，beta 是说明里 `<!-- iridium:base vX.Y.Z -->` 那个）新的正式版，和基于这个正式版或更新的正式版的 beta；beta 提交和本机不同才算新版，正式版只提示不自动装。关着只看正式版（`releases/latest`），有新版时再读列表取中间各版。`notes` 是比本机新的各版的说明，新的在前，每版一个标题 `# <版本>`，最多 10 版。开着时守护进程每 10 分钟查一次，后台下载 beta，最近 5 分钟没人操作就装（`update.Auto`）；只装说明里库版本（`<!-- iridium:schema N -->`，清单的 `schema`）和本机相同的，别的只提示。自动装上的 beta 两次启动都没撑过 2 分钟就换回原来的程序（只换程序）并记进 `<程序>.refused`。改了这个开关，守护进程马上重查一次；关掉时丢掉已下载的 beta。
 
-`platforms` 里有本机的（`GOOS-GOARCH`）就用它；`url` 以 `.tar.gz` 结尾的同样解包。正式版按版本号比较，Beta 按提交判断。需要重装当前正式版时可用 `ir update --force`。从 Beta 切回正式版时，强制安装也遵守基础正式版的下界。重启：在 systemd 单元里就 `systemctl --user restart --no-block <单元>`，否则原地重新执行。托管进程在自己的单元里，不受影响。
+`platforms` 里有本机的（`GOOS-GOARCH`）就用它；`url` 以 `.tar.gz` 结尾的同样解包。正式版的版本是带点的数字（可有 `v`，按 semver 排），比本机新才提示，本机是 beta 时比它基于的正式版新才提示；`dev` 版不提示正式版，`ir update --force` 照样装。重启：在 systemd 单元里就 `systemctl --user restart --no-block <单元>`，否则原地重新执行。托管进程在自己的单元里，不受影响。
 
 设置里（有面板权的才有）：“检查更新”一个键，按下即 `POST /v1/internal/update/check`，只查；查到新版弹出一个确认框（浮在设置上，不占列表的地方）：“更新到 vX”、当前版本、大小、这一版的说明，“取消”或“更新并重启”，按了才 `POST /v1/internal/update`（下载、替换、重启；otae，2026-11-22，原先查到就直接更新）。有新版时那一行是“● 版本 vX ›”，没有自己的更新键，点这一行弹同一个框；侧栏设置键旁的“更新”也弹这个框（只留一个“更新”，otae）。旁边写状态（检查中、下载中 37%、重启中、已是最新 · 时间、更新失败）。打开设置时上次查过超过一小时就查一次（只查）。下载中那一行写进度。在这个页面上按了更新，新版一上线页面就刷新（有没发出的内容除外）；否则连接状态那里换成“↻ 刷新”，点了刷新。
 

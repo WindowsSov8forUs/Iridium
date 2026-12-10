@@ -173,6 +173,14 @@ type Session struct {
 	Loose bool `json:"loose,omitempty"`
 }
 
+// Lamp is s's lamp alone (web/src/ui.tsx lampOf): elsewhere and asked there, waiting.
+func (s Session) Lamp() Status {
+	if s.Status == StatusElsewhere && s.Needs != "" {
+		return StatusWaiting
+	}
+	return s.Status
+}
+
 // LastSaid is the last thing said in a session, on one line, at most 200 characters.
 type LastSaid struct {
 	Role string `json:"role"` // user | assistant

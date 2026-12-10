@@ -188,7 +188,7 @@ GET internal/quota - -> Quota  each agent's account as last read: quota windows 
 GET internal/sessions/{id}/quota?refresh - -> AgentQuota  the account a session's agent runs under where it runs (another Iridium's, asked of it, for one that Iridium runs): as GET internal/quota has it, that agent's latest; refresh=1: read now first (20 s at most); null: none read
 
 # secrets
-GET internal/secrets - -> Secrets  no values; host only  view=secrets.name,secrets.note,secrets.scope
+GET internal/secrets - -> Secrets  no values; the host and those not guests, in their turns  view=secrets.name,secrets.note,secrets.scope
 DELETE internal/secrets/{name} - -> {ok}  host only, person only
 POST internal/secrets/use {names, command, session?, confirm?} -> {values}  ir run only; socket only; may be 202 {need}
   A Satori app (a Bot) with its TOKEN as a credential, never shown to you: POST internal/apps {name, secret} --wait (# apps (admin)).

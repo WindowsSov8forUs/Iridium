@@ -1973,12 +1973,16 @@ export interface Injection {
 }
 /**
  * ChannelAgent is an agent of a channel as the list of sessions has it: its session, its
- * harness, what it is shown as (Nick: its nick, else its name; docs/channels.md "称呼").
+ * harness, what it is shown as (Nick: its nick, else its name; docs/channels.md "称呼"), its lamp
+ * in this channel (ShowSession; another node's channel's are drawn by it), and for one another
+ * Iridium runs (no row of its own in the list) its face as its state says it.
  */
 export interface ChannelAgent {
   session: string;
   agent?: Agent;
   nick?: string;
+  status?: Status; // empty at rest
+  avatar?: string;
 }
 /**
  * Spawned is where a session was started for a channel: Channel, the channel; By, the session
@@ -3272,8 +3276,8 @@ export interface Settings {
    */
   lang: string;
   /**
-   * Beta: Beta 更新, betas (v0.2.123-beta.1) offered as updates too, wherever the update is
-   * looked for (config update.beta; kumo, 2026-12-09). Off: stable releases only.
+   * Beta: Beta 更新, betas (b.1a2b3c4) offered as updates too, wherever the update is looked
+   * for (config update.beta; kumo, 2026-12-09). Off: stable releases only.
    */
   beta: boolean;
 }

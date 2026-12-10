@@ -43,23 +43,21 @@ func TestNewer(t *testing.T) {
 	}
 }
 
+// What is offered over this binary: a stable release newer than it, or for a beta than the release
+// it was built on; with Beta 更新 on a beta of another commit than this binary's.
 func TestOffers(t *testing.T) {
 	for _, tc := range []struct {
 		target, current, commit, base string
 		beta, want                    bool
 	}{
 		{"v1.3.0", "v1.2.0", "", "", false, true},
-		{"v1.3.0", "v1.2.0", "", "", true, false},
 		{"b.123abcd", "v1.2.0", "", "", false, false},
-		{"b.123abcd", "v1.2.0", "123abcd0", "", true, false},
-		{"b.123abcd", "b.345cdef", "", "", true, true},
-		{"b.123abcd", "v1.2.1-dev.3+g123abcd.dirty", "", "", true, false},
-		{"b.123abcd", "v1.2.1-beta+g123abcd", "", "", true, false},
-		{"v1.2.0", "b.123abcd", "", "v1.2.0", false, false},
+		{"b.123abcd", "v1.2.0", "123abcd", "v1.2.0", true, false}, // a beta at this release's commit
+		{"b.123abcd", "b.345cdef", "", "v1.2.0", true, true},
+		{"b.123abcd", "v1.2.1-dev.3+g123abcd.dirty", "", "", true, false}, // a build of its commit
+		{"v1.2.0", "b.123abcd", "", "v1.2.0", false, false},               // the release it was built on
 		{"v1.1.0", "b.123abcd", "", "v1.2.0", false, false},
-		{"v1.3.0", "b.123abcd", "", "", false, false},
 		{"v1.3.0", "b.123abcd", "", "v1.2.0", false, true},
-		{"v1.3.0", "v1.3.0-beta+g123abcd", "", "", false, true},
 	} {
 		u := New(Options{Current: tc.current, Commit: tc.commit, Base: tc.base})
 		if got := u.offers(tc.target, tc.beta); got != tc.want {
@@ -214,16 +212,19 @@ func TestGitHub(t *testing.T) {
 	archive := tarGz(t, "iridium", script("v1.3.0"))
 	name := "iridium-" + platform() + ".tar.gz"
 	var srv *httptest.Server
-	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.URL.Path {
-		case "/repos/o/r/releases":
-			fmt.Fprint(w, "[]")
-		case "/repos/o/r/releases/latest":
-			fmt.Fprintf(w, `{"tag_name":"v1.3.0","body":"notes\n<!-- iridium:assets -->\n| sizes |","assets":[
+	latest := func() string {
+		return fmt.Sprintf(`{"tag_name":"v1.3.0","body":"notes\n<!-- iridium:assets -->\n| sizes |","assets":[
 				{"name":"%s","browser_download_url":"%s/dl/%s","size":%d},
 				{"name":"iridium-plan9-mips","browser_download_url":"%s/dl/x","size":1},
 				{"name":"SHA256SUMS","browser_download_url":"%s/dl/SHA256SUMS","size":1}]}`,
-				name, srv.URL, name, len(archive), srv.URL, srv.URL)
+			name, srv.URL, name, len(archive), srv.URL, srv.URL)
+	}
+	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/repos/o/r/releases":
+			fmt.Fprint(w, "["+latest()+"]")
+		case "/repos/o/r/releases/latest":
+			fmt.Fprint(w, latest())
 		case "/dl/SHA256SUMS":
 			fmt.Fprintf(w, "%s  %s\n", sum(archive), name)
 		case "/dl/" + name:
@@ -268,15 +269,18 @@ func TestGitHubDownloadFails(t *testing.T) {
 	name := "iridium-" + platform() + ".tar.gz"
 	var srv *httptest.Server
 	var dl, octet int
+	latest := func() string {
+		return fmt.Sprintf(`{"tag_name":"v1.3.0","assets":[
+				{"name":"%s","browser_download_url":"%s/dl/%s","url":"%s/api/assets/1","size":%d},
+				{"name":"SHA256SUMS","browser_download_url":"%s/dl/SHA256SUMS","url":"%s/api/assets/2","size":1}]}`,
+			name, srv.URL, name, srv.URL, len(archive), srv.URL, srv.URL)
+	}
 	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.URL.Path == "/repos/o/r/releases":
-			fmt.Fprint(w, "[]")
+			fmt.Fprint(w, "["+latest()+"]")
 		case r.URL.Path == "/repos/o/r/releases/latest":
-			fmt.Fprintf(w, `{"tag_name":"v1.3.0","assets":[
-				{"name":"%s","browser_download_url":"%s/dl/%s","url":"%s/api/assets/1","size":%d},
-				{"name":"SHA256SUMS","browser_download_url":"%s/dl/SHA256SUMS","url":"%s/api/assets/2","size":1}]}`,
-				name, srv.URL, name, srv.URL, len(archive), srv.URL, srv.URL)
+			fmt.Fprint(w, latest())
 		case strings.HasPrefix(r.URL.Path, "/dl/"):
 			dl++
 			w.WriteHeader(http.StatusGatewayTimeout)

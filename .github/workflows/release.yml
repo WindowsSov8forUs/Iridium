@@ -1,14 +1,14 @@
 # A tag v* builds the release: the web app embedded, one static binary per platform packed as
 # iridium-<os>-<arch>.tar.gz, the desktop app's downloads (iridium-app-*: the binary on Linux and
 # Windows, Iridium.app zipped on macOS, made and signed on a Mac), SHA256SUMS, and the notes: the
-# changelog, then the sizes. `ir update` and the
-# settings page read the latest release (internal/update).
+# changelog, then the sizes. `ir update` and the settings page read the latest release
+# (internal/update).
 #
-# Each push to main builds a beta the same way (kumo, 2026-12-09): the commit,
-# b.1a2b3c4, published as a prerelease (never releases/latest, so neither the
-# install scripts nor an Iridium with Beta 更新 off take it); the newest 10 are kept, the older go
-# with their tags. A commit a release is tagged at builds none (the release is it). Other branches
-# build nothing.
+# Each push to main builds a beta the same way (kumo, 2026-12-09; #161): named for its commit,
+# b.1a2b3c4, its notes the commits since the beta or release before it, published as a prerelease
+# (never releases/latest, so neither the install scripts nor an Iridium with Beta 更新 off take
+# it); the newest 10 are kept, the older go with their tags. A commit a release is tagged at builds
+# none (the release is it). Other branches build nothing.
 name: release
 
 on:
@@ -43,7 +43,6 @@ jobs:
       - id: v
         run: |
           if [ "$GITHUB_REF_TYPE" = tag ]; then
-            [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
             echo "base=$GITHUB_REF_NAME" >>"$GITHUB_OUTPUT"
             echo "version=$GITHUB_REF_NAME" >>"$GITHUB_OUTPUT"
             exit 0
@@ -160,7 +159,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 0 # the notes are the commits since the last tag
+          fetch-depth: 0 # a beta's notes are the commits since the beta or release before it
       - uses: actions/download-artifact@v4
         with:
           pattern: dist-*
@@ -183,19 +182,10 @@ jobs:
         if: github.ref_type == 'branch'
         env:
           GH_TOKEN: ${{ github.token }}
-        # Uploads cancelled before publication can leave drafts without a Git tag.
+        # The newest 10 betas kept; the older go, their tags too.
         run: |
-          set -o pipefail
-          gh api --paginate --slurp "repos/{owner}/{repo}/releases?per_page=100" \
-            --jq '[.[][] | select(.tag_name | test("^b\\.[0-9a-f]{7,40}$"))] |
-              (.[] | select(.draft) | ["draft", .id]),
-              (map(select(.prerelease and (.draft | not))) | sort_by(.published_at) | reverse | .[10:][] | ["published", .tag_name]) |
-              @tsv' |
-            while IFS=$'\t' read -r kind ref; do
-              case "$kind" in
-                draft) gh api -X DELETE "repos/{owner}/{repo}/releases/$ref" ;;
-                published) gh release delete "$ref" --yes --cleanup-tag ;;
-              esac
-            done
+          gh release list --limit 200 --json tagName,isPrerelease,publishedAt \
+            --jq '[.[] | select(.isPrerelease and (.tagName | test("^b\\.[0-9a-f]{7}$")))] | sort_by(.publishedAt) | reverse | .[10:] | .[].tagName' |
+            while read -r tag; do gh release delete "$tag" --yes --cleanup-tag; done
       # The dsh plugin went to npm here at Iridium's version, through v0.2.54. Since 2026-11-27 it
       # is a repository of its own (github.com/otae-1204/dsh-remote-iridium), published from there.

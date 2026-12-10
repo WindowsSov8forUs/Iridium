@@ -85,7 +85,15 @@ func (s *Server) channelOf(id string) (agents []api.ChannelAgent, in []string) {
 		ms, _ := s.ch.Named(id)
 		for _, m := range ms {
 			if m.Agent() {
-				agents = append(agents, api.ChannelAgent{Session: m.Session, Nick: m.Shown()})
+				a := api.ChannelAgent{Session: m.Session, Nick: m.Shown()}
+				// One another Iridium runs (no row in the list): its lamp and face as it last said.
+				if st, _ := s.far.FarLast(m.Session); st != nil {
+					a.ShowSession(st.Session, id)
+					if st.Face != "" {
+						a.Avatar = agentFaceURL(m.Session, st.Face)
+					}
+				}
+				agents = append(agents, a)
 			}
 		}
 	}
@@ -1426,7 +1434,17 @@ func (s *Server) AgentAvatar(id string) string {
 	if err != nil || st.Face == "" {
 		return ""
 	}
-	return "/v1/internal/channels/" + id + "/avatar?v=" + st.Face
+	return agentFaceURL(id, st.Face)
+}
+
+// agentFaceURL is where the face of session id's agent is fetched here, at its version ("" none
+// said: asked anew each time).
+func agentFaceURL(id, version string) string {
+	p := "/v1/internal/channels/" + url.PathEscape(id) + "/avatar"
+	if version != "" {
+		p += "?v=" + url.QueryEscape(version)
+	}
+	return p
 }
 
 func (s *Server) avatarGet(w http.ResponseWriter, r *http.Request) {

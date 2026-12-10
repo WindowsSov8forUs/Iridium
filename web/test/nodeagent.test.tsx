@@ -33,7 +33,7 @@ import { farNode } from "../src/node";
 import { ChannelCard } from "../src/chat/channel/channelcard";
 import { TopRight } from "../src/chat/channel/top";
 import { sessionTags } from "../src/colors";
-import { sessionActions } from "../src/sidebar";
+import { SessionRow, sessionActions } from "../src/sidebar";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -428,3 +428,25 @@ async function renderHook<T>(f: () => T): Promise<{ value: () => T }> {
   await draw(<Probe />);
   return { value: () => last };
 }
+
+test("a node's channel row: its agents' faces and lamps as its row gives them, none of this Iridium's sessions of the same ID", async () => {
+  const first = "/v1/internal/nodes/otae/avatar?src=%2Fv1%2Finternal%2Fchannels%2Fk1%2Favatar%3Fv%3D1&v=1";
+  const second = "/v1/internal/nodes/otae/avatar?src=%2Fv1%2Finternal%2Fchannels%2Fk2%2Favatar";
+  const row = (status?: "running"): Session => ({
+    id: "otae/room", node: "otae", cwd: "", agent: "claude", status: "idle", channel: true, updatedAt: 1, hosted: false, live: false,
+    agents: [{ session: "k1", agent: "claude", avatar: first }, { session: "k2", agent: "codex", avatar: second, ...(status ? { status } : {}) }],
+  });
+  // One of this Iridium's own by the same ID, at work: neither its lamp nor its face.
+  setCarried("list", [{ ...row(), id: "k1", node: "", channel: false, agents: undefined, status: "running" }]);
+  const rowOf = (s: Session) => <SessionRow s={s} depth={0} flip="s:otae/room" selected={false} onSelect={() => {}} chatCode={() => {}} />;
+  try {
+    const host = await draw(rowOf(row()));
+    expect([...host.querySelectorAll("img")].map((i) => i.getAttribute("src"))).toEqual(expect.arrayContaining([first, second]));
+    expect(host.querySelector('[data-s="running"]')).toBeNull();
+    expect(byK1()).toEqual([]);
+    // Its second agent at work there: the row lit.
+    expect((await draw(rowOf(row("running")))).querySelector('[data-s="running"]')).not.toBeNull();
+  } finally {
+    await act(async () => setCarried("list", undefined));
+  }
+});

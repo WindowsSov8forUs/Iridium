@@ -190,17 +190,21 @@ export function AgentPic({ member, avatar, agent, size, logo }: { member: string
   return <Face id={member} agent={agent ?? ("link" as Agent)} size={size} logo={logo} src={src} />;
 }
 
+/** A channel's agent as FaceStack draws it: its session, its harness, and where its face is when
+ *  known otherwise (Face's src: one another Iridium runs, a node's channel's, as its row gives it). */
+export type StackMember = { id: string; agent: Agent; src?: string };
+
 /** A channel of several agents with no face of its own (kumo's channels: the user, 2026-11-16):
  *  its first two agents' own faces (their models'), one at the top left, one at the bottom right
  *  over it, in a box size across; one alone, its face. */
-export function FaceStack({ members, size }: { members: { id: string; agent: Agent }[]; size: number }) {
+export function FaceStack({ members, size }: { members: StackMember[]; size: number }) {
   const [a, b] = members;
   if (!a) return null;
-  if (!b) return <Face id={a.id} agent={a.agent} size={size} logo={Math.round(size * 0.57)} />;
+  if (!b) return <Face id={a.id} agent={a.agent} src={a.src} size={size} logo={Math.round(size * 0.57)} />;
   const each = Math.round(size * 0.66);
   const disc = (m: typeof a, at: string) => (
     <span className={cn("absolute grid place-items-center rounded-face bg-disc", at)} style={{ width: each, height: each, boxShadow: "inset 0 0 0 0.5px var(--disc-edge), 0 0 0 1.5px var(--row-bg, var(--paper))" }}>
-      <Face id={m.id} agent={m.agent} size={each} logo={Math.round(each * 0.62)} />
+      <Face id={m.id} agent={m.agent} src={m.src} size={each} logo={Math.round(each * 0.62)} />
     </span>
   );
   return (

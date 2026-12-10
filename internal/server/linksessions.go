@@ -77,11 +77,21 @@ func (s *Server) wireSessions() {
 	}
 }
 
-// farState takes st, the state of a session another Iridium runs as that one said it: kept; its
-// name, changed there, settled in the channels here, the members read again; its face, changed
-// there, drawn again.
+// farState takes st, the state of a session another Iridium runs as that one said it: kept; the
+// list built again as what it shows of it changes; its name, changed there, settled in the
+// channels here, the members read again; its face, changed there, drawn again.
 func (s *Server) farState(st api.SessionState) {
 	s.keepFarState(st)
+	// What the list shows of it (channelOf): built again as that changes, not at each state it
+	// says in a turn.
+	shown := struct {
+		api.ChannelAgent
+		Channel, Face string
+	}{Channel: st.WorkChannel, Face: st.Face}
+	shown.ShowSession(st.Session, st.WorkChannel)
+	if was, ok := s.farListed.Swap(st.ID, shown); !ok || was != shown {
+		s.m.PublishList()
+	}
 	name := st.AgentName
 	if was, ok := s.farNamed.Swap(st.ID, name); ok && was != name {
 		s.ch.Renamed(st.ID, was.(string))

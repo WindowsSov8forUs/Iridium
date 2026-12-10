@@ -136,11 +136,28 @@ type Injection struct {
 }
 
 // ChannelAgent is an agent of a channel as the list of sessions has it: its session, its
-// harness, what it is shown as (Nick: its nick, else its name; docs/channels.md "称呼").
+// harness, what it is shown as (Nick: its nick, else its name; docs/channels.md "称呼"), its lamp
+// in this channel (ShowSession; another node's channel's are drawn by it), and for one another
+// Iridium runs (no row of its own in the list) its face as its state says it.
 type ChannelAgent struct {
 	Session string `json:"session"`
 	Agent   Agent  `json:"agent,omitempty"`
 	Nick    string `json:"nick,omitempty"`
+	Status  Status `json:"status,omitempty"` // empty at rest
+	Avatar  string `json:"avatar,omitempty"`
+}
+
+// ShowSession puts on a what its channel shows of its session s: its harness, and its lamp
+// (Session.Lamp) while lit for this channel: none at rest, not connected, or at work for another.
+func (a *ChannelAgent) ShowSession(s Session, channel string) {
+	a.Agent = s.Agent
+	if s.Offline || s.WorkChannel != "" && s.WorkChannel != channel {
+		return
+	}
+	switch l := s.Lamp(); l {
+	case StatusRunning, StatusStarting, StatusCompacting, StatusWaiting:
+		a.Status = l
+	}
 }
 
 // Spawned is where a session was started for a channel: Channel, the channel; By, the session

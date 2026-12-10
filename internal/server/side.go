@@ -145,14 +145,6 @@ func (s *Server) sideInput() sideInput {
 
 var working = map[api.Status]bool{api.StatusRunning: true, api.StatusCompacting: true, api.StatusStarting: true}
 
-// lampOf is a session's lamp alone (web/src/ui.tsx lampOf): elsewhere and asked there, waiting.
-func lampOf(x api.Session) api.Status {
-	if x.Status == api.StatusElsewhere && x.Needs != "" {
-		return api.StatusWaiting
-	}
-	return x.Status
-}
-
 // sideTree is which of the list are rows and what lights each, as the page's tree has it
 // (web/src/tree.ts): a session in a channel lights the channel's; one another started (not a
 // person's own) and a subagent at work hang under the topmost row they came from.
@@ -222,8 +214,21 @@ func (t sideTree) lamps() (lamps map[string]api.Status, workers map[string][]str
 	under := map[string][]api.Status{}
 	workers = map[string][]string{}
 	for id := range t.rows {
-		if l := lampOf(t.in.byID[id]); working[l] || l == api.StatusWaiting {
+		row := t.in.byID[id]
+		if l := row.Lamp(); working[l] || l == api.StatusWaiting {
 			workers[id] = append(workers[id], id)
+		}
+		for _, a := range row.Agents {
+			if a.Status == "" {
+				continue
+			}
+			if _, listed := t.in.byID[a.Session]; listed {
+				continue
+			}
+			under[id] = append(under[id], a.Status)
+			if working[a.Status] || a.Status == api.StatusWaiting {
+				workers[id] = append(workers[id], a.Session)
+			}
 		}
 	}
 	for _, x := range t.in.list {
@@ -234,7 +239,7 @@ func (t sideTree) lamps() (lamps map[string]api.Status, workers map[string][]str
 		if at == "" {
 			continue
 		}
-		l := lampOf(x)
+		l := x.Lamp()
 		under[at] = append(under[at], l)
 		if working[l] || l == api.StatusWaiting {
 			workers[at] = append(workers[at], x.ID)
@@ -242,7 +247,7 @@ func (t sideTree) lamps() (lamps map[string]api.Status, workers map[string][]str
 	}
 	out := map[string]api.Status{}
 	for id := range t.rows {
-		own := lampOf(t.in.byID[id])
+		own := t.in.byID[id].Lamp()
 		l := own
 		switch {
 		case own == api.StatusWaiting || slices.Contains(under[id], api.StatusWaiting):
@@ -287,7 +292,7 @@ func (s *Server) sideIn(p person, in sideInput) api.Side {
 	}
 	workingForMe := func(row string) bool {
 		for _, id := range workers[row] {
-			if hasAsk[id] && lampOf(in.byID[id]) == api.StatusWaiting {
+			if hasAsk[id] && in.byID[id].Lamp() == api.StatusWaiting {
 				continue
 			}
 			if owned(s.turnBy(id, in.byID)) {
@@ -390,6 +395,8 @@ func (s *Server) sideRow(p person, in sideInput, id string, lamp api.Status, unr
 			r.Agents = append(r.Agents, kind(a))
 			if v := in.faces[a.Session]; v != "" {
 				r.Faces = append(r.Faces, "/v1/internal/channels/"+url.PathEscape(a.Session)+"/avatar?v="+v)
+			} else if a.Avatar != "" {
+				r.Faces = append(r.Faces, a.Avatar)
 			} else {
 				r.Faces = append(r.Faces, "")
 			}
@@ -411,6 +418,9 @@ func faceURL(faces map[string]string, id string, x api.Session) string {
 	}
 	if v := faces[solo]; v != "" && len(x.Agents) <= 1 {
 		return "/v1/internal/channels/" + url.PathEscape(solo) + "/avatar?v=" + v
+	}
+	if x.Channel && len(x.Agents) == 1 && x.Agents[0].Avatar != "" {
+		return x.Agents[0].Avatar
 	}
 	return ""
 }

@@ -22,7 +22,7 @@ import (
 // the Iridiums it is joined to. A newer one is downloaded in the background and waits; restarting
 // puts it in place and starts the app again on it. This computer's Iridium, run by the runtime
 // from the same binary, starts again on it too: the runtime sees its binary replaced
-// (runtime.go). Release builds only, a beta among them (v0.2.123-beta.1). Betas are offered as
+// (runtime.go). Release builds only, a beta among them (b.1a2b3c4). Betas are offered as
 // this computer's Iridium's switch Beta 更新 says (localBeta; kumo, 2026-12-09): on, one downloaded
 // is put in place at the next launch by itself; off, one downloaded goes, and a beta running goes
 // on to the next stable release.

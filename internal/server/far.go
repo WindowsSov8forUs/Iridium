@@ -93,6 +93,7 @@ func (s *Server) loadFarOf(app string) (ids []string) {
 		ids = append(ids, id)
 		var st api.SessionState
 		if b := s.st.Kept(farStatePrefix + id); b != "" && json.Unmarshal([]byte(b), &st) == nil && st.ID == id {
+			st.Offline = true
 			s.far.Remote(r.App).Seed(st)
 		}
 		s.far.Put(id, r.App)

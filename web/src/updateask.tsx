@@ -14,8 +14,9 @@ import { PopSurface } from "./ui";
 /** A download's size: "9.8 MB". */
 export const mb = (n: number) => (n >= 1 << 20 ? `${(n / (1 << 20)).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`);
 
-/** Release headings start a new section. Old, unlocalized notes and beta commit lists
- *  pass through, while each hand-written changelog contributes only the current language. */
+/** An update's notes as the daemon gives them (internal/update releaseNotes): each release under
+ *  "# <tag>", newest first, a changelog's lines under "## zh" and "## en" (the page's language
+ *  kept). The first heading goes: the title says that version. */
 export function updateNotes(text: string, lang: Lang): string {
   let show = true;
   const lines: string[] = [];
@@ -24,7 +25,7 @@ export function updateNotes(text: string, lang: Lang): string {
       show = line === `## ${lang}`;
     } else if (line.startsWith("# ")) {
       show = true;
-      lines.push("", line.slice(2));
+      if (lines.length) lines.push("", line.slice(2));
     } else if (show) {
       lines.push(line);
     }
@@ -38,9 +39,7 @@ export function updateNotes(text: string, lang: Lang): string {
  *  only a request that got no answer is told. */
 export function UpdateAsk({ u, anchor, open, close, may, side = "top", align = "end" }: { u: UpdateState; anchor: Element | null; open: boolean; close: () => void; may: boolean; side?: "top" | "bottom"; align?: "start" | "end" }) {
   const [busy, setBusy] = useState(false);
-  // The release's notes start with its own version ("- v0.1.31: …"): the title says it already.
-  const lang = useLang();
-  const notes = updateNotes((u.notes ?? "").replace(/^\s*-?\s*v?\d+\.\d+\.\d+(?:-[\w.]+)?:\s*/, ""), lang);
+  const notes = updateNotes(u.notes ?? "", useLang());
   const failed = u.phase === "failed" && u.error;
   const apply = () => {
     setBusy(true);

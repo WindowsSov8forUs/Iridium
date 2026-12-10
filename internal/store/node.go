@@ -1,6 +1,7 @@
 package store
 
 import (
+	"cmp"
 	"database/sql"
 	"encoding/json"
 	"fmt"
@@ -67,7 +68,8 @@ func (s *Store) RenameApp(old, next string) (map[string]int64, error) {
 // notIDs are the columns that hold words, never an ID: RenameApp leaves them.
 var notIDs = map[string]bool{"name": true, "nick": true, "text": true, "intro": true, "persona": true, "background": true,
 	"note": true, "out": true, "err": true, "head": true, "last": true, "command": true, "pattern": true, "tool": true,
-	"path": true, "cwd": true, "passkeys": true, "token_hash": true, "hash": true, "avatar_version": true, "version": true}
+	"path": true, "cwd": true, "passkeys": true, "token_hash": true, "hash": true, "avatar_version": true, "version": true,
+	"record": true}
 
 // renameApp is RenameApp in tx.
 func renameApp(tx *sql.Tx, old, next string, rows map[string]int64) error {
@@ -84,9 +86,15 @@ func renameApp(tx *sql.Tx, old, next string, rows map[string]int64) error {
 			if notIDs[c] {
 				continue
 			}
+			// Whole values and "<old>/…": where the row is there under next already (a rename
+			// run again, or a row written under old meanwhile), next's stays and old's goes.
 			for _, q := range []string{
-				`UPDATE OR REPLACE "%[1]s" SET "%[2]s" = ?2 WHERE "%[2]s" = ?1`,
-				`UPDATE OR REPLACE "%[1]s" SET "%[2]s" = ?2 || substr("%[2]s", length(?1) + 1) WHERE substr("%[2]s", 1, length(?1) + 1) = ?1 || '/'`,
+				`UPDATE OR IGNORE "%[1]s" SET "%[2]s" = ?2 WHERE "%[2]s" = ?1`,
+				`UPDATE OR IGNORE "%[1]s" SET "%[2]s" = ?2 || substr("%[2]s", length(?1) + 1) WHERE substr("%[2]s", 1, length(?1) + 1) = ?1 || '/'`,
+				`DELETE FROM "%[1]s" WHERE "%[2]s" = ?1 OR substr("%[2]s", 1, length(?1) + 1) = ?1 || '/'`,
+				// JSON that names it as a value ("app":"<old>", a member "<old>/…").
+				`UPDATE "%[1]s" SET "%[2]s" = replace(replace("%[2]s", '"' || ?1 || '"', '"' || ?2 || '"'), '"' || ?1 || '/', '"' || ?2 || '/')
+					WHERE instr("%[2]s", '"' || ?1 || '"') > 0 OR instr("%[2]s", '"' || ?1 || '/') > 0`,
 			} {
 				res, err := tx.Exec(fmt.Sprintf(q, t, c), old, next)
 				if err != nil {
@@ -98,16 +106,21 @@ func renameApp(tx *sql.Tx, old, next string, rows map[string]int64) error {
 			}
 		}
 	}
-	// Keys "<prefix>:<old>" and "<prefix>:<old>/…" (meta, profiles, avatars), and JSON that names
-	// it as a value ("app":"<old>", a member "<old>/…").
+	// Keys "<prefix>:<old>", "<prefix>:<old>/…" and "<prefix>:<old>:…" (meta, profiles, avatars; a
+	// node's faces kept, "nodeface:<old>:<path>").
 	for _, t := range []string{"meta", "profiles", "avatars"} {
-		res, err := tx.Exec(fmt.Sprintf(`UPDATE OR REPLACE %[1]s SET key = substr(key, 1, instr(key, ':')) || ?2 || substr(key, instr(key, ':') + length(?1) + 1)
-			WHERE instr(key, ':') > 0 AND (substr(key, instr(key, ':') + 1) = ?1 OR substr(key, instr(key, ':') + 1, length(?1) + 1) = ?1 || '/')`, t), old, next)
-		if err != nil {
-			return fmt.Errorf("%s.key: %w", t, err)
-		}
-		if n, _ := res.RowsAffected(); n > 0 {
-			rows[t+".key"] += n
+		named := `instr(key, ':') > 0 AND (substr(key, instr(key, ':') + 1) = ?1 OR substr(key, instr(key, ':') + 1, length(?1) + 1) IN (?1 || '/', ?1 || ':'))`
+		for _, q := range []string{
+			`UPDATE OR IGNORE %[1]s SET key = substr(key, 1, instr(key, ':')) || ?2 || substr(key, instr(key, ':') + length(?1) + 1) WHERE ` + named,
+			`DELETE FROM %[1]s WHERE ` + named,
+		} {
+			res, err := tx.Exec(fmt.Sprintf(q, t), old, next)
+			if err != nil {
+				return fmt.Errorf("%s.key: %w", t, err)
+			}
+			if n, _ := res.RowsAffected(); n > 0 {
+				rows[t+".key"] += n
+			}
 		}
 	}
 	// What was said: its <at id> of old, or of one of old's ("<old>/…").
@@ -123,20 +136,6 @@ func renameApp(tx *sql.Tx, old, next string, rows map[string]int64) error {
 	}
 	if n > 0 {
 		rows["channel_messages.text"] += n
-	}
-	for _, q := range []struct{ key, q string }{
-		{"meta.value", `UPDATE meta SET value = replace(replace(value, '"' || ?1 || '"', '"' || ?2 || '"'), '"' || ?1 || '/', '"' || ?2 || '/')
-			WHERE instr(value, '"' || ?1 || '"') > 0 OR instr(value, '"' || ?1 || '/') > 0`},
-		{"channel_messages.data", `UPDATE channel_messages SET data = replace(replace(data, '"' || ?1 || '"', '"' || ?2 || '"'), '"' || ?1 || '/', '"' || ?2 || '/')
-			WHERE instr(data, '"' || ?1 || '"') > 0 OR instr(data, '"' || ?1 || '/') > 0`},
-	} {
-		res, err := tx.Exec(q.q, old, next)
-		if err != nil {
-			return fmt.Errorf("%s: %w", q.key, err)
-		}
-		if n, _ := res.RowsAffected(); n > 0 {
-			rows[q.key] += n
-		}
 	}
 	return nil
 }
@@ -796,4 +795,76 @@ func rewriteMeta(tx *sql.Tx, prefix string, f func(string) string) (int64, error
 		}
 	}
 	return int64(len(changed)), nil
+}
+
+// ---- 0.2.127-rename-leftovers ----
+
+// leftID is an ID as a member or a wake-up names it, "<app>/<rest>" (in JSON, quoted).
+var leftID = regexp.MustCompile(`^([a-z2-7]{16})/(.+)$|"([a-z2-7]{16})/([^"]+)"`)
+
+// RenameLeftovers is the upgrade 0.2.127-rename-leftovers: an app 0.2.126 renamed to its node ID
+// (RenameApp) was left under its old ID in what wakes a member (on's from), its faces kept, and a
+// login written under it as it was renamed. Its old ID is read from what wakes: an "<old>/<rest>"
+// there of no app is the linked Iridium's that has a login <rest> (its logins were renamed with
+// it), one only; that rename is run again. What was said under an app removed before (an author)
+// wakes no one, and stays. It answers the renames, old ID to new.
+func (s *Store) RenameLeftovers() (map[string]string, error) {
+	out := map[string]string{}
+	err := s.Tx(func(tx *sql.Tx) error {
+		apps, err := strs(tx, `SELECT id FROM apps`)
+		if err != nil {
+			return err
+		}
+		known := map[string]bool{s.Node(): true}
+		for _, a := range apps {
+			known[a] = true
+		}
+		rests := map[string]map[string]bool{}
+		for _, q := range []string{`SELECT member FROM channel_members`, `SELECT triggers FROM channel_members`, `SELECT triggers FROM channel_scripts`} {
+			vs, err := strs(tx, q)
+			if err != nil {
+				return err
+			}
+			for _, v := range vs {
+				for _, m := range leftID.FindAllStringSubmatch(v, -1) {
+					app, rest := cmp.Or(m[1], m[3]), cmp.Or(m[2], m[4])
+					if known[app] || rest == "*" {
+						continue
+					}
+					if rests[app] == nil {
+						rests[app] = map[string]bool{}
+					}
+					rests[app][rest] = true
+				}
+			}
+		}
+		for old, rs := range rests {
+			nodes := map[string]bool{}
+			for r := range rs {
+				ns, err := strs(tx, `SELECT l.app FROM logins l JOIN apps a ON a.id = l.app WHERE l.id = ? AND a.type = ?`, r, gate.TypeIridium)
+				if err != nil {
+					return err
+				}
+				for _, n := range ns {
+					nodes[n] = true
+				}
+			}
+			if len(nodes) != 1 {
+				continue
+			}
+			for n := range nodes {
+				if err := renameApp(tx, old, n, map[string]int64{}); err != nil {
+					return err
+				}
+				out[old] = n
+			}
+		}
+		return nil
+	})
+	if err != nil || len(out) == 0 {
+		return out, err
+	}
+	s.facesChanged()
+	s.msgs.changedAll()
+	return out, nil
 }

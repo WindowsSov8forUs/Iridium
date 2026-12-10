@@ -71,6 +71,7 @@ type Server struct {
 	far        *sessions.Router
 	feed       *sessions.Feed
 	farSaved   farSaved
+	farListed  sync.Map // a far session's id → what the list showed of it last (linksessions.go)
 	farNamed   sync.Map // a far session's id → its name as last said (linksessions.go)
 	farFaced   sync.Map // a far session's id → its face's version as last said (linksessions.go)
 	faceTakes  sync.Map // a caller at another Iridium whose face is being taken from it (usagewho.go)

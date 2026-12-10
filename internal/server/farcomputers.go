@@ -201,11 +201,29 @@ func (s *Server) farComputersFor(id, ir string, o gate.Identity) (string, []asse
 	return cmp.Or(o.Name, o.Login), out, true
 }
 
+// callerGitHub: r is an agent's ir about the GitHub of its turn's person (docs/link.md "能用什么"):
+// the bindings, a token. Not what a person does in person (binding one, a pull's card). The
+// secrets are no person's but this Iridium's (docs/api.md "凭据"): answered here.
+func callerGitHub(r *http.Request) bool {
+	p := r.URL.EscapedPath()
+	return r.Method == http.MethodGet && (p == "/v1/internal/github" || p == "/v1/internal/github/token")
+}
+
 // farRoute serves r, an agent's ir in a turn another Iridium (B) called, where it is about the
 // computers and terminals: their lists, B's (and the terminals it opened here); ir sh at a place
-// there, sent on, as B writes it; a terminal there, sent on. Answered: true. Else r served here.
+// there, sent on, as B writes it; a terminal there, sent on. About the person's GitHub
+// (callerGitHub): sent on, B not connected refused, never this one's. Answered: true. Else r
+// served here.
 func (s *Server) farRoute(w http.ResponseWriter, r *http.Request) (*http.Request, bool) {
 	c := callerOf(r)
+	if c.byAgent() && c.session != "" && callerGitHub(r) {
+		if call, ok := s.route.WorkChannel(c.session); ok && call.Ir != "" {
+			if !s.toCaller(w, r) {
+				placeError(w, errOffline)
+			}
+			return r, true
+		}
+	}
 	ir := s.calledAt(c)
 	if ir == "" {
 		return r, false

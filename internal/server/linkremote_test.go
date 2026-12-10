@@ -503,6 +503,22 @@ func TestLinkRemoteFacesFiles(t *testing.T) {
 	if code := b.do("web", "GET", "/v1/internal/channels/"+esc(node+"/"+agent)+"/avatar", nil, nil); code != 200 {
 		t.Fatalf("its face by the channel's route: %d", code)
 	}
+	// The room's row (the sidebar's): its agent's face asked of A by its session, read through A.
+	var cl satori.List[satori.Channel]
+	b.wantSat(200, "web", "channel.list", nil, &cl)
+	k := slices.IndexFunc(cl.Data, func(c satori.Channel) bool { return c.ID == here })
+	if k < 0 || cl.Data[k].Data == nil {
+		t.Fatalf("room's row: %+v", cl.Data)
+	}
+	ags := cl.Data[k].Data.Agents
+	n := slices.IndexFunc(ags, func(x api.ChannelAgent) bool { return x.Session == agent })
+	if n < 0 || !strings.HasPrefix(ags[n].Avatar, "/v1/internal/nodes/"+esc(node)+"/avatar?") {
+		t.Fatalf("its agents in the row: %+v", ags)
+	}
+	got = ""
+	if code := b.do("web", "GET", ags[n].Avatar, nil, &got); code != 200 || !strings.HasPrefix(got, "\x89PNG") {
+		t.Fatalf("its face in the row: %d %d bytes", code, len(got))
+	}
 	// None but a face's path is asked there.
 	if code := b.do("web", "GET", "/v1/internal/nodes/"+esc(node)+"/avatar?src="+url.QueryEscape("/v1/internal/me"), nil, nil); code != 404 {
 		t.Fatalf("not a face: %d", code)

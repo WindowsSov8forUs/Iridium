@@ -9,25 +9,26 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 )
 
-// releases serves a GitHub repository's releases: each published at its place in the list.
+// releases serves a GitHub repository's releases: each published at its place in the list, a beta
+// built on the release published last before it.
 type releases struct {
 	mu       sync.Mutex
 	srv      *httptest.Server
 	stable   string   // releases/latest
 	list     []string // every release, betas among them, oldest first
 	archives map[string][]byte
-	schema   map[string]int // the schema a release's notes say (none: 7)
+	schema   map[string]int    // the schema a release's notes say (none: 7)
+	base     map[string]string // the release a beta was built on
 }
 
 func newReleases(t *testing.T, versions ...string) *releases {
-	r := &releases{archives: map[string][]byte{}, schema: map[string]int{}}
+	r := &releases{archives: map[string][]byte{}, schema: map[string]int{}, base: map[string]string{}}
 	for _, v := range versions {
 		r.archives[v] = tarGz(t, "iridium", script(v))
 	}
@@ -37,8 +38,8 @@ func newReleases(t *testing.T, versions ...string) *releases {
 		if !ok {
 			schema = 7
 		}
-		return fmt.Sprintf(`{"tag_name":%q,"prerelease":%v,"published_at":%q,"body":"notes %s\n<!-- iridium:assets -->\n<!-- iridium:schema %d -->","assets":[{"name":%q,"browser_download_url":"%s/dl/%s/%s","size":%d,"digest":"sha256:%s"}]}`,
-			v, !Stable(v), time.Unix(int64(i+1), 0).UTC().Format(time.RFC3339), v, schema, name, r.srv.URL, v, name, len(r.archives[v]), sum(r.archives[v]))
+		return fmt.Sprintf(`{"tag_name":%q,"prerelease":%v,"published_at":%q,"body":"notes %s\n<!-- iridium:assets -->\n<!-- iridium:schema %d -->\n<!-- iridium:base %s -->","assets":[{"name":%q,"browser_download_url":"%s/dl/%s/%s","size":%d,"digest":"sha256:%s"}]}`,
+			v, !Stable(v), time.Unix(int64(i+1), 0).UTC().Format(time.RFC3339), v, schema, r.base[v], name, r.srv.URL, v, name, len(r.archives[v]), sum(r.archives[v]))
 	}
 	r.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, q *http.Request) {
 		r.mu.Lock()
@@ -47,20 +48,12 @@ func newReleases(t *testing.T, versions ...string) *releases {
 		case q.URL.Path == "/repos/o/r/releases/latest":
 			fmt.Fprint(w, rel(slices.Index(r.list, r.stable), r.stable))
 		case q.URL.Path == "/repos/o/r/releases":
-			// GitHub's order, the newest made first; a draft passed over.
+			// GitHub's order, the newest made first.
 			var out []string
 			for i := len(r.list) - 1; i >= 0; i-- {
 				out = append(out, rel(i, r.list[i]))
 			}
-			out = append(out, `{"tag_name":"v9.0.0-beta+g0000000","prerelease":true,"draft":true}`)
-			size, _ := strconv.Atoi(q.URL.Query().Get("per_page"))
-			page, _ := strconv.Atoi(q.URL.Query().Get("page"))
-			if size <= 0 || page <= 0 {
-				http.Error(w, "missing pagination", http.StatusBadRequest)
-				return
-			}
-			batch := out[min((page-1)*size, len(out)):min(page*size, len(out))]
-			fmt.Fprint(w, "["+strings.Join(batch, ",")+"]")
+			fmt.Fprint(w, "["+strings.Join(out, ",")+"]")
 		case strings.HasPrefix(q.URL.Path, "/dl/"):
 			w.Write(r.archives[strings.Split(q.URL.Path, "/")[2]])
 		default:
@@ -75,8 +68,9 @@ func (r *releases) publish(v string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.list = append(r.list, v)
+	r.base[v] = r.stable
 	if Stable(v) {
-		r.stable = v
+		r.stable, r.base[v] = v, v
 	}
 }
 
@@ -85,8 +79,9 @@ const (
 	betaB = "b.bbbbbbb"
 )
 
-// Beta 更新 (kumo, 2026-12-09): off, every look is at stable releases alone; on, the newest beta by
-// publish time. Switching off on a beta takes its stable base as the lower bound.
+// Beta 更新 (kumo, 2026-12-09): off, every look is at stable releases alone; on, betas too, the newest
+// by publish time. A release past a beta's is offered over it either way; on a release, the betas
+// before it are not.
 func TestBetaSwitch(t *testing.T) {
 	dir := t.TempDir()
 	exe := filepath.Join(dir, "iridium")
@@ -119,7 +114,7 @@ func TestBetaSwitch(t *testing.T) {
 	if b, _ := os.ReadFile(exe); string(b) != string(script(betaA)) {
 		t.Fatalf("not replaced: %q", b)
 	}
-	// On the beta: nothing newer either way till its release is out, then it with beta off.
+	// On the beta: nothing newer either way till the next release is out, then it either way.
 	u = New(opts(betaA))
 	for _, beta = range []bool{false, true} {
 		if st, err := u.Check(ctx); err != nil || st.Available {
@@ -128,19 +123,66 @@ func TestBetaSwitch(t *testing.T) {
 	}
 	r.publish("v1.3.0")
 	for _, beta = range []bool{false, true} {
-		if st, err := u.Check(ctx); err != nil || st.Available == beta || beta && st.Latest != betaA || !beta && st.Latest != "v1.3.0" {
-			t.Fatalf("its release out (beta %v): %+v %v", beta, st, err)
+		if st, err := u.Check(ctx); err != nil || !st.Available || st.Latest != "v1.3.0" {
+			t.Fatalf("the next release out (beta %v): %+v %v", beta, st, err)
 		}
 	}
+	// The switch on, a release is installed by hand.
+	if st, err := u.Apply(ctx, false); err != nil || st.Phase != "restarting" || restarts != 2 {
+		t.Fatalf("the release, by hand: %+v %v", st, err)
+	}
+	if b, _ := os.ReadFile(exe); string(b) != string(script("v1.3.0")) {
+		t.Fatalf("not replaced: %q", b)
+	}
+	// On that release: the betas before it are not offered.
+	u = New(Options{Source: "github:o/r", GitHubAPI: r.srv.URL, Current: "v1.3.0", Base: "v1.3.0", Beta: func() bool { return true }})
+	if st, err := u.Check(ctx); err != nil || st.Available || st.Latest != "" {
+		t.Fatalf("the betas before the release: %+v %v", st, err)
+	}
+	if _, err := u.Apply(ctx, true); !errors.Is(err, ErrUpToDate) {
+		t.Fatalf("forced, no beta: %v", err)
+	}
 	// A manifest naming a beta: offered with the switch on alone.
-	src := &source{binary: script("1.4.0-beta+gccccccc")}
+	src := &source{binary: script("b.ccccccc")}
 	msrv := serve(t, src)
-	src.manifest = Manifest{Version: "1.4.0-beta+gccccccc", URL: msrv.URL + "/iridium", SHA256: sum(src.binary)}
+	src.manifest = Manifest{Version: "b.ccccccc", URL: msrv.URL + "/iridium", SHA256: sum(src.binary)}
 	m := New(Options{Source: msrv.URL + "/latest.json", Current: "1.3.0", Exe: exe, Beta: func() bool { return beta }})
 	for _, beta = range []bool{false, true} {
 		if st, err := m.Check(ctx); err != nil || st.Available != beta {
 			t.Fatalf("manifest beta (beta %v): %+v %v", beta, st, err)
 		}
+	}
+}
+
+// A release past a running beta's, the switch on, no beta since (the tag pushed with main builds
+// none): offered, installed by hand alone; then a beta built on it is the one.
+func TestReleaseOverBeta(t *testing.T) {
+	const betaX, betaY = "b.1111111", "b.2222222"
+	dir := t.TempDir()
+	exe := filepath.Join(dir, "iridium")
+	os.WriteFile(exe, []byte("b.X"), 0o755)
+	r := newReleases(t, "v0.2.126", betaX, "v0.2.127", betaY)
+	r.publish("v0.2.126")
+	r.publish(betaX)
+	restarts := 0
+	u := New(Options{Source: "github:o/r", GitHubAPI: r.srv.URL, Current: betaX, Base: "v0.2.126", Exe: exe, Beta: func() bool { return true },
+		Schema: 7, Restart: func() error { restarts++; return nil }, Logf: t.Logf})
+	ctx := context.Background()
+	idle := func() time.Duration { return time.Hour }
+	r.publish("v0.2.127")
+	if st, err := u.Check(ctx); err != nil || !st.Available || st.Latest != "v0.2.127" || st.Notes != "# v0.2.127\n\nnotes v0.2.127" {
+		t.Fatalf("the release: %+v %v", st, err)
+	}
+	u.looked = time.Time{}
+	u.autoStep(ctx, idle)
+	if b, _ := os.ReadFile(exe); restarts != 0 || u.auto != nil || string(b) != "b.X" {
+		t.Fatalf("the release installed by itself: %d %q", restarts, b)
+	}
+	r.publish(betaY)
+	u.looked = time.Time{}
+	u.autoStep(ctx, idle)
+	if b, _ := os.ReadFile(exe); restarts != 1 || string(b) != string(script(betaY)) || u.State().Latest != betaY {
+		t.Fatalf("the beta built on it: %d %q %+v", restarts, b, u.State())
 	}
 }
 
@@ -314,51 +356,36 @@ func TestNextLaunch(t *testing.T) {
 	}
 }
 
-// Interleaved channels: stable notes are bounded by the beta's stable base;
-// beta notes end before the installed commit even when this is a stable build.
-func TestReleaseHistory(t *testing.T) {
+// An update's notes: each version past this binary, newest first, down to the beta of its commit,
+// 10 at most. Off, from a beta: the releases past the one it was built on; on, betas too.
+func TestReleaseNotes(t *testing.T) {
 	r := newReleases(t)
-	// A stable backport is newer by publication date than an intermediate release on page two.
-	r.publish("v1.1.0")
-	for i := range 50 {
-		r.publish(fmt.Sprintf("nightly-%d", i))
+	for _, v := range []string{"v1.0.0", "b.0000001", "v1.1.0", betaA, betaB, "v1.2.0"} {
+		r.publish(v)
 	}
-	for _, tag := range []string{"v1.0.0", betaA, betaB, "v1.2.0"} {
-		r.publish(tag)
+	notes := func(vs ...string) string {
+		var l []string
+		for _, v := range vs {
+			l = append(l, "# "+v+"\n\nnotes "+v)
+		}
+		return strings.Join(l, "\n\n")
 	}
-	opts := Options{Source: "github:o/r", GitHubAPI: r.srv.URL, Current: betaA, Base: "v1.0.0"}
-	st, err := New(opts).Check(t.Context())
-	if err != nil || st.Latest != "v1.2.0" || st.Notes != "# v1.2.0\n\nnotes v1.2.0\n\n# v1.1.0\n\nnotes v1.1.0" {
-		t.Fatalf("stable chain: %+v %v", st, err)
+	check := func(o Options, latest, want string) {
+		t.Helper()
+		o.Source, o.GitHubAPI = "github:o/r", r.srv.URL
+		if st, err := New(o).Check(t.Context()); err != nil || st.Latest != latest || st.Notes != want {
+			t.Errorf("%+v: %+v %v", o, st, err)
+		}
 	}
-	blocked := New(Options{Source: opts.Source, GitHubAPI: opts.GitHubAPI, Current: betaA, Base: "v1.2.0"})
-	if _, err := blocked.Apply(t.Context(), true); !errors.Is(err, ErrUpToDate) {
-		t.Fatalf("forced downgrade to stable base: %v", err)
-	}
-	opts.Beta = func() bool { return true }
-	opts.Current, opts.Commit = "v1.2.0", "aaaaaaa0"
-	st, err = New(opts).Check(t.Context())
-	if err != nil || st.Latest != betaB || st.Notes != "# "+betaB+"\n\nnotes "+betaB {
-		t.Fatalf("beta chain: %+v %v", st, err)
-	}
-	// A stable release date is no boundary on the beta chain.
-	opts.Commit = "ddddddd"
-	st, err = New(opts).Check(t.Context())
-	if err != nil || !strings.Contains(st.Notes, betaA) || !strings.Contains(st.Notes, betaB) {
-		t.Fatalf("unmatched stable commit: %+v %v", st, err)
-	}
-	opts.Commit = "bbbbbbb0"
-	st, err = New(opts).Check(t.Context())
-	if err != nil || st.Available || st.Notes != "" {
-		t.Fatalf("same build: %+v %v", st, err)
-	}
-
-	opts.Current, opts.Commit = "b.ccccccc", "ccccccc"
+	check(Options{Current: "b.0000001", Base: "v1.0.0"}, "v1.2.0", notes("v1.2.0", "v1.1.0"))
+	on := func() bool { return true }
+	check(Options{Current: "v1.1.0", Beta: on}, "v1.2.0", notes("v1.2.0", betaB, betaA))
+	check(Options{Current: betaA, Base: "v1.1.0", Beta: on}, "v1.2.0", notes("v1.2.0", betaB))
+	var kept []string
 	for i := range 12 {
-		r.publish(fmt.Sprintf("b.%07x", i))
+		v := fmt.Sprintf("b.%07x", i+16)
+		r.publish(v)
+		kept = append([]string{v}, kept...)
 	}
-	st, err = New(opts).Check(t.Context())
-	if err != nil || !st.Available || strings.Count(st.Notes, "# b.") != 10 || !strings.HasPrefix(st.Notes, "# b.000000b") || strings.Contains(st.Notes, "b.0000001") || !strings.Contains(st.Notes, "Only the 10") {
-		t.Fatalf("pruned chain: %+v %v", st, err)
-	}
+	check(Options{Current: betaB, Base: "v1.1.0", Beta: on}, kept[0], notes(kept[:10]...)+"\n\n## zh\n\n仅列最近 10 版\n\n## en\n\nThe latest 10 only")
 }

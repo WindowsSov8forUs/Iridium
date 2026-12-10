@@ -65,6 +65,11 @@ func (s *Server) withLogin(next http.Handler) http.Handler {
 			refuse(w, http.StatusUnprocessableEntity, "bad_login", "a login's ID: 1 to 64 characters, no / and no control characters")
 			return
 		}
+		// Let in as an app since renamed to its node ID or removed: no login of it is made.
+		if _, ok := s.gate().Endpoint(id.App); !ok {
+			refuse(w, http.StatusConflict, "no_such_app", "no such app (renamed or removed): ask again")
+			return
+		}
 		now := time.Now()
 		l, there, err := s.st.Login(id.App, login)
 		if err != nil {

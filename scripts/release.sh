@@ -5,9 +5,12 @@
 # same binary bare as iridium-app-<os>-<arch>[.exe] (the desktop app's download and update; macOS's
 # is a bundle, scripts/app-bundle.sh), install.sh and install.ps1 (the install script installing
 # this release), SHA256SUMS, and
-# notes.md: the hand-written changelog or a beta’s incremental commits (what the settings page shows), then after the marker
-# internal/update.NotesEnd the database schema it migrates to (<!-- iridium:schema N -->), the
-# sizes and how to install.
+# notes.md: a release's changelog (changelog/<version>.md), a beta's commits since the beta or
+# release before it (what the settings page shows), then after the marker internal/update.NotesEnd
+# the database schema it migrates to (<!-- iridium:schema N -->), the release it is built on
+# (<!-- iridium:base vX.Y.Z -->: a release's own tag), the sizes and how to install.
+#
+# The version is a release's tag (v1.2.0) or a beta's, b.<commit> (release.yml).
 #
 #   scripts/release.sh v1.2.0 dist          both steps
 #   scripts/release.sh v1.2.0 dist build    the binaries and archives, a row of the notes each in dist/rows
@@ -21,14 +24,8 @@ cd "$(dirname "$0")/.."
 version=${1:?usage: scripts/release.sh <version> <dir> [build|finish]}
 out=${2:?usage: scripts/release.sh <version> <dir> [build|finish]}
 step=${3:-all}
-case "$version" in
-b.*) [ "$version" = "b.$(git rev-parse HEAD | cut -c1-7)" ] || {
-	echo "release: a beta must be b.<first seven hex digits of HEAD>" >&2; exit 1;
-} ;;
-*) printf '%s\n' "$version" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$' || {
-	echo "release: expected a stable tag vX.Y.Z or a beta b.<hash>" >&2; exit 1;
-} ;;
-esac
+# The release it is built on (release.yml's RELEASE_BASE: the tag's own, or the last before a beta).
+base=${RELEASE_BASE:-$(git describe --tags --abbrev=0 --match 'v[0-9]*' --exclude 'v*-*')}
 GO=${GO:-go}
 command -v "$GO" >/dev/null 2>&1 || GO=$HOME/.local/bin/go
 TAR=${TAR:-tar}
@@ -52,9 +49,7 @@ build() {
 	# a beta by itself reads it first and leaves one that migrates to a person (internal/update).
 	"$GO" run ./internal/store/schemaver >"$out/schema"
 	pkg=github.com/kumoSleeping/iridium/internal/version
-	commit=$(git rev-parse HEAD | cut -c1-7)
-	base=${RELEASE_BASE:-$(git describe --tags --abbrev=0 --match 'v[0-9]*' --exclude 'v*-*')}
-	ldflags="-s -w -X $pkg.Version=$version -X $pkg.Commit=$commit -X $pkg.Base=$base -X github.com/egoist/mygo.production=1"
+	ldflags="-s -w -X $pkg.Version=$version -X $pkg.Commit=$(git rev-parse --short=7 HEAD) -X $pkg.Base=$base -X github.com/egoist/mygo.production=1"
 	# The platforms side by side, each one's builds in turn (they share what is compiled for it); one
 	# at a time they took most of the release's time. A row of the notes each, put in order once all
 	# are done.
@@ -97,40 +92,18 @@ while [ -n "$running" ]; do reap; done
 [ -z "$failed" ] || { echo "release: the build failed for$failed" >&2; exit 1; }
 }
 
-# The previous published beta in this stable release cycle. An unpublished tag or a
-# cancelled build cannot be the lower bound. A branch-valued target resolves via its tag.
-beta_notes() {
-	base=${RELEASE_BASE:-$(git describe --tags --abbrev=0 --match 'v[0-9]*' --exclude 'v*-*')}
-	prev=$base
-	published=$(gh api --paginate --slurp "repos/{owner}/{repo}/releases?per_page=100" --jq '
-		[.[][] | select(.prerelease and (.draft | not) and (.tag_name | test("^b\\.[0-9a-f]{7,40}$")))]
-		| sort_by(.published_at) | reverse | .[] | [.tag_name, .target_commitish] | @tsv')
-	while read -r tag target; do
-		[ -n "$tag" ] && [ "$tag" != "$version" ] || continue
-		case "$target" in *[!0-9a-f]*|'') target="refs/tags/$tag" ;; esac
-		sha=$(git rev-parse -q --verify "$target^{commit}" 2>/dev/null) || continue
-		if git merge-base --is-ancestor "$base" "$sha" && git merge-base --is-ancestor "$sha" HEAD; then
-			prev=$sha
-			break
-		fi
-	done <<EOF
-$published
-EOF
-	git log --no-merges --format='- %s' "$prev..HEAD"
-}
-
 finish() {
-	schema=$(cat "$out/schema")
-	case "$schema" in ''|*[!0-9]*|0) echo "release: invalid database schema" >&2; exit 1 ;; esac
 	{
-		case "$version" in
-		b.*) beta_notes ;;
-		v*) cat "changelog/${version#v}.md" ;;
-		*) echo "release: unexpected version $version" >&2; exit 1 ;;
+		# A beta's commits since the beta or release before it, whichever is nearer (a beta's tag is
+		# made as it is published: one cancelled has none, its commits go with the next).
+		case $version in
+		b.*) git log --no-merges --format='- %s' "$(git describe --tags --abbrev=0 --match 'v[0-9]*' --match 'b.*' --exclude 'v*-*' HEAD^)..HEAD" ;;
+		*) cat "changelog/${version#v}.md" ;;
 		esac
 		echo
 		echo "<!-- iridium:assets -->"
-		echo "<!-- iridium:schema $schema -->"
+		echo "<!-- iridium:schema $(cat "$out/schema") -->"
+		echo "<!-- iridium:base $base -->"
 		echo
 		echo "| 平台 | 二进制 | 下载（tar.gz） |"
 		echo "|---|---|---|"

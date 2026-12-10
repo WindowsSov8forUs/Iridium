@@ -27,6 +27,7 @@ func BeforeLoad(cfg config.Config, st *store.Store, l platform.Launcher, logf fu
 		{Name: "0.2.109-link-sessions", Run: func() error { return upgradeLinkSessions(cfg.StatePath(), st, l, unitPrefix, logf) }},
 		{Name: "0.2.121-quota-machines", Run: func() error { return upgradeQuota(cfg.StatePath(), logf) }},
 		{Name: "0.2.126-node-ids", Run: func() error { return upgradeNodeIDs(st, logf) }},
+		{Name: "0.2.127-rename-leftovers", Run: func() error { return upgradeRenameLeftovers(st, logf) }},
 	}, logf)
 }
 
@@ -51,6 +52,16 @@ func upgradeNodeIDs(st *store.Store, logf func(string, ...any)) error {
 	}
 	logf("server: upgrade: node %s, a copy before it at %s", rep.Node, rep.Backup)
 	return nil
+}
+
+// upgradeRenameLeftovers: what 0.2.126's rename of a linked Iridium's app to its node ID left
+// under its old ID renamed again (store.RenameLeftovers).
+func upgradeRenameLeftovers(st *store.Store, logf func(string, ...any)) error {
+	renamed, err := st.RenameLeftovers()
+	for old, next := range renamed {
+		logf("server: upgrade: what app %s left renamed to its node ID %s", old, next)
+	}
+	return err
 }
 
 // AfterLoad runs the steps of a start with the sessions known (m.Load) and none taken up, no

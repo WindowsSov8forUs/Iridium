@@ -199,6 +199,14 @@ func TestRenameApp(t *testing.T) {
 	if _, err := s.db.Exec(`INSERT INTO meta (key, value) VALUES (?, 'ref'), (?, '{"id":"p1"}')`, "usageface:"+fxPeer+"/p1", "linkfor:"+fxPeer+"/p1"); err != nil {
 		t.Fatal(err)
 	}
+	// What wakes an agent here (on's from), and a face of that node's kept here.
+	if _, err := s.db.Exec(`INSERT INTO channel_members (channel, member, triggers, joined_at) VALUES ('c1', ?, ?, 1)`,
+		s.Node()+"/agent:sess-0003cc", `[{"message":{"from":["`+fxPeer+`/p1"]}}]`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.Exec(`INSERT INTO avatars (key, image, version, at) VALUES (?, x'00', 'v', 1)`, "nodeface:"+fxPeer+":/v1/internal/channels/c9/avatar"); err != nil {
+		t.Fatal(err)
+	}
 	rows, err := s.RenameApp(fxPeer, next)
 	if err != nil {
 		t.Fatal(err)
@@ -218,6 +226,8 @@ func TestRenameApp(t *testing.T) {
 		{`SELECT COUNT(*) FROM meta WHERE key = 'linkfor:` + next + `/p1'`, "1"},
 		{`SELECT COUNT(*) FROM avatars WHERE key = 'login:` + next + `/p1'`, "1"},
 		{`SELECT COUNT(*) FROM meta WHERE key LIKE '%` + fxPeer + `%'`, "0"},
+		{`SELECT triggers FROM channel_members WHERE member = '` + s.Node() + `/agent:sess-0003cc'`, `[{"message":{"from":["` + next + `/p1"]}}]`},
+		{`SELECT COUNT(*) FROM avatars WHERE key = 'nodeface:` + next + `:/v1/internal/channels/c9/avatar'`, "1"},
 	} {
 		if got := s.value(t, c.q); got != c.want {
 			t.Errorf("%s: %q, want %q", c.q, got, c.want)
@@ -225,5 +235,61 @@ func TestRenameApp(t *testing.T) {
 	}
 	if !s.any(t, `SELECT rowid FROM channel_fts WHERE rowid = (SELECT rowid FROM channel_messages WHERE seq = 7)`) {
 		t.Error("the message renamed not indexed")
+	}
+	// Run again, once a request let in as old wrote a login of it meanwhile: next's rows stay as
+	// they are (approved), old's go.
+	if _, err := s.db.Exec(`UPDATE logins SET approved_at = 5 WHERE app = ? AND id = 'p1'`, next); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.Exec(`INSERT INTO logins (app, id, name, created_at) VALUES (?, 'p1', 'p1', 9)`, fxPeer); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.RenameApp(fxPeer, next); err != nil {
+		t.Fatal(err)
+	}
+	if got := s.value(t, `SELECT group_concat(app || ' ' || IFNULL(approved_at, 0)) FROM logins WHERE id = 'p1'`); got != next+" 5" {
+		t.Errorf("logins p1 after a second rename: %q", got)
+	}
+}
+
+// The upgrade 0.2.127-rename-leftovers: an app renamed to its node ID left under its old ID in
+// what wakes (on's from), a face kept and a login written as it was renamed; its new ID is the
+// linked Iridium that has the login named after it. An author of an app removed before stays.
+func TestRenameLeftovers(t *testing.T) {
+	s := nodeFixture(t)
+	if _, err := s.NodeIDs(); err != nil {
+		t.Fatal(err)
+	}
+	const old, gone = "oldoldoldoldoldo", "gonegonegonegone"
+	for _, q := range []struct {
+		q    string
+		args []any
+	}{
+		{`UPDATE logins SET approved_at = 5 WHERE app = ? AND id = 'p1'`, []any{fxPeer}},
+		{`INSERT INTO logins (app, id, name, created_at) VALUES (?, 'p1', 'p1', 9)`, []any{old}},
+		{`INSERT INTO channel_members (channel, member, triggers, joined_at) VALUES ('c1', ?, ?, 1)`, []any{s.Node() + "/agent:sess-0003cc", `[{"message":{"from":["` + old + `/p1"]}}]`}},
+		{`INSERT INTO avatars (key, image, version, at) VALUES (?, x'00', 'v', 1)`, []any{"nodeface:" + old + ":/v1/internal/channels/c9/avatar"}},
+		{`INSERT INTO channel_messages (channel, seq, author, kind, text, at) VALUES ('c1', 8, ?, 'said', 'before', 1)`, []any{gone + "/p1"}},
+	} {
+		if _, err := s.db.Exec(q.q, q.args...); err != nil {
+			t.Fatalf("%s: %v", q.q, err)
+		}
+	}
+	got, err := s.RenameLeftovers()
+	if err != nil || len(got) != 1 || got[old] != fxPeer {
+		t.Fatalf("renames: %v, %v", got, err)
+	}
+	for _, c := range []struct{ q, want string }{
+		{`SELECT triggers FROM channel_members WHERE member = '` + s.Node() + `/agent:sess-0003cc'`, `[{"message":{"from":["` + fxPeer + `/p1"]}}]`},
+		{`SELECT group_concat(app || ' ' || IFNULL(approved_at, 0)) FROM logins WHERE id = 'p1'`, fxPeer + " 5"},
+		{`SELECT COUNT(*) FROM avatars WHERE key = 'nodeface:` + fxPeer + `:/v1/internal/channels/c9/avatar'`, "1"},
+		{`SELECT author FROM channel_messages WHERE seq = 8`, gone + "/p1"},
+	} {
+		if v := s.value(t, c.q); v != c.want {
+			t.Errorf("%s: %q, want %q", c.q, v, c.want)
+		}
+	}
+	if again, err := s.RenameLeftovers(); err != nil || len(again) != 0 {
+		t.Fatalf("run again: %v, %v", again, err)
 	}
 }

@@ -18,7 +18,7 @@ import { api } from "./api/client";
 import { openChat } from "./route";
 import { newChannelThere } from "./create";
 import { recordAhead, showRecord } from "./chat/recordopen";
-import type { Agent, Color, Guilds, Need, Session, Side } from "./api/types.gen";
+import type { Agent, ChannelAgent, Color, Guilds, Need, Session, Side } from "./api/types.gen";
 import { freshTaken, NO_GUILDS, placesOf, useFresh, withGroupOrder, withMark, type Places } from "./guilds";
 import { colorVar, Marked, sessionTags, TagDots, useFolderColors, type Tags } from "./colors";
 import { ahead, behind } from "./chats";
@@ -42,11 +42,11 @@ import type { SideRow } from "./api/types.gen";
 import { crossAhead, crossAway, crossBehind, crossDrop, crossOf, crossOpen, crossOrder, crossShow, onInboxAsked, others, takeInbox, useSides, type CrossRowOf, type SideServer } from "./side";
 import { PLACE_DRAG, SESSION_DRAG } from "./chat/refs";
 import { atOf, badge, isQuiet, markAllRead, markRead, onUnread, setQuiet, unreadOf, useAt, useQuiet, useUnread } from "./unread";
-import { Face, FaceStack } from "./chat/channel/face";
+import { Face, FaceStack, type StackMember } from "./chat/channel/face";
 import { MachineFace, OwnerBadge, remoteOf, shownPath, useAway, useMachine, type Machine } from "./machines";
 import { FolderMark, GroupKey } from "./groupcard";
 import { getCarried, setCarried, useCarried, useLink, useList, useListed } from "./store";
-import { channelLamp, isMulti, worksFor } from "./chat/channel/lib";
+import { channelLamp, isMulti } from "./chat/channel/lib";
 import { useVoiceItem, VoiceDock, VoiceMark } from "./voice/dock";
 import { ANY, AWAY, dropMark, dropTarget, endDrag, listDrop, pinFolder, placeFolder, placeGroup as placeGroupKey, placeSession, startDrag, touchDrag, useDragged, useOver, type Dragged, type Edge, type Over } from "./reorder";
 import { usePx } from "./chat/size";
@@ -1449,9 +1449,9 @@ let saidNow: ReturnType<typeof useSaidLine> = () => undefined;
  *  agent's; what is unread of it a badge on its top right corner, red, or grey
  *  while it is quiet (unread.ts) and nothing unread names me, or archived (StarFreedomX,
  *  2026-11-27), 99+ past 99; wine: its agent compacting, the face dancing (g-wine). */
-function RowFace({ s, group, one, unread, quiet, wine }: { s: Session; group?: { id: string; agent: Agent }[]; one?: { id: string; agent: Agent }; unread: number; quiet: boolean; wine?: boolean }) {
+function RowFace({ s, group, one, unread, quiet, wine }: { s: Session; group?: StackMember[]; one?: StackMember; unread: number; quiet: boolean; wine?: boolean }) {
   const px = usePx("ui");
-  const logo = group ? <FaceStack members={group} size={px(36)} /> : one ? <Face id={one.id} agent={one.agent} size={px(36)} logo={px(20)} low /> : <Logo agent={s.agent} size={px(20)} />;
+  const logo = group ? <FaceStack members={group} size={px(36)} /> : one ? <Face id={one.id} agent={one.agent} src={one.src} size={px(36)} logo={px(20)} low /> : <Logo agent={s.agent} size={px(20)} />;
   return (
     <span className={cn("face-c relative grid size-9 place-items-center rounded-face", !group && "g-disc", wine && "g-wine")}>
       <Face id={s.id} agent={one?.agent ?? s.agent} size={px(36)} none={logo} className="place-items-center" low channel={!!s.channel} />
@@ -1630,20 +1630,21 @@ export const SessionRow = memo(function SessionRow({ s, where, depth, flip, sele
   const title = titleOf(s);
   // A confirmation its agent asked for waits on you too, while it is not at work.
   // A channel's agents (one or several): its lamp is theirs, lit while any of them works. A node's
-  // channel (noderows.ts): its agents are sessions there, none here; its row's face its own.
+  // channel (noderows.ts): its agents are sessions there, none here: their lamps and faces as its
+  // row carries them (ChannelAgent), as one another Iridium runs in a channel here.
   const far = isFar(s.id);
-  const ags = far ? undefined : s.agents;
+  const ags = s.agents;
   const multi = isMulti(s) ? ags! : undefined;
   // Those of the list alone: the row is drawn again as one of them changes, not as any row does.
-  const agIds = useMemo(() => ags?.map((a) => a.session), [ags]);
+  const agIds = useMemo(() => (far ? undefined : ags?.map((a) => a.session)), [ags, far]);
   const allMembers = useListed(agIds);
   const members = multi ? allMembers : undefined;
-  const oneRow = s.channel && ags?.length === 1 ? ags[0] : undefined;
-  const oneAgent = oneRow ? (allMembers?.[0]?.agent ?? oneRow.agent ?? s.agent) : undefined;
-  const one = oneRow && oneAgent ? { id: oneRow.session, agent: oneAgent } : undefined;
+  const faceOf = (a: ChannelAgent, i: number): StackMember => ({ id: a.session, agent: allMembers?.[i]?.agent ?? a.agent ?? s.agent, ...(far || a.avatar ? { src: a.avatar ?? "" } : {}) });
+  const one = s.channel && ags?.length === 1 ? faceOf(ags[0], 0) : undefined;
   // A channel's agents at work, or a session's subagents (no rows of their own, kumo 2026-11-15):
-  // its lamp says so: each agent only where its turn is for (worksFor).
-  const base = channelLamp(lampOf(s), [...(allMembers ?? []).flatMap((m) => (m && worksFor(m, s.id) ? [lampOf(m)] : [])), ...(kidsAt ? (["running"] as const) : [])]);
+  // its lamp says so: each agent only where its turn is for, as the row carries it
+  // (ChannelAgent.status), this Iridium's and another's alike.
+  const base = channelLamp(lampOf(s), [...(ags ?? []).flatMap((a) => (a.status ? [a.status] : [])), ...(kidsAt ? (["running"] as const) : [])]);
   const status = asked && !BUSY.has(base) ? "waiting" : base;
   const told = status !== base ? statusText("waiting") : base !== lampOf(s) ? statusText(base) : sessionStatusText(s);
   // How long ago it was last active (its turn ended, it was last written to), but in a turn. Unread,
@@ -1775,7 +1776,7 @@ export const SessionRow = memo(function SessionRow({ s, where, depth, flip, sele
         icon={
           <Tip label={[multi ? multi.map((a, i) => `${agentName(members?.[i]?.agent ?? a.agent ?? s.agent)} ${a.nick ?? ""}`.trim()).join(", ") : agentName(one?.agent ?? s.agent), machine?.name, s.subagent && t("row.subagent"), away ? t("status.offline") : status !== "idle" && told].filter(Boolean).join(" · ")} side="bottom">
             <span className="relative grid">
-              <RowFace s={s} group={multi?.map((a, i) => ({ id: a.session, agent: members?.[i]?.agent ?? a.agent ?? s.agent }))} one={one} unread={unread} quiet={(quiet && !at) || !!s.archived} wine={status === "compacting"} />
+              <RowFace s={s} group={multi?.map(faceOf)} one={one} unread={unread} quiet={(quiet && !at) || !!s.archived} wine={status === "compacting"} />
               {/* At another computer (out of its group): its owner's face on the corner (kumo, 2026-12-08). */}
               {remote && <OwnerBadge m={machine} size={badgeSize(36)} />}
               {/* Another Iridium's: its node's badge; a session it runs for this one only out of its

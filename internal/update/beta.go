@@ -255,7 +255,7 @@ func refuse(exe, v string) {
 
 // next is the desktop app's beta downloaded, put in place at its next launch.
 type next struct {
-	From    string `json:"from"` // the running build that checked the schema
+	From    string `json:"from"` // the version that kept it (checked its schema against its own)
 	Version string `json:"version"`
 	Path    string `json:"path"`
 }
@@ -289,7 +289,8 @@ func (u *Updater) MarkNext() error {
 }
 
 // InstallNext puts the beta kept for this launch in place, saying which ("" none): the caller
-// starts again on it. One no newer than current, refused, or gone is dropped.
+// starts again on it. One kept by another version than current (the binary replaced meanwhile),
+// of current's commit, refused, or gone is dropped.
 func InstallNext(exe, current string) (string, error) {
 	n, err := readNext(exe)
 	if err != nil {

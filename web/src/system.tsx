@@ -143,12 +143,12 @@ export function UpdateItem({ manages, shown }: { manages: boolean; shown: boolea
 }
 
 /** A beta, built from main on each push: b.1a2b3c4. */
-export const isBeta = (v?: string) => !!v && /^(?:b\.|v?\d+\.\d+\.\d+-beta\+g)[0-9a-f]{7,40}$/.test(v);
+export const isBeta = (v?: string) => !!v && /^b\.[0-9a-f]{7,40}$/.test(v);
 
 /** Beta 更新 (kumo, 2026-12-09): a switch in the server's settings (config update.beta), off at
  *  first. On, every look for an update (this row's, the home's badge, the desktop app's) takes
- *  the latest published beta, and the daemon installs a new one by itself once no one is
- *  at work; off, stable releases alone, nothing by itself, a beta downloaded dropped, a beta running
+ *  betas (b.1a2b3c4) too, the newest by publish time, and the daemon installs a new beta by itself
+ *  once no one is at work; off, stable releases alone, nothing by itself, a beta downloaded dropped, a beta running
  *  offered the next release. Turned, the daemon looks again, and the update row follows. Where
  *  there is a source; always while this Iridium runs a beta, so it can be turned off. */
 export function BetaSwitch() {

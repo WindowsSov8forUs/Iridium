@@ -15,13 +15,21 @@
 //
 // A platforms entry for this GOOS-GOARCH wins over the top-level url and sha256.
 //
-// The beta switch selects a release channel. A beta is identified by its commit;
-// its build's stable base is the lower bound when switching back to releases.
+// Betas (kumo, 2026-12-09, named as in #161): each push to main is published as a GitHub
+// prerelease named for its commit, b.1a2b3c4 (version.IsBeta), its notes saying the release it was
+// built on (<!-- iridium:base vX.Y.Z -->). Every binary has a release, itself or the one it was
+// built on (Options.Base). With the switch Beta 更新 off (Options.Beta; config update.beta, off by
+// default) a release newer than that is offered (GitHub's latest). On, the newest by publish time
+// of those releases and the betas built on that release or a later one: a release supersedes the
+// betas before it, a beta the release it was built on. A beta is offered when it is another
+// commit than this binary's; one installs by itself (beta.go), a release only by hand. An update's
+// notes are those of each of them past this binary, newest first (releaseNotes).
 package update
 
 import (
 	"archive/tar"
 	"bufio"
+	"cmp"
 	"compress/gzip"
 	"context"
 	"crypto/sha256"
@@ -98,9 +106,12 @@ func (m Manifest) Asset() (Asset, error) {
 }
 
 type Options struct {
-	Source       string // a GitHub repository or a manifest's URL; "" looks for nothing
-	Current      string // this binary's version
-	Commit, Base string // build metadata for Current
+	Source  string // a GitHub repository or a manifest's URL; "" looks for nothing
+	Current string // this binary's version
+	// Commit is this binary's commit, "": version.Commit, else the one in Current's build metadata (a
+	// build from source). Base is its release: Current when it is one, else the one it was built on
+	// ("": version.Base; none for a build from source).
+	Commit, Base string
 	// Exe is the binary to replace; "" is this process's own (links resolved).
 	Exe string
 	// Restart runs once the new binary is in place: it restarts the service (or this process).
@@ -132,16 +143,10 @@ type Updater struct {
 }
 
 func New(o Options) *Updater {
-	if o.Current == version.Version {
-		if o.Commit == "" {
-			o.Commit = version.Commit
-		}
-		if o.Base == "" {
-			o.Base = version.Base
-		}
-	}
-	if o.Commit == "" {
-		o.Commit = version.TagCommit(o.Current)
+	o.Commit = cmp.Or(o.Commit, version.Commit, version.TagCommit(o.Current))
+	o.Base = cmp.Or(o.Base, version.Base)
+	if version.IsRelease(o.Current) {
+		o.Base = o.Current
 	}
 	if o.Client == nil {
 		o.Client = &http.Client{Timeout: 10 * time.Minute}
@@ -199,28 +204,23 @@ func DropStaged(exe string, older time.Duration) {
 	}
 }
 
-// Check reads the selected channel and says whether its latest release
-// is newer than this binary; it downloads nothing.
+// Check reads the newest release to look at (githubManifest) and says whether it is one to install
+// over this binary (offers); it downloads nothing.
 func (u *Updater) Check(ctx context.Context) (api.UpdateState, error) { return u.check(ctx, u.beta()) }
 
 // beta says whether betas are offered now.
 func (u *Updater) beta() bool { return u.o.Beta != nil && u.o.Beta() }
 
-// StableFloor is the lower bound for a stable update. Legacy betas already
-// compare below their intended stable tag; a hash beta needs its recorded base.
-func StableFloor(current, base string) string {
-	if strings.HasPrefix(current, "b.") && version.IsBeta(current) {
-		if version.IsRelease(base) {
-			return base
-		}
-		return ""
-	}
-	return current
-}
+// StableFloor is what a release must be newer than to be offered over current: its release (base:
+// itself, or the one a beta was built on), or for a build from source (no base) its own version.
+func StableFloor(current, base string) string { return cmp.Or(base, current) }
 
+// offers says whether v is one to install over this binary: a release newer than StableFloor; with
+// pre a beta of another commit than this binary's (githubManifest takes the newest; a build from
+// source is never offered the beta of its own commit).
 func (u *Updater) offers(v string, pre bool) bool {
-	if pre {
-		return version.IsBeta(v) && !version.SameCommit(version.TagCommit(v), u.o.Commit)
+	if version.IsBeta(v) {
+		return pre && !version.SameCommit(version.TagCommit(v), u.o.Commit)
 	}
 	return Stable(v) && Newer(v, StableFloor(u.o.Current, u.o.Base))
 }
@@ -261,7 +261,7 @@ func (u *Updater) check(ctx context.Context, pre bool) (api.UpdateState, error) 
 	return st, nil
 }
 
-// manifest reads the configured source for the selected channel.
+// manifest is the source's latest version; pre (Beta 更新 on): betas too (githubManifest).
 func (u *Updater) manifest(ctx context.Context, pre bool) (Manifest, error) {
 	if repo, ok := GitHubRepo(u.o.Source); ok {
 		return u.githubManifest(ctx, repo, pre)
@@ -316,8 +316,6 @@ func GitHubRepo(source string) (string, bool) {
 type release struct {
 	Tag    string `json:"tag_name"`
 	Body   string `json:"body"`
-	Draft  bool   `json:"draft"`
-	Pre    bool   `json:"prerelease"`
 	At     string `json:"published_at"` // RFC 3339
 	Assets []struct {
 		Name   string `json:"name"`
@@ -328,108 +326,65 @@ type release struct {
 	} `json:"assets"`
 }
 
-// githubManifest takes assets and schema only from the selected release. Other
-// releases contribute only their notes, down to the installed build.
+// githubManifest is the newest release to look at as a manifest: GitHub's latest with the switch
+// off; on, the newest by publish time of the releases newer than this binary's (StableFloor) and
+// the betas built on its release or a later one. Its notes are those of each of them past this
+// binary (releaseNotes). The list is its first page, the newest 50: release.yml keeps 10 betas.
 func (u *Updater) githubManifest(ctx context.Context, repo string, beta bool) (Manifest, error) {
 	api := strings.TrimSuffix(u.o.GitHubAPI, "/") + "/repos/" + repo + "/releases"
-	var latest release
-	floor := StableFloor(u.o.Current, u.o.Base)
 	if !beta {
+		var latest release
 		if err := u.getJSON(ctx, api+"/latest", "application/vnd.github+json", &latest); err != nil {
 			return Manifest{}, fmt.Errorf("github %s: latest release: %w", repo, err)
 		}
-		if latest.Draft || latest.Pre || !version.IsRelease(latest.Tag) {
-			return Manifest{}, fmt.Errorf("github %s: invalid latest release %q", repo, latest.Tag)
-		}
 		if !u.offers(latest.Tag, false) {
-			m, err := u.fromRelease(ctx, repo, latest)
-			m.Notes = ""
-			return m, err
+			return u.fromRelease(ctx, repo, latest)
 		}
 	}
-	var chain []release
-	if !beta {
-		chain = append(chain, latest)
+	var rs []release
+	if err := u.getJSON(ctx, api+"?per_page=50", "application/vnd.github+json", &rs); err != nil {
+		return Manifest{}, fmt.Errorf("github %s: releases: %w", repo, err)
 	}
-	const pageSize = 50
-	const maxPages = 5
-	for page := 1; page <= maxPages; page++ {
-		var rs []release
-		url := fmt.Sprintf("%s?per_page=%d&page=%d", api, pageSize, page)
-		if err := u.getJSON(ctx, url, "application/vnd.github+json", &rs); err != nil {
-			return Manifest{}, fmt.Errorf("github %s: releases: %w", repo, err)
-		}
-		done := len(rs) < pageSize
-		for _, r := range rs {
-			if r.Draft {
-				continue
-			}
-			if beta {
-				if r.Pre && version.IsBeta(r.Tag) {
-					chain = append(chain, r)
-					if version.SameCommit(version.TagCommit(r.Tag), u.o.Commit) || len(chain) > betaRetained {
-						done = true
-					}
-				}
-			} else if !r.Pre && version.IsRelease(r.Tag) {
-				if Newer(r.Tag, floor) && Newer(latest.Tag, r.Tag) {
-					chain = append(chain, r)
-				}
-			}
-		}
-		if done {
-			break
+	floor := StableFloor(u.o.Current, u.o.Base)
+	var since []release
+	for _, r := range rs {
+		if Stable(r.Tag) && Newer(r.Tag, floor) || beta && version.IsBeta(r.Tag) && !Newer(u.o.Base, baseOf(r.Body)) {
+			since = append(since, r)
 		}
 	}
-	if len(chain) == 0 {
-		return Manifest{}, nil // no published beta yet
+	if len(since) == 0 {
+		return Manifest{}, nil // with the switch on, nothing past this binary's release yet
 	}
-	if beta {
-		slices.SortStableFunc(chain, func(a, b release) int { return strings.Compare(b.At, a.At) })
-		latest = chain[0]
-	} else {
-		slices.SortStableFunc(chain, func(a, b release) int { return -compareStable(a.Tag, b.Tag) })
-	}
-	m, err := u.fromRelease(ctx, repo, latest)
-	if err == nil {
-		m.Notes = releaseNotes(chain, beta, u.o.Commit)
-	}
+	slices.SortStableFunc(since, func(a, b release) int { return strings.Compare(b.At, a.At) })
+	m, err := u.fromRelease(ctx, repo, since[0])
+	m.Notes = releaseNotes(since, u.o.Commit)
 	return m, err
 }
 
-const betaRetained = 10
+// listed is how many releases an update's notes go back at most.
+const listed = 10
 
-// A beta's history ends at the installed commit or at the retention limit.
-func releaseNotes(chain []release, beta bool, commit string) string {
-	var truncated bool
-	if beta {
-		end := slices.IndexFunc(chain, func(r release) bool {
-			return version.SameCommit(version.TagCommit(r.Tag), commit)
-		})
-		if end < 0 {
-			end = len(chain)
-			truncated = end >= betaRetained
-		}
-		truncated = truncated || end > betaRetained
-		chain = chain[:min(end, betaRetained)]
+// releaseNotes are the notes of each of since (newest first) under its tag, "# v0.2.127", down to
+// the beta of this binary's commit, listed at most, and a line saying so where there were more.
+func releaseNotes(since []release, commit string) string {
+	end := slices.IndexFunc(since, func(r release) bool { return version.SameCommit(version.TagCommit(r.Tag), commit) })
+	if end < 0 {
+		end = len(since)
 	}
 	var notes []string
-	for _, r := range chain {
+	for _, r := range since[:min(end, listed)] {
 		body, _, _ := strings.Cut(r.Body, NotesEnd)
-		notes = append(notes, strings.TrimSpace("# "+r.Tag+"\n\n"+strings.TrimSpace(body)))
+		notes = append(notes, "# "+r.Tag+"\n\n"+strings.TrimSpace(body))
 	}
-	if truncated {
-		notes = append(notes, "## zh\n仅显示最近 10 个测试版的更新记录\n\n## en\nOnly the 10 most recent beta releases are shown")
+	if end > listed {
+		notes = append(notes, "## zh\n\n仅列最近 10 版\n\n## en\n\nThe latest 10 only")
 	}
-	return strings.Join(notes, "\n\n")
+	return strings.TrimSpace(strings.Join(notes, "\n\n"))
 }
 
-// Both tags have already passed Stable.
-func compareStable(a, b string) int {
-	pa, _ := parse(a)
-	pb, _ := parse(b)
-	return compareNums(pa.nums, pb.nums)
-}
+// baseOf is the release a beta was built on, as its notes say (<!-- iridium:base v0.2.127 -->,
+// scripts/release.sh); "" none.
+func baseOf(notes string) string { return marker(notes, "base") }
 
 // fromRelease is release r as a manifest.
 func (u *Updater) fromRelease(ctx context.Context, repo string, r release) (Manifest, error) {
@@ -518,11 +473,7 @@ func (u *Updater) Apply(ctx context.Context, force bool) (api.UpdateState, error
 	u.mu.Lock()
 	m := *u.latest
 	u.mu.Unlock()
-	// Force may reinstall a release, but a beta cannot safely return to its stable base or earlier.
-	if !pre && version.IsBeta(u.o.Current) {
-		force = false
-	}
-	if m.Version == "" || pre != version.IsBeta(m.Version) || !force && !u.offers(m.Version, pre) {
+	if m.Version == "" || !force && !u.offers(m.Version, pre) { // "": nothing past this binary's release yet
 		return u.State(), ErrUpToDate
 	}
 	return u.install(ctx, m, nil)
@@ -929,8 +880,8 @@ func Newer(a, b string) bool {
 	return comparePre(pa.pre, pb.pre) > 0
 }
 
-// Stable says whether v is a version with no pre-release: a release, not a beta (-beta+g1a2b3c4) or
-// a build from source (-dev.3).
+// Stable says whether v is a version with no pre-release: a release, not a build from source
+// (-dev.3) nor a beta (b.1a2b3c4, no version number).
 func Stable(v string) bool {
 	p, ok := parse(v)
 	return ok && p.pre == ""
@@ -1009,13 +960,19 @@ func comparePre(a, b string) int {
 
 // schemaOf is the schema version a release's notes say (<!-- iridium:schema N -->), 0 for none.
 func schemaOf(notes string) int {
-	_, rest, ok := strings.Cut(notes, "<!-- iridium:schema ")
-	if !ok {
-		return 0
-	}
-	n, err := strconv.Atoi(strings.TrimSpace(strings.SplitN(rest, "-->", 2)[0]))
+	n, err := strconv.Atoi(marker(notes, "schema"))
 	if err != nil || n < 0 {
 		return 0
 	}
 	return n
+}
+
+// marker is what <!-- iridium:<name> … --> in a release's notes says, "" none.
+func marker(notes, name string) string {
+	_, rest, ok := strings.Cut(notes, "<!-- iridium:"+name+" ")
+	if !ok {
+		return ""
+	}
+	v, _, _ := strings.Cut(rest, "-->")
+	return strings.TrimSpace(v)
 }

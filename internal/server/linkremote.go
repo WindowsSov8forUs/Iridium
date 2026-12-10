@@ -717,6 +717,15 @@ func (n nodeIDs) channel(v any) any {
 	delete(m, "parent_id")
 	if d, ok := m["_data"].(map[string]any); ok {
 		d["id"], d["node"], d["cwd"] = m["id"], n.app, ""
+		// Its agents' faces: as app gives them (one it runs for another: channelOf), else asked of
+		// app by the session there; read here through it (faces).
+		agents, _ := d["agents"].([]any)
+		for _, entry := range agents {
+			a, _ := entry.(map[string]any)
+			if id, _ := a["session"].(string); id != "" && a["avatar"] == nil {
+				a["avatar"] = agentFaceURL(id, "")
+			}
+		}
 		if last, ok := d["last"].(map[string]any); ok {
 			if t, ok := last["text"].(string); ok {
 				last["text"] = n.words(t)
