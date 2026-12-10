@@ -183,11 +183,19 @@ jobs:
         if: github.ref_type == 'branch'
         env:
           GH_TOKEN: ${{ github.token }}
-        # The newest 10 betas kept; the older go, their tags too.
+        # Uploads cancelled before publication can leave drafts without a Git tag.
         run: |
           set -o pipefail
           gh api --paginate --slurp "repos/{owner}/{repo}/releases?per_page=100" \
-            --jq '[.[][] | select(.prerelease and (.draft | not) and (.tag_name | test("^b\\.[0-9a-f]{7,40}$")))] | sort_by(.published_at) | reverse | .[10:] | .[].tag_name' |
-            while read -r tag; do gh release delete "$tag" --yes --cleanup-tag; done
+            --jq '[.[][] | select(.tag_name | test("^b\\.[0-9a-f]{7,40}$"))] |
+              (.[] | select(.draft) | ["draft", .id]),
+              (map(select(.prerelease and (.draft | not))) | sort_by(.published_at) | reverse | .[10:][] | ["published", .tag_name]) |
+              @tsv' |
+            while IFS=$'\t' read -r kind ref; do
+              case "$kind" in
+                draft) gh api -X DELETE "repos/{owner}/{repo}/releases/$ref" ;;
+                published) gh release delete "$ref" --yes --cleanup-tag ;;
+              esac
+            done
       # The dsh plugin went to npm here at Iridium's version, through v0.2.54. Since 2026-11-27 it
       # is a repository of its own (github.com/otae-1204/dsh-remote-iridium), published from there.
