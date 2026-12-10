@@ -244,7 +244,7 @@ func TestGuestTurnControlsUseWorkingChannel(t *testing.T) {
 	for _, who := range []byte{'B', 'A'} {
 		for _, sub := range []string{"interrupt", "stop", "tasks/task/stop", "continue", "queue/later/steer"} {
 			code, raw := w.do(who, "POST", "/v1/internal/sessions/"+id+"/"+sub, nil, "")
-			if code != 403 || !strings.Contains(raw, "this turn") || strings.Contains(raw, w.c) {
+			if code != 403 || !strings.Contains(raw, "a guest stops and steers") || strings.Contains(raw, w.c) {
 				t.Errorf("%c %s: %d %s", who, sub, code, raw)
 			}
 		}

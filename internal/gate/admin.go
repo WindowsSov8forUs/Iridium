@@ -13,7 +13,7 @@ import (
 // Admin errors.
 var (
 	ErrNotFound      = errors.New("gate: no such app or login")
-	ErrComputerOwner = errors.New("set a computer owner before sharing it")
+	ErrComputerOwner = errors.New("gate: a computer is shared by the one who owns it now; one with no owner by nobody")
 	ErrLocal         = errors.New("gate: the host is built in and has no profile")
 	ErrBuiltIn       = errors.New("gate: ir_web is built in")
 )
@@ -26,7 +26,7 @@ type EndpointInfo struct {
 	Type       string    `json:"type,omitempty"`    // an app's type, display only
 	Avatar     string    `json:"avatar,omitempty"`  // URL with a version, for <img src>
 	Owner      string    `json:"owner,omitempty"`   // an app's owner, a login of ir_web (Endpoint.Owner)
-	Users      []string  `json:"-"`                 // sharing is listed through the caller-filtered apps view
+	Users      []string  `json:"-"`                 // a computer's: whom it is shared with (Endpoint.Users); listed by the server as the caller sees them
 	Aliases    []string  `json:"aliases,omitempty"` // an app's old names (Endpoint.Aliases)
 	Online     int       `json:"online,omitempty"`  // tracked live connections
 	CreatedAt  time.Time `json:"createdAt"`
@@ -159,7 +159,6 @@ func (g *Gate) SetType(id, typ string) (EndpointInfo, error) {
 		return infoOf(e), nil
 	}
 	e.Type = typ
-	e.Users = nil
 	if err := g.commitLocked(Change{Endpoints: []Endpoint{e}}); err != nil {
 		return EndpointInfo{}, err
 	}
@@ -189,8 +188,8 @@ func (g *Gate) SetOwner(id, login string) (EndpointInfo, error) {
 	return infoOf(e), nil
 }
 
-// SetComputerUsers replaces the additional logins allowed to use an owned computer.
-// Check the same owner the caller was authorized against, under the lock used for transfers.
+// SetComputerUsers makes users (logins of ir_web, by ID) whom computer id is shared with, the
+// whole list: while owner, the one the caller was let through as, owns it still.
 func (g *Gate) SetComputerUsers(id, owner string, users []string) error {
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -202,12 +201,12 @@ func (g *Gate) SetComputerUsers(id, owner string, users []string) error {
 		return ErrComputerOwner
 	}
 	shared := make([]string, 0, len(users))
-	for _, id := range users {
-		if login, ok := g.st.endpoints[id]; !ok || login.Kind != KindPanel {
+	for _, u := range users {
+		if login, ok := g.st.endpoints[u]; !ok || login.Kind != KindPanel {
 			return ErrNotFound
 		}
-		if id != owner {
-			shared = append(shared, id)
+		if u != owner {
+			shared = append(shared, u)
 		}
 	}
 	slices.Sort(shared)
@@ -458,7 +457,8 @@ func (g *Gate) UpdateProfile(ref string, p Profile) (EndpointInfo, error) {
 }
 
 // Revoke removes the app or login of ir_web ref (Find's), closing its tracked connections, then
-// tells Config.OnRevoke (ir_web ends a login's web sessions there): `ir apps rm`.
+// tells Config.OnRevoke (ir_web ends a login's web sessions there): `ir apps rm`. A login's apps
+// are nobody's then, and the computers shared with it no longer are.
 func (g *Gate) Revoke(ref string) error {
 	if IsHostRef(ref) {
 		return ErrLocal

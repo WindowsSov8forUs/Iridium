@@ -36,8 +36,8 @@ func (s *Server) discoverRoutes(mux *http.ServeMux) {
 }
 
 // createGuild is POST /v1/internal/guilds {path, name?}: the folder group of a folder there now;
-// here by a manager, at a paired computer by its owner's login, including an agent of that
-// owner's turn. Sharing use of the computer does not delegate group management. Another
+// here by a manager, at a computer joined here by its owner (not one it is shared with); an agent
+// as the person whose turn it is. Another
 // Iridium's folders are grouped there (its shared groups show here as its own). The rows in none whose folder it is the deepest group
 // of go in it (none put there by hand). It answers the group (api.Workspace).
 func (s *Server) createGuild(w http.ResponseWriter, r *http.Request) {
@@ -117,7 +117,7 @@ func (s *Server) groupsAt(c caller, computer string) error {
 	if c.Web() && c.Login == info.Owner {
 		return nil
 	}
-	return &access.Denied{Reason: "only the computer's owner can create a folder group on it"}
+	return &access.Denied{Reason: "a folder group at a computer is made by its owner"}
 }
 
 // adoptInto puts in group ws the rows in none, not put there by hand, whose folder it is the

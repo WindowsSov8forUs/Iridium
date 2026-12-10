@@ -286,7 +286,7 @@ func TestMachineGrantOwner(t *testing.T) {
 	// refused here, its owner's alone (kumo #4790); no card.
 	own(otae.ID)
 	var raw string
-	if code := l.do("agent-in:s1", "GET", outside, nil, &raw); code != http.StatusForbidden || !strings.Contains(raw, "owner only") {
+	if code := l.do("agent-in:s1", "GET", outside, nil, &raw); code != http.StatusForbidden || !strings.Contains(raw, "used by its owner") {
 		t.Fatalf("another's turn: %d %s", code, raw)
 	}
 	if ns := l.s.asks.everything().Pending; len(ns) != 0 {

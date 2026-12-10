@@ -122,7 +122,7 @@ func (s *Server) callerComputers(ctx context.Context, c caller, ir string) (node
 				out[0].OS = a.Computer.OS
 			}
 		case a.Web || a.Computer == nil:
-		case who.Web() && a.Owner != nil && (a.Owner.ID == who.Login || slices.Contains(a.Users, who.Login)):
+		case a.Owner != nil && (a.Owner.ID == who.Login || slices.Contains(a.Users, who.Login)):
 			out = append(out, api.CallComputer{Name: cmp.Or(a.Name, a.ID), OS: a.Computer.OS, Offline: !a.Online})
 		}
 	}

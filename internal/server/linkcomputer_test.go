@@ -219,11 +219,11 @@ func TestFarAgentCallersComputer(t *testing.T) {
 	for _, who := range []string{r.other, r.guest} {
 		r.call(who)
 		code, raw := r.sh("cat note.txt")
-		if code != http.StatusForbidden || !strings.Contains(raw, "owner only") {
+		if code != http.StatusForbidden || !strings.Contains(raw, "used by its owner") {
 			t.Fatalf("%s's turn, ir sh box: %d %s", who, code, raw)
 		}
 		code, raw = r.link(r.secret)
-		if code != http.StatusForbidden || !strings.Contains(raw, "owner only") {
+		if code != http.StatusForbidden || !strings.Contains(raw, "used by its owner") {
 			t.Fatalf("%s's turn, outside: %d %s", who, code, raw)
 		}
 		if ns := r.grants(); len(ns) != 0 {
@@ -356,10 +356,10 @@ func TestFarAgentCallersFiles(t *testing.T) {
 		if code, raw := r.ir("GET", listing, nil); code != http.StatusForbidden {
 			t.Fatalf("%s's turn, box listed: %d %s", who, code, raw)
 		}
-		if code, raw := cp("box@Bee:"+filepath.Join(r.g.root, "note.txt"), r.atA(filepath.Join(here, "theirs.txt"))); code != http.StatusForbidden || !strings.Contains(raw, "owner only") {
+		if code, raw := cp("box@Bee:"+filepath.Join(r.g.root, "note.txt"), r.atA(filepath.Join(here, "theirs.txt"))); code != http.StatusForbidden || !strings.Contains(raw, "used by its owner") {
 			t.Fatalf("%s's turn, ir cp from box: %d %s", who, code, raw)
 		}
-		if code, raw := cp(r.atA(filepath.Join(here, "up.txt")), "box@Bee:"+filepath.Join(r.g.root, "theirs.txt")); code != http.StatusForbidden || !strings.Contains(raw, "owner only") {
+		if code, raw := cp(r.atA(filepath.Join(here, "up.txt")), "box@Bee:"+filepath.Join(r.g.root, "theirs.txt")); code != http.StatusForbidden || !strings.Contains(raw, "used by its owner") {
 			t.Fatalf("%s's turn, ir cp to box: %d %s", who, code, raw)
 		}
 		if ns := r.grants(); len(ns) != 0 {

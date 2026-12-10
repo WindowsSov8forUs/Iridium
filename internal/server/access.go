@@ -170,6 +170,7 @@ func (s *Server) openGate() error {
 		LocalExecToken: s.matchLocalExec,
 		OnRevoke:       s.revoked,
 		OnTerminals:    s.terminalsChanged,
+		OnUsers:        s.dropTermSockets,
 		OnProfile:      s.botChanged,
 		Open:           openPath,
 		LoginNameTaken: func(name string) bool { w := s.web(); return w != nil && w.NameTaken(name) },

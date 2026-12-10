@@ -53,7 +53,9 @@ type App struct {
 	// PUT /v1/internal/apps/{id}/owner); one there before 2026-11-30, the first login's; nil for one
 	// paired at the host since, and for any app not a computer.
 	Owner *AppOwner `json:"owner,omitempty"`
-	Users []string  `json:"users,omitempty"` // additional ir_web login IDs allowed to use this computer
+	// Users: the logins of ir_web (IDs) a computer is shared with besides its owner
+	// (PUT /v1/internal/apps/{id}/users); a guest sees those it sees, its own computer's all.
+	Users []string `json:"users,omitempty"`
 }
 
 // AppOwner is a computer's owner: a login of ir_web, by its ID and its name now.
@@ -69,7 +71,8 @@ type SetOwner struct {
 	Clear bool   `json:"clear,omitempty"`
 }
 
-// SetComputerUsers is PUT /v1/internal/apps/{id}/users. An empty list revokes all shares.
+// SetComputerUsers is PUT /v1/internal/apps/{id}/users: whom a computer is shared with, the
+// whole list (logins of ir_web by ID); none, its owner's alone.
 type SetComputerUsers struct {
 	Users []string `json:"users"`
 }
@@ -112,11 +115,10 @@ type Node struct {
 // it with the app, to every caller. Routes are /v1/internal/computers/{id}/… (machines/{id} still
 // answers); older code calls it a machine.
 type Computer struct {
-	Users []string `json:"users,omitempty"` // the app’s shared users
-	OS    string   `json:"os"`              // windows | darwin | linux
-	Arch  string   `json:"arch,omitempty"`
-	Home  string   `json:"home"`
-	Sep   string   `json:"sep"`
+	OS   string `json:"os"` // windows | darwin | linux
+	Arch string `json:"arch,omitempty"`
+	Home string `json:"home"`
+	Sep  string `json:"sep"`
 	// Agents: those Iridium runs there: the host's own. Another computer's are its own
 	// Iridium's, none here (kumo, 2026-12-04).
 	Agents []ExecAgent `json:"agents"`

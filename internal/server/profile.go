@@ -647,50 +647,13 @@ func (s *Server) patchPerson(c caller, p api.ProfilePatch) error {
 
 func (s *Server) selfGet(w http.ResponseWriter, r *http.Request) {
 	c := callerOf(r)
-	var out api.Self
 	if c.session == "" {
-		out.Profile, _ = s.personProfile(c.ID())
-		out.Mine = true
-	} else {
-		out = s.selfOf(c.session)
+		p, _ := s.personProfile(c.ID())
+		p.Mine = true
+		reply(w, http.StatusOK, api.Self{Profile: p})
+		return
 	}
-	out.ActsAs = s.selfActor(c)
-	node := s.ownName()
-	out.Computers = []api.CallComputer{}
-	if s.usesComputer(c, gate.HostID) == nil || s.termsAt(c, "") == nil {
-		out.Computers = append(out.Computers, api.CallComputer{Name: place.At("", node), OS: hostOS})
-	}
-	for _, computer := range s.usable(c) {
-		computer.Name = place.At(computer.Name, node)
-		out.Computers = append(out.Computers, computer)
-	}
-	reply(w, http.StatusOK, out)
-}
-
-// selfActor describes the identity already resolved by the request middleware.
-func (s *Server) selfActor(c caller) api.SelfActor {
-	a := api.SelfActor{App: c.App, Guest: !s.nonGuest(c), Local: c.Local, Unknown: c.Web() && c.Login == unknownOrigin}
-	if a.Unknown {
-		return a
-	}
-	a.Login, a.Name = c.Login, c.Name
-	if a.Guest {
-		if c.Web() {
-			grants := s.loginAccessOf(c.Login)
-			a.Guilds = grants.guilds
-			for _, ch := range grants.channels {
-				if s.grantable(ch) {
-					a.Channels = append(a.Channels, ch)
-				}
-			}
-		} else {
-			a.Channels = s.enteredChannels(c)
-			if link, ok := s.linkOf(c); ok {
-				a.Guilds = link.Groups
-			}
-		}
-	}
-	return a
+	reply(w, http.StatusOK, s.selfOf(c.session))
 }
 
 func (s *Server) selfPatch(w http.ResponseWriter, r *http.Request) {

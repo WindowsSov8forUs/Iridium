@@ -73,7 +73,7 @@ func (s *Server) inGuestTurn(h http.HandlerFunc) http.HandlerFunc {
 				ch = s.route.Current(id)
 			}
 			if ch != "" && !s.guestActs(c, ch) {
-				forbid(w, &access.Denied{Reason: "this turn is running for another channel you cannot control"})
+				forbid(w, &access.Denied{Reason: "a guest stops and steers the turns run for a channel it is in"})
 				return
 			}
 		}

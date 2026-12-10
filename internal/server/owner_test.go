@@ -430,7 +430,7 @@ func TestComputerUsedByItsOwnerAlone(t *testing.T) {
 		t.Fatalf("list computers: %d", code)
 	}
 	i := slices.IndexFunc(listed.Apps, func(a api.App) bool { return a.ID == mac })
-	if i < 0 || !slices.Equal(listed.Apps[i].Users, setUsers.Users) || listed.Apps[i].Computer == nil || !slices.Equal(listed.Apps[i].Computer.Users, setUsers.Users) {
+	if i < 0 || !slices.Equal(listed.Apps[i].Users, setUsers.Users) {
 		t.Fatal("shared guest missing from computer listing")
 	}
 

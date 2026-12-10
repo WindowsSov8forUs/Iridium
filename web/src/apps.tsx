@@ -23,7 +23,6 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { ApiError, api, queryClient } from "./api/client";
 import type {
   App,
-  Apps,
   Computer,
   Device,
   Login,
@@ -36,9 +35,9 @@ import { Code } from "./chat/hl";
 import { Segmented } from "./me";
 import { Crop } from "./profile";
 import { Disc, ItemRow } from "./itemrow";
-import { Field, Group, Item, Unfold } from "./rows";
+import { Group, Item } from "./rows";
 import { errText, nameError, toast, toasts } from "./toast";
-import { AGENTS as AGENT_MARKS, ago, Avatar, CopyKey, IconKey, own, Switch, Tip, useLongPress, useMenuAt, usePointAnchor, fine, SureKey, MenuPortal, MENU_ROW } from "./ui";
+import { AGENTS as AGENT_MARKS, ago, CopyKey, IconKey, own, Switch, Tip, useLongPress, useMenuAt, usePointAnchor, fine, SureKey, MenuPortal, MENU_ROW } from "./ui";
 import { MenuItems, type MenuItem } from "./sidebar";
 
 export const systems: Record<string, string> = {
@@ -238,79 +237,14 @@ export async function setOwner(qc: QueryClient, id: string, o: SetOwner) {
   }
 }
 
+/** Shares computer id with users (logins of ir_web, by ID), the whole list; [] none. */
 export async function setComputerUsers(qc: QueryClient, id: string, users: string[]) {
-  const key = ["apps"];
-  const before = qc.getQueryData<Apps>(key)?.apps.find((a) => a.id === id);
   try {
     await api.setComputerUsers(id, users);
-    // Keep the acknowledged list if the refresh fails, without overwriting a newer app snapshot.
-    qc.setQueryData<Apps>(key, (data) => {
-      if (!before?.computer || !data?.apps.includes(before)) return data;
-      const updated = { ...before, users, computer: { ...before.computer, users } };
-      return { ...data, apps: data.apps.map((app) => app === before ? updated : app) };
-    });
-    await qc.invalidateQueries({ queryKey: key });
+    void qc.invalidateQueries({ queryKey: ["apps"] });
   } catch (e) {
     toast(t("err.action"), { error: true, description: errText(e) });
   }
-}
-
-export function ComputerUsers({ a, m, logins, may }: { a: App; m: Computer; logins: Login[]; may: boolean }) {
-  const qc = useQueryClient();
-  const lang = useLang();
-  const [open, setOpen] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const users = a.users ?? [];
-  const candidates = logins.filter((l) => ofWeb(l) && l.id !== a.owner?.id);
-  const names = candidates.filter((l) => users.includes(l.id)).map((l) => l.name);
-  let summary = t("share.ownerOnly");
-  if (users.length) {
-    if (users.length <= 2 && names.length === users.length) summary = new Intl.ListFormat(lang).format(names);
-    else if (names.length) summary = t("share.firstOf", { name: names[0], n: users.length });
-    else summary = t("share.members", { n: users.length });
-  }
-  const toggle = async (id: string) => {
-    if (busy) return;
-    setBusy(true);
-    try {
-      // PUT replaces the whole list, including grants outside a guest owner's visible logins.
-      await setComputerUsers(qc, a.id, users.includes(id) ? users.filter((x) => x !== id) : [...users, id]);
-    } finally {
-      setBusy(false);
-    }
-  };
-  const allFolders = !m.roots?.length;
-  return (
-    <>
-      <Field label={t("share.with")} open={open} onClick={may ? () => setOpen((v) => !v) : undefined}>
-        <span className={users.length ? "min-w-0 truncate" : "min-w-0 truncate text-ink-3"}>{summary}</span>
-      </Field>
-      {may && (
-        <Unfold open={open}>
-          <p className={`px-2 py-1.5 text-sm ${allFolders ? "font-medium text-need" : "text-ink-3"}`}>
-            {t("share.access", {
-              folders: t(allFolders ? (m.grant ? "share.allFolders" : "share.unknownFolders") : "share.folders"),
-              shell: t(m.shell ? "share.shellOn" : "share.shellOff"),
-            })}
-          </p>
-          {candidates.map((l) => {
-            const checked = users.includes(l.id);
-            return (
-              <ItemRow key={l.id} id={`computer-user:${a.id}:${l.id}`}
-                face={<Avatar src={l.avatar} name={l.name} size={36} />}
-                name={<span className="truncate">{l.name}</span>}
-                end={checked && <Check size={16} className="mr-1 text-ink-2" aria-hidden />}
-                faded={busy}
-                onClick={busy ? undefined : () => void toggle(l.id)}
-                extra={{ role: "checkbox", "aria-label": l.name, "aria-checked": checked, "aria-disabled": busy }}
-              />
-            );
-          })}
-          {!candidates.length && <p className="px-2 py-1.5 text-sm text-ink-3">{t("share.empty")}</p>}
-        </Unfold>
-      )}
-    </>
-  );
 }
 
 /** Asks computer a's for g (api.grantMachine): anything more is confirmed at its terminal, which

@@ -910,7 +910,11 @@ export interface App {
    * paired at the host since, and for any app not a computer.
    */
   owner?: AppOwner;
-  users?: string[]; // additional ir_web login IDs allowed to use this computer
+  /**
+   * Users: the logins of ir_web (IDs) a computer is shared with besides its owner
+   * (PUT /v1/internal/apps/{id}/users); a guest sees those it sees, its own computer's all.
+   */
+  users?: string[];
 }
 /**
  * AppOwner is a computer's owner: a login of ir_web, by its ID and its name now.
@@ -928,7 +932,8 @@ export interface SetOwner {
   clear?: boolean;
 }
 /**
- * SetComputerUsers is PUT /v1/internal/apps/{id}/users. An empty list revokes all shares.
+ * SetComputerUsers is PUT /v1/internal/apps/{id}/users: whom a computer is shared with, the
+ * whole list (logins of ir_web by ID); none, its owner's alone.
  */
 export interface SetComputerUsers {
   users: string[];
@@ -978,7 +983,6 @@ export interface Node {
  * answers); older code calls it a machine.
  */
 export interface Computer {
-  users?: string[]; // the app’s shared users
   os: string; // windows | darwin | linux
   arch?: string;
   home: string;
@@ -2845,29 +2849,14 @@ export const PersonaMax = 5000;
  */
 export const MemoryMax = 300;
 /**
- * Self is the caller's card and effective access (GET internal/self). An agent also gets its
- * channels, earlier contexts and memories.
+ * Self is what an agent's ir is told of itself (GET internal/me): its card, the channels it is
+ * in, the contexts it had before it was cleared, what it chose to remember. A person gets the
+ * card alone.
  */
 export interface Self extends Profile {
   channels?: MeChannel[];
   before?: MeBefore[];
   memory?: Memory[];
-  actsAs: SelfActor;
-  computers: CallComputer[]; // permitted computers on the answering node, by qualified name
-}
-/**
- * SelfActor is the identity used for this request. Guilds and Channels are a guest's
- * own grants. Unknown is a turn without an attributable login.
- */
-export interface SelfActor {
-  app: string;
-  login?: string;
-  name?: string;
-  local?: boolean;
-  guest: boolean;
-  unknown: boolean;
-  guilds?: number /* int64 */[];
-  channels?: string[];
 }
 /**
  * MeChannel is a channel the agent is a member of: when it last spoke there (ms; 0 never), the others

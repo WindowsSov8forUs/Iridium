@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/kumoSleeping/iridium/internal/access"
 	"github.com/kumoSleeping/iridium/internal/api"
 	"github.com/kumoSleeping/iridium/internal/gate"
 	"github.com/kumoSleeping/iridium/internal/remote"
@@ -122,6 +123,9 @@ func (s *Server) seesGrant(c caller, n api.Need) bool {
 	owner := s.computerOwner(n.Computer)
 	return owner != "" && webPerson(c) && c.Login == owner
 }
+
+// errGrantOwner: what a computer turned down is its owner's to allow (seesGrant).
+var errGrantOwner = &access.Denied{Reason: "what a computer turned down is allowed by its owner, in person"}
 
 // answersOwn: the need the request names is a computer_grant c sees (seesGrant): its owner
 // answers it, a guest too.

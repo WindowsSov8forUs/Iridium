@@ -15,6 +15,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -65,6 +66,9 @@ type Config struct {
 	// OnTerminals runs, on its own goroutine, after a terminal came, went, or changed what the
 	// pages show of it (name, kind, avatar); not on a last-seen time alone.
 	OnTerminals func()
+	// OnUsers runs, on its own goroutine, after who uses a computer may have changed: an app's
+	// owner or users changed, or an app or a login was removed.
+	OnUsers func()
 	// OnProfile runs, on its own goroutine, after an endpoint's name or avatar changed
 	// (UpdateProfile).
 	OnProfile func(endpointID string)
@@ -354,12 +358,14 @@ func (g *Gate) commitLocked(c Change) error {
 		return nil
 	}
 	shown := len(c.DeleteEndpoints) > 0
+	users := shown
 	for _, e := range c.Endpoints {
 		if e.ID == WebApp {
 			continue // never listed
 		}
 		old, ok := g.st.endpoints[e.ID]
 		shown = shown || !ok || old.Name != e.Name || old.Kind != e.Kind || old.AvatarVersion != e.AvatarVersion
+		users = users || old.Owner != e.Owner || !slices.Equal(old.Users, e.Users)
 	}
 	if err := g.store.Apply(c); err != nil {
 		g.log.Error("gate: store", "err", err)
@@ -368,6 +374,9 @@ func (g *Gate) commitLocked(c Change) error {
 	g.st.apply(c)
 	if shown && g.cfg.OnTerminals != nil {
 		go g.cfg.OnTerminals()
+	}
+	if users && g.cfg.OnUsers != nil {
+		go g.cfg.OnUsers()
 	}
 	return nil
 }

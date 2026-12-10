@@ -53,28 +53,14 @@ const (
 	MemoryMax  = 300
 )
 
-// Self is the caller's card and effective access (GET internal/self). An agent also gets its
-// channels, earlier contexts and memories.
+// Self is what an agent's ir is told of itself (GET internal/me): its card, the channels it is
+// in, the contexts it had before it was cleared, what it chose to remember. A person gets the
+// card alone.
 type Self struct {
-	Profile   `tstype:",extends"`
-	Channels  []MeChannel    `json:"channels,omitempty"`
-	Before    []MeBefore     `json:"before,omitempty"`
-	Memory    []Memory       `json:"memory,omitempty"`
-	ActsAs    SelfActor      `json:"actsAs"`
-	Computers []CallComputer `json:"computers"` // permitted computers on the answering node, by qualified name
-}
-
-// SelfActor is the identity used for this request. Guilds and Channels are a guest's
-// own grants. Unknown is a turn without an attributable login.
-type SelfActor struct {
-	App      string   `json:"app"`
-	Login    string   `json:"login,omitempty"`
-	Name     string   `json:"name,omitempty"`
-	Local    bool     `json:"local,omitempty"`
-	Guest    bool     `json:"guest"`
-	Unknown  bool     `json:"unknown"`
-	Guilds   []int64  `json:"guilds,omitempty"`
-	Channels []string `json:"channels,omitempty"`
+	Profile  `tstype:",extends"`
+	Channels []MeChannel `json:"channels,omitempty"`
+	Before   []MeBefore  `json:"before,omitempty"`
+	Memory   []Memory    `json:"memory,omitempty"`
 }
 
 // MeChannel is a channel the agent is a member of: when it last spoke there (ms; 0 never), the others

@@ -1017,6 +1017,49 @@ func (s *Server) runPlain(w http.ResponseWriter, r *http.Request, computer strin
 	reply(w, http.StatusOK, out)
 }
 
+// termSocks are the terminal sockets open at the computers joined here (termSocket): whose each
+// is, and how it ends. As who uses a computer changes (its users, its owner, it or a login
+// removed: gate.Config.OnUsers), those of people no longer among its users end
+// (dropTermSockets).
+type termSocks struct {
+	mu   sync.Mutex
+	open map[*termSock]struct{}
+}
+
+type termSock struct {
+	c        caller
+	computer string
+	end      context.CancelFunc
+}
+
+// add keeps a socket c opened at computer, ended by end; the func it gives forgets it.
+func (ts *termSocks) add(c caller, computer string, end context.CancelFunc) func() {
+	k := &termSock{c, computer, end}
+	ts.mu.Lock()
+	defer ts.mu.Unlock()
+	if ts.open == nil {
+		ts.open = map[*termSock]struct{}{}
+	}
+	ts.open[k] = struct{}{}
+	return func() {
+		ts.mu.Lock()
+		defer ts.mu.Unlock()
+		delete(ts.open, k)
+	}
+}
+
+// dropTermSockets ends the terminal sockets of people who may not use their computer now: not
+// among its users (mayUseComputer), or it is gone.
+func (s *Server) dropTermSockets() {
+	s.termSocks.mu.Lock()
+	defer s.termSocks.mu.Unlock()
+	for k := range s.termSocks.open {
+		if info, ok := s.gate().Endpoint(k.computer); !ok || !mayUseComputer(k.c, info) {
+			k.end()
+		}
+	}
+}
+
 // termSocket is GET /v1/internal/terms/{id}/ws: the terminal for a page that draws it. Binary
 // messages are bytes: down, what its program wrote, from place ?from (0: all that is kept); up,
 // what is typed. Text messages are JSON: down {"t":"hello","cols","rows","at"} first, then
@@ -1024,8 +1067,7 @@ func (s *Server) runPlain(w http.ResponseWriter, r *http.Request, computer strin
 // from the last (some were not kept: the page starts its drawing again), {"t":"exit",…} at its
 // end; up {"t":"resize","cols","rows"}. A person's alone: an agent reads the screen.
 func (s *Server) termSocket(w http.ResponseWriter, r *http.Request, t *term.Terminal) {
-	c := callerOf(r)
-	if s.agentAsks(c) {
+	if c := callerOf(r); s.agentAsks(c) {
 		forbid(w, errors.New("a terminal's bytes are for a page; an agent reads its screen (ir sh "+t.ID+")"))
 		return
 	}
@@ -1038,16 +1080,11 @@ func (s *Server) termSocket(w http.ResponseWriter, r *http.Request, t *term.Term
 	ws.SetReadLimit(1 << 20)
 	ctx, cancel := context.WithCancel(r.Context())
 	defer cancel()
-	// Who types here: a CLI agent given its prompt by them is counted to them (cliusage).
-	who := c.ID()
-	// A paired computer can be unshared, transferred or removed while the page is open.
-	allowed := func() bool {
-		if t.Computer == "" {
-			return true
-		}
-		info, ok := s.gate().Endpoint(t.Computer)
-		return ok && s.isComputer(info) && mayUseComputer(c, info)
+	if t.Computer != "" {
+		defer s.termSocks.add(callerOf(r), t.Computer, cancel)()
 	}
+	// Who types here: a CLI agent given its prompt by them is counted to them (cliusage).
+	who := callerOf(r).ID()
 	from, _ := strconv.ParseInt(r.URL.Query().Get("from"), 10, 64)
 	type msg struct {
 		T      string `json:"t"`
@@ -1062,16 +1099,13 @@ func (s *Server) termSocket(w http.ResponseWriter, r *http.Request, t *term.Term
 		b, _ := json.Marshal(m)
 		wctx, wcancel := context.WithTimeout(ctx, 30*time.Second)
 		defer wcancel()
-		if !allowed() {
-			return errNotOwner
-		}
 		return ws.Write(wctx, websocket.MessageText, b)
 	}
 	go func() {
 		defer cancel()
 		for {
 			typ, data, err := ws.Read(ctx)
-			if err != nil || !allowed() {
+			if err != nil {
 				return
 			}
 			if typ == websocket.MessageBinary {
@@ -1099,9 +1133,6 @@ func (s *Server) termSocket(w http.ResponseWriter, r *http.Request, t *term.Term
 	}
 	for {
 		for len(p) > 0 {
-			if !allowed() {
-				return
-			}
 			n := min(len(p), 64<<10)
 			wctx, wcancel := context.WithTimeout(ctx, 30*time.Second)
 			err := ws.Write(wctx, websocket.MessageBinary, p[:n])

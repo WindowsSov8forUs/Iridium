@@ -349,9 +349,6 @@ func (s *Server) allApps() (api.Apps, error) {
 		if o, ok := s.gate().Endpoint(e.Owner); ok && e.Owner != "" && o.Kind == gate.KindPanel && app.Type == api.TypeComputer {
 			app.Owner = &api.AppOwner{ID: o.ID, Name: o.Name}
 			app.Users = e.Users
-			if app.Computer != nil {
-				app.Computer.Users = e.Users
-			}
 		}
 		if app.Type == linkAppType {
 			app.Far, app.Shares = s.far.Remote(e.ID).Online(), s.sharesOf(e.ID)
@@ -650,7 +647,7 @@ func (s *Server) answerNeed(w http.ResponseWriter, r *http.Request) {
 	// that may. Denying it is anyone's who answers, but what a computer turned down: its owner's.
 	cf, ok := s.asks.peek(id)
 	if ok && cf.Kind == api.NeedComputerGrant && !s.seesGrant(c, cf) {
-		forbid(w, errors.New("only the computer's owner can approve its folder or shell access"))
+		forbid(w, errGrantOwner)
 		return
 	}
 	if ok && a.Allow {
@@ -853,6 +850,8 @@ func (s *Server) gateDone(w http.ResponseWriter, err error) {
 		refuse(w, http.StatusUnprocessableEntity, "not_found", err.Error())
 	case errors.Is(err, webapp.ErrLastPasskey):
 		refuse(w, http.StatusConflict, "last_passkey", err.Error())
+	case errors.Is(err, gate.ErrComputerOwner):
+		refuse(w, http.StatusConflict, "computer_owner", err.Error())
 	case errors.Is(err, webapp.ErrNotPublic):
 		refuse(w, http.StatusForbidden, "not_public", err.Error())
 	case errors.Is(err, gate.ErrLocal), errors.Is(err, gate.ErrBuiltIn):

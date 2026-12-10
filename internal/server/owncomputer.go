@@ -30,15 +30,13 @@ func (s *Server) ownComputer(c caller, ref string) bool {
 	return ok && info.Owner == c.Login
 }
 
-// errNotOwner: a computer is its users' alone to use (computerUsers).
-var errNotOwner = &access.Denied{Reason: "only the computer's owner and shared users can use it"}
+// errNotOwner: a computer is its users' alone to use (computerUsers); usesComputer says why not
+// to one.
+var errNotOwner = &access.Denied{Reason: "a computer is used by its owner and the logins it is shared with"}
 
-type computerDenied struct{ *access.Denied }
-
-func (e computerDenied) Unwrap() error        { return e.Denied }
-func (e computerDenied) Is(target error) bool { return target == errNotOwner }
-
-// computerUsers are the owner and the logins with whom the owner shares use.
+// computerUsers are who may use computer info, each a login of ir_web: its owner and the logins
+// it is shared with (PUT internal/apps/{id}/users; kumo #4728), none while it has no owner (till
+// one claims it: PUT internal/apps/{id}/owner).
 func computerUsers(info gate.EndpointInfo) []string {
 	if info.Owner == "" {
 		return nil
@@ -46,7 +44,8 @@ func computerUsers(info gate.EndpointInfo) []string {
 	return append([]string{info.Owner}, info.Users...)
 }
 
-// mayUseComputer checks an already resolved, paired computer without constructing a denial.
+// mayUseComputer: c is one of computer info's users (computerUsers), in person or an agent of a
+// turn of theirs.
 func mayUseComputer(c caller, info gate.EndpointInfo) bool {
 	return c.Web() && slices.Contains(computerUsers(info), c.Login)
 }
@@ -79,18 +78,17 @@ func (s *Server) usesComputer(c caller, ref string) error {
 		return errComputerPerson
 	}
 	if info.Owner == "" {
-		return computerDenied{&access.Denied{Reason: fmt.Sprintf("%s has no owner yet; ask an admin to assign one", info.Name)}}
+		return fmt.Errorf("%w: %s has none, and is used by nobody till one claims it", errNotOwner, info.Name)
 	}
-	if c.Login == unknownOrigin && c.Web() {
-		return computerDenied{&access.Denied{Reason: fmt.Sprintf("this turn has no user identity, so it cannot use %s; ask someone with access to start a turn", info.Name)}}
+	if c.Login == unknownOrigin {
+		return fmt.Errorf("%w: this turn is no one's", errNotOwner)
 	}
-	owner := ""
-	if s.seesUser(c, info.Owner) {
-		if login, ok := s.gate().Endpoint(info.Owner); ok && login.Name != "" {
-			owner = "owner: " + login.Name + "; "
-		}
+	// Its owner by name to one who sees them.
+	who := cmp.Or(c.Name, c.ID())
+	if o, ok := s.gate().Endpoint(info.Owner); ok && s.seesUser(c, o.ID) {
+		return fmt.Errorf("%w: %s is %s's, not shared with %s", errNotOwner, info.Name, o.Name, who)
 	}
-	return computerDenied{&access.Denied{Reason: fmt.Sprintf("%s is owner only unless shared (%sthis turn runs as %s)", info.Name, owner, cmp.Or(c.Name, c.ID()))}}
+	return fmt.Errorf("%w: %s is not shared with %s", errNotOwner, info.Name, who)
 }
 
 // owns: the request's path value param names a computer c owns.
