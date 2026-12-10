@@ -5,7 +5,7 @@
 // Link. A line opens its page, titled, its back key at the left of its head; what a page lists
 // opens a page of its own (成员 › a login, Bot › an app, Link › another Iridium, 电脑 › one), its
 // forms too. Wide (macOS): the list a sidebar at the left, the page at the right; narrow (iOS):
-// the list alone, a page pushed over it. A guest's: oneself, its computers, 外观, 缓存, 安装为应用. No agent's
+// the list alone, a page pushed over it. A guest's: oneself, 外观, 缓存, 安装为应用. No agent's
 // settings, no roles, no quota (kumo, 2026-12-08). Changed is saved at once.
 import { Dialog } from "@base-ui/react/dialog";
 import { useQueryClient } from "@tanstack/react-query";
@@ -127,13 +127,7 @@ export function SettingsWindow({ tab, theme, setTheme }: { tab?: SettingsTab; th
   // A link the last request answered here gave (an invite's): 请求 stays, its page showing it, till
   // the page is left (kumo, 2026-12-08); leaving lets the link go.
   const held = useSecret()?.at === NEED_HERE;
-  const tops: Top[] = ["me", "looks", "cache"];
-  if (manages || computers.length) tops.push("computers");
-  if (manages) {
-    tops.push("ir", "roles", "agents", "members", "apps", "links");
-    if (needs.length || held) tops.push("requests");
-    if (local) tops.push("secrets");
-  }
+  const tops: Top[] = ["me", "looks", "cache", ...(manages ? ([...["ir", "roles", "computers", "agents"], ...(needs.length || held ? ["requests"] : []), ...(local ? ["secrets"] : []), "members", "apps", "links"] as Top[]) : [])];
   // The page a route's tab stands for (the agents and the roles are not here, kumo 2026-12-08: the
   // list); one not there, the list.
   const pathOf = (x?: SettingsTab): string[] => {
@@ -213,12 +207,12 @@ export function SettingsWindow({ tab, theme, setTheme }: { tab?: SettingsTab; th
         />
         )}
       </Group>
-      {(manages || computers.length > 0) && (
+      {manages && (
         <Group>
-          {manages && row("ir", icon(Server, "ir"), "Iridium", update?.available ? <span className="size-1.5 rounded-full bg-err" aria-label={t("settings.updateReady")} /> : undefined, undefined, !!update?.available)}
-          {manages && row("roles", icon(IdCard, "roles"), t("role.title"), n(roles.length), rolesBoardAhead)}
+          {row("ir", icon(Server, "ir"), "Iridium", update?.available ? <span className="size-1.5 rounded-full bg-err" aria-label={t("settings.updateReady")} /> : undefined, undefined, !!update?.available)}
+          {row("roles", icon(IdCard, "roles"), t("role.title"), n(roles.length), rolesBoardAhead)}
           {row("computers", icon(Monitor, "computers"), t("manage.computers"), n(computers.length), joinCodeAhead)}
-          {manages && row("agents", icon(Cpu, "agents"), "Agent", n(kinds.filter((x) => !x.missing).length))}
+          {row("agents", icon(Cpu, "agents"), "Agent", n(kinds.filter((x) => !x.missing).length))}
         </Group>
       )}
       <Group>
@@ -245,7 +239,7 @@ export function SettingsWindow({ tab, theme, setTheme }: { tab?: SettingsTab; th
 
   const page =
     cur === "me" ? (
-      <MeDetail own={own} computers={own && !manages ? ownedBy(own.id) : []} add={!!own && !manages} />
+      <MeDetail own={own} computers={own && !manages ? computers : []} add={!!own && !manages} />
     ) : cur === "looks" ? (
       <LooksPage theme={theme} setTheme={setTheme} />
     ) : cur === "cache" ? (
