@@ -63,7 +63,7 @@ export function Copyable({ copy, children, className, quote, edit, act, who }: {
   // The place in the words the press was at, taken as it was held (the menu over it after).
   const caret = useRef<{ node: Node; offset: number } | null>(null);
   const [picks, setPicks] = useState<{ x: number; y: number } | null>(null);
-  const lp = useLongPress(() => pickOn.current || ((caret.current = caretAt(down.current.x, down.current.y)), setAt(down.current)));
+  const lp = useLongPress(() => pickOn.current || ((caret.current = caretAt(down.current.x, down.current.y)), setAt(down.current)), { suppressTouchClick: true });
   const fold = useContext(FoldMenu);
   const pick = useContext(Picking);
   const ever = useEver(at !== null);
@@ -144,6 +144,7 @@ export function Copyable({ copy, children, className, quote, edit, act, who }: {
           const m = markEl.current;
           if (m) (m.style.transition = "scale var(--dur-1) var(--ease-out)"), (m.style.opacity = String(Math.min(1, -shift / FIRE))), (m.style.scale = String(-shift >= FIRE ? 1 : 0.7));
         }}
+        onTouchEnd={lp.onTouchEnd}
         onPointerUp={(e) => (lp.onPointerUp(), letGo(e, true))}
         onPointerCancel={(e) => (lp.onPointerCancel(), letGo(e, false))}
         onClickCapture={(e) => {
