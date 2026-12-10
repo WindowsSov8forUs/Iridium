@@ -60,6 +60,27 @@ func (s *Server) guestSteers(c caller, id string) bool {
 	return s.ch != nil && slices.ContainsFunc(s.ch.Of(id), func(ch string) bool { return s.guestActs(c, ch) })
 }
 
+// inGuestTurn guards controls that act on a running turn, after the caller has
+// passed the session's access check. A newer queued call can belong to a
+// different channel from the input the running turn actually took.
+func (s *Server) inGuestTurn(h http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		c, id := callerOf(r), r.PathValue("id")
+		if !s.nonGuest(c) {
+			call, ok := s.route.WorkChannel(id)
+			ch := call.Channel
+			if !ok {
+				ch = s.route.Current(id)
+			}
+			if ch != "" && !s.guestActs(c, ch) {
+				forbid(w, &access.Denied{Reason: "this turn belongs to a channel you cannot control"})
+				return
+			}
+		}
+		h(w, r)
+	}
+}
+
 // guestSub: what a guest may do at /v1/internal/sessions/{id}/sub of an agent in its channel
 // (guestSteers): stop its turn, its tasks, go on with or steer its queue; set its model, mode,
 // effort, preset, ultracode, name; read its state (guestView), presets, quota, what it was given

@@ -375,9 +375,9 @@ func (s *Server) Handler(local bool) http.Handler {
 	mux.HandleFunc("GET /v1/internal/sessions/{id}", s.masked(s.get))
 	mux.HandleFunc("GET /v1/internal/sessions/{id}/first", s.first)
 	mux.HandleFunc("GET /v1/internal/sessions/{id}/image", s.image)
-	mux.HandleFunc("POST /v1/internal/sessions/{id}/interrupt", s.stopping(s.interrupt))
-	mux.HandleFunc("POST /v1/internal/sessions/{id}/tasks/{task}/stop", s.steers(s.stopTask))
-	mux.HandleFunc("POST /v1/internal/sessions/{id}/stop", s.steers(s.stop))
+	mux.HandleFunc("POST /v1/internal/sessions/{id}/interrupt", s.stopping(s.inGuestTurn(s.interrupt)))
+	mux.HandleFunc("POST /v1/internal/sessions/{id}/tasks/{task}/stop", s.steers(s.inGuestTurn(s.stopTask)))
+	mux.HandleFunc("POST /v1/internal/sessions/{id}/stop", s.steers(s.inGuestTurn(s.stop)))
 	mux.HandleFunc("POST /v1/internal/sessions/{id}/recheck", s.use(s.recheck))
 	// The session's agent's own commands (an app sets its menu from them).
 	mux.HandleFunc("GET /v1/internal/sessions/{id}/commands", func(w http.ResponseWriter, r *http.Request) {

@@ -4,12 +4,15 @@ import (
 	"encoding/json"
 	"os"
 	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/kumoSleeping/iridium/internal/api"
 	"github.com/kumoSleeping/iridium/internal/config"
 	"github.com/kumoSleeping/iridium/internal/discover"
+	"github.com/kumoSleeping/iridium/internal/route"
 	"github.com/kumoSleeping/iridium/internal/satori"
+	"github.com/kumoSleeping/iridium/internal/session"
 	"github.com/kumoSleeping/iridium/internal/store"
 )
 
@@ -219,5 +222,37 @@ func TestGuestMakesChannelInGroup(t *testing.T) {
 	}
 	if st, _ := l.s.ss.State(ch.ID); !st.Archived {
 		t.Fatal("not archived")
+	}
+}
+
+func TestGuestTurnControlsUseWorkingChannel(t *testing.T) {
+	t.Parallel()
+	w := newAccessWorld(t)
+	id := w.helperA2
+	w.l.want(200, "socket", "POST", "/v1/internal/channels/"+w.c+"/members", api.NewMember{Session: id}, nil)
+	router := w.l.s.route
+	_, err := router.Add(route.Call{Session: id, Channel: w.c, Seq: 1, Input: "first"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	router.Watch(session.Notice{Kind: session.NoticeTurnStart, Session: id, Turn: "turn"})
+	router.Take(id, "turn", "first")
+	_, err = router.Add(route.Call{Session: id, Channel: w.a, Seq: 2, Input: "later"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, who := range []byte{'B', 'A'} {
+		for _, sub := range []string{"interrupt", "stop", "tasks/task/stop", "continue", "queue/later/steer"} {
+			code, raw := w.do(who, "POST", "/v1/internal/sessions/"+id+"/"+sub, nil, "")
+			if code != 403 || !strings.Contains(raw, "this turn") || strings.Contains(raw, w.c) {
+				t.Errorf("%c %s: %d %s", who, sub, code, raw)
+			}
+		}
+	}
+	router.Watch(session.Notice{Kind: session.NoticeTurnEnd, Session: id, Turn: "turn"})
+	router.Watch(session.Notice{Kind: session.NoticeTurnStart, Session: id, Turn: "next"})
+	router.Take(id, "next", "later")
+	if code, raw := w.do('B', "POST", "/v1/internal/sessions/"+id+"/interrupt", nil, ""); code == 403 {
+		t.Fatalf("guest refused in own channel: %d %s", code, raw)
 	}
 }
