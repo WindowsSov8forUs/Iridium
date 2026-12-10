@@ -872,3 +872,30 @@ func TestAppLoginsAnswerApart(t *testing.T) {
 		t.Fatal("another login of the app answers it")
 	}
 }
+
+func TestComputerDenialRespectsOwnerVisibility(t *testing.T) {
+	t.Parallel()
+	w := newAccessWorld(t)
+	w.l.want(200, "socket", "PUT", "/v1/internal/channels/"+w.a+"/people", api.People{People: []string{channel.PersonMember(gate.WebApp, w.kumo)}}, nil)
+	s, pc := w.l.s, w.pc.App.ID
+	private, err := s.gate().CreateWebLogin("hidden")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, owner := range []string{w.kumo, private.ID} {
+		if _, err := s.gate().SetOwner(pc, owner); err != nil {
+			t.Fatal(err)
+		}
+		body, _ := json.Marshal(api.TermRun{Computer: pc, Line: "true"})
+		code, raw := w.do('B', "POST", "/v1/internal/terms/run", body, "")
+		if code != 403 || !strings.Contains(raw, "share") || strings.Contains(raw, private.Name) || strings.Contains(raw, private.ID) {
+			t.Fatalf("denial for owner %s: %d %s", owner, code, raw)
+		}
+		if owner == w.kumo && !strings.Contains(raw, "kumo") {
+			t.Fatalf("missing visible owner: %s", raw)
+		}
+	}
+	if err := s.usesComputer(caller{Identity: noOne(), agent: true}, pc); err == nil || !strings.Contains(err.Error(), "no single ir_web login") || strings.Contains(err.Error(), unknownOrigin) {
+		t.Fatalf("unknown turn: %v", err)
+	}
+}

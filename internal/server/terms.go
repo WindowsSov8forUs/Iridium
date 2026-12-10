@@ -696,7 +696,7 @@ func (s *Server) localPlaces(c caller) []string {
 	var names []string
 	for id, m := range s.computers() {
 		info, ok := s.gate().Endpoint(id)
-		if !ok || !s.isComputer(info) || s.usesComputer(c, id) != nil {
+		if !ok || !s.isComputer(info) || !mayUseComputer(c, info) {
 			continue
 		}
 		names = append(names, farLabel(place.At(cmp.Or(info.Name, id), s.ownName()), m.OS, !m.Online))

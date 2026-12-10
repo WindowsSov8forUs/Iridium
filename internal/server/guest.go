@@ -236,7 +236,7 @@ func (s *Server) launches(c caller, req *api.NewSession) bool {
 // question (guestAnswers), of a turn it started itself, in a channel it sees.
 func (s *Server) mayAnswerAsGuest(c caller, id, request string) error {
 	if c.byAgent() || !guestAnswers(s.ss.AskKind(id, request)) {
-		return errGuest
+		return &access.Denied{Reason: "guests can answer questions in person. Tool and plan approvals require a non-guest member"}
 	}
 	if o, ok := s.askOriginOf(id, request); !ok || o.App != c.App || o.Login != c.Login {
 		return errGuest

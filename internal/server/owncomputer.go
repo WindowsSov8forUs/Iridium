@@ -1,6 +1,8 @@
 package server
 
 import (
+	"cmp"
+	"fmt"
 	"net/http"
 	"slices"
 
@@ -29,7 +31,7 @@ func (s *Server) ownComputer(c caller, ref string) bool {
 }
 
 // errNotOwner: a computer is its users' alone to use (computerUsers).
-var errNotOwner = &access.Denied{Reason: "a computer is used by its owner only (one with no owner by nobody, till one claims it)"}
+var errNotOwner = &access.Denied{Reason: "computer access is owner only unless shared"}
 
 // computerUsers are the owner and the logins with whom the owner shares use.
 func computerUsers(info gate.EndpointInfo) []string {
@@ -37,6 +39,11 @@ func computerUsers(info gate.EndpointInfo) []string {
 		return nil
 	}
 	return append([]string{info.Owner}, info.Users...)
+}
+
+// mayUseComputer checks an already resolved, paired computer without constructing a denial.
+func mayUseComputer(c caller, info gate.EndpointInfo) bool {
+	return c.Web() && slices.Contains(computerUsers(info), c.Login)
 }
 
 // errComputerPerson: this machine's own ir, logged in nowhere, speaks as no one: a computer is
@@ -60,13 +67,25 @@ func (s *Server) usesComputer(c caller, ref string) error {
 	if !ok {
 		return s.needNonGuest(c)
 	}
-	if c.Web() && slices.Contains(computerUsers(info), c.Login) {
+	if mayUseComputer(c, info) {
 		return nil
 	}
 	if c.bare() {
 		return errComputerPerson
 	}
-	return errNotOwner
+	if info.Owner == "" {
+		return fmt.Errorf("%w: %s has no owner. Ask an administrator to assign one", errNotOwner, info.Name)
+	}
+	if c.Login == unknownOrigin && c.Web() {
+		return fmt.Errorf("%w: this turn has no single ir_web login. Ask a user with access to start a turn", errNotOwner)
+	}
+	owner := "the owner"
+	if s.seesUser(c, info.Owner) {
+		if login, ok := s.gate().Endpoint(info.Owner); ok {
+			owner = login.Name
+		}
+	}
+	return fmt.Errorf("%w: %s is unavailable to %s. Ask %s to share it with your ir_web login", errNotOwner, info.Name, cmp.Or(c.Name, c.ID()), owner)
 }
 
 // owns: the request's path value param names a computer c owns.
