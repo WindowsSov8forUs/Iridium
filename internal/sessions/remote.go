@@ -22,12 +22,15 @@ const callTimeout = 30 * time.Second
 // Recheck even a quiet session: pushes are subscribed by ID and the peer checks
 // ownership when it subscribes. A session may have become available since then.
 const stateTTL = 15 * time.Second
+const stateTimeout = 2 * time.Second
+const stateCooldown = 4 * time.Second
 
 type stateRead struct {
 	done   chan struct{} // non-nil while one caller is asking the peer
 	until  time.Time
-	err    error // nil or session.ErrNotFound
-	closed bool  // this side released it; ignore final pushes until Open or Attach
+	err    error
+	state  *api.SessionState // stale value while refreshing in background, then the lookup result
+	closed bool              // this side released it; ignore final pushes until Open or Attach
 }
 
 var bg = context.Background()
@@ -316,6 +319,10 @@ func cutPrefix(s, p string) (string, bool) {
 
 // call makes method there with args; out, what it gave, in order (pointers).
 func (r *Remote) call(ctx context.Context, method string, out []any, args ...any) error {
+	return r.callOn(ctx, nil, method, out, args...)
+}
+
+func (r *Remote) callOn(ctx context.Context, conn Conn, method string, out []any, args ...any) error {
 	if _, ok := ctx.Deadline(); !ok {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(ctx, callTimeout)
@@ -331,7 +338,7 @@ func (r *Remote) call(ctx context.Context, method string, out []any, args ...any
 	}
 	r.mu.Lock()
 	c := r.conn
-	if c == nil {
+	if c == nil || conn != nil && c != conn {
 		r.mu.Unlock()
 		return ErrOffline
 	}
@@ -488,8 +495,8 @@ func (r *Remote) invalidate(id string) {
 	r.mu.Unlock()
 }
 
-// readState returns an immutable snapshot. Only a confirmed absence or a
-// disconnected peer may carry a last-known state alongside the error.
+// readState returns an immutable snapshot. Only natural expiry of a confirmed
+// state permits a background lookup. A seed or a write still needs confirmation.
 func (r *Remote) readState(id string, refresh bool) (*api.SessionState, error) {
 	for {
 		r.mu.Lock()
@@ -498,57 +505,81 @@ func (r *Remote) readState(id string, refresh bool) (*api.SessionState, error) {
 			r.mu.Unlock()
 			return last, ErrOffline
 		}
-		if read != nil && !refresh {
-			if done := read.done; done != nil {
-				r.mu.Unlock()
-				<-done
-				continue
-			}
-			if read.closed || time.Now().Before(read.until) {
-				r.mu.Unlock()
-				return last, read.err
-			}
+		if !refresh && read != nil && read.done == nil && (read.closed || time.Now().Before(read.until)) {
+			err := read.err
+			r.mu.Unlock()
+			return last, err
 		}
-		done := make(chan struct{})
-		read = &stateRead{done: done}
-		r.reads[id] = read
-		r.mu.Unlock()
-
-		var st api.SessionState
-		err := r.call(bg, "State", []any{&st}, id)
-		if err == nil {
-			r.here(&st)
-		}
-		r.mu.Lock()
-		close(done)
-		// A push, write, drop or new connection supersedes this lookup.
-		if r.reads[id] != read || r.conn != c {
-			// A call already in progress may finish for its caller, but must
-			// never put a forgotten ID back into the cache.
-			if r.conn == c && (r.reads[id] == nil || refresh && err == nil && !r.reads[id].closed) {
+		if !refresh && read != nil && read.done != nil {
+			done, stale := read.done, read.state
+			r.mu.Unlock()
+			if stale != nil {
+				return stale, nil
+			}
+			<-done
+		} else {
+			background := !refresh && read != nil && read.err == nil && last != nil
+			read = &stateRead{done: make(chan struct{})}
+			r.reads[id] = read
+			if background {
+				read.state = last
 				r.mu.Unlock()
-				if err == nil {
-					return &st, nil
-				}
-				return last, err
+				go r.lookupState(c, id, read)
+				return last, nil
 			}
 			r.mu.Unlock()
-			refresh = false
-			continue
+			r.lookupState(c, id, read)
 		}
-		last = r.last[id]
-		if err == nil {
-			last = &st
+		r.mu.Lock()
+		current := r.reads[id]
+		// A push, close or reconnect supersedes the reply. A lookup overtaken
+		// by forget/invalidate can finish for its caller without repopulating last.
+		use := r.conn == c && (current == read || current == nil || refresh && read.err == nil && !current.closed)
+		r.mu.Unlock()
+		if use {
+			return read.state, read.err
+		}
+		refresh = false
+	}
+}
+
+func (r *Remote) lookupState(c Conn, id string, read *stateRead) {
+	ctx, cancel := context.WithTimeout(bg, stateTimeout)
+	defer cancel()
+	var st api.SessionState
+	err := r.callOn(ctx, c, "State", []any{&st}, id)
+	if errors.Is(err, ErrOffline) && ctx.Err() != nil {
+		err = ctx.Err() // the deadline elapsed while writing the request
+	}
+	if err == nil {
+		r.here(&st)
+	}
+
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	last := r.last[id]
+	timedOut := last != nil && errors.Is(err, context.DeadlineExceeded)
+	if err == nil {
+		last = &st
+	} else if timedOut {
+		err = ErrOffline
+	}
+	if r.reads[id] == read {
+		switch {
+		case err == nil:
 			r.last[id] = last
-		}
-		if err == nil || errors.Is(err, session.ErrNotFound) {
-			r.readLocked(id, err)
-		} else {
+			read.until = time.Now().Add(stateTTL)
+		case errors.Is(err, session.ErrNotFound):
+			read.until = time.Now().Add(stateTTL)
+		case timedOut:
+			read.until = time.Now().Add(stateCooldown)
+		default:
 			delete(r.reads, id)
 		}
-		r.mu.Unlock()
-		return last, err
 	}
+	read.state, read.err = last, err
+	close(read.done)
+	read.done = nil
 }
 
 // readLocked keeps what the peer answered of id (err: nil, or session.ErrNotFound) for stateTTL.
@@ -625,7 +656,8 @@ func (r *Remote) Image(ctx context.Context, id, at string, n int) (name string, 
 func (r *Remote) InTurn(id string) (in, known bool) {
 	r.mu.Lock()
 	c, read := r.conn, r.reads[id]
-	absent := read != nil && read.done == nil && errors.Is(read.err, session.ErrNotFound) && (read.closed || time.Now().Before(read.until))
+	pending := read != nil && read.done != nil
+	absent := read != nil && !pending && errors.Is(read.err, session.ErrNotFound) && (read.closed || time.Now().Before(read.until))
 	r.mu.Unlock()
 	if absent {
 		return false, true
@@ -636,7 +668,7 @@ func (r *Remote) InTurn(id string) (in, known bool) {
 	}
 	r.mu.Lock()
 	// A push, a lookup or a new connection since has the say.
-	if r.conn == c && r.reads[id] == read {
+	if r.conn == c && r.reads[id] == read && (!pending || read.done != nil) {
 		r.readLocked(id, session.ErrNotFound)
 	}
 	r.mu.Unlock()

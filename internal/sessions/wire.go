@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
-	"sync"
 	"time"
 
 	"github.com/coder/websocket"
@@ -198,8 +197,7 @@ type Conn interface {
 
 // WS is Conn over a WebSocket, a message a text message.
 type WS struct {
-	C  *websocket.Conn
-	mu sync.Mutex
+	C *websocket.Conn
 }
 
 // Refuse closes the connection, saying why (at most 123 bytes, as a close reason may be).
@@ -224,8 +222,7 @@ func (w *WS) Write(ctx context.Context, m Msg) error {
 	if err != nil {
 		return err
 	}
-	w.mu.Lock()
-	defer w.mu.Unlock()
+	// websocket.Conn serializes writers with the call's context.
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	return w.C.Write(ctx, websocket.MessageText, b)

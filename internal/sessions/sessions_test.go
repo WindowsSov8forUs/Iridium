@@ -9,6 +9,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/kumoSleeping/iridium/internal/access"
@@ -375,6 +376,9 @@ func TestRemote(t *testing.T) {
 
 	// What happens in it comes: its state (the whole of it as it is watched), a notice, what its
 	// agent writes.
+	mu.Lock()
+	delete(states, "session:"+id) // PatchAgent and Archive already told earlier states.
+	mu.Unlock()
 	h.Set("session:"+id, api.SessionState{Session: api.Session{ID: id}, Effort: "max"})
 	deadline := time.Now().Add(5 * time.Second)
 	for {
@@ -538,6 +542,136 @@ func TestRemoteStateCache(t *testing.T) {
 		t.Fatalf("after reconnect: %+v, %v; %d State RPCs", row, ok, second.calls.Load())
 	}
 	missing("s2") // the previous connection's pushed state is no longer authoritative
+}
+
+// attachStatePeer leaves replies under the test's control, including a peer
+// that accepts a request and stays connected without answering it.
+func attachStatePeer(t *testing.T, r *Remote) *pipe {
+	t.Helper()
+	a, b := pipes()
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan struct{})
+	go func() { defer close(done); _ = r.Attach(ctx, b) }()
+	t.Cleanup(func() { cancel(); <-done })
+	a.out <- Msg{Hello: &Hello{Gives: []string{TakesIr}, Methods: []string{"State", "SetEffort"}}}
+	<-a.in // subscription
+	<-a.in // hello
+	return a
+}
+
+func TestRemoteStateTimeout(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		r := NewRemote("peer")
+		a := attachStatePeer(t, r)
+		r.Seed(api.SessionState{Session: api.Session{ID: "s1", Title: "saved"}})
+		start := time.Now()
+		st, err := r.State("s1")
+		if err != nil || st.Title != "saved" || !st.Offline || time.Since(start) != stateTimeout {
+			t.Fatalf("unanswered State: %+v, %v after %v", st, err, time.Since(start))
+		}
+		if row, ok := r.Where("s1"); !ok || !row.Offline || row.Title != "saved" {
+			t.Fatalf("Where during cooldown: %+v, %v", row, ok)
+		}
+		if len(a.in) != 1 || len(r.waiting) != 0 {
+			t.Fatalf("after timeout and cooldown hit: %d calls, %d pending", len(a.in), len(r.waiting))
+		}
+		if st, err = r.State("unknown"); st != nil || !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("unanswered State without a seed: %+v, %v", st, err)
+		}
+	})
+}
+
+func TestRemoteStateRevalidate(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		r := NewRemote("peer")
+		a := attachStatePeer(t, r)
+		r.Follow([]string{"s1"})
+		<-a.in
+		a.out <- Msg{State: json.RawMessage(`{"key":"session:s1","value":{"id":"s1","title":"old"}}`)}
+		synctest.Wait()
+		expire := func() {
+			r.mu.Lock()
+			defer r.mu.Unlock()
+			r.reads["s1"].until = time.Time{}
+		}
+		reply := func(m Msg, title string) {
+			t.Helper()
+			if m.M != "State" {
+				t.Fatalf("expected State, got %q", m.M)
+			}
+			payload, _ := json.Marshal(api.SessionState{Session: api.Session{ID: "s1", Title: title}})
+			a.out <- Msg{ID: m.ID, R: []json.RawMessage{payload}}
+			synctest.Wait()
+		}
+
+		expire()
+		if row, ok := r.Where("s1"); !ok || row.Title != "old" || row.Offline {
+			t.Fatalf("Where on expiry: %+v, %v", row, ok)
+		}
+		refresh := <-a.in
+		for range 10 {
+			if st, err := r.State("s1"); err != nil || st.Title != "old" || st.Offline {
+				t.Fatalf("State while waiting for reply: %+v, %v", st, err)
+			}
+		}
+		synctest.Wait()
+		if n := len(a.in); n != 0 {
+			t.Fatalf("%d duplicate State calls", n)
+		}
+		reply(refresh, "updated")
+		if row, ok := r.Where("s1"); !ok || row.Title != "updated" {
+			t.Fatalf("after background refresh: %+v, %v", row, ok)
+		}
+
+		expire()
+		r.Where("s1")
+		beforeWrite := <-a.in // a slow background read started before this write
+		go func() {
+			m := <-a.in
+			if m.M == "SetEffort" {
+				a.out <- Msg{ID: m.ID}
+			}
+		}()
+		if err := r.SetEffort(t.Context(), "s1", "high"); err != nil {
+			t.Fatal(err)
+		}
+		for _, force := range []bool{false, true} {
+			result := make(chan *api.SessionState, 1)
+			go func() {
+				st, _ := r.readState("s1", force)
+				result <- st
+			}()
+			synctest.Wait()
+			if len(result) != 0 || len(a.in) != 1 {
+				t.Fatalf("refresh=%v: %d results before reply, %d requests", force, len(result), len(a.in))
+			}
+			reply(<-a.in, "after write")
+			if st := <-result; st == nil || st.Title != "after write" {
+				t.Fatalf("refresh=%v: %+v", force, st)
+			}
+		}
+		reply(beforeWrite, "superseded")
+		if row, ok := r.Where("s1"); !ok || row.Title != "after write" {
+			t.Fatalf("after superseded reply: %+v, %v", row, ok)
+		}
+
+		expire()
+		r.Where("s1")
+		<-a.in // no reply before the connection is replaced
+		r.mu.Lock()
+		done := r.reads["s1"].done
+		r.mu.Unlock()
+		next := attachStatePeer(t, r)
+		synctest.Wait()
+		select {
+		case <-done:
+		default:
+			t.Fatal("background lookup still waiting on the replaced connection")
+		}
+		if len(next.in) != 0 {
+			t.Fatal("old background lookup retried on the new connection")
+		}
+	})
 }
 
 // slowHello is a Conn whose Sub is followed by a call of r's, begun before the hello is written.
