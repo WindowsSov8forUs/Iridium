@@ -221,6 +221,11 @@ func (w *WS) Read(ctx context.Context) (Msg, error) {
 
 func (w *WS) Ping(ctx context.Context) error { return w.C.Ping(ctx) }
 
+// frame is the most of a message written as one websocket frame: a ping, or the pong of one,
+// goes out between two, where websocket gives its write 5 s (a FileRead piece, 4 MB, is one
+// message).
+const frame = 32 << 10
+
 func (w *WS) Write(ctx context.Context, m Msg) error {
 	b, err := json.Marshal(m)
 	if err != nil {
@@ -229,5 +234,20 @@ func (w *WS) Write(ctx context.Context, m Msg) error {
 	// websocket.Conn serializes writers with the call's context.
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	return w.C.Write(ctx, websocket.MessageText, b)
+	mw, err := w.C.Writer(ctx, websocket.MessageText)
+	if err != nil {
+		return err
+	}
+	for len(b) > 0 && err == nil {
+		n := min(frame, len(b))
+		_, err = mw.Write(b[:n])
+		b = b[n:]
+	}
+	if err == nil {
+		err = mw.Close()
+	}
+	if err != nil {
+		w.C.CloseNow() // a message cut short: nothing after it can be read
+	}
+	return err
 }
