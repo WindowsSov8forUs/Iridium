@@ -117,7 +117,7 @@ func (s *Server) groupsAt(c caller, computer string) error {
 	if c.Web() && c.Login == info.Owner {
 		return nil
 	}
-	return &access.Denied{Reason: "only the computer owner can create a folder group there"}
+	return &access.Denied{Reason: "only the computer's owner can create a folder group on it"}
 }
 
 // adoptInto puts in group ws the rows in none, not put there by hand, whose folder it is the

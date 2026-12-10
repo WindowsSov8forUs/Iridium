@@ -895,7 +895,7 @@ func TestComputerDenialRespectsOwnerVisibility(t *testing.T) {
 			t.Fatalf("missing visible owner: %s", raw)
 		}
 	}
-	if err := s.usesComputer(caller{Identity: noOne(), agent: true}, pc); err == nil || !strings.Contains(err.Error(), "no single ir_web login") || strings.Contains(err.Error(), unknownOrigin) {
+	if err := s.usesComputer(caller{Identity: noOne(), agent: true}, pc); err == nil || !strings.Contains(err.Error(), "no user identity") || strings.Contains(err.Error(), unknownOrigin) {
 		t.Fatalf("unknown turn: %v", err)
 	}
 }

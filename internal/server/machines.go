@@ -358,7 +358,7 @@ func (s *Server) putComputerUsers(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if req.Users == nil {
-		fail(w, http.StatusBadRequest, "provide users as a list of ir_web login IDs")
+		fail(w, http.StatusBadRequest, "users must be a list of login IDs")
 		return
 	}
 	err := s.gate().SetComputerUsers(info.ID, info.Owner, req.Users)

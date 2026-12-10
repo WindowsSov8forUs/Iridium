@@ -31,7 +31,12 @@ func (s *Server) ownComputer(c caller, ref string) bool {
 }
 
 // errNotOwner: a computer is its users' alone to use (computerUsers).
-var errNotOwner = &access.Denied{Reason: "computer access is owner only unless shared"}
+var errNotOwner = &access.Denied{Reason: "only the computer's owner and shared users can use it"}
+
+type computerDenied struct{ *access.Denied }
+
+func (e computerDenied) Unwrap() error        { return e.Denied }
+func (e computerDenied) Is(target error) bool { return target == errNotOwner }
 
 // computerUsers are the owner and the logins with whom the owner shares use.
 func computerUsers(info gate.EndpointInfo) []string {
@@ -74,18 +79,18 @@ func (s *Server) usesComputer(c caller, ref string) error {
 		return errComputerPerson
 	}
 	if info.Owner == "" {
-		return fmt.Errorf("%w: %s has no owner. Ask an administrator to assign one", errNotOwner, info.Name)
+		return computerDenied{&access.Denied{Reason: fmt.Sprintf("%s has no owner yet; ask an admin to assign one", info.Name)}}
 	}
 	if c.Login == unknownOrigin && c.Web() {
-		return fmt.Errorf("%w: this turn has no single ir_web login. Ask a user with access to start a turn", errNotOwner)
+		return computerDenied{&access.Denied{Reason: fmt.Sprintf("this turn has no user identity, so it cannot use %s; ask someone with access to start a turn", info.Name)}}
 	}
-	owner := "the owner"
+	owner := ""
 	if s.seesUser(c, info.Owner) {
-		if login, ok := s.gate().Endpoint(info.Owner); ok {
-			owner = login.Name
+		if login, ok := s.gate().Endpoint(info.Owner); ok && login.Name != "" {
+			owner = "owner: " + login.Name + "; "
 		}
 	}
-	return fmt.Errorf("%w: %s is unavailable to %s. Ask %s to share it with your ir_web login", errNotOwner, info.Name, cmp.Or(c.Name, c.ID()), owner)
+	return computerDenied{&access.Denied{Reason: fmt.Sprintf("%s is owner only unless shared (%sthis turn runs as %s)", info.Name, owner, cmp.Or(c.Name, c.ID()))}}
 }
 
 // owns: the request's path value param names a computer c owns.

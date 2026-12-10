@@ -13,7 +13,7 @@ import (
 // Admin errors.
 var (
 	ErrNotFound      = errors.New("gate: no such app or login")
-	ErrComputerOwner = errors.New("assign a computer owner before sharing, and reload after the owner changes")
+	ErrComputerOwner = errors.New("set a computer owner before sharing it")
 	ErrLocal         = errors.New("gate: the host is built in and has no profile")
 	ErrBuiltIn       = errors.New("gate: ir_web is built in")
 )

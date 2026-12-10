@@ -650,7 +650,7 @@ func (s *Server) answerNeed(w http.ResponseWriter, r *http.Request) {
 	// that may. Denying it is anyone's who answers, but what a computer turned down: its owner's.
 	cf, ok := s.asks.peek(id)
 	if ok && cf.Kind == api.NeedComputerGrant && !s.seesGrant(c, cf) {
-		forbid(w, errors.New("only the computer owner can answer its folder or shell access request"))
+		forbid(w, errors.New("only the computer's owner can approve its folder or shell access"))
 		return
 	}
 	if ok && a.Allow {
