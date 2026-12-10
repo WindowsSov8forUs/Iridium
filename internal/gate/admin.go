@@ -12,9 +12,10 @@ import (
 
 // Admin errors.
 var (
-	ErrNotFound = errors.New("gate: no such app or login")
-	ErrLocal    = errors.New("gate: the host is built in and has no profile")
-	ErrBuiltIn  = errors.New("gate: ir_web is built in")
+	ErrNotFound      = errors.New("gate: no such app or login")
+	ErrComputerOwner = errors.New("assign a computer owner before sharing, and reload after the owner changes")
+	ErrLocal         = errors.New("gate: the host is built in and has no profile")
+	ErrBuiltIn       = errors.New("gate: ir_web is built in")
 )
 
 // EndpointInfo is an app or a login of ir_web as listed: no secrets, no avatar bytes.
@@ -25,6 +26,7 @@ type EndpointInfo struct {
 	Type       string    `json:"type,omitempty"`    // an app's type, display only
 	Avatar     string    `json:"avatar,omitempty"`  // URL with a version, for <img src>
 	Owner      string    `json:"owner,omitempty"`   // an app's owner, a login of ir_web (Endpoint.Owner)
+	Users      []string  `json:"-"`                 // sharing is listed through the caller-filtered apps view
 	Aliases    []string  `json:"aliases,omitempty"` // an app's old names (Endpoint.Aliases)
 	Online     int       `json:"online,omitempty"`  // tracked live connections
 	CreatedAt  time.Time `json:"createdAt"`
@@ -59,7 +61,7 @@ type Profile struct {
 }
 
 func infoOf(e Endpoint) EndpointInfo {
-	info := EndpointInfo{ID: e.ID, Name: e.Name, Kind: e.Kind, Type: e.Type, Owner: e.Owner, Aliases: slices.Clone(e.Aliases),
+	info := EndpointInfo{ID: e.ID, Name: e.Name, Kind: e.Kind, Type: e.Type, Owner: e.Owner, Users: slices.Clone(e.Users), Aliases: slices.Clone(e.Aliases),
 		CreatedAt: e.CreatedAt, LastSeenAt: e.LastSeenAt, ApprovedAt: e.ApprovedAt}
 	if e.AvatarVersion != "" {
 		info.Avatar = "/_ir/avatar/" + e.ID + "?v=" + e.AvatarVersion
@@ -157,6 +159,7 @@ func (g *Gate) SetType(id, typ string) (EndpointInfo, error) {
 		return infoOf(e), nil
 	}
 	e.Type = typ
+	e.Users = nil
 	if err := g.commitLocked(Change{Endpoints: []Endpoint{e}}); err != nil {
 		return EndpointInfo{}, err
 	}
@@ -179,11 +182,41 @@ func (g *Gate) SetOwner(id, login string) (EndpointInfo, error) {
 	if e.Owner == login {
 		return infoOf(e), nil
 	}
-	e.Owner = login
+	e.Owner, e.Users = login, nil
 	if err := g.commitLocked(Change{Endpoints: []Endpoint{e}}); err != nil {
 		return EndpointInfo{}, err
 	}
 	return infoOf(e), nil
+}
+
+// SetComputerUsers replaces the additional logins allowed to use an owned computer.
+// Check the same owner the caller was authorized against, under the lock used for transfers.
+func (g *Gate) SetComputerUsers(id, owner string, users []string) error {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	e, ok := g.st.endpoints[id]
+	if !ok || e.Kind != KindChannel || e.Type != TypeComputer {
+		return ErrNotFound
+	}
+	if owner == "" || e.Owner != owner {
+		return ErrComputerOwner
+	}
+	shared := make([]string, 0, len(users))
+	for _, id := range users {
+		if login, ok := g.st.endpoints[id]; !ok || login.Kind != KindPanel {
+			return ErrNotFound
+		}
+		if id != owner {
+			shared = append(shared, id)
+		}
+	}
+	slices.Sort(shared)
+	shared = slices.Compact(shared)
+	if slices.Equal(e.Users, shared) {
+		return nil
+	}
+	e.Users = shared
+	return g.commitLocked(Change{Endpoints: []Endpoint{e}})
 }
 
 // RenewToken gives app id a new TOKEN (an update pairing allowed): the old one stops working and
@@ -439,7 +472,21 @@ func (g *Gate) Revoke(ref string) error {
 		g.mu.Unlock()
 		return ErrNotFound
 	}
-	err := g.commitLocked(Change{DeleteEndpoints: []string{e.ID}})
+	change := Change{DeleteEndpoints: []string{e.ID}}
+	if e.Kind == KindPanel {
+		for _, app := range g.st.endpoints {
+			switch {
+			case app.Owner == e.ID:
+				app.Owner, app.Users = "", nil
+			case slices.Contains(app.Users, e.ID):
+				app.Users = slices.DeleteFunc(slices.Clone(app.Users), func(id string) bool { return id == e.ID })
+			default:
+				continue
+			}
+			change.Endpoints = append(change.Endpoints, app)
+		}
+	}
+	err := g.commitLocked(change)
 	g.mu.Unlock()
 	if err != nil {
 		return err

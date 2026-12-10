@@ -214,6 +214,7 @@ GET internal/link/sessions - -> WebSocket  an Iridium linked serves the sessions
 PUT internal/me/device {device} -> {device}  own device: computer|laptop|phone|none
 PUT internal/apps/{id}/profile {name?, avatar?, removeAvatar?} -> EndpointInfo  an app's name, avatar; not a guest (a computer's: its owner too)
 PUT internal/apps/{id}/device {device} -> {device}  a browser's or the host's device (an app has none); not a guest
+PUT internal/apps/{id}/users {users:[login_id,...]} -> {ok}  replace the computer's shared ir_web login IDs (owner or administrator in person); [] revokes all shares
 PUT internal/apps/{id}/owner {login?, clear?} -> {ok}  whose computer it is: login (a login of ir_web, id or name), else the caller's own; clear: nobody's; person only (a guest: its own computer, to nobody)
 GET internal/joined - -> Joined[]  this computer as a computer of other Iridiums: each one's address, whether connected, else what its join last said (配对码 ABC-DEF: a person there checks it and allows); not a guest  view=host,connected,status
 POST internal/joined {address} -> Joined  join this computer to the Iridium at address, as a computer there (files and command lines for its owner there): it pairs by a card with a code, which a person there allows; an agent gets 202 {need}: --wait for a person here to allow it, then GET internal/joined for the code and the state. A person joins without a card by the line that Iridium's page gives (设置 › 电脑 › 添加电脑)

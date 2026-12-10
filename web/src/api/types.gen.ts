@@ -910,6 +910,7 @@ export interface App {
    * paired at the host since, and for any app not a computer.
    */
   owner?: AppOwner;
+  users?: string[]; // additional ir_web login IDs allowed to use this computer
 }
 /**
  * AppOwner is a computer's owner: a login of ir_web, by its ID and its name now.
@@ -925,6 +926,12 @@ export interface AppOwner {
 export interface SetOwner {
   login?: string;
   clear?: boolean;
+}
+/**
+ * SetComputerUsers is PUT /v1/internal/apps/{id}/users. An empty list revokes all shares.
+ */
+export interface SetComputerUsers {
+  users: string[];
 }
 /**
  * LocalLogin is POST /v1/internal/local/login (docs/node.md "本机"): this machine's own window or
@@ -971,6 +978,7 @@ export interface Node {
  * answers); older code calls it a machine.
  */
 export interface Computer {
+  users?: string[]; // the app’s shared users
   os: string; // windows | darwin | linux
   arch?: string;
   home: string;

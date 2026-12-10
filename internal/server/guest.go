@@ -596,6 +596,14 @@ func (s *Server) sharedApps(c caller, l api.Apps) api.Apps {
 	sees := s.userFilter(c)
 	out := api.Apps{Apps: []api.App{}, Logins: []api.Login{}, Invites: []api.PendingInvite{}}
 	for _, a := range l.Apps {
+		if len(a.Users) > 0 && !(webPerson(c) && a.Owner != nil && a.Owner.ID == c.Login) {
+			a.Users = slices.DeleteFunc(slices.Clone(a.Users), func(id string) bool { return !sees(id) })
+			if a.Computer != nil {
+				computer := *a.Computer
+				computer.Users = a.Users
+				a.Computer = &computer
+			}
+		}
 		if a.Web || a.Host || a.Computer != nil || a.Type == api.TypeComputer || sees(a.ID) {
 			out.Apps = append(out.Apps, a)
 		}

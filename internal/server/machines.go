@@ -289,6 +289,7 @@ func (s *Server) isComputer(info gate.EndpointInfo) bool {
 }
 
 func (s *Server) machineRoutes(mux *http.ServeMux) {
+	mux.HandleFunc("PUT /v1/internal/apps/{id}/users", s.putComputerUsers)
 	mux.HandleFunc("PUT /v1/internal/apps/{id}/owner", s.approverOr(s.owns("id"), s.putOwner))
 	mux.HandleFunc("POST /v1/internal/computers/{id}/grant", s.approverOr(s.owns("id"), s.postGrant))
 	mux.HandleFunc("PUT /v1/internal/computers/local/{agent}/config", s.approver(s.putAgentConfig)) // local: api.HostID
@@ -339,4 +340,34 @@ func (s *Server) putOwner(w http.ResponseWriter, r *http.Request) {
 	s.logf("server: %s made %s's owner %q", callerOf(r).Name, info.Name, login)
 	s.terminalsChanged()
 	reply(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+func (s *Server) putComputerUsers(w http.ResponseWriter, r *http.Request) {
+	info, ok := s.computerInfo(r.PathValue("id"))
+	c := callerOf(r)
+	if !s.mayApprove(c) && !(ok && webPerson(c) && c.Login == info.Owner) {
+		forbid(w, errApprove)
+		return
+	}
+	if !ok {
+		refuse(w, http.StatusUnprocessableEntity, "no_such_computer", "no such computer")
+		return
+	}
+	var req api.SetComputerUsers
+	if !readJSON(w, r, &req) {
+		return
+	}
+	if req.Users == nil {
+		fail(w, http.StatusBadRequest, "provide users as a list of ir_web login IDs")
+		return
+	}
+	err := s.gate().SetComputerUsers(info.ID, info.Owner, req.Users)
+	if err == gate.ErrComputerOwner {
+		refuse(w, http.StatusConflict, "computer_owner", err.Error())
+		return
+	}
+	if err == nil {
+		s.terminalsChanged()
+	}
+	s.gateDone(w, err)
 }

@@ -234,6 +234,7 @@ var accessTable = map[string]accessRow{
 	"PUT internal/me/device":                          {who: "HTBAPL", body: `{"device":"phone"}`}, // an app: a 422 of its own
 	"PUT internal/apps/{id}/profile":                  {who: "HT", body: `{"name":""}`, id: "$KUMO"},
 	"PUT internal/apps/{id}/device":                   {who: "HT", body: `{"device":"phone"}`, id: "$KUMO"},
+	"PUT internal/apps/{id}/users":                    {who: "HT", body: `{"users":[]}`},
 	"PUT internal/apps/{id}/owner":                    {who: "HT", body: `{"clear":true}`},
 	"PUT internal/apps/ir_web/logins/{login}/guest":   {who: "HT", body: `{"guest":false}`},
 	"POST internal/apps":                              {who: "HTA", body: `{"name":""}`}, // an agent: a need

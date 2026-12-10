@@ -28,7 +28,8 @@ type Endpoint struct {
 	Type string `json:"type,omitempty"`
 	// Owner: an app's owner, the login of ir_web (its ID) that allowed its pairing or took it
 	// later; display only, no rights.
-	Owner string `json:"owner,omitempty"`
+	Owner string   `json:"owner,omitempty"`
+	Users []string `json:"users,omitempty"` // additional logins allowed to use the computer
 	// Aliases: an app's names before it was renamed, oldest first (docs/node.md "名字"): each still
 	// finds it, till another app takes it.
 	Aliases []string `json:"aliases,omitempty"`

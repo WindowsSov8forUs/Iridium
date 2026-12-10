@@ -150,9 +150,10 @@ func fromNanos(n int64) time.Time {
 
 func (g gateStore) Load() (gate.State, error) {
 	st := gate.State{Endpoints: []gate.Endpoint{}}
-	rows, err := g.s.db.Query(`SELECT id, name, kind, type, owner, token_hash, avatar, avatar_version, created_at, last_seen_at, approved_at, aliases FROM (
-			SELECT id, name, 'channel' AS kind, type, owner, IFNULL(token_hash, '') AS token_hash, avatar, avatar_version, created_at, last_seen_at, 0 AS approved_at, aliases FROM apps
-			UNION ALL SELECT id, name, 'panel', '', '', '', avatar, avatar_version, created_at, last_active, IFNULL(approved_at, 0), '' FROM logins WHERE app = ?
+	rows, err := g.s.db.Query(`SELECT id, name, kind, type, owner, token_hash, avatar, avatar_version, created_at, last_seen_at, approved_at, aliases, users FROM (
+			SELECT id, name, 'channel' AS kind, type, owner, IFNULL(token_hash, '') AS token_hash, avatar, avatar_version, created_at, last_seen_at, 0 AS approved_at, aliases,
+				IFNULL((SELECT value FROM meta WHERE key = 'computerUsers:' || apps.id), '') AS users FROM apps
+			UNION ALL SELECT id, name, 'panel', '', '', '', avatar, avatar_version, created_at, last_active, IFNULL(approved_at, 0), '', '' FROM logins WHERE app = ?
 		) ORDER BY created_at, id`, gate.WebApp)
 	if err != nil {
 		return st, err
@@ -161,9 +162,14 @@ func (g gateStore) Load() (gate.State, error) {
 	for rows.Next() {
 		var e gate.Endpoint
 		var created, seen, approved int64
-		var aliases string
-		if err := rows.Scan(&e.ID, &e.Name, &e.Kind, &e.Type, &e.Owner, &e.TokenHash, &e.Avatar, &e.AvatarVersion, &created, &seen, &approved, &aliases); err != nil {
+		var aliases, users string
+		if err := rows.Scan(&e.ID, &e.Name, &e.Kind, &e.Type, &e.Owner, &e.TokenHash, &e.Avatar, &e.AvatarVersion, &created, &seen, &approved, &aliases, &users); err != nil {
 			return st, err
+		}
+		if users != "" {
+			if err := json.Unmarshal([]byte(users), &e.Users); err != nil {
+				return st, fmt.Errorf("shared users of %s: %w", e.ID, err)
+			}
 		}
 		if aliases != "" {
 			_ = json.Unmarshal([]byte(aliases), &e.Aliases)
@@ -182,6 +188,7 @@ func (g gateStore) Apply(c gate.Change) error {
 		for _, id := range c.DeleteEndpoints {
 			for _, q := range []string{
 				`DELETE FROM apps WHERE id = ?1`,
+				`DELETE FROM meta WHERE key = 'computerUsers:' || ?1`,
 				`DELETE FROM logins WHERE app = ?1 OR (app = 'ir_web' AND id = ?1)`,
 				`DELETE FROM permissions WHERE terminal = ?1`,
 				`DELETE FROM login_channels WHERE login = ?1`,
@@ -208,6 +215,16 @@ func (g gateStore) Apply(c gate.Change) error {
 				var token any
 				if e.TokenHash != "" {
 					token = e.TokenHash
+				}
+				key := "computerUsers:" + e.ID
+				if len(e.Users) == 0 {
+					_, err = tx.Exec(`DELETE FROM meta WHERE key = ?`, key)
+				} else {
+					users, _ := json.Marshal(e.Users)
+					_, err = tx.Exec(`INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)`, key, string(users))
+				}
+				if err != nil {
+					return err
 				}
 				aliases := ""
 				if len(e.Aliases) > 0 {

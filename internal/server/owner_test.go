@@ -406,6 +406,34 @@ func TestComputerUsedByItsOwnerAlone(t *testing.T) {
 		t.Fatal("another places a session there")
 	}
 
+	// A guest may use a shared computer in person or through its agent, but only its
+	// owner or an administrator can replace its users or change its settings.
+	usersPath := "/v1/internal/apps/" + mac + "/users"
+	setUsers := api.SetComputerUsers{Users: []string{guest.Login}}
+	if code := kumo.do("PUT", usersPath, setUsers, nil); code != 200 {
+		t.Fatalf("share: %d", code)
+	}
+	if code := pad.do("POST", run, api.TermRun{Computer: mac, Line: "true"}, nil); code != 200 {
+		t.Fatalf("shared terminal: %d", code)
+	}
+	if err := l.s.usesComputer(web(guest.Login, true), mac); err != nil {
+		t.Fatalf("shared guest turn: %v", err)
+	}
+	if code := pad.do("PUT", usersPath, api.SetComputerUsers{Users: []string{other.Login}}, nil); code != 403 {
+		t.Fatalf("guest reshared computer: %d", code)
+	}
+	if l.s.seesGrant(web(guest.Login, false), api.Need{Computer: mac}) {
+		t.Fatal("shared guest can approve the computer's grants")
+	}
+	var listed api.Apps
+	if code := pad.do("GET", "/v1/internal/apps", nil, &listed); code != 200 {
+		t.Fatalf("list computers: %d", code)
+	}
+	i := slices.IndexFunc(listed.Apps, func(a api.App) bool { return a.ID == mac })
+	if i < 0 || !slices.Equal(listed.Apps[i].Users, setUsers.Users) || listed.Apps[i].Computer == nil || !slices.Equal(listed.Apps[i].Computer.Users, setUsers.Users) {
+		t.Fatal("shared guest missing from computer listing")
+	}
+
 	// A guest's own: the guest in person, and an agent of its turn (kumo, 2026-12-07).
 	l.want(200, "socket", "PUT", "/v1/internal/apps/"+mac+"/owner", api.SetOwner{Login: guest.Login}, nil)
 	if code := pad.do("GET", "/v1/internal/folders?path="+url.QueryEscape(atRef(mac)+":~"), nil, nil); code != 200 {
@@ -419,6 +447,10 @@ func TestComputerUsedByItsOwnerAlone(t *testing.T) {
 	}
 	if err := l.s.usesComputer(web(me.Login, true), mac); err == nil {
 		t.Fatal("an agent of another's turn uses a guest's computer")
+	}
+
+	if code := pad.do("PUT", usersPath, api.SetComputerUsers{Users: []string{other.Login}}, nil); code != 200 {
+		t.Fatalf("guest owner sharing: %d", code)
 	}
 
 	// Nobody's: nobody's to use till one claims it (kumo #4755).

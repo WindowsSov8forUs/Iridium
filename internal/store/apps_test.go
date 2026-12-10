@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"slices"
 	"testing"
 	"time"
 
@@ -308,5 +309,48 @@ func TestMigrateToApps(t *testing.T) {
 	}
 	if _, code := do(func(r *http.Request) { r.Header.Set("Authorization", "Bearer ir_"+token("x")) }); code != http.StatusUnauthorized {
 		t.Errorf("a TOKEN never given: %d", code)
+	}
+}
+
+func TestComputerSharesFollowOwnership(t *testing.T) {
+	s, _ := open(t)
+	g, err := gate.New(gate.Config{Store: s.Gate()})
+	must(t, err)
+	defer g.Close()
+	owner, err := g.CreateWebLogin("owner")
+	must(t, err)
+	friend, err := g.CreateWebLogin("friend")
+	must(t, err)
+	pc, _, err := g.CreateApp("desk", gate.TypeComputer)
+	must(t, err)
+	_, err = g.SetOwner(pc.ID, owner.ID)
+	must(t, err)
+	must(t, g.SetComputerUsers(pc.ID, owner.ID, []string{friend.ID, owner.ID, friend.ID}))
+	if err := g.SetComputerUsers(pc.ID, owner.ID, []string{pc.ID}); err == nil {
+		t.Fatal("accepted an app as a shared login")
+	}
+	reloaded, err := gate.New(gate.Config{Store: s.Gate()})
+	must(t, err)
+	defer reloaded.Close()
+	info, _ := reloaded.Endpoint(pc.ID)
+	if !slices.Equal(info.Users, []string{friend.ID}) {
+		t.Fatalf("shared logins after restart: %v", info.Users)
+	}
+	_, err = reloaded.SetOwner(pc.ID, friend.ID)
+	must(t, err)
+	if err := reloaded.SetComputerUsers(pc.ID, owner.ID, []string{owner.ID}); err == nil {
+		t.Fatal("former owner could change shares")
+	}
+	if info, _ := reloaded.Endpoint(pc.ID); len(info.Users) != 0 {
+		t.Fatal("shares survived transfer")
+	}
+	must(t, reloaded.SetComputerUsers(pc.ID, friend.ID, []string{owner.ID}))
+	must(t, reloaded.Revoke(owner.ID))
+	if info, _ := reloaded.Endpoint(pc.ID); len(info.Users) != 0 || info.Owner != friend.ID {
+		t.Fatal("revoked login still shares the computer, or its owner was lost")
+	}
+	must(t, reloaded.Revoke(friend.ID))
+	if info, _ := reloaded.Endpoint(pc.ID); info.Owner != "" {
+		t.Fatal("revoked owner still owns the computer")
 	}
 }

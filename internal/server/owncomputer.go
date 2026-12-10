@@ -31,14 +31,12 @@ func (s *Server) ownComputer(c caller, ref string) bool {
 // errNotOwner: a computer is its users' alone to use (computerUsers).
 var errNotOwner = &access.Denied{Reason: "a computer is used by its owner only (one with no owner by nobody, till one claims it)"}
 
-// computerUsers are who may use computer info, each a login of ir_web: its owner today, none
-// while it has none (till one claims it: PUT internal/apps/{id}/owner). Where a computer shared
-// with others would add them (kumo #4728).
+// computerUsers are the owner and the logins with whom the owner shares use.
 func computerUsers(info gate.EndpointInfo) []string {
 	if info.Owner == "" {
 		return nil
 	}
-	return []string{info.Owner}
+	return append([]string{info.Owner}, info.Users...)
 }
 
 // errComputerPerson: this machine's own ir, logged in nowhere, speaks as no one: a computer is

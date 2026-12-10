@@ -348,6 +348,10 @@ func (s *Server) allApps() (api.Apps, error) {
 		// Whose computer it is, from its pairing on (before its executor first said hello).
 		if o, ok := s.gate().Endpoint(e.Owner); ok && e.Owner != "" && o.Kind == gate.KindPanel && app.Type == api.TypeComputer {
 			app.Owner = &api.AppOwner{ID: o.ID, Name: o.Name}
+			app.Users = e.Users
+			if app.Computer != nil {
+				app.Computer.Users = e.Users
+			}
 		}
 		if app.Type == linkAppType {
 			app.Far, app.Shares = s.far.Remote(e.ID).Online(), s.sharesOf(e.ID)
@@ -393,7 +397,7 @@ func publicApps(in api.Apps) api.Apps {
 	out := api.Apps{Apps: make([]api.App, 0, len(in.Apps)), Logins: []api.Login{}, Invites: []api.PendingInvite{}}
 	for _, a := range in.Apps {
 		out.Apps = append(out.Apps, api.App{ID: a.ID, Name: a.Name, Type: a.Type, Avatar: a.Avatar, Host: a.Host, Web: a.Web,
-			Online: a.Online, Connections: a.Connections, LastSeenAt: a.LastSeenAt, Device: a.Device, Computer: a.Computer, Owner: a.Owner})
+			Online: a.Online, Connections: a.Connections, LastSeenAt: a.LastSeenAt, Device: a.Device, Computer: a.Computer, Owner: a.Owner, Users: a.Users})
 	}
 	for _, l := range in.Logins {
 		if l.ApprovedAt == 0 && l.App != gate.WebApp {
