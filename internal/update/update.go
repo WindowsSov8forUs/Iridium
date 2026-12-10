@@ -15,13 +15,8 @@
 //
 // A platforms entry for this GOOS-GOARCH wins over the top-level url and sha256.
 //
-// Betas (kumo, 2026-12-09): each push to main is built and published as a GitHub prerelease, the
-// next patch and the commit, v0.2.123-beta+g1a2b3c4 (version.IsBeta). With the switch Beta 更新 off
-// (Options.Beta; config update.beta, off by default) every look (the home page's badge, the
-// settings' look, the desktop app's own update) considers stable releases only (Stable); a beta
-// running is offered the next stable once it is newer (0.2.123-beta+g… < 0.2.123). On, the newest
-// beta by publish time is offered when it is another commit than this binary's, unless a stable
-// release of its number or past it is out, which is offered instead (pick).
+// The beta switch selects a release channel. A beta is identified by its commit;
+// its build's stable base is the lower bound when switching back to releases.
 package update
 
 import (
@@ -42,6 +37,7 @@ import (
 	"path"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -102,8 +98,9 @@ func (m Manifest) Asset() (Asset, error) {
 }
 
 type Options struct {
-	Source  string // a GitHub repository or a manifest's URL; "" looks for nothing
-	Current string // this binary's version
+	Source       string // a GitHub repository or a manifest's URL; "" looks for nothing
+	Current      string // this binary's version
+	Commit, Base string // build metadata for Current
 	// Exe is the binary to replace; "" is this process's own (links resolved).
 	Exe string
 	// Restart runs once the new binary is in place: it restarts the service (or this process).
@@ -111,7 +108,7 @@ type Options struct {
 	// Publish gets every new state (the hub's "update").
 	Publish func(api.UpdateState)
 	Client  *http.Client
-	// Beta says whether betas are offered too (the switch Beta 更新), asked at each look; nil: no.
+	// Beta says whether the beta channel is selected (the switch Beta 更新), asked at each look; nil: no.
 	Beta func() bool
 	// Schema is this binary's database schema version (store.Schema): a beta of another is never
 	// installed by itself (Auto), only offered; 0: none is.
@@ -135,6 +132,17 @@ type Updater struct {
 }
 
 func New(o Options) *Updater {
+	if o.Current == version.Version {
+		if o.Commit == "" {
+			o.Commit = version.Commit
+		}
+		if o.Base == "" {
+			o.Base = version.Base
+		}
+	}
+	if o.Commit == "" {
+		o.Commit = version.TagCommit(o.Current)
+	}
 	if o.Client == nil {
 		o.Client = &http.Client{Timeout: 10 * time.Minute}
 	}
@@ -191,34 +199,30 @@ func DropStaged(exe string, older time.Duration) {
 	}
 }
 
-// Check reads the latest release (stable, or with Beta on the newest of all) and says whether it
+// Check reads the selected channel and says whether its latest release
 // is newer than this binary; it downloads nothing.
 func (u *Updater) Check(ctx context.Context) (api.UpdateState, error) { return u.check(ctx, u.beta()) }
 
 // beta says whether betas are offered now.
 func (u *Updater) beta() bool { return u.o.Beta != nil && u.o.Beta() }
 
-// offers says whether v is one to install over this binary: a newer stable release; with pre a
-// beta too, of another commit than this binary's and of its number or past it (a release of that
-// number supersedes its betas; a build from source is never offered a beta of its own commit).
+// StableFloor is the lower bound for a stable update. Legacy betas already
+// compare below their intended stable tag; a hash beta needs its recorded base.
+func StableFloor(current, base string) string {
+	if strings.HasPrefix(current, "b.") && version.IsBeta(current) {
+		if version.IsRelease(base) {
+			return base
+		}
+		return ""
+	}
+	return current
+}
+
 func (u *Updater) offers(v string, pre bool) bool {
-	if Stable(v) {
-		return Newer(v, u.o.Current)
+	if pre {
+		return version.IsBeta(v) && !version.SameCommit(version.TagCommit(v), u.o.Commit)
 	}
-	if !pre || !version.IsBeta(v) || version.SameCommit(version.Commit(v), version.Commit(u.o.Current)) {
-		return false
-	}
-	pv, _ := parse(v)
-	pc, ok := parse(u.o.Current)
-	if !ok {
-		return false
-	}
-	switch c := compareNums(pv.nums, pc.nums); {
-	case c != 0:
-		return c > 0
-	default:
-		return pc.pre != "" // of the same number: over a beta or a build from source, not a release
-	}
+	return Stable(v) && Newer(v, StableFloor(u.o.Current, u.o.Base))
 }
 
 func (u *Updater) check(ctx context.Context, pre bool) (api.UpdateState, error) {
@@ -257,13 +261,10 @@ func (u *Updater) check(ctx context.Context, pre bool) (api.UpdateState, error) 
 	return st, nil
 }
 
-// manifest is the source's latest stable release; pre: what pick takes of its releases.
+// manifest reads the configured source for the selected channel.
 func (u *Updater) manifest(ctx context.Context, pre bool) (Manifest, error) {
 	if repo, ok := GitHubRepo(u.o.Source); ok {
-		if pre {
-			return u.withBetas(ctx, repo)
-		}
-		return u.release(ctx, repo)
+		return u.githubManifest(ctx, repo, pre)
 	}
 	var m Manifest
 	if err := u.getJSON(ctx, u.o.Source, "application/json", &m); err != nil {
@@ -327,61 +328,107 @@ type release struct {
 	} `json:"assets"`
 }
 
-// release reads the repository's latest release as a manifest: GitHub's latest, which is never a
-// prerelease (release.yml publishes a beta as one).
-func (u *Updater) release(ctx context.Context, repo string) (Manifest, error) {
-	var r release
-	api := strings.TrimSuffix(u.o.GitHubAPI, "/") + "/repos/" + repo + "/releases/latest"
-	if err := u.getJSON(ctx, api, "application/vnd.github+json", &r); err != nil {
-		return Manifest{}, fmt.Errorf("github %s: latest release: %w", repo, err)
-	}
-	return u.fromRelease(ctx, repo, r)
-}
-
-// withBetas reads the repository's releases, betas among them, as the manifest of the one pick
-// takes.
-func (u *Updater) withBetas(ctx context.Context, repo string) (Manifest, error) {
-	var rs []release
-	api := strings.TrimSuffix(u.o.GitHubAPI, "/") + "/repos/" + repo + "/releases?per_page=50"
-	if err := u.getJSON(ctx, api, "application/vnd.github+json", &rs); err != nil {
-		return Manifest{}, fmt.Errorf("github %s: releases: %w", repo, err)
-	}
-	r := pick(rs)
-	if r == nil {
-		return Manifest{}, fmt.Errorf("github %s: no release", repo)
-	}
-	return u.fromRelease(ctx, repo, *r)
-}
-
-// pick is the release to look at with betas on: the newest beta by publish time, unless the newest
-// stable release is of its number or past it (0.2.123 supersedes every 0.2.123-beta+g…); nil for none.
-func pick(rs []release) *release {
-	var stable, beta *release
-	for i := range rs {
-		r := &rs[i]
-		switch {
-		case r.Draft:
-		case !r.Pre && Stable(r.Tag):
-			if stable == nil || Newer(r.Tag, stable.Tag) {
-				stable = r
-			}
-		case r.Pre && version.IsBeta(r.Tag):
-			if beta == nil || r.At > beta.At {
-				beta = r
-			}
+// githubManifest takes assets and schema only from the selected release. Other
+// releases contribute only their notes, down to the installed build.
+func (u *Updater) githubManifest(ctx context.Context, repo string, beta bool) (Manifest, error) {
+	api := strings.TrimSuffix(u.o.GitHubAPI, "/") + "/repos/" + repo + "/releases"
+	var latest release
+	floor := StableFloor(u.o.Current, u.o.Base)
+	if !beta {
+		if err := u.getJSON(ctx, api+"/latest", "application/vnd.github+json", &latest); err != nil {
+			return Manifest{}, fmt.Errorf("github %s: latest release: %w", repo, err)
+		}
+		if latest.Draft || latest.Pre || !version.IsRelease(latest.Tag) {
+			return Manifest{}, fmt.Errorf("github %s: invalid latest release %q", repo, latest.Tag)
+		}
+		if !u.offers(latest.Tag, false) {
+			m, err := u.fromRelease(ctx, repo, latest)
+			m.Notes = ""
+			return m, err
 		}
 	}
-	if beta == nil {
-		return stable
+	var chain []release
+	if !beta {
+		chain = append(chain, latest)
 	}
-	if stable != nil {
-		ps, _ := parse(stable.Tag)
-		pb, _ := parse(beta.Tag)
-		if compareNums(ps.nums, pb.nums) >= 0 {
-			return stable
+	const pageSize = 50
+	const maxPages = 5
+	for page := 1; page <= maxPages; page++ {
+		var rs []release
+		url := fmt.Sprintf("%s?per_page=%d&page=%d", api, pageSize, page)
+		if err := u.getJSON(ctx, url, "application/vnd.github+json", &rs); err != nil {
+			return Manifest{}, fmt.Errorf("github %s: releases: %w", repo, err)
+		}
+		done := len(rs) < pageSize
+		for _, r := range rs {
+			if r.Draft {
+				continue
+			}
+			if beta {
+				if r.Pre && version.IsBeta(r.Tag) {
+					chain = append(chain, r)
+					if version.SameCommit(version.TagCommit(r.Tag), u.o.Commit) || len(chain) > betaRetained {
+						done = true
+					}
+				}
+			} else if !r.Pre && version.IsRelease(r.Tag) {
+				if Newer(r.Tag, floor) && Newer(latest.Tag, r.Tag) {
+					chain = append(chain, r)
+				}
+			}
+		}
+		if done {
+			break
 		}
 	}
-	return beta
+	if len(chain) == 0 {
+		return Manifest{}, nil // no published beta yet
+	}
+	if beta {
+		slices.SortStableFunc(chain, func(a, b release) int { return strings.Compare(b.At, a.At) })
+		latest = chain[0]
+	} else {
+		slices.SortStableFunc(chain, func(a, b release) int { return -compareStable(a.Tag, b.Tag) })
+	}
+	m, err := u.fromRelease(ctx, repo, latest)
+	if err == nil {
+		m.Notes = releaseNotes(chain, beta, u.o.Commit)
+	}
+	return m, err
+}
+
+const betaRetained = 10
+
+// A beta's history ends at the installed commit or at the retention limit.
+func releaseNotes(chain []release, beta bool, commit string) string {
+	var truncated bool
+	if beta {
+		end := slices.IndexFunc(chain, func(r release) bool {
+			return version.SameCommit(version.TagCommit(r.Tag), commit)
+		})
+		if end < 0 {
+			end = len(chain)
+			truncated = end >= betaRetained
+		}
+		truncated = truncated || end > betaRetained
+		chain = chain[:min(end, betaRetained)]
+	}
+	var notes []string
+	for _, r := range chain {
+		body, _, _ := strings.Cut(r.Body, NotesEnd)
+		notes = append(notes, strings.TrimSpace("# "+r.Tag+"\n\n"+strings.TrimSpace(body)))
+	}
+	if truncated {
+		notes = append(notes, "## zh\n仅显示最近 10 个测试版的更新记录\n\n## en\nOnly the 10 most recent beta releases are shown")
+	}
+	return strings.Join(notes, "\n\n")
+}
+
+// Both tags have already passed Stable.
+func compareStable(a, b string) int {
+	pa, _ := parse(a)
+	pb, _ := parse(b)
+	return compareNums(pa.nums, pb.nums)
 }
 
 // fromRelease is release r as a manifest.
@@ -471,7 +518,11 @@ func (u *Updater) Apply(ctx context.Context, force bool) (api.UpdateState, error
 	u.mu.Lock()
 	m := *u.latest
 	u.mu.Unlock()
-	if !force && !u.offers(m.Version, pre) {
+	// Force may reinstall a release, but a beta cannot safely return to its stable base or earlier.
+	if !pre && version.IsBeta(u.o.Current) {
+		force = false
+	}
+	if m.Version == "" || pre != version.IsBeta(m.Version) || !force && !u.offers(m.Version, pre) {
 		return u.State(), ErrUpToDate
 	}
 	return u.install(ctx, m, nil)

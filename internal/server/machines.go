@@ -234,6 +234,8 @@ func staleExecutor(program, host string) string {
 	if !ok || (name != "iridium" && name != "ir-app" && name != "ir-computer") {
 		return ""
 	}
+	// The hello carries only the remote version. Without its base we cannot
+	// label a hash beta stale; the executor checks the host against its own base.
 	if !version.IsRelease(host) || !version.IsTagged(v) || !update.Newer(host, v) {
 		return ""
 	}

@@ -1,12 +1,12 @@
 # A tag v* builds the release: the web app embedded, one static binary per platform packed as
 # iridium-<os>-<arch>.tar.gz, the desktop app's downloads (iridium-app-*: the binary on Linux and
 # Windows, Iridium.app zipped on macOS, made and signed on a Mac), SHA256SUMS, and the notes: the
-# commits, then the sizes. `ir update` and the
+# changelog, then the sizes. `ir update` and the
 # settings page read the latest release (internal/update).
 #
-# Each push to main builds a beta the same way (kumo, 2026-12-09): the next patch and the commit,
-# v0.2.123-beta+g1a2b3c4, published as a prerelease (never releases/latest, so neither the
-# install scripts nor an Iridium with Beta 更新 off take it); the newest 5 are kept, the older go
+# Each push to main builds a beta the same way (kumo, 2026-12-09): the commit,
+# b.1a2b3c4, published as a prerelease (never releases/latest, so neither the
+# install scripts nor an Iridium with Beta 更新 off take it); the newest 10 are kept, the older go
 # with their tags. A commit a release is tagged at builds none (the release is it). Other branches
 # build nothing.
 name: release
@@ -35,6 +35,7 @@ jobs:
     timeout-minutes: 5
     outputs:
       version: ${{ steps.v.outputs.version }}
+      base: ${{ steps.v.outputs.base }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -42,6 +43,8 @@ jobs:
       - id: v
         run: |
           if [ "$GITHUB_REF_TYPE" = tag ]; then
+            [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+            echo "base=$GITHUB_REF_NAME" >>"$GITHUB_OUTPUT"
             echo "version=$GITHUB_REF_NAME" >>"$GITHUB_OUTPUT"
             exit 0
           fi
@@ -50,8 +53,8 @@ jobs:
             exit 0
           fi
           last=$(git describe --tags --abbrev=0 --match 'v[0-9]*' --exclude 'v*-*')
-          core=${last#v}
-          echo "version=v${core%.*}.$((${core##*.} + 1))-beta+g$(git rev-parse --short=7 HEAD)" >>"$GITHUB_OUTPUT"
+          echo "base=$last" >>"$GITHUB_OUTPUT"
+          echo "version=b.${GITHUB_SHA:0:7}" >>"$GITHUB_OUTPUT"
 
   check:
     needs: version
@@ -97,6 +100,7 @@ jobs:
       - name: build
         env:
           VERSION: ${{ needs.version.outputs.version }}
+          RELEASE_BASE: ${{ needs.version.outputs.base }}
           PLATFORMS: ${{ matrix.platforms }}
         run: scripts/release.sh "$VERSION" dist build
       - uses: actions/upload-artifact@v4
@@ -132,6 +136,7 @@ jobs:
       - name: build
         env:
           VERSION: ${{ needs.version.outputs.version }}
+          RELEASE_BASE: ${{ needs.version.outputs.base }}
           PLATFORMS: darwin/arm64 darwin/amd64
           TAR: gtar # the runner's GNU tar: the archives as Linux's (a Mac's own tar has no --owner)
         run: |
@@ -164,23 +169,25 @@ jobs:
       - name: publish
         env:
           GH_TOKEN: ${{ github.token }}
+          RELEASE_BASE: ${{ needs.version.outputs.base }}
           VERSION: ${{ needs.version.outputs.version }}
         run: |
           scripts/release.sh "$VERSION" dist finish
           # A beta is a prerelease, its tag made at its commit as it is published: never
           # releases/latest, so neither an Iridium with Beta 更新 off nor the install scripts take it.
-          pre=""
-          case "$VERSION" in *-*) pre="--prerelease --latest=false --target $GITHUB_SHA" ;; esac
+          pre="--latest"
+          case "$VERSION" in b.*) pre="--prerelease --latest=false --target $GITHUB_SHA" ;; esac
           gh release create "$VERSION" dist/*.tar.gz dist/iridium-app-* dist/install.sh dist/install.ps1 dist/SHA256SUMS \
             --title "$VERSION" --notes-file dist/notes.md $pre
       - name: prune betas
         if: github.ref_type == 'branch'
         env:
           GH_TOKEN: ${{ github.token }}
-        # The newest 5 betas kept; the older go, their tags too.
+        # The newest 10 betas kept; the older go, their tags too.
         run: |
-          gh release list --limit 200 --json tagName,isPrerelease,publishedAt \
-            --jq '[.[] | select(.isPrerelease and (.tagName | test("-beta\\+g")))] | sort_by(.publishedAt) | reverse | .[5:] | .[].tagName' |
+          set -o pipefail
+          gh api --paginate --slurp "repos/{owner}/{repo}/releases?per_page=100" \
+            --jq '[.[][] | select(.prerelease and (.draft | not) and (.tag_name | test("^b\\.[0-9a-f]{7,40}$")))] | sort_by(.published_at) | reverse | .[10:] | .[].tag_name' |
             while read -r tag; do gh release delete "$tag" --yes --cleanup-tag; done
       # The dsh plugin went to npm here at Iridium's version, through v0.2.54. Since 2026-11-27 it
       # is a repository of its own (github.com/otae-1204/dsh-remote-iridium), published from there.

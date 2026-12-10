@@ -255,6 +255,7 @@ func refuse(exe, v string) {
 
 // next is the desktop app's beta downloaded, put in place at its next launch.
 type next struct {
+	From    string `json:"from"` // the running build that checked the schema
 	Version string `json:"version"`
 	Path    string `json:"path"`
 }
@@ -284,7 +285,7 @@ func (u *Updater) MarkNext() error {
 	if err != nil {
 		return err
 	}
-	return writeJSON(nextPath(exe), next{Version: v, Path: p})
+	return writeJSON(nextPath(exe), next{From: u.o.Current, Version: v, Path: p})
 }
 
 // InstallNext puts the beta kept for this launch in place, saying which ("" none): the caller
@@ -299,7 +300,7 @@ func InstallNext(exe, current string) (string, error) {
 		return "", nil
 	}
 	u := New(Options{Current: current, Exe: exe})
-	if !version.IsBeta(n.Version) || !u.offers(n.Version, true) || slices.Contains(Refused(exe), n.Version) {
+	if n.From != current || !version.IsBeta(n.Version) || !u.offers(n.Version, true) || slices.Contains(Refused(exe), n.Version) {
 		os.Remove(n.Path)
 		return "", nil
 	}

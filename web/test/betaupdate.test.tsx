@@ -8,6 +8,7 @@ import { queryClient } from "../src/api/client";
 import type { Me, Settings } from "../src/api/types.gen";
 import { t } from "../src/i18n";
 import { setCarried } from "../src/store";
+import { updateNotes } from "../src/updateask";
 import { BetaSwitch } from "../src/system";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -64,7 +65,7 @@ test("Beta 更新: off at first, turned on saves beta", async () => {
 
 test("on a beta, no update source: the switch still there, and it turns off", async () => {
   settings = { ...settings, beta: true };
-  setCarried("update", { current: "v0.2.123-beta+g1a2b3c4", available: false, source: false, phase: "idle" });
+  setCarried("update", { current: "b.1a2b3c4", available: false, source: false, phase: "idle" });
   const host = document.createElement("div");
   const root = createRoot(host);
   await act(async () => root.render(<QueryClientProvider client={queryClient}><BetaSwitch /></QueryClientProvider>));
@@ -76,4 +77,11 @@ test("on a beta, no update source: the switch still there, and it turns off", as
   expect(puts).toEqual([{ beta: false }]);
   expect(host.querySelector('[role="switch"]')?.getAttribute("aria-checked")).toBe("false");
   act(() => root.unmount());
+});
+
+test("each release in the update notes uses the selected language", () => {
+  const body = "# v2.1.0\n\n## zh\n- 新增 二\n\n## en\n- Added two\n\n# v2.0.0\n\n## zh\n- 新增 一\n\n## en\n- Added one";
+  expect(updateNotes(body, "en")).toBe("v2.1.0\n\n- Added two\n\nv2.0.0\n\n- Added one");
+  expect(updateNotes(body, "zh")).toBe("v2.1.0\n\n- 新增 二\n\nv2.0.0\n\n- 新增 一");
+  expect(updateNotes("# b.123abcd\n\n- subject\n\n## zh\n更早记录已清理\n\n## en\nOlder records were pruned", "en")).toBe("b.123abcd\n\n- subject\n\nOlder records were pruned");
 });

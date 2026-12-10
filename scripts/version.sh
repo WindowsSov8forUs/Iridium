@@ -5,7 +5,7 @@
 # "dev" with no tag or no git. scripts/next-version, if there and newer than the last tag, names the
 # release being worked toward instead (0.2.0 → v0.2.0-dev.3+g1db5968).
 cd "$(dirname "$0")/.."
-# Releases' tags only: a beta's (v0.2.123-beta+g1a2b3c4, release.yml on each push to main) is not
+# Releases' tags only: a beta's (b.1a2b3c4, release.yml on each push to main) is not
 # one, and a build from source stays -dev.N+g… on it.
 desc=$(git describe --tags --match 'v[0-9]*' --exclude 'v*-*' --long --dirty 2>/dev/null) || { echo dev; exit 0; }
 dirty=

@@ -5,7 +5,7 @@
 # same binary bare as iridium-app-<os>-<arch>[.exe] (the desktop app's download and update; macOS's
 # is a bundle, scripts/app-bundle.sh), install.sh and install.ps1 (the install script installing
 # this release), SHA256SUMS, and
-# notes.md: the commits since the last tag (what the settings page shows), then after the marker
+# notes.md: the hand-written changelog or a beta’s incremental commits (what the settings page shows), then after the marker
 # internal/update.NotesEnd the database schema it migrates to (<!-- iridium:schema N -->), the
 # sizes and how to install.
 #
@@ -21,6 +21,14 @@ cd "$(dirname "$0")/.."
 version=${1:?usage: scripts/release.sh <version> <dir> [build|finish]}
 out=${2:?usage: scripts/release.sh <version> <dir> [build|finish]}
 step=${3:-all}
+case "$version" in
+b.*) [ "$version" = "b.$(git rev-parse HEAD | cut -c1-7)" ] || {
+	echo "release: a beta must be b.<first seven hex digits of HEAD>" >&2; exit 1;
+} ;;
+*) printf '%s\n' "$version" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$' || {
+	echo "release: expected a stable tag vX.Y.Z or a beta b.<hash>" >&2; exit 1;
+} ;;
+esac
 GO=${GO:-go}
 command -v "$GO" >/dev/null 2>&1 || GO=$HOME/.local/bin/go
 TAR=${TAR:-tar}
@@ -43,7 +51,10 @@ build() {
 	# The database schema this release migrates to, told in its notes (finish): an Iridium installing
 	# a beta by itself reads it first and leaves one that migrates to a person (internal/update).
 	"$GO" run ./internal/store/schemaver >"$out/schema"
-	ldflags="-s -w -X github.com/kumoSleeping/iridium/internal/version.Version=$version -X github.com/egoist/mygo.production=1"
+	pkg=github.com/kumoSleeping/iridium/internal/version
+	commit=$(git rev-parse HEAD | cut -c1-7)
+	base=${RELEASE_BASE:-$(git describe --tags --abbrev=0 --match 'v[0-9]*' --exclude 'v*-*')}
+	ldflags="-s -w -X $pkg.Version=$version -X $pkg.Commit=$commit -X $pkg.Base=$base -X github.com/egoist/mygo.production=1"
 	# The platforms side by side, each one's builds in turn (they share what is compiled for it); one
 	# at a time they took most of the release's time. A row of the notes each, put in order once all
 	# are done.
@@ -86,17 +97,40 @@ while [ -n "$running" ]; do reap; done
 [ -z "$failed" ] || { echo "release: the build failed for$failed" >&2; exit 1; }
 }
 
+# The previous published beta in this stable release cycle. An unpublished tag or a
+# cancelled build cannot be the lower bound. A branch-valued target resolves via its tag.
+beta_notes() {
+	base=${RELEASE_BASE:-$(git describe --tags --abbrev=0 --match 'v[0-9]*' --exclude 'v*-*')}
+	prev=$base
+	published=$(gh api --paginate --slurp "repos/{owner}/{repo}/releases?per_page=100" --jq '
+		[.[][] | select(.prerelease and (.draft | not) and (.tag_name | test("^b\\.[0-9a-f]{7,40}$")))]
+		| sort_by(.published_at) | reverse | .[] | [.tag_name, .target_commitish] | @tsv')
+	while read -r tag target; do
+		[ -n "$tag" ] && [ "$tag" != "$version" ] || continue
+		case "$target" in *[!0-9a-f]*|'') target="refs/tags/$tag" ;; esac
+		sha=$(git rev-parse -q --verify "$target^{commit}" 2>/dev/null) || continue
+		if git merge-base --is-ancestor "$base" "$sha" && git merge-base --is-ancestor "$sha" HEAD; then
+			prev=$sha
+			break
+		fi
+	done <<EOF
+$published
+EOF
+	git log --no-merges --format='- %s' "$prev..HEAD"
+}
+
 finish() {
-	# Since the release before, betas' tags passed over (v0.2.123-beta+g…'s notes and v0.2.123's are
-	# both all since v0.2.122). A beta's tag is made as it is published: HEAD is its commit.
-	at=$version
-	git rev-parse -q --verify "$version^{commit}" >/dev/null || at=HEAD
-	prev=$(git describe --tags --abbrev=0 --match 'v[0-9]*' --exclude 'v*-*' "$at^" 2>/dev/null || true)
+	schema=$(cat "$out/schema")
+	case "$schema" in ''|*[!0-9]*|0) echo "release: invalid database schema" >&2; exit 1 ;; esac
 	{
-		git log --no-merges --format='- %s' "${prev:+$prev..}HEAD" 2>/dev/null | head -50
+		case "$version" in
+		b.*) beta_notes ;;
+		v*) cat "changelog/${version#v}.md" ;;
+		*) echo "release: unexpected version $version" >&2; exit 1 ;;
+		esac
 		echo
 		echo "<!-- iridium:assets -->"
-		[ ! -s "$out/schema" ] || echo "<!-- iridium:schema $(cat "$out/schema") -->"
+		echo "<!-- iridium:schema $schema -->"
 		echo
 		echo "| 平台 | 二进制 | 下载（tar.gz） |"
 		echo "|---|---|---|"
@@ -108,16 +142,14 @@ finish() {
 	(cd "$out" && sha256sum iridium-*.tar.gz iridium-app-* >SHA256SUMS)
 	# The install script as this release's own assets (internal/joinscript): installing this release
 	# from GitHub; an Iridium serves the same script with its own version.
-	tag="v${version#v}"
-	# A beta's tag has a + in it (v0.2.123-beta+g1a2b3c4), escaped in a URL.
-	urltag=$(printf %s "$tag" | sed 's/+/%2B/g')
+	tag=$version
 	for f in install.sh install.ps1; do
-		sed -e "s|{{BASE}}|https://github.com/kumoSleeping/Iridium/releases/download/$urltag/|g" \
+		sed -e "s|{{BASE}}|https://github.com/kumoSleeping/Iridium/releases/download/$tag/|g" \
 			-e "s|{{RELEASE}}|$tag|g" -e "s|{{ORIGIN}}||g" "internal/joinscript/$f" >"$out/$f"
 	done
-	case $tag in *-*) {
+	case $tag in b.*) {
 		echo
-		echo "Beta 版（main 的 $(git rev-parse --short=7 HEAD)，预发布）：只在设置 › Iridium 的“Beta 更新”打开时提供；脚本安装这一版：\`curl -fsSL https://github.com/kumoSleeping/Iridium/releases/download/$urltag/install.sh | sh\`。"
+		echo "Beta 版（main 的 $(git rev-parse --short=7 HEAD)，预发布）：只在设置 › Iridium 的“Beta 更新”打开时提供；脚本安装这一版：\`curl -fsSL https://github.com/kumoSleeping/Iridium/releases/download/$tag/install.sh | sh\`。"
 	} >>"$out/notes.md" ;;
 	esac
 	{
@@ -132,7 +164,7 @@ finish() {
 }
 
 case $step in
-all) build && finish ;;
+all) build; finish ;;
 build) build ;;
 finish) finish ;;
 *) echo "usage: scripts/release.sh <version> <dir> [build|finish]" >&2; exit 2 ;;

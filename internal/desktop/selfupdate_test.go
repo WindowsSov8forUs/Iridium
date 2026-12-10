@@ -42,6 +42,8 @@ func TestSelfUpdate(t *testing.T) {
 	var srv *httptest.Server
 	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
+		case "/repos/o/r/releases":
+			fmt.Fprint(w, "[]")
 		case "/repos/o/r/releases/latest":
 			fmt.Fprintf(w, `{"tag_name":"v1.3.0","assets":[{"name":"%s","browser_download_url":"%s/dl/%s","size":%d,"digest":"sha256:%s"}]}`,
 				name, srv.URL, name, len(archive), hex.EncodeToString(sum[:]))
