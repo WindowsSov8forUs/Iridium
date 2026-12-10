@@ -19,7 +19,8 @@ type SessionsServer interface {
 }
 
 // KeepAlive: how often the connection is pinged, so that no proxy between takes it for idle
-// (one closed every two minutes without, 2026-12-05).
+// (one closed every two minutes without, 2026-12-05). No pong within sessions.PongWait: gone,
+// dialed again.
 var KeepAlive = 30 * time.Second
 
 // Offer is what l shares as login.
@@ -51,7 +52,7 @@ func (m *Manager) driveSessions(ctx context.Context, id string) {
 					case <-cctx.Done():
 						return
 					case <-t.C:
-						pctx, pcancel := context.WithTimeout(cctx, KeepAlive)
+						pctx, pcancel := context.WithTimeout(cctx, sessions.PongWait)
 						if ws.Ping(pctx) != nil {
 							pcancel()
 							cancel()

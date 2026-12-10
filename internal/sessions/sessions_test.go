@@ -24,11 +24,26 @@ import (
 type pipe struct {
 	in, out chan Msg
 	gone    chan struct{} // closed: B's end hangs up
+	deaf    chan struct{} // closed: half-open, no pong either way
+	pings   *atomic.Int64 // pings either way
 }
 
 func pipes() (*pipe, *pipe) {
 	a, b := make(chan Msg, 64), make(chan Msg, 64)
-	return &pipe{in: a, out: b, gone: make(chan struct{})}, &pipe{in: b, out: a, gone: make(chan struct{})}
+	deaf, pings := make(chan struct{}), new(atomic.Int64)
+	return &pipe{in: a, out: b, gone: make(chan struct{}), deaf: deaf, pings: pings},
+		&pipe{in: b, out: a, gone: make(chan struct{}), deaf: deaf, pings: pings}
+}
+
+func (p *pipe) Ping(ctx context.Context) error {
+	p.pings.Add(1)
+	select {
+	case <-p.deaf:
+		<-ctx.Done()
+		return ctx.Err()
+	default:
+		return nil
+	}
 }
 
 func (p *pipe) Read(ctx context.Context) (Msg, error) {
@@ -559,117 +574,73 @@ func attachStatePeer(t *testing.T, r *Remote) *pipe {
 	return a
 }
 
-func TestRemoteStateTimeout(t *testing.T) {
+// A link gone half-open (no answers, no pongs): a read is answered within PongWait, with the
+// last state offline; the calls waiting fail then too, and the next connection is used at once.
+func TestRemoteHalfOpen(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		r := NewRemote("peer")
 		a := attachStatePeer(t, r)
 		r.Seed(api.SessionState{Session: api.Session{ID: "s1", Title: "saved"}})
+		close(a.deaf)
 		start := time.Now()
+		write := make(chan error, 1)
+		go func() { write <- r.SetEffort(t.Context(), "s1", "high") }()
 		st, err := r.State("s1")
-		if err != nil || st.Title != "saved" || !st.Offline || time.Since(start) != stateTimeout {
+		if err != nil || st.Title != "saved" || !st.Offline || time.Since(start) != PongWait {
 			t.Fatalf("unanswered State: %+v, %v after %v", st, err, time.Since(start))
 		}
+		if err := <-write; !errors.Is(err, ErrOffline) || time.Since(start) != PongWait {
+			t.Fatalf("call waiting as the link went: %v after %v", err, time.Since(start))
+		}
+		if r.Online() {
+			t.Fatal("still online")
+		}
 		if row, ok := r.Where("s1"); !ok || !row.Offline || row.Title != "saved" {
-			t.Fatalf("Where during cooldown: %+v, %v", row, ok)
+			t.Fatalf("Where offline: %+v, %v", row, ok)
 		}
-		if len(a.in) != 1 || len(r.waiting) != 0 {
-			t.Fatalf("after timeout and cooldown hit: %d calls, %d pending", len(a.in), len(r.waiting))
+		if st, err := r.State("unknown"); st != nil || !errors.Is(err, ErrOffline) || time.Since(start) != PongWait {
+			t.Fatalf("unknown offline: %+v, %v", st, err)
 		}
-		if st, err = r.State("unknown"); st != nil || !errors.Is(err, context.DeadlineExceeded) {
-			t.Fatalf("unanswered State without a seed: %+v, %v", st, err)
+
+		next := attachStatePeer(t, r) // that Iridium dials again
+		go func() {
+			m := <-next.in
+			b, _ := json.Marshal(api.SessionState{Session: api.Session{ID: "s1", Title: "fresh"}})
+			next.out <- Msg{ID: m.ID, R: []json.RawMessage{b}}
+		}()
+		if st, err := r.State("s1"); err != nil || st.Title != "fresh" || st.Offline {
+			t.Fatalf("after dialing again: %+v, %v", st, err)
 		}
 	})
 }
 
-func TestRemoteStateRevalidate(t *testing.T) {
+// A peer that pongs but is slow to answer is waited for, its link kept.
+func TestRemoteSlowPeer(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		r := NewRemote("peer")
 		a := attachStatePeer(t, r)
-		r.Follow([]string{"s1"})
-		<-a.in
-		a.out <- Msg{State: json.RawMessage(`{"key":"session:s1","value":{"id":"s1","title":"old"}}`)}
-		synctest.Wait()
-		expire := func() {
-			r.mu.Lock()
-			defer r.mu.Unlock()
-			r.reads["s1"].until = time.Time{}
-		}
-		reply := func(m Msg, title string) {
-			t.Helper()
-			if m.M != "State" {
-				t.Fatalf("expected State, got %q", m.M)
-			}
-			payload, _ := json.Marshal(api.SessionState{Session: api.Session{ID: "s1", Title: title}})
-			a.out <- Msg{ID: m.ID, R: []json.RawMessage{payload}}
-			synctest.Wait()
-		}
-
-		expire()
-		if row, ok := r.Where("s1"); !ok || row.Title != "old" || row.Offline {
-			t.Fatalf("Where on expiry: %+v, %v", row, ok)
-		}
-		refresh := <-a.in
-		for range 10 {
-			if st, err := r.State("s1"); err != nil || st.Title != "old" || st.Offline {
-				t.Fatalf("State while waiting for reply: %+v, %v", st, err)
-			}
-		}
-		synctest.Wait()
-		if n := len(a.in); n != 0 {
-			t.Fatalf("%d duplicate State calls", n)
-		}
-		reply(refresh, "updated")
-		if row, ok := r.Where("s1"); !ok || row.Title != "updated" {
-			t.Fatalf("after background refresh: %+v, %v", row, ok)
-		}
-
-		expire()
-		r.Where("s1")
-		beforeWrite := <-a.in // a slow background read started before this write
+		r.Seed(api.SessionState{Session: api.Session{ID: "s1", Title: "saved"}})
+		const slow = 20 * time.Second // well past PongWait, within callTimeout
 		go func() {
 			m := <-a.in
-			if m.M == "SetEffort" {
-				a.out <- Msg{ID: m.ID}
-			}
+			time.Sleep(slow)
+			b, _ := json.Marshal(api.SessionState{Session: api.Session{ID: "s1", Title: "slow"}})
+			a.out <- Msg{ID: m.ID, R: []json.RawMessage{b}}
 		}()
-		if err := r.SetEffort(t.Context(), "s1", "high"); err != nil {
-			t.Fatal(err)
+		start := time.Now()
+		st, err := r.State("s1")
+		if err != nil || st.Title != "slow" || st.Offline || time.Since(start) != slow {
+			t.Fatalf("slow State: %+v, %v after %v", st, err, time.Since(start))
 		}
-		for _, force := range []bool{false, true} {
-			result := make(chan *api.SessionState, 1)
-			go func() {
-				st, _ := r.readState("s1", force)
-				result <- st
-			}()
-			synctest.Wait()
-			if len(result) != 0 || len(a.in) != 1 {
-				t.Fatalf("refresh=%v: %d results before reply, %d requests", force, len(result), len(a.in))
-			}
-			reply(<-a.in, "after write")
-			if st := <-result; st == nil || st.Title != "after write" {
-				t.Fatalf("refresh=%v: %+v", force, st)
-			}
+		if a.pings.Load() == 0 {
+			t.Fatal("the link was not checked")
 		}
-		reply(beforeWrite, "superseded")
-		if row, ok := r.Where("s1"); !ok || row.Title != "after write" {
-			t.Fatalf("after superseded reply: %+v, %v", row, ok)
+		if st, err := r.State("s1"); err != nil || st.Title != "slow" || st.Offline {
+			t.Fatalf("cached: %+v, %v", st, err)
 		}
-
-		expire()
-		r.Where("s1")
-		<-a.in // no reply before the connection is replaced
-		r.mu.Lock()
-		done := r.reads["s1"].done
-		r.mu.Unlock()
-		next := attachStatePeer(t, r)
-		synctest.Wait()
-		select {
-		case <-done:
-		default:
-			t.Fatal("background lookup still waiting on the replaced connection")
-		}
-		if len(next.in) != 0 {
-			t.Fatal("old background lookup retried on the new connection")
+		time.Sleep(PingEvery) // and pinged again, idle
+		if n := a.pings.Load(); n < 2 || !r.Online() {
+			t.Fatalf("after %d pings: online %v", n, r.Online())
 		}
 	})
 }

@@ -189,10 +189,12 @@ var (
 	ErrOlder = fmt.Errorf("%w: the Iridium it runs at is of an older version", session.ErrNotLive)
 )
 
-// Conn is the connection's end: messages read one at a time, written from any goroutine.
+// Conn is the connection's end: messages read one at a time, written from any goroutine. Ping
+// is answered (nil) once the other end has pong'd, while a Read is going on.
 type Conn interface {
 	Read(ctx context.Context) (Msg, error)
 	Write(ctx context.Context, m Msg) error
+	Ping(ctx context.Context) error
 }
 
 // WS is Conn over a WebSocket, a message a text message.
@@ -216,6 +218,8 @@ func (w *WS) Read(ctx context.Context) (Msg, error) {
 	}
 	return m, json.Unmarshal(b, &m)
 }
+
+func (w *WS) Ping(ctx context.Context) error { return w.C.Ping(ctx) }
 
 func (w *WS) Write(ctx context.Context, m Msg) error {
 	b, err := json.Marshal(m)

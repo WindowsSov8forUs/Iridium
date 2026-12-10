@@ -1,6 +1,7 @@
 package sessions
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -22,15 +23,21 @@ const callTimeout = 30 * time.Second
 // Recheck even a quiet session: pushes are subscribed by ID and the peer checks
 // ownership when it subscribes. A session may have become available since then.
 const stateTTL = 15 * time.Second
-const stateTimeout = 2 * time.Second
-const stateCooldown = 4 * time.Second
+
+// That Iridium is pinged every PingEvery, and at once as a State lookup goes out: no pong within
+// PongWait (what websocket allows a control frame), and the connection is taken for gone. It is
+// closed, its calls fail at once (ErrOffline) and its sessions' states are the last ones, offline,
+// till it connects again. A peer slow to answer but still ponging is waited for (callTimeout).
+const (
+	PingEvery = 30 * time.Second
+	PongWait  = 5 * time.Second
+)
 
 type stateRead struct {
 	done   chan struct{} // non-nil while one caller is asking the peer
 	until  time.Time
-	err    error
-	state  *api.SessionState // stale value while refreshing in background, then the lookup result
-	closed bool              // this side released it; ignore final pushes until Open or Attach
+	err    error // nil or session.ErrNotFound
+	closed bool  // this side released it; ignore final pushes until Open or Attach
 }
 
 var bg = context.Background()
@@ -71,6 +78,7 @@ type Remote struct {
 	// said is closed once this Iridium's hello is written on conn (or conn failed before): a
 	// call goes after it, since that Iridium refuses one that speaks before its hello.
 	said    chan struct{}
+	ping    chan struct{} // a ping of conn at once (keepAlive)
 	hello   Hello
 	next    int64
 	waiting map[int64]chan Msg
@@ -109,11 +117,11 @@ func (r *Remote) Attach(ctx context.Context, c Conn) error {
 	if r.Name != nil {
 		hello.Name = r.Name()
 	}
-	said := make(chan struct{})
+	said, ping := make(chan struct{}), make(chan struct{}, 1)
 	r.mu.Lock()
 	r.dropCalls()
 	clear(r.reads)
-	r.conn, r.hello, r.said = c, *m.Hello, said
+	r.conn, r.hello, r.said, r.ping = c, *m.Hello, said, ping
 	watched := slices.Clone(r.watched)
 	r.mu.Unlock()
 	defer r.offline(c)
@@ -129,10 +137,13 @@ func (r *Remote) Attach(ctx context.Context, c Conn) error {
 	if r.OnConnect != nil {
 		go r.OnConnect()
 	}
+	ctx, gone := context.WithCancelCause(ctx)
+	defer gone(nil)
+	go keepAlive(ctx, gone, c, ping)
 	for {
 		m, err := c.Read(ctx)
 		if err != nil {
-			return err
+			return cmp.Or(context.Cause(ctx), err)
 		}
 		switch {
 		case m.ID != 0:
@@ -154,6 +165,28 @@ func (r *Remote) Attach(ctx context.Context, c Conn) error {
 			if r.OnDraft != nil {
 				r.OnDraft(*m.Draft)
 			}
+		}
+	}
+}
+
+// keepAlive pings c every PingEvery and as asked (ping): one with no pong within PongWait ends
+// the connection (gone).
+func keepAlive(ctx context.Context, gone context.CancelCauseFunc, c Conn, ping <-chan struct{}) {
+	t := time.NewTicker(PingEvery)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		case <-ping:
+		}
+		pctx, cancel := context.WithTimeout(ctx, PongWait)
+		err := c.Ping(pctx)
+		cancel()
+		if err != nil && ctx.Err() == nil {
+			gone(fmt.Errorf("no pong within %v: %w", PongWait, err))
+			return
 		}
 	}
 }
@@ -319,10 +352,6 @@ func cutPrefix(s, p string) (string, bool) {
 
 // call makes method there with args; out, what it gave, in order (pointers).
 func (r *Remote) call(ctx context.Context, method string, out []any, args ...any) error {
-	return r.callOn(ctx, nil, method, out, args...)
-}
-
-func (r *Remote) callOn(ctx context.Context, conn Conn, method string, out []any, args ...any) error {
 	if _, ok := ctx.Deadline(); !ok {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(ctx, callTimeout)
@@ -338,7 +367,7 @@ func (r *Remote) callOn(ctx context.Context, conn Conn, method string, out []any
 	}
 	r.mu.Lock()
 	c := r.conn
-	if c == nil || conn != nil && c != conn {
+	if c == nil {
 		r.mu.Unlock()
 		return ErrOffline
 	}
@@ -495,8 +524,8 @@ func (r *Remote) invalidate(id string) {
 	r.mu.Unlock()
 }
 
-// readState returns an immutable snapshot. Only natural expiry of a confirmed
-// state permits a background lookup. A seed or a write still needs confirmation.
+// readState returns an immutable snapshot. Only a confirmed absence or a
+// disconnected peer may carry a last-known state alongside the error.
 func (r *Remote) readState(id string, refresh bool) (*api.SessionState, error) {
 	for {
 		r.mu.Lock()
@@ -505,81 +534,64 @@ func (r *Remote) readState(id string, refresh bool) (*api.SessionState, error) {
 			r.mu.Unlock()
 			return last, ErrOffline
 		}
-		if !refresh && read != nil && read.done == nil && (read.closed || time.Now().Before(read.until)) {
-			err := read.err
-			r.mu.Unlock()
-			return last, err
-		}
-		if !refresh && read != nil && read.done != nil {
-			done, stale := read.done, read.state
-			r.mu.Unlock()
-			if stale != nil {
-				return stale, nil
-			}
-			<-done
-		} else {
-			background := !refresh && read != nil && read.err == nil && last != nil
-			read = &stateRead{done: make(chan struct{})}
-			r.reads[id] = read
-			if background {
-				read.state = last
+		if read != nil && !refresh {
+			if done := read.done; done != nil {
 				r.mu.Unlock()
-				go r.lookupState(c, id, read)
-				return last, nil
+				<-done
+				continue
 			}
-			r.mu.Unlock()
-			r.lookupState(c, id, read)
+			if read.closed || time.Now().Before(read.until) {
+				r.mu.Unlock()
+				return last, read.err
+			}
+		}
+		done := make(chan struct{})
+		read = &stateRead{done: done}
+		r.reads[id] = read
+		ping := r.ping
+		r.mu.Unlock()
+
+		// Gone half-open, the connection is closed within PongWait, and this read answered
+		// offline (keepAlive).
+		select {
+		case ping <- struct{}{}:
+		default:
+		}
+		var st api.SessionState
+		err := r.call(bg, "State", []any{&st}, id)
+		if err == nil {
+			r.here(&st)
 		}
 		r.mu.Lock()
-		current := r.reads[id]
-		// A push, close or reconnect supersedes the reply. A lookup overtaken
-		// by forget/invalidate can finish for its caller without repopulating last.
-		use := r.conn == c && (current == read || current == nil || refresh && read.err == nil && !current.closed)
-		r.mu.Unlock()
-		if use {
-			return read.state, read.err
+		close(done)
+		// A push, write, drop or new connection supersedes this lookup.
+		if r.reads[id] != read || r.conn != c {
+			// A call already in progress may finish for its caller, but must
+			// never put a forgotten ID back into the cache.
+			if r.conn == c && (r.reads[id] == nil || refresh && err == nil && !r.reads[id].closed) {
+				r.mu.Unlock()
+				if err == nil {
+					return &st, nil
+				}
+				return last, err
+			}
+			r.mu.Unlock()
+			refresh = false
+			continue
 		}
-		refresh = false
-	}
-}
-
-func (r *Remote) lookupState(c Conn, id string, read *stateRead) {
-	ctx, cancel := context.WithTimeout(bg, stateTimeout)
-	defer cancel()
-	var st api.SessionState
-	err := r.callOn(ctx, c, "State", []any{&st}, id)
-	if errors.Is(err, ErrOffline) && ctx.Err() != nil {
-		err = ctx.Err() // the deadline elapsed while writing the request
-	}
-	if err == nil {
-		r.here(&st)
-	}
-
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	last := r.last[id]
-	timedOut := last != nil && errors.Is(err, context.DeadlineExceeded)
-	if err == nil {
-		last = &st
-	} else if timedOut {
-		err = ErrOffline
-	}
-	if r.reads[id] == read {
-		switch {
-		case err == nil:
+		last = r.last[id]
+		if err == nil {
+			last = &st
 			r.last[id] = last
-			read.until = time.Now().Add(stateTTL)
-		case errors.Is(err, session.ErrNotFound):
-			read.until = time.Now().Add(stateTTL)
-		case timedOut:
-			read.until = time.Now().Add(stateCooldown)
-		default:
+		}
+		if err == nil || errors.Is(err, session.ErrNotFound) {
+			r.readLocked(id, err)
+		} else {
 			delete(r.reads, id)
 		}
+		r.mu.Unlock()
+		return last, err
 	}
-	read.state, read.err = last, err
-	close(read.done)
-	read.done = nil
 }
 
 // readLocked keeps what the peer answered of id (err: nil, or session.ErrNotFound) for stateTTL.
@@ -656,8 +668,7 @@ func (r *Remote) Image(ctx context.Context, id, at string, n int) (name string, 
 func (r *Remote) InTurn(id string) (in, known bool) {
 	r.mu.Lock()
 	c, read := r.conn, r.reads[id]
-	pending := read != nil && read.done != nil
-	absent := read != nil && !pending && errors.Is(read.err, session.ErrNotFound) && (read.closed || time.Now().Before(read.until))
+	absent := read != nil && read.done == nil && errors.Is(read.err, session.ErrNotFound) && (read.closed || time.Now().Before(read.until))
 	r.mu.Unlock()
 	if absent {
 		return false, true
@@ -668,7 +679,7 @@ func (r *Remote) InTurn(id string) (in, known bool) {
 	}
 	r.mu.Lock()
 	// A push, a lookup or a new connection since has the say.
-	if r.conn == c && r.reads[id] == read && (!pending || read.done != nil) {
+	if r.conn == c && r.reads[id] == read {
 		r.readLocked(id, session.ErrNotFound)
 	}
 	r.mu.Unlock()
