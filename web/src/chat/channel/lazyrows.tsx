@@ -183,7 +183,9 @@ export function LazyRows<G extends { key: string }>({ owner, rows, same, place, 
         // Taken out of the page (the chat left): no size, nothing learnt.
         if (!box.blockSize && !box.inlineSize) continue;
         lastW = box.inlineSize;
-        heights.set(key!, { g, h: box.blockSize, w: box.inlineSize });
+        // At high pixel densities the observer can round a row's height down. Keep its laid-out
+        // height so restoring a row, then skipping it again, leaves the rows below in place.
+        heights.set(key!, { g, h: e.target.getBoundingClientRect().height, w: box.inlineSize });
       }
     });
     ro.current = r;
