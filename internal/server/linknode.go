@@ -613,7 +613,7 @@ func (s *Server) nodeMembersAt(w http.ResponseWriter, r *http.Request, sub strin
 	}
 	in := false
 	send := s.nodeSend
-	if sid != "" && s.holdsItself(callerOf(r), sid) {
+	if it := cmp.Or(sid, s.leavesThere(r, sub)); it != "" && s.holdsItself(callerOf(r), it) {
 		send = s.nodeSent
 	}
 	send(w, r, app, path, nil, func(n nodeIDs, raw []byte) []byte {
@@ -636,8 +636,8 @@ func (s *Server) nodeMembersAt(w http.ResponseWriter, r *http.Request, sub strin
 // holdsItself: c, the agent of session sid in a turn another Iridium called, is one this Iridium
 // runs for that one (linkPeer.Owns, driven:): that Iridium holds it, and may put it in a channel
 // of any Iridium linked here, whose own rules let it in or not (joinsItself there; docs/link.md
-// "加入"). Nothing else of that Iridium goes on to a third (readsShared), nor a session of this
-// one's own.
+// "加入"), and take it out again (leavesThere). Nothing else of that Iridium goes on to a third
+// (readsShared), nor a session of this one's own.
 func (s *Server) holdsItself(c caller, sid string) bool {
 	ir := s.calledAt(c)
 	if ir == "" || c.session != sid || s.links == nil {
@@ -645,6 +645,15 @@ func (s *Server) holdsItself(c caller, sid string) bool {
 	}
 	l, ok := s.links.Get(ir)
 	return ok && linkPeer{s: s, l: l}.Owns(sid)
+}
+
+// leavesThere is the session of r's caller, an agent here, where r takes it out of another
+// Iridium's channel (DELETE …/members/self); "" none.
+func (s *Server) leavesThere(r *http.Request, sub string) string {
+	if c := callerOf(r); r.Method == http.MethodDelete && sub == "members" && r.PathValue("member") == "self" {
+		return c.session
+	}
+	return ""
 }
 
 // joinsThere is the session of r's caller, an agent here, where r puts it in another Iridium's

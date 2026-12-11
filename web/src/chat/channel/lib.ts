@@ -6,6 +6,7 @@
 import type { Asked, AskAnswer, ChannelMessage } from "../../api/client";
 import { type Agent, type ChannelMember, type Device, type FileRef, type Queued as QueuedInput, type Session, type Status, SystemID, type Trigger, type Ask } from "../../api/types.gen";
 import { blockOf } from "../../satori";
+import { fencedAt } from "../codeparts";
 import { seeMath } from "../mathload";
 import { onOf, recvOf } from "./scripts";
 import { agentID, appPrefix, isAgent, loginID, selfNode, who } from "../../who";
@@ -69,6 +70,8 @@ export type ScriptDone = "add" | "remove" | "enabled" | "disabled" | "changed" |
 export type EventWords = Record<"join" | "leave" | "rename" | "recv" | "on" | "wake" | "approvers" | "everyone" | "added" | "removed" | "undelivered" | "undeliveredPeerOld" | "undeliveredHereOld" | "stopped" | "silent" | "silentWhy" | "silentStopped" | "by" | "sep", string> & {
   /** One joined, said with who brought it in ({by}). */
   joinBy?: string;
+  /** One left by itself, rather than removed by another. */
+  leaveSelf?: string;
   /** A script added, removed, turned on or off, changed, renamed: each with who did it in its words. */
   script?: Record<ScriptDone, string>;
   reasons?: Record<string, string>;
@@ -86,10 +89,16 @@ export type EventWords = Record<"join" | "leave" | "rename" | "recv" | "on" | "w
  *  (the host's as Iridium); "" no one. */
 export const eventBy = (e: ChEvent, by?: string) => by || (e.by === "主机" || e.by === "本机" ? "Iridium" : (e.by ?? ""));
 
+/** Whether event e was done by the member it is of (an agent joining, leaving or renaming itself). */
+export const eventSelf = (e: ChEvent, by?: string, byID?: string) =>
+  (e.type === "rename" || e.type === "join" || e.type === "leave") &&
+  ((!!e.member && !!byID && byID === e.member) || (!!e.nick && !!by && by === e.nick));
+
 /** An event as the pieces of its line, in the page's words; none for one not known (its message's
- *  own text is shown then). by: who did it (its message's author), by name. */
-export function eventParts(e: ChEvent, w: EventWords, by?: string): EventPart[] | undefined {
+ *  own text is shown then). by: who did it (its message's author), by name; byID: its full ID. */
+export function eventParts(e: ChEvent, w: EventWords, by?: string, byID?: string): EventPart[] | undefined {
   const who = eventBy(e, by);
+  const self = eventSelf(e, who, byID);
   const fill = (tpl: string): EventPart[] =>
     tpl
       .split(/(\{[a-z]+\})/)
@@ -128,10 +137,14 @@ export function eventParts(e: ChEvent, w: EventWords, by?: string): EventPart[] 
   let out: EventPart[];
   switch (e.type) {
     case "join":
-      // Who brought it in, where known (kumo, 2026-12-07: "kumo 邀请 Sora、Luna 加入").
-      out = fill(who && w.joinBy ? w.joinBy : w.join);
+      // Who brought it in, where known and not itself (kumo, 2026-12-07: "kumo 邀请 Sora、Luna 加入";
+      // #919: an agent joining itself says "{nick} 已加入").
+      out = fill(who && !self && w.joinBy ? w.joinBy : w.join);
       break;
     case "leave":
+      // One leaving by itself says "{nick} 已退出", not "{nick} 已移出" (kumo #919).
+      out = fill(self && w.leaveSelf ? w.leaveSelf : w.leave);
+      break;
     case "rename":
     case "recv":
     case "on":
@@ -174,7 +187,6 @@ export function eventParts(e: ChEvent, w: EventWords, by?: string): EventPart[] 
   }
   // Who did it, after the line: not where it is the one the line is of (an agent that renamed
   // itself, joined or left by itself: "@Nagi 改名为 @Nagi（Nagi）", kumo, 2026-12-07).
-  const self = (e.type === "rename" || e.type === "join" || e.type === "leave") && !!e.nick && who === e.nick;
   if (who && !self && e.type !== "profile" && e.type !== "script" && e.reason !== "stopped" && !(e.type === "join" && w.joinBy)) out.push(...fill(w.by));
   // Words side by side are one piece; none by whom, no space before the rest.
   const one = out.reduce<EventPart[]>((all, p) => (typeof p === "string" && typeof all.at(-1) === "string" ? [...all.slice(0, -1), (all.at(-1) as string) + p] : [...all, p]), []);
@@ -290,17 +302,13 @@ export function nickSpans(text: string, nicks: string[]): { from: number; to: nu
   if (!nicks.length || !text.includes("@")) return [];
   const names = [...new Set(nicks.filter(Boolean))].map((n) => [n.toLowerCase(), n] as const).sort((a, b) => b[0].length - a[0].length);
   const out: { from: number; to: number; nick: string }[] = [];
-  let fenced = false;
+  const fenced = fencedAt(text);
   let at = 0;
   for (const line of text.split("\n")) {
     const start = at;
     at += line.length + 1;
     const t = line.trim();
-    if (t.startsWith("```") || t.startsWith("~~~")) {
-      fenced = !fenced;
-      continue;
-    }
-    if (fenced || t.startsWith(">")) continue;
+    if (fenced(start) || t.startsWith(">")) continue;
     const low = line.toLowerCase();
     let code = false;
     for (let i = 0; i < line.length; i++) {
@@ -332,17 +340,12 @@ export function nickSpans(text: string, nicks: string[]): { from: number; to: nu
 export function refSpans(text: string, end: number): { from: number; to: number; seq: number }[] {
   if (!(end > 0) || !text.includes("#")) return [];
   const out: { from: number; to: number; seq: number }[] = [];
-  let fenced = false;
+  const fenced = fencedAt(text);
   let at = 0;
   for (const line of text.split("\n")) {
     const start = at;
     at += line.length + 1;
-    const t = line.trim();
-    if (t.startsWith("```") || t.startsWith("~~~")) {
-      fenced = !fenced;
-      continue;
-    }
-    if (fenced) continue;
+    if (fenced(start)) continue;
     let code = false;
     // Where the last one taken ended.
     let last = -1;
@@ -378,17 +381,12 @@ export function refSpans(text: string, end: number): { from: number; to: number;
 export function prSpans(text: string): { from: number; to: number; owner: string; repo: string; n: number }[] {
   if (!text.includes("#")) return [];
   const out: { from: number; to: number; owner: string; repo: string; n: number }[] = [];
-  let fenced = false;
+  const fenced = fencedAt(text);
   let at = 0;
   for (const line of text.split("\n")) {
     const start = at;
     at += line.length + 1;
-    const t = line.trim();
-    if (t.startsWith("```") || t.startsWith("~~~")) {
-      fenced = !fenced;
-      continue;
-    }
-    if (fenced) continue;
+    if (fenced(start)) continue;
     for (const m of line.matchAll(/([A-Za-z0-9](?:[A-Za-z0-9-]{0,38}))\/([A-Za-z0-9_.-]{1,100})#([1-9]\d*)(?![\p{L}\p{N}_])/gu)) {
       const i = m.index!;
       if (m[2] === "." || m[2] === ".." || /\.git$/i.test(m[2]!)) continue;
@@ -425,7 +423,7 @@ export function nickParts(text: string, nicks: string[], end = 0): (string | { n
 }
 
 /** The address a nick's link in Markdown has (chat/markdown.tsx draws it: NickLink). */
-export const nickURL = (nick: string) => `ir:member/${encodeURIComponent(nick)}`;
+export const nickURL = (nick: string) => `ir:member/${encodeURIComponent(nick).replaceAll("(", "%28").replaceAll(")", "%29")}`;
 export const nickOfURL = (url: unknown) => {
   const m = typeof url === "string" ? /^ir:member\/([^/\s]+)$/.exec(url) : null;
   try {
@@ -435,7 +433,10 @@ export const nickOfURL = (url: unknown) => {
   }
 };
 
-/** An agent's Markdown with each nick it calls a link, drawn as the nick's mark. */
+/** A mention as a Markdown link. NickLink reads the original name from the URL. */
+export const nickMarkdown = (nick: string) => `[@${nick.replace(/[\[\]\r\n]/g, " ").replaceAll("\\", "\\\\")}](${nickURL(nick)})`;
+
+/** Link plain nicknames where enabled, message numbers and pull requests in Markdown. */
 export function linkNicks(text: string, nicks: string[], end = 0): string {
   let out = "";
   let at = 0;
@@ -445,7 +446,7 @@ export function linkNicks(text: string, nicks: string[], end = 0): string {
     const words = text.slice(s.from, s.to);
     out +=
       text.slice(at, s.from) +
-      ("nick" in s ? `[@${s.nick}](${nickURL(s.nick)})` : "seq" in s ? `[#${s.seq}](${seqURL(s.seq)})` : `[${words}](https://github.com/${s.owner}/${s.repo}/pull/${s.n})`);
+      ("nick" in s ? nickMarkdown(s.nick) : "seq" in s ? `[#${s.seq}](${seqURL(s.seq)})` : `[${words}](https://github.com/${s.owner}/${s.repo}/pull/${s.n})`);
     at = s.to;
   }
   return out + text.slice(at);
@@ -567,12 +568,12 @@ export type Queued<T> = { session: string; ask: T; at: number };
 /** The asks of a channel's agents as one queue, oldest first (kumo, 2026-11-15). An ask has no
  *  time of its own: the first time the page sees it (seen, by card, kept across draws; those gone
  *  are dropped from it), in the agents' order for those seen at once. */
-export function askQueue<T extends { requestId: string; card?: { id: string } }>(per: { session: string; asks: T[] }[], seen: Map<string, number>, now = Date.now()): Queued<T>[] {
+export function askQueue<T extends { requestId: string; card: { id: string } }>(per: { session: string; asks: T[] }[], seen: Map<string, number>, now = Date.now()): Queued<T>[] {
   const out: Queued<T>[] = [];
   const here = new Set<string>();
   for (const p of per)
     for (const a of p.asks) {
-      const key = a.card?.id ?? `ask:${p.session}:${a.requestId}`;
+      const key = a.card.id;
       here.add(key);
       if (!seen.has(key)) seen.set(key, now);
       out.push({ session: p.session, ask: a, at: seen.get(key)! });

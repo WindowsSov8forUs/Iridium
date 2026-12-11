@@ -171,12 +171,12 @@ export function BetaSwitch() {
   );
 }
 
-/** 跟随升级 (kumo, 2026-12-11): on another Iridium's page (its Link's, or its app's), a switch in
- *  this one's settings (config update.follow, one Iridium at most), off at first: on, the daemon
- *  installs by itself the release that Iridium runs as it changes, from this one's own update
- *  source, Beta 更新 off too (docs/link.md "跟随升级"). Turned on here, it is off for the one followed
- *  before. Where there is a source. */
-export function FollowSwitch({ app }: { app: string }) {
+/** 同步更新 (kumo, 2026-12-11): on another Iridium's page (its Link's, or its app's), one switch
+ *  for both sides (config update.sync on each), off at first: on, each installs by itself the newer
+ *  release the other runs, from its own update source, Beta 更新 off too (docs/link.md "同步更新").
+ *  Turned, the other is asked first; not reached, on is refused (节点离线) and off is this side's
+ *  half. Where there is a source. */
+export function SyncSwitch({ app }: { app: string }) {
   const qc = useQueryClient();
   const s = useSettings().data;
   const u = useUpdate().data;
@@ -184,14 +184,14 @@ export function FollowSwitch({ app }: { app: string }) {
   if (!s || !u?.source) return null;
   const set = (on: boolean) => {
     setBusy(true);
-    void api.putSettings({ follow: on ? app : "" }).then(
+    void api.setSync(app, on).then(
       (got) => (setBusy(false), qc.setQueryData(["settings"], got)),
-      (e) => (setBusy(false), toast(t("settings.follow"), { error: true, description: errText(e) })),
+      (e) => (setBusy(false), toast(t("settings.sync"), { error: true, description: errText(e) })),
     );
   };
   return (
-    <Field label={t("settings.follow")}>
-      <Switch on={s.follow === app} disabled={busy} onChange={set} label={t("settings.follow")} />
+    <Field label={t("settings.sync")}>
+      <Switch on={(s.sync ?? []).includes(app)} disabled={busy} onChange={set} label={t("settings.sync")} />
     </Field>
   );
 }

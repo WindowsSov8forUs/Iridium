@@ -8,6 +8,8 @@ import (
 	"time"
 
 	"github.com/kumoSleeping/iridium/internal/api"
+	"github.com/kumoSleeping/iridium/internal/ident"
+	"github.com/kumoSleeping/iridium/internal/sessions"
 	"github.com/kumoSleeping/iridium/internal/store"
 )
 
@@ -106,4 +108,93 @@ func TestFarUsageWhere(t *testing.T) {
 	b.want(403, b.newApp("bot").Token, "GET", "/v1/internal/usage?session="+far, nil, nil)
 	b.want(404, "web", "GET", "/v1/internal/usage?session=nope", nil, nil)
 	b.want(400, "web", "GET", "/v1/internal/usage?by=channel&session="+far, nil, nil)
+}
+
+// scope=used (#162): the usage of B's own wherever it ran: B's rows but those it ran for A's, and
+// what A answers of B's there (B's person's, a bot's login's, B's as no one), named and counted
+// by (Via) as B has them; none of A's own or of a third node's. Asked of A for some of B's
+// (Only), theirs alone; by another clock (Offset), in its days. A not answering: B's part alone, A in
+// Missing.
+func TestUsedUsage(t *testing.T) {
+	t.Parallel()
+	a, b := start(t), start(t)
+	rm, _ := pairBoth(t, a, b)
+	A, B := a.s.self, b.s.self
+	me, bot := b.s.personID(b.s.meID()), b.newApp("bot")
+	botLogin := ident.BotOf(B, bot.App.ID, "x")
+	now := time.Now().UnixMilli()
+	for _, u := range []struct {
+		at                   *live
+		terminal, via, model string
+	}{
+		{a, me, B, "me-at-a"},
+		{a, botLogin, B, "bot-at-a"},
+		{a, B, "", "b-at-a"},
+		{a, a.s.personID(a.s.meID()), "", "a-own"},
+		{a, "cccccccccccccccc/carol", "cccccccccccccccc", "third"},
+		{b, me, "", "me-here"},
+		{b, botLogin, bot.App.ID, "bot-here"},
+		{b, ident.PersonOf(A, "x"), A, "a-at-b"},
+		{b, A, "", "a-itself-at-b"},
+	} {
+		if err := u.at.s.st.AddUsage(store.Usage{At: now, Terminal: u.terminal, Via: u.via, Agent: "claude", Model: u.model, Input: 1}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	used := []string{"b-at-a", "bot-at-a", "bot-here", "me-at-a", "me-here"}
+	var u api.Usage
+	for _, q := range []string{"", "&days=1&by=hour", "&days=30&by=weekhour"} {
+		b.want(200, "web", "GET", "/v1/internal/usage?scope=used"+q, nil, &u)
+		if got := models(u); !slices.Equal(got, used) || len(u.Missing) != 0 {
+			t.Fatalf("used%s: %v, missing %v", q, got, u.Missing)
+		}
+	}
+	for _, r := range u.Rows {
+		switch r.Model {
+		case "me-at-a":
+			if r.Terminal != me || r.Via != "" || r.Node != A || u.Terminals[me].Name != meName {
+				t.Fatalf("B's person at A, as B has them: %+v %+v", r, u.Terminals[me])
+			}
+		case "bot-at-a":
+			if r.Via != bot.App.ID || r.Node != A {
+				t.Fatalf("B's bot's login at A, by the bot: %+v", r)
+			}
+		}
+	}
+	b.want(200, "web", "GET", "/v1/internal/usage?scope=agents", nil, &u)
+	if got := models(u); !slices.Equal(got, []string{"a-at-b", "a-itself-at-b", "bot-here", "me-here"}) {
+		t.Fatalf("agents: %v", got)
+	}
+	at := time.Now().Add(-30 * time.Hour)
+	if err := a.s.st.AddUsage(store.Usage{At: at.UnixMilli(), Terminal: me, Via: B, Agent: "claude", Model: "zoned", Input: 1}); err != nil {
+		t.Fatal(err)
+	}
+	for only, want := range map[string][]string{me: {"me-at-a", "zoned"}, botLogin: {"bot-at-a"}, a.s.personID(a.s.meID()): nil} {
+		there, err := rm.PeerUsage(t.Context(), sessions.UsageAsk{Days: 7, Only: []string{only}})
+		if got := models(there); err != nil || !slices.Equal(got, want) {
+			t.Fatalf("A's of %s: %v %v", only, got, err)
+		}
+	}
+	// 25 hours apart, the two clocks' days differ at any time: each is the asker's.
+	for _, off := range []int{-11 * 3600, 14 * 3600} {
+		loc := time.FixedZone("", off)
+		there, err := rm.PeerUsage(t.Context(), sessions.UsageAsk{Days: 7, Offset: off, Only: []string{me}})
+		i := slices.IndexFunc(there.Rows, func(r api.UsageRow) bool { return r.Model == "zoned" })
+		if err != nil || i < 0 || there.Rows[i].Day != at.In(loc).Format(time.DateOnly) || there.Days[6] != time.Now().In(loc).Format(time.DateOnly) {
+			t.Fatalf("at %+d s: %+v %v", off, there, err)
+		}
+	}
+	for _, q := range []string{"scope=all", "scope=used&by=channel", "scope=used&node=" + A, "scope=used&app=me"} {
+		b.want(400, "web", "GET", "/v1/internal/usage?"+q, nil, nil)
+	}
+	a.s.links.Close()
+	for deadline := time.Now().Add(10 * time.Second); rm.Online(); time.Sleep(20 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("A never went")
+		}
+	}
+	b.want(200, "web", "GET", "/v1/internal/usage?scope=used", nil, &u)
+	if got := models(u); !slices.Equal(got, []string{"bot-here", "me-here"}) || !slices.Equal(u.Missing, []string{A}) || u.Terminals[A].Name == "" {
+		t.Fatalf("A gone: %v, missing %v, named %+v", got, u.Missing, u.Terminals[A])
+	}
 }

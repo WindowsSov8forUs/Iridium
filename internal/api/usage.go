@@ -14,6 +14,9 @@ type Usage struct {
 	Terminals map[string]UsageWho `json:"terminals"`
 	// Channels: by=channel, the rows' channels' names (title, else nick), by ID; one deleted is not there.
 	Channels map[string]string `json:"channels,omitempty"`
+	// Missing: scope=used, the Iridiums linked here whose part is not in it (not connected, or
+	// not answering in time), by their IDs, named in Terminals.
+	Missing []string `json:"missing,omitempty"`
 }
 
 // UsageRow is one day's use by one terminal of one agent's model. Turns counts each turn once per

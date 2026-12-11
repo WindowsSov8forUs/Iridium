@@ -73,7 +73,7 @@ type Hello struct {
 	// Wire (each's): the version of what the connection carries (WireNow); one older is refused.
 	Wire int `json:"wire,omitempty"`
 	// Version (each's): its release (internal/version), shown with its app at the other's (a
-	// Link's page, docs/link.md) and followed there where asked (跟随升级); never checked.
+	// Link's page, docs/link.md) and followed there where asked (同步更新); never checked.
 	Version string `json:"version,omitempty"`
 }
 

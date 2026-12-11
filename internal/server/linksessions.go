@@ -17,6 +17,7 @@ import (
 	"github.com/kumoSleeping/iridium/internal/revive"
 	"github.com/kumoSleeping/iridium/internal/session"
 	"github.com/kumoSleeping/iridium/internal/sessions"
+	"github.com/kumoSleeping/iridium/internal/store"
 )
 
 // The sessions of agents another Iridium runs, and those this one runs for another
@@ -411,6 +412,13 @@ func (p linkPeer) Choices(ctx context.Context, login string) (api.AgentChoices, 
 		return api.AgentChoices{}, fmt.Errorf("%w: %s is not shared", session.ErrNotFound, login)
 	}
 	return p.s.choicesOf(ctx, caller{Identity: gate.HostIdentity}, off.Agent, true)
+}
+
+// PeerUsage: the usage here of B's own (its people, agents and bots' logins, and B as no one),
+// as GET internal/usage?app=<B> has it: the rows counted to B or by it (Via), whatever session
+// ran them (B is this link's: ask.Ir is not read); of those B names (ask.Only), theirs alone.
+func (p linkPeer) PeerUsage(_ context.Context, ask sessions.UsageAsk) (api.Usage, error) {
+	return p.s.askedUsage(ask, store.UsageOf{}, p.whose())
 }
 
 var _ sessions.Peer = linkPeer{}

@@ -62,7 +62,16 @@ func serveLive(t *testing.T, s *Server, cfg config.Config, work string, ready fu
 	done := make(chan error, 1)
 	go func() { done <- s.Serve(ctx, tcp, unix) }()
 	var once sync.Once
-	stop := func() { once.Do(func() { cancel(); <-done }) }
+	// As its process ends: its links' connections with the others go too (they outlive Serve).
+	stop := func() {
+		once.Do(func() {
+			cancel()
+			<-done
+			if s.links != nil {
+				s.links.Close()
+			}
+		})
+	}
 	t.Cleanup(stop)
 	sock := &http.Client{Timeout: 20 * time.Second, Transport: loggedIn{state: cfg.StatePath(), socket: true, rt: &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 		return (&net.Dialer{}).DialContext(ctx, "unix", cfg.SocketPath())

@@ -22,7 +22,27 @@ const came = new Set<string>();
 // picture (its version in it): the oldest kept are let go past DRAWN.
 const drawn = new Map<string, ImageBitmap>();
 const DRAWN = 400;
+// Last picture URL that loaded for each face ("<id>" or "c:<id>"): kept when a newer version
+// fails during a peer restart so remounted faces keep their real picture instead of <Logo>.
+const lastShown = new Map<string, string>();
+function remember(faceKey: string, src: string) {
+  lastShown.delete(faceKey);
+  lastShown.set(faceKey, src);
+  for (const k of lastShown.keys()) {
+    if (lastShown.size <= DRAWN) break;
+    lastShown.delete(k);
+  }
+}
 const pxOf = (size: number) => Math.ceil(size * (typeof devicePixelRatio === "number" ? devicePixelRatio : 1));
+function keptAny(src: string, size: number): ImageBitmap | undefined {
+  const exact = drawn.get(`${src}@${pxOf(size)}`);
+  if (exact) return exact;
+  const prefix = `${src}@`;
+  for (const [k, b] of drawn) {
+    if (k.startsWith(prefix)) return b;
+  }
+  return undefined;
+}
 function keep(img: HTMLImageElement, src: string, size: number) {
   const key = `${src}@${pxOf(size)}`;
   if (drawn.has(key) || typeof createImageBitmap !== "function" || !img.naturalWidth || !img.naturalHeight) return;
@@ -49,7 +69,14 @@ function keep(img: HTMLImageElement, src: string, size: number) {
 // under no version of its own (a session Iridium does not host, which may have none) is not.
 let again = 0;
 const againSubs = new Set<() => void>();
+let retryTimer: ReturnType<typeof setTimeout> | null = null;
+let retryDue = Infinity;
 function askAgain() {
+  if (retryTimer !== null) {
+    clearTimeout(retryTimer);
+    retryTimer = null;
+    retryDue = Infinity;
+  }
   again++;
   againSubs.forEach((f) => f());
 }
@@ -60,7 +87,13 @@ function failed(src: string) {
   const n = (tries.get(src) ?? 0) + 1;
   tries.set(src, n);
   const after = AGAIN_AFTER[n - 1];
-  if (after !== undefined) setTimeout(askAgain, after);
+  if (after === undefined) return;
+  const now = Date.now();
+  const due = now + after;
+  if (retryTimer !== null && retryDue > now && due >= retryDue) return;
+  if (retryTimer !== null) clearTimeout(retryTimer);
+  retryDue = due;
+  retryTimer = setTimeout(askAgain, after);
 }
 /** Whether a failed picture at src is asked for again: one of its own version. */
 export const askedAgain = (src: string) => !/[?&]v=n\d+$/.test(src);
@@ -104,19 +137,26 @@ function Kept({ b }: { b: ImageBitmap }) {
 export function Face({ id, agent, size, logo, className, none: instead, low, channel, src: given }: { id: string; agent: Agent; size: number; logo?: number; className?: string; none?: ReactNode; low?: boolean; channel?: boolean; src?: string }) {
   const own = useFaceSrc(id, channel);
   const src = given ?? own;
+  const faceKey = channel ? `c:${id}` : id;
   const at = useAgain();
   // The picture that did not come, and at which asking: given up on till it is asked again.
   const [none, setNone] = useState<{ src: string; at: number } | null>(null);
   const gaveUp = none?.src === src && (none.at === at || !askedAgain(src));
   // Something else standing for it (wider than the face): shown until the picture has come.
-  const [got, setGot] = useState<string | null>(() => (came.has(src) ? src : null));
-  // The picture shown: the last that came, kept while the next one loads, so that a face asked
-  // for again does not blank and come back (kumo, 2026-11-16: every face in the list blinked).
-  const [shown, setShown] = useState<string | null>(() => (came.has(src) ? src : null));
-  if (!src || gaveUp) return instead ? <span className={cn("grid", className)}>{instead}</span> : <Logo agent={agent} size={logo ?? size} className={className} />;
-  const here = (e: SyntheticEvent<HTMLImageElement>) => (came.add(src), tries.delete(src), keep(e.currentTarget, src, size), setGot(src), setShown(src));
+  const [got, setGot] = useState<string | null>(() => (src && came.has(src) ? src : null));
+  // The picture shown: the last that came for this face, kept while the next one loads or fails,
+  // so a face asked for again or failing during a node restart does not flash back to <Logo>.
+  const [shown, setShown] = useState<{ key: string; src: string } | null>(() => {
+    if (src && came.has(src)) return { key: faceKey, src };
+    const prev = lastShown.get(faceKey);
+    return prev ? { key: faceKey, src: prev } : null;
+  });
+  if (!src) {
+    if (given === undefined && own === "") lastShown.delete(faceKey);
+    return instead ? <span className={cn("grid", className)}>{instead}</span> : <Logo agent={agent} size={logo ?? size} className={className} />;
+  }
   const kept = (of: string) => drawn.get(`${of}@${pxOf(size)}`);
-  // Kept: drawn at once, nothing asked for.
+  // Kept at this size: drawn at once, nothing asked for.
   const mine = kept(src);
   if (mine)
     return (
@@ -124,11 +164,37 @@ export function Face({ id, agent, size, logo, className, none: instead, low, cha
         <Kept b={mine} />
       </span>
     );
-  const before = shown && shown !== src ? kept(shown) : undefined;
+  const prevSrc = shown?.key === faceKey ? shown.src : (lastShown.get(faceKey) ?? null);
+  const fallbackBitmap = prevSrc ? keptAny(prevSrc, size) : undefined;
+  const canKeepPrev = !!prevSrc && (prevSrc !== src || !!fallbackBitmap);
+  const was = canKeepPrev ? (fallbackBitmap ? <Kept key={prevSrc} b={fallbackBitmap} /> : <img key={prevSrc} src={prevSrc} alt="" draggable={false} className="absolute inset-0 size-full rounded-face object-cover" />) : null;
+  if (gaveUp && !was) return instead ? <span className={cn("grid", className)}>{instead}</span> : <Logo agent={agent} size={logo ?? size} className={className} />;
+  const here = (e: SyntheticEvent<HTMLImageElement>) => (
+    came.add(src),
+    remember(faceKey, src),
+    tries.delete(src),
+    keep(e.currentTarget, src, size),
+    setNone((n) => (n?.src === src ? null : n)),
+    setGot(src),
+    setShown({ key: faceKey, src })
+  );
+  // Keep next invisible until loaded when a previous face is shown or src is retrying/unloaded,
+  // so slow or failing retries never flash blank or broken over was / <Logo>.
+  const hideNext = canKeepPrev || none?.src === src || (!came.has(src) && got !== src);
   // low: one of many (the sidebar's rows), fetched after what the open page asks for.
-  const next = <img key={none?.src === src ? `${src}#${at}` : src} src={src} alt="" draggable={false} fetchPriority={low ? "low" : undefined} onLoad={here} onError={() => (setNone({ src, at }), askedAgain(src) && failed(src))} className={cn("absolute inset-0 size-full rounded-face object-cover", shown && shown !== src && "opacity-0")} />;
-  const was = shown && shown !== src ? before ? <Kept key={shown} b={before} /> : <img key={shown} src={shown} alt="" draggable={false} className="absolute inset-0 size-full rounded-face object-cover" /> : null;
-  if (instead && got !== src && !shown)
+  const next = (
+    <img
+      key={none?.src === src ? `${src}#${at}` : src}
+      src={src}
+      alt=""
+      draggable={false}
+      fetchPriority={low ? "low" : undefined}
+      onLoad={here}
+      onError={() => (setNone({ src, at }), askedAgain(src) && failed(src))}
+      className={cn("absolute inset-0 size-full rounded-face object-cover", hideNext && "opacity-0")}
+    />
+  );
+  if (instead && !was && hideNext)
     return (
       <span className={cn("relative grid", className)}>
         {instead}
@@ -137,9 +203,9 @@ export function Face({ id, agent, size, logo, className, none: instead, low, cha
     );
   return (
     <span className={cn("relative grid shrink-0 place-items-center", className)} style={{ width: size, height: size }}>
-      {!instead && !shown && <Logo agent={agent} size={logo ?? size} />}
+      {!instead && !was && hideNext && <Logo agent={agent} size={logo ?? size} />}
       {was}
-      {next}
+      {!gaveUp && next}
     </span>
   );
 }

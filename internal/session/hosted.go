@@ -967,7 +967,6 @@ func (h *Hosted) onEvent(e agent.Event) {
 		h.m.notify(notes...)
 		return
 	case agent.TurnStart:
-		background := e.Input == "" && len(h.heldTaken) == 0 && (h.taskEnded != nil || len(h.tasks) > 0)
 		h.turnBegunLocked(e.Input, replay) // whose it is (payer.go)
 		h.draftN++
 		h.toolDraft = ""
@@ -989,7 +988,7 @@ func (h *Hosted) onEvent(e agent.Event) {
 			h.shownLater() // activity: out of the archive
 		}
 		h.takenLocked(note) // given as the turn before went idle: this turn's
-		note(Notice{Kind: NoticeTurnStart, From: h.turnFrom, Via: h.turnVia, Input: e.Input, Background: background})
+		note(Notice{Kind: NoticeTurnStart, From: h.turnFrom, Via: h.turnVia, Input: e.Input})
 	case agent.ToolDone:
 		// A step auto mode denied: the agent is told, once a turn, a person may confirm it, into
 		// the running turn, or with its next input (kumo, 2026-12-06).

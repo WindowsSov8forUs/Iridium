@@ -78,6 +78,9 @@ type Manager struct {
 	OnChange func()
 	// onEvent is told each event of each stream (Client.OnEvent).
 	onEvent func(app string, ev satori.Event)
+	// peers: the connection with each Iridium linked (peer.go); tr, hc's transport, on it.
+	peers peers
+	tr    *http.Transport
 }
 
 // changed tells OnChange.
@@ -101,8 +104,9 @@ func New(path string, local Local, logf func(string, ...any)) (*Manager, error) 
 		logf = log.Printf
 	}
 	ls, err := load(path)
-	m := &Manager{path: path, local: local, logf: logf, links: ls, status: map[string]*status{}, faces: map[string]string{}, run: map[string]func(){},
-		hc: &http.Client{Timeout: 30 * time.Second}}
+	m := &Manager{path: path, local: local, logf: logf, links: ls, status: map[string]*status{}, faces: map[string]string{}, run: map[string]func(){}}
+	m.tr = m.transport()
+	m.hc = &http.Client{Timeout: 30 * time.Second, Transport: m.tr}
 	return m, err
 }
 
@@ -126,6 +130,7 @@ func (m *Manager) Close() {
 		m.stop()
 	}
 	m.mu.Unlock()
+	m.closePeers()
 	m.wg.Wait()
 	m.mu.Lock()
 	m.stop, m.run = nil, map[string]func(){}
@@ -183,7 +188,8 @@ func (m *Manager) List() []View {
 func (m *Manager) Add(l Link) (View, error) {
 	m.mu.Lock()
 	was := slices.Clone(m.links)
-	if i := slices.IndexFunc(m.links, func(o Link) bool { return o.URL == l.URL }); i >= 0 {
+	// The same address; for one with none (it dials in), the same Iridium.
+	if i := slices.IndexFunc(m.links, func(o Link) bool { return o.URL == l.URL && (l.URL != "" || o.App == l.App) }); i >= 0 {
 		old := m.links[i]
 		if l.App == "" {
 			l.App = old.App
@@ -388,6 +394,7 @@ func (m *Manager) dial(ctx context.Context, id string) {
 	if !m.paired(ctx, id) {
 		return
 	}
+	go m.drivePeer(ctx, id)
 	wait := time.Second
 	for ctx.Err() == nil {
 		m.backOwed(ctx, id)
@@ -410,6 +417,8 @@ func (m *Manager) dial(ctx context.Context, id string) {
 		select {
 		case <-ctx.Done():
 		case <-time.After(wait):
+		case <-m.peerNext(): // their connection up: B is back
+			wait = time.Second / 2
 		}
 		wait = min(wait*2, BackoffMax)
 	}
@@ -600,10 +609,10 @@ func (m *Manager) stream(ctx context.Context, id string) (up bool, err error) {
 	if !ok {
 		return false, ErrNoLink
 	}
-	ws, _, err := websocket.Dial(ctx, wsURL(l.URL)+"/v1/events", &websocket.DialOptions{
+	ws, _, err := websocket.Dial(ctx, wsURL(l.addr())+"/v1/events", &websocket.DialOptions{
 		HTTPClient: m.hc, HTTPHeader: http.Header{"Authorization": {"Bearer " + l.Token}}})
 	if err != nil {
-		return false, fmt.Errorf("dial %s: %w", l.URL, err)
+		return false, fmt.Errorf("dial %s: %w", l.addr(), err)
 	}
 	defer ws.CloseNow()
 	ws.SetReadLimit(16 << 20)
@@ -902,7 +911,7 @@ func (m *Manager) image(ctx context.Context, l Link, ref string) ([]byte, error)
 	if !strings.HasPrefix(ref, "/") || strings.HasPrefix(ref, "//") {
 		return nil, errors.New("not an address of B's own")
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, l.URL+ref, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, l.addr()+ref, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -932,7 +941,7 @@ func (m *Manager) put(ctx context.Context, l Link, path, ct string, body []byte)
 
 // sendB sends body to path of B as link l's app, by method.
 func (m *Manager) sendB(ctx context.Context, l Link, method, path, ct string, body []byte) error {
-	req, err := http.NewRequestWithContext(ctx, method, l.URL+path, bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(ctx, method, l.addr()+path, bytes.NewReader(body))
 	if err != nil {
 		return err
 	}
@@ -973,7 +982,7 @@ func (m *Manager) call(ctx context.Context, l Link, login, method string, body, 
 	if err != nil {
 		return err
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, l.URL+"/v1/"+method, bytes.NewReader(b))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, l.addr()+"/v1/"+method, bytes.NewReader(b))
 	if err != nil {
 		return err
 	}

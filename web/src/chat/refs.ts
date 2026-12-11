@@ -1,6 +1,7 @@
 // Two readings of what a chat shows, pure for tests: who a message of the user's is from (plan
 // "消息来源"), and the files a reply names (plan "网页": `![](路径)`, `[名](路径)` and absolute paths
 // in inline code).
+import { codeFences, codeParts } from "./codeparts";
 import { type Agent, type Device, type Session, SourceIridium } from "../api/types.gen";
 import { cutAt, splitPlace } from "../places";
 import { titleOf } from "../ui";
@@ -181,14 +182,12 @@ const SATORI = /<(img|image|video|audio|file)\b([^<>]*?)\/?>(?:<\/\1>)?|<sharp\b
 const MORE = /<at\b([^<>]*?)(?:\/>|>([^<>]*)<\/at>)|<img\b([^<>]*?)\/?>(?:<\/img>)?|<a\b([^<>]*?)>([^<>]*)<\/a>|<(b|strong|i|em|s|del|code|u|ins|spl)>([^<>]*)<\/\6>|<br\s*\/?>|<quote\b[^<>]*\/>|<quote>([^<>]*)<\/quote>/g;
 const WRAP: Record<string, string> = { b: "**", strong: "**", i: "*", em: "*", s: "~~", del: "~~", code: "`" };
 
-function moreSatori(part: string, nick?: (id: string) => string | undefined): string {
+function moreSatori(part: string, nick?: (id: string) => string | undefined, formatAt?: (label: string) => string): string {
   return part.replace(MORE, (all, at?: string, atWords?: string, img?: string, aa?: string, ak?: string, tag?: string, inner?: string, quote?: string) => {
     if (at !== undefined) {
       const a = attrs(at);
-      if (a.type === "all") return "@全体成员";
-      if (a.role === "agent") return "@全体Agent";
-      const n = a.id ? nick?.(a.id) : undefined;
-      return `@${n || a.name || unescape(atWords ?? "") || a.id || ""}`;
+      const label = a.type === "all" ? "全体成员" : a.role === "agent" ? "全体Agent" : (a.id && nick?.(a.id)) || a.name || unescape(atWords ?? "") || a.id || "";
+      return label && formatAt ? formatAt(label) : `@${label}`;
     }
     if (img !== undefined) {
       const a = attrs(img);
@@ -213,10 +212,9 @@ function moreSatori(part: string, nick?: (id: string) => string | undefined): st
  *  the rest Markdown has a way for (moreSatori). Any in code stay as written. nick: a member's
  *  nick by the ID an <at id/> names it by (whole: an agent's "<node>/agent:<session>", a
  *  person's "<node>/<login>": who.ts), none for one not known. */
-export function fromSatori(text: string, nick?: (id: string) => string | undefined): string {
+export function fromSatori(text: string, nick?: (id: string) => string | undefined, formatAt?: (label: string) => string): string {
   if (!text.includes("<")) return text;
-  return text
-    .split(/(```[\s\S]*?(?:```|$)|`[^`\n]*`)/)
+  return codeParts(text)
     .map((part, i) =>
       i % 2
         ? part
@@ -238,7 +236,7 @@ export function fromSatori(text: string, nick?: (id: string) => string | undefin
             return /[\s()]/.test(href) ? `[${words}](<${href}>)` : `[${words}](${href})`;
           }),
     )
-    .map((part, i) => (i % 2 ? part : moreSatori(part, nick)))
+    .map((part, i) => (i % 2 ? part : moreSatori(part, nick, formatAt)))
     .join("");
 }
 
@@ -264,9 +262,8 @@ const FILE_LINE = /^[ \t]*\[(文件|附件)\] `([^`\n]+)`[ \t]*$/gm;
  *  absolute path in paths, left out, the file showing as itself; a picture of a local path, which
  *  the page cannot load, as that path in code. Fenced code stays as it is. */
 export function withoutFiles(text: string, paths: ReadonlySet<string>, home?: string): string {
-  const parts = text.split(/(```[\s\S]*?(?:```|$))/);
-  const out = parts.map((part) => {
-    if (part.startsWith("```")) return part;
+  const out = codeFences(text).map((part, i) => {
+    if (i % 2) return part;
     let p = part.replace(FILE_LINE, (all, _word: string, raw: string) => {
       const x = raw.trim();
       return paths.has(x.startsWith("~/") && home ? home + x.slice(1) : x) ? "" : all;
@@ -320,9 +317,8 @@ const NAME_LINE = /^[ \t]*\[标题\].*(?:\n|$)/gm;
  *  with names the session, it is not said. Fenced code stays as it is. */
 export function withoutNameLines(text: string): string {
   if (!text.includes("[标题]")) return text;
-  return text
-    .split(/(```[\s\S]*?(?:```|$))/)
-    .map((part) => (part.startsWith("```") ? part : part.replace(NAME_LINE, "")))
+  return codeFences(text)
+    .map((part, i) => (i % 2 ? part : part.replace(NAME_LINE, "")))
     .join("")
     .trimEnd();
 }

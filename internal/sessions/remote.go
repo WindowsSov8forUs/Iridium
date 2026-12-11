@@ -74,8 +74,9 @@ type Remote struct {
 	// who where it says none, that one's face (session.Call's Who, Name, Face; docs/link.md
 	// "用量"). nil: as it is.
 	Caller func(id string, c session.Call) session.Call
-	// UsageHere makes a usage that Iridium answered this one's to show (Usage): this one's own
-	// as this one names them, the faces of the rest read through it. nil: as that Iridium said it.
+	// UsageHere makes a usage that Iridium answered this one's to show (Usage, PeerUsage): this
+	// one's own as this one names them, the faces of the rest read through it. nil: as that
+	// Iridium said it.
 	UsageHere func(u *api.Usage)
 	// Login is the login of that Iridium's session id was asked of it as (Open's Login), to ask it
 	// to carry it on again (Archive). nil: none.
@@ -133,7 +134,7 @@ func (r *Remote) Attach(ctx context.Context, c Conn) (err error) {
 		r.refused = ErrPeerOld
 		r.mu.Unlock()
 		// This one's hello all the same, first: that Iridium, older, is told this one's release
-		// (Hello.Version), which it may follow (跟随升级), where it dials alone. The reason told it
+		// (Hello.Version), which it may follow (同步更新), where it dials alone. The reason told it
 		// starts with why (WS.Read on its side reads it), the app after.
 		_ = c.Write(ctx, Msg{Hello: &hello})
 		return fmt.Errorf("sessions: app %s: %w", r.App, refuse(c, err))
@@ -761,6 +762,16 @@ func (r *Remote) Quota(ctx context.Context, id string, refresh bool) (q *api.Age
 }
 func (r *Remote) Usage(ctx context.Context, id string, ask UsageAsk) (u api.Usage, err error) {
 	err = r.call(ctx, "Usage", []any{&u}, id, ask)
+	if err == nil && r.UsageHere != nil {
+		r.UsageHere(&u)
+	}
+	return
+}
+
+// PeerUsage is the usage of this Iridium's own at that one (Peer.PeerUsage), made this one's to
+// show as Usage's is (UsageHere).
+func (r *Remote) PeerUsage(ctx context.Context, ask UsageAsk) (u api.Usage, err error) {
+	err = r.call(ctx, "PeerUsage", []any{&u}, ask)
 	if err == nil && r.UsageHere != nil {
 		r.UsageHere(&u)
 	}

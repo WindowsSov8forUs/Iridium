@@ -240,6 +240,18 @@ func AsHost(r *http.Request) *http.Request {
 
 func asHost(r *http.Request) bool { v, _ := r.Context().Value(hostEdge{}).(bool); return v }
 
+type appEdge struct{}
+
+// AsApp is the other trust edge, in-process only: a request another Iridium sent on its
+// connection with this one (package link, PeerServer), app that Iridium here, which authenticated
+// the connection as it was made. A TOKEN it carries goes first; none, it is that app's. Nothing a
+// request carries can set it.
+func AsApp(r *http.Request, app string) *http.Request {
+	return r.WithContext(context.WithValue(r.Context(), appEdge{}, app))
+}
+
+func asApp(r *http.Request) string { v, _ := r.Context().Value(appEdge{}).(string); return v }
+
 // New opens the gate: loads the store. Close stops its sweeper.
 func New(cfg Config) (*Gate, error) {
 	if cfg.Store == nil {
@@ -313,6 +325,15 @@ func (g *Gate) Wrap(next http.Handler) http.Handler {
 			}
 		case asHost(r):
 			id = g.Host()
+		case asApp(r) != "":
+			g.mu.Lock()
+			e, live := g.st.endpoints[asApp(r)]
+			g.mu.Unlock()
+			if !live || e.Kind != KindChannel {
+				writeJSON(w, http.StatusUnauthorized, apiError{"unauthenticated"})
+				return
+			}
+			id = g.identityOf(e)
 		case g.cfg.Open != nil && g.cfg.Open(r):
 			next.ServeHTTP(w, r)
 			return

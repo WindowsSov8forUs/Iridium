@@ -34,7 +34,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -125,29 +124,38 @@ type Options struct {
 	Client  *http.Client
 	// Beta says whether the beta channel is selected (the switch Beta 更新), asked at each look; nil: no.
 	Beta func() bool
-	// Follow is the release of the Iridium this one follows (跟随升级: a Link's, as its hello last
-	// said), asked at each look; "" or nil: none (Auto).
-	Follow func() string
+	// Follow is the releases of the Iridiums this one updates with (同步更新: Links', as their hellos
+	// last said), asked at each look; none or nil: none (Auto).
+	Follow func() []string
 	// Schema is this binary's database schema version (store.Schema): a beta of another is never
 	// installed by itself (Auto), only offered; 0: none is.
 	Schema int
 	// GitHubAPI is the API's base; "" is https://api.github.com.
 	GitHubAPI string
-	Logf      func(string, ...any)
+	// GitHubWeb is GitHub's web base for rate-limit fallback; "" defaults to https://github.com
+	// when GitHubAPI is defaulted (disabled when GitHubAPI is overridden in tests unless set).
+	GitHubWeb string
+	// GitHubTokens returns non-guest GitHub tokens in priority order for GitHubAPI requests;
+	// never logged or sent to non-GitHubAPI hosts.
+	GitHubTokens func() []string
+	Logf         func(string, ...any)
 }
 
 type Updater struct {
 	o Options
 
-	applying sync.Mutex // one Apply at a time
-	mu       sync.Mutex
-	st       api.UpdateState
-	latest   *Manifest
-	staged   string // the path of a downloaded version not yet in place, "" for none
-	stagedV  string
-	auto     *Manifest // the beta Auto downloaded, to install once no one is at work
-	looked   time.Time // when Auto last looked
-	followed string    // the release followed (Options.Follow) as Auto last looked
+	applying  sync.Mutex // one Apply at a time
+	mu        sync.Mutex
+	st        api.UpdateState
+	latest    *Manifest
+	staged    string // the path of a downloaded version not yet in place, "" for none
+	stagedV   string
+	auto      *Manifest             // the beta Auto downloaded, to install once no one is at work
+	looked    time.Time             // when Auto last looked
+	followed  string                // the releases followed (Options.Follow) as Auto last looked, joined
+	etagCache map[string]cachedJSON // URL -> last ETag + raw JSON body
+	tokenCool map[[32]byte]time.Time
+	now       func() time.Time
 }
 
 func New(o Options) *Updater {
@@ -167,6 +175,9 @@ func New(o Options) *Updater {
 	}
 	if o.GitHubAPI == "" {
 		o.GitHubAPI = "https://api.github.com"
+		if o.GitHubWeb == "" {
+			o.GitHubWeb = "https://github.com"
+		}
 	}
 	return &Updater{o: o, st: api.UpdateState{Current: o.Current, Source: o.Source != "", Phase: "idle"}}
 }
@@ -284,24 +295,6 @@ func (u *Updater) manifest(ctx context.Context, pre bool) (Manifest, error) {
 	return m, nil
 }
 
-func (u *Updater) getJSON(ctx context.Context, url, accept string, v any) error {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
-	if err != nil {
-		return err
-	}
-	req.Header.Set("Accept", accept)
-	req.Header.Set("User-Agent", "iridium/"+u.o.Current)
-	resp, err := u.o.Client.Do(req)
-	if err != nil {
-		return err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return errors.New(resp.Status)
-	}
-	return json.NewDecoder(io.LimitReader(resp.Body, 4<<20)).Decode(v)
-}
-
 // GitHubRepo is the "owner/repo" a source names, if it is a GitHub repository.
 func GitHubRepo(source string) (string, bool) {
 	s := strings.TrimSpace(source)
@@ -340,10 +333,22 @@ type release struct {
 // binary (releaseNotes). The list is its first page, the newest 50: release.yml keeps 10 betas.
 func (u *Updater) githubManifest(ctx context.Context, repo string, beta bool) (Manifest, error) {
 	api := strings.TrimSuffix(u.o.GitHubAPI, "/") + "/repos/" + repo + "/releases"
+	webFallback := func(orig error) (Manifest, error) {
+		if !isRateLimited(orig) || u.o.GitHubWeb == "" {
+			return Manifest{}, orig
+		}
+		m, werr := u.githubWebManifest(ctx, repo, beta)
+		if werr != nil {
+			u.o.Logf("update: %v; web fallback failed: %v", orig, werr)
+			return Manifest{}, orig
+		}
+		u.o.Logf("update: %v; resolved %s via web fallback", orig, m.Version)
+		return m, nil
+	}
+	var latest release
 	if !beta {
-		var latest release
 		if err := u.getJSON(ctx, api+"/latest", "application/vnd.github+json", &latest); err != nil {
-			return Manifest{}, fmt.Errorf("github %s: latest release: %w", repo, err)
+			return webFallback(fmt.Errorf("github %s: latest release: %w", repo, err))
 		}
 		if !u.offers(latest.Tag, false) {
 			return u.fromRelease(ctx, repo, latest)
@@ -351,7 +356,11 @@ func (u *Updater) githubManifest(ctx context.Context, repo string, beta bool) (M
 	}
 	var rs []release
 	if err := u.getJSON(ctx, api+"?per_page=50", "application/vnd.github+json", &rs); err != nil {
-		return Manifest{}, fmt.Errorf("github %s: releases: %w", repo, err)
+		if !beta && latest.Tag != "" && isRateLimited(err) {
+			u.o.Logf("update: github %s releases rate-limited (%v); using latest release directly", repo, err)
+			return u.fromRelease(ctx, repo, latest)
+		}
+		return webFallback(fmt.Errorf("github %s: releases: %w", repo, err))
 	}
 	floor := StableFloor(u.o.Current, u.o.Base)
 	var since []release
@@ -478,14 +487,24 @@ func (u *Updater) Apply(ctx context.Context, force bool) (api.UpdateState, error
 		return u.State(), ErrBusy
 	}
 	defer u.applying.Unlock()
+	var m Manifest
 	if _, err := u.check(ctx, pre); err != nil {
-		return u.State(), err
-	}
-	u.mu.Lock()
-	m := *u.latest
-	u.mu.Unlock()
-	if m.Version == "" || !force && !u.offers(m.Version, pre) { // "": nothing past this binary's release yet
-		return u.State(), ErrUpToDate
+		u.mu.Lock()
+		cached := u.latest
+		u.mu.Unlock()
+		if cached == nil || cached.Version == "" || (!force && !u.offers(cached.Version, pre)) {
+			return u.State(), err
+		}
+		u.o.Logf("update: check failed (%v); installing cached %s", err, cached.Version)
+		u.set(func(s *api.UpdateState) { s.Error = "" })
+		m = *cached
+	} else {
+		u.mu.Lock()
+		m = *u.latest
+		u.mu.Unlock()
+		if m.Version == "" || !force && !u.offers(m.Version, pre) { // "": nothing past this binary's release yet
+			return u.State(), ErrUpToDate
+		}
 	}
 	return u.install(ctx, m, nil)
 }
@@ -516,7 +535,7 @@ func (u *Updater) install(ctx context.Context, m Manifest, before func(exe strin
 	// Restarting from here on: the binary on disk is the new one's while this process still runs
 	// the old (macOS: signing it again takes seconds); the runtime that took this server over
 	// waits for it to start again instead of stopping it as one of another version.
-	u.set(func(s *api.UpdateState) { s.Phase = "restarting" })
+	u.set(func(s *api.UpdateState) { s.Phase, s.Error = "restarting", "" })
 	// A new file renamed over the old, never written into it: the running binary keeps its inode
 	// (macOS kills a process whose signed binary changes under it).
 	if err := replace(bin, exe); err != nil {
@@ -548,14 +567,24 @@ func (u *Updater) Prepare(ctx context.Context) (string, error) {
 	}
 	defer u.applying.Unlock()
 	pre := u.beta()
+	var m Manifest
 	if _, err := u.check(ctx, pre); err != nil {
-		return "", err
-	}
-	u.mu.Lock()
-	m := *u.latest
-	u.mu.Unlock()
-	if !u.offers(m.Version, pre) {
-		return "", nil
+		u.mu.Lock()
+		cached := u.latest
+		u.mu.Unlock()
+		if cached == nil || cached.Version == "" || !u.offers(cached.Version, pre) {
+			return "", err
+		}
+		u.o.Logf("update: check failed (%v); staging cached %s", err, cached.Version)
+		u.set(func(s *api.UpdateState) { s.Error = "" })
+		m = *cached
+	} else {
+		u.mu.Lock()
+		m = *u.latest
+		u.mu.Unlock()
+		if !u.offers(m.Version, pre) {
+			return "", nil
+		}
 	}
 	if _, err := u.stage(ctx, m); err != nil {
 		return "", err
@@ -759,15 +788,23 @@ func (u *Updater) get(ctx context.Context, a Asset) (*http.Response, error) {
 				}
 				wait *= 2
 			}
-			req, err := http.NewRequestWithContext(ctx, http.MethodGet, w.url, nil)
-			if err != nil {
-				return nil, err
+			var (
+				resp *http.Response
+				err  error
+			)
+			if u.isGitHubAPI(w.url) {
+				resp, err = u.doGitHubAPI(ctx, w.url, w.accept, "")
+			} else {
+				req, rerr := http.NewRequestWithContext(ctx, http.MethodGet, w.url, nil)
+				if rerr != nil {
+					return nil, rerr
+				}
+				req.Header.Set("User-Agent", "iridium/"+u.o.Current)
+				if w.accept != "" {
+					req.Header.Set("Accept", w.accept)
+				}
+				resp, err = u.o.Client.Do(req)
 			}
-			req.Header.Set("User-Agent", "iridium/"+u.o.Current)
-			if w.accept != "" {
-				req.Header.Set("Accept", w.accept)
-			}
-			resp, err := u.o.Client.Do(req)
 			if err != nil {
 				if ctx.Err() != nil {
 					return nil, ctx.Err()

@@ -2,6 +2,7 @@
 // (gallery.tsx): from the messages (the log), not from what is drawn, as rows far back are drawn
 // late (lazyrows.tsx). What a tool's result gave the model, a picture not yet sent and the
 // composer's are not among them: each opens alone.
+import { codeParts } from "./codeparts";
 import type { FileRef } from "../api/types.gen";
 
 /** A picture to step to: full, the file itself (the key: as its Zoom opens it); under, what shows
@@ -26,7 +27,7 @@ export const LINK = new RegExp(`^ir:(${LINK_REF})$`);
 const PLACED = new RegExp(String.raw`!\[[^\]\n]*\]\(<?ir:(${LINK_REF})>?\)`, "g");
 export function placed(words: string): string[] {
   const out: string[] = [];
-  for (const [i, part] of words.split(/(```[\s\S]*?(?:```|$)|`[^`\n]*`)/).entries()) {
+  for (const [i, part] of codeParts(words).entries()) {
     if (i % 2) continue;
     for (const m of part.matchAll(PLACED)) out.push(m[1]!);
   }

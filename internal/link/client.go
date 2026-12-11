@@ -43,7 +43,8 @@ type Login struct {
 type Client interface {
 	// Of is the link to the Iridium that is app here (its app's ID): the link's ID.
 	Of(app string) (id string, ok bool)
-	// Online: link id's event stream is up.
+	// Online: link id's Iridium is reached: their connection is up (or, from one without it, the
+	// event stream).
 	Online(id string) bool
 	// Call makes Satori call method with body at link id's Iridium as login as, made there first
 	// (Register) where it is not yet or changed: B's answer, or its refusal (*satori.Error).
@@ -97,9 +98,17 @@ func (m *Manager) ByApp(app string) (Link, bool) {
 
 func (m *Manager) Online(id string) bool {
 	m.mu.Lock()
-	defer m.mu.Unlock()
 	st := m.status[id]
-	return st != nil && st.connected
+	app := ""
+	for _, l := range m.links {
+		if l.ID == id {
+			app = l.App
+		}
+	}
+	m.mu.Unlock()
+	// Their connection, the one way to tell (peer.go); before every Iridium has it, the event
+	// stream (dialed directly) too.
+	return app != "" && m.PeerUp(app) || st != nil && st.connected
 }
 
 func (m *Manager) OnEvent(f func(app string, ev satori.Event)) {
@@ -210,7 +219,7 @@ func validLogin(id string) bool {
 // satori calls B's Satori method as login of link l, body as it is: B's answer whole, or its
 // refusal as a *satori.Error; B not reached, ErrOffline.
 func (m *Manager) satori(ctx context.Context, l Link, login, method string, body []byte) (json.RawMessage, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, l.URL+"/v1/"+method, bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, l.addr()+"/v1/"+method, bytes.NewReader(body))
 	if err != nil {
 		return nil, err
 	}
@@ -264,7 +273,7 @@ func (m *Manager) Send(ctx context.Context, id string, as *Login, req *http.Requ
 	if req.URL.IsAbs() || req.URL.Host != "" || !strings.HasPrefix(path, "/") || strings.HasPrefix(path, "//") {
 		return nil, errors.New("not an address of B's own")
 	}
-	u, err := url.Parse(l.URL + path)
+	u, err := url.Parse(l.addr() + path)
 	if err != nil {
 		return nil, err
 	}

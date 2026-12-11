@@ -14,10 +14,10 @@ import { Copyable } from "./copyable";
 import { Dispatch, Sent as SentTo, TaskBack } from "./dispatched";
 import { handBack, toldOf } from "./dispatch";
 import { Children, createContext, forwardRef, memo, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
-import { givenTurn, iridiumLines, linkNicks } from "./channel/lib";
+import { givenTurn, iridiumLines, linkNicks, nickMarkdown } from "./channel/lib";
 import { sizeRows, type GivenRec } from "./given";
 import { reactionLine } from "./react";
-import { Nicks, NickWords, SeqRefs } from "./channel/nick";
+import { nickBy, Nicks, NickWords, SeqRefs } from "./channel/nick";
 import { Face as ChannelFace } from "./channel/face";
 import { CARD_POP } from "./channel/profilecard";
 import { Popover } from "@base-ui/react/popover";
@@ -628,18 +628,22 @@ const SYSTEM: Record<string, Parameters<typeof t>[0]> = { compact: "sys.compact"
  *  as what is written is, the same thing from its first words to its block; rise: its ref, for
  *  its coming in. */
 export type AsDraft = { live: boolean; rise?: (el: HTMLElement | null) => void };
-export const Assistant = memo(function Assistant({ b, session, draft }: { b: Block; session: string; draft?: AsDraft }) {
+export const Assistant = memo(function Assistant({ b, session, draft, plainNicks = false }: { b: Block; session: string; draft?: AsDraft; plainNicks?: boolean }) {
   const home = useHome().data;
   // The members of its channel it names (agents, people, apps: chat/channel/nick.tsx), links.
-  const names = useContext(Nicks)?.names;
+  const ch = useContext(Nicks);
   // A merged forward in them: its card under them (forwardcard.tsx).
   const fw = splitForwards(b.text ?? "");
-  const said = withoutFiles(withoutNameLines(fromSatori(fw.words)), new Set(b.files?.map((f) => f.path)), home);
+  const words = draft?.live ? b.text ?? "" : fw.words;
+  // A command's words link every name said (as it wakes them, internal/server scriptSay): its <at>s
+  // as written names, then linkNicks; an agent's only its <at>s, links here.
+  const md = fromSatori(words, ch ? (id) => nickBy(ch, id) : undefined, ch && !plainNicks ? nickMarkdown : undefined);
+  const said = draft?.live ? draftWords(md, true) : withoutFiles(withoutNameLines(md), new Set(b.files?.map((f) => f.path)), home);
   // The numbers it names, up to the newest the page has as it is drawn, its own at least (a
   // message names those before it: drawn before a newer came, it is not drawn again for it).
   const seqs = useContext(SeqRefs);
   const end = seqs ? Math.max(seqs.end, Number(b.at) || 0) : 0;
-  const text = names ? linkNicks(said, names, end) : said;
+  const text = ch ? linkNicks(said, plainNicks ? ch.names : [], end) : said;
   // A file link's file shows where the words put it; the rest (file lines) under them.
   // Those its forwards' messages carry are drawn in the forward.
   const inside = fw.forwards.length ? fwdFileRefs(fw.forwards) : undefined;
@@ -648,7 +652,7 @@ export const Assistant = memo(function Assistant({ b, session, draft }: { b: Blo
   return (
     <div data-at={b.at} ref={draft?.rise} className="flex min-w-0 flex-col items-start gap-2 pr-6">
       {draft ? (
-        <Streamed text={draft.live ? draftWords(fromSatori(b.text ?? ""), true) : text} live={draft.live} className="chat-body-text w-full" session={session} files={b.files ?? undefined} />
+        <Streamed text={text} live={draft.live} className="chat-body-text w-full" session={session} files={b.files ?? undefined} />
       ) : (
         text && <Markdown text={text} className="chat-body-text w-full" session={session} files={b.files ?? undefined} />
       )}

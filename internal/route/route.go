@@ -98,15 +98,6 @@ func (r *Router) Watch(n session.Notice) {
 	switch n.Kind {
 	case session.NoticeTurnStart:
 		r.mu.Lock()
-		if !slices.Contains(r.took[n.Session], n.Turn) {
-			switch {
-			case n.Input != "":
-				// The driver identified an input, even if its Taken notice was missed.
-				r.took[n.Session] = last(append(r.took[n.Session], n.Turn))
-			case n.Background:
-				r.holdOldLocked(n.Session, nil)
-			}
-		}
 		r.begun[n.Session] = last(append(r.begun[n.Session], n.Turn))
 		r.now[n.Session] = n.Turn
 		r.mu.Unlock()
@@ -219,8 +210,6 @@ func (r *Router) Add(c Call) (Call, error) {
 func (r *Router) Drop(c Call) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	delete(r.old, c.ID)
-	delete(r.idle, c.ID)
 	r.open[c.Session] = slices.DeleteFunc(r.open[c.Session], func(x Call) bool { return x.ID == c.ID })
 	if err := r.st.DropCall(c.ID); err != nil {
 		r.logf("route: call %d: %v", c.ID, err)
@@ -590,33 +579,28 @@ func (r *Router) HasOld(session string) bool {
 	return r.latestOldLocked(session) != nil
 }
 
-// HoldOld recovers the call whose turn ended while its background tasks were still running.
+// HoldOld: session's agent is at rest with tasks running, and its latest old call (Missed) is
+// held for those of them no held call waits for: the turn that took it ended as they ran, its
+// end missed (Ended). False: none such, or a turn began in this process (it closes the old ones).
 func (r *Router) HoldOld(session string, tasks []string) (Call, bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	return r.holdOldLocked(session, tasks)
-}
-
-func (r *Router) holdOldLocked(session string, tasks []string) (Call, bool) {
 	c := r.latestOldLocked(session)
 	if c == nil || len(r.begun[session]) != 0 {
 		return Call{}, false
 	}
 	free := slices.Clone(tasks)
 	for _, held := range r.open[session] {
-		if !held.Held {
-			continue
+		if held.Held {
+			free = slices.DeleteFunc(free, func(id string) bool { return slices.Contains(held.Tasks, id) })
 		}
-		// Without task IDs a report already has a destination. With IDs, only tasks
-		// not accounted for by a held call belong to the turn whose end was missed.
-		free = slices.DeleteFunc(free, func(id string) bool { return slices.Contains(held.Tasks, id) })
-		if len(free) == 0 {
-			return Call{}, false
-		}
+	}
+	if len(free) == 0 {
+		return Call{}, false
 	}
 	c.Held, c.Tasks = true, free
 	delete(r.old, c.ID)
-	r.idle[c.ID] = len(free) == 0
+	r.idle[c.ID] = false
 	r.save(*c)
 	return *c, true
 }

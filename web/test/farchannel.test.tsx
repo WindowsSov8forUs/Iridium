@@ -14,12 +14,15 @@ import { api, farPeopleOf, knowMe, setFarPeople, type ChannelMessage } from "../
 import type { App, ChannelMembers, Login, Session, SessionState } from "../src/api/types.gen";
 import { useFarAgents } from "../src/chat/channel/gate";
 import { msgOf, type AgentRow } from "../src/chat/channel/lib";
-import { nickBy, Nicks, type Named } from "../src/chat/channel/nick";
+import { nickBy, Nicks, NickWords, SeqRefs, type Named } from "../src/chat/channel/nick";
 import { GroupView } from "../src/chat/channel/page";
 import { grouped, ordered } from "../src/chat/channel/rows";
+import { ChannelCard } from "../src/chat/channel/channelcard";
 import { InviteBody } from "../src/chat/channel/top";
+import { Bar } from "../src/chat/chat";
 import { SessionFace } from "../src/chat/mention";
 import { lendWork, unlendWork, WorkKey } from "../src/chat/channel/workkey";
+import { Assistant } from "../src/chat/said";
 import { fromSatori } from "../src/chat/refs";
 import { t } from "../src/i18n";
 import { setCarried } from "../src/store";
@@ -94,7 +97,7 @@ describe("an <at id/> of a node's agent", () => {
 
   test("drawn in an agent's words in otae's channel: its nick, not its ID", async () => {
     const ren = { id: "otae/agent:r1", name: "Ren", is_bot: true, _data: { node: "otae", runs: "GPT", agent: "codex" } };
-    const cm: ChannelMessage = { id: "2", content: '<at id="otae/agent:k1"/> over to you', user: ren, created_at: 1_000_000, _data: { kind: "reply" } };
+    const cm: ChannelMessage = { id: "2", content: '@Kaede over to you, <at id="otae/agent:k1"/> <at name="Kaede"/> <at type="all"/> <at role="agent"/>', user: ren, created_at: 1_000_000, _data: { kind: "reply" } };
     const g = grouped(ordered([msgOf(cm)!], new Map(), []), () => false)[0]!;
     const named: Named = { agents: [], people: [kaede, row("otae/agent:r1", "Ren", { node: "otae" })], names: ["Kaede", "Ren"], card: () => null, channel: FAR };
     const box = await draw(
@@ -104,10 +107,32 @@ describe("an <at id/> of a node's agent", () => {
     );
     await act(async () => new Promise((r) => setTimeout(r, 20)));
     const said = box.querySelector('[data-seq="2"]')?.textContent ?? "";
-    expect(said).toContain("Kaede");
-    expect(said).toContain("over to you");
+    expect(said).toContain("@Kaede over to you");
+    expect(Array.from(box.querySelectorAll(".chat-body-text button"), (b) => b.textContent)).toEqual(["@Kaede", "@Kaede"]);
+    expect(box.querySelector(".chat-body-text .lucide-users")).not.toBeNull();
+    expect(box.querySelector(".chat-body-text .lucide-bot")).not.toBeNull();
     expect(said).not.toContain("otae/agent:k1");
   });
+});
+
+test("live agent words, script output and human messages use their own mention rules", async () => {
+  const named: Named = { agents: [row("home/agent:r1", "Rin")], people: [], names: ["Rin"], card: () => null };
+  const block = { at: "4", kind: "assistant" as const, text: '@Rin <at name="Rin"/> #3 owner/repo#123' };
+  const box = await draw(
+    <Nicks.Provider value={named}>
+      <SeqRefs.Provider value={{ end: 4, jump: () => {} }}>
+        <section><Assistant b={block} session={FAR} draft={{ live: true }} /></section>
+        <section><Assistant b={block} session={FAR} plainNicks /></section>
+        <section><NickWords text="@Rin" /></section>
+      </SeqRefs.Provider>
+    </Nicks.Provider>,
+  );
+  const [agent, script, human] = box.querySelectorAll("section");
+  const buttons = (el: Element) => Array.from(el.querySelectorAll("button, [role=button]"), (b) => b.textContent);
+  expect(buttons(agent!)).toEqual(["@Rin", "#3", "owner/repo#123"]);
+  expect(agent!.textContent).toContain("@Rin @Rin");
+  expect(buttons(script!)).toEqual(["@Rin", "@Rin", "#3", "owner/repo#123"]);
+  expect(buttons(human!)).toEqual(["@Rin"]);
 });
 
 describe("the work key of a node's channel", () => {
@@ -288,5 +313,30 @@ describe("SessionFace on a far channel (#885)", () => {
     const srcs = [...el2.querySelectorAll("img")].map((i) => i.getAttribute("src"));
     expect(srcs).toContain(a1);
     expect(srcs).toContain(a2);
+  });
+
+  test("Bar and ChannelCard pass remote agent avatar src for far channels (#924)", async () => {
+    const a1 = "/v1/internal/nodes/otae/avatar?src=%2Fv1%2Finternal%2Fchannels%2Fk1%2Favatar&v=1";
+    const a2 = "/v1/internal/nodes/otae/avatar?src=%2Fv1%2Finternal%2Fchannels%2Fk2%2Favatar&v=2";
+    const single = { id: FAR, node: "otae", agent: "", cwd: "", status: "idle", hosted: false, live: false, updatedAt: 1, channel: true, agents: [{ session: "k1", agent: "claude", avatar: a1 }] } as unknown as Session;
+    const multi = { ...single, agents: [{ session: "k1", agent: "claude", avatar: a1 }, { session: "k2", agent: "codex", avatar: a2 }] } as unknown as Session;
+    const bar1 = await draw(<Tooltip.Provider><Bar s={single} /></Tooltip.Provider>);
+    expect([...bar1.querySelectorAll("img")].map((i) => i.getAttribute("src"))).toContain(a1);
+    const bar2 = await draw(<Tooltip.Provider><Bar s={multi} /></Tooltip.Provider>);
+    const bar2Srcs = [...bar2.querySelectorAll("img")].map((i) => i.getAttribute("src"));
+    expect(bar2Srcs).toContain(a1);
+    expect(bar2Srcs).toContain(a2);
+
+    client.setQueryData(["members", FAR], {
+      ...MEMBERS,
+      members: [
+        { member: "otae/agent:k1", name: "Kaede", node: "otae", agent: "claude", avatar: a1 },
+        { member: "otae/agent:k2", name: "Ren", node: "otae", agent: "codex", avatar: a2 },
+      ],
+    });
+    const card = await draw(<ChannelCard id={FAR} agent={"" as never} done={() => {}} />);
+    const cardSrcs = [...card.querySelectorAll("img")].map((i) => i.getAttribute("src"));
+    expect(cardSrcs).toContain(a1);
+    expect(cardSrcs).toContain(a2);
   });
 });

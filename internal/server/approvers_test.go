@@ -342,3 +342,135 @@ func TestApproversFarClaudeAndLinkAgent(t *testing.T) {
 		}
 	}
 }
+
+// Regression for #931: a local socket agent whose turn origin has no person login (e.g. driven
+// for a Link with no LastLogin yet, or last/opener is an app without a login) woken by
+// dispatchApprovals (Own: true) must still pass POST /v1/meta and POST /v1/internal/button over
+// the local unix socket, while keeping the original cl in Self so permissions are never amplified.
+func TestApproversLocalSocketOwnTurn(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []string{"driven-no-login", "app-origin"} {
+		t.Run(tc, func(t *testing.T) {
+			t.Parallel()
+			l := start(t)
+			ch := l.create(200, "web", api.NewSession{Agent: api.AgentClaude, Cwd: atHost(l.work), Text: "hi"})
+			l.waitReply("web", ch, "ok: hi")
+			asker := l.agentOf(ch)
+
+			add := func(nick string) string {
+				var ms api.ChannelMembers
+				l.want(200, "web", "POST", "/v1/internal/channels/"+ch+"/members", api.NewMember{Agent: api.AgentClaude, Nick: nick}, &ms)
+				i := slices.IndexFunc(ms.Members, func(m api.ChannelMember) bool { return m.Nick == nick })
+				if i < 0 {
+					t.Fatalf("%s not found: %+v", nick, ms.Members)
+				}
+				return ms.Members[i].Session
+			}
+			reviewer := add("tetsu")
+			bystander := add("other")
+
+			// Wait for the async join greetings to settle before setting up the no-login origin.
+			for _, sid := range []string{reviewer, bystander} {
+				for end := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+					if injs, _ := l.s.st.Injections(sid, 10); len(injs) > 0 {
+						break
+					}
+					if time.Now().After(end) {
+						t.Fatalf("session %s never received join greeting", sid)
+					}
+				}
+			}
+
+			var tok api.Token
+			l.want(200, "socket", "POST", "/v1/internal/apps", api.NewApp{Name: "peer"}, &tok)
+			setNoLoginOrigin := func(sid string) {
+				l.s.turns.mu.Lock()
+				delete(l.s.turns.turn, sid)
+				delete(l.s.turns.last, sid)
+				l.s.turns.mu.Unlock()
+				l.s.keepOrigin(originKey(sid), nil)
+				if tc == "driven-no-login" {
+					if err := l.s.st.Keep(session.DrivenKey+sid, tok.App.ID+"/far-"+sid); err != nil {
+						t.Fatalf("keep driven: %v", err)
+					}
+				} else {
+					l.s.noteInput(sid, "", l.s.identity(tok.App.ID, "", "peer"))
+				}
+			}
+			setNoLoginOrigin(reviewer)
+			setNoLoginOrigin(bystander)
+
+			memAsker := ident.AgentOf(l.s.self, asker)
+			memRev := ident.AgentOf(l.s.self, reviewer)
+			l.want(200, "web", "PATCH", "/v1/internal/channels/"+ch+"/members/"+url.PathEscape(memAsker), api.MemberPatch{Approvers: &[]string{memRev}}, nil)
+
+			// Trigger a real permission ask so dispatchApprovals wakes reviewer via Own: true.
+			l.send("web", ch, api.Send{Text: "@claude please ASK"})
+			var ask api.Ask
+			for end := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+				var st api.SessionState
+				l.want(200, "web", "GET", "/v1/internal/sessions/"+asker, nil, &st)
+				for _, a := range st.Asks {
+					if a.Kind == "permission" {
+						ask = a
+						break
+					}
+				}
+				if ask.RequestID != "" {
+					break
+				}
+				if time.Now().After(end) {
+					t.Fatalf("no open permission ask: %+v", st.Asks)
+				}
+			}
+			cardID := session.AskCardID(asker, ask.RequestID)
+
+			// Wait until dispatchApprovals delivered the Own: true prompt to reviewer.
+			for end := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+				injs, _ := l.s.st.Injections(reviewer, 20)
+				if slices.ContainsFunc(injs, func(in store.Injection) bool { return strings.Contains(in.Record, cardID) }) {
+					break
+				}
+				if time.Now().After(end) {
+					t.Fatalf("reviewer never received approval prompt for %s", cardID)
+				}
+			}
+
+			// Exact path used by `ir api POST internal/button` over the local unix socket:
+			// POST /v1/meta, then POST /v1/internal/button with the returned Satori headers.
+			var metaRaw string
+			if code := l.do("agent-in:"+reviewer, "POST", "/v1/meta", map[string]any{}, &metaRaw); code != 200 {
+				t.Fatalf("POST /v1/meta over socket failed: %d %s", code, metaRaw)
+			}
+			// Permissions must remain strictly cl's own (never amplified by host speaker fallback):
+			// - undesignated bystander is still 403 on internal/button;
+			// - reviewer cannot choose always (403) or patch approvers (403).
+			if code := l.answer("agent-in:"+bystander, api.CardAnswer{Card: cardID, Option: session.OptionAllow}); code != 403 {
+				t.Fatalf("undesignated bystander must be 403, got %d", code)
+			}
+			if code := l.answer("agent-in:"+reviewer, api.CardAnswer{Card: cardID, Option: session.OptionAlways}); code != 403 {
+				t.Fatalf("reviewer always must be 403, got %d", code)
+			}
+			l.want(403, "agent-in:"+reviewer, "PATCH", "/v1/internal/channels/"+ch+"/members/"+url.PathEscape(memAsker), api.MemberPatch{Approvers: &[]string{memRev}}, nil)
+
+			// Escalate, then allow once: both succeed over the local unix socket and record audit.
+			if code := l.answer("agent-in:"+reviewer, api.CardAnswer{Card: cardID, Option: session.OptionEscalate, Message: "need check"}); code != 200 {
+				t.Fatalf("reviewer escalate over socket failed: %d", code)
+			}
+			if code := l.answer("agent-in:"+reviewer, api.CardAnswer{Card: cardID, Option: session.OptionAllow}); code != 200 {
+				t.Fatalf("reviewer allow over socket failed: %d", code)
+			}
+			for end := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+				if m, ok := l.s.ch.ByRef(ch, cardID); ok && m.D.Answer != nil {
+					if m.D.Answer.By != memRev || m.D.Answer.Name != "@tetsu" {
+						t.Fatalf("audit record: %+v", m.D.Answer)
+					}
+					break
+				}
+				if time.Now().After(end) {
+					t.Fatal("audit record not recorded")
+				}
+			}
+		})
+	}
+}

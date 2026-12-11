@@ -183,8 +183,9 @@ func (p peer) Choices(ctx context.Context, login string) (api.AgentChoices, erro
 	}
 	return api.AgentChoices{Models: []api.Model{{Value: "opus"}}, Efforts: []string{"high"}}, nil
 }
-func (p peer) From(_ string, c session.Call) string { return session.FromLogin("app", c.Who, "link") }
-func (p peer) Ir() string                           { return "l1" }
+func (p peer) PeerUsage(context.Context, UsageAsk) (api.Usage, error) { return api.Usage{}, nil }
+func (p peer) From(_ string, c session.Call) string                   { return session.FromLogin("app", c.Who, "link") }
+func (p peer) Ir() string                                             { return "l1" }
 func (p peer) Greeted(h Hello) error {
 	if p.greeted != nil {
 		p.greeted <- h

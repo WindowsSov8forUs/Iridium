@@ -325,3 +325,32 @@ func readPull(ctx context.Context, tok, owner, repo string, n int) (api.GitHubPu
 	return api.GitHubPull{Owner: owner, Repo: repo, Number: n, Title: g.Title, State: state, Author: g.User.Login, Avatar: g.User.Avatar, Head: g.Head.Ref, Base: g.Base.Ref,
 		Additions: g.Add, Deletions: g.Del, Files: g.Files, Comments: g.Comments + g.Reviews, Created: g.Created.UnixMilli(), Updated: g.Updated.UnixMilli(), URL: g.HTMLURL}, 0, nil
 }
+
+// UpdateGitHubTokens returns the bound GitHub tokens of this node's approved non-guest logins,
+// earliest bound first, for the updater's GitHub API calls. Guest logins are never included.
+func (s *Server) UpdateGitHubTokens() []string {
+	if s.st == nil {
+		return nil
+	}
+	all, err := s.st.GitHubs()
+	if err != nil {
+		return nil
+	}
+	var out []string
+	for _, g := range all {
+		app, login, ok := s.appLoginOf(g.Member)
+		if !ok || app != s.self || login == "" || s.guestLogin(login) {
+			continue
+		}
+		if gt := s.gate(); gt != nil {
+			info, ok := gt.Endpoint(login)
+			if !ok || info.Kind != gate.KindPanel {
+				continue
+			}
+		}
+		if _, tok, ok, err := s.st.GitHubToken(g.Member); ok && err == nil && tok != "" {
+			out = append(out, tok)
+		}
+	}
+	return out
+}

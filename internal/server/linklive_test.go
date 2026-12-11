@@ -1,6 +1,7 @@
 package server
 
 import (
+	"encoding/json"
 	"fmt"
 	"slices"
 	"strings"
@@ -99,6 +100,52 @@ func TestLinkRemoteLive(t *testing.T) {
 	// Counted once.
 	if u, ok := b.s.remoteUnread(node, here, mustSeq(t, seq)-1, nil); !ok || u.N != 1 || u.End != mustSeq(t, seq) {
 		t.Fatalf("unread: %+v %v", u, ok)
+	}
+}
+
+// A person at B can answer A's permission prompt directly from its first live event.
+func TestLinkRemoteLiveAsk(t *testing.T) {
+	t.Parallel()
+	b, a := start(t), start(t)
+	node, room, _ := remoteRoom(t, a, b)
+	here := node + "/" + room
+	a.want(200, "web", "POST", "/v1/internal/channels/"+room+"/members", api.NewMember{Agent: api.AgentClaude, Nick: "Mio"}, nil)
+	worker := a.agentOf(room)
+	page := follow(t, b, true)
+	b.wantSat(200, "web", "message.create", map[string]string{"channel_id": here, "content": "@Mio please ASK"}, nil)
+	for deadline := time.After(10 * time.Second); ; {
+		select {
+		case ev, ok := <-page:
+			if !ok {
+				t.Fatal("event stream closed")
+			}
+			if ev.Type != "message-created" || ev.Channel == nil || ev.Channel.ID != here || ev.Message == nil {
+				continue
+			}
+			data, _ := ev.Message.Data.(map[string]any)
+			if data["kind"] != "ask" {
+				continue
+			}
+			raw, err := json.Marshal(data["ask"])
+			if err != nil {
+				t.Fatal(err)
+			}
+			var ask api.Ask
+			if err := json.Unmarshal(raw, &ask); err != nil {
+				t.Fatal(err)
+			}
+			want := session.AskCardID(worker, ask.RequestID)
+			if ask.RequestID == "" || ask.Card == nil || ask.Card.ID != want || data["card"] != want {
+				t.Fatalf("forwarded ask: %+v, message card %v", ask, data["card"])
+			}
+			b.wantSat(200, "web", "internal/button", map[string]string{"channel_id": here, "id": ask.Card.ID, "option": session.OptionAllow}, nil)
+			if msg, ok := a.s.ch.ByRef(room, want); !ok || msg.D.Answer == nil || msg.D.Answer.Option != session.OptionAllow {
+				t.Fatalf("answer recorded at A: %+v", msg.D.Answer)
+			}
+			return
+		case <-deadline:
+			t.Fatal("no live ask in the remote channel")
+		}
 	}
 }
 

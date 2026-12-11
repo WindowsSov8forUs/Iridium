@@ -528,15 +528,24 @@ func (s *Server) inviteChannels(session string) []string {
 func (s *Server) nonGuestOnly(h http.HandlerFunc) http.HandlerFunc { return s.nonGuestOr(nil, h) }
 
 // nonGuestOr lets h through for one not a guest, or for a guest that ok says may (nil: none).
+// Another Iridium's, refused a channel of this one's: errNotShared, why.
 func (s *Server) nonGuestOr(ok func(c caller, r *http.Request) bool, h http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if c := callerOf(r); !s.nonGuest(c) && (ok == nil || !ok(c, r)) {
+			if s.isLinkCaller(c) && strings.HasPrefix(r.URL.Path, "/v1/internal/channels/") {
+				s.error(w, errNotShared)
+				return
+			}
 			s.error(w, errGuest)
 			return
 		}
 		h(w, r)
 	}
 }
+
+// errNotShared: another Iridium asked of a channel here its link does not share, or of none (the
+// same words: whether a channel not shared is there is not told; kumo #895, #900).
+var errNotShared = &access.Denied{Reason: "this channel is not shared with your Iridium's Link, or there is none"}
 
 // itselfOrLinked: c is the agent the request's path value param names (itself), or another
 // Iridium's and it names an agent of a channel its link shares (nonGuestAt): its card.

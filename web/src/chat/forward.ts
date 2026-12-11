@@ -2,6 +2,7 @@
 // keeps one as written; the page draws it as a card (forwardcard.tsx), pure here for tests. Each message of it: who said it, its words, and the
 // forwards inside it, opened level by level.
 import { parse, type El } from "../satori";
+import { fencedAt } from "./codeparts";
 import type { Msg } from "./channel/lib";
 import { agentID, scriptID } from "../who";
 
@@ -30,10 +31,8 @@ function endOf(text: string, from: number): number {
 
 /** Whether text's position at is in Markdown code (a fenced block, an inline span). */
 function inCode(text: string, at: number): boolean {
+  if (fencedAt(text)(at)) return true;
   const head = text.slice(0, at);
-  let fenced = false;
-  for (const line of head.split("\n")) if (/^\s*(```|~~~)/.test(line)) fenced = !fenced;
-  if (fenced) return true;
   return (head.slice(head.lastIndexOf("\n") + 1).match(/`/g)?.length ?? 0) % 2 === 1;
 }
 

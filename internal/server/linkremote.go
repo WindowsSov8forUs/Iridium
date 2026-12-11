@@ -775,6 +775,9 @@ func (s *Server) nodeApps() []string {
 
 // nodeOnline: Iridium app's link is up.
 func (s *Server) nodeOnline(app string) bool {
+	if s.links != nil && s.links.PeerUp(app) {
+		return true // their connection (docs/link.md "连接"), dialed by either side
+	}
 	id, ok := s.linkc.Of(app)
 	return ok && s.linkc.Online(id)
 }

@@ -393,7 +393,7 @@ func (s *Server) nodes(w http.ResponseWriter, r *http.Request) {
 		if !isNode(e) || guest {
 			continue
 		}
-		links = append(links, api.Node{ID: e.ID, Name: e.Name, Kind: nodeLink, Online: s.far.Remote(e.ID).Online(), Aliases: e.Aliases})
+		links = append(links, api.Node{ID: e.ID, Name: e.Name, Kind: nodeLink, Online: s.nodeOnline(e.ID), Aliases: e.Aliases})
 	}
 	slices.SortFunc(links, func(a, b api.Node) int { return strings.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name)) })
 	reply(w, http.StatusOK, append(out, links...))

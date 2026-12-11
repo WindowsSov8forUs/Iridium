@@ -150,6 +150,7 @@ func (s *Server) webHandler(mux http.Handler) http.Handler {
 		app = webui.Handler().Of(s.self)
 	}
 	core := s.gate().Wrap(s.withLocal(s.withLogin(s.withAgent(s.withSatori(webui.Gzip(mux))))))
+	s.peerCore.Store(&core)
 	return legacy(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		s.web().Handler(core, app).ServeHTTP(w, r)
 	}))

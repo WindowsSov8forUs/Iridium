@@ -126,6 +126,10 @@ func (b satoriBackend) irCaller(cl caller) (satori.Caller, bool) {
 		if o, ok := b.s.originOf(cl.session); ok && (o.App == gate.HostID || o.Login != "") {
 			id = o
 		}
+	} else if cl.session != "" && id.App != gate.HostID && id.Login == "" {
+		// Same fallback for a local socket agent in an Own/link turn with no person login:
+		// only the Satori speaker name falls back to the host; permissions stay cl's own (Self).
+		id = gate.HostIdentity
 	}
 	sc := satori.Caller{App: id.App, AppName: b.s.Tag(id.App), Login: id.Login, LoginName: id.Name, Only: true, Self: cl}
 	if cl.byAgent() && cl.session != "" {

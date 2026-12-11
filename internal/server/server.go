@@ -204,6 +204,9 @@ type Server struct {
 	stopList func()
 	// links: the server connections to other Iridiums (links.go, docs/link.md).
 	links *serverlink.Manager
+	// peerCore: the core as webHandler made it, which serves another Iridium's requests on its
+	// connection with this one (ServePeer).
+	peerCore atomic.Pointer[http.Handler]
 	// linkc: the links as remote channels use them (linkremote.go): another Iridium's Satori as
 	// this one's logins there, its events. s.links unless a test gives another.
 	linkc serverlink.Client
@@ -408,6 +411,8 @@ func (s *Server) Handler(local bool) http.Handler {
 	s.approvalRoutes(mux)
 	s.updateRoutes(mux)
 	s.settingsRoutes(mux)
+	s.peerRoutes(mux)
+	s.syncRoutes(mux)
 	s.sessionRoutes(mux)
 	s.channelRoutes(mux)  // channels.go
 	s.linkRoutes(mux)     // links.go

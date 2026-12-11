@@ -10,11 +10,11 @@ package update
 // binary alone: the database is the same), and the beta is refused (exe.refused) for good. Turned
 // off, the switch stops all of it at once and drops a beta downloaded (Discard).
 //
-// 跟随升级 (kumo, 2026-12-11; docs/link.md "跟随升级"): Auto installs the release another Iridium
-// runs (Options.Follow, its hello's), beta or not, with Beta 更新 off too, the same way: looked for
-// as soon as it changes, from this one's own source (its GitHub releases, by its tag), never from
-// that Iridium; only one published after this binary's own (a build from source, not published,
-// follows nothing), never one that touches the database.
+// 同步更新 (kumo, 2026-12-11; docs/link.md "同步更新"): Auto installs the newest of the releases the
+// Iridiums this one updates with run (Options.Follow, their hellos'), beta or not, with Beta 更新
+// off too, the same way: looked for as soon as one changes, from this one's own source (its GitHub
+// releases, by its tag), never from those Iridiums; only one published after this binary's own (a
+// build from source, not published, follows nothing), never one that touches the database.
 //
 // The desktop app downloads a beta as it does a release (Prepare) and keeps it for its next launch
 // (MarkNext, InstallNext).
@@ -58,7 +58,7 @@ func (u *Updater) Auto(ctx context.Context, idle func() time.Duration) {
 	}
 }
 
-// autoStep is one turn of Auto: off (neither Beta 更新 nor 跟随升级), drop what is downloaded; on,
+// autoStep is one turn of Auto: off (neither Beta 更新 nor 同步更新), drop what is downloaded; on,
 // look when it is time or the release followed changed, download a newer beta or the release
 // followed, and put one downloaded in place when no one is at work.
 func (u *Updater) autoStep(ctx context.Context, idle func() time.Duration) {
@@ -66,12 +66,12 @@ func (u *Updater) autoStep(ctx context.Context, idle func() time.Duration) {
 		return
 	}
 	follow := u.follow()
-	if !u.beta() && follow == "" {
+	if !u.beta() && len(follow) == 0 {
 		u.Discard()
 		return
 	}
 	u.mu.Lock()
-	due := time.Since(u.looked) >= AutoEvery || follow != u.followed
+	due := time.Since(u.looked) >= AutoEvery || strings.Join(follow, " ") != u.followed
 	u.mu.Unlock()
 	if due {
 		u.autoFetch(ctx, follow)
@@ -84,15 +84,15 @@ func (u *Updater) autoStep(ctx context.Context, idle func() time.Duration) {
 	}
 }
 
-// autoFetch downloads the release followed (follow, "" none) where it is newer than this binary,
-// else a beta (as Check with Beta on) newer, one never put back.
-func (u *Updater) autoFetch(ctx context.Context, follow string) {
+// autoFetch downloads the newest of the releases followed (follow) where it is newer than this
+// binary, else a beta (as Check with Beta on) newer, one never put back.
+func (u *Updater) autoFetch(ctx context.Context, follow []string) {
 	if !u.applying.TryLock() {
 		return
 	}
 	defer u.applying.Unlock()
 	u.mu.Lock()
-	u.looked, u.followed = time.Now(), follow
+	u.looked, u.followed = time.Now(), strings.Join(follow, " ")
 	u.mu.Unlock()
 	m, ok := u.followRelease(ctx, follow)
 	if !ok {
@@ -120,7 +120,7 @@ func (u *Updater) autoFetch(ctx context.Context, follow string) {
 	if _, err := u.stage(ctx, m); err != nil {
 		return
 	}
-	if !u.beta() && u.follow() == "" { // turned off meanwhile
+	if !u.beta() && len(u.follow()) == 0 { // turned off meanwhile
 		u.discard()
 		return
 	}
@@ -130,35 +130,52 @@ func (u *Updater) autoFetch(ctx context.Context, follow string) {
 	u.o.Logf("update: %s downloaded, installed once no one is at work", m.Version)
 }
 
-// follow is the release followed (Options.Follow), "" none.
-func (u *Updater) follow() string {
+// follow is the releases followed (Options.Follow).
+func (u *Updater) follow() []string {
 	if u.o.Follow == nil {
-		return ""
+		return nil
 	}
 	return u.o.Follow()
 }
 
-// followRelease is release v, the one followed, as a manifest, where it is one to install over
-// this binary: another than this one's, both published on the source's GitHub, v after this one.
-func (u *Updater) followRelease(ctx context.Context, v string) (Manifest, bool) {
+// followRelease is the newest of vs, the releases followed, as a manifest, where it is one to
+// install over this binary: published on the source's GitHub after this one's own, this one's
+// published too (a build from source follows nothing). None of them: false.
+func (u *Updater) followRelease(ctx context.Context, vs []string) (Manifest, bool) {
 	repo, ok := GitHubRepo(u.o.Source)
-	if v == "" || v == u.o.Current || !ok {
+	if len(vs) == 0 || !ok {
 		return Manifest{}, false
 	}
 	api := strings.TrimSuffix(u.o.GitHubAPI, "/") + "/repos/" + repo + "/releases/tags/"
-	var it, own release
-	if err := u.getJSON(ctx, api+url.PathEscape(v), "application/vnd.github+json", &it); err != nil {
+	var own release
+	if err := u.getJSON(ctx, api+url.PathEscape(u.o.Current), "application/vnd.github+json", &own); err != nil {
 		return Manifest{}, false
 	}
-	if err := u.getJSON(ctx, api+url.PathEscape(u.o.Current), "application/vnd.github+json", &own); err != nil || it.At <= own.At {
+	rs := []release{own}
+	var newest *release
+	for _, v := range vs {
+		if sameTag(v, u.o.Current) {
+			continue
+		}
+		var it release
+		if err := u.getJSON(ctx, api+url.PathEscape(v), "application/vnd.github+json", &it); err != nil || it.At <= own.At {
+			continue
+		}
+		rs = append(rs, it)
+		if newest == nil || it.At > newest.At {
+			newest = &rs[len(rs)-1]
+		}
+	}
+	if newest == nil {
 		return Manifest{}, false
 	}
+	it := *newest
 	m, err := u.fromRelease(ctx, repo, it)
 	if err != nil {
 		return Manifest{}, false
 	}
-	m.Patches, m.Base = u.patches(ctx, repo, []release{it, own}, it, m.Platforms[runtime.GOOS+"-"+runtime.GOARCH].Size)
-	u.o.Logf("update: following %s", v)
+	m.Patches, m.Base = u.patches(ctx, repo, rs, it, m.Platforms[runtime.GOOS+"-"+runtime.GOARCH].Size)
+	u.o.Logf("update: following %s", it.Tag)
 	return m, true
 }
 
@@ -171,7 +188,7 @@ func (u *Updater) autoInstall(ctx context.Context) {
 	u.mu.Lock()
 	m := u.auto
 	u.mu.Unlock()
-	if m == nil || !u.beta() && u.follow() == "" {
+	if m == nil || !u.beta() && len(u.follow()) == 0 {
 		return
 	}
 	at := time.Now()

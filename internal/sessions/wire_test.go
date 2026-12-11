@@ -92,7 +92,7 @@ func TestWSPingBetweenFrames(t *testing.T) {
 }
 
 // An Iridium refused as older (B's Attach: ErrPeerOld) is told B's hello first, its release
-// (跟随升级), then reads why as the connection closes: ErrHereOld, which its link dials again less
+// (同步更新), then reads why as the connection closes: ErrHereOld, which its link dials again less
 // often for (link's driveSessions).
 func TestWSRefusedOld(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

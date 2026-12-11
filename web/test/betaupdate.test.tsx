@@ -14,7 +14,7 @@ import { BetaSwitch } from "../src/system";
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 const me: Me = { id: "home/o1", name: "otae", app: "home", node: "home", login: "o1", web: true, guest: false, public: true, usedToday: 0 };
-let settings: Settings = { idleReap: "1h", quotaHidden: [], modes: {}, lang: "zh", beta: false, follow: "" };
+let settings: Settings = { idleReap: "1h", quotaHidden: [], modes: {}, lang: "zh", beta: false, sync: [] };
 const base = settings;
 let puts: unknown[] = [];
 const json = (v: unknown) => new Response(JSON.stringify(v), { status: 200, headers: { "content-type": "application/json" } });

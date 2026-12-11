@@ -118,4 +118,33 @@ describe("an agent's colour", () => {
     await draw(<AgentCard channel="otae/c1" a={kaede} may done={() => {}} />);
     expect(stroke("Kaede")).toBe("orange");
   });
+
+  test("a far: remote-driven session in this channel reads and updates its live session state", async () => {
+    const farDriven: AgentRow = { session: "f1", member: "home/agent:f1", agent: "claude", nick: "Naimao", name: "Claude Opus", status: "idle", on: [] };
+    client.setQueryData(["members", "c1"], { channel: "c1", joined: true, members: [{ member: "home/agent:f1", session: "f1", agent: "claude", nick: "Naimao", on: [] }] });
+    setCarried("session:f1", { id: "f1", agent: "claude", cwd: "/w", status: "idle", updatedAt: 1, color: "orange", asks: [], tasks: [], queue: [], end: 0, proc: 1, node: "otae" } as unknown as SessionState);
+
+    await draw(<AgentCard channel="c1" a={farDriven} may done={() => {}} />);
+    expect(stroke("Naimao")).toBe("orange");
+
+    // Menu dots patch session:f1 and clear/update the brush immediately even without a list row.
+    const box = await draw(<AgentFace channel="c1" a={farDriven} call={() => {}} record={() => {}} may size={28} />);
+    await menuOf(box, "Naimao");
+    const keys = [...dots()!.querySelectorAll<HTMLElement>("[role='menuitem']")];
+    expect(keys[1]!.getAttribute("aria-label")).toBe(t("color.off", { color: t("color.orange") }));
+    await act(async () => keys[1]!.click());
+    await settle();
+    expect(stroke("Naimao")).toBe("");
+  });
+
+  test("clearing a local session colour takes effect at once even while session:<id> still holds the old colour", async () => {
+    setCarried("session:s1", { id: "s1", agent: "claude", cwd: "/w", status: "idle", updatedAt: 1, color: "green", asks: [], tasks: [], queue: [], end: 0, proc: 1 } as unknown as SessionState);
+    const box = await draw(<AgentFace channel="c1" a={mio} call={() => {}} record={() => {}} may size={28} />);
+    await menuOf(box, "Mio");
+    const keys = [...dots()!.querySelectorAll<HTMLElement>("[role='menuitem']")];
+    await act(async () => keys[3]!.click());
+    await settle();
+    await draw(<AgentCard channel="c1" a={mio} may done={() => {}} />);
+    expect(stroke("Mio")).toBe("");
+  });
 });

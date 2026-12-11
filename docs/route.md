@@ -31,7 +31,7 @@
 - 边写边说：回合的第一段话在频道里开一条（`writing`），写完定稿；工具调用挂在这条上（`work`）。插话被 agent 收下（`user_recorded`）时这条在那一行收住，后面的开在插话下面。
 - 写完的一段：`stretch` 给它记录里的那一段（`from`–`to`），叫起记成说过；之后 `routeSaid`：已读位置挪过它自己的话，按点名递给别人，回合的最后一段（`final`）叫醒接收集里的。
 - 回合结束：`route.Ended` 关掉它收下的叫起（后台任务还在跑的留着，`held`），没说话的记一行（`silent`）。
-- 重启：开着的叫起从表里读回，输入已交出的算旧的；`missed` 从记录里找它最后说的话补说，再关掉。进程没了、什么也没说的（被重启打断），换成同一条消息的一次新叫起，叫醒它接着做（`inputs.md` 时机 5）。
+- 重启：开着的叫起从表里读回，输入已交出的算旧的；`missed` 从记录里找它最后说的话补说，再关掉。进程没了、什么也没说的（被重启打断），换成同一条消息的一次新叫起，叫醒它接着做（`inputs.md` 时机 5）。回合在重启期间结束、后台任务还在跑的：看到它空闲而任务在跑时（`SettleMissed`；别的 Iridium 跑的会话，那边说的每个状态，`ObserveState`），最近的旧叫起改成 `held` 等这些任务，同听到了回合结束；那回合最后的话补说，只读到状态的 `End`。别的 Iridium 跑的、启动后看时没连上的，等连上后那边说的第一个状态。
 - 在干什么（`Doing`）：读记录的尾巴，不再存。
 
 ## 接口
@@ -77,7 +77,7 @@ func (r *Router) WorkChannel(session string) (Call, bool)
 func (r *Router) Spoke(session, turn, channel string, to int64) (from *int64)
 func (r *Router) Ended(session, turn string, running []string, background bool) (over []Call, wait bool)
 func (r *Router) Close(session string, closes func(Call) bool) []Call
-// 还有 CloseOld、CloseAnswered、Lapsed、Sweep、Stale、Missed、Olds、Holds、Queued、Current、In、Open
+// 还有 CloseOld、CloseAnswered、Lapsed、Sweep、Stale、Missed、HasOld、HoldOld、Recovered、Olds、Holds、Queued、Current、In、Open
 
 // internal/session：叫起随输入一起交给会话
 type Call struct {
@@ -198,6 +198,7 @@ func (r *Relay) Deliver(ctx, d Delivery) (bool, error)        // route.Add → a
 func (r *Relay) Notice(n session.Notice)                      // 回来的路：route.Watch → 队列 → 写进频道
 func (r *Relay) Settled(wait time.Duration)
 func (r *Relay) Missed(ctx)                                   // 重启后补说、叫醒被打断的；之后等额度的接着等（WaitBacks）
+func (r *Relay) ObserveState(st api.SessionState)             // 看到的状态：空闲而任务在跑，旧叫起改成 held（见“重启”）
 func (r *Relay) GoOn(ch string, seq int64, by, name string) error
 func (r *Relay) EditGiven(ch string, seq int64, old string, text *string, may func(string) error) (int, error)
 func (r *Relay) Command(ch, text string, person bool) (to, cmd string, ok bool) // "@<叫它的> /compact"

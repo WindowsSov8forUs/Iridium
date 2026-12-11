@@ -25,6 +25,7 @@ import (
 	"github.com/kumoSleeping/iridium/internal/ident"
 	serverlink "github.com/kumoSleeping/iridium/internal/link"
 	"github.com/kumoSleeping/iridium/internal/place"
+	"github.com/kumoSleeping/iridium/internal/relay"
 	"github.com/kumoSleeping/iridium/internal/satori"
 	"github.com/kumoSleeping/iridium/internal/session"
 	"github.com/kumoSleeping/iridium/internal/sessions"
@@ -55,8 +56,9 @@ func pairLink(t *testing.T, a, b *live) *sessions.Remote {
 	for {
 		var apps api.Apps
 		b.want(200, "socket", "GET", "/v1/internal/apps", nil, &apps)
+		// A as an app at B: the one paired as east (B may have other Iridiums linked already).
 		for _, x := range apps.Apps {
-			if x.Type == "iridium" {
+			if x.Type == "iridium" && x.Name == "east" {
 				if rm := b.s.far.Remote(x.ID); rm.Online() {
 					return rm
 				}
@@ -962,6 +964,8 @@ func TestLinkJoinItself(t *testing.T) {
 // channel before a turn reporting the task arrives, without waiting for SettleMissed.
 func TestFarStateRecoversBackgroundCall(t *testing.T) {
 	t.Parallel()
+	// B's own sweep after it starts (relay.Missed) comes later than this.
+	sweep := time.Now().Add(relay.MissedAfter)
 	b, a := start(t), start(t)
 	rm := pairLink(t, a, b)
 	ch := b.create(200, "web", api.NewSession{Cwd: atHost(b.work)})
@@ -984,6 +988,7 @@ func TestFarStateRecoversBackgroundCall(t *testing.T) {
 		t.Fatal(err)
 	}
 	b.reopenCalls()
+	reopened := time.Now()
 	if err := rm.SetEffort(t.Context(), far, "high"); err != nil {
 		t.Fatal(err)
 	}
@@ -991,26 +996,12 @@ func TestFarStateRecoversBackgroundCall(t *testing.T) {
 	if got := b.waitHeld(far, 1); got != task {
 		t.Fatalf("held for %q, want %q", got, task)
 	}
-	notices := make(chan session.Notice, 1)
-	b.s.ss.Watch(func(n session.Notice) {
-		if n.Session == far && n.Kind == session.NoticeTurnStart {
-			select {
-			case notices <- n:
-			default:
-			}
-		}
-	})
+	if reopened.Before(sweep) && time.Now().After(sweep) {
+		t.Fatal("brought back by B's own sweep, not by the state A said")
+	}
 	b.stopTask(far, task)
 	b.waitSaid("web", ch, "report: "+task)
 	b.noCalls(far)
-	select {
-	case n := <-notices:
-		if n.Input != "" || !n.Background {
-			t.Errorf("report start over the link: %+v", n)
-		}
-	default:
-		t.Error("no report start over the link")
-	}
 	if n := b.count(ch, "prepare BGSTAY"); n != 1 {
 		t.Errorf("first reply posted %d times", n)
 	}

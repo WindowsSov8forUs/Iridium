@@ -29,7 +29,7 @@ import { useAhead } from "../prefetch";
 import { useQueryClient } from "@tanstack/react-query";
 import { EditBody } from "./channel/edit";
 import { closeEdit, useEditing } from "./channel/editing";
-import { Face, FaceStack } from "./channel/face";
+import { Face, FaceStack, type StackMember } from "./channel/face";
 import { isMulti } from "./channel/lib";
 import { ChannelPage } from "./channel/page";
 import { CARD_POP } from "./channel/profilecard";
@@ -111,14 +111,19 @@ function TranscriptView({ id, sheet = 0, onSheet, onMe, onSide, onBack, inbox }:
 
 /** The top bar: optional back button (TranscriptView), the channel/agent face, the name, members
  *  and more. */
-const Bar = memo(function Bar({ s, onSheet, onMe, onSide, onBack, recordOnly, inbox }: { s?: Session; onSheet?: () => void; onMe?: () => void; onSide?: () => void; onBack?: () => void; recordOnly?: boolean; inbox?: ReactNode }) {
+export const Bar = memo(function Bar({ s, onSheet, onMe, onSide, onBack, recordOnly, inbox }: { s?: Session; onSheet?: () => void; onMe?: () => void; onSide?: () => void; onBack?: () => void; recordOnly?: boolean; inbox?: ReactNode }) {
   const list = useList();
-  // A node's channel: its agents are sessions there, no faces of this Iridium's for them.
-  const of = s && !isFar(s.id) ? (list?.find((x) => x.id === s.id) ?? s) : undefined;
-  const stack = s && of && isMulti(of) ? of.agents!.map((a) => ({ id: a.session, nick: a.nick, agent: list?.find((x) => x.id === a.session)?.agent ?? a.agent ?? s.agent })) : undefined;
-  const oneRow = s && of?.agents?.length === 1 ? of.agents[0] : undefined;
-  const oneAgent = oneRow ? (list?.find((x) => x.id === oneRow.session)?.agent ?? oneRow.agent ?? s?.agent) : undefined;
-  const one = oneRow && oneAgent ? { id: oneRow.session, agent: oneAgent } : undefined;
+  const far = !!s && isFar(s.id);
+  // A node's channel: its agents' faces come from its row (ChannelAgent.avatar), never local list IDs.
+  const of = s ? (far ? s : (list?.find((x) => x.id === s.id) ?? s)) : undefined;
+  const faceOf = (a: NonNullable<Session["agents"]>[number]): StackMember & { nick?: string } => ({
+    id: a.session,
+    nick: a.nick,
+    agent: (far ? undefined : list?.find((x) => x.id === a.session)?.agent) ?? a.agent ?? s!.agent,
+    ...(far || a.avatar ? { src: a.avatar ?? "" } : {}),
+  });
+  const stack = s && of && isMulti(of) ? of.agents!.map(faceOf) : undefined;
+  const one = s && of?.agents?.length === 1 ? faceOf(of.agents[0]!) : undefined;
   const [renaming, setRenaming] = useState(false);
   const late = useRef(!s).current ? "g-fade" : "";
   const more = useRef<HTMLButtonElement>(null);
@@ -223,14 +228,14 @@ function EditAt({ id, anchor }: { id: string; anchor: React.RefObject<HTMLElemen
 
 /** The channel's face before the title, pressed: its card in a popover out of the face. Without
  *  a face of its own, its agents' (one's, or several stacked). */
-function FaceKey({ s, stack, one, className, ...rest }: { s: Session; stack?: { id: string; agent: Session["agent"] }[]; one?: { id: string; agent: Session["agent"] } } & ComponentProps<"button">) {
+export function FaceKey({ s, stack, one, className, ...rest }: { s: Session; stack?: StackMember[]; one?: StackMember } & ComponentProps<"button">) {
   const px = usePx("ui");
   const [open, setOpen] = useState(false);
   // Its card's profile asked ahead (idle, pointed at, pressed): the card whole as it opens.
   const qc = useQueryClient();
   const get = () => void qc.prefetchQuery({ ...profileQ(s.id), staleTime: 5_000 });
   useAhead(get, [s.id]);
-  const fallback = stack ? <FaceStack members={stack} size={px(18)} /> : one ? <Face id={one.id} agent={one.agent} size={px(18)} /> : undefined;
+  const fallback = stack ? <FaceStack members={stack} size={px(18)} /> : one ? <Face id={one.id} agent={one.agent} src={one.src} size={px(18)} /> : undefined;
   const face = <LogoLamp agent={one?.agent ?? s.agent} status={lampOf(s)} size={px(18)} mark={<Face key={s.id} id={s.id} agent={one?.agent ?? s.agent} size={px(18)} channel none={fallback} />} />;
   return (
     <Popover.Root open={open} onOpenChange={setOpen}>

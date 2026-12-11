@@ -42,7 +42,7 @@ func (m *Manager) driveSessions(ctx context.Context, id string) {
 		if !ok {
 			return
 		}
-		ws, _, err := websocket.Dial(ctx, wsURL(l.URL)+sessions.Path, &websocket.DialOptions{
+		ws, _, err := websocket.Dial(ctx, wsURL(l.addr())+sessions.Path, &websocket.DialOptions{
 			HTTPClient: m.hc, HTTPHeader: http.Header{"Authorization": {"Bearer " + l.Token}, revive.MachineHeader: {machineid.Hash()}}})
 		if err == nil {
 			ws.SetReadLimit(64 << 20)
@@ -79,6 +79,8 @@ func (m *Manager) driveSessions(ctx context.Context, id string) {
 		select {
 		case <-ctx.Done():
 		case <-time.After(wait):
+		case <-m.peerNext(): // their connection up: B is back
+			wait = time.Second / 2
 		}
 	}
 }

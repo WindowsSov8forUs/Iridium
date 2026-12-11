@@ -21,7 +21,7 @@ func (m *Manager) Forward(w http.ResponseWriter, r *http.Request, id, session st
 	if !ok {
 		return false
 	}
-	to, err := url.Parse(l.URL)
+	to, err := url.Parse(l.addr())
 	if err != nil || to.Host == "" {
 		return false
 	}

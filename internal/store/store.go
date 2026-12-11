@@ -1198,12 +1198,13 @@ type UsageDay struct {
 }
 
 // UsageOf narrows and groups UsageBy's rows. Keep: only the rows of the computers it keeps.
-// Sessions: only the rows of the sessions it keeps. Channel: only the turns for that channel.
-// ByChannel: the rows' keys (UsageDay.Day) are the channels the turns were for ("" not known),
-// not bucket's.
+// Sessions: only the rows of the sessions it keeps. Terminals: only the rows counted to the
+// terminals it keeps. Channel: only the turns for that channel. ByChannel: the rows' keys
+// (UsageDay.Day) are the channels the turns were for ("" not known), not bucket's.
 type UsageOf struct {
 	Keep      func(machine string) bool
 	Sessions  func(session string) bool
+	Terminals func(terminal string) bool
 	Channel   string
 	ByChannel bool
 }
@@ -1414,7 +1415,7 @@ func (s *Store) UsageBy(at int64, bucket func(time.Time) string, price Price, of
 	index := map[key]int{}
 	var out []UsageDay
 	for _, r := range usage {
-		if of.Keep != nil && !of.Keep(r.machine) || of.Sessions != nil && !of.Sessions(r.session) {
+		if of.Keep != nil && !of.Keep(r.machine) || of.Sessions != nil && !of.Sessions(r.session) || of.Terminals != nil && !of.Terminals(r.terminal) {
 			continue
 		}
 		k := r.key

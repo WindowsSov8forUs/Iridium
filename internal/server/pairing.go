@@ -244,15 +244,16 @@ func (s *Server) prunePairsLocked(now time.Time) {
 	}
 }
 
-// backOffer is the link back that answer a to pairing need nd makes: to the asker's address,
-// offering what the answer says (nothing: linked all the same, kumo 2026-12-05: two Iridiums
-// paired are linked both ways, whatever each offers). None (false) where the asker is no
-// Iridium or said no address.
+// backOffer is the link back that answer a to pairing need nd makes: to the asker's address, or
+// for one that said none, a link with none, which it dials in on (their connection, docs/link.md
+// "连接"; M3), offering what the answer says (nothing: linked all the same, kumo 2026-12-05: two
+// Iridiums paired are linked both ways, whatever each offers). None (false) where the asker is no
+// Iridium.
 func (s *Server) backOffer(nd api.Need, a api.NeedAnswer) (serverlink.Link, bool, error) {
-	if nd.Pair == nil || nd.Pair.Type != linkAppType || nd.Pair.Back == "" {
+	if nd.Pair == nil || nd.Pair.Type != linkAppType {
 		return serverlink.Link{}, false, nil
 	}
-	l, err := serverlink.Check(serverlink.NewLink{URL: nd.Pair.Back, Token: "-", Offered: a.Offered, Groups: a.Groups})
+	l, err := serverlink.CheckBack(serverlink.NewLink{Name: nd.Pair.Name, URL: nd.Pair.Back, Token: "-", Offered: a.Offered, Groups: a.Groups})
 	if err == nil {
 		err = s.checkOffers(l.Offered)
 	}
@@ -312,7 +313,7 @@ func (s *Server) pairBack(w http.ResponseWriter, r *http.Request) {
 		refuse(w, http.StatusUnprocessableEntity, "no_link_back", "no link back is owed this Iridium (or not any more)")
 		return
 	}
-	l, err := serverlink.Check(serverlink.NewLink{Name: info.Name, URL: b.url, Token: req.Token, Offered: b.offered, Groups: b.groups})
+	l, err := serverlink.CheckBack(serverlink.NewLink{Name: info.Name, URL: b.url, Token: req.Token, Offered: b.offered, Groups: b.groups})
 	if err != nil {
 		refuse(w, http.StatusBadRequest, "bad_request", err.Error())
 		return

@@ -447,24 +447,31 @@ func (r *Relay) Missed(ctx context.Context) {
 	r.WaitBacks()
 }
 
-// ObserveState restores the call before the next notice can route a report. Reading the
-// record goes on the answers queue: a link's reader must remain free to receive the reply.
+// ObserveState: session st.ID is as st says (SettleMissed; for one another Iridium runs, each
+// state it says). At rest with tasks running, its latest call kept from before this process is
+// held for them (route.Router.HoldOld), as its turn's end, missed, would have held it; its last
+// words of that turn, the record up to st.End, are said there. So before the turn that reports
+// a task begins. Settled as SettleMissed does at the first state it is online in since that
+// looked at it. Reading the record goes on the answers queue: a link's reader stays free.
+//
+// Held no sooner than the sweep (MissedAfter), for a session of this one's: a turn's end the
+// replay of its record reads tells nothing (a replayed end releases nothing), and no tasks
+// notice follows a turn's end, so one that ended its turn with tasks running is seen at rest
+// with them only by a state read once its record is replayed (the session's caught), which
+// nothing tells: the sweep is that read. A report turn begun before it closes the call.
 func (r *Relay) ObserveState(st api.SessionState) {
 	if st.Offline {
 		return
 	}
 	id := st.ID
 	_, settle := r.startup.LoadAndDelete(id)
-	if len(st.Asks) != 0 || st.Status == api.StatusRunning || st.Status == api.StatusCompacting ||
-		st.Status == api.StatusStarting || st.Status == api.StatusWaiting {
-		return // still in the same turn: its end settles the call
-	}
-	if !settle && (st.Status != api.StatusIdle || len(st.Tasks) == 0 || !r.route.HasOld(id)) {
+	// At work still, or waiting on an ask it raised: its turn goes on, its end closes the call.
+	if len(st.Asks) != 0 || busy(st.Status) {
 		return
 	}
 	running := taskIDs(st.Tasks)
 	var held route.Call
-	if st.Status == api.StatusIdle && len(running) != 0 {
+	if st.Status == api.StatusIdle {
 		held, _ = r.route.HoldOld(id, running)
 	}
 	if !settle && held.ID == 0 {
@@ -476,8 +483,7 @@ func (r *Relay) ObserveState(st api.SessionState) {
 		end = st.End
 	}
 	if held.ID != 0 {
-		// This turn's final words belong to its call alone, including when a previous
-		// call's held tasks also disappeared during restart.
+		// Its turn's last words are the held call's alone: the other old calls close.
 		over := r.route.CloseOld(id)
 		r.answers.add(id, func() {
 			r.recoverReply(held, end)
@@ -492,10 +498,10 @@ func (r *Relay) ObserveState(st api.SessionState) {
 	}
 }
 
+// SettleMissed settles each session with a call kept from before this process (ObserveState).
+// One another Iridium runs that is not connected: at the first state that one says.
 func (r *Relay) SettleMissed() {
 	for _, id := range r.route.Olds() {
-		// Register before fetching: a simultaneous reconnect may deliver the first online
-		// state. Its offline cache cannot tell whether the old call is finished.
 		r.startup.Store(id, true)
 		if st, err := r.ss.State(id); err == nil {
 			r.ObserveState(*st)
@@ -558,12 +564,8 @@ func (r *Relay) recoverReply(c route.Call, end int64) bool {
 	return true
 }
 
-// LastSaidSince is the last words session's agent wrote in its record from line from on, whole,
-// and how far the record goes now.
-func (r *Relay) LastSaidSince(session string, from int64) (text string, to int64, ok bool) {
-	return r.lastSaid(session, from, -1)
-}
-
+// lastSaid is the last words session's agent wrote in its record from line from on, whole, and
+// how far the record goes now; with end (not -1), before line end, and end.
 func (r *Relay) lastSaid(session string, from, end int64) (text string, to int64, ok bool) {
 	off := from
 	for end < 0 || off < end {

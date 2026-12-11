@@ -206,9 +206,6 @@ func (l localSessions) Usage(ctx context.Context, id string, ask sessions.UsageA
 	if !ok {
 		return api.Usage{}, session.ErrNotFound
 	}
-	if ask.Days < 1 || ask.Days > maxUsageDays || !slices.Contains([]string{"", "hour", "weekhour"}, ask.By) {
-		return api.Usage{}, fmt.Errorf("%w: days is 1 to %d, by hour or weekhour", session.ErrBadRequest, maxUsageDays)
-	}
 	s := l.s
 	var of store.UsageOf
 	whose, only := s.drivenFor(id), []string(nil)
@@ -218,7 +215,7 @@ func (l localSessions) Usage(ctx context.Context, id string, ask sessions.UsageA
 	}
 	if whose == "" {
 		of.Keep = func(m string) bool { return m == at.Computer }
-		return s.usageOf(ask.Days, ask.By, of)
+		return s.askedUsage(ask, of)
 	}
 	runFor := map[string]bool{}
 	of.Sessions = func(x string) bool {
@@ -229,7 +226,7 @@ func (l localSessions) Usage(ctx context.Context, id string, ask sessions.UsageA
 		}
 		return v
 	}
-	return s.usageOf(ask.Days, ask.By, of, only...)
+	return s.askedUsage(ask, of, only...)
 }
 
 // Rules, ClearRules: the manager's (its own take no context).

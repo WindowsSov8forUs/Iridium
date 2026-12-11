@@ -23,7 +23,7 @@ import { useQuery } from "./api/query";
 import { ChevronRight, CircleHelp, LoaderCircle, SquareTerminal, UserX, X } from "lucide-react";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent, type PointerEvent, type ReactNode } from "react";
 import { api, queryClient } from "./api/client";
-import { type Agent, type Me, SystemID, type Usage, type UsageRow } from "./api/types.gen";
+import { type Agent, type Apps, type Me, SystemID, type Usage, type UsageRow } from "./api/types.gen";
 import { hitRate } from "./chat/meters";
 import { t, useLang } from "./i18n";
 import { SystemMark } from "./me";
@@ -39,28 +39,40 @@ import { Pills } from "./pills";
 import { quotaQ, quotaRead, useQuota, useRefreshQuota } from "./quota";
 import { UsageQuota } from "./usagequota";
 import { WithNode } from "./nodebadge";
+import { NODE_TYPE, nodeIn } from "./node";
 
 export const dollars = (n: number) => (n >= 1000 ? `$${Math.round(n).toLocaleString("en-US")}` : n >= 100 ? `$${Math.round(n)}` : `$${n.toFixed(2)}`);
 
 /** 1: the last 24 hours, a bar an hour (the user, 2026-11-08); else a bar a day. */
 const RANGES = [1, 7, 30] as const;
 
+/** Everyone's usage here, where another Iridium is linked (#162): 本机使用, this node's own
+ *  wherever it ran (scope=used), or 本机 Agent, the turns run here (the server's default). */
+type UsageScope = "agents" | "used";
+const SCOPES: readonly UsageScope[] = ["used", "agents"];
+/** The scope the page draws: the one last chosen on this device (chosen), where the page is
+ *  everyone's here and a node is among the apps; else the turns run here. */
+const scopeOf = (at: UsageAt | undefined, apps: Apps | null | undefined, chosen: string | null): UsageScope =>
+  chosen === "used" && !at?.node && !at?.session && !!apps?.apps.some((a) => a.type === NODE_TYPE) ? "used" : "agents";
+
 /** The last days' usage. The last answer stays while another range loads. */
-export const usageQ = (days: number, at: UsageAt = {}) => ({ queryKey: ["usage", days, at.node ?? "", at.session ?? ""], staleTime: 30_000, ...keptQuery(`usage:${days}:${at.node ?? ""}${at.session ? `:${at.session}` : ""}`, () => api.usage(days, undefined, days === 1 ? "hour" : undefined, at.node, at.session)) });
-const useUsage = (days: number, at: UsageAt) => useQuery({ ...usageQ(days, at), placeholderData: keepPreviousData });
+export const usageQ = (days: number, at: UsageAt = {}, scope: UsageScope = "agents") => ({ queryKey: ["usage", days, at.node ?? "", at.session ?? "", scope], staleTime: 30_000, ...keptQuery(`usage:${days}:${at.node ?? ""}${at.session ? `:${at.session}` : ""}${scope === "used" ? ":used" : ""}`, () => api.usage(days, undefined, days === 1 ? "hour" : undefined, at.node, at.session, scope)) });
+const useUsage = (days: number, at: UsageAt, scope: UsageScope) => useQuery({ ...usageQ(days, at, scope), placeholderData: keepPreviousData });
 /** The range the page opens on, days. */
 const FIRST_RANGE = 7;
 /** What the page first draws, asked for ahead of it as a key to it is pointed at or pressed
  *  (docs/前端设计规范.md "弹窗、页面打开时就是完整的"): everyone's, as that key asks. */
 export const usageAhead = (at?: UsageAt) => {
-  void queryClient.prefetchQuery(usageQ(FIRST_RANGE, at));
-  // Everyone's here: its 额度 too, and the last hours' usage its 5 小时 windows are split by.
+  const scope = scopeOf(at, queryClient.getQueryData<Apps>(["apps"]), kept("usage.scope"));
+  void queryClient.prefetchQuery(usageQ(FIRST_RANGE, at, scope));
+  // Everyone's here: its 额度 too, and the usage here its 5 小时 and 7 天 windows are split by.
   if (at?.node || at?.session || !manages(queryClient.getQueryData<Me>(["me"]))) return;
   void queryClient.prefetchQuery(usageQ(1));
+  if (scope === "used") void queryClient.prefetchQuery(usageQ(7));
   void queryClient.prefetchQuery(quotaQ);
 };
 /** The last days' usage by weekday and hour: the heat map's. */
-const heatQ = (days: number, at: UsageAt = {}) => ({ queryKey: ["usage", days, at.node ?? "", at.session ?? "", "weekhour"], queryFn: () => api.usage(days, undefined, "weekhour", at.node, at.session), staleTime: 30_000 });
+const heatQ = (days: number, at: UsageAt, scope: UsageScope) => ({ queryKey: ["usage", days, at.node ?? "", at.session ?? "", "weekhour", scope], queryFn: () => api.usage(days, undefined, "weekhour", at.node, at.session, scope), staleTime: 30_000 });
 /** The name of where the usage was asked for (route.ts UsageAt): the Iridium the turns ran at,
  *  or the one the session runs at, as the apps name it; "" everyone's here. */
 export function usePlaceName(at: UsageAt): string {
@@ -365,7 +377,12 @@ export function UsagePage() {
   // another Iridium's (asked of it), its name by the title.
   const where = useUsageAt();
   const place = usePlaceName(where);
-  const q = useUsage(days, where);
+  const apps = useApps().data;
+  const [chosen, setScope] = useKept<UsageScope>("usage.scope", SCOPES, "agents");
+  const scope = scopeOf(where, apps, chosen);
+  // Two scopes to choose from: everyone's here, with another Iridium linked.
+  const scoped = scopeOf(where, apps, "used") === "used";
+  const q = useUsage(days, where, scope);
   // What came by an app, a source of its own (usagevia.ts).
   const u = useMemo(() => byVia(q.data), [q.data]);
   const m = MEASURES[metric];
@@ -373,19 +390,24 @@ export function UsagePage() {
   // all at once, the bars rising (the user, 2026-11-08: not half the old and half the new).
   const range = u ? (hourly(u.days[0] ?? "") ? 1 : u.days.length) : days;
   const heat = view === "heat" && range > 1;
-  const hq = useQuery({ ...heatQ(range, where), enabled: heat, placeholderData: keepPreviousData });
+  const hq = useQuery({ ...heatQ(range, where, scope), enabled: heat, placeholderData: keepPreviousData });
   const hu = useMemo(() => byVia(hq.data), [hq.data]);
-  // The other ranges asked for once this one is in: chosen, they are at hand.
+  // The other ranges, and this one in the other scope, asked for once this one is in: chosen,
+  // they are at hand.
   const qc = useQueryClient();
   const came = !!u;
   useEffect(() => {
     if (!came) return;
     const id = setTimeout(() => {
-      RANGES.forEach((n) => void qc.prefetchQuery(usageQ(n, where)));
-      if (view === "heat") RANGES.forEach((n) => n > 1 && void qc.prefetchQuery(heatQ(n, where)));
+      RANGES.forEach((n) => void qc.prefetchQuery(usageQ(n, where, scope)));
+      if (view === "heat") RANGES.forEach((n) => n > 1 && void qc.prefetchQuery(heatQ(n, where, scope)));
+      if (!scoped) return;
+      const other = scope === "used" ? "agents" : "used";
+      void qc.prefetchQuery(usageQ(days, where, other));
+      if (view === "heat" && days > 1) void qc.prefetchQuery(heatQ(days, where, other));
     }, 300);
     return () => clearTimeout(id);
-  }, [came, qc, view, where]);
+  }, [came, qc, view, where, scope, scoped, days]);
   const rows = useMemo(() => (u?.rows ?? []).filter((r) => !hidden.has(r.agent)), [u, hidden]);
   // The quota of this Iridium's accounts (everyone's here alone), each window's used part split by
   // who used it in its span: the last 24 hours by hour (5 小时), the last 7 days (7 天).
@@ -393,7 +415,7 @@ export function UsagePage() {
   const quota = quotaRead(useQuota());
   // Opened, each agent's quota read again (refreshQuota: once a minute at most), drawn meanwhile
   // as last read (docs/前端设计规范.md "额度在打开时读").
-  const refreshQuota = useRefreshQuota(useApps().data?.apps.find((a) => a.host)?.computer?.agents);
+  const refreshQuota = useRefreshQuota(apps?.apps.find((a) => a.host)?.computer?.agents);
   useEffect(() => void (here && refreshQuota()), [here]);
   const hourQ = useQuery({ ...usageQ(1), enabled: here && quota.length > 0 }).data;
   const weekQ = useQuery({ ...usageQ(7), enabled: here && quota.length > 0 }).data;
@@ -514,7 +536,24 @@ export function UsagePage() {
     </button>
   );
   const other = metric === "cost" ? t("usage.tokens", { n: tokens(totalOf(sum)) }) : sum.cost > 0 ? dollars(sum.cost) : "";
-  const figures = [other, t("usage.turns", { n: sum.turns }), hit && t("usage.hit", { n: hit })].filter(Boolean).join(" · ");
+  // Under 本机使用, the Iridiums linked here whose part is not in it (not connected, not
+  // answering), by name.
+  const missing = scope === "used" && u?.missing?.length ? t("usage.missing", { nodes: new Intl.ListFormat(document.documentElement.lang || undefined).format(u.missing.map((id) => nodeIn(id, apps?.apps).name)) }) : "";
+  const figures = [other, t("usage.turns", { n: sum.turns }), hit && t("usage.hit", { n: hit }), missing].filter(Boolean).join(" · ");
+  const scopes = scoped && (
+    <Glide
+      label={t("usage.scope")}
+      value={scope}
+      onChange={(v) => {
+        if (v === scope) return;
+        capture();
+        setOff(new Set());
+        setDay(null);
+        setScope(v);
+      }}
+      options={SCOPES.map((v) => ({ value: v, label: t(v === "used" ? "usage.usedHere" : "usage.hostedHere") }))}
+    />
+  );
   const metricPills = (
     <Pills
       label={t("usage.metric")}
@@ -624,10 +663,11 @@ export function UsagePage() {
           close key (kumo, 2026-12-06: a press beside the window shuts it): narrow, the line only
           for another computer's name, the turning mark on the choices' line. */}
       <Dialog.Title className="sr-only">{place ? `${t("usage.title")} · ${place}` : t("usage.title")}</Dialog.Title>
-      {(wide || place) && (
+      {(wide || place || scopes) && (
         <header className="flex h-12 shrink-0 items-center gap-1 px-3 pointer-coarse:h-13">
           {/* No title at its top left (kumo, 2026-11-27): the window says what it is; another
-              computer's, its name in its place. */}
+              computer's, its name in its place; with another Iridium linked, the scopes. */}
+          {scopes}
           <span className="min-w-0 flex-1 truncate text-sm text-ink-3">{place}</span>
           {wide && fetching}
           {wide && (
@@ -639,7 +679,7 @@ export function UsagePage() {
         </header>
       )}
       {!wide && (
-        <div className={cn("flex h-9 shrink-0 items-center gap-2 px-3", !place && "mt-3")}>
+        <div className={cn("flex h-9 shrink-0 items-center gap-2 px-3", !place && !scopes && "mt-3")}>
           <Ranges value={days} onChange={(n) => (capture(), setDays(n), setDay(null))} />
           <span className="flex min-w-0 flex-1 justify-center">{fetching}</span>
           <Harnesses on={(a) => !hidden.has(a)} onToggle={(a) => (capture(), toggleHarness(a))} onOnly={(a) => (capture(), onlyHarness(a))} />
@@ -678,7 +718,10 @@ export function UsagePage() {
                   )}
                 </div>
                 <div className="flex min-w-0 flex-col gap-2">
-                  <div className="flex h-7 items-center justify-end">{viewPills}</div>
+                  <div className="flex h-7 min-w-0 items-center justify-end gap-2">
+                    {missing && <span className="g-fade min-w-0 flex-1 truncate text-xs text-ink-3" title={missing}>{missing}</span>}
+                    {viewPills}
+                  </div>
                   {chart}
                 </div>
               </section>
@@ -793,23 +836,29 @@ function useHold(onTap: () => void, onHold: () => void) {
 /** Pressed keys: no text selected, no callout over the avatar. */
 const PRESS = "touch-manipulation select-none [-webkit-touch-callout:none]";
 
-/** The ranges as words, the one chosen in ink on a soft pill that glides to the next. */
+/** The ranges as words (Glide). */
 function Ranges({ value, onChange }: { value: number; onChange: (n: number) => void }) {
-  const at = Math.max(0, RANGES.indexOf(value as (typeof RANGES)[number]));
+  return <Glide label={t("usage.range")} value={value} onChange={onChange} options={RANGES.map((n) => ({ value: n, label: t("usage.days", { n }), name: rangeName(n) }))} />;
+}
+
+/** Words to choose one of (the ranges, the scopes), the one chosen in ink on a soft pill that
+ *  glides to the next, each as wide as the widest. */
+function Glide<T extends string | number>({ label, value, onChange, options }: { label: string; value: T; onChange: (v: T) => void; options: { value: T; label: string; name?: string }[] }) {
+  const at = Math.max(0, options.findIndex((o) => o.value === value));
   return (
-    <div role="radiogroup" aria-label={t("usage.range")} className="relative -ml-1 grid grid-cols-3">
-      <span aria-hidden className="absolute inset-y-0 left-0 w-1/3 rounded-full g-picked transition-transform duration-(--dur-3) ease-(--ease-out)" style={{ transform: `translateX(${at * 100}%)` }} />
-      {RANGES.map((n) => (
+    <div role="radiogroup" aria-label={label} className="relative -ml-1 grid shrink-0" style={{ gridTemplateColumns: `repeat(${options.length}, minmax(0, 1fr))` }}>
+      <span aria-hidden className="absolute inset-y-0 left-0 rounded-full g-picked transition-transform duration-(--dur-3) ease-(--ease-out)" style={{ width: `${100 / options.length}%`, transform: `translateX(${at * 100}%)` }} />
+      {options.map((o) => (
         <button
-          key={n}
+          key={o.value}
           type="button"
           role="radio"
-          aria-checked={n === value}
-          aria-label={rangeName(n)}
-          onClick={() => onChange(n)}
-          className={cn("g-press relative h-7 px-2.5 text-xs whitespace-nowrap tabular-nums transition-colors duration-(--dur-2) pointer-coarse:h-9", n === value ? "font-medium text-ink" : "text-ink-3 hover:text-ink")}
+          aria-checked={o.value === value}
+          aria-label={o.name}
+          onClick={() => onChange(o.value)}
+          className={cn("g-press relative h-7 px-2.5 text-xs whitespace-nowrap tabular-nums transition-colors duration-(--dur-2) pointer-coarse:h-9", o.value === value ? "font-medium text-ink" : "text-ink-3 hover:text-ink")}
         >
-          {t("usage.days", { n })}
+          {o.label}
         </button>
       ))}
     </div>

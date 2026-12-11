@@ -34,13 +34,14 @@ export function sessionTags(s: Session, full = true): Tags | undefined {
   return { value: s.color, set: (c) => void patchSessions(s.id, { color: c as Color }).catch((e) => toast(t("err.action"), { error: true, description: errText(e) })) };
 }
 
-/** An agent's colour: its session's tag as the list has it (a change drawn at once); a node's
- *  agent's as its node gave its state (none till then). A person, nothing, none. */
+/** An agent's colour: its session's tag as the list has it (a change drawn at once), or from its
+ *  live session state when the list has no row for it or the session runs on another node (a far:
+ *  session, a guest's view, or another Iridium's agent). A person, nothing, none. */
 export function useAgentColor(a: { session: string; member: string; node?: string; person?: boolean } | undefined): Color | undefined {
   const here = a && !a.person ? localSession(a) : undefined;
   const row = useListRow(here);
-  const st = useSession(a && !a.person && here === undefined && a.node && a.session ? recordID(a.session, a.node) : null);
-  return row?.color || st?.color || undefined;
+  const st = useSession(a && !a.person ? (here ?? (a.node && a.session ? recordID(a.session, a.node) : null)) : null);
+  return (row && !st?.node ? row.color : st?.color) || undefined;
 }
 
 /** A menu's foot: a hairline, then the six colour dots in a row. One press tags it and shuts the

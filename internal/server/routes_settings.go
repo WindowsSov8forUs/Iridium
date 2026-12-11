@@ -27,8 +27,11 @@ func (s *Server) settings() api.Settings {
 	t := s.m.Tuned()
 	s.cmu.Lock()
 	hidden := slices.Clone(s.cfg.QuotaHidden)
-	beta, follow := s.cfg.Update.Beta, s.cfg.Update.Follow
+	beta, sync := s.cfg.Update.Beta, slices.Clone(s.cfg.Update.Sync)
 	s.cmu.Unlock()
+	if sync == nil {
+		sync = []string{}
+	}
 	if hidden == nil {
 		hidden = []string{}
 	}
@@ -36,7 +39,7 @@ func (s *Server) settings() api.Settings {
 	if modes == nil {
 		modes = map[string]string{}
 	}
-	return api.Settings{IdleReap: shortDuration(t.IdleReap), QuotaHidden: hidden, Modes: modes, Lang: t.Lang, Beta: beta, Follow: follow}
+	return api.Settings{IdleReap: shortDuration(t.IdleReap), QuotaHidden: hidden, Modes: modes, Lang: t.Lang, Beta: beta, Sync: sync}
 }
 
 func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
@@ -56,12 +59,6 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 	if p.Lang != nil && *p.Lang != "zh" && *p.Lang != "en" {
 		fail(w, http.StatusBadRequest, `lang: "zh" or "en"`)
 		return
-	}
-	if p.Follow != nil && *p.Follow != "" {
-		if info, ok := s.gate().Endpoint(*p.Follow); !ok || info.Type != linkAppType {
-			fail(w, http.StatusBadRequest, "follow: no linked Iridium "+*p.Follow)
-			return
-		}
 	}
 	for a, mode := range p.Modes {
 		info, ok := agents.Get(api.Agent(a))
@@ -101,9 +98,6 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 		if p.Beta != nil {
 			c.Update.Beta = *p.Beta
 		}
-		if p.Follow != nil {
-			c.Update.Follow = *p.Follow
-		}
 	})
 	if err != nil {
 		s.error(w, err)
@@ -130,18 +124,6 @@ func (s *Server) Beta() bool {
 	s.cmu.Lock()
 	defer s.cmu.Unlock()
 	return s.cfg.Update.Beta
-}
-
-// Follow is the release of the Iridium this one follows (跟随升级, settings' follow): that app's,
-// as its hello last said (linkStand); "" none, or that app no Link's any more (its Link removed).
-func (s *Server) Follow() string {
-	s.cmu.Lock()
-	app := s.cfg.Update.Follow
-	s.cmu.Unlock()
-	if info, ok := s.gate().Endpoint(app); app == "" || !ok || info.Type != linkAppType {
-		return ""
-	}
-	return s.standOf(app).Version
 }
 
 // SaveConfig changes the config: in memory, the session manager's live values, and the file at

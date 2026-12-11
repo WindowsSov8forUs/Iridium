@@ -263,7 +263,7 @@ func serveOnce(cfgPath string) (code int, socks []handoff.Socket) {
 		return cli.RunAt(args, stdout, stderr, hc, cli.At{Machine: machine, Session: session, Cwd: cwd})
 	}
 	srv.Joins = joins{}
-	srv.Updater = newUpdater(cfg, h, srv.Beta, srv.Follow)
+	srv.Updater = newUpdater(cfg, h, srv.Beta, srv.Follow, srv.UpdateGitHubTokens)
 	h.Set("update", srv.Updater.State())
 	srv.Prices = pricing.Open(state)
 	srv.Discover, srv.FolderRoots = d, cfg.FolderRoots

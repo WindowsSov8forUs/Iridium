@@ -65,7 +65,7 @@ type Notice struct {
 	Ask        *api.Ask
 	RequestID  string
 	Status     api.Status
-	Background bool // start: a task-related turn without input; end: tasks still run
+	Background bool
 	// Before, After on NoticeUserRecorded: byte offsets [Before, After) of the user block in the
 	// session's transcript, used to bound the settled prior work and start the next carrier's work.
 	Before, After int64

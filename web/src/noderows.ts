@@ -52,7 +52,8 @@ export function useNodeRows(): NodeRows {
   // Read by nodeRowsAhead and readSoon alone, not as the page first draws: kept from before till then.
   const q = useQuery({ ...nodeRowsQ, enabled: false });
   const apps = useApps().data?.apps;
-  // A node gone or back: its rows read again (offline, as last known, or as they are now).
+  // A node gone or back: its rows read again at once (offline, as last known, or as they are now;
+  // #953: 已断开 stayed a while after it was back).
   const nodes = (apps ?? [])
     .filter((a) => a.type === NODE_TYPE)
     .map((a) => `${a.id}:${a.online ? 1 : 0}`)
@@ -63,7 +64,7 @@ export function useNodeRows(): NodeRows {
   useEffect(() => {
     const was = nodesWere;
     nodesWere = nodes;
-    if (full && was !== undefined && was !== nodes) readSoon();
+    if (full && was !== undefined && was !== nodes) readSoon(0);
   }, [full, nodes]);
   useEffect(() => {
     if (!full) return;

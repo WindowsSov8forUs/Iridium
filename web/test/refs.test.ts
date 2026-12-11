@@ -1,6 +1,6 @@
 // "#n" in a channel's words, a key to message n (lib.ts refSpans).
 import { describe, expect, test } from "vitest";
-import { linkNicks, prSpans, refSpans, seqOfURL } from "../src/chat/channel/lib";
+import { linkNicks, nickSpans, prSpans, refSpans, seqOfURL } from "../src/chat/channel/lib";
 import { pullOfURL } from "../src/chat/pull";
 
 const seqs = (text: string, end = 500) => refSpans(text, end).map((s) => s.seq);
@@ -41,5 +41,17 @@ describe("in the words", () => {
     expect(pullOfURL("https://github.com/kumoSleeping/../pull/1")).toBeUndefined();
     expect(pullOfURL("https://github.com/-x/y/pull/1")).toBeUndefined();
     expect(prSpans("a/..#1 a/b.git#2")).toEqual([]);
+  });
+});
+
+// Code is told one way (chat/codeparts.ts): a fence ends at one of its own mark, at least as
+// long; a line of ``` in a ~~~ fence, or a ``` fence in a ```` one, is code still.
+describe("fenced the one way", () => {
+  const nested = "~~~\n```\n#1 @Rin a/b#2\n~~~\n````md\n```\n#1 @Rin a/b#2\n```\n````\nafter #1 @Rin a/b#2";
+  const tail = nested.lastIndexOf("after");
+  test("nothing in the fences, what is after them", () => {
+    expect(refSpans(nested, 9).map((s) => s.from >= tail)).toEqual([true]);
+    expect(prSpans(nested).map((s) => s.from >= tail)).toEqual([true]);
+    expect(nickSpans(nested, ["Rin"]).map((s) => s.from >= tail)).toEqual([true]);
   });
 });

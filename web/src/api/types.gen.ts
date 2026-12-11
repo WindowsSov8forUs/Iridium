@@ -348,9 +348,10 @@ export interface Ask {
    */
   pattern?: string;
   /**
-   * Card: the ask as the confirmation panel and plugins show it.
+   * Card: the ask as the confirmation panel and plugins show it; given with every ask given out
+   * (session.CardOf), its id the one answers name (the page never makes one).
    */
-  card?: Card;
+  card: Card;
   /**
    * For: of a session another Iridium runs for this one, whose turn raised it, as this one
    * named its caller (session.Call's Who; docs/link.md "会话接口"); "" none of this one's.
@@ -3313,11 +3314,16 @@ export interface Settings {
    */
   beta: boolean;
   /**
-   * Follow: 跟随升级, the app of a linked Iridium (a Link's) whose release this one installs by
-   * itself as it changes, Beta 更新 off too (config update.follow; docs/link.md "跟随升级"); ""
-   * none. One at most.
+   * Sync: 同步更新, the linked Iridiums (their apps here) this one updates with, both ways (config
+   * update.sync; docs/link.md "同步更新"); set by PUT internal/apps/{id}/sync, never here.
    */
-  follow: string;
+  sync: string[];
+}
+/**
+ * SyncSet is PUT /v1/internal/apps/{id}/sync: 同步更新 with that Iridium on or off, on both sides.
+ */
+export interface SyncSet {
+  on: boolean;
 }
 /**
  * SettingsPatch changes what it gives and nothing else. A mode "" goes back to the agent's own.
@@ -3328,7 +3334,6 @@ export interface SettingsPatch {
   modes?: { [key: string]: string};
   lang?: string;
   beta?: boolean;
-  follow?: string;
 }
 
 //////////
@@ -3594,6 +3599,11 @@ export interface Usage {
    * Channels: by=channel, the rows' channels' names (title, else nick), by ID; one deleted is not there.
    */
   channels?: { [key: string]: string};
+  /**
+   * Missing: scope=used, the Iridiums linked here whose part is not in it (not connected, or
+   * not answering in time), by their IDs, named in Terminals.
+   */
+  missing?: string[];
 }
 /**
  * UsageRow is one day's use by one terminal of one agent's model. Turns counts each turn once per

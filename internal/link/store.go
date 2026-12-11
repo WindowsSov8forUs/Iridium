@@ -99,9 +99,15 @@ func bad(format string, a ...any) error {
 
 // Check makes n a Link: its address cleaned, its name (none: B's host), a new ID. The offers'
 // roles and agents are the caller's to check (it knows what this Iridium has).
-func Check(n NewLink) (Link, error) {
+func Check(n NewLink) (Link, error) { return check(n, false) }
+
+// CheckBack is Check of a link back to an Iridium that paired here: one with no address of its
+// own (its pairing said none) has none, and dials in (their connection, peer.go; addr).
+func CheckBack(n NewLink) (Link, error) { return check(n, strings.TrimSpace(n.URL) == "") }
+
+func check(n NewLink, dialsIn bool) (Link, error) {
 	u, err := url.Parse(strings.TrimSpace(n.URL))
-	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.RawQuery != "" || u.User != nil {
+	if !dialsIn && (err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.RawQuery != "" || u.User != nil) {
 		return Link{}, bad("url: B's address, https://host[:port]")
 	}
 	u.Path = strings.TrimRight(u.Path, "/")
@@ -135,6 +141,19 @@ func Check(n NewLink) (Link, error) {
 		return Link{}, err
 	}
 	return Link{ID: newID(), Name: name, Named: named, URL: u.String(), Token: tok, As: strings.TrimSpace(n.As), Offered: offered, Groups: groups}, nil
+}
+
+// peerHost is the host a link with no address is asked at (addr): one that never resolves
+// (.invalid), so that it is reached on their connection alone.
+const peerHost = ".peer.invalid"
+
+// addr is where l's Iridium is asked: its address, or for one that dials in (none),
+// http://<its app here>.peer.invalid, which transport takes to their connection.
+func (l Link) addr() string {
+	if l.URL != "" {
+		return l.URL
+	}
+	return "http://" + l.App + peerHost
 }
 
 // CheckGroups are folder groups gs as a link keeps them: each once, in order. Whether each is

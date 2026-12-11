@@ -50,7 +50,7 @@ type accessRow struct {
 	own bool
 	// nf: a 404 is the route's own (no such avatar, role, face…), past the guards: ok.
 	nf bool
-	// id: what an app's {id} is ($KUMO a login there; else none there).
+	// id: what an app's {id} is ($KUMO a login there; $PEER the linked Iridium; else none there).
 	id string
 	// agents: of a channel's route, guests that may also ask of an agent of A (its
 	// whole session id), never of B's; they ask of both.
@@ -94,6 +94,7 @@ var accessTable = map[string]accessRow{
 	"POST internal/channels/{id}/archived/{member}":  {who: "HTBL"},                                 // none archived: a 422 of its own; an agent's ir brings none back
 	"PUT internal/channels/{id}/people":              {who: "HTL", body: `{"people":["*","$BOT"]}`}, // another Iridium's person in a channel its link shares: one not a guest (rule one); A's people kept (P is among them)
 	"GET internal/link/sessions":                     {who: "L"},                                    // another Iridium's own TOKEN only
+	"GET internal/link/peer":                         {who: "L"},                                    // another Iridium's own TOKEN only
 	"GET internal/channels/{id}/avatar":              {who: "HTBAPL", nf: true, agents: "BAPL"},     // an agent of A: its face
 	"PUT internal/channels/{id}/avatar":              {who: "HTBAL"},
 	"DELETE internal/channels/{id}/avatar":           {who: "HTBAL"},
@@ -235,6 +236,7 @@ var accessTable = map[string]accessRow{
 	"PUT internal/apps/{id}/device":                   {who: "HT", body: `{"device":"phone"}`, id: "$KUMO"},
 	"PUT internal/apps/{id}/users":                    {who: "HT", body: `{"users":[]}`},
 	"PUT internal/apps/{id}/owner":                    {who: "HT", body: `{"clear":true}`},
+	"PUT internal/apps/{id}/sync":                     {who: "HT", body: `{"on":false}`, id: "$PEER"}, // 同步更新: a person not a guest; the other Iridium itself (its TOKEN) is no caller here
 	"PUT internal/apps/{app}/logins/{login}/guest":    {who: "HT", body: `{"guest":false}`},
 	"POST internal/apps":                              {who: "HTA", body: `{"name":""}`}, // an agent: a need
 	"POST internal/apps/{id}/token":                   {who: "HTA"},
@@ -616,6 +618,8 @@ func (w *accessWorld) fill(k byte, method, p string, t target, r accessRow) stri
 				return "0"
 			case strings.HasPrefix(p, "internal/apps/") && r.id == "$KUMO":
 				return w.kumo
+			case r.id == "$PEER":
+				return w.peer.App.ID
 			}
 			return "nosuch"
 		case "{member}":

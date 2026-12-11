@@ -16,10 +16,14 @@ type Settings struct {
 	// Beta: Beta 更新, betas (b.1a2b3c4) offered as updates too, wherever the update is looked
 	// for (config update.beta; kumo, 2026-12-09). Off: stable releases only.
 	Beta bool `json:"beta"`
-	// Follow: 跟随升级, the app of a linked Iridium (a Link's) whose release this one installs by
-	// itself as it changes, Beta 更新 off too (config update.follow; docs/link.md "跟随升级"); ""
-	// none. One at most.
-	Follow string `json:"follow"`
+	// Sync: 同步更新, the linked Iridiums (their apps here) this one updates with, both ways (config
+	// update.sync; docs/link.md "同步更新"); set by PUT internal/apps/{id}/sync, never here.
+	Sync []string `json:"sync"`
+}
+
+// SyncSet is PUT /v1/internal/apps/{id}/sync: 同步更新 with that Iridium on or off, on both sides.
+type SyncSet struct {
+	On bool `json:"on"`
 }
 
 // SettingsPatch changes what it gives and nothing else. A mode "" goes back to the agent's own.
@@ -29,5 +33,4 @@ type SettingsPatch struct {
 	Modes       map[string]string `json:"modes,omitempty"`
 	Lang        *string           `json:"lang,omitempty"`
 	Beta        *bool             `json:"beta,omitempty"`
-	Follow      *string           `json:"follow,omitempty"`
 }

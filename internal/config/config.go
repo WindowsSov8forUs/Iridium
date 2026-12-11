@@ -82,9 +82,10 @@ type Update struct {
 	// Beta: betas (b.1a2b3c4, GitHub prereleases) are offered too, everywhere the update is
 	// looked for (settings › Iridium, Beta 更新; kumo, 2026-12-09). Off: stable releases only.
 	Beta bool `json:"beta,omitempty"`
-	// Follow: 跟随升级 (kumo, 2026-12-11), the app of a linked Iridium whose release this one
-	// installs by itself as it changes (package update, Options.Follow); "" none.
-	Follow string `json:"follow,omitempty"`
+	// Sync: 同步更新 (kumo, 2026-12-11), the linked Iridiums (their apps here, node IDs) this one
+	// updates with, both ways: each installs by itself the newer release the other runs (package
+	// update, Options.Follow; docs/link.md "同步更新"). Set on both sides at once.
+	Sync []string `json:"sync,omitempty"`
 }
 
 // legacy are fields an older file may still have that are no longer read, as dotted paths:
@@ -93,10 +94,11 @@ type Update struct {
 // pairClosed (0.2: pairing opens for a while, docs/next/decisions.md) and chatDir (0.2: the
 // plugins' chat layer is gone); enterInTurn (2026-11-19: words sent while a turn runs always
 // join it); crashResume and quotaResume (2026-11-24: nothing is continued by itself); pairing
-// (kumo, 2026-12-02: pairing is always open, no switch). One is
+// (kumo, 2026-12-02: pairing is always open, no switch); update.follow (2026-12-11: one way, set
+// on one side; 同步更新, update.sync, is both ways, so none is taken over). One is
 // dropped before decoding only once Config has no field by its name, so it is listed ahead of its
 // removal; any other unknown field is still an error.
-var legacy = []string{"pairClosed", "chatDir", "update.manual", "update.every", "push", "enterInTurn", "crashResume", "quotaResume", "pairing"}
+var legacy = []string{"pairClosed", "chatDir", "update.manual", "update.every", "push", "enterInTurn", "crashResume", "quotaResume", "pairing", "update.follow"}
 
 // Source is where to look for new versions, "" for nowhere.
 func (u Update) Source(fallback string) string {
