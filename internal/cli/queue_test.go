@@ -1,7 +1,9 @@
 package cli
 
 import (
+	"bytes"
 	"io"
+	"net/http"
 	"strings"
 	"testing"
 )
@@ -96,5 +98,29 @@ func TestSendJoinsTurn(t *testing.T) {
 	}
 	if r := ir("api", "message.list", "channel_id="+ch); strings.Contains(r.out, "@"+nick+" /compact") {
 		t.Errorf("the command was said in the channel: %+v", r)
+	}
+}
+
+// A linked channel may be known only to the node serving message.create. Sending without
+// --wait needs only its receipt, including any messages the caller has not read yet.
+func TestSendChannelWithoutLookup(t *testing.T) {
+	var out, errs bytes.Buffer
+	hc := &http.Client{Transport: roundTrip(func(r *http.Request) (*http.Response, error) {
+		var body string
+		status := http.StatusOK
+		switch r.Method + " " + r.URL.Path {
+		case "POST /v1/meta":
+			body = `{"logins":[{"platform":"ir","user":{"id":"speaker"}}]}`
+		case "POST /v1/message.create":
+			body = `[{"_data":{"said":true,"unseen":"previous message"}}]`
+		default:
+			t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
+			status, body = http.StatusUnprocessableEntity, `{"code":"no_such_session"}`
+		}
+		return &http.Response{StatusCode: status, Body: io.NopCloser(strings.NewReader(body)), Header: http.Header{}}, nil
+	})}
+	code := RunAt([]string{"api", "message.create", "channel_id=1234abcd", "content=hello"}, &out, &errs, hc, At{Session: "agent"})
+	if code != 0 || out.String() != "previous message\n" || errs.Len() != 0 {
+		t.Fatalf("send: %d, stdout %q, stderr %q", code, out.String(), errs.String())
 	}
 }

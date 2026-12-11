@@ -24,6 +24,7 @@ import (
 	"github.com/kumoSleeping/iridium/internal/discover"
 	"github.com/kumoSleeping/iridium/internal/ident"
 	serverlink "github.com/kumoSleeping/iridium/internal/link"
+	"github.com/kumoSleeping/iridium/internal/place"
 	"github.com/kumoSleeping/iridium/internal/satori"
 	"github.com/kumoSleeping/iridium/internal/session"
 	"github.com/kumoSleeping/iridium/internal/sessions"
@@ -640,6 +641,47 @@ func TestFarAgentIr(t *testing.T) {
 	}
 	if code := b.doWith(tok, "POST", "/v1/message.create", map[string]any{"channel_id": ch, "content": "forged"}, nil, hdr); code == 200 {
 		t.Fatal("A spoke as B's own agent")
+	}
+}
+
+// In a turn called at B, A's agent reads and speaks in another channel it joined at B.
+func TestFarAgentChannelLookup(t *testing.T) {
+	t.Parallel()
+	r := newFarRig(t)
+	newRoom := func(name string) string {
+		t.Helper()
+		var room satori.Channel
+		r.b.wantSat(200, "web", "channel.create", map[string]any{"data": map[string]string{"name": name}, "_data": map[string]string{"cwd": place.At("", r.b.s.ownName()) + ":" + r.b.work}}, &room)
+		return room.ID
+	}
+	room, private := newRoom("second"), newRoom("private")
+	r.b.want(200, "web", "POST", "/v1/internal/channels/"+room+"/members", api.NewMember{Session: r.far}, nil)
+	r.call(r.guest)
+	defer r.done(r.guest)
+	as := "agent-in:" + r.far
+	const path = "/v1/internal/sessions/"
+	for _, arg := range []string{room, room[:8]} {
+		var st api.SessionState
+		r.a.want(200, as, "GET", path+arg, nil, &st)
+		if !st.Channel || st.ID != room {
+			t.Fatalf("B's channel %s: got %q", arg, st.ID)
+		}
+	}
+	for _, arg := range []string{r.far, r.far[:8]} {
+		var st api.SessionState
+		r.a.want(200, as, "GET", path+arg, nil, &st)
+		if st.ID != r.far || st.Node != "" {
+			t.Fatalf("A's session %s: got %q at node %q", arg, st.ID, st.Node)
+		}
+	}
+	r.a.wantSat(200, as, "message.create", map[string]string{"channel_id": room[:8], "content": "in the second channel"}, nil)
+	r.b.waitSaid("web", room, "in the second channel")
+	for _, arg := range []string{private, "missing-channel"} {
+		var e api.Error
+		r.a.want(422, as, "GET", path+arg, nil, &e)
+		if e.Code != "no_such_session" {
+			t.Fatalf("guest lookup %s: %+v", arg, e)
+		}
 	}
 }
 

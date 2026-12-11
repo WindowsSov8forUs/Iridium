@@ -610,7 +610,7 @@ func (e *env) apiSend(c *apiCall) int {
 	remote = remote && !strings.HasPrefix(arg, satori.FolderPrefix)
 	var id string
 	var before api.MessagePage
-	if !remote {
+	if c.wait && !remote {
 		var err error
 		if id, err = e.resolve(arg); err != nil {
 			return e.fail(err)
@@ -640,7 +640,14 @@ func (e *env) apiSend(c *apiCall) int {
 	// there, from where its record is now.
 	if last.To != "" && last.Session == "" {
 		id = last.To
-		before, _ = e.latest(id)
+		if c.wait {
+			before, _ = e.latest(id)
+		}
+	} else if id == "" && last.Session == "" && !last.Desktop && !last.Queued {
+		// The command returned no target. waitTaken needs the full session ID.
+		if id, err = e.resolve(arg); err != nil {
+			return e.fail(err)
+		}
 	}
 	return e.afterSend(id, last, c.wait, before)
 }

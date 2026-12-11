@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 
 	"github.com/kumoSleeping/iridium/internal/api"
@@ -64,6 +65,11 @@ func (s *Server) sessionArg(ctx context.Context, c caller, arg string) (string, 
 			return arg, nil
 		}
 		hits = append(hits, ss.ID)
+	}
+	// A session driven for the calling node has no row here. Include the agent's own
+	// session in its prefix matches so that ambiguity is checked as usual.
+	if strings.HasPrefix(c.session, arg) && !slices.Contains(hits, c.session) && s.calledAt(c) != "" {
+		hits = append(hits, c.session)
 	}
 	switch len(hits) {
 	case 0:

@@ -60,6 +60,9 @@ func (s *Server) withSatori(next http.Handler) http.Handler {
 			refuse(w, http.StatusBadRequest, "bad_request", err.Error())
 			return
 		}
+		if s.callerSession(r) && s.toCaller(w, r) {
+			return
+		}
 		// /v1/internal/<path>: Iridium's own API (Satori's "internal" routes, spec advanced/internal),
 		// served by next. Satori-Platform and Satori-User-ID, if given, must be the caller's.
 		// (button and the records' blocks are the Satori package's own.)
