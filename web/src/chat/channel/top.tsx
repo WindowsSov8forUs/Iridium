@@ -8,9 +8,9 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useQuery } from "../../api/query";
 import { Archive, Check, Plus, Users, UsersRound } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { api } from "../../api/client";
+import { api, farPeopleOf, rawPeople, setFarPeople } from "../../api/client";
 import type { Agent, ChannelMember, ChannelMembers, Login, Script, Viewer } from "../../api/types.gen";
-import { agentsAt, isComputer, useApps, useMe, useManages } from "../../data";
+import { agentsAt, appsAt, isComputer, useApps, useAppsAt, useMe, useManages } from "../../data";
 import { t, useLang } from "../../i18n";
 import { prefetchRoles } from "../../roles";
 import { useCarried, useList, useSession } from "../../store";
@@ -21,7 +21,7 @@ import { change } from "../../pending";
 import { agentName, Avatar, cn, PeerFace, Tip, MenuPortal } from "../../ui";
 import { Marked, useAgentColor } from "../../colors";
 import { Face, MemberFace, MemberPic } from "./face";
-import { appPrefix, isAgent, localSession, recordOf } from "../../who";
+import { appPrefix, appPrefixAt, isAgent, localSession, recordOf } from "../../who";
 import { nodeStateAhead } from "../../chats";
 import { ContextMark } from "../meters";
 import { mayAct, useMembers, useStates } from "./gate";
@@ -128,22 +128,24 @@ export function TopRight({ id }: { id: string }) {
   // agents of this Iridium and sets theirs as a member does (docs/api.md "身份"); no Bot, no
   // Iridium linked: those not asked ahead for it.
   const full = useManages();
-  const apps = useApps().data;
-  // A node's channel: what is added is that node's, its roles and kinds asked of it, its agents'
-  // models too (docs/link.md "对方 agent 的操作"); no Bot, no Iridium linked, as a guest's.
+  const apps = useAppsAt(id).data;
+  // A node's channel: what is added is that node's — its roles, kinds, Bots and linked Iridiums
+  // (docs/link.md "对方 agent 的操作": 远端和本地一样).
   const far = isFar(id);
   const ahead = () => {
     prefetchRoles(farNode(id));
     if (far) void qc.prefetchQuery(agentsAt(id));
     prefetchChoices(qc, kinds, { channel: id });
     for (const m of members?.members ?? []) if (isAgent(m.member) && m.agent) prefetchChoices(qc, [m.agent as Agent], far ? { channel: id } : HERE);
-    if (!full || far) return;
+    if (!full) return;
+    if (far) void qc.prefetchQuery(appsAt(id));
+    const ch = far ? id : undefined;
     // What each Iridium linked shares here, its roles and models asked of it (InviteBody's tabs).
     for (const a of apps?.apps ?? [])
       if (a.type === "iridium" && a.far) {
-        prefetchRoles(a.id);
+        prefetchRoles(a.id, ch);
         for (const l of farShared(a, apps?.logins ?? [])) {
-          prefetchChoices(qc, ["link" as Agent], farAt(a.id, l.id));
+          prefetchChoices(qc, ["link" as Agent], farAt(a.id, l.id, ch));
           // Its face too (kumo, 2026-12-06: four blank faces on a slow network): fetched ahead,
           // kept by this device (public/sw.js), drawn at once as the tab opens.
           if (l.avatar) new Image().src = l.avatar;
@@ -156,7 +158,7 @@ export function TopRight({ id }: { id: string }) {
   // asked of their agents there if not known (a probe; never for a page merely open).
   const intend = () => void intendChoices(qc, kinds, { channel: id });
   const plusAhead = { onPointerEnter: () => (ahead(), intend()), onPointerDown: () => (ahead(), intend()), onFocus: () => (ahead(), intend()) };
-  const keyAhead = useAhead(ahead, [id, kinds.join(" "), members?.members.length, apps?.logins.length]);
+  const keyAhead = useAhead(ahead, [id, kinds.join(" "), members?.members.length, apps?.logins?.length]);
   // Who is looking, the one looking counted in from the first draw (kumo, 2026-11-26): as the page
   // comes back its own viewing is not told yet, the key not the bare icon meanwhile. The owner's
   // too, this machine's own page as well (docs/node.md "所有者").
@@ -487,24 +489,32 @@ const BOTS = "\u0000bots";
  *  own agents first; beside them in the row at the top the Bots (and 网页) as one tab, each app a
  *  submenu of its logins; then each Iridium
  *  linked, by its name, what it shares here (invite.tsx FarRows; kumo, 2026-12-05). */
-function InviteBody({ id, done }: { id: string; done: () => void }) {
+export function InviteBody({ id, done }: { id: string; done: () => void }) {
   const qc = useQueryClient();
   const members = useMembers(id);
-  const d = useApps().data;
-  const set = (ms: ChannelMembers) => void qc.setQueryData<ChannelMembers>(["members", id], ms);
+  const far = isFar(id);
+  const node = farNode(id);
+  const d = useAppsAt(id).data;
+  const set = (ms: ChannelMembers) => {
+    if (far) {
+      qc.setQueryData<ChannelMembers>(["members", id], (old) => (old ? setFarPeople({ ...old, apps: ms.apps, logins: ms.logins, joined: ms.joined }, rawPeople(ms.members)) : ms));
+      void qc.invalidateQueries({ queryKey: ["members", id] });
+    } else {
+      qc.setQueryData<ChannelMembers>(["members", id], ms);
+    }
+  };
   const run = (f: () => Promise<ChannelMembers>) => void f().then(set, (e) => toast(memberError(e), { error: true }));
-  const people = peopleOf(members);
+  const people = peopleOf(members, farPeopleOf(members));
   // A guest adds this Iridium's agents alone: no Bot, no session there is, no Iridium linked
-  // (docs/api.md "身份"); one here a node's channel's agents, as its guest (docs/link.md "对方
-  // agent 的操作").
+  // (docs/api.md "身份"). On a node's channel, a non-guest sees that node's Bots and Links too.
   const full = useManages();
   // No computers: they are not invited (the owner, 2026-11-14).
   const apps = (d?.apps ?? []).filter((a) => !isComputer(a));
-  // Each app by what its logins' IDs begin with (who.ts appPrefix: a bot "<self>/<app>"), its
+  // Each app by what its logins' IDs begin with (who.ts appPrefixAt: a bot "<node>/<app>"), its
   // logins' entries by theirs.
-  const whole = new Map(apps.map((a) => [a.id, appPrefix(a)]));
+  const whole = new Map(apps.map((a) => [a.id, appPrefixAt(a, node)]));
   const appOf = (l: Login) => whole.get(l.app) ?? l.app;
-  const ids = apps.map(appPrefix);
+  const ids = apps.map((a) => appPrefixAt(a, node));
   const loginsOf = (app: string) => (d?.logins ?? []).filter((l) => appOf(l) === app);
   const idsOf = (app: string) => loginsOf(app).map((l) => l.id);
   const setPeople = (p: string[]) => run(() => api.setPeople(id, p));
@@ -527,7 +537,7 @@ function InviteBody({ id, done }: { id: string; done: () => void }) {
   // What wakes the one added (kumo, 2026-11-25): the channel's first agent, only the one adding
   // it; one added after, only its @. As the panel opens; a press changes it.
   const [picked, setWake] = useState<Wake | null>(null);
-  const wake: Wake = picked ?? ((members?.members ?? []).some((m) => m.session) ? "at" : "self");
+  const wake: Wake = picked ?? ((members?.members ?? []).some((m) => m.session || isAgent(m.member)) ? "at" : "self");
   const loginRows = (app: string) => (
     <>
       <Menu.Item closeOnClick={false} disabled={members?.me === appAll(app)} onClick={() => setPeople(pressApp(people, ids, idsOf, app, members?.me, apart))} className={ITEM}>
@@ -557,7 +567,7 @@ function InviteBody({ id, done }: { id: string; done: () => void }) {
       wake={wake}
       setWake={setWake}
       done={done}
-      tabs={!full || isFar(id) ? [] : [
+      tabs={!full ? [] : [
         ...(bots.length > 0
           ? [
               {
@@ -566,7 +576,7 @@ function InviteBody({ id, done }: { id: string; done: () => void }) {
                 name: "Bot",
                 body: bots.map((a) => {
                   const name = a.name;
-                  const app = appPrefix(a);
+                  const app = appPrefixAt(a, node);
                   const now = hasApp(people, app) ? t("channel.everyone") : String(shown(app).filter((l) => isIn(app, l)).length || "");
                   const icon = <Avatar src={a.avatar} name={a.name} size={16} type={a.type} />;
                   return (
@@ -578,7 +588,7 @@ function InviteBody({ id, done }: { id: string; done: () => void }) {
               },
             ]
           : []),
-        ...peers.map((a) => ({ id: a.id, face: <PeerFace src={a.avatar} size={14} id={a.id} name={a.name} />, name: a.name, body: <FarRows id={id} app={a} logins={loginsOf(appPrefix(a))} wake={wake} setWake={setWake} done={done} /> })),
+        ...peers.map((a) => ({ id: a.id, face: <PeerFace src={a.avatar} size={14} id={a.id} name={a.name} />, name: a.name, body: <FarRows id={id} app={a} logins={loginsOf(appPrefixAt(a, node))} wake={wake} setWake={setWake} done={done} /> })),
       ]}
     />
   );

@@ -126,9 +126,11 @@ export const peopleID = (node = self) => `${node}/*`;
 type ListedApp = { id: string; type?: string; web?: boolean; host?: boolean };
 
 /** What the IDs of an app's logins begin with, before "/<login>" (Block.fromTerminal; "<it>/*"
- *  all of them): this one's own people's (web) and another Iridium's (a node) their node's ID,
- *  the host's "local"; a bot's "<self>/<app>". */
-export const appPrefix = (a: ListedApp) => (a.web || a.host || a.type === NODE_TYPE || a.id === self ? a.id : `${self}/${a.id}`);
+ *  all of them): node's own people's (web) and another Iridium's (a node) their node's ID,
+ *  the host's "local"; a bot's "<node>/<app>" (node defaults to this Iridium). */
+export const appPrefixAt = (a: ListedApp, node = self) => (a.web || a.host || a.type === NODE_TYPE || a.id === node ? a.id : `${node}/${a.id}`);
+/** appPrefixAt at this Iridium (safe to pass to Array.map without taking the index). */
+export const appPrefix = (a: ListedApp) => appPrefixAt(a);
 
 /** A login of the apps list (its app bare) as an ID: a person "<node>/<login>", a bot's login
  *  "<self>/<app>/<login>". apps: the list, which says which app is a node. */

@@ -567,12 +567,12 @@ export type Queued<T> = { session: string; ask: T; at: number };
 /** The asks of a channel's agents as one queue, oldest first (kumo, 2026-11-15). An ask has no
  *  time of its own: the first time the page sees it (seen, by card, kept across draws; those gone
  *  are dropped from it), in the agents' order for those seen at once. */
-export function askQueue<T extends { requestId: string; card?: { id: string } }>(per: { session: string; asks: T[] }[], seen: Map<string, number>, now = Date.now()): Queued<T>[] {
+export function askQueue<T extends { requestId: string; card: { id: string } }>(per: { session: string; asks: T[] }[], seen: Map<string, number>, now = Date.now()): Queued<T>[] {
   const out: Queued<T>[] = [];
   const here = new Set<string>();
   for (const p of per)
     for (const a of p.asks) {
-      const key = a.card?.id ?? `ask:${p.session}:${a.requestId}`;
+      const key = a.card.id;
       here.add(key);
       if (!seen.has(key)) seen.set(key, now);
       out.push({ session: p.session, ask: a, at: seen.get(key)! });

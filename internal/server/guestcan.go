@@ -141,7 +141,8 @@ func (s *Server) webGuest(c caller, r *http.Request) bool {
 // personas): a guest (webGuest), or another Iridium's login, whose model menu of an agent of a
 // channel shared with it, and whose + there, list them (docs/link.md "对方 agent 的操作").
 func (s *Server) readsChoices(c caller, r *http.Request) bool {
-	return s.webGuest(c, r) || s.isLinkCaller(c) && r.URL.Query().Get("node") == "" && r.URL.Query().Get("app") == ""
+	q := r.URL.Query()
+	return s.webGuest(c, r) || s.isLinkCaller(c) && (q.Get("node") == "" && q.Get("app") == "" || s.nonGuestAt(c, q.Get("channel")))
 }
 
 // nonGuestAt: c acts on channel or session id as one not a guest, judged as its person (an
@@ -163,6 +164,12 @@ func (s *Server) nonGuestAt(c caller, id string) bool {
 		return s.entersHere(p, id)
 	}
 	return s.linkRecord(l, id) || linkPeer{s: s, l: l}.Owns(id)
+}
+
+// linkNonGuest: c is another Iridium's, in channel {id} its link shares (nonGuestAt): one not a
+// guest there (rule one, kumo #760, #823).
+func (s *Server) linkNonGuest(c caller, r *http.Request) bool {
+	return s.isLinkCaller(c) && s.nonGuestAt(c, r.PathValue("id"))
 }
 
 // usesAgent: c may act on agent session id as a member of channel ch: it may use the session,

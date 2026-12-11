@@ -81,8 +81,8 @@ func (s *Server) nodeUpload(w http.ResponseWriter, r *http.Request) bool {
 // shares: its answer as it is, an upload in it (api.Upload) named as here (nodeUploadHere).
 func (s *Server) toNodeUpload(w http.ResponseWriter, r *http.Request, app, path string) {
 	c := callerOf(r)
-	if !s.readsShared(c, app) {
-		forbid(w, errSharedGuest)
+	if err := s.readsShared(c, app); err != nil {
+		forbid(w, err)
 		return
 	}
 	if s.linkc == nil {

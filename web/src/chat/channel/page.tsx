@@ -565,7 +565,7 @@ export function ChannelPage({ id, sheet = 0, bar, record }: { id: string; sheet?
     const said = new Set(log.msgs.flatMap((m) => (m.kind === "ask" && m.card ? [m.card] : [])));
     const out = new Map<string, Ask[]>();
     for (const [k, v] of open) {
-      const left = v.filter((a) => !said.has(a.card?.id ?? `ask:${k}:${a.requestId}`));
+      const left = v.filter((a) => !said.has(a.card.id));
       if (left.length) out.set(k, left);
     }
     return out;

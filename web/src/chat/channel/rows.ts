@@ -170,7 +170,7 @@ export function openAsks(msgs: readonly Msg[], state: readonly { session: string
   for (const s of state)
     for (const a of s.asks) {
       const have = out.get(s.session) ?? [];
-      if (!cards.has(`ask:${s.session}:${a.requestId}`) && !have.some((x) => x.requestId === a.requestId)) out.set(s.session, [...have, a]);
+      if (!cards.has(a.card.id) && !have.some((x) => x.requestId === a.requestId)) out.set(s.session, [...have, a]);
     }
   return out;
 }

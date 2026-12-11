@@ -4,21 +4,26 @@
 // at work are in the top bar's work key, their states read where their node's are carried
 // ("session:otae/<session>", chats.ts nodeStateAhead; gate.ts useFarAgents), never by a session of
 // this one's of the same name.
+import { Menu } from "@base-ui/react/menu";
+import { Tooltip } from "@base-ui/react/tooltip";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, useEffect, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
-import { afterEach, beforeEach, describe, expect, test } from "vitest";
-import { knowMe, type ChannelMessage } from "../src/api/client";
-import type { App, ChannelMembers, Login, SessionState } from "../src/api/types.gen";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { api, farPeopleOf, knowMe, setFarPeople, type ChannelMessage } from "../src/api/client";
+import type { App, ChannelMembers, Login, Session, SessionState } from "../src/api/types.gen";
 import { useFarAgents } from "../src/chat/channel/gate";
 import { msgOf, type AgentRow } from "../src/chat/channel/lib";
 import { nickBy, Nicks, type Named } from "../src/chat/channel/nick";
 import { GroupView } from "../src/chat/channel/page";
 import { grouped, ordered } from "../src/chat/channel/rows";
+import { InviteBody } from "../src/chat/channel/top";
+import { SessionFace } from "../src/chat/mention";
 import { lendWork, unlendWork, WorkKey } from "../src/chat/channel/workkey";
 import { fromSatori } from "../src/chat/refs";
 import { t } from "../src/i18n";
 import { setCarried } from "../src/store";
+import { appPrefixAt } from "../src/who";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -60,6 +65,7 @@ afterEach(async () => {
   for (const k of ["session:otae/k1", "session:otae/r1", "session:k1"]) setCarried(k, undefined);
   unlendWork(FAR);
   client.clear();
+  vi.restoreAllMocks();
   globalThis.fetch = fetched;
   document.body.innerHTML = "";
 });
@@ -130,5 +136,157 @@ describe("the work key of a node's channel", () => {
     await draw(<Page />);
     await act(async () => new Promise((r) => setTimeout(r, 20)));
     expect(key()).toBeNull();
+  });
+});
+
+describe("far channel + invite tabs", () => {
+  const HOST_APP = { id: "local", name: "Iridium", host: true, online: true, computer: { os: "linux", arch: "amd64", hostname: "home", agents: [] }, usedToday: 0 } as unknown as App;
+  const FAR_APPS = [
+    { id: "otae", name: "ir_web", web: true, online: true, usedToday: 0 },
+    { id: "koishi", name: "Koishi", type: "satori", online: true, usedToday: 0 },
+    { id: "starfx", name: "starfx", type: "iridium", online: true, far: true, shares: ["claude"], usedToday: 0 },
+  ] as App[];
+  const FAR_LOGINS = [
+    { app: "koishi", id: "bot1", name: "BotOne", approvedAt: 1, online: true },
+    { app: "starfx", id: "claude", name: "Claude", approvedAt: 1, online: true },
+  ] as Login[];
+
+  test("appPrefixAt uses the target node for another node's bots, keeping link IDs bare", () => {
+    expect(appPrefixAt({ id: "koishi", type: "satori" }, "otae")).toBe("otae/koishi");
+    expect(appPrefixAt({ id: "starfx", type: "iridium" }, "otae")).toBe("starfx");
+    expect(appPrefixAt({ id: "otae", web: true }, "otae")).toBe("otae");
+  });
+
+  test("shows target node's Bot and Link tabs, reads roles/choices via channel+node, and adds peer agent", async () => {
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    qc.setQueryData(["me"], ME);
+    qc.setQueryData(["apps"], { apps: [HOST_APP, ...APPS], logins: [] as Login[], invites: [] });
+    qc.setQueryData(["apps", FAR], { apps: FAR_APPS, logins: FAR_LOGINS, invites: [] });
+    qc.setQueryData<ChannelMembers>(["members", FAR], setFarPeople({ ...MEMBERS }, ["*"]));
+    qc.setQueryData(["agents", FAR], [{ agent: "claude", version: "2" }]);
+    qc.setQueryData(["roles", "at", "otae"], []);
+    const rolesSpy = vi.spyOn(api, "roles").mockResolvedValue([]);
+    const choicesSpy = vi.spyOn(api, "agentChoices").mockResolvedValue({ models: [], efforts: [] });
+    const addSpy = vi.spyOn(api, "addMember").mockResolvedValue({ channel: FAR, joined: true, members: [{ member: "starfx/agent:s2" }], apps: [], logins: [] });
+
+    const host = document.createElement("div");
+    document.body.append(host);
+    const root = createRoot(host);
+    roots.push(root);
+    await act(async () =>
+      root.render(
+        <QueryClientProvider client={qc}>
+          <Tooltip.Provider>
+            <Menu.Root open>
+              <Menu.Portal>
+                <Menu.Positioner>
+                  <Menu.Popup>
+                    <InviteBody id={FAR} done={() => {}} />
+                  </Menu.Popup>
+                </Menu.Positioner>
+              </Menu.Portal>
+            </Menu.Root>
+          </Tooltip.Provider>
+        </QueryClientProvider>,
+      ),
+    );
+    const tabBtn = (label: string) => [...document.body.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent?.includes(label));
+    expect(tabBtn(t("term.local"))).toBeTruthy();
+    expect(tabBtn("Bot")).toBeTruthy();
+    expect(tabBtn("starfx")).toBeTruthy();
+
+    // Switch to starfx tab: queries roles and choices with channel=FAR and node=starfx.
+    await act(async () => tabBtn("starfx")!.click());
+    await act(async () => new Promise((r) => setTimeout(r, 20)));
+    expect(rolesSpy).toHaveBeenCalledWith("starfx", FAR);
+    expect(choicesSpy).toHaveBeenCalledWith("claude", { channel: FAR, node: "starfx" }, false);
+
+    // Click Claude row under starfx tab: posts to FAR channel with node="starfx".
+    const claudeItem = [...document.body.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((el) => el.textContent?.includes("Claude"));
+    expect(claudeItem).toBeTruthy();
+    await act(async () => claudeItem!.click());
+    expect(addSpy).toHaveBeenCalledWith(FAR, expect.objectContaining({ node: "starfx", agent: "claude", greet: true }));
+    qc.clear();
+  });
+
+  test("toggling a Bot on a far channel sends target node's prefix and keeps existing people", async () => {
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    qc.setQueryData(["me"], ME);
+    qc.setQueryData(["apps"], { apps: [HOST_APP, ...APPS], logins: [] as Login[], invites: [] });
+    qc.setQueryData(["apps", FAR], { apps: FAR_APPS, logins: FAR_LOGINS, invites: [] });
+    qc.setQueryData<ChannelMembers>(["members", FAR], setFarPeople({ ...MEMBERS }, ["*"]));
+    qc.setQueryData(["agents", FAR], [{ agent: "claude", version: "2" }]);
+    qc.setQueryData(["roles", "at", "otae"], []);
+    const setPeopleSpy = vi
+      .spyOn(api, "setPeople")
+      .mockResolvedValueOnce({ channel: FAR, joined: true, members: [{ member: "otae/*" }, { member: "starfx/*" }], apps: [], logins: [] })
+      .mockResolvedValueOnce({ channel: FAR, joined: true, members: [{ member: "*" }], apps: [], logins: [] });
+
+    const host = document.createElement("div");
+    document.body.append(host);
+    const root = createRoot(host);
+    roots.push(root);
+    await act(async () =>
+      root.render(
+        <QueryClientProvider client={qc}>
+          <Tooltip.Provider>
+            <Menu.Root open>
+              <Menu.Portal>
+                <Menu.Positioner>
+                  <Menu.Popup>
+                    <InviteBody id={FAR} done={() => {}} />
+                  </Menu.Popup>
+                </Menu.Positioner>
+              </Menu.Portal>
+            </Menu.Root>
+          </Tooltip.Provider>
+        </QueryClientProvider>,
+      ),
+    );
+    const tabBtn = (label: string) => [...document.body.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent?.includes(label));
+    await act(async () => tabBtn("Bot")!.click());
+    await act(async () => new Promise((r) => setTimeout(r, 20)));
+    const koishi = [...document.body.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((el) => el.textContent?.includes("Koishi"));
+    expect(koishi).toBeTruthy();
+    await act(async () => {
+      koishi!.dispatchEvent(new PointerEvent("pointermove", { bubbles: true }));
+      koishi!.dispatchEvent(new MouseEvent("mouseenter", { bubbles: true }));
+      koishi!.click();
+    });
+    await act(async () => new Promise((r) => setTimeout(r, 40)));
+    const everyoneItem = [...document.body.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((el) => el.textContent?.trim() === t("channel.everyone"));
+    expect(everyoneItem).toBeTruthy();
+    await act(async () => everyoneItem!.click());
+    expect(setPeopleSpy).toHaveBeenCalledTimes(1);
+    const [ch, next] = setPeopleSpy.mock.calls[0]!;
+    expect(ch).toBe(FAR);
+    // Turning off otae/koishi/* from "*" keeps otae/*, starfx/*, and caller home/o1; excludes otae/koishi/*.
+    expect(next).toContain("otae/*");
+    expect(next).toContain("starfx/*");
+    expect(next).not.toContain("otae/koishi/*");
+    expect(next).not.toContain("home/koishi/*");
+    // Wait for setPeople's response to update cached farPeople, then toggle back on: "*" must be preserved from ms.members.
+    await act(async () => new Promise((r) => setTimeout(r, 10)));
+    expect(farPeopleOf(qc.getQueryData<ChannelMembers>(["members", FAR]))).toEqual(["otae/*", "starfx/*"]);
+    await act(async () => everyoneItem!.click());
+    await act(async () => new Promise((r) => setTimeout(r, 10)));
+    expect(setPeopleSpy).toHaveBeenCalledTimes(2);
+    expect(farPeopleOf(qc.getQueryData<ChannelMembers>(["members", FAR]))).toEqual(["*"]);
+    qc.clear();
+  });
+});
+
+describe("SessionFace on a far channel (#885)", () => {
+  test("passes remote agent avatar src for single and multi-agent far channels", async () => {
+    const a1 = "/v1/internal/nodes/otae/avatar?src=%2Fv1%2Finternal%2Fchannels%2Fk1%2Favatar&v=1";
+    const a2 = "/v1/internal/nodes/otae/avatar?src=%2Fv1%2Finternal%2Fchannels%2Fk2%2Favatar&v=2";
+    const single = { id: FAR, node: "otae", agent: "", cwd: "", status: "idle", hosted: false, live: false, updatedAt: 1, channel: true, agents: [{ session: "k1", agent: "claude", avatar: a1 }] } as unknown as Session;
+    const multi = { ...single, agents: [{ session: "k1", agent: "claude", avatar: a1 }, { session: "k2", agent: "codex", avatar: a2 }] } as unknown as Session;
+    const el1 = await draw(<SessionFace s={single} list={[]} size={14} />);
+    expect([...el1.querySelectorAll("img")].map((i) => i.getAttribute("src"))).toContain(a1);
+    const el2 = await draw(<SessionFace s={multi} list={[]} size={14} />);
+    const srcs = [...el2.querySelectorAll("img")].map((i) => i.getAttribute("src"));
+    expect(srcs).toContain(a1);
+    expect(srcs).toContain(a2);
   });
 });

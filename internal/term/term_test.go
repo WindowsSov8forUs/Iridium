@@ -140,7 +140,8 @@ func TestProgramIsAnswered(t *testing.T) {
 	quick(t)
 	// The shell asks where the cursor is and reads the terminal's answer, as a program would.
 	tm := open(t, NewRegistry(), `stty raw -echo; printf 'ab\033[6n'; dd bs=1 count=6 2>/dev/null | od -c | head -1; stty sane`)
-	tm.Settle(context.Background(), 0)
+	// Till it ends: quiet a moment after the ask is not answered yet where od starts slowly (CI).
+	tm.WaitEnd(context.Background(), 10*time.Second)
 	text, _, _ := read(tm, "a")
 	if !strings.Contains(text, "033   [   1   ;   3   R") {
 		t.Fatalf("read %q", text)
