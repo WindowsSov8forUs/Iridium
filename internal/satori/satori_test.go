@@ -870,11 +870,27 @@ func TestAskButtons(t *testing.T) {
 	w := r.dial(nil)
 	w.send(OpIdentify, Identify{Token: "ir_good"})
 	w.want(OpReady, nil)
+	page := r.dial(nil)
+	page.send(OpIdentify, Identify{Token: "ir_good", Live: true})
+	page.want(OpReady, nil)
 	r.s.Asked("c1", "s1", ask, "")
 	var ev Event
 	w.want(OpEvent, &ev)
 	w.want(OpEvent, nil)
 	card := "ask:s1:r1"
+	var live struct {
+		Type    string
+		Message struct {
+			Data struct {
+				Card string
+				Ask  api.Ask
+			} `json:"_data"`
+		}
+	}
+	page.want(OpEvent, &live)
+	if live.Type != "message-created" || live.Message.Data.Card != card || live.Message.Data.Ask.Card == nil || live.Message.Data.Ask.Card.ID != card {
+		t.Fatalf("live ask: %+v", live)
+	}
 	if ev.Message.ID != card || ev.XData.Kind != "ask" || !strings.Contains(ev.Message.Content, `<button type="action" id="ask:s1:r1#allow" theme="primary">允许</button>`) ||
 		!strings.Contains(ev.Message.Content, `<button type="input" id="ask:s1:r1#deny" text="ask:s1:r1#deny ">`) {
 		t.Fatalf("the ask: %+v", ev.Message)

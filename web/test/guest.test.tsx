@@ -243,6 +243,12 @@ describe("a guest's asks", () => {
     expect(keys(el)).toBeGreaterThan(0);
     expect(el.textContent).not.toContain(t("ask.waitAsker"));
   });
+  test("matches her pending question by the card on a linked channel message", async () => {
+    setCarried("needs", { pending: [mine] });
+    const el = await draw(<AskLine session="other-node/channel" m={{ ask: q, card: mine.id, text: "" }} cwd="/w" />);
+    expect(keys(el)).toBeGreaterThan(0);
+    expect(el.textContent).not.toContain(t("ask.waitAsker"));
+  });
   test("open and not hers: no keys, what it waits on", async () => {
     setCarried("needs", { pending: [] });
     const el = await line({ ask: q, text: "" });
@@ -261,4 +267,15 @@ describe("a guest's asks", () => {
       expect(el.querySelectorAll("button")).toHaveLength(1);
       expect(el.textContent).toContain(t("ask.waitNonGuest"));
     });
+});
+
+test("a live remote permission prompt submits the card carried by the channel message", async () => {
+  as(FULL);
+  const answer = vi.spyOn(api, "answer").mockResolvedValue({});
+  const ask: Ask = { requestId: "r1", kind: "permission", tool: "Bash", input: { command: "ls" } };
+  const card = "ask:agent-session:r1";
+  const channel = "other-node/channel";
+  const el = await draw(<AskLine session={channel} m={{ ask, card, text: "" }} cwd="/w" />);
+  await click(keyOf(el, t("ask.allow")));
+  expect(answer).toHaveBeenCalledWith(channel, { card, option: "allow" });
 });
