@@ -22,8 +22,10 @@ import (
 
 // bridge is the bound service the preload calls (IRApp.Invoke).
 type bridge struct {
-	u    *ui
-	logf func(string, ...any)
+	u        *ui
+	logf     func(string, ...any)
+	keys     *deviceKeyStore
+	originFn func(context.Context) string // test seam; nil uses mygo.CallerPage(ctx).URL()
 }
 
 // Invoke is a page's message: the page and its window are mygo's, from the call; the origin is
@@ -66,10 +68,11 @@ func ownPage(origin string) bool {
 // (data-app-drag, chrome.go).
 var shim = `(function(){
 if(window._wails)return;
-var q=[];
-function flush(){var g=window.mygo;if(!g||!g.call)return false;while(q.length){g.call("IRApp.Invoke",q.shift()).catch(function(){})}return true}
+var q=[],c=[];
+function flush(){var g=window.mygo;if(!g||!g.call)return false;while(q.length){g.call("IRApp.Invoke",q.shift()).catch(function(){})}while(c.length){var x=c.shift();g.call.apply(g,["IRApp."+x.m].concat(x.a)).then(x.y,x.n)}return true}
 function wait(){if(!flush())setTimeout(wait,50)}
 window._wails={invoke:function(m){m=String(m);if(m.indexOf("ir:")!==0)return;q.push(m);wait()}};
+window._irAppCall=function(m){var a=Array.prototype.slice.call(arguments,1);return new Promise(function(y,n){c.push({m:String(m),a:a,y:y,n:n});wait()})};
 function fire(){window.dispatchEvent(new Event("wails:runtime-config-ready"))}
 if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",fire);else fire();
 })();` + css(`[data-app-drag]{--app-region:drag}`)

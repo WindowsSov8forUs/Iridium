@@ -101,7 +101,7 @@ curl 只装程序，`sh -s --` 后面的交给 `ir`。见 `docs/exec.md`。
 
 ## 登录（2026-11-20）
 
-应用和浏览器的设备登录都是 30 天（kumo，2026-12-02；以前 180 天），Cookie 只活 10 分钟，页面用设备的钥匙（IndexedDB 里不可导出的密钥）换下一个，见 `docs/web.md`“设备登录”。应用的网页视图和它的 Cookie 在同一个持久的网站数据里（mygo 默认的数据存储），钥匙跟着它跨重启保留；没在真机上验证过。2026-12-03 到 12-08 钥匙和本机缓存同用 IndexedDB 库 `ir-device`，跑过网页的地方存不下钥匙，登录都是未绑定的会话 Cookie，应用每次重启（含更新）就要重新登录；现在钥匙在 `ir-key`（`docs/web.md`“设备的钥匙”）。应用里未绑定的登录 Cookie 也带 `Max-Age`（到登录的期限，12 小时），不随应用退出丢掉。应用没有走系统钥匙串的原生路径。它的 Cookie 是 `SameSite=Lax`：窗口每次从应用自己的页面打开服务器都算跨站，`Strict` 的 Cookie 不会带上，就成了每次都要重新登录（2026-11-22 修）。
+应用和浏览器的设备登录都是 30 天（kumo，2026-12-02；以前 180 天），Cookie 只活 10 分钟，页面用设备的钥匙换下一个，见 `docs/web.md`“设备登录”。桌面应用自身不走内嵌网页的 IndexedDB / WebCrypto（避免 macOS 上 WKWebView 为自签名应用创建 `Iridium WebCrypto Master Key` 并在每次更新后弹出钥匙串密码框，2026-12-11 改），改由应用进程在配置目录的 `device-keys.json`（权限 `0600`）按来源保存 ECDSA P-256 私钥，经预加载桥接（`window._irAppCall` → `IRApp.DeviceKey*`，Go 侧由调用页 URL 推导来源并拒绝应用自身页面）生成、签名与清除，不依赖系统钥匙串。应用里未绑定的登录 Cookie 也带 `Max-Age`（到登录的期限，12 小时），不随应用退出丢掉。它的 Cookie 是 `SameSite=Lax`：窗口每次从应用自己的页面打开服务器都算跨站，`Strict` 的 Cookie 不会带上，就成了每次都要重新登录（2026-11-22 修）。
 
 内嵌网页里没有 Passkey（Linux WebKitGTK、未签名的 Mac），在系统浏览器里登录（`internal/webapp/applogin.go`）：
 

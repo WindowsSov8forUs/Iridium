@@ -116,6 +116,10 @@ async function api(path, body) {
 // there was the browser session's (未绑定), the desktop app's gone at each restart. A key kept
 // there before is still read (legacyGet) and moved over.
 
+/** Desktop app bridge call (internal/desktop/bridge.go shim): keeps device keys in native
+ *  0600 storage so WKWebView never touches IndexedDB CryptoKey or the macOS Keychain. */
+const appCall = () => (typeof window._irAppCall === 'function' ? window._irAppCall : null);
+
 const KEY_DB = 'ir-key';
 
 function idb() {
@@ -151,6 +155,14 @@ function legacyGet(name) {
 }
 
 async function keyGet(name = 'self') {
+  const call = appCall();
+  if (call) {
+    if (name !== 'self') return null;
+    try {
+      const id = await call('DeviceKeyGet');
+      return typeof id === 'string' && id ? { id, native: true } : null;
+    } catch { return null; }
+  }
   try {
     const db = await idb();
     const got = await new Promise((resolve, reject) => {
@@ -179,6 +191,13 @@ async function keyPut(rec, name = 'self') {
  *  null where it cannot be kept: no WebCrypto, no IndexedDB (a private window that drops it). Then
  *  the login is the browser session's only (未绑定). */
 async function newKey() {
+  const call = appCall();
+  if (call) {
+    try {
+      const pub = await call('DeviceKeyNew');
+      return typeof pub === 'string' && pub ? { native: true, pub } : null;
+    } catch { return null; }
+  }
   try {
     const pair = await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, false, ['sign', 'verify']);
     await keyPut({ id: '', key: pair.privateKey }, 'pending');
@@ -190,16 +209,30 @@ async function newKey() {
 
 /** The key made for this login is its device's: named by its ID. */
 async function keyNamed(k, id) {
-  if (k && id) await keyPut({ id, key: k.pair.privateKey }).catch(() => {});
+  if (!k || !id) return;
+  const call = appCall();
+  if (call) {
+    if (k.native) await call('DeviceKeySave', id).catch(() => {});
+    return;
+  }
+  await keyPut({ id, key: k.pair.privateKey }).catch(() => {});
 }
 
 /** Signs a challenge with this device's key: the next cookie, or (code) 续期. */
 async function proof(rec, code) {
   const c = await api('/_ir/api/device/challenge', { device: rec.id });
   if (c.status !== 200) return c;
-  const msg = new TextEncoder().encode(`iridium-device-proof\n${location.origin}\n${rec.id}\n${c.data.nonce}`);
-  const sig = await crypto.subtle.sign({ name: 'ECDSA', hash: 'SHA-256' }, rec.key, msg);
-  return api('/_ir/api/device/renew', { device: rec.id, nonce: c.data.nonce, signature: bufToB64u(sig), code: code || undefined });
+  const call = appCall();
+  let signature;
+  if (call && rec.native) {
+    signature = await call('DeviceKeySign', rec.id, c.data.nonce);
+    if (typeof signature !== 'string' || !signature) throw new Error('native sign failed');
+  } else {
+    const msg = new TextEncoder().encode(`iridium-device-proof\n${location.origin}\n${rec.id}\n${c.data.nonce}`);
+    const sig = await crypto.subtle.sign({ name: 'ECDSA', hash: 'SHA-256' }, rec.key, msg);
+    signature = bufToB64u(sig);
+  }
+  return api('/_ir/api/device/renew', { device: rec.id, nonce: c.data.nonce, signature, code: code || undefined });
 }
 
 function encodeCredential(c) {
@@ -414,7 +447,7 @@ async function initJoin() {
  *  but the authenticator may renew it here: the 续期 view. */
 async function renewByKey(then) {
   const rec = await keyGet();
-  if (!rec || !rec.id || !rec.key) return false;
+  if (!rec || !rec.id || (!rec.key && !rec.native)) return false;
   let r;
   try { r = await proof(rec); } catch { return false; }
   if (r.status === 200) {

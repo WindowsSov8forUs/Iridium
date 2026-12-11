@@ -9,6 +9,14 @@
 // still read and moved over.
 
 type Rec = { id: string; key: CryptoKey };
+type AppCall = (method: string, ...args: unknown[]) => Promise<unknown>;
+
+/** Desktop app bridge call (internal/desktop/bridge.go shim): keeps device keys in native
+ *  0600 storage so WKWebView never touches IndexedDB CryptoKey or the macOS Keychain. */
+const appCall = (): AppCall | null => {
+  const fn = (window as unknown as { _irAppCall?: unknown })._irAppCall;
+  return typeof fn === "function" ? (fn as AppCall) : null;
+};
 type Reply = { ok?: boolean; code?: string; device?: string; until?: number };
 type Session = { authenticated?: boolean; local?: boolean; device?: { id: string; bound: boolean; legacy?: boolean; until: number } };
 
@@ -114,6 +122,19 @@ let timer: ReturnType<typeof setTimeout> | undefined;
 export function renewCookie(): Promise<boolean> {
   return (pending ??= (async () => {
     try {
+      const call = appCall();
+      if (call) {
+        const id = await call("DeviceKeyGet");
+        if (typeof id !== "string" || !id) return false;
+        const c = await post("/_ir/api/device/challenge", { device: id });
+        if (c.status !== 200 || !c.data.nonce) return false;
+        const sig = await call("DeviceKeySign", id, c.data.nonce);
+        if (typeof sig !== "string" || !sig) return false;
+        const r = await post("/_ir/api/device/renew", { device: id, nonce: c.data.nonce, signature: sig });
+        if (r.status !== 200) return false;
+        schedule(r.data.until ?? 0);
+        return true;
+      }
       const rec = await get();
       if (!rec?.id || !rec.key) return false;
       const c = await post("/_ir/api/device/challenge", { device: rec.id });
@@ -143,6 +164,16 @@ function schedule(end: number) {
 /** A device from before keys binds one: its cookie the short kind from now. */
 async function bind() {
   try {
+    const call = appCall();
+    if (call) {
+      const pub = await call("DeviceKeyNew");
+      if (typeof pub !== "string" || !pub) return;
+      const r = await post("/_ir/api/device/bind", { key: pub });
+      if (r.status !== 200 || !r.data.device) return;
+      await call("DeviceKeySave", r.data.device);
+      schedule(r.data.until ?? 0);
+      return;
+    }
     const pair = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, false, ["sign", "verify"]);
     await put({ id: "", key: pair.privateKey }, "pending");
     if (!(await get("pending"))) return;
@@ -176,6 +207,11 @@ export async function keepFresh() {
 /** Lets this device's key go, as the login ends here (logged out). */
 export async function forgetKey() {
   clearTimeout(timer);
+  const call = appCall();
+  if (call) {
+    await call("DeviceKeyForget").catch(() => {});
+    return;
+  }
   await put(null).catch(() => {});
   const d = await legacy();
   if (!d) return;
