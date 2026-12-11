@@ -9,7 +9,7 @@
 // directly on that agent.
 import { JoiningRows } from "./joining";
 import { flushSync } from "react-dom";
-import { memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type DragEvent, type ReactNode } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type DragEvent, type ReactNode } from "react";
 import { Popover } from "@base-ui/react/popover";
 import { api, ApiError, sat } from "../../api/client";
 import type { Ask, Block, ChannelReads, Reader, SessionState as LiveSession, Session } from "../../api/types.gen";
@@ -68,7 +68,7 @@ import { FolderGone, NotJoined } from "./key";
 import { Face as ChannelFace, MemberFace } from "./face";
 import { AgentFace } from "./members";
 import { PersonCard, PersonMenu, useNamed } from "./person";
-import { ActorLink, nickBy, NickLink, Nicks, NickWords, SeqRefs, type Seqs } from "./nick";
+import { ActorLink, NickLink, Nicks, NickWords, SeqRefs, type Seqs } from "./nick";
 import { useRecalled } from "../reactions";
 import { lendWork, unlendWork } from "./workkey";
 import { useOver } from "../../keepover";
@@ -883,7 +883,7 @@ export function AskQueue({ agents, states, asks, cwd, off }: { agents: AgentRow[
 
 /** A message as the block an agent's words are drawn from (said.tsx Assistant, which makes the
  *  members they name links): kept per message, so one drawn is not drawn again. */
-const blocks = new WeakMap<Msg, { sig: string; b: Block }>();
+const blocks = new WeakMap<Msg, Block>();
 /** A message as its pictures are drawn (gallery-lib.ts), its files served as GroupView serves them:
  *  an agent's by its session, unless it answers an input of the channel's; any other's by the
  *  channel. None for Iridium's lines and a crash. */
@@ -894,18 +894,13 @@ function saidOf(m: Msg, channel: string): Said[] {
   return [{ words: fromSatori(msgWords(m).words), files: m.files, session, person: false }];
 }
 
-const NO_AGENTS: AgentRow[] = [];
-
-/** An agent's words as a block, the members it names by their nicks: among the channel's agents
- *  and its people (nick.tsx nickBy; a node's channel's agents are among its people). */
-function blockFor(m: Msg, agents: AgentRow[], people: AgentRow[] = NO_AGENTS): Block {
-  const sig = [...agents, ...people].map((a) => `${a.member} ${a.nick}`).join("\n");
+/** Keep Satori mentions intact until Assistant renders them with the channel's members. */
+function blockFor(m: Msg): Block {
   const had = blocks.get(m);
-  if (had?.sig === sig) return had.b;
-  // Satori's elements in the words (an <at>) as Markdown writes them.
-  const words = fromSatori(msgWords(m).words, (id) => nickBy({ agents, people }, id));
+  if (had) return had;
+  const words = msgWords(m).words;
   const b: Block = { at: String(m.n), kind: "assistant", text: words, ...(m.files.length ? { files: m.files } : {}), ...(m.time ? { time: m.time } : {}) };
-  blocks.set(m, { sig, b });
+  blocks.set(m, b);
   return b;
 }
 
@@ -949,8 +944,6 @@ const sameRow = (a: Group<Sent>, b: Group<Sent>) => a.key === b.key && a.author 
 export const GroupView = memo(function GroupView({ g, channel, agents, who, record, call, may, quote, edit, quoted, bars, fold, old, jump, wrote, born, hidden, pending, waits, withdraw }: GroupProps) {
   const a = g.author;
   const size = useChatFace();
-  // The channel's people, as an <at id/> in its words may name one (a node's agent among them).
-  const people = useContext(Nicks)?.people ?? NO_AGENTS;
   // Its own row of the list alone: not drawn again as any other session changes. An agent of
   // another Iridium's (who.ts) has none here: its session is there.
   const here = a?.kind === "agent" ? localSession(agentID(a)) : undefined;
@@ -974,7 +967,7 @@ export const GroupView = memo(function GroupView({ g, channel, agents, who, reco
           ) : null))}
       </Run>
     );
-  if (a.kind === "script") return <ScriptGroup msgs={msgs} bare={g.bare} channel={channel} agents={agents} quote={quote} quoted={quoted} old={old} jump={jump} />;
+  if (a.kind === "script") return <ScriptGroup msgs={msgs} bare={g.bare} channel={channel} quote={quote} quoted={quoted} old={old} jump={jump} />;
   const now = far ? undefined : agents.find((x) => x.session === a.session);
   // Another Iridium's: its row as its message says it, drawn by the same face, card and line as
   // this one's, what may be done with it here what its node gives (who.ts canOf, CAN_NODE).
@@ -1050,7 +1043,7 @@ export const GroupView = memo(function GroupView({ g, channel, agents, who, reco
                     <Copyable copy={withForwards(w.words, w.forwards)} who={now?.nick || a.nick || a.name} quote={quote && (() => quote(m))} act={m.kind === "error" || m.kind === "ask" ? undefined : { channel, seq: m.n, may }}>
                       {wrap(
                         <>
-                          <Assistant b={blockFor(m, agents, people)} session={m.input ? channel : own} draft={seen ? { live: !!m.writing } : undefined} />
+                          <Assistant b={blockFor(m)} session={m.input ? channel : own} draft={seen ? { live: !!m.writing } : undefined} />
                           <Forwards fs={w.forwards} />
                         </>,
                       )}
@@ -1076,8 +1069,6 @@ const FAR_LINE: Can = { ...CAN_NONE, stop: true };
 /** waits: it waits in its agents' queues still, none has taken it: yours may be taken back (withdraw). */
 function PersonLine({ m, a, bare, channel, who, call, may, quote, edit, quoted, old, jump, waits, withdraw }: { m: Msg; a: Extract<Msg["author"], { kind: "person" }>; bare: boolean; channel: string; who: Who; call: (nick: string) => void; may: boolean; quote?: (m: Msg) => void; edit?: (m: Msg) => void; quoted: (n: number) => { who: string; text: string } | undefined; old?: (m: Msg) => boolean; jump?: (n: number) => void; waits?: boolean; withdraw?: (n: number) => Promise<unknown> }) {
   const was = who(a);
-  // The channel's members, as an <at id/> in an agent's words carried here may name one.
-  const nicked = useContext(Nicks);
   // Of another Iridium (its ID's node, who.ts): its node's badge on its face.
   const node = a.node;
   const by = node ? { ...was, who: { ...was.who, node } } : was;
@@ -1095,7 +1086,7 @@ function PersonLine({ m, a, bare, channel, who, call, may, quote, edit, quoted, 
   const said = !!w.words.trim();
   // Its ask, carried here: its card while open, a line once over, as an agent's own here.
   const asks = far && !!(m.ask || m.asked);
-  const flow = asks ? <AskLine session={channel} m={m} cwd="" off={!may} far={{ mine: !!m.askFor && who({ kind: "person", id: m.askFor, name: "" }).mine }} /> : far ? (said ? <Assistant b={blockFor(m, NO_AGENTS, nicked?.people)} session={channel} draft={wrote.current ? { live: !!m.writing } : undefined} /> : null) : undefined;
+  const flow = asks ? <AskLine session={channel} m={m} cwd="" off={!may} far={{ mine: !!m.askFor && who({ kind: "person", id: m.askFor, name: "" }).mine }} /> : far ? (said ? <Assistant b={blockFor(m)} session={channel} draft={wrote.current ? { live: !!m.writing } : undefined} /> : null) : undefined;
   const foot = far && (m.work || m.writing) ? <WorkLine channel={channel} n={m.n} session={`far:${channel}:${m.n}`} work={m.work} writing={m.writing} may={may} can={FAR_LINE} stop={() => api.button(`far:${channel}:${m.n}:stop`)} /> : undefined;
   return (
     <div data-seq={m.n}>
@@ -1160,10 +1151,8 @@ function PersonLine({ m, a, bare, channel, who, call, may, quote, edit, quoted, 
  *  a channel and says nothing there (kumo, 2026-12-07): the command's name, not Iridium's. */
 const scriptName = (m?: Msg) => (m?.author.kind === "script" ? m.author.name : "");
 
-function ScriptGroup({ msgs, bare, channel, agents, quote, quoted, old, jump }: { msgs: Msg[]; bare?: boolean; channel: string; agents: AgentRow[]; quote?: (m: Msg) => void; quoted: (n: number) => { who: string; text: string } | undefined; old?: (m: Msg) => boolean; jump?: (n: number) => void }) {
+function ScriptGroup({ msgs, bare, channel, quote, quoted, old, jump }: { msgs: Msg[]; bare?: boolean; channel: string; quote?: (m: Msg) => void; quoted: (n: number) => { who: string; text: string } | undefined; old?: (m: Msg) => boolean; jump?: (n: number) => void }) {
   const size = useChatFace();
-  // The channel's people, as an <at id/> in its words may name one.
-  const people = useContext(Nicks)?.people ?? NO_AGENTS;
   // Its face pressed: the command's card (script.tsx), for one who sees the channel's commands.
   const name = scriptName(msgs[0]);
   const script = useScripts(channel)?.find((x) => x.name === name);
@@ -1211,7 +1200,7 @@ function ScriptGroup({ msgs, bare, channel, agents, quote, quoted, old, jump }: 
                   <Copyable copy={withForwards(w.words, w.forwards)} who={scriptName(m)} quote={quote && (() => quote(m))} act={{ channel, seq: m.n, may: !!quote }}>
                     {wrap(
                       <>
-                        <Assistant b={blockFor(m, agents, people)} session={channel} />
+                        <Assistant b={blockFor(m)} session={channel} plainNicks />
                         <Forwards fs={w.forwards} />
                       </>,
                     )}

@@ -12,10 +12,11 @@ import { knowMe, type ChannelMessage } from "../src/api/client";
 import type { App, ChannelMembers, Login, SessionState } from "../src/api/types.gen";
 import { useFarAgents } from "../src/chat/channel/gate";
 import { msgOf, type AgentRow } from "../src/chat/channel/lib";
-import { nickBy, Nicks, type Named } from "../src/chat/channel/nick";
+import { nickBy, Nicks, NickWords, SeqRefs, type Named } from "../src/chat/channel/nick";
 import { GroupView } from "../src/chat/channel/page";
 import { grouped, ordered } from "../src/chat/channel/rows";
 import { lendWork, unlendWork, WorkKey } from "../src/chat/channel/workkey";
+import { Assistant } from "../src/chat/said";
 import { fromSatori } from "../src/chat/refs";
 import { t } from "../src/i18n";
 import { setCarried } from "../src/store";
@@ -88,7 +89,7 @@ describe("an <at id/> of a node's agent", () => {
 
   test("drawn in an agent's words in otae's channel: its nick, not its ID", async () => {
     const ren = { id: "otae/agent:r1", name: "Ren", is_bot: true, _data: { node: "otae", runs: "GPT", agent: "codex" } };
-    const cm: ChannelMessage = { id: "2", content: '<at id="otae/agent:k1"/> over to you', user: ren, created_at: 1_000_000, _data: { kind: "reply" } };
+    const cm: ChannelMessage = { id: "2", content: '@Kaede over to you, <at id="otae/agent:k1"/> <at name="Kaede"/> <at type="all"/> <at role="agent"/>', user: ren, created_at: 1_000_000, _data: { kind: "reply" } };
     const g = grouped(ordered([msgOf(cm)!], new Map(), []), () => false)[0]!;
     const named: Named = { agents: [], people: [kaede, row("otae/agent:r1", "Ren", { node: "otae" })], names: ["Kaede", "Ren"], card: () => null, channel: FAR };
     const box = await draw(
@@ -98,10 +99,32 @@ describe("an <at id/> of a node's agent", () => {
     );
     await act(async () => new Promise((r) => setTimeout(r, 20)));
     const said = box.querySelector('[data-seq="2"]')?.textContent ?? "";
-    expect(said).toContain("Kaede");
-    expect(said).toContain("over to you");
+    expect(said).toContain("@Kaede over to you");
+    expect(Array.from(box.querySelectorAll(".chat-body-text button"), (b) => b.textContent)).toEqual(["@Kaede", "@Kaede"]);
+    expect(box.querySelector(".chat-body-text .lucide-users")).not.toBeNull();
+    expect(box.querySelector(".chat-body-text .lucide-bot")).not.toBeNull();
     expect(said).not.toContain("otae/agent:k1");
   });
+});
+
+test("live agent words, script output and human messages use their own mention rules", async () => {
+  const named: Named = { agents: [row("home/agent:r1", "Rin")], people: [], names: ["Rin"], card: () => null };
+  const block = { at: "4", kind: "assistant" as const, text: '@Rin <at name="Rin"/> #3 owner/repo#123' };
+  const box = await draw(
+    <Nicks.Provider value={named}>
+      <SeqRefs.Provider value={{ end: 4, jump: () => {} }}>
+        <section><Assistant b={block} session={FAR} draft={{ live: true }} /></section>
+        <section><Assistant b={block} session={FAR} plainNicks /></section>
+        <section><NickWords text="@Rin" /></section>
+      </SeqRefs.Provider>
+    </Nicks.Provider>,
+  );
+  const [agent, script, human] = box.querySelectorAll("section");
+  const buttons = (el: Element) => Array.from(el.querySelectorAll("button, [role=button]"), (b) => b.textContent);
+  expect(buttons(agent!)).toEqual(["@Rin", "#3", "owner/repo#123"]);
+  expect(agent!.textContent).toContain("@Rin @Rin");
+  expect(buttons(script!)).toEqual(["@Rin", "@Rin", "#3", "owner/repo#123"]);
+  expect(buttons(human!)).toEqual(["@Rin"]);
 });
 
 describe("the work key of a node's channel", () => {

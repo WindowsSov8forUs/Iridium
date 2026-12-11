@@ -181,14 +181,12 @@ const SATORI = /<(img|image|video|audio|file)\b([^<>]*?)\/?>(?:<\/\1>)?|<sharp\b
 const MORE = /<at\b([^<>]*?)(?:\/>|>([^<>]*)<\/at>)|<img\b([^<>]*?)\/?>(?:<\/img>)?|<a\b([^<>]*?)>([^<>]*)<\/a>|<(b|strong|i|em|s|del|code|u|ins|spl)>([^<>]*)<\/\6>|<br\s*\/?>|<quote\b[^<>]*\/>|<quote>([^<>]*)<\/quote>/g;
 const WRAP: Record<string, string> = { b: "**", strong: "**", i: "*", em: "*", s: "~~", del: "~~", code: "`" };
 
-function moreSatori(part: string, nick?: (id: string) => string | undefined): string {
+function moreSatori(part: string, nick?: (id: string) => string | undefined, formatAt?: (label: string) => string): string {
   return part.replace(MORE, (all, at?: string, atWords?: string, img?: string, aa?: string, ak?: string, tag?: string, inner?: string, quote?: string) => {
     if (at !== undefined) {
       const a = attrs(at);
-      if (a.type === "all") return "@全体成员";
-      if (a.role === "agent") return "@全体Agent";
-      const n = a.id ? nick?.(a.id) : undefined;
-      return `@${n || a.name || unescape(atWords ?? "") || a.id || ""}`;
+      const label = a.type === "all" ? "全体成员" : a.role === "agent" ? "全体Agent" : (a.id && nick?.(a.id)) || a.name || unescape(atWords ?? "") || a.id || "";
+      return label && formatAt ? formatAt(label) : `@${label}`;
     }
     if (img !== undefined) {
       const a = attrs(img);
@@ -206,6 +204,20 @@ function moreSatori(part: string, nick?: (id: string) => string | undefined): st
   });
 }
 
+/** The alternating text and literal code of a member-linked message. Match a closing fence
+ *  at least as long as its opener, or keep the rest of a still-streaming fence literal. */
+function mentionParts(text: string): string[] {
+  const code = /^ {0,3}(?<fence>(?<mark>[`~])\k<mark>{2,})[^\n]*\n[\s\S]*?(?:^ {0,3}\k<fence>\k<mark>*[ \t]*$|(?![\s\S]))|(?<!`)(?<ticks>`+)(?!`)[^\n]*?(?<!`)\k<ticks>(?!`)/gm;
+  const parts: string[] = [];
+  let at = 0;
+  for (const m of text.matchAll(code)) {
+    parts.push(text.slice(at, m.index), m[0]);
+    at = m.index + m[0].length;
+  }
+  parts.push(text.slice(at));
+  return parts;
+}
+
 /** A reply's Satori elements of Iridium's as the Markdown they stand for (the system prompt lets an
  *  agent write either): <img src="ir:id"/> (image, video, audio) a picture's link, <file
  *  src="ir:id" title/> a file's, <sharp id name/> a session's or a channel's (another Iridium's by
@@ -213,10 +225,10 @@ function moreSatori(part: string, nick?: (id: string) => string | undefined): st
  *  the rest Markdown has a way for (moreSatori). Any in code stay as written. nick: a member's
  *  nick by the ID an <at id/> names it by (whole: an agent's "<node>/agent:<session>", a
  *  person's "<node>/<login>": who.ts), none for one not known. */
-export function fromSatori(text: string, nick?: (id: string) => string | undefined): string {
+export function fromSatori(text: string, nick?: (id: string) => string | undefined, formatAt?: (label: string) => string): string {
   if (!text.includes("<")) return text;
-  return text
-    .split(/(```[\s\S]*?(?:```|$)|`[^`\n]*`)/)
+  const parts = formatAt ? mentionParts(text) : text.split(/(```[\s\S]*?(?:```|$)|`[^`\n]*`)/);
+  return parts
     .map((part, i) =>
       i % 2
         ? part
@@ -238,7 +250,7 @@ export function fromSatori(text: string, nick?: (id: string) => string | undefin
             return /[\s()]/.test(href) ? `[${words}](<${href}>)` : `[${words}](${href})`;
           }),
     )
-    .map((part, i) => (i % 2 ? part : moreSatori(part, nick)))
+    .map((part, i) => (i % 2 ? part : moreSatori(part, nick, formatAt)))
     .join("");
 }
 

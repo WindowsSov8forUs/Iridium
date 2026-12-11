@@ -286,7 +286,7 @@ export const ALL_AGENTS = "全体Agent";
  *  code (a fenced block, an inline span) and quoted lines; case does not matter. An agent's nick
  *  as the server routes by (internal/deliver Mentions), each place it is said; a person's name
  *  may have what a nick may not (a space, a dot): the longest that fits is the one named. */
-export function nickSpans(text: string, nicks: string[]): { from: number; to: number; nick: string }[] {
+export function nickSpans(text: string, nicks: string[], markdown = false): { from: number; to: number; nick: string }[] {
   if (!nicks.length || !text.includes("@")) return [];
   const names = [...new Set(nicks.filter(Boolean))].map((n) => [n.toLowerCase(), n] as const).sort((a, b) => b[0].length - a[0].length);
   const out: { from: number; to: number; nick: string }[] = [];
@@ -306,6 +306,14 @@ export function nickSpans(text: string, nicks: string[]): { from: number; to: nu
     for (let i = 0; i < line.length; i++) {
       const c = line[i];
       if (c === "`") code = !code;
+      if (!code && markdown && line.startsWith("[@", i)) {
+        // An explicit mention already formatted by fromSatori.
+        const link = /^\[@[^\]\n]*\]\(ir:member\/[^()\s]+\)/.exec(line.slice(i));
+        if (link) {
+          i += link[0].length - 1;
+          continue;
+        }
+      }
       if (code || c !== "@") continue;
       const before = [...line.slice(Math.max(0, i - 2), i)].at(-1);
       if (before !== undefined && (NICK_RUNE.test(before) || before === "@" || before === "/" || before === ".")) continue;
@@ -425,7 +433,7 @@ export function nickParts(text: string, nicks: string[], end = 0): (string | { n
 }
 
 /** The address a nick's link in Markdown has (chat/markdown.tsx draws it: NickLink). */
-export const nickURL = (nick: string) => `ir:member/${encodeURIComponent(nick)}`;
+export const nickURL = (nick: string) => `ir:member/${encodeURIComponent(nick).replaceAll("(", "%28").replaceAll(")", "%29")}`;
 export const nickOfURL = (url: unknown) => {
   const m = typeof url === "string" ? /^ir:member\/([^/\s]+)$/.exec(url) : null;
   try {
@@ -435,17 +443,20 @@ export const nickOfURL = (url: unknown) => {
   }
 };
 
-/** An agent's Markdown with each nick it calls a link, drawn as the nick's mark. */
+/** A mention as a Markdown link. NickLink reads the original name from the URL. */
+export const nickMarkdown = (nick: string) => `[@${nick.replace(/[\[\]\r\n]/g, " ").replaceAll("\\", "\\\\")}](${nickURL(nick)})`;
+
+/** Link plain nicknames where enabled, message numbers and pull requests in Markdown. */
 export function linkNicks(text: string, nicks: string[], end = 0): string {
   let out = "";
   let at = 0;
-  const spans = [...nickSpans(text, nicks), ...refSpans(text, end), ...prSpans(text)].sort((a, b) => a.from - b.from);
+  const spans = [...nickSpans(text, nicks, true), ...refSpans(text, end), ...prSpans(text)].sort((a, b) => a.from - b.from);
   for (const s of spans) {
     if (s.from < at) continue;
     const words = text.slice(s.from, s.to);
     out +=
       text.slice(at, s.from) +
-      ("nick" in s ? `[@${s.nick}](${nickURL(s.nick)})` : "seq" in s ? `[#${s.seq}](${seqURL(s.seq)})` : `[${words}](https://github.com/${s.owner}/${s.repo}/pull/${s.n})`);
+      ("nick" in s ? nickMarkdown(s.nick) : "seq" in s ? `[#${s.seq}](${seqURL(s.seq)})` : `[${words}](https://github.com/${s.owner}/${s.repo}/pull/${s.n})`);
     at = s.to;
   }
   return out + text.slice(at);
