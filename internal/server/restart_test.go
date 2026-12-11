@@ -13,6 +13,7 @@ import (
 	"github.com/kumoSleeping/iridium/internal/api"
 	"github.com/kumoSleeping/iridium/internal/config"
 	"github.com/kumoSleeping/iridium/internal/hub"
+	"github.com/kumoSleeping/iridium/internal/ident"
 	"github.com/kumoSleeping/iridium/internal/platform"
 	"github.com/kumoSleeping/iridium/internal/satori"
 	"github.com/kumoSleeping/iridium/internal/session"
@@ -167,7 +168,7 @@ func TestRestartOverHTTP(t *testing.T) {
 		var said satori.BidiList[satori.Message]
 		satAt(t, c, d.base, "message.list", map[string]any{"channel_id": ch}, &said)
 		if slices.ContainsFunc(said.Data, func(m satori.Message) bool {
-			return m.User != nil && m.User.ID == store.AgentMember(id) && strings.HasPrefix(m.Content, reply)
+			return m.User != nil && m.User.ID == ident.AgentOf(d.srv.self, id) && strings.HasPrefix(m.Content, reply)
 		}) {
 			break
 		}

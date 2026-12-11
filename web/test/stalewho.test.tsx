@@ -13,7 +13,7 @@ import { useGuestFollow, useMe } from "../src/data";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
-const host: Me = { id: "local", name: "otae", app: "local", local: true, usedToday: 0, public: false };
+const host: Me = { id: "local", name: "otae", app: "local", node: "home", local: true, usedToday: 0, public: false };
 afterEach(() => (vi.unstubAllGlobals(), localStorage.clear(), queryClient.clear()));
 
 function Page() {
@@ -23,7 +23,7 @@ function Page() {
 }
 
 test("a who kept from before, refused as another: who it is now, and the rest again", async () => {
-  localStorage.setItem("ir:me5", JSON.stringify({ id: "o3", name: "otae-3", app: "ir_web", login: "o3", local: true, usedToday: 0, public: false }));
+  localStorage.setItem("ir:me6", JSON.stringify({ id: "home/o3", name: "otae-3", app: "home", node: "home", login: "o3", local: true, usedToday: 0, public: false }));
   vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
     const h = new Headers(init?.headers);
     // The daemon: Satori-Platform not the caller's (satori.go): 403.

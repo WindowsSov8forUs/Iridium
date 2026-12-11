@@ -8,7 +8,7 @@ import (
 )
 
 // Asking is a hosted session with asks open: the session, its asks (each with its card), and who
-// began its turn (the app or login of ir_web), if known.
+// began its turn (the app or login of this node), if known.
 type Asking struct {
 	Session api.Session
 	Asks    []api.Ask

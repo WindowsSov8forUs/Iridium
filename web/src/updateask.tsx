@@ -7,12 +7,31 @@ import { useState } from "react";
 import { api, ApiError } from "./api/client";
 import type { UpdateState } from "./api/types.gen";
 import { MainKey, SecondKey } from "./card";
-import { t } from "./i18n";
+import { t, useLang, type Lang } from "./i18n";
 import { errText, toast } from "./toast";
 import { PopSurface } from "./ui";
 
 /** A download's size: "9.8 MB". */
 export const mb = (n: number) => (n >= 1 << 20 ? `${(n / (1 << 20)).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`);
+
+/** An update's notes as the daemon gives them (internal/update releaseNotes): each release under
+ *  "# <tag>", newest first, a changelog's lines under "## zh" and "## en" (the page's language
+ *  kept). The first heading goes: the title says that version. */
+export function updateNotes(text: string, lang: Lang): string {
+  let show = true;
+  const lines: string[] = [];
+  for (const line of text.split(/\r?\n/)) {
+    if (line === "## zh" || line === "## en") {
+      show = line === `## ${lang}`;
+    } else if (line.startsWith("# ")) {
+      show = true;
+      if (lines.length) lines.push("", line.slice(2));
+    } else if (show) {
+      lines.push(line);
+    }
+  }
+  return lines.join("\n").replace(/\n{3,}/g, "\n\n").trim();
+}
 
 /** The ask for u's newer release, open out of anchor while open; may: the caller may update (else
  *  what is new alone). 更新 has the daemon download it, put it in place and restart; the page then
@@ -20,8 +39,7 @@ export const mb = (n: number) => (n >= 1 << 20 ? `${(n / (1 << 20)).toFixed(1)} 
  *  only a request that got no answer is told. */
 export function UpdateAsk({ u, anchor, open, close, may, side = "top", align = "end" }: { u: UpdateState; anchor: Element | null; open: boolean; close: () => void; may: boolean; side?: "top" | "bottom"; align?: "start" | "end" }) {
   const [busy, setBusy] = useState(false);
-  // The release's notes start with its own version ("- v0.1.31: …"): the title says it already.
-  const notes = u.notes?.replace(/^\s*-?\s*v?\d+\.\d+\.\d+(?:-[\w.]+)?:\s*/, "").trim();
+  const notes = updateNotes(u.notes ?? "", useLang());
   const failed = u.phase === "failed" && u.error;
   const apply = () => {
     setBusy(true);

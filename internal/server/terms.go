@@ -66,21 +66,21 @@ func (s *Server) termsAt(c caller, computer string) error {
 	return s.usesComputer(c, computer)
 }
 
-// termUser: c is of a kind that may have terminals at all: the host, a login of ir_web (a guest
+// termUser: c is of a kind that may have terminals at all: the host, a login of this node (a guest
 // has its own computer's), their agents, another Iridium's logins. Never another app or its
 // logins.
 func (s *Server) termUser(c caller) bool { return c.Host() || c.Web() || s.isLinkCaller(c) }
 
-// opener is who c is as a terminal's opener: a login of ir_web, the host, an app's login (not the
+// opener is who c is as a terminal's opener: a login of this node, the host, an app's login (not the
 // app, which every login of it is).
-func opener(c caller) string {
+func (s *Server) opener(c caller) string {
 	if !c.Web() && !c.Host() && c.Login != "" {
-		return usageLogin(c.App, c.Login)
+		return s.loginID(c.App, c.Login)
 	}
 	return c.ID()
 }
 
-var errTermUser = &access.Denied{Reason: "terminals are the host's and ir_web's logins' (and their agents')"}
+var errTermUser = &access.Denied{Reason: "terminals are the host's and people's (and their agents')"}
 
 // termComputer is where ref names for c (an ID, or a place's prefix: placeID): this node's own, a
 // computer here, or the host of another Iridium linked here, which decides (nodeTermSend; kumo,
@@ -327,7 +327,7 @@ func (s *Server) termList(w http.ResponseWriter, r *http.Request) {
 	out := []api.Term{}
 	may := map[string]bool{}
 	for _, t := range s.terms.List() {
-		if mine && !openedBy(t, c) {
+		if mine && !s.openedBy(t, c) {
 			continue
 		}
 		ok, asked := may[t.Computer]
@@ -343,11 +343,11 @@ func (s *Server) termList(w http.ResponseWriter, r *http.Request) {
 }
 
 // openedBy: c opened t: an agent, in its session; a person, by hand (not an agent of theirs).
-func openedBy(t *term.Terminal, c caller) bool {
+func (s *Server) openedBy(t *term.Terminal, c caller) bool {
 	if c.session != "" {
 		return t.Session == c.session
 	}
-	return t.Session == "" && t.Opener == opener(c)
+	return t.Session == "" && t.Opener == s.opener(c)
 }
 
 // reader is who c is as a terminal's reader: the session an agent runs in, else the person.
@@ -696,7 +696,7 @@ func (s *Server) localPlaces(c caller) []string {
 	var names []string
 	for id, m := range s.computers() {
 		info, ok := s.gate().Endpoint(id)
-		if !ok || !s.isComputer(info) || s.usesComputer(c, id) != nil {
+		if !ok || !s.isComputer(info) || !mayUseComputer(c, info) {
 			continue
 		}
 		names = append(names, farLabel(place.At(cmp.Or(info.Name, id), s.ownName()), m.OS, !m.Online))
@@ -734,7 +734,7 @@ func (s *Server) termOpen(ctx context.Context, c caller, computer, line, cwd str
 	if c.session != "" && s.ch != nil {
 		by = cmp.Or(s.ch.Shown(c.session), by)
 	}
-	in := term.Info{ID: s.terms.NewID(), Computer: computer, Line: line, Cwd: cwd, By: by, Opener: opener(c), Session: c.session}
+	in := term.Info{ID: s.terms.NewID(), Computer: computer, Line: line, Cwd: cwd, By: by, Opener: s.opener(c), Session: c.session}
 	// An agent's (its command line, its shell): nothing pages in it.
 	agent := line != "" || s.agentAsks(c)
 	if computer == "" {
@@ -1017,6 +1017,49 @@ func (s *Server) runPlain(w http.ResponseWriter, r *http.Request, computer strin
 	reply(w, http.StatusOK, out)
 }
 
+// termSocks are the terminal sockets open at the computers joined here (termSocket): whose each
+// is, and how it ends. As who uses a computer changes (its users, its owner, it or a login
+// removed: gate.Config.OnUsers), those of people no longer among its users end
+// (dropTermSockets).
+type termSocks struct {
+	mu   sync.Mutex
+	open map[*termSock]struct{}
+}
+
+type termSock struct {
+	c        caller
+	computer string
+	end      context.CancelFunc
+}
+
+// add keeps a socket c opened at computer, ended by end; the func it gives forgets it.
+func (ts *termSocks) add(c caller, computer string, end context.CancelFunc) func() {
+	k := &termSock{c, computer, end}
+	ts.mu.Lock()
+	defer ts.mu.Unlock()
+	if ts.open == nil {
+		ts.open = map[*termSock]struct{}{}
+	}
+	ts.open[k] = struct{}{}
+	return func() {
+		ts.mu.Lock()
+		defer ts.mu.Unlock()
+		delete(ts.open, k)
+	}
+}
+
+// dropTermSockets ends the terminal sockets of people who may not use their computer now: not
+// among its users (mayUseComputer), or it is gone.
+func (s *Server) dropTermSockets() {
+	s.termSocks.mu.Lock()
+	defer s.termSocks.mu.Unlock()
+	for k := range s.termSocks.open {
+		if info, ok := s.gate().Endpoint(k.computer); !ok || !mayUseComputer(k.c, info) {
+			k.end()
+		}
+	}
+}
+
 // termSocket is GET /v1/internal/terms/{id}/ws: the terminal for a page that draws it. Binary
 // messages are bytes: down, what its program wrote, from place ?from (0: all that is kept); up,
 // what is typed. Text messages are JSON: down {"t":"hello","cols","rows","at"} first, then
@@ -1037,6 +1080,9 @@ func (s *Server) termSocket(w http.ResponseWriter, r *http.Request, t *term.Term
 	ws.SetReadLimit(1 << 20)
 	ctx, cancel := context.WithCancel(r.Context())
 	defer cancel()
+	if t.Computer != "" {
+		defer s.termSocks.add(callerOf(r), t.Computer, cancel)()
+	}
 	// Who types here: a CLI agent given its prompt by them is counted to them (cliusage).
 	who := callerOf(r).ID()
 	from, _ := strconv.ParseInt(r.URL.Query().Get("from"), 10, 64)

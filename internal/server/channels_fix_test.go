@@ -11,6 +11,7 @@ import (
 	"github.com/kumoSleeping/iridium/internal/api"
 	"github.com/kumoSleeping/iridium/internal/channel"
 	"github.com/kumoSleeping/iridium/internal/gate"
+	"github.com/kumoSleeping/iridium/internal/ident"
 	"github.com/kumoSleeping/iridium/internal/route"
 	"github.com/kumoSleeping/iridium/internal/satori"
 	"github.com/kumoSleeping/iridium/internal/session"
@@ -174,13 +175,13 @@ func TestChannelAnswerAsWritten(t *testing.T) {
 		if all, err = l.s.ch.Between(ch, r.Seq, 0, 200); err != nil {
 			t.Fatal(err)
 		}
-		if slices.ContainsFunc(all, func(m channel.Message) bool { return m.Author == "agent:"+second && m.D.Final }) || time.Now().After(deadline) {
+		if slices.ContainsFunc(all, func(m channel.Message) bool { return m.Author == ident.AgentOf(l.s.self, second) && m.D.Final }) || time.Now().After(deadline) {
 			break
 		}
 	}
 	var got []string
 	for _, m := range all {
-		if m.Author != "agent:"+second {
+		if m.Author != ident.AgentOf(l.s.self, second) {
 			continue
 		}
 		k := "progress"
@@ -213,14 +214,14 @@ func TestChannelRelayStopped(t *testing.T) {
 	// the channel's first agent takes that name meanwhile. The fake agents echo: the second's
 	// reply names the first, whose echo names the second...
 	at, helper := []api.Trigger{}, "helper"
-	l.want(200, "web", "PATCH", "/v1/internal/channels/"+ch+"/members/agent:"+first, api.MemberPatch{On: &at}, nil)
+	l.want(200, "web", "PATCH", "/v1/internal/channels/"+ch+"/members/"+ident.AgentOf(l.s.self, first), api.MemberPatch{On: &at}, nil)
 	l.ownTurn(second, "its own work WAIT")
 	l.running(second)
 	code, r := l.send("web", ch, api.Send{Text: `@claude2 ask <at name="helper"/> back`})
 	if code != 200 || r.Queued {
 		t.Fatalf("send: %d %+v", code, r)
 	}
-	l.want(200, "web", "PATCH", "/v1/internal/channels/"+ch+"/members/agent:"+first, api.MemberPatch{Nick: &helper}, nil)
+	l.want(200, "web", "PATCH", "/v1/internal/channels/"+ch+"/members/"+ident.AgentOf(l.s.self, first), api.MemberPatch{Nick: &helper}, nil)
 	all := l.waitSaid("web", ch, "event:", "已暂停 #")
 	time.Sleep(300 * time.Millisecond)
 	all = l.said("web", ch)
@@ -314,7 +315,7 @@ func TestChannelClearKeepsMembership(t *testing.T) {
 	for _, m := range page.Data {
 		if strings.Contains(m.Content, before) {
 			found = true
-			if m.User == nil || m.User.ID != "agent:"+next || m.User.Name != "claude2" {
+			if m.User == nil || m.User.ID != ident.AgentOf(l.s.self, next) || m.User.Name != "claude2" {
 				t.Errorf("its words from before the clear by %+v, not the new session %s", m.User, next)
 			}
 		}
@@ -393,35 +394,35 @@ func TestChannelMemberRights(t *testing.T) {
 	nick := "renamed"
 	for _, as := range []string{"agent-in:" + second, "ir-in:" + second} {
 		l.want(403, as, "PUT", "/v1/internal/channels/"+ch+"/people", api.People{People: []string{"*"}}, nil)
-		l.want(200, as, "PATCH", "/v1/internal/channels/"+ch+"/members/agent:"+second, api.MemberPatch{Nick: &nick}, nil)
+		l.want(200, as, "PATCH", "/v1/internal/channels/"+ch+"/members/"+ident.AgentOf(l.s.self, second), api.MemberPatch{Nick: &nick}, nil)
 		// Another's session is not an agent's to archive.
-		l.want(403, as, "DELETE", "/v1/internal/channels/"+ch+"/members/agent:"+second+"?archive=1", nil, nil)
+		l.want(403, as, "DELETE", "/v1/internal/channels/"+ch+"/members/"+ident.AgentOf(l.s.self, second)+"?archive=1", nil, nil)
 	}
 	// A guest the channel was not given to sees neither the channel nor the session: it renames
 	// neither.
 	other := "bots"
-	if code := l.asLogin(l.s.webToken, l.addGuest("pad"), "PATCH", "/v1/internal/channels/"+ch+"/members/agent:"+second, api.MemberPatch{Nick: &other}, nil); code == 200 {
+	if code := l.asLogin(l.s.webToken, l.addGuest("pad"), "PATCH", "/v1/internal/channels/"+ch+"/members/"+ident.AgentOf(l.s.self, second), api.MemberPatch{Nick: &other}, nil); code == 200 {
 		t.Errorf("a nick set by one that does not enter the channel: %d", code)
 	}
 	if got := l.s.ch.ShownIn(ch, second); got != "renamed" {
 		t.Errorf("its name there: %q", got)
 	}
-	l.want(200, "web", "PATCH", "/v1/internal/channels/"+ch+"/members/agent:"+second, api.MemberPatch{Nick: &nick}, nil)
+	l.want(200, "web", "PATCH", "/v1/internal/channels/"+ch+"/members/"+ident.AgentOf(l.s.self, second), api.MemberPatch{Nick: &nick}, nil)
 	// People are not removed one by one.
 	l.want(400, "web", "DELETE", "/v1/internal/channels/"+ch+"/members/*", nil, nil)
-	if !l.s.ch.Has(ch, "anyone", "at all") {
+	if !l.s.ch.Has(ch, l.s.personID("anyone")) {
 		t.Errorf("everyone was taken out")
 	}
 	// An agent of the channel takes an agent out, itself too (kumo, 2026-12-04); once out of it,
 	// it is not one of the channel's any more.
 	var ms api.ChannelMembers
-	l.want(200, "agent-in:"+second, "DELETE", "/v1/internal/channels/"+ch+"/members/agent:"+second, nil, &ms)
+	l.want(200, "agent-in:"+second, "DELETE", "/v1/internal/channels/"+ch+"/members/"+ident.AgentOf(l.s.self, second), nil, &ms)
 	for _, m := range ms.Members {
 		if m.Session == second {
 			t.Fatalf("still a member: %+v", ms)
 		}
 	}
-	l.want(403, "agent-in:"+second, "DELETE", "/v1/internal/channels/"+ch+"/members/agent:"+second, nil, nil)
+	l.want(403, "agent-in:"+second, "DELETE", "/v1/internal/channels/"+ch+"/members/"+ident.AgentOf(l.s.self, second), nil, nil)
 }
 
 // One called in a channel whose turn failed, as its agent told it (every agent but Claude, whose

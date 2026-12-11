@@ -38,7 +38,7 @@ func TestAskInEveryChannel(t *testing.T) {
 	agent, nick := ms.Members[len(ms.Members)-1].Session, ms.Members[len(ms.Members)-1].Nick
 	// An app, one of the channel's people: it hears the channels it is in (kumo, 2026-12-02).
 	bot := l.newApp("bot")
-	l.want(200, "web", "PUT", "/v1/internal/channels/"+room+"/people", api.People{People: []string{"ir_web/*", "local/*", bot.App.ID + "/*"}}, nil)
+	l.want(200, "web", "PUT", "/v1/internal/channels/"+room+"/people", api.People{People: []string{l.s.self + "/*", l.s.appMember(bot.App.ID)}}, nil)
 	var me satori.Meta
 	l.sat(bot.Token, "meta", nil, &me) // its login
 	w := l.satoriDial(nil)

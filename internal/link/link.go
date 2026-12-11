@@ -22,6 +22,7 @@ import (
 	"github.com/coder/websocket"
 
 	"github.com/kumoSleeping/iridium/internal/api"
+	"github.com/kumoSleeping/iridium/internal/ident"
 	"github.com/kumoSleeping/iridium/internal/satori"
 )
 
@@ -39,6 +40,8 @@ type Local interface {
 	Face() []byte
 	// PeerFace gives app, B as an app here, B's own face.
 	PeerFace(app string, img []byte) error
+	// Node is this Iridium's node ID (docs/node.md "身份"): its app at B has it for its ID.
+	Node() string
 }
 
 // Heartbeats.
@@ -89,7 +92,6 @@ type status struct {
 	err       string
 	taken     bool              // B not an app here: its name another's (ErrNameTaken)
 	logins    map[string]string // offered login: its state at B
-	self      string            // this Iridium's app's ID at B (Client.Self)
 	made      map[string]string // logins made at B as they spoke (Client.Register): what was carried
 }
 
@@ -231,6 +233,69 @@ func (m *Manager) Remove(id string) error {
 		m.OnTokens()
 	}
 	return err
+}
+
+// Stop stops each link whose Iridium is app here, till RenameApp or Resume dials it again.
+func (m *Manager) Stop(app string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, l := range m.links {
+		if app != "" && l.App == app {
+			if stop := m.run[l.ID]; stop != nil {
+				stop()
+			}
+			delete(m.run, l.ID)
+		}
+	}
+}
+
+// Resume dials again each link whose Iridium is app here that Stop stopped (app not renamed).
+func (m *Manager) Resume(app string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, l := range m.links {
+		if app != "" && l.App == app && m.run[l.ID] == nil {
+			m.startLocked(l.ID)
+		}
+	}
+}
+
+// RenameApp makes each link whose Iridium is app old here that of app next (its app renamed to
+// its node ID, docs/node.md "身份"), kept; each such link is dropped and dialed again, nothing of
+// how it stood before kept. Ok: one was.
+func (m *Manager) RenameApp(old, next string) (bool, error) {
+	m.mu.Lock()
+	var ids []string
+	was := slices.Clone(m.links)
+	for i := range m.links {
+		if old != "" && m.links[i].App == old {
+			m.links[i].App = next
+			ids = append(ids, m.links[i].ID)
+		}
+	}
+	if len(ids) == 0 {
+		m.mu.Unlock()
+		return false, nil
+	}
+	if err := save(m.path, m.links); err != nil {
+		m.links = was
+		m.mu.Unlock()
+		return false, err
+	}
+	for _, id := range ids {
+		if stop := m.run[id]; stop != nil {
+			stop()
+		}
+		delete(m.run, id)
+		delete(m.status, id)
+		for _, k := range []string{id + " own", id + " peer"} {
+			delete(m.faces, k)
+		}
+		m.startLocked(id)
+	}
+	m.mu.Unlock()
+	m.changed()
+	return true, nil
 }
 
 // Tokens are the TOKENs kept, by link: the server masks them wherever it shows text.
@@ -432,7 +497,7 @@ func (m *Manager) paired(ctx context.Context, id string) bool {
 // pairAsk asks B to pair l: what B answers kept (the request and its code), or that it refused.
 // An error: B not reached, or busy (asked again).
 func (m *Manager) pairAsk(ctx context.Context, l Link) error {
-	req := api.PairRequest{Name: l.As, Type: "iridium", Program: "Iridium", Back: m.local.Origin()}
+	req := api.PairRequest{Name: l.As, Type: "iridium", Program: "Iridium", Back: m.local.Origin(), Node: m.local.Node()}
 	for _, o := range l.Offered {
 		req.Logins = append(req.Logins, api.PairLogin{ID: o.Login, Name: o.Login})
 	}
@@ -478,6 +543,10 @@ func (m *Manager) pairAfter(ctx context.Context, l Link) error {
 				l.Name = n
 			}
 			l.BackOwed = st.LinkBack
+			// B as an app here by its node ID (Local.Peer makes it so).
+			if l.App == "" && ident.ValidNode(st.Node) {
+				l.App = st.Node
+			}
 		})
 		m.changed()
 		if m.OnTokens != nil {
@@ -565,11 +634,7 @@ func (m *Manager) stream(ctx context.Context, id string) (up bool, err error) {
 			own[lg.User.ID] = true
 		}
 	}
-	self, err := m.whoAmI(sctx, l)
-	if err != nil {
-		return false, fmt.Errorf("this Iridium's app at B: %w", err)
-	}
-	m.state(id, func(st *status) { st.connected, st.err, st.self, st.made = true, "", self, nil })
+	m.state(id, func(st *status) { st.connected, st.err, st.made = true, "", nil })
 	go m.driveSessions(sctx, id)
 	// Its offered logins asked for (B approves a new one once), then again while they wait.
 	ask := make(chan struct{}, 1)

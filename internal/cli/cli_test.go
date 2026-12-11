@@ -6,7 +6,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	irjoin "github.com/kumoSleeping/iridium/internal/computer/join"
 	"net"
 	"net/http"
 	"os"
@@ -15,6 +14,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	irjoin "github.com/kumoSleeping/iridium/internal/computer/join"
 
 	"github.com/kumoSleeping/iridium/internal/agents"
 	"github.com/kumoSleeping/iridium/internal/api"
@@ -187,6 +188,18 @@ func agentOf(t *testing.T, ch string) string {
 	return ""
 }
 
+// nodeOf is the node ID of the Iridium ir speaks to (internal/me): its people "<node>/<login>",
+// its agents "<node>/agent:<session>".
+func nodeOf(t *testing.T) string {
+	t.Helper()
+	r := ir("api", "internal/me", "--json")
+	var me api.Me
+	if err := json.Unmarshal([]byte(r.out), &me); err != nil || me.Node == "" {
+		t.Fatalf("me: %v %+v", err, r)
+	}
+	return me.Node
+}
+
 // person runs ir as a person does, from no session: the rig's ir runs in caller-session, and the
 // tests may themselves be run from inside an agent's.
 func person(t *testing.T, args ...string) result {
@@ -240,7 +253,7 @@ func TestAgentCommands(t *testing.T) {
 		t.Fatalf("the agent's session is the channel %s", ch)
 	}
 	prompt, err := os.ReadFile(filepath.Join(cfg.StatePath(), "hold", full, "system-prompt.md"))
-	if err != nil || !strings.HasPrefix(string(prompt), `<self id="agent:`+full+`"`) || !strings.Contains(string(prompt), "ir api [METHOD]") {
+	if err != nil || !strings.HasPrefix(string(prompt), `<self id="`+nodeOf(t)+`/agent:`+full+`"`) || !strings.Contains(string(prompt), "ir api [METHOD]") {
 		t.Errorf("system prompt %q %v", prompt, err)
 	}
 
@@ -293,9 +306,21 @@ func TestAgentCommands(t *testing.T) {
 	if r := ir("api", "internal/sessions/"+sid, "--wait"); r.code != 2 {
 		t.Errorf("wait with the ask open: %+v", r)
 	}
-	if r := ir("api", "POST", "internal/button", "id=ask:"+full+":ask-1", "option=allow"); r.code != 0 {
-		t.Fatalf("answer: %+v", r)
+	// An agent not in approvers cannot approve a permission ask; a person at the host terminal can.
+	if r := ir("api", "POST", "internal/button", "id=ask:"+full+":ask-1", "option=allow"); r.code == 0 {
+		t.Fatalf("undesignated agent approved ask: %+v", r)
 	}
+	func() {
+		for _, k := range agents.SessionVars() {
+			if v := os.Getenv(k); v != "" {
+				t.Setenv(k, "")
+				defer t.Setenv(k, v)
+			}
+		}
+		if code, out, errs := apiAs(adminEnv{cfg: cfg, tty: true, client: socketClient(cfg.SocketPath())}, "POST", "internal/button", "id=ask:"+full+":ask-1", "option=allow"); code != 0 {
+			t.Fatalf("answer: %d %q %q", code, out, errs)
+		}
+	}()
 	if r := ir("api", "internal/sessions/"+sid, "--wait"); r.code != 0 || !strings.HasPrefix(r.out, answered(t, ch, "please ASK")+"\n") {
 		t.Errorf("wait after the answer: %+v", r)
 	}
@@ -507,11 +532,11 @@ func TestLocalLogin(t *testing.T) {
 	if r.code != 0 || len(ch) != 36 {
 		t.Fatalf("speaking as %s: %+v", l.Name, r)
 	}
-	if r := ir("api", "message.list", "channel_id="+ch, "--json"); !strings.Contains(r.out, `"id":"`+l.Login+`"`) {
+	if r := ir("api", "message.list", "channel_id="+ch, "--json"); !strings.Contains(r.out, `"user":{"id":"`+nodeOf(t)+"/"+l.Login+`"`) {
 		t.Errorf("hello's author: %+v", r)
 	}
 	// Its device among the person's, as any other.
-	if r := ir("api", "internal/apps/ir_web/logins/"+l.Login+"/devices", "--json"); !strings.Contains(r.out, again.Device) || strings.Contains(r.out, l.Device) {
+	if r := ir("api", "internal/apps/"+nodeOf(t)+"/logins/"+l.Login+"/devices", "--json"); !strings.Contains(r.out, again.Device) || strings.Contains(r.out, l.Device) {
 		t.Errorf("devices: %+v", r)
 	}
 }

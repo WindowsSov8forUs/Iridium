@@ -43,52 +43,25 @@ func TestNewer(t *testing.T) {
 	}
 }
 
-// What is offered over this binary (kumo, 2026-12-09): a newer release; with betas on, a beta of
-// another commit and of this number or past it, never over the release of its number.
+// What is offered over this binary: a stable release newer than it, or for a beta than the release
+// it was built on; with Beta 更新 on a beta of another commit than this binary's.
 func TestOffers(t *testing.T) {
-	for _, c := range []struct {
-		v, current string
-		pre, want  bool
+	for _, tc := range []struct {
+		target, current, commit, base string
+		beta, want                    bool
 	}{
-		{"v0.2.123", "v0.2.122", false, true},
-		{"v0.2.123-beta+g1a2b3c4", "v0.2.122", false, false},
-		{"v0.2.123-beta+g1a2b3c4", "v0.2.122", true, true},
-		{"v0.2.123-beta+g1a2b3c4", "v0.2.123-beta+g9f8e7d6", true, true},          // another commit
-		{"v0.2.123-beta+g1a2b3c4", "v0.2.123-beta+g1a2b3c4", true, false},         // this one
-		{"v0.2.123-beta+g1a2b3c4", "v0.2.123", true, false},                       // its release out already
-		{"v0.2.123-beta+g1a2b3c4", "v0.2.124-beta+g9f8e7d6", true, false},         // older
-		{"v0.2.123-beta+g1a2b3c4", "v0.2.123-dev.4+g1a2b3c4d.dirty", true, false}, // a build of its commit
-		{"v0.2.123-beta+g1a2b3c4", "v0.2.123-dev.4+g9f8e7d6", true, true},
-		{"v0.2.123", "v0.2.123-beta+g1a2b3c4", false, true}, // a beta running, the switch off: its release
-		{"v0.2.122", "v0.2.123-beta+g1a2b3c4", false, false},
+		{"v1.3.0", "v1.2.0", "", "", false, true},
+		{"b.123abcd", "v1.2.0", "", "", false, false},
+		{"b.123abcd", "v1.2.0", "123abcd", "v1.2.0", true, false}, // a beta at this release's commit
+		{"b.123abcd", "b.345cdef", "", "v1.2.0", true, true},
+		{"b.123abcd", "v1.2.1-dev.3+g123abcd.dirty", "", "", true, false}, // a build of its commit
+		{"v1.2.0", "b.123abcd", "", "v1.2.0", false, false},               // the release it was built on
+		{"v1.1.0", "b.123abcd", "", "v1.2.0", false, false},
+		{"v1.3.0", "b.123abcd", "", "v1.2.0", false, true},
 	} {
-		u := New(Options{Current: c.current})
-		if got := u.offers(c.v, c.pre); got != c.want {
-			t.Errorf("offers(%s) over %s, pre %v: %v", c.v, c.current, c.pre, got)
-		}
-	}
-}
-
-// The release looked at with betas on: the newest beta by publish time, unless a release of its
-// number or past it is out.
-func TestPick(t *testing.T) {
-	rel := func(tag string, pre bool, at string) release { return release{Tag: tag, Pre: pre, At: at} }
-	for _, c := range []struct {
-		rs   []release
-		want string
-	}{
-		{[]release{rel("v0.2.122", false, "2026-12-01T00:00:00Z"), rel("v0.2.123-beta+gaaaaaaa", true, "2026-12-03T00:00:00Z"), rel("v0.2.123-beta+gbbbbbbb", true, "2026-12-02T00:00:00Z")}, "v0.2.123-beta+gaaaaaaa"},
-		{[]release{rel("v0.2.123", false, "2026-12-04T00:00:00Z"), rel("v0.2.123-beta+gaaaaaaa", true, "2026-12-05T00:00:00Z")}, "v0.2.123"},
-		{[]release{rel("v0.2.123", false, "2026-12-04T00:00:00Z"), rel("v0.2.124-beta+gaaaaaaa", true, "2026-12-05T00:00:00Z")}, "v0.2.124-beta+gaaaaaaa"},
-		{[]release{rel("v0.2.122", false, ""), {Tag: "v0.2.123-beta+gaaaaaaa", Pre: true, Draft: true}, rel("v0.2.123-beta.1", true, "2026-12-09T00:00:00Z")}, "v0.2.122"},
-		{nil, ""},
-	} {
-		got := ""
-		if r := pick(c.rs); r != nil {
-			got = r.Tag
-		}
-		if got != c.want {
-			t.Errorf("pick: %s, want %s", got, c.want)
+		u := New(Options{Current: tc.current, Commit: tc.commit, Base: tc.base})
+		if got := u.offers(tc.target, tc.beta); got != tc.want {
+			t.Errorf("offers(%s) over %+v = %v", tc.target, tc, got)
 		}
 	}
 }
@@ -239,14 +212,19 @@ func TestGitHub(t *testing.T) {
 	archive := tarGz(t, "iridium", script("v1.3.0"))
 	name := "iridium-" + platform() + ".tar.gz"
 	var srv *httptest.Server
-	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.URL.Path {
-		case "/repos/o/r/releases/latest":
-			fmt.Fprintf(w, `{"tag_name":"v1.3.0","body":"notes\n<!-- iridium:assets -->\n| sizes |","assets":[
+	latest := func() string {
+		return fmt.Sprintf(`{"tag_name":"v1.3.0","body":"notes\n<!-- iridium:assets -->\n| sizes |","assets":[
 				{"name":"%s","browser_download_url":"%s/dl/%s","size":%d},
 				{"name":"iridium-plan9-mips","browser_download_url":"%s/dl/x","size":1},
 				{"name":"SHA256SUMS","browser_download_url":"%s/dl/SHA256SUMS","size":1}]}`,
-				name, srv.URL, name, len(archive), srv.URL, srv.URL)
+			name, srv.URL, name, len(archive), srv.URL, srv.URL)
+	}
+	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/repos/o/r/releases":
+			fmt.Fprint(w, "["+latest()+"]")
+		case "/repos/o/r/releases/latest":
+			fmt.Fprint(w, latest())
 		case "/dl/SHA256SUMS":
 			fmt.Fprintf(w, "%s  %s\n", sum(archive), name)
 		case "/dl/" + name:
@@ -263,7 +241,7 @@ func TestGitHub(t *testing.T) {
 	u := New(Options{Source: "github:o/r", GitHubAPI: srv.URL, Current: "v1.2.0", Exe: exe, Restart: func() error { restarts++; return nil }, Logf: t.Logf})
 	ctx := context.Background()
 	st, err := u.Check(ctx)
-	if err != nil || !st.Available || st.Latest != "v1.3.0" || st.Notes != "notes" || st.Size != int64(len(archive)) || st.Phase != "idle" {
+	if err != nil || !st.Available || st.Latest != "v1.3.0" || st.Notes != "# v1.3.0\n\nnotes" || st.Size != int64(len(archive)) || st.Phase != "idle" {
 		t.Fatalf("check: %+v %v", st, err)
 	}
 	if left, _ := filepath.Glob(filepath.Join(dir, ".iridium-update-*")); len(left) != 0 {
@@ -291,13 +269,18 @@ func TestGitHubDownloadFails(t *testing.T) {
 	name := "iridium-" + platform() + ".tar.gz"
 	var srv *httptest.Server
 	var dl, octet int
-	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch {
-		case r.URL.Path == "/repos/o/r/releases/latest":
-			fmt.Fprintf(w, `{"tag_name":"v1.3.0","assets":[
+	latest := func() string {
+		return fmt.Sprintf(`{"tag_name":"v1.3.0","assets":[
 				{"name":"%s","browser_download_url":"%s/dl/%s","url":"%s/api/assets/1","size":%d},
 				{"name":"SHA256SUMS","browser_download_url":"%s/dl/SHA256SUMS","url":"%s/api/assets/2","size":1}]}`,
-				name, srv.URL, name, srv.URL, len(archive), srv.URL, srv.URL)
+			name, srv.URL, name, srv.URL, len(archive), srv.URL, srv.URL)
+	}
+	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.URL.Path == "/repos/o/r/releases":
+			fmt.Fprint(w, "["+latest()+"]")
+		case r.URL.Path == "/repos/o/r/releases/latest":
+			fmt.Fprint(w, latest())
 		case strings.HasPrefix(r.URL.Path, "/dl/"):
 			dl++
 			w.WriteHeader(http.StatusGatewayTimeout)

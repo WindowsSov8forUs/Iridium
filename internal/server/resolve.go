@@ -103,7 +103,7 @@ func (s *Server) withSessionArg(r *http.Request) (*http.Request, error) {
 // Resolve: satori.Resolver, an id as sessionArg takes it (a row of the list: a session or a
 // channel).
 func (b satoriBackend) Resolve(ctx context.Context, c satori.Caller, id string) (string, error) {
-	return b.s.sessionArg(ctx, callerAs(c), id)
+	return b.s.sessionArg(ctx, b.s.callerAs(c), id)
 }
 
 // peerByNick is the session of the agent called nick (an @ before it or not: what calls it in

@@ -21,11 +21,13 @@ type ChannelMember struct {
 	Nick    string `json:"nick,omitempty"`
 	// Shown: an agent's, what it is shown as: Nick, else its model's name, else its kind's
 	// (docs/channels.md "称呼").
-	Shown  string    `json:"shown,omitempty"`
-	On     []Trigger `json:"on,omitempty"`
-	Seen   int64     `json:"seen,omitempty"`
-	Status Status    `json:"status,omitempty"`
-	Cwd    string    `json:"cwd,omitempty"`
+	Shown string    `json:"shown,omitempty"`
+	On    []Trigger `json:"on,omitempty"`
+	// Approvers: who receives this agent's permission asks (docs/channels.md "审批转发"); empty: default.
+	Approvers []string `json:"approvers,omitempty"`
+	Seen      int64    `json:"seen,omitempty"`
+	Status    Status   `json:"status,omitempty"`
+	Cwd       string   `json:"cwd,omitempty"`
 	// Computer: the computer Cwd is at ("" this node's); Node: the Iridium it runs on ("" this
 	// one; another: an app here, Cwd a folder there). As Session's.
 	Computer string `json:"computer,omitempty"`
@@ -54,9 +56,10 @@ type ChannelMembers struct {
 	Logins []ChannelLogin `json:"logins"`
 }
 
-// ChannelApp is an app among a channel's people. Web: ir_web, the pages' logins. Member: all of
-// its logins as a member and as a sender a wake-up names ("<id>/*"); Whole: they are among the
-// people (everyone is, or its all are named), else only its Logins named are.
+// ChannelApp is an app among a channel's people, by its ID (a node's is its node ID: docs/node.md
+// "身份"). Web: this node's own, its people. Member: all of its logins
+// as a member and as a sender a wake-up names ("<id>/*"); Whole: they are among the people
+// (everyone is, or its all are named), else only its Logins named are.
 type ChannelApp struct {
 	ID     string `json:"id"`
 	Name   string `json:"name"`
@@ -68,7 +71,7 @@ type ChannelApp struct {
 }
 
 // ChannelLogin is a login among a channel's people, of App (a ChannelApp's ID). Member: it as a
-// member and as a sender ("<app>/<login>"). Node: the Iridium it is of, where the channel is
+// member and as a sender, its whole ID. Node: the Iridium it is of, where the channel is
 // another's (as ChannelMember's).
 type ChannelLogin struct {
 	App    string `json:"app"`
@@ -115,10 +118,12 @@ type NewMember struct {
 	Greet bool `json:"greet,omitempty"`
 }
 
-// MemberPatch changes a member: its nick, an agent's subscriptions (On; [] only what names it).
+// MemberPatch changes a member: its nick, an agent's subscriptions (On; [] only what names it),
+// or who receives its permission asks (Approvers; [] default, non-guest people only).
 type MemberPatch struct {
-	Nick *string    `json:"nick,omitempty"`
-	On   *[]Trigger `json:"on,omitempty"`
+	Nick      *string    `json:"nick,omitempty"`
+	On        *[]Trigger `json:"on,omitempty"`
+	Approvers *[]string  `json:"approvers,omitempty"`
 }
 
 // Injection is what an agent was given once (docs/channels.md "可追溯"): for message Seq of
@@ -135,11 +140,28 @@ type Injection struct {
 }
 
 // ChannelAgent is an agent of a channel as the list of sessions has it: its session, its
-// harness, what it is shown as (Nick: its nick, else its name; docs/channels.md "称呼").
+// harness, what it is shown as (Nick: its nick, else its name; docs/channels.md "称呼"), its lamp
+// in this channel (ShowSession; another node's channel's are drawn by it), and for one another
+// Iridium runs (no row of its own in the list) its face as its state says it.
 type ChannelAgent struct {
 	Session string `json:"session"`
 	Agent   Agent  `json:"agent,omitempty"`
 	Nick    string `json:"nick,omitempty"`
+	Status  Status `json:"status,omitempty"` // empty at rest
+	Avatar  string `json:"avatar,omitempty"`
+}
+
+// ShowSession puts on a what its channel shows of its session s: its harness, and its lamp
+// (Session.Lamp) while lit for this channel: none at rest, not connected, or at work for another.
+func (a *ChannelAgent) ShowSession(s Session, channel string) {
+	a.Agent = s.Agent
+	if s.Offline || s.WorkChannel != "" && s.WorkChannel != channel {
+		return
+	}
+	switch l := s.Lamp(); l {
+	case StatusRunning, StatusStarting, StatusCompacting, StatusWaiting:
+		a.Status = l
+	}
 }
 
 // Spawned is where a session was started for a channel: Channel, the channel; By, the session

@@ -35,7 +35,7 @@ type Session struct {
 	// not told yet.
 	Work      string `json:"work,omitempty"`
 	Compacted int    `json:"compacted,omitempty"`
-	// Computers: by person (a login of ir_web), the hash of the line it was told of the
+	// Computers: by person (a login of this node), the hash of the line it was told of the
 	// computers that person's turns may use (docs/inputs.md "电脑"): told again where it differs,
 	// and after a compaction, which clears it.
 	Computers map[string]string `json:"computers,omitempty"`

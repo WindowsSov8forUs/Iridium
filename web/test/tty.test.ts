@@ -23,9 +23,10 @@ test("who may open a shell where", () => {
   expect(mayShell(host, me({ web: true, login: "kumo" }))).toBe(false);
   expect(mayShell(host, me({ web: true, login: "g", guest: true }))).toBe(false);
   expect(mayShell(host, undefined)).toBe(false);
-  // Another computer: its owner, connected, command lines on, not Windows.
+  // Another computer: its owner or one it is shared with, connected, command lines on, not Windows.
   expect(mayShell(pc("darwin"), me({ web: true, login: "kumo" }))).toBe(true);
   expect(mayShell(pc("darwin"), me({ web: true, login: "other" }))).toBe(false);
+  expect(mayShell(pc("darwin", { users: ["visitor"] }), me({ web: true, guest: true, login: "visitor" }))).toBe(true);
   expect(mayShell(pc("darwin", { online: false }), me({ web: true, login: "kumo" }))).toBe(false);
   expect(mayShell(pc("windows"), me({ web: true, login: "kumo" }))).toBe(false);
   expect(mayShell(pc("linux", { computer: { os: "linux", shell: false } } as Partial<App>), me({ web: true, login: "kumo" }))).toBe(false);

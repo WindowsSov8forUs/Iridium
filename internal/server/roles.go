@@ -84,7 +84,7 @@ func (s *Server) rolesGet(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// Each with the caller's own last use of it (the empty channel's hand: the one used last first).
-	uses, err := s.st.RoleUses(memberOf(callerOf(r)))
+	uses, err := s.st.RoleUses(s.memberOf(callerOf(r)))
 	if err != nil {
 		s.fault(w, err)
 		return
@@ -564,9 +564,9 @@ func (s *Server) userOf(c caller, via string) (string, bool) {
 		if !ok {
 			return "", false
 		}
-		return memberOf(caller{Identity: o}), true
+		return s.memberOf(caller{Identity: o}), true
 	}
-	return memberOf(c), true
+	return s.memberOf(c), true
 }
 
 // carded gives session id, just made and not yet started, the card req asks for: its role's

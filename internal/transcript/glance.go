@@ -100,7 +100,7 @@ func Glance(path string, sources Sources) (Glimpse, error) {
 		for j := len(blocks) - 1; j >= 0; j-- {
 			if b := blocks[j]; b.Kind == api.BlockKindUser || b.Kind == api.BlockKindAssistant {
 				s := Said(b.Kind == api.BlockKindUser, b.Text, b.From, b.Time)
-				s.FromTerminal = b.FromTerminal
+				s.FromTerminal = api.Sender(b.FromTerminal, b.FromLogin) // who, whole
 				return s
 			}
 		}

@@ -10,6 +10,8 @@ import { around } from "../src/chat/channel/jump";
 import { ChannelLog } from "../src/chat/channel/log";
 import { forwardContent, forwardPlain, msgWords, splitForwards, withForwards } from "../src/chat/forward";
 
+// This Iridium's node (Me.node): its agents "home/agent:<session>".
+
 describe("a mention put in", () => {
   test("one space before it unless at a line's start or after one, one after it", () => {
     expect(insertWords("", 0, 0, "@ann")).toEqual({ text: "@ann ", caret: 5 });
@@ -31,11 +33,11 @@ describe("a mention put in", () => {
   });
   test("an agent with no nick, its name another's too: called by its user id, as <at id/> (docs/channels.md 称呼)", () => {
     const agent: Msg = { n: 1, text: "", files: [], author: { kind: "agent", session: "s1", nick: "Opus 5.5", name: "Opus 5.5 High" } };
-    const rows = [{ session: "s1", nick: "Opus 5.5", call: "agent:s1" }];
-    expect(quoteAt(agent, false, rows)).toBe("agent:s1");
+    const rows = [{ session: "s1", nick: "Opus 5.5", call: "home/agent:s1" }];
+    expect(quoteAt(agent, false, rows)).toBe("home/agent:s1");
     expect(quoteAt(agent, false, [{ session: "s1", nick: "Opus 5.5", call: "Opus 5.5" }])).toBe("Opus 5.5");
-    expect(insertNick("look", 0, 0, "agent:s1").text).toBe('<at id="agent:s1"/> look');
-    expect(startsAt('<at id="agent:s1"/> look', "agent:s1")).toBe(true);
+    expect(insertNick("look", 0, 0, "home/agent:s1").text).toBe('<at id="home/agent:s1"/> look');
+    expect(startsAt('<at id="home/agent:s1"/> look', "home/agent:s1")).toBe(true);
     expect(insertNick("", 0, 0, "Opus 5.5").text).toBe("@Opus 5.5 ");
   });
 });
@@ -55,20 +57,20 @@ describe("members named in the composer's box", () => {
     expect(boxed("hi @pix", names).refs).toEqual([]);
   });
   test("an agent called by its id is shown by its name, the tag sent underneath", () => {
-    const ids = [...names, { id: "agent:s1", shown: "Opus 5.5" }];
-    const words = '<at id="agent:s1"/> look';
+    const ids = [...names, { id: "home/agent:s1", shown: "Opus 5.5" }];
+    const words = '<at id="home/agent:s1"/> look';
     const b = boxed(words, ids);
     expect(b.value).toBe("@Opus 5.5 look");
-    expect(b.refs).toMatchObject([{ from: 0, to: 9, at: 0, end: 19, m: { kind: "nick", nick: "Opus 5.5" } }]);
-    expect(wordsAt(b, 10)).toBe(20);
+    expect(b.refs).toMatchObject([{ from: 0, to: 9, at: 0, end: 24, m: { kind: "nick", nick: "Opus 5.5" } }]);
+    expect(wordsAt(b, 10)).toBe(25);
     // One Backspace takes it whole; letters typed after it stay after the tag.
     expect(edited(words, "@Opus 5. look", 8, ids)).toEqual({ words: " look", caret: 0 });
     expect(edited(words, "@Opus 5.5 lookx", 15, ids)).toEqual({ words: words + "x", caret: 15 });
   });
   test("an agent called by its id before it had a name is shown by the name it chose since", () => {
-    const words = '<at id="agent:s1"/> look';
-    expect(atNamesKey([{ member: "agent:s1", nick: "Nagi", call: "Nagi", name: "Opus 5.5" }], [{ nick: "Ann" }])).toBe("agent:s1\tNagi\nNagi\nAnn");
-    expect(boxed(words, [{ id: "agent:s1", shown: "Nagi" }, "Nagi"]).value).toBe("@Nagi look");
+    const words = '<at id="home/agent:s1"/> look';
+    expect(atNamesKey([{ member: "home/agent:s1", nick: "Nagi", call: "Nagi", name: "Opus 5.5" }], [{ nick: "Ann" }])).toBe("home/agent:s1\tNagi\nNagi\nAnn");
+    expect(boxed(words, [{ id: "home/agent:s1", shown: "Nagi" }, "Nagi"]).value).toBe("@Nagi look");
   });
   test("an edit touching one takes it whole; a letter typed inside goes after it", () => {
     expect(edited("hi @pi x", "hi @p x", 5, names)).toEqual({ words: "hi  x", caret: 3 });
@@ -144,14 +146,14 @@ describe("messages picked and forwarded", () => {
     const inner = { msgs: [{ id: "", who: "Bob", user: "b", text: "deep", forwards: [] }] };
     const msgs = [
       { id: "3", who: "kumo", user: "o1", text: "a < b & \"c\"\nline two", forwards: [] },
-      { id: "4", who: "pi", user: "agent:s1", text: "ok", forwards: [inner] },
+      { id: "4", who: "pi", user: "home/agent:s1", text: "ok", forwards: [inner] },
     ];
     const { words, forwards } = splitForwards(forwardContent(msgs));
     expect(words).toBe("");
     expect(forwards).toHaveLength(1);
     expect(forwards[0]!.msgs.map((m) => [m.id, m.who, m.user, m.text])).toEqual([
       ["3", "kumo", "o1", 'a < b & "c"\nline two'],
-      ["4", "pi", "agent:s1", "ok"],
+      ["4", "pi", "home/agent:s1", "ok"],
     ]);
     expect(forwards[0]!.msgs[1]!.forwards[0]!.msgs[0]!.text).toBe("deep");
   });

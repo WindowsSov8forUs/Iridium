@@ -26,7 +26,7 @@ type InviteLink struct {
 	ExpiresAt time.Time `json:"expiresAt"`
 }
 
-// checkNameLocked normalizes raw and checks that no login of ir_web (the core's) nor a live invite
+// checkNameLocked normalizes raw and checks that no login of this node (the core's) nor a live invite
 // but exceptInvite holds it.
 func (w *Web) checkNameLocked(raw, exceptInvite string) (string, error) {
 	n, err := w.core.CheckLoginName(raw)
@@ -56,7 +56,7 @@ func (w *Web) NameTaken(name string) bool {
 	return w.inviteNamedLocked(name, "")
 }
 
-// CreateInvite issues (签发) a slot for a new login of ir_web: a one-time link (valid InviteTTL)
+// CreateInvite issues (签发) a slot for a new login of this node: a one-time link (valid InviteTTL)
 // that logs in the one device that opens it. A name, if given, is reserved for the invite and
 // offered to the joiner, who may change it. perms: what the login may do (the server's JSON),
 // handed back in Joined.
@@ -87,7 +87,7 @@ func (w *Web) CreateInvite(name string, perms []byte) (InviteLink, error) {
 	return InviteLink{ID: inv.ID, Name: name, URL: w.joinURL(token), ExpiresAt: inv.ExpiresAt}, nil
 }
 
-// Invites are the pending invites for new logins (the setup link only while ir_web has no login);
+// Invites are the pending invites for new logins (the setup link only while this node has no login);
 // not the links issued for a login there (IssuedLinks).
 func (w *Web) Invites() []InviteInfo {
 	now := w.now()
@@ -107,10 +107,10 @@ func (w *Web) Invites() []InviteInfo {
 	return out
 }
 
-// RevokeInvite removes the pending invite ref: its ID, or the name it holds (also "ir_web/名字").
+// RevokeInvite removes the pending invite ref: its ID, or the name it holds (also "<node>/名字").
 func (w *Web) RevokeInvite(ref string) error {
 	key := ""
-	if n, err := gate.NormalizeName(strings.TrimPrefix(ref, gate.WebApp+"/")); err == nil {
+	if n, err := gate.NormalizeName(strings.TrimPrefix(ref, w.cfg.Core.Self()+"/")); err == nil {
 		key = gate.NameKey(n)
 	}
 	w.mu.Lock()
@@ -130,7 +130,7 @@ func (w *Web) RevokeInvite(ref string) error {
 	return ErrNotFound
 }
 
-// MayRemove refuses removing login, the last of ir_web with a passkey: with every passkey lost,
+// MayRemove refuses removing login, the last of this node's with a passkey: with every passkey lost,
 // run `ir invite` on the machine instead.
 func (w *Web) MayRemove(login string) error {
 	w.mu.Lock()
@@ -148,7 +148,7 @@ func (w *Web) MayRemove(login string) error {
 	return ErrLastPasskey
 }
 
-// Forget drops what ir_web kept of a login the core removed (its row, passkeys in it, is gone):
+// Forget drops what the web layer kept of a login the core removed (its row, passkeys in it, is gone):
 // its devices' logins end, and their requests with them; its issued links go.
 func (w *Web) Forget(login string) {
 	w.mu.Lock()
@@ -182,14 +182,14 @@ func (w *Web) Counts(login string) (passkeys, sessions int) {
 	return len(w.st.creds[login].Passkeys), sessions
 }
 
-// HasPasskey: some login of ir_web has a passkey.
+// HasPasskey: some login of this node has a passkey.
 func (w *Web) HasPasskey() bool {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	return w.hasPasskeyLocked()
 }
 
-// CheckLoginName returns the stored form of name if a new login of ir_web could take it: no login
+// CheckLoginName returns the stored form of name if a new login of this node could take it: no login
 // nor a live invite has it.
 func (w *Web) CheckLoginName(name string) (string, error) {
 	w.mu.Lock()

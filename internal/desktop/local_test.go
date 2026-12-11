@@ -6,12 +6,14 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/kumoSleeping/iridium/internal/config"
 	"github.com/kumoSleeping/iridium/internal/version"
 )
 
@@ -170,4 +172,22 @@ func TestTakeOver(t *testing.T) {
 		t.Fatal("never told it runs the app's")
 	}
 	l.bg.Wait()
+}
+
+// Beta 更新 set from 此电脑 with no config of this computer's Iridium yet: a file saying it alone,
+// which the daemon reads (unknown fields are an error there), the rest its defaults.
+func TestSetLocalBetaNoFile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "iridium", "config.json")
+	t.Setenv("IRIDIUM_CONFIG", path)
+	if err := setLocalBeta(true); err != nil {
+		t.Fatal(err)
+	}
+	c, err := config.Load(path)
+	if err != nil || !c.Update.Beta || !localBeta() {
+		t.Fatalf("%+v %v", c.Update, err)
+	}
+	c.Update.Beta = false
+	if !reflect.DeepEqual(c, config.Default()) {
+		t.Fatal("not the defaults but beta")
+	}
 }

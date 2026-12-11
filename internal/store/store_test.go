@@ -8,6 +8,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/kumoSleeping/iridium/internal/ident"
 )
 
 func open(t *testing.T) (*Store, string) {
@@ -339,7 +341,7 @@ func TestMoveAgentProfile(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Its place in a channel; nothing keyed by its id as a channel (a session is no channel).
-	for _, m := range []ChannelMember{{Channel: "room", Member: AgentMember("a")}, {Channel: "a", Member: "*"}} {
+	for _, m := range []ChannelMember{{Channel: "room", Member: ident.AgentOf(s.Node(), "a")}, {Channel: "a", Member: "*"}} {
 		if err := s.PutChannelMember(m); err != nil {
 			t.Fatal(err)
 		}
@@ -353,7 +355,7 @@ func TestMoveAgentProfile(t *testing.T) {
 	if err := s.MoveAgent("b", "c"); err != nil {
 		t.Fatal(err)
 	}
-	if ms, _ := s.ChannelMembers("room"); len(ms) != 1 || ms[0].Member != AgentMember("c") {
+	if ms, _ := s.ChannelMembers("room"); len(ms) != 1 || ms[0].Member != ident.AgentOf(s.Node(), "c") {
 		t.Errorf("its place in the channel: %+v", ms)
 	}
 	if ms, _ := s.ChannelMembers("c"); len(ms) != 0 {

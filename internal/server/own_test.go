@@ -13,9 +13,9 @@ import (
 	"github.com/kumoSleeping/iridium/internal/api"
 	"github.com/kumoSleeping/iridium/internal/channel"
 	"github.com/kumoSleeping/iridium/internal/discover"
+	"github.com/kumoSleeping/iridium/internal/ident"
 	"github.com/kumoSleeping/iridium/internal/satori"
 	"github.com/kumoSleeping/iridium/internal/session"
-	"github.com/kumoSleeping/iridium/internal/store"
 )
 
 // oldSession is the id of the session testdata/own has: one that is its own channel, as the
@@ -86,7 +86,7 @@ func TestSpokenToSession(t *testing.T) {
 				t.Fatal(err)
 			}
 			for _, m := range ms {
-				ok := m.Kind == channel.KindSaid && m.Author == store.AgentMember(by) && !strings.Contains(m.Data, `"writing"`)
+				ok := m.Kind == channel.KindSaid && m.Author == ident.AgentOf(srv.self, by) && !strings.Contains(m.Data, `"writing"`)
 				for _, p := range parts {
 					ok = ok && strings.Contains(m.Text, p)
 				}

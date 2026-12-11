@@ -18,9 +18,8 @@ import (
 	"time"
 
 	"github.com/kumoSleeping/iridium/internal/api"
-	"github.com/kumoSleeping/iridium/internal/channel"
 	"github.com/kumoSleeping/iridium/internal/config"
-	"github.com/kumoSleeping/iridium/internal/gate"
+	"github.com/kumoSleeping/iridium/internal/ident"
 	"github.com/kumoSleeping/iridium/internal/irhelp"
 	serverlink "github.com/kumoSleeping/iridium/internal/link"
 	"github.com/kumoSleeping/iridium/internal/remote"
@@ -29,7 +28,7 @@ import (
 )
 
 // Who may do what (docs/api.md "身份"), every route and Satori method by every kind of caller:
-// H the host's socket, T a login of ir_web not a guest, B a guest in channel A (not B), A an
+// H the host's socket, T a login of this node not a guest, B a guest in channel A (not B), A an
 // agent in a turn B started, P an app (its login) named in A, C a computer's own TOKEN, L a login
 // of another Iridium's app whose link shares A's folder group (docs/link.md "重新设计"; a person's
 // login acts there as one not a guest does, within what the link shares). A row
@@ -43,7 +42,7 @@ import (
 
 type accessRow struct {
 	who  string // H T B A P C: who gets past
-	body string // the body ($CH the channel, $WORK the work folder, $HOST this one's host, $KUMO the login not a guest); "" {}
+	body string // the body ($CH the channel, $WORK the work folder, $HOST this one's host, $KUMO the person not a guest, by its whole ID); "" {}
 	// skip: the callers let past are not called (it would update Iridium, reach the network,
 	// end the test's own way in); the others are.
 	skip bool
@@ -68,7 +67,7 @@ var accessTable = map[string]accessRow{
 	"POST guild.list":             {who: "HTBAPL"},
 	"POST guild.get":              {who: "HTBAPL", body: `{"guild_id":"loose"}`},
 	"POST guild.member.list":      {who: "HTBAPL", body: `{"_data":{"channel_id":"$CH"}}`},
-	"POST guild.member.get":       {who: "HTBA", body: `{"user_id":"$KUMO","_data":{"channel_id":"$CH"}}`}, // an app: its own app's logins; the host is a login of ir_web
+	"POST guild.member.get":       {who: "HTBA", body: `{"user_id":"$KUMO","_data":{"channel_id":"$CH"}}`}, // an app: its own app's logins; the host is a login of this node
 	"POST message.list":           {who: "HTBAPL", body: `{"channel_id":"$CH"}`},
 	"POST message.get":            {who: "HTBAPL", body: `{"channel_id":"$CH","message_id":"1"}`},
 	"POST message.update":         {who: "HTBAPL", body: `{"channel_id":"$CH","message_id":"999","content":"x"}`},
@@ -234,8 +233,9 @@ var accessTable = map[string]accessRow{
 	"PUT internal/me/device":                          {who: "HTBAPL", body: `{"device":"phone"}`}, // an app: a 422 of its own
 	"PUT internal/apps/{id}/profile":                  {who: "HT", body: `{"name":""}`, id: "$KUMO"},
 	"PUT internal/apps/{id}/device":                   {who: "HT", body: `{"device":"phone"}`, id: "$KUMO"},
+	"PUT internal/apps/{id}/users":                    {who: "HT", body: `{"users":[]}`},
 	"PUT internal/apps/{id}/owner":                    {who: "HT", body: `{"clear":true}`},
-	"PUT internal/apps/ir_web/logins/{login}/guest":   {who: "HT", body: `{"guest":false}`},
+	"PUT internal/apps/{app}/logins/{login}/guest":    {who: "HT", body: `{"guest":false}`},
 	"POST internal/apps":                              {who: "HTA", body: `{"name":""}`}, // an agent: a need
 	"POST internal/apps/{id}/token":                   {who: "HTA"},
 	"DELETE internal/apps/{id}":                       {who: "HT"},
@@ -286,30 +286,30 @@ var accessTable = map[string]accessRow{
 
 	// The passkeys (not in irhelp): one's own, or a non-guest's (the host's too); bound by
 	// the login itself in person, not a guest or allowed to (the guest here is not).
-	"GET internal/apps/ir_web/logins/{login}/passkeys":                  {who: "HTB", own: true},
-	"POST internal/apps/ir_web/logins/{login}/passkeys/options":         {who: "TB", own: true},
-	"POST internal/apps/ir_web/logins/{login}/passkeys":                 {who: "TB", own: true, body: `{"flow":"nosuch","response":{}}`},
-	"PUT internal/apps/ir_web/logins/{login}/passkeys/{passkey}/device": {who: "HTB", own: true, body: `{"device":""}`},
-	"DELETE internal/apps/ir_web/logins/{login}/passkeys/{passkey}":     {who: "HTB", own: true},
+	"GET internal/apps/{app}/logins/{login}/passkeys":                  {who: "HTB", own: true},
+	"POST internal/apps/{app}/logins/{login}/passkeys/options":         {who: "TB", own: true},
+	"POST internal/apps/{app}/logins/{login}/passkeys":                 {who: "TB", own: true, body: `{"flow":"nosuch","response":{}}`},
+	"PUT internal/apps/{app}/logins/{login}/passkeys/{passkey}/device": {who: "HTB", own: true, body: `{"device":""}`},
+	"DELETE internal/apps/{app}/logins/{login}/passkeys/{passkey}":     {who: "HTB", own: true},
 
 	// A login's devices and authenticator (docs/web.md "设备"): its own, or a non-guest's;
 	// bound by itself (as the passkeys); renewal unlocked by one not a guest.
-	"GET internal/apps/ir_web/logins/{login}/devices":                  {who: "HTB", own: true},
-	"DELETE internal/apps/ir_web/logins/{login}/devices/{device}":      {who: "HTB", own: true}, // no such device: a 422 of its own
-	"POST internal/apps/ir_web/logins/{login}/devices/{device}/unlock": {who: "HT", own: true},
-	"POST internal/apps/ir_web/logins/{login}/authenticator":           {who: "TB", own: true},
-	"PUT internal/apps/ir_web/logins/{login}/authenticator":            {who: "TB", own: true, body: `{"code":"000000"}`},
-	"DELETE internal/apps/ir_web/logins/{login}/authenticator":         {who: "HTB", own: true},
+	"GET internal/apps/{app}/logins/{login}/devices":                  {who: "HTB", own: true},
+	"DELETE internal/apps/{app}/logins/{login}/devices/{device}":      {who: "HTB", own: true}, // no such device: a 422 of its own
+	"POST internal/apps/{app}/logins/{login}/devices/{device}/unlock": {who: "HT", own: true},
+	"POST internal/apps/{app}/logins/{login}/authenticator":           {who: "TB", own: true},
+	"PUT internal/apps/{app}/logins/{login}/authenticator":            {who: "TB", own: true, body: `{"code":"000000"}`},
+	"DELETE internal/apps/{app}/logins/{login}/authenticator":         {who: "HTB", own: true},
 }
 
 // passkeyRoutes are the passkeys' routes, built from a base in routes_passkeys.go (irhelp has
 // them not).
 var passkeyRoutes = []string{
-	"GET internal/apps/ir_web/logins/{login}/passkeys",
-	"POST internal/apps/ir_web/logins/{login}/passkeys/options",
-	"POST internal/apps/ir_web/logins/{login}/passkeys",
-	"PUT internal/apps/ir_web/logins/{login}/passkeys/{passkey}/device",
-	"DELETE internal/apps/ir_web/logins/{login}/passkeys/{passkey}",
+	"GET internal/apps/{app}/logins/{login}/passkeys",
+	"POST internal/apps/{app}/logins/{login}/passkeys/options",
+	"POST internal/apps/{app}/logins/{login}/passkeys",
+	"PUT internal/apps/{app}/logins/{login}/passkeys/{passkey}/device",
+	"DELETE internal/apps/{app}/logins/{login}/passkeys/{passkey}",
 }
 
 // accessWorld is the test's Iridium: the channels, who calls, how.
@@ -388,7 +388,7 @@ func newAccessWorldWith(t *testing.T, folders bool, ready func(*Server, config.C
 	if _, err := l.s.gate().SetType(w.pc.App.ID, api.TypeComputer); err != nil {
 		t.Fatal(err)
 	}
-	l.want(200, "socket", "PUT", "/v1/internal/channels/"+w.a+"/people", api.People{People: []string{"ir_web/*", channel.AppMember(w.bot.App.ID), "local/local"}}, nil)
+	l.want(200, "socket", "PUT", "/v1/internal/channels/"+w.a+"/people", api.People{People: []string{w.l.s.self + "/*", w.l.s.appMember(w.bot.App.ID)}}, nil)
 	l.want(200, "socket", "PUT", "/v1/internal/public", api.SetPublic{Origin: "https://ir.example.com"}, nil)
 	w.kumo = l.addPanel("kumo")
 	info, err := l.s.gate().CreateWebLogin("guest")
@@ -414,9 +414,9 @@ func newAccessWorldWith(t *testing.T, folders bool, ready func(*Server, config.C
 				}
 			}
 		}
-		l.want(200, "socket", "PUT", "/v1/internal/channels/"+w.a+"/people", api.People{People: []string{"ir_web/" + w.kumo, channel.AppMember(w.bot.App.ID), "local/local"}}, nil)
+		l.want(200, "socket", "PUT", "/v1/internal/channels/"+w.a+"/people", api.People{People: []string{w.l.s.personID(w.kumo), w.l.s.appMember(w.bot.App.ID)}}, nil)
 		var cs api.GuestState
-		l.want(200, "socket", "PUT", "/v1/internal/apps/ir_web/logins/"+w.guest+"/guest", api.SetGuest{Guest: true, Guilds: []int64{w.groupA}}, &cs)
+		l.want(200, "socket", "PUT", "/v1/internal/apps/"+w.l.s.self+"/logins/"+w.guest+"/guest", api.SetGuest{Guest: true, Guilds: []int64{w.groupA}}, &cs)
 		if len(cs.Guilds) != 1 || len(cs.Channels) != 0 {
 			t.Fatalf("its folder groups: %+v", cs)
 		}
@@ -453,7 +453,7 @@ func newAccessWorldWith(t *testing.T, folders bool, ready func(*Server, config.C
 	}
 	w.peer = api.Token{App: l.s.appOf(peer), Token: tok}
 	// The agent of A works for the guest.
-	l.s.noteOrigin(caller{Identity: gate.Identity{App: gate.WebApp, Login: w.guest, Name: "guest"}}, w.helperA, "")
+	l.s.noteOrigin(caller{Identity: l.s.webWho(w.guest, "guest")}, w.helperA, "")
 	return w
 }
 
@@ -483,7 +483,7 @@ func (w *accessWorld) do(k byte, method, path string, body []byte, ctype string)
 				login = w.guest
 			}
 			req.Header.Set(HeaderLogin, login)
-			req.Header.Set(satori.HeaderPlatform, gate.WebApp)
+			req.Header.Set(satori.HeaderPlatform, w.l.s.self)
 		case 'P':
 			req.Header.Set("Authorization", "Bearer "+w.bot.Token)
 			req.Header.Set(HeaderLogin, "main")
@@ -623,11 +623,13 @@ func (w *accessWorld) fill(k byte, method, p string, t target, r accessRow) stri
 				return "local"
 			}
 			if strings.Contains("HT", string(k)) && method != "PATCH" || method == "DELETE" {
-				return "agent:nobody" // not to take C's agent, or A's, out
+				return ident.AgentOf(w.l.s.self, "nobody") // not to take C's agent, or A's, out
 			}
-			return "agent:" + t.agent
+			return ident.AgentOf(w.l.s.self, t.agent)
 		case "{who}":
-			return "agent:" + t.agent
+			return ident.AgentOf(w.l.s.self, t.agent)
+		case "{app}":
+			return w.l.s.self
 		case "{login}":
 			if r.own && k == 'B' {
 				return w.guest
@@ -664,7 +666,7 @@ func (w *accessWorld) body(k byte, r accessRow, t target) ([]byte, string) {
 	case 'L':
 		del = w.delL
 	}
-	s := strings.NewReplacer("$CH", t.ch, "$WORK", atHost(w.l.work), "$HOST", atRef(""), "$KUMO", w.kumo, "$AGENT", t.agent, "$OTHER", w.otherAgent, "$DEL", del).Replace(orOf(r.body, "{}"))
+	s := strings.NewReplacer("$CH", t.ch, "$WORK", atHost(w.l.work), "$HOST", atRef(""), "$KUMO", w.l.s.personID(w.kumo), "$AGENT", t.agent, "$OTHER", w.otherAgent, "$DEL", del).Replace(orOf(r.body, "{}"))
 	return []byte(s), ""
 }
 

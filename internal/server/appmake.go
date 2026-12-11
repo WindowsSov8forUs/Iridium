@@ -95,8 +95,8 @@ func (s *Server) newApp(name string) (gate.EndpointInfo, string, string, error) 
 }
 
 // renewAppToken is POST /v1/internal/apps/{id}/token: a new TOKEN for app {id}, once; the old one
-// void and its connections closed now; an agent's, a need (app_token). Not the host, ir_web or a
-// computer (its TOKEN is its executor's: it pairs again).
+// void and its connections closed now; an agent's, a need (app_token). Not the host, this node's
+// app or a computer (its TOKEN is its executor's: it pairs again).
 func (s *Server) renewAppToken(w http.ResponseWriter, r *http.Request) {
 	c := callerOf(r)
 	agent, ok := s.madeBy(w, c)
@@ -243,7 +243,7 @@ var botFaces sync.Map
 // botFace is login of app's face as its bot shows it (a data: URL): the login's own, else the
 // app's; "" none.
 func (s *Server) botFace(app, login string) string {
-	img, v, ok, err := s.st.Avatar(loginAvatarKey(app, login))
+	img, v, ok, err := s.st.Avatar(s.loginAvatarKey(app, login))
 	key := "l:" + app + "/" + login + "?" + v
 	if err != nil || !ok || len(img) == 0 {
 		img, v = s.gate().AvatarOf(app)
@@ -281,13 +281,13 @@ func (s *Server) botChanged(id string) {
 // app sees it (a message's author, @, a reaction, a card), its own app alone seeing its own id
 // (Satori's self_id); an app's one login goes by the app's name and face.
 
-// botUser is the Satori user id of login of app: "<app>/<login>" for another app's login; a
-// login of ir_web's own id.
-func botUser(app, login string) string {
-	if login == "" || app == gate.WebApp || app == gate.HostID {
+// botUser is the Satori user id of login of app: its ID (loginID: "<self>/<app>/<login>" a
+// bot's, "<node>/<login>" a node's person); the host's its login.
+func (s *Server) botUser(app, login string) string {
+	if login == "" || app == gate.HostID {
 		return login
 	}
-	return app + "/" + login
+	return s.loginID(app, login)
 }
 
 // shownNames are, by "<app>/<login>", the names apps' logins go by where it is not their own:

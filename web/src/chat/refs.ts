@@ -18,7 +18,7 @@ export type Source =
   | { kind: "iridium" };
 
 /** What sourceOf needs to know of who sent a message: an app (host: the node's row, this Iridium),
- *  or a login of ir_web (web). */
+ *  or a login (web: a person of this node, a bot's login). */
 export type Who = { id: string; name: string; avatar?: string; device?: Device; host?: boolean; web?: boolean; type?: string };
 
 /** Your words from terminal x. */
@@ -60,11 +60,11 @@ export function sourceOf(from: string | undefined, terminal: string | undefined,
   if (me.id && (terminal ?? "") === me.id) return yours(me);
   // Old rows: the host's terminal "local", its relays tagged Iridium or "@<agent>".
   if (terminal === "local") return from === "Iridium" || from.startsWith("@") ? relay(from) : machine();
-  // By ID; by name only without one (a name is unique only in its scope: ir_web's logins first).
+  // By ID; by name only without one (a name is unique only in its scope: this node's people first).
   const named = terminals.filter((x) => x.name.toLowerCase() === from.toLowerCase());
   const e = terminal ? terminals.find((x) => x.id === terminal) : (named.find((x) => x.web) ?? named.find((x) => x.host) ?? named[0]);
   if (me.id && e?.id === me.id) return yours(me);
-  // The node's row (this machine's ir): the machine's; another login of ir_web, its words.
+  // The node's row (this machine's ir): the machine's; another login, its words.
   if (e?.host) return machine();
   if (e?.web) return yours(e);
   if (!e && (from === "Iridium" || from === "主机" || from === "本机")) return machine();
@@ -211,8 +211,8 @@ function moreSatori(part: string, nick?: (id: string) => string | undefined): st
  *  src="ir:id" title/> a file's, <sharp id name/> a session's or a channel's (another Iridium's by
  *  "<node>/<id>"), <a href="ir:…"> the link; then
  *  the rest Markdown has a way for (moreSatori). Any in code stay as written. nick: a member's
- *  nick by the id an <at id/> names it by (an agent's "agent:<session>", another Iridium's
- *  "<node>/…": who.ts), none for one not known. */
+ *  nick by the ID an <at id/> names it by (whole: an agent's "<node>/agent:<session>", a
+ *  person's "<node>/<login>": who.ts), none for one not known. */
 export function fromSatori(text: string, nick?: (id: string) => string | undefined): string {
   if (!text.includes("<")) return text;
   return text

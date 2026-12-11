@@ -305,10 +305,14 @@ func (h *Hosted) isLive() bool {
 }
 
 // start starts the session's agent unless it runs: through a holder in its own unit, resuming
-// the session if the agent has it on record.
+// the session if the agent has it on record. One asked to stop is not running: the next starts
+// once it has ended.
 func (h *Hosted) start(ctx context.Context) error {
 	h.startMu.Lock()
 	defer h.startMu.Unlock()
+	if err := h.stopped(ctx); err != nil {
+		return err
+	}
 	h.mu.Lock()
 	if h.live {
 		h.mu.Unlock()
@@ -746,6 +750,24 @@ func (h *Hosted) stop(ctx context.Context) error {
 		return err
 	}
 	return h.launcher().Stop(ctx, h.unit)
+}
+
+// stopped waits till a process asked to stop has ended, or ctx does. Written to meanwhile, it
+// took the input with it: a far agent archived and brought back at once lost its first message.
+func (h *Hosted) stopped(ctx context.Context) error {
+	for {
+		h.mu.Lock()
+		ending := h.live && h.stopAsked
+		h.mu.Unlock()
+		if !ending {
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("the agent did not stop: %w", ctx.Err())
+		case <-time.After(50 * time.Millisecond):
+		}
+	}
 }
 
 // How long a process asked to stop may go on before it is killed, and then before it is taken as
@@ -1411,6 +1433,10 @@ func (h *Hosted) state(o store.Overlay, archived bool) api.SessionState {
 	defer h.mu.Unlock()
 	s := api.SessionState{Session: h.summaryLocked(o, archived), Asks: slices.Clone(h.asks), Tasks: slices.Clone(h.tasks), Model: h.model, Mode: h.mode, End: h.end, Proc: h.proc, Error: h.errText,
 		Effort: h.effort, Queue: slices.Clone(h.queue), Context: h.ctxSum, Tail: h.tail}
+	// The channel it works for, as its list row says it: an Iridium it runs for lights that one alone.
+	if work := h.m.working.Load(); work != nil && s.Status != api.StatusIdle {
+		s.WorkChannel = (*work)(h.id)
+	}
 	h.m.markGone(&s.Session, false)
 	if h.tokens != (api.InputTokens{}) {
 		t := h.tokens

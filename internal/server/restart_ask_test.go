@@ -10,6 +10,7 @@ import (
 	"github.com/kumoSleeping/iridium/internal/api"
 	"github.com/kumoSleeping/iridium/internal/channel"
 	"github.com/kumoSleeping/iridium/internal/config"
+	"github.com/kumoSleeping/iridium/internal/ident"
 	"github.com/kumoSleeping/iridium/internal/platform"
 	"github.com/kumoSleeping/iridium/internal/satori"
 	"github.com/kumoSleeping/iridium/internal/store"
@@ -115,7 +116,7 @@ func TestRestartWithAskOpen(t *testing.T) {
 	wait("its reply in the channel", func() bool {
 		ms, _ := d.srv.ch.Between(ch, 0, 0, 200)
 		for _, m := range ms {
-			if m.Kind == channel.KindSaid && m.Author == store.AgentMember(agent) && strings.Contains(m.Text, "answers") {
+			if m.Kind == channel.KindSaid && m.Author == ident.AgentOf(d.srv.self, agent) && strings.Contains(m.Text, "answers") {
 				said = m.Text
 				return true
 			}

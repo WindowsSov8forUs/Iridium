@@ -5,25 +5,30 @@ import { act, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { beforeEach, describe, expect, test, vi } from "vitest";
 import { api, queryClient } from "../src/api/client";
-import type { Session } from "../src/api/types.gen";
+import type { Session, Side, SideRow } from "../src/api/types.gen";
 import { setCarried } from "../src/store";
 import { watchUnread } from "../src/unread";
 import { Sidebar } from "../src/sidebar";
-import { buildTree } from "../src/tree";
+import { openPlace } from "../src/places";
+import { buildTree, withNodes } from "../src/tree";
 
 /** This machine's own page, logged in as a person (docs/node.md "本机"). */
-const LOCAL_ME = { id: "o1", name: "kumo", app: "ir_web", login: "o1", local: true, public: false, usedToday: 0 };
+const LOCAL_ME = { id: "home/o1", name: "kumo", app: "home", node: "home", login: "o1", local: true, public: false, usedToday: 0 };
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 const ses = (id: string, cwd: string, updatedAt: number) =>
   ({ id, cwd, updatedAt, agent: "claude", status: "idle", hosted: false, live: false, workspace: 1, channel: true }) as Session;
 
+const row = (id: string, extra: Partial<SideRow> = {}): SideRow => ({ id, title: id, agent: "claude", lamp: "idle", updatedAt: 1, ...extra });
+const side = (extra: Partial<Side> = {}): Side => ({ needs: [], running: [], done: [], favs: [], ...extra });
+
 describe("sidebar fold resets expanded sessions", () => {
   beforeEach(() => {
+    setCarried("side", undefined);
     vi.spyOn(api, "favorites").mockResolvedValue({ channels: [] });
     vi.spyOn(api, "apps").mockResolvedValue({ apps: [], logins: [], invites: [] });
-    vi.spyOn(api, "me").mockResolvedValue({ id: "me", app: "ir_web", login: "me", local: true } as never);
+    vi.spyOn(api, "me").mockResolvedValue({ id: "me", app: "home", login: "me", local: true } as never);
     // Non-guest from the first draw: its groups and folders (a guest's list is flat).
     queryClient.setQueryData(["me"], LOCAL_ME);
     vi.spyOn(api, "workspaces").mockResolvedValue([]);
@@ -99,10 +104,12 @@ describe("sidebar fold resets expanded sessions", () => {
     host.remove();
   });
 
-  test("folded past its first few, a group still shows a channel its agent works in (channelLamp), not an idle one", async () => {
+  test.each(["local", "linked"])("folded past its first few, a group still shows my running channel, its %s agent at work", async (kind) => {
     const agent = { id: "ag", cwd: "/elsewhere", updatedAt: 1, agent: "claude", status: "running", hosted: true, live: true, in: ["ch"] } as Session;
-    const ch = { ...ses("ch", "/w", 2), agents: [{ session: "ag", agent: "claude" }] } as Session;
-    const sessions = [...Array.from({ length: 8 }, (_, i) => ses(`r${i}`, "/w", 100 - i)), ch, agent];
+    const linked = kind === "linked";
+    const ch = { ...ses("ch", "/w", 2), agents: [{ session: "ag", agent: "claude", status: "running" }] } as Session;
+    setCarried("side", side({ running: [row("ch")] }));
+    const sessions = [...Array.from({ length: 8 }, (_, i) => ses(`r${i}`, "/w", 100 - i)), ch, ...(linked ? [] : [agent])];
     setCarried("list", sessions);
     const tree = buildTree(sessions, [{ id: 1, name: "proj", path: "/w" }], "未归类", 0);
     const host = document.createElement("div");
@@ -120,33 +127,70 @@ describe("sidebar fold resets expanded sessions", () => {
     const rows = [...host.querySelectorAll<HTMLElement>('[data-flip^="s:"]')].map((el) => el.dataset.flip);
     expect(rows).toContain("s:ch");
     expect(rows).not.toContain("s:r7");
+    expect(rows).not.toContain("s:ag");
+    expect(host.querySelector('[data-flip="s:ch"] [data-s="running"]')).not.toBeNull();
     await act(async () => root.unmount());
     host.remove();
     setCarried("list", undefined);
   });
 
-  test("a group folded still shows the open channel and one at work under its head (otae-c #1095), not the rest", async () => {
-    const agent = { id: "ag", cwd: "/elsewhere", updatedAt: 1, agent: "claude", status: "running", hosted: true, live: true, in: ["ch"] } as Session;
-    const ch = { ...ses("ch", "/w/sub", 2), agents: [{ session: "ag", agent: "claude" }] } as Session;
-    const sessions = [ses("r0", "/w", 10), ses("open", "/w", 9), ses("idle", "/w/sub", 8), ch, agent];
+  test.each([
+    ["w1", "s:ch"], ["w1/sub", "s:ch"], ["fav", "fav:ch"],
+  ])("selecting a row under folded %s keeps its ancestors folded", async (folded, clicked) => {
+    const sessions = [
+      ses("ch", "/w/sub", 10), ses("open", "/w", 8), ses("mentioned", "/w/sub", 7),
+      ses("done", "/w/sub", 6), { ...ses("theirs", "/w/sub", 5), status: "waiting" as const },
+      { ...ses("busy", "/w/sub", 4), status: "running" as const },
+    ];
     setCarried("list", sessions);
-    const tree = buildTree(sessions, [{ id: 1, name: "proj", path: "/w" }], "未归类", 0);
+    queryClient.setQueryData(["favorites"], { channels: sessions.map((s) => s.id) });
+    const group = { id: 1, name: "proj", path: "/w" };
+    const tree = withNodes(buildTree(sessions, [group], "未归类", 0), [{ ...group, node: "remote" }], [
+      { ...ses("remote/ch", "/w", 1), node: "remote", status: "running" },
+    ]);
     const host = document.createElement("div");
     document.body.append(host);
     const root = createRoot(host);
-    await act(async () =>
-      root.render(
+    const toggle = vi.fn();
+    function Harness() {
+      const [selected, select] = useState("open");
+      return (
         <QueryClientProvider client={queryClient}>
           <Tooltip.Provider>
-            <Sidebar tree={tree} expanded={(k) => k !== "archive" && k !== "w1"} toggle={() => {}} more={() => 0} showMore={() => {}} foldBack={() => {}} selected="open" onSelect={() => {}} phone={false} searching={false} search={null} onSearch={() => {}} confirms={[]} onConfirm={() => {}} wsPlus={(_w, el) => el} me={null} chatCode={() => {}} panelsCode={() => {}} />
+            <Sidebar tree={tree} expanded={(k) => k === "w1" && folded === "w1/sub"} toggle={toggle} more={() => 0} showMore={() => {}} foldBack={() => {}} selected={selected} onSelect={select} phone={false} searching={false} search={null} onSearch={() => {}} confirms={[]} onConfirm={() => {}} wsPlus={(_w, el) => el} me={null} chatCode={() => {}} panelsCode={() => {}} />
           </Tooltip.Provider>
-        </QueryClientProvider>,
-      ),
-    );
-    const rows = [...host.querySelectorAll<HTMLElement>('[data-flip^="s:"]')].map((el) => el.dataset.flip).sort();
-    expect(rows).toEqual(["s:ch", "s:open"]);
+        </QueryClientProvider>
+      );
+    }
+    const unread = watchUnread(() => ({ chat: "", visible: true, focused: true }), async () => {});
+    await act(async () => root.render(<Harness />));
+    const find = (id: string) => host.querySelector<HTMLElement>(`[data-flip="${id}"]`);
+    expect(find("s:open")).toBeTruthy();
+    expect(find("s:busy")).toBeNull();
+    await act(async () => setCarried("side", side({
+      needs: [row("ch", { asked: true, mine: true }), row("mentioned", { at: "me", mine: true }), row("theirs", { asked: true })],
+      done: [row("done")],
+    })));
+    for (const key of ["s:mentioned", "s:done", "fav:ch", "fav:done"]) expect(find(key)).toBeTruthy();
+    for (const key of ["s:theirs", "fav:theirs", "s:busy", "s:remote/ch"]) expect(find(key)).toBeNull();
+    if (folded === "w1") {
+      await act(async () => setCarried("ats", { "remote/ch": { seq: 2, everyone: true } }));
+      expect(find("s:remote/ch")).toBeNull();
+      await act(async () => setCarried("ats", { "remote/ch": { seq: 3 } }));
+      expect(find("s:remote/ch")).toBeTruthy();
+      await act(async () => setCarried("ats", {}));
+    }
+    await act(async () => find(clicked)!.click());
+    await act(async () => setCarried("side", side()));
+    expect(find(clicked)).toBeTruthy(); // selected, even after the request is resolved
+    expect(find("s:done")).toBeNull();
+    expect(toggle).not.toHaveBeenCalled();
+    await act(async () => openPlace({ path: "/w/sub" }));
+    expect(toggle).toHaveBeenCalledWith("w1/sub");
+    if (folded !== "w1/sub") expect(toggle).toHaveBeenCalledWith("w1");
     await act(async () => root.unmount());
     host.remove();
+    unread.stop();
     setCarried("list", undefined);
   });
 
@@ -159,7 +203,10 @@ describe("sidebar fold resets expanded sessions", () => {
     const root = createRoot(host);
     const draw = async (status: string) => {
       const sessions = [ses("r0", "/w", 10), ch, agent(status)];
-      setCarried("list", sessions);
+      await act(async () => {
+        setCarried("list", sessions);
+        setCarried("side", side({ running: status === "running" ? [row("ch")] : [] }));
+      });
       const tree = buildTree(sessions, [{ id: 1, name: "proj", path: "/w" }], "未归类", 0);
       await act(async () =>
         root.render(
@@ -176,6 +223,9 @@ describe("sidebar fold resets expanded sessions", () => {
     expect(rows()).toEqual(["s:ch"]);
     // Done, its answer unread: still there.
     await act(async () => setCarried("unread", { ch: { read: 1, end: 3, n: 2 } }));
+    // Side and the session list arrive independently; the old lamp may still say running.
+    await act(async () => setCarried("side", side()));
+    expect(rows()).toEqual(["s:ch"]);
     await draw("idle");
     expect(rows()).toEqual(["s:ch"]);
     // Read: folded away.

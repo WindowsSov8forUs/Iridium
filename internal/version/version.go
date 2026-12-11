@@ -8,6 +8,11 @@ import "strings"
 // Version is "dev" for a build that did not set it.
 var Version = "dev"
 
+// Commit is the commit a published binary was built from (7 hex digits) and Base the release it
+// was built on (a release's own tag, a beta's last release before it), both set by
+// scripts/release.sh beside Version; "" in a build from source.
+var Commit, Base string
+
 // Release reports whether this is a tagged release (v1.2.3, as release.yml stamps it), not a build
 // from source ("dev", or scripts/version.sh's v1.2.4-dev.3+g1db5968).
 func Release() bool { return IsRelease(Version) }
@@ -33,15 +38,22 @@ func Tagged() bool { return IsTagged(Version) }
 func IsTagged(v string) bool { return IsRelease(v) || IsBeta(v) }
 
 // IsBeta reports whether v is a beta: built from main on each push and published as a GitHub
-// prerelease, the next patch and the commit, v0.2.123-beta+g1a2b3c4 (kumo, 2026-12-09).
+// prerelease named for its commit, b.1a2b3c4 (kumo, 2026-12-09; #161).
 func IsBeta(v string) bool {
-	core, rest, ok := strings.Cut(v, "-beta+g")
-	return ok && IsRelease(core) && len(rest) >= 7 && len(rest) <= 40 && strings.Trim(rest, "0123456789abcdef") == ""
+	h, ok := strings.CutPrefix(v, "b.")
+	return ok && hash(h)
 }
 
-// Commit is the commit in v's build metadata (v0.2.123-beta+g1a2b3c4, v0.2.123-dev.3+g1a2b3c4.dirty:
-// 1a2b3c4), "" for none.
-func Commit(v string) string {
+func hash(s string) bool {
+	return len(s) >= 7 && len(s) <= 40 && strings.Trim(s, "0123456789abcdef") == ""
+}
+
+// TagCommit is the commit v names: a beta's (b.1a2b3c4), or the one in a build from source's
+// metadata (v0.2.123-dev.3+g1a2b3c4.dirty: 1a2b3c4); "" for none.
+func TagCommit(v string) string {
+	if IsBeta(v) {
+		return v[2:]
+	}
 	_, meta, ok := strings.Cut(v, "+")
 	if !ok {
 		return ""

@@ -205,6 +205,27 @@ func TestStopAndResume(t *testing.T) {
 	}
 }
 
+// A message given as its stopped agent is still ending goes to the next one, started once that
+// one has ended (a far agent archived and brought back at once lost its first message).
+func TestSendWhileStopping(t *testing.T) {
+	t.Parallel()
+	r := newRig(t, nil)
+	id, _ := r.m.Create(context.Background(), api.NewSession{Cwd: r.cwd, Text: "one"}, "网页")
+	r.waitState(id, "the reply", func(s *api.SessionState) bool {
+		return s.Last != nil && s.Last.Text == "ok: one" && s.Status == api.StatusIdle
+	})
+	if err := r.m.Stop(context.Background(), id); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.m.Send(context.Background(), id, "two", "网页"); err != nil {
+		t.Fatal(err)
+	}
+	s := r.waitState(id, "the second reply", func(s *api.SessionState) bool { return s.Last != nil && s.Last.Text == "ok: two" })
+	if s.Proc != 2 {
+		t.Errorf("proc %d", s.Proc)
+	}
+}
+
 func TestCrash(t *testing.T) {
 	t.Parallel()
 	r := newRig(t, nil)

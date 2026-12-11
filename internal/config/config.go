@@ -79,9 +79,12 @@ type Update struct {
 	// URL is where new versions are looked for: a GitHub repository ("github:owner/repo") or a
 	// manifest's URL (package update); "" is Iridium's own releases, "off" looks nowhere.
 	URL string `json:"url,omitempty"`
-	// Beta: betas (v0.2.123-beta.1, GitHub prereleases) are offered too, everywhere the update is
+	// Beta: betas (b.1a2b3c4, GitHub prereleases) are offered too, everywhere the update is
 	// looked for (settings › Iridium, Beta 更新; kumo, 2026-12-09). Off: stable releases only.
 	Beta bool `json:"beta,omitempty"`
+	// Follow: 跟随升级 (kumo, 2026-12-11), the app of a linked Iridium whose release this one
+	// installs by itself as it changes (package update, Options.Follow); "" none.
+	Follow string `json:"follow,omitempty"`
 }
 
 // legacy are fields an older file may still have that are no longer read, as dotted paths:

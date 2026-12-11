@@ -16,6 +16,7 @@ export function memberError(e: unknown): string {
     if (e.status === 409 && code === "nick_taken") return t("channel.nickTaken");
     if (e.status === 400 && /a name is letters/.test(e.message)) return t("channel.nickBad");
     if (e.status === 422 && code === "bad_on" && /loop/.test(e.message)) return t("on.loopRefused");
+    if (e.status === 422 && code === "bad_approvers" && /loop/.test(e.message)) return t("approve.loopRefused");
   }
   return errText(e);
 }

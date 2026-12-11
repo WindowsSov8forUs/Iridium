@@ -102,14 +102,16 @@ func (m *Manager) markChannels(list []api.Session) {
 	if f == nil {
 		return
 	}
-	kind := map[string]api.Agent{}
+	rows := make(map[string]api.Session, len(list))
 	for _, s := range list {
-		kind[s.ID] = s.Agent
+		rows[s.ID] = s
 	}
 	for i := range list {
 		agents, in := (*f)(list[i].ID)
 		for j := range agents {
-			agents[j].Agent = kind[agents[j].Session]
+			if row, ok := rows[agents[j].Session]; ok {
+				agents[j].ShowSession(row, list[i].ID)
+			}
 		}
 		list[i].Agents, list[i].In = agents, in
 	}

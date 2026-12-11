@@ -11,6 +11,7 @@ import { NO_ME, useMe, useWhoList, useWorkspaces } from "../data";
 import { useList, useSession } from "../store";
 import { isFar } from "../node";
 import { drafts, opened } from "../stream";
+import { selfNode } from "../who";
 import { Activity } from "./atwork";
 import { renameOnly } from "./cmd";
 import { SystemPrompt } from "./context";
@@ -111,7 +112,12 @@ export function RecordBody({ id, r, asGiven, plain, left, top, bottom, onJump }:
   const rows = shown.filter((b) => b.kind !== "running");
   const textDrafts = log.drafts.filter((d) => !d.tool && d.text.trim());
   const toolDrafts = log.drafts.filter((d) => d.tool && !renamesDraft(d));
-  const source = (b: { from?: string; fromTerminal?: string; fromDevice?: Device }) => withDevice(sourceOf(b.from, b.fromTerminal, self, terminals, list ?? [], workspaces ?? [], s), b.fromDevice);
+  // Who sent it, by its ID: a person of this node's "<node>/<login>" (its terminal this node, its
+  // login apart: Block.fromLogin); a bot's or a node's, its app's (a letter of it).
+  const source = (b: { from?: string; fromTerminal?: string; fromLogin?: string; fromDevice?: Device }) => {
+    const terminal = b.fromLogin && b.fromTerminal === selfNode() ? `${b.fromTerminal}/${b.fromLogin}` : b.fromTerminal;
+    return withDevice(sourceOf(b.from, terminal, self, terminals, list ?? [], workspaces ?? [], s), b.fromDevice);
+  };
   const grew = `${log.blocks.at(-1)?.at} ${log.drafts.length} ${log.drafts.at(-1)?.text.length}`;
   return (
     <Stick scroller={scroller} tail={grew} older={() => log.older()} draw={changed} place={chat.place} bottom={bottom} style={{ paddingTop: top, paddingBottom: bottom + 20 }}>

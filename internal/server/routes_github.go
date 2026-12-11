@@ -48,8 +48,8 @@ func githubMember(c caller) string {
 	return c.ID()
 }
 
-// turnMember is whose GitHub session id's turn now runs as: the person its turn is for (a login
-// of ir_web; a turn of an app's login, the host's, no one's: none). No session (ir at this
+// turnMember is whose GitHub session id's turn now runs as: the person its turn is for (a person
+// of this node, by ID; a turn of an app's login, the host's, no one's: none). No session (ir at this
 // machine): the person c is logged in as, else no one ("": git and gh go on as the machine's
 // own, as before 0.2.116).
 func (s *Server) turnMember(c caller, session string) string {
@@ -60,7 +60,7 @@ func (s *Server) turnMember(c caller, session string) string {
 	if !ok || !o.Web() {
 		return ""
 	}
-	return o.Login
+	return o.ID()
 }
 
 func (s *Server) listGitHub(w http.ResponseWriter, r *http.Request) {

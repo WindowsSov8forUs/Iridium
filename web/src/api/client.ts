@@ -46,6 +46,7 @@ import type {
   SetGuest,
   ComputerGrant,
   SetOwner,
+  SetComputerUsers,
   LocalLogin,
   LocalLoginReply,
   Computer,
@@ -65,6 +66,7 @@ import type { AuthenticatorCode, AuthenticatorSetup, BindPasskey, Device, Device
 import type { Agent, AgentQuota, Quota, QuotaRefresh, SecretInfo, Secrets, SetSecret, Usage } from "./types.gen";
 import type { JoinCode, NewServerLink, ServerLink, ServerLinkPatch } from "./types.gen";
 import { isFar } from "../node";
+import { selfNode } from "../who";
 import type { NewTerm, Release, Term, TermPin, TermScreen } from "./types.gen";
 import type { AgentChoices, Block, ChannelMembers, ChannelReads, Injection, ReadsDone, MemberPatch, NewMember } from "./types.gen";
 import type { Favorites, FavoritesPatch, MemberCard, Memory, Profile as Card, ProfilePatch, Recall, RecallHit, Self } from "./types.gen";
@@ -126,14 +128,22 @@ function login() {
   void import("../device/forget").then((m) => m.forget()).finally(() => location.assign(next));
 }
 
-/** Who the page speaks as in Satori (docs/satori.md): ir_web and one of its logins (this machine's
- *  own page as the owner's). Set once /me answers; until then Iridium's own routes go without them. */
+/** Who the page speaks as in Satori (docs/satori.md): this node's app (its node's ID) and one of
+ *  its logins (this machine's own page as the owner's). Set once /me answers; until then Iridium's own routes go without them. */
 const who = { platform: "", user: "" };
 const isWhoAmI = (url: string) => url === "/v1/internal/me" || url.startsWith("/v1/internal/me?");
 
 export function speakAs(platform: string, user: string) {
   who.platform = platform;
   who.user = user;
+}
+/** The one looking's ID whole, as /me says it (Me.id: "<node>/<login>", a bot's login's
+ *  "<node>/<app>/<login>"); "" till it has, or with no login. */
+let meID = "";
+/** Who the page is, as /me says it: whom it speaks as, and its ID. */
+export function knowMe(me: Pick<Me, "id" | "app" | "login">) {
+  speakAs(me.app, me.login || me.app);
+  meID = me.login ? me.id : "";
 }
 export const speaker = () => ({ ...who });
 
@@ -227,13 +237,15 @@ const enc = encodeURIComponent;
 export const escapeSatori = (t: string) => t.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 
 let whoAsked: Promise<void> | undefined;
+/** Where a login of this Iridium's people is: its app is this node (Me.node; docs/node.md "身份"). */
+const personAt = (login: string) => `/v1/internal/apps/${enc(selfNode())}/logins/${enc(login)}`;
 /** Satori's standard methods need the login: from /me, once. */
 function whoKnown(): Promise<void> {
   if (who.platform) return Promise.resolve();
   // One that failed is asked again by the next call: kept, a page loaded as the daemon restarted
   // could send and read nothing till it was loaded again.
   return (whoAsked ??= get<Me>("/v1/internal/me").then(
-    (m) => speakAs(m.app, m.login || m.app),
+    (m) => knowMe(m),
     (e) => {
       whoAsked = undefined;
       throw e;
@@ -267,8 +279,10 @@ async function farMembers(id: string): Promise<ChannelMembers> {
     const x = full?.members.find((y) => y.member === m.member);
     if (x?.on?.length) m.on = x.on;
   }
-  // The one looking: its own login, its ID as it is here.
-  return { channel: id, members, joined: full?.joined ?? true, ...(who.user ? { me: who.user } : {}), apps: full?.apps ?? [], logins: full?.logins ?? [] };
+  // The one looking: its login's ID whole (Me.id), the same there; an app with no login, all of
+  // its logins ("<app>/*").
+  const me = meID || (who.user && who.user === who.platform ? `${who.platform}/*` : "");
+  return { channel: id, members, joined: full?.joined ?? true, ...(me ? { me } : {}), apps: full?.apps ?? [], logins: full?.logins ?? [] };
 }
 
 /** A Satori method (docs/satori.md), as the page's login: POST /v1/<method>. */
@@ -392,7 +406,7 @@ export const api = {
   personas: () => get<HostPersona[]>("/v1/internal/personas"),
   deleteRole: (id: string) => write<{ ok: boolean }>("DELETE", `/v1/internal/roles/${enc(id)}`),
   // --- cards (docs/next/group.md "资料卡"): a member's, a channel's, the one looking's own ---
-  /** who: an agent's "agent:<session>", a person's login or app id. */
+  /** who: an ID whole (who.ts): an agent's "<node>/agent:<session>", a person's "<node>/<login>", an app's, its ID (bare; lib.ts userOf). */
   memberCard: (who: string) => get<MemberCard>(`/v1/internal/members/${enc(who)}`),
   /** An agent's card changed; channel: where it is said. */
   patchMemberCard: (who: string, p: ProfilePatch, channel?: string) => write<Card>("PATCH", `/v1/internal/members/${enc(who)}${channel ? `?channel=${enc(channel)}` : ""}`, p),
@@ -435,7 +449,7 @@ export const api = {
     const ch = await sat<{ id: string }>("channel.create", { ...(workspace ? { guild_id: String(workspace) } : {}), ...(Object.keys(data).length ? { data } : {}), _data: start });
     return { id: ch.id };
   },
-  /** A command (/compact) to one agent of channel ch, member its member ("agent:<session>"):
+  /** A command (/compact) to one agent of channel ch, member its member ("<node>/agent:<session>"):
    *  "@nick /compact" said there, its alone (docs/channels.md "叫起谁"). */
   command: (ch: string, member: string, command: string): Promise<SendReply> => api.send(ch, command, undefined, undefined, undefined, `<at id="${escapeSatori(member)}"/> ${escapeSatori(command)}`),
   /** Takes back what was said in channel ch while it waits for its agents (Satori's message.delete):
@@ -644,7 +658,7 @@ export const api = {
   invite: (name: string, guest = false, guilds: number[] = []) =>
     write<Invite>("POST", "/v1/internal/invites", { ...(name ? { name } : {}), ...(guest ? { guest, guilds } : {}) } satisfies NewInvite),
   /** PUT …/logins/{login}/guest: the login in 访客模式 entering folder groups, or not; its warnings back. */
-  setGuest: (login: string, guest: boolean, guilds: number[] = [], channels: string[] = []) => write<GuestState>("PUT", `/v1/internal/apps/ir_web/logins/${enc(login)}/guest`, { guest, ...(guest ? { guilds, channels } : {}) } satisfies SetGuest),
+  setGuest: async (login: string, guest: boolean, guilds: number[] = [], channels: string[] = []) => write<GuestState>("PUT", `${await personAt(login)}/guest`, { guest, ...(guest ? { guilds, channels } : {}) } satisfies SetGuest),
   /** POST /v1/internal/apps: an app made by hand (a Bot by Satori), its TOKEN once. */
   makeApp: (name: string) => write<Token>("POST", "/v1/internal/apps", { name } satisfies NewApp),
   /** POST /v1/internal/computers/code: a code by which one computer joins as the caller's own. */
@@ -662,7 +676,7 @@ export const api = {
   renewAppToken: (id: string) => write<AppToken>("POST", `/v1/internal/apps/${enc(id)}/token`),
   revoke: (id: string) => write<{ ok: boolean }>("DELETE", `/v1/internal/apps/${enc(id)}`),
   /** PUT or DELETE /v1/internal/apps/{app}/logins/{login}/avatar: the face of another app's login
-   *  (ir_web's: profile). */
+   *  (this node's people's: profile). */
   loginFace: (app: string, login: string, image: Blob | null) =>
     image ? write<{ ok: boolean }>("PUT", `/v1/internal/apps/${enc(app)}/logins/${enc(login)}/avatar`, image) : write<{ ok: boolean }>("DELETE", `/v1/internal/apps/${enc(app)}/logins/${enc(login)}/avatar`),
   /** DELETE /v1/internal/apps/{app}/logins/{login}: another app's login asks again as it next speaks. */
@@ -672,31 +686,32 @@ export const api = {
   grantMachine: (id: string, g: ComputerGrant) => write<Computer>("POST", `/v1/internal/computers/${enc(id)}/grant`, g satisfies ComputerGrant),
   /** PUT /v1/internal/apps/{id}/owner: computer id is the caller's (or o.login's), or nobody's (o.clear). */
   setOwner: (id: string, o: SetOwner) => write<{ ok: boolean }>("PUT", `/v1/internal/apps/${enc(id)}/owner`, o satisfies SetOwner),
+  setComputerUsers: (id: string, users: string[]) => write<{ ok: boolean }>("PUT", `/v1/internal/apps/${enc(id)}/users`, { users } satisfies SetComputerUsers),
   /** POST /v1/internal/local/login: this machine's own page logs in as a person (docs/node.md "本机"): login, else name (a new one so named); its cookie set. */
   localLogin: (l: LocalLogin) => write<LocalLoginReply>("POST", "/v1/internal/local/login", l satisfies LocalLogin),
   /** DELETE /v1/internal/local/login: this machine's own page logs out (its device's login removed). */
   localLogout: () => write<{ ok: boolean }>("DELETE", "/v1/internal/local/login"),
   /** A login of 网页's passkeys, one per device (docs/web.md "通行密钥"). */
-  passkeys: (login: string) => get<Passkeys>(`/v1/internal/apps/ir_web/logins/${enc(login)}/passkeys`),
+  passkeys: async (login: string) => get<Passkeys>(`${await personAt(login)}/passkeys`),
   /** Binding a passkey on this device: navigator.credentials.create's options, then its answer. */
-  passkeyOptions: (login: string) => write<PasskeyCeremony>("POST", `/v1/internal/apps/ir_web/logins/${enc(login)}/passkeys/options`),
-  bindPasskey: (login: string, b: BindPasskey) => write<{ ok: boolean }>("POST", `/v1/internal/apps/ir_web/logins/${enc(login)}/passkeys`, b),
+  passkeyOptions: async (login: string) => write<PasskeyCeremony>("POST", `${await personAt(login)}/passkeys/options`),
+  bindPasskey: async (login: string, b: BindPasskey) => write<{ ok: boolean }>("POST", `${await personAt(login)}/passkeys`, b),
   /** A login's devices' logins (设备登录), the links issued for it, its authenticator. */
-  devices: (login: string) => get<Devices>(`/v1/internal/apps/ir_web/logins/${enc(login)}/devices`),
+  devices: async (login: string) => get<Devices>(`${await personAt(login)}/devices`),
   /** 锁定: that device's login ends now. */
-  lockDevice: (login: string, id: string) => write<{ ok: boolean }>("DELETE", `/v1/internal/apps/ir_web/logins/${enc(login)}/devices/${enc(id)}`),
+  lockDevice: async (login: string, id: string) => write<{ ok: boolean }>("DELETE", `${await personAt(login)}/devices/${enc(id)}`),
   /** A device's renewal, locked by wrong codes, open again (a non-guest). */
-  unlockDevice: (login: string, id: string) => write<{ ok: boolean }>("POST", `/v1/internal/apps/ir_web/logins/${enc(login)}/devices/${enc(id)}/unlock`),
+  unlockDevice: async (login: string, id: string) => write<{ ok: boolean }>("POST", `${await personAt(login)}/devices/${enc(id)}/unlock`),
   /** 签发 for a login there: a one-time link that logs in one more device of it. */
   issue: (login: string) => write<Invite>("POST", "/v1/internal/invites", { login } satisfies NewInvite),
   /** The authenticator: a new secret shown once, bound with a code from it, removed. */
-  beginAuthenticator: (login: string) => write<AuthenticatorSetup>("POST", `/v1/internal/apps/ir_web/logins/${enc(login)}/authenticator`),
-  confirmAuthenticator: (login: string, code: string) => write<{ ok: boolean }>("PUT", `/v1/internal/apps/ir_web/logins/${enc(login)}/authenticator`, { code } satisfies AuthenticatorCode),
-  removeAuthenticator: (login: string) => write<{ ok: boolean }>("DELETE", `/v1/internal/apps/ir_web/logins/${enc(login)}/authenticator`),
+  beginAuthenticator: async (login: string) => write<AuthenticatorSetup>("POST", `${await personAt(login)}/authenticator`),
+  confirmAuthenticator: async (login: string, code: string) => write<{ ok: boolean }>("PUT", `${await personAt(login)}/authenticator`, { code } satisfies AuthenticatorCode),
+  removeAuthenticator: async (login: string) => write<{ ok: boolean }>("DELETE", `${await personAt(login)}/authenticator`),
   /** What a passkey is on: a device, or "" by the browser it is used in. */
-  passkeyDevice: (login: string, id: string, device: Device | "") =>
-    write<{ ok: boolean }>("PUT", `/v1/internal/apps/ir_web/logins/${enc(login)}/passkeys/${enc(id)}/device`, { device: device as Device } satisfies PasskeyDevice),
-  removePasskey: (login: string, id: string) => write<{ ok: boolean }>("DELETE", `/v1/internal/apps/ir_web/logins/${enc(login)}/passkeys/${enc(id)}`),
+  passkeyDevice: async (login: string, id: string, device: Device | "") =>
+    write<{ ok: boolean }>("PUT", `${await personAt(login)}/passkeys/${enc(id)}/device`, { device: device as Device } satisfies PasskeyDevice),
+  removePasskey: async (login: string, id: string) => write<{ ok: boolean }>("DELETE", `${await personAt(login)}/passkeys/${enc(id)}`),
 
   /** GET /v1/internal/usage: the last days' tokens by day, app, agent and model; terminal: one app only; by hour: the last 24 hours'; by weekhour: by weekday and hour; node: only the turns run at that Iridium (its ID); session: where that session runs (another Iridium's, asked of it). */
   usage: (days: number, terminal?: string, by?: "hour" | "weekhour", node?: string, session?: string) => get<Usage>(`/v1/internal/usage?days=${days}${terminal ? `&app=${enc(terminal)}` : ""}${by ? `&by=${by}` : ""}${node ? `&node=${enc(node)}` : ""}${session ? `&session=${enc(session)}` : ""}`),

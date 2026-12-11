@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -11,7 +12,6 @@ import (
 	"github.com/kumoSleeping/iridium/internal/api"
 	"github.com/kumoSleeping/iridium/internal/config"
 	"github.com/kumoSleeping/iridium/internal/discover"
-	"github.com/kumoSleeping/iridium/internal/gate"
 	"github.com/kumoSleeping/iridium/internal/remote"
 	"github.com/kumoSleeping/iridium/internal/remote/executor"
 )
@@ -116,14 +116,21 @@ func TestCreateGuild(t *testing.T) {
 		}
 	}
 	// A channel made there before any group: in none.
-	ch, err := l.s.create(context.Background(), caller{Identity: gate.Identity{App: gate.WebApp, Login: me.Login}}, api.NewSession{Cwd: "mac@" + l.s.ownName() + ":" + there})
+	ch, err := l.s.create(context.Background(), caller{Identity: l.s.webWho(me.Login, "")}, api.NewSession{Cwd: "mac@" + l.s.ownName() + ":" + there})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if ws := l.s.st.Overlay(ch).Workspace; ws != 0 {
 		t.Fatalf("a channel at a computer put in group %d by itself", ws)
 	}
-	for who, b := range map[string]*browser{"another login": otae, "a guest": pad} {
+	var guest api.Me
+	if code := pad.do("GET", "/v1/internal/me", nil, &guest); code != 200 {
+		t.Fatalf("guest login: %d", code)
+	}
+	if code := kumo.do("PUT", "/v1/internal/apps/"+mac+"/users", api.SetComputerUsers{Users: []string{guest.Login}}, nil); code != 200 {
+		t.Fatalf("sharing: %d", code)
+	}
+	for who, b := range map[string]*browser{"another login": otae, "a shared guest": pad} {
 		if code := b.do("POST", route, api.NewGuild{Path: atRef("mac") + ":" + there}, nil); code != 403 {
 			t.Errorf("at mac, by %s: %d, want 403", who, code)
 		}
@@ -162,5 +169,29 @@ func TestCreateGuild(t *testing.T) {
 	}
 	if code := kumo.do("POST", route, api.NewGuild{Path: atRef("mac") + ":" + home}, nil); code != 409 {
 		t.Errorf("at mac, offline: %d, want 409", code)
+	}
+}
+
+// A channel's agents are told the folder the channel is listed in, its own directory, with its
+// group's id and name: one opened in a folder under its group's is not told the group's folder
+// for its own (StarFreedomX, 2026-12-10).
+func TestGuildFolderIsTheChannels(t *testing.T) {
+	t.Parallel()
+	l := startWith(t, func(s *Server, _ config.Config, _ string) {
+		s.Discover = discover.New(discover.Options{Store: s.st, Logf: t.Logf})
+	})
+	proj := filepath.Join(l.work, "proj")
+	sub := filepath.Join(proj, "ir")
+	if err := os.MkdirAll(sub, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	var g api.Workspace
+	l.want(200, "socket", "POST", "/v1/internal/guilds", api.NewGuild{Path: atHost(proj)}, &g)
+	for _, dir := range []string{proj, sub} {
+		ch := l.create(200, "web", api.NewSession{Cwd: atHost(dir)})
+		got, ok := relayFacts{l.s}.Guild(ch)
+		if !ok || got.ID != strconv.FormatInt(g.ID, 10) || got.Name != "proj" || got.Folder != atHost(dir) {
+			t.Errorf("a channel of %s: %+v %v, want group %d (proj) and folder %s", dir, got, ok, g.ID, atHost(dir))
+		}
 	}
 }

@@ -9,7 +9,7 @@
 // directly on that agent.
 import { JoiningRows } from "./joining";
 import { flushSync } from "react-dom";
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type DragEvent, type ReactNode } from "react";
+import { memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type DragEvent, type ReactNode } from "react";
 import { Popover } from "@base-ui/react/popover";
 import { api, ApiError, sat } from "../../api/client";
 import type { Ask, Block, ChannelReads, Reader, SessionState as LiveSession, Session } from "../../api/types.gen";
@@ -63,7 +63,7 @@ import { clipOf, writeClip } from "../fwdclip";
 import { PickBar } from "./pickbar";
 import { pickable, stepPick, type Ends } from "./pickrange";
 import { pressPick } from "./pickblank";
-import { mayAct, useMembers, useStates } from "./gate";
+import { mayAct, useFarAgents, useMembers, useStates } from "./gate";
 import { FolderGone, NotJoined } from "./key";
 import { Face as ChannelFace, MemberFace } from "./face";
 import { AgentFace } from "./members";
@@ -74,7 +74,7 @@ import { lendWork, unlendWork } from "./workkey";
 import { useOver } from "../../keepover";
 import { runsAhead, ScriptMenu, ScriptPop, useScripts, type ScriptPage } from "./script";
 import { useFacePop } from "../facepop";
-import { farNode, isFar, nodeOf } from "../../node";
+import { isFar } from "../../node";
 import { agentID, CAN_ALL, CAN_NONE, canOf, localSession, recordID, who as whoIs, type Can } from "../../who";
 import { nodeRowOf, nodeRowsRead, useNodeRow } from "../../noderows";
 import { WithNode } from "../../nodebadge";
@@ -151,11 +151,12 @@ export function ChannelPage({ id, sheet = 0, bar, record }: { id: string; sheet?
   );
   // When the channel has exactly one agent, keyboard shortcuts and /commands target it directly.
   const solo = agents.length === 1 ? agents[0] : undefined;
-  // A node's channel of one agent: that one, by its state as its node gave it (its session there,
-  // "<node>/<session>"), what is done to it done there (docs/link.md "谁": 远端和本地一样).
-  const farAgents = isFar(id) ? (members?.members ?? []).map((m) => whoIs(m)).filter((w) => w.kind === "agent" && !!w.node && !!w.session) : [];
-  const farSolo = useSession(farAgents.length === 1 ? recordID(farAgents[0]!.session!, farAgents[0]!.node) : null);
-  const soloState = solo ? states[0] : (farSolo ?? undefined);
+  // A node's channel: its agents are its members that are agents (who.ts), their states as their
+  // node gave them, carried by where their records are ("<node>/<session>", who.ts recordOf;
+  // chats.ts nodeStateAhead): what is done to one done there (docs/link.md "谁": 远端和本地一样).
+  const { rows: farAgents, recs: farRecs, states: farStates } = useFarAgents(id, members);
+  const farSolo = farAgents.length === 1 ? farStates[0] : undefined;
+  const soloState = solo ? states[0] : farSolo;
 
   // The stream carries the agents' states too, as far as it has room; the rest are asked for as
   // the list says they changed.
@@ -338,11 +339,14 @@ export function ChannelPage({ id, sheet = 0, bar, record }: { id: string; sheet?
   // Words between agents fold when long (folds.ts betweenAgents).
   // A node's channel: its agents are its members that are agents there (who.ts), no session here.
   const nickSet = new Set([...agents.map((a) => a.nick), ...(isFar(id) ? (members?.members ?? []).filter((m) => whoIs(m).kind === "agent").map((m) => m.name ?? "") : [])].map((n) => n.toLowerCase()).filter(Boolean));
-  const fold = (m: Msg) => betweenAgents(m, log.msgs, nickSet, farNode(id));
-  // Each agent's usage after its model's name, a strip of its own as small as a phone's.
-  const stateAt = (session: string) => {
-    const i = sessions.indexOf(session);
-    return i >= 0 ? states[i] : undefined;
+  const fold = (m: Msg) => betweenAgents(m, log.msgs, nickSet);
+  // Each agent's usage after its model's name, a strip of its own as small as a phone's. By where
+  // its record is (who.ts recordOf): this Iridium's by its session, a node's by "<node>/<session>".
+  const stateAt = (rec: string) => {
+    const i = sessions.indexOf(rec);
+    if (i >= 0) return states[i];
+    const j = farRecs.indexOf(rec);
+    return j >= 0 ? farStates[j] : undefined;
   };
   // A command sent from here (Sent.to) never becomes a message: its bubble goes once it is done
   // with (chats.ts commandDone), as its agent takes it from the queue or as it is answered. One
@@ -480,9 +484,11 @@ export function ChannelPage({ id, sheet = 0, bar, record }: { id: string; sheet?
     go();
     return onSeek(go);
   }, [id, hold, log.loaded]);
-  // Who works, lent to the top bar's work key (workkey.tsx) at each draw, once the conversation is.
+  // Who works, lent to the top bar's work key (workkey.tsx) at each draw, once the conversation is:
+  // its agents, a node's channel's its node's (their states by stateAt, as their records are).
   // Stopping a turn is one of the channel's people's, a guest's too (docs/api.md "身份").
-  useEffect(() => void (!hold && lendWork(id, { agents, stateAt, msgs: log.msgs, jump, may, solo: !!solo })));
+  const workers = isFar(id) ? farAgents : agents;
+  useEffect(() => void (!hold && lendWork(id, { agents: workers, stateAt, msgs: log.msgs, jump, may, solo: workers.length === 1 })));
   useEffect(() => () => unlendWork(id), [id]);
   // A bubble of what was sent from here, not yet its message. A command ("@nick /compact": no
   // message of the channel) its agent keeps for the turn's end may be taken back while it waits.
@@ -890,13 +896,14 @@ function saidOf(m: Msg, channel: string): Said[] {
 
 const NO_AGENTS: AgentRow[] = [];
 
-function blockFor(m: Msg, agents: AgentRow[]): Block {
-  const nicks = agents.map((a) => a.nick);
-  const sig = nicks.join(" ");
+/** An agent's words as a block, the members it names by their nicks: among the channel's agents
+ *  and its people (nick.tsx nickBy; a node's channel's agents are among its people). */
+function blockFor(m: Msg, agents: AgentRow[], people: AgentRow[] = NO_AGENTS): Block {
+  const sig = [...agents, ...people].map((a) => `${a.member} ${a.nick}`).join("\n");
   const had = blocks.get(m);
   if (had?.sig === sig) return had.b;
   // Satori's elements in the words (an <at>) as Markdown writes them.
-  const words = fromSatori(msgWords(m).words, (id) => nickBy({ agents, people: NO_AGENTS }, id));
+  const words = fromSatori(msgWords(m).words, (id) => nickBy({ agents, people }, id));
   const b: Block = { at: String(m.n), kind: "assistant", text: words, ...(m.files.length ? { files: m.files } : {}), ...(m.time ? { time: m.time } : {}) };
   blocks.set(m, { sig, b });
   return b;
@@ -942,6 +949,8 @@ const sameRow = (a: Group<Sent>, b: Group<Sent>) => a.key === b.key && a.author 
 export const GroupView = memo(function GroupView({ g, channel, agents, who, record, call, may, quote, edit, quoted, bars, fold, old, jump, wrote, born, hidden, pending, waits, withdraw }: GroupProps) {
   const a = g.author;
   const size = useChatFace();
+  // The channel's people, as an <at id/> in its words may name one (a node's agent among them).
+  const people = useContext(Nicks)?.people ?? NO_AGENTS;
   // Its own row of the list alone: not drawn again as any other session changes. An agent of
   // another Iridium's (who.ts) has none here: its session is there.
   const here = a?.kind === "agent" ? localSession(agentID(a)) : undefined;
@@ -1041,7 +1050,7 @@ export const GroupView = memo(function GroupView({ g, channel, agents, who, reco
                     <Copyable copy={withForwards(w.words, w.forwards)} who={now?.nick || a.nick || a.name} quote={quote && (() => quote(m))} act={m.kind === "error" || m.kind === "ask" ? undefined : { channel, seq: m.n, may }}>
                       {wrap(
                         <>
-                          <Assistant b={blockFor(m, agents)} session={m.input ? channel : own} draft={seen ? { live: !!m.writing } : undefined} />
+                          <Assistant b={blockFor(m, agents, people)} session={m.input ? channel : own} draft={seen ? { live: !!m.writing } : undefined} />
                           <Forwards fs={w.forwards} />
                         </>,
                       )}
@@ -1066,10 +1075,11 @@ const FAR_LINE: Can = { ...CAN_NONE, stop: true };
  *  the head of the one before it from the same sender. */
 /** waits: it waits in its agents' queues still, none has taken it: yours may be taken back (withdraw). */
 function PersonLine({ m, a, bare, channel, who, call, may, quote, edit, quoted, old, jump, waits, withdraw }: { m: Msg; a: Extract<Msg["author"], { kind: "person" }>; bare: boolean; channel: string; who: Who; call: (nick: string) => void; may: boolean; quote?: (m: Msg) => void; edit?: (m: Msg) => void; quoted: (n: number) => { who: string; text: string } | undefined; old?: (m: Msg) => boolean; jump?: (n: number) => void; waits?: boolean; withdraw?: (n: number) => Promise<unknown> }) {
-  const apps = useApps().data?.apps;
   const was = who(a);
-  // Of another Iridium (docs/node.md "目标"): its node's badge on its face.
-  const node = nodeOf(a, apps);
+  // The channel's members, as an <at id/> in an agent's words carried here may name one.
+  const nicked = useContext(Nicks);
+  // Of another Iridium (its ID's node, who.ts): its node's badge on its face.
+  const node = a.node;
   const by = node ? { ...was, who: { ...was.who, node } } : was;
   const w = msgWords(m);
   // Its files; those its forwards' messages carry are drawn in the forward, not under it.
@@ -1085,7 +1095,7 @@ function PersonLine({ m, a, bare, channel, who, call, may, quote, edit, quoted, 
   const said = !!w.words.trim();
   // Its ask, carried here: its card while open, a line once over, as an agent's own here.
   const asks = far && !!(m.ask || m.asked);
-  const flow = asks ? <AskLine session={channel} m={m} cwd="" off={!may} far={{ mine: !!m.askFor && who({ kind: "person", id: m.askFor, name: "" }).mine }} /> : far ? (said ? <Assistant b={blockFor(m, NO_AGENTS)} session={channel} draft={wrote.current ? { live: !!m.writing } : undefined} /> : null) : undefined;
+  const flow = asks ? <AskLine session={channel} m={m} cwd="" off={!may} far={{ mine: !!m.askFor && who({ kind: "person", id: m.askFor, name: "" }).mine }} /> : far ? (said ? <Assistant b={blockFor(m, NO_AGENTS, nicked?.people)} session={channel} draft={wrote.current ? { live: !!m.writing } : undefined} /> : null) : undefined;
   const foot = far && (m.work || m.writing) ? <WorkLine channel={channel} n={m.n} session={`far:${channel}:${m.n}`} work={m.work} writing={m.writing} may={may} can={FAR_LINE} stop={() => api.button(`far:${channel}:${m.n}:stop`)} /> : undefined;
   return (
     <div data-seq={m.n}>
@@ -1152,6 +1162,8 @@ const scriptName = (m?: Msg) => (m?.author.kind === "script" ? m.author.name : "
 
 function ScriptGroup({ msgs, bare, channel, agents, quote, quoted, old, jump }: { msgs: Msg[]; bare?: boolean; channel: string; agents: AgentRow[]; quote?: (m: Msg) => void; quoted: (n: number) => { who: string; text: string } | undefined; old?: (m: Msg) => boolean; jump?: (n: number) => void }) {
   const size = useChatFace();
+  // The channel's people, as an <at id/> in its words may name one.
+  const people = useContext(Nicks)?.people ?? NO_AGENTS;
   // Its face pressed: the command's card (script.tsx), for one who sees the channel's commands.
   const name = scriptName(msgs[0]);
   const script = useScripts(channel)?.find((x) => x.name === name);
@@ -1199,7 +1211,7 @@ function ScriptGroup({ msgs, bare, channel, agents, quote, quoted, old, jump }: 
                   <Copyable copy={withForwards(w.words, w.forwards)} who={scriptName(m)} quote={quote && (() => quote(m))} act={{ channel, seq: m.n, may: !!quote }}>
                     {wrap(
                       <>
-                        <Assistant b={blockFor(m, agents)} session={channel} />
+                        <Assistant b={blockFor(m, agents, people)} session={channel} />
                         <Forwards fs={w.forwards} />
                       </>,
                     )}
@@ -1234,7 +1246,7 @@ function Quoted({ n, q, channel, jump }: { n: number; q?: { who: string; text: s
   );
 }
 
-const EVENT_KEYS = ["join", "joinBy", "leave", "rename", "recv", "on", "wake", "everyone", "added", "removed", "undelivered", "stopped", "silent", "silentWhy", "silentStopped", "by", "sep", "profile", "profileChannel", "profileNoBy", "profileChannelNoBy"] as const;
+const EVENT_KEYS = ["join", "joinBy", "leave", "rename", "recv", "on", "wake", "approvers", "everyone", "added", "removed", "undelivered", "undeliveredPeerOld", "undeliveredHereOld", "stopped", "silent", "silentWhy", "silentStopped", "by", "sep", "profile", "profileChannel", "profileNoBy", "profileChannelNoBy"] as const;
 const SCRIPT_KEYS = { add: "scriptAdd", remove: "scriptRemove", enabled: "scriptEnabled", disabled: "scriptDisabled", changed: "scriptChanged", renamed: "scriptRenamed" } as const;
 const WHAT_KEYS = ["name", "nick", "persona", "avatar"] as const;
 
@@ -1340,7 +1352,7 @@ function EventLine({ m, also = [], channel }: { m: Msg; also?: Msg[]; channel: s
   const apps = appsNamed(d?.apps ?? []);
   return (
     <Line>
-      {parts.map((p, i) => (typeof p === "string" ? p : "by" in p ? <ActorLink key={i} a={m.author} name={p.by} /> : "nick" in p ? [p.nick, ...also.map((x) => x.event?.nick ?? "")].map((nick, j) => (j ? [t("channel.event.sep"), <NickLink key={`${i}.${j}`} nick={nick} />] : <NickLink key={i} nick={nick} />)) : "recv" in p ? whole(p.recv) : "on" in p ? onWhole(p.on) : p.people.map((x) => personName(x, apps, d?.logins ?? [])).join(t("channel.event.sep"))))}
+      {parts.map((p, i) => (typeof p === "string" ? p : "by" in p ? <ActorLink key={i} a={m.author} name={p.by} /> : "nick" in p ? [p.nick, ...also.map((x) => x.event?.nick ?? "")].map((nick, j) => (j ? [t("channel.event.sep"), <NickLink key={`${i}.${j}`} nick={nick} />] : <NickLink key={i} nick={nick} />)) : "recv" in p ? whole(p.recv) : "on" in p ? onWhole(p.on) : "approvers" in p ? (p.approvers.length ? whole(p.approvers) : t("channel.approveDefault")) : p.people.map((x) => personName(x, apps, d?.logins ?? [])).join(t("channel.event.sep"))))}
     </Line>
   );
 }

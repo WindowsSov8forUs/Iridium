@@ -10,7 +10,6 @@ import (
 	"unicode"
 
 	"github.com/kumoSleeping/iridium/internal/api"
-	"github.com/kumoSleeping/iridium/internal/channel"
 	"github.com/kumoSleeping/iridium/internal/deliver"
 	"github.com/kumoSleeping/iridium/internal/gate"
 	"github.com/kumoSleeping/iridium/internal/satori"
@@ -22,7 +21,7 @@ import (
 // of its words is not (kumo, 2026-11-21). The pages carry their own marks (the state "ats").
 
 // person is a login as words may name it. member: what its place in a channel is kept under
-// (readerOf: "<app>/<login>", ir_web's "ir_web/<login>"); id: its Satori user id, a message's author.
+// (readerOf: "<app>/<login>", a person's "<node>/<login>"); id: its Satori user id, a message's author.
 type person struct {
 	member, app, login, id, name string
 	// local: this machine's way in as that login (gate.Identity.Local): the host's rights kept,
@@ -31,15 +30,14 @@ type person struct {
 	local bool
 }
 
-// caller is p as the one asking.
-func (p person) caller() caller {
-	return caller{Identity: gate.Identity{App: p.app, Login: p.login, Name: p.name, Local: p.local}}
+// personCaller is p as the one asking.
+func (s *Server) personCaller(p person) caller {
+	id := s.identity(p.app, p.login, p.name)
+	id.Local = p.local
+	return caller{Identity: id}
 }
 
-// readerOf is the member c's marks are kept under: memberOf (a login however it came: this machine's way in as its local login's).
-func readerOf(c caller) string { return memberOf(c) }
-
-// persons are the logins there are: ir_web's, the other apps' approved ones.
+// persons are the logins there are: this node's, the other apps' approved ones.
 func (s *Server) persons() []person {
 	var out []person
 	g := s.gate()
@@ -48,7 +46,7 @@ func (s *Server) persons() []person {
 	}
 	for _, e := range g.Access().Endpoints {
 		if e.Kind == gate.KindPanel {
-			out = append(out, person{member: channel.PersonMember(gate.WebApp, e.ID), app: gate.WebApp, login: e.ID, id: e.ID, name: e.Name})
+			out = append(out, person{member: s.personID(e.ID), app: s.self, login: e.ID, id: s.personID(e.ID), name: e.Name})
 		}
 	}
 	ls, err := s.st.Logins()
@@ -59,7 +57,7 @@ func (s *Server) persons() []person {
 	for _, l := range ls {
 		if !l.ApprovedAt.IsZero() {
 			name := cmp.Or(shown[l.App+"/"+l.ID], l.Name)
-			out = append(out, person{member: channel.PersonMember(l.App, l.ID), app: l.App, login: l.ID, id: botUser(l.App, l.ID), name: name})
+			out = append(out, person{member: s.loginID(l.App, l.ID), app: l.App, login: l.ID, id: s.botUser(l.App, l.ID), name: name})
 		}
 	}
 	return out
@@ -70,7 +68,7 @@ func (s *Server) persons() []person {
 func (s *Server) peopleNames(ch string) []string {
 	var out []string
 	for _, p := range s.persons() {
-		if s.ch.Has(ch, p.app, p.login) {
+		if s.has(ch, p.app, p.login) {
 			out = append(out, p.name)
 		}
 	}
@@ -79,7 +77,7 @@ func (s *Server) peopleNames(ch string) []string {
 
 // sees: p sees channel ch; in: it is one of its people too.
 func (s *Server) personSees(p person, ch api.Session) (sees, in bool) {
-	c := p.caller()
+	c := s.personCaller(p)
 	if !s.seenBy(c, ch) {
 		return false, false
 	}
@@ -269,7 +267,7 @@ func (s *Server) readTo(ch, reader string, seq int64, end bool) {
 func (s *Server) atsOf(p person) api.ChannelAts {
 	out := s.marksOf(p.member)
 	// Of the channels it sees now: a guest keeps no mark of a channel it was taken out of.
-	c := p.caller()
+	c := s.personCaller(p)
 	if !s.nonGuest(c) {
 		for ch := range out {
 			if !s.seesID(c, ch) {
@@ -308,10 +306,10 @@ func (s *Server) atsChanged() {
 // atsFor is the state "ats" as c's stream carries it: its own marks; an agent has none.
 func (s *Server) atsFor(c caller, v []byte) []byte {
 	var all map[string]json.RawMessage
-	if c.byAgent() || json.Unmarshal(v, &all) != nil || all[readerOf(c)] == nil {
+	if c.byAgent() || json.Unmarshal(v, &all) != nil || all[s.readerOf(c)] == nil {
 		return []byte("{}")
 	}
-	return all[readerOf(c)]
+	return all[s.readerOf(c)]
 }
 
 // atsGet is GET /v1/internal/ats: the caller's marks.
@@ -321,5 +319,5 @@ func (s *Server) atsGet(w http.ResponseWriter, r *http.Request) {
 		reply(w, http.StatusOK, api.ChannelAts{})
 		return
 	}
-	reply(w, http.StatusOK, s.atsOf(personOf(c)))
+	reply(w, http.StatusOK, s.atsOf(s.personOf(c)))
 }

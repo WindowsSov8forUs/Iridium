@@ -5,10 +5,12 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"sync"
 	"time"
 
@@ -284,4 +286,42 @@ func waitAnswer(ctx context.Context, address string, d time.Duration) bool {
 func localBeta() bool {
 	cfg, err := config.Load(localPath())
 	return err == nil && cfg.Update.Beta
+}
+
+// setLocalBeta turns Beta 更新 of this computer's Iridium on or off (此电脑 › Beta 更新): by its
+// daemon where it runs (PUT settings, the host's own way in: it keeps it in its config and looks
+// for an update again), else in its config file, which it reads as it starts. The app's own
+// update follows it (localBeta). No such file yet (an app that only uses Iridiums elsewhere): one
+// saying this alone, the rest left to the defaults.
+func setLocalBeta(on bool) error {
+	path := localPath()
+	if _, err := os.Stat(path); errors.Is(err, os.ErrNotExist) {
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			return err
+		}
+		return os.WriteFile(path, fmt.Appendf(nil, "{\"update\": {\"beta\": %t}}\n", on), 0o600)
+	}
+	cfg, err := config.Load(path)
+	if err != nil {
+		return err
+	}
+	req, _ := http.NewRequest(http.MethodPut, "http://ir/v1/internal/settings", strings.NewReader(fmt.Sprintf(`{"beta":%t}`, on)))
+	req.Header.Set("Content-Type", "application/json")
+	res, err := socketClient(cfg.SocketPath(), 10*time.Second).Do(req)
+	if err != nil { // not running
+		cfg.Update.Beta = on
+		return cfg.Save(path)
+	}
+	defer res.Body.Close()
+	if res.StatusCode != http.StatusOK {
+		return fmt.Errorf("beta: %s", res.Status)
+	}
+	return nil
+}
+
+// socketClient asks this computer's Iridium on its socket (sock), the host's own way in.
+func socketClient(sock string, timeout time.Duration) *http.Client {
+	return &http.Client{Timeout: timeout, Transport: &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+		return (&net.Dialer{}).DialContext(ctx, "unix", sock)
+	}}}
 }

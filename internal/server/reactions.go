@@ -10,6 +10,7 @@ import (
 	"github.com/kumoSleeping/iridium/internal/api"
 	"github.com/kumoSleeping/iridium/internal/channel"
 	"github.com/kumoSleeping/iridium/internal/deliver"
+	"github.com/kumoSleeping/iridium/internal/ident"
 	"github.com/kumoSleeping/iridium/internal/relay"
 	"github.com/kumoSleeping/iridium/internal/satori"
 	"github.com/kumoSleeping/iridium/internal/session"
@@ -24,14 +25,14 @@ import (
 // Actor is who c acts as in channel ch (satori.Acts): an agent's ir as the agent, a script's as
 // the script, a login as itself; with an error where it is not one of the channel's people.
 func (b satoriBackend) Actor(c satori.Caller, ch string) (satori.User, error) {
-	s, cl := b.s, callerAs(c)
+	s, cl := b.s, b.s.callerAs(c)
 	var u satori.User
 	switch id := cmp.Or(cl.session, cl.Session); {
 	case cl.script != "":
 		_, name, _ := strings.Cut(cl.script, "/")
-		u = satori.User{ID: scriptMember(name), Name: name}
+		u = satori.User{ID: s.scriptMember(name), Name: name}
 	case id != "":
-		u = satori.User{ID: store.AgentMember(id), Name: s.ch.Shown(id)}
+		u = satori.User{ID: ident.AgentOf(s.self, id), Name: s.ch.Shown(id)}
 	default:
 		u = s.satoriUser(cl)
 		if c.LoginName != "" && !cl.Host() {
@@ -60,7 +61,7 @@ func (b satoriBackend) Amended(_ satori.Caller, m channel.Message) {
 // Reacted: who put emoji on message seq of channel ch (satori.Acts): given to the agents that
 // receive who, in the background.
 func (b satoriBackend) Reacted(c satori.Caller, who satori.User, ch string, seq int64, emoji string) {
-	cl := callerAs(c)
+	cl := b.s.callerAs(c)
 	go b.s.giveReaction(cl, who, ch, seq, emoji)
 }
 
@@ -73,10 +74,10 @@ func (s *Server) giveReaction(c caller, who satori.User, ch string, seq int64, e
 		return
 	}
 	list, _ := s.relay.Agents(ch)
-	from := deliver.From{Member: readerOf(c)}
-	if id, agent := store.SessionOfMember(who.ID); agent {
+	from := deliver.From{Member: s.readerOf(c)}
+	if id, agent := s.sessionOf(who.ID); agent {
 		from = deliver.From{Member: who.ID, Session: id}
-	} else if strings.HasPrefix(who.ID, scriptMemberPrefix) {
+	} else if ident.KindOf(who.ID) == ident.Script {
 		from.Member = who.ID
 	}
 	targets := deliver.Reacts(from, list)

@@ -62,7 +62,7 @@ func TestMigrateCopiesSaidElsewhere(t *testing.T) {
 		return fmt.Sprintf(`{"session":%q,"from":%d,"to":%d,"sent":true}`, session, from, to)
 	}
 	const mixed, member, spoken, busy, left = "s-mixed", "s-member", "s-spoken", "s-busy", "s-left"
-	ag := AgentMember
+	ag := oldAgentMember
 	putRelayRows(t, db, []relayRow{
 		// A session of its own conversation that answered in room too.
 		{mixed, 1, "user", "ir_web/u", "hello", "", "in-1"},

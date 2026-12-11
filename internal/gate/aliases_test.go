@@ -15,7 +15,7 @@ func TestAliases(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	g, err := New(Config{Store: st, NodeName: func() string { return "kumo-2" }})
+	g, err := New(Config{Self: testSelf, Store: st, NodeName: func() string { return "kumo-2" }})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -79,7 +79,7 @@ func TestAliases(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	g2, err := New(Config{Store: st2})
+	g2, err := New(Config{Self: testSelf, Store: st2})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -97,7 +97,7 @@ func TestNamesPerType(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	g, err := New(Config{Store: st, NodeName: func() string { return "kumo-2" }})
+	g, err := New(Config{Self: testSelf, Store: st, NodeName: func() string { return "kumo-2" }})
 	if err != nil {
 		t.Fatal(err)
 	}

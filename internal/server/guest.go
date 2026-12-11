@@ -15,15 +15,15 @@ import (
 	"github.com/kumoSleeping/iridium/internal/channel"
 	"github.com/kumoSleeping/iridium/internal/files"
 	"github.com/kumoSleeping/iridium/internal/gate"
+	"github.com/kumoSleeping/iridium/internal/ident"
 	"github.com/kumoSleeping/iridium/internal/session"
-	"github.com/kumoSleeping/iridium/internal/store"
 )
 
-// What a guest may do (docs/api.md "身份"; kumo, 2026-11-30): a guest login of ir_web, an app
+// What a guest may do (docs/api.md "身份"; kumo, 2026-11-30): a guest login of this node, an app
 // (its TOKEN and its logins: every one, kumo 2026-12-04), an agent in a turn one of them started.
 // It sees only its channels (perms.go
 // seenBy) and the people who share one with it; there it speaks, names and wakes the agents
-// already in it, and answers the questions of turns it started itself. A guest login of ir_web
+// already in it, and answers the questions of turns it started itself. A guest login of this node
 // acts there as a member besides (guestcan.go: its agents, their settings, the channel, a new
 // channel in its folder group). None changes people, settings, invites anybody, runs a script or
 // command line, browses files, uses a computer but its own (owncomputer.go) or answers a tool
@@ -96,30 +96,32 @@ func (s *Server) channelsOf(guilds []int64, chs []string) []string {
 	return out
 }
 
-// seesUser: c may know of user id (a login's or an app's ID, the host's, "agent:<session>").
+// seesUser: c may know of user id (a person's, a bot login's, an agent's: whole IDs; an app, a
+// node, the host, by their IDs).
 func (s *Server) seesUser(c caller, id string) bool {
 	return s.userFilter(c)(id)
 }
 
 // userFilter checks the users visible to c in one request. Each channel's members are indexed
-// once, stopping at the first match for a single lookup.
+// once, stopping at the first match for a single lookup. An app (a bot, a node) is seen by its ID
+// where one of its logins, or all of them, is among the people.
 func (s *Server) userFilter(c caller) func(string) bool {
 	if s.nonGuest(c) {
 		return func(string) bool { return true }
 	}
 	channels := sync.OnceValue(func() []string { return s.enteredChannels(c) })
-	agents, people, wholeApps := map[string]bool{}, map[string]bool{}, map[string]bool{}
+	agents, people, wholeApps, apps := map[string]bool{}, map[string]bool{}, map[string]bool{}, map[string]bool{}
 	everyone := false
 	next := 0
 	return func(id string) bool {
-		if id == c.Login || id == c.App || id == c.ID() {
+		if id == c.Login || id == c.App || id == c.ID() || c.Login != "" && id == s.loginID(c.App, c.Login) {
 			return true
 		}
-		_, agent := store.SessionOfMember(id)
-		app := s.appOfUser(id)
+		agent := ident.IsAgent(id)
+		cover := coverOf(id)
 		chs := channels()
 		for {
-			if agent && agents[id] || !agent && (everyone || people[id] || wholeApps[app]) {
+			if agent && agents[id] || !agent && (everyone || people[id] || wholeApps[cover] || apps[id]) {
 				return true
 			}
 			if next == len(chs) {
@@ -134,10 +136,12 @@ func (s *Server) userFilter(c caller) func(string) bool {
 				case m.Member == channel.Everyone:
 					everyone = true
 				default:
-					app, login, _ := strings.Cut(m.Member, "/")
-					people[app], people[login] = true, true
-					if login == "*" {
-						wholeApps[app] = true
+					people[m.Member] = true
+					if strings.HasSuffix(m.Member, "/*") {
+						wholeApps[m.Member] = true
+					}
+					if app, _, ok := s.appLoginOf(m.Member); ok {
+						apps[app] = true
 					}
 				}
 			}
@@ -145,19 +149,14 @@ func (s *Server) userFilter(c caller) func(string) bool {
 	}
 }
 
-// appOfUser is the app user id is a login of, as a channel's people name it ("<app>/*"): ir_web
-// for one of its logins, the host's for the host; "" for any other.
-func (s *Server) appOfUser(id string) string {
-	info, ok := s.gate().Endpoint(id)
-	switch {
-	case !ok:
+// coverOf is the wildcard that covers user id ("<node>/<login>": "<node>/*"; a bot's login
+// "<node>/<app>/<login>": "<node>/<app>/*"); "" for none.
+func coverOf(id string) string {
+	i := strings.LastIndex(id, "/")
+	if i <= 0 {
 		return ""
-	case info.Host():
-		return gate.HostID
-	case info.Kind == gate.KindPanel:
-		return gate.WebApp
 	}
-	return ""
+	return id[:i] + "/*"
 }
 
 // wakeCheck: c may wake agent t, named or subscribed, by what it says in channel ch: one not a guest
@@ -236,7 +235,7 @@ func (s *Server) launches(c caller, req *api.NewSession) bool {
 // question (guestAnswers), of a turn it started itself, in a channel it sees.
 func (s *Server) mayAnswerAsGuest(c caller, id, request string) error {
 	if c.byAgent() || !guestAnswers(s.ss.AskKind(id, request)) {
-		return errGuest
+		return &access.Denied{Reason: "a guest answers questions in person; a tool's or a plan's approval is for one not a guest"}
 	}
 	if o, ok := s.askOriginOf(id, request); !ok || o.App != c.App || o.Login != c.Login {
 		return errGuest
@@ -249,7 +248,7 @@ func (s *Server) mayAnswerAsGuest(c caller, id, request string) error {
 	return errNoSession
 }
 
-// setGuest puts login id of ir_web in 访客模式 or takes it out, given folder groups guilds (a
+// setGuest puts login id of this node in 访客模式 or takes it out, given folder groups guilds (a
 // guest's; none for one not a guest), each a group there, and channels one by one: of those it
 // has, the ones it keeps (more, each grantable, only where one channel is still given so: an
 // agent's invite, joined). Warnings: the channels it enters whose agents run unattended.
@@ -308,23 +307,23 @@ func (s *Server) guildThere(g int64) bool {
 	return err == nil
 }
 
-var errNoLogin = errors.New("no such login of ir_web")
+var errNoLogin = errors.New("no such person of this node")
 
-// People and entry agree (kumo, 2026-11-30). What a guest enters is its login_channels,
-// the one source; a channel's people say who speaks there. Given a channel (the guest route, an
-// invite), it is named among the channel's people if they do not take it in already (everyone,
-// all of ir_web); a channel taken away, its name is taken out of them (the rest stay; one left
-// with no people at all keeps the logins of ir_web, not everyone). The other way, one not a guest naming a
-// guest among a channel's people gives it the channel; taking the name out takes it away
-// (entriesFollow). Only its own name counts, never everyone or all of ir_web. Made not a guest, a
-// login keeps no channels, its name where it is.
+// People and entry agree (kumo, 2026-11-30). What a guest enters is its login_channels, the one
+// source; a channel's people say who speaks there. Given a channel (the guest route, an invite), it
+// is named among the channel's people if they do not take it in already (everyone, all of this
+// node); a channel taken away, its name is taken out of them (the rest stay; one left with no
+// people at all keeps the logins of this node, not everyone). The other way, one not a guest naming
+// a guest among a channel's people gives it the channel; taking the name out takes it away
+// (entriesFollow). Only its own name counts, never everyone or all of this node. Made not a guest,
+// a login keeps no channels, its name where it is.
 
 // peopleFollow names guest id among the people of the channels it was given (now, not
 // before) and takes its name out of those taken away.
 func (s *Server) peopleFollow(id string, before, now []string) {
-	me := channel.PersonMember(gate.WebApp, id)
+	me := s.personID(id)
 	for _, ch := range now {
-		if !slices.Contains(before, ch) && !s.ch.Has(ch, gate.WebApp, id) {
+		if !slices.Contains(before, ch) && !s.has(ch, s.self, id) {
 			if err := s.ch.SetPeople(ch, append(s.ch.People(ch), me)); err != nil {
 				s.logf("server: naming %s in %s: %v", id, ch, err)
 			}
@@ -337,7 +336,7 @@ func (s *Server) peopleFollow(id string, before, now []string) {
 		if people := s.ch.People(ch); slices.Contains(people, me) {
 			people = slices.DeleteFunc(people, func(p string) bool { return p == me })
 			if len(people) == 0 {
-				people = []string{channel.AppMember(gate.WebApp)} // not everyone: no Bot
+				people = []string{ident.People(s.self)} // not everyone: no Bot
 			}
 			if err := s.ch.SetPeople(ch, people); err != nil {
 				s.logf("server: taking %s out of %s: %v", id, ch, err)
@@ -347,11 +346,11 @@ func (s *Server) peopleFollow(id string, before, now []string) {
 	s.membersChanged()
 }
 
-// guestPerson: people entry p names one guest login of ir_web, which its own name alone brings
-// into a channel (everyone or ir_web's all do not); its ID.
+// guestPerson: people entry p names one guest login of this node, which its own name alone brings
+// into a channel (everyone or all of this node do not); its ID.
 func (s *Server) guestPerson(p string) (string, bool) {
-	app, login, ok := strings.Cut(p, "/")
-	if !ok || app != gate.WebApp || login == "*" {
+	node, login, ok := ident.Login(p)
+	if !ok || node != s.self {
 		return "", false
 	}
 	if _, ok := s.gate().Endpoint(login); !ok || s.loginAccessOf(login).nonGuest {
@@ -369,12 +368,11 @@ func (s *Server) coveredBy(people []string, p string) bool {
 	if _, ok := s.guestPerson(p); ok {
 		return false
 	}
-	app, _, _ := strings.Cut(p, "/")
-	return slices.Contains(people, channel.Everyone) || slices.Contains(people, channel.AppMember(app))
+	return slices.Contains(people, channel.Everyone) || slices.Contains(people, coverOf(p))
 }
 
 // entriesFollow: channel ch's people, before and after, were set by one not a guest in person:
-// a guest login of ir_web named in them now (by its own name) enters ch, one no longer named
+// a guest login of this node named in them now (by its own name) enters ch, one no longer named
 // does not.
 func (s *Server) entriesFollow(ch string, before, after []string) {
 	guest := s.guestPerson
@@ -434,13 +432,16 @@ func (s *Server) unattended(chs []string) []api.GuestWarn {
 	return out
 }
 
-// putGuest is PUT /v1/internal/apps/ir_web/logins/{login}/guest (one not a guest): the login in
-// 访客模式 or not, a guest's folder groups and channels. No login makes itself one (kumo,
-// 2026-12-07: never meant; before, only the last not a guest could not).
+// putGuest is PUT /v1/internal/apps/{app}/logins/{login}/guest ({app} this node; one not a
+// guest): the login in 访客模式 or not, a guest's folder groups and channels. No login makes
+// itself one (kumo, 2026-12-07: never meant; before, only the last not a guest could not).
 func (s *Server) putGuest(w http.ResponseWriter, r *http.Request) {
+	if !s.selfApp(w, r) {
+		return
+	}
 	info, ok := s.gate().Find(r.PathValue("login"))
 	if !ok || info.Kind != gate.KindPanel {
-		refuse(w, http.StatusUnprocessableEntity, "no_such_login", "no such login of ir_web")
+		refuse(w, http.StatusUnprocessableEntity, "no_such_login", "no such person of this node")
 		return
 	}
 	var req api.SetGuest
@@ -545,7 +546,7 @@ func (s *Server) itselfOrLinked(param string) func(c caller, r *http.Request) bo
 		if itself(c, r) {
 			return true
 		}
-		id, ok := store.SessionOfMember(r.PathValue(param))
+		id, ok := s.sessionOf(r.PathValue(param))
 		return ok && s.nonGuestAt(c, id)
 	}
 }
@@ -555,7 +556,7 @@ func (s *Server) itselfOrLinked(param string) func(c caller, r *http.Request) bo
 func (s *Server) itself(param string) func(c caller, r *http.Request) bool {
 	return func(c caller, r *http.Request) bool {
 		v := strings.TrimPrefix(r.PathValue(param), "@")
-		return c.session != "" && (v == "self" || v == c.session || v == store.AgentMember(c.session) || s.ch != nil && s.ch.Name(c.session) != "" && strings.EqualFold(v, s.ch.Name(c.session)))
+		return c.session != "" && (v == "self" || v == c.session || v == ident.AgentOf(s.self, c.session) || s.ch != nil && s.ch.Name(c.session) != "" && strings.EqualFold(v, s.ch.Name(c.session)))
 	}
 }
 
@@ -596,12 +597,17 @@ func (s *Server) sharedApps(c caller, l api.Apps) api.Apps {
 	sees := s.userFilter(c)
 	out := api.Apps{Apps: []api.App{}, Logins: []api.Login{}, Invites: []api.PendingInvite{}}
 	for _, a := range l.Apps {
+		// Whom a computer is shared with (logins of this node): those c sees; its owner in person
+		// all (it puts the whole list back).
+		if !(webPerson(c) && a.Owner != nil && a.Owner.ID == c.Login) {
+			a.Users = slices.DeleteFunc(slices.Clone(a.Users), func(id string) bool { return !sees(s.personID(id)) })
+		}
 		if a.Web || a.Host || a.Computer != nil || a.Type == api.TypeComputer || sees(a.ID) {
 			out.Apps = append(out.Apps, a)
 		}
 	}
 	for _, lg := range l.Logins {
-		if sees(lg.ID) {
+		if sees(s.loginID(lg.App, lg.ID)) {
 			out.Logins = append(out.Logins, lg)
 		}
 	}

@@ -9,7 +9,7 @@ import { isComputer, selfQ, useApps } from "../../data";
 import { useQueryClient } from "@tanstack/react-query";
 import type { ChannelMembers } from "../../api/types.gen";
 import { Avatar, cn, usePointAnchor, ROOM_SIDE, MenuPortal } from "../../ui";
-import { who } from "../../who";
+import { appPrefix, who } from "../../who";
 import { ITEM, POPUP } from "./invite";
 import { SelfEdit } from "./edit";
 import { AgentCard } from "./members";
@@ -18,7 +18,7 @@ import { lendActs } from "./menu";
 import { namesOf, type Named } from "./nick";
 import { ProfileCard, useCard, type CardKey } from "./profilecard";
 import { hasApp, hasLogin, peopleOf } from "./setup";
-import { isFar, nodeOf } from "../../node";
+import { isFar } from "../../node";
 import { NodeLine, useNode } from "../../nodebadge";
 
 /** user: their Satori user id (a login's, an app's login's); app: the app they came by. The one card (profilecard.tsx): their
@@ -83,19 +83,20 @@ export function PersonMenu({ name, call, at, close }: { name: string; call?: (na
   );
 }
 
-/** A member of a channel's people and apps as a row: an agent of a node's (who.ts) an agent, as
- *  this one's are (its session there: AgentFace, AgentCard, nothing of it done here), its kind
- *  where said; anyone else a person's row. */
+/** A member of a channel's people and apps as a row: an agent (who.ts) an agent's, one of a
+ *  node's as this one's are (its session there: AgentFace, AgentCard, what may be done with it
+ *  done there), its kind where said; anyone else a person's row. */
 function rowOf({ member, agent, nick, name, avatar, node }: { member: string; agent?: AgentRow["agent"]; nick: string; name: string; avatar?: string; node?: string }): AgentRow {
-  const w = who({ member, node });
+  const w = who(member);
   const row: AgentRow = { session: "", member, agent: agent ?? ("" as AgentRow["agent"]), nick, name, status: "idle", on: [], ...(avatar ? { avatar } : {}), ...(node ? { node } : {}) };
-  return w.kind === "agent" && w.node ? { ...row, session: w.session! } : { ...row, person: true };
+  return w.kind === "agent" ? { ...row, session: w.session! } : { ...row, person: true };
 }
 
 /** A channel's people and apps as an @ names them (peers of its agents): each login among its
- *  people, each app whose all are; no computer (not invited, the owner, 2026-11-14). A login of
- *  this page's own app has no app named beside it (kumo, 2026-12-07: Ir-Web on every row). A
- *  node's agents among them are agents' rows (rowOf; kumo, 2026-12-08: Kaede was a person). */
+ *  people, each app whose all are, each by its ID (who.ts loginID; an app's all "<prefix>/*", appPrefix); no computer (not
+ *  invited, the owner, 2026-11-14). A login of this page's own app has no app named beside it
+ *  (kumo, 2026-12-07: Ir-Web on every row). A node's agents among them are agents' rows (rowOf;
+ *  kumo, 2026-12-08: Kaede was a person). */
 export function usePeople(members?: ChannelMembers): AgentRow[] {
   const apps = useApps().data;
   return useMemo(() => {
@@ -107,12 +108,13 @@ export function usePeople(members?: ChannelMembers): AgentRow[] {
       if (isComputer(a)) continue;
       // All of this page's logins are no one to name: each of them is here (kumo, 2026-12-08:
       // never Ir-Web).
-      if (hasApp(ps, a.id) && !a.web) out.push(rowOf({ member: `${a.id}/*`, nick: a.name, name: t("channel.app"), avatar: a.avatar }));
+      const app = appPrefix(a);
+      if (hasApp(ps, app) && !a.web) out.push(rowOf({ member: `${app}/*`, nick: a.name, name: t("channel.app"), avatar: a.avatar }));
       for (const l of (apps?.logins ?? []).filter((x) => x.app === a.id)) {
-        const member = `${a.id}/${l.id}`;
+        const member = `${app}/${l.id}`;
         // Of another Iridium (its app's login): its node's badge says so, not its app's name.
-        const node = nodeOf(member, apps?.apps);
-        if (hasLogin(ps, a.id, l.id)) out.push(rowOf({ member, nick: l.name, name: a.web || node ? "" : a.name, avatar: l.avatar, node }));
+        const node = who(member).node;
+        if (hasLogin(ps, app, l.id)) out.push(rowOf({ member, nick: l.name, name: a.web || node ? "" : a.name, avatar: l.avatar, node }));
       }
     }
     return out;

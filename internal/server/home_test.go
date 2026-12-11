@@ -56,7 +56,7 @@ func TestHomeSums(t *testing.T) {
 	}
 
 	// kumo opens a page: named to the guest, by its id, name and face alone.
-	r := httptest.NewRequest("GET", "/", nil).WithContext(gate.NewContext(context.Background(), gate.Identity{App: gate.WebApp, Login: w.kumo, Name: "kumo"}))
+	r := httptest.NewRequest("GET", "/", nil).WithContext(gate.NewContext(context.Background(), w.l.s.webWho(w.kumo, "kumo")))
 	untrack := w.l.s.gate().Track(r, func() {})
 	defer untrack()
 	code, raw = w.do('B', "GET", "/v1/internal/home", nil, "")
@@ -67,7 +67,7 @@ func TestHomeSums(t *testing.T) {
 	if err := json.Unmarshal([]byte(raw), &h); err != nil {
 		t.Fatal(err)
 	}
-	if len(h.Online) != h.LoginsOnline || len(h.Online) < 1 || h.Online[0].ID != gate.WebApp+"/"+w.kumo || h.Online[0].Name != "kumo" {
+	if len(h.Online) != h.LoginsOnline || len(h.Online) < 1 || h.Online[0].ID != w.l.s.self+"/"+w.kumo || h.Online[0].Name != "kumo" {
 		t.Fatalf("online: %+v", h.Online)
 	}
 	var fields struct {

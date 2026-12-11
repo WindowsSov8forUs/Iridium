@@ -66,8 +66,17 @@ func (x linkIr) Serve(w http.ResponseWriter, r *http.Request, ir, id string) boo
 
 func (x linkIr) Greeted(ir string, h sessions.Hello) { x.hello.Store(ir, h) }
 
-// Greeted: B's hello, what it takes of this Iridium and its own name (sessions.Peer).
-func (p linkPeer) Greeted(h sessions.Hello) { p.s.ir.Greeted(p.l.ID, h) }
+// Greeted: B's hello, its node ID, what it takes of this Iridium and its own name
+// (sessions.Peer): B's app here renamed to its node ID where it is not yet (peerNode:
+// sessions.ErrRenamed, the link dialed again by it).
+func (p linkPeer) Greeted(h sessions.Hello) error {
+	p.s.stood(p.l.App, &h, nil)
+	if err := p.s.peerNode(p.l.App, h.Node); err != nil {
+		return err
+	}
+	p.s.ir.Greeted(p.l.ID, h)
+	return nil
+}
 
 // toCaller serves r where its agent's turn was called (irAt), when that is another Iridium:
 // a Satori call of an agent's ir (or one about itself: callerSelf; or one about the terminals

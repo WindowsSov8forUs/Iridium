@@ -18,10 +18,11 @@ import { setCarried } from "../src/store";
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 const app = (id: string, more: Partial<App>): App => ({ id, name: id, online: true, usedToday: 0, ...more });
-const APPS = [app("otae", { type: "iridium", name: "otae" }), app("ir_web", { web: true })];
-const ME: Me = { id: "o1", name: "kumo", app: "ir_web", login: "o1", local: true, public: false, usedToday: 0 };
+// This Iridium is "home" (Me.node): its agents "home/agent:<session>".
+const APPS = [app("otae", { type: "iridium", name: "otae" }), app("home", { web: true })];
+const ME: Me = { id: "home/o1", name: "kumo", app: "home", node: "home", login: "o1", local: true, public: false, usedToday: 0 };
 
-const mio: AgentRow = { session: "s1", member: "agent:s1", agent: "claude", nick: "Mio", name: "Claude Opus", status: "idle", on: [] };
+const mio: AgentRow = { session: "s1", member: "home/agent:s1", agent: "claude", nick: "Mio", name: "Claude Opus", status: "idle", on: [] };
 const kaede: AgentRow = { session: "k1", member: "otae/agent:k1", agent: "claude", nick: "Kaede", name: "Claude Opus", status: "idle", on: [], node: "otae" };
 const row = (color?: Session["color"]): Session => ({ id: "s1", agent: "claude", cwd: "/w", status: "idle", updatedAt: 1, ...(color ? { color } : {}) }) as Session;
 
@@ -39,7 +40,7 @@ beforeEach(() => {
   client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   client.setQueryData(["apps"], { apps: APPS, logins: [] as Login[], invites: [] });
   // What its menu draws, there as it opens.
-  client.setQueryData(["members", "c1"], { channel: "c1", joined: true, members: [{ member: "agent:s1", session: "s1", agent: "claude", nick: "Mio", on: [] }] });
+  client.setQueryData(["members", "c1"], { channel: "c1", joined: true, members: [{ member: "home/agent:s1", session: "s1", agent: "claude", nick: "Mio", on: [] }] });
   client.setQueryData(["members", "otae/c1"], { channel: "otae/c1", joined: true, members: [{ member: "otae/agent:k1", name: "Kaede", node: "otae", agent: "claude", on: [] }] });
   client.setQueryData(["agents"], []);
   client.setQueryData(["roles", 0], []);

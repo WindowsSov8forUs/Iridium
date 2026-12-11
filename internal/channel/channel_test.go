@@ -10,6 +10,7 @@ import (
 
 	"github.com/kumoSleeping/iridium/internal/activity"
 	"github.com/kumoSleeping/iridium/internal/api"
+	"github.com/kumoSleeping/iridium/internal/ident"
 	"github.com/kumoSleeping/iridium/internal/store"
 	"github.com/kumoSleeping/iridium/internal/store/storetest"
 )
@@ -52,7 +53,8 @@ func (r *records) Full(id, at string) (string, error) { return "", errors.New("g
 
 func rig(t *testing.T) (*Service, *records, *store.Store) {
 	t.Helper()
-	st, err := store.Open(storetest.Seeded(t, filepath.Join(t.TempDir(), "iridium.db")))
+	// Its node "n1": its agents "n1/agent:<session>".
+	st, err := store.Open(storetest.SeededAs(t, filepath.Join(t.TempDir(), "iridium.db"), "n1"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -78,7 +80,7 @@ func TestBegin(t *testing.T) {
 	s, r, _ := rig(t)
 	r.blocks["s1"] = nil
 	pre, err := s.BeginWork("room", "s1", Work{Running: true, At: 1})
-	if err != nil || pre.Seq != 1 || pre.Kind != KindWork || pre.Author != "agent:s1" || pre.D.Session != "s1" {
+	if err != nil || pre.Seq != 1 || pre.Kind != KindWork || pre.Author != "n1/agent:s1" || pre.D.Session != "s1" {
 		t.Fatalf("begin work: %v %+v", err, pre)
 	}
 	m, err := s.Begin("room", "s1", "hel", true, pre.Seq)
@@ -157,8 +159,8 @@ func TestSearch(t *testing.T) {
 		}
 	}
 	say("t1", KindUser, "看一下上下文压缩的权限问题", Data{})
-	say("agent:s1", KindSaid, "Fixed the Passkey gate.", Data{Session: "s1", Activity: &activity.Activity{Files: []activity.File{{Path: "/w/internal/store/store.go", Add: 1, Del: 1}}}})
-	say("agent:s1", KindSaid, "无关的一句", Data{Session: "s1"})
+	say("n1/agent:s1", KindSaid, "Fixed the Passkey gate.", Data{Session: "s1", Activity: &activity.Activity{Files: []activity.File{{Path: "/w/internal/store/store.go", Add: 1, Del: 1}}}})
+	say("n1/agent:s1", KindSaid, "无关的一句", Data{Session: "s1"})
 	for words, want := range map[string]string{
 		"权限":         "1:user:看一下上下文压缩的权限问题 ",
 		"上下文压缩":      "1:user:看一下上下文压缩的权限问题 ",
@@ -238,7 +240,7 @@ func TestSubscriptions(t *testing.T) {
 	if ms, _ := s.Named("x"); ms[1].Called() != "Rin" || ms[2].Called() != "rin-2" || ms[2].Name != "rin" {
 		t.Errorf("a name taken: %+v", ms)
 	}
-	if len(told) != 1 || told[0] != (Taken{Session: "a", Channel: "x", Other: "agent:b", Name: "rin", Nick: "rin-2"}) {
+	if len(told) != 1 || told[0] != (Taken{Session: "a", Channel: "x", Other: "n1/agent:b", Name: "rin", Nick: "rin-2"}) {
 		t.Errorf("told: %+v", told)
 	}
 	if m, err := s.Join("y", "a", EveryoneOn, ""); err != nil || m.Called() != "rin" {
@@ -265,7 +267,7 @@ func TestSubscriptions(t *testing.T) {
 		t.Errorf("joining as a name: %v", err)
 	}
 	// The first leaves x: the suffix goes, the name chosen there stays.
-	if err := s.Leave("x", store.AgentMember("b")); err != nil {
+	if err := s.Leave("x", ident.AgentOf(s.st.Node(), "b")); err != nil {
 		t.Fatal(err)
 	}
 	if s.ShownIn("x", "a") != "rin" || s.ShownIn("x", "c") != "lead" {
@@ -288,7 +290,7 @@ func TestSubscriptions(t *testing.T) {
 	if err := s.SetMemberNick("x", "c", "Rin-5"); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.Leave("x", store.AgentMember("b")); err != nil {
+	if err := s.Leave("x", ident.AgentOf(s.st.Node(), "b")); err != nil {
 		t.Fatal(err)
 	}
 	if s.ShownIn("x", "c") != "Rin-5" {
@@ -336,14 +338,14 @@ func TestSubscriptions(t *testing.T) {
 		t.Errorf("its name here: %v", err)
 	}
 	s.Far = nil
-	if err := s.Leave("x", store.AgentMember("c")); err != nil {
+	if err := s.Leave("x", ident.AgentOf(s.st.Node(), "c")); err != nil {
 		t.Fatal(err)
 	}
 	// Any agent leaves, the one it was started for too.
-	if err := s.Leave("x", store.AgentMember("b")); err != nil || s.In("x", "b") {
+	if err := s.Leave("x", ident.AgentOf(s.st.Node(), "b")); err != nil || s.In("x", "b") {
 		t.Errorf("leave: %v", err)
 	}
-	if err := s.Leave("x", store.AgentMember("b")); !errors.Is(err, ErrNoMember) {
+	if err := s.Leave("x", ident.AgentOf(s.st.Node(), "b")); !errors.Is(err, ErrNoMember) {
 		t.Errorf("leaving twice: %v", err)
 	}
 
@@ -392,36 +394,36 @@ func TestTriggersOf(t *testing.T) {
 			t.Errorf("%q: %s, want %s", raw, got, want)
 		}
 	}
-	on, err := CleanOn([]api.Trigger{{Event: []string{"people", "join"}}, {Message: &api.MessageTrigger{Words: []string{" a ", "a"}}}}, "agent:me")
+	on, err := CleanOn([]api.Trigger{{Event: []string{"people", "join"}}, {Message: &api.MessageTrigger{Words: []string{" a ", "a"}}}}, "n1/agent:me")
 	if err != nil || EncodeTriggers(on) != `[{"event":["join"]},{"message":{"words":["a"]}}]` {
 		t.Fatalf("%s %v", EncodeTriggers(on), err)
 	}
 	// "agent:*" is every agent; a script has a command, an agent none (kumo, 2026-12-07).
-	if on, err := CleanOn([]api.Trigger{{Message: &api.MessageTrigger{From: []string{"agent:*"}}}}, "agent:me"); err != nil || len(on) != 1 {
+	if on, err := CleanOn([]api.Trigger{{Message: &api.MessageTrigger{From: []string{"agent:*"}}}}, "n1/agent:me"); err != nil || len(on) != 1 {
 		t.Errorf("agent:*: %v", err)
 	}
-	if on, err := CleanOn([]api.Trigger{{Command: "/go"}, {Event: []string{"people"}}}, "script:x"); err != nil || EncodeTriggers(on) != `[{"command":"go"},{"event":["join"]}]` {
+	if on, err := CleanOn([]api.Trigger{{Command: "/go"}, {Event: []string{"people"}}}, "n1/script:x"); err != nil || EncodeTriggers(on) != `[{"command":"go"},{"event":["join"]}]` {
 		t.Errorf("a script's: %s %v", EncodeTriggers(on), err)
 	}
 	for _, gone := range []string{"leave", "rename", "wake", "error", "ask", "recv", "script", "on"} {
-		for _, self := range []string{"agent:me", "script:x"} {
+		for _, self := range []string{"n1/agent:me", "n1/script:x"} {
 			_, err := CleanOn([]api.Trigger{{Event: []string{"join", gone}}}, self)
-			if !errors.Is(err, ErrOn) || !strings.Contains(err.Error(), `{event: ["join"]}`) || strings.Contains(err.Error(), "{command}") != (self == "script:x") {
+			if !errors.Is(err, ErrOn) || !strings.Contains(err.Error(), `{event: ["join"]}`) || strings.Contains(err.Error(), "{command}") != (self == "n1/script:x") {
 				t.Errorf("%s of %s: %v", gone, self, err)
 			}
 		}
 	}
-	if _, err := CleanOn([]api.Trigger{{Command: "go"}}, "agent:me"); !errors.Is(err, ErrOn) || !strings.Contains(err.Error(), "{cron}") {
+	if _, err := CleanOn([]api.Trigger{{Command: "go"}}, "n1/agent:me"); !errors.Is(err, ErrOn) || !strings.Contains(err.Error(), "{cron}") {
 		t.Errorf("an agent's command: %v", err)
 	}
 	for _, bad := range [][]api.Trigger{
 		{{Event: []string{"joinn"}}},
-		{{Message: &api.MessageTrigger{From: []string{"agent:me"}}}},
+		{{Message: &api.MessageTrigger{From: []string{"n1/agent:me"}}}},
 		{{Cron: "61 * * * *"}},
 		{{Cron: "0 9 * * *", Command: "x"}},
 		{{}},
 	} {
-		if _, err := CleanOn(bad, "agent:me"); !errors.Is(err, ErrOn) {
+		if _, err := CleanOn(bad, "n1/agent:me"); !errors.Is(err, ErrOn) {
 			t.Errorf("%+v: %v", bad, err)
 		}
 	}
@@ -435,7 +437,7 @@ func TestLeaveUnsubscribes(t *testing.T) {
 	if err := s.Create(store.Channel{ID: "x"}); err != nil {
 		t.Fatal(err)
 	}
-	a, b, c := store.AgentMember("a"), store.AgentMember("b"), store.AgentMember("c")
+	a, b, c := ident.AgentOf(s.st.Node(), "a"), ident.AgentOf(s.st.Node(), "b"), ident.AgentOf(s.st.Node(), "c")
 	for _, id := range []string{"a", "b", "c"} {
 		if _, err := s.Join("x", id, nil, ""); err != nil {
 			t.Fatal(err)
@@ -446,7 +448,7 @@ func TestLeaveUnsubscribes(t *testing.T) {
 		{Message: &api.MessageTrigger{From: []string{b}, Words: []string{"hey"}}},
 		{Message: &api.MessageTrigger{Words: []string{"all"}}},
 	}
-	if _, err := s.Change("x", a, nil, &on); err != nil {
+	if _, err := s.Change("x", a, nil, &on, nil); err != nil {
 		t.Fatal(err)
 	}
 	froms := func() string {

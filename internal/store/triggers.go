@@ -91,7 +91,7 @@ func eachOn(tx *sql.Tx, now func(raw string) (string, bool)) (n int, err error) 
 		n += len(todo)
 		return nil
 	}
-	if err := rewrite(`SELECT channel, member, triggers FROM channel_members WHERE member LIKE 'agent:%'`,
+	if err := rewrite(`SELECT channel, member, triggers FROM channel_members WHERE member LIKE 'agent:%' OR member LIKE '%/agent:%'`,
 		`UPDATE channel_members SET triggers = ? WHERE channel = ? AND member = ?`); err != nil {
 		return n, err
 	}

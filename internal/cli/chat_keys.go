@@ -13,6 +13,7 @@ import (
 	"unicode"
 
 	"github.com/kumoSleeping/iridium/internal/api"
+	"github.com/kumoSleeping/iridium/internal/ident"
 	"github.com/kumoSleeping/iridium/internal/satori"
 	"github.com/kumoSleeping/iridium/internal/tui"
 )
@@ -738,7 +739,7 @@ func (c *chat) choices(lv string) []item {
 	switch cmd {
 	case "stop":
 		agentItems(func(st api.SessionState) bool { return busy(st.Status) || st.Status == api.StatusWaiting }, func(id, nick string) item {
-			return item{label: nick, desc: c.modelTag("agent:" + id), run: func() { c.stop(id) }}
+			return item{label: nick, desc: c.modelTag(c.agentUID(id)), run: func() { c.stop(id) }}
 		})
 		if len(its) > 1 {
 			ids := make([]string, 0, len(its))
@@ -757,7 +758,7 @@ func (c *chat) choices(lv string) []item {
 	case "model", "effort":
 		if sid == "" {
 			agentItems(nil, func(id, nick string) item {
-				return item{label: nick, desc: c.modelTag("agent:" + id), level: cmd + "@" + id}
+				return item{label: nick, desc: c.modelTag(c.agentUID(id)), level: cmd + "@" + id}
 			})
 			break
 		}
@@ -792,10 +793,10 @@ func (c *chat) choices(lv string) []item {
 			}
 			nick := cmpStr(m.Shown, m.Nick, string(m.Agent))
 			st := c.states[m.Session]
-			its = append(its, item{label: nick, desc: strings.TrimSpace(statusWord(st.Status) + "   " + c.modelTag("agent:"+m.Session)), level: "member@" + m.Session})
+			its = append(its, item{label: nick, desc: strings.TrimSpace(statusWord(st.Status) + "   " + c.modelTag(c.agentUID(m.Session))), level: "member@" + m.Session})
 		}
 		for _, m := range c.members.Members {
-			if m.Session == "" && !strings.HasPrefix(m.Member, "agent:") && !strings.HasSuffix(m.Member, "/*") {
+			if m.Session == "" && !ident.IsAgent(m.Member) && !strings.HasSuffix(m.Member, "/*") {
 				name := cmpStr(m.Name, m.Member)
 				its = append(its, item{label: name, desc: "成员", run: func() { c.ed.Insert("@" + name + " ") }})
 			}
@@ -830,12 +831,12 @@ func (c *chat) choices(lv string) []item {
 			its = append(its, item{label: "移出", level: "remove@" + sid})
 		}
 	case "remove":
-		member := "agent:" + sid
+		member := c.agentUID(sid)
 		its = append(its, item{label: "确认移出", desc: "它的会话还在", run: func() { c.removeMember(member, false) }})
 		its = append(its, item{label: "移出并归档", run: func() { c.removeMember(member, true) }})
 	case "record":
 		agentItems(nil, func(id, nick string) item {
-			return item{label: nick, desc: c.modelTag("agent:" + id), run: func() { c.record(id, nick) }}
+			return item{label: nick, desc: c.modelTag(c.agentUID(id)), run: func() { c.record(id, nick) }}
 		})
 	case "invite":
 		its = c.pal.lists["invite"]
@@ -918,10 +919,10 @@ func (c *chat) mentionItems() []item {
 	}
 	for _, m := range c.agents() {
 		name := cmpStr(m.Shown, m.Nick, string(m.Agent))
-		put(name, atWords(name), strings.TrimSpace(statusWord(c.states[m.Session].Status)+"   "+c.modelTag("agent:"+m.Session)))
+		put(name, atWords(name), strings.TrimSpace(statusWord(c.states[m.Session].Status)+"   "+c.modelTag(c.agentUID(m.Session))))
 	}
 	for _, m := range c.members.Members {
-		if m.Session == "" && !strings.HasPrefix(m.Member, "agent:") && !strings.HasSuffix(m.Member, "/*") && m.Member != c.members.Me {
+		if m.Session == "" && !ident.IsAgent(m.Member) && !strings.HasSuffix(m.Member, "/*") && m.Member != c.members.Me {
 			put(m.Name, "@"+m.Name, "成员")
 		}
 	}
@@ -1145,7 +1146,7 @@ func (c *chat) runArg(cmd, _ string) {
 // command its alone (docs/channels.md "叫起谁"), as the page does.
 func (c *chat) compact(id string) {
 	c.async(func() error {
-		_, err := c.e.satori("message.create", map[string]any{"channel_id": c.ch, "content": `<at id="agent:` + id + `"/> /compact`})
+		_, err := c.e.satori("message.create", map[string]any{"channel_id": c.ch, "content": `<at id="` + c.agentUID(id) + `"/> /compact`})
 		return err
 	}, c.fail)
 }
@@ -1189,7 +1190,7 @@ func (c *chat) invite(m api.NewMember) {
 func (c *chat) addPeople(member string) {
 	var people []string
 	for _, m := range c.members.Members {
-		if m.Session == "" && !strings.HasPrefix(m.Member, "agent:") {
+		if m.Session == "" && !ident.IsAgent(m.Member) {
 			people = append(people, m.Member)
 		}
 	}

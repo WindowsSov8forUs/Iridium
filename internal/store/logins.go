@@ -4,15 +4,13 @@ import (
 	"database/sql"
 	"errors"
 	"time"
-
-	"github.com/kumoSleeping/iridium/internal/gate"
 )
 
-// An app's logins other than ir_web's (decision 12): a login an app speaks as the first time is
+// An app's logins other than this node's (decision 12): a login an app speaks as the first time is
 // kept waiting (approved_at NULL) till a person approves it; removed, it asks again as it next
-// speaks. ir_web's are the gate's (apps.go).
+// speaks. This node's (people) are the gate's (apps.go).
 
-// AppLogin is a login of an app other than ir_web.
+// AppLogin is a login of an app other than this node's.
 type AppLogin struct {
 	App        string
 	ID         string
@@ -45,10 +43,10 @@ func (s *Store) Login(app, id string) (AppLogin, bool, error) {
 	return l, true, nil
 }
 
-// Logins lists the logins of the apps other than ir_web, waiting ones too, oldest first.
+// Logins lists the logins of the apps other than this node's, waiting ones too, oldest first.
 func (s *Store) Logins() ([]AppLogin, error) {
 	rows, err := s.db.Query(`SELECT app, id, name, created_at, IFNULL(approved_at, 0), last_active, agent, runs FROM logins
-		WHERE app <> ? ORDER BY created_at, app, id`, gate.WebApp)
+		WHERE app <> ? ORDER BY created_at, app, id`, s.Node())
 	if err != nil {
 		return nil, err
 	}
@@ -96,7 +94,7 @@ func (s *Store) AddLogin(app, id, name string, max int, now time.Time) (bool, er
 // AddApprovedLogin keeps login id of app approved, as a person allowed it with its app (pairing):
 // true if it is new; one there already stays as it is.
 func (s *Store) AddApprovedLogin(app, id, name string, now time.Time) (bool, error) {
-	if app == gate.WebApp {
+	if app == s.Node() {
 		return false, nil
 	}
 	res, err := s.db.Exec(`INSERT OR IGNORE INTO logins (app, id, name, created_at, approved_at) VALUES (?, ?, ?, ?, ?)`, app, id, name, nanos(now), nanos(now))
@@ -109,7 +107,7 @@ func (s *Store) AddApprovedLogin(app, id, name string, now time.Time) (bool, err
 
 // ApproveLogin approves login id of app: false if there is none.
 func (s *Store) ApproveLogin(app, id string, now time.Time) (bool, error) {
-	res, err := s.db.Exec(`UPDATE logins SET approved_at = ? WHERE app = ? AND id = ? AND app <> ?`, nanos(now), app, id, gate.WebApp)
+	res, err := s.db.Exec(`UPDATE logins SET approved_at = ? WHERE app = ? AND id = ? AND app <> ?`, nanos(now), app, id, s.Node())
 	if err != nil {
 		return false, err
 	}
@@ -117,9 +115,9 @@ func (s *Store) ApproveLogin(app, id string, now time.Time) (bool, error) {
 	return n > 0, err
 }
 
-// DeleteLogin removes login id of app (not ir_web's: those are the gate's): false if there was none.
+// DeleteLogin removes login id of app (not this node's: those are the gate's): false if there was none.
 func (s *Store) DeleteLogin(app, id string) (bool, error) {
-	res, err := s.db.Exec(`DELETE FROM logins WHERE app = ? AND id = ? AND app <> ?`, app, id, gate.WebApp)
+	res, err := s.db.Exec(`DELETE FROM logins WHERE app = ? AND id = ? AND app <> ?`, app, id, s.Node())
 	if err != nil {
 		return false, err
 	}
@@ -133,15 +131,15 @@ func (s *Store) TouchLogin(app, id string, now time.Time) error {
 	return err
 }
 
-// 访客模式 (docs/api.md "身份"; kumo, 2026-12-02): a login of ir_web is a guest or not
+// 访客模式 (docs/api.md "身份"; kumo, 2026-12-02): a login of this node is a guest or not
 // (logins.guest); a guest enters only the channels in the folder groups it was given
 // (login_guilds) and those it was given one by one (login_channels). An app never is, nor the
 // host.
 
-// LoginGuest reports whether login id of ir_web is a guest; one not there (or not known) is.
+// LoginGuest reports whether login id of this node is a guest; one not there (or not known) is.
 func (s *Store) LoginGuest(id string) (bool, error) {
 	guest := true
-	err := s.db.QueryRow(`SELECT guest FROM logins WHERE app = ? AND id = ?`, gate.WebApp, id).Scan(&guest)
+	err := s.db.QueryRow(`SELECT guest FROM logins WHERE app = ? AND id = ?`, s.Node(), id).Scan(&guest)
 	if errors.Is(err, sql.ErrNoRows) {
 		return true, nil
 	}
@@ -151,9 +149,9 @@ func (s *Store) LoginGuest(id string) (bool, error) {
 	return guest, nil
 }
 
-// SetLoginGuest makes login id of ir_web a guest or not: false if there is none.
+// SetLoginGuest makes login id of this node a guest or not: false if there is none.
 func (s *Store) SetLoginGuest(id string, guest bool) (bool, error) {
-	res, err := s.db.Exec(`UPDATE logins SET guest = ? WHERE app = ? AND id = ?`, guest, gate.WebApp, id)
+	res, err := s.db.Exec(`UPDATE logins SET guest = ? WHERE app = ? AND id = ?`, guest, s.Node(), id)
 	if err != nil {
 		return false, err
 	}
@@ -161,7 +159,7 @@ func (s *Store) SetLoginGuest(id string, guest bool) (bool, error) {
 	return n > 0, err
 }
 
-// LoginChannels are the channels guest login id of ir_web may enter.
+// LoginChannels are the channels guest login id of this node may enter.
 func (s *Store) LoginChannels(id string) ([]string, error) {
 	rows, err := s.db.Query(`SELECT channel FROM login_channels WHERE login = ? ORDER BY channel`, id)
 	if err != nil {
@@ -179,7 +177,7 @@ func (s *Store) LoginChannels(id string) ([]string, error) {
 	return out, rows.Err()
 }
 
-// SetLoginChannels makes channels those login id of ir_web may enter, in place of what it had.
+// SetLoginChannels makes channels those login id of this node may enter, in place of what it had.
 func (s *Store) SetLoginChannels(id string, channels []string) error {
 	return s.Tx(func(tx *sql.Tx) error {
 		if _, err := tx.Exec(`DELETE FROM login_channels WHERE login = ?`, id); err != nil {
@@ -194,7 +192,7 @@ func (s *Store) SetLoginChannels(id string, channels []string) error {
 	})
 }
 
-// LoginGuilds are the folder groups guest login id of ir_web is given: it enters each channel in
+// LoginGuilds are the folder groups guest login id of this node is given: it enters each channel in
 // them (docs/api.md "身份").
 func (s *Store) LoginGuilds(id string) ([]int64, error) {
 	rows, err := s.db.Query(`SELECT guild FROM login_guilds WHERE login = ? ORDER BY guild`, id)
@@ -213,7 +211,7 @@ func (s *Store) LoginGuilds(id string) ([]int64, error) {
 	return out, rows.Err()
 }
 
-// SetLoginGuilds makes guilds the folder groups login id of ir_web is given, in place of what it
+// SetLoginGuilds makes guilds the folder groups login id of this node is given, in place of what it
 // had.
 func (s *Store) SetLoginGuilds(id string, guilds []int64) error {
 	return s.Tx(func(tx *sql.Tx) error {
@@ -229,10 +227,10 @@ func (s *Store) SetLoginGuilds(id string, guilds []int64) error {
 	})
 }
 
-// GuestGuilds are the folder groups some guest login of ir_web is given.
+// GuestGuilds are the folder groups some guest login of this node is given.
 func (s *Store) GuestGuilds() (map[int64]bool, error) {
 	rows, err := s.db.Query(`SELECT DISTINCT g.guild FROM login_guilds g JOIN logins l ON l.app = ? AND l.id = g.login
-		WHERE l.guest`, gate.WebApp)
+		WHERE l.guest`, s.Node())
 	if err != nil {
 		return nil, err
 	}
@@ -248,10 +246,10 @@ func (s *Store) GuestGuilds() (map[int64]bool, error) {
 	return out, rows.Err()
 }
 
-// GuestChannels are the channels some guest login of ir_web enters.
+// GuestChannels are the channels some guest login of this node enters.
 func (s *Store) GuestChannels() (map[string]bool, error) {
 	rows, err := s.db.Query(`SELECT DISTINCT c.channel FROM login_channels c JOIN logins l ON l.app = ? AND l.id = c.login
-		WHERE l.guest`, gate.WebApp)
+		WHERE l.guest`, s.Node())
 	if err != nil {
 		return nil, err
 	}
@@ -267,10 +265,10 @@ func (s *Store) GuestChannels() (map[string]bool, error) {
 	return out, rows.Err()
 }
 
-// SetLoginAgent says the kind of agent login id of app (not ir_web's) is and what it runs as:
+// SetLoginAgent says the kind of agent login id of app (not this node's) is and what it runs as:
 // false if there is none.
 func (s *Store) SetLoginAgent(app, id, agent, runs string) (bool, error) {
-	res, err := s.db.Exec(`UPDATE logins SET agent = ?, runs = ? WHERE app = ? AND id = ? AND app <> ?`, agent, runs, app, id, gate.WebApp)
+	res, err := s.db.Exec(`UPDATE logins SET agent = ?, runs = ? WHERE app = ? AND id = ? AND app <> ?`, agent, runs, app, id, s.Node())
 	if err != nil {
 		return false, err
 	}
@@ -278,9 +276,9 @@ func (s *Store) SetLoginAgent(app, id, agent, runs string) (bool, error) {
 	return n > 0, err
 }
 
-// RenameLogin names login id of app (not ir_web's): false if there is none.
+// RenameLogin names login id of app (not this node's): false if there is none.
 func (s *Store) RenameLogin(app, id, name string) (bool, error) {
-	res, err := s.db.Exec(`UPDATE logins SET name = ? WHERE app = ? AND id = ? AND app <> ?`, name, app, id, gate.WebApp)
+	res, err := s.db.Exec(`UPDATE logins SET name = ? WHERE app = ? AND id = ? AND app <> ?`, name, app, id, s.Node())
 	if err != nil {
 		return false, err
 	}

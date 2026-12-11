@@ -22,16 +22,17 @@ func TestUsage(t *testing.T) {
 	var tok api.Token
 	tok = l.newApp("bot")
 	bot, botID := tok.Token, tok.App.ID
+	whole := botID // the app itself, no login of it
 	st := l.s.st
-	owner := l.s.meID()
+	owner := l.s.personID(l.s.meID())
 	now := time.Now()
 	yesterday := now.AddDate(0, 0, -1)
 	cost := 0.5
 	for _, u := range []store.Usage{
 		{At: now.UnixMilli(), Terminal: owner, Session: "a", Agent: "claude", Model: "haiku", Input: 10, Output: 20, CacheRead: 30, CacheWrite: 40, CostUSD: &cost},
 		{At: now.UnixMilli(), Terminal: owner, Session: "a", Agent: "claude", Model: "haiku", Input: 1, Output: 2, CostUSD: &cost},
-		{At: yesterday.UnixMilli(), Terminal: botID, Session: "b", Agent: "pi", Model: "flash", Input: 100},
-		{At: now.AddDate(0, 0, -40).UnixMilli(), Terminal: botID, Session: "b", Agent: "pi", Model: "flash", Input: 999},
+		{At: yesterday.UnixMilli(), Terminal: whole, Session: "b", Agent: "pi", Model: "flash", Input: 100},
+		{At: now.AddDate(0, 0, -40).UnixMilli(), Terminal: whole, Session: "b", Agent: "pi", Model: "flash", Input: 999},
 		{At: now.UnixMilli(), Terminal: "", Session: "c", Agent: "codex", Model: "luna", Output: 5},
 	} {
 		if err := st.AddUsage(u); err != nil {
@@ -55,7 +56,7 @@ func TestUsage(t *testing.T) {
 	if mine == nil || mine.Turns != 2 || mine.Input != 11 || mine.Output != 22 || mine.CacheRead != 30 || mine.CostUSD != 1 || mine.Agent != api.AgentClaude || mine.Day != all.Days[6] {
 		t.Fatalf("本机's row: %+v", mine)
 	}
-	if all.Terminals[botID].Name != "bot" || all.Terminals[owner].App != gate.WebApp || all.Terminals[owner].Name != meName {
+	if all.Terminals[whole].Name != "bot" || all.Terminals[owner].App != l.s.self || all.Terminals[owner].Name != meName {
 		t.Fatalf("terminals: %+v", all.Terminals)
 	}
 	var long api.Usage
@@ -91,7 +92,7 @@ func TestUsage(t *testing.T) {
 	// A channel: its own, asked or not; not 本机's.
 	var own api.Usage
 	l.want(200, bot, "GET", "/v1/internal/usage", nil, &own)
-	if len(own.Rows) != 1 || own.Rows[0].Terminal != botID || own.Rows[0].Input != 100 {
+	if len(own.Rows) != 1 || own.Rows[0].Terminal != whole || own.Rows[0].Input != 100 {
 		t.Fatalf("the channel's own: %+v", own.Rows)
 	}
 	l.want(200, bot, "GET", "/v1/internal/usage?app=me", nil, &own)
@@ -127,7 +128,7 @@ func TestUsage(t *testing.T) {
 	// Counted to another: the host's and no one's rows become the app's; a person who manages only.
 	l.want(403, bot, "POST", "/v1/internal/usage/reassign", api.UsageMove{From: []string{owner}, To: "me"}, nil)
 	l.want(400, "socket", "POST", "/v1/internal/usage/reassign", api.UsageMove{From: []string{owner}, To: "nobody"}, nil)
-	l.want(400, "socket", "POST", "/v1/internal/usage/reassign", api.UsageMove{From: []string{botID}, To: "bot"}, nil)
+	l.want(400, "socket", "POST", "/v1/internal/usage/reassign", api.UsageMove{From: []string{whole}, To: "bot"}, nil)
 	var moved api.UsageMoved
 	l.want(200, "socket", "POST", "/v1/internal/usage/reassign", api.UsageMove{From: []string{owner, "", api.SourceIridium}, To: "bot"}, &moved)
 	if moved.Moved != 4 {
@@ -136,7 +137,7 @@ func TestUsage(t *testing.T) {
 	var after api.Usage
 	l.want(200, "socket", "GET", "/v1/internal/usage", nil, &after)
 	for _, r := range after.Rows {
-		if r.Terminal != botID {
+		if r.Terminal != whole {
 			t.Fatalf("a row still another's: %+v", r)
 		}
 	}
@@ -184,6 +185,7 @@ func TestUsageVia(t *testing.T) {
 	l := start(t)
 	tok := l.newApp("bot")
 	bot, botID := tok.Token, tok.App.ID
+	whole, u1 := botID, l.s.loginID(botID, "u1")
 	st := l.s.st
 	if _, err := st.AddApprovedLogin(botID, "u1", "Uno", time.Now()); err != nil {
 		t.Fatal(err)
@@ -191,8 +193,8 @@ func TestUsageVia(t *testing.T) {
 	now := time.Now().UnixMilli()
 	for _, u := range []store.Usage{
 		{At: now, Terminal: "local", Session: "a", Agent: "claude", Model: "haiku", Input: 1},
-		{At: now, Terminal: botID + "/u1", Via: botID, Session: "b", Agent: "claude", Model: "haiku", Input: 2},
-		{At: now, Terminal: "local", Via: botID, Session: "c", Agent: "claude", Model: "haiku", Input: 4},
+		{At: now, Terminal: u1, Via: whole, Session: "b", Agent: "claude", Model: "haiku", Input: 2},
+		{At: now, Terminal: "local", Via: whole, Session: "c", Agent: "claude", Model: "haiku", Input: 4},
 	} {
 		if err := st.AddUsage(u); err != nil {
 			t.Fatal(err)
@@ -207,13 +209,13 @@ func TestUsageVia(t *testing.T) {
 	for _, r := range all.Rows {
 		vias[fmt.Sprint(r.Input)] = r.Via
 	}
-	if vias["1"] != "" || vias["2"] != botID || vias["4"] != botID {
+	if vias["1"] != "" || vias["2"] != whole || vias["4"] != whole {
 		t.Fatalf("vias: %v", vias)
 	}
-	if w := all.Terminals[botID+"/u1"]; w.Name != "Uno" || w.App != botID {
+	if w := all.Terminals[u1]; w.Name != "Uno" || w.App != botID {
 		t.Fatalf("the app's login: %+v", w)
 	}
-	if all.Terminals[botID].Name != "bot" {
+	if all.Terminals[whole].Name != "bot" {
 		t.Fatalf("the app it came by, named: %+v", all.Terminals)
 	}
 	var own api.Usage
@@ -225,9 +227,10 @@ func TestUsageVia(t *testing.T) {
 	l.s.turns.mu.Lock()
 	l.s.turns.init()
 	l.s.turns.turn["s2"] = &turnOf{base: &gate.Identity{App: botID, Login: "u1"}}
-	l.s.turns.turn["s3"] = &turnOf{base: &gate.Identity{App: gate.WebApp, Login: "kumo"}}
+	kumo := l.s.webWho("kumo", "")
+	l.s.turns.turn["s3"] = &turnOf{base: &kumo}
 	l.s.turns.mu.Unlock()
-	for id, want := range map[string][2]string{"s2": {botID + "/u1", botID}, "s3": {"kumo", ""}} {
+	for id, want := range map[string][2]string{"s2": {u1, whole}, "s3": {l.s.personID("kumo"), ""}} {
 		if w, v := l.s.Owner(id); w != want[0] || v != want[1] {
 			t.Errorf("Owner(%s) = %q, %q; want %v", id, w, v, want)
 		}

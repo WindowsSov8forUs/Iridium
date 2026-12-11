@@ -6,7 +6,7 @@ import (
 	"github.com/kumoSleeping/iridium/internal/api"
 	"github.com/kumoSleeping/iridium/internal/channel"
 	"github.com/kumoSleeping/iridium/internal/gate"
-	"github.com/kumoSleeping/iridium/internal/store"
+	"github.com/kumoSleeping/iridium/internal/ident"
 )
 
 // Whose a turn Iridium begins on its own is counted to (kumo, 2026-12-07): a person, never
@@ -34,7 +34,7 @@ func (r *Relay) newestPerson(ch string, seen, seq int64) (gate.Identity, bool) {
 		if m.Kind != channel.KindUser || m.D.Writing {
 			continue
 		}
-		if _, agent := store.SessionOfMember(m.Author); agent {
+		if ident.IsAgent(m.Author) {
 			continue
 		}
 		if o, ok := r.host.Person(m.Author); ok {

@@ -20,6 +20,7 @@ import (
 
 	"github.com/kumoSleeping/iridium/internal/api"
 	"github.com/kumoSleeping/iridium/internal/gate"
+	"github.com/kumoSleeping/iridium/internal/ident"
 	"github.com/kumoSleeping/iridium/internal/joinscript"
 	serverlink "github.com/kumoSleeping/iridium/internal/link"
 	"github.com/kumoSleeping/iridium/internal/satori"
@@ -132,7 +133,14 @@ func (s *Server) pairAsk(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	m = cleanPair(m)
-	if !s.pairName(w, m.Name, m.Type) {
+	// Another Iridium an app here by its node ID already asks again: that app, renewed once allowed
+	// (pairAllowed), its name its own.
+	again := false
+	if m.Node != "" {
+		info, ok := s.gate().Endpoint(m.Node)
+		again = ok && isNode(info)
+	}
+	if !again && !s.pairName(w, m.Name, m.Type) {
 		return
 	}
 	if m.JoinCode != "" {
@@ -214,6 +222,7 @@ func (s *Server) pairState(w http.ResponseWriter, r *http.Request) {
 		out.Status = "denied"
 	case st.State == "allowed" && q.token != "":
 		out.Status, out.Token, out.Login, out.Back, out.LinkBack, out.Name = "allowed", q.token, q.login, q.back, q.linked, q.name
+		out.Node = s.self
 		q.token, q.taken = "", true
 	case st.State == "allowed":
 		out.Status = "expired"
@@ -346,7 +355,7 @@ func (s *Server) checkBackOffer(w http.ResponseWriter, nd api.Need, a api.NeedAn
 }
 
 // pairAllowed makes what an allowed pairing need nd gives: a new app by the name it asked by.
-// pairer: the login of ir_web that allowed it ("" the host's ir), a computer's owner from now,
+// pairer: the login of this node that allowed it ("" the host's ir), a computer's owner from now,
 // and another Iridium's.
 func (s *Server) pairAllowed(nd api.Need, pairer string) (*api.Token, error) {
 	computer := nd.Pair != nil && nd.Pair.OS != ""
@@ -357,7 +366,16 @@ func (s *Server) pairAllowed(nd api.Need, pairer string) (*api.Token, error) {
 	if computer {
 		typ = api.TypeComputer // as cleanPair says: its name is unique among computers
 	}
-	info, tok, err := s.gate().CreateApp(nd.Name, typ)
+	// Another Iridium that says its node ID is an app here by that ID (docs/node.md "身份"): paired
+	// again, the same app, its TOKEN renewed, its logins kept.
+	var info gate.EndpointInfo
+	var tok string
+	var err error
+	if typ == linkAppType && nd.Pair.Node != "" {
+		info, tok, err = s.gate().CreateAppID(nd.Pair.Node, nd.Name, typ)
+	} else {
+		info, tok, err = s.gate().CreateApp(nd.Name, typ)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -433,7 +451,7 @@ func (s *Server) pairLogins(app string, nd api.Need) error {
 	return nil
 }
 
-// newLoginID is the ID of a login Iridium makes for an app: random, as ir_web's are.
+// newLoginID is the ID of a login Iridium makes for an app: random, as this node's are.
 func newLoginID() string { return gate.NewID(10) }
 
 // cleanPair keeps what a pairing request says within bounds: its name as given (the gate judges
@@ -465,6 +483,9 @@ func cleanPair(m api.PairRequest) api.PairRequest {
 		m.Back = ""
 	} else if _, err := serverlink.Check(serverlink.NewLink{URL: m.Back, Token: "-"}); err != nil {
 		m.Back = "" // no address to link back to
+	}
+	if m.OS != "" || m.Type != linkAppType || !ident.ValidNode(m.Node) {
+		m.Node = "" // another Iridium's alone, written as one is
 	}
 	m.NoShell, m.AgentShell = false, false
 	m.MachineID = "" // no same-machine detection (docs/node.md "名字"): not kept

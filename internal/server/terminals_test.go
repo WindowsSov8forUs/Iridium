@@ -21,6 +21,7 @@ import (
 	"github.com/kumoSleeping/iridium/internal/api"
 	"github.com/kumoSleeping/iridium/internal/channel"
 	"github.com/kumoSleeping/iridium/internal/config"
+	"github.com/kumoSleeping/iridium/internal/ident"
 	"github.com/kumoSleeping/iridium/internal/store"
 	"github.com/kumoSleeping/iridium/internal/webapp"
 )
@@ -236,7 +237,7 @@ func TestAppsAndClaude(t *testing.T) {
 	l.waitReply("web", its, "ok: first")
 	l.nameIn(its, own.App.ID)
 	every := onFrom("*")
-	l.want(200, "web", "PATCH", "/v1/internal/channels/"+its+"/members/agent:"+l.agentOf(its), api.MemberPatch{On: &every}, nil)
+	l.want(200, "web", "PATCH", "/v1/internal/channels/"+its+"/members/"+ident.AgentOf(l.s.self, l.agentOf(its)), api.MemberPatch{On: &every}, nil)
 	if code, _ := l.send(own.Token, its, api.Send{Text: "hello"}); code != 200 {
 		t.Fatalf("it speaks where it is named: %d", code)
 	}
@@ -247,7 +248,7 @@ func TestAppsAndClaude(t *testing.T) {
 	page := l.page("web", agent)
 	hello := regexp.MustCompile(`<message id="\d+"><author name="mybot"/>hello</message>\n</channel>$`)
 	if i := slices.IndexFunc(page.Blocks, func(b api.Block) bool { return b.Kind == "user" && hello.MatchString(b.Text) }); i < 0 || page.Blocks[i].From != "mybot" ||
-		page.Blocks[i].FromLogin != "main" || page.Blocks[i].FromTerminal != own.App.ID {
+		api.Sender(page.Blocks[i].FromTerminal, page.Blocks[i].FromLogin) != l.s.loginID(own.App.ID, "main") {
 		t.Fatalf("blocks: %+v", page.Blocks)
 	}
 	inLog, _ := os.ReadFile(filepath.Join(l.cfg.StatePath(), "hold", agent, "in.log"))
@@ -255,14 +256,14 @@ func TestAppsAndClaude(t *testing.T) {
 		t.Errorf("the agent did not see the tag: %s", inLog)
 	}
 	st := l.s.st
-	waitUsage(t, st, own.App.ID)
+	waitUsage(t, st, l.s.loginID(own.App.ID, "main"))
 	// The first app, not named there, does not see it, nor its agent's session.
 	l.want(422, bot, "GET", "/v1/internal/sessions/"+its, nil, nil)
 	l.want(422, bot, "GET", "/v1/internal/sessions/"+agent, nil, nil)
 
 	var as api.Apps
 	l.want(200, "agent", "GET", "/v1/internal/apps", nil, &as)
-	// The host first; no ir_web without a public origin.
+	// The host first; no app of this node's without a public origin.
 	if len(as.Apps) != 3 || !as.Apps[0].Host || as.Apps[0].Name != "Iridium" || as.Apps[1].Web || as.Apps[2].Web {
 		t.Fatalf("apps: %+v", as)
 	}
@@ -409,7 +410,7 @@ func TestPublicOrigin(t *testing.T) {
 	if len(as.Invites) != 3 { // setup, pad, the agent's
 		t.Errorf("invites: %+v", as.Invites)
 	}
-	if len(as.Apps) != 2 || !as.Apps[1].Web { // the host, ir_web
+	if len(as.Apps) != 2 || !as.Apps[1].Web { // the host, this node's app
 		t.Errorf("apps: %+v", as.Apps)
 	}
 	l.want(200, "socket", "PUT", "/v1/internal/public", api.SetPublic{Origin: ""}, nil)
@@ -442,12 +443,12 @@ func (l *live) nameIn(ch, app string) {
 	l.t.Helper()
 	people := slices.DeleteFunc(l.s.ch.People(ch), func(p string) bool { return p == channel.Everyone })
 	if len(people) == 0 {
-		people = slices.Clone(DefaultPeople)
+		people = l.s.defaultPeople()
 	}
-	l.want(200, "web", "PUT", "/v1/internal/channels/"+ch+"/people", api.People{People: append(people, channel.AppMember(app))}, nil)
+	l.want(200, "web", "PUT", "/v1/internal/channels/"+ch+"/people", api.People{People: append(people, l.s.appMember(app))}, nil)
 }
 
-// addGuest adds a login of ir_web in 访客模式, given no channel: its ID.
+// addGuest adds a login of this node in 访客模式, given no channel: its ID.
 func (l *live) addGuest(name string) string {
 	l.t.Helper()
 	info, err := l.s.gate().CreateWebLogin(name)
@@ -457,13 +458,13 @@ func (l *live) addGuest(name string) string {
 	return info.ID
 }
 
-// satAs calls a Satori method as login id of ir_web.
+// satAs calls a Satori method as login id of this node.
 func (l *live) satAs(login, method string, body, out any) int {
 	l.t.Helper()
-	return l.doWith(l.s.webToken, "POST", "/v1/"+method, body, out, http.Header{"Satori-Platform": {"ir_web"}, "Satori-User-ID": {login}})
+	return l.doWith(l.s.webToken, "POST", "/v1/"+method, body, out, http.Header{"Satori-Platform": {l.s.self}, "Satori-User-ID": {login}})
 }
 
-// addPanel adds a login of ir_web named name, as one joined by an invite: its ID.
+// addPanel adds a login of this node named name, as one joined by an invite: its ID.
 func (l *live) addPanel(name string) string {
 	l.t.Helper()
 	info, err := l.s.gate().CreateWebLogin(name)

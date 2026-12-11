@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/kumoSleeping/iridium/internal/api"
+	"github.com/kumoSleeping/iridium/internal/ident"
 )
 
 // Reactions wake the agents that receive their author (docs/channels.md "表情"): the channel's
@@ -26,7 +27,7 @@ func TestReactionsAndRecall(t *testing.T) {
 	var ms api.ChannelMembers
 	l.want(200, "web", "POST", "/v1/internal/channels/"+ch+"/members", api.NewMember{Agent: api.AgentClaude, Nick: "guest"}, &ms)
 	guest := ms.Members[len(ms.Members)-1].Session
-	l.want(200, "web", "PATCH", "/v1/internal/channels/"+ch+"/members/agent:"+guest, map[string]any{"on": onFrom("agent:" + first)}, nil)
+	l.want(200, "web", "PATCH", "/v1/internal/channels/"+ch+"/members/"+ident.AgentOf(l.s.self, guest), map[string]any{"on": onFrom(ident.AgentOf(l.s.self, first))}, nil)
 	l.wantSat(200, "agent-in:"+first, "reaction.create", map[string]any{"channel_id": ch, "message_id": "1", "emoji": "🎉"}, nil)
 	l.waitSaid("web", ch, "@guest ", "ok: 🎉")
 

@@ -16,16 +16,16 @@ import (
 
 	"github.com/kumoSleeping/iridium/internal/access"
 	"github.com/kumoSleeping/iridium/internal/api"
-	"github.com/kumoSleeping/iridium/internal/channel"
 	"github.com/kumoSleeping/iridium/internal/folder"
 	"github.com/kumoSleeping/iridium/internal/gate"
+	"github.com/kumoSleeping/iridium/internal/ident"
 	serverlink "github.com/kumoSleeping/iridium/internal/link"
 	"github.com/kumoSleeping/iridium/internal/place"
 	"github.com/kumoSleeping/iridium/internal/session"
 )
 
 // Trust (docs/api.md "身份"; kumo, 2026-11-30), in place of 0.2's permissions (scopes and agent
-// lists, gone). The host is not a guest; a login of ir_web is a guest or not; an app, and its
+// lists, gone). The host is not a guest; a login of this node is a guest or not; an app, and its
 // logins with it, always is, by a fixed rule (kumo, 2026-12-04: every app limited, no switch).
 // An agent's ir is the login its turn is for (origin.go).
 //
@@ -39,21 +39,21 @@ import (
 // guestCache is what is known of who is not a guest, read from the store as first asked.
 type guestCache struct {
 	mu     sync.Mutex
-	logins map[string]loginAccess // by a login of ir_web's ID
-	// guestIn: the channels some guest login of ir_web was given one by one, guestGuilds the
+	logins map[string]loginAccess // by a login of this node's ID
+	// guestIn: the channels some guest login of this node was given one by one, guestGuilds the
 	// folder groups; nil, not read yet.
 	guestIn     map[string]bool
 	guestGuilds map[int64]bool
 }
 
-// loginAccess is a login of ir_web's 访客模式, and a guest's folder groups and channels.
+// loginAccess is a login of this node's 访客模式, and a guest's folder groups and channels.
 type loginAccess struct {
 	nonGuest bool
 	guilds   []int64
 	channels []string
 }
 
-// loginAccessOf is login id of ir_web's; not known (the store failing), guest with none.
+// loginAccessOf is login id of this node's; not known (the store failing), guest with none.
 func (s *Server) loginAccessOf(id string) loginAccess {
 	s.guests.mu.Lock()
 	defer s.guests.mu.Unlock()
@@ -86,7 +86,7 @@ func (s *Server) loginAccessOf(id string) loginAccess {
 	return t
 }
 
-// guestChanged forgets what is known of login id of ir_web: read again as next asked; its open
+// guestChanged forgets what is known of login id of this node: read again as next asked; its open
 // streams' WATCH begun again with it (watchStates).
 func (s *Server) guestChanged(id string) {
 	s.guests.mu.Lock()
@@ -96,7 +96,7 @@ func (s *Server) guestChanged(id string) {
 	s.watching.again(id)
 }
 
-// accessKey is whose trust filters c's stream: a login of ir_web's ID, else its app's (an app's
+// accessKey is whose trust filters c's stream: a login of this node's ID, else its app's (an app's
 // logins are what it is); "" for the host, whose trust does not change.
 func accessKey(c caller) string {
 	switch {
@@ -151,7 +151,7 @@ func (w *watching) again(key string) {
 	}
 }
 
-// guestIn reports whether some guest login of ir_web enters channel ch: given it, or given the
+// guestIn reports whether some guest login of this node enters channel ch: given it, or given the
 // folder group it is in.
 func (s *Server) guestIn(ch string) bool {
 	s.guests.mu.Lock()
@@ -188,7 +188,7 @@ func (s *Server) guildOf(id string) (int64, bool) {
 	return g, g != 0
 }
 
-// restricted: channel ch has a guest among its people: a guest login of ir_web, or an app (or
+// restricted: channel ch has a guest among its people: a guest login of this node, or an app (or
 // a login of one) named in it. What an agent there does elsewhere is not told there (TellIn).
 func (s *Server) restricted(ch string) bool {
 	if s.guestIn(ch) {
@@ -198,15 +198,16 @@ func (s *Server) restricted(ch string) bool {
 		return false
 	}
 	for _, m := range s.ch.People(ch) {
-		app, _, ok := strings.Cut(m, "/")
-		if ok && app != gate.WebApp && app != gate.HostID && m != channel.Everyone {
+		// Another node's, a bot's ("<self>/<app>/…"); not this node's people, nor the host.
+		node, rest, ok := ident.Split(m)
+		if ok && node != gate.HostID && (node != s.self || strings.Contains(rest, "/")) {
 			return true
 		}
 	}
 	return false
 }
 
-// nonGuestID reports whether id is not a guest: the host; a login of ir_web not a guest. Never an
+// nonGuestID reports whether id is not a guest: the host; a login of this node not a guest. Never an
 // app's TOKEN or login (kumo, 2026-12-04), nor a computer's (its TOKEN is its executor's alone).
 func (s *Server) nonGuestID(id gate.Identity) bool {
 	switch {
@@ -222,13 +223,13 @@ func (s *Server) nonGuestID(id gate.Identity) bool {
 func (s *Server) nonGuest(c caller) bool { return s.nonGuestID(c.Identity) }
 
 // manager: c manages (approves in person, sees every app's usage, invites…): the host or a non-guest
-// login of ir_web, or an agent of a turn of one's. An app manages nothing.
+// login of this node, or an agent of a turn of one's. An app manages nothing.
 func (s *Server) manager(c caller) bool { return (c.Host() || c.Web()) && s.nonGuest(c) }
 
 // panel: c is a manager in person: never an agent's ir.
 func (s *Server) panel(c caller) bool { return !c.agent && s.manager(c) }
 
-// guestLogin reports whether login id of ir_web is in 访客模式.
+// guestLogin reports whether login id of this node is in 访客模式.
 func (s *Server) guestLogin(id string) bool { return !s.loginAccessOf(id).nonGuest }
 
 // errNonGuestOnly: what only one not a guest may do.
@@ -255,7 +256,7 @@ func (s *Server) mayWake(c caller, ch, agent string) bool {
 	return agent == ch || slices.Contains(s.ch.Agents(ch), agent)
 }
 
-// entersHere: c, a guest, may enter channel id: a guest login of ir_web its channels (those of
+// entersHere: c, a guest, may enter channel id: a guest login of this node its channels (those of
 // the folder groups it was given, and those given one by one); an app's TOKEN, or a login of it,
 // those whose people name the app or that login (named).
 func (s *Server) entersHere(c caller, id string) bool {
@@ -288,11 +289,11 @@ func (s *Server) enters(c caller, id string, guild func() (int64, bool)) bool {
 // that login (everyone, "*", does not count): what it enters (enters) and hears of
 // (satoriBackend.Member).
 func (s *Server) named(c caller, id string) bool {
-	if c.App == "" || c.Host() || c.App == gate.WebApp || s.ch == nil {
+	if c.App == "" || c.Host() || c.App == s.self || s.ch == nil {
 		return false
 	}
 	for _, m := range s.ch.People(id) {
-		if m == channel.AppMember(c.App) || c.Login != "" && m == channel.PersonMember(c.App, c.Login) {
+		if m == s.appMember(c.App) || c.Login != "" && m == s.loginID(c.App, c.Login) {
 			return true
 		}
 	}
@@ -391,8 +392,8 @@ func (s *Server) linkShares(l serverlink.Link) ([]linkShare, error) {
 }
 
 // seenBy: c sees session (or channel) st: one not a guest every one, anyone else the channels it
-// enters (entersHere: never an agent's session by being in one of them); an agent also its
-// channels and those in them with it (fellow).
+// enters (entersHere: never an agent's session by being in one of them); an agent also itself,
+// its channels and those in them with it (fellow).
 func (s *Server) seenBy(c caller, st api.Session) bool {
 	// Its folder group as the row says it (no store read for each row of a list); a row that says
 	// none (Manager.Where's, its place alone), as the store has it.
@@ -405,15 +406,15 @@ func (s *Server) seenBy(c caller, st api.Session) bool {
 	return s.nonGuestAt(c, st.ID) || s.enters(c, st.ID, guild) || s.fellow(c, st.ID) || c.record != "" && c.record == st.ID
 }
 
-// fellow: c is a session's agent, and id is a channel it is a member of or the session of an
-// agent that is a member of one with it (kumo, 2026-11-18: an agent at another computer read neither the channel it was called
+// fellow: c is a session's agent, and id is itself, a channel it is a member of or the session of
+// an agent that is a member of one with it (kumo, 2026-11-18: an agent at another computer read neither the channel it was called
 // in nor those it works with there). Seeing only.
 func (s *Server) fellow(c caller, id string) bool {
 	me := c.session
 	if me == "" || s.ch == nil {
 		return false
 	}
-	if s.ch.In(id, me) {
+	if me == id || s.ch.In(id, me) {
 		return true
 	}
 	return slices.ContainsFunc(s.ch.Of(me), func(ch string) bool { return s.ch.In(ch, id) })

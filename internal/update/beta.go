@@ -10,6 +10,12 @@ package update
 // binary alone: the database is the same), and the beta is refused (exe.refused) for good. Turned
 // off, the switch stops all of it at once and drops a beta downloaded (Discard).
 //
+// 跟随升级 (kumo, 2026-12-11; docs/link.md "跟随升级"): Auto installs the release another Iridium
+// runs (Options.Follow, its hello's), beta or not, with Beta 更新 off too, the same way: looked for
+// as soon as it changes, from this one's own source (its GitHub releases, by its tag), never from
+// that Iridium; only one published after this binary's own (a build from source, not published,
+// follows nothing), never one that touches the database.
+//
 // The desktop app downloads a beta as it does a release (Prepare) and keeps it for its next launch
 // (MarkNext, InstallNext).
 
@@ -17,8 +23,10 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"time"
@@ -50,21 +58,23 @@ func (u *Updater) Auto(ctx context.Context, idle func() time.Duration) {
 	}
 }
 
-// autoStep is one turn of Auto: off, drop what is downloaded; on, look when it is time, download a
-// newer beta, and put one downloaded in place when no one is at work.
+// autoStep is one turn of Auto: off (neither Beta 更新 nor 跟随升级), drop what is downloaded; on,
+// look when it is time or the release followed changed, download a newer beta or the release
+// followed, and put one downloaded in place when no one is at work.
 func (u *Updater) autoStep(ctx context.Context, idle func() time.Duration) {
 	if u.o.Source == "" {
 		return
 	}
-	if !u.beta() {
+	follow := u.follow()
+	if !u.beta() && follow == "" {
 		u.Discard()
 		return
 	}
 	u.mu.Lock()
-	due := time.Since(u.looked) >= AutoEvery
+	due := time.Since(u.looked) >= AutoEvery || follow != u.followed
 	u.mu.Unlock()
 	if due {
-		u.autoFetch(ctx)
+		u.autoFetch(ctx, follow)
 	}
 	u.mu.Lock()
 	ready := u.auto != nil
@@ -74,41 +84,82 @@ func (u *Updater) autoStep(ctx context.Context, idle func() time.Duration) {
 	}
 }
 
-// autoFetch looks for a beta (as Check with Beta on) and downloads one newer that was never put
-// back.
-func (u *Updater) autoFetch(ctx context.Context) {
+// autoFetch downloads the release followed (follow, "" none) where it is newer than this binary,
+// else a beta (as Check with Beta on) newer, one never put back.
+func (u *Updater) autoFetch(ctx context.Context, follow string) {
 	if !u.applying.TryLock() {
 		return
 	}
 	defer u.applying.Unlock()
 	u.mu.Lock()
-	u.looked = time.Now()
+	u.looked, u.followed = time.Now(), follow
 	u.mu.Unlock()
-	if _, err := u.check(ctx, true); err != nil {
-		return
+	m, ok := u.followRelease(ctx, follow)
+	if !ok {
+		if !u.beta() {
+			return
+		}
+		if _, err := u.check(ctx, true); err != nil {
+			return
+		}
+		u.mu.Lock()
+		m = *u.latest
+		u.mu.Unlock()
+		if !version.IsBeta(m.Version) || !u.offers(m.Version, true) {
+			return
+		}
 	}
-	u.mu.Lock()
-	m := *u.latest
-	u.mu.Unlock()
 	exe, err := u.exe()
-	if err != nil || !version.IsBeta(m.Version) || !u.offers(m.Version, true) || slices.Contains(Refused(exe), m.Version) {
+	if err != nil || slices.Contains(Refused(exe), m.Version) {
 		return
 	}
 	if m.Schema == 0 || m.Schema != u.o.Schema {
-		u.o.Logf("update: beta %s migrates the database (schema %d, here %d): offered, not installed by itself", m.Version, m.Schema, u.o.Schema)
+		u.o.Logf("update: %s migrates the database (schema %d, here %d): offered, not installed by itself", m.Version, m.Schema, u.o.Schema)
 		return
 	}
 	if _, err := u.stage(ctx, m); err != nil {
 		return
 	}
-	if !u.beta() { // turned off meanwhile
+	if !u.beta() && u.follow() == "" { // turned off meanwhile
 		u.discard()
 		return
 	}
 	u.mu.Lock()
 	u.auto = &m
 	u.mu.Unlock()
-	u.o.Logf("update: beta %s downloaded, installed once no one is at work", m.Version)
+	u.o.Logf("update: %s downloaded, installed once no one is at work", m.Version)
+}
+
+// follow is the release followed (Options.Follow), "" none.
+func (u *Updater) follow() string {
+	if u.o.Follow == nil {
+		return ""
+	}
+	return u.o.Follow()
+}
+
+// followRelease is release v, the one followed, as a manifest, where it is one to install over
+// this binary: another than this one's, both published on the source's GitHub, v after this one.
+func (u *Updater) followRelease(ctx context.Context, v string) (Manifest, bool) {
+	repo, ok := GitHubRepo(u.o.Source)
+	if v == "" || v == u.o.Current || !ok {
+		return Manifest{}, false
+	}
+	api := strings.TrimSuffix(u.o.GitHubAPI, "/") + "/repos/" + repo + "/releases/tags/"
+	var it, own release
+	if err := u.getJSON(ctx, api+url.PathEscape(v), "application/vnd.github+json", &it); err != nil {
+		return Manifest{}, false
+	}
+	if err := u.getJSON(ctx, api+url.PathEscape(u.o.Current), "application/vnd.github+json", &own); err != nil || it.At <= own.At {
+		return Manifest{}, false
+	}
+	m, err := u.fromRelease(ctx, repo, it)
+	if err != nil {
+		return Manifest{}, false
+	}
+	m.Patches, m.Base = u.patches(ctx, repo, []release{it, own}, it, m.Platforms[runtime.GOOS+"-"+runtime.GOARCH].Size)
+	u.o.Logf("update: following %s", v)
+	return m, true
 }
 
 // autoInstall puts the beta downloaded in place, on trial, and restarts.
@@ -120,7 +171,7 @@ func (u *Updater) autoInstall(ctx context.Context) {
 	u.mu.Lock()
 	m := u.auto
 	u.mu.Unlock()
-	if m == nil || !u.beta() {
+	if m == nil || !u.beta() && u.follow() == "" {
 		return
 	}
 	at := time.Now()
@@ -255,6 +306,7 @@ func refuse(exe, v string) {
 
 // next is the desktop app's beta downloaded, put in place at its next launch.
 type next struct {
+	From    string `json:"from"` // the version that kept it (checked its schema against its own)
 	Version string `json:"version"`
 	Path    string `json:"path"`
 }
@@ -284,11 +336,12 @@ func (u *Updater) MarkNext() error {
 	if err != nil {
 		return err
 	}
-	return writeJSON(nextPath(exe), next{Version: v, Path: p})
+	return writeJSON(nextPath(exe), next{From: u.o.Current, Version: v, Path: p})
 }
 
 // InstallNext puts the beta kept for this launch in place, saying which ("" none): the caller
-// starts again on it. One no newer than current, refused, or gone is dropped.
+// starts again on it. One kept by another version than current (the binary replaced meanwhile),
+// of current's commit, refused, or gone is dropped.
 func InstallNext(exe, current string) (string, error) {
 	n, err := readNext(exe)
 	if err != nil {
@@ -299,7 +352,7 @@ func InstallNext(exe, current string) (string, error) {
 		return "", nil
 	}
 	u := New(Options{Current: current, Exe: exe})
-	if !version.IsBeta(n.Version) || !u.offers(n.Version, true) || slices.Contains(Refused(exe), n.Version) {
+	if n.From != current || !version.IsBeta(n.Version) || !u.offers(n.Version, true) || slices.Contains(Refused(exe), n.Version) {
 		os.Remove(n.Path)
 		return "", nil
 	}

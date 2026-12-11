@@ -34,7 +34,7 @@ import { keptQuery, manages, useApps } from "./data";
 import { useUsageAt, type UsageAt } from "./route";
 import { useList } from "./store";
 import { agentName, AGENTS, Avatar, cn, keep, kept, Logo, PeerFace, PopSurface, ServerFace, Tip, tokens } from "./ui";
-import { byVia, grouped, groupOf, IRIDIUM } from "./usagevia";
+import { byVia, grouped, groupOf, IRIDIUM, VIA } from "./usagevia";
 import { Pills } from "./pills";
 import { quotaQ, quotaRead, useQuota, useRefreshQuota } from "./quota";
 import { UsageQuota } from "./usagequota";
@@ -264,7 +264,7 @@ function who(u: Usage | undefined, id: string): { name: string; mark: (size: num
     return {
       name: x.name,
       mark: (n, tint) => (x.app === SystemID ? <SystemMark size={n} tint={tint} /> : x.type === "iridium" ? <PeerFace src={x.avatar} size={n} id={id} name={x.name} /> : (
-          <WithNode of={id} size={n}>
+          <WithNode of={id.slice(id.indexOf(VIA) + 1)} size={n}>
             <Avatar src={x.avatar} name={x.name} size={n} tint={tint} />
           </WithNode>
         )),

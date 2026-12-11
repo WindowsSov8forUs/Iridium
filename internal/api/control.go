@@ -8,9 +8,10 @@ type Queued struct {
 	ID   string `json:"id"`
 	Text string `json:"text"`
 	From string `json:"from"` // the sender's name, as the agent saw it
-	// FromTerminal is the sending terminal's ID.
+	// FromTerminal is the sender's whole ID, or another node it came by with FromLogin the login
+	// of it there: FromTerminal/FromLogin is who sent it.
 	FromTerminal string `json:"fromTerminal,omitempty"`
-	FromLogin    string `json:"fromLogin,omitempty"`  // and the login of that app, if one
+	FromLogin    string `json:"fromLogin,omitempty"`
 	FromDevice   Device `json:"fromDevice,omitempty"` // a browser's device (Block.FromDevice)
 	Paused       bool   `json:"paused,omitempty"`
 	At           int64  `json:"at"`

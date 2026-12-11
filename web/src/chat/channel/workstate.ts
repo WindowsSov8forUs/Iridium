@@ -4,6 +4,7 @@
 // just ended stays a moment, marked done, then goes.
 import type { Session, Task } from "../../api/types.gen";
 import type { Msg } from "./lib";
+import { recordID } from "../../who";
 
 export type Phase = "reply" | "back" | "idle";
 
@@ -95,11 +96,12 @@ export function looseSubs(list: Session[] | undefined, agents: string[], tasks: 
   return out;
 }
 
-/** The message an agent's turn is writing now: its last one being written or at work. */
-export function writingOf(msgs: Msg[], session: string): Msg | undefined {
+/** The message an agent's turn is writing now: its last one being written or at work. rec: where
+ *  its record is here (who.ts recordID: its session, a node's agent's "<node>/<session>"). */
+export function writingOf(msgs: Msg[], rec: string): Msg | undefined {
   for (let i = msgs.length - 1; i >= 0; i--) {
     const m = msgs[i]!;
-    if (m.author.kind === "agent" && m.author.session === session && (m.writing || m.work?.running)) return m;
+    if (m.author.kind === "agent" && recordID(m.author.session, m.author.node) === rec && (m.writing || m.work?.running)) return m;
   }
   return undefined;
 }

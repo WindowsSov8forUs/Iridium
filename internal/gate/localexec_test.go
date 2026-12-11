@@ -8,7 +8,7 @@ import (
 
 func TestLocalExecTokenAuth(t *testing.T) {
 	st := newMemTestStore()
-	g, err := New(Config{
+	g, err := New(Config{Self: testSelf,
 		Store: st,
 		LocalExecToken: func(tok string) bool {
 			return tok == "irl_goodtoken"

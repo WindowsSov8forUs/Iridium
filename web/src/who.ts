@@ -1,53 +1,70 @@
-// Who an id is (docs/link.md "重新设计"): the one place the page reads a Satori user's or a
-// channel member's id for what it names, so that one of another Iridium's is what it is at home,
-// drawn and handled as this one's own are (kumo, 2026-12-08: Kaede of another Iridium was drawn as
-// a person). An id here is the id at its own Iridium, behind its node's app ID where it is a
-// node's ("<node>/<id>"); which node, the row's own word says (_data.node, node), never a slash
-// (an app's login is "<app>/<login>" here too): node.ts nodeOf.
-import { SystemID, WebApp } from "./api/types.gen";
-import { nodeOf, type Nodes, type Placed } from "./node";
+// Who an id is (docs/node.md "身份"; kumo, 2026-12-10): the one place the page reads an
+// identity's ID (a Satori user's, a channel member's, an <at id/>, a sender's) for what it names,
+// by its form alone, the same for this Iridium's and another's, as the server does
+// (internal/ident): its first segment its node; after it "agent:<session>" an agent,
+// "script:<name>" a channel's command, "<app>/<login>" a bot's login, else a person
+// ("<node>/<login>"). Never from a row's word (_data.node) nor from the apps. Which node is this
+// one: index.html's <meta name="ir-node">. Channels, groups, sessions, files and apps (ChannelApp.id,
+// Login.app: bare) are not identities (node.ts).
+import { SystemID } from "./api/types.gen";
+import { NODE_TYPE, type Placed } from "./node";
 
-/** What an id names: an agent (a session at its Iridium), a person (a login of the pages,
- *  ir_web), an app's login (or an app whole: login "*"), a command of a channel (script), or
- *  Iridium itself (system). */
+/** What an id names: an agent (a session at its Iridium), a person (a login of a node), a bot's
+ *  login (app; all of a node's people "<node>/*" or of a bot's logins "<node>/<app>/*", login
+ *  "*"), a command of a channel (script), or Iridium itself (system). */
 export type WhoKind = "agent" | "person" | "app" | "script" | "system";
 
-/** Who an id is. id: as it is here; local: as its own Iridium has it; node: the node it is of
- *  (its app's ID here), none for this Iridium's; session: an agent's, at its own Iridium; app,
- *  login: a login's (a person's app is ir_web; a bare id, a login alone); script: a command's
- *  name. */
-export type Who = { kind: WhoKind; id: string; local: string; node?: string; session?: string; app?: string; login?: string; script?: string };
+/** Who an id is. id: as it is; node: the node it is of where that is another Iridium, none for
+ *  this one's; session: an agent's, at its own Iridium; app, login: a person's (its node, its
+ *  login) or a bot's login's; script: a command's name. */
+export type Who = { kind: WhoKind; id: string; node?: string; session?: string; app?: string; login?: string; script?: string };
 
+/** What begins the part after the node of an agent's ID, and of a command's. */
 const AGENT = "agent:";
 const SCRIPT = "script:";
 
-/** Who x is: an id, or a row with its id (a Satori user, a channel's member) and its node. at:
- *  what says the node of an id that carries no word of its own (nodeOf). */
-export function who(x: Placed, at?: Nodes): Who {
-  const id = typeof x === "string" ? x : (x?.member ?? (typeof x?.id === "string" ? x.id : "")) || "";
-  const node = nodeOf(x, at);
-  const local = node && id.startsWith(`${node}/`) ? id.slice(node.length + 1) : id;
-  return { ...kindOf(local), id, local, ...(node ? { node } : {}) };
+// This Iridium's node ID: the page is told it in index.html (<meta name="ir-node">; internal/webui,
+// devserve, vite's dev server alike), before it draws, never once /me answers.
+const self = document.querySelector<HTMLMetaElement>('meta[name="ir-node"]')?.content ?? "";
+/** This Iridium's node ID. */
+export const selfNode = () => self;
+
+/** The id x names: x itself, or a row's (a channel's member, a Satori user). */
+const idOf = (x: Placed) => (typeof x === "string" ? x : (x?.member ?? (typeof x?.id === "string" ? x.id : "")) || "");
+
+/** Who x is: an id, or a row with its id (a Satori user, a channel's member). */
+export function who(x: Placed): Who {
+  const id = idOf(x);
+  return { ...read(id), id };
 }
 
-function kindOf(local: string): Pick<Who, "kind" | "session" | "app" | "login" | "script"> {
-  if (!local || local === SystemID || local === "iridium") return { kind: "system" };
-  if (local.startsWith(AGENT)) return { kind: "agent", session: local.slice(AGENT.length) };
-  if (local.startsWith(SCRIPT)) return { kind: "script", script: local.slice(SCRIPT.length) };
-  const i = local.indexOf("/");
-  if (i < 0) return { kind: "person", login: local };
-  const app = local.slice(0, i);
-  const login = local.slice(i + 1);
-  return { kind: app === WebApp && login !== "*" ? "person" : "app", app, login };
+function read(id: string): Omit<Who, "id"> {
+  if (!id || id === SystemID || id === "iridium") return { kind: "system" };
+  const i = id.indexOf("/");
+  // A word: "local" (this machine's way in as no one), "*" (every person).
+  if (i <= 0) return { kind: "person", login: id };
+  const node = id.slice(0, i);
+  const rest = id.slice(i + 1);
+  const far = node === self ? {} : { node };
+  if (rest.startsWith(AGENT)) return { kind: "agent", session: rest.slice(AGENT.length), ...far };
+  if (rest.startsWith(SCRIPT)) return { kind: "script", script: rest.slice(SCRIPT.length), ...far };
+  const j = rest.indexOf("/");
+  // A bot's login ("<node>/<app>/<login>"; all of them, "<node>/<app>/*").
+  if (j >= 0) return { kind: "app", app: rest.slice(0, j), login: rest.slice(j + 1), ...far };
+  // All of a node's people ("<node>/*").
+  if (rest === "*") return { kind: "app", app: node, login: "*", ...far };
+  return { kind: "person", app: node, login: rest, ...far };
 }
 
-/** The session of this Iridium's that x names: an agent's here (one a node runs for this one too:
- *  its id is this one's, "agent:<session>", its row's node only where it runs); none for anyone
- *  else, an agent of a node's among them ("<node>/agent:<session>": its session is there, no route
- *  here takes it). */
-export function localSession(x: Placed, at?: Nodes): string | undefined {
-  const w = who(x, at);
-  return w.kind === "agent" && (!w.node || w.id === w.local) ? w.session : undefined;
+/** id is an agent's, of any node. */
+export const isAgent = (id: string) => read(id).kind === "agent";
+
+/** The session of this Iridium's that x names: an agent's of this node (one a node runs for this
+ *  one too: its ID is this one's); none for anyone else, an agent of another node's among them
+ *  ("<node>/agent:<session>": its session is there, no route here takes it by its session). */
+export function localSession(x: Placed): string | undefined {
+  const w = who(x);
+  return w.kind === "agent" && !w.node ? w.session : undefined;
 }
 
 /** What may be done here with an agent (kumo, 2026-12-08: a node's agent is drawn by the same code
@@ -70,23 +87,52 @@ export const CAN_NONE: Can = { record: false, stop: false, model: false, edit: f
 export const CAN_NODE: Can = { ...CAN_NONE, open: true, lamp: true, record: true, stop: true, model: true, edit: true, ask: true };
 /** What may be done here with the agent x names: all of it where its session is this Iridium's
  *  (localSession), a node's agent's line opened (CAN_NODE), none else. */
-export const canOf = (x: Placed, at?: Nodes): Can => {
-  if (localSession(x, at) !== undefined) return CAN_ALL;
-  const w = who(x, at);
-  return w.kind === "agent" && w.node ? CAN_NODE : CAN_NONE;
+export const canOf = (x: Placed): Can => {
+  const w = who(x);
+  if (w.kind !== "agent") return CAN_NONE;
+  return w.node ? CAN_NODE : CAN_ALL;
 };
 
-/** Where an agent's record is read here, of its session (as its own Iridium has it) and node:
- *  the session's id, a node's "<node>/<session>" (block.list and block.get go there). */
+/** Where an agent's record and state are read here, of its session (as its own Iridium has it)
+ *  and node: the session's id, a node's "<node>/<session>" (block.list and block.get go there;
+ *  its state is carried as "session:<node>/<session>": chats.ts nodeStateAhead). */
 export const recordID = (session: string, node?: string) => (node ? `${node}/${session}` : session);
 
-/** An agent's member id as it is here, of its session and node: "agent:<session>", a node's
- *  "<node>/agent:<session>". */
-export const agentID = (a: { session: string; node?: string }) => (a.node ? `${a.node}/${AGENT}${a.session}` : `${AGENT}${a.session}`);
+/** Where the agent a row names (a channel's agent, by its member's ID) has its record and state
+ *  here (recordID): this Iridium's by its session, a node's by "<node>/<session>". A row that
+ *  names no agent: its session as it says. */
+export const recordOf = (a: { member: string; session?: string }) => {
+  const w = who(a.member);
+  return w.kind === "agent" ? recordID(w.session!, w.node) : (a.session ?? "");
+};
 
-/** The member id of the agent whose record is rec (recordID): "agent:<session>", a node's
- *  "<node>/agent:<session>". */
+/** An agent's ID, of its session and node (none: this one): "<node>/agent:<session>". */
+export const agentID = (a: { session: string; node?: string }) => `${a.node || self}/${AGENT}${a.session}`;
+
+/** The ID of the agent whose record is rec (recordID): a session of this one's
+ *  "<self>/agent:<session>", a node's "<node>/agent:<session>". */
 export const agentOfRecord = (rec: string) => {
   const i = rec.lastIndexOf("/");
   return agentID(i < 0 ? { session: rec } : { session: rec.slice(i + 1), node: rec.slice(0, i) });
+};
+
+/** A channel's command of this Iridium's as an author: "<self>/script:<name>". */
+export const scriptID = (name: string) => `${self}/${SCRIPT}${name}`;
+
+/** All the people of a node (none: this one): "<node>/*". */
+export const peopleID = (node = self) => `${node}/*`;
+
+/** An app as the apps list has it (GET internal/apps: its ID, bare; not an identity). */
+type ListedApp = { id: string; type?: string; web?: boolean; host?: boolean };
+
+/** What the IDs of an app's logins begin with, before "/<login>" (Block.fromTerminal; "<it>/*"
+ *  all of them): this one's own people's (web) and another Iridium's (a node) their node's ID,
+ *  the host's "local"; a bot's "<self>/<app>". */
+export const appPrefix = (a: ListedApp) => (a.web || a.host || a.type === NODE_TYPE || a.id === self ? a.id : `${self}/${a.id}`);
+
+/** A login of the apps list (its app bare) as an ID: a person "<node>/<login>", a bot's login
+ *  "<self>/<app>/<login>". apps: the list, which says which app is a node. */
+export const loginID = (l: { app: string; id: string }, apps: readonly ListedApp[] = []) => {
+  const a = apps.find((x) => x.id === l.app);
+  return `${a ? appPrefix(a) : l.app === self ? self : `${self}/${l.app}`}/${l.id}`;
 };

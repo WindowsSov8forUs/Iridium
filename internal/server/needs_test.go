@@ -68,7 +68,7 @@ func TestLoginJoin(t *testing.T) {
 	}
 	l.want(200, "socket", "POST", "/v1/internal/needs/"+nd.ID, api.NeedAnswer{Allow: true}, nil)
 	var me api.Me
-	if code := l.asLogin(app.Token, "u1", "GET", "/v1/internal/me", nil, &me); code != 200 || me.Login != "u1" || me.App != app.App.ID || me.ID != app.App.ID {
+	if code := l.asLogin(app.Token, "u1", "GET", "/v1/internal/me", nil, &me); code != 200 || me.Login != "u1" || me.App != app.App.ID || me.ID != l.s.loginID(app.App.ID, "u1") {
 		t.Fatalf("approved: %d %+v", code, me)
 	}
 
@@ -115,7 +115,7 @@ func TestLoginJoin(t *testing.T) {
 	}
 }
 
-// Who approves (decision 15): a person at the host, or on a login of ir_web not a guest. Never an
+// Who approves (decision 15): a person at the host, or on a login of this node not a guest. Never an
 // agent's ir, an app, or a guest.
 func TestApprovers(t *testing.T) {
 	t.Parallel()
@@ -131,7 +131,7 @@ func TestApprovers(t *testing.T) {
 		t.Fatal(err)
 	}
 	l.s.joined(webapp.Joined{Endpoint: guest, Perms: []byte(`{"guest":false}`)})
-	web := func(id string) caller { return caller{Identity: gate.Identity{App: gate.WebApp, Login: id, Name: id}} }
+	web := func(id string) caller { return caller{Identity: l.s.webWho(id, id)} }
 	for name, c := range map[string]struct {
 		c    caller
 		want bool

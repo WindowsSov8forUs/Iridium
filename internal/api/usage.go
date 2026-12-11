@@ -24,7 +24,7 @@ type UsageRow struct {
 	// Via: the app the turns came by, where not Iridium's own (kumo, 2026-12-03): a computer whose
 	// own TOKEN spoke as its owner (Terminal that login), an app whose login spoke (Terminal
 	// "<app>/<login>"); another Iridium linked whose caller there is known (Terminal
-	// "<app>/<caller>", docs/link.md "用量"); "" for ir_web's logins and the host. Named in
+	// "<app>/<caller>", docs/link.md "用量"); "" for this node's logins and the host. Named in
 	// Terminals too.
 	Via string `json:"via,omitempty"`
 	// Node: the computer the turns ran at, an executor's ID (kumo, 2026-12-04); "" this one.
@@ -45,11 +45,11 @@ type UsageRow struct {
 	CLI bool `json:"cli,omitempty"`
 }
 
-// UsageWho names who began turns in Usage: an app, a login (of ir_web, or another app's: App its
+// UsageWho names who began turns in Usage: an app, a login (a person, or another app's: App its
 // app), or the host.
 type UsageWho struct {
 	Name   string `json:"name"`
-	App    string `json:"app"` // the app's ID; WebApp for a login of ir_web; SystemID for Iridium's own
+	App    string `json:"app"` // the app's ID; this node's (Me.Node) for its people; SystemID for Iridium's own
 	Avatar string `json:"avatar,omitempty"`
 	// Type: an app's type (App.Type): "iridium" another Iridium linked here, its face Iridium's
 	// mark where it gave none.

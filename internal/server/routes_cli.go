@@ -42,7 +42,7 @@ func (s *Server) cliRoutes(mux *http.ServeMux) {
 		out := &cliLines{w: w, flush: func() { _ = rc.Flush() }}
 		// Through the session guard as every request is: what its turn's login sees.
 		hc := &http.Client{Transport: inProcess{h: s.withSatori(s.sessionGuard(mux)), ctx: r.Context(), who: c}}
-		code := s.CLI(req.Args, out.as("out"), out.as("err"), hc, c.ID(), c.session, req.Cwd)
+		code := s.CLI(req.Args, out.as("out"), out.as("err"), hc, c.App, c.session, req.Cwd)
 		out.line(api.CLIOutput{Exit: &code})
 	})
 }

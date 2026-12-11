@@ -34,6 +34,9 @@ type SideRow struct {
 	// Asked: in 需要你 for an ask of its or an agent of its waiting on you (its lamp amber), not
 	// only as a message unread names the caller (At "me").
 	Asked bool `json:"asked,omitempty"`
+	// Mine: this Needs row is for a turn the caller started or an unread direct mention.
+	// Other visible requests stay in the inbox without keeping a folded group open.
+	Mine bool `json:"mine,omitempty"`
 	// Last: the last thing said, as the list has it.
 	Last      *LastSaid `json:"last,omitempty"`
 	UpdatedAt int64     `json:"updatedAt"`

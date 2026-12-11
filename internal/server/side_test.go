@@ -93,7 +93,7 @@ func TestSideHost(t *testing.T) {
 	l.want(200, "bare", "PUT", "/v1/internal/favorites", api.Favorites{Channels: []string{ch}}, nil)
 	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(50 * time.Millisecond) {
 		var all map[string]api.Side
-		if jsonInto(l.s.hub.Get(sideKey), &all) && len(all[readerOf(host)].Favs) == 1 && all[readerOf(host)].Favs[0].ID == ch {
+		if jsonInto(l.s.hub.Get(sideKey), &all) && len(all[l.s.readerOf(host)].Favs) == 1 && all[l.s.readerOf(host)].Favs[0].ID == ch {
 			break
 		}
 		if time.Now().After(deadline) {
@@ -152,7 +152,7 @@ func TestSideRunningMine(t *testing.T) {
 	t.Parallel()
 	l := start(t)
 	host := caller{Identity: gate.HostIdentity, socket: true}
-	other := caller{Identity: gate.Identity{App: gate.WebApp, Login: "kumo", Name: "kumo"}}
+	other := caller{Identity: l.s.webWho("kumo", "kumo")}
 	now := time.Now().UnixMilli()
 	list := []api.Session{
 		{ID: "mine", Agent: api.AgentClaude, Channel: true, Status: api.StatusRunning, UpdatedAt: now},
@@ -172,7 +172,7 @@ func TestSideRunningMine(t *testing.T) {
 		slices.Sort(out)
 		return out
 	}
-	side := l.s.sideIn(personOf(host), in)
+	side := l.s.sideIn(l.s.personOf(host), in)
 	if got := ids(side.Running); !slices.Equal(got, []string{"kid", "mine"}) {
 		t.Errorf("host's running: %v", got)
 	}
@@ -187,7 +187,7 @@ func TestSideAtMe(t *testing.T) {
 	t.Parallel()
 	l := start(t)
 	host := caller{Identity: gate.HostIdentity, socket: true}
-	p := personOf(host)
+	p := l.s.personOf(host)
 	now := time.Now().UnixMilli()
 	list := []api.Session{
 		{ID: "named", Agent: api.AgentClaude, Channel: true, Status: api.StatusIdle, UpdatedAt: now},
@@ -200,7 +200,7 @@ func TestSideAtMe(t *testing.T) {
 		t.Fatal(err)
 	}
 	side := l.s.sideIn(p, sideInput{list: list, byID: mapOf(list)})
-	if len(side.Needs) != 1 || side.Needs[0].ID != "named" || side.Needs[0].Asked || side.Needs[0].At != "me" {
+	if len(side.Needs) != 1 || side.Needs[0].ID != "named" || side.Needs[0].Asked || !side.Needs[0].Mine || side.Needs[0].At != "me" {
 		t.Fatalf("needs: %+v", side.Needs)
 	}
 }
@@ -210,7 +210,7 @@ func TestSideAtMe(t *testing.T) {
 func TestSideRowAgents(t *testing.T) {
 	t.Parallel()
 	l := start(t)
-	p := personOf(caller{Identity: gate.HostIdentity, socket: true})
+	p := l.s.personOf(caller{Identity: gate.HostIdentity, socket: true})
 	list := []api.Session{
 		{ID: "one", Channel: true, Agents: []api.ChannelAgent{{Session: "a1"}}},
 		{ID: "two", Channel: true, Agents: []api.ChannelAgent{{Session: "a1"}, {Session: "a2", Agent: api.AgentClaude}}},
@@ -223,4 +223,50 @@ func TestSideRowAgents(t *testing.T) {
 	if r := l.s.sideRow(p, in, "two", api.StatusIdle, nil, nil); !slices.Equal(r.Agents, []api.Agent{api.AgentCodex, api.AgentClaude}) || len(r.Faces) != 2 {
 		t.Errorf("two: %+v", r)
 	}
+}
+
+// A visible request keeps a folded channel only for its origin. A second agent can keep
+// the same channel for someone else without making it appear twice in their inbox.
+func TestSideWaitingOwners(t *testing.T) {
+	t.Parallel()
+	l := start(t)
+	host := caller{Identity: gate.HostIdentity, socket: true}
+	other := caller{Identity: l.s.webWho(l.addPanel("other"), "other")}
+	ch := l.create(200, "web", api.NewSession{Agent: api.AgentClaude, Cwd: atHost(l.work), Text: "first"})
+	l.waitReply("web", ch, "ok: first")
+	asker := l.agentOf(ch)
+	list := []api.Session{
+		{ID: "room", Channel: true, Agents: []api.ChannelAgent{{Session: asker}, {Session: "worker"}}},
+		{ID: "elsewhere", Channel: true, Agents: []api.ChannelAgent{{Session: "worker"}}},
+		{ID: asker, WorkChannel: "room", Status: api.StatusWaiting},
+		{ID: "worker", WorkChannel: "room", Status: api.StatusIdle},
+	}
+	in := sideInput{list: list, byID: mapOf(list)}
+	l.s.noteOrigin(other, asker, "")
+	l.s.noteOrigin(host, "worker", "")
+	check := func(who caller, want bool) {
+		t.Helper()
+		side := l.s.sideIn(l.s.personOf(who), in)
+		if len(side.Needs) != 1 || side.Needs[0].ID != "room" || !side.Needs[0].Asked || side.Needs[0].Mine != want || len(side.Running) != 0 {
+			t.Fatalf("login %q, want mine=%v: %+v", who.Login, want, side)
+		}
+	}
+	check(host, false)
+	check(other, true)
+	list[3].Status = api.StatusRunning
+	in.byID = mapOf(list)
+	check(host, true)
+	check(other, true)
+
+	// A standing request belongs to whoever raised it, even after the turn's origin changes.
+	list[3].Status = api.StatusIdle
+	in.byID = mapOf(list)
+	in.needs = []api.Need{{Kind: api.NeedAsk, ID: "ask:" + asker + ":q", Session: asker}}
+	l.s.keepOrigin(askOriginKey(asker, "q"), &host.Identity)
+	check(host, true)
+	check(other, false)
+	l.s.keepOrigin(askOriginKey(asker, "q"), &other.Identity)
+	l.s.noteOrigin(host, asker, "")
+	check(host, false)
+	check(other, true)
 }

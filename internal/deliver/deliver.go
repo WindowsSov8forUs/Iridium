@@ -7,6 +7,8 @@ import (
 	"strings"
 	"unicode"
 
+	"github.com/kumoSleeping/iridium/internal/ident"
+
 	"github.com/kumoSleeping/iridium/internal/api"
 )
 
@@ -26,13 +28,15 @@ const MaxIdle = 4
 // "@" and its user id (IDCall) calls it too.
 type Agent struct {
 	Session string
-	Call    string
-	On      []api.Trigger
+	// Member: its user id, "<node>/agent:<session>" (IDCall).
+	Member string
+	Call   string
+	On     []api.Trigger
 }
 
-// IDCall is the words that call an agent by its user id, "agent:<session>": as Satori's
-// <at id="agent:<session>"/> is written in words (satori.AtWords).
-func IDCall(session string) string { return "agent:" + session }
+// IDCall is the words that call agent a by its user id, "<node>/agent:<session>": as Satori's
+// <at id="<node>/agent:<session>"/> is written in words (satori.AtWords).
+func IDCall(a Agent) string { return a.Member }
 
 // Called are the sessions of agents that text calls ("@" and an agent's Call, or its IDCall:
 // Mentions), each once, in the order named.
@@ -40,7 +44,7 @@ func Called(text string, agents []Agent) []string {
 	by := map[string]string{}
 	var names []string
 	for _, a := range agents {
-		for _, n := range []string{a.Call, IDCall(a.Session)} {
+		for _, n := range []string{a.Call, IDCall(a)} {
 			if l := strings.ToLower(n); n != "" && by[l] == "" {
 				by[l] = a.Session
 				names = append(names, n)
@@ -56,8 +60,8 @@ func Called(text string, agents []Agent) []string {
 	return out
 }
 
-// From is who said a message: Member, as a subscription's from names it ("agent:<session>", a login
-// "<app>/<login>"); Session, an agent's. Quiet: it wakes only whom it names, nobody by a receive
+// From is who said a message: Member, as a subscription's from names it ("<node>/agent:<session>",
+// a login "<node>/<login>"); Session, an agent's. Quiet: it wakes only whom it names, nobody by a receive
 // subscription (a script's words; an agent's words on its way, not its turn's last).
 type From struct {
 	Member  string
@@ -132,7 +136,7 @@ func Route(text string, named []string, from From, agents []Agent) Decision {
 }
 
 // Fires: subscription t is set off by a message of sender (a login "<app>/<login>", an agent
-// "agent:<session>": its turn's last words, a script "script:<name>") with words text. A message
+// "<node>/agent:<session>": its turn's last words, a script "<node>/script:<name>") with words text. A message
 // subscription: the sender is one of its from (Receives; none: anyone) and the words have one
 // of its words (case not minded; none: any). A command one: a person's "/<command>", args the
 // words after it.
@@ -148,7 +152,7 @@ func Fires(t api.Trigger, sender, text string) (args string, ok bool) {
 		low := strings.ToLower(text)
 		return "", slices.ContainsFunc(t.Message.Words, func(w string) bool { return strings.Contains(low, strings.ToLower(w)) })
 	case t.Command != "":
-		if strings.HasPrefix(sender, "agent:") {
+		if ident.IsAgent(sender) {
 			return "", false
 		}
 		return CommandArgs(strings.TrimSpace(text), t.Command)
@@ -188,10 +192,11 @@ func Reacts(from From, agents []Agent) []string {
 	return out
 }
 
-// Receives: set (a subscription's from) has sender ("agent:<session>", a login
-// "<app>/<login>"): "*" is every person, not an agent; "agent:*" every agent.
+// Receives: set (a subscription's from) has sender ("<node>/agent:<session>", a login
+// "<node>/<login>", "<node>/<app>/<login>"): "*" is every person, not an agent (of any node);
+// "agent:*" every agent; "<node>/*" that node's people; "<node>/<app>/*" that bot's logins.
 func Receives(set []string, sender string) bool {
-	agent := strings.HasPrefix(sender, "agent:")
+	agent := ident.IsAgent(sender)
 	for _, e := range set {
 		switch {
 		case e == sender:
@@ -202,7 +207,7 @@ func Receives(set []string, sender string) bool {
 			}
 		case e == "*":
 			return true
-		case strings.HasSuffix(e, "/*") && strings.HasPrefix(sender, strings.TrimSuffix(e, "*")):
+		case strings.HasSuffix(e, "/*") && ident.Matches(e, sender):
 			return true
 		}
 	}

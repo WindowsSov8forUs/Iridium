@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"reflect"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/kumoSleeping/iridium/internal/api"
@@ -62,11 +63,11 @@ func (s *Server) watchSide(ctx context.Context) {
 func (s *Server) sideAll() map[string]api.Side {
 	all := map[string]api.Side{}
 	in := s.sideInput()
-	for _, p := range append(s.persons(), personOf(caller{Identity: gate.HostIdentity})) {
+	for _, p := range append(s.persons(), s.personOf(caller{Identity: gate.HostIdentity})) {
 		all[p.member] = s.sideIn(p, in)
 		// The same login on this machine's way in (its local login: the host's rights kept), where
 		// it sees more (a guest): its own, for its stream (sideFor).
-		if p.app == gate.WebApp && p.login != "" {
+		if p.app == s.self && p.login != "" {
 			lp := p
 			lp.local = true
 			if own := s.sideIn(lp, in); !reflect.DeepEqual(own, all[p.member]) {
@@ -91,14 +92,14 @@ func (s *Server) sideFor(c caller, v []byte) []byte {
 		return b
 	}
 	if c.Local {
-		if own := all[readerOf(c)+localSide]; own != nil {
+		if own := all[s.readerOf(c)+localSide]; own != nil {
 			return own
 		}
 	}
-	if own := all[readerOf(c)]; own != nil {
+	if own := all[s.readerOf(c)]; own != nil {
 		return own
 	}
-	b, _ := json.Marshal(s.sideIn(personOf(c), s.sideInput()))
+	b, _ := json.Marshal(s.sideIn(s.personOf(c), s.sideInput()))
 	return b
 }
 
@@ -109,7 +110,7 @@ func (s *Server) sideGet(w http.ResponseWriter, r *http.Request) {
 		reply(w, http.StatusOK, emptySide())
 		return
 	}
-	reply(w, http.StatusOK, s.sideIn(personOf(c), s.sideInput()))
+	reply(w, http.StatusOK, s.sideIn(s.personOf(c), s.sideInput()))
 }
 
 func emptySide() api.Side {
@@ -144,14 +145,6 @@ func (s *Server) sideInput() sideInput {
 
 var working = map[api.Status]bool{api.StatusRunning: true, api.StatusCompacting: true, api.StatusStarting: true}
 
-// lampOf is a session's lamp alone (web/src/ui.tsx lampOf): elsewhere and asked there, waiting.
-func lampOf(x api.Session) api.Status {
-	if x.Status == api.StatusElsewhere && x.Needs != "" {
-		return api.StatusWaiting
-	}
-	return x.Status
-}
-
 // sideTree is which of the list are rows and what lights each, as the page's tree has it
 // (web/src/tree.ts): a session in a channel lights the channel's; one another started (not a
 // person's own) and a subagent at work hang under the topmost row they came from.
@@ -167,7 +160,7 @@ func newSideTree(in sideInput) sideTree {
 		if x.Channel && !x.Archived {
 			for _, a := range x.Agents {
 				if a.Session != x.ID {
-					t.member[a.Session] = x.ID
+					t.member[a.Session] = cmp.Or(in.byID[a.Session].WorkChannel, x.ID)
 				}
 			}
 		}
@@ -221,8 +214,21 @@ func (t sideTree) lamps() (lamps map[string]api.Status, workers map[string][]str
 	under := map[string][]api.Status{}
 	workers = map[string][]string{}
 	for id := range t.rows {
-		if working[lampOf(t.in.byID[id])] {
+		row := t.in.byID[id]
+		if l := row.Lamp(); working[l] || l == api.StatusWaiting {
 			workers[id] = append(workers[id], id)
+		}
+		for _, a := range row.Agents {
+			if a.Status == "" {
+				continue
+			}
+			if _, listed := t.in.byID[a.Session]; listed {
+				continue
+			}
+			under[id] = append(under[id], a.Status)
+			if working[a.Status] || a.Status == api.StatusWaiting {
+				workers[id] = append(workers[id], a.Session)
+			}
 		}
 	}
 	for _, x := range t.in.list {
@@ -233,20 +239,18 @@ func (t sideTree) lamps() (lamps map[string]api.Status, workers map[string][]str
 		if at == "" {
 			continue
 		}
-		if ch, ok := t.member[x.ID]; ok && ch == at && x.WorkChannel != "" && x.WorkChannel != ch {
-			continue // at work for another channel
-		}
-		under[at] = append(under[at], lampOf(x))
-		if working[lampOf(x)] {
+		l := x.Lamp()
+		under[at] = append(under[at], l)
+		if working[l] || l == api.StatusWaiting {
 			workers[at] = append(workers[at], x.ID)
 		}
 	}
 	out := map[string]api.Status{}
 	for id := range t.rows {
-		own := lampOf(t.in.byID[id])
+		own := t.in.byID[id].Lamp()
 		l := own
 		switch {
-		case slices.Contains(under[id], api.StatusWaiting):
+		case own == api.StatusWaiting || slices.Contains(under[id], api.StatusWaiting):
 			l = api.StatusWaiting
 		case working[own]:
 		case slices.ContainsFunc(under[id], func(s api.Status) bool { return working[s] }):
@@ -273,13 +277,25 @@ func (s *Server) turnBy(id string, byID map[string]api.Session) (gate.Identity, 
 // sideIn is p's Side.
 func (s *Server) sideIn(p person, in sideInput) api.Side {
 	out := emptySide()
-	c := p.caller()
+	c := s.personCaller(p)
 	t := newSideTree(in)
 	lamps, workers := t.lamps()
-	// 运行中 is what I set going (otae-c #1024): a row at work for a turn of mine, not any I see.
-	mine := func(row string) bool {
-		for _, w := range workers[row] {
-			if o, ok := s.turnBy(w, in.byID); ok && memberOf(caller{Identity: o}) == p.member {
+	owned := func(o gate.Identity, ok bool) bool {
+		return ok && s.memberOf(caller{Identity: o}) == p.member
+	}
+	// A concrete request has its own origin, which can differ from the session's current turn.
+	hasAsk := map[string]bool{}
+	for _, n := range in.needs {
+		if n.Kind == api.NeedAsk {
+			hasAsk[n.Session] = true
+		}
+	}
+	workingForMe := func(row string) bool {
+		for _, id := range workers[row] {
+			if hasAsk[id] && in.byID[id].Lamp() == api.StatusWaiting {
+				continue
+			}
+			if owned(s.turnBy(id, in.byID)) {
 				return true
 			}
 		}
@@ -288,11 +304,20 @@ func (s *Server) sideIn(p person, in sideInput) api.Side {
 	unread := s.unreadIn(p, mapOf(in.list))
 	ats := s.atsOf(p)
 	seen := func(id string) bool { return t.rows[id] && s.seenBy(c, in.byID[id]) }
-	// The asks it sees: on the row they light, else counted.
+	origin := func(n api.Need) (gate.Identity, bool) {
+		if n.Kind == api.NeedAsk {
+			request := strings.TrimPrefix(n.ID, "ask:"+n.Session+":")
+			if o, ok := s.askOriginOf(n.Session, request); ok {
+				return o, true
+			}
+		}
+		return s.turnBy(n.Session, in.byID)
+	}
+	// An entry for each row with a visible request; true if any of them is mine.
 	asked := map[string]bool{}
 	for _, n := range s.needsFor(c, in.needs) {
 		if at := t.top(n.Session); n.Session != "" && at != "" && seen(at) {
-			asked[at] = true
+			asked[at] = asked[at] || owned(origin(n))
 		} else {
 			out.Asks++
 		}
@@ -308,15 +333,16 @@ func (s *Server) sideIn(p person, in sideInput) api.Side {
 		// A message unread names me (not one to everyone): 需要你 too (otae-c #1042).
 		a, at := ats[x.ID]
 		atMe := at && !a.Everyone && u.Read < a.Seq
+		myAsk, hasRequest := asked[x.ID]
+		waiting := hasRequest || l == api.StatusWaiting
 		switch {
-		case asked[x.ID] || l == api.StatusWaiting:
+		case waiting || atMe:
 			r := row(x.ID)
-			r.Asked = true
+			r.Asked = waiting
+			r.Mine = atMe || myAsk || workingForMe(x.ID)
 			needs = append(needs, r)
-		case atMe:
-			needs = append(needs, row(x.ID))
 		case working[l]:
-			if mine(x.ID) {
+			if workingForMe(x.ID) {
 				going = append(going, row(x.ID))
 			}
 		case u.Mine && u.N > 0:
@@ -369,6 +395,8 @@ func (s *Server) sideRow(p person, in sideInput, id string, lamp api.Status, unr
 			r.Agents = append(r.Agents, kind(a))
 			if v := in.faces[a.Session]; v != "" {
 				r.Faces = append(r.Faces, "/v1/internal/channels/"+url.PathEscape(a.Session)+"/avatar?v="+v)
+			} else if a.Avatar != "" {
+				r.Faces = append(r.Faces, a.Avatar)
 			} else {
 				r.Faces = append(r.Faces, "")
 			}
@@ -391,6 +419,9 @@ func faceURL(faces map[string]string, id string, x api.Session) string {
 	if v := faces[solo]; v != "" && len(x.Agents) <= 1 {
 		return "/v1/internal/channels/" + url.PathEscape(solo) + "/avatar?v=" + v
 	}
+	if x.Channel && len(x.Agents) == 1 && x.Agents[0].Avatar != "" {
+		return x.Agents[0].Avatar
+	}
 	return ""
 }
 
@@ -404,5 +435,5 @@ func anothers(x api.Session, p person, by map[string]api.Session) bool {
 		}
 		x = up
 	}
-	return x.Opener != "" && x.Opener != p.login && x.Opener != p.id
+	return x.Opener != "" && x.Opener != p.id
 }

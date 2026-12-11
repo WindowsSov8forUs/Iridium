@@ -65,7 +65,7 @@ func wellFormedChannel(s string) bool {
 
 func hashEqual(a, b string) bool { return subtle.ConstantTimeCompare([]byte(a), []byte(b)) == 1 }
 
-// Shared with package webapp: ir_web's cookies, invites and ceremonies are secrets of the same
+// Shared with package webapp: the web layer's cookies, invites and ceremonies are secrets of the same
 // kind, stored and compared the same way.
 
 // NewSecret is a fresh secret (an invite, a web session's cookie): 43 base64url characters.

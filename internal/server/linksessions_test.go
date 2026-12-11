@@ -22,7 +22,9 @@ import (
 	"github.com/kumoSleeping/iridium/internal/api"
 	"github.com/kumoSleeping/iridium/internal/config"
 	"github.com/kumoSleeping/iridium/internal/discover"
+	"github.com/kumoSleeping/iridium/internal/ident"
 	serverlink "github.com/kumoSleeping/iridium/internal/link"
+	"github.com/kumoSleeping/iridium/internal/satori"
 	"github.com/kumoSleeping/iridium/internal/session"
 	"github.com/kumoSleeping/iridium/internal/sessions"
 	"github.com/kumoSleeping/iridium/internal/store"
@@ -241,7 +243,7 @@ func TestFarMember(t *testing.T) {
 		}
 	}
 	// Out of the channel: A is told, and it is forgotten here.
-	b.want(200, "web", "DELETE", "/v1/internal/channels/"+ch+"/members/agent:"+far, nil, nil)
+	b.want(200, "web", "DELETE", "/v1/internal/channels/"+ch+"/members/"+ident.AgentOf(b.s.self, far), nil, nil)
 	if b.s.far.Far(far) != "" {
 		t.Fatal("still routed there")
 	}
@@ -294,7 +296,7 @@ func TestFarMemberRole(t *testing.T) {
 	}
 
 	// Its card at B is A's, where it runs (sessions.Sessions.Card): read, changed, kept as a role.
-	member := store.AgentMember(far)
+	member := ident.AgentOf(b.s.self, far)
 	var card api.MemberCard
 	b.want(200, "web", "GET", "/v1/internal/members/"+member, nil, &card)
 	if card.Persona != "quiet" {
@@ -747,7 +749,7 @@ func TestFarAgentCard(t *testing.T) {
 		t.Fatalf("members: %+v", ms.Members)
 	}
 	far := ms.Members[i].Session
-	member := store.AgentMember(far)
+	member := ident.AgentOf(b.s.self, far)
 
 	// Its name: set at A, where it is; here at once.
 	name := "Kaede"
@@ -810,4 +812,106 @@ func TestFarAgentCard(t *testing.T) {
 	nick := b.s.ch.ShownIn(ch, far)
 	b.send("web", ch, api.Send{Text: "@" + nick + " back"})
 	b.waitSaid("web", ch, "ok: #", `<at name="`+nick+`"/> back`)
+}
+
+// An agent of A puts itself in a channel of B's (docs/link.md "加入"): a member there as one A
+// runs for B is, B driving it by the one way (far:, Sessions over the link). A's turns and B's
+// never mix (排队): a call of B's waits for A's turn's end and begins the next; what A's turn
+// writes and asks is none of B's. Out of B's last channel, it is A's own again, its agent left as
+// it is.
+func TestLinkJoinItself(t *testing.T) {
+	t.Parallel()
+	a, b := start(t), start(t)
+	pairBoth(t, a, b)
+	g, err := b.s.st.CreateWorkspace("g", b.work+"/g")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var made satori.Channel
+	b.wantSat(200, "web", "channel.create", map[string]any{"data": map[string]any{"name": "room"}, "_data": map[string]any{"cwd": atHost(b.work)}}, &made)
+	b.s.st.Assign(made.ID, g, true)
+	link := b.s.links.List()[0]
+	b.want(200, "socket", "PATCH", "/v1/internal/serverlinks/"+link.ID, api.ServerLinkPatch{Groups: &[]int64{g}}, nil)
+	room := url.PathEscape(b.s.self + "/" + made.ID) // as A names it
+
+	home := a.create(200, "web", api.NewSession{Agent: api.AgentClaude, Cwd: atHost(a.work), Text: "first"})
+	a.waitReply("web", home, "ok: first")
+	sid := a.agentOf(home)
+	a.want(200, "agent-in:"+sid, "POST", "/v1/internal/channels/"+room+"/members", api.NewMember{Session: sid}, nil)
+	if !b.s.ch.In(made.ID, sid) || b.s.far.Far(sid) != a.s.self {
+		t.Fatalf("not B's member: in %v, run at %q", b.s.ch.In(made.ID, sid), b.s.far.Far(sid))
+	}
+
+	// A's turn, at an ask: B sees none of it, answers none.
+	a.send("web", home, api.Send{Text: "mine ASK"})
+	var ask api.Ask
+	for end := time.Now().Add(15 * time.Second); ask.Card == nil; time.Sleep(20 * time.Millisecond) {
+		if st, err := a.s.ss.State(sid); err == nil && len(st.Asks) > 0 {
+			ask = st.Asks[0]
+		}
+		if time.Now().After(end) {
+			t.Fatal("no ask at A")
+		}
+	}
+	for end := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		st, err := b.s.ss.State(sid)
+		if err == nil && st.Status == api.StatusWaiting {
+			if len(st.Asks) != 0 {
+				t.Fatalf("A's ask at B: %+v", st.Asks)
+			}
+			break
+		}
+		if time.Now().After(end) {
+			t.Fatalf("A's state not at B: %+v %v", st, err)
+		}
+	}
+	if err := b.s.ss.AnswerCard(t.Context(), api.CardAnswer{Card: ask.Card.ID, Option: session.OptionAllow}); !errors.Is(err, session.ErrNotFound) {
+		t.Fatalf("answered from B: %v", err)
+	}
+	// B's person calls it meanwhile: it waits, and runs once A's turn is over, said in B's room.
+	b.wantSat(200, "web", "message.create", map[string]any{"channel_id": made.ID, "content": `<at id="` + ident.AgentOf(b.s.self, sid) + `"/> theirs`}, nil)
+	for end := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		if st, err := a.s.ss.State(sid); err == nil && len(st.Queue) == 1 && len(st.Asks) == 1 {
+			break
+		}
+		if time.Now().After(end) {
+			t.Fatal("B's call not queued at A")
+		}
+	}
+	if code := a.answer("web", api.CardAnswer{Card: ask.Card.ID, Option: session.OptionAllow}); code != 200 {
+		t.Fatalf("answered at A: %d", code)
+	}
+	a.waitSaid("web", home, "mine")
+	b.waitSaid("web", made.ID, "theirs")
+	for _, m := range b.said("web", made.ID) {
+		if strings.Contains(m, "mine") {
+			t.Fatalf("A's turn said in B's room: %q", m)
+		}
+	}
+	for _, m := range a.said("web", home) {
+		if strings.Contains(m, "theirs") {
+			t.Fatalf("B's turn said in A's channel: %q", m)
+		}
+	}
+	for end := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		if st, err := b.s.ss.State(sid); err == nil && st.Status == api.StatusIdle && st.WorkChannel == "" {
+			break
+		}
+		if time.Now().After(end) {
+			t.Fatal("still lit at B")
+		}
+	}
+
+	// B's people take it out, never archive it: it was not started for B's room.
+	b.want(403, "web", "DELETE", "/v1/internal/channels/"+made.ID+"/members/"+url.PathEscape(ident.AgentOf(b.s.self, sid))+"?archive=1", nil, nil)
+	// It leaves: B's no more, its agent going on at A.
+	a.want(200, "agent-in:"+sid, "DELETE", "/v1/internal/channels/"+room+"/members/self", nil, nil)
+	for end := time.Now().Add(10 * time.Second); a.s.st.Kept(joinedKey(b.s.self, sid)) != ""; time.Sleep(20 * time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatal("still B's at A")
+		}
+	}
+	if st, err := a.s.ss.State(sid); err != nil || st.Archived || !a.s.ch.In(home, sid) {
+		t.Fatalf("at A after: %+v %v", st, err)
+	}
 }

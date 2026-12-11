@@ -7,7 +7,7 @@ import { useApps } from "../../data";
 import { useCarried } from "../../store";
 import { opened } from "../../stream";
 import { WithNode } from "../../nodebadge";
-import { who } from "../../who";
+import { appPrefix, loginID, who } from "../../who";
 import { Avatar, cn, Logo } from "../../ui";
 
 // The pictures that have come to this page: a face drawn anew (a
@@ -157,12 +157,12 @@ export function MemberFace({ size, ...m }: MemberOf & { size: number }) {
 
 type MemberOf = { member: string; name?: string; agent?: Agent; node?: string; avatar?: string };
 
-/** MemberFace with no badge: an agent's ("agent:<session>": its Face; another Iridium's, its face
- *  as that one gave it, AgentPic), a login's avatar ("<app>/<login>"), an app's for one that names
- *  no login. */
-export function MemberPic({ member, name, agent, node, avatar, size }: MemberOf & { size: number }) {
+/** MemberFace with no badge, by its ID (who.ts): an agent's (this Iridium's, its Face; another
+ *  Iridium's, its face as that one gave it, AgentPic), a login's avatar ("<node>/<login>",
+ *  "<node>/<app>/<login>"), an app's for one that names no login (its all, "<prefix>/*"). */
+export function MemberPic({ member, name, agent, avatar, size }: MemberOf & { size: number }) {
   const d = useApps().data;
-  const w = who({ member, node }, d?.apps);
+  const w = who(member);
   if (w.kind === "agent" && w.node)
     return (
       <span className="g-disc grid shrink-0 place-items-center rounded-face" style={{ width: size, height: size }}>
@@ -175,9 +175,9 @@ export function MemberPic({ member, name, agent, node, avatar, size }: MemberOf 
         <Face id={w.session!} agent={agent} size={size} logo={Math.round(size * 0.64)} />
       </span>
     );
-  const i = member.indexOf("/");
-  const login = d?.logins.find((l) => l.app === member.slice(0, i) && l.id === member.slice(i + 1));
-  const app = d?.apps.find((a) => a.id === member.slice(0, i));
+  const login = d?.logins.find((l) => loginID(l, d.apps) === member);
+  const of = member.slice(0, Math.max(0, member.lastIndexOf("/")));
+  const app = d?.apps.find((a) => appPrefix(a) === member) ?? d?.apps.find((a) => appPrefix(a) === of);
   return <Avatar src={avatar ?? (login ? login.avatar : app?.avatar)} name={name || login?.name || app?.name || member} size={size} host={!!app?.host} />;
 }
 
@@ -186,22 +186,25 @@ export function MemberPic({ member, name, agent, node, avatar, size }: MemberOf 
  *  (agent; not said, an Iridium's mark). Nothing of it is asked of this Iridium's own faces. */
 export function AgentPic({ member, avatar, agent, size, logo }: { member: string; avatar?: string; agent?: Agent; size: number; logo?: number }) {
   const d = useApps().data;
-  const i = member.indexOf("/");
-  const src = avatar ?? d?.logins.find((l) => l.app === member.slice(0, i) && l.id === member.slice(i + 1))?.avatar ?? "";
+  const src = avatar ?? d?.logins.find((l) => loginID(l, d.apps) === member)?.avatar ?? "";
   return <Face id={member} agent={agent ?? ("link" as Agent)} size={size} logo={logo} src={src} />;
 }
+
+/** A channel's agent as FaceStack draws it: its session, its harness, and where its face is when
+ *  known otherwise (Face's src: one another Iridium runs, a node's channel's, as its row gives it). */
+export type StackMember = { id: string; agent: Agent; src?: string };
 
 /** A channel of several agents with no face of its own (kumo's channels: the user, 2026-11-16):
  *  its first two agents' own faces (their models'), one at the top left, one at the bottom right
  *  over it, in a box size across; one alone, its face. */
-export function FaceStack({ members, size }: { members: { id: string; agent: Agent }[]; size: number }) {
+export function FaceStack({ members, size }: { members: StackMember[]; size: number }) {
   const [a, b] = members;
   if (!a) return null;
-  if (!b) return <Face id={a.id} agent={a.agent} size={size} logo={Math.round(size * 0.57)} />;
+  if (!b) return <Face id={a.id} agent={a.agent} src={a.src} size={size} logo={Math.round(size * 0.57)} />;
   const each = Math.round(size * 0.66);
   const disc = (m: typeof a, at: string) => (
     <span className={cn("absolute grid place-items-center rounded-face bg-disc", at)} style={{ width: each, height: each, boxShadow: "inset 0 0 0 0.5px var(--disc-edge), 0 0 0 1.5px var(--row-bg, var(--paper))" }}>
-      <Face id={m.id} agent={m.agent} size={each} logo={Math.round(each * 0.62)} />
+      <Face id={m.id} agent={m.agent} src={m.src} size={each} logo={Math.round(each * 0.62)} />
     </span>
   );
   return (

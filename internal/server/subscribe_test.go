@@ -7,6 +7,7 @@ import (
 
 	"github.com/kumoSleeping/iridium/internal/api"
 	"github.com/kumoSleeping/iridium/internal/channel"
+	"github.com/kumoSleeping/iridium/internal/ident"
 )
 
 // Subscriptions beside words (docs/channels.md "订阅事件"): an event wakes an agent with the
@@ -29,7 +30,7 @@ func TestSubscriptions(t *testing.T) {
 
 	// A time: a line of the channel, then the agent woken by it.
 	tick := []api.Trigger{{Cron: "* * * * *", Text: "tick"}}
-	l.want(200, "web", "PATCH", "/v1/internal/channels/"+ch+"/members/agent:"+greeter, api.MemberPatch{On: &tick}, nil)
+	l.want(200, "web", "PATCH", "/v1/internal/channels/"+ch+"/members/"+ident.AgentOf(l.s.self, greeter), api.MemberPatch{On: &tick}, nil)
 	l.idle(greeter)
 	l.s.cronAgents(time.Now().Truncate(time.Minute))
 	l.waitSaid("web", ch, "event:", "定时", "@greeter")
@@ -38,15 +39,15 @@ func TestSubscriptions(t *testing.T) {
 	// A ring: the first wakes on the greeter's last words, the greeter on the first's.
 	l.idle(greeter)
 	l.idle(first)
-	on := onFrom("agent:" + first)
-	l.want(200, "web", "PATCH", "/v1/internal/channels/"+ch+"/members/agent:"+greeter, api.MemberPatch{On: &on}, &ms)
+	on := onFrom(ident.AgentOf(l.s.self, first))
+	l.want(200, "web", "PATCH", "/v1/internal/channels/"+ch+"/members/"+ident.AgentOf(l.s.self, greeter), api.MemberPatch{On: &on}, &ms)
 	if len(ms.Warn) != 0 {
 		t.Errorf("no ring yet: %v", ms.Warn)
 	}
 	// Refused, and nothing changed: the first wakes as it did.
-	back := onFrom("*", "agent:"+greeter)
+	back := onFrom("*", ident.AgentOf(l.s.self, greeter))
 	var e api.Error
-	l.want(422, "web", "PATCH", "/v1/internal/channels/"+ch+"/members/agent:"+first, api.MemberPatch{On: &back}, &e)
+	l.want(422, "web", "PATCH", "/v1/internal/channels/"+ch+"/members/"+ident.AgentOf(l.s.self, first), api.MemberPatch{On: &back}, &e)
 	if e.Code != "bad_on" || !strings.Contains(e.Message, "@greeter") {
 		t.Errorf("the ring: %+v", e)
 	}
@@ -67,10 +68,10 @@ func TestSubscriptions(t *testing.T) {
 	}
 	// Nor one that joins with it: anyone's last words wake the greeter, and the greeter's it.
 	anyone := []api.Trigger{{Message: &api.MessageTrigger{}}}
-	l.want(200, "web", "PATCH", "/v1/internal/channels/"+ch+"/members/agent:"+greeter, api.MemberPatch{On: &anyone}, &ms)
-	l.want(422, "web", "POST", "/v1/internal/channels/"+ch+"/members", api.NewMember{Agent: api.AgentClaude, Nick: "echo", On: onFrom("agent:" + greeter)}, &e)
+	l.want(200, "web", "PATCH", "/v1/internal/channels/"+ch+"/members/"+ident.AgentOf(l.s.self, greeter), api.MemberPatch{On: &anyone}, &ms)
+	l.want(422, "web", "POST", "/v1/internal/channels/"+ch+"/members", api.NewMember{Agent: api.AgentClaude, Nick: "echo", On: onFrom(ident.AgentOf(l.s.self, greeter))}, &e)
 	// A person's words beside: no ring.
 	people := onFrom("*")
-	l.want(200, "web", "PATCH", "/v1/internal/channels/"+ch+"/members/agent:"+first, api.MemberPatch{On: &people}, &ms)
+	l.want(200, "web", "PATCH", "/v1/internal/channels/"+ch+"/members/"+ident.AgentOf(l.s.self, first), api.MemberPatch{On: &people}, &ms)
 	l.waitSaid("web", ch, "event:", "唤醒：")
 }

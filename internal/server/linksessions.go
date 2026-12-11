@@ -17,7 +17,6 @@ import (
 	"github.com/kumoSleeping/iridium/internal/revive"
 	"github.com/kumoSleeping/iridium/internal/session"
 	"github.com/kumoSleeping/iridium/internal/sessions"
-	"github.com/kumoSleeping/iridium/internal/version"
 )
 
 // The sessions of agents another Iridium runs, and those this one runs for another
@@ -31,10 +30,18 @@ func (s *Server) wireSessions() {
 	s.far.OnRemote = func(rm *sessions.Remote) {
 		rm.Here = s.farHere
 		rm.Caller = s.farCaller // usagewho.go
+		rm.UsageHere = func(u *api.Usage) { s.farUsage(rm.App, u) }
 		rm.Login = func(id string) string { r, _ := s.farOf(id); return r.Login }
 		rm.SetArchived = s.farArchived
 		rm.Takes = []string{sessions.TakesIr, sessions.TakesLinks} // withAgent, linkAgent; linkThere
 		rm.Name = s.ownName
+		// Its hello says its node ID, and this one's this one's: its app here renamed to it
+		// where it is not yet (linkrename.go).
+		rm.Node = s.self
+		rm.OnHello = func(h sessions.Hello) error {
+			s.stood(rm.App, &h, nil)
+			return s.peerNode(rm.App, h.Node)
+		}
 		rm.OnConnect = func() { s.openPending(rm) }
 		rm.OnState = func(key string, v json.RawMessage) {
 			s.hub.Set(key, v)
@@ -72,11 +79,21 @@ func (s *Server) wireSessions() {
 	}
 }
 
-// farState takes st, the state of a session another Iridium runs as that one said it: kept; its
-// name, changed there, settled in the channels here, the members read again; its face, changed
-// there, drawn again.
+// farState takes st, the state of a session another Iridium runs as that one said it: kept; the
+// list built again as what it shows of it changes; its name, changed there, settled in the
+// channels here, the members read again; its face, changed there, drawn again.
 func (s *Server) farState(st api.SessionState) {
 	s.keepFarState(st)
+	// What the list shows of it (channelOf): built again as that changes, not at each state it
+	// says in a turn.
+	shown := struct {
+		api.ChannelAgent
+		Channel, Face string
+	}{Channel: st.WorkChannel, Face: st.Face}
+	shown.ShowSession(st.Session, st.WorkChannel)
+	if was, ok := s.farListed.Swap(st.ID, shown); !ok || was != shown {
+		s.m.PublishList()
+	}
 	name := st.AgentName
 	if was, ok := s.farNamed.Swap(st.ID, name); ok && was != name {
 		s.ch.Renamed(st.ID, was.(string))
@@ -111,16 +128,60 @@ func (s *Server) linkSessions(w http.ResponseWriter, r *http.Request) {
 	if machine := r.Header.Get(revive.MachineHeader); machine != "" && s.st.Kept(reviveDone(c.App)) == "" {
 		go s.reviveAt(c.App, machine)
 	}
+	// A failure logged once, till it is another (one refused as of another version dials again
+	// and again: link's driveSessions).
 	rm := s.far.Remote(c.App)
 	if err := rm.Attach(r.Context(), &sessions.WS{C: ws}); err != nil && r.Context().Err() == nil {
-		s.logf("server: sessions of app %s: %v", c.App, err)
+		s.stood(c.App, nil, err)
+		if was, _ := s.farSaid.Swap(c.App, err.Error()); was != err.Error() {
+			s.logf("server: sessions of app %s: %v", c.App, err)
+		}
 	}
 }
 
 // ServeSessions serves link l's Iridium (B) its calls of the sessions this one runs for it.
 func (x linkLocal) ServeSessions(ctx context.Context, l serverlink.Link, c sessions.Conn) error {
 	s := x.s
-	return sessions.Serve(ctx, c, localSessions{Manager: s.m, s: s}, s.feed, s.hub, linkPeer{s: s, l: l}, version.Version, s.logf)
+	err := sessions.Serve(ctx, c, localSessions{Manager: s.m, s: s}, s.feed, s.hub, linkPeer{s: s, l: l}, s.self, s.logf)
+	s.stood(l.App, nil, err)
+	return err
+}
+
+// linkStand is how another Iridium's sessions connections with this one stand (either way: the
+// one it dials here, Remote.Attach; the one this one dials there, sessions.Serve), as its app here
+// shows it (api.App's Version, Old): its release, as its hello last said; Old, "peer" where it was
+// refused as older (sessions.ErrPeerOld) or "here" where it refused this one (ErrHereOld), till a
+// hello is taken.
+type linkStand struct{ Version, Old string }
+
+// stood keeps how app's sessions connection stands: its hello taken (h), or how it ended (err).
+func (s *Server) stood(app string, h *sessions.Hello, err error) {
+	if app == "" {
+		return
+	}
+	v, _ := s.linkStood.Load(app)
+	st, _ := v.(linkStand)
+	switch {
+	case h != nil:
+		st = linkStand{Version: h.Version}
+	case errors.Is(err, sessions.ErrPeerOld):
+		st.Old = "peer"
+	case errors.Is(err, sessions.ErrHereOld):
+		st.Old = "here"
+	default:
+		return
+	}
+	// Changed, the pages read the apps again (Version, Old); a refused one dials again and again.
+	if was, _ := s.linkStood.Swap(app, st); was != st {
+		s.terminalsChanged()
+	}
+}
+
+// standOf is how app's sessions connections with this one stand (stood).
+func (s *Server) standOf(app string) linkStand {
+	v, _ := s.linkStood.Load(app)
+	st, _ := v.(linkStand)
+	return st
 }
 
 // linkPeer is B as this Iridium serves it (sessions.Peer).
@@ -143,6 +204,23 @@ func (p linkPeer) Owns(id string) bool {
 	return strings.HasPrefix(p.s.st.Kept(session.DrivenKey+id), p.whose()+"/")
 }
 
+// Joined: session id, one of this Iridium's own, put itself in a channel of B's (joinedKey).
+func (p linkPeer) Joined(id string) bool { return p.s.st.Kept(joinedKey(p.whose(), id)) != "" }
+
+// Drives: session id is run for B, or put itself in a channel of B's.
+func (p linkPeer) Drives(id string) bool { return p.Owns(id) || p.Joined(id) }
+
+// Theirs: turn of session id ("" the one it is at now), or its input input, is B's (relay.Whose,
+// as a call's Ir).
+func (p linkPeer) Theirs(id, turn, input string) bool {
+	return p.s.relay.Whose(id, turn, input) == p.Ir()
+}
+
+// joinedKey keeps that session id of this Iridium's own put itself in a channel of whose's
+// (linkPeer.whose; nodeMembersAt): this one lets that Iridium drive it (docs/link.md "加入"),
+// till it is in none there (Close).
+func joinedKey(whose, id string) string { return "joined:" + whose + "/" + id }
+
 // From: B, as the app its words come by here (whose), with whose call c is at B (c.Who) the
 // login of it they came from: the turn's use is counted to that one, under B (session.payer),
 // its name and face kept for the usage page (keepUsageName, keepCallerFace). A call that says
@@ -150,7 +228,9 @@ func (p linkPeer) Owns(id string) bool {
 // the tag it always has: "[link]".
 func (p linkPeer) From(id string, c session.Call) string {
 	whose := p.whose()
-	who := c.Who
+	// Written whole there ("<B>/<login>", docs/node.md "身份"): the login of B's app here, what
+	// follows its node.
+	who := strings.TrimPrefix(c.Who, whose+"/")
 	if len(who) > 128 || strings.ContainsRune(who, '\x1f') {
 		who = ""
 	}
@@ -170,7 +250,7 @@ func (s *Server) callBy(c session.Call, o *gate.Identity) session.Call {
 		return c
 	}
 	if !o.Web() && !o.Host() && o.Login != "" {
-		c.Who, c.Name = usageLogin(o.App, o.Login), cmp.Or(o.Name, o.Login)
+		c.Who, c.Name = s.loginID(o.App, o.Login), cmp.Or(o.Name, o.Login)
 		return c
 	}
 	c.Who = o.ID()
@@ -296,8 +376,12 @@ func (p linkPeer) Open(ctx context.Context, o sessions.Open) (string, error) {
 }
 
 // Close: B has done with session id, one run for it: its agent stops; the session stays, B's no
-// more.
+// more. One of this Iridium's own (Joined), in none of B's channels now: B's to drive no more,
+// its agent left as it is.
 func (p linkPeer) Close(ctx context.Context, id string) error {
+	if !p.Owns(id) && p.Joined(id) {
+		return p.s.st.Keep(joinedKey(p.whose(), id), "")
+	}
 	if !p.Owns(id) {
 		return session.ErrNotFound
 	}

@@ -64,7 +64,7 @@ func TestLocalLoginSpeaks(t *testing.T) {
 	as := http.Header{HeaderLocalLogin: {got.Token}, "X-Test-Bare": {"1"}}
 	var who api.Me
 	l.doWith("bare", "GET", "/v1/internal/me", nil, &who, as)
-	if who.Login != me || who.App != gate.WebApp || !who.Local {
+	if who.Login != me || who.App != l.s.self || !who.Local {
 		t.Errorf("me by its login: %+v", who)
 	}
 	var now api.LocalLoginReply
@@ -77,12 +77,12 @@ func TestLocalLoginSpeaks(t *testing.T) {
 	ch := l.create(200, "socket", api.NewSession{Agent: api.AgentClaude, Cwd: atHost(l.work), Text: "first"})
 	l.waitReply("socket", ch, "ok: first")
 	if code := l.doWith("bare", "POST", "/v1/message.create", map[string]any{"channel_id": ch, "content": "from the terminal"},
-		nil, http.Header{HeaderLocalLogin: {got.Token}, "X-Test-Bare": {"1"}, "Satori-Platform": {gate.WebApp}, "Satori-User-ID": {me}}); code != 200 {
+		nil, http.Header{HeaderLocalLogin: {got.Token}, "X-Test-Bare": {"1"}, "Satori-Platform": {l.s.self}, "Satori-User-ID": {me}}); code != 200 {
 		t.Fatalf("speaking by its login: %d", code)
 	}
 	l.waitReply("socket", ch, "ok: from the terminal")
 	ms, _ := l.s.ch.Between(ch, 0, 1<<40, 100)
-	if !slices.ContainsFunc(ms, func(m channel.Message) bool { return m.Text == "from the terminal" && m.Author == me }) {
+	if !slices.ContainsFunc(ms, func(m channel.Message) bool { return m.Text == "from the terminal" && m.Author == l.s.personID(me) }) {
 		t.Errorf("not the person's words: %+v", ms)
 	}
 	// A name: the login so named, else a new one; several and none named: told which.

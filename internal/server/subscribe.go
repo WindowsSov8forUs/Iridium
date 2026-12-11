@@ -15,19 +15,19 @@ import (
 	"github.com/kumoSleeping/iridium/internal/channel"
 	"github.com/kumoSleeping/iridium/internal/cron"
 	"github.com/kumoSleeping/iridium/internal/deliver"
+	"github.com/kumoSleeping/iridium/internal/ident"
 	"github.com/kumoSleeping/iridium/internal/relay"
 	"github.com/kumoSleeping/iridium/internal/satori"
-	"github.com/kumoSleeping/iridium/internal/store"
 )
 
 // makerOn is what a new channel's first agent is subscribed to: the words of whoever made it
-// (kumo, 2026-11-23), its login ("ir_web/<login>" at the page, as the + panel's 仅自己): each of
-// ir_web's logins is a person of its own. Made by no one (the host's ir with no login), every
-// person's. An agent that makes one acts for its turn's login. Never all of ir_web ("ir_web/*"):
-// the page has no such choice, and named it as the app (Ir-Web) where 唤醒 says it.
-func makerOn(c caller) []api.Trigger {
-	from := readerOf(c)
-	if c.Login == "" && (c.Host() || c.App == api.WebApp || c.App == "") {
+// (kumo, 2026-11-23), its login ("<self>/<login>" at the page, as the + panel's 仅自己): each of
+// this node's people is a person of its own. Made by no one (the host's ir with no login), every
+// person's. An agent that makes one acts for its turn's login. Never all of this node's people
+// ("<self>/*"): the page has no such choice.
+func (s *Server) makerOn(c caller) []api.Trigger {
+	from := s.readerOf(c)
+	if c.Login == "" && (c.Host() || c.App == s.self || c.App == "") {
 		from = channel.Everyone
 	}
 	return []api.Trigger{{Message: &api.MessageTrigger{From: []string{from}}}}
@@ -76,12 +76,12 @@ func eventFires(on []api.Trigger, kinds []string) (texts []api.Trigger, ok bool)
 func (s *Server) eventWakes(ch string, seq int64, ev *channel.Event, text string, kinds []string) {
 	list, _ := s.relay.Agents(ch)
 	who, lk := deliver.From{}, s.relay.Chain.Of(ch, "")
-	if id, ok := store.SessionOfMember(ev.Member); ok {
+	if id, ok := s.sessionOf(ev.Member); ok {
 		who, lk = deliver.From{Member: ev.Member, Session: id}, s.relay.Chain.Of(ch, id)
 	}
 	stopped := false
 	for _, a := range list {
-		if store.AgentMember(a.Session) == ev.Member {
+		if ident.AgentOf(s.self, a.Session) == ev.Member {
 			continue
 		}
 		texts, ok := eventFires(a.On, kinds)
@@ -235,13 +235,13 @@ func (s *Server) loops(ch, member string) []string {
 	for _, m := range ms {
 		if m.Agent() {
 			nodes = append(nodes, node{member: m.Member, name: "@" + m.Shown(), on: m.On()})
-			agents = append(agents, deliver.Agent{Session: m.Session, Call: m.Shown()})
+			agents = append(agents, deliver.Agent{Session: m.Session, Member: m.Member, Call: m.Shown()})
 		}
 	}
 	if xs, err := s.st.Scripts(ch); err == nil {
 		for _, x := range xs {
 			if x.Enabled {
-				nodes = append(nodes, node{member: scriptMember(x.Name), name: "「" + x.Name + "」", on: triggersOf(x), run: x.Run})
+				nodes = append(nodes, node{member: s.scriptMember(x.Name), name: "「" + x.Name + "」", on: triggersOf(x), run: x.Run})
 			}
 		}
 	}
@@ -252,7 +252,7 @@ func (s *Server) loops(ch, member string) []string {
 			return false
 		}
 		if a.run != "" {
-			id, _ := store.SessionOfMember(b.member)
+			id, _ := s.sessionOf(b.member)
 			return b.run == "" && slices.Contains(deliver.Called(a.run, agents), id)
 		}
 		return slices.ContainsFunc(b.on, func(t api.Trigger) bool {
@@ -311,10 +311,10 @@ func (s *Server) loops(ch, member string) []string {
 
 // memberName is member as a ring names it: "@nick", a script's 「name」.
 func (s *Server) memberName(ch, member string) string {
-	if name, ok := strings.CutPrefix(member, scriptMemberPrefix); ok {
+	if _, name, ok := ident.ScriptName(member); ok {
 		return "「" + name + "」"
 	}
-	if id, ok := store.SessionOfMember(member); ok {
+	if id, ok := s.sessionOf(member); ok {
 		return "@" + s.ch.ShownIn(ch, id)
 	}
 	return member

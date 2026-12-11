@@ -1,47 +1,70 @@
-// Who an id is (who.ts; kumo, 2026-12-08): one reading for every id, so that another Iridium's
-// agent in its channel here (Kaede at otae) is an agent as this one's are: its words under its own
-// face and name, its turn's lines one run, its work on its lines, never a person's grey bubbles.
-// Its node from the row's own word (_data.node), never from a slash: an app's login here is
-// "<app>/<login>" too.
+// Who an id is (who.ts; docs/node.md "身份", kumo, 2026-12-10): one reading for every ID, by its
+// form alone, so that another Iridium's agent in its channel here (Kaede at otae) is an agent as
+// this one's are: its words under its own face and name, its turn's lines one run, its work on its
+// lines, never a person's grey bubbles. Its node is its ID's first segment; this one's (Me.node,
+// "home" here) is no other node's.
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { describe, expect, test } from "vitest";
-import { speakAs, type ChannelMessage } from "../src/api/client";
+import { knowMe, type ChannelMessage } from "../src/api/client";
 import type { App, Login } from "../src/api/types.gen";
 import { betweenAgents, named } from "../src/chat/channel/folds";
-import { msgOf, quoteAt, type Msg } from "../src/chat/channel/lib";
+import { msgOf, quoteAt, userOf, type Msg } from "../src/chat/channel/lib";
 import { GroupView } from "../src/chat/channel/page";
 import { doneBefore, grouped, openAsks, ordered, senderOf } from "../src/chat/channel/rows";
-import { localSession, who } from "../src/who";
+import { agentID, agentOfRecord, appPrefix, canOf, CAN_ALL, CAN_NODE, CAN_NONE, localSession, loginID, recordOf, who } from "../src/who";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
+
 const app = (id: string, more: Partial<App>): App => ({ id, name: id, online: true, usedToday: 0, ...more });
-const APPS = [app("otae", { type: "iridium", name: "otae" }), app("koishi", { type: "bot" }), app("ir_web", { web: true })];
+const APPS = [app("otae", { type: "iridium", name: "otae" }), app("koishi", { type: "bot" }), app("home", { web: true })];
 
 describe("who", () => {
-  test("another Iridium's agent: its node from the user's own word, its session there", () => {
-    const w = who({ id: "otae/agent:k1", _data: { node: "otae" } });
-    expect(w).toEqual({ kind: "agent", id: "otae/agent:k1", local: "agent:k1", session: "k1", node: "otae" });
+  test("another Iridium's agent: its node its ID's first segment, its session there", () => {
+    expect(who("otae/agent:k1")).toEqual({ kind: "agent", id: "otae/agent:k1", session: "k1", node: "otae" });
+    // A row: by its ID alone, whatever its word.
+    expect(who({ id: "otae/agent:k1", _data: { node: "elsewhere" } })).toMatchObject({ kind: "agent", node: "otae" });
+    expect(who({ member: "otae/agent:k1" })).toMatchObject({ kind: "agent", node: "otae" });
     // No session of this Iridium's: no route here takes it.
-    expect(localSession({ id: "otae/agent:k1", _data: { node: "otae" } })).toBeUndefined();
-    // A member's row says it as node.
-    expect(who({ member: "otae/agent:k1", node: "otae" }).kind).toBe("agent");
+    expect(localSession("otae/agent:k1")).toBeUndefined();
+    expect(canOf("otae/agent:k1")).toBe(CAN_NODE);
   });
-  test("an app's login here: never a node's for its slash", () => {
-    expect(who("koishi/alice")).toEqual({ kind: "app", id: "koishi/alice", local: "koishi/alice", app: "koishi", login: "alice" });
-    expect(who("koishi/alice", APPS).node).toBeUndefined();
-    // Not even "<app>/agent:…": with nothing saying its app is a node's, an app's login.
-    expect(who("koishi/agent:x").kind).toBe("app");
-    expect(who("koishi/agent:x", APPS).kind).toBe("app");
-    expect(who("ir_web/kumo")).toMatchObject({ kind: "person", app: "ir_web", login: "kumo" });
-    expect(who("koishi/*")).toMatchObject({ kind: "app", app: "koishi", login: "*" });
-    expect(who("kumo")).toMatchObject({ kind: "person", login: "kumo" });
+  test("this Iridium's: no node, its session here", () => {
+    expect(who("home/agent:s1")).toEqual({ kind: "agent", id: "home/agent:s1", session: "s1" });
+    expect(localSession({ member: "home/agent:s1" })).toBe("s1");
+    expect(canOf("home/agent:s1")).toBe(CAN_ALL);
+    expect(who("home/kumo")).toEqual({ kind: "person", id: "home/kumo", app: "home", login: "kumo" });
+    expect(who("home/script:日报")).toMatchObject({ kind: "script", script: "日报" });
+    expect(canOf("home/kumo")).toBe(CAN_NONE);
   });
-  test("a node's app's login here (its agent at this one's channel): by the apps, the node it is of", () => {
-    expect(who("otae/agent:k1", APPS)).toMatchObject({ kind: "agent", session: "k1", node: "otae" });
-    expect(who("otae/agent:k1").kind).toBe("app");
+  test("a bot's login: three segments; a node's people: its ID and *", () => {
+    expect(who("home/koishi/alice")).toEqual({ kind: "app", id: "home/koishi/alice", app: "koishi", login: "alice" });
+    expect(who("otae/koishi/alice")).toMatchObject({ kind: "app", node: "otae", app: "koishi", login: "alice" });
+    // "agent:" after an app is a login's name, not an agent.
+    expect(who("home/koishi/agent:x").kind).toBe("app");
+    expect(who("otae/*")).toMatchObject({ kind: "app", node: "otae", app: "otae", login: "*" });
+    expect(who("otae/mio")).toMatchObject({ kind: "person", node: "otae", app: "otae", login: "mio" });
+    // Words, not IDs of a node: as before.
+    expect(who("local")).toMatchObject({ kind: "person", login: "local" });
+    expect(who("system").kind).toBe("system");
+  });
+  test("IDs made here: whole, the same as the server's", () => {
+    expect(agentID({ session: "s1" })).toBe("home/agent:s1");
+    expect(agentID({ session: "k1", node: "otae" })).toBe("otae/agent:k1");
+    expect(agentOfRecord("otae/k1")).toBe("otae/agent:k1");
+    expect(agentOfRecord("s1")).toBe("home/agent:s1");
+    // What an app's logins' IDs begin with (the app itself bare: its ID in the list).
+    expect(APPS.map(appPrefix)).toEqual(["otae", "home/koishi", "home"]);
+    expect(loginID({ app: "home", id: "kumo" }, APPS)).toBe("home/kumo");
+    expect(loginID({ app: "koishi", id: "alice" }, APPS)).toBe("home/koishi/alice");
+    expect(loginID({ app: "otae", id: "mio" }, APPS)).toBe("otae/mio");
+    // Its record here: a node's "<node>/<session>" (chats.ts nodeStateAhead), this one's its session.
+    expect(recordOf({ member: "otae/agent:k1", session: "k1" })).toBe("otae/k1");
+    expect(recordOf({ member: "home/agent:s1", session: "s1" })).toBe("s1");
+    // Whose card a person's member opens: a login's its ID; an app's all its app's (bare ID).
+    expect(["home/kumo", "home/koishi/alice", "home/*", "home/koishi/*", "otae/*", "otae/qq/*"].map(userOf)).toEqual(["home/kumo", "home/koishi/alice", "home", "koishi", "otae", "otae/qq/*"]);
   });
 });
 
@@ -61,7 +84,7 @@ describe("msgOf: another Iridium's agent", () => {
     expect(did.did).toMatchObject({ bash: 2, read: 1 });
   });
   test("this Iridium's agent as it was: its record its own", () => {
-    const m = msgOf(cm(2, { id: "agent:s1", name: "Mio", _data: { runs: "Codex" } }, "hi", { kind: "reply", session: "s1", block: "5.0" }))!;
+    const m = msgOf(cm(2, { id: "home/agent:s1", name: "Mio", _data: { runs: "Codex" } }, "hi", { kind: "reply", session: "s1", block: "5.0" }))!;
     expect(m.author).toEqual({ kind: "agent", session: "s1", nick: "Mio", name: "Codex" });
     expect(m.src).toEqual({ session: "s1", block: "5.0" });
   });
@@ -77,7 +100,7 @@ describe("its turn, as this one's agents' are", () => {
     const here: Msg = { n: 9, text: "x", files: [], author: { kind: "agent", session: "k1", nick: "Kaede", name: "" } };
     expect(senderOf(msgs[1]!, () => false)).not.toBe(senderOf(here, () => false));
     // What its words named: an agent, by its id there.
-    expect(named(turn[0]!.content, new Set(), "otae")).toEqual({ agents: 1, people: 0 });
+    expect(named(turn[0]!.content, new Set())).toEqual({ agents: 1, people: 0 });
     // What it did before a line is said on the line before it, as for this one's.
     expect([...doneBefore(msgs)]).toEqual([3, 4]);
   });
@@ -89,8 +112,8 @@ describe("its turn, as this one's agents' are", () => {
   test("words between it and another agent of its node fold as between this one's", () => {
     const other = msgOf(cm(5, { id: "otae/agent:r1", name: "Ren", is_bot: true, _data: { node: "otae" } }, '<at id="otae/agent:k1"/> over to you', { kind: "reply" }))!;
     const back = msgOf(cm(6, kaede, "done", { kind: "reply" }))!;
-    expect(betweenAgents(other, [...msgs, other], new Set(), "otae")).toBe(true);
-    expect(betweenAgents(back, [...msgs, other, back], new Set(["kaede"]), "otae")).toBe(true);
+    expect(betweenAgents(other, [...msgs, other], new Set())).toBe(true);
+    expect(betweenAgents(back, [...msgs, other, back], new Set(["kaede"]))).toBe(true);
   });
 
   test("drawn: its face with its node's badge, its name, its lines one run with their work, no bubble; nothing asked of its session here", async () => {
@@ -104,8 +127,9 @@ describe("its turn, as this one's agents' are", () => {
     client.setQueryData(["apps"], { apps: APPS, logins: [] as Login[], invites: [] });
     // One not a guest: its lines' records asked for, through otae; not given (an older otae),
     // each line what its message says.
-    client.setQueryData(["me"], { id: "o1", name: "kumo", app: "ir_web", login: "o1", local: true, public: false, usedToday: 0 });
-    speakAs("ir_web", "o1");
+    const me = { id: "home/o1", name: "kumo", app: "home", node: "home", login: "o1", local: true, public: false, usedToday: 0 };
+    client.setQueryData(["me"], me);
+    knowMe(me);
     const box = document.createElement("div");
     document.body.append(box);
     const root = createRoot(box);

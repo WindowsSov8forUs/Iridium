@@ -5,7 +5,7 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useQuery } from "./api/query";
 import { useEffect, useMemo, useRef } from "react";
-import { api, ApiError, missing, speakAs } from "./api/client";
+import { api, ApiError, knowMe, missing } from "./api/client";
 import { type AgentInfo, type App, type Apps, type LastSaid, type Me, type Session, type Settings, SourceIridium, type UpdateState, type Workspace } from "./api/types.gen";
 import type { Machine } from "./machines";
 import { sourceOf, type Who } from "./chat/refs";
@@ -17,6 +17,7 @@ import { opened } from "./stream";
 import { scratchNamed } from "./tree";
 import { isFar } from "./node";
 import { knowApps } from "./places";
+import { appPrefix, loginID } from "./who";
 
 /** null on a 404: the route is not there. */
 const orNone =
@@ -60,8 +61,8 @@ export const useAgent = (a: string) => useAgents().data?.find((x: AgentInfo) => 
 /** Iridium's settings: a non-guest's (docs/api.md "身份"); none asked for a guest. */
 export const useSettings = () => useQuery({ queryKey: ["settings"], staleTime: 60_000, enabled: manages(useMe().data), ...keptQuery("settings", orNone(api.settings)) });
 /** The update: as the stream carries it, else as asked for. */
-/** A version as the home shows it: no v, no build, no count past the tag; a beta's label kept
- *  (v0.2.121-dev.4+g1a2b: 0.2.121; v0.2.123-beta+g1a2b3c4: 0.2.123-beta). */
+/** A version as the home shows it: no v, no build, no count past the tag; a beta as it is
+ *  (v0.2.121-dev.4+g1a2b: 0.2.121; b.1a2b3c4). */
 export const versionShown = (v: string) => v.replace(/^v/, "").replace(/\+.*$/, "").replace(/-dev(\.\d+)*$/, "");
 
 export function useUpdate(): { data: UpdateState | null | undefined } {
@@ -74,7 +75,7 @@ export const useHome = () => useQuery({ ...foldersQ("~"), enabled: manages(useMe
 
 /** No one: while /v1/internal/me has not answered, or it refused. It manages nothing and is drawn
  *  as a blank face; this machine's own way in is the person it logged in as (Me.local), told by /me. */
-export const NO_ME: Me = { id: "", name: "", app: "", public: false, usedToday: 0 };
+export const NO_ME: Me = { id: "", name: "", app: "", node: "", public: false, usedToday: 0 };
 
 /** What this browser kept from the page before, for its first draw: who this is, whose faces the
  *  messages have. A channel is drawn from this device's copy at once as the page loads; without
@@ -110,18 +111,19 @@ export function keptQuery<T>(name: string, fn: () => Promise<T>) {
 // 3: Me.guest (2026-12-02, in place of Me.non-guest); one kept before has none, and a guest's page
 // would draw as one not a guest's till the answer came. 5: no owner (2026-12-07): this machine's
 // own page is a person by its local login, else no one ("local", no login), who logs in first.
-const ME_KEY = "ir:me5";
-// who3: no Who.owner (2026-12-07).
-const WHO_KEY = "ir:who3";
+// 6: Me.node (2026-12-10), its people's IDs "<node>/<login>": one kept before has none.
+const ME_KEY = "ir:me6";
+// who3: no Who.owner (2026-12-07). who4: the IDs whole (docs/node.md "身份", 2026-12-10).
+const WHO_KEY = "ir:who4";
 
-/** Who this page is: GET /v1/internal/me, else the gate's session (a login of ir_web), else no one. */
+/** Who this page is: GET /v1/internal/me, else the gate's session (a person of this node), else no one. */
 export const useMe = () =>
   useQuery({
     queryKey: ["me"],
     staleTime: 300_000,
     initialData: () => {
       const me = kept<Me>(ME_KEY);
-      if (me) speakAs(me.app, me.login || me.app);
+      if (me) knowMe(me);
       return me;
     },
     initialDataUpdatedAt: 0,
@@ -135,17 +137,17 @@ export const useMe = () =>
       };
       const me = await orNone(api.me)().catch((e) => soft<Me>(e));
       if (me) {
-        speakAs(me.app, me.login || me.app);
+        knowMe(me);
         return keep(ME_KEY, me);
       }
       const s = await orNone(api.gateSession)().catch((e) => soft<Awaited<ReturnType<typeof api.gateSession>>>(e));
-      if (s && !s.local) return { ...NO_ME, name: s.name ?? "", app: "ir_web", web: true, guest: true, public: true };
+      if (s && !s.local) return { ...NO_ME, name: s.name ?? "", web: true, guest: true, public: true };
       return NO_ME;
     },
   });
 
 /** Not a guest (docs/api.md "身份"): this machine's own way in (Me.local, logged in or not), or a
- *  login of ir_web not in 访客模式; it manages and makes. A guest is shown only what it may do: its channels, speaking there, its own
+ *  person of this node not in 访客模式; it manages and makes. A guest is shown only what it may do: its channels, speaking there, its own
  *  computers (kumo, 2026-11-30: hidden, not greyed). Not known yet: a guest. */
 export const manages = (me?: Me | null) => !!me && (!!me.local || !!me.web) && !me.guest;
 /** manages(), of the one looking. */
@@ -185,7 +187,7 @@ export function useGuestFollow() {
 /** The last count of app changes acted on (useApps). */
 let terminalsSeen: number | undefined;
 
-/** The apps (the host and ir_web among them) with their computers, the logins and the unused invites
+/** The apps (the host and this node's own among them) with their computers, the logins and the unused invites
  *  (GET /v1/internal/apps): what a message's source shows (avatar), the computers new sessions may start at
  *  (machines.tsx) and the settings' apps page. Every caller gets the public part; one that manages,
  *  all (full). */
@@ -238,19 +240,18 @@ export function useMachines(includeHost = false): Machine[] {
   return includeHost ? ms.all : ms.paired;
 }
 
-/** Everyone a message may come from: the apps and the host, and ir_web's logins (web). */
+/** Everyone a message may come from, each by its ID (docs/node.md "身份"): the apps (a bot
+ *  "<self>/<app>", another Iridium its node's ID) and the host, and the logins (web: a person's
+ *  words, a bot's login's too, as in a channel). */
 /** None: the same one each time. */
 const NO_WHO: Who[] = [];
-/** The Satori user id of a login (chat/channel/lib.ts userOf of its member): ir_web's its own
- *  id; another app's "<app>/<login>" (kumo #270: bots were all "bot"). */
-export const loginUser = (l: { app: string; id: string }) => (!l.app || l.app === "ir_web" ? l.id : `${l.app}/${l.id}`);
 
 export function useWhoList(): Who[] {
   const d = useApps().data;
   // Not come yet: the one kept from the page before.
   const was = useMemo(() => kept<Who[]>(WHO_KEY) ?? NO_WHO, []);
   // The same list while the apps are the same: what is drawn from it is not drawn again each time.
-  const now = useMemo(() => (d ? [...d.apps.filter((a) => !a.web).map((a) => ({ id: a.id, name: a.name, avatar: a.avatar, device: a.device, host: a.host, type: a.type })), ...d.logins.map((l) => ({ id: loginUser(l), name: l.name, avatar: l.avatar, device: l.device, web: true }))] : undefined), [d]);
+  const now = useMemo(() => (d ? [...d.apps.filter((a) => !a.web).map((a) => ({ id: appPrefix(a), name: a.name, avatar: a.avatar, device: a.device, host: a.host, type: a.type })), ...d.logins.map((l) => ({ id: loginID(l, d.apps), name: l.name, avatar: l.avatar, device: l.device, web: true }))] : undefined), [d]);
   useEffect(() => void (now && keep(WHO_KEY, now)), [now]);
   return now ?? was;
 }
@@ -263,7 +264,7 @@ export function useSaidLine() {
   const sessions = useList() ?? [];
   const me = useMe().data ?? NO_ME;
   // By the sender's ID where the transcript has it: a name is unique only among the apps, or among
-  // ir_web's logins. Yours: this login's; the machine's own words (no tag, the node's row, old
+  // this node's people. Yours: this login's; the machine's own words (no tag, the node's row, old
   // rows' "local", 主机, 本机) no one's (kumo, 2026-11-16: every login's was 你).
   const mine = (x: Who) => !!me.id && x.id === me.id;
   const yours = (l: LastSaid) => {

@@ -32,16 +32,12 @@ import (
 	"github.com/kumoSleeping/iridium/internal/cron"
 	"github.com/kumoSleeping/iridium/internal/deliver"
 	"github.com/kumoSleeping/iridium/internal/gate"
+	"github.com/kumoSleeping/iridium/internal/ident"
 	"github.com/kumoSleeping/iridium/internal/relay"
 	"github.com/kumoSleeping/iridium/internal/satori"
 	"github.com/kumoSleeping/iridium/internal/session"
 	"github.com/kumoSleeping/iridium/internal/store"
 )
-
-// scriptMemberPrefix begins the member a script of a channel speaks as: "script:<name>".
-const scriptMemberPrefix = relay.ScriptMember
-
-func scriptMember(name string) string { return scriptMemberPrefix + name }
 
 // HeaderScript: the script of a channel the local ir runs in ("<channel>/<name>"), as Iridium
 // set IRIDIUM_SCRIPT for it.
@@ -167,7 +163,7 @@ func (s *Server) scriptAdd(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	x := store.Script{Channel: ch, Name: strings.TrimSpace(req.Name), Run: strings.TrimSpace(req.Run), Enabled: req.Enabled == nil || *req.Enabled}
-	on, err := cleanTriggers(req.On, x.Name)
+	on, err := s.cleanTriggers(req.On, x.Name)
 	if err == nil {
 		err = checkScript(x)
 	}
@@ -189,7 +185,7 @@ func (s *Server) scriptAdd(w http.ResponseWriter, r *http.Request) {
 	s.scriptsChanged(ch)
 	x, _, _ = s.st.Script(ch, x.Name)
 	out := s.scriptOut(x)
-	out.Warn = s.loops(ch, scriptMember(x.Name))
+	out.Warn = s.loops(ch, s.scriptMember(x.Name))
 	reply(w, http.StatusOK, out)
 }
 
@@ -221,7 +217,7 @@ func (s *Server) scriptPatch(w http.ResponseWriter, r *http.Request) {
 	set("name", &x.Name, p.Name)
 	set("run", &x.Run, p.Run)
 	if p.On != nil {
-		on, err := cleanTriggers(*p.On, x.Name)
+		on, err := s.cleanTriggers(*p.On, x.Name)
 		if err != nil {
 			scriptOnFault(w, err)
 			return
@@ -284,7 +280,7 @@ func (s *Server) scriptPatch(w http.ResponseWriter, r *http.Request) {
 	s.scriptsChanged(ch)
 	x, _, _ = s.st.Script(ch, x.Name)
 	out := s.scriptOut(x)
-	out.Warn = s.loops(ch, scriptMember(x.Name))
+	out.Warn = s.loops(ch, s.scriptMember(x.Name))
 	reply(w, http.StatusOK, out)
 }
 
@@ -336,7 +332,7 @@ func (s *Server) scriptTry(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	who := s.satoriUser(c)
-	run := s.runScript(x, scriptJob{trigger: "hand", text: req.Text, member: readerOf(c), name: who.Name, lk: s.relay.Chain.Of(ch, "")})
+	run := s.runScript(x, scriptJob{trigger: "hand", text: req.Text, member: s.readerOf(c), name: who.Name, lk: s.relay.Chain.Of(ch, "")})
 	reply(w, http.StatusOK, runOut(run))
 }
 
@@ -369,15 +365,18 @@ func checkScript(x store.Script) error {
 }
 
 // cleanTriggers checks a script's subscriptions (channel.CleanOn): at least one.
-func cleanTriggers(on []api.Trigger, name string) ([]api.Trigger, error) {
+func (s *Server) cleanTriggers(on []api.Trigger, name string) ([]api.Trigger, error) {
 	if len(on) == 0 {
-		return nil, fmt.Errorf("%w: at least one; %s", channel.ErrOn, channel.OnKinds(scriptMember(name)))
+		return nil, fmt.Errorf("%w: at least one; %s", channel.ErrOn, channel.OnKinds(s.scriptMember(name)))
 	}
-	return channel.CleanOn(on, scriptMember(name))
+	return s.ch.CleanOn(on, s.scriptMember(name))
 }
 
 // scriptOnFault answers with what is wrong with a script's subscriptions or fields.
 func scriptOnFault(w http.ResponseWriter, err error) {
+	if placeError(w, err) {
+		return // an id written short: 422 bad_id
+	}
 	if errors.Is(err, channel.ErrOn) {
 		refuse(w, http.StatusUnprocessableEntity, "bad_on", err.Error())
 		return
@@ -402,9 +401,9 @@ func triggersOf(x store.Script) []api.Trigger {
 // scriptBy is who c is, as a script keeps who made or changed it: an agent with its session,
 // model.
 func (s *Server) scriptBy(c caller) string {
-	by := api.ScriptBy{Member: readerOf(c), Name: s.satoriUser(c).Name, At: time.Now().UnixMilli()}
+	by := api.ScriptBy{Member: s.readerOf(c), Name: s.satoriUser(c).Name, At: time.Now().UnixMilli()}
 	if c.session != "" {
-		by.Member, by.Session, by.Nick = store.AgentMember(c.session), c.session, s.ch.Shown(c.session)
+		by.Member, by.Session, by.Nick = ident.AgentOf(s.self, c.session), c.session, s.ch.Shown(c.session)
 		by.Name = by.Nick
 		if st, err := s.ss.State(c.session); err == nil {
 			by.Model = cmp.Or(st.Model, st.Pick)
@@ -654,11 +653,11 @@ func (s *Server) scriptCaller(x store.Script) caller {
 		}
 		return caller{Identity: gate.HostIdentity, agent: true}
 	}
-	if app, login, ok := strings.Cut(by.Member, "/"); ok && app != gate.HostID {
+	if app, login, ok := s.appLoginOf(by.Member); ok && app != gate.HostID {
 		if login == "*" {
 			login = ""
 		}
-		return caller{Identity: gate.Identity{App: app, Login: login, Name: by.Name}}
+		return caller{Identity: s.identity(app, login, by.Name)}
 	}
 	return caller{Identity: gate.HostIdentity} // the host before 0.2.115 ("local/*")
 }
@@ -675,7 +674,7 @@ func (s *Server) scriptSay(x store.Script, text string, lk relay.Link, quote int
 	// Said as the command ("script:<name>"; kumo, 2026-12-07: Iridium is no member of a channel);
 	// which command said it is kept with it (Data.Script) too, and what it wakes is counted as the
 	// command's.
-	u := satori.User{ID: scriptMember(x.Name), Name: x.Name}
+	u := satori.User{ID: s.scriptMember(x.Name), Name: x.Name}
 	id := session.NewInputID()
 	seq := s.sat.Input(st.ID, id, text, u, lk.Origin, channel.Data{Script: x.Name, Quote: quote})
 	if seq == 0 {
@@ -683,14 +682,14 @@ func (s *Server) scriptSay(x store.Script, text string, lk relay.Link, quote int
 	}
 	s.names(ch, seq, text, "")
 	list, _ := s.relay.Agents(ch)
-	who := deliver.From{Member: scriptMember(x.Name), Quiet: true}
+	who := deliver.From{Member: s.scriptMember(x.Name), Quiet: true}
 	wake, _, _, limit := s.relay.Wakes(text, who, lk, list)
 	if limit != 0 {
 		s.relay.Stopped(ch, seq, limit, lk.Origin)
 		return seq, nil
 	}
 	if cause != nil && cause.seq > 0 && cause.member != "" && (cause.trigger == "message" || cause.trigger == "command") {
-		before, _, _, _ := s.relay.Wakes(cause.text, deliver.From{Member: cause.member, Session: sessionOfMember(cause.member)}, relay.Link{}, list)
+		before, _, _, _ := s.relay.Wakes(cause.text, deliver.From{Member: cause.member, Session: s.sessionOfMember(cause.member)}, relay.Link{}, list)
 		wake = slices.DeleteFunc(wake, func(t string) bool { return slices.Contains(before, t) })
 	}
 	c := s.scriptCaller(x)
@@ -749,17 +748,17 @@ func (s *Server) scriptSend(c caller, ch string, req api.Send) (api.SendReply, e
 
 // ---- what fires them ----
 
-// heard: a message said in channel ch (number seq, words text) by member (a login
-// "<app>/<login>", an agent "agent:<session>") under name, a person's or an agent's turn's last
-// words, standing at lk on the channel's run: the scripts it fires run.
+// heard: a message said in channel ch (number seq, words text) by member (a person, an agent,
+// by ID) under name, a person's or an agent's turn's last words, standing at lk on the channel's
+// run: the scripts it fires run.
 func (s *Server) heard(ch string, seq int64, text, member, name string, lk relay.Link) {
-	if strings.HasPrefix(member, scriptMemberPrefix) {
+	if ident.KindOf(member) == ident.Script {
 		return
 	}
 	// An agent's words setting a script off are one more on the run, as waking an agent is: its
 	// turn of words alone counted idle too (deliver.MaxIdle), else a script and an agent waking
 	// each other never came to it.
-	if sess := sessionOfMember(member); sess != "" {
+	if sess := s.sessionOfMember(member); sess != "" {
 		lk = s.relay.Chain.Reach(deliver.From{Member: member, Session: sess}, lk)
 	}
 	xs, err := s.st.Scripts(ch)
@@ -795,7 +794,7 @@ func (s *Server) heard(ch string, seq int64, text, member, name string, lk relay
 		}
 	}
 	// Past the limit, an agent's words set no script off: the channel says so.
-	if len(due) > 0 && relay.Passes(deliver.From{Member: member, Session: sessionOfMember(member)}) && (lk.Hop >= deliver.MaxHops || lk.Idle >= deliver.MaxIdle) {
+	if len(due) > 0 && relay.Passes(deliver.From{Member: member, Session: s.sessionOfMember(member)}) && (lk.Hop >= deliver.MaxHops || lk.Idle >= deliver.MaxIdle) {
 		limit := deliver.MaxHops
 		if lk.Hop < deliver.MaxHops {
 			limit = -deliver.MaxIdle
@@ -806,11 +805,6 @@ func (s *Server) heard(ch string, seq int64, text, member, name string, lk relay
 	for _, f := range due {
 		s.fire(f.x, f.j)
 	}
-}
-
-func sessionOfMember(m string) string {
-	id, _ := store.SessionOfMember(m)
-	return id
 }
 
 // scriptCommandOf is the script of channel ch whose command body is, if any.
@@ -852,7 +846,7 @@ func (s *Server) eventHeard(m channel.Message) {
 		return
 	}
 	for _, x := range xs {
-		if !x.Enabled || ev.Member == scriptMember(x.Name) {
+		if !x.Enabled || ev.Member == s.scriptMember(x.Name) {
 			continue
 		}
 		if _, ok := eventFires(triggersOf(x), kinds); ok {
@@ -883,7 +877,7 @@ func (s *Server) sayCommand(c caller, from, ch string, req api.Send) (api.SendRe
 		return api.SendReply{}, errors.New("the channel did not take the message")
 	}
 	lk := s.relay.Chain.Person(ch, c.ID())
-	s.heard(ch, seq, req.Text, readerOf(c), u.Name, lk)
+	s.heard(ch, seq, req.Text, s.readerOf(c), u.Name, lk)
 	return api.SendReply{Input: req.ID, Seq: seq, Said: true}, nil
 }
 

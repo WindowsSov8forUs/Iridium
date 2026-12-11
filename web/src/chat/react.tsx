@@ -9,13 +9,13 @@ import { Popover } from "@base-ui/react/popover";
 import { SmilePlus, Undo2 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { sat } from "../api/client";
-import { loginUser, useApps, useMe } from "../data";
+import { useApps, useMe } from "../data";
 import { t } from "../i18n";
 import { useList } from "../store";
 import { errText, toast } from "../toast";
 import { Avatar, cn, own, PopSurface, useLongPress, MenuPortal, MENU_ITEM, MENU_KEY, MENU_LABEL } from "../ui";
 import { AgentPic, Face } from "./channel/face";
-import { who } from "../who";
+import { loginID, who } from "../who";
 import { acts } from "./copyable";
 import { EMOJI, recentEmoji, ROW, usedEmoji } from "./emoji";
 import { refOf, useBlockSeq, useReactions, type BlockOf, type ReactionSum, type Reactor } from "./reactions";
@@ -195,7 +195,7 @@ function Chip({ r, on, press }: { r: ReactionSum; on: boolean; press?: () => voi
 function ReactorFace({ u }: { u: Reactor }) {
   const list = useList();
   const d = useApps().data;
-  const w = who(u, d?.apps);
+  const w = who(u);
   if (w.kind === "agent") {
     const s = w.node ? undefined : list?.find((x) => x.id === w.session);
     return (
@@ -204,7 +204,7 @@ function ReactorFace({ u }: { u: Reactor }) {
       </span>
     );
   }
-  const login = d?.logins.find((l) => loginUser(l) === u.id);
+  const login = d?.logins.find((l) => loginID(l, d.apps) === u.id);
   return <Avatar src={login?.avatar} name={u.name || login?.name || u.id} size={20} />;
 }
 

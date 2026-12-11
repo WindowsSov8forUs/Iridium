@@ -227,7 +227,7 @@ func ownSkip(tx *sql.Tx, id string) (string, error) {
 			EXISTS (SELECT 1 FROM channel_members WHERE channel = ?1 AND member LIKE 'agent:%' AND member != ?3),
 			(SELECT COUNT(*) FROM shown WHERE session = ?1),
 			(SELECT value FROM meta WHERE key = ?4)`,
-		id, ownKey(id), AgentMember(id), "spawned:"+id).Scan(&done, &session, &said, &people, &others, &shown, &spawned)
+		id, ownKey(id), oldAgentMember(id), "spawned:"+id).Scan(&done, &session, &said, &people, &others, &shown, &spawned)
 	if err != nil {
 		return "", err
 	}
@@ -248,7 +248,7 @@ func ownSkip(tx *sql.Tx, id string) (string, error) {
 	}
 	if spawned.Valid && json.Unmarshal([]byte(spawned.String), &sp) == nil && sp.Channel != "" && sp.Channel != id && people == 0 {
 		var in int
-		if err := tx.QueryRow(`SELECT EXISTS (SELECT 1 FROM channel_members WHERE channel = ? AND member = ?)`, sp.Channel, AgentMember(id)).Scan(&in); err != nil {
+		if err := tx.QueryRow(`SELECT EXISTS (SELECT 1 FROM channel_members WHERE channel = ? AND member = ?)`, sp.Channel, oldAgentMember(id)).Scan(&in); err != nil {
 			return "", err
 		}
 		if in == 1 {
@@ -280,7 +280,7 @@ func sumOf(r ownRow) uint64 {
 // the channel's after it, summed (sumOf), for checkOne.
 func moveOne(tx *sql.Tx, session, ch string, info OwnInfo, d OwnDefaults) (OwnMoved, uint64, error) {
 	m := OwnMoved{Session: session, Channel: ch}
-	agent := AgentMember(session)
+	agent := oldAgentMember(session)
 	var name, creator sql.NullString
 	var created, last, joined sql.NullInt64
 	var triggers sql.NullString
@@ -537,7 +537,7 @@ func checkOne(tx *sql.Tx, m OwnMoved, sum uint64, rep *OwnReport) error {
 	if err := tx.QueryRow(`SELECT
 			(SELECT COUNT(*) FROM channel_messages WHERE channel = ?1 AND author != ?2),
 			(SELECT COUNT(*) FROM channel_messages WHERE channel = ?1 AND author = ?2 AND said_in = '' AND kind IN ('said', 'work'))`,
-		m.Session, AgentMember(m.Session)).Scan(&left, &others); err != nil {
+		m.Session, oldAgentMember(m.Session)).Scan(&left, &others); err != nil {
 		return err
 	}
 	if left != 0 || others != 0 {

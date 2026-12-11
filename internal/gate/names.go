@@ -29,7 +29,7 @@ type NameError struct{ Code string }
 func (e *NameError) Error() string { return "gate: name " + strings.ReplaceAll(e.Code, "_", " ") }
 
 // reservedNames are taken by what is built in: this node (place.HostNames: host, 主机, 本机,
-// local, Iridium), the app ir_web, Iridium itself (shown as Ir) and unknown sources (未知), in both
+// local, Iridium), the old app ir_web, Iridium itself (shown as Ir) and unknown sources (未知), in both
 // UI languages (docs/next/decisions.md 5).
 var reservedNames = append(slices.Clone(place.HostNames), "ir_web", "Ir", "未知", "unknown")
 

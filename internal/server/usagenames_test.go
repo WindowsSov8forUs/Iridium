@@ -1,11 +1,15 @@
 package server
 
 import (
+	"bytes"
+	"encoding/base64"
+	"image"
+	"image/png"
 	"testing"
 	"time"
 
 	"github.com/kumoSleeping/iridium/internal/api"
-	"github.com/kumoSleeping/iridium/internal/gate"
+	"github.com/kumoSleeping/iridium/internal/session"
 	"github.com/kumoSleeping/iridium/internal/store"
 )
 
@@ -24,7 +28,7 @@ func TestLinkCallerNamedAsPerson(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, l := range [][3]string{{peer.ID, "p1", gate.WebApp}, {peer.ID, "p2", gate.WebApp}, {peer.ID, "p3", gate.WebApp}, {peer.ID, "claude", "claude"}, {bot.ID, "u1", gate.WebApp}} {
+	for _, l := range [][3]string{{peer.ID, "p1", "ir_web"}, {peer.ID, "p2", "ir_web"}, {peer.ID, "p3", "ir_web"}, {peer.ID, "claude", "claude"}, {bot.ID, "u1", "ir_web"}} {
 		if _, err := s.st.AddApprovedLogin(l[0], l[1], l[2], time.Now()); err != nil {
 			t.Fatal(err)
 		}
@@ -32,17 +36,17 @@ func TestLinkCallerNamedAsPerson(t *testing.T) {
 	// What the calls of the sessions run for it named them, before this Iridium kept it on the login.
 	_ = s.st.Keep(usageNameKey(api.Sender(peer.ID, "p1")), "kumo")
 	_ = s.st.Keep(usageNameKey(api.Sender(bot.ID, "u1")), "Uno")
-	if w, _ := s.usageWho(api.Sender(peer.ID, "p1")); w.Name != gate.WebApp {
+	if w, _ := s.usageWho(api.Sender(peer.ID, "p1")); w.Name != "ir_web" {
 		t.Fatalf("before: %+v", w)
 	}
 	_ = s.st.Keep(upgradePrefix+"0.2.122-link-login-names", "")
 	s.upgrade(gatedUpgrades)
-	for id, want := range map[string]string{"p1": "kumo", "p2": gate.WebApp, "p3": gate.WebApp, "claude": "claude"} {
+	for id, want := range map[string]string{"p1": "kumo", "p2": "ir_web", "p3": "ir_web", "claude": "claude"} {
 		if w, ok := s.usageWho(api.Sender(peer.ID, id)); !ok || w.Name != want || w.App != peer.ID {
 			t.Errorf("%s after the upgrade: %+v, want %q", id, w, want)
 		}
 	}
-	if w, _ := s.usageWho(api.Sender(bot.ID, "u1")); w.Name != gate.WebApp {
+	if w, _ := s.usageWho(api.Sender(bot.ID, "u1")); w.Name != "ir_web" {
 		t.Errorf("an app's login not another Iridium's, renamed: %+v", w)
 	}
 	// A call that names its caller (linkPeer.From) names their login as it names them.
@@ -80,7 +84,7 @@ func TestPageTurnCountedToLogin(t *testing.T) {
 		t.Fatalf("channel.create as neon: %d %+v", code, made)
 	}
 	l.waitReply("web", made.ID, "ok: there")
-	want := map[string]string{l.agentOf(here): l.s.meID(), l.agentOf(made.ID): neon}
+	want := map[string]string{l.agentOf(here): l.s.personID(l.s.meID()), l.agentOf(made.ID): l.s.personID(neon)}
 	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(50 * time.Millisecond) {
 		rows, err := l.s.st.UsageSince(0)
 		if err != nil {
@@ -88,7 +92,7 @@ func TestPageTurnCountedToLogin(t *testing.T) {
 		}
 		got := map[string]string{}
 		for _, r := range rows {
-			if r.Terminal == gate.WebApp || r.Via == gate.WebApp {
+			if r.Terminal == l.s.self || r.Via == l.s.self {
 				t.Fatalf("counted to the app: %+v", r)
 			}
 			if _, ok := want[r.Session]; ok {
@@ -109,7 +113,7 @@ func TestPageTurnCountedToLogin(t *testing.T) {
 	}
 	var u api.Usage
 	l.want(200, "web", "GET", "/v1/internal/usage", nil, &u)
-	if w := u.Terminals[neon]; w.Name != "neon" || w.App != gate.WebApp {
+	if w := u.Terminals[l.s.personID(neon)]; w.Name != "neon" || w.App != l.s.self {
 		t.Fatalf("neon named: %+v", w)
 	}
 }
@@ -149,5 +153,53 @@ func TestUpgradeUsageAgentsAndModels(t *testing.T) {
 		if w := want[r.Input]; r.Agent != w[0] || r.Model != w[1] {
 			t.Errorf("row %d: %s %q, want %v", r.Input, r.Agent, r.Model, w)
 		}
+	}
+}
+
+// A call another Iridium (B) makes names its caller by the whole ID ("<B>/<login>", docs/node.md
+// "身份"): their usage name and face are kept here under that one key, the login of B's app
+// here, never "<B>/<B>/<login>".
+func TestLinkCallerKeysWhole(t *testing.T) {
+	t.Parallel()
+	b, a := start(t), start(t)
+	pairLink(t, a, b)
+	l, _ := a.s.links.Get(a.s.links.List()[0].ID)
+	whose := l.App
+	if whose != b.s.self {
+		t.Fatalf("B here by %q, its node %q", whose, b.s.self)
+	}
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, image.NewRGBA(image.Rect(0, 0, 8, 8))); err != nil {
+		t.Fatal(err)
+	}
+	ref := "data:image/png;base64," + base64.StdEncoding.EncodeToString(buf.Bytes())
+	who := b.s.personID("kumo")
+	from := linkPeer{s: a.s, l: l}.From("s1", session.Call{Who: who, Name: "Kumo", Face: ref})
+	if terminal, _, login := session.FromParts(from); terminal != whose || login != "kumo" {
+		t.Fatalf("from: %q", from)
+	}
+	for deadline := time.Now().Add(5 * time.Second); a.s.st.Kept(usageFaceKey(who)) != ref; time.Sleep(20 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("its face not kept")
+		}
+	}
+	if n := a.s.st.Kept(usageNameKey(who)); n != "Kumo" {
+		t.Fatalf("its name: %q", n)
+	}
+	if key := a.s.loginAvatarKey(whose, "kumo"); key != "login:"+who {
+		t.Fatalf("its face's key: %q", key)
+	}
+	if _, _, ok, _ := a.s.st.Avatar("login:" + who); !ok {
+		t.Fatal("its face not under its ID")
+	}
+	if w, ok := a.s.usageWho(who); !ok || w.Name != "Kumo" || w.App != whose || w.Avatar == "" {
+		t.Fatalf("usage row: %+v %v", w, ok)
+	}
+	twice := whose + "/" + who
+	if a.s.st.Kept(usageNameKey(twice)) != "" || a.s.st.Kept(usageFaceKey(twice)) != "" {
+		t.Fatal("kept under its node twice")
+	}
+	if _, _, ok, _ := a.s.st.Avatar("login:" + twice); ok {
+		t.Fatal("a face under its node twice")
 	}
 }

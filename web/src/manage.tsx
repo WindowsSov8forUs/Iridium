@@ -15,7 +15,7 @@ import { useWindowBack } from "./file-window";
 import { install, useInstall } from "./install";
 import { api } from "./api/client";
 import type { Agent, App, Computer, ExecAgent, Joined, Login, Need, PendingInvite, ServerLink } from "./api/types.gen";
-import { AddComputer, ComputerFolders, joinCodeAhead, clock, ofWeb, PasskeyList, passkeysQ, Rename, usePasskeys, revoke, setOwner, systems, useFacePick, useGrant } from "./apps";
+import { AddComputer, ComputerFolders, joinCodeAhead, clock, ofWeb, PasskeyList, passkeysQ, Rename, usePasskeys, revoke, setComputerUsers, setOwner, systems, useFacePick, useGrant } from "./apps";
 import { MainKey, SecondKey } from "./card";
 import { ConfirmCard } from "./confirms";
 import { useLinkName, useOffers } from "./offers";
@@ -28,7 +28,7 @@ import { mayShell } from "./tty/open";
 import { TermRows } from "./tty/rows";
 import { AuthenticatorFold, AuthenticatorState, DevicesCount, DevicesFold, devicesQ } from "./devices";
 import { AddItemRow, Disc, ItemRow } from "./itemrow";
-import { BetaSwitch, SignOut, UpdateItem } from "./system";
+import { BetaSwitch, FollowSwitch, SignOut, UpdateItem } from "./system";
 import { GitHubFold, GitHubWho, githubQ } from "./github";
 import { t, useLang } from "./i18n";
 import { PublicLine, usePublic } from "./publicaccess";
@@ -44,7 +44,7 @@ import { useConfirms } from "./store";
 import { errText, nameError, toast } from "./toast";
 import { agentName, AGENTS, ago, Avatar, AvatarKey, cn, CopyKey, FaceChangeOver, fine, IconKey, Logo, PeerFace, ServerFace, SureKey, Switch, Tip } from "./ui";
 import { useQuery } from "./api/query";
-import { FolderPicker, GroupPicker, GuestField, GuestLines, NOTHING, sendable, useGuest, type Given } from "./guest";
+import { FolderPicker, GrantPicker, GroupPicker, GuestField, GuestLines, NOTHING, sendable, useGuest, type Given } from "./guest";
 import { Row as ListRow } from "./sidebar";
 import { CacheTotal } from "./device/total";
 import { CacheRows } from "./device/page";
@@ -54,6 +54,7 @@ import { LangSwitch, ThemeSwitch, type ThemePref } from "./me";
 import { FaceShapeRows, SizeRows } from "./looks";
 import { setFun, useFun } from "./fun";
 import { setQuickQuote, useQuickQuote } from "./quickquote";
+import { oldText } from "./nodebadge";
 
 /** Where a secret made here (an invite's link) shows. */
 const HERE = "manage";
@@ -99,8 +100,9 @@ export function SettingsWindow({ tab, theme, setTheme }: { tab?: SettingsTab; th
   const needs = useConfirms();
   const update = useUpdate().data;
   const all = useComputers();
-  // A guest's: its own alone (kumo, 2026-12-02: a guest has computers of its own too).
-  const computers = manages ? all : all.filter((a) => !a.host && !!me?.login && a.owner?.id === me.login);
+  // A guest's: its own (kumo, 2026-12-02: a guest has computers of its own too) and those shared
+  // with it.
+  const computers = manages ? all : all.filter((a) => !a.host && !!me?.login && (a.owner?.id === me.login || !!a.users?.includes(me.login)));
   const ownedBy = (id: string) => computers.filter((a) => !a.host && a.owner?.id === id);
   const unowned = computers.filter((a) => !a.host && !a.owner);
   // One's own login (你); the others' are among the members, one who manages.
@@ -126,7 +128,7 @@ export function SettingsWindow({ tab, theme, setTheme }: { tab?: SettingsTab; th
   // A link the last request answered here gave (an invite's): 请求 stays, its page showing it, till
   // the page is left (kumo, 2026-12-08); leaving lets the link go.
   const held = useSecret()?.at === NEED_HERE;
-  const tops: Top[] = ["me", "looks", "cache", ...(manages ? ([...["ir", "roles", "computers", "agents"], ...(needs.length || held ? ["requests"] : []), "computers", ...(local ? ["secrets"] : []), "members", "apps", "links"] as Top[]) : [])];
+  const tops: Top[] = ["me", "looks", "cache", ...(manages ? ([...["ir", "roles", "computers", "agents"], ...(needs.length || held ? ["requests"] : []), ...(local ? ["secrets"] : []), "members", "apps", "links"] as Top[]) : [])];
   // The page a route's tab stands for (the agents and the roles are not here, kumo 2026-12-08: the
   // list); one not there, the list.
   const pathOf = (x?: SettingsTab): string[] => {
@@ -238,7 +240,7 @@ export function SettingsWindow({ tab, theme, setTheme }: { tab?: SettingsTab; th
 
   const page =
     cur === "me" ? (
-      <MeDetail own={own} computers={own && !manages ? ownedBy(own.id) : []} add={!!own && !manages} />
+      <MeDetail own={own} computers={own && !manages ? computers : []} add={!!own && !manages} />
     ) : cur === "looks" ? (
       <LooksPage theme={theme} setTheme={setTheme} />
     ) : cur === "cache" ? (
@@ -811,10 +813,10 @@ function LinksList({ links, peers, apps }: { links: ServerLink[]; peers: App[]; 
       <Head name="Link" />
       <Block>
         {links.map((l) => (
-          <ItemRow key={l.id} id={`k:${l.id}`} face={<PeerFace src={peerOf(l, apps)?.avatar} size={FACE} id={l.app || l.id} name={l.name} />} name={<span className="truncate">{l.name}</span>} line={<LinkState l={l} />} onClick={() => nav.open(`k:${l.id}`)} />
+          <ItemRow key={l.id} id={`k:${l.id}`} face={<PeerFace src={peerOf(l, apps)?.avatar} size={FACE} id={l.app || l.id} name={l.name} />} name={<span className="truncate">{l.name}</span>} line={<LinkState l={l} peer={peerOf(l, apps)} />} onClick={() => nav.open(`k:${l.id}`)} />
         ))}
         {peers.map((a) => (
-          <ItemRow key={a.id} id={`p:${a.id}`} face={<PeerFace src={a.avatar} size={FACE} id={a.id} name={a.name} />} name={<span className="truncate">{a.name}</span>} line={<Seen online={a.online} at={a.lastSeenAt || a.createdAt || 0} />} onClick={() => nav.open(`p:${a.id}`)} />
+          <ItemRow key={a.id} id={`p:${a.id}`} face={<PeerFace src={a.avatar} size={FACE} id={a.id} name={a.name} />} name={<span className="truncate">{a.name}</span>} line={<PeerSeen a={a} />} onClick={() => nav.open(`p:${a.id}`)} />
         ))}
         <AddItemRow id="link-new" label={t("manage.new")} onClick={() => nav.open(NEW_LINK)} />
       </Block>
@@ -1321,14 +1323,16 @@ const hostOf = (v: string) => {
 const peerOf = (l: ServerLink, apps?: App[]) => (l.app ? apps?.find((a) => a.id === l.app) : undefined);
 
 /** How a Link stands, in a word: connected, its pairing (the code both sides show while a person
- *  there is to allow it), or cut off. */
-function LinkState({ l }: { l: ServerLink }) {
+ *  there is to allow it), refused as of another version (its app's old: docs/link.md "版本"), or
+ *  cut off. */
+function LinkState({ l, peer }: { l: ServerLink; peer?: App }) {
   if (l.pairing === "pending") return <>{t("confirm.pairCode", { code: l.code ?? "" })}</>;
   // Its name refused there, or the other's here another app's: said as it is, never taken over.
   if (l.pairing === "refused" && l.refusal === "name_taken") return <span className="truncate text-err">{t("link.takenThere", { name: l.as ?? "" })}</span>;
   if (l.pairing === "refused" && l.refusal === "bad_name") return <span className="truncate text-err">{t("link.badThere", { name: l.as ?? "" })}</span>;
   if (l.pairing) return <>{t(l.pairing === "denied" ? "github.denied" : l.pairing === "expired" ? "github.expired" : l.pairing === "refused" ? "link.refused" : "top.connecting")}</>;
   if (l.taken) return <span className="truncate text-err">{t("link.takenHere", { name: l.name })}</span>;
+  if (peer?.old) return <span className="truncate text-err">{oldText(peer.old)}</span>;
   if (!l.connected) return <>{t(l.error ? "status.offline" : "top.connecting")}</>;
   return (
     <>
@@ -1389,7 +1393,7 @@ export function LinkDetail({ l, peer, theirs }: { l: ServerLink; peer?: App; the
         name={peer ? <Name id={peer.id} name={peer.name} /> : l.name}
         figures={
           <span className="flex items-center gap-1.5">
-            <LinkState l={l} />
+            <LinkState l={l} peer={peer} />
           </span>
         }
       />
@@ -1397,6 +1401,8 @@ export function LinkDetail({ l, peer, theirs }: { l: ServerLink; peer?: App; the
         <Field label={t("manage.endpoint")}>
           <span className="min-w-0 truncate select-all">{l.url}</span>
         </Field>
+        {peer?.version && <PeerVersion a={peer} />}
+        {peer && <FollowSwitch app={peer.id} />}
         <Unfold open={l.pairing === "pending"}>
           <Field label={t("manage.pairCode")}>
             <span className="font-mono text-2xl font-semibold tracking-[0.3em] text-ink tabular-nums">{code}</span>
@@ -1404,7 +1410,7 @@ export function LinkDetail({ l, peer, theirs }: { l: ServerLink; peer?: App; the
         </Unfold>
         <Unfold open={ended}>
           <Field label={t("manage.pairing")}>
-            <LinkState l={l} />
+            <LinkState l={l} peer={peer} />
             <IconKey label={t("public.retry")} onClick={again} className="size-8">
               <RefreshCw size={15} />
             </IconKey>
@@ -1507,6 +1513,8 @@ function AppToken({ a }: { a: App }) {
 
 export function AppDetail({ a, logins }: { a: App; logins: Login[] }) {
   const qc = useQueryClient();
+  // Another Iridium's: its release, and 跟随升级 where there is an update source.
+  const source = useUpdate().data?.source;
   const face = useFacePick((b) => api.profile({ avatar: b }, a.id).then(() => qc.invalidateQueries({ queryKey: ["apps"] })));
   return (
     <div className="flex flex-1 flex-col">
@@ -1515,13 +1523,19 @@ export function AppDetail({ a, logins }: { a: App; logins: Login[] }) {
         name={<Name id={a.id} name={a.name} />}
         figures={
           <span className="flex items-center gap-1.5">
-            <Seen online={a.online} at={a.lastSeenAt || a.createdAt || 0} />
+            <PeerSeen a={a} />
           </span>
         }
       />
       {face.crop}
       {face.input}
       <AppToken a={a} />
+      {a.type === "iridium" && (a.version || source) && (
+        <Block>
+          {a.version && <PeerVersion a={a} />}
+          <FollowSwitch app={a.id} />
+        </Block>
+      )}
       {/* One login: the app is one bot, its face and name the head's (kumo, 2026-12-02). Several
           (an app that brought them): each a row, its face changed by pressing it, removed by its
           trash key. */}
@@ -1538,7 +1552,22 @@ export function AppDetail({ a, logins }: { a: App; logins: Login[] }) {
   );
 }
 
-/** A login of an app (not ir_web's) among several in its app's detail, a row as the identity
+/** When an app was last seen; another Iridium's refused as of another version, that (App.old). */
+function PeerSeen({ a }: { a: App }) {
+  if (a.old) return <span className="truncate text-err">{oldText(a.old)}</span>;
+  return <Seen online={a.online} at={a.lastSeenAt || a.createdAt || 0} />;
+}
+
+/** Another Iridium's release, as its link's hello said (App.version). */
+function PeerVersion({ a }: { a: App }) {
+  return (
+    <Field label={t("settings.version")}>
+      <span className="min-w-0 truncate select-all tabular-nums">{a.version}</span>
+    </Field>
+  );
+}
+
+/** A login of an app (not this node's people) among several in its app's detail, a row as the identity
  *  page's (ItemRow): its face, changed as any face is (useFacePick, PUT …/logins/{login}/avatar);
  *  its removal (by "<app>/<login>": its bare id named an app of that name, or none) at the right. */
 function AppLoginRow({ a, l }: { a: App; l: Login }) {
@@ -1595,6 +1624,7 @@ function ComputerRow({ a, owner }: { a: App; owner?: boolean }) {
           {!a.host && <Seen online={a.online} at={Math.max(a.computer?.seenAt ?? 0, a.lastSeenAt ?? 0) || a.createdAt || 0} />}
           <span>{osName(a.computer)}</span>
           {owner && a.owner && <span>{a.owner.name}</span>}
+          {!!a.users?.length && <span>{t("share.count", { n: a.users.length })}</span>}
         </>
       }
       onClick={() => nav.open(`c:${a.id}`)}
@@ -1705,11 +1735,28 @@ export function ComputerDetail({ a }: { a: App }) {
             )}
           </Field>
         )}
+        {!a.host && m && a.owner && <ComputerUsers a={a} logins={logins ?? []} may={may} />}
       </Block>
       {may && (
         <SureFoot label={t("apps.deleteComputer")} sure={t("term.revokeSure")} run={() => void revoke(qc, a.id, a.name)} />
       )}
     </div>
+  );
+}
+
+/** 共享给 (kumo #4728): the logins of ir_web a computer is shared with besides its owner. Its owner
+ *  and who manages pick them as a guest's grants are picked (guest.tsx GrantPicker), among the
+ *  logins they see (one shared with that they do not see stays); anyone else reads the names. */
+function ComputerUsers({ a, logins, may }: { a: App; logins: Login[]; may: boolean }) {
+  const qc = useQueryClient();
+  const users = a.users ?? [];
+  const options = logins.filter((l) => ofWeb(l) && l.id !== a.owner?.id).map((l) => ({ id: l.id, name: l.name, face: <Avatar src={l.avatar} name={l.name} size={18} /> }));
+  if (may) return <GrantPicker label={t("share.with")} none={t("share.none")} options={options} picked={users} set={(ids) => void setComputerUsers(qc, a.id, ids)} />;
+  const names = options.filter((o) => users.includes(o.id)).map((o) => o.name);
+  return (
+    <Field label={t("share.with")}>
+      <span className={cn("min-w-0 truncate", !names.length && "text-ink-3")}>{names.length ? names.join("  ") : t("manage.none")}</span>
+    </Field>
   );
 }
 

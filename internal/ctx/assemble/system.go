@@ -10,8 +10,9 @@ import (
 // Self is what a hosted agent's system prompt is made of (docs/inputs.md "三种话"): who it is,
 // where its driver runs, what it has, its role's words and what it chose to remember.
 type Self struct {
-	// Session: its session's id; Name: the name it chose ("" none yet; docs/channels.md "称呼").
-	Session, Name string
+	// Session: its session's id; ID: its user id, "<node>/agent:<session>" (docs/node.md "身份");
+	// Name: the name it chose ("" none yet; docs/channels.md "称呼").
+	Session, ID, Name string
 	// Ir: the Iridium that runs it, by name; Machine: the computer its driver runs at, OS that
 	// computer's system ("linux", "darwin", "windows"), Dir its driver directory.
 	Ir, Machine, OS, Dir string

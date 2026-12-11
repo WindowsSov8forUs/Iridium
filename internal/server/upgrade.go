@@ -4,9 +4,10 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
-	"github.com/kumoSleeping/iridium/internal/computer/join"
 	"regexp"
 	"strings"
+
+	"github.com/kumoSleeping/iridium/internal/computer/join"
 
 	"github.com/kumoSleeping/iridium/internal/agents"
 	"github.com/kumoSleeping/iridium/internal/api"
@@ -30,6 +31,10 @@ type upgradeStep struct {
 	name string
 	run  func(s *Server) error
 }
+
+// oldWebApp is the built-in app of this node's people before 0.2.126 (store.NodeIDs made it the
+// node's ID), as the steps before it read what was kept.
+const oldWebApp = "ir_web"
 
 var upgrades = []upgradeStep{
 	{"0.2.109-file-refs", (*Server).upgradeFileRefs},
@@ -378,7 +383,7 @@ func (s *Server) upgradeNoDM() error {
 // Each of ir_web's logins is a person now, and they are all the members the page has: every such
 // entry of a subscription's senders is everyone's ("*", 全体成员), as the page names it.
 func (s *Server) upgradeWakeWeb() error {
-	n, err := s.st.FromRenamed(channel.AppMember(api.WebApp), channel.Everyone)
+	n, err := s.st.FromRenamed(oldWebApp+"/*", channel.Everyone)
 	if err != nil {
 		return err
 	}
@@ -449,7 +454,7 @@ func (s *Server) upgradeLinkLogins() error {
 	}
 	left := s.leaveAll(func(m string) bool {
 		app, login, ok := strings.Cut(m, "/")
-		if !ok || app == gate.HostID || app == gate.WebApp {
+		if !ok || app == gate.HostID || app == oldWebApp || app == s.self {
 			return false
 		}
 		if _, ok := s.gate().Endpoint(app); !ok {
@@ -705,14 +710,14 @@ func (s *Server) upgradeLinkLoginNames() error {
 	}
 	named, left := 0, 0
 	for _, l := range ls {
-		if l.Name != gate.WebApp {
+		if l.Name != oldWebApp {
 			continue
 		}
 		if info, ok := s.gate().Endpoint(l.App); !ok || info.Type != linkAppType {
 			continue
 		}
 		n := s.st.Kept(usageNameKey(api.Sender(l.App, l.ID)))
-		if n == "" || n == gate.WebApp {
+		if n == "" || n == oldWebApp {
 			left++
 			continue
 		}

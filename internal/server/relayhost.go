@@ -1,16 +1,12 @@
 package server
 
 import (
-	"context"
-	"encoding/json"
-	"errors"
 	"strings"
 	"time"
 
 	"github.com/kumoSleeping/iridium/internal/api"
 	"github.com/kumoSleeping/iridium/internal/gate"
 	"github.com/kumoSleeping/iridium/internal/relay"
-	"github.com/kumoSleeping/iridium/internal/satori"
 	"github.com/kumoSleeping/iridium/internal/session"
 	"github.com/kumoSleeping/iridium/internal/sessions"
 )
@@ -19,10 +15,7 @@ import (
 // rest of Iridium.
 type relayHost struct{ s *Server }
 
-var (
-	_ relay.Host    = relayHost{}
-	_ relay.Remoter = relayHost{}
-)
+var _ relay.Host = relayHost{}
 
 func (h relayHost) TakeHints(id string) ([]string, bool) { return h.s.m.TakeHints(id) }
 func (h relayHost) ChannelName(ch string) string         { return h.s.channelName(ch) }
@@ -36,36 +29,6 @@ func (h relayHost) Spawned(id string) *api.Spawned       { return h.s.spawnedOf(
 func (h relayHost) TellIn(id, ch string) bool            { return h.s.tellIn(id, ch) }
 func (h relayHost) ReadsChanged(ch string)               { h.s.readsChanged(ch) }
 
-// There: ch is another Iridium's channel (relay.Remoter).
-func (h relayHost) There(ch string) bool {
-	_, _, ok := h.s.remoteID(ch)
-	return ok
-}
-
-// SayThere says text, words session's agent wrote in its turn that channel ch (another
-// Iridium's) called, there as its login (forwardTo's message.create), counted to whose turn it
-// is; refused for what it had not read there (409 behind), it is said once more, what it missed
-// read by then (its turn's words are said as they come, as in its own channel).
-func (h relayHost) SayThere(session, ch, text string) {
-	s := h.s
-	app, rest, ok := s.remoteID(ch)
-	if !ok {
-		return
-	}
-	o, _ := s.saidOrigin(session)
-	c := caller{Identity: o, agent: true, session: session}
-	body, _ := json.Marshal(map[string]any{"channel_id": rest, "content": satori.EscapeWords(text)})
-	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
-	defer cancel()
-	_, err := s.forwardTo(ctx, c, app, "message.create", body)
-	if e := (*satori.Error)(nil); errors.As(err, &e) && e.Code == "behind" {
-		_, err = s.forwardTo(ctx, c, app, "message.create", body)
-	}
-	if err != nil {
-		s.logf("server: %s's words in %s: %v", session, ch, err)
-	}
-}
-
 // HasIR: session id's agent has an ir that reaches this Iridium: one hosted here, or one another
 // Iridium runs that sends its ir on here in the turns this one calls (sessions.TakesIr).
 func (h relayHost) HasIR(id string) bool {
@@ -78,6 +41,18 @@ func (h relayHost) EndpointName(id string) string {
 }
 
 // Far is the router's (sessions.Router.Far): the relay's home of each session (relay.home).
+func (h relayHost) IrNode(ir string) string { return h.s.callerApp(ir) }
+
+// Drives: the link of the Iridium session id is run here for (session.DrivenKey), as a call's Ir.
+func (h relayHost) Drives(id string) string {
+	if whose := h.s.drivenFor(id); whose != "" {
+		if l, ok := h.s.linkOfWhose(whose); ok {
+			return l.ID
+		}
+	}
+	return ""
+}
+
 func (h relayHost) Far(id string) (string, bool) {
 	app := h.s.far.Far(id)
 	return app, app != ""
@@ -111,7 +86,7 @@ func (b satoriBackend) Settled(wait time.Duration) { b.s.relay.Settled(wait) }
 // session's opener), as far as known.
 func (h relayHost) Opener(id string) (gate.Identity, bool) { return h.s.openerOf(id) }
 
-// Person is the person message author (the log's author ID) is: a login of ir_web or an app (its
+// Person is the person message author (the log's author ID) is: a login of this node or an app (its
 // endpoint), a login of another app ("<app>/<login>"); not the host, no one.
 func (h relayHost) Person(author string) (gate.Identity, bool) {
 	s := h.s
@@ -123,7 +98,7 @@ func (h relayHost) Person(author string) (gate.Identity, bool) {
 		return gate.Identity{App: app, Login: login}, app != "" && login != ""
 	}
 	if info, ok := s.gate().Endpoint(author); ok && !info.Host() {
-		return info.Identity(), true
+		return s.gate().IdentityOf(info), true
 	}
 	return gate.Identity{}, false
 }

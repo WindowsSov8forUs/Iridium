@@ -23,7 +23,8 @@ func TestAPICoversRoutes(t *testing.T) {
 			t.Fatal(err)
 		}
 		for _, m := range re.FindAllStringSubmatch(string(b), -1) {
-			want[m[1]+" "+m[2]] = true
+			// A rest parameter ({member...}: an ID with "/" in it) is written as any other.
+			want[m[1]+" "+strings.ReplaceAll(m[2], "...}", "}")] = true
 		}
 	}
 	// satori.Features (read, not imported: satori imports this package by way of session).

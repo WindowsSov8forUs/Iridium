@@ -12,6 +12,7 @@ import (
 	"github.com/kumoSleeping/iridium/internal/access"
 	"github.com/kumoSleeping/iridium/internal/api"
 	"github.com/kumoSleeping/iridium/internal/folder"
+	"github.com/kumoSleeping/iridium/internal/ident"
 	"github.com/kumoSleeping/iridium/internal/place"
 	"github.com/kumoSleeping/iridium/internal/sessions"
 	"github.com/kumoSleeping/iridium/internal/store"
@@ -36,8 +37,8 @@ func (s *Server) discoverRoutes(mux *http.ServeMux) {
 }
 
 // createGuild is POST /v1/internal/guilds {path, name?}: the folder group of a folder there now;
-// here by a manager, at a computer joined here by the host or that computer's owner (usesComputer:
-// a computer is used by its owner only); an agent as the person whose turn it is. Another
+// here by a manager, at a computer joined here by its owner (not one it is shared with); an agent
+// as the person whose turn it is. Another
 // Iridium's folders are grouped there (its shared groups show here as its own). The rows in none whose folder it is the deepest group
 // of go in it (none put there by hand). It answers the group (api.Workspace).
 func (s *Server) createGuild(w http.ResponseWriter, r *http.Request) {
@@ -110,7 +111,14 @@ func (s *Server) groupsAt(c caller, computer string) error {
 		}
 		return nil
 	}
-	return s.usesComputer(c, computer)
+	info, ok := s.computerInfo(computer)
+	if !ok {
+		return s.needNonGuest(c)
+	}
+	if c.Web() && c.Login == info.Owner {
+		return nil
+	}
+	return &access.Denied{Reason: "a folder group at a computer is made by its owner"}
 }
 
 // adoptInto puts in group ws the rows in none, not put there by hand, whose folder it is the
@@ -213,7 +221,7 @@ func (s *Server) patchAs(ctx context.Context, cl caller, id string, p api.Sessio
 	}
 	p.By = cl.ID()
 	if cl.session != "" {
-		p.By = store.AgentMember(cl.session)
+		p.By = ident.AgentOf(s.self, cl.session)
 	}
 	// Its colour: where it runs (Sessions.PatchAgent: another Iridium's kept there), once the
 	// rest is done.

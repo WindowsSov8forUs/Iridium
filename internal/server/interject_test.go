@@ -6,6 +6,7 @@ import (
 
 	"github.com/kumoSleeping/iridium/internal/api"
 	"github.com/kumoSleeping/iridium/internal/channel"
+	"github.com/kumoSleeping/iridium/internal/ident"
 	"github.com/kumoSleeping/iridium/internal/route"
 	"github.com/kumoSleeping/iridium/internal/session"
 	"github.com/kumoSleeping/iridium/internal/store"
@@ -45,11 +46,11 @@ func TestReplyInterjectedWhileWriting(t *testing.T) {
 	agentRows := func() (above, below []channel.Message, steerSeq int64) {
 		rows, _ := l.s.ch.List(ch, 0, -1, 100)
 		for _, m := range rows {
-			if m.Author == "ir_web/kumo" && m.Text == "还是说能隔离？" {
+			if m.Author == l.s.personID("kumo") && m.Text == "还是说能隔离？" {
 				steerSeq = m.Seq
 				continue
 			}
-			if m.Author != store.AgentMember(worker) || m.Kind != channel.KindSaid {
+			if m.Author != ident.AgentOf(l.s.self, worker) || m.Kind != channel.KindSaid {
 				continue
 			}
 			if steerSeq == 0 {
@@ -76,7 +77,7 @@ func TestReplyInterjectedWhileWriting(t *testing.T) {
 	})
 	// A person speaks meanwhile; it is given to the agent and joins its turn.
 	steer, _, err := l.s.ch.Say(channel.Message{
-		ChannelMessage: store.ChannelMessage{Channel: ch, Author: "ir_web/kumo", Kind: channel.KindUser, Text: "还是说能隔离？"},
+		ChannelMessage: store.ChannelMessage{Channel: ch, Author: l.s.personID("kumo"), Kind: channel.KindUser, Text: "还是说能隔离？"},
 	})
 	if err != nil {
 		t.Fatal(err)

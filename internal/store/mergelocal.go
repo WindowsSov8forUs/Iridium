@@ -21,7 +21,6 @@ const (
 	systemID    = "system"
 	noteUser    = "iridium"
 	oldIridium  = "Iridium" // the terminal of Iridium's own lines before 0.2.115 (api.SourceIridium)
-	webApp      = "ir_web"
 	everyoneRow = "*"
 )
 
@@ -79,14 +78,15 @@ func (s *Store) MergeLocal(into, intoName string) (*MergeReport, error) {
 		return nil, fmt.Errorf("merge local: no one to merge into")
 	}
 	rep := &MergeReport{Person: into, Changed: map[string]int64{}, Dropped: map[string]int64{}}
-	err := s.Tx(func(tx *sql.Tx) error { return mergeLocal(tx, rep, into, intoName) })
+	// A step of 0.2.115 (server upgrade.go): what it reads and writes is as kept before 0.2.126.
+	err := s.Tx(func(tx *sql.Tx) error { return mergeLocal(tx, rep, into, intoName, oldWebApp) })
 	if err != nil {
 		return nil, err
 	}
 	return rep, nil
 }
 
-func mergeLocal(tx *sql.Tx, rep *MergeReport, into, intoName string) error {
+func mergeLocal(tx *sql.Tx, rep *MergeReport, into, intoName, webApp string) error {
 	member := webApp + "/" + into
 	exec := func(key string, dropped bool, q string, args ...any) error {
 		res, err := tx.Exec(q, args...)

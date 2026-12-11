@@ -4,12 +4,13 @@ import (
 	"cmp"
 	"errors"
 	"fmt"
-	"github.com/kumoSleeping/iridium/internal/computer/join"
 	"net/http"
 	"path/filepath"
 	"slices"
 	"strings"
 	"unicode"
+
+	"github.com/kumoSleeping/iridium/internal/computer/join"
 
 	"github.com/kumoSleeping/iridium/internal/agents"
 	"github.com/kumoSleeping/iridium/internal/api"
@@ -240,9 +241,16 @@ func (x linkLocal) Peer(app, name string) (string, error) {
 			return app, nil
 		}
 	}
-	// A new app by B's name here. One taken is refused, never taken over nor numbered (kumo,
-	// 2026-12-06): the link's name is changed here, and B is made again by it.
-	info, _, err := g.CreateApp(appName(name), linkAppType)
+	// A new app by B's name here, by B's node ID where it is known (pairAfter: app). A name taken
+	// is refused, never taken over nor numbered (kumo, 2026-12-06): the link's name is changed
+	// here, and B is made again by it; an ID another kind of app has, refused.
+	var info gate.EndpointInfo
+	var err error
+	if app != "" {
+		info, _, err = g.CreateAppID(app, appName(name), linkAppType)
+	} else {
+		info, _, err = g.CreateApp(appName(name), linkAppType)
+	}
 	if errors.Is(err, gate.ErrNameTaken) {
 		return "", fmt.Errorf("%w: %w", serverlink.ErrNameTaken, err)
 	}
@@ -271,6 +279,9 @@ func appName(name string) string {
 	}
 	return n
 }
+
+// Node is this Iridium's node ID (docs/node.md "身份"), told B as it pairs.
+func (x linkLocal) Node() string { return x.s.self }
 
 // Origin: public.origin, or (a test's) linkOrigin, the address another Iridium links back to.
 func (x linkLocal) Origin() string { return cmp.Or(x.s.origin(), x.s.linkOrigin) }

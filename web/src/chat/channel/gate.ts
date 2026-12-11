@@ -2,25 +2,26 @@
 // a chat needs them to know whether the one looking is of its people.
 import { useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { useQuery } from "../../api/query";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../../api/client";
 import type { ChannelMembers, Memory, Profile, SessionState } from "../../api/types.gen";
 import { hostPersonasQ } from "../../persona";
 import { prefetchRoles } from "../../roles";
 import { getCarried, onCarried, useCarried } from "../../store";
-import { useApps, useMe } from "../../data";
-import { userOf } from "./lib";
-import { isFar, nodeOf, type Nodes } from "../../node";
-import { agentOfRecord } from "../../who";
+import { useMe } from "../../data";
+import { farAgentRow, userOf, type AgentRow } from "./lib";
+import { isFar } from "../../node";
+import { agentOfRecord, isAgent, recordOf, who as whoIs } from "../../who";
 
 /** A member's card as the daemon has it (GET members/{who}), the one query of it for whoever
- *  reads it or asks it ahead: who, an agent's "agent:<session>", a person's login or app id. None
- *  for a node's user or agent (docs/node.md "目标"): its card is the node's, drawn from what the
- *  channel gave (enabled false; cardAhead skips it). */
-export const cardQ = (who: string, apps?: Nodes) => ({ queryKey: ["card", who], queryFn: () => api.memberCard(who), staleTime: 5_000, retry: false, enabled: !!who && !nodeOf(who, apps) });
+ *  reads it or asks it ahead: who, its ID (an agent's "<node>/agent:<session>", a person's
+ *  "<node>/<login>", a bot's). None for a node's user or agent (its ID another node's: who.ts;
+ *  docs/node.md "目标"): its card is the node's, drawn from what the channel gave (enabled false;
+ *  cardAhead skips it). */
+export const cardQ = (who: string) => ({ queryKey: ["card", who], queryFn: () => api.memberCard(who), staleTime: 5_000, retry: false, enabled: !!who && !whoIs(who).node });
 /** who's card asked ahead, as cardQ says (not a node's member's). */
-export function cardAhead(qc: QueryClient, who: string, apps?: Nodes) {
-  const q = cardQ(who, apps);
+export function cardAhead(qc: QueryClient, who: string) {
+  const q = cardQ(who);
   if (q.enabled) void qc.prefetchQuery(q);
 }
 
@@ -30,6 +31,17 @@ export function useStates(ids: string[]): (SessionState | undefined)[] {
   const key = ids.join(" ");
   useEffect(() => onCarried((k) => k.startsWith("session:") && ids.includes(k.slice(8)) && redraw((n) => n + 1)), [key]);
   return ids.map((id) => getCarried<SessionState>(`session:${id}`));
+}
+
+/** A node's channel's agents (its members that are agents: who.ts) and their states as their node
+ *  gave them, by where their records are (who.ts recordOf, "<node>/<session>", as chats.ts
+ *  nodeStateAhead carries them): rows, each as a row of this one's agents (lib.ts farAgentRow),
+ *  its state at the same place in states. None in a channel of this Iridium's. */
+export function useFarAgents(id: string, members?: ChannelMembers): { rows: AgentRow[]; recs: string[]; states: (SessionState | undefined)[] } {
+  const ms = useMemo(() => (isFar(id) ? (members?.members ?? []).filter((m) => isAgent(m.member)) : []), [id, members]);
+  const recs = ms.map(recordOf);
+  const states = useStates(recs);
+  return { rows: ms.map((m, i) => farAgentRow(m, states[i])), recs, states };
 }
 
 /** A channel's members (GET …/members), asked again whenever any channel's members change (the
@@ -54,12 +66,11 @@ export function useMembers(id: string, sig = "") {
   // 打开时就是完整的").
   const data = q.data as ChannelMembers | undefined;
   const self = useMe().data?.id;
-  const apps = useApps().data?.apps;
   // A node's channel: its members' cards are the node's, none asked here.
   const who = data ? [...(self ? [self] : []), ...(isFar(id) ? [] : data.members.map((m) => (m.session ? m.member : userOf(m.member))))].join(" ") : "";
   useEffect(() => {
-    for (const w of who ? new Set(who.split(" ")) : []) cardAhead(qc, w, apps);
-  }, [who, apps, qc]);
+    for (const w of who ? new Set(who.split(" ")) : []) cardAhead(qc, w);
+  }, [who, qc]);
   return q.data as ChannelMembers | undefined;
 }
 
@@ -67,8 +78,9 @@ export function useMembers(id: string, sig = "") {
  *  is not one of the people. Not known yet: it may (the server refuses what it may not). */
 export const mayAct = (m?: Pick<ChannelMembers, "joined">) => m?.joined !== false;
 
-/** 编辑资料's profile of a channel (agent: of its agent there): an agent's is its card, the one its
- *  face opens (["card", "agent:<session>"]), had already. */
+/** 编辑资料's profile of a channel (agent: of its agent there, where its record is, who.ts
+ *  recordID): an agent's is its card, the one its face opens (["card", "<node>/agent:<session>"]),
+ *  had already. */
 export const profileQ = (channel: string, agent?: string) => ({
   queryKey: ["profile", channel, agent ?? ""],
   queryFn: () => (agent ? api.memberCard(agentOfRecord(agent)).then((c): Profile => c) : (api.channelProfile(channel) as unknown as Promise<Profile>)),

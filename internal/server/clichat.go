@@ -39,7 +39,7 @@ var chatRoutes = func() *http.ServeMux {
 		"GET /v1/internal/sessions/{id}/files/{ref}",
 		"GET /v1/internal/channels/{id}/members",
 		"POST /v1/internal/channels/{id}/members",
-		"DELETE /v1/internal/channels/{id}/members/{member}",
+		"DELETE /v1/internal/channels/{id}/members/{member...}",
 		"PUT /v1/internal/channels/{id}/people",
 	} {
 		m.Handle(p, ok)

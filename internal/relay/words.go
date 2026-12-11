@@ -15,9 +15,9 @@ import (
 	"github.com/kumoSleeping/iridium/internal/ctx/ledger"
 	"github.com/kumoSleeping/iridium/internal/deliver"
 	"github.com/kumoSleeping/iridium/internal/gate"
+	"github.com/kumoSleeping/iridium/internal/ident"
 	"github.com/kumoSleeping/iridium/internal/satori"
 	"github.com/kumoSleeping/iridium/internal/session"
-	"github.com/kumoSleeping/iridium/internal/store"
 )
 
 // What the relay gives an agent (docs/inputs.md): Iridium's words of its session and a channel's
@@ -91,7 +91,7 @@ func (r *Relay) agentMembers(ch string) []assemble.Member {
 	var out []assemble.Member
 	for _, m := range ms {
 		if m.Agent() {
-			out = append(out, assemble.Member{Name: m.Shown(), ID: store.AgentMember(m.Session)})
+			out = append(out, assemble.Member{Name: m.Shown(), ID: ident.AgentOf(r.st.Node(), m.Session)})
 		}
 	}
 	return out
@@ -251,7 +251,7 @@ func (r *Relay) named(text string, person bool, list []deliver.Agent) []string {
 		case e.Attr("type") == "all" || e.Attr("role") == "agent":
 			all = true
 		case e.Attr("id") != "":
-			if s, ok := store.SessionOfMember(e.Attr("id")); ok {
+			if s, ok := r.sessionOf(e.Attr("id")); ok {
 				add(s)
 			}
 		case e.Attr("name") != "":
@@ -349,7 +349,7 @@ func agentWords(text string, person bool, t *table) string {
 		default:
 			name := cmp.Or(t.byID[e.Attr("id")], e.Attr("name"))
 			if name == "" {
-				if _, agent := store.SessionOfMember(e.Attr("id")); agent {
+				if ident.IsAgent(e.Attr("id")) {
 					name = "agent"
 				} else {
 					name = e.Attr("id")
@@ -363,8 +363,7 @@ func agentWords(text string, person bool, t *table) string {
 
 // isPerson: a message by author is a person's or an app's, not an agent's.
 func isPerson(author string) bool {
-	_, agent := store.SessionOfMember(author)
-	return !agent
+	return !ident.IsAgent(author)
 }
 
 // ---- a channel's words ----
@@ -427,7 +426,7 @@ func (r *Relay) channelWords(ch string, me channel.Member, by map[string]channel
 	t := r.tableOfCh(ch)
 	base := len(t.rows) // the facts' rows; after them, authors the facts have not
 	upTo = me.Seen
-	self := []deliver.Agent{{Session: to, Call: me.Shown()}}
+	self := []deliver.Agent{{Session: to, Member: me.Member, Call: me.Shown()}}
 	run := runBefore(rows, o.Run)
 	var msgs []assemble.Msg
 	for _, m := range rows {
@@ -585,12 +584,15 @@ func snapshot(f SessionFacts, l ledger.Session) ledger.Session {
 	return l
 }
 
-// workAt is the work channel of the turn an input goes to (Channel; "" not known), whether the
-// input begins that turn (New), and whose the input is (For; nil no one's).
+// workAt is the work channel of the turn an input goes to (Channel, as this Iridium names it; ""
+// not known), whether the input begins that turn (New), whose the input is (For; nil no one's),
+// and the node of the Iridium that called it ("" this one): the agent's ir is that one's in its
+// turn (TakesIr), the channels it is told of written as that one names them (idAt).
 type workAt struct {
 	Channel string
 	New     bool
 	For     *gate.Identity
+	Node    string
 }
 
 // ownWords are Iridium's words for session to, one this Iridium runs, now (docs/inputs.md): what
@@ -688,7 +690,7 @@ func (r *Relay) ownWords(to string, call bool, work workAt, evs ...string) (w as
 		}
 		if work.New {
 			if l.Work != "" && l.Work != work.Channel && ir {
-				mine = append(mine, assemble.WorkMoved(r.channelName(work.Channel), r.channelName(l.Work), l.Work))
+				mine = append(mine, assemble.WorkMoved(r.channelName(work.Channel), r.channelName(l.Work), r.idAt(l.Work, work.Node)))
 			}
 			l.Work = work.Channel
 		}
@@ -911,25 +913,90 @@ func (r *Relay) compacted(id string) {
 // channelName is channel ch's name as an event names it: its id where it has none.
 func (r *Relay) channelName(ch string) string { return cmp.Or(r.host.ChannelName(ch), ch) }
 
-// workNow is the channel the turn session's agent is at now answers ("" at rest, or in a turn it
-// began itself, which a call joining makes that call's channel's).
+// workNow is the channel the turn session's agent is at now answers, as this Iridium names it
+// (another Iridium's call's "<its node>/<channel>"); "" at rest, or in a turn it began itself,
+// which a call joining makes that call's channel's.
 func (r *Relay) workNow(id string) string {
-	if c, ok := r.route.WorkChannel(id); ok {
-		return c.Channel
+	c, ok := r.route.WorkChannel(id)
+	switch {
+	case !ok:
+		return ""
+	case c.Ir != "":
+		return r.host.IrNode(c.Ir) + "/" + c.Channel
 	}
-	return ""
+	return c.Channel
 }
 
-// IridiumFor is what an input another Iridium gives session id here begins with (docs/inputs.md
-// "跨 Ir": that Iridium writes its channel's words, this one, which runs the agent, its own of
-// the session): this Iridium's words, "" none; keep keeps the ledger once it was given.
-func (r *Relay) IridiumFor(id string, call bool) (string, func()) {
-	return r.IridiumAs(id, call, nil)
+// idAt is channel ch, as this Iridium names it, as the Iridium of node ("" this one) names it: a
+// node's ID is the same on every one (docs/node.md "身份"), and each names its own channels bare.
+func (r *Relay) idAt(ch, node string) string {
+	if node == "" {
+		return ch
+	}
+	if rest, ok := strings.CutPrefix(ch, node+"/"); ok {
+		return rest
+	}
+	if !strings.Contains(ch, "/") {
+		return r.st.Node() + "/" + ch
+	}
+	return ch
 }
 
-// IridiumAs is IridiumFor of an input of person's (nil no one's): their computers told too
-// where they were not (another Iridium's call: its person's, kumo, 2026-12-09).
-func (r *Relay) IridiumAs(id string, call bool, person *gate.Identity) (string, func()) {
-	w, keep := r.home(id).words(id, call, workAt{For: person}, nil)
-	return assemble.Of(r.compose.Iridium(w)).String(), keep
+// Joins: a call of Iridium ir ("" this one) to session id joins the turn its agent is at now
+// (steered into it, as each message says its channel: kumo, 2026-12-07), where that turn is that
+// Iridium's (Whose); another's it waits for the end of (queued: docs/link.md "排队"), so that
+// neither's turn takes the other's words. At rest it begins one.
+func (r *Relay) Joins(id, ir string) bool {
+	turn := r.route.Now(id)
+	return turn == "" || r.Whose(id, turn, "") == ir
+}
+
+// Whose is the Iridium (as a call's Ir: a link's ID; "" this one) turn of session id ("" the one
+// it is at now) or its input input is of: that of the call it answers or came with (route.Router
+// Of: one a turn took; for one the agent began itself, the held call it reports on, its home
+// channel); else, a turn of none (or none at rest), the Iridium that drives the session
+// (Host.Drives: the one it is run for, else this one).
+func (r *Relay) Whose(id, turn, input string) string {
+	if input != "" {
+		for _, c := range r.route.Open(id) {
+			if c.Input == input {
+				return c.Ir
+			}
+		}
+		return r.host.Drives(id)
+	}
+	if turn == "" {
+		turn = r.route.Now(id)
+	}
+	if c, ok := r.route.Of(id, turn, nil); ok && turn != "" {
+		return c.Ir
+	}
+	return r.host.Drives(id)
+}
+
+// Linked is the input text another Iridium gives session id here with call (docs/inputs.md "跨
+// Ir"), as it is given: that one writes its channel's words, this one, which runs the agent, its
+// own words of the session, as for an input here (ownWords) of call's Kind (a channel's words
+// calling it, of person's, nil no one's; a Tell), in one <iridium> with that one's events (the
+// call's Events), before the channel's words. Steer: it joins the turn its agent is at (Joins),
+// else it begins the next. A call of no Kind (a person's own words to the session) as it is.
+// Keep keeps the ledger once it was given.
+func (r *Relay) Linked(id string, call session.Call, text string, person *gate.Identity, steer bool) (string, func()) {
+	if call.Kind == "" {
+		return text, func() {}
+	}
+	node, words := r.host.IrNode(call.Ir), call.Kind == session.CallWords
+	work := workAt{Channel: r.workNow(id), Node: node}
+	if call.Channel != "" && (!words || !steer || work.Channel == "") {
+		work.Channel, work.New = node+"/"+call.Channel, true
+	}
+	if words {
+		work.For = person
+	}
+	w, keep := r.home(id).words(id, words, work, call.Events)
+	own := assemble.Of(r.compose.Iridium(w)).String()
+	if own == "" || text == "" {
+		return own + text, keep
+	}
+	return own + "\n" + text, keep
 }

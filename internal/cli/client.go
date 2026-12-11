@@ -41,6 +41,21 @@ type env struct {
 	// server: the Iridium this terminal is logged in to that the chat talks to (chat_server.go);
 	// "": this computer's own, on its socket.
 	server string
+	// node: that Iridium's node ID (api.Me.Node; loadNode), "" not asked yet.
+	node string
+}
+
+// loadNode asks the Iridium e talks to for its node ID (GET internal/me), once.
+func (e *env) loadNode() error {
+	if e.node != "" {
+		return nil
+	}
+	var me api.Me
+	if err := e.do("GET", "/v1/internal/me", nil, &me); err != nil {
+		return err
+	}
+	e.node = me.Node
+	return nil
 }
 
 // runByAgent: ir is run by an agent, as the admin commands tell (detect): the environment names

@@ -15,16 +15,16 @@ func TestNeedsAsks(t *testing.T) {
 	t.Parallel()
 	l := start(t)
 	now := time.Now()
-	// u1 a guest given no channel, u2 a login of an app (limited as a guest), u3 a login of ir_web
+	// u1 a guest given no channel, u2 a login of an app (limited as a guest), u3 a login of this node
 	// not a guest.
 	bot := l.newApp("bot")
 	l.s.st.AddLogin(bot.App.ID, "u", "u", 20, now)
 	if ok, err := l.s.st.ApproveLogin(bot.App.ID, "u", now); !ok || err != nil {
 		t.Fatal(ok, err)
 	}
-	u1 := caller{Identity: gate.Identity{App: gate.WebApp, Login: l.addGuest("narrow")}}
+	u1 := caller{Identity: l.s.webWho(l.addGuest("narrow"), "")}
 	u2 := caller{Identity: gate.Identity{App: bot.App.ID, Login: "u"}}
-	u3 := caller{Identity: gate.Identity{App: gate.WebApp, Login: l.addPanel("pad")}}
+	u3 := caller{Identity: l.s.webWho(l.addPanel("pad"), "")}
 
 	// The ask is the agent's session's, not its channel's.
 	cr := l.agentOf(l.create(200, "socket", api.NewSession{Agent: api.AgentClaude, Cwd: atHost(l.work), Text: "please ASK"}))

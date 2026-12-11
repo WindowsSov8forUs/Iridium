@@ -46,12 +46,15 @@ var Features = []string{"message.create", "message.get", "message.list", "messag
 type Caller struct {
 	App, AppName     string
 	Login, LoginName string
-	// Only: the connection is this login's alone (a browser of ir_web, the host's page): its
+	// Only: the connection is this login's alone (a person's browser, the host's page): its
 	// event stream carries this login's events only.
 	Only bool
 	// Self: the backend's own caller the request came as, when it knows more than the above (the
 	// host's ir on the socket, an agent's ir); opaque here.
 	Self any
+	// AgentSession: when an agent's ir made this call, its session ID (for audit attribution on
+	// delegated approval answers).
+	AgentSession string
 }
 
 // LoginInfo is an approved login of an app.
@@ -112,8 +115,10 @@ type Identity interface {
 	Logins(app string) []LoginInfo
 	// Track ends a connection of app (closeFn) when the app is removed or its TOKEN replaced.
 	Track(r *http.Request, app string, closeFn func()) (untrack func())
-	// User is someone by ID: an app, a login of ir_web, the host.
+	// User is someone by ID: an app, a person, the host.
 	User(id string) (User, bool)
+	// Node is this Iridium's node ID (docs/node.md "身份"): the app of its people.
+	Node() string
 }
 
 // Channels are the channels as Satori acts on them (docs/route.md "接缝"): what is posted in one
@@ -182,8 +187,8 @@ type Backend interface {
 	Workspaces() ([]api.Workspace, error)
 	// SeesGuild: c may see folder group w (its scope has the folder, or leads there).
 	SeesGuild(c Caller, w api.Workspace) bool
-	// Watch sends the states keys name to an event stream (Iridium's own, op STATE): what ir_web
-	// shows beyond chat (the session list, a session's whole state, drafts), till ctx ends.
+	// Watch sends the states keys name to an event stream (Iridium's own, op STATE): what the
+	// pages show beyond chat (the session list, a session's whole state, drafts), till ctx ends.
 	Watch(ctx context.Context, r *http.Request, c Caller, keys []string, emit func(kind string, data []byte) error) error
 	// Marks are the folders marked by hand; MarkFolder marks the folder of path (as grouped) as c.
 	Marks() []api.FolderMark
@@ -242,7 +247,7 @@ type Service struct {
 }
 
 // Happened writes an event into channel ch (kind event: docs/channels.md "事件"), done by by (a
-// member: a login's user, "agent:<session>", "script:<name>"; ID "" none: a timer, Iridium on
+// member: a login's user, "<node>/agent:<session>", "<node>/script:<name>"; ID "" none: a timer, Iridium on
 // its own), text its words for one that reads words alone, and tells those who see it (_data.kind
 // "event", the user its doer); an app not Iridium's own is told a member's change in its place
 // (memberEvent). ev: what it tells of, for a page to say in its own words (_data.event).
@@ -359,11 +364,13 @@ func (s *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		ls := s.logins(c.App, nil)
 		if c.Only {
-			ls = slices.DeleteFunc(ls, func(l Login) bool { return l.User == nil || l.User.ID != c.Login })
+			ls = slices.DeleteFunc(ls, func(l Login) bool {
+				return l.User == nil || l.User.ID != c.Login && l.User.ID != s.loginID(c.App, c.Login)
+			})
 			// One no app here lists: an agent's ir in a turn of a linked Iridium's person (that
 			// Iridium's app, the person's login there), who speaks as it all the same (speaker).
 			if len(ls) == 0 && c.Login != "" {
-				ls = []Login{loginOf(c.App, LoginInfo{ID: c.Login, Name: cmp.Or(c.LoginName, c.Login)}, 1, true)}
+				ls = []Login{s.loginOf(c.App, LoginInfo{ID: c.Login, Name: cmp.Or(c.LoginName, c.Login)}, 1, true)}
 			}
 		}
 		reply(w, http.StatusOK, Meta{Logins: ls, ProxyURLs: []string{}})
@@ -400,6 +407,11 @@ func (s *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, bad("the body: "+err.Error()))
 		return
 	}
+	// The ids it names, written whole (or the call refused: 422 bad_id).
+	if body, err = s.inputIDs(c, path, body); err != nil {
+		s.fail(w, err)
+		return
+	}
 	// Another Iridium's channel or group: asked there.
 	if raw, done, err := s.forward(r.Context(), c, path, body); done {
 		if err != nil {
@@ -417,7 +429,7 @@ func (s *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	reply(w, http.StatusOK, out)
 }
 
-var notApp = refuse(http.StatusForbidden, "no_login", "an app's TOKEN, or a login of ir_web")
+var notApp = refuse(http.StatusForbidden, "no_login", "an app's TOKEN, or a person's login")
 
 // speaker is the login a request speaks as: Satori-Platform the app's ID, Satori-User-ID one of
 // its logins (approved: the server refused it before, if not).
@@ -506,7 +518,7 @@ func (s *Service) logins(app string, sns map[string]int64) []Login {
 		if v, ok := sns[l.ID]; ok {
 			sn = v
 		}
-		out = append(out, loginOf(app, l, sn, true))
+		out = append(out, s.loginOf(app, l, sn, true))
 	}
 	return out
 }
@@ -514,9 +526,6 @@ func (s *Service) logins(app string, sns map[string]int64) []Login {
 // Platform is what every login says it is on (kumo, 2026-11-16: as QQ's say qq), not the app's
 // ID; Satori-Platform may say either.
 const Platform = "iridium"
-
-// person: app's logins are people (the page's, the host's), not a bot of an app.
-func person(app string) bool { return app == "ir_web" }
 
 // Peers is a Backend that knows which apps are other Iridiums (docs/link.md): each is told a
 // channel's events once, as the app, and reads its own logins' ids whole.
@@ -531,15 +540,11 @@ type Users interface {
 	UserOf(id string) (User, bool)
 }
 
-// own: c is one of Iridium's own: a page (ir_web), ir and an agent's ir (Self), another Iridium.
+// own: c is one of Iridium's own: a page (the web layer), ir and an agent's ir (Self), another Iridium.
 // It is told a channel's events as its messages (_data.kind "event"); another app (a Bot) never
 // sees them, and is told a member's change as an internal event in their place (memberEvent).
 func (s *Service) own(c Caller) bool {
-	if person(c.App) || c.Self != nil {
-		return true
-	}
-	p, ok := s.b.(Peers)
-	return ok && p.Peer(c.App)
+	return s.person(c.App) || c.Self != nil || s.peer(c.App)
 }
 
 // samePlatform: what Satori-Platform says names app.
@@ -549,9 +554,12 @@ func samePlatform(p, app string) bool { return p == app || p == Platform }
 // Iridium decides, as a platform does (kumo, 2026-12-02; Backend.Logins: the app's name for its
 // one login); its face, a data: URL, only where the login is told whole (READY, login.get, login-*
 // events), not in each event.
-func loginOf(app string, l LoginInfo, sn int64, full bool) Login {
+//
+// Its user's id is the login within its app, as the caller names it (Satori-User-ID, self_id),
+// a person's as a bot's; what it writes is by its whole ID (docs/node.md "身份").
+func (s *Service) loginOf(app string, l LoginInfo, sn int64, full bool) Login {
 	u := &User{ID: l.ID, Name: l.Name}
-	if !person(app) {
+	if !s.person(app) {
 		u.IsBot = true
 		if l.Shown != "" {
 			u.Name = l.Shown
@@ -581,7 +589,7 @@ func (s *Service) loginGet(_ context.Context, c Caller, _ []byte) (any, error) {
 			l = x
 		}
 	}
-	return loginOf(c.App, l, sn, true), nil
+	return s.loginOf(c.App, l, sn, true), nil
 }
 
 func (s *Service) userGet(_ context.Context, c Caller, body []byte) (any, error) {
@@ -598,7 +606,7 @@ func (s *Service) userGet(_ context.Context, c Caller, body []byte) (any, error)
 		return u, nil
 	}
 	// An agent as a channel's member: its session, if c sees it.
-	if id, ok := store.SessionOfMember(req.UserID); ok {
+	if id, ok := s.sessionOf(req.UserID); ok {
 		if _, err := s.channel(c, id); err != nil && !s.seesUser(c, req.UserID) {
 			return nil, refuse(http.StatusUnprocessableEntity, "no_such_user", "no user "+req.UserID)
 		}
@@ -608,8 +616,8 @@ func (s *Service) userGet(_ context.Context, c Caller, body []byte) (any, error)
 		return nil, refuse(http.StatusUnprocessableEntity, "no_such_user", "no user "+req.UserID)
 	}
 	for _, l := range s.b.Logins(c.App) {
-		if l.ID == req.UserID {
-			return User{ID: l.ID, Name: l.Name}, nil
+		if l.ID == req.UserID || s.loginID(c.App, l.ID) == req.UserID {
+			return User{ID: s.loginID(c.App, l.ID), Name: l.Name}, nil
 		}
 	}
 	if u, ok := s.b.User(req.UserID); ok {

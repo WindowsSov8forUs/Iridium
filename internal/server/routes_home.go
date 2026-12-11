@@ -6,7 +6,6 @@ import (
 	"slices"
 
 	"github.com/kumoSleeping/iridium/internal/api"
-	"github.com/kumoSleeping/iridium/internal/gate"
 	"github.com/kumoSleeping/iridium/internal/store"
 )
 
@@ -51,14 +50,14 @@ func (s *Server) home(w http.ResponseWriter, r *http.Request) {
 	out.Online = []api.HomeLogin{}
 	var on []api.Login
 	for _, l := range all.Logins {
-		if l.Online && (l.ApprovedAt != 0 || l.App == gate.WebApp) {
+		if l.Online && (l.ApprovedAt != 0 || l.App == s.self) {
 			out.LoginsOnline++
 			on = append(on, l)
 		}
 	}
 	slices.SortStableFunc(on, func(a, b api.Login) int { return cmp.Compare(b.LastSeenAt, a.LastSeenAt) })
 	for _, l := range on[:min(len(on), api.HomeOnlineMax)] {
-		out.Online = append(out.Online, api.HomeLogin{ID: l.App + "/" + l.ID, Name: l.Name, Avatar: l.Avatar})
+		out.Online = append(out.Online, api.HomeLogin{ID: s.loginID(l.App, l.ID), Name: l.Name, Avatar: l.Avatar})
 	}
 	reply(w, http.StatusOK, out)
 }

@@ -15,7 +15,6 @@ import (
 	"time"
 
 	"github.com/kumoSleeping/iridium/internal/api"
-	"github.com/kumoSleeping/iridium/internal/channel"
 	"github.com/kumoSleeping/iridium/internal/gate"
 	serverlink "github.com/kumoSleeping/iridium/internal/link"
 	"github.com/kumoSleeping/iridium/internal/route"
@@ -46,7 +45,7 @@ func (w *accessWorld) get(k byte, path string, out any) int {
 }
 
 func (w *accessWorld) guestCaller() caller {
-	return caller{Identity: gate.Identity{App: gate.WebApp, Login: w.guest, Name: "guest"}}
+	return caller{Identity: w.l.s.webWho(w.guest, "guest")}
 }
 
 // One not a guest sets a login's 访客模式 and a guest's folder groups, each one there; of the
@@ -57,7 +56,11 @@ func TestGuestRoute(t *testing.T) {
 	t.Parallel()
 	w := newAccessWorld(t)
 	l := w.l
-	path := "/v1/internal/apps/ir_web/logins/" + w.guest + "/guest"
+	path := "/v1/internal/apps/" + w.l.s.self + "/logins/" + w.guest + "/guest"
+	// The app of a person's route is this node: ir_web, or any other, is no app here.
+	for _, app := range []string{"ir_web", w.bot.App.ID} {
+		l.want(422, "socket", "PUT", "/v1/internal/apps/"+app+"/logins/"+w.guest+"/guest", api.SetGuest{Guest: false}, nil)
+	}
 	g, err := l.s.st.CreateWorkspace("gb", l.work+"/gb")
 	if err != nil {
 		t.Fatal(err)
@@ -108,7 +111,7 @@ func TestGuestRoute(t *testing.T) {
 	l.want(400, "socket", "PUT", path, api.SetGuest{Guest: true, Channels: []string{w.a}}, nil)
 	l.want(200, "socket", "PUT", path, api.SetGuest{Guest: true, Guilds: []int64{g}}, nil)
 	// No login makes itself a guest, the last not one or not.
-	self := "/v1/internal/apps/ir_web/logins/" + w.kumo + "/guest"
+	self := "/v1/internal/apps/" + w.l.s.self + "/logins/" + w.kumo + "/guest"
 	b, _ := json.Marshal(api.SetGuest{Guest: true})
 	if code, raw := w.do('T', "PUT", "/v1"+strings.TrimPrefix(self, "/v1"), b, ""); code != 409 {
 		t.Fatalf("the last login not a guest made itself guest: %d %s", code, raw)
@@ -146,14 +149,14 @@ func TestInviteAsGuest(t *testing.T) {
 		t.Fatal(err)
 	}
 	l.s.joined(webapp.Joined{Endpoint: info, Perms: slot})
-	if lt := l.s.loginAccessOf(info.ID); lt.nonGuest || len(lt.channels) != 0 || len(lt.guilds) != 1 || lt.guilds[0] != g || !l.s.entersHere(caller{Identity: gate.Identity{App: gate.WebApp, Login: info.ID}}, w.a) {
+	if lt := l.s.loginAccessOf(info.ID); lt.nonGuest || len(lt.channels) != 0 || len(lt.guilds) != 1 || lt.guilds[0] != g || !l.s.entersHere(caller{Identity: l.s.webWho(info.ID, "")}, w.a) {
 		t.Fatalf("the invite's 访客模式 and folder groups: %s %+v", slot, lt)
 	}
 	// An agent's (of a non-guest's turn: a guest's invites none), as it is called in A.
 	if code := l.do("agent-in:"+w.helperA, "POST", "/v1/internal/invites", api.NewInvite{Name: "nope"}, nil); code != 403 {
 		t.Fatalf("an agent of a guest's turn asks for an invite: %d", code)
 	}
-	l.s.noteOrigin(caller{Identity: gate.Identity{App: gate.WebApp, Login: w.kumo, Name: "kumo"}}, w.helperA, "")
+	l.s.noteOrigin(caller{Identity: l.s.webWho(w.kumo, "kumo")}, w.helperA, "")
 	l.s.route.Add(route.Call{Session: w.helperA, Channel: w.a, Seq: 1})
 	var p api.Pending
 	l.want(202, "agent-in:"+w.helperA, "POST", "/v1/internal/invites", api.NewInvite{Name: "pal"}, &p)
@@ -314,7 +317,7 @@ func TestPublicByAgents(t *testing.T) {
 	in := "agent-in:" + w.helperA
 	changes := []struct{ method, path string }{{"POST", "/v1/internal/public/flow"}, {"POST", "/v1/internal/public/flow/answer"}, {"POST", "/v1/internal/public/flow/retry"}, {"DELETE", "/v1/internal/public"}, {"PUT", "/v1/internal/public"}, {"POST", "/v1/internal/public/tunnel"}, {"POST", "/v1/internal/public/local"}}
 	for _, who := range []string{w.guest, w.kumo} {
-		l.s.noteOrigin(caller{Identity: gate.Identity{App: gate.WebApp, Login: who}}, w.helperA, "")
+		l.s.noteOrigin(caller{Identity: l.s.webWho(who, "")}, w.helperA, "")
 		nonGuest := who == w.kumo
 		code := l.do(in, "GET", "/v1/internal/public", nil, nil)
 		if nonGuest && code != 200 || !nonGuest && code != 403 {
@@ -337,7 +340,7 @@ func TestSharedAppsSingleScan(t *testing.T) {
 	if err := s.ch.Create(store.Channel{ID: room}); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.ch.SetPeople(room, []string{channel.PersonMember("catalog", "reader")}); err != nil {
+	if err := s.ch.SetPeople(room, []string{s.loginID("catalog", "reader")}); err != nil {
 		t.Fatal(err)
 	}
 	group, err := s.st.CreateWorkspace("shared", work)
@@ -380,8 +383,8 @@ func TestSharedAppsSingleScan(t *testing.T) {
 		who  gate.Identity
 		apps []api.App
 	}{
-		{gate.Identity{App: "peer"}, []api.App{host, peer, computer, catalog}},
-		{guest.Identity(), []api.App{host, computer, catalog}},
+		{s.identity("peer", "", ""), []api.App{host, peer, computer, catalog}},
+		{s.gate().IdentityOf(guest), []api.App{host, computer, catalog}},
 	} {
 		want := api.Apps{Apps: tc.apps, Logins: []api.Login{reader}, Invites: []api.PendingInvite{}}
 		scans.Store(0)
@@ -406,8 +409,8 @@ func TestGuestLists(t *testing.T) {
 		t.Fatal(err)
 	}
 	l.s.joined(webapp.Joined{Endpoint: other, Perms: []byte(`{"guest":true}`)}) // in none
-	// A's people by name: not every login of ir_web.
-	l.want(200, "socket", "PUT", "/v1/internal/channels/"+w.a+"/people", api.People{People: []string{"ir_web/" + w.kumo, "ir_web/" + w.guest, "local/local"}}, nil)
+	// A's people by name: not every login of this node.
+	l.want(200, "socket", "PUT", "/v1/internal/channels/"+w.a+"/people", api.People{People: []string{w.l.s.personID(w.kumo), w.l.s.personID(w.guest)}}, nil)
 	var page satori.List[satori.Channel]
 	w.sat('B', "channel.list", map[string]any{"_data": map[string]any{"all": true}}, &page)
 	page.Data = slices.DeleteFunc(page.Data, func(c satori.Channel) bool { return c.Type != satori.ChannelText })
@@ -422,17 +425,17 @@ func TestGuestLists(t *testing.T) {
 	var ms satori.List[satori.GuildMember]
 	w.sat('B', "guild.member.list", map[string]any{"_data": map[string]any{"channel_id": w.a}}, &ms)
 	for _, m := range ms.Data {
-		if m.User != nil && m.User.ID == other.ID {
+		if m.User != nil && m.User.ID == w.l.s.personID(other.ID) {
 			t.Errorf("a login sharing no channel listed: %+v", m)
 		}
 	}
-	if code := w.sat('B', "user.get", map[string]any{"user_id": other.ID}, nil); code != 422 {
+	if code := w.sat('B', "user.get", map[string]any{"user_id": w.l.s.personID(other.ID)}, nil); code != 422 {
 		t.Errorf("user.get of one sharing no channel: %d", code)
 	}
-	if code := w.sat('B', "user.get", map[string]any{"user_id": w.kumo}, nil); code != 200 {
+	if code := w.sat('B', "user.get", map[string]any{"user_id": w.l.s.personID(w.kumo)}, nil); code != 200 {
 		t.Errorf("user.get of one sharing A: %d", code)
 	}
-	if code := w.get('B', "/v1/internal/members/"+other.ID, nil); code != 422 {
+	if code := w.get('B', "/v1/internal/members/"+w.l.s.personID(other.ID), nil); code != 422 {
 		t.Errorf("the card of one sharing no channel: %d", code)
 	}
 	// Every computer whole, another person's too, and whose it is (kumo #4726).
@@ -507,9 +510,9 @@ func TestGuestStream(t *testing.T) {
 		if code := w.sat('H', "message.create", map[string]any{"channel_id": ch, "content": "one"}, nil); code != 200 {
 			t.Fatalf("said: %d", code)
 		}
-		s.st.SetChannelRead(ch, channel.PersonMember(gate.WebApp, w.guest), "guest", 1)
+		s.st.SetChannelRead(ch, s.loginID(s.self, w.guest), "guest", 1)
 	}
-	s.st.SetChannelRead(w.b, channel.PersonMember(gate.WebApp, w.kumo), "kumo", 1)
+	s.st.SetChannelRead(w.b, s.loginID(s.self, w.kumo), "kumo", 1)
 	s.unreadChanged()
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -597,7 +600,7 @@ func TestGuestEvents(t *testing.T) {
 	t.Parallel()
 	w := newAccessWorld(t)
 	l := w.l
-	ws := l.satoriDial(http.Header{"Authorization": {"Bearer " + w.webTok}, HeaderLogin: {w.guest}, satori.HeaderPlatform: {gate.WebApp}})
+	ws := l.satoriDial(http.Header{"Authorization": {"Bearer " + w.webTok}, HeaderLogin: {w.guest}, satori.HeaderPlatform: {w.l.s.self}})
 	ws.send(satori.OpIdentify, satori.Identify{})
 	var ready satori.Ready
 	if op, err := ws.read(&ready); op != satori.OpReady || err != nil {
@@ -653,33 +656,36 @@ func TestPeopleAndEntry(t *testing.T) {
 		l.want(200, "socket", "PUT", "/v1/internal/channels/"+ch+"/people", api.People{People: p}, nil)
 	}
 	enters := func(ch string) bool { return slices.Contains(l.s.loginAccessOf(w.guest).channels, ch) }
-	guest, kumo := "ir_web/"+w.guest, "ir_web/"+w.kumo
+	guest, kumo := w.l.s.personID(w.guest), w.l.s.personID(w.kumo)
 	// People → entry.
-	people(d, kumo, "local/local")
-	people(d, kumo, "ir_web/*", "local/local")
+	people(d, kumo)
+	people(d, kumo, w.l.s.self+"/*")
 	if enters(d) {
 		t.Fatal("all of ir_web named: an entry")
 	}
-	people(d, kumo, guest, "local/local")
+	people(d, kumo, guest)
 	if !enters(d) {
 		t.Fatal("named by one not a guest: no entry")
 	}
 	if code := w.get('B', "/v1/internal/sessions/"+d, nil); code != 200 {
 		t.Fatalf("its new channel: %d", code)
 	}
-	people(d, kumo, "local/local")
+	people(d, kumo)
 	if enters(d) {
 		t.Fatal("its name taken out: still an entry")
 	}
-	people(d, kumo, w.kumo+"/x", "local/local") // no login of ir_web's own name: nothing
+	people(d, kumo, w.kumo+"/x") // of no node here: no one, nothing
+	if enters(d) {
+		t.Fatal("one of no node here: an entry")
+	}
 	// A login not a guest named: no entry.
-	people(d, kumo, guest, "local/local")
-	l.want(200, "socket", "PUT", "/v1/internal/apps/ir_web/logins/"+w.guest+"/guest", api.SetGuest{Guest: false}, nil)
+	people(d, kumo, guest)
+	l.want(200, "socket", "PUT", "/v1/internal/apps/"+w.l.s.self+"/logins/"+w.guest+"/guest", api.SetGuest{Guest: false}, nil)
 	if len(l.s.loginAccessOf(w.guest).channels) != 0 || !slices.Contains(l.s.ch.People(d), guest) {
 		t.Fatal("made not a guest: no entries, its name where it was")
 	}
 	// Entry → people.
-	people(d, kumo, "local/local")
+	people(d, kumo)
 	// Given A and D by themselves (an agent's invite, or before folder groups: joined).
 	if _, err := l.s.setGuest(w.guest, true, nil, []string{w.a, d}, true); err != nil {
 		t.Fatal(err)
@@ -690,13 +696,13 @@ func TestPeopleAndEntry(t *testing.T) {
 	if slices.Contains(l.s.ch.People(w.a), guest) {
 		t.Fatalf("given A, which takes all of ir_web in: named all the same: %v", l.s.ch.People(w.a))
 	}
-	l.want(200, "socket", "PUT", "/v1/internal/apps/ir_web/logins/"+w.guest+"/guest", api.SetGuest{Guest: true, Channels: []string{w.a}}, nil)
+	l.want(200, "socket", "PUT", "/v1/internal/apps/"+w.l.s.self+"/logins/"+w.guest+"/guest", api.SetGuest{Guest: true, Channels: []string{w.a}}, nil)
 	if slices.Contains(l.s.ch.People(d), guest) || !slices.Contains(l.s.ch.People(d), kumo) {
 		t.Fatalf("D taken away: %v", l.s.ch.People(d))
 	}
 	// The only one named, taken away: the host stays, not everyone.
 	people(d, guest)
-	l.want(200, "socket", "PUT", "/v1/internal/apps/ir_web/logins/"+w.guest+"/guest", api.SetGuest{Guest: true, Channels: []string{w.a}}, nil)
+	l.want(200, "socket", "PUT", "/v1/internal/apps/"+w.l.s.self+"/logins/"+w.guest+"/guest", api.SetGuest{Guest: true, Channels: []string{w.a}}, nil)
 	if got := l.s.ch.People(d); slices.Contains(got, "*") || len(got) == 0 {
 		t.Fatalf("left with: %v", got)
 	}
@@ -790,11 +796,11 @@ func TestFolderGrants(t *testing.T) {
 	if !sees(e) || !listed(e) || !s.guestIn(e) {
 		t.Fatal("E, put in A's group: not seen")
 	}
-	l.want(200, "socket", "PUT", "/v1/internal/channels/"+e+"/people", api.People{People: []string{"ir_web/" + w.kumo, "local/local"}}, nil)
+	l.want(200, "socket", "PUT", "/v1/internal/channels/"+e+"/people", api.People{People: []string{s.personID(w.kumo)}}, nil)
 	if code := w.sat('B', "message.create", map[string]any{"channel_id": e, "content": "hi"}, nil); code != 200 {
 		t.Fatalf("spoken in E: %d", code)
 	}
-	if s.inChannel(c, e) != nil || slices.Contains(s.ch.People(e), "ir_web/"+w.guest) {
+	if s.inChannel(c, e) != nil || slices.Contains(s.ch.People(e), s.personID(w.guest)) {
 		t.Fatal("one of E's people by its group, worked out: not, or written in")
 	}
 	// An agent's own session in the group: not listed, nor seen as a channel (s.seenBy); what a
@@ -870,5 +876,32 @@ func TestAppLoginsAnswerApart(t *testing.T) {
 	}
 	if err := l.s.mayAnswerAsGuest(side, w.helperA, q.RequestID); err == nil || l.s.answersIn(side, w.helperA) {
 		t.Fatal("another login of the app answers it")
+	}
+}
+
+func TestComputerDenialRespectsOwnerVisibility(t *testing.T) {
+	t.Parallel()
+	w := newAccessWorld(t)
+	w.l.want(200, "socket", "PUT", "/v1/internal/channels/"+w.a+"/people", api.People{People: []string{w.l.s.personID(w.kumo)}}, nil)
+	s, pc := w.l.s, w.pc.App.ID
+	private, err := s.gate().CreateWebLogin("hidden")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, owner := range []string{w.kumo, private.ID} {
+		if _, err := s.gate().SetOwner(pc, owner); err != nil {
+			t.Fatal(err)
+		}
+		body, _ := json.Marshal(api.TermRun{Computer: pc, Line: "true"})
+		code, raw := w.do('B', "POST", "/v1/internal/terms/run", body, "")
+		if code != 403 || !strings.Contains(raw, "share") || strings.Contains(raw, private.Name) || strings.Contains(raw, private.ID) {
+			t.Fatalf("denial for owner %s: %d %s", owner, code, raw)
+		}
+		if owner == w.kumo && !strings.Contains(raw, "kumo") {
+			t.Fatalf("missing visible owner: %s", raw)
+		}
+	}
+	if err := s.usesComputer(caller{Identity: s.noOne(), agent: true}, pc); err == nil || !strings.Contains(err.Error(), "no one's") || strings.Contains(err.Error(), unknownOrigin) {
+		t.Fatalf("unknown turn: %v", err)
 	}
 }

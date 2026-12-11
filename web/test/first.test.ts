@@ -1,7 +1,7 @@
 // A channel's first screen (src/chats.ts firstScreen): one answer, put where the page reads each
 // part, so its parts are not asked for again.
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { queryClient, speakAs } from "../src/api/client";
+import { knowMe, queryClient } from "../src/api/client";
 import { heldLog } from "../src/chat/channel/log";
 import { resetSpans, spanBlocks } from "../src/chat/spans";
 import { chatOf, firstScreen, fresh, freshState, isWhole, stateAhead } from "../src/chats";
@@ -13,7 +13,7 @@ let asked: string[] = [];
 let answer: (url: string) => unknown;
 beforeEach(() => {
   asked = [];
-  speakAs("ir_web", "a");
+  knowMe({ id: "home/a", app: "home", login: "a" });
   vi.stubGlobal("fetch", async (url: string) => {
     asked.push(url);
     const body = answer(url);
@@ -28,9 +28,9 @@ afterEach(() => {
 test("one answer brings the state, members, reads, channel log and agent states; nothing is asked twice", async () => {
   answer = () => ({
     session: state("s1"),
-    members: { channel: "s1", multi: true, joined: true, members: [{ member: "agent:s1", session: "s1", on: [{ message: { from: ["*"] } }] }, { member: "agent:s2", session: "s2", on: [] }] },
+    members: { channel: "s1", multi: true, joined: true, members: [{ member: "home/agent:s1", session: "s1", on: [{ message: { from: ["*"] } }] }, { member: "home/agent:s2", session: "s2", on: [] }] },
     reads: { channel: "s1", end: 2, readers: [] },
-    log: { data: [{ id: "1", content: "hello", created_at: 100, user: { id: "ir_web/a", name: "a" } }, { id: "2", content: "done", created_at: 300, user: { id: "agent:s2", name: "b" }, _data: { session: "s2", from: 4, to: 8 } }], _data: { start: 1, end: 2, more: false } },
+    log: { data: [{ id: "1", content: "hello", created_at: 100, user: { id: "home/a", name: "a" } }, { id: "2", content: "done", created_at: 300, user: { id: "home/agent:s2", name: "b" }, _data: { session: "s2", from: 4, to: 8 } }], _data: { start: 1, end: 2, more: false } },
     sessions: { s2: state("s2") },
     work: [{ session: "s2", from: 4, to: 8, data: [block("5.0", "thinking", "hm", 250)] }],
   });

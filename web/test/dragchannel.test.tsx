@@ -7,7 +7,7 @@ import { QueryClientProvider } from "@tanstack/react-query";
 import { act, createRef } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
-import { api, queryClient, speakAs } from "../src/api/client";
+import { api, queryClient, knowMe } from "../src/api/client";
 import type { App, Session, SessionState, Workspace } from "../src/api/types.gen";
 import { Composer, type ComposerHandle } from "../src/chat/composer";
 import { mentionOf } from "../src/chat/mention";
@@ -43,12 +43,12 @@ afterEach(() => {
 });
 
 beforeEach(() => {
-  speakAs("ir_web", "k1");
+  knowMe({ id: "home/k1", app: "home", login: "k1" });
   vi.spyOn(api, "favorites").mockResolvedValue({ channels: [] });
   vi.spyOn(api, "apps").mockResolvedValue({ apps: [BEE_APP], logins: [], invites: [] });
   vi.spyOn(api, "workspaces").mockResolvedValue([]);
   vi.spyOn(api, "settings").mockResolvedValue({} as never);
-  queryClient.setQueryData(["me"], { id: "me", app: "ir_web", login: "me", local: true });
+  queryClient.setQueryData(["me"], { id: "me", app: "home", login: "me", local: true });
   queryClient.setQueryData(["apps"], { apps: [BEE_APP], logins: [], invites: [] });
   queryClient.setQueryData(nodeRowsQ.queryKey, BEE);
   setCarried("list", [ACCESS, OTHER]);

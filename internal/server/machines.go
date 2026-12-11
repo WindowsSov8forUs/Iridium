@@ -133,9 +133,7 @@ func (s *Server) machineSeen(id string) {
 // (desktop.prog).
 const desktopProgram = "ir-app "
 
-// ownByApp makes computer id, the desktop app's on machine, the login that app is logged in as
-// (webapp.Web.AppOn), whoever allowed its pairing: a computer belongs to a person, not a guest or
-// guest (kumo, 2026-12-02). With none logged in there, it stays whose it was.
+// ownByApp follows the desktop login until someone explicitly assigns or clears the owner.
 func (s *Server) ownByApp(id, machine string) bool {
 	w := s.web()
 	if w == nil || machine == "" {
@@ -145,19 +143,19 @@ func (s *Server) ownByApp(id, machine string) bool {
 	if login == "" {
 		return false
 	}
-	if info, ok := s.gate().Endpoint(id); !ok || info.Owner == login {
-		return false
-	}
-	if _, err := s.gate().SetOwner(id, login); err != nil {
+	_, changed, err := s.gate().SetAutoOwner(id, login)
+	if err != nil {
 		s.logf("server: %s's owner, the desktop app's login %s: %v", id, login, err)
 		return false
 	}
-	s.logf("server: %s is %s's, the login its desktop app is on", id, login)
-	return true
+	if changed {
+		s.logf("server: %s is %s's, the login its desktop app is on", id, login)
+	}
+	return changed
 }
 
 // appLoggedIn: the desktop app on machine logged in as login (webapp.Config.OnAppDevice): the
-// computer it joined as already is that login's.
+// computer it joined earlier can now follow that login.
 func (s *Server) appLoggedIn(login, machine string) {
 	if s.st == nil {
 		return
@@ -234,6 +232,8 @@ func staleExecutor(program, host string) string {
 	if !ok || (name != "iridium" && name != "ir-app" && name != "ir-computer") {
 		return ""
 	}
+	// The hello carries only the remote version. Without its base we cannot
+	// label a hash beta stale; the executor checks the host against its own base.
 	if !version.IsRelease(host) || !version.IsTagged(v) || !update.Newer(host, v) {
 		return ""
 	}
@@ -289,6 +289,7 @@ func (s *Server) isComputer(info gate.EndpointInfo) bool {
 }
 
 func (s *Server) machineRoutes(mux *http.ServeMux) {
+	mux.HandleFunc("PUT /v1/internal/apps/{id}/users", s.approverOr(s.owns("id"), s.putComputerUsers))
 	mux.HandleFunc("PUT /v1/internal/apps/{id}/owner", s.approverOr(s.owns("id"), s.putOwner))
 	mux.HandleFunc("POST /v1/internal/computers/{id}/grant", s.approverOr(s.owns("id"), s.postGrant))
 	mux.HandleFunc("PUT /v1/internal/computers/local/{agent}/config", s.approver(s.putAgentConfig)) // local: api.HostID
@@ -312,13 +313,13 @@ func (s *Server) putOwner(w http.ResponseWriter, r *http.Request) {
 	case req.Clear:
 	case req.Login != "":
 		for _, e := range s.gate().Access().Endpoints {
-			if e.Kind == gate.KindPanel && (e.ID == req.Login || strings.EqualFold(e.Name, req.Login)) {
+			if e.Kind == gate.KindPanel && (e.ID == req.Login || s.personID(e.ID) == req.Login || strings.EqualFold(e.Name, req.Login)) {
 				login = e.ID
 				break
 			}
 		}
 		if login == "" {
-			refuse(w, http.StatusUnprocessableEntity, "no_such_login", "no such login of ir_web")
+			refuse(w, http.StatusUnprocessableEntity, "no_such_login", "no such person: "+req.Login)
 			return
 		}
 		// One who keeps its own computer only (ownComputer) gives it to nobody else.
@@ -327,16 +328,35 @@ func (s *Server) putOwner(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	case c.Web():
-		login = c.ID()
+		login = c.Login
 	default:
 		refuse(w, http.StatusUnprocessableEntity, "no_login", "name the login it is (login), or clear")
 		return
 	}
-	if _, err := s.gate().SetOwner(info.ID, login); err != nil {
+	if _, err := s.gate().SetManualOwner(info.ID, login); err != nil {
 		s.gateDone(w, err)
 		return
 	}
 	s.logf("server: %s made %s's owner %q", callerOf(r).Name, info.Name, login)
 	s.terminalsChanged()
 	reply(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+// putComputerUsers is PUT /v1/internal/apps/{id}/users: whom computer app {id} is shared with
+// (api.SetComputerUsers), by its owner or one who manages.
+func (s *Server) putComputerUsers(w http.ResponseWriter, r *http.Request) {
+	info, ok := s.computerInfo(r.PathValue("id"))
+	if !ok {
+		refuse(w, http.StatusUnprocessableEntity, "no_such_computer", "no such computer")
+		return
+	}
+	var req api.SetComputerUsers
+	if !readJSON(w, r, &req) {
+		return
+	}
+	err := s.gate().SetComputerUsers(info.ID, info.Owner, req.Users)
+	if err == nil {
+		s.terminalsChanged()
+	}
+	s.gateDone(w, err)
 }

@@ -2,23 +2,25 @@
 // 2026-12-08, docs/node.md "目标"): an agent or a person of another Iridium linked here, a session
 // that Iridium runs, its channels and groups. No "Link" in words: pointed at, the node's name; a
 // card, a line 节点：<name>. The node's face, none given its name's first letter on a disc of its
-// colour (PeerFace; kumo, 2026-12-08: not Iridium's mark); not connected, greyed. One badge (NodeBadge), one lookup (useNode, of node.ts nodeOf).
+// colour (PeerFace; kumo, 2026-12-08: not Iridium's mark); not connected, greyed. One badge (NodeBadge), one lookup (useNode: a row's node, node.ts nodeOf;
+// an ID's, who.ts).
 import type { ReactNode } from "react";
 import { useApps } from "./data";
 import { t } from "./i18n";
 import { badgeSize, nodeIn, nodeOf, type NodeInfo, type Placed } from "./node";
 import { useListRow, useSession } from "./store";
 import { cn, PeerFace, Tip } from "./ui";
-import { localSession } from "./who";
+import { localSession, who } from "./who";
 
-/** The node x is on (node.ts nodeOf), an agent's of this Iridium (who.ts) by its session's row (a
- *  session a node runs for this one); undefined: this Iridium. */
+/** The node x is on: a row's own word (node.ts nodeOf), else its ID's node (who.ts), an agent's of
+ *  this Iridium by its session's row (a session a node runs for this one); undefined: this
+ *  Iridium. */
 export function useNode(x: Placed): NodeInfo | undefined {
   const apps = useApps().data?.apps;
-  const agent = localSession(typeof x === "string" ? x : x && { member: x.member, node: x.node, _data: x._data }, apps);
+  const agent = localSession(x);
   const st = useSession(agent ?? null);
   const row = useListRow(agent);
-  const id = nodeOf(x, apps) || st?.node || row?.node;
+  const id = nodeOf(x) || who(x).node || st?.node || row?.node;
   return id ? nodeIn(id, apps) : undefined;
 }
 
@@ -60,11 +62,20 @@ export function NodeOn({ of, size }: { of: Placed; size: number }) {
   return node ? <NodeBadge node={node} size={badgeSize(size)} /> : null;
 }
 
-/** A card's line saying the node: 节点：otae. Nothing for this Iridium's. */
+/** A card's line saying the node: 节点：otae, and · 对方版本过旧 while it is refused as of another
+ *  version (docs/link.md "版本"). Nothing for this Iridium's. */
 export function NodeLine({ node }: { node?: NodeInfo }) {
   if (!node) return null;
-  return <span className="mt-1 truncate text-xs leading-5 text-ink-3">{t("node.field", { name: node.name })}</span>;
+  return (
+    <span className="mt-1 truncate text-xs leading-5 text-ink-3">
+      {t("node.field", { name: node.name })}
+      {node.old && <span className="text-err">{` · ${oldText(node.old)}`}</span>}
+    </span>
+  );
 }
+
+/** A node's connection refused as of another version (NodeInfo.old), in a word. */
+export const oldText = (old: string) => t(old === "here" ? "link.oldHere" : "link.oldPeer");
 
 /** A group's mark (its folder) with its node's badge, of a group of another Iridium's. */
 export function NodeGroupMark({ node, children }: { node?: NodeInfo; children: ReactNode }) {

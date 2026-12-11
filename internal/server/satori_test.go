@@ -17,6 +17,7 @@ import (
 	"github.com/kumoSleeping/iridium/internal/api"
 	"github.com/kumoSleeping/iridium/internal/config"
 	"github.com/kumoSleeping/iridium/internal/discover"
+	"github.com/kumoSleeping/iridium/internal/ident"
 	"github.com/kumoSleeping/iridium/internal/satori"
 )
 
@@ -145,7 +146,7 @@ func TestSatori(t *testing.T) {
 	}
 	hreq, _ = http.NewRequest("POST", l.base+"/v1/login.get", strings.NewReader("{}"))
 	hreq.Header.Set("Content-Type", "application/json")
-	hreq.Header.Set(satori.HeaderPlatform, api.WebApp)
+	hreq.Header.Set(satori.HeaderPlatform, l.s.self)
 	hreq.Header.Set(satori.HeaderUser, l.s.meID())
 	if resp, err := l.web.Do(hreq); err != nil || resp.StatusCode != 200 {
 		t.Errorf("the host as its person: %v %v", resp, err)
@@ -169,7 +170,7 @@ func TestSatori(t *testing.T) {
 	}
 
 	// The app one of its people: an app hears the channels it is in (kumo, 2026-12-02).
-	created := l.create(200, "socket", api.NewSession{Agent: "claude", Cwd: atHost(l.work), Members: &api.ChannelSetup{People: []string{"ir_web/*", "local/*", app.App.ID + "/*"}, On: onFrom("*")}})
+	created := l.create(200, "socket", api.NewSession{Agent: "claude", Cwd: atHost(l.work), Members: &api.ChannelSetup{People: []string{l.s.self + "/*", l.s.appMember(app.App.ID)}, On: onFrom("*")}})
 	id := created
 	if code, e := l.satoriCall(app, "alice", "channel.get", map[string]string{"channel_id": "nope"}, nil); code != 422 || e.Code != "no_such_session" {
 		t.Errorf("no session: %d %+v", code, e)
@@ -212,7 +213,7 @@ func TestSatori(t *testing.T) {
 	// The reply is its agent's, a session of its own: what it was given, the words under their
 	// number.
 	agent := l.agentOf(id)
-	if !regexp.MustCompile(`^ok: #\d+: hello &amp; bye$`).MatchString(reply.Message.Content) || reply.Channel.ID != id || reply.Login.User.ID != "alice" || reply.User.ID != "agent:"+agent || reply.XData.Origin != app.App.ID {
+	if !regexp.MustCompile(`^ok: #\d+: hello &amp; bye$`).MatchString(reply.Message.Content) || reply.Channel.ID != id || reply.Login.User.ID != "alice" || reply.User.ID != ident.AgentOf(l.s.self, agent) || reply.XData.Origin != l.s.loginID(app.App.ID, "alice") {
 		t.Fatalf("the reply: %+v %+v %+v %+v %+v", reply, reply.Message, reply.Channel, reply.User, reply.XData)
 	}
 	if strings.HasPrefix(reply.Message.ID, "live:") {

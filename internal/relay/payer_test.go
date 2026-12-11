@@ -31,7 +31,7 @@ func TestIridiumTurnsPaidByPerson(t *testing.T) {
 	g.say("c1", "kumo", channel.KindUser, "hi")
 	g.say("c1", "mapo", channel.KindUser, "make it")
 	seq := g.say("c1", api.SystemID, channel.KindEvent, "kumo 邀请了 a")
-	kumo := gate.Identity{App: gate.WebApp, Login: "kumo"}
+	kumo := web("kumo")
 	greet := func(origin *gate.Identity) session.Call {
 		t.Helper()
 		n := len(g.ss.given("a"))
@@ -45,16 +45,16 @@ func TestIridiumTurnsPaidByPerson(t *testing.T) {
 		return got[n].call
 	}
 	// The greeting of an agent kumo invited, given mapo's words it had not seen: mapo's.
-	if c := greet(&kumo); c.Who != "mapo" || c.From != api.SystemID {
+	if c := greet(&kumo); c.Who != "n1/mapo" || c.From != api.SystemID {
 		t.Errorf("greeting with a person's words: %+v", c)
 	}
 	// Nothing unseen: the one who invited it.
-	if c := greet(&kumo); c.Who != "kumo" {
+	if c := greet(&kumo); c.Who != "n1/kumo" {
 		t.Errorf("greeting with none: %+v", c)
 	}
 	// A cron's wake-up, none unseen and no one it is for: its opener, else Iridium's own.
-	g.h.openers = map[string]gate.Identity{"a": {App: gate.WebApp, Login: "opener"}}
-	if c := greet(nil); c.Who != "opener" {
+	g.h.openers = map[string]gate.Identity{"a": web("opener")}
+	if c := greet(nil); c.Who != "n1/opener" {
 		t.Errorf("a wake-up with none: %+v", c)
 	}
 	g.h.openers = nil

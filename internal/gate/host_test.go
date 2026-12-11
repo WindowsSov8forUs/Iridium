@@ -19,7 +19,7 @@ func TestHostProfile(t *testing.T) {
 		t.Fatal(err)
 	}
 	keep := &hostMem{}
-	g, err := New(Config{Store: st, Host: keep})
+	g, err := New(Config{Self: testSelf, Store: st, Host: keep})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -63,7 +63,7 @@ func TestHostProfile(t *testing.T) {
 		t.Fatalf("served %d", w.Code)
 	}
 	// Loaded again, as it was kept.
-	g2, err := New(Config{Store: st, Host: keep})
+	g2, err := New(Config{Self: testSelf, Store: st, Host: keep})
 	if err != nil {
 		t.Fatal(err)
 	}

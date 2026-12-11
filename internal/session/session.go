@@ -584,7 +584,7 @@ func From(terminal, tag string) string {
 }
 
 // FromDevice is from (From's, FromLogin's, or a terminal alone) with the device it was sent from,
-// a browser of ir_web's (api.Device): kept with the message for the badge on its avatar.
+// a person's browser (api.Device): kept with the message for the badge on its avatar.
 func FromDevice(from, device string) string {
 	if device == "" {
 		return from
@@ -595,7 +595,7 @@ func FromDevice(from, device string) string {
 	return t + fromSep + tag + fromSep + login + fromSep + device
 }
 
-// FromLogin is From for a login of an app (not ir_web's): its message counted to the app, the
+// FromLogin is From for a login of an app (not a person): its message counted to the app, the
 // login kept with it.
 func FromLogin(terminal, login, tag string) string {
 	if login == "" {

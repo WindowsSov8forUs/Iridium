@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"encoding/json"
 	"slices"
-	"strings"
 	"sync"
 	"time"
 
@@ -73,7 +72,7 @@ func askOriginKey(id, request string) string { return "askorigin:" + id + ":" + 
 
 // noOne is the origin of a turn whose is not known, in a channel a guest enters: a guest
 // login with no channels.
-func noOne() gate.Identity { return gate.Identity{App: gate.WebApp, Login: unknownOrigin, Name: "?"} }
+func (s *Server) noOne() gate.Identity { return s.webWho(unknownOrigin, "?") }
 
 // keepOrigin keeps o under key ("" forgets it).
 func (s *Server) keepOrigin(key string, o *gate.Identity) {
@@ -102,7 +101,9 @@ func (s *Server) keptOriginOf(key string) (gate.Identity, bool) {
 	if k.App == gate.HostID { // this machine's own way in, as no one
 		return gate.HostIdentity, true
 	}
-	return gate.Identity{App: k.App, Login: k.Login, Name: k.Name, Local: k.Local}, true
+	o := s.identity(k.App, k.Login, k.Name)
+	o.Local = k.Local
+	return o, true
 }
 
 // originFor is whose an input c gives now is: c's, or for an agent's ir (via: the session it runs
@@ -339,9 +340,9 @@ func (s *Server) farSelf(id string) (gate.Identity, bool) {
 	}
 	app := s.far.Far(id)
 	if info, ok := s.gate().Endpoint(app); ok {
-		return info.Identity(), true
+		return s.gate().IdentityOf(info), true
 	}
-	return gate.Identity{App: app}, true
+	return s.identity(app, "", ""), true
 }
 
 // ownPart: turn t has a part of its agent's own (turnOrigin's self): begun with no input, or by
@@ -376,7 +377,7 @@ func (s *Server) lesser(a, b gate.Identity) gate.Identity {
 	case tb:
 		return a
 	}
-	return noOne()
+	return s.noOne()
 }
 
 // selfBegun is whose a turn session id's agent begins itself is (no input: a background task's
@@ -386,7 +387,7 @@ func (s *Server) lesser(a, b gate.Identity) gate.Identity {
 // host if none). The one rule for it: change it here.
 func (s *Server) selfBegun(id string) (gate.Identity, bool) {
 	if s.st != nil && s.guestAround(id) {
-		return noOne(), true
+		return s.noOne(), true
 	}
 	s.turns.mu.Lock()
 	o, ok := s.turns.last[id]
@@ -401,14 +402,14 @@ func (s *Server) selfBegun(id string) (gate.Identity, bool) {
 	// given it last, as Owner counts it; never this one's host, who opened it for that one.
 	if whose := s.drivenFor(id); whose != "" {
 		login := s.st.LastLogin(id, whose)
-		return gate.Identity{App: whose, Login: login, Name: cmp.Or(s.st.Kept(usageNameKey(api.Sender(whose, login))), login)}, true
+		return s.identity(whose, login, cmp.Or(s.st.Kept(usageNameKey(api.Sender(whose, login))), login)), true
 	}
 	op := s.st.Opener(id)
 	if op == "" || op == gate.HostID {
 		return gate.HostIdentity, op != ""
 	}
 	if info, ok := s.gate().Endpoint(op); ok {
-		return info.Identity(), true
+		return s.gate().IdentityOf(info), true
 	}
 	return gate.Identity{}, false
 }
@@ -425,7 +426,7 @@ func (s *Server) openerOf(id string) (gate.Identity, bool) {
 				return gate.HostIdentity, true
 			}
 			info, ok := s.gate().Endpoint(op)
-			return info.Identity(), ok
+			return s.gate().IdentityOf(info), ok
 		}
 		sp := s.spawnedOf(id)
 		if sp == nil || sp.By == "" || sp.By == id {
@@ -514,13 +515,10 @@ func (s *Server) Owner(id string) (who, via string) {
 		return s.st.Opener(id), "" // counted to who opened it, as before
 	}
 	if !o.Web() && !o.Host() && o.Login != "" {
-		return usageLogin(o.App, o.Login), o.App
+		return s.loginID(o.App, o.Login), s.usageVia(o.App)
 	}
 	return o.ID(), ""
 }
-
-// usageLogin is how usage names a login of an app other than ir_web: "<app>/<login>".
-func usageLogin(app, login string) string { return app + "/" + login }
 
 // farAskOrigin is whose turn here raised ask request of session id, one another Iridium runs for
 // this one: as that one says with the ask (api.Ask.For, its last state), this one's caller it
@@ -541,17 +539,10 @@ func (s *Server) farAskOrigin(id, request string) (gate.Identity, bool) {
 	return gate.Identity{}, false
 }
 
-// whoIdentity is the caller callBy names who (its Who): the host, an app's login
-// ("<app>/<login>"), or a login of ir_web or an app, by its ID.
+// whoIdentity is the caller callBy names who (its Who, an ID): the host, a person, a bot's login.
 func (s *Server) whoIdentity(who string) gate.Identity {
-	if who == gate.HostID {
-		return gate.HostIdentity
+	if id, ok := s.identityOf(who); ok {
+		return id
 	}
-	if app, login, ok := strings.Cut(who, "/"); ok {
-		return gate.Identity{App: app, Login: login}
-	}
-	if info, ok := s.gate().Endpoint(who); ok {
-		return info.Identity()
-	}
-	return gate.Identity{App: gate.WebApp, Login: who}
+	return s.identity(s.self, who, "")
 }

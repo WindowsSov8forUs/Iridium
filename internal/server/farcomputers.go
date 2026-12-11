@@ -39,15 +39,15 @@ func (s *Server) linkOfWhose(whose string) (serverlink.Link, bool) {
 	return serverlink.Link{}, false
 }
 
-// callerNode is the app here of the Iridium link ir is to, and its name here; one it is no app
-// of (it shares nothing back) by the link's name.
+// callerNode is the node ID of the Iridium link ir is to (its app's here), and its name here;
+// one it is no app of (it shares nothing back) by the link's name.
 func (s *Server) callerNode(ir string) (app, name string) {
 	if s.links != nil {
 		if l, ok := s.links.Get(ir); ok {
-			if l.App != "" {
-				return l.App, s.nodeName(l.App)
+			if info, ok := s.gate().Endpoint(l.App); ok && l.App != "" && isNode(info) {
+				return l.App, info.Name
 			}
-			return "", cmp.Or(l.Name, ir)
+			return l.App, cmp.Or(l.Name, ir)
 		}
 	}
 	return "", ir
@@ -68,7 +68,7 @@ func (s *Server) isCallerNode(ir, name, own string) bool {
 
 // callComputers are the places here the call of session id, which another Iridium runs, may use:
 // this Iridium's host, whoever's turn it is ("" no one's: a script's, a subscription's), then
-// the computers who (a login of ir_web's) may use, as a turn here is told them (usable). Told
+// the computers who (a login of this node's) may use, as a turn here is told them (usable). Told
 // with each call given to that session (farCaller), which writes them by this one's own name.
 func (s *Server) callComputers(id, who string) []api.CallComputer {
 	out := []api.CallComputer{{OS: hostOS}}
@@ -76,7 +76,7 @@ func (s *Server) callComputers(id, who string) []api.CallComputer {
 	if !ok || info.Kind != gate.KindPanel {
 		return out
 	}
-	o := info.Identity()
+	o := s.gate().IdentityOf(info)
 	o.Session = id
 	c := caller{Identity: o, agent: true, session: id}
 	if r, far := s.farOf(id); far {
@@ -92,7 +92,7 @@ func (s *Server) usable(c caller) []api.CallComputer {
 	var out []api.CallComputer
 	for cid, m := range s.computers() {
 		info, ok := s.gate().Endpoint(cid)
-		if !ok || !s.isComputer(info) || s.usesComputer(c, cid) != nil {
+		if !ok || !s.isComputer(info) || !mayUseComputer(c, info) {
 			continue
 		}
 		out = append(out, api.CallComputer{Name: cmp.Or(info.Name, cid), OS: m.OS, Offline: !m.Online})
@@ -122,7 +122,7 @@ func (s *Server) callerComputers(ctx context.Context, c caller, ir string) (node
 				out[0].OS = a.Computer.OS
 			}
 		case a.Web || a.Computer == nil:
-		case a.Owner != nil && a.Owner.ID == who.Login:
+		case a.Owner != nil && (a.Owner.ID == who.Login || slices.Contains(a.Users, who.Login)):
 			out = append(out, api.CallComputer{Name: cmp.Or(a.Name, a.ID), OS: a.Computer.OS, Offline: !a.Online})
 		}
 	}
@@ -201,11 +201,29 @@ func (s *Server) farComputersFor(id, ir string, o gate.Identity) (string, []asse
 	return cmp.Or(o.Name, o.Login), out, true
 }
 
+// callerGitHub: r is an agent's ir about the GitHub of its turn's person (docs/link.md "能用什么"):
+// the bindings, a token. Not what a person does in person (binding one, a pull's card). The
+// secrets are no person's but this Iridium's (docs/api.md "凭据"): answered here.
+func callerGitHub(r *http.Request) bool {
+	p := r.URL.EscapedPath()
+	return r.Method == http.MethodGet && (p == "/v1/internal/github" || p == "/v1/internal/github/token")
+}
+
 // farRoute serves r, an agent's ir in a turn another Iridium (B) called, where it is about the
 // computers and terminals: their lists, B's (and the terminals it opened here); ir sh at a place
-// there, sent on, as B writes it; a terminal there, sent on. Answered: true. Else r served here.
+// there, sent on, as B writes it; a terminal there, sent on. About the person's GitHub
+// (callerGitHub): sent on, B not connected refused, never this one's. Answered: true. Else r
+// served here.
 func (s *Server) farRoute(w http.ResponseWriter, r *http.Request) (*http.Request, bool) {
 	c := callerOf(r)
+	if c.byAgent() && c.session != "" && callerGitHub(r) {
+		if call, ok := s.route.WorkChannel(c.session); ok && call.Ir != "" {
+			if !s.toCaller(w, r) {
+				placeError(w, errOffline)
+			}
+			return r, true
+		}
+	}
 	ir := s.calledAt(c)
 	if ir == "" {
 		return r, false

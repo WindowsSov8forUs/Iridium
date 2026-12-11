@@ -101,10 +101,8 @@ func (s *Service) messageOf(c Caller, ss api.Session, b api.Block, guild *Guild)
 		}
 	}
 	switch {
-	case b.FromLogin != "":
-		m.User = &User{ID: b.FromLogin, Name: b.From}
-	case b.From != "" || b.FromTerminal != "":
-		m.User = &User{ID: b.FromTerminal, Name: b.From}
+	case b.FromLogin != "" || b.From != "" || b.FromTerminal != "":
+		m.User = &User{ID: s.fromUser(b.FromTerminal, b.FromLogin), Name: b.From}
 	case b.Kind != api.BlockKindUser:
 		if u, ok := agentUser(ss.Agent); ok {
 			m.User = &u
@@ -198,7 +196,7 @@ func (s *Service) inputMessage(c Caller, st *api.SessionState, id string, none e
 	}
 	for _, q := range st.Queue {
 		if q.ID == id {
-			u := &User{ID: cmp.Or(q.FromLogin, q.FromTerminal), Name: q.From}
+			u := &User{ID: s.fromUser(q.FromTerminal, q.FromLogin), Name: q.From}
 			return Message{ID: id, Content: Escape(q.Text), Channel: s.channelMasked(st.Session), Guild: s.guildOf(st.Session), User: u, CreatedAt: q.At}, nil
 		}
 	}
@@ -507,7 +505,7 @@ func (s *Service) sendOne(ctx context.Context, c Caller, st *api.SessionState, e
 		id = strconv.FormatInt(r.Seq, 10)
 	}
 	return []Message{{ID: id, Content: String(els), Channel: s.channelMasked(ss), Guild: s.guildOf(ss),
-		User: &User{ID: c.Login, Name: c.LoginName}, Data: r}}, nil
+		User: s.ownUser(c.App, s.callerUser(c)), Data: r}}, nil
 }
 
 // MaxForwardFiles is the most files a message's forwards carry.

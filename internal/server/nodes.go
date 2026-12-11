@@ -10,6 +10,7 @@ import (
 
 	"github.com/kumoSleeping/iridium/internal/api"
 	"github.com/kumoSleeping/iridium/internal/gate"
+	"github.com/kumoSleeping/iridium/internal/ident"
 	"github.com/kumoSleeping/iridium/internal/place"
 )
 
@@ -35,10 +36,10 @@ const (
 	nodeLink = "link"
 )
 
-// isSelf: ref names this node: "", one of its reserved names, or its own name.
+// isSelf: ref names this node: "", its ID, one of its reserved names, or its own name.
 func (s *Server) isSelf(ref string) bool {
 	ref = strings.TrimSpace(ref)
-	return ref == "" || place.IsHost(ref) || gate.NameKey(ref) == gate.NameKey(s.ownName())
+	return ref == "" || ref == s.self || place.IsHost(ref) || gate.NameKey(ref) == gate.NameKey(s.ownName())
 }
 
 // isNode: app info is another Iridium linked to this one.
@@ -46,10 +47,21 @@ func isNode(info gate.EndpointInfo) bool {
 	return info.Kind == gate.KindChannel && info.Type == linkAppType
 }
 
-// isNodeApp: app id is another Iridium linked here.
+// isNodeApp: id is another Iridium linked here: its app here, or the node a link of this one's
+// pairs with (B before it is an app here: its node ID, pairAfter).
 func (s *Server) isNodeApp(id string) bool {
-	info, ok := s.gate().Endpoint(id)
-	return ok && isNode(info)
+	g := s.gate()
+	if g == nil {
+		return false
+	}
+	if info, ok := g.Endpoint(id); ok {
+		return isNode(info)
+	}
+	if s.links == nil {
+		return false
+	}
+	_, ok := s.links.Of(id)
+	return ok
 }
 
 // nodeRef is the node ref names: "" this one, else the app ID of another Iridium linked here;
@@ -116,7 +128,7 @@ func (s *Server) findComputer(ref string) (string, bool) {
 	return "", false
 }
 
-// appRef is the app or login of ir_web ref names where any may be meant: its ID; a computer or a
+// appRef is the app or login of this node ref names where any may be meant: its ID; a computer or a
 // node by its place's whole prefix (<computer>@<this node>, host@<node>; host@<this node> the
 // host); any other app or a login by its name. A computer's or a node's bare name is none.
 func (s *Server) appRef(ref string) (gate.EndpointInfo, bool) {
@@ -350,8 +362,8 @@ func (s *Server) nodeName(id string) string {
 	return id
 }
 
-// placeError answers a name that resolved to nothing, or a place not reached now; false for any
-// other error, left to the caller.
+// placeError answers a name that resolved to nothing, or a place not reached now, or an ID not
+// written whole (bad_id, docs/node.md "身份"); false for any other error, left to the caller.
 func placeError(w http.ResponseWriter, err error) bool {
 	switch {
 	case errors.Is(err, errNoNode):
@@ -362,6 +374,8 @@ func placeError(w http.ResponseWriter, err error) bool {
 		refuse(w, http.StatusConflict, "offline", err.Error())
 	case errors.Is(err, place.ErrForm):
 		refuse(w, http.StatusUnprocessableEntity, "bad_place", err.Error())
+	case errors.Is(err, ident.ErrShort):
+		refuse(w, http.StatusUnprocessableEntity, "bad_id", err.Error())
 	default:
 		return false
 	}
@@ -371,7 +385,7 @@ func placeError(w http.ResponseWriter, err error) bool {
 // nodes is GET /v1/internal/nodes: this node first, then each Iridium linked here (docs/node.md
 // "接口").
 func (s *Server) nodes(w http.ResponseWriter, r *http.Request) {
-	out := []api.Node{{ID: "", Name: s.ownName(), Kind: nodeSelf, Online: true, Aliases: slices.Clone(place.HostNames)}}
+	out := []api.Node{{ID: s.self, Name: s.ownName(), Kind: nodeSelf, Online: true, Aliases: slices.Clone(place.HostNames)}}
 	var links []api.Node
 	// A guest (or an agent of a guest's turn) uses no other Iridium: none listed to it.
 	guest := func() bool { c := callerOf(r); return c.Web() && !s.nonGuest(c) }()

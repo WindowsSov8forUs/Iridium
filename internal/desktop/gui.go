@@ -616,15 +616,7 @@ func (u *ui) message(p *mygo.Page, msg, origin string, logf func(string, ...any)
 			u.upd.restart()
 			return
 		}
-		go func() {
-			u.upd.check(true)
-			c, _ := loadConfig()
-			h := u.hello(c, server)
-			if h["update"] == "" && h["updatePct"] == nil {
-				h["notice"] = "已是最新"
-			}
-			reply(p, h)
-		}()
+		go u.checkUpdate(p, func() map[string]any { c, _ := loadConfig(); return u.hello(c, server) })
 	case "server":
 		// This computer's own Iridium on or off (ir server): the runtime follows the settings.
 		if err := SetServer(arg == "on"); err == nil && arg == "on" {
@@ -712,8 +704,17 @@ func (u *ui) local(p *mygo.Page, verb, arg string) {
 		if arg == "restart" {
 			u.upd.restart()
 		} else {
-			go u.upd.check(true)
+			go u.checkUpdate(p, func() map[string]any { c, _ := loadConfig(); return state(c) })
 		}
+	case "beta":
+		// 此电脑 › Beta 更新: this computer's Iridium's (setLocalBeta), the app's own update with it,
+		// looked for again at once.
+		go func() {
+			if err := setLocalBeta(arg == "on"); err != nil {
+				appLog()("app: beta: %v", err)
+			}
+			u.checkUpdate(p, func() map[string]any { c, _ := loadConfig(); return state(c) })
+		}()
 	case "open":
 		// An Iridium's row pressed: it is shown.
 		go u.switchTo(arg)
@@ -985,7 +986,18 @@ func (u *ui) pageState(c Config) map[string]any {
 	return u.upd.view().fields(map[string]any{"os": runtime.GOOS, "servers": list, "current": c.current(), "theme": c.Theme, "hasLocal": c.local() != nil,
 		"me": c.Me, "sysName": ownName(cu), "server": c.serverOn(), "public": publicOn(),
 		"publicAddress": publicAddress(), "hideLocal": c.HideLocal, "hostName": join.MachineName(),
-		"fun": c.Fun, "lang": c.Lang, "zoom": zoomOf(c), "version": version.Short(version.Version)})
+		"fun": c.Fun, "lang": c.Lang, "zoom": zoomOf(c), "version": version.Short(version.Version), "beta": localBeta()})
+}
+
+// checkUpdate looks for the app's update now (检查更新), page p told what came of it: its state
+// (st, the page's kind of it) again, 已是最新 where nothing was found; never left looking.
+func (u *ui) checkUpdate(p *mygo.Page, st func() map[string]any) {
+	u.upd.check(true)
+	h := st()
+	if h["update"] == "" && h["updatePct"] == nil {
+		h["notice"] = "已是最新"
+	}
+	reply(p, h)
 }
 
 // hello is what an Iridium's page learns of the app: that it is in it, and the Iridiums in its

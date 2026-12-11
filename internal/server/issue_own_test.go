@@ -72,7 +72,7 @@ func TestIssueOwnLink(t *testing.T) {
 			t.Fatalf("the device it let in: %+v", me)
 		}
 		var devs api.Devices
-		if b.do("GET", "/v1/internal/apps/ir_web/logins/"+login+"/devices", nil, &devs); len(devs.Links) != 0 {
+		if b.do("GET", "/v1/internal/apps/"+l.s.self+"/logins/"+login+"/devices", nil, &devs); len(devs.Links) != 0 {
 			t.Fatalf("a used link still waits: %+v", devs.Links)
 		}
 	}

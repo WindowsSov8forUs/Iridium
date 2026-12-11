@@ -1,7 +1,7 @@
 package api
 
 // GitHubBinding is a person's GitHub account (docs/api.md "GitHub"): Member, the login it is
-// bound to (a login of ir_web, or "local" the host); Name, what that login goes by; Login, ID,
+// bound to (a login of this node, or "local" the host); Name, what that login goes by; Login, ID,
 // Avatar, the account's; At, when it was bound (ms). Never the token.
 type GitHubBinding struct {
 	Member string `json:"member"`

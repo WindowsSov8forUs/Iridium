@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 
 	"github.com/kumoSleeping/iridium/internal/api"
 	"github.com/kumoSleeping/iridium/internal/config"
@@ -25,7 +26,42 @@ func BeforeLoad(cfg config.Config, st *store.Store, l platform.Launcher, logf fu
 	upgrade.Run(st, []upgrade.Step{
 		{Name: "0.2.109-link-sessions", Run: func() error { return upgradeLinkSessions(cfg.StatePath(), st, l, unitPrefix, logf) }},
 		{Name: "0.2.121-quota-machines", Run: func() error { return upgradeQuota(cfg.StatePath(), logf) }},
+		{Name: "0.2.126-node-ids", Run: func() error { return upgradeNodeIDs(st, logf) }},
+		{Name: "0.2.127-rename-leftovers", Run: func() error { return upgradeRenameLeftovers(st, logf) }},
 	}, logf)
+}
+
+// upgradeNodeIDs: this node's ID made, the app ir_web made it, and every identity kept written
+// whole (store.NodeIDs; docs/node.md "身份"). Before the gate reads the node's logins.
+func upgradeNodeIDs(st *store.Store, logf func(string, ...any)) error {
+	rep, err := st.NodeIDs()
+	if err != nil {
+		return err
+	}
+	if rep.Backup == "" {
+		logf("server: upgrade: node %s, nothing to write whole", rep.Node)
+		return nil
+	}
+	keys := make([]string, 0, len(rep.Changed))
+	for k := range rep.Changed {
+		keys = append(keys, k)
+	}
+	slices.Sort(keys)
+	for _, k := range keys {
+		logf("server: upgrade: node %s: %s %d", rep.Node, k, rep.Changed[k])
+	}
+	logf("server: upgrade: node %s, a copy before it at %s", rep.Node, rep.Backup)
+	return nil
+}
+
+// upgradeRenameLeftovers: what 0.2.126's rename of a linked Iridium's app to its node ID left
+// under its old ID renamed again (store.RenameLeftovers).
+func upgradeRenameLeftovers(st *store.Store, logf func(string, ...any)) error {
+	renamed, err := st.RenameLeftovers()
+	for old, next := range renamed {
+		logf("server: upgrade: what app %s left renamed to its node ID %s", old, next)
+	}
+	return err
 }
 
 // AfterLoad runs the steps of a start with the sessions known (m.Load) and none taken up, no

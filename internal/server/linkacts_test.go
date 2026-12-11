@@ -11,6 +11,7 @@ import (
 
 	"github.com/kumoSleeping/iridium/internal/api"
 	"github.com/kumoSleeping/iridium/internal/gate"
+	"github.com/kumoSleeping/iridium/internal/ident"
 	"github.com/kumoSleeping/iridium/internal/satori"
 	"github.com/kumoSleeping/iridium/internal/store"
 )
@@ -24,7 +25,7 @@ import (
 func TestLinkRemoteActs(t *testing.T) {
 	t.Parallel()
 	b, a := start(t), start(t)
-	node, room, whose := remoteRoom(t, a, b)
+	node, room, _ := remoteRoom(t, a, b)
 	a.want(200, "web", "POST", "/v1/internal/channels/"+room+"/members", api.NewMember{Agent: api.AgentClaude, Nick: "Mio"}, nil)
 	a.want(200, "web", "POST", "/v1/internal/channels/"+room+"/members", api.NewMember{Agent: api.AgentClaude, Nick: "Kai"}, nil)
 	worker, kai := "", ""
@@ -65,14 +66,14 @@ func TestLinkRemoteActs(t *testing.T) {
 	b.want(200, "web", "GET", "/v1/internal/agents/claude/choices?channel="+ch, nil, &choices)
 
 	// Its wake-up: senders named as here (B's own login, an agent of A's), as there at A.
-	me := b.s.meID()
+	me := b.s.personID(b.s.meID())
 	on := []api.Trigger{{Message: &api.MessageTrigger{From: []string{"*", me, node + "/agent:" + kai}}}}
 	var got api.ChannelMembers
 	b.want(200, "web", "PATCH", "/v1/internal/channels/"+ch+"/members/"+member, api.MemberPatch{On: &on}, &got)
 	a.want(200, "web", "GET", "/v1/internal/channels/"+room+"/members", nil, &ms)
 	at := slices.IndexFunc(ms.Members, func(m api.ChannelMember) bool { return m.Session == worker })
 	if at < 0 || len(ms.Members[at].On) == 0 || ms.Members[at].On[0].Message == nil ||
-		!slices.Equal(ms.Members[at].On[0].Message.From, []string{"*", whose + "/" + me, "agent:" + kai}) {
+		!slices.Equal(ms.Members[at].On[0].Message.From, []string{"*", me, ident.AgentOf(a.s.self, kai)}) {
 		t.Fatalf("its wake-up at A: %+v", ms.Members)
 	}
 	// The members as B has them: its ids, the wake-up's senders as here.
@@ -249,7 +250,7 @@ func TestLinkRemoteFree(t *testing.T) {
 	persona := "reads FASTSTREAM"
 	b.want(200, "web", "PATCH", "/v1/internal/members/"+url.PathEscape(node+"/agent:"+worker), api.ProfilePatch{Persona: &persona}, nil)
 	var card api.MemberCard
-	a.want(200, "web", "GET", "/v1/internal/members/agent:"+worker, nil, &card)
+	a.want(200, "web", "GET", "/v1/internal/members/"+ident.AgentOf(a.s.self, worker), nil, &card)
 	if card.Persona != persona {
 		t.Fatalf("its card at A: %+v", card)
 	}
@@ -284,9 +285,9 @@ func TestLinkRemoteFree(t *testing.T) {
 		who  gate.Identity
 		want int
 	}{
-		{gate.Identity{App: gate.WebApp, Login: b.s.meID(), Name: "me"}, 200},
+		{b.s.webWho(b.s.meID(), "me"), 200},
 		{gate.Identity{App: node, Login: "otae", Name: "otae"}, 200},
-		{gate.Identity{App: gate.WebApp, Login: guest, Name: "visitor"}, 403},
+		{b.s.webWho(guest, "visitor"), 403},
 	} {
 		b.s.noteOrigin(caller{Identity: x.who}, mine, "")
 		if code := b.do("agent-in:"+mine, "GET", "/v1/internal/sessions/"+rec, nil, nil); code != x.want {
@@ -298,7 +299,7 @@ func TestLinkRemoteFree(t *testing.T) {
 	var said []satori.Message
 	a.wantSat(200, "web", "message.create", map[string]any{"channel_id": room, "content": "for any agent"}, &said)
 	a.wantSat(200, "web", "reaction.create", map[string]any{"channel_id": room, "message_id": said[0].ID, "emoji": "👍"}, nil)
-	b.s.noteOrigin(caller{Identity: gate.Identity{App: gate.WebApp, Login: b.s.meID(), Name: "me"}}, mine, "")
+	b.s.noteOrigin(caller{Identity: b.s.webWho(b.s.meID(), "me")}, mine, "")
 	b.wantSat(422, "agent-in:"+mine, "message.update", map[string]any{"channel_id": node + "/" + room, "message_id": said[0].ID, "content": "x"}, nil)
 	b.wantSat(200, "agent-in:"+mine, "reaction.clear", map[string]any{"channel_id": node + "/" + room, "message_id": said[0].ID}, nil)
 	b.wantSat(200, "agent-in:"+mine, "message.delete", map[string]any{"channel_id": node + "/" + room, "message_id": said[0].ID}, nil)
@@ -311,7 +312,7 @@ func TestLinkRemoteFree(t *testing.T) {
 	// What B's agent says wakes A's agent in a turn of the person it works for at B, not of
 	// the agent's login (_data.for).
 	me := b.s.meID()
-	b.s.noteOrigin(caller{Identity: gate.Identity{App: gate.WebApp, Login: me, Name: "me"}}, mine, "")
+	b.s.noteOrigin(caller{Identity: b.s.webWho(me, "me")}, mine, "")
 	b.wantSat(200, "agent-in:"+mine, "message.list", map[string]any{"channel_id": node + "/" + room}, nil)
 	b.wantSat(200, "agent-in:"+mine, "message.create", map[string]any{"channel_id": node + "/" + room, "content": `<at id="` + node + `/agent:` + worker + `"/> look`}, nil)
 	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
@@ -327,9 +328,9 @@ func TestLinkRemoteFree(t *testing.T) {
 
 // The apps and logins among the people of a channel another Iridium shares (kumo #5108: 唤醒's
 // list there is made as here), read from B by the members' route A answers for its own page too:
-// those among that channel's people and no other app of A's, by B's ids (an app "<node>/<id>",
-// its login "<node>/<app>/<login>", B itself A's Link "<node>/<B there>/*"); a sender named by
-// them is the one A has.
+// those among that channel's people and no other app of A's, by their ids (an app its own, its
+// login "<node>/<app>/<login>", B itself A's Link "<node>/<B there>/*"); a sender named by them is
+// the one A has.
 func TestLinkRemotePeopleApps(t *testing.T) {
 	t.Parallel()
 	b, a := start(t), start(t)
@@ -363,33 +364,33 @@ func TestLinkRemotePeopleApps(t *testing.T) {
 	a.want(200, "web", "PUT", "/v1/internal/channels/"+room+"/people", api.People{People: []string{"*"}}, nil)
 	var got api.ChannelMembers
 	b.want(200, "web", "GET", "/v1/internal/channels/"+ch+"/members", nil, &got)
-	if x, ok := app(got, node+"/"+bot); !ok || x.Name != "QQ" || x.Member != node+"/"+bot+"/*" || !x.Whole {
+	if x, ok := app(got, bot); !ok || x.Name != "QQ" || x.Member != node+"/"+bot+"/*" || !x.Whole {
 		t.Fatalf("the Bot at B: %+v", got.Apps)
 	}
-	if l := logins(got, node+"/"+bot); !slices.Equal(l, []string{node + "/" + bot + "/u1 u1_name " + node, node + "/" + bot + "/u2 u2_name " + node}) {
+	if l := logins(got, bot); !slices.Equal(l, []string{node + "/" + bot + "/u1 u1_name " + node, node + "/" + bot + "/u2 u2_name " + node}) {
 		t.Fatalf("the Bot's logins at B: %q", l)
 	}
-	if x, ok := app(got, node+"/"+whose); !ok || x.Type != gate.TypeIridium || x.Member != node+"/"+whose+"/*" {
+	if x, ok := app(got, whose); !ok || x.Type != gate.TypeIridium || x.Member != whose+"/*" {
 		t.Fatalf("B as A's Link: %+v", got.Apps)
 	}
-	if _, ok := app(got, node+"/"+other); !ok {
+	if _, ok := app(got, other); !ok {
 		t.Fatalf("the other app, of everyone: %+v", got.Apps)
 	}
 
 	// People chosen: the Bot's one login and B. The Bot by that login alone; the other app, not
 	// among them, is not told.
-	a.want(200, "web", "PUT", "/v1/internal/channels/"+room+"/people", api.People{People: []string{bot + "/u1", whose + "/*"}}, nil)
+	a.want(200, "web", "PUT", "/v1/internal/channels/"+room+"/people", api.People{People: []string{a.s.loginID(bot, "u1"), whose + "/*"}}, nil)
 	var here api.ChannelMembers
 	a.want(200, "web", "GET", "/v1/internal/channels/"+room+"/members", nil, &here)
-	if x, ok := app(here, bot); !ok || x.Whole || x.Member != bot+"/*" || !slices.Equal(logins(here, bot), []string{bot + "/u1 u1_name "}) {
+	if x, ok := app(here, bot); !ok || x.Whole || x.Member != a.s.appMember(bot) || !slices.Equal(logins(here, bot), []string{a.s.loginID(bot, "u1") + " u1_name "}) {
 		t.Fatalf("the Bot at A: %+v %+v", here.Apps, here.Logins)
 	}
 	got = api.ChannelMembers{}
 	b.want(200, "web", "GET", "/v1/internal/channels/"+ch+"/members", nil, &got)
-	if x, ok := app(got, node+"/"+bot); !ok || x.Whole || !slices.Equal(logins(got, node+"/"+bot), []string{node + "/" + bot + "/u1 u1_name " + node}) {
+	if x, ok := app(got, bot); !ok || x.Whole || !slices.Equal(logins(got, bot), []string{node + "/" + bot + "/u1 u1_name " + node}) {
 		t.Fatalf("the Bot at B, one login named: %+v %+v", got.Apps, got.Logins)
 	}
-	if _, ok := app(got, node+"/"+other); ok || len(logins(got, node+"/"+other)) != 0 {
+	if _, ok := app(got, other); ok || len(logins(got, other)) != 0 {
 		t.Fatalf("an app not among its people told to B: %+v %+v", got.Apps, got.Logins)
 	}
 	if len(got.Apps) != len(here.Apps) || len(got.Logins) != len(here.Logins) {
@@ -403,13 +404,13 @@ func TestLinkRemotePeopleApps(t *testing.T) {
 			worker = m.Session
 		}
 	}
-	from := []string{node + "/" + bot + "/u1", node + "/" + whose + "/*"}
+	from := []string{node + "/" + bot + "/u1", whose + "/*"}
 	on := []api.Trigger{{Message: &api.MessageTrigger{From: from}}}
 	got, here = api.ChannelMembers{}, api.ChannelMembers{}
 	b.want(200, "web", "PATCH", "/v1/internal/channels/"+ch+"/members/"+url.PathEscape(node+"/agent:"+worker), api.MemberPatch{On: &on}, &got)
 	a.want(200, "web", "GET", "/v1/internal/channels/"+room+"/members", nil, &here)
 	at := slices.IndexFunc(here.Members, func(m api.ChannelMember) bool { return m.Session == worker })
-	if at < 0 || len(here.Members[at].On) == 0 || !slices.Equal(here.Members[at].On[0].Message.From, []string{bot + "/u1", whose + "/*"}) {
+	if at < 0 || len(here.Members[at].On) == 0 || !slices.Equal(here.Members[at].On[0].Message.From, from) {
 		t.Fatalf("its wake-up at A: %+v", here.Members)
 	}
 	at = slices.IndexFunc(got.Members, func(m api.ChannelMember) bool { return m.Member == node+"/agent:"+worker })

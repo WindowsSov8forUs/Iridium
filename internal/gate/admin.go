@@ -12,41 +12,46 @@ import (
 
 // Admin errors.
 var (
-	ErrNotFound = errors.New("gate: no such app or login")
-	ErrLocal    = errors.New("gate: the host is built in and has no profile")
-	ErrBuiltIn  = errors.New("gate: ir_web is built in")
+	ErrNotFound      = errors.New("gate: no such app or login")
+	ErrComputerOwner = errors.New("gate: a computer is shared by the one who owns it now; one with no owner by nobody")
+	ErrLocal         = errors.New("gate: the host is built in and has no profile")
+	ErrBuiltIn       = errors.New("gate: this node's own app is built in")
+	// ErrIDTaken: an app of another kind has the ID asked for (CreateAppID).
+	ErrIDTaken = errors.New("gate: the ID is another app's")
 )
 
-// EndpointInfo is an app or a login of ir_web as listed: no secrets, no avatar bytes.
+// EndpointInfo is an app or a login of this node as listed: no secrets, no avatar bytes.
 type EndpointInfo struct {
-	ID         string    `json:"id"`
-	Name       string    `json:"name"`
-	Kind       string    `json:"kind"`              // KindPanel (a login of ir_web) or KindChannel (an app)
-	Type       string    `json:"type,omitempty"`    // an app's type, display only
-	Avatar     string    `json:"avatar,omitempty"`  // URL with a version, for <img src>
-	Owner      string    `json:"owner,omitempty"`   // an app's owner, a login of ir_web (Endpoint.Owner)
-	Aliases    []string  `json:"aliases,omitempty"` // an app's old names (Endpoint.Aliases)
-	Online     int       `json:"online,omitempty"`  // tracked live connections
-	CreatedAt  time.Time `json:"createdAt"`
-	LastSeenAt time.Time `json:"lastSeenAt,omitzero"`
-	ApprovedAt time.Time `json:"approvedAt,omitzero"`
+	ID          string    `json:"id"`
+	Name        string    `json:"name"`
+	Kind        string    `json:"kind"`             // KindPanel (a login of this node) or KindChannel (an app)
+	Type        string    `json:"type,omitempty"`   // an app's type, display only
+	Avatar      string    `json:"avatar,omitempty"` // URL with a version, for <img src>
+	Owner       string    `json:"owner,omitempty"`  // an app's owner, a login of this node (Endpoint.Owner)
+	OwnerManual bool      `json:"-"`
+	Users       []string  `json:"-"`                 // a computer's: whom it is shared with (Endpoint.Users); listed by the server as the caller sees them
+	Aliases     []string  `json:"aliases,omitempty"` // an app's old names (Endpoint.Aliases)
+	Online      int       `json:"online,omitempty"`  // tracked live connections
+	CreatedAt   time.Time `json:"createdAt"`
+	LastSeenAt  time.Time `json:"lastSeenAt,omitzero"`
+	ApprovedAt  time.Time `json:"approvedAt,omitzero"`
 }
 
 // Host: the host's own (HostID).
 func (e EndpointInfo) Host() bool { return e.ID == HostID }
 
-// Identity is the identity of a request from it.
-func (e EndpointInfo) Identity() Identity {
+// IdentityOf is the identity of a request from e.
+func (g *Gate) IdentityOf(e EndpointInfo) Identity {
 	switch {
 	case e.ID == HostID:
-		return HostIdentity
+		return g.Host()
 	case e.Kind == KindPanel:
-		return Identity{App: WebApp, Login: e.ID, Name: e.Name}
+		return Identity{App: g.cfg.Self, Login: e.ID, Name: e.Name, Self: g.cfg.Self, Node: true}
 	}
-	return Identity{App: e.ID, Name: e.Name}
+	return Identity{App: e.ID, Name: e.Name, Self: g.cfg.Self, Node: e.ID == g.cfg.Self || e.Type == TypeIridium}
 }
 
-// Access is what `ir apps` shows of the core: the apps and ir_web's logins.
+// Access is what `ir apps` shows of the core: the apps and this node's logins.
 type Access struct {
 	Endpoints []EndpointInfo `json:"endpoints"`
 }
@@ -59,7 +64,7 @@ type Profile struct {
 }
 
 func infoOf(e Endpoint) EndpointInfo {
-	info := EndpointInfo{ID: e.ID, Name: e.Name, Kind: e.Kind, Type: e.Type, Owner: e.Owner, Aliases: slices.Clone(e.Aliases),
+	info := EndpointInfo{ID: e.ID, Name: e.Name, Kind: e.Kind, Type: e.Type, Owner: e.Owner, OwnerManual: e.OwnerManual, Users: slices.Clone(e.Users), Aliases: slices.Clone(e.Aliases),
 		CreatedAt: e.CreatedAt, LastSeenAt: e.LastSeenAt, ApprovedAt: e.ApprovedAt}
 	if e.AvatarVersion != "" {
 		info.Avatar = "/_ir/avatar/" + e.ID + "?v=" + e.AvatarVersion
@@ -67,7 +72,7 @@ func infoOf(e Endpoint) EndpointInfo {
 	return info
 }
 
-// CreateWebLogin registers a new login of ir_web named name (unique among them), approved now: a
+// CreateWebLogin registers a new login of this node named name (unique among them), approved now: a
 // browser joined through an invite (package webapp keeps its passkey).
 func (g *Gate) CreateWebLogin(name string) (EndpointInfo, error) {
 	now := g.now()
@@ -81,18 +86,18 @@ func (g *Gate) CreateWebLogin(name string) (EndpointInfo, error) {
 	if err := g.commitLocked(Change{Endpoints: []Endpoint{e}}); err != nil {
 		return EndpointInfo{}, err
 	}
-	g.log.Info("gate: login of ir_web added", "endpoint", e.ID, "name", e.Name)
+	g.log.Info("gate: person added", "endpoint", e.ID, "name", e.Name)
 	return infoOf(e), nil
 }
 
-// HasWebLogin: ir_web has a login.
+// HasWebLogin: this node has a login (a person).
 func (g *Gate) HasWebLogin() bool {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	return g.hasWebLoginLocked()
 }
 
-// Seen is login id of ir_web, which just spoke (its last-seen time kept, once a minute).
+// Seen is login id of this node, which just spoke (its last-seen time kept, once a minute).
 func (g *Gate) Seen(id string) (EndpointInfo, bool) {
 	now := g.now()
 	g.mu.Lock()
@@ -108,7 +113,7 @@ func (g *Gate) Seen(id string) (EndpointInfo, bool) {
 	return infoOf(e), true
 }
 
-// SetAppToken makes token the TOKEN of the built-in app id (ir_web), adding its row if missing.
+// SetAppToken makes token the TOKEN of the built-in app id (this node's), adding its row if missing.
 // It is never listed, found by name, renamed or removed.
 func (g *Gate) SetAppToken(id, token string) error {
 	if !wellFormedChannel(token) {
@@ -131,18 +136,37 @@ func (g *Gate) SetAppToken(id, token string) error {
 // CreateToken makes a new app by name and gives its TOKEN: ErrNameTaken if an app has name. Each
 // pairing is a new app: none is found again by its name (docs/node.md "名字").
 func (g *Gate) CreateToken(name string) (EndpointInfo, string, error) {
-	return g.createToken(name, "")
+	return g.createToken("", name, "")
 }
 
 // CreateNewToken is CreateToken.
 func (g *Gate) CreateNewToken(name string) (EndpointInfo, string, error) {
-	return g.createToken(name, "")
+	return g.createToken("", name, "")
 }
 
 // CreateApp makes a new app by name, shown as typ (display only), and gives its TOKEN: a pairing
 // allowed. ErrNameTaken if an app has name.
 func (g *Gate) CreateApp(name, typ string) (EndpointInfo, string, error) {
-	return g.createToken(name, typ)
+	return g.createToken("", name, typ)
+}
+
+// CreateAppID is CreateApp of an app whose ID is given (another Iridium's: its node ID, docs/node.md
+// "身份"). An app of that ID and type there already is kept, its TOKEN renewed (paired again);
+// one of another kind, or a login of this node with it: ErrIDTaken.
+func (g *Gate) CreateAppID(id, name, typ string) (EndpointInfo, string, error) {
+	if id == "" || id == HostID || id == g.cfg.Self || strings.ContainsAny(id, "/ :") {
+		return EndpointInfo{}, "", ErrIDTaken
+	}
+	g.mu.Lock()
+	e, ok := g.st.endpoints[id]
+	g.mu.Unlock()
+	if ok {
+		if e.Kind != KindChannel || e.Type != typ {
+			return EndpointInfo{}, "", ErrIDTaken
+		}
+		return g.RenewToken(id)
+	}
+	return g.createToken(id, name, typ)
 }
 
 // SetType sets app id's type (shown, and which names it is unique among: nameClass).
@@ -163,27 +187,88 @@ func (g *Gate) SetType(id, typ string) (EndpointInfo, error) {
 	return infoOf(e), nil
 }
 
-// SetOwner makes login (an ID of a login of ir_web; "" none) app id's owner.
+type ownerSource int
+
+const (
+	ownerPairing ownerSource = iota
+	ownerManual
+	ownerDesktop
+)
+
+// SetOwner sets the owner at pairing. An empty login clears the owner.
 func (g *Gate) SetOwner(id, login string) (EndpointInfo, error) {
+	info, _, err := g.setOwner(id, login, ownerPairing)
+	return info, err
+}
+
+// SetManualOwner keeps login (including no owner) across desktop logins and reconnects.
+func (g *Gate) SetManualOwner(id, login string) (EndpointInfo, error) {
+	info, _, err := g.setOwner(id, login, ownerManual)
+	return info, err
+}
+
+// SetAutoOwner assigns the desktop login unless the owner was set manually. It reports a change.
+func (g *Gate) SetAutoOwner(id, login string) (EndpointInfo, bool, error) {
+	return g.setOwner(id, login, ownerDesktop)
+}
+
+func (g *Gate) setOwner(id, login string, source ownerSource) (EndpointInfo, bool, error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	e, ok := g.st.endpoints[id]
 	if !ok || e.Kind != KindChannel {
-		return EndpointInfo{}, ErrNotFound
+		return EndpointInfo{}, false, ErrNotFound
+	}
+	if source == ownerDesktop && e.OwnerManual {
+		return infoOf(e), false, nil
 	}
 	if login != "" {
 		if o, ok := g.st.endpoints[login]; !ok || o.Kind != KindPanel {
-			return EndpointInfo{}, ErrNotFound
+			return EndpointInfo{}, false, ErrNotFound
 		}
 	}
-	if e.Owner == login {
-		return infoOf(e), nil
+	if e.Owner != login {
+		e.Owner, e.Users = login, nil
+	} else if source != ownerManual || e.OwnerManual {
+		return infoOf(e), false, nil
 	}
-	e.Owner = login
+	if source == ownerManual {
+		e.OwnerManual = true
+	}
 	if err := g.commitLocked(Change{Endpoints: []Endpoint{e}}); err != nil {
-		return EndpointInfo{}, err
+		return EndpointInfo{}, false, err
 	}
-	return infoOf(e), nil
+	return infoOf(e), true, nil
+}
+
+// SetComputerUsers makes users (logins of this node, by ID) whom computer id is shared with, the
+// whole list: while owner, the one the caller was let through as, owns it still.
+func (g *Gate) SetComputerUsers(id, owner string, users []string) error {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	e, ok := g.st.endpoints[id]
+	if !ok || e.Kind != KindChannel || e.Type != TypeComputer {
+		return ErrNotFound
+	}
+	if owner == "" || e.Owner != owner {
+		return ErrComputerOwner
+	}
+	shared := make([]string, 0, len(users))
+	for _, u := range users {
+		if login, ok := g.st.endpoints[u]; !ok || login.Kind != KindPanel {
+			return ErrNotFound
+		}
+		if u != owner {
+			shared = append(shared, u)
+		}
+	}
+	slices.Sort(shared)
+	shared = slices.Compact(shared)
+	if slices.Equal(e.Users, shared) {
+		return nil
+	}
+	e.Users = shared
+	return g.commitLocked(Change{Endpoints: []Endpoint{e}})
 }
 
 // RenewToken gives app id a new TOKEN (an update pairing allowed): the old one stops working and
@@ -207,7 +292,7 @@ func (g *Gate) RenewToken(id string) (EndpointInfo, string, error) {
 	return infoOf(e), token, nil
 }
 
-func (g *Gate) createToken(name, typ string) (EndpointInfo, string, error) {
+func (g *Gate) createToken(id, name, typ string) (EndpointInfo, string, error) {
 	token := newChannelToken()
 	g.mu.Lock()
 	n, err := g.checkNameLocked(name, KindChannel, typ, "")
@@ -215,7 +300,13 @@ func (g *Gate) createToken(name, typ string) (EndpointInfo, string, error) {
 		g.mu.Unlock()
 		return EndpointInfo{}, "", err
 	}
-	e := Endpoint{ID: g.newEndpointIDLocked(), Name: n, Kind: KindChannel, Type: typ, CreatedAt: g.now(), TokenHash: hashToken(token)}
+	if id == "" {
+		id = g.newEndpointIDLocked()
+	} else if _, taken := g.st.endpoints[id]; taken {
+		g.mu.Unlock()
+		return EndpointInfo{}, "", ErrIDTaken
+	}
+	e := Endpoint{ID: id, Name: n, Kind: KindChannel, Type: typ, CreatedAt: g.now(), TokenHash: hashToken(token)}
 	err = g.commitLocked(Change{Endpoints: append(g.unaliasLocked(n, e), e)})
 	g.mu.Unlock()
 	if err != nil {
@@ -259,7 +350,7 @@ func renamedLocked(e Endpoint, n string) []string {
 // maxAliases is how many old names an app keeps.
 const maxAliases = 8
 
-// Access lists every app and every login of ir_web: `ir apps`. (Not ir_web's own row.)
+// Access lists every app and every login of this node: `ir apps`. (Not this node's own app row.)
 func (g *Gate) Access() Access {
 	online := map[string]int{}
 	g.connMu.Lock()
@@ -273,7 +364,7 @@ func (g *Gate) Access() Access {
 	st := g.st.state()
 	out := Access{Endpoints: []EndpointInfo{}}
 	for _, e := range st.Endpoints {
-		if e.ID == WebApp {
+		if e.ID == g.cfg.Self {
 			continue
 		}
 		info := infoOf(e)
@@ -283,15 +374,29 @@ func (g *Gate) Access() Access {
 	return out
 }
 
-// Endpoint returns one app or login of ir_web by ID, including the host.
+// Endpoint returns one app or login of this node by ID (a login's also by its whole ID,
+// "<self>/<login>"), including the host.
 func (g *Gate) Endpoint(id string) (EndpointInfo, bool) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	if id == HostID {
 		return g.hostInfoLocked(), true
 	}
-	e, ok := g.st.endpoints[id]
+	e, ok := g.endpointLocked(id)
 	return infoOf(e), ok
+}
+
+// endpointLocked is the app or login id names: its key, or a login's whole ID.
+func (g *Gate) endpointLocked(id string) (Endpoint, bool) {
+	if e, ok := g.st.endpoints[id]; ok {
+		return e, true
+	}
+	if rest, ok := strings.CutPrefix(id, g.cfg.Self+"/"); ok {
+		if e, ok := g.st.endpoints[rest]; ok && e.Kind == KindPanel {
+			return e, true // a person of this node
+		}
+	}
+	return Endpoint{}, false
 }
 
 // ByToken returns the app whose TOKEN tok is, whatever it has been renamed to since.
@@ -314,7 +419,7 @@ func (g *Gate) ByToken(tok string) (EndpointInfo, bool) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	for _, e := range g.st.endpoints {
-		if e.Kind == KindChannel && e.ID != WebApp && e.TokenHash != "" && hashEqual(e.TokenHash, h) {
+		if e.Kind == KindChannel && e.ID != g.cfg.Self && e.TokenHash != "" && hashEqual(e.TokenHash, h) {
 			return infoOf(e), true
 		}
 	}
@@ -338,8 +443,8 @@ func SameToken(hash, tok string) bool {
 // one list of them.
 func IsHostRef(ref string) bool { return place.IsHost(ref) }
 
-// Find returns one app or login of ir_web by ID or name, including the host: an app by its
-// name, a login as "ir_web/名字" (or by its name alone when no app has it).
+// Find returns one app or login of this node by ID or name, including the host: an app by its
+// name, a login as "<node>/名字" (or by its name alone when no app has it).
 func (g *Gate) Find(ref string) (EndpointInfo, bool) {
 	if IsHostRef(ref) {
 		return g.Endpoint(HostID)
@@ -360,7 +465,7 @@ func (g *Gate) CheckName(name, typ string) (string, error) {
 	return g.checkNameLocked(name, KindChannel, typ, "")
 }
 
-// CheckLoginName returns the stored form of name if no login of ir_web has it (an invite's names
+// CheckLoginName returns the stored form of name if no login of this node has it (an invite's names
 // are package webapp's to check).
 func (g *Gate) CheckLoginName(name string) (string, error) {
 	g.mu.Lock()
@@ -379,7 +484,8 @@ func (g *Gate) UpdateProfile(ref string, p Profile) (EndpointInfo, error) {
 			return EndpointInfo{}, err
 		}
 	}
-	// A name an invite of ir_web holds, asked before the lock: ir_web calls in here holding its own.
+	// A name an invite of this node holds, asked before the lock: the web layer calls in here
+	// holding its own.
 	held := false
 	if n, err := NormalizeName(deref(p.Name)); p.Name != nil && err == nil && g.cfg.LoginNameTaken != nil {
 		held = g.cfg.LoginNameTaken(n)
@@ -424,13 +530,14 @@ func (g *Gate) UpdateProfile(ref string, p Profile) (EndpointInfo, error) {
 	return infoOf(e), nil
 }
 
-// Revoke removes the app or login of ir_web ref (Find's), closing its tracked connections, then
-// tells Config.OnRevoke (ir_web ends a login's web sessions there): `ir apps rm`.
+// Revoke removes the app or login of this node ref (Find's), closing its tracked connections, then
+// tells Config.OnRevoke (the web layer ends a login's web sessions there): `ir apps rm`. A login's
+// apps are nobody's then, and the computers shared with it no longer are.
 func (g *Gate) Revoke(ref string) error {
 	if IsHostRef(ref) {
 		return ErrLocal
 	}
-	if ref == WebApp {
+	if ref == g.cfg.Self {
 		return ErrBuiltIn
 	}
 	g.mu.Lock()
@@ -439,7 +546,21 @@ func (g *Gate) Revoke(ref string) error {
 		g.mu.Unlock()
 		return ErrNotFound
 	}
-	err := g.commitLocked(Change{DeleteEndpoints: []string{e.ID}})
+	change := Change{DeleteEndpoints: []string{e.ID}}
+	if e.Kind == KindPanel {
+		for _, app := range g.st.endpoints {
+			switch {
+			case app.Owner == e.ID:
+				app.Owner, app.Users = "", nil
+			case slices.Contains(app.Users, e.ID):
+				app.Users = slices.DeleteFunc(slices.Clone(app.Users), func(id string) bool { return id == e.ID })
+			default:
+				continue
+			}
+			change.Endpoints = append(change.Endpoints, app)
+		}
+	}
+	err := g.commitLocked(change)
 	g.mu.Unlock()
 	if err != nil {
 		return err
@@ -452,20 +573,21 @@ func (g *Gate) Revoke(ref string) error {
 	return nil
 }
 
-// findLocked resolves an app or a login of ir_web by ID or by name (Find's). IDs are longer than
+// findLocked resolves an app or a login of this node by ID or by name (Find's). IDs are longer than
 // any name.
 func (g *Gate) findLocked(ref string) (Endpoint, bool) {
-	if ref == WebApp {
+	if ref == g.cfg.Self {
 		return Endpoint{}, false
 	}
 	if e, ok := g.st.endpoints[ref]; ok {
 		return e, true
 	}
-	if login, ok := strings.CutPrefix(ref, WebApp+"/"); ok {
-		if e, ok := g.st.endpoints[login]; ok && e.Kind == KindPanel {
+	// By its ID here: a person "<self>/<login>" (or its name).
+	if rest, ok := strings.CutPrefix(ref, g.cfg.Self+"/"); ok {
+		if e, ok := g.st.endpoints[rest]; ok && e.Kind == KindPanel {
 			return e, true
 		}
-		return g.byNameLocked(login, KindPanel)
+		return g.byNameLocked(rest, KindPanel)
 	}
 	if e, ok, done := g.appNamedLocked(ref); done {
 		return e, ok
@@ -585,7 +707,7 @@ func (g *Gate) FindApp(ref string) (EndpointInfo, bool) {
 	return EndpointInfo{}, false
 }
 
-// byNameLocked finds the app (KindChannel) or login of ir_web (KindPanel) by name.
+// byNameLocked finds the app (KindChannel) or login of this node (KindPanel) by name.
 func (g *Gate) byNameLocked(name, kind string) (Endpoint, bool) {
 	n, err := NormalizeName(name)
 	if err != nil {
@@ -601,7 +723,7 @@ func (g *Gate) byNameLocked(name, kind string) (Endpoint, bool) {
 }
 
 // checkNameLocked normalizes raw and checks that no other of its kind (but exceptEndpoint) holds
-// it: names are unique among apps, and among ir_web's logins.
+// it: names are unique among apps, and among this node's logins.
 func (g *Gate) checkNameLocked(raw, kind, typ, exceptEndpoint string) (string, error) {
 	n, err := NormalizeName(raw)
 	if err != nil {

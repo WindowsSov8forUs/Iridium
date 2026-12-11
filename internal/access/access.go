@@ -17,4 +17,4 @@ func IsDenied(err error) bool {
 }
 
 // ErrManage refuses managing to one that may not.
-var ErrManage = &Denied{"only ir_web's logins and the host manage this"}
+var ErrManage = &Denied{"only people (logins of this node) and the host manage this"}

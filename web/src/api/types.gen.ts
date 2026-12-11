@@ -223,8 +223,8 @@ export interface LastSaid {
   text: string;
   from?: string; // the user message's source, as Iridium wrote it
   /**
-   * FromTerminal: the ID of the app or login that sent it, where the transcript says (not Codex's
-   * or pi's glance): the page tells it by this, a name being unique only in its scope.
+   * FromTerminal: the whole ID of who sent it (docs/node.md "身份"), where the transcript says
+   * (not Codex's or pi's glance): the page tells it by this, a name being unique only in its scope.
    */
   fromTerminal?: string;
   at?: number /* int64 */;
@@ -356,6 +356,20 @@ export interface Ask {
    * named its caller (session.Call's Who; docs/link.md "会话接口"); "" none of this one's.
    */
   for?: string;
+  /**
+   * Escalated: an agent approver escalated this permission ask to a person (POST internal/button
+   * option=escalate): who escalated it, why and when.
+   */
+  escalated?: AskEscalated;
+}
+/**
+ * AskEscalated records that an agent approver escalated an open permission ask to people.
+ */
+export interface AskEscalated {
+  by?: string;
+  name?: string;
+  reason?: string;
+  at: number /* int64 */;
 }
 /**
  * Task is a background task of the agent's. While one runs the session is not reaped.
@@ -468,16 +482,15 @@ export interface Block {
   length?: number /* int */;
   /**
    * user: From is the source Iridium wrote the message with, its prefix taken off; ID its uuid.
-   * FromTerminal is the ID of the interactive terminal that sent it (its avatar, its kind).
+   * FromTerminal/FromLogin is who sent it, its whole ID (docs/node.md "身份") cut at its last
+   * "/" (api.SplitSender): a node's person, its node and login; one with no "/" (an app, the
+   * host, Iridium's own) FromTerminal alone.
    */
   from?: string;
   fromTerminal?: string;
-  /**
-   * FromLogin: the login of that app it came from, if one (ir_web's logins are FromTerminal).
-   */
   fromLogin?: string;
   /**
-   * FromDevice: the device a browser of ir_web sent it from (the passkey it logged in with),
+   * FromDevice: the device a person's browser sent it from (the passkey it logged in with),
    * for the badge on its avatar; "" not known (that login's device now).
    */
   fromDevice?: Device;
@@ -859,11 +872,7 @@ export const HostID = "local";
  */
 export const SystemID = "system";
 /**
- * WebApp is the built-in app ir_web's ID: there only with a public origin.
- */
-export const WebApp = "ir_web";
-/**
- * App is an app as listed, or the host (Host) or ir_web (Web) beside them. No secrets.
+ * App is an app as listed, or the host (Host) or this node's app (Web) beside them. No secrets.
  */
 export interface App {
   id: string;
@@ -871,14 +880,15 @@ export interface App {
   type?: string; // computer (it paired as one, saying its system), else what it is shown as (bot…)
   avatar?: string; // URL for <img src>
   /**
-   * Host: the host, listed with the apps but not managed. Web: ir_web, the built-in app.
+   * Host: the host, listed with the apps but not managed. Web: this node's app, the built-in one
+   * (its logins people).
    */
   host?: boolean;
   web?: boolean;
-  logins?: number /* int */; // ir_web: its logins
+  logins?: number /* int */; // this node's app: its logins
   /**
    * Online: it can be used now, one meaning for every app: a computer's executor connected, a
-   * Bot's connection (Connections), ir_web's login online in some browser; the host always.
+   * Bot's connection (Connections), this node's login online in some browser; the host always.
    * Written out false too.
    */
   online: boolean;
@@ -889,6 +899,13 @@ export interface App {
    */
   far?: boolean;
   shares?: string[];
+  /**
+   * Version: another Iridium's (a Link's app), its release as it last said (sessions.Hello);
+   * Old: its connection refused as of another version, "peer" (it is older) or "here" (this one
+   * is), till one is made (docs/link.md "版本").
+   */
+  version?: string;
+  old?: string;
   connections?: number /* int */; // its live connections (a Bot's)
   createdAt?: number /* int64 */;
   lastSeenAt?: number /* int64 */;
@@ -905,21 +922,26 @@ export interface App {
    */
   computer?: Computer;
   /**
-   * Owner: whose computer it is, the login of ir_web that allowed its pairing (or set it later,
+   * Owner: whose computer it is, the login of this node that allowed its pairing (or set it later,
    * PUT /v1/internal/apps/{id}/owner); one there before 2026-11-30, the first login's; nil for one
    * paired at the host since, and for any app not a computer.
    */
   owner?: AppOwner;
+  /**
+   * Users: the logins of this node (IDs) a computer is shared with besides its owner
+   * (PUT /v1/internal/apps/{id}/users); a guest sees those it sees, its own computer's all.
+   */
+  users?: string[];
 }
 /**
- * AppOwner is a computer's owner: a login of ir_web, by its ID and its name now.
+ * AppOwner is a computer's owner: a login of this node, by its ID and its name now.
  */
 export interface AppOwner {
   id: string;
   name: string;
 }
 /**
- * SetOwner is PUT /v1/internal/apps/{id}/owner: the computer is Login's (a login of ir_web, by its
+ * SetOwner is PUT /v1/internal/apps/{id}/owner: the computer is Login's (a login of this node, by its
  * ID or name; "" the caller's own), or nobody's (Clear).
  */
 export interface SetOwner {
@@ -927,8 +949,15 @@ export interface SetOwner {
   clear?: boolean;
 }
 /**
+ * SetComputerUsers is PUT /v1/internal/apps/{id}/users: whom a computer is shared with, the
+ * whole list (logins of this node by ID); none, its owner's alone.
+ */
+export interface SetComputerUsers {
+  users: string[];
+}
+/**
  * LocalLogin is POST /v1/internal/local/login (docs/node.md "本机"): this machine's own window or
- * ir logs in as a person, a local login of theirs (本机登录). Login: an approved login of ir_web,
+ * ir logs in as a person, a local login of theirs (本机登录). Login: an approved login of this node,
  * by its ID or name; else Name: the login of that name, or a new one so named (Avatar its face);
  * neither: the one login not a guest there is, or a new one named after the system account.
  */
@@ -954,7 +983,7 @@ export interface LocalLoginReply {
 }
 /**
  * Node is an Iridium as GET /v1/internal/nodes lists it (docs/node.md "接口"): this one (Kind
- * self, ID "") or one linked to it (Kind link, its app's ID here). Aliases: the names it had, which
+ * self, its node ID) or one linked to it (Kind link, its app's ID here). Aliases: the names it had, which
  * still find it (this one's: its reserved names, host, 主机…); Online: reached now.
  */
 export interface Node {
@@ -1015,8 +1044,8 @@ export interface Computer {
  */
 export const TypeComputer = "computer";
 /**
- * Login is a login of an app as listed: ir_web's, a browser with a passkey; another app's, as it
- * spoke (Satori-User-ID), waiting till approved (ApprovedAt 0). No secrets.
+ * Login is a login of an app as listed: this node's (a person), a browser with a passkey; another
+ * app's, as it spoke (Satori-User-ID), waiting till approved (ApprovedAt 0). No secrets.
  */
 export interface Login {
   app: string;
@@ -1036,7 +1065,7 @@ export interface Login {
   usedToday: number /* int64 */;
   device?: Device;
   /**
-   * Guest: a login of ir_web in 访客模式 (docs/api.md "身份"); not said of another app's, limited
+   * Guest: a login of this node in 访客模式 (docs/api.md "身份"); not said of another app's, limited
    * as every app is (Me.Guest). Guilds: a guest's folder groups, each channel in which it
    * enters; Channels: those it was given one by one (to who manages only).
    */
@@ -1044,7 +1073,7 @@ export interface Login {
   guilds?: number /* int64 */[];
   channels?: string[];
   /**
-   * Of a login of ir_web: Authenticator, it has one (身份验证器); RenewLocked, wrong codes stopped
+   * Of a login of this node: Authenticator, it has one (身份验证器); RenewLocked, wrong codes stopped
    * some device of it from renewing (for an hour, or till one not a guest unlocks it:
    * …/devices/{device}/unlock).
    */
@@ -1052,7 +1081,7 @@ export interface Login {
   renewLocked?: boolean;
 }
 /**
- * SetGuest is PUT /v1/internal/apps/ir_web/logins/{login}/guest: the login out of 访客模式, or in
+ * SetGuest is PUT /v1/internal/apps/{app}/logins/{login}/guest: the login out of 访客模式, or in
  * it with the folder groups it is given (Guilds: it enters every channel in them,
  * those made there later too). Channels: of those it was given one by one before, the ones it
  * keeps; none is given this way any more (kumo, 2026-12-02).
@@ -1101,7 +1130,7 @@ export interface SetDevice {
   device: Device;
 }
 /**
- * Passkey is a passkey of a login of ir_web: one device of it (docs/web.md "Passkey"). No key
+ * Passkey is a passkey of a login of this node: one device of it (docs/web.md "Passkey"). No key
  * material. ID is its credential ID, base64url.
  */
 export interface Passkey {
@@ -1117,7 +1146,7 @@ export interface Passkey {
   lastUsedAt: number /* int64 */;
 }
 /**
- * Passkeys is GET /v1/internal/apps/ir_web/logins/{login}/passkeys: its passkeys, oldest first.
+ * Passkeys is GET /v1/internal/apps/{app}/logins/{login}/passkeys: its passkeys, oldest first.
  */
 export interface Passkeys {
   passkeys: Passkey[];
@@ -1156,7 +1185,7 @@ export const ViaPasskey: DeviceVia = "passkey";
 export const ViaRenew: DeviceVia = "renew";
 export const ViaCLI: DeviceVia = "cli"; // 命令行: ir at a terminal (ir login); only what the chat uses
 /**
- * DeviceLogin is a device's login (设备登录) of a login of ir_web, as listed: 180 days from when it
+ * DeviceLogin is a device's login (设备登录) of a login of this node, as listed: 180 days from when it
  * was made (Bound: its device holds a key of its own; not: 未绑定, the browser's session only;
  * Legacy: from before device keys, bound as it is next used).
  */
@@ -1180,7 +1209,7 @@ export interface DeviceLogin {
   expiresAt: number /* int64 */;
 }
 /**
- * Devices is GET /v1/internal/apps/ir_web/logins/{login}/devices: its devices' logins (newest
+ * Devices is GET /v1/internal/apps/{app}/logins/{login}/devices: its devices' logins (newest
  * first), the links issued for it not used yet, its authenticator, whether it may bind a passkey
  * and an authenticator (MayBind: it is the one asking, in person).
  */
@@ -1214,7 +1243,7 @@ export interface PasskeyDevice {
   device: Device;
 }
 /**
- * PendingInvite is a slot for a login of ir_web not taken yet.
+ * PendingInvite is a slot for a login of this node not taken yet.
  */
 export interface PendingInvite {
   id: string;
@@ -1224,9 +1253,9 @@ export interface PendingInvite {
   expiresAt?: number /* int64 */;
 }
 /**
- * Apps is GET /v1/internal/apps (ir apps): the host first, ir_web (with a public origin), the apps; the
- * logins of ir_web; the invites not taken. Public (draft 二「消息」): any caller gets the apps
- * (names, types, avatars, online, computers) and the approved logins; their 访客模式 and
+ * Apps is GET /v1/internal/apps (ir apps): the host first, this node's app (with a public origin),
+ * the apps; the logins of this node; the invites not taken. Public (draft 二「消息」): any caller gets
+ * the apps (names, types, avatars, online, computers) and the approved logins; their 访客模式 and
  * usage, the logins waiting and the invites only one that manages (Full).
  */
 export interface Apps {
@@ -1248,7 +1277,7 @@ export interface Apps {
   ownName?: string;
 }
 /**
- * Me is GET /v1/internal/me: who calls. App: the app (WebApp for a browser and for this machine's
+ * Me is GET /v1/internal/me: who calls. App: the app (Node for a browser and for this machine's
  * own window, ir and page logged in as a person; HostID for them as no one); Login: the login of
  * it. ID is the one its usage and rules are kept by.
  */
@@ -1256,6 +1285,11 @@ export interface Me {
   id: string;
   name: string;
   app: string;
+  /**
+   * Node: this Iridium's node ID (docs/node.md "身份"): its people "<node>/<login>", its agents
+   * "<node>/agent:<session>"; the app of its people's logins.
+   */
+  node: string;
   login?: string;
   avatar?: string;
   /**
@@ -1263,7 +1297,7 @@ export interface Me {
    * host's rights; a person by its local login (Login set), else no one, who speaks nowhere.
    */
   local?: boolean;
-  web?: boolean; // a login of ir_web
+  web?: boolean; // a login of this node
   /**
    * Guest: it sees only the channels it is given (an app, every one: those whose people name it)
    * and manages nothing (docs/api.md "身份"); the host never.
@@ -1279,7 +1313,7 @@ export interface Me {
   public: boolean; // a public origin is set: passkeys are on
 }
 /**
- * NewInvite asks for a slot for a new login of ir_web: not a guest (the default), or a guest with
+ * NewInvite asks for a slot for a new login of this node: not a guest (the default), or a guest with
  * the folder groups it is given (Guilds). An agent's goes to a confirmation that one not a guest
  * (or the host) allows, who says there whether it is a guest and its channels (NeedAnswer). Channels: refused, but
  * for none (one channel is given by naming the login among its people, or by an agent's invite).
@@ -1296,7 +1330,7 @@ export interface NewInvite {
   login?: string;
 }
 /**
- * Invite is a new invite of ir_web. URL holds the secret: only a login of ir_web (or a person's
+ * Invite is a new invite of this node. URL holds the secret: only a login of this node (or a person's
  * ir at the host) sees it.
  */
 export interface Invite {
@@ -1378,7 +1412,7 @@ export const NeedAsk: NeedKind = "ask";
 /**
  * Need is what waits for a person (docs/next/k_glossary.md "需要"): an app's or a login's request,
  * or what an agent's ir asked for that only a person may give. It waits in the carried state
- * "needs" till the host or a login of ir_web not a guest answers it. No secrets.
+ * "needs" till the host or a login of this node not a guest answers it. No secrets.
  */
 export interface Need {
   id: string;
@@ -1427,7 +1461,7 @@ export interface Need {
   login?: string;
   /**
    * Card: ask, the ask as a card (its id "ask:<session>:<request>" is the need's). Origin: ask,
-   * the app or login of ir_web that began the turn, if known.
+   * the app or login of this node that began the turn, if known.
    */
   card?: Card;
   origin?: string;
@@ -1439,11 +1473,16 @@ export interface Need {
 }
 /**
  * Needs is the carried state "needs" (GET /v1/internal/needs): the pending ones, oldest first, as the
- * caller may see them: applications for a person on ir_web or at the host, asks of the sessions it
+ * caller may see them: applications for a person or the host, asks of the sessions it
  * may use.
  */
 export interface Needs {
   pending: Need[];
+  /**
+   * EscalatedAt: latest timestamp (ms) an agent approver escalated a permission ask, so clients
+   * refresh GET internal/approvals immediately.
+   */
+  escalatedAt?: number /* int64 */;
 }
 /**
  * ComputerGrant is POST /v1/internal/computers/{id}/grant: command lines on (asked at that
@@ -1520,6 +1559,11 @@ export interface PairRequest {
    * ID it says (as a login an app first speaks as later is); not a computer's.
    */
   logins?: PairLogin[];
+  /**
+   * Node: another Iridium's own node ID (docs/node.md "身份"): its app here has it for its ID;
+   * paired again, that app is kept, its TOKEN renewed.
+   */
+  node?: string;
   /**
    * Back: another Iridium's own address, where the one that allows it may link back to it
    * (docs/link.md "双向"); "" it has none others reach.
@@ -1628,6 +1672,10 @@ export interface PairState {
    */
   name?: string;
   back?: PairLogin[];
+  /**
+   * Node: allowed by an Iridium, its node ID: its app at the asker has it for its ID.
+   */
+  node?: string;
 }
 /**
  * NeedState is how a Need went, as the asker sees it: never a secret.
@@ -1688,7 +1736,7 @@ export interface LocalWindow {
  */
 export interface PublicState {
   origin?: string;
-  passkeys: boolean; // some login of ir_web has a passkey
+  passkeys: boolean; // some login of this node has a passkey
   /**
    * Method is how the public address is had: "cloudflare" or "url"; "" when off.
    */
@@ -1816,6 +1864,10 @@ export interface ChannelMember {
    */
   shown?: string;
   on?: Trigger[];
+  /**
+   * Approvers: who receives this agent's permission asks (docs/channels.md "审批转发"); empty: default.
+   */
+  approvers?: string[];
   seen?: number /* int64 */;
   status?: Status;
   cwd?: string;
@@ -1860,9 +1912,10 @@ export interface ChannelMembers {
   logins: ChannelLogin[];
 }
 /**
- * ChannelApp is an app among a channel's people. Web: ir_web, the pages' logins. Member: all of
- * its logins as a member and as a sender a wake-up names ("<id>/*"); Whole: they are among the
- * people (everyone is, or its all are named), else only its Logins named are.
+ * ChannelApp is an app among a channel's people, by its ID (a node's is its node ID: docs/node.md
+ * "身份"). Web: this node's own, its people. Member: all of its logins
+ * as a member and as a sender a wake-up names ("<id>/*"); Whole: they are among the people
+ * (everyone is, or its all are named), else only its Logins named are.
  */
 export interface ChannelApp {
   id: string;
@@ -1875,7 +1928,7 @@ export interface ChannelApp {
 }
 /**
  * ChannelLogin is a login among a channel's people, of App (a ChannelApp's ID). Member: it as a
- * member and as a sender ("<app>/<login>"). Node: the Iridium it is of, where the channel is
+ * member and as a sender, its whole ID. Node: the Iridium it is of, where the channel is
  * another's (as ChannelMember's).
  */
 export interface ChannelLogin {
@@ -1926,11 +1979,13 @@ export interface NewMember {
   greet?: boolean;
 }
 /**
- * MemberPatch changes a member: its nick, an agent's subscriptions (On; [] only what names it).
+ * MemberPatch changes a member: its nick, an agent's subscriptions (On; [] only what names it),
+ * or who receives its permission asks (Approvers; [] default, non-guest people only).
  */
 export interface MemberPatch {
   nick?: string;
   on?: Trigger[];
+  approvers?: string[];
 }
 /**
  * Injection is what an agent was given once (docs/channels.md "可追溯"): for message Seq of
@@ -1950,12 +2005,16 @@ export interface Injection {
 }
 /**
  * ChannelAgent is an agent of a channel as the list of sessions has it: its session, its
- * harness, what it is shown as (Nick: its nick, else its name; docs/channels.md "称呼").
+ * harness, what it is shown as (Nick: its nick, else its name; docs/channels.md "称呼"), its lamp
+ * in this channel (ShowSession; another node's channel's are drawn by it), and for one another
+ * Iridium runs (no row of its own in the list) its face as its state says it.
  */
 export interface ChannelAgent {
   session: string;
   agent?: Agent;
   nick?: string;
+  status?: Status; // empty at rest
+  avatar?: string;
 }
 /**
  * Spawned is where a session was started for a channel: Channel, the channel; By, the session
@@ -2137,10 +2196,11 @@ export interface Queued {
   text: string;
   from: string; // the sender's name, as the agent saw it
   /**
-   * FromTerminal is the sending terminal's ID.
+   * FromTerminal is the sender's whole ID, or another node it came by with FromLogin the login
+   * of it there: FromTerminal/FromLogin is who sent it.
    */
   fromTerminal?: string;
-  fromLogin?: string; // and the login of that app, if one
+  fromLogin?: string;
   fromDevice?: Device; // a browser's device (Block.FromDevice)
   paused?: boolean;
   at: number /* int64 */;
@@ -2614,7 +2674,7 @@ export interface CLIOutput {
 
 /**
  * GitHubBinding is a person's GitHub account (docs/api.md "GitHub"): Member, the login it is
- * bound to (a login of ir_web, or "local" the host); Name, what that login goes by; Login, ID,
+ * bound to (a login of this node, or "local" the host); Name, what that login goes by; Login, ID,
  * Avatar, the account's; At, when it was bound (ms). Never the token.
  */
 export interface GitHubBinding {
@@ -3248,10 +3308,16 @@ export interface Settings {
    */
   lang: string;
   /**
-   * Beta: Beta 更新, betas (v0.2.123-beta.1) offered as updates too, wherever the update is
-   * looked for (config update.beta; kumo, 2026-12-09). Off: stable releases only.
+   * Beta: Beta 更新, betas (b.1a2b3c4) offered as updates too, wherever the update is looked
+   * for (config update.beta; kumo, 2026-12-09). Off: stable releases only.
    */
   beta: boolean;
+  /**
+   * Follow: 跟随升级, the app of a linked Iridium (a Link's) whose release this one installs by
+   * itself as it changes, Beta 更新 off too (config update.follow; docs/link.md "跟随升级"); ""
+   * none. One at most.
+   */
+  follow: string;
 }
 /**
  * SettingsPatch changes what it gives and nothing else. A mode "" goes back to the agent's own.
@@ -3262,6 +3328,7 @@ export interface SettingsPatch {
   modes?: { [key: string]: string};
   lang?: string;
   beta?: boolean;
+  follow?: string;
 }
 
 //////////
@@ -3346,6 +3413,11 @@ export interface SideRow {
    * only as a message unread names the caller (At "me").
    */
   asked?: boolean;
+  /**
+   * Mine: this Needs row is for a turn the caller started or an unread direct mention.
+   * Other visible requests stay in the inbox without keeping a folded group open.
+   */
+  mine?: boolean;
   /**
    * Last: the last thing said, as the list has it.
    */
@@ -3534,7 +3606,7 @@ export interface UsageRow {
    * Via: the app the turns came by, where not Iridium's own (kumo, 2026-12-03): a computer whose
    * own TOKEN spoke as its owner (Terminal that login), an app whose login spoke (Terminal
    * "<app>/<login>"); another Iridium linked whose caller there is known (Terminal
-   * "<app>/<caller>", docs/link.md "用量"); "" for ir_web's logins and the host. Named in
+   * "<app>/<caller>", docs/link.md "用量"); "" for this node's logins and the host. Named in
    * Terminals too.
    */
   via?: string;
@@ -3562,12 +3634,12 @@ export interface UsageRow {
   cli?: boolean;
 }
 /**
- * UsageWho names who began turns in Usage: an app, a login (of ir_web, or another app's: App its
+ * UsageWho names who began turns in Usage: an app, a login (a person, or another app's: App its
  * app), or the host.
  */
 export interface UsageWho {
   name: string;
-  app: string; // the app's ID; WebApp for a login of ir_web; SystemID for Iridium's own
+  app: string; // the app's ID; this node's (Me.Node) for its people; SystemID for Iridium's own
   avatar?: string;
   /**
    * Type: an app's type (App.Type): "iridium" another Iridium linked here, its face Iridium's

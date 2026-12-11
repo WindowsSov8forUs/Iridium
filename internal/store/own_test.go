@@ -27,7 +27,7 @@ func TestMoveOwnWhich(t *testing.T) {
 	member := func(ch, m string) {
 		exec(`INSERT INTO channel_members (channel, member, triggers, joined_at) VALUES (?, ?, '[]', 1)`, ch, m)
 	}
-	own := func(id string) { member(id, AgentMember(id)) }
+	own := func(id string) { member(id, oldAgentMember(id)) }
 	spawned := func(id, by, ch string) {
 		exec(`INSERT INTO meta (key, value) VALUES (?, ?)`, "spawned:"+id, fmt.Sprintf(`{"by":%q,"channel":%q}`, by, ch))
 	}
@@ -40,16 +40,16 @@ func TestMoveOwnWhich(t *testing.T) {
 	// nobody having spoken there: m's members, the one before it in the order and the one after.
 	for _, id := range []string{"a", "z"} {
 		own(id)
-		member("m", AgentMember(id))
+		member("m", oldAgentMember(id))
 		spawned(id, "m", "m")
-		say(id, AgentMember(id), "error", "failed", "")
-		say(id, AgentMember(id), "said", "said in m", "m")
+		say(id, oldAgentMember(id), "error", "failed", "")
+		say(id, oldAgentMember(id), "said", "said in m", "m")
 	}
 	// b, y: the same, and a person spoke to them in their own channel: moved, started where
 	// they were.
 	for _, id := range []string{"b", "y"} {
 		own(id)
-		member("m", AgentMember(id))
+		member("m", oldAgentMember(id))
 		spawned(id, "m", "m")
 		say(id, "ir_web/k", "user", "to you alone", "")
 	}
@@ -60,7 +60,7 @@ func TestMoveOwnWhich(t *testing.T) {
 	// empty: nothing said in it. crowd: nothing said in it, another agent in it.
 	own("empty")
 	own("crowd")
-	member("crowd", AgentMember("empty"))
+	member("crowd", oldAgentMember("empty"))
 	// found: only found on disk, a terminal's words read into the channel of its id.
 	say("found", "terminal", "user", "typed", "")
 

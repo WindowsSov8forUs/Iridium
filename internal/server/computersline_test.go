@@ -56,10 +56,10 @@ func TestComputersOfPerson(t *testing.T) {
 		who, cs, ok := f.Computers("s1", o)
 		return assemble.ComputersLine(who, cs), ok
 	}
-	if got, ok := line(gate.Identity{App: gate.WebApp, Login: kumo.ID}); !ok || got != "kumo's computers: "+atRef("kumo-win")+" (Windows, not connected), "+atRef("kumodeMacBoo")+" (macOS, not connected)" {
+	if got, ok := line(l.s.webWho(kumo.ID, "")); !ok || got != "kumo's computers: "+atRef("kumo-win")+" (Windows, not connected), "+atRef("kumodeMacBoo")+" (macOS, not connected)" {
 		t.Errorf("kumo: %v %q", ok, got)
 	}
-	if got, ok := line(gate.Identity{App: gate.WebApp, Login: otae.ID, Name: "Otae"}); !ok || got != "otae's computers: "+atRef("otae-pc")+" (Linux, not connected)" {
+	if got, ok := line(l.s.webWho(otae.ID, "Otae")); !ok || got != "otae's computers: "+atRef("otae-pc")+" (Linux, not connected)" {
 		t.Errorf("otae: %v %q", ok, got)
 	}
 	// No one, an app's login, a person of another Iridium (its node's login): nothing to tell.

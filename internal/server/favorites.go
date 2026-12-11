@@ -15,7 +15,7 @@ import (
 // list of sessions while it holds any. Kept by member, so a person's follows them to every device.
 
 func (s *Server) favoritesGet(w http.ResponseWriter, r *http.Request) {
-	s.favoritesReply(w, memberOf(callerOf(r)))
+	s.favoritesReply(w, s.memberOf(callerOf(r)))
 }
 
 // favoritesReply answers with member's favorites as they are now.
@@ -44,7 +44,7 @@ func (s *Server) favoritesPatch(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &req) {
 		return
 	}
-	member := memberOf(callerOf(r))
+	member := s.memberOf(callerOf(r))
 	if req.Color != nil {
 		if *req.Color != "" && !slices.Contains(api.Colors, *req.Color) {
 			refuse(w, http.StatusBadRequest, "bad_request", "color: red, orange, yellow, green, blue, purple, or \"\"")
@@ -91,7 +91,7 @@ func (s *Server) favoritesPut(w http.ResponseWriter, r *http.Request) {
 		}
 		chs = append(chs, ch)
 	}
-	member := memberOf(callerOf(r))
+	member := s.memberOf(callerOf(r))
 	if err := s.st.SetFavorites(member, chs); err != nil {
 		s.fault(w, err)
 		return

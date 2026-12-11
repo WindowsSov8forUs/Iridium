@@ -1,6 +1,6 @@
 package server
 
-// A login of ir_web's devices and what renews them (docs/api.md "身份", docs/web.md "设备"):
+// A login of this node's devices and what renews them (docs/api.md "身份", docs/web.md "设备"):
 //
 //   - 签发 again for a login there (POST internal/invites {login}): one not a guest in person or
 //     the host; or the login itself in person, guest or not, from a device not added by 添加设备
@@ -23,20 +23,20 @@ import (
 )
 
 func (s *Server) deviceRoutes(mux *http.ServeMux) {
-	mux.HandleFunc("GET /v1/internal/apps/ir_web/logins/{login}/devices", s.passkeyLogin(s.listDevices))
-	mux.HandleFunc("DELETE /v1/internal/apps/ir_web/logins/{login}/devices/{device}", s.passkeyLogin(s.lockDevice))
-	mux.HandleFunc("POST /v1/internal/apps/ir_web/logins/{login}/devices/{device}/unlock", s.managing(s.unlockDevice))
-	mux.HandleFunc("POST /v1/internal/apps/ir_web/logins/{login}/authenticator", s.binding(s.beginAuthenticator))
-	mux.HandleFunc("PUT /v1/internal/apps/ir_web/logins/{login}/authenticator", s.binding(s.confirmAuthenticator))
-	mux.HandleFunc("DELETE /v1/internal/apps/ir_web/logins/{login}/authenticator", s.passkeyLogin(s.removeAuthenticator))
+	mux.HandleFunc("GET /v1/internal/apps/{app}/logins/{login}/devices", s.passkeyLogin(s.listDevices))
+	mux.HandleFunc("DELETE /v1/internal/apps/{app}/logins/{login}/devices/{device}", s.passkeyLogin(s.lockDevice))
+	mux.HandleFunc("POST /v1/internal/apps/{app}/logins/{login}/devices/{device}/unlock", s.managing(s.unlockDevice))
+	mux.HandleFunc("POST /v1/internal/apps/{app}/logins/{login}/authenticator", s.binding(s.beginAuthenticator))
+	mux.HandleFunc("PUT /v1/internal/apps/{app}/logins/{login}/authenticator", s.binding(s.confirmAuthenticator))
+	mux.HandleFunc("DELETE /v1/internal/apps/{app}/logins/{login}/authenticator", s.passkeyLogin(s.removeAuthenticator))
 }
 
 var (
 	errBind = errors.New("only a person on that login binds it")
 )
 
-// managing lets through one not a guest in person or the host (never an agent), with the login
-// of ir_web {login} names found.
+// managing lets through one not a guest in person or the host (never an agent), with the person
+// {login} names found.
 func (s *Server) managing(h func(w http.ResponseWriter, r *http.Request, login gate.EndpointInfo)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		info, ok := s.webLogin(w, r)
@@ -69,7 +69,7 @@ func (s *Server) binding(h func(w http.ResponseWriter, r *http.Request, login ga
 // mayBind: c is a person on login, in person: every login binds its own passkeys and
 // authenticator (kumo, 2026-12-02: no 允许自行绑定).
 func (s *Server) mayBind(c caller, login string) bool {
-	return !c.byAgent() && c.Web() && c.ID() == login
+	return !c.byAgent() && c.Web() && c.Login == login
 }
 
 func (s *Server) listDevices(w http.ResponseWriter, r *http.Request, login gate.EndpointInfo) {
@@ -176,13 +176,13 @@ func (s *Server) issueFor(w http.ResponseWriter, r *http.Request, req api.NewInv
 		return
 	}
 	info, ok := s.gate().Find(req.Login)
-	own := ok && info.Kind == gate.KindPanel && c.Web() && c.ID() == info.ID
+	own := ok && info.Kind == gate.KindPanel && c.Web() && c.Login == info.ID
 	if !own && !s.mayApprove(c) {
 		forbid(w, errApprove)
 		return
 	}
 	if !ok || info.Kind != gate.KindPanel {
-		refuse(w, http.StatusUnprocessableEntity, "no_such_login", "no such login of ir_web")
+		refuse(w, http.StatusUnprocessableEntity, "no_such_login", "no such person here")
 		return
 	}
 	if own {

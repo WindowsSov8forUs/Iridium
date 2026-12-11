@@ -11,7 +11,7 @@
 
 ## 建立
 
-- 不抄 TOKEN（kumo，2026-12-04）：`POST` 不带 `token` 就是配对。A 向 B 的 `POST /v1/internal/pair` 申请（名字 `as`，不给时是 A 的公网地址的主机名，没有公网地址用机器名；类型 `iridium`；`logins` 是要提供的登录），B 回配对码；A 的列表里这条 `pairing: "pending"`、`code` 是配对码。B 的人在“请求”里看到同一个码和带来的登录，允许一次：应用建好、这些登录一并批准，A 轮询（2 秒一次）拿到 TOKEN 存下，接着连。
+- 不抄 TOKEN（kumo，2026-12-04）：`POST` 不带 `token` 就是配对。A 向 B 的 `POST /v1/internal/pair` 申请（名字 `as`，不给时是 A 的公网地址的主机名，没有公网地址用机器名；类型 `iridium`；`logins` 是要提供的登录；`node` 是 A 的节点 ID），B 回配对码；A 的列表里这条 `pairing: "pending"`、`code` 是配对码。B 的人在“请求”里看到同一个码和带来的登录，允许一次：应用建好（ID 是 A 的节点 ID；这个节点已是这里的应用时沿用它，只换 TOKEN，登录留着，名字不再查重）、这些登录一并批准，A 轮询（2 秒一次）拿到 TOKEN 和 B 的节点 ID（`PairState.node`）存下，接着连；B 在 A 这里的应用 ID 就是这个节点 ID。
 - 配对请求的 `request`（凭它取 TOKEN）只存在 `links.json`，不从接口给出；A 重启后接着问。
 - 没成：`pairing` 是 `denied`（B 拒绝）、`expired`（10 分钟没人管）或 `refused`（B 不收，`error` 是原因，如名字不合法）。停在那里，`POST …/{id}/pair` 再申请一次（新的码）。B 连不上、待批太多时自己退避重试，`pairing: "asking"`。
 - B 上已有这个名字（同一个 A 再配一次也一样）：B 当即回 409 `name_taken`，不出卡；A 的这条是 `refused`（`refusal: "name_taken"`），列表里写“east 在对方已被占用”；详情里改“在对方的名字”再点重试（`POST …/{id}/pair {as}`），按新名字申请（kumo，2026-12-06）。
@@ -32,19 +32,19 @@
 
 ## 重新设计（kumo，2026-12-08，取代下面“共享”里经会话连接读、说的做法）
 
-一条 Link 本来就是两边互为对方的 Satori 应用（“双向”）。别处的 agent 和用户，就是那个应用在这里的登录，和 `ir_web` 的登录是同一种东西（`<应用>/<登录>`），提供过来就行；不另建身份表，不做绑定。`docs/node.md`“目标”“Link 共享”是规则，这里是做法。
+一条 Link 本来就是两边互为对方的 Satori 应用（“双向”）。别处的 agent 和用户，就是那个应用在这里的登录，和本机的人是同一种东西：那个应用的 ID 是对方的节点 ID，它的人 `<节点>/<登录>`、agent `<节点>/agent:<会话>`（`docs/node.md`“身份”），提供过来就行；不另建身份表，不做绑定。ID 过 Link 两边不改写；频道、组、文件这些东西照旧加、去 `<节点>/` 前缀。`docs/node.md`“目标”“Link 共享”是规则，这里是做法。
 
 ### 登录
 - 每个 agent 一个登录（不再按种类合并），名字是它的昵称，头像是它的头像；第一次在对方的频道说话时，这边的 Link 在对方注册（`login.get`）。用户同样，一个用户一个登录。
 - 不用审批：Link 应用的登录，对方直接放行（Link 是互相信任）。旧的按种类的登录照旧，留着。
 - 不能单独删（kumo，2026-12-08）：Link 应用的登录跟着 Link 走，要删就删整条 Link；不想让某个登录待在某个频道，就把它移出那个频道。删登录的两个路由对它回 422 `node_login`，身份页也不给删除键。
-- 名字在频道里撞了，照昵称规矩在那个频道加 -2；名字、头像别的时候和原来一致。
+- 名字在频道里撞了也用自己的名字，不加后缀，由节点角标分开（kumo，2026-12-11，方案 A；12-08 定的“加 -2”撤掉：只写在那一条消息上，`@名字-2` 叫不到人）。agent 在频道里撞名加 -2 照旧（`channels.md`“称呼”，存在成员的 `nick` 里）。
 - 范围：Link 应用的登录，在这条 Link 共享的组里的频道能读、能说、能改删自己的；别处照应用的登录（权限表加这一类）。
 - 用量：记在这个登录名下（名字照搬，节点用头像角标标出）；每次调用带上这一轮替这边哪个真人用户干（`_data.for`），对方记下。
 
 ### 远端频道
 - 走这边连到对方的那条 Link（这边是对方的应用）：读、说、改、表情就是对方的 Satori HTTP，带 TOKEN 和这个登录；事件就是已有的 `/v1/events` 流。不经会话连接。只单向配对（没有回连）的没有远端频道。
-- 这边：`<节点应用 ID>/<ID>` 的 Satori 调用交给那条 Link；推来的事件改写 ID 再进这边的事件流（只按第一个斜杠切）：频道、组 → `<节点>/<ID>`；对方的用户 → `<节点>/<登录>`；对方的 agent → `<节点>/agent:<会话>`；这边自己的登录 → 换回这边本来的 ID；`ir:` 链接 → 经节点取。这边记远端频道的行和自己用户的已读，算未读和 @；断开时列记着的行，标“已断开”。访客用不了。
+- 这边：`<节点应用 ID>/<ID>` 的 Satori 调用交给那条 Link；推来的事件改写 ID 再进这边的事件流（只按第一个斜杠切）：频道、组 → `<节点>/<ID>`；用户的 ID 本来就是全写，不改；`ir:` 链接 → 经节点取。这边记远端频道的行和自己用户的已读，算未读和 @；断开时列记着的行，标“已断开”。访客用不了。
 
 ### 会话连接
 只管对方替这边跑的会话（已有），加：开会话带目录（在共享组的文件夹里）、文件（列目录、读、在不在，范围同上）。
@@ -66,16 +66,16 @@
 ### 第一步（已做，2026-12-08）
 - 审批：`gate.Config.LoginApproved(应用)`，server 注入，是 Link 节点的应用就答是；`withLogin` 见到这样的新登录直接加上、放行（照常发 `login-added`）。别的审批不变。
 - `internal/link.Client`（`*Manager` 实现，server 里是 `Server.linkc`，测试可换）：`Of(应用)`、`Online`、`Self`（这边在对方的应用 ID，读 `GET me`）、`Call(节点, 登录, 方法, body)`、`Register`、`OnEvent`。`Call` 前先注册：资料（名字、头像、agent 的种类和跑的是什么）变了才再注册（`login.get`，再 `PUT /v1/internal/me/logins/{登录}/profile {name, avatar, agent, runs}`）；body 加 `_data.for {id, name}`。
-- 对方（答的一边）：入口（`linkEntry`）：2026-12-09 起没有 Link 专有的方法名单和改删限制，同本地的非访客（见“Link 互信”）；`_data.for` 记在 `linkfor:<成员>`（最新一条）。说话照外来应用的登录记，名字撞了 `Free` 加 -2，agent 的登录（`agent:…`）带 `_data.seen` 做发送检查。用量里只写登录名，节点由头像角标标出。
+- 对方（答的一边）：入口（`linkEntry`）：2026-12-09 起没有 Link 专有的方法名单和改删限制，同本地的非访客（见“Link 互信”）；`_data.for` 记在 `linkfor:<成员>`（最新一条）。说话照外来应用的登录记，用登录自己的名字，撞了也不加后缀；agent 的登录（`agent:…`，应用里的登录名）带 `_data.seen` 做发送检查。`_data.for`（这一回合替谁）写全写 `<节点>/<登录>`，只认对方节点下的。用量里只写登录名，节点由头像角标标出。
 - 这边（问的一边）：`satori.Forwarder`，`<节点>/<ID>` 交给它，访客拒绝；对方断开回 409 `offline`。事件经 `Service.Put` 进事件流（不带对方的序号，这边自己编）。远端的用户、频道、组带 `_data.node`（节点应用 ID）；断开时列记着的行，频道、组的 `_data.offline` 为真。
 
 ### 第二步（已做，2026-12-08）
 - 共享窗口删了：`GET/POST internal/shared…`、会话连接上的 `Shared`/`ReadShared`/`SharedFile`、`api.Shared*`、网页的 `shared.tsx`。远端频道在侧栏（`guild.list`、`channel.list` 里带 `_data.node` 的行，空闲时先取、远端事件后再取），点开是普通的频道页，ID `<节点>/<ID>`；消息、发送、表情、成员都走转发的 Satori。加成员、脚本这些本机才有的不显示（附件见“附件”）。
 - 头像：对方给的头像地址（它自己的路径）改写成 `GET internal/nodes/{节点}/avatar?src=<路径>&v=<版本>`，经 Link 取（`link.Client.Image`，只取头像的路径），存在这边（`nodeface:` 头像），版本变了再取；断开时给存着的。远端频道、agent 的头像走原来的 `GET internal/channels/{<节点>/<ID>}/avatar`，同样经节点取。
 - 文件：远端话里的 `ir:<ID>` 改写成 `ir:<节点>/<ID>`；`GET internal/sessions/{<节点>/<频道>}/files/{<节点>/<ID>}`（`/thumb`、`/info`）经 Link 原样取（`link.Client.Fetch`，带 Range）。对方那边：另一个 Iridium 的登录读文件，只给共享频道里读得到的话写到的链接（`lookupAs` 的 `namedIn`），别的一律“找不到”。
-- 已读：这边的人的已读本来就在 `channel_reads`（按 `<节点>/<ID>`）；agent 读到哪也记在那里（成员 `agent:<会话>`，原来只在内存），重启后发送检查照旧。
+- 已读：这边的人的已读本来就在 `channel_reads`（按 `<节点>/<ID>`）；agent 读到哪也记在那里（成员 `<节点>/agent:<会话>`，原来只在内存），重启后发送检查照旧。
 - 表情：对方的人和 agent 同这边的非访客（2026-12-09 起，见“Link 互信”）。
-- 叫醒：远端频道里人的话 `<at>` 这边的 agent（对方给的是这边应用的登录 `<应用>/agent:<会话>`，改写回 `agent:<会话>`），这边照本地 @ 叫醒它（`relay.DeliverThere`）：给的是那一条话，`<channel id="<节点>/<ID>" ir="<节点名>">`；不在干活就开一个回合，工作频道是远端频道，回合里说的话经 `message.create` 以它的登录发到那边（`relay.Remoter.SayThere`），这边不写；在干活就插进去，带 `event-joined-from`，用 `message.create` 回。它往远端的工作频道 `message.create` 时回执同样加 `posted-in-work`。只有人的话叫醒，agent 的不算：两个 Iridium 之间不数 agent 传话的轮数。经事件叫醒的只有对方自己的人（作者 `<节点>/<登录>`）；回合是那个人的，这个 agent 也能读写那个节点的频道（`Forward`），用量谁用记谁（kumo，2026-12-08）：记在对方那个人在这边的登录名下（`<节点>/<登录>`，`via` 是节点），和对方驱动的会话记 `<B>/<Who>` 一样，不记到这边的人头上。这边的人在远端频道 @ 这边的 agent，发出成功时就在这边叫醒（`wakeSent`），回合是这个人的；事件回来的那一条（作者是这边的人）不再叫醒，对方写成这边的人的话一律不叫醒（对方能冒名）。
+- 叫醒（2026-12-11 改，见“加入”）：这边的 agent 要在远端频道干活，先把自己加进去，成为那边的成员，由那边照本地成员叫醒、经会话接口驱动。原来那边的 `<at>` 经事件在这边叫醒、回合里的话经 `message.create` 发回去的做法（`relay.DeliverThere`、`remoteWake`、`wakeSent`、`Remoter.SayThere`）删了，“只有人的话叫醒，agent 的不算”跟着删：成员之间互相 @ 照频道所在那台的规矩叫醒，跳数由那台的 `relay.Chain` 按会话记。
 - 往对方去的调用里，话中的 `<at id>`、`user_id` 改成对方的写法（`<节点>/<ID>` → `<ID>`，这边的 → `<这边的应用>/<ID>`）；对方给另一个 Iridium 的 `<at>` 不再去掉应用前缀（同用户 ID）。
 - 还没做：列表要翻完本机的频道才到远端的，远端未读不进标签页标题的数。
 
@@ -87,13 +87,13 @@
 - 读：对方的话带的附件（Satori `<img|video|audio|file src="internal:…">`）这边加上 `node="<节点>"`、去掉对方的路径；网页按 `<节点>/<ref>` 走 `GET internal/sessions/{<节点>/<频道>}/files/{<节点>/<ref>}`（`/thumb`、`/info`），和 `ir:` 链接一样经节点取。对方只给共享频道里看得到的话带着的附件（`carriedIn`：按那条话的文件归属的会话找；按路径附的是文件链接，话带着它也认，不必写在字里），没发出去的上传、别的频道的一律“找不到”。
 
 ### 谁（kumo，2026-12-08：对方的 Kaede 在这边画成了人）
-- 网页读一个 ID 是谁只在一处（`web/src/who.ts`）：哪个节点看这一行自己说的（Satori 用户的 `_data.node`，成员行的 `node`），不按斜杠猜（应用的登录在本机也是 `<应用>/<登录>`）；去掉节点后的 ID 是 agent（`agent:<会话>`）、人、应用的登录、命令或 Iridium。
+- 网页读一个 ID 是谁只在一处（`web/src/who.ts`），按 ID 本身（`docs/node.md`“身份”）：第一段是节点，其后是 agent（`agent:<会话>`）、命令（`script:`）、Bot 的登录（再有一段）或人。
 - 对方的 agent 和这边的一样画：自己的头像和名字、一个回合的几条在一个头下、每条带它的工作行。头像是对方给的（`_data.agent` 是种类，没有头像时画种类的标志），带节点角标；按下是它的卡（名字、跑的是什么、灯和状态、节点、提及、上下文）。会话在对方：这边不请求任何以它本地会话 ID 为参数的接口，读的、做的都以 `<节点>/<会话>` 经节点（见“对方 agent 的操作”）。
 - 状态、额度（kumo，2026-12-08：远端和本地一样）：`GET internal/sessions/{<节点>/<会话>}`、`…/quota` 这边经 Link 原样转给对方（`linkc.Fetch`，`nodeSession`），状态的 ID 改成 `<节点>/<会话>`、`node` 是节点，地方（目录、电脑、工作频道）不给。对方（`nonGuestAt`）只答这条 Link 共享的组里频道的 agent 成员（同 `linkRecord`），状态是全的（2026-12-09 起；之前是频道访客看到的那份 `guestView`），别的一律“没有这个会话”；停、改模型等见“对方 agent 的操作”。网页把它当本地的状态放在 `session:<节点>/<会话>`（`chats.ts` `nodeStateAhead`）：远端频道第一屏连成员一起取各 agent 的状态和额度，指到它的头像再取，它说话后 1.5 秒再取一次（灯）。于是头像的灯、卡上的状态、消息头模型名后的上下文环和额度条、成员列表里的上下文环和本地一样画；上下文窗口读它的记录（`block.list`），没有“给了它什么”（对方的）。额度条不打开用量（用量是对方的，同访客）。
 - 节点角标（kumo，2026-12-08）：节点自己的头像；没有就是节点名字的第一个字母，底色按节点 ID 定色相（`PeerFace`），不画 Ir 标（每个节点都是 Iridium，Ir 标分不出是哪个）；指上去是节点的名字。Link 列表、用量、频道顶栏里节点的脸同样。
 - 工作行能展开（kumo，2026-12-08）：和本地一样读它的记录（`block.list`、`block.get`），ID 写 `<节点>/<会话>`（`who.ts` `recordID`；能做什么是 `CAN_NODE`）。这边按 `<节点>/…` 转给对方（`satori.Forwarder`，以这个人在对方的登录）；对方入口（`linkRecordEntry`）只给这条 Link 共享的组里频道的 agent 成员的记录（清过的会话按现在的会话查），只读，打码同别的会话的读者；别的会话一律“没有这个会话”，对方的人 `block.outline` 也给（2026-12-09）；回答经 `nodeIDs` 改写。对方是旧版、读不到：工作行照消息说的画（几步、多久），不展开。
 - 网页里不另写一套（kumo，2026-12-08：依赖注入，复用驱动器）：对方的 agent 和这边的是同一个 `AgentFace`、`AgentCard`、`WorkLine`，传入能做什么（`who.ts` `Can`，`canOf` 按 `localSession` 判断），对方的是对方给这个人的（`CAN_NODE`）；右键菜单和本地同一个（`Items`），数据在 `session:<节点>/<会话>`。远端频道的成员里对方的 agent 是 agent 的行，人是人的行（`usePeople`）。对方的人带对方给的名字和头像，和这边的人一样画。
-- 服务端：这边节点应用的登录做作者、放表情的人、成员时（对方的人，对方的 agent `<应用>/agent:<会话>`），名字、头像是登录的（对方注册时给的资料），带 `_data.node`；对方的 agent 是 bot（`is_bot`），`_data.agent` 是种类、`_data.runs` 是跑的是什么（`Opus 5.5 High`），都是登录的资料，存在登录上（`logins.agent`、`runs`；0.2.121 之前记在旁边 `linkagent:`，升级 `0.2.121-link-kinds` 挪过来），变了对方再注册。
+- 服务端：这边节点应用的登录做作者、放表情的人、成员时（对方的人 `<节点>/<登录>`，对方的 agent `<节点>/agent:<会话>`），名字、头像是登录的（对方注册时给的资料），带 `_data.node`；对方的 agent 是 bot（`is_bot`），`_data.agent` 是种类、`_data.runs` 是跑的是什么（`Opus 5.5 High`），都是登录的资料，存在登录上（`logins.agent`、`runs`；0.2.121 之前记在旁边 `linkagent:`，升级 `0.2.121-link-kinds` 挪过来），变了对方再注册。
 - 对方的人以自己的名字注册（`Tag`），不是来的应用的名字（以前网页的登录在对方叫 `ir_web`）；名字改了再注册，那边的登录跟着改名，旧消息照登录现在的名字显示。替它跑的会话的调用带着这个人的名字（`Call.Name`），也给那边的登录改名；0.2.122 的升级把以前留下、叫 `ir_web` 的登录改成调用记下的名字（没有记下的不动）。
 - 事件是谁做的看那条消息的作者（ID，照用户改写）；事件里的 `by` 只有 0.2.118 之前的行有，是名字。`linkfor:`（这一调用替谁干）每次调用都变，是用量的事，不是登录的资料，不挪。
 - 事件的话（`@Claude 加入了频道`、`@Claude 改名为 @Kaede`）给应用时，里面的名字是事件的成员（`member`），按 ID 写成 `<at>`，不按名字找（对方提供的登录也叫 claude）。对方的回答里，表情的人、事件说到的成员（`member`、`added`、`removed`）同样改写；这边自己的登录回来不带 `_data.node`。
@@ -112,12 +112,12 @@
 - 网页：和本地同一套组件。远端组的 +（建频道，`newChannelThere`，建完再读一次远端的行；节点断开时按不下）、远端频道行在组里拖动排序（`order`，组里按 `order` 排，同本地）、频道行菜单（归档、收藏、置顶、免打扰、改名、颜色）、顶栏 + 和 ⋯ 的添加 Agent、标题双击改名、频道卡的编辑资料、成员列表（+、已归档的找回、命令）、空频道的卡片（对方的角色和种类，不给编辑角色卡）、唤醒里的应用页（按成员行的应用分组）、上下文窗口的“给了它什么”。数据先取（指到、空闲时），对方的种类、角色、频道资料同样。
 
 ### Link 互信
-- 电脑只有一条限制：只在它的人起的回合里用（kumo #4726）。
-- 默认放开（kumo #3011，2026-12-08；#4276）：本地能做的，经 Link 一样能做，以这个人转过去，由对方照常的规则定。共享的东西对方的人都能用；访客没有 Link 功能（这边 `readsShared` 挡：主机、非访客、它们回合里的 agent，和对方的人叫醒的 agent）。没有服务器主人。
-- 这边（B）：`nodeSession`、`nodeFile`、头像、`nodeSend`、上传对这边的 agent 和 `Forward` 一样放行（`readsShared`），以 `agent:<会话>` 转过去。
+- 电脑只有一条限制：只在它的人（主人和共享给的登录）起的回合里用（kumo #4726）。
+- 默认放开（kumo #3011，2026-12-08；#4276）：本地能做的，经 Link 一样能做，以这个人转过去，由对方照常的规则定。共享的东西对方的人都能用；访客没有 Link 功能（这边 `readsShared` 挡：主机、非访客、它们回合里的 agent，和对方叫起的回合里的 agent）。没有服务器主人。
+- 这边（B）：`nodeSession`、`nodeFile`、头像、`nodeSend`、上传对这边的 agent 和 `Forward` 一样放行（`readsShared`），以它的登录 `agent:<会话>` 转过去。
 - 对方（A）：Link 上的登录（人的；agent 的算它在 B 为之干活的人）在共享的组里的频道和其中的 agent 上算非访客（`nonGuestAt`，一处判断）：Satori 的方法都能调（撤回、改同本地，`reaction.delete` 别人的、`reaction.clear`、`user.get`、`channel.delete`、`block.outline`），能撤回排队的命令；状态是全的（提问、队列、任务），`rules`、`recheck`、不问人的模式、agent 资料、命令行（`sessions/{id}/shell`、`shell/{run}`；B 那边 run 写 `<节点>/<run>`，`nodeForward`，在 `sessionGuard` 里转，处理函数不分远近）和终端都照本地非访客的规则。共享之外照旧看不到。入口不再有 Link 专有的方法名单、只改删自己的话、只删自己的表情：改话只改自己的，同本地（`amend`）。
 - 对方 agent 说的话叫起的回合算它在 B 为之干活的人（`_data.for`，`<B>/<人>`），不算 agent 的登录；`linkLogin` 的 `for` 对应用的登录写 `<应用>/<登录>`，不并成应用。
-- 还留着：加 agent 只能是对方这台的新 agent、在频道的文件夹（`guestMember`），新频道的目录在共享组的目录下：这是共享的边界，不是访客的限制。
+- 还留着：加 agent 只能是对方这台的新 agent、在频道的文件夹（`guestMember`），或者对方的 agent 把它自己加进来（见“加入”）；新频道的目录在共享组的目录下：这是共享的边界，不是访客的限制。
 
 ### 边写边显示（kumo，2026-12-08：远端和本地一样）
 - 这边连对方的 `/v1/events` 要 `_live`：对方 agent 的回合在这边和本地频道一样边写边显示（`_data.writing`、进行中的工作行），事件照样经 `nodeIDs` 改写。网页不分本地远端，同一套代码画。
@@ -143,7 +143,7 @@ Link 共享的除了 agent 种类，还有文件夹组（kumo，2026-12-06，`do
   - `SayShared(频道, SharedSay)` → `SharedSaid`：B 的人或 agent 在这个频道说一句（见下）。
 - 没共享的组 B 看不到，也不知道有：不列，读它的频道和读不存在的频道是同一个错误。A 版本太旧就当没共享。
 - 谁能读（B）：主机、非访客的网页登录，和它们回合里的 agent（`ir api help shared`），读到的一样；访客、应用、访客回合里的 agent 不能。
-- 说话（kumo，2026-12-07：共享的组也能说话，不另设开关）：能读的就能说，Satori `message.create`，`channel_id` 写 `<节点>/<频道>`。B 填上说话的是谁（人：登录和名字；agent：`agent:<会话>`、它的名字和种类），A 照外来应用的登录那样记下：作者 `<B 在 A 的应用>/<登录>`（B 没有回连时是 `link:<连接>/<登录>`），名字“<名字> · <B 在 A 叫什么>”，原文照存不打码；话里的 @ 照人的话叫起 A 频道里的 agent，回合算在 B 的这个登录名下。B 的 agent 被 A 那边人的话 @ 时叫醒（见“第二步”）。
+- 说话（kumo，2026-12-07：共享的组也能说话，不另设开关）：能读的就能说，Satori `message.create`，`channel_id` 写 `<节点>/<频道>`。B 填上说话的是谁（人：登录和名字；agent：登录 `agent:<会话>`、它的名字和种类），A 照外来应用的登录那样记下：作者是它的 ID `<B>/<登录>`，名字“<名字> · <B 在 A 叫什么>”，原文照存不打码；话里的 @ 照人的话叫起 A 频道里的 agent，回合算在 B 的这个登录名下。B 的 agent 把自己加进 A 的频道后，同 A 的成员叫醒（见“加入”）。
 - 发送检查（同 `docs/channels.md`）：B 记着每个 agent 读到每个共享频道的哪一条（读最新一页时记下，存在 `channel_reads`，重启不丢），说话时带过去（`seen`）；A 数那之后别人说的话（人的话和 agent 的回答、用 `ir` 发的话，不数进度行；同 `relay.Weighs`），超过 `relay.BehindMax` 条或有一条点了它的名字，就不发，回 409 `behind`，`missed` 是这些话（最多一页），B 记作已读，再说就能发。发出时没读的几条也随回答给它。
 
 ## 名字
@@ -169,7 +169,7 @@ Link 共享的除了 agent 种类，还有文件夹组（kumo，2026-12-06，`do
 ## 还没做
 
 - 界面上改一条连接提供的 agent（现在删了重建）。共享的文件夹组可以改。
-- 共享的频道只给消息，不给里面 agent 的会话记录；A 的人 @ B 的人还不提醒（@ B 的 agent 叫醒它，见“第二步”）。
+- 共享的频道只给消息，不给里面 agent 的会话记录；A 的人 @ B 的人还不提醒（B 的 agent 加进来后 @ 它叫醒它，见“加入”）。
 
 ## v0.2.98（kumo，2026-12-05）
 
@@ -179,7 +179,7 @@ Link 共享的除了 agent 种类，还有文件夹组（kumo，2026-12-06，`do
 
 ## 会话接口（kumo 2026-12-05 定，v0.2.108）
 
-别的 Iridium 的 agent 加进频道，和本机的 agent 是同一种成员：频道所在的 Iridium（下称 B）里成员 ID 是 `agent:<会话ID>`，唤醒、消息、上下文拼装都用本机那一套。名字在跑它的 A（kumo，2026-12-06）：A 的状态带 `agentName`（`SessionState`），B 显示，不存；B 的人改它的名字、颜色经会话接口在 A 改（`Sessions.PatchAgent`），颜色同样只存在 A、状态里带；它的 `PATCH internal/self` 在 A 办，不转给 B。它在 B 的频道里的名字（成员的 `nick`）是 B 的：撞名时 B 给它加 `-2`，B 的人和它自己都能在 B 改（`channels.md`“称呼”）；A 推来的状态里名字变了，B 在各频道重新排名字，成员和资料卡重读。会话本身只在跑它的那台（下称 A）：进程、记录、规则、用量都在 A。B 上没有这个会话的目录，也没有它的进程。
+别的 Iridium 的 agent 加进频道，和本机的 agent 是同一种成员：频道所在的 Iridium（下称 B）里成员 ID 是 `<A>/agent:<会话ID>`，唤醒、消息、上下文拼装都用本机那一套。名字在跑它的 A（kumo，2026-12-06）：A 的状态带 `agentName`（`SessionState`），B 显示，不存；B 的人改它的名字、颜色经会话接口在 A 改（`Sessions.PatchAgent`），颜色同样只存在 A、状态里带；它的 `PATCH internal/self` 在 A 办，不转给 B。它在 B 的频道里的名字（成员的 `nick`）是 B 的：撞名时 B 给它加 `-2`，B 的人和它自己都能在 B 改（`channels.md`“称呼”）；A 推来的状态里名字变了，B 在各频道重新排名字，成员和资料卡重读。会话本身只在跑它的那台（下称 A）：进程、记录、规则、用量都在 A。B 上没有这个会话的目录，也没有它的进程。
 
 接在 `sessions.Sessions` 这一层（`internal/sessions`）：B 的服务端、频道、页面、Satori 只认这个接口。
 
@@ -187,14 +187,15 @@ Link 共享的除了 agent 种类，还有文件夹组（kumo，2026-12-06，`do
 - 调用方不再各自问“是不是远端”，差别放在两个实现里（依赖注入，kumo，2026-12-08）：relay 按 Router 的回答给每个会话一个 `home`（`relay/home.go`）：`ownHome` 记账、说 Iridium 的话、记提示、给文件夹组、文件照这边的路径；`farHome` 这些都由 A 做，B 只给事件，频道的话写明是哪个 Iridium，文件传到 A（`relay.GiveFiles`）。服务端要远端的最后状态、对方给不给 ir 也问 Router（`FarLast`、`Gives`）。
 - 仍按会话问的：身份和权限（文件链接、`ir cp`、Link 应用的 agent 是不是这个会话的、提问算谁的）、远端文件的读法（经 `FileRead` 分块取，不做缩略图，也不在 B 的磁盘上按 A 的路径找）、远端会话进出频道（A 那边 `Close`，本机归档）、频道里 agent 的名字（`channel.Service.Far`，名字在 A）、升级步骤。
 - `Remote` 每个方法一行，转成一次调用；A 那边 `sessions.Serve` 按方法名（反射）调自己的 `Sessions`。新加一个方法不用改两边的转发代码。
-- 连接：A 在 Link 连上后拨 B 的 `GET /v1/internal/link/sessions`（应用 TOKEN、`X-Iridium-Machine`），一条 WebSocket，每 30 秒 ping 一次。A 先说 `hello`（它答哪些方法、版本、`gives: [ir]`、`own_ids`）；B 发 `sub`（它在看的会话），紧接着自己的 `hello`（`takes`，`name` 是 B 自己的名字；A 按 Link 记在内存里，每次连上重说，`irAt.Name`）；之后 B→A 是调用 `{id, m, a}`，A→B 是回答 `{id, r|e}` 和推送 `{s, notice|state|draft}`。错误按种类（找不到、不在线、拒绝……）在 B 还原成同样的错误。
-- 版本（kumo，2026-12-09）：两边都要 0.2.111 起。B 收到的 `hello` 的 `gives` 里没有 `ir`、A 在 `takes` 带 `ir` 的 `hello` 之前收到调用（之前只能有 `sub`）、30 秒内没收到，都当场断开（`sessions.ErrPeerOld`，WebSocket 关闭原因写着要升级），两边日志各记一行，不降级接着用。对方在线、会话接口没连上时，B 的加成员菜单写“对方版本过旧”。
-- A 只答它替 B 跑的会话（`driven:` 记录），别的一律“找不到”。B 能调的是频道里的人对 agent 做的事：读、发、停、答、选模型和思考强度、文件（`sessions.PeerMay`）。B 发来的话在 A 记作来自 B（下面“用量”），agent 看到的标签仍是 `[link]`。
+- 连接：A 在 Link 连上后拨 B 的 `GET /v1/internal/link/sessions`（应用 TOKEN、`X-Iridium-Machine`），一条 WebSocket，两边各每 30 秒 ping 一次，B 向 A 读状态（`State`）时也当即 ping。5 秒内没有 pong 就当断开（`sessions.PongWait`）：关掉连接，等着的调用都回“不在线”，状态用最后一次的（标 `Offline`），A 再拨。回 pong 的对方答得慢，照常等（至多 30 秒）。消息按 32 KB 一帧写（`FileRead`、`UploadPart` 一块 4 MB），ping、pong 夹在帧之间，不等整条消息：websocket 只给它们 5 秒。A 先说 `hello`（它答哪些方法、版本、`gives: [ir]`、`own_ids`、`node`）；B 发 `sub`（它在看的会话），紧接着自己的 `hello`（`takes`、`node`，`name` 是 B 自己的名字；A 按 Link 记在内存里，每次连上重说，`irAt.Name`）；之后 B→A 是调用 `{id, m, a}`，A→B 是回答 `{id, r|e}` 和推送 `{s, notice|state|draft}`。错误按种类（找不到、不在线、拒绝……）在 B 还原成同样的错误。
+- 版本（kumo，2026-12-09；2026-12-11 只看 `wire`）：两边的会话连接要同一个版本（`wire`），不按发版号说。`hello` 带连接的版本（`wire`，现在是 1：叫起的 Ir 的话随调用的字段走，`inputs.md`“跨 Ir”），没有或低于本机的、A 在 B 的 `hello` 之前收到调用（之前只能有 `sub`）、30 秒内没收到，都当场断开（`sessions.ErrPeerOld`，WebSocket 关闭原因以它开头，写着要升级和两边的连接版本；被拒的一边读成 `sessions.ErrHereOld`），不降级接着用。被拒后 A 照样重连，但间隔照常翻倍到每分钟一次（2026-12-11：原来连上就重置成 1 秒，被拒也算连上，两边日志每秒各一行）；同一个原因两边日志各只记一次，原因变了或连上过才再记；版本够的 `hello` 必然带节点 ID 和 `ir`，不另查。对方在线、会话接口没连上时，B 的加成员菜单写“对方版本过旧”。`hello` 还带自己的发布版本（`version`，只给人看、给“跟随升级”用，不拿来判断）；两边按对方的应用记下它和被拒的情形（`Server.stood`：对方旧是 `peer`，本机旧是 `here`，再连上就清掉），在 `api.App` 的 `version`、`old` 里：设置里 Link 那一行和它的页写“对方版本过旧”或“本机版本过旧”，页里一行“版本”；这台的 agent 资料卡的节点行后面也写；叫它没叫到时频道里写“#n 未送达 X：对方 Iridium 版本过旧”（`channel.Event.Reason` 是 `peer_old` 或 `here_old`，由 `sessions.Remote` 离线时的错误带出）。`hello` 带自己的节点 ID（`node`）：收到的一方这条 Link 的应用 ID 不是它时，把应用改名成它（`RenameApp`，节点 ID 已被别的应用占着就不改、记一行、断开），断开重连，按旧 ID 留在内存里的一律丢掉重读（见 `node.md`“身份”）。
+- A 只答它替 B 跑的会话（`driven:` 记录）和 A 自己加进 B 频道的会话（`joined:`，见“加入”），别的一律“找不到”。B 能调的是频道里的人对 agent 做的事：读、发、停、答、选模型和思考强度、文件（`sessions.PeerMay`）。B 发来的话在 A 记作来自 B（下面“用量”），agent 看到的标签仍是 `[link]`。
 - 审批模式、规则、命令行、名字和颜色（见“Link 互信”）：同改模型，都在 `PeerMay` 里，B 按自己的规则判（访客的模式、命令行只给非访客），A 照办。命令行的 run 在 B 叫 `<会话>~<A 的 run>`，`Router` 按它把读、停（`ShellRead`、`ShellStop`）交回 A。审批请求（`AskApproval`）不转：它是 agent 自己在 A 上问的（`ir` 的 confirm 不经 B）。
 - 资料（人设、头像、记忆）在跑它的那台，同名字和颜色：读 `Sessions.Card`（人设、头像，不带记忆）、`Face`、`Memories`，改 `PatchAgent`（人设、头像；头像由改的一方做好图，`model` 时也是那个模型的头像），忘掉一条 `ForgetMemory`。B 不存它的资料：成员卡、头像（地址的 `v` 是状态的 `face`）、记忆、存为角色都读 A 的。0.2.123 之前 B 存过的（`c:<ID>` 下的资料、头像、记忆，`far:<ID>` 的会话）由升级步骤 `0.2.123-far-cards` 全部删掉。`<节点>/<会话>` 那种（对方频道里对方自己的 agent）不经这里，经节点转给对方（见“对方 agent 的操作”）。
 - 归档（远端和本地一样，kumo，2026-12-08，#3681）：移出并归档时 `Sessions.Archive`，本机是 `ArchiveTree`；远端的在 B 照本机会话的记法标成归档（`shown` 标记，按种类；`farHere` 读它），不在任何频道后照常 `Close`，但 `far:`、`far-state:` 留着：A 那边已不是它的，状态用最后一次的。找回时 B 先照本地查权限，再 `Open{resume, only}` 让 A 接着跑（A 在 `Close` 时记下 `drove:<ID>`，只认原来那个 B）。
 - 新建：B 加成员时调 `Open{login, channel, new}`，`new` 是 B 本机加成员时开会话用的同一份 `NewSession`（角色、模型、努力、模式、预设、按键、人设、名字、目录），A 用开自己会话的同一条路（`create`：角色在 A 找，种类须是共享的那种）新建一个会话（不进侧边栏），只换掉 B 那边的东西（种类取共享的；目录须在共享给 B 的组里，没给是共享时定的；B 的会话和组不带）。资料（人设、头像、记忆）在 A，按角色开的照本地抄角色的。头像同 `PatchAgent`：B 做好图（文件在 B 读，相对路径按频道的目录），以 data: URL 放进 `new.avatar`，A 照本地开会话的路存。移出频道调 `Close`。
-- B 上的状态：A 推来的状态叠上 B 自己的名字、分组、所在频道（颜色是 A 的）；`Machine` 是那个应用。A 不在线时用最后一次存下的状态（`far-state:<ID>`，10 秒最多存一次），标 `Offline`，调用直接报“不在线”。
+- B 上的状态：A 推来的状态叠上 B 自己的名字、分组、所在频道（颜色是 A 的）；`Machine` 是那个应用。A 不在线时用最后一次存下的状态（`far-state:<ID>`，10 秒最多存一次；启动时读回的也是），标 `Offline`，调用直接报“不在线”。
+- 列表里频道的行（2026-12-10，#159）：每个 agent 带它在这个频道的灯（`ChannelAgent.status`：为这个频道干活、等人时亮；不在线、为别的频道干活不亮），侧边栏、组卡和 `GET internal/side` 照它点亮频道；A 跑的那些在 B 没有自己的行，头像也带在这里（状态的 `face`）。A 的状态里带 `workChannel`；显示的东西变了 B 才重排列表。别的节点的频道的行照样画它的 agent 的头像和灯：头像经那个节点取（`nodeFaceURL`），那边没给的按会话经那个节点取。
 - 文件：B 的页面打开这个会话里的文件时经 `FileRead` 从 A 分块取（每块至多 4 MB，同共享文件夹的 `FolderRead`），大小同本机。A 是旧版（没有 `FileRead`）：对方版本过旧，取不到。
 - 附件（kumo，2026-12-08）：B 把带附件的话交给 A 跑的 agent 时（整条给的附件：叫它的那条和它之前同一人的几条；`relay.GiveFiles`，命令也走这里），先经 `UploadPart` 分块（每块至多 4 MB）把每个文件传进 A 上这个会话的上传目录（同 A 页面上的上传：`.iridium/uploads`），话里写 A 的路径。B 的路径从不给 A 的 agent。大小同本机的上传（`uploads.maxFile`，默认 2 GB）。传不过去的（过大、A 不在线、A 太旧、失败）写成 `[附件] 名字（未传到本机：原因）`。
 - 文件链接（2026-12-07）：链接由频道所在的 B 给。A 跑的 agent 在 B 叫起的一轮里 `POST internal/links path=<A 上的路径>`：A 先照常建自己的链接（路径不对、读不了当场报错），再把 `{ref: A 的链接 id}` 经 Link 转给 B（同 `TakesIr` 的转发）；B 经 `FileRead` 从 A 取来复制一份（大小同本机从别的电脑建的链接），给出 B 的 `ir:<id>`，agent 拿到的是这个，写进 B 的频道就显示。B 的握手要带 `TakesLinks`，旧的 B 不带：仍是 A 的链接，B 上显示不出。不在 B 的一轮里（自己起的）是 A 的链接。B 不替 A 的 agent 读路径（400），`ref` 只认 A 转来的。B 上这个会话的文件 id 是 B 自己的链接时在 B 取，不问 A。
@@ -203,9 +204,36 @@ Link 共享的除了 agent 种类，还有文件夹组（kumo，2026-12-06，`do
   - A 这边名字只在 `placeRef` 一处分，写法同处处（`<电脑>@<节点>`，见 `node.md`“名字”）：`host@<A>` 是 A 的主机，`<电脑>@<A>` 是 A 的电脑（这一轮不是它主人的，`usesComputer` 拒绝，列出能用的）；`host@<B>` 是 B 的主机，`<电脑>@<B>` 是 B 的电脑（`<B>` 是 A 给 B 起的名字或 B 自己的名字；B 自己的名字来自它的 `hello`，交给 B 时一律按它写），交 B 按这一轮的人判断，“没有这台电脑”A 补上能用的（`farPlaces`）。
   - B 的电脑在 A 是一个文件夹（`Server.folder` 里的 `callerFiles`：`folder.Node` 加写），`ir ls`、`ir cp`（两边在 A 拷，同一个拷贝任务）、`POST internal/links`（A 读来建链接，再照“文件链接”交 B）、选文件夹都走它，每次读、写、建目录、查看问 B 的 `files`、`files/stat`、`files/read`、`files/write`、`files/mkdir`。B 上这几条和 `linkPeer` 的读法是同一个服务（`folderWire`），按这一轮的人查；守卫同本机：电脑只看一条，这一轮的人是不是它的人（`usesComputer`），拷贝的几步也给 agent（`agentHere`）。B 的拒绝原样给回（`callerAnswer`），越出文件夹照样出卡给那台电脑的主人。
   - A 上的分流（`farRoute`）：`GET internal/apps` 交 B，名字改成 A 这边的写法；`GET internal/terms` 是 B 的加它在 A 开的；`terms/{id}` 在 A 有就在 A，否则交 B；`ir sh` 点到 B 的交 B（改成 B 那边的名字），别的在 A。
+  - GitHub 交 B（2026-12-10，#159）：`GET internal/github`、`github/token`。GitHub 跟着人：B 照本机 agent 判断，令牌是这一轮的人在 B 绑的（非访客的一轮可指名别人的），经 Link 回到 A，交给 agent 的 git、gh，A 不存；B 上没绑的，git、gh 照旧用 A 这台机器自己的登录。B 没连上时拒绝，不用 A 的。秘密是实例的（`docs/api.md`“凭据”），不交 B：命令在 A 跑，用 A 的，同本机。
   - 本机的一轮里（不是别的 Iridium 叫起的），对方主机的终端同本机的：`ir sh host@<对方>`（`POST internal/terms/run`）、页面的 shell（`POST internal/terms`）在 `termComputer` 认出是 Link 上另一台的主机（`placeNode`），经这边连到对方的那条 Link 原样转去（`nodeTermSend`，同频道那些路由的 `nodeSend`），对方照自己主机的条件判断（`termsAt`），终端开在对方。算谁：同 `nodeSend` 的每条路由（`linkLogin`）：人是他在对方的登录 `<这边的应用>/<登录>`，agent 是它自己的登录 `<这边的应用>/agent:<会话>`，同它在对方频道里说话；不管这一轮是谁的（这边的人，或对方的人经 Link 在这边频道里叫起的）。对方认得它是 agent（`agentAsks`：Link 应用的 `agent:` 登录）。对方开的终端在这边的 ID 是 `<对方的应用>/<ID>`，同对方的频道和会话（`remoteID` 一处认；回答里的 `term`、`id`、`computer` 由 `termHere` 改写），`terms/{id}` 和它下面的读、输入、置顶、停按这个 ID 转去；页面的连接（`…/ws`）是这边接页面、再经同一条 Link 连对方的 `…/ws`，两头的消息互相转（`nodeTermSocket`）。shell 和页面的连接只给人，agent 两边都拒绝，话同本机。`GET internal/terms` 只列本机的，不等任何一台对方；调用者在一台对方主机上开的另问 `GET internal/terms?node=<对方>`（`nodeTermList`：对方的 `?mine`，至多等 3 秒；Link 没连上的不问，回 409），ID、`computer` 同上。`ir sh` 的列表先出本机的，再向每台连着的对方各问一次，谁先答先出。这边的访客和访客一轮里的 agent 在这边挡住（`readsShared`）。对方的电脑（`<电脑>@<对方>`）归它的主人，在对方叫起的一轮里用。
   - 告诉它：一轮开始时 A 的话里列这一轮的人在 B 能用的电脑和 B 的主机（`farComputersFor`）。这份列表随调用来：B 每次 `SendAs` 的 `Call.computers`（`callComputers`：主机在前、名字为空，再是这个人的电脑，各带系统、是否离线），A 记在这次调用上（`route.Call.Computers`，只在内存），按 B 自己的名字写出。回合里 agent 自己问的（`GET internal/apps`、`ir sh`、拒绝里列能用的 `farPlaces`）当场问 B，随它的请求结束。B 给频道的话带文件夹组，写全（`<电脑>@<B>:`、`host@<B>:`，`<B>` 是 B 自己的名字，A 也认；`farHome.folder`）。
-- 额度、用量：B 页面上这个 agent 的额度条经 `Quota`、按住或右键打开的用量经 `Usage`（`GET usage?session=<ID>`）都向 A 要；A 答它替 B 跑的那些会话的用量，不含 A 自己的（kumo，2026-12-06：用量原先总是 B 这台的）。
+- 额度、用量：B 页面上这个 agent 的额度条经 `Quota`、按住或右键打开的用量经 `Usage`（`GET usage?session=<ID>`）都向 A 要；A 答它替 B 跑的那些会话的用量，不含 A 自己的（kumo，2026-12-06：用量原先总是 B 这台的）；A 自己加进 B 频道的会话，只答 B 叫起的那几回合（`via` 是 B 的行，`UsageAsk.ir` 由 A 的 `Serve` 填）。A 答的行的 ID 两边一样（B 的人就是 `<B>/<登录>`），名字和头像地址是 A 的；B 收到后（`farUsage`，挂在 `sessions.Remote.UsageHere`）：B 自己的身份（`<B>/…`）的行，名字、头像、`via` 同 B 自己的用量；其余的名字照 A 给的，头像经 A 取（`nodeFaceURL`，同远端频道的头像）（2026-12-10：B 的页面上这些人原先只有首字母）。
+
+### 跟随升级（kumo #467、#483，2026-12-11）
+
+设置里一个 Link 的页（这边连出去的那条，或只是连进来的那个 Iridium 的应用页）有“跟随升级”开关，默认关，只有管理者能改（`PUT settings` 的 `follow`，配置 `update.follow`，填它的应用 ID；最多跟一个，开这个就是换掉之前跟的）。开着时，本机的守护进程把那个 Iridium 正在跑的版本（会话连接 `hello` 的 `version`，见上面“版本”）当成要装的版本，同 Beta 更新自动安装的那一套（`internal/update` 的 `Auto`）：
+
+- 对方只说版本号，不给程序；本机自己从自己的更新源（GitHub Releases，按这个标签取）下载，按 `SHA256SUMS` 校验，没人用时装上，先试运行，起不来就换回原来的。
+- 只跟比本机新的已发布版本：两边的版本都要在 GitHub 上有，对方的发布时间晚于本机的。正式版、beta 都跟，Beta 更新关着也跟。对方是自己编的（没发布）不跟；本机是自己编的也不跟（不覆盖）。
+- 要迁移数据库的版本只提示，不自己装（同 beta 的规则）。
+- 那条 Link 删了（它的应用没了），开关的值留着但不起作用。
+- 对方版本一变（它重启后的 `hello`）一分钟内就去查，不等十分钟一次的例行检查。本机旧到被对方拒绝时也知道对方的版本：B 拒绝 A 之前照样先发自己的 `hello`（A 只往外连、对方不连回来时也一样）。
+
+### 加入（kumo #168，2026-12-11）
+
+A 上已有的会话（A 自己的 agent）把自己加进 B 共享给 A 的频道，同本机的 agent 加入：`POST internal/channels/<B>/<频道>/members session=<自己>`，A 照常转给 B（`nodeMembersAt`）。
+
+- B：认出是 Link 上的 agent 把自己加进来（`joinsItself`：调用的登录 `agent:<会话>` 就是 `session`，频道在共享的组里），记成 `far:<会话>`（同 B 让 A 开的会话），成员 `<B>/agent:<会话>`，之后照本地成员叫醒、拼上下文，经会话接口驱动（`sessions.Router` → `Remote.SendAs`），回写同 B 让 A 开的 agent。只放开把自己加进来，不另加路由、参数。
+- A：转之前记下 B 可以驱动它（`joined:<B>/<会话>`，B 读它的状态时已在；B 拒绝了就删）。这只是 A 的同意，不是成员表，不拿来列、显示。会话接口上 A 除了 `driven:` 也认它（`Peer.Joined`）。
+- 离开：同本机 `DELETE …/members/self`（A 转时 `self` 写成它在 B 的成员 ID）。B 上它不在任何频道后照旧调 `Close`；A 对 `joined:` 的只删这条记录，不停、不归档（`linkPeer.Close`）。B 的人只能“移出”，不给归档：它不是为 B 的频道开的（`channels.md`“移出”，`?archive=1` 拒绝）。
+- 只给 B 它的那几回合：会话是 A 的，A 自己的频道也叫它。回合归谁只有一处定义（`relay.Whose`）：拿了叫起的归那个叫起的 Iridium；它自己起的、没有回合在跑时，归驱动这个会话的那一台（`driven:` 的是那个 B，其余是 A）。A 只把 B 的回合的通知和边写边显示推给 B（`Peer.Theirs`），会话本身的（压缩、重启、模型）照推；状态里的提问、排队只留 B 的；用量见“用量”，提问见“审批归谁”。B 驱动的会话（替 B 开的、加入的）在 `Serve` 里只认 `Peer.Drives`。
+- 记录和停：加入以后 B 的人能读它的完整记录、能停它正在跑的回合（A 自己的也算），同本机频道的成员（#4276：不为 Link 另设防线）。
+- 还是两个 ID（`node.md`“身份”）：B 叫起的一轮里它的 `ir` 转给 B，是 `<B>/agent:<会话>`；A 自己的一轮里它往 B 的频道说话经 A 转，是 `<A>/agent:<会话>`。下一轮“运行节点唯一驱动”再统一。
+
+### 排队（2026-12-11）
+
+- 一个会话的回合只接同一台 Iridium 的叫起（`relay.Joins`，回合归谁见“加入”）：本机的回合里（A 自己的会话自己起的也算本机的），B 的叫起等这一回合结束，排在队里，结束后另起一回合；B 的回合里，本机频道的叫起同样排队。同一台的照旧插进当前回合（`event-joined-from`）；没有回合在跑就直接起一个。B 的页面上就是现有的“排队”（`Queued`）。
+- 代价：A 的会话在干一个长活，B 的 @ 要等它干完。原生里别的频道的叫起会插进来，跨 Iridium 不插：插进去的话，这一回合剩下的话会写进另一台的频道。
 
 ### 审批归谁（kumo，2026-12-08）
 
@@ -215,6 +243,7 @@ Link 共享的除了 agent 种类，还有文件夹组（kumo，2026-12-06，`do
 - A 把每个提问是谁的回合带给 B：状态、提问通知里的 `Ask.For`，是 B 的 `Who`（`linkPeer.AskFor`）；不是 B 的人的为空。
 - B：`askOriginOf` 先看 `Ask.For`；`GET internal/approvals` 也列 B 上远端会话的提问（`Router.FarStates`，不在线的不列），只给那个人。答走会话接口到 A。
 - A 上这样的提问不进任何人的“需要你”（`theirsThere`），也不弹审批。
+- A 自己加进 B 频道的会话（见“加入”）：A 自己那几回合的提问不给 B（状态、通知里都没有），B 答它一律“找不到”。
 - 名字：审批、“需要你”里写 agent 的名字（`channel.Shown`），不写会话标题；频道成员的会话（本机频道里的，或替别的 Iridium 跑的）标题就是 agent 的名字（`Manager.SetMemberTitle`），不再是第一条输入。
 
 ### 用量（kumo，2026-12-06）
@@ -233,7 +262,7 @@ A 替 B 跑的会话花的是 A 的额度，算在 B 名下，不算 A 自己的
 - 有些旧会话 B 的 ID 和 A 的不一样（A 当年另建的；0.2.120 及以前 A 每次调用都把 B 的 ID 换成自己的，`Peer.Alias`，0.2.121 删了）。A 那边改不了（Claude、pi、dsh 的记录按 Iridium 的会话 ID 命名，在 agent 自己的目录里），所以改 B：
   - B 的升级步骤 `0.2.121-far-ids`（`server/upgrade.go`）把每条 `far:` 记成 `Pending`；A 下次连上时 B 逐个 `Open{resume: B 的 ID, only: true}`。
   - A 收到的是它 `drives:` 里记着的 B 的 ID 时，答自己的会话 ID，`driven:` 也改成自己的 ID（`linkPeer.Open`，只在这里查 `drives:`）。
-  - B 收到的 ID 和自己的不同：一个事务里把数据库里所有写着旧 ID 的地方换成新的（`store.RenameSession`：每张表的每个文本列，含 `far:`、`far-state:`、频道成员 `agent:<ID>`、名字、名片和头像 `c:<ID>`、名字分组颜色顺序、消息的作者、`data`、`ref`、正文，搜索索引重建），再改路由（`farRenamed`）。新 ID 已被占用时整个不改，留着 `Pending` 下次再问，日志里写原因。
+  - B 收到的 ID 和自己的不同：一个事务里把数据库里所有写着旧 ID 的地方换成新的（`store.RenameSession`：每张表的每个文本列，含 `far:`、`far-state:`、频道成员 `<A>/agent:<ID>`、名字、名片和头像 `c:<ID>`、名字分组颜色顺序、消息的作者、`data`、`ref`、正文，搜索索引重建），再改路由（`farRenamed`）。新 ID 已被占用时整个不改，留着 `Pending` 下次再问，日志里写原因。
   - 0.2.120 及以前的 A 总是原样答 B 的 ID：B 看 `hello.own_ids`，没有就不问，一直留 `Pending`，等 A 升级。
   - 之后两边同一个 ID，往返不再换。
 

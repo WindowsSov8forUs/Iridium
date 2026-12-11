@@ -12,6 +12,7 @@ import (
 
 	"github.com/kumoSleeping/iridium/internal/api"
 	"github.com/kumoSleeping/iridium/internal/channel"
+	"github.com/kumoSleeping/iridium/internal/ident"
 	"github.com/kumoSleeping/iridium/internal/store"
 )
 
@@ -46,9 +47,9 @@ func TestRecallSearch(t *testing.T) {
 		}
 	}
 	add(a, channel.KindUser, "local", "deploy the passkey gate", "")
-	add(a, channel.KindSaid, store.AgentMember("s1"), "looking at the passkey store first", `{"session":"s1"}`)
-	add(a, channel.KindSaid, store.AgentMember("s1"), strings.Repeat("words before it ", 30)+"the passkey works now", `{"session":"s1","final":true}`)
-	add(b, channel.KindError, store.AgentMember("s2"), "passkey: 余额不足", "")
+	add(a, channel.KindSaid, ident.AgentOf(l.s.self, "s1"), "looking at the passkey store first", `{"session":"s1"}`)
+	add(a, channel.KindSaid, ident.AgentOf(l.s.self, "s1"), strings.Repeat("words before it ", 30)+"the passkey works now", `{"session":"s1","final":true}`)
+	add(b, channel.KindError, ident.AgentOf(l.s.self, "s2"), "passkey: 余额不足", "")
 	add(b, channel.KindEvent, "", "passkey joined", "")
 	l.toldList(a, b)
 
@@ -127,9 +128,9 @@ func TestSearchScale(t *testing.T) {
 			kind, author, data := channel.KindUser, "web/kumo", ""
 			switch j % 3 {
 			case 1:
-				kind, author, data = channel.KindSaid, store.AgentMember(fmt.Sprintf("s%d", i)), `{"session":"x"}`
+				kind, author, data = channel.KindSaid, ident.AgentOf(l.s.self, fmt.Sprintf("s%d", i)), `{"session":"x"}`
 			case 2:
-				kind, author, data = channel.KindSaid, store.AgentMember(fmt.Sprintf("s%d", i)), `{"session":"x","final":true}`
+				kind, author, data = channel.KindSaid, ident.AgentOf(l.s.self, fmt.Sprintf("s%d", i)), `{"session":"x","final":true}`
 			}
 			text := say(40)
 			if i == chans/2 && j == each/2 {

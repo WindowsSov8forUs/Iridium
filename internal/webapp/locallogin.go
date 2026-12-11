@@ -24,13 +24,13 @@ const (
 	LocalLoginCookie = "ir_local_login"
 )
 
-// ErrNotPerson: the login named is no approved login of ir_web.
-var ErrNotPerson = errors.New("webapp: no such login of ir_web")
+// ErrNotPerson: the login named is no approved login of this node.
+var ErrNotPerson = errors.New("webapp: no such person here")
 
 type localLoginKey struct{}
 
 // LocalLoginOf is the login this machine's own page came as (its local login), "" none: set by
-// ir_web on what it forwards as the host.
+// the web layer on what it forwards as the host.
 func LocalLoginOf(ctx context.Context) string {
 	l, _ := ctx.Value(localLoginKey{}).(string)
 	return l

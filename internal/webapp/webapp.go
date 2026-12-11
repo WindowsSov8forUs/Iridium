@@ -1,12 +1,12 @@
-// Package webapp is ir_web, the built-in app: Iridium's web page on the TCP address, its own layer
+// Package webapp is the web layer: Iridium's web page on the TCP address, its own layer
 // in front of the core (package gate's Wrap and the API behind it).
 //
 // It owns what only browsers need: passkeys (register, log in, log out), the session cookie,
 // invites and the first-run setup link, the public origin with its Host and Origin checks, private
-// caching, and the page itself. A browser logged in with a cookie goes on to the core as ir_web
-// speaking for that login: ir_web's own TOKEN and Satori-User-ID. A request with a TOKEN of its
-// own (an app, an executor, a remote ir) goes through untouched. With no public origin ir_web is
-// off: no login, no cookie, and a browser on this machine is the host's page, handed to the core
+// caching, and the page itself. A browser logged in with a cookie goes on to the core as the web
+// layer speaking for that login: its own TOKEN and Satori-User-ID. A request with a TOKEN of its
+// own (an app, an executor, a remote ir) goes through untouched. With no public origin the web layer
+// is off: no login, no cookie, and a browser on this machine is the host's page, handed to the core
 // through gate.AsHost. See docs/web.md.
 package webapp
 
@@ -37,7 +37,7 @@ import (
 )
 
 const (
-	Prefix     = "/_ir/"     // ir_web's own routes
+	Prefix     = "/_ir/"     // the web layer's own routes
 	CookieName = "__Host-ir" // a login's session cookie
 	// A device's login (设备登录) holds 180 days from when it was made, used or not, however it
 	// came, in a browser and in the desktop app alike (kumo, 2026-12-02; 180 days before).
@@ -63,12 +63,13 @@ const (
 	// what the chat uses alone (Config.Chat), allows no device and is not renewed by a code.
 	ViaCLI = "cli"
 
-	// Headers ir_web speaks for a login with (Satori's), set on every browser request it forwards.
+	// Headers the web layer speaks for a login with (Satori's), set on every browser request it
+	// forwards.
 	HeaderPlatform = "Satori-Platform"
 	HeaderUser     = "Satori-User-ID"
 
 	setupFile  = "setup-token"
-	tokenFile  = "web-token" // ir_web's own TOKEN (0600)
+	tokenFile  = "web-token" // the web layer's own TOKEN (0600)
 	touchEvery = time.Minute
 	sweepEvery = 30 * time.Second
 )
@@ -76,25 +77,25 @@ const (
 // Errors.
 var (
 	ErrNotFound    = errors.New("webapp: no such invite")
-	ErrLastPasskey = errors.New("webapp: cannot remove the last login of ir_web with a passkey")
+	ErrLastPasskey = errors.New("webapp: cannot remove the last login of this node with a passkey")
 	ErrNotPublic   = errors.New("webapp: no public origin configured")
 )
 
 // Config configures a Web.
 type Config struct {
-	// PublicOrigin is public.origin, e.g. "https://ir.example.com". Empty: ir_web is off (the
+	// PublicOrigin is public.origin, e.g. "https://ir.example.com". Empty: the web layer is off (the
 	// browser on this machine is the host). It must be https, or http on localhost for
 	// development. Its host name is the passkey RP ID: changing it invalidates every passkey.
 	PublicOrigin string
 
-	// Core is the core's registry (ir_web's logins are rows there). Required.
+	// Core is the core's registry (this node's logins are rows there). Required.
 	Core *gate.Gate
-	// Token is ir_web's own TOKEN (AppToken). Required with a public origin.
+	// Token is the web layer's own TOKEN (AppToken). Required with a public origin.
 	Token string
 	// Store holds the passkeys, invites and web sessions. Required.
 	Store Store
 
-	// StateDir receives the first-run setup link, file "setup-token" (0600), while ir_web has no
+	// StateDir receives the first-run setup link, file "setup-token" (0600), while this node has no
 	// login. Empty: no setup file (CreateInvite still works).
 	StateDir string
 
@@ -131,14 +132,14 @@ type Config struct {
 	Now    func() time.Time
 }
 
-// Joined is a login of ir_web just registered: Perms, its invite's (Invite.Perms).
+// Joined is a login of this node just registered: Perms, its invite's (Invite.Perms).
 type Joined struct {
 	Endpoint gate.EndpointInfo
 	Perms    []byte
 	Setup    bool // it came by the first-run link
 }
 
-// Web is ir_web: the middleware in front of the core, and the WebAuthn relying party.
+// Web is the web layer: the middleware in front of the core, and the WebAuthn relying party.
 type Web struct {
 	cfg      Config
 	core     *gate.Gate
@@ -185,7 +186,7 @@ type inFlight struct {
 	cancel  context.CancelFunc
 }
 
-// New opens ir_web: loads the store, drops what has expired and, with a public origin and no
+// New opens the web layer: loads the store, drops what has expired and, with a public origin and no
 // login yet, writes a fresh setup link to StateDir. Close stops its sweeper.
 func New(cfg Config) (*Web, error) {
 	if cfg.Store == nil || cfg.Core == nil {
@@ -267,9 +268,9 @@ func New(cfg Config) (*Web, error) {
 	return w, nil
 }
 
-// AppToken is ir_web's own TOKEN, made anew at each start (the web and the core are one process:
+// AppToken is the web layer's own TOKEN, made anew at each start (the web and the core are one process:
 // nothing holds the old one) and kept in stateDir (file "web-token", 0600) for a web run on its
-// own; core takes it as the built-in app ir_web's. With no stateDir it lives in memory only.
+// own; core takes it as this node's app's. With no stateDir it lives in memory only.
 func AppToken(core *gate.Gate, stateDir string) (string, error) {
 	tok := "ir_" + gate.NewSecret()
 	if stateDir != "" {
@@ -280,7 +281,7 @@ func AppToken(core *gate.Gate, stateDir string) (string, error) {
 			return "", err
 		}
 	}
-	if err := core.SetAppToken(gate.WebApp, tok); err != nil {
+	if err := core.SetAppToken(core.Self(), tok); err != nil {
 		return "", err
 	}
 	return tok, nil
@@ -293,10 +294,10 @@ func (w *Web) Close() error {
 	return nil
 }
 
-// Public reports whether a public origin is configured: ir_web is on.
+// Public reports whether a public origin is configured: the web layer is on.
 func (w *Web) Public() bool { return w.public }
 
-// Origin is the public origin ("https://ir.example.com"), "" with ir_web off.
+// Origin is the public origin ("https://ir.example.com"), "" with the web layer off.
 func (w *Web) Origin() string { return w.origin }
 
 // parseOrigin accepts a bare origin: https, or http on a loopback name.
@@ -390,7 +391,7 @@ func toCore(p string) bool {
 		strings.HasPrefix(p, gate.AvatarPrefix) || joinscript.Path(p) || joinscript.BinaryPath(p)
 }
 
-// Handler is ir_web in front of core (the gate-wrapped API) and app (the page's files). See the
+// Handler is the web layer in front of core (the gate-wrapped API) and app (the page's files). See the
 // package doc for who goes where.
 func (w *Web) Handler(core, app http.Handler) http.Handler {
 	site := func(rw http.ResponseWriter, r *http.Request) {
@@ -447,7 +448,7 @@ func (w *Web) Handler(core, app http.Handler) http.Handler {
 		// browser send them. On a path open to all, such a request still goes, as no one.
 		crossSite := (unsafeMethod(r.Method) || isUpgrade(r)) && !w.originOK(r)
 		open := w.cfg.Open != nil && w.cfg.Open(r)
-		if !w.public { // ir_web off: the browser on this machine is the host's page
+		if !w.public { // the web layer off: the browser on this machine is the host's page
 			switch {
 			case !crossSite:
 				w.localForward(rw, r, site)
@@ -465,7 +466,7 @@ func (w *Web) Handler(core, app http.Handler) http.Handler {
 		case ok && !crossSite:
 			r = stripped(r)
 			r.Header.Set("Authorization", "Bearer "+w.cfg.Token)
-			r.Header.Set(HeaderPlatform, gate.WebApp)
+			r.Header.Set(HeaderPlatform, w.cfg.Core.Self())
 			r.Header.Set(HeaderUser, sess.Login)
 			if !isUpgrade(r) {
 				rw = &privateWriter{ResponseWriter: rw}
@@ -559,8 +560,8 @@ func (w *Web) serveLocal(rw http.ResponseWriter, r *http.Request, site http.Hand
 	w.localForward(rw, r, site)
 }
 
-// stripped is r without ir_web's cookie: the core never sees one. (Satori-Platform and
-// Satori-User-ID stay: the host's page names itself so; for a login ir_web sets them.)
+// stripped is r without the web layer's cookie: the core never sees one. (Satori-Platform and
+// Satori-User-ID stay: the host's page names itself so; for a login the web layer sets them.)
 func stripped(r *http.Request) *http.Request {
 	r = r.Clone(r.Context())
 	cookies := r.Cookies()
@@ -574,8 +575,8 @@ func stripped(r *http.Request) *http.Request {
 	return r
 }
 
-// forward serves r by site under a context ir_web ends as the browser's session does (logout,
-// expiry, removal) or as ir_web is replaced (CloseAll).
+// forward serves r by site under a context the web layer ends as the browser's session does (logout,
+// expiry, removal) or as the web layer is replaced (CloseAll).
 func (w *Web) forward(rw http.ResponseWriter, r *http.Request, session, login string, until time.Time, site http.HandlerFunc) {
 	ctx, cancel := context.WithCancel(r.Context())
 	if session != "" {
@@ -609,7 +610,7 @@ func (w *Web) cancel(match func(*inFlight) bool) {
 	}
 }
 
-// CloseAll ends every browser request ir_web forwarded: it is being replaced (public.origin
+// CloseAll ends every browser request the web layer forwarded: it is being replaced (public.origin
 // changed), and the browsers must come in again through the new one. Apps' TOKEN traffic stays.
 func (w *Web) CloseAll() { w.cancel(func(*inFlight) bool { return true }) }
 
@@ -787,7 +788,7 @@ func (w *Web) placeOf(r *http.Request) string {
 	return c
 }
 
-// hasPasskeyLocked: some login of ir_web there has a passkey: the login page offers it.
+// hasPasskeyLocked: some login of this node there has a passkey: the login page offers it.
 func (w *Web) hasPasskeyLocked() bool {
 	for _, c := range w.st.creds {
 		if len(c.Passkeys) > 0 {
@@ -818,7 +819,7 @@ func (w *Web) needsSetupLocked() bool {
 	return true
 }
 
-// onlyLogin is ir_web's one approved login, when there is one alone (a setup link is for it: the
+// onlyLogin is this node's one approved login, when there is one alone (a setup link is for it: the
 // person this machine's window or ir logged in as, docs/node.md "本机"); "" none or several.
 func (w *Web) onlyLogin() string {
 	one := ""
@@ -847,8 +848,8 @@ func (w *Web) setupInvitesLocked() []string {
 	return ids
 }
 
-// ensureSetup replaces any old setup token: a new one with a public origin while ir_web has no
-// login, none after (nor with ir_web off), and then no file either.
+// ensureSetup replaces any old setup token: a new one with a public origin while this node has
+// no login, none after (nor with the web layer off), and then no file either.
 func (w *Web) ensureSetup() error {
 	path := filepath.Join(w.cfg.StateDir, setupFile)
 	w.mu.Lock()

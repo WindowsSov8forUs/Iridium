@@ -10,9 +10,10 @@ export const NODE_TYPE = "iridium";
 
 /** A node as a face's badge and a card show it: its app's ID, name and face (none: its name's
  *  first letter, ui.tsx PeerFace), and whether it is connected now. */
-export type NodeInfo = { id: string; name: string; face?: string; online: boolean };
+/** old: its connection refused as of another version (App.old: "peer" it is older, "here" this one is). */
+export type NodeInfo = { id: string; name: string; face?: string; online: boolean; old?: string };
 
-/** What may say where it is: an ID ("<app>/<login>", "<app>/<channel>"), or a row with its node
+/** What may say where it is: an ID (an identity's "<node>/…", a resource's "<node>/<id>"), or a row with its node
  *  (a session, a channel's member, a Satori user, channel or guild) or with its ID. */
 export type Placed = string | { node?: string | null; _data?: { node?: string } | null; member?: string; id?: string | number } | null | undefined;
 
@@ -21,9 +22,9 @@ export type Placed = string | { node?: string | null; _data?: { node?: string } 
 export type Nodes = readonly Pick<App, "id" | "type">[] | string;
 
 /** The node x is on, by its app's ID; undefined: this Iridium. A row's own word first (_data.node,
- *  node), else its ID "<app>/…" whose app is a node (its logins, its channels and groups) by at.
- *  An agent's member ID ("agent:<session>") says nothing by itself: its session's row does
- *  (nodebadge.tsx useNode). Who x is besides: who.ts. */
+ *  node), else its ID "<app>/…" whose app is a node (its channels and groups) by at. An
+ *  identity's ID ("<node>/<login>", "<node>/agent:<session>") says its node by its form alone:
+ *  who.ts (nodebadge.tsx useNode). */
 export function nodeOf(x: Placed, at?: Nodes): string | undefined {
   if (!x) return undefined;
   if (typeof x === "object") return x._data?.node || x.node || nodeOf(x.member ?? (typeof x.id === "string" ? x.id : undefined), at);
@@ -35,9 +36,9 @@ export function nodeOf(x: Placed, at?: Nodes): string | undefined {
 
 /** Node id as the apps have it; one not among them (gone, not listed yet): its ID as its name,
  *  no face, not connected. */
-export function nodeIn(id: string, apps?: readonly Pick<App, "id" | "name" | "avatar" | "online">[]): NodeInfo {
+export function nodeIn(id: string, apps?: readonly Pick<App, "id" | "name" | "avatar" | "online" | "old">[]): NodeInfo {
   const a = apps?.find((x) => x.id === id);
-  return { id, name: a?.name || id, face: a?.avatar || undefined, online: !!a?.online };
+  return { id, name: a?.name || id, face: a?.avatar || undefined, online: !!a?.online, old: a?.old || undefined };
 }
 
 /** A channel or group of a node, by its ID here ("<node>/<ID>", docs/node.md "目标"); this

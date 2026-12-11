@@ -16,7 +16,7 @@ import (
 // The needs queue beyond the applications (k_glossary "需要"; draft 二「消息」): every session's
 // open asks (questions, approvals, plans) for the logins that may use the session. The carried
 // state "needs" holds them all; each stream and GET /v1/internal/needs gets what its caller may see
-// (needsFor): the applications for a person on ir_web or at the host, as before; an ask for
+// (needsFor): the applications for a person or the host, as before; an ask for
 // whoever may use its session.
 
 // moreNeeds are the needs kept beside the applications: when each ask was first seen.
@@ -29,9 +29,16 @@ type moreNeeds struct {
 func (s *Server) wireNeeds() {
 	s.more = &moreNeeds{askSeen: map[string]int64{}}
 	s.asks.more = s.askNeeds
+	s.asks.escalatedAt = s.escAt.Load
 	s.ss.Watch(func(n session.Notice) {
 		switch n.Kind {
-		case session.NoticeAsk, session.NoticeAskDone, session.NoticeStatus, session.NoticeTurnEnd, session.NoticeError:
+		case session.NoticeAskDone:
+			s.clearEscalated(n.Session, n.RequestID)
+			s.asks.poke()
+		case session.NoticeEnded:
+			s.clearEscalatedSession(n.Session)
+			s.asks.poke()
+		case session.NoticeAsk, session.NoticeStatus, session.NoticeTurnEnd, session.NoticeError:
 			s.asks.poke()
 		}
 	})
@@ -69,7 +76,7 @@ func (s *Server) mayUse(c caller, st api.Session) bool {
 	return c.Host() || s.seenBy(c, st)
 }
 
-// needsFor is what of l caller c sees: applications for a person on ir_web or at the host, asks of
+// needsFor is what of l caller c sees: applications for a person or the host, asks of
 // the sessions it may use, what a computer turned down for its owner.
 func (s *Server) needsFor(c caller, l []api.Need) []api.Need {
 	out := make([]api.Need, 0, len(l))
@@ -99,7 +106,7 @@ func (s *Server) needsFor(c caller, l []api.Need) []api.Need {
 				out = append(out, n)
 			}
 		default:
-			// A new computer's pairing: any person's on ir_web, its own once allowed (owncomputer.go).
+			// A new computer's pairing: any person's, its own once allowed (owncomputer.go).
 			if s.panel(c) || webPerson(c) && computerJoin(n) {
 				out = append(out, n)
 			}

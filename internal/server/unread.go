@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/kumoSleeping/iridium/internal/api"
-	"github.com/kumoSleeping/iridium/internal/gate"
 )
 
 // Unread, the same on each of a login's devices (otae, 2026-11-30: read on one, still unread on
@@ -22,8 +21,12 @@ import (
 const unreadDelay = 300 * time.Millisecond
 
 // personOf is c as a login whose words and places are kept (readerOf's member).
-func personOf(c caller) person {
-	return person{member: readerOf(c), app: c.App, login: c.Login, id: c.Login, name: c.Name, local: c.Local}
+func (s *Server) personOf(c caller) person {
+	id := ""
+	if c.Login != "" {
+		id = s.loginID(c.App, c.Login)
+	}
+	return person{member: s.readerOf(c), app: c.App, login: c.Login, id: id, name: c.Name, local: c.Local}
 }
 
 // unreadOf is p's unread, by channel: those it still sees.
@@ -56,7 +59,7 @@ func (s *Server) unreadIn(p person, rows map[string]api.Session) api.ChannelUnre
 		s.logf("server: unread of %s: %v", p.member, err)
 		return out
 	}
-	c := caller{Identity: gate.Identity{App: p.app, Login: p.login, Name: p.name}}
+	c := caller{Identity: s.identity(p.app, p.login, p.name)}
 	for _, r := range reads {
 		// Another Iridium's channel: as its words have come here (linkremote.go).
 		if app, _, remote := s.remoteID(r.Channel); remote {
@@ -114,7 +117,7 @@ func (s *Server) unreadGet(w http.ResponseWriter, r *http.Request) {
 		reply(w, http.StatusOK, api.ChannelUnreads{})
 		return
 	}
-	reply(w, http.StatusOK, s.unreadOf(personOf(c)))
+	reply(w, http.StatusOK, s.unreadOf(s.personOf(c)))
 }
 
 // readsPost is POST /v1/internal/reads (全部已读): every channel the caller sees read to its end,
@@ -139,7 +142,7 @@ func (s *Server) readsPost(w http.ResponseWriter, r *http.Request) {
 			chs = append(chs, st.ID)
 		}
 	}
-	moved, err := s.st.SetChannelReadsToEnd(memberOf(c), s.satoriUser(c).Name, chs)
+	moved, err := s.st.SetChannelReadsToEnd(s.memberOf(c), s.satoriUser(c).Name, chs)
 	if err != nil {
 		s.fault(w, err)
 		return
@@ -149,7 +152,7 @@ func (s *Server) readsPost(w http.ResponseWriter, r *http.Request) {
 	}
 	had := false
 	for _, ch := range chs {
-		if h, err := s.st.ClearChannelAts(ch, readerOf(c), math.MaxInt64); err == nil && h {
+		if h, err := s.st.ClearChannelAts(ch, s.readerOf(c), math.MaxInt64); err == nil && h {
 			had = true
 		}
 	}

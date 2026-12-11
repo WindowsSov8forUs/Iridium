@@ -224,12 +224,13 @@ func (e *envFlag) String() string     { return strings.Join(*e, " ") }
 func (e *envFlag) Set(v string) error { *e = append(*e, v); return nil }
 
 // newUpdater looks for new versions where the config says, carrying its state on h; beta says
-// whether Beta 更新 is on now.
-func newUpdater(cfg config.Config, h *hub.Hub, beta func() bool) *update.Updater {
+// whether Beta 更新 is on now, follow the release followed (跟随升级).
+func newUpdater(cfg config.Config, h *hub.Hub, beta func() bool, follow func() string) *update.Updater {
 	return update.New(update.Options{
 		Source:  cfg.Update.Source(update.DefaultSource),
 		Current: version.Version,
 		Beta:    beta,
+		Follow:  follow,
 		Schema:  store.Schema(),
 		Publish: func(s api.UpdateState) { h.Set("update", s) },
 		Restart: func() error {

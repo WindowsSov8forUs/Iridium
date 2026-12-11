@@ -14,6 +14,7 @@ import (
 	"github.com/kumoSleeping/iridium/internal/agents"
 	"github.com/kumoSleeping/iridium/internal/api"
 	"github.com/kumoSleeping/iridium/internal/channel"
+	"github.com/kumoSleeping/iridium/internal/ident"
 	"github.com/kumoSleeping/iridium/internal/store"
 )
 
@@ -21,11 +22,11 @@ import (
 // message.get read it, a message's id its number in the channel; the events are of what is
 // added to it. An agent's record (thinking, tool calls) is not here: internal/block.list.
 
-// agentOf is the agent of session as a user: its id the member it is ("agent:<session>"), its
+// agentOf is the agent of session as a user: its id the member it is ("<node>/agent:<session>"), its
 // name the one it chose ("" none yet; never its model's or its kind's: docs/channels.md "称呼"),
 // no nick (its name in a channel is its member's: memberOf), what it runs as now in _data.runs.
 func (s *Service) agentOf(session string) *User {
-	u := User{ID: store.AgentMember(session), IsBot: true}
+	u := User{ID: ident.AgentOf(s.node(), session), IsBot: true}
 	st, err := s.b.Session(session)
 	if err != nil {
 		return &u
@@ -116,7 +117,7 @@ func AgentName(harness string, st api.SessionState) string {
 // as: its words are still that member's, its name and face, its card from them (kumo,
 // 2026-11-17: they came as a bare agent once its session was cleared).
 func (s *Service) authorOf(m channel.Message, agentsSeen map[string]*User) *User {
-	if id, ok := store.SessionOfMember(m.Author); ok {
+	if id, ok := s.sessionOf(m.Author); ok {
 		if u := agentsSeen[id]; u != nil {
 			return u
 		}
@@ -164,7 +165,7 @@ func (s *Service) known(u *User) {
 // memberOf is the author of m, an agent, as a member of m's channel: its name there
 // (guild.member.nick, docs/channels.md "称呼"); nil for anyone else, or an agent with no name.
 func (s *Service) memberOf(m channel.Message) *GuildMember {
-	id, ok := store.SessionOfMember(m.Author)
+	id, ok := s.sessionOf(m.Author)
 	if !ok || s.log == nil {
 		return nil
 	}
@@ -250,11 +251,11 @@ func (s *Service) logMessage(c Caller, m channel.Message, ch *Channel, guild *Gu
 		User: s.authorOf(m, seen), Member: s.memberOf(m), CreatedAt: m.At, UpdatedAt: m.Edited, Data: logData(m)}
 	out.Content += fileElements(c.App, c.Login, fileOwner(m), s.logFiles(m))
 	out.User = s.ownUser(c.App, out.User)
-	// The files' paths only for the pages (ir_web, the host): an app gets the counts.
+	// The files' paths only for the pages (a person's, the host's): an app gets the counts.
 	out.Content += activityElement(s.placed(m), c.Only) + s.unthought(c, workElement(m.D.Work))
 	if m.Kind == channel.KindAsk && m.D.Card != "" {
 		if d, ok := out.Data.(LogData); ok {
-			d.Ask = s.openAskData(m.D.Card)
+			d.Ask = s.openAskData(m.D.Card, m.D.Escalated)
 			out.Data = d
 		}
 	}
@@ -440,7 +441,7 @@ func (s *Service) Whole(m channel.Message, kind, origin string) {
 // noteIn writes a line that is not words into channel ch, one session's agent is in: an ask (ref
 // its card), an error.
 func (s *Service) noteIn(ch, session, kind, text, ref, origin string) (channel.Message, bool) {
-	m, isNew, err := s.log.Say(channel.Message{ChannelMessage: store.ChannelMessage{Channel: ch, Author: store.AgentMember(session),
+	m, isNew, err := s.log.Say(channel.Message{ChannelMessage: store.ChannelMessage{Channel: ch, Author: ident.AgentOf(s.node(), session),
 		Kind: kind, Text: text, Ref: ref, Origin: origin}, D: channel.Data{Session: session, Card: ref}})
 	if err != nil {
 		s.logf("satori: channel %s of %s: %v", ch, session, err)
@@ -630,7 +631,7 @@ func (s *Service) messageList(_ context.Context, c Caller, body []byte) (any, er
 }
 
 // openAskData is the ask of card, as a page takes it, while it is open; nil once it is over.
-func (s *Service) openAskData(card string) json.RawMessage {
+func (s *Service) openAskData(card string, esc *api.AskEscalated) json.RawMessage {
 	id := cardSession(card)
 	if id == "" {
 		return nil
@@ -641,6 +642,9 @@ func (s *Service) openAskData(card string) json.RawMessage {
 	}
 	for _, a := range st.Asks {
 		if cardID(id, a.RequestID) == card {
+			if esc != nil {
+				a.Escalated = esc
+			}
 			return s.askData(a)
 		}
 	}

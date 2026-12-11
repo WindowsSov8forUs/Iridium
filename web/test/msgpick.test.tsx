@@ -18,6 +18,8 @@ import { clipFrom, clipOf, fetchFwd, sendForm } from "../src/chat/fwdclip";
 import { fwdLink, fwdRefs, hasFwd, } from "../src/chat/fwdlink";
 import { t } from "../src/i18n";
 
+// This Iridium's node (Me.node): its agents "home/agent:<session>".
+
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 describe("the range picked, stepped a message at a time", () => {
@@ -68,7 +70,7 @@ describe("a forward on the clipboard", () => {
 
 describe("pasted into a composer, then sent", () => {
   const cm = (n: number, user: ChannelMessage["user"], content: string): ChannelMessage => ({ id: String(n), content, user, created_at: n });
-  const log = [cm(2, { id: "u1", name: "Ann" }, "before"), cm(3, { id: "u1", name: "Ann" }, "a &lt;b&gt;"), cm(4, { id: "agent:s1", name: "cc", is_bot: true, _data: { runs: "Claude" } }, "ok"), cm(5, { id: "iridium" }, "x"), cm(6, { id: "u2", name: "Bo" }, "last")];
+  const log = [cm(2, { id: "u1", name: "Ann" }, "before"), cm(3, { id: "u1", name: "Ann" }, "a &lt;b&gt;"), cm(4, { id: "home/agent:s1", name: "cc", is_bot: true, _data: { runs: "Claude" } }, "ok"), cm(5, { id: "iridium" }, "x"), cm(6, { id: "u2", name: "Bo" }, "last")];
 
   test("one piece in the box, 聊天记录 · N 条, a Backspace taking it whole", () => {
     const clip = clipFrom({ html: clipOf("ch 1", [{ n: 3, who: "Ann", text: "a" }, { n: 4, who: "cc", text: "ok" }]).html })!;
@@ -89,7 +91,7 @@ describe("pasted into a composer, then sent", () => {
     const words = `look <here> ${fwdLink("ch1", [3, 4, 6])}`;
     const sent = await sendForm(words, (c, seqs) => fetchFwd(c, seqs, get));
     expect(get).toHaveBeenCalledWith("ch1", { after: 2, limit: 4 });
-    const fwd = '<message forward><message id="3"><author id="u1" name="Ann"/>a &lt;b&gt;</message><message id="4"><author id="agent:s1" name="cc"/>ok</message><message id="6"><author id="u2" name="Bo"/>last</message></message>';
+    const fwd = '<message forward><message id="3"><author id="u1" name="Ann"/>a &lt;b&gt;</message><message id="4"><author id="home/agent:s1" name="cc"/>ok</message><message id="6"><author id="u2" name="Bo"/>last</message></message>';
     expect(sent.content).toBe(`look &lt;here&gt; ${fwd}`);
     expect(sent.text).toBe(`look <here> ${fwd}`);
     // As the channel keeps and draws it: the words, and a forward of three.

@@ -1,9 +1,9 @@
 // Package gate is the core's door: who a request on the TCP address is, by TOKEN alone, and the
-// registry of apps and ir_web's logins (names, avatars, revocation, tracked connections).
+// registry of apps and this node's logins (names, avatars, revocation, tracked connections).
 //
 // Wrap identifies an app by its TOKEN (Authorization: Bearer ir_…), an agent's ir at an app's
 // machine by its session's TOKEN (irs_…), and the host only through the one in-process trust edge
-// (AsHost). It knows no cookie, passkey, invite or public origin: those are ir_web's, package
+// (AsHost). It knows no cookie, passkey, invite or public origin: those are the web layer's, package
 // webapp, which stands in front of it on the TCP address. See docs/gate.md and docs/web.md.
 package gate
 
@@ -15,6 +15,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -30,9 +31,6 @@ const (
 	// LocalExecApp is the identity App of a local loopback executor authenticated via the
 	// per-user local-exec credential file (only accepted on GET /v1/internal/exec from loopback).
 	LocalExecApp = "local-exec"
-	// WebApp is the built-in app ir_web (package webapp): an app row of its own, with a TOKEN; a
-	// browser with a passkey is one of its logins. It speaks for a login with Satori-User-ID.
-	WebApp = "ir_web"
 	// AvatarPrefix is where avatars are served (to anyone identified).
 	AvatarPrefix = "/_ir/avatar/"
 
@@ -43,14 +41,18 @@ const (
 
 // Config configures a Gate.
 type Config struct {
-	// Store holds the apps and ir_web's logins. Required.
+	// Store holds the apps and this node's logins. Required.
 	Store Store
+
+	// Self is this node's ID (docs/node.md "身份"): the built-in app of the pages (package webapp),
+	// an app row of its own with a TOKEN, whose logins are this node's people. Required.
+	Self string
 
 	// ClientIPHeader carries the client address for rate limiting. It is trusted only from
 	// loopback peers. Default "CF-Connecting-IP"; behind Caddy use what it sets (see docs).
 	ClientIPHeader string
 
-	// OnRevoke runs after an app or login of ir_web is removed and its tracked connections closed.
+	// OnRevoke runs after an app or login of this node is removed and its tracked connections closed.
 	OnRevoke func(endpointID string)
 
 	// SessionToken resolves a session's own bearer token (one with its prefix, never a channel's):
@@ -65,6 +67,9 @@ type Config struct {
 	// OnTerminals runs, on its own goroutine, after a terminal came, went, or changed what the
 	// pages show of it (name, kind, avatar); not on a last-seen time alone.
 	OnTerminals func()
+	// OnUsers runs, on its own goroutine, after who uses a computer may have changed: an app's
+	// owner or users changed, or an app or a login was removed.
+	OnUsers func()
 	// OnProfile runs, on its own goroutine, after an endpoint's name or avatar changed
 	// (UpdateProfile).
 	OnProfile func(endpointID string)
@@ -74,8 +79,9 @@ type Config struct {
 	// IDENTIFY carries the TOKEN; the app's icons and manifest.
 	Open func(*http.Request) bool
 
-	// LoginNameTaken: a name ir_web holds for a login yet to join (an invite's), which a login
-	// renamed may not take. nil: none. Called without the gate's lock (ir_web calls in holding its own).
+	// LoginNameTaken: a name the web layer holds for a login yet to join (an invite's), which a
+	// login renamed may not take. nil: none. Called without the gate's lock (the web layer calls in
+	// holding its own).
 	LoginNameTaken func(name string) bool
 
 	// NodeName is this node's own name (docs/node.md "名字"), which no app takes: the nodes' and
@@ -83,8 +89,8 @@ type Config struct {
 	// held: it must not call the gate.
 	NodeName func() string
 
-	// Manager: the identity manages, so may change another's profile (the server's: a login of
-	// ir_web not a guest, or the host). nil: the host alone.
+	// Manager: the identity manages, so may change another's profile (the server's: a person not a
+	// guest, or the host). nil: the host alone.
 	Manager func(Identity) bool
 
 	// Host keeps the host's own name and face (host.go). nil: the host is Iridium, unchangeable.
@@ -99,7 +105,7 @@ type Config struct {
 	Now    func() time.Time // default time.Now; for tests
 }
 
-// Gate is the core's middleware and the registry of apps and ir_web's logins.
+// Gate is the core's middleware and the registry of apps and this node's logins.
 type Gate struct {
 	cfg      Config
 	ipHeader string
@@ -121,10 +127,11 @@ type Gate struct {
 
 // Identity is who sent a request, as Wrap found it: an app, and the login within it that spoke.
 type Identity struct {
-	// App: an app's ID (its TOKEN), WebApp (a browser with a passkey), or HostID (the host).
+	// App: an app's ID (its TOKEN), Self (this node's people: a browser with a passkey), or
+	// HostID (the host).
 	App string
-	// Login: the login within App; for WebApp the browser's (a former panel's ID). "" for an
-	// app's TOKEN and for the host.
+	// Login: the login within App; for Self the person's login. "" for an app's TOKEN and for
+	// the host.
 	Login string
 	Name  string // the login's name, else the app's
 	// Session: the request came with a session's own TOKEN (Config.SessionToken): the ir of an
@@ -134,22 +141,62 @@ type Identity struct {
 	// page with no public origin): the server speaks it as its owner's login (docs/node.md
 	// "所有者"), with the host's full rights.
 	Local bool
+	// Self: this node's ID, which App is when a person of this node speaks (ID, Web). The gate
+	// sets it on what it identifies; whoever makes an Identity otherwise sets it too.
+	Self string
+	// Node: App is a node (this one, or another Iridium linked here): its logins are people,
+	// "<App>/<Login>" (docs/node.md "身份").
+	Node bool
 }
 
 // Host: the host (the local ir, or the page with no public origin); full rights. The gate gives
 // it as HostIdentity; the server makes it its owner's login, Local kept.
 func (id Identity) Host() bool { return id.Local || id.App == HostID }
 
-// Web: a login of ir_web, a browser with a passkey.
-func (id Identity) Web() bool { return id.App == WebApp && id.Login != "" }
+// Web: a person of this node (a login of the built-in app Self), a browser with a passkey or
+// this machine's way in as that login.
+func (id Identity) Web() bool { return id.Self != "" && id.App == id.Self && id.Login != "" }
 
-// ID is the identity's storage ID, which permissions, usage and openers are kept by: the login's
-// for ir_web, else the app's (HostID for the host). Another app's login counts as its app.
+// ID is the identity's ID (docs/node.md "身份"), which permissions, usage and openers are kept
+// by: a login of a node (this one, or a linked Iridium) "<app>/<login>"; a bot's login
+// "<self>/<app>/<login>"; an app that speaks as none of its logins, the host not logged in
+// (HostID), Iridium's own and the like by their own IDs.
 func (id Identity) ID() string {
+	switch {
+	case id.Login != "" && (id.Node || id.Web()):
+		return id.App + "/" + id.Login
+	case id.Login != "" && id.Self != "" && id.App != "" && id.App != HostID && id.App != LocalExecApp:
+		return id.Self + "/" + id.App + "/" + id.Login
+	}
+	return id.App
+}
+
+// Endpoint is the gate's own key of the identity (an app's or a login's of Self, as Access lists
+// them): what its connections end with.
+func (id Identity) Endpoint() string {
 	if id.Web() {
 		return id.Login
 	}
 	return id.App
+}
+
+// Self is this node's ID (Config.Self).
+func (g *Gate) Self() string { return g.cfg.Self }
+
+// Who is the identity login (none: "") of app speaks as, named name: what the gate would make of
+// it (Self, Node set as Wrap sets them).
+func (g *Gate) Who(app, login, name string) Identity {
+	id := Identity{App: app, Login: login, Name: name, Self: g.cfg.Self}
+	switch app {
+	case "", HostID, LocalExecApp, g.cfg.Self:
+		id.Node = app == g.cfg.Self && app != ""
+		return id
+	}
+	g.mu.Lock()
+	e, ok := g.st.endpoints[app]
+	g.mu.Unlock()
+	id.Node = ok && e.Kind == KindChannel && e.Type == TypeIridium
+	return id
 }
 
 // manages reports whether id may change another's profile: as Config.Manager says, else the host
@@ -163,6 +210,9 @@ func (g *Gate) manages(id Identity) bool {
 
 // HostIdentity is the host's identity.
 var HostIdentity = Identity{App: HostID, Name: HostName}
+
+// Host is HostIdentity, this node's.
+func (g *Gate) Host() Identity { id := HostIdentity; id.Self = g.cfg.Self; return id }
 
 type ctxKey struct{}
 
@@ -181,8 +231,9 @@ func NewContext(ctx context.Context, id Identity) context.Context {
 type hostEdge struct{}
 
 // AsHost is the one trust edge into the core from the network side, in-process only: package
-// webapp, with ir_web off (no public origin), hands over a browser on this machine whose Host and
-// Origin it checked (against DNS rebinding) as the host. Nothing a request carries can set it.
+// webapp, with the web layer off (no public origin), hands over a browser on this machine whose
+// Host and Origin it checked (against DNS rebinding) as the host. Nothing a request carries can set
+// it.
 func AsHost(r *http.Request) *http.Request {
 	return r.WithContext(context.WithValue(r.Context(), hostEdge{}, true))
 }
@@ -193,6 +244,9 @@ func asHost(r *http.Request) bool { v, _ := r.Context().Value(hostEdge{}).(bool)
 func New(cfg Config) (*Gate, error) {
 	if cfg.Store == nil {
 		return nil, errors.New("gate: Config.Store is required")
+	}
+	if cfg.Self == "" {
+		return nil, errors.New("gate: Config.Self is required")
 	}
 	g := &Gate{
 		cfg:      cfg,
@@ -258,7 +312,7 @@ func (g *Gate) Wrap(next http.Handler) http.Handler {
 				return
 			}
 		case asHost(r):
-			id = HostIdentity
+			id = g.Host()
 		case g.cfg.Open != nil && g.cfg.Open(r):
 			next.ServeHTTP(w, r)
 			return
@@ -294,7 +348,7 @@ func (g *Gate) identify(r *http.Request, now time.Time) (Identity, bool) {
 	tok, _ := bearer(r)
 	if g.cfg.LocalExecToken != nil && r.Method == http.MethodGet && r.URL.Path == "/v1/internal/exec" &&
 		strings.HasPrefix(tok, "irl_") && isDirectLoopback(r) && g.cfg.LocalExecToken(tok) {
-		return Identity{App: LocalExecApp, Name: HostName}, true
+		return Identity{App: LocalExecApp, Name: HostName, Self: g.cfg.Self}, true
 	}
 	if g.cfg.SessionToken != nil && strings.HasPrefix(tok, sessionTokenPrefix) {
 		id, session, found := g.cfg.SessionToken(tok)
@@ -302,15 +356,15 @@ func (g *Gate) identify(r *http.Request, now time.Time) (Identity, bool) {
 			return Identity{}, false
 		}
 		if id == HostID {
-			return Identity{App: HostID, Name: HostName, Session: session}, true
+			return Identity{App: HostID, Name: HostName, Session: session, Self: g.cfg.Self}, true
 		}
 		g.mu.Lock()
 		e, live := g.st.endpoints[id]
 		g.mu.Unlock()
-		if !live || e.Kind != KindChannel || e.ID == WebApp {
+		if !live || e.Kind != KindChannel || e.ID == g.cfg.Self {
 			return Identity{}, false // its machine's app removed
 		}
-		who := identityOf(e)
+		who := g.identityOf(e)
 		who.Session = session
 		return who, true
 	}
@@ -326,13 +380,13 @@ func (g *Gate) identify(r *http.Request, now time.Time) (Identity, bool) {
 				e.LastSeenAt = now
 				g.commitLocked(Change{Endpoints: []Endpoint{e}})
 			}
-			return identityOf(e), true
+			return g.identityOf(e), true
 		}
 	}
 	return Identity{}, false
 }
 
-func identityOf(e Endpoint) Identity { return infoOf(e).Identity() }
+func (g *Gate) identityOf(e Endpoint) Identity { return g.IdentityOf(infoOf(e)) }
 
 // isDirectLoopback reports whether r came directly from loopback (not forwarded through a tunnel
 // or reverse proxy such as cloudflared).
@@ -354,12 +408,14 @@ func (g *Gate) commitLocked(c Change) error {
 		return nil
 	}
 	shown := len(c.DeleteEndpoints) > 0
+	users := shown
 	for _, e := range c.Endpoints {
-		if e.ID == WebApp {
+		if e.ID == g.cfg.Self {
 			continue // never listed
 		}
 		old, ok := g.st.endpoints[e.ID]
 		shown = shown || !ok || old.Name != e.Name || old.Kind != e.Kind || old.AvatarVersion != e.AvatarVersion
+		users = users || old.Owner != e.Owner || !slices.Equal(old.Users, e.Users)
 	}
 	if err := g.store.Apply(c); err != nil {
 		g.log.Error("gate: store", "err", err)
@@ -369,10 +425,13 @@ func (g *Gate) commitLocked(c Change) error {
 	if shown && g.cfg.OnTerminals != nil {
 		go g.cfg.OnTerminals()
 	}
+	if users && g.cfg.OnUsers != nil {
+		go g.cfg.OnUsers()
+	}
 	return nil
 }
 
-// hasWebLoginLocked reports whether any login of ir_web is registered.
+// hasWebLoginLocked reports whether any login of this node is registered.
 func (g *Gate) hasWebLoginLocked() bool {
 	for _, e := range g.st.endpoints {
 		if e.Kind == KindPanel {
@@ -397,7 +456,7 @@ func (c *conn) of(id string) bool { return c.endpoint == id }
 // also ends as it logs out: package webapp cancels the request's context.)
 func (g *Gate) Track(r *http.Request, closeFn func()) (untrack func()) {
 	id, _ := FromContext(r.Context())
-	c := &conn{endpoint: id.ID(), close: sync.OnceFunc(closeFn)}
+	c := &conn{endpoint: id.Endpoint(), close: sync.OnceFunc(closeFn)}
 	if id.Host() {
 		c.endpoint = "" // the host is never removed
 	}
@@ -440,6 +499,20 @@ func (g *Gate) loop() {
 	}
 }
 
+// Reload reads the gate's state from its store again, written past the gate (an app renamed:
+// store.RenameApp): the connections of an app or login no longer there are closed.
+func (g *Gate) Reload() error {
+	st, err := g.store.Load()
+	if err != nil {
+		return fmt.Errorf("gate: load: %w", err)
+	}
+	g.mu.Lock()
+	g.st = newMemState(st)
+	g.mu.Unlock()
+	g.sweep()
+	return nil
+}
+
 // sweep closes connections left without an app or login.
 func (g *Gate) sweep() {
 	g.mu.Lock()
@@ -471,5 +544,5 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 // ApprovesLogin: a new login of app is approved at once (Config.LoginApproved), not kept waiting
 // for a person.
 func (g *Gate) ApprovesLogin(app string) bool {
-	return g.cfg.LoginApproved != nil && app != "" && app != WebApp && app != HostID && g.cfg.LoginApproved(app)
+	return g.cfg.LoginApproved != nil && app != "" && app != g.cfg.Self && app != HostID && g.cfg.LoginApproved(app)
 }

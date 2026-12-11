@@ -14,7 +14,7 @@ import { opened } from "../src/stream";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
-let me: Me = { id: "o1", name: "otae", app: "ir_web", login: "o1", web: true, guest: false, public: true, usedToday: 0 };
+let me: Me = { id: "home/o1", name: "otae", app: "home", node: "home", login: "o1", web: true, guest: false, public: true, usedToday: 0 };
 let asked = 0;
 beforeEach(() => {
   queryClient.clear();

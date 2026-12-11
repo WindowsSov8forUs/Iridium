@@ -135,7 +135,7 @@ describe("a shell call's sort", () => {
     expect(api("PUT internal/secrets/tok note=x --wait")).toBe("ir-secret");
     expect(api("GET internal/usage days==7")).toBe("ir-usage");
     expect(api("internal/apps")).toBe("ir-machines");
-    expect(api("PUT internal/apps/ir_web/logins/x/guest guest:=true")).toBe("ir-access");
+    expect(api("PUT internal/apps/home/logins/x/guest guest:=true")).toBe("ir-access");
     expect(api("POST internal/button id=c1 option=yes")).toBe("ir-answer");
     expect(api("message.delete channel_id=a message_id=b")).toBe("delete");
     const shown = folded([

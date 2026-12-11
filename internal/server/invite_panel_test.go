@@ -28,7 +28,7 @@ func as(t *testing.T, c caller, h http.HandlerFunc, method, id string, body, out
 	return w.Code
 }
 
-// Who makes an invite: one that approves (a person at the host, a login of ir_web not a guest); not a
+// Who makes an invite: one that approves (a person at the host, a login of this node not a guest); not a
 // guest. An agent's asks, and waits for one that approves to allow it.
 func TestInvitesFromPanels(t *testing.T) {
 	t.Parallel()
@@ -40,7 +40,7 @@ func TestInvitesFromPanels(t *testing.T) {
 	}
 	// Joined by an invite that says nothing of it: guest.
 	l.s.joined(webapp.Joined{Endpoint: kept})
-	who := func(id string) gate.Identity { return gate.Identity{App: gate.WebApp, Login: id, Name: id} }
+	who := func(id string) gate.Identity { return l.s.webWho(id, id) }
 	full, narrow := caller{Identity: who(owner)}, caller{Identity: who(kept.ID)}
 	l.want(200, "socket", "PUT", "/v1/internal/public", api.SetPublic{Origin: "https://ir.example.com"}, nil)
 	invited := func(name string) bool {

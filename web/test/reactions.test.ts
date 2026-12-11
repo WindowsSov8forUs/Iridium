@@ -23,8 +23,8 @@ describe("reactions", () => {
   });
   test("the events: what is put on and taken off, which block is which, what is taken back", () => {
     hear({ type: "reaction-added", channel: { id: "c9" }, message: { id: "4", content: "", _data: { session: "c9", block: "70.0" } }, user: { id: "kumo", name: "kumo" }, emoji: { id: "👍" } });
-    hear({ type: "reaction-added", channel: { id: "c9" }, message: { id: "4", content: "" }, user: { id: "agent:s2", name: "cc" }, emoji: { id: "👍" } });
-    expect(reactionsOf("c9", 4)).toEqual([{ emoji: "👍", count: 2, users: [{ id: "kumo", name: "kumo" }, { id: "agent:s2", name: "cc" }] }]);
+    hear({ type: "reaction-added", channel: { id: "c9" }, message: { id: "4", content: "" }, user: { id: "home/agent:s2", name: "cc" }, emoji: { id: "👍" } });
+    expect(reactionsOf("c9", 4)).toEqual([{ emoji: "👍", count: 2, users: [{ id: "kumo", name: "kumo" }, { id: "home/agent:s2", name: "cc" }] }]);
     // An agent's words are no block of the channel's (a session is no channel).
     expect(seqOf("c9", "b:70.0")).toBeUndefined();
     hear({ type: "message-created", channel: { id: "c9" }, message: { id: "5", content: "hi", _data: { kind: "user", input: "in-5" } } });

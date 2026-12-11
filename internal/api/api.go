@@ -173,13 +173,21 @@ type Session struct {
 	Loose bool `json:"loose,omitempty"`
 }
 
+// Lamp is s's lamp alone (web/src/ui.tsx lampOf): elsewhere and asked there, waiting.
+func (s Session) Lamp() Status {
+	if s.Status == StatusElsewhere && s.Needs != "" {
+		return StatusWaiting
+	}
+	return s.Status
+}
+
 // LastSaid is the last thing said in a session, on one line, at most 200 characters.
 type LastSaid struct {
 	Role string `json:"role"` // user | assistant
 	Text string `json:"text"`
 	From string `json:"from,omitempty"` // the user message's source, as Iridium wrote it
-	// FromTerminal: the ID of the app or login that sent it, where the transcript says (not Codex's
-	// or pi's glance): the page tells it by this, a name being unique only in its scope.
+	// FromTerminal: the whole ID of who sent it (docs/node.md "身份"), where the transcript says
+	// (not Codex's or pi's glance): the page tells it by this, a name being unique only in its scope.
 	FromTerminal string `json:"fromTerminal,omitempty"`
 	At           int64  `json:"at,omitempty"`
 	// Nick: of a channel's row, an agent's words: who said them (its nick).
@@ -269,6 +277,17 @@ type Ask struct {
 	// For: of a session another Iridium runs for this one, whose turn raised it, as this one
 	// named its caller (session.Call's Who; docs/link.md "会话接口"); "" none of this one's.
 	For string `json:"for,omitempty"`
+	// Escalated: an agent approver escalated this permission ask to a person (POST internal/button
+	// option=escalate): who escalated it, why and when.
+	Escalated *AskEscalated `json:"escalated,omitempty"`
+}
+
+// AskEscalated records that an agent approver escalated an open permission ask to people.
+type AskEscalated struct {
+	By     string `json:"by,omitempty"`
+	Name   string `json:"name,omitempty"`
+	Reason string `json:"reason,omitempty"`
+	At     int64  `json:"at"`
 }
 
 // Task is a background task of the agent's. While one runs the session is not reaped.
@@ -361,12 +380,13 @@ type Block struct {
 	// Length: the whole text's length in characters, where Text (or Input) is cut.
 	Length int `json:"length,omitempty"`
 	// user: From is the source Iridium wrote the message with, its prefix taken off; ID its uuid.
-	// FromTerminal is the ID of the interactive terminal that sent it (its avatar, its kind).
+	// FromTerminal/FromLogin is who sent it, its whole ID (docs/node.md "身份") cut at its last
+	// "/" (api.SplitSender): a node's person, its node and login; one with no "/" (an app, the
+	// host, Iridium's own) FromTerminal alone.
 	From         string `json:"from,omitempty"`
 	FromTerminal string `json:"fromTerminal,omitempty"`
-	// FromLogin: the login of that app it came from, if one (ir_web's logins are FromTerminal).
-	FromLogin string `json:"fromLogin,omitempty"`
-	// FromDevice: the device a browser of ir_web sent it from (the passkey it logged in with),
+	FromLogin    string `json:"fromLogin,omitempty"`
+	// FromDevice: the device a person's browser sent it from (the passkey it logged in with),
 	// for the badge on its avatar; "" not known (that login's device now).
 	FromDevice Device `json:"fromDevice,omitempty"`
 	ID         string `json:"id,omitempty"` // tool, result: the call's id

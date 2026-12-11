@@ -19,6 +19,7 @@ import (
 	"github.com/coder/websocket"
 
 	"github.com/kumoSleeping/iridium/internal/api"
+	"github.com/kumoSleeping/iridium/internal/ident"
 	"github.com/kumoSleeping/iridium/internal/place"
 	"github.com/kumoSleeping/iridium/internal/satori"
 	"github.com/kumoSleeping/iridium/internal/tui"
@@ -98,6 +99,9 @@ func chatCmd(args []string, in, out *os.File, stderr io.Writer) int {
 		}
 		servers = many.List // picked in the chat, first
 	} else if _, err := e.login(); err != nil {
+		fmt.Fprintf(stderr, "ir: %v\n", err)
+		return 1
+	} else if err := e.loadNode(); err != nil {
 		fmt.Fprintf(stderr, "ir: %v\n", err)
 		return 1
 	}
@@ -423,7 +427,7 @@ func (c *chat) create(o chatOpts) (string, error) {
 		}
 	}
 	if len(o.bots) > 0 {
-		people := []string{"ir_web/*"}
+		people := []string{ident.People(c.e.node)}
 		for _, b := range o.bots {
 			id, err := c.botMember(b)
 			if err != nil {
@@ -447,8 +451,8 @@ func (c *chat) create(o chatOpts) (string, error) {
 	return ch.ID, nil
 }
 
-// botMember is a bot as a member of a channel's people: an app (by its id or name) as
-// "<app>/*", or one login of it, "<app>/<login>".
+// botMember is a bot as a member of a channel's people: an app (by its id or name), all of its
+// logins ("<node>/<app>/*"), or one login of it ("<node>/<app>/<login>").
 func (c *chat) botMember(arg string) (string, error) {
 	app, login, ok := strings.Cut(arg, "/")
 	if !ok {
@@ -460,7 +464,10 @@ func (c *chat) botMember(arg string) (string, error) {
 	}
 	for _, a := range apps.Apps {
 		if a.ID == app || strings.EqualFold(a.Name, app) {
-			return a.ID + "/" + login, nil
+			if a.Type == "iridium" { // another Iridium: its people "<node>/<login>"
+				return a.ID + "/" + login, nil
+			}
+			return ident.BotOf(c.e.node, a.ID, login), nil // a bot's: "<node>/<app>/<login>"
 		}
 	}
 	return "", fmt.Errorf("没有应用 %s", app)
@@ -620,7 +627,7 @@ func (c *chat) catchUp() {
 // pickServer points the chat at Iridium s: its login read, then its channels.
 func (c *chat) pickServer(s chatServer) {
 	ne := *c.e
-	ne.as, ne.server = nil, ""
+	ne.as, ne.server, ne.node = nil, "", ""
 	c.note = "连接中 " + s.Name
 	c.async(func() error {
 		if s.Local() {
@@ -629,6 +636,9 @@ func (c *chat) pickServer(s chatServer) {
 			return err
 		}
 		if _, err := ne.login(); err != nil {
+			return err
+		}
+		if err := ne.loadNode(); err != nil {
 			return err
 		}
 		c.later(func() {

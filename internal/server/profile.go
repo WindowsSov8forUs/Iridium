@@ -10,7 +10,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/kumoSleeping/iridium/internal/satori"
 	"html"
 	"net/http"
 	"os"
@@ -21,6 +20,9 @@ import (
 	"strings"
 	"time"
 	"unicode"
+
+	"github.com/kumoSleeping/iridium/internal/ident"
+	"github.com/kumoSleeping/iridium/internal/satori"
 
 	"github.com/kumoSleeping/iridium/internal/access"
 	"github.com/kumoSleeping/iridium/internal/api"
@@ -44,8 +46,8 @@ import (
 func (s *Server) profileRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /v1/internal/self", s.selfGet)
 	mux.HandleFunc("PATCH /v1/internal/self", s.selfPatch)
-	mux.HandleFunc("GET /v1/internal/members/{who}", s.memberCardGet)
-	mux.HandleFunc("PATCH /v1/internal/members/{who}", s.nonGuestOr(s.itselfOrLinked("who"), s.memberCardPatch))
+	mux.HandleFunc("GET /v1/internal/members/{who...}", s.memberCardGet)
+	mux.HandleFunc("PATCH /v1/internal/members/{who...}", s.nonGuestOr(s.itselfOrLinked("who"), s.memberCardPatch))
 	mux.HandleFunc("GET /v1/internal/channels/{id}/profile", s.channelProfileGet)
 	mux.HandleFunc("PATCH /v1/internal/channels/{id}", s.nonGuestOr(s.guestHereOr(s.itself("id")), s.channelProfilePatch))
 	mux.HandleFunc("POST /v1/internal/recall", s.recall)
@@ -316,7 +318,7 @@ func persona(v string) (string, error) {
 func (s *Server) agentProfile(ctx context.Context, id string) api.Profile {
 	// Its card where it runs (sessions.Sessions.Card), as its state.
 	card, _ := s.ss.Card(ctx, id)
-	out := api.Profile{ID: store.AgentMember(id), Kind: api.CardKindAgent, Session: id, Name: s.ch.Shown(id), AgentName: s.ch.Name(id), Persona: card.Persona}
+	out := api.Profile{ID: ident.AgentOf(s.self, id), Kind: api.CardKindAgent, Session: id, Name: s.ch.Shown(id), AgentName: s.ch.Name(id), Persona: card.Persona}
 	st, err := s.ss.State(id)
 	if err == nil {
 		out.Agent, out.Status, out.Color = st.Agent, st.Status, st.Color
@@ -336,6 +338,20 @@ func (s *Server) channelProfile(ch string) api.Profile {
 }
 
 // personProfile is the card of the login or the app id; ok false if there is none such.
+// cardID is the ID a person's or an app's card is by (docs/node.md "身份"): a person of this
+// node "<self>/<login>", an app its own ID, the host "local".
+func (s *Server) cardID(info gate.EndpointInfo) string {
+	if info.Kind == gate.KindPanel {
+		return s.personID(info.ID)
+	}
+	return info.ID
+}
+
+// ownCard: card info is c's own: its person, or the app it speaks by (any login of it).
+func (s *Server) ownCard(c caller, info gate.EndpointInfo) bool {
+	return s.cardID(info) == c.ID() || info.Kind == gate.KindChannel && !info.Host() && c.App == info.ID && !c.Web()
+}
+
 func (s *Server) personProfile(id string) (api.Profile, bool) {
 	info, ok := s.gate().Endpoint(id)
 	if !ok {
@@ -361,11 +377,15 @@ func (s *Server) shares(c caller, id string) bool {
 	return false
 }
 
-// who resolves what names a member for c: an agent (its name, "agent:<session>", a session's
-// id or the start of one) or a person (a login's or an app's id or name).
+// who resolves what names a member for c: an agent (its name, its ID, a session's id or the start
+// of one) or a person (its ID, a login's or an app's name); an ID written short (agent:<session>,
+// a bare login) a *ident.ShortError (422 bad_id, docs/node.md "身份").
 func (s *Server) who(ctx context.Context, c caller, name string) (session string, person string, err error) {
-	name = strings.TrimPrefix(strings.TrimSpace(name), "@")
-	if id, ok := store.SessionOfMember(name); ok {
+	name, err = s.parseID(strings.TrimPrefix(strings.TrimSpace(name), "@"))
+	if err != nil {
+		return "", "", err
+	}
+	if id, ok := s.sessionOf(name); ok {
 		name = id
 	} else {
 		// An agent by its name: one alone (two may have one name).
@@ -379,18 +399,15 @@ func (s *Server) who(ctx context.Context, c caller, name string) (session string
 		if len(by) > 1 {
 			slices.Sort(by)
 			for i, id := range by {
-				by[i] = store.AgentMember(id)
+				by[i] = ident.AgentOf(s.self, id)
 			}
 			return "", "", fmt.Errorf("%w: %d agents go by %q: %s; name one by its id", errNoSession, len(by), name, strings.Join(by, ", "))
 		}
 		if len(by) == 1 {
 			return by[0], "", nil
 		}
-		if _, login, ok := strings.Cut(name, "/"); ok && login != "*" {
-			name = login
-		}
 		if info, ok := s.gate().Find(name); ok {
-			return "", info.ID, nil
+			return "", s.cardID(info), nil
 		}
 	}
 	id, err := s.sessionArg(ctx, c, name)
@@ -399,7 +416,7 @@ func (s *Server) who(ctx context.Context, c caller, name string) (session string
 	}
 	st, err := s.ss.State(id)
 	// An agent of a channel a guest enters: its card, not its session (guest.go).
-	if err != nil || st.Channel || !s.seenBy(c, st.Session) && !s.seesUser(c, store.AgentMember(id)) {
+	if err != nil || st.Channel || !s.seenBy(c, st.Session) && !s.seesUser(c, ident.AgentOf(s.self, id)) {
 		return "", "", fmt.Errorf("%w: no member %q (an agent's name, a session's id, a login's name)", errNoSession, name)
 	}
 	return id, "", nil
@@ -527,7 +544,7 @@ func (s *Server) patchAgent(ctx context.Context, c caller, id, in string, p api.
 	}
 	// An agent is not told of what it changed itself.
 	if c.session != "" {
-		s.toldNow(c.session, store.AgentMember(id), what...)
+		s.toldNow(c.session, ident.AgentOf(s.self, id), what...)
 	}
 	if slices.Contains(what, "nick") {
 		for ch, from := range wasIn {
@@ -540,12 +557,12 @@ func (s *Server) patchAgent(ctx context.Context, c caller, id, in string, p api.
 			if was == "" && s.firstNamed(ch, id, now) {
 				continue
 			}
-			s.tellMembers(c, ch, fmt.Sprintf("@%s 改名为 @%s", from, now), channel.Event{Type: "rename", Member: store.AgentMember(id), Nick: now, From: from})
+			s.tellMembers(c, ch, fmt.Sprintf("@%s 改名为 @%s", from, now), channel.Event{Type: "rename", Member: ident.AgentOf(s.self, id), Nick: now, From: from})
 		}
 		what = slices.DeleteFunc(what, func(w string) bool { return w == "nick" })
 	}
 	for _, ch := range s.noteChannels(c, id, in) {
-		s.profileNote(c, ch, store.AgentMember(id), s.ch.ShownIn(ch, id), what)
+		s.profileNote(c, ch, ident.AgentOf(s.self, id), s.ch.ShownIn(ch, id), what)
 	}
 	s.cardsChanged(patch.Avatar != nil)
 	return nil
@@ -700,7 +717,7 @@ func (s *Server) memberCardGet(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// A guest: a card of who shares a channel with it alone (guest.go).
-	if who := cmp.Or(person, store.AgentMember(id)); !s.nonGuest(c) && !s.seesUser(c, who) {
+	if who := cmp.Or(person, ident.AgentOf(s.self, id)); !s.nonGuest(c) && !s.seesUser(c, who) {
 		s.error(w, errNoSession)
 		return
 	}
@@ -712,7 +729,7 @@ func (s *Server) memberCardGet(w http.ResponseWriter, r *http.Request) {
 	}
 	p := s.agentProfile(r.Context(), id)
 	p.Mine = s.shares(c, id)
-	out := api.MemberCard{Profile: p, Said: s.saidBy(c, store.AgentMember(id), id)}
+	out := api.MemberCard{Profile: p, Said: s.saidBy(c, ident.AgentOf(s.self, id), id)}
 	for _, mc := range s.selfChannels(id, 8) {
 		if st, err := s.ss.State(mc.Channel); err == nil && s.seenBy(c, st.Session) {
 			out.Channels = append(out.Channels, mc)
@@ -816,7 +833,7 @@ func head(text string, n int) string {
 // selfChannels are the channels session id's agent is a member of, those it spoke in last first,
 // at most limit: when it last spoke there, who else spoke around then, the head of what it said.
 func (s *Server) selfChannels(id string, limit int) []api.MeChannel {
-	me := store.AgentMember(id)
+	me := ident.AgentOf(s.self, id)
 	var out []api.MeChannel
 	for _, ch := range s.ch.Of(id) {
 		mc := api.MeChannel{Channel: ch, Name: s.channelName(ch)}
@@ -1174,7 +1191,7 @@ func (s *Server) saidBy(c caller, member, id string) []api.RecallHit {
 // toldNow: session's agent changed what of the card key ("agent:<id>", "channel:<id>") itself:
 // what it knows already, kept in its ledgers so that it is not told it back (docs/inputs.md).
 func (s *Server) toldNow(session, key string, what ...string) {
-	if key == store.AgentMember(session) {
+	if key == ident.AgentOf(s.self, session) {
 		s.relay.Own(session, what...)
 	} else if ch, ok := strings.CutPrefix(key, "channel:"); ok {
 		s.relay.OwnChannel(session, ch)
@@ -1188,7 +1205,7 @@ func (s *Server) firstNamed(ch, id, now string) bool {
 	if err != nil {
 		return false
 	}
-	member := store.AgentMember(id)
+	member := ident.AgentOf(s.self, id)
 	for i := len(ms) - 1; i >= 0; i-- {
 		e := ms[i].D.Event
 		if e == nil || e.Type != "join" || e.Member != member {

@@ -124,6 +124,13 @@ func (r *Router) Watch(n session.Notice) {
 	}
 }
 
+// Now is the turn session's agent is at now; "" at rest.
+func (r *Router) Now(session string) string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.now[session]
+}
+
 // WorkChannel is the call the turn session's agent is at now took, where it took one: where what it
 // writes now goes. False at rest, or in a turn it began itself.
 func (r *Router) WorkChannel(session string) (Call, bool) {

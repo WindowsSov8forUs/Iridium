@@ -70,8 +70,25 @@ function later(): Plugin {
 
 const api = process.env.IR_API ?? "http://127.0.0.1:7810";
 
+/** The dev server's page is told its node as the daemon's is (internal/webui: <meta name="ir-node">),
+ *  asked of the daemon it stands in front of (its /me, as this machine). */
+function irNode(): Plugin {
+  let node: Promise<string> | undefined;
+  return {
+    name: "ir-node",
+    apply: "serve",
+    async transformIndexHtml() {
+      node ??= fetch(`${api}/v1/internal/me`).then(async (r) => {
+        if (!r.ok) throw new Error(`${api}/v1/internal/me: ${r.status}`);
+        return ((await r.json()) as { node: string }).node;
+      });
+      return [{ tag: "meta", attrs: { name: "ir-node", content: await node }, injectTo: "head-prepend" }];
+    },
+  };
+}
+
 export default defineConfig({
-  plugins: [react(), tailwindcss(), precompress(), later()],
+  plugins: [react(), tailwindcss(), precompress(), later(), irNode()],
   // A module worker (chat/squeeze.worker.ts): it loads its encoder as it is first asked.
   worker: { format: "es" },
   build: {
@@ -120,6 +137,8 @@ export default defineConfig({
   test: {
     environment: "happy-dom",
     include: ["test/**/*.test.{ts,tsx}"],
+    // This Iridium is the node "home" (setup.ts: the page's <meta name="ir-node">).
+    setupFiles: ["test/setup.ts"],
     testTimeout: 120_000,
   },
 });

@@ -1,4 +1,4 @@
-// 访客模式 (docs/api.md "身份"; kumo, 2026-11-30, 2026-12-02): a login of ir_web a guest (only the
+// 访客模式 (docs/api.md "身份"; kumo, 2026-11-30, 2026-12-02): a person of this node a guest (only the
 // folder groups chosen for it, and channels given by themselves before, and its own computers)
 // or not (everything), what an invite, a login's detail in 管理 and an agent's invite need (its
 // one channel) choose with, one switch; a Bot's warning where one is paired or set up. One

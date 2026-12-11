@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/kumoSleeping/iridium/internal/api"
+	"github.com/kumoSleeping/iridium/internal/ident"
 	"github.com/kumoSleeping/iridium/internal/satori"
 )
 
@@ -28,7 +29,7 @@ func TestAppHearsItsChannels(t *testing.T) {
 	}
 
 	open := l.create(200, "socket", api.NewSession{Agent: "claude", Cwd: atHost(l.work), Members: &api.ChannelSetup{People: []string{"*"}, On: onFrom("*")}})
-	room := l.create(200, "socket", api.NewSession{Agent: "claude", Cwd: atHost(l.work), Members: &api.ChannelSetup{People: []string{"ir_web/*", "local/*", tok.App.ID + "/" + bot}, On: onFrom("*")}})
+	room := l.create(200, "socket", api.NewSession{Agent: "claude", Cwd: atHost(l.work), Members: &api.ChannelSetup{People: []string{l.s.self + "/*", l.s.loginID(tok.App.ID, bot)}, On: onFrom("*")}})
 	added := w.event(func(ev satori.Event) bool { return strings.HasPrefix(ev.Type, "guild-member-") })
 	if added.Type != "guild-member-added" || added.Channel == nil || added.Channel.ID != room || added.User == nil || added.User.ID != bot || added.Guild == nil {
 		t.Fatalf("added: %+v", added)
@@ -52,7 +53,7 @@ func TestAppHearsItsChannels(t *testing.T) {
 		}
 		return ev.Type == "message-created" && ev.Channel != nil && ev.Channel.ID == room && ev.XData != nil && ev.XData.Kind == "user"
 	})
-	want := `<at id="` + bot + `" name="koishi"/> hi <at id="agent:` + agent + `" name="` + nick + `"/> and <at type="all"/>, not ` + "`@koishi` nor x@koishi"
+	want := `<at id="` + bot + `" name="koishi"/> hi <at id="` + ident.AgentOf(l.s.self, agent) + `" name="` + nick + `"/> and <at type="all"/>, not ` + "`@koishi` nor x@koishi"
 	if got.Message.Content != want {
 		t.Fatalf("content:\n got %s\nwant %s", got.Message.Content, want)
 	}
@@ -72,7 +73,7 @@ func TestAppHearsItsChannels(t *testing.T) {
 	}
 
 	// Out of the room's people: guild-member-removed.
-	l.want(200, "web", "PUT", "/v1/internal/channels/"+room+"/people", api.People{People: []string{"ir_web/*"}}, nil)
+	l.want(200, "web", "PUT", "/v1/internal/channels/"+room+"/people", api.People{People: []string{l.s.self + "/*"}}, nil)
 	gone := w.event(func(ev satori.Event) bool { return strings.HasPrefix(ev.Type, "guild-member-") })
 	if gone.Type != "guild-member-removed" || gone.Channel.ID != room || gone.User.ID != bot {
 		t.Fatalf("removed: %+v", gone)

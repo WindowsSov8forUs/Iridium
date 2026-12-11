@@ -79,7 +79,7 @@ func saidElsewhere(tx *sql.Tx) (map[string][]relayed, error) {
 		if err := rows.Scan(&author, &there, &kind, &ref, &text, &session, &from, &to); err != nil {
 			return nil, err
 		}
-		id, _ := SessionOfMember(author)
+		id, _ := strings.CutPrefix(author, "agent:")
 		if id == "" || session.String != id {
 			continue
 		}
@@ -131,7 +131,7 @@ func markCopies(tx *sql.Tx, mark *sql.Stmt, id string, said []relayed) error {
 		return err // no session's own channel
 	}
 	rows, err := tx.Query(`SELECT seq, text, CASE WHEN json_valid(data) THEN json_extract(data, '$.block') END
-		FROM channel_messages WHERE channel = ? AND author = ? AND kind IN ('said', 'work') AND gone = 0 AND said_in = ''`, id, AgentMember(id))
+		FROM channel_messages WHERE channel = ? AND author = ? AND kind IN ('said', 'work') AND gone = 0 AND said_in = ''`, id, oldAgentMember(id))
 	if err != nil {
 		return err
 	}
@@ -220,7 +220,7 @@ func dropMemberCopies(tx *sql.Tx) error {
 		return err
 	}
 	for _, m := range all {
-		agent := AgentMember(m.id)
+		agent := oldAgentMember(m.id)
 		var in, bare, others int
 		var calls string
 		if err := tx.QueryRow(`SELECT

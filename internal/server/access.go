@@ -37,14 +37,14 @@ type caller struct {
 	// via: the app an agent's ir came by on HTTP, not run here: a computer's, its session's TOKEN
 	// (withAgent), or another Iridium's that runs it, sent on from there (linkAgent; viaLink).
 	via string
-	// web: the browser's session of ir_web (webapp.SessionOf) the request came in.
+	// web: the browser's session of the web layer (webapp.SessionOf) the request came in.
 	web string
 	// record: another Iridium's login reads this session's record, an agent's of a channel
 	// shared with it (linkEntry): it sees that session, in this call alone.
 	record string
 }
 
-// person reports whether a person sent it, on a login of ir_web or at the host (ir, or the page
+// person reports whether a person sent it, on a login of this node or at the host (ir, or the page
 // with no public origin), guest or not: what is its own (its GitHub). What one not a guest
 // may do in person is Server.panel.
 func (c caller) person() bool { return !c.agent && (c.Web() || c.Host()) }
@@ -139,14 +139,15 @@ func (s *Server) socketHandler(mux http.Handler) http.Handler {
 	})
 }
 
-// webHandler serves the TCP address: ir_web (package webapp, whichever is in place now) in front of
-// the core. The core is the gate (TOKEN only, or the host by gate.AsHost), the login an app speaks
-// as, Satori, and the API; ir_web serves its own pages under /_ir/ and the web app (package webui,
-// or Server.App) itself, and forwards a logged-in browser as ir_web speaking for its login.
+// webHandler serves the TCP address: the web layer (package webapp, whichever is in place now) in
+// front of the core. The core is the gate (TOKEN only, or the host by gate.AsHost), the login an
+// app speaks as, Satori, and the API; the web layer serves its own pages under /_ir/ and the web
+// app (package webui, or Server.App) itself, and forwards a logged-in browser as itself speaking
+// for its login.
 func (s *Server) webHandler(mux http.Handler) http.Handler {
 	app := s.App
 	if app == nil {
-		app = webui.Handler()
+		app = webui.Handler().Of(s.self)
 	}
 	core := s.gate().Wrap(s.withLocal(s.withLogin(s.withAgent(s.withSatori(webui.Gzip(mux))))))
 	return legacy(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -162,14 +163,16 @@ func (s *Server) gateLog() *slog.Logger {
 	return slog.New(slog.NewTextHandler(logWriter{s.logf}, nil))
 }
 
-// openGate opens the core's gate over the store, and ir_web's TOKEN with it.
+// openGate opens the core's gate over the store, and the web layer's TOKEN with it.
 func (s *Server) openGate() error {
 	g, err := gate.New(gate.Config{
 		Store:          s.st.Gate(),
+		Self:           s.self,
 		SessionToken:   s.sessionToken,
 		LocalExecToken: s.matchLocalExec,
 		OnRevoke:       s.revoked,
 		OnTerminals:    s.terminalsChanged,
+		OnUsers:        s.dropTermSockets,
 		OnProfile:      s.botChanged,
 		Open:           openPath,
 		LoginNameTaken: func(name string) bool { w := s.web(); return w != nil && w.NameTaken(name) },
@@ -189,7 +192,7 @@ func (s *Server) openGate() error {
 	return err
 }
 
-// newWeb opens ir_web for origin ("" is off: this machine only) over the store.
+// newWeb opens the web layer for origin ("" is off: this machine only) over the store.
 func (s *Server) newWeb(origin string) (*webapp.Web, error) {
 	return webapp.New(webapp.Config{
 		PublicOrigin: origin,
@@ -219,7 +222,9 @@ func (s *Server) terminalsChanged() {
 // connection ends now, not when it next connects.
 func (s *Server) revoked(id string) {
 	s.guestChanged(id)
-	s.leaveAll(func(m string) bool { return m == id || strings.HasPrefix(m, id+"/") })
+	// A person of this node's ("<self>/<id>"), an app's logins all together and each of them.
+	logins := strings.TrimSuffix(s.appMember(id), "*")
+	s.leaveAll(func(m string) bool { return m == s.personID(id) || m == id || strings.HasPrefix(m, logins) })
 	if w := s.web(); w != nil {
 		w.Forget(id)
 	}
@@ -249,9 +254,9 @@ func (l logWriter) Write(b []byte) (int, error) {
 // does not send it, and a session in the environment is an agent's.
 func (s *Server) fromOf(c caller, callerSession string) string {
 	if !c.socket && c.session == "" {
-		// A login of an app (not ir_web's): counted to the app, the login kept with the message.
+		// A login of an app (not this node's): counted to the app, the login kept with the message.
 		if c.Login != "" && !c.Web() && !c.Host() {
-			return session.FromLogin(c.App, c.Login, sourceTag(satori.Caller{AppName: s.Tag(c.App), LoginName: c.Name}))
+			return s.loginFrom(c.App, c.Login, sourceTag(satori.Caller{AppName: s.Tag(c.App), LoginName: c.Name}))
 		}
 		if d := s.deviceOfCaller(c); d != "" {
 			return session.FromDevice(c.ID(), d)
@@ -375,13 +380,13 @@ func (s *Server) checkSend(c caller, id string) error {
 func (s *Server) mayWatch(w http.ResponseWriter, c caller, keys []string) bool {
 	for _, k := range keys {
 		if k == "public" && !s.panel(c) || k == "needs" && !s.watchesNeeds(c) {
-			return forbid(w, errors.New("only a person on ir_web or at the host sees what waits for one"))
+			return forbid(w, errors.New("only a person (a login of this node) or the host sees what waits for one"))
 		}
 	}
 	return true
 }
 
-// deviceOf is the device id is on: a login of ir_web's, that of its browser seen last (the
+// deviceOf is the device id is on: a login of this node's, that of its browser seen last (the
 // passkey it logged in with); else what it set, else a computer.
 func (s *Server) deviceOf(id string) api.Device {
 	if w := s.web(); w != nil {
@@ -395,7 +400,7 @@ func (s *Server) deviceOf(id string) api.Device {
 	return api.DeviceComputer
 }
 
-// deviceOfCaller is the device a person's browser of ir_web is on (its passkey's), "" for any
+// deviceOfCaller is the device a person's browser is on (its passkey's), "" for any
 // other caller or a browser logged in before passkeys were told apart.
 func (s *Server) deviceOfCaller(c caller) string {
 	w := s.web()
@@ -418,13 +423,13 @@ func (s *Server) appOf(info gate.EndpointInfo) api.App {
 	return a
 }
 
-// loginOf is a login of ir_web as the API lists it.
+// loginOf is a login of this node as the API lists it.
 func (s *Server) loginOf(info gate.EndpointInfo) api.Login {
 	passkeys, sessions := s.web().Counts(info.ID)
 	l := api.Login{
-		App: gate.WebApp, ID: info.ID, Name: info.Name, Avatar: info.Avatar, Passkeys: passkeys,
+		App: s.self, ID: info.ID, Name: info.Name, Avatar: info.Avatar, Passkeys: passkeys,
 		Sessions: sessions, Online: info.Online > 0, Connections: info.Online, CreatedAt: ms(info.CreatedAt), LastSeenAt: ms(info.LastSeenAt),
-		ApprovedAt: ms(info.ApprovedAt), UsedToday: s.usedToday(info.ID), Device: s.deviceOf(info.ID),
+		ApprovedAt: ms(info.ApprovedAt), UsedToday: s.usedToday(s.personID(info.ID)), Device: s.deviceOf(info.ID),
 		Guest: s.guestLogin(info.ID), Guilds: s.loginAccessOf(info.ID).guilds, Channels: s.loginAccessOf(info.ID).channels,
 		RenewLocked: s.web().RenewLocked(info.ID),
 	}
@@ -435,8 +440,8 @@ func (s *Server) loginOf(info gate.EndpointInfo) api.Login {
 // meOf is the caller as GET /v1/internal/me has it.
 func (s *Server) meOf(c caller, info gate.EndpointInfo) api.Me {
 	id := c.Identity
-	m := api.Me{ID: info.ID, Name: info.Name, App: id.App, Login: id.Login, Avatar: info.Avatar,
-		Local: id.Host(), Web: id.Web() && !id.Host(), UsedToday: s.usedToday(info.ID), Public: s.web().Public()}
+	m := api.Me{ID: c.ID(), Name: info.Name, App: id.App, Node: s.self, Login: id.Login, Avatar: info.Avatar,
+		Local: id.Host(), Web: id.Web() && !id.Host(), UsedToday: s.usedToday(c.ID()), Public: s.web().Public()}
 	if id.Host() || id.Web() {
 		m.Device = s.deviceOf(info.ID) // an app has none (k_glossary "电脑")
 	}

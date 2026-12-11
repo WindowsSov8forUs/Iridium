@@ -12,6 +12,7 @@ import (
 	"github.com/kumoSleeping/iridium/internal/channel"
 	"github.com/kumoSleeping/iridium/internal/ctx/assemble"
 	"github.com/kumoSleeping/iridium/internal/gate"
+	"github.com/kumoSleeping/iridium/internal/ident"
 	"github.com/kumoSleeping/iridium/internal/place"
 	"github.com/kumoSleeping/iridium/internal/relay"
 	"github.com/kumoSleeping/iridium/internal/store"
@@ -37,21 +38,24 @@ func (f relayFacts) Members(ch string) []assemble.Member {
 	for _, m := range ms {
 		switch {
 		case m.Agent():
-			out = append(out, assemble.Member{Name: m.Shown(), ID: store.AgentMember(m.Session)})
+			out = append(out, assemble.Member{Name: m.Shown(), ID: ident.AgentOf(s.self, m.Session)})
 		case m.Member == channel.Everyone:
 		case strings.HasSuffix(m.Member, "/*"):
 			// An app's logins, each that it approved.
 			if logins == nil {
 				logins, _ = s.st.Logins()
 			}
-			app := strings.TrimSuffix(m.Member, "/*")
 			for _, l := range logins {
-				if id := l.App + "/" + l.ID; l.App == app && !l.ApprovedAt.IsZero() {
-					out = append(out, assemble.Member{Name: cmp.Or(names[id], l.Name, l.ID), ID: id})
+				if s.appMember(l.App) == m.Member && !l.ApprovedAt.IsZero() {
+					out = append(out, assemble.Member{Name: cmp.Or(names[l.App+"/"+l.ID], l.Name, l.ID), ID: s.loginID(l.App, l.ID)})
 				}
 			}
 		default:
-			out = append(out, assemble.Member{Name: cmp.Or(names[m.Member], m.Member), ID: m.Member})
+			name := m.Member
+			if app, login, ok := s.appLoginOf(m.Member); ok {
+				name = cmp.Or(names[app+"/"+login], name)
+			}
+			out = append(out, assemble.Member{Name: name, ID: m.Member})
 		}
 	}
 	return out
@@ -71,9 +75,12 @@ func (f relayFacts) ChannelName(ch string) (string, assemble.Member) {
 	return n, assemble.Member{Name: f.s.nameOfMember(c.NamedBy), ID: c.NamedBy}
 }
 
-// Guild is the folder group ch is listed in (its id, name and folder), or, in none, the folder it
-// is listed under (its directory); the folder written as a place is for an agent ("@<this
-// Iridium>:~/x", "<computer>:/x"). false: neither (a channel with no directory).
+// Guild is the folder group ch is listed in (its id and name) and the folder ch itself is listed
+// in, its own directory: the group's folder or one under it, and the group's folder for it told
+// an agent nothing of where the channel's work is (StarFreedomX, 2026-12-10: a channel of
+// StarFX/ir was told StarFX, as one of StarFX is). A channel with no directory: its group's
+// folder. In no group, the folder alone. The folder written as a place is for an agent
+// ("@<this Iridium>:~/x", "<computer>:/x"). false: neither (a channel with no directory).
 func (f relayFacts) Guild(ch string) (assemble.Guild, bool) {
 	s := f.s
 	if s.st == nil {
@@ -81,20 +88,24 @@ func (f relayFacts) Guild(ch string) (assemble.Guild, bool) {
 	}
 	name := s.placePrefix
 	row, ok := s.channelRow(ch)
+	own := ""
+	if ok && row.Cwd != "" {
+		own = place.Format(place.Place{App: row.Computer, Path: row.Cwd}, name)
+	}
 	id := s.st.Overlay(ch).Workspace
-	if id == 0 && ok && row.Cwd != "" && s.Discover != nil {
+	if id == 0 && own != "" && s.Discover != nil {
 		// Put in none by hand: the group the list has it under, by its folder.
 		id = s.Discover.HolderOf(place.Key(place.Place{App: row.Computer, Path: row.Cwd}))
 	}
 	if id != 0 {
 		if w, err := s.st.Workspace(id); err == nil {
-			return assemble.Guild{ID: strconv.FormatInt(w.ID, 10), Name: w.Name, Folder: place.Format(place.FromKey(w.Path), name)}, true
+			return assemble.Guild{ID: strconv.FormatInt(w.ID, 10), Name: w.Name, Folder: cmp.Or(own, place.Format(place.FromKey(w.Path), name))}, true
 		}
 	}
-	if !ok || row.Cwd == "" {
+	if own == "" {
 		return assemble.Guild{}, false
 	}
-	return assemble.Guild{Folder: place.Format(place.Place{App: row.Computer, Path: row.Cwd}, name)}, true
+	return assemble.Guild{Folder: own}, true
 }
 
 // nameOfAuthor is the name the author of m goes by ("" none: an event by no one): an agent's or
@@ -113,7 +124,7 @@ func (s *Server) nameOfAuthor(m channel.Message) string {
 // own words, Iridium; the host, this machine's tag; an app's login, as shownNames has it,
 // else its own.
 func (s *Server) nameOfMember(member string) string {
-	if id, ok := store.SessionOfMember(member); ok {
+	if id, ok := s.sessionOf(member); ok {
 		return cmp.Or(s.ch.Shown(id), member)
 	}
 	if member == api.SystemID {
@@ -176,7 +187,7 @@ func (f relayFacts) AgentColors(ch string) (map[string]string, bool) {
 // (docs/inputs.md "电脑"): those its ir may run command lines at then (usesComputer, termsAt), by
 // the names ir sh takes, as termPlaces lists them on a wrong name. This Iridium's own (host) only
 // to one whose driver runs at another computer: one here has its system in <self os>. Only a
-// login of ir_web's is a person here: no one (the host as no one, a script, a subscription), an
+// login of this node's is a person here: no one (the host as no one, a script, a subscription), an
 // app's login and another Iridium's person have none to tell; but in a turn another Iridium
 // called, every host in the Link and that person's computers there, each by its place
 // (farComputersFor; kumo, 2026-12-09).
@@ -225,7 +236,7 @@ var hostName = func() string {
 // words, the latest of what it remembered. The session adds its folder, language and mode.
 func (s *Server) selfText(id string) assemble.Self {
 	p := s.st.Profile(store.ChannelProfileKey(id))
-	out := assemble.Self{Session: id, Name: s.ch.Name(id), Ir: s.ownName(),
+	out := assemble.Self{Session: id, ID: ident.AgentOf(s.self, id), Name: s.ch.Name(id), Ir: s.ownName(),
 		Machine: hostName, Persona: p.Persona, IR: s.m.HasIR(id), Zone: time.Local}
 	if st, err := s.m.State(id); err == nil && st.Computer != "" {
 		out.Remote = true

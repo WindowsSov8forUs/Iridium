@@ -16,6 +16,7 @@ import (
 	"github.com/kumoSleeping/iridium/internal/channel"
 	"github.com/kumoSleeping/iridium/internal/ctx/ledger"
 	"github.com/kumoSleeping/iridium/internal/gate"
+	"github.com/kumoSleeping/iridium/internal/ident"
 	"github.com/kumoSleeping/iridium/internal/route"
 	"github.com/kumoSleeping/iridium/internal/satori"
 	"github.com/kumoSleeping/iridium/internal/session"
@@ -93,7 +94,12 @@ type Store interface {
 	Source(id string) (terminal, login, tag string, ok bool)
 	LastSource(session string) (terminal, login, tag string, ok bool)
 	Payer(id string) string
+	// Node is this Iridium's node ID (docs/node.md "身份"): its agents "<node>/agent:<session>".
+	Node() string
 }
+
+// sessionOf is the session of this node id is the agent of, if it is one.
+func (r *Relay) sessionOf(id string) (string, bool) { return ident.LocalSession(r.st.Node(), id) }
 
 // Host is the rest of Iridium the relay asks (the server): an agent's own (its ir, hints, the
 // title's turn), names and faces, terminals, profiles, recalls, whose turn is whose, the @-marks,
@@ -110,10 +116,13 @@ type Host interface {
 	Mask(text string) string
 	// EndpointName is what an app or a computer goes by now; Far, the app of the other Iridium
 	// that runs session, if one does (sessions.Router's answer, asked by home alone); OwnName,
-	// this Iridium's name.
+	// this Iridium's name; IrNode, the node ID of the Iridium a call's Ir (a link's ID) is to;
+	// Drives, the Iridium session is run here for, as a call's Ir ("" none: this one's own).
 	EndpointName(id string) string
 	Far(session string) (app string, ok bool)
 	OwnName() string
+	IrNode(ir string) string
+	Drives(session string) string
 	// TriggerWords and OnText say a member's triggers as its agent is told them.
 	TriggerWords(on []api.Trigger) string
 	OnText(ts []api.Trigger) string

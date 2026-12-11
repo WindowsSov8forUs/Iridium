@@ -1,6 +1,6 @@
 package server
 
-// The passkeys of a login of ir_web, one per device (docs/web.md "通行密钥"): listed, bound from
+// The passkeys of a login of this node, one per device (docs/web.md "通行密钥"): listed, bound from
 // the login's own page (a login not a guest, or a guest allowed to bind itself), set to a device,
 // removed. A person on that login, or one who manages, lists, sets and removes them.
 
@@ -14,7 +14,7 @@ import (
 )
 
 func (s *Server) passkeyRoutes(mux *http.ServeMux) {
-	const base = "/v1/internal/apps/ir_web/logins/{login}/passkeys"
+	const base = "/v1/internal/apps/{app}/logins/{login}/passkeys"
 	mux.HandleFunc("GET "+base, s.passkeyLogin(s.listPasskeys))
 	mux.HandleFunc("POST "+base+"/options", s.binding(s.passkeyOptions))
 	mux.HandleFunc("POST "+base, s.binding(s.bindPasskey))
@@ -23,10 +23,20 @@ func (s *Server) passkeyRoutes(mux *http.ServeMux) {
 	s.deviceRoutes(mux) // routes_devices.go
 }
 
+// selfApp: the app {app} of a person's route (apps/{app}/logins/{login}/…) is this node, whose
+// logins are its people; any other is answered as an app not here.
+func (s *Server) selfApp(w http.ResponseWriter, r *http.Request) bool {
+	if a := r.PathValue("app"); a != s.self {
+		refuse(w, http.StatusUnprocessableEntity, "no_such_app", s.appMiss(a).Error())
+		return false
+	}
+	return true
+}
+
 var errPasskeys = errors.New("only a person on that login, or one who manages, handles its passkeys and devices")
 
 // passkeyLogin lets through a person (never an agent) on the login {login} names, or one who
-// manages, with that login of ir_web found: h gets it.
+// manages, with that login of this node found: h gets it.
 func (s *Server) passkeyLogin(h func(w http.ResponseWriter, r *http.Request, login gate.EndpointInfo)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		c := callerOf(r)
@@ -34,7 +44,7 @@ func (s *Server) passkeyLogin(h func(w http.ResponseWriter, r *http.Request, log
 		if !ok {
 			return
 		}
-		if c.byAgent() || !(s.manager(c) || (c.Web() && c.ID() == info.ID)) {
+		if c.byAgent() || !(s.manager(c) || (c.Web() && c.Login == info.ID)) {
 			forbid(w, errPasskeys)
 			return
 		}
@@ -42,11 +52,14 @@ func (s *Server) passkeyLogin(h func(w http.ResponseWriter, r *http.Request, log
 	}
 }
 
-// webLogin is the login of ir_web {login} names; answered if there is none.
+// webLogin is the login of this node {login} names; answered if there is none.
 func (s *Server) webLogin(w http.ResponseWriter, r *http.Request) (gate.EndpointInfo, bool) {
+	if !s.selfApp(w, r) {
+		return gate.EndpointInfo{}, false
+	}
 	info, ok := s.gate().Find(r.PathValue("login"))
 	if !ok || info.Kind != gate.KindPanel {
-		refuse(w, http.StatusUnprocessableEntity, "no_such_login", "no such login of ir_web")
+		refuse(w, http.StatusUnprocessableEntity, "no_such_login", "no such person here")
 		return info, false
 	}
 	return info, true

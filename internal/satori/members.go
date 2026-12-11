@@ -7,11 +7,11 @@ import (
 	"time"
 
 	channel_ "github.com/kumoSleeping/iridium/internal/channel"
-	"github.com/kumoSleeping/iridium/internal/store"
+	"github.com/kumoSleeping/iridium/internal/ident"
 )
 
 // A guild's members (guild.member.list, guild.member.get): the agents of its sessions, each the
-// user "agent:<session>", and the logins of the app that asks. With _data.channel_id (Iridium's
+// user "<node>/agent:<session>", and the logins of the app that asks. With _data.channel_id (Iridium's
 // own): the members of that channel alone, its agents with when each joined it and the name each
 // goes by there (nick; docs/channels.md "称呼").
 
@@ -49,8 +49,8 @@ func (s *Service) members(ctx context.Context, c Caller, guild, channel string) 
 		}
 	}
 	for _, lg := range s.b.Logins(c.App) {
-		if s.seesUser(c, lg.ID) {
-			out = append(out, GuildMember{User: &User{ID: lg.ID, Name: lg.Name}})
+		if id := s.userID(c.App, lg.ID); s.seesUser(c, id) {
+			out = append(out, GuildMember{User: s.ownUser(c.App, &User{ID: id, Name: lg.Name})})
 		}
 	}
 	return out, nil
@@ -101,7 +101,7 @@ func (s *Service) guildMemberGet(ctx context.Context, c Caller, body []byte) (an
 		return nil, err
 	}
 	// An agent by its session, whatever the list's length.
-	if id, ok := store.SessionOfMember(req.UserID); ok && req.Data.ChannelID == "" {
+	if id, ok := s.sessionOf(req.UserID); ok && req.Data.ChannelID == "" {
 		st, err := s.session(c, id)
 		if err != nil || st.Channel || s.guildOf(st.Session).ID != g {
 			return nil, refuse(http.StatusUnprocessableEntity, "no_such_user", "no member "+req.UserID)
@@ -181,21 +181,16 @@ func (s *Service) memberEvent(m channel_.Message) {
 	}
 }
 
-// memberID is the user id of a channel's member (memberUser's): an agent's its member, a login
-// of the page by its id, an app's all by the app's id, another app's login as it is; "" for
+// memberID is the user id of a channel's member (memberUser's): the member itself (docs/node.md
+// "身份"), a wildcard of logins ("<node>/*", "<node>/<app>/*") by what it is of; "" for
 // everyone, or none.
 func memberID(member string) string {
-	if _, ok := store.SessionOfMember(member); ok {
-		return member
-	}
-	app, login, cut := strings.Cut(member, "/")
 	switch {
-	case member == "" || member == channel_.Everyone:
+	case member == "" || member == channel_.Everyone || member == ident.AnyAgent:
 		return ""
-	case cut && login == "*":
-		return app
-	case cut && person(app):
-		return login
+	}
+	if of, ok := strings.CutSuffix(member, "/*"); ok {
+		return of
 	}
 	return member
 }
@@ -204,14 +199,14 @@ func memberID(member string) string {
 // by their member string, a login of the page by its id, another app's ("<app>/<login>") as it
 // is, an app's all by the app's id; nil for everyone ("*"), or none.
 func (s *Service) memberUser(member string) *User {
-	if id, ok := store.SessionOfMember(member); ok {
+	if id, ok := s.sessionOf(member); ok {
 		return s.agentOf(id)
 	}
 	id := memberID(member)
 	if id == "" {
 		return nil
 	}
-	app, login, cut := strings.Cut(member, "/")
+	app, login, cut := s.appLogin(member)
 	u := &User{ID: id, Name: id}
 	s.known(u)
 	for _, l := range s.b.Logins(app) {

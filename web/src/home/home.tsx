@@ -20,7 +20,7 @@ import { useQuery } from "../api/query";
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { api, queryClient } from "../api/client";
 import { reduced } from "../motion";
-import { HomeOnlineMax, WebApp, type Agent, type HomeLogin, type HomeWindow, type Release, type Role, type Session } from "../api/types.gen";
+import { HomeOnlineMax, type Agent, type HomeLogin, type HomeWindow, type Release, type Role, type Session } from "../api/types.gen";
 import { useApps, useManages, useUpdate, versionShown } from "../data";
 import { FileWindow } from "../file-window";
 import { t, tIn, useLang, type Lang } from "../i18n";
@@ -28,6 +28,7 @@ import { createAt } from "../places";
 import { useQuota } from "../quota";
 import { openUsage } from "../route";
 import { useCarried, useList } from "../store";
+import { who } from "../who";
 import { useRoles } from "../roles";
 import { agentName, AGENTS, Bars, cn, keep, kept, PopSurface, SHELL, SHELL_LINE, Logo, PHONE, tokens, useMedia } from "../ui";
 import { usageAhead, usageQ } from "../usage";
@@ -696,7 +697,7 @@ export function waveHue(t: number): number {
 
 /** Who may walk the line, in the order they are preferred, never two of one picture (kumo,
  *  2026-12-08): the logins online first (the home summary's, the most lately seen first, at most
- *  8), each its own picture, or with none its letter (an ir_web login's pattern face, as the page
+ *  8), each its own picture, or with none its letter (a person's of this node, its pattern face, as the page
  *  draws one elsewhere); then the faces of their own (an agent's session's or its model's, by the
  *  carried faces; a role's); then an agent's logo, one a kind (a session whose face is its logo).
  *  seed: the order of those that are not people among themselves, the same while the page is
@@ -716,8 +717,8 @@ export function walkersOf(list: Session[], faces: Record<string, string> | undef
   };
   const by = <T,>(xs: T[], id: (x: T) => string) => [...xs].sort((p, q) => mix(id(p)) - mix(id(q)));
   for (const l of online.slice(0, HomeOnlineMax)) {
-    const cut = l.id.indexOf("/");
-    add({ key: l.id, pic: l.avatar ? pic(l.avatar) : "u:" + l.id, custom: true, person: true, avatar: l.avatar, name: l.name, pattern: l.id.slice(0, cut) === WebApp ? l.id.slice(cut + 1) : undefined });
+    const w = who(l.id);
+    add({ key: l.id, pic: l.avatar ? pic(l.avatar) : "u:" + l.id, custom: true, person: true, avatar: l.avatar, name: l.name, pattern: w.kind === "person" && !w.node ? w.login : undefined });
   }
   const agents = by(list.filter((x) => !x.archived && !x.channel && x.agent), (x) => x.id);
   const own = (x: Session) => !!faces?.[x.id];

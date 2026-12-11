@@ -3,7 +3,6 @@ package desktop
 import (
 	"context"
 	"encoding/json"
-	"net"
 	"net/http"
 	"os"
 	"os/exec"
@@ -450,10 +449,7 @@ func askUpdate(cfgPath string) func() (api.UpdateState, error) {
 			if err != nil {
 				return st, err
 			}
-			sock := cfg.SocketPath()
-			hc = &http.Client{Timeout: 3 * time.Minute, Transport: &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-				return (&net.Dialer{}).DialContext(ctx, "unix", sock)
-			}}}
+			hc = socketClient(cfg.SocketPath(), 3*time.Minute)
 		}
 		resp, err := hc.Get("http://ir/v1/internal/update")
 		if err != nil {

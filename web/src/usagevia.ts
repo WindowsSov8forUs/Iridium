@@ -1,9 +1,10 @@
 // The usage's sources by what they came by (kumo, 2026-12-03: 来源里面应该可以有应用，应用里面套二级):
-// Iridium's own first (its face; under it each login of ir_web, Iridium itself), then each app another's
+// Iridium's own first (its face; under it each of its people, Iridium itself), then each app another's
 // turns came by (a computer whose ir spoke as its owner, an app whose logins spoke: Satori's
 // users; another Iridium linked, whose agents run here for it: its callers there), under it whose
 // they were. Pure, for the page (usage.tsx) and tests.
 import { SystemID, type Usage } from "./api/types.gen";
+import { selfNode } from "./who";
 
 /** Between the app a row came by and whose it was, in a source's key. */
 export const VIA = "\u0001";
@@ -30,12 +31,13 @@ export function byVia(u: Usage | undefined): Usage | undefined {
 }
 
 /** The group source key is in: the app it came by; an app's own (its TOKEN, no login said), its
- *  own; Iridium's (IRIDIUM) for ir_web's logins, Iridium's own (SystemID), and one no longer known. */
+ *  own; Iridium's (IRIDIUM) for this node's people (UsageWho.app its node's ID), Iridium's own
+ *  (SystemID), and one no longer known. */
 export function groupOf(u: Usage | undefined, key: string): string {
   const i = key.indexOf(VIA);
   if (i >= 0) return key.slice(0, i);
   const w = u?.terminals[key];
-  if (!key || !w || w.app === SystemID || w.app === "ir_web") return IRIDIUM;
+  if (!key || !w || w.app === SystemID || w.app === selfNode()) return IRIDIUM;
   return key;
 }
 

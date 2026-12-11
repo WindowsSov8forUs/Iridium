@@ -2,7 +2,7 @@
 // what you sent finding its block, uploads in chunks that resume, the carried-state store.
 import { createHash } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
-import { api, speakAs } from "../src/api/client";
+import { api, knowMe } from "../src/api/client";
 import { MaxWatch, type Block, type MessagePage } from "../src/api/types.gen";
 import { Messages } from "../src/chats";
 import { upload } from "../src/chat/upload";
@@ -28,12 +28,12 @@ afterEach(() => vi.unstubAllGlobals());
 
 describe("api", () => {
   test("send is Satori's message.create, files in its _data; answers go to the card", async () => {
-    speakAs("ir_web", "u1");
+    knowMe({ id: "home/u1", app: "home", login: "u1" });
     await api.send("s1", "hi <b>&");
     await api.send("s1", "hi", ["r1"]);
     await api.answer("s1", { card: "ask:s1:q", option: "always" });
     await api.answer("s1", { card: "ask:s1:r", choices: ["0.1"], words: ["", "mine"] });
-    await api.command("c1", "agent:s1", "/compact");
+    await api.command("c1", "home/agent:s1", "/compact");
     await api.patch("s1", { name: "n", pinned: true, detach: true }, false);
     await api.patch("c1", { name: "n", pinned: true }, true);
     await api.markFolder("/w/a", { color: "red" });
@@ -45,7 +45,7 @@ describe("api", () => {
       ["POST", "/v1/message.create", { channel_id: "s1", content: "hi", _data: { attachments: ["r1"] } }],
       ["POST", "/v1/internal/button", { id: "ask:s1:q", option: "always" }],
       ["POST", "/v1/internal/button", { id: "ask:s1:r", choices: ["0.1"], words: ["", "mine"] }],
-      ["POST", "/v1/message.create", { channel_id: "c1", content: '<at id="agent:s1"/> /compact', _data: {} }],
+      ["POST", "/v1/message.create", { channel_id: "c1", content: '<at id="home/agent:s1"/> /compact', _data: {} }],
       ["PATCH", "/v1/internal/sessions/s1", { name: "n", pinned: true, detach: true }],
       ["POST", "/v1/channel.update", { channel_id: "c1", data: { name: "n" }, _data: { pinned: true } }],
       ["POST", "/v1/channel.update", { channel_id: "folder:/w/a", _data: { color: "red" } }],
@@ -54,10 +54,10 @@ describe("api", () => {
       ["POST", "/v1/internal/needs/c1", { allow: true }],
     ]);
     expect(calls.every((c) => c.headers.get("x-requested-with") === "XMLHttpRequest")).toBe(true);
-    expect(calls.every((c) => c.headers.get("satori-platform") === "ir_web" && c.headers.get("satori-user-id") === "u1")).toBe(true);
+    expect(calls.every((c) => c.headers.get("satori-platform") === "home" && c.headers.get("satori-user-id") === "u1")).toBe(true);
   });
   test("pages are block.list's: newest, before, after; a refusal throws with its error", async () => {
-    speakAs("ir_web", "u1");
+    knowMe({ id: "home/u1", app: "home", login: "u1" });
     answer = () => json({ data: [{ id: "5.0", content: "<iridium:user/>hi", created_at: 3 }, { id: "5.1", content: "yes" }], _data: { start: 5, end: 9, more: true } });
     expect(await api.messages("s 1")).toEqual({ blocks: [{ at: "5.0", kind: "user", text: "hi", time: 3 }, { at: "5.1", kind: "assistant", text: "yes" }], start: 5, end: 9, more: true });
     await api.messages("s1", { before: 10 });
@@ -76,7 +76,7 @@ describe("a send lost on the way", () => {
   test("goes again under its id, never without one", async () => {
     vi.useFakeTimers();
     try {
-      speakAs("ir_web", "u1");
+      knowMe({ id: "home/u1", app: "home", login: "u1" });
       let n = 0;
       answer = () => (++n === 1 ? Promise.reject(new TypeError("dropped")) : json([{ _data: { input: "i-1" } }]));
       const p = api.send("s1", "hi", undefined, "i-1");

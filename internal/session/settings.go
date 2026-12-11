@@ -182,22 +182,18 @@ func (h *Hosted) restart() {
 		h.logf("restarting: %v", err)
 		return
 	}
-	for h.isLive() {
-		select {
-		case <-ctx.Done():
-			h.logf("restarting: the agent did not stop")
-			return
-		case <-time.After(50 * time.Millisecond):
-		}
-	}
 	h.mu.Lock()
-	h.restarting = false
 	h.quietNext = true // a setting's restart, not a run: not shown as starting
 	h.mu.Unlock()
+	// start waits for the process asked to stop to end (stopped), restarting still set: its end
+	// pauses nothing.
 	if err := h.start(ctx); err != nil {
 		h.logf("restarting: %v", err)
 		return
 	}
+	h.mu.Lock()
+	h.restarting = false
+	h.mu.Unlock()
 	h.logf("restarted for its approval mode or preset")
 	h.release(ctx, false)
 }

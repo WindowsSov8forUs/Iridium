@@ -9,6 +9,7 @@ import (
 
 	"github.com/kumoSleeping/iridium/internal/api"
 	"github.com/kumoSleeping/iridium/internal/channel"
+	"github.com/kumoSleeping/iridium/internal/ident"
 	"github.com/kumoSleeping/iridium/internal/satori"
 	"github.com/kumoSleeping/iridium/internal/session"
 	"github.com/kumoSleeping/iridium/internal/store"
@@ -38,13 +39,13 @@ func TestPostWakesNamed(t *testing.T) {
 	if calls, _ := g.st.OpenCalls(); len(calls) != 1 || calls[0].Session != "a" || calls[0].Channel != "c1" || calls[0].Seq != 2 {
 		t.Errorf("the call kept: %+v", calls)
 	}
-	if m, _ := g.log.Get("c1", 2); m.Kind != channel.KindUser || m.Author != "u1" {
+	if m, _ := g.log.Get("c1", 2); m.Kind != channel.KindUser || m.Author != "n1/u1" {
 		t.Errorf("said as: %+v", m)
 	}
 	g.wait("the scripts told", func() bool {
 		g.h.mu.Lock()
 		defer g.h.mu.Unlock()
-		return len(g.h.heard) == 1 && g.h.heard[0] == "c1 2 ir_web/u1"
+		return len(g.h.heard) == 1 && g.h.heard[0] == "c1 2 n1/u1"
 	})
 }
 
@@ -70,7 +71,7 @@ func TestPostBehind(t *testing.T) {
 	g := newRig(t)
 	g.channel("c1", 0, "a")
 	for i := range BehindMax + 1 {
-		if _, _, err := g.log.Say(channel.Message{ChannelMessage: store.ChannelMessage{Channel: "c1", Author: "u1", Kind: channel.KindUser, Text: fmt.Sprintf("m%d", i)}}); err != nil {
+		if _, _, err := g.log.Say(channel.Message{ChannelMessage: store.ChannelMessage{Channel: "c1", Author: "n1/u1", Name: "u1", Kind: channel.KindUser, Text: fmt.Sprintf("m%d", i)}}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -88,7 +89,7 @@ func TestPostBehind(t *testing.T) {
 	if err != nil || out.Seq != int64(BehindMax+2) {
 		t.Fatalf("after reading: %+v %v", out, err)
 	}
-	if m, _ := g.log.Get("c1", out.Seq); m.Kind != channel.KindSaid || m.Author != store.AgentMember("a") || !m.D.Sent {
+	if m, _ := g.log.Get("c1", out.Seq); m.Kind != channel.KindSaid || m.Author != ident.AgentOf(g.st.Node(), "a") || !m.D.Sent {
 		t.Errorf("said as: %+v", m)
 	}
 }
@@ -100,7 +101,7 @@ func TestPostBehindProgress(t *testing.T) {
 	g.channel("c1", 0, "a", "b")
 	say := func(final bool, i int) {
 		t.Helper()
-		m := channel.Message{ChannelMessage: store.ChannelMessage{Channel: "c1", Author: store.AgentMember("b"), Kind: channel.KindSaid, Text: fmt.Sprintf("w%d", i)}}
+		m := channel.Message{ChannelMessage: store.ChannelMessage{Channel: "c1", Author: ident.AgentOf(g.st.Node(), "b"), Kind: channel.KindSaid, Text: fmt.Sprintf("w%d", i)}}
 		m.D.Session, m.D.Final = "b", final
 		if _, _, err := g.log.Say(m); err != nil {
 			t.Fatal(err)
@@ -181,7 +182,7 @@ func TestCommand(t *testing.T) {
 	}{
 		{"c1", "@b /compact", true, "b", "/compact"},
 		{"c1", "  @B\n/compact now ", true, "b", "/compact now"},
-		{"c1", `<at id="agent:a"/> /compact`, true, "a", "/compact"},
+		{"c1", `<at id="n1/agent:a"/> /compact`, true, "a", "/compact"},
 		{"c1", "@a /clear", true, "a", "/clear"},
 		{"c1", "@b /compact", false, "", ""},
 		{"c1", "@a @b /compact", true, "", ""},

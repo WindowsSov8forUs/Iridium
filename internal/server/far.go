@@ -75,20 +75,25 @@ func (p *farPending) take(app string) bool {
 
 // loadFar has the router know each kept one, its last state said while its Iridium is not
 // connected.
-func (s *Server) loadFar() {
+func (s *Server) loadFar() { s.loadFarOf("") }
+
+// loadFarOf is loadFar of the sessions app's Iridium runs ("": every one's): their IDs.
+func (s *Server) loadFarOf(app string) (ids []string) {
 	rows, err := s.st.KeptUnder(farPrefix)
 	if err != nil {
 		s.logf("server: sessions elsewhere: %v", err)
-		return
+		return nil
 	}
 	for k, v := range rows {
 		var r farRow
 		id := strings.TrimPrefix(k, farPrefix)
-		if v == "" || json.Unmarshal([]byte(v), &r) != nil || r.App == "" {
+		if v == "" || json.Unmarshal([]byte(v), &r) != nil || r.App == "" || app != "" && r.App != app {
 			continue
 		}
+		ids = append(ids, id)
 		var st api.SessionState
 		if b := s.st.Kept(farStatePrefix + id); b != "" && json.Unmarshal([]byte(b), &st) == nil && st.ID == id {
+			st.Offline = true
 			s.far.Remote(r.App).Seed(st)
 		}
 		s.far.Put(id, r.App)
@@ -96,6 +101,7 @@ func (s *Server) loadFar() {
 			s.farPending.mark(r.App)
 		}
 	}
+	return ids
 }
 
 // openPending asks rm's Iridium, connected, to carry on each session of its this one has yet to

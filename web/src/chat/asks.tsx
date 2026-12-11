@@ -194,9 +194,20 @@ function Decide({ a, cwd, busy, wait, send }: { a: Ask; cwd: string; busy: boole
         mono={a.kind === "permission"}
         open={open}
         setOpen={setOpen}
-        // A step asked with the agent's reason (POST …/confirm, session/approval.go): said under
-        // it, before the keys, not only in its details, so the one asked sees why.
-        extra={a.kind === "permission" && a.description ? <p className="m-0 text-xs text-ink-3 [overflow-wrap:anywhere]">{a.description}</p> : undefined}
+        // A step asked with the agent's reason (POST …/confirm, session/approval.go), and any
+        // escalation note from an agent approver: shown before the keys.
+        extra={
+          a.kind === "permission" && (a.description || a.escalated) ? (
+            <div className="flex flex-col gap-0.5 text-xs text-ink-3 [overflow-wrap:anywhere]">
+              {a.description && <p className="m-0">{a.description}</p>}
+              {a.escalated && (
+                <p className="m-0 text-ink-2">
+                  {a.escalated.reason ? t("ask.escalatedWhy", { name: a.escalated.name || "", reason: a.escalated.reason }) : t("ask.escalated", { name: a.escalated.name || "" })}
+                </p>
+              )}
+            </div>
+          ) : undefined
+        }
         keys={
           wait !== undefined ? (
             <span className="flex h-8 items-center text-xs text-ink-3 pointer-coarse:h-10">{wait}</span>

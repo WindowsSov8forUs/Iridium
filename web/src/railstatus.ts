@@ -2,9 +2,10 @@
 // 2026-11-26): a green dot while something runs, the number of sessions waiting on you, a short
 // bar while something is unread (the title's count, unread.ts). Told to the app only, and only as
 // it changes, gathered a moment (a list moving fast says it once). In a browser: nothing.
-import type { Session } from "./api/types.gen";
-import { api } from "./api/client";
+import type { Needs, Session } from "./api/types.gen";
+import { api, queryClient } from "./api/client";
 import { ask, inApp } from "./irapp";
+import { getCarried, onCarried } from "./store";
 import { attention, onUnread } from "./unread";
 import { lampOf } from "./ui";
 
@@ -61,3 +62,16 @@ export function tellRail(now: Session[]) {
 }
 
 onUnread(soon);
+
+// An agent approver escalated a permission ask: refresh approvals immediately so the desktop corner
+// popup and approve window update without waiting for the list's updatedAt to move.
+let escalated = 0;
+onCarried((key) => {
+  if (key !== "needs") return;
+  const at = getCarried<Needs>("needs")?.escalatedAt ?? 0;
+  if (at && at !== escalated) {
+    escalated = at;
+    void queryClient.invalidateQueries({ queryKey: ["approvals"] });
+    if (inApp()) readApprovals();
+  }
+});

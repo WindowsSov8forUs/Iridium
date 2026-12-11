@@ -13,6 +13,7 @@ import (
 	"github.com/kumoSleeping/iridium/internal/api"
 	"github.com/kumoSleeping/iridium/internal/config"
 	"github.com/kumoSleeping/iridium/internal/discover"
+	"github.com/kumoSleeping/iridium/internal/ident"
 	"github.com/kumoSleeping/iridium/internal/satori"
 )
 
@@ -135,7 +136,7 @@ func TestSatoriOnSocket(t *testing.T) {
 	var st api.SessionState
 	// A channel's name is its row's title.
 	l.want(200, "socket", "GET", "/v1/internal/sessions/"+made, nil, &st)
-	if c, _ := l.s.ch.Channel(made); st.Title != "Agent's" || c.Name != "Agent's" || c.NamedBy != "agent:"+agent {
+	if c, _ := l.s.ch.Channel(made); st.Title != "Agent's" || c.Name != "Agent's" || c.NamedBy != ident.AgentOf(l.s.self, agent) {
 		t.Fatalf("name: %q %q by %q", st.Title, c.Name, c.NamedBy)
 	}
 	// A session is no channel: its row is named by PATCH internal/sessions/{id}.

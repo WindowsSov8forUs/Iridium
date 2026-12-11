@@ -70,9 +70,10 @@ func (s *Server) sessionComputer(id string) string {
 }
 
 // shellers lets through who runs or reads command lines: of a run at a computer (the run says it,
-// session.Manager.RunComputer) its users, as shellsAt; else the host, a login of ir_web not a guest (its
-// session's $), an agent of a non-guest's turn (ir sh), another Iridium's (a run it started at
-// an agent of a channel shared with it: its ID is known to the one who started it alone).
+// session.Manager.RunComputer) its users, as shellsAt; else the host, a login of this node not a
+// guest (its session's $), an agent of a non-guest's turn (ir sh), another Iridium's (a run it
+// started at an agent of a channel shared with it: its ID is known to the one who started it
+// alone).
 func (s *Server) shellers(h http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		c := callerOf(r)
@@ -86,7 +87,7 @@ func (s *Server) shellers(h http.HandlerFunc) http.HandlerFunc {
 			return
 		}
 		if !s.isLinkCaller(c) && (!c.Host() && !c.Web() && !c.agent && c.session == "" || !s.nonGuest(c)) {
-			forbid(w, errors.New("command lines are the host's, ir_web's and agents'"))
+			forbid(w, errors.New("command lines are the host's, people's and agents'"))
 			return
 		}
 		h(w, r)

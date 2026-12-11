@@ -189,7 +189,7 @@ func TestAdmin(t *testing.T) {
 		t.Fatalf("a bad name: %d %q", code, errs)
 	}
 
-	// The list: the host, ir_web, the apps, their logins. No secrets in it.
+	// The list: the host, this node's app, the apps, their logins. No secrets in it.
 	code, out, _ := apiAs(agent, "internal/apps", "--json")
 	if code != 0 || !strings.Contains(out, `"bot2"`) || regexp.MustCompile(`ir_[A-Za-z0-9_-]{43}`).MatchString(out) || strings.Contains(out, "#") {
 		t.Fatalf("apps: %d\n%s", code, out)

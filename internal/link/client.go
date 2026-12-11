@@ -26,9 +26,9 @@ import (
 
 // Login is one of this Iridium's agents or people as a login of its app at B: its ID there (an
 // agent's "agent:<session>", a person's login ID here), its own name and face (FaceVersion says
-// when Face, called only then, is new); an agent's kind and what it runs as ("Opus 5.5 High"):
-// its profile there, with its name and face. For, ForName: the person here the call is made for,
-// told B with each call (_data.for).
+// when Face, called only then, is new); an agent's kind and what it runs as ("Opus 5.5 High"): its
+// profile there, with its name and face. For, ForName: the person here the call is made for (its
+// whole ID), told B with each call (_data.for).
 type Login struct {
 	ID, Name    string
 	Agent       api.Agent
@@ -45,8 +45,6 @@ type Client interface {
 	Of(app string) (id string, ok bool)
 	// Online: link id's event stream is up.
 	Online(id string) bool
-	// Self is this Iridium's app's ID at link id's Iridium ("" not known yet).
-	Self(id string) string
 	// Call makes Satori call method with body at link id's Iridium as login as, made there first
 	// (Register) where it is not yet or changed: B's answer, or its refusal (*satori.Error).
 	Call(ctx context.Context, id string, as Login, method string, body []byte) (json.RawMessage, error)
@@ -102,15 +100,6 @@ func (m *Manager) Online(id string) bool {
 	defer m.mu.Unlock()
 	st := m.status[id]
 	return st != nil && st.connected
-}
-
-func (m *Manager) Self(id string) string {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if st := m.status[id]; st != nil {
-		return st.self
-	}
-	return ""
 }
 
 func (m *Manager) OnEvent(f func(app string, ev satori.Event)) {
@@ -247,28 +236,6 @@ func (m *Manager) satori(ctx context.Context, l Link, login, method string, body
 		return nil, &satori.Error{Status: resp.StatusCode, Code: e.Code, Message: e.Message}
 	}
 	return raw, nil
-}
-
-// whoAmI is this Iridium's app's ID at link l's Iridium (GET /v1/internal/me with the TOKEN).
-func (m *Manager) whoAmI(ctx context.Context, l Link) (string, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, l.URL+"/v1/internal/me", nil)
-	if err != nil {
-		return "", err
-	}
-	req.Header.Set("Authorization", "Bearer "+l.Token)
-	resp, err := m.hc.Do(req)
-	if err != nil {
-		return "", err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return "", &apiError{Status: resp.StatusCode}
-	}
-	var me api.Me
-	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&me); err != nil {
-		return "", err
-	}
-	return me.App, nil
 }
 
 // carried are the headers of a request Fetch carries: those that ask for a part of a file or a

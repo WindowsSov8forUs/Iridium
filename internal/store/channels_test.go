@@ -1,6 +1,10 @@
 package store
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/kumoSleeping/iridium/internal/ident"
+)
 
 // A session renamed is named by its new ID in every row that named it, its messages found by
 // their words as before; with its new key taken already, nothing is renamed.
@@ -13,14 +17,14 @@ func TestRenameSession(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	must(s.PutChannelMember(ChannelMember{Channel: "ch", Member: AgentMember(old), Triggers: "[]"}))
+	must(s.PutChannelMember(ChannelMember{Channel: "ch", Member: ident.AgentOf(s.Node(), old), Triggers: "[]"}))
 	must(s.SetAgentName(old, "helper"))
 	must(s.SetProfile(ChannelProfileKey(old), Profile{Avatar: "#2f4f6f"}))
 	must(s.SetName(old, "Helper"))
 	must(s.Keep("far:"+old, `{"app":"east","login":"helper"}`))
 	must(s.Keep("far-state:"+old, `{"id":"`+old+`"}`))
 	must(s.Keep("link:"+next, "")) // none: not in the way
-	if _, _, err := s.AddChannelMessage(ChannelMessage{Channel: "ch", Author: AgentMember(old), Kind: "said", Text: "pong from far",
+	if _, _, err := s.AddChannelMessage(ChannelMessage{Channel: "ch", Author: ident.AgentOf(s.Node(), old), Kind: "said", Text: "pong from far",
 		Data: `{"session":"` + old + `","card":"ask:` + old + `:r1"}`, Ref: "b:" + old + ":3.0", At: 1}); err != nil {
 		t.Fatal(err)
 	}
@@ -35,7 +39,7 @@ func TestRenameSession(t *testing.T) {
 		}
 	}
 	ms, err := s.ChannelMembers("ch")
-	if err != nil || len(ms) != 1 || ms[0].Member != AgentMember(next) {
+	if err != nil || len(ms) != 1 || ms[0].Member != ident.AgentOf(s.Node(), next) {
 		t.Fatalf("members: %+v %v", ms, err)
 	}
 	if s.Profile(ChannelProfileKey(next)).Avatar != "#2f4f6f" || s.Overlay(next).Name != "Helper" {
@@ -45,7 +49,7 @@ func TestRenameSession(t *testing.T) {
 		t.Fatal("far rows not renamed")
 	}
 	msgs, err := s.ChannelMessages("ch", 0, 0, 10)
-	if err != nil || len(msgs) != 1 || msgs[0].Author != AgentMember(next) || msgs[0].Ref != "b:"+next+":3.0" ||
+	if err != nil || len(msgs) != 1 || msgs[0].Author != ident.AgentOf(s.Node(), next) || msgs[0].Ref != "b:"+next+":3.0" ||
 		msgs[0].Data != `{"session":"`+next+`","card":"ask:`+next+`:r1"}` {
 		t.Fatalf("messages: %+v %v", msgs, err)
 	}

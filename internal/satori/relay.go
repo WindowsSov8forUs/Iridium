@@ -7,7 +7,7 @@ import (
 	"strings"
 
 	"github.com/kumoSleeping/iridium/internal/api"
-	"github.com/kumoSleeping/iridium/internal/store"
+	"github.com/kumoSleeping/iridium/internal/ident"
 )
 
 // A channel's message as an agent of it was given it, in that agent's own record (docs/channels.md
@@ -136,14 +136,14 @@ func Ats(text string) []Element {
 	return out
 }
 
-// atNick is e, if it is an <at> of an agent (id "agent:<session>") that nick knows, named by
+// atNick is e, if it is an <at> of an agent (id "<node>/agent:<session>") that nick knows, named by
 // that nick: as text it is then "@nick". The one place an <at> becomes a nick, for the
 // elements of a message (atNicks) and for those written in its words (AtWords).
 func atNick(e Element, nick func(session string) string) Element {
 	if e.Type != "at" || nick == nil {
 		return e
 	}
-	if id, ok := store.SessionOfMember(e.Attr("id")); ok {
+	if _, id, ok := ident.Session(e.Attr("id")); ok {
 		if n := nick(id); n != "" {
 			e.Attrs = append([]Attr{{Key: "name", Value: n}}, slices.DeleteFunc(slices.Clone(e.Attrs), func(a Attr) bool { return a.Key == "name" })...)
 		}

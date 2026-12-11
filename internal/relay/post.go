@@ -19,10 +19,11 @@ import (
 	"github.com/kumoSleeping/iridium/internal/ctx/assemble"
 	"github.com/kumoSleeping/iridium/internal/deliver"
 	"github.com/kumoSleeping/iridium/internal/gate"
+	"github.com/kumoSleeping/iridium/internal/ident"
 	"github.com/kumoSleeping/iridium/internal/route"
 	"github.com/kumoSleeping/iridium/internal/satori"
 	"github.com/kumoSleeping/iridium/internal/session"
-	"github.com/kumoSleeping/iridium/internal/store"
+	"github.com/kumoSleeping/iridium/internal/sessions"
 )
 
 // Post is a message said in a channel (Satori's message.create, a person's, an app's login's, an
@@ -71,7 +72,7 @@ func (r *Relay) Post(ctx context.Context, p Post) (api.SendReply, error) {
 	var given int64 // how far the agent that speaks has been given the channel, once this is sent
 	text, words := p.Text, p.Given
 	if sender != "" {
-		u = satori.User{ID: store.AgentMember(sender)}
+		u = satori.User{ID: ident.AgentOf(r.st.Node(), sender)}
 		// Whom it mentions are members of the channel (docs/inputs.md "@"): an <at> of no one is
 		// refused, the names there are listed; the names it wrote kept as their ids.
 		t := r.tableOfCh(ch)
@@ -126,7 +127,7 @@ func (r *Relay) Post(ctx context.Context, p Post) (api.SendReply, error) {
 	// turn's last: routeSaid).
 	who := deliver.From{Member: p.Member, Session: sender, Quiet: sender != ""}
 	if sender != "" {
-		who.Member = store.AgentMember(sender)
+		who.Member = ident.AgentOf(r.st.Node(), sender)
 	}
 	routed, named, texts, limit := r.Wakes(text, who, lk, list)
 	if limit != 0 {
@@ -179,6 +180,7 @@ func (r *Relay) Post(ctx context.Context, p Post) (api.SendReply, error) {
 	out := api.SendReply{Input: id, Seq: seq, Said: true, Unseen: unseen}
 	var firstErr error
 	var failed []string
+	why := map[string]error{} // each failed one's error
 	sent := 0
 	// The turn it begins is the sender's doing: the woken agent's ir acts as that login, the
 	// channel's own agent's only when it is the one woken (origin.go).
@@ -189,6 +191,7 @@ func (r *Relay) Post(ctx context.Context, p Post) (api.SendReply, error) {
 			r.logf("relay: channel %s: message %d to %s: %v", ch, seq, t, err)
 			firstErr = cmp.Or(firstErr, err)
 			failed = append(failed, t)
+			why[t] = err
 			continue
 		}
 		sent++
@@ -209,7 +212,7 @@ func (r *Relay) Post(ctx context.Context, p Post) (api.SendReply, error) {
 	// Some got it, some not: said in the channel, where everyone sees whom it did not reach.
 	_, by := r.Agents(ch)
 	for _, t := range failed {
-		r.out.Happened(ch, satori.User{}, fmt.Sprintf("未送达 #%d → @%s", seq, by[t].Shown()), lk.Origin, &channel.Event{Type: "undelivered", Seq: seq, Nick: by[t].Shown()})
+		r.undelivered(ch, seq, by[t].Shown(), why[t], lk.Origin)
 	}
 	return out, nil
 }
@@ -235,7 +238,7 @@ func (r *Relay) Command(ch, text string, person bool) (to, cmd string, ok bool) 
 		// The longest of the agents' calls the words begin with, a space after it.
 		long := 0
 		for _, a := range list {
-			for _, call := range []string{a.Call, deliver.IDCall(a.Session)} {
+			for _, call := range []string{a.Call, deliver.IDCall(a)} {
 				end := 1 + len(call)
 				if call == "" || len(text) <= end || len(call) <= long || !strings.EqualFold(text[1:end], call) {
 					continue
@@ -279,7 +282,7 @@ var ErrGoneOn = errors.New("already gone on with")
 // message paused is passed on as it was to be. Once for each message.
 func (r *Relay) GoOn(ch string, seq int64, by string, who satori.User) error {
 	m, ok := r.log.Get(ch, seq)
-	sender, agent := store.SessionOfMember(m.Author)
+	sender, agent := r.sessionOf(m.Author)
 	if !ok || !agent || m.Kind != channel.KindSaid {
 		return ErrNotAgents
 	}
@@ -305,7 +308,7 @@ func (r *Relay) GoOn(ch string, seq int64, by string, who satori.User) error {
 // are given it, and with its turn's last words (Final) those subscribed to it; after too many
 // agents in a row, nobody is, and the channel says so.
 func (r *Relay) routeSaid(m channel.Message) {
-	sender, ok := store.SessionOfMember(m.Author)
+	sender, ok := r.sessionOf(m.Author)
 	// What it sent with ir was given to whom it names as it was sent.
 	if !ok || m.Kind != channel.KindSaid || m.D.Sent {
 		return
@@ -360,7 +363,7 @@ func (r *Relay) passOn(m channel.Message, sender string) {
 			cancel()
 			if err != nil {
 				r.logf("relay: channel %s: message %d to %s: %v", m.Channel, m.Seq, t, err)
-				r.out.Happened(m.Channel, satori.User{}, fmt.Sprintf("未送达 #%d → @%s：%s", m.Seq, by[t].Shown(), strings.TrimSpace(err.Error())), lk.Origin, &channel.Event{Type: "undelivered", Seq: m.Seq, Nick: by[t].Shown()})
+				r.undelivered(m.Channel, m.Seq, by[t].Shown(), err, lk.Origin)
 				continue
 			}
 		}
@@ -505,4 +508,18 @@ func firstGiven(rec assemble.Record, seq int64) int64 {
 		}
 	}
 	return first
+}
+
+// undelivered says in channel ch that message seq did not reach nick, and why (err): its Reason
+// where its Iridium and this one refused each other as of their versions ("peer_old": that one is
+// older, "here_old": this one; docs/link.md "版本"), which the page says.
+func (r *Relay) undelivered(ch string, seq int64, nick string, err error, origin string) {
+	reason := ""
+	switch {
+	case errors.Is(err, sessions.ErrPeerOld):
+		reason = "peer_old"
+	case errors.Is(err, sessions.ErrHereOld):
+		reason = "here_old"
+	}
+	r.out.Happened(ch, satori.User{}, fmt.Sprintf("未送达 #%d → @%s：%s", seq, nick, strings.TrimSpace(err.Error())), origin, &channel.Event{Type: "undelivered", Seq: seq, Nick: nick, Reason: reason})
 }

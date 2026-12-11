@@ -68,6 +68,26 @@ func (r *Router) Put(id, app string) {
 	r.follow(rm)
 }
 
+// Forget drops app's Iridium as this Router knows it, its app renamed (ErrRenamed): its Remote,
+// nothing of it kept, its connection ended; and which sessions run there, each to be Put again by
+// the app it is now. Its sessions: those it ran.
+func (r *Router) Forget(app string) (sessions []string) {
+	r.mu.Lock()
+	rm := r.remotes[app]
+	delete(r.remotes, app)
+	for id, x := range r.far {
+		if rm != nil && x == rm {
+			delete(r.far, id)
+			sessions = append(sessions, id)
+		}
+	}
+	r.mu.Unlock()
+	if rm != nil {
+		rm.end(ErrRenamed)
+	}
+	return sessions
+}
+
 func (r *Router) Drop(id string) {
 	r.mu.Lock()
 	rm := r.far[id]

@@ -77,6 +77,7 @@ type State = {
   updateError?: string; // its download, or putting it in place, failed
   updating?: boolean; // its restart pressed: being put in place
   notice?: string; // what a look for an update came to: 已是最新
+  beta?: boolean; // this computer's Iridium's Beta 更新 (config update.beta), the app's own update with it
   theme?: string; // the app's: dark, light, auto ("" none chosen: auto)
   fun?: boolean; // 风味装饰, the app's
   lang?: string; // the pages' language, the app's; "": each its own
@@ -1274,7 +1275,8 @@ function PageHead({ icon, title, sub, back }: { icon?: ReactNode; title: ReactNo
 }
 
 /** 此电脑 (Neon-ir #266): the app's own settings (外观 and 🎮, 语言: every Iridium's page in it the
- *  same; 缩放), this computer's Iridium (本机服务, in the rail or not, 公网访问), and 更新. */
+ *  same; 缩放), this computer's Iridium (本机服务, in the rail or not, 公网访问), Beta 更新 (this
+ *  computer's Iridium's, which the app's own update follows; kumo #595) and 更新. */
 function HerePage({ st, note, back }: { st: State; note: Note | null; back?: () => void }) {
   const local = st.servers.find((s) => s.local);
   const on = !!local && st.server !== false;
@@ -1357,6 +1359,10 @@ function HerePage({ st, note, back }: { st: State; note: Note | null; back?: () 
         <IconKey label={w("放大")} onClick={() => ask("ir:zoom:in")}>
           <Plus size={15} />
         </IconKey>
+      </SetRow>
+      {/* Turned, the app looks for its update again at once (检查中 till it answers). */}
+      <SetRow label={w("Beta 更新")}>
+        <Switch label={w("Beta 更新")} on={!!st.beta} onChange={(v) => (setLooking(true), ask("ir:beta:" + (v ? "on" : "off")))} />
       </SetRow>
       {/* 检查更新 a key that looks so (otae-c #1113: 已是最新 was pressed to look, and nobody knew). */}
       <SetRow label={w("更新")} sub={st.version && <span className="tabular-nums">Iridium App {st.version}</span>}>

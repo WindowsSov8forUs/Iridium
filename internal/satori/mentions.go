@@ -9,6 +9,7 @@ import (
 	"unicode"
 
 	"github.com/kumoSleeping/iridium/internal/channel"
+	"github.com/kumoSleeping/iridium/internal/ident"
 )
 
 // Mentions to apps (kumo, 2026-12-02: a Satori bot framework pulled into a channel reacts as on a
@@ -72,7 +73,7 @@ func (s *Service) named(session string) []Mention {
 // own as it does a user's (ownUser); the page's and the host's as they are. ev: of an event's
 // words, the event: the names it says of its member are that member (eventAts).
 func (s *Service) forApp(app, session, content string, ev *channel.Event) string {
-	if person(app) {
+	if s.person(app) {
 		return content
 	}
 	if strings.Contains(content, "@") {
@@ -92,10 +93,10 @@ func (s *Service) forApp(app, session, content string, ev *channel.Event) string
 			return String([]Element{e})
 		})
 	}
-	if p, ok := s.b.(Peers); ok && p.Peer(app) {
+	if s.peer(app) {
 		return content
 	}
-	return strings.ReplaceAll(content, `<at id="`+Escape(app)+`/`, `<at id="`)
+	return strings.ReplaceAll(content, `<at id="`+Escape(s.node()+"/"+app)+`/`, `<at id="`)
 }
 
 // eventAts are the names event ev's words call its member by ("@Claude 加入了频道", "@a 改名为
@@ -118,22 +119,14 @@ func eventAts(ev *channel.Event) []Mention {
 	return out
 }
 
-// ownUser is u as app sees it: its own login "<app>/<login>" by the login's id alone (its
-// self_id); anyone else as they are (kumo #270).
-// ownUser is ownUser, but for another Iridium (Peers): its logins' IDs whole ("<app>/<login>"),
-// which it maps back to its own (docs/link.md "重新设计").
+// ownUser is u as app sees it: a bot its own login "<node>/<app>/<login>" by the login's id alone
+// (its self_id); anyone else as they are (kumo #270), and every user to a node (this one's
+// people, another Iridium) whole (docs/node.md "身份").
 func (s *Service) ownUser(app string, u *User) *User {
-	if p, ok := s.b.(Peers); ok && u != nil && p.Peer(app) {
+	if u == nil || s.nodeApp(app) {
 		return u
 	}
-	return ownUser(app, u)
-}
-
-func ownUser(app string, u *User) *User {
-	if u == nil || person(app) {
-		return u
-	}
-	if id, ok := strings.CutPrefix(u.ID, app+"/"); ok {
+	if id, ok := strings.CutPrefix(u.ID, s.node()+"/"+app+"/"); ok {
 		v := *u
 		v.ID = id
 		return &v
@@ -221,8 +214,8 @@ func (s *Service) PeopleChanged(ch string, before, after []string) {
 	in := func(people []string) map[[2]string]bool {
 		out := map[[2]string]bool{}
 		for _, p := range people {
-			app, login, ok := strings.Cut(p, "/")
-			if !ok || person(app) || strings.HasPrefix(p, "agent:") {
+			app, login, ok := s.appLogin(p)
+			if !ok || s.person(app) || ident.IsAgent(p) {
 				continue
 			}
 			if login == "*" {
@@ -247,7 +240,10 @@ func (s *Service) PeopleChanged(ch string, before, after []string) {
 				name = l.Name
 			}
 		}
-		u := &User{ID: k[1], Name: name}
+		u := &User{ID: s.loginID(k[0], k[1]), Name: name}
+		if !s.nodeApp(k[0]) {
+			u.ID = k[1] // its own login, as the bot sees itself
+		}
 		ev := Event{Type: typ, Timestamp: time.Now().UnixMilli(), Channel: s.channelMasked(ss), Guild: s.guildOf(ss), User: u,
 			Member: &GuildMember{User: u}}
 		s.out.add(entry{at: time.Now(), session: ch, ev: ev, app: k[0], login: k[1]})

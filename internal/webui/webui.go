@@ -10,9 +10,11 @@ package webui
 
 import (
 	"bytes"
+	"compress/gzip"
 	"crypto/sha256"
 	"embed"
 	"encoding/hex"
+	"html"
 	"io/fs"
 	"mime"
 	"net/http"
@@ -48,11 +50,20 @@ type file struct {
 // page answers 503 saying so.
 type App struct {
 	fsys  fs.FS
+	node  string
 	once  sync.Once
 	files map[string]*file
 }
 
 func New(fsys fs.FS) *App { return &App{fsys: fsys} }
+
+// Of writes node, this Iridium's node ID, into index.html (<meta name="ir-node">): the page knows
+// which Iridium is its own before it draws (web/src/who.ts), not once /me answers. Before the
+// first request.
+func (a *App) Of(node string) *App {
+	a.node = node
+	return a
+}
 
 // Handler is the embedded build's app.
 func Handler() *App { return New(Built()) }
@@ -68,9 +79,18 @@ func (a *App) load() {
 			return nil
 		}
 		f := &file{raw: raw, ctype: contentType(p)}
-		f.br, _ = fs.ReadFile(a.fsys, p+".br")
-		f.gz, _ = fs.ReadFile(a.fsys, p+".gz")
-		sum := sha256.Sum256(raw)
+		if p == "index.html" && a.node != "" {
+			f.raw = bytes.Replace(raw, []byte("<head>"), []byte(`<head><meta name="ir-node" content="`+html.EscapeString(a.node)+`">`), 1)
+			var gz bytes.Buffer
+			zw := gzip.NewWriter(&gz)
+			_, _ = zw.Write(f.raw)
+			_ = zw.Close()
+			f.gz = gz.Bytes()
+		} else {
+			f.br, _ = fs.ReadFile(a.fsys, p+".br")
+			f.gz, _ = fs.ReadFile(a.fsys, p+".gz")
+		}
+		sum := sha256.Sum256(f.raw)
 		f.etag = `"` + hex.EncodeToString(sum[:8]) + `"`
 		a.files["/"+p] = f
 		return nil

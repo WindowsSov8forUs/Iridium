@@ -4,13 +4,16 @@ import (
 	"encoding/json"
 	"os"
 	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/kumoSleeping/iridium/internal/api"
 	"github.com/kumoSleeping/iridium/internal/config"
 	"github.com/kumoSleeping/iridium/internal/discover"
+	"github.com/kumoSleeping/iridium/internal/ident"
+	"github.com/kumoSleeping/iridium/internal/route"
 	"github.com/kumoSleeping/iridium/internal/satori"
-	"github.com/kumoSleeping/iridium/internal/store"
+	"github.com/kumoSleeping/iridium/internal/session"
 )
 
 // A guest adds a new agent to its channel, in the channel's folder; names it, sets what wakes it,
@@ -49,14 +52,14 @@ func TestGuestAddsAndRemovesAgent(t *testing.T) {
 	if err != nil || st.Cwd != l.work {
 		t.Fatalf("its agent, in the channel's folder: %v %+v", err, st)
 	}
-	member := store.AgentMember(id)
+	member := ident.AgentOf(w.l.s.self, id)
 	if code, raw := w.do('B', "PATCH", "/v1/internal/channels/"+w.a+"/members/"+member, []byte(`{"nick":"buddy","on":[{"message":{}}]}`), ""); code != 200 {
 		t.Fatalf("naming it: %d %s", code, raw)
 	}
-	if code, _ := w.do('B', "PATCH", "/v1/internal/channels/"+w.a+"/members/ir_web%2F"+w.kumo, []byte(`{"nick":"x"}`), ""); code != 403 {
+	if code, _ := w.do('B', "PATCH", "/v1/internal/channels/"+w.a+"/members/"+w.l.s.personID(w.kumo), []byte(`{"nick":"x"}`), ""); code != 403 {
 		t.Errorf("a person's member changed: %d", code)
 	}
-	if code, _ := w.do('B', "DELETE", "/v1/internal/channels/"+w.b+"/members/"+store.AgentMember(w.helperB), nil, ""); code < 400 {
+	if code, _ := w.do('B', "DELETE", "/v1/internal/channels/"+w.b+"/members/"+ident.AgentOf(w.l.s.self, w.helperB), nil, ""); code < 400 {
 		t.Fatalf("took an agent out of a channel it is not in: %d", code)
 	}
 	if code, _ := w.do('P', "DELETE", "/v1/internal/channels/"+w.a+"/members/"+member, nil, ""); code < 400 {
@@ -81,7 +84,7 @@ func TestGuestAddsAndRemovesAgent(t *testing.T) {
 	}
 	// One that works in another channel too: taken out, not archived by a guest.
 	l.want(200, "socket", "POST", "/v1/internal/channels/"+w.c+"/members", api.NewMember{Session: w.helperA2}, nil)
-	if code, _ := w.do('B', "DELETE", "/v1/internal/channels/"+w.a+"/members/"+store.AgentMember(w.helperA2)+"?archive=1", nil, ""); code != 403 {
+	if code, _ := w.do('B', "DELETE", "/v1/internal/channels/"+w.a+"/members/"+ident.AgentOf(w.l.s.self, w.helperA2)+"?archive=1", nil, ""); code != 403 {
 		t.Errorf("archived an agent not started for it by a guest: %d", code)
 	}
 }
@@ -219,5 +222,37 @@ func TestGuestMakesChannelInGroup(t *testing.T) {
 	}
 	if st, _ := l.s.ss.State(ch.ID); !st.Archived {
 		t.Fatal("not archived")
+	}
+}
+
+func TestGuestTurnControlsUseWorkingChannel(t *testing.T) {
+	t.Parallel()
+	w := newAccessWorld(t)
+	id := w.helperA2
+	w.l.want(200, "socket", "POST", "/v1/internal/channels/"+w.c+"/members", api.NewMember{Session: id}, nil)
+	router := w.l.s.route
+	_, err := router.Add(route.Call{Session: id, Channel: w.c, Seq: 1, Input: "first"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	router.Watch(session.Notice{Kind: session.NoticeTurnStart, Session: id, Turn: "turn"})
+	router.Take(id, "turn", "first")
+	_, err = router.Add(route.Call{Session: id, Channel: w.a, Seq: 2, Input: "later"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, who := range []byte{'B', 'A'} {
+		for _, sub := range []string{"interrupt", "stop", "tasks/task/stop", "continue", "queue/later/steer"} {
+			code, raw := w.do(who, "POST", "/v1/internal/sessions/"+id+"/"+sub, nil, "")
+			if code != 403 || !strings.Contains(raw, "a guest stops and steers") || strings.Contains(raw, w.c) {
+				t.Errorf("%c %s: %d %s", who, sub, code, raw)
+			}
+		}
+	}
+	router.Watch(session.Notice{Kind: session.NoticeTurnEnd, Session: id, Turn: "turn"})
+	router.Watch(session.Notice{Kind: session.NoticeTurnStart, Session: id, Turn: "next"})
+	router.Take(id, "next", "later")
+	if code, raw := w.do('B', "POST", "/v1/internal/sessions/"+id+"/interrupt", nil, ""); code == 403 {
+		t.Fatalf("guest refused in own channel: %d %s", code, raw)
 	}
 }

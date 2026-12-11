@@ -12,6 +12,7 @@ import (
 	"github.com/coder/websocket"
 
 	"github.com/kumoSleeping/iridium/internal/api"
+	"github.com/kumoSleeping/iridium/internal/ident"
 	"github.com/kumoSleeping/iridium/internal/tui"
 )
 
@@ -366,7 +367,7 @@ func (c *chat) status(w int) tui.Line {
 		if !ok {
 			continue
 		}
-		uid := "agent:" + a.Session
+		uid := c.agentUID(a.Session)
 		nick := tui.S(cmpStr(a.Shown, a.Nick, string(a.Agent)), tui.Bold|authorColor(uid))
 		switch {
 		case st.Status == api.StatusWaiting:
@@ -440,8 +441,11 @@ func (c *chat) placeholder() string {
 
 // person: m is a person's words (not an agent's, a bot's, a note, an ask).
 func (c *chat) person(m *cmsg) bool {
-	return !m.bot && m.uid != "" && !strings.HasPrefix(m.uid, "agent:") && (m.kind == "" || m.kind == "user")
+	return !m.bot && m.uid != "" && !ident.IsAgent(m.uid) && (m.kind == "" || m.kind == "user")
 }
+
+// agentUID is the user id of session's agent of the Iridium shown ("<node>/agent:<session>").
+func (c *chat) agentUID(session string) string { return ident.AgentOf(c.e.node, session) }
 
 // authorPalette are the names' colours: quiet ones of the 256, one per author by its id.
 var authorPalette = []int{110, 174, 150, 180, 139, 109, 216, 146}
@@ -452,10 +456,10 @@ func authorColor(uid string) tui.Style {
 	return tui.Fg(authorPalette[h.Sum32()%uint32(len(authorPalette))])
 }
 
-// modelTag is the model and effort an agent (its user id, "agent:<session>") runs: "Opus 5.5 ·
-// high"; "" for one not an agent.
+// modelTag is the model and effort an agent (its user id, "<node>/agent:<session>") runs: "Opus
+// 5.5 · high"; "" for one not an agent.
 func (c *chat) modelTag(uid string) string {
-	sid, ok := strings.CutPrefix(uid, "agent:")
+	_, sid, ok := ident.Session(uid)
 	if !ok || sid == "" {
 		return ""
 	}

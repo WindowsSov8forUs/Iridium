@@ -16,15 +16,17 @@ import { setFavorite } from "../src/favorites";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
-const LOCAL_ME = { id: "o1", name: "kumo", app: "ir_web", login: "o1", local: true, public: false, usedToday: 0 };
+const LOCAL_ME = { id: "home/o1", name: "kumo", app: "home", node: "home", login: "o1", local: true, public: false, usedToday: 0 };
 const ses = (id: string, updatedAt: number) =>
   ({ id, title: id, cwd: "/w", updatedAt, agent: "claude", status: "idle", hosted: false, live: false, workspace: 1, channel: true }) as Session;
 const row = (id: string, more: Partial<SideRow> = {}): SideRow => ({ id, title: id, agent: "claude", lamp: "idle", updatedAt: 5, ...more });
-const side = (more: Partial<Side>): Side => ({ needs: [], done: [], running: [], favs: [], ...more });
+const side = (more: Partial<Side> = {}): Side => ({ needs: [], done: [], running: [], favs: [], ...more });
 const tell = (detail: unknown) => window.dispatchEvent(new CustomEvent("ir-app", { detail }));
 
 const invoke = vi.fn();
 beforeEach(() => {
+  setCarried("side", undefined);
+  tell({ side: { self: "", servers: [] } });
   vi.spyOn(api, "favorites").mockResolvedValue({ channels: [] });
   vi.spyOn(api, "apps").mockResolvedValue({ apps: [], logins: [], invites: [] });
   vi.spyOn(api, "workspaces").mockResolvedValue([]);
@@ -34,7 +36,7 @@ beforeEach(() => {
 });
 afterEach(() => (localStorage.clear(), vi.restoreAllMocks(), invoke.mockReset()));
 
-const mount = async (confirms: Need[] = []) => {
+const mount = async (confirms: Need[] = [], favoritesOpen = true) => {
   const sessions = [ses("mine", 9), ses("asks", 8), ses("ended", 7)];
   setCarried("list", sessions);
   const tree = buildTree(sessions, [{ id: 1, name: "proj", path: "/w" }], "未归类", 0);
@@ -45,7 +47,7 @@ const mount = async (confirms: Need[] = []) => {
     root.render(
       <QueryClientProvider client={queryClient}>
         <Tooltip.Provider>
-          <Sidebar tree={tree} expanded={() => true} toggle={() => {}} more={() => 0} showMore={() => {}} foldBack={() => {}} selected="" onSelect={() => {}} phone={false} searching={false} search={null} onSearch={() => {}} confirms={confirms} onConfirm={() => {}} wsPlus={(_w, el) => el} me={null} chatCode={() => {}} panelsCode={() => {}} />
+          <Sidebar tree={tree} expanded={(key) => key !== "fav" || favoritesOpen} toggle={() => {}} more={() => 0} showMore={() => {}} foldBack={() => {}} selected="" onSelect={() => {}} phone={false} searching={false} search={null} onSearch={() => {}} confirms={confirms} onConfirm={() => {}} wsPlus={(_w, el) => el} me={null} chatCode={() => {}} panelsCode={() => {}} />
         </Tooltip.Provider>
       </QueryClientProvider>,
     ),
@@ -107,5 +109,39 @@ test("待办: what needs me counted, its parts", async () => {
   expect([lit("in:asks"), lit("in:mine")]).toEqual([true, false]);
   expect(pop.textContent).toContain("2 requests");
   setCarried("side", undefined);
+  await done();
+});
+
+
+test("folded cross-server favorites follow each login's side even when row IDs match", async () => {
+  const { host, done } = await mount([], false);
+  const favorites = [row("ch", { lamp: "running" }), row("ask", { lamp: "waiting" }), row("end", { unread: 1 }), row("mention")];
+  await act(async () => tell({ side: { self: "a", servers: [
+    { url: "b", up: true, title: "B", side: side({ favs: favorites, running: [row("ch")], needs: [row("ask", { asked: true, mine: true }), row("mention", { at: "me" })], done: [row("end")] }) },
+    { url: "c", up: true, title: "C", side: side({ favs: favorites, needs: [row("ask", { asked: true })] }) },
+  ] } }));
+  expect(flips(host).filter((k) => k?.startsWith("fav:"))).toEqual(["fav:b#ch", "fav:b#ask", "fav:b#end", "fav:b#mention"]);
+  await done();
+});
+
+test("completed badge counts unread rows here and elsewhere and yields to requests", async () => {
+  setCarried("side", side({ done: [row("ended")] }));
+  const { host, done } = await mount();
+  const remote = (rows: SideRow[]) => tell({ side: { self: "a", servers: [
+    { url: "b", up: true, title: "B", side: side({ done: rows }) },
+  ] } });
+  await act(async () => remote([row("read", { unread: 3 })]));
+  const key = host.querySelector<HTMLElement>('button[aria-label^="Inbox"]')!;
+  expect(key.textContent).toBe("2");
+  expect(key.getAttribute("aria-label")).toBe("Inbox, Done 2");
+  await act(async () => key.click());
+  await act(async () => document.body.querySelector<HTMLElement>('[data-flip="in:b#read"]')!.click());
+  await act(async () => remote([])); // the opened row is held in the inbox as read
+  expect(key.textContent).toBe("1");
+  await act(async () => setCarried("side", side({ needs: [row("asks")], done: [row("ended")] })));
+  expect(key.getAttribute("aria-label")).toBe("Inbox, 1");
+  await act(async () => setCarried("side", side()));
+  expect(key.textContent).toBe("");
+  expect(key.getAttribute("aria-label")).toBe("Inbox");
   await done();
 });

@@ -16,6 +16,7 @@ import (
 
 	"github.com/kumoSleeping/iridium/internal/api"
 	"github.com/kumoSleeping/iridium/internal/channel"
+	"github.com/kumoSleeping/iridium/internal/ident"
 )
 
 // Events (decisions 26, 30): what the agents say goes out as message-created (_data.kind
@@ -192,6 +193,36 @@ func (s *Service) Asked(ch, session string, a api.Ask, origin string) (seq int64
 	return l.Seq, noted
 }
 
+// AskEscalated records that agentSession escalated open permission ask request of session to
+// people, updating the open ask message in every channel it is shown in.
+func (s *Service) AskEscalated(session, request, agentSession, reason string) {
+	if s.log == nil {
+		return
+	}
+	card := cardID(session, request)
+	now := time.Now().UnixMilli()
+	for _, ch := range s.askChannels(session) {
+		l, ok := s.log.ByRef(ch, card)
+		if !ok {
+			continue
+		}
+		esc := api.AskEscalated{
+			By:     ident.AgentOf(s.node(), agentSession),
+			Name:   "@" + s.log.ShownIn(ch, agentSession),
+			Reason: reason,
+			At:     now,
+		}
+		m, ok := s.log.Revise(ch, l.Seq, nil, func(d *channel.Data) { x := esc; d.Escalated = &x })
+		if !ok {
+			continue
+		}
+		d := logData(m)
+		d.Ask = s.openAskData(card, m.D.Escalated)
+		lm := Message{ID: strconv.FormatInt(m.Seq, 10), Content: s.logContent(m), User: s.authorOf(m, nil), Member: s.memberOf(m), CreatedAt: m.At, UpdatedAt: now, Data: d}
+		s.emitTo(toLive, false, s.channelSession(ch), "", Event{Type: "message-updated", Message: &lm, User: lm.User}, nil, "ask", "")
+	}
+}
+
 // AskOver closes ask request of session's agent in channels chs, where it was told.
 func (s *Service) AskOver(session, request string, chs []string) {
 	card := cardID(session, request)
@@ -306,7 +337,7 @@ func (s *Service) sees(c Caller, e entry) bool {
 // message, its reactions, a button pressed), only in a channel it is one of the people of (kumo,
 // 2026-12-02: as on a platform, a bot hears the groups it is in); everything else as it sees.
 func (s *Service) hears(c Caller, e entry) bool {
-	if person(c.App) {
+	if s.person(c.App) {
 		return true
 	}
 	t := e.ev.Type
@@ -455,7 +486,7 @@ func (s *Service) serveEvents(w http.ResponseWriter, r *http.Request) {
 	}
 	ready := Ready{Logins: []Login{}, ProxyURLs: []string{}}
 	for _, l := range cn.logins(s.b.Logins(c.App)) {
-		ready.Logins = append(ready.Logins, loginOf(c.App, l, cn.sn(l.ID), true))
+		ready.Logins = append(ready.Logins, s.loginOf(c.App, l, cn.sn(l.ID), true))
 	}
 	if err := cn.send(ctx, OpReady, ready); err != nil {
 		return
@@ -557,7 +588,7 @@ func (s *Service) deliver(ctx context.Context, cancel func(), cn *conn, done int
 					if e.app == cn.app && len(logins) > 0 {
 						l := logins[0]
 						ev := s.render(e, cn.app, l.ID)
-						lg := loginOf(cn.app, l, cn.sn(l.ID), false)
+						lg := s.loginOf(cn.app, l, cn.sn(l.ID), false)
 						ev.Login = &lg
 						if !send(l, ev) {
 							return
@@ -573,7 +604,7 @@ func (s *Service) deliver(ctx context.Context, cancel func(), cn *conn, done int
 						if c := (Caller{App: cn.app, Login: l.ID, LoginName: l.Name}); s.sees(c, e) && s.hears(c, e) {
 							ev := s.render(e, cn.app, l.ID)
 							if l.ID != "" {
-								lg := loginOf(cn.app, l, cn.sn(l.ID), false)
+								lg := s.loginOf(cn.app, l, cn.sn(l.ID), false)
 								ev.Login = &lg
 							}
 							if !send(l, ev) {
@@ -591,7 +622,7 @@ func (s *Service) deliver(ctx context.Context, cancel func(), cn *conn, done int
 							continue
 						}
 						ev := s.render(e, cn.app, l.ID)
-						lg := loginOf(cn.app, l, cn.sn(l.ID), false)
+						lg := s.loginOf(cn.app, l, cn.sn(l.ID), false)
 						ev.Login = &lg
 						if !send(l, ev) {
 							return

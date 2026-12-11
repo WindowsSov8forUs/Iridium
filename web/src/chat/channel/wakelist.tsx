@@ -66,18 +66,19 @@ function Fold({ app, from, flip, i }: { app: RecvApp; from: string[]; flip: (ent
 
 /** The list: main (全体成员, people, agents) and apps (Bots, Links) as useRecvGroups gives them;
  *  from: what is ticked; flip(entry): a press on its row. */
-export function WakeList({ main, apps, from, flip }: { main: RecvOption[]; apps: RecvApp[]; from: string[]; flip: (entry: string) => () => void }) {
+export function WakeList({ main, apps, from, flip, showAt = true }: { main: RecvOption[]; apps: RecvApp[]; from: string[]; flip: (entry: string) => () => void; showAt?: boolean }) {
+  const off = showAt ? 1 : 0;
   return (
     <div className="g-stagger flex flex-col">
-      <Row on face={<AtSign size={15} className="shrink-0 text-ink-2" />} label={t("on.at")} i={0} entry="@" />
+      {showAt && <Row on face={<AtSign size={15} className="shrink-0 text-ink-2" />} label={t("on.at")} i={0} entry="@" />}
       {main.map((o, j) => (
-        <Row key={o.entry} on={from.includes(o.entry)} face={o.face} label={o.label} run={flip(o.entry)} i={j + 1} entry={o.entry} />
+        <Row key={o.entry} on={from.includes(o.entry)} face={o.face} label={o.label} run={flip(o.entry)} i={j + off} entry={o.entry} />
       ))}
       {apps.map((app, j) =>
         app.direct ? (
-          <Row key={app.direct} on={from.includes(app.direct)} face={app.face} label={app.name} run={flip(app.direct)} i={main.length + 1 + j} entry={app.direct} />
+          <Row key={app.direct} on={from.includes(app.direct)} face={app.face} label={app.name} run={flip(app.direct)} i={main.length + off + j} entry={app.direct} />
         ) : (
-          <Fold key={app.id} app={app} from={from} flip={flip} i={main.length + 1 + j} />
+          <Fold key={app.id} app={app} from={from} flip={flip} i={main.length + off + j} />
         ),
       )}
     </div>

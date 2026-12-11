@@ -15,6 +15,7 @@ import (
 	"github.com/kumoSleeping/iridium/internal/channel"
 	"github.com/kumoSleeping/iridium/internal/ctx/assemble"
 	"github.com/kumoSleeping/iridium/internal/gate"
+	"github.com/kumoSleeping/iridium/internal/ident"
 	"github.com/kumoSleeping/iridium/internal/route"
 	"github.com/kumoSleeping/iridium/internal/satori"
 	"github.com/kumoSleeping/iridium/internal/session"
@@ -177,7 +178,7 @@ func (e *fakeEvents) Input(ch, id, text string, from satori.User, origin string,
 
 func (e *fakeEvents) Said(ch, session, text, origin string, d channel.Data) (channel.Message, bool) {
 	d.Session = session
-	m, _, err := e.log.Say(channel.Message{ChannelMessage: store.ChannelMessage{Channel: ch, Author: store.AgentMember(session), Kind: channel.KindSaid, Text: text, Origin: origin}, D: d})
+	m, _, err := e.log.Say(channel.Message{ChannelMessage: store.ChannelMessage{Channel: ch, Author: ident.AgentOf(testNode, session), Kind: channel.KindSaid, Text: text, Origin: origin}, D: d})
 	if err != nil {
 		return channel.Message{}, false
 	}
@@ -190,7 +191,7 @@ func (e *fakeEvents) Whole(m channel.Message, kind, _ string)              { e.a
 func (e *fakeEvents) Gone(m channel.Message, _ string)                     { e.add("gone", "", m) }
 
 func (e *fakeEvents) Asked(ch, session string, a api.Ask, origin string) (int64, bool) {
-	m, isNew, err := e.log.Say(channel.Message{ChannelMessage: store.ChannelMessage{Channel: ch, Author: store.AgentMember(session), Kind: channel.KindAsk, Text: a.Tool, Ref: "ask:" + session + ":" + a.RequestID, Origin: origin}})
+	m, isNew, err := e.log.Say(channel.Message{ChannelMessage: store.ChannelMessage{Channel: ch, Author: ident.AgentOf(testNode, session), Kind: channel.KindAsk, Text: a.Tool, Ref: "ask:" + session + ":" + a.RequestID, Origin: origin}})
 	if err != nil {
 		return 0, false
 	}
@@ -244,6 +245,8 @@ func (h *fakeHost) ChannelName(ch string) string      { return "room " + ch }
 func (h *fakeHost) Title(ch string) string            { return ch }
 func (h *fakeHost) Mask(text string) string           { return text }
 func (h *fakeHost) EndpointName(id string) string     { return id }
+func (h *fakeHost) IrNode(ir string) string           { return "node-" + ir }
+func (h *fakeHost) Drives(string) string              { return "" }
 func (h *fakeHost) Far(id string) (string, bool) {
 	if h.far[id] {
 		return "east", true
@@ -265,7 +268,7 @@ func (h *fakeHost) Person(author string) (gate.Identity, bool) {
 	if author == api.SystemID || strings.Contains(author, ":") {
 		return gate.Identity{}, false
 	}
-	return gate.Identity{App: gate.WebApp, Login: author}, true
+	return web(strings.TrimPrefix(author, testNode+"/")), true
 }
 func (h *fakeHost) Opener(id string) (gate.Identity, bool) {
 	h.mu.Lock()
@@ -302,6 +305,14 @@ func (h *fakeHost) Names(ch string, seq int64, text, _ string) []string {
 	return nil
 }
 
+// testNode is the rig's node ID: its people "n1/<login>", its agents "n1/agent:<session>".
+const testNode = "n1"
+
+// web is login of this node as the gate makes it.
+func web(login string) gate.Identity {
+	return gate.Identity{App: testNode, Login: login, Self: testNode}
+}
+
 type rig struct {
 	t   *testing.T
 	st  *store.Store
@@ -315,7 +326,7 @@ type rig struct {
 
 func newRig(t *testing.T) *rig {
 	t.Helper()
-	st, err := store.Open(storetest.Seeded(t, filepath.Join(t.TempDir(), "iridium.db")))
+	st, err := store.Open(storetest.SeededAs(t, filepath.Join(t.TempDir(), "iridium.db"), testNode))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -345,7 +356,7 @@ func (g *rig) channel(ch string, before int, agents ...string) {
 		g.t.Fatal(err)
 	}
 	for i := range before {
-		if _, _, err := g.log.Say(channel.Message{ChannelMessage: store.ChannelMessage{Channel: ch, Author: "u1", Kind: channel.KindUser, Text: fmt.Sprintf("m%d", i)}}); err != nil {
+		if _, _, err := g.log.Say(channel.Message{ChannelMessage: store.ChannelMessage{Channel: ch, Author: "n1/u1", Name: "u1", Kind: channel.KindUser, Text: fmt.Sprintf("m%d", i)}}); err != nil {
 			g.t.Fatal(err)
 		}
 	}
@@ -389,6 +400,6 @@ func (g *rig) wait(what string, ok func() bool) {
 
 // person is a person's post in channel ch.
 func person(ch, text string) Post {
-	return Post{Channel: ch, Text: text, Given: text, From: session.From("ir_web", "Alice"), User: satori.User{ID: "u1", Name: "Alice"},
-		Member: "ir_web/u1", By: "ir_web/u1", Origin: gate.Identity{App: "ir_web", Login: "u1"}, May: func(string) error { return nil }}
+	return Post{Channel: ch, Text: text, Given: text, From: session.From(testNode, "Alice"), User: satori.User{ID: "n1/u1", Name: "Alice"},
+		Member: "n1/u1", By: "n1/u1", Origin: web("u1"), May: func(string) error { return nil }}
 }

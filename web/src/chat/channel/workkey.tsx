@@ -25,13 +25,16 @@ import { stopTurn } from "../live";
 import { recordAhead, showRecord } from "../recordopen";
 import { subName } from "../subwork";
 import { MemberFace } from "./face";
+import { recordOf } from "../../who";
 import { ITEM, POPUP } from "./invite";
 import type { AgentRow, Msg } from "./lib";
 import { worksFor } from "./lib";
 import { clockOf, DONE_FOR, folded, looseSubs, phaseOf, settle, settling, stageOf, subOf, taskKind, workers, writingOf, type Stage, type Shown, type Worker } from "./workstate";
 
-/** What the channel's page lends the key while its conversation is drawn: its agents and their
- *  states, its messages, its way to one of them; may: the one looking may stop; solo: one agent. */
+/** What the channel's page lends the key while its conversation is drawn: its agents (a node's
+ *  channel's, its node's) and their states by where each one's record is (who.ts recordOf: its
+ *  session, a node's agent's "<node>/<session>", as chats.ts nodeStateAhead carries it), its
+ *  messages, its way to one of them; may: the one looking may stop; solo: one agent. */
 export type WorkLent = { agents: AgentRow[]; stateAt: (session: string) => SessionState | undefined; msgs: Msg[]; jump: (n: number) => void; may: boolean; solo: boolean };
 const lent = new Map<string, WorkLent>();
 const heard = new Set<() => void>();
@@ -76,19 +79,20 @@ function useWorkers(id: string, l: WorkLent | undefined, list: Session[] | undef
   const stateAt = l?.stateAt ?? (() => undefined);
   const own = (s: string) => stateAt(s)?.tasks ?? [];
   // Its subagents at work no task stands for (not in a chat of one: only its background shows).
-  const loose = l && !l.solo ? looseSubs(list, agents.map((a) => a.session), own, (s) => working(s, list?.find((x) => x.id === s.parent), at), subName) : new Map();
+  const loose = l && !l.solo ? looseSubs(list, agents.map(recordOf), own, (s) => working(s, list?.find((x) => x.id === s.parent), at), subName) : new Map();
   const tasksOf = (a: AgentRow) => {
-    const now = [...own(a.session), ...(loose.get(a.session) ?? [])];
-    const ls = settle(kept.current.get(a.session) ?? [], now, at);
-    kept.current.set(a.session, ls);
-    return ls.map((x) => (x.since ? x : { ...x, since: first(`${a.session} ${x.id}`) }));
+    const rec = recordOf(a);
+    const now = [...own(rec), ...(loose.get(rec) ?? [])];
+    const ls = settle(kept.current.get(rec) ?? [], now, at);
+    kept.current.set(rec, ls);
+    return ls.map((x) => (x.since ? x : { ...x, since: first(`${rec} ${x.id}`) }));
   };
   // One at work for another channel shows here by its background tasks alone (worksFor).
   const here = (a: AgentRow) => {
-    const r = list?.find((x) => x.id === a.session);
+    const r = list?.find((x) => x.id === recordOf(a));
     return !r || worksFor(r, id);
   };
-  const ws = l ? workers(agents, (a) => phaseOf(here(a) ? stateAt(a.session) : idleHere(stateAt(a.session))), tasksOf) : [];
+  const ws = l ? workers(agents, (a) => phaseOf(here(a) ? stateAt(recordOf(a)) : idleHere(stateAt(recordOf(a)))), tasksOf) : [];
   // One just ended goes DONE_FOR after: drawn again then.
   const ending = ws.some((w) => settling(w.tasks));
   useEffect(() => {
@@ -97,8 +101,9 @@ function useWorkers(id: string, l: WorkLent | undefined, list: Session[] | undef
     return () => clearTimeout(tm);
   });
   const since = (w: Worker<AgentRow>) => {
-    const m = l && writingOf(l.msgs, w.a.session);
-    return m?.work?.at ?? m?.time ?? first(`turn ${w.a.session} ${stateAt(w.a.session)?.proc ?? 0}`);
+    const rec = recordOf(w.a);
+    const m = l && writingOf(l.msgs, rec);
+    return m?.work?.at ?? m?.time ?? first(`turn ${rec} ${stateAt(rec)?.proc ?? 0}`);
   };
   return { ws, since };
 }
@@ -124,7 +129,7 @@ export function WorkKey({ id }: { id: string }) {
             <button type="button" aria-label={`${label} ${ws.length}`} className="g-fade g-press flex h-8 items-center gap-1 rounded-md px-2 text-ink-2 hover:g-picked hover:text-ink data-popup-open:g-picked pointer-coarse:h-10">
               <span className="flex items-center">
                 {faces.map((w, i) => (
-                  <span key={w.a.session} className="relative grid rounded-face ring-2 ring-paper" style={{ marginLeft: i ? -5 : 0, zIndex: 3 - i }}>
+                  <span key={recordOf(w.a)} className="relative grid rounded-face ring-2 ring-paper" style={{ marginLeft: i ? -5 : 0, zIndex: 3 - i }}>
                     <MemberFace member={w.a.member} agent={w.a.agent} size={18} />
                     {/* Its lamp on the face's lower right, as a face's anywhere (kumo, 2026-11-26: not
                         after the count, not grey): its turn's status; only background, at work.
@@ -144,22 +149,12 @@ export function WorkKey({ id }: { id: string }) {
         <Menu.Positioner side="bottom" align="end" sideOffset={6} collisionPadding={8} className="z-50">
           <Menu.Popup finalFocus={false} className={cn(POPUP, "no-bar flex max-h-[min(calc(480px*var(--s)),50dvh,var(--available-height))] flex-col overflow-y-auto p-1.5", phone ? "w-[calc(100vw-16px)]" : "w-[min(calc(400px*var(--s)),calc(100vw-16px))]")}>
             <div className="g-stagger flex flex-col">
-              {ws.map((w) => (
-                <Group
-                  key={w.a.session}
-                  w={w}
-                  now={now}
-                  since={since(w)}
-                  may={l.may}
-                  stage={stageOf(l.stateAt(w.a.session)?.status, writingOf(l.msgs, w.a.session))}
-                  jump={(() => {
-                    // Only to the message its turn writes now; none yet, no key (its room kept).
-                    const m = writingOf(l.msgs, w.a.session);
-                    return m ? () => l.jump(m.n) : undefined;
-                  })()}
-                  record={(task) => subOf(list, w.a.session, task)}
-                />
-              ))}
+              {ws.map((w) => {
+                const rec = recordOf(w.a);
+                // Only to the message its turn writes now; none yet, no key (its room kept).
+                const m = writingOf(l.msgs, rec);
+                return <Group key={rec} w={w} now={now} since={since(w)} may={l.may} stage={stageOf(l.stateAt(rec)?.status, m)} jump={m ? () => l.jump(m.n) : undefined} record={(task) => subOf(list, rec, task)} />;
+              })}
             </div>
           </Menu.Popup>
         </Menu.Positioner>
@@ -248,9 +243,9 @@ function Group({ w, now, since, may, stage, jump, record }: { w: Worker<AgentRow
         ) : (
           <NoKey />
         )}
-        {replying && may ? <StopSure label={t("bar.stop")} run={() => stopTurn(w.a.session)} /> : <NoKey />}
+        {replying && may ? <StopSure label={t("bar.stop")} run={() => stopTurn(recordOf(w.a))} /> : <NoKey />}
       </div>
-      {!shut && w.tasks.map((x) => <TaskRow key={x.id} session={w.a.session} task={x} now={now} may={may} sub={record(x)} />)}
+      {!shut && w.tasks.map((x) => <TaskRow key={x.id} session={recordOf(w.a)} task={x} now={now} may={may} sub={record(x)} />)}
     </>
   );
 }

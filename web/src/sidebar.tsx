@@ -18,7 +18,7 @@ import { api } from "./api/client";
 import { openChat } from "./route";
 import { newChannelThere } from "./create";
 import { recordAhead, showRecord } from "./chat/recordopen";
-import type { Agent, Color, Guilds, Need, Session, Side } from "./api/types.gen";
+import type { Agent, ChannelAgent, Color, Guilds, Need, Session, Side } from "./api/types.gen";
 import { freshTaken, NO_GUILDS, placesOf, useFresh, withGroupOrder, withMark, type Places } from "./guilds";
 import { colorVar, Marked, sessionTags, TagDots, useFolderColors, type Tags } from "./colors";
 import { ahead, behind } from "./chats";
@@ -42,11 +42,11 @@ import type { SideRow } from "./api/types.gen";
 import { crossAhead, crossAway, crossBehind, crossDrop, crossOf, crossOpen, crossOrder, crossShow, onInboxAsked, others, takeInbox, useSides, type CrossRowOf, type SideServer } from "./side";
 import { PLACE_DRAG, SESSION_DRAG } from "./chat/refs";
 import { atOf, badge, isQuiet, markAllRead, markRead, onUnread, setQuiet, unreadOf, useAt, useQuiet, useUnread } from "./unread";
-import { Face, FaceStack } from "./chat/channel/face";
+import { Face, FaceStack, type StackMember } from "./chat/channel/face";
 import { MachineFace, OwnerBadge, remoteOf, shownPath, useAway, useMachine, type Machine } from "./machines";
 import { FolderMark, GroupKey } from "./groupcard";
 import { getCarried, setCarried, useCarried, useLink, useList, useListed } from "./store";
-import { channelLamp, isMulti, worksFor } from "./chat/channel/lib";
+import { channelLamp, isMulti } from "./chat/channel/lib";
 import { useVoiceItem, VoiceDock, VoiceMark } from "./voice/dock";
 import { ANY, AWAY, dropMark, dropTarget, endDrag, listDrop, pinFolder, placeFolder, placeGroup as placeGroupKey, placeSession, startDrag, touchDrag, useDragged, useOver, type Dragged, type Edge, type Over } from "./reorder";
 import { usePx } from "./chat/size";
@@ -168,6 +168,16 @@ function Divider({ width, setWidth }: { width: number; setWidth: (w: number) => 
 const FAV = "fav";
 const FAV_HEAD = "fav-head";
 
+/** Needs includes requests other people started and this login may answer. Only its own work
+ *  and direct mentions keep a row visible. Running and done are personal already. */
+function foldActivity(side?: Side) {
+  const rows = new Map<string, "active" | "done" | "other">();
+  for (const r of side?.needs ?? []) rows.set(r.id, r.mine || (!r.asked && r.at === "me") ? "active" : "other");
+  for (const r of side?.running ?? []) rows.set(r.id, "active");
+  for (const r of side?.done ?? []) rows.set(r.id, "done");
+  return rows;
+}
+
 export function Sidebar(p: Props) {
   const machines = useMachines();
   // A guest's list is its groups and folders as a non-guest's, its channels given one by one flat
@@ -213,30 +223,24 @@ export function Sidebar(p: Props) {
   const lastOpen = last ? shown(last) : false;
   // A folder, or a group's root, with many sessions: the first few and a row for the rest (tree.ts
   // foldRest), opened by hand; one open, pinned, at work or waiting on you shown wherever it is.
-  // A channel at work as its row's lamp has it (Row: its agents' turns for it, its kids' runs), not its own status.
   const everyone = useList();
-  const byId = new Map((everyone ?? []).map((s) => [s.id, s] as const));
-  const lampAt = (s: Session) =>
-    channelLamp(lampOf(s), [
-      ...(s.agents ?? []).flatMap((a) => {
-        const m = byId.get(a.session);
-        return m && worksFor(m, s.id) ? [lampOf(m)] : [];
-      }),
-      ...(p.tree.kids.get(s.id)?.length || p.tree.runs.get(s.id)?.length ? (["running"] as const) : []),
-    ]);
-  // Shown under its folded head (a group's, a folder's, 收藏's): the open one, one asking, one at
-  // work (otae-c #1095: a group folded hid the channel at work in it). One done with its work stays
-  // till it is read and left (otae-c #1106: not folded away as it ends): while it has unread, or is
-  // the one open.
+  const side = useCarried<Side>("side");
+  const activity = useMemo(() => foldActivity(side), [side]);
   const lingers = useRef(new Set<string>());
   const [, unreadMoved] = useState(0);
   useEffect(() => onUnread(() => unreadMoved((n) => n + 1)), []);
+  const active = new Set<string>();
+  for (const [id, state] of activity) if (state === "active") active.add(id);
+  // The page can count an unread reply before the server has a read position. Keep that
+  // previous turn until read. A newly visible request from another turn never starts a linger.
+  for (const id of lingers.current) {
+    if (side && listed.has(id) && !activity.has(id) && unreadOf(id) > 0) active.add(id);
+  }
+  useLayoutEffect(() => { lingers.current = active; });
   const peeks = (s: Session) => {
-    if (asked.has(s.id) || WORKING.has(lampAt(s))) return lingers.current.add(s.id), true;
-    if (s.id === p.selected) return true;
-    if (lingers.current.has(s.id) && unreadOf(s.id) > 0) return true;
-    lingers.current.delete(s.id);
-    return false;
+    // Linked nodes share global session status, but their unread mention is personal (remoteAts).
+    const mention = isFar(s.id) ? atOf(s.id) : undefined;
+    return s.id === p.selected || active.has(s.id) || activity.get(s.id) === "done" || (!!mention && !mention.everyone);
   };
   const stays = (s: Session) => !!s.pinned || peeks(s);
   // Opened a few at a time (tree.ts foldMore; the user, 2026-11-22: not all at once).
@@ -309,7 +313,14 @@ export function Sidebar(p: Props) {
   // work or waiting on me stay shown, as in a folder.
   const favRows = [
     ...favs.map((s) => ({ k: `fav:${s.id}`, stays: stays(s), peeks: peeks(s), s })),
-    ...others(sides).flatMap((x) => (x.side?.favs ?? []).map((r) => ({ k: `fav:${x.url}#${r.id}`, stays: BUSY.has(r.lamp) || r.lamp === "waiting", peeks: BUSY.has(r.lamp) || r.lamp === "waiting", x, r }))),
+    ...others(sides).flatMap((x) => {
+      const rows = foldActivity(x.side);
+      return (x.side?.favs ?? []).map((r) => {
+        const state = rows.get(r.id);
+        const peek = state === "active" || state === "done";
+        return { k: `fav:${x.url}#${r.id}`, stays: peek, peeks: peek, x, r };
+      });
+    }),
   ];
   const favMore = p.more(FAV);
   const favCut = (n: number) => {
@@ -408,8 +419,7 @@ export function Sidebar(p: Props) {
     [],
   );
   // The open session's row in sight as it is opened, or first listed (one just started, say): its
-  // group and folders opened, the list scrolled to it. A session in a group far down was opened
-  // and nowhere to be seen (kumo, 2026-11-23). A row already in sight stays where it is.
+  // folded ancestors already show the selected row. Scroll only when neither copy is in sight.
   const selListed = listed.has(p.selected) && !hungAt.has(p.selected);
   // Opened from my favorites (in sight there): its row there in sight, its group left as it is.
   const selFav = inOpenFavorites(p.selected, favOpen, favs.map((s) => s.id));
@@ -427,12 +437,6 @@ export function Sidebar(p: Props) {
   useEffect(() => {
     if (!selListed || p.searching) return;
     if (selFav) return void toRow(`fav:${p.selected}`);
-    const { tree, expanded, toggle } = now.current;
-    const w = tree.workspaces.find((x) => x.rows.some((r) => (r.kind === "session" ? r.s.id === p.selected : folderSessions(r.f).some((s) => s.id === p.selected))));
-    if (!w) return;
-    if (!expanded(w.key)) toggle(w.key);
-    const fs = allFolders(w.rows.flatMap((r) => (r.kind === "folder" ? [r.f] : []))).filter((f) => folderSessions(f).some((s) => s.id === p.selected));
-    for (const f of fs) if (!expanded(f.key)) toggle(f.key);
     // One just made from a row here: the list stays (chat/channel/adding.ts).
     if (listKept(p.selected)) return;
     toRow(`s:${p.selected}`);
@@ -838,8 +842,8 @@ function setLoose(l: Need[]) {
   looseSubs.forEach((f) => f());
 }
 
-/** 待办 (otae-c #729, #815): a key by 跳转 and the files, its count amber at its top right, of what
- *  needs me alone (Kotone #731), here and at the app's other Iridiums. Pressed, a popover of its
+/** 待办 (otae-c #729, #815): requests counted in amber, otherwise unread completions in grey,
+ *  here and at the app's other Iridiums. Pressed, a popover of its
  *  parts: 需要你 (the confirmations of no row first), 已完成 (unread, last said by me), 运行中;
  *  this Iridium's rows as its server works them out (the carried "side", the one the app reads of
  *  the others), the others' after theirs. All of it comes with the page: whole as it opens. */
@@ -865,10 +869,12 @@ export function InboxKey(p: Pick<Props, "selected" | "onSelect" | "onConfirm" | 
   const xAsks = others(sides).filter((x) => (x.side?.asks ?? 0) > 0);
   // Its asks of no row as the server counts them (as the others'), the page's own till it has.
   const n = (own ? own.asks ?? 0 : loose.length) + needs.length + xNeeds.length + xAsks.reduce((m, x) => m + (x.side?.asks ?? 0), 0);
+  const doneN = done.length + xDone.filter(({ row }) => row.unread !== 0).length;
   const unreadDone = done.filter((s) => unreadOf(s.id) > 0);
   const close = () => setOpen(false);
   const pick = p.onSelect;
-  const label = n ? `${t("nav.inbox")}, ${badge(n)}` : t("nav.inbox");
+  const inbox = t("nav.inbox");
+  const label = n ? `${inbox}, ${badge(n)}` : doneN ? `${inbox}, ${t("inbox.done")} ${badge(doneN)}` : inbox;
   // Lit as the server has its row (its subagents', its launched ones' work): SideRow.lamp.
   const lit = new Set((own?.running ?? []).flatMap((r) => (r.lamp === "running" ? [r.id] : [])));
   const row = (s: Session, asked = false) => <SessionRow key={`in:${s.id}`} s={s} depth={0} flip={`in:${s.id}`} selected={p.selected === s.id} onSelect={pick} chatCode={p.chatCode} asked={asked} kidsAt={lit.has(s.id)} />;
@@ -878,10 +884,10 @@ export function InboxKey(p: Pick<Props, "selected" | "onSelect" | "onConfirm" | 
     <Popover.Root open={open} onOpenChange={setOpen}>
       <Tip label={label}>
         <Popover.Trigger render={<button type="button" aria-label={label} className="g-press relative grid size-8 shrink-0 place-items-center rounded-md text-ink-3 hover:g-picked hover:text-ink data-popup-open:g-picked data-popup-open:text-ink pointer-coarse:size-10" />}>
-          <Inbox size={17} />
-          {n > 0 && (
-            <span className="g-pop absolute top-0.5 right-0 grid h-4 min-w-4 place-items-center rounded-full bg-need px-1 text-[length:calc(10px*var(--s))] leading-none font-semibold tabular-nums" style={{ color: "rgb(255 255 255 / 0.92)", boxShadow: "0 0 0 1.5px var(--row-bg, var(--paper))" }}>
-              {badge(n)}
+          <Inbox size={17} aria-hidden="true" />
+          {(n > 0 || doneN > 0) && (
+            <span className={cn("g-pop absolute top-0.5 right-0 grid h-4 min-w-4 place-items-center rounded-full px-1 text-[length:calc(10px*var(--s))] leading-none font-semibold tabular-nums", n ? "bg-need" : "bg-ink-2 text-on-ink")} style={{ color: n ? "rgb(255 255 255 / 0.92)" : undefined, boxShadow: "0 0 0 1.5px var(--row-bg, var(--paper))" }}>
+              {badge(n || doneN)}
             </span>
           )}
         </Popover.Trigger>
@@ -1443,9 +1449,9 @@ let saidNow: ReturnType<typeof useSaidLine> = () => undefined;
  *  agent's; what is unread of it a badge on its top right corner, red, or grey
  *  while it is quiet (unread.ts) and nothing unread names me, or archived (StarFreedomX,
  *  2026-11-27), 99+ past 99; wine: its agent compacting, the face dancing (g-wine). */
-function RowFace({ s, group, one, unread, quiet, wine }: { s: Session; group?: { id: string; agent: Agent }[]; one?: { id: string; agent: Agent }; unread: number; quiet: boolean; wine?: boolean }) {
+function RowFace({ s, group, one, unread, quiet, wine }: { s: Session; group?: StackMember[]; one?: StackMember; unread: number; quiet: boolean; wine?: boolean }) {
   const px = usePx("ui");
-  const logo = group ? <FaceStack members={group} size={px(36)} /> : one ? <Face id={one.id} agent={one.agent} size={px(36)} logo={px(20)} low /> : <Logo agent={s.agent} size={px(20)} />;
+  const logo = group ? <FaceStack members={group} size={px(36)} /> : one ? <Face id={one.id} agent={one.agent} src={one.src} size={px(36)} logo={px(20)} low /> : <Logo agent={s.agent} size={px(20)} />;
   return (
     <span className={cn("face-c relative grid size-9 place-items-center rounded-face", !group && "g-disc", wine && "g-wine")}>
       <Face id={s.id} agent={one?.agent ?? s.agent} size={px(36)} none={logo} className="place-items-center" low channel={!!s.channel} />
@@ -1624,20 +1630,21 @@ export const SessionRow = memo(function SessionRow({ s, where, depth, flip, sele
   const title = titleOf(s);
   // A confirmation its agent asked for waits on you too, while it is not at work.
   // A channel's agents (one or several): its lamp is theirs, lit while any of them works. A node's
-  // channel (noderows.ts): its agents are sessions there, none here; its row's face its own.
+  // channel (noderows.ts): its agents are sessions there, none here: their lamps and faces as its
+  // row carries them (ChannelAgent), as one another Iridium runs in a channel here.
   const far = isFar(s.id);
-  const ags = far ? undefined : s.agents;
+  const ags = s.agents;
   const multi = isMulti(s) ? ags! : undefined;
   // Those of the list alone: the row is drawn again as one of them changes, not as any row does.
-  const agIds = useMemo(() => ags?.map((a) => a.session), [ags]);
+  const agIds = useMemo(() => (far ? undefined : ags?.map((a) => a.session)), [ags, far]);
   const allMembers = useListed(agIds);
   const members = multi ? allMembers : undefined;
-  const oneRow = s.channel && ags?.length === 1 ? ags[0] : undefined;
-  const oneAgent = oneRow ? (allMembers?.[0]?.agent ?? oneRow.agent ?? s.agent) : undefined;
-  const one = oneRow && oneAgent ? { id: oneRow.session, agent: oneAgent } : undefined;
+  const faceOf = (a: ChannelAgent, i: number): StackMember => ({ id: a.session, agent: allMembers?.[i]?.agent ?? a.agent ?? s.agent, ...(far || a.avatar ? { src: a.avatar ?? "" } : {}) });
+  const one = s.channel && ags?.length === 1 ? faceOf(ags[0], 0) : undefined;
   // A channel's agents at work, or a session's subagents (no rows of their own, kumo 2026-11-15):
-  // its lamp says so: each agent only where its turn is for (worksFor).
-  const base = channelLamp(lampOf(s), [...(allMembers ?? []).flatMap((m) => (m && worksFor(m, s.id) ? [lampOf(m)] : [])), ...(kidsAt ? (["running"] as const) : [])]);
+  // its lamp says so: each agent only where its turn is for, as the row carries it
+  // (ChannelAgent.status), this Iridium's and another's alike.
+  const base = channelLamp(lampOf(s), [...(ags ?? []).flatMap((a) => (a.status ? [a.status] : [])), ...(kidsAt ? (["running"] as const) : [])]);
   const status = asked && !BUSY.has(base) ? "waiting" : base;
   const told = status !== base ? statusText("waiting") : base !== lampOf(s) ? statusText(base) : sessionStatusText(s);
   // How long ago it was last active (its turn ended, it was last written to), but in a turn. Unread,
@@ -1769,7 +1776,7 @@ export const SessionRow = memo(function SessionRow({ s, where, depth, flip, sele
         icon={
           <Tip label={[multi ? multi.map((a, i) => `${agentName(members?.[i]?.agent ?? a.agent ?? s.agent)} ${a.nick ?? ""}`.trim()).join(", ") : agentName(one?.agent ?? s.agent), machine?.name, s.subagent && t("row.subagent"), away ? t("status.offline") : status !== "idle" && told].filter(Boolean).join(" · ")} side="bottom">
             <span className="relative grid">
-              <RowFace s={s} group={multi?.map((a, i) => ({ id: a.session, agent: members?.[i]?.agent ?? a.agent ?? s.agent }))} one={one} unread={unread} quiet={(quiet && !at) || !!s.archived} wine={status === "compacting"} />
+              <RowFace s={s} group={multi?.map(faceOf)} one={one} unread={unread} quiet={(quiet && !at) || !!s.archived} wine={status === "compacting"} />
               {/* At another computer (out of its group): its owner's face on the corner (kumo, 2026-12-08). */}
               {remote && <OwnerBadge m={machine} size={badgeSize(36)} />}
               {/* Another Iridium's: its node's badge; a session it runs for this one only out of its

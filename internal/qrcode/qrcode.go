@@ -1,5 +1,5 @@
 // Package qrcode draws text as a QR code for a page: an SVG data URL. The server's invites and
-// links (package server) and ir_web's authenticator enrolment (package webapp) use it.
+// links (package server) and the web layer's authenticator enrolment (package webapp) use it.
 package qrcode
 
 import (

@@ -13,6 +13,7 @@ import (
 	"github.com/kumoSleeping/iridium/internal/api"
 	"github.com/kumoSleeping/iridium/internal/channel"
 	"github.com/kumoSleeping/iridium/internal/gate"
+	"github.com/kumoSleeping/iridium/internal/ident"
 	serverlink "github.com/kumoSleeping/iridium/internal/link"
 	"github.com/kumoSleeping/iridium/internal/session"
 	"github.com/kumoSleeping/iridium/internal/store"
@@ -271,7 +272,7 @@ func TestUpgradeWakeWeb(t *testing.T) {
 	t.Parallel()
 	b := start(t)
 	ch := b.create(200, "socket", api.NewSession{Agent: api.AgentClaude, Cwd: atHost(b.work)})
-	agent := store.AgentMember(b.agentOf(ch))
+	agent := ident.AgentOf(b.s.self, b.agentOf(ch))
 	on := func() string {
 		var ms api.ChannelMembers
 		b.want(200, "web", "GET", "/v1/internal/channels/"+ch+"/members", nil, &ms)
@@ -283,21 +284,21 @@ func TestUpgradeWakeWeb(t *testing.T) {
 		t.Fatalf("no %s in %+v", agent, ms)
 		return ""
 	}
-	if got := on(); !strings.HasPrefix(got, `[{"message":{"from":["ir_web/`) || strings.Contains(got, "/*") {
+	if got := on(); !strings.HasPrefix(got, `[{"message":{"from":["`+b.s.self+`/`) || strings.Contains(got, "/*") {
 		t.Fatalf("made by the host's ir, logged in: %s", got)
 	}
 	for c, want := range map[caller]string{
-		{Identity: gate.HostIdentity}:                             "*",
-		{Identity: gate.Identity{App: api.WebApp}}:                "*",
-		{Identity: gate.Identity{App: api.WebApp, Login: "kumo"}}: "ir_web/kumo",
-		{Identity: gate.Identity{App: "bot"}}:                     "bot/*",
-		{Identity: gate.Identity{App: "bot", Login: "u1"}}:        "bot/u1",
+		{Identity: gate.HostIdentity}:              "*",
+		{Identity: b.s.identity(b.s.self, "", "")}: "*",
+		{Identity: b.s.webWho("kumo", "")}:         b.s.personID("kumo"),
+		{Identity: b.s.identity("bot", "", "")}:    b.s.appMember("bot"),
+		{Identity: b.s.identity("bot", "u1", "")}:  b.s.loginID("bot", "u1"),
 	} {
-		if got := makerOn(c); len(got) != 1 || got[0].Message == nil || !slices.Equal(got[0].Message.From, []string{want}) {
+		if got := b.s.makerOn(c); len(got) != 1 || got[0].Message == nil || !slices.Equal(got[0].Message.From, []string{want}) {
 			t.Errorf("made by %+v: %s, want %s", c.Identity, channel.EncodeTriggers(got), want)
 		}
 	}
-	web := channel.AppMember(api.WebApp)
+	web := "ir_web/*" // as it was before 0.2.126
 	old := channel.EncodeTriggers([]api.Trigger{
 		{Message: &api.MessageTrigger{From: []string{web}}},
 		{Message: &api.MessageTrigger{From: []string{"*", web, "agent:*"}, Words: []string{"hi"}}},

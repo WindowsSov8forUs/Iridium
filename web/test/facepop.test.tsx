@@ -13,8 +13,9 @@ import { grouped, ordered } from "../src/chat/channel/rows";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
-const APPS: App[] = [{ id: "ir_web", name: "ir_web", online: true, usedToday: 0, web: true }];
-const ME = { id: "o1", name: "kumo", app: "ir_web", login: "o1", local: true, public: false, usedToday: 0 };
+// This Iridium "home": its people "home/<login>".
+const APPS: App[] = [{ id: "home", name: "ir_web", online: true, usedToday: 0, web: true }];
+const ME = { id: "home/o1", name: "kumo", app: "home", node: "home", login: "o1", local: true, public: false, usedToday: 0 };
 
 let client: QueryClient;
 let fetched: typeof fetch;
@@ -28,8 +29,8 @@ beforeEach(() => {
   client.setQueryData(["apps"], { apps: APPS, logins: [] as Login[], invites: [] });
   // What the page has asked for ahead (its members, their cards): the cards and menus whole as they open.
   client.setQueryData(["members", "c1"], { members: [], joined: true });
-  client.setQueryData(["card", "ir_web:o2"], { name: "Ann" });
-  const by = { member: "ir_web:o1", name: "kumo", at: 1 };
+  client.setQueryData(["card", "home/o2"], { name: "Ann" });
+  const by = { member: "home/o1", name: "kumo", at: 1 };
   client.setQueryData(["scripts", "c1"], [{ channel: "c1", name: "daily", enabled: true, on: [], run: "echo hi", made: by, changed: by } satisfies Script]);
 });
 afterEach(async () => {
@@ -90,7 +91,7 @@ describe("a face's card and menu, one open at a time", () => {
     const m = msgOf({ id: "1", content: "done", user: { id: "iridium", name: "daily" }, created_at: 1, _data: { script: "daily" } } as never)!;
     expect(m.author).toEqual({ kind: "script", name: "daily" });
     const g = grouped(ordered([m], new Map(), []), () => false)[0]!;
-    const who = personWho({ id: "o1", name: "kumo" } as never, [], [], []);
+    const who = personWho({ id: "home/o1", name: "kumo" } as never, [], [], []);
     const box = await draw(<GroupView g={g} channel="c1" agents={[]} who={who} record={() => {}} call={() => {}} may quoted={() => undefined} bars={() => null} />);
     await oneAtATime(box.querySelector<HTMLButtonElement>("button[aria-label='daily']")!);
   });

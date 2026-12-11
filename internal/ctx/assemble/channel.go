@@ -17,7 +17,7 @@ const (
 )
 
 // Member is a row of a channel's members table: the name an agent is given ("Mio", "kumo"; unique
-// in the Iridium for an agent) and the member's id ("agent:<session>", a login's).
+// in the Iridium for an agent) and the member's id ("<node>/agent:<session>", "<node>/<login>").
 type Member struct{ Name, ID string }
 
 // Msg is a message of a channel as an agent is given it: its number (0: none, a reaction), its

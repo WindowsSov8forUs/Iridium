@@ -123,10 +123,10 @@ const deviceLoginsSchema = `ALTER TABLE web_sessions ADD COLUMN id TEXT NOT NULL
 	ALTER TABLE logins ADD COLUMN self_bind INTEGER NOT NULL DEFAULT 0;
 	ALTER TABLE invites ADD COLUMN self_bind INTEGER NOT NULL DEFAULT 0;`
 
-// Gate is the store as the core's (package gate's) Store: apps and the logins of ir_web.
+// Gate is the store as the core's (package gate's) Store: apps and the logins of this node.
 func (s *Store) Gate() gate.Store { return gateStore{s} }
 
-// Web is the store as ir_web's (package webapp's) Store: its logins' passkeys (in their rows of
+// Web is the store as the web layer's (package webapp's) Store: its logins' passkeys (in their rows of
 // logins), invites and web sessions.
 func (s *Store) Web() webapp.Store { return webStore{s} }
 
@@ -150,10 +150,12 @@ func fromNanos(n int64) time.Time {
 
 func (g gateStore) Load() (gate.State, error) {
 	st := gate.State{Endpoints: []gate.Endpoint{}}
-	rows, err := g.s.db.Query(`SELECT id, name, kind, type, owner, token_hash, avatar, avatar_version, created_at, last_seen_at, approved_at, aliases FROM (
-			SELECT id, name, 'channel' AS kind, type, owner, IFNULL(token_hash, '') AS token_hash, avatar, avatar_version, created_at, last_seen_at, 0 AS approved_at, aliases FROM apps
-			UNION ALL SELECT id, name, 'panel', '', '', '', avatar, avatar_version, created_at, last_active, IFNULL(approved_at, 0), '' FROM logins WHERE app = ?
-		) ORDER BY created_at, id`, gate.WebApp)
+	rows, err := g.s.db.Query(`SELECT id, name, kind, type, owner, token_hash, avatar, avatar_version, created_at, last_seen_at, approved_at, aliases, users, owner_manual FROM (
+			SELECT id, name, 'channel' AS kind, type, owner, IFNULL(token_hash, '') AS token_hash, avatar, avatar_version, created_at, last_seen_at, 0 AS approved_at, aliases,
+				IFNULL((SELECT value FROM meta WHERE key = 'computerUsers:' || apps.id), '') AS users,
+				EXISTS(SELECT 1 FROM meta WHERE key = 'ownerManual:' || apps.id) AS owner_manual FROM apps
+			UNION ALL SELECT id, name, 'panel', '', '', '', avatar, avatar_version, created_at, last_active, IFNULL(approved_at, 0), '', '', 0 FROM logins WHERE app = ?
+		) ORDER BY created_at, id`, g.s.Node())
 	if err != nil {
 		return st, err
 	}
@@ -161,9 +163,14 @@ func (g gateStore) Load() (gate.State, error) {
 	for rows.Next() {
 		var e gate.Endpoint
 		var created, seen, approved int64
-		var aliases string
-		if err := rows.Scan(&e.ID, &e.Name, &e.Kind, &e.Type, &e.Owner, &e.TokenHash, &e.Avatar, &e.AvatarVersion, &created, &seen, &approved, &aliases); err != nil {
+		var aliases, users string
+		if err := rows.Scan(&e.ID, &e.Name, &e.Kind, &e.Type, &e.Owner, &e.TokenHash, &e.Avatar, &e.AvatarVersion, &created, &seen, &approved, &aliases, &users, &e.OwnerManual); err != nil {
 			return st, err
+		}
+		if users != "" {
+			if err := json.Unmarshal([]byte(users), &e.Users); err != nil {
+				return st, fmt.Errorf("shared users of %s: %w", e.ID, err)
+			}
 		}
 		if aliases != "" {
 			_ = json.Unmarshal([]byte(aliases), &e.Aliases)
@@ -175,19 +182,22 @@ func (g gateStore) Load() (gate.State, error) {
 }
 
 // Apply is one transaction: the deletions, then the upserts. An app or login deleted takes its
-// permissions and channels, and an app its logins, with it; a login of ir_web its passkeys (in its
-// row).
+// permissions (kept by its ID: a person "<node>/<login>", a bot's login "<node>/<app>/<login>",
+// an app with no login and a linked Iridium by their own) and channels, and an app its logins,
+// with it; a login of the node its passkeys (in its row).
 func (g gateStore) Apply(c gate.Change) error {
+	self := g.s.Node()
 	return g.s.Tx(func(tx *sql.Tx) error {
 		for _, id := range c.DeleteEndpoints {
 			for _, q := range []string{
 				`DELETE FROM apps WHERE id = ?1`,
-				`DELETE FROM logins WHERE app = ?1 OR (app = 'ir_web' AND id = ?1)`,
-				`DELETE FROM permissions WHERE terminal = ?1`,
+				`DELETE FROM meta WHERE key IN ('computerUsers:' || ?1, 'ownerManual:' || ?1)`,
+				`DELETE FROM logins WHERE app = ?1 OR (app = ?2 AND id = ?1)`,
+				`DELETE FROM permissions WHERE terminal IN (?1, ?2 || '/' || ?1) OR substr(terminal, 1, length(?2) + length(?1) + 2) = ?2 || '/' || ?1 || '/'`,
 				`DELETE FROM login_channels WHERE login = ?1`,
 				`DELETE FROM login_guilds WHERE login = ?1`,
 			} {
-				if _, err := tx.Exec(q, id); err != nil {
+				if _, err := tx.Exec(q, id, self); err != nil {
 					return err
 				}
 			}
@@ -203,11 +213,29 @@ func (g gateStore) Apply(c gate.Change) error {
 					VALUES (?, ?, ?, ?, ?, ?, ?, ?)
 					ON CONFLICT (app, id) DO UPDATE SET name = excluded.name, avatar = excluded.avatar, avatar_version = excluded.avatar_version,
 						created_at = excluded.created_at, approved_at = excluded.approved_at, last_active = excluded.last_active`,
-					gate.WebApp, e.ID, e.Name, e.Avatar, e.AvatarVersion, nanos(e.CreatedAt), approved, nanos(e.LastSeenAt))
+					g.s.Node(), e.ID, e.Name, e.Avatar, e.AvatarVersion, nanos(e.CreatedAt), approved, nanos(e.LastSeenAt))
 			} else {
 				var token any
 				if e.TokenHash != "" {
 					token = e.TokenHash
+				}
+				key := "computerUsers:" + e.ID
+				if len(e.Users) == 0 {
+					_, err = tx.Exec(`DELETE FROM meta WHERE key = ?`, key)
+				} else {
+					users, _ := json.Marshal(e.Users)
+					_, err = tx.Exec(`INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)`, key, string(users))
+				}
+				if err != nil {
+					return err
+				}
+				if e.OwnerManual {
+					_, err = tx.Exec(`INSERT OR IGNORE INTO meta (key, value) VALUES (?, '1')`, "ownerManual:"+e.ID)
+				} else {
+					_, err = tx.Exec(`DELETE FROM meta WHERE key = ?`, "ownerManual:"+e.ID)
+				}
+				if err != nil {
+					return err
 				}
 				aliases := ""
 				if len(e.Aliases) > 0 {
@@ -232,7 +260,7 @@ func (g gateStore) Apply(c gate.Change) error {
 func (w webStore) Load() (webapp.State, error) {
 	st := webapp.State{Creds: []webapp.Cred{}, Invites: []webapp.Invite{}, Sessions: []webapp.Session{}}
 	db := w.s.db
-	rows, err := db.Query(`SELECT id, user_handle, passkeys, totp, totp_at, totp_step FROM logins WHERE app = ? ORDER BY created_at, id`, gate.WebApp)
+	rows, err := db.Query(`SELECT id, user_handle, passkeys, totp, totp_at, totp_step FROM logins WHERE app = ? ORDER BY created_at, id`, w.s.Node())
 	if err != nil {
 		return st, err
 	}
@@ -323,12 +351,12 @@ func (w webStore) Apply(c webapp.Change) error {
 				}
 			}
 			res, err := tx.Exec(`UPDATE logins SET user_handle = ?, passkeys = ?, totp = ?, totp_at = ?, totp_step = ? WHERE app = ? AND id = ?`,
-				x.UserHandle, string(passkeys), x.TOTP, nanos(x.TOTPAt), x.TOTPStep, gate.WebApp, x.Login)
+				x.UserHandle, string(passkeys), x.TOTP, nanos(x.TOTPAt), x.TOTPStep, w.s.Node(), x.Login)
 			if err != nil {
 				return err
 			}
 			if n, _ := res.RowsAffected(); n == 0 {
-				return fmt.Errorf("store: no login %s of ir_web for its passkeys", x.Login)
+				return fmt.Errorf("store: no login %s of this node for its passkeys", x.Login)
 			}
 		}
 		for _, i := range c.Invites {
@@ -377,31 +405,32 @@ func (s *Store) Devices() (map[string]string, error) {
 	return out, rows.Err()
 }
 
-// Device is the device id (an app's, an ir_web login's, or the host's) set, "" for none.
+// Device is the device id (an app's, a login's of the node, or the host's) set, "" for none.
 func (s *Store) Device(id string) (string, error) {
 	var d string
 	err := s.db.QueryRow(`SELECT device FROM apps WHERE id = ?1
-		UNION ALL SELECT device FROM logins WHERE app = 'ir_web' AND id = ?1
-		UNION ALL SELECT device FROM devices WHERE terminal = ?1 LIMIT 1`, id).Scan(&d)
+		UNION ALL SELECT device FROM logins WHERE app = ?2 AND id = ?1
+		UNION ALL SELECT device FROM devices WHERE terminal = ?1 LIMIT 1`, id, s.Node()).Scan(&d)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", nil
 	}
 	return d, err
 }
 
-// ErrNoOne: no app, login of ir_web or host by that ID.
+// ErrNoOne: no app, login of the node or host by that ID.
 var ErrNoOne = errors.New("no such app or login")
 
-// SetDevice stores the device id (an app, a login of ir_web, or the host) is on.
+// SetDevice stores the device id (an app, a login of the node, or the host) is on.
 func (s *Store) SetDevice(id, device string) error {
 	if id == gate.HostID {
 		_, err := s.db.Exec(`INSERT INTO devices (terminal, device) VALUES (?, ?) ON CONFLICT (terminal) DO UPDATE SET device = excluded.device`, id, device)
 		return err
 	}
+	self := s.Node()
 	return s.Tx(func(tx *sql.Tx) error {
 		n := int64(0)
-		for _, q := range []string{`UPDATE apps SET device = ?2 WHERE id = ?1`, `UPDATE logins SET device = ?2 WHERE app = 'ir_web' AND id = ?1`} {
-			r, err := tx.Exec(q, id, device)
+		for _, q := range []string{`UPDATE apps SET device = ?2 WHERE id = ?1`, `UPDATE logins SET device = ?2 WHERE app = ?3 AND id = ?1`} {
+			r, err := tx.Exec(q, id, device, self)
 			if err != nil {
 				return err
 			}

@@ -10,7 +10,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
-import { speakAs } from "../src/api/client";
+import { knowMe } from "../src/api/client";
 import type { App, ChannelMembers, Login } from "../src/api/types.gen";
 import { msgOf, type AgentRow } from "../src/chat/channel/lib";
 import { GroupView, personWho } from "../src/chat/channel/page";
@@ -33,13 +33,15 @@ import { farNode } from "../src/node";
 import { ChannelCard } from "../src/chat/channel/channelcard";
 import { TopRight } from "../src/chat/channel/top";
 import { sessionTags } from "../src/colors";
-import { sessionActions } from "../src/sidebar";
+import { SessionRow, sessionActions } from "../src/sidebar";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 const app = (id: string, more: Partial<App>): App => ({ id, name: id, online: true, usedToday: 0, ...more });
-const APPS = [app("otae", { type: "iridium", name: "otae" }), app("ir_web", { web: true })];
-const ME = { id: "o1", name: "kumo", app: "ir_web", login: "o1", local: true, public: false, usedToday: 0 };
+// This Iridium is "home" (Me.node), its people "home/<login>", its agents "home/agent:<session>".
+const APPS = [app("otae", { type: "iridium", name: "otae" }), app("home", { web: true })];
+const ME = { id: "home/o1", name: "kumo", app: "home", node: "home", login: "o1", local: true, public: false, usedToday: 0 };
+knowMe(ME);
 
 // Kaede, an agent of otae, as its channel's member and its message's author give it here.
 const AVATAR = "/v1/internal/nodes/otae/avatar?src=%2Fk1&v=3";
@@ -85,17 +87,17 @@ const byK1 = () => [...asked, ...[...document.querySelectorAll("img")].map((i) =
 
 describe("what may be done with an agent here", () => {
   test("all of it for one of this Iridium's, one a node runs for it too; a node's own its line opened alone", () => {
-    expect(canOf("agent:s1")).toEqual(CAN_ALL);
+    expect(canOf("home/agent:s1")).toEqual(CAN_ALL);
     // Run by otae for this one: its id is this one's.
-    expect(localSession({ member: "agent:s1", node: "otae" })).toBe("s1");
-    expect(canOf({ member: "agent:s1", node: "otae" })).toEqual(CAN_ALL);
+    expect(localSession({ member: "home/agent:s1", node: "otae" })).toBe("s1");
+    expect(canOf({ member: "home/agent:s1", node: "otae" })).toEqual(CAN_ALL);
     expect(canOf(kaede)).toEqual(CAN_NODE);
     expect(canOf({ id: "otae/agent:k1", _data: { node: "otae" } })).toEqual(CAN_NODE);
     // What one of its channel's people does there: stop it, set its model, answer its asks, edit
     // its card (by "<node>/agent:<session>"); not its usage.
     expect(CAN_NODE).toEqual({ ...CAN_NONE, open: true, lamp: true, record: true, stop: true, model: true, edit: true, ask: true });
     expect(agentOfRecord("otae/k1")).toBe("otae/agent:k1");
-    expect(agentOfRecord("s1")).toBe("agent:s1");
+    expect(agentOfRecord("s1")).toBe("home/agent:s1");
     // A person of a node's, an app's login: none.
     expect(canOf({ id: "otae/mio", _data: { node: "otae" } })).toEqual(CAN_NONE);
   });
@@ -104,7 +106,7 @@ describe("what may be done with an agent here", () => {
 describe("a node's agent's line opened (CAN_NODE)", () => {
   /** block.list's answer: two calls of k1's record at otae, lines 10 and 12. */
   const record = () => {
-    speakAs("ir_web", "o1");
+    knowMe(ME);
     act(() => resetSpans());
     const bodies: { channel_id?: string }[] = [];
     globalThis.fetch = (async (u: RequestInfo | URL, init?: RequestInit) => {
@@ -202,18 +204,20 @@ describe("a node's channel's 唤醒", () => {
       members: [
         { member: "otae/agent:k1", name: "Kaede", node: "otae", agent: "claude", avatar: AVATAR },
         { member: "otae/agent:k2", name: "Mio", node: "otae", agent: "claude" },
-        { member: "o1", name: "kumo" },
-        { member: "qq/1", name: "kumo_QQ" },
+        { member: "home/o1", name: "kumo" },
+        { member: "otae/qq/1", name: "kumo_QQ", node: "otae" },
       ],
+      // Each app by its ID at otae (bare; docs/node.md "身份"): its own people's its node's ID,
+      // this one (a node linked there) its own; their logins by their IDs whole.
       apps: [
-        { id: "otae/ir_web", name: "ir_web", web: true, member: "otae/ir_web/*", whole: true },
-        { id: "otae/kumo", name: "kumo", type: "iridium", member: "otae/kumo/*", whole: true },
-        { id: "otae/qq", name: "QQ", type: "bot", member: "otae/qq/*", whole: true },
+        { id: "otae", name: "otae", web: true, member: "otae/*", whole: true },
+        { id: "home", name: "kumo", type: "iridium", member: "home/*", whole: true },
+        { id: "qq", name: "QQ", type: "bot", member: "otae/qq/*", whole: true },
       ],
       logins: [
-        { app: "otae/ir_web", id: "u1", name: "otae", member: "otae/u1", node: "otae" },
-        { app: "otae/qq", id: "1", name: "kumo_QQ", member: "otae/qq/1", node: "otae" },
-        { app: "otae/qq", id: "2", name: "otae_QQ", member: "otae/qq/2", node: "otae" },
+        { app: "otae", id: "u1", name: "otae", member: "otae/u1", node: "otae" },
+        { app: "qq", id: "1", name: "kumo_QQ", member: "otae/qq/1", node: "otae" },
+        { app: "qq", id: "2", name: "otae_QQ", member: "otae/qq/2", node: "otae" },
       ],
     };
     client.setQueryData(["members", "otae/c1"], members);
@@ -225,7 +229,7 @@ describe("a node's channel's 唤醒", () => {
     await draw(<Probe />);
     expect(got!.main.map((o) => `${o.entry} ${o.label}`)).toEqual([`* ${t("channel.recvEveryone")}`, "otae/u1 otae", "otae/agent:k2 @Mio"]);
     expect(got!.apps.map((a) => ({ name: a.name, direct: a.direct, all: a.all, logins: a.logins.map((l) => `${l.entry} ${l.label}`) }))).toEqual([
-      { name: "kumo", direct: "otae/kumo/*", all: undefined, logins: [] },
+      { name: "kumo", direct: "home/*", all: undefined, logins: [] },
       { name: "QQ", direct: undefined, all: "otae/qq/*", logins: ["otae/qq/1 kumo_QQ", "otae/qq/2 otae_QQ"] },
     ]);
   });
@@ -233,7 +237,7 @@ describe("a node's channel's 唤醒", () => {
 
 describe("a node's agent's record's window (上下文)", () => {
   test("its record read through otae by otae/k1, what it was given asked of otae too; no first screen", async () => {
-    speakAs("ir_web", "o1");
+    knowMe(ME);
     setCarried("session:otae/k1", { id: "otae/k1", node: "otae", agent: "claude", status: "idle", hosted: true, live: true, updatedAt: 1, asks: [], tasks: [], queue: [], end: 0, proc: 1 } as unknown as SessionState);
     const bodies: { channel_id?: string }[] = [];
     globalThis.fetch = (async (u: RequestInfo | URL, init?: RequestInit) => {
@@ -266,7 +270,7 @@ describe("a node's agent's menu (docs/link.md \"谁\"; kumo, 2026-12-08: 远端�
   const state = (id: string, more: object = {}) => ({ id, agent: "claude", status: "running", hosted: true, live: true, updatedAt: 1, asks: [], tasks: [], queue: [], end: 0, proc: 1, model: "opus", models: MODELS, efforts: ["low", "high"], ...more }) as unknown as SessionState;
   let sent: { method: string; url: string; body?: unknown }[];
   beforeEach(() => {
-    speakAs("ir_web", "o1");
+    knowMe(ME);
     sent = [];
     globalThis.fetch = (async (u: RequestInfo | URL, init?: RequestInit) => {
       const url = String(u);
@@ -280,7 +284,7 @@ describe("a node's agent's menu (docs/link.md \"谁\"; kumo, 2026-12-08: 远端�
     setCarried("session:otae/k1", state("otae/k1", { node: "otae" }));
     setCarried("session:s1", state("s1"));
     client.setQueryData(["members", "otae/c1"], { channel: "otae/c1", joined: true, members: [{ member: "otae/agent:k1", name: "Kaede", node: "otae", agent: "claude", on: [] }] });
-    client.setQueryData(["members", "c1"], { channel: "c1", joined: true, members: [{ member: "agent:s1", session: "s1", agent: "claude", nick: "Mio", on: [] }] });
+    client.setQueryData(["members", "c1"], { channel: "c1", joined: true, members: [{ member: "home/agent:s1", session: "s1", agent: "claude", nick: "Mio", on: [] }] });
     client.setQueryData(["agents"], []);
     client.setQueryData(["roles", 0], []);
   });
@@ -357,7 +361,7 @@ describe("a node's channel", () => {
   let sent: { method: string; url: string; body?: unknown }[];
   const json = (v: unknown) => new Response(JSON.stringify(v), { headers: { "content-type": "application/json" } });
   beforeEach(() => {
-    speakAs("ir_web", "o1");
+    knowMe(ME);
     sent = [];
     globalThis.fetch = (async (u: RequestInfo | URL, init?: RequestInit) => {
       const url = String(u);
@@ -424,3 +428,25 @@ async function renderHook<T>(f: () => T): Promise<{ value: () => T }> {
   await draw(<Probe />);
   return { value: () => last };
 }
+
+test("a node's channel row: its agents' faces and lamps as its row gives them, none of this Iridium's sessions of the same ID", async () => {
+  const first = "/v1/internal/nodes/otae/avatar?src=%2Fv1%2Finternal%2Fchannels%2Fk1%2Favatar%3Fv%3D1&v=1";
+  const second = "/v1/internal/nodes/otae/avatar?src=%2Fv1%2Finternal%2Fchannels%2Fk2%2Favatar";
+  const row = (status?: "running"): Session => ({
+    id: "otae/room", node: "otae", cwd: "", agent: "claude", status: "idle", channel: true, updatedAt: 1, hosted: false, live: false,
+    agents: [{ session: "k1", agent: "claude", avatar: first }, { session: "k2", agent: "codex", avatar: second, ...(status ? { status } : {}) }],
+  });
+  // One of this Iridium's own by the same ID, at work: neither its lamp nor its face.
+  setCarried("list", [{ ...row(), id: "k1", node: "", channel: false, agents: undefined, status: "running" }]);
+  const rowOf = (s: Session) => <SessionRow s={s} depth={0} flip="s:otae/room" selected={false} onSelect={() => {}} chatCode={() => {}} />;
+  try {
+    const host = await draw(rowOf(row()));
+    expect([...host.querySelectorAll("img")].map((i) => i.getAttribute("src"))).toEqual(expect.arrayContaining([first, second]));
+    expect(host.querySelector('[data-s="running"]')).toBeNull();
+    expect(byK1()).toEqual([]);
+    // Its second agent at work there: the row lit.
+    expect((await draw(rowOf(row("running")))).querySelector('[data-s="running"]')).not.toBeNull();
+  } finally {
+    await act(async () => setCarried("list", undefined));
+  }
+});

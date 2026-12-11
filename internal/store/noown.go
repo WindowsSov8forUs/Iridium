@@ -160,7 +160,7 @@ func (s *Store) noOwnIDs(isSession func(string) bool) (ids, left, people []strin
 					OR EXISTS (SELECT 1 FROM profile_told WHERE channel = ?1 AND session = ?1)
 					OR EXISTS (SELECT 1 FROM calls WHERE channel = ?1 AND session = ?1),
 				EXISTS (SELECT 1 FROM channel_messages WHERE channel = ?1 AND kind = 'user' AND gone = 0
-					AND author NOT LIKE 'agent:%' AND author != 'terminal')`, id, AgentMember(id)).Scan(&sig, &said); err != nil {
+					AND author NOT LIKE 'agent:%' AND author != 'terminal')`, id, oldAgentMember(id)).Scan(&sig, &said); err != nil {
 			return nil, nil, nil, err
 		}
 		if sig == 0 && (isSession == nil || !isSession(id)) {

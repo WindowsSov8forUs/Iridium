@@ -139,4 +139,7 @@ type AgentCard struct {
 type UsageAsk struct {
 	Days int    `json:"days"`
 	By   string `json:"by,omitempty"`
+	// Ir: the Iridium that asks (Peer.Ir), as the one that runs the session answers it: of a
+	// session that one joined, the turns it called alone. Set there, never by the one asking.
+	Ir string `json:"ir,omitempty"`
 }

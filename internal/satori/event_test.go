@@ -30,7 +30,7 @@ func TestEventShape(t *testing.T) {
 
 	ss := r.f.sessions["s1"].Session
 	r.s.Input(ss.ID, "in-1", "hi", User{ID: "u1", Name: "Alice"}, "app1")
-	join := r.s.Happened(ss.ID, User{ID: "u1", Name: "Alice"}, "Alice 邀请 @Mio 加入了频道", "u1", &channel.Event{Type: "join", Member: "agent:m1", Nick: "Mio"})
+	join := r.s.Happened(ss.ID, User{ID: "u1", Name: "Alice"}, "Alice 邀请 @Mio 加入了频道", "u1", &channel.Event{Type: "join", Member: "n1/agent:m1", Nick: "Mio"})
 	stop := r.s.Happened(ss.ID, User{}, "已连续协作 4 轮，已暂停 #1", "", &channel.Event{Type: "stopped", Seq: 1, Count: 4})
 	if join != 2 || stop != 3 {
 		t.Fatalf("numbers %d %d", join, stop)
@@ -48,11 +48,11 @@ func TestEventShape(t *testing.T) {
 			t.Errorf("Iridium's own told a member event: %+v", ev)
 		}
 	}
-	if m := got[0].Message; m.User == nil || m.User.ID != "u1" || m.User.Name != "Alice" || m.Content != `Alice 邀请 <at id="agent:m1" name="Mio"/> 加入了频道` {
+	if m := got[0].Message; m.User == nil || m.User.ID != "u1" || m.User.Name != "Alice" || m.Content != `Alice 邀请 <at id="n1/agent:m1" name="Mio"/> 加入了频道` {
 		t.Errorf("the join: %+v", m)
 	}
 	raw, _ := json.Marshal(got[0].Message.Data)
-	if !strings.Contains(string(raw), `"kind":"event"`) || !strings.Contains(string(raw), `"event":{"member":"agent:m1","nick":"Mio","type":"join"}`) {
+	if !strings.Contains(string(raw), `"kind":"event"`) || !strings.Contains(string(raw), `"event":{"member":"n1/agent:m1","nick":"Mio","type":"join"}`) {
 		t.Errorf("the join's _data: %s", raw)
 	}
 	if m := got[1].Message; m.User != nil {
@@ -79,7 +79,7 @@ func TestEventShape(t *testing.T) {
 	raw, _ = json.Marshal(member)
 	d := member.XData
 	if member.XType != "iridium" || d == nil || d.Type != "channel-member-added" || d.Channel == nil || d.Channel.ID != "s1" ||
-		d.Operator == nil || d.Operator.ID != "u1" || d.User == nil || d.User.ID != "agent:m1" || d.Kind != "" {
+		d.Operator == nil || d.Operator.ID != "u1" || d.User == nil || d.User.ID != "n1/agent:m1" || d.Kind != "" {
 		t.Errorf("the member event: %s", raw)
 	}
 	var page BidiList[Message]

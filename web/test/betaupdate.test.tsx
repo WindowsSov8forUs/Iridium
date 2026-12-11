@@ -8,12 +8,13 @@ import { queryClient } from "../src/api/client";
 import type { Me, Settings } from "../src/api/types.gen";
 import { t } from "../src/i18n";
 import { setCarried } from "../src/store";
+import { updateNotes } from "../src/updateask";
 import { BetaSwitch } from "../src/system";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
-const me: Me = { id: "o1", name: "otae", app: "ir_web", login: "o1", web: true, guest: false, public: true, usedToday: 0 };
-let settings: Settings = { idleReap: "1h", quotaHidden: [], modes: {}, lang: "zh", beta: false };
+const me: Me = { id: "home/o1", name: "otae", app: "home", node: "home", login: "o1", web: true, guest: false, public: true, usedToday: 0 };
+let settings: Settings = { idleReap: "1h", quotaHidden: [], modes: {}, lang: "zh", beta: false, follow: "" };
 const base = settings;
 let puts: unknown[] = [];
 const json = (v: unknown) => new Response(JSON.stringify(v), { status: 200, headers: { "content-type": "application/json" } });
@@ -41,21 +42,22 @@ afterEach(() => {
   setCarried("update", undefined);
 });
 
-const settle = () => act(async () => void (await new Promise((r) => setTimeout(r, 20))));
+// Till the switch is drawn, or shows what it was turned to (the settings fetched or saved): a fixed
+// wait fell short on a loaded machine.
+const drawn = (host: HTMLElement, on: string) =>
+  vi.waitFor(() => expect(host.querySelector('[role="switch"]')?.getAttribute("aria-checked")).toBe(on));
 
 test("Beta 更新: off at first, turned on saves beta", async () => {
   setCarried("update", { current: "v0.2.122", available: false, source: true, phase: "idle" });
   const host = document.createElement("div");
   const root = createRoot(host);
   await act(async () => root.render(<QueryClientProvider client={queryClient}><BetaSwitch /></QueryClientProvider>));
-  await settle();
+  await drawn(host, "false");
   const sw = host.querySelector<HTMLButtonElement>('[role="switch"]');
   expect(sw?.getAttribute("aria-label")).toBe(t("settings.beta"));
-  expect(sw?.getAttribute("aria-checked")).toBe("false");
   await act(async () => sw?.click());
-  await settle();
+  await drawn(host, "true");
   expect(puts).toEqual([{ beta: true }]);
-  expect(host.querySelector('[role="switch"]')?.getAttribute("aria-checked")).toBe("true");
   // No update source: no switch.
   await act(async () => setCarried("update", { current: "v0.2.122", available: false, source: false, phase: "idle" }));
   expect(host.querySelector('[role="switch"]')).toBeNull();
@@ -64,16 +66,21 @@ test("Beta 更新: off at first, turned on saves beta", async () => {
 
 test("on a beta, no update source: the switch still there, and it turns off", async () => {
   settings = { ...settings, beta: true };
-  setCarried("update", { current: "v0.2.123-beta+g1a2b3c4", available: false, source: false, phase: "idle" });
+  setCarried("update", { current: "b.1a2b3c4", available: false, source: false, phase: "idle" });
   const host = document.createElement("div");
   const root = createRoot(host);
   await act(async () => root.render(<QueryClientProvider client={queryClient}><BetaSwitch /></QueryClientProvider>));
-  await settle();
+  await drawn(host, "true");
   const sw = host.querySelector<HTMLButtonElement>('[role="switch"]');
-  expect(sw?.getAttribute("aria-checked")).toBe("true");
   await act(async () => sw?.click());
-  await settle();
+  await drawn(host, "false");
   expect(puts).toEqual([{ beta: false }]);
-  expect(host.querySelector('[role="switch"]')?.getAttribute("aria-checked")).toBe("false");
   act(() => root.unmount());
+});
+
+test("update notes: each release in the page's language, the first without its heading (the title has it)", () => {
+  const body = "# v2.1.0\n\n## zh\n\n- 新增 二\n\n## en\n\n- Added two\n\n# v2.0.0\n\n## zh\n\n- 新增 一\n\n## en\n\n- Added one";
+  expect(updateNotes(body, "en")).toBe("- Added two\n\nv2.0.0\n\n- Added one");
+  expect(updateNotes(body, "zh")).toBe("- 新增 二\n\nv2.0.0\n\n- 新增 一");
+  expect(updateNotes("# b.123abcd\n\n- subject\n\n## zh\n\n仅列最近 10 个 Beta 版\n\n## en\n\nThe latest 10 betas only", "en")).toBe("- subject\n\nThe latest 10 betas only");
 });

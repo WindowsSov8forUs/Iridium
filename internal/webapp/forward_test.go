@@ -24,7 +24,7 @@ func (h *harness) listen() (http.Handler, *heard) {
 	})), got
 }
 
-// A logged-in browser reaches the core as ir_web speaking for its login: ir_web's TOKEN and
+// A logged-in browser reaches the core as the web layer speaking for its login: its TOKEN and
 // Satori's headers, whatever the browser sent of them, and no cookie.
 func TestForwardsBrowserAsWebLogin(t *testing.T) {
 	h := newHarness(t, testOrigin)
@@ -46,7 +46,7 @@ func TestForwardsBrowserAsWebLogin(t *testing.T) {
 	}
 	b, _ := os.ReadFile(h.dir + "/state/web-token")
 	tok := strings.TrimSpace(string(b))
-	if got.header.Get("Authorization") != "Bearer "+tok || got.header.Get(HeaderPlatform) != gate.WebApp || got.header.Get(HeaderUser) != me.ID {
+	if got.header.Get("Authorization") != "Bearer "+tok || got.header.Get(HeaderPlatform) != testSelf || got.header.Get(HeaderUser) != me.ID {
 		t.Fatalf("headers: platform %q user %q", got.header.Get(HeaderPlatform), got.header.Get(HeaderUser))
 	}
 	// A start makes it anew, kept in the file.
@@ -72,7 +72,7 @@ func TestForwardsBrowserAsWebLogin(t *testing.T) {
 	}
 }
 
-// A request with a TOKEN of its own goes through ir_web untouched, whatever cookie it carries.
+// A request with a TOKEN of its own goes through the web layer untouched, whatever cookie it carries.
 func TestTokenPassesThrough(t *testing.T) {
 	h := newHarness(t, testOrigin)
 	wantStatus(t, h.join(&authenticator{t: t, origin: testOrigin}, h.setupToken(), ptr("mac")), http.StatusOK)
@@ -104,7 +104,7 @@ func TestTokenPassesThrough(t *testing.T) {
 	h.noSecretsLogged()
 }
 
-// With ir_web off, a browser on this machine is the host's page (gate.AsHost); a cookie is
+// With the web layer off, a browser on this machine is the host's page (gate.AsHost); a cookie is
 // nothing, and there are no login pages.
 func TestOffIsHostPage(t *testing.T) {
 	h := newHarness(t, "")

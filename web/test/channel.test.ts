@@ -7,7 +7,7 @@ import { ChannelLog } from "../src/chat/channel/log";
 import { grouped, ordered, upsert } from "../src/chat/channel/rows";
 import { buildTree, flat, standing } from "../src/tree";
 
-const agent = (n: number, session: string, text = "hi"): ChannelMessage => ({ id: String(n), content: text, user: { id: `agent:${session}`, name: session, is_bot: true, _data: { runs: "pi Low" } }, created_at: n });
+const agent = (n: number, session: string, text = "hi"): ChannelMessage => ({ id: String(n), content: text, user: { id: `home/agent:${session}`, name: session, is_bot: true, _data: { runs: "pi Low" } }, created_at: n });
 const person = (n: number, text = "hi"): ChannelMessage => ({ id: String(n), content: text, user: { id: "o1", name: "kumo" }, created_at: n });
 const note = (n: number, text = "x"): ChannelMessage => ({ id: String(n), content: text, user: { id: "system", name: "Iridium", is_bot: true } });
 const msgs = (...ms: ChannelMessage[]) => ms.map((m) => msgOf(m)!);
@@ -16,14 +16,14 @@ const groupMessages = (ms: Msg[]) => grouped(ordered(ms, new Map(), []), () => f
 
 describe("a channel's messages", () => {
   test("read: the number, the words unescaped, who said it, the files", () => {
-    const m = msgOf({ id: "12", content: 'a &lt;b&gt; <img src="internal:x/y/ref1" title="p.png" path="/tmp/p.png"/>', user: { id: "agent:s1", name: "Rin", is_bot: true, _data: { runs: "Claude Opus" } }, member: { nick: "cc" }, created_at: 5, _data: { kind: "reply" } })!;
+    const m = msgOf({ id: "12", content: 'a &lt;b&gt; <img src="internal:x/y/ref1" title="p.png" path="/tmp/p.png"/>', user: { id: "home/agent:s1", name: "Rin", is_bot: true, _data: { runs: "Claude Opus" } }, member: { nick: "cc" }, created_at: 5, _data: { kind: "reply" } })!;
     expect(m).toMatchObject({ n: 12, text: "a <b> ", time: 5, kind: "reply", author: { kind: "agent", session: "s1", nick: "cc", name: "Claude Opus" } });
     expect(m.files.map((f) => f.ref)).toEqual(["ref1"]);
     expect(msgOf(person(1))!.author).toEqual({ kind: "person", id: "o1", name: "kumo" });
     // A line of Iridium's of before 0.2.117 ("system"; "iridium" before 2026-12-06): no one's.
     expect(msgOf(note(2))!.author).toEqual({ kind: "none" });
     expect(msgOf({ id: "5", content: "x", user: { id: "iridium", name: "Iridium" } })!.author).toEqual({ kind: "none" });
-    expect(msgOf({ id: "3", content: "hi", user: { id: "script:echo", name: "echo", is_bot: true } })!.author).toEqual({ kind: "script", name: "echo" });
+    expect(msgOf({ id: "3", content: "hi", user: { id: "home/script:echo", name: "echo", is_bot: true } })!.author).toEqual({ kind: "script", name: "echo" });
     expect(msgOf({ id: "4", content: "hi", user: { id: "system", name: "echo" }, _data: { script: "echo" } })!.author).toEqual({ kind: "script", name: "echo" });
     expect(msgOf({ id: "ask:s1:r", content: "" })).toBeUndefined();
   });
@@ -102,7 +102,7 @@ describe("what an agent was given", () => {
     expect(givenTurn("<iridium>\n<todo>choose your nick</todo>\n</iridium>")).toBeNull();
     const text =
       "<iridium>\n<changed reason=\"your nick is Mio\"></changed>\n</iridium>\n" +
-      '<channel id="88baf9d5-1" name="R &amp; D" named-by="kumo" ir="Otae">\n<members>\n<member name="kumo" id="kumo"/>\n<member name="Haku" id="agent:5f3c"/>\n</members>\n' +
+      '<channel id="88baf9d5-1" name="R &amp; D" named-by="kumo" ir="Otae">\n<members>\n<member name="kumo" id="kumo"/>\n<member name="Haku" id="home/agent:5f3c"/>\n</members>\n' +
       '<todo>name this channel: ir api channel.update channel_id=88baf9d5-1 data.name="<title>"</todo>\n<more count="12"/>\n' +
       '<message id="1500"><author name="Haku"/>the build &lt;b&gt; is red</message>\n' +
       '<message id="1546"><author name="Haku"/>words</message>\n' +
@@ -159,6 +159,8 @@ describe("the list", () => {
 });
 
 import { didOf } from "../src/chat/channel/lib";
+
+// This Iridium's node (Me.node): its agents "home/agent:<session>".
 
 describe("didOf", () => {
   test("reads what the agent did from the element after the words", () => {

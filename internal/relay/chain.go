@@ -1,10 +1,10 @@
 package relay
 
 import (
-	"strings"
 	"sync"
 
 	"github.com/kumoSleeping/iridium/internal/deliver"
+	"github.com/kumoSleeping/iridium/internal/ident"
 	"github.com/kumoSleeping/iridium/internal/session"
 )
 
@@ -140,10 +140,7 @@ func (c *Chains) pass(ch, session string, l Link) {
 	r.at[session] = Link{Hop: cur.Hop, Idle: cur.Idle}
 }
 
-// ScriptMember is how a script is named as a channel's member ("script:<name>").
-const ScriptMember = "script:"
-
 // Passes: from is an agent or a script, which go on a run a person began (a person begins one).
 func Passes(from deliver.From) bool {
-	return from.Session != "" || strings.HasPrefix(from.Member, ScriptMember)
+	return from.Session != "" || ident.KindOf(from.Member) == ident.Script
 }

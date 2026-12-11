@@ -52,7 +52,7 @@ func (g *Gate) isHostNameLocked(n string) bool {
 }
 
 // updateHostLocked is UpdateProfile for the host: a name no app or login has (nor an invite of
-// ir_web holds: held), not a reserved one.
+// this node holds: held), not a reserved one.
 func (g *Gate) updateHostLocked(p Profile, avatar []byte, version string, held bool) (EndpointInfo, error) {
 	if g.cfg.Host == nil {
 		return EndpointInfo{}, ErrLocal

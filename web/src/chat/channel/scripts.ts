@@ -3,11 +3,6 @@
 // agent's in short words, a trigger in words, a cron line read, why the server refused one.
 import type { Trigger } from "../../api/types.gen";
 
-const SCRIPT = "script:";
-
-/** The script a message's author is: its user "script:<name>", or its _data.script. */
-export const scriptOfUser = (id?: string, data?: string): string | undefined => data || (id?.startsWith(SCRIPT) ? id.slice(SCRIPT.length) : undefined) || undefined;
-
 /** A sender list as an older line of the channel may still say it (a receive set; before
  *  2026-11-17: "all", "at"). */
 export function recvOf(r: unknown): string[] {

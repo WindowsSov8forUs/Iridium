@@ -145,3 +145,32 @@ func TestWrap(t *testing.T) {
 		t.Errorf("/: %q", w.Body.String())
 	}
 }
+
+// The page is told its node in index.html, plain and gzipped alike (no stale brotli twin).
+func TestNodeInIndex(t *testing.T) {
+	fsys := fstest.MapFS{
+		"index.html":    {Data: []byte(`<html><head><title>x</title></head></html>`)},
+		"index.html.br": {Data: []byte("BROTLI")},
+	}
+	h := New(fsys).Of(`ab"c`)
+	want := `<head><meta name="ir-node" content="ab&#34;c"><title>`
+	for _, enc := range []string{"", "gzip, br"} {
+		r := httptest.NewRequest("GET", "/", nil)
+		r.Header.Set("Accept-Encoding", enc)
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		body := w.Body.Bytes()
+		if w.Header().Get("Content-Encoding") == "gzip" {
+			zr, err := gzip.NewReader(bytes.NewReader(body))
+			if err != nil {
+				t.Fatal(err)
+			}
+			body, _ = io.ReadAll(zr)
+		} else if enc != "" {
+			t.Fatalf("encoding %q: %q", enc, w.Header().Get("Content-Encoding"))
+		}
+		if !strings.Contains(string(body), want) {
+			t.Fatalf("encoding %q: %s", enc, body)
+		}
+	}
+}

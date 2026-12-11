@@ -8,6 +8,7 @@ import (
 
 	"github.com/kumoSleeping/iridium/internal/api"
 	"github.com/kumoSleeping/iridium/internal/deliver"
+	"github.com/kumoSleeping/iridium/internal/ident"
 )
 
 // A channel's scripts (docs/channels.md "脚本"): kept by its members, people and agents alike;
@@ -152,7 +153,7 @@ func TestScriptHops(t *testing.T) {
 	ch := l.create(200, "web", api.NewSession{Agent: api.AgentClaude, Cwd: atHost(l.work), Text: "first"})
 	l.waitReply("web", ch, "ok: first")
 	l.want(200, "web", "POST", "/v1/internal/channels/"+ch+"/scripts", api.NewScript{Name: "again", Run: `echo "@claude again"`,
-		On: []api.Trigger{{Message: &api.MessageTrigger{From: []string{"agent:" + l.agentOf(ch)}}}}}, nil)
+		On: []api.Trigger{{Message: &api.MessageTrigger{From: []string{ident.AgentOf(l.s.self, l.agentOf(ch))}}}}}, nil)
 	l.send("web", ch, api.Send{Text: "go"})
 	l.waitSaid("web", ch, "已暂停", fmt.Sprint(deliver.MaxIdle))
 }

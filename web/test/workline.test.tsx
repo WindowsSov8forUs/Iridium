@@ -5,13 +5,13 @@ import { QueryClientProvider } from "@tanstack/react-query";
 import { act, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { queryClient, speakAs } from "../src/api/client";
+import { queryClient, knowMe } from "../src/api/client";
 import { t } from "../src/i18n";
 import { isOpen, WorkLine } from "../src/chat/work";
 import { collectSpans, resetSpans, restoreSpans } from "../src/chat/spans";
 
 /** This machine's own page, logged in as a person (docs/node.md "本机"). */
-const LOCAL_ME = { id: "o1", name: "kumo", app: "ir_web", login: "o1", local: true, public: false, usedToday: 0 };
+const LOCAL_ME = { id: "home/o1", name: "kumo", app: "home", node: "home", login: "o1", local: true, public: false, usedToday: 0 };
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -34,7 +34,7 @@ afterEach(() => {
 });
 
 test("pressed: the recorded span determines the rows even if the live tool count is too high", async () => {
-  speakAs("ir_web", "a");
+  knowMe({ id: "home/a", app: "home", login: "a" });
   const asked: unknown[] = [];
   vi.stubGlobal("fetch", async (_: string, init: RequestInit) => {
     asked.push(JSON.parse(String(init.body)));
@@ -66,7 +66,7 @@ test("pressed: the recorded span determines the rows even if the live tool count
 });
 
 test("step spans persist via collectSpans/restoreSpans and draw without refetching", async () => {
-  speakAs("ir_web", "a");
+  knowMe({ id: "home/a", app: "home", login: "a" });
   let fetches = 0;
   vi.stubGlobal("fetch", async () => {
     fetches++;

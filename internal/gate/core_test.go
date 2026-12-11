@@ -1,20 +1,21 @@
 package gate
 
 import (
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
 	"testing"
 )
 
-// The core knows a request by its TOKEN alone: a cookie (ir_web's or any) is no one's, refused
+// The core knows a request by its TOKEN alone: a cookie (the web layer's or any) is no one's, refused
 // unless the path is open; the host only through AsHost, which nothing on the wire can set.
 func TestCoreIsTokenOnly(t *testing.T) {
 	st, err := OpenJSONStore(filepath.Join(t.TempDir(), "gate.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	g, err := New(Config{Store: st, Open: func(r *http.Request) bool { return r.URL.Path == "/v1/internal/pair" }})
+	g, err := New(Config{Self: testSelf, Store: st, Open: func(r *http.Request) bool { return r.URL.Path == "/v1/internal/pair" }})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -48,7 +49,7 @@ func TestCoreIsTokenOnly(t *testing.T) {
 	}
 	// Satori's headers name a login; alone they are no one.
 	if code := do("/v1/internal/me", func(r *http.Request) {
-		r.Header.Set("Satori-Platform", WebApp)
+		r.Header.Set("Satori-Platform", testSelf)
 		r.Header.Set("Satori-User-ID", "someone")
 	}); code != http.StatusUnauthorized {
 		t.Errorf("Satori headers alone: %d", code)
@@ -64,26 +65,26 @@ func TestCoreIsTokenOnly(t *testing.T) {
 	if seen == nil || !seen.Host() {
 		t.Errorf("AsHost: %+v", seen)
 	}
-	// ir_web's own TOKEN is a built-in app's: it is let in, never listed, found or removed.
+	// The web layer's own TOKEN is a built-in app's: it is let in, never listed, found or removed.
 	webTok := "ir_" + NewSecret()
-	if err := g.SetAppToken(WebApp, webTok); err != nil {
+	if err := g.SetAppToken(testSelf, webTok); err != nil {
 		t.Fatal(err)
 	}
-	if code := do("/v1/internal/me", func(r *http.Request) { r.Header.Set("Authorization", "Bearer "+webTok) }); code != 200 || seen == nil || seen.App != WebApp || seen.Web() {
+	if code := do("/v1/internal/me", func(r *http.Request) { r.Header.Set("Authorization", "Bearer "+webTok) }); code != 200 || seen == nil || seen.App != testSelf || seen.Web() {
 		t.Errorf("ir_web's TOKEN: %d %+v", code, seen)
 	}
 	for _, e := range g.Access().Endpoints {
-		if e.ID == WebApp {
+		if e.ID == testSelf {
 			t.Error("ir_web listed")
 		}
 	}
 	if _, ok := g.ByToken(webTok); ok {
 		t.Error("ir_web found by its TOKEN (Satori's IDENTIFY)")
 	}
-	if err := g.Revoke(WebApp); err != ErrBuiltIn {
+	if err := g.Revoke(testSelf); err != ErrBuiltIn {
 		t.Errorf("removed ir_web: %v", err)
 	}
-	if _, err := g.UpdateProfile(WebApp, Profile{Name: new(string)}); err != ErrNotFound {
+	if _, err := g.UpdateProfile(testSelf, Profile{Name: new(string)}); err != ErrNotFound {
 		t.Errorf("ir_web's profile: %v", err)
 	}
 }
@@ -96,7 +97,7 @@ func TestBadTokensNeverLock(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	g, err := New(Config{Store: st})
+	g, err := New(Config{Self: testSelf, Store: st})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -130,5 +131,53 @@ func TestBadTokensNeverLock(t *testing.T) {
 	}
 	if _, ok := g.ByTokenFrom(r, bad); ok {
 		t.Fatal("bad token in a stream")
+	}
+}
+
+// testSelf is the node ID of the gates the tests make (Config.Self).
+const testSelf = "selfselfselfself"
+
+// Another Iridium is an app by its node ID (CreateAppID): paired again, the same app, its TOKEN
+// renewed; an ID this node, a login of it, or an app of another kind has is refused.
+func TestCreateAppID(t *testing.T) {
+	st, err := OpenJSONStore(filepath.Join(t.TempDir(), "gate.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	g, err := New(Config{Self: testSelf, Store: st})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer g.Close()
+	const node = "nodenodenodenode"
+	info, tok, err := g.CreateAppID(node, "Bee", TypeIridium)
+	if err != nil || info.ID != node || info.Name != "Bee" || tok == "" {
+		t.Fatalf("made: %+v %v", info, err)
+	}
+	again, tok2, err := g.CreateAppID(node, "Bee", TypeIridium)
+	if err != nil || again.ID != node || tok2 == "" || tok2 == tok {
+		t.Fatalf("again: %+v %v", again, err)
+	}
+	if _, ok := g.ByToken(tok); ok {
+		t.Error("its old TOKEN still taken")
+	}
+	if e, ok := g.ByToken(tok2); !ok || e.ID != node {
+		t.Errorf("its new TOKEN: %+v %v", e, ok)
+	}
+	if n := len(g.Access().Endpoints); n != 1 {
+		t.Errorf("%d apps, not one", n)
+	}
+	bot, _, err := g.CreateApp("bot", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	login, err := g.CreateWebLogin("kumo")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct{ id, typ string }{{bot.ID, TypeIridium}, {login.ID, TypeIridium}, {testSelf, TypeIridium}, {node, ""}, {"a/b", TypeIridium}} {
+		if _, _, err := g.CreateAppID(c.id, "x", c.typ); !errors.Is(err, ErrIDTaken) {
+			t.Errorf("%q (%q): %v", c.id, c.typ, err)
+		}
 	}
 }

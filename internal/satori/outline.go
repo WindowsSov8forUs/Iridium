@@ -3,9 +3,10 @@ package satori
 import (
 	"context"
 	"encoding/json"
-	"github.com/kumoSleeping/iridium/internal/ctx/assemble"
 	"strconv"
 	"strings"
+
+	"github.com/kumoSleeping/iridium/internal/ctx/assemble"
 
 	"github.com/kumoSleeping/iridium/internal/activity"
 	"github.com/kumoSleeping/iridium/internal/api"

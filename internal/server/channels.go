@@ -22,6 +22,7 @@ import (
 	"github.com/kumoSleeping/iridium/internal/channel"
 	"github.com/kumoSleeping/iridium/internal/deliver"
 	"github.com/kumoSleeping/iridium/internal/gate"
+	"github.com/kumoSleeping/iridium/internal/ident"
 	"github.com/kumoSleeping/iridium/internal/place"
 	"github.com/kumoSleeping/iridium/internal/relay"
 	"github.com/kumoSleeping/iridium/internal/satori"
@@ -57,9 +58,9 @@ func (s *Server) channelRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /v1/internal/channels/{id}/members", s.membersGet)
 	// A guest acting in the channel as a member: its agents (guestcan.go).
 	mux.HandleFunc("POST /v1/internal/channels/{id}/members", s.nonGuestOr(s.guestHereOr(s.launching), s.memberAdd))
-	mux.HandleFunc("PATCH /v1/internal/channels/{id}/members/{member}", s.nonGuestOr(s.guestHereOr(s.itself("member")), s.memberPatch))
-	mux.HandleFunc("DELETE /v1/internal/channels/{id}/members/{member}", s.nonGuestOr(s.guestHereOr(s.itself("member")), s.memberRemove))
-	mux.HandleFunc("POST /v1/internal/channels/{id}/archived/{member}", s.nonGuestOr(s.guestHere, s.memberRestore))
+	mux.HandleFunc("PATCH /v1/internal/channels/{id}/members/{member...}", s.nonGuestOr(s.guestHereOr(s.itself("member")), s.memberPatch))
+	mux.HandleFunc("DELETE /v1/internal/channels/{id}/members/{member...}", s.nonGuestOr(s.guestHereOr(s.itself("member")), s.memberRemove))
+	mux.HandleFunc("POST /v1/internal/channels/{id}/archived/{member...}", s.nonGuestOr(s.guestHere, s.memberRestore))
 	mux.HandleFunc("PUT /v1/internal/channels/{id}/people", s.nonGuestOnly(s.peoplePut))
 	mux.HandleFunc("GET /v1/internal/channels/{id}/avatar", s.avatarGet)
 	mux.HandleFunc("PUT /v1/internal/channels/{id}/avatar", s.nonGuestOr(s.guestHere, s.avatarPut))
@@ -84,7 +85,15 @@ func (s *Server) channelOf(id string) (agents []api.ChannelAgent, in []string) {
 		ms, _ := s.ch.Named(id)
 		for _, m := range ms {
 			if m.Agent() {
-				agents = append(agents, api.ChannelAgent{Session: m.Session, Nick: m.Shown()})
+				a := api.ChannelAgent{Session: m.Session, Nick: m.Shown()}
+				// One another Iridium runs (no row in the list): its lamp and face as it last said.
+				if st, _ := s.far.FarLast(m.Session); st != nil {
+					a.ShowSession(st.Session, id)
+					if st.Face != "" {
+						a.Avatar = agentFaceURL(m.Session, st.Face)
+					}
+				}
+				agents = append(agents, a)
 			}
 		}
 	}
@@ -118,7 +127,7 @@ func (s *Server) notInChannel(c caller, ch string) error {
 	return &access.Denied{Reason: why + "; a person of the channel adds it"}
 }
 
-// joinsAny: c is an agent's ir whose turn is a non-guest's (the host's, a login of ir_web not a
+// joinsAny: c is an agent's ir whose turn is a non-guest's (the host's, a login of this node not a
 // guest: what an agent's ir may is its turn's, origin.go), and ch a channel it sees. Such an
 // agent joins it by itself, brings others in, renames and archives it without being in it
 // (kumo, 2026-12-06); it speaks there only once in (inChannel). A guest's agent, an app's,
@@ -183,7 +192,7 @@ func (s *Server) inChannel(c caller, ch string) error {
 		return errLoginNeeded
 	case c.Host():
 		return nil
-	case s.ch.Has(ch, c.App, c.Login):
+	case s.has(ch, c.App, c.Login):
 		return nil
 	case c.Web() && !c.byAgent() && !s.nonGuest(c) && s.entersHere(c, ch):
 		// A guest given the channel's folder group is one of its people, whoever they name
@@ -229,14 +238,6 @@ func (s *Server) answersIn(c caller, id string) bool {
 	return false
 }
 
-// memberOf is the member c is as a login.
-func memberOf(c caller) string {
-	if c.Login == "" {
-		return channel.AppMember(c.App)
-	}
-	return channel.PersonMember(c.App, c.Login)
-}
-
 // seeingChannel is the channel ch names (its id, the start of it, or self: the caller's own) if
 // c sees it.
 func (s *Server) seeingChannel(c caller, ch string) (string, *api.SessionState, error) {
@@ -260,11 +261,11 @@ func (s *Server) membersOf(c caller, ch string) (api.ChannelMembers, error) {
 	if err != nil {
 		return api.ChannelMembers{}, err
 	}
-	out := api.ChannelMembers{Channel: ch, Members: []api.ChannelMember{}, Joined: s.inChannel(c, ch) == nil, Me: memberOf(c)}
+	out := api.ChannelMembers{Channel: ch, Members: []api.ChannelMember{}, Joined: s.inChannel(c, ch) == nil, Me: s.memberOf(c)}
 	for _, m := range ms {
 		am := api.ChannelMember{Member: m.Member, Session: m.Session, Nick: m.Called(), Seen: m.Seen}
 		if m.Agent() {
-			am.On, am.Shown = m.On(), m.Shown()
+			am.On, am.Approvers, am.Shown = m.On(), m.Approvers(), m.Shown()
 			if st, err := s.ss.State(m.Session); err == nil {
 				am.Agent, am.Status, am.Cwd, am.Computer, am.Node = st.Agent, st.Status, st.Cwd, st.Computer, st.Node
 				s.keepChoices(st)
@@ -291,19 +292,19 @@ func (s *Server) peopleOf(ch string) ([]api.ChannelApp, []api.ChannelLogin, erro
 	if err != nil {
 		return nil, nil, err
 	}
-	all = publicApps(all)
+	all = publicApps(all, s.self)
 	for _, a := range all.Apps {
 		if a.Host || a.Computer != nil || a.Type == api.TypeComputer {
 			continue
 		}
-		whole, n := s.ch.Has(ch, a.ID, ""), len(logins)
+		whole, n := s.has(ch, a.ID, ""), len(logins)
 		for _, l := range all.Logins {
-			if l.App == a.ID && s.ch.Has(ch, a.ID, l.ID) {
-				logins = append(logins, api.ChannelLogin{App: a.ID, ID: l.ID, Name: l.Name, Avatar: l.Avatar, Member: channel.PersonMember(a.ID, l.ID)})
+			if l.App == a.ID && s.has(ch, a.ID, l.ID) {
+				logins = append(logins, api.ChannelLogin{App: a.ID, ID: l.ID, Name: l.Name, Avatar: l.Avatar, Member: s.loginID(a.ID, l.ID)})
 			}
 		}
 		if whole || len(logins) > n {
-			apps = append(apps, api.ChannelApp{ID: a.ID, Name: a.Name, Type: a.Type, Avatar: a.Avatar, Web: a.Web, Member: channel.AppMember(a.ID), Whole: whole})
+			apps = append(apps, api.ChannelApp{ID: a.ID, Name: a.Name, Type: a.Type, Avatar: a.Avatar, Web: a.Web, Member: s.appMember(a.ID), Whole: whole})
 		}
 	}
 	return apps, logins, nil
@@ -331,8 +332,12 @@ func (s *Server) membersGet(w http.ResponseWriter, r *http.Request) {
 // memberFault answers with a membership's error.
 func (s *Server) memberFault(w http.ResponseWriter, err error) {
 	switch {
+	case errors.Is(err, ident.ErrShort):
+		refuse(w, http.StatusUnprocessableEntity, "bad_id", err.Error())
 	case errors.Is(err, channel.ErrOn):
 		refuse(w, http.StatusUnprocessableEntity, "bad_on", err.Error())
+	case errors.Is(err, channel.ErrApprovers):
+		refuse(w, http.StatusUnprocessableEntity, "bad_approvers", err.Error())
 	case errors.Is(err, channel.ErrNick), errors.Is(err, channel.ErrPeople):
 		refuse(w, http.StatusBadRequest, "bad_request", err.Error())
 	case errors.Is(err, channel.ErrNickTaken):
@@ -375,21 +380,27 @@ func (s *Server) memberAdd(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// A guest acting in the channel (guestcan.go), or an app's agent into the channel it works
-	// for (launchIn): a new agent of this node, in the channel's folder.
+	// for (launchIn): a new agent of this node, in the channel's folder. Another Iridium's agent
+	// puts itself in, as an agent here does (joinsItself).
+	ctx, cancel := context.WithTimeout(r.Context(), 60*time.Second)
+	defer cancel()
+	itself := false
 	if !s.nonGuest(c) {
-		if !s.guestActs(c, ch) && !s.launchIn(c, ch) {
+		if a, ok := s.joinsItself(c, ch, req); ok {
+			c, itself = a, true
+		} else if !s.guestActs(c, ch) && !s.launchIn(c, ch) {
 			s.error(w, errGuest)
 			return
-		}
-		if err := guestMember(req); err != nil {
+		} else if err := guestMember(req); err != nil {
 			s.error(w, err)
 			return
 		}
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), 60*time.Second)
-	defer cancel()
 	id, seq, err := s.inviteAgent(ctx, c, ch, st, req)
 	if err != nil {
+		if itself {
+			s.farLeft(ctx, req.Session) // in no channel here: that Iridium's own again
+		}
 		s.memberFault(w, err)
 		return
 	}
@@ -427,7 +438,7 @@ func (s *Server) inviteAgent(ctx context.Context, c caller, ch string, st *api.S
 	if err != nil {
 		return "", 0, err
 	}
-	m, ok := s.memberRow(ch, store.AgentMember(id))
+	m, ok := s.memberRow(ch, ident.AgentOf(s.self, id))
 	if !ok {
 		return id, -1, nil
 	}
@@ -498,7 +509,7 @@ func (s *Server) addAgent(ctx context.Context, c caller, ch string, st *api.Sess
 	}
 	// req.Nick: a new agent's own name; a session there was, its name in this channel
 	// (docs/channels.md "称呼").
-	m, err := channel.Member{}, s.ring(ch, store.AgentMember(id), req.On)
+	m, err := channel.Member{}, s.ring(ch, ident.AgentOf(s.self, id), req.On)
 	nick := req.Nick
 	if _, far := s.farOf(id); far {
 		nick = "" // its name is the other Iridium's: asked for there (farMember)
@@ -597,10 +608,10 @@ func (s *Server) lastSaid(m channel.Message) *api.LastSaid {
 		}
 	}
 	last := &api.LastSaid{Role: "user", Text: head(text, 200), From: m.Name, At: m.At}
-	if id, agent := store.SessionOfMember(m.Author); agent {
+	if id, agent := s.sessionOf(m.Author); agent {
 		last.Role, last.From, last.Nick = "assistant", "", s.ch.Shown(id)
 	} else if app, login, ok := strings.Cut(m.Author, "/"); ok {
-		last.FromTerminal = botUser(app, login) // another app's login: "<app>/<login>" (kumo #270)
+		last.FromTerminal = s.botUser(app, login) // another app's login: "<app>/<login>" (kumo #270)
 	} else {
 		last.FromTerminal = m.Author
 	}
@@ -778,7 +789,7 @@ func (s *Server) peoplePut(w http.ResponseWriter, r *http.Request) {
 	ev := channel.Event{Type: "people", Everyone: slices.Contains(after, channel.Everyone)}
 	// Added, removed: those who came in or went out, not an entry spelled another way (one login
 	// gathered into everyone or its app's all is still in).
-	self := memberOf(c)
+	self := s.memberOf(c)
 	for _, p := range after {
 		// Its own entry (it chose the people) is not news.
 		if !s.coveredBy(before, p) && p != channel.Everyone && p != self {
@@ -1231,10 +1242,10 @@ func (s *Server) tellMembers(c caller, ch, text string, ev channel.Event) int64 
 func (s *Server) actorOf(c caller) satori.User {
 	switch {
 	case c.session != "":
-		return satori.User{ID: store.AgentMember(c.session), Name: s.ch.Shown(c.session)}
+		return satori.User{ID: ident.AgentOf(s.self, c.session), Name: s.ch.Shown(c.session)}
 	case c.script != "":
 		_, name, _ := strings.Cut(c.script, "/")
-		return satori.User{ID: scriptMember(name), Name: name}
+		return satori.User{ID: s.scriptMember(name), Name: name}
 	}
 	return s.satoriUser(c)
 }
@@ -1256,17 +1267,17 @@ func (s *Server) greet(c caller, ch, id string, seq int64) {
 	}()
 }
 
-// DefaultPeople are a new channel's people when its maker names none (the user, 2026-11-13):
-// the logins of ir_web (this machine's window and ir among them, logged in), no Bot's; the
-// one that makes it is one too (setPeople).
-var DefaultPeople = []string{channel.AppMember(api.WebApp)}
+// defaultPeople are a new channel's people when its maker names none (the user, 2026-11-13):
+// this node's people ("<self>/*": this machine's window and ir among them, logged in), no Bot's;
+// the one that makes it is one too (setPeople).
+func (s *Server) defaultPeople() []string { return []string{ident.People(s.self)} }
 
 // setPeople makes people channel ch's, c with them (the host is one always). Not an app's login
 // (an agent's ir in a turn an app began): an app is among a channel's people only as one not a
 // guest names it (kumo, 2026-12-04: every app limited).
 func (s *Server) setPeople(c caller, ch string, people []string) error {
-	if len(people) > 0 && !slices.Contains(people, channel.Everyone) && c.App == gate.WebApp {
-		if me := memberOf(c); !slices.Contains(people, me) && !slices.Contains(people, channel.AppMember(c.App)) {
+	if len(people) > 0 && !slices.Contains(people, channel.Everyone) && c.App == s.self {
+		if me := s.memberOf(c); !slices.Contains(people, me) && !slices.Contains(people, s.appMember(c.App)) {
 			people = append(people, me)
 		}
 	}
@@ -1282,22 +1293,28 @@ func (s *Server) setPeople(c caller, ch string, people []string) error {
 }
 
 // setNewPeople makes the people of channel ch, just made by c, people; none named, the
-// DefaultPeople. An app makes no channel (kumo, 2026-12-04), nor is one of a channel an agent
+// defaultPeople. An app makes no channel (kumo, 2026-12-04), nor is one of a channel an agent
 // of its turn starts.
 func (s *Server) setNewPeople(c caller, ch string, people []string) error {
 	if len(people) == 0 {
-		people = slices.Clone(DefaultPeople)
+		people = s.defaultPeople()
 	}
 	return s.setPeople(c, ch, people)
 }
 
-// memberArg is the member r's path names: "self", the calling agent's own (docs/channels.md
-// "称呼").
-func memberArg(c caller, r *http.Request) string {
-	if m := r.PathValue("member"); m != "self" || c.session == "" {
-		return m
+// memberArg is the member r's path names, written whole (parseID: 422 bad_id, answered, for one
+// that is not; docs/node.md "身份"): "self", the calling agent's own (docs/channels.md "称呼").
+func (s *Server) memberArg(w http.ResponseWriter, c caller, r *http.Request) (string, bool) {
+	m := r.PathValue("member")
+	if m == "self" && c.session != "" {
+		return ident.AgentOf(s.self, c.session), true
 	}
-	return store.AgentMember(c.session)
+	m, err := s.parseID(m)
+	if err != nil {
+		s.error(w, err)
+		return "", false
+	}
+	return m, true
 }
 
 func (s *Server) memberPatch(w http.ResponseWriter, r *http.Request) {
@@ -1319,7 +1336,10 @@ func (s *Server) memberPatch(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &p) {
 		return
 	}
-	member := memberArg(c, r)
+	member, ok := s.memberArg(w, c, r)
+	if !ok {
+		return
+	}
 	// Its name in this channel: any member of the channel may change it, and an agent is not
 	// told of its own change again.
 	// A person or an app that renames it must have the right to use that session, not merely be
@@ -1327,7 +1347,7 @@ func (s *Server) memberPatch(w http.ResponseWriter, r *http.Request) {
 	if p.Nick != nil && c.session != "" {
 		defer s.toldNow(c.session, member, "nick")
 	} else if p.Nick != nil {
-		if id, ok := store.SessionOfMember(member); ok {
+		if id, ok := s.sessionOf(member); ok {
 			if err := s.usesAgent(c, ch, id); err != nil {
 				s.error(w, err)
 				return
@@ -1336,9 +1356,22 @@ func (s *Server) memberPatch(w http.ResponseWriter, r *http.Request) {
 	}
 	was, _ := s.memberRow(ch, member)
 	// A guest: an agent's nick and wake-up alone; the people stay as they are.
-	if _, agent := store.SessionOfMember(member); !s.nonGuest(c) && !agent {
+	if _, agent := s.sessionOf(member); !s.nonGuest(c) && !agent {
 		s.error(w, errGuest)
 		return
+	}
+	// Only non-guest people (local or linked) may change approvers; agents, guests and bots never.
+	if p.Approvers != nil {
+		if c.byAgent() || !s.nonGuestAt(c, ch) {
+			forbid(w, errors.New("only a non-guest person may change approvers"))
+			return
+		}
+		if was.Agent() {
+			if err := s.validateApprovers(ch, was.Member, *p.Approvers); err != nil {
+				s.memberFault(w, err)
+				return
+			}
+		}
 	}
 	if p.On != nil && was.Agent() {
 		if err := s.ring(ch, was.Member, *p.On); err != nil {
@@ -1346,7 +1379,7 @@ func (s *Server) memberPatch(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	now, err := s.ch.Change(ch, member, p.Nick, p.On)
+	now, err := s.ch.Change(ch, member, p.Nick, p.On, p.Approvers)
 	if err != nil {
 		s.memberFault(w, err)
 		return
@@ -1363,6 +1396,11 @@ func (s *Server) memberPatch(w http.ResponseWriter, r *http.Request) {
 		s.tellMembers(c, ch, fmt.Sprintf("@%s 唤醒：%s", shown, s.onWords(on)), channel.Event{Type: "wake", Member: now.Member, Nick: shown, On: on})
 		s.readsChanged(ch) // the channel's own agent: how far it has read depends on it
 		warn = s.loops(ch, now.Member)
+	}
+	if now.Agent() && was.ChannelMember.Approvers != now.ChannelMember.Approvers {
+		ap := now.Approvers()
+		shown := s.ch.ShownIn(ch, now.Session)
+		s.tellMembers(c, ch, fmt.Sprintf("@%s 审批：%s", shown, s.approverWords(ap)), channel.Event{Type: "approvers", Member: now.Member, Nick: shown, Approvers: ap})
 	}
 	s.membersChanged()
 	out, err := s.membersOf(c, ch)
@@ -1422,7 +1460,17 @@ func (s *Server) AgentAvatar(id string) string {
 	if err != nil || st.Face == "" {
 		return ""
 	}
-	return "/v1/internal/channels/" + id + "/avatar?v=" + st.Face
+	return agentFaceURL(id, st.Face)
+}
+
+// agentFaceURL is where the face of session id's agent is fetched here, at its version ("" none
+// said: asked anew each time).
+func agentFaceURL(id, version string) string {
+	p := "/v1/internal/channels/" + url.PathEscape(id) + "/avatar"
+	if version != "" {
+		p += "?v=" + url.QueryEscape(version)
+	}
+	return p
 }
 
 func (s *Server) avatarGet(w http.ResponseWriter, r *http.Request) {
@@ -1439,7 +1487,7 @@ func (s *Server) avatarGet(w http.ResponseWriter, r *http.Request) {
 	ch, st, err := s.seeingChannel(c, r.PathValue("id"))
 	if errors.Is(err, errNoSession) {
 		// An agent of a channel a guest enters: its face alone, not its session (guest.go).
-		if id := r.PathValue("id"); s.seesUser(c, store.AgentMember(id)) { // its whole id
+		if id := r.PathValue("id"); s.seesUser(c, ident.AgentOf(s.self, id)) { // its whole id
 			if x, e := s.ss.State(id); e == nil {
 				ch, st, err = id, x, nil
 			}
@@ -1539,7 +1587,7 @@ func (s *Server) viewing(c caller, ch string) func() {
 	if c.bare() {
 		return func() {}
 	}
-	me, name := memberOf(c), s.satoriUser(c).Name
+	me, name := s.memberOf(c), s.satoriUser(c).Name
 	change := func(by int) {
 		s.viewers.mu.Lock()
 		if s.viewers.of == nil {
@@ -1656,7 +1704,7 @@ func (s *Server) readPost(w http.ResponseWriter, r *http.Request) {
 		refuse(w, http.StatusBadRequest, "bad_request", "seq: the number of a message of the channel")
 		return
 	}
-	moved, err := s.st.SetChannelRead(ch, memberOf(c), s.satoriUser(c).Name, seq)
+	moved, err := s.st.SetChannelRead(ch, s.memberOf(c), s.satoriUser(c).Name, seq)
 	if err != nil {
 		s.fault(w, err)
 		return
@@ -1665,7 +1713,7 @@ func (s *Server) readPost(w http.ResponseWriter, r *http.Request) {
 		s.readsChanged(ch)
 		s.unreadSoon() // its other devices (unread.go)
 	}
-	s.readTo(ch, readerOf(c), seq, seq >= s.ch.End(ch)) // what named it up to there (ats.go)
+	s.readTo(ch, s.readerOf(c), seq, seq >= s.ch.End(ch)) // what named it up to there (ats.go)
 	reply(w, http.StatusOK, s.readsOf(ch))
 }
 
@@ -1685,7 +1733,10 @@ func (s *Server) memberRemove(w http.ResponseWriter, r *http.Request) {
 		s.error(w, err)
 		return
 	}
-	member := memberArg(c, r)
+	member, ok := s.memberArg(w, c, r)
+	if !ok {
+		return
+	}
 	// An agent of the channel takes an agent out as a person does, itself too (kumo, 2026-12-04:
 	// its ir was refused, and one done with its work stayed till a person pressed 移出). It
 	// archives only a session it started itself; the people it never changes.
@@ -1693,14 +1744,14 @@ func (s *Server) memberRemove(w http.ResponseWriter, r *http.Request) {
 		forbid(w, errors.New("an agent's ir changes the members of a channel its agent is in"))
 		return
 	}
-	if id, _ := store.SessionOfMember(member); c.byAgent() && r.URL.Query().Get("archive") == "1" {
+	if id, _ := s.sessionOf(member); c.byAgent() && r.URL.Query().Get("archive") == "1" {
 		if sp := s.spawnedOf(id); c.session == "" || sp == nil || sp.By != c.session {
 			forbid(w, errors.New("an agent's ir archives only a session it started itself; without archive the member is only taken out"))
 			return
 		}
 	}
 	// Agents alone: the people are set whole (PUT …/people), which keeps whoever sets them in.
-	if _, ok := store.SessionOfMember(member); !ok {
+	if _, ok := s.sessionOf(member); !ok {
 		refuse(w, http.StatusBadRequest, "bad_request", "member: an agent (agent:<session>); the people are set with PUT …/people")
 		return
 	}
@@ -1709,7 +1760,13 @@ func (s *Server) memberRemove(w http.ResponseWriter, r *http.Request) {
 	// archived first, so the list never has it out of the channel and not yet archived (shown in
 	// its folder a moment, then gone).
 	if r.URL.Query().Get("archive") == "1" {
-		id, _ := store.SessionOfMember(member)
+		id, _ := s.sessionOf(member)
+		// One not started for this channel (brought in from elsewhere: by an ir, or another
+		// Iridium's own agent putting itself in) is only taken out (docs/channels.md "移出").
+		if sp := s.spawnedOf(id); sp == nil || sp.Channel != ch {
+			forbid(w, errors.New("an agent not started for this channel is only taken out, never archived from it"))
+			return
+		}
 		if err := s.usesAgent(c, ch, id); err != nil {
 			s.error(w, err)
 			return
@@ -1730,7 +1787,7 @@ func (s *Server) memberRemove(w http.ResponseWriter, r *http.Request) {
 		s.memberFault(w, err)
 		return
 	}
-	if id, _ := store.SessionOfMember(member); id != "" {
+	if id, _ := s.sessionOf(member); id != "" {
 		s.farLeft(r.Context(), id)
 	}
 	if r.URL.Query().Get("archive") == "1" && was.Agent() {
@@ -1745,7 +1802,7 @@ func (s *Server) memberRemove(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	refresh := []string{ch}
-	if id, ok := store.SessionOfMember(member); ok {
+	if id, ok := s.sessionOf(member); ok {
 		refresh = append(refresh, id)
 	}
 	s.m.Refresh(refresh)
@@ -1798,7 +1855,7 @@ func (s *Server) sendChannel(ctx context.Context, c caller, from, ch string, req
 		u.Name = tag
 	}
 	return s.relay.Post(ctx, relay.Post{Channel: ch, Text: req.Text, Given: text, Images: images, Files: s.files.Refs(ch, req.Attachments),
-		ID: req.ID, Quote: req.Quote, From: from, User: u, Member: readerOf(c), Session: c.session, By: c.ID(),
+		ID: req.ID, Quote: req.Quote, From: from, User: u, Member: s.readerOf(c), Session: c.session, By: c.ID(),
 		Origin: s.originFor(c, c.session), Device: s.deviceOfCaller(c), May: func(t string) error { return s.wakeCheck(c, ch, t) }})
 }
 
@@ -1847,13 +1904,13 @@ func (s *Server) goOn(w http.ResponseWriter, r *http.Request) {
 // EditGiven changes message seq of channel ch where it waits in the queues of the agents it
 // was given to (satori.Backend; relay.EditGiven), as c may.
 func (b satoriBackend) EditGiven(c satori.Caller, ch string, seq int64, old string, text *string) (int, error) {
-	return b.s.relay.EditGiven(ch, seq, old, text, func(t string) error { return b.s.wakeCheck(callerAs(c), ch, t) })
+	return b.s.relay.EditGiven(ch, seq, old, text, func(t string) error { return b.s.wakeCheck(b.s.callerAs(c), ch, t) })
 }
 
 // Unqueue takes back a command said in channel ch while it waits in its agent's queue
 // (satori.Channels; relay.Unqueue), as c may.
 func (b satoriBackend) Unqueue(c satori.Caller, ch, input string) (bool, error) {
-	to, err := b.s.relay.Unqueue(ch, input, func(t string) error { return b.s.wakeCheck(callerAs(c), ch, t) })
+	to, err := b.s.relay.Unqueue(ch, input, func(t string) error { return b.s.wakeCheck(b.s.callerAs(c), ch, t) })
 	return to != "", err
 }
 
@@ -1938,7 +1995,7 @@ func (s *Server) archivedOf(ch string) []api.ChannelMember {
 			continue
 		}
 		member := strings.TrimPrefix(k, archivedKey(ch, ""))
-		id, ok := store.SessionOfMember(member)
+		id, ok := s.sessionOf(member)
 		if !ok || s.ch.In(ch, id) {
 			continue
 		}
@@ -1978,9 +2035,12 @@ func (s *Server) memberRestore(w http.ResponseWriter, r *http.Request) {
 		forbid(w, errors.New("an agent's ir may not change a channel's members"))
 		return
 	}
-	member := r.PathValue("member")
+	member, ok := s.memberArg(w, c, r)
+	if !ok {
+		return
+	}
 	var a archivedMember
-	id, ok := store.SessionOfMember(member)
+	id, ok := s.sessionOf(member)
 	if v := s.st.Kept(archivedKey(ch, member)); !ok || v == "" || json.Unmarshal([]byte(v), &a) != nil {
 		refuse(w, http.StatusUnprocessableEntity, "no_such_member", "not an agent this channel archived")
 		return
@@ -2028,5 +2088,5 @@ func (s *Server) memberRestore(w http.ResponseWriter, r *http.Request) {
 // id="agent:<session>" name/> (its name there), which calls whoever says it (an agent's plain
 // "@name" calls no one; docs/inputs.md "@").
 func (s *Server) callWords(ch, session string) string {
-	return satori.String([]satori.Element{satori.Tag("at", []string{"id", store.AgentMember(session), "name", s.ch.ShownIn(ch, session)})})
+	return satori.String([]satori.Element{satori.Tag("at", []string{"id", ident.AgentOf(s.self, session), "name", s.ch.ShownIn(ch, session)})})
 }

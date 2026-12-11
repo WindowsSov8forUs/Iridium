@@ -40,9 +40,8 @@ const thoughtMax = 160
 // saying is what an agent is at in its turn.
 type saying struct {
 	// turn: the turn it is of (session.Notice.Turn); ch: the channel its words are written in
-	// (routeOf), "" not known yet or none; there: another Iridium's channel its words are said
-	// in instead (remote.go), none of them written here.
-	turn, ch, there string
+	// (routeOf), "" not known yet or none.
+	turn, ch string
 	// seq: the message being written, 0 none; text, what there is of it; told, when it was
 	// last told; due, a noticeWritten is on its way.
 	seq  int64
@@ -104,8 +103,8 @@ func (r *Relay) turnOf(id, turn, origin string) *saying {
 
 // where is the channel what id's agent writes in its turn is written in (routeOf); "" none.
 func (r *Relay) where(id string, st *saying) string {
-	if st.ch == "" && st.there == "" && r.log != nil {
-		st.ch, st.there = r.routeOf(id, st.turn)
+	if st.ch == "" && r.log != nil {
+		st.ch = r.routeOf(id, st.turn)
 	}
 	return st.ch
 }
@@ -364,9 +363,6 @@ func (r *Relay) say(id string, st *saying, text, origin string) {
 	var m channel.Message
 	switch {
 	case ch == "":
-		if st.there != "" {
-			r.sayThere(id, st.there, text)
-		}
 		st.seq, st.last = 0, text
 		st.text.Reset()
 		return

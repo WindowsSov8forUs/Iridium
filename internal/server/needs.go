@@ -28,9 +28,10 @@ type needs struct {
 	mu  sync.Mutex
 	all map[string]*need
 	// more: the needs kept elsewhere (needs_more.go: sessions' asks), carried with these.
-	more func() []api.Need
-	pub  sync.Mutex // one publish at a time: the last one set carries the latest
-	pmu  sync.Mutex
+	more        func() []api.Need
+	escalatedAt func() int64
+	pub         sync.Mutex // one publish at a time: the last one set carries the latest
+	pmu         sync.Mutex
 	// poking: a publish poke started runs; again: poked meanwhile, run once more.
 	poking, again bool
 }
@@ -101,6 +102,9 @@ func (cs *needs) everything() api.Needs {
 	if cs.more != nil {
 		out.Pending = append(out.Pending, cs.more()...)
 		slices.SortStableFunc(out.Pending, func(a, b api.Need) int { return int(a.CreatedAt - b.CreatedAt) })
+	}
+	if cs.escalatedAt != nil {
+		out.EscalatedAt = cs.escalatedAt()
 	}
 	return out
 }

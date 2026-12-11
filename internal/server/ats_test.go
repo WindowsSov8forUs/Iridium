@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/kumoSleeping/iridium/internal/api"
+	"github.com/kumoSleeping/iridium/internal/ident"
 	"github.com/kumoSleeping/iridium/internal/satori"
 )
 
@@ -57,7 +58,7 @@ func TestChannelAts(t *testing.T) {
 	first := l.agentOf(ch)
 	l.nameIn(ch, bot.App.ID) // an app's logins are where it is named
 	every := onFrom("*")
-	l.want(200, "web", "PATCH", "/v1/internal/channels/"+ch+"/members/agent:"+first, api.MemberPatch{On: &every}, nil)
+	l.want(200, "web", "PATCH", "/v1/internal/channels/"+ch+"/members/"+ident.AgentOf(l.s.self, first), api.MemberPatch{On: &every}, nil)
 	ats := func(as string) api.ChannelAt {
 		t.Helper()
 		var out api.ChannelAts
@@ -110,7 +111,7 @@ func TestChannelAts(t *testing.T) {
 
 	// By name: hers, not the author's. The agent named too: words naming a person alone are hers,
 	// and wake no agent.
-	code, r := l.send("web", ch, api.Send{Text: `<at id="agent:` + first + `"/> ping @ann, here`})
+	code, r := l.send("web", ch, api.Send{Text: `<at id="` + ident.AgentOf(l.s.self, first) + `"/> ping @ann, here`})
 	if code != 200 || r.Seq == 0 {
 		t.Fatalf("send: %d %+v", code, r)
 	}
@@ -120,7 +121,7 @@ func TestChannelAts(t *testing.T) {
 	told := false
 	for deadline := time.Now().Add(10 * time.Second); !told && time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
 		for q := r.Seq + 1; q <= l.s.ch.End(ch); q++ {
-			if m, ok := l.s.ch.Get(ch, q); ok && m.Author == "agent:"+first && m.D.Final {
+			if m, ok := l.s.ch.Get(ch, q); ok && m.Author == ident.AgentOf(l.s.self, first) && m.D.Final {
 				told = true
 			}
 		}
@@ -225,12 +226,12 @@ func TestAgentSpeaksWhereItIs(t *testing.T) {
 	}
 	var got satori.Message
 	l.wantSat(200, as, "message.get", map[string]any{"channel_id": ch, "message_id": sent[0].ID}, &got)
-	if got.User == nil || got.User.ID != "agent:"+other {
+	if got.User == nil || got.User.ID != ident.AgentOf(l.s.self, other) {
 		t.Fatalf("in the log as: %+v", got.User)
 	}
 	l.waitSaid("web", ch, fmt.Sprintf("ok: #%s: <at name=\"claude\"/> a letter", sent[0].ID))
 	// Done there, it takes itself out, and is outside again.
-	l.want(200, as, "DELETE", "/v1/internal/channels/"+ch+"/members/agent:"+other, nil, nil)
+	l.want(200, as, "DELETE", "/v1/internal/channels/"+ch+"/members/"+ident.AgentOf(l.s.self, other), nil, nil)
 	if code := l.sat(as, "message.create", map[string]any{"channel_id": ch, "content": "again"}, &raw); code != 403 {
 		t.Fatalf("out of it again: %d %s", code, raw)
 	}

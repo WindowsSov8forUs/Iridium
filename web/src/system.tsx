@@ -142,13 +142,13 @@ export function UpdateItem({ manages, shown }: { manages: boolean; shown: boolea
   );
 }
 
-/** A beta, built from main on each push: v0.2.123-beta+g1a2b3c4. */
-export const isBeta = (v?: string) => !!v && /^v?\d+\.\d+\.\d+-beta\+g[0-9a-f]{7,40}$/.test(v);
+/** A beta, built from main on each push: b.1a2b3c4. */
+export const isBeta = (v?: string) => !!v && /^b\.[0-9a-f]{7,40}$/.test(v);
 
 /** Beta 更新 (kumo, 2026-12-09): a switch in the server's settings (config update.beta), off at
  *  first. On, every look for an update (this row's, the home's badge, the desktop app's) takes
- *  betas (v0.2.123-beta+g1a2b3c4) too, and the daemon installs a new one by itself once no one is
- *  at work; off, stable releases alone, nothing by itself, a beta downloaded dropped, a beta running
+ *  betas (b.1a2b3c4) too, the newest by publish time, and the daemon installs a new beta by itself
+ *  once no one is at work; off, stable releases alone, nothing by itself, a beta downloaded dropped, a beta running
  *  offered the next release. Turned, the daemon looks again, and the update row follows. Where
  *  there is a source; always while this Iridium runs a beta, so it can be turned off. */
 export function BetaSwitch() {
@@ -167,6 +167,31 @@ export function BetaSwitch() {
   return (
     <Field label={t("settings.beta")}>
       <Switch on={!!s.beta} disabled={busy} onChange={set} label={t("settings.beta")} />
+    </Field>
+  );
+}
+
+/** 跟随升级 (kumo, 2026-12-11): on another Iridium's page (its Link's, or its app's), a switch in
+ *  this one's settings (config update.follow, one Iridium at most), off at first: on, the daemon
+ *  installs by itself the release that Iridium runs as it changes, from this one's own update
+ *  source, Beta 更新 off too (docs/link.md "跟随升级"). Turned on here, it is off for the one followed
+ *  before. Where there is a source. */
+export function FollowSwitch({ app }: { app: string }) {
+  const qc = useQueryClient();
+  const s = useSettings().data;
+  const u = useUpdate().data;
+  const [busy, setBusy] = useState(false);
+  if (!s || !u?.source) return null;
+  const set = (on: boolean) => {
+    setBusy(true);
+    void api.putSettings({ follow: on ? app : "" }).then(
+      (got) => (setBusy(false), qc.setQueryData(["settings"], got)),
+      (e) => (setBusy(false), toast(t("settings.follow"), { error: true, description: errText(e) })),
+    );
+  };
+  return (
+    <Field label={t("settings.follow")}>
+      <Switch on={s.follow === app} disabled={busy} onChange={set} label={t("settings.follow")} />
     </Field>
   );
 }

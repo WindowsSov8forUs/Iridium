@@ -16,11 +16,12 @@ import (
 
 // Option ids of an ask's card.
 const (
-	OptionAllow   = "allow"
-	OptionDeny    = "deny"
-	OptionAlways  = "always"
-	OptionApprove = "approve"
-	OptionReject  = "reject"
+	OptionAllow    = "allow"
+	OptionDeny     = "deny"
+	OptionAlways   = "always"
+	OptionEscalate = "escalate"
+	OptionApprove  = "approve"
+	OptionReject   = "reject"
 )
 
 // AskCardID names an ask's card: "ask:<session>:<request id>".

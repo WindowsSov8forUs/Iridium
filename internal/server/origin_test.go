@@ -90,7 +90,7 @@ func (r *restartRig) up() (*live, func()) {
 	return l, func() { cancel(); <-done; srv.Close(); m.Close() }
 }
 
-// asWeb is method path (/v1/…) by login of ir_web on l: the status, the answer into out.
+// asWeb is method path (/v1/…) by login of this node on l: the status, the answer into out.
 func asWeb(l *live, login, method, path string, body, out any) int {
 	l.t.Helper()
 	var rd io.Reader
@@ -101,7 +101,7 @@ func asWeb(l *live, login, method, path string, body, out any) int {
 	req, _ := http.NewRequest(method, l.base+path, rd)
 	req.Header.Set("Authorization", "Bearer "+l.s.webToken)
 	req.Header.Set(HeaderLogin, login)
-	req.Header.Set(satori.HeaderPlatform, gate.WebApp)
+	req.Header.Set(satori.HeaderPlatform, l.s.self)
 	resp, err := l.web.Do(req)
 	if err != nil {
 		l.t.Fatal(err)
@@ -131,7 +131,7 @@ func TestOriginAcrossRestarts(t *testing.T) {
 			agent = m.Session
 		}
 	}
-	l.want(200, "socket", "PUT", "/v1/internal/channels/"+a+"/people", api.People{People: []string{"ir_web/*", "local/local"}}, nil)
+	l.want(200, "socket", "PUT", "/v1/internal/channels/"+a+"/people", api.People{People: []string{l.s.self + "/*"}}, nil)
 	kumo := l.addPanel("kumo")
 	info, err := l.s.gate().CreateWebLogin("guest")
 	if err != nil {
@@ -273,9 +273,9 @@ func TestJoinedInputNeverRaisesATurn(t *testing.T) {
 	t.Parallel()
 	w := newAccessWorld(t)
 	l, s := w.l, w.l.s
-	guest := gate.Identity{App: gate.WebApp, Login: w.guest, Name: "guest"}
-	kumo := gate.Identity{App: gate.WebApp, Login: w.kumo, Name: "kumo"}
-	other := gate.Identity{App: gate.WebApp, Login: w.l.addGuest("other"), Name: "other"}
+	guest := s.webWho(w.guest, "guest")
+	kumo := s.webWho(w.kumo, "kumo")
+	other := s.webWho(w.l.addGuest("other"), "other")
 	n := 0
 	give := func(id string, o gate.Identity) string {
 		n++

@@ -11,7 +11,6 @@ import (
 
 	"github.com/kumoSleeping/iridium/internal/access"
 	"github.com/kumoSleeping/iridium/internal/api"
-	"github.com/kumoSleeping/iridium/internal/channel"
 	"github.com/kumoSleeping/iridium/internal/gate"
 	"github.com/kumoSleeping/iridium/internal/satori"
 	"github.com/kumoSleeping/iridium/internal/webapp"
@@ -44,7 +43,7 @@ func TestAppLimited(t *testing.T) {
 	if list := l.sessions(app.Token); len(list) != 0 {
 		t.Fatalf("everyone's channel: %+v", list)
 	}
-	l.want(200, "web", "PUT", "/v1/internal/channels/"+inA+"/people", api.People{People: []string{channel.AppMember(app.App.ID), "local/local"}}, nil)
+	l.want(200, "web", "PUT", "/v1/internal/channels/"+inA+"/people", api.People{People: []string{l.s.appMember(app.App.ID)}}, nil)
 	if list := l.sessions(app.Token); len(list) != 1 || list[0].ID != inA {
 		t.Fatalf("the channel that names it: %+v", list)
 	}
@@ -106,7 +105,7 @@ func TestAppLimited(t *testing.T) {
 	if !l.s.seenBy(u1, st(inA)) || !l.s.seenBy(u2, st(inA)) {
 		t.Fatal("the app named: its logins")
 	}
-	l.want(200, "web", "PUT", "/v1/internal/channels/"+inB+"/people", api.People{People: []string{channel.PersonMember(app.App.ID, "u1"), "local/local"}}, nil)
+	l.want(200, "web", "PUT", "/v1/internal/channels/"+inB+"/people", api.People{People: []string{l.s.loginID(app.App.ID, "u1")}}, nil)
 	if !l.s.seenBy(u1, st(inB)) || l.s.seenBy(u2, st(inB)) || l.s.seenBy(c, st(inB)) {
 		t.Fatal("one login named: that one alone")
 	}
@@ -118,7 +117,7 @@ func TestAppLimited(t *testing.T) {
 	}
 }
 
-// A guest login of ir_web (none is made yet but by an invite that says nothing of it) enters only its
+// A guest login of this node (none is made yet but by an invite that says nothing of it) enters only its
 // channels and manages nothing; one not a guest, as every login there before 2026-11-30 is, sees
 // and does all.
 func TestGuestAndNonGuestLogins(t *testing.T) {
@@ -139,8 +138,8 @@ func TestGuestAndNonGuestLogins(t *testing.T) {
 		t.Fatal(err)
 	}
 	l.s.guestChanged(info.ID)
-	guest := caller{Identity: gate.Identity{App: gate.WebApp, Login: info.ID, Name: "guest"}}
-	nonGuest := caller{Identity: gate.Identity{App: gate.WebApp, Login: l.addPanel("kumo"), Name: "kumo"}}
+	guest := caller{Identity: l.s.webWho(info.ID, "guest")}
+	nonGuest := caller{Identity: l.s.webWho(l.addPanel("kumo"), "kumo")}
 	tok := l.s.webToken
 	all := l.sessions("socket")
 	if got := l.s.filterSessions(guest, all); len(got) != 1 || got[0].ID != inA {
@@ -155,7 +154,7 @@ func TestGuestAndNonGuestLogins(t *testing.T) {
 	if code := l.asLogin(tok, info.ID, "GET", "/v1/internal/sessions/"+inA, nil, nil); code != 200 {
 		t.Fatalf("its channel: %d", code)
 	}
-	if sb := (satoriBackend{l.s}); !sb.Sees(satori.Caller{App: gate.WebApp, Login: info.ID, Self: guest}, inA) || sb.Sees(satori.Caller{App: gate.WebApp, Login: info.ID, Self: guest}, inB) {
+	if sb := (satoriBackend{l.s}); !sb.Sees(satori.Caller{App: l.s.self, Login: info.ID, Self: guest}, inA) || sb.Sees(satori.Caller{App: l.s.self, Login: info.ID, Self: guest}, inB) {
 		t.Fatal("Satori's channels")
 	}
 	var me api.Me
@@ -190,7 +189,7 @@ func TestGuestAndNonGuestLogins(t *testing.T) {
 		t.Error("a login not a guest does not get the whole list")
 	}
 	for _, lg := range as.Logins {
-		if lg.App == gate.WebApp && lg.Guest != (lg.ID == info.ID) {
+		if lg.App == l.s.self && lg.Guest != (lg.ID == info.ID) {
 			t.Errorf("%s, a guest: %v", lg.Name, lg.Guest)
 		}
 	}
@@ -210,7 +209,7 @@ func TestInviteGuest(t *testing.T) {
 		}
 		j.Endpoint = info
 		l.s.joined(j)
-		return l.s.nonGuest(caller{Identity: gate.Identity{App: gate.WebApp, Login: info.ID}})
+		return l.s.nonGuest(caller{Identity: l.s.webWho(info.ID, "")})
 	}
 	if _, err := l.s.makeInvite("pad", inviteSlot{}); err != nil {
 		t.Fatal(err)
@@ -240,7 +239,7 @@ func TestInviteGuest(t *testing.T) {
 func TestJoinedOrigin(t *testing.T) {
 	t.Parallel()
 	l := start(t)
-	l.s.noteOrigin(caller{Identity: gate.Identity{App: gate.WebApp, Login: "pad0000000000000", Name: "pad"}}, "S1", "")
+	l.s.noteOrigin(caller{Identity: l.s.webWho("pad0000000000000", "pad")}, "S1", "")
 	if o := l.s.joinedOrigin("S1", localIdentity); o.Login != "pad0000000000000" {
 		t.Errorf("joining S1's turn: %+v", o)
 	}
@@ -249,7 +248,7 @@ func TestJoinedOrigin(t *testing.T) {
 	}
 }
 
-// What was open to any login of ir_web, now its own or a non-guest's: another login's passkey
+// What was open to any login of this node, now its own or a non-guest's: another login's passkey
 // link, another's GitHub unbound, another's GitHub token in a turn (the machine's own login, none
 // bound, as before for every turn).
 func TestNonGuestOnly(t *testing.T) {
@@ -276,11 +275,11 @@ func TestNonGuestOnly(t *testing.T) {
 		t.Fatal(err)
 	}
 	l.s.guestChanged(info.ID)
-	guest := gate.Identity{App: gate.WebApp, Login: info.ID, Name: "guest"}
+	guest := l.s.webWho(info.ID, "guest")
 	kumo := l.addPanel("kumo")
-	nonGuest := gate.Identity{App: gate.WebApp, Login: kumo, Name: "kumo"}
+	nonGuest := l.s.webWho(kumo, "kumo")
 	web := l.s.webToken
-	pk := func(login string) string { return "/v1/internal/apps/ir_web/logins/" + login + "/passkeys" }
+	pk := func(login string) string { return "/v1/internal/apps/" + l.s.self + "/logins/" + login + "/passkeys" }
 
 	// A passkey bound: by the login itself, guest or not; never for another. A link issued
 	// for a login: by one not a guest.

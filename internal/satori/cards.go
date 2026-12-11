@@ -11,6 +11,7 @@ import (
 
 	"github.com/kumoSleeping/iridium/internal/api"
 	"github.com/kumoSleeping/iridium/internal/channel"
+	"github.com/kumoSleeping/iridium/internal/ident"
 	"github.com/kumoSleeping/iridium/internal/session"
 )
 
@@ -168,6 +169,8 @@ func (s *Service) press(ctx context.Context, c Caller, id, words string) error {
 		}
 		s.words[card][g] = words
 		delete(s.picks[card], g)
+	case opt == session.OptionEscalate && cd.Kind == "permission":
+		ans = &api.CardAnswer{Card: card, Option: session.OptionEscalate, Message: words}
 	default:
 		k := slices.IndexFunc(cd.Options, func(o api.CardOption) bool { return o.ID == opt })
 		if k < 0 {
@@ -199,10 +202,13 @@ func (s *Service) press(ctx context.Context, c Caller, id, words string) error {
 		if err := s.b.Answer(ctx, c, *ans); err != nil {
 			return err
 		}
+		if ans.Option == session.OptionEscalate {
+			return nil
+		}
 		s.forget(card)
 		s.noteAnswer(st.ID, cd, c, *ans)
 	}
-	s.pressed(st.ID, Event{Type: "interaction/button", Button: &Button{ID: id}, User: &User{ID: c.Login, Name: c.LoginName}})
+	s.pressed(st.ID, Event{Type: "interaction/button", Button: &Button{ID: id}, User: s.callerUser(c)})
 	return nil
 }
 
@@ -241,7 +247,7 @@ func (s *Service) pressAttached(ctx context.Context, c Caller, rest string) erro
 		return err
 	}
 	if app != "" {
-		ev := Event{Type: "interaction/button", Timestamp: time.Now().UnixMilli(), Button: &Button{ID: id}, User: &User{ID: c.Login, Name: c.LoginName},
+		ev := Event{Type: "interaction/button", Timestamp: time.Now().UnixMilli(), Button: &Button{ID: id}, User: s.callerUser(c),
 			Channel: s.channelMasked(st.Session), Guild: s.guildOf(st.Session)}
 		s.out.add(entry{at: time.Now(), session: st.ID, ev: ev, app: app, login: "*"})
 	}
@@ -307,9 +313,12 @@ func (s *Service) AnswerAs(ctx context.Context, c Caller, ans api.CardAnswer) er
 	if err := s.b.Answer(ctx, c, ans); err != nil {
 		return err
 	}
+	if ans.Option == session.OptionEscalate {
+		return nil
+	}
 	s.forget(ans.Card)
 	s.noteAnswer(st.ID, cd, c, ans)
-	s.pressed(st.ID, Event{Type: "interaction/button", Button: &Button{ID: ans.Card}, User: &User{ID: c.Login, Name: c.LoginName}})
+	s.pressed(st.ID, Event{Type: "interaction/button", Button: &Button{ID: ans.Card}, User: s.callerUser(c)})
 	return nil
 }
 
@@ -419,16 +428,23 @@ func (s *Service) serveInternal(w http.ResponseWriter, r *http.Request, name str
 
 // noteAnswer keeps how ask card cd (nil: not known) of session id was answered, by c, on its
 // message in each channel it was told in, and tells the pages there (kumo, 2026-11-27: each
-// ask in the conversation says who answered it, and how).
+// ask in the conversation says who answered it, and how). When an agent approver answers, its own
+// member ID and @nick are recorded instead of the human login of its turn.
 func (s *Service) noteAnswer(id string, cd *api.Card, c Caller, a api.CardAnswer) {
-	if s.log == nil || c.Login == "" {
+	if s.log == nil || (c.Login == "" && c.AgentSession == "") {
 		return
 	}
-	ans := channel.Answer{By: c.Login, Name: c.LoginName, Option: a.Option, Label: answerLabel(cd, a), At: time.Now().UnixMilli()}
+	now := time.Now().UnixMilli()
+	label := answerLabel(cd, a)
 	for _, ch := range s.askChannels(id) {
 		l, ok := s.log.ByRef(ch, a.Card)
 		if !ok {
 			continue
+		}
+		ans := channel.Answer{By: c.Login, Name: c.LoginName, Option: a.Option, Label: label, At: now}
+		if c.AgentSession != "" {
+			ans.By = ident.AgentOf(s.node(), c.AgentSession)
+			ans.Name = "@" + s.log.ShownIn(ch, c.AgentSession)
 		}
 		m, ok := s.log.Revise(ch, l.Seq, nil, func(d *channel.Data) { x := ans; d.Answer = &x })
 		if !ok {

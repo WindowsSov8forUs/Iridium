@@ -52,7 +52,7 @@ func (o *Options) newer(ctx context.Context, ex *executor.Executor, r wire.Hello
 	// release took the whole app back with it (v0.2.53 installed, v0.2.52 over it a minute after);
 	// joined to several, the newest leads. An older one is spoken to as it is (wire.Protocol). A
 	// beta here follows a newer release; none is followed to a beta (kumo, 2026-12-09).
-	if !o.prog().Update || !version.Tagged() || !version.IsRelease(r.Version) || !update.Newer(r.Version, version.Version) {
+	if !o.prog().Update || !version.Tagged() || !version.IsRelease(r.Version) || !update.Newer(r.Version, update.StableFloor(version.Version, version.Base)) {
 		return
 	}
 	offered.Lock()

@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"github.com/kumoSleeping/iridium/internal/api"
-	"github.com/kumoSleeping/iridium/internal/gate"
 )
 
 // A face asked for under its own version (the state "faces") is kept for good; under none or
@@ -90,7 +89,7 @@ func TestFacesKeptForGood(t *testing.T) {
 	}
 
 	// A guest given no channel sees none of the faces.
-	u1 := caller{Identity: gate.Identity{App: gate.WebApp, Login: l.addGuest("u1")}}
+	u1 := caller{Identity: l.s.webWho(l.addGuest("u1"), "")}
 	if got := string(l.s.streamFilter(u1)(facesKey, l.s.hub.Get(facesKey))); got != "{}" {
 		t.Errorf("a login that sees nothing: %s", got)
 	}

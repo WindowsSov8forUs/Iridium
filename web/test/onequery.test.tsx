@@ -13,9 +13,11 @@ import { cardAhead, cardQ, prefetchEdit } from "../src/chat/channel/gate";
 import { agentRow } from "../src/chat/channel/lib";
 import { useRoles } from "../src/roles";
 
+// This Iridium's node (Me.node).
+
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
-const LOCAL_ME = { id: "o1", name: "kumo", app: "ir_web", login: "o1", local: true, public: false, usedToday: 0 };
+const LOCAL_ME = { id: "home/o1", name: "kumo", app: "home", node: "home", login: "o1", local: true, public: false, usedToday: 0 };
 const roles: Role[] = [{ id: "r1", name: "Tester", agent: "claude" }];
 
 beforeEach(() => {
@@ -55,18 +57,20 @@ test("编辑资料 asked ahead fills the roles under the key its role menu reads
 
 test("a card is one query: a node's member's is neither read nor asked ahead here", async () => {
   const asked = vi.spyOn(api, "memberCard").mockResolvedValue({ name: "x" } as Profile);
-  const apps = [{ id: "far", type: "iridium" }];
-  expect(cardQ("far/alice", apps).enabled).toBe(false);
-  expect(cardQ("agent:s1", apps).enabled).toBe(true);
-  cardAhead(queryClient, "far/alice", apps);
-  cardAhead(queryClient, "agent:s1", apps);
+  // "far/…" is another node's, by its ID alone.
+  expect(cardQ("far/alice").enabled).toBe(false);
+  expect(cardQ("far/agent:k1").enabled).toBe(false);
+  expect(cardQ("home/agent:s1").enabled).toBe(true);
+  cardAhead(queryClient, "far/alice");
+  cardAhead(queryClient, "far/agent:k1");
+  cardAhead(queryClient, "home/agent:s1");
   await flush();
-  expect(asked.mock.calls.map((c) => c[0])).toEqual(["agent:s1"]);
-  expect(queryClient.getQueryData(cardQ("agent:s1").queryKey)).toEqual({ name: "x" });
+  expect(asked.mock.calls.map((c) => c[0])).toEqual(["home/agent:s1"]);
+  expect(queryClient.getQueryData(cardQ("home/agent:s1").queryKey)).toEqual({ name: "x" });
 });
 
 test("an agent elsewhere that waits there has one light, the page's and the members' list's", () => {
-  const m: ChannelMember = { member: "agent:s1", session: "s1", agent: "claude", nick: "a", status: "elsewhere" };
+  const m: ChannelMember = { member: "home/agent:s1", session: "s1", agent: "claude", nick: "a", status: "elsewhere" };
   const live = { id: "s1", agent: "claude", status: "elsewhere", needs: "permission" } as unknown as SessionState;
   const row = { id: "s1", agent: "claude", status: "elsewhere", needs: "permission" } as unknown as Session;
   // The page's header: seeded from the members, its live state; the members' list: the member row.

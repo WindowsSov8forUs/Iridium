@@ -11,7 +11,7 @@ import { QueryClientProvider } from "@tanstack/react-query";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
-import { api, queryClient, speakAs } from "../src/api/client";
+import { api, queryClient, knowMe } from "../src/api/client";
 import type { SessionState } from "../src/api/types.gen";
 import type { Sent } from "../src/chats";
 import type { AgentRow } from "../src/chat/channel/lib";
@@ -21,16 +21,16 @@ import { setCarried } from "../src/store";
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 const S = { id: "c1", agent: "claude", cwd: "/w", status: "idle", hosted: true, live: true, updatedAt: 1, title: "c", workspace: 1, channel: true, messages: [] } as unknown as SessionState;
-const row = (nick: string, session: string): AgentRow => ({ session, member: `agent:${session}`, agent: "claude", nick, call: nick, name: "Claude", status: "idle", on: [] });
+const row = (nick: string, session: string): AgentRow => ({ session, member: `home/agent:${session}`, agent: "claude", nick, call: nick, name: "Claude", status: "idle", on: [] });
 const NICKS = [row("Ann", "s1"), row("Mio", "s2")];
 
 beforeEach(() => {
-  speakAs("ir_web", "k1");
+  knowMe({ id: "home/k1", app: "home", login: "k1" });
   vi.spyOn(api, "workspaces").mockResolvedValue([]);
   vi.spyOn(api, "favorites").mockResolvedValue({ channels: [] });
   vi.spyOn(api, "settings").mockResolvedValue({} as never);
   vi.spyOn(globalThis, "fetch").mockImplementation(async () => new Response("{}", { status: 404 }));
-  queryClient.setQueryData(["me"], { id: "me", app: "ir_web", login: "me", local: true });
+  queryClient.setQueryData(["me"], { id: "me", app: "home", login: "me", local: true });
   setCarried("list", []);
   localStorage.clear();
 });

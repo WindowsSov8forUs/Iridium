@@ -1,12 +1,18 @@
 // A channel's people as its members' list and the new session's page edit them
-// (docs/channels.md), pure for tests: member strings ("*" everyone, "<app>/*" all of an app's
-// logins, "<app>/<login>").
+// (docs/channels.md), pure for tests: member strings, by ID (docs/node.md "身份"): "*" everyone,
+// "<app>/*" all of an app's logins, "<app>/<login>" one, app what its logins' IDs begin with
+// (who.ts appPrefix: a node "<node>", its people's; a bot "<node>/<app>").
 import type { ChannelMembers } from "../../api/types.gen";
 import { who } from "../../who";
 
 export const EVERYONE = "*";
 export const appAll = (app: string) => `${app}/*`;
 export const loginOf = (app: string, login: string) => `${app}/${login}`;
+/** p names app's logins (one, or all): its app's part is app ("<node>/kumo" is the node's, not
+ *  "<node>/<bot>/x"). */
+const ofApp = (p: string, app: string) => p.startsWith(`${app}/`) && !p.slice(app.length + 1).includes("/");
+/** The app a login's or an app's all's entry is of, as its IDs begin (who.ts appPrefix): what is before its last "/". */
+const appPart = (p: string) => p.slice(0, Math.max(0, p.lastIndexOf("/")));
 
 /** Whether the people are everyone: none named, or "*" among them. */
 export const everyone = (people: string[]) => !people.length || people.includes(EVERYONE);
@@ -25,15 +31,14 @@ export const hasLogin = (people: string[], app: string, login: string, apart: Ap
 /** Whether all of app's logins are among people. */
 export const hasApp = (people: string[], app: string) => everyone(people) || people.includes(appAll(app));
 
-/** How many people these are, as the members' key counts them: each of logins among them once (an
- *  app's all: its logins; everyone: all of logins); an entry that names none of logins (the host,
- *  an app with no login) is one. */
+/** How many people these are, as the members' key counts them: each of logins (app: as its IDs
+ *  begin, who.ts appPrefix) among them once (an app's all: its logins; everyone: all of logins); an entry that names
+ *  none of logins (the host, an app with no login) is one. */
 export function peopleCount(people: string[], logins: { app: string; id: string }[]): number {
   const named = logins.filter((l) => hasLogin(people, l.app, l.id)).length;
   if (everyone(people)) return named;
   const other = people.filter((p) => {
-    const i = p.indexOf("/");
-    const app = p.slice(0, i), login = p.slice(i + 1);
+    const app = appPart(p), login = p.slice(app.length + 1);
     return !logins.some((l) => l.app === app && (login === "*" || l.id === login));
   });
   return named + other.length;
@@ -41,7 +46,7 @@ export function peopleCount(people: string[], logins: { app: string; id: string 
 
 /** people with me kept among them (unless everyone is, or me's app's all are). */
 export function keepMe(people: string[], me?: string): string[] {
-  if (!me || everyone(people) || people.includes(me) || people.includes(appAll(me.slice(0, me.indexOf("/"))))) return people;
+  if (!me || everyone(people) || people.includes(me) || people.includes(appAll(appPart(me)))) return people;
   return [...people, me];
 }
 
@@ -49,7 +54,7 @@ export function keepMe(people: string[], me?: string): string[] {
  *  the app's stay but me. */
 export function setApp(people: string[], app: string, on: boolean, me?: string, apart: Apart = none): string[] {
   // On, the names of those apart stay: its all does not bring them in.
-  const rest = people.filter((p) => p !== EVERYONE && p !== appAll(app) && (!p.startsWith(`${app}/`) || (on && apart(p))));
+  const rest = people.filter((p) => p !== EVERYONE && p !== appAll(app) && (!ofApp(p, app) || (on && apart(p))));
   return keepMe(on ? [...rest, appAll(app)] : rest, me);
 }
 
@@ -73,7 +78,7 @@ function gathered(people: string[], apps: string[], loginsOf: (app: string) => s
   // Those apart are never gathered into an all: their names stay as they are.
   for (const a of apps) {
     const ls = loginsOf(a).filter((l) => !apart(loginOf(a, l)));
-    if (ls.length && !out.includes(appAll(a)) && ls.every((l) => out.includes(loginOf(a, l)))) out = [...out.filter((p) => !p.startsWith(`${a}/`) || apart(p)), appAll(a)];
+    if (ls.length && !out.includes(appAll(a)) && ls.every((l) => out.includes(loginOf(a, l)))) out = [...out.filter((p) => !ofApp(p, a) || apart(p)), appAll(a)];
   }
   return apps.length && apps.every((a) => out.includes(appAll(a))) && !out.some(apart) ? [EVERYONE] : out;
 }

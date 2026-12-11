@@ -33,7 +33,7 @@ func (c *clock) Advance(d time.Duration) {
 	c.mu.Unlock()
 }
 
-// harness runs ir_web in front of the core, in front of an app that echoes the caller's identity.
+// harness runs the web layer in front of the core, in front of an app that echoes the caller's identity.
 type harness struct {
 	t         *testing.T
 	probe     string // the token of a check under way (Config.Probe)
@@ -115,7 +115,7 @@ func newHarness(t *testing.T, origin string) *harness {
 	return h
 }
 
-// open starts (again) the core and ir_web over the same files.
+// open starts (again) the core and the web layer over the same files.
 func (h *harness) open(origin string) {
 	h.t.Helper()
 	if h.w != nil {
@@ -134,6 +134,7 @@ func (h *harness) open(origin string) {
 	h.store, h.coreStore = store, coreStore
 	log := slog.New(slog.NewTextHandler(h.logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
 	g, err := gate.New(gate.Config{
+		Self:           testSelf,
 		Store:          coreStore,
 		Logger:         log,
 		Now:            h.clock.Now,
@@ -183,16 +184,16 @@ func (h *harness) open(origin string) {
 			return
 		}
 		w.Header().Set("Cache-Control", "public, max-age=60")
-		json.NewEncoder(w).Encode(appReply{id, r.Method, id.Host(), id.Web(), id.ID()})
+		json.NewEncoder(w).Encode(appReply{id, r.Method, id.Host(), id.Web(), id.Endpoint()})
 	}))
 }
 
-// chain is ir_web in front of the core in front of api, as the server has it: the core takes
-// ir_web's TOKEN with the login it names (the server's withLogin); paths not the core's are the
+// chain is the web layer in front of the core in front of api, as the server has it: the core takes
+// the web layer's TOKEN with the login it names (the server's withLogin); paths not the core's are the
 // page's files, which say "public".
 func (h *harness) chain(api http.Handler) http.Handler {
 	login := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if id, ok := gate.FromContext(r.Context()); ok && id.App == gate.WebApp {
+		if id, ok := gate.FromContext(r.Context()); ok && id.App == testSelf {
 			info, there := h.g.Seen(r.Header.Get(HeaderUser))
 			if !there {
 				http.Error(w, "no such login", http.StatusForbidden)
@@ -210,7 +211,7 @@ func (h *harness) chain(api http.Handler) http.Handler {
 	return h.w.Handler(h.g.Wrap(login), files)
 }
 
-// access is what `ir apps` lists of both: the core's apps and logins, ir_web's invites.
+// access is what `ir apps` lists of both: the core's apps and logins, the web layer's invites.
 func (h *harness) access() struct {
 	Endpoints []gate.EndpointInfo
 	Invites   []InviteInfo
@@ -1034,7 +1035,7 @@ func TestSafeNext(t *testing.T) {
 
 func TestOriginConfig(t *testing.T) {
 	cs, _ := gate.OpenJSONStore(filepath.Join(t.TempDir(), "gate.json"))
-	core, err := gate.New(gate.Config{Store: cs})
+	core, err := gate.New(gate.Config{Self: testSelf, Store: cs})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1062,7 +1063,7 @@ func TestOriginConfig(t *testing.T) {
 }
 
 // Names are unique within their scope: an app may share a login's name. A bare name finds the app
-// first; "ir_web/名字" the login. The host goes by its ID and its names, and is never removed.
+// first; "<node>/名字" the login. The host goes by its ID and its names, and is never removed.
 func TestNameScopes(t *testing.T) {
 	h := newHarness(t, testOrigin)
 	wantStatus(t, h.join(&authenticator{t: t, origin: testOrigin}, h.setupToken(), ptr("mac")), http.StatusOK)
@@ -1075,14 +1076,14 @@ func TestNameScopes(t *testing.T) {
 	if e, ok := h.g.Find("mac"); !ok || e.ID != app.ID {
 		t.Errorf("a bare name: %+v", e)
 	}
-	if e, ok := h.g.Find("ir_web/MAC"); !ok || e.ID != login.ID || !e.Identity().Web() {
-		t.Errorf("ir_web/name: %+v", e)
+	if e, ok := h.g.Find(testSelf + "/MAC"); !ok || e.ID != login.ID || !h.g.IdentityOf(e).Web() {
+		t.Errorf("<node>/name: %+v", e)
 	}
-	if e, ok := h.g.Find("ir_web/" + login.ID); !ok || e.ID != login.ID {
-		t.Errorf("ir_web/ID: %+v", e)
+	if e, ok := h.g.Find(testSelf + "/" + login.ID); !ok || e.ID != login.ID {
+		t.Errorf("<node>/ID: %+v", e)
 	}
 	for _, ref := range []string{"local", "host", "HOST", "主机", "本机"} {
-		if e, ok := h.g.Find(ref); !ok || !e.Host() || e.Identity() != gate.HostIdentity {
+		if e, ok := h.g.Find(ref); !ok || !e.Host() || h.g.IdentityOf(e) != h.g.Host() {
 			t.Errorf("%s: %+v", ref, e)
 		}
 		if err := h.revoke(ref); err != gate.ErrLocal {
@@ -1093,13 +1094,13 @@ func TestNameScopes(t *testing.T) {
 		t.Errorf("a single letter: %v", err)
 	}
 	// The last login with a passkey stays; the app goes.
-	if err := h.revoke("ir_web/mac"); err != ErrLastPasskey {
+	if err := h.revoke(testSelf + "/mac"); err != ErrLastPasskey {
 		t.Errorf("the last login: %v", err)
 	}
 	if err := h.revoke("mac"); err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := h.g.Find("ir_web/mac"); !ok {
+	if _, ok := h.g.Find(testSelf + "/mac"); !ok {
 		t.Error("the login went with the app")
 	}
 }
@@ -1154,3 +1155,6 @@ func TestLocalModeOwnAddress(t *testing.T) {
 		}
 	}
 }
+
+// testSelf is the node ID of the gates the tests make (gate.Config.Self).
+const testSelf = "selfselfselfself"

@@ -13,7 +13,7 @@ import { t, useLang } from "../i18n";
 import { useListRow } from "../store";
 import { IconKey, ServerFace } from "../ui";
 import { Face as ChannelFace, MemberFace } from "./channel/face";
-import { who } from "../who";
+import { loginID, who } from "../who";
 import type { FileRef } from "../api/types.gen";
 import { ForwardCard, ForwardHead, type FwdAt } from "./forwardcard";
 import { forwardCount, type Fwd, type FwdMsg } from "./forward";
@@ -58,7 +58,7 @@ function ForwardMsg({ m, open, at }: { m: FwdMsg; open: (f: Fwd) => void; at?: F
   const d = useApps().data;
   const size = useChatFace();
   // Who said it (who.ts): an agent's, this Iridium's by its session, another's by its id alone.
-  const w = who(m.user, d?.apps);
+  const w = who(m.user);
   const agent = w.kind === "agent";
   const session = agent && !w.node ? w.session : undefined;
   const listed = useListRow(session);
@@ -74,8 +74,7 @@ function ForwardMsg({ m, open, at }: { m: FwdMsg; open: (f: Fwd) => void; at?: F
   // A person's: its face and its bubble, its files' names in its words.
   // A person's (one with no id among them, as forwards before wrote it), not Iridium's or a command's.
   if (!agent && w.kind !== "script" && !(m.user && w.kind === "system")) {
-    const i = m.user.indexOf("/");
-    const login = d?.logins.find((l) => (i < 0 ? l.id === m.user : l.app === m.user.slice(0, i) && l.id === m.user.slice(i + 1)));
+    const login = d?.logins.find((l) => loginID(l, d.apps) === m.user);
     return (
       <Run>
         <YouBubble text={m.text} who={{ kind: "you", name: m.who || login?.name || "?", avatar: login?.avatar, device: "none" }} left>

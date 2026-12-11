@@ -4,7 +4,9 @@ import { expect, test } from "vitest";
 import { msgOf } from "../src/chat/channel/lib";
 import { fromSatori } from "../src/chat/refs";
 
+// This Iridium's node (Me.node): its agents "home/agent:<session>".
+
 test("an <at> at a paragraph's start and in a sentence is kept", () => {
-  const m = msgOf({ id: "8458", content: 'ask her directly.\n\n<at name="Nova"/> Could you?\n\nAnd 「<at id="agent:s1" name="A&amp;B"/>」 <at type="all"/> too.', user: { id: "agent:r", name: "Rin" }, created_at: 1, _data: {} } as never)!;
+  const m = msgOf({ id: "8458", content: 'ask her directly.\n\n<at name="Nova"/> Could you?\n\nAnd 「<at id="home/agent:s1" name="A&amp;B"/>」 <at type="all"/> too.', user: { id: "home/agent:r", name: "Rin" }, created_at: 1, _data: {} } as never)!;
   expect(fromSatori(m.text)).toBe("ask her directly.\n\n@Nova Could you?\n\nAnd 「@A&B」 @全体成员 too.");
 });

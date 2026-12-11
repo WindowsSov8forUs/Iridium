@@ -17,10 +17,9 @@ import (
 
 	"github.com/kumoSleeping/iridium/internal/api"
 	"github.com/kumoSleeping/iridium/internal/channel"
-	"github.com/kumoSleeping/iridium/internal/gate"
+	"github.com/kumoSleeping/iridium/internal/ident"
 	"github.com/kumoSleeping/iridium/internal/satori"
 	"github.com/kumoSleeping/iridium/internal/session"
-	"github.com/kumoSleeping/iridium/internal/store"
 	"github.com/kumoSleeping/iridium/internal/testagent"
 )
 
@@ -60,7 +59,7 @@ func (l *live) said(as, id string) []string {
 		}
 		if d.Kind == "event" {
 			who = "event:" + strings.TrimPrefix(who, "-") // an event, by whom
-		} else if id, ok := strings.CutPrefix(who, "agent:"); ok {
+		} else if id, ok := l.s.sessionOf(who); ok {
 			// Its name in the channel, else its own, else as the page shows one with none.
 			who = "@" + l.s.ch.Shown(id)
 			if m.Member != nil && m.Member.Nick != "" {
@@ -125,8 +124,8 @@ func TestChannelOfSeveral(t *testing.T) {
 	// 仅自己; never all of the panel's, which 唤醒 has no row for).
 	var ms api.ChannelMembers
 	l.want(200, "web", "GET", "/v1/internal/channels/"+ch+"/members", nil, &ms)
-	if len(ms.Members) != 2 || ms.Members[0].Member != "ir_web/*" || first == ch || ms.Members[1].Session != first ||
-		channel.EncodeTriggers(ms.Members[1].On) != `[{"message":{"from":["`+ms.Me+`"]}}]` || !strings.HasPrefix(ms.Me, "ir_web/") || !ms.Joined {
+	if len(ms.Members) != 2 || ms.Members[0].Member != l.s.self+"/*" || first == ch || ms.Members[1].Session != first ||
+		channel.EncodeTriggers(ms.Members[1].On) != `[{"message":{"from":["`+ms.Me+`"]}}]` || !strings.HasPrefix(ms.Me, l.s.self+"/") || !ms.Joined {
 		t.Fatalf("default members: %+v", ms)
 	}
 
@@ -247,7 +246,7 @@ func TestChannelOfSeveral(t *testing.T) {
 		t.Fatalf("the second agent's record: %+v", p.Blocks)
 	}
 	got := p.Blocks[0].Text
-	for _, want := range []string{`<channel id="` + ch + `">`, `<member name="claude2" id="agent:` + second + `"/>`, `<member name="claude" id="agent:` + first + `"/>`,
+	for _, want := range []string{`<channel id="` + ch + `">`, `<member name="claude2" id="` + ident.AgentOf(l.s.self, second) + `"/>`, `<member name="claude" id="` + ident.AgentOf(l.s.self, first) + `"/>`,
 		`<message id="1"><author name="` + meName + `"/>first</message>`, `<author name="claude"/>ok: #1: first</message>`, `>plain words</message>`,
 		fmt.Sprintf(`<message id="%d"><author name="`+meName+`"/>now <at name="claude2"/> look</message>`+"\n</channel>", r.Seq)} {
 		if !strings.Contains(got, want) {
@@ -279,7 +278,7 @@ func TestChannelOfSeveral(t *testing.T) {
 	// it was given; a person as they say, never back, and not an agent by hand.
 	var reads api.ChannelReads
 	l.want(200, "web", "GET", "/v1/internal/channels/"+ch+"/reads", nil, &reads)
-	if reads.End < r.Seq || len(reads.Readers) != 2 || reads.Readers[0].Member != "agent:"+first || reads.Readers[0].Seq < 1 || reads.Readers[0].Seq >= r.Seq ||
+	if reads.End < r.Seq || len(reads.Readers) != 2 || reads.Readers[0].Member != ident.AgentOf(l.s.self, first) || reads.Readers[0].Seq < 1 || reads.Readers[0].Seq >= r.Seq ||
 		reads.Readers[1].Nick != "claude2" || reads.Readers[1].Seq < r.Seq || reads.Readers[1].Name == "" {
 		t.Errorf("reads: %+v, the message named %d", reads, r.Seq)
 	}
@@ -289,21 +288,21 @@ func TestChannelOfSeveral(t *testing.T) {
 	l.want(200, "web", "POST", "/v1/internal/channels/"+ch+"/read", api.Read{Seq: 3}, &reads)
 	reads = api.ChannelReads{}
 	l.want(200, "web", "POST", "/v1/internal/channels/"+ch+"/read", api.Read{Seq: 1 << 40}, &reads)
-	if len(reads.Readers) != 3 || !slices.ContainsFunc(reads.Readers, func(r api.Reader) bool { return r.Member == "ir_web/"+l.s.meID() && r.Name == meName }) {
+	if len(reads.Readers) != 3 || !slices.ContainsFunc(reads.Readers, func(r api.Reader) bool { return r.Member == l.s.personID(l.s.meID()) && r.Name == meName }) {
 		t.Errorf("the owner among the readers: %+v", reads)
 	}
 	// The channel's first agent taking only what names it has read what it said, not what came
 	// after: the message to the second was not given to it.
 	at := []api.Trigger{}
-	l.want(200, "web", "PATCH", "/v1/internal/channels/"+ch+"/members/agent:"+first, api.MemberPatch{On: &at}, nil)
+	l.want(200, "web", "PATCH", "/v1/internal/channels/"+ch+"/members/"+ident.AgentOf(l.s.self, first), api.MemberPatch{On: &at}, nil)
 	l.want(200, "web", "GET", "/v1/internal/channels/"+ch+"/reads", nil, &reads)
 	for _, rd := range reads.Readers {
-		if rd.Member == "agent:"+first && (rd.Seq < 1 || rd.Seq >= r.Seq) {
+		if rd.Member == ident.AgentOf(l.s.self, first) && (rd.Seq < 1 || rd.Seq >= r.Seq) {
 			t.Errorf("the first agent taking @ only read to %d, the message to the second %d", rd.Seq, r.Seq)
 		}
 	}
 	every := onFrom("*")
-	l.want(200, "web", "PATCH", "/v1/internal/channels/"+ch+"/members/agent:"+first, api.MemberPatch{On: &every}, nil)
+	l.want(200, "web", "PATCH", "/v1/internal/channels/"+ch+"/members/"+ident.AgentOf(l.s.self, first), api.MemberPatch{On: &every}, nil)
 
 	// It speaks in the channel with ir: said there under its nick, given to whom it names
 	// (<at name>, kept as Satori's <at id>; docs/inputs.md "@").
@@ -311,7 +310,7 @@ func TestChannelOfSeveral(t *testing.T) {
 	l.wantSat(200, "agent-in:"+second, "message.create", map[string]any{"channel_id": ch, "content": `seen, <at name="claude"/> go on`}, &sent)
 	all := l.waitSaid("web", ch, "@claude ", `seen, <at name="claude"/> go on`, "ok: #")
 	if !slices.ContainsFunc(all, func(m string) bool {
-		return strings.Contains(m, ` @claude2 seen, <at id="agent:`+first+`" name="claude"/> go on`)
+		return strings.Contains(m, ` @claude2 seen, <at id="`+ident.AgentOf(l.s.self, first)+`" name="claude"/> go on`)
 	}) {
 		t.Errorf("what it sent is not said under its nick:\n%s", strings.Join(all, "\n"))
 	}
@@ -343,19 +342,19 @@ func TestChannelOfSeveral(t *testing.T) {
 	for _, m := range gm.Data {
 		inGuild[m.User.ID] = m
 	}
-	if m := inGuild["agent:"+second]; m.User.Name != "claude2" || m.Nick != "" || m.JoinedAt == 0 || !m.User.IsBot || inGuild["agent:"+first].User.Name != "claude" {
+	if m := inGuild[ident.AgentOf(l.s.self, second)]; m.User.Name != "claude2" || m.Nick != "" || m.JoinedAt == 0 || !m.User.IsBot || inGuild[ident.AgentOf(l.s.self, first)].User.Name != "claude" {
 		t.Errorf("the guild's members: %+v", gm.Data)
 	}
 	// Of the channel: its name there is its member's nick (docs/channels.md "称呼").
 	l.wantSat(200, "web", "guild.member.list", map[string]any{"_data": map[string]any{"channel_id": ch}}, &gm)
-	if len(gm.Data) < 2 || gm.Data[0].User.ID != "agent:"+first || gm.Data[1].User.ID != "agent:"+second || gm.Data[1].JoinedAt == 0 || gm.Data[1].Nick != "claude2" {
+	if len(gm.Data) < 2 || gm.Data[0].User.ID != ident.AgentOf(l.s.self, first) || gm.Data[1].User.ID != ident.AgentOf(l.s.self, second) || gm.Data[1].JoinedAt == 0 || gm.Data[1].Nick != "claude2" {
 		t.Errorf("the channel's members: %+v", gm.Data)
 	}
 	var one satori.GuildMember
-	if l.wantSat(200, "web", "guild.member.get", map[string]any{"guild_id": "loose", "user_id": "agent:" + second}, &one); one.User == nil || one.User.Name != "claude2" {
+	if l.wantSat(200, "web", "guild.member.get", map[string]any{"guild_id": "loose", "user_id": ident.AgentOf(l.s.self, second)}, &one); one.User == nil || one.User.Name != "claude2" {
 		t.Errorf("a member: %+v", one)
 	}
-	l.wantSat(422, "web", "guild.member.get", map[string]any{"guild_id": "loose", "user_id": "agent:nobody"}, nil)
+	l.wantSat(422, "web", "guild.member.get", map[string]any{"guild_id": "loose", "user_id": ident.AgentOf(l.s.self, "nobody")}, nil)
 	l.wantSat(400, "web", "guild.member.list", map[string]any{}, nil)
 
 	// Its record in outline: a turn a line, the channel's message by its words alone. Once its
@@ -441,7 +440,7 @@ func TestChannelOfSeveral(t *testing.T) {
 	}
 	// An agent leaves: the channel one agent's again; its session stays as it is.
 	ms = api.ChannelMembers{}
-	l.want(200, "web", "DELETE", "/v1/internal/channels/"+ch+"/members/agent:"+second, nil, &ms)
+	l.want(200, "web", "DELETE", "/v1/internal/channels/"+ch+"/members/"+ident.AgentOf(l.s.self, second), nil, &ms)
 	if len(ms.Members) != 2 {
 		t.Fatalf("after it left: %+v", ms)
 	}
@@ -450,7 +449,7 @@ func TestChannelOfSeveral(t *testing.T) {
 		t.Errorf("the session of the agent that left: %+v", st.Session)
 	}
 	// Out of it, it is no member to take out.
-	l.want(422, "web", "DELETE", "/v1/internal/channels/"+ch+"/members/agent:"+second, nil, nil)
+	l.want(422, "web", "DELETE", "/v1/internal/channels/"+ch+"/members/"+ident.AgentOf(l.s.self, second), nil, nil)
 	code, r = l.send("web", ch, api.Send{Text: "alone again"})
 	if code != 200 {
 		t.Fatalf("send alone: %d", code)
@@ -533,14 +532,14 @@ func TestChannelPeople(t *testing.T) {
 		}
 	}
 	every := onFrom("*")
-	l.want(200, "web", "PATCH", "/v1/internal/channels/"+ch+"/members/agent:"+first, api.MemberPatch{On: &every}, nil)
+	l.want(200, "web", "PATCH", "/v1/internal/channels/"+ch+"/members/"+ident.AgentOf(l.s.self, first), api.MemberPatch{On: &every}, nil)
 	_, br = l.send(bot, ch, api.Send{Text: "the bot again"})
 	l.waitSaid("web", ch, "@claude ", fmt.Sprintf("ok: #%d: the bot again", br.Seq))
 	// A person's place: where they said they read to, never back, never past the end.
 	var reads api.ChannelReads
 	person := func() api.Reader {
 		for _, r := range reads.Readers {
-			if !strings.HasPrefix(r.Member, "agent:") {
+			if !strings.HasPrefix(r.Member, l.s.self+"/agent:") {
 				return r
 			}
 		}
@@ -695,7 +694,7 @@ func TestChannelSendCheckAndRecv(t *testing.T) {
 	// A receive set: every person's words reach it though they name nobody; any member may
 	// change any agent's set, an agent another's too, and the channel says so.
 	all := onFrom("*")
-	l.want(200, "agent-in:"+guest, "PATCH", "/v1/internal/channels/"+ch+"/members/agent:"+guest, api.MemberPatch{On: &all}, &ms)
+	l.want(200, "agent-in:"+guest, "PATCH", "/v1/internal/channels/"+ch+"/members/"+ident.AgentOf(l.s.self, guest), api.MemberPatch{On: &all}, &ms)
 	of := func(ms api.ChannelMembers, id string) api.ChannelMember {
 		for _, m := range ms.Members {
 			if m.Session == id {
@@ -709,10 +708,10 @@ func TestChannelSendCheckAndRecv(t *testing.T) {
 	}
 	_, sr := l.send("web", ch, api.Send{Text: "to everyone"})
 	l.waitSaid("web", guest, fmt.Sprintf("ok: #%d: to everyone", sr.Seq))
-	l.want(422, "web", "PATCH", "/v1/internal/channels/"+ch+"/members/agent:"+guest, map[string]any{"on": onFrom("agent:" + guest)}, nil)
-	l.want(422, "web", "PATCH", "/v1/internal/channels/"+ch+"/members/agent:"+guest, map[string]any{"on": onFrom("nobody")}, nil)
+	l.want(422, "web", "PATCH", "/v1/internal/channels/"+ch+"/members/"+ident.AgentOf(l.s.self, guest), map[string]any{"on": onFrom(ident.AgentOf(l.s.self, guest))}, nil)
+	l.want(422, "web", "PATCH", "/v1/internal/channels/"+ch+"/members/"+ident.AgentOf(l.s.self, guest), map[string]any{"on": onFrom("nobody")}, nil)
 	var now api.ChannelMembers
-	l.want(200, "agent-in:"+first, "PATCH", "/v1/internal/channels/"+ch+"/members/agent:"+guest, map[string]any{"on": []api.Trigger{}}, &now)
+	l.want(200, "agent-in:"+first, "PATCH", "/v1/internal/channels/"+ch+"/members/"+ident.AgentOf(l.s.self, guest), map[string]any{"on": []api.Trigger{}}, &now)
 	if g := of(now, guest); g.Session == "" || len(g.On) != 0 {
 		t.Fatalf("recv set to at: %+v", ms.Members)
 	}
@@ -733,14 +732,14 @@ func TestChannelSendCheckAndRecv(t *testing.T) {
 	// Subscribed to an agent: its turn's last words reach it. Two subscribed to each other are
 	// refused as the second is set (subscribe.go ring); a command and an agent that wake each
 	// other stop at MaxHops (scripts_test.go).
-	l.want(200, "web", "PATCH", "/v1/internal/channels/"+ch+"/members/agent:"+guest, map[string]any{"on": onFrom("agent:" + first)}, nil)
+	l.want(200, "web", "PATCH", "/v1/internal/channels/"+ch+"/members/"+ident.AgentOf(l.s.self, guest), map[string]any{"on": onFrom(ident.AgentOf(l.s.self, first))}, nil)
 	_, sr = l.send("web", ch, api.Send{Text: "for the first"})
 	l.waitSaid("web", guest, fmt.Sprintf("ok: #%d: for the first", sr.Seq), " assistant ok: #")
 	var ring api.Error
-	if l.want(422, "web", "PATCH", "/v1/internal/channels/"+ch+"/members/agent:"+first, map[string]any{"on": onFrom("*", "agent:"+guest)}, &ring); ring.Code != "bad_on" {
+	if l.want(422, "web", "PATCH", "/v1/internal/channels/"+ch+"/members/"+ident.AgentOf(l.s.self, first), map[string]any{"on": onFrom("*", ident.AgentOf(l.s.self, guest))}, &ring); ring.Code != "bad_on" {
 		t.Errorf("two subscribed to each other: %+v", ring)
 	}
-	l.want(200, "web", "PATCH", "/v1/internal/channels/"+ch+"/members/agent:"+guest, map[string]any{"on": []api.Trigger{}}, nil)
+	l.want(200, "web", "PATCH", "/v1/internal/channels/"+ch+"/members/"+ident.AgentOf(l.s.self, guest), map[string]any{"on": []api.Trigger{}}, nil)
 
 	// An agent the channel's first agent started: the one that started it is told when the other
 	// was called and said nothing.
@@ -863,7 +862,7 @@ func TestChannelQuoteAndAll(t *testing.T) {
 	// The first is the turn in the channel made for it, the next the first in this one.
 	if len(fwds) < 3 || !strings.Contains(fwds[0], `<iridium:relay channel="`+other+`"`) || !strings.Contains(fwds[1], `<iridium:relay channel="`+ch+`"`) ||
 		strings.Contains(fwds[0]+fwds[1], "<members>") || strings.Contains(fwds[0]+fwds[1], "<todo>") ||
-		!strings.Contains(fwds[1], `<author id="`+l.s.meID()+`" name="`+meName+`"/>@claude2 tell me more</message></message>`) ||
+		!strings.Contains(fwds[1], `<author id="`+l.s.personID(l.s.meID())+`" name="`+meName+`"/>@claude2 tell me more</message></message>`) ||
 		again == "" || !strings.HasSuffix(again, `@全体Agent roll call</message></message>`) {
 		t.Errorf("forwards:\n%s", strings.Join(fwds, "\n"))
 	}
@@ -889,7 +888,7 @@ func TestChannelCallRunFiles(t *testing.T) {
 	ch := l.create(200, "web", api.NewSession{Agent: api.AgentClaude, Cwd: atHost(l.work), Text: "first"})
 	l.waitReply("web", ch, "ok: first")
 	first := l.agentOf(ch)
-	l.want(200, "web", "PATCH", "/v1/internal/channels/"+ch+"/members/agent:"+first, map[string]any{"on": []api.Trigger{}}, nil)
+	l.want(200, "web", "PATCH", "/v1/internal/channels/"+ch+"/members/"+ident.AgentOf(l.s.self, first), map[string]any{"on": []api.Trigger{}}, nil)
 	var ms api.ChannelMembers
 	l.want(200, "web", "POST", "/v1/internal/channels/"+ch+"/members", api.NewMember{Agent: api.AgentClaude, Nick: "fish"}, &ms)
 	fish := ms.Members[len(ms.Members)-1].Session
@@ -978,7 +977,7 @@ func TestMemberSeesItsChannel(t *testing.T) {
 	if away == "" || near == "" {
 		t.Fatalf("members: %+v", ms)
 	}
-	far := gate.Identity{App: gate.WebApp, Login: l.addGuest("far")}
+	far := l.s.webWho(l.addGuest("far"), "")
 	state := func(id string) api.Session {
 		st, err := l.s.m.State(id)
 		if err != nil {
@@ -1021,24 +1020,24 @@ func TestArchivedBack(t *testing.T) {
 	t.Parallel()
 	l, ch, second := two(t)
 	var ms api.ChannelMembers
-	l.want(200, "web", "PATCH", "/v1/internal/channels/"+ch+"/members/agent:"+second, map[string]any{"nick": "Kiri"}, nil)
+	l.want(200, "web", "PATCH", "/v1/internal/channels/"+ch+"/members/"+ident.AgentOf(l.s.self, second), map[string]any{"nick": "Kiri"}, nil)
 	l.want(200, "web", "GET", "/v1/internal/channels/"+ch+"/members", nil, &ms)
 	nick := ""
 	for _, m := range ms.Members {
-		if m.Member == "agent:"+second {
+		if m.Member == ident.AgentOf(l.s.self, second) {
 			nick = m.Nick
 		}
 	}
-	l.want(200, "web", "DELETE", "/v1/internal/channels/"+ch+"/members/agent:"+second+"?archive=1", nil, &ms)
+	l.want(200, "web", "DELETE", "/v1/internal/channels/"+ch+"/members/"+ident.AgentOf(l.s.self, second)+"?archive=1", nil, &ms)
 	if len(ms.Archived) != 1 || ms.Archived[0].Session != second || ms.Archived[0].Nick != nick || nick != "Kiri" {
 		t.Fatalf("archived: %+v (nick %q)", ms.Archived, nick)
 	}
-	l.want(403, "agent-in:"+l.agentOf(ch), "POST", "/v1/internal/channels/"+ch+"/archived/agent:"+second, nil, nil)
+	l.want(403, "agent-in:"+l.agentOf(ch), "POST", "/v1/internal/channels/"+ch+"/archived/"+ident.AgentOf(l.s.self, second), nil, nil)
 	ms = api.ChannelMembers{}
-	l.want(200, "web", "POST", "/v1/internal/channels/"+ch+"/archived/agent:"+second, nil, &ms)
+	l.want(200, "web", "POST", "/v1/internal/channels/"+ch+"/archived/"+ident.AgentOf(l.s.self, second), nil, &ms)
 	back := false
 	for _, m := range ms.Members {
-		back = back || (m.Member == "agent:"+second && m.Nick == nick)
+		back = back || (m.Member == ident.AgentOf(l.s.self, second) && m.Nick == nick)
 	}
 	if !back || len(ms.Archived) != 0 {
 		t.Fatalf("not back: %+v", ms)
@@ -1048,10 +1047,10 @@ func TestArchivedBack(t *testing.T) {
 		t.Errorf("still archived: %+v", st.Session)
 	}
 	// Once only.
-	l.want(422, "web", "POST", "/v1/internal/channels/"+ch+"/archived/agent:"+second, nil, nil)
+	l.want(422, "web", "POST", "/v1/internal/channels/"+ch+"/archived/"+ident.AgentOf(l.s.self, second), nil, nil)
 	// Out again without archiving: not in the 归档.
 	ms = api.ChannelMembers{}
-	l.want(200, "web", "DELETE", "/v1/internal/channels/"+ch+"/members/agent:"+second, nil, &ms)
+	l.want(200, "web", "DELETE", "/v1/internal/channels/"+ch+"/members/"+ident.AgentOf(l.s.self, second), nil, &ms)
 	if len(ms.Archived) != 0 {
 		t.Fatalf("listed without being archived: %+v", ms.Archived)
 	}
@@ -1138,7 +1137,7 @@ func TestNoNameTillChosen(t *testing.T) {
 	if err := l.s.st.SetColor(b.Session, "red"); err != nil {
 		t.Fatal(err)
 	}
-	words := `<at id="agent:` + a.Session + `"/> hello`
+	words := `<at id="` + ident.AgentOf(l.s.self, a.Session) + `"/> hello`
 	if code, _ := l.send("web", ch, api.Send{Text: words}); code != 200 {
 		t.Fatalf("send: %d", code)
 	}
@@ -1146,7 +1145,7 @@ func TestNoNameTillChosen(t *testing.T) {
 	given := l.givenWith(a.Session, "hello")
 	if !strings.Contains(given, "<iridium>\n<todo>choose your name and colour: ir api PATCH internal/self name=<name> color=<colour>\n(a name as anime characters have") ||
 		!strings.Contains(given, "; colour one of orange, yellow, green, blue, purple)</todo>") ||
-		!strings.Contains(given, "<todo>name this channel: ") || !strings.Contains(given, `" id="agent:`+b.Session+`"/>`) {
+		!strings.Contains(given, "<todo>name this channel: ") || !strings.Contains(given, `" id="`+ident.AgentOf(l.s.self, b.Session)+`"/>`) {
 		t.Errorf("given: %s", given)
 	}
 	// It chooses one; the other may have it too: in this channel it is rin-2, told so once.
@@ -1166,7 +1165,7 @@ func TestNoNameTillChosen(t *testing.T) {
 			if e.Type == "rename" {
 				t.Errorf("a first name told as a rename: %s", m.Text)
 			}
-			if e.Type == "join" && (e.Member == store.AgentMember(a.Session) && e.Nick == "Rin" || e.Member == store.AgentMember(b.Session) && e.Nick == "rin-2") {
+			if e.Type == "join" && (e.Member == ident.AgentOf(l.s.self, a.Session) && e.Nick == "Rin" || e.Member == ident.AgentOf(l.s.self, b.Session) && e.Nick == "rin-2") {
 				joins++
 			}
 		}
@@ -1174,7 +1173,7 @@ func TestNoNameTillChosen(t *testing.T) {
 	if joins != 2 {
 		t.Errorf("the join lines name them by %d of 2 names", joins)
 	}
-	if code, _ := l.send("web", ch, api.Send{Text: `<at id="agent:` + b.Session + `"/> and you`}); code != 200 {
+	if code, _ := l.send("web", ch, api.Send{Text: `<at id="` + ident.AgentOf(l.s.self, b.Session) + `"/> and you`}); code != 200 {
 		t.Fatalf("send: %d", code)
 	}
 	l.waitSaid("web", b.Session, "and you")
@@ -1206,7 +1205,7 @@ func TestNoNameTillChosen(t *testing.T) {
 	if to, cmd, ok := l.s.relay.Command(ch, "@"+name+" /compact", true); to != b.Session || cmd != "/compact" || !ok {
 		t.Errorf("a command by its name: %q %q %v", to, cmd, ok)
 	}
-	if to, _, _ := l.s.relay.Command(ch, `<at id="agent:`+a.Session+`"/> /compact`, true); to != a.Session {
+	if to, _, _ := l.s.relay.Command(ch, `<at id="`+ident.AgentOf(l.s.self, a.Session)+`"/> /compact`, true); to != a.Session {
 		t.Errorf("a command by its id: %q", to)
 	}
 }

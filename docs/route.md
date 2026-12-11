@@ -123,8 +123,8 @@ SendAs(ctx, id, want, text string, call session.Call, steer bool, images ...agen
 ### agent 的 `ir` 去叫起它的 Iridium
 
 ```go
-// internal/sessions：B 在 Sub 之后发一个 Hello，说它收什么；A 也发，说它给什么。老的一方不看
-type Hello struct { Methods []string; Version string; Takes, Gives []string }
+// internal/sessions：B 在 Sub 之后发一个 Hello，说它收什么；A 也发，说它给什么。Wire 低于 WireNow 的当版本过旧（ErrPeerOld）
+type Hello struct { Node string; Methods []string; Takes, Gives []string; Wire int }
 const TakesIr = "ir"
 type Peer interface { …; Ir() string; Greeted(h Hello) }
 type Remote struct { …; Takes []string }

@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"net"
 	"net/http"
 	"net/url"
 	"strings"
@@ -32,12 +31,7 @@ var localWindowAsk = func(ctx context.Context) (api.LocalWindow, error) {
 	if err != nil {
 		return lw, err
 	}
-	sock := cfg.SocketPath()
-	hc := &http.Client{Timeout: 5 * time.Second, Transport: &http.Transport{
-		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-			return (&net.Dialer{}).DialContext(ctx, "unix", sock)
-		},
-	}}
+	hc := socketClient(cfg.SocketPath(), 5*time.Second)
 	req, _ := http.NewRequestWithContext(ctx, http.MethodPost, "http://ir/v1/internal/public/local", nil)
 	res, err := hc.Do(req)
 	if err != nil {

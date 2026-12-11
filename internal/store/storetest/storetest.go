@@ -39,6 +39,11 @@ func made() ([]byte, error) {
 			err = e
 			return
 		}
+		// No node ID: each database Seeded makes is a node of its own (made as it opens).
+		if e := st.Keep(store.NodeKey, ""); e != nil {
+			err = e
+			return
+		}
 		if e := st.Close(); e != nil {
 			err = e
 			return
@@ -66,6 +71,23 @@ func Seeded(t testing.TB, path string) string {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(path, b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+// SeededAs is Seeded with node for its node ID (store.NodeKey): a test that writes IDs whole
+// ("<node>/agent:<session>") by a node it names.
+func SeededAs(t testing.TB, path, node string) string {
+	t.Helper()
+	st, err := store.Open(Seeded(t, path))
+	if err == nil {
+		err = st.Keep(store.NodeKey, node)
+		if e := st.Close(); err == nil {
+			err = e
+		}
+	}
+	if err != nil {
 		t.Fatal(err)
 	}
 	return path

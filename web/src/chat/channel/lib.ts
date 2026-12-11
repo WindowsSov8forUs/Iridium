@@ -8,7 +8,7 @@ import { type Agent, type ChannelMember, type Device, type FileRef, type Queued 
 import { blockOf } from "../../satori";
 import { seeMath } from "../mathload";
 import { onOf, recvOf } from "./scripts";
-import { who } from "../../who";
+import { agentID, appPrefix, isAgent, loginID, selfNode, who } from "../../who";
 import { agentName, lampOf } from "../../ui";
 import { nodeOf } from "../../node";
 
@@ -48,24 +48,25 @@ export type Work = { steps: number; running: boolean; tool?: string; at?: number
  *  join, leave (nick), rename (from, nick), on (nick, on: its subscriptions now), recv (before
  *  2026-11-23: nick, recv: its receive set; before 2026-11-17 "all" or "at"), script (name, what: add, remove, enabled, disabled or the fields changed;
  *  from: its old name), people (added, removed: member
- *  strings; everyone), undelivered (seq, nick), stopped (seq), silent (seq, nick: called for it,
+ *  strings; everyone), undelivered (seq, nick; reason "peer_old" or "here_old": its Iridium and this
+ *  one refused each other as of their versions), stopped (seq), silent (seq, nick: called for it,
  *  it said nothing in the channel; reason: why, its turn ending in an error), profile (a card
  *  changed: member's, by nick, or the channel's own with no member; what: the fields, "name",
  *  "nick", "persona", "avatar"; older lines "intro", "background" too, not drawn). by: who did it, by
  *  name, in lines before 0.2.118 alone (the host's as Iridium, however it was kept: 主机 before
  *  2026-11-15); now the message's author. */
-export type ChEvent = { type: string; member?: string; nick?: string; name?: string; from?: string; recv?: string[] | string; on?: Trigger[]; added?: string[]; removed?: string[]; everyone?: boolean; seq?: number; count?: number; reason?: string; by?: string; what?: string[] };
+export type ChEvent = { type: string; member?: string; nick?: string; name?: string; from?: string; recv?: string[] | string; on?: Trigger[]; approvers?: string[]; added?: string[]; removed?: string[]; everyone?: boolean; seq?: number; count?: number; reason?: string; by?: string; what?: string[] };
 
 /** A piece of an event's line: words, an agent by its nick, who did it (by name), people by their
  *  member strings, a receive set (named as the page names its entries). */
-export type EventPart = string | { nick: string } | { by: string } | { people: string[] } | { recv: string[] } | { on: Trigger[] };
+export type EventPart = string | { nick: string } | { by: string } | { people: string[] } | { recv: string[] } | { on: Trigger[] } | { approvers: string[] };
 
 /** What a script's line says, by what was done to it (ChEvent what; renamed: from is set). */
 export type ScriptDone = "add" | "remove" | "enabled" | "disabled" | "changed" | "renamed";
 
 /** The line's words by event (i18n: channel.event.*), their slots in braces: {nick} {from}
  *  {recv} {people} {seq} {reason} {by} {script} {old}; reasons: the server's usual reasons (余额不足…) in them. */
-export type EventWords = Record<"join" | "leave" | "rename" | "recv" | "on" | "wake" | "everyone" | "added" | "removed" | "undelivered" | "stopped" | "silent" | "silentWhy" | "silentStopped" | "by" | "sep", string> & {
+export type EventWords = Record<"join" | "leave" | "rename" | "recv" | "on" | "wake" | "approvers" | "everyone" | "added" | "removed" | "undelivered" | "undeliveredPeerOld" | "undeliveredHereOld" | "stopped" | "silent" | "silentWhy" | "silentStopped" | "by" | "sep", string> & {
   /** One joined, said with who brought it in ({by}). */
   joinBy?: string;
   /** A script added, removed, turned on or off, changed, renamed: each with who did it in its words. */
@@ -103,6 +104,8 @@ export function eventParts(e: ChEvent, w: EventWords, by?: string): EventPart[] 
             return { recv: recvOf(e.recv) };
           case "{on}":
             return { on: onOf(e.on) };
+          case "{approvers}":
+            return { approvers: e.approvers ?? [] };
           case "{script}":
             return e.name ?? "";
           case "{old}":
@@ -133,9 +136,13 @@ export function eventParts(e: ChEvent, w: EventWords, by?: string): EventPart[] 
     case "recv":
     case "on":
     case "wake":
-    case "undelivered":
+    case "approvers":
     case "stopped":
       out = fill(w[e.type]);
+      break;
+    case "undelivered":
+      // Why where its Iridium and this one refused each other as of their versions.
+      out = fill(e.reason === "peer_old" ? w.undeliveredPeerOld : e.reason === "here_old" ? w.undeliveredHereOld : w.undelivered);
       break;
     case "silent":
       out = fill(e.reason === "stopped" ? w.silentStopped : e.reason ? w.silentWhy : w.silent);
@@ -183,13 +190,11 @@ function scriptDone(e: ChEvent): ScriptDone {
   return "changed";
 }
 
-/** A person's entry by name: an app's all its name, a login its own; not known, as written. */
-export function personName(member: string, apps: { id: string; name: string }[], logins: { app: string; id: string; name: string }[]): string {
-  const i = member.indexOf("/");
-  const app = member.slice(0, i), login = member.slice(i + 1);
-  if (i < 0) return member;
-  if (login === "*") return apps.find((a) => a.id === app)?.name ?? member;
-  return logins.find((l) => l.app === app && l.id === login)?.name ?? member;
+/** A person's entry by name, by its ID (who.ts): an app's all ("<node>/*", "<node>/<app>/*") its
+ *  name, a login its own; not known, as written. apps, logins: as the apps list has them. */
+export function personName(member: string, apps: { id: string; name: string; type?: string; web?: boolean; host?: boolean }[], logins: { app: string; id: string; name: string }[]): string {
+  if (member.endsWith("/*")) return apps.find((a) => `${appPrefix(a)}/*` === member)?.name ?? member;
+  return logins.find((l) => loginID(l, apps) === member)?.name ?? member;
 }
 
 /** What an agent did before it said a message (docs/channels.md "活动"): its tool calls counted,
@@ -227,8 +232,6 @@ export function workIn(content: string): Work | undefined {
   return { steps: num("steps"), running: a.running === "true", from: num("from"), ...(a.tool ? { tool: a.tool } : {}), ...(num("at") ? { at: num("at") } : {}), ...(num("ms") ? { ms: num("ms") } : {}), ...(num("agents") ? { agents: num("agents") } : {}), ...(num("to") ? { to: num("to") } : {}), ...(num("thinking") ? { thinking: num("thinking"), ...(a.thought ? { thought: a.thought } : {}) } : {}) };
 }
 
-const AGENT = "agent:";
-
 /** Whether a Satori user id is Iridium's own (SystemID): no channel's author is. */
 export const isSystem = (id: string) => id === SystemID;
 
@@ -244,8 +247,8 @@ export function msgOf(m: ChannelMessage): Msg | undefined {
   // The math renderer fetched as math comes, before its row is drawn (mathload.ts).
   if (b.text) seeMath(b.text);
   const u = m.user;
-  // Who it is (who.ts), of this Iridium or of another (its _data.node): an agent of another is
-  // one as this one's are.
+  // Who it is (who.ts, by its ID), of this Iridium or of another: an agent of another is one as
+  // this one's are.
   const w = u?.id ? who(u) : undefined;
   const script = m._data?.script || (w?.kind === "script" ? w.script : undefined);
   // An event: by its kind; its author who did it, none for no one.
@@ -460,12 +463,12 @@ export function insertWords(text: string, a: number, b: number, words: string): 
 
 /** The words that call a member by what calls it (docs/channels.md "称呼"): "@" and it (an
  *  agent's nick, its name where no other agent of the channel goes by it, a person's name); an
- *  agent called by its user id ("agent:<session>": no nick, a name another has too) as Satori's
- *  <at id="agent:…"/>. */
-export const atWords = (call: string) => (call.startsWith(AGENT) ? `<at id="${call}"/>` : `@${call}`);
+ *  agent called by its ID ("<node>/agent:<session>", whole: no nick, a name another has too) as
+ *  Satori's <at id="<node>/agent:…"/>. */
+export const atWords = (call: string) => (isAgent(call) ? `<at id="${call}"/>` : `@${call}`);
 
 /** What calls a member: an agent's call (its name in the channel, ChannelMember.nick; one with
- *  none, its id "agent:<session>"), else what it is shown as. */
+ *  none, its ID "<node>/agent:<session>"), else what it is shown as. */
 export const callOf = (r: Pick<AgentRow, "nick" | "call">) => r.call || r.nick;
 
 /** What @ may name in the composer's box (boxed.ts Name), one a line, an id and what it is shown
@@ -475,9 +478,9 @@ export const callOf = (r: Pick<AgentRow, "nick" | "call">) => r.call || r.nick;
 export function atNamesKey(agents: readonly Pick<AgentRow, "member" | "nick" | "call" | "name">[], people: readonly Pick<AgentRow, "nick">[]): string {
   const out: string[] = [];
   for (const a of agents) {
-    if (a.member.startsWith(AGENT)) out.push(`${a.member}\t${a.nick || a.name}`);
+    if (isAgent(a.member)) out.push(`${a.member}\t${a.nick || a.name}`);
     const call = callOf(a);
-    if (call && !call.startsWith(AGENT)) out.push(call);
+    if (call && !isAgent(call)) out.push(call);
   }
   return [...out, ...people.map((p) => p.nick)].join("\n");
 }
@@ -488,7 +491,7 @@ export const insertNick = (text: string, a: number, b: number, nick: string) => 
 /** Whether text begins with what calls name (atWords), as a name standing by itself (case does
  *  not matter). */
 export const startsAt = (text: string, name: string) =>
-  name.startsWith(AGENT) ? text.trimStart().startsWith(atWords(name)) : nickSpans(text.trimStart(), [name]).some((s) => s.from === 0);
+  isAgent(name) ? text.trimStart().startsWith(atWords(name)) : nickSpans(text.trimStart(), [name]).some((s) => s.from === 0);
 
 /** What a quote of m calls at the composer's start (kumo, 2026-11-21: as QQ does): an agent by
  *  what calls it in the channel (callOf, its row of agents), a person or an app by its name;
@@ -507,7 +510,7 @@ export function quoteAt(m: Pick<Msg, "author">, mine: boolean, agents: Pick<Agen
  *  as, its name in the channel else its model's; call: what calls it there, callOf); or
  *  (person) a login or an app, its name as nick, its app (or 应用) as name, its avatar. node: the
  *  node it is on (node.ts nodeOf), none for this Iridium's. */
-export type AgentRow = { session: string; member: string; agent: Agent; nick: string; call?: string; name: string; status: Status; on: Trigger[]; avatar?: string; person?: boolean; node?: string };
+export type AgentRow = { session: string; member: string; agent: Agent; nick: string; call?: string; name: string; status: Status; on: Trigger[]; approvers?: string[]; avatar?: string; person?: boolean; node?: string };
 
 /** A channel's agent as every place that lists it draws it (the page's agents and header, the
  *  members' list): one row, one light. m: its member row (none yet: the list row's seed, its kind
@@ -518,22 +521,30 @@ export function agentRow(session: string, m: ChannelMember | undefined, live?: L
   const of = live ?? row;
   const agent = (of?.agent || m?.agent || seed?.agent || "claude") as Agent;
   const node = nodeOf(m) || nodeOf(of);
-  const member = m?.member ?? `agent:${session}`;
-  return { session, member, agent, nick: m?.shown || m?.nick || seed?.nick || "", call: m ? m.nick || member : undefined, name: m?.name ?? agentName(agent), status: of ? lampOf(of) : (m?.status ?? "idle"), on: onOf(m?.on), ...(node ? { node } : {}) };
+  const member = m?.member ?? agentID({ session });
+  return { session, member, agent, nick: m?.shown || m?.nick || seed?.nick || "", call: m ? m.nick || member : undefined, name: m?.name ?? agentName(agent), status: of ? lampOf(of) : (m?.status ?? "idle"), on: onOf(m?.on), ...(m?.approvers?.length ? { approvers: m.approvers } : {}), ...(node ? { node } : {}) };
 }
 /** What agentRow reads of a session's state or list row. */
 type Lit = { agent?: string; status: Status; needs?: string; node?: string | null };
 
-/** The Satori user id of a person's member string: a login of ir_web's own id, another app's
- *  login the member itself ("<app>/<login>": kumo #270, bots were all "bot"), an app's for all of
- *  its logins ("<app>/*"). */
+/** An agent among a node's channel's members (api.ts farMembers: its ID says its session and its
+ *  node, who.ts) as a row: what it goes by there, its face as its node gave it; its lamp as its
+ *  state says (st: carried by where its record is, who.ts recordOf), else idle. */
+export function farAgentRow(m: ChannelMember, st?: Lit): AgentRow {
+  const session = who(m.member).session ?? "";
+  return { session, member: m.member, agent: (m.agent ?? "") as Agent, nick: m.name || m.member, name: "", status: st ? lampOf(st) : "idle", on: m.on ?? [], ...(m.approvers?.length ? { approvers: m.approvers } : {}), ...(m.avatar ? { avatar: m.avatar } : {}), ...(m.node ? { node: m.node } : {}) };
+}
+
+/** Whose card a person's member string opens: a login's, the member itself (its ID: a person
+ *  "<node>/<login>", a bot's login "<node>/<app>/<login>"); all of an app's logins, the app's by
+ *  its ID (bare): a node's people's "<node>/*" the node's, a bot's of this one's "<self>/<app>/*"
+ *  the bot's; another node's bot's all as it is (its card is its node's). */
 export function userOf(member: string): string {
-  const i = member.indexOf("/");
-  if (i < 0) return member;
-  const app = member.slice(0, i);
-  const login = member.slice(i + 1);
-  if (login === "*") return app;
-  return app === "ir_web" ? login : member;
+  if (!member.endsWith("/*")) return member;
+  const rest = member.slice(0, -2);
+  const i = rest.indexOf("/");
+  if (i < 0) return rest;
+  return rest.slice(0, i) === selfNode() ? rest.slice(i + 1) : member;
 }
 
 /** The agents an @q may call: nicks that start with it first, then nicks and names that have it. */

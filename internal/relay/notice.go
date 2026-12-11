@@ -1,11 +1,16 @@
 package relay
 
 import (
+	"context"
+	"encoding/json"
 	"slices"
 	"sync"
 	"time"
 
+	"github.com/kumoSleeping/iridium/internal/api"
 	"github.com/kumoSleeping/iridium/internal/channel"
+	"github.com/kumoSleeping/iridium/internal/ctx/assemble"
+	"github.com/kumoSleeping/iridium/internal/ident"
 	"github.com/kumoSleeping/iridium/internal/session"
 )
 
@@ -196,13 +201,20 @@ func (r *Relay) handle(n session.Notice) {
 		if n.Ask == nil {
 			return
 		}
-		if _, err := r.ss.State(n.Session); err != nil {
+		st, err := r.ss.State(n.Session)
+		if err != nil {
 			return
 		}
 		// Told in every channel it is in (docs/channels.md "提问"): one card, answered from any
 		// of them, closing in all.
-		for _, ch := range r.askChannels(n.Session) {
-			r.out.Asked(ch, n.Session, *n.Ask, n.From)
+		chs := r.askChannels(n.Session)
+		seqs := make(map[string]int64, len(chs))
+		for _, ch := range chs {
+			seq, _ := r.out.Asked(ch, n.Session, *n.Ask, n.From)
+			seqs[ch] = seq
+		}
+		if n.Ask.Kind == "permission" {
+			r.dispatchApprovals(n.Session, st.Cwd, *n.Ask, chs, seqs)
 		}
 	case session.NoticeCompacted, session.NoticeStarted:
 		r.lifeNotice(n)
@@ -236,6 +248,95 @@ func (r *Relay) askChannels(session string) []string {
 	}
 	out := slices.Clone(r.log.Of(session))
 	return slices.DeleteFunc(out, func(ch string) bool { return !r.host.TellIn(session, ch) })
+}
+
+// dispatchApprovals wakes any agent explicitly listed in asker's approvers for a permission ask,
+// delivering the channel's unseen context and a concise untrusted-input event (no hidden channel).
+func (r *Relay) dispatchApprovals(asker, cwd string, ask api.Ask, chs []string, seqs map[string]int64) {
+	if r.log == nil || len(chs) == 0 {
+		return
+	}
+	targetChs := chs
+	if work := r.workNow(asker); work != "" && slices.Contains(chs, work) {
+		targetChs = []string{work}
+	}
+	inputText := formatAskInput(ask.Input)
+	cardID := session.AskCardID(asker, ask.RequestID)
+	sent := map[string]bool{}
+	for _, ch := range targetChs {
+		ms, err := r.log.Named(ch)
+		if err != nil {
+			continue
+		}
+		var me channel.Member
+		found := false
+		byMember := make(map[string]channel.Member, len(ms))
+		for _, m := range ms {
+			byMember[m.Member] = m
+			if m.Agent() && m.Session == asker {
+				me, found = m, true
+			}
+		}
+		if !found {
+			continue
+		}
+		for _, entry := range me.Approvers() {
+			if !ident.IsAgent(entry) {
+				continue
+			}
+			target, ok := byMember[entry]
+			if !ok || !target.Agent() || target.Session == asker || sent[target.Session] || !r.Counts(target.Session) {
+				continue
+			}
+			sent[target.Session] = true
+			said := assemble.ApproveRequest(assemble.Approval{
+				Asker:   me.Shown(),
+				Channel: r.channelName(ch),
+				Card:    cardID,
+				Tool:    ask.Tool,
+				Cwd:     cwd,
+				Reason:  ask.Description,
+				Input:   inputText,
+			})
+			seq := seqs[ch]
+			go func(ch, to string, seq int64, said string) {
+				ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+				defer cancel()
+				if _, err := r.Deliver(ctx, Delivery{
+					Channel: ch,
+					To:      to,
+					Seq:     seq,
+					Said:    said,
+					From:    FromIridium,
+					Own:     true,
+				}); err != nil {
+					r.logf("relay: channel %s: approval to %s: %v", ch, to, err)
+				}
+			}(ch, target.Session, seq, said)
+		}
+	}
+}
+
+func formatAskInput(in any) string {
+	if in == nil {
+		return ""
+	}
+	var s string
+	if m, ok := in.(map[string]any); ok {
+		if cmd, ok := m["command"].(string); ok && cmd != "" {
+			s = cmd
+		}
+	}
+	if s == "" {
+		if b, err := json.Marshal(in); err == nil && string(b) != "null" {
+			s = string(b)
+		}
+	}
+	const maxRunes = 2000
+	if r := []rune(s); len(r) > maxRunes {
+		return string(r[:maxRunes]) + "…"
+	}
+	return s
 }
 
 // flush tells what session's agent said last, as kind (reply: the last of its turn): whole to

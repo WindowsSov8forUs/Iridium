@@ -15,7 +15,7 @@ import (
 	"github.com/kumoSleeping/iridium/internal/gate"
 )
 
-// Passkey is a WebAuthn credential of a login of ir_web, one device of it (or the devices a
+// Passkey is a WebAuthn credential of a login of this node, one device of it (or the devices a
 // provider syncs it to). Credential holds only public data.
 type Passkey struct {
 	Credential webauthn.Credential `json:"credential"`
@@ -38,7 +38,7 @@ func (pk Passkey) handle(c Cred) []byte {
 	return c.UserHandle
 }
 
-// Cred is what ir_web keeps to know a login by: its passkeys, each with its own WebAuthn user
+// Cred is what the web layer keeps to know a login by: its passkeys, each with its own WebAuthn user
 // handle (random per registration; UserHandle is the first's, from before). The login itself
 // (name, avatar) is the core's (package gate).
 type Cred struct {
@@ -53,13 +53,13 @@ type Cred struct {
 	TOTPStep int64     `json:"totpStep,omitempty"`
 }
 
-// Invite is a slot for a new login of ir_web, approved beforehand: a one-time registration link.
+// Invite is a slot for a new login of this node, approved beforehand: a one-time registration link.
 type Invite struct {
 	ID    string `json:"id"`             // short ID for listing and revoking
 	Hash  string `json:"hash"`           // SHA-256 (hex) of the token; the token itself is never stored
 	Name  string `json:"name,omitempty"` // optional name chosen by the inviter; the joiner may change it
 	Setup bool   `json:"setup,omitempty"`
-	// Perms: what the login that joins may do (the server's JSON; ir_web does not read it).
+	// Perms: what the login that joins may do (the server's JSON; the web layer does not read it).
 	Perms []byte `json:"perms,omitempty"`
 	// Login: a link issued for this login (签发 again: one more device of it), not a new login.
 	Login     string    `json:"login,omitempty"`
@@ -109,7 +109,7 @@ type Session struct {
 // legacy: s is from before device keys (its cookie the old long one), till it binds a key.
 func (s Session) legacy() bool { return len(s.PubKey) == 0 && s.Via == "" }
 
-// State is everything ir_web persists.
+// State is everything the web layer persists.
 type State struct {
 	Creds    []Cred    `json:"creds"`
 	Invites  []Invite  `json:"invites"`
@@ -129,7 +129,7 @@ func (c Change) empty() bool {
 	return len(c.DeleteInvites)+len(c.DeleteSessions)+len(c.Creds)+len(c.Invites)+len(c.Sessions) == 0
 }
 
-// Store persists ir_web's state. It is small: Load is called once, from New, and every change
+// Store persists the web layer's state. It is small: Load is called once, from New, and every change
 // goes through Apply, which must be atomic.
 //
 // The SQLite store (package store) keeps a login's credentials in its row of logins (user_handle,

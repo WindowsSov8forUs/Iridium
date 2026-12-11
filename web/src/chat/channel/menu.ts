@@ -3,7 +3,7 @@
 // order. Pure, for tests. And what a channel's page lends the menu wherever it is opened from:
 // its composer's @, its way to a session's record.
 
-export type MenuKey = "call" | "compact" | "model" | "mode" | "stop" | "recv" | "edit" | "role" | "session" | "remove";
+export type MenuKey = "call" | "compact" | "model" | "mode" | "stop" | "recv" | "approve" | "edit" | "role" | "session" | "remove";
 
 /** The items of an agent's menu, in order. may: the one looking is of the channel's people (else
  *  only what reads), a guest of it too; full: not a guest (an agent's card, 编辑资料, is not a
@@ -13,8 +13,9 @@ export type MenuKey = "call" | "compact" | "model" | "mode" | "stop" | "recv" | 
  *  2026-11-25: the mode is hardly ever changed; the session is its face's own press). No 清空 and
  *  no 注入记录 (kumo, 2026-11-26). keep: it may be kept as a role (存为角色, after 编辑资料; kumo,
  *  2026-12-08: in every agent's menu), an agent of this Iridium's or of a node's channel (the role
- *  kept here: docs/link.md "谁"), not a guest's. edit: its card may be edited (false: a node's agent's, not a guest's of its node there). */
-export function memberMenu(x: { may: boolean; full?: boolean; call: boolean; models: number; modes: number; busy: boolean; session: boolean; keep?: boolean; edit?: boolean }): { key: MenuKey; disabled?: boolean }[] {
+ *  kept here: docs/link.md "谁"), not a guest's. edit: its card may be edited (false: a node's agent's, not a guest's of its node there).
+ *  approve: tool approval routing (Claude only, non-guest people only). */
+export function memberMenu(x: { may: boolean; full?: boolean; call: boolean; models: number; modes: number; busy: boolean; session: boolean; keep?: boolean; edit?: boolean; approve?: boolean }): { key: MenuKey; disabled?: boolean }[] {
   const out: { key: MenuKey; disabled?: boolean }[] = [];
   const add = (on: boolean, key: MenuKey, disabled?: boolean) => void (on && out.push(disabled ? { key, disabled } : { key }));
   add(x.call, "call");
@@ -22,6 +23,7 @@ export function memberMenu(x: { may: boolean; full?: boolean; call: boolean; mod
   add(x.may && x.models > 0, "model");
   add(x.may && x.busy, "stop");
   add(x.may, "recv");
+  add(x.may && x.full !== false && !!x.approve, "approve");
   add(x.may && x.full !== false && x.edit !== false, "edit");
   add(x.may && x.full !== false && !!x.keep, "role");
   add(x.may, "remove");

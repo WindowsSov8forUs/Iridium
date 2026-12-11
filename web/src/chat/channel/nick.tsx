@@ -23,11 +23,11 @@ import { Marked, useAgentColor } from "../../colors";
 export type Named = { agents: AgentRow[]; people: AgentRow[]; names: string[]; card: (m: AgentRow, done: () => void) => ReactNode; channel?: string; may?: boolean };
 export const Nicks = createContext<Named | null>(null);
 
-/** The nick of the member an <at id/> names (who.ts): an agent of this Iridium's by its session,
- *  anyone else (an agent of another's among them) by its id among the people. */
+/** The nick of the member an <at id/> names, by its whole ID (docs/node.md "身份"): among the
+ *  channel's agents and its people alike (an agent of another Iridium's is among the people of
+ *  its node's channel, one of this one's among the agents of this one's). */
 export function nickBy(ch: Pick<Named, "agents" | "people">, id: string): string | undefined {
-  const s = localSession(id);
-  return s ? ch.agents.find((a) => a.session === s)?.nick : ch.people.find((p) => p.member === id)?.nick;
+  return (ch.agents.find((a) => a.member === id) ?? ch.people.find((p) => p.member === id))?.nick;
 }
 
 /** The channel's message numbers as words name them ("#462": lib.ts refSpans): end, the newest
@@ -80,9 +80,10 @@ export function ActorLink({ a, name }: { a: Author; name: string }) {
   const ch = useContext(Nicks);
   if (!ch || !name) return <>{name}</>;
   if (a.kind === "agent") {
-    // Another Iridium's: a member of its channel by its id (its row among the people, an agent's:
-    // person.tsx usePeople).
-    const m = a.node ? ch.people.find((x) => x.member === agentID(a)) : ch.agents.find((x) => x.session === a.session);
+    // By its ID, among the agents and the people (another Iridium's in its channel: its row among
+    // the people, an agent's: person.tsx usePeople).
+    const id = agentID(a);
+    const m = ch.agents.find((x) => x.member === id) ?? ch.people.find((x) => x.member === id);
     return m ? <MemberLink m={m} /> : <>{name}</>;
   }
   if (a.kind !== "person") return <>{name}</>;

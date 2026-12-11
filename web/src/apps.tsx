@@ -30,6 +30,7 @@ import type {
   Passkey,
   SetOwner } from "./api/types.gen";
 import { useApps } from "./data";
+import { selfNode } from "./who";
 import { t, useLang } from "./i18n";
 import { Code } from "./chat/hl";
 import { Segmented } from "./me";
@@ -58,8 +59,8 @@ export const clock = (ms: number) =>
   });
 
 
-/** A login of ir_web (its logins come with app "" from before 0.2's other apps, or "ir_web"). */
-export const ofWeb = (l: Login) => !l.app || l.app === "ir_web";
+/** A person of this node: a login of its own app, its node's ID (docs/node.md "身份"). */
+export const ofWeb = (l: Login) => l.app === selfNode();
 
 /** A computer's system, as its join line is written: macOS and Linux one (sh), Windows another. */
 export type JoinOS = "unix" | "win";
@@ -231,6 +232,16 @@ function Page({
 export async function setOwner(qc: QueryClient, id: string, o: SetOwner) {
   try {
     await api.setOwner(id, o);
+    void qc.invalidateQueries({ queryKey: ["apps"] });
+  } catch (e) {
+    toast(t("err.action"), { error: true, description: errText(e) });
+  }
+}
+
+/** Shares computer id with users (logins of this node, by ID), the whole list; [] none. */
+export async function setComputerUsers(qc: QueryClient, id: string, users: string[]) {
+  try {
+    await api.setComputerUsers(id, users);
     void qc.invalidateQueries({ queryKey: ["apps"] });
   } catch (e) {
     toast(t("err.action"), { error: true, description: errText(e) });
@@ -441,7 +452,7 @@ export function useFacePick(
   };
 }
 
-/** Removes app, ir_web's login or invite id; false if it failed. */
+/** Removes app, a person's login or invite id; false if it failed. */
 export async function revoke(qc: QueryClient, id: string, name: string) {
   let ok = true;
   try {

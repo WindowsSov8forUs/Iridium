@@ -28,8 +28,8 @@ const row = (id: string, title: string, more: Partial<Session> = {}) => ({ id, t
 // before and no longer so, an agent's own session, a subagent's.
 const LIST = [row("c2", "Beta", { grantable: true, workspace: 2, cwd: "/s" }), row("c1", "Alpha", { grantable: true, workspace: 1 }), row("old", "Old", { archived: true }), row("a1", "agent", { agent: "claude", channel: false }), row("sub", "sub", { subagent: true })];
 
-const GUEST: Me = { id: "m1", name: "mika", app: "ir_web", login: "m1", web: true, guest: true, public: true, usedToday: 0 };
-const FULL: Me = { id: "k1", name: "kumo", app: "ir_web", login: "k1", web: true, public: true, usedToday: 0 };
+const GUEST: Me = { id: "home/m1", name: "mika", app: "home", node: "home", login: "m1", web: true, guest: true, public: true, usedToday: 0 };
+const FULL: Me = { id: "home/k1", name: "kumo", app: "home", node: "home", login: "k1", web: true, public: true, usedToday: 0 };
 
 const roots: ReturnType<typeof createRoot>[] = [];
 async function draw(node: ReactNode): Promise<HTMLDivElement> {
@@ -114,7 +114,7 @@ describe("the invite form", () => {
 });
 
 describe("a login's 访客模式 in 管理", () => {
-  const mika: Login = { app: "ir_web", id: "m1", name: "mika", online: false, usedToday: 0, approvedAt: 1, guest: false };
+  const mika: Login = { app: "home", id: "m1", name: "mika", online: false, usedToday: 0, approvedAt: 1, guest: false };
 
   test("one's own login: no 访客模式 switch; another's has it", async () => {
     as(FULL);
@@ -166,7 +166,7 @@ const sidebarOf = (tree: Tree) =>
 const ENTRIES: Entry[] = [
   { name: "设置's Iridium line (its update, 公网访问)", draw: () => draw(<Dialog.Root open><SettingsWindow theme="auto" setTheme={() => {}} /></Dialog.Root>), present: label("Iridium") },
   { name: "设置's 成员, Bot, Link", draw: () => draw(<Dialog.Root open><SettingsWindow theme="auto" setTheme={() => {}} /></Dialog.Root>), present: (el) => label(t("manage.members"))(el) && label(t("settings.apps"))(el) && label("Link")(el) },
-  { name: "a login's 访客模式 and removal in 设置", draw: () => draw(<LoginDetail l={{ app: "ir_web", id: "m1", name: "mika", online: false, usedToday: 0, guest: true }} />), present: (el) => !!toggle(el) },
+  { name: "a login's 访客模式 and removal in 设置", draw: () => draw(<LoginDetail l={{ app: "home", id: "m1", name: "mika", online: false, usedToday: 0, guest: true }} />), present: (el) => !!toggle(el) },
 ];
 
 describe("a guest of a channel acts there as a member", () => {

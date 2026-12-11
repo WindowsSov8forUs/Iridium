@@ -45,7 +45,7 @@ func at50(t *testing.T, path string, fill func(exec func(q string, args ...any))
 	}
 }
 
-// Migrations 51 and 56: every login of ir_web is not a guest (whatever it was given); an app
+// Migrations 51 and 56: every login of this node is not a guest (whatever it was given); an app
 // given all, or nothing, is not a guest (no bot goes silent), one given less is; every computer is
 // the first login's; an invite that gave less than all goes, the rest make logins not guests; a
 // passkey link is left as it was.
@@ -86,6 +86,10 @@ func TestMigrateToGuest(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer s.Close()
+	// As a daemon starts (server.BeforeLoad): ir_web made the node's.
+	if _, err := s.NodeIDs(); err != nil {
+		t.Fatal(err)
+	}
 	if v, _ := s.Version(); v != len(schema) {
 		t.Fatalf("version %d", v)
 	}
@@ -135,8 +139,8 @@ func TestMigrateToGuest(t *testing.T) {
 		t.Errorf("the passkey link: %q %v", p, ok)
 	}
 
-	// A new login of ir_web, as the gate makes one, is a guest till the server says otherwise.
-	g, err := gate.New(gate.Config{Store: s.Gate()})
+	// A new login of this node, as the gate makes one, is a guest till the server says otherwise.
+	g, err := gate.New(gate.Config{Self: s.Node(), Store: s.Gate()})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -152,7 +156,7 @@ func TestMigrateToGuest(t *testing.T) {
 	if _, err := g.SetOwner("koishi", info.ID); err != nil {
 		t.Fatal(err)
 	}
-	g2, err := gate.New(gate.Config{Store: s.Gate()})
+	g2, err := gate.New(gate.Config{Self: s.Node(), Store: s.Gate()})
 	if err != nil {
 		t.Fatal(err)
 	}

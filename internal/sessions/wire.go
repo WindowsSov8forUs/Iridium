@@ -7,7 +7,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
-	"sync"
+	"strings"
 	"time"
 
 	"github.com/coder/websocket"
@@ -37,8 +37,8 @@ type Msg struct {
 	R  []json.RawMessage `json:"r,omitempty"`
 	E  *Err              `json:"e,omitempty"`
 	// Hello (A to B, first): what A answers, what it gives (Gives). B to A, after its first Sub:
-	// what B takes of A beyond the calls (Takes). Each refuses the other without TakesIr in it
-	// (an Iridium before 0.2.111, ErrPeerOld).
+	// what B takes of A beyond the calls (Takes). Each says its node ID (Node), and refuses the
+	// other's of an older connection (Wire: an older Iridium, ErrPeerOld).
 	Hello *Hello `json:"hello,omitempty"`
 	// Sub (B to A): the sessions B watches now, all of them (none: an empty list).
 	Sub *[]string `json:"sub,omitempty"`
@@ -50,10 +50,13 @@ type Msg struct {
 	Draft  *api.DraftEvent `json:"draft,omitempty"`
 }
 
-// Hello is what A says first: the methods it answers, its version.
+// Hello is what A says first: the methods it answers; and B's answer.
 type Hello struct {
+	// Node (each's): its node ID (docs/node.md "身份"). The other's app of it is renamed to it
+	// where it is not yet (an app paired before 0.2.126, by an ID of its own: Peer.Greeted,
+	// Remote.OnHello).
+	Node    string   `json:"node,omitempty"`
 	Methods []string `json:"methods"`
-	Version string   `json:"version,omitempty"`
 	// Takes (B's): what B takes of A beyond the calls: TakesIr, TakesLinks.
 	Takes []string `json:"takes,omitempty"`
 	// Name (B's): B's own name, which it writes its places with (<computer>@<it>): A reads a
@@ -67,17 +70,47 @@ type Hello struct {
 	// records of such a one to A's (server openPending). Delete once every Iridium is past
 	// 0.2.121.
 	OwnIDs bool `json:"own_ids,omitempty"`
+	// Wire (each's): the version of what the connection carries (WireNow); one older is refused.
+	Wire int `json:"wire,omitempty"`
+	// Version (each's): its release (internal/version), shown with its app at the other's (a
+	// Link's page, docs/link.md) and followed there where asked (跟随升级); never checked.
+	Version string `json:"version,omitempty"`
 }
+
+// WireNow is the version of what a connection carries: 1, the Iridium's words of a call's input
+// as the call's fields (session.Call's Kind, Events), never written in its text.
+const WireNow = 1
 
 // HelloWait is how long A waits for B's hello once connected.
 var HelloWait = 30 * time.Second
 
-// ErrPeerOld: the other Iridium is before 0.2.111: no hello of what it gives or takes (TakesIr).
-// It is refused as it connects, never served by halves.
-var ErrPeerOld = errors.New("the other Iridium is older than 0.2.111: upgrade it to link with this one")
+// ErrPeerOld: the other Iridium is older than this one: its hello says no version of what the
+// connection carries (Wire), or an older one. It is refused as it connects, never served by
+// halves; said with both versions (greeting), never with a release's, which may not be one.
+var ErrPeerOld = errors.New("the other Iridium is older than this one: upgrade it to link with this one")
 
-// refuse ends c, an Iridium too old (ErrPeerOld), saying why where c can (a WebSocket's close
-// reason, which that Iridium logs): err.
+// ErrHereOld: this Iridium is older than the other one, which refused it as ErrPeerOld (its
+// connection closed, the reason saying so: WS.Read).
+var ErrHereOld = errors.New("this Iridium is older than the other one: upgrade it to link with that one")
+
+// ErrRenamed: the other Iridium's app here was renamed to its node ID as it said it (Hello.Node):
+// the connection ends, and is made again by that ID.
+var ErrRenamed = errors.New("the other Iridium's app here renamed to its node ID: connecting again")
+
+// greeting is what hello, the other's, says of it: ErrPeerOld where it is of an older Iridium
+// (Wire; one of WireNow has all the rest: its node ID, what it gives or takes).
+func greeting(h *Hello) error {
+	switch {
+	case h == nil:
+		return ErrPeerOld
+	case h.Wire < WireNow:
+		return fmt.Errorf("%w (its connection's version %d, this one's %d)", ErrPeerOld, h.Wire, WireNow)
+	}
+	return nil
+}
+
+// refuse ends c, an Iridium too old (ErrPeerOld) or one renamed here (ErrRenamed), saying why
+// where c can (a WebSocket's close reason, which that Iridium logs): err.
 func refuse(c Conn, err error) error {
 	if r, ok := c.(interface{ Refuse(reason string) }); ok {
 		r.Refuse(err.Error())
@@ -190,16 +223,17 @@ var (
 	ErrOlder = fmt.Errorf("%w: the Iridium it runs at is of an older version", session.ErrNotLive)
 )
 
-// Conn is the connection's end: messages read one at a time, written from any goroutine.
+// Conn is the connection's end: messages read one at a time, written from any goroutine. Ping
+// is answered (nil) once the other end has pong'd, while a Read is going on.
 type Conn interface {
 	Read(ctx context.Context) (Msg, error)
 	Write(ctx context.Context, m Msg) error
+	Ping(ctx context.Context) error
 }
 
 // WS is Conn over a WebSocket, a message a text message.
 type WS struct {
-	C  *websocket.Conn
-	mu sync.Mutex
+	C *websocket.Conn
 }
 
 // Refuse closes the connection, saying why (at most 123 bytes, as a close reason may be).
@@ -213,20 +247,44 @@ func (w *WS) Refuse(reason string) {
 func (w *WS) Read(ctx context.Context) (Msg, error) {
 	var m Msg
 	_, b, err := w.C.Read(ctx)
+	if ce := (websocket.CloseError{}); errors.As(err, &ce) && ce.Code == websocket.StatusPolicyViolation && strings.Contains(ce.Reason, ErrPeerOld.Error()) {
+		return m, fmt.Errorf("%w (%s)", ErrHereOld, ce.Reason)
+	}
 	if err != nil {
 		return m, err
 	}
 	return m, json.Unmarshal(b, &m)
 }
 
+func (w *WS) Ping(ctx context.Context) error { return w.C.Ping(ctx) }
+
+// frame is the most of a message written as one websocket frame: a ping, or the pong of one,
+// goes out between two, where websocket gives its write 5 s (a FileRead piece, 4 MB, is one
+// message).
+const frame = 32 << 10
+
 func (w *WS) Write(ctx context.Context, m Msg) error {
 	b, err := json.Marshal(m)
 	if err != nil {
 		return err
 	}
-	w.mu.Lock()
-	defer w.mu.Unlock()
+	// websocket.Conn serializes writers with the call's context.
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	return w.C.Write(ctx, websocket.MessageText, b)
+	mw, err := w.C.Writer(ctx, websocket.MessageText)
+	if err != nil {
+		return err
+	}
+	for len(b) > 0 && err == nil {
+		n := min(frame, len(b))
+		_, err = mw.Write(b[:n])
+		b = b[n:]
+	}
+	if err == nil {
+		err = mw.Close()
+	}
+	if err != nil {
+		w.C.CloseNow() // a message cut short: nothing after it can be read
+	}
+	return err
 }

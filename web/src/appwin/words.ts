@@ -72,6 +72,7 @@ const EN: Record<string, string> = {
   更新: "Update",
   已是最新: "Up to date",
   检查更新: "Check for updates",
+  "Beta 更新": "Beta updates",
   检查中: "Checking",
   更新中: "Updating",
   "更新中 {n}%": "Updating {n}%",

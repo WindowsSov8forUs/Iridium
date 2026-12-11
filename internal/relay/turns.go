@@ -13,6 +13,7 @@ import (
 	"github.com/kumoSleeping/iridium/internal/api"
 	"github.com/kumoSleeping/iridium/internal/channel"
 	"github.com/kumoSleeping/iridium/internal/ctx/assemble"
+	"github.com/kumoSleeping/iridium/internal/ident"
 	"github.com/kumoSleeping/iridium/internal/route"
 	"github.com/kumoSleeping/iridium/internal/satori"
 	"github.com/kumoSleeping/iridium/internal/session"
@@ -112,24 +113,20 @@ func (r *Relay) sweepHeld(id string) {
 
 // routeOf is the channel what session id's agent writes in turn is written in:
 // that of the call the turn answers (route.Router.Of), where its agent is in it still; "" none.
-// there: that call's channel is another Iridium's, where its words are said (thereOf).
-func (r *Relay) routeOf(id, turn string) (here, there string) {
+func (r *Relay) routeOf(id, turn string) string {
 	c, ok := r.route.Of(id, turn, func() []string { return r.tasksOf(id) })
-	if !ok {
-		return "", ""
-	}
 	// Another Iridium's call (c.Ir): that Iridium writes its words, in its channel.
-	if c.Ir != "" || !r.log.In(c.Channel, id) {
-		return "", r.thereOf(c)
+	if !ok || c.Ir != "" || !r.log.In(c.Channel, id) {
+		return ""
 	}
-	return c.Channel, ""
+	return c.Channel
 }
 
 // stretch is m, words session's agent says in its turn where it was called,
 // with the stretch of its record that led to them (channel.Data.From, To): from where it was
 // called, or last spoke there, to its record's end now. Its calls there have it spoke.
 func (r *Relay) stretch(m channel.Message, turn string) channel.Message {
-	id, ok := store.SessionOfMember(m.Author)
+	id, ok := r.sessionOf(m.Author)
 	if !ok || m.Kind != channel.KindSaid || m.D.Sent {
 		return m
 	}
@@ -166,7 +163,7 @@ func (r *Relay) closeCalls(id string, over []route.Call) {
 		if !stopped && why == "" && (c.React || r.agentSaid(c.Channel, c.Seq)) {
 			continue
 		}
-		ev := channel.Event{Type: "silent", Member: store.AgentMember(id), Nick: nick, Seq: c.Seq, Reason: why}
+		ev := channel.Event{Type: "silent", Member: ident.AgentOf(r.st.Node(), id), Nick: nick, Seq: c.Seq, Reason: why}
 		var stopper satori.User
 		switch {
 		case stopped:
@@ -180,7 +177,7 @@ func (r *Relay) closeCalls(id string, over []route.Call) {
 		}
 		r.out.Happened(c.Channel, stopper, "@"+nick+" "+words, "", &ev)
 		// Started by another agent for this channel: that one is told too, unless it stopped it.
-		if sp := r.host.Spawned(id); sp != nil && sp.By != "" && sp.By != id && sp.Channel == c.Channel && !(stopped && stopper.ID == store.AgentMember(sp.By)) {
+		if sp := r.host.Spawned(id); sp != nil && sp.By != "" && sp.By != id && sp.Channel == c.Channel && !(stopped && stopper.ID == ident.AgentOf(r.st.Node(), sp.By)) {
 			r.tellSilent(sp.By, id, nick, c)
 		}
 	}
@@ -213,17 +210,12 @@ func (r *Relay) tell(ctx context.Context, to string, c *route.Call, after string
 	if c != nil {
 		work = workAt{Channel: c.Channel, New: true}
 	}
-	w, keep := r.home(to).words(to, false, work, evs)
-	in := assemble.Of(r.compose.Iridium(w))
-	if in.Empty() {
+	h := r.home(to)
+	w, keep := h.words(to, false, work, evs)
+	if w.Empty() {
 		return nil
 	}
 	id := session.NewInputID()
-	if rec, err := json.Marshal(in.Record()); err == nil {
-		if err := r.st.AddInjection(store.Injection{Session: to, Input: id, Record: string(rec)}); err != nil {
-			r.logf("relay: keeping what %s was told: %v", to, err)
-		}
-	}
 	from := session.FromTag(FromIridium)
 	if c == nil {
 		p := r.payerOf(to, nil) // no channel's words: its opener's, else Iridium's own
@@ -238,7 +230,13 @@ func (r *Relay) tell(ctx context.Context, to string, c *route.Call, after string
 		}
 		from = r.callerOf(to, *c, after)
 	}
-	if _, _, err := r.ss.SendAs(ctx, to, id, in.String(), from, true); err != nil {
+	in, text := h.give(w, session.CallTell, &from)
+	if rec, err := json.Marshal(in.Record()); err == nil {
+		if err := r.st.AddInjection(store.Injection{Session: to, Input: id, Record: string(rec)}); err != nil {
+			r.logf("relay: keeping what %s was told: %v", to, err)
+		}
+	}
+	if _, _, err := r.ss.SendAs(ctx, to, id, text.String(), from, true); err != nil {
 		if made.ID != 0 {
 			r.route.Drop(made)
 		}
@@ -255,8 +253,7 @@ func (r *Relay) agentSaid(ch string, seq int64) bool {
 	if !ok {
 		return false
 	}
-	_, agent := store.SessionOfMember(m.Author)
-	return agent
+	return ident.IsAgent(m.Author)
 }
 
 // turnError is why session id's last turn ended in an error, in a few words: its process ended
@@ -534,7 +531,7 @@ func (r *Relay) saidThere(ch, session, text string) bool {
 	if err != nil {
 		return true // not known: not said twice
 	}
-	me := store.AgentMember(session)
+	me := ident.AgentOf(r.st.Node(), session)
 	for _, m := range rows {
 		if !m.Gone && m.Kind == channel.KindSaid && m.Author == me && channel.Same(m.Text, text) {
 			return true

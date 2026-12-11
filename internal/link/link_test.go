@@ -16,6 +16,7 @@ type fakeLocal struct{}
 
 func (fakeLocal) Peer(app, name string) (string, error) { return "app", nil }
 func (fakeLocal) Origin() string                        { return "" }
+func (fakeLocal) Node() string                          { return "linklinklinklink" }
 func (fakeLocal) Back(string, string, []api.PairLogin) (string, string, error) {
 	return "app", "tok", nil
 }

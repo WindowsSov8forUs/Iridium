@@ -24,7 +24,7 @@ const apps = (id: string, online: boolean): Apps => ({
     { id: "host", name: "otae", host: true, online: true, usedToday: 0, computer: computer("linux", "/home/iridium") },
     { id, name: "kumo-mac", type: "computer", online, usedToday: 0, computer: computer("darwin", "/Users/kumo"), owner: { id: "u1", name: "Ann" } },
   ],
-  logins: [{ app: "ir_web", id: "u1", name: "Ann", avatar: "/ann.png" } as Apps["logins"][number]],
+  logins: [{ app: "home", id: "u1", name: "Ann", avatar: "/ann.png" } as Apps["logins"][number]],
   invites: [],
 });
 const ws = (id: string, offline: boolean): Workspace[] => [
@@ -36,8 +36,8 @@ const list = (id: string, offline: boolean) => [S("a", "/w/proj", 1), S("r", "/U
 beforeEach(() => {
   vi.spyOn(globalThis, "fetch").mockImplementation(async () => new Response("{}", { status: 404 }));
   vi.spyOn(api, "favorites").mockResolvedValue({ channels: [] });
-  vi.spyOn(api, "me").mockResolvedValue({ id: "me", app: "ir_web", login: "me", local: true } as never);
-  queryClient.setQueryData(["me"], { id: "me", app: "ir_web", login: "me", local: true });
+  vi.spyOn(api, "me").mockResolvedValue({ id: "me", app: "home", login: "me", local: true } as never);
+  queryClient.setQueryData(["me"], { id: "me", app: "home", login: "me", local: true });
   vi.spyOn(api, "workspaces").mockResolvedValue([]);
   vi.spyOn(api, "settings").mockResolvedValue({} as never);
 });

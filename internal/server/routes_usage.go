@@ -27,7 +27,7 @@ const maxUsageDays = 366
 // for one it runs, asked of it, as its quota is (kumo, 2026-12-06: its bars held down showed
 // this Iridium's).
 // A row the agent gave no cost is priced at its maker's list price (s.Prices; the user, 2026-11-10). Without an app it is everyone's for those who
-// manage (ir_web's logins, the host), else the caller's own; another's only for those who manage.
+// manage (this node's people, the host), else the caller's own; another's only for those who manage.
 func (s *Server) usage(w http.ResponseWriter, r *http.Request) {
 	c := callerOf(r)
 	days := 7
@@ -44,7 +44,7 @@ func (s *Server) usage(w http.ResponseWriter, r *http.Request) {
 	// sessions.Router says which), for one who manages and sees it.
 	if id := r.URL.Query().Get("session"); id != "" {
 		if !s.manager(c) {
-			forbid(w, errors.New("only ir_web's logins and the host see the usage where a session runs"))
+			forbid(w, errors.New("only this node's people and the host see the usage where a session runs"))
 			return
 		}
 		if at, ok := s.ss.Where(id); !ok || !s.seenBy(c, at) {
@@ -72,11 +72,11 @@ func (s *Server) usage(w http.ResponseWriter, r *http.Request) {
 			refuse(w, http.StatusUnprocessableEntity, "no_such_app", s.appMiss(ref).Error())
 			return
 		}
-		if info.ID != c.ID() && !s.manager(c) {
-			forbid(w, errors.New("only ir_web's logins and the host see another's usage"))
+		if !s.ownCard(c, info) && !s.manager(c) {
+			forbid(w, errors.New("only this node's people and the host see another's usage"))
 			return
 		}
-		only = []string{info.ID}
+		only = []string{s.cardID(info)}
 	}
 	var keep func(string) bool
 	// node=: where the turns ran, by a node's name or ID ("" or this one's name: this one).
@@ -186,17 +186,18 @@ func (s *Server) usageMove(w http.ResponseWriter, r *http.Request) {
 	if ref == "me" {
 		ref = c.ID()
 	}
-	to, found := s.appRef(ref)
-	if !found || len(req.From) == 0 || slices.Contains(req.From, to.ID) {
+	info, found := s.appRef(ref)
+	to := s.cardID(info)
+	if !found || len(req.From) == 0 || slices.Contains(req.From, to) {
 		refuse(w, http.StatusBadRequest, "bad_request", "to: an app or a login there is (its id, its name, me), not one of from; from: the ids the rows have (local, \"\", Iridium, one removed)")
 		return
 	}
-	n, err := s.st.UsageMove(req.From, to.ID, req.Opener)
+	n, err := s.st.UsageMove(req.From, to, req.Opener)
 	if err != nil {
 		s.fault(w, err)
 		return
 	}
-	s.logf("server: usage: %d rows of %q counted to %s (%s)", n, req.From, to.ID, c.ID())
+	s.logf("server: usage: %d rows of %q counted to %s (%s)", n, req.From, to, c.ID())
 	reply(w, http.StatusOK, api.UsageMoved{Moved: n})
 }
 

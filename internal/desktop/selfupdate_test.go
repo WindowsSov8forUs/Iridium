@@ -40,11 +40,16 @@ func TestSelfUpdate(t *testing.T) {
 	sum := sha256.Sum256(archive)
 	name := "iridium-" + runtime.GOOS + "-" + runtime.GOARCH + ".tar.gz"
 	var srv *httptest.Server
+	latest := func() string {
+		return fmt.Sprintf(`{"tag_name":"v1.3.0","assets":[{"name":"%s","browser_download_url":"%s/dl/%s","size":%d,"digest":"sha256:%s"}]}`,
+			name, srv.URL, name, len(archive), hex.EncodeToString(sum[:]))
+	}
 	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
+		case "/repos/o/r/releases":
+			fmt.Fprint(w, "["+latest()+"]")
 		case "/repos/o/r/releases/latest":
-			fmt.Fprintf(w, `{"tag_name":"v1.3.0","assets":[{"name":"%s","browser_download_url":"%s/dl/%s","size":%d,"digest":"sha256:%s"}]}`,
-				name, srv.URL, name, len(archive), hex.EncodeToString(sum[:]))
+			fmt.Fprint(w, latest())
 		case "/dl/" + name:
 			w.Write(archive)
 		default:

@@ -286,7 +286,7 @@ func TestMachineGrantOwner(t *testing.T) {
 	// refused here, its owner's alone (kumo #4790); no card.
 	own(otae.ID)
 	var raw string
-	if code := l.do("agent-in:s1", "GET", outside, nil, &raw); code != http.StatusForbidden || !strings.Contains(raw, "owner only") {
+	if code := l.do("agent-in:s1", "GET", outside, nil, &raw); code != http.StatusForbidden || !strings.Contains(raw, "used by its owner") {
 		t.Fatalf("another's turn: %d %s", code, raw)
 	}
 	if ns := l.s.asks.everything().Pending; len(ns) != 0 {
@@ -305,8 +305,8 @@ func TestMachineGrantOwner(t *testing.T) {
 	all := l.s.asks.everything().Pending
 	for _, c := range []caller{
 		{Identity: gate.HostIdentity},
-		{Identity: gate.Identity{App: gate.WebApp, Login: otae.ID, Name: "otae"}},
-		{Identity: gate.Identity{App: gate.WebApp, Login: l.s.meID(), Name: meName}, agent: true, session: "s1"},
+		{Identity: l.s.webWho(otae.ID, "otae")},
+		{Identity: l.s.webWho(l.s.meID(), meName), agent: true, session: "s1"},
 	} {
 		if got := l.s.needsFor(c, all); len(got) != 0 {
 			t.Fatalf("%+v sees %+v", c, got)

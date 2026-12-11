@@ -22,6 +22,7 @@ import (
 	"github.com/kumoSleeping/iridium/internal/discover"
 	"github.com/kumoSleeping/iridium/internal/files"
 	"github.com/kumoSleeping/iridium/internal/gate"
+	"github.com/kumoSleeping/iridium/internal/ident"
 	"github.com/kumoSleeping/iridium/internal/pathsafe"
 	"github.com/kumoSleeping/iridium/internal/relay"
 	"github.com/kumoSleeping/iridium/internal/satori"
@@ -98,11 +99,11 @@ type satoriBackend struct{ s *Server }
 
 // callerAs is c as the server's caller: its app, speaking as its login. Until S2 a login counts as
 // its app (gate.Identity.ID): its permissions, its usage.
-func callerAs(c satori.Caller) caller {
+func (s *Server) callerAs(c satori.Caller) caller {
 	if cl, ok := c.Self.(caller); ok {
 		return cl
 	}
-	return caller{Identity: gate.Identity{App: c.App, Login: c.Login, Name: cmp.Or(c.LoginName, c.AppName)}}
+	return caller{Identity: s.identity(c.App, c.Login, cmp.Or(c.LoginName, c.AppName))}
 }
 
 // irCaller is ir's caller in Satori: the host's ir on the socket (as no one, or the person of
@@ -116,29 +117,32 @@ func (b satoriBackend) irCaller(cl caller) (satori.Caller, bool) {
 	}
 	id := cl.Identity
 	if !cl.socket {
-		// Its turn's login; none known, the host's. Either way only the name it speaks by:
-		// what it may do is its machine's (Self).
+		// Its turn's login; none known (or an Own/link turn with no person login), the host's.
+		// Either way only the name it speaks by: what it may do is cl's own (Self).
 		id = gate.HostIdentity
-		if o, ok := b.s.originOf(cl.session); ok {
+		if o, ok := b.s.originOf(cl.session); ok && (o.App == gate.HostID || o.Login != "") {
 			id = o
 		}
 	}
 	sc := satori.Caller{App: id.App, AppName: b.s.Tag(id.App), Login: id.Login, LoginName: id.Name, Only: true, Self: cl}
+	if cl.byAgent() && cl.session != "" {
+		sc.AgentSession = cl.session
+	}
 	switch {
 	case id.App == gate.HostID:
 		sc.AppName, sc.Login, sc.LoginName = b.s.Tag(gate.HostID), gate.HostID, b.s.Tag(gate.HostID)
 	case id.Web():
-		sc.AppName = gate.WebApp
+		sc.AppName = b.s.Tag(b.s.self)
 	case id.Login == "":
 		return satori.Caller{}, false
 	}
 	return sc, true
 }
 
-// Who: an app by its TOKEN (and the login it named); a login of ir_web likewise, by ir_web's
-// TOKEN (package webapp forwards a browser so); this machine's own page as the person of its local
-// login, the host's rights kept (Self), else as the host, no one ("local"). Every app alike (draft
-// 一): ir_web speaks Satori as any other, one login a connection.
+// Who: an app by its TOKEN (and the login it named); a login of this node likewise, by the web
+// layer's TOKEN (package webapp forwards a browser so); this machine's own page as the person of
+// its local login, the host's rights kept (Self), else as the host, no one ("local"). Every app
+// alike (draft 一): the web layer speaks Satori as any other, one login a connection.
 func (b satoriBackend) Who(r *http.Request) (satori.Caller, bool) {
 	if cl, ok := r.Context().Value(callerKey{}).(caller); ok && (cl.socket || cl.session != "") {
 		return b.irCaller(cl)
@@ -151,10 +155,10 @@ func (b satoriBackend) Who(r *http.Request) (satori.Caller, bool) {
 		name := b.s.Tag(gate.HostID)
 		return satori.Caller{App: gate.HostID, AppName: name, Login: gate.HostID, LoginName: name, Only: true, Self: caller{Identity: id}}, true
 	case id.Host():
-		return satori.Caller{App: gate.WebApp, AppName: gate.WebApp, Login: id.Login, LoginName: id.Name, Only: true, Self: callerOf(r)}, true
+		return satori.Caller{App: b.s.self, AppName: b.s.Tag(b.s.self), Login: id.Login, LoginName: id.Name, Only: true, Self: callerOf(r)}, true
 	case id.Web():
-		return satori.Caller{App: gate.WebApp, AppName: gate.WebApp, Login: id.Login, LoginName: id.Name, Only: true}, true
-	case id.App == "" || id.App == gate.WebApp:
+		return satori.Caller{App: b.s.self, AppName: b.s.Tag(b.s.self), Login: id.Login, LoginName: id.Name, Only: true}, true
+	case id.App == "" || id.App == b.s.self:
 		return satori.Caller{}, false
 	}
 	sc := satori.Caller{App: id.App, AppName: id.Name, Login: id.Login}
@@ -177,7 +181,7 @@ func (b satoriBackend) Logins(app string) []satori.LoginInfo {
 	switch app {
 	case gate.HostID:
 		return []satori.LoginInfo{{ID: gate.HostID, Name: b.s.Tag(gate.HostID)}}
-	case gate.WebApp:
+	case b.s.self:
 		var out []satori.LoginInfo
 		for _, e := range b.s.gate().Access().Endpoints {
 			if e.Kind == gate.KindPanel {
@@ -216,12 +220,12 @@ func (b satoriBackend) Track(r *http.Request, app string, closeFn func()) func()
 	return b.s.gate().Track(r.WithContext(gate.NewContext(r.Context(), gate.Identity{App: app})), closeFn)
 }
 
-// Watch sends the states keys name (and the drafts) to a connection of ir_web or the host, as
+// Watch sends the states keys name (and the drafts) to a connection of a person or the host, as
 // the page's event stream had them (Iridium's own, op STATE).
 func (b satoriBackend) Watch(ctx context.Context, r *http.Request, c satori.Caller, keys []string, emit func(kind string, data []byte) error) error {
 	cl := callerOf(r)
 	if cl.App != c.App {
-		cl = callerAs(c)
+		cl = b.s.callerAs(c)
 	}
 	return b.s.watchStates(ctx, cl, keys, emit)
 }
@@ -235,7 +239,7 @@ func (b satoriBackend) User(id string) (satori.User, bool) {
 }
 
 func (b satoriBackend) Sessions(ctx context.Context, c satori.Caller) ([]api.Session, error) {
-	return b.s.sessionRows(ctx, callerAs(c))
+	return b.s.sessionRows(ctx, b.s.callerAs(c))
 }
 
 func (b satoriBackend) Session(id string) (*api.SessionState, error) { return b.s.ss.State(id) }
@@ -246,7 +250,7 @@ func (b satoriBackend) KnownModels(a api.Agent, machine string) []api.Model {
 }
 
 func (b satoriBackend) Patch(ctx context.Context, c satori.Caller, id string, p api.SessionPatch) error {
-	return b.s.patchAs(ctx, callerAs(c), id, p)
+	return b.s.patchAs(ctx, b.s.callerAs(c), id, p)
 }
 
 // satoriKeeper keeps Satori's events in the store's outbox (plugin "satori").
@@ -304,15 +308,15 @@ func (s *Server) watchList(ctx context.Context) {
 func (s *Server) satoriUser(c caller) satori.User {
 	switch {
 	case c.Login != "" && !c.Web():
-		return satori.User{ID: botUser(c.App, c.Login), Name: s.shownName(c.App, c.Login, c.Name)}
+		return satori.User{ID: s.botUser(c.App, c.Login), Name: s.shownName(c.App, c.Login, c.Name)}
 	case c.Login != "":
-		return satori.User{ID: c.Login, Name: c.Name}
+		return satori.User{ID: s.personID(c.Login), Name: c.Name}
 	}
 	return satori.User{ID: c.App, Name: s.Tag(c.App)}
 }
 
 func (b satoriBackend) SeesGuild(c satori.Caller, w api.Workspace) bool {
-	return b.s.guildSeen(callerAs(c), w)
+	return b.s.guildSeen(b.s.callerAs(c), w)
 }
 
 func (b satoriBackend) Workspaces() ([]api.Workspace, error) {
@@ -333,21 +337,21 @@ func (b satoriBackend) Peer(app string) bool {
 func (b satoriBackend) Sees(c satori.Caller, id string) bool {
 	// Another Iridium's channel (linkremote.go): one who reads what it shares.
 	if _, _, ok := b.s.remoteID(id); ok {
-		return b.s.manager(callerAs(c))
+		return b.s.manager(b.s.callerAs(c))
 	}
 	// Where it is alone, not its whole state: asked for every event of every connection.
 	at, ok := b.s.ss.Where(id)
-	return ok && b.s.seenBy(callerAs(c), at)
+	return ok && b.s.seenBy(b.s.callerAs(c), at)
 }
 
 // SeesListed: Sees, of a row of the list.
 func (b satoriBackend) SeesListed(c satori.Caller, ss api.Session) bool {
-	return b.s.seenBy(callerAs(c), ss)
+	return b.s.seenBy(b.s.callerAs(c), ss)
 }
 
-// Guest: c is a login of ir_web in 访客模式.
+// Guest: c is a login of this node in 访客模式.
 func (b satoriBackend) Guest(c satori.Caller) bool {
-	id := callerAs(c).Identity
+	id := b.s.callerAs(c).Identity
 	return id.Web() && b.s.guestLogin(id.Login)
 }
 
@@ -379,7 +383,7 @@ func sourceTag(c satori.Caller) string {
 }
 
 func (b satoriBackend) Post(ctx context.Context, c satori.Caller, id, text string, refs []string, o satori.SendOpts) (satori.SendResult, error) {
-	s, cl := b.s, callerAs(c)
+	s, cl := b.s, b.s.callerAs(c)
 	// Files by their path here: ir on the socket only, as POST …/attach is.
 	if len(o.Paths) > 0 && !cl.socket {
 		return satori.SendResult{}, fmt.Errorf("%w: _data.paths is for ir on the host's socket; a file elsewhere: POST internal/links path=<path>, then ![caption](ir:<id>) in the words", session.ErrBadRequest)
@@ -415,7 +419,7 @@ func (b satoriBackend) Post(ctx context.Context, c satori.Caller, id, text strin
 	if _, ok := c.Self.(caller); ok {
 		return s.sendAs(ctx, cl, s.fromOf(cl, o.Caller), id, req)
 	}
-	from := session.FromLogin(c.App, c.Login, sourceTag(c))
+	from := s.loginFrom(c.App, c.Login, sourceTag(c))
 	if cl.Host() || cl.Web() {
 		from = s.fromOf(cl, o.Caller)
 	}
@@ -425,28 +429,44 @@ func (b satoriBackend) Post(ctx context.Context, c satori.Caller, id, text strin
 func (b satoriBackend) Answer(ctx context.Context, c satori.Caller, a api.CardAnswer) error {
 	rest, _ := strings.CutPrefix(a.Card, "ask:")
 	id, request, _ := strings.Cut(rest, ":")
-	if err := b.s.mayAnswerAsk(callerAs(c), id, request); err != nil {
+	cl := b.s.callerAs(c)
+	if err := b.s.mayAnswerAsk(cl, id, request); err != nil {
 		return err
+	}
+	if cl.byAgent() {
+		if len(a.Choices) > 0 || (a.Option != session.OptionAllow && a.Option != session.OptionDeny && a.Option != session.OptionEscalate) {
+			return &access.Denied{Reason: "an agent approver may only choose allow, deny, or escalate"}
+		}
+		if a.Option == session.OptionEscalate {
+			return b.s.escalateAsk(cl, id, request, a.Message)
+		}
+	} else if a.Option == session.OptionEscalate {
+		return fmt.Errorf("%w: only an agent approver may escalate", session.ErrBadRequest)
 	}
 	ctx, cancel := context.WithTimeout(ctx, time.Minute)
 	defer cancel()
 	return b.s.ss.AnswerCard(ctx, a)
 }
 
-// SeesAsk: c answers session id's asks in a channel its agent is in (mayAnswer).
+// SeesAsk: c answers session id's asks in a channel its agent is in (mayAnswer), or is an agent
+// designated in id's approvers list.
 func (b satoriBackend) SeesAsk(c satori.Caller, id string) bool {
-	return b.s.answersIn(callerAs(c), id)
+	cl := b.s.callerAs(c)
+	if cl.byAgent() && cl.session != "" {
+		return b.s.isAgentApprover(cl.session, id)
+	}
+	return b.s.answersIn(cl, id)
 }
 
 func (b satoriBackend) Press(ctx context.Context, c satori.Caller, sid, from, id string) (string, error) {
-	if _, err := b.s.using(callerAs(c), sid); err != nil {
+	if _, err := b.s.using(b.s.callerAs(c), sid); err != nil {
 		return "", err
 	}
 	// A key pressed changes a session's settings: a non-guest's (guest.go).
-	if err := b.s.needNonGuest(callerAs(c)); err != nil {
+	if err := b.s.needNonGuest(b.s.callerAs(c)); err != nil {
 		return "", err
 	}
-	if err := b.s.inChannel(callerAs(c), sid); err != nil {
+	if err := b.s.inChannel(b.s.callerAs(c), sid); err != nil {
 		return "", err
 	}
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
@@ -456,10 +476,10 @@ func (b satoriBackend) Press(ctx context.Context, c satori.Caller, sid, from, id
 
 func (b satoriBackend) Upload(c satori.Caller, id, name string, size int64, body io.Reader) (string, error) {
 	s := b.s
-	if _, err := s.using(callerAs(c), id); err != nil {
+	if _, err := s.using(s.callerAs(c), id); err != nil {
 		return "", err
 	}
-	if err := s.inChannel(callerAs(c), id); err != nil {
+	if err := s.inChannel(s.callerAs(c), id); err != nil {
 		return "", err
 	}
 	u, err := s.files.CreateUpload(id, api.NewUpload{Name: name, Size: size})
@@ -482,7 +502,7 @@ func (b satoriBackend) Upload(c satori.Caller, id, name string, size int64, body
 }
 
 func (b satoriBackend) File(c satori.Caller, id, ref string) (string, error) {
-	return b.s.lookupAs(callerAs(c), id, ref)
+	return b.s.lookupAs(b.s.callerAs(c), id, ref)
 }
 
 func (b satoriBackend) ServeFile(w http.ResponseWriter, r *http.Request, path string) {
@@ -493,13 +513,13 @@ func (b satoriBackend) ServeFile(w http.ResponseWriter, r *http.Request, path st
 // "读记录"): read only, its secrets masked as everywhere. Not a guest: an
 // agent's record is its work in every channel it is in (guest.go).
 func (b satoriBackend) MayReadRecord(c satori.Caller, id string) bool {
-	cl := callerAs(c)
+	cl := b.s.callerAs(c)
 	return b.s.nonGuest(cl) || cl.byAgent() || cl.record != "" && cl.record == id
 }
 
 // SeesUser: c may know of user id (guest.go seesUser).
 func (b satoriBackend) SeesUser(c satori.Caller, id string) bool {
-	return b.s.seesUser(callerAs(c), id)
+	return b.s.seesUser(b.s.callerAs(c), id)
 }
 
 // TellIn: an ask or error of session's agent is told in channel ch (guest.go tellIn).
@@ -525,6 +545,8 @@ func (b satoriBackend) Relay(session string, blk api.Block) (satori.Relay, bool)
 // Fault: decision 28, what is not there is 422 with its code; 404 is the routes'.
 func (b satoriBackend) Fault(err error) (int, string) {
 	switch {
+	case errors.Is(err, ident.ErrShort):
+		return http.StatusUnprocessableEntity, "bad_id" // an ID written short (docs/node.md "身份")
 	case errors.As(err, new(*relay.BehindError)):
 		return http.StatusConflict, "behind" // an agent's ir, before it read the channel
 	case errors.Is(err, errNoNode):
@@ -573,7 +595,7 @@ func (b satoriBackend) Fault(err error) (int, string) {
 }
 
 func (b satoriBackend) Create(ctx context.Context, c satori.Caller, req api.NewSession) (string, error) {
-	return b.s.create(ctx, callerAs(c), req)
+	return b.s.create(ctx, b.s.callerAs(c), req)
 }
 
 func (b satoriBackend) Marks() []api.FolderMark {
@@ -589,7 +611,7 @@ func (b satoriBackend) Marks() []api.FolderMark {
 
 // MarkFolder: the panels' and the host's, as a group's name.
 func (b satoriBackend) MarkFolder(c satori.Caller, path string, p api.FolderPatch) error {
-	if !b.s.manager(callerAs(c)) {
+	if !b.s.manager(b.s.callerAs(c)) {
 		return access.ErrManage
 	}
 	if b.s.Discover == nil {
@@ -601,7 +623,7 @@ func (b satoriBackend) MarkFolder(c satori.Caller, path string, p api.FolderPatc
 // Member: c, an app's login, is one of channel id's people (its own name or its app's; everyone
 // does not count): its message events are of those channels alone (satori.MemberSeer).
 func (b satoriBackend) Member(c satori.Caller, id string) bool {
-	cl := callerAs(c)
+	cl := b.s.callerAs(c)
 	if _, ok := b.s.linkOf(cl); ok {
 		return b.s.entersHere(cl, id) // another Iridium: what its link shares
 	}
@@ -634,11 +656,11 @@ func (b satoriBackend) Named(id string) []satori.Mention {
 
 // UserOf is who an app's login ("<app>/<login>") is now (satori.Users): an app's one login by its
 // app's name; another Iridium's (a node's app) as it told with its profile (link.Client.Register):
-// its name and face, its node, an agent of its a bot of the kind and model it said. ir_web's
-// logins and agents here are not asked for.
+// its name and face, its node, an agent of its a bot of the kind and model it said. This node's
+// people and agents are not asked for.
 func (b satoriBackend) UserOf(id string) (satori.User, bool) {
-	app, login, ok := strings.Cut(id, "/")
-	if !ok || login == "" || app == gate.WebApp || b.s.gate() == nil {
+	app, login, ok := b.s.appLoginOf(id)
+	if !ok || login == "" || app == b.s.self || b.s.gate() == nil {
 		return satori.User{}, false
 	}
 	info, found := b.s.gate().Endpoint(app)
@@ -646,7 +668,7 @@ func (b satoriBackend) UserOf(id string) (satori.User, bool) {
 		return satori.User{}, false
 	}
 	if !isNode(info) {
-		n, ok := b.s.shownNames()[id]
+		n, ok := b.s.shownNames()[app+"/"+login]
 		return satori.User{ID: id, Name: n}, ok
 	}
 	u := satori.User{ID: id, XData: &satori.UserData{Node: app}}
@@ -712,7 +734,7 @@ func (s *Server) bringIn(ctx context.Context, c caller, ch string, setup api.Cha
 	defer cancel()
 	for _, a := range setup.Agents {
 		if a.On == nil && lead {
-			a.On = makerOn(c)
+			a.On = s.makerOn(c)
 		}
 		err := s.memberNode(&a)
 		if err == nil {

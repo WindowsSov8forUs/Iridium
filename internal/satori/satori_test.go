@@ -103,6 +103,12 @@ func (f *fake) Who(r *http.Request) (Caller, bool) {
 	return c, true
 }
 
+// Node: the tests' node (testNode).
+func (f *fake) Node() string { return testNode }
+
+// testNode is the node ID the tests' Iridium has.
+const testNode = "n1"
+
 func (f *fake) Peer(app string) bool {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -571,7 +577,7 @@ func TestResources(t *testing.T) {
 	for i := range 7 {
 		author := "u1"
 		if i%2 == 1 {
-			author = "agent:s1"
+			author = "n1/agent:s1"
 		}
 		r.s.log.Say(channel.Message{ChannelMessage: store.ChannelMessage{Channel: "c1", Author: author, Kind: channel.KindUser, Text: fmt.Sprintf("m%d", i)}})
 	}
@@ -580,7 +586,7 @@ func TestResources(t *testing.T) {
 	if len(page.Data) != 7 || page.Data[0].ID != "1" || page.Data[6].ID != "7" || page.Prev != "" || page.XData.Start != 1 || page.XData.End != 7 {
 		t.Fatalf("latest: %+v", page)
 	}
-	if u := page.Data[1].User; u == nil || u.ID != "agent:s1" || !u.IsBot || u.XData == nil || u.XData.Runs == "" || u.XData.Agent != "claude" || u.XData.Node != "" {
+	if u := page.Data[1].User; u == nil || u.ID != "n1/agent:s1" || !u.IsBot || u.XData == nil || u.XData.Runs == "" || u.XData.Agent != "claude" || u.XData.Node != "" {
 		t.Errorf("the agent's: %+v", page.Data[1].User)
 	}
 	page = BidiList[Message]{}
@@ -621,7 +627,7 @@ func TestResources(t *testing.T) {
 	if r.as("u1", "message.get", map[string]string{"channel_id": "c1", "message_id": "4"}, &m); m.Content != "m3" || m.Channel.ID != "c1" {
 		t.Errorf("message.get: %+v", m)
 	}
-	if r.as("u1", "user.get", map[string]string{"user_id": "agent:s1"}, &u); !u.IsBot || u.ID != "agent:s1" {
+	if r.as("u1", "user.get", map[string]string{"user_id": "n1/agent:s1"}, &u); !u.IsBot || u.ID != "n1/agent:s1" {
 		t.Errorf("an agent of a channel: %+v", u)
 	}
 
@@ -807,7 +813,7 @@ func TestEventsAndResume(t *testing.T) {
 	}
 	p, rep := evs[0], evs[2]
 	if p.Type != "message-created" || p.XData.Kind != "progress" || p.Message.ID != "3" || p.Login.User.ID != "u1" || evs[1].Login.User.ID != "u2" ||
-		p.Channel.ID != "c1" || p.Guild.ID != Loose || p.User.ID != "agent:s1" || p.XData.Origin != "app1" || evs[1].SN != p.SN+1 {
+		p.Channel.ID != "c1" || p.Guild.ID != Loose || p.User.ID != "n1/agent:s1" || p.XData.Origin != "app1" || evs[1].SN != p.SN+1 {
 		t.Fatalf("progress: %+v %+v %+v", p, p.Message, p.XData)
 	}
 	if rep.XData.Kind != "reply" || rep.Message.Content != "done ******" || rep.Message.ID != "4" || rep.SN <= p.SN {
@@ -1199,7 +1205,7 @@ func TestAuthorNode(t *testing.T) {
 	}
 	r.f.mu.Unlock()
 	r.called("s1", "c1", 0)
-	for _, author := range []string{"node1/agent:far", "node1/kumo", "app2/u9"} {
+	for _, author := range []string{"node1/agent:far", "node1/kumo", "n1/app2/u9"} {
 		r.s.log.Say(channel.Message{ChannelMessage: store.ChannelMessage{Channel: "c1", Author: author, Name: "ir_web", Kind: channel.KindUser, Text: author}})
 	}
 	var page BidiList[Message]

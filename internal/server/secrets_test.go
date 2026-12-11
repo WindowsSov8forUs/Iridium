@@ -1,14 +1,77 @@
 package server
 
 import (
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/kumoSleeping/iridium/internal/api"
+	"github.com/kumoSleeping/iridium/internal/ident"
 )
 
 func ptr[T any](v T) *T { return &v }
+
+// An agent's ir lists the secrets' names, never a value, in a turn of one who may (the host, a
+// login not a guest: docs/api.md "凭据"), as it does in the host's; in a guest's turn, none.
+func TestAgentListsSecretNames(t *testing.T) {
+	t.Parallel()
+	l := start(t)
+	const val = "listed-fixture-value"
+	l.want(200, "web", "PUT", "/v1/internal/secrets/LISTED", api.SetSecret{Value: val}, nil)
+	ch := l.create(200, "web", api.NewSession{Agent: api.AgentClaude, Cwd: atHost(l.work), Text: "first"})
+	l.waitReply("web", ch, "ok: first")
+	var ms api.ChannelMembers
+	l.want(200, "web", "GET", "/v1/internal/channels/"+ch+"/members", nil, &ms)
+	i := slices.IndexFunc(ms.Members, func(m api.ChannelMember) bool { return m.Session != "" })
+	if i < 0 {
+		t.Fatalf("members: %+v", ms.Members)
+	}
+	ag, nick := ms.Members[i].Session, ms.Members[i].Shown
+	kumo, guest := l.addPanel("kumo"), l.addGuest("visitor")
+	if err := l.s.st.SetLoginChannels(guest, []string{ch}); err != nil {
+		t.Fatal(err)
+	}
+	// login's turn (HOLD: it goes on till the next word), the agent's ir listing in it, the turn ended.
+	listIn := func(login string) (int, string) {
+		t.Helper()
+		say := func(text string) {
+			if code := l.satAs(login, "message.create", map[string]any{"channel_id": ch, "content": "@" + nick + " " + text}, nil); code != 200 {
+				t.Fatalf("%s says %s: %d", login, text, code)
+			}
+		}
+		say("HOLD")
+		for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+			if o, ok := l.s.actsAs(ag); ok && o.ID() == l.s.personID(login) {
+				break
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("%s's turn not seen", login)
+			}
+		}
+		var raw string
+		code := l.do("agent-in:"+ag, "GET", "/v1/internal/secrets", nil, &raw)
+		say("done")
+		for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+			l.s.turns.mu.Lock()
+			on := l.s.turns.turn[ag] != nil
+			l.s.turns.mu.Unlock()
+			if !on {
+				break
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("%s's turn never ended", login)
+			}
+		}
+		return code, raw
+	}
+	if code, raw := listIn(kumo); code != 200 || !strings.Contains(raw, "LISTED") || strings.Contains(raw, val) {
+		t.Fatalf("in a non-guest's turn: %d %s", code, raw)
+	}
+	if code, _ := listIn(guest); code != 403 {
+		t.Fatalf("in a guest's turn: %d", code)
+	}
+}
 
 // The credentials: stored from the page, a person's ir, an agent's ir through a panel; used by ir
 // run alone, as their scopes and confirmations say; masked in what carries transcripts.
@@ -31,7 +94,7 @@ func TestSecrets(t *testing.T) {
 		t.Fatalf("list: %s", raw)
 	}
 
-	// Credentials are the host's and ir_web's logins not guests' to list and set, the host's to
+	// Credentials are the host's and this node's logins not guests' to list and set, the host's to
 	// delete (decision 14; TestAccessTableFolders): an app does none of it.
 	var tok api.Token
 	tok = l.newApp("bot")
@@ -82,7 +145,7 @@ func TestSecrets(t *testing.T) {
 	agent := l.agentOf(its)
 	l.nameIn(its, tok.App.ID)
 	every := onFrom("*")
-	l.want(200, "web", "PATCH", "/v1/internal/channels/"+its+"/members/agent:"+agent, api.MemberPatch{On: &every}, nil)
+	l.want(200, "web", "PATCH", "/v1/internal/channels/"+its+"/members/"+ident.AgentOf(l.s.self, agent), api.MemberPatch{On: &every}, nil)
 	if code, _ := l.send(bot, its, api.Send{Text: "token " + val + " here"}); code != 200 {
 		t.Fatalf("the app speaks: %d", code)
 	}

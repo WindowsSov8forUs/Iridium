@@ -11,19 +11,18 @@ import { useEffect, useRef, type ReactNode } from "react";
 import { ahead, useAhead } from "../../prefetch";
 import { useCarried } from "../../store";
 import { cn } from "../../ui";
-import { useApps } from "../../data";
 import { cardQ } from "./gate";
 
 /** The popover a card is in: no padding of its own (the banner goes edge to edge). */
 export const CARD_POP = "w-[min(calc(320px*var(--s)),calc(100vw-16px))] overflow-hidden p-0";
 
 /** A member's card as the daemon has it (GET members/{who}): asked again as any card changes
- *  (the carried "cards"). who: an agent's "agent:<session>", a person's login or app id. */
+ *  (the carried "cards"). who: its ID (who.ts). */
 export function useCard(who: string) {
   // Again as any card changes (its name, face): "cards", not only "avatars".
   const seq = useCarried<number>("cards");
   const qc = useQueryClient();
-  const q = useQuery(cardQ(who, useApps().data?.apps));
+  const q = useQuery(cardQ(who));
   const first = useRef(true);
   useEffect(() => {
     if (first.current) return void (first.current = false);

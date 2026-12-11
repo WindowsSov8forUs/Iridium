@@ -49,7 +49,9 @@ func (s *Server) localIdentity(login string) (gate.Identity, bool) {
 	if !ok || info.Kind != gate.KindPanel || info.ApprovedAt.IsZero() {
 		return gate.Identity{}, false
 	}
-	return gate.Identity{App: gate.WebApp, Login: info.ID, Name: info.Name, Local: true}, true
+	id := s.webWho(info.ID, info.Name)
+	id.Local = true
+	return id, true
 }
 
 // withLocal makes this machine's own page, which the gate gives as the host, its local login when
@@ -95,7 +97,7 @@ var systemAccount = func() []string {
 	return []string{strings.TrimSpace(strings.Split(u.Name, ",")[0]), name}
 }
 
-// newPerson makes a login of ir_web, not a guest, named the first of names it may take (with -2,
+// newPerson makes a login of this node, not a guest, named the first of names it may take (with -2,
 // -3… after it where another has it), else after the system account, else 用户.
 func (s *Server) newPerson(names ...string) (gate.EndpointInfo, error) {
 	base := ""
@@ -148,7 +150,7 @@ func madeFrom(name, want string) bool {
 	return err == nil && n >= 2 && strings.EqualFold(name, numbered(want, n))
 }
 
-// people are the approved logins of ir_web; not guests only, if so said.
+// people are the approved logins of this node; not guests only, if so said.
 func (s *Server) people(nonGuests bool) []gate.EndpointInfo {
 	var out []gate.EndpointInfo
 	for _, e := range s.gate().Access().Endpoints {
@@ -235,7 +237,7 @@ func (s *Server) localLogin(w http.ResponseWriter, r *http.Request) {
 		refuse(w, http.StatusConflict, "several", err.Error())
 		return
 	case errors.Is(err, gate.ErrNotFound):
-		refuse(w, http.StatusUnprocessableEntity, "no_such_login", "no such login of ir_web: "+req.Login)
+		refuse(w, http.StatusUnprocessableEntity, "no_such_login", "no such person of this node: "+req.Login)
 		return
 	case errors.As(err, &bad):
 		reply(w, http.StatusUnprocessableEntity, api.Error{Code: "bad_name", Message: err.Error(), NameError: bad.Code})

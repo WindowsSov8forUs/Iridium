@@ -113,7 +113,7 @@ func TestFileBrowserScope(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Guest, with no channels: the files are not for it.
-	guest := caller{Identity: gate.Identity{App: gate.WebApp, Login: login.ID}}
+	guest := caller{Identity: l.s.webWho(login.ID, "")}
 	if _, err := l.s.browserScope(guest, gate.HostID); err == nil {
 		t.Fatal("a guest browses the files")
 	}
@@ -125,7 +125,7 @@ func TestFileBrowserScope(t *testing.T) {
 	if _, err := l.s.gate().SetOwner(tok.App.ID, login.ID); err != nil {
 		t.Fatal(err)
 	}
-	c := caller{Identity: gate.Identity{App: gate.WebApp, Login: login.ID}}
+	c := caller{Identity: l.s.webWho(login.ID, "")}
 	mux := http.NewServeMux()
 	l.s.fileRoutes(mux, false)
 	req := func(t *testing.T, route, machine, path string, want int) *httptest.ResponseRecorder {

@@ -12,6 +12,7 @@ import (
 
 	"github.com/kumoSleeping/iridium/internal/api"
 	"github.com/kumoSleeping/iridium/internal/channel"
+	"github.com/kumoSleeping/iridium/internal/ident"
 	"github.com/kumoSleeping/iridium/internal/store"
 )
 
@@ -228,7 +229,7 @@ func (s *Service) Input(ch, id, text string, from User, origin string, of ...cha
 // turn's last): told as "progress" or "reply".
 func (s *Service) Said(ch, session, text, origin string, d channel.Data) (channel.Message, bool) {
 	d.Session, d.Sent = session, false
-	m, _, err := s.log.Say(channel.Message{ChannelMessage: store.ChannelMessage{Channel: ch, Author: store.AgentMember(session),
+	m, _, err := s.log.Say(channel.Message{ChannelMessage: store.ChannelMessage{Channel: ch, Author: ident.AgentOf(s.node(), session),
 		Kind: channel.KindSaid, Text: text, Origin: origin}, D: d})
 	if err != nil || m.Seq == 0 {
 		s.logf("satori: channel %s of %s: %v", ch, session, err)
@@ -247,7 +248,7 @@ func (s *Service) Said(ch, session, text, origin string, d channel.Data) (channe
 // LoginEvent tells app's connections that its login l was added, updated or removed (typ
 // login-added, login-updated, login-removed).
 func (s *Service) LoginEvent(app, typ string, l LoginInfo) {
-	lg := loginOf(app, l, 0, true)
+	lg := s.loginOf(app, l, 0, true)
 	if typ == "login-removed" {
 		off := StatusOffline
 		lg.Status = &off

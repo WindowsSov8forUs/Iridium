@@ -14,8 +14,9 @@ on:
 permissions:
   contents: read
 
-# The web app and the Go side side by side: the Go tests need no web build (internal/webui serves
-# whatever dist holds, built or not).
+# The web app and the Go side side by side, the Go side itself on three runners (vet, the tests, the
+# tests on one database connection: one after another they took three minutes): the Go tests need
+# no web build (internal/webui serves whatever dist holds, built or not).
 jobs:
   web:
     runs-on: ubuntu-latest
@@ -35,6 +36,9 @@ jobs:
           npm run build
 
   go:
+    strategy:
+      matrix:
+        step: [vet, test, oneconn]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -62,23 +66,25 @@ jobs:
             ~/go/pkg/mod
           key: go-${{ runner.os }}-${{ hashFiles('go.mod', 'go.sum') }}
           restore-keys: go-${{ runner.os }}-
-      - name: types
-        run: scripts/check-types.sh
       - name: vet
+        if: matrix.step == 'vet'
         run: |
+          scripts/check-types.sh
           go vet ./...
           GOOS=darwin GOARCH=arm64 go vet ./...
           GOOS=windows GOARCH=amd64 go vet ./...
       - name: test
+        if: matrix.step == 'test'
         env:
           IRIDIUM_DSH_PLUGIN: ${{ github.workspace }}/.dsh-remote-iridium
         run: go test ./...
       - name: test, one database connection
+        if: matrix.step == 'oneconn'
         env:
           IRIDIUM_DSH_PLUGIN: ${{ github.workspace }}/.dsh-remote-iridium
         run: go test -tags oneconn ./internal/...
       - uses: actions/cache/save@v4
-        if: inputs.save-cache && steps.cache.outputs.cache-hit != 'true'
+        if: inputs.save-cache && matrix.step == 'test' && steps.cache.outputs.cache-hit != 'true'
         with:
           path: |
             ~/.cache/go-build

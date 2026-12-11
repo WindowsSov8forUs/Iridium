@@ -37,11 +37,12 @@ func (s *Server) withLogin(next http.Handler) http.Handler {
 			refuse(w, http.StatusForbidden, "no_permission", "a computer's TOKEN is its executor's alone ("+execPath+"): a person's ir there logs in (ir login)")
 			return
 		}
-		if ok && id.App == gate.WebApp && id.Session == "" && !id.Local {
-			// ir_web speaks only for its logins, which joined by invites (approved as they did).
+		if ok && id.App == s.self && id.Session == "" && !id.Local {
+			// This node's app speaks only for its logins (people), which joined by invites
+			// (approved as they did).
 			info, there := s.gate().Seen(login)
 			if login == "" || !there {
-				refuse(w, http.StatusForbidden, "no_such_login", "ir_web speaks for one of its logins")
+				refuse(w, http.StatusForbidden, "no_such_login", "the node's own app speaks for one of its logins")
 				return
 			}
 			id.Login, id.Name = info.ID, info.Name
@@ -62,6 +63,11 @@ func (s *Server) withLogin(next http.Handler) http.Handler {
 		}
 		if !validLogin(login) {
 			refuse(w, http.StatusUnprocessableEntity, "bad_login", "a login's ID: 1 to 64 characters, no / and no control characters")
+			return
+		}
+		// Let in as an app since renamed to its node ID or removed: no login of it is made.
+		if _, ok := s.gate().Endpoint(id.App); !ok {
+			refuse(w, http.StatusConflict, "no_such_app", "no such app (renamed or removed): ask again")
 			return
 		}
 		now := time.Now()
@@ -140,7 +146,7 @@ const (
 
 // computerToken reports whether id is a computer's own TOKEN (an app that is a computer).
 func (s *Server) computerToken(id gate.Identity) bool {
-	if id.App == "" || id.Host() || id.App == gate.WebApp {
+	if id.App == "" || id.Host() || id.App == s.self {
 		return false
 	}
 	info, ok := s.gate().Endpoint(id.App)

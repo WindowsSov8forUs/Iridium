@@ -38,7 +38,7 @@ func TestLiveMessage(t *testing.T) {
 	g.called("s1", "t1", "c1", 2)
 	g.notice("s1", "t1", session.Notice{Kind: session.NoticeTurnStart, From: "app1"})
 	at := g.ev.since(0)
-	if len(at) != 1 || at[0].what != "message-created" || at[0].m.Seq != 3 || at[0].m.D.Work == nil || !at[0].m.D.Work.Running || at[0].m.Author != "agent:s1" {
+	if len(at) != 1 || at[0].what != "message-created" || at[0].m.Seq != 3 || at[0].m.D.Work == nil || !at[0].m.D.Work.Running || at[0].m.Author != "n1/agent:s1" {
 		t.Fatalf("its turn begun: %s %+v", whats(at), at)
 	}
 	n := g.ev.count()
@@ -123,7 +123,7 @@ func TestLiveUserRecordedSplitsCarrier(t *testing.T) {
 	g.notice("s1", "t1", session.Notice{Kind: session.NoticeWriting, Text: "Working on it."})
 	g.notice("s1", "t1", session.Notice{Kind: session.NoticeMessage, Text: "Working on it."})
 	g.notice("s1", "t1", session.Notice{Kind: session.NoticeTool, Tool: "Read"})
-	if _, _, err := g.log.Say(channel.Message{ChannelMessage: store.ChannelMessage{Channel: "c1", Author: "u1", Kind: channel.KindUser, Text: "status?"}}); err != nil {
+	if _, _, err := g.log.Say(channel.Message{ChannelMessage: store.ChannelMessage{Channel: "c1", Author: "n1/u1", Name: "u1", Kind: channel.KindUser, Text: "status?"}}); err != nil {
 		t.Fatal(err)
 	}
 	g.notice("s1", "t1", session.Notice{Kind: session.NoticeTool, Tool: "Bash"})

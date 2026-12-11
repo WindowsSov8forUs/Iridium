@@ -70,7 +70,7 @@ func TestSendJoinsTurn(t *testing.T) {
 	}
 	// Two shown by one name: <at name/> of it would name both; a name for it in the channel.
 	nick = "Rin"
-	if r := person(t, "api", "PATCH", "internal/channels/"+ch+"/members/agent:"+sid, "nick="+nick); r.code != 0 {
+	if r := person(t, "api", "PATCH", "internal/channels/"+ch+"/members/"+nodeOf(t)+"/agent:"+sid, "nick="+nick); r.code != 0 {
 		t.Fatalf("its name there: %+v", r)
 	}
 	if r := person(t, "api", "message.create", "channel_id="+ch, "_data.text=@"+nick+" seven HOLD"); r.code != 0 {

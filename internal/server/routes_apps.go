@@ -21,7 +21,7 @@ import (
 )
 
 // appRoutes are the apps' and their logins' (docs/api.md "应用"): who is calling, the list (ir
-// apps), invites of ir_web, names and avatars, devices, removing, the needs (what waits for a
+// apps), invites of this node, names and avatars, devices, removing, the needs (what waits for a
 // person) and public.origin. An app comes by pairing (pairing.go), or made by hand (appmake.go).
 func (s *Server) appRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /v1/internal/me", s.me)
@@ -48,7 +48,7 @@ func (s *Server) appRoutes(mux *http.ServeMux) {
 	s.passkeyRoutes(mux)
 	mux.HandleFunc("DELETE /v1/internal/apps/{id}", s.approverOr(s.owns("id"), s.revoke))
 	mux.HandleFunc("DELETE /v1/internal/apps/{id}/logins/{login}", s.approver(s.removeLogin))
-	// The face of another app's login (ir_web's are the gate's: PUT apps/{id}/profile): a non-guest
+	// The face of another app's login (this node's are the gate's: PUT apps/{id}/profile): a non-guest
 	// person gives or takes it; anyone sees it where the login speaks.
 	mux.HandleFunc("GET /v1/internal/apps/{id}/logins/{login}/avatar", s.loginAvatarGet)
 	mux.HandleFunc("PUT /v1/internal/apps/{id}/logins/{login}/avatar", s.approver(s.loginAvatarPut))
@@ -59,8 +59,9 @@ func (s *Server) appRoutes(mux *http.ServeMux) {
 	// An app's own login's name and face, by its TOKEN (another Iridium's agents and people as
 	// they first speak here: linkremote.go).
 	mux.HandleFunc("PUT /v1/internal/me/logins/{login}/profile", s.ownLoginProfilePut)
-	// A login of ir_web in 访客模式 or not, a guest's channels: one not a guest sets them (guest.go).
-	mux.HandleFunc("PUT /v1/internal/apps/ir_web/logins/{login}/guest", s.approver(s.putGuest))
+	// A person of this node (a login of its app, {app} its node ID) in 访客模式 or not, a guest's
+	// channels: one not a guest sets them (guest.go).
+	mux.HandleFunc("PUT /v1/internal/apps/{app}/logins/{login}/guest", s.approver(s.putGuest))
 	// Not s.manage: 签发 for itself is every login's in person (issueFor); a new login is who
 	// manages' (invite).
 	mux.HandleFunc("POST /v1/internal/invites", s.invite)
@@ -87,7 +88,7 @@ func (s *Server) appRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /v1/internal/quota/refresh", s.manage(s.quotaRefresh))
 	mux.HandleFunc("GET /v1/internal/sessions/{id}/quota", s.manageOrGuest(s.sessionQuota))
 	mux.HandleFunc("GET /v1/internal/public", s.manage(s.publicState))
-	// Opening or closing ir_web: a person's ir at the host only (decision 3), never a login of it.
+	// Opening or closing the web layer: a person's ir at the host only (decision 3), never a login.
 	mux.HandleFunc("PUT /v1/internal/public", func(w http.ResponseWriter, r *http.Request) {
 		if !callerOf(r).machine() {
 			forbid(w, errors.New("only the host's ir sets public.origin"))
@@ -141,11 +142,11 @@ func (s *Server) appRoutes(mux *http.ServeMux) {
 		s.logf("server: %s turned the public address off", callerOf(r).Name)
 		s.publicState(w, r)
 	}))
-	// This machine's own window, the public address on (docs/public.md "本机窗口"): a one-time
-	// link for a browser here, and the cookie for the desktop app's window. The host's own ir on
-	// the socket alone, as the person at this machine (otae-c, 2026-12-01). Not a login not a guest of
-	// ir_web, nor the local window itself: one that asks for this machine's cookie over the network
-	// is the hole it closes again.
+	// This machine's own window, the public address on (docs/public.md "本机窗口"): a one-time link for
+	// a browser here, and the cookie for the desktop app's window. The host's own ir on the socket
+	// alone, as the person at this machine (otae-c, 2026-12-01). Not a person not a guest, nor the
+	// local window itself: one that asks for this machine's cookie over the network is the hole it
+	// closes again.
 	mux.HandleFunc("POST /v1/internal/public/local", func(w http.ResponseWriter, r *http.Request) {
 		if !callerOf(r).machine() {
 			forbid(w, errors.New("only the host's ir gets this machine's way in"))
@@ -153,7 +154,7 @@ func (s *Server) appRoutes(mux *http.ServeMux) {
 		}
 		web := s.web()
 		if web == nil {
-			fail(w, http.StatusConflict, "no ir_web here")
+			fail(w, http.StatusConflict, "no web layer here")
 			return
 		}
 		reply(w, http.StatusOK, api.LocalWindow{
@@ -196,7 +197,7 @@ func (s *Server) localBase() string {
 }
 
 // errManageApps answers one that would manage and does not.
-var errManageApps = errors.New("only ir_web's logins not guests and the host manage")
+var errManageApps = errors.New("only people not guests and the host manage")
 
 // manage lets who manages through (manager: also an agent's ir of a turn of one's, to read or to
 // ask a person); apps manage nothing.
@@ -223,7 +224,7 @@ func (s *Server) manageOrGuest(h http.HandlerFunc) http.HandlerFunc {
 	}
 }
 
-// admin lets a person through who manages: on a login of ir_web not a guest or at the host, never an
+// admin lets a person through who manages: on a login of this node not a guest or at the host, never an
 // agent's ir (decision 15).
 func (s *Server) admin(h http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
@@ -247,20 +248,20 @@ func (s *Server) approver(h http.HandlerFunc) http.HandlerFunc {
 }
 
 // errApprove answers one that may not approve.
-var errApprove = errors.New("only the host, or a person on a login of ir_web not a guest, approves")
+var errApprove = errors.New("only the host, or a person not a guest, approves")
 
 // mayApprove: the caller may answer needs and say who is not a guest (decision 15): a
-// person at the host or on a login of ir_web not a guest (panel). Never an agent.
+// person at the host or on a login of this node not a guest (panel). Never an agent.
 func (s *Server) mayApprove(c caller) bool {
 	return c.session == "" && s.panel(c)
 }
 
-// panelOnly lets through what may widen and see secrets: a person on a login of ir_web not a guest,
+// panelOnly lets through what may widen and see secrets: a person (a login of this node) not a guest,
 // or at the host.
 func (s *Server) panelOnly(h http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if !s.panel(callerOf(r)) {
-			forbid(w, errors.New("only a person on a login of ir_web not a guest or at the host may do this"))
+			forbid(w, errors.New("only a person not a guest, or the host, may do this"))
 			return
 		}
 		h(w, r)
@@ -269,7 +270,7 @@ func (s *Server) panelOnly(h http.HandlerFunc) http.HandlerFunc {
 
 func (s *Server) me(w http.ResponseWriter, r *http.Request) {
 	c := callerOf(r)
-	info, ok := s.gate().Endpoint(c.ID())
+	info, ok := s.gate().Endpoint(c.Endpoint())
 	if !ok {
 		refuse(w, http.StatusUnprocessableEntity, "no_such_app", "no such app or login")
 		return
@@ -277,9 +278,9 @@ func (s *Server) me(w http.ResponseWriter, r *http.Request) {
 	reply(w, http.StatusOK, s.meOf(c, info))
 }
 
-// apps lists the host, ir_web (while there is a public origin, or a login of it), the apps with
-// their computers, the logins of ir_web and their invites. To one that does not manage, the public
-// part (publicApps).
+// apps lists the host, this node's app (while there is a public origin, or a login of it), the apps
+// with their computers, the logins of this node and their invites. To one that does not manage, the
+// public part (publicApps).
 func (s *Server) apps(w http.ResponseWriter, r *http.Request) {
 	out, err := s.allApps()
 	if err != nil {
@@ -288,13 +289,13 @@ func (s *Server) apps(w http.ResponseWriter, r *http.Request) {
 	}
 	if c := callerOf(r); !s.manager(c) {
 		full := out
-		out = publicApps(out)
+		out = publicApps(out, s.self)
 		if !s.nonGuest(c) {
 			out = s.sharedApps(c, out)
 		}
 		// Its own row with its passkeys' count, as the whole list has it.
 		for i, l := range out.Logins {
-			if c.Web() && l.App == gate.WebApp && l.ID == c.Login {
+			if c.Web() && l.App == s.self && l.ID == c.Login {
 				if j := slices.IndexFunc(full.Logins, func(x api.Login) bool { return x.App == l.App && x.ID == l.ID }); j >= 0 {
 					out.Logins[i].Passkeys = full.Logins[j].Passkeys
 				}
@@ -313,8 +314,8 @@ func (s *Server) apps(w http.ResponseWriter, r *http.Request) {
 	reply(w, http.StatusOK, out)
 }
 
-// allApps is the whole list apps answers one that manages: the host, ir_web, the apps with their
-// computers, every login and the invites.
+// allApps is the whole list apps answers one that manages: the host, this node's app, the apps with
+// their computers, every login and the invites.
 func (s *Server) allApps() (api.Apps, error) {
 	a := s.gate().Access()
 	out := api.Apps{Apps: []api.App{}, Logins: []api.Login{}, Invites: []api.PendingInvite{}, Full: true}
@@ -324,7 +325,7 @@ func (s *Server) allApps() (api.Apps, error) {
 	h.Computer = s.hostComputer()
 	out.Apps = append(out.Apps, h)
 	// Ir-Web wears the host's face (kumo, 2026-11-26): the same Iridium, through a browser.
-	web := api.App{ID: gate.WebApp, Name: gate.WebApp, Web: true, Avatar: h.Avatar}
+	web := api.App{ID: s.self, Name: s.ownName(), Web: true, Avatar: h.Avatar}
 	var apps []api.App
 	for _, e := range a.Endpoints {
 		if e.Kind == gate.KindPanel {
@@ -348,13 +349,17 @@ func (s *Server) allApps() (api.Apps, error) {
 		// Whose computer it is, from its pairing on (before its executor first said hello).
 		if o, ok := s.gate().Endpoint(e.Owner); ok && e.Owner != "" && o.Kind == gate.KindPanel && app.Type == api.TypeComputer {
 			app.Owner = &api.AppOwner{ID: o.ID, Name: o.Name}
+			app.Users = e.Users
 		}
 		if app.Type == linkAppType {
 			app.Far, app.Shares = s.far.Remote(e.ID).Online(), s.sharesOf(e.ID)
+			st := s.standOf(e.ID)
+			app.Version, app.Old = st.Version, st.Old
 		}
 		apps = append(apps, app)
 	}
-	// ir_web only with more than one login (or a public origin): one alone is this machine's person.
+	// This node's app only with more than one login (or a public origin): one alone is this
+	// machine's person.
 	if s.web().Public() || web.Logins > 1 {
 		out.Apps = append(out.Apps, web)
 	}
@@ -389,14 +394,15 @@ func (s *Server) allApps() (api.Apps, error) {
 // publicApps is what every caller sees of the list: the apps and the approved logins, who they
 // are and whether they are online, the apps' computers; not their trust or usage, nor the
 // logins waiting or the invites.
-func publicApps(in api.Apps) api.Apps {
+func publicApps(in api.Apps, self string) api.Apps {
 	out := api.Apps{Apps: make([]api.App, 0, len(in.Apps)), Logins: []api.Login{}, Invites: []api.PendingInvite{}}
 	for _, a := range in.Apps {
 		out.Apps = append(out.Apps, api.App{ID: a.ID, Name: a.Name, Type: a.Type, Avatar: a.Avatar, Host: a.Host, Web: a.Web,
-			Online: a.Online, Connections: a.Connections, LastSeenAt: a.LastSeenAt, Device: a.Device, Computer: a.Computer, Owner: a.Owner})
+			Online: a.Online, Connections: a.Connections, LastSeenAt: a.LastSeenAt, Device: a.Device, Computer: a.Computer, Owner: a.Owner, Users: a.Users,
+			Version: a.Version, Old: a.Old})
 	}
 	for _, l := range in.Logins {
-		if l.ApprovedAt == 0 && l.App != gate.WebApp {
+		if l.ApprovedAt == 0 && l.App != self {
 			continue
 		}
 		out.Logins = append(out.Logins, api.Login{App: l.App, ID: l.ID, Name: l.Name, Avatar: l.Avatar, Online: l.Online, Connections: l.Connections,
@@ -405,23 +411,26 @@ func publicApps(in api.Apps) api.Apps {
 	return out
 }
 
-// revoke removes an app, a login ("应用/登录", or for ir_web its ID) or an unused invite. The
-// host and ir_web are built in.
+// revoke removes an app, a login ("应用/登录", or for a person its ID) or an unused invite. The
+// host and this node's app are built in.
 func (s *Server) revoke(w http.ResponseWriter, r *http.Request) {
 	ref := r.PathValue("id")
-	if gate.IsHostRef(ref) || ref == gate.WebApp {
+	if gate.IsHostRef(ref) || ref == s.self {
 		refuse(w, http.StatusUnprocessableEntity, "built_in", ref+" is built in")
 		return
 	}
-	if app, login, ok := strings.Cut(ref, "/"); ok && app != gate.WebApp {
+	if rest, ok := strings.CutPrefix(ref, s.self+"/"); ok && strings.Contains(rest, "/") {
+		ref = rest // a bot's login by its ID, "<self>/<app>/<login>"
+	}
+	if app, login, ok := strings.Cut(ref, "/"); ok && app != s.self {
 		s.dropLogin(w, app, login)
 		return
 	}
 	s.gateDone(w, s.removeRef(ref))
 }
 
-// removeRef removes the app or login of ir_web ref (gate.Find's), or else ir_web's pending invite
-// ref. The last login of ir_web with a passkey stays (webapp.ErrLastPasskey).
+// removeRef removes the app or login of this node ref (gate.Find's), or else the pending invite
+// ref. The last login of this node with a passkey stays (webapp.ErrLastPasskey).
 func (s *Server) removeRef(ref string) error {
 	if gate.IsHostRef(ref) {
 		return gate.ErrLocal
@@ -445,8 +454,8 @@ func (s *Server) removeRef(ref string) error {
 // a linked Iridium's, never (dropLogin).
 func (s *Server) removeLogin(w http.ResponseWriter, r *http.Request) {
 	app, login := r.PathValue("id"), r.PathValue("login")
-	if app == gate.WebApp {
-		s.gateDone(w, s.removeRef(gate.WebApp+"/"+login))
+	if app == s.self {
+		s.gateDone(w, s.removeRef(s.personID(login)))
 		return
 	}
 	s.dropLogin(w, app, login)
@@ -469,12 +478,12 @@ func (s *Server) dropLogin(w http.ResponseWriter, appRef, login string) {
 		s.error(w, err)
 		return
 	}
-	s.leaveAll(func(m string) bool { return m == info.ID+"/"+login })
+	s.leaveAll(func(m string) bool { return m == s.loginID(info.ID, login) })
 	if !gone {
 		refuse(w, http.StatusUnprocessableEntity, "no_such_login", "no such login: "+appRef+"/"+login)
 		return
 	}
-	if err := s.st.DeleteAvatar(loginAvatarKey(info.ID, login)); err != nil {
+	if err := s.st.DeleteAvatar(s.loginAvatarKey(info.ID, login)); err != nil {
 		s.logf("server: the face of login %s of %s: %v", login, info.Name, err)
 	}
 	s.logf("server: login %s of %s removed", login, info.Name)
@@ -502,8 +511,8 @@ func (s *Server) setDevice(w http.ResponseWriter, r *http.Request, ref string) {
 		refuse(w, http.StatusUnprocessableEntity, "no_such_app", s.appMiss(ref).Error())
 		return
 	}
-	if info.ID != c.ID() && !s.manager(c) {
-		forbid(w, errors.New("only ir_web's logins and the host set another's device"))
+	if !s.ownCard(c, info) && !s.manager(c) {
+		forbid(w, errors.New("only this node's people and the host set another's device"))
 		return
 	}
 	if info.Kind == gate.KindChannel && !info.Host() {
@@ -511,7 +520,7 @@ func (s *Server) setDevice(w http.ResponseWriter, r *http.Request, ref string) {
 		return
 	}
 	// A browser's own (the settings' key): the passkey it logged in with, its device.
-	if pk := s.web().SessionPasskey(c.web); info.ID == c.ID() && pk != "" {
+	if pk := s.web().SessionPasskey(c.web); s.cardID(info) == c.ID() && pk != "" {
 		if err := s.web().SetPasskeyDevice(info.ID, pk, string(req.Device)); err != nil {
 			s.error(w, err)
 			return
@@ -543,7 +552,7 @@ func (s *Server) invite(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !s.web().Public() {
-		refuse(w, http.StatusForbidden, "not_public", "no public origin: ir_web needs one for its passkeys (ir public)")
+		refuse(w, http.StatusForbidden, "not_public", "no public origin: passkeys need one (ir public)")
 		return
 	}
 	if req.Login != "" { // 签发 again, for a login there or for itself (routes_devices.go)
@@ -588,7 +597,7 @@ func (s *Server) ask(w http.ResponseWriter, c caller, kind api.NeedKind, name st
 	reply(w, http.StatusAccepted, api.Pending{Need: cf})
 }
 
-// makeInvite makes a slot for a login of ir_web of 访客模式 (and channels) slot says
+// makeInvite makes a slot for a login of this node of 访客模式 (and channels) slot says
 // (docs/api.md "身份").
 func (s *Server) makeInvite(name string, slot inviteSlot) (*api.Invite, error) {
 	b, err := json.Marshal(slot)
@@ -603,7 +612,7 @@ func (s *Server) makeInvite(name string, slot inviteSlot) (*api.Invite, error) {
 	return &api.Invite{ID: inv.ID, Name: inv.Name, URL: inv.URL, ExpiresAt: ms(inv.ExpiresAt)}, nil
 }
 
-// joined is the gate's word that a login of ir_web registered: it takes its invite's 访客模式 and
+// joined is the gate's word that a login of this node registered: it takes its invite's 访客模式 and
 // channels (the first-run link's: not a guest). Its row was made a guest; till this is done it
 // sees nothing. A channel gone since the invite was made is not given.
 func (s *Server) joined(j webapp.Joined) {
@@ -627,10 +636,11 @@ func (s *Server) joined(j webapp.Joined) {
 	}
 }
 
-// pairerOf is the login of ir_web a person allowing a pairing is on, "" for any other caller.
+// pairerOf is the login of this node a person allowing a pairing is on (an owner is kept by its
+// login: gate.SetOwner), "" for any other caller.
 func pairerOf(c caller) string {
 	if c.Web() && !c.byAgent() {
-		return c.ID()
+		return c.Login
 	}
 	return ""
 }
@@ -646,7 +656,7 @@ func (s *Server) answerNeed(w http.ResponseWriter, r *http.Request) {
 	// that may. Denying it is anyone's who answers, but what a computer turned down: its owner's.
 	cf, ok := s.asks.peek(id)
 	if ok && cf.Kind == api.NeedComputerGrant && !s.seesGrant(c, cf) {
-		forbid(w, errNotOwner) // a computer's owner's alone, either way
+		forbid(w, errGrantOwner)
 		return
 	}
 	if ok && a.Allow {
@@ -789,7 +799,7 @@ func (s *Server) origin() string {
 	return s.cfg.Public.Origin
 }
 
-// setPublic sets public.origin: a new ir_web takes over, every browser request the old one let in
+// setPublic sets public.origin: a new web layer takes over, every browser request the old one let in
 // is ended (apps' TOKEN traffic stays), and the config file says it for the next start.
 func (s *Server) setPublic(w http.ResponseWriter, r *http.Request) {
 	var req api.SetPublic
@@ -804,7 +814,8 @@ func (s *Server) setPublic(w http.ResponseWriter, r *http.Request) {
 	s.publicState(w, r)
 }
 
-// SetPublicOrigin opens ir_web for origin ("" is off: this machine only) in place of the one there.
+// SetPublicOrigin opens the web layer for origin ("" is off: this machine only) in place of the one
+// there.
 func (s *Server) SetPublicOrigin(origin string) error {
 	if err := s.setPublicOrigin(origin); err != nil {
 		return err
@@ -849,6 +860,8 @@ func (s *Server) gateDone(w http.ResponseWriter, err error) {
 		refuse(w, http.StatusUnprocessableEntity, "not_found", err.Error())
 	case errors.Is(err, webapp.ErrLastPasskey):
 		refuse(w, http.StatusConflict, "last_passkey", err.Error())
+	case errors.Is(err, gate.ErrComputerOwner):
+		refuse(w, http.StatusConflict, "computer_owner", err.Error())
 	case errors.Is(err, webapp.ErrNotPublic):
 		refuse(w, http.StatusForbidden, "not_public", err.Error())
 	case errors.Is(err, gate.ErrLocal), errors.Is(err, gate.ErrBuiltIn):
@@ -858,12 +871,13 @@ func (s *Server) gateDone(w http.ResponseWriter, err error) {
 	}
 }
 
-// loginAvatarKey is the key the face of login of app (not ir_web) is kept under.
-func loginAvatarKey(app, login string) string { return "login:" + app + "/" + login }
+// loginAvatarKey is the key the face of login of app (not a person of this node) is kept under:
+// "login:" and its ID.
+func (s *Server) loginAvatarKey(app, login string) string { return "login:" + s.loginID(app, login) }
 
 // loginAvatarURL is where the face of login of app is had, its version in it; "" none.
 func (s *Server) loginAvatarURL(app, login string) string {
-	_, v, ok, err := s.st.Avatar(loginAvatarKey(app, login))
+	_, v, ok, err := s.st.Avatar(s.loginAvatarKey(app, login))
 	if err != nil || !ok {
 		return ""
 	}
@@ -871,7 +885,7 @@ func (s *Server) loginAvatarURL(app, login string) string {
 }
 
 // appLogin is the app {id} (its ID or name) of a request and its login {login}, one of another
-// app than ir_web; when there is none it has answered.
+// app than this node's; when there is none it has answered.
 func (s *Server) appLogin(w http.ResponseWriter, r *http.Request) (app, login string, ok bool) {
 	info, found := s.appRef(r.PathValue("id"))
 	if !found || info.Kind != gate.KindChannel || info.Host() {
@@ -892,7 +906,7 @@ func (s *Server) appLogin(w http.ResponseWriter, r *http.Request) (app, login st
 
 // loginAvatarGet is the face of an app's login; 404 none.
 func (s *Server) loginAvatarGet(w http.ResponseWriter, r *http.Request) {
-	img, v, ok, err := s.st.Avatar(loginAvatarKey(r.PathValue("id"), r.PathValue("login")))
+	img, v, ok, err := s.st.Avatar(s.loginAvatarKey(r.PathValue("id"), r.PathValue("login")))
 	if err != nil {
 		s.error(w, err)
 		return
@@ -908,7 +922,7 @@ func (s *Server) loginAvatarGet(w http.ResponseWriter, r *http.Request) {
 // an app's own TOKEN only, of a login it has here.
 func (s *Server) ownLoginAvatarPut(w http.ResponseWriter, r *http.Request) {
 	c := callerOf(r)
-	if c.agent || c.App == "" || c.Host() || c.App == gate.WebApp {
+	if c.agent || c.App == "" || c.Host() || c.App == s.self {
 		forbid(w, errors.New("an app's own TOKEN only"))
 		return
 	}
@@ -929,7 +943,7 @@ func (s *Server) ownLoginAvatarPut(w http.ResponseWriter, r *http.Request) {
 	if !good {
 		return
 	}
-	if err := s.st.PutAvatar(loginAvatarKey(c.App, login), img, v); err != nil {
+	if err := s.st.PutAvatar(s.loginAvatarKey(c.App, login), img, v); err != nil {
 		s.fault(w, err)
 		return
 	}
@@ -947,13 +961,13 @@ func (s *Server) loginAvatarPut(w http.ResponseWriter, r *http.Request) {
 	}
 	var err error
 	if r.Method == http.MethodDelete {
-		err = s.st.DeleteAvatar(loginAvatarKey(app, login))
+		err = s.st.DeleteAvatar(s.loginAvatarKey(app, login))
 	} else {
 		img, v, good := avatarBody(w, r)
 		if !good {
 			return
 		}
-		err = s.st.PutAvatar(loginAvatarKey(app, login), img, v)
+		err = s.st.PutAvatar(s.loginAvatarKey(app, login), img, v)
 	}
 	if err != nil {
 		s.fault(w, err)

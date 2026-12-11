@@ -12,23 +12,27 @@ import (
 	"time"
 )
 
-// Endpoint kinds: what the gate holds, an ir_web login or an app. Not stored as such: the store
-// keeps logins and apps in tables of their own (docs/next/decisions.md 1-4).
+// Endpoint kinds: what the gate holds, a person (a login of this node) or an app. Not stored as
+// such: the store keeps logins and apps in tables of their own (docs/next/decisions.md 1-4).
 const (
-	KindPanel   = "panel"   // a login of ir_web: one browser, logs in with a passkey
+	KindPanel   = "panel"   // a login of this node: one browser, logs in with a passkey
 	KindChannel = "channel" // an app: authenticates with its own TOKEN
 )
 
-// Endpoint is one login of ir_web or one app, as the gate holds it.
+// Endpoint is one login of this node or one app, as the gate holds it.
 type Endpoint struct {
 	ID   string `json:"id"`   // stable internal ID; names can change
 	Name string `json:"name"` // unique, case-insensitive, among its kind; see NormalizeName
 	Kind string `json:"kind"` // KindPanel or KindChannel
 	// Type: an app's type as shown (computer, bot, script…); display only, no rights.
 	Type string `json:"type,omitempty"`
-	// Owner: an app's owner, the login of ir_web (its ID) that allowed its pairing or took it
-	// later; display only, no rights.
+	// Owner is the ID of the login of this node that owns the app.
 	Owner string `json:"owner,omitempty"`
+	// OwnerManual keeps an explicit assignment or clear across desktop logins and reconnects.
+	OwnerManual bool `json:"ownerManual,omitempty"`
+	// Users: a computer's, the logins of this node (IDs) it is shared with besides its owner; none
+	// again as its owner changes, a login removed leaves them.
+	Users []string `json:"users,omitempty"`
 	// Aliases: an app's names before it was renamed, oldest first (docs/node.md "名字"): each still
 	// finds it, till another app takes it.
 	Aliases []string `json:"aliases,omitempty"`
@@ -63,9 +67,9 @@ func (c Change) empty() bool { return len(c.DeleteEndpoints)+len(c.Endpoints) ==
 // Apply must be atomic (all of the Change or none of it). The gate serialises its calls,
 // so a Store needs no locking for the gate's sake.
 //
-// The SQLite store (package store) keeps apps (KindChannel) in apps and ir_web's logins
+// The SQLite store (package store) keeps apps (KindChannel) in apps and this node's logins
 // (KindPanel) in logins. Apply is one transaction: deletes, then INSERT ... ON CONFLICT DO UPDATE.
-// What ir_web keeps of its logins (passkeys, web sessions, invites) is package webapp's.
+// What the web layer keeps of the people (passkeys, web sessions, invites) is package webapp's.
 type Store interface {
 	Load() (State, error)
 	Apply(Change) error

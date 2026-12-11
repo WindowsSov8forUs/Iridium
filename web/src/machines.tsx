@@ -9,6 +9,7 @@ import { t } from "./i18n";
 import { useApps, useMachines, wasOnline } from "./data";
 import { remotePath } from "./tree";
 import { Avatar, cn, IrMark } from "./ui";
+import { selfNode } from "./who";
 
 /** An app's computer (GET /v1/internal/apps, its computer) as the page goes by it: its app's ID
  *  (empty for Iridium), name and avatar with it, the agents turned off there left out (data.ts useMachines). */
@@ -70,13 +71,13 @@ export function MachineFace({ m, size, className }: { m: Machine; size: number; 
   );
 }
 
-/** Whose computer m is: its owner's name and face (a login of ir_web, as the apps list has it);
- *  none for one nobody owns. */
+/** Whose computer m is: its owner's name and face (a person of this node, as the apps list has
+ *  it); none for one nobody owns. */
 export function useOwner(m?: Machine): { name: string; avatar?: string } | undefined {
   const logins = useApps().data?.logins;
   const o = m?.owner;
   if (!o) return undefined;
-  const l = logins?.find((x) => (!x.app || x.app === "ir_web") && x.id === o.id);
+  const l = logins?.find((x) => x.app === selfNode() && x.id === o.id);
   return { name: l?.name ?? o.name, avatar: l?.avatar };
 }
 

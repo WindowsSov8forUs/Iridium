@@ -15,7 +15,7 @@ import (
 // A join code (docs/exec.md "接入码"; kumo, 2026-12-04): how a computer comes in as a person's
 // own with nobody to allow it. The person's own detail gives a line to run on that computer,
 // with a code in it made for that person: POST /v1/internal/computers/code, a person in person
-// (a login of ir_web, a guest too, or at the host), never an agent or an app. The computer
+// (a login of this node, a guest too, or at the host), never an agent or an app. The computer
 // pairs with it (PairRequest.JoinCode): no need is asked, it is that person's computer at once.
 // A code is used once, lives JoinCodeTTL, and is kept in memory only.
 
@@ -31,7 +31,7 @@ type joinCodes struct {
 }
 
 type joinCode struct {
-	owner string // the login of ir_web it was made for; "": at the host (nobody's)
+	owner string // the login of this node it was made for; "": at the host (nobody's)
 	at    time.Time
 }
 
@@ -79,7 +79,7 @@ func (j *joinCodes) give(code string, v joinCode) {
 func (s *Server) joinCodeMake(w http.ResponseWriter, r *http.Request) {
 	c := callerOf(r)
 	if !c.person() || c.byAgent() {
-		forbid(w, errors.New("a join code is made by a person, in person: a login of ir_web or at the host"))
+		forbid(w, errors.New("a join code is made by a person, in person: a login of this node or at the host"))
 		return
 	}
 	now := time.Now()

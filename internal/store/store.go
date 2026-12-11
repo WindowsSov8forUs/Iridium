@@ -608,6 +608,9 @@ var schema = []string{
 	// 83: a script's colour tag (kumo, 2026-12-08), one of api.Colors or "": over its name, its
 	// card's band (docs/channels.md "脚本").
 	`ALTER TABLE channel_scripts ADD COLUMN color TEXT NOT NULL DEFAULT '';`,
+	// 84: who an agent's tool approvals go to (docs/channels.md "审批转发"): JSON list of full
+	// member IDs (people and other agents of the channel), '' default (turn origin / people).
+	`ALTER TABLE channel_members ADD COLUMN approvers TEXT NOT NULL DEFAULT '';`,
 }
 
 // steps run in Go after the migration of their version, in the same transaction.
@@ -615,6 +618,8 @@ var steps = map[int]func(*sql.Tx) error{35: indexChannelMessages, 37: nicksOfSes
 
 type Store struct {
 	db *sql.DB
+	// node is this Iridium's node ID, read as it opens (Node).
+	node string
 	// path is the database's file (MoveOwn copies it beside itself).
 	path string
 	// keyPath is the secrets' key file, by the database (secrets.go); key, once read or made.
@@ -652,6 +657,10 @@ func Open(path string) (*Store, error) {
 	}
 	s := &Store{db: db, path: path, keyPath: filepath.Join(filepath.Dir(path), "secrets.key")}
 	if err := s.migrate(); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("store %s: %w", path, err)
+	}
+	if err := s.loadNode(); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("store %s: %w", path, err)
 	}
@@ -1016,9 +1025,9 @@ type Input struct {
 	ID       string
 	Session  string
 	Terminal string // who sent it: the interactive terminal's ID
-	Login    string // and the login of that app it came from, if one (not ir_web's: Terminal is it)
+	Login    string // and the login of that app it came from, if one (not a person's: Terminal is it)
 	Tag      string // the source it is prefixed with, "[Tag] ": the terminal's name then; "" is Terminal
-	Device   string // the device a browser of ir_web sent it from (api.Device), "" not known
+	Device   string // the device a person's browser sent it from (api.Device), "" not known
 	Text     string
 	State    string // queued, paused, sent
 	Created  int64

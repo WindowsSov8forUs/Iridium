@@ -8,7 +8,9 @@
 package main
 
 import (
+	"encoding/json"
 	"flag"
+	"fmt"
 	"log"
 	"net/http"
 	"net/http/httputil"
@@ -35,16 +37,36 @@ func main() {
 		},
 		FlushInterval: -1, // the event stream as it comes
 	}
-	var app http.Handler = webui.Handler()
-	if *dir != "" {
-		app = fresh(*dir)
+	node, err := nodeOf(target)
+	if err != nil {
+		log.Fatalf("devserve: the daemon's node: %v", err)
 	}
-	log.Printf("devserve: http://%s → %s", *listen, target)
+	var app http.Handler = webui.Handler().Of(node)
+	if *dir != "" {
+		app = fresh(*dir, node)
+	}
+	log.Printf("devserve: http://%s → %s (node %s)", *listen, target, node)
 	log.Fatal(http.ListenAndServe(*listen, webui.WrapApp(proxy, app)))
 }
 
+// nodeOf asks the daemon at target its node ID (its /me, as this machine), for the page to be told
+// it as the daemon's own is (webui.App.Of).
+func nodeOf(target *url.URL) (string, error) {
+	c := http.Client{Timeout: 5 * time.Second}
+	r, err := c.Get(target.JoinPath("/v1/internal/me").String())
+	if err != nil {
+		return "", err
+	}
+	defer r.Body.Close()
+	var me struct{ Node string }
+	if err := json.NewDecoder(r.Body).Decode(&me); err != nil || me.Node == "" {
+		return "", fmt.Errorf("%s: %s", r.Request.URL, r.Status)
+	}
+	return me.Node, nil
+}
+
 // fresh serves the build in dir, read again whenever its index.html changes.
-func fresh(dir string) http.Handler {
+func fresh(dir, node string) http.Handler {
 	var (
 		mu   sync.Mutex
 		app  *webui.App
@@ -56,7 +78,7 @@ func fresh(dir string) http.Handler {
 			if st != nil {
 				seen = st.ModTime()
 			}
-			app = webui.New(os.DirFS(dir))
+			app = webui.New(os.DirFS(dir)).Of(node)
 		}
 		a := app
 		mu.Unlock()

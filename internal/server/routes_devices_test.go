@@ -90,17 +90,17 @@ func TestDevicesAndBind(t *testing.T) {
 		t.Fatalf("pad: %+v", me)
 	}
 	var setup api.AuthenticatorSetup
-	if code := pad.do("POST", "/v1/internal/apps/ir_web/logins/pad/authenticator", nil, &setup); code != 200 || setup.Secret == "" || !strings.HasPrefix(setup.QR, "data:image/svg+xml") {
+	if code := pad.do("POST", "/v1/internal/apps/"+l.s.self+"/logins/pad/authenticator", nil, &setup); code != 200 || setup.Secret == "" || !strings.HasPrefix(setup.QR, "data:image/svg+xml") {
 		t.Fatalf("bind an authenticator, allowed: %d", code)
 	}
-	if code := pad.do("POST", "/v1/internal/apps/ir_web/logins/pad/passkeys/options", nil, nil); code != 200 {
+	if code := pad.do("POST", "/v1/internal/apps/"+l.s.self+"/logins/pad/passkeys/options", nil, nil); code != 200 {
 		t.Fatalf("bind a passkey, allowed: %d", code)
 	}
 	// Another's: not even a non-guest's for it.
 	l.want(200, "socket", "POST", "/v1/internal/invites", api.NewInvite{Name: "kumo"}, &inv)
 	kumo := enter(l, inv.URL)
 	for _, p := range []string{"/authenticator", "/passkeys/options"} {
-		if code := kumo.do("POST", "/v1/internal/apps/ir_web/logins/pad"+p, nil, nil); code != 403 {
+		if code := kumo.do("POST", "/v1/internal/apps/"+l.s.self+"/logins/pad"+p, nil, nil); code != 403 {
 			t.Fatalf("%s, for another: %d", p, code)
 		}
 	}
@@ -115,12 +115,12 @@ func TestDevicesAndBind(t *testing.T) {
 	// The host issues again for it: one more device.
 	l.want(200, "socket", "POST", "/v1/internal/invites", api.NewInvite{Login: "pad"}, &inv)
 	var devs api.Devices
-	l.want(200, "socket", "GET", "/v1/internal/apps/ir_web/logins/pad/devices", nil, &devs)
+	l.want(200, "socket", "GET", "/v1/internal/apps/"+l.s.self+"/logins/pad/devices", nil, &devs)
 	if len(devs.Devices) != 1 || len(devs.Links) != 1 {
 		t.Fatalf("devices: %+v", devs)
 	}
 	second := enter(l, inv.URL)
-	if second.do("GET", "/v1/internal/apps/ir_web/logins/pad/devices", nil, &devs); len(devs.Devices) != 2 || len(devs.Links) != 0 ||
+	if second.do("GET", "/v1/internal/apps/"+l.s.self+"/logins/pad/devices", nil, &devs); len(devs.Devices) != 2 || len(devs.Links) != 0 ||
 		!devs.Devices[0].Current && !devs.Devices[1].Current || devs.Devices[0].Via != api.ViaIssue || !devs.Devices[0].Bound {
 		t.Fatalf("devices: %+v", devs)
 	}
@@ -150,7 +150,7 @@ func TestDevicesAndBind(t *testing.T) {
 			}
 		}
 	}()
-	if code := second.do("DELETE", "/v1/internal/apps/ir_web/logins/pad/devices/"+first.ID, nil, nil); code != 200 {
+	if code := second.do("DELETE", "/v1/internal/apps/"+l.s.self+"/logins/pad/devices/"+first.ID, nil, nil); code != 200 {
 		t.Fatalf("lock: %d", code)
 	}
 	select {
@@ -162,7 +162,7 @@ func TestDevicesAndBind(t *testing.T) {
 		t.Fatalf("a locked device: %d", code)
 	}
 	// Unlocking a device's renewal: one not a guest or the host, not the login itself.
-	if code := second.do("POST", "/v1/internal/apps/ir_web/logins/pad/devices/"+first.ID+"/unlock", nil, nil); code != 403 {
+	if code := second.do("POST", "/v1/internal/apps/"+l.s.self+"/logins/pad/devices/"+first.ID+"/unlock", nil, nil); code != 403 {
 		t.Fatalf("unlock by itself: %d", code)
 	}
 }

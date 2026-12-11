@@ -577,8 +577,8 @@ describe("mentions", () => {
     expect(fromSatori('<img src="https://x/y.png"/>')).toBe("![](https://x/y.png)");
   });
   test("what Markdown has no way for, or its own, as Markdown writes it (the user, 2026-11-13)", () => {
-    const nick = (id: string) => (id === "agent:s1" ? "pi9" : undefined);
-    expect(fromSatori('<at id="agent:s1"/> <at type="all"/> <at role="agent"/> <at id="u" name="kumo"/> <at id="x">bob</at>', nick)).toBe("@pi9 @全体成员 @全体Agent @kumo @bob");
+    const nick = (id: string) => (id === "home/agent:s1" ? "pi9" : undefined);
+    expect(fromSatori('<at id="home/agent:s1"/> <at type="all"/> <at role="agent"/> <at id="u" name="kumo"/> <at id="x">bob</at>', nick)).toBe("@pi9 @全体成员 @全体Agent @kumo @bob");
     expect(fromSatori("<b>bold</b> <i>it</i> <s>gone</s> <code>x</code>a<br/>b")).toBe("**bold** *it* ~~gone~~ `x`a\nb");
     expect(fromSatori('<quote id="3"/>answer <quote>said\nthere</quote>')).toBe("answer > said\n> there\n");
     expect(fromSatori("`<at type=\"all\"/>` ![a](x.png)")).toBe("`<at type=\"all\"/>` ![a](x.png)");

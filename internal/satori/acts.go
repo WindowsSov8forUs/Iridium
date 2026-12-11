@@ -301,7 +301,7 @@ func (s *Service) reactionList(_ context.Context, c Caller, body []byte) (any, e
 // reactor is who put r on: an agent as its user (its name, its nick, its face), anyone else as
 // kept.
 func (s *Service) reactor(r store.Reaction) User {
-	if _, ok := store.SessionOfMember(r.Member); ok {
+	if _, ok := s.sessionOf(r.Member); ok {
 		u := s.authorOf(channel_.Message{ChannelMessage: store.ChannelMessage{Author: r.Member}}, nil)
 		return *u
 	}

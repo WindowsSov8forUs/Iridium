@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/kumoSleeping/iridium/internal/api"
+	"github.com/kumoSleeping/iridium/internal/ident"
 	"github.com/kumoSleeping/iridium/internal/satori"
 )
 
@@ -16,7 +17,7 @@ type cmsg struct {
 	id   string // its id: the number in the channel, or an ask's card while it is open
 	seq  int64
 	who  string // who said it, as drawn
-	uid  string // their user id ("agent:<session>", "<app>/<login>", ...)
+	uid  string // their user id ("<node>/agent:<session>", "<node>/<login>", ...)
 	bot  bool
 	kind string // user, progress, reply, ask, error, note, work
 	at   int64  // ms
@@ -305,9 +306,9 @@ func sortMsgs(ms []*cmsg) {
 }
 
 // atWords are the words that call a channel's member whose call is call (api.ChannelMember.Call):
-// "@" and it; an agent's user id ("agent:<session>") as Satori's <at id/>.
+// "@" and it; an agent's user id ("<node>/agent:<session>") as Satori's <at id/>.
 func atWords(call string) string {
-	if strings.HasPrefix(call, "agent:") {
+	if ident.IsAgent(call) {
 		return `<at id="` + call + `"/>`
 	}
 	return "@" + call

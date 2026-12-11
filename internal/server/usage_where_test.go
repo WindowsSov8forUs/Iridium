@@ -1,7 +1,9 @@
 package server
 
 import (
+	"net/url"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -62,6 +64,37 @@ func TestFarUsageWhere(t *testing.T) {
 	b.want(200, "web", "GET", "/v1/internal/usage?days=1&by=hour&session="+far, nil, &there)
 	if len(there.Days) != 24 || !slices.Equal(models(there), []string{"far-model"}) {
 		t.Fatalf("at A by hour: %+v", there)
+	}
+	// A turn A counted to B's person (linkPeer.From: B's ID for them, by B's app there, B's node)
+	// is that person's at B, by no app, named as B names them; B as A names it is no source at B.
+	// One of a third node A names: A's name, its face read through A.
+	me, bAtA := b.s.personID(b.s.meID()), a.s.drivenFor(far)
+	const third = "cccccccccccccccc"
+	carol := third + "/carol"
+	if err := a.s.st.Keep(usageNameKey(carol), "Carol"); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.s.st.PutAvatar(a.s.loginAvatarKey(third, "carol"), []byte("face"), "v1"); err != nil {
+		t.Fatal(err)
+	}
+	for _, u := range []store.Usage{
+		{At: now, Terminal: me, Via: bAtA, Session: far, Agent: "claude", Model: "called-model", Input: 3},
+		{At: now, Terminal: carol, Via: third, Session: far, Agent: "claude", Model: "third-model", Input: 2},
+	} {
+		if err := a.s.st.AddUsage(u); err != nil {
+			t.Fatal(err)
+		}
+	}
+	b.want(200, "web", "GET", "/v1/internal/usage?days=7&session="+far, nil, &there)
+	i = slices.IndexFunc(there.Rows, func(r api.UsageRow) bool { return r.Model == "called-model" })
+	if i < 0 || bAtA != b.s.self || there.Rows[i].Terminal != me || there.Rows[i].Via != "" || there.Terminals[me].Name != meName || there.Terminals[me].App != b.s.self {
+		t.Fatalf("B's person at A, as B has them: %+v", there)
+	}
+	if _, named := there.Terminals[bAtA]; named {
+		t.Fatalf("B as A names it, a source at B: %+v", there.Terminals)
+	}
+	if w := there.Terminals[carol]; w.Name != "Carol" || !strings.HasPrefix(w.Avatar, "/v1/internal/nodes/"+url.PathEscape(rm.App)+"/avatar?") {
+		t.Fatalf("a third node's, as A names them, its face through A: %+v", w)
 	}
 	// B's own, here as before: none of A's.
 	var here api.Usage

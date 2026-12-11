@@ -4,7 +4,7 @@
 // this one's numbers (tree.ts withNodes); nothing made, moved or archived there; a channel opened
 // by its ID "<node>/<ID>", its members by guild.member.list, its file links read through the node.
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
-import { api, queryClient, speakAs } from "../src/api/client";
+import { api, knowMe, queryClient } from "../src/api/client";
 import type { Session, Workspace } from "../src/api/types.gen";
 import { readNodeRows, type NodeRows } from "../src/noderows";
 import { newChannelThere } from "../src/create";
@@ -48,8 +48,11 @@ describe("the tree", () => {
   });
 });
 
+// The one looking: kumo, a person of this Iridium ("home").
+const K1 = { id: "home/k1", app: "home", login: "k1", node: "home" };
+
 describe("reading them", () => {
-  beforeEach(() => speakAs("ir_web", "k1"));
+  beforeEach(() => knowMe(K1));
 
   test("every page of guild.list and channel.list; the nodes' rows alone", async () => {
     const asked: string[] = [];
@@ -69,28 +72,28 @@ describe("reading them", () => {
 });
 
 describe("a node's channel", () => {
-  beforeEach(() => speakAs("ir_web", "k1"));
+  beforeEach(() => knowMe(K1));
 
   test("its members by guild.member.list (_data.channel_id), each a person with its node; the apps and logins among its people as its node gives them", async () => {
     let body: unknown;
-    const apps = [{ id: "bee/qq", name: "QQ", type: "bot", member: "bee/qq/*", whole: true }];
-    const logins = [{ app: "bee/qq", id: "1", name: "ann_QQ", member: "bee/qq/1", node: "bee" }];
+    const apps = [{ id: "qq", name: "QQ", type: "bot", member: "bee/qq/*", whole: true }];
+    const logins = [{ app: "qq", id: "1", name: "ann_QQ", member: "bee/qq/1", node: "bee" }];
     vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
       if (url === "/v1/internal/channels/bee%2Fc1/members") return json({ channel: "bee/c1", joined: true, members: [], apps, logins });
       expect(url).toBe("/v1/guild.member.list");
       body = JSON.parse(String(init.body));
-      return json({ data: [{ user: { id: "bee/agent:s1", name: "Mio", avatar: "/v1/internal/nodes/bee/avatar?src=x", _data: { node: "bee" } }, nick: "mio" }, { user: { id: "bee/ann", name: "Ann", _data: { node: "bee" } } }, { user: { id: "k1", name: "kumo" } }] });
+      return json({ data: [{ user: { id: "bee/agent:s1", name: "Mio", avatar: "/v1/internal/nodes/bee/avatar?src=x", _data: { node: "bee" } }, nick: "mio" }, { user: { id: "bee/ann", name: "Ann", _data: { node: "bee" } } }, { user: { id: "home/k1", name: "kumo" } }] });
     });
     const ms = await api.members("bee/c1");
     expect(body).toEqual({ _data: { channel_id: "bee/c1" } });
     expect(ms).toEqual({
       channel: "bee/c1",
       joined: true,
-      me: "k1",
+      me: "home/k1",
       members: [
         { member: "bee/agent:s1", name: "mio", avatar: "/v1/internal/nodes/bee/avatar?src=x", node: "bee" },
         { member: "bee/ann", name: "Ann", node: "bee" },
-        { member: "k1", name: "kumo" },
+        { member: "home/k1", name: "kumo" },
       ],
       apps,
       logins,
@@ -103,7 +106,7 @@ describe("a node's channel", () => {
 
 describe("made and moved there (docs/link.md \"对方 agent 的操作\")", () => {
   test("a channel made in its group: channel.create of bee/1, its id bee/…, its rows read again", async () => {
-    speakAs("ir_web", "me");
+    knowMe({ id: "home/me", app: "home", login: "me" });
     const sent: { url: string; body?: unknown }[] = [];
     const was = globalThis.fetch;
     globalThis.fetch = (async (u: RequestInfo | URL, init?: RequestInit) => {

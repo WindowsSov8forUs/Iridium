@@ -23,12 +23,12 @@ export type Boxed = { value: string; refs: { from: number; to: number; at: numbe
 export const fwdShown = (f: FwdRef) => MARK + t("channel.forward", { n: f.seqs.length });
 
 /** One @ may name: a name as it is written (an agent's nick or name, a person's), or an agent
- *  called by its id (<at id="agent:<session>"/>, its name shared in the channel) and what it is
- *  shown as. */
+ *  called by its ID (<at id="<node>/agent:<session>"/>, its name shared in the channel) and what
+ *  it is shown as. */
 export type Name = string | { id: string; shown: string };
 
-/** An agent called by its id, as the composer's words hold it (channel/lib.ts atWords). */
-const AT_ID = /<at id="(agent:[^"]+)"\s*\/>/g;
+/** An agent called by its ID, as the composer's words hold it (channel/lib.ts atWords). */
+const AT_ID = /<at id="([^"/]+\/agent:[^"]+)"\s*\/>/g;
 
 export function boxed(words: string, names: readonly Name[] = []): Boxed {
   let value = "";

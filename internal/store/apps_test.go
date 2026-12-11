@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"slices"
 	"testing"
 	"time"
 
@@ -44,7 +45,7 @@ func webUTC(st webapp.State) string {
 	return string(b)
 }
 
-// The core's state (apps, logins of ir_web) and ir_web's (their passkeys, invites, web sessions)
+// The core's state (apps, logins of this node) and the web layer's (their passkeys, invites, web sessions)
 // go into the database and come back the same; an app or login deleted takes its permissions,
 // device and passkeys along.
 func TestGateStore(t *testing.T) {
@@ -105,9 +106,9 @@ func TestGateStore(t *testing.T) {
 		t.Errorf("zero times: %+v %+v", gotWeb.Invites[1], got.Endpoints[1])
 	}
 	var n int
-	s.db.QueryRow(`SELECT COUNT(*) FROM logins WHERE app = 'ir_web' AND id = ? AND approved_at IS NOT NULL`, panel.ID).Scan(&n)
+	s.db.QueryRow(`SELECT COUNT(*) FROM logins WHERE app = ? AND id = ? AND approved_at IS NOT NULL`, s.Node(), panel.ID).Scan(&n)
 	if n != 1 {
-		t.Error("the browser is no approved login of ir_web")
+		t.Error("the browser is no approved login of the node")
 	}
 
 	// Devices: an app's and a login's in their rows, the host's on its own; none for no one.
@@ -158,9 +159,9 @@ func TestGateStore(t *testing.T) {
 	}
 }
 
-// Migration 26 on a 0.1 database: the panels are ir_web's logins and still log in, the channels
+// Migration 26 on a 0.1 database: the panels are this node's logins and still log in, the channels
 // are apps and their TOKENs still work, usage, permissions, devices and invites carry over, and
-// push subscriptions are left only to the host and ir_web's logins.
+// push subscriptions are left only to the host and this node's logins.
 func TestMigrateToApps(t *testing.T) {
 	f := makeFixture(t)
 	s, err := Open(f.Path)
@@ -168,6 +169,10 @@ func TestMigrateToApps(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer s.Close()
+	// As a daemon starts (server.BeforeLoad): ir_web made the node's.
+	if _, err := s.NodeIDs(); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := os.Stat(f.Path + ".v25.bak"); err != nil {
 		t.Errorf("no copy of the 0.1 database: %v", err)
 	}
@@ -221,7 +226,7 @@ func TestMigrateToApps(t *testing.T) {
 	if !inv["setup"].Setup || inv[f.Owner].Name != "phone" {
 		t.Errorf("invites: %+v", inv)
 	}
-	// 51, 56: the logins of ir_web not guests, the computer the first login's.
+	// 51, 56: the logins of this node not guests, the computer the first login's.
 	for _, id := range []string{f.Mac, f.Pad} {
 		if g, err := s.LoginGuest(id); err != nil || g {
 			t.Errorf("%s, a guest: %v", id, err)
@@ -233,14 +238,16 @@ func TestMigrateToApps(t *testing.T) {
 	if len(wst.Sessions) != 1 || wst.Sessions[0].Login != f.Mac {
 		t.Errorf("web sessions: %+v", wst.Sessions)
 	}
-	// Usage, openers, devices by the same IDs.
-	if n, _ := s.TokensSince(f.Mac, 0); n != 100 {
+	// Usage and openers by the same IDs, written whole (0.2.126: "<node>/<login>"; a bot with no
+	// login by its own ID); devices by the gate's.
+	mac2, qq2 := s.Node()+"/"+f.Mac, f.QQ
+	if n, _ := s.TokensSince(mac2, 0); n != 100 {
 		t.Errorf("mac's usage: %d", n)
 	}
-	if n, _ := s.TokensSince(f.QQ, 0); n != 10 {
+	if n, _ := s.TokensSince(qq2, 0); n != 10 {
 		t.Errorf("qq's usage: %d", n)
 	}
-	if s.Opener("s-qq") != f.QQ || s.Opener("s-mac") != f.Mac {
+	if s.Opener("s-qq") != qq2 || s.Opener("s-mac") != mac2 {
 		t.Error("openers")
 	}
 	if d, _ := s.Devices(); len(d) != 3 || d[f.Mac] != "phone" || d[f.Box] != "laptop" || d[gate.HostID] != "none" {
@@ -262,11 +269,11 @@ func TestMigrateToApps(t *testing.T) {
 		t.Errorf("outbox: %d rows", n)
 	}
 
-	// Through ir_web and the gate: the TOKENs and the browser's cookie are let in as before, the
-	// browser as ir_web speaking for its login.
+	// Through the web layer and the gate: the TOKENs and the browser's cookie are let in as before, the
+	// browser as the web layer speaking for its login.
 	const origin = "https://ir.example.com"
 	now := func() time.Time { return f.T0.Add(2 * time.Hour) }
-	g, err := gate.New(gate.Config{Store: s.Gate(), Now: now})
+	g, err := gate.New(gate.Config{Self: s.Node(), Store: s.Gate(), Now: now})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -283,7 +290,7 @@ func TestMigrateToApps(t *testing.T) {
 	var seen gate.Identity
 	core := g.Wrap(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		seen, _ = gate.FromContext(r.Context())
-		if seen.App == gate.WebApp { // as the server's withLogin
+		if seen.App == g.Self() { // as the server's withLogin
 			info, _ := g.Seen(r.Header.Get(webapp.HeaderUser))
 			seen.Login, seen.Name = info.ID, info.Name
 		}
@@ -308,5 +315,87 @@ func TestMigrateToApps(t *testing.T) {
 	}
 	if _, code := do(func(r *http.Request) { r.Header.Set("Authorization", "Bearer ir_"+token("x")) }); code != http.StatusUnauthorized {
 		t.Errorf("a TOKEN never given: %d", code)
+	}
+}
+
+func TestComputerSharesFollowOwnership(t *testing.T) {
+	s, _ := open(t)
+	g, err := gate.New(gate.Config{Self: s.Node(), Store: s.Gate()})
+	must(t, err)
+	defer g.Close()
+	owner, err := g.CreateWebLogin("owner")
+	must(t, err)
+	friend, err := g.CreateWebLogin("friend")
+	must(t, err)
+	pc, _, err := g.CreateApp("desk", gate.TypeComputer)
+	must(t, err)
+	_, err = g.SetOwner(pc.ID, owner.ID)
+	must(t, err)
+	must(t, g.SetComputerUsers(pc.ID, owner.ID, []string{friend.ID, owner.ID, friend.ID}))
+	if err := g.SetComputerUsers(pc.ID, owner.ID, []string{pc.ID}); err == nil {
+		t.Fatal("accepted an app as a shared login")
+	}
+	reloaded, err := gate.New(gate.Config{Self: s.Node(), Store: s.Gate()})
+	must(t, err)
+	defer reloaded.Close()
+	info, _ := reloaded.Endpoint(pc.ID)
+	if !slices.Equal(info.Users, []string{friend.ID}) {
+		t.Fatalf("shared logins after restart: %v", info.Users)
+	}
+	_, err = reloaded.SetOwner(pc.ID, friend.ID)
+	must(t, err)
+	if err := reloaded.SetComputerUsers(pc.ID, owner.ID, []string{owner.ID}); err == nil {
+		t.Fatal("former owner could change shares")
+	}
+	if info, _ := reloaded.Endpoint(pc.ID); len(info.Users) != 0 {
+		t.Fatal("shares survived transfer")
+	}
+	must(t, reloaded.SetComputerUsers(pc.ID, friend.ID, []string{owner.ID}))
+	must(t, reloaded.Revoke(owner.ID))
+	if info, _ := reloaded.Endpoint(pc.ID); len(info.Users) != 0 || info.Owner != friend.ID {
+		t.Fatal("revoked login still shares the computer, or its owner was lost")
+	}
+	must(t, reloaded.Revoke(friend.ID))
+	if info, _ := reloaded.Endpoint(pc.ID); info.Owner != "" {
+		t.Fatal("revoked owner still owns the computer")
+	}
+}
+
+// Explicitly confirming the current owner keeps sharing and prevents later automatic updates,
+// including after the gate reads its state back from SQLite.
+func TestManualComputerOwner(t *testing.T) {
+	s, _ := open(t)
+	cfg := gate.Config{Self: s.Node(), Store: s.Gate()}
+	g, err := gate.New(cfg)
+	must(t, err)
+	defer g.Close()
+	owner, err := g.CreateWebLogin("owner")
+	must(t, err)
+	friend, err := g.CreateWebLogin("friend")
+	must(t, err)
+	pc, _, err := g.CreateApp("desk", gate.TypeComputer)
+	must(t, err)
+	info, changed, err := g.SetAutoOwner(pc.ID, owner.ID)
+	must(t, err)
+	if !changed || info.OwnerManual || info.Owner != owner.ID {
+		t.Fatalf("initial automatic assignment: %+v, changed %v", info, changed)
+	}
+	must(t, g.SetComputerUsers(pc.ID, owner.ID, []string{friend.ID}))
+	_, err = g.SetManualOwner(pc.ID, owner.ID)
+	must(t, err)
+
+	reloaded, err := gate.New(cfg)
+	must(t, err)
+	defer reloaded.Close()
+	info, changed, err = reloaded.SetAutoOwner(pc.ID, friend.ID)
+	must(t, err)
+	if changed || !info.OwnerManual || info.Owner != owner.ID || !slices.Equal(info.Users, []string{friend.ID}) {
+		t.Fatalf("automatic assignment after reload: %+v, changed %v", info, changed)
+	}
+	must(t, reloaded.Revoke(pc.ID))
+	var count int
+	must(t, s.db.QueryRow(`SELECT count(*) FROM meta WHERE key = ?`, "ownerManual:"+pc.ID).Scan(&count))
+	if count != 0 {
+		t.Fatal("revoked computer kept its manual owner marker")
 	}
 }

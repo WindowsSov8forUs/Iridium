@@ -1,6 +1,8 @@
 package server
 
 import (
+	"cmp"
+	"fmt"
 	"net/http"
 	"slices"
 
@@ -10,16 +12,16 @@ import (
 	"github.com/kumoSleeping/iridium/internal/api"
 )
 
-// A person's own computers (kumo, 2026-12-02): a login of ir_web, a guest or not, has computers
+// A person's own computers (kumo, 2026-12-02): a login of this node, a guest or not, has computers
 // of its own (api.App.Owner). A guest adds one (it allows a computer's pairing,
 // which is its own then) and keeps its own: what it opens there (grant), its
 // folders, its name and face, its owner (none), removing it. Never another's, nor by an agent;
 // the agents' settings there stay a non-guest's.
 
-// webPerson: c is a person on a login of ir_web, not an agent in its turn.
+// webPerson: c is a person (a login of this node), not an agent in its turn.
 func webPerson(c caller) bool { return c.Web() && !c.byAgent() }
 
-// ownComputer: c, a person on a login of ir_web, owns computer ref (its ID or name).
+// ownComputer: c, a person (a login of this node), owns computer ref (its ID or name).
 func (s *Server) ownComputer(c caller, ref string) bool {
 	if !webPerson(c) || ref == "" {
 		return false
@@ -28,17 +30,24 @@ func (s *Server) ownComputer(c caller, ref string) bool {
 	return ok && info.Owner == c.Login
 }
 
-// errNotOwner: a computer is its users' alone to use (computerUsers).
-var errNotOwner = &access.Denied{Reason: "a computer is used by its owner only (one with no owner by nobody, till one claims it)"}
+// errNotOwner: a computer is its users' alone to use (computerUsers); usesComputer says why not
+// to one.
+var errNotOwner = &access.Denied{Reason: "a computer is used by its owner and the logins it is shared with"}
 
-// computerUsers are who may use computer info, each a login of ir_web: its owner today, none
-// while it has none (till one claims it: PUT internal/apps/{id}/owner). Where a computer shared
-// with others would add them (kumo #4728).
+// computerUsers are who may use computer info, each a login of this node: its owner and the
+// logins it is shared with (PUT internal/apps/{id}/users; kumo #4728), none while it has no owner
+// (till one claims it: PUT internal/apps/{id}/owner).
 func computerUsers(info gate.EndpointInfo) []string {
 	if info.Owner == "" {
 		return nil
 	}
-	return []string{info.Owner}
+	return append([]string{info.Owner}, info.Users...)
+}
+
+// mayUseComputer: c is one of computer info's users (computerUsers), in person or an agent of a
+// turn of theirs.
+func mayUseComputer(c caller, info gate.EndpointInfo) bool {
+	return c.Web() && slices.Contains(computerUsers(info), c.Login)
 }
 
 // errComputerPerson: this machine's own ir, logged in nowhere, speaks as no one: a computer is
@@ -62,13 +71,24 @@ func (s *Server) usesComputer(c caller, ref string) error {
 	if !ok {
 		return s.needNonGuest(c)
 	}
-	if c.Web() && slices.Contains(computerUsers(info), c.Login) {
+	if mayUseComputer(c, info) {
 		return nil
 	}
 	if c.bare() {
 		return errComputerPerson
 	}
-	return errNotOwner
+	if info.Owner == "" {
+		return fmt.Errorf("%w: %s has none, and is used by nobody till one claims it", errNotOwner, info.Name)
+	}
+	if c.Login == unknownOrigin {
+		return fmt.Errorf("%w: this turn is no one's", errNotOwner)
+	}
+	// Its owner by name to one who sees them.
+	who := cmp.Or(c.Name, c.ID())
+	if o, ok := s.gate().Endpoint(info.Owner); ok && s.seesUser(c, s.personID(o.ID)) {
+		return fmt.Errorf("%w: %s is %s's, not shared with %s", errNotOwner, info.Name, o.Name, who)
+	}
+	return fmt.Errorf("%w: %s is not shared with %s", errNotOwner, info.Name, who)
 }
 
 // owns: the request's path value param names a computer c owns.
@@ -88,12 +108,12 @@ func (s *Server) approverOr(ok func(c caller, r *http.Request) bool, h http.Hand
 }
 
 // computerJoin: need n asks to pair a new computer (not to renew an app there): one any person
-// on ir_web sees and allows, the computer its own then.
+// sees and allows, the computer its own then.
 func computerJoin(n api.Need) bool {
 	return n.Kind == api.NeedAppJoin && n.Pair != nil && n.Pair.OS != ""
 }
 
-// pairsOwn: the need the request names asks to pair a new computer, and c is a person on ir_web.
+// pairsOwn: the need the request names asks to pair a new computer, and c is a person.
 func (s *Server) pairsOwn(c caller, r *http.Request) bool {
 	if !webPerson(c) {
 		return false

@@ -12,10 +12,10 @@ import (
 	"github.com/kumoSleeping/iridium/internal/agents"
 	"github.com/kumoSleeping/iridium/internal/api"
 	"github.com/kumoSleeping/iridium/internal/gate"
+	"github.com/kumoSleeping/iridium/internal/ident"
 	"github.com/kumoSleeping/iridium/internal/pathsafe"
 	"github.com/kumoSleeping/iridium/internal/place"
 	"github.com/kumoSleeping/iridium/internal/session"
-	"github.com/kumoSleeping/iridium/internal/store"
 )
 
 // Inside the channels and folder groups given to it, a guest acts as a member (kumo,
@@ -23,7 +23,7 @@ import (
 // model, effort, preset and a mode that asks, renames, pins, colours and archives the channel,
 // makes a channel in a folder group given to it, reads the channel's commands. What runs on or
 // reaches the host beyond the agents themselves (terminals, files, scripts run, secrets,
-// computers, approvals) stays with those not guests (guest.go). A guest login of ir_web, in
+// computers, approvals) stays with those not guests (guest.go). A guest login of this node, in
 // person or an agent of a turn it started; never an app's (its own fixed rule, kumo 2026-12-04).
 
 // bypassModes are the approval modes that ask nobody about anything: a guest puts no agent in one
@@ -36,7 +36,7 @@ var errBypassMode = &access.Denied{Reason: "a guest sets only a mode that asks o
 // errNonGuestHere: a guest would archive a channel someone not a guest is in.
 var errNonGuestHere = &access.Denied{Reason: "someone not a guest is in this channel: one not a guest archives it"}
 
-// guestActs: c, a guest login of ir_web in person or an agent of a turn it started, or a login
+// guestActs: c, a guest login of this node in person or an agent of a turn it started, or a login
 // of another Iridium (isLinkCaller), acts in channel ch as one of its members: ch is a channel it
 // enters (another Iridium's: one its link shares); for an agent, one its session is in too.
 func (s *Server) guestActs(c caller, ch string) bool {
@@ -58,6 +58,27 @@ func (s *Server) guestSteers(c caller, id string) bool {
 		return true
 	}
 	return s.ch != nil && slices.ContainsFunc(s.ch.Of(id), func(ch string) bool { return s.guestActs(c, ch) })
+}
+
+// inGuestTurn guards controls that act on a running turn, after the caller has
+// passed the session's access check. A newer queued call can belong to a
+// different channel from the input the running turn actually took.
+func (s *Server) inGuestTurn(h http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		c, id := callerOf(r), r.PathValue("id")
+		if !s.nonGuest(c) {
+			call, ok := s.route.WorkChannel(id)
+			ch := call.Channel
+			if !ok {
+				ch = s.route.Current(id)
+			}
+			if ch != "" && !s.guestActs(c, ch) {
+				forbid(w, &access.Denied{Reason: "a guest stops and steers the turns run for a channel it is in"})
+				return
+			}
+		}
+		h(w, r)
+	}
 }
 
 // guestSub: what a guest may do at /v1/internal/sessions/{id}/sub of an agent in its channel
@@ -110,7 +131,7 @@ func (s *Server) guestHereOr(ok func(c caller, r *http.Request) bool) func(c cal
 	return func(c caller, r *http.Request) bool { return s.guestHere(c, r) || ok(c, r) }
 }
 
-// webGuest: c is a guest login of ir_web or an agent of a turn it started (not an app): it reads
+// webGuest: c is a guest login of this node or an agent of a turn it started (not an app): it reads
 // what it picks an agent to add from (choices, roles, personas).
 func (s *Server) webGuest(c caller, r *http.Request) bool {
 	return c.Web() && c.script == "" && r.URL.Query().Get("node") == "" && r.URL.Query().Get("app") == ""
@@ -148,10 +169,31 @@ func (s *Server) nonGuestAt(c caller, id string) bool {
 // or it is a guest acting in ch (guestActs) and the agent is in ch or was archived from it.
 func (s *Server) usesAgent(c caller, ch, id string) error {
 	_, err := s.using(c, id)
-	if err != nil && s.guestActs(c, ch) && (s.ch.In(ch, id) || s.st.Kept(archivedKey(ch, store.AgentMember(id))) != "") {
+	if err != nil && s.guestActs(c, ch) && (s.ch.In(ch, id) || s.st.Kept(archivedKey(ch, ident.AgentOf(s.self, id))) != "") {
 		return nil
 	}
 	return err
+}
+
+// joinsItself is c, another Iridium's agent by its login there ("agent:<session>"), putting its
+// own session in channel ch, one its link shares (nonGuestAt; docs/link.md "加入"), as that agent's
+// ir here is (linkAgent): its session kept as that Iridium's (far:), a member here as one that
+// Iridium runs for a channel here is, driven by this one (that one let it, as it asked). False:
+// c is none such.
+func (s *Server) joinsItself(c caller, ch string, req api.NewMember) (caller, bool) {
+	sid, ok := strings.CutPrefix(c.Login, ident.AgentPrefix)
+	if !ok || sid == "" || req.Session != sid || !s.isLinkCaller(c) || !s.nonGuestAt(c, ch) {
+		return caller{}, false
+	}
+	if r, far := s.farOf(sid); !far {
+		if err := s.keepFar(sid, farRow{App: c.App}); err != nil {
+			s.logf("server: %s of app %s, joining %s: %v", sid, c.App, ch, err)
+			return caller{}, false
+		}
+	} else if r.App != c.App {
+		return caller{}, false
+	}
+	return s.linkAgent(c.Identity, sid)
 }
 
 // guestMember checks a new member a guest adds to channel ch (memberAdd, a new channel's): a new
@@ -228,21 +270,20 @@ func (s *Server) guestPatch(c caller, id string, p api.SessionPatch) error {
 
 // nonGuestsIn: someone not a guest is in channel ch: it made it, is named among its people by
 // its own name (everyone, an app's all do not count), or said something there. The host, or a
-// login of ir_web not a guest.
+// login of this node not a guest.
 func (s *Server) nonGuestsIn(ch string) bool {
 	nonGuest := func(id string) bool {
 		if id == gate.HostID {
 			return true
 		}
 		info, ok := s.gate().Endpoint(id)
-		return ok && (info.Host() || info.Kind == gate.KindPanel && s.loginAccessOf(id).nonGuest)
+		return ok && (info.Host() || info.Kind == gate.KindPanel && s.loginAccessOf(info.ID).nonGuest)
 	}
 	if c, ok := s.ch.Channel(ch); ok && c.Creator != "" && nonGuest(c.Creator) {
 		return true
 	}
 	for _, p := range s.ch.People(ch) {
-		app, login, ok := strings.Cut(p, "/")
-		if ok && login != "*" && (app == gate.WebApp || app == gate.HostID) && nonGuest(login) {
+		if node, login, ok := ident.Login(p); ok && (node == s.self && nonGuest(login) || node == gate.HostID) {
 			return true
 		}
 	}

@@ -10,6 +10,7 @@ import (
 	"sync"
 
 	"github.com/kumoSleeping/iridium/internal/api"
+	"github.com/kumoSleeping/iridium/internal/ident"
 	"github.com/kumoSleeping/iridium/internal/satori"
 )
 
@@ -618,13 +619,13 @@ func firstWorks(ask func(method, path string, body any) (json.RawMessage, int), 
 	seen := map[string]bool{}
 	for i := len(log.Data) - 1; i >= 0 && len(want) < firstWorkMax; i-- {
 		var m logHead
-		if json.Unmarshal(log.Data[i], &m) != nil || m.User == nil || !strings.HasPrefix(m.User.ID, "agent:") {
+		if json.Unmarshal(log.Data[i], &m) != nil || m.User == nil || !ident.IsAgent(m.User.ID) {
 			continue
 		}
 		if m.At < since {
 			continue
 		}
-		sess := strings.TrimPrefix(m.User.ID, "agent:")
+		_, sess, _ := ident.Session(m.User.ID)
 		if m.Data != nil && m.Data.Session != "" {
 			sess = m.Data.Session
 		}

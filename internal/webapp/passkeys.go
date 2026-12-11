@@ -1,6 +1,6 @@
 package webapp
 
-// A login of ir_web on several devices: each device a passkey of it (docs/web.md "Passkey"). A
+// A login of this node on several devices: each device a passkey of it (docs/web.md "Passkey"). A
 // passkey is bound from the login's own page (BindPasskey); the badge on a
 // person's messages is the device of the passkey the browser logged in with: set by hand, or
 // what that browser says it is.
@@ -30,7 +30,7 @@ var ErrNoPasskey = errors.New("webapp: no such passkey")
 
 type sessionKey struct{}
 
-// SessionOf is the device's login (its ID) a request ir_web forwarded came in, "" for none.
+// SessionOf is the device's login (its ID) a request the web layer forwarded came in, "" for none.
 func SessionOf(ctx context.Context) string {
 	s, _ := ctx.Value(sessionKey{}).(string)
 	return s

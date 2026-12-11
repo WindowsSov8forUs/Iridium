@@ -21,7 +21,7 @@ import { change } from "../../pending";
 import { agentName, Avatar, cn, PeerFace, Tip, MenuPortal } from "../../ui";
 import { Marked, useAgentColor } from "../../colors";
 import { Face, MemberFace, MemberPic } from "./face";
-import { localSession, recordID, who } from "../../who";
+import { appPrefix, isAgent, localSession, recordOf } from "../../who";
 import { nodeStateAhead } from "../../chats";
 import { ContextMark } from "../meters";
 import { mayAct, useMembers, useStates } from "./gate";
@@ -31,7 +31,7 @@ import { Deeper, PageOf, Paged, SUB, usePaged, usePages } from "./pages";
 import { onAskAdd, onPressAdd, takeAdd } from "./adding";
 import { intendChoices, prefetchChoices } from "./pick";
 import { ahead as prefetchAhead, useAhead } from "../../prefetch";
-import { agentRow, type AgentRow } from "./lib";
+import { agentRow, farAgentRow, type AgentRow } from "./lib";
 import { MemberAsks, MemberItems, type Ask } from "./members";
 import { ScriptFace, ScriptPop, scriptState, useScripts, type ScriptPage } from "./script";
 import { ruleLine } from "./scripts";
@@ -97,18 +97,20 @@ function useAppGroups(members?: ChannelMembers) {
   const out: { app: string; name: string; rows: { member: string; name: string; avatar?: string }[] }[] = [];
   for (const a of d?.apps ?? []) {
     if (a.web || a.host || isComputer(a)) continue;
-    const whole = people.includes(appAll(a.id));
+    // Its entries by what its logins' IDs begin with (who.ts appPrefix: a node's ID, a bot's "<self>/<app>").
+    const id = appPrefix(a);
+    const whole = people.includes(appAll(id));
     const logins = (d?.logins ?? []).filter((l) => l.app === a.id && (l.approvedAt || 0) > 0);
     // Another Iridium's (a node): its agents here are members as any agent is; its logins named
     // (its users, its agents speaking as themselves, docs/link.md "重新设计") listed as any app's,
     // never all of it.
     const node = a.type === NODE_TYPE;
-    const rows = logins.filter((l) => (node ? !isSeat(l.id) && people.includes(loginOf(a.id, l.id)) : whole || people.includes(loginOf(a.id, l.id)))).map((l) => ({ member: loginOf(a.id, l.id), name: l.name, avatar: l.avatar }));
+    const rows = logins.filter((l) => (node ? !isSeat(l.id) && people.includes(loginOf(id, l.id)) : whole || people.includes(loginOf(id, l.id)))).map((l) => ({ member: loginOf(id, l.id), name: l.name, avatar: l.avatar }));
     if (node) {
       if (rows.length) out.push({ app: a.id, name: a.name, rows });
       continue;
     }
-    if (whole && !rows.length) rows.push({ member: appAll(a.id), name: a.name, avatar: a.avatar });
+    if (whole && !rows.length) rows.push({ member: appAll(id), name: a.name, avatar: a.avatar });
     if (rows.length) out.push({ app: a.id, name: a.name, rows });
   }
   return { groups: out };
@@ -134,7 +136,7 @@ export function TopRight({ id }: { id: string }) {
     prefetchRoles(farNode(id));
     if (far) void qc.prefetchQuery(agentsAt(id));
     prefetchChoices(qc, kinds, { channel: id });
-    for (const m of members?.members ?? []) if (m.session && m.agent) prefetchChoices(qc, [m.agent as Agent], far ? { channel: id } : HERE);
+    for (const m of members?.members ?? []) if (isAgent(m.member) && m.agent) prefetchChoices(qc, [m.agent as Agent], far ? { channel: id } : HERE);
     if (!full || far) return;
     // What each Iridium linked shares here, its roles and models asked of it (InviteBody's tabs).
     for (const a of apps?.apps ?? [])
@@ -293,7 +295,7 @@ function MemberList({ id, intend, viewers, ask, script, inviteFirst, done }: { i
   useEffect(() => {
     if (plus && inviteFirst) invite();
   }, [plus, inviteFirst]);
-  const first = agents.length > 0 ? t("channel.agents") : isFar(id) ? ((members?.members ?? []).some((m) => who(m).kind === "agent") ? t("channel.agents") : (members?.members.length ?? 0) > 0 ? t("channel.members") : "") : groups[0]?.name ?? (viewers.length > 0 ? t("channel.viewing") : "");
+  const first = agents.length > 0 ? t("channel.agents") : isFar(id) ? ((members?.members ?? []).some((m) => isAgent(m.member)) ? t("channel.agents") : (members?.members.length ?? 0) > 0 ? t("channel.members") : "") : groups[0]?.name ?? (viewers.length > 0 ? t("channel.viewing") : "");
   const head = (label: string) =>
     plus && label === first ? (
       <div className="flex items-center">
@@ -326,7 +328,7 @@ function MemberList({ id, intend, viewers, ask, script, inviteFirst, done }: { i
         return <AgentSub key={m.member} id={id} a={a} may={may} call={lent.call} record={full ? lent.record : undefined} ask={ask} />;
       })}
       {/* Each app brought in, by its name, its logins under it (kumo, 2026-11-30): all of them
-          where it came in whole, else those named. ir_web's and the host's are every new
+          where it came in whole, else those named. This node's people and the host's are every new
           channel's: not listed. */}
       {groups.map((g) => (
         <div key={g.app} className="contents">
@@ -385,7 +387,8 @@ function MemberList({ id, intend, viewers, ask, script, inviteFirst, done }: { i
  *  its menu what may be done with it here (提及). */
 function AgentSub({ id, a, may, call, record, ask }: { id: string; a: AgentRow; may: boolean; call?: (nick: string) => void; record?: (session: string, name?: string) => void; ask: (a: Ask) => void }) {
   const here = localSession(a) !== undefined;
-  const rec = !here && a.node ? recordID(a.session, a.node) : null;
+  // Its record here by its ID (who.ts recordOf): a node's "<node>/<session>".
+  const rec = here ? null : recordOf(a) || null;
   const st = useSession(rec);
   // A node's agent: its state asked again once the list is drawn (idle), its menu whole as it opens.
   useAhead(rec ? () => void nodeStateAhead(rec) : undefined, [rec]);
@@ -416,17 +419,15 @@ function AgentSub({ id, a, may, call, record, ask }: { id: string; a: AgentRow; 
  *  with its face and its node's badge (head: a group's head, the phone's + at the first). */
 function FarMembers({ id, members, may, call, record, ask, head }: { id: string; members?: ChannelMembers; may: boolean; call?: (name: string) => void; record?: (session: string, name?: string) => void; ask: (a: Ask) => void; head: (label: string) => ReactNode }) {
   const all = members?.members ?? [];
-  const agent = (m: ChannelMember) => who(m).kind === "agent";
+  const agent = (m: ChannelMember) => isAgent(m.member);
   const agents = all.filter(agent);
   const people = all.filter((m) => !agent(m));
   return (
     <>
       {agents.length > 0 && head(t("channel.agents"))}
-      {agents.map((m) => {
-        const w = who(m);
-        const a: AgentRow = { session: w.session ?? "", member: m.member, agent: m.agent ?? ("" as Agent), nick: m.name || m.member, name: "", status: "idle", on: m.on ?? [], ...(m.avatar ? { avatar: m.avatar } : {}), ...(m.node ? { node: m.node } : {}) };
-        return <AgentSub key={m.member} id={id} a={a} may={may} call={call} record={record} ask={ask} />;
-      })}
+      {agents.map((m) => (
+        <AgentSub key={m.member} id={id} a={farAgentRow(m)} may={may} call={call} record={record} ask={ask} />
+      ))}
       {people.length > 0 && head(t("channel.members"))}
       {people.map((m) => (
         <PersonSub
@@ -499,22 +500,26 @@ function InviteBody({ id, done }: { id: string; done: () => void }) {
   const full = useManages();
   // No computers: they are not invited (the owner, 2026-11-14).
   const apps = (d?.apps ?? []).filter((a) => !isComputer(a));
-  const ids = apps.map((a) => a.id);
-  const loginsOf = (app: string) => (d?.logins ?? []).filter((l) => l.app === app);
+  // Each app by what its logins' IDs begin with (who.ts appPrefix: a bot "<self>/<app>"), its
+  // logins' entries by theirs.
+  const whole = new Map(apps.map((a) => [a.id, appPrefix(a)]));
+  const appOf = (l: Login) => whole.get(l.app) ?? l.app;
+  const ids = apps.map(appPrefix);
+  const loginsOf = (app: string) => (d?.logins ?? []).filter((l) => appOf(l) === app);
   const idsOf = (app: string) => loginsOf(app).map((l) => l.id);
   const setPeople = (p: string[]) => run(() => api.setPeople(id, p));
   // A guest (docs/api.md "身份"): in by the folder groups it is given, and the channels given by
   // themselves, which the people follow. Its row is that: checked while it enters this channel, a
   // press naming it among the people or taking its name out; one in by this channel's group is in
   // by the group, not pressed here. None where it may not be given (an agent's own session).
-  const guests = new Set((d?.logins ?? []).filter((l) => l.guest).map((l) => loginOf(l.app, l.id)));
+  const guests = new Set((d?.logins ?? []).filter((l) => l.guest).map((l) => loginOf(appOf(l), l.id)));
   const apart = (m: string) => guests.has(m);
   const row = useList()?.find((x) => x.id === id);
   const grantable = !!row?.grantable;
   const byGroup = (l: Login) => !!row?.workspace && !!l.guilds?.includes(row.workspace);
   const enters = (l: Login) => !!l.channels?.includes(id) || byGroup(l);
   const entry = (l: Login) => {
-    const me = loginOf(l.app, l.id);
+    const me = loginOf(appOf(l), l.id);
     run(() => api.setPeople(id, enters(l) ? people.filter((p) => p !== me) : [...people, me]).finally(() => void qc.invalidateQueries({ queryKey: ["apps"] })));
   };
   const shown = (app: string) => loginsOf(app).filter((l) => !apart(loginOf(app, l.id)) || grantable);
@@ -561,18 +566,19 @@ function InviteBody({ id, done }: { id: string; done: () => void }) {
                 name: "Bot",
                 body: bots.map((a) => {
                   const name = a.name;
-                  const now = hasApp(people, a.id) ? t("channel.everyone") : String(shown(a.id).filter((l) => isIn(a.id, l)).length || "");
+                  const app = appPrefix(a);
+                  const now = hasApp(people, app) ? t("channel.everyone") : String(shown(app).filter((l) => isIn(app, l)).length || "");
                   const icon = <Avatar src={a.avatar} name={a.name} size={16} type={a.type} />;
                   return (
                     <Sub key={a.id} icon={icon} label={name} now={now} i={0} bare>
-                      {loginRows(a.id)}
+                      {loginRows(app)}
                     </Sub>
                   );
                 }),
               },
             ]
           : []),
-        ...peers.map((a) => ({ id: a.id, face: <PeerFace src={a.avatar} size={14} id={a.id} name={a.name} />, name: a.name, body: <FarRows id={id} app={a} logins={loginsOf(a.id)} wake={wake} setWake={setWake} done={done} /> })),
+        ...peers.map((a) => ({ id: a.id, face: <PeerFace src={a.avatar} size={14} id={a.id} name={a.name} />, name: a.name, body: <FarRows id={id} app={a} logins={loginsOf(appPrefix(a))} wake={wake} setWake={setWake} done={done} /> })),
       ]}
     />
   );

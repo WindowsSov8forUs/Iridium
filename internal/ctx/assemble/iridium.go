@@ -176,6 +176,14 @@ func QuotaBack(channel string) string { return prompts.Must("event-quota", chann
 // Resumed is the event of Iridium restarted while the agent worked for channel.
 func Resumed(channel string) string { return prompts.Must("event-resumed", channel) }
 
+// Approval is an open permission ask forwarded to an agent approver.
+type Approval struct {
+	Asker, Channel, Card, Tool, Cwd, Reason, Input string
+}
+
+// ApproveRequest is the concise event sent to an agent designated as a permission approver.
+func ApproveRequest(a Approval) string { return prompts.Must("event-approve", a) }
+
 // Latest is the number of the system prompt's last change (prompts/changes.json): what one made
 // now has.
 func Latest() int { return prompts.Latest() }

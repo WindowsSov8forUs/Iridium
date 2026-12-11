@@ -1,7 +1,7 @@
 // Chats warmed ahead (src/warm.ts, src/chats.ts warmTo): which are picked, and how they are fetched.
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import type { Session } from "../src/api/types.gen";
-import { speakAs } from "../src/api/client";
+import { knowMe } from "../src/api/client";
 import { chatOf, peekChat, stateAhead, warmed, warmTo } from "../src/chats";
 import { getCarried, setCarried } from "../src/store";
 import { buildTree } from "../src/tree";
@@ -32,7 +32,7 @@ describe("warmTo", () => {
   let asked: string[] = [];
   beforeEach(() => {
     asked = [];
-    speakAs("ir_web", "u1");
+    knowMe({ id: "home/u1", app: "home", login: "u1" });
     // message.list as "<url> <channel> [<direction> <next>]".
     vi.stubGlobal("fetch", async (url: string, init: RequestInit = {}) => {
       const b = typeof init.body === "string" ? JSON.parse(init.body) : undefined;

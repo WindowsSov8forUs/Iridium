@@ -8,26 +8,29 @@ import (
 	"github.com/kumoSleeping/iridium/internal/api"
 	"github.com/kumoSleeping/iridium/internal/channel"
 	"github.com/kumoSleeping/iridium/internal/gate"
-	"github.com/kumoSleeping/iridium/internal/store"
+	"github.com/kumoSleeping/iridium/internal/ident"
 )
 
 // senderWords names an entry of an on's from: zh in Chinese for a line of the channel, else in
 // English as the agents are told it.
 func (s *Server) senderWords(e string, zh bool) string {
 	switch {
-	case e == channel.Everyone, e == channel.AppMember(api.WebApp): // ir_web's logins: all the page's people
+	case e == channel.Everyone, e == ident.People(s.self): // all this node's people
 		return cond(zh, "全体成员", "any member")
 	case e == api.AnyAgent:
 		return cond(zh, "任何 agent", "any agent")
-	case strings.HasPrefix(e, "agent:"):
-		id, _ := store.SessionOfMember(e)
-		return "@" + s.ch.Shown(id)
-	case strings.HasPrefix(e, scriptMemberPrefix):
-		return "「" + strings.TrimPrefix(e, scriptMemberPrefix) + "」"
-	case e == channel.AppMember(gate.HostID) || e == channel.PersonMember(gate.HostID, gate.HostID):
+	case ident.IsAgent(e):
+		if id, ok := s.sessionOf(e); ok {
+			return "@" + s.ch.Shown(id)
+		}
+	case ident.KindOf(e) == ident.Script:
+		_, name, _ := ident.ScriptName(e)
+		return "「" + name + "」"
+	case e == gate.HostID+"/*" || e == gate.HostID+"/"+gate.HostID:
 		return s.Tag(gate.HostID) // the host's, before 0.2.115
 	case strings.HasSuffix(e, "/*"):
 		app := strings.TrimSuffix(e, "/*")
+		app = strings.TrimPrefix(app, s.self+"/")
 		return cmpOr(s.Tag(app), app)
 	}
 	for _, p := range s.persons() {

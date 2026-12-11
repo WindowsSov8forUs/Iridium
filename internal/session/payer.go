@@ -2,10 +2,10 @@ package session
 
 import (
 	"encoding/json"
-	"strings"
 
 	"github.com/kumoSleeping/iridium/internal/agent"
 	"github.com/kumoSleeping/iridium/internal/api"
+	"github.com/kumoSleeping/iridium/internal/ident"
 	"github.com/kumoSleeping/iridium/internal/store"
 )
 
@@ -150,11 +150,7 @@ func (m *Manager) payer(id, from, login, input string) (who, via string) {
 	iridium := from == api.HostID || from == api.SourceIridium || from == "Iridium" || from == ""
 	if input != "" && m.o.Store != nil && (iridium || m.paidFrom(input, from)) {
 		if p := m.o.Store.Payer(input); p != "" {
-			app, _, ok := strings.Cut(p, "/") // an app's login: "<app>/<login>", by that app
-			if !ok {
-				app = ""
-			}
-			return p, app
+			return p, m.usageVia(p)
 		}
 	}
 	if m.o.Owner == nil {
@@ -164,16 +160,27 @@ func (m *Manager) payer(id, from, login, input string) (who, via string) {
 		if w, v := m.o.Owner(id); v != "" && (w == from || v == from) {
 			return w, v
 		}
-		if login != "" {
-			return api.Sender(from, login), from
-		}
-		return from, ""
+		who := api.Sender(from, login)
+		return who, m.usageVia(who)
 	}
 	w, v := m.o.Owner(id)
 	if w == "" {
 		return from, ""
 	}
 	return w, v
+}
+
+// usageVia is the app who (a whole ID) is counted by in usage, by its ID: another node (its
+// people, its agents), a bot (its logins); none for a person of this node, and for any other.
+func (m *Manager) usageVia(who string) string {
+	self := ""
+	if m.o.Store != nil {
+		self = m.o.Store.Node()
+	}
+	if app, _, ok := ident.AppLogin(self, who); ok && app != "" && app != self {
+		return app
+	}
+	return ""
 }
 
 // paidFrom: input, one that says whom it is for (Call.Pays), came from from.

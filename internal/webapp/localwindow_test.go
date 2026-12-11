@@ -142,7 +142,7 @@ func TestLocalCode(t *testing.T) {
 	}
 }
 
-// The secret is kept in the state dir (0600), the same after ir_web is opened again (the public
+// The secret is kept in the state dir (0600), the same after the web layer is opened again (the public
 // address turned on: a cookie had before it still works), another once the file is gone.
 func TestLocalSecretKept(t *testing.T) {
 	dir := t.TempDir()
@@ -160,7 +160,7 @@ func TestLocalSecretKept(t *testing.T) {
 	if b, _ := loadLocalSecret(dir); b == a {
 		t.Fatal("the same after its file went")
 	}
-	// Local-only, then the public origin set: ir_web opened anew over the same state, the cookie
+	// Local-only, then the public origin set: the web layer opened anew over the same state, the cookie
 	// the window had before still this machine's.
 	h := newHarness(t, "")
 	before := h.w.LocalSecret()
