@@ -191,8 +191,12 @@ export function Stick({ tail, older, draw, place, style, children, scroller, bot
     const m = s.mark;
     const now = m && offNow(m, el.firstElementChild!);
     if (!m || now == null || Math.abs(now - m.off) < 0.5) return;
-    moveLog("stick.keep", "over", { dy: 0, note: `${Math.round(now - m.off)}px over the top row` });
-    put(el, el.scrollTop + now - m.off);
+    // While following the end or restoring a row, keep the reading mark current
+    // without applying the same height change to the scroll position twice.
+    if (!s.following && !s.hold) {
+      moveLog("stick.keep", "over", { dy: 0, note: `${Math.round(now - m.off)}px over the top row` });
+      put(el, el.scrollTop + now - m.off);
+    }
     m.off = now;
   };
   /** Opened where it was left: its row held where it was put while what is over it settles. */
