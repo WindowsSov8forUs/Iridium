@@ -15,6 +15,7 @@ import (
 	"github.com/kumoSleeping/iridium/internal/api"
 	"github.com/kumoSleeping/iridium/internal/channel"
 	"github.com/kumoSleeping/iridium/internal/ident"
+	"github.com/kumoSleeping/iridium/internal/session"
 	"github.com/kumoSleeping/iridium/internal/store"
 )
 
@@ -645,14 +646,17 @@ func (s *Service) openAskData(card string, esc *api.AskEscalated) json.RawMessag
 			if esc != nil {
 				a.Escalated = esc
 			}
-			return s.askData(a)
+			return s.askData(st.ID, a)
 		}
 	}
 	return nil
 }
 
-// askData is ask a as a message carries it: its words masked.
-func (s *Service) askData(a api.Ask) json.RawMessage {
+// askData is the open ask a message carries, including its card, with its words masked.
+func (s *Service) askData(id string, a api.Ask) json.RawMessage {
+	if a.Card == nil {
+		a.Card = session.CardOf(id, a)
+	}
 	b, err := json.Marshal(a)
 	if err != nil {
 		return nil

@@ -143,7 +143,7 @@ func TestNodeHostTerm(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if b.s.readsShared(caller{Identity: b.s.webWho(guest.ID, ""), agent: true, session: b.agentOf(ch)}, node) {
+	if b.s.readsShared(caller{Identity: b.s.webWho(guest.ID, ""), agent: true, session: b.agentOf(ch)}, node) != errSharedGuest {
 		t.Fatal("an agent of a guest's turn reads what A shares")
 	}
 	// A gone: B's own list as fast, waiting on nothing; A's, asked for, is not connected, A not

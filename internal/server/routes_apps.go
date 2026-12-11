@@ -282,6 +282,10 @@ func (s *Server) me(w http.ResponseWriter, r *http.Request) {
 // with their computers, the logins of this node and their invites. To one that does not manage, the
 // public part (publicApps).
 func (s *Server) apps(w http.ResponseWriter, r *http.Request) {
+	// Another Iridium's channel's (?channel=<node>/<channel>): that one's, for its + (nodeAsk).
+	if s.nodeAsk(w, r, "/v1/internal/apps") {
+		return
+	}
 	out, err := s.allApps()
 	if err != nil {
 		s.error(w, err)
@@ -290,7 +294,16 @@ func (s *Server) apps(w http.ResponseWriter, r *http.Request) {
 	if c := callerOf(r); !s.manager(c) {
 		full := out
 		out = publicApps(out, s.self)
-		if !s.nonGuest(c) {
+		// Another Iridium's person adding to a channel its link shares (?channel=): the apps as
+		// one not a guest sees them, each Iridium's shares with them and whether it takes seats now
+		// (its + lists them, FarRows).
+		if ch := r.URL.Query().Get("channel"); ch != "" && s.nonGuestAt(c, ch) {
+			for i := range out.Apps {
+				if j := slices.IndexFunc(full.Apps, func(a api.App) bool { return a.ID == out.Apps[i].ID }); j >= 0 {
+					out.Apps[i].Shares, out.Apps[i].Far = full.Apps[j].Shares, full.Apps[j].Far
+				}
+			}
+		} else if !s.nonGuest(c) {
 			out = s.sharedApps(c, out)
 		}
 		// Its own row with its passkeys' count, as the whole list has it.

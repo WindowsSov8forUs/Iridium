@@ -186,7 +186,7 @@ func (s *Service) Asked(ch, session string, a api.Ask, origin string) (seq int64
 		lm := m
 		lm.ID = strconv.FormatInt(l.Seq, 10)
 		d := logData(l)
-		d.Ask = s.askData(a)
+		d.Ask = s.askData(st.ID, a)
 		lm.Data = d
 		s.emitTo(toLive, false, s.channelSession(ch), "", Event{Type: "message-created", Message: &lm, User: lm.User}, nil, "ask", origin)
 	}

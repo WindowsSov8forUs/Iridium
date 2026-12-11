@@ -348,9 +348,10 @@ export interface Ask {
    */
   pattern?: string;
   /**
-   * Card: the ask as the confirmation panel and plugins show it.
+   * Card: the ask as the confirmation panel and plugins show it; given with every ask given out
+   * (session.CardOf), its id the one answers name (the page never makes one).
    */
-  card?: Card;
+  card: Card;
   /**
    * For: of a session another Iridium runs for this one, whose turn raised it, as this one
    * named its caller (session.Call's Who; docs/link.md "会话接口"); "" none of this one's.

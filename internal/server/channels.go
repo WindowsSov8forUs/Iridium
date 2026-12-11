@@ -61,7 +61,7 @@ func (s *Server) channelRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("PATCH /v1/internal/channels/{id}/members/{member...}", s.nonGuestOr(s.guestHereOr(s.itself("member")), s.memberPatch))
 	mux.HandleFunc("DELETE /v1/internal/channels/{id}/members/{member...}", s.nonGuestOr(s.guestHereOr(s.itself("member")), s.memberRemove))
 	mux.HandleFunc("POST /v1/internal/channels/{id}/archived/{member...}", s.nonGuestOr(s.guestHere, s.memberRestore))
-	mux.HandleFunc("PUT /v1/internal/channels/{id}/people", s.nonGuestOnly(s.peoplePut))
+	mux.HandleFunc("PUT /v1/internal/channels/{id}/people", s.nonGuestOr(s.linkNonGuest, s.peoplePut))
 	mux.HandleFunc("GET /v1/internal/channels/{id}/avatar", s.avatarGet)
 	mux.HandleFunc("PUT /v1/internal/channels/{id}/avatar", s.nonGuestOr(s.guestHere, s.avatarPut))
 	mux.HandleFunc("DELETE /v1/internal/channels/{id}/avatar", s.nonGuestOr(s.guestHere, s.avatarPut))
@@ -388,6 +388,9 @@ func (s *Server) memberAdd(w http.ResponseWriter, r *http.Request) {
 	if !s.nonGuest(c) {
 		if a, ok := s.joinsItself(c, ch, req); ok {
 			c, itself = a, true
+		} else if s.nonGuestAt(c, ch) {
+			// Another Iridium's person in a channel its link shares: one not a guest here (rule
+			// one, kumo #760, #823: what it sees it may use).
 		} else if !s.guestActs(c, ch) && !s.launchIn(c, ch) {
 			s.error(w, errGuest)
 			return
@@ -760,8 +763,12 @@ func (s *Server) spawnedOf(id string) *api.Spawned {
 	return &sp
 }
 
-// peoplePut sets who the channel's people are; the one who sets them stays one.
+// peoplePut sets who the channel's people are; the one who sets them stays one. Another
+// Iridium's channel's, set there (nodeChannel), as its own people set them.
 func (s *Server) peoplePut(w http.ResponseWriter, r *http.Request) {
+	if s.nodeChannel(w, r, "people") {
+		return
+	}
 	c := callerOf(r)
 	ch, _, err := s.seeingChannel(c, r.PathValue("id"))
 	if err != nil {
@@ -1479,6 +1486,10 @@ func (s *Server) avatarGet(w http.ResponseWriter, r *http.Request) {
 		src := "/v1/internal/channels/" + url.PathEscape(rest) + "/avatar"
 		if r.URL.RawQuery != "" {
 			src += "?" + r.URL.RawQuery
+		}
+		if err := s.readsShared(callerOf(r), app); err != nil {
+			forbid(w, err)
+			return
 		}
 		s.nodeAvatar(w, r, app, src)
 		return

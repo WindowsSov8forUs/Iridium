@@ -206,8 +206,8 @@ func (s *Server) nodeTermSocket(w http.ResponseWriter, r *http.Request, app, pat
 		forbid(w, errors.New("a terminal's bytes are for a page; an agent reads its screen (ir sh "+r.PathValue("id")+")"))
 		return
 	}
-	if !s.readsShared(c, app) {
-		forbid(w, errSharedGuest)
+	if err := s.readsShared(c, app); err != nil {
+		forbid(w, err)
 		return
 	}
 	id, linked := "", false

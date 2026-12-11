@@ -204,8 +204,9 @@ function moreSatori(part: string, nick?: (id: string) => string | undefined, for
   });
 }
 
-/** The alternating text and literal code of a member-linked message. Match a closing fence
- *  at least as long as its opener, or keep the rest of a still-streaming fence literal. */
+/** A message's text and its literal code, alternating (code at the odd places): a fence (``` or
+ *  ~~~) closed by one at least as long as its opener, or still open while it streams; a span of
+ *  backticks. */
 function mentionParts(text: string): string[] {
   const code = /^ {0,3}(?<fence>(?<mark>[`~])\k<mark>{2,})[^\n]*\n[\s\S]*?(?:^ {0,3}\k<fence>\k<mark>*[ \t]*$|(?![\s\S]))|(?<!`)(?<ticks>`+)(?!`)[^\n]*?(?<!`)\k<ticks>(?!`)/gm;
   const parts: string[] = [];
@@ -227,8 +228,7 @@ function mentionParts(text: string): string[] {
  *  person's "<node>/<login>": who.ts), none for one not known. */
 export function fromSatori(text: string, nick?: (id: string) => string | undefined, formatAt?: (label: string) => string): string {
   if (!text.includes("<")) return text;
-  const parts = formatAt ? mentionParts(text) : text.split(/(```[\s\S]*?(?:```|$)|`[^`\n]*`)/);
-  return parts
+  return mentionParts(text)
     .map((part, i) =>
       i % 2
         ? part

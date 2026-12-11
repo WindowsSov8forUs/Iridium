@@ -343,14 +343,26 @@ func (s *Server) remoteID(id string) (app, rest string, ok bool) {
 
 // readsShared: c reads and does what Iridium app shares here, forwarded as its login there
 // (linkLogin): one of this one's people not a guest, or an agent of a turn of one's (manager), or
-// an agent of a turn of that Iridium's own person (a call from there). Guests, apps and the
-// agents of their turns get nothing of a link.
-func (s *Server) readsShared(c caller, app string) bool {
-	return s.manager(c) || c.session != "" && app != "" && c.App == app
+// an agent of a turn of that Iridium's own person (a call from there). Else why not: another
+// Iridium's (its person's login, a turn it called) going on to a third by this one's link
+// (errThirdHop: one hop, never passed on, docs/link.md "Link 互信"); a guest, an app or an agent
+// of their turns (errSharedGuest).
+func (s *Server) readsShared(c caller, app string) error {
+	switch {
+	case s.manager(c) || c.session != "" && app != "" && c.App == app:
+		return nil
+	case s.isLinkCaller(c) || s.calledAt(c) != "":
+		return errThirdHop
+	}
+	return errSharedGuest
 }
 
 // errSharedGuest: what other Iridiums share is not for this one's guests (docs/node.md "目标").
 var errSharedGuest = &access.Denied{Reason: "only the host and people not guests, and agents of their turns, read what linked Iridiums share"}
+
+// errThirdHop: another Iridium's call goes no further than this one: not on to a third by this
+// one's link.
+var errThirdHop = &access.Denied{Reason: "another Iridium's call goes no further than this one: not on to a third Iridium by this one's Link"}
 
 // Forward makes call method of c with body, of a channel or group of Iridium node (its name, an
 // old name or its app ID), there (satori.Forwarder): c one of this Iridium's people not guests,
@@ -363,8 +375,8 @@ func (b satoriBackend) Forward(ctx context.Context, c satori.Caller, node, metho
 	if err == nil && app == "" {
 		err = fmt.Errorf("%w: %s is this one", errNoNode, node)
 	}
-	if !s.readsShared(cl, app) {
-		return nil, errSharedGuest
+	if err := s.readsShared(cl, app); err != nil {
+		return nil, err
 	}
 	if err != nil {
 		return nil, err

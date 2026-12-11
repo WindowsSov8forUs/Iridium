@@ -286,7 +286,7 @@ export const ALL_AGENTS = "全体Agent";
  *  code (a fenced block, an inline span) and quoted lines; case does not matter. An agent's nick
  *  as the server routes by (internal/deliver Mentions), each place it is said; a person's name
  *  may have what a nick may not (a space, a dot): the longest that fits is the one named. */
-export function nickSpans(text: string, nicks: string[], markdown = false): { from: number; to: number; nick: string }[] {
+export function nickSpans(text: string, nicks: string[]): { from: number; to: number; nick: string }[] {
   if (!nicks.length || !text.includes("@")) return [];
   const names = [...new Set(nicks.filter(Boolean))].map((n) => [n.toLowerCase(), n] as const).sort((a, b) => b[0].length - a[0].length);
   const out: { from: number; to: number; nick: string }[] = [];
@@ -306,14 +306,6 @@ export function nickSpans(text: string, nicks: string[], markdown = false): { fr
     for (let i = 0; i < line.length; i++) {
       const c = line[i];
       if (c === "`") code = !code;
-      if (!code && markdown && line.startsWith("[@", i)) {
-        // An explicit mention already formatted by fromSatori.
-        const link = /^\[@[^\]\n]*\]\(ir:member\/[^()\s]+\)/.exec(line.slice(i));
-        if (link) {
-          i += link[0].length - 1;
-          continue;
-        }
-      }
       if (code || c !== "@") continue;
       const before = [...line.slice(Math.max(0, i - 2), i)].at(-1);
       if (before !== undefined && (NICK_RUNE.test(before) || before === "@" || before === "/" || before === ".")) continue;
@@ -450,7 +442,7 @@ export const nickMarkdown = (nick: string) => `[@${nick.replace(/[\[\]\r\n]/g, "
 export function linkNicks(text: string, nicks: string[], end = 0): string {
   let out = "";
   let at = 0;
-  const spans = [...nickSpans(text, nicks, true), ...refSpans(text, end), ...prSpans(text)].sort((a, b) => a.from - b.from);
+  const spans = [...nickSpans(text, nicks), ...refSpans(text, end), ...prSpans(text)].sort((a, b) => a.from - b.from);
   for (const s of spans) {
     if (s.from < at) continue;
     const words = text.slice(s.from, s.to);
@@ -578,12 +570,12 @@ export type Queued<T> = { session: string; ask: T; at: number };
 /** The asks of a channel's agents as one queue, oldest first (kumo, 2026-11-15). An ask has no
  *  time of its own: the first time the page sees it (seen, by card, kept across draws; those gone
  *  are dropped from it), in the agents' order for those seen at once. */
-export function askQueue<T extends { requestId: string; card?: { id: string } }>(per: { session: string; asks: T[] }[], seen: Map<string, number>, now = Date.now()): Queued<T>[] {
+export function askQueue<T extends { requestId: string; card: { id: string } }>(per: { session: string; asks: T[] }[], seen: Map<string, number>, now = Date.now()): Queued<T>[] {
   const out: Queued<T>[] = [];
   const here = new Set<string>();
   for (const p of per)
     for (const a of p.asks) {
-      const key = a.card?.id ?? `ask:${p.session}:${a.requestId}`;
+      const key = a.card.id;
       here.add(key);
       if (!seen.has(key)) seen.set(key, now);
       out.push({ session: p.session, ask: a, at: seen.get(key)! });

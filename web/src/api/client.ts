@@ -66,7 +66,7 @@ import type { AuthenticatorCode, AuthenticatorSetup, BindPasskey, Device, Device
 import type { Agent, AgentQuota, Quota, QuotaRefresh, SecretInfo, Secrets, SetSecret, Usage } from "./types.gen";
 import type { JoinCode, NewServerLink, ServerLink, ServerLinkPatch } from "./types.gen";
 import { isFar } from "../node";
-import { selfNode } from "../who";
+import { isAgent, selfNode } from "../who";
 import type { NewTerm, Release, Term, TermPin, TermScreen } from "./types.gen";
 import type { AgentChoices, Block, ChannelMembers, ChannelReads, Injection, ReadsDone, MemberPatch, NewMember } from "./types.gen";
 import type { Favorites, FavoritesPatch, MemberCard, Memory, Profile as Card, ProfilePatch, Recall, RecallHit, Self } from "./types.gen";
@@ -260,6 +260,15 @@ const S = (id: string) => `/v1/internal/sessions/${enc(id)}`;
  *  each agent beside, whether the one looking is of its people, and the apps and logins among
  *  its people, as the node has them (GET …/members done there, its senders as here:
  *  docs/link.md "谁"); an older node that does not answer it, none. */
+/** Raw non-agent channel_members entries ("*", "<node>/<bot>/*", …) from a server ChannelMembers response. */
+export const rawPeople = (ms?: readonly { member: string; session?: string }[]) => (ms ?? []).filter((m) => !m.session && !isAgent(m.member)).map((m) => m.member);
+
+/** Raw non-agent channel_members entries ("*", "<node>/<bot>/*", …) fetched from a far channel's
+ *  node, kept beside farMembers' merged ChannelMembers without adding extra fields to the object. */
+const farPeople = new WeakMap<ChannelMembers, string[]>();
+export const farPeopleOf = (m?: ChannelMembers) => (m ? farPeople.get(m) : undefined);
+export const setFarPeople = (m: ChannelMembers, people: string[]) => (farPeople.set(m, people), m);
+
 async function farMembers(id: string): Promise<ChannelMembers> {
   const there = get<ChannelMembers>(`/v1/internal/channels/${enc(id)}/members`).catch(() => undefined);
   const members: ChannelMembers["members"] = [];
@@ -278,11 +287,14 @@ async function farMembers(id: string): Promise<ChannelMembers> {
   for (const m of members) {
     const x = full?.members.find((y) => y.member === m.member);
     if (x?.on?.length) m.on = x.on;
+    if (x?.approvers?.length) m.approvers = x.approvers;
   }
   // The one looking: its login's ID whole (Me.id), the same there; an app with no login, all of
   // its logins ("<app>/*").
   const me = meID || (who.user && who.user === who.platform ? `${who.platform}/*` : "");
-  return { channel: id, members, joined: full?.joined ?? true, ...(me ? { me } : {}), apps: full?.apps ?? [], logins: full?.logins ?? [] };
+  const out: ChannelMembers = { channel: id, members, joined: full?.joined ?? true, ...(me ? { me } : {}), apps: full?.apps ?? [], logins: full?.logins ?? [] };
+  if (full) farPeople.set(out, rawPeople(full.members));
+  return out;
 }
 
 /** A Satori method (docs/satori.md), as the page's login: POST /v1/<method>. */
@@ -395,8 +407,15 @@ export const api = {
   /** Runs it now, by hand, and waits for it (a minute at most). */
   runScript: (id: string, name: string, text?: string) => write<ScriptRun>("POST", `/v1/internal/channels/${enc(id)}/scripts/${enc(name)}/run`, text ? { text } : {}, { signal: AbortSignal.timeout(SEND_WAIT) }),
   // --- roles (docs/channels.md "角色"): cards kept to start sessions as ---
-  /** node: another Iridium's (its app's ID): its roles, to add one as. */
-  roles: (node?: string) => get<Role[]>(`/v1/internal/roles${node ? `?node=${enc(node)}` : ""}`),
+  /** node: another Iridium's (its app's ID): its roles, to add one as. channel: a node's channel
+   *  ("<node>/<ch>") through which node's roles are read (e.g. a peer linked to that node). */
+  roles: (node?: string, channel?: string) => {
+    const q = new URLSearchParams();
+    if (channel) q.set("channel", channel);
+    if (node) q.set("node", node);
+    const qs = q.toString();
+    return get<Role[]>(`/v1/internal/roles${qs ? `?${qs}` : ""}`);
+  },
   patchRole: (id: string, p: RolePatch) => write<Role>("PATCH", `/v1/internal/roles/${enc(id)}`, p),
   /** A role made from what is given (the roles page's + card, roleboard.tsx): its name and agent at least. */
   newRole: (p: Omit<NewRole, "id" | "session" | "over">) => write<Role>("POST", "/v1/internal/roles", p),
@@ -646,9 +665,10 @@ export const api = {
   logout: () => write<{ ok: boolean }>("POST", "/_ir/api/logout"),
 
   // --- the apps and their logins (docs/api.md "应用"), the confirmations agents ask for ---
-  apps: async () => {
-    const a = await get<Apps>("/v1/internal/apps");
-    knowApps(a);
+  /** channel: another Iridium's channel ("<node>/<ch>"): that node's public apps & logins for its + panel. */
+  apps: async (channel?: string) => {
+    const a = await get<Apps>(`/v1/internal/apps${channel ? `?channel=${enc(channel)}` : ""}`);
+    if (!channel) knowApps(a);
     return a;
   },
   /** A path at computer (its ID; none: the host) as an argument is written (places.ts placeArg),

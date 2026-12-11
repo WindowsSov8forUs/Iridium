@@ -26,7 +26,8 @@ import { AGENTS, agentName, Avatar, cn, Logo, MenuPortal, useLongPress, MENU_ITE
 import { joining } from "./joining";
 import { addingAt } from "./adding";
 import { nodeArg } from "../../places";
-import { farNode } from "../../node";
+import { farNode, isFar } from "../../node";
+import { isAgent } from "../../who";
 import { isSeat } from "./setup";
 import { useMembers } from "./gate";
 import { memberError } from "./key";
@@ -97,7 +98,14 @@ export function useAdd(id: string, wake?: Wake, done?: () => void) {
     const before = new Set((qc.getQueryData<ChannelMembers>(["members", id])?.members ?? []).map((m) => m.member));
     const p = api.addMember(id, { ...body, ...(wake ? { on: wakeOn(wake, me) } : {}), greet: true }).then(
       // In: the empty channel's cards picked let go (picks.ts), the hand going with it.
-      (ms) => (qc.setQueryData<ChannelMembers>(["members", id], ms), dropPicks(id), after?.(), ms.members.find((m) => m.session && !before.has(m.member))?.member ?? ""),
+      // On a far channel, refresh farMembers so merged avatars/metadata stay intact.
+      (ms) => {
+        if (isFar(id)) void qc.invalidateQueries({ queryKey: ["members", id] });
+        else qc.setQueryData<ChannelMembers>(["members", id], ms);
+        dropPicks(id);
+        after?.();
+        return ms.members.find((m) => (m.session || isAgent(m.member)) && !before.has(m.member))?.member ?? "";
+      },
       (e) => (toast(memberError(e), { error: true, description: errText(e) }), null),
     );
     joining(id, name, p.finally(() => setBusy(null)));
@@ -292,8 +300,9 @@ const farKind = (l: Login) => (AGENTS.includes(l.id as Agent) ? (l.id as Agent) 
  *  by its own name. Not connected, or too old to run them for this one (App.far): its state at the
  *  head, its rows faint. */
 export function FarRows({ id, app, logins, wake, setWake, done }: { id: string; app: App; logins: Login[]; done?: () => void } & Waking) {
+  const ch = isFar(id) ? id : undefined;
   const kinds = farShared(app, logins).filter((l) => !!farKind(l));
-  const roles = useRoles(app.id);
+  const roles = useRoles(app.id, ch);
   const { busy, add, addFar } = useAdd(id, wake, done);
   const off = !app.far || busy !== null;
   useEffect(() => roles.forEach((r) => r.avatar && figAhead({ key: r.id, src: r.avatar })), [roles]);
@@ -304,7 +313,7 @@ export function FarRows({ id, app, logins, wake, setWake, done }: { id: string; 
         <RoleRow
           key={r.id}
           role={r}
-          at={farAt(app.id, r.agent)}
+          at={farAt(app.id, r.agent, ch)}
           i={i}
           off={off || !kinds.some((l) => l.id === r.agent)}
           busy={busy === `far:${app.id}/role:${r.id}`}
@@ -323,8 +332,9 @@ export function FarRows({ id, app, logins, wake, setWake, done }: { id: string; 
 
 /** What app (another Iridium) shares here that may be added: approved, no seat of the old way. */
 export const farShared = (app: App, logins: Login[]) => logins.filter((l) => l.app === app.id && (app.shares ?? []).includes(l.id) && (l.approvedAt || 0) > 0 && !isSeat(l.id));
-/** Where a shared login's models are asked: of its Iridium (choicesQ). */
-export const farAt = (app: string, login: string): At => ({ node: app, login });
+/** Where a shared login's models are asked: of its Iridium (choicesQ), through channel when the
+ *  + panel is open on another node's channel. */
+export const farAt = (app: string, login: string, channel?: string): At => ({ ...(channel ? { channel } : {}), node: app, login });
 
 /** Another Iridium's shared login as a row of the panel (Kind's far): what it adds with, its
  *  name and face. A kind: its mark; a role: its face. */
@@ -345,8 +355,8 @@ export function Kind({ id, k, m, far, i, off, busy, add, wake, setWake }: { id: 
   const held = useHeld();
   const qc = useQueryClient();
   // Who asks its models: one who sees the channel (HERE: a channel at another computer's folder);
-  // another Iridium's, that Iridium (far).
-  const at = far ? farAt(far.app.id, far.login.id) : m ? HERE : { channel: id };
+  // another Iridium's, that Iridium (far; through id when id is another node's channel).
+  const at = far ? farAt(far.app.id, far.login.id, isFar(id) ? id : undefined) : m ? HERE : { channel: id };
   const [p, setP] = useState<{ model: string } & Draft>({ model: "" });
   const q = useQuery({ ...choicesQ(k, at), enabled: !far || !!far.app.far });
   const asked = q.data;

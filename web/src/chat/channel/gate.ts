@@ -53,8 +53,9 @@ export function useMembers(id: string, sig = "") {
   const terminals = useCarried<number>("terminals");
   const qc = useQueryClient();
   // Those just asked for (by another part of the page, or come with the first screen) are not
-  // asked for again as each part that reads them is drawn.
-  const q = useQuery({ queryKey: ["members", id], queryFn: () => api.members(id), staleTime: 5_000, retry: false });
+  // asked for again as each part that reads them is drawn. On a far channel, keep the exact object
+  // reference so WeakMap metadata (farPeopleOf) is not discarded by structural sharing.
+  const q = useQuery({ queryKey: ["members", id], queryFn: () => api.members(id), staleTime: 5_000, retry: false, structuralSharing: !isFar(id) });
   const first = useRef(true);
   useEffect(() => {
     if (first.current) return void (first.current = false);

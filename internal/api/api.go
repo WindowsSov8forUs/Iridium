@@ -272,8 +272,9 @@ type Ask struct {
 	// Pattern: what "always allow for this session" allows (Claude: its own rule suggestion,
 	// such as "git status *"); empty: every call of Tool.
 	Pattern string `json:"pattern,omitempty"`
-	// Card: the ask as the confirmation panel and plugins show it.
-	Card *Card `json:"card,omitempty"`
+	// Card: the ask as the confirmation panel and plugins show it; given with every ask given out
+	// (session.CardOf), its id the one answers name (the page never makes one).
+	Card *Card `json:"card,omitempty" tstype:",required"`
 	// For: of a session another Iridium runs for this one, whose turn raised it, as this one
 	// named its caller (session.Call's Who; docs/link.md "会话接口"); "" none of this one's.
 	For string `json:"for,omitempty"`

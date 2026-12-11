@@ -27,16 +27,14 @@ type Q = { question: string; header?: string; options: { label: string; descript
 /** What a key press answers: an option of the card's, or a choice per question and own words. */
 type Reply = { option?: string; choices?: string[]; words?: string[]; message?: string };
 
-/** Answering session's asks: the one being answered (busy), the one going away (leaving).
- *  card: the ask's card id where session is a channel (a far channel's ask: session names the
- *  channel for forwarding, card names the agent's session there). */
-function useAnswer(session: string, toasts = true, card?: string) {
+/** Answering session's asks: the one being answered (busy), the one going away (leaving). */
+function useAnswer(session: string, toasts = true) {
   const [busy, setBusy] = useState<string | null>(null);
   const [leaving, setLeaving] = useState<string | null>(null);
   const answer = async (a: Ask, r: Reply) => {
     setBusy(a.requestId);
     try {
-      await api.answer(session, { card: card || a.card?.id || `ask:${session}:${a.requestId}`, ...r } satisfies CardAnswer);
+      await api.answer(session, { card: a.card.id, ...r } satisfies CardAnswer);
       setLeaving(a.requestId);
       setTimeout(() => setLeaving(null), 140);
       if (toasts && a.kind === "permission") toast(r.option === "deny" ? t("toast.denied") : t("toast.allowed"), { description: r.option === "always" ? t("ask.always") : undefined });
@@ -54,14 +52,13 @@ function useAnswer(session: string, toasts = true, card?: string) {
  *  else what it waits on. A guest answers the questions of turns it began alone, which are
  *  exactly its needs (the stream's "needs", as GET needs); a plan or a tool approval is a
  *  non-guest member's. */
-export function useWait(session: string, a: Ask, card?: string): string | undefined {
+export function useWait(a: Ask): string | undefined {
   const full = useManages();
   const needs = useCarried<Needs>("needs");
   if (full) return undefined;
   if (a.kind !== "question") return t("ask.waitNonGuest");
   if (!needs) return "";
-  const id = card || a.card?.id || `ask:${session}:${a.requestId}`;
-  return needs.pending.some((c) => c.id === id) ? undefined : t("ask.waitAsker");
+  return needs.pending.some((c) => c.id === a.card.id) ? undefined : t("ask.waitAsker");
 }
 
 /** An ask in the conversation, among its agent's words (kumo, 2026-11-27: in it, not over the
@@ -69,10 +66,10 @@ export function useWait(session: string, a: Ask, card?: string): string | undefi
  *  not to be answered. No toast: the line it becomes says it. */
 /** far: an ask of an agent of another Iridium (docs/link.md): a question is answered here by the
  *  one whose turn raised it (mine); the rest waits on that Iridium's own people. */
-export function AskInline({ session, ask, card, cwd, off, far }: { session: string; ask: Ask; card?: string; cwd: string; off?: boolean; far?: { mine: boolean } }) {
-  const { busy, answer } = useAnswer(session, false, card);
+export function AskInline({ session, ask, cwd, off, far }: { session: string; ask: Ask; cwd: string; off?: boolean; far?: { mine: boolean } }) {
+  const { busy, answer } = useAnswer(session, false);
   const b = busy === ask.requestId;
-  const own = useWait(session, ask, card);
+  const own = useWait(ask);
   const wait = far ? (ask.kind !== "question" ? t("ask.waitFar") : far.mine ? undefined : t("ask.waitAsker")) : own;
   return (
     <div inert={off} role="alertdialog" aria-label={titleOf(ask)} className={cn("@container rounded-lg border border-edge p-2.5 pl-3", off && "opacity-60")}>
@@ -84,8 +81,8 @@ export function AskInline({ session, ask, card, cwd, off, far }: { session: stri
 /** An ask's message in a channel: open while its message carries the live ask (message.list's
  *  _data.ask, there only till it is answered or its turn is over), its card; else what it asked
  *  and how it went, the same past line for everyone (who answered what, or that none did). */
-export function AskLine({ session, m, cwd, off, far }: { session: string; m: { ask?: Ask; card?: string; asked?: Parameters<typeof AskDone>[0]["asked"]; answer?: Parameters<typeof AskDone>[0]["answer"]; text: string }; cwd: string; off?: boolean; far?: { mine: boolean } }) {
-  return m.ask ? <AskInline session={session} ask={m.ask} card={m.card} cwd={cwd} off={off} far={far} /> : <AskDone asked={m.asked} answer={m.answer} text={m.text} />;
+export function AskLine({ session, m, cwd, off, far }: { session: string; m: { ask?: Ask; asked?: Parameters<typeof AskDone>[0]["asked"]; answer?: Parameters<typeof AskDone>[0]["answer"]; text: string }; cwd: string; off?: boolean; far?: { mine: boolean } }) {
+  return m.ask ? <AskInline session={session} ask={m.ask} cwd={cwd} off={off} far={far} /> : <AskDone asked={m.asked} answer={m.answer} text={m.text} />;
 }
 
 /** What an answer's option says done, by its id; "" for one that is its own words (a
@@ -144,7 +141,7 @@ export function Asks({ session, asks, cwd, confirms = [] }: { session: string; a
       ))}
       {asks.map((a) => (
         <CardFrame key={a.requestId} leaving={leaving === a.requestId} label={titleOf(a)}>
-          <AskBody session={session} a={a} cwd={cwd} busy={busy === a.requestId} send={(r) => void answer(a, r)} />
+          <AskBody a={a} cwd={cwd} busy={busy === a.requestId} send={(r) => void answer(a, r)} />
         </CardFrame>
       ))}
     </div>
@@ -152,8 +149,8 @@ export function Asks({ session, asks, cwd, confirms = [] }: { session: string; a
 }
 
 /** An ask's card inside its frame, its keys, or what it waits on (useWait). */
-function AskBody({ session, a, cwd, busy, send }: { session: string; a: Ask; cwd: string; busy: boolean; send: (r: Reply) => void }) {
-  const wait = useWait(session, a);
+function AskBody({ a, cwd, busy, send }: { a: Ask; cwd: string; busy: boolean; send: (r: Reply) => void }) {
+  const wait = useWait(a);
   return a.kind === "question" ? <Question a={a} busy={busy} wait={wait} send={send} /> : <Decide a={a} cwd={cwd} busy={busy} wait={wait} send={send} />;
 }
 

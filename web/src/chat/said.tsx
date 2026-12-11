@@ -635,7 +635,9 @@ export const Assistant = memo(function Assistant({ b, session, draft, plainNicks
   // A merged forward in them: its card under them (forwardcard.tsx).
   const fw = splitForwards(b.text ?? "");
   const words = draft?.live ? b.text ?? "" : fw.words;
-  const md = fromSatori(words, ch ? (id) => nickBy(ch, id) : undefined, ch ? nickMarkdown : undefined);
+  // A command's words link every name said (as it wakes them, internal/server scriptSay): its <at>s
+  // as written names, then linkNicks; an agent's only its <at>s, links here.
+  const md = fromSatori(words, ch ? (id) => nickBy(ch, id) : undefined, ch && !plainNicks ? nickMarkdown : undefined);
   const said = draft?.live ? draftWords(md, true) : withoutFiles(withoutNameLines(md), new Set(b.files?.map((f) => f.path)), home);
   // The numbers it names, up to the newest the page has as it is drawn, its own at least (a
   // message names those before it: drawn before a newer came, it is not drawn again for it).

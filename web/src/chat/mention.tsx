@@ -171,13 +171,14 @@ function Mark({ m, size }: { m: Mention | FwdRef; size: number }) {
 
 /** A session's face, size across, as the list draws its row's (sidebar.tsx RowFace). */
 export function SessionFace({ s, list, size }: { s: Session; list: Session[]; size: number }) {
-  const group = isMulti(s) ? s.agents!.map((a) => ({ id: a.session, agent: list.find((x) => x.id === a.session)?.agent ?? a.agent ?? s.agent })) : undefined;
-  const oneRow = s.channel && s.agents?.length === 1 ? s.agents[0] : undefined;
-  const oneAgent = oneRow ? (list.find((x) => x.id === oneRow.session)?.agent ?? oneRow.agent ?? s.agent) : s.agent;
-  const logo = group ? <FaceStack members={group} size={size} /> : oneRow ? <Face id={oneRow.session} agent={oneAgent} size={size} logo={Math.round(size * 0.86)} /> : <Logo agent={s.agent} size={Math.round(size * 0.86)} />;
+  const far = isFar(s.id);
+  const faceOf = (a: NonNullable<Session["agents"]>[number]) => ({ id: a.session, agent: (far ? undefined : list.find((x) => x.id === a.session)?.agent) ?? a.agent ?? s.agent, ...(far || a.avatar ? { src: a.avatar ?? "" } : {}) });
+  const group = isMulti(s) ? s.agents!.map(faceOf) : undefined;
+  const one = s.channel && s.agents?.length === 1 ? faceOf(s.agents[0]!) : undefined;
+  const logo = group ? <FaceStack members={group} size={size} /> : one ? <Face id={one.id} agent={one.agent} src={one.src} size={size} logo={Math.round(size * 0.86)} /> : <Logo agent={s.agent} size={Math.round(size * 0.86)} />;
   return (
     <span className={cn("face-c grid shrink-0 place-items-center rounded-face", !group && "g-disc")} style={{ width: size, height: size }}>
-      <Face id={s.id} agent={oneAgent} size={size} none={logo} className="place-items-center" channel={!!s.channel} />
+      <Face id={s.id} agent={one?.agent ?? s.agent} size={size} none={logo} className="place-items-center" channel={!!s.channel} />
     </span>
   );
 }

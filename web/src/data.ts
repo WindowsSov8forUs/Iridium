@@ -204,11 +204,24 @@ export function useApps() {
     terminalsSeen = changed; // once for all the hook's users
     if (!first) void qc.invalidateQueries({ queryKey: ["apps"] });
   }, [changed, qc]);
-  const q = useQuery({ queryKey: ["apps"], staleTime: 60_000, enabled: may, ...keptQuery("apps", orNone(api.apps)) });
+  const q = useQuery({ queryKey: ["apps"], staleTime: 60_000, enabled: may, ...keptQuery("apps", orNone(() => api.apps())) });
   // This Iridium's own name and the others linked here, as kept too: places are written by them
   // (places.ts).
   knowApps(q.data);
   return q;
+}
+
+/** The apps and logins at channel id: another Iridium's channel ("<node>/<ch>") asks that node
+ *  for its public apps & logins (GET internal/apps?channel=<node>/<ch>, for its + panel). */
+export const appsAt = (id: string) => ({ queryKey: ["apps", id], staleTime: 60_000, queryFn: orNone(() => api.apps(id)) });
+
+/** The apps and logins for channel id's + panel: this Iridium's, or, for a node's channel, that
+ *  node's (appsAt). */
+export function useAppsAt(id: string) {
+  const far = isFar(id);
+  const local = useApps();
+  const remote = useQuery({ ...appsAt(id), enabled: far && manages(useMe().data) });
+  return far ? remote : local;
 }
 
 /** A computer (k_glossary "电脑"): the host, or an app that paired as one or has said its system.

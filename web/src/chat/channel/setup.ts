@@ -3,6 +3,7 @@
 // "<app>/*" all of an app's logins, "<app>/<login>" one, app what its logins' IDs begin with
 // (who.ts appPrefix: a node "<node>", its people's; a bot "<node>/<app>").
 import type { ChannelMembers } from "../../api/types.gen";
+import { isFar } from "../../node";
 import { who } from "../../who";
 
 export const EVERYONE = "*";
@@ -18,8 +19,17 @@ const appPart = (p: string) => p.slice(0, Math.max(0, p.lastIndexOf("/")));
 export const everyone = (people: string[]) => !people.length || people.includes(EVERYONE);
 
 /** A channel's people as its members say them: those that are no agent's (who.ts: a node's agent
- *  neither). */
-export const peopleOf = (m?: Pick<ChannelMembers, "members">) => (m?.members ?? []).filter((x) => !x.session && who(x).kind !== "agent").map((x) => x.member);
+ *  neither). On a far channel, far (from farPeopleOf) carries the node's raw people entries;
+ *  falling back to apps/logins when absent. */
+export const peopleOf = (m?: Partial<Pick<ChannelMembers, "channel" | "members" | "apps" | "logins">>, far?: string[]): string[] => {
+  if (far !== undefined) return far;
+  if (m?.channel && isFar(m.channel)) {
+    const apps = m.apps ?? [];
+    const whole = new Set(apps.filter((a) => a.whole).map((a) => a.id));
+    return [...apps.filter((a) => a.whole).map((a) => a.member), ...(m.logins ?? []).filter((l) => !whole.has(l.app)).map((l) => l.member)];
+  }
+  return (m?.members ?? []).filter((x) => !x.session && who(x).kind !== "agent").map((x) => x.member);
+};
 
 /** A member brought in by its own name alone (a guest: docs/api.md "身份", its name among a
  *  channel's people gives it the channel; everyone or its app's all do not). None: no such one. */

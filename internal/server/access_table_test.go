@@ -42,7 +42,7 @@ import (
 
 type accessRow struct {
 	who  string // H T B A P C: who gets past
-	body string // the body ($CH the channel, $WORK the work folder, $HOST this one's host, $KUMO the person not a guest, by its whole ID); "" {}
+	body string // the body ($CH the channel, $WORK the work folder, $HOST this one's host, $KUMO the person not a guest, by its whole ID, $BOT the app P is of, as a member); "" {}
 	// skip: the callers let past are not called (it would update Iridium, reach the network,
 	// end the test's own way in); the others are.
 	skip bool
@@ -88,13 +88,13 @@ var accessTable = map[string]accessRow{
 
 	// Channels.
 	"GET internal/channels/{id}/members":             {who: "HTBAPL"},
-	"POST internal/channels/{id}/members":            {who: "HTBAL", body: `{"agent":"claude"}`}, // a guest: a new agent in the channel's folder (TestGuestAddsAndRemovesAgent)
-	"PATCH internal/channels/{id}/members/{member}":  {who: "HTBAL", body: `{"nick":"renamed"}`}, // a guest: an agent's
-	"DELETE internal/channels/{id}/members/{member}": {who: "HTBAL"},                             // none there: a 422 of its own
-	"POST internal/channels/{id}/archived/{member}":  {who: "HTBL"},                              // none archived: a 422 of its own; an agent's ir brings none back
-	"PUT internal/channels/{id}/people":              {who: "HT", body: `{"people":["*"]}`},
-	"GET internal/link/sessions":                     {who: "L"},                                // another Iridium's own TOKEN only
-	"GET internal/channels/{id}/avatar":              {who: "HTBAPL", nf: true, agents: "BAPL"}, // an agent of A: its face
+	"POST internal/channels/{id}/members":            {who: "HTBAL", body: `{"agent":"claude"}`},    // a guest: a new agent in the channel's folder (TestGuestAddsAndRemovesAgent)
+	"PATCH internal/channels/{id}/members/{member}":  {who: "HTBAL", body: `{"nick":"renamed"}`},    // a guest: an agent's
+	"DELETE internal/channels/{id}/members/{member}": {who: "HTBAL"},                                // none there: a 422 of its own
+	"POST internal/channels/{id}/archived/{member}":  {who: "HTBL"},                                 // none archived: a 422 of its own; an agent's ir brings none back
+	"PUT internal/channels/{id}/people":              {who: "HTL", body: `{"people":["*","$BOT"]}`}, // another Iridium's person in a channel its link shares: one not a guest (rule one); A's people kept (P is among them)
+	"GET internal/link/sessions":                     {who: "L"},                                    // another Iridium's own TOKEN only
+	"GET internal/channels/{id}/avatar":              {who: "HTBAPL", nf: true, agents: "BAPL"},     // an agent of A: its face
 	"PUT internal/channels/{id}/avatar":              {who: "HTBAL"},
 	"DELETE internal/channels/{id}/avatar":           {who: "HTBAL"},
 	"GET internal/channels/{id}/reads":               {who: "HTBAPL"},
@@ -280,7 +280,7 @@ var accessTable = map[string]accessRow{
 	"POST internal/update/check":                      {who: "HT", skip: true},
 	"POST internal/update":                            {who: "HT", skip: true},
 	"GET internal/face":                               {who: "HTBAPL", nf: true},
-	"GET internal/nodes/{node}/avatar":                {who: "HT", nf: true}, // no such node: a 422 of its own
+	"GET internal/nodes/{node}/avatar":                {who: "HTL", nf: true}, // no such node: a 422 of its own; another Iridium's person too: a face of a node this one links, its + of a channel here lists it (rule one)
 	"PUT internal/face":                               {who: "HT"},
 	"DELETE internal/face":                            {who: "HT"},
 
@@ -666,7 +666,7 @@ func (w *accessWorld) body(k byte, r accessRow, t target) ([]byte, string) {
 	case 'L':
 		del = w.delL
 	}
-	s := strings.NewReplacer("$CH", t.ch, "$WORK", atHost(w.l.work), "$HOST", atRef(""), "$KUMO", w.l.s.personID(w.kumo), "$AGENT", t.agent, "$OTHER", w.otherAgent, "$DEL", del).Replace(orOf(r.body, "{}"))
+	s := strings.NewReplacer("$CH", t.ch, "$WORK", atHost(w.l.work), "$HOST", atRef(""), "$KUMO", w.l.s.personID(w.kumo), "$AGENT", t.agent, "$OTHER", w.otherAgent, "$DEL", del, "$BOT", w.l.s.appMember(w.bot.App.ID)).Replace(orOf(r.body, "{}"))
 	return []byte(s), ""
 }
 
