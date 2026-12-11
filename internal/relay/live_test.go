@@ -1,12 +1,14 @@
 package relay
 
 import (
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/kumoSleeping/iridium/internal/api"
 	"github.com/kumoSleeping/iridium/internal/channel"
+	"github.com/kumoSleeping/iridium/internal/route"
 	"github.com/kumoSleeping/iridium/internal/session"
 	"github.com/kumoSleeping/iridium/internal/store"
 )
@@ -399,5 +401,85 @@ func TestLiveTurnEndNotSaidTwice(t *testing.T) {
 	}
 	if strings.Join(said, "|") != "Waiting for it.|那" {
 		t.Errorf("its messages: %q", said)
+	}
+}
+
+// The first report after restart can itself start another task. Its inputless successor
+// must reach the same channel, whether a task snapshot or the first report arrived first.
+func TestRestartBackgroundReports(t *testing.T) {
+	for _, first := range []string{"idle snapshot", "report"} {
+		t.Run(first, func(t *testing.T) {
+			snapshot := first == "idle snapshot"
+			g := newRig(t)
+			g.channel("work", 1, "a")
+			g.channel("other", 1, "a")
+			if snapshot {
+				if _, err := g.rt.Add(route.Call{Session: "a", Channel: "other", Seq: 1, Held: true, Tasks: []string{"old-task"}}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for _, ch := range []string{"other", "work"} {
+				if _, err := g.rt.Add(route.Call{Session: "a", Channel: ch, Seq: 1}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			g.rt.Reopen()
+			state := g.ss.states["a"]
+			state.Status = api.StatusIdle
+			if snapshot {
+				state.Tasks, state.End = []api.Task{{ID: "build"}}, 10
+				// The record has already grown past the pushed state's End when it is fetched.
+				g.ss.blocks["a"] = []api.Block{
+					{At: "0.0", Kind: api.BlockKindAssistant, Text: "started the build"},
+					{At: "10.0", Kind: api.BlockKindAssistant, Text: "later words"},
+				}
+				g.r.SettleMissed()
+				g.wait("snapshot settled", func() bool { return !g.r.Answering("a") })
+				open := g.rt.Open("a")
+				if len(open) != 1 || !open[0].Held || !open[0].Spoke || open[0].Line != 10 || !slices.Equal(open[0].Tasks, []string{"build"}) {
+					t.Fatalf("restored: %+v", open)
+				}
+				state.Tasks = nil
+				g.r.SettleMissed()
+				g.wait("startup sweep settled", func() bool { return !g.r.Answering("a") })
+			}
+			// An older peer tells no background flag after the idle snapshot.
+			g.notice("a", "report", session.Notice{Kind: session.NoticeTurnStart, Background: !snapshot})
+			g.ss.mu.Lock()
+			state.Tasks = []api.Task{{ID: "verify"}}
+			g.ss.mu.Unlock()
+			g.notice("a", "report", session.Notice{Kind: session.NoticeTurnEnd, Text: "built; checking", Background: true})
+			g.wait("next task held", func() bool {
+				cs := g.rt.Open("a")
+				return len(cs) == 1 && cs[0].Held && slices.Equal(cs[0].Tasks, []string{"verify"})
+			})
+			g.ss.mu.Lock()
+			state.Tasks = nil
+			g.ss.mu.Unlock()
+			g.notice("a", "result", session.Notice{Kind: session.NoticeTurnStart, Background: true})
+			g.notice("a", "result", session.Notice{Kind: session.NoticeTurnEnd, Text: "verified"})
+			g.wait("call closed", func() bool { return len(g.rt.Open("a")) == 0 })
+			for _, ch := range []string{"work", "other"} {
+				var got, want []string
+				rows, err := g.log.List(ch, 0, -1, 20)
+				if err != nil {
+					t.Fatal(err)
+				}
+				for _, m := range rows {
+					if m.Kind == channel.KindSaid {
+						got = append(got, m.Text)
+					}
+				}
+				if ch == "work" {
+					if snapshot {
+						want = append(want, "started the build")
+					}
+					want = append(want, "built; checking", "verified")
+				}
+				if !slices.Equal(got, want) {
+					t.Errorf("%s: got %q, want %q", ch, got, want)
+				}
+			}
+		})
 	}
 }

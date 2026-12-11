@@ -176,6 +176,7 @@ type Relay struct {
 
 	// Chain: each channel's run of agents passing messages on.
 	Chain   Chains
+	startup sync.Map // sessions awaiting their first online state at the startup sweep
 	answers answers
 	goneOn  goOns
 	halts   halts

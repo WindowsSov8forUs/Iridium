@@ -83,6 +83,9 @@ func (s *Server) wireSessions() {
 // list built again as what it shows of it changes; its name, changed there, settled in the
 // channels here, the members read again; its face, changed there, drawn again.
 func (s *Server) farState(st api.SessionState) {
+	if s.relay != nil && s.far.Far(st.ID) == st.Node {
+		s.relay.ObserveState(st)
+	}
 	s.keepFarState(st)
 	// What the list shows of it (channelOf): built again as that changes, not at each state it
 	// says in a turn.

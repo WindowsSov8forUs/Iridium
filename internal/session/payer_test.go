@@ -165,3 +165,33 @@ func TestUsageWaitsForWired(t *testing.T) {
 		t.Fatalf("row %+v (asked early: %v)", u[0], early.Load())
 	}
 }
+
+// A task with no known payer still starts a reporting turn when it finishes.
+func TestBackgroundReportWithoutSource(t *testing.T) {
+	t.Parallel()
+	r := newRig(t, nil)
+	id, err := r.m.Create(t.Context(), api.NewSession{Cwd: r.cwd, Text: "build BGSTAY"}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	st := r.waitState(id, "waiting for the build", func(st *api.SessionState) bool {
+		return st.Status == api.StatusIdle && len(st.Tasks) == 1
+	})
+	start := make(chan Notice, 1)
+	r.m.Watch(func(n Notice) {
+		if n.Session == id && n.Kind == NoticeTurnStart {
+			start <- n
+		}
+	})
+	if err := r.m.StopTask(t.Context(), id, st.Tasks[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case n := <-start:
+		if n.From != "" || n.Input != "" || !n.Background {
+			t.Fatalf("report start: %+v", n)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("no reporting turn")
+	}
+}

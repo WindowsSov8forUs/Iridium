@@ -957,3 +957,64 @@ func TestLinkJoinItself(t *testing.T) {
 		t.Fatalf("at A after: %+v %v", st, err)
 	}
 }
+
+// B missed the end of A's turn. An idle state pushed from A must recover the original
+// channel before a turn reporting the task arrives, without waiting for SettleMissed.
+func TestFarStateRecoversBackgroundCall(t *testing.T) {
+	t.Parallel()
+	b, a := start(t), start(t)
+	rm := pairLink(t, a, b)
+	ch := b.create(200, "web", api.NewSession{Cwd: atHost(b.work)})
+	b.want(200, "socket", "POST", "/v1/internal/channels/"+ch+"/members", api.NewMember{Agent: api.AgentClaude, Node: rm.App, Nick: "helper"}, nil)
+	far := b.agentOf(ch)
+	// Make the record at A, leaving B's destination channel without the first reply.
+	other, sent := b.callIn("web", far, "prepare BGSTAY")
+	b.waitHeld(far, 1)
+	a.waitReply("socket", far, fmt.Sprintf("ok: #%d: prepare BGSTAY", sent.Seq))
+	st, err := a.s.m.State(far)
+	if err != nil || len(st.Tasks) != 1 {
+		t.Fatalf("source task: %+v, %v", st, err)
+	}
+	task := st.Tasks[0].ID
+	b.settled(far)
+	c := b.held(far)[0]
+	b.s.route.Drop(c)
+	c.Channel, c.Held, c.Spoke, c.Tasks, c.Line = ch, false, false, nil, 0
+	if _, err := b.s.route.Add(c); err != nil {
+		t.Fatal(err)
+	}
+	b.reopenCalls()
+	if err := rm.SetEffort(t.Context(), far, "high"); err != nil {
+		t.Fatal(err)
+	}
+	b.waitSaid("web", ch, "ok:", "prepare BGSTAY")
+	if got := b.waitHeld(far, 1); got != task {
+		t.Fatalf("held for %q, want %q", got, task)
+	}
+	notices := make(chan session.Notice, 1)
+	b.s.ss.Watch(func(n session.Notice) {
+		if n.Session == far && n.Kind == session.NoticeTurnStart {
+			select {
+			case notices <- n:
+			default:
+			}
+		}
+	})
+	b.stopTask(far, task)
+	b.waitSaid("web", ch, "report: "+task)
+	b.noCalls(far)
+	select {
+	case n := <-notices:
+		if n.Input != "" || !n.Background {
+			t.Errorf("report start over the link: %+v", n)
+		}
+	default:
+		t.Error("no report start over the link")
+	}
+	if n := b.count(ch, "prepare BGSTAY"); n != 1 {
+		t.Errorf("first reply posted %d times", n)
+	}
+	if n := b.count(other, "report: "+task); n != 0 {
+		t.Errorf("task report also reached the other channel %d times", n)
+	}
+}

@@ -63,7 +63,7 @@ func (h *Hosted) turnBegunLocked(input string, replay bool) {
 		if v := h.m.o.Store.Kept(turnKey(h.id)); v != "" && json.Unmarshal([]byte(v), &k) == nil && k.From != "" {
 			src, input = k.source, k.Input
 		}
-	case h.taskEnded != nil:
+	case h.taskEnded != nil && h.taskEnded.From != "":
 		src = *h.taskEnded // a background task ended: the turn it was started in
 	default:
 		h.selfTurn = true // an ended task may say whose yet (tasksLocked)
@@ -122,7 +122,8 @@ func (h *Hosted) tasksLocked(tasks []api.Task, replay bool) {
 	for id, src := range h.taskFrom {
 		if !seen[id] {
 			delete(h.taskFrom, id)
-			if src.From != "" {
+			// A live task's end also identifies its reporting turn when no payer is known.
+			if src.From != "" || ended == nil && !replay {
 				ended = &src
 			}
 		}
@@ -130,9 +131,11 @@ func (h *Hosted) tasksLocked(tasks []api.Task, replay bool) {
 	switch {
 	case ended == nil:
 	case h.selfTurn && h.turn != agent.Idle:
-		h.selfTurn = false
-		h.setTurnLocked(*ended, "", replay)
-	default:
+		if ended.From != "" {
+			h.selfTurn = false
+			h.setTurnLocked(*ended, "", replay)
+		}
+	case h.taskEnded == nil || ended.From != "":
 		h.taskEnded = ended
 	}
 }
