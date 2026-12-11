@@ -1,6 +1,6 @@
 // 选择文字 (kumo, 2026-12-03): on a phone a long press on a message opens its menu, and 复制 there
 // copies all of it. 选择文字 picks words of it in place: the word under the press chosen as the
-// window's own selection (the system's handles adjust it a letter at a time). In the composer's
+// window's own selection (two draggable handles adjust it a letter at a time). In the composer's
 // place, a bar: 复制 · N 行, 全选这条 (the whole message), 取消, and in the send key's place a
 // joystick (joystick.tsx) that moves the start or the end a whole line at a time, across messages,
 // the conversation scrolled with it. Copied, or a press outside what is chosen, or Esc: over.
@@ -15,7 +15,7 @@ import { useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { t } from "../i18n";
 import { toast } from "../toast";
-import { cn, MENU_ITEM, SHELL, SHELL_LINE } from "../ui";
+import { caretAt, cn, MENU_ITEM, SHELL, SHELL_LINE } from "../ui";
 import { Joystick, LAYER, paneOf, type End } from "./joystick";
 import { plainText } from "./copytext";
 import { joinParts, lineAt, mergeLines, stepLine, type Line, type Piece } from "./picktext-lib";
@@ -195,6 +195,30 @@ function slotOf(scroller: Element): HTMLElement | null {
   return null;
 }
 
+type HandlePoint = { x: number; y: number; middle: number };
+
+/** The handle layer is clipped to the visible conversation, including its floating bar. */
+function handleLayout(range: Range, scroller: HTMLElement, bar: HTMLElement | null) {
+  const box = scroller.getBoundingClientRect();
+  const pane = paneOf(scroller, bar);
+  const left = Math.max(0, box.left);
+  const right = Math.min(innerWidth, box.right);
+  const top = Math.max(0, pane.top);
+  const bottom = Math.min(innerHeight, pane.bottom);
+  const rects = [...range.getClientRects()].filter((r) => r.width > 0 && r.height > 0);
+  const point = (rect: DOMRect | undefined, end: End): HandlePoint | undefined => {
+    if (!rect) return;
+    const x = end === "start" ? rect.left : rect.right;
+    if (x < left || x > right || rect.bottom < top || rect.bottom >= bottom) return;
+    return { x, y: rect.bottom, middle: rect.top + rect.height / 2 };
+  };
+  return {
+    left, top, width: Math.max(0, right - left), height: Math.max(0, bottom - top),
+    start: point(rects[0], "start"),
+    end: point(rects.at(-1), "end"),
+  };
+}
+
 /** One picking at a time: starting another ends this. */
 let ending: (() => void) | null = null;
 /** Whether words are being picked: a message's long press and menu are not ours then. */
@@ -207,6 +231,9 @@ export function PickText({ msg, caret, at, done }: { msg: HTMLElement; caret: { 
   const range = useRef<Range | null>(null);
   const [version, setVersion] = useState(0);
   const [n, setN] = useState(0);
+  const [handles, setHandles] = useState<ReturnType<typeof handleLayout> | null>(null);
+  const drag = useRef<{ id: number; fixed: Pos; dx: number; dy: number } | null>(null);
+  const layer = useRef<HTMLDivElement>(null);
   const [scroller] = useState(() => msg.closest<HTMLElement>('[role="log"]') ?? (document.scrollingElement as HTMLElement));
   const [slot] = useState(() => slotOf(scroller));
   const doneRef = useRef(done);
@@ -220,17 +247,27 @@ export function PickText({ msg, caret, at, done }: { msg: HTMLElement; caret: { 
     r.setEnd(e.node, e.offset);
     took(r);
   };
-  // A range taken as what is picked: the joystick's arrows placed and its lines counted again,
-  // once a frame.
+  // Scroll only repositions the handles. Count lines when the selection itself changes.
   const frame = useRef(0);
-  const took = (r: Range) => {
-    range.current = r;
+  const recount = useRef(false);
+  const place = () => {
     if (frame.current) return;
     frame.current = requestAnimationFrame(() => {
       frame.current = 0;
-      setVersion((v) => v + 1);
-      if (range.current) setN(linesIn(range.current, scroller));
+      const r = range.current;
+      if (!r) return;
+      setHandles(handleLayout(r, scroller, bar.current));
+      if (recount.current) {
+        recount.current = false;
+        setVersion((v) => v + 1);
+        setN(linesIn(r, scroller));
+      }
     });
+  };
+  const took = (r: Range) => {
+    range.current = r;
+    recount.current = true;
+    place();
   };
   const whole = () => {
     const ls = linesOf(msg);
@@ -286,12 +323,18 @@ export function PickText({ msg, caret, at, done }: { msg: HTMLElement; caret: { 
       end();
     };
     const esc = (e: KeyboardEvent) => e.key === "Escape" && (e.preventDefault(), end());
+    document.addEventListener("scroll", place, true);
+    addEventListener("resize", place);
     document.addEventListener("selectionchange", changed);
     document.addEventListener("click", click, true);
     addEventListener("keydown", esc);
     return () => {
       clearTimeout(again);
       cancelAnimationFrame(frame.current);
+      frame.current = 0;
+      drag.current = null;
+      document.removeEventListener("scroll", place, true);
+      removeEventListener("resize", place);
       document.removeEventListener("selectionchange", changed);
       document.removeEventListener("click", click, true);
       removeEventListener("keydown", esc);
@@ -355,6 +398,47 @@ export function PickText({ msg, caret, at, done }: { msg: HTMLElement; caret: { 
   // Pressing a key of the bar neither takes the focus nor changes what is chosen.
   const still = (e: React.SyntheticEvent) => e.preventDefault();
 
+  const hasHandles = handles !== null;
+  useLayoutEffect(() => {
+    const el = layer.current;
+    if (!el) return;
+    // A handle has its own drag. Keep the browser from also treating it as a native selection gesture.
+    const touch = (event: TouchEvent) => { if (event.cancelable) event.preventDefault(); };
+    el.addEventListener("touchstart", touch, { passive: false });
+    return () => el.removeEventListener("touchstart", touch);
+  }, [hasHandles]);
+
+  const grab = (e: React.PointerEvent, end: End, p: HandlePoint) => {
+    const r = range.current;
+    if (!r || !layer.current || drag.current || e.button !== 0) return;
+    const fixed = end === "start" ? posAt(r.endContainer, r.endOffset, true, scroller) : posAt(r.startContainer, r.startOffset, false, scroller);
+    if (!fixed) return;
+    e.preventDefault();
+    // Keep the letter under the tip even when the finger grabbed the edge of the hit area.
+    drag.current = { id: e.pointerId, fixed, dx: p.x - e.clientX, dy: p.middle - e.clientY };
+    layer.current.setPointerCapture(e.pointerId);
+    layer.current.dataset.held = ""; // let caretAt hit the words underneath either handle
+  };
+  const move = (e: React.PointerEvent) => {
+    const d = drag.current;
+    if (!d || d.id !== e.pointerId || !scroller.contains(d.fixed.node)) return;
+    const at = caretAt(e.clientX + d.dx, e.clientY + d.dy);
+    if (!at || !scroller.contains(at.node)) return;
+    const el = at.node instanceof Element ? at.node : at.node.parentElement;
+    const message = el?.closest("[data-said]");
+    if (!message || el?.closest(SKIP)) return;
+    const p = posAt(at.node, at.offset, false, message) ?? posAt(at.node, at.offset, true, message);
+    if (!p || !counts(p.node)) return;
+    if (p.node === d.fixed.node && p.offset === d.fixed.offset) return;
+    if (before(p, d.fixed)) select(p, d.fixed);
+    else select(d.fixed, p);
+  };
+  const release = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (drag.current?.id !== e.pointerId) return;
+    drag.current = null;
+    delete e.currentTarget.dataset.held;
+  };
+
   const keys = (
     <div ref={bar} {...{ [LAYER]: "" }} onPointerDown={still} onMouseDown={still} className={cn(SHELL, SHELL_LINE, "g-fade flex items-center gap-1 p-2 select-none")}>
       <button type="button" onClick={copy} disabled={!n} data-disabled={!n || undefined} className={cn(MENU_ITEM, "w-fit font-medium tabular-nums")}>
@@ -374,8 +458,51 @@ export function PickText({ msg, caret, at, done }: { msg: HTMLElement; caret: { 
     </div>
   );
   // In the composer's place (its slot, data-pick-slot); a conversation with none, at the window's foot.
-  return createPortal(
-    slot ? keys : <div className="fixed inset-x-0 bottom-0 z-40 bg-[linear-gradient(to_bottom,transparent,var(--paper)_14px)] px-2.5 pt-4 pb-[max(14px,calc(env(safe-area-inset-bottom)+6px))] sm:px-5"><div className="chat-scope mx-auto max-w-(--chat-w)">{keys}</div></div>,
-    slot ?? document.body,
+  return (
+    <>
+      {createPortal(
+        slot ? keys : <div className="fixed inset-x-0 bottom-0 z-40 bg-[linear-gradient(to_bottom,transparent,var(--paper)_14px)] px-2.5 pt-4 pb-[max(14px,calc(env(safe-area-inset-bottom)+6px))] sm:px-5"><div className="chat-scope mx-auto max-w-(--chat-w)">{keys}</div></div>,
+        slot ?? document.body,
+      )}
+      {handles && createPortal(
+        <div
+          ref={layer}
+          {...{ [LAYER]: "" }}
+          className="group pointer-events-none fixed z-40 overflow-hidden"
+          style={{ left: handles.left, top: handles.top, width: handles.width, height: handles.height }}
+          onPointerMove={move}
+          onPointerUp={release}
+          onPointerCancel={release}
+          onLostPointerCapture={release}
+        >
+          {(["start", "end"] as const).map((end) => {
+            const p = handles[end];
+            if (!p) return null;
+            const x = p.x - handles.left;
+            const y = p.y - handles.top;
+            // Keep the touch target inside the pane at its edges. The visible tip stays on the text.
+            const left = Math.max(0, Math.min(handles.width - 36, end === "start" ? x - 36 : x));
+            const top = Math.max(0, Math.min(handles.height - 36, y));
+            return (
+              <span
+                key={end}
+                data-pick-handle={end}
+                aria-hidden="true"
+                onPointerDown={(e) => grab(e, end, p)}
+                onContextMenu={still}
+                className="pointer-events-auto absolute size-[36px] touch-none select-none group-data-held:pointer-events-none [-webkit-touch-callout:none]"
+                style={{ left, top }}
+              >
+                <span
+                  className={cn("absolute size-[12px] rounded-full bg-ink", end === "start" ? "rounded-tr-none" : "rounded-tl-none")}
+                  style={{ left: Math.max(0, Math.min(24, x - left - (end === "start" ? 12 : 0))), top: Math.min(24, y - top) }}
+                />
+              </span>
+            );
+          })}
+        </div>,
+        document.body,
+      )}
+    </>
   );
 }
