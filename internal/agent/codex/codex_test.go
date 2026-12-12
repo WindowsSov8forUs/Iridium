@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -68,7 +69,7 @@ func replay(t *testing.T, name string, o opts) *harness {
 	os.WriteFile(filepath.Join(bin, "codex"), []byte("#!/bin/sh\n"), 0o755)
 	pf := filepath.Join(bin, "prompt.md")
 	os.WriteFile(pf, []byte(prompt), 0o600)
-	if _, err := h.d.Spawn(agent.SpawnOptions{Session: "s1", Cwd: "/w", Env: []string{"PATH=" + bin}, Program: "codex", SystemPromptFile: pf, Model: o.model, Mode: o.mode, Resume: o.resume != "", AgentSession: o.resume}); err != nil {
+	if _, err := h.d.Spawn(agent.SpawnOptions{Session: "s1", Cwd: "/w", Env: []string{"PATH=" + bin, "CODEX_HOME=" + bin}, Program: "codex", SystemPromptFile: pf, Model: o.model, Mode: o.mode, Resume: o.resume != "", AgentSession: o.resume}); err != nil {
 		t.Fatal(err)
 	}
 	h.d.Attach(h.write, 1)
@@ -583,6 +584,44 @@ func TestSpawn(t *testing.T) {
 	}
 	if !reflect.DeepEqual(policyJSON("granular"), map[string]any{"granular": map[string]any{"sandbox_approval": true, "rules": true, "skill_approval": true, "request_permissions": true, "mcp_elicitations": true}}) {
 		t.Errorf("granular %v", policyJSON("granular"))
+	}
+}
+
+func TestSpawnProgram(t *testing.T) {
+	bin, home := t.TempDir(), t.TempDir()
+	exe := "codex"
+	if runtime.GOOS == "windows" {
+		exe = "codex.exe"
+	}
+	onPath := filepath.Join(bin, exe)
+	explicit := filepath.Join(t.TempDir(), exe)
+	managed := ManagedPath(home)
+	if err := os.MkdirAll(filepath.Dir(managed), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []string{onPath, managed, explicit} {
+		if err := os.WriteFile(p, nil, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	none := t.TempDir() // a PATH with no codex
+	for _, tc := range []struct{ name, home, path, program, want string }{
+		{"managed package", home, bin, "codex", managed},
+		{"managed package, none on PATH", home, none, "codex", managed},
+		{"PATH fallback", t.TempDir(), bin, "", onPath},
+		{"explicit path", home, bin, explicit, explicit},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			env := []string{"CODEX_HOME=" + tc.home, "PATH=" + tc.path}
+			spec, err := New(Options{}).Spawn(agent.SpawnOptions{Env: env, Program: tc.program})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := spec.Argv[0]; got != tc.want {
+				t.Errorf("program = %q, want %q", got, tc.want)
+			}
+		})
 	}
 }
 

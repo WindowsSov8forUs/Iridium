@@ -23,7 +23,7 @@ func TestGiveUpWhenTheThreadDoesNotOpen(t *testing.T) {
 	d := New(Options{Emit: func(e agent.Event) { mu.Lock(); events = append(events, e); mu.Unlock() }, Logf: t.Logf})
 	bin := t.TempDir()
 	os.WriteFile(filepath.Join(bin, "codex"), []byte("#!/bin/sh\n"), 0o755)
-	if _, err := d.Spawn(agent.SpawnOptions{Session: "s1", Cwd: "/w", Env: []string{"PATH=" + bin}, Program: "codex", Resume: true, AgentSession: "t1"}); err != nil {
+	if _, err := d.Spawn(agent.SpawnOptions{Session: "s1", Cwd: "/w", Env: []string{"PATH=" + bin, "CODEX_HOME=" + bin}, Program: "codex", Resume: true, AgentSession: "t1"}); err != nil {
 		t.Fatal(err)
 	}
 	d.Attach(func(line []byte) error {

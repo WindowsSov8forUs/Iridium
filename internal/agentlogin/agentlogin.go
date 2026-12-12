@@ -27,6 +27,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/kumoSleeping/iridium/internal/agent/codex"
 	"github.com/kumoSleeping/iridium/internal/api"
 )
 
@@ -86,7 +87,7 @@ func sourceOf(kind api.Agent, w Where) (source, bool) {
 			env: []string{"ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL", "ANTHROPIC_MODEL", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX"}}, true
 	case api.AgentCodex:
 		dir := w.dir("CODEX_HOME", ".codex")
-		return source{account: []field{{filepath.Join(dir, "auth.json"), codexAccount}}, stamped: []string{filepath.Join(dir, "config.toml")},
+		return source{account: []field{{filepath.Join(dir, "auth.json"), codexAccount}}, stamped: []string{filepath.Join(dir, "config.toml"), codex.ManagedPath(dir)},
 			env: []string{"OPENAI_API_KEY", "OPENAI_BASE_URL"}}, true
 	case api.AgentAgy:
 		dir := filepath.Join(w.Home, ".gemini", "antigravity-cli")
