@@ -70,6 +70,10 @@ func (s *Server) withLogin(next http.Handler) http.Handler {
 			refuse(w, http.StatusConflict, "no_such_app", "no such app (renamed or removed): ask again")
 			return
 		}
+		if s.ownAgentLogin(id.App, login) {
+			refuse(w, http.StatusForbidden, "no_permission", errOwnAgent.Reason)
+			return
+		}
 		now := time.Now()
 		l, there, err := s.st.Login(id.App, login)
 		if err != nil {

@@ -50,15 +50,32 @@ func oldAgentMember(session string) string { return "agent:" + session }
 // they are. Rows: how many each
 // "table.column" had changed. A row whose new key is taken already is replaced.
 func (s *Store) RenameApp(old, next string) (map[string]int64, error) {
-	defer s.facesChanged()
 	if old == next {
 		return nil, nil
 	}
 	if old == "" || next == "" || strings.ContainsAny(old+next, "/: ") {
 		return nil, fmt.Errorf("rename app %q to %q: not an app's ID", old, next)
 	}
+	return s.rewriteID(old, next, nil)
+}
+
+// RewriteMemberID replaces every reference to full member ID old with next in one transaction,
+// leaving channel_members.member alone (caller drops bogus member rows via leaveAll). Used by
+// upgrade 0.2.125-own-agent-logins.
+func (s *Store) RewriteMemberID(old, next string) (map[string]int64, error) {
+	if old == next {
+		return nil, nil
+	}
+	if old == "" || next == "" || strings.ContainsAny(old+next, " \"") {
+		return nil, fmt.Errorf("rewrite member %q to %q: bad ID", old, next)
+	}
+	return s.rewriteID(old, next, map[string]bool{"channel_members.member": true})
+}
+
+func (s *Store) rewriteID(old, next string, skip map[string]bool) (map[string]int64, error) {
+	defer s.facesChanged()
 	rows := map[string]int64{}
-	if err := s.Tx(func(tx *sql.Tx) error { return renameApp(tx, old, next, rows) }); err != nil {
+	if err := s.Tx(func(tx *sql.Tx) error { return renameID(tx, old, next, skip, rows) }); err != nil {
 		return nil, err
 	}
 	s.msgs.changedAll()
@@ -71,8 +88,9 @@ var notIDs = map[string]bool{"name": true, "nick": true, "text": true, "intro": 
 	"path": true, "cwd": true, "passkeys": true, "token_hash": true, "hash": true, "avatar_version": true, "version": true,
 	"record": true}
 
-// renameApp is RenameApp in tx.
-func renameApp(tx *sql.Tx, old, next string, rows map[string]int64) error {
+// renameID rewrites old to next across all ID columns, meta/profiles/avatars keys, and message
+// <at id> tags in tx, skipping any "table.column" in skip.
+func renameID(tx *sql.Tx, old, next string, skip map[string]bool, rows map[string]int64) error {
 	tables, err := strs(tx, `SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE 'channel_fts%' ORDER BY name`)
 	if err != nil {
 		return err
@@ -83,7 +101,7 @@ func renameApp(tx *sql.Tx, old, next string, rows map[string]int64) error {
 			return err
 		}
 		for _, c := range cols {
-			if notIDs[c] {
+			if notIDs[c] || skip[t+"."+c] {
 				continue
 			}
 			// Whole values and "<old>/…": where the row is there under next already (a rename
@@ -231,7 +249,7 @@ func (s *Store) nodeIDsTx(self string, rep *NodeIDsReport, dry bool) (int64, err
 		}
 	}
 	renamed := map[string]int64{}
-	if err := renameApp(tx, oldWebApp, self, renamed); err != nil {
+	if err := renameID(tx, oldWebApp, self, nil, renamed); err != nil {
 		return 0, err
 	}
 	for k, n := range renamed {
@@ -853,7 +871,7 @@ func (s *Store) RenameLeftovers() (map[string]string, error) {
 				continue
 			}
 			for n := range nodes {
-				if err := renameApp(tx, old, n, map[string]int64{}); err != nil {
+				if err := renameID(tx, old, n, nil, map[string]int64{}); err != nil {
 					return err
 				}
 				out[old] = n

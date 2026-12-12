@@ -305,7 +305,7 @@ func TestLinkRemoteFree(t *testing.T) {
 	b.wantSat(200, "agent-in:"+mine, "message.delete", map[string]any{"channel_id": node + "/" + room, "message_id": said[0].ID}, nil)
 
 	// A login of an app's (A's person whose words woke it) is that login there, not its app.
-	if as := b.s.linkLogin(caller{Identity: gate.Identity{App: node, Login: "otae", Name: "otae"}}); as.For != node+"/otae" {
+	if as := b.s.linkLogin(caller{Identity: gate.Identity{App: node, Login: "otae", Name: "otae"}}, ""); as.For != node+"/otae" {
 		t.Fatalf("for whom, of an app's login: %+v", as)
 	}
 

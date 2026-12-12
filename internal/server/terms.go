@@ -220,7 +220,7 @@ func (s *Server) nodeTermSocket(w http.ResponseWriter, r *http.Request, app, pat
 		placeError(w, errNoNode)
 		return
 	}
-	as := s.linkLogin(c)
+	as := s.linkLogin(c, app)
 	if r.URL.RawQuery != "" {
 		path += "?" + r.URL.RawQuery
 	}

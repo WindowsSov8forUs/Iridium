@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/kumoSleeping/iridium/internal/computer/join"
@@ -15,6 +16,7 @@ import (
 	"github.com/kumoSleeping/iridium/internal/discover"
 	"github.com/kumoSleeping/iridium/internal/files"
 	"github.com/kumoSleeping/iridium/internal/gate"
+	"github.com/kumoSleeping/iridium/internal/ident"
 	serverlink "github.com/kumoSleeping/iridium/internal/link"
 	"github.com/kumoSleeping/iridium/internal/place"
 	"github.com/kumoSleeping/iridium/internal/store"
@@ -74,6 +76,7 @@ var gatedUpgrades = []upgradeStep{
 	{"0.2.122-link-login-names", (*Server).upgradeLinkLoginNames},
 	{"0.2.123-at-places", (*Server).upgradeAtPlaces},
 	{"0.2.123-computer-type", (*Server).upgradeComputerType},
+	{"0.2.125-own-agent-logins", (*Server).upgradeOwnAgentLogins},
 }
 
 // upgrade runs each step of list not yet done, in order.
@@ -948,5 +951,45 @@ func (s *Server) upgradeFarCards() error {
 		}
 	}
 	s.logf("server: upgrade: of %d sessions elsewhere, %d cards, %d faces and %d memories kept here deleted", len(rows), cards, faces, memories)
+	return nil
+}
+
+// upgradeOwnAgentLogins removes "<peer>/agent:<sid>" logins where sid is a session in this
+// Iridium's local session manager: rewrites all stored references to "<self>/agent:<sid>",
+// removes bogus channel member rows, and deletes the bogus login row and avatar.
+func (s *Server) upgradeOwnAgentLogins() error {
+	ls, err := s.st.Logins()
+	if err != nil {
+		return err
+	}
+	var gone []string
+	var rewritten int64
+	for _, l := range ls {
+		if !s.ownAgentLogin(l.App, l.ID) {
+			continue
+		}
+		sid := strings.TrimPrefix(l.ID, ident.AgentPrefix)
+		bad := s.loginID(l.App, l.ID)
+		good := ident.AgentOf(s.self, sid)
+		if err := s.st.DeleteAvatar(s.loginAvatarKey(l.App, l.ID)); err != nil {
+			s.logf("server: upgrade: delete avatar %s/%s: %v", l.App, l.ID, err)
+		}
+		rows, err := s.st.RewriteMemberID(bad, good)
+		if err != nil {
+			return err
+		}
+		for _, n := range rows {
+			rewritten += n
+		}
+		if _, err := s.st.DeleteLogin(l.App, l.ID); err != nil {
+			return err
+		}
+		gone = append(gone, bad)
+	}
+	if len(gone) == 0 {
+		return nil
+	}
+	left := s.leaveAll(func(m string) bool { return slices.Contains(gone, m) })
+	s.logf("server: upgrade: %d own-agent peer logins removed, %d rows rewritten, %d channel rows dropped", len(gone), rewritten, left)
 	return nil
 }

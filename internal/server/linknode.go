@@ -326,7 +326,7 @@ func (s *Server) nodeSent(w http.ResponseWriter, r *http.Request, app, path stri
 		placeError(w, errNoNode)
 		return
 	}
-	as := s.linkLogin(c)
+	as := s.linkLogin(c, app)
 	n := s.nodeIDs(app)
 	if q := r.URL.Query(); len(q) > 0 {
 		for k, vs := range q {
@@ -723,7 +723,7 @@ func (s *Server) nodeGet(ctx context.Context, c caller, app, path string, out an
 	if err != nil {
 		return err
 	}
-	as := s.linkLogin(c)
+	as := s.linkLogin(c, app)
 	resp, err := s.linkc.Send(ctx, id, &as, req)
 	if errors.Is(err, serverlink.ErrOffline) {
 		return errOffline

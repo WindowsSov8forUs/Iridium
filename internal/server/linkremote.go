@@ -373,6 +373,26 @@ var errSharedGuest = &access.Denied{Reason: "only the host and people not guests
 // one's link.
 var errThirdHop = &access.Denied{Reason: "another Iridium's call goes no further than this one: not on to a third Iridium by this one's Link"}
 
+// errOwnAgent: another Iridium tried to enter as login "agent:<sid>" where sid is a session this
+// Iridium itself runs (withLogin).
+var errOwnAgent = &access.Denied{Reason: "this is an agent of this Iridium: it cannot come in as a login of another Iridium"}
+
+// ownAgentLogin reports whether app (another Iridium) names login "agent:<sid>" where sid is an
+// agent session in this Iridium's local session manager (s.m: hosted or discovered, not a channel
+// and never a far session).
+func (s *Server) ownAgentLogin(app, login string) bool {
+	info, ok := s.gate().Endpoint(app)
+	if !ok || !isNode(info) {
+		return false
+	}
+	sid, ok := strings.CutPrefix(login, ident.AgentPrefix)
+	if !ok || sid == "" || s.m == nil {
+		return false
+	}
+	st, err := s.m.State(sid)
+	return err == nil && !st.Channel
+}
+
 // Forward makes call method of c with body, of a channel or group of Iridium node (its name, an
 // old name or its app ID), there (satori.Forwarder): c one of this Iridium's people not guests,
 // or an agent of one's turn (manager), or of a turn of that Iridium's own person (a call from
@@ -412,7 +432,7 @@ func (s *Server) forwardTo(ctx context.Context, c caller, app, method string, bo
 	if c.session != "" && method == "message.create" {
 		body = withData(body, "seen", s.remoteRead(c.session, app, ch.ChannelID))
 	}
-	as := s.linkLogin(c)
+	as := s.linkLogin(c, app)
 	// The files of this one's it names, sent there first (linkuploads.go).
 	if method == "message.create" {
 		var err error
@@ -519,9 +539,10 @@ func newestOf(raw json.RawMessage) int64 {
 
 // linkLogin is c as one of this Iridium's logins at another (link.Login), by its ID here less
 // this node's ("<self>/"): that Iridium has it as "<self>/<login>", the same ID. An agent (its
-// session's) by "agent:<session>", its own name and face, its kind of agent beside; a person by
-// its login, name and face; each with the person its turn is for (c's identity).
-func (s *Server) linkLogin(c caller) serverlink.Login {
+// session's) by "agent:<session>", its own name and face, its kind of agent beside — except when
+// forwarding to the Iridium app that runs that session, where it goes as the person its turn is
+// for; a person by its login, name and face; each with the person its turn is for (c's identity).
+func (s *Server) linkLogin(c caller, app string) serverlink.Login {
 	full := c.ID()
 	if c.Host() && c.Login != "" {
 		full = s.personID(c.Login)
@@ -541,7 +562,14 @@ func (s *Server) linkLogin(c caller) serverlink.Login {
 			as.FaceVersion, as.Face = v, func() []byte { return img }
 		}
 	}
-	if c.session != "" {
+	// Never send a session back to the Iridium that runs it as "agent:<session>": there it acts
+	// as the person its turn is for (c.Identity, as linkAgent set it).
+	ownHost := false
+	if c.session != "" && app != "" {
+		r, ok := s.farOf(c.session)
+		ownHost = ok && r.App == app
+	}
+	if c.session != "" && !ownHost {
 		as.ID = ident.AgentPrefix + c.session
 		as.Name = s.linkAgentName(c.session)
 		as.FaceVersion, as.Face = "", nil

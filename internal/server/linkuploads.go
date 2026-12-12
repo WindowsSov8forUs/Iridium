@@ -112,7 +112,7 @@ func (s *Server) toNodeUpload(w http.ResponseWriter, r *http.Request, app, path 
 	if v := r.Header.Get("Content-Type"); v != "" {
 		req.Header.Set("Content-Type", v)
 	}
-	as := s.linkLogin(c)
+	as := s.linkLogin(c, app)
 	resp, err := s.linkc.Send(r.Context(), id, &as, req)
 	if errors.Is(err, serverlink.ErrOffline) {
 		placeError(w, errOffline)

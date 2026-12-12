@@ -1092,3 +1092,202 @@ func TestFarTurnUploadCreateHere(t *testing.T) {
 		}
 	}
 }
+
+// waitFarBack waits until B's reciprocal link to A is online and returns B's link ID for A.
+func waitFarBack(t *testing.T, r *farRig) string {
+	t.Helper()
+	for deadline := time.Now().Add(15 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		if id, ok := r.b.s.linkc.Of(r.a.s.self); ok && r.b.s.linkc.Online(id) {
+			return id
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("b never linked back to a: %+v", r.b.s.links.List())
+		}
+	}
+}
+
+// A refuses another Iridium entering as Satori-User-ID "agent:<sid>" when sid is a session in A's
+// local session manager (withLogin -> ownAgentLogin), across Satori, internal, and upload routes,
+// without creating a login row. Channels and remote/unknown sessions are not refused.
+func TestOwnAgentLoginEntryRefused(t *testing.T) {
+	t.Parallel()
+	a := start(t)
+	a.s.linkOrigin = a.base
+	r := newFarRigAt(t, a)
+	linkID := waitFarBack(t, r)
+	peerTok := r.b.s.links.Tokens()[linkID]
+	if peerTok == "" {
+		t.Fatalf("missing link token at B for %s", linkID)
+	}
+
+	var shared satori.Channel
+	r.a.wantSat(200, "web", "channel.create", map[string]any{"data": map[string]any{"name": "shared"}, "_data": map[string]any{"cwd": atHost(r.a.work)}}, &shared)
+
+	if r.a.s.ownAgentLogin(r.b.s.self, ident.AgentPrefix+shared.ID) {
+		t.Fatalf("channel %s misclassified as own agent", shared.ID)
+	}
+	if r.a.s.ownAgentLogin(r.b.s.self, ident.AgentPrefix+"peer-unknown-session") {
+		t.Fatalf("unknown session misclassified as own agent")
+	}
+
+	callAs := func(path, contentType string, body []byte) (int, string) {
+		req, err := http.NewRequest("POST", r.a.base+path, bytes.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Authorization", "Bearer "+peerTok)
+		req.Header.Set("Content-Type", contentType)
+		req.Header.Set(satori.HeaderPlatform, "iridium")
+		req.Header.Set(satori.HeaderUser, ident.AgentPrefix+r.far)
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		var raw bytes.Buffer
+		_, _ = raw.ReadFrom(resp.Body)
+		return resp.StatusCode, raw.String()
+	}
+
+	var mp bytes.Buffer
+	mw := multipart.NewWriter(&mp)
+	_ = mw.WriteField("channel_id", shared.ID)
+	fw, _ := mw.CreateFormFile("file", "note.txt")
+	_, _ = fw.Write([]byte("hi"))
+	_ = mw.Close()
+
+	for _, tc := range []struct {
+		name, path, ct string
+		body           []byte
+	}{
+		{"satori", "/v1/message.list", "application/json", []byte(`{"channel_id":"` + shared.ID + `"}`)},
+		{"internal", "/v1/internal/block.list", "application/json", []byte(`{"channel_id":"` + shared.ID + `"}`)},
+		{"upload", "/v1/upload.create", mw.FormDataContentType(), mp.Bytes()},
+	} {
+		code, raw := callAs(tc.path, tc.ct, tc.body)
+		if code != 403 || !strings.Contains(raw, errOwnAgent.Reason) {
+			t.Errorf("%s as own agent from peer: got %d %s, want 403 %q", tc.name, code, raw, errOwnAgent.Reason)
+		}
+	}
+	if _, found, err := r.a.s.st.Login(r.b.s.self, ident.AgentPrefix+r.far); err != nil || found {
+		t.Fatalf("refused entry still created login row: found=%v err=%v", found, err)
+	}
+}
+
+// When B calls A's agent S and S calls channel.list (no channel_id, forwarded to B), B's
+// RemoteChannels queries A as the turn's person (linkLogin falls back from agent:<S> when
+// forwarding to A): A's shared channel appears online, and no bogus "<B>/agent:<S>" login is
+// created at A.
+func TestOwnAgentListUsesTurnPerson(t *testing.T) {
+	t.Parallel()
+	a := start(t)
+	a.s.linkOrigin = a.base
+	r := newFarRigAt(t, a)
+	waitFarBack(t, r)
+
+	g, err := r.a.s.st.CreateWorkspace("g", r.a.work+"/g")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var shared satori.Channel
+	r.a.wantSat(200, "web", "channel.create", map[string]any{"data": map[string]any{"name": "shared"}, "_data": map[string]any{"cwd": atHost(r.a.work)}}, &shared)
+	if err := r.a.s.st.Assign(shared.ID, g, true); err != nil {
+		t.Fatal(err)
+	}
+	r.a.want(200, "socket", "PATCH", "/v1/internal/serverlinks/"+r.a.s.links.List()[0].ID, api.ServerLinkPatch{Groups: &[]int64{g}}, nil)
+
+	r.call(r.kumo)
+	defer r.done(r.kumo)
+
+	// Warm B's remote channel cache first so any failure in RemoteChannels would fall back to Offline.
+	r.b.wantSat(200, "web", "channel.list", map[string]any{}, nil)
+
+	var list satori.List[satori.Channel]
+	r.a.wantSat(200, "agent-in:"+r.far, "channel.list", map[string]any{}, &list)
+	wantID := r.a.s.self + "/" + shared.ID
+	i := slices.IndexFunc(list.Data, func(ch satori.Channel) bool { return ch.ID == wantID })
+	if i < 0 {
+		t.Fatalf("channel.list missing A's shared channel %s: %+v", wantID, list.Data)
+	}
+	if list.Data[i].Data != nil && list.Data[i].Data.Offline {
+		t.Fatalf("A's shared channel %s came back Offline (cached fallback): %+v", wantID, list.Data[i])
+	}
+	if _, found, err := r.a.s.st.Login(r.b.s.self, ident.AgentPrefix+r.far); err != nil || found {
+		t.Fatalf("bogus peer login created at A during channel.list: found=%v err=%v", found, err)
+	}
+}
+
+// Upgrade 0.2.125-own-agent-logins rewrites "<peer>/agent:<own-sid>" references back to
+// "<self>/agent:<own-sid>" via RewriteMemberID, drops bogus channel_members rows (without turning
+// them into local member rows), removes the bogus login while keeping legitimate peer logins, and
+// is idempotent.
+func TestUpgradeOwnAgentLogins(t *testing.T) {
+	t.Parallel()
+	a := start(t)
+	a.s.linkOrigin = a.base
+	r := newFarRigAt(t, a)
+	waitFarBack(t, r)
+
+	peer := r.b.s.self
+	badLogin := ident.AgentPrefix + r.far
+	bad := r.a.s.loginID(peer, badLogin)
+	good := ident.AgentOf(r.a.s.self, r.far)
+	legitLogin := ident.AgentPrefix + "peer-own-session"
+
+	if _, err := r.a.s.st.AddApprovedLogin(peer, badLogin, "helper", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.a.s.st.AddApprovedLogin(peer, legitLogin, "far-helper", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	ch := "ch-created-by-bad"
+	if err := r.a.s.st.PutChannel(store.Channel{ID: ch, Name: "room", Cwd: atHost(r.a.work), Creator: bad, NamedBy: bad}); err != nil {
+		t.Fatal(err)
+	}
+	seq, _, err := r.a.s.st.AddChannelMessage(store.ChannelMessage{Channel: ch, Author: bad, Kind: "said", Text: "hello"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.a.s.st.AddReaction(store.Reaction{Channel: ch, Seq: seq, Emoji: "👍", Member: bad, Name: "helper"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.a.s.st.PutChannelMember(store.ChannelMember{Channel: ch, Member: bad}); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := r.a.s.st.Keep(upgradePrefix+"0.2.125-own-agent-logins", ""); err != nil {
+		t.Fatal(err)
+	}
+	r.a.s.upgrade(gatedUpgrades)
+
+	if _, found, err := r.a.s.st.Login(peer, badLogin); err != nil || found {
+		t.Errorf("bogus login still present: found=%v err=%v", found, err)
+	}
+	if _, found, err := r.a.s.st.Login(peer, legitLogin); err != nil || !found {
+		t.Errorf("legitimate peer login removed: found=%v err=%v", found, err)
+	}
+	if msg, ok, err := r.a.s.st.ChannelMessage(ch, seq); err != nil || !ok || msg.Author != good {
+		t.Errorf("message author: %+v ok=%v err=%v, want %s", msg, ok, err, good)
+	}
+	if reacts, err := r.a.s.st.Reactions(ch, []int64{seq}); err != nil || len(reacts[seq]) != 1 || reacts[seq][0].Member != good {
+		t.Errorf("reactions: %+v err=%v, want member %s", reacts[seq], err, good)
+	}
+	if chs, err := r.a.s.st.Channels(); err != nil {
+		t.Fatal(err)
+	} else if idx := slices.IndexFunc(chs, func(c store.Channel) bool { return c.ID == ch }); idx < 0 || chs[idx].Creator != good || chs[idx].NamedBy != good {
+		t.Errorf("channel creator/named_by: %+v, want %s", chs, good)
+	}
+	if ms, err := r.a.s.st.ChannelMembers(ch); err != nil {
+		t.Fatal(err)
+	} else if len(ms) != 0 {
+		t.Errorf("channel_members after dropping bogus row: %+v, want empty", ms)
+	}
+
+	// Idempotent second run changes nothing.
+	if err := r.a.s.upgradeOwnAgentLogins(); err != nil {
+		t.Fatalf("second upgradeOwnAgentLogins run: %v", err)
+	}
+	if rows, err := r.a.s.st.RewriteMemberID(bad, good); err != nil || len(rows) != 0 {
+		t.Fatalf("second RewriteMemberID changed rows: %v err=%v", rows, err)
+	}
+}

@@ -120,6 +120,7 @@
 - 只走一跳（2026-12-11）：别的 Iridium 的人、它叫起的回合，经这边的 Link 去第三台一律拒，原因写明“不能经本机的 Link 去第三台”（`errThirdHop`），不和访客的拒绝（`errSharedGuest`）混在一起。别的 Iridium 叫起的回合里，agent 的 `ir` 按路径和 Satori 请求体里的 ID 判断它在哪（`idAtOf`，路径 `pathIDAt` 与 Satori `routeSatori` 共用同一解析；Satori 看 `channel_id`、`_data.channel_id` 和带节点前缀的 `guild_id`，裸 `guild_id` 照旧给叫起的那台）：`<本机>/<ID>` 去前缀后在本机处理，`<节点>/<ID>` 是这边连着的节点的留在这边处理，本机有的在本机处理，都不是才交给叫起的那台（`upload.create` 从 query 的 `channel_id` 走同一 `idAtOf` 判断，不解析 multipart；旧 `ir` 没带 query 时仍转给叫起的那台）。
 - 对方（A）：Link 上的登录（人的；agent 的算它在 B 为之干活的人）在共享的组里的频道和其中的 agent 上算非访客（`nonGuestAt`，一处判断）：Satori 的方法都能调（撤回、改同本地，`reaction.delete` 别人的、`reaction.clear`、`user.get`、`channel.delete`、`block.outline`），能撤回排队的命令；状态是全的（提问、队列、任务），`rules`、`recheck`、不问人的模式、agent 资料、命令行（`sessions/{id}/shell`、`shell/{run}`；B 那边 run 写 `<节点>/<run>`，`nodeForward`，在 `sessionGuard` 里转，处理函数不分远近）和终端都照本地非访客的规则。共享之外照旧看不到。入口不再有 Link 专有的方法名单、只改删自己的话、只删自己的表情：改话只改自己的，同本地（`amend`）。
 - 对方 agent 说的话叫起的回合算它在 B 为之干活的人（`_data.for`，`<B>/<人>`），不算 agent 的登录；`linkLogin` 的 `for` 对应用的登录写 `<应用>/<登录>`，不并成应用。
+- 一个会话的 Agent 身份只能是 `<跑它的节点>/agent:<会话>`：入口（`withLogin`）拒绝另一台 Iridium 以本机 `s.m` 自己跑的会话的 `agent:<会话>` 登录进来且不建登录（403 `errOwnAgent`）；发出方（`linkLogin`）转发到跑该会话的那台节点时不再用 `agent:<会话>`，改以回合替跑的人转过去；升级步骤 `0.2.125-own-agent-logins` 将全库残留的此类 ID 改回 `<本机>/agent:<会话>` 并删除登录。
 - 还留着：加 agent 只能是对方这台的新 agent、在频道的文件夹（`guestMember`），或者对方的 agent 把它自己加进来（见“加入”）；新频道的目录在共享组的目录下：这是共享的边界，不是访客的限制。
 
 ### 边写边显示（kumo，2026-12-08：远端和本地一样）

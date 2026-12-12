@@ -315,7 +315,7 @@ func TestLinkRemoteChannels(t *testing.T) {
 	}
 	// One of B's pages' logins by its own name at A, not its app's (ir_web): a caller of Satori
 	// with no name of its login's.
-	if as := b.s.linkLogin(b.s.callerAs(satori.Caller{App: b.s.self, AppName: b.s.self, Login: me.Login})); as.Name != me.Name || as.ID != me.Login {
+	if as := b.s.linkLogin(b.s.callerAs(satori.Caller{App: b.s.self, AppName: b.s.self, Login: me.Login}), ""); as.Name != me.Name || as.ID != me.Login {
 		t.Fatalf("B's person as a login of B: %+v, want %q", as, me.Name)
 	}
 	if u := author(b, here, "Ren from B"); u.ID != ident.AgentOf(b.s.self, agent2) || u.XData != nil && u.XData.Node != "" {
