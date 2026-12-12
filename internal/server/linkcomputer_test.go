@@ -2,9 +2,11 @@ package server
 
 import (
 	"bytes"
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"image"
 	"image/png"
 	"net/http"
@@ -880,5 +882,114 @@ func TestFarTurnJoinsSharedChannel(t *testing.T) {
 	}
 	if r.a.s.ch.In(apart, r.far) {
 		t.Errorf("joined unshared channel %s", apart)
+	}
+}
+
+// In a turn another Iridium (B) called, A's own agent calls Satori methods against channels and
+// shared folder groups at A (bare id or "<A>/<id>"): served at A as this agent itself (idAtOf),
+// never bounced through B as a link login, while B's channels still go to B (toCaller).
+func TestFarTurnSatoriHere(t *testing.T) {
+	t.Parallel()
+	r := newFarRigAt(t, startWith(t, withStartedDiscover(t)))
+	for _, sub := range []string{"g", "apart"} {
+		if err := os.MkdirAll(filepath.Join(r.a.work, sub), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	g, err := r.a.s.st.CreateWorkspace("g", filepath.Join(r.a.work, "g"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	gApart, err := r.a.s.st.CreateWorkspace("apart", filepath.Join(r.a.work, "apart"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	room := func(name string) string {
+		var made satori.Channel
+		r.a.wantSat(200, "web", "channel.create", map[string]any{"data": map[string]any{"name": name}, "_data": map[string]any{"cwd": atHost(r.a.work)}}, &made)
+		return made.ID
+	}
+	shared, unjoined := room("shared"), room("unjoined")
+	if err := r.a.s.st.Assign(shared, g, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.a.s.st.Assign(unjoined, g, true); err != nil {
+		t.Fatal(err)
+	}
+	r.a.want(200, "socket", "PATCH", "/v1/internal/serverlinks/"+r.a.s.links.List()[0].ID, api.ServerLinkPatch{Groups: &[]int64{g}}, nil)
+
+	r.call(r.kumo)
+	defer r.done(r.kumo)
+	as := "agent-in:" + r.far
+	r.a.want(200, as, "POST", "/v1/internal/channels/"+shared+"/members", api.NewMember{Session: r.far}, nil)
+
+	// Not a member of a shared channel here: inChannel still refuses speaking.
+	r.a.wantSat(403, as, "message.create", map[string]any{"channel_id": unjoined, "content": "not in"}, nil)
+
+	// Bare and "<A>/<id>" on A's joined channel: served here as <A>/agent:<session>.
+	wantAuthor := ident.AgentOf(r.a.s.self, r.far)
+	for _, tc := range []struct {
+		id   string
+		text string
+	}{
+		{shared, "bare local words"},
+		{r.a.s.self + "/" + shared, "prefixed local words"},
+	} {
+		r.a.wantSat(200, as, "message.create", map[string]any{"channel_id": tc.id, "content": tc.text}, nil)
+	}
+	var list struct {
+		Data []satori.Message `json:"data"`
+	}
+	r.a.wantSat(200, as, "message.list", map[string]any{"channel_id": r.a.s.self + "/" + shared}, &list)
+	for _, wantText := range []string{"bare local words", "prefixed local words"} {
+		i := slices.IndexFunc(list.Data, func(m satori.Message) bool { return strings.Contains(m.Content, wantText) })
+		if i < 0 || list.Data[i].User == nil || list.Data[i].User.ID != wantAuthor {
+			t.Fatalf("message %q in A's shared channel: %+v, want author %s", wantText, list.Data, wantAuthor)
+		}
+	}
+
+	// B's channel still goes to B.
+	r.a.wantSat(200, as, "message.create", map[string]any{"channel_id": r.ch, "content": "still to B"}, nil)
+	r.b.waitSaid("web", r.ch, "still to B")
+
+	// channel.create into "<A>/<shared group>" runs here: created by this agent and it is in it.
+	var made satori.Channel
+	r.a.wantSat(200, as, "channel.create", map[string]any{"guild_id": fmt.Sprintf("%s/%d", r.a.s.self, g), "data": map[string]any{"name": "made-here"}}, &made)
+	ch, ok := r.a.s.ch.Channel(made.ID)
+	if !ok || ch.Creator != r.a.s.loginID(r.b.s.self, r.kumo) {
+		t.Fatalf("created channel: ok=%v ch=%+v, want creator %s", ok, ch, r.a.s.loginID(r.b.s.self, r.kumo))
+	}
+	if !r.a.s.ch.In(made.ID, r.far) {
+		t.Fatalf("creator agent %s not in created channel %s", r.far, made.ID)
+	}
+	// Unshared group is hidden and refused (guildSeen -> no_such_guild).
+	var ge api.Error
+	r.a.wantSat(422, as, "channel.create", map[string]any{"guild_id": fmt.Sprintf("%s/%d", r.a.s.self, gApart), "data": map[string]any{"name": "denied"}}, &ge)
+	if ge.Code != "no_such_guild" {
+		t.Fatalf("unshared group channel.create: %+v, want no_such_guild", ge)
+	}
+
+	// Starting an agent in a shared channel may use bypassPermissions; in an unshared channel,
+	// guestMode still applies (nonGuestAt(c, req.JoinTo), never a link-wide bypass).
+	r.a.want(200, as, "POST", "/v1/internal/channels/"+shared+"/members", api.NewMember{Agent: api.AgentClaude, Mode: "bypassPermissions"}, nil)
+	priv := room("private")
+	o, ok := r.a.s.actsAs(r.far)
+	if !ok {
+		t.Fatalf("no turn origin for %s", r.far)
+	}
+	turnAgent := caller{Identity: o, agent: true, session: r.far}
+	if _, err := r.a.s.create(context.Background(), turnAgent, api.NewSession{Agent: api.AgentClaude, Cwd: atHost(r.a.work), Mode: "bypassPermissions", ForChannel: true, JoinTo: priv}); !errors.Is(err, errBypassMode) {
+		t.Fatalf("bypassPermissions in unshared channel: err=%v, want errBypassMode", err)
+	}
+
+	// No extra B agent: login appeared at A.
+	logins, err := r.a.s.st.Logins()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, l := range logins {
+		if l.App == r.b.s.self && strings.HasPrefix(l.ID, ident.AgentPrefix) {
+			t.Fatalf("unexpected B agent login at A: %+v", l)
+		}
 	}
 }

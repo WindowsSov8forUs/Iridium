@@ -57,6 +57,15 @@ func (s *Server) isLinkCaller(c caller) bool {
 	return ok
 }
 
+// turnLink is the link of c's person and that person as a caller (for an agent's ir, the login
+// its turn is for; nonGuestAt, guestChannel, guildSeen). linkOf itself excludes agents so Post
+// and inChannel still treat a local agent as one here.
+func (s *Server) turnLink(c caller) (serverlink.Link, caller, bool) {
+	p := caller{Identity: c.Identity}
+	l, ok := s.linkOf(p)
+	return l, p, ok
+}
+
 // Another Iridium's logins, its people's and its agents' (an agent's words a turn of the person
 // it works for there), call every Satori method and read every record one of this one's people
 // not a guest does, within what the link shares (nonGuestAt; docs/link.md "Link 互信"); that

@@ -638,7 +638,7 @@ func (s *Server) create(ctx context.Context, c caller, req api.NewSession) (stri
 		return "", err
 	}
 	// An agent a guest starts: in a mode that asks (guestMode).
-	if guest && req.ForChannel && !s.isLinkCaller(c) {
+	if req.ForChannel && !s.nonGuestAt(c, req.JoinTo) {
 		mode, err := guestMode(req.Agent, req.Mode)
 		if err != nil {
 			return "", err

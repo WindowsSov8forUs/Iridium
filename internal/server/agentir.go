@@ -12,6 +12,7 @@ import (
 	"sync"
 
 	"github.com/kumoSleeping/iridium/internal/gate"
+	"github.com/kumoSleeping/iridium/internal/satori"
 	"github.com/kumoSleeping/iridium/internal/session"
 	"github.com/kumoSleeping/iridium/internal/sessions"
 )
@@ -158,23 +159,89 @@ const (
 	idCaller             // neither: the calling Iridium's, whose ids its prompt gave (toCaller)
 )
 
+// idAtOf is where id (from a URL path or a Satori request body) lives: this Iridium (stripping
+// any "<this node>/" prefix), another Iridium linked here (remoteID), or the Iridium that called
+// the turn (idCaller). here reports whether a bare id exists on this Iridium (nil when bare ids
+// are not unique across nodes, e.g. guild_id). The one parse shared by pathIDAt and routeSatori.
+func (s *Server) idAtOf(id string, here func(id string) bool) (idAt, string) {
+	if id == "" {
+		return idHere, ""
+	}
+	if !strings.HasPrefix(id, satori.FolderPrefix) {
+		if node, rest, ok := strings.Cut(id, "/"); ok && node != "" && rest != "" && s.isSelf(node) {
+			return idHere, rest
+		}
+	}
+	if _, _, node := s.remoteID(id); node {
+		return idNode, id
+	}
+	if here != nil && here(id) {
+		return idHere, id
+	}
+	return idCaller, id
+}
+
 // pathIDAt is where the id in r's path after prefix is: its first segment as escaped, unescaped
-// ("<node>%2F<id>" whole), of a node linked here, else here where here has it, else the caller's.
-// The one parse of every route an agent's ir sends on by an id (callerChannel, callerSession,
-// farRoute's terminals).
+// ("<node>%2F<id>" whole), resolved by idAtOf.
 func (s *Server) pathIDAt(r *http.Request, prefix string, here func(id string) bool) idAt {
 	rest, ok := strings.CutPrefix(r.URL.EscapedPath(), prefix)
 	seg, _, _ := strings.Cut(rest, "/")
 	id, err := url.PathUnescape(seg)
-	switch {
-	case !ok || err != nil || id == "":
-		return idHere
-	case func() bool { _, _, node := s.remoteID(id); return node }():
-		return idNode
-	case here(id):
+	if !ok || err != nil || id == "" {
 		return idHere
 	}
-	return idCaller
+	at, _ := s.idAtOf(id, here)
+	return at
+}
+
+// routeSatori routes a Satori call in a turn another Iridium called, and when kept here strips
+// any "<this node>/" prefix from r's JSON body so the local Satori handler serves it here.
+// Returns true when the call goes to the calling Iridium (toCaller): when it names no id here or
+// at a node linked here (idAtOf: channel_id, _data.channel_id, and a node-prefixed guild_id; bare
+// guild_id goes to the caller).
+func (s *Server) routeSatori(r *http.Request) (toCaller bool) {
+	if s.calledAt(callerOf(r)) == "" {
+		return false
+	}
+	if r.Method != http.MethodPost || r.URL.Path == "/v1/upload.create" {
+		return true
+	}
+	var m map[string]json.RawMessage
+	if !peekJSON(r, &m) || m == nil {
+		return true
+	}
+	stay, changed := false, false
+	check := func(obj map[string]json.RawMessage, key string, here func(string) bool) {
+		var id string
+		if json.Unmarshal(obj[key], &id) != nil || id == "" {
+			return
+		}
+		at, local := s.idAtOf(id, here)
+		if at != idCaller {
+			stay = true
+		}
+		if local != id {
+			obj[key], _ = json.Marshal(local)
+			changed = true
+		}
+	}
+	check(m, "channel_id", s.isHere)
+	check(m, "guild_id", nil)
+	var d map[string]json.RawMessage
+	if raw, has := m["_data"]; has && json.Unmarshal(raw, &d) == nil && d != nil {
+		before := changed
+		check(d, "channel_id", s.isHere)
+		if changed != before {
+			m["_data"], _ = json.Marshal(d)
+		}
+	}
+	if !stay {
+		return true
+	}
+	if changed {
+		setJSON(r, m)
+	}
+	return false
 }
 
 // linkAgent is the caller of a request another Iridium (A) sent on for the agent of session id,

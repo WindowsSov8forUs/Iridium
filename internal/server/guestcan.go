@@ -155,8 +155,7 @@ func (s *Server) nonGuestAt(c caller, id string) bool {
 	if s.nonGuest(c) {
 		return true
 	}
-	p := caller{Identity: c.Identity}
-	l, ok := s.linkOf(p)
+	l, p, ok := s.turnLink(c)
 	if !ok || s.ch == nil || id == "" {
 		return false
 	}
@@ -308,9 +307,10 @@ func (s *Server) nonGuestsIn(ch string) bool {
 // Another Iridium's (isLinkCaller): in a group its link shares, in its folder, as one not a
 // guest within it: who speaks there as it says, its agents in a mode it picks (create).
 func (s *Server) guestChannel(c caller, req *api.NewSession) error {
+	l, _, linked := s.turnLink(c)
 	// Another Iridium's: in a folder group its link shares.
 	given := func(g int64) bool {
-		if l, ok := s.linkOf(c); ok {
+		if linked {
 			return l.Shares(g)
 		}
 		return c.Web() && slices.Contains(s.loginAccessOf(c.Login).guilds, g)
@@ -333,7 +333,7 @@ func (s *Server) guestChannel(c caller, req *api.NewSession) error {
 		req.Computer, req.Cwd = gate.HostID, gp.Path
 	}
 	if req.Members != nil {
-		if len(req.Members.People) > 0 && !s.isLinkCaller(c) {
+		if len(req.Members.People) > 0 && !linked {
 			return &access.Denied{Reason: "a guest does not set who speaks in a channel"}
 		}
 		for _, a := range req.Members.Agents {

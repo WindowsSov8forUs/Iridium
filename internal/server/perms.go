@@ -307,7 +307,7 @@ func (s *Server) guildSeen(c caller, w api.Workspace) bool {
 	if w.Node != "" {
 		return s.manager(c)
 	}
-	if l, ok := s.linkOf(c); ok {
+	if l, _, ok := s.turnLink(c); ok {
 		return l.Shares(w.ID)
 	}
 	if s.nonGuest(c) {

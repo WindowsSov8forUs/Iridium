@@ -81,8 +81,9 @@ func (s *Server) withSatori(next http.Handler) http.Handler {
 			return
 		}
 		if s.sat != nil && (r.URL.Path == "/v1" || strings.HasPrefix(r.URL.Path, "/v1/")) {
-			// An agent's ir in a turn another Iridium called: answered there (agentir.go).
-			if s.toCaller(w, r) {
+			// An agent's ir in a turn another Iridium called: answered there unless it names an id here
+			// or at a node linked here (agentir.go).
+			if s.routeSatori(r) && s.toCaller(w, r) {
 				return
 			}
 			// Another Iridium's login: the methods it may call, whom it calls for (linkremote.go).
