@@ -127,13 +127,14 @@ func (s *Server) notInChannel(c caller, ch string) error {
 	return &access.Denied{Reason: why + "; a person of the channel adds it"}
 }
 
-// joinsAny: c is an agent's ir whose turn is a non-guest's (the host's, a login of this node not a
-// guest: what an agent's ir may is its turn's, origin.go), and ch a channel it sees. Such an
-// agent joins it by itself, brings others in, renames and archives it without being in it
-// (kumo, 2026-12-06); it speaks there only once in (inChannel). A guest's agent, an app's,
-// another Iridium's: only where it is a member.
+// joinsAny: c is an agent's ir whose turn is a non-guest's at ch (nonGuestAt: the host's, a login
+// of this node not a guest, or another Iridium's in a channel its link shares; what an agent's ir
+// may is its turn's, origin.go), and ch a channel it sees. Such an agent joins it by itself, brings
+// others in, renames and archives it without being in it (kumo, 2026-12-06); it speaks there only
+// once in (inChannel). A guest's agent, an app's, or outside what a link shares: only where it is
+// a member.
 func (s *Server) joinsAny(c caller, ch string) bool {
-	if cmp.Or(c.session, c.Session) == "" || c.script != "" || s.ch == nil || !s.nonGuest(c) {
+	if cmp.Or(c.session, c.Session) == "" || c.script != "" || s.ch == nil || !s.nonGuestAt(c, ch) {
 		return false
 	}
 	if _, is := s.ch.Channel(ch); !is {

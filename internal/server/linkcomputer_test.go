@@ -846,3 +846,39 @@ func TestFarTurnAcrossRestart(t *testing.T) {
 		t.Fatalf("the turn over, ir sh box at B: %d %s", code, raw)
 	}
 }
+
+// In a turn another Iridium (B) called, A's own agent joins a channel at A in a folder group A's
+// link shares with B (joinsAny via nonGuestAt), as an agent of a non-guest turn here does; a
+// channel outside the shared groups stays refused.
+func TestFarTurnJoinsSharedChannel(t *testing.T) {
+	t.Parallel()
+	r := newFarRig(t)
+	g, err := r.a.s.st.CreateWorkspace("g", r.a.work+"/g")
+	if err != nil {
+		t.Fatal(err)
+	}
+	room := func(name string) string {
+		var made satori.Channel
+		r.a.wantSat(200, "web", "channel.create", map[string]any{"data": map[string]any{"name": name}, "_data": map[string]any{"cwd": atHost(r.a.work)}}, &made)
+		return made.ID
+	}
+	shared, apart := room("shared"), room("apart")
+	if err := r.a.s.st.Assign(shared, g, true); err != nil {
+		t.Fatal(err)
+	}
+	r.a.want(200, "socket", "PATCH", "/v1/internal/serverlinks/"+r.a.s.links.List()[0].ID, api.ServerLinkPatch{Groups: &[]int64{g}}, nil)
+
+	r.call(r.kumo)
+	defer r.done(r.kumo)
+	if code, raw := r.ir("POST", "/v1/internal/channels/"+shared+"/members", api.NewMember{Session: r.far}); code != 200 {
+		t.Errorf("join shared channel: %d %s", code, raw)
+	} else if !r.a.s.ch.In(shared, r.far) {
+		t.Errorf("not a member of shared channel %s after 200", shared)
+	}
+	if code, raw := r.ir("POST", "/v1/internal/channels/"+apart+"/members", api.NewMember{Session: r.far}); code != 422 || !strings.Contains(raw, "no_such_session") {
+		t.Errorf("join unshared channel: got %d %s, want 422 no_such_session", code, raw)
+	}
+	if r.a.s.ch.In(apart, r.far) {
+		t.Errorf("joined unshared channel %s", apart)
+	}
+}
