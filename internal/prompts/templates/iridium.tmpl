@@ -15,7 +15,7 @@ here, marked as reference (kumo, 2026-12-09: Codex said the routes back in the c
 {{- end}}
 
 {{- /* The reasons of a change a person made. */ -}}
-{{define "changed-name"}}{{if .}}a person named you {{.}}{{else}}a person took your name; you have none{{end}}{{end}}
+{{define "changed-name"}}{{if .}}a person named you {{.}}{{else}}your name was cleared{{end}}{{end}}
 {{define "changed-color"}}{{if .}}a person coloured you {{.}}{{else}}a person took your colour; you have none{{end}}{{end}}
 {{define "changed-model"}}your model is now {{.}}{{end}}
 {{define "changed-mode"}}your permission mode is now {{.}}{{end}}
@@ -25,8 +25,7 @@ here, marked as reference (kumo, 2026-12-09: Codex said the routes back in the c
 {{- /* A name, a colour or both to choose. Data: assemble.Todo. */ -}}
 {{define "todo-name" -}}
 <todo>choose your {{if and .Name .Color}}name and colour{{else if .Name}}name{{else}}colour{{end}}: ir api PATCH internal/self{{if .Name}} name=<name>{{end}}{{if .Color}} color=<colour>{{end}}
-({{if .Name}}a name as anime characters have: an everyday given name, or a thing whose meaning fits; short, easy to call{{if .Avoid}}; to keep names apart, not beginning with {{join .Avoid ", "}}{{end}}{{if .Color}}; colour {{end}}{{end}}
-{{- if .Color}}one of {{if .Free}}{{join .Free ", "}}{{else}}red, orange, yellow, green, blue, purple{{end}}{{end}})</todo>
+{{if .Name}}Choose a short name like an anime character’s, either a given name or a word that suits you.{{if .Taken}} Avoid names already in use here ({{body (join .Taken ", ")}}).{{end}}{{if .Suggestions}} Available names include {{join .Suggestions ", "}}.{{end}}{{if .Color}} {{end}}{{end}}{{if .Color}}Choose one of {{if .Free}}{{join .Free ", "}}{{else}}red, orange, yellow, green, blue, purple{{end}}.{{end}}</todo>
 {{- end}}
 
 {{- /* The computers the person a turn is for may use (assemble.ComputersLine). */ -}}
@@ -43,10 +42,6 @@ A person stored a credential: {{.Name}} ({{.Glimpse}}){{.Note}}. Write {{.Placeh
 {{- end}}
 {{define "event-silent" -}}
 {{.Nick}}, which you started, was called in channel {{.Channel}} for #{{.Seq}}; its turn ended and it said nothing there.
-{{- end}}
-{{define "event-name-taken" -}}
-In channel {{.Channel}}, {{.Other}} already goes by {{.Name}}; there you are {{.Nick}}.
-To go by another name there: ir api PATCH internal/channels/{{.ID}}/members/self nick=<name>
 {{- end}}
 {{define "event-plain-at" -}}
 Your reply in channel {{.Channel}} wrote {{.Names}} as plain text, which calls no one; mention with <at name="…"/>.

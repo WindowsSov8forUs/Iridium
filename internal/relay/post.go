@@ -69,20 +69,17 @@ func (r *Relay) Post(ctx context.Context, p Post) (api.SendReply, error) {
 	}
 	u := p.User
 	unseen := ""
-	var given int64 // how far the agent that speaks has been given the channel, once this is sent
+	var given int64 // how far the sender has been given the channel
 	text, words := p.Text, p.Given
+	if strings.Contains(text, "<at") {
+		t := r.tableOfCh(ch)
+		if err := t.checkAts(text, sender != ""); err != nil {
+			return api.SendReply{}, err
+		}
+		text, words = satori.WithIDs(text, t.rows), satori.WithIDs(words, t.rows)
+	}
 	if sender != "" {
 		u = satori.User{ID: ident.AgentOf(r.st.Node(), sender)}
-		// Whom it mentions are members of the channel (docs/inputs.md "@"): an <at> of no one is
-		// refused, the names there are listed; the names it wrote kept as their ids.
-		t := r.tableOfCh(ch)
-		if bad := unknownAts(text, t); len(bad) > 0 {
-			return api.SendReply{}, fmt.Errorf("%w: %s names no member of the channel; its members: %s", ErrNoMention, strings.Join(bad, " "), strings.Join(t.names(), ", "))
-		}
-		if name, ids := t.ambiguous(text); len(ids) > 0 {
-			return api.SendReply{}, fmt.Errorf("%w: <at name=%q/> names %d members of the channel: %s", ErrNoMention, name, len(ids), strings.Join(ids, ", "))
-		}
-		text, words = idsOf(text, t), idsOf(words, t)
 		_, by := r.Agents(ch)
 		me := by[sender]
 		// What it has not seen is given to it now (docs/inputs.md, timing 4): with the refusal,
@@ -226,7 +223,21 @@ func (r *Relay) Post(ctx context.Context, p Post) (api.SendReply, error) {
 // Several agents named, or words before the command: no command.
 func (r *Relay) Command(ch, text string, person bool) (to, cmd string, ok bool) {
 	list, _ := r.Agents(ch)
-	text = strings.TrimSpace(satori.AtWords(text, nil))
+	text = strings.TrimSpace(text)
+	if strings.HasPrefix(text, "<at ") {
+		// Resolve the address before reading the command, so a duplicate
+		// display name cannot redirect a command intended for another node.
+		members := r.tableOfCh(ch).rows
+		text = satori.MapAts(text, func(e satori.Element) string {
+			if id := e.Attr("id"); id != "" {
+				return "@" + id
+			}
+			if found := e.Targets(members); len(found) == 1 {
+				return "@" + found[0].ID
+			}
+			return satori.String([]satori.Element{e})
+		})
+	}
 	agents := r.log.Agents(ch)
 	switch {
 	case strings.HasPrefix(text, "/"):

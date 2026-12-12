@@ -27,7 +27,6 @@ import (
 	"github.com/kumoSleeping/iridium/internal/access"
 	"github.com/kumoSleeping/iridium/internal/api"
 	"github.com/kumoSleeping/iridium/internal/channel"
-	"github.com/kumoSleeping/iridium/internal/deliver"
 	"github.com/kumoSleeping/iridium/internal/folder"
 	"github.com/kumoSleeping/iridium/internal/gate"
 	"github.com/kumoSleeping/iridium/internal/place"
@@ -388,23 +387,17 @@ func (s *Server) who(ctx context.Context, c caller, name string) (session string
 	if id, ok := s.sessionOf(name); ok {
 		name = id
 	} else {
-		// An agent by its name: one alone (two may have one name).
-		names, _ := s.st.AgentNames()
-		var by []string
-		for id, n := range names {
-			if strings.EqualFold(n, name) {
-				by = append(by, id)
-			}
+		// An archived session may still have the same name. It is addressed by ID.
+		names, err := s.st.ActiveNames()
+		if err != nil {
+			return "", "", err
 		}
-		if len(by) > 1 {
-			slices.Sort(by)
-			for i, id := range by {
-				by[i] = ident.AgentOf(s.self, id)
+		for _, n := range names {
+			if n.Channel == "" && strings.EqualFold(n.Name, name) {
+				if id, ok := s.sessionOf(n.Member); ok {
+					return id, "", nil
+				}
 			}
-			return "", "", fmt.Errorf("%w: %d agents go by %q: %s; name one by its id", errNoSession, len(by), name, strings.Join(by, ", "))
-		}
-		if len(by) == 1 {
-			return by[0], "", nil
 		}
 		if info, ok := s.gate().Find(name); ok {
 			return "", s.cardID(info), nil
@@ -490,8 +483,8 @@ func (s *Server) patchAgent(ctx context.Context, c caller, id, in string, p api.
 			return err
 		}
 	}
-	if err := s.colorAgent(ctx, c, id, p.Color); err != nil {
-		return err
+	if p.Color != nil && *p.Color != "" && !slices.Contains(api.Colors, *p.Color) {
+		return errColor
 	}
 	var what []string
 	// Its own name (docs/channels.md "称呼").
@@ -505,9 +498,6 @@ func (s *Server) patchAgent(ctx context.Context, c caller, id, in string, p api.
 	// it), its persona and its face, as the one who asks has given them.
 	var patch sessions.AgentPatch
 	if name != nil && *name != was {
-		if *name != "" && !deliver.ValidNick(*name) {
-			return channel.ErrNick
-		}
 		patch.Name = name
 		what = append(what, "nick")
 	}
@@ -536,8 +526,15 @@ func (s *Server) patchAgent(ctx context.Context, c caller, id, in string, p api.
 	}
 	if patch.Name != nil || patch.Persona != nil || patch.Avatar != nil {
 		if err := s.ss.PatchAgent(ctx, id, patch); err != nil {
+			if c.byAgent() && errors.Is(err, channel.ErrNickTaken) {
+				free := channel.PickNames(s.ch.TakenNames(), 6)
+				return fmt.Errorf("%w. Choose another with ir api PATCH internal/self name=<name>. Suggestions: %s", err, strings.Join(free, ", "))
+			}
 			return err
 		}
+	}
+	if err := s.colorAgent(ctx, c, id, p.Color); err != nil {
+		return err
 	}
 	if len(what) == 0 {
 		return nil
@@ -579,9 +576,6 @@ var errColor = fmt.Errorf("%w: color: red, orange, yellow, green, blue, purple, 
 func (s *Server) colorAgent(ctx context.Context, c caller, id string, color *api.Color) error {
 	if color == nil {
 		return nil
-	}
-	if *color != "" && !slices.Contains(api.Colors, *color) {
-		return errColor
 	}
 	if st, err := s.ss.State(id); err == nil && st.Color == *color {
 		return nil

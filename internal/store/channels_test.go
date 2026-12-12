@@ -106,3 +106,54 @@ func TestUnreadMine(t *testing.T) {
 		t.Errorf("another spoke since: %+v", u)
 	}
 }
+
+// Upgrading releases only duplicated active names and generated nicknames. Archived
+// agents can keep their names until they are restored.
+func TestUpgradeActiveNames(t *testing.T) {
+	s, _ := open(t)
+	for _, id := range []string{"recent", "old", "login"} {
+		if _, err := s.Show("claude", id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := s.Hide("claude", "archived", 0, 0); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.Exec(`INSERT INTO agent_names (session, name) VALUES
+        ('old','Rin'),('recent','rin'),('archived','Rin'),('login','Mio')`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.Exec(`INSERT INTO logins (app,id,name,created_at) VALUES
+        (?1,'human','mio',1), (?1,'agent:old','Rin',1), ('east','guest','Rin',1)`, s.Node()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.Exec(`INSERT INTO channel_members (channel,member,nick,nick_given,joined_at) VALUES
+        ('c',?1,'Rin-2',1,1), ('c',?2,'Kai-2',0,1), ('d',?1,'KAI-2',0,1)`, ident.AgentOf(s.Node(), "old"), ident.AgentOf(s.Node(), "recent")); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.UpgradeActiveNames(func(id string) int64 {
+		return map[string]int64{"old": 10, "recent": 20, "archived": 30}[id]
+	}); err != nil {
+		t.Fatal(err)
+	}
+	names, err := s.AgentNames()
+	if err != nil || len(names) != 2 || names["recent"] != "rin" || names["archived"] != "Rin" {
+		t.Fatalf("names: %v, %v", names, err)
+	}
+	if ms, err := s.ChannelMembers("d"); err != nil || len(ms) != 1 || ms[0].Nick != "" {
+		t.Fatalf("older duplicate nickname: %+v, %v", ms, err)
+	}
+	ms, err := s.ChannelMembers("c")
+	if err != nil || len(ms) != 2 {
+		t.Fatalf("members: %v, %v", ms, err)
+	}
+	for _, m := range ms {
+		want := ""
+		if m.Member == ident.AgentOf(s.Node(), "recent") {
+			want = "Kai-2"
+		}
+		if m.Nick != want {
+			t.Errorf("%s: nick %q, want %q", m.Member, m.Nick, want)
+		}
+	}
+}

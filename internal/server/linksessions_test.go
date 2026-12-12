@@ -205,7 +205,7 @@ func TestFarMember(t *testing.T) {
 		}
 	})
 	b.send("web", ch, api.Send{Text: "@" + nick + " ping"})
-	b.waitSaid("web", ch, "ok: #", `<at name="`+nick+`"/> ping`)
+	b.waitSaid("web", ch, "ok: #", `<at name="`+nick+`" platform="east"/> ping`)
 	cs, err := a.s.st.TurnCalls(far, <-turns)
 	if err != nil || len(cs) != 1 || cs[0].Ir == "" || cs[0].Channel != ch || cs[0].Seq == 0 {
 		t.Fatalf("A's call: %+v %v", cs, err)
@@ -475,7 +475,7 @@ func TestFarIDs(t *testing.T) {
 	}
 	x, nick := ms.Members[i].Session, ms.Members[i].Shown
 	b.send("web", ch, api.Send{Text: "@" + nick + " ping"})
-	b.waitSaid("web", ch, "ok: #", `<at name="`+nick+`"/> ping`)
+	b.waitSaid("web", ch, "ok: #", `<at name="`+nick+`" platform="east"/> ping`)
 	if err := b.s.st.SetProfile(store.ChannelProfileKey(x), store.Profile{Avatar: "#2f4f6f"}); err != nil {
 		t.Fatal(err)
 	}
@@ -553,7 +553,7 @@ func TestFarIDs(t *testing.T) {
 	}
 	// Called by its one ID: in the channel, and set at A.
 	b.send("web", ch, api.Send{Text: "@" + nick + " pong"})
-	b.waitSaid("web", ch, "ok: #", `<at name="`+nick+`"/> pong`)
+	b.waitSaid("web", ch, "ok: #", `<at name="`+nick+`" platform="east"/> pong`)
 	if err := b.s.ss.SetEffort(ctx, x, "max"); err != nil {
 		t.Fatal(err)
 	}
@@ -812,6 +812,9 @@ func TestFarAgentCard(t *testing.T) {
 	if a.s.ch.Name(far) != "Kaede" || b.s.ch.Name(far) != "Kaede" || b.s.ch.ShownIn(ch, far) != "Kaede" {
 		t.Fatalf("name at A %q, here %q (%q in the channel)", a.s.ch.Name(far), b.s.ch.Name(far), b.s.ch.ShownIn(ch, far))
 	}
+	taken := "Other"
+	a.addPanel(taken)
+	b.want(409, "web", "PATCH", "/v1/internal/members/"+member, api.ProfilePatch{Name: &taken}, nil)
 	bad := "no spaces allowed"
 	if code := b.do("web", "PATCH", "/v1/internal/members/"+member, api.ProfilePatch{Name: &bad}, nil); code != 400 {
 		t.Fatalf("a name that is none: %d", code)
@@ -866,7 +869,7 @@ func TestFarAgentCard(t *testing.T) {
 	}
 	nick := b.s.ch.ShownIn(ch, far)
 	b.send("web", ch, api.Send{Text: "@" + nick + " back"})
-	b.waitSaid("web", ch, "ok: #", `<at name="`+nick+`"/> back`)
+	b.waitSaid("web", ch, "ok: #", `<at name="`+nick+`" platform="east"/> back`)
 }
 
 // An agent of A puts itself in a channel of B's (docs/link.md "加入"): a member there as one A

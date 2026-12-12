@@ -390,7 +390,7 @@ func (r *rig) called(id, ch string, before int) {
 			}
 		}
 	}
-	if _, err := r.s.log.Join(ch, id, nil, ""); err != nil {
+	if _, err := r.s.log.Join(ch, id, nil, "", false); err != nil {
 		r.t.Fatal(err)
 	}
 }

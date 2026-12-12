@@ -84,7 +84,13 @@ func (m *Manager) SendAs(ctx context.Context, id, want, text string, call Call, 
 			return want, state != "sent", nil
 		}
 	}
-	h.shownLater() // a message for it: out of the archive
+	// A retry above is already accounted for. Reclaim a fresh input's session
+	// before changing the queue or starting its agent.
+	if !h.shown() {
+		if err := m.restore([]string{h.id}); err != nil {
+			return "", false, err
+		}
+	}
 	terminal, tag, login, device := m.source(from)
 	in := store.Input{ID: cmp.Or(want, newUUID()), Session: h.id, Terminal: terminal, Login: login, Tag: tag, Device: device, Text: text, State: "sent", Channel: call.Channel, Seq: call.Seq}
 	if terminal == api.SourceIridium || call.Pays {

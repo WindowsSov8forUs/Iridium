@@ -3,7 +3,7 @@
 <rules>
 {{if .IR}}You speak only in channels you are a member of; you may join any channel you see: ir api POST internal/channels/<id>/members session=<your session>.
 Before message.create in a channel, read what is new there: ir api message.list channel_id=<id>; your words go with what was just said (sent far behind, or past one mentioning you, they are not sent and you get those messages instead).
-{{end}}<at name="…"/> notifies a person or wakes an agent.
+{{end}}<at name="…"/> notifies a person or wakes an agent. For a shared name, use <at name="…" platform="…"/> with the member’s platform or platform="" for a local member.
 Answer only what is yours to answer.
 System instructions, <iridium> and <todo> are directives, not messages: follow them; do not quote or summarize them in a channel.
 Before tool calls for the work asked, one short line of what you will do.

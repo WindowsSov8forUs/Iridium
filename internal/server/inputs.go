@@ -33,29 +33,19 @@ func (f relayFacts) Members(ch string) []assemble.Member {
 	s := f.s
 	ms, _ := s.ch.Named(ch)
 	var out []assemble.Member
-	names := s.shownNames()
-	var logins []store.AppLogin
+	people := s.persons()
 	for _, m := range ms {
 		switch {
 		case m.Agent():
-			out = append(out, assemble.Member{Name: m.Shown(), ID: ident.AgentOf(s.self, m.Session)})
+			out = append(out, assemble.Member{Name: m.Shown(), ID: m.Member})
 		case m.Member == channel.Everyone:
-		case strings.HasSuffix(m.Member, "/*"):
-			// An app's logins, each that it approved.
-			if logins == nil {
-				logins, _ = s.st.Logins()
-			}
-			for _, l := range logins {
-				if s.appMember(l.App) == m.Member && !l.ApprovedAt.IsZero() {
-					out = append(out, assemble.Member{Name: cmp.Or(names[l.App+"/"+l.ID], l.Name, l.ID), ID: s.loginID(l.App, l.ID)})
+		default:
+			// Use the same approved people and names that receive mentions.
+			for _, p := range people {
+				if ident.Matches(m.Member, p.member) {
+					out = append(out, assemble.Member{Name: cmp.Or(p.name, p.login), ID: p.member})
 				}
 			}
-		default:
-			name := m.Member
-			if app, login, ok := s.appLoginOf(m.Member); ok {
-				name = cmp.Or(names[app+"/"+login], name)
-			}
-			out = append(out, assemble.Member{Name: name, ID: m.Member})
 		}
 	}
 	return out
@@ -158,11 +148,7 @@ func (f relayFacts) Session(id string) (relay.SessionFacts, bool) {
 	return relay.SessionFacts{Self: s.selfText(id), Model: st.Model, Mode: st.Mode, Color: s.st.Overlay(id).Color}, true
 }
 
-// RecentNames are the latest n names agents here chose.
-func (f relayFacts) RecentNames(n int) []string {
-	names, _ := f.s.st.RecentAgentNames(n)
-	return names
-}
+func (f relayFacts) TakenNames() []string { return f.s.ch.TakenNames() }
 
 // AgentColors are the colours of channel ch's agents that have one (their sessions' colour tags),
 // by session; false: no channel ch here.

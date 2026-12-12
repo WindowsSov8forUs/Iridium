@@ -432,22 +432,11 @@ type Service struct {
 	// Far, if set, is session's last state as the other Iridium that runs it said it (nil: none
 	// yet), ok if one does: its name is that Iridium's (docs/link.md).
 	Far func(session string) (st *api.SessionState, ok bool)
-	// PeopleNames, if set: the names channel's people go by (each login of a row of its own, of
-	// an app's row, of everyone's row): an agent's name there is none of these (docs/channels.md
-	// "称呼").
-	PeopleNames func(channel string) []string
-	// OnTaken, if set, is told each time an agent is given a name in a channel because another
-	// there goes by its own (names.go settle).
-	OnTaken func(Taken)
 	// ParseID, if set, reads an id taken as input (a person of people, a sender of an on's from):
 	// whole, or a wildcard; one written short an error that is ident.ErrShort, naming the whole
 	// form (docs/node.md "身份").
 	ParseID func(id string) (string, error)
 
-	// nmu: the names in the channels are settled one change at a time (names.go).
-	nmu sync.Mutex
-
-	// names: Names' answer, of the index namesIx, at namesAt.
 	mu    sync.Mutex
 	locks map[string]*sync.Mutex // a channel's message is changed by one at a time
 
@@ -486,19 +475,21 @@ func (s *Service) OnAdded(f func(Message)) { s.added.Store(&f) }
 // of, the agents' names, and the channels (rows of the channels table). A row of an id that is
 // no channel (a session's, from before 2026-12-06) is no membership.
 type index struct {
-	rows  map[string][]store.ChannelMember
-	of    map[string][]string
-	names map[string]string
-	chans map[string]store.Channel
+	nameRevision uint64
+	rows         map[string][]store.ChannelMember
+	of           map[string][]string
+	names        map[string]string
+	chans        map[string]store.Channel
 }
 
 func (s *Service) members() *index {
 	s.imu.Lock()
 	defer s.imu.Unlock()
-	if s.index != nil {
+	revision := s.st.NameRevision()
+	if s.index != nil && s.index.nameRevision == revision {
 		return s.index
 	}
-	ix := &index{rows: map[string][]store.ChannelMember{}, of: map[string][]string{}, names: map[string]string{}, chans: map[string]store.Channel{}}
+	ix := &index{nameRevision: revision, rows: map[string][]store.ChannelMember{}, of: map[string][]string{}, names: map[string]string{}, chans: map[string]store.Channel{}}
 	chs, err := s.st.Channels()
 	if err != nil {
 		s.logf("channel: the channels: %v", err)

@@ -2,29 +2,15 @@ package channel
 
 import (
 	"cmp"
-	"fmt"
+	"math/rand/v2"
 	"slices"
-	"strconv"
 	"strings"
 
 	"github.com/kumoSleeping/iridium/internal/agents"
 	"github.com/kumoSleeping/iridium/internal/deliver"
+	"github.com/kumoSleeping/iridium/internal/gate"
 	"github.com/kumoSleeping/iridium/internal/ident"
 )
-
-// An agent's names (docs/channels.md "称呼", kumo, 2026-12-06): its own name, the one it chooses
-// (Satori's user.name; two agents may have one), and its name in each channel (Satori's
-// guild.member.nick, its row's nick there; "" its own name), unique in that channel among its
-// members' (agents' and people's, any case). An agent that joins a channel, or whose name
-// changes, where another goes by that name already is given "<name>-2" (-3…) there, and told
-// once (OnTaken); a name so given (ChannelMember.Given) goes once its name is free there again.
-// It may choose its name in a channel itself (SetMemberNick): that one is never taken back.
-
-// Taken is a name in a channel given an agent because another there goes by its own: Session's
-// agent goes by Nick in Channel, as Other (a member, or "a person") goes by Name there.
-type Taken struct {
-	Session, Channel, Other, Name, Nick string
-}
 
 // Name is the name session's agent chose ("" none yet). One another Iridium runs: the one it
 // has there.
@@ -88,190 +74,60 @@ func (s *Service) Named(channel string) ([]Member, error) {
 	return ms, nil
 }
 
-// SetName makes name session's agent's own name ("": none). ErrNick: no name; ErrFarNick:
-// another Iridium runs it. In each channel it is in where another goes by name, it is given
-// "<name>-2" (settle).
+// SetName changes the name where the agent runs. Empty removes it.
 func (s *Service) SetName(session, name string) error {
-	if name != "" && !deliver.ValidNick(name) {
+	if name != "" && !deliver.NickSyntax(name) {
 		return ErrNick
 	}
 	if _, far := s.far(session); far {
 		return ErrFarNick
 	}
-	s.nmu.Lock()
-	defer s.nmu.Unlock()
-	was := s.Name(session)
-	err := s.st.SetAgentCalled(session, name)
-	s.changed()
-	if err != nil {
-		return err
-	}
-	s.renamed(session, was)
-	return nil
+	defer s.changed()
+	return s.st.SetAgentCalled(session, name)
 }
 
-// Renamed: session's agent, one another Iridium runs, goes by another name there (was before):
-// settled in each channel here as SetName does.
-func (s *Service) Renamed(session, was string) {
-	s.nmu.Lock()
-	defer s.nmu.Unlock()
-	s.renamed(session, was)
-}
-
-// renamed settles each channel of session's agent, its name changed from was. Under nmu.
-func (s *Service) renamed(session, was string) {
-	member := ident.AgentOf(s.st.Node(), session)
-	for _, ch := range s.Of(session) {
-		ms, _ := s.Members(ch)
-		for _, m := range ms {
-			// The name given for the name it had: gone with it.
-			if m.Member == member && m.Nick != "" && (m.Given || strings.EqualFold(m.Nick, m.Name)) {
-				s.setNick(ch, member, "", false)
-			}
-		}
-		s.settle(ch, session)
-	}
-}
-
-// SetMemberNick makes nick session's agent's name in channel ("": its own name, as settle has
-// it). ErrNick: no name; ErrNickTaken: another member there goes by it (any case);
-// ErrNoMember: it is none of channel's.
+// SetMemberNick changes only the name used in this channel. Empty uses the agent's own name.
 func (s *Service) SetMemberNick(channel, session, nick string) error {
-	if nick != "" && !deliver.ValidNick(nick) {
+	if nick != "" && !deliver.NickSyntax(nick) {
 		return ErrNick
 	}
-	s.nmu.Lock()
-	defer s.nmu.Unlock()
-	ms, err := s.Members(channel)
-	if err != nil {
-		return err
-	}
-	member := ident.AgentOf(s.st.Node(), session)
-	var me *Member
-	for i := range ms {
-		if ms[i].Member == member {
-			me = &ms[i]
-		}
-	}
-	if me == nil {
+	if !s.In(channel, session) {
 		return ErrNoMember
 	}
-	if nick != "" {
-		if other := s.holder(channel, ms, nick, session); other != "" {
-			return fmt.Errorf("%q: %s goes by it in this channel: %w", nick, other, ErrNickTaken)
-		}
-		if nick == me.Name {
-			nick = "" // its own name: the default
-		}
+	if nick == s.Name(session) {
+		nick = ""
 	}
-	if err := s.setNick(channel, member, nick, false); err != nil {
-		return err
-	}
-	s.settle(channel, session)
-	return nil
-}
-
-// setNick writes member's nick in channel; given: Iridium gave it.
-func (s *Service) setNick(channel, member, nick string, given bool) error {
 	defer s.changed()
-	return s.st.SetMemberNick(channel, member, nick, given)
+	return s.st.SetMemberNick(channel, ident.AgentOf(s.st.Node(), session), nick)
 }
 
-// holder is who of ms (channel's members), besides session's agent, goes by name (any case): an
-// agent member, or "a person" (one of channel's people: PeopleNames); "" none. 全体成员 and
-// 全体Agent are always taken.
-func (s *Service) holder(channel string, ms []Member, name, session string) string {
-	if deliver.Reserved(name) {
-		return "everyone"
-	}
-	for _, m := range ms {
-		if m.Agent() && m.Session != session && strings.EqualFold(m.Called(), name) {
-			return m.Member
-		}
-	}
-	if s.PeopleNames != nil && slices.ContainsFunc(s.PeopleNames(channel), func(n string) bool { return strings.EqualFold(n, name) }) {
-		return "a person"
-	}
-	return ""
-}
-
-// settle makes the names in channel unique (docs/channels.md "称呼"): mover's agent (one that
-// joined it, or whose name changed; "" none), where another goes by its name there, is given
-// "<name>-2" (-3…) and told (OnTaken); then each suffix given before whose name is free there
-// again goes. Under nmu.
-func (s *Service) settle(channel, mover string) {
-	ms, err := s.Members(channel)
+// TakenNames lists the node's active names once, in a stable order for prompts.
+func (s *Service) TakenNames() []string {
+	names, err := s.st.ActiveNames()
 	if err != nil {
-		return
+		s.logf("channel: listing names: %v", err)
+		return nil
 	}
-	at := -1
-	for i, m := range ms {
-		if mover != "" && m.Session == mover {
-			at = i
-		}
-	}
-	if at >= 0 && ms[at].Name != "" {
-		me := &ms[at]
-		if other := s.holder(channel, ms, me.Called(), mover); other != "" {
-			nick := me.Name
-			for k := 2; s.holder(channel, ms, nick, mover) != ""; k++ {
-				nick = me.Name + "-" + strconv.Itoa(k)
-			}
-			if err := s.setNick(channel, me.Member, nick, true); err != nil {
-				s.logf("channel %s: %s as %s: %v", channel, me.Member, nick, err)
-				return
-			}
-			taken := Taken{Session: mover, Channel: channel, Other: other, Name: me.Called(), Nick: nick}
-			me.Nick, me.Given = nick, true
-			if s.OnTaken != nil {
-				s.OnTaken(taken)
-			}
+	var out []string
+	seen := map[string]bool{}
+	for _, n := range names {
+		k := gate.NameKey(n.Name)
+		if k != "" && !seen[k] {
+			out = append(out, n.Name)
+			seen[k] = true
 		}
 	}
-	for i := range ms {
-		m := &ms[i]
-		if !m.Agent() || m.Name == "" || !m.Given {
-			continue
-		}
-		if s.holder(channel, ms, m.Name, m.Session) != "" {
-			continue
-		}
-		if err := s.setNick(channel, m.Member, "", false); err != nil {
-			s.logf("channel %s: %s as %s: %v", channel, m.Member, m.Name, err)
-			continue
-		}
-		m.Nick, m.Given = "", false
-	}
+	slices.Sort(out)
+	return out
 }
 
-// Settle settles the names of each channel (the upgrade 0.2.113-names): in each, the agents in
-// the order they joined, a later one given "<name>-2" (-3…) where an earlier one or one of its
-// people goes by its name; none told.
-func (s *Service) Settle() error {
-	s.nmu.Lock()
-	defer s.nmu.Unlock()
-	for _, c := range s.Channels() {
-		ms, err := s.Members(c.ID)
-		if err != nil {
-			return err
-		}
-		var before []Member
-		for _, m := range ms {
-			if !m.Agent() {
-				continue
-			}
-			if m.Called() != "" && s.holder(c.ID, before, m.Called(), m.Session) != "" {
-				nick := m.Name
-				for k := 2; s.holder(c.ID, before, nick, m.Session) != ""; k++ {
-					nick = m.Name + "-" + strconv.Itoa(k)
-				}
-				if err := s.setNick(c.ID, m.Member, nick, true); err != nil {
-					return err
-				}
-				m.Nick = nick
-			}
-			before = append(before, m)
-		}
-	}
-	return nil
+const choices = "Aki Akane Anzu Aoi Aya Botan Chie Chise Ema Emi En Fumi Fuyu Hana Haru Hina Hiro Hoshi Iori Itsuki Izumi Jun Kaede Kai Kana Kei Ken Kiri Kiyo Koto Kou Kuro Mai Maki Masa Mei Mika Mina Mio Mirai Mitsu Momiji Nagi Nao Natsu Nene Noa Rei Ren Riku Rin Rina Ritsu Rui Ryo Sakura Saki Sena Shima Shin Shun Sora Sumire Taki Tama Tetsu Toki Tsubaki Umi Wakaba Yoru Yui Yuki Yuna Zen"
+
+// PickNames suggests up to n free names. The agent chooses its own.
+func PickNames(taken []string, n int) []string {
+	free := slices.DeleteFunc(strings.Fields(choices), func(name string) bool {
+		return slices.ContainsFunc(taken, func(t string) bool { return strings.EqualFold(t, name) })
+	})
+	rand.Shuffle(len(free), func(i, j int) { free[i], free[j] = free[j], free[i] })
+	return free[:min(n, len(free))]
 }

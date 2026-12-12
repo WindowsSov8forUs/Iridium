@@ -1,7 +1,9 @@
 package session
 
 import (
+	"cmp"
 	"context"
+	"slices"
 	"time"
 
 	"github.com/kumoSleeping/iridium/internal/store"
@@ -51,17 +53,59 @@ func (h *Hosted) shown() bool {
 	return false
 }
 
-// show sets h's marker; true if it was hidden.
+func (h *Hosted) showKeys() []store.ShowKey {
+	var keys []store.ShowKey
+	for _, id := range h.keys() {
+		keys = append(keys, store.ShowKey{Agent: string(h.meta.Agent), Session: id})
+	}
+	return keys
+}
+
+// show sets the marker on activity, reporting whether the session came out of the archive.
 func (h *Hosted) show() bool {
-	changed := false
-	for _, k := range h.keys() {
-		c, err := h.m.o.Store.Show(string(h.meta.Agent), k)
-		if err != nil {
-			h.logf("showing it: %v", err)
-		}
-		changed = changed || c
+	changed, err := h.m.o.Store.ShowAll(h.showKeys())
+	if err != nil {
+		h.logf("showing it: %v", err)
 	}
 	return changed
+}
+
+// restore sets all markers before publishing any restored session. Take the
+// locks in ID order so two overlapping trees can be restored concurrently.
+func (m *Manager) restore(ids []string) error {
+	var keys []store.ShowKey
+	var hosted []*Hosted
+	for _, id := range ids {
+		h, err := m.get(id)
+		if err != nil {
+			h = m.byAgentID(id)
+		}
+		if h != nil {
+			hosted = append(hosted, h)
+			keys = append(keys, h.showKeys()...)
+		} else if s, _, ok := m.found(id); ok {
+			keys = append(keys, store.ShowKey{Agent: string(s.Agent), Session: id})
+		} else {
+			return ErrNotFound
+		}
+	}
+	slices.SortFunc(hosted, func(a, b *Hosted) int { return cmp.Compare(a.id, b.id) })
+	hosted = slices.Compact(hosted)
+	for _, h := range hosted {
+		h.shownMu.Lock()
+	}
+	_, err := m.o.Store.ShowAll(keys)
+	for _, h := range hosted {
+		if err == nil {
+			h.hidProc.Store(0)
+		}
+		h.shownMu.Unlock()
+	}
+	if err != nil {
+		return err
+	}
+	m.Refresh(ids)
+	return nil
 }
 
 // shownLater: activity of h's. The marker is set, and if that brought it back from the archive,
@@ -84,6 +128,9 @@ func (h *Hosted) shownLater() {
 // SetArchived archives session id (on: its marker taken off, how far its transcript goes noted,
 // a hosted one's agent stopped) or brings it back from the archive (its marker set).
 func (m *Manager) SetArchived(ctx context.Context, id string, on bool) error {
+	if !on {
+		return m.restore([]string{id})
+	}
 	h, err := m.get(id)
 	if err != nil {
 		h = m.byAgentID(id)
@@ -93,28 +140,15 @@ func (m *Manager) SetArchived(ctx context.Context, id string, on bool) error {
 		if !ok {
 			return ErrNotFound
 		}
-		if !on {
-			_, err = m.o.Store.Show(string(s.Agent), id)
-		} else {
-			size, _ := m.sizeOf(id)
-			if f != nil && s.Computer == "" { // at another machine: its size there, as discovery counts
-				size, _ = f.Size()
-			}
-			err = m.o.Store.Hide(string(s.Agent), id, size, 0)
+		size, _ := m.sizeOf(id)
+		if f != nil && s.Computer == "" {
+			size, _ = f.Size()
 		}
+		err = m.o.Store.Hide(string(s.Agent), id, size, 0)
 		if err != nil {
 			return err
 		}
 		m.Refresh([]string{id})
-		return nil
-	}
-	if !on {
-		h.hidProc.Store(0)
-		h.shownMu.Lock()
-		h.show()
-		h.shownMu.Unlock()
-		h.publish()
-		m.publishList()
 		return nil
 	}
 	h.mu.Lock()

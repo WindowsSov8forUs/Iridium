@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/kumoSleeping/iridium/internal/gate"
+	"github.com/kumoSleeping/iridium/internal/ident"
 	"github.com/kumoSleeping/iridium/internal/webapp"
 )
 
@@ -205,6 +206,12 @@ func (g gateStore) Apply(c gate.Change) error {
 		for _, e := range c.Endpoints {
 			var err error
 			if e.Kind == gate.KindPanel {
+				if err := g.s.checkName(tx, ident.PersonOf(self, e.ID), e.Name); err != nil {
+					if errors.Is(err, ErrNickTaken) {
+						return gate.ErrNameTaken
+					}
+					return err
+				}
 				var approved any
 				if !e.ApprovedAt.IsZero() {
 					approved = nanos(e.ApprovedAt)

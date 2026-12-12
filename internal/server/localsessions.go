@@ -14,6 +14,7 @@ import (
 
 	"github.com/kumoSleeping/iridium/internal/agent"
 	"github.com/kumoSleeping/iridium/internal/api"
+	"github.com/kumoSleeping/iridium/internal/channel"
 	"github.com/kumoSleeping/iridium/internal/files"
 	"github.com/kumoSleeping/iridium/internal/gate"
 	"github.com/kumoSleeping/iridium/internal/route"
@@ -246,13 +247,20 @@ func (l localSessions) ShellStop(ctx context.Context, _, run string) error {
 	return l.Manager.ShellStop(ctx, run)
 }
 
-// PatchAgent names and colours session id's agent here: its name (channel.Service.SetName, which
-// settles its channels) and its colour (its session's tag, as its row's menu sets it); its
+// PatchAgent names and colours session id's agent here: its name and its colour (its session's tag, as its row's menu sets it); its
 // state, which says both, told again (another Iridium that has it run here reads them there).
 func (l localSessions) PatchAgent(ctx context.Context, id string, p sessions.AgentPatch) error {
 	s := l.s
 	if p.Color != nil && *p.Color != "" && !slices.Contains(api.Colors, *p.Color) {
 		return errColor
+	}
+	if p.Name != nil && *p.Name != s.ch.Name(id) {
+		if err := s.ch.SetName(id, *p.Name); err != nil {
+			if errors.Is(err, channel.ErrNick) {
+				return fmt.Errorf("%w: %w", session.ErrBadRequest, err)
+			}
+			return err
+		}
 	}
 	if p.Persona != nil || p.Avatar != nil {
 		st, err := l.Manager.State(id)
@@ -284,11 +292,6 @@ func (l localSessions) PatchAgent(ctx context.Context, id string, p sessions.Age
 	}
 	if p.Color != nil && api.Color(s.st.Overlay(id).Color) != *p.Color {
 		if err := s.patch(ctx, id, api.SessionPatch{Color: p.Color}); err != nil {
-			return err
-		}
-	}
-	if p.Name != nil && *p.Name != s.ch.Name(id) {
-		if err := s.ch.SetName(id, *p.Name); err != nil {
 			return err
 		}
 	}

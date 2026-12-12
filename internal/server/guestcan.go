@@ -171,14 +171,13 @@ func (s *Server) linkNonGuest(c caller, r *http.Request) bool {
 	return s.isLinkCaller(c) && s.nonGuestAt(c, r.PathValue("id"))
 }
 
-// usesAgent: c may act on agent session id as a member of channel ch: it may use the session,
-// or it is a guest acting in ch (guestActs) and the agent is in ch or was archived from it.
-func (s *Server) usesAgent(c caller, ch, id string) error {
-	_, err := s.using(c, id)
-	if err != nil && s.guestActs(c, ch) && (s.ch.In(ch, id) || s.st.Kept(archivedKey(ch, ident.AgentOf(s.self, id))) != "") {
-		return nil
+// usesAgent returns the session c may use in ch. A guest acting there may
+// also use an agent in that channel or one the channel archived.
+func (s *Server) usesAgent(c caller, ch, id string) (*api.SessionState, error) {
+	if s.guestActs(c, ch) && (s.ch.In(ch, id) || s.st.Kept(archivedKey(ch, ident.AgentOf(s.self, id))) != "") {
+		return s.ss.State(id)
 	}
-	return err
+	return s.using(c, id)
 }
 
 // joinsItself is c, another Iridium's agent by its login there ("agent:<session>"), putting its

@@ -59,11 +59,8 @@ type ChannelMember struct {
 	Triggers string
 	Seen     int64
 	Joined   int64
-	// Nick: an agent's name in this channel (docs/channels.md "称呼"); "" its own name. Given:
-	// Iridium gave it ("<name>-2": another went by its name there), to go once that one is free;
-	// one the agent or a person chose is never taken back.
-	Nick  string
-	Given bool
+	// Nick is the name chosen for the agent in this channel. Empty uses its own name.
+	Nick string
 	// Approvers: JSON list of full member IDs that receive this agent's permission asks
 	// (docs/channels.md "审批转发"); "" default.
 	Approvers string
@@ -509,7 +506,7 @@ func (s *Store) ForgetChannelMessage(channel string, seq int64) error {
 
 // ---- members ----
 
-const memberCols = `channel, member, triggers, seen, joined_at, nick, nick_given, approvers`
+const memberCols = `channel, member, triggers, seen, joined_at, nick, approvers`
 
 // ChannelMembers are channel's members as written down, in the order they joined; none for a
 // channel nobody has changed (its members are then the default: channel.Service.Members).
@@ -531,7 +528,7 @@ func (s *Store) members(q string, args ...any) ([]ChannelMember, error) {
 	var out []ChannelMember
 	for rows.Next() {
 		var m ChannelMember
-		if err := rows.Scan(&m.Channel, &m.Member, &m.Triggers, &m.Seen, &m.Joined, &m.Nick, &m.Given, &m.Approvers); err != nil {
+		if err := rows.Scan(&m.Channel, &m.Member, &m.Triggers, &m.Seen, &m.Joined, &m.Nick, &m.Approvers); err != nil {
 			return nil, err
 		}
 		out = append(out, m)
@@ -541,20 +538,38 @@ func (s *Store) members(q string, args ...any) ([]ChannelMember, error) {
 
 // PutChannelMember adds m to its channel (its nick with it), or changes what wakes it and its approvers.
 func (s *Store) PutChannelMember(m ChannelMember) error {
+	return s.JoinChannelMember(&m, false)
+}
+
+// JoinChannelMember checks the nickname and writes the membership in one transaction.
+// An archived channel member can return without its old nickname if another took it.
+func (s *Store) JoinChannelMember(m *ChannelMember, fromArchive bool) error {
 	if m.Joined == 0 {
 		m.Joined = now()
 	}
-	_, err := s.db.Exec(`INSERT INTO channel_members (channel, member, triggers, seen, joined_at, nick, nick_given, approvers) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-		ON CONFLICT (channel, member) DO UPDATE SET triggers = excluded.triggers, approvers = excluded.approvers`,
-		m.Channel, m.Member, m.Triggers, m.Seen, m.Joined, m.Nick, m.Given, m.Approvers)
-	return err
+	return s.Tx(func(tx *sql.Tx) error {
+		if err := s.checkName(tx, m.Member, m.Nick); err != nil {
+			if !fromArchive || !errors.Is(err, ErrNickTaken) {
+				return err
+			}
+			m.Nick = ""
+		}
+		_, err := tx.Exec(`INSERT INTO channel_members (channel, member, triggers, seen, joined_at, nick, approvers) VALUES (?, ?, ?, ?, ?, ?, ?)
+          ON CONFLICT (channel, member) DO UPDATE SET triggers = excluded.triggers, approvers = excluded.approvers`,
+			m.Channel, m.Member, m.Triggers, m.Seen, m.Joined, m.Nick, m.Approvers)
+		return err
+	})
 }
 
-// SetMemberNick makes nick member's name in channel ("": its own name); given: Iridium gave it
-// (ChannelMember.Given).
-func (s *Store) SetMemberNick(channel, member, nick string, given bool) error {
-	_, err := s.db.Exec(`UPDATE channel_members SET nick = ?, nick_given = ? WHERE channel = ? AND member = ?`, nick, given && nick != "", channel, member)
-	return err
+// SetMemberNick sets a member's channel nickname, empty for the agent's own name.
+func (s *Store) SetMemberNick(channel, member, nick string) error {
+	return s.Tx(func(tx *sql.Tx) error {
+		if err := s.checkName(tx, member, nick); err != nil {
+			return err
+		}
+		_, err := tx.Exec(`UPDATE channel_members SET nick = ? WHERE channel = ? AND member = ?`, nick, channel, member)
+		return err
+	})
 }
 
 // RemoveChannelMember takes member out of channel; false if it was not in it.
@@ -838,29 +853,9 @@ func (s *Store) Avatar(key string) (image []byte, version string, ok bool, err e
 
 // ---- the agents' names ----
 
-// AgentNames are the names of the sessions' agents that chose one (docs/channels.md "称呼"): two
-// may be alike. Not a session's title (Named).
+// AgentNames includes archived agents and excludes sessions without a name.
 func (s *Store) AgentNames() (map[string]string, error) {
 	return s.sessionTexts(`SELECT session, name FROM agent_names`)
-}
-
-// RecentAgentNames are the latest n names chosen, the latest first (a renamed one where it was
-// first named).
-func (s *Store) RecentAgentNames(n int) ([]string, error) {
-	rows, err := s.db.Query(`SELECT name FROM agent_names ORDER BY rowid DESC LIMIT ?`, n)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []string
-	for rows.Next() {
-		var name string
-		if err := rows.Scan(&name); err != nil {
-			return nil, err
-		}
-		out = append(out, name)
-	}
-	return out, rows.Err()
 }
 
 // SetAgentCalled makes name session's agent's own name ("": it has none).
@@ -869,8 +864,13 @@ func (s *Store) SetAgentCalled(session, name string) error {
 		_, err := s.db.Exec(`DELETE FROM agent_names WHERE session = ?`, session)
 		return err
 	}
-	_, err := s.db.Exec(`INSERT INTO agent_names (session, name) VALUES (?, ?) ON CONFLICT (session) DO UPDATE SET name = excluded.name`, session, name)
-	return err
+	return s.Tx(func(tx *sql.Tx) error {
+		if err := s.checkName(tx, ident.AgentOf(s.Node(), session), name); err != nil {
+			return err
+		}
+		_, err := tx.Exec(`INSERT INTO agent_names (session, name) VALUES (?, ?) ON CONFLICT (session) DO UPDATE SET name = excluded.name`, session, name)
+		return err
+	})
 }
 
 func (s *Store) sessionTexts(q string) (map[string]string, error) {

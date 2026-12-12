@@ -29,9 +29,25 @@ const MaxIdle = 4
 type Agent struct {
 	Session string
 	// Member: its user id, "<node>/agent:<session>" (IDCall).
-	Member string
-	Call   string
-	On     []api.Trigger
+	Member   string
+	Call     string
+	Platform string
+	On       []api.Trigger
+}
+
+// Mention identifies a name in a channel. An empty platform is the local node.
+type Mention struct{ Name, ID, Platform string }
+
+// Matches finds all members named by an address. An omitted platform searches
+// across nodes. An explicit empty platform selects only local members.
+func Matches(members []Mention, name, platform string, qualified bool) []Mention {
+	var out []Mention
+	for _, m := range members {
+		if strings.EqualFold(m.Name, name) && (!qualified || strings.EqualFold(m.Platform, platform)) {
+			out = append(out, m)
+		}
+	}
+	return out
 }
 
 // IDCall is the words that call agent a by its user id, "<node>/agent:<session>": as Satori's
@@ -216,8 +232,11 @@ func Receives(set []string, sender string) bool {
 
 // ValidNick: a nick is letters, digits, "_" and "-", at most 32 of them, so that "@nick"
 // stands out of any words; not one of the names that call more than one.
-func ValidNick(n string) bool {
-	if n == "" || len([]rune(n)) > 32 || Reserved(n) {
+func ValidNick(n string) bool { return NickSyntax(n) && !Reserved(n) }
+
+// NickSyntax checks the spelling. Reserved names are handled as conflicts on assignment.
+func NickSyntax(n string) bool {
+	if n == "" || len([]rune(n)) > 32 {
 		return false
 	}
 	for _, r := range n {

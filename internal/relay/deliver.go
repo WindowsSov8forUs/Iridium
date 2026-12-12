@@ -38,7 +38,7 @@ func (r *Relay) Agents(ch string) ([]deliver.Agent, map[string]channel.Member) {
 		if m.Agent() {
 			by[m.Session] = m
 			if r.Counts(m.Session) {
-				out = append(out, deliver.Agent{Session: m.Session, Member: m.Member, Call: m.Shown(), On: m.On()})
+				out = append(out, deliver.Agent{Session: m.Session, Member: m.Member, Call: m.Shown(), Platform: r.Platform(m.Member), On: m.On()})
 			}
 		}
 	}
@@ -217,7 +217,7 @@ func (r *Relay) Deliver(ctx context.Context, d Delivery) (bool, error) {
 	before := seq
 	if d.React != nil {
 		// A reaction: by whom, on which message, the emoji; all it has not seen before it.
-		call = assemble.Msg{Author: cmp.Or(t.byID[d.React.By], d.React.Who), From: d.React.By, Quote: d.React.Seq, Body: assemble.Escape(d.React.Emoji)}
+		call = assemble.Msg{Author: cmp.Or(t.byID[d.React.By].Name, d.React.Who), From: d.React.By, Quote: d.React.Seq, Body: assemble.Escape(d.React.Emoji)}
 		before = 0
 	}
 	// Its author's words right before it, no one else's between, are part of the call: their

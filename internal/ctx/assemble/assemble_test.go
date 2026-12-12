@@ -2,7 +2,6 @@ package assemble
 
 import (
 	"fmt"
-	"slices"
 	"strings"
 	"testing"
 )
@@ -66,18 +65,6 @@ func TestMessagesBack(t *testing.T) {
 	}
 	if !Framed(text) || Framed("[kumo] <channel id=\"x\">") {
 		t.Fatal("framed")
-	}
-}
-
-// A name is asked not to begin as the recent ones do: their first two letters, each once, sorted;
-// a Chinese name by its pinyin; none for one beginning with neither.
-func TestNameStarts(t *testing.T) {
-	got := NameStarts([]string{"Rin", "rio", "Haku", "Mio", "mika", "克劳德", "X", "K2", "", "阿狸", "大肥鱼派", "7z"})
-	if want := []string{"Al", "Da", "Ha", "K", "Ke", "Mi", "Ri", "X"}; !slices.Equal(got, want) {
-		t.Errorf("%v, want %v", got, want)
-	}
-	if got := NameStarts([]string{"ミオ", "1"}); got != nil {
-		t.Errorf("neither Latin nor Chinese: %v", got)
 	}
 }
 

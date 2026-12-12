@@ -38,8 +38,7 @@ type Facts interface {
 	// Session is what session's agent is told of itself, for the session's ledger to be held to;
 	// false: not known here (another Iridium runs it).
 	Session(session string) (SessionFacts, bool)
-	// RecentNames are the latest names agents of this Iridium chose, at most n (none: not known).
-	RecentNames(n int) []string
+	TakenNames() []string
 	// AgentColors are the colours of channel ch's agents that have one, by session; false: ch is
 	// not known here (another Iridium's).
 	AgentColors(ch string) (map[string]string, bool)
@@ -79,7 +78,7 @@ func (f logFacts) ChannelName(ch string) (string, assemble.Member) {
 }
 func (f logFacts) Guild(string) (assemble.Guild, bool)          { return assemble.Guild{}, false }
 func (f logFacts) Session(string) (SessionFacts, bool)          { return SessionFacts{}, false }
-func (f logFacts) RecentNames(int) []string                     { return nil }
+func (f logFacts) TakenNames() []string                         { return nil }
 func (f logFacts) AgentColors(string) (map[string]string, bool) { return nil, false }
 func (f logFacts) Computers(string, gate.Identity) (string, []assemble.Computer, bool) {
 	return "", nil, false
@@ -161,54 +160,50 @@ func (m *memLedger) Backs() []string {
 
 // ---- mentions (docs/inputs.md "@") ----
 
-// table is a channel's members table with what reads it: by id, by name (any case; the first
-// of those that go by it), how many go by each name.
+// table holds the members as they are shown to a channel's agents.
 type table struct {
-	rows   []assemble.Member
-	byID   map[string]string
-	byName map[string]string
-	ofName map[string][]string
-}
-
-func tableOf(rows []assemble.Member) *table {
-	t := &table{byID: map[string]string{}, byName: map[string]string{}, ofName: map[string][]string{}}
-	for _, m := range rows {
-		t.add(m)
-	}
-	return t
+	rows     []assemble.Member
+	byID     map[string]assemble.Member
+	platform func(string) string
 }
 
 func (t *table) add(m assemble.Member) {
-	if m.ID == "" || t.byID[m.ID] != "" {
+	if m.ID == "" || t.byID[m.ID].ID != "" {
 		return
 	}
+	m.Platform = t.platform(m.ID)
 	t.rows = append(t.rows, m)
-	t.byID[m.ID] = m.Name
-	l := strings.ToLower(m.Name)
-	if t.byName[l] == "" {
-		t.byName[l] = m.ID
-	}
-	t.ofName[l] = append(t.ofName[l], m.ID)
+	t.byID[m.ID] = m
 }
 
-// ambiguous is the first <at name/> of text that more than one member of t goes by (agents with
-// no name yet, shown by their model's: docs/channels.md "称呼"), and those members, by name and
-// id; none if each names one.
-func (t *table) ambiguous(text string) (string, []string) {
+// checkAts rejects unknown and ambiguous names before an agent's message is posted.
+func (t *table) checkAts(text string, strict bool) error {
 	for _, e := range satori.Ats(satori.ForwardCalls(text)) {
-		name := e.Attr("name")
-		if e.Attr("id") != "" || name == "" {
+		if e.Attr("type") != "" || e.Attr("role") != "" {
 			continue
 		}
-		if ids := t.ofName[strings.ToLower(name)]; len(ids) > 1 {
-			var out []string
-			for _, id := range ids {
-				out = append(out, fmt.Sprintf(`%s (%s)`, t.byID[id], id))
+		if id := e.Attr("id"); id != "" {
+			if !strict || t.byID[id].ID != "" {
+				continue
 			}
-			return name, out
+		} else if e.Attr("name") != "" {
+			found := e.Targets(t.rows)
+			if len(found) == 1 || len(found) == 0 && !strict && !e.Has("platform") {
+				continue
+			}
+			if len(found) > 1 {
+				var choices []string
+				for _, m := range found {
+					choices = append(choices, fmt.Sprintf("%s (%s)", assemble.At(m.Name, m.Platform, true), m.ID))
+				}
+				return fmt.Errorf("%w: ambiguous mention, choose one of %s", ErrNoMention, strings.Join(choices, ", "))
+			}
+		} else {
+			continue
 		}
+		return fmt.Errorf("%w: %s names no member of the channel, members: %s", ErrNoMention, satori.String([]satori.Element{e}), strings.Join(t.names(), ", "))
 	}
-	return "", nil
+	return nil
 }
 
 // names are the table's names, for a refusal that lists them.
@@ -220,18 +215,21 @@ func (t *table) names() []string {
 	return out
 }
 
-// mentions are the table's names as satori.WithAts takes them: what a person's plain "@name"
-// is read as.
-func (t *table) mentions() []satori.Mention {
-	var out []satori.Mention
-	for _, m := range t.rows {
-		out = append(out, satori.Mention{Name: m.Name, ID: m.ID})
+func (r *Relay) tableOfCh(ch string) *table {
+	t := &table{byID: make(map[string]assemble.Member), platform: r.Platform}
+	for _, m := range r.facts.Members(ch) {
+		t.add(m)
 	}
-	return out
+	return t
 }
 
-// tableOfCh is channel ch's members table.
-func (r *Relay) tableOfCh(ch string) *table { return tableOf(r.facts.Members(ch)) }
+func agentMentions(list []deliver.Agent) []satori.Mention {
+	ms := make([]satori.Mention, 0, len(list))
+	for _, a := range list {
+		ms = append(ms, satori.Mention{Name: a.Call, ID: a.Member, Platform: a.Platform})
+	}
+	return ms
+}
 
 // named are the sessions of list's agents that words text names (docs/inputs.md "@"): its <at>
 // elements, by id or by name, <at type="all"/> and <at role="agent"/> all of them; a person's
@@ -255,9 +253,9 @@ func (r *Relay) named(text string, person bool, list []deliver.Agent) []string {
 				add(s)
 			}
 		case e.Attr("name") != "":
-			for _, a := range list {
-				if strings.EqualFold(a.Call, e.Attr("name")) {
-					add(a.Session)
+			if found := e.Targets(agentMentions(list)); len(found) == 1 {
+				if id, ok := r.sessionOf(found[0].ID); ok {
+					add(id)
 				}
 			}
 		}
@@ -274,40 +272,6 @@ func (r *Relay) named(text string, person bool, list []deliver.Agent) []string {
 		}
 	}
 	return out
-}
-
-// unknownAts are the <at> elements of an agent's words that name none of t's members: by a name
-// none goes by, or an id none has.
-func unknownAts(text string, t *table) []string {
-	var out []string
-	for _, e := range satori.Ats(satori.ForwardCalls(text)) {
-		id, name := e.Attr("id"), e.Attr("name")
-		switch {
-		case e.Attr("type") != "" || e.Attr("role") != "":
-		case id != "":
-			if t.byID[id] == "" {
-				out = append(out, `<at id="`+satori.Escape(id)+`"/>`)
-			}
-		case name != "":
-			if t.byName[strings.ToLower(name)] == "" {
-				out = append(out, `<at name="`+satori.Escape(name)+`"/>`)
-			}
-		}
-	}
-	return out
-}
-
-// idsOf is an agent's words with each <at name/> it wrote as Satori's <at id name/> of that
-// member (kept so: docs/inputs.md "@"; a page names an agent's by its name now, its id).
-func idsOf(text string, t *table) string {
-	return satori.MapAts(text, func(e satori.Element) string {
-		name := e.Attr("name")
-		id := t.byName[strings.ToLower(name)]
-		if e.Attr("id") != "" || name == "" || id == "" || len(t.ofName[strings.ToLower(name)]) > 1 {
-			return satori.String([]satori.Element{e})
-		}
-		return satori.String([]satori.Element{satori.Tag("at", []string{"id", id, "name", t.byID[id]})})
-	})
 }
 
 // plainAts are the names of t's members an agent's words call with a plain "@" (outside its
@@ -327,7 +291,7 @@ func plainAts(text string, t *table) []string {
 // as one: person), <at type="all"/> and <at role="agent"/> as they are.
 func agentWords(text string, person bool, t *table) string {
 	if person && strings.Contains(text, "@") {
-		text = satori.WithAts(text, t.mentions())
+		text = satori.WithAts(text, t.rows)
 	}
 	var b strings.Builder
 	for i, p := range satori.SplitAts(text) {
@@ -347,7 +311,13 @@ func agentWords(text string, person bool, t *table) string {
 		case e.Attr("role") == "agent":
 			b.WriteString(`<at role="agent"/>`)
 		default:
-			name := cmp.Or(t.byID[e.Attr("id")], e.Attr("name"))
+			m := t.byID[e.Attr("id")]
+			if m.ID == "" && e.Attr("name") != "" {
+				if found := e.Targets(t.rows); len(found) == 1 {
+					m = found[0]
+				}
+			}
+			name := cmp.Or(m.Name, e.Attr("name"))
 			if name == "" {
 				if ident.IsAgent(e.Attr("id")) {
 					name = "agent"
@@ -355,7 +325,9 @@ func agentWords(text string, person bool, t *table) string {
 					name = e.Attr("id")
 				}
 			}
-			b.WriteString(assemble.At(name))
+			platform := cmp.Or(m.Platform, e.Attr("platform"))
+			qualified := e.Has("platform") || len(deliver.Matches(t.rows, name, "", false)) > 1
+			b.WriteString(assemble.At(name, platform, qualified))
 		}
 	}
 	return b.String()
@@ -426,7 +398,6 @@ func (r *Relay) channelWords(ch string, me channel.Member, by map[string]channel
 	t := r.tableOfCh(ch)
 	base := len(t.rows) // the facts' rows; after them, authors the facts have not
 	upTo = me.Seen
-	self := []deliver.Agent{{Session: to, Member: me.Member, Call: me.Shown()}}
 	run := runBefore(rows, o.Run)
 	var msgs []assemble.Msg
 	for _, m := range rows {
@@ -455,7 +426,7 @@ func (r *Relay) channelWords(ch string, me channel.Member, by map[string]channel
 		// By the name the members table has for it (one name an input through).
 		who := WhoOf(m, by)
 		t.add(assemble.Member{Name: who, ID: m.Author})
-		who = cmp.Or(t.byID[m.Author], who)
+		who = cmp.Or(t.byID[m.Author].Name, who)
 		body := fileNames(satori.ForwardWords(m.Text), m.D.Files, m.Seq)
 		if run > 0 && m.Seq >= run {
 			body = filesWhole(satori.ForwardWords(m.Text), m.D.Files)
@@ -463,11 +434,11 @@ func (r *Relay) channelWords(ch string, me channel.Member, by map[string]channel
 				*o.Files = append(*o.Files, m.D.Files...)
 			}
 		}
-		msgs = append(msgs, assemble.Msg{Seq: m.Seq, Author: who, Platform: r.authorPlatform(m.Author), Quote: m.D.Quote, Body: agentWords(body, person, t)})
+		msgs = append(msgs, assemble.Msg{Seq: m.Seq, Author: who, Platform: r.Platform(m.Author), Quote: m.D.Quote, Body: agentWords(body, person, t)})
 		if m.At < me.Joined {
 			continue
 		}
-		if slices.Contains(r.named(m.Text, person, self), to) {
+		if slices.Contains(r.named(m.Text, person, list), to) {
 			named = true
 		}
 		if Weighs(m) {
@@ -476,11 +447,11 @@ func (r *Relay) channelWords(ch string, me channel.Member, by map[string]channel
 	}
 	if o.Calling != nil {
 		call := *o.Calling
-		if n := t.byID[call.From]; n != "" {
+		if n := t.byID[call.From].Name; n != "" {
 			call.Author = n
 		}
 		if call.Platform == "" && call.From != "" {
-			call.Platform = r.authorPlatform(call.From)
+			call.Platform = r.Platform(call.From)
 		}
 		msgs = append(msgs, call)
 	}
@@ -499,7 +470,7 @@ func (r *Relay) channelWords(ch string, me channel.Member, by map[string]channel
 	cl.Calls++
 	// The members table and the channel's name: where the ledger lacks them or they changed.
 	// The calling message's author too (the others' are in already).
-	if m := o.Calling; m != nil && m.From != "" && t.byID[m.From] == "" {
+	if m := o.Calling; m != nil && m.From != "" && t.byID[m.From].ID == "" {
 		t.add(assemble.Member{Name: m.Author, ID: m.From})
 	}
 	// Given again where the facts' rows changed, or an author not among them (a person of
@@ -516,8 +487,8 @@ func (r *Relay) channelWords(ch string, me channel.Member, by map[string]channel
 	if !had || cl.Members != h || fresh {
 		rows := slices.Clone(t.rows)
 		for _, id := range slices.Sorted(maps.Keys(cl.Extra)) {
-			if t.byID[id] == "" {
-				rows = append(rows, assemble.Member{Name: cl.Extra[id], ID: id})
+			if t.byID[id].ID == "" {
+				rows = append(rows, assemble.Member{Name: cl.Extra[id], ID: id, Platform: r.Platform(id)})
 			}
 		}
 		if cl.Extra == nil {
@@ -533,7 +504,7 @@ func (r *Relay) channelWords(ch string, me channel.Member, by map[string]channel
 	}
 	if name, by := r.facts.ChannelName(ch); name != "" && name != ch && (!had || cl.Name != name) {
 		// Who named it, as the members table names them.
-		c.Name, c.NamedBy, cl.Name = name, cmp.Or(t.byID[by.ID], by.Name), name
+		c.Name, c.NamedBy, cl.Name = name, cmp.Or(t.byID[by.ID].Name, by.Name), name
 	}
 	at.folder(&c, ch, &cl, had)
 	if o.Title && c.Pull && ledger.Due(cl.TitleAt, cl.Calls) {
@@ -542,11 +513,14 @@ func (r *Relay) channelWords(ch string, me channel.Member, by map[string]channel
 	return c, cl, upTo, count, named, nil
 }
 
-// authorPlatform returns the linked node or external Bot platform name for speakers not native to
+// Platform returns the linked node or external Bot platform name for speakers not native to
 // this node (<otherNode>/... or <self>/<botApp>/<login>); empty for this node's own people/agents.
-func (r *Relay) authorPlatform(author string) string {
-	app, _, ok := ident.AppLogin(r.st.Node(), author)
-	if !ok || app == r.st.Node() {
+func (r *Relay) Platform(author string) string {
+	app, _, _ := ident.AppLogin(r.st.Node(), author)
+	if id, ok := r.sessionOf(author); ok {
+		app, _ = r.host.Far(id)
+	}
+	if app == "" || app == r.st.Node() {
 		return ""
 	}
 	return cmp.Or(r.host.EndpointName(app), app)
@@ -557,14 +531,14 @@ func (r *Relay) authorPlatform(author string) string {
 // name it went by then; one joined by the name it goes by now, to be called by.
 func (r *Relay) eventOf(m channel.Message, t *table, by map[string]channel.Member) *assemble.Event {
 	ev := m.D.Event
-	e := &assemble.Event{Type: ev.Type, Nick: ev.Nick, From: ev.From}
+	e := &assemble.Event{Type: ev.Type, Nick: ev.Nick, From: ev.From, Platform: r.Platform(ev.Member)}
 	if m.Author != "" {
 		who := WhoOf(m, by)
 		t.add(assemble.Member{Name: who, ID: m.Author})
-		e.By = cmp.Or(t.byID[m.Author], who)
+		e.By = cmp.Or(t.byID[m.Author].Name, who)
 	}
 	if ev.Type == "join" {
-		e.Nick = cmp.Or(t.byID[ev.Member], ev.Nick)
+		e.Nick = cmp.Or(t.byID[ev.Member].Name, ev.Nick)
 	}
 	return e
 }
@@ -583,7 +557,7 @@ func (r *Relay) folder(c *assemble.Channel, ch string, cl *ledger.Channel, had b
 func hashMembers(rows []assemble.Member) string {
 	var b strings.Builder
 	for _, m := range rows {
-		b.WriteString(m.Name + "\x00" + m.ID + "\x00")
+		b.WriteString(m.Name + "\x00" + m.ID + "\x00" + m.Platform + "\x00")
 	}
 	return assemble.Hash(b.String())
 }
@@ -681,7 +655,8 @@ func (r *Relay) ownWords(to string, call bool, work workAt, evs ...string) (w as
 			if ledger.Due(l.NameAt, l.Calls) {
 				w.TodoName, w.TodoColor, l.NameAt = f.Self.Name == "", f.Color == "", l.Calls
 				if w.TodoName {
-					w.Avoid = assemble.NameStarts(r.facts.RecentNames(25))
+					w.Taken = r.facts.TakenNames()
+					w.Suggestions = channel.PickNames(w.Taken, 6)
 				}
 				if w.TodoColor {
 					w.Free = r.freeColors(to, work.Channel)

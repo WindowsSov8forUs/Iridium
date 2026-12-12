@@ -1846,7 +1846,7 @@ export interface Entry {
  * it is; Agent, its harness; Name, what it runs as now ("Claude Opus 5.5 High"), for people; Model,
  * the model's own id (claude-opus-5-5, mistral/deepseek-v4-1-flash-1017), Effort, its thinking
  * level, for agents; Nick, its name in this channel (Satori's guild.member.nick: its own name
- * unless it chose another here or Iridium gave it "<name>-2"; "" while it has none); Status, its lamp; Cwd, Machine, where it runs. On: an
+ * unless it chose another here; "" while it has none); Status, its lamp; Cwd, Machine, where it runs. On: an
  * agent's subscriptions (Trigger), what wakes it beside what names it. What an agent writes in a turn
  * a channel called is said in that channel. Seen: the number of the last message the agent was
  * given.
@@ -1946,8 +1946,8 @@ export interface ChannelLogin {
  * folder; at this node, in its scratch folder, ~/Iridium, when the channel's folder is at a
  * computer), listed there as any session. Node: the Iridium that runs it, by name or ID (GET
  * internal/nodes; "" this one): another, linked here, runs its Agent (one it offers) there, its
- * session made there (docs/link.md "会话接口"). Nick: what it is called by ("": the one it has,
- * else one made); On: what wakes it beside what names it (none: nothing).
+ * session made there (docs/link.md "会话接口"). Nick: what it is called by (empty for its own
+ * name); On: what wakes it beside what names it (none: nothing).
  */
 export interface NewMember {
   session?: string;

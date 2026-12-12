@@ -115,7 +115,7 @@ func TestChannelAts(t *testing.T) {
 	if code != 200 || r.Seq == 0 {
 		t.Fatalf("send: %d %+v", code, r)
 	}
-	l.waitReply("web", ch, `ok: ping <at name="Ann"/>, here`)
+	l.waitReply("web", ch, `ok: ping <at name="Ann" platform="bot"/>, here`)
 	// The agent's own words name her too, once they are told as its reply: a moment after its
 	// turn's end is seen. Waited for, so that it is not after she has read (below).
 	told := false

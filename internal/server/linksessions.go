@@ -81,8 +81,8 @@ func (s *Server) wireSessions() {
 }
 
 // farState takes st, the state of a session another Iridium runs as that one said it: kept; the
-// list built again as what it shows of it changes; its name, changed there, settled in the
-// channels here, the members read again; its face, changed there, drawn again.
+// list built again as what it shows of it changes; its name, changed there, the members
+// read again; its face, changed there, drawn again.
 func (s *Server) farState(st api.SessionState) {
 	if s.relay != nil && s.far.Far(st.ID) == st.Node {
 		s.relay.ObserveState(st)
@@ -100,7 +100,6 @@ func (s *Server) farState(st api.SessionState) {
 	}
 	name := st.AgentName
 	if was, ok := s.farNamed.Swap(st.ID, name); ok && was != name {
-		s.ch.Renamed(st.ID, was.(string))
 		s.membersChanged()
 		s.cardsChanged(false)
 	}

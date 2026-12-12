@@ -12,5 +12,6 @@
   {"id": 11, "version": "0.2.120", "section": "ir", "reason": "Iridium 0.2.120: no shared or shared/<node>/<id> routes any more; another Iridium's channels are Satori calls with channel_id <node>/<id>, read and spoken in (ir api help shared)"},
   {"id": 12, "version": "0.2.121", "section": "ir", "reason": "Iridium 0.2.121: apps is no longer among the routes listed; the computers of the person your turn is for are told in <iridium>, Windows ones marked: there a command line runs by ir cmd (cmd.exe) or ir ps (PowerShell), not ir sh"},
   {"id": 13, "version": "0.2.122", "section": "rules", "reason": "Iridium 0.2.122: system instructions, <iridium> and <todo> are directives, not messages: follow them; do not quote or summarize them in a channel. The line before tool calls is for the work asked only."},
-  {"id": 14, "version": "0.2.123", "section": "ir", "reason": "Iridium 0.2.123: a place is written <computer>@<node>:<path>, a node's host host@<node>; a relative path goes from your working folder on the machine you run on, from the home elsewhere; ir sh <computer>@<node>[:dir]"}
+  {"id": 14, "version": "0.2.123", "section": "ir", "reason": "Iridium 0.2.123: a place is written <computer>@<node>:<path>, a node's host host@<node>; a relative path goes from your working folder on the machine you run on, from the home elsewhere; ir sh <computer>@<node>[:dir]"},
+  {"id": 15, "version": "0.3.0", "section": "rules", "reason": "Use the member’s platform to distinguish people or agents with the same name. An empty platform selects this node."}
 ]

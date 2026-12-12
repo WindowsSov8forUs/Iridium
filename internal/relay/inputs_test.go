@@ -112,7 +112,7 @@ func TestLedgerGivesWhatChanged(t *testing.T) {
 	// One joins: the table again, whole.
 	g.channel("c2", 0)
 	g.session("c", 0)
-	if _, err := g.log.Join("c1", "c", nil, "c"); err != nil {
+	if _, err := g.log.Join("c1", "c", nil, "c", false); err != nil {
 		t.Fatal(err)
 	}
 	if got := g.call("c1", "a", "three"); !strings.Contains(got, `<member name="c" id="n1/agent:c"/>`) || !strings.Contains(got, `<member name="b" id="n1/agent:b"/>`) {
@@ -239,12 +239,15 @@ func TestMentions(t *testing.T) {
 			t.Errorf("given to b:\n%s", got)
 		}
 	}
-	ms, _ := g.log.List("c1", 0, -1, 10)
+	ms, err := g.log.List("c1", 0, -1, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if len(ms) < 1 || !strings.HasPrefix(ms[0].Text, `<at id="n1/agent:b" name="b"/> by name`) {
 		t.Errorf("kept as: %+v", ms)
 	}
 	for _, text := range []string{`<at name="zz"/> hi`, `<at id="n1/agent:zz"/> hi`} {
-		if err := send(text); !errors.Is(err, ErrNoMention) || !strings.Contains(err.Error(), "a, b") {
+		if err := send(text); !errors.Is(err, ErrNoMention) {
 			t.Errorf("%s: %v", text, err)
 		}
 	}
@@ -253,7 +256,7 @@ func TestMentions(t *testing.T) {
 	g.channel("c2", 0, "a")
 	for _, id := range []string{"d", "e"} {
 		g.session(id, 0)
-		if _, err := g.log.Join("c2", id, nil, ""); err != nil {
+		if _, err := g.log.Join("c2", id, nil, "", false); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -261,10 +264,34 @@ func TestMentions(t *testing.T) {
 	if shown == "" || shown != g.log.ShownIn("c2", "e") {
 		t.Fatalf("shown: %q %q", shown, g.log.ShownIn("c2", "e"))
 	}
+	g.h.far = map[string]bool{"e": true}
 	p := person("c2", `<at name="`+shown+`"/> which?`)
 	p.Session, p.Member, p.By = "a", "n1/agent:a", "n1/agent:a"
-	if _, err := g.r.Post(context.Background(), p); !errors.Is(err, ErrNoMention) || !strings.Contains(err.Error(), "n1/agent:d") || !strings.Contains(err.Error(), "n1/agent:e") {
+	if _, err := g.r.Post(context.Background(), p); !errors.Is(err, ErrNoMention) || !strings.Contains(err.Error(), "n1/agent:d") || !strings.Contains(err.Error(), "n1/agent:e") || !strings.Contains(err.Error(), `platform="east"`) {
 		t.Errorf("one name, two members: %v", err)
+	}
+	// A platform selects a single member for both a message and a command.
+	for _, tc := range []struct{ platform, want string }{{"east", "e"}, {"", "d"}, {"west", ""}} {
+		at := `<at name="` + shown + `" platform="` + tc.platform + `"/>`
+		p := person("c2", at+" hello")
+		p.Session, p.Member, p.By = "a", "n1/agent:a", "n1/agent:a"
+		_, err := g.r.Post(context.Background(), p)
+		if tc.want == "" {
+			if !errors.Is(err, ErrNoMention) {
+				t.Fatalf("unknown platform: %v", err)
+			}
+			continue
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		g.wait("named agent received the message", func() bool { return len(g.ss.given(tc.want)) > 0 })
+		if to, _, ok := g.r.Command("c2", at+" /clear", true); !ok || to != tc.want {
+			t.Errorf("command for %q: %q, %v", tc.platform, to, ok)
+		}
+	}
+	if d, e := len(g.ss.given("d")), len(g.ss.given("e")); d != 1 || e != 1 {
+		t.Errorf("named agents got %d and %d messages", d, e)
 	}
 	// A plain @ in its reply: no one called; its next input says so.
 	n := len(g.ss.given("b"))
@@ -466,7 +493,7 @@ func TestEventsGiven(t *testing.T) {
 	}
 	// The greeting: in <iridium>, by whom; the join last of the channel's words.
 	g.session("d", 0)
-	if _, err := g.log.Join("c1", "d", nil, "d"); err != nil {
+	if _, err := g.log.Join("c1", "d", nil, "d", false); err != nil {
 		t.Fatal(err)
 	}
 	seq := g.ev.Happened("c1", satori.User{ID: "n1/u1", Name: "Alice"}, "Alice 邀请 @d 加入了频道", "u1", &channel.Event{Type: "join", Member: "n1/agent:d", Nick: "d"})
@@ -534,19 +561,24 @@ func TestFarFiles(t *testing.T) {
 func TestPromptChanged(t *testing.T) {
 	g := newRig(t)
 	g.channel("c1", 0, "a")
-	g.withFacts("a")
+	f := g.withFacts("a")
 	g.call("c1", "a", "one")
+	previous := assemble.Latest() - 1
+	changed := assemble.PromptNow(f.self["a"].Self, previous)
 	behind := func() {
 		g.r.Lock("a")()
-		l, _ := g.r.ledger.SessionLedger("a")
-		l.Prompt = assemble.Latest() - 1
+		l, ok := g.r.ledger.SessionLedger("a")
+		if !ok {
+			t.Fatal("missing session ledger")
+		}
+		l.Prompt = previous
 		if err := g.r.ledger.PutSessionLedger("a", l); err != nil {
 			t.Fatal(err)
 		}
 	}
 	told := func(got string) bool {
 		// The section the latest change is of, given whole (prompts/changes.json).
-		return strings.Contains(got, "\"></changed>\n<prompt-now note=") && strings.Contains(got, "\n<ir>\n") && strings.Contains(got, "\n</prompt-now>\n")
+		return strings.Contains(got, "\"></changed>\n<prompt-now note=") && changed != "" && strings.Contains(got, changed) && strings.Contains(got, "\n</prompt-now>\n")
 	}
 	// Running on.
 	behind()

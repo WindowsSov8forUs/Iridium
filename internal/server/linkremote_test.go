@@ -107,8 +107,8 @@ func follow(t *testing.T, l *live, asLive bool) <-chan satori.Event {
 
 // Channels across a Link through Satori (docs/link.md "重新设计"): what A shares with B is at B
 // as "<A>/<id>", by B's own link to A: listed after B's own, read, spoken in (at A by B's app's
-// login of the one who speaks, approved at once, named as it is, "-2" where a channel has the
-// name), changed only by who said them; A's events in B's outbox, their ids B's; nothing else of
+// login of the one who speaks, approved at once, with its own name), changed only by who said
+// them; A's events in B's outbox, their ids B's; nothing else of
 // A's is there; B's guests have none of it; A gone, its rows stay, offline.
 func TestLinkRemoteChannels(t *testing.T) {
 	t.Parallel()
@@ -189,8 +189,7 @@ func TestLinkRemoteChannels(t *testing.T) {
 	}
 	hello := ml.Data[j].ID
 
-	// Said by B's person: at A by B's app's login of it, approved at once, named as it is (-2
-	// where room has the name: A's own person goes by it too).
+	// B's person keeps the same name even where A's own person goes by it too.
 	var me api.Me
 	b.want(200, "web", "GET", "/v1/internal/me", nil, &me)
 	var sent []satori.Message
@@ -208,7 +207,10 @@ func TestLinkRemoteChannels(t *testing.T) {
 	}
 	said := func(ch, text string) channel.Message {
 		t.Helper()
-		ms, _ := a.s.ch.List(ch, 0, -1, 100)
+		ms, err := a.s.ch.List(ch, 0, -1, 100)
+		if err != nil {
+			t.Fatal(err)
+		}
 		k := slices.IndexFunc(ms, func(m channel.Message) bool { return m.Text == text })
 		if k < 0 {
 			t.Fatalf("%q not said in %s: %+v", text, ch, ms)
@@ -217,11 +219,11 @@ func TestLinkRemoteChannels(t *testing.T) {
 	}
 	m := said(room, "hi from B")
 	// By its ID as is: B's person "<B>/<login>", B's app here by B's node ID.
-	if m.Author != me.ID || ident.Node(me.ID) != whose || !strings.HasPrefix(m.Name, me.Name) {
+	if m.Author != me.ID || ident.Node(me.ID) != whose || m.Name != me.Name {
 		t.Fatalf("at A: %q by %q, want %s (%s)", m.Name, m.Author, me.ID, me.Name)
 	}
-	if l, found, _ := a.s.st.Login(whose, me.Login); !found || l.ApprovedAt.IsZero() || l.Name != me.Name {
-		t.Fatalf("its login at A: %+v %v", l, found)
+	if l, found, err := a.s.st.Login(whose, me.Login); err != nil || !found || l.ApprovedAt.IsZero() || l.Name != me.Name {
+		t.Fatalf("its login at A: %+v %v %v", l, found, err)
 	}
 	// Not removed alone: it goes with the link (kumo, 2026-12-08), by either route.
 	a.want(422, "socket", "DELETE", "/v1/internal/apps/"+whose+"/logins/"+me.Login, nil, nil)

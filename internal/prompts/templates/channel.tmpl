@@ -7,7 +7,7 @@
 {{- end}}
 {{define "members" -}}
 <members>
-{{range .}}<member name="{{attr .Name}}" id="{{attr .ID}}"/>
+{{range .}}<member name="{{attr .Name}}"{{if .Platform}} platform="{{attr .Platform}}"{{end}} id="{{attr .ID}}"/>
 {{end}}</members>
 {{- end}}
 {{define "todo-title" -}}
@@ -24,13 +24,13 @@
 <event id="{{.Seq}}" type="{{.Type}}"{{if .By}} by="{{attr .By}}"{{end}}>{{.Body}}</event>
 {{- end}}
 {{define "event-join" -}}
-<at name="{{attr .Nick}}"/> joined
+<at name="{{attr .Nick}}"{{if .Platform}} platform="{{attr .Platform}}"{{end}}/> joined
 {{- end}}
 {{define "event-leave" -}}
 {{body .Nick}} left
 {{- end}}
 {{define "event-rename" -}}
-{{body .From}} is now <at name="{{attr .Nick}}"/>
+{{body .From}} is now <at name="{{attr .Nick}}"{{if .Platform}} platform="{{attr .Platform}}"{{end}}/>
 {{- end}}
 {{define "cut" -}}
 [{{.Left}} more characters{{if .Pull}}: ir api message.get channel_id={{.Channel}} message_id={{.Seq}}{{end}}]

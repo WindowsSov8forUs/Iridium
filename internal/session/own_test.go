@@ -86,11 +86,25 @@ func TestOwn(t *testing.T) {
 func TestArchiveTree(t *testing.T) {
 	t.Parallel()
 	r := groupRig(t)
-	top, _ := r.m.Create(bg, api.NewSession{Cwd: r.cwd}, "网页")
-	child, _ := r.m.Create(bg, api.NewSession{Cwd: r.cwd, Caller: top}, "ir:"+top)
-	grand, _ := r.m.Create(bg, api.NewSession{Cwd: r.cwd, Caller: child}, "ir:"+child)
-	out, _ := r.m.Create(bg, api.NewSession{Cwd: r.cwd, Caller: top}, "ir:"+top)
+	create := func(caller string) string {
+		t.Helper()
+		from := "网页"
+		if caller != "" {
+			from = "ir:" + caller
+		}
+		id, err := r.m.Create(bg, api.NewSession{Cwd: r.cwd, Caller: caller}, from)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	top := create("")
+	child := create(top)
+	grand, out := create(child), create(top)
 	if err := r.m.Detach(bg, out); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.store.SetAgentCalled(child, "Rin"); err != nil {
 		t.Fatal(err)
 	}
 	if err := r.m.ArchiveTree(bg, top, true); err != nil {
@@ -102,6 +116,16 @@ func TestArchiveTree(t *testing.T) {
 	if r.row(out).Archived {
 		t.Error("the one taken out archived too")
 	}
+	if err := r.store.SetAgentCalled(out, "rin"); err != nil {
+		t.Fatal(err)
+	}
+	// The active owner wins. Two returning members can also share an old name.
+	if err := r.store.SetAgentCalled(top, "Kai"); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.store.SetAgentCalled(grand, "kai"); err != nil {
+		t.Fatal(err)
+	}
 	if err := r.m.ArchiveTree(bg, top, false); err != nil {
 		t.Fatal(err)
 	}
@@ -109,6 +133,10 @@ func TestArchiveTree(t *testing.T) {
 		if r.row(id).Archived {
 			t.Errorf("%s still archived", id)
 		}
+	}
+	names, err := r.store.AgentNames()
+	if err != nil || names[child] != "" || names[out] != "rin" || names[top] != "Kai" || names[grand] != "" {
+		t.Fatalf("names after restoring tree: %v, %v", names, err)
 	}
 	// The child alone: its own goes with it, its launcher stays.
 	if err := r.m.ArchiveTree(bg, child, true); err != nil {

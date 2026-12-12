@@ -375,7 +375,7 @@ func (g *rig) channel(ch string, before int, agents ...string) {
 		if _, ok := g.ss.states[a]; !ok {
 			g.session(a, 0)
 		}
-		if _, err := g.log.Join(ch, a, nil, a); err != nil {
+		if _, err := g.log.Join(ch, a, nil, a, false); err != nil {
 			g.t.Fatal(err)
 		}
 	}

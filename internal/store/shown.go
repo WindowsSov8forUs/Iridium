@@ -85,18 +85,38 @@ func (s *Store) ShownRow(agent, session string) (Shown, bool, error) {
 
 // Show sets the marker of agent's session; changed: it was not shown.
 func (s *Store) Show(agent, session string) (changed bool, err error) {
-	err = s.Tx(func(tx *sql.Tx) error {
-		var on bool
-		e := tx.QueryRow(`SELECT shown FROM shown WHERE agent = ? AND session = ?`, agent, session).Scan(&on)
-		if e != nil && !errors.Is(e, sql.ErrNoRows) {
-			return e
+	return s.ShowAll([]ShowKey{{agent, session}})
+}
+
+// ShowKey identifies a single visibility marker, including a hosted session's other ID.
+type ShowKey struct{ Agent, Session string }
+
+// ShowAll restores a tree and clears names that are now taken in one write.
+func (s *Store) ShowAll(keys []ShowKey) (bool, error) {
+	var changed bool
+	err := s.clearingNames(func(tx *nameTx) error {
+		for _, key := range keys {
+			var on bool
+			err := tx.QueryRow(`SELECT shown FROM shown WHERE agent = ? AND session = ?`, key.Agent, key.Session).Scan(&on)
+			if err != nil && !errors.Is(err, sql.ErrNoRows) {
+				return err
+			}
+			if !on {
+				if key.Agent != "" {
+					if err := s.restoreNames(tx, key.Session); err != nil {
+						return err
+					}
+				}
+				changed = true
+			}
+			if _, err := tx.Exec(`INSERT INTO shown (agent, session, shown, size, quiet_until, at) VALUES (?, ?, 1, 0, 0, ?)
+                ON CONFLICT (agent, session) DO UPDATE SET shown = 1, quiet_until = 0, at = excluded.at`, key.Agent, key.Session, now()); err != nil {
+				return err
+			}
 		}
-		changed = !on
-		_, e = tx.Exec(`INSERT INTO shown (agent, session, shown, size, quiet_until, at) VALUES (?, ?, 1, 0, 0, ?)
-			ON CONFLICT (agent, session) DO UPDATE SET shown = 1, quiet_until = 0, at = excluded.at`, agent, session, now())
-		return e
+		return nil
 	})
-	return changed, err
+	return changed && err == nil, err
 }
 
 // Hide takes the marker of agent's session off, noting the transcript's size; growth past it

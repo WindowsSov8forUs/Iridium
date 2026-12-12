@@ -14,9 +14,8 @@ import (
 )
 
 var (
-	ErrNick = errors.New("a name is letters, digits, _ and -, at most 32")
-	// ErrNickTaken: another member of the channel goes by the name: choose another.
-	ErrNickTaken = errors.New("another member of this channel goes by it; choose another")
+	ErrNick      = errors.New("a name is letters, digits, _ and -, at most 32")
+	ErrNickTaken = store.ErrNickTaken
 	// ErrFarNick: another Iridium runs the agent: its name is chosen there.
 	ErrFarNick  = errors.New("another Iridium runs this agent: its name is set there")
 	ErrNoMember = errors.New("no such member")
@@ -60,16 +59,15 @@ func (s *Service) given(session string) error {
 	if name == "" {
 		return nil
 	}
-	defer s.changed()
-	return s.st.SetAgentCalled(session, name)
+	return s.SetName(session, name)
 }
 
 // Join puts session's agent in channel, its subscriptions on (none: only what names it): a
 // subscription. There it sees what is said and is called by what names it; it has seen nothing
 // of the channel yet. nick, if any, is its name there (ErrNickTaken where another goes by it);
-// none, its own name, "<name>-2" where another goes by that (settle; docs/channels.md "称呼").
-// One at a time.
-func (s *Service) Join(channel, session string, on []api.Trigger, nick string) (Member, error) {
+// otherwise the agent uses its own name.
+// A saved nickname is restored only if it is still free.
+func (s *Service) Join(channel, session string, on []api.Trigger, nick string, fromArchive bool) (Member, error) {
 	s.jmu.Lock()
 	defer s.jmu.Unlock()
 	if s.In(channel, session) {
@@ -79,7 +77,7 @@ func (s *Service) Join(channel, session string, on []api.Trigger, nick string) (
 	if err != nil {
 		return Member{}, err
 	}
-	if nick != "" && !deliver.ValidNick(nick) {
+	if nick != "" && !deliver.NickSyntax(nick) {
 		return Member{}, ErrNick
 	}
 	if err := s.written(channel); err != nil {
@@ -88,53 +86,25 @@ func (s *Service) Join(channel, session string, on []api.Trigger, nick string) (
 	if err := s.given(session); err != nil {
 		return Member{}, err
 	}
-	s.nmu.Lock()
-	defer s.nmu.Unlock()
-	if nick != "" {
-		ms, err := s.Members(channel)
-		if err != nil {
-			return Member{}, err
-		}
-		if other := s.holder(channel, ms, nick, session); other != "" {
-			return Member{}, fmt.Errorf("%q: %s goes by it in this channel: %w", nick, other, ErrNickTaken)
-		}
-		if nick == s.Name(session) {
-			nick = ""
-		}
+	if nick == s.Name(session) {
+		nick = ""
 	}
 	row := store.ChannelMember{Channel: channel, Member: ident.AgentOf(s.st.Node(), session), Triggers: EncodeTriggers(on), Nick: nick}
-	err = s.st.PutChannelMember(row)
+	err = s.st.JoinChannelMember(&row, fromArchive)
 	s.changed()
 	if err != nil {
 		return Member{}, err
 	}
-	s.settle(channel, session)
-	for _, m := range must(s.Members(channel)) {
-		if m.Member == row.Member {
-			return m, nil
-		}
-	}
 	return Member{ChannelMember: row, Session: session, Name: s.Name(session)}, nil
 }
-
-func must(ms []Member, _ error) []Member { return ms }
 
 // Moved: session next goes on in session old's place (a session cleared): the channels old is
 // a member of (its name in each), its name and its face are next's.
 func (s *Service) Moved(old, next string) error {
 	s.jmu.Lock()
 	defer s.jmu.Unlock()
-	err := s.st.MoveAgent(old, next)
-	s.changed()
-	if err != nil {
-		return err
-	}
-	s.nmu.Lock()
-	defer s.nmu.Unlock()
-	for _, ch := range s.Of(next) {
-		s.settle(ch, next)
-	}
-	return nil
+	defer s.changed()
+	return s.st.MoveAgent(old, next)
 }
 
 // ReID: session old is next, the same session by another ID (store.RenameSession): every row
@@ -157,12 +127,6 @@ func (s *Service) Leave(channel, member string) error {
 	s.changed()
 	if err == nil && !ok {
 		err = ErrNoMember
-	}
-	if err == nil {
-		// Its name there is free: a suffix given for it goes.
-		s.nmu.Lock()
-		s.settle(channel, "")
-		s.nmu.Unlock()
 	}
 	if err == nil {
 		err = s.unsubscribe(channel, func(from string) bool { return from == member })

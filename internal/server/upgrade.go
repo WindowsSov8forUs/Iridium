@@ -77,6 +77,7 @@ var gatedUpgrades = []upgradeStep{
 	{"0.2.123-at-places", (*Server).upgradeAtPlaces},
 	{"0.2.123-computer-type", (*Server).upgradeComputerType},
 	{"0.2.125-own-agent-logins", (*Server).upgradeOwnAgentLogins},
+	{"0.3.0-active-names", (*Server).upgradeActiveNames},
 }
 
 // upgrade runs each step of list not yet done, in order.
@@ -397,23 +398,19 @@ func (s *Server) upgradeWakeWeb() error {
 
 // upgradeNames: an agent's nick (one in all of this Iridium) is its name since 0.2.113, and its
 // name in a channel is its member's (docs/channels.md "称呼", kumo, 2026-12-06). Each nick becomes
-// its agent's name; one with none has no name (it is asked to choose one). In a channel where two
-// go by one name now, the later to join is "<name>-2" there (-3…).
+// its agent's name; one with none is asked to choose one.
 func (s *Server) upgradeNames() error {
 	n, err := s.st.NicksToNames()
 	if err != nil {
 		return err
 	}
 	s.ch.Reread()
-	if err := s.ch.Settle(); err != nil {
-		return err
-	}
 	s.logf("server: upgrade: %d nicks made names", n)
 	return nil
 }
 
 // upgradeRoleNames gives each session started as a role, with no name since 0.2.113, the role's
-// name back (store.RoleNamesBack), then settles the channels' names as upgradeNames does.
+// name back (store.RoleNamesBack).
 func (s *Server) upgradeRoleNames() error {
 	n, err := s.st.RoleNamesBack()
 	if err != nil {
@@ -423,9 +420,6 @@ func (s *Server) upgradeRoleNames() error {
 		return nil
 	}
 	s.ch.Reread()
-	if err := s.ch.Settle(); err != nil {
-		return err
-	}
 	s.logf("server: upgrade: %d sessions have their role's name back", n)
 	return nil
 }
@@ -992,4 +986,15 @@ func (s *Server) upgradeOwnAgentLogins() error {
 	left := s.leaveAll(func(m string) bool { return slices.Contains(gone, m) })
 	s.logf("server: upgrade: %d own-agent peer logins removed, %d rows rewritten, %d channel rows dropped", len(gone), rewritten, left)
 	return nil
+}
+
+func (s *Server) upgradeActiveNames() error {
+	return s.st.UpgradeActiveNames(func(id string) int64 {
+		st, err := s.m.State(id)
+		if err != nil {
+			s.logf("server: upgrade: cannot read last activity of %s: %v", id, err)
+			return 0
+		}
+		return st.UpdatedAt
+	})
 }

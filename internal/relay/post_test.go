@@ -208,7 +208,7 @@ func TestPostToPersonWakesNone(t *testing.T) {
 		t.Fatal(err)
 	}
 	g.session("a", 0)
-	if _, err := g.log.Join("c1", "a", channel.EveryoneOn, "a"); err != nil {
+	if _, err := g.log.Join("c1", "a", channel.EveryoneOn, "a", false); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := g.r.Post(context.Background(), person("c1", "@mapo the GitHub page")); err != nil {
@@ -237,7 +237,7 @@ func TestPostInWorkChannel(t *testing.T) {
 	g := newRig(t)
 	g.channel("c1", 1, "a")
 	g.channel("c2", 0)
-	if _, err := g.log.Join("c2", "a", nil, "a"); err != nil {
+	if _, err := g.log.Join("c2", "a", nil, "a", false); err != nil {
 		t.Fatal(err)
 	}
 	g.called("a", "t1", "c1", 1)

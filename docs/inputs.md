@@ -33,7 +33,7 @@ kumo 2026-12-06 批准，0.2.112 起实现。
 | 种类 | 外壳 | 里面 | 范围 |
 | --- | --- | --- | --- |
 | 系统提示 | `<self>` `<glossary>` `<rules>` `<ir>` `<role>` `<memory>` | 自己是谁和驱动目录、术语、频道规则、`ir` 用法、角色、记忆 | 整个进程 |
-| Ir 的话 | `<iridium>` | 属于这个人的：`<changed>`（改名、改颜色、改角色模型模式记忆、版本更新）、`<todo>`（起名字、选颜色）、这个回合的人的电脑（见“电脑”）、事件（刚被邀请进频道时请它打招呼、`on` 和定时唤醒它的那几行、存了凭据、它开的 agent 没说话、纯文本 @、频道里撞了名、额度恢复、重启后接着做、auto 拦下一步时可请人确认（每回合一次，插进当前回合，不在跑时随下一份输入）） | 这个会话 |
+| Ir 的话 | `<iridium>` | 属于这个人的：`<changed>`（改名、改颜色、改角色模型模式记忆、版本更新）、`<todo>`（起名字、选颜色）、这个回合的人的电脑（见“电脑”）、事件（刚被邀请进频道时请它打招呼、`on` 和定时唤醒它的那几行、存了凭据、它开的 agent 没说话、纯文本 @、额度恢复、重启后接着做、auto 拦下一步时可请人确认（每回合一次，插进当前回合，不在跑时随下一份输入）） | 这个会话 |
 | 频道的话 | `<channel id name named-by ir>` | 属于这个频道的：`<members>`、`<todo>`（起标题）、`<more>`、消息和事件（`<event>`） | 一个频道 |
 
 系统提示（不设字数上限，只统计各段字数，`assemble.Record`；记忆按条数给最新 10 条；kumo，2026-12-07 定稿）：
@@ -52,7 +52,7 @@ kumo 2026-12-06 批准，0.2.112 起实现。
 <iridium>
 <changed reason="Iridium 0.2.113: your nick is now your name (PATCH internal/self name=); …">…</changed>
 <todo>choose your name and colour: ir api PATCH internal/self name=<name> color=<colour>
-(a name as anime characters have: an everyday given name, or a thing whose meaning fits; short, easy to call; colour one of green, purple)</todo>
+Choose a short name like an anime character’s, either a given name or a word that suits you. Avoid names already in use here (Haku, kumo). Available names include Kiri, Mio, Haru, Jun, Yui, Rei. Choose one of green, purple.</todo>
 </iridium>
 <channel id="88baf9d5-…" name="computer 接入条件" named-by="kumo" ir="Otae">
 <members>
@@ -69,11 +69,11 @@ kumo 2026-12-06 批准，0.2.112 起实现。
 - 消息照 Satori：`<message id>`，发言者是子元素 `<author>`，`name` 是成员表里的名字（它在这个频道里的名字，`channels.md`“称呼”）；来自其他 Link 节点或外部 Bot 平台的发言者另带 `platform="<节点/平台名>"`（如 `<author name="kumo" platform="Kumo-2"/>`），本节点成员不带 `platform`。完整 ID 只在成员表里。
 - 消息按顺序，只放它还没看到的、不是它自己说的；叫它的那句自然在最后。
 - 至多 20 条、4000 字，多的写 `<more count>`；叫它的那句不截，超过 2 万字才截并说怎么读全文。
-- @ 两种写法到处都认（kumo，2026-12-06）：Satori 的 `<at id="agent:<会话>"/>`（网页、应用、CLI 用）和 `<at name="Mio"/>`，agent 用 `ir` 发的话和它的回复里也是。教给 agent 的只有 name 一种，系统提示规则里一句；给 agent 看的永远是 name，`<author>` 不放完整 ID（仅跨节点 Link 或外部 Bot 平台带 `platform`）。name 是它在这个频道里的名字，频道里不重（`channels.md`“称呼”；没起名字的按显示的模型名，可能重）。`ir` 发的话存成 `<at id>`；回复照写的存。`<at name>` 查不到人、`<at id>` 不是成员：`ir` 发话被拒（422 `no_such_member`），列出现有名字；`<at name>` 对上不止一个：同样拒，列出它们和 ID。agent 写纯文本 `@成员名` 不叫人，下次 `<iridium>` 提醒一行。人和应用写的纯文本 `@名字` 仍然叫人（网页、CLI 的输入框这样写）。引用 `<quote id>`。
+- Agent 用 `<at name="Mio"/>` 叫人。同名时按 `<members>` 和 `<author>` 的 `platform` 区分，写法见 `channels.md` 的“称呼”。也可以用 `<at id="完整成员 ID"/>`。Agent 写纯文本 `@名字` 不叫人。人和应用仍可用纯文本 @。引用用 `<quote id>`。
 - 正文只转义 `<`、`&`（Satori）。
 - `<guild id name folder/>`（kumo，2026-12-06）：频道所在的文件夹组，和成员表一样账上没有或变了（换组、组改名、改路径）才给。`id`、`name` 是组的；`folder` 是频道自己所在的文件夹（它的目录：组的文件夹或它下面的一层），不是组的文件夹（2026-12-10：`StarFX/ir` 里的频道只被告知 `StarFX`，另一台 Iridium 跑的 agent 不知道活在哪）；频道没有目录才给组的。没手动放进组的按侧栏的算法：包含它目录的最深的组；哪个组都不在只给 `folder`。`folder` 照地点的写法写全（`host@<本机名>:~/x`、`mac@<本机名>:/Users/k/x`）；另一台 Iridium 跑的 agent 看到的也是这样，那台认这边自己的名字（`link.md`）。术语表不加一行：系统提示固定部分已近上限，加一行就挤掉记忆。
 - `<members>`、频道名：账上没有或变了才给。成员表是频道自己的成员（agent、单独一行的人、`<应用>/*` 行里批准过的登录），加上说过话但不在表里的人（“所有人”那行里的人），给过的记在账上。频道名是新的时带 `named-by`：谁起的，按成员表里的名字（kumo，2026-12-06：agent 能改任何频道的名，人起的也能改）。`<todo>`：第一次给，隔 10 次叫起再提一次，做了不提。
-- 起名字和选颜色（kumo，2026-12-08）：名字或颜色缺一样就要，同一个节奏（第一次，之后每隔 10 次叫起）。都缺：`choose your name and colour`，括号里先是起名的规矩，再 `colour one of …`；只缺颜色：`choose your colour: ir api PATCH internal/self color=<colour>`，括号里 `one of …`；只缺名字照旧。`one of …` 只列能选的颜色：六种减去工作频道里别的 agent 已有的；不知道工作频道（另一台 Iridium 的频道）或六种都占了就列全部六种（kumo，2026-12-08）。模板 `iridium.tmpl` 的 `todo-name`。
+- 缺少名字或颜色时，首次叫起和之后每隔 10 次叫起会收到一次 `<todo>`。取名时避开运行节点上所有已用名字，也可以从最多 6 个空闲候选中选一个。选颜色时优先用本频道还空着的颜色。
 - 自己造的元素：`<iridium>` `<changed>` `<prompt-now>` `<todo>` `<guild>` `<members>` `<member>` `<more>` `<event>`，`<channel>` 上的 `named-by`、`ir`。
 
 ### 事件
@@ -244,7 +244,6 @@ Satori 层（Identity、Channels、Records）
 ## 和设计不同、没做的
 
 - 人和应用写的纯文本 `@名字` 仍然叫人：网页和 CLI 的输入框发的是 `@名字` 文本，不是 `<at id>`。只有 agent 的纯文本 `@` 不叫人。
-- 回合里的回复照写的存（`<at name>` 不转 `<at id>`）；只有 `ir` 发的话转。
 - 读到第几条不挪到账上：它本来就在库里（`channel_members.seen`），给出时前移、收回时后退（`Unseen`），重启后直接读，不重算。账在压缩、重启时清掉，读到哪不该跟着清；它还被发送检查（`ir` 发话前没看到的）和会话接续（`MoveAgent`）用着，挪过去要两处同步，不划算。
 - 额度恢复只认 agent 自己报的恢复时间（Claude 的 `rate_limit_event`、Codex 的额度事件），不看用量页读到的额度窗口。
 - 纯文本 @ 的提醒只给本机跑的会话。

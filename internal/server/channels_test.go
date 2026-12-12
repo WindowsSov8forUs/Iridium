@@ -17,6 +17,7 @@ import (
 
 	"github.com/kumoSleeping/iridium/internal/api"
 	"github.com/kumoSleeping/iridium/internal/channel"
+	"github.com/kumoSleeping/iridium/internal/ctx/ledger"
 	"github.com/kumoSleeping/iridium/internal/ident"
 	"github.com/kumoSleeping/iridium/internal/satori"
 	"github.com/kumoSleeping/iridium/internal/session"
@@ -1033,6 +1034,26 @@ func TestArchivedBack(t *testing.T) {
 		t.Fatalf("archived: %+v (nick %q)", ms.Archived, nick)
 	}
 	l.want(403, "agent-in:"+l.agentOf(ch), "POST", "/v1/internal/channels/"+ch+"/archived/"+ident.AgentOf(l.s.self, second), nil, nil)
+	other := l.agentOf(ch)
+	// Its name is free while archived. Name lookups follow the active owner.
+	taken := l.s.ch.Name(second)
+	if taken == "" {
+		t.Fatal("no name to release")
+	}
+	if err := l.s.ch.SetName(other, taken); err != nil {
+		t.Fatal(err)
+	}
+	var card api.MemberCard
+	l.want(200, "web", "GET", "/v1/internal/members/"+taken, nil, &card)
+	if card.Profile.Session != other {
+		t.Fatalf("card for %q: %q, want %q", taken, card.Profile.Session, other)
+	}
+	l.s.ch.GiveName = nil // production leaves a cleared name for the agent to choose
+	l.want(200, "web", "PATCH", "/v1/internal/sessions/"+second, map[string]bool{"archived": false}, nil)
+	if l.s.ch.Name(second) != "" || l.s.ch.Name(other) != taken {
+		t.Fatalf("names after restore: %q, %q", l.s.ch.Name(second), l.s.ch.Name(other))
+	}
+	// The saved nickname is still free even though the agent's own name was taken.
 	ms = api.ChannelMembers{}
 	l.want(200, "web", "POST", "/v1/internal/channels/"+ch+"/archived/"+ident.AgentOf(l.s.self, second), nil, &ms)
 	back := false
@@ -1048,11 +1069,73 @@ func TestArchivedBack(t *testing.T) {
 	}
 	// Once only.
 	l.want(422, "web", "POST", "/v1/internal/channels/"+ch+"/archived/"+ident.AgentOf(l.s.self, second), nil, nil)
+	// A nickname saved by the channel is optional. A newly typed nickname
+	// must still be available, even when inviting an archived session.
+	path := "/v1/internal/channels/" + ch
+	member := ident.AgentOf(l.s.self, second)
+	l.want(200, "web", "PATCH", "/v1/internal/members/"+member, api.ProfilePatch{Name: strp("Mio")}, nil)
+	l.want(200, "web", "DELETE", path+"/members/"+member+"?archive=1", nil, nil)
+	if err := l.s.ch.SetMemberNick(ch, other, "kiri"); err != nil {
+		t.Fatal(err)
+	}
+	var conflict map[string]any
+	l.want(409, "web", "POST", path+"/members", api.NewMember{Session: second, Nick: "Kiri"}, &conflict)
+	if st, err := l.s.ss.State(second); err != nil || !st.Archived || l.s.ch.In(ch, second) || conflict["code"] != "nick_taken" {
+		t.Fatalf("explicit nickname: %+v %v, %v", st, err, conflict)
+	}
+	l.want(200, "web", "POST", path+"/archived/"+member, nil, nil)
+	if got := l.s.ch.ShownIn(ch, second); !l.s.ch.In(ch, second) || got != "Mio" || l.s.ch.ShownIn(ch, other) != "kiri" {
+		t.Fatalf("saved nickname conflict: %q", got)
+	}
 	// Out again without archiving: not in the 归档.
 	ms = api.ChannelMembers{}
 	l.want(200, "web", "DELETE", "/v1/internal/channels/"+ch+"/members/"+ident.AgentOf(l.s.self, second), nil, &ms)
 	if len(ms.Archived) != 0 {
 		t.Fatalf("listed without being archived: %+v", ms.Archived)
+	}
+}
+
+// Continuing in a new channel restores the session. It keeps its free
+// nicknames, including those in other channels, and drops the ones now taken.
+func TestContinueArchived(t *testing.T) {
+	t.Parallel()
+	l, ch, id := two(t)
+	l.s.ch.GiveName = nil
+	other := l.s.ch.Agents(ch)[0]
+	if err := l.s.ch.SetName(id, "Mio"); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.s.ch.SetMemberNick(ch, id, "Kai"); err != nil {
+		t.Fatal(err)
+	}
+	keep := l.create(200, "web", api.NewSession{Cwd: atHost(l.work)})
+	l.want(200, "web", "POST", "/v1/internal/channels/"+keep+"/members", api.NewMember{Session: id, Nick: "Kiri"}, nil)
+	l.want(200, "web", "PATCH", "/v1/internal/sessions/"+id, map[string]bool{"archived": true}, nil)
+	// The agent was asked for a name just before the archive.
+	if err := l.s.st.PutSessionLedger(id, ledger.Session{Calls: 1, NameAt: 1, Name: "Mio"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.s.ch.SetName(other, "mio"); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.s.ch.SetMemberNick(ch, other, "kai"); err != nil {
+		t.Fatal(err)
+	}
+	next := l.create(200, "web", api.NewSession{Cwd: atHost(l.work), Members: &api.ChannelSetup{Agents: []api.NewMember{{Session: id}}}})
+	if st, err := l.s.ss.State(id); err != nil || st.Archived || !l.s.ch.In(next, id) || st.AgentName != "" {
+		t.Fatalf("continued: %+v, %v", st, err)
+	}
+	if m, ok := l.s.memberRow(ch, ident.AgentOf(l.s.self, id)); !ok || m.Nick != "" || l.s.ch.ShownIn(keep, id) != "Kiri" {
+		t.Fatalf("restored member: %+v, kept %q", m, l.s.ch.ShownIn(keep, id))
+	}
+	if code, _ := l.send("web", next, api.Send{Text: l.s.callWords(next, id) + " welcome back"}); code != 200 {
+		t.Fatalf("first call: %d", code)
+	}
+	given := l.givenWith(id, "welcome back")
+	_, todo, ok := strings.Cut(given, "<todo>")
+	todo, _, end := strings.Cut(todo, "</todo>")
+	if !ok || !end || !strings.Contains(todo, "name=<name>") {
+		t.Fatalf("no name request on first call: %q", todo)
 	}
 }
 
@@ -1104,8 +1187,7 @@ func TestChannelForwardFiles(t *testing.T) {
 }
 
 // An agent has no name till it chooses one (kumo, 2026-12-06): none from its role, shown by its
-// model's meanwhile; Iridium's words ask it to choose one (<iridium><todo>). Two may have one
-// name; in a channel the later is "<name>-2" there, told once, and may choose another there.
+// model's meanwhile. A rejected name leaves it unnamed.
 func TestNoNameTillChosen(t *testing.T) {
 	t.Parallel()
 	l := start(t)
@@ -1142,24 +1224,27 @@ func TestNoNameTillChosen(t *testing.T) {
 		t.Fatalf("send: %d", code)
 	}
 	l.waitSaid("web", a.Session, "hello")
-	// Both a and b still share the model display name, so a's echo (#4) can wake b whose echo (#5)
-	// wakes a again with "hello" in a second turn (without first-turn <todo>s). Match the block
-	// delivering the person's message #3 rather than letting givenWith return the later echo block.
 	given := l.givenWith(a.Session, `<message id="3"><author name="`+meName+`"/>`)
-	if !strings.Contains(given, "<iridium>\n<todo>choose your name and colour: ir api PATCH internal/self name=<name> color=<colour>\n(a name as anime characters have") ||
-		!strings.Contains(given, "; colour one of orange, yellow, green, blue, purple)</todo>") ||
-		!strings.Contains(given, "<todo>name this channel: ") || !strings.Contains(given, `" id="`+ident.AgentOf(l.s.self, b.Session)+`"/>`) {
-		t.Errorf("given: %s", given)
+	_, todo, found := strings.Cut(given, "<todo>")
+	todo, _, end := strings.Cut(todo, "</todo>")
+	if !found || !end || !strings.Contains(todo, meName) || !strings.Contains(todo, "name=<name>") ||
+		!strings.Contains(todo, "color=<colour>") || !strings.Contains(given, `id="`+ident.AgentOf(l.s.self, b.Session)+`"/>`) {
+		t.Errorf("first call: %s", given)
 	}
-	// It chooses one; the other may have it too: in this channel it is rin-2, told so once.
 	l.want(200, "agent-in:"+a.Session, "PATCH", "/v1/internal/self", map[string]any{"name": "Rin"}, nil)
-	l.want(200, "agent-in:"+b.Session, "PATCH", "/v1/internal/self", map[string]any{"name": "rin"}, nil)
-	if l.s.ch.Name(b.Session) != "rin" || l.s.ch.ShownIn(ch, b.Session) != "rin-2" || l.s.ch.ShownIn(ch, a.Session) != "Rin" {
-		t.Fatalf("names: %q %q", l.s.ch.Name(b.Session), l.s.ch.ShownIn(ch, b.Session))
+	var refused map[string]any
+	for _, name := range []string{"rin", meName, "全体Agent"} {
+		l.want(409, "agent-in:"+b.Session, "PATCH", "/v1/internal/self", map[string]any{"name": name}, &refused)
+		if refused["code"] != "nick_taken" || l.s.ch.Name(b.Session) != "" {
+			t.Fatalf("conflict %q: %v, name %q", name, refused, l.s.ch.Name(b.Session))
+		}
 	}
+	l.want(200, "agent-in:"+b.Session, "PATCH", "/v1/internal/self", map[string]any{"name": "Mio"}, nil)
 	// Its first name: the line of its joining says it, no line of a rename (kumo, 2026-12-07).
 	joins := 0
-	if all, err := l.s.ch.List(ch, 0, -1, 100); err == nil {
+	if all, err := l.s.ch.List(ch, 0, -1, 100); err != nil {
+		t.Fatal(err)
+	} else {
 		for _, m := range all {
 			e := m.D.Event
 			if e == nil {
@@ -1168,7 +1253,7 @@ func TestNoNameTillChosen(t *testing.T) {
 			if e.Type == "rename" {
 				t.Errorf("a first name told as a rename: %s", m.Text)
 			}
-			if e.Type == "join" && (e.Member == ident.AgentOf(l.s.self, a.Session) && e.Nick == "Rin" || e.Member == ident.AgentOf(l.s.self, b.Session) && e.Nick == "rin-2") {
+			if e.Type == "join" && (e.Member == ident.AgentOf(l.s.self, a.Session) && e.Nick == "Rin" || e.Member == ident.AgentOf(l.s.self, b.Session) && e.Nick == "Mio") {
 				joins++
 			}
 		}
@@ -1176,20 +1261,7 @@ func TestNoNameTillChosen(t *testing.T) {
 	if joins != 2 {
 		t.Errorf("the join lines name them by %d of 2 names", joins)
 	}
-	if code, _ := l.send("web", ch, api.Send{Text: `<at id="` + ident.AgentOf(l.s.self, b.Session) + `"/> and you`}); code != 200 {
-		t.Fatalf("send: %d", code)
-	}
-	l.waitSaid("web", b.Session, "and you")
-	// Told with its next input: "and you", or one before it that woke it meanwhile (A's words, as
-	// the run goes under load), whichever took the note.
-	if given := l.givenWith(b.Session, "there you are rin-2"); !strings.Contains(given, "already goes by rin; there you are rin-2.\nTo go by another name there: ir api PATCH internal/channels/"+ch+"/members/self nick=<name>") {
-		t.Errorf("not told of rin-2: %s", given)
-	}
-	// Its name there chosen: not another member's, whatever its case.
-	var refused map[string]any
-	if code := l.do("agent-in:"+b.Session, "PATCH", "/v1/internal/channels/"+ch+"/members/self", api.MemberPatch{Nick: strp("RIN")}, &refused); code != 409 || !strings.Contains(fmt.Sprint(refused), "choose another") {
-		t.Errorf("another's name there: %d %v", code, refused)
-	}
+	l.want(409, "agent-in:"+b.Session, "PATCH", "/v1/internal/channels/"+ch+"/members/self", api.MemberPatch{Nick: strp("RIN")}, nil)
 	// Nor one a person goes by: the owner's name.
 	if code := l.do("agent-in:"+b.Session, "PATCH", "/v1/internal/channels/"+ch+"/members/self", api.MemberPatch{Nick: strp(meName)}, &refused); code != 409 {
 		t.Errorf("a person's name: %d %v", code, refused)
@@ -1200,7 +1272,7 @@ func TestNoNameTillChosen(t *testing.T) {
 	for _, m := range ms.Members {
 		calls[m.Session] = m.Nick
 	}
-	if calls[a.Session] != "Rin" || calls[b.Session] != "Kai" || l.s.ch.Name(b.Session) != "rin" {
+	if calls[a.Session] != "Rin" || calls[b.Session] != "Kai" || l.s.ch.Name(b.Session) != "Mio" {
 		t.Errorf("names there: %v", calls)
 	}
 	name := "Kai"

@@ -331,6 +331,47 @@ func TestSendAsOnce(t *testing.T) {
 	}
 }
 
+// A retry leaves the session archived. A fresh input resumes it even if
+// another session has since taken its name.
+func TestSendArchived(t *testing.T) {
+	t.Parallel()
+	r := newRig(t, nil)
+	first := NewInputID()
+	id, err := r.m.Create(bg, api.NewSession{Cwd: r.cwd, Text: "one", Input: first}, "网页")
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.waitState(id, "first turn", func(s *api.SessionState) bool { return said(s, "ok: one") && s.Status == api.StatusIdle })
+	if err := r.store.SetAgentCalled(id, "Rin"); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.m.SetArchived(bg, id, true); err != nil {
+		t.Fatal(err)
+	}
+	stopped := r.waitState(id, "archived", func(s *api.SessionState) bool { return s.Archived && !s.Live })
+	other, err := r.m.Create(bg, api.NewSession{Cwd: r.cwd}, "网页")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r.store.SetAgentCalled(other, "rin"); err != nil {
+		t.Fatal(err)
+	}
+	if got, queued, err := r.m.SendAs(bg, id, first, "one", FromTag("网页"), false); err != nil || got != first || queued {
+		t.Fatalf("retry: %q, queued %v, %v", got, queued, err)
+	}
+	if st, err := r.m.State(id); err != nil || !st.Archived || st.Live || st.Proc != stopped.Proc {
+		t.Fatalf("session after retry: %+v %v", st, err)
+	}
+	next := NewInputID()
+	if got, queued, err := r.m.SendAs(bg, id, next, "two", FromTag("网页"), false); err != nil || got != next || queued {
+		t.Fatalf("fresh input: %q, queued %v, %v", got, queued, err)
+	}
+	if names, err := r.store.AgentNames(); err != nil || names[id] != "" || names[other] != "rin" {
+		t.Fatalf("names on send: %v, %v", names, err)
+	}
+	r.waitState(id, "resumed", func(s *api.SessionState) bool { return !s.Archived && said(s, "ok: two") })
+}
+
 // Saying something in a channel the agent is in is never asked about: one command, nothing
 // chained to it, its words an argument or a quoted here-document.
 func TestSpeaksOnly(t *testing.T) {

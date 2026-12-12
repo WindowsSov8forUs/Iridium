@@ -5,13 +5,12 @@ import (
 	"encoding/json"
 	"math"
 	"net/http"
-	"slices"
 	"strings"
-	"unicode"
 
 	"github.com/kumoSleeping/iridium/internal/api"
 	"github.com/kumoSleeping/iridium/internal/deliver"
 	"github.com/kumoSleeping/iridium/internal/gate"
+	"github.com/kumoSleeping/iridium/internal/ident"
 	"github.com/kumoSleeping/iridium/internal/satori"
 )
 
@@ -45,7 +44,7 @@ func (s *Server) persons() []person {
 		return out
 	}
 	for _, e := range g.Access().Endpoints {
-		if e.Kind == gate.KindPanel {
+		if e.Kind == gate.KindPanel && !strings.HasPrefix(e.ID, ident.AgentPrefix) {
 			out = append(out, person{member: s.personID(e.ID), app: s.self, login: e.ID, id: s.personID(e.ID), name: e.Name})
 		}
 	}
@@ -55,21 +54,9 @@ func (s *Server) persons() []person {
 	}
 	shown := s.shownNames()
 	for _, l := range ls {
-		if !l.ApprovedAt.IsZero() {
+		if !l.ApprovedAt.IsZero() && !strings.HasPrefix(l.ID, ident.AgentPrefix) {
 			name := cmp.Or(shown[l.App+"/"+l.ID], l.Name)
 			out = append(out, person{member: s.loginID(l.App, l.ID), app: l.App, login: l.ID, id: s.botUser(l.App, l.ID), name: name})
-		}
-	}
-	return out
-}
-
-// peopleNames are the names channel ch's people go by: each login (persons) of a row of its own,
-// of its app's row or of everyone's row there.
-func (s *Server) peopleNames(ch string) []string {
-	var out []string
-	for _, p := range s.persons() {
-		if s.has(ch, p.app, p.login) {
-			out = append(out, p.name)
 		}
 	}
 	return out
@@ -90,47 +77,44 @@ func (s *Server) personSees(p person, ch api.Session) (sees, in bool) {
 // one named (web/src/chat/channel/lib.ts nickSpans).
 func namedIn(text string, names []string) map[string]bool {
 	out := map[string]bool{}
-	if len(names) == 0 || !strings.Contains(text, "@") {
-		return out
-	}
-	low := make([][]rune, 0, len(names))
-	for _, n := range names {
-		if n != "" {
-			low = append(low, []rune(strings.ToLower(n)))
-		}
-	}
-	slices.SortFunc(low, func(a, b []rune) int { return cmp.Compare(len(b), len(a)) })
-	word := func(r rune) bool { return r == '_' || r == '-' || unicode.IsLetter(r) || unicode.IsDigit(r) }
-	fenced := false
-	for _, line := range strings.Split(text, "\n") {
-		t := strings.TrimSpace(line)
-		if strings.HasPrefix(t, "```") || strings.HasPrefix(t, "~~~") {
-			fenced = !fenced
-			continue
-		}
-		if fenced || strings.HasPrefix(t, ">") {
-			continue
-		}
-		rs := []rune(strings.ToLower(line))
-		code := false
-		for i := 0; i < len(rs); i++ {
-			if rs[i] == '`' {
-				code = !code
-			}
-			if code || rs[i] != '@' || (i > 0 && (word(rs[i-1]) || rs[i-1] == '@' || rs[i-1] == '/' || rs[i-1] == '.')) {
-				continue
-			}
-			for _, n := range low {
-				end := i + 1 + len(n)
-				if end <= len(rs) && slices.Equal(rs[i+1:end], n) && (end == len(rs) || !word(rs[end])) {
-					out[string(n)] = true
-					i = end - 1
-					break
-				}
-			}
-		}
+	for _, name := range deliver.Mentions(text, names) {
+		out[strings.ToLower(name)] = true
 	}
 	return out
+}
+
+// namedPeople resolves explicit addresses before scanning plain words. Rendering
+// an addressed mention as @name here would also mark namesakes on other nodes.
+func (s *Server) namedPeople(text string, people []person) (map[string]bool, bool) {
+	var ms []satori.Mention
+	names := []string{deliver.AllMembers}
+	for _, p := range people {
+		names = append(names, p.name)
+		ms = append(ms, satori.Mention{Name: p.name, ID: p.member, Platform: s.relay.Platform(p.member)})
+	}
+	ids := map[string]bool{}
+	all := false
+	words := satori.MapAts(satori.ForwardCalls(text), func(e satori.Element) string {
+		switch {
+		case e.Attr("type") == "all":
+			all = true
+		case e.Attr("id") != "":
+			ids[e.Attr("id")] = true
+		case e.Attr("name") != "":
+			if found := e.Targets(ms); len(found) == 1 {
+				ids[found[0].ID] = true
+			}
+		}
+		return " "
+	})
+	said := namedIn(words, names)
+	called := map[string]bool{}
+	for _, p := range people {
+		if ids[p.member] || ids[p.id] || p.login != "" && ids[p.login] || said[strings.ToLower(p.name)] {
+			called[p.member] = true
+		}
+	}
+	return called, all || said[strings.ToLower(deliver.AllMembers)]
 }
 
 // names notes whom message seq of channel ch names, among the logins that see it: text, its
@@ -147,35 +131,13 @@ func (s *Server) names(ch string, seq int64, text string, author string) []strin
 		return nil
 	}
 	people := s.persons()
-	var all bool
-	ids, called := map[string]bool{}, []string{}
-	for _, e := range satori.Ats(text) {
-		switch {
-		case e.Attr("type") == "all":
-			all = true
-		case e.Attr("id") != "":
-			ids[e.Attr("id")] = true
-		case e.Attr("name") != "":
-			called = append(called, e.Attr("name"))
-		}
-	}
-	words := satori.AtWords(satori.ForwardCalls(text), s.ch.Name)
-	for _, n := range called {
-		words += "\n@" + n
-	}
-	names := []string{deliver.AllMembers}
-	for _, p := range people {
-		names = append(names, p.name)
-	}
-	said := namedIn(words, names)
-	all = all || said[strings.ToLower(deliver.AllMembers)]
+	called, all := s.namedPeople(text, people)
 	var told []person
 	for _, p := range people {
 		if p.member == author {
 			continue
 		}
-		// An <at id> by the login's own id too (an app that knows it so, from before kumo #270).
-		one := ids[p.id] || ids[p.member] || p.login != "" && ids[p.login] || (p.name != "" && said[strings.ToLower(p.name)])
+		one := called[p.member]
 		if !one && !all {
 			continue
 		}
@@ -206,31 +168,8 @@ func (s *Server) namesPerson(text string) bool {
 	if !strings.Contains(text, "@") && !strings.Contains(text, "<at") {
 		return false
 	}
-	people := s.persons()
-	ids, called := map[string]bool{}, []string{}
-	for _, e := range satori.Ats(text) {
-		switch {
-		case e.Attr("id") != "":
-			ids[e.Attr("id")] = true
-		case e.Attr("name") != "":
-			called = append(called, e.Attr("name"))
-		}
-	}
-	words := satori.AtWords(satori.ForwardCalls(text), s.ch.Name)
-	for _, n := range called {
-		words += "\n@" + n
-	}
-	var names []string
-	for _, p := range people {
-		names = append(names, p.name)
-	}
-	said := namedIn(words, names)
-	for _, p := range people {
-		if ids[p.id] || ids[p.member] || p.login != "" && ids[p.login] || (p.name != "" && said[strings.ToLower(p.name)]) {
-			return true
-		}
-	}
-	return false
+	called, _ := s.namedPeople(text, s.persons())
+	return len(called) > 0
 }
 
 // unnames takes back what names noted for message seq of channel ch: it was not said after

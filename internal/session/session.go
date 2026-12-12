@@ -543,7 +543,9 @@ func (m *Manager) create(ctx context.Context, req api.NewSession, from, name str
 	h.newSession, h.unborn = true, true
 	h.effortPick = req.Effort // picked as it was started: its model's once it says which
 	h.mu.Unlock()
-	h.show() // Iridium's own: shown from the start
+	if _, err := m.o.Store.ShowAll(h.showKeys()); err != nil {
+		return mt.ID, err
+	}
 	if req.Workspace != 0 {
 		if err := m.o.Store.Assign(mt.ID, req.Workspace, byHand); err != nil {
 			return mt.ID, err

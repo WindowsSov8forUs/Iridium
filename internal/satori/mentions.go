@@ -9,6 +9,7 @@ import (
 	"unicode"
 
 	"github.com/kumoSleeping/iridium/internal/channel"
+	"github.com/kumoSleeping/iridium/internal/deliver"
 	"github.com/kumoSleeping/iridium/internal/ident"
 )
 
@@ -20,9 +21,23 @@ import (
 // <at role="agent"/>. The page and the host read the words as they are.
 
 // Mention is a name words may call in a channel, and the user it is.
-type Mention struct {
-	Name string
-	ID   string
+type Mention = deliver.Mention
+
+// Targets resolves an <at name> against the members visible to the sender.
+func (e Element) Targets(ms []Mention) []Mention {
+	return deliver.Matches(ms, e.Attr("name"), e.Attr("platform"), e.Has("platform"))
+}
+
+// WithIDs gives each unambiguous mention its stable ID, retaining explicit IDs.
+func WithIDs(text string, ms []Mention) string {
+	return MapAts(text, func(e Element) string {
+		if e.Attr("id") == "" && e.Attr("name") != "" {
+			if found := e.Targets(ms); len(found) == 1 {
+				e = Tag("at", []string{"id", found[0].ID, "name", found[0].Name})
+			}
+		}
+		return String([]Element{e})
+	})
 }
 
 // Namer is a Backend that says the names words may call in session: its agents' nicks, the
@@ -80,18 +95,8 @@ func (s *Service) forApp(app, session, content string, ev *channel.Event) string
 		content = WithAts(content, append(eventAts(ev), s.named(session)...))
 	}
 	// An agent's <at name/> (docs/inputs.md "@"): by the id of whom it names, as a platform's.
-	if strings.Contains(content, "&lt;at name=") || strings.Contains(content, "<at name=") {
-		ms := s.named(session)
-		content = MapAts(content, func(e Element) string {
-			if e.Attr("id") == "" {
-				for _, m := range ms {
-					if strings.EqualFold(m.Name, e.Attr("name")) {
-						return String([]Element{Tag("at", []string{"id", m.ID, "name", m.Name})})
-					}
-				}
-			}
-			return String([]Element{e})
-		})
+	if strings.Contains(content, "<at ") {
+		content = WithIDs(content, s.named(session))
 	}
 	if s.peer(app) {
 		return content

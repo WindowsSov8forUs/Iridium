@@ -4,6 +4,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/kumoSleeping/iridium/internal/deliver"
 	"github.com/kumoSleeping/iridium/internal/prompts"
 )
 
@@ -16,9 +17,8 @@ const (
 	CallMax  = 20000
 )
 
-// Member is a row of a channel's members table: the name an agent is given ("Mio", "kumo"; unique
-// in the Iridium for an agent) and the member's id ("<node>/agent:<session>", "<node>/<login>").
-type Member struct{ Name, ID string }
+// Member is a name, its platform and the stable member ID in the channel.
+type Member = deliver.Mention
 
 // Msg is a message of a channel as an agent is given it: its number (0: none, a reaction), its
 // author by name, the message it answers (0: none), its words as written for an agent (Body:
@@ -39,7 +39,7 @@ type Msg struct {
 // Event is something that happened in a channel as an agent is given it among the messages
 // (docs/inputs.md "事件"): its Type (join, leave, rename: those alone are given), who did it (By,
 // by name; "" no one), whom it is of (Nick; From: a rename's old name).
-type Event struct{ Type, By, Nick, From string }
+type Event struct{ Type, By, Nick, From, Platform string }
 
 // EventGiven: events of these types are given an agent among a channel's messages; the rest
 // are not.
@@ -268,8 +268,14 @@ func Plain(body string) string {
 // Escape is words as a channel's words have them: & and < escaped (Satori).
 func Escape(s string) string { return prompts.Body(s) }
 
-// At is a mention as an agent is given it and writes it: <at name="…"/>.
-func At(name string) string { return `<at name="` + prompts.Attr(name) + `"/>` }
+// At writes the member's platform on an external or ambiguous name.
+func At(name, platform string, qualified bool) string {
+	tag := `<at name="` + prompts.Attr(name) + `"`
+	if platform != "" || qualified {
+		tag += ` platform="` + prompts.Attr(platform) + `"`
+	}
+	return tag + `/>`
+}
 
 // Hash names a text: what a ledger keeps of it.
 func Hash(s string) string { return prompts.Hash(s) }

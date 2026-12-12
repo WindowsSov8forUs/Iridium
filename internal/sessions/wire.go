@@ -17,6 +17,7 @@ import (
 	"github.com/kumoSleeping/iridium/internal/files"
 	"github.com/kumoSleeping/iridium/internal/pathsafe"
 	"github.com/kumoSleeping/iridium/internal/session"
+	"github.com/kumoSleeping/iridium/internal/store"
 	"github.com/kumoSleeping/iridium/internal/transcript"
 )
 
@@ -139,25 +140,28 @@ type Err struct {
 }
 
 const (
-	codeNotFound = "not_found"
-	codeNotLive  = "not_live"
-	codeNoBlock  = "no_block"
-	codeBad      = "bad_request"
-	codeDenied   = "forbidden"
-	codeTimeout  = "timeout"
-	codeNoFile   = "no_file"
-	codeOutside  = "outside"
-	codeNotFile  = "not_file"
-	codeNoRun    = "no_run"
-	codeNoShell  = "no_shell"
-	codeTooLarge = "too_large"
-	codeExists   = "exists"
-	codeOther    = "error"
+	codeNotFound  = "not_found"
+	codeNotLive   = "not_live"
+	codeNoBlock   = "no_block"
+	codeBad       = "bad_request"
+	codeDenied    = "forbidden"
+	codeTimeout   = "timeout"
+	codeNoFile    = "no_file"
+	codeOutside   = "outside"
+	codeNotFile   = "not_file"
+	codeNoRun     = "no_run"
+	codeNoShell   = "no_shell"
+	codeTooLarge  = "too_large"
+	codeExists    = "exists"
+	codeOther     = "error"
+	codeNickTaken = "nick_taken"
 )
 
 func errOf(err error) *Err {
 	code := codeOther
 	switch {
+	case errors.Is(err, store.ErrNickTaken):
+		code = codeNickTaken
 	case errors.Is(err, session.ErrNotFound):
 		code = codeNotFound
 	case errors.Is(err, session.ErrNoRun):
@@ -190,6 +194,8 @@ func errOf(err error) *Err {
 
 func (e *Err) err() error {
 	switch e.Code {
+	case codeNickTaken:
+		return store.ErrNickTaken
 	case codeNotFound:
 		return fmt.Errorf("%w (%s)", session.ErrNotFound, e.Text)
 	case codeNoBlock:

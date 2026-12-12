@@ -116,7 +116,7 @@ func TestGuestRoute(t *testing.T) {
 	if code, raw := w.do('T', "PUT", "/v1"+strings.TrimPrefix(self, "/v1"), b, ""); code != 409 {
 		t.Fatalf("the last login not a guest made itself guest: %d %s", code, raw)
 	}
-	_ = l.addPanel("second")
+	_ = l.addPanel("second-login")
 	if code, raw := w.do('T', "PUT", self, b, ""); code != 409 {
 		t.Fatalf("one of two not guests made itself guest: %d %s", code, raw)
 	}

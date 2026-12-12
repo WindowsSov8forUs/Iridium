@@ -561,6 +561,8 @@ func (b satoriBackend) Fault(err error) (int, string) {
 		return http.StatusUnprocessableEntity, "no_such_node"
 	case errors.Is(err, errOffline):
 		return http.StatusConflict, "offline" // another Iridium's channel, that one not reached
+	case errors.Is(err, store.ErrNickTaken):
+		return http.StatusConflict, "nick_taken"
 	case errors.Is(err, relay.ErrNoMention):
 		return http.StatusUnprocessableEntity, "no_such_member" // an agent's <at> of no one
 	case errors.Is(err, session.ErrNotFound):
@@ -646,7 +648,7 @@ func (b satoriBackend) Named(id string) []satori.Mention {
 		ms, _ := b.s.ch.Named(id)
 		for _, m := range ms {
 			if m.Agent() {
-				out = append(out, satori.Mention{Name: m.Shown(), ID: m.Member})
+				out = append(out, satori.Mention{Name: m.Shown(), ID: m.Member, Platform: b.s.relay.Platform(m.Member)})
 			}
 		}
 	}
@@ -656,7 +658,7 @@ func (b satoriBackend) Named(id string) []satori.Mention {
 	}
 	for _, p := range b.s.persons() {
 		if sees, _ := b.s.personSees(p, at); sees && p.name != "" {
-			out = append(out, satori.Mention{Name: p.name, ID: p.id})
+			out = append(out, satori.Mention{Name: p.name, ID: p.id, Platform: b.s.relay.Platform(p.member)})
 		}
 	}
 	return out
@@ -728,7 +730,7 @@ func (s *Server) bringIn(ctx context.Context, c caller, ch string, setup api.Cha
 		}
 	}
 	for _, a := range setup.Agents {
-		if a.Nick != "" && !deliver.ValidNick(a.Nick) {
+		if a.Nick != "" && !deliver.NickSyntax(a.Nick) {
 			return fmt.Errorf("%w: %w", session.ErrBadRequest, channel.ErrNick)
 		}
 	}

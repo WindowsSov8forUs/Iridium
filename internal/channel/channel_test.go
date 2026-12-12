@@ -185,17 +185,47 @@ func TestSearch(t *testing.T) {
 	}
 }
 
-// A session is a member of channels by subscription. Its name is its own (two may have one) and
-// none till it chooses one, shown meanwhile by its model's; its name in a channel is unique
-// there: one that joins where another goes by its name is "<name>-2" there alone (kumo,
-// 2026-12-06). A session is no channel: none joins one, none is a member of one, and a channel
-// has no agent until one joins (kumo, 2026-12-06).
+// A channel index read before the upgrade must reflect its changes immediately.
+func TestUpgradeCachedNames(t *testing.T) {
+	s, _, st := rig(t)
+	for _, id := range []string{"a", "b"} {
+		if _, err := st.Show("claude", id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := st.SetAgentCalled("a", "Mio"); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.KeepOldNick("b", "Mio"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.NicksToNames(); err != nil {
+		t.Fatal(err)
+	}
+	if s.Name("a") != "Mio" || s.Name("b") != "Mio" {
+		t.Fatal("missing pre-upgrade names")
+	}
+	if err := st.UpgradeActiveNames(func(id string) int64 {
+		if id == "b" {
+			return 2
+		}
+		return 1
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if s.Name("a") != "" || s.Name("b") != "Mio" {
+		t.Fatalf("after upgrade: %q %q", s.Name("a"), s.Name("b"))
+	}
+}
+
+// Agent names belong to a node. An explicit channel nickname stays in its channel.
 func TestSubscriptions(t *testing.T) {
 	s, r, st := rig(t)
-	var told []Taken
-	s.OnTaken = func(tk Taken) { told = append(told, tk) }
 	for _, id := range []string{"a", "b", "c"} {
 		r.blocks[id] = nil
+		if _, err := st.Show("claude", id); err != nil {
+			t.Fatal(err)
+		}
 	}
 	for _, id := range []string{"x", "y"} {
 		if err := s.Create(store.Channel{ID: id, Cwd: "/w"}); err != nil {
@@ -208,117 +238,69 @@ func TestSubscriptions(t *testing.T) {
 	if ms, err := s.Members("a"); !errors.Is(err, ErrChannel) || ms != nil {
 		t.Errorf("a session's members: %+v %v", ms, err)
 	}
-	if _, err := s.Join("a", "b", nil, ""); !errors.Is(err, ErrChannel) {
+	if _, err := s.Join("a", "b", nil, "", false); !errors.Is(err, ErrChannel) {
 		t.Errorf("joining a session: %v", err)
 	}
-	m, err := s.Join("x", "b", nil, "")
+	m, err := s.Join("x", "b", nil, "", false)
 	if err != nil || m.Nick != "" || m.Triggers != "[]" {
 		t.Fatalf("join: %+v %v", m, err)
 	}
 	// No name yet: shown by its model's, never named by it.
-	if ms, _ := s.Named("x"); ms[1].Name != "" || ms[1].Called() != "" || ms[1].Shown() != "Opus 5.5" || s.Name("b") != "" || s.Shown("b") != "Opus 5.5" {
-		t.Errorf("named alone: %+v", ms[1])
+	if ms, err := s.Named("x"); err != nil || len(ms) != 2 || ms[1].Name != "" || ms[1].Called() != "" || ms[1].Shown() != "Opus 5.5" || s.Name("b") != "" || s.Shown("b") != "Opus 5.5" {
+		t.Fatalf("named alone: %+v %v", ms, err)
 	}
-	if _, err := s.Join("x", "b", nil, ""); !errors.Is(err, ErrMember) {
+	if _, err := s.Join("x", "b", nil, "", false); !errors.Is(err, ErrMember) {
 		t.Errorf("joining twice: %v", err)
 	}
-	if _, err := s.Join("x", "a", nil, ""); err != nil {
+	if _, err := s.Join("x", "a", nil, "", false); err != nil {
 		t.Fatal(err)
 	}
-	ms, _ := s.Named("x")
+	ms, err := s.Named("x")
+	if err != nil {
+		t.Fatal(err)
+	}
 	if len(ms) != 3 || ms[0].Member != Everyone || ms[1].Session != "b" || ms[2].Nick != "" || ms[2].Session != "a" || ms[2].Shown() != "Opus 5.5" {
 		t.Fatalf("members: %+v", ms)
 	}
-	// Names chosen: two alike in the Iridium; in channel x, the one that took it later is Rin-2
-	// there, told once; in y, where the other is not, Rin.
 	if err := s.SetName("b", "Rin"); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.SetName("a", "rin"); err != nil {
-		t.Fatal(err)
+	if err := s.SetName("a", "rin"); !errors.Is(err, ErrNickTaken) || s.Name("a") != "" {
+		t.Fatalf("duplicate name: %v", err)
 	}
-	if ms, _ := s.Named("x"); ms[1].Called() != "Rin" || ms[2].Called() != "rin-2" || ms[2].Name != "rin" {
-		t.Errorf("a name taken: %+v", ms)
-	}
-	if len(told) != 1 || told[0] != (Taken{Session: "a", Channel: "x", Other: "n1/agent:b", Name: "rin", Nick: "rin-2"}) {
-		t.Errorf("told: %+v", told)
-	}
-	if m, err := s.Join("y", "a", EveryoneOn, ""); err != nil || m.Called() != "rin" {
-		t.Fatalf("join another: %+v %v", m, err)
-	}
-	// One that joins where its name is taken: -2 there, -3 past that.
-	if err := s.SetName("c", "RIN"); err != nil {
-		t.Fatal(err)
-	}
-	if m, err := s.Join("x", "c", nil, ""); err != nil || m.Called() != "RIN-3" || s.ShownIn("x", "c") != "RIN-3" || s.Shown("c") != "RIN" {
-		t.Fatalf("a third: %+v %v", m, err)
-	}
-	// Its name in one channel chosen: none another goes by there.
-	if err := s.SetMemberNick("x", "c", "rin-2"); !errors.Is(err, ErrNickTaken) || !strings.Contains(err.Error(), "choose another") {
-		t.Errorf("another's name there: %v", err)
-	}
-	if err := s.SetMemberNick("x", "c", "lead"); err != nil || s.ShownIn("x", "c") != "lead" {
-		t.Errorf("a name there: %v %q", err, s.ShownIn("x", "c"))
-	}
-	if _, err := s.Join("y", "c", nil, "Rin"); !errors.Is(err, ErrNickTaken) || s.In("y", "c") {
-		t.Errorf("joining as another's name: %v", err)
-	}
-	if _, err := s.Join("y", "c", nil, "Kai"); err != nil || s.ShownIn("y", "c") != "Kai" {
-		t.Errorf("joining as a name: %v", err)
-	}
-	// The first leaves x: the suffix goes, the name chosen there stays.
-	if err := s.Leave("x", ident.AgentOf(s.st.Node(), "b")); err != nil {
-		t.Fatal(err)
-	}
-	if s.ShownIn("x", "a") != "rin" || s.ShownIn("x", "c") != "lead" {
-		t.Errorf("after one left: %q %q", s.ShownIn("x", "a"), s.ShownIn("x", "c"))
-	}
-	if _, err := s.Join("x", "b", nil, ""); err != nil || s.ShownIn("x", "b") != "Rin-2" {
-		t.Fatalf("back: %v %q", err, s.ShownIn("x", "b"))
-	}
-	// A new name frees the old: the other's suffix goes, its own goes with the name it was for.
 	if err := s.SetName("a", "Haku"); err != nil {
 		t.Fatal(err)
 	}
-	if s.ShownIn("x", "a") != "Haku" || s.ShownIn("x", "b") != "Rin" || s.ShownIn("y", "a") != "Haku" {
-		t.Errorf("renamed: %q %q %q", s.ShownIn("x", "a"), s.ShownIn("x", "b"), s.ShownIn("y", "a"))
+	if _, err := s.Join("y", "a", EveryoneOn, "", false); err != nil {
+		t.Fatal(err)
 	}
-	if err := s.SetMemberNick("x", "c", ""); err != nil || s.ShownIn("x", "c") != "RIN-2" {
-		t.Errorf("its own name again: %v %q", err, s.ShownIn("x", "c"))
+	if _, err := s.Join("y", "c", nil, "Rin", false); !errors.Is(err, ErrNickTaken) || s.In("y", "c") {
+		t.Fatalf("taking an active name outside its channel: %v", err)
 	}
-	// A name it chose itself is never taken back, one like those Iridium gives too.
+	if _, err := s.Join("y", "c", nil, "Kai", false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Join("x", "c", nil, "", false); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetMemberNick("x", "c", "RIN"); !errors.Is(err, ErrNickTaken) {
+		t.Fatalf("taking another name: %v", err)
+	}
 	if err := s.SetMemberNick("x", "c", "Rin-5"); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.Leave("x", ident.AgentOf(s.st.Node(), "b")); err != nil {
+	if err := s.Leave("x", ident.AgentOf(st.Node(), "b")); err != nil {
 		t.Fatal(err)
 	}
 	if s.ShownIn("x", "c") != "Rin-5" {
-		t.Errorf("chosen, taken back: %q", s.ShownIn("x", "c"))
+		t.Fatal("lost explicit nickname")
 	}
-	if err := s.SetMemberNick("x", "c", ""); err != nil || s.ShownIn("x", "c") != "RIN" {
-		t.Errorf("its own name, free: %v %q", err, s.ShownIn("x", "c"))
-	}
-	if _, err := s.Join("x", "b", nil, ""); err != nil || s.ShownIn("x", "b") != "Rin-2" {
-		t.Fatalf("back again: %v %q", err, s.ShownIn("x", "b"))
-	}
-	// A person's name is taken only where that person is one of the channel's people.
-	s.PeopleNames = func(ch string) []string {
-		if ch == "y" {
-			return []string{"mio"}
-		}
-		return nil
-	}
-	if err := s.SetMemberNick("y", "c", "Mio"); !errors.Is(err, ErrNickTaken) || !strings.Contains(err.Error(), "a person") {
-		t.Errorf("a person's name there: %v", err)
-	}
-	if err := s.SetMemberNick("x", "c", "Mio"); err != nil || s.ShownIn("x", "c") != "Mio" {
-		t.Errorf("a person's name elsewhere: %v %q", err, s.ShownIn("x", "c"))
+	if _, err := s.Join("x", "b", nil, "", false); err != nil {
+		t.Fatal(err)
 	}
 	if err := s.SetMemberNick("x", "c", ""); err != nil {
 		t.Fatal(err)
 	}
-	s.PeopleNames = nil
 	// One another Iridium runs: its name is that one's, none set here; its name in a channel
 	// here is this one's, as anyone's.
 	s.Far = func(id string) (*api.SessionState, bool) {
@@ -327,8 +309,7 @@ func TestSubscriptions(t *testing.T) {
 		}
 		return &api.SessionState{Session: api.Session{ID: "c"}, AgentName: "Haku"}, true
 	}
-	s.Renamed("c", "RIN")
-	if s.Name("c") != "Haku" || s.ShownIn("x", "c") != "Haku-2" || s.ShownIn("y", "c") != "Kai" {
+	if s.Name("c") != "Haku" || s.ShownIn("x", "c") != "Haku" || s.ShownIn("y", "c") != "Kai" {
 		t.Errorf("another Iridium's: %q %q %q", s.Name("c"), s.ShownIn("x", "c"), s.ShownIn("y", "c"))
 	}
 	if err := s.SetName("c", "Kai"); !errors.Is(err, ErrFarNick) {
@@ -356,10 +337,10 @@ func TestSubscriptions(t *testing.T) {
 	if c, ok := s.Channel("room"); !ok || c.Name != "Room" || s.In("room", "room") {
 		t.Fatalf("channel: %+v %v", c, ok)
 	}
-	if ms, _ := s.Members("room"); len(ms) != 1 || ms[0].Member != Everyone || len(s.Agents("room")) != 0 {
-		t.Errorf("a new channel's members: %+v", ms)
+	if ms, err := s.Members("room"); err != nil || len(ms) != 1 || ms[0].Member != Everyone || len(s.Agents("room")) != 0 {
+		t.Errorf("a new channel's members: %+v, %v", ms, err)
 	}
-	if _, err := s.Join("room", "a", nil, ""); err != nil || fmt.Sprint(s.Agents("room")) != "[a]" {
+	if _, err := s.Join("room", "a", nil, "", false); err != nil || fmt.Sprint(s.Agents("room")) != "[a]" {
 		t.Errorf("joining a channel: %v %v", err, s.Agents("room"))
 	}
 	if _, _, err := s.Say(Message{ChannelMessage: store.ChannelMessage{Channel: "room", Author: "web", Kind: KindUser, Text: "hi"}}); err != nil || s.End("room") != 1 {
@@ -439,7 +420,7 @@ func TestLeaveUnsubscribes(t *testing.T) {
 	}
 	a, b, c := ident.AgentOf(s.st.Node(), "a"), ident.AgentOf(s.st.Node(), "b"), ident.AgentOf(s.st.Node(), "c")
 	for _, id := range []string{"a", "b", "c"} {
-		if _, err := s.Join("x", id, nil, ""); err != nil {
+		if _, err := s.Join("x", id, nil, "", false); err != nil {
 			t.Fatal(err)
 		}
 	}

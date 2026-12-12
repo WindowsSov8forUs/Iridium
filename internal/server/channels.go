@@ -350,8 +350,6 @@ func (s *Server) memberFault(w http.ResponseWriter, err error) {
 		refuse(w, http.StatusUnprocessableEntity, "bad_approvers", err.Error())
 	case errors.Is(err, channel.ErrNick), errors.Is(err, channel.ErrPeople):
 		refuse(w, http.StatusBadRequest, "bad_request", err.Error())
-	case errors.Is(err, channel.ErrNickTaken):
-		refuse(w, http.StatusConflict, "nick_taken", err.Error())
 	case errors.Is(err, channel.ErrFarNick):
 		refuse(w, http.StatusUnprocessableEntity, "far_nick", err.Error())
 	case errors.Is(err, channel.ErrNoMember):
@@ -465,7 +463,7 @@ func (s *Server) inviteAgent(ctx context.Context, c caller, ch string, st *api.S
 // is: listed in its folder; at another node (req.Node, memberNode), its session made there.
 // Where it was started and by whom is kept (Spawned). The session it is.
 func (s *Server) addAgent(ctx context.Context, c caller, ch string, st *api.SessionState, req api.NewMember) (string, error) {
-	if req.Nick != "" && !deliver.ValidNick(req.Nick) {
+	if req.Nick != "" && !deliver.NickSyntax(req.Nick) {
 		return "", channel.ErrNick
 	}
 	// A session is no channel: no agent joins one.
@@ -475,14 +473,16 @@ func (s *Server) addAgent(ctx context.Context, c caller, ch string, st *api.Sess
 	if err := s.memberNode(&req); err != nil {
 		return "", err
 	}
-	id, started := req.Session, false
+	id := req.Session
+	var started, restored bool
 	if id != "" {
 		full, err := s.sessionArg(ctx, c, id)
 		if err != nil {
 			return "", err
 		}
 		id = full
-		if err := s.usesAgent(c, ch, id); err != nil {
+		agent, err := s.usesAgent(c, ch, id)
+		if err != nil {
 			return "", err
 		}
 		if s.ch.In(ch, id) {
@@ -490,6 +490,12 @@ func (s *Server) addAgent(ctx context.Context, c caller, ch string, st *api.Sess
 		}
 		if _, is := s.ch.Channel(id); is {
 			return "", fmt.Errorf("%w: %s is a channel, not an agent's session", session.ErrBadRequest, id)
+		}
+		if agent.Archived {
+			if err := s.ss.Archive(ctx, id, false); err != nil {
+				return "", err
+			}
+			restored = true
 		}
 	} else {
 		ns := api.NewSession{Agent: req.Agent, Cwd: cmp.Or(req.Cwd, st.Cwd), Computer: st.Computer, Model: req.Model, Mode: req.Mode,
@@ -524,16 +530,16 @@ func (s *Server) addAgent(ctx context.Context, c caller, ch string, st *api.Sess
 	// (docs/channels.md "称呼").
 	m, err := channel.Member{}, s.ring(ch, ident.AgentOf(s.self, id), req.On)
 	nick := req.Nick
-	if _, far := s.farOf(id); far {
-		nick = "" // its name is the other Iridium's: asked for there (farMember)
-	} else if started && nick != "" {
-		if err == nil {
+	_, far := s.farOf(id)
+	if started {
+		// A new remote agent was named where it runs by farMember.
+		if !far && nick != "" && err == nil {
 			err = s.ch.SetName(id, nick)
 		}
 		nick = ""
 	}
 	if err == nil {
-		m, err = s.ch.Join(ch, id, req.On, nick)
+		m, err = s.ch.Join(ch, id, req.On, nick, req.FromArchive)
 	}
 	if err != nil {
 		if started {
@@ -541,11 +547,15 @@ func (s *Server) addAgent(ctx context.Context, c caller, ch string, st *api.Sess
 			if err := s.st.Keep(spawnedKey(id), ""); err != nil {
 				s.logf("server: forgetting where %s was started: %v", id, err)
 			}
-			if _, far := s.farOf(id); far {
-				s.farLeft(ctx, id)
-			} else {
-				_ = s.m.ArchiveTree(ctx, id, true)
+		}
+		// A new remote agent is released. A restored one returns to the archive.
+		if restored || started && !far {
+			if rollback := s.ss.Archive(ctx, id, true); rollback != nil {
+				s.logf("server: archiving %s after failed join: %v", id, rollback)
 			}
+		}
+		if far && (started || restored) {
+			s.farLeft(ctx, id)
 		}
 		return "", err
 	}
@@ -715,7 +725,7 @@ func (s *Server) createChannel(ctx context.Context, c caller, req api.NewSession
 	// Made by an agent's ir: that agent is in it, as whoever makes a group is (kumo, 2026-12-04);
 	// an agent speaks only where it is a member (kumo, 2026-12-06).
 	if st, e := s.ss.State(c.session); c.session != "" && e == nil && !st.Archived && !st.Subagent && !st.Channel {
-		if _, e := s.ch.Join(id, c.session, nil, ""); e != nil {
+		if _, e := s.ch.Join(id, c.session, nil, "", false); e != nil {
 			s.logf("server: channel %s: %s, which made it, is not in it: %v", id, c.session, e)
 		} else {
 			s.logf("server: channel %s: %s, which made it, is in it", id, c.session)
@@ -740,7 +750,7 @@ func (s *Server) createChannelAs(ctx context.Context, c caller, req api.NewSessi
 		setup = *req.Members
 	}
 	for _, a := range setup.Agents {
-		if a.Nick != "" && !deliver.ValidNick(a.Nick) {
+		if a.Nick != "" && !deliver.NickSyntax(a.Nick) {
 			return false, &createError{fmt.Errorf("%w: %w", session.ErrBadRequest, channel.ErrNick)}
 		}
 	}
@@ -1385,7 +1395,7 @@ func (s *Server) memberPatch(w http.ResponseWriter, r *http.Request) {
 		defer s.toldNow(c.session, member, "nick")
 	} else if p.Nick != nil {
 		if id, ok := s.sessionOf(member); ok {
-			if err := s.usesAgent(c, ch, id); err != nil {
+			if _, err := s.usesAgent(c, ch, id); err != nil {
 				s.error(w, err)
 				return
 			}
@@ -1808,7 +1818,7 @@ func (s *Server) memberRemove(w http.ResponseWriter, r *http.Request) {
 			forbid(w, errors.New("an agent not started for this channel is only taken out, never archived from it"))
 			return
 		}
-		if err := s.usesAgent(c, ch, id); err != nil {
+		if _, err := s.usesAgent(c, ch, id); err != nil {
 			s.error(w, err)
 			return
 		}
@@ -1996,7 +2006,7 @@ func avatarBody(w http.ResponseWriter, r *http.Request) ([]byte, string, bool) {
 // ---- the agents a channel archived ----
 
 // An agent taken out and archived (移出并归档) is remembered by the channel it left, with its
-// name there (Nick, as shown; Own, the one it or a person chose there, not one Iridium gave) and what woke it, so its 归档 lists it and one press brings it back to work there (kumo,
+// name there (Nick as shown, Own its explicit nickname) and what woke it, so its 归档 lists it and one press brings it back to work there (kumo,
 // 2026-11-27): its session out of the archive and in the channel again, in one step.
 
 type archivedMember struct {
@@ -2009,10 +2019,7 @@ type archivedMember struct {
 func archivedKey(ch, member string) string { return "archived:" + ch + "/" + member }
 
 func (s *Server) keepArchived(ch string, m channel.Member) {
-	a := archivedMember{At: time.Now().UnixMilli(), Nick: m.Shown(), On: m.On()}
-	if !m.Given {
-		a.Own = m.Nick
-	}
+	a := archivedMember{At: time.Now().UnixMilli(), Nick: m.Shown(), Own: m.Nick, On: m.On()}
 	b, _ := json.Marshal(a)
 	if err := s.st.Keep(archivedKey(ch, m.Member), string(b)); err != nil {
 		s.logf("server: channel %s: keeping %s as archived: %v", ch, m.Member, err)
@@ -2086,29 +2093,11 @@ func (s *Server) memberRestore(w http.ResponseWriter, r *http.Request) {
 		refuse(w, http.StatusUnprocessableEntity, "no_such_member", "not an agent this channel archived")
 		return
 	}
-	if err := s.usesAgent(c, ch, id); err != nil {
-		s.error(w, err)
-		return
-	}
-	// Where it runs (Sessions.Archive): another Iridium's as one of this one's (远端和本地一样,
-	// kumo, 2026-12-08; #3681), that one asked to carry it on again.
 	ctx, cancel := context.WithTimeout(r.Context(), 60*time.Second)
 	defer cancel()
-	if err := s.ss.Archive(ctx, id, false); err != nil {
-		s.error(w, err)
-		return
-	}
-	if _, err := s.addAgent(ctx, c, ch, st, api.NewMember{Session: id, On: a.On}); err != nil {
-		_ = s.ss.Archive(ctx, id, true) // not back after all: archived as it was
-		s.farLeft(ctx, id)
+	if _, err := s.addAgent(ctx, c, ch, st, api.NewMember{Session: id, On: a.On, Nick: a.Own, FromArchive: true}); err != nil {
 		s.memberFault(w, err)
 		return
-	}
-	// The name it chose there, back if it is still free there.
-	if a.Own != "" {
-		if err := s.ch.SetMemberNick(ch, id, a.Own); err != nil {
-			s.logf("server: channel %s: %s as %s again: %v", ch, member, a.Own, err)
-		}
 	}
 	if err := s.st.Keep(archivedKey(ch, member), ""); err != nil {
 		s.logf("server: channel %s: forgetting %s as archived: %v", ch, member, err)

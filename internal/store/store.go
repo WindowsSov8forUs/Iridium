@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	_ "modernc.org/sqlite"
@@ -630,6 +631,8 @@ type Store struct {
 	msgs msgCache
 	// faces: the faces as Faces read them at once, kept till one changes (faces.go).
 	faces faceCache
+	// Restores and upgrades can release names outside the channel service.
+	nameRevision atomic.Uint64
 	// overlay is Overlay's query, parsed once: a session's state asks for it, many times a
 	// request, and its parse was a fifth of the daemon's work in the server's tests.
 	overlay *sql.Stmt

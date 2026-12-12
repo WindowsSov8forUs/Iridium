@@ -23,7 +23,6 @@ import (
 	"github.com/kumoSleeping/iridium/internal/api"
 	"github.com/kumoSleeping/iridium/internal/channel"
 	"github.com/kumoSleeping/iridium/internal/config"
-	"github.com/kumoSleeping/iridium/internal/ctx/assemble"
 	"github.com/kumoSleeping/iridium/internal/deliver"
 	"github.com/kumoSleeping/iridium/internal/discover"
 	"github.com/kumoSleeping/iridium/internal/files"
@@ -256,9 +255,6 @@ func New(cfg config.Config, m *session.Manager, h *hub.Hub, logf func(string, ..
 	s.ch.ParseID = s.parseID
 	// One another Iridium runs: its name is that one's, as its last state said it (docs/link.md).
 	s.ch.Far = s.far.FarLast
-	// An agent's name in a channel none of its people goes by: "@kumo" calls one, never both
-	// (kumo, 2026-12-06).
-	s.ch.PeopleNames = s.peopleNames
 	m.SetNamed(s.ch.Name)
 	// Its face's version, the face it is drawn with (avatarOf), its image not read.
 	m.SetFaced(func(id string, st *api.SessionState) string {
@@ -278,12 +274,6 @@ func New(cfg config.Config, m *session.Manager, h *hub.Hub, logf func(string, ..
 		c, _ := s.route.WorkChannel(id)
 		return c.Channel
 	})
-	// An agent given "<name>-2" in a channel is told once, at its next input (docs/channels.md "称呼").
-	s.ch.OnTaken = func(t channel.Taken) {
-		if s.relay != nil {
-			s.relay.Note(t.Session, assemble.NameTaken(s.channelName(t.Channel), t.Channel, t.Other, t.Name, t.Nick))
-		}
-	}
 	s.loadFar()
 	s.upgrade(upgrades) // upgrade.go
 	// Known to have a message taken back before it is written: an agent given something between
@@ -556,7 +546,7 @@ func (s *Server) createWith(ctx context.Context, c caller, req api.NewSession) (
 		first.On = s.makerOn(c)
 	}
 	for _, a := range append([]api.NewMember{first}, setup.Agents...) {
-		if a.Nick != "" && !deliver.ValidNick(a.Nick) {
+		if a.Nick != "" && !deliver.NickSyntax(a.Nick) {
 			return "", &createError{fmt.Errorf("%w: %w", session.ErrBadRequest, channel.ErrNick)}
 		}
 	}
@@ -580,7 +570,7 @@ func (s *Server) createWith(ctx context.Context, c caller, req api.NewSession) (
 	}
 	failed := s.addOthers(ctx, c, id, st, setup.Agents)
 	if by != "" {
-		if _, err := s.ch.Join(id, by, nil, ""); err != nil {
+		if _, err := s.ch.Join(id, by, nil, "", false); err != nil {
 			s.logf("server: channel %s: %s, which started it, is not in it: %v", id, by, err)
 			by = ""
 		} else {
@@ -785,7 +775,7 @@ func (s *Server) sendAs(ctx context.Context, c caller, from, id string, req api.
 // history, and the answer names the channel.
 func (s *Server) command(ctx context.Context, c caller, from, ch, to string, req api.Send) (api.SendReply, error) {
 	// One that may use its session; a guest of the channel, of its agent there (guestcan.go).
-	if err := s.usesAgent(c, ch, to); err != nil {
+	if _, err := s.usesAgent(c, ch, to); err != nil {
 		return api.SendReply{}, err
 	}
 	if err := s.inChannel(c, ch); err != nil {
@@ -1035,6 +1025,8 @@ func (s *Server) error(w http.ResponseWriter, err error) {
 		return
 	}
 	switch {
+	case errors.Is(err, store.ErrNickTaken):
+		refuse(w, http.StatusConflict, "nick_taken", err.Error())
 	case errors.Is(err, session.ErrNotFound):
 		refuse(w, http.StatusUnprocessableEntity, "no_such_session", err.Error())
 	case errors.Is(err, transcript.ErrNoBlock):
