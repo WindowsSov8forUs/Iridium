@@ -605,13 +605,15 @@ func TestSpawnProgram(t *testing.T) {
 		}
 	}
 
-	for _, tc := range []struct{ name, home, program, want string }{
-		{"managed package", home, "codex", managed},
-		{"PATH fallback", t.TempDir(), "", onPath},
-		{"explicit path", home, explicit, explicit},
+	none := t.TempDir() // a PATH with no codex
+	for _, tc := range []struct{ name, home, path, program, want string }{
+		{"managed package", home, bin, "codex", managed},
+		{"managed package, none on PATH", home, none, "codex", managed},
+		{"PATH fallback", t.TempDir(), bin, "", onPath},
+		{"explicit path", home, bin, explicit, explicit},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			env := []string{"CODEX_HOME=" + tc.home, "PATH=" + bin}
+			env := []string{"CODEX_HOME=" + tc.home, "PATH=" + tc.path}
 			spec, err := New(Options{}).Spawn(agent.SpawnOptions{Env: env, Program: tc.program})
 			if err != nil {
 				t.Fatal(err)

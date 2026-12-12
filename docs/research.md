@@ -59,7 +59,7 @@ Iridium 读 `/proc/<pid>/environ`，按下表认出“谁拉起了这个会话�
 ## 4. Codex
 
 托管法沿用 Rh（ADR-0011、§6.4，0.162.1）：每段对话一个私有 `codex app-server --listen stdio://`，不连共享后台。
-裸名 `codex` 在 PATH 中解析成功后，若 `$CODEX_HOME/packages/app-server-daemon/current/bin/codex` 存在，就用它启动私有 `app-server`，否则用 PATH 中的程序。
+裸名 `codex`：`$CODEX_HOME/packages/app-server-daemon/current/bin/codex`（Codex 自己更新的那个）在就用它启动私有 `app-server`，不在才用 PATH 中的。
 
 | 项 | 事实 | 核实 |
 |---|---|---|
