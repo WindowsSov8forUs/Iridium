@@ -143,8 +143,8 @@ export const When = ({ time, n, lead }: { time?: number; n?: number; lead?: bool
   const hot = useRun()?.hot;
   if (hot) (time = hot.time), (n = hot.n);
   return time ? (
-    <span className={cn("shrink-0 text-xs leading-4 text-ink-4 tabular-nums opacity-0 transition-opacity duration-(--dur-2) group-data-[when]/msg:opacity-100", hot ? "opacity-100" : lead ? "group-has-[[data-lead]:hover]/msg:opacity-100 group-has-[[data-lead][data-when]]/msg:opacity-100" : "group-hover/msg:opacity-100")}>
-      {[n !== undefined && `#${n}`, dayOf(time), clock(time)].filter(Boolean).join(" ")}
+    <span className={cn("shrink-0 text-xs leading-4 text-ink-4 tabular-nums opacity-0 transition-opacity duration-(--dur-2) group-data-[when]/msg:opacity-100", lead && "lead-when", hot ? "opacity-100" : lead ? "group-has-[[data-lead]:hover]/msg:opacity-100 group-has-[[data-lead][data-when]]/msg:opacity-100" : "group-hover/msg:opacity-100")}>
+      {[n !== undefined && `#${n}`, dayOf(time, true), clock(time)].filter(Boolean).join(" ")}
     </span>
   ) : null;
 };
