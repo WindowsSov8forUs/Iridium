@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -21,6 +22,7 @@ import (
 	"github.com/kumoSleeping/iridium/internal/api"
 	"github.com/kumoSleeping/iridium/internal/ctx/assemble"
 	"github.com/kumoSleeping/iridium/internal/hold"
+	"github.com/kumoSleeping/iridium/internal/transcript"
 )
 
 // MaxLine: longer output lines are skipped with a protocol error.
@@ -207,6 +209,15 @@ func SplitEffort(s string) (model, effort string) {
 	return s, ""
 }
 
+// ManagedPath is the Codex binary in the current app-server daemon package.
+func ManagedPath(codexHome string) string {
+	exe := "codex"
+	if runtime.GOOS == "windows" {
+		exe = "codex.exe"
+	}
+	return filepath.Join(codexHome, "packages", "app-server-daemon", "current", "bin", exe)
+}
+
 // Spawn gives the holder's spec: Codex's private app-server, without Claude's keys or a parent
 // session's variables, IRIDIUM_SESSION set. Model may carry an effort: "gpt-6-luna:low". At an
 // executor the program is the argv it gave; the prompt is read here and goes in the protocol
@@ -216,6 +227,11 @@ func (d *Driver) Spawn(o agent.SpawnOptions) (hold.Spec, error) {
 	argv, err := o.Command("codex", env)
 	if err != nil {
 		return hold.Spec{}, err
+	}
+	if o.Program == "" || filepath.Base(o.Program) == o.Program {
+		if p, err := agent.LookPath(ManagedPath(transcript.CodexHome(env)), env); err == nil {
+			argv = []string{p}
+		}
 	}
 	mode := modeOf(o.Mode)
 	if mode == "" {
