@@ -4,6 +4,7 @@
 package executor
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -632,11 +633,13 @@ func (e *Executor) start(id string, spec spec) (any, error) {
 	if err != nil {
 		return nil, err
 	}
+	// The child inherits both files at Start. The executor only reads them after that.
+	defer out.Close()
 	errLog, err := os.OpenFile(filepath.Join(h.dir, fileErr), os.O_WRONLY|os.O_APPEND|os.O_CREATE, 0o600)
 	if err != nil {
-		out.Close()
 		return nil, err
 	}
+	defer errLog.Close()
 	h.grace = defaultGrace
 	if spec.StopGraceMS > 0 {
 		h.grace = time.Duration(spec.StopGraceMS) * time.Millisecond
@@ -654,8 +657,6 @@ func (e *Executor) start(id string, spec spec) (any, error) {
 	}
 	if err != nil {
 		fmt.Fprintf(errLog, "cannot start %s: %v\n", spec.Argv[0], err)
-		out.Close()
-		errLog.Close()
 		h.finish(wire.Exit{From: "agent", Code: ptr(codeCannotStart)})
 		return map[string]int{"pid": 0}, nil
 	}
@@ -664,8 +665,6 @@ func (e *Executor) start(id string, spec spec) (any, error) {
 	h.mu.Unlock()
 	go func() {
 		err := cmd.Wait()
-		out.Close()
-		errLog.Close()
 		h.finish(exitOf(cmd.ProcessState, err))
 	}()
 	return map[string]int{"pid": cmd.Process.Pid}, nil
@@ -756,13 +755,9 @@ func runeEnd(b []byte) int {
 
 func (h *holder) push(c *wire.Conn, n int) {
 	ctx := context.Background()
-	f, err := os.Open(filepath.Join(h.dir, fileOut))
-	if err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return
-	}
-	if f != nil {
-		defer f.Close()
-	}
+	path := filepath.Join(h.dir, fileOut)
+	var f *os.File
+	var buf []byte
 	for {
 		h.mu.Lock()
 		if h.tailOn != c || h.tailN != n {
@@ -778,14 +773,21 @@ func (h *holder) push(c *wire.Conn, n int) {
 		default:
 		}
 		if f == nil {
-			f, _ = os.Open(filepath.Join(h.dir, fileOut))
+			var err error
+			f, err = os.Open(path)
+			if err == nil {
+				// Open once, even if the tail was requested before the log existed.
+				defer f.Close()
+				buf = make([]byte, 1<<20)
+			} else if !errors.Is(err, fs.ErrNotExist) {
+				return
+			}
 		}
 		var data []byte
 		if f != nil {
-			buf := make([]byte, 1<<20)
 			n, _ := f.ReadAt(buf, at)
 			data = buf[:n]
-			if i := strings.LastIndexByte(string(data), '\n'); i >= 0 {
+			if i := bytes.LastIndexByte(data, '\n'); i >= 0 {
 				data = data[:i+1]
 			} else if n == len(buf) && !h.e.o.HoldLongLines {
 				// One line longer than the window (a picture in base64): pushed in pieces, each
