@@ -594,12 +594,13 @@ func TestSpawnProgram(t *testing.T) {
 		exe = "codex.exe"
 	}
 	onPath := filepath.Join(bin, exe)
+	nightly := filepath.Join(bin, "codex-nightly")
 	explicit := filepath.Join(t.TempDir(), exe)
 	managed := ManagedPath(home)
 	if err := os.MkdirAll(filepath.Dir(managed), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	for _, p := range []string{onPath, managed, explicit} {
+	for _, p := range []string{onPath, managed, explicit, nightly} {
 		if err := os.WriteFile(p, nil, 0o755); err != nil {
 			t.Fatal(err)
 		}
@@ -611,6 +612,7 @@ func TestSpawnProgram(t *testing.T) {
 		{"managed package, none on PATH", home, none, "codex", managed},
 		{"PATH fallback", t.TempDir(), bin, "", onPath},
 		{"explicit path", home, bin, explicit, explicit},
+		{"another name", home, bin, "codex-nightly", nightly},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			env := []string{"CODEX_HOME=" + tc.home, "PATH=" + tc.path}

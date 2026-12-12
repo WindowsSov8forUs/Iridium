@@ -224,9 +224,9 @@ func ManagedPath(codexHome string) string {
 // (developerInstructions), so no file goes there.
 func (d *Driver) Spawn(o agent.SpawnOptions) (hold.Spec, error) {
 	env := agent.ForeignEnv(o.Env)
-	// A program named bare (codex): the one Codex keeps up to date itself (ManagedPath) where it
-	// is, else the one on PATH.
-	if o.Program == "" || filepath.Base(o.Program) == o.Program {
+	// The program codex (none set): the one Codex keeps up to date itself (ManagedPath) where it
+	// is, else the one on PATH. Another name set (a wrapper, another build) is as set.
+	if o.Program == "" || o.Program == "codex" {
 		if p, err := agent.LookPath(ManagedPath(transcript.CodexHome(env)), env); err == nil {
 			o.Program = p
 		}
