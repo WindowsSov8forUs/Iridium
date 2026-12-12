@@ -612,7 +612,7 @@ func (s *Service) uploadCreate(r *http.Request, c Caller) (map[string]string, er
 		return nil, bad("a multipart/form-data body: " + err.Error())
 	}
 	defer r.MultipartForm.RemoveAll()
-	st, err := s.channel(c, r.FormValue("channel_id"))
+	st, err := s.channel(c, cmp.Or(r.URL.Query().Get("channel_id"), r.FormValue("channel_id")))
 	if err != nil {
 		return nil, err
 	}

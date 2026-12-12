@@ -222,6 +222,11 @@ func parseAPI(args []string) (*apiCall, error) {
 		c.method, c.satori = "POST", true
 		c.path = "/v1/" + c.path
 	}
+	if c.path == "/v1/upload.create" && c.query.Get("channel_id") == "" {
+		if ch, ok := c.body["channel_id"].(string); ok && ch != "" {
+			c.query.Set("channel_id", ch)
+		}
+	}
 	if len(c.query) > 0 {
 		c.path += "?" + c.query.Encode()
 	}

@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"image"
 	"image/png"
+	"mime/multipart"
 	"net/http"
 	"net/url"
 	"os"
@@ -990,6 +991,104 @@ func TestFarTurnSatoriHere(t *testing.T) {
 	for _, l := range logins {
 		if l.App == r.b.s.self && strings.HasPrefix(l.ID, ident.AgentPrefix) {
 			t.Fatalf("unexpected B agent login at A: %+v", l)
+		}
+	}
+}
+
+// In a turn another Iridium (B) called, upload.create with channel_id in query uses idAtOf:
+// uploads for A's channel (bare or "<A>/<id>") land at A and messages citing them carry
+// <A>/agent:<session>, while B's channel (with or without query channel_id) still goes to B.
+func TestFarTurnUploadCreateHere(t *testing.T) {
+	t.Parallel()
+	r := newFarRig(t)
+	g, err := r.a.s.st.CreateWorkspace("g", filepath.Join(r.a.work, "g"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var made satori.Channel
+	r.a.wantSat(200, "web", "channel.create", map[string]any{"data": map[string]any{"name": "shared"}, "_data": map[string]any{"cwd": atHost(r.a.work)}}, &made)
+	shared := made.ID
+	if err := r.a.s.st.Assign(shared, g, true); err != nil {
+		t.Fatal(err)
+	}
+	r.a.want(200, "socket", "PATCH", "/v1/internal/serverlinks/"+r.a.s.links.List()[0].ID, api.ServerLinkPatch{Groups: &[]int64{g}}, nil)
+
+	r.call(r.kumo)
+	defer r.done(r.kumo)
+	as := "agent-in:" + r.far
+	r.a.want(200, as, "POST", "/v1/internal/channels/"+shared+"/members", api.NewMember{Session: r.far}, nil)
+
+	var m satori.Meta
+	r.a.want(200, as, "POST", "/v1/meta", map[string]any{}, &m)
+	if len(m.Logins) == 0 || m.Logins[0].User == nil {
+		t.Fatalf("meta: %+v", m)
+	}
+	lg := m.Logins[0]
+	upload := func(queryCh, formCh, data string) (int, map[string]string, string) {
+		var body bytes.Buffer
+		mw := multipart.NewWriter(&body)
+		if err := mw.WriteField("channel_id", formCh); err != nil {
+			t.Fatal(err)
+		}
+		fw, err := mw.CreateFormFile("note", "note.txt")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := fw.Write([]byte(data)); err != nil {
+			t.Fatal(err)
+		}
+		if err := mw.Close(); err != nil {
+			t.Fatal(err)
+		}
+		path := "/v1/upload.create"
+		if queryCh != "" {
+			path += "?channel_id=" + url.QueryEscape(queryCh)
+		}
+		req, err := http.NewRequest("POST", "http://ir"+path, &body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Content-Type", mw.FormDataContentType())
+		req.Header.Set(HeaderAgent, "1")
+		req.Header.Set(HeaderSession, r.far)
+		req.Header.Set(satori.HeaderPlatform, lg.Platform)
+		req.Header.Set(satori.HeaderUser, lg.User.ID)
+		resp, err := r.a.sock.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		var raw bytes.Buffer
+		_, _ = raw.ReadFrom(resp.Body)
+		var out map[string]string
+		_ = json.Unmarshal(raw.Bytes(), &out)
+		return resp.StatusCode, out, raw.String()
+	}
+
+	wantAuthor := ident.AgentOf(r.a.s.self, r.far)
+	for _, ch := range []string{shared, r.a.s.self + "/" + shared} {
+		code, out, raw := upload(ch, ch, "hello A "+ch)
+		if code != 200 || out["note"] == "" || !strings.Contains(out["note"], "/files/"+shared+"/") {
+			t.Fatalf("upload.create %s: %d %s", ch, code, raw)
+		}
+		r.a.wantSat(200, as, "message.create", map[string]any{"channel_id": shared, "content": `<file src="` + out["note"] + `"/> ` + ch}, nil)
+	}
+	var list struct {
+		Data []satori.Message `json:"data"`
+	}
+	r.a.wantSat(200, as, "message.list", map[string]any{"channel_id": shared}, &list)
+	for _, ch := range []string{shared, r.a.s.self + "/" + shared} {
+		i := slices.IndexFunc(list.Data, func(msg satori.Message) bool { return strings.Contains(msg.Content, ch) })
+		if i < 0 || list.Data[i].User == nil || list.Data[i].User.ID != wantAuthor {
+			t.Fatalf("message with upload %s: %+v, want author %s", ch, list.Data, wantAuthor)
+		}
+	}
+
+	// Legacy upload without query channel_id (and B's channel in query) still goes to B.
+	for _, queryCh := range []string{"", r.ch} {
+		code, out, raw := upload(queryCh, r.ch, "hello B")
+		if code != 200 || out["note"] == "" || !strings.Contains(out["note"], "/files/"+r.ch+"/") {
+			t.Fatalf("upload.create to B (query=%q): %d %s", queryCh, code, raw)
 		}
 	}
 }

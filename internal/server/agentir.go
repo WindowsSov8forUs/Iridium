@@ -195,16 +195,33 @@ func (s *Server) pathIDAt(r *http.Request, prefix string, here func(id string) b
 }
 
 // routeSatori routes a Satori call in a turn another Iridium called, and when kept here strips
-// any "<this node>/" prefix from r's JSON body so the local Satori handler serves it here.
-// Returns true when the call goes to the calling Iridium (toCaller): when it names no id here or
-// at a node linked here (idAtOf: channel_id, _data.channel_id, and a node-prefixed guild_id; bare
-// guild_id goes to the caller).
+// any "<this node>/" prefix from r's JSON body (or upload.create's query channel_id) so the
+// local Satori handler serves it here. Returns true when the call goes to the calling Iridium
+// (toCaller): when it names no id here or at a node linked here (idAtOf: channel_id,
+// _data.channel_id, and a node-prefixed guild_id; bare guild_id and upload.create without query
+// channel_id go to the caller).
 func (s *Server) routeSatori(r *http.Request) (toCaller bool) {
 	if s.calledAt(callerOf(r)) == "" {
 		return false
 	}
-	if r.Method != http.MethodPost || r.URL.Path == "/v1/upload.create" {
+	if r.Method != http.MethodPost {
 		return true
+	}
+	if r.URL.Path == "/v1/upload.create" {
+		id := r.URL.Query().Get("channel_id")
+		if id == "" {
+			return true
+		}
+		at, local := s.idAtOf(id, s.isHere)
+		if at == idCaller {
+			return true
+		}
+		if local != id {
+			q := r.URL.Query()
+			q.Set("channel_id", local)
+			r.URL.RawQuery = q.Encode()
+		}
+		return false
 	}
 	var m map[string]json.RawMessage
 	if !peekJSON(r, &m) || m == nil {

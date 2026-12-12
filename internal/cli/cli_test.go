@@ -55,6 +55,9 @@ func TestParseAPI(t *testing.T) {
 	if c, err = parseAPI([]string{"channel.list", "--all"}); err != nil || !c.satori || c.method != "POST" || c.path != "/v1/channel.list" {
 		t.Errorf("satori: %+v %v", c, err)
 	}
+	if c, err = parseAPI([]string{"upload.create", "channel_id=node/ch1"}); err != nil || !c.satori || c.path != "/v1/upload.create?channel_id=node%2Fch1" {
+		t.Errorf("upload.create query: %+v %v", c, err)
+	}
 	// A file's words as a string (k@=file), the JSON it holds (k:=@file); k=v reads none: a name
 	// after an @ is said as it is, and httpie's k=@/a/path is refused, not said in the file's place.
 	dir := t.TempDir()
