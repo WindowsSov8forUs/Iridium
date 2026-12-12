@@ -21,10 +21,12 @@ import { recordAhead, showRecord } from "./chat/recordopen";
 import type { Agent, ChannelAgent, Color, Guilds, Need, Session, Side } from "./api/types.gen";
 import { freshTaken, NO_GUILDS, placesOf, useFresh, withGroupOrder, withMark, type Places } from "./guilds";
 import { colorVar, Marked, sessionTags, TagDots, useFolderColors, type Tags } from "./colors";
-import { ahead, behind } from "./chats";
+import { ahead, behind, mayWarm } from "./chats";
+import { ahead as prefetch } from "./prefetch";
+import { warmUp } from "./warm";
 import { t, useLang } from "./i18n";
 import { motion, useMoves } from "./motion";
-import { allFolders, folderSessions, foldersHolding, FOLD_SHOW, foldMore, groupHolding, machineOf, remotePath, type Folder as FolderNode, type Tree, type WsNode } from "./tree";
+import { allFolders, folderSessions, foldersHolding, FOLD_SHOW, FOLD_STEP, foldMore, groupHolding, machineOf, remotePath, type Folder as FolderNode, type Tree, type WsNode } from "./tree";
 import { createAt, onOpenPlace, type Place } from "./places";
 import { FileBrowserTrigger } from "./filebrowser-trigger";
 import { listKept } from "./chat/channel/adding";
@@ -243,20 +245,11 @@ export function Sidebar(p: Props) {
     return s.id === p.selected || active.has(s.id) || activity.get(s.id) === "done" || (!!mention && !mention.everyone);
   };
   const stays = (s: Session) => !!s.pinned || peeks(s);
-  // Opened a few at a time (tree.ts foldMore; the user, 2026-11-22: not all at once).
-  const fold = (ss: Session[], key: string) => {
-    const f = foldMore(ss, stays, p.more(key));
-    return { list: f.shown, rest: f.rest, less: f.less };
-  };
   const roots = (w: WsNode) => w.rows.flatMap((r) => (r.kind === "session" ? [r.s] : []));
   const tops = (w: WsNode) => w.rows.flatMap((r) => (r.kind === "folder" ? [r.f] : []));
   // The keys of what a group's or a folder's row folds: its folders and the groups drawn under it.
   const folderKeys = (fs: FolderNode[]): string[] => allFolders(fs).map((f) => f.key);
   const groupKeysOf = (w: WsNode): string[] => [w.key, ...folderKeys(tops(w))];
-  const foldShape = (ss: Session[], key: string) => {
-    const f = fold(ss, key);
-    return `${f.list.map((s) => s.id)}${f.rest ? `+${f.rest}` : f.less ? "-" : ""}`;
-  };
   // 折叠会话 in a group's or a folder's menu: what was opened of the folded sessions in it, and
   // in the folders in it, folded again; none when nothing is.
   const foldBackOf = (keys: string[]) => (keys.some((k) => p.more(k) > 0) ? () => p.foldBack(keys) : undefined);
@@ -329,10 +322,68 @@ export function Sidebar(p: Props) {
     return shown.length >= favRows.length - 1 ? { shown: favRows, rest: 0 } : { shown, rest: favRows.length - shown.length };
   };
   const favFold = { ...favCut(FOLD_SHOW + favMore), less: favMore > 0 && favCut(FOLD_SHOW + favMore).rest === 0 && favCut(FOLD_SHOW).rest > 0 };
-  const favShape = favRows.length ? `${favOpen}:${favOpen ? `${favFold.shown.map((x) => x.k).join(",")}+${favFold.rest}${favFold.less ? "-" : ""}` : favRows.filter((x) => x.peeks).map((x) => x.k).join(",")}` : "";
-  // What a folded head shows under it (peeks) is part of it: a row coming or going there moves the rest.
-  const peeked = (ss: Session[]) => ss.flatMap((s) => (peeks(s) ? [s.id] : [])).join(",");
-  const shape = [favShape, ...p.tree.workspaces.map((w) => `${w.key}:${p.expanded(w.key) ? "" : peeked(w.rows.flatMap((r) => (r.kind === "session" ? [r.s] : folderSessions(r.f))))}:${p.expanded(w.key)}:${foldShape(roots(w), w.key)}:${allFolders(tops(w)).map((f) => `${f.key}${p.expanded(f.key) ? "" : peeked(folderSessions(f))}${p.expanded(f.key)}${foldShape(f.sessions, f.key)}`).join(",")}`), archOpen, p.tree.archived.length, archShown].join("|");
+  const shownFavs = favOpen ? favFold.shown : favRows.filter((x) => x.peeks);
+  const favShape = favRows.length ? `${favOpen}:${shownFavs.map((x) => x.k).join(",")}${favOpen ? `+${favFold.rest}${favFold.less ? "-" : ""}` : ""}` : "";
+
+  // Rendering, warming and the order used for motion share the same rows. A closed head
+  // shows only its peeks, including those from deeper folders. Its children have no rows.
+  type Section = WsNode | FolderNode;
+  const sections = new Map<string, ReturnType<typeof foldMore>>();
+  const children = (g: Section) => ("rows" in g ? tops(g) : g.children);
+  // Opened a few at a time (tree.ts foldMore; the user, 2026-11-22: not all at once).
+  const slice = (g: Section, extra = 0) => foldMore("rows" in g ? roots(g) : g.sessions, stays, p.more(g.key) + extra);
+  const collect = (g: Section) => {
+    const flat = !full && "rows" in g && g.id === 0;
+    if (flat || !p.expanded(g.key)) {
+      const all = "rows" in g ? g.rows.flatMap((r) => (r.kind === "session" ? [r.s] : folderSessions(r.f))) : folderSessions(g);
+      sections.set(g.key, { shown: flat ? all : all.filter(peeks), rest: 0, less: false });
+      return;
+    }
+    sections.set(g.key, slice(g));
+    children(g).forEach(collect);
+  };
+  p.tree.top.forEach(collect);
+  const shape = [
+    favShape,
+    ...Array.from(sections, ([key, f]) => `${key}:${p.expanded(key)}:${f.shown.map((s) => s.id)}${f.rest ? `+${f.rest}` : f.less ? "-" : ""}`),
+    archOpen, p.tree.archived.length, archShown,
+  ].join("|");
+  const visible = new Set(shownFavs.flatMap((x) => ("s" in x && x.s ? [x.s.id] : [])));
+  for (const f of sections.values()) for (const s of f.shown) visible.add(s.id);
+  const turns = useRef(new Map<string, string>());
+  useEffect(() => {
+    if (!everyone) return;
+    const open = p.selected || null;
+    const ids = new Set(visible);
+    // A member or subagent has no row of its own; follow the row that carries its lamp.
+    for (const [id, at] of hungAt) if (visible.has(at)) ids.add(id);
+    for (const s of everyone) if (s.subagent && s.parent && ids.has(s.parent)) ids.add(s.id);
+    return warmUp(everyone, p.tree, open, ids, turns.current);
+  }, [everyone, p.tree, p.selected, shape]);
+
+  // Pointing at an expansion key fetches just the first new row. Other rows wait
+  // until they are visible and the page is idle.
+  const prepare = (s?: Session) => {
+    if (!s || !mayWarm()) return;
+    if (!s.channel) return void recordAhead(s.id);
+    p.chatCode();
+    ahead(s.id);
+  };
+  const nextRow = (g: Section, more = false): Session | undefined => {
+    const rows = slice(g, more ? FOLD_STEP : 0).shown;
+    const first = rows.find((s) => !visible.has(s.id));
+    if (first || more) return first;
+    for (const child of children(g)) {
+      if (!p.expanded(child.key)) continue;
+      const row = nextRow(child);
+      if (row) return row;
+    }
+  };
+  const nextFav = () => {
+    for (const x of favCut(FOLD_SHOW + favMore + (favOpen ? FOLD_STEP : 0)).shown) {
+      if ("s" in x && x.s && !visible.has(x.s.id)) return prepare(x.s);
+    }
+  };
   useMoves(list, true)(shape);
   // Dragged to a new place (reorder.ts): the sessions beside each other, by the key of their
   // group's root or folder, and the groups, as last drawn. The page shows the new order at once.
@@ -472,17 +523,19 @@ export function Sidebar(p: Props) {
   const hungOf = (ss: Session[]) => ss.flatMap((s) => p.tree.hung.get(s.id) ?? []);
   // The sessions of a folder or a group's root, those folded under one row: "还有 N 个" opens
   // FOLD_STEP more a press, "收起" at its right once some are open; all open, "收起" in its place.
-  const folded = (ss: Session[], key: string, depth: number, draw: (s: Session) => ReactNode) => {
-    const f = fold(ss, key);
+  const folded = (g: Section, depth: number, draw: (s: Session) => ReactNode) => {
+    const key = g.key;
+    const f = sections.get(key)!;
     return (
       <>
-        {f.list.map(draw)}
+        {f.shown.map(draw)}
         {(f.rest > 0 || f.less) && (
           <Row
             key={`more:${key}`}
             depth={depth}
             flip={`more:${key}`}
             expanded={!f.rest}
+            prepare={() => prepare(nextRow(g, true))}
             onClick={() => (f.rest ? p.showMore(key) : p.foldBack([key]))}
             icon={<Ellipsis size={15} className="text-ink-3" />}
             label={<span className="text-ink-3">{f.rest ? t("nav.more", { n: f.rest }) : t("nav.less")}</span>}
@@ -560,6 +613,7 @@ export function Sidebar(p: Props) {
             label={level === 0 && w.id === 0 ? <FolderLabel path={f.path} /> : <span className={jeb(f.name)}>{f.name}</span>}
             hung={hungOf(folderSessions(f))}
             open={fOpen}
+            prepare={() => prepare(nextRow(f))}
             // Folding a folder folds any expanded sessions inside it too (otae-c, 2026-11-27).
             onToggle={() => (fOpen && p.foldBack(fKeys), p.toggle(f.key))}
             foldBack={foldBackOf(fKeys)}
@@ -572,11 +626,11 @@ export function Sidebar(p: Props) {
             // (the user, 2026-11-06).
             plus={makes(w) && !gone(f.path) && plusOf({ ...w, key: f.key, root: f.path }, f.key, f.name, fOpen)}
           />
-          {!fOpen && folderSessions(f).flatMap((s) => (peeks(s) ? [row(s, at + 1, !!w.machine || !!w.node)] : []))}
+          {!fOpen && sections.get(f.key)!.shown.map((s) => row(s, at + 1, !!w.machine || !!w.node))}
           {fOpen && (
             <>
               {f.children.flatMap((c) => (c.pinned ? [folderEl(c, f.key, level + 1)] : []))}
-              {folded(f.sessions, f.key, at + 1, (s) => row(s, at + 1, !!w.machine || !!w.node, undefined, laneOf(f.key), full && first && f.children.length > 0 ? dropMark({ kind: "s", id: first.id, lane: f.key }) : undefined, away))}
+              {folded(f, at + 1, (s) => row(s, at + 1, !!w.machine || !!w.node, undefined, laneOf(f.key), full && first && f.children.length > 0 ? dropMark({ kind: "s", id: first.id, lane: f.key }) : undefined, away))}
               {f.children.flatMap((c) => (c.pinned ? [] : [folderEl(c, f.key, level + 1)]))}
             </>
           )}
@@ -601,6 +655,7 @@ export function Sidebar(p: Props) {
           hung={hungOf(w.rows.flatMap((r) => (r.kind === "session" ? [r.s] : folderSessions(r.f))))}
           root={w.root}
           open={open}
+          prepare={() => prepare(nextRow(w))}
           onToggle={() => (open && p.foldBack(wKeys), p.toggle(w.key))}
           foldBack={foldBackOf(wKeys)}
           newSub={full && w.id !== 0 && !w.node && !gone(w.root) && !off ? () => setPlusOpen(w.key) : undefined}
@@ -619,9 +674,9 @@ export function Sidebar(p: Props) {
             )
           }
         />
-        {!open && w.rows.flatMap((r) => (r.kind === "session" ? [r.s] : folderSessions(r.f))).flatMap((s) => (peeks(s) ? [row(s, base, !!w.machine || !!w.node)] : []))}
+        {!open && sections.get(w.key)!.shown.map((s) => row(s, base, !!w.machine || !!w.node))}
         {open && w.rows.flatMap((r) => (r.kind === "folder" && r.f.pinned ? [folderEl(r.f, w.key, base)] : []))}
-        {open && folded(roots(w), w.key, base, (s) => row(s, base, !!w.machine || !!w.node, undefined, laneOf(w.key), full && firstRoot ? dropMark({ kind: "s", id: firstRoot.id, lane: w.key }) : undefined, away))}
+        {open && folded(w, base, (s) => row(s, base, !!w.machine || !!w.node, undefined, laneOf(w.key), full && firstRoot ? dropMark({ kind: "s", id: firstRoot.id, lane: w.key }) : undefined, away))}
         {open && w.rows.flatMap((r) => (r.kind === "folder" && !r.f.pinned ? [folderEl(r.f, w.key, base)] : []))}
       </>
     );
@@ -634,7 +689,7 @@ export function Sidebar(p: Props) {
     return (
       <div key={w.key} className={apart ? "mt-4" : "mt-1"} role="group">
         {/* A guest's channels given one by one: rows alone, no group's (tree.ts guestTree). */}
-        {!full && w.id === 0 ? roots(w).map((s) => row(s, 0)) : <GroupAway w={w}>{(away) => groupBody(w, away)}</GroupAway>}
+        {!full && w.id === 0 ? sections.get(w.key)!.shown.map((s) => row(s, 0)) : <GroupAway w={w}>{(away) => groupBody(w, away)}</GroupAway>}
       </div>
     );
   };
@@ -679,32 +734,28 @@ export function Sidebar(p: Props) {
   const favPart = (favs.length > 0 || otherFavs) && (
       <div ref={favBlock} data-held={(favPinned && favFits) || undefined} className={cn("-mx-2 flex flex-col px-2", favPinned && favFits && "sticky top-0 z-[5] bg-[var(--row-bg,var(--paper))]")}>
         <div className="shrink-0 pt-1">
-          <FavHead open={favOpen} onToggle={() => p.toggle(FAV)} first={favs[0]?.id ?? ""} pinned={favPinned} onPin={pinFavs} />
+          <FavHead open={favOpen} prepare={nextFav} onToggle={() => p.toggle(FAV)} first={favs[0]?.id ?? ""} pinned={favPinned} onPin={pinFavs} />
         </div>
         <div role="group" aria-label={t("nav.favorites")} className="pb-1.5">
-          {!favOpen && favRows.filter((x) => x.peeks).map(favRow)}
-          {favOpen && (
-            <>
-              {favFold.shown.map(favRow)}
-              {(favFold.rest > 0 || favFold.less) && (
-                <Row
-                  key={`more:${FAV}`}
-                  depth={0}
-                  flip={`more:${FAV}`}
-                  expanded={!favFold.rest}
-                  onClick={() => (favFold.rest ? p.showMore(FAV) : p.foldBack([FAV]))}
-                  icon={<Ellipsis size={15} className="text-ink-3" />}
-                  label={<span className="text-ink-3">{favFold.rest ? t("nav.more", { n: favFold.rest }) : t("nav.less")}</span>}
-                  end={
-                    favFold.rest > 0 && favMore > 0 ? (
-                      <button type="button" onClick={(e) => (e.stopPropagation(), p.foldBack([FAV]))} onKeyDown={(e) => e.stopPropagation()} className="g-press -mr-1 cursor-pointer rounded-md px-1.5 py-0.5 text-xs text-ink-3 hover:text-ink">
-                        {t("nav.less")}
-                      </button>
-                    ) : undefined
-                  }
-                />
-              )}
-            </>
+          {shownFavs.map(favRow)}
+          {favOpen && (favFold.rest > 0 || favFold.less) && (
+            <Row
+              key={`more:${FAV}`}
+              depth={0}
+              flip={`more:${FAV}`}
+              expanded={!favFold.rest}
+              prepare={nextFav}
+              onClick={() => (favFold.rest ? p.showMore(FAV) : p.foldBack([FAV]))}
+              icon={<Ellipsis size={15} className="text-ink-3" />}
+              label={<span className="text-ink-3">{favFold.rest ? t("nav.more", { n: favFold.rest }) : t("nav.less")}</span>}
+              end={
+                favFold.rest > 0 && favMore > 0 ? (
+                  <button type="button" onClick={(e) => (e.stopPropagation(), p.foldBack([FAV]))} onKeyDown={(e) => e.stopPropagation()} className="g-press -mr-1 cursor-pointer rounded-md px-1.5 py-0.5 text-xs text-ink-3 hover:text-ink">
+                    {t("nav.less")}
+                  </button>
+                ) : undefined
+              }
+            />
           )}
         </div>
         <div aria-hidden className="mx-2 mb-1 h-px shrink-0 bg-edge opacity-70" />
@@ -1027,6 +1078,7 @@ type RowProps = {
   chevron?: "open" | "closed";
   /** Open or not, for a row whose icon says it (a folder, the archive) and has no chevron. */
   expanded?: boolean;
+  prepare?: () => void;
   icon?: ReactNode;
   label: ReactNode;
   end?: ReactNode;
@@ -1055,12 +1107,16 @@ type RowProps = {
   bare?: boolean;
 };
 
-export function Row({ depth, flip, chevron, expanded, icon, label, end, selected, onClick, aria, extra, faded, sub, reveal, head, dim, onChevron, face, option, bare }: RowProps) {
+export function Row({ depth, flip, chevron, expanded, prepare, icon, label, end, selected, onClick, aria, extra, faded, sub, reveal, head, dim, onChevron, face, option, bare }: RowProps) {
   const two = sub !== undefined;
   const top = reveal || head;
+  const before = !expanded && prepare ? prefetch(prepare) : undefined;
   return (
     <div
       data-flip={flip}
+      onPointerEnter={before?.onPointerEnter}
+      onFocus={before?.onFocus}
+      onPointerDownCapture={before?.onPointerDown}
       id={option}
       role={option ? "option" : "treeitem"}
       aria-selected={selected}
@@ -1156,7 +1212,7 @@ function DropLine({ list }: { list: RefObject<HTMLDivElement | null> }) {
  *  folder's (the user, 2026-11-08: a group is a folder now), rename, its path copied, open or
  *  folded. No 显示方式 and no 按子文件夹拆开 (kumo, 2026-12-01): groups are one level, the
  *  folders in one drawn in it. 未归类 itself (id 0): its sessions archived. */
-function WsRow({ flip, id, name, root, sessions, hung, machine, remote, node, away, scratch, folderGone, makes, open, onToggle, foldBack, newSub, end, wkey, place }: { flip: string; id: number; name: string; root: string; sessions: Session[]; hung: Session[]; machine?: Machine; remote?: boolean; node?: NodeInfo; away?: boolean; scratch?: boolean; folderGone?: boolean; makes: boolean; open: boolean; onToggle: () => void; foldBack?: () => void; newSub?: () => void; end: ReactNode; wkey: string; place: (key: string, target: string, edge: Edge) => void }) {
+function WsRow({ flip, id, name, root, sessions, hung, machine, remote, node, away, scratch, folderGone, makes, open, prepare, onToggle, foldBack, newSub, end, wkey, place }: { flip: string; id: number; name: string; root: string; sessions: Session[]; hung: Session[]; machine?: Machine; remote?: boolean; node?: NodeInfo; away?: boolean; scratch?: boolean; folderGone?: boolean; makes: boolean; open: boolean; prepare: () => void; onToggle: () => void; foldBack?: () => void; newSub?: () => void; end: ReactNode; wkey: string; place: (key: string, target: string, edge: Edge) => void }) {
   // Dragged among all the groups' rows.
   const lane = "";
   const machines = useMachines();
@@ -1237,6 +1293,7 @@ function WsRow({ flip, id, name, root, sessions, hung, machine, remote, node, aw
         flip={flip}
         // No chevron, on a phone either (the user, 2026-11-08): its sessions shown under it, or not.
         expanded={open}
+        prepare={prepare}
         // Its folder at the far left, its name a size up.
         reveal
         // A group of this Iridium's (not 未归类, not a node's): its folder a key of its own, its
@@ -1318,7 +1375,7 @@ function GroupAway({ w, children }: { w: WsNode; children: (away: boolean) => Re
 /** My favorites' row (favorites.ts): open or folded; a session dropped on it goes first among
  *  them; its menu (right click, long-press) its colour tag, mine alone (kumo, 2026-11-26), the
  *  bookmark tinted as a folder is. */
-function FavHead({ open, onToggle, first, pinned, onPin }: { open: boolean; onToggle: () => void; first: string; pinned: boolean; onPin: () => void }) {
+function FavHead({ open, prepare, onToggle, first, pinned, onPin }: { open: boolean; prepare: () => void; onToggle: () => void; first: string; pinned: boolean; onPin: () => void }) {
   const color = useFavoritesColor();
   // Its name, mine alone (kumo, 2026-11-26): 改名 in its menu, in place; none given: 收藏.
   const name = useFavoritesName() ?? t("nav.favorites");
@@ -1333,6 +1390,7 @@ function FavHead({ open, onToggle, first, pinned, onPin }: { open: boolean; onTo
         flip="fav"
         head
         expanded={open}
+        prepare={prepare}
         onClick={() => !renaming && onToggle()}
         icon={
           <span
@@ -1932,7 +1990,7 @@ export function allReadItem(): MenuItem {
 /** A folder's row in a workspace: its name, the "+" for a session in it; its menu (right click,
  *  long-press): a session here, its path copied, open or folded, its sessions archived, its colour
  *  tag. */
-function FolderRow({ f, depth, label, hung, open, onToggle, foldBack, newSub, plus, lane, place, pin, off }: { f: FolderNode; depth: number; label: ReactNode; hung: Session[]; open: boolean; onToggle: () => void; foldBack?: () => void; newSub?: () => void; plus: ReactNode; lane: string; place: (path: string, target: FolderNode, edge: Edge, lane: string) => void; pin: (path: string, on: boolean) => void; off?: boolean }) {
+function FolderRow({ f, depth, label, hung, open, prepare, onToggle, foldBack, newSub, plus, lane, place, pin, off }: { f: FolderNode; depth: number; label: ReactNode; hung: Session[]; open: boolean; prepare: () => void; onToggle: () => void; foldBack?: () => void; newSub?: () => void; plus: ReactNode; lane: string; place: (path: string, target: FolderNode, edge: Edge, lane: string) => void; pin: (path: string, on: boolean) => void; off?: boolean }) {
   const machines = useMachines();
   const me = useMe().data;
   // Dragged among the folders of its group (reorder.ts): the panels' and 本机's, as a group.
@@ -1978,6 +2036,7 @@ function FolderRow({ f, depth, label, hung, open, onToggle, foldBack, newSub, pl
         depth={depth}
         flip={`f:${f.key}`}
         expanded={open}
+        prepare={prepare}
         onClick={onToggle}
         // No chevron: the folder itself is open or shut (the user, 2026-11-06).
         icon={<FolderMark open={open} color={color} remote={remotePath(f.path)} m={remoteOf(f.path, machines)?.m} off={off} />}

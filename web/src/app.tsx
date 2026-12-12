@@ -15,7 +15,7 @@ import { BarChart3, Ellipsis, Gamepad2, IdCard, Settings } from "lucide-react";
 import { lazy, memo, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentType, type CSSProperties } from "react";
 import { queryClient } from "./api/client";
 import type { Need, Workspace } from "./api/types.gen";
-import { firstScreen, watchTurns } from "./chats";
+import { firstScreen } from "./chats";
 import { NewHere } from "./create";
 import { onCreateAt, type BrowseAt } from "./places";
 import { listFromDevice } from "./device/first";
@@ -50,7 +50,6 @@ import { Bars, cn, IconKey, kept, keep, params, PHONE, useEver, useMedia, useMin
 import { loadTermWindow, termsQ, useShownTerm } from "./tty/open";
 import { watchUnread } from "./unread";
 import { tellRail } from "./railstatus";
-import { warmUp } from "./warm";
 import { useOver } from "./keepover";
 import { openGame, useGameOpen } from "./game/open";
 
@@ -307,24 +306,20 @@ export function App() {
   const tree = usePaced(treeNow, flat(treeNow).map((s) => s.id).join());
 
   useEffect(() => follow(open), [open]);
-  // Unread, and the chats of turns that end off screen.
+  // Unread.
   const meNow = useMe().data;
   const unread = useRef<ReturnType<typeof watchUnread>>(undefined);
   useEffect(() => {
     unread.current = watchUnread();
     return () => unread.current?.stop();
   }, []);
-  const turns = useRef(new Map<string, string>());
   useEffect(() => {
     // The list as this device kept it (device/first.ts): no turn is read as ended from it.
     if (!list || listFromDevice()) return;
     // Not those the list leaves out (a group at another machine no one opened): no count for them.
     unread.current?.take(list.filter((s) => !tree.unlisted.has(s.id)), meNow ?? NO_ME);
     tellRail(list.filter((s) => !tree.unlisted.has(s.id)));
-    watchTurns(list, turns.current, open);
   }, [list, meNow?.id]);
-  // The chats you may open next, warmed (src/warm.ts).
-  useEffect(() => warmUp(list, tree, open), [tree, open]);
 
   // On a phone a chat opened from the sheet puts it away, and with nothing open it is out, to stay:
   // there is nothing else to see.

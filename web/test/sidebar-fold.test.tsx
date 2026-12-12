@@ -6,6 +6,7 @@ import { createRoot } from "react-dom/client";
 import { beforeEach, describe, expect, test, vi } from "vitest";
 import { api, queryClient } from "../src/api/client";
 import type { Session, Side, SideRow } from "../src/api/types.gen";
+import { aheadDone, warmTo } from "../src/chats";
 import { setCarried } from "../src/store";
 import { watchUnread } from "../src/unread";
 import { Sidebar } from "../src/sidebar";
@@ -102,6 +103,49 @@ describe("sidebar fold resets expanded sessions", () => {
 
     await act(async () => root.unmount());
     host.remove();
+  });
+
+  test("a folded group warms its visible favorite and todo, then a focus prepares the first hidden row", async () => {
+    const sessions = [ses("hidden", "/w", 4), ses("favorite", "/w/sub", 3), ses("todo", "/w", 2), ses("other", "/w/sub", 1)];
+    const tree = buildTree(sessions, [{ id: 1, name: "proj", path: "/w" }], "none");
+    setCarried("list", sessions);
+    setCarried("side", side({ needs: [row("todo", { mine: true })] }));
+    queryClient.setQueryData(["favorites"], { channels: ["favorite"] });
+    const requests: string[] = [];
+    const fetch = vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const id = /\/sessions\/([^/]+)\/first/.exec(String(input))?.[1];
+      if (id) requests.push(id);
+      return Response.json(id ? { session: { id } } : { data: [] });
+    });
+    const host = document.createElement("div");
+    document.body.append(host);
+    const root = createRoot(host);
+    try {
+      await act(async () => root.render(
+        <QueryClientProvider client={queryClient}>
+          <Tooltip.Provider>
+            <Sidebar tree={tree} expanded={(key) => key === "fav"} toggle={() => {}} more={() => 0} showMore={() => {}} foldBack={() => {}} selected="" onSelect={() => {}} phone={false} searching={false} search={null} onSearch={() => {}} confirms={[]} onConfirm={() => {}} wsPlus={(_w, el) => el} me={null} chatCode={() => {}} panelsCode={() => {}} />
+          </Tooltip.Provider>
+        </QueryClientProvider>,
+      ));
+      await act(async () => {
+        await vi.waitFor(() => expect(requests).toHaveLength(2), { timeout: 5000 });
+      });
+      expect(new Set(requests)).toEqual(new Set(["favorite", "todo"]));
+      await act(async () => {
+        host.querySelector<HTMLElement>('[data-flip="w:w1"]')!.focus();
+        await aheadDone("hidden");
+      });
+      expect(requests.slice(2)).toEqual(["hidden"]);
+    } finally {
+      await act(async () => root.unmount());
+      host.remove();
+      warmTo(new Map());
+      fetch.mockRestore();
+      setCarried("list", undefined);
+      for (const { id } of sessions) setCarried(`session:${id}`, null);
+      queryClient.removeQueries({ queryKey: ["favorites"] });
+    }
   });
 
   test.each(["local", "linked"])("folded past its first few, a group still shows my running channel, its %s agent at work", async (kind) => {

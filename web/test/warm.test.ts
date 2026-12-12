@@ -1,11 +1,11 @@
 // Chats warmed ahead (src/warm.ts, src/chats.ts warmTo): which are picked, and how they are fetched.
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import type { Session } from "../src/api/types.gen";
-import { knowMe } from "../src/api/client";
+import { api, knowMe } from "../src/api/client";
 import { chatOf, peekChat, stateAhead, warmed, warmTo } from "../src/chats";
 import { getCarried, setCarried } from "../src/store";
 import { buildTree } from "../src/tree";
-import { PER_WORKSPACE, pick, } from "../src/warm";
+import { PER_WORKSPACE, pick, warmUp } from "../src/warm";
 
 const NOW = 10_000_000;
 const ses = (id: string, over: Partial<Session> = {}): Session => ({ id, agent: "claude", cwd: "/a", status: "idle", hosted: true, live: false, workspace: 1, updatedAt: NOW, channel: !over.subagent, ...over });
@@ -22,8 +22,9 @@ describe("pick", () => {
     const a = Array.from({ length: 13 }, (_, i) => ses(`a${i}`, { updatedAt: NOW - i }));
     const b = Array.from({ length: 3 }, (_, i) => ses(`b${i}`, { cwd: "/b", workspace: 2, updatedAt: NOW + 100 - i }));
     const all = [...a, ...b];
-    expect([...pick(all, tree(all), null, 1, NOW).keys()]).toEqual([...A10, "b0", "b1", "b2"]);
-    expect([...pick(all, tree(all), null, null, NOW).keys()]).toEqual(["b0", "b1", "b2", ...A10]);
+    const visible = new Set(all.map((s) => s.id));
+    expect([...pick(all, tree(all), null, 1, visible, NOW).keys()]).toEqual([...A10, "b0", "b1", "b2"]);
+    expect([...pick(all, tree(all), null, null, visible, NOW).keys()]).toEqual(["b0", "b1", "b2", ...A10]);
     expect(PER_WORKSPACE).toBe(10);
   });
 });
@@ -47,6 +48,43 @@ describe("warmTo", () => {
     warmTo(new Map());
     vi.unstubAllGlobals();
     for (const id of ["w1", "w2", "v1", "v2"]) setCarried(`session:${id}`, null);
+  });
+
+  test("turns that finish in a hidden tab refresh visible chats only when the tab returns", async () => {
+    const list = [ses("folded"), ses("background")];
+    const turns = new Map(list.map((s) => [s.id, "running"]));
+    const visible = new Set(["background"]);
+    const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(true);
+    const stop = warmUp(list, tree(list), null, visible, turns);
+    try {
+      expect(peekChat("background")).toBeUndefined();
+      hidden.mockReturnValue(false);
+      document.dispatchEvent(new Event("visibilitychange"));
+      await peekChat("background")?.coming;
+      expect(asked.filter((url) => url.endsWith("/first"))).toEqual(["/v1/internal/sessions/background/first"]);
+    } finally {
+      stop();
+      hidden.mockRestore();
+      setCarried("session:background", null);
+    }
+  });
+
+  test("folding a linked group stops queued chats and the member lookups that follow a pending reply", async () => {
+    const id = "node/channel";
+    const members = vi.spyOn(api, "members").mockResolvedValue({ channel: id, members: [{ member: "node/agent:a" }], joined: true, apps: [], logins: [] });
+    try {
+      warmTo(new Map([[id, 1], ["node/next", 1]]));
+      const pending = peekChat(id)?.coming;
+      expect(members).toHaveBeenCalledWith(id);
+      const stop = warmUp([], tree([]), null, new Set(), new Map());
+      stop();
+      await pending;
+      expect(warmed()).toEqual([]);
+      expect(members).toHaveBeenCalledTimes(1);
+      expect(asked).toEqual(["/v1/message.list node/channel"]);
+    } finally {
+      members.mockRestore();
+    }
   });
 
   test("a state the stream brought meanwhile is not put over; one asked for again only as it is not there", async () => {

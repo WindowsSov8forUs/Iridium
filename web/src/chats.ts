@@ -436,6 +436,9 @@ export const heldChats = () => [...kept.values(), ...[...warm.values()].map((w) 
 /** Whether the browser asks to save data: then nothing is fetched ahead. */
 export const mayPrefetch = (nav: Navigator = navigator) => !(nav as Navigator & { connection?: { saveData?: boolean } }).connection?.saveData;
 
+/** Passive prefetching pauses while the tab is hidden. */
+export const mayWarm = () => mayPrefetch() && (typeof document === "undefined" || !document.hidden);
+
 /** Session id's state, asked for ahead of the stream, which carries it only once its chat is open
  *  and the stream opened again for it: the chat is drawn whole at once, its composer, keys and
  *  conversation, not its top bar alone and the rest after. Never over what the stream brought
@@ -551,7 +554,7 @@ export function behind(): void {
 /** A turn ended (running to idle or waiting) for a session whose chat is not open (plan "弱网":
  *  "回合结束就把它的对话取好"): its blocks since are fetched now; one not kept as ahead brings it. */
 export function turnEnded(id: string, open: string | null): void {
-  if (id === open || !mayPrefetch()) return;
+  if (id === open || !mayWarm()) return;
   const it = peekChat(id);
   if (!it) return void (early?.it.coming || ahead(id, true));
   since(it);
@@ -610,7 +613,11 @@ export function firstScreen(id: string, it: Chat = chatOf(id), init?: RequestIni
       // Its agents' states and quotas with them: their faces' lamps, the bars after their names,
       // drawn with the rest.
       api.members(id).then(
-        (m) => (queryClient.setQueryData(["members", id], m), nodeAgentsAhead(m.members)),
+        (m) => {
+          if (init?.signal?.aborted) return;
+          queryClient.setQueryData(["members", id], m);
+          return nodeAgentsAhead(m.members);
+        },
         () => {},
       ),
     ]).then(() => void (init?.signal?.aborted || whole.add(id)));
@@ -715,11 +722,11 @@ function putFirst(id: string, f: First, log: Messages): void {
 }
 
 /** Watches the list for turns that end: tells turnEnded. */
-export function watchTurns(list: Session[] | undefined, was: Map<string, string>, open: string | null) {
-  for (const s of list ?? []) {
+export function watchTurns(list: Session[], was: Map<string, string>, open: string | null, visible: ReadonlySet<string>) {
+  for (const s of list) {
     const before = was.get(s.id);
     was.set(s.id, s.status);
-    if ((before === "running" || before === "compacting") && (s.status === "idle" || s.status === "waiting")) turnEnded(s.id, open);
+    if ((before === "running" || before === "compacting") && (s.status === "idle" || s.status === "waiting") && visible.has(s.id)) turnEnded(s.id, open);
   }
 }
 
@@ -739,11 +746,8 @@ let pumping = false;
 /** The chats warmed now, first first (for tests). */
 export const warmed = () => [...warm.keys()];
 
-/** Warms these sessions' chats (id → updatedAt), first first, one fetch at a time, low: the newest
- *  page of one not yet held, what came since of one held whose session changed. Those warmed and
- *  not wanted go, stopped if still coming; those kept or fetched ahead are left as they are. */
-export function warmTo(want: Map<string, number>): void {
-  wanted = [...want];
+/** Stop warming rows hidden by a fold immediately, before the next idle pick. */
+export function coolExcept(want: ReadonlySet<string> | ReadonlyMap<string, number>): void {
   for (const [id, w] of warm) {
     if (want.has(id)) continue;
     w.stop.abort();
@@ -751,6 +755,12 @@ export function warmTo(want: Map<string, number>): void {
     // Its first screen goes with it: not drawn as whole from nothing.
     if (!kept.has(id)) whole.delete(id);
   }
+}
+
+/** Warm the newest pages or their changes one at a time at low priority. */
+export function warmTo(want: Map<string, number>): void {
+  wanted = [...want];
+  coolExcept(want);
   for (const [id] of wanted) {
     if (warm.has(id) || kept.has(id) || early?.id === id) continue;
     const w = { stop: new AbortController(), seen: -1, mine: false } as Warm;
@@ -766,7 +776,7 @@ async function pump() {
   pumping = true;
   try {
     for (;;) {
-      if (!mayPrefetch() || (typeof document !== "undefined" && document.hidden)) return;
+      if (!mayWarm()) return;
       const next = wanted.find(([id, at]) => {
         const w = warm.get(id);
         return w && !w.it.coming && at > w.seen;
@@ -787,9 +797,10 @@ async function pump() {
           .finally(() => (it.coming = undefined));
         await it.coming;
       }
+      if (w.stop.signal.aborted || !mayWarm()) continue;
       // Its state too, so opening it draws the composer and its keys at once.
       if (!getCarried(`session:${id}`)) await stateAhead(id, true);
-      picturesAhead(id, it);
+      if (!w.stop.signal.aborted && mayWarm()) picturesAhead(id, it);
     }
   } finally {
     pumping = false;
