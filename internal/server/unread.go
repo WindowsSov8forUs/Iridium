@@ -84,6 +84,8 @@ func (s *Server) unreadIn(p person, rows map[string]api.Session) api.ChannelUnre
 
 // unreadChanged tells the pages every login's unread (the carried state "unread").
 func (s *Server) unreadChanged() {
+	s.unreadMu.Lock()
+	defer s.unreadMu.Unlock()
 	all := map[string]api.ChannelUnreads{}
 	rows := s.listedRows()
 	for _, p := range s.persons() {

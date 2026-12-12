@@ -1666,8 +1666,8 @@ func (s *Server) viewing(c caller, ch string) func() {
 		if len(in) == 0 {
 			delete(s.viewers.of, ch)
 		}
+		s.hub.Set("viewers:"+ch, s.viewersOfLocked(ch))
 		s.viewers.mu.Unlock()
-		s.hub.Set("viewers:"+ch, s.viewersOf(ch))
 	}
 	change(1)
 	return func() { change(-1) }
@@ -1677,6 +1677,11 @@ func (s *Server) viewing(c caller, ch string) func() {
 func (s *Server) viewersOf(ch string) []api.Viewer {
 	s.viewers.mu.Lock()
 	defer s.viewers.mu.Unlock()
+	return s.viewersOfLocked(ch)
+}
+
+// viewersOfLocked is viewersOf with s.viewers.mu held.
+func (s *Server) viewersOfLocked(ch string) []api.Viewer {
 	out := []api.Viewer{}
 	for _, v := range s.viewers.of[ch] {
 		out = append(out, *v)
@@ -1724,7 +1729,11 @@ func (s *Server) seen(ch, session string, seq int64) {
 }
 
 // readsChanged tells the pages how far channel ch is read now (the carried state "reads:<ch>").
-func (s *Server) readsChanged(ch string) { s.hub.Set("reads:"+ch, s.readsOf(ch)) }
+func (s *Server) readsChanged(ch string) {
+	s.readsMu.Lock()
+	defer s.readsMu.Unlock()
+	s.hub.Set("reads:"+ch, s.readsOf(ch))
+}
 
 func (s *Server) readsGet(w http.ResponseWriter, r *http.Request) {
 	ch, _, err := s.seeingChannel(callerOf(r), r.PathValue("id"))

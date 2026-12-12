@@ -83,6 +83,13 @@ type Server struct {
 	remotes remotes
 	hub     *hub.Hub
 
+	// Each mutex serializes computing a snapshot and publishing it with hub.Set for its key.
+	atsMu      sync.Mutex
+	unreadMu   sync.Mutex
+	readsMu    sync.Mutex
+	facesSetMu sync.Mutex
+	publicMu   sync.Mutex
+
 	turns  origins    // whose turn each session runs (origin.go)
 	guests guestCache // who is not a guest, as read from the store (perms.go)
 	// watching: the open streams' WATCH by whose trust filters them, begun again as it changes.

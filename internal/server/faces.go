@@ -40,6 +40,8 @@ func (s *Server) facesSoon() {
 		s.faceMu.Lock()
 		s.faceDue = false
 		s.faceMu.Unlock()
+		s.facesSetMu.Lock()
+		defer s.facesSetMu.Unlock()
 		s.hub.Set(facesKey, s.facesNow())
 	})
 }

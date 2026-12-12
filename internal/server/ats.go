@@ -233,6 +233,8 @@ func (s *Server) marksOf(reader string) api.ChannelAts {
 // atsChanged tells the pages the marks: the carried state "ats", every login's by its member;
 // a stream carries its caller's alone (atsFor).
 func (s *Server) atsChanged() {
+	s.atsMu.Lock()
+	defer s.atsMu.Unlock()
 	all := map[string]api.ChannelAts{}
 	for _, p := range s.persons() {
 		if a := s.atsOf(p); len(a) > 0 {

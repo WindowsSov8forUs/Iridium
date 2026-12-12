@@ -836,7 +836,7 @@ func (s *Server) SetPublicOrigin(origin string) error {
 	if err := s.setPublicOrigin(origin); err != nil {
 		return err
 	}
-	s.publishPublic() // after gmu: it reads the origin under it
+	s.PublishPublic() // after gmu: it reads the origin under it
 	return nil
 }
 
@@ -857,9 +857,11 @@ func (s *Server) setPublicOrigin(origin string) error {
 	return nil
 }
 
-// publishPublic carries the public address's state anew (the hub's "public").
-func (s *Server) publishPublic() {
+// PublishPublic carries the public address's state anew (the hub's "public").
+func (s *Server) PublishPublic() {
 	if s.hub != nil {
+		s.publicMu.Lock()
+		defer s.publicMu.Unlock()
 		s.hub.Set("public", s.PublicState(context.Background()))
 	}
 }
