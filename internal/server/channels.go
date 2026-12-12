@@ -55,6 +55,8 @@ func (s *Server) homeOf(id string) string {
 
 func (s *Server) channelRoutes(mux *http.ServeMux) {
 	s.scriptRoutes(mux)
+	mux.HandleFunc("GET /v1/internal/agents/managed", s.masked(s.managedAgents))
+	mux.HandleFunc("POST /v1/internal/agents/archive", s.archiveAgents)
 	mux.HandleFunc("GET /v1/internal/channels/{id}/members", s.membersGet)
 	// A guest acting in the channel as a member: its agents (guestcan.go).
 	mux.HandleFunc("POST /v1/internal/channels/{id}/members", s.nonGuestOr(s.guestHereOr(s.launching), s.memberAdd))
@@ -109,9 +111,13 @@ func (s *Server) channelOf(id string) (agents []api.ChannelAgent, in []string) {
 
 // membersChanged tells the pages a channel's members changed: the list of sessions again, and
 // the state "channels" (a number that only goes up; a page reads the members again).
-func (s *Server) membersChanged() {
+func (s *Server) membersChanged(refresh ...string) {
 	s.hub.Set("channels", s.channelsSeq.Add(1))
-	s.m.PublishList()
+	if len(refresh) > 0 {
+		s.m.Refresh(refresh)
+	} else {
+		s.m.PublishList()
+	}
 }
 
 // errNotMember: the caller sees the channel but is not one of its people.
@@ -1795,26 +1801,25 @@ func (s *Server) memberRemove(w http.ResponseWriter, r *http.Request) {
 		forbid(w, errors.New("an agent's ir changes the members of a channel its agent is in"))
 		return
 	}
-	if id, _ := s.sessionOf(member); c.byAgent() && r.URL.Query().Get("archive") == "1" {
-		if sp := s.spawnedOf(id); c.session == "" || sp == nil || sp.By != c.session {
-			forbid(w, errors.New("an agent's ir archives only a session it started itself; without archive the member is only taken out"))
-			return
-		}
-	}
 	// Agents alone: the people are set whole (PUT …/people), which keeps whoever sets them in.
-	if _, ok := s.sessionOf(member); !ok {
+	id, ok := s.sessionOf(member)
+	if !ok {
 		refuse(w, http.StatusBadRequest, "bad_request", "member: an agent (agent:<session>); the people are set with PUT …/people")
 		return
 	}
-	was, _ := s.memberRow(ch, member)
+	archive := r.URL.Query().Get("archive") == "1"
 	// ?archive=1: its session archived with it, in the one step (移出并归档, kumo, 2026-11-26):
 	// archived first, so the list never has it out of the channel and not yet archived (shown in
 	// its folder a moment, then gone).
-	if r.URL.Query().Get("archive") == "1" {
-		id, _ := s.sessionOf(member)
+	if archive {
 		// One not started for this channel (brought in from elsewhere: by an ir, or another
 		// Iridium's own agent putting itself in) is only taken out (docs/channels.md "移出").
-		if sp := s.spawnedOf(id); sp == nil || sp.Channel != ch {
+		sp := s.spawnedOf(id)
+		if c.byAgent() && (c.session == "" || sp == nil || sp.By != c.session) {
+			forbid(w, errors.New("an agent's ir archives only a session it started itself; without archive the member is only taken out"))
+			return
+		}
+		if sp == nil || sp.Channel != ch {
 			forbid(w, errors.New("an agent not started for this channel is only taken out, never archived from it"))
 			return
 		}
@@ -1827,37 +1832,16 @@ func (s *Server) memberRemove(w http.ResponseWriter, r *http.Request) {
 			forbid(w, errors.New("a guest archives only an agent started for this channel and in no other; without archive it is only taken out"))
 			return
 		}
-		// Where it runs (Sessions.Archive; another Iridium's, done with there once in no
-		// channel: farLeft).
-		if err := s.ss.Archive(r.Context(), id, true); err != nil {
-			s.error(w, err)
-			return
-		}
 	}
-	if err := s.ch.Leave(ch, member); err != nil {
+	if err := s.removeAgents(r.Context(), c, []string{id}, ch, archive); err != nil {
 		s.memberFault(w, err)
 		return
-	}
-	if id, _ := s.sessionOf(member); id != "" {
-		s.farLeft(r.Context(), id)
-	}
-	if r.URL.Query().Get("archive") == "1" && was.Agent() {
-		s.keepArchived(ch, was)
-	}
-	if was.Agent() {
-		s.tellMembers(c, ch, fmt.Sprintf("@%s 离开了频道", was.Shown()), channel.Event{Type: "leave", Member: member, Nick: was.Shown()})
 	}
 	out, err := s.membersOf(c, ch)
 	if err != nil {
 		s.fault(w, err)
 		return
 	}
-	refresh := []string{ch}
-	if id, ok := s.sessionOf(member); ok {
-		refresh = append(refresh, id)
-	}
-	s.m.Refresh(refresh)
-	s.membersChanged()
 	reply(w, http.StatusOK, out)
 }
 

@@ -113,6 +113,8 @@ var accessTable = map[string]accessRow{
 	"DELETE internal/channels/{id}/scripts/{name}":   {who: "HT"},
 	"GET internal/channels/{id}/scripts/{name}/runs": {who: "HTBAL"},
 	"POST internal/channels/{id}/scripts/{name}/run": {who: "HT"},
+	"GET internal/agents/managed":                    {who: "HTB"},
+	"POST internal/agents/archive":                   {who: "HTB"},
 	"GET internal/agents/{agent}/choices":            {who: "HTBAL"},
 	"GET internal/agents":                            {who: "HTBAPL"},
 	"GET internal/members/{who}":                     {who: "HTBAPL"},

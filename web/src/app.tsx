@@ -29,6 +29,7 @@ import { applyTheme, initialTheme, keepTheme, keepThemeHere, MeKey, useTellLang,
 import { movesAhead, pageTurn, usePaced } from "./motion";
 import { ahead, prefetch, settled } from "./prefetch";
 import { rolesBoardAhead } from "./roles";
+import { AgentsMount, agentsItem } from "./agentsopen";
 import { closeRoles, openRoles, roleShown, showRole, useRolesOpen } from "./rolesopen";
 import { quotaQ } from "./quota";
 import { back as stepBack, go, onTurn, needTab, openChat, openSettings, openUsage, over, quietDialog, route, useRoute, type Route, type SettingsTab } from "./route";
@@ -495,6 +496,7 @@ export function App() {
       </FileBrowserHandle.Provider>
       <GameMount />
       <RolesMount />
+      <AgentsMount />
       <WelcomeMount />
       <TermMount />
       <Suspense fallback={null}>
@@ -620,7 +622,7 @@ function Empty({ onSheet, listOut, onMe, onSide }: { onSheet?: () => void; listO
   // What ⋯ has with no chat open (kumo, 2026-11-25): the list, the settings, the usage (its 额度
   // too); the roles (a non-guest's).
   const full = useManages();
-  const lead = [...(onSheet ? [{ icon: <Bars size={15} />, label: t("nav.sidebar"), run: onSheet }] : []), ...(onMe ? [{ icon: <Settings size={15} />, label: t("nav.me"), run: onMe }] : []), { icon: <BarChart3 size={15} />, label: t("usage.title"), run: () => openUsage() }, ...(full ? [{ icon: <IdCard size={15} />, label: t("role.title"), run: () => openRoles() }] : []), allReadItem(), { icon: <Gamepad2 size={15} />, label: t("game.open"), run: openGame }];
+  const lead = [...(onSheet ? [{ icon: <Bars size={15} />, label: t("nav.sidebar"), run: onSheet }] : []), ...(onMe ? [{ icon: <Settings size={15} />, label: t("nav.me"), run: onMe }] : []), { icon: <BarChart3 size={15} />, label: t("usage.title"), run: () => openUsage() }, agentsItem(), ...(full ? [{ icon: <IdCard size={15} />, label: t("role.title"), run: () => openRoles() }] : []), allReadItem(), { icon: <Gamepad2 size={15} />, label: t("game.open"), run: openGame }];
   return (
     // The phone's sheet comes over the home page, which stays where it is (kumo, 2026-12-08: it was
     // shoved up as the list came); the sheet's foot key at the home's foot (home.tsx onList).

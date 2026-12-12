@@ -2184,6 +2184,36 @@ export interface AgentChoices {
   stale?: boolean;
   refreshing?: boolean;
 }
+/**
+ * ManagedAgent is an agent visible in this login's management window.
+ * Only channel references the login may see are included.
+ */
+export interface ManagedAgent {
+  id: string;
+  name: string;
+  agent: Agent;
+  model?: string;
+  status: Status;
+  archived?: boolean;
+  updatedAt: number /* int64 */;
+  color?: Color;
+  avatar?: string;
+  node?: string;
+  in?: ManagedChannel[];
+  launcher?: string;
+}
+export interface ManagedChannel {
+  id: string;
+  name: string;
+}
+/**
+ * ArchiveAgents archives a selection and removes it from all its channels,
+ * or restores the sessions without joining a channel.
+ */
+export interface ArchiveAgents {
+  sessions: string[];
+  archived?: boolean;
+}
 
 //////////
 // source: control.go

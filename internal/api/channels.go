@@ -311,3 +311,32 @@ type AgentChoices struct {
 	Stale      bool `json:"stale,omitempty"`
 	Refreshing bool `json:"refreshing,omitempty"`
 }
+
+// ManagedAgent is an agent visible in this login's management window.
+// Only channel references the login may see are included.
+type ManagedAgent struct {
+	ID        string           `json:"id"`
+	Name      string           `json:"name"`
+	Agent     Agent            `json:"agent"`
+	Model     string           `json:"model,omitempty"`
+	Status    Status           `json:"status"`
+	Archived  bool             `json:"archived,omitempty"`
+	UpdatedAt int64            `json:"updatedAt"`
+	Color     Color            `json:"color,omitempty"`
+	Avatar    string           `json:"avatar,omitempty"`
+	Node      string           `json:"node,omitempty"`
+	In        []ManagedChannel `json:"in,omitempty"`
+	Launcher  string           `json:"launcher,omitempty"`
+}
+
+type ManagedChannel struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+}
+
+// ArchiveAgents archives a selection and removes it from all its channels,
+// or restores the sessions without joining a channel.
+type ArchiveAgents struct {
+	Sessions []string `json:"sessions"`
+	Archived *bool    `json:"archived"`
+}

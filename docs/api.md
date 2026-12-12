@@ -309,6 +309,8 @@ agent 在频道里（`docs/channels.md`）。`{id}` 是频道的 ID；给会话�
 | `GET`、`PATCH /v1/internal/members/{who}` | 一个成员的资料卡 |
 | `GET /v1/internal/channels/{id}/profile`、`PATCH /v1/internal/channels/{id}` | 频道的资料卡 |
 | `POST /v1/internal/recall`、`POST /v1/internal/remember`、`GET /v1/internal/memory`、`DELETE /v1/internal/memory/{id}` | 查记录、记忆，见“记忆” |
+| `GET /v1/internal/agents/managed` | 管理员列出本节点的全部 Agent，其他登录只列自己开启的。每行的 `in` 只含可见频道。 |
+| `POST /v1/internal/agents/archive` | 传 `{sessions: [会话 ID], archived: true}` 归档并移出本节点全部频道。传 `false` 恢复会话，重新入群请在相应频道找回。仍挂在所选会话下的子会话一同处理。管理员指定不存在的会话时整批返回 404。普通登录指定未知或他人的会话时整批返回 403。 |
 | `GET`、`POST /v1/internal/roles`、`PATCH`、`DELETE /v1/internal/roles/{id}` | 角色，见 `docs/channels.md`“角色”。`Role`：`name`、`agent`、`model`、`effort`、`preset`（dsh）、`color`、`persona`、`avatar`；`color` 是卡的颜色（`#rrggbb`，`""` 跟随头像）；`effort` 是以它开会话时的思考强度（`""` 是 agent 自己的；开时另给强度、或另换模型时不用它，迁移 78，kumo，2026-12-08）；`attach` 是开时按下的键（同 `NewSession.attach`：`claude.ultracode`、dsh 插件的键，`""` 无；不是该 agent 的键 400，开时另给的优先，agent 已没有这个键时不用，迁移 79）。存和改时 `effort` 要是该 agent 有的档（agent 不列档的不查），`preset` 只有 dsh 能有，否则 400。以角色开会话、邀请角色时 `model`、`effort`、`preset`、`attach` 给 `"-"` 是不用角色的，用 agent 自己的（`attach` 是不按键） |
 | `GET /v1/internal/personas` | `HostPersona[]`：各台电脑上 agent 的宿主给的人格（报了 `agent.personas` 的执行端，本机的在前，每台按 30 秒缓存），`{machine, machineName, agent, id, name, description?, text, from?}`，整段 `text` 拿来当设定；没有就是空表（otae，2026-11-22；`docs/exec.md`） |
 | `GET /v1/internal/channels/{id}/reads` | `ChannelReads {channel, end, readers[]}`：每个成员读到第几条（`docs/channels.md`“已读”） |

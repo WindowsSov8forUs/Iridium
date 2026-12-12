@@ -359,6 +359,18 @@ func (m *Manager) loginMarker() *agentlogin.Marker {
 	return m.marker
 }
 
+// AgentModel reads the model for a list row without loading a transcript or
+// requesting an agent's full state.
+func (m *Manager) AgentModel(id string) string {
+	h, err := m.get(id)
+	if err != nil {
+		return ""
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return cmp.Or(h.model, h.meta.Model)
+}
+
 // ModelsSaid is when hosted session id's process said the models it has (SessionState.Models),
 // and the login mark of its agent as it started (LoginMark). Zero and "": not known (none said,
 // taken up as the daemon started, run at another computer).
@@ -729,6 +741,16 @@ const DrivenKey = "driven:"
 // List is the hosted sessions, then those the Discovery found that Iridium does not host,
 // pinned first, then the most recent: by the key one was dragged to, else its last activity.
 func (m *Manager) List(ctx context.Context) ([]api.Session, error) {
+	return m.list(ctx, false)
+}
+
+// AgentRows includes sessions hosted for a peer, without building channel
+// previews or attaching the credentials and records of individual sessions.
+func (m *Manager) AgentRows(ctx context.Context) ([]api.Session, error) {
+	return m.list(ctx, true)
+}
+
+func (m *Manager) list(ctx context.Context, agentsOnly bool) ([]api.Session, error) {
 	over, err := m.o.Store.Overlays()
 	if err != nil {
 		return nil, err
@@ -744,7 +766,10 @@ func (m *Manager) List(ctx context.Context) ([]api.Session, error) {
 	seen := map[string]bool{}
 	// One that drives an agent for another Iridium's channel (DrivenKey) is no row here: the
 	// channel it works in is that Iridium's (docs/link.md "无转发").
-	driven, _ := m.o.Store.KeptUnder(DrivenKey)
+	var driven map[string]string
+	if !agentsOnly {
+		driven, _ = m.o.Store.KeptUnder(DrivenKey)
+	}
 	for _, h := range hosted {
 		as := h.discoveredAs()
 		if driven[DrivenKey+h.id] != "" {
@@ -763,7 +788,13 @@ func (m *Manager) List(ctx context.Context) ([]api.Session, error) {
 		}
 	}
 	// And the channels (SetChannels).
-	for _, s := range append(found, m.channels()...) {
+	if !agentsOnly {
+		found = append(found, m.channels()...)
+	}
+	for _, s := range found {
+		if agentsOnly && (s.Subagent || s.Channel) {
+			continue
+		}
 		if !seen[s.ID] {
 			o := over[s.ID]
 			s.Name, s.Pinned, s.Workspace, s.Color, s.Order = o.Name, o.Pinned, o.Workspace, api.Color(o.Color), o.Order
@@ -772,6 +803,12 @@ func (m *Manager) List(ctx context.Context) ([]api.Session, error) {
 			s.Own = ownOf(s, o)
 			out = append(out, s)
 		}
+	}
+	if agentsOnly {
+		for i := range out {
+			m.markGone(&out[i], false)
+		}
+		return out, nil
 	}
 	work := m.working.Load()
 	for i := range out {

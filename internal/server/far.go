@@ -253,6 +253,10 @@ func (s *Server) farMember(ctx context.Context, c caller, ch string, req api.New
 	if err := s.keepFar(id, farRow{App: req.App, Login: req.Login}); err != nil {
 		return "", err
 	}
+	if err := s.st.SetOpener(id, c.ID()); err != nil {
+		s.farLeft(ctx, id)
+		return "", err
+	}
 	return id, nil
 }
 

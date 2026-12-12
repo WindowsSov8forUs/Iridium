@@ -66,7 +66,7 @@ function At({ anchor, open, onOpenChange, children, className }: { anchor: RefOb
  *  its kind's logo where none (face.tsx AgentPic): nothing asked here by its session there. */
 function Pic({ a, size, logo }: { a: AgentRow; size: number; logo: number }) {
   const s = localSession(a);
-  return s !== undefined ? <Face id={s} agent={a.agent} size={size} logo={logo} /> : <AgentPic member={a.member} avatar={a.avatar} agent={a.agent || undefined} size={size} logo={logo} />;
+  return s !== undefined ? <Face id={s} agent={a.agent} size={size} logo={logo} src={a.avatar} /> : <AgentPic member={a.member} avatar={a.avatar} agent={a.agent || undefined} size={size} logo={logo} />;
 }
 
 /** A node's agent (who.ts): its state as its node gave it (chats.ts nodeStateAhead), by

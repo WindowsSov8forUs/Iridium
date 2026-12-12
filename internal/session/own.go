@@ -233,6 +233,37 @@ func listed(list []api.Session, roots map[int64]string, id string) bool {
 	}
 }
 
+// ArchiveIDs expands a selection once, including the sessions still hung
+// under a launcher. The caller can check the entire set before any writes.
+func ArchiveIDs(list []api.Session, roots []string, on bool) []string {
+	under := hungUnder(list)
+	seen := make(map[string]bool)
+	var ids, queue []string
+	for _, id := range roots {
+		if !seen[id] {
+			seen[id] = true
+			ids = append(ids, id)
+			queue = append(queue, id)
+		}
+	}
+	for len(queue) != 0 {
+		id := queue[0]
+		queue = queue[1:]
+		for _, child := range under[id] {
+			if seen[child.ID] {
+				continue
+			}
+			seen[child.ID] = true
+			queue = append(queue, child.ID)
+			// An explicit archive must survive the return of a missing folder.
+			if child.Archived != on || child.Gone {
+				ids = append(ids, child.ID)
+			}
+		}
+	}
+	return ids
+}
+
 // ArchiveTree archives session id (SetArchived) and, all the way down, the sessions hung under
 // it (the user, 2026-11-10: they go to the archive with their launcher, and come back with it);
 // their agents stop as an archived session's do. Those taken out from under it stay as they are.
@@ -244,26 +275,7 @@ func (m *Manager) ArchiveTree(ctx context.Context, id string, on bool) error {
 	if h := m.byAgentID(id); h != nil {
 		id = h.id
 	}
-	ids := []string{id}
-	under := hungUnder(l)
-	seen := map[string]bool{id: true}
-	next := []string{id}
-	for len(next) > 0 {
-		at := next[0]
-		next = next[1:]
-		for _, c := range under[at] {
-			if seen[c.ID] {
-				continue
-			}
-			seen[c.ID] = true
-			next = append(next, c.ID)
-			// One gone (gone.go) is archived by hand too, so it stays when its folder is back.
-			if c.Archived == on && !c.Gone {
-				continue
-			}
-			ids = append(ids, c.ID)
-		}
-	}
+	ids := ArchiveIDs(l, []string{id}, on)
 	if !on {
 		if err := m.restore(ids); err != nil {
 			return err

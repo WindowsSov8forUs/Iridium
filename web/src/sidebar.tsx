@@ -24,6 +24,7 @@ import { colorVar, Marked, sessionTags, TagDots, useFolderColors, type Tags } fr
 import { ahead, behind, mayWarm } from "./chats";
 import { ahead as prefetch } from "./prefetch";
 import { warmUp } from "./warm";
+import { BUSY, WORKING } from "./agentslist";
 import { t, useLang } from "./i18n";
 import { motion, useMoves } from "./motion";
 import { allFolders, folderSessions, foldersHolding, FOLD_SHOW, FOLD_STEP, foldMore, groupHolding, machineOf, remotePath, type Folder as FolderNode, type Tree, type WsNode } from "./tree";
@@ -59,10 +60,6 @@ import { NodeGroupMark, NodeGroupState, NodeOn, useNode } from "./nodebadge";
 const STEP = 18;
 /** The deepest a folder is drawn in: those deeper are drawn as deep, the sidebar being narrow. */
 const MAX_IN = 3;
-const BUSY = new Set(["running", "compacting", "starting"]);
-/** While its agent works, an approval awaited too: then it may be stopped (the user, 2026-11-06). */
-const WORKING = new Set([...BUSY, "waiting"]);
-
 /** How many of 归档's sessions are drawn at a time. */
 const ARCHIVE_STEP = 50;
 
@@ -2085,7 +2082,7 @@ function SessionMenu({ s, at, close, rename }: { s: Session; at: { x: number; y:
  *  pressed, in red, the menu staying open: only a second press runs it (docs/前端设计规范.md
  *  "确认在原处"). No card is opened for it elsewhere: one under its row was out of sight below the
  *  fold for the last row of a list (kumo, 2026-11-19). */
-export type MenuItem = { icon: ReactNode; label: string } & (
+export type MenuItem = { icon: ReactNode; label: string; ahead?: () => void } & (
   | { run: () => void; sure?: string; href?: never; download?: never }
   | { href: string; download?: string; run?: never; sure?: never }
 );
@@ -2113,6 +2110,7 @@ export function MenuItems({ lead = [], items, tags, children, foot, label, final
     const props = {
       style: { "--i": i } as CSSProperties,
       className: cn(MENU_ITEM, red && "text-err"),
+      ...(it.ahead ? prefetch(it.ahead) : {}),
     };
     const label = (
       <>

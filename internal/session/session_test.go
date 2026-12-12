@@ -210,6 +210,47 @@ func TestStopAndResume(t *testing.T) {
 	}
 }
 
+// pendingStops accepts stops but keeps the processes live until test cleanup.
+type pendingStops struct {
+	platform.Launcher
+	calls atomic.Int32
+}
+
+func (l *pendingStops) Stop(context.Context, string) error {
+	l.calls.Add(1)
+	return nil
+}
+
+// An archive batch can reach a child through the launcher and again on its own.
+func TestArchivePendingChild(t *testing.T) {
+	t.Parallel()
+	var stops pendingStops
+	r := newRig(t, func(_ *config.Config, o *Options) {
+		stops.Launcher = o.Launcher
+		o.Launcher = &stops
+	})
+	parent, err := r.m.Create(bg, api.NewSession{Cwd: r.cwd}, "web")
+	if err != nil {
+		t.Fatal(err)
+	}
+	child, err := r.m.Create(bg, api.NewSession{Cwd: r.cwd, Caller: parent}, "ir:"+parent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r.m.ArchiveTree(bg, parent, true); err != nil {
+		t.Fatal(err)
+	}
+	if st, err := r.m.State(child); err != nil || !st.Archived || !st.Live {
+		t.Fatalf("child pending stop: %+v %v", st, err)
+	}
+	if err := r.m.ArchiveTree(bg, child, true); err != nil {
+		t.Fatalf("repeated child archive: %v", err)
+	}
+	if n := stops.calls.Load(); n != 2 {
+		t.Fatalf("got %d stop requests for two agents", n)
+	}
+}
+
 // A message given as its stopped agent is still ending goes to the next one, started once that
 // one has ended (a far agent archived and brought back at once lost its first message).
 func TestSendWhileStopping(t *testing.T) {

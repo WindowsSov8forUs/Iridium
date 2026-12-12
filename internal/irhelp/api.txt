@@ -94,6 +94,8 @@ guild.get {guild_id} -> Guild  one folder group
 upload.create {channel_id} -> {field: url}  multipart: files for a channel (a session's id: 422), each an internal: url for <img>/<file>
 
 # sessions
+GET internal/agents/managed - -> ManagedAgent[]  agents this login can manage, with the channels it can see. Managers see all agents, other logins only those they opened.
+POST internal/agents/archive {sessions, archived} -> {ok}  archive these sessions and remove them from all channels here, or restore without rejoining. Includes sessions still under their launchers. The entire selection requires permission.
 GET internal/agents/{agent}/choices?channel&node - -> AgentChoices  the models and efforts a new agent of that kind may start with (channel: as that channel's agents), as its latest session there said them; none known: empty. The model it runs given none: the one marked default, else ran (the one its kind last ran there); effort: the level it ran at; attached: the keys it may start with pressed, all off (as SessionState.attached; presets: a key for those presets alone), a button's id of one its attach. node: another Iridium linked here (GET internal/nodes): what it says one of that kind it offers may start with.
 GET internal/agents - -> AgentInfo[]  agents that can start here, their modes  view=agent,modes,defaultMode,missing
 GET internal/sessions/{id}/first?record&since - -> {session, page?, members?, reads?, log?, sessions?, work?}  a session's first screen in one answer, each part as its own API gives it: state, the record's newest page, members; with another agent in the channel also reads, the log, the others' states and the work under their words

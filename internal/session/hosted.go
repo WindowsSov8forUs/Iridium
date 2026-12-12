@@ -743,19 +743,31 @@ func (h *Hosted) takenLocked(note func(Notice)) {
 
 func (h *Hosted) stop(ctx context.Context) error {
 	h.mu.Lock()
-	live := h.live
-	h.stopAsked = live
-	if live && h.stopAt.IsZero() {
+	// The launcher can finish before the holder reports the exit. An archive
+	// reaching the same child twice only needs one stop request.
+	if !h.live || h.stopAsked {
+		h.mu.Unlock()
+		return nil
+	}
+	proc := h.proc
+	h.stopAsked = true
+	if h.stopAt.IsZero() {
 		h.stopAt = time.Now()
 	}
 	h.mu.Unlock()
-	if !live {
-		return nil
+	err := os.WriteFile(filepath.Join(h.dir, fileStop), nil, 0o600)
+	if err == nil {
+		err = h.launcher().Stop(ctx, h.unit)
 	}
-	if err := os.WriteFile(filepath.Join(h.dir, fileStop), nil, 0o600); err != nil {
-		return err
+	if err != nil {
+		// A failed request can be retried for the same process.
+		h.mu.Lock()
+		if h.proc == proc {
+			h.stopAsked = false
+		}
+		h.mu.Unlock()
 	}
-	return h.launcher().Stop(ctx, h.unit)
+	return err
 }
 
 // stopped waits till a process asked to stop has ended, or ctx does. Written to meanwhile, it

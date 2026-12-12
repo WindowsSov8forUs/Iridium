@@ -806,6 +806,23 @@ func TestFarAgentCard(t *testing.T) {
 	far := ms.Members[i].Session
 	member := ident.AgentOf(b.s.self, far)
 
+	// A runs it for B. Both managers can find it, and the opener on B
+	// is the login that invited it, not the host on A.
+	var me api.Me
+	b.want(200, "web", "GET", "/v1/internal/me", nil, &me)
+	if got := b.s.st.Opener(far); got == "" || got != me.ID {
+		t.Fatalf("opener %q, want %q", got, me.ID)
+	}
+	for _, node := range []*live{a, b} {
+		var rows []api.ManagedAgent
+		node.want(200, "web", "GET", "/v1/internal/agents/managed", nil, &rows)
+		if !slices.ContainsFunc(rows, func(row api.ManagedAgent) bool {
+			return row.ID == far && (node == a || len(row.In) == 1 && row.In[0].ID == ch)
+		}) {
+			t.Fatalf("managed at %s: %+v", node.s.self, rows)
+		}
+	}
+
 	// Its name: set at A, where it is; here at once.
 	name := "Kaede"
 	b.want(200, "web", "PATCH", "/v1/internal/members/"+member+"?channel="+ch, api.ProfilePatch{Name: &name}, nil)
