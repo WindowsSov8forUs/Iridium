@@ -56,13 +56,9 @@ export const MAX_KEYS = MaxWatch;
 /** More states the open chat asks for, in the order it wants them: a channel's other agents
  *  (also). */
 let extra: string[] = [];
-/** What the stream last brought of each state every page carries, as it came: a stream opened
- *  again (each chat opened opens one) brings them all whole again, and one unchanged is not set
- *  again, the sidebar and the rest drawn again for nothing. Not the open session's: chats.ts
- *  stateAhead sets those apart from the stream. */
+/** On WATCH or reconnect the server resends whole states. Compare the original frames only
+ *  for shared keys: a chat can get newer state outside the stream (chats.ts stateAhead). */
 const lastRaw = new Map<string, string>();
-/** The list's rows as last brought, with their JSON. */
-const listRows = new Map<string, { raw: string; row: Session }>();
 /** The keys the daemon said it does not carry, and why ("unknown", "forbidden"). */
 export const ignored = new Map<string, string>();
 /** The states asked for: every page's, the open chat's own, then more (a channel's other
@@ -88,8 +84,7 @@ export const WAIT = 8_000;
 export const FIRST = 60_000;
 export const pongWait = (isSynced: boolean, took: number) => (isSynced ? Math.max(WAIT, took * 1.5 + 2_000) : FIRST);
 
-function onState(raw: string) {
-  const e = JSON.parse(raw) as StateEvent;
+function onState(e: StateEvent, raw: string) {
   if (ALWAYS.includes(e.key)) {
     if (lastRaw.get(e.key) === raw && getCarried(e.key) !== undefined) return;
     lastRaw.set(e.key, raw);
@@ -101,7 +96,7 @@ function onState(raw: string) {
   if (!e.ignored && e.value == null && e.key.startsWith("reads:") && getCarried(e.key)) return;
   // The list: the changes made here and not in it yet drawn over it (pending.ts).
   // Its rows that are as they were stay the objects they were (store.ts sharedRows).
-  setCarried(e.key, e.ignored ? null : e.key === "list" && Array.isArray(e.value) ? fromServer(sharedRows(e.value as Session[], listRows)) : e.value);
+  setCarried(e.key, e.ignored ? null : e.key === "list" && Array.isArray(e.value) ? fromServer(sharedRows(e.value as Session[])) : e.value);
 }
 
 /** A PING on the open stream, one at a time; its PONG is the round trip, the top bar's dot. None
@@ -146,7 +141,8 @@ function connect() {
   };
   sock.onmessage = (m) => {
     if (ws !== sock) return;
-    const sig = JSON.parse(m.data as string) as { op: number; body?: { type?: string; data?: unknown } };
+    const raw = m.data as string;
+    const sig = JSON.parse(raw) as { op: number; body?: { type?: string; data?: unknown } };
     if (!synced && sig.op === OP.state && (sig.body?.data as { key?: string } | undefined)?.key === "list") {
       synced = true;
       carry = performance.now() - readyAt;
@@ -168,8 +164,7 @@ function connect() {
       opened.forEach((f) => f());
       ping();
     } else if (sig.op === OP.state && sig.body) {
-      const raw = JSON.stringify(sig.body.data);
-      if (sig.body.type === "state") onState(raw);
+      if (sig.body.type === "state") onState(sig.body.data as StateEvent, raw);
       else if (sig.body.type === "draft") drafts.forEach((f) => f(sig.body!.data as DraftEvent));
     }
   };

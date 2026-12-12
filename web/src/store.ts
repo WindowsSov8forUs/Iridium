@@ -1,6 +1,7 @@
 // The carried states (docs/api.md "事件流"): each the whole of a small thing, by key, as the event
 // stream last brought it, and what else the page keeps live in memory (the stream's own state, the
 // round trip). Components read them with useCarried; nothing is a patch.
+import { replaceEqualDeep } from "@tanstack/react-query";
 import { useRef, useSyncExternalStore } from "react";
 import type { Needs, Context, Session, SessionState, UpdateState } from "./api/types.gen";
 
@@ -60,32 +61,23 @@ const noop = () => () => {};
 
 export const useList = () => useCarried<Session[]>("list");
 
-/** A list as the stream brought it, each row that is as it was the object it was (by its id and
- *  its JSON): the stream gives the whole list at each change of one row, and every row drawn from
- *  it (memo, by the object) was drawn again for it. was: the rows of the list before, with their
- *  JSON; kept for the next. */
-export function sharedRows<T extends { id: string }>(next: T[], was: Map<string, { raw: string; row: T }>): T[] {
-  const now = new Map<string, { raw: string; row: T }>();
-  const out = next.map((row) => {
-    const raw = JSON.stringify(row);
-    const old = was.get(row.id);
-    const it = old && old.raw === raw ? old : { raw, row };
-    now.set(row.id, it);
-    return it.row;
-  });
-  was.clear();
-  for (const [k, v] of now) was.set(k, v);
-  return out;
-}
-
 const byId = new WeakMap<Session[], Map<string, Session>>();
-const rowOf = (id: string) => {
-  const all = states.get("list") as Session[] | undefined;
-  if (!all) return undefined;
+function listedByID() {
+  const all = getCarried<Session[]>("list");
+  if (!all) return;
   let at = byId.get(all);
   if (!at) byId.set(all, (at = new Map(all.map((s) => [s.id, s]))));
-  return at.get(id);
-};
+  return at;
+}
+const rowOf = (id: string) => listedByID()?.get(id);
+
+/** A list arrives whole even if only one session changed. Match by id, so rows that
+ *  only moved keep their references and their subscribers do not redraw. */
+export function sharedRows(next: Session[]): Session[] {
+  const was = listedByID();
+  return was ? next.map((row) => replaceEqualDeep(was.get(row.id), row)) : next;
+}
+
 /** Session id's row of the list (none: not listed, or no id): what reads one row is drawn again as
  *  that row changes, not as any row of the list does (a long channel's every message read the
  *  list, and was drawn again at each change of any session). */

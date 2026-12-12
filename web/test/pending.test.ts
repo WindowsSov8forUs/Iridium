@@ -4,12 +4,12 @@
 import { beforeEach, describe, expect, test } from "vitest";
 import type { Session } from "../src/api/types.gen";
 import { change, fromServer, MAKING, making, reset } from "../src/pending";
-import { getCarried, onCarried, setCarried } from "../src/store";
+import { getCarried, onCarried, setCarried, sharedRows } from "../src/store";
 
 const row = (id: string, more: Partial<Session> = {}): Session => ({ id, agent: "claude", cwd: "/w", status: "idle", hosted: false, live: false, updatedAt: 1, role: "", ...more }) as Session;
 const list = () => getCarried<Session[]>("list") ?? [];
 /** What the stream does with a list it brings (stream.ts). */
-const bring = (l: Session[]) => setCarried("list", fromServer(l));
+const bring = (l: Session[]) => setCarried("list", fromServer(sharedRows(l)));
 const later = () => new Promise((r) => setTimeout(r, 0));
 
 /** Every list drawn while f runs. */
@@ -26,8 +26,17 @@ beforeEach(() => {
   setCarried("list", null);
 });
 
-describe("pending", () => {
+test("a member change replaces its channel's row and keeps the other rows even if they moved", () => {
+  const channel = (id: string, nick: string) => row(id, { channel: true, agents: [{ session: "agent", nick }] });
+  bring([channel("a", "one"), channel("b", "two")]);
+  const [a, b] = list();
+  bring([channel("b", "new"), channel("a", "one")]);
+  expect(list()[0]).not.toBe(b);
+  expect(list()[0]!.agents![0]!.nick).toBe("new");
+  expect(list()[1]).toBe(a);
+});
 
+describe("pending", () => {
   test("refused: drawn back as it was, the error thrown on", async () => {
     bring([row("a", { name: "old" })]);
     await expect(change("a", { name: "new" }, () => Promise.reject(new Error("no")))).rejects.toThrow("no");
