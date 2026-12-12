@@ -67,7 +67,7 @@ func (s *Server) withSatori(next http.Handler) http.Handler {
 		// served by next. Satori-Platform and Satori-User-ID, if given, must be the caller's.
 		// (button and the records' blocks are the Satori package's own.)
 		if rest, ok := strings.CutPrefix(r.URL.Path, "/v1/internal/"); ok && rest != "button" && rest != "block.list" && rest != "block.get" && rest != "block.outline" {
-			if c, ok := (satoriBackend{s}).Who(r); ok {
+			if c, ok := (satoriBackend{s}).Who(r); ok && !c.Direct {
 				if p := r.Header.Get(satori.HeaderPlatform); p != "" && p != c.App && p != satori.Platform {
 					refuse(w, http.StatusForbidden, "no_such_login", satori.HeaderPlatform+" is not this caller's")
 					return
@@ -132,7 +132,7 @@ func (b satoriBackend) irCaller(cl caller) (satori.Caller, bool) {
 		// only the Satori speaker name falls back to the host; permissions stay cl's own (Self).
 		id = gate.HostIdentity
 	}
-	sc := satori.Caller{App: id.App, AppName: b.s.Tag(id.App), Login: id.Login, LoginName: id.Name, Only: true, Self: cl}
+	sc := satori.Caller{App: id.App, AppName: b.s.Tag(id.App), Login: id.Login, LoginName: id.Name, Only: true, Direct: true, Self: cl}
 	if cl.byAgent() && cl.session != "" {
 		sc.AgentSession = cl.session
 	}

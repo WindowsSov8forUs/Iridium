@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -83,5 +84,34 @@ func TestHiddenRoute(t *testing.T) {
 	}
 	if strings.Contains(API, "GET internal/apps)") || strings.Contains(API, "GET internal/apps:") {
 		t.Error("a note points to GET internal/apps")
+	}
+}
+
+func TestMatchSlots(t *testing.T) {
+	for _, tc := range []struct {
+		method, path string
+		wantRoute    string
+		wantSegs     []string
+	}{
+		{"GET", "internal/sessions/abc/first", "internal/sessions/{id}/first", []string{"internal", "sessions", "abc", "first"}},
+		{"GET", "internal/sessions/n1/s1", "internal/sessions/{id}", []string{"internal", "sessions", "n1/s1"}},
+		{"GET", "internal/sessions/n1/s1/first", "internal/sessions/{id}/first", []string{"internal", "sessions", "n1/s1", "first"}},
+		{"POST", "internal/channels/n1/c1/members", "internal/channels/{id}/members", []string{"internal", "channels", "n1/c1", "members"}},
+		{"DELETE", "internal/channels/n1/c1/members/n2/agent:s1", "internal/channels/{id}/members/{member}", []string{"internal", "channels", "n1/c1", "members", "n2/agent:s1"}},
+		{"GET", "internal/sessions/n1/c1/files/n1/r1/thumb", "internal/sessions/{id}/files/{ref}/thumb", []string{"internal", "sessions", "n1/c1", "files", "n1/r1", "thumb"}},
+		{"GET", "internal/members/n2/alice", "internal/members/{who}", []string{"internal", "members", "n2/alice"}},
+		{"PUT", "internal/secrets/a/b", "", nil},
+		{"GET", "internal/channels/a/b/c/members", "", nil},
+	} {
+		r, segs, ok := MatchSlots(tc.method, tc.path)
+		if tc.wantRoute == "" {
+			if ok {
+				t.Errorf("MatchSlots(%s, %s) = (%s, %v), want no match", tc.method, tc.path, r.Path, segs)
+			}
+			continue
+		}
+		if !ok || r.Path != tc.wantRoute || !slices.Equal(segs, tc.wantSegs) {
+			t.Errorf("MatchSlots(%s, %s) = (%s, %v, %v), want (%s, %v, true)", tc.method, tc.path, r.Path, segs, ok, tc.wantRoute, tc.wantSegs)
+		}
 	}
 }

@@ -49,6 +49,9 @@ type Caller struct {
 	// Only: the connection is this login's alone (a person's browser, the host's page): its
 	// event stream carries this login's events only.
 	Only bool
+	// Direct: the caller came over the socket or as a session (irCaller): its speaker is Login,
+	// without Satori-Platform or Satori-User-ID headers.
+	Direct bool
 	// Self: the backend's own caller the request came as, when it knows more than the above (the
 	// host's ir on the socket, an agent's ir); opaque here.
 	Self any
@@ -438,10 +441,15 @@ func (s *Service) speaker(r *http.Request) (Caller, error) {
 	if !ok {
 		return c, notApp
 	}
-	if p := r.Header.Get(HeaderPlatform); !samePlatform(p, c.App) {
-		return c, refuse(http.StatusForbidden, "no_such_login", fmt.Sprintf("%s is %s or this app's ID (%s)", HeaderPlatform, Platform, c.App))
+	if !c.Direct {
+		if p := r.Header.Get(HeaderPlatform); !samePlatform(p, c.App) {
+			return c, refuse(http.StatusForbidden, "no_such_login", fmt.Sprintf("%s is %s or this app's ID (%s)", HeaderPlatform, Platform, c.App))
+		}
+		if r.Header.Get(HeaderUser) != c.Login {
+			return c, refuse(http.StatusForbidden, "no_such_login", HeaderUser+" names the login")
+		}
 	}
-	if c.Login == "" || r.Header.Get(HeaderUser) != c.Login {
+	if c.Login == "" {
 		return c, refuse(http.StatusForbidden, "no_such_login", HeaderUser+" names the login")
 	}
 	if c.LoginName == "" {

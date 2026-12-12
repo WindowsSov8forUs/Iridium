@@ -58,6 +58,27 @@ func TestParseAPI(t *testing.T) {
 	if c, err = parseAPI([]string{"upload.create", "channel_id=node/ch1"}); err != nil || !c.satori || c.path != "/v1/upload.create?channel_id=node%2Fch1" {
 		t.Errorf("upload.create query: %+v %v", c, err)
 	}
+	for _, tc := range []struct {
+		args         []string
+		method, path string
+	}{
+		{[]string{"POST", "internal/channels/n1/c1/members", "session=s1"}, "POST", "/v1/internal/channels/n1%2Fc1/members"},
+		{[]string{"POST", "internal/channels/n1%2Fc1/members", "session=s1"}, "POST", "/v1/internal/channels/n1%2Fc1/members"},
+		{[]string{"GET", "internal/sessions/abc/first"}, "GET", "/v1/internal/sessions/abc/first"},
+		{[]string{"GET", "internal/sessions/n1/s1"}, "GET", "/v1/internal/sessions/n1%2Fs1"},
+		{[]string{"GET", "internal/sessions/n1/s1/first?record=1"}, "GET", "/v1/internal/sessions/n1%2Fs1/first?record=1"},
+		{[]string{"DELETE", "internal/channels/n1/c1/members/n2/agent:s1"}, "DELETE", "/v1/internal/channels/n1%2Fc1/members/n2%2Fagent:s1"},
+		{[]string{"DELETE", "internal/channels/n1%2Fc1/members/n2/agent:s1"}, "DELETE", "/v1/internal/channels/n1%2Fc1/members/n2%2Fagent:s1"},
+		{[]string{"GET", "internal/sessions/n1/c1/files/n1/r1/thumb"}, "GET", "/v1/internal/sessions/n1%2Fc1/files/n1%2Fr1/thumb"},
+		{[]string{"GET", "internal/members/n2/alice"}, "GET", "/v1/internal/members/n2%2Falice"},
+		{[]string{"POST", "internal/channels/云-2/c1/members", "session=s1"}, "POST", "/v1/internal/channels/%E4%BA%91-2%2Fc1/members"},
+		{[]string{"PUT", "internal/secrets/a/b", "value=x"}, "PUT", "/v1/internal/secrets/a/b"},
+		{[]string{"GET", "internal/channels/a/b/c/members"}, "GET", "/v1/internal/channels/a/b/c/members"},
+	} {
+		if c, err = parseAPI(tc.args); err != nil || c.method != tc.method || c.path != tc.path {
+			t.Errorf("parseAPI(%v): got (%s, %s, %v), want (%s, %s)", tc.args, c.method, c.path, err, tc.method, tc.path)
+		}
+	}
 	// A file's words as a string (k@=file), the JSON it holds (k:=@file); k=v reads none: a name
 	// after an @ is said as it is, and httpie's k=@/a/path is refused, not said in the file's place.
 	dir := t.TempDir()

@@ -1291,3 +1291,152 @@ func TestUpgradeOwnAgentLogins(t *testing.T) {
 		t.Fatalf("second RewriteMemberID changed rows: %v err=%v", rows, err)
 	}
 }
+
+// Socket and session callers resolve their speaker directly from Who(r) without reading Satori
+// headers (even when ir fetched B's /v1/meta in a linked turn woken by C's person), while HTTP
+// callers still require matching Satori headers; "%2F"-escaped own-node "<self>/<id>" strips the
+// own prefix via sessionArg.
+func TestFarTurnDirectSpeakerAndOwnNodeArg(t *testing.T) {
+	t.Parallel()
+	a := start(t)
+	a.s.linkOrigin = a.base
+	r := newFarRigAt(t, a)
+	waitFarBack(t, r)
+
+	c := start(t)
+	c.s.linkOrigin = c.base
+	pairLink(t, c, r.a)
+	for end := time.Now().Add(15 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		if id, ok := r.a.s.linkc.Of(c.s.self); ok && r.a.s.linkc.Online(id) {
+			break
+		}
+		if time.Now().After(end) {
+			t.Fatal("A never linked back to C")
+		}
+	}
+	c.want(200, "socket", "POST", "/v1/internal/serverlinks", serverlink.NewLink{Name: "BravoLink", URL: r.b.base, As: "west",
+		Offered: []serverlink.OfferState{{Login: "claude", Agent: api.AgentClaude}}}, nil)
+	for end := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		var ns api.Needs
+		r.b.want(200, "socket", "GET", "/v1/internal/needs", nil, &ns)
+		if i := slices.IndexFunc(ns.Pending, func(n api.Need) bool { return n.Kind == api.NeedAppJoin && n.Name == "west" }); i >= 0 {
+			r.b.want(200, "socket", "POST", "/v1/internal/needs/"+ns.Pending[i].ID, api.NeedAnswer{Allow: true}, nil)
+			break
+		}
+		if time.Now().After(end) {
+			t.Fatal("no pairing need west at B")
+		}
+	}
+	for end := time.Now().Add(15 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		if id, ok := r.b.s.linkc.Of(c.s.self); ok && r.b.s.linkc.Online(id) {
+			break
+		}
+		if time.Now().After(end) {
+			t.Fatal("B never linked back to C")
+		}
+	}
+
+	// Share B's channel r.ch with C so C's person can wake r.far in B's channel (#2412/#2413).
+	gb, err := r.b.s.st.CreateWorkspace("gb", filepath.Join(r.b.work, "gb"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r.b.s.st.Assign(r.ch, gb, true); err != nil {
+		t.Fatal(err)
+	}
+	for _, lk := range r.b.s.links.List() {
+		if lk.App == c.s.self {
+			r.b.want(200, "socket", "PATCH", "/v1/internal/serverlinks/"+lk.ID, api.ServerLinkPatch{Groups: &[]int64{gb}}, nil)
+		}
+	}
+
+	// Share a channel on A with B, and a channel on C with A.
+	ga, err := r.a.s.st.CreateWorkspace("ga", filepath.Join(r.a.work, "ga"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var aCh satori.Channel
+	r.a.wantSat(200, "web", "channel.create", map[string]any{"data": map[string]any{"name": "a-room"}, "_data": map[string]any{"cwd": atHost(r.a.work), "text": "on-a"}}, &aCh)
+	if err := r.a.s.st.Assign(aCh.ID, ga, true); err != nil {
+		t.Fatal(err)
+	}
+	for _, lk := range r.a.s.links.List() {
+		if lk.App == r.b.s.self {
+			r.a.want(200, "socket", "PATCH", "/v1/internal/serverlinks/"+lk.ID, api.ServerLinkPatch{Groups: &[]int64{ga}}, nil)
+		}
+	}
+
+	gc, err := c.s.st.CreateWorkspace("gc", filepath.Join(c.work, "gc"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cCh satori.Channel
+	c.wantSat(200, "web", "channel.create", map[string]any{"data": map[string]any{"name": "c-room"}, "_data": map[string]any{"cwd": atHost(c.work)}}, &cCh)
+	if err := c.s.st.Assign(cCh.ID, gc, true); err != nil {
+		t.Fatal(err)
+	}
+	for _, lk := range c.s.links.List() {
+		if lk.App == r.a.s.self {
+			c.want(200, "socket", "PATCH", "/v1/internal/serverlinks/"+lk.ID, api.ServerLinkPatch{Groups: &[]int64{gc}}, nil)
+		}
+	}
+
+	// C's person wakes r.far in B's channel over Link C -> B.
+	cPerson := c.addPanel("iori")
+	if code := c.satAs(cPerson, "message.create", map[string]any{"channel_id": r.b.s.self + "/" + r.ch, "content": "@" + r.nick + " HOLD"}, nil); code != 200 {
+		t.Fatalf("C's person wakes r.far in B's channel: %d", code)
+	}
+	waitFarTurn(t, r.a, r.b, r.far)
+	defer func() {
+		if code := c.satAs(cPerson, "message.create", map[string]any{"channel_id": r.b.s.self + "/" + r.ch, "content": "@" + r.nick + " done"}, nil); code != 200 {
+			t.Errorf("C's person ends r.far turn: %d", code)
+		}
+		for deadline := time.Now().Add(10 * time.Second); !r.seen(false); time.Sleep(20 * time.Millisecond) {
+			if time.Now().After(deadline) {
+				t.Fatal("C's turn never ended")
+			}
+		}
+	}()
+
+	// 1. "%2F"-escaped own-node "<A>/<id>" strips own prefix via sessionArg on channels and sessions.
+	for _, p := range []string{
+		"/v1/internal/channels/" + url.PathEscape(r.a.s.self+"/"+aCh.ID) + "/members",
+		"/v1/internal/sessions/" + url.PathEscape(r.a.s.self+"/"+r.far),
+	} {
+		if code, raw := r.ir("GET", p, nil); code != 200 {
+			t.Fatalf("GET %s: %d %s", p, code, raw)
+		}
+	}
+	if code, raw := r.ir("GET", "/v1/internal/sessions/"+url.PathEscape(c.s.self+"/"+cCh.ID), nil); code != 403 || !strings.Contains(raw, errThirdHop.Reason) {
+		t.Fatalf("GET remote C session in B turn: %d %s", code, raw)
+	}
+
+	// 2. Real ir api sequence: POST /v1/meta (answered by B), then Satori calls kept on A resolve
+	// speaker directly from Who(r) regardless of Satori headers.
+	as := "agent-in:" + r.far
+	var meta satori.Meta
+	r.a.want(200, as, "POST", "/v1/meta", map[string]any{}, &meta)
+	if len(meta.Logins) == 0 || meta.Logins[0].User == nil {
+		t.Fatalf("meta: %+v", meta)
+	}
+	login := meta.Logins[0].Platform + "/" + meta.Logins[0].User.ID
+
+	for _, hdrLogin := range []string{login, ""} {
+		var page satori.List[satori.Message]
+		if code, raw := r.a.irSatori(as, hdrLogin, "message.list", map[string]any{"channel_id": aCh.ID}, &page); code != 200 || len(page.Data) == 0 {
+			t.Fatalf("message.list on A's local channel (headers=%q): %d %s", hdrLogin, code, raw)
+		}
+		if code, raw := r.a.irSatori(as, hdrLogin, "message.list", map[string]any{"channel_id": c.s.self + "/" + cCh.ID}, nil); code != 403 || !strings.Contains(raw, errThirdHop.Reason) {
+			t.Fatalf("message.list on C's channel (headers=%q): %d %s", hdrLogin, code, raw)
+		}
+	}
+
+	// 3. Non-direct HTTP callers still must provide matching Satori headers.
+	var raw string
+	if code := r.a.doWith("web", "POST", "/v1/message.list", map[string]any{"channel_id": aCh.ID}, &raw, http.Header{satori.HeaderPlatform: {satori.Platform}, satori.HeaderUser: {"someone-else"}}); code != 403 || !strings.Contains(raw, "no_such_login") {
+		t.Fatalf("web HTTP caller with mismatched Satori-User-ID: %d %s", code, raw)
+	}
+	if code := r.a.doWith("web", "GET", "/v1/internal/me", nil, &raw, http.Header{satori.HeaderPlatform: {satori.Platform}, satori.HeaderUser: {"someone-else"}}); code != 403 || !strings.Contains(raw, "no_such_login") {
+		t.Fatalf("web HTTP caller /v1/internal/me with mismatched Satori-User-ID: %d %s", code, raw)
+	}
+}

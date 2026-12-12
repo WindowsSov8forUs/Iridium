@@ -63,12 +63,15 @@ func TestSatoriOnSocket(t *testing.T) {
 		t.Fatalf("meta: %d %s", code, raw)
 	}
 	me := satori.Platform + "/" + l.s.meID()
-	// The headers are Satori's: none, refused; "local", no login.
-	if code, raw := l.irSatori("socket", "local/local", "channel.list", nil, nil); code != 403 || !strings.Contains(raw, "no_such_login") {
-		t.Fatalf("local/local: %d %s", code, raw)
+	// Socket and session callers take their speaker directly from Who(r), ignoring Satori headers.
+	if code, raw := l.irSatori("socket", "local/local", "channel.list", nil, nil); code != 200 {
+		t.Fatalf("socket with mismatched headers: %d %s", code, raw)
 	}
-	if code, raw := l.irSatori("socket", "", "channel.list", nil, nil); code != 403 || !strings.Contains(raw, "no_such_login") {
-		t.Fatalf("no headers: %d %s", code, raw)
+	if code, raw := l.irSatori("socket", "", "channel.list", nil, nil); code != 200 {
+		t.Fatalf("socket without headers: %d %s", code, raw)
+	}
+	if code := l.doWith("socket", "GET", "/v1/internal/me", nil, nil, http.Header{satori.HeaderPlatform: {"other"}, satori.HeaderUser: {"other"}}); code != 200 {
+		t.Fatalf("socket /v1/internal/me with mismatched headers: %d", code)
 	}
 
 	var list satori.List[satori.Channel]

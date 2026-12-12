@@ -197,30 +197,86 @@ func isMethod(s string) bool {
 	return false
 }
 
-// Match is the route of API that method and path (as sent, without /v1/) fall under, if any:
-// "{x}" in a route's path takes any one segment.
+// Match is the route of API that method and path (as sent, without /v1/) fall under, if any.
 func Match(method, path string) (Route, bool) {
-	segs := strings.Split(strings.Trim(path, "/"), "/")
+	r, _, ok := MatchSlots(method, path)
+	return r, ok
+}
+
+// MatchSlots matches method and path (without /v1/) against API's routes and returns the matched
+// route and one value per segment of r.Path. Compound ID slots ({id}, {member}, {who}, {ref}) may
+// span two non-empty segments ("<node>/<id>"); 1-to-1 segment matches win over compound splits,
+// and more literal segments win among candidates (ambiguous ties return false).
+func MatchSlots(method, path string) (Route, []string, bool) {
+	trimmed := strings.Trim(path, "/")
+	if trimmed == "" {
+		return Route{}, nil, false
+	}
+	segs := strings.Split(trimmed, "/")
+	var best Route
+	var bestSegs []string
+	bestScore, ties := -1, 0
 	for _, r := range Routes() {
 		if r.Method != method {
 			continue
 		}
 		rs := strings.Split(r.Path, "/")
-		if len(rs) != len(segs) {
+		cand, ok := matchSlots(rs, segs)
+		if !ok {
 			continue
 		}
-		ok := true
-		for i := range rs {
-			if !strings.HasPrefix(rs[i], "{") && rs[i] != segs[i] {
-				ok = false
-				break
+		score := 0
+		if len(rs) == len(segs) {
+			score = 100
+		}
+		for _, s := range rs {
+			if !strings.HasPrefix(s, "{") {
+				score++
 			}
 		}
-		if ok {
-			return r, true
+		if score > bestScore {
+			best, bestSegs, bestScore, ties = r, cand, score, 1
+		} else if score == bestScore && !slices.Equal(cand, bestSegs) {
+			ties++
 		}
 	}
-	return Route{}, false
+	if bestScore < 0 || ties != 1 {
+		return Route{}, nil, false
+	}
+	return best, bestSegs, true
+}
+
+func matchSlots(rs, segs []string) ([]string, bool) {
+	if len(rs) == 0 || len(segs) == 0 {
+		return nil, len(rs) == 0 && len(segs) == 0
+	}
+	tok := rs[0]
+	if !strings.HasPrefix(tok, "{") {
+		if segs[0] != tok {
+			return nil, false
+		}
+		tail, ok := matchSlots(rs[1:], segs[1:])
+		if !ok {
+			return nil, false
+		}
+		return append([]string{tok}, tail...), true
+	}
+	var got []string
+	hits := 0
+	if tail, ok := matchSlots(rs[1:], segs[1:]); ok {
+		got = append([]string{segs[0]}, tail...)
+		hits++
+	}
+	if (tok == "{id}" || tok == "{member}" || tok == "{who}" || tok == "{ref}") && len(segs) >= 2 && segs[0] != "" && segs[1] != "" {
+		if tail, ok := matchSlots(rs[1:], segs[2:]); ok {
+			got = append([]string{segs[0] + "/" + segs[1]}, tail...)
+			hits++
+		}
+	}
+	if hits != 1 {
+		return nil, false
+	}
+	return got, true
 }
 
 // Find is ir api help <words>: the overview for none; every route for "all"; one route, with its

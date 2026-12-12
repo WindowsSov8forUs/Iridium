@@ -215,6 +215,7 @@ func parseAPI(args []string) (*apiCall, error) {
 		if hasBody && c.method == "GET" {
 			return nil, errors.New("GET takes no body; query fields are k==v")
 		}
+		c.path = "/v1/" + escapeRoutePath(c.method, strings.TrimPrefix(c.path, "/v1/"))
 	} else {
 		if method != "" && method != "POST" {
 			return nil, fmt.Errorf("%s is a Satori method: POST only", c.path)
@@ -250,6 +251,32 @@ func parseAPI(args []string) (*apiCall, error) {
 		return nil, errors.New("--all is for Satori's lists (their next)")
 	}
 	return c, nil
+}
+
+// escapeRoutePath URL-escapes bare "<node>/<id>" values inside route parameter slots matched by
+// irhelp.MatchSlots, leaving 1-to-1 and unknown paths unchanged.
+func escapeRoutePath(method, raw string) string {
+	rel, q, hasQ := strings.Cut(raw, "?")
+	trimmed := strings.Trim(rel, "/")
+	r, segs, ok := irhelp.MatchSlots(method, trimmed)
+	if !ok || r.Satori || len(segs) == strings.Count(trimmed, "/")+1 {
+		return raw
+	}
+	rs := strings.Split(r.Path, "/")
+	for i := range segs {
+		if strings.HasPrefix(rs[i], "{") {
+			if u, err := url.PathUnescape(segs[i]); err == nil {
+				segs[i] = url.PathEscape(u)
+			} else {
+				segs[i] = url.PathEscape(segs[i])
+			}
+		}
+	}
+	out := strings.Join(segs, "/")
+	if hasQ {
+		out += "?" + q
+	}
+	return out
 }
 
 func isVerb(s string) bool {

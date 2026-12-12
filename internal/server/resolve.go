@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"net/url"
 	"slices"
 	"strings"
 
@@ -44,6 +45,11 @@ func (s *Server) sessionRows(ctx context.Context, c caller) ([]api.Session, erro
 // sessionArg is the session arg names for c: the one whose id it is or starts, else arg as it
 // is (the route says it is not there). Two ids starting so: an error.
 func (s *Server) sessionArg(ctx context.Context, c caller, arg string) (string, error) {
+	if at, local := s.idAtOf(arg, nil); at == idHere && local != arg {
+		arg = local
+	} else if at == idNode {
+		return arg, nil
+	}
 	if arg == "" || len(arg) >= fullID {
 		return arg, nil
 	}
@@ -88,21 +94,36 @@ func (s *Server) sessionArg(ctx context.Context, c caller, arg string) (string, 
 // withSessionArg rewrites /v1/internal/sessions/<arg>/… to the whole id sessionArg gives.
 func (s *Server) withSessionArg(r *http.Request) (*http.Request, error) {
 	const prefix = "/v1/internal/sessions/"
-	rest, ok := strings.CutPrefix(r.URL.Path, prefix)
+	rest, ok := strings.CutPrefix(r.URL.EscapedPath(), prefix)
 	if !ok {
 		return r, nil
 	}
-	arg, tail, _ := strings.Cut(rest, "/")
+	esc, tail, hasTail := strings.Cut(rest, "/")
+	arg, err := url.PathUnescape(esc)
+	if err != nil {
+		return r, nil
+	}
 	id, err := s.sessionArg(r.Context(), callerOf(r), arg)
 	if err != nil || id == arg {
 		return r, err
 	}
-	r2 := r.Clone(r.Context())
-	r2.URL.Path = prefix + id
-	if strings.Contains(rest, "/") {
-		r2.URL.Path += "/" + tail
+	rawPath := prefix + url.PathEscape(id)
+	if hasTail {
+		rawPath += "/" + tail
 	}
-	r2.URL.RawPath = ""
+	unesc, err := url.PathUnescape(rawPath)
+	if err != nil {
+		return r, nil
+	}
+	r2 := r.Clone(r.Context())
+	u := *r.URL
+	u.Path = unesc
+	if rawPath != unesc {
+		u.RawPath = rawPath
+	} else {
+		u.RawPath = ""
+	}
+	r2.URL = &u
 	return r2, nil
 }
 
