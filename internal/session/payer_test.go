@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/kumoSleeping/iridium/internal/agent"
 	"github.com/kumoSleeping/iridium/internal/api"
 	"github.com/kumoSleeping/iridium/internal/config"
 	"github.com/kumoSleeping/iridium/internal/hold"
@@ -163,5 +164,26 @@ func TestUsageWaitsForWired(t *testing.T) {
 	u := r.usageOf(1)
 	if u[0].Terminal != "kumo" || u[0].Channel != "ch" || early.Load() {
 		t.Fatalf("row %+v (asked early: %v)", u[0], early.Load())
+	}
+}
+
+// A turn whose driver did not report a model falls back to the session's last recorded model so
+// the usage row stays priceable rather than recording model "".
+func TestRecordUsageFallbackModel(t *testing.T) {
+	r := newRig(t, nil)
+	id, err := r.m.Create(context.Background(), api.NewSession{Cwd: r.cwd}, api.SourceIridium)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r.store.AddUsage(store.Usage{Terminal: "kumo", Session: id, Agent: string(api.AgentClaude), Model: "gpt-6.2-astra", Input: 1}); err != nil {
+		t.Fatal(err)
+	}
+	r.m.mu.Lock()
+	h := r.m.hosted[id]
+	r.m.mu.Unlock()
+	h.recordUsage(agent.TurnUsage{Tokens: agent.Tokens{Input: 10, Output: 5}}, "kumo", "", "", "")
+	u := r.usageOf(2)
+	if u[1].Model != "gpt-6.2-astra" {
+		t.Fatalf("fallback model = %q, want gpt-6.2-astra", u[1].Model)
 	}
 }

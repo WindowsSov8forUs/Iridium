@@ -1,10 +1,13 @@
 package store
 
 import (
+	"database/sql"
 	"encoding/base64"
 	"encoding/json"
 	"sort"
 	"strings"
+
+	"github.com/kumoSleeping/iridium/internal/ident"
 )
 
 // GitHub bindings (docs/api.md "GitHub"): a login's GitHub account and its token, kept in the meta
@@ -38,18 +41,33 @@ func (s *Store) PutGitHub(g GitHub, token string) error {
 
 // GitHubs are the bindings, by member.
 func (s *Store) GitHubs() ([]GitHub, error) {
-	kept, err := s.KeptUnder(githubKey)
+	return githubBindings(s.db)
+}
+
+// githubBindings also reads through the transaction that is about to move the bindings.
+func githubBindings(db interface {
+	Query(string, ...any) (*sql.Rows, error)
+}) ([]GitHub, error) {
+	rows, err := db.Query(`SELECT key, value FROM meta WHERE key GLOB 'github:*'`)
 	if err != nil {
 		return nil, err
 	}
+	defer rows.Close()
 	out := []GitHub{}
-	for k, v := range kept {
+	for rows.Next() {
+		var k, v string
+		if err := rows.Scan(&k, &v); err != nil {
+			return nil, err
+		}
 		var g GitHub
 		if v == "" || json.Unmarshal([]byte(v), &g) != nil {
 			continue
 		}
 		g.Member = strings.TrimPrefix(k, githubKey)
 		out = append(out, g)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].At < out[j].At })
 	return out, nil
@@ -66,15 +84,86 @@ func (s *Store) GitHubToken(member string) (GitHub, string, bool, error) {
 		return GitHub{}, "", false, err
 	}
 	g.Member = member
-	sealed, err := base64.StdEncoding.DecodeString(g.Sealed)
-	if err != nil {
-		return GitHub{}, "", false, err
-	}
-	tok, err := s.open(githubKey+member, sealed)
+	tok, err := s.openGitHub(member, g.Sealed)
 	if err != nil {
 		return GitHub{}, "", false, err
 	}
 	return g, tok, true, nil
+}
+
+func (s *Store) openGitHub(member, encoded string) (string, error) {
+	sealed, err := base64.StdEncoding.DecodeString(encoded)
+	if err != nil {
+		return "", err
+	}
+	return s.open(githubKey+member, sealed)
+}
+
+// setGitHubSeal updates only the token in member's row. Its authenticated name will be next.
+func (s *Store) setGitHubSeal(tx *sql.Tx, member, next, token string) error {
+	sealed, err := s.seal(githubKey+next, token)
+	if err != nil {
+		return err
+	}
+	_, err = tx.Exec(`UPDATE meta SET value = json_set(value, '$.sealed', ?) WHERE key = ?`,
+		base64.StdEncoding.EncodeToString(sealed), githubKey+member)
+	return err
+}
+
+// resealMovedGitHubs runs before the same transaction renames the keys.
+func (s *Store) resealMovedGitHubs(tx *sql.Tx, rename func(string) string) error {
+	bindings, err := githubBindings(tx)
+	if err != nil {
+		return err
+	}
+	for _, g := range bindings {
+		next := rename(g.Member)
+		if next == g.Member || g.Sealed == "" {
+			continue
+		}
+		token, err := s.openGitHub(g.Member, g.Sealed)
+		if err != nil {
+			continue // Move the already unreadable binding with its ciphertext intact.
+		}
+		if err := s.setGitHubSeal(tx, g.Member, next, token); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// ResealGitHub repairs local bindings whose keys 0.2.126 moved without resealing the token.
+// A rebound account already opens under its full name. A token neither name opens is left alone.
+func (s *Store) ResealGitHub() (int, error) {
+	n := 0
+	err := s.Tx(func(tx *sql.Tx) error {
+		bindings, err := githubBindings(tx)
+		if err != nil {
+			return err
+		}
+		for _, g := range bindings {
+			node, login, ok := ident.Login(g.Member)
+			if !ok || node != s.Node() || g.Sealed == "" {
+				continue
+			}
+			if _, err := s.openGitHub(g.Member, g.Sealed); err == nil {
+				continue
+			}
+			token, err := s.openGitHub(login, g.Sealed)
+			if err != nil {
+				continue
+			}
+			if err := s.setGitHubSeal(tx, g.Member, g.Member, token); err != nil {
+				return err
+			}
+			n++
+		}
+		return nil
+	})
+	if err != nil {
+		return 0, err
+	}
+	return n, nil
 }
 
 // GitHubTokens are the bound tokens, by account login (to be masked).

@@ -60,8 +60,23 @@ func fakeAgent(mode string) int {
 	}
 }
 
+// fakeAgentEnv disables the Go race detector's 1s atexit sleep so a -race test binary spawned as
+// fake-agent exits promptly within StopGraceMS (300ms) after stdin closes.
+func fakeAgentEnv() []string {
+	env := os.Environ()
+	for i, kv := range env {
+		if v, ok := strings.CutPrefix(kv, "GORACE="); ok {
+			if !strings.Contains(v, "atexit_sleep_ms=") {
+				env[i] = "GORACE=" + strings.TrimSpace(v+" atexit_sleep_ms=0")
+			}
+			return env
+		}
+	}
+	return append(env, "GORACE=atexit_sleep_ms=0")
+}
+
 func spec(mode string) hold.Spec {
-	return hold.Spec{Argv: []string{os.Args[0], "fake-agent", mode}, Env: os.Environ(), Cwd: os.TempDir(), StopGraceMS: 300}
+	return hold.Spec{Argv: []string{os.Args[0], "fake-agent", mode}, Env: fakeAgentEnv(), Cwd: os.TempDir(), StopGraceMS: 300}
 }
 
 // startDirect runs a holder for dir as a child of the test, and waits until it reads its pipe.
@@ -313,6 +328,50 @@ func TestRestartFromSavedOffset(t *testing.T) {
 	got := readLines(t, tail2, 2)
 	if string(got[0].Data) != "3" || string(got[1].Data) != "4" || got[0].Off != 4 {
 		t.Fatalf("after restart: %q at %d, %q", got[0].Data, got[0].Off, got[1].Data)
+	}
+}
+
+func TestInReplay(t *testing.T) {
+	dir := t.TempDir()
+	p := filepath.Join(dir, hold.FileInLog)
+	content := "0 {\"id\":\"old\"}\n10 {\"id\":\"p1\"}\n25 {\"id\":\"p2\"}\n25 {\"id\":\"p3\"}\n"
+	if err := os.WriteFile(p, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if sz := hold.InSize(dir); sz != int64(len(content)) {
+		t.Fatalf("InSize = %d, want %d", sz, len(content))
+	}
+	// Filter by fromOut=10 and cap endIn before the last line.
+	endIn := int64(len("0 {\"id\":\"old\"}\n10 {\"id\":\"p1\"}\n25 {\"id\":\"p2\"}\n"))
+	ir := hold.OpenInReplay(dir, 0, endIn, 10)
+	if ir == nil {
+		t.Fatal("OpenInReplay returned nil")
+	}
+	defer ir.Close()
+	var got []string
+	ir.DrainTo(9, func(b []byte) { got = append(got, string(b)) })
+	if len(got) != 0 {
+		t.Fatalf("drained before offset 10: %q", got)
+	}
+	ir.DrainTo(10, func(b []byte) { got = append(got, string(b)) })
+	if len(got) != 1 || got[0] != `{"id":"p1"}` {
+		t.Fatalf("at offset 10: %q", got)
+	}
+	ir.DrainTo(25, func(b []byte) { got = append(got, string(b)) })
+	if len(got) != 2 || got[1] != `{"id":"p2"}` {
+		t.Fatalf("at offset 25: %q", got)
+	}
+	// fromIn skips earlier process entries even with fromOut=0.
+	fromIn := int64(len("0 {\"id\":\"old\"}\n10 {\"id\":\"p1\"}\n"))
+	ir2 := hold.OpenInReplay(dir, fromIn, hold.InSize(dir), 0)
+	if ir2 == nil {
+		t.Fatal("OpenInReplay with fromIn returned nil")
+	}
+	defer ir2.Close()
+	var got2 []string
+	ir2.DrainTo(100, func(b []byte) { got2 = append(got2, string(b)) })
+	if len(got2) != 2 || got2[0] != `{"id":"p2"}` || got2[1] != `{"id":"p3"}` {
+		t.Fatalf("with fromIn: %q", got2)
 	}
 }
 

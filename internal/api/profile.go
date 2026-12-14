@@ -1,6 +1,6 @@
 package api
 
-// Profiles, roles and memory (docs/channels.md "资料", "角色", "记忆").
+// Profiles and roles (docs/channels.md "资料", "角色").
 
 // The kinds of card.
 const (
@@ -31,6 +31,9 @@ type Profile struct {
 	Agent     Agent  `json:"agent,omitempty"`
 	Model     string `json:"model,omitempty"`
 	Status    Status `json:"status,omitempty"`
+	Need      string   `json:"need,omitempty"`
+	NeedFor   []string `json:"needFor,omitempty"`
+	NeedNames []string `json:"needNames,omitempty"`
 	// Mine: the caller may change it.
 	Mine bool `json:"mine,omitempty"`
 }
@@ -47,20 +50,24 @@ type ProfilePatch struct {
 	Color   *Color  `json:"color,omitempty"`
 }
 
-// PersonaMax is how many characters a persona may have; MemoryMax, a memory.
+// ChannelPatch changes the channel card, its working directory, or its one-line "needs you" note.
+type ChannelPatch struct {
+	ProfilePatch `tstype:",extends"`
+	Cwd          *string `json:"cwd,omitempty"`
+	Need         *string `json:"need,omitempty"`
+}
+
+// PersonaMax is how many characters a persona may have.
 const (
 	PersonaMax = 5000
-	MemoryMax  = 300
 )
 
-// Self is what an agent's ir is told of itself (GET internal/me): its card, the channels it is
-// in, the contexts it had before it was cleared, what it chose to remember. A person gets the
-// card alone.
+// Self is what an agent's ir is told of itself (GET internal/self): its card, the channels it is
+// in, and the contexts it had before it was cleared. A person gets the card alone.
 type Self struct {
 	Profile  `tstype:",extends"`
 	Channels []MeChannel `json:"channels,omitempty"`
 	Before   []MeBefore  `json:"before,omitempty"`
-	Memory   []Memory    `json:"memory,omitempty"`
 }
 
 // MeChannel is a channel the agent is a member of: when it last spoke there (ms; 0 never), the others
@@ -82,19 +89,6 @@ type MeBefore struct {
 	First   string `json:"first,omitempty"`
 }
 
-// Memory is something an agent chose to remember (POST internal/remember). Session, Channel,
-// Seq: where it is from: the session that wrote it, the channel it was working for and how far
-// that channel had come.
-type Memory struct {
-	ID      int64  `json:"id"`
-	Text    string `json:"text"`
-	Session string `json:"session,omitempty"`
-	Channel string `json:"channel,omitempty"`
-	Name    string `json:"name,omitempty"`
-	Seq     int64  `json:"seq,omitempty"`
-	At      int64  `json:"at"`
-}
-
 // Favorites are the channels the caller favoured (GET/PUT internal/favorites), in its order. Its
 // own alone; PUT gives the whole list.
 type Favorites struct {
@@ -114,16 +108,11 @@ type FavoritesPatch struct {
 // FavoritesNameMax is the longest name of the favorites, in characters.
 const FavoritesNameMax = 40
 
-// Remember is a memory to keep.
-type Remember struct {
-	Text string `json:"text"`
-}
-
-// Recall asks what the records say of Q (POST internal/recall): an agent's memory, then the
-// messages of the channels it is in, every kind of them (a person's words, an agent's as it
-// went and its last, an ask, an error); All: every channel it sees. The page's search asks
-// the same (All: every channel its login sees). The latest first, Limit of them (at most
-// RecallMax); Before: the next page, those before the last hit's Key.
+// Recall asks what the records say of Q (POST internal/recall): the messages of the channels an
+// agent is in, every kind of them (a person's words, an agent's as it went and its last, an ask,
+// an error); All: every channel it sees. The page's search asks the same (All: every channel its
+// login sees). The latest first, Limit of them (at most RecallMax); Before: the next page, those
+// before the last hit's Key.
 type Recall struct {
 	Q      string `json:"q"`
 	All    bool   `json:"all,omitempty"`
@@ -134,15 +123,14 @@ type Recall struct {
 // RecallMax is the most hits a recall gives at a time.
 const RecallMax = 50
 
-// RecallHit is one thing found: Kind "message" (Channel, Seq: read it whole with Get) or
-// "memory" (ID). Head: its words around the first found, "…" where cut. Key: a message's place
+// RecallHit is one message found: Kind "message" (Channel, Seq: read it whole with Get).
+// Head: its words around the first found, "…" where cut. Key: a message's place
 // among those found, newer higher (Recall.Before).
 type RecallHit struct {
 	Kind    string `json:"kind"`
 	Channel string `json:"channel,omitempty"`
 	Name    string `json:"name,omitempty"`
 	Seq     int64  `json:"seq,omitempty"`
-	ID      int64  `json:"id,omitempty"`
 	Who     string `json:"who,omitempty"`
 	At      int64  `json:"at"`
 	Head    string `json:"head"`
@@ -179,7 +167,6 @@ type Role struct {
 	Color     string `json:"color,omitempty"`
 	Persona   string `json:"persona,omitempty"`
 	Avatar    string `json:"avatar,omitempty"`
-	Memories  int    `json:"memories,omitempty"`
 	Used      int64  `json:"used,omitempty"`
 }
 
@@ -198,7 +185,7 @@ type HostPersona struct {
 	From        string `json:"from,omitempty"`
 }
 
-// NewRole keeps a role (存为角色): from Session (its agent, model, effort, preset, start key, card and memory as they
+// NewRole keeps a role (存为角色): from Session (its agent, model, effort, preset, start key and card as they
 // are now: copies; the session is none of the role's), else from the fields given (Name and
 // Agent at least). Over: the role (its ID or name) the session is kept as in place of what it
 // was (its name kept unless Name is given); "" a new one.

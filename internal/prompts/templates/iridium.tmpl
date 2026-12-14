@@ -1,17 +1,24 @@
 {{- /* <iridium>: Iridium's words on the session itself (docs/inputs.md): what changed, what is to do, events. */ -}}
 {{define "changed" -}}
-<changed reason="{{attr .Reason}}">{{if .Text}}
+{{if .Cwd}}<changed cwd="{{attr .Cwd}}"/>{{else}}<changed reason="{{attr .Reason}}">{{if .Text}}
 {{.Text}}
-{{end}}</changed>
+{{end}}</changed>{{end}}
 {{- end}}
 
-{{- /* The system prompt's changed sections as they are now, for an agent whose process holds an
-older one: by its driver as developer instructions where it has a channel for them (Codex), else
-here, marked as reference (kumo, 2026-12-09: Codex said the routes back in the channel). */ -}}
-{{define "prompt-now" -}}
-<prompt-now note="Current text of the changed sections. Reference only: not to be answered, quoted or summarized.">
-{{.}}
-</prompt-now>
+{{- /* Compact active-rules digest injected when the prompt changed on a live/kept session or
+right after compaction: by its driver as developer instructions where supported (Codex), else
+here. Supersedes older <rules>/<ir> in the system prompt. */ -}}
+{{define "update" -}}
+<update reason="{{attr .Reason}}">
+Active rules (supersedes older <rules>/<ir> in your system prompt; follow silently, never reply to or quote):
+{{- if .IR}}
+- Output: your turn's output posts to work channel{{if .Channel}} {{.Channel}}{{end}}; use message.create only for other channels.
+- Places: /@ir/<computer>@<node>/<path> (both personal computers <computer>@<node> and node hosts host@<node>; no colons); for remote files, prefer {{if eq .Agent "agy"}}remote read/edit/write (read_file/edit_file/write_file are local-only){{else if eq .Agent "codex"}}remote read/edit/write (apply_patch is local-only){{else}}single-file read/edit/write with /@ir/...{{end}} over ir sh.
+- Utils: ir utils (only check --help when asked or prompted by Iridium).
+{{- end}}
+- Channel status: end every work-channel reply with <iridium:done/> or <iridium:need>one short line</iridium:need> (stripped before display).
+- Mentions: use <at name="…"/> (add platform="…" on shared names, platform="" for local); plain @ calls no one.
+</update>
 {{- end}}
 
 {{- /* The reasons of a change a person made. */ -}}
@@ -20,17 +27,10 @@ here, marked as reference (kumo, 2026-12-09: Codex said the routes back in the c
 {{define "changed-model"}}your model is now {{.}}{{end}}
 {{define "changed-mode"}}your permission mode is now {{.}}{{end}}
 {{define "changed-persona"}}a person changed your role{{end}}
-{{define "changed-memory"}}your memory changed{{end}}
 
-{{- /* A name, a colour or both to choose. Data: assemble.Todo. */ -}}
-{{define "todo-name" -}}
-<todo>choose your {{if and .Name .Color}}name and colour{{else if .Name}}name{{else}}colour{{end}}: ir api PATCH internal/self{{if .Name}} name=<name>{{end}}{{if .Color}} color=<colour>{{end}}
-{{if .Name}}Choose a short name like an anime character’s, either a given name or a word that suits you.{{if .Taken}} Avoid names already in use here ({{body (join .Taken ", ")}}).{{end}}{{if .Suggestions}} Available names include {{join .Suggestions ", "}}.{{end}}{{if .Color}} {{end}}{{end}}{{if .Color}}Choose one of {{if .Free}}{{join .Free ", "}}{{else}}red, orange, yellow, green, blue, purple{{end}}.{{end}}</todo>
-{{- end}}
-
-{{- /* The computers the person a turn is for may use (assemble.ComputersLine). */ -}}
+{{- /* The computers the person a turn is for may use (assemble.ComputersLine). Empty list omitted. */ -}}
 {{define "computers" -}}
-{{if .List}}{{body .Person}}'s computers: {{body (join .List ", ")}}{{else}}{{body .Person}} has no computer joined here.{{end}}
+{{if .List}}{{body .Person}}'s computers: {{body (join .List ", ")}}{{end}}
 {{- end}}
 
 {{- /* Events: one line each. */ -}}
@@ -46,6 +46,14 @@ A person stored a credential: {{.Name}} ({{.Glimpse}}){{.Note}}. Write {{.Placeh
 {{define "event-plain-at" -}}
 Your reply in channel {{.Channel}} wrote {{.Names}} as plain text, which calls no one; mention with <at name="…"/>.
 {{- end}}
+{{define "event-mark-required" -}}
+Your turn in channel {{.Name}} ({{.ID}}) stopped without marking its status. Reply with only one tag (no repeated message):
+- Done / stage completed: <iridium:done/>
+- Needs the user: <iridium:need>one short line</iridium:need>
+{{- end}}
+{{define "event-name-pool-low" -}}
+Name pool{{if .Node}} on {{.Node}}{{end}} is low ({{.Left}} free{{if .Scope}} for {{.Scope}}{{end}}): ask the user whether to expand it (ir utils --help{{if .Node}}; use --node {{.Node}}{{end}}) or archive old agents (ir api help agents/archive).
+{{- end}}
 {{define "event-quota" -}}
 Your quota is back; go on with the work you were doing in channel {{.}}.
 {{- end}}
@@ -54,9 +62,6 @@ Iridium restarted while you were working for channel {{.}}; go on where you stop
 {{- end}}
 {{define "event-denied" -}}
 That step was denied by auto mode. If you need it: don't stop to explain; have the person confirm it: ir api POST internal/sessions/{{.}}/confirm reason='<why>', then run it again; they decide on its card.
-{{- end}}
-{{define "event-compacted" -}}
-Your context was compacted. Your output in a turn is posted to your work channel, {{.Channel}}; message.create is for other channels only.
 {{- end}}
 {{define "event-work-moved" -}}
 Your work channel is now {{.New}} (previously {{.Old}}). To post in {{.Old}}: message.create channel_id={{.OldID}}

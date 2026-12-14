@@ -14,6 +14,7 @@ import (
 	"github.com/kumoSleeping/iridium/internal/agent"
 	"github.com/kumoSleeping/iridium/internal/api"
 	"github.com/kumoSleeping/iridium/internal/ctx/assemble"
+
 	"github.com/kumoSleeping/iridium/internal/session"
 	"github.com/kumoSleeping/iridium/internal/version"
 )
@@ -55,7 +56,9 @@ var bg = context.Background()
 // made there over the connection it dialed (Attach). Its sessions' states carry App as their
 // Iridium: where they are, and not here.
 type Remote struct {
-	App string // that Iridium, as an app here
+	OnAccess func(api.LinkAccess)
+	Actor    func(context.Context) (string, bool)
+	App      string // that Iridium, as an app here
 	// Notify is told each notice of its sessions; OnState, each state of one ({key, value}, the
 	// value's Iridium made App); OnDraft, each piece of what one's agent writes. Set before Attach.
 	Notify  func(session.Notice)
@@ -204,6 +207,11 @@ func (r *Remote) Attach(ctx context.Context, c Conn) (err error) {
 			r.mu.Unlock()
 			if ch != nil {
 				ch <- m
+			}
+		case m.Access != nil:
+			var a api.LinkAccess
+			if r.OnAccess != nil && json.Unmarshal(m.Access, &a) == nil {
+				r.OnAccess(a)
 			}
 		case m.Notice != nil:
 			n := r.ours(*m.Notice)
@@ -461,6 +469,9 @@ func (r *Remote) call(ctx context.Context, method string, out []any, args ...any
 		defer cancel()
 	}
 	m := Msg{M: method}
+	if r.Actor != nil {
+		m.Who, m.Limited = r.Actor(ctx)
+	}
 	for _, a := range args {
 		b, err := json.Marshal(a)
 		if err != nil {
@@ -599,21 +610,14 @@ func (r *Remote) PatchAgent(ctx context.Context, id string, p AgentPatch) error 
 	return nil
 }
 
-// Card, Memories, Face, ForgetMemory: its agent's card there.
+// Card, Face: its agent's card there.
 func (r *Remote) Card(ctx context.Context, id string) (c AgentCard, err error) {
 	err = r.call(ctx, "Card", []any{&c}, id)
-	return
-}
-func (r *Remote) Memories(ctx context.Context, id string) (m []api.Memory, err error) {
-	err = r.call(ctx, "Memories", []any{&m}, id)
 	return
 }
 func (r *Remote) Face(ctx context.Context, id string) (img []byte, v string, err error) {
 	err = r.call(ctx, "Face", []any{&img, &v}, id)
 	return
-}
-func (r *Remote) ForgetMemory(ctx context.Context, id string, memory int64) error {
-	return r.call(ctx, "ForgetMemory", nil, id, memory)
 }
 
 // Archive: archived (on), kept so here (SetArchived), its last state what is said of it once
@@ -785,8 +789,9 @@ func (r *Remote) End(id string) (end int64, err error) {
 	return st.End, nil
 }
 
-func (r *Remote) Messages(id string, before, after int64) (p api.MessagePage, err error) {
-	err = r.call(bg, "Messages", []any{&p}, id, before, after)
+func (r *Remote) Messages(id string, before, after int64, view api.RecordView) (p api.MessagePage, err error) {
+	// Older peers ignore the view and return a page block.list can summarize.
+	err = r.call(bg, "Messages", []any{&p}, id, before, after, view)
 	return
 }
 func (r *Remote) Raw(id string, before, after int64) (p api.MessagePage, err error) {
@@ -846,6 +851,12 @@ func (r *Remote) Usage(ctx context.Context, id string, ask UsageAsk) (u api.Usag
 		r.UsageHere(&u)
 	}
 	return
+}
+
+// PeerSessions lists the agent sessions that Iridium runs and offers on this Link.
+func (r *Remote) PeerSessions(ctx context.Context) (out []api.Session, err error) {
+	err = r.call(ctx, "PeerSessions", []any{&out})
+	return out, err
 }
 
 // PeerUsage is the usage of this Iridium's own at that one (Peer.PeerUsage), made this one's to
@@ -956,6 +967,10 @@ func (r *Remote) Rules(ctx context.Context, id string) (l []api.AllowRule, err e
 }
 func (r *Remote) ClearRules(ctx context.Context, id string) error {
 	return r.call(ctx, "ClearRules", nil, id)
+}
+func (r *Remote) Injections(ctx context.Context, id string) (l []api.Injection, err error) {
+	err = r.call(ctx, "Injections", []any{&l}, id)
+	return
 }
 
 // Shell: its run named as this Iridium names it (farRun), so that what it writes is asked of

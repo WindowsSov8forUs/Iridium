@@ -11,12 +11,13 @@ import { api, queryClient } from "../api/client";
 import type { Block } from "../api/types.gen";
 import { firstScreen, fresh, mayPrefetch, Messages, nodeStateAhead, type Chat } from "../chats";
 import { isFar } from "../node";
+import type { Step } from "./fold";
 
 /** What a session was given (given.ts), asked as its record's last block given to it is:
  *  again as a message comes to it. */
 export const injectionsQ = (id: string, lastIn: string) => ({ queryKey: ["injections", id, lastIn], queryFn: () => api.injections(id), retry: false, staleTime: 10_000 });
-/** The id of the last block its agent was given (a message's input). */
-export const lastIn = (blocks: readonly Block[]) => blocks.findLast((b) => b.kind === "user")?.id ?? "";
+/** The id of the last block its agent was given (a user or Iridium system input). */
+export const lastIn = (blocks: readonly Block[]) => blocks.findLast((b) => b.kind === "user" || (b.kind === "system" && b.event === "iridium" && !!b.id))?.id ?? "";
 
 /** The records read for the window, the least lately opened going past KEPT: apart from the
  *  chats the pages keep (chats.ts chatOf), whose room a member's record read ahead does not
@@ -32,6 +33,64 @@ export function recordChat(id: string): Chat {
     kept.delete(k);
   }
   return it;
+}
+
+// A record window, a work line and the text key of a clipped step all
+// refer to the same block. Keep the node in id. Share requests and let the
+// query cache evict details instead of retaining all outputs on the page.
+const blockKey = (id: string, at: string) => ["record-block", id, at] as const;
+const cachedBlock = (id: string, at: string) => queryClient.getQueryData<Block>(blockKey(id, at)) ?? kept.get(id)?.log.blocks.find((b) => b.at === at && !b.length);
+export const heldBlock = (id: string, at: string) => queryClient.getQueryData<Block>(blockKey(id, at));
+export const wholeText = (b: Block) => (b.kind === "tool" ? b.input : b.text) ?? "";
+
+export function wholeBlock(id: string, at: string): Promise<Block> {
+  return queryClient.fetchQuery({
+    queryKey: blockKey(id, at),
+    staleTime: Infinity,
+    initialData: () => kept.get(id)?.log.blocks.find((b) => b.at === at && !b.length),
+    queryFn: () => api.block(id, at),
+  });
+}
+
+function mergeStep(step: Step, b: Block, r?: Block): Step {
+  const full: Step = { ...b, kind: step.kind, length: undefined };
+  const at = step.result?.at || b.result?.at;
+  if (at && r) {
+    full.result = { at, text: r.text ?? "", time: r.time, error: r.error, images: r.images };
+  }
+  if (full.result && !full.result.images?.length && step.result?.images?.length) {
+    full.result = { ...full.result, images: step.result.images };
+  }
+  return full;
+}
+
+/** Synchronous readStep when the block (and any detached/clipped result) is already in cache. */
+export function heldStep(id: string, step: Step, brief = false): Step | undefined {
+  const b = brief || step.length ? cachedBlock(id, step.at) : step;
+  if (!b || b.at !== step.at || b.kind !== step.kind) return undefined;
+  const at = step.result?.at || b.result?.at;
+  if (at && (b.result?.at !== at || b.result.length)) {
+    const r = cachedBlock(id, at);
+    if (!r || r.at !== at || r.kind !== "result") return undefined;
+    return mergeStep(step, b, r);
+  }
+  return mergeStep(step, b);
+}
+
+// Most results arrive on their tool. Only read one separately when it
+// was clipped or arrived on a later page, possibly after we cached its call.
+export async function readStep(id: string, step: Step, brief = false): Promise<Step> {
+  const ready = heldStep(id, step, brief);
+  if (ready) return ready;
+  const b = brief || step.length ? await wholeBlock(id, step.at) : step;
+  if (b.at !== step.at || b.kind !== step.kind) throw new Error("record changed");
+  const at = step.result?.at || b.result?.at;
+  if (at && (b.result?.at !== at || b.result.length)) {
+    const r = await wholeBlock(id, at);
+    if (r.at !== at || r.kind !== "result") throw new Error("record changed");
+    return mergeStep(step, b, r);
+  }
+  return mergeStep(step, b);
 }
 
 /** Session id's record and what it was given, fetched ahead: its newest page (none read in the
@@ -61,8 +120,19 @@ export function recordAhead(id: string): Promise<void> {
   return p;
 }
 
-/** How long a press waits for what is still coming before the window opens without it. */
-const WAIT = 1_000;
+/** How long a press waits for what is still coming before the window or card opens without it. */
+export const OPEN_WAIT = 1_000;
+
+/** Races work against OPEN_WAIT so popups and windows share one opening policy. */
+export function waitOpen<T>(work: Promise<T>): Promise<{ done: true; value: T } | { done: false }> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  return Promise.race([
+    work.then((value) => ({ done: true as const, value })),
+    new Promise<{ done: false }>((resolve) => {
+      timer = setTimeout(() => resolve({ done: false }), OPEN_WAIT);
+    }),
+  ]).finally(() => clearTimeout(timer));
+}
 
 /** The record open, or opening: the session, its name as the key's place calls it. */
 export type Shown = { id: string; name?: string };
@@ -75,7 +145,7 @@ const tell = () => heard.forEach((f) => f());
  *  place calls it (an agent's nick, a subagent's task). */
 export function showRecord(id: string, name?: string): void {
   const n = ++asked;
-  void Promise.race([recordAhead(id), new Promise((r) => setTimeout(r, WAIT))]).then(() => {
+  void waitOpen(recordAhead(id)).then(() => {
     if (n !== asked) return;
     shown = { id, ...(name ? { name } : {}) };
     tell();

@@ -1,35 +1,33 @@
-// The roles' page (roleboard.tsx; kumo, 2026-12-08: the role cards out of the settings, a large
-// page of their own): whether it is open, and what it shows: "" the cards, a role's id that role
-// whole to edit, "new:<agent>" a new one of that kind. Only this is in the page's first load (the
-// route reaches it: openSettings("roles")); the page's code comes once idle or as a key to it is
-// pointed at (roles.tsx rolesBoardAhead).
+// The unified Roles tab inside Settings (manage.tsx + roleboard.tsx): tracks what sub-view is
+// shown ("" the cards, a role's id to edit it, "new:<agent>" to create one) and routes every jump
+// point (⋯ menus, empty-channel hand cards, save-as-role toast) to Settings's "roles" tab.
 import { useSyncExternalStore } from "react";
+import { openSettings } from "./route";
 
-let open = false;
 let at = "";
 const subs = new Set<() => void>();
+const opens = new Set<() => void>();
 const tell = () => subs.forEach((f) => f());
 
-/** The page opened at a role (its id), a new one of a kind ("new:<agent>"), or the cards (none). */
+/** Open Settings directly on the Roles tab, at the cards (""), a role's id, or "new:<agent>". */
 export function openRoles(to = "") {
-  if (open && at === to) return;
-  open = true;
-  at = to;
-  tell();
+  if (at !== to) {
+    at = to;
+    tell();
+  }
+  opens.forEach((f) => f());
+  openSettings("roles");
 }
-export function closeRoles() {
-  if (!open) return;
-  open = false;
-  tell();
-}
-/** What the open page shows: "" the cards; a role's id; "new:<agent>". Kept as it shuts, so it
- *  does not change while it goes. */
+
+/** What the Roles tab shows: "" the cards; a role's id; "new:<agent>". */
 export function showRole(to: string) {
   if (at === to) return;
   at = to;
   tell();
 }
+
+/** Notifies an already-mounted SettingsWindow to switch its active tab to "roles". */
+export const onRolesOpen = (f: () => void) => (opens.add(f), () => void opens.delete(f));
 const sub = (f: () => void) => (subs.add(f), () => void subs.delete(f));
-export const useRolesOpen = () => useSyncExternalStore(sub, () => open);
 export const useRoleShown = () => useSyncExternalStore(sub, () => at);
 export const roleShown = () => at;

@@ -194,7 +194,7 @@ func TestMachineGrant(t *testing.T) {
 
 	// A file outside its folders: refused with the reason, a card for its folder.
 	var raw string
-	if code := l.do("agent-in:s1", "GET", "/v1/internal/files?path="+url.QueryEscape(atRef("box")+":"+other), nil, &raw); code != http.StatusForbidden || !strings.Contains(raw, "not under the folders") {
+	if code := l.do("agent-in:s1", "GET", "/v1/internal/files?path="+url.QueryEscape(atComputer("box", other)), nil, &raw); code != http.StatusForbidden || !strings.Contains(raw, "not under the folders") {
 		t.Fatalf("outside: %d %s", code, raw)
 	}
 	ns = grants()
@@ -219,7 +219,7 @@ func TestMachineGrant(t *testing.T) {
 	if !slices.Equal(c.Roots, []string{root, other}) {
 		t.Fatalf("roots %+v", c)
 	}
-	if code := l.do("agent-in:s1", "GET", "/v1/internal/files?path="+url.QueryEscape(atRef("box")+":"+other), nil, &raw); code != 200 {
+	if code := l.do("agent-in:s1", "GET", "/v1/internal/files?path="+url.QueryEscape(atComputer("box", other)), nil, &raw); code != 200 {
 		t.Fatalf("after: %d %s", code, raw)
 	}
 	n := len(b.asked)
@@ -280,7 +280,7 @@ func TestMachineGrantOwner(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	outside := "/v1/internal/files?path=" + url.QueryEscape(atRef("box")+":"+other)
+	outside := "/v1/internal/files?path=" + url.QueryEscape(atComputer("box", other))
 
 	// otae's box, a turn of another's (the socket's login, this machine's own ir as its person):
 	// refused here, its owner's alone (kumo #4790); no card.

@@ -51,6 +51,9 @@ func TestApprovalStep(t *testing.T) {
 	if a.Name != l.s.ch.Shown(id) || a.Name == "hi" || a.Name == "" {
 		t.Fatalf("named %q, its agent %q", a.Name, l.s.ch.Shown(id))
 	}
+	if a.Channel != ch || a.ChannelName != l.s.channelName(ch) || a.Summary != "npx is needed" {
+		t.Fatalf("channel/summary: ch=%q (%q) summary=%q", a.Channel, a.ChannelName, a.Summary)
+	}
 	if i := slices.IndexFunc(l.sessions("web"), func(ss api.Session) bool { return ss.ID == id }); i < 0 || l.sessions("web")[i].Title != a.Name {
 		t.Fatalf("its row: %d", i)
 	}
@@ -74,5 +77,32 @@ func TestApprovalStep(t *testing.T) {
 	l.want(200, "web", "GET", "/v1/internal/approvals", nil, &ap)
 	if len(ap.Pending) != 0 {
 		t.Fatalf("still listed: %+v", ap.Pending)
+	}
+}
+
+func TestApprovalSummary(t *testing.T) {
+	if got := approvalSummary(api.Ask{
+		Tool:        "Bash",
+		Description: "run tests",
+		Escalated:   &api.AskEscalated{Reason: "needs human review\nline 2"},
+		Input:       map[string]any{"command": "rm -rf /tmp/x"},
+	}); got != "needs human review" {
+		t.Fatalf("escalated priority: %q", got)
+	}
+	if got := approvalSummary(api.Ask{
+		Tool:        "Bash",
+		Description: "  install dep\nsecond line",
+		Input:       map[string]any{"command": "npm i"},
+	}); got != "install dep" {
+		t.Fatalf("description priority: %q", got)
+	}
+	if got := approvalSummary(api.Ask{
+		Tool:  "Bash",
+		Input: map[string]any{"command": "git status\ngit diff"},
+	}); got != "Bash: git status" {
+		t.Fatalf("tool+command: %q", got)
+	}
+	if got := approvalSummary(api.Ask{Tool: "Write"}); got != "Write" {
+		t.Fatalf("tool fallback: %q", got)
 	}
 }

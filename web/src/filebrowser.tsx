@@ -5,7 +5,7 @@ import { Dialog } from "@base-ui/react/dialog";
 import { Menu } from "@base-ui/react/menu";
 import { type UseQueryResult } from "@tanstack/react-query";
 import { useQuery } from "./api/query";
-import { ArrowLeft, ChevronRight, Copy, Download, ExternalLink, Eye, FileText, Folder, FolderOpen, Group, House, Link2, FolderPlus, LoaderCircle, Plus, RefreshCw, SquareTerminal } from "lucide-react";
+import { ArrowLeft, Check, ChevronRight, Copy, Download, ExternalLink, Eye, FileText, Folder, FolderOpen, Group, House, Link2, FolderPlus, LoaderCircle, Plus, RefreshCw, SquareTerminal } from "lucide-react";
 import { lazy, memo, Suspense, useCallback, useContext, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { FileBrowserHandle } from "./filebrowser-trigger";
 import { makeGroup } from "./guilds";
@@ -13,6 +13,7 @@ import { api, ApiError, queryClient } from "./api/client";
 import type { DirEntry, DirListing } from "./api/types.gen";
 import { nativeAt, placeMention } from "./chat/at";
 import { newChannelAt } from "./create";
+import type { BrowsePick } from "./places";
 import { openChat } from "./route";
 import { size } from "./chat/files";
 import { previewKind } from "./chat/preview-lib";
@@ -24,7 +25,7 @@ import { NodeGroupMark } from "./nodebadge";
 import { MenuItems, type MenuItem } from "./sidebar";
 import { errText, toast } from "./toast";
 import { mayShell, openShell, termAhead } from "./tty/open";
-import { cn, IconKey, Tip, useLongPress, useMenuAt, usePointAnchor, MenuPortal } from "./ui";
+import { cn, IconKey, PHONE, Tip, useLongPress, useMedia, useMenuAt, usePointAnchor, MenuPortal } from "./ui";
 import { useRowHeight, useViewport, virtualRows } from "./virtual";
 
 const preview = () => import("./chat/preview");
@@ -96,7 +97,7 @@ function NodePlace({ node }: { node: NodeInfo }) {
  *  no ..), opened to make a subfolder: its 新建文件夹 row open; workspace: the group a channel
  *  made by 在此新建 goes in; embedded: in a page (the home page's middle), not its window: its
  *  title and the keys that closed the window plain. */
-export default function FileBrowser({ machine: initialMachine, path: initialPath, within, workspace, embedded }: { machine: string; path: string; within?: string; workspace?: number; embedded?: boolean }) {
+export default function FileBrowser({ machine: initialMachine, path: initialPath, within, workspace, embedded, pick }: { machine: string; path: string; within?: string; workspace?: number; embedded?: boolean; pick?: BrowsePick }) {
   const Title = embedded ? "h2" : Dialog.Title;
   const Close = embedded ? "button" : Dialog.Close;
   const machines = useMachines(true);
@@ -119,7 +120,7 @@ export default function FileBrowser({ machine: initialMachine, path: initialPath
   const shell = !!app && mayShell(app, me);
   // Each Iridium linked here is a place too (docs/node.md "目标"): what it shares, read only,
   // marked by its node's badge; not connected, greyed, 已断开.
-  const nodes = (apps ?? []).filter((a) => a.type === NODE_TYPE).map((a) => nodeIn(a.id, apps));
+  const nodes = (apps ?? []).filter((a) => a.type === NODE_TYPE && (!a.linkGrant || a.linkGrant.bash)).map((a) => nodeIn(a.id, apps));
   const node = nodes.find((n) => n.id === machine);
   // At a node: a channel here, its agent from there added in the folder shown (addingAt).
   const nodeHere = !!node && !!folders.data?.path && folders.data.open && node.online;
@@ -184,13 +185,13 @@ export default function FileBrowser({ machine: initialMachine, path: initialPath
     setSelected(name);
   }, []);
   const copyChatLink = (path: string) => void copyText(placeMention({ machine, path }, machines));
-  // A folder made a group (guilds.ts makeGroup; kumo + Mio, 2026-12-08), here or at a computer
-  // (not at another Iridium: its groups are its own): the window shut, its row named in the list.
+  // A folder made a group (guilds.ts makeGroup; kumo + Mio, 2026-12-08), here only (not at
+  // another computer or another Iridium): the window shut, its row named in the list.
   const handle = useContext(FileBrowserHandle);
-  const group = (path: string) => void makeGroup({ machine: machine || undefined, path: nativeAt(computer, path) }).then((g) => g && handle?.close());
+  const group = (path: string) => void makeGroup({ path: nativeAt(computer, path) }).then((g) => g && handle?.close());
   // A folder's chat link names its machine too; an absolute path is plain, as that machine writes it.
   const copyActions = (path: string, directory: boolean): MenuItem[] => [
-    ...(directory && !node ? [{ icon: <Group size={15} />, label: t("group.make"), run: () => group(path) }] : []),
+    ...(directory && !node && !machine ? [{ icon: <Group size={15} />, label: t("group.make"), run: () => group(path) }] : []),
     ...(directory ? [{ icon: <Link2 size={15} />, label: t("browse.copyChatLink"), run: () => copyChatLink(path) }] : []),
     { icon: <Copy size={15} />, label: t("browse.copyAbsolutePath"), run: () => void copyText(nativeAt(computer, path)) },
   ];
@@ -205,28 +206,77 @@ export default function FileBrowser({ machine: initialMachine, path: initialPath
     }
   }, [previewOpen]);
 
+  const phone = useMedia(PHONE);
+  const folderTools = (
+    <>
+      <IconKey label={t("pick.newFolder")} disabled={!canCreate} onClick={() => setNaming((n) => (n === null ? "" : null))}><FolderPlus size={15} /></IconKey>
+      <IconKey label={t("top.reload")} onClick={() => void folders.refetch()}><RefreshCw size={15} /></IconKey>
+      <IconKey label={t("browse.copyChatLink")} disabled={!folders.data?.path} onClick={() => copyChatLink(dir)}><Link2 size={15} /></IconKey>
+    </>
+  );
+  const lockedTitle = within
+    ? t("new.subFolder")
+    : pick?.lockMachine
+      ? (pick.label ?? t("browse.chooseFolder"))
+      : null;
+  const pickDisabled = node ? !nodeHere : !folders.data?.path || !folders.data.open || (!!machine && !computer?.online);
   return (
     <>
-      <header className="flex h-12 shrink-0 items-center gap-2 border-b border-edge px-3 pointer-coarse:h-13">
+      <header className="flex h-12 shrink-0 items-center gap-1.5 border-b border-edge px-3 pr-12 pointer-coarse:h-13 pointer-coarse:pr-13">
         {file && <IconKey label={t("browse.toFolder")} className="@min-[620px]:hidden" onClick={() => setSelected(null)}><ArrowLeft size={17} /></IconKey>}
-        {/* Its name an icon, the one of the key that opens it (kumo, 2026-11-25); said to a reader. */}
-        <Title className="m-0 flex min-w-0 flex-1 items-center text-sm font-semibold">
-          {within ? t("new.subFolder") : <span className="sr-only">{t("browse.title")}</span>}
-        </Title>
-        {!within && <Choose
-          label={t("device.computer")}
-          options={computers}
-          value={machine}
-          onChange={(id) => visit("", id)}
-          className="pointer-coarse:h-10"
-        />}
+        {phone ? (
+          <>
+            {lockedTitle ? (
+              <Title className="m-0 flex min-w-0 flex-1 items-center gap-1.5 truncate text-sm font-semibold">
+                <span className="truncate">{lockedTitle}</span>
+                {pick?.lockMachine && (node?.name || computer?.name) && (
+                  <span className="min-w-0 truncate font-normal text-ink-3">{node?.name || computer?.name}</span>
+                )}
+              </Title>
+            ) : (
+              <>
+                <Title className="sr-only">{t("browse.title")}</Title>
+                <Choose
+                  label={t("device.computer")}
+                  options={computers}
+                  value={machine}
+                  onChange={(id) => visit("", id)}
+                  className="max-w-[50%] pointer-coarse:h-10"
+                />
+                <span className="flex-1" aria-hidden />
+              </>
+            )}
+            {!file && <div className="flex shrink-0 items-center gap-0.5">{folderTools}</div>}
+          </>
+        ) : (
+          <>
+            {/* Its name an icon, the one of the key that opens it (kumo, 2026-11-25); said to a reader. */}
+            <Title className="m-0 flex min-w-0 flex-1 items-center gap-1.5 text-sm font-semibold">
+              {lockedTitle ? (
+                <>
+                  <span className="truncate">{lockedTitle}</span>
+                  {pick?.lockMachine && (node?.name || computer?.name) && (
+                    <span className="min-w-0 truncate font-normal text-ink-3">{node?.name || computer?.name}</span>
+                  )}
+                </>
+              ) : (
+                <span className="sr-only">{t("browse.title")}</span>
+              )}
+            </Title>
+            {!lockedTitle && <Choose
+              label={t("device.computer")}
+              options={computers}
+              value={machine}
+              onChange={(id) => visit("", id)}
+              className="pointer-coarse:h-10"
+            />}
+          </>
+        )}
       </header>
       <div className={cn("shrink-0 items-center gap-1 border-b border-edge px-2 py-1", file ? "hidden @min-[620px]:flex" : "flex")}>
         <IconKey label={t("browse.start")} onClick={() => visit(root ?? "")}><House size={15} /></IconKey>
         <PathBar dir={dir} machine={machine} typed={typed} onType={setTyped} onVisit={visit} inside={inside} />
-        <IconKey label={t("pick.newFolder")} disabled={!canCreate} onClick={() => setNaming((n) => (n === null ? "" : null))}><FolderPlus size={15} /></IconKey>
-        <IconKey label={t("top.reload")} onClick={() => void folders.refetch()}><RefreshCw size={15} /></IconKey>
-        <IconKey label={t("browse.copyChatLink")} disabled={!folders.data?.path} onClick={() => copyChatLink(dir)}><Link2 size={15} /></IconKey>
+        {!phone && folderTools}
       </div>
       <div className="relative flex min-h-0 flex-1">
         {/* Pull the focus ring inside the pane so the dialog's overflow-hidden rounded edge does not clip it. */}
@@ -266,31 +316,45 @@ export default function FileBrowser({ machine: initialMachine, path: initialPath
             the terminal's window (tty/open.ts openShell, as the computer's 终端 + does). */}
         {!file && (
           <div className="absolute right-3 bottom-3 flex items-center gap-2">
-            {shell && (
-              <Tip label={t("tty.new")}>
+            {pick ? (
+              <Close
+                type="button"
+                disabled={pickDisabled}
+                onClick={() => void pick.onPick({ machine, path: nativeAt(computer, dir) })}
+                className="g-press flex h-9 items-center gap-1.5 rounded-full bg-ink pr-3.5 pl-2.5 text-sm font-medium text-on-ink shadow-lg disabled:opacity-40 pointer-coarse:h-11"
+              >
+                <Check size={16} />
+                {t("browse.chooseHere")}
+              </Close>
+            ) : (
+              <>
+                {shell && (
+                  <Tip label={t("tty.new")}>
+                    <Close
+                      type="button"
+                      aria-label={t("tty.new")}
+                      disabled={!folders.data?.path}
+                      onPointerEnter={termAhead}
+                      onFocus={termAhead}
+                      onPointerDown={termAhead}
+                      onClick={() => void openShell(machine, nativeAt(computer, dir))}
+                      className="g-press grid size-9 place-items-center rounded-full border border-edge bg-paper text-ink-2 shadow-lg hover:text-ink disabled:opacity-40 pointer-coarse:size-11"
+                    >
+                      <SquareTerminal size={16} />
+                    </Close>
+                  </Tip>
+                )}
                 <Close
                   type="button"
-                  aria-label={t("tty.new")}
-                  disabled={!folders.data?.path}
-                  onPointerEnter={termAhead}
-                  onFocus={termAhead}
-                  onPointerDown={termAhead}
-                  onClick={() => void openShell(machine, nativeAt(computer, dir))}
-                  className="g-press grid size-9 place-items-center rounded-full border border-edge bg-paper text-ink-2 shadow-lg hover:text-ink disabled:opacity-40 pointer-coarse:size-11"
+                  disabled={node ? !nodeHere : !canCreate || (!!machine && !computer?.online)}
+                  onClick={() => void (node ? newChannelAt("", undefined, undefined, { node: node.id, cwd: dir }) : newChannelAt(nativeAt(computer, dir), machine || undefined, workspace)).then((id) => id && openChat(id))}
+                  className="g-press flex h-9 items-center gap-1.5 rounded-full bg-ink pr-3.5 pl-2.5 text-sm font-medium text-on-ink shadow-lg disabled:opacity-40 pointer-coarse:h-11"
                 >
-                  <SquareTerminal size={16} />
+                  <Plus size={16} />
+                  {t("browse.newHere")}
                 </Close>
-              </Tip>
+              </>
             )}
-            <Close
-              type="button"
-              disabled={node ? !nodeHere : !canCreate || (!!machine && !computer?.online)}
-              onClick={() => void (node ? newChannelAt("", undefined, undefined, { node: node.id, cwd: dir }) : newChannelAt(nativeAt(computer, dir), machine || undefined, workspace)).then((id) => id && openChat(id))}
-              className="g-press flex h-9 items-center gap-1.5 rounded-full bg-ink pr-3.5 pl-2.5 text-sm font-medium text-on-ink shadow-lg disabled:opacity-40 pointer-coarse:h-11"
-            >
-              <Plus size={16} />
-              {t("browse.newHere")}
-            </Close>
           </div>
         )}
       </div>

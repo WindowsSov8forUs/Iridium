@@ -3,8 +3,8 @@
 // each was dragged to). The list reads them as it always did: the groups (Workspace[]), where the
 // rows were put (Places) and the folders' colours, each made once per state.
 import { useSyncExternalStore } from "react";
-import { api, ApiError } from "./api/client";
-import type { Color, FolderPatch, Guilds, Workspace } from "./api/types.gen";
+import { api, ApiError, queryClient, sat } from "./api/client";
+import type { Color, FolderPatch, Guilds, Workspace, NewGuild } from "./api/types.gen";
 import { t } from "./i18n";
 import { type Place } from "./places";
 import { getCarried, setCarried, useCarried } from "./store";
@@ -85,20 +85,39 @@ export function groupWhy(e: unknown): string {
   if (e instanceof ApiError) {
     const code = (e.body as { code?: unknown } | null | undefined)?.code;
     if (e.status === 422 || code === "no_such_path") return t("row.gone");
-    if (e.status === 409 || code === "offline") return t("group.offline");
+    if (code === "offline") return t("group.offline");
+    if (e.status === 409) return t("group.conflict");
     if (e.status === 403) return t("group.ownerOnly");
   }
   return errText(e);
 }
 
-/** The folder at p made a group (kumo + Mio, 2026-12-08): in the list at once, its row then named
- *  in place (useFresh), its name the folder's at first; refused, said why. The group, or null. */
+/** Publish the changed group without dropping folder marks or a concurrent stream update. */
+function showGroup(g: Workspace) {
+  madeByHand.add(g.id);
+  const was = getCarried<Guilds>("guilds") ?? { ...NO_GUILDS, guilds: queryClient.getQueryData<Workspace[]>(["workspaces"]) ?? [] };
+  const guilds = was.guilds.some((x) => x.id === g.id)
+    ? was.guilds.map((x) => x.id === g.id ? g : x)
+    : [...was.guilds, g];
+  setCarried("guilds", { ...was, guilds });
+}
+
+export async function createGroup(request: NewGuild) {
+  const g = await api.newGuild(request);
+  showGroup(g);
+  return g;
+}
+
+/** Path normalization and versioned avatar URLs belong to the server. */
+export async function refreshGroup(id: number) {
+  const g = await sat<{ _data: Workspace }>("guild.get", { guild_id: String(id) });
+  showGroup(g._data);
+}
+
+/** A group made from the file browser takes the folder name, selected for editing. */
 export async function makeGroup(p: Place): Promise<Workspace | null> {
   try {
-    const g = await api.newGuild({ path: await api.place(p.machine, p.path) });
-    madeByHand.add(g.id);
-    const was = getCarried<Guilds>("guilds") ?? NO_GUILDS;
-    if (!was.guilds.some((x) => x.id === g.id)) setCarried("guilds", { ...was, guilds: [...was.guilds, g] });
+    const g = await createGroup({ path: await api.place(p.machine, p.path) });
     tellFresh(g.id);
     return g;
   } catch (e) {

@@ -16,6 +16,7 @@ import { LonePicture, spaceShuts, useGallery } from "./gallery";
 import { HTMLPreview } from "./html-preview";
 import { wantDiagrams } from "./diagram";
 import { ahead } from "../prefetch";
+import { knownPicDims, rememberPicDims } from "./picdims";
 import { previewKind, type PreviewKind } from "./preview-lib";
 
 const PreviewBody = lazy(() => import("./preview"));
@@ -102,14 +103,37 @@ export const previews = new Map<string, string>();
 
 /** An image that fades in once it has loaded (at once if it already has), over under if given.
  *  style: its aspect ratio, when known, so its place is kept before it loads. */
-function Shown({ src, under, alt, className, style, onReady, onError }: { src: string; under?: string; alt: string; className: string; style?: CSSProperties; onReady?: () => void; onError?: () => void }) {
+function Shown({ src, under, alt, width, height, className, style, onReady, onDims, onError }: { src: string; under?: string; alt: string; width?: number; height?: number; className: string; style?: CSSProperties; onReady?: () => void; onDims?: (w: number, h: number) => void; onError?: () => void }) {
   const [ready, setOne] = useState(false);
   const setReady = useCallback((v: boolean) => (setOne(v), v && onReady?.()), [onReady]);
-  const done = useCallback((el: HTMLImageElement | null) => void (el?.complete && el.naturalWidth && setReady(true)), [setReady]);
+  const note = useCallback(
+    (el: HTMLImageElement | null) => {
+      if (el?.complete && el.naturalWidth && el.naturalHeight) {
+        onDims?.(el.naturalWidth, el.naturalHeight);
+        setReady(true);
+      }
+    },
+    [onDims, setReady],
+  );
   return (
     <>
       {under && <img src={under} alt="" aria-hidden className={cn(className, "absolute inset-0 size-full")} />}
-      <img ref={done} src={src} alt={alt} decoding="async" onLoad={() => setReady(true)} onError={onError} style={style} className={cn(className, "relative transition-opacity duration-(--dur-2) ease-(--ease-out)", ready ? "opacity-100" : "opacity-0")} />
+      <img
+        ref={note}
+        src={src}
+        alt={alt}
+        width={width}
+        height={height}
+        decoding="async"
+        onLoad={(e) => {
+          const el = e.currentTarget;
+          if (el.naturalWidth && el.naturalHeight) onDims?.(el.naturalWidth, el.naturalHeight);
+          setReady(true);
+        }}
+        onError={onError}
+        style={style}
+        className={cn(className, "relative transition-opacity duration-(--dur-2) ease-(--ease-out)", ready ? "opacity-100" : "opacity-0")}
+      />
     </>
   );
 }
@@ -136,16 +160,26 @@ export function pictureBox(w?: number, h?: number, maxW = 340, maxH = 420, minW 
  *  w, h: its size as the server read it: its place is kept as it loads, the conversation does not
  *  move (a chat opened the first time, its pictures not yet in the cache). */
 export function Picture({ src, full, name, under, w, h }: { src: string; full: string; name: string; under?: string; w?: number; h?: number }) {
-  const box = pictureBox(w, h);
-  const style: CSSProperties | undefined = box ? { width: box.w, aspectRatio: `${box.w} / ${box.h}` } : undefined;
+  const [measured, setMeasured] = useState<{ w: number; h: number } | undefined>(() => (w && h ? undefined : knownPicDims(src)));
+  const dims = w && h ? { w, h } : measured;
+  const box = pictureBox(dims?.w, dims?.h);
+  const boxStyle: CSSProperties | undefined = box ? { width: box.w, aspectRatio: `${box.w} / ${box.h}` } : undefined;
   const pos = box?.crop === "top" ? "object-top" : "object-center";
+  const onDims = useCallback(
+    (nw: number, nh: number) => {
+      if (w && h) return;
+      rememberPicDims(src, nw, nh);
+      setMeasured((prev) => (prev && prev.w === nw && prev.h === nh ? prev : { w: nw, h: nh }));
+    },
+    [src, w, h],
+  );
   // Not there (gone, or its reference no longer known): said so, not an empty box its size.
   const [lost, onLost, again] = useLost(src);
   if (lost) return <Missing name={name} why={lost} />;
   return (
     <Zoom full={full} name={name}>
-      <button type="button" aria-label={`${name} · ${t("msg.openImage")}`} style={box ? { width: box.w } : undefined} className={cn("g-press relative block max-w-full overflow-hidden rounded-lg shadow-[0_0_0_0.5px_var(--edge)]", !box && "w-fit")}>
-        <Shown key={again} src={src} under={under} alt={name} style={style} onError={onLost} className={cn("block max-w-full object-cover", pos, box ? "w-full" : "max-h-105 max-w-85 min-h-14 min-w-20 h-auto w-auto")} />
+      <button type="button" aria-label={`${name} · ${t("msg.openImage")}`} style={boxStyle} className={cn("g-press relative block max-w-full overflow-hidden rounded-lg shadow-[0_0_0_0.5px_var(--edge)]", !box && "w-fit")}>
+        <Shown key={again} src={src} under={under} alt={name} width={box?.w} height={box?.h} onDims={onDims} onError={onLost} className={cn("block max-w-full object-cover", pos, box ? "size-full" : "max-h-105 max-w-85 min-h-14 min-w-20 h-auto w-auto")} />
       </button>
     </Zoom>
   );
@@ -190,7 +224,7 @@ export function Preview({ kind, name, view, href, className, label, tip, childre
         </Dialog.Trigger>,
       )}
       <FileWindow size="fit" onKeyDown={spaceShuts(() => setOpen(false))}>
-        <div className="flex h-12 shrink-0 items-center gap-2 border-b border-edge pr-2 pl-4">
+        <div className="flex h-12 shrink-0 items-center gap-2 border-b border-edge pr-12 pl-4 pointer-coarse:h-13 pointer-coarse:pr-13">
           <Dialog.Title className="min-w-0 flex-1 truncate text-sm font-medium">{name}</Dialog.Title>
           <Tip label={t("msg.download")}>
             <a href={href} download={name} aria-label={t("msg.download")} className="g-press grid size-8 place-items-center rounded-full text-ink-2 hover:g-picked hover:text-ink">
@@ -198,7 +232,7 @@ export function Preview({ kind, name, view, href, className, label, tip, childre
             </a>
           </Tip>
         </div>
-        <div className="min-h-0 flex-1 overflow-auto overscroll-contain">
+        <div className="no-bar min-h-0 flex-1 overflow-auto overscroll-contain">
           <Suspense
             fallback={
               <div className="grid min-h-40 place-items-center text-ink-3">

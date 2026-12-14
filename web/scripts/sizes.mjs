@@ -2,18 +2,20 @@
 // (loaded only when opened, its libraries apart from the first screen's) and the math renderer's (loaded only for
 // math), as text, with no mark to be past (kumo, 2026-11-23). It fails only when a part loaded later is in the
 // first screen after all, or is missing from the list fetched ahead once idle.
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
-import { gzipSync } from "node:zlib";
+import { brotliDecompressSync, gzipSync } from "node:zlib";
 
 const out = join(import.meta.dirname, "../../internal/webui/dist");
 const manifest = JSON.parse(readFileSync(join(out, ".vite/manifest.json"), "utf8"));
 const html = readFileSync(join(out, "index.html"), "utf8");
 const later = /<meta name="later" content="([^"]*)"/.exec(html)[1].split(" ");
 
-const gz = (f) => gzipSync(readFileSync(join(out, f)), { level: 9 }).length;
+const has = (f) => existsSync(join(out, f)) || existsSync(join(out, `${f}.br`));
+const read = (f) => (existsSync(join(out, f)) ? readFileSync(join(out, f)) : brotliDecompressSync(readFileSync(join(out, `${f}.br`))));
+const gz = (f) => gzipSync(read(f), { level: 9 }).length;
 const kb = (fs) => [...fs].reduce((n, f) => n + gz(f), 0) / 1024;
-const text = (fs) => [...fs].map((f) => readFileSync(join(out, f), "utf8")).join("\n");
+const text = (fs) => [...fs].map((f) => read(f).toString("utf8")).join("\n");
 /** A chunk's files with all it imports statically, and their styles. */
 function files(key, into = new Set()) {
   const c = manifest[key];
@@ -30,7 +32,7 @@ const want = (ok, what) => ok || wrong.push(what);
 const first = files("index.html");
 const chat = files("src/chat/chat.tsx");
 const firstJs = text(first);
-say("first screen", kb(first) + ["index.html", "favicon.svg", "theme.js"].filter((f) => existsSync(join(out, f))).reduce((n, f) => n + gz(f), 0) / 1024);
+say("first screen", kb(first) + ["index.html", "favicon.svg", "theme.js"].filter(has).reduce((n, f) => n + gz(f), 0) / 1024);
 want(!firstJs.includes("data-streamdown"), "the chat's Markdown is in the first screen");
 want(!firstJs.includes('unique "key" prop'), "React's development build");
 
@@ -48,6 +50,9 @@ if (face) say("math face", statSync(join(out, "assets", face)).size / 1024, "wof
 
 const diagrams = Object.values(manifest).filter((c) => c.file.startsWith("assets/lib-diagram"));
 for (const { file } of diagrams) want(!first.has(file) && !chat.has(file) && !html.includes(file), `${file} (diagrams) loaded before a diagram`);
+
+// Build manifest is only for this check; never embed it into the Go binary via all:dist.
+rmSync(join(out, ".vite"), { recursive: true, force: true });
 
 if (wrong.length) {
   console.error("web/scripts/sizes.mjs:\n  " + wrong.join("\n  "));

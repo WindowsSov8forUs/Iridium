@@ -155,10 +155,7 @@ func (m *Manager) AttachPeer(app, dialer string, c net.Conn, client bool) error 
 
 // PeerUp: a connection with Iridium app here is up.
 func (m *Manager) PeerUp(app string) bool {
-	m.peers.mu.Lock()
-	defer m.peers.mu.Unlock()
-	pc := m.peers.conns[app]
-	return pc != nil && !pc.s.IsClosed()
+	return m.PeerGone(app) != nil
 }
 
 // Peers tells f each connection up: the other Iridium (its app here), and the node that dialed it.
@@ -197,7 +194,7 @@ func (m *Manager) drivePeer(ctx context.Context, id string) {
 		if !ok || l.URL == "" {
 			return // none to dial: it dials in
 		}
-		if gone := m.peerGone(l.App); gone != nil {
+		if gone := m.PeerGone(l.App); gone != nil {
 			select {
 			case <-ctx.Done():
 			case <-gone:
@@ -245,8 +242,11 @@ func (m *Manager) drivePeer(ctx context.Context, id string) {
 	}
 }
 
-// peerGone is closed as the connection with Iridium app up now ends; nil: none up.
-func (m *Manager) peerGone(app string) <-chan struct{} {
+// PeerGone is closed as the connection with Iridium app up now ends; nil: none up.
+func (m *Manager) PeerGone(app string) <-chan struct{} {
+	if m == nil {
+		return nil
+	}
 	m.peers.mu.Lock()
 	defer m.peers.mu.Unlock()
 	if pc := m.peers.conns[app]; pc != nil && !pc.s.IsClosed() {

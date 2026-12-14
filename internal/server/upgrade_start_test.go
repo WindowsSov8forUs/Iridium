@@ -110,6 +110,38 @@ func TestUpgradeLinkSessions(t *testing.T) {
 	}
 }
 
+// A node already upgraded to 0.2.126 must repair its bindings even though NodeIDs is done.
+func TestUpgradeGitHubReseal(t *testing.T) {
+	t.Parallel()
+	state := t.TempDir()
+	st, err := store.Open(filepath.Join(state, "iridium.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	if err := st.Keep(upgrade.Prefix+"0.2.126-node-ids", "done"); err != nil {
+		t.Fatal(err)
+	}
+	const login, token = "account", "test-token"
+	member := st.Node() + "/" + login
+	if err := st.PutGitHub(store.GitHub{Member: login, Login: "octocat"}, token); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.Keep("github:"+member, st.Kept("github:"+login)); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.DeleteGitHub(login); err != nil {
+		t.Fatal(err)
+	}
+	BeforeLoad(config.Config{StateDir: state, UnitPrefix: "iridium-test-"}, st, &stops{}, t.Logf)
+	if _, got, ok, err := st.GitHubToken(member); err != nil || !ok || got != token {
+		t.Fatalf("binding after startup: found %t, token matches %t, error %v", ok, got == token, err)
+	}
+	if st.Kept(upgrade.Prefix+"0.2.127-github-reseal") == "" {
+		t.Error("GitHub reseal not marked done")
+	}
+}
+
 // 0.2.121-quota-machines: the quota an earlier Iridium kept of another computer's login is
 // dropped from quota.json before the sessions load; this computer's stays.
 func TestUpgradeQuotaMachines(t *testing.T) {

@@ -9,7 +9,25 @@ import (
 
 	"github.com/kumoSleeping/iridium/internal/api"
 	"github.com/kumoSleeping/iridium/internal/harness"
+	"github.com/kumoSleeping/iridium/internal/transcript"
 )
+
+// restoreAskShadow returns a copy of a with passthrough shadow paths restored to readable remote
+// places for display, cards and allow-rule matching, without mutating the driver's own input map.
+func restoreAskShadow(a api.Ask) api.Ask {
+	if a.Input != nil {
+		if nv, changed := transcript.RestoreShadowValue(a.Input); changed {
+			a.Input = nv
+		}
+	}
+	if a.Description != "" {
+		a.Description = transcript.RestoreShadowText(a.Description)
+	}
+	if a.Pattern != "" {
+		a.Pattern = transcript.RestoreShadowText(a.Pattern)
+	}
+	return a
+}
 
 // Cards: an ask as the web's confirmation panel and plugins show it (plan "确认面板", "插件"). One
 // model for both: a title, a few lines of summary, options with ids.
@@ -30,6 +48,7 @@ func AskCardID(session, request string) string { return "ask:" + session + ":" +
 // CardOf is ask's card. A question's options are "<question>.<option>" by index, grouped by
 // question.
 func CardOf(session string, a api.Ask) *api.Card {
+	a = restoreAskShadow(a)
 	c := &api.Card{ID: AskCardID(session, a.RequestID), Kind: a.Kind, Session: session, Title: a.Tool, Summary: []string{}}
 	in, _ := a.Input.(map[string]any)
 	switch a.Kind {

@@ -1,7 +1,6 @@
 package session
 
 import (
-	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -163,7 +162,11 @@ func (m *Manager) RunLine(ctx context.Context, machine, with, line, cwd string) 
 	if with == cmdline.PS && p.mc != nil && p.mc.Has(wire.CapRun) && !p.mc.Has(wire.CapRunPS) {
 		return nil, ErrNoPS
 	}
-	cwd = cmp.Or(cwd, p.home)
+	sep := "/"
+	if p.os == "windows" {
+		sep = `\`
+	}
+	cwd = remote.Native(sep, p.home, cwd)
 	if p.mc != nil && p.mc.Has(wire.CapRun) {
 		r, err := p.mc.Run(ctx, with, line, cwd, nil)
 		if err != nil {

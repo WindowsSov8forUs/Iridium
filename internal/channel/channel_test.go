@@ -36,7 +36,7 @@ func (r *records) State(id string) (*api.SessionState, error) {
 	return &api.SessionState{Session: api.Session{ID: id, Agent: api.AgentClaude}, Model: "Opus 5.5"}, nil
 }
 
-func (r *records) Messages(id string, before, after int64) (api.MessagePage, error) {
+func (r *records) Messages(id string, before, after int64, view api.RecordView) (api.MessagePage, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	bs := r.blocks[id]
@@ -62,6 +62,36 @@ func rig(t *testing.T) (*Service, *records, *store.Store) {
 	r := &records{blocks: map[string][]api.Block{}}
 	s := New(st, r, t.Logf)
 	return s, r, st
+}
+
+// Building a channel preview must work even when the peer cannot answer
+// session requests, including before its first snapshot arrives.
+type noSessionReads struct {
+	Sessions
+	t *testing.T
+}
+
+func (r noSessionReads) State(id string) (*api.SessionState, error) {
+	r.t.Errorf("unexpected live session lookup for %s", id)
+	return nil, errors.New("peer unavailable")
+}
+
+func TestRemoteAgentNames(t *testing.T) {
+	t.Parallel()
+	s := New(nil, noSessionReads{t: t}, t.Logf)
+	var snapshot *api.SessionState
+	s.Far = func(string) (*api.SessionState, bool) { return snapshot, true }
+	if got := s.Shown("remote"); got != "agent" {
+		t.Fatalf("before the first snapshot: %q", got)
+	}
+	snapshot = &api.SessionState{Session: api.Session{ID: "remote", Agent: api.AgentClaude}, Model: "Opus 5.5"}
+	if got := s.Shown("remote"); got != "Opus 5.5" {
+		t.Fatalf("unnamed agent: %q", got)
+	}
+	snapshot.AgentName = "Ren"
+	if got := s.Shown("remote"); got != "Ren" {
+		t.Fatalf("named agent: %q", got)
+	}
 }
 
 func texts(ms []Message) string {
@@ -346,7 +376,7 @@ func TestSubscriptions(t *testing.T) {
 	if _, _, err := s.Say(Message{ChannelMessage: store.ChannelMessage{Channel: "room", Author: "web", Kind: KindUser, Text: "hi"}}); err != nil || s.End("room") != 1 {
 		t.Errorf("say: %v", err)
 	}
-	if err := s.Rename("a", "A", ""); !errors.Is(err, ErrChannel) {
+	if err := s.Update("a", new("A"), "", nil); !errors.Is(err, ErrChannel) {
 		t.Errorf("renaming a session: %v", err)
 	}
 	if err := s.Remove("room"); err != nil || fmt.Sprint(s.Of("a")) != "[x y]" {

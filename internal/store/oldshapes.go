@@ -15,16 +15,6 @@ func (s *Store) SecretScopesAll() (int64, error) {
 	return res.RowsAffected()
 }
 
-// MemoriesOwnChannel takes the channel out of each memory that names its own session's (a
-// session was its own channel before 2026-12-06): a memory from no channel; how many it changed.
-func (s *Store) MemoriesOwnChannel() (int64, error) {
-	res, err := s.db.Exec(`UPDATE memories SET channel = '', seq = 0 WHERE channel != '' AND owner = 'c:' || channel`)
-	if err != nil {
-		return 0, err
-	}
-	return res.RowsAffected()
-}
-
 // ScriptMakersSystem makes a script's maker or last changer "iridium" (Iridium's own id before
 // 0.2.115) "system" (api.SystemID); how many scripts it changed.
 func (s *Store) ScriptMakersSystem() (int64, error) {
@@ -35,4 +25,10 @@ func (s *Store) ScriptMakersSystem() (int64, error) {
 		return 0, err
 	}
 	return res.RowsAffected()
+}
+
+// DropMemories removes the retired memories table and all historical rows once during upgrade.
+func (s *Store) DropMemories() error {
+	_, err := s.db.Exec(`DROP TABLE IF EXISTS memories`)
+	return err
 }

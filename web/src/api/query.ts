@@ -7,11 +7,12 @@
 // (web/scripts/motion/pop.mjs); each one into window.__late. A query on what is picked or typed
 // inside the popup says so with meta.inside, and its place in the popup is kept by design.
 // Nothing else imports useQuery from TanStack (web/test/popdata.test.ts).
-import { useQuery as useQueryOf, useQueryClient, skipToken, type QueryClient, type QueryKey } from "@tanstack/react-query";
-import { createContext, use, useState } from "react";
+import { useQueries as useQueriesOf, useQuery as useQueryOf, useQueryClient, skipToken, type QueryClient, type QueryKey } from "@tanstack/react-query";
+import { use, useState } from "react";
+import { InPopup } from "./inpopup";
 
 /** Set by the shared popup surfaces (ui.tsx) round what is in them. */
-export const InPopup = createContext(false);
+export { InPopup };
 
 export type Asked = { queryKey: QueryKey; queryFn?: unknown; enabled?: unknown; initialData?: unknown; placeholderData?: unknown; meta?: Record<string, unknown> };
 const late = (globalThis as { __late?: string[] }).__late ?? [];
@@ -48,3 +49,8 @@ export const useQuery = ((options: Asked, client?: QueryClient) => {
   useLook(() => [options], client);
   return useQueryOf(options as never, client);
 }) as typeof useQueryOf;
+
+export const useQueries = ((options: { queries: readonly Asked[] }, client?: QueryClient) => {
+  useLook(() => [...options.queries], client);
+  return useQueriesOf(options as never, client);
+}) as typeof useQueriesOf;

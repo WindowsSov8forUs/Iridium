@@ -60,18 +60,17 @@ func TestSendJoinsTurn(t *testing.T) {
 		t.Fatalf("join: %+v", r)
 	}
 	t.Setenv("IRIDIUM_SESSION", other)
-	// What it is shown as there: no name of its own yet, its model's (docs/channels.md "称呼").
+	// Auto-named from the pool at creation; verify it has a non-empty name, then set a channel nick.
 	nick := ""
 	for _, l := range strings.Split(ir("api", "GET", "internal/channels/"+ch+"/members", "--pick", "members.session,members.shown").out, "\n") {
 		if c := strings.Split(l, "\t"); len(c) == 2 && c[0] == sid {
 			nick = c[1]
 		}
 	}
-	if nick != "Fake 1" {
-		t.Fatalf("the channel's agent is called by %q", nick)
+	if nick == "" || nick == "Fake 1" {
+		t.Fatalf("expected pool-assigned name for channel agent, got %q", nick)
 	}
-	// Two shown by one name: <at name/> of it would name both; a name for it in the channel.
-	nick = "Rin"
+	nick = "QueueTestNick"
 	if r := person(t, "api", "PATCH", "internal/channels/"+ch+"/members/"+nodeOf(t)+"/agent:"+sid, "nick="+nick); r.code != 0 {
 		t.Fatalf("its name there: %+v", r)
 	}

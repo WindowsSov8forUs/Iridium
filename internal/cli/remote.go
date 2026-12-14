@@ -28,11 +28,12 @@ type At struct {
 // (kumo, 2026-12-03: the same routes, short). Not run (secrets) nor the admin: a person on a
 // panel, or ir on that machine, does those.
 var remoteCommands = map[string]bool{
-	"api": true,
-	"sh":  true,
-	"cmd": true,
-	"ps":  true,
-	"cp":  true,
+	"api":   true,
+	"utils": true,
+	"sh":    true,
+	"cmd":   true,
+	"ps":    true,
+	"cp":    true,
 }
 
 // RunAt runs ir with args for a session at another machine, through hc (the daemon's own API,

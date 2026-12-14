@@ -65,6 +65,11 @@ const S = {
   deviceAllowed: ['已添加', 'Added'],
   appDenied: ['已拒绝', 'Denied'],
   appExpired: ['请求无效或已过期', 'This request is invalid or expired'],
+  passkey: ['通行密钥', 'Passkey'],
+  bindKey: ['绑定通行密钥', 'Bind passkey'],
+  boundKey: ['已绑定通行密钥', 'Passkey bound'],
+  bindExists: ['这台设备已绑定通行密钥', 'A passkey is already bound on this device'],
+  bindFailed: ['绑定失败', 'Failed to bind passkey'],
 };
 const t = (k) => (S[k] || [k, k])[ZH ? 0 : 1];
 
@@ -89,7 +94,7 @@ function bufToB64u(buf) {
 
 function nextUrl() {
   const n = new URLSearchParams(location.search).get('next') || '/';
-  const ok = n.startsWith('/') && !n.startsWith('//') && !/[\\\x00-\x1f\x7f]/.test(n) && !/^\/_ir(\/|\?|$)/.test(n) ? n : '/';
+  const ok = n.startsWith('/') && !n.startsWith('//') && !/[\\\x00-\x1f\x7f]/.test(n) && (!/^\/_ir(\/|\?|$)/.test(n) || /^\/_ir\/link\?code=[a-f0-9]{32}$/.test(n)) ? n : '/';
   // The page's own place (#/s/…) is not sent to the server: a redirect here keeps it in the hash.
   return location.pathname === '/_ir/login' && location.hash && !ok.includes('#') ? ok + location.hash : ok;
 }
@@ -254,7 +259,10 @@ function encodeCredential(c) {
 const decodeIds = (list) => (list || []).map((c) => ({ ...c, id: b64uToBuf(c.id) }));
 
 function view(name) {
-  for (const v of ['wait', 'login', 'renew', 'join', 'app', 'code', 'bad', 'done']) $('v-' + v).hidden = v !== name;
+  for (const v of ['wait', 'login', 'renew', 'join', 'app', 'code', 'bind', 'bad', 'done']) {
+    const el = $('v-' + v);
+    if (el) el.hidden = v !== name;
+  }
   status('');
 }
 
@@ -364,13 +372,55 @@ async function join(add) {
   if (v.status === 200) {
     await keyNamed(k, v.data.device);
     try { sessionStorage.removeItem(TOKEN_KEY); sessionStorage.removeItem(APP_KEY); sessionStorage.removeItem(IN_APP_KEY); } catch { /* ignore */ }
-    // The web app's welcome (web/src/welcome.tsx) on this device next: a passkey, GitHub, the app.
-    if (!(appId && !appJoin)) try { localStorage.setItem('ir-welcome', '1'); } catch { /* ignore */ }
     location.replace(appId && !appJoin ? '/_ir/app?id=' + encodeURIComponent(appId) : '/');
   } else if (v.status === 403 && v.data.code === 'app_expired') status(t('appExpired'), true);
   else if (v.status === 403) badLink();
   else if (v.status === 409 && v.data.nameError) nameNote(v.data.nameError);
   else status(requestError(v), true);
+}
+
+async function initBind() {
+  const key = location.hash.slice(1);
+  history.replaceState(null, '', location.pathname + location.search);
+  if (!key) return view('bad');
+  view('bind');
+  const btn = $('bind-key');
+  btn.disabled = true;
+  if (!window.PublicKeyCredential) return status(t('noSupport'), true);
+  const r = await api('/_ir/api/bind/options', { token: key });
+  if (r.status !== 200) return view('bad');
+  const o = r.data.options;
+  const publicKey = typeof PublicKeyCredential.parseCreationOptionsFromJSON === 'function'
+    ? PublicKeyCredential.parseCreationOptionsFromJSON(o)
+    : { ...o, challenge: b64uToBuf(o.challenge), user: { ...o.user, id: b64uToBuf(o.user.id) }, excludeCredentials: decodeIds(o.excludeCredentials) };
+  btn.disabled = false;
+  btn.onclick = () => busy(btn, async () => {
+    let cred;
+    try {
+      cred = await navigator.credentials.create({ publicKey });
+    } catch (e) {
+      const message = {
+        NotAllowedError: 'cancelled', AbortError: 'cancelled',
+        InvalidStateError: 'bindExists', NotSupportedError: 'noSupport',
+      }[e?.name] || 'bindFailed';
+      return status(t(message), true);
+    }
+    if (!cred) return status(t('cancelled'), true);
+    const att = cred.response;
+    const response = typeof cred.toJSON === 'function' ? cred.toJSON() : {
+      id: cred.id, rawId: bufToB64u(cred.rawId), type: cred.type,
+      clientExtensionResults: cred.getClientExtensionResults(),
+      response: { attestationObject: bufToB64u(att.attestationObject), clientDataJSON: bufToB64u(att.clientDataJSON), transports: att.getTransports?.() || [] },
+    };
+    const v = await api('/_ir/api/bind/verify', { flow: r.data.flow, response });
+    if (v.status !== 200) {
+      view('bad');
+      document.querySelector('#v-bad .note').textContent = t(v.status === 403 ? 'badLink' : 'bindFailed');
+      return;
+    }
+    view('done');
+    document.querySelector('#v-done .done-title').textContent = t('boundKey');
+  });
 }
 
 async function initJoin() {
@@ -804,7 +854,8 @@ async function init() {
 
   if (location.pathname === '/_ir/login') watchForApp();
   try {
-    if (location.pathname === '/_ir/join') await initJoin();
+    if (location.pathname === '/_ir/bind') await initBind();
+    else if (location.pathname === '/_ir/join') await initJoin();
     else if (location.pathname === '/_ir/app/finish') await initFinish();
     else if (location.pathname === '/_ir/app') await initApp();
     else await initLogin();

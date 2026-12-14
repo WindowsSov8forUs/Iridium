@@ -27,14 +27,19 @@ func (s *Service) Name(session string) string {
 // Display is what session's agent is shown as while it has no name: its model's name, else its
 // kind's (never kept as its name).
 func (s *Service) Display(session string) string {
+	// A channel preview must not wait on a remote session. Its name and
+	// model come from the same snapshots the peer pushes to the sidebar.
+	if st, far := s.far(session); far {
+		if st == nil {
+			return ""
+		}
+		return agents.ModelName(*st)
+	}
 	if s.ss == nil {
 		return ""
 	}
 	st, err := s.ss.State(session)
 	if err != nil {
-		if st, far := s.far(session); far && st != nil {
-			return agents.ModelName(*st)
-		}
 		return ""
 	}
 	return agents.ModelName(*st)
@@ -42,7 +47,10 @@ func (s *Service) Display(session string) string {
 
 // Shown is what session's agent is shown as outside a channel: its name, else Display.
 func (s *Service) Shown(session string) string {
-	return cmp.Or(s.Name(session), s.Display(session), "agent")
+	if name := s.Name(session); name != "" {
+		return name
+	}
+	return cmp.Or(s.Display(session), "agent")
 }
 
 // ShownIn is what session's agent is shown as in channel: its name there (Member.Shown), Shown

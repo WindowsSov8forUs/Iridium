@@ -1,138 +1,307 @@
 package desktop
 
 import (
+	"cmp"
+	"fmt"
 	"runtime"
 	"slices"
-	"strings"
 	"sync"
 
 	"github.com/egoist/mygo"
+	mui "github.com/egoist/mygo/ui"
 )
 
-// What waits on your yes or no (kumo, 2026-12-01; docs/app.md "审批"): an Iridium's page tells
-// the app the approvals there (railstatus.ts, with the rail's lamps); one not popped up before
-// comes up in a small window of its own in the corner where the system's notifications are: top
-// right on a Mac (and Linux), bottom right on Windows. It shows that Iridium's own page of them
-// (web/src/approve.tsx, #/approve): one at a time, the next as one is answered; none left, it
-// closes. Approvals of several Iridiums wait their turn, one window at a time.
-//
-// Not the system's own notification: the one mygo shows has a title and words, no keys to
-// approve or refuse with (and keys of one's own there need the system's notification frameworks
-// called directly, with cgo on Windows' side). An ordinary window, made when one is wanted and
-// closed after, as the request panel (ask.go): no frameless one on a Mac, no transparent one,
-// none made ahead and hidden (docs/app.md "应用页面").
+// Native corner approval popup: rendered directly by the desktop app with mygo/ui from the
+// background "side" stream (side.Requests) and answered via standard server APIs (sendDecision).
+// The server web app has zero knowledge of this window (no /#/approve route, no approvalRequests).
 
-// approveName is the page's name (bridge.go named): not one of the windows' Iridiums' (shows).
-const approveName = "approve"
+const approveW, approveH = 360, 212
 
-// The window's size.
-const approveW, approveH = 380, 236
-
-var approving struct {
-	mu    sync.Mutex
-	seen  map[string]map[string]bool // by Iridium: the approvals popped up already
-	queue []string                   // Iridiums with one not popped up yet, in turn
-	win   *mygo.Window
-	at    string // the Iridium the window shows
+// approvalQueue tracks pending approvals per Iridium so one native corner popup opens at a time.
+type approvalQueue struct {
+	mu     sync.Mutex
+	seen   map[string]map[string]bool // by Iridium: approval IDs already popped up
+	queue  []string                   // Iridiums waiting their turn
+	win    *mygo.Window
+	at     string // the Iridium currently displayed
+	busy   requestKey
+	failed requestKey
 }
 
-// approvalsSaid: server's page says what waits on you there (ids). A new one, and none on
-// screen: its window comes up; one there already: that Iridium waits its turn.
+// approvalsSaid updates the queue from background side.Requests for server.
 func (u *ui) approvalsSaid(server string, ids []string) {
-	if noteApprovals(server, ids) {
+	c, _ := loadConfig()
+	suppress := c.DoNotDisturb
+	if s := c.server(server); s != nil && (s.ApprovalReminder == "badge" || s.ApprovalReminder == "silent") {
+		suppress = true
+	}
+	fresh, showing := u.approving.note(server, ids, suppress)
+	if showing {
+		u.refreshApprovalWindow()
+	}
+	if fresh && !suppress {
 		go u.nextApproval()
 	}
 }
 
-// noteApprovals keeps what server says waits there: whether one is new (not told before); one
-// not popped up yet puts its Iridium in the queue, unless shown or there already.
-func noteApprovals(server string, ids []string) (fresh bool) {
-	approving.mu.Lock()
-	defer approving.mu.Unlock()
-	if approving.seen == nil {
-		approving.seen = map[string]map[string]bool{}
+// applyReminderPolicy closes the active popup if DND or the server's reminder policy mutes it.
+func (u *ui) applyReminderPolicy(c Config) {
+	u.approving.mu.Lock()
+	w, at := u.approving.win, u.approving.at
+	u.approving.mu.Unlock()
+	if w == nil {
+		return
 	}
-	// By id: popped up (true), or told and waiting its turn (false).
-	seen := approving.seen[server]
+	muted := c.DoNotDisturb
+	if s := c.server(at); s != nil && (s.ApprovalReminder == "badge" || s.ApprovalReminder == "silent") {
+		muted = true
+	}
+	if muted {
+		go w.Close()
+	}
+}
+
+// note tracks which approval IDs have been seen/popped up for server. When suppress is true, new
+// IDs are marked seen without queueing a popup so turning off DND later won't flood old prompts.
+func (q *approvalQueue) note(server string, ids []string, suppress bool) (fresh, showing bool) {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	if q.seen == nil {
+		q.seen = map[string]map[string]bool{}
+	}
+	seen := q.seen[server]
 	now := map[string]bool{}
 	waits := false
 	for _, id := range ids {
 		v, had := seen[id]
-		// Its Iridium's window up: the page there shows it, the next of them.
-		v = v || approving.at == server
+		v = v || q.at == server || suppress
 		now[id] = v
 		fresh = fresh || !had
 		waits = waits || !v
 	}
-	approving.seen[server] = now // those no longer waiting forgotten
-	if waits && approving.at != server && !slices.Contains(approving.queue, server) {
-		approving.queue = append(approving.queue, server)
+	q.seen[server] = now
+	if len(ids) == 0 {
+		q.queue = slices.DeleteFunc(q.queue, func(s string) bool { return s == server })
+	} else if waits && q.at != server && !slices.Contains(q.queue, server) {
+		q.queue = append(q.queue, server)
 	}
-	return fresh
+	return fresh, q.win != nil && q.at == server
 }
 
-// takeApproval is the next Iridium in the queue, its approvals marked popped up, and it the one
-// shown; "": none, or a window up already.
-func takeApproval() string {
-	approving.mu.Lock()
-	defer approving.mu.Unlock()
-	if approving.win != nil || approving.at != "" || len(approving.queue) == 0 {
+// take dequeues the next Iridium waiting for a corner popup, or "" if one is already open.
+func (q *approvalQueue) take() string {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	if q.win != nil || q.at != "" || len(q.queue) == 0 {
 		return ""
 	}
-	server := approving.queue[0]
-	approving.queue = approving.queue[1:]
-	for id := range approving.seen[server] {
-		approving.seen[server][id] = true
+	server := q.queue[0]
+	q.queue = q.queue[1:]
+	for id := range q.seen[server] {
+		q.seen[server][id] = true
 	}
-	approving.at = server
+	q.at = server
+	q.busy, q.failed = requestKey{}, requestKey{}
 	return server
 }
 
-// nextApproval opens the window for the next Iridium waiting its turn, if none is up; from any
-// goroutine, as the request panel's (ask.go).
+func (q *approvalQueue) setWindow(win *mygo.Window) {
+	q.mu.Lock()
+	q.win = win
+	q.mu.Unlock()
+}
+
+func (q *approvalQueue) clearWindow(win *mygo.Window) {
+	q.mu.Lock()
+	if q.win == win {
+		q.win, q.at = nil, ""
+		q.busy, q.failed = requestKey{}, requestKey{}
+	}
+	q.mu.Unlock()
+}
+
+func (u *ui) refreshApprovalWindow() {
+	u.approving.mu.Lock()
+	w, server := u.approving.win, u.approving.at
+	u.approving.mu.Unlock()
+	if w == nil {
+		return
+	}
+	if len(u.liveRequests(server)) == 0 {
+		go w.Close()
+		return
+	}
+	w.Invalidate()
+}
+
+// nextApproval opens the native corner popup for the next Iridium waiting its turn.
 func (u *ui) nextApproval() {
-	server := takeApproval()
+	server := u.approving.take()
 	if server == "" {
 		return
 	}
-
-	localCookie(server, appLog())
-	c, _ := loadConfig()
+	if len(u.liveRequests(server)) == 0 {
+		u.approving.clearWindow(nil)
+		go u.nextApproval()
+		return
+	}
 	x, y := approveCorner(approveW, approveH)
-	win := mygo.NewWindow(bare(mygo.WindowOptions{
-		Title: "Iridium", URL: themed(strings.TrimSuffix(server, "/") + "/#/approve"),
-		Page:  pageOptions(originOf(server), css(pageCSS)+pageJS, c.Zoom),
-		Width: approveW, Height: approveH, X: x, Y: y,
-		DisableResize: true, AlwaysOnTop: true, DisableMaximize: true, DisableMinimize: true,
-	}))
-	guard(win.Page(), originOf(server))
-	u.named(win.Page(), approveName)
+	win := mygo.NewWindow(approveWindowOpts(x, y, mui.View(func(c *mui.Context) { u.approveView(c, server) })))
 	win.OnClose(func(*mygo.CloseEvent) {
-		approving.mu.Lock()
-		if approving.win == win {
-			approving.win, approving.at = nil, ""
-		}
-		approving.mu.Unlock()
+		u.approving.clearWindow(win)
 		go u.nextApproval()
 	})
-	approving.mu.Lock()
-	approving.win = win
-	approving.mu.Unlock()
-	appLog()("approvals of %s: their window", server)
+	u.approving.setWindow(win)
+	// Show without activating so typing or pressing Enter in another window never hits Allow by mistake.
+	win.ShowInactive()
+	appLog()("approvals of %s: native corner window", server)
 }
 
-// approveCorner is where a w by h window goes: the corner of the main screen's work area where
-// the system's notifications come, 12 points in from its edges.
+func approveWindowOpts(x, y int, content mygo.Content) mygo.WindowOptions {
+	return mygo.WindowOptions{
+		Title: "Iridium", Content: content,
+		Width: approveW, Height: approveH, X: x, Y: y,
+		Hidden: true, DisableResize: true, AlwaysOnTop: true, DisableMaximize: true, DisableMinimize: true,
+		Frameless: true, CornerRadius: 12,
+	}
+}
+
+func (u *ui) approveView(c *mui.Context, server string) {
+	cfg, _ := loadConfig()
+	pal := railDay
+	if railDark(cfg) {
+		pal = railNight
+	}
+	c.SetTheme(pal.theme())
+
+	reqs := u.liveRequests(server)
+	if len(reqs) == 0 {
+		return
+	}
+	sLabel := hostOf(server)
+	if s := cfg.server(server); s != nil {
+		sLabel = serverName(*s)
+	}
+	r := trayRequest{SideRequest: reqs[0], address: server, server: sLabel}
+
+	u.approving.mu.Lock()
+	busy, failed := u.approving.busy, u.approving.failed
+	win := u.approving.win
+	u.approving.mu.Unlock()
+
+	key := requestKey{r.address, r.ID}
+	isBusy := busy != (requestKey{})
+
+	root := mui.Column(c).Fill().Background(pal.paper).Border(1, pal.edge).Radius(12).Padding(14, 16).Gap(10).TextColor(pal.ink)
+	root.Children(func() {
+		// Header: server · channel/agent + remaining count
+		mui.Row(c).FillWidth().AlignItems(mui.Center).Gap(6).Children(func() {
+			mui.Box(c).Size(7, 7).Radius(3.5).Background(pal.warn).Shrink(0)
+			title := cmp.Or(r.Name, r.Agent, sLabel)
+			mui.Text(c, title).FontSize(13).Bold().SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+			if more := len(reqs) - 1; more > 0 {
+				mui.Text(c, fmt.Sprintf(say("还有 %d 项"), more)).FontSize(11).TextColor(pal.ink3).NoWrap()
+			}
+		})
+
+		// Subline: server name & agent
+		meta := sLabel
+		if r.Agent != "" && r.Agent != r.Name {
+			meta = sLabel + " · " + r.Agent
+		}
+		mui.Text(c, meta).FontSize(11).TextColor(pal.ink3).SingleLine().Ellipsis("…")
+
+		// Summary body
+		desc := cmp.Or(r.description(), say("需要确认"))
+		mui.Column(c).Grow(1).MinHeight(0).FillWidth().Children(func() {
+			mui.Text(c, desc).FontSize(12.5).TextColor(pal.ink2)
+		})
+
+		if failed == key {
+			mui.Text(c, say("操作失败")).FontSize(11).TextColor(pal.err)
+		}
+
+		// Footer actions: Choice-style (left plain words, right lifted white card; no black button)
+		mui.Row(c).FillWidth().AlignItems(mui.Center).Gap(8).Children(func() {
+			viewLabel := say("查看 ›")
+			if r.Allow == "" {
+				viewLabel = say("去处理 ›")
+			}
+			openBtn := mui.ButtonBase(c.Key("open")).Height(32).PaddingX(8).Radius(8).Center().Label(viewLabel)
+			if openBtn.Hovered() {
+				openBtn.Background(pal.picked)
+			}
+			openBtn.Children(func() {
+				mui.Text(c, viewLabel).FontSize(12).TextColor(pal.ink3)
+			})
+			if openBtn.Clicked() {
+				go func() {
+					if win != nil {
+						win.Close()
+					}
+					u.openRequest(r)
+				}()
+			}
+
+			mui.Spacer(c).Grow(1)
+
+			if r.Allow != "" {
+				denyBtn := mui.ButtonBase(c.Key("deny")).Height(34).PaddingX(14).Radius(10).Center().Label(say("拒绝")).Disabled(isBusy)
+				if denyBtn.Hovered() {
+					denyBtn.Background(pal.picked)
+				}
+				denyBtn.Children(func() {
+					mui.Text(c, say("拒绝")).FontSize(12.5).TextColor(pal.ink3)
+				})
+				if !isBusy && denyBtn.Clicked() {
+					u.approveDecide(r, false)
+				}
+
+				allowBtn := mui.ButtonBase(c.Key("allow")).Height(34).PaddingX(16).Radius(10).Center().Background(pal.picked).Border(1, pal.edge).Label(say("批准")).Disabled(isBusy)
+				allowBtn.Children(func() {
+					mui.Text(c, say("批准")).FontSize(12.5).Bold().TextColor(pal.ink)
+				})
+				if !isBusy && allowBtn.Clicked() {
+					u.approveDecide(r, true)
+				}
+			}
+		})
+	})
+}
+
+func (u *ui) approveDecide(r trayRequest, allow bool) {
+	key := requestKey{r.address, r.ID}
+	u.approving.mu.Lock()
+	if u.approving.busy != (requestKey{}) {
+		u.approving.mu.Unlock()
+		return
+	}
+	u.approving.busy, u.approving.failed = key, requestKey{}
+	w := u.approving.win
+	u.approving.mu.Unlock()
+	if w != nil {
+		w.Invalidate()
+	}
+	u.decideRequest(r, allow, func(err error) {
+		u.approving.mu.Lock()
+		u.approving.busy = requestKey{}
+		if err != nil {
+			u.approving.failed = key
+		}
+		u.approving.mu.Unlock()
+		u.refreshApprovalWindow()
+	})
+}
+
+// approveCorner places a w by h window in the notification corner of the primary display work area.
 func approveCorner(w, h int) (x, y int) {
 	wa := mygo.Screen.PrimaryDisplay().WorkArea
 	if wa.Width <= 0 || wa.Height <= 0 {
-		return 0, 0 // none known: mygo centres it
+		return 0, 0
 	}
 	return cornerIn(wa, w, h, runtime.GOOS)
 }
 
-// cornerIn is approveCorner's place in work area wa on system goos: top right, bottom right on
-// Windows.
 func cornerIn(wa mygo.Rectangle, w, h int, goos string) (x, y int) {
 	const gap = 12
 	x = wa.X + wa.Width - w - gap

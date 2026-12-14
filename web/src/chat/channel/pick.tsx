@@ -26,7 +26,7 @@ export type Draft = { model?: string; effort?: string; preset?: string; attach?:
 /** The start picker's parts for an agent not yet started, apart (kumo, 2026-12-08: a role's page
  *  puts each on a line of its own, DraftModels all in one menu): its kind's models where it would
  *  run, else those the page knows, the one it runs when given none first, ticked while model is ""
- *  (pickModel: set, the agent's own default as ""); the effort's levels and the level (v); dsh's
+ *  (pickModel: set, the literal "default" alias as ""); the effort's levels and the level (v); dsh's
  *  presets and the one in use (now; setPreset: the default as "", a pick not for the new one let
  *  go); at the effort track's right the key it may start with (Claude's UltraCode, OMD's Ultra), as
  *  a session's: a press the next of its modes (attach). set may say whether a change was taken
@@ -51,7 +51,7 @@ export function useDraft({ agent, at, model, effort, preset, attach, set }: { ag
     asked,
     v,
     models: defaultFirst(v.models, v.def),
-    pickModel: (x: string) => void set({ model: v.def?.default && x === v.def.value ? "" : x }),
+    pickModel: (x: string) => void set({ model: x === "default" ? "" : x }),
     setEffort: async (e: string) => (await set({ effort: e })) !== false,
     presets,
     now,

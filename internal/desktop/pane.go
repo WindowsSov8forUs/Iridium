@@ -41,20 +41,58 @@ func (p *pane) content() mygo.Content {
 	})
 }
 
-// pageIn is the page window w shows: an Iridium's pane's, else w's own (the picker, ask); nil:
-// none.
-func (u *ui) pageIn(w *mygo.Window) *mygo.Page {
+// paneIn is the pane window w currently shows: the main window's shown Iridium (or its home),
+// else an away window's pane; nil: none.
+func (u *ui) paneIn(w *mygo.Window) *pane {
 	if w == nil {
 		return nil
 	}
 	u.mu.Lock()
 	defer u.mu.Unlock()
+	if m := u.main; m != nil && m.win == w {
+		if m.shown != "" {
+			return m.panes[m.shown]
+		}
+		return m.home
+	}
+	if u.hub != nil && u.hub.win == w {
+		return u.hub
+	}
 	for _, p := range u.panes {
-		if p.win == w && p.view.Load() != nil {
-			return p.page()
+		if p.win == w {
+			return p
 		}
 	}
+	return nil
+}
+
+// pageIn is the page window w shows: its shown pane's, else w's own (ask); nil: none.
+func (u *ui) pageIn(w *mygo.Window) *mygo.Page {
+	if w == nil {
+		return nil
+	}
+	if p := u.paneIn(w); p != nil {
+		if v := p.view.Load(); v != nil {
+			return v.Page()
+		}
+		return nil
+	}
 	return w.Page()
+}
+
+// everyPane is every open pane, the main window's home first.
+func (u *ui) everyPane() []*pane {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	var ps []*pane
+	if u.main != nil && u.main.home != nil {
+		ps = append(ps, u.main.home)
+	}
+	if u.hub != nil {
+		ps = append(ps, u.hub)
+	}
+	ps = append(ps, u.panes...)
+	return ps
 }
 
 // paneOn is the pane on address (u.shows); nil: none. u.mu held.

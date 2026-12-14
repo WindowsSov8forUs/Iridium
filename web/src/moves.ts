@@ -1,6 +1,7 @@
 // The work of motion.ts useMoves and usePaced (the rules are said there). Its own file: brought
 // after the first screen.
 import { createElement, useEffect, useRef, useState, type ReactNode } from "react";
+import { wasFlip } from "./pending";
 import { movedFor } from "./seen";
 import { motion, reduced } from "./motion";
 import { moveLog } from "./motionlog";
@@ -79,7 +80,9 @@ export function play(root: HTMLElement, before: Spots, enter: boolean) {
   let long = 0;
   const played: number[] = [];
   for (const el of rows) {
-    const was = before.get(el.dataset.flip!);
+    const flipKey = el.dataset.flip!;
+    const prevKey = wasFlip(flipKey);
+    const was = before.get(flipKey) ?? (prevKey ? before.get(prevKey) : undefined);
     const at = now.get(el.dataset.flip!)!;
     if (!was) {
       // One not seen comes in unseen.

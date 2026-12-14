@@ -66,6 +66,7 @@ type Driver struct {
 	// resulted: a result came since the last message started: the next to start runs on its own
 	// (Taken.Runs), not taken in between two tool calls.
 	resulted bool
+	base     *agent.Usage // totals before the first turn or at the last result
 	model    string
 	session  string
 	caps     map[string]bool
@@ -84,6 +85,29 @@ func New(o Options) *Driver {
 
 // titleRule lets hosted session id name itself, and nothing else of the channel.
 func titleRule(id string) string { return "Bash(ir api channel.update channel_id=" + id + ":*)" }
+
+// ToolsHash fingerprints the launch-time hooks and static permission rules so idle holders
+// started with an older contract are quietly stopped and resumed with the current one.
+func ToolsHash() string {
+	b, _ := json.Marshal(passthroughHooks())
+	return agent.HashBytes(b)
+}
+
+// passthroughHooks maps /@ir/<place> single-file Read/Edit/Write/NotebookEdit calls through
+// ir _claude-hook and rejects /@ir/... misuse in Bash/Grep/Glob.
+func passthroughHooks() map[string]any {
+	entry := func(matcher, phase string) []map[string]any {
+		return []map[string]any{{
+			"matcher": matcher,
+			"hooks":   []map[string]any{{"type": "command", "command": "ir _claude-hook " + phase}},
+		}}
+	}
+	return map[string]any{
+		"PreToolUse":         entry("Read|Edit|Write|NotebookEdit|Bash|Grep|Glob", "pre"),
+		"PostToolUse":        entry("Edit|Write|NotebookEdit", "post"),
+		"PostToolUseFailure": entry("Edit|Write|NotebookEdit", "fail"),
+	}
+}
 
 // Spawn gives the holder's spec. Never --bare: it skips the subscription login. No
 // --setting-sources: the user's settings, plugins, skills, MCP servers and hooks load as in a
@@ -124,6 +148,7 @@ func (d *Driver) Spawn(o agent.SpawnOptions) (hold.Spec, error) {
 		settings["disableAllHooks"] = true
 	} else if o.Session != "" {
 		settings["permissions"] = map[string]any{"allow": []string{titleRule(o.Session)}}
+		settings["hooks"] = passthroughHooks()
 	}
 	if o.Ultracode != nil {
 		// Not --effort ultracode, which pins xhigh; false too, over the user's own settings.
@@ -174,6 +199,7 @@ func (d *Driver) reset() {
 		delete(d.pending, id)
 	}
 	d.helloID = ""
+	d.base = nil
 	d.state = agent.Idle
 	d.asks, d.tasks, d.agents, d.told = nil, nil, false, nil
 	d.reply, d.sent, d.waiting, d.resulted = "", "", nil, false
@@ -630,6 +656,14 @@ func (d *Driver) feed(line []byte, replay bool) []byte {
 }
 
 func (d *Driver) response(r ctlResponse) {
+	// The first get_usage before a turn includes any history carried by --resume.
+	// Read it in log order, even on replay when its request belonged to another
+	// daemon. A quota read during a turn already includes part of that turn.
+	if d.base == nil && d.state == agent.Idle && bytes.Contains(r.raw(), []byte(`"model_usage"`)) {
+		if u, err := parseUsage(r.raw()); err == nil && u.Models != nil {
+			d.base = u
+		}
+	}
 	if r.RequestID == d.helloID && r.RequestID != "" {
 		// In line order, so an ask after the answer is not lost to it.
 		d.helloID = ""
@@ -956,20 +990,17 @@ func (d *Driver) user(f *frame) {
 // result: one per turn the CLI runs. Its usage is the turn's; total_cost_usd and modelUsage are
 // the session's running totals, carried across --resume.
 func (d *Driver) result(f *frame) {
-	u := agent.TurnUsage{Context: d.context}
+	u := agent.TurnUsage{Context: d.context, Before: d.base}
 	if f.Usage != nil {
 		u.Tokens = agent.Tokens{Input: f.Usage.Input, Output: f.Usage.Output, CacheRead: f.Usage.CacheRead, CacheWrite: f.Usage.CacheWrite}
 	}
-	if f.TotalCostUSD != nil || f.ModelUsage != nil {
-		total := &agent.Usage{Models: map[string]agent.ModelUsage{}}
+	if f.ModelUsage != nil {
+		u.Total = &agent.Usage{Models: modelTotals(f.ModelUsage)}
 		if f.TotalCostUSD != nil {
-			total.CostUSD = *f.TotalCostUSD
+			u.Total.CostUSD = *f.TotalCostUSD
 		}
-		for name, m := range f.ModelUsage {
-			total.Models[name] = agent.ModelUsage{Tokens: agent.Tokens{Input: m.Input, Output: m.Output, CacheRead: m.CacheRead, CacheWrite: m.CacheWrite}, CostUSD: m.CostUSD}
-		}
-		u.Total = total
 	}
+	d.base = u.Total
 	d.EmitLocked(u)
 	d.resulted = true
 	// What a turn cut short was writing is as far as it got (the relay's rest): no message of it.
@@ -1092,12 +1123,10 @@ func parseUsage(raw json.RawMessage) (*agent.Usage, error) {
 	if err := json.Unmarshal(raw, &body); err != nil {
 		return nil, fmt.Errorf("claude: get_usage: %w", err)
 	}
-	u := &agent.Usage{Models: map[string]agent.ModelUsage{}, Plan: body.SubscriptionType}
+	u := &agent.Usage{Plan: body.SubscriptionType}
 	if s := body.Session; s != nil {
 		u.CostUSD = s.TotalCostUSD
-		for name, m := range s.ModelUsage {
-			u.Models[name] = agent.ModelUsage{Tokens: agent.Tokens{Input: m.Input, Output: m.Output, CacheRead: m.CacheRead, CacheWrite: m.CacheWrite}, CostUSD: m.CostUSD}
-		}
+		u.Models = modelTotals(s.ModelUsage)
 	}
 	at := func(s string) int64 {
 		t, err := time.Parse(time.RFC3339Nano, s)
@@ -1189,6 +1218,19 @@ type modelUsage struct {
 	CacheRead  int     `json:"cacheReadInputTokens"`
 	CacheWrite int     `json:"cacheCreationInputTokens"`
 	CostUSD    float64 `json:"costUSD"`
+}
+
+// get_usage and result report the same running totals. An empty map means
+// zero spend, whereas a missing map cannot serve as a baseline.
+func modelTotals(ms map[string]modelUsage) map[string]agent.ModelUsage {
+	if ms == nil {
+		return nil
+	}
+	totals := make(map[string]agent.ModelUsage, len(ms))
+	for name, m := range ms {
+		totals[name] = agent.ModelUsage{Tokens: agent.Tokens{Input: m.Input, Output: m.Output, CacheRead: m.CacheRead, CacheWrite: m.CacheWrite}, CostUSD: m.CostUSD}
+	}
+	return totals
 }
 
 type controlRequest struct {

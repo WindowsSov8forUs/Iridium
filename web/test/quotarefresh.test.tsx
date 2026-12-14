@@ -14,7 +14,7 @@ import { t } from "../src/i18n";
 import { forgetRefreshes, quotaAgents, quotaRead, } from "../src/quota";
 
 /** This machine's own page, logged in as a person (docs/node.md "本机"). */
-const LOCAL_ME = { id: "home/o1", name: "kumo", app: "home", node: "home", login: "o1", local: true, public: false, usedToday: 0 };
+const LOCAL_ME = { id: "home/o1", name: "kumo", app: "home", node: "home", login: "o1", local: true, public: false, admin: true, bash: true, usedToday: 0 };
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -63,7 +63,7 @@ afterEach(() => {
 });
 
 test("a guest's bars ask nothing", async () => {
-  queryClient.setQueryData(["me"], { ...LOCAL_ME, local: false, guest: true, web: true });
+  queryClient.setQueryData(["me"], { ...LOCAL_ME, local: false, admin: false, bash: false, web: true });
   queryClient.setQueryData(["quota"], quota(10, Date.now()));
   const asked = serve(quota(60, Date.now()));
   draw(<QuotaBars agent="claude" live={false} using={[]} />);

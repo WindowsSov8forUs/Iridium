@@ -13,6 +13,7 @@ import { working } from "../tree";
 import { cn, Lamp, Logo, PopSurface } from "../ui";
 import { CARD_POP, ProfileCard } from "./channel/profilecard";
 import { subFor, type Dispatched } from "./dispatch";
+import { useAhead } from "../prefetch";
 import { recordAhead, showRecord } from "./recordopen";
 import { usePx } from "./size";
 
@@ -88,11 +89,13 @@ export function SubFaceKey({ sub, size = 28 }: { sub: Sub; size?: number }) {
   const [open, setOpen] = useState(false);
   const { by } = useContext(Dispatching);
   const key = useRef<HTMLButtonElement>(null);
+  const id = sub.session?.id;
+  const warm = useAhead(id ? () => void recordAhead(id) : undefined, [id]);
   return (
     <Popover.Root open={open} onOpenChange={setOpen}>
       <Popover.Trigger
         render={
-          <button ref={key} type="button" aria-label={`${sub.name} · ${t("sub.kind")}`} className="g-press grid shrink-0 rounded-face hover:brightness-95">
+          <button ref={key} type="button" {...warm} aria-label={`${sub.name} · ${t("sub.kind")}`} className="g-press grid shrink-0 rounded-face hover:brightness-95">
             <SubFace agent={sub.agent} size={size} />
           </button>
         }

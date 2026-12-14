@@ -199,10 +199,10 @@ func TestExecPair(t *testing.T) {
 	if c := m.Computer; m.Name != "home-pc-2" || c.OS != "linux" && c.OS != "darwin" || len(c.Agents) != 0 || c.Home == "" || c.SeenAt == 0 {
 		t.Fatalf("the machine: %+v %+v", m, c)
 	}
-	// An app sees it in the list too, whole (kumo #4726: a computer is never hidden).
+	// A Bot cannot see the private Computer.
 	var pub api.Apps
 	if l.public("GET", "/v1/internal/apps", old.Token, nil, &pub); pub.Full || len(pub.Invites) != 0 ||
-		!slices.ContainsFunc(pub.Apps, func(a api.App) bool { return a.ID == m.ID && a.Computer != nil }) {
+		slices.ContainsFunc(pub.Apps, func(a api.App) bool { return a.ID == m.ID }) {
 		t.Fatalf("the list to an app: %+v", pub)
 	}
 	// Its folders, for the picker; one made there.
@@ -212,26 +212,26 @@ func TestExecPair(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	// A place written 名字:路径 (by its ID too), answered by its name (docs/node.md "名字").
-	there := atRef(l.s.placeName(m.ID)) + ":"
+	// A place written /@ir/<computer>@<node>/<path> (by its ID too), answered by its name (docs/node.md "名字").
+	there := func(p string) string { return atComputer(l.s.placeName(m.ID), p) }
 	var fl api.Folders
-	l.want(200, "socket", "GET", "/v1/internal/folders?path="+url.QueryEscape(atRef(m.ID)+":"+work), nil, &fl)
-	if fl.Path != there+work || !slices.Equal(fl.Folders, []string{"proj"}) || fl.Parent != there+filepath.Dir(work) {
+	l.want(200, "socket", "GET", "/v1/internal/folders?path="+url.QueryEscape(atComputer(m.ID, work)), nil, &fl)
+	if fl.Path != there(work) || !slices.Equal(fl.Folders, []string{"proj"}) || fl.Parent != there(filepath.Dir(work)) {
 		t.Fatalf("folders there: %+v", fl)
 	}
 	var made api.FolderReply
-	l.want(200, "socket", "POST", "/v1/internal/folders", api.NewFolder{Path: there + work, Name: "new"}, &made)
-	if st, err := os.Stat(filepath.Join(work, "new")); err != nil || !st.IsDir() || made.Path != there+filepath.Join(work, "new") {
+	l.want(200, "socket", "POST", "/v1/internal/folders", api.NewFolder{Path: there(work), Name: "new"}, &made)
+	if st, err := os.Stat(filepath.Join(work, "new")); err != nil || !st.IsDir() || made.Path != there(filepath.Join(work, "new")) {
 		t.Fatalf("made there: %+v %v", made, err)
 	}
 	// What fails there said as here: one there (已存在), one the system refuses (无权限); a dot
 	// name made as any (kumo #4740).
 	var e api.Error
-	if l.want(409, "socket", "POST", "/v1/internal/folders", api.NewFolder{Path: atRef(m.ID) + ":" + work, Name: "new"}, &e); e.Code != "exists" {
+	if l.want(409, "socket", "POST", "/v1/internal/folders", api.NewFolder{Path: atComputer(m.ID, work), Name: "new"}, &e); e.Code != "exists" {
 		t.Errorf("one there: %+v", e)
 	}
-	l.want(400, "socket", "POST", "/v1/internal/folders", api.NewFolder{Path: atRef(m.ID) + ":" + work, Name: "a/b"}, nil)
-	l.want(200, "socket", "POST", "/v1/internal/folders", api.NewFolder{Path: atRef(m.ID) + ":" + work, Name: ".secret"}, nil)
+	l.want(400, "socket", "POST", "/v1/internal/folders", api.NewFolder{Path: atComputer(m.ID, work), Name: "a/b"}, nil)
+	l.want(200, "socket", "POST", "/v1/internal/folders", api.NewFolder{Path: atComputer(m.ID, work), Name: ".secret"}, nil)
 	if _, err := os.Stat(filepath.Join(work, ".secret")); err != nil {
 		t.Errorf("a dot-named folder made there: %v", err)
 	}
@@ -241,7 +241,7 @@ func TestExecPair(t *testing.T) {
 			t.Fatal(err)
 		}
 		e = api.Error{}
-		if l.want(403, "socket", "POST", "/v1/internal/folders", api.NewFolder{Path: atRef(m.ID) + ":" + locked, Name: "x"}, &e); e.Code != "no_permission" {
+		if l.want(403, "socket", "POST", "/v1/internal/folders", api.NewFolder{Path: atComputer(m.ID, locked), Name: "x"}, &e); e.Code != "no_permission" {
 			t.Errorf("refused by the system there: %+v", e)
 		}
 	}
@@ -249,9 +249,9 @@ func TestExecPair(t *testing.T) {
 	<-done
 	exe.Close()
 	machine(false)
-	l.want(409, "socket", "GET", "/v1/internal/folders?path="+url.QueryEscape(atRef(m.ID)+":~"), nil, nil)
+	l.want(409, "socket", "GET", "/v1/internal/folders?path="+url.QueryEscape(atComputer(m.ID, "~")), nil, nil)
 	// Claude at the machine as any agent (away now: not a refusal).
-	if code := l.sat("socket", "channel.create", createBody(api.NewSession{Agent: api.AgentClaude, Cwd: "home-pc-2@" + l.s.ownName() + ":/"}), nil); code == 403 {
+	if code := l.sat("socket", "channel.create", createBody(api.NewSession{Agent: api.AgentClaude, Cwd: atComputer("home-pc-2", "/")}), nil); code == 403 {
 		t.Fatal("claude refused at the machine")
 	}
 

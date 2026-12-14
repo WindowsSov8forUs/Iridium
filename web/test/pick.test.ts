@@ -39,9 +39,9 @@ describe("a new agent's model", () => {
     { value: "b/y", name: "Y", group: "B" },
     { value: "b/z", name: "Z", group: "B", default: true },
   ];
-  test("the agent's own default: named, sent as none; first in the menu, its group with it", () => {
+  test("the agent's own default: sent as shown; first in the menu, its group with it", () => {
     const d = draftDefault({ models, efforts: [] });
-    expect([d.def?.name, d.send]).toEqual(["Z", ""]);
+    expect([d.def?.name, d.send]).toEqual(["Z", "b/z"]);
     expect(defaultFirst(models, d.def).map((m) => m.value)).toEqual(["b/z", "b/y", "a/x"]);
   });
   test("no default named: the model its kind last ran, sent by its value; none known: nothing", () => {

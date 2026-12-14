@@ -37,33 +37,12 @@ func (u *ui) follow() {
 	}
 }
 
-// updateChanged: what the app's update shows changed (selfupdate.go): the tray and the list drawn
-// again; the Iridiums' pages told only once one is ready or no longer is (they show nothing of a
-// download).
+// updateChanged: what the app's update shows changed (selfupdate.go): the tray, hub, and all
+// server pages' App Settings state are refreshed.
 func (u *ui) updateChanged() {
 	u.redraw()
-	ready := u.upd.view().Phase == "ready"
-	u.mu.Lock()
-	was := u.toldReady
-	u.toldReady = ready
-	type shown struct {
-		p      *mygo.Page
-		server string
-	}
-	var ps []shown
-	for _, pane := range u.panes {
-		ps = append(ps, shown{pane.page(), u.shows[pane.name]})
-	}
-	u.mu.Unlock()
-	if ready == was {
-		return
-	}
 	c, _ := loadConfig()
-	for _, s := range ps {
-		if s.server != "" && s.p != nil {
-			reply(s.p, u.hello(c, s.server))
-		}
-	}
+	u.tellAppState(c)
 }
 
 // restartApp starts the window again on the binary on disk and quits this one; the runtime is

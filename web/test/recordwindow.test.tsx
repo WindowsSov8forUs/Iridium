@@ -16,7 +16,7 @@ import { RecordWindow } from "../src/chat/recordwindow";
 import { foldersQ } from "../src/data";
 
 /** This machine's own page, logged in as a person (docs/node.md "本机"). */
-const LOCAL_ME = { id: "home/o1", name: "kumo", app: "home", node: "home", login: "o1", local: true, public: false, usedToday: 0 };
+const LOCAL_ME = { id: "home/o1", name: "kumo", app: "home", node: "home", login: "o1", local: true, public: false, admin: true, bash: true, usedToday: 0 };
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -104,4 +104,35 @@ test("every 上下文 opens the window (showRecord), never the page of the sessi
   const work = readFileSync(join(src, "chat/channel/workkey.tsx"), "utf8");
   expect(work).toContain("showRecord(");
   expect(work).not.toContain("openRecord");
+});
+
+test("shows collapsible system prompt when more=true, plus iridium system blocks and tool-result injections", async () => {
+  const id = "s-more";
+  const state = { id, agent: "claude", status: "idle", title: "Long session", cwd: "/w", asks: [], tasks: [], queue: [], end: 40, proc: 0 };
+  const page = [
+    { id: "10.0", content: '<iridium:system event="iridium"/>fallback', _data: { id: "ir1" }, created_at: 10 },
+    { id: "20.0", content: "Done.", created_at: 20 },
+  ];
+  const injections = [
+    { id: 3, at: 25, channel: "c", record: { kind: "tool-result", text: "behind unread notice", chars: 20, parts: [{ kind: "tool-result", sections: [{ name: "behind", chars: 20 }], chars: 20 }] } },
+    { id: 2, at: 10, input: "ir1", record: { kind: "iridium", text: "<iridium>\nquota back\n</iridium>", chars: 31, parts: [{ kind: "iridium", sections: [{ name: "events", chars: 10 }], chars: 31 }] } },
+    { id: 1, at: 1, record: { kind: "system", text: "<self/>\n<rules>stay sharp</rules>", chars: 33, parts: [{ kind: "system", sections: [{ name: "self", chars: 7 }, { name: "rules", chars: 25 }], chars: 33 }] } },
+  ];
+  vi.stubGlobal("fetch", async (url: string) => {
+    const body = String(url).includes("/first") ? { session: state, page: { data: page, _data: { start: 10, end: 40, more: true } } } : String(url).includes("/injections") ? injections : String(url).includes(`/sessions/${id}`) ? state : String(url).includes("/apps") ? { apps: [], logins: [], invites: [] } : {};
+    return new Response(JSON.stringify(body), { headers: { "content-type": "application/json" } });
+  });
+  await act(() => recordAhead(id));
+  draw(<RecordWindow />);
+  act(() => showRecord(id, "claude"));
+  await act(async () => {});
+  const win = document.querySelector('[role="dialog"]')!;
+  expect(win).toBeTruthy();
+  // Collapsible system prompt trigger is visible even while more=true.
+  const sysBtn = [...win.querySelectorAll("button")].find((b) => b.textContent?.includes(t("channel.systemPrompt")));
+  expect(sysBtn).toBeTruthy();
+  act(() => sysBtn!.click());
+  expect(win.textContent).toContain("<rules>stay sharp</rules>");
+  // Tool-result injection (no input id) is rendered in the window.
+  expect(win.textContent).toContain("behind unread notice");
 });

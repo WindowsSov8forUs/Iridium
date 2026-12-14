@@ -6,7 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"slices"
+
 	"testing"
 	"time"
 
@@ -228,8 +228,8 @@ func TestMigrateToApps(t *testing.T) {
 	}
 	// 51, 56: the logins of this node not guests, the computer the first login's.
 	for _, id := range []string{f.Mac, f.Pad} {
-		if g, err := s.LoginGuest(id); err != nil || g {
-			t.Errorf("%s, a guest: %v", id, err)
+		if a := grantsOf(t, s, Host).Users[s.Node()+"/"+id]; !a.Admin || !a.Bash {
+			t.Errorf("%s: %+v", id, a)
 		}
 	}
 	if box.Owner != f.Mac || qq.Owner != "" {
@@ -331,28 +331,28 @@ func TestComputerSharesFollowOwnership(t *testing.T) {
 	must(t, err)
 	_, err = g.SetOwner(pc.ID, owner.ID)
 	must(t, err)
-	must(t, g.SetComputerUsers(pc.ID, owner.ID, []string{friend.ID, owner.ID, friend.ID}))
-	if err := g.SetComputerUsers(pc.ID, owner.ID, []string{pc.ID}); err == nil {
+	must(t, s.ChangeAccess(pc.ID, s.Node()+"/"+friend.ID, s.Node()+"/"+owner.ID, &Access{Bash: true}))
+	if err := s.ChangeAccess(pc.ID, s.Node()+"/"+pc.ID, s.Node()+"/"+owner.ID, &Access{Bash: true}); err == nil {
 		t.Fatal("accepted an app as a shared login")
 	}
 	reloaded, err := gate.New(gate.Config{Self: s.Node(), Store: s.Gate()})
 	must(t, err)
 	defer reloaded.Close()
-	info, _ := reloaded.Endpoint(pc.ID)
-	if !slices.Equal(info.Users, []string{friend.ID}) {
-		t.Fatalf("shared logins after restart: %v", info.Users)
+	list := func() MachineAccess { return grantsOf(t, s, pc.ID) }
+	if m := list(); len(m.Users) != 1 || !m.Users[s.Node()+"/"+friend.ID].Bash {
+		t.Fatalf("shared logins after restart: %v", m.Users)
 	}
 	_, err = reloaded.SetOwner(pc.ID, friend.ID)
 	must(t, err)
-	if err := reloaded.SetComputerUsers(pc.ID, owner.ID, []string{owner.ID}); err == nil {
+	if err := s.ChangeAccess(pc.ID, s.Node()+"/"+owner.ID, s.Node()+"/"+owner.ID, &Access{Bash: true}); err == nil {
 		t.Fatal("former owner could change shares")
 	}
-	if info, _ := reloaded.Endpoint(pc.ID); len(info.Users) != 0 {
+	if m := list(); len(m.Users) != 0 {
 		t.Fatal("shares survived transfer")
 	}
-	must(t, reloaded.SetComputerUsers(pc.ID, friend.ID, []string{owner.ID}))
+	must(t, s.ChangeAccess(pc.ID, s.Node()+"/"+owner.ID, s.Node()+"/"+friend.ID, &Access{Bash: true}))
 	must(t, reloaded.Revoke(owner.ID))
-	if info, _ := reloaded.Endpoint(pc.ID); len(info.Users) != 0 || info.Owner != friend.ID {
+	if m := list(); len(m.Users) != 0 || m.Master != s.Node()+"/"+friend.ID {
 		t.Fatal("revoked login still shares the computer, or its owner was lost")
 	}
 	must(t, reloaded.Revoke(friend.ID))
@@ -380,8 +380,8 @@ func TestManualComputerOwner(t *testing.T) {
 	if !changed || info.OwnerManual || info.Owner != owner.ID {
 		t.Fatalf("initial automatic assignment: %+v, changed %v", info, changed)
 	}
-	must(t, g.SetComputerUsers(pc.ID, owner.ID, []string{friend.ID}))
-	_, err = g.SetManualOwner(pc.ID, owner.ID)
+	must(t, s.ChangeAccess(pc.ID, s.Node()+"/"+friend.ID, s.Node()+"/"+owner.ID, &Access{Bash: true}))
+	_, err = g.SetManualOwner(pc.ID, owner.ID, owner.ID)
 	must(t, err)
 
 	reloaded, err := gate.New(cfg)
@@ -389,7 +389,7 @@ func TestManualComputerOwner(t *testing.T) {
 	defer reloaded.Close()
 	info, changed, err = reloaded.SetAutoOwner(pc.ID, friend.ID)
 	must(t, err)
-	if changed || !info.OwnerManual || info.Owner != owner.ID || !slices.Equal(info.Users, []string{friend.ID}) {
+	if changed || !info.OwnerManual || info.Owner != owner.ID || !grantsOf(t, s, pc.ID).Users[s.Node()+"/"+friend.ID].Bash {
 		t.Fatalf("automatic assignment after reload: %+v, changed %v", info, changed)
 	}
 	must(t, reloaded.Revoke(pc.ID))

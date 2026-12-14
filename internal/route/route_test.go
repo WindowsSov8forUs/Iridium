@@ -237,7 +237,7 @@ func TestHeld(t *testing.T) {
 	r := New(f)
 	run := func(ts ...string) func() []string { return func() []string { return ts } }
 	held := func(i int) Call { return r.Open("s")[i] }
-	add(t, r, Call{Channel: "a", Seq: 1, Input: "i1", Spoke: true})
+	add(t, r, Call{Channel: "a", Seq: 1, Input: "i1", Ir: "far", Spoke: true})
 	begin(r, "T1", "i1")
 	// The turn that took it ends with a task running: held, nothing over.
 	over, wait := r.Ended("s", "T1", []string{"t1"}, false)
@@ -247,13 +247,23 @@ func TestHeld(t *testing.T) {
 	if !r.Holds("s") {
 		t.Fatal("holds none")
 	}
+	r.Watch(session.Notice{Session: "s", Kind: session.NoticeTurnEnd, Turn: "T1"})
+	if c, ok := r.WorkChannel("s"); ok {
+		t.Fatalf("at rest with a held call: %+v", c)
+	}
 	// A turn that took an input answers no held call; one of the agent's own does.
 	begin(r, "T2", "typed")
+	if c, ok := r.WorkChannel("s"); ok {
+		t.Fatalf("typed input inherited a held call: %+v", c)
+	}
 	if c, ok := r.Of("s", "T2", run("t1")); ok {
 		t.Fatalf("a turn with an input answers the held call %+v", c)
 	}
 	r.Ended("s", "T2", []string{"t1"}, false)
 	begin(r, "T3", "")
+	if c, ok := r.WorkChannel("s"); !ok || c.Ir != "far" {
+		t.Fatalf("report lost its caller: %+v %v", c, ok)
+	}
 	if c, ok := r.Of("s", "T3", run()); !ok || c.Channel != "a" {
 		t.Fatalf("its own turn answers %+v %v", c, ok)
 	}
@@ -278,8 +288,12 @@ func TestHeld(t *testing.T) {
 		t.Fatalf("the third: over %+v calls %+v", over, r.Open("s"))
 	}
 	// The first's task over: the agent's own turn answers the first, not the later held one.
+	r.Watch(session.Notice{Session: "s", Kind: session.NoticeTasks, TaskIDs: []string{"t2"}})
 	begin(r, "T6", "")
-	if c, ok := r.Of("s", "T6", run("t2")); !ok || c.Channel != "a" {
+	if c, ok := r.WorkChannel("s"); !ok || c.Ir != "far" || c.Channel != "a" {
+		t.Fatalf("report for t1 routed to %+v %v", c, ok)
+	}
+	if c, ok := r.Of("s", "T6", nil); !ok || c.Channel != "a" {
 		t.Fatalf("with t1 over its own turn answers %+v %v", c, ok)
 	}
 	// That turn starts a task of its own: the call it answered waits for it.

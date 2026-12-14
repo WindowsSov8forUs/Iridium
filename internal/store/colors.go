@@ -38,6 +38,9 @@ func (s *Store) KeepColors(colors []string) error {
 			return err
 		}
 	}
+	if _, err := s.db.Exec(`UPDATE workspaces SET color = '' WHERE color <> '' AND color NOT IN (`+in+`)`, args...); err != nil {
+		return err
+	}
 	return nil
 }
 

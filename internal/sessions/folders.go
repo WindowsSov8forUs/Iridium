@@ -31,6 +31,8 @@ type PeerFolders interface {
 	// its last ends it, answered as the file is there whole. Pieces one after another; one
 	// left a while, given up, nothing at path (Remote.FolderWrite).
 	FolderWritePart(ctx context.Context, path, write string, size, offset int64, data []byte) error
+	// FolderCommit checks the expected content on the writing machine.
+	FolderCommit(ctx context.Context, path, base string, data []byte) error
 	// FolderMkdir makes the folder at path, its parent there.
 	FolderMkdir(ctx context.Context, path string) error
 }
@@ -93,3 +95,7 @@ func (r *Remote) FolderWrite(ctx context.Context, path string, src io.Reader, si
 }
 
 var _ PeerFolders = (*Remote)(nil)
+
+func (r *Remote) FolderCommit(ctx context.Context, path, base string, data []byte) error {
+	return r.call(ctx, "FolderCommit", nil, path, base, data)
+}

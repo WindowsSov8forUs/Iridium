@@ -113,7 +113,10 @@ func Open(path string, sources Sources) *File { return OpenAs(path, Claude, sour
 
 // OpenAs is the transcript at path, in format f. A path ending .zstd or .zst is read as zstd.
 func OpenAs(path string, f Format, sources Sources) *File {
-	file := &File{path: path, sources: sources, format: f, dsh: dshName.MatchString(filepath.Base(path)), own: filepath.Base(path) == OwnFile}
+	wrapped := func(off int64, raw []byte, max int, src Sources) []api.Block {
+		return restoreShadowBlocks(f(off, raw, max, src))
+	}
+	file := &File{path: path, sources: sources, format: wrapped, dsh: dshName.MatchString(filepath.Base(path)), own: filepath.Base(path) == OwnFile}
 	if strings.HasSuffix(path, ".zstd") || strings.HasSuffix(path, ".zst") {
 		file.zst = &frames{}
 	}
@@ -768,12 +771,7 @@ func blocksOf(off int64, raw []byte, max int, sources Sources) []api.Block {
 					add(api.Block{Kind: api.BlockKindThinking, Text: text, Length: n})
 				}
 			case "tool_use":
-				input := "{}"
-				var buf bytes.Buffer
-				if len(i.Input) > 0 && json.Indent(&buf, i.Input, "", "  ") == nil {
-					input = buf.String()
-				}
-				text, n := clip(input, max)
+				text, n := formatToolInput(i.Input, max)
 				add(api.Block{Kind: api.BlockKindTool, ID: i.ID, Name: i.Name, Input: text, Length: n})
 			}
 		}

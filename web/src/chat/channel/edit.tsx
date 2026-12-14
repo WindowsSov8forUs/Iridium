@@ -1,14 +1,16 @@
 // 编辑资料 (docs/next/group.md "改资料", "资料卡"; kumo, 2026-11-16: never a page of its own):
 // what a card turns into in its own popover (g-slide, back to the card at its top left), or what
 // pops out of a menu's item. An agent's: what it is called by, its intro, its persona (a page of
-// the popover: persona.tsx), its face, its background; 存为角色; what it chose to remember. A channel's: its name in place of the nick, its face apart from its agents' (kumo,
+// the popover: persona.tsx), its face, its background; 存为角色. A channel's: its name in place of the nick, its face apart from its agents' (kumo,
 // 2026-11-16). Each is saved as it is changed. The face itself changes the face (docs/前端设计规范.md "点头像就是换头像"): a picture
 // chosen, cropped round as this panel's own avatar is (profile.tsx Crop). Yours (a person's):
 // SelfEdit, this panel's own profile (profile.tsx), in the same frame.
+import { isFar } from "../../node";
+import { WorkingDirectory } from "../../directory";
 import { useQueryClient } from "@tanstack/react-query";
 import { useQuery } from "../../api/query";
 import { Menu } from "@base-ui/react/menu";
-import { ChevronLeft, Contact, LoaderCircle, Plus, Trash2 } from "lucide-react";
+import { ChevronLeft, Contact, LoaderCircle, Plus } from "lucide-react";
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { api } from "../../api/client";
 import { type Agent, type Profile, type ProfilePatch } from "../../api/types.gen";
@@ -17,7 +19,6 @@ import { FaceGlow } from "../../glow";
 import { PersonaEditor, PersonaRow } from "../../persona";
 import { t, useLang } from "../../i18n";
 import { AvatarCrop, Crop, Profile as Own } from "../../profile";
-import { openChat } from "../../route";
 import { useCarried, useList } from "../../store";
 import { errText, toast } from "../../toast";
 import { saveAsRole, useRoles } from "../../roles";
@@ -25,7 +26,7 @@ import { cn, FaceChangeOver, IconKey, MENU_ITEM, MenuPortal, Tip } from "../../u
 import type { Editing } from "./editing";
 import { OnSection } from "./onedit";
 import { Face } from "./face";
-import { cardQ, memoryQ, profileQ } from "./gate";
+import { cardQ, profileQ } from "./gate";
 import { memberError } from "./key";
 import { validNick } from "./lib";
 import { agentOfRecord } from "../../who";
@@ -61,8 +62,8 @@ export function Frame({ back, title = t("profile.edit"), dir, children }: { back
 }
 
 /** 编辑资料 of a channel's card, or of agent's (editing.agent). back: to the card it came
- *  from; done: the popover put away (going to a channel from a memory). */
-export function EditBody({ editing, back, done }: { editing: Editing; back?: () => void; done: () => void }) {
+ *  from. */
+export function EditBody({ editing, back }: { editing: Editing; back?: () => void }) {
   useLang();
   const { channel, agent } = editing;
   const qc = useQueryClient();
@@ -159,6 +160,7 @@ export function EditBody({ editing, back, done }: { editing: Editing; back?: () 
             save={(v) => save(agent ? { name: v } : { name: v.trim() })}
             explain={memberError}
           />
+          {!isFar(channel) && <WorkingDirectory id={agent ?? channel} agent={!!agent} />}
           {agent && <PersonaRow value={p.persona} open={() => setPersona(true)} />}
           {/* The face: a picture, cropped as the face's, or none. */}
           <FacePick
@@ -173,7 +175,6 @@ export function EditBody({ editing, back, done }: { editing: Editing; back?: () 
           />
           {session && <RoleRow session={session} channel={channel} agent={kind} />}
           {session && <OnSection channel={channel} session={session} />}
-          {session && <Memories session={session} done={done} />}
         </>
       )}
     </Frame>
@@ -248,68 +249,5 @@ function RoleRow({ session, channel, agent }: { session: string; channel: string
         </MenuPortal>
       </Menu.Root>
     </div>
-  );
-}
-
-const day = (ms: number, lang: string) => new Date(ms).toLocaleString(lang === "zh" ? "zh-CN" : "en", { year: "numeric", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
-
-/** 记忆: what the agent chose to remember, the newest first: its words, when, the channel and
- *  the message it was at (pressed: that channel), and a key that deletes it, pressed twice. */
-function Memories({ session, done }: { session: string; done: () => void }) {
-  const lang = useLang();
-  const qc = useQueryClient();
-  const mq = memoryQ(session);
-  const key = mq.queryKey;
-  const q = useQuery({ ...mq, staleTime: 0 });
-  useAgain("memory", key);
-  const [sure, setSure] = useState<number | null>(null);
-  useEffect(() => {
-    if (sure === null) return;
-    const id = setTimeout(() => setSure(null), 3000);
-    return () => clearTimeout(id);
-  }, [sure]);
-  const forget = (id: number) => {
-    if (sure !== id) return setSure(id);
-    setSure(null);
-    void api.forget(session, id).then(
-      () => qc.invalidateQueries({ queryKey: key }),
-      (e) => toast(t("err.action"), { error: true, description: errText(e) }),
-    );
-  };
-  const list = [...(q.data ?? [])].sort((a, b) => b.at - a.at);
-  return (
-    <section className="mt-4 flex flex-col">
-      <h2 className="m-0 mb-1 flex h-4 items-center text-xs font-medium text-ink-3">{t("profile.memory")}</h2>
-      {/* Not come yet: the line "none" would take, kept (the page is whole as it opens). */}
-      {q.error ? <p className="m-0 py-3 text-sm text-err">{errText(q.error)}</p> : !list.length ? <p className={cn("m-0 py-3 text-sm text-ink-3", !q.data && "invisible")}>{t("profile.memoryNone")}</p> : null}
-      <ul className="m-0 flex list-none flex-col p-0">
-        {list.map((m) => (
-          <li key={m.id} className="g-fade flex items-start gap-2 py-1.5">
-            <div className="min-w-0 flex-1">
-              <p className="m-0 text-sm leading-5 whitespace-pre-wrap [overflow-wrap:anywhere]">{m.text}</p>
-              <div className="flex min-w-0 flex-wrap items-center gap-x-2 text-xs leading-5 text-ink-3 tabular-nums">
-                <span>{day(m.at, lang)}</span>
-                {m.channel && (
-                  <button type="button" onClick={() => (done(), openChat(m.channel!))} className="min-w-0 truncate rounded-sm underline decoration-ink-4 underline-offset-2 hover:text-ink hover:decoration-ink-2">
-                    {[m.name || m.channel.slice(0, 8), m.seq ? `#${m.seq}` : ""].filter(Boolean).join(" ")}
-                  </button>
-                )}
-              </div>
-            </div>
-            <Tip label={t(sure === m.id ? "profile.forgetSure" : "profile.forget")}>
-              <button
-                type="button"
-                aria-label={t(sure === m.id ? "profile.forgetSure" : "profile.forget")}
-                onClick={() => forget(m.id)}
-                onBlur={() => setSure(null)}
-                className={cn("g-press grid size-7 shrink-0 place-items-center rounded-md hover:g-picked pointer-coarse:size-9", sure === m.id ? "g-picked text-err" : "text-ink-3 hover:text-ink")}
-              >
-                <Trash2 size={14} />
-              </button>
-            </Tip>
-          </li>
-        ))}
-      </ul>
-    </section>
   );
 }

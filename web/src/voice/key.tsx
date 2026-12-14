@@ -9,6 +9,7 @@ import { useWorkspaces } from "../data";
 import { t, useLang } from "../i18n";
 import { useWhoList } from "../data";
 import { Avatar, cn, PopSurface, Switch, Tip } from "../ui";
+import { personPattern } from "../who";
 import { leave, mute, NOISES, QUALITIES, setGain, setNoise, setQuality, useVoice, type Numbers } from "./state";
 
 /** Bytes, short: 512 B, 38 KB, 1.4 MB. */
@@ -69,7 +70,7 @@ export function VoiceDock({ side = "top", className }: { side?: "top" | "bottom"
             {v.members.map((m) => (
               <li key={m.id} className={cn("flex h-8 items-center gap-2 text-sm", m.muted && "text-ink-3")}>
                 <span className="relative grid">
-                  <Avatar src={who.find((w) => w.id === (m.login || m.app))?.avatar} name={m.name} size={22} />
+                  <Avatar src={who.find((w) => w.id === (m.login || m.app))?.avatar} name={m.name} size={22} pattern={personPattern(m.login || m.app)} />
                   {/* Speaking: a dot on the corner. */}
                   {v.speaking.includes(m.id) && <span role="img" aria-label={t("voice.speaking")} className="g-pop absolute -top-0.5 -right-0.5 size-2 rounded-full bg-run shadow-[0_0_0_1.5px_var(--glass-thick-solid)]" />}
                 </span>

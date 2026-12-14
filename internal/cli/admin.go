@@ -74,9 +74,22 @@ func socketClient(path string) *http.Client {
 
 // adminCommands are the ones this file runs.
 var adminCommands = map[string]func(adminEnv, []string, io.Writer, io.Writer) int{
+	"master": masterCmd,
 	"public": publicCmd,
 	"run":    runCmd,
 	"github": githubCmd, // github.go
+}
+
+func masterCmd(e adminEnv, args []string, stdout, stderr io.Writer) int {
+	if len(args) != 1 || strings.TrimSpace(args[0]) == "" {
+		fmt.Fprintln(stderr, "usage: ir master <login>")
+		return 2
+	}
+	if _, err := e.call(http.MethodPut, "/v1/internal/machines/host/master", api.SetMaster{Who: args[0]}, nil); err != nil {
+		return failed(stderr, "master", err)
+	}
+	fmt.Fprintln(stdout, args[0])
+	return 0
 }
 
 // call sends one request to the daemon and decodes its JSON reply into out; it gives the status.

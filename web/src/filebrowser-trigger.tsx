@@ -1,6 +1,6 @@
 // Sidebar and chat folder keys reach the same dialog. Their code and listing are warmed ahead.
 // Shared trigger and dialog handle for the read-only file browser: used by the sidebar key
-// (filebrowser-key.tsx) and chat folder mentions/cards (chat/mention.tsx), falling back to
+// (sidebar.tsx HeadKeys) and chat folder mentions/cards (chat/mention.tsx), falling back to
 // openPlace when no browser dialog is mounted.
 import { Dialog } from "@base-ui/react/dialog";
 import { mergeProps } from "@base-ui/react/merge-props";

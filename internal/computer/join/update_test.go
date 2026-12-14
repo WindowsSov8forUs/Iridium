@@ -19,7 +19,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/kumoSleeping/iridium/internal/hold"
 	"github.com/kumoSleeping/iridium/internal/joinscript"
+	"github.com/kumoSleeping/iridium/internal/platform"
+	"github.com/kumoSleeping/iridium/internal/remote"
 	"github.com/kumoSleeping/iridium/internal/remote/executor"
 	"github.com/kumoSleeping/iridium/internal/remote/wire"
 	"github.com/kumoSleeping/iridium/internal/version"
@@ -142,5 +145,74 @@ func TestUpdate(t *testing.T) {
 	case q := <-asked:
 		t.Fatalf("asked %q", q)
 	case <-time.After(50 * time.Millisecond):
+	}
+}
+
+// With agents running between turns (kumo, 2026-12-03: Otae-1's stayed on v0.2.91 two weeks, its
+// agents never all ended), it restarts once those left are idle as the Iridium says, and waits
+// while one is in a turn.
+func TestRestartWhenAgentsIdle(t *testing.T) {
+	was := idleEvery
+	idleEvery = 10 * time.Millisecond
+	defer func() { idleEvery = was }()
+	root := t.TempDir()
+	hub := &remote.Hub{Dir: func(unit string) string { return filepath.Join(root, unit) }, Logf: t.Logf}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { hub.Serve(w, r, "m1", "pc") }))
+	defer srv.Close()
+	ex, err := executor.New(executor.Options{URL: "ws" + strings.TrimPrefix(srv.URL, "http"), State: t.TempDir(), Shell: true, Logf: t.Logf})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { _ = ex.Run(ctx); close(done) }()
+	defer func() { cancel(); <-done; ex.Close() }()
+	mc := hub.Machine("m1")
+	for end := time.Now().Add(10 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		if _, ok := mc.Hello(); ok {
+			break
+		}
+		if time.Now().After(end) {
+			t.Fatal("not connected")
+		}
+	}
+	l := mc.Launcher()
+	for _, u := range []string{"a", "b"} {
+		dir := filepath.Join(root, u)
+		if err := hold.Prepare(dir, hold.Spec{Argv: []string{"/bin/sh", "-c", "echo ready; cat > /dev/null"}, Env: os.Environ(), Cwd: root}); err != nil {
+			t.Fatal(err)
+		}
+		if err := l.Start(ctx, platform.Unit{Name: u}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	busy := func(n int) {
+		t.Helper()
+		for end := time.Now().Add(10 * time.Second); ex.Busy() != n; time.Sleep(10 * time.Millisecond) {
+			if time.Now().After(end) {
+				t.Fatalf("%d busy, want %d", ex.Busy(), n)
+			}
+		}
+	}
+	busy(2) // started there, nothing said of them
+	idle := l.(interface{ Idle(string, bool) }).Idle
+	idle("a", true) // b is in a turn
+	busy(1)
+	o := Options{Out: io.Discard, Prog: Program{Name: "iridium", Self: "ir-app", Update: true}}
+	restarted := make(chan struct{})
+	go o.restartWhen(ctx, ex.Busy, "v1.0.1", func() { close(restarted) })
+	select {
+	case <-restarted:
+		t.Fatal("restarted while b was in a turn")
+	case <-time.After(300 * time.Millisecond):
+	}
+	if n := ex.Busy(); n != 1 {
+		t.Fatalf("%d busy, want b's 1", n)
+	}
+	idle("b", true) // its turn ended: both run, neither at work
+	select {
+	case <-restarted:
+	case <-time.After(5 * time.Second):
+		t.Fatal("not restarted with its agents idle")
 	}
 }

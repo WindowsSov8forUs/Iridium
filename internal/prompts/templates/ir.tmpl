@@ -2,28 +2,16 @@
 {{define "ir" -}}
 <ir>
 ir api [METHOD] <path|satori.method> [k=v | k:=json | k==query]... [--wait] reaches {{if .Remote}}the Iridium hosting you, over HTTPS; a folder is this computer's{{else}}Iridium{{end}}.
-Routes, e.g. ir api help message.list, sessions/<id>, self, terms/run (their fields); called as ir api message.list channel_id=<id>, ir api PATCH internal/self name=<name>:
-- channel.{create,list,get,update,delete}; guild.{list,get}; guild.member.{list,get}; login.get; user.get; upload.create
-- message.{list,get,create,update,delete}; reaction.{create,delete,list,clear}; block.{list,get,outline}
-- channels/<id>: PATCH; members GET/POST, members/<member> PATCH/DELETE; reads, profile GET; avatar GET/PUT/DELETE; scripts GET/POST, scripts/<name> PATCH/DELETE, scripts/<name>/run POST, scripts/<name>/runs GET
-- sessions: GET; <id> GET/PATCH; <id>/{interrupt,stop,confirm,continue,attach,uploads} POST; <id>/tasks/<task>/stop POST; <id>/{model,mode,effort,preset} PUT; <id>/{presets,commands,quota,first,image,injections} GET; <id>/rules GET/DELETE; <id>/queue/<input>/steer POST; <id>/files/<ref> GET
-- agents GET, agents/<agent>/choices GET; nodes GET (another Iridium's channels: Satori with channel_id <node>/<id>, ir api help shared); roles, personas GET
-- self GET/PATCH; members/<who> GET/PATCH; recall, remember POST; memory GET, memory/<id> DELETE
-- terms/run POST; terms GET, terms/<id> GET/DELETE, terms/<id>/screen GET, terms/<id>/input POST
-- files/copy POST; links POST; folders GET/POST; guilds/<id> PATCH
-- secrets GET, secrets/<name> PUT; usage, quota, github GET
-Memory:
-- ir api POST internal/recall q='<words>': search your memory and your channels' messages.
-- ir api POST internal/remember text='<note>': keep a note for your later contexts, at most 300 characters; only when needed.
-Stop a turn: POST internal/sessions/<id or name>/interrupt: your own with nothing to add; another agent's only if it loops or does harm, saying why.
+Help (read on demand): ir api help <route|topic> — topics: common, satori, sessions, profile, shell, files, groups, shared, wake, secrets, github, apps, usage.
+Recall: POST internal/recall q='<words>': search your channels' messages.
 Files: POST internal/links path=<place>, then embed ![caption](ir:<id>); a self-contained .html runs there as a live diagram.
+Utils: ir utils (only check --help when asked or prompted by Iridium).
 {{- if not .Remote}}
-Secrets: never in chat; ir run --secret <NAME> -- <cmd>.
-A bot: POST internal/apps name=<n> secret=<S> --wait.
+Safety: never put secrets in chat (ir api help secrets); git/gh run as the turn's user, never gh auth login.
+{{- else}}
+Safety: git/gh run as the turn's user, never gh auth login.
 {{- end}}
-Wakes on a time or on words, and commands Iridium runs: ir api help wake.
-GitHub: git and gh are signed in as the person your turn runs for; as another bound person: IR_GITHUB_USER=<name> git push …; never gh auth login.
-Places: a place is written <computer>@<node>:<path>, a node's host host@<node>; a relative path goes from your working folder on the machine you run on, from the home elsewhere.
-Other computers: ir sh <computer>@<node>[:dir] -- <cmd> (--pin: shown to the person, only when they should watch or use it; Windows: ir cmd, or ir ps for PowerShell); ir cp <from> <to>, each a place.
+Places: /@ir/<computer>@<node>/<path> (works for both personal computers <computer>@<node> and linked node hosts host@<node>; Windows C: as /C/; ~/x home; ./x from your working folder on your computer, home elsewhere), taken by ir routes, ir sh/cp, and {{if eq .Agent "agy"}}remote read/edit/write (prefer over ir sh for remote files; read_file/edit_file/write_file are local-disk only){{else if eq .Agent "codex"}}remote read/edit/write (prefer over ir sh for remote files; apply_patch is local-disk only){{else}}single-file read/edit/write (prefer over ir sh for remote files){{end}}; search, listing, and local commands do not take /@ir/.
+Other computers: ir sh <computer>@<node> (or <place>) -- <cmd> (--pin: shown to the person, only when they should watch or use it; Windows: ir cmd, or ir ps for PowerShell); ir cp <from> <to>.
 </ir>
 {{- end}}

@@ -8,9 +8,6 @@ import (
 	"image/png"
 	"math"
 	"sync"
-	"time"
-
-	"github.com/egoist/mygo"
 )
 
 // The tray's 待办 (otae-c #1146, #1148): while something needs me at any of the Iridiums the app
@@ -18,32 +15,36 @@ import (
 // them), a row 待办 N at the top of the tray's menu, an amber dot at it, and a dot on the tray's
 // icon; pressed, the main window with 待办 open. Nothing needing me: neither.
 
-var trayTodo struct {
+type trayTodoState struct {
 	sync.Mutex
 	n      int
-	base   []byte               // the tray's icon without the dot
-	tmpl   bool                 // base is a template (the menu bar's, a Mac's): the dot its colour, tinted with it
-	dotted bool                 // the icon has the dot
-	due    map[string]time.Time // 待办 to be opened at an Iridium's page once it greets (openInbox)
+	base   []byte // the tray's icon without the dot
+	tmpl   bool   // base is a template (the menu bar's, a Mac's): the dot its colour, tinted with it
+	dotted bool   // the icon has the dot
 }
 
 // todoAmber is --need (web/src/styles.css), oklch(0.78 0.15 72).
 var todoAmber = color.NRGBA{242, 166, 53, 255}
 
 // todoN is the count as the tray has it now.
-func todoN() int {
-	trayTodo.Lock()
-	defer trayTodo.Unlock()
-	return trayTodo.n
+func (u *ui) todoN() int {
+	u.todo.Lock()
+	defer u.todo.Unlock()
+	return u.todo.n
 }
 
 // todoCount is what needs me across the Iridiums the app reads.
-func todoCount() int {
-	sideFeed.Lock()
-	defer sideFeed.Unlock()
+func (u *ui) todoCount() int {
+	u.side.Lock()
+	defer u.side.Unlock()
 	n := 0
-	for _, s := range sideFeed.sides {
-		n += s.Side.Asks + len(s.Side.Needs)
+	for _, s := range u.side.sides {
+		n += s.Side.Asks
+		for _, r := range s.Side.Needs {
+			if r.Asked || r.Mine || r.At == "me" {
+				n++
+			}
+		}
 	}
 	return n
 }
@@ -51,17 +52,17 @@ func todoCount() int {
 // todoTell takes the count again: the menu drawn again and the icon's dot put on or off as it
 // changed.
 func (u *ui) todoTell() {
-	n := todoCount()
-	trayTodo.Lock()
-	was := trayTodo.n
-	trayTodo.n = n
-	base, tmpl := trayTodo.base, trayTodo.tmpl
+	n := u.todoCount()
+	u.todo.Lock()
+	was := u.todo.n
+	u.todo.n = n
+	base, tmpl := u.todo.base, u.todo.tmpl
 	on := n > 0
-	icon := base != nil && trayTodo.dotted != on
+	icon := base != nil && u.todo.dotted != on
 	if icon {
-		trayTodo.dotted = on
+		u.todo.dotted = on
 	}
-	trayTodo.Unlock()
+	u.todo.Unlock()
 	u.mu.Lock()
 	t := u.tray
 	u.mu.Unlock()
@@ -79,10 +80,10 @@ func (u *ui) todoTell() {
 }
 
 // trayIconSet keeps the tray's icon as it was made (no dot): todoTell puts the dot on it.
-func trayIconSet(icon []byte, tmpl bool) {
-	trayTodo.Lock()
-	trayTodo.base, trayTodo.tmpl, trayTodo.dotted = icon, tmpl, false
-	trayTodo.Unlock()
+func (u *ui) trayIconSet(icon []byte, tmpl bool) {
+	u.todo.Lock()
+	u.todo.base, u.todo.tmpl, u.todo.dotted = icon, tmpl, false
+	u.todo.Unlock()
 }
 
 // dotted is icon (a PNG) with a dot at its top right, a ring cut out round it so that it stands
@@ -131,57 +132,7 @@ func dotted(icon []byte, mono bool) []byte {
 	return buf.Bytes()
 }
 
-// openInbox shows the main window with 待办 open: on the Iridium it shows, else the one it would
-// open on. A page loaded only now is told once it greets (todoGreeted).
+// openInbox opens the standalone Inbox/Favorites window at the Inbox view.
 func (u *ui) openInbox() {
-	u.mu.Lock()
-	m := u.main
-	at := ""
-	if m != nil {
-		at = m.shown
-	}
-	u.mu.Unlock()
-	if at == "" {
-		c, _ := loadConfig()
-		at = c.current()
-		if s := c.server(at); s == nil || c.HideLocal && s.Local || c.away(at) != nil {
-			at = ""
-			for _, a := range u.railOrder(c) {
-				if c.away(a) == nil {
-					at = a
-					break
-				}
-			}
-		}
-	}
-	if at == "" {
-		u.show()
-		return
-	}
-	trayTodo.Lock()
-	if trayTodo.due == nil {
-		trayTodo.due = map[string]time.Time{}
-	}
-	trayTodo.due[at] = time.Now()
-	trayTodo.Unlock()
-	u.showServerThen(at, "", func(p *mygo.Page) {
-		if pn := u.paneOf(p); pn != nil && pn.loading.Load() {
-			return // told as it greets
-		}
-		trayTodo.Lock()
-		delete(trayTodo.due, at)
-		trayTodo.Unlock()
-		reply(p, map[string]any{"inbox": true})
-	})
-}
-
-// todoGreeted: address's page has loaded (ir:hello): 待办 opened there if it was asked for lately.
-func todoGreeted(p *mygo.Page, address string) {
-	trayTodo.Lock()
-	at, ok := trayTodo.due[address]
-	delete(trayTodo.due, address)
-	trayTodo.Unlock()
-	if ok && time.Since(at) < 30*time.Second {
-		reply(p, map[string]any{"inbox": true})
-	}
+	u.openHub("inbox")
 }

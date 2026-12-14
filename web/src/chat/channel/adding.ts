@@ -1,3 +1,5 @@
+import { useSyncExternalStore } from "react";
+
 // A channel just made with no agent yet (create.tsx): the + beside its members' key opens on it
 // by itself, once (top.tsx): adding its agents is what there is to do in it.
 let asked: string | null = null;
@@ -9,6 +11,36 @@ export type AddAt = { node: string; cwd: string };
 const addAt = new Map<string, AddAt>();
 /** Where channel id's agents are to be added; none: as any. */
 export const addingAt = (id: string) => addAt.get(id);
+
+/** Per-channel working directory overrides picked in the file browser for the + invite panel
+ *  (keyed by channel + target node id; "" for the local host). Kept outside the menu popup so
+ *  the picked directory survives closing the menu while the file browser dialog is open. */
+export type PickedDir = { display: string; place: string };
+const inviteDirs = new Map<string, PickedDir>();
+const dirSubs = new Set<() => void>();
+const dirKey = (ch: string, node = "") => `${ch}\0${node}`;
+const subDir = (f: () => void) => (dirSubs.add(f), () => void dirSubs.delete(f));
+export function useInviteDir(ch: string, node = ""): PickedDir | undefined {
+  return useSyncExternalStore(subDir, () => inviteDirs.get(dirKey(ch, node)));
+}
+export function setInviteDir(ch: string, node: string, dir: PickedDir): void {
+  inviteDirs.set(dirKey(ch, node), dir);
+  dirSubs.forEach((f) => f());
+}
+export function clearInviteDirs(ch?: string): void {
+  if (ch === undefined) inviteDirs.clear();
+  else for (const k of inviteDirs.keys()) if (k.startsWith(`${ch}\0`)) inviteDirs.delete(k);
+  dirSubs.forEach((f) => f());
+}
+
+/** Tab in the + panel to reopen on after picking a folder in the file browser. */
+const reopenTabs = new Map<string, string>();
+export const setReopenTab = (ch: string, tab: string) => void reopenTabs.set(ch, tab);
+export function takeReopenTab(ch: string): string | undefined {
+  const tab = reopenTabs.get(ch);
+  reopenTabs.delete(ch);
+  return tab;
+}
 
 /** The + of channel id is to open once its bar is drawn (at: on that node's tab, adding there in
  *  that folder). */

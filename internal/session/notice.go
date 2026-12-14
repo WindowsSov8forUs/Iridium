@@ -56,7 +56,7 @@ const (
 	// daemon saw read again, what it wrote meanwhile read; one that ended before this daemon, its
 	// record read): its state is whole. Once each time it is taken up.
 	NoticeCaught NoticeKind = "caught"
-	NoticeTasks NoticeKind = "tasks"
+	NoticeTasks  NoticeKind = "tasks"
 )
 
 // Notice is one thing that happened in a session, live (never from a replay).
@@ -70,6 +70,7 @@ type Notice struct {
 	RequestID  string
 	Status     api.Status
 	Background bool
+	TaskIDs    []string `json:",omitempty"` // Running tasks on NoticeTasks.
 	// Before, After on NoticeUserRecorded: byte offsets [Before, After) of the user block in the
 	// session's transcript, used to bound the settled prior work and start the next carrier's work.
 	Before, After int64

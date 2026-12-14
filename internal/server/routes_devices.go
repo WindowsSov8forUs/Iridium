@@ -177,7 +177,7 @@ func (s *Server) issueFor(w http.ResponseWriter, r *http.Request, req api.NewInv
 	}
 	info, ok := s.gate().Find(req.Login)
 	own := ok && info.Kind == gate.KindPanel && c.Web() && c.Login == info.ID
-	if !own && !s.mayApprove(c) {
+	if !own && !s.managesLogin(c, info.ID) {
 		forbid(w, errApprove)
 		return
 	}

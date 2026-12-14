@@ -28,6 +28,7 @@ type Msg struct {
 	Seq      int64
 	Author   string
 	Platform string // external Link node or Bot platform name, empty for this node's own members
+	AuthorID string // stable member ID emitted inline on a non-agent author's first message in context
 	From     string
 	Quote    int64
 	Body     string
@@ -91,7 +92,7 @@ func ChannelPart(c Channel) Part {
 		if m.Left > 0 {
 			body += prompts.Must("cut", map[string]any{"Left": m.Left, "Pull": c.Pull, "Channel": c.ID, "Seq": m.Seq})
 		}
-		msgs = append(msgs, prompts.Must("message", map[string]any{"Seq": m.Seq, "Author": m.Author, "Platform": m.Platform, "Quote": m.Quote, "Body": body}))
+		msgs = append(msgs, prompts.Must("message", map[string]any{"Seq": m.Seq, "Author": m.Author, "Platform": m.Platform, "AuthorID": m.AuthorID, "Quote": m.Quote, "Body": body}))
 	}
 	p.Sections = append(p.Sections, Section{Name: "messages", Text: strings.Join(msgs, "\n")})
 	return p

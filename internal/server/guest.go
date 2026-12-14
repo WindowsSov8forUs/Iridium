@@ -2,7 +2,6 @@ package server
 
 import (
 	"encoding/json"
-	"errors"
 	"fmt"
 	"net/http"
 	"slices"
@@ -10,13 +9,12 @@ import (
 	"sync"
 
 	"github.com/kumoSleeping/iridium/internal/access"
-	"github.com/kumoSleeping/iridium/internal/agents"
 	"github.com/kumoSleeping/iridium/internal/api"
 	"github.com/kumoSleeping/iridium/internal/channel"
 	"github.com/kumoSleeping/iridium/internal/files"
-	"github.com/kumoSleeping/iridium/internal/gate"
 	"github.com/kumoSleeping/iridium/internal/ident"
 	"github.com/kumoSleeping/iridium/internal/session"
+	"github.com/kumoSleeping/iridium/internal/store"
 )
 
 // What a guest may do (docs/api.md "身份"; kumo, 2026-11-30): a guest login of this node, an app
@@ -33,10 +31,6 @@ import (
 // Not a tool approval or a plan (kumo, 2026-11-30: approving a plan lets the agent
 // begin to act, as a tool approval does): those one not a guest answers, told where it was called.
 func guestAnswers(kind string) bool { return kind == "question" }
-
-// unattendedModes are the approval modes that ask nobody: an agent in one does what a guest
-// login asks of it with no one asked (GuestState.Warn).
-var unattendedModes = []string{"auto", "dontAsk", "bypassPermissions", "danger-full-access"}
 
 // unknownOrigin is the login a turn is taken to be for when it is no one's (its agent began it,
 // origin.go selfBegun) in a channel a guest enters, or joined by two guests: a guest
@@ -58,38 +52,17 @@ func (s *Server) grantable(id string) bool {
 
 // enteredChannels are the channels c, a guest, enters.
 func (s *Server) enteredChannels(c caller) []string {
-	if c.Web() {
-		t := s.loginAccessOf(c.Login)
-		if len(t.guilds) == 0 {
-			return t.channels
-		}
-		return s.channelsOf(t.guilds, t.channels)
-	}
 	if s.ch == nil {
+		return nil
+	}
+	assigned, err := s.st.Assignments()
+	if err != nil {
+		s.logf("server: folder grants: %v", err)
 		return nil
 	}
 	var out []string
 	for _, x := range s.ch.Channels() {
-		if s.entersHere(c, x.ID) {
-			out = append(out, x.ID)
-		}
-	}
-	return out
-}
-
-// channelsOf are the channels given one by one (chs) and those a guest may be given in
-// folder groups guilds, each once.
-func (s *Server) channelsOf(guilds []int64, chs []string) []string {
-	out := slices.Clone(chs)
-	if s.st == nil || s.ch == nil || len(guilds) == 0 {
-		return out
-	}
-	assigned, err := s.st.Assignments()
-	if err != nil {
-		return out
-	}
-	for _, x := range s.ch.Channels() {
-		if slices.Contains(guilds, assigned[x.ID].Workspace) && !slices.Contains(out, x.ID) {
+		if s.enters(c, x.ID, func() (int64, bool) { g := assigned[x.ID].Workspace; return g, g != 0 }) {
 			out = append(out, x.ID)
 		}
 	}
@@ -109,12 +82,13 @@ func (s *Server) userFilter(c caller) func(string) bool {
 	if s.nonGuest(c) {
 		return func(string) bool { return true }
 	}
+	admin := s.manager(c)
 	channels := sync.OnceValue(func() []string { return s.enteredChannels(c) })
 	agents, people, wholeApps, apps := map[string]bool{}, map[string]bool{}, map[string]bool{}, map[string]bool{}
 	everyone := false
 	next := 0
 	return func(id string) bool {
-		if id == c.Login || id == c.App || id == c.ID() || c.Login != "" && id == s.loginID(c.App, c.Login) {
+		if admin && ident.IsPerson(id) || id == c.Login || id == c.App || id == c.ID() || c.Login != "" && id == s.loginID(c.App, c.Login) {
 			return true
 		}
 		agent := ident.IsAgent(id)
@@ -248,56 +222,6 @@ func (s *Server) mayAnswerAsGuest(c caller, id, request string) error {
 	return errNoSession
 }
 
-// setGuest puts login id of this node in 访客模式 or takes it out, given folder groups guilds (a
-// guest's; none for one not a guest), each a group there, and channels one by one: of those it
-// has, the ones it keeps (more, each grantable, only where one channel is still given so: an
-// agent's invite, joined). Warnings: the channels it enters whose agents run unattended.
-func (s *Server) setGuest(id string, guest bool, guilds []int64, channels []string, more bool) (api.GuestState, error) {
-	out := api.GuestState{Guest: guest, Guilds: []int64{}, Channels: []string{}}
-	if !guest {
-		guilds, channels = nil, nil
-	}
-	was := s.loginAccessOf(id)
-	for _, g := range guilds {
-		if !s.guildThere(g) {
-			return out, fmt.Errorf("%w: %d: no such folder group", session.ErrBadRequest, g)
-		}
-		if !slices.Contains(out.Guilds, g) {
-			out.Guilds = append(out.Guilds, g)
-		}
-	}
-	for _, ch := range channels {
-		if !more && !slices.Contains(was.channels, ch) {
-			return out, fmt.Errorf("%w: %s: a channel is no longer given by itself (a folder group is); only those given before are kept", session.ErrBadRequest, ch)
-		}
-		if more && !s.grantable(ch) {
-			return out, fmt.Errorf("%w: %s: not a channel a guest may enter (one of its own, not an agent's session)", session.ErrBadRequest, ch)
-		}
-		if !slices.Contains(out.Channels, ch) {
-			out.Channels = append(out.Channels, ch)
-		}
-	}
-	if ok, err := s.st.SetLoginGuest(id, guest); err != nil {
-		return out, err
-	} else if !ok {
-		return out, errNoLogin
-	}
-	if err := s.st.SetLoginChannels(id, out.Channels); err != nil {
-		return out, err
-	}
-	if err := s.st.SetLoginGuilds(id, out.Guilds); err != nil {
-		return out, err
-	}
-	s.guestChanged(id)
-	if guest {
-		s.peopleFollow(id, was.channels, out.Channels)
-	}
-	s.publishList()
-	s.terminalsChanged()
-	out.Warn = s.unattended(s.channelsOf(out.Guilds, out.Channels))
-	return out, nil
-}
-
 // guildThere: folder group g is there.
 func (s *Server) guildThere(g int64) bool {
 	if s.st == nil {
@@ -307,45 +231,6 @@ func (s *Server) guildThere(g int64) bool {
 	return err == nil
 }
 
-var errNoLogin = errors.New("no such person of this node")
-
-// People and entry agree (kumo, 2026-11-30). What a guest enters is its login_channels, the one
-// source; a channel's people say who speaks there. Given a channel (the guest route, an invite), it
-// is named among the channel's people if they do not take it in already (everyone, all of this
-// node); a channel taken away, its name is taken out of them (the rest stay; one left with no
-// people at all keeps the logins of this node, not everyone). The other way, one not a guest naming
-// a guest among a channel's people gives it the channel; taking the name out takes it away
-// (entriesFollow). Only its own name counts, never everyone or all of this node. Made not a guest,
-// a login keeps no channels, its name where it is.
-
-// peopleFollow names guest id among the people of the channels it was given (now, not
-// before) and takes its name out of those taken away.
-func (s *Server) peopleFollow(id string, before, now []string) {
-	me := s.personID(id)
-	for _, ch := range now {
-		if !slices.Contains(before, ch) && !s.has(ch, s.self, id) {
-			if err := s.ch.SetPeople(ch, append(s.ch.People(ch), me)); err != nil {
-				s.logf("server: naming %s in %s: %v", id, ch, err)
-			}
-		}
-	}
-	for _, ch := range before {
-		if slices.Contains(now, ch) {
-			continue
-		}
-		if people := s.ch.People(ch); slices.Contains(people, me) {
-			people = slices.DeleteFunc(people, func(p string) bool { return p == me })
-			if len(people) == 0 {
-				people = []string{ident.People(s.self)} // not everyone: no Bot
-			}
-			if err := s.ch.SetPeople(ch, people); err != nil {
-				s.logf("server: taking %s out of %s: %v", id, ch, err)
-			}
-		}
-	}
-	s.membersChanged()
-}
-
 // guestPerson: people entry p names one guest login of this node, which its own name alone brings
 // into a channel (everyone or all of this node do not); its ID.
 func (s *Server) guestPerson(p string) (string, bool) {
@@ -353,7 +238,7 @@ func (s *Server) guestPerson(p string) (string, bool) {
 	if !ok || node != s.self {
 		return "", false
 	}
-	if _, ok := s.gate().Endpoint(login); !ok || s.loginAccessOf(login).nonGuest {
+	if _, ok := s.gate().Endpoint(login); !ok || !s.guestLogin(login) {
 		return "", false
 	}
 	return login, true
@@ -371,129 +256,29 @@ func (s *Server) coveredBy(people []string, p string) bool {
 	return slices.Contains(people, channel.Everyone) || slices.Contains(people, coverOf(p))
 }
 
-// entriesFollow: channel ch's people, before and after, were set by one not a guest in person:
-// a guest login of this node named in them now (by its own name) enters ch, one no longer named
-// does not.
-func (s *Server) entriesFollow(ch string, before, after []string) {
-	guest := s.guestPerson
-	change := func(id string, in bool) {
-		chs := slices.Clone(s.loginAccessOf(id).channels)
-		if in == slices.Contains(chs, ch) || in && !s.grantable(ch) {
-			return
-		}
-		if in {
-			chs = append(chs, ch)
-		} else {
-			chs = slices.DeleteFunc(chs, func(x string) bool { return x == ch })
-		}
-		if err := s.st.SetLoginChannels(id, chs); err != nil {
-			s.logf("server: %s's channels: %v", id, err)
-		}
-		s.guestChanged(id)
-	}
-	for _, p := range after {
-		if id, ok := guest(p); ok && !slices.Contains(before, p) {
-			change(id, true)
-		}
-	}
-	for _, p := range before {
-		if id, ok := guest(p); ok && !slices.Contains(after, p) {
-			change(id, false)
-		}
-	}
-	s.publishList()
-}
-
-// unattended are the agents of the channels chs in an approval mode that asks nobody
-// (unattendedModes).
-func (s *Server) unattended(chs []string) []api.GuestWarn {
-	var out []api.GuestWarn
-	for _, ch := range chs {
-		name := ""
-		if c, ok := s.ch.Channel(ch); ok {
-			name = c.Name
-		}
-		for _, a := range s.ch.Agents(ch) {
-			st, err := s.ss.State(a)
-			if err != nil {
-				continue
-			}
-			mode := st.Mode
-			if mode == "" {
-				if info, ok := agents.Get(st.Agent); ok {
-					mode = info.Caps.DefaultMode
-				}
-			}
-			if slices.Contains(unattendedModes, mode) {
-				out = append(out, api.GuestWarn{Channel: ch, Name: name, Agent: st.Agent, Nick: s.ch.Shown(a), Mode: mode})
-			}
-		}
-	}
-	return out
-}
-
-// putGuest is PUT /v1/internal/apps/{app}/logins/{login}/guest ({app} this node; one not a
-// guest): the login in 访客模式 or not, a guest's folder groups and channels. No login makes
-// itself one (kumo, 2026-12-07: never meant; before, only the last not a guest could not).
-func (s *Server) putGuest(w http.ResponseWriter, r *http.Request) {
-	if !s.selfApp(w, r) {
-		return
-	}
-	info, ok := s.gate().Find(r.PathValue("login"))
-	if !ok || info.Kind != gate.KindPanel {
-		refuse(w, http.StatusUnprocessableEntity, "no_such_login", "no such person of this node")
-		return
-	}
-	var req api.SetGuest
-	if !readJSON(w, r, &req) {
-		return
-	}
-	c := callerOf(r)
-	if req.Guest && c.Web() && c.Login == info.ID {
-		refuse(w, http.StatusConflict, "own_guest", "a login does not make itself a guest")
-		return
-	}
-	st, err := s.setGuest(info.ID, req.Guest, req.Guilds, req.Channels, false)
-	if err != nil {
-		if errors.Is(err, errNoLogin) {
-			refuse(w, http.StatusUnprocessableEntity, "no_such_login", err.Error())
-			return
-		}
-		s.fault(w, err)
-		return
-	}
-	s.logf("server: %s made %s guest %v (%d folder groups, %d channels)", c.Name, info.Name, st.Guest, len(st.Guilds), len(st.Channels))
-	reply(w, http.StatusOK, st)
-}
-
-// inviteSlot is what an invite keeps for the login that takes it (webapp.Invite.Perms): whether
-// it is a guest, and a guest's folder groups and channels. One that does not say, or says it
-// badly, makes a guest with nothing (as one taken from before 2026-11-30 said less than all).
+// An approved invitation stores the exact host grant. A channel selected
+// on an agent's request becomes explicit membership when the login joins.
 type inviteSlot struct {
-	Guest    bool     `json:"guest"`
-	Guilds   []int64  `json:"guilds,omitempty"`
+	store.Access
 	Channels []string `json:"channels,omitempty"`
 }
 
-// slotOf is the slot for a login, a guest or not, with folder groups and channels: a guest's
-// groups each there, its channels each grantable (a person's invite gives none: invite; an
-// agent's, the one it was called in).
-func (s *Server) slotOf(guest bool, guilds []int64, channels []string) (inviteSlot, error) {
-	if !guest {
-		return inviteSlot{}, nil
+func (s *Server) slotOf(c caller, a store.Access, channels []string) (inviteSlot, error) {
+	var slot inviteSlot
+	if a.Bash && (len(a.Guilds) > 0 || len(channels) > 0) {
+		return slot, fmt.Errorf("%w: give bash or groups", session.ErrBadRequest)
 	}
-	slot := inviteSlot{Guest: true, Guilds: []int64{}, Channels: []string{}}
-	for _, g := range guilds {
-		if !s.guildThere(g) {
-			return slot, fmt.Errorf("%w: %d: no such folder group", session.ErrBadRequest, g)
-		}
-		if !slices.Contains(slot.Guilds, g) {
-			slot.Guilds = append(slot.Guilds, g)
-		}
+	by := s.can(c.Identity, store.Host)
+	if err := s.checkGrant(&a, by, s.hostMaster(c.ID()), nil); err != nil {
+		return slot, err
 	}
+	slot.Access = a
 	for _, ch := range channels {
+		if !by.Bash && !s.entersHere(c, ch) {
+			return slot, access.ErrManage
+		}
 		if !s.grantable(ch) {
-			return slot, fmt.Errorf("%w: %s: not a channel a guest may enter", session.ErrBadRequest, ch)
+			return slot, fmt.Errorf("%w: %s: not a channel", session.ErrBadRequest, ch)
 		}
 		if !slices.Contains(slot.Channels, ch) {
 			slot.Channels = append(slot.Channels, ch)
@@ -502,17 +287,12 @@ func (s *Server) slotOf(guest bool, guilds []int64, channels []string) (inviteSl
 	return slot, nil
 }
 
-// readSlot is what invite blob b says; none or bad: a guest with no channels.
 func readSlot(b []byte) inviteSlot {
-	var slot struct {
-		Guest    *bool    `json:"guest"`
-		Guilds   []int64  `json:"guilds"`
-		Channels []string `json:"channels"`
+	var slot inviteSlot
+	if len(b) != 0 && json.Unmarshal(b, &slot) != nil {
+		return inviteSlot{}
 	}
-	if json.Unmarshal(b, &slot) != nil || slot.Guest == nil || *slot.Guest {
-		return inviteSlot{Guest: true, Guilds: slot.Guilds, Channels: slot.Channels}
-	}
-	return inviteSlot{}
+	return slot
 }
 
 // inviteChannels are the channels an agent's invite need (of session) offers a guest: the
@@ -573,18 +353,6 @@ func (s *Server) itself(param string) func(c caller, r *http.Request) bool {
 // checks the rest: launchIn).
 func (s *Server) launching(c caller, _ *http.Request) bool { return c.byAgent() }
 
-// anAgent: c is an agent (its own memories), or of another Iridium asking of an agent of a
-// channel its link shares (ownMemory).
-func (s *Server) anAgent(c caller, r *http.Request) bool { return c.byAgent() || s.ownMemory(c, r) }
-
-// ownMemory: c is an agent asking of its own memories or those of a session it shares a channel
-// with, or another Iridium's asking of an agent of a channel its link shares (nonGuestAt); not a
-// role's.
-func (s *Server) ownMemory(c caller, r *http.Request) bool {
-	q := r.URL.Query()
-	return q.Get("role") == "" && (c.byAgent() || s.nonGuestAt(c, q.Get("session")))
-}
-
 // seesID: c sees session (or channel) id.
 func (s *Server) seesID(c caller, id string) bool {
 	st, err := s.ss.State(id)
@@ -599,9 +367,8 @@ func (s *Server) guestAround(id string) bool {
 	return s.ch != nil && slices.ContainsFunc(s.ch.Of(id), s.guestIn)
 }
 
-// sharedApps is of the public list l what c, a guest or another Iridium, may know of: every
-// computer whole, whose it is too (kumo #4726: one is used in its users' turns alone, never
-// hidden); of the others, itself and those who share a channel with it (seesUser).
+// The connection list already excludes private computers. Scope the remaining
+// login details and Bot entries to the caller's channels.
 func (s *Server) sharedApps(c caller, l api.Apps) api.Apps {
 	sees := s.userFilter(c)
 	out := api.Apps{Apps: []api.App{}, Logins: []api.Login{}, Invites: []api.PendingInvite{}}
@@ -611,7 +378,7 @@ func (s *Server) sharedApps(c caller, l api.Apps) api.Apps {
 		if !(webPerson(c) && a.Owner != nil && a.Owner.ID == c.Login) {
 			a.Users = slices.DeleteFunc(slices.Clone(a.Users), func(id string) bool { return !sees(s.personID(id)) })
 		}
-		if a.Web || a.Host || a.Computer != nil || a.Type == api.TypeComputer || sees(a.ID) {
+		if a.Web || a.Host || a.Computer != nil || a.Type == api.TypeComputer || a.Received != nil || sees(a.ID) {
 			out.Apps = append(out.Apps, a)
 		}
 	}
@@ -722,6 +489,5 @@ func (s *Server) draftToldIn(c caller, id string) bool {
 	return ch != "" && s.ch != nil && s.ch.In(ch, id) && s.entersHere(c, ch)
 }
 
-// watchesNeeds: c's stream carries "needs": a person who manages (all of them, needsFor), or one
-// a guest or an app (its own turns' questions alone, needsFor).
-func (s *Server) watchesNeeds(c caller) bool { return s.panel(c) || !s.nonGuest(c) && !c.byAgent() }
+// Each non-agent stream receives only its own filtered needs.
+func (s *Server) watchesNeeds(c caller) bool { return !c.byAgent() }

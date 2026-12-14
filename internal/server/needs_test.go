@@ -115,7 +115,7 @@ func TestLoginJoin(t *testing.T) {
 	}
 }
 
-// Who approves (decision 15): a person at the host, or on a login of this node not a guest. Never an
+// Who approves (decision 15): the local entry or an admin in person. Never an
 // agent's ir, an app, or a guest.
 func TestApprovers(t *testing.T) {
 	t.Parallel()
@@ -130,7 +130,7 @@ func TestApprovers(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	l.s.joined(webapp.Joined{Endpoint: guest, Perms: []byte(`{"guest":false}`)})
+	l.s.joined(webapp.Joined{Endpoint: guest, Perms: []byte(`{"bash":true}`)})
 	web := func(id string) caller { return caller{Identity: l.s.webWho(id, id)} }
 	for name, c := range map[string]struct {
 		c    caller
@@ -142,10 +142,10 @@ func TestApprovers(t *testing.T) {
 		"agent in web": {caller{Identity: web(owner).Identity, socket: true, agent: true, session: "s"}, false},
 		"owner":        {web(owner), true},
 		"kept":         {web(kept.ID), false},
-		"guest":        {web(guest.ID), true},
+		"bash only":    {web(guest.ID), false},
 		"app":          {caller{Identity: gate.Identity{App: "app0000000000000", Name: "bot"}}, false},
 	} {
-		if got := l.s.mayApprove(c.c); got != c.want {
+		if got := l.s.panel(c.c); got != c.want {
 			t.Errorf("%s: %v, want %v", name, got, c.want)
 		}
 	}

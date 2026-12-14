@@ -589,8 +589,8 @@ func (s *Store) SetChannelSeen(channel, member string, seq int64) error {
 }
 
 // MoveAgent makes what was session old's the session next's, which goes on in its place (a
-// session cleared): old's place in the channels it is in (its nick in each), its name, its face, its profile, role
-// and memory, and where it was started (kept under "spawned:"); next is marked as going on from
+// session cleared): old's place in the channels it is in (its nick in each), its name, its face, its profile,
+// and where it was started (kept under "spawned:"); next is marked as going on from
 // old (session_before).
 func (s *Store) MoveAgent(old, next string) error {
 	defer s.facesChanged()
@@ -610,7 +610,6 @@ func (s *Store) MoveAgent(old, next string) error {
 		{`UPDATE OR REPLACE meta SET key = ? WHERE key = ?`, []any{"spawned:" + next, "spawned:" + old}},
 		{`UPDATE OR REPLACE profiles SET key = ? WHERE key = ?`, []any{"c:" + next, "c:" + old}},
 		{`UPDATE OR REPLACE avatars SET key = ? WHERE key = ?`, []any{"b:c:" + next, "b:c:" + old}},
-		{`UPDATE memories SET owner = ? WHERE owner = ?`, []any{"c:" + next, "c:" + old}},
 		{`UPDATE OR REPLACE profile_told SET session = ? WHERE session = ?`, []any{next, old}},
 		{`INSERT OR REPLACE INTO session_before (session, before, at) VALUES (?, ?, ?)`, []any{next, old, now()}},
 	} {
@@ -868,7 +867,10 @@ func (s *Store) SetAgentCalled(session, name string) error {
 		if err := s.checkName(tx, ident.AgentOf(s.Node(), session), name); err != nil {
 			return err
 		}
-		_, err := tx.Exec(`INSERT INTO agent_names (session, name) VALUES (?, ?) ON CONFLICT (session) DO UPDATE SET name = excluded.name`, session, name)
+		if _, err := tx.Exec(`INSERT INTO agent_names (session, name) VALUES (?, ?) ON CONFLICT (session) DO UPDATE SET name = excluded.name`, session, name); err != nil {
+			return err
+		}
+		_, err := tx.Exec(`UPDATE name_pool SET used_ever = 1 WHERE name = ? COLLATE NOCASE`, name)
 		return err
 	})
 }
@@ -1008,6 +1010,12 @@ type Channel struct {
 	Created int64
 	// NamedBy: who last gave it its name (agent:<session>, or a person's ID); "" not known.
 	NamedBy string
+	// Need: one-line "needs you" note when an agent stopped with a request unfinished; "" none.
+	Need string
+	// NeedFor: member IDs whom Need targets (trigger + speakers since the previous mark); empty unscoped.
+	NeedFor []string
+	// NeedSeq: channel end seq at the last explicit mark/done; kept across user-reply auto-clear.
+	NeedSeq int64
 }
 
 // PutChannel writes c, in place of the one with its id.
@@ -1015,15 +1023,21 @@ func (s *Store) PutChannel(c Channel) error {
 	if c.Created == 0 {
 		c.Created = now()
 	}
-	_, err := s.db.Exec(`INSERT INTO channels (id, name, cwd, machine, creator, created_at, named_by) VALUES (?, ?, ?, ?, ?, ?, ?)
-		ON CONFLICT (id) DO UPDATE SET name = excluded.name, cwd = excluded.cwd, machine = excluded.machine, named_by = excluded.named_by`,
-		c.ID, c.Name, c.Cwd, c.Machine, c.Creator, c.Created, c.NamedBy)
+	needFor := ""
+	if len(c.NeedFor) > 0 {
+		if b, err := json.Marshal(c.NeedFor); err == nil {
+			needFor = string(b)
+		}
+	}
+	_, err := s.db.Exec(`INSERT INTO channels (id, name, cwd, machine, creator, created_at, named_by, need, need_for, need_seq) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT (id) DO UPDATE SET name = excluded.name, cwd = excluded.cwd, machine = excluded.machine, named_by = excluded.named_by, need = excluded.need, need_for = excluded.need_for, need_seq = excluded.need_seq`,
+		c.ID, c.Name, c.Cwd, c.Machine, c.Creator, c.Created, c.NamedBy, c.Need, needFor, c.NeedSeq)
 	return err
 }
 
 // Channels are the channels of their own, oldest first.
 func (s *Store) Channels() ([]Channel, error) {
-	rows, err := s.db.Query(`SELECT id, name, cwd, machine, creator, created_at, named_by FROM channels ORDER BY created_at, rowid`)
+	rows, err := s.db.Query(`SELECT id, name, cwd, machine, creator, created_at, named_by, need, need_for, need_seq FROM channels ORDER BY created_at, rowid`)
 	if err != nil {
 		return nil, err
 	}
@@ -1031,22 +1045,70 @@ func (s *Store) Channels() ([]Channel, error) {
 	var out []Channel
 	for rows.Next() {
 		var c Channel
-		if err := rows.Scan(&c.ID, &c.Name, &c.Cwd, &c.Machine, &c.Creator, &c.Created, &c.NamedBy); err != nil {
+		var needFor string
+		if err := rows.Scan(&c.ID, &c.Name, &c.Cwd, &c.Machine, &c.Creator, &c.Created, &c.NamedBy, &c.Need, &needFor, &c.NeedSeq); err != nil {
 			return nil, err
+		}
+		if needFor != "" {
+			_ = json.Unmarshal([]byte(needFor), &c.NeedFor)
 		}
 		out = append(out, c)
 	}
 	return out, rows.Err()
 }
 
-// ChannelTouched is when channel's last message was said (ms); 0 if it has none.
+// ChannelUserSpeakersAfter returns distinct non-recalled person authors who spoke in channel
+// after afterSeq, in chronological order.
+func (s *Store) ChannelUserSpeakersAfter(channel string, afterSeq int64) ([]string, error) {
+	rows, err := s.db.Query(`SELECT author FROM channel_messages WHERE channel = ? AND seq > ? AND kind = 'user' AND gone = 0 AND author != '' ORDER BY seq ASC`, channel, afterSeq)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	seen := map[string]bool{}
+	var out []string
+	for rows.Next() {
+		var a string
+		if err := rows.Scan(&a); err != nil {
+			return nil, err
+		}
+		if !seen[a] {
+			seen[a] = true
+			out = append(out, a)
+		}
+	}
+	return out, rows.Err()
+}
+
+// ChannelLastSaidBeforeLastUser returns the seq of the latest non-recalled agent reply strictly
+// before the latest non-recalled person message in channel (0 if none). Used as the baseline on
+// an existing channel whose need_seq has never been initialized so historical speakers from older
+// rounds are not pulled into the first need-user mark.
+func (s *Store) ChannelLastSaidBeforeLastUser(channel string) int64 {
+	var seq int64
+	_ = s.db.QueryRow(`SELECT COALESCE(MAX(seq), 0) FROM channel_messages
+		WHERE channel = ? AND kind = 'said' AND gone = 0
+		  AND seq < (SELECT COALESCE(MAX(seq), 0) FROM channel_messages WHERE channel = ? AND kind = 'user' AND gone = 0)`,
+		channel, channel).Scan(&seq)
+	return seq
+}
+
+// ChannelAuthorName returns the most recent display name recorded for author in channel, if any.
+func (s *Store) ChannelAuthorName(channel, author string) string {
+	var name string
+	_ = s.db.QueryRow(`SELECT name FROM channel_messages WHERE channel = ? AND author = ? AND name != '' ORDER BY seq DESC LIMIT 1`, channel, author).Scan(&name)
+	return name
+}
+
+// ChannelTouched is when channel's last real (non-event, non-work, non-recalled) message was said
+// (ms); 0 if it has none. Work-only status rows do not bump the sidebar sort order while agents work.
 func (s *Store) ChannelTouched(channel string) int64 {
 	if at, ok := s.msgs.getAt(channel); ok {
 		return at
 	}
 	all, gen := s.msgs.version(channel)
 	var at int64
-	if err := s.db.QueryRow(`SELECT COALESCE(MAX(at), 0) FROM channel_messages WHERE channel = ?`, channel).Scan(&at); err == nil {
+	if err := s.db.QueryRow(`SELECT COALESCE(MAX(at), 0) FROM channel_messages WHERE channel = ? AND kind NOT IN ('event', 'work') AND gone = 0`, channel).Scan(&at); err == nil {
 		s.msgs.putAt(channel, all, gen, at)
 	}
 	return at
@@ -1075,20 +1137,13 @@ type Injection struct {
 	Record  string
 }
 
-// InjectionsKept is how many a session keeps: the latest.
-const InjectionsKept = 200
-
-// AddInjection keeps in; the session's oldest beyond InjectionsKept go.
+// AddInjection keeps in; all injections of a session are kept without a row-count cap.
 func (s *Store) AddInjection(in Injection) error {
 	if in.At == 0 {
 		in.At = now()
 	}
-	if _, err := s.db.Exec(`INSERT INTO injections (session, channel, input, seq, at, record) VALUES (?, ?, ?, ?, ?, ?)`,
-		in.Session, in.Channel, in.Input, in.Seq, in.At, in.Record); err != nil {
-		return err
-	}
-	_, err := s.db.Exec(`DELETE FROM injections WHERE session = ? AND id <= (SELECT id FROM injections WHERE session = ? ORDER BY id DESC LIMIT 1 OFFSET ?)`,
-		in.Session, in.Session, InjectionsKept)
+	_, err := s.db.Exec(`INSERT INTO injections (session, channel, input, seq, at, record) VALUES (?, ?, ?, ?, ?, ?)`,
+		in.Session, in.Channel, in.Input, in.Seq, in.At, in.Record)
 	return err
 }
 
@@ -1122,10 +1177,15 @@ func (s *Store) InjectionChannel(session, input string) (string, bool) {
 }
 
 func (s *Store) Injections(session string, limit int) ([]Injection, error) {
-	if limit <= 0 || limit > InjectionsKept {
-		limit = InjectionsKept
+	var (
+		rows *sql.Rows
+		err  error
+	)
+	if limit > 0 {
+		rows, err = s.db.Query(`SELECT id, session, channel, input, seq, at, record FROM injections WHERE session = ? ORDER BY id DESC LIMIT ?`, session, limit)
+	} else {
+		rows, err = s.db.Query(`SELECT id, session, channel, input, seq, at, record FROM injections WHERE session = ? ORDER BY id DESC`, session)
 	}
-	rows, err := s.db.Query(`SELECT id, session, channel, input, seq, at, record FROM injections WHERE session = ? ORDER BY id DESC LIMIT ?`, session, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -1178,8 +1238,20 @@ func (s *Store) ForgetKeptUnder(prefix string) (int, error) {
 	return int(n), nil
 }
 
+// ForgetKept deletes key from meta.
+func (s *Store) ForgetKept(key string) error {
+	if key == "master" {
+		defer s.accessChanged()
+	}
+	_, err := s.db.Exec(`DELETE FROM meta WHERE key = ?`, key)
+	return err
+}
+
 // Keep keeps value under key, in place of what was there.
 func (s *Store) Keep(key, value string) error {
+	if key == "master" {
+		defer s.accessChanged()
+	}
 	_, err := s.db.Exec(`INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value`, key, value)
 	return err
 }

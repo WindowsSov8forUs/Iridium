@@ -83,6 +83,10 @@ func (l Launcher) Kill(ctx context.Context, name string, sig string, main bool) 
 	return nil
 }
 
+// Idle: unit's agent idles between turns (idle) or not, as its session sees it: the executor
+// may end the idle ones in an update's restart (wire.EventIdle).
+func (l Launcher) Idle(unit string, idle bool) { l.m.setIdle(unit, idle) }
+
 // State: a holder runs while its relay does; one an earlier daemon relayed is taken up again.
 // Active is "active", or "disconnected" while the executor is away.
 func (l Launcher) State(ctx context.Context, name string) (platform.State, error) {
@@ -208,7 +212,11 @@ func (m *Machine) newRelay(unit, dir string, rm relayMeta) (*relay, error) {
 		return nil, wire.ErrOffline
 	}
 	m.relays[unit] = r
+	idle := m.idle[unit]
 	m.mu.Unlock()
+	if idle {
+		m.tellIdle() // taken up idle: its hold is one to tell now
+	}
 	return r, nil
 }
 

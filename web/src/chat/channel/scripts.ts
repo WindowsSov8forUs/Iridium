@@ -23,6 +23,15 @@ const plain = (tr: Trigger) => !!tr.message && !tr.message.words?.length && !tr.
  *  member menu's 唤醒); none: there is none. */
 export const fromOf = (on: Trigger[]): string[] => on.find(plain)?.message?.from ?? [];
 
+/** Whether a plain-message wake list (`fromOf(on)`) automatically wakes an agent when `me` speaks
+ *  (exact member ID, `*` for everyone, or `<node>/*` wildcard covering `me`'s node). */
+export function wakesFor(from: readonly string[], me?: string): boolean {
+  if (!from.length) return false;
+  if (from.includes("*")) return true;
+  if (!me) return false;
+  return from.some((entry) => entry === me || (entry.endsWith("/*") && me.startsWith(entry.slice(0, -1))));
+}
+
 /** on with its plain message subscription's senders now from: put in where there was none, taken
  *  out where from is empty. */
 export function withFrom(on: Trigger[], from: string[]): Trigger[] {

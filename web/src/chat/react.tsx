@@ -15,7 +15,7 @@ import { useList } from "../store";
 import { errText, toast } from "../toast";
 import { Avatar, cn, own, PopSurface, useLongPress, MenuPortal, MENU_ITEM, MENU_KEY, MENU_LABEL } from "../ui";
 import { AgentPic, Face } from "./channel/face";
-import { loginID, who } from "../who";
+import { loginID, personPattern, who } from "../who";
 import { acts } from "./copyable";
 import { EMOJI, recentEmoji, ROW, usedEmoji } from "./emoji";
 import { refOf, useBlockSeq, useReactions, type BlockOf, type ReactionSum, type Reactor } from "./reactions";
@@ -205,7 +205,7 @@ function ReactorFace({ u }: { u: Reactor }) {
     );
   }
   const login = d?.logins.find((l) => loginID(l, d.apps) === u.id);
-  return <Avatar src={login?.avatar} name={u.name || login?.name || u.id} size={20} />;
+  return <Avatar src={login?.avatar} name={u.name || login?.name || u.id} size={20} pattern={personPattern(u.id)} />;
 }
 
 acts.Top = ReactRows;

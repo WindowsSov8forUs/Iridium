@@ -20,14 +20,14 @@ import (
 // terminal (docs/term.md; kumo, 2026-12-04) and is told its screen as text; at a Windows computer
 // ir cmd and ir ps run it to its end instead (kumo, 2026-12-08).
 
-const shUsage = `usage: ir sh <computer>@<node>[:<dir>] [--pin] [--] <command line>
+const shUsage = `usage: ir sh <computer>@<node> | /@ir/<computer>@<node>/<dir> [--pin] [--] <command line>
   the command line in a terminal of its own at that computer (host@<node> a node's host), in dir
   (else its home): all it wrote, as a person would see it,
   and its exit code as ir's. Past 64 KB, its start and end, and a line saying how many lines are
   left out (ir sh <terminal> --full shows them).
   Still running when it goes quiet (it waits to be typed to, or takes long): its screen, a last
   line with the terminal's ID, and exit code 75; it runs on, read and typed to by that ID:
-       ir sh <computer>@<node>[:<dir>]    no command line: a shell there, left running (75)
+       ir sh <computer>@<node>            no command line: a shell there, left running (75)
        ir sh <terminal>                   its screen, once it has ended or gone quiet
        ir sh <terminal> -- <text>         text typed into it, then Enter
        ir sh <terminal> --keys <key>...   keys typed: enter tab esc space backspace delete up down
@@ -52,7 +52,7 @@ const shUsage = `usage: ir sh <computer>@<node>[:<dir>] [--pin] [--] <command li
 `
 
 // winUsage is ir cmd's and ir ps's: what runs the line (cmd.exe, PowerShell) and the other's name.
-const winUsage = `usage: ir %[1]s <computer>@<node>[:<dir>] [--wait <seconds>] [--] <command line>
+const winUsage = `usage: ir %[1]s <computer>@<node> | /@ir/<computer>@<node>/<dir> [--wait <seconds>] [--] <command line>
   at a Windows computer (host@<node> a node's host, when it is Windows): the command line
   run by %[2]s, in dir (else its home), to its end: all it wrote,
   and its exit code as ir's. Past 64 KB, its start and end. No terminal: nothing is typed into it.
@@ -70,8 +70,8 @@ var (
 
 const cpUsage = `usage: ir cp <from>... <to>
   a file or a folder copied, or several into the folder <to> (made if not there): each
-  <computer>@<node>:<path> (host@<node>:<path> a node's host; a relative path from your working
-  folder on the computer you run at, else from the home), either way between computers
+  /@ir/<computer>@<node>/<path> (/@ir/host@<node>/<path> a node's host; Windows C: as /C/;
+  ~ or ~/x the home; ./x from your working folder on your computer, the home elsewhere), either way between computers
   (POST internal/files/copy). A folder is made again file by file, links left out; nothing there
   is written over. One file here to here: run again to resume
 `
@@ -207,17 +207,16 @@ func cmdSh(e *env, args []string) int {
 	return shScreen(e, out)
 }
 
-// runPlace is <computer>@<node>[:<dir>] as a place is written (place.Split): a Windows path alone
-// (C:\x) is a folder, never a computer named C (the server says it is not whole).
+// runPlace is <computer>@<node> or /@ir/<computer>@<node>/<dir> as a place is written
+// (place.Split): a bare path (/x, ~/x, C:\x) has no computer (the server says it is not whole).
 func runPlace(at string) (machine, dir string) {
-	machine, dir, ok := place.Split(at)
-	switch {
-	case !ok && strings.Contains(at, ":") && !strings.HasPrefix(at, ":"):
-		machine, dir = "", at
-	case !ok:
-		machine, dir = at, ""
+	if machine, dir, ok := place.Split(at); ok {
+		return machine, dir
 	}
-	return machine, dir
+	if strings.HasPrefix(at, "/") || strings.HasPrefix(at, "~") || place.IsDrive(at) || (strings.Contains(at, ":") && !strings.HasPrefix(at, ":")) {
+		return "", at
+	}
+	return at, ""
 }
 
 // cmdCmd is ir cmd, cmdPs ir ps: at a Windows computer, the line run to its end by cmd.exe, by

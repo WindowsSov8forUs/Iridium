@@ -80,10 +80,11 @@ function ShareRow({ agent, w, label, parts, color, name }: { agent: Agent; w: Qu
         {note && <span className="shrink-0 text-ink-4 tabular-nums">{note}</span>}
         <span className={cn("shrink-0 tabular-nums transition-colors duration-(--dur-2)", toneText(pct))}>{pct}%</span>
       </span>
-      <span role="meter" aria-label={label} aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100} className="flex h-1.5 w-full gap-px overflow-hidden rounded-full bg-fill">
+      <span role="meter" aria-label={label} aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100} className="flex h-1.5 w-full overflow-hidden rounded-full bg-fill">
+        {/* Keep separators inside each share so their widths do not add to the total. */}
         {parts.map(([id, p]) => (
           <Tip key={id} label={`${name(id)} · ${Math.round(p)}%`}>
-            <span className="block h-full shrink-0 transition-[width] duration-(--dur-4) ease-(--ease-out)" style={{ width: `${p}%`, background: color(id) }} />
+            <span className="block h-full shrink-0 not-first:[clip-path:inset(0_0_0_min(1px,25%))] transition-[width] duration-(--dur-4) ease-(--ease-out)" style={{ width: `${p}%`, background: color(id) }} />
           </Tip>
         ))}
       </span>

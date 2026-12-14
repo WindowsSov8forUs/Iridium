@@ -9,7 +9,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/kumoSleeping/iridium/internal/access"
 	"github.com/kumoSleeping/iridium/internal/api"
 	"github.com/kumoSleeping/iridium/internal/gate"
 	"github.com/kumoSleeping/iridium/internal/remote"
@@ -124,18 +123,7 @@ func (s *Server) seesGrant(c caller, n api.Need) bool {
 	return owner != "" && webPerson(c) && c.Login == owner
 }
 
-// errGrantOwner: what a computer turned down is its owner's to allow (seesGrant).
-var errGrantOwner = &access.Denied{Reason: "what a computer turned down is allowed by its owner, in person"}
-
-// answersOwn: the need the request names is a computer_grant c sees (seesGrant): its owner
-// answers it, a guest too.
-func (s *Server) answersOwn(c caller, r *http.Request) bool {
-	n, ok := s.asks.peek(r.PathValue("id"))
-	return ok && n.Kind == api.NeedComputerGrant && s.seesGrant(c, n)
-}
-
-// agentShown is session id's agent as a person reads it (channel.Service.Shown): its name, else
-// its model's; its id's start without channels.
+// agentShown is the agent's name, or its ID prefix before channels load.
 func (s *Server) agentShown(id string) string {
 	if s.ch != nil {
 		return s.ch.Shown(id)

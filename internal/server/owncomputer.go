@@ -4,12 +4,10 @@ import (
 	"cmp"
 	"fmt"
 	"net/http"
-	"slices"
 
 	"github.com/kumoSleeping/iridium/internal/access"
-	"github.com/kumoSleeping/iridium/internal/gate"
-
 	"github.com/kumoSleeping/iridium/internal/api"
+	"github.com/kumoSleeping/iridium/internal/gate"
 )
 
 // A person's own computers (kumo, 2026-12-02): a login of this node, a guest or not, has computers
@@ -30,24 +28,20 @@ func (s *Server) ownComputer(c caller, ref string) bool {
 	return ok && info.Owner == c.Login
 }
 
-// errNotOwner: a computer is its users' alone to use (computerUsers); usesComputer says why not
+// errNotOwner: a computer is its users' alone to use; usesComputer says why not
 // to one.
 var errNotOwner = &access.Denied{Reason: "a computer is used by its owner and the logins it is shared with"}
 
-// computerUsers are who may use computer info, each a login of this node: its owner and the
-// logins it is shared with (PUT internal/apps/{id}/users; kumo #4728), none while it has no owner
-// (till one claims it: PUT internal/apps/{id}/owner).
-func computerUsers(info gate.EndpointInfo) []string {
-	if info.Owner == "" {
-		return nil
+// Both file operations and terminal or agent discovery use the target
+// Computer's grant. Being able to manage its connection grants no use.
+func (s *Server) ownerOnly(h http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if !s.ownComputer(callerOf(r), r.PathValue("id")) {
+			forbid(w, errNotOwner)
+			return
+		}
+		h(w, r)
 	}
-	return append([]string{info.Owner}, info.Users...)
-}
-
-// mayUseComputer: c is one of computer info's users (computerUsers), in person or an agent of a
-// turn of theirs.
-func mayUseComputer(c caller, info gate.EndpointInfo) bool {
-	return c.Web() && slices.Contains(computerUsers(info), c.Login)
 }
 
 // errComputerPerson: this machine's own ir, logged in nowhere, speaks as no one: a computer is
@@ -56,7 +50,7 @@ var errComputerPerson = &access.Denied{Reason: "a computer is used as one of its
 
 // usesComputer: c may use computer ref (its ID or name): its files and folders, a command line
 // there. A computer has one rule (kumo #4726, #4755, #4790): it is used in a turn of one of its
-// users alone (computerUsers), a person on that login or an agent of a turn of its, a guest's too
+// users alone, a person on that login or an agent of a turn of its, a guest's too
 // (kumo, 2026-12-07: a guest's agent on the guest's own Mac); this machine's own ir and page as
 // the person they are logged in as, none while logged in nowhere. The host, which runs this
 // Iridium, is no person's: this machine's own way in, and an agent this Iridium runs, whoever's
@@ -71,7 +65,7 @@ func (s *Server) usesComputer(c caller, ref string) error {
 	if !ok {
 		return s.needNonGuest(c)
 	}
-	if mayUseComputer(c, info) {
+	if s.can(c.Identity, info.ID).Bash {
 		return nil
 	}
 	if c.bare() {
@@ -96,10 +90,10 @@ func (s *Server) owns(param string) func(c caller, r *http.Request) bool {
 	return func(c caller, r *http.Request) bool { return s.ownComputer(c, r.PathValue(param)) }
 }
 
-// approverOr lets h through for one who may approve, or one ok says may.
+// approverOr admits an admin in person or an owner managing their own connection.
 func (s *Server) approverOr(ok func(c caller, r *http.Request) bool, h http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		if c := callerOf(r); !s.mayApprove(c) && !ok(c, r) {
+		if c := callerOf(r); !s.panel(c) && !ok(c, r) {
 			forbid(w, errApprove)
 			return
 		}
@@ -111,13 +105,4 @@ func (s *Server) approverOr(ok func(c caller, r *http.Request) bool, h http.Hand
 // sees and allows, the computer its own then.
 func computerJoin(n api.Need) bool {
 	return n.Kind == api.NeedAppJoin && n.Pair != nil && n.Pair.OS != ""
-}
-
-// pairsOwn: the need the request names asks to pair a new computer, and c is a person.
-func (s *Server) pairsOwn(c caller, r *http.Request) bool {
-	if !webPerson(c) {
-		return false
-	}
-	n, ok := s.asks.peek(r.PathValue("id"))
-	return ok && computerJoin(n)
 }

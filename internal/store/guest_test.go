@@ -2,15 +2,25 @@ package store
 
 import (
 	"database/sql"
+	"encoding/json"
 	"fmt"
+	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/kumoSleeping/iridium/internal/gate"
 )
 
-// at50 makes a database at version 50 (before trusted and basic) at path, rows put by fill.
-func at50(t *testing.T, path string, fill func(exec func(q string, args ...any))) {
+func grantsOf(t *testing.T, s *Store, machine string) MachineAccess {
+	t.Helper()
+	m, err := s.AccessList(machine)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return m
+}
+func atSchema(t *testing.T, path string, version int, fill func(exec func(q string, args ...any))) {
 	t.Helper()
 	db, err := sql.Open("sqlite", "file:"+path+"?_pragma=foreign_keys(1)")
 	if err != nil {
@@ -21,7 +31,7 @@ func at50(t *testing.T, path string, fill func(exec func(q string, args ...any))
 	if err != nil {
 		t.Fatal(err)
 	}
-	for v := 0; v < 50; v++ {
+	for v := 0; v < version; v++ {
 		if _, err := tx.Exec(schema[v]); err != nil {
 			t.Fatalf("migration %d: %v", v+1, err)
 		}
@@ -37,7 +47,7 @@ func at50(t *testing.T, path string, fill func(exec func(q string, args ...any))
 			t.Fatalf("%s: %v", q, err)
 		}
 	})
-	if _, err := tx.Exec(`PRAGMA user_version = 50`); err != nil {
+	if _, err := tx.Exec(fmt.Sprintf(`PRAGMA user_version = %d`, version)); err != nil {
 		t.Fatal(err)
 	}
 	if err := tx.Commit(); err != nil {
@@ -52,7 +62,7 @@ func at50(t *testing.T, path string, fill func(exec func(q string, args ...any))
 func TestMigrateToGuest(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "iridium.db")
 	const all = `{"agents":["*"],"scope":["*"]}`
-	at50(t, path, func(exec func(string, ...any)) {
+	atSchema(t, path, 50, func(exec func(string, ...any)) {
 		login := func(app, id string, at int, perms string) {
 			exec(`INSERT INTO logins (app, id, name, perms, created_at, approved_at) VALUES (?, ?, ?, ?, ?, ?)`, app, id, id, perms, at, at)
 		}
@@ -94,17 +104,14 @@ func TestMigrateToGuest(t *testing.T) {
 		t.Fatalf("version %d", v)
 	}
 	for _, id := range []string{"first", "second", "narrow"} {
-		if g, err := s.LoginGuest(id); err != nil || g {
-			t.Errorf("login %s, a guest: %v %v", id, g, err)
+		if a := grantsOf(t, s, Host).Users[s.Node()+"/"+id]; !a.Admin || !a.Bash {
+			t.Errorf("%s: %+v", id, a)
 		}
 	}
 	// 61: an app is no guest, whatever it was given before: the column is gone.
 	var n int
 	if err := s.db.QueryRow(`SELECT count(*) FROM pragma_table_info('apps') WHERE name IN ('guest', 'trusted')`).Scan(&n); err != nil || n != 0 {
 		t.Errorf("apps' columns of what it was given: %d (%v)", n, err)
-	}
-	if ch, err := s.LoginChannels("narrow"); err != nil || len(ch) != 0 {
-		t.Errorf("channels of one: %v %v", ch, err)
 	}
 	st, err := s.Gate().Load()
 	if err != nil {
@@ -149,8 +156,8 @@ func TestMigrateToGuest(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if guest, _ := s.LoginGuest(info.ID); !guest {
-		t.Error("a new login, not a guest")
+	if _, ok := grantsOf(t, s, Host).Users[s.Node()+"/"+info.ID]; ok {
+		t.Fatal("new login granted access")
 	}
 	// An owner set is kept, and read back by a new gate.
 	if _, err := g.SetOwner("koishi", info.ID); err != nil {
@@ -164,17 +171,69 @@ func TestMigrateToGuest(t *testing.T) {
 	if e, _ := g2.Endpoint("koishi"); e.Owner != info.ID {
 		t.Errorf("the owner after a new gate: %q", e.Owner)
 	}
-	// A login removed takes its channels.
-	if err := s.SetLoginChannels(info.ID, []string{"c1", "c2", "c1"}); err != nil {
+	who := s.Node() + "/" + info.ID
+	must(t, s.ChangeAccess(Host, who, "", &Access{Bash: true}))
+	must(t, g2.Revoke(info.ID))
+	if _, ok := grantsOf(t, s, Host).Users[who]; ok {
+		t.Fatal("removed login still has access")
+	}
+}
+
+func TestAccessFrom84(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "iridium.db")
+	atSchema(t, path, 84, func(exec func(string, ...any)) {
+		exec(`INSERT INTO meta VALUES(?,?)`, NodeKey, "here")
+		exec(`INSERT INTO logins(app,id,name,created_at,guest) VALUES('here','owner','owner',1,0),('here','reader','reader',2,1),('other','owner','remote',3,0)`)
+		exec(`INSERT INTO login_guilds VALUES ('reader',7),('reader',8),('owner',9)`)
+		exec(`INSERT INTO login_channels VALUES ('reader','room'),('reader','named')`)
+		exec(`INSERT INTO channel_members(channel,member,joined_at,seen) VALUES ('room','*',1,1),('named','here/reader',1,21)`)
+		exec(`INSERT INTO apps(id,name,type,created_at,owner) VALUES ('desk','desk','computer',1,'owner')`)
+		exec(`INSERT INTO meta VALUES('computerUsers:desk','["reader","reader","owner","*","missing"]')`)
+	})
+	s, err := Open(path)
+	must(t, err)
+	defer s.Close()
+	host := grantsOf(t, s, Host)
+	if a := host.Users["here/owner"]; len(host.Users) != 2 || host.Master != "" || !a.Admin || !a.Bash || len(a.Guilds) != 0 {
+		t.Fatalf("host: %+v", host)
+	}
+	if a := host.Users["here/reader"]; a.Admin || a.Bash || !slices.Equal(a.Guilds, []int64{7, 8}) {
+		t.Fatalf("reader: %+v", a)
+	}
+	if _, err := os.Stat(path + ".v84.bak"); err != nil {
 		t.Fatal(err)
 	}
-	if ch, _ := s.LoginChannels(info.ID); len(ch) != 2 {
-		t.Errorf("channels: %v", ch)
+	var n, read int
+	must(t, s.db.QueryRow(`SELECT count(*),max(seen) FROM channel_members WHERE member='here/reader'`).Scan(&n, &read))
+	if n != 2 || read != 21 {
+		t.Fatalf("explicit channels: %d, seen %d", n, read)
 	}
-	if err := g2.Revoke(info.ID); err != nil {
-		t.Fatal(err)
+	must(t, s.UpgradeComputerAccess())
+	must(t, s.UpgradeComputerAccess())
+	desk := grantsOf(t, s, "desk")
+	if a := desk.Users["here/reader"]; desk.Master != "here/owner" || len(desk.Users) != 1 || !a.Bash || a.Admin || len(a.Guilds) != 0 || s.Kept("computerUsers:desk") != "" {
+		t.Fatalf("desk: %+v", desk)
 	}
-	if ch, _ := s.LoginChannels(info.ID); len(ch) != 0 {
-		t.Errorf("a removed login's channels: %v", ch)
+}
+
+// The daemon upgrades unredeemed invitations before opening the web store.
+func TestPendingInviteAccess(t *testing.T) {
+	s, _ := open(t)
+	for id, raw := range map[string]string{"full": `{"guest":false}`, "narrow": `{"guest":true,"guilds":[7]}`, "new": `{"admin":true}`} {
+		_, err := s.db.Exec(`INSERT INTO invites(id,hash,name,setup,perms,login,created_at,expires_at) VALUES(?,?,?,0,?,'',1,9e18)`, id, "h"+id, id, raw)
+		must(t, err)
+	}
+	must(t, s.UpgradeInviteAccess())
+	must(t, s.UpgradeInviteAccess())
+	st, err := s.Web().Load()
+	must(t, err)
+	grants := map[string]Access{}
+	for _, i := range st.Invites {
+		var grant Access
+		must(t, json.Unmarshal(i.Perms, &grant))
+		grants[i.ID] = grant
+	}
+	if !grants["full"].Bash || grants["full"].Admin || grants["narrow"].Bash || !slices.Equal(grants["narrow"].Guilds, []int64{7}) || !grants["new"].Admin {
+		t.Fatalf("pending grants: %+v", grants)
 	}
 }

@@ -217,10 +217,16 @@ func TestInterruptedBothQueues(t *testing.T) {
 	p := newHTTPRig(t)
 	var mu sync.Mutex
 	taken := map[string][]string{} // input: the turns it was told taken in
+	ended := map[string]bool{}     // turns whose NoticeTurnEnd arrived
 	p.s.ss.Watch(func(n session.Notice) {
-		if n.Kind == session.NoticeTaken {
+		switch n.Kind {
+		case session.NoticeTaken:
 			mu.Lock()
 			taken[n.Text] = append(taken[n.Text], n.Turn)
+			mu.Unlock()
+		case session.NoticeTurnEnd:
+			mu.Lock()
+			ended[n.Turn] = true
 			mu.Unlock()
 		}
 	})
@@ -254,20 +260,24 @@ func TestInterruptedBothQueues(t *testing.T) {
 		t.Fatalf("interrupt: %d", code)
 	}
 	// The interrupt held back what waited in Iridium's queue: let go, once the next turn is over.
+	// Wait for that second turn's own NoticeTurnEnd, not just StatusIdle: right after the first
+	// turn ends, later has already been re-taken for the next turn while status is still idle.
 	for deadline := time.Now().Add(15 * time.Second); ; time.Sleep(20 * time.Millisecond) {
 		var st api.SessionState
 		p.do("GET", "/v1/internal/sessions/"+id, nil, &st)
 		mu.Lock()
-		again := false
+		nextDone := false
 		for _, ts := range taken {
-			again = again || len(ts) == 2
+			if len(ts) == 2 && ended[ts[1]] {
+				nextDone = true
+			}
 		}
 		mu.Unlock()
-		if again && st.Status == api.StatusIdle {
+		if nextDone && st.Status == api.StatusIdle {
 			break
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("the next turn not over: %s %v", st.Status, taken)
+			t.Fatalf("the next turn not over: %s %v (ended %v)", st.Status, taken, ended)
 		}
 	}
 	p.do("POST", "/v1/internal/sessions/"+id+"/continue", nil, nil)

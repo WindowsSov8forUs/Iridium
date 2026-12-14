@@ -58,12 +58,14 @@ type railLamps struct {
 
 // railState is the rail as drawn: its Iridiums, which is shown, and the colors.
 type railState struct {
-	items []railItem
-	line  int    // the line after this many (this computer's); 0: none
-	shown string // the Iridium shown; "": the app's own page
-	view  string // the app's own page's part, shown
-	pal   railPalette
-	zoom  float32 // the pages': the gear kept level with their sidebar's foot
+	items   []railItem
+	line    int    // the line after this many (this computer's); 0: none
+	shown   string // the Iridium shown; "": the app's own page
+	view    string // the app's own page's part, shown
+	hubOpen bool   // the standalone Inbox & Favorites window is open
+	todo    int    // total pending todo items across all servers
+	pal     railPalette
+	zoom    float32 // the pages': the gear kept level with their sidebar's foot
 }
 
 // railEdit is a name being given in the rail (改名), main thread only.
@@ -139,10 +141,11 @@ func (u *ui) railRefresh() {
 		u.mu.Lock()
 		m := u.main
 		u.mu.Unlock()
-		if m == nil {
+		if m == nil || m.win == nil {
 			return
 		}
 		c, _ := loadConfig()
+		u.refreshTrayPanel(c)
 		u.mu.Lock()
 		shown, view := m.shown, m.view
 		var page *mygo.WebView
@@ -168,10 +171,16 @@ func (u *ui) railRefresh() {
 		u.mu.Unlock()
 		var rail *railState
 		if len(c.Servers) > 0 {
-			rail = &railState{shown: shown, view: view, pal: railDay}
+			rail = &railState{shown: shown, view: view, hubOpen: u.hubOpen(), todo: u.todoN(), pal: railDay}
 			if railDark(c) {
 				rail.pal = railNight
 			}
+			u.side.Lock()
+			sides := map[string]sideAt{}
+			for k, v := range u.side.sides {
+				sides[k] = v
+			}
+			u.side.Unlock()
 			for _, a := range u.railOrder(c) {
 				s := c.server(a)
 				it := railItem{url: a, label: s.label(), local: s.Local, loggedIn: s.LoggedIn || s.Local && loopback(s.URL), face: faceImage(s.Face)}
@@ -186,6 +195,17 @@ func (u *ui) railRefresh() {
 				it.away, it.awayFront = ok, front
 				if l, ok := lamps[a]; ok && it.loggedIn {
 					it.running, it.asks, it.unread = l.Running, max(l.Asks, 0), l.Unread
+				}
+				if at, ok := sides[a]; ok && at.Up && it.loggedIn && at.Side.Badge != nil {
+					b := at.Side.Badge
+					it.running = it.running || b.Running
+					it.unread = it.unread || b.Unread || (b.Mention && s.MentionReminder != "silent")
+					if s.ApprovalReminder != "silent" {
+						it.asks = max(it.asks, b.Approvals)
+					}
+				}
+				if s.ApprovalReminder == "silent" {
+					it.asks = 0
 				}
 				rail.items = append(rail.items, it)
 			}
@@ -240,14 +260,22 @@ func (p railPalette) theme() *mui.Theme {
 	return t
 }
 
+// railPickedSurface applies the lifted paper card style (matching web g-picked: hairline + soft
+// shadow) used by active rail items, rail keys, and highlighted menu rows.
+func railPickedSurface(el mui.Element, p railPalette) {
+	hair, near, far := mui.RGBA(0, 0, 0, 0.1), mui.RGBA(0, 0, 0, 0.06), mui.RGBA(0, 0, 0, 0.08)
+	if p.dark {
+		hair, near, far = mui.RGBA(255, 255, 255, 0.08), mui.RGBA(0, 0, 0, 0.3), mui.RGBA(0, 0, 0, 0)
+	}
+	el.Background(p.picked).Shadow(0, 0, 0, 0.5, hair).Shadow(0, 1, 2, 0, near).Shadow(0, 2, 5, -2, far)
+}
+
 // railMenu is the look of a rail item's menu (web/src/ui.tsx MENU_ITEM in a PopSurface): 8 points
 // round, 6 inside, the float's shadow; rows 32 high, 6 round, the one under the pointer lifted as
 // the pages' (g-picked-in).
 func railMenu(p railPalette) mui.PopoverMenuOptions {
-	hair, near, far := mui.RGBA(0, 0, 0, 0.1), mui.RGBA(0, 0, 0, 0.06), mui.RGBA(0, 0, 0, 0.08)
 	floatNear, floatFar := mui.RGBA(0, 0, 0, 0.05), mui.RGBA(0, 0, 0, 0.08)
 	if p.dark {
-		hair, near, far = mui.RGBA(255, 255, 255, 0.08), mui.RGBA(0, 0, 0, 0.3), mui.RGBA(0, 0, 0, 0)
 		floatNear, floatFar = mui.RGBA(0, 0, 0, 0.25), mui.RGBA(0, 0, 0, 0.35)
 	}
 	return mui.PopoverMenuOptions{
@@ -258,7 +286,7 @@ func railMenu(p railPalette) mui.PopoverMenuOptions {
 		Item: func(item mui.Element) {
 			item.Height(32).Padding(0, 10).Radius(6)
 			if item.Highlighted() {
-				item.Background(p.picked).Shadow(0, 0, 0, 0.5, hair).Shadow(0, 1, 2, 0, near).Shadow(0, 2, 5, -2, far)
+				railPickedSurface(item, p)
 			}
 		},
 	}
@@ -309,14 +337,14 @@ func coverFace(c *mui.Context, it *railItem, size float32, round bool, o float32
 }
 
 // coverSide is the sidebar's sketch: its head (the face, the name, two buttons), two groups of
-// rows (a face, two lines), the composer and the one signed in at its foot; the rows breathe.
+// rows (a face, two lines), and the one signed in at its foot; the rows breathe.
 func coverSide(c *mui.Context, it *railItem, o, sideW float32, p railPalette) {
 	col := mui.Column(c).Width(sideW).Shrink(0).Padding(0, 14, 14, 14).BorderEndWidth(1).BorderColor(p.edge.Alpha(o))
 	breath := 0.6 + 0.4*col.Loop("breath", 1800*time.Millisecond, mui.Bounce(mui.EaseInOut))
 	bar := p.ink.Alpha(0.06 * o * breath)
 	col.Children(func() {
 		// The head as the page has it (web/src/sidebar.tsx head): Iridium's mark, the name the app
-		// gives the Iridium, the link's dot; search and files at the right (otae-c #660).
+		// gives the Iridium, the link's dot; inbox and + at the right.
 		mui.Row(c).Height(48).AlignItems(mui.Center).Gap(8).Margin(0, -6, 0, 2).Children(func() {
 			mui.Column(c).Size(18, 18).Shrink(0).Radius(18 * 14 / 64).Background(p.ink.Alpha(o)).AlignItems(mui.Center).Justify(mui.Center).Children(func() {
 				mui.Icon(c, irLetters).Size(18, 18).TextColor(p.paper.Alpha(o))
@@ -324,7 +352,7 @@ func coverSide(c *mui.Context, it *railItem, o, sideW float32, p railPalette) {
 			mui.Text(c, it.label).FontSize(15).Bold().TextColor(p.ink.Alpha(o)).NoWrap().Shrink(1)
 			mui.Box(c).Size(6, 6).Radius(3).Background(p.ink3.Alpha(0.6 * o)).Shrink(0)
 			mui.Box(c).Grow(1)
-			for _, ic := range []*mui.SVG{coverSearch, coverFolder} {
+			for _, ic := range []*mui.SVG{coverInbox, iconPlus} {
 				mui.Column(c).Size(32, 32).Shrink(0).AlignItems(mui.Center).Justify(mui.Center).Children(func() {
 					mui.Icon(c, ic).Size(17, 17).TextColor(p.ink3.Alpha(o))
 				})
@@ -349,8 +377,7 @@ func coverSide(c *mui.Context, it *railItem, o, sideW float32, p railPalette) {
 		group("a", []float32{0.9, 0.7, 0.98})
 		group("b", []float32{0.84, 0.66})
 		mui.Box(c).Grow(1)
-		mui.Box(c).Height(42).Radius(11).Background(bar).Border(1, p.edge.Alpha(o))
-		mui.Row(c).Height(48).AlignItems(mui.Center).Gap(10).PaddingX(2).Margin(10, 0, 0, 0).Children(func() {
+		mui.Row(c).Height(48).AlignItems(mui.Center).Gap(10).PaddingX(2).Children(func() {
 			mui.Box(c).Size(28, 28).Radius(14).Background(bar)
 			line(sideW*0.3, 9)
 		})
@@ -559,14 +586,13 @@ func (m *mainWin) content(u *ui) mygo.Content {
 }
 
 var (
-	// coverSearch, coverFolder: lucide's search and folder-open, the sidebar head's keys.
-	coverSearch = mui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>`))
-	coverFolder = mui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 14 1.5-2.9A2 2 0 0 1 9.24 10H20a2 2 0 0 1 1.94 2.5l-1.54 6a2 2 0 0 1-1.95 1.5H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3.9a2 2 0 0 1 1.69.9l.81 1.2a2 2 0 0 0 1.67.9H18a2 2 0 0 1 2 2v2"/></svg>`))
+	// coverInbox: lucide's inbox, paired with iconPlus for the sidebar head's keys.
+	coverInbox = mui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 12 16 12 14 15 10 15 8 12 2 12"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/></svg>`))
 	// irLetters: web/src/ui.tsx IrMark's "Ir", in the text's color, on the 64 of its square.
 	irLetters = mui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64"><path d="M20 18h6v28h-6zM32 28h5.6v3.2c1.4-2.4 3.6-3.6 6.4-3.6v5.8c-3.8 0-6.2 1.6-6.2 6V46H32z" fill="currentColor"/></svg>`))
 	iconPlus  = mui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/><path d="M12 5v14"/></svg>`))
-	// iconSettings: lucide Settings, the app's settings at the rail's foot (Neon-ir #266, otae-c 2026-12-07).
-	iconSettings = mui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9.671 4.136a2.34 2.34 0 0 1 4.659 0 2.34 2.34 0 0 0 3.319 1.915 2.34 2.34 0 0 1 2.33 4.033 2.34 2.34 0 0 0 0 3.831 2.34 2.34 0 0 1-2.33 4.033 2.34 2.34 0 0 0-3.319 1.915 2.34 2.34 0 0 1-4.659 0 2.34 2.34 0 0 0-3.32-1.915 2.34 2.34 0 0 1-2.33-4.033 2.34 2.34 0 0 0 0-3.831A2.34 2.34 0 0 1 6.35 6.051a2.34 2.34 0 0 0 3.319-1.915"/><circle cx="12" cy="12" r="3"/></svg>`))
+	// iconSettings: lucide SlidersHorizontal, visually distinct from the web sidebar's server Settings gear (#462-4.1).
+	iconSettings = mui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="21" x2="14" y1="4" y2="4"/><line x1="10" x2="3" y1="4" y2="4"/><line x1="21" x2="12" y1="12" y2="12"/><line x1="8" x2="3" y1="12" y2="12"/><line x1="21" x2="16" y1="20" y2="20"/><line x1="12" x2="3" y1="20" y2="20"/><line x1="14" x2="14" y1="2" y2="6"/><line x1="8" x2="8" y1="10" y2="14"/><line x1="16" x2="16" y1="18" y2="22"/></svg>`))
 )
 
 // pageFoot is the height of an Iridium's page's sidebar foot (web/src/sidebar.tsx Foot, h-14), at
@@ -590,7 +616,8 @@ func (m *mainWin) railView(c *mui.Context, u *ui, r *railState) {
 		}
 		m.railKey(c.Key("add"), u, r, iconPlus, say("添加服务器"), "add")
 		mui.Spacer(c).Grow(1)
-		m.railKey(c.Key("local"), u, r, iconSettings, say("设置"), "local")
+		m.railHubKey(c.Key("hub"), u, r)
+		m.railActionKey(c.Key("settings"), r, iconSettings, say("客户端设置"), false, func() { go u.openAppSettings("") })
 	})
 	mui.Box(c).Width(1).Background(p.edge)
 }
@@ -603,40 +630,35 @@ func (m *mainWin) railIcon(c *mui.Context, u *ui, r *railState, it railItem) {
 	hover := slot.Hovered()
 	square := shown || it.away || hover
 	radius := slot.Animate("r", map[bool]float32{true: 12, false: railIcon / 2}[square], 140*time.Millisecond)
-	bar := float32(0)
-	switch {
-	case shown:
-		bar = 30
-	case hover:
-		bar = 16
-	case it.unread:
-		bar = 8
-	}
-	bar = slot.Animate("bar", bar, 140*time.Millisecond)
 	top := float32(railSlot-railIcon) / 2
 	left := float32(railW-railIcon) / 2
 	slot.Children(func() {
-		if bar > 0.5 {
-			mui.Box(c).Absolute().Left(0).Top((railSlot-bar)/2).Size(4, bar).Radius(0, 2, 2, 0).Background(p.ink)
-		}
 		if it.away {
 			// Framed again behind it: in a window of its own.
 			frame := p.ink3
 			if it.awayFront {
-				frame = p.ink
+				frame = p.ink2
 			}
 			mui.Box(c).Absolute().Left(left+4).Top(top-4).Size(railIcon, railIcon).Radius(12).Border(1.5, frame)
+		}
+		if shown {
+			card := mui.Box(c).Absolute().Left(left).Top(top).Size(railIcon, railIcon).Radius(radius)
+			railPickedSurface(card, p)
 		}
 		icon := mui.Column(c).Absolute().Left(left).Top(top).Size(railIcon, railIcon).Radius(radius).Clip().
 			AlignItems(mui.Center).Justify(mui.Center)
 		if it.face == nil {
-			bg, fg := p.fill2, p.ink2
-			if shown {
-				bg, fg = p.ink, p.paper
-			} else if hover {
+			fg := p.ink2
+			switch {
+			case shown:
 				fg = p.ink
+			case hover:
+				icon.Background(p.fill2)
+				fg = p.ink
+			default:
+				icon.Background(p.fill)
 			}
-			icon.Background(bg).TextColor(fg)
+			icon.TextColor(fg)
 		} else {
 			icon.Background(p.paper)
 		}
@@ -663,6 +685,10 @@ func (m *mainWin) railIcon(c *mui.Context, u *ui, r *railState, it railItem) {
 		if !it.loggedIn {
 			mui.Box(c).Absolute().Left(left-3).Top(top-3).Size(railIcon+6, railIcon+6).Radius(radius+3).
 				Border(1.2, p.ink3).BorderStyle(mui.BorderDashed)
+		}
+		if it.unread && !shown && it.asks == 0 {
+			mui.Box(c).Absolute().Left(left+railIcon-8).Top(top-2).Size(9, 9).Radius(4.5).
+				Background(p.ink3).Border(2, p.bg)
 		}
 		if it.running && it.asks == 0 {
 			mui.Box(c).Absolute().Left(left+railIcon-10).Top(top+railIcon-10).Size(12, 12).Radius(6).
@@ -702,7 +728,7 @@ func (m *mainWin) railIcon(c *mui.Context, u *ui, r *railState, it railItem) {
 		}
 		menu.Separator()
 		if menu.Item(say("授权操作")).Disabled(it.local || !it.loggedIn).Chosen() {
-			go u.showHome("grant:" + url)
+			go u.openAppSettings(url)
 		}
 		if menu.Item(say("改名")).Chosen() {
 			m.edit = railEdit{url: url, open: true, text: strings.TrimSuffix(it.label, " · "+say("未登录"))}
@@ -748,33 +774,75 @@ func (m *mainWin) railIcon(c *mui.Context, u *ui, r *railState, it railItem) {
 // Ctrl+Shift+Tab the one before (ir:rail:next, prev). GTK keeps Ctrl+Tab from a menu's keys.
 const railKeysJS = `addEventListener("keydown",function(e){if(e.ctrlKey&&!e.metaKey&&!e.altKey&&e.key==="Tab"){e.preventDefault();e.stopPropagation();var w=window._wails;if(w&&w.invoke)w.invoke("ir:rail:"+(e.shiftKey?"prev":"next"))}},true);`
 
-// railKey draws one of the rail's keys for the app's own page: + (添加服务器), 设置.
+// railKey draws a rail key that opens a view of the app's own page (+ 添加服务器).
 func (m *mainWin) railKey(c *mui.Context, u *ui, r *railState, icon *mui.SVG, label, view string) {
+	on := r.shown == "" && r.view == view
+	m.railActionKey(c, r, icon, label, on, func() { go u.showHome(view) })
+}
+
+// railActionKey draws a rail button with tooltip and click action.
+func (m *mainWin) railActionKey(c *mui.Context, r *railState, icon *mui.SVG, label string, on bool, run func()) {
 	p := r.pal
-	on := r.shown == "" && (r.view == view || view == "local" && strings.HasPrefix(r.view, "grant:"))
 	slot := mui.Box(c).Size(railW, railSlot)
 	hover := slot.Hovered()
 	radius := slot.Animate("r", map[bool]float32{true: 12, false: railIcon / 2}[on || hover], 140*time.Millisecond)
 	left := float32(railW-railIcon) / 2
 	top := float32(railSlot-railIcon) / 2
 	slot.Children(func() {
-		if on {
-			mui.Box(c).Absolute().Left(0).Top((railSlot-30)/2).Size(4, 30).Radius(0, 2, 2, 0).Background(p.ink)
-		}
 		key := mui.Column(c).Absolute().Left(left).Top(top).Size(railIcon, railIcon).Radius(radius).
 			AlignItems(mui.Center).Justify(mui.Center).TextColor(p.ink2)
 		switch {
 		case on:
-			key.Background(p.ink).TextColor(p.paper)
+			railPickedSurface(key, p)
+			key.TextColor(p.ink)
 		case hover:
-			key.Background(p.fill2).TextColor(p.ink)
+			key.Background(p.fill).TextColor(p.ink)
 		}
 		key.Children(func() { mui.Icon(c, icon).Size(18, 18) })
 	})
 	railTip(c, slot, label, p)
 	slot.Label(label).Cursor(mui.CursorPointer)
 	if slot.Clicked() {
-		go u.showHome(view)
+		run()
+	}
+}
+
+// railHubKey draws the rail button for the standalone mixed Inbox & Favorites window, with an
+// amber badge when pending todo items exist across servers.
+func (m *mainWin) railHubKey(c *mui.Context, u *ui, r *railState) {
+	p := r.pal
+	on := r.hubOpen
+	slot := mui.Box(c).Size(railW, railSlot)
+	hover := slot.Hovered()
+	radius := slot.Animate("r", map[bool]float32{true: 12, false: railIcon / 2}[on || hover], 140*time.Millisecond)
+	left := float32(railW-railIcon) / 2
+	top := float32(railSlot-railIcon) / 2
+	slot.Children(func() {
+		key := mui.Column(c).Absolute().Left(left).Top(top).Size(railIcon, railIcon).Radius(radius).
+			AlignItems(mui.Center).Justify(mui.Center).TextColor(p.ink2)
+		switch {
+		case on:
+			railPickedSurface(key, p)
+			key.TextColor(p.ink)
+		case hover:
+			key.Background(p.fill).TextColor(p.ink)
+		}
+		key.Children(func() { mui.Icon(c, coverInbox).Size(18, 18) })
+		if r.todo > 0 {
+			n := "9+"
+			if r.todo < 10 {
+				n = string(rune('0' + r.todo))
+			}
+			mui.Column(c).Absolute().Left(left+railIcon-12).Top(top+railIcon-12).MinWidth(17).Height(17).Radius(9).
+				PaddingX(4).Background(p.warn).Border(2.5, p.bg).AlignItems(mui.Center).Justify(mui.Center).
+				Children(func() { mui.Text(c, n).FontSize(10).Bold().TextColor(mui.Hex("#ffffff")) })
+		}
+	})
+	label := say("收件箱与收藏")
+	railTip(c, slot, label, p)
+	slot.Label(label).Cursor(mui.CursorPointer)
+	if slot.Clicked() {
+		go u.openHub("")
 	}
 }
 
@@ -791,30 +859,24 @@ func railTip(c *mui.Context, at mui.Element, label string, p railPalette) {
 // syncFaces fetches each Iridium's face in the background and refreshes the rail and favorites if
 // any changed (since the app opens straight into an Iridium without opening the built-in page).
 func (u *ui) syncFaces() {
-	facesAt.Lock()
-	facesAt.t = time.Now()
-	facesAt.Unlock()
+	u.mu.Lock()
+	u.facesAt = time.Now()
+	u.mu.Unlock()
 	c, _ := loadConfig()
 	if _, changed := refreshFaces(c); changed {
 		u.railRefresh()
-		u.sideTell()
+		u.hubRefresh()
 		u.redraw()
 	}
-}
-
-// facesAt: when the faces were fetched last (syncFacesSoon).
-var facesAt struct {
-	sync.Mutex
-	t time.Time
 }
 
 // syncFacesSoon is syncFaces unless done in the last 20 s: as an Iridium's stream comes up (one
 // added, logged in to, or back), its face had then, not at the app's next start (otae-c #577: a
 // server added kept its letter in the rail).
 func (u *ui) syncFacesSoon() {
-	facesAt.Lock()
-	recent := time.Since(facesAt.t) < 20*time.Second
-	facesAt.Unlock()
+	u.mu.Lock()
+	recent := time.Since(u.facesAt) < 20*time.Second
+	u.mu.Unlock()
 	if !recent {
 		u.syncFaces()
 	}
@@ -875,17 +937,7 @@ func (u *ui) hideLocal(on bool) {
 // stayed as it was beside a rail of the new one (otae-c, 2026-12-03). {"theme"} alone: a page
 // from before this does nothing with it (web/src/irapp.ts).
 func (u *ui) tellTheme(from *mygo.Page, theme string) {
-	u.mu.Lock()
-	var ps []*mygo.Page
-	for _, p := range u.panes {
-		if p.view.Load() != nil {
-			if pg := p.page(); pg != from {
-				ps = append(ps, pg)
-			}
-		}
-	}
-	u.mu.Unlock()
-	for _, p := range ps {
+	for _, p := range u.everyPage(from) {
 		reply(p, map[string]string{"theme": theme})
 	}
 }
@@ -919,17 +971,10 @@ func (u *ui) setLook(from *mygo.Page, verb, arg string) {
 
 // everyPage is every page open, the app's own first, but from.
 func (u *ui) everyPage(from *mygo.Page) []*mygo.Page {
-	u.mu.Lock()
-	defer u.mu.Unlock()
 	var ps []*mygo.Page
-	if u.main != nil && u.main.home.view.Load() != nil {
-		if pg := u.main.home.page(); pg != from {
-			ps = append(ps, pg)
-		}
-	}
-	for _, p := range u.panes {
-		if p.view.Load() != nil {
-			if pg := p.page(); pg != from {
+	for _, p := range u.everyPane() {
+		if v := p.view.Load(); v != nil {
+			if pg := v.Page(); pg != from {
 				ps = append(ps, pg)
 			}
 		}

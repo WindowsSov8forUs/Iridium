@@ -114,7 +114,7 @@ func (u Update) Source(fallback string) string {
 func Default() Config {
 	return Config{
 		Listen:    "127.0.0.1:7810",
-		IdleReap:  Duration(time.Hour),
+		IdleReap:  Duration(30 * time.Minute),
 		StopGrace: Duration(5 * time.Second),
 		Programs:  map[string]string{"claude": "claude", "codex": "codex", "pi": "pi", "dsh": "dsh", "agy": "agy"},
 		// Every agent approves by itself unless a session picks a mode that asks (2026-11-05).

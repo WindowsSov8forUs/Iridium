@@ -23,7 +23,7 @@ func TestNoOneHere(t *testing.T) {
 	for _, as := range []string{"bare", "bare-web"} {
 		var me api.Me
 		l.want(200, as, "GET", "/v1/internal/me", nil, &me)
-		if me.App != gate.HostID || me.Login != "" || !me.Local || me.Web || me.Guest {
+		if me.App != gate.HostID || me.Login != "" || !me.Local || me.Web || !me.Bash {
 			t.Errorf("me as %s: %+v", as, me)
 		}
 		// A machine's command and a read: as before.

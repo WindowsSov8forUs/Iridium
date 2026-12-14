@@ -54,3 +54,18 @@ export function fencedAt(text: string): (at: number) => boolean {
   });
   return (at) => fences.some(([from, to]) => at >= from && at < to);
 }
+
+export type InlineCodeSpan = { from: number; to: number; innerFrom: number; innerTo: number };
+
+/** Single-line inline backtick spans on a non-fenced line, paired by exact backtick count (TICKS). */
+export function inlineCodeSpans(line: string): InlineCodeSpan[] {
+  if (!line.includes("`")) return [];
+  const out: InlineCodeSpan[] = [];
+  for (const m of line.matchAll(TICKS)) {
+    const from = m.index!;
+    const ticks = m.groups!.ticks!.length;
+    const to = from + m[0].length;
+    out.push({ from, to, innerFrom: from + ticks, innerTo: to - ticks });
+  }
+  return out;
+}

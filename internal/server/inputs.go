@@ -2,11 +2,9 @@ package server
 
 import (
 	"cmp"
-	"fmt"
 	"os"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/kumoSleeping/iridium/internal/api"
 	"github.com/kumoSleeping/iridium/internal/channel"
@@ -148,8 +146,6 @@ func (f relayFacts) Session(id string) (relay.SessionFacts, bool) {
 	return relay.SessionFacts{Self: s.selfText(id), Model: st.Model, Mode: st.Mode, Color: s.st.Overlay(id).Color}, true
 }
 
-func (f relayFacts) TakenNames() []string { return f.s.ch.TakenNames() }
-
 // AgentColors are the colours of channel ch's agents that have one (their sessions' colour tags),
 // by session; false: no channel ch here.
 func (f relayFacts) AgentColors(ch string) (map[string]string, bool) {
@@ -180,8 +176,8 @@ func (f relayFacts) AgentColors(ch string) (map[string]string, bool) {
 func (f relayFacts) Computers(id string, o gate.Identity) (string, []assemble.Computer, bool) {
 	s := f.s
 	// A turn another Iridium called: the hosts and its person's computers there (farcomputers.go).
-	if whose := s.drivenFor(id); whose != "" && o.App == whose {
-		if l, ok := s.linkOfWhose(whose); ok {
+	if s.heldBy(o.App, id) {
+		if l, ok := s.linkOfWhose(o.App); ok {
 			return s.farComputersFor(id, l.ID, o)
 		}
 	}
@@ -218,29 +214,20 @@ var hostName = func() string {
 }()
 
 // selfText is what session id's agent is told of itself in its system prompt (docs/inputs.md
-// "三种话"): the name it goes by here and its nick, this Iridium's name, where it runs, its role's
-// words, the latest of what it remembered. The session adds its folder, language and mode.
+// "三种话"): the name it goes by here and its nick, this Iridium's name, where it runs, and its
+// role's words. The session adds its folder, language and mode.
 func (s *Server) selfText(id string) assemble.Self {
 	p := s.st.Profile(store.ChannelProfileKey(id))
 	out := assemble.Self{Session: id, ID: ident.AgentOf(s.self, id), Name: s.ch.Name(id), Ir: s.ownName(),
-		Machine: hostName, Persona: p.Persona, IR: s.m.HasIR(id), Zone: time.Local}
-	if st, err := s.m.State(id); err == nil && st.Computer != "" {
+		Machine: hostName, Persona: p.Persona, IR: s.m.HasIR(id)}
+	if st, err := s.m.State(id); err == nil {
+		out.Dir, out.Agent = st.Cwd, string(st.Agent)
+		if st.Computer == "" {
+			return out
+		}
 		out.Remote = true
 		out.Machine = cmp.Or(relayHost{s}.EndpointName(st.Computer), st.Computer)
 		out.OS = ""
-	}
-	const memories = 10
-	ms := s.memoriesOf(id, 0)
-	for i, m := range ms {
-		if i >= memories {
-			out.More = len(ms) - memories
-			break
-		}
-		from := ""
-		if m.Channel != "" {
-			from = fmt.Sprintf("%s #%d", cmp.Or(m.Name, m.Channel), m.Seq)
-		}
-		out.Memory = append(out.Memory, assemble.Memory{At: m.At, From: from, Text: m.Text})
 	}
 	return out
 }

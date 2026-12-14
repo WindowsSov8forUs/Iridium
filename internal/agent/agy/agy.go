@@ -38,6 +38,7 @@ import (
 	"github.com/kumoSleeping/iridium/internal/agent"
 	"github.com/kumoSleeping/iridium/internal/api"
 	"github.com/kumoSleeping/iridium/internal/hold"
+	"github.com/kumoSleeping/iridium/internal/passthrough"
 	"github.com/kumoSleeping/iridium/internal/transcript"
 )
 
@@ -46,6 +47,15 @@ const MaxLine = 64 << 20
 
 // Version is what Iridium tells agy it is (clientInfo).
 const Version = "0.1.0"
+
+// autoCompactMin is the minimum prior context (tokens) before a sharp usage_update drop is
+// treated as an automatic compaction (agy ACP emits no explicit auto-compaction event).
+const autoCompactMin = 50000
+
+// ToolsHash fingerprints the MCP passthrough server contract attached at session open/resume.
+func ToolsHash() string {
+	return agent.HashBytes([]byte(passthrough.Server), []byte("ir _file mcp"), []byte(strings.Join(passthrough.EnvVars, ",")))
+}
 
 // Modes: auto (agy's default, every ask allowed by the driver), then agy's own.
 var Modes = []string{"auto", "default", "accept-edits", "plan"}
@@ -90,6 +100,8 @@ type Options struct {
 type open struct {
 	cwd, session, prompt string
 	history              bool // session/load: the history comes again, to be recorded
+	files                bool
+	mcpEnv               []map[string]string
 }
 
 type rpcError struct {
@@ -139,9 +151,6 @@ type Driver struct {
 	effort   string // its thinking level
 	pick     struct{ model, effort string }
 	mode     string
-	// readFile reads a file agy read (set as it is spawned): a picture it read, whose
-	// bytes its ACP does not carry.
-	readFile func(string) ([]byte, error)
 	models   []agent.Model
 	commands []agent.Command
 	plan     string
@@ -274,21 +283,19 @@ func (d *Driver) Spawn(o agent.SpawnOptions) (hold.Spec, error) {
 		}
 		prompt = string(b)
 	}
-	w := &open{cwd: o.Cwd, prompt: prompt}
+	env = agent.SetEnv(env, "AGY_CLI_DISABLE_AUTO_UPDATE", "1")
+	usageEnv := slices.Clone(env)
+	env = agent.SetEnv(env, "IRIDIUM_SESSION", o.Session)
+	w := &open{cwd: o.Cwd, prompt: prompt, files: !o.Probe && o.Session != "", mcpEnv: mcpEnvOf(env)}
 	if o.Resume {
 		w.session, w.history = o.AgentSession, o.History
 	}
 	model, effort := SplitEffort(o.Model)
 	d.mu.Lock()
 	d.want, d.mode = w, mode
-	d.readFile = os.ReadFile
 	d.pick.model, d.pick.effort = model, cmp.Or(effort, o.Effort)
+	d.usage, d.usageEnv = argv, usageEnv
 	d.mu.Unlock()
-	env = agent.SetEnv(env, "AGY_CLI_DISABLE_AUTO_UPDATE", "1")
-	d.mu.Lock()
-	d.usage, d.usageEnv = argv, env
-	d.mu.Unlock()
-	env = agent.SetEnv(env, "IRIDIUM_SESSION", o.Session)
 	return hold.Spec{Argv: append(argv, "acp"), Env: env, Cwd: o.Cwd}, nil
 }
 
@@ -415,7 +422,20 @@ func (d *Driver) open(proc int, w *open, ready chan struct{}) {
 		d.mu.Lock()
 		d.version = hello.Info.Version
 		d.mu.Unlock()
-		params := map[string]any{"cwd": w.cwd, "mcpServers": []any{}}
+		mcpServers := []any{}
+		if w.files {
+			envList := w.mcpEnv
+			if envList == nil {
+				envList = []map[string]string{}
+			}
+			mcpServers = append(mcpServers, map[string]any{
+				"name":    passthrough.Server,
+				"command": "ir",
+				"args":    []string{"_file", "mcp"},
+				"env":     envList,
+			})
+		}
+		params := map[string]any{"cwd": w.cwd, "mcpServers": mcpServers}
 		switch {
 		case w.session != "" && w.history:
 			d.mu.Lock()
@@ -1067,9 +1087,31 @@ type stopped struct {
 	} `json:"usage"`
 }
 
+// ReplayInput restores session/prompt request ids an earlier daemon wrote to stdin before
+// out.log at or after their offset is replayed, so responses to those prompts are matched in
+// outstanding instead of falling back to the heuristic for unknown ids.
+func (d *Driver) ReplayInput(line []byte) {
+	var f struct {
+		ID     json.RawMessage `json:"id"`
+		Method string          `json:"method"`
+	}
+	if json.Unmarshal(line, &f) != nil || f.Method != "session/prompt" || len(f.ID) == 0 {
+		return
+	}
+	id := idText(f.ID)
+	if id == "" {
+		return
+	}
+	d.mu.Lock()
+	if !slices.Contains(d.outstanding, id) {
+		d.outstanding = append(d.outstanding, id)
+	}
+	d.mu.Unlock()
+}
+
 // response: an answer to a request. A prompt's ends the turn when it answers the last prompt sent;
-// one of an earlier daemon's (a process taken up) when it carries usage or is not end_turn (agy
-// answers a prompt another joined at once, end_turn without usage).
+// one of an earlier daemon's whose id was not restored from in.log ends the turn only when no
+// prompt sent since is still outstanding and it carries usage or is not end_turn.
 func (d *Driver) response(f *frame, replay bool) {
 	id := idText(f.ID)
 	if ch, ok := d.pending[id]; ok {
@@ -1108,7 +1150,9 @@ func (d *Driver) response(f *frame, replay bool) {
 			// A prompt refused: it never joins the conversation.
 			d.outstanding = slices.Delete(d.outstanding, i, i+1)
 			d.take1(id)
-			d.EmitLocked(agent.ProtocolError{Reason: "unexpected", Detail: "agy refused a message: " + f.Error.Message})
+			if !replay {
+				d.EmitLocked(agent.ProtocolError{Reason: "unexpected", Detail: "agy refused a message: " + f.Error.Message})
+			}
 			if len(d.outstanding) == 0 && d.starting && d.state == agent.Idle {
 				d.starting = false
 			}
@@ -1145,7 +1189,10 @@ func (d *Driver) response(f *frame, replay bool) {
 		d.outstanding = slices.Delete(d.outstanding, i, i+1)
 		last = len(d.outstanding) == 0
 	} else {
-		last = s.Usage != nil || s.StopReason != "end_turn"
+		last = len(d.outstanding) == 0 && (s.Usage != nil || s.StopReason != "end_turn")
+	}
+	if u := s.Usage; u != nil {
+		d.EmitLocked(agent.TurnUsage{Tokens: agent.Tokens{Input: u.Input, Output: u.Output, CacheRead: u.CacheRead, CacheWrite: u.CacheWrite}, Context: d.context})
 	}
 	if !last {
 		if compacted && d.state == agent.Compacting {
@@ -1153,16 +1200,15 @@ func (d *Driver) response(f *frame, replay bool) {
 		}
 		// One joined the turn (agy 1.5.10 says no more of it). It comes in where what is being
 		// written ends (sealLocked), at once if nothing is.
-		d.due++
-		if d.text.Len() == 0 && d.thought.Len() == 0 {
-			d.sealLocked()
+		if !replay && len(d.joined) > d.due {
+			d.due++
+			if d.text.Len() == 0 && d.thought.Len() == 0 {
+				d.sealLocked()
+			}
 		}
 		return
 	}
 	d.sealLocked()
-	if u := s.Usage; u != nil {
-		d.EmitLocked(agent.TurnUsage{Tokens: agent.Tokens{Input: u.Input, Output: u.Output, CacheRead: u.CacheRead, CacheWrite: u.CacheWrite}, Context: d.context})
-	}
 	if s.StopReason == "cancelled" {
 		d.record(transcript.Entry{Kind: string(api.BlockKindSystem), Event: string(api.SystemEventInterrupted), Text: "Interrupted"})
 	}
@@ -1381,9 +1427,9 @@ func (d *Driver) update(raw json.RawMessage, replay bool) {
 			delete(d.tools, u.ToolCallID)
 			d.withdrawFor(u.ToolCallID)
 			text := resultOf(u)
-			pic := d.pictureOf(u)
-			if live && text == "" && pic == nil {
-				text = d.readTextOf(u, t)
+			var pic json.RawMessage
+			if live {
+				text, pic = readResult(u, t, text)
 			}
 			d.record(transcript.Entry{Kind: string(api.BlockKindResult), ID: u.ToolCallID, Text: text, Error: u.Status == "failed", Content: pic})
 			if !d.loading {
@@ -1393,7 +1439,13 @@ func (d *Driver) update(raw json.RawMessage, replay bool) {
 			d.withdrawFor(u.ToolCallID) // allowed: no longer asked
 		}
 	case "usage_update":
+		prev := d.context
 		d.context, d.window = u.Used, u.Size
+		if live && d.compacting.id == "" && prev >= autoCompactMin && u.Used > 0 && u.Used*10 <= prev*6 {
+			d.record(transcript.Entry{Kind: string(api.BlockKindSystem), Event: string(api.SystemEventCompact),
+				Compact: &api.Compaction{Before: prev, After: u.Used}})
+			d.EmitLocked(agent.Compacted{Before: prev, After: u.Used})
+		}
 	case "session_info_update":
 		if u.Title != "" && u.Title != d.title {
 			d.title = u.Title
@@ -1407,6 +1459,9 @@ func (d *Driver) update(raw json.RawMessage, replay bool) {
 	case "config_option_update":
 		model, effort := d.model, d.effort
 		d.configLocked(u.Config)
+		if d.model != model {
+			d.context = 0 // model switch may change token counting; never treat as auto-compaction
+		}
 		if d.model != model || d.effort != effort {
 			d.EmitLocked(agent.Started{Session: d.session, Model: d.model, Effort: d.effort})
 		}
@@ -1499,4 +1554,14 @@ func (d *Driver) move(s agent.State, input string) {
 		d.EmitLocked(agent.TurnStart{Input: input})
 	}
 	d.EmitLocked(agent.StateChange{State: s})
+}
+
+func mcpEnvOf(env []string) []map[string]string {
+	out := []map[string]string{}
+	for _, k := range passthrough.EnvVars {
+		if v := agent.GetEnv(env, k); v != "" {
+			out = append(out, map[string]string{"name": k, "value": v})
+		}
+	}
+	return out
 }

@@ -14,9 +14,9 @@ import (
 
 	"github.com/kumoSleeping/iridium/internal/api"
 	"github.com/kumoSleeping/iridium/internal/config"
-	"github.com/kumoSleeping/iridium/internal/gate"
 	"github.com/kumoSleeping/iridium/internal/remote"
 	"github.com/kumoSleeping/iridium/internal/remote/executor"
+	"github.com/kumoSleeping/iridium/internal/store"
 )
 
 // Web file browsing: list a folder, read a Range slice, honor the host guard, refuse app tokens.
@@ -112,15 +112,10 @@ func TestFileBrowserScope(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Guest, with no channels: the files are not for it.
-	guest := caller{Identity: l.s.webWho(login.ID, "")}
-	if _, err := l.s.browserScope(guest, gate.HostID); err == nil {
-		t.Fatal("a guest browses the files")
-	}
-	if _, err := l.s.st.SetLoginGuest(login.ID, false); err != nil {
+	if err := l.s.setHostAccess(login.ID, store.Access{Admin: true, Bash: true}); err != nil {
 		t.Fatal(err)
 	}
-	l.s.guestChanged(login.ID)
+
 	// pc is its to use (computerUsers).
 	if _, err := l.s.gate().SetOwner(tok.App.ID, login.ID); err != nil {
 		t.Fatal(err)
@@ -130,7 +125,7 @@ func TestFileBrowserScope(t *testing.T) {
 	l.s.fileRoutes(mux, false)
 	req := func(t *testing.T, route, machine, path string, want int) *httptest.ResponseRecorder {
 		t.Helper()
-		path = atRef(machine) + ":" + path
+		path = atComputer(machine, path)
 		raw := "/v1/internal/web/files" + route + "?" + url.Values{"path": {path}}.Encode()
 		r := httptest.NewRequest(http.MethodGet, raw, nil)
 		if route == "/content" {
@@ -150,7 +145,7 @@ func TestFileBrowserScope(t *testing.T) {
 		if err := json.Unmarshal(w.Body.Bytes(), &list); err != nil {
 			t.Fatalf("listing at %q: %v", machine, err)
 		}
-		want := atRef(machine) + ":" + dir // answered as a place (<computer>@<node>:<path>)
+		want := atComputer(machine, dir) // answered as a place (/@ir/<computer>@<node>/<path>)
 		if !list.Open || filepath.FromSlash(list.Path) != want || len(list.Entries) != 1 || list.Entries[0].Name != name {
 			t.Fatalf("folder at %q: %+v, want %s with %s", machine, list, dir, name)
 		}

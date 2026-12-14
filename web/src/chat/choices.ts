@@ -126,13 +126,11 @@ export function intendChoices(qc: QueryClient, kinds: Agent[], at: At) {
     })();
 }
 
-/** What a new agent of a kind is started with when given no model, from its kind's choices: def,
- *  the model it will run (the agent's own default, else the one its kind last ran there; none:
- *  not known till it starts); send, what is sent for it: "" for the agent's own, which stays the
- *  agent's to resolve. No model is called "default" (the user, 2026-11-16). */
+/** Send the model shown on the invite. A catalog default can differ from the local
+ *  configuration the agent uses when no model is supplied. */
 export function draftDefault(asked?: AgentChoices): { def?: Model; send: string } {
   const def = asked?.models.find((m) => m.default) ?? (asked?.ran ? asked.models.find((m) => m.value === asked.ran) : undefined);
-  return { def, send: def && !def.default ? def.value : "" };
+  return { def, send: def && knownModel(def.value) ? def.value : "" };
 }
 
 /** A kind by its name and the model a new one of it will run ("Claude · Opus 5.5"); the name

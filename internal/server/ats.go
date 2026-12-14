@@ -207,9 +207,15 @@ func (s *Server) atsOf(p person) api.ChannelAts {
 	out := s.marksOf(p.member)
 	// Of the channels it sees now: a guest keeps no mark of a channel it was taken out of.
 	c := s.personCaller(p)
-	if !s.nonGuest(c) {
-		for ch := range out {
-			if !s.seesID(c, ch) {
+	for ch := range out {
+		if app, _, remote := s.remoteID(ch); remote {
+			if !s.remoteVisible(c, app, ch) {
+				delete(out, ch)
+			}
+		} else if !s.nonGuest(c) {
+			// A Link access update is handled on its reader. Checking a channel
+			// must not fetch the last speaker's state through the same reader.
+			if _, ok := s.ch.Channel(ch); !ok || !s.seenBy(c, api.Session{ID: ch, Channel: true}) {
 				delete(out, ch)
 			}
 		}

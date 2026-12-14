@@ -8,12 +8,9 @@
 import { api, escapeSatori, type ChannelPage } from "../api/client";
 import { msgOf } from "./channel/lib";
 import { fileOwners, forwardContent, fwdMsgOf, type FwdMsg } from "./forward";
-import { fwdRefs } from "./fwdlink";
+import { FWD_MIME, FWD_TYPE, fwdRefs } from "./fwdlink";
 
-/** The clipboard's format of its own (Chrome's web custom formats). */
-export const FWD_MIME = "web application/x-iridium-forward";
-/** The same as a DataTransfer type, where a browser keeps one. */
-export const FWD_TYPE = "application/x-iridium-forward";
+export { FWD_MIME, FWD_TYPE } from "./fwdlink";
 /** The mark in the HTML copied. */
 const ATTR = "data-iridium-forward";
 

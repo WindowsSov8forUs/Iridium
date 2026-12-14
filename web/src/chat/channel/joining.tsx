@@ -67,7 +67,7 @@ export function waiting(mine: Joining[], msgs: Msg[]): Joining[] {
  *  takes its place will be: with the time over it when that line will have one (the channel's
  *  first, or an hour or a day after the last), so nothing comes or goes as it is taken (kumo,
  *  2026-12-07: a line each, centred apart, no time, then one line under a time). */
-export function JoiningRows({ channel, msgs }: { channel: string; msgs: Msg[] }) {
+export function JoiningRows({ channel, msgs, lastTime }: { channel: string; msgs: Msg[]; lastTime?: number }) {
   useLang();
   const all = useSyncExternalStore(
     (f) => (subs.add(f), () => void subs.delete(f)),
@@ -79,7 +79,8 @@ export function JoiningRows({ channel, msgs }: { channel: string; msgs: Msg[] })
   );
   if (!shown.length) return null;
   const at = shown[0].at;
-  const last = msgs.findLast((m) => m.time !== undefined)?.time;
+  const msgLast = msgs.findLast((m) => m.time !== undefined)?.time;
+  const last = msgLast !== undefined && lastTime !== undefined ? Math.max(msgLast, lastTime) : (msgLast ?? lastTime);
   const mark = last === undefined || at - last >= MARK_GAP || dayOf(at) !== dayOf(last);
   return (
     <div className="flex flex-col">

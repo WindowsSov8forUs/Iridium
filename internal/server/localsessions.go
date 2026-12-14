@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -18,6 +19,7 @@ import (
 	"github.com/kumoSleeping/iridium/internal/files"
 	"github.com/kumoSleeping/iridium/internal/gate"
 	"github.com/kumoSleeping/iridium/internal/route"
+	"github.com/kumoSleeping/iridium/internal/satori"
 	"github.com/kumoSleeping/iridium/internal/session"
 	"github.com/kumoSleeping/iridium/internal/sessions"
 	"github.com/kumoSleeping/iridium/internal/store"
@@ -28,6 +30,27 @@ import (
 type localSessions struct {
 	*session.Manager
 	s *Server
+}
+
+// Messages applies the requested view before the page crosses the link.
+// Collapsed work needs no file annotations or output bodies.
+func (l localSessions) Messages(id string, before, after int64, view api.RecordView) (api.MessagePage, error) {
+	if view.Brief {
+		page, err := l.Raw(id, before, after)
+		if err != nil {
+			return api.MessagePage{}, err
+		}
+		return satori.BriefPage(page, l.s.MaskText), nil
+	}
+	page, err := l.Manager.Messages(id, before, after)
+	if view.At != "" {
+		b, ok := page.BlockAt(view.At)
+		page.Blocks = nil
+		if ok {
+			page.Blocks = []api.Block{b}
+		}
+	}
+	return page, err
 }
 
 // fileOf is file ref of session id's record here: what it is, its path.
@@ -129,7 +152,7 @@ func (l localSessions) SendAs(ctx context.Context, id, want, text string, call s
 	if want != "" {
 		s.noteInput(id, want, o)
 	}
-	input, queued, err := l.sendLinked(ctx, id, want, text, call, steer, images...)
+	input, queued, err := l.sendLinked(ctx, id, want, text, call, o, steer, images...)
 	switch {
 	case err != nil && want != "":
 		s.unnoteInput(want)
@@ -145,11 +168,13 @@ func (l localSessions) SendAs(ctx context.Context, id, want, text string, call s
 func (s *Server) linkCallOrigin(call session.Call) gate.Identity {
 	app, _, login := session.FromParts(call.From)
 	name := []rune(strings.TrimSpace(call.Name))
-	return s.identity(app, login, cmp.Or(string(name[:min(len(name), 64)]), login))
+	o := s.identity(app, login, cmp.Or(string(name[:min(len(name), 64)]), login))
+	o.Limited = call.Limited
+	return o
 }
 
 // sendLinked is SendAs of call, another Iridium's.
-func (l localSessions) sendLinked(ctx context.Context, id, want, text string, call session.Call, steer bool, images ...agent.Image) (string, bool, error) {
+func (l localSessions) sendLinked(ctx context.Context, id, want, text string, call session.Call, o gate.Identity, steer bool, images ...agent.Image) (string, bool, error) {
 	if want == "" {
 		return l.Manager.SendAs(ctx, id, want, text, call, steer, images...)
 	}
@@ -163,11 +188,28 @@ func (l localSessions) sendLinked(ctx context.Context, id, want, text string, ca
 	// A channel's words or Iridium's from there: this Iridium's of the session with them. Into a
 	// turn of that Iridium's calls alone; one of another's (this one's own) it waits for.
 	steer = steer && s.relay.Joins(id, call.Ir)
-	o := s.linkCallOrigin(call)
-	text, keep := s.relay.Linked(id, call, text, &o, steer)
+	// Key the computer reminder by its person, independently of billing.
+	if p := call.ComputersFor; p != nil {
+		o.Login = strings.TrimPrefix(p.ID, o.App+"/")
+		o.Name = p.Name
+	}
+	text, rec, keep := s.relay.LinkedRecord(id, call, text, &o, steer)
+	addedInj := false
+	if rec != nil {
+		if b, err := json.Marshal(rec); err == nil {
+			if err := s.st.AddInjection(store.Injection{Session: id, Input: want, Seq: call.Seq, Record: string(b)}); err == nil {
+				addedInj = true
+			}
+		}
+	}
 	input, queued, err := l.Manager.SendAs(ctx, id, want, text, call, steer, images...)
-	if err != nil && c.ID != 0 {
-		s.route.Drop(c)
+	if err != nil {
+		if c.ID != 0 {
+			s.route.Drop(c)
+		}
+		if addedInj {
+			_ = s.st.RemoveInjection(id, want)
+		}
 	}
 	if err == nil {
 		keep()
@@ -209,10 +251,15 @@ func (l localSessions) Usage(ctx context.Context, id string, ask sessions.UsageA
 	}
 	s := l.s
 	var of store.UsageOf
-	whose, only := s.drivenFor(id), []string(nil)
-	// Asked by an Iridium it put itself in a channel of (Joined): the turns that one called alone.
-	if w := s.callerApp(ask.Ir); whose == "" && w != "" && s.st.Kept(joinedKey(w, id)) != "" {
-		whose, only = w, []string{w}
+	whose, only := "", []string(nil)
+	if w := s.callerApp(ask.Ir); w != "" && s.heldBy(w, id) {
+		whose = w
+		hs, forPeer := s.holdersOf(id)
+		if !forPeer || s.ch != nil && len(s.ch.Of(id)) > 0 || len(hs) > 1 {
+			only = []string{w}
+		}
+	} else {
+		whose = s.remoteHolder(id)
 	}
 	if whose == "" {
 		of.Keep = func(m string) bool { return m == at.Computer }
@@ -222,7 +269,7 @@ func (l localSessions) Usage(ctx context.Context, id string, ask sessions.UsageA
 	of.Sessions = func(x string) bool {
 		v, seen := runFor[x]
 		if !seen {
-			v = s.drivenFor(x) == whose || s.st.Kept(joinedKey(whose, x)) != ""
+			v = s.heldBy(whose, x)
 			runFor[x] = v
 		}
 		return v
@@ -236,6 +283,17 @@ func (l localSessions) Rules(_ context.Context, id string) ([]api.AllowRule, err
 }
 func (l localSessions) ClearRules(_ context.Context, id string) error {
 	return l.Manager.ClearRules(id)
+}
+func (l localSessions) Injections(_ context.Context, id string) ([]api.Injection, error) {
+	rows, err := l.s.st.Injections(id, 0)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]api.Injection, 0, len(rows))
+	for _, in := range rows {
+		out = append(out, api.Injection{ID: in.ID, Channel: in.Channel, Seq: in.Seq, Input: in.Input, At: in.At, Record: json.RawMessage(in.Record)})
+	}
+	return out, nil
 }
 
 // ShellRead, ShellStop: of run, as the manager has it (its id random, as GET internal/shell/{run}
@@ -312,14 +370,6 @@ func (l localSessions) Card(_ context.Context, id string) (sessions.AgentCard, e
 	return sessions.AgentCard{Persona: p.Persona, Glyph: p.Avatar, Face: v}, nil
 }
 
-// Memories is what session id's agent remembers here, the latest first.
-func (l localSessions) Memories(_ context.Context, id string) ([]api.Memory, error) {
-	if _, err := l.Manager.State(id); err != nil {
-		return nil, err
-	}
-	return l.s.memoriesOf(id, 0), nil
-}
-
 // Face is the face session id's agent is drawn with here (avatarOf).
 func (l localSessions) Face(_ context.Context, id string) ([]byte, string, error) {
 	st, err := l.Manager.State(id)
@@ -331,20 +381,6 @@ func (l localSessions) Face(_ context.Context, id string) ([]byte, string, error
 		return nil, "", fmt.Errorf("%w: %s has no face", session.ErrNotFound, id)
 	}
 	return img, v, nil
-}
-
-// ForgetMemory forgets memory of what session id's agent remembers here.
-func (l localSessions) ForgetMemory(_ context.Context, id string, memory int64) error {
-	s := l.s
-	ok, err := s.st.DeleteMemory(store.ChannelProfileKey(id), memory)
-	if err != nil {
-		return err
-	}
-	if !ok {
-		return fmt.Errorf("%w: no memory %d of %s", session.ErrNotFound, memory, id)
-	}
-	s.hub.Set("memory", s.memorySeq.Add(1))
-	return nil
 }
 
 // Archive: the manager's (ArchiveTree: those hung under it with it).

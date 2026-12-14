@@ -165,7 +165,7 @@ export interface Session {
    */
   channel?: boolean;
   /**
-   * Grantable: one a guest may be given (PUT …/guest takes these alone): a channel.
+   * Grantable: a channel that may name a login as a member.
    */
   grantable?: boolean;
   /**
@@ -181,10 +181,19 @@ export interface Session {
    */
   done?: boolean;
   /**
-   * Needs: elsewhere, and its agent waits on you there (Claude: an ask or a question open in its
-   * terminal), what for in the agent's words; the lamp is amber.
+   * Needs: a one-line note saying why this row waits on someone (a channel marked by an agent, or an
+   * elsewhere session with an open ask in its terminal).
    */
   needs?: string;
+  /**
+   * NeedsFor: member IDs whom a channel's Needs targets (the turn trigger + people who spoke since
+   * the previous mark); empty means unscoped (everyone, or an elsewhere session).
+   */
+  needsFor?: string[];
+  /**
+   * NeedsNames: display names of NeedsFor, so non-targets see who is needed without turning amber.
+   */
+  needsNames?: string[];
   /**
    * Workflow: the run a workflow's agent is of (Claude's subagents/workflows/<run>/), the
    * workflow's name and the agent's phase in it, as far as they are known.
@@ -596,12 +605,21 @@ export interface Image {
   unsent?: boolean;
 }
 /**
+ * RecordView selects a smaller reply from the owner of a transcript.
+ * The default is the regular page. At selects one block or its nested result.
+ */
+export interface RecordView {
+  brief?: boolean;
+  at?: string;
+}
+/**
  * MessagePage is up to 20 messages (things you or the agent said) with the blocks between them.
  * Start: before=<start> for the page before; End: after=<end> for what came after. More: there
  * is more before Start.
  */
 export interface MessagePage {
   blocks: Block[];
+  brief?: boolean;
   start: number /* int64 */;
   end: number /* int64 */;
   more: boolean;
@@ -846,6 +864,15 @@ export interface Approval {
   name?: string;
   agent?: Agent;
   cwd?: string;
+  /**
+   * Channel, ChannelName: the channel the agent works in, for jumping straight to it.
+   */
+  channel?: string;
+  channelName?: string;
+  /**
+   * Summary: one-line reason or action summary for the notification header.
+   */
+  summary?: string;
   ask?: Ask;
   need?: Need;
 }
@@ -876,6 +903,8 @@ export const SystemID = "system";
  * App is an app as listed, or the host (Host) or this node's app (Web) beside them. No secrets.
  */
 export interface App {
+  received?: LinkAccess; // the incoming grant visible to this login
+  linkGrant?: MachineGrant; // nil until a peer advertises its access policy
   id: string;
   name: string;
   type?: string; // computer (it paired as one, saying its system), else what it is shown as (bot…)
@@ -930,7 +959,7 @@ export interface App {
   owner?: AppOwner;
   /**
    * Users: the logins of this node (IDs) a computer is shared with besides its owner
-   * (PUT /v1/internal/apps/{id}/users); a guest sees those it sees, its own computer's all.
+   * through the machine roster. The owner can see all shares.
    */
   users?: string[];
 }
@@ -950,11 +979,25 @@ export interface SetOwner {
   clear?: boolean;
 }
 /**
- * SetComputerUsers is PUT /v1/internal/apps/{id}/users: whom a computer is shared with, the
- * whole list (logins of this node by ID); none, its owner's alone.
+ * MachineGrant replaces one entry. Bash includes every group in the machine's scope.
  */
-export interface SetComputerUsers {
-  users: string[];
+export interface MachineGrant {
+  admin?: boolean;
+  bash?: boolean;
+  guilds?: number /* int64 */[];
+}
+export interface MachineMember {
+  who: string;
+  admin: boolean;
+  bash: boolean;
+  guilds?: number /* int64 */[];
+}
+export interface MachineAccess {
+  master: string;
+  users: MachineMember[];
+}
+export interface SetMaster {
+  who: string;
 }
 /**
  * LocalLogin is POST /v1/internal/local/login (docs/node.md "本机"): this machine's own window or
@@ -1066,13 +1109,12 @@ export interface Login {
   usedToday: number /* int64 */;
   device?: Device;
   /**
-   * Guest: a login of this node in 访客模式 (docs/api.md "身份"); not said of another app's, limited
-   * as every app is (Me.Guest). Guilds: a guest's folder groups, each channel in which it
-   * enters; Channels: those it was given one by one (to who manages only).
+   * Host grants, visible to its managers.
    */
-  guest?: boolean;
+  master?: boolean;
+  admin?: boolean;
+  bash?: boolean;
   guilds?: number /* int64 */[];
-  channels?: string[];
   /**
    * Of a login of this node: Authenticator, it has one (身份验证器); RenewLocked, wrong codes stopped
    * some device of it from renewing (for an hour, or till one not a guest unlocks it:
@@ -1080,40 +1122,6 @@ export interface Login {
    */
   authenticator?: boolean;
   renewLocked?: boolean;
-}
-/**
- * SetGuest is PUT /v1/internal/apps/{app}/logins/{login}/guest: the login out of 访客模式, or in
- * it with the folder groups it is given (Guilds: it enters every channel in them,
- * those made there later too). Channels: of those it was given one by one before, the ones it
- * keeps; none is given this way any more (kumo, 2026-12-02).
- */
-export interface SetGuest {
-  guest: boolean;
-  guilds?: number /* int64 */[];
-  channels?: string[];
-}
-/**
- * GuestState answers PUT …/guest: whether the login is a guest, its folder groups and channels
- * now. Warn: each agent of a channel it enters that runs unattended (an approval mode that asks
- * nobody): what a guest asks of it there it does with no one asked.
- */
-export interface GuestState {
-  guest: boolean;
-  guilds: number /* int64 */[];
-  channels: string[];
-  warn?: GuestWarn[];
-}
-/**
- * GuestWarn is an agent that runs unattended in a channel a guest is given: the channel (its id,
- * its name), the agent's kind, its nick there, its approval mode (the agent's own id for it:
- * auto, dontAsk, bypassPermissions, danger-full-access).
- */
-export interface GuestWarn {
-  channel: string;
-  name?: string;
-  agent: Agent;
-  nick: string;
-  mode: string;
 }
 /**
  * Device is what an app or login runs on, set in its settings (PUT /v1/internal/me/device, ir apps
@@ -1283,6 +1291,8 @@ export interface Apps {
  * it. ID is the one its usage and rules are kept by.
  */
 export interface Me {
+  canBindPasskey?: boolean; // this person may register a credential at the public origin
+  welcome?: boolean;
   id: string;
   name: string;
   app: string;
@@ -1299,11 +1309,10 @@ export interface Me {
    */
   local?: boolean;
   web?: boolean; // a login of this node
-  /**
-   * Guest: it sees only the channels it is given (an app, every one: those whose people name it)
-   * and manages nothing (docs/api.md "身份"); the host never.
-   */
-  guest?: boolean;
+  master?: boolean;
+  admin: boolean;
+  bash: boolean;
+  guilds?: number /* int64 */[];
   /**
    * Shell: it may open a shell at this Iridium's own computer (POST internal/terms with no
    * computer), as the server decides it: the page's terminal keys there are drawn by this alone.
@@ -1314,20 +1323,13 @@ export interface Me {
   public: boolean; // a public origin is set: passkeys are on
 }
 /**
- * NewInvite asks for a slot for a new login of this node: not a guest (the default), or a guest with
- * the folder groups it is given (Guilds). An agent's goes to a confirmation that one not a guest
- * (or the host) allows, who says there whether it is a guest and its channels (NeedAnswer). Channels: refused, but
- * for none (one channel is given by naming the login among its people, or by an agent's invite).
+ * NewInvite grants a new login access, or issues another device for Login.
  */
 export interface NewInvite {
   name?: string;
-  guest?: boolean;
+  admin?: boolean;
+  bash?: boolean;
   guilds?: number /* int64 */[];
-  channels?: string[];
-  /**
-   * Login: 签发 again for this login there (its ID or name): the link logs in one more device
-   * of it; Name, Guest, Guilds and Channels are not read then.
-   */
   login?: string;
 }
 /**
@@ -1416,6 +1418,9 @@ export const NeedAsk: NeedKind = "ask";
  * "needs" till the host or a login of this node not a guest answers it. No secrets.
  */
 export interface Need {
+  returnLink?: string;
+  returnScope?: LinkScope;
+  returnWho?: string;
   id: string;
   kind: NeedKind;
   /**
@@ -1500,6 +1505,7 @@ export interface ComputerGrant {
  * NeedAnswer is a person's answer to a Need (POST /v1/internal/needs/{id}).
  */
 export interface NeedAnswer {
+  all?: boolean;
   allow: boolean;
   /**
    * Value: secret_set's value, typed by the person; stored, never given back.
@@ -1520,9 +1526,11 @@ export interface NeedAnswer {
    */
   groups?: number /* int64 */[];
   /**
-   * Guest, Channels: invite, the login it makes (Guest not said: a guest, with Need.Channels).
+   * Invite approvals may also name the channel that initiated the request.
    */
-  guest?: boolean;
+  admin?: boolean;
+  bash?: boolean;
+  guilds?: number /* int64 */[];
   channels?: string[];
 }
 /**
@@ -1622,6 +1630,7 @@ export interface ExternalSession {
  * Pairing answers a pairing request: the code to show, and the request to ask after.
  */
 export interface Pairing {
+  confirm?: string;
   code: string;
   request: string;
 }
@@ -1655,6 +1664,7 @@ export interface JoinCode {
  * TOKEN, given once), denied or expired.
  */
 export interface PairState {
+  master?: PairLogin;
   status: string;
   token?: string;
   /**
@@ -1776,6 +1786,7 @@ export interface PublicFlow {
    * Local is where a reverse proxy or a tunnel of one's own sends requests (Method url).
    */
   local?: string;
+  url?: string;
 }
 /**
  * PublicStep is one step: cloudflared, login, host, tunnel, check.
@@ -1887,6 +1898,7 @@ export interface ChannelMember {
  * ChannelMembers are a channel's members: Channel, its id.
  */
 export interface ChannelMembers {
+  limited?: boolean; // linked channel with messages and mentions only
   channel: string;
   members: ChannelMember[];
   /**
@@ -2013,6 +2025,7 @@ export interface Injection {
 export interface ChannelAgent {
   session: string;
   agent?: Agent;
+  node?: string; // where the session runs, as on Session
   nick?: string;
   status?: Status; // empty at rest
   avatar?: string;
@@ -2214,6 +2227,13 @@ export interface ArchiveAgents {
   sessions: string[];
   archived?: boolean;
 }
+/**
+ * ArchiveChannels archives or restores a selection of channels in one batch.
+ */
+export interface ArchiveChannels {
+  channels: string[];
+  archived?: boolean;
+}
 
 //////////
 // source: control.go
@@ -2297,6 +2317,25 @@ export interface Model {
    * of its own: NamedModels marks the model it resolves to).
    */
   default?: boolean;
+  /**
+   * Avatar: model-level face URL (m:<agent>:<model>) when one has been saved for this model.
+   */
+  avatar?: string;
+}
+/**
+ * KindUse is a person's last-used non-role launch configuration for an agent (local or at a
+ * linked node) and model, used to restore exact model, thinking effort, preset, start key and
+ * avatar in the empty channel's hand (kumo, 2026-12-13).
+ */
+export interface KindUse {
+  node?: string;
+  agent: Agent;
+  model?: string;
+  effort?: string;
+  preset?: string;
+  attach?: string;
+  avatar?: string;
+  used: number /* int64 */;
 }
 /**
  * Attached is a piece of a session's page that something attached (docs/next/plugin.md): Satori
@@ -2398,12 +2437,11 @@ export interface CardAnswer {
 // source: discover.go
 
 /**
- * Workspace is a folder group (Satori's guild): the folder sessions are in, made as the first goes
- * there, or by hand (POST internal/guilds); a session's Workspace 0 is none (未归类: one with no
- * folder). A group of a folder at another computer joined here is made by hand only (kumo,
- * 2026-12-08).
+ * Workspace is a guild, optionally bound to a folder. A session's Workspace 0 means ungrouped.
  */
 export interface Workspace {
+  avatar?: string;
+  color?: Color;
   id: number /* int64 */;
   name: string;
   /**
@@ -2460,6 +2498,14 @@ export interface Guilds {
   order?: string[];
 }
 /**
+ * NodeRows is the carried state "noderows": the folder groups and channels that linked Iridiums
+ * share with this viewer, filtered to what the viewer may see.
+ */
+export interface NodeRows {
+  guilds: Workspace[];
+  channels: Session[];
+}
+/**
  * FolderMark is what was put on a folder by hand, by its path as grouped (Session's cwd, or
  * "<machine>:<cwd>"): its colour tag; pinned first in its group; Order, the key it was dragged to
  * among those in its group (as Session.Order), else it goes by its latest session's activity.
@@ -2482,19 +2528,24 @@ export interface FolderPatch {
   order?: number /* float64 */;
 }
 /**
- * NewGuild makes a folder group by hand (POST /v1/internal/guilds): Path its folder, a place
- * (<computer>@<node>:<path>), there now; Name "" the folder's name.
+ * NewGuild needs a name or a folder. A folder supplies its name when Name is omitted.
  */
 export interface NewGuild {
-  path: string;
+  path?: string;
   name?: string;
+  color?: Color;
 }
 /**
  * GuildPatch changes a folder group (PATCH /v1/internal/guilds/{id}); a field left out stays.
  * Position: its place among the groups, 0 first (as the carried "guilds" lists them).
  */
 export interface GuildPatch {
+  /**
+   * Path binds a folder. An empty path unbinds it without moving any channels.
+   */
+  path?: string;
   name?: string;
+  color?: Color;
   position?: number /* int */;
 }
 /**
@@ -2513,6 +2564,7 @@ export interface GuildOrder {
  * launcher: it goes in its own folder's group, put there by hand, so it is Own from now on.
  */
 export interface SessionPatch {
+  cwd?: string;
   name?: string;
   byAgent?: boolean;
   pinned?: boolean;
@@ -2800,6 +2852,9 @@ export interface GitHubPull {
  * /v1/internal/serverlinks, and Apps.Links): never its TOKEN.
  */
 export interface ServerLink {
+  confirm?: string;
+  on: boolean;
+  all?: boolean;
   id: string;
   name: string;
   url: string;
@@ -2856,6 +2911,9 @@ export interface ServerLinkOffer {
  * the code both sides show, named As there ("" this Iridium's own name).
  */
 export interface NewServerLink {
+  v?: number /* int */;
+  back?: LinkScope;
+  all?: boolean;
   name?: string;
   url: string;
   token?: string;
@@ -2871,7 +2929,104 @@ export interface NewServerLink {
  * as it is).
  */
 export interface ServerLinkPatch {
+  offered?: ServerLinkOffer[];
+  on?: boolean;
+  all?: boolean;
   groups?: number /* int64 */[];
+}
+export interface LinkAccess {
+  offered: string[];
+  folders?: LinkGroup[];
+  on: boolean;
+  all: boolean;
+  groups: number /* int64 */[];
+  users: MachineMember[];
+}
+export interface LinkScope {
+  all?: boolean;
+  groups?: number /* int64 */[];
+  offered?: ServerLinkOffer[];
+}
+export interface ConfirmLink {
+  later?: boolean;
+  code: string;
+  back?: LinkScope;
+}
+export interface LinkGroup {
+  id: number /* int64 */;
+  name: string;
+}
+export interface LinkConfirmation {
+  login: string;
+  groups?: LinkGroup[];
+  agents?: Agent[];
+  name: string;
+  by: PairLogin;
+  back?: LinkScope;
+  admin: boolean;
+}
+
+//////////
+// source: namepool.go
+
+/**
+ * NamePoolEntry is one entry in the node's automatic naming pool (Pokédex).
+ */
+export interface NamePoolEntry {
+  name: string;
+  scopes?: string[];
+  usedEver?: boolean;
+  active?: boolean;
+  session?: string;
+  agent?: Agent;
+  model?: string;
+  color?: Color;
+  createdAt?: number /* int64 */;
+}
+/**
+ * NamePool is GET /v1/internal/utils/names.
+ */
+export interface NamePool {
+  node?: string;
+  entries: NamePoolEntry[];
+  total: number /* int */;
+  active: number /* int */;
+  free: number /* int */;
+}
+/**
+ * NamePoolAdd is POST /v1/internal/utils/names: either a flat list with optional scopes,
+ * or a scoped map {"*": [...], "claude": [...], "agy/gemini-*": [...]}.
+ */
+export interface NamePoolAdd {
+  names?: string[];
+  scopes?: string[];
+  groups?: { [key: string]: string[]};
+}
+/**
+ * NamePoolAddResult is the response of POST /v1/internal/utils/names.
+ */
+export interface NamePoolAddResult {
+  node?: string;
+  added: number /* int */;
+  updated: number /* int */;
+  invalid?: string[];
+  total: number /* int */;
+  free: number /* int */;
+}
+/**
+ * NamePoolRemove is DELETE /v1/internal/utils/names.
+ */
+export interface NamePoolRemove {
+  names: string[];
+}
+/**
+ * NamePoolRemoveResult is the response of DELETE /v1/internal/utils/names.
+ */
+export interface NamePoolRemoveResult {
+  node?: string;
+  removed: number /* int */;
+  total: number /* int */;
+  free: number /* int */;
 }
 
 //////////
@@ -2908,6 +3063,9 @@ export interface Profile {
   agent?: Agent;
   model?: string;
   status?: Status;
+  need?: string;
+  needFor?: string[];
+  needNames?: string[];
   /**
    * Mine: the caller may change it.
    */
@@ -2927,22 +3085,23 @@ export interface ProfilePatch {
   color?: Color;
 }
 /**
- * PersonaMax is how many characters a persona may have; MemoryMax, a memory.
+ * ChannelPatch changes the channel card, its working directory, or its one-line "needs you" note.
+ */
+export interface ChannelPatch extends ProfilePatch {
+  cwd?: string;
+  need?: string;
+}
+/**
+ * PersonaMax is how many characters a persona may have.
  */
 export const PersonaMax = 5000;
 /**
- * PersonaMax is how many characters a persona may have; MemoryMax, a memory.
- */
-export const MemoryMax = 300;
-/**
- * Self is what an agent's ir is told of itself (GET internal/me): its card, the channels it is
- * in, the contexts it had before it was cleared, what it chose to remember. A person gets the
- * card alone.
+ * Self is what an agent's ir is told of itself (GET internal/self): its card, the channels it is
+ * in, and the contexts it had before it was cleared. A person gets the card alone.
  */
 export interface Self extends Profile {
   channels?: MeChannel[];
   before?: MeBefore[];
-  memory?: Memory[];
 }
 /**
  * MeChannel is a channel the agent is a member of: when it last spoke there (ms; 0 never), the others
@@ -2964,20 +3123,6 @@ export interface MeBefore {
   at: number /* int64 */;
   turns?: number /* int */;
   first?: string;
-}
-/**
- * Memory is something an agent chose to remember (POST internal/remember). Session, Channel,
- * Seq: where it is from: the session that wrote it, the channel it was working for and how far
- * that channel had come.
- */
-export interface Memory {
-  id: number /* int64 */;
-  text: string;
-  session?: string;
-  channel?: string;
-  name?: string;
-  seq?: number /* int64 */;
-  at: number /* int64 */;
 }
 /**
  * Favorites are the channels the caller favoured (GET/PUT internal/favorites), in its order. Its
@@ -3006,17 +3151,11 @@ export interface FavoritesPatch {
  */
 export const FavoritesNameMax = 40;
 /**
- * Remember is a memory to keep.
- */
-export interface Remember {
-  text: string;
-}
-/**
- * Recall asks what the records say of Q (POST internal/recall): an agent's memory, then the
- * messages of the channels it is in, every kind of them (a person's words, an agent's as it
- * went and its last, an ask, an error); All: every channel it sees. The page's search asks
- * the same (All: every channel its login sees). The latest first, Limit of them (at most
- * RecallMax); Before: the next page, those before the last hit's Key.
+ * Recall asks what the records say of Q (POST internal/recall): the messages of the channels an
+ * agent is in, every kind of them (a person's words, an agent's as it went and its last, an ask,
+ * an error); All: every channel it sees. The page's search asks the same (All: every channel its
+ * login sees). The latest first, Limit of them (at most RecallMax); Before: the next page, those
+ * before the last hit's Key.
  */
 export interface Recall {
   q: string;
@@ -3029,8 +3168,8 @@ export interface Recall {
  */
 export const RecallMax = 50;
 /**
- * RecallHit is one thing found: Kind "message" (Channel, Seq: read it whole with Get) or
- * "memory" (ID). Head: its words around the first found, "…" where cut. Key: a message's place
+ * RecallHit is one message found: Kind "message" (Channel, Seq: read it whole with Get).
+ * Head: its words around the first found, "…" where cut. Key: a message's place
  * among those found, newer higher (Recall.Before).
  */
 export interface RecallHit {
@@ -3038,7 +3177,6 @@ export interface RecallHit {
   channel?: string;
   name?: string;
   seq?: number /* int64 */;
-  id?: number /* int64 */;
   who?: string;
   at: number /* int64 */;
   head: string;
@@ -3076,7 +3214,6 @@ export interface Role {
   color?: string;
   persona?: string;
   avatar?: string;
-  memories?: number /* int */;
   used?: number /* int64 */;
 }
 /**
@@ -3096,7 +3233,7 @@ export interface HostPersona {
   from?: string;
 }
 /**
- * NewRole keeps a role (存为角色): from Session (its agent, model, effort, preset, start key, card and memory as they
+ * NewRole keeps a role (存为角色): from Session (its agent, model, effort, preset, start key and card as they
  * are now: copies; the session is none of the role's), else from the fields given (Name and
  * Agent at least). Over: the role (its ID or name) the session is kept as in place of what it
  * was (its name kept unless Name is given); "" a new one.
@@ -3156,6 +3293,8 @@ export interface Script {
  * is given beside what woke it.
  */
 export interface Trigger {
+  limited?: boolean;
+  by?: string; // the login that scheduled this wake
   message?: MessageTrigger;
   command?: string;
   cron?: string;
@@ -3181,6 +3320,8 @@ export interface MessageTrigger {
  * or an agent "agent:<session>"; Name, what it goes by; an agent's Session, Nick and Model.
  */
 export interface ScriptBy {
+  limited?: boolean;
+  who?: string; // login responsible for this version
   member?: string;
   name?: string;
   session?: string;
@@ -3429,6 +3570,47 @@ export interface Side {
    * Favs: the caller's favorites, in its order.
    */
   favs: SideRow[];
+  /**
+   * Unread contains other unread rows outside Needs and Done.
+   */
+  unread?: SideRow[];
+  /**
+   * Requests are the decisions offered to this login, including those that require opening a form.
+   */
+  requests?: SideRequest[];
+  mentions?: SideMention[];
+  badge?: SideBadge;
+}
+export interface SideMention {
+  channel: string;
+  seq: number /* int64 */;
+  sender?: string;
+  text?: string;
+}
+/**
+ * SideRequest describes a decision offered to this login without coupling to any client UI.
+ * Allow and Deny are the exact single-use options offered by its card, empty for interactive requests.
+ */
+export interface SideRequest {
+  id: string;
+  kind: NeedKind;
+  session?: string;
+  channel?: string;
+  name?: string;
+  agent?: string;
+  summary?: string;
+  allow?: string;
+  deny?: string;
+  createdAt?: number /* int64 */;
+}
+/**
+ * SideBadge covers all visible sessions, including unread or running sessions outside the lists above.
+ */
+export interface SideBadge {
+  approvals?: number /* int */;
+  mention?: boolean;
+  running?: boolean;
+  unread?: boolean;
 }
 /**
  * SideRow is a row of Side as a sidebar draws it.
@@ -3460,6 +3642,14 @@ export interface SideRow {
    * Other visible requests stay in the inbox without keeping a folded group open.
    */
   mine?: boolean;
+  /**
+   * Needs: a channel's one-line "needs you" note, if set.
+   */
+  needs?: string;
+  /**
+   * NeedsNames: display names of the people a channel's Needs targets (for non-targets: "需要 xxx").
+   */
+  needsNames?: string[];
   /**
    * Last: the last thing said, as the list has it.
    */
@@ -3597,6 +3787,10 @@ export interface UpdateState {
   size?: number /* int64 */;
   got?: number /* int64 */;
   checkedAt?: number /* int64 */; // ms
+  /**
+   * AppSizes holds the byte sizes of desktop app installers from the latest release, by asset name.
+   */
+  appSizes?: { [key: string]: number /* int64 */};
   /**
    * Phase: idle, checking, downloading, restarting or failed (Error says why).
    */

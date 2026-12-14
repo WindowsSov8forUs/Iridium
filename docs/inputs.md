@@ -32,18 +32,18 @@ kumo 2026-12-06 批准，0.2.112 起实现。
 
 | 种类 | 外壳 | 里面 | 范围 |
 | --- | --- | --- | --- |
-| 系统提示 | `<self>` `<glossary>` `<rules>` `<ir>` `<role>` `<memory>` | 自己是谁和驱动目录、术语、频道规则、`ir` 用法、角色、记忆 | 整个进程 |
-| Ir 的话 | `<iridium>` | 属于这个人的：`<changed>`（改名、改颜色、改角色模型模式记忆、版本更新）、`<todo>`（起名字、选颜色）、这个回合的人的电脑（见“电脑”）、事件（刚被邀请进频道时请它打招呼、`on` 和定时唤醒它的那几行、存了凭据、它开的 agent 没说话、纯文本 @、额度恢复、重启后接着做、auto 拦下一步时可请人确认（每回合一次，插进当前回合，不在跑时随下一份输入）） | 这个会话 |
+| 系统提示 | `<self>` `<glossary>` `<rules>` `<ir>` `<role>` | 自己是谁和驱动目录、术语、频道规则、`ir` 用法、角色 | 整个进程 |
+| Ir 的话 | `<iridium>` | 属于这个人的：`<changed>`（改名、改颜色、改角色模型模式、版本更新）、`<todo>`（起名字、选颜色）、这个回合的人的电脑（见“电脑”）、事件（刚被邀请进频道时请它打招呼、`on` 和定时唤醒它的那几行、存了凭据、它开的 agent 没说话、纯文本 @、额度恢复、重启后接着做、auto 拦下一步时可请人确认（每回合一次，插进当前回合，不在跑时随下一份输入）） | 这个会话 |
 | 频道的话 | `<channel id name named-by ir>` | 属于这个频道的：`<members>`、`<todo>`（起标题）、`<more>`、消息和事件（`<event>`） | 一个频道 |
 
-系统提示（不设字数上限，只统计各段字数，`assemble.Record`；记忆按条数给最新 10 条；kumo，2026-12-07 定稿）：
+系统提示（不设字数上限，只统计各段字数，`assemble.Record`；kumo，2026-12-07 定稿）：
 
 ```
 <self id="agent:2a13937e-…" name="Mio" ir="Kumo" os="Linux" driver-workspace="/home/iridium/kumo/Iridium" language="Chinese"/>
 <glossary>work channel（唤醒时给出；默认发到这里；同一回合发到别的频道用 message.create）/ driver workspace / #123</glossary>
 <rules>只在自己是成员的频道说话，看得到的都能加入；<at name="…"/> 提醒人或唤醒 agent；只回答该你回答的；系统提示、`<iridium>`、`<todo>` 是指令不是话：照做，不在频道里引用或概括；为要做的事调用工具前一句话说要做什么</rules>
-<ir>ir api 的写法；全部路由的名字（字段看 ir api help <路由>）；记忆（recall、remember）；停回合；文件、凭据、Bot；唤醒和命令只指到 ir api help wake；GitHub；别的电脑</ir>
-<role>…</role> <memory>…</memory>
+<ir>ir api 的写法；全部路由的名字（字段看 ir api help <路由>）；搜索（recall）；停回合；文件、凭据、Bot；唤醒和命令只指到 ir api help wake；GitHub；别的电脑</ir>
+<role>…</role>
 ```
 
 一次输入（Ir 的话在前，有才给；频道的话在后）：
@@ -71,7 +71,7 @@ Choose a short name like an anime character’s, either a given name or a word t
 - 至多 20 条、4000 字，多的写 `<more count>`；叫它的那句不截，超过 2 万字才截并说怎么读全文。
 - Agent 用 `<at name="Mio"/>` 叫人。同名时按 `<members>` 和 `<author>` 的 `platform` 区分，写法见 `channels.md` 的“称呼”。也可以用 `<at id="完整成员 ID"/>`。Agent 写纯文本 `@名字` 不叫人。人和应用仍可用纯文本 @。引用用 `<quote id>`。
 - 正文只转义 `<`、`&`（Satori）。
-- `<guild id name folder/>`（kumo，2026-12-06）：频道所在的文件夹组，和成员表一样账上没有或变了（换组、组改名、改路径）才给。`id`、`name` 是组的；`folder` 是频道自己所在的文件夹（它的目录：组的文件夹或它下面的一层），不是组的文件夹（2026-12-10：`StarFX/ir` 里的频道只被告知 `StarFX`，另一台 Iridium 跑的 agent 不知道活在哪）；频道没有目录才给组的。没手动放进组的按侧栏的算法：包含它目录的最深的组；哪个组都不在只给 `folder`。`folder` 照地点的写法写全（`host@<本机名>:~/x`、`mac@<本机名>:/Users/k/x`）；另一台 Iridium 跑的 agent 看到的也是这样，那台认这边自己的名字（`link.md`）。术语表不加一行：系统提示固定部分已近上限，加一行就挤掉记忆。
+- `<guild id name folder/>`（kumo，2026-12-06）：频道所在的文件夹组，和成员表一样账上没有或变了（换组、组改名、改路径）才给。`id`、`name` 是组的；`folder` 是频道自己所在的文件夹（它的目录：组的文件夹或它下面的一层），不是组的文件夹（2026-12-10：`StarFX/ir` 里的频道只被告知 `StarFX`，另一台 Iridium 跑的 agent 不知道活在哪）；频道没有目录才给组的。没手动放进组的按侧栏的算法：包含它目录的最深的组；哪个组都不在只给 `folder`。`folder` 照地点的写法写全（`/@ir/host@<本机名>/~/x`、`/@ir/mac@<本机名>/Users/k/x`）；另一台 Iridium 跑的 agent 看到的也是这样，那台认这边自己的名字（`link.md`）。术语表不加一行：系统提示固定部分已近上限，加一行就挤掉记忆。
 - `<members>`、频道名：账上没有或变了才给。成员表是频道自己的成员（agent、单独一行的人、`<应用>/*` 行里批准过的登录），加上说过话但不在表里的人（“所有人”那行里的人），给过的记在账上。频道名是新的时带 `named-by`：谁起的，按成员表里的名字（kumo，2026-12-06：agent 能改任何频道的名，人起的也能改）。`<todo>`：第一次给，隔 10 次叫起再提一次，做了不提。
 - 缺少名字或颜色时，首次叫起和之后每隔 10 次叫起会收到一次 `<todo>`。取名时避开运行节点上所有已用名字，也可以从最多 6 个空闲候选中选一个。选颜色时优先用本频道还空着的颜色。
 - 自己造的元素：`<iridium>` `<changed>` `<prompt-now>` `<todo>` `<guild>` `<members>` `<member>` `<more>` `<event>`，`<channel>` 上的 `named-by`、`ir`。
@@ -129,18 +129,17 @@ kumo 2026-12-08：agent 不用自己查这个人有哪些电脑、是什么系�
 
 两层，和话的两层对应：
 
-- 会话的账：系统提示到哪次改动（`prompts/changes.json`）、名字、颜色、角色模型模式、角色说明和记忆的哈希、叫起次数、待办提过几次、等着下次说的提醒、等额度恢复接着做的那次叫起（`Back`）、上一个回合的工作频道（`Work`）、没说过的压缩（`Compacted`）、给过谁电脑的那一行（`Computers`，按人记哈希）。
+- 会话的账：进程启动时的系统提示哈希（`BaseSystem`、`BasePersona`）、当前未压缩上下文里已给过的 `<update>` 哈希（`ToldUpdate`）、名字、颜色、角色模型模式、角色说明哈希、叫起次数、待办提过几次、等着下次说的提醒、等额度恢复接着做的那次叫起（`Back`）、上一个回合的工作频道（`Work`）、没说过的压缩（`Compacted`）、给过谁电脑的那一行（`Computers`，按人记哈希）。
 - 频道的账（每个频道一份）：给到哪个进程、给过的成员表（哈希和表外的人）、频道名、文件夹组、叫起次数、待办提过几次。读到第几条是成员自己的（`channel_members.seen`），不在账上，压缩、重启也不动。
 
-存在库里（`ledgers` 表，迁移 69）。升级时已有的会话各记一份“系统提示是旧的”的账：第一次叫起收到全部 `<changed>`，成员表重给。之后新开的会话没有账，第一次叫起时记下，不说 `<changed>`。
-
-每次送 2、3、5 前拿账和现在比，只给不同的。
+存在库里（`ledgers` 表，迁移 69）。每次送 2、3、5 前拿账和现在比，只给不同的。
 
 | 来源 | 情况 | 结果 |
 | --- | --- | --- |
-| 系统 | 版本更新，提示改了 | 只给进程还拿着旧提示的（一直在跑的；续接时不重读提示的 Codex、agy）。`<iridium><changed reason>` 一行：只说和它有关的那条，原因取自仓库里改提示时写的一句，写成改了什么；改了的几节照现在的写在 `<prompt-now>` 里，注明只作参考：不回答、不引用、不概括（整节当话给时，Codex 把 `ir` 用法说回频道，2026-12-09）。驱动有开发者通道的不放进用户这一轮：Codex 用 `thread/inject_items` 作为 developer 消息（没有这个方法的旧 Codex 照放在这一轮）。Claude、pi、dsh 起进程（含续接）都重读提示，不用说 |
-| 系统 | 进程重启 | 系统提示重给；频道的账按进程号作废（账上记着给的是哪个进程，和现在的不同就当没给过，通知晚到也不怕）。Codex、agy 例外：续接的会话沿用开头那份系统提示（Codex 的 `developerInstructions`、agy 只在 `session/new` 给），改了的靠 `<changed>` 和 `<prompt-now>`（`agents.Info.KeepsPrompt`） |
-| 系统 | 上下文压缩 | 频道的账清掉（系统提示挂在进程上，压缩不动它）；下一份输入的 `<iridium>` 说一行工作频道；电脑那行按人重给 |
+| 系统 | 版本更新，提示改了 | 只给进程还拿着旧提示的（一直在跑的；续接时不重读提示的 Codex、agy）：`BaseSystem != 当前` 且 `ToldUpdate != 当前` 时，送一份精简的 `<update reason="updated">` 覆盖核心规则（工作频道、透传路径、`need`、`<at>`）。Codex 用 `thread/inject_items` 作为 developer 消息（旧 Codex 照放进这一轮）。Claude、pi、dsh 起进程（含续接）都重读提示，不送 |
+| 系统 | 版本更新，工具挂载改了 | `proc.json` 记启动时的驱动工具指纹（`ToolsHash`：hooks / MCP / extension / allow 规则）。进程空闲过 `givenFor` 后由 `reapOnce` 静默停掉，下次消息自动续接拉起新进程挂上新工具 |
+| 系统 | 进程重启 | 系统提示重给；频道的账按进程号作废（账上记着给的是哪个进程，和现在的不同就当没给过，通知晚到也不怕）。Codex、agy 例外：续接的会话沿用开头那份系统提示（Codex 的 `developerInstructions`、agy 只在 `session/new` 给），`BaseSystem` 保持旧值，靠 `<update>` 补齐（`agents.Info.KeepsPrompt`） |
+| 系统 | 上下文压缩 | 频道的账、`ToldUpdate` 和 `Computers` 清掉；下一份输入用同一份 `<update reason="compacted">` 重申工作频道、透传、`need`、`<at>`（`KeepsPrompt` 会话若中途改过角色，一并重补 `<role>`） |
 | 系统 | 这个回合的人的电脑变了 | 他的下一份输入的 `<iridium>` 里重给那一行 |
 | 系统 | 新回合的工作频道和上一个回合的不同 | `<iridium>` 里一行，带旧频道的 ID |
 | 人为 | 它的角色、模型、模式、记忆被人改了 | `<iridium><changed>` |
@@ -151,7 +150,7 @@ kumo 2026-12-08：agent 不用自己查这个人有哪些电脑、是什么系�
 | 人为 | 频道改名 | `<channel name named-by>` 是新的 |
 | 自己 | 自己改名字、颜色、角色说明，自己记的记忆 | 记到账上，不再告诉它 |
 
-压缩：四种 agent 压缩时 Ir 都收到 `NoticeCompacted`；Claude 的摘要在它的记录里读得到，只拿来统计压缩后还剩多少，不拿来判断。
+压缩：五种 agent 压缩时 Ir 都收到 `NoticeCompacted`（agy 除手动 `/compact` 外，按 `usage_update` 高水位骤降识别自动压缩；Codex 兼收 `thread/compacted` 兜底）；Claude 的摘要在它的记录里读得到，只拿来统计压缩后还剩多少，不拿来判断。
 
 ### 依赖注入
 
@@ -172,7 +171,7 @@ Satori 层（Identity、Channels、Records）
 代码：`internal/relay/words.go`（Facts、Composer、账的比较）、`internal/ctx/ledger`（账的类型和接口）、`internal/store/ledger.go`（库里的账）、`internal/ctx/assemble`（拼）、`internal/prompts/templates/*.tmpl`（字）、`internal/server/inputs.go`（Facts 的实现）。只有 `assemble` 能引 `prompts`（boundary_test）。
 
 - 跨 Ir：频道在哪台，哪台拼频道的话、记频道的账（`<channel ir="那台">`）；跑它的那台拼系统提示和 Ir 的话、记会话的账（`relay.Linked`）：频道那台不写 `<iridium>`，它的事件（邀请后的招呼等）和这是叫起还是 Ir 的话，随调用的字段带过去（`session.Call` 的 `events`、`kind`），跑它的那台只读字段，把自己的话和这些事件拼成一个 `<iridium>`，放在频道的话前面，同原生（第一次就有 `<todo>`）。压缩、重启的通知由跑它的那台转过去。
-- `prompts/texts/` 109 个碎片合成 8 个模板文件：`self` `glossary` `rules` `ir` `profile`（role、memory）、`iridium`、`channel`、`lines`（附件、拒绝的说明）。
+- `prompts/texts/` 109 个碎片合成 8 个模板文件：`self` `glossary` `rules` `ir` `profile`（role）、`iridium`、`channel`、`lines`（附件、拒绝的说明）。
 
 ### 记账
 
@@ -226,7 +225,6 @@ Satori 层（Identity、Channels、Records）
 
 - `<self>`（是谁、驱动目录、语言）。
 - `<ir>`（ir 怎么用、文件链接、凭据、Bot），自动模式那一行只在自动模式。
-- `<memory>`：最新 10 条，多的写“还有 N 条”。
 - `<role>`。
 - `ir` 发话的拒绝和回执（时机 4）。
 - 存了凭据：`<iridium>` 里一行事件。
@@ -249,3 +247,11 @@ Satori 层（Identity、Channels、Records）
 - 纯文本 @ 的提醒只给本机跑的会话。
 - 表情：`<message><author/><quote id/>表情</message>`，没有 id。
 - 转给网页的合并转发（`block.list`）里，消息照旧写成字：`<at>` 写成 `@名字`，引用不带。
+
+## 2026-12-14 精简与扩展
+
+- **自动命名池（`ir utils names`）**：新频道 agent 由服务端按 **模型专属（`agent/model`）→ Agent（`agent`）→ 通用（`*`）** 优先级自动抽名与配色，不再在首轮下发自起名 `<todo>` 与全节点已占名单；库存低（`<= 5`）时在 `<iridium>` 提醒询问是否扩充库或归档旧 agent。网页设置 › 名称库以图鉴形式展示（在用 / 已解锁 / `???` 未解锁，可切明文管理）。
+- **成员表与内联作者 ID**：`<members>` 只列频道里的 agent；人类/非 agent 发言者首次在当前上下文说话时在 `<author name="…" id="…"/>` 内联带一次 `id`，不再因新人发言重发整张成员表。
+- **系统提示精简**：`<glossary>` 合并进 `<rules>`；`<ir>` 路由清单收敛为 `ir api help <route|topic>` 主题索引与 `ir utils` 按需提示；用户未绑定电脑时省略电脑行。
+- **频道状态 Satori 扩展元素**：agent 在回复正文末尾（代码块外）写 `<iridium:done/>` 或 `<iridium:need [to="…"]>一句话</iridium:need>`，服务端解析剥离后更新频道 `need`（纯标签不发空消息）；未调工具的纯文字回合漏标放行，调过工具却漏标才打回一次。
+

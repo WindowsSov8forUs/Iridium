@@ -30,7 +30,7 @@ func TestSettings(t *testing.T) {
 	})
 	var st api.Settings
 	l.want(200, "web", "GET", "/v1/internal/settings", nil, &st)
-	if st.IdleReap != "1h" || len(st.QuotaHidden) != 0 || st.Modes == nil || st.Lang != "" {
+	if st.IdleReap != "30m" || len(st.QuotaHidden) != 0 || st.Modes == nil || st.Lang != "" {
 		t.Fatalf("defaults: %+v", st)
 	}
 

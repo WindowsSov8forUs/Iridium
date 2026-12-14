@@ -15,7 +15,7 @@ Iridium 自己的接口都在 `/v1/internal/` 下：Satori 规范的 internal �
 
 - 存的是 ID，写的是名字。名字按种类唯一（电脑和电脑比，节点和节点比，本节点自己的名字（`server:name`，没设是主机名）算节点的）；占了 409 `name_taken`。`host`、`主机`、`本机`、`local`、`Iridium` 保留，都指本节点；形如终端编号（`t-1a2b`）的名字不收。
 - 改名后旧名字留作别名（每个至多 8 个），照样找得到，回答里写新名字；别的应用拿走这个名字时别名作废。
-- 地点写作 `<电脑>@<节点>:路径`，主机写作 `host@<节点>`（`node.md`“名字”）；相对路径在 agent 运行的机器上从工作目录算起，在别处从家目录算起。名字由收到请求的这个 Ir 解析。`C:\x`、`c:/x`、`C:` 是 Windows 盘符，不是名字。写得不全 422 `bad_place`，写出全写。回答里的地点都写全。
+- 地点写作 `/@ir/<电脑>@<节点>/<路径>`，主机写作 `host@<节点>`（`node.md`“名字”）；相对路径在 agent 运行的机器上从工作目录算起，在别处从家目录算起。名字由收到请求的这个 Ir 解析。`C:\x`、`c:/x`、`C:` 是 Windows 盘符，不是名字。写得不全 422 `bad_place`，写出全写。回答里的地点都写全。
 - 名字什么也找不到：422 `no_such_node` 或 `no_such_computer`；找到但没连着：409 `offline`。
 - `GET /v1/internal/nodes` → `Node[]`：`{id, name, kind, online, aliases}`，本节点在前（`kind: "self"`，`id` 空，`aliases` 是保留名），然后各个连过来的 Ir（`kind: "link"`，按名字）。
 - 每次配对都是新应用：不再按名字或机器标识认“同一台”（没有 `onHost`、`hostHome`、`under`）。
@@ -28,7 +28,7 @@ Iridium 自己的接口都在 `/v1/internal/` 下：Satori 规范的 internal �
 | 请求 | 正文 → 回答 | 说明 |
 |---|---|---|
 | `GET /v1/internal/sessions/{id}` | → `SessionState` | 打开的会话的状态，和携带状态 `session:<id>` 同一份 |
-| `PATCH /v1/internal/sessions/{id}` | `SessionPatch{name?, pinned?, archived?, workspace?, color?, order?, detach?}` → `{ok}` | 改一个会话；频道 ID 422 `no_such_session`（频道用 `channel.update`）。`workspace` 没有这个组 422 `no_such_workspace`；网页来的，`byAgent` 不算 |
+| `PATCH /v1/internal/sessions/{id}` | `SessionPatch{name?, cwd?, pinned?, archived?, workspace?, color?, order?, detach?}` → `{ok}` | 改一个会话；频道 ID 422 `no_such_session`（频道用 `channel.update`）。`workspace` 没有这个组 422 `no_such_workspace`；网页来的，`byAgent` 不算 |
 | `GET /v1/internal/sessions/{id}/first[?record=0&since=<ms>]` | → `{session, page?, members?, reads?, log?, sessions?, work?}` | 会话页的首屏，一次给齐：状态、记录最新一页（`block.list`）、成员；频道里还有别的 agent 时再加已读、频道日志（`message.list`，往前补到记录这一页的开头）、其他 agent 的状态、它们每条话底下的工作（`work`：所在记录的位置和那里的块）。每一部分就是对应接口以调用者身份的回答，取不到的不给，网页照旧单独去取。`record=0`：网页已有记录，不给 `page`，`since` 是日志要补到的时间（0：全部） |
 | `GET /v1/internal/sessions/{id}/image?at=<at>&n=<n>` | → 图片 | 工具结果（`Result.images`，`at` 是结果的）给模型的第 `n` 张图，取自 agent 的记录，不读文件现在的样子：Claude、pi 和 MCP 工具的在结果里，Codex 的 view_image 在脚本的输出里（脚本只看了一张、只交出一张，当时没有别的调用、也没有后台还在跑的脚本时，才认得出是哪张；认不出的不列进 `images`），dsh 的 read_image 在它的附件库（经通道，远端经执行端）。只给 PNG、JPEG、GIF、WebP，按内容的 ETag。没有这张 422 `no_such_image`，不在了 410，所在机器没连上 409，脚本还没跑完 425（稍后再问） |
 | `POST /v1/internal/sessions/{id}/interrupt` | → `{ok}` | 停掉当前回合（Esc），agent 留着。队列暂停 |
@@ -50,7 +50,7 @@ Iridium 自己的接口都在 `/v1/internal/` 下：Satori 规范的 internal �
 
 ## 携带状态
 
-网页（和主机自己的页面）在 Satori 的 `/v1/events` 上要：IDENTIFY 带 `_watch`，或之后发 op 6 WATCH `{keys}`，每次取代上一次，最多 32 个键；服务端用 op 7 STATE `{type, data}` 推，`type` 是下面的 `state` 或 `draft`。换了打开的会话就重发 WATCH。只给网页的登录和主机的连接，应用的连接发 WATCH 不理。
+网页和本机页面连接 Satori 的 `/v1/events` 时，可在 IDENTIFY 里带 `_watch` 指定订阅键。切换会话时发 op 6 WATCH `{keys}`，每次传完整的键列表，最多 512 个。服务端用 op 7 STATE `{type, data}` 推送，`type` 为 `state` 或 `draft`。只接受网页登录和本机连接的订阅，其他应用发来的 WATCH 会被忽略。
 
 | 键 | 值 |
 |---|---|
@@ -75,7 +75,8 @@ Iridium 自己的接口都在 `/v1/internal/` 下：Satori 规范的 internal �
 
 规则：
 
-- WATCH（含断线重连）先发每样的整份；之后变了再发整份，不发补丁。同一样 250ms 内最多一次，发的是最新的。
+- 同一连接切换频道时，保留仍在订阅的键及其状态，服务端只发这些键的变化和新增键的完整状态。传空列表取消全部订阅。重新订阅、断线重连或权限变化时，按当前权限发完整状态。
+- 每个键的状态有变化时发送整份，250ms 内最多一次，只发最新的。
 - 读得慢时中间的状态直接丢掉，只送最新的。
 - 草稿每 100ms 攒一包，只拼接不丢。有状态要发时，攒着的草稿先发、排在它前面：带了块的状态不会抢在这段话的草稿之前。
 
@@ -127,10 +128,11 @@ Iridium 自己的接口都在 `/v1/internal/` 下：Satori 规范的 internal �
 
 | 请求 | 正文 → 回答 | 说明 |
 |---|---|---|
-| `POST /v1/internal/guilds` | `NewGuild{path, name?}` → `Workspace` | 手动建文件夹组（kumo，2026-12-08）：`path` 是现在在的文件夹，写成地点（`<电脑>@<节点>:路径`）。本机的：非访客；别的 Iridium 的文件夹 403（它共享的组在这边就是远端组）；接入的电脑上的：那台电脑的主人（共享给的人不行）。agent 按这一轮的人算。那台电脑没连上 409 `offline`，没有这个文件夹 422 `no_such_path`，已有这个文件夹的组 409。清掉这个文件夹“删过组”的标记；未分组里（不是手动放进去的）落在它下面的行归进来。回这个组（电脑上的带 `computer`、`computerName`、`folder`） |
-| `PATCH /v1/internal/guilds/{id}` | `GuildPatch{name?, position?}` → `{ok}` | 文件夹组：`name` 改名；`position` 移到第几个（0 最前，和 `guilds` 的顺序一致；拖动或菜单上移下移）。以前的 `split`（按子文件夹拆开）去掉了（kumo，2026-12-01），拆开过的组照旧（`flat`）。只有面板和本机 |
+| `POST /v1/internal/guilds` | `NewGuild{name?, path?}` → `Workspace` | 群名和目录至少填一项。只填群名时，新频道默认用本机 `~/Iridium`。只填目录时，默认用目录名。`path` 仅支持本机现在在的文件夹，写成地点（`/@ir/host@<节点>/<路径>`）；非访客可建，别的 Iridium 或接入电脑上的文件夹均回 403 `outside`。没有这个文件夹 422 `no_such_path`，已有这个文件夹的组 409。清掉这个文件夹“删过组”的标记；未分组里（不是手动放进去的）落在它下面的行归进来。 |
+| `PATCH /v1/internal/guilds/{id}` | `GuildPatch{name?, path?, position?}` → `{ok}` | `path` 可绑定或更换目录，传空串只解绑，组内频道保留。`name` 改名。`position` 移到第几个（0 最前，和 `guilds` 的顺序一致；拖动或菜单上移下移）。以前的 `split`（按子文件夹拆开）去掉了（kumo，2026-12-01），拆开过的组照旧（`flat`）。只有面板和本机 |
+| `GET / PUT / DELETE /v1/internal/guilds/{id}/avatar` | 图片或 JSON 中的 `avatar` | 看得到群组即可读头像，设置和删除头像需要本机使用权。图片格式和大小限制同频道头像。 |
 | `PUT /v1/internal/guilds/order` | `GuildOrder{keys}` → `{ok}` | 侧边栏文件夹组完整排序：支持本机分组 `w<id>` 与 Link 远端分组 `w<node>/<id>` 自由混排，持久化至 `group_order` 并通过 `guilds` 状态 `order` 下发。只有面板和本机 |
-| `GET /v1/internal/folders?path=` | → `Folders` | 选择器：只列文件夹，不列隐藏的，按名字排；链接只在指向能进的文件夹时列。`path` 是地点（`<电脑>@<节点>:路径`）；路径为空或 `~` 是家目录（本机是第一个根）。`parent` 为空表示到顶了 |
+| `GET /v1/internal/folders?path=` | → `Folders` | 选择器：只列文件夹，不列隐藏的，按名字排；链接只在指向能进的文件夹时列。`path` 是地点（`/@ir/<电脑>@<节点>/<路径>`）；路径为空或 `~` 是家目录（本机是第一个根）。`parent` 为空表示到顶了 |
 | `POST /v1/internal/folders` | `NewFolder` → `{path}` | 在 `path`（地点）里新建文件夹 `name`：`path` 要是文件浏览器读得到的（路上有点开头的也行，kumo #4740），选择器的根外也行；`name` 可以以 `.` 开头，不能带 `/`、`\` 和 Windows 不许的字符（`:*?"<>`、竖线），最长 255 字节。已有 409 `exists`，系统不让 403 `no_permission`；别的 Iridium 共享的文件夹里也能建（那边是旧版时不能） |
 
 - 本机、电脑、别的 Iridium 是同一条路（`Server.folder` 的 `folder.Folder`，`internal/server/picker.go`），各处自己的限制照旧（本机的守卫、执行端的根、共享的文件夹）。本机的选择器默认只能在家目录里（配置 `folderRoots` 可改），先解析符号链接再比；`~/.ssh`、`~/.claude`、`~/.codex`、`~/.pi`、`~/.dsh` 和 Iridium 的状态、配置目录一律不给（403）。不存在 422 `no_such_path`。
@@ -155,21 +157,21 @@ Iridium 自己的接口都在 `/v1/internal/` 下：Satori 规范的 internal �
 | 请求 | 正文 → 回答 | 说明 |
 |---|---|---|
 | `POST /v1/internal/sessions/{id}/attach` | `{path}` → `FileRef` | 把本机文件当这个会话的附件（`ir api message.create -a`）：给它一个文件链接（同 `ir attach`，64MB 以内复制），`ref` 是链接 id、`path` 是原路径 |
-| `POST /v1/internal/links` | `{path}` → `FileLink` | 给文件一个文件链接（`ir attach`），见“文件链接”；`path` 是地点（`<电脑>@<节点>:路径`）；HTTP 上只给别的电脑上 agent 的 `ir`（会话 TOKEN）和别的 Iridium 转来的 agent（`{ref}`，`docs/link.md`“文件链接”） |
-| `GET /v1/internal/files?path=<位置>` | → `DirListing` | 列一层；`path` 是地点 `<电脑>@<节点>:路径`（电脑上的路径是它自己的写法，空是家目录） |
-| `GET /v1/internal/files/stat`、`files/read`、`PUT files/write`、`POST files/mkdir`（`?path=<电脑>@<节点>:<路径>`） | | 文件夹的读写（`folderWire`，同 `linkPeer`），HTTP 上只给经 app 来的 agent 的 `ir`（`viaOnly`）：别的 Iridium 经 Link 转来的、在这边叫起的一轮里的 agent，只限这边的电脑，按这一轮的人（`link.md`“用叫它的人的电脑”）：它那边 `ir cp` 的读写。HTTP 上的 `links`、`files`、`files/copy` 也只给这样的 `ir` |
-| `POST /v1/internal/files/copy` | `{from 或 sources, to}` → NDJSON | 拷文件或文件夹（`ir cp`），两边都是地点（`<电脑>@<节点>:路径`）。文件夹在那边一层层列出、这边逐个建目录写文件，链接不拷，目标已有东西 409，不覆盖；`sources` 是几个，一起放进 `to` 这个文件夹（没有就建），重名 409；最后一行带 `files`（几个文件）、`skipped`（略过的链接等）（kumo，2026-12-07）。单个文件：每 250ms 一行 `CopyProgress`，最后一行带 `path`、`sha256` 或 `error`。不论两边在哪（本机、电脑），都是同一个拷贝任务（`folder.Copies`）：由 Iridium 拷，`ir` 断了也接着拷；同样的请求还在拷时再来就接上。写到本机：先写目标旁的 `.<名字>.<key>.part`，拷断了（重启）再来从分片末尾接着拷；写到电脑：分块写进那边目标旁的分片，完了核对 sha256 再放到目标（不覆盖），断了分片删掉，不接续（执行端 `fs.write.part`）；没有这个能力的旧执行端仍限 4MB（413，开拷前就回）；目标已有文件 409。文件夹里的文件也逐个走这个任务，`ir` 断了，正在拷的那个拷完，后面的不拷 |
+| `POST /v1/internal/links` | `{path}` → `FileLink` | 给文件一个文件链接（`ir attach`），见“文件链接”；`path` 是地点（`/@ir/<电脑>@<节点>/<路径>`）；HTTP 上只给别的电脑上 agent 的 `ir`（会话 TOKEN）和别的 Iridium 转来的 agent（`{ref}`，`docs/link.md`“文件链接”） |
+| `GET /v1/internal/files?path=<位置>` | → `DirListing` | 列一层；`path` 是地点 `/@ir/<电脑>@<节点>/<路径>`（电脑上的路径是它自己的写法，空是家目录） |
+| `GET /v1/internal/files/stat`、`files/read`、`PUT files/write`、`POST files/mkdir`（`?path=/@ir/<电脑>@<节点>/<路径>`） | | 文件夹的读写（`folderWire`，同 `linkPeer`），HTTP 上只给经 app 来的 agent 的 `ir`（`viaOnly`）：别的 Iridium 经 Link 转来的、在这边叫起的一轮里的 agent，只限这边的电脑，按这一轮的人（`link.md`“用叫它的人的电脑”）：它那边 `ir cp` 的读写。HTTP 上的 `links`、`files`、`files/copy` 也只给这样的 `ir` |
+| `POST /v1/internal/files/copy` | `{from 或 sources, to}` → NDJSON | 拷文件或文件夹（`ir cp`），两边都是地点（`/@ir/<电脑>@<节点>/<路径>`）。文件夹在那边一层层列出、这边逐个建目录写文件，链接不拷，目标已有东西 409，不覆盖；`sources` 是几个，一起放进 `to` 这个文件夹（没有就建），重名 409；最后一行带 `files`（几个文件）、`skipped`（略过的链接等）（kumo，2026-12-07）。单个文件：每 250ms 一行 `CopyProgress`，最后一行带 `path`、`sha256` 或 `error`。不论两边在哪（本机、电脑），都是同一个拷贝任务（`folder.Copies`）：由 Iridium 拷，`ir` 断了也接着拷；同样的请求还在拷时再来就接上。写到本机：先写目标旁的 `.<名字>.<key>.part`，拷断了（重启）再来从分片末尾接着拷；写到电脑：分块写进那边目标旁的分片，完了核对 sha256 再放到目标（不覆盖），断了分片删掉，不接续（执行端 `fs.write.part`）；没有这个能力的旧执行端仍限 4MB（413，开拷前就回）；目标已有文件 409。文件夹里的文件也逐个走这个任务，`ir` 断了，正在拷的那个拷完，后面的不拷 |
 | `POST /v1/internal/cli` | `CLIRun{args, cwd}` → NDJSON `CLIOutput` | 执行端上的会话里 agent 的 `ir`（只认会话 TOKEN，见 `docs/exec.md`“远端的 ir”）：这边照常跑这条 `ir`，算那台机器的 Bot、代表这个会话；输出按行流回（`out`、`err`），最后一行 `exit` |
 
 规则：
 
 - **引用**：`ref` 只对这个会话有效，同一路径每次一样（状态目录 `files.key` 做的 HMAC），看不出路径。只有会话记录里出现过的路径、它的上传和附件才有引用；服务器取不到就从上次读到的地方往后读记录。
-- **文件链接**：`ir attach <路径>` 给文件一个 id（10 位小写 base32，状态目录 `files.key` 对会话、路径、大小、修改时间做的 HMAC），打印 `![名字](ir:id)`（图片、音视频）或 `[名字](ir:id)`（其余）；回复把它写在正文里该放的位置。64MB 以内复制到状态目录 `links/<id>/<名字>`（原文件改了、删了照样显示）；更大的不复制，原文件变了就不再给（410）。记录在 `links/<id>.json`，同一会话同一文件没变时给同一个 id，重启后也一样，不再复制。id 不认会话：`/v1/internal/sessions/<任一会话>/files/<id>` 都能取，知道 id 才取得到。路径照样过 `pathsafe`。`Block.files` 里它的 `ref` 是 id、`path` 是 `ir:<id>`；网页在链接处显示（图片缩略图、音视频播放、其余卡片或行内下载），取不到的划掉，标“文件不可用”。只认 agent 的话，围栏代码块里的不算。别的电脑上的文件（`<电脑>@<节点>:路径`）经执行端读来复制一份（最多 64MB，更大的 413），之后那边改了、删了照样显示；不在、读不了在建链接时就报错（422 等），不等到显示时。别的 Iridium 跑的 agent 见 `docs/link.md`“文件链接”。
+- **文件链接**：`ir attach <路径>` 给文件一个 id（10 位小写 base32，状态目录 `files.key` 对会话、路径、大小、修改时间做的 HMAC），打印 `![名字](ir:id)`（图片、音视频）或 `[名字](ir:id)`（其余）；回复把它写在正文里该放的位置。64MB 以内复制到状态目录 `links/<id>/<名字>`（原文件改了、删了照样显示）；更大的不复制，原文件变了就不再给（410）。记录在 `links/<id>.json`，同一会话同一文件没变时给同一个 id，重启后也一样，不再复制。id 不认会话：`/v1/internal/sessions/<任一会话>/files/<id>` 都能取，知道 id 才取得到。路径照样过 `pathsafe`。`Block.files` 里它的 `ref` 是 id、`path` 是 `ir:<id>`；网页在链接处显示（图片缩略图、音视频播放、其余卡片或行内下载），取不到的划掉，标“文件不可用”。只认 agent 的话，围栏代码块里的不算。别的电脑上的文件（`/@ir/<电脑>@<节点>/<路径>`）经执行端读来复制一份（最多 64MB，更大的 413），之后那边改了、删了照样显示；不在、读不了在建链接时就报错（422 等），不等到显示时。别的 Iridium 跑的 agent 见 `docs/link.md`“文件链接”。
 - **交互图**：`.html`、`.htm` 用 `[说明](ir:id)` 打开预览，用 `![说明](ir:id)` 在消息内显示。预览最多 8 MB，网页在隔离框内运行，下载仍取原文件。Codex 官方图表运行库按原文件指定的版本加载。本机 Codex 消息的 `visualize` 引用只接受该线程自己的 `visualizations` 导出文件，读时换成 `![说明](ir:id)`：第一次读到时照文件链接复制一份，`links/visualizations/` 记着会话、路径最后一份；原文件删了给这一份。给不出的是划掉的“文件不可用”，引用的原文和路径不显示。
 - **认文件**（`Block.files`）：只认单独一行的 `` [文件] `路径` ``（绝对路径或 `~/`），你的话里另认 `` [附件] `路径` ``；`Write` 调用的 `file_path` 只给引用、不显示。行内的路径、链接、`![]()`、围栏代码块里的都不算。只认存在的普通文件。
 - **类型**：先看扩展名，没有再嗅前 512 字节。图片、音视频、PDF、纯文本内联显示，其余下载。所有文件都带 `Content-Security-Policy: …; sandbox` 和 `nosniff`（别的 Iridium 给的文件也一样，类型在这里按名字和前 512 字节定，不用对方说的），SVG 里的脚本不会跑；HTML 的脚本只在交互图预览（`?preview=html`）里跑：`sandbox allow-scripts`，独立的源，取不到 Iridium 的页面、Cookie 和接口，只能连 Codex 图表运行库。消息里嵌的（`![说明](ir:<id>)`，`&embed`）文末多一段内联脚本，把文档高度（`{type:"ir-embed-height",h}`）在载入时和每次变化时 `postMessage` 给页面，页面只认来自这个 iframe 的；预览 `private, no-cache`，ETag 是文件的大小、修改时间加注入内容的版本（别的 Iridium 给的按内容），没变就 304；不用 `immutable`：链接的路径可能一直在变。
 - **上传位置**：会话目录的 `.iridium/uploads/`（建目录时写一个只有 `*` 的 `.gitignore`）。会话目录是 `$HOME`、写不进或不许写时，放状态目录 `uploads/files/<会话>/`。同名不覆盖，改叫 `名 (2).扩展名`。先写 `.<id>.part`，核对后用硬链接放到位（原子、不覆盖）。上传记录在状态目录 `uploads/records/`，重启后能续传。
-- **给别的电脑上的 agent**（kumo，2026-12-03）：附件是主机上的文件，那边的 agent 打不开主机路径。交给跑在别的电脑上的会话时（频道里叫醒它的那条、直接发给它的），每行 `[附件] \`路径\`` 先拷到那台电脑的 `~/Iridium/uploads/<频道>/`（`internal/server/attach_remote.go`），这一行写成那边的路径；同一台电脑同一个文件只拷一次，那边同名的另一个文件改叫 `名-2.扩展名`。拷不成的（电脑断开、超过 64MB、旧执行端超过 4MB）留主机路径，下面一行写用 `ir cp host@<本机名>:<路径> <电脑>@<本机名>:.` 拷过去。格式照原样（webp 不转）。频道上下文里没叫它的消息照旧只写文件名。
+- **给别的电脑上的 agent**（kumo，2026-12-03）：附件是主机上的文件，那边的 agent 打不开主机路径。交给跑在别的电脑上的会话时（频道里叫醒它的那条、直接发给它的），每行 `[附件] \`路径\`` 先拷到那台电脑的 `~/Iridium/uploads/<频道>/`（`internal/server/attach_remote.go`），这一行写成那边的路径；同一台电脑同一个文件只拷一次，那边同名的另一个文件改叫 `名-2.扩展名`。拷不成的（电脑断开、超过 64MB、旧执行端超过 4MB）留主机路径，下面一行写用 `ir cp /@ir/host@<本机名>/<路径> /@ir/<电脑>@<本机名>/.` 拷过去。格式照原样（webp 不转）。频道上下文里没叫它的消息照旧只写文件名。
 - **清理**：`uploads.keep`（默认 `720h`，`"0"` 不清）以前的上传连同文件（没改过的才删）和缩略图，每小时一次。
 - **附件**：`Send.attachments` 是引用。按路径附的（`…/attach`、`message.create` 的 `_data.paths`）是文件链接，存在状态目录，重启后频道里的消息照样显示（2026-12-08；以前的引用只在内存里，频道没有会话记录可重读，重启后取不到）；交给 agent 时原文件没变写原路径，变了、删了写那份副本。0.2.121 起的升级（`0.2.121-attached-links`）把旧消息里这种取不到的引用按消息存的路径换成链接，文件已经不在的找不回。网页取不到的图片、音视频、HTML 预览显示一张小卡“文件不可用”（对方 Iridium 断开时“已断开”），不留空框。每个附件在消息末尾占一行 `` [附件] `路径` ``；图片另作为图片块给 Claude（超过 5MB 或边长 8000 时给缩到 1568 的副本，一条消息的图片共 20MB 以内），最多 20 个附件。
 - **路径检查**（`pathsafe.Guard`）：先解析符号链接（不存在的路径解析到最深的已有上层）再比允许的目录；写着的路径和解析后的都不能落在 Iridium 的状态和配置目录、`~/.ssh`、`~/.claude`（及 `CLAUDE_CONFIG_DIR`）、`~/.codex`（及 `CODEX_HOME`）、`~/.pi`、`~/.dsh`、`/proc` 里，状态目录的 `uploads/files` 例外。被拒是 403。
@@ -305,10 +307,10 @@ agent 在频道里（`docs/channels.md`）。`{id}` 是频道的 ID；给会话�
 | `POST /v1/internal/channels/{id}/members` | `NewMember {session? | agent, node?, cwd?, model?, mode?, effort?, preset?, nick?, on?}`：邀请一个已有的会话（`session`，要能用它；已在里面 409 `member`），或新开一个会话再邀请（不给 `cwd` 就在频道的文件夹）。`node` 是另一个 Ir 时开在那边（`agent` 是它分享过来的种类或角色，`docs/link.md`）；省略是本节点。agent 只在节点上开（kumo，2026-12-04），不给 `cwd` 而频道的文件夹在别的电脑上时开在本节点的临时文件夹。能起这个 agent 的调用方都行，频道里的 agent 也行。满 8 个回 409 `full` |
 | `GET`、`POST /v1/internal/channels/{id}/scripts`；`PATCH`、`DELETE …/scripts/{name}`；`GET …/scripts/{name}/runs`；`POST …/scripts/{name}/run {text?}` | 频道的脚本（`Script`、`NewScript`、`ScriptPatch`、`ScriptRun`），见 `docs/channels.md`“脚本”；频道里的人和 agent 都能改；携带状态 `scripts` 在脚本变了、跑了一次时加一 |
 | `GET`、`PUT`、`DELETE /v1/internal/channels/{id}/avatar` | 频道（会话）的头像，见 `docs/channels.md`“头像” |
-| `GET`、`PATCH /v1/internal/self` | 自己的资料卡（agent：连同所在频道、之前的上下文、记忆），见 `docs/channels.md`“资料”；agent 的名字是 `name`（`agentName` 是它自己起的，`name` 是显示的），可重名，另一台 Iridium 跑的 422 `far_nick`；`color` 是它的颜色（它会话的颜色标签，六种之一，`""` 去掉，别的 400），人没有 |
+| `GET`、`PATCH /v1/internal/self` | 自己的资料卡（agent：连同所在频道、之前的上下文），见 `docs/channels.md`“资料”；agent 的名字是 `name`（`agentName` 是它自己起的，`name` 是显示的），可重名，另一台 Iridium 跑的 422 `far_nick`；`color` 是它的颜色（它会话的颜色标签，六种之一，`""` 去掉，别的 400），人没有 |
 | `GET`、`PATCH /v1/internal/members/{who}` | 一个成员的资料卡 |
-| `GET /v1/internal/channels/{id}/profile`、`PATCH /v1/internal/channels/{id}` | 频道的资料卡 |
-| `POST /v1/internal/recall`、`POST /v1/internal/remember`、`GET /v1/internal/memory`、`DELETE /v1/internal/memory/{id}` | 查记录、记忆，见“记忆” |
+| `GET /v1/internal/channels/{id}/profile`、`PATCH /v1/internal/channels/{id}` | 频道的资料卡。改工作目录可传 `cwd`，或用 `channel.update` 的 `_data.cwd`。本频道新建且仍沿用原目录的本机 Agent 随之切换。单独改会话目录用 `PATCH /v1/internal/sessions/{id}`。运行中的进程下一轮收到新目录提示，下次启动时切换进程目录。 |
+| `POST /v1/internal/recall` | 跨频道搜消息 |
 | `GET /v1/internal/agents/managed` | 管理员列出本节点的全部 Agent，其他登录只列自己开启的。每行的 `in` 只含可见频道。 |
 | `POST /v1/internal/agents/archive` | 传 `{sessions: [会话 ID], archived: true}` 归档并移出本节点全部频道。传 `false` 恢复会话，重新入群请在相应频道找回。仍挂在所选会话下的子会话一同处理。管理员指定不存在的会话时整批返回 404。普通登录指定未知或他人的会话时整批返回 403。 |
 | `GET`、`POST /v1/internal/roles`、`PATCH`、`DELETE /v1/internal/roles/{id}` | 角色，见 `docs/channels.md`“角色”。`Role`：`name`、`agent`、`model`、`effort`、`preset`（dsh）、`color`、`persona`、`avatar`；`color` 是卡的颜色（`#rrggbb`，`""` 跟随头像）；`effort` 是以它开会话时的思考强度（`""` 是 agent 自己的；开时另给强度、或另换模型时不用它，迁移 78，kumo，2026-12-08）；`attach` 是开时按下的键（同 `NewSession.attach`：`claude.ultracode`、dsh 插件的键，`""` 无；不是该 agent 的键 400，开时另给的优先，agent 已没有这个键时不用，迁移 79）。存和改时 `effort` 要是该 agent 有的档（agent 不列档的不查），`preset` 只有 dsh 能有，否则 400。以角色开会话、邀请角色时 `model`、`effort`、`preset`、`attach` 给 `"-"` 是不用角色的，用 agent 自己的（`attach` 是不按键） |
@@ -349,12 +351,16 @@ agent 在频道里（`docs/channels.md`）。`{id}` 是频道的 ID；给会话�
 
 | 请求 | 正文 → 回答 | 说明 |
 |---|---|---|
-| `GET /v1/internal/me` | → `Me` | 调用者：`id`（全写）、`node`（本机节点 ID）、`app`、`login`、`local`（本机的路子；没有 `login` 是没登录）、`web`、`guest`（访客模式）、`shell`（能在这台 Iridium 自己开终端，同 `POST internal/terms` 的规则；网页的终端键只看它）、`public` |
+| `GET /v1/internal/me` | → `Me` | 当前身份与本机的 `master`、`admin`、`bash`、`guilds`。终端入口看 `shell`。 |
+| `GET /v1/internal/machines/{m}/access` | → `MachineAccess` | Master 与管理员可看整张名单，其他成员只看自己。 |
+| `PUT /v1/internal/machines/{m}/access/{who}` | `{admin?, bash?, guilds?}` → `MachineMember` | 整行替换。只给组时传组 ID 数组，给 `bash` 时清空组。 |
+| `DELETE /v1/internal/machines/{m}/access/{who}` | → `{ok}` | 撤销该机器上的授权。 |
+| `PUT /v1/internal/machines/{m}/master` | `{who}` → `{ok}` | 本机入口指定本机机主（Master），也可运行 `ir master <登录>`；或指定接入电脑归属。对 `link:*` 返回 400 拒绝。 |
 | `POST /v1/internal/local/login` | `{login?, name?, avatar?, window?}` → `{login, name, device, token?}` | 本机的路子登录成一个人（本机登录，他的一台设备）：`login`（ID 或名字），否则 `name`（同名的，没有就新建），都没写就是唯一的非访客（几个 409 `several`）；socket 拿到 `token`，页面拿到 cookie。只给本机、本人，agent 的 `ir` 不行 |
 | `GET`、`DELETE /v1/internal/local/login` | → `{login, name, device}`、`{ok}` | 看现在的本机登录（没有 404 `not_logged_in`）；退出（那台设备的登录删掉，页面的 cookie 清掉） |
 | `PUT /v1/internal/me/profile`、`PUT /v1/internal/apps/{id}/profile` | 资料 → `EndpointInfo` | 改名字、头像（见 `docs/gate.md`）。本机的路子登录了改的是那个人的，没登录 403。名字不合法 422 `bad_name`，带 `nameError`（`empty`、`too_long`、`invalid`、`reserved`、`letter`、`taken`）。应用的改了，它的 bot 收到 `login-updated`（kumo，2026-12-02） |
 | `PUT /v1/internal/me/device`、`PUT /v1/internal/apps/{id}/device` | `SetDevice` | 设备 |
-| `GET /v1/internal/apps` | → `Apps` | 应用（主机在最前、网页、其余）、登录（网页的访客带 `guest`；应用只有一个登录时，它的 `name`、没有自己头像时的 `avatar` 是应用的，kumo #270，2026-12-02）、未用的邀请。没有秘密。谁都能调：不能管理的只拿公开部分（名字、类型、头像、在线、电脑，已批准的登录；不带 `guest`、用量、待批的登录和邀请），能管理的 `full: true`。电脑带 `computer`。主机：系统、家目录、本机可用的 agent、`shell: true`。执行端连接：系统、家目录、`sep`、上报的 agent（关闭的为 `off: true`）、`shell`、`latency`、`seenAt`、`program`，那台自己跑着 Iridium、角色可列时 `roles: true`。`online` 在应用上，所有应用一个意思：现在能用（电脑：执行端连着；Bot：有连接，连接数是 `connections`；网页：有登录开着；主机：总是），假也写出。电脑的 `type` 一律 `computer`；`owner` 是这台电脑属于谁（网页的一个登录，`{id, name}`）：配对时是批准它的那个登录（主机批的没有）；桌面应用接入的那台是应用登录的那个登录的（它握手时报的机器和应用登录时报的相同，应用登录在后也补上；kumo，2026-12-02）；之后可改（`PUT /v1/internal/apps/{id}/owner {login?, clear?}`，不给 login 就是自己）；配对后就带，不等执行端连上；存在库里（2026-11-30 前只在内存，重启就丢；升级时已有的电脑都归第一个网页登录）。`users` 是共享给的登录。谁能用见“身份”。电脑的路由是 `/v1/internal/computers/{id}/…`（`machines/{id}/…` 2026-12-07 删掉）。每次配对一台电脑，不按机器归并。取代 `GET /v1/internal/machines` 和 hub 键 `machines`；电脑连上、断开、延迟变了都推 `terminals` |
+| `GET /v1/internal/apps` | → `Apps` | 按调用者权限列出登录和连接。能管理时 `full: true`，同时返回成员权限和待处理的邀请。 |
 | `POST /v1/internal/apps` | `NewApp {name}` → `Token {app, token}` | 手建应用（kumo，2026-12-02：Bot 按 Satori 标准接法手填 TOKEN）：TOKEN 只给这一次；带一个已批准的登录（ID 由 Iridium 生成，`Token.login`；一个 bot：它的名字、头像是应用的，人看到的也是，见 `docs/satori.md`）；不是访客（同配对批准的）。名字不合法 422 `bad_name`，已占用 409 `name_taken`。非访客本人或主机；访客 403。agent 调的（`{name, secret?}`）回 202 `Pending`（需要 `app_make`），非访客本人允许后才建，TOKEN 存成凭据 `secret`（不给就是 `<名字>_TOKEN`，存的人算允许的那个人），`--wait` 拿到 `{app, secret, endpoint}`，从不给 agent TOKEN（kumo，2026-12-02） |
 | `POST /v1/internal/apps/{id}/token` | → `AppToken {token}` | 给应用换新 TOKEN，只给这一次；旧的当场作废、连接断开。电脑、主机、网页不行（422 `no_such_app`）。同上，非访客本人或主机；agent 的（`{secret?}`）同上，需要 `app_token`，允许后换掉凭据的值 |
 | `DELETE /v1/internal/apps/{id}` | → `{ok}` | 删应用（连同 TOKEN、连接）或网页的登录、未用的邀请。只有人（主机、网页登录），agent 不行 |
@@ -365,10 +371,10 @@ agent 在频道里（`docs/channels.md`）。`{id}` 是频道的 ID；给会话�
 | `PUT /v1/internal/apps/{app}/logins/{login}/passkeys/{id}/device` | `PasskeyDevice` | 设备，`""` 是自动 |
 | `DELETE /v1/internal/apps/{app}/logins/{login}/passkeys/{id}` | → `{ok}` | 删一个，用它登录的浏览器退出；最后一个 409 `last_passkey` |
 | `DELETE /v1/internal/apps/{app}/logins/{login}/passkeys/links/{id}` | → `{ok}` | 撤掉没用的加设备链接 |
-| `POST /v1/internal/invites` | `NewInvite` → `Invite` | 网页的一次性邀请（10 分钟），进来的是非访客登录；先要公网地址。只有能批的人；agent 调的回 202 `Pending`。带 `login` 是签发给已有的登录：能批的人，或那个登录本人（访客也行），见“身份” |
+| `POST /v1/internal/invites` | `{name?, admin?, bash?, guilds?, login?}` → `Invite` | 一次性邀请有效期 10 分钟。`bash` 与组二选一。只有 Master 可授予 `admin`。传 `login` 为已有登录签发设备链接。 |
 | `GET /v1/internal/usage?days=N&app=<ID、名字或 me>` | → `Usage` | 按日期、应用或登录、agent、模型合计的用量（`by=hour`、`by=weekhour` 同前）；`node=<名字或 ID>` 只算在那里的会话（页面从别的电脑上的会话打开用量时用）。`offset=<东偏秒数>`（-50400 到 50400，别的回 400）：按这个时钟分日、分小时，页面带它自己的（otae #1260：服务器和浏览器不在一个时区，小时键差了几小时）；不带按服务器的；问别的 Iridium 的（`session=`、`scope=used`）同样带过去。`scope=used`：这台自己的人用的，在哪跑都算（见 `link.md`“用量”），不带 `node`、`channel`、`by=channel`、`app`，带了回 400。子代理花的算进开它的回合和会话（会话的 `tokens` 同样），记在主线程的模型下（Claude 按 `modelUsage` 分模型）；回合结束后才花的另记一笔（Codex：子代理回合结束时；dsh：子代理结束或下个回合开始时；Claude 算进下一回合）。上下文只算主线程（kumo，2026-12-03）。行带 `via`：经哪个应用来的（kumo，2026-12-03）——电脑用自己的 TOKEN 代主人说话时是那台电脑，记在主人的登录上；应用（Bot）的某个登录说的是那个应用（`<本机>/<应用>`），记成 `<本机>/<应用>/<登录>`，`terminals` 里有它的名字；网页登录和主机自己的为空。按应用查（`app=`）也包括经它来的。看别人的要管理权。一轮算给谁：每一轮记给起它的人（kumo，2026-12-06：每行都要有来源，“来源不明”只说明有 bug）：输入起的是发这条输入的人（Bot 的登录记 `<本机>/<应用>/<登录>`，别处的人 `<那边>/<登录>`；Iridium 自己的转达、提示算给这一轮为之而起的人，`Owner`）；一轮里单独跑的消息从那里起算给它的人；agent 自己起的一轮：后台任务结束起的算给开这个任务的那一轮的人，别的算给最后一条输入的人。重启不丢：最后一条输入从库里读回（`inputs`），进行中的那一轮记在 `turnsource:<会话>`，从开始到结束；服务端还没起来时结束的一轮等它起来再记（`session.Options.Wired`）。这样仍会“来源不明”的只有从没收到过任何输入、也没有记下谁开的会话 |
 | `GET /v1/internal/usage?channel=<ID>`、`?by=channel` | → `Usage` | 回合记下了在哪里跑的（`rows.machine`，空是本节点）和替哪个频道干的（2026-12-04 起）。`channel=`：只算替这个频道干的回合；`by=channel`：每行的 `day` 是频道 ID（空是之前没记的），名字在 `channels`。别的 Iridium 的 agent 替这台的频道跑的回合也算（问各个 Link，行的 `machine` 是那台；没答的、太老不会按频道答的在 `missing`，见 `link.md`“用量”） |
-| `GET /v1/internal/home` | → `Home` | 主页的数字，谁都能取（访客、应用、agent 也行；kumo，2026-12-07：这些东西没什么不能看的）：近 7 天每天全部的 token（`days[].tokens`，输入、输出、缓存读写合计，今天在最后）、额度窗口（`quota[]`：`agent`、`group`、`model`、`percent`，名字网页按 `windowName` 起）、电脑数和在线数（含 Iridium 这台）、在线的登录数、版本；还有在线的登录（`online[]`，最近见到的在前，最多 8 个：`id` 即 `app/login`、`name`、`avatar` 带版本，没有别的字段；kumo，2026-12-08：主页曲线上走的是在线的人）。不带路径、会话 |
+| `GET /v1/internal/home` | → `Home` | 主页的数字，谁都能取（访客、应用、agent 也行；kumo，2026-12-07：这些东西没什么不能看的）：近 7 天每天全部的 token（`days[].tokens`，同 `scope=used` 含跨节点用量，输入、输出、缓存读写合计，今天在最后；可选 `?offset=<东偏秒数>` 按调用方时钟分日，不带按服务器）、额度窗口（`quota[]`：`agent`、`group`、`model`、`percent`，名字网页按 `windowName` 起）、电脑数和在线数（含 Iridium 这台）、在线的登录数、版本；还有在线的登录（`online[]`，最近见到的在前，最多 8 个：`id` 即 `app/login`、`name`、`avatar` 带版本，没有别的字段；kumo，2026-12-08：主页曲线上走的是在线的人）。不带路径、会话 |
 | `POST /v1/internal/quota/refresh` | `{agent}` → `Quota` | 现在读一次这个 agent 的额度，至多等 20 秒，答的是读完后的 `Quota`。管理权 |
 | `POST /v1/internal/usage/reassign` | `{from: [ID], to, opener?}` → `{moved}` | 把记在 `from`（记录里的 ID：`""` 来源不明、已删除的；0.2.115 前的 `local`、`Iridium` 升级时已改记给人）名下的用量改记到 `to`（ID、名字或 `me`）；`opener`：会话是某个登录开的，记给那个登录。只有管理的人，agent 的 `ir` 不行；不能撤回 |
 | `GET /v1/internal/quota` | → `Quota` | 每个 agent 一个账号：它现在登录的那个（kumo，2026-12-09；按 agent 自己的登录文件认，`agentlogin` 的账号标记，读到时记在 `quota.json` 里），这个账号还没读过、或认不出登录（dsh；登录在钥匙串里、没有登录文件的 agy）时给最近读到的那个；别的账号的照样存着，换回去就给它。账号（Claude：邮箱和套餐）的额度窗口或余额（dsh）、读到的时间 `at`、`live`（有进程在跑）。能读到的：Claude 5 小时、7 天和单个模型的窗口；Codex 各窗口；agy 按模型组；dsh 余额；pi 没有。每个窗口有读到的时间 `at`；Claude 一次只读到部分窗口时（应答没有 `limits`），缺的沿用上次的，标 `cached`，过了重置时间 `percent` 为 0；套餐（`planType`，即 `get_usage` 的 `subscription_type`，没有时比 `plan`）变了就不沿用；套餐不知道时只沿用到重置时间或读到后 6 小时。不推送：网页每分钟取一次，取不到就显示上次读到是多久前（kumo，2026-11-24）。管理权 |
@@ -395,13 +401,29 @@ agent 在频道里（`docs/channels.md`）。`{id}` 是频道的 ID；给会话�
 
 对方共享的频道就是 Satori 里 `channel_id` 为 `<node>/<id>` 的频道（`docs/link.md`“重新设计”）：读、说、表情、成员都用 Satori；消息里的文件 `ir:<node>/<id>` 在 `GET /v1/internal/sessions/{<node>/<频道>}/files/{<node>/<id>}`（`/` 写 `%2F`）。主机、非访客的网页登录，和它们回合里的 agent 能用；访客、应用、访客回合里的 agent 403。对方的人和 agent 同对方的非访客成员（见 `docs/link.md`“Link 互信”）：别人的话也能撤回、别人的表情也能删、`reaction.clear` 都行；改话同本地，只改自己的。
 
+## 单向配对
+
+- 登录后执行 `ir api POST internal/serverlinks url=https://B`，在 B 打开返回的确认地址。只有发起人能看到地址，确认时使用的 B 登录成为 Master。
+- 接口使用 `v: 2`。B 接收 `POST internal/pair` 后，用 `GET internal/link/confirm?code=…` 查看，登录后用 `POST internal/link/confirm {code}` 确认一次。旧版沿用请求审批。
+- 需要回程时带 `back {all | groups, offered}`。B 的管理员可在确认时调整，其他人确认后由管理员另批。替换已有节点凭据需要管理员权限。
+
+## Link 范围
+
+- 用 `PATCH internal/serverlinks/{id}` 改 `on`、`all` 或 `groups`。关闭保留配对和名单，重新开启后恢复。选整台时清空组，包含以后新建的组。
+- 提供方按范围和登录名单判断。组成员可读写频道消息，添加或管理 Agent、查看记录、执行命令和操作文件需要 `bash`。
+- A 给 B 的 Link 开启时，A 上有本机 `bash` 的登录可进入 B 上有 A 的 Agent 在场的频道，读消息、发言和 @。关闭 Link 或最后一名 A 的 Agent 离开该频道后，回程权限消失。回程不能管理成员、执行命令、读写机器文件或再转发到其他节点。
+- 对端用连接凭据读取 `GET internal/link/access`。连接后的范围和名单变更随会话连接下发。
+
 ## 身份
 
-没有权限范围和 agent 名单（kumo，2026-11-30）。只分访客和非访客（kumo，2026-12-02：“访客模式”取代“信任 / 基本”，权限不变；没有旧字段）：
+按目标机器和登录判权，详见 [机器名单](access.md)。本节的访客指没有主机 `bash` 权限的登录。
 
-- 主机不是访客。网页的登录开或不开访客模式（`Login.guest`）：2026-11-30 前的都不是；邀请时定（`NewInvite{name, guest, guilds}`，不说就不是访客；邀请里没写的是访客、什么都没给）。非访客本人随时改：`PUT /v1/internal/apps/{app}/logins/{login}/guest {guest, guilds, channels}`，回 `{guest, guilds, channels, warn}`。
-- 访客按文件夹给（kumo，2026-12-02）：给的是侧栏的组（`guilds`，组的 ID），进组里每个频道（不是 agent 的会话；会话列表里这样的行带 `grantable`），以后在组里新建、移进来的也进，移出去的不进；组里 agent 自己的会话照旧看不到。按组进的频道算它是成员，能说话（算出来的，不写进成员）。访客能在给它的组里建频道（见下）。之前单个给的频道（`channels`）照旧有效，只能拿掉，不能再单个给（`PUT …/guest` 的 `channels` 只能是已有的；人的邀请不收 `channels`）；单个给一个频道的只剩两条路：非访客在成员里点名它，agent 要的邀请（批的人在卡上定，默认访客，给它被叫起的那个频道）。组删掉了，给的组跟着没了。谁都不能把自己改成访客（409 `own_guest`；kumo，2026-12-07），网页上自己那行不显示这个开关；`warn` 列出它能进的频道里不经确认运行的 agent：`[{channel, name, agent, nick, mode}]`，`mode` 是 agent 自己的模式 id（auto、dontAsk、bypassPermissions、danger-full-access）。网页不画它（kumo，2026-12-03：一长串红字没用）。
-- 访客模式和给的东西改了，那个登录开着的页面当场跟着变：服务器把它的事件流重新开始（同一个连接，每个状态按现在的身份重发），页面重新取 `me` 和其余的数据（kumo，2026-12-02）。
+- 本机入口保留主机权限。Master 在本机范围内有全部权限。`admin` 管成员、邀请和连接，`bash` 使用主机并可进入全部组，两项可以单独授予。公网向导、成员设备和 Link 配置由 `admin` 管理。
+- `bash` 可查看全部用量、管理全部 Agent、创建应用、解绑 GitHub、设置及更新服务、操作本机对外接入。只有 `admin` 时只看自己的用量和自己邀请的 Agent。
+- 请求列表、订阅、详情与审批按请求类型判权。邀请、登录和非电脑应用配对归 `admin`，凭据、应用创建与续签、机器接入、工具和计划归 `bash`。电脑扩权仍由该电脑主人确认。
+- 按组授权时，频道移入、移出组或删除组，访问权随之变化。单独给一个频道时，在频道成员中点名该登录。全体成员和本机所有人都不算点名。
+- 名单或点名变化后，已连接的页面按新权限重新接收状态。
+
 - 访客（还有应用、它们发起的回合里的 agent）：只看见给它的频道（访客：给它的组里的和单个给的；应用：见下），不看 agent 的会话和记录（频道里 agent 的头像可以：`GET channels/<它的会话>/avatar`），文件夹组只看见给它的，只看见和它同在一个频道的成员；在那里说话、点名和叫起已在频道里的 agent，传文件，答自己发起的回合的提问。
 - 访客在给它的频道里和成员一样（kumo，2026-12-07；`internal/server/guestcan.go`）。访客本人，和它发起的回合里的 agent（只在这个 agent 也在的频道）；应用不算，照旧。
   - 停和队列：频道里 agent 的 `interrupt`、`stop`、`tasks/{task}/stop`、`continue`、`queue/{input}/steer`，对它的命令（`@nick /compact`）。
@@ -412,17 +434,17 @@ agent 在频道里（`docs/channels.md`）。`{id}` 是频道的 ID；给会话�
   - 命令（脚本）：只读列表和运行记录（`GET channels/{id}/scripts`、`…/runs`，密钥遮掉）。
   - 看 agent：`GET sessions/<agent>` 和事件流的 `session:<agent>` 给它一份删过的：种类、名字、状态、模型、模式（列表里没有上面三种）、强度、预设、ultracode、进它的频道的排队消息；没有记录、提问、任务、文件夹、上下文。
 - 访客照旧不能（会跑在主机上或碰到主机的，agent 本身除外）：终端、`terms/run`、`ir sh`，浏览文件和文件夹、`files/copy`、别人的电脑，加改跑脚本，凭据（只能请求），答工具审批和计划（批计划就是让它动手，由频道里的非访客批），`PUT channels/{id}/people`（谁能说话），改分组、邀请、应用、服务器连接、设置。它发起的回合里 agent 新开的会话只能进它所在的那个频道；用凭据每次都要非访客本人允许（没有“本会话”）；GitHub 只用自己绑的（没绑照旧用机器的登录），不能指定别人的。未读（`unread`）和点名标记（`ats`）只有它现在进的频道的；全部已读只动这些频道。
-- 成员和进入一致：访客进哪些频道只看 `login_guilds`（组）和 `login_channels`（单个给的）。下面说的是单个给的频道；按组进的不写进成员。给它一个频道（访客模式接口、邀请），频道的成员没把它算进去（全体成员、网页的全部登录）就把它本人加进成员；拿走一个频道，就把它本人从成员里去掉（去掉后没人了留主机，不变成全体）。反过来，非访客本人在成员里点名一个访客，它就进这个频道；去掉就出去。只算点它本人，全体成员、网页的全部登录不算。关掉访客模式，频道清空，成员里的名字不动。
 - 有访客或应用（人里写了它）的频道里，agent 在别处的提问和报错不在这里说，只在叫起它的频道说。
 - 回合是谁的，看开始它的那条消息：消息交给 agent 前记下是谁的（人；agent 用 ir 发的，算它所在回合的），回合按 agent 说开始它的那条算。回合进行中又进来的消息（包括回合开始前交给它的）只会让回合往访客那边算，不会反过来：一个非访客一个访客，按访客；两个不同的访客，按没有频道的访客。agent 自己开始的回合（后台任务结束、它设的唤醒；订阅事件、脚本的话这类不是谁的消息也算）：在有访客的频道里按没有频道的访客算，不管最后谁说过话；别处照旧，按最后给它消息的人。回合结束就不再算谁的。
 - 进行中的回合是谁的也记在库里（`meta` 的 `origin:<会话>`，只有身份：应用、登录、名字），回合开始和有消息加入时写，结束就删；每个提问记着提出它的回合是谁的（`askorigin:<会话>:<请求>`），答完或撤回就删。所以重启后进行中的回合、等着回答的提问还是原来那个人的。重启后库里记着、但回合其实已经结束的，不用并删掉。
-- 应用（kumo，2026-12-04）：每个应用都受限，是固定规则，没有开关。应用的 TOKEN 和它的登录只看见、只读、只在这些频道说话：人里写了它或它某个登录的（`*` 全体成员不算）；在那里点名、叫起已在频道里的 agent，答自己发起的回合的提问。访客在频道里能做的成员的事（2026-12-07）应用不能，别的同访客：不建会话和频道，不碰文件夹、文件、命令行和电脑，不改成员、人和设置，不碰凭据，不管理。它发起的回合里的 agent 同访客的 agent。`Me.guest` 为真。电脑不算（TOKEN 只连执行端）。
+- 应用（kumo，2026-12-04）：每个应用都受限，是固定规则，没有开关。应用的 TOKEN 和它的登录只看见、只读、只在这些频道说话：人里写了它或它某个登录的（`*` 全体成员不算）；在那里点名、叫起已在频道里的 agent，答自己发起的回合的提问。访客在频道里能做的成员的事（2026-12-07）应用不能，别的同访客：不建会话和频道，不碰文件夹、文件、命令行和电脑，不改成员、人和设置，不碰凭据，不管理。它发起的回合里的 agent 同访客的 agent。电脑不算（TOKEN 只连执行端）。
 - Link 上对方的人和它们的 agent：不是访客。在这条 Link 共享的组里的频道和其中的 agent 上同非访客（`nonGuestAt`），共享之外看不到；对方的访客在它那边就拦下，不经 Link。见 `docs/link.md`“Link 互信”。
 - 电脑的 TOKEN 只连 `/v1/internal/exec` 和给自己改名的 `PUT /v1/internal/exec/name`（被占 409 `name_taken`，不能用 422 `bad_name`），别的一律 403。
-- 电脑只有一条限制：只在它的人起的回合里用（kumo #4726）。它的人是主人和主人共享给的网页登录（`computerUsers`，#4728）：本人在网页上，和这个登录发起的回合里的 agent，访客也一样；主机照旧（agent 都能用主机，#4334）。这台自己的 `ir` 和页面也按人：本机登录了就是那个人，用他的电脑；没登录（谁也不是）在电脑上一律 403（“先登录：ir login”），只能用主机 `host@<本机>`（kumo #4790）。别人、别人回合里的 agent、应用一律 403，理由写这台电脑归谁（看得见主人的才写名字）、没共享给这个人。没有主人的电脑谁都不能用、不能共享，直到有人认领（`PUT /v1/internal/apps/{id}/owner`；kumo #4755）。入口都过同一条判断（`internal/server/owncomputer.go` 的 `usesComputer`；列目录 `GET files`、`sessions/{id}/shell` 和 `shell/{run}` 在电脑上也只看它）。电脑不按调用者藏：`GET /v1/internal/apps` 对谁（访客、应用、Link 上的对方）都列全部电脑，名字、主人、系统、在线和 `computer` 都在；共享给谁（`users`）只列调用者看得见的登录，主人本人看全部。电脑自己的开关（命令行、文件夹）由它的主人定。
-- 共享（kumo #4728）：`PUT /v1/internal/apps/{id}/users {users}`，网页登录的 ID，整张替换，`[]` 是不共享；主人或管理者本人改。共享给的人像主人一样用它（文件、命令行、回合里的 agent），不改它的设置、不批它拒了的（`computer_grant`）、不在上面建文件夹组。换主人时清空；登录删了就从里面去掉，删的是主人则电脑没有主人。不能再用时（取消共享、换主人、电脑或登录删了），那人开着的终端连接当即断开（`gate.Config.OnUsers`）。
+- `GET /v1/internal/apps` 向本机入口、Master 和 `admin` 显示连接，便于认领或断开。只有 Computer 的主人和获该机共享的登录能使用其终端、文件和目录。Agent 按当前回合对应的登录判断。无主时无人可用。
+- 机器名 `{m}` 填 `host`、Computer 应用 ID 或提供方本机的 `link:<ID>`（不提供 `<节点>/link` 跨节点写转发）。登录 `{who}` 填 `<节点>/<登录>`。路径里的每个参数单独编码，`ir api` 可直接写斜杠。
+- Computer 主人用名单接口共享 `bash`，换主人时清空共享。新建文件夹组、批准开放命令行或目录仍由主人本人操作。
 - 自己的电脑（kumo，2026-12-02）：访客也有、也能用自己的电脑。它看见并批准新电脑的配对（`app_join` 且有 `os`；不含更新已有应用的和 Bot 的），批了就是它的；自己的电脑能放开命令行和文件夹（`grant`）、浏览和新建那边的文件夹、改名字头像、改成没有归属（不能给别人）、删除。别人的不行。它回合里的 agent 能用它自己的电脑（命令行、文件、`ir cp` 在主机和它自己的电脑之间传；kumo，2026-12-07，之前访客的 agent 不行），别人的电脑仍然不行；电脑的设置仍只有它本人能改。
-- 管理（批申请、开配对、邀请、看所有用量、改别人的资料和通行密钥）：主机或非访客的网页登录，批申请要本人在场，agent 的 `ir` 不能批。
+- 身份和连接管理由本机入口或 `admin` 本人操作。Agent 可以发起审批请求，不能代为批准、授权或撤权。
 - 登录和设备（kumo，2026-12-02；`docs/web.md`“设备登录”）：
   - **签发**（`POST internal/invites`，新登录；带 `login` 是给已有登录再签发一台设备）：主机或非访客的网页登录本人；给自己（`login` 是自己）每个网页登录本人都行，访客也行（kumo，2026-12-07），由添加设备、命令行进来的设备不行（403 `added_device`），自己发的没用的最多 5 个（429 `too_many_links`）；agent 要新登录走需要，给已有登录签发一律 403。
   - **设备列表**（`GET …/logins/{login}/devices`）、**锁定设备**（`DELETE …/devices/{device}`）、删通行密钥、移除身份验证器：登录本人（任何一台设备）或非访客、主机；agent 不行。
@@ -483,7 +505,7 @@ agent 调 `ir invite`、`ir secret set` 时秘密不进它的对话：变成一�
 | `POST /v1/internal/github/device` | → `GitHubDevice`：开始设备码绑定（自己的）；面板或本机 |
 | `GET /v1/internal/github/pull/{owner}/{repo}/{number}` | → `GitHubPull`：频道里点到的 PR 的卡片，用看的人自己绑的账号读（不用别人的）；没绑 204；只给人 |
 | `POST /v1/internal/github/device/{id}` | → `GitHubDeviceState`：`waiting`、`done`（带绑定）、`expired`、`denied`；早于间隔不去问 GitHub |
-| `DELETE /v1/internal/github[/{member}]` | 解绑，默认自己的；面板或本机。别人的只有非访客 |
+| `DELETE /v1/internal/github[/{member}]` | 面板或本机省略 `member` 时解绑自己的账号。非访客可用完整成员 ID `<node>/<login>` 解绑他人的账号。 |
 | `GET /v1/internal/github/token?user=` | `GitHubToken`：只给代理的 `ir`（有会话）或本机 `ir`；没绑 204。`user` 指别人的，只在非访客的回合里给，否则 403 |
 
 ## 公网入口

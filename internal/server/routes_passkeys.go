@@ -16,6 +16,15 @@ import (
 func (s *Server) passkeyRoutes(mux *http.ServeMux) {
 	const base = "/v1/internal/apps/{app}/logins/{login}/passkeys"
 	mux.HandleFunc("GET "+base, s.passkeyLogin(s.listPasskeys))
+	mux.HandleFunc("POST "+base+"/link", s.binding(func(w http.ResponseWriter, r *http.Request, login gate.EndpointInfo) {
+		link, err := s.web().PasskeyLink(login.ID)
+		if err != nil {
+			s.gateDone(w, err)
+			return
+		}
+		w.Header().Set("Cache-Control", "no-store")
+		reply(w, http.StatusOK, map[string]string{"url": link})
+	}))
 	mux.HandleFunc("POST "+base+"/options", s.binding(s.passkeyOptions))
 	mux.HandleFunc("POST "+base, s.binding(s.bindPasskey))
 	mux.HandleFunc("PUT "+base+"/{passkey}/device", s.passkeyLogin(s.setPasskeyDevice))

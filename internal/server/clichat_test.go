@@ -21,7 +21,7 @@ func TestComputerTokenSpeaksForNobody(t *testing.T) {
 	})
 	l.want(200, "socket", "PUT", "/v1/internal/public", api.SetPublic{Origin: "https://ir.example.com"}, nil)
 	var inv api.Invite
-	l.want(200, "socket", "POST", "/v1/internal/invites", api.NewInvite{Name: "kumo"}, &inv)
+	l.want(200, "socket", "POST", "/v1/internal/invites", api.NewInvite{Name: "kumo", Bash: true}, &inv)
 	enter(l, inv.URL)
 	kumo, ok := l.s.gate().Find("kumo")
 	if !ok {

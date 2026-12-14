@@ -29,6 +29,7 @@ import (
 	"github.com/kumoSleeping/iridium/internal/session"
 	"github.com/kumoSleeping/iridium/internal/sessions"
 	"github.com/kumoSleeping/iridium/internal/store"
+	"github.com/kumoSleeping/iridium/internal/webapp"
 )
 
 // pairLink links a to b (a offers claude as login claude): b's app for a, once a has dialed b's
@@ -143,6 +144,9 @@ func TestLinkSessions(t *testing.T) {
 	if _, err := b.s.ss.State(own); !errors.Is(err, session.ErrNotFound) {
 		t.Fatalf("A's own session seen from B: %v", err)
 	}
+	if _, err := b.s.ss.Messages(own, -1, -1, api.RecordView{Brief: true}); !errors.Is(err, session.ErrNotFound) {
+		t.Fatalf("A's own record summarized for B: %v", err)
+	}
 	// Its page's state at B is A's, as it changes there.
 	b.s.far.Drop(own)
 	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
@@ -162,9 +166,11 @@ func TestLinkSessions(t *testing.T) {
 // agent of this one's does; out of every channel, that Iridium is told it is done with.
 func TestFarMember(t *testing.T) {
 	t.Parallel()
-	b, a := start(t), start(t)
+	b, a := startWith(t, withStartedDiscover(t)), start(t)
 	rm := pairLink(t, a, b)
-	ch := b.create(200, "web", api.NewSession{Agent: api.AgentClaude, Cwd: atHost(b.work), Text: "first"})
+	var group api.Workspace
+	b.want(200, "web", "POST", "/v1/internal/guilds", api.NewGuild{Name: "project", Path: atHost(b.work)}, &group)
+	ch := b.create(200, "web", api.NewSession{Agent: api.AgentClaude, Workspace: group.ID, Text: "first"})
 	b.waitReply("web", ch, "ok: first")
 	own := b.agentOf(ch)
 	attachedFiles(t, b.work)
@@ -184,8 +190,8 @@ func TestFarMember(t *testing.T) {
 	if r, ok := b.s.farOf(far); !ok || r.App != rm.App || r.Login != "claude" {
 		t.Fatalf("not kept as A's: %+v", r)
 	}
-	if _, err := a.s.m.State(far); err != nil {
-		t.Fatalf("none at A: %v", err)
+	if st, err := a.s.m.State(far); err != nil || st.Cwd != filepath.Join(a.s.Home, api.ScratchDir) {
+		t.Fatalf("remote working directory: %+v %v", st, err)
 	}
 	face := store.ChannelProfileKey(far)
 	if _, v, ok, err := a.s.st.Avatar(face); !ok || err != nil || v == "" {
@@ -194,8 +200,8 @@ func TestFarMember(t *testing.T) {
 	if _, _, ok, _ := b.s.st.Avatar(face); ok {
 		t.Fatal("its face kept at B")
 	}
-	if st, err := b.s.ss.State(far); err != nil || st.Face == "" {
-		t.Fatalf("its face's version at B: %+v %v", st, err)
+	if st, err := b.s.ss.State(far); err != nil || st.Face == "" || ms.Members[i].Avatar != agentFaceURL(far, st.Face) {
+		t.Fatalf("its face's version at B: member=%q state=%+v %v", ms.Members[i].Avatar, st, err)
 	}
 	// A keeps B's call as its own too: the turn that took it is B's (route.Call.Ir).
 	turns := make(chan string, 4)
@@ -206,12 +212,31 @@ func TestFarMember(t *testing.T) {
 	})
 	b.send("web", ch, api.Send{Text: "@" + nick + " ping"})
 	b.waitSaid("web", ch, "ok: #", `<at name="`+nick+`" platform="east"/> ping`)
+	if given := a.givenWith(far, "ping"); !strings.Contains(given, atHost(b.work)) {
+		t.Fatalf("missing channel folder in remote input: %q", given)
+	}
 	cs, err := a.s.st.TurnCalls(far, <-turns)
 	if err != nil || len(cs) != 1 || cs[0].Ir == "" || cs[0].Channel != ch || cs[0].Seq == 0 {
 		t.Fatalf("A's call: %+v %v", cs, err)
 	}
 	if ls := a.s.links.List(); len(ls) != 1 || cs[0].Ir != ls[0].ID {
 		t.Fatalf("not B's link: %q", cs[0].Ir)
+	}
+	// Only summaries cross the link for folded work. A detail requested
+	// by its position must not bring the rest of the page back with it.
+	p, err := b.s.ss.Messages(far, -1, -1, api.RecordView{Brief: true})
+	if err != nil || !p.Brief || len(p.Blocks) < 2 {
+		t.Fatalf("remote brief page: %+v %v", p, err)
+	}
+	for _, x := range p.Blocks {
+		if x.Text != "" && x.Text != "…" {
+			t.Fatalf("record body crossed the link: %+v", x)
+		}
+	}
+	at := p.Blocks[0].At
+	detail, err := b.s.ss.Messages(far, -1, 0, api.RecordView{At: at})
+	if err != nil || len(detail.Blocks) != 1 || detail.Blocks[0].At != at || detail.Blocks[0].Text == "" {
+		t.Fatalf("requested %s: %+v %v", at, detail, err)
 	}
 	// A file it names is asked of A, never looked for here.
 	b.want(422, "web", "GET", "/v1/internal/sessions/"+far+"/files/nope", nil, nil)
@@ -249,15 +274,22 @@ func TestFarMember(t *testing.T) {
 	if b.s.far.Far(far) != "" {
 		t.Fatal("still routed there")
 	}
-	if a.s.st.Kept("driven:"+far) != "" {
+	// A late snapshot from the old stream cannot restore detached state.
+	rm.OnState("context:"+far, []byte(`{"used":17}`))
+	for _, key := range []string{"session:" + far, "context:" + far} {
+		if got := b.s.hub.Get(key); string(got) != "null" {
+			t.Fatalf("still carrying %s", key)
+		}
+	}
+	if a.s.heldBy(b.s.self, far) {
 		t.Fatal("A still runs it for B")
 	}
 }
 
 // One of A's roles added in a channel of B's own, as B's + panel adds it: listed at B as A lists
 // it (GET internal/roles?node=), started at A as a session of A's own started as that role is (its
-// model, copies of its persona and memory). A role of a kind A does not share: refused there. Its
-// card, its face and its memory read and changed from B are A's, none kept at B.
+// model, copy of its persona). A role of a kind A does not share: refused there. Its
+// card and its face read and changed from B are A's, none kept at B.
 func TestFarMemberRole(t *testing.T) {
 	t.Parallel()
 	b, a := start(t), start(t)
@@ -265,9 +297,6 @@ func TestFarMemberRole(t *testing.T) {
 	var role, other api.Role
 	a.want(200, "web", "POST", "/v1/internal/roles", api.NewRole{Role: api.Role{Name: "Sora", Agent: api.AgentClaude, Model: "haiku", Persona: "quiet"}}, &role)
 	a.want(200, "web", "POST", "/v1/internal/roles", api.NewRole{Role: api.Role{Name: "Kai", Agent: api.AgentCodex}}, &other)
-	if _, err := a.s.st.AddMemory(store.Memory{Owner: store.RoleProfileKey(role.ID), Text: "likes tea"}); err != nil {
-		t.Fatal(err)
-	}
 	var roles []api.Role
 	b.want(200, "web", "GET", "/v1/internal/roles?node="+url.QueryEscape(node), nil, &roles)
 	if !slices.ContainsFunc(roles, func(r api.Role) bool { return r.ID == role.ID && r.Model == "haiku" }) {
@@ -290,9 +319,6 @@ func TestFarMemberRole(t *testing.T) {
 	if p := a.s.st.Profile(store.ChannelProfileKey(far)); p.Persona != "quiet" {
 		t.Fatalf("its persona at A: %q", p.Persona)
 	}
-	if mem, err := a.s.st.Memories(store.ChannelProfileKey(far), 0); err != nil || len(mem) != 1 || mem[0].Text != "likes tea" {
-		t.Fatalf("its memory at A: %+v %v", mem, err)
-	}
 	if code := b.do("web", "POST", "/v1/internal/channels/"+ch+"/members", api.NewMember{Agent: api.AgentClaude, Node: node, Role: other.ID}, nil); code != 400 {
 		t.Fatalf("a role of a kind not shared: %d", code)
 	}
@@ -303,11 +329,6 @@ func TestFarMemberRole(t *testing.T) {
 	b.want(200, "web", "GET", "/v1/internal/members/"+member, nil, &card)
 	if card.Persona != "quiet" {
 		t.Fatalf("its card at B: %+v", card.Profile)
-	}
-	var mem []api.Memory
-	b.want(200, "web", "GET", "/v1/internal/memory?session="+far, nil, &mem)
-	if len(mem) != 1 || mem[0].Text != "likes tea" {
-		t.Fatalf("its memory at B: %+v", mem)
 	}
 	loud, name, glyph := "loud", "Sora", "🌸"
 	b.want(200, "web", "PATCH", "/v1/internal/members/"+member+"?channel="+ch, api.ProfilePatch{Name: &name, Persona: &loud, Avatar: &glyph}, nil)
@@ -331,12 +352,60 @@ func TestFarMemberRole(t *testing.T) {
 	}
 	var kept api.Role
 	b.want(200, "web", "POST", "/v1/internal/roles", api.NewRole{Session: far}, &kept)
-	if kept.Persona != "loud" || kept.Memories != 1 || kept.Model != "haiku" {
+	if kept.Persona != "loud" || kept.Model != "haiku" {
 		t.Fatalf("its role kept at B: %+v", kept)
 	}
-	b.want(200, "web", "DELETE", "/v1/internal/memory/"+strconv.FormatInt(mem[0].ID, 10)+"?session="+far, nil, nil)
-	if left, _ := a.s.st.Memories(store.ChannelProfileKey(far), 0); len(left) != 0 {
-		t.Fatalf("its memory at A: %+v", left)
+
+	// Local caller's recent use of A's role and kind is overlaid on GET internal/roles?node= and
+	// returned by GET internal/roles?used=kinds, isolated per caller.
+	var afterRoles []api.Role
+	b.want(200, "web", "GET", "/v1/internal/roles?node="+url.QueryEscape(node), nil, &afterRoles)
+	roleIdx := slices.IndexFunc(afterRoles, func(r api.Role) bool { return r.ID == role.ID })
+	otherIdx := slices.IndexFunc(afterRoles, func(r api.Role) bool { return r.ID == other.ID })
+	if roleIdx < 0 || afterRoles[roleIdx].Used <= 0 || (otherIdx >= 0 && afterRoles[otherIdx].Used != 0) {
+		t.Fatalf("overlaid role uses at B: %+v", afterRoles)
+	}
+	var kindUses map[string]int64
+	b.want(200, "web", "GET", "/v1/internal/roles?used=kinds", nil, &kindUses)
+	if kindUses[node+"/claude"] <= 0 {
+		t.Fatalf("far kind uses at B: %+v", kindUses)
+	}
+	// A second login that never started A's role or kind sees neither usage timestamp.
+	otherInfo, err := b.s.newPerson()
+	if err != nil {
+		t.Fatal(err)
+	}
+	otherTok, _, err := b.s.web().LocalDevice(otherInfo.ID, "second")
+	if err != nil {
+		t.Fatal(err)
+	}
+	otherHdr := http.Header{"Cookie": {(&http.Cookie{Name: webapp.LocalLoginCookie, Value: otherTok}).String()}}
+	// Opening a peer role by its Name (not ID) still normalizes to canonical ID on write so
+	// GET internal/roles?node= overlays Used via the single ID key.
+	var namedRole api.Role
+	a.want(200, "web", "POST", "/v1/internal/roles", api.NewRole{Name: "Mio", Agent: api.AgentClaude, Persona: "calm"}, &namedRole)
+	var byName api.ChannelMembers
+	b.want(200, "web", "POST", "/v1/internal/channels/"+ch+"/members", api.NewMember{Node: node, Agent: "claude", Role: namedRole.Name}, &byName)
+	var afterByName []api.Role
+	b.want(200, "web", "GET", "/v1/internal/roles?node="+url.QueryEscape(node), nil, &afterByName)
+	namedAfter := slices.IndexFunc(afterByName, func(r api.Role) bool { return r.ID == namedRole.ID })
+	if namedAfter < 0 || afterByName[namedAfter].Used <= 0 {
+		t.Fatalf("peer role opened by name did not record canonical ID usage: %+v", afterByName)
+	}
+
+	var otherRoles []api.Role
+	if code := b.doWith("bare-web", "GET", "/v1/internal/roles?node="+url.QueryEscape(node), nil, &otherRoles, otherHdr); code != 200 {
+		t.Fatalf("other login roles: %d", code)
+	}
+	if i := slices.IndexFunc(otherRoles, func(r api.Role) bool { return r.ID == role.ID }); i < 0 || otherRoles[i].Used != 0 {
+		t.Fatalf("other login saw caller's role use: %+v", otherRoles)
+	}
+	var otherKindUses map[string]int64
+	if code := b.doWith("bare-web", "GET", "/v1/internal/roles?used=kinds", nil, &otherKindUses, otherHdr); code != 200 {
+		t.Fatalf("other login kind uses: %d", code)
+	}
+	if otherKindUses[node+"/claude"] != 0 {
+		t.Fatalf("other login saw caller's kind use: %+v", otherKindUses)
 	}
 }
 
@@ -371,7 +440,7 @@ func TestFarMemberFiles(t *testing.T) {
 	b.send("web", ch, api.Send{Text: "@" + nick + " read it", Attachments: []string{u.File.Ref}})
 	var given string
 	for deadline := time.Now().Add(10 * time.Second); given == "" && time.Now().Before(deadline); time.Sleep(30 * time.Millisecond) {
-		p, _ := a.s.ss.Messages(far, 0, 0)
+		p, _ := a.s.ss.Messages(far, 0, 0, api.RecordView{})
 		for _, bl := range p.Blocks {
 			if bl.Kind == api.BlockKindUser && strings.Contains(bl.Text, "read it") {
 				given = bl.Text
@@ -494,9 +563,9 @@ func TestFarIDs(t *testing.T) {
 		t.Fatal(err)
 	}
 	b.s.far.Put(bid, rm.App)
-	whose, _, _ := strings.Cut(a.s.st.Kept(session.DrivenKey+x), "/")
+	whose := a.s.remoteHolder(x)
 	a.s.st.Keep(drivesKey(whose, bid), x)
-	a.s.st.Keep(session.DrivenKey+x, whose+"/"+bid)
+	a.s.st.Keep(heldKey(x, whose), session.HeldPeer)
 	// A takes no ID but its own (no Alias).
 	if err := b.s.ss.SetEffort(ctx, bid, "max"); !errors.Is(err, session.ErrNotFound) {
 		t.Fatalf("called by B's ID: %v", err)
@@ -548,8 +617,8 @@ func TestFarIDs(t *testing.T) {
 		t.Fatalf("no message of it: %+v", msgs)
 	}
 	// A's own record of whose it is names it by its one ID now (its ir goes to B by it).
-	if got := a.s.st.Kept(session.DrivenKey + x); got != whose+"/"+x {
-		t.Fatalf("A's driven row: %q", got)
+	if peer, ok := a.s.heldValue(whose, x); !ok || !peer {
+		t.Fatalf("A's held row: peer=%v ok=%v", peer, ok)
 	}
 	// Called by its one ID: in the channel, and set at A.
 	b.send("web", ch, api.Send{Text: "@" + nick + " pong"})
@@ -664,7 +733,7 @@ func TestFarAgentChannelLookup(t *testing.T) {
 	newRoom := func(name string) string {
 		t.Helper()
 		var room satori.Channel
-		r.b.wantSat(200, "web", "channel.create", map[string]any{"data": map[string]string{"name": name}, "_data": map[string]string{"cwd": place.At("", r.b.s.ownName()) + ":" + r.b.work}}, &room)
+		r.b.wantSat(200, "web", "channel.create", map[string]any{"data": map[string]string{"name": name}, "_data": map[string]string{"cwd": place.Join(place.At("", r.b.s.ownName()), r.b.work)}}, &room)
 		return room.ID
 	}
 	room, private := newRoom("second"), newRoom("private")
@@ -695,6 +764,45 @@ func TestFarAgentChannelLookup(t *testing.T) {
 		if e.Code != "no_such_session" {
 			t.Fatalf("guest lookup %s: %+v", arg, e)
 		}
+	}
+}
+
+// An agent running at A for B asks about a teammate at B. The suffix,
+// method and body go to the same node as the ID, with B's access checks.
+func TestFarAgentSessionRoutes(t *testing.T) {
+	t.Parallel()
+	r := newFarRig(t)
+	ids := r.b.memberIDs(r.ch)
+	at := slices.IndexFunc(ids, func(id string) bool { return id != r.far })
+	if at < 0 {
+		t.Fatal("no teammate")
+	}
+	peer := ids[at]
+	other, err := r.b.s.m.Create(t.Context(), api.NewSession{Agent: api.AgentClaude, Cwd: r.b.work}, "web")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const base = "/v1/internal/sessions/"
+	r.call(r.kumo)
+	defer r.done(r.kumo)
+	for _, sub := range []string{"commands", "presets", "injections", "quota", "rules"} {
+		if code, _ := r.ir("GET", base+peer[:8]+"/"+sub, nil); code != 200 {
+			t.Errorf("B's %s: HTTP %d", sub, code)
+		}
+	}
+	// The same bare ID exists only on B. Naming A explicitly must not
+	// silently substitute B's session, even on a subroute.
+	if code, _ := r.ir("GET", base+url.PathEscape(r.a.s.self+"/"+peer)+"/commands", nil); code != 422 {
+		t.Errorf("explicit local session: HTTP %d", code)
+	}
+	if code, _ := r.ir("PUT", base+peer+"/effort", api.SetEffort{Effort: "high"}); code != 200 {
+		t.Errorf("teammate at B: HTTP %d", code)
+	}
+	if st, err := r.b.s.ss.State(peer); err != nil || st.Effort != "high" {
+		t.Errorf("teammate's effort was not set at B: %v", err)
+	}
+	if code, _ := r.ir("PUT", base+other+"/effort", api.SetEffort{Effort: "high"}); code != 403 {
+		t.Errorf("unrelated session at B: HTTP %d", code)
 	}
 }
 
@@ -866,8 +974,8 @@ func TestFarAgentCard(t *testing.T) {
 
 	// Archived out of the channel: A is done with it; kept here, listed as archived.
 	b.want(200, "web", "DELETE", "/v1/internal/channels/"+ch+"/members/"+member+"?archive=1", nil, &ms)
-	if b.s.far.Far(far) != rm.App || a.s.drivenFor(far) != "" {
-		t.Fatalf("A not done with it, or forgotten here: %q %q", b.s.far.Far(far), a.s.drivenFor(far))
+	if b.s.far.Far(far) != rm.App || a.s.remoteHolder(far) != "" {
+		t.Fatalf("A not done with it, or forgotten here: %q %q", b.s.far.Far(far), a.s.remoteHolder(far))
 	}
 	if st, err := b.s.ss.State(far); err != nil || !st.Archived {
 		t.Fatalf("archived here: %+v %v", st, err)
@@ -878,8 +986,8 @@ func TestFarAgentCard(t *testing.T) {
 	// Brought back: run for B again, in the channel under the name it had.
 	ms = api.ChannelMembers{}
 	b.want(200, "web", "POST", "/v1/internal/channels/"+ch+"/archived/"+member, nil, &ms)
-	if b.s.far.Far(far) != rm.App || a.s.drivenFor(far) == "" || !b.s.ch.In(ch, far) || len(ms.Archived) != 0 {
-		t.Fatalf("not back: %q %q %v %+v", b.s.far.Far(far), a.s.drivenFor(far), b.s.ch.In(ch, far), ms.Archived)
+	if b.s.far.Far(far) != rm.App || a.s.remoteHolder(far) == "" || !b.s.ch.In(ch, far) || len(ms.Archived) != 0 {
+		t.Fatalf("not back: %q %q %v %+v", b.s.far.Far(far), a.s.remoteHolder(far), b.s.ch.In(ch, far), ms.Archived)
 	}
 	if r, ok := b.s.farOf(far); !ok || r.App != rm.App || r.Login != "claude" {
 		t.Fatalf("not kept as A's: %+v", r)
@@ -981,7 +1089,7 @@ func TestLinkJoinItself(t *testing.T) {
 	b.want(403, "web", "DELETE", "/v1/internal/channels/"+made.ID+"/members/"+url.PathEscape(ident.AgentOf(b.s.self, sid))+"?archive=1", nil, nil)
 	// It leaves: B's no more, its agent going on at A.
 	a.want(200, "agent-in:"+sid, "DELETE", "/v1/internal/channels/"+room+"/members/self", nil, nil)
-	for end := time.Now().Add(10 * time.Second); a.s.st.Kept(joinedKey(b.s.self, sid)) != ""; time.Sleep(20 * time.Millisecond) {
+	for end := time.Now().Add(10 * time.Second); a.s.heldBy(b.s.self, sid); time.Sleep(20 * time.Millisecond) {
 		if time.Now().After(end) {
 			t.Fatal("still B's at A")
 		}

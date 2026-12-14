@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"slices"
 	"strings"
 	"sync"
@@ -19,15 +20,13 @@ import (
 	"github.com/kumoSleeping/iridium/internal/satori"
 )
 
-// 收件箱 and 收藏 across the Iridiums (docs/app.md "跨服"; otae-c, 2026-12-06/07): the app reads
-// each Iridium's own (the carried state "side", api.Side) over its event stream, as its page
-// would, with that page's cookies, whether its page was ever opened or not; the faces in it it
-// fetches once each (their URLs carry their versions) and keeps small, as data: URLs. Every page
-// of the app is given all of them (sidePayload), and draws the others' beside its own, a group
-// each, in the rail's order. No page carries another's: nothing goes through a page.
+// Background detection of 收件箱 and 收藏 across the Iridiums: the app reads each Iridium's own
+// carried state "side" (api.Side) over its event stream with that page's cookies, fetches row
+// faces once each as small data: URLs, drives native alerts/tray todo/rail badges, and feeds the
+// standalone Inbox/Favorites hub window (hub.go). Nothing is injected into server web pages.
 
-// sideFeed is what the app has of each Iridium's side.
-var sideFeed struct {
+// sideState is what a ui instance has of each Iridium's side.
+type sideState struct {
 	sync.Mutex
 	runs  map[string]context.CancelFunc // by address: its stream, while it should be read
 	sides map[string]sideAt
@@ -35,8 +34,6 @@ var sideFeed struct {
 	asked map[string]bool   // faces being fetched
 	// failed: when a face's fetch last failed: asked again after faceRetry, not at every side.
 	failed map[string]time.Time
-	due    bool                  // a telling gathered
-	told   map[*mygo.Page]string // what each page was given last (sideTell)
 }
 
 type sideAt struct {
@@ -44,14 +41,11 @@ type sideAt struct {
 	Up   bool // its stream is up now
 }
 
-// sideInit makes sideFeed's maps (sideFeed held).
-func sideInit() {
-	if sideFeed.runs == nil {
-		sideFeed.runs, sideFeed.sides, sideFeed.faces, sideFeed.asked = map[string]context.CancelFunc{}, map[string]sideAt{}, map[string]string{}, map[string]bool{}
-		sideFeed.failed = map[string]time.Time{}
-	}
-	if sideFeed.told == nil {
-		sideFeed.told = map[*mygo.Page]string{}
+// init makes sideState's maps (s held).
+func (s *sideState) init() {
+	if s.runs == nil {
+		s.runs, s.sides, s.faces, s.asked = map[string]context.CancelFunc{}, map[string]sideAt{}, map[string]string{}, map[string]bool{}
+		s.failed = map[string]time.Time{}
 	}
 }
 
@@ -62,43 +56,51 @@ const sideRetry = 30 * time.Second
 // this computer is not lent to (授权操作 off) as well: that switch is the computer's, not the rail's
 // (otae-c, 2026-12-07: the test instance's own favorites were gone from its page).
 func (u *ui) sideSync() {
-	c, _ := loadConfig()
+	u.mu.Lock()
+	quitting := u.quitting
+	u.mu.Unlock()
 	want := map[string]bool{}
-	for _, s := range c.Servers {
-		if s.Local || s.LoggedIn {
-			want[s.URL] = true
+	if !quitting {
+		c, _ := loadConfig()
+		for _, s := range c.Servers {
+			if s.Local || s.LoggedIn {
+				want[s.URL] = true
+			}
 		}
 	}
-	sideFeed.Lock()
-	sideInit()
-	for addr, stop := range sideFeed.runs {
+	u.side.Lock()
+	u.side.init()
+	for addr, stop := range u.side.runs {
 		if !want[addr] {
 			stop()
-			delete(sideFeed.runs, addr)
-			delete(sideFeed.sides, addr)
+			delete(u.side.runs, addr)
+			delete(u.side.sides, addr)
 		}
 	}
 	for addr := range want {
-		if sideFeed.runs[addr] == nil {
+		if u.side.runs[addr] == nil {
 			ctx, stop := context.WithCancel(context.Background())
-			sideFeed.runs[addr] = stop
+			u.side.runs[addr] = stop
 			go u.sideRun(ctx, addr)
 		}
 	}
-	sideFeed.Unlock()
-	u.sideTell()
+	u.side.Unlock()
+	if quitting {
+		return
+	}
+	u.hubRefresh()
 	u.todoTell()
 }
 
 // sideRestart opens address's stream again at once (its cookies changed: it read as another).
 func (u *ui) sideRestart(address string) {
-	sideFeed.Lock()
-	sideInit()
-	if stop := sideFeed.runs[address]; stop != nil {
+	u.side.Lock()
+	u.side.init()
+	if stop := u.side.runs[address]; stop != nil {
 		stop()
-		delete(sideFeed.runs, address)
+		delete(u.side.runs, address)
 	}
-	sideFeed.Unlock()
+	u.side.Unlock()
 	u.sideSync()
 }
 
@@ -108,16 +110,16 @@ func (u *ui) sideRun(ctx context.Context, address string) {
 	for ctx.Err() == nil {
 		began := time.Now()
 		err := u.sideStream(ctx, address)
-		sideFeed.Lock()
-		if at, ok := sideFeed.sides[address]; ok && at.Up {
+		u.side.Lock()
+		if at, ok := u.side.sides[address]; ok && at.Up {
 			at.Up = false
-			sideFeed.sides[address] = at
+			u.side.sides[address] = at
 		}
-		sideFeed.Unlock()
-		u.sideTell()
+		u.side.Unlock()
 		if ctx.Err() != nil {
 			return
 		}
+		u.hubRefresh()
 		if time.Since(began) > time.Minute {
 			wait = time.Second
 		}
@@ -131,9 +133,8 @@ func (u *ui) sideRun(ctx context.Context, address string) {
 	}
 }
 
-// pageCookies is the cookie header address's pages send it; tests change it (mygo's cookies are
-// had on the app's main thread).
-var pageCookies = func(address string) string {
+// defaultPageCookies reads the cookie header address's pages send it from mygo's cookie store.
+func defaultPageCookies(address string) string {
 	list, err := mygo.Cookies.List(mygo.CookieFilter{URL: address})
 	if err != nil {
 		return ""
@@ -143,6 +144,13 @@ var pageCookies = func(address string) string {
 		parts = append(parts, c.Name+"="+c.Value)
 	}
 	return strings.Join(parts, "; ")
+}
+
+func (u *ui) cookies(address string) string {
+	if u.pageCookies != nil {
+		return u.pageCookies(address)
+	}
+	return defaultPageCookies(address)
 }
 
 func wsOf(u string) string {
@@ -155,7 +163,7 @@ func wsOf(u string) string {
 // sideStream is one connection of address's stream: "side" watched, each told as it comes.
 func (u *ui) sideStream(ctx context.Context, address string) error {
 	h := http.Header{"Origin": {address}}
-	if ck := pageCookies(address); ck != "" {
+	if ck := u.cookies(address); ck != "" {
 		h.Set("Cookie", ck)
 	}
 	dctx, cancel := context.WithTimeout(ctx, 15*time.Second)
@@ -216,13 +224,18 @@ func (u *ui) sideStream(ctx context.Context, address string) error {
 			continue
 		}
 		appLog()("side %s: %d favs, %d needs, %d done, %d running", address, len(st.Value.Favs), len(st.Value.Needs), len(st.Value.Done), len(st.Value.Running))
-		sideFeed.Lock()
-		sideInit()
-		sideFeed.sides[address] = sideAt{Side: st.Value, Up: true}
-		sideFeed.Unlock()
+		u.side.Lock()
+		u.side.init()
+		u.side.sides[address] = sideAt{Side: st.Value, Up: true}
+		u.side.Unlock()
 		u.sideFaces(address, st.Value)
-		u.sideTell()
+		u.sideAlerts(address, st.Value)
+		u.hubRefresh()
 		u.todoTell()
+		u.railRefresh()
+		if cfg, err := loadConfig(); err == nil {
+			u.refreshTrayPanel(cfg)
+		}
 	}
 }
 
@@ -240,34 +253,34 @@ func (u *ui) sideFaces(address string, s api.Side) {
 			}
 		}
 	}
-	sideFeed.Lock()
-	sideInit()
+	u.side.Lock()
+	u.side.init()
 	var todo []string
 	for _, x := range urls {
-		if _, had := sideFeed.faces[x]; !had && !sideFeed.asked[x] && time.Since(sideFeed.failed[x]) > faceRetry {
-			sideFeed.asked[x] = true
+		if _, had := u.side.faces[x]; !had && !u.side.asked[x] && time.Since(u.side.failed[x]) > faceRetry {
+			u.side.asked[x] = true
 			todo = append(todo, x)
 		}
 	}
-	sideFeed.Unlock()
+	u.side.Unlock()
 	if len(todo) == 0 {
 		return
 	}
 	go func() {
-		ck := pageCookies(address)
+		ck := u.cookies(address)
 		for _, x := range todo {
 			data := fetchFace(x, ck)
-			sideFeed.Lock()
+			u.side.Lock()
 			if data != "" {
-				sideFeed.faces[x] = data
-				delete(sideFeed.failed, x)
+				u.side.faces[x] = data
+				delete(u.side.failed, x)
 			} else {
-				sideFeed.failed[x] = time.Now() // a timeout, a server down: not blank for good
+				u.side.failed[x] = time.Now() // a timeout, a server down: not blank for good
 			}
-			delete(sideFeed.asked, x)
-			sideFeed.Unlock()
+			delete(u.side.asked, x)
+			u.side.Unlock()
 		}
-		u.sideTell()
+		u.hubRefresh()
 	}()
 }
 
@@ -308,73 +321,7 @@ func fetchFace(raw, cookie string) string {
 	return "data:" + mime + ";base64," + base64.StdEncoding.EncodeToString(img)
 }
 
-// sideFresh: p takes the sides again at the next sideTell, the same or not (shown again: what it
-// was told while hidden it may not have taken).
-func (u *ui) sideFresh(p *mygo.Page) {
-	sideFeed.Lock()
-	sideInit()
-	delete(sideFeed.told, p)
-	sideFeed.Unlock()
-}
-
-// sideTell gives every page the sides as they are now, a moment later (several at once, once).
-func (u *ui) sideTell() {
-	sideFeed.Lock()
-	if sideFeed.due {
-		sideFeed.Unlock()
-		return
-	}
-	sideFeed.due = true
-	sideFeed.Unlock()
-	time.AfterFunc(150*time.Millisecond, func() {
-		sideFeed.Lock()
-		sideFeed.due = false
-		sideFeed.Unlock()
-		c, _ := loadConfig()
-		u.mu.Lock()
-		type to struct {
-			p      *mygo.Page
-			server string
-		}
-		var all []to
-		for _, p := range u.panes {
-			if p.view.Load() != nil {
-				all = append(all, to{p.page(), u.shows[p.name]})
-			}
-		}
-		u.mu.Unlock()
-		payload := sidePayload(c, u.railOrder(c))
-		sideFeed.Lock()
-		sideInit()
-		for p := range sideFeed.told {
-			if !slices.ContainsFunc(all, func(t to) bool { return t.p == p }) {
-				delete(sideFeed.told, p) // closed
-			}
-		}
-		sideFeed.Unlock()
-		for _, t := range all {
-			if t.server == "" {
-				continue
-			}
-			msg := map[string]any{"side": map[string]any{"self": t.server, "servers": payload}}
-			// The same as it was given last: not again (every page drew its sidebar again as one
-			// was switched to, the one coming in too: otae-c #558).
-			b, _ := json.Marshal(msg)
-			sideFeed.Lock()
-			sideInit()
-			same := sideFeed.told[t.p] == string(b)
-			if !same {
-				sideFeed.told[t.p] = string(b)
-			}
-			sideFeed.Unlock()
-			if !same {
-				reply(t.p, msg)
-			}
-		}
-	})
-}
-
-// sideServer is an Iridium's side as a page is given it.
+// sideServer is an Iridium's side as the standalone hub window reads it.
 type sideServer struct {
 	URL   string    `json:"url"`
 	Title string    `json:"title"`
@@ -386,9 +333,9 @@ type sideServer struct {
 }
 
 // sidePayload is every Iridium's side in order, the faces in it as data: URLs.
-func sidePayload(c Config, order []string) []sideServer {
-	sideFeed.Lock()
-	defer sideFeed.Unlock()
+func (u *ui) sidePayload(c Config, order []string) []sideServer {
+	u.side.Lock()
+	defer u.side.Unlock()
 	var out []sideServer
 	for _, addr := range order {
 		s := c.server(addr)
@@ -400,11 +347,11 @@ func sidePayload(c Config, order []string) []sideServer {
 			title = say("此电脑")
 		}
 		x := sideServer{URL: addr, Title: title, Face: s.Face, Local: s.Local, Out: !s.Local && !s.LoggedIn}
-		if at, ok := sideFeed.sides[addr]; ok {
+		if at, ok := u.side.sides[addr]; ok {
 			x.Up = at.Up
 			side := at.Side
 			for _, rows := range []*[]api.SideRow{&side.Needs, &side.Done, &side.Running, &side.Favs} {
-				*rows = withFaces(addr, *rows)
+				*rows = u.side.withFaces(addr, *rows)
 			}
 			x.Side = &side
 		}
@@ -413,18 +360,18 @@ func sidePayload(c Config, order []string) []sideServer {
 	return out
 }
 
-// withFaces is rows with their faces as data: URLs (sideFeed held); one not had yet: none.
-func withFaces(addr string, rows []api.SideRow) []api.SideRow {
+// withFaces is rows with their faces as data: URLs (s held); one not had yet: none.
+func (s *sideState) withFaces(addr string, rows []api.SideRow) []api.SideRow {
 	out := make([]api.SideRow, len(rows))
 	for i, r := range rows {
 		if r.Face != "" {
-			r.Face = sideFeed.faces[addr+r.Face]
+			r.Face = s.faces[addr+r.Face]
 		}
 		if len(r.Faces) > 0 {
 			fs := make([]string, len(r.Faces))
 			for j, f := range r.Faces {
 				if f != "" {
-					fs[j] = sideFeed.faces[addr+f]
+					fs[j] = s.faces[addr+f]
 				}
 			}
 			r.Faces = fs
@@ -432,66 +379,6 @@ func withFaces(addr string, rows []api.SideRow) []api.SideRow {
 		out[i] = r
 	}
 	return out
-}
-
-// sideAsk is what a page asks of a row of another Iridium (ir:side): {op, server, id, ids}. open:
-// that Iridium shown, at the row (in its page, not loaded again, when it is open); away: in its
-// window of its own; drop: off its favorites; order: its favorites in this order (ids, those
-// shown; the rest kept where they are).
-func (u *ui) sideAsk(raw string) {
-	var a struct {
-		Op, Server, ID, View string
-		IDs                  []string
-		Press                bool
-	}
-	if json.Unmarshal([]byte(raw), &a) != nil || a.Server == "" {
-		return
-	}
-	c, _ := loadConfig()
-	if c.server(a.Server) == nil {
-		return
-	}
-	switch a.Op {
-	case "open":
-		if a.ID != "" {
-			go u.openRow(a.Server, a.ID, a.View)
-		}
-	case "ahead", "behind":
-		// A row of it rested on or pressed in another's page: its chat fetched ahead in its own,
-		// in the main window, loaded (web/src/side.ts crossAhead).
-		u.mu.Lock()
-		var p *mygo.Page
-		if m := u.main; m != nil && m.panes[a.Server] != nil && !m.panes[a.Server].loading.Load() && m.panes[a.Server].view.Load() != nil {
-			p = m.panes[a.Server].page()
-		}
-		u.mu.Unlock()
-		if p == nil || u.awayWindow(a.Server) != nil {
-			return
-		}
-		if a.Op == "behind" {
-			reply(p, map[string]any{"behind": true})
-		} else if a.ID != "" {
-			reply(p, map[string]any{"ahead": a.ID, "press": a.Press})
-		}
-	case "show":
-		go u.showServer(a.Server, "")
-	case "away":
-		if a.ID != "" {
-			go u.openAwayAt(a.Server, chatLink(a.Server, a.ID))
-		}
-	case "drop":
-		go u.favEdit(a.Server, func(have []string) []string {
-			out := []string{}
-			for _, id := range have {
-				if id != a.ID {
-					out = append(out, id)
-				}
-			}
-			return out
-		})
-	case "order":
-		go u.favEdit(a.Server, func(have []string) []string { return favReorder(have, a.IDs) })
-	}
 }
 
 // favReorder is have with the ones of ids among them put in ids' order, in the places those held.
@@ -520,7 +407,9 @@ func favReorder(have, ids []string) []string {
 
 // openRow shows address at row id: its page in the main window, if it has one, told to go there
 // and to show view (the sidebar's 收件箱 or 收藏, where it was pressed); else opened there.
-func (u *ui) openRow(address, id, view string) {
+func (u *ui) openRow(address, id, view string) { u.openRowAt(address, id, view, 0) }
+
+func (u *ui) openRowAt(address, id, view string, seq int64) {
 	away := u.awayWindow(address) != nil
 	u.mu.Lock()
 	var p *mygo.Page
@@ -529,16 +418,24 @@ func (u *ui) openRow(address, id, view string) {
 	}
 	u.mu.Unlock()
 	if p == nil {
-		u.showServer(address, chatLink(address, id))
+		link := chatLink(address, id)
+		if seq > 0 {
+			link += fmt.Sprintf("?at=%d", seq)
+		}
+		u.showServer(address, link)
 		return
 	}
-	u.showServerThen(address, "", func(p *mygo.Page) { reply(p, map[string]any{"goto": id, "view": view}) })
+	msg := map[string]any{"goto": id, "view": view}
+	if seq > 0 {
+		msg["seq"] = seq
+	}
+	u.showServerThen(address, "", func(p *mygo.Page) { reply(p, msg) })
 }
 
 // favEdit changes the caller's favorites at address (its page's cookies): what it has, then
 // what edit makes of it.
 func (u *ui) favEdit(address string, edit func([]string) []string) {
-	ck := pageCookies(address)
+	ck := u.cookies(address)
 	call := func(method string, body any, out any) error {
 		var r io.Reader
 		if body != nil {
@@ -574,13 +471,43 @@ func (u *ui) favEdit(address string, edit func([]string) []string) {
 	}
 }
 
-// oldFavAsk is ir:fav of a page from before side.go (favorites told through the pages): open is
-// as a row pressed now (openRow), away and drop as before.
-func (u *ui) oldFavAsk(raw string) {
-	var a struct{ Op, Server, ID string }
-	if json.Unmarshal([]byte(raw), &a) != nil {
+// markChannelRead marks channel id on address read to its end using that server's cookies.
+func (u *ui) markChannelRead(address, id string) {
+	ck := u.cookies(address)
+	body, _ := json.Marshal(api.Read{Seq: 1 << 40})
+	req, err := http.NewRequest(http.MethodPost, address+"/v1/internal/channels/"+url.PathEscape(id)+"/read", strings.NewReader(string(body)))
+	if err != nil {
 		return
 	}
-	b, _ := json.Marshal(map[string]string{"op": a.Op, "server": a.Server, "id": a.ID})
-	u.sideAsk(string(b))
+	req.Header.Set("Origin", address)
+	req.Header.Set("Content-Type", "application/json")
+	if ck != "" {
+		req.Header.Set("Cookie", ck)
+	}
+	res, err := faceClient.Do(req)
+	if err != nil {
+		appLog()("side %s read %s: %v", address, id, err)
+		return
+	}
+	res.Body.Close()
+}
+
+// markChannelDone clears channel id's need-user mark on address using that server's cookies.
+func (u *ui) markChannelDone(address, id string) {
+	ck := u.cookies(address)
+	req, err := http.NewRequest(http.MethodPatch, address+"/v1/internal/channels/"+url.PathEscape(id), strings.NewReader(`{"need":""}`))
+	if err != nil {
+		return
+	}
+	req.Header.Set("Origin", address)
+	req.Header.Set("Content-Type", "application/json")
+	if ck != "" {
+		req.Header.Set("Cookie", ck)
+	}
+	res, err := faceClient.Do(req)
+	if err != nil {
+		appLog()("side %s done %s: %v", address, id, err)
+		return
+	}
+	res.Body.Close()
 }

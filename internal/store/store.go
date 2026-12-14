@@ -612,13 +612,49 @@ var schema = []string{
 	// 84: who an agent's tool approvals go to (docs/channels.md "审批转发"): JSON list of full
 	// member IDs (people and other agents of the channel), '' default (turn origin / people).
 	`ALTER TABLE channel_members ADD COLUMN approvers TEXT NOT NULL DEFAULT '';`,
+	// 85: per-machine grants and explicit channel membership.
+	accessSchema,
+	// 86: groups need no folder. Rebuild the referencing table before dropping
+	// its old parent, whose ON DELETE CASCADE would remove the assignments.
+	`ALTER TABLE workspaces RENAME TO workspaces85;
+    CREATE TABLE workspaces (
+        id INTEGER PRIMARY KEY, name TEXT NOT NULL, path TEXT NOT NULL DEFAULT '',
+        sort INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL, creator TEXT,
+        hidden INTEGER NOT NULL DEFAULT 0, flat INTEGER NOT NULL DEFAULT 0
+    );
+    INSERT INTO workspaces SELECT id, name, path, sort, created_at, creator, hidden, flat FROM workspaces85;
+    CREATE UNIQUE INDEX workspace_folder ON workspaces(path) WHERE path <> '';
+    ALTER TABLE assignments RENAME TO assignments85;
+    CREATE TABLE assignments (
+        session TEXT PRIMARY KEY, workspace INTEGER REFERENCES workspaces(id) ON DELETE CASCADE,
+        manual INTEGER NOT NULL DEFAULT 0, at INTEGER NOT NULL
+    );
+    INSERT INTO assignments SELECT session, workspace, manual, at FROM assignments85;
+    DROP TABLE assignments85;
+    DROP TABLE workspaces85;`,
+	// 87: one-line "needs you" note set on a channel when an agent stops before a request is finished;
+	// cleared when a person replies or marks it done.
+	`ALTER TABLE channels ADD COLUMN need TEXT NOT NULL DEFAULT '';`,
+	// 88: scoped need-user recipients (JSON []string of member IDs) and channel seq at last mark.
+	`ALTER TABLE channels ADD COLUMN need_for TEXT NOT NULL DEFAULT '';
+    ALTER TABLE channels ADD COLUMN need_seq INTEGER NOT NULL DEFAULT 0;`,
+	// 89: colour tag stored directly on a group so unbound and newly created groups keep their colour.
+	`ALTER TABLE workspaces ADD COLUMN color TEXT NOT NULL DEFAULT '';`,
+	// 90: scoped name pool for automatic agent naming (universal, agent-specific, or model-specific).
+	`CREATE TABLE name_pool (
+        name TEXT PRIMARY KEY COLLATE NOCASE,
+        scopes TEXT NOT NULL DEFAULT '[]',
+        created_at INTEGER NOT NULL DEFAULT 0,
+        used_ever INTEGER NOT NULL DEFAULT 0
+    );`,
 }
 
 // steps run in Go after the migration of their version, in the same transaction.
-var steps = map[int]func(*sql.Tx) error{35: indexChannelMessages, 37: nicksOfSessions, 60: copiesSaidElsewhere, 64: eventsOfNow, 65: callsOfMeta, 69: ledgersOfBefore, 73: onTrimmed}
+var steps = map[int]func(*sql.Tx) error{35: indexChannelMessages, 37: nicksOfSessions, 60: copiesSaidElsewhere, 64: eventsOfNow, 65: callsOfMeta, 69: ledgersOfBefore, 73: onTrimmed, 90: seedNamePool}
 
 type Store struct {
-	db *sql.DB
+	access accessLists
+	db     *sql.DB
 	// node is this Iridium's node ID, read as it opens (Node).
 	node string
 	// path is the database's file (MoveOwn copies it beside itself).
@@ -653,7 +689,8 @@ func Open(path string) (*Store, error) {
 		return nil, err
 	}
 	db.SetMaxOpenConns(maxConns)
-	db.SetMaxIdleConns(maxConns)
+	db.SetMaxIdleConns(min(4, maxConns))
+	db.SetConnMaxIdleTime(5 * time.Minute)
 	if err := backup(db, path); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("store %s: a copy before the upgrade: %w", path, err)
@@ -910,7 +947,8 @@ type Workspace struct {
 	Name string `json:"name"`
 	Path string `json:"path"`
 	// Flat: split (SplitWorkspace): it holds only the sessions right in its folder.
-	Flat bool `json:"flat,omitempty"`
+	Flat  bool   `json:"flat,omitempty"`
+	Color string `json:"color,omitempty"`
 }
 
 func (s *Store) AddWorkspace(name, path string) (int64, error) {
@@ -922,7 +960,7 @@ func (s *Store) AddWorkspace(name, path string) (int64, error) {
 }
 
 func (s *Store) Workspaces() ([]Workspace, error) {
-	rows, err := s.db.Query(`SELECT id, name, path, flat FROM workspaces ORDER BY sort, id`)
+	rows, err := s.db.Query(`SELECT id, name, path, flat, color FROM workspaces ORDER BY sort, id`)
 	if err != nil {
 		return nil, err
 	}
@@ -930,7 +968,7 @@ func (s *Store) Workspaces() ([]Workspace, error) {
 	var out []Workspace
 	for rows.Next() {
 		var w Workspace
-		if err := rows.Scan(&w.ID, &w.Name, &w.Path, &w.Flat); err != nil {
+		if err := rows.Scan(&w.ID, &w.Name, &w.Path, &w.Flat, &w.Color); err != nil {
 			return nil, err
 		}
 		out = append(out, w)

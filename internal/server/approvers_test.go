@@ -383,7 +383,7 @@ func TestApproversLocalSocketOwnTurn(t *testing.T) {
 				l.s.turns.mu.Unlock()
 				l.s.keepOrigin(originKey(sid), nil)
 				if tc == "driven-no-login" {
-					if err := l.s.st.Keep(session.DrivenKey+sid, tok.App.ID+"/far-"+sid); err != nil {
+					if err := l.s.st.Keep(heldKey(sid, tok.App.ID), session.HeldPeer); err != nil {
 						t.Fatalf("keep driven: %v", err)
 					}
 				} else {

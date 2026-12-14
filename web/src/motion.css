@@ -24,9 +24,9 @@
      send       the sent message pushes the chat up and fades in (motion.ts pushIn)
      snap       a slider's knob and fill glide to the stop it snapped to (chat/effort.tsx); the
                 liquid in the fill flows on (chat/liquid.ts)
-     turn       chat to chat on a computer: the main pane swaps in a blink, the new one drifting in
-                from the way you went (motion.ts pageTurn, a view transition of .g-turn;
-                html[data-turn] = next | prev). No page flip (the user, 2026-11-06).
+     turn       chat to chat on a computer: the persistent glass top bar stays live while the
+                incoming conversation log glides subtly in from the way you went (motion.ts
+                pageTurn, WAAPI on .g-turn [role="log"]). No page flip (the user, 2026-11-06).
 */
 
 :root {
@@ -52,12 +52,9 @@
   --pop-from: scale(0.96) translateY(3px);
   --slide-x: 20px;
 
-  /* turn: how far the chats drift as they swap, down the sidebar or up */
-  --turn-dur: 160ms; /* the next coming in */
-  --turn-out-dur: 100ms; /* the one before going, as the next comes */
-  --turn-gap: 0ms; /* both at once: the whole swap is --turn-dur */
-  --turn-in: 6px;
-  --turn-out: 4px;
+  /* turn: how far and how fast the incoming chat log glides as sessions swap */
+  --turn-dur: 110ms;
+  --turn-in: 5px;
 }
 
 /* --- unfold / fold: every popup, Base UI's (data-ending-style) and the page's own (ui.tsx
@@ -221,7 +218,7 @@
 .g-reveal {
   display: grid;
   grid-template-rows: 0fr;
-  transition: grid-template-rows var(--move) var(--ease-out);
+  transition: grid-template-rows var(--reveal-dur, var(--move)) var(--ease-out);
 }
 .g-reveal[data-open] {
   grid-template-rows: 1fr;
@@ -236,7 +233,7 @@
 .g-reveal > * {
   min-height: 0;
   --reveal-cut: 18px;
-  transition: --reveal-cut var(--move) var(--ease-out);
+  transition: --reveal-cut var(--reveal-dur, var(--move)) var(--ease-out);
 }
 /* The mask only while shut or opening: one left on what is open has every open list a layer of
    its own, painted again for each change in it (WebKit). */
@@ -245,7 +242,7 @@
 }
 .g-reveal[data-open] > * {
   --reveal-cut: 0px;
-  animation: g-reveal-cut var(--move) linear;
+  animation: g-reveal-cut var(--reveal-dur, var(--move)) linear;
 }
 @keyframes g-reveal-cut {
   from,
@@ -449,161 +446,9 @@
   }
 }
 
-/* --- turn: html[data-turn=next] the chat goes up and out, then the next comes up into its place;
-   prev, the other way. One after the other, never both at once: two pages half seen over each
-   other read as a blur of doubled words (the user, 2026-11-06). Nor a blank pane between: the one
-   before is mostly gone at once (eased out), the next begins as it is nearly gone (--turn-gap).
-   The top bar and the composer stay put, their words changed at once (.g-turn-stay: .vt-bar,
-   .vt-stack); the rest of the window changes at once too. --- */
-/* Named only while a turn runs: a named element is a backdrop root, and the glass in it (the
-   composer, the bar) would frost nothing behind it, looking see-through (the user, 2026-11-06). */
-html[data-turn] .g-turn {
-  view-transition-name: page;
-}
-html[data-turn] .vt-bar {
-  view-transition-name: chat-bar;
-}
-html[data-turn] .vt-stack {
-  view-transition-name: chat-stack;
-}
-::view-transition {
-  pointer-events: none; /* clicks go on to the page itself */
-}
-/* The root's own group too: the browser's 250ms of nothing to see (its old snapshot is not
-   shown) held the turn on, the page not its own, for twice as long as the swap. */
-::view-transition-group(root),
-::view-transition-old(root),
-::view-transition-new(root) {
-  animation: none;
-}
-::view-transition-group(page) {
-  animation-duration: var(--turn-dur);
-  overflow: clip;
-}
-::view-transition-old(page),
-::view-transition-new(page) {
-  mix-blend-mode: normal;
-}
-html[data-turn]::view-transition-old(page) {
-  animation: turn-out var(--turn-out-dur) var(--ease-out) both;
-}
-html[data-turn]::view-transition-new(page) {
-  animation: turn-in var(--turn-dur) var(--ease-out) var(--turn-gap) both;
-}
-/* On the snapshots themselves, not on html: a custom property set there is inherited, and every
-   element of the page was styled again as a turn began and as it ended. */
-html[data-turn="next"]::view-transition-old(page),
-html[data-turn="next"]::view-transition-new(page) {
-  --turn-from: var(--turn-in);
-  --turn-to: calc(var(--turn-out) * -1);
-}
-html[data-turn="prev"]::view-transition-old(page),
-html[data-turn="prev"]::view-transition-new(page) {
-  --turn-from: calc(var(--turn-in) * -1);
-  --turn-to: var(--turn-out);
-}
-@keyframes turn-out {
-  to {
-    opacity: 0;
-    transform: translateY(var(--turn-to));
-  }
-}
-@keyframes turn-in {
-  from {
-    opacity: 0;
-    transform: translateY(var(--turn-from));
-  }
-}
-/* What stays: the new one at once, the old one not at all, no move. A snapshot has no backdrop
-   to blur, so the glass is solid while the turn runs; it is frosted again as it ends. */
-::view-transition-group(chat-bar),
-::view-transition-group(chat-stack) {
-  animation: none;
-}
-::view-transition-old(chat-bar),
-::view-transition-old(chat-stack) {
-  animation: none;
-  opacity: 0;
-}
-::view-transition-new(chat-bar),
-::view-transition-new(chat-stack) {
-  animation: none;
-}
-/* The top bar's glass frosted from the turn's first frame (otae, 2026-11-30: solid for the turn,
-   its blur a beat after the next chat): its snapshot is its tint and words, its group blurs the
-   snapshots under it, as the glass does the page. */
-::view-transition-group(chat-bar) {
-  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(1.6);
-  backdrop-filter: blur(var(--glass-blur)) saturate(1.6);
-}
-@media (prefers-reduced-transparency: no-preference) {
-  @supports not (-moz-appearance: none) {
-    html[data-turn] .g-turn-stay.glass.vt-bar {
-      background: var(--glass);
-    }
-  }
-}
-html[data-turn] .g-turn-stay.glass,
-html[data-turn] .g-turn-stay .glass {
-  background: var(--glass-solid);
-  /* solid, its blur is not seen: not worked out each frame of the turn (its layer kept) */
-  -webkit-backdrop-filter: none;
-  backdrop-filter: none;
-  isolation: isolate;
-}
-html[data-turn] .g-turn-stay.glass.thick,
-html[data-turn] .g-turn-stay .glass.thick {
-  background: var(--glass-thick-solid);
-}
-/* The composer's own glass frosted from the turn's first frame (otae, 2026-11-30: solid for the
-   turn, its blur came a beat after the next chat): named alone, its snapshot is its tint and words,
-   and its group, rounded as it is, blurs the snapshots under it, as the glass does the page. */
-html[data-turn] .vt-stack .vt-shell {
-  view-transition-name: chat-shell;
-}
-::view-transition-group(chat-shell) {
-  animation: none;
-  border-radius: 20px;
-  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(1.6);
-  backdrop-filter: blur(var(--glass-blur)) saturate(1.6);
-}
-::view-transition-old(chat-shell) {
-  animation: none;
-  opacity: 0;
-}
-::view-transition-new(chat-shell) {
-  animation: none;
-}
-@media (prefers-reduced-transparency: no-preference) {
-  @supports not (-moz-appearance: none) {
-    html[data-turn] .g-turn-stay .glass.vt-shell {
-      background: var(--glass);
-    }
-  }
-}
-/* The rest of the window, the root's snapshots: the new one alone, as it is. Old and new laid on
-   each other blend by adding light, and what did not change (the sidebar) went a shade lighter
-   for a blink (the user, 2026-11-06). */
-::view-transition-old(root) {
-  display: none;
-}
-::view-transition-new(root) {
-  mix-blend-mode: normal;
-}
-/* What floats over the chat (the phone's sheet) is its own snapshot during a turn,
-   drawn over the page's and left still: else the page's snapshot, the whole window wide, covers it
-   for the turn. */
-html[data-turn] .vt-drawer {
-  view-transition-name: drawer;
-}
-::view-transition-group(drawer),
-::view-transition-new(drawer) {
-  animation: none;
-  mix-blend-mode: normal;
-}
-::view-transition-old(drawer) {
-  display: none;
-}
+/* --- turn: handled in motion.ts pageTurn via WAAPI directly on .g-turn [role="log"] so the
+   persistent frosted top bar and composer keep their live GPU backdrop-filter continuously across
+   every frame without View Transition snapshots or full-document style recalculations. --- */
 
 /* --- stagger: children of an opening popup rise in turn (set --i on each), from their first style
    (@starting-style), a transition like the popup's own. A key's own press (g-press) goes with it. --- */

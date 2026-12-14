@@ -80,9 +80,10 @@ func (o *Options) newer(ctx context.Context, ex *executor.Executor, r wire.Hello
 // idleEvery: how often one fetched looks whether what runs here has ended (a var for tests).
 var idleEvery = 30 * time.Second
 
-// restartWhen restarts into v, fetched and in place (restart): at once while nothing runs here
-// (busy: the agents and command lines it started, which a restart ends, their pipes with it);
-// else the person here asked whether to end them now, and in any case once the last has ended.
+// restartWhen restarts into v, fetched and in place (restart): at once while nothing is at work
+// here (busy: the command lines and agents it started that a restart would cut short, their pipes
+// going with it; an agent its Iridium says idles between turns is not, executor.Busy); else the
+// person here asked whether to end them now, and in any case once the last is done.
 // One with no one to ask waited for a yes none could give: one started with no terminal (curl … |
 // sh from a service) stayed at v0.2.41 two weeks, holding back output its newer self would have
 // pushed (QGI, 2026-12-01).
@@ -95,12 +96,12 @@ func (o *Options) restartWhen(ctx context.Context, busy func() int, v string, re
 	}
 	if ask := o.ask(); ask != nil {
 		go func() {
-			if ask(ctx, fmt.Sprintf("%s 已下载，现在重启（结束这里正在运行的 %d 个进程）", name, busy())) {
+			if ask(ctx, fmt.Sprintf("%s 已下载，现在重启（结束这里工作中的 %d 个进程）", name, busy())) {
 				restart()
 			}
 		}()
 	}
-	o.say("%s 已下载，等待 %d 个进程结束", name, n)
+	o.say("%s 已下载，等待 %d 个工作中的进程结束", name, n)
 	t := time.NewTicker(idleEvery)
 	defer t.Stop()
 	for {

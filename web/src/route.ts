@@ -3,11 +3,10 @@
 // "#/settings/<row>" the settings at a row. One main pane either way, the chat; the settings and the
 // usage are windows over it, the chat under them the one open before.
 import { useSyncExternalStore } from "react";
-import { openRoles } from "./rolesopen";
 
 /** The settings' pages a row pushes (kumo, 2026-12-07: one column, the settings and 管理 in one
  *  window); "ir" (公网访问, the update) is the column itself, at its Iridium group. */
-export const SETTINGS_TABS = ["me", "cache", "ir", "requests", "computers", "agents", "roles", "secrets", "links", "apps", "members"] as const;
+export const SETTINGS_TABS = ["me", "looks", "cache", "app", "ir", "requests", "machines", "computers", "agents", "managed", "roles", "names", "secrets", "links", "apps", "members"] as const;
 export type SettingsTab = (typeof SETTINGS_TABS)[number];
 /** The old parts' names (管理's, the settings' pages'), still in links and bookmarks: accounts, 管理
  *  itself, is the column. */
@@ -144,9 +143,8 @@ export const over = (r: Route) => r.name === "settings" || r.name === "usage";
 export const needTab = (kind: string): SettingsTab => (kind.startsWith("secret_") ? "secrets" : "requests");
 
 /** The settings, pushed to a row's page (none: the column): a window over the page; going from one
- *  page to another is no step of its own. The roles: a page of their own (rolesopen.ts). */
+ *  page to another is no step of its own. */
 export function openSettings(tab?: SettingsTab) {
-  if (tab === "roles") return openRoles();
   const r: Route = tab ? { name: "settings", tab } : { name: "settings" };
   if (current.name === "settings") return void (current.tab !== tab && go(r, true));
   go(r, over(current));

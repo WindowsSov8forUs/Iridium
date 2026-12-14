@@ -15,7 +15,7 @@ import { grouped, ordered } from "../src/chat/channel/rows";
 
 // This Iridium "home": its people "home/<login>".
 const APPS: App[] = [{ id: "home", name: "ir_web", online: true, usedToday: 0, web: true }];
-const ME = { id: "home/o1", name: "kumo", app: "home", node: "home", login: "o1", local: true, public: false, usedToday: 0 };
+const ME = { id: "home/o1", name: "kumo", app: "home", node: "home", login: "o1", local: true, public: false, admin: true, bash: true, usedToday: 0 };
 
 let client: QueryClient;
 let fetched: typeof fetch;

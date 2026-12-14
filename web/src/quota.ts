@@ -2,24 +2,33 @@
 // name in the page's language.
 import { useSyncExternalStore } from "react";
 import { useQuery } from "./api/query";
+import { sessionQuotaQ } from "./chats";
 import { api, queryClient } from "./api/client";
 import type { Agent, AgentInfo, AgentQuota, Quota, QuotaWindow } from "./api/types.gen";
-import { useAgents, useManages } from "./data";
+import { useAgents, useHostAccess } from "./data";
 import { t } from "./i18n";
 import { agentName, AGENTS } from "./ui";
 
 /** Each agent's account (GET /v1/internal/quota), asked again each minute while shown, not carried
  *  (kumo, 2026-11-24); one that fails keeps the last, and its read time says how old. */
 export const quotaQ = { queryKey: ["quota"], queryFn: api.quota, staleTime: 30_000, refetchInterval: 60_000 } as const;
-/** The accounts' quota: a non-guest's (docs/api.md "身份"); a guest is shown none. */
-export const useQuota = () => {
-  const full = useManages();
-  const q = useQuery({ ...quotaQ, enabled: full }).data;
+const quotaAt = (session?: string) => (session ? sessionQuotaQ(session) : quotaQ);
+
+/** Read a session's account independently of this node's accounts.
+ *  Keep both behind the same permission check, including cached data. */
+export const useQuota = (session?: string): Quota | undefined => {
+  const full = useHostAccess();
+  const q = useQuery<AgentQuota | Quota | null, Error, Quota>({
+    ...(quotaAt(session) as { queryKey: readonly string[]; queryFn: () => Promise<AgentQuota | Quota | null>; select?: (q: AgentQuota | Quota | null) => Quota; staleTime: number }),
+    enabled: full,
+    refetchInterval: quotaQ.refetchInterval,
+  }).data;
   return full ? q : undefined;
 };
 
-/** Each agent's last read asked for: when, and whether its answer is out. */
-const reads = new Map<Agent, { at: number; out: boolean; slow: boolean }>();
+/** A session's read is independent of this node's and of other nodes'. */
+const readKey = (agent: Agent, session?: string) => (session ? "session:" + session : agent);
+const reads = new Map<string, { at: number; out: boolean; slow: boolean }>();
 const readSubs = new Set<() => void>();
 const told = () => readSubs.forEach((f) => f());
 /** A read asked for again within this is not asked: the server's own limit too (docs/api.md). */
@@ -27,23 +36,24 @@ export const REFRESH_EVERY = 60_000;
 /** Out longer than this, a read says so (a quick one shows nothing). */
 const SLOW = 400;
 
-/** agent's quota read now (POST internal/quota/refresh, kumo, 2026-12-04: the bars were as old
- *  as its last process), its answer the ["quota"] query's: as its bars are pointed at, pressed or
- *  opened. One out at a time an agent, none again within a minute of the last; a failed one
- *  leaves the last read as it was. */
-export function refreshQuota(agent: Agent, now = Date.now()) {
-  const p = reads.get(agent);
-  if (p && (p.out || now - p.at < REFRESH_EVERY)) return;
+/** Pointing at, pressing and opening the bars share one refresh for the
+ *  selected account. Keep the last read on failure. */
+export function refreshQuota(agent: Agent, session?: string, client = queryClient) {
+  const key = readKey(agent, session);
+  const now = Date.now();
+  for (const [k, r] of reads) if (!r.out && now - r.at >= REFRESH_EVERY) reads.delete(k);
+  if (reads.has(key)) return;
   const at = { at: now, out: true, slow: false };
-  reads.set(agent, at);
+  reads.set(key, at);
   told();
   const slow = setTimeout(() => at.out && ((at.slow = true), told()), SLOW);
-  void api
-    .quotaRefresh(agent)
+  const { queryKey } = quotaAt(session);
+  const request = session ? api.sessionQuota(session, true) : api.quotaRefresh(agent);
+  void request
     .then(async (q) => {
-      // One asked before this answer was made would come after it with less.
-      await queryClient.cancelQueries({ queryKey: quotaQ.queryKey });
-      queryClient.setQueryData<Quota>(quotaQ.queryKey, q);
+      // Supersede only a read of the same account, never all session queries.
+      await client.cancelQueries({ queryKey, exact: true });
+      client.setQueryData(queryKey, q);
     })
     .catch(() => {})
     .finally(() => {
@@ -55,10 +65,10 @@ export function refreshQuota(agent: Agent, now = Date.now()) {
 
 /** Whether agent's quota is being read for a while now (refreshQuota): its read time says 读取中
  *  meanwhile. */
-export function useReading(agent: Agent): boolean {
+export function useReading(agent: Agent, session?: string): boolean {
   return useSyncExternalStore(
     (f) => (readSubs.add(f), () => readSubs.delete(f)),
-    () => !!reads.get(agent)?.slow,
+    () => !!reads.get(readKey(agent, session))?.slow,
   );
 }
 
@@ -73,7 +83,7 @@ export function quotaAgents(has: readonly { agent: string }[], infos: readonly A
 /** Iridium's quota read again (refreshQuota, each agent of quotaAgents): the usage window opened
  *  on everyone's here (usage.tsx). A guest's: nothing. */
 export function useRefreshQuota(has: readonly { agent: string }[] | undefined) {
-  const full = useManages();
+  const full = useHostAccess();
   const infos = useAgents().data ?? undefined;
   const q = useQuota();
   return () => full && quotaAgents(has ?? [], infos, q).forEach((a) => refreshQuota(a));
@@ -82,12 +92,22 @@ export function useRefreshQuota(has: readonly { agent: string }[] | undefined) {
 /** Forgets what was asked (tests). */
 export const forgetRefreshes = () => reads.clear();
 
+/** A cached response can cross a reset while the next read is pending. Apply
+ *  the same reset as SettleQuota without changing the query cache. */
+export function currentWindows(q: AgentQuota, now = Date.now()): QuotaWindow[] {
+  const windows = q.windows ?? [];
+  if (!windows.some((w) => w.resetsAt && w.resetsAt <= now)) return windows;
+  return windows.flatMap((w) => {
+    if (!w.resetsAt || w.resetsAt > now) return [w];
+    return q.planType || q.plan ? [{ ...w, percent: 0 }] : [];
+  });
+}
+
 /** The accounts read with something to show, in the agents' order (AGENTS), the newest read of
  *  one agent's accounts first. */
 export const quotaRead = (q: Quota | undefined): AgentQuota[] =>
   (q?.agents ?? [])
-    // One with a balance alone (dsh) has no windows at all: none, not null.
-    .map((a) => (a.windows ? a : { ...a, windows: [] }))
+    .map((a) => ({ ...a, windows: currentWindows(a) }))
     .filter((a) => a.windows.length > 0 || (a.balance?.length ?? 0) > 0)
     .sort((a, b) => AGENTS.indexOf(a.agent) - AGENTS.indexOf(b.agent) || b.at - a.at);
 

@@ -141,3 +141,60 @@ test("Never-loaded Face keeps <Logo> steady and hides retrying <img> until load"
   expect(retry!.className).toContain("opacity-0");
   expect(host.querySelector("svg")).not.toBeNull();
 });
+
+test("role avatar decoded on card draws synchronously on frame 0 without flashing <Logo> when joined session mounts at different URL and size", async () => {
+  const { Avatar } = await import("../src/ui");
+  const { msgOf } = await import("../src/chat/channel/lib");
+  const { knowMe } = await import("../src/api/client");
+  knowMe({ id: "home/o1", app: "home", login: "o1" });
+
+  // Local agent message carries its user.avatar version URL so AgentFace has ?v=<hash> even before list/faces settle.
+  const msg = msgOf({
+    id: "5",
+    content: "大家好，我是 Mr_Jun",
+    user: { id: "home/agent:s-mrjun", name: "Claude", avatar: "/v1/internal/channels/s-mrjun/avatar?v=67e39ebd3361" },
+    member: { nick: "Mr_Jun" },
+  });
+  expect(msg?.author).toMatchObject({ kind: "agent", session: "s-mrjun", avatar: "/v1/internal/channels/s-mrjun/avatar?v=67e39ebd3361" });
+
+  vi.stubGlobal("createImageBitmap", async (_img: HTMLImageElement, _sx: number, _sy: number, _sw: number, _sh: number, opts?: { resizeWidth?: number; resizeHeight?: number }) => ({
+    width: opts?.resizeWidth ?? 56,
+    height: opts?.resizeHeight ?? 56,
+    close: () => {},
+  }));
+
+  // 1. User sees Mr_Jun's role card (size 56) on Hand / Invite at /v1/internal/roles/r-jun/avatar?v=67e39ebd3361.
+  const roleSrc = "/v1/internal/roles/r-jun/avatar?v=67e39ebd3361";
+  await act(async () => root.render(<Avatar src={roleSrc} name="Mr_Jun" size={56} />));
+  const roleImg = host.querySelector<HTMLImageElement>(`img[src="${roleSrc}"]`)!;
+  Object.defineProperty(roleImg, "naturalWidth", { value: 128, configurable: true });
+  Object.defineProperty(roleImg, "naturalHeight", { value: 128, configurable: true });
+  await act(async () => {
+    roleImg.dispatchEvent(new Event("load"));
+    await Promise.resolve();
+  });
+
+  // 2. Mr_Jun joins the channel as session s-mrjun (size 28, different endpoint, same ?v=67e39ebd3361).
+  setCarried("faces", { "s-mrjun": "67e39ebd3361" });
+  await act(async () => root.render(<Face id="s-mrjun" agent="claude" size={28} />));
+
+  // Frame 0 (before the new 28px <img> fires load): zero default Claude <Logo>, cached bitmap <canvas> is drawn immediately!
+  expect(host.querySelector('[aria-label="Claude"]')).toBeNull();
+  expect(host.querySelector("canvas")).not.toBeNull();
+
+  // 3. Group / guild avatar remounted after sidebar fold/unfold also draws cached <canvas> on frame 0 without flashing initial.
+  const guildSrc = "/v1/internal/guilds/115/avatar?v=abcd1234ef56";
+  await act(async () => root.render(<Avatar src={guildSrc} name="Iridium" size={18} />));
+  const guildImg = host.querySelector<HTMLImageElement>(`img[src="${guildSrc}"]`)!;
+  Object.defineProperty(guildImg, "naturalWidth", { value: 128, configurable: true });
+  Object.defineProperty(guildImg, "naturalHeight", { value: 128, configurable: true });
+  await act(async () => {
+    guildImg.dispatchEvent(new Event("load"));
+    await Promise.resolve();
+  });
+  await act(async () => root.render(null));
+  await act(async () => root.render(<Avatar src={guildSrc} name="Iridium" size={18} />));
+  expect(host.querySelector("canvas")).not.toBeNull();
+  expect(host.textContent).not.toContain("I");
+});
+

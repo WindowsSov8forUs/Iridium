@@ -12,15 +12,19 @@
 import { startTransition, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { useChatSizes } from "../size";
+import { persistedRowHeights, pruneRowHeights, rememberRowHeight } from "./rowheights";
 
 /** A row as last drawn: what it was of (same says whether it still is), its height, the column's
- *  width then. */
-type Seen<G> = { g: G; h: number; w: number };
-type Cache<G> = { layout: ReturnType<typeof useChatSizes>; heights: Map<string, Seen<G>> };
+ *  width then, and an optional stable signature for persisted heights across reloads. */
+type Seen<G> = { g?: G; sig?: string; h: number; w: number };
+type Cache<G> = { layout: ReturnType<typeof useChatSizes>; heights: Map<string, Seen<G>>; seeded?: boolean };
 const seenOf = new WeakMap<object, Cache<unknown>>();
 /** The width the rows of a conversation were last drawn at, any conversation's: one kept at
  *  another is a guest. */
 let lastW = 0;
+
+const layoutKey = (l: ReturnType<typeof useChatSizes>) => `${l.body.toFixed(4)}:${l.chat.toFixed(4)}`;
+const autoIntrinsic = () => typeof CSS !== "undefined" && CSS.supports("contain-intrinsic-block-size", "auto 1px");
 
 /** How much is drawn in the first frame, in panes: what is seen, and this much over and under. */
 const OVER = 1.5;
@@ -57,14 +61,20 @@ export function drawAllRows(root: ParentNode | null | undefined): boolean {
   return true;
 }
 
+function matches<G>(s: Seen<G>, g: G, same: (a: G, b: G) => boolean, sig?: (g: G) => string): boolean {
+  if (s.g !== undefined) return same(s.g, g);
+  return !!sig && s.sig !== undefined && s.sig === sig(g);
+}
+
 /** The rows left as boxes as the conversation opens, each with its height: none (null) unless it
- *  was opened in this page before, at this width, and enough of its rows are as they were.
+ *  was opened before (in this page or persisted for this channel), at this width, and enough of
+ *  its rows are as they were.
  *  top: where it was left (null: at its end). pane: the height of what is seen, at most. */
-export function boxes<G extends { key: string }>(rows: readonly G[], seen: ReadonlyMap<string, Seen<G>>, same: (a: G, b: G) => boolean, top: number | null, pane: number, width = lastW, lead = 0, gap = 0): Map<string, number> | null {
+export function boxes<G extends { key: string }>(rows: readonly G[], seen: ReadonlyMap<string, Seen<G>>, same: (a: G, b: G) => boolean, top: number | null, pane: number, width = lastW, lead = 0, gap = 0, sig?: (g: G) => string): Map<string, number> | null {
   if (!width || pane <= 0) return null;
   const hs = rows.map((g) => {
     const s = seen.get(g.key);
-    return s && s.w === width && s.h > 0 && same(s.g, g) ? s.h : undefined;
+    return s && Math.abs(s.w - width) <= 0.5 && s.h > 0 && matches(s, g, same, sig) ? s.h : undefined;
   });
   const out = new Map<string, number>();
   if (top === null) {
@@ -122,16 +132,31 @@ export function nextRows<G extends { key: string }>(rows: readonly G[], left: Re
  *  whether a row is what it was when its height was taken. place: where it was left (stick.tsx).
  *  leaving: a row going, its room given up at once and its content faded where it stood (motion.css
  *  g-depart, the gap over it too). */
-export function LazyRows<G extends { key: string }>({ owner, rows, same, place, className, leaving, children }: { owner: object; rows: readonly G[]; same: (a: G, b: G) => boolean; place: { top: number | null; opened?: boolean }; className?: string; leaving?: (g: G) => boolean; children: (g: G) => ReactNode }) {
+export function LazyRows<G extends { key: string }>({ owner, channel, rows, same, sig, place, className, leaving, children }: { owner: object; channel?: string; rows: readonly G[]; same: (a: G, b: G) => boolean; sig?: (g: G) => string; place: { top: number | null; opened?: boolean }; className?: string; leaving?: (g: G) => boolean; children: (g: G) => ReactNode }) {
   const layout = useChatSizes();
+  const lkey = layoutKey(layout);
   let cache = seenOf.get(owner) as Cache<G> | undefined;
   if (!cache) seenOf.set(owner, (cache = { layout, heights: new Map() }));
   const { heights } = cache;
+  let persistedW = 0;
+  if (!cache.seeded && channel && sig) {
+    cache.seeded = true;
+    const saved = persistedRowHeights(channel, lkey);
+    if (saved) {
+      persistedW = saved.w;
+      for (const [k, [h, s]] of Object.entries(saved.rows)) {
+        if (!heights.has(k)) heights.set(k, { sig: s, h, w: saved.w });
+      }
+    }
+  }
+  const expectedW = useRef(lastW || persistedW);
   const [left, setLeft] = useState<Map<string, number> | null>(() => {
-    if (cache.layout !== layout || !place.opened || typeof window === "undefined" || typeof ResizeObserver === "undefined") return null;
+    const w = lastW || persistedW;
+    if (cache.layout !== layout || (!place.opened && !persistedW) || !w || typeof window === "undefined" || typeof ResizeObserver === "undefined") return null;
+    expectedW.current = w;
     // The column's own: 64px over its first row, 20px between rows (page.tsx). A little off is a
     // row more or less drawn at first, nothing else.
-    return boxes(rows, heights, same, place.top, window.innerHeight, lastW, 64, 20);
+    return boxes(rows, heights, same, place.top, window.innerHeight, w, 64, 20, sig);
   });
   const els = useRef(new Map<string, HTMLDivElement>()).current;
   const of = useRef(new WeakMap<Element, string>()).current;
@@ -186,17 +211,21 @@ export function LazyRows<G extends { key: string }>({ owner, rows, same, place, 
         // At high pixel densities the observer can round a row's height down. Use the rect for
         // that rounding gap, but keep the layout height when an ancestor scales the row.
         const real = e.target.getBoundingClientRect().height;
-        heights.set(key!, { g, h: Math.abs(real - box.blockSize) < 0.02 ? real : box.blockSize, w: box.inlineSize });
+        const h = Math.abs(real - box.blockSize) < 0.02 ? real : box.blockSize;
+        const s = sig?.(g);
+        heights.set(key!, { g, ...(s !== undefined ? { sig: s } : {}), h, w: box.inlineSize });
+        if (channel && s !== undefined) rememberRowHeight(channel, lkey, box.inlineSize, key!, h, s);
       }
     });
     ro.current = r;
     for (const el of els.values()) r.observe(el);
     return () => void (r.disconnect(), (ro.current = null));
-  }, [layout]);
+  }, [layout, channel, lkey]);
   // The rows gone are forgotten.
   useEffect(() => {
     for (const k of heights.keys()) if (!now.has(k)) heights.delete(k);
     for (const k of refs.keys()) if (!now.has(k)) refs.delete(k);
+    if (channel && now.size) pruneRowHeights(channel, new Set(now.keys()));
   });
 
   // Far from what is seen (FAR panes over or under it), a row is not styled, laid out or painted
@@ -208,15 +237,17 @@ export function LazyRows<G extends { key: string }>({ owner, rows, same, place, 
   /** Till when each row stays near though far off: it changed, and is measured as it is. */
   const held = useRef(new WeakMap<Element, number>()).current;
   const nearAgain = useRef<(el: HTMLElement) => void>(() => {});
+  const autoBox = useRef<boolean | null>(null);
   const setFar = (el: HTMLElement, on: boolean) => {
     const key = of.get(el);
     const g = key !== undefined ? now.get(key) : undefined;
     const box = key !== undefined ? leftNow.current?.get(key) : undefined;
     const s = key !== undefined ? heights.get(key) : undefined;
-    const h = box ?? (s && g && same(s.g, g) ? s.h : undefined);
+    const h = box ?? (s && g && matches(s, g, same, sig) ? s.h : undefined);
     if (on && h !== undefined && !tail.has(key!) && (held.get(el) ?? 0) <= performance.now()) {
       far.add(el);
-      el.style.containIntrinsicBlockSize = `${h}px`;
+      autoBox.current ??= autoIntrinsic();
+      el.style.containIntrinsicBlockSize = autoBox.current ? `auto ${h}px` : `${h}px`;
       el.style.contentVisibility = "auto";
     } else if (far.has(el)) {
       far.delete(el);
@@ -292,7 +323,7 @@ export function LazyRows<G extends { key: string }>({ owner, rows, same, place, 
       if (!far.has(el)) continue;
       const s = heights.get(k), g = now.get(k);
       if (leftNow.current?.has(k)) continue;
-      if (!g || !s || !same(s.g, g) || tail.has(k)) (setFar(el, false), reach.current?.unobserve(el), reach.current?.observe(el));
+      if (!g || !s || !matches(s, g, same, sig) || tail.has(k)) (setFar(el, false), reach.current?.unobserve(el), reach.current?.observe(el));
     }
   });
 
@@ -300,7 +331,7 @@ export function LazyRows<G extends { key: string }>({ owner, rows, same, place, 
   useLayoutEffect(() => {
     if (!left) return;
     const el = els.values().next().value;
-    if (el && Math.abs(el.getBoundingClientRect().width - lastW) > 0.5) setLeft(null);
+    if (el && Math.abs(el.getBoundingClientRect().width - expectedW.current) > 0.5) setLeft(null);
   }, []);
 
   // The rest, a few at a time while the page is idle; all of them at once when asked (a message

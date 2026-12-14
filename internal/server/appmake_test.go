@@ -10,8 +10,8 @@ import (
 	"github.com/kumoSleeping/iridium/internal/satori"
 )
 
-// An app made by hand (kumo, 2026-12-02: Koishi connects the standard Satori way): a non-guest
-// person or the host makes it and its TOKEN, once, with its login bot approved; the TOKEN speaks
+// An app made by hand (kumo, 2026-12-02: Koishi connects the standard Satori way): an admin
+// or the host makes it and its TOKEN, once, with its login bot approved; the TOKEN speaks
 // Satori (its platform, as bot) and opens the event stream; a new one voids the old at once and
 // closes the stream it had open. An app and a guest may do neither (an agent asks: TestAgentMakesApp);
 // a bad name 422, a taken one 409; a computer's TOKEN is not renewed here.
@@ -20,7 +20,7 @@ func TestMakeApp(t *testing.T) {
 	l := start(t)
 	l.want(200, "socket", "PUT", "/v1/internal/public", api.SetPublic{Origin: "https://ir.example.com"}, nil)
 	var inv api.Invite
-	l.want(200, "socket", "POST", "/v1/internal/invites", api.NewInvite{Name: "kumo"}, &inv)
+	l.want(200, "socket", "POST", "/v1/internal/invites", api.NewInvite{Name: "kumo", Bash: true}, &inv)
 	kumo := enter(l, inv.URL)
 
 	var tok api.Token
@@ -76,7 +76,7 @@ func TestMakeApp(t *testing.T) {
 	}
 
 	// A guest: neither.
-	l.want(200, "socket", "POST", "/v1/internal/invites", api.NewInvite{Name: "pad", Guest: true}, &inv)
+	l.want(200, "socket", "POST", "/v1/internal/invites", api.NewInvite{Name: "pad"}, &inv)
 	pad := enter(l, inv.URL)
 	if code := pad.do("POST", "/v1/internal/apps", api.NewApp{Name: "padbot"}, nil); code != 403 {
 		t.Fatalf("made by a guest: %d", code)

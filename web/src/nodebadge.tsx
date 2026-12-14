@@ -44,16 +44,17 @@ export function NodeBadge({ node, size }: { node: NodeInfo; size: number }) {
   );
 }
 
-/** face, size across, with the badge of the node of is on; as it is for this Iridium's. */
-export function WithNode({ of, size, className, children }: { of: Placed; size: number; className?: string; children: ReactNode }) {
-  const node = useNode(of);
-  if (!node) return <>{children}</>;
-  return (
-    <span className={cn("relative inline-grid shrink-0", className)}>
-      {children}
-      <NodeBadge node={node} size={badgeSize(size)} />
-    </span>
-  );
+/** Formats a non-local member's display name as "<node>/<name>" (e.g. "otae/kumo") without
+ *  duplicating the prefix if already present; local members (no node) stay unchanged. */
+export function nodeName(name: string, node?: Pick<NodeInfo, "name">): string {
+  if (!node?.name || !name) return name;
+  const prefix = `${node.name}/`;
+  return name.startsWith(prefix) ? name : `${prefix}${name}`;
+}
+
+/** Formats name as "<node>/<name>" when of belongs to another linked node. */
+export function useNodeName(of: Placed, name: string): string {
+  return nodeName(name, useNode(of));
 }
 
 /** The badge alone, of the node of is on, for a face's own positioned box (size: the face's);
@@ -78,19 +79,34 @@ export function NodeLine({ node }: { node?: NodeInfo }) {
 /** A node's connection refused as of another version (NodeInfo.old), in a word. */
 export const oldText = (old: string) => t(old === "here" ? "link.oldHere" : "link.oldPeer");
 
-/** A group's mark (its folder) with its node's badge, of a group of another Iridium's. */
+/** A group's mark (its server/folder icon) paired flush inline with its node's avatar, for a
+ *  group of another Iridium's (kumo, 2026-12-13: side-by-side at full height instead of a tiny
+ *  bottom-right corner badge). */
 export function NodeGroupMark({ node, children }: { node?: NodeInfo; children: ReactNode }) {
   if (!node) return <>{children}</>;
   return (
-    <span className="relative grid">
+    <span className="inline-flex shrink-0 items-center gap-1.5">
       {children}
-      <NodeBadge node={node} size={9} />
+      <Tip label={node.name}>
+        <span
+          role="img"
+          aria-label={node.name}
+          data-node={node.id}
+          className={cn("inline-grid shrink-0 rounded-full transition-[opacity,filter] duration-(--dur-2)", !node.online && "opacity-50 grayscale")}
+        >
+          <PeerFace src={node.face} size={16} id={node.id} name={node.name} />
+        </span>
+      </Tip>
     </span>
   );
 }
 
-/** After a group's name: 已断开 while its node is not connected, or its computer (off). */
-export function NodeGroupState({ node, off }: { node?: NodeInfo; off?: boolean }) {
-  if (!off && (!node || node.online)) return null;
-  return <span className="g-fade ml-2 shrink-0 text-xs font-normal text-ink-3">{t("status.offline")}</span>;
+/** After a group's name: 已断开 while its node is not connected, or its computer (off); 同步中
+ *  while its node is connected and cached offline rows are being refreshed. */
+export function NodeGroupState({ node, off, syncing }: { node?: NodeInfo; off?: boolean; syncing?: boolean }) {
+  if (off || (node && !node.online)) {
+    return <span className="g-fade ml-2 shrink-0 text-xs font-normal text-ink-3">{t("status.offline")}</span>;
+  }
+  if (!syncing) return null;
+  return <span className="g-fade ml-2 shrink-0 text-xs font-normal text-ink-3">{t("status.syncing")}</span>;
 }

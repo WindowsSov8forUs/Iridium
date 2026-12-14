@@ -2,6 +2,7 @@ package server
 
 import (
 	"fmt"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -9,8 +10,11 @@ import (
 	"time"
 
 	"github.com/kumoSleeping/iridium/internal/api"
+	"github.com/kumoSleeping/iridium/internal/channel"
 	"github.com/kumoSleeping/iridium/internal/ident"
 	"github.com/kumoSleeping/iridium/internal/satori"
+	"github.com/kumoSleeping/iridium/internal/store"
+	"github.com/kumoSleeping/iridium/internal/store/storetest"
 )
 
 func TestNamedIn(t *testing.T) {
@@ -36,6 +40,33 @@ func TestNamedIn(t *testing.T) {
 		if s := strings.Join(keys, ","); s != want {
 			t.Errorf("%q names %q, want %q", text, s, want)
 		}
+	}
+}
+
+// The Link reader refreshes mentions on a grant change. It cannot also
+// answer a session lookup, so only local channel membership is available.
+func TestMentionVisibilityWithoutSessions(t *testing.T) {
+	t.Parallel()
+	st := storetest.Open(t, filepath.Join(t.TempDir(), "iridium.db"))
+	s := &Server{self: st.Node(), st: st, ch: channel.New(st, nil, t.Logf)}
+	p := person{app: s.self, login: "ann", member: s.personID("ann")}
+	if err := s.ch.Create(store.Channel{ID: "room"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ch.SetPeople("room", []string{p.member}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.AddChannelAt("room", p.member, 3, false); err != nil {
+		t.Fatal(err)
+	}
+	if got := s.atsOf(p)["room"].Seq; got != 3 {
+		t.Fatalf("visible mention: got %d, want 3", got)
+	}
+	if err := s.ch.SetPeople("room", []string{s.personID("bob")}); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := s.atsOf(p)["room"]; ok {
+		t.Error("mention still visible after losing channel access")
 	}
 }
 
@@ -269,9 +300,7 @@ func TestAgentManagesWhatItSees(t *testing.T) {
 	}
 
 	// The guest given B as well: its agent (of A) sees B, and neither joins it nor manages it.
-	if _, err := l.s.setGuest(w.guest, true, nil, []string{w.a, w.b}, true); err != nil {
-		t.Fatal(err)
-	}
+	l.nameLogin(w.b, w.guest)
 	asA := "agent-in:" + w.helperA
 	var got api.SessionState
 	l.want(200, asA, "GET", "/v1/internal/sessions/"+w.b, nil, &got)

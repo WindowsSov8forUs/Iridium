@@ -6,9 +6,17 @@ import { NODE_TYPE } from "./node";
 
 /** machine: its ID, none for this machine; path: '/'-separated, as the page writes paths. */
 export type Place = { machine?: string; path: string };
+/** Folder-picker mode for the file browser: locks to the target computer/node when lockMachine is
+ *  set, replaces 在此新建 with a confirm button, and invokes onPick with the chosen folder. */
+export type BrowsePick = {
+  lockMachine?: boolean;
+  label?: string;
+  onPick: (picked: { machine: string; path: string }) => void | Promise<void>;
+};
 /** A place the file browser opens at. within: the folder it does not leave (a group's, for a
- *  subfolder made in it), its computer kept; workspace: the group a channel made there goes in. */
-export type BrowseAt = Place & { within?: string; workspace?: number };
+ *  subfolder made in it), its computer kept; workspace: the group a channel made there goes in;
+ *  pick: select an existing or newly created folder instead of creating a channel. */
+export type BrowseAt = Place & { within?: string; workspace?: number; pick?: BrowsePick };
 
 const opens = new Set<(p: Place) => void>();
 const creates = new Set<(p: BrowseAt) => void>();
@@ -36,8 +44,10 @@ export function onCreateAt(fn: (p: BrowseAt) => void): () => void {
   return () => void creates.delete(fn);
 }
 
-// ---- writing a place: "<computer>@<node>:<path>", a node's host "host@<node>" (internal/place,
+// ---- writing a place: "/@ir/<computer>@<node>/<path>", a node's host "host@<node>" (internal/place,
 // the same cases) ----
+
+export const PLACE_PREFIX = "/@ir/";
 
 /** How a place's computer part names its node's host. */
 export const HOST = "host";
@@ -74,34 +84,48 @@ export function cutAt(prefix: string): { computer?: string; node?: string } | nu
 }
 
 /** s begins with a Windows drive: a single ASCII letter, a colon, then a slash, a backslash or
- *  nothing (C:\x, c:/x, C:); "m:C:/x" is a place at m. */
+ *  nothing (C:\x, c:/x, C:). */
 export const isDrive = (s: string) => /^[A-Za-z]:([/\\]|$)/.test(s);
 
-/** s cut at its first colon into a place's prefix and the path there; none if it has no prefix: no
- *  colon, nothing before it, a single ASCII letter (a Windows drive), a slash, backslash or leading ~. */
+/** Path p written at prefix at ("<computer>@<node>") as "/@ir/<at>[/<path>]". */
+export function joinPlace(at: string, raw: string): string {
+  const p = raw.replaceAll("\\", "/");
+  if (!p) return PLACE_PREFIX + at;
+  if (isDrive(p)) return `${PLACE_PREFIX}${at}/${p[0]!.toUpperCase()}/${p.slice(2).replace(/^\//, "")}`;
+  if (p.startsWith("/")) return PLACE_PREFIX + at + p;
+  if (p === "~" || p.startsWith("~/") || p === "." || p.startsWith("./")) return `${PLACE_PREFIX}${at}/${p}`;
+  return `${PLACE_PREFIX}${at}/./${p}`;
+}
+
+/** "/@ir/<name>[/<path>]" cut into a place's prefix and the path there; none if it has no "/@ir/" prefix. */
 export function splitPlace(s: string): { name: string; path: string } | null {
-  const i = s.indexOf(":");
-  if (i <= 0) return null;
-  const name = s.slice(0, i);
-  if (isDrive(s) || /[/\\]/.test(name) || name.startsWith("~")) return null;
-  return { name, path: s.slice(i + 1) };
+  if (!s.startsWith(PLACE_PREFIX)) return null;
+  const rest = s.slice(PLACE_PREFIX.length);
+  if (!rest) return null;
+  const i = rest.indexOf("/");
+  const name = i < 0 ? rest : rest.slice(0, i);
+  if (!name || /[\\:]/.test(name) || name.startsWith("~")) return null;
+  if (i < 0) return { name, path: "" };
+  const tail = rest.slice(i + 1);
+  if (tail === "~" || tail.startsWith("~/") || tail === "." || tail.startsWith("./")) return { name, path: tail };
+  return { name, path: `/${tail}` };
 }
 
 /** p written out whole: prefixOf's prefix for its app ("" the host's: "host@Kumo-2"; "pc@Kumo-2",
  *  "host@otae"), else its ID; the host's, when prefixOf has none, this node's (atNode). */
 export function formatPlace(p: Place, prefixOf: (id: string) => string | undefined): string {
-  return `${prefixOf(p.machine ?? "") || p.machine || atNode()}:${p.path}`;
+  return joinPlace(prefixOf(p.machine ?? "") || p.machine || atNode(), p.path);
 }
 
 /** A path at computer (its app ID; none: this node's host) as an argument is written, whole, either
- *  side by its ID (docs/node.md "名字"): "<ID>@<this node>:<path>" at a computer, "host@<this
- *  node>:<path>" at the host, "host@<ID>:<path>" at another Iridium (nodeArg). */
-export const placeArg = (computer: string | undefined, path: string) => (computer && nodes.has(computer) ? nodeArg(computer, path) : `${atNode(computer)}:${path}`);
+ *  side by its ID (docs/node.md "名字"): "/@ir/<ID>@<this node>/<path>" at a computer, "/@ir/host@<this
+ *  node>/<path>" at the host, "/@ir/host@<ID>/<path>" at another Iridium (nodeArg). */
+export const placeArg = (computer: string | undefined, path: string) => (computer && nodes.has(computer) ? nodeArg(computer, path) : joinPlace(atNode(computer), path));
 
 /** A path at another Iridium (its app ID here) as an argument is written: its host's. */
-export const nodeArg = (node: string, path: string) => `${atNode("", node)}:${path}`;
+export const nodeArg = (node: string, path: string) => joinPlace(atNode("", node), path);
 
-/** A path an answer wrote as a place ("<computer>@<node>:<path>"), the path there alone. */
+/** A path an answer wrote as a place ("/@ir/<computer>@<node>/<path>"), the path there alone. */
 export const placePath = (path: string) => splitPlace(path)?.path ?? path;
 
 /** p as stored (a group's path): "<app ID>:<path with />", the host's its path alone. */

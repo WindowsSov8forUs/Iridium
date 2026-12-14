@@ -55,18 +55,18 @@ func TestInvitesFromPanels(t *testing.T) {
 		return false
 	}
 
-	if code := as(t, full, l.s.invite, "POST", "", api.NewInvite{Name: "own"}, nil); code != 200 || !invited("own") {
+	if code := as(t, full, l.s.invite, "POST", "", api.NewInvite{Name: "own", Bash: true}, nil); code != 200 || !invited("own") {
 		t.Fatalf("an invite from a login that approves: %d", code)
 	}
 	// A guest makes no slot.
-	if code := as(t, narrow, l.s.invite, "POST", "", api.NewInvite{Name: "plain"}, nil); code != 403 {
+	if code := as(t, narrow, l.s.invite, "POST", "", api.NewInvite{Name: "plain", Bash: true}, nil); code != 403 {
 		t.Fatalf("an invite from a login that may not approve: %d", code)
 	}
 
 	// An agent's: a confirmation, no secret. The guest may not answer it; it stays waiting.
 	var p api.Pending
-	l.want(202, "agent", "POST", "/v1/internal/invites", api.NewInvite{Name: "pad"}, &p)
-	if code := as(t, narrow, l.s.approver(l.s.answerNeed), "POST", p.Need.ID, api.NeedAnswer{Allow: true}, nil); code != 403 {
+	l.want(202, "agent", "POST", "/v1/internal/invites", api.NewInvite{Name: "pad", Bash: true}, &p)
+	if code := as(t, narrow, l.s.admin(l.s.answerNeed), "POST", p.Need.ID, api.NeedAnswer{Allow: true}, nil); code != 403 {
 		t.Fatalf("a login that may not approve allowed: %d", code)
 	}
 	var st api.NeedState
@@ -75,7 +75,7 @@ func TestInvitesFromPanels(t *testing.T) {
 		t.Fatalf("after the refusal: %+v", st)
 	}
 	var ans api.NeedReply
-	if code := as(t, full, l.s.approver(l.s.answerNeed), "POST", p.Need.ID, api.NeedAnswer{Allow: true}, &ans); code != 200 || ans.Invite == nil || !invited("pad") {
+	if code := as(t, full, l.s.admin(l.s.answerNeed), "POST", p.Need.ID, api.NeedAnswer{Allow: true}, &ans); code != 200 || ans.Invite == nil || !invited("pad") {
 		t.Fatalf("a login allowing: %d %+v", code, ans)
 	}
 	l.want(200, "agent", "GET", "/v1/internal/needs/"+p.Need.ID, nil, &st)
@@ -84,15 +84,15 @@ func TestInvitesFromPanels(t *testing.T) {
 	}
 
 	// A login that may not approve may not deny either (decision 15); one that may, does.
-	l.want(202, "agent", "POST", "/v1/internal/invites", api.NewInvite{Name: "pad3"}, &p)
-	if code := as(t, narrow, l.s.approver(l.s.answerNeed), "POST", p.Need.ID, api.NeedAnswer{Allow: false}, &ans); code != 403 {
+	l.want(202, "agent", "POST", "/v1/internal/invites", api.NewInvite{Name: "pad3", Bash: true}, &p)
+	if code := as(t, narrow, l.s.admin(l.s.answerNeed), "POST", p.Need.ID, api.NeedAnswer{Allow: false}, &ans); code != 403 {
 		t.Fatalf("a login that may not approve denying: %d %+v", code, ans)
 	}
-	if code := as(t, full, l.s.approver(l.s.answerNeed), "POST", p.Need.ID, api.NeedAnswer{Allow: false}, &ans); code != 200 || ans.State != "denied" {
+	if code := as(t, full, l.s.admin(l.s.answerNeed), "POST", p.Need.ID, api.NeedAnswer{Allow: false}, &ans); code != 200 || ans.State != "denied" {
 		t.Fatalf("a login denying: %d %+v", code, ans)
 	}
 	// The host's ir allows one.
-	l.want(202, "agent", "POST", "/v1/internal/invites", api.NewInvite{Name: "pad4"}, &p)
+	l.want(202, "agent", "POST", "/v1/internal/invites", api.NewInvite{Name: "pad4", Bash: true}, &p)
 	ans = api.NeedReply{}
 	l.want(200, "socket", "POST", "/v1/internal/needs/"+p.Need.ID, api.NeedAnswer{Allow: true}, &ans)
 	if ans.Invite == nil || !invited("pad4") {

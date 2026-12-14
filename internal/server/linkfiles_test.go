@@ -49,7 +49,8 @@ func TestLinkFolders(t *testing.T) {
 	if !ok || node.Name == "" {
 		t.Fatalf("A at B: %+v", node)
 	}
-	at := func(p string) string { return url.QueryEscape("host@" + node.Name + ":" + p) }
+	atPlace := func(p string) string { return place.Join("host@"+node.Name, p) }
+	at := func(p string) string { return url.QueryEscape(atPlace(p)) }
 
 	// Nothing shared: nothing there.
 	b.want(422, "socket", "GET", "/v1/internal/files?path="+at(g), nil, nil)
@@ -69,13 +70,13 @@ func TestLinkFolders(t *testing.T) {
 		names = append(names, e.Name)
 	}
 	slices.Sort(names)
-	if !slices.Equal(names, []string{".env", "a.txt", "sub"}) || l.ReadOnly || l.Path != "host@"+node.Name+":"+filepath.ToSlash(g) {
+	if !slices.Equal(names, []string{".env", "a.txt", "sub"}) || l.ReadOnly || l.Path != atPlace(filepath.ToSlash(g)) {
 		t.Fatalf("listed: %+v", l)
 	}
 	// The file browser opens at its first shared folder, its dot names hidden as here; a file
 	// read whole.
-	b.want(200, "web", "GET", "/v1/internal/web/files?path="+url.QueryEscape("host@"+node.Name+":"), nil, &l)
-	if l.Path != "host@"+node.Name+":"+filepath.ToSlash(g) || slices.ContainsFunc(l.Entries, func(e api.DirEntry) bool { return e.Name == ".env" }) || len(l.Entries) != 2 {
+	b.want(200, "web", "GET", "/v1/internal/web/files?path="+at(""), nil, &l)
+	if l.Path != atPlace(filepath.ToSlash(g)) || slices.ContainsFunc(l.Entries, func(e api.DirEntry) bool { return e.Name == ".env" }) || len(l.Entries) != 2 {
 		t.Fatalf("opened at: %+v", l)
 	}
 	var body string
@@ -85,13 +86,13 @@ func TestLinkFolders(t *testing.T) {
 	if code := b.do("web", "GET", "/v1/internal/web/files/content?path="+at(filepath.Join(g, ".env")), nil, &body); code != 200 || body != "SECRET=1" {
 		t.Fatalf("a dot name asked for in the file browser: %d %q", code, body)
 	}
-	// Copied here (ir cp host@otae:<path> <here>), a dot name too; and there, in pieces past one call's.
+	// Copied here (ir cp /@ir/host@otae/<path> <here>), a dot name too; and there, in pieces past one call's.
 	var raw string
-	b.do("socket", "POST", "/v1/internal/files/copy", api.Copy{From: "host@" + node.Name + ":" + filepath.Join(g, "a.txt"), To: atHost(filepath.Join(b.work, "a.txt"))}, &raw)
+	b.do("socket", "POST", "/v1/internal/files/copy", api.Copy{From: atPlace(filepath.Join(g, "a.txt")), To: atHost(filepath.Join(b.work, "a.txt"))}, &raw)
 	if got, err := os.ReadFile(filepath.Join(b.work, "a.txt")); err != nil || string(got) != "hello" {
 		t.Fatalf("copied: %q %v %s", got, err, raw)
 	}
-	b.do("socket", "POST", "/v1/internal/files/copy", api.Copy{From: "host@" + node.Name + ":" + filepath.Join(g, ".env"), To: atHost(filepath.Join(b.work, ".env"))}, &raw)
+	b.do("socket", "POST", "/v1/internal/files/copy", api.Copy{From: atPlace(filepath.Join(g, ".env")), To: atHost(filepath.Join(b.work, ".env"))}, &raw)
 	if got, err := os.ReadFile(filepath.Join(b.work, ".env")); err != nil || string(got) != "SECRET=1" {
 		t.Fatalf("a dot name copied: %q %v %s", got, err, raw)
 	}
@@ -99,21 +100,21 @@ func TestLinkFolders(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(b.work, "big.bin"), big, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	b.do("socket", "POST", "/v1/internal/files/copy", api.Copy{From: atHost(filepath.Join(b.work, "big.bin")), To: "host@" + node.Name + ":" + filepath.Join(g, "sub")}, &raw)
+	b.do("socket", "POST", "/v1/internal/files/copy", api.Copy{From: atHost(filepath.Join(b.work, "big.bin")), To: atPlace(filepath.Join(g, "sub"))}, &raw)
 	if got, err := os.ReadFile(filepath.Join(g, "sub", "big.bin")); err != nil || !bytes.Equal(got, big) {
 		t.Fatalf("copied there: %d bytes %v %s", len(got), err, raw)
 	}
 	// Never over a file there.
-	b.do("socket", "POST", "/v1/internal/files/copy", api.Copy{From: atHost(filepath.Join(b.work, "big.bin")), To: "host@" + node.Name + ":" + filepath.Join(g, "a.txt")}, &raw)
+	b.do("socket", "POST", "/v1/internal/files/copy", api.Copy{From: atHost(filepath.Join(b.work, "big.bin")), To: atPlace(filepath.Join(g, "a.txt"))}, &raw)
 	if got, _ := os.ReadFile(filepath.Join(g, "a.txt")); string(got) != "hello" {
 		t.Fatalf("written over: %s", raw)
 	}
 	// A folder made there.
-	b.want(200, "socket", "POST", "/v1/internal/folders", api.NewFolder{Path: "host@" + node.Name + ":" + g, Name: "x"}, nil)
+	b.want(200, "socket", "POST", "/v1/internal/folders", api.NewFolder{Path: atPlace(g), Name: "x"}, nil)
 	if st, err := os.Stat(filepath.Join(g, "x")); err != nil || !st.IsDir() {
 		t.Fatalf("not made at A: %v", err)
 	}
-	b.want(409, "socket", "POST", "/v1/internal/folders", api.NewFolder{Path: "host@" + node.Name + ":" + g, Name: "x"}, nil)
+	b.want(409, "socket", "POST", "/v1/internal/folders", api.NewFolder{Path: atPlace(g), Name: "x"}, nil)
 	// The picker's subfolders.
 	var fs api.Folders
 	b.want(200, "socket", "GET", "/v1/internal/folders?path="+at(g), nil, &fs)
@@ -123,12 +124,12 @@ func TestLinkFolders(t *testing.T) {
 	// Outside the shared folders: neither read nor written, nor beside them.
 	b.want(403, "web", "GET", "/v1/internal/web/files/content?path="+at(filepath.Join(h, "secret.txt")), nil, nil)
 	for _, to := range []string{filepath.Join(h, "c.txt"), filepath.Join(a.work, "c.txt"), filepath.Join(g, "..", "c.txt")} {
-		b.do("socket", "POST", "/v1/internal/files/copy", api.Copy{From: atHost(filepath.Join(b.work, "a.txt")), To: "host@" + node.Name + ":" + to}, &raw)
+		b.do("socket", "POST", "/v1/internal/files/copy", api.Copy{From: atHost(filepath.Join(b.work, "a.txt")), To: atPlace(to)}, &raw)
 		if _, err := os.Stat(filepath.Clean(to)); err == nil {
 			t.Fatalf("copied outside, to %s: %s", to, raw)
 		}
 	}
-	if code := b.do("socket", "POST", "/v1/internal/folders", api.NewFolder{Path: "host@" + node.Name + ":" + a.work, Name: "y"}, nil); code == 200 {
+	if code := b.do("socket", "POST", "/v1/internal/folders", api.NewFolder{Path: atPlace(a.work), Name: "y"}, nil); code == 200 {
 		t.Fatal("a folder made beside the shared one")
 	}
 	// No terminal there.
@@ -141,7 +142,7 @@ func TestLinkFolders(t *testing.T) {
 	// Added to a channel at B by a place at A: A's agent, in that folder.
 	ch := b.create(200, "web", api.NewSession{Cwd: atHost(b.work)})
 	var ms api.ChannelMembers
-	b.want(200, "web", "POST", "/v1/internal/channels/"+ch+"/members", api.NewMember{Agent: api.AgentClaude, Cwd: "host@" + node.Name + ":" + filepath.Join(g, "sub")}, &ms)
+	b.want(200, "web", "POST", "/v1/internal/channels/"+ch+"/members", api.NewMember{Agent: api.AgentClaude, Cwd: atPlace(filepath.Join(g, "sub"))}, &ms)
 	i := slices.IndexFunc(ms.Members, func(m api.ChannelMember) bool { return m.Node == rm.App })
 	if i < 0 {
 		t.Fatalf("members: %+v", ms.Members)
@@ -184,9 +185,9 @@ func TestLinkComputerFolders(t *testing.T) {
 	links := a.s.links.List()
 	a.want(200, "socket", "PATCH", "/v1/internal/serverlinks/"+links[0].ID, api.ServerLinkPatch{Groups: &[]int64{gid}}, nil)
 	node, _ := b.s.gate().Endpoint(rm.App)
-	there := place.At(box, a.s.ownName()) + ":" + filepath.ToSlash(proj)
+	there := place.Join(place.At(box, a.s.ownName()), filepath.ToSlash(proj))
 	boxAt := place.At(box, node.Name)
-	here := boxAt + ":" + filepath.ToSlash(proj)
+	here := place.Join(boxAt, filepath.ToSlash(proj))
 	at := func(p string) string { return url.QueryEscape(here + p) }
 
 	if roots, err := rm.Folders(ctx); err != nil || !slices.Equal(roots, []string{there}) {
@@ -219,10 +220,10 @@ func TestLinkComputerFolders(t *testing.T) {
 		t.Fatalf("not made there: %v", err)
 	}
 	// Beside it at that computer: neither read nor written.
-	if code := b.do("web", "GET", "/v1/internal/web/files/content?path="+url.QueryEscape(boxAt+":"+filepath.ToSlash(filepath.Join(g.root, "c.txt"))), nil, nil); code == 200 {
+	if code := b.do("web", "GET", "/v1/internal/web/files/content?path="+url.QueryEscape(place.Join(boxAt, filepath.ToSlash(filepath.Join(g.root, "c.txt")))), nil, nil); code == 200 {
 		t.Fatal("read beside it")
 	}
-	b.do("socket", "POST", "/v1/internal/files/copy", api.Copy{From: atHost(filepath.Join(b.work, "b.txt")), To: boxAt + ":" + filepath.ToSlash(filepath.Join(g.root, "b.txt"))}, &raw)
+	b.do("socket", "POST", "/v1/internal/files/copy", api.Copy{From: atHost(filepath.Join(b.work, "b.txt")), To: place.Join(boxAt, filepath.ToSlash(filepath.Join(g.root, "b.txt")))}, &raw)
 	if _, err := os.Stat(filepath.Join(g.root, "b.txt")); err == nil {
 		t.Fatalf("written beside it: %s", raw)
 	}

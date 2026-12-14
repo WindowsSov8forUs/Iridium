@@ -234,6 +234,13 @@ func (h *Hosted) writeLine(ctx context.Context, in store.Input, line assemble.In
 		h.m.notify(Notice{Session: h.id, Kind: NoticeTaken, Text: in.ID})
 	}
 	h.noteMu.Unlock()
+	// At work from now, to its executor too: told before it is written (tellIdle), and told
+	// again once givenFor has passed, should its agent begin no turn for it.
+	h.mu.Lock()
+	h.givenAt = time.Now()
+	h.mu.Unlock()
+	h.tellIdle()
+	time.AfterFunc(givenFor, h.tellIdle)
 	if err := h.drv.Send(ctx, agent.Message{ID: in.ID, Text: line, Human: true, Images: images}); err != nil {
 		return err
 	}

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/kumoSleeping/iridium/internal/api"
+	"github.com/kumoSleeping/iridium/internal/gate"
 	"github.com/kumoSleeping/iridium/internal/session"
 )
 
@@ -61,9 +62,30 @@ func (s *Server) askNeeds() []api.Need {
 			c := ask.Card
 			at := cmp.Or(s.more.askSeen[c.ID], now)
 			seen[c.ID] = at
+			origin := a.From
+			if o, ok := s.askOriginOf(a.Session.ID, ask.RequestID); ok && s.isRealInitiator(o) {
+				switch {
+				case o.Host():
+					origin = gate.HostID
+				case o.Login != "":
+					origin = s.loginID(o.App, o.Login)
+				case o.App != "":
+					origin = o.App
+				}
+			} else if inits := s.turnInitiators(a.Session.ID); len(inits) > 0 {
+				o := inits[0]
+				switch {
+				case o.Host():
+					origin = gate.HostID
+				case o.Login != "":
+					origin = s.loginID(o.App, o.Login)
+				case o.App != "":
+					origin = o.App
+				}
+			}
 			out = append(out, api.Need{
 				ID: c.ID, Kind: api.NeedAsk, Name: s.askerName(a.Session), Asker: string(a.Session.Agent),
-				Session: a.Session.ID, CreatedAt: at, Card: c, Origin: a.From,
+				Session: a.Session.ID, CreatedAt: at, Card: c, Origin: origin,
 			})
 		}
 	}
@@ -76,8 +98,24 @@ func (s *Server) mayUse(c caller, st api.Session) bool {
 	return c.Host() || s.seenBy(c, st)
 }
 
-// needsFor is what of l caller c sees: applications for a person or the host, asks of
-// the sessions it may use, what a computer turned down for its owner.
+// Use the same audience for the list, events, status and decisions.
+// Session questions and tools go through the session's own answer checks.
+func (s *Server) mayHandleNeed(c caller, n api.Need) bool {
+	switch n.Kind {
+	case api.NeedComputerGrant:
+		return s.seesGrant(c, n)
+	case api.NeedAppJoin:
+		return s.panel(c) || webPerson(c) && computerJoin(n)
+	case api.NeedInvite, api.NeedLoginJoin:
+		return s.panel(c)
+	case api.NeedSecretSet, api.NeedSecretUse, api.NeedAppMake, api.NeedAppToken, api.NeedComputerJoin, api.NeedComputerLeave:
+		return s.bashUser(c)
+	case "":
+		return s.panel(c) || s.bashUser(c)
+	}
+	return false
+}
+
 func (s *Server) needsFor(c caller, l []api.Need) []api.Need {
 	out := make([]api.Need, 0, len(l))
 	for _, n := range l {
@@ -100,14 +138,8 @@ func (s *Server) needsFor(c caller, l []api.Need) []api.Need {
 			if st, err := s.ss.State(n.Session); err == nil && s.mayUse(c, st.Session) {
 				out = append(out, n)
 			}
-		case api.NeedComputerGrant:
-			// What a computer turned down: its owner's alone (seesGrant).
-			if s.seesGrant(c, n) {
-				out = append(out, n)
-			}
 		default:
-			// A new computer's pairing: any person's, its own once allowed (owncomputer.go).
-			if s.panel(c) || webPerson(c) && computerJoin(n) {
+			if s.mayHandleNeed(c, n) {
 				out = append(out, n)
 			}
 		}
@@ -119,12 +151,8 @@ func (s *Server) needsFor(c caller, l []api.Need) []api.Need {
 // woke (linkOrigin): it goes to them there (linkPeer.AskFor), needs no one here (kumo,
 // 2026-12-08: never the host's for another's turn).
 func (s *Server) theirsThere(n api.Need) bool {
-	whose := s.drivenFor(n.Session)
-	if whose == "" {
-		return false
-	}
 	o, ok := s.askOriginOf(n.Session, strings.TrimPrefix(n.ID, "ask:"+n.Session+":"))
-	return ok && o.App == whose
+	return ok && s.heldBy(o.App, n.Session)
 }
 
 // streamFilter is an event stream's hub.Filter: "needs" as the caller sees it (needsFor), the
@@ -149,6 +177,9 @@ func (s *Server) streamFilter(c caller) func(key string, v []byte) []byte {
 		}
 		if key == sideKey {
 			return s.sideFor(c, v) // its own alone (side.go)
+		}
+		if key == nodeRowsKey {
+			return s.nodeRowsFor(c)
 		}
 		if key == facesKey {
 			return s.facesFor(c, v) // the faces of the channels it sees (faces.go)

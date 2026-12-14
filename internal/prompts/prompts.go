@@ -5,13 +5,9 @@
 // the drivers'.
 //
 // The system prompt is five templates, one for each of its sections (self, glossary, rules, ir,
-// profile: <role> and <memory>); Iridium's words one (iridium); a channel's words one (channel).
+// profile: <role>); Iridium's words one (iridium); a channel's words one (channel).
 // A template defines its pieces as named blocks ({{define "name"}}), rendered one at a time, so
 // that each section's size is known.
-//
-// changes.json says why a section of the system prompt changed, one formal English line for each
-// change (docs/inputs.md "账"): a running agent whose system prompt is older is told the lines
-// for its sections since (<iridium><changed>).
 package prompts
 
 import (
@@ -19,13 +15,12 @@ import (
 	"crypto/sha256"
 	"embed"
 	"encoding/hex"
-	"encoding/json"
 	"fmt"
 	"strings"
 	"text/template"
 )
 
-//go:embed templates/*.tmpl changes.json
+//go:embed templates/*.tmpl
 var files embed.FS
 
 var funcs = template.FuncMap{
@@ -79,50 +74,6 @@ func Body(s string) string {
 // Unbody is the words Body made, as they were.
 func Unbody(s string) string {
 	return strings.NewReplacer("&lt;", "<", "&gt;", ">", "&quot;", `"`, "&amp;", "&").Replace(s)
-}
-
-// Change is a change of the system prompt: its number (in order, from 1), the Iridium it came
-// with, the section it changed ("self", "glossary", "rules", "ir", "role", "memory") and why, one
-// formal English line.
-type Change struct {
-	ID      int    `json:"id"`
-	Version string `json:"version"`
-	Section string `json:"section"`
-	Reason  string `json:"reason"`
-}
-
-var changes = func() []Change {
-	b, err := files.ReadFile("changes.json")
-	if err != nil {
-		panic(err)
-	}
-	var cs []Change
-	if err := json.Unmarshal(b, &cs); err != nil {
-		panic(fmt.Errorf("prompts: changes.json: %w", err))
-	}
-	return cs
-}()
-
-// Changes are the system prompt's changes, in order.
-func Changes() []Change { return append([]Change(nil), changes...) }
-
-// Latest is the number of the last change: what a system prompt made now has.
-func Latest() int {
-	if len(changes) == 0 {
-		return 0
-	}
-	return changes[len(changes)-1].ID
-}
-
-// Since are the changes after number n, of the sections has says the session has (nil: all).
-func Since(n int, has func(section string) bool) []Change {
-	var out []Change
-	for _, c := range changes {
-		if c.ID > n && (has == nil || has(c.Section)) {
-			out = append(out, c)
-		}
-	}
-	return out
 }
 
 // Hash names a text: the first 12 hex digits of its SHA-256.

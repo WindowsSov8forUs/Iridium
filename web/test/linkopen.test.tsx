@@ -14,9 +14,9 @@ import { PHONE } from "../src/ui";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
-const LOCAL_ME = { id: "home/o1", name: "otae", app: "home", node: "home", login: "o1", local: true, public: false, usedToday: 0 };
-const KUMO: ServerLink = { id: "lk1", name: "kumo", url: "https://ir.kumo.example", app: "ir_kumo", connected: true, offered: [], groups: [] };
-const JEB: ServerLink = { id: "lk2", name: "jeb_", url: "https://jeb.example", app: "ir_jeb", connected: true, offered: [], groups: [] };
+const LOCAL_ME = { id: "home/o1", name: "otae", app: "home", node: "home", login: "o1", local: true, public: false, admin: true, bash: true, usedToday: 0 };
+const KUMO: ServerLink = { on: true, id: "lk1", name: "kumo", url: "https://ir.kumo.example", app: "ir_kumo", connected: true, offered: [], groups: [] };
+const JEB: ServerLink = { on: true, id: "lk2", name: "jeb_", url: "https://jeb.example", app: "ir_jeb", connected: true, offered: [], groups: [] };
 const APPS = [
   { id: "ir_kumo", name: "kumo", type: "iridium", online: true },
   { id: "ir_jeb", name: "jeb_", type: "iridium", online: true },
@@ -32,7 +32,7 @@ function draw(node: ReactNode) {
 }
 const flush = () => act(async () => void (await new Promise((r) => setTimeout(r, 0))));
 const text = () => document.querySelector<HTMLElement>('[role="dialog"]')?.textContent ?? "";
-const rowOf = (name: string) => [...document.querySelectorAll<HTMLElement>('[role="treeitem"]')].find((r) => r.textContent?.includes(name));
+const rowOf = (name: string) => document.querySelector<HTMLElement>(`section[aria-label="Link"] [aria-label="${name}"]`);
 
 beforeEach(() => {
   queryClient.clear();
@@ -42,6 +42,7 @@ beforeEach(() => {
   queryClient.setQueryData(["secrets"], { secrets: [] });
   queryClient.setQueryData(["quota"], []);
   queryClient.setQueryData(["joincode"], { code: "ABCD", expiresAt: Date.now() + 600_000 });
+  queryClient.setQueryData(["workspaces"], []);
   queryClient.setQueryData(["apps"], { apps: APPS, logins: [], invites: [], links: [KUMO, JEB] });
   vi.stubGlobal("fetch", async () => new Response("{}", { status: 404, headers: { "content-type": "application/json" } }));
 });
@@ -64,9 +65,14 @@ for (const phone of [false, true])
         </Dialog.Root>,
       );
       await flush();
-      // The list of both, neither opened by itself.
-      expect(text()).not.toContain(KUMO.url);
+      // The old route selects the first Link; the second is reachable in the sidebar (or bottom Sheet on phone).
+      expect(text()).toContain(KUMO.url);
       expect(text()).not.toContain(JEB.url);
+      if (phone) {
+        const backBtn = document.querySelector<HTMLButtonElement>(".page-head button")!;
+        await act(async () => backBtn.click());
+        await flush();
+      }
       await act(async () => rowOf("jeb_")!.click());
       await flush();
       expect(text()).toContain(JEB.url);

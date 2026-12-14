@@ -28,6 +28,13 @@ func BeforeLoad(cfg config.Config, st *store.Store, l platform.Launcher, logf fu
 		{Name: "0.2.121-quota-machines", Run: func() error { return upgradeQuota(cfg.StatePath(), logf) }},
 		{Name: "0.2.126-node-ids", Run: func() error { return upgradeNodeIDs(st, logf) }},
 		{Name: "0.2.127-rename-leftovers", Run: func() error { return upgradeRenameLeftovers(st, logf) }},
+		{Name: "0.2.127-github-reseal", Run: func() error {
+			n, err := st.ResealGitHub()
+			if err == nil {
+				logf("server: upgrade: %d GitHub bindings resealed", n)
+			}
+			return err
+		}},
 	}, logf)
 }
 

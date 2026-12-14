@@ -7,6 +7,7 @@ import (
 
 	"github.com/kumoSleeping/iridium/internal/api"
 	"github.com/kumoSleeping/iridium/internal/channel"
+	"github.com/kumoSleeping/iridium/internal/satori"
 	"github.com/kumoSleeping/iridium/internal/session"
 )
 
@@ -133,7 +134,7 @@ func (r *Relay) toolFrom(id, tool string) int64 {
 	if end == 0 {
 		return 0
 	}
-	p, err := r.ss.Messages(id, -1, -1)
+	p, err := r.ss.Messages(id, -1, -1, api.RecordView{})
 	if err != nil || len(p.Blocks) == 0 {
 		return end
 	}
@@ -184,7 +185,7 @@ func (r *Relay) settleAt(id, ch string, seq, to int64, origin string) {
 // how many, how many of them sent a subagent off, the last one's name. ok: the page reaches from
 // (a turn longer than that page is not counted).
 func (r *Relay) calls(id string, from, to int64) (n, agents int, last string, ok bool) {
-	p, err := r.ss.Messages(id, -1, -1)
+	p, err := r.ss.Messages(id, -1, -1, api.RecordView{})
 	if err != nil || p.Start > from {
 		return 0, 0, "", false
 	}
@@ -299,14 +300,15 @@ func (r *Relay) writing(id string, st *saying, piece, origin string) {
 	if ch == "" {
 		return // written in no channel: its record's alone
 	}
+	shown := satori.StripPendingStatusTail(st.text.String())
 	if st.seq == 0 {
-		if strings.TrimSpace(st.text.String()) == "" {
+		if strings.TrimSpace(shown) == "" {
 			return // nothing to show yet
 		}
 		st.from, st.hasFrom = r.endOf(id), true
 		r.unthink(st, origin)
 		pre := st.pre
-		m, err := r.log.Begin(ch, id, st.text.String(), true, pre)
+		m, err := r.log.Begin(ch, id, shown, true, pre)
 		if err != nil || m.Seq == 0 {
 			r.logf("relay: channel %s of %s: %v", ch, id, err)
 			st.text.Reset()
@@ -359,7 +361,7 @@ func (r *Relay) written(id, origin string) {
 	if !ok {
 		return
 	}
-	m.Text, m.D.Writing = st.text.String(), true
+	m.Text, m.D.Writing = satori.StripPendingStatusTail(st.text.String()), true
 	st.told = time.Now()
 	r.out.Live("message-updated", m, true, origin)
 }
@@ -369,14 +371,33 @@ func (r *Relay) written(id, origin string) {
 // whether it was its reply.
 func (r *Relay) say(id string, st *saying, text, origin string) {
 	ch := r.where(id, st)
-	var m channel.Message
-	switch {
-	case ch == "":
+	if ch == "" {
 		st.seq, st.last = 0, text
 		st.text.Reset()
 		return
+	}
+	clean, status := satori.ExtractStatus(text)
+	if status.Has {
+		r.MarkChannelState(id, ch)
+		r.host.ApplyTurnStatus(ch, id, status.Need, status.To)
+	}
+	if strings.TrimSpace(clean) == "" {
+		if st.seq != 0 {
+			seq := st.seq
+			st.seq = 0
+			if st.carrier == seq {
+				st.carrier = 0
+			}
+			r.gone(ch, seq, origin)
+		}
+		st.last = text
+		st.text.Reset()
+		return
+	}
+	var m channel.Message
+	switch {
 	case st.seq != 0:
-		got, ok := r.log.Wrote(ch, st.seq, text)
+		got, ok := r.log.Wrote(ch, st.seq, clean)
 		if !ok {
 			st.seq = 0
 			st.text.Reset()
@@ -385,13 +406,10 @@ func (r *Relay) say(id string, st *saying, text, origin string) {
 		m = got
 		r.out.Live("message-updated", m, false, origin)
 	default:
-		if strings.TrimSpace(text) == "" {
-			return
-		}
 		st.from, st.hasFrom = r.endOf(id), true
 		r.unthink(st, origin)
 		pre := st.pre
-		got, err := r.log.Begin(ch, id, text, false, pre)
+		got, err := r.log.Begin(ch, id, clean, false, pre)
 		if err != nil || got.Seq == 0 {
 			r.logf("relay: channel %s of %s: %v", ch, id, err)
 			return
@@ -558,7 +576,14 @@ func (r *Relay) rest(id, origin string) {
 		return
 	}
 	if st.seq != 0 {
-		if m, ok := r.log.Wrote(st.ch, st.seq, st.text.String()); ok {
+		clean, status := satori.ExtractStatus(st.text.String())
+		if status.Has {
+			r.MarkChannelState(id, st.ch)
+			r.host.ApplyTurnStatus(st.ch, id, status.Need, status.To)
+		}
+		if strings.TrimSpace(clean) == "" {
+			r.gone(st.ch, st.seq, origin)
+		} else if m, ok := r.log.Wrote(st.ch, st.seq, clean); ok {
 			r.out.Live("message-updated", m, false, origin)
 		}
 	}

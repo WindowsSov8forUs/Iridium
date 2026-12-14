@@ -52,6 +52,8 @@ type Folder interface {
 	// Write makes a new file at path of the size bytes r has next: written beside it and put
 	// there whole, never over a file; nothing is at path if it fails, r ending early too.
 	Write(ctx context.Context, path string, r io.Reader, size int64) error
+	// Commit installs one tool output only if the file still matches base.
+	Commit(ctx context.Context, path, base string, data []byte) error
 	// WriteMax is the largest file Write takes there (0: any), for an answer before it begins.
 	WriteMax() int64
 	// Mkdir makes the directory at path, its parent there already; one there is an error.

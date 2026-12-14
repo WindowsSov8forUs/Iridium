@@ -86,7 +86,7 @@ func (s *Server) shellers(h http.HandlerFunc) http.HandlerFunc {
 			h(w, r)
 			return
 		}
-		if !s.isLinkCaller(c) && (!c.Host() && !c.Web() && !c.agent && c.session == "" || !s.nonGuest(c)) {
+		if !s.linkRights(c).Bash && (!c.Host() && !c.Web() && !c.agent && c.session == "" || !s.nonGuest(c)) {
 			forbid(w, errors.New("command lines are the host's, people's and agents'"))
 			return
 		}

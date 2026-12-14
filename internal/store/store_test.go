@@ -326,7 +326,7 @@ func TestNicksOfSessions(t *testing.T) {
 	}
 }
 
-// A cleared session's successor has what was its own: its card, what it remembered;
+// A cleared session's successor has what was its own: its card;
 // and knows which session it went on from (profiles.go).
 func TestMoveAgentProfile(t *testing.T) {
 	s, err := Open(filepath.Join(t.TempDir(), "x.db"))
@@ -335,9 +335,6 @@ func TestMoveAgentProfile(t *testing.T) {
 	}
 	defer s.Close()
 	if err := s.SetProfile(ChannelProfileKey("a"), Profile{Persona: "tests", Avatar: "🧪"}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := s.AddMemory(Memory{Owner: ChannelProfileKey("a"), Text: "short answers", Session: "a"}); err != nil {
 		t.Fatal(err)
 	}
 	// Its place in a channel; nothing keyed by its id as a channel (a session is no channel).
@@ -367,17 +364,13 @@ func TestMoveAgentProfile(t *testing.T) {
 	if p := s.Profile(ChannelProfileKey("c")); p.Persona != "tests" || p.Avatar != "🧪" || s.Profile(ChannelProfileKey("a")) != (Profile{}) {
 		t.Errorf("the card: %+v", p)
 	}
-	if ms, _ := s.Memories(ChannelProfileKey("c"), 0); len(ms) != 1 || ms[0].Text != "short answers" {
-		t.Errorf("the memory: %+v", ms)
-	}
 	if b := s.Before("c", 3); len(b) != 2 || b[0].Session != "b" || b[1].Session != "a" {
 		t.Errorf("before: %+v", b)
 	}
 	if a, b, c, x := s.Now("a"), s.Now("b"), s.Now("c"), s.Now("x"); a != "c" || b != "c" || c != "c" || x != "x" {
 		t.Errorf("now: a %s, b %s, c %s, x %s", a, b, c, x)
 	}
-	// Kept as a role: a copy of what it remembered goes onto the card, and a copy of the card's
-	// into a session started from it; each its own from then on.
+	// Kept as a role: its fields and per-login last use are preserved.
 	if err := s.PutRole(Role{ID: "r1", Name: "fish", Agent: "dsh", Model: "flash", Effort: "high", Preset: "ptc", Attach: "omd.ultra.workflow"}); err != nil {
 		t.Fatal(err)
 	}
@@ -399,27 +392,6 @@ func TestMoveAgentProfile(t *testing.T) {
 	}
 	if u, _ := s.RoleUses("p:a/y"); len(u) != 0 {
 		t.Errorf("another's: %v", u)
-	}
-	if _, err := s.AddMemory(Memory{Owner: RoleProfileKey("r1"), Text: "old"}); err != nil {
-		t.Fatal(err)
-	}
-	if err := s.SetMemories(RoleProfileKey("r1"), ChannelProfileKey("c")); err != nil {
-		t.Fatal(err)
-	}
-	if err := s.SetMemories(ChannelProfileKey("d"), RoleProfileKey("r1")); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := s.AddMemory(Memory{Owner: ChannelProfileKey("d"), Text: "d's own"}); err != nil {
-		t.Fatal(err)
-	}
-	if ms, _ := s.Memories(RoleProfileKey("r1"), 0); len(ms) != 1 || ms[0].Text != "short answers" || ms[0].Session != "a" {
-		t.Errorf("the role's memory: %+v", ms)
-	}
-	if ms, _ := s.Memories(ChannelProfileKey("d"), 0); len(ms) != 2 || ms[1].Text != "short answers" {
-		t.Errorf("d's memory: %+v", ms)
-	}
-	if ms, _ := s.Memories(ChannelProfileKey("c"), 0); len(ms) != 1 {
-		t.Errorf("c's memory: %+v", ms)
 	}
 	// Named: the first unread one stays; one that names the reader takes the place of "everyone".
 	_ = s.AddChannelAt("ch", "web/u", 5, true)
@@ -498,12 +470,27 @@ func TestRolesNoLink(t *testing.T) {
 	if names, _ := s.AgentNames(); names["a"] != "fish" || names["b"] != "" {
 		t.Errorf("names: %v", names)
 	}
+	memTexts := func(owner string) (out []string) {
+		rows, err := s.db.Query(`SELECT text FROM memories WHERE owner = ? ORDER BY id DESC`, owner)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var text string
+			if err := rows.Scan(&text); err != nil {
+				t.Fatal(err)
+			}
+			out = append(out, text)
+		}
+		return out
+	}
 	for _, id := range []string{"a", "b"} {
-		if ms, _ := s.Memories(ChannelProfileKey(id), 0); len(ms) != 2 || ms[0].Text != "two" || ms[1].Text != "one" {
+		if ms := memTexts(ChannelProfileKey(id)); len(ms) != 2 || ms[0] != "two" || ms[1] != "one" {
 			t.Errorf("%s's memory: %+v", id, ms)
 		}
 	}
-	if ms, _ := s.Memories(RoleProfileKey("r1"), 0); len(ms) != 2 {
+	if ms := memTexts(RoleProfileKey("r1")); len(ms) != 2 {
 		t.Errorf("the role's memory: %+v", ms)
 	}
 	if rs, _ := s.Roles(); len(rs) != 1 || rs[0].Name != "fish" {

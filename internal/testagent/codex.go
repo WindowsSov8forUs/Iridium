@@ -13,7 +13,7 @@ import (
 // CodexModels is the file beside the fake Codex (its program's directory) naming, a line each,
 // the models it lists, the first its default, as the account it is logged in to would: a test
 // writes it to log in to another. Read as it starts, as Codex reads its login. None: fake-model
-// alone.
+// alone. A model:level entry adds that effort to the model's low and high.
 const CodexModels = "codex-models"
 
 // CodexHold is a file beside the fake Codex: while it is there, model/list is not answered (a
@@ -61,14 +61,18 @@ func Codex() int {
 				time.Sleep(20 * time.Millisecond)
 			}
 			var data []map[string]any
-			for i, id := range models {
+			for i, model := range models {
+				id, extra, _ := strings.Cut(model, ":")
+				levels := []map[string]string{
+					{"reasoningEffort": "low", "description": "low"},
+					{"reasoningEffort": "high", "description": "high"},
+				}
+				if extra != "" {
+					levels = append(levels, map[string]string{"reasoningEffort": extra, "description": extra})
+				}
 				data = append(data, map[string]any{
 					"id": id, "displayName": id, "description": "the fake", "isDefault": i == 0,
-					"defaultReasoningEffort": "low",
-					"supportedReasoningEfforts": []map[string]any{
-						{"reasoningEffort": "low", "description": "low"},
-						{"reasoningEffort": "high", "description": "high"},
-					},
+					"defaultReasoningEffort": "low", "supportedReasoningEfforts": levels,
 				})
 			}
 			result = map[string]any{"data": data}

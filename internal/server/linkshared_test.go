@@ -4,6 +4,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/kumoSleeping/iridium/internal/api"
 	"github.com/kumoSleeping/iridium/internal/satori"
@@ -46,6 +47,26 @@ func TestLinkSharedGroups(t *testing.T) {
 		}
 		return out
 	}
+	// Read as the page does, once B has received the new scope. The
+	// provider's PATCH response and the access stream travel independently.
+	changes := watchStates(t, b.base, nil, "channels")
+	awaitScope := func(groups ...int64) {
+		t.Helper()
+		deadline := time.After(10 * time.Second)
+		for {
+			select {
+			case _, open := <-changes:
+				if !open {
+					t.Fatal("channel stream ended")
+				}
+				if v, ok := b.s.receivedAccess.Load(node); ok && slices.Equal(v.(api.LinkAccess).Groups, groups) {
+					return
+				}
+			case <-deadline:
+				t.Fatalf("no channel update for new scope %v", groups)
+			}
+		}
+	}
 	// Nothing shared by default: nothing listed, nothing read.
 	if got := remote(); len(got) != 0 {
 		t.Fatalf("shared by default: %+v", got)
@@ -61,6 +82,7 @@ func TestLinkSharedGroups(t *testing.T) {
 		t.Fatalf("kept: %+v", v.Groups)
 	}
 
+	awaitScope(ga)
 	// B: ga's channel, read; gb's, nowhere.
 	if got := remote(); !slices.Equal(got, []string{node + "/" + inA}) {
 		t.Fatalf("shared: %+v", got)
@@ -87,6 +109,7 @@ func TestLinkSharedGroups(t *testing.T) {
 
 	// Taken back: none again.
 	a.want(200, "socket", "PATCH", "/v1/internal/serverlinks/"+link, api.ServerLinkPatch{Groups: &[]int64{}}, &v)
+	awaitScope()
 	if got := remote(); len(got) != 0 || len(v.Groups) != 0 {
 		t.Fatalf("taken back: %+v %+v", got, v.Groups)
 	}

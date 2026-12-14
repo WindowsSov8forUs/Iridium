@@ -13,7 +13,7 @@ import { FileWindow } from "../src/file-window";
 import { t } from "../src/i18n";
 
 /** This machine's own page, logged in as a person (docs/node.md "本机"). */
-const LOCAL_ME = { id: "home/o1", name: "kumo", app: "home", node: "home", login: "o1", local: true, shell: true, public: false, usedToday: 0 };
+const LOCAL_ME = { id: "home/o1", name: "kumo", app: "home", node: "home", login: "o1", local: true, shell: true, public: false, admin: true, bash: true, usedToday: 0 };
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -106,4 +106,68 @@ test("no shell key where none may be opened", () => {
   draw("/top", { "/top": [] });
   expect(() => button(document, t("tty.new"))).toThrow();
   button(document, t("browse.newHere"));
+});
+
+test("pick mode locks computer switcher, replaces New here with Choose this folder, and invokes onPick", () => {
+  const picked: { machine: string; path: string }[] = [];
+  const listing: DirListing = { path: "/top", open: true, entries: [] };
+  vi.spyOn(api, "browseFiles").mockResolvedValue(listing);
+  queryClient.setQueryData(["me"], LOCAL_ME);
+  queryClient.setQueryData(["apps"], { apps: [] });
+  queryClient.setQueryData(folderKey("/top"), listing);
+  host = document.createElement("div");
+  document.body.append(host);
+  root = createRoot(host);
+  act(() =>
+    root.render(
+      <QueryClientProvider client={queryClient}>
+        <Dialog.Root open>
+          <FileWindow>
+            <FileBrowser machine="" path="/top" pick={{ lockMachine: true, onPick: (p) => void picked.push(p) }} />
+          </FileWindow>
+        </Dialog.Root>
+      </QueryClientProvider>,
+    ),
+  );
+  expect(() => button(document, t("browse.newHere"))).toThrow();
+  expect(() => button(document, t("device.computer"))).toThrow();
+  act(() => button(document, t("browse.chooseHere")).click());
+  expect(picked).toEqual([{ machine: "", path: "/top" }]);
+});
+
+test("directory menu offers New group only on this host, not on another computer", async () => {
+  const mac = { id: "mac1", name: "kumo-mac", type: "computer", online: true, usedToday: 0, computer: { os: "darwin", home: "/Users/kumo", sep: "/", agents: [], seenAt: 0 } };
+  const local = draw("/top", { "/top": [entry("proj", "dir")] }, [mac]);
+  await act(async () => void button(local.list, "proj").dispatchEvent(new MouseEvent("contextmenu", { button: 2, bubbles: true, cancelable: true })));
+  expect([...document.querySelectorAll('[role="menuitem"]')].map((m) => m.textContent?.trim())).toContain(t("group.make"));
+
+  act(() => root.unmount());
+  host.remove();
+  queryClient.clear();
+
+  const listing: DirListing = { path: "/Users/kumo", open: true, entries: [entry("proj", "dir")] };
+  vi.spyOn(api, "browseFiles").mockResolvedValue(listing);
+  queryClient.setQueryData(["me"], LOCAL_ME);
+  queryClient.setQueryData(["apps"], { apps: [mac] });
+  queryClient.setQueryData(["browse-files", "mac1", "/Users/kumo"], listing);
+  host = document.createElement("div");
+  document.body.append(host);
+  root = createRoot(host);
+  act(() =>
+    root.render(
+      <QueryClientProvider client={queryClient}>
+        <Dialog.Root open>
+          <FileWindow>
+            <FileBrowser machine="mac1" path="/Users/kumo" />
+          </FileWindow>
+        </Dialog.Root>
+      </QueryClientProvider>,
+    ),
+  );
+  const remoteList = document.querySelector<HTMLUListElement>("ul[role=list]")!;
+  Object.defineProperty(remoteList.parentElement!, "clientHeight", { value: 360 });
+  await act(async () => void button(remoteList, "proj").dispatchEvent(new MouseEvent("contextmenu", { button: 2, bubbles: true, cancelable: true })));
+  const items = [...document.querySelectorAll('[role="menuitem"]')].map((m) => m.textContent?.trim());
+  expect(items).not.toContain(t("group.make"));
+  expect(items).toContain(t("browse.copyChatLink"));
 });

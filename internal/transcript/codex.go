@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/kumoSleeping/iridium/internal/api"
+	"github.com/kumoSleeping/iridium/internal/passthrough"
 )
 
 // Codex is codex-cli's rollout format (Rhodium §6.4, §7.7; 0.162.1–0.165.0): one
@@ -29,8 +30,10 @@ type codexLine struct {
 	Timestamp string `json:"timestamp"`
 	Type      string `json:"type"`
 	Payload   struct {
-		Type string          `json:"type"`
-		Item json.RawMessage `json:"item"`
+		Type    string          `json:"type"`
+		Role    string          `json:"role"`
+		Content json.RawMessage `json:"content"`
+		Item    json.RawMessage `json:"item"`
 	} `json:"payload"`
 }
 
@@ -80,9 +83,6 @@ func codexBlocks(off int64, raw []byte, max int, sources Sources) []api.Block {
 		text, n := clip(string(raw), max)
 		return []api.Block{{At: fmt.Sprintf("%d.0", off), Kind: api.BlockKindSystem, Event: api.SystemEventUnreadable, Text: text, Length: n}}
 	}
-	if l.Type != "event_msg" {
-		return nil
-	}
 	var blocks []api.Block
 	var t int64
 	if ts, err := time.Parse(time.RFC3339Nano, l.Timestamp); err == nil {
@@ -92,6 +92,30 @@ func codexBlocks(off int64, raw []byte, max int, sources Sources) []api.Block {
 		b.At = fmt.Sprintf("%d.%d", off, len(blocks))
 		b.Time = t
 		blocks = append(blocks, b)
+	}
+	if l.Type == "response_item" {
+		if l.Payload.Type == "message" && l.Payload.Role == "developer" {
+			var parts []struct {
+				Type string `json:"type"`
+				Text string `json:"text"`
+			}
+			_ = json.Unmarshal(l.Payload.Content, &parts)
+			var out []string
+			for _, p := range parts {
+				if (p.Type == "input_text" || p.Type == "text") && p.Text != "" {
+					out = append(out, p.Text)
+				}
+			}
+			text := strings.TrimSpace(strings.Join(out, "\n\n"))
+			if strings.HasPrefix(text, "<update ") || strings.HasPrefix(text, "<prompt-now ") {
+				add(api.Block{Kind: api.BlockKindSystem, Event: api.SystemEventIridium, Text: text})
+				return blocks
+			}
+		}
+		return nil
+	}
+	if l.Type != "event_msg" {
+		return nil
 	}
 	switch l.Payload.Type {
 	case "turn_aborted":
@@ -106,8 +130,8 @@ func codexBlocks(off int64, raw []byte, max int, sources Sources) []api.Block {
 		return nil
 	}
 	call := func(name string, input any, result string, failed bool, images ...api.Image) {
-		b, _ := json.MarshalIndent(input, "", "  ")
-		in, n := clip(string(b), max)
+		b, _ := json.Marshal(input)
+		in, n := formatToolInput(b, max)
 		add(api.Block{Kind: api.BlockKindTool, ID: it.ID, Name: name, Input: in, Length: n})
 		text, m := clip(result, max)
 		add(api.Block{Kind: api.BlockKindResult, ID: it.ID, Text: text, Length: m, Error: failed, Images: images})
@@ -180,7 +204,11 @@ func codexBlocks(off int64, raw []byte, max int, sources Sources) []api.Block {
 		if out == "" && len(it.Error) > 0 && string(it.Error) != "null" {
 			out = string(it.Error)
 		}
-		call("mcp__"+it.Server+"__"+it.Tool, args, out, failed || isErr, images...)
+		name := "mcp__" + it.Server + "__" + it.Tool
+		if n, ok := passthrough.ServerTool(it.Server, it.Tool); ok {
+			name = n
+		}
+		call(name, args, out, failed || isErr, images...)
 	case "ImageView":
 		// The picture is not on this line: the output of the script that viewed it has it
 		// (codexShown). Its type by its name, till it is read.

@@ -32,12 +32,13 @@ type Run struct {
 	m  *Machine
 	c  *wire.Conn
 
-	mu     sync.Mutex
-	q      []RunEvent
-	queued int
-	over   bool // its last event is queued
-	kick   chan struct{}
-	ended  chan struct{}
+	mu       sync.Mutex
+	q        []RunEvent
+	queued   int
+	overflow bool // the queue filled: stop requested, only the final event is still accepted
+	over     bool // its last event is queued
+	kick     chan struct{}
+	ended    chan struct{}
 }
 
 // Run starts line at the machine, by shell (wire.RunParams.Shell), in cwd ("" its home), with env
@@ -76,6 +77,7 @@ func (r *Run) Next(ctx context.Context) (RunEvent, error) {
 		r.mu.Lock()
 		if len(r.q) > 0 {
 			ev := r.q[0]
+			r.q[0] = RunEvent{}
 			r.q = r.q[1:]
 			r.queued -= len(ev.Data)
 			r.mu.Unlock()
@@ -108,13 +110,13 @@ func (r *Run) Stop(ctx context.Context) error {
 func (r *Run) push(ev RunEvent) {
 	last := ev.Exit != nil || ev.Gone
 	r.mu.Lock()
-	if r.over {
+	if r.over || (r.overflow && !last) {
 		r.mu.Unlock()
 		return
 	}
-	stop := false
-	if !last && r.queued+len(ev.Data) > runQueue {
-		stop = true // not read: what comes after is dropped, and the run is ended
+	stop := !last && r.queued+len(ev.Data) > runQueue
+	if stop {
+		r.overflow = true
 	} else {
 		r.q = append(r.q, ev)
 		r.queued += len(ev.Data)

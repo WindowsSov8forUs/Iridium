@@ -73,6 +73,14 @@ export function WinKeys({ className }: { className?: string }) {
       mac={app.os === "darwin"}
       full={full}
       ask={(v) => ask("win", v)}
+      labels={{
+        min: t("app.min"),
+        max: t("app.max"),
+        restore: t("app.restore"),
+        full: t("app.full"),
+        unfull: t("app.unfull"),
+        close: t("app.close"),
+      }}
       className={className}
     />
   );

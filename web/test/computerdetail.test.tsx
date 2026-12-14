@@ -15,9 +15,9 @@ import { ComputerDetail, SettingsWindow } from "../src/manage";
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 // kumo-test, a guest here (who manages nothing), owner of the Mac; and another guest, not.
-const OWNER: Me = { id: "home/k1", name: "kumo-test", app: "home", node: "home", login: "k1", web: true, guest: true, public: true, usedToday: 0 };
+const OWNER: Me = { id: "home/k1", name: "kumo-test", app: "home", node: "home", login: "k1", web: true, admin: false, bash: false, public: true, usedToday: 0 };
 const OTHER: Me = { ...OWNER, id: "home/k2", name: "other", login: "k2" };
-const ADMIN: Me = { ...OWNER, id: "home/k3", name: "admin", login: "k3", guest: false };
+const ADMIN: Me = { ...OWNER, id: "home/k3", name: "admin", login: "k3", admin: true, bash: true };
 // Each as a login of this node in GET internal/apps (Login.id: its login ID).
 const loginOf = (m: Me): Login => ({ app: m.app, id: m.login!, name: m.name, online: true, usedToday: 0 });
 const MAC_M: Computer = { os: "darwin", arch: "arm64", home: "/Users/kumo", sep: "/", agents: [], seenAt: 1, shell: true, grant: true };
@@ -71,50 +71,67 @@ describe("a computer's page", () => {
     expect(deleteKey(el)).toBeTruthy();
   });
 
-  test("who manages, not its owner: the same keys", async () => {
-    as(ADMIN);
-    const el = await draw(<ComputerDetail a={MAC} />);
-    expect(faceKey(el)).toBeTruthy();
-    expect(shellSwitch(el)).toBeTruthy();
-    expect(foldersLine(el)).toBeTruthy();
-    expect(sharedLine(el)).toBeTruthy();
-  });
-
-  test("anyone else: text, nothing to press", async () => {
-    as(OTHER);
-    const shared = { ...MAC, users: [OTHER.login!] };
-    queryClient.setQueryData(["apps"], { apps: [shared], logins: [loginOf(OTHER)], invites: [] });
-    const el = await draw(<ComputerDetail a={shared} />);
-    expect(sharedLine(el)).toBeUndefined();
-    expect(el.textContent).toContain(OTHER.name);
-    expect(faceKey(el)).toBeNull();
-    expect(shellSwitch(el)).toBeNull();
-    expect(foldersLine(el)).toBeUndefined();
-    expect(deleteKey(el)).toBeUndefined();
-    expect(el.textContent).toContain(t("manage.on"));
-    expect(el.textContent).toContain(t("grant.allFolders"));
-  });
-
-  test("its owner, a guest: 电脑 in 设置, shared there with the logins it sees", async () => {
+  test("a personal computer is locked to its single owner: no transfer, release, or sharing controls", async () => {
     as(OWNER);
-    // One shared with that the guest does not see stays shared.
-    const hidden = "outside-channel";
-    const unrelated = { ...MAC, id: "unrelated", owner: { id: "elsewhere", name: "someone else" } };
-    queryClient.setQueryData(["apps"], { apps: [{ ...MAC, users: [hidden] }, unrelated], logins: [loginOf(OWNER), loginOf(OTHER), { ...loginOf(ADMIN), app: "another-app" }], invites: [] });
-    const share = vi.spyOn(api, "setComputerUsers").mockResolvedValue({ ok: true });
+    queryClient.setQueryData(["apps"], { apps: [MAC], logins: [loginOf(OWNER), loginOf(OTHER)], invites: [] });
+    const el = await draw(<ComputerDetail a={MAC} />);
+    expect(sharedLine(el)).toBeUndefined();
+    expect(keyOf(el, t("apps.notMine"))).toBeUndefined();
+    expect(el.querySelector(`button[aria-label="${t("machines.login")}"]`)).toBeNull();
+    expect(el.querySelector(`button[aria-label="${t("access.master")}"]`)).toBeNull();
+  });
+
+  test("anyone other than the owner (including admins) has no controls on another user's personal computer", async () => {
+    for (const viewer of [ADMIN, OTHER]) {
+      as(viewer);
+      const el = await draw(<ComputerDetail a={MAC} />);
+      expect(faceKey(el)).toBeNull();
+      expect(shellSwitch(el)).toBeNull();
+      expect(foldersLine(el)).toBeUndefined();
+      expect(sharedLine(el)).toBeUndefined();
+      expect(deleteKey(el)).toBeUndefined();
+    }
+  });
+
+  test("personal computers live under Me (not a top-level Computers sidebar section) with no sharing picker", async () => {
+    as(OWNER);
+    queryClient.setQueryData(["apps"], { apps: [MAC], logins: [loginOf(OWNER), loginOf(OTHER)], invites: [] });
     const el = await draw(<Dialog.Root open><SettingsWindow tab="computers" theme="auto" setTheme={() => {}} /></Dialog.Root>);
-    const row = el.querySelector<HTMLElement>('[data-flip="item:computer:mac"]')!;
-    expect(row.textContent).toContain(t("share.count", { n: 1 }));
-    expect(el.querySelector('[data-flip="item:computer:unrelated"]')).toBeNull();
+    // Connected Computers sidebar section is completely removed.
+    expect(el.querySelector(`section[aria-label="${t("manage.connectedComputers")}"]`)).toBeNull();
+    // Clicking the owner's computer inside Me opens its detail with owner controls and no sharing picker.
+    const row = el.querySelector<HTMLElement>(`[data-flip="item:computer:${MAC.id}"]`)!;
+    expect(row).toBeTruthy();
     await act(async () => row.click());
-    await act(async () => sharedLine(el)!.click());
-    const rows = [...document.body.querySelectorAll<HTMLButtonElement>('[role="group"] button[role="checkbox"]')];
-    expect(rows.length).toBe(1);
-    expect(rows[0].textContent).toContain(OTHER.name);
-    expect(document.body.textContent).not.toContain(hidden);
-    await act(async () => rows[0].click());
-    await act(async () => keyOf(document.body, t("guest.pick"))!.click());
-    expect(share).toHaveBeenCalledWith("mac", [hidden, OTHER.login]);
+    expect(shellSwitch(el)?.getAttribute("aria-checked")).toBe("true");
+    expect(sharedLine(el)).toBeUndefined();
+    expect(deleteKey(el)).toBeTruthy();
+  });
+
+  test("an incoming Link shows its received summary as read-only independently of a computer with the same name", async () => {
+    as(OWNER);
+    const incoming: App = {
+      id: "east",
+      name: MAC.name,
+      type: "iridium",
+      online: true,
+      usedToday: 0,
+      linkGrant: { admin: false, bash: true },
+      received: { on: true, users: [{ who: OWNER.id, admin: false, bash: true }], offered: [], all: true, groups: [] },
+    };
+    queryClient.setQueryData(["apps"], { apps: [MAC, incoming], logins: [loginOf(OWNER), loginOf(OTHER)], invites: [] });
+    const el = await draw(
+      <Dialog.Root open>
+        <SettingsWindow tab="machines" theme="auto" setTheme={() => {}} />
+      </Dialog.Root>,
+    );
+    expect(el.querySelector(`section[aria-label="${t("manage.connectedComputers")}"]`)).toBeNull();
+    const linkGroup = el.querySelector('section[aria-label="Link"]')!;
+    const peer = linkGroup.querySelector<HTMLElement>(`[aria-label="${MAC.name}"]`)!;
+    await act(async () => peer.click());
+    expect(peer.matches('[aria-current="true"],[aria-selected="true"]')).toBe(true);
+    expect(el.querySelector(`[aria-label="${t("nav.back")}"]`)).toBeNull();
+    expect(el.querySelector(`button[aria-label="${t("machines.addUser")}"]`)).toBeNull();
   });
 
   test("its folders: one taken off (not its last), or all of them again", async () => {

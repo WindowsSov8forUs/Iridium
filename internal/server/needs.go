@@ -141,15 +141,15 @@ func (cs *needs) poke() {
 	}()
 }
 
-// peek is pending need id, unclaimed.
-func (cs *needs) peek(id string) (api.Need, bool) {
+// Status checks also need the original request after it has been answered.
+func (cs *needs) lookup(id string, pending bool) (api.Need, bool) {
 	cs.mu.Lock()
 	defer cs.mu.Unlock()
-	c := cs.all[id]
-	if c == nil || c.state.State != "pending" || time.Now().UnixMilli() >= c.c.ExpiresAt {
+	n := cs.all[id]
+	if n == nil || pending && (n.state.State != "pending" || time.Now().UnixMilli() >= n.c.ExpiresAt) {
 		return api.Need{}, false
 	}
-	return c.c, true
+	return n.c, true
 }
 
 // take claims pending need id for answering: no one else answers it meanwhile.

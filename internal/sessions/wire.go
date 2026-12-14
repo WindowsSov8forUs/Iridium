@@ -30,6 +30,9 @@ const Path = "/v1/internal/link/sessions"
 
 // Msg is one message of the connection.
 type Msg struct {
+	Limited bool            `json:"limited,omitempty"`
+	Who     string          `json:"who,omitempty"`
+	Access  json.RawMessage `json:"access,omitempty"`
 	// A call (B to A): ID, M the method of Sessions (or Open, Close), A its arguments in order,
 	// its context left out. Its reply (A to B): the same ID, R what it gave but its error, or E.
 	ID int64             `json:"id,omitempty"`

@@ -72,10 +72,6 @@ func (s *Server) usageWho(id string) (api.UsageWho, bool) {
 func (s *Server) farCaller(id string, c session.Call) session.Call {
 	if c.Who == "" {
 		who, _ := s.Owner(id)
-		if who == "" {
-			c.Computers = s.callComputers(id, "")
-			return c
-		}
 		c.Who, c.Name = who, who
 		if w, ok := s.usageWho(who); ok {
 			c.Name = cmpOr(w.Name, who)
@@ -86,7 +82,11 @@ func (s *Server) farCaller(id string, c session.Call) session.Call {
 			c.Face = w.Avatar
 		}
 	}
-	c.Computers = s.callComputers(id, c.Who)
+	who := c.Who
+	if p := c.ComputersFor; p != nil {
+		who = p.ID
+	}
+	c.Computers = s.callComputers(id, who)
 	return c
 }
 

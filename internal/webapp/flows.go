@@ -19,7 +19,9 @@ type flowKind int
 const (
 	flowJoin flowKind = iota + 1
 	flowLogin
-	flowBind // a passkey bound from a login's own page (devices.go)
+	flowBindLink    // a single-use browser handoff for registration only
+	flowBrowserBind // its registration ceremony, independent of browser login sessions
+	flowBind        // a passkey bound from a login's own page (devices.go)
 )
 
 // flow is one pending ceremony. Its ID goes to the page; it is taken once.

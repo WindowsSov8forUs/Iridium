@@ -8,7 +8,6 @@ import { Dialog } from "@base-ui/react/dialog";
 import { ChevronLeft } from "lucide-react";
 import { useState } from "react";
 import { useApps } from "../data";
-import { useWindowBack } from "../file-window";
 import { t, useLang } from "../i18n";
 import { useListRow } from "../store";
 import { IconKey, ServerFace } from "../ui";
@@ -28,11 +27,9 @@ export default function ForwardPage({ f, at }: { f: Fwd; at?: FwdAt }) {
   const [back, setBack] = useState(false);
   const top = stack.at(-1)!;
   const out = () => (setBack(true), setStack((s) => s.slice(0, -1)));
-  // The blank over the window, in the phone's layout, the same way back (file-window.tsx).
-  useWindowBack(stack.length > 1 ? out : undefined);
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <header className="flex h-12 shrink-0 items-center gap-1 px-3 pointer-coarse:h-13">
+      <header className="flex h-12 shrink-0 items-center gap-1 px-3 pr-12 pointer-coarse:h-13 pointer-coarse:pr-13">
         {stack.length > 1 && (
           <IconKey label={t("nav.back")} onClick={out} className="-ml-1">
             <ChevronLeft size={17} />
@@ -42,7 +39,7 @@ export default function ForwardPage({ f, at }: { f: Fwd; at?: FwdAt }) {
           <ForwardHead n={forwardCount(top)} />
         </Dialog.Title>
       </header>
-      <div key={stack.length} data-dir={back ? "back" : undefined} className="g-slide flex min-h-0 flex-1 flex-col overflow-y-auto">
+      <div key={stack.length} data-dir={back ? "back" : undefined} className="g-slide no-bar flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain">
         <div className="chat-scope flex w-full flex-col gap-4 px-4 pt-2 pb-6">
           {top.msgs.map((m, i) => (
             <ForwardMsg key={`${m.id}:${i}`} m={m} at={at} open={(g) => (setBack(false), setStack((s) => [...s, g]))} />
@@ -92,7 +89,7 @@ function ForwardMsg({ m, open, at }: { m: FwdMsg; open: (f: Fwd) => void; at?: F
           {listed && session ? <ChannelFace id={session} agent={listed.agent} size={size} logo={chatLogoSize(size)} /> : <MemberFace member={m.user} name={m.who} size={size} />}
         </span>
       ) : (
-        <ServerFace size={size} />
+        <ServerFace size={size} script />
       )}
       <Run className="flex min-w-0 flex-1 flex-col gap-1.5">
         <div className="flex min-h-(--text-xs--line-height) min-w-0 items-center">

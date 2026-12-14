@@ -6,29 +6,39 @@
 // one a row, read from the agent's own record over the lines the work spans; a step pressed, its
 // card (input, output, diff) from that row. Which lines are open is kept in this browser.
 import { Popover } from "@base-ui/react/popover";
-import { ChevronRight, FoldVertical, Plug } from "lucide-react";
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from "react";
+import { ChevronRight, FoldVertical, Image as ImageIcon, Plug } from "lucide-react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ButtonHTMLAttributes, type CSSProperties, type MouseEvent, type ReactNode, type RefObject } from "react";
 import type { Block, SessionState } from "../api/types.gen";
-import { useManages } from "../data";
+import { useHostAccess } from "../data";
+import { motion } from "../motion";
+import { ahead, useAhead } from "../prefetch";
+import { toast } from "../toast";
+import { heldStep, readStep, waitOpen } from "./recordopen";
 import { CAN_ALL, type Can } from "../who";
-import { useCarriedPick } from "../store";
+import { useCarriedPick, useListRow } from "../store";
 import { t, useLang } from "../i18n";
-import { cn, keep, kept, PHONE, PopSurface, useEver } from "../ui";
-import { moveDown } from "./stick";
+import { cn, keep, kept, PopSurface, useEver } from "../ui";
 import { useAway, Where } from "./away";
+import type { AwayPlace } from "./awayof";
 import type { Did, Work } from "./channel/lib";
+import { rememberedWorkRows, rememberWorkRows } from "./channel/rowheights";
 import { cmdOfCall, isShell, type Cmd } from "./cmd";
 import { bgLaunch, diffSum, foldLine, kindOf, runCmds, type Step } from "./fold";
 import { StopKey } from "./live";
 import { Pictures } from "./pictures";
-import { DiffStat, KindIcon, lasted, ROW, StepCard, StepLine, ThinkingLine, tok, took, tookOf, wholeAhead } from "./said";
-
-/** A step's card, the popover of a tool call (and what else opens one as it does: a pull
- *  request named, pull.tsx). */
-export const STEP_POP = "flex w-[min(calc(620px*var(--s)),calc(100vw-16px))] flex-col overflow-hidden";
-import { allStepsOf, readSteps, spanBlocks, spanSub, stepsOf } from "./spans";
+import { DiffStat, KindIcon, lasted, overIt, overRow, ROW, STEP_POP, STEP_POP_MAX, StepCard, StepLine, ThinkingLine, tok, took, tookOf, type Over } from "./said";
+export { overRow, STEP_POP, type Over };
+import { allStepsOf, readSteps, spanBlocks, spanBrief, spanSub, spanWhole, stepsOf } from "./spans";
+import { expandDown } from "./stick";
 
 export { allStepsOf, readSteps, stepsOf };
+
+/** Reveal transition duration scaled by row count: short lists stay at --move (220ms),
+ *  while very long tool lists open and close at a readable pace (capped at 600ms). */
+export function revealDuration(rows: number, base = 220): number {
+  if (rows <= 6) return base;
+  return Math.min(600, Math.round(base + 48 * (Math.sqrt(rows) - Math.sqrt(6))));
+}
 
 /** A compaction as one of the line's steps (kumo, 2026-11-26: a tool's row with its icon, each
  *  agent's own, not a rule across the channel): going on, the seconds so far, counted from when it
@@ -64,6 +74,7 @@ const sameOnly = (a: Only | null, b: Only | null) => !!a && !!b && a.name === b.
 const isOnly = (s: Step, o: Only | null) => !o || (o.name === "" ? s.kind === "thinking" : s.kind === "tool" && s.name === o.name && (!o.sorted || (cmdOfCall(s) === o.cmd && !!s.result?.error === !!o.failed)));
 
 const useSpan = (session: string | null, from: number | undefined): Block[] | undefined => useSyncExternalStore(spanSub, () => (from === undefined || !session ? undefined : spanBlocks(session, from)));
+const useSpanWhole = (session: string | null, from: number | undefined, to?: number): boolean => useSyncExternalStore(spanSub, () => (from === undefined || !session ? false : spanWhole(session, from, to)));
 
 // --- which lines are open, kept in this browser ---
 
@@ -152,29 +163,11 @@ function didParts(did: Did): string[] {
   return parts;
 }
 
-/** A step pressed: its card, out of its row (kept as it shuts, to fold back into it). */
 /** How long an agent that has done nothing yet in its turn is said to be being reached. */
 const REACH = 4000;
 
-/** The card open out of a row: key the row, group its steps (their places), at the one chosen. */
-type Card = { key: string; at: string; group: string[]; el: HTMLElement; open: boolean; over?: Over };
-/** On a phone, where a step's card stands: right over the row it is of, as wide as the window less
- *  its margins, as tall as what it holds up to under the top bar (kumo, 2026-11-25). row: the
- *  row's box; room: px from under the top bar to it. Taken as it opens. */
-type Over = { row: DOMRect; room: number };
-
-/** A row nearer the top than ROOM: the conversation moved down first to make that much room over
- *  it, as far as it goes. Not on a phone: undefined. */
-const ROOM = 280;
-function overRow(el: HTMLElement): Over | undefined {
-  if (!matchMedia(PHONE).matches) return undefined;
-  const log = el.closest<HTMLElement>("[role=log]");
-  const top = (log ? log.getBoundingClientRect().top + parseFloat(getComputedStyle(log).paddingTop || "0") : 0) + 4;
-  const room = () => el.getBoundingClientRect().top - 4 - top;
-  if (room() < ROOM) moveDown(log, ROOM - room());
-  return { row: el.getBoundingClientRect(), room: Math.max(120, room()) };
-}
-
+/** Only the selected step needs a complete record. */
+type Card = { step: Step; el: HTMLElement; open: boolean; over?: Over };
 /** An agent's work on a message of channel (n, its number): work, as the message carries it; or
  *  did, what an older message says was done before it, and span: where that is in the record, if
  *  it says. session: the agent's, whose record it is. may: the one looking may stop it. esc: Esc
@@ -185,11 +178,13 @@ function overRow(el: HTMLElement): Over | undefined {
  *  off: an agent's words carried as a login's before 0.2.108, lib.ts far): its line what its
  *  message says alone (writing: its words still being written), nothing opened, nothing asked here
  *  by its session, its turn stopped by stop where can says (session: what tells its keys apart). */
-export function WorkLine({ channel, n, session, work, did, span, may, esc, writing, can = CAN_ALL, stop }: { channel: string; n: number; session: string; work?: Work; did?: Did; span?: { from: number; to: number }; may: boolean; esc?: boolean; writing?: boolean; can?: Can; stop?: () => Promise<unknown> }) {
+export function WorkLine({ channel, n, session, work, did, span, may, esc, writing, can = CAN_ALL, stop, away: givenAway }: { channel: string; n: number; session: string; work?: Work; did?: Did; span?: { from: number; to: number }; may: boolean; esc?: boolean; writing?: boolean; can?: Can; stop?: () => Promise<unknown>; away?: AwayPlace }) {
   useLang();
   // Its session where its record is here; none else (nothing read or kept by it).
   const rec = can.open ? session : null;
-  const away = useAway(channel, rec);
+  const cwd = useListRow(channel)?.cwd;
+  const listedAway = useAway(channel, rec);
+  const away = givenAway ?? listedAway;
   const from = work ? work.from : span?.from;
   const to = work ? work.to : span?.to;
   const running = !!work?.running;
@@ -201,11 +196,15 @@ export function WorkLine({ channel, n, session, work, did, span, may, esc, writi
   // Its steps are read from the agent's own record: a non-guest's (docs/api.md "身份"); a guest's
   // line says what it did, not opened. Its turn is stopped by one of the channel's people (may),
   // a guest too.
-  const full = useManages();
+  const full = useHostAccess();
   // Nothing to open till it has done a step: before that it only says it is being reached (kumo, 2026-11-24).
   const opens = !!rec && full && from !== undefined && (steps > 0 || !!span);
   const open = useOpen(channel, n) && opens;
+  // Once the record's end is known, use it instead of the live tool count, which can differ
+  // from what was recorded. This also bounds steps already cached while the work was live.
+  const end = !running && to !== undefined && from !== undefined && to > from ? to : undefined;
   const blocks = useSpan(rec, from);
+  const whole = useSpanWhole(rec, from, end);
   const [card, setCard] = useState<Card | null>(null);
   const [only, setOnly] = useState<Only | null>(null);
   // Before its first step: being reached for its first REACH ms, thinking after (kumo, 2026-11-24).
@@ -217,23 +216,27 @@ export function WorkLine({ channel, n, session, work, did, span, may, esc, writi
     return () => clearTimeout(id);
   }, [reached, began, work?.running, work?.steps]);
   const reveal = useRef<HTMLDivElement>(null);
-  // Once the record's end is known, use it instead of the live tool count, which can differ
-  // from what was recorded. This also bounds steps already cached while the work was live.
-  const end = !running && to !== undefined && from !== undefined && to > from ? to : undefined;
   // Its record not read (a node's that does not give it: an older one, gone, offline) and none
   // of it here, its work done: the line what its message says, as one whose record is not here
   // (Told).
   const [unread, setUnread] = useState(false);
-  const read = () => !!rec && full && from !== undefined && void readSteps(rec, from, end, work && end === undefined ? steps : undefined).catch(() => setUnread(true));
-  // When brief summary blocks are already seeded (from /first or device cache) and the line is
-  // collapsed and done, avoid firing block.list on mount; full blocks load on hover/focus/press/open.
-  const hasSpan = !!blocks?.length;
-  useEffect(() => {
-    if (open || running || !hasSpan) void read();
-  }, [open, steps, running, to, hasSpan, thinking]);
   const limit = work && end === undefined ? Math.max(steps, 1) : undefined;
+  // The line and its expanded list read the same summaries. Opening or filtering the list
+  // fetches no step body; once idle, only a single-step button or list rows in view are prefetched.
+  useEffect(() => {
+    if (!opens || from === undefined) return;
+    if (whole && !running) return;
+    let active = true;
+    void readSteps(session, from, end, work && end === undefined ? steps : undefined)
+      .catch(() => { if (active) setUnread(true); });
+    return () => { active = false; };
+  }, [opens, open, session, from, steps, running, end, thinking, whole]);
   const recorded = useMemo(() => (end === undefined ? blocks : blocks?.filter((b) => parseInt(b.at) < end)), [blocks, end]);
   const all = useMemo(() => (recorded ? allStepsOf(recorded, running, limit) : undefined), [recorded, running, limit]);
+  useEffect(() => {
+    if (!running && all && (whole || all.length > 0)) rememberWorkRows(channel, n, all.length);
+  }, [channel, n, running, whole, all?.length]);
+  const rememberedRows = !whole && !unread ? rememberedWorkRows(channel, n) : undefined;
   const runs = useMemo(() => (all ? foldLine(all) : []), [all]);
   // Its thinking after its first step, held till the record has it (otae-c, 2026-12-07: the key
   // went as a stretch ended and came back a moment later, read from the record, a jerk): each
@@ -279,12 +282,12 @@ export function WorkLine({ channel, n, session, work, did, span, may, esc, writi
     const down = (e: PointerEvent) => {
       const on = e.target as Element | null;
       if (on?.closest?.("[role=dialog]")) return;
-      const hit = !!on && (card.el.contains(on) || on.closest?.<HTMLElement>("[data-step-row]")?.dataset.stepRow === card.key);
-      wasOn.current = hit ? card.key : "";
+      const hit = !!on && (card.el.contains(on) || on.closest?.<HTMLElement>("[data-step-row]")?.dataset.stepRow === card.step.at);
+      wasOn.current = hit ? card.step.at : "";
       clearTimeout(wasOnTimer.current);
       if (hit) {
         wasOnTimer.current = setTimeout(() => {
-          if (wasOn.current === card.key) wasOn.current = "";
+          if (wasOn.current === card.step.at) wasOn.current = "";
         }, 600);
       }
       setCard((c) => (c?.open ? { ...c, open: false } : c));
@@ -299,7 +302,61 @@ export function WorkLine({ channel, n, session, work, did, span, may, esc, writi
       document.removeEventListener("pointerdown", down, true);
       document.removeEventListener("pointercancel", cancel, true);
     };
-  }, [card?.open, card?.key, card?.el]);
+  }, [card?.open, card?.step.at, card?.el]);
+  const intent = useRef(0);
+  useEffect(() => () => { intent.current++; }, [channel, n, session, from, opens]);
+  const isBrief = () => from !== undefined && spanBrief(session, from);
+  const load = (step: Step) => readStep(session, step, isBrief());
+  useAhead(opens && one ? () => void load(one).catch(() => {}) : undefined, [opens, session, from, one?.at, one?.result?.at]);
+  const stepKey = (step: Step) => ({
+    ...ahead(() => { if (opens) void load(step).catch(() => {}); }),
+    "aria-haspopup": "dialog" as const,
+    "aria-expanded": !!card?.open && card.step.at === step.at,
+    "data-step-row": step.at,
+    onClick: (event: MouseEvent<HTMLButtonElement>) => {
+      const id = ++intent.current;
+      const close = (card?.open && card.step.at === step.at) || wasOn.current === step.at;
+      wasOn.current = "";
+      clearTimeout(wasOnTimer.current);
+      if (close) return setCard(card && { ...card, open: false });
+      const el = event.currentTarget;
+      // Give this step alone up to OPEN_WAIT ms. A late answer can fill an
+      // open card, but cannot bring it back after the user moved on.
+      const show = (s: Step) => {
+        if (id === intent.current && el.isConnected) setCard({ step: s, el, open: true, over: overRow(el) });
+      };
+      const ready = heldStep(session, step, isBrief());
+      if (ready) return show(ready);
+      const full = load(step);
+      void waitOpen(full).then(
+        (r) => {
+          if (r.done) return show(r.value);
+          show(step);
+          void full.then(
+            (late) => {
+              if (id === intent.current) setCard((c) => (c?.open && c.el === el ? { ...c, step: late } : c));
+            },
+            () => {
+              if (id === intent.current) toast(t("err.whole"), { error: true });
+            },
+          );
+        },
+        () => {
+          if (id === intent.current) toast(t("err.whole"), { error: true });
+        },
+      );
+    },
+  });
+  // An open card may have been read while its tool was still running.
+  const selected = card?.open && all?.find((s) => s.at === card.step.at);
+  useEffect(() => {
+    if (!selected || !selected.result || card?.step.result?.at === selected.result.at) return;
+    let active = true;
+    void load(selected).then((step) => {
+      if (active) setCard((c) => c?.open && c.step.at === step.at ? { ...c, step } : c);
+    }, () => {});
+    return () => { active = false; };
+  }, [selected, card?.step]);
   // Its compactions: the one going on now (the agent's own state), and those in what it did.
   // Only whether it compacts, and since when; only while it runs: a line of work done is not
   // drawn again at each thing its agent's state says (its tokens, as it writes).
@@ -307,18 +364,24 @@ export function WorkLine({ channel, n, session, work, did, span, may, esc, writi
   const compacting = running && since >= 0;
   const compacted = useMemo(() => (recorded ?? []).filter((b) => b.kind === "system" && b.event === "compact"), [recorded]);
   const parts = did && !work ? didParts(did) : [];
-  if (!rec || (unread && !running && !blocks?.length)) return <Told work={work} parts={parts} did={!!did} writing={writing} reached={reached} stopKey={may && can.stop && <StopKey session={session} esc={esc} stop={stop} />} />;
-  // An older message's span read and nothing in it: no line.
-  if (!work && !parts.length && !runs.length) return null;
+  if (!rec || (unread && !running && !blocks?.length)) return <Told away={away} work={work} parts={parts} did={!!did} writing={writing} reached={reached} stopKey={may && can.stop && <StopKey session={session} esc={esc} stop={stop} />} />;
+  // An older message's span read and nothing in it: no line; if remembered non-empty while still
+  // loading, hold its single header row so late span hydration does not shift rows below it.
+  if (!work && !parts.length && !runs.length) {
+    if (span && !whole && !unread && (rememberedRows ?? 0) > 0) return <div data-work-placeholder="" aria-hidden="true" className="h-7 shrink-0 pointer-coarse:h-9" />;
+    return null;
+  }
   /** Opened or put away; to: narrowed to that sort (pressed again while it is: put away; another
    *  while open: narrowed to that one instead, still open). */
   const toggle = (to: Only | null = null) => {
     if (!opens) return;
+    intent.current++;
     setCard((c) => c && { ...c, open: false });
-    const stays = open && !!to && !sameOnly(to, only);
-    if (!open) read();
-    // Put away, it keeps what it showed: its rows go as they were, not all of them put in first
-    // and then shut (kumo, 2026-11-25: 收起时把所有的排了一遍再收起).
+    const stays = open && to && !sameOnly(to, only);
+    // Expanding from the header grows downward below the pointer instead of pushing the header
+    // off-screen, so clicking twice in place toggles cleanly (kumo, 2026-12-13).
+    if (!open && !stays) expandDown(reveal.current?.closest<HTMLElement>('[role="log"]') ?? null);
+    // Keep the same rows until the fold has closed.
     if (!open || stays) setOnly(to);
     if (!stays) setOpen(channel, n, !open);
   };
@@ -333,32 +396,15 @@ export function WorkLine({ channel, n, session, work, did, span, may, esc, writi
         {/* The key that opens all of it, before the rest; where it worked, pressed, the same. */}
         <button
           type="button"
-          aria-haspopup={one ? "dialog" : undefined}
-          aria-expanded={one ? !!card?.open && card.key === one.at : opens ? open : undefined}
-          data-step-row={one ? one.at : undefined}
           disabled={!opens}
-          onPointerEnter={() => (read(), void (one && wholeAhead(session, one)))}
-          onFocus={() => (read(), void (one && wholeAhead(session, one)))}
-          onPointerDown={() => (read(), void (one && wholeAhead(session, one)))}
-          onClick={(e) => {
-            if (one) {
-              const shut = (!!card?.open && card.key === one.at) || wasOn.current === one.at;
-              wasOn.current = "";
-              clearTimeout(wasOnTimer.current);
-              if (shut) return setCard(card ? { ...card, open: false } : null);
-              const el = e.currentTarget;
-              void Promise.race([wholeAhead(session, one), new Promise((r) => setTimeout(r, 400))]).then(() => setCard({ key: one.at, at: one.at, group: [one.at], el, open: true, over: overRow(el) }));
-              return;
-            }
-            toggle();
-          }}
-          className={cn("flex h-full min-w-0 items-center gap-1.5 rounded-sm text-left outline-none", !runs.length || one ? "flex-1" : "shrink-0", opens && "cursor-pointer hover:text-ink-2 focus-visible:text-ink-2", (open && !only) || (one && card?.open && card.key === one.at) ? "text-ink-2" : undefined)}
+          {...(one ? stepKey(one) : { "aria-expanded": opens ? open : undefined, onClick: () => toggle() })}
+          className={cn("flex h-full min-w-0 items-center gap-1.5 rounded-sm text-left outline-none", !runs.length || one ? "flex-1" : "shrink-0", opens && "cursor-pointer hover:text-ink-2 focus-visible:text-ink-2", (open && !only) || (one && card?.open && card.step.at === one.at) ? "text-ink-2" : undefined)}
         >
           {opens && !one && <ChevronRight size={13} aria-hidden className={cn("shrink-0 text-ink-4 transition-transform duration-(--dur-2)", open && "rotate-90")} />}
           {away && <Where place={away} short />}
-          {one && <StepLine s={one} />}
+          {one && <StepLine s={one} cwd={cwd} />}
           {work ? (
-            running && (
+            running ? (
               <>
                 {/* No lamp of its own (its face has one): before its first step a plug being
                     reached, the thinking chip once it thinks; then its sorts as when it is done,
@@ -382,6 +428,13 @@ export function WorkLine({ channel, n, session, work, did, span, may, esc, writi
                   </span>
                 )}
               </>
+            ) : (
+              !!steps && !runs.length && (
+                <span className="flex min-w-0 items-center gap-1.5 tabular-nums">
+                  {work.tool && <KindIcon kind={kindOf(work.tool)} shell={isShell(work.tool)} />}
+                  <span className="shrink-0">{t("work.steps", { n: steps })}</span>
+                </span>
+              )
             )
           ) : (
             !runs.length && (
@@ -440,7 +493,7 @@ export function WorkLine({ channel, n, session, work, did, span, may, esc, writi
         {running && (thinking && !steps ? <Elapsed key="think" since={thinking} /> : !!steps && !!work?.at && <Elapsed since={work.at} />)}
         {running && may && can.stop && <StopKey session={session} esc={esc} />}
       </div>
-      {opens && <StepList reveal={reveal} session={session} steps={all} live={thinksOn ? (work?.thought ?? "") : undefined} held={heldLast} only={only} open={open} card={card} setCard={setCard} wasOn={wasOn} clearWasOn={() => clearTimeout(wasOnTimer.current)} shut={() => toggle()} />}
+      {opens && <StepList reveal={reveal} session={session} cwd={cwd} steps={all} live={thinksOn ? (work?.thought ?? "") : undefined} held={heldLast} only={only} open={open} reserve={!whole && !unread ? Math.max(work?.steps ?? 0, rememberedRows ?? 0) : 0} card={card} setCard={setCard} stepKey={stepKey} warm={load} shut={() => toggle()} />}
     </div>
   );
 }
@@ -449,11 +502,12 @@ export function WorkLine({ channel, n, session, work, did, span, may, esc, writi
  *  work: what it is at now, as WorkLine says it; done, its last call's icon, how many steps and how
  *  long. did (parts): what an older message (or one told whole) says was done before it, as
  *  WorkLine says that. Being written with no work yet: the line is only where its stop key is. */
-function Told({ work: given, parts, did, writing, reached, stopKey }: { work?: Work; parts: string[]; did: boolean; writing?: boolean; reached: boolean; stopKey: ReactNode }) {
+function Told({ away, work: given, parts, did, writing, reached, stopKey }: { away?: AwayPlace; work?: Work; parts: string[]; did: boolean; writing?: boolean; reached: boolean; stopKey: ReactNode }) {
   if (!given && did) {
     if (!parts.length) return null;
     return (
       <div className="flex h-7 min-w-0 items-center gap-2 overflow-hidden text-sm whitespace-nowrap text-ink-3 tabular-nums select-none pointer-coarse:h-9">
+        {away && <Where place={away} short />}
         {parts.map((p, i) => (
           <span key={i} className={cn(i === parts.length - 1 ? "min-w-0 truncate" : "shrink-0")}>
             {p}
@@ -469,6 +523,7 @@ function Told({ work: given, parts, did, writing, reached, stopKey }: { work?: W
   const thinking = work.running && !work.steps ? (work.thinking ?? 0) : 0;
   return (
     <div data-copy className={cn("flex min-w-0 items-center gap-1.5 text-sm text-ink-3 select-none", idle ? "h-(--body-line)" : "h-7 pointer-coarse:h-9")}>
+      {away && <Where place={away} short />}
       {!!thinking && <Thinking since={thinking} thought={work.thought} />}
       {work.running && !work.steps && !thinking && (
         <span key={reached ? "r" : "c"} className="g-fade flex shrink-0 items-center gap-1.5">
@@ -514,8 +569,6 @@ function ThinkingKey({ pressed, className, onPress }: { pressed: boolean; classN
  *  its left stay seen and pressed one after another (kumo, 2026-11-25); where the pane is too
  *  narrow, as far left as it must. A finger's screen: from the row's start. */
 const ASIDE = 176;
-const overIt = (o: Over) => ({ getBoundingClientRect: () => new DOMRect(8, o.row.top, window.innerWidth - 16, o.row.height) });
-
 const aside = (el: Element) => ({
   getBoundingClientRect: () => {
     const r = el.getBoundingClientRect();
@@ -526,10 +579,53 @@ const aside = (el: Element) => ({
 
 /** The steps under a line, opened in place: a row each, all of them, none scrolled in the list
  *  itself. A row pressed: its card out of the row; pressed again, or a press elsewhere, puts it away. */
-function StepList({ reveal, session, steps, live, held, only, open, card, setCard, wasOn, clearWasOn, shut }: { reveal: RefObject<HTMLDivElement | null>; session: string; steps?: Step[]; live?: string; held?: string; only: Only | null; open: boolean; card: Card | null; setCard: (c: Card | null) => void; wasOn: RefObject<string>; clearWasOn: () => void; shut: () => void }) {
-  const list = useMemo(() => (steps ?? []).filter((s) => isOnly(s, only)), [steps, only]);
+function StepList({ reveal, session, cwd, steps, live, held, only, open, reserve, card, setCard, stepKey, warm, shut }: { reveal: RefObject<HTMLDivElement | null>; session: string; cwd?: string; steps?: Step[]; live?: string; held?: string; only: Only | null; open: boolean; reserve: number; card: Card | null; setCard: (c: Card | null) => void; stepKey: (step: Step) => ButtonHTMLAttributes<HTMLButtonElement>; warm?: (step: Step) => Promise<unknown>; shut: () => void }) {
+  const list = useMemo(() => (only ? steps?.filter((s) => isOnly(s, only)) : steps) ?? [], [steps, only]);
+  const missing = !only && reserve > list.length ? reserve - list.length : 0;
   // Made as it is first opened.
   const ever = useEver(open);
+  const byAt = useRef(new Map<string, Step>());
+  byAt.current = new Map(list.map((s) => [s.at, s]));
+  const inView = useRef<string[]>([]);
+  const warmed = useRef(new Set<string>());
+  const [warmTick, setWarmTick] = useState(0);
+  useEffect(() => {
+    warmed.current.clear();
+    inView.current = [];
+  }, [session]);
+  useEffect(() => {
+    const root = reveal.current;
+    if (!open || !ever || !warm || !root || typeof IntersectionObserver === "undefined") return;
+    const io = new IntersectionObserver((entries) => {
+      let added = false;
+      for (const e of entries) {
+        if (!e.isIntersecting) continue;
+        const at = (e.target as HTMLElement).dataset.stepRow;
+        io.unobserve(e.target);
+        if (at && !warmed.current.has(at)) {
+          warmed.current.add(at);
+          inView.current.push(at);
+          added = true;
+        }
+      }
+      if (added) setWarmTick((n) => n + 1);
+    });
+    root.querySelectorAll<HTMLElement>("[data-step-row]").forEach((el) => {
+      if (!warmed.current.has(el.dataset.stepRow ?? "")) io.observe(el);
+    });
+    return () => io.disconnect();
+  }, [open, ever, list.length, only?.name, only?.cmd, only?.failed]);
+  useAhead(
+    open && warmTick
+      ? () => {
+          for (const at of inView.current.splice(0)) {
+            const s = byAt.current.get(at);
+            if (s) void warm?.(s).catch(() => {});
+          }
+        }
+      : undefined,
+    [open, warmTick],
+  );
   // Opened already as it is first drawn (kept open): there at once, not opening under the eyes.
   const [snap, setSnap] = useState(open);
   useEffect(() => {
@@ -537,62 +633,24 @@ function StepList({ reveal, session, steps, live, held, only, open, card, setCar
     const f = requestAnimationFrame(() => setSnap(false));
     return () => cancelAnimationFrame(f);
   }, [snap]);
-  const among = card ? list.filter((s) => card.group.includes(s.at)) : [];
-  const chosen = card ? (among.find((s) => s.at === card.at) ?? among[0]) : undefined;
-  const row = (key: string, group: Step[], body: ReactNode) => {
-    const on = !!card?.open && card.key === key;
-    return (
-      <button
-        key={key}
-        type="button"
-        aria-haspopup="dialog"
-        aria-expanded={on}
-        data-step-row={key}
-        onPointerEnter={() => void wholeAhead(session, group[0]!)}
-        onFocus={() => void wholeAhead(session, group[0]!)}
-        onPointerDown={() => void wholeAhead(session, group[0]!)}
-        onClick={(e) => {
-          // Pressed while its card was open: the card is put away (the press outside it did that
-          // already), not opened again.
-          const shut = on || wasOn.current === key;
-          wasOn.current = "";
-          clearWasOn();
-          if (shut) return setCard(card ? { ...card, open: false } : null);
-          // Whole as it opens: what it shows cut short is waited for, a moment at most (a finger
-          // points at nothing before it presses). Its place on a phone taken then (overRow).
-          const el = e.currentTarget;
-          const open = () => setCard({ key, at: group[0]!.at, group: group.map((s) => s.at), el, open: true, over: overRow(el) });
-          void Promise.race([wholeAhead(session, group[0]!), new Promise((r) => setTimeout(r, 400))]).then(open);
-        }}
-        className={cn(ROW, "w-full shrink-0 text-left outline-none select-none focus-visible:text-ink-2", on && "text-ink")}
-      >
-        {body}
-      </button>
-    );
-  };
-  const tookAll = (ss: Step[]) => {
-    const ts = ss.map(tookOf);
-    return ts.some((x) => x === undefined) ? undefined : ts.reduce<number>((a, b) => a + (b ?? 0), 0);
-  };
-  const took = (ss: Step[]) => {
-    const ms = tookAll(ss);
-    return ms !== undefined && <span className="ml-auto shrink-0 pl-2 text-xs text-ink-4 tabular-nums">{lasted(ms)}</span>;
-  };
+  const liveRow = (live ?? held) !== undefined && (!only || only.name === "") ? 1 : 0;
+  const rowCount = list.length + missing + liveRow + 1;
+  const revealStyle = snap ? undefined : ({ "--reveal-dur": `${revealDuration(rowCount, motion.move())}ms` } as CSSProperties);
   return (
     <>
-      <div ref={reveal} inert={!open || undefined} aria-hidden={!open || undefined} className={cn("g-reveal", snap && "g-snap")} data-open={open ? "" : undefined}>
+      <div ref={reveal} inert={!open || undefined} aria-hidden={!open || undefined} style={revealStyle} className={cn("g-reveal", snap && "g-snap")} data-open={open ? "" : undefined}>
         <div className="min-h-0 min-w-0 overflow-hidden">
           {ever && (
             <div className="ml-0.75 flex min-w-0 flex-col overflow-hidden pl-3 shadow-[inset_1px_0_0_var(--edge)]">
-              {list.map((s) =>
-                row(
-                  s.at,
-                  [s],
-                  <>
-                    <StepLine s={s} />
-                    {took([s])}
-                  </>,
-                ),
+              {list.map((s) => (
+                <WorkStep key={s.at} session={session} cwd={cwd} step={s} button={stepKey(s)} />
+              ))}
+              {missing > 0 && (
+                <div aria-busy="true" aria-hidden="true" inert className="flex min-w-0 flex-col">
+                  {Array.from({ length: missing }, (_, i) => (
+                    <div key={i} data-step-placeholder="" className="h-7 shrink-0 pointer-coarse:h-9" />
+                  ))}
+                </div>
               )}
               {/* What it thinks now, after its steps: the last of it, whole, as it goes. */}
               {/* Its thinking now, or just done and not yet in the record (held): its last words. */}
@@ -618,32 +676,39 @@ function StepList({ reveal, session, steps, live, held, only, open, card, setCar
       {/* One for each row: a still card's place is taken as it opens, and another row pressed
           while the first one's card was still going away opened in that one, at its place
           (kumo, 2026-11-25). */}
-      {(ever || !!card) && (
-        <Popover.Root key={card?.key} open={!!card?.open && !!chosen} onOpenChange={(o) => !o && card && setCard({ ...card, open: false })}>
-          <PopSurface anchor={card?.over ? overIt(card.over) : card?.el && aside(card.el)} side={card?.over ? "top" : "bottom"} still sideOffset={4} style={card?.over ? { maxHeight: card.over.room } : undefined} className={cn(STEP_POP, card?.over ? "bg-(--glass-thick-solid)!" : "max-h-[min(72dvh,calc(620px*var(--s)),var(--available-height))]")}>
-            {chosen && card && (
-              <>
-                {among.length > 1 && (
-                  <div className="flex max-h-42 shrink-0 flex-col overflow-y-auto overscroll-contain border-b border-edge px-3 py-1 pointer-coarse:max-h-54">
-                    {among.map((s) => (
-                      <button key={s.at} type="button" aria-pressed={s.at === chosen.at} onClick={() => setCard({ ...card, at: s.at })} className={cn(ROW, "w-full shrink-0 text-left outline-none focus-visible:text-ink-2", s.at === chosen.at && "text-ink")}>
-                        <StepLine s={s} />
-                        {took([s])}
-                      </button>
-                    ))}
-                  </div>
-                )}
-                <StepCard key={chosen.at} s={chosen} session={session} />
-                {chosen.kind === "tool" && !!chosen.result?.images?.length && (
-                  <div className="px-3 pb-3">
-                    <Pictures session={session} s={chosen} />
-                  </div>
-                )}
-              </>
-            )}
+      {card && (
+        <Popover.Root key={card.step.at} open={card.open} onOpenChange={(o) => !o && setCard({ ...card, open: false })}>
+          <PopSurface anchor={card.over ? overIt(card.over) : aside(card.el)} side={card.over?.side} still sideOffset={4} style={card.over ? { maxHeight: card.over.room } : undefined} className={cn(STEP_POP, card.over ? "bg-(--glass-thick-solid)!" : STEP_POP_MAX)}>
+            <StepCard s={card.step} session={session} />
           </PopSurface>
         </Popover.Root>
       )}
+    </>
+  );
+}
+
+/** Image dimensions come with the summary. Only load the pixels on
+ *  demand, using the result's own position, even for a cross-page result. */
+function WorkStep({ step, session, cwd, button }: { step: Step; session: string; cwd?: string; button: ButtonHTMLAttributes<HTMLButtonElement> }) {
+  const [show, setShow] = useState(false);
+  const pictures = !!step.result?.images?.length;
+  const ms = tookOf(step);
+  const row = (
+    <button type="button" {...button} className={cn(ROW, pictures ? "min-w-0 flex-1" : "w-full shrink-0", "text-left outline-none select-none focus-visible:text-ink-2", button["aria-expanded"] && "text-ink")}>
+      <StepLine s={step} cwd={cwd} />
+      {ms !== undefined && <span className="ml-auto shrink-0 pl-2 text-xs text-ink-4 tabular-nums">{lasted(ms)}</span>}
+    </button>
+  );
+  if (!pictures) return row;
+  return (
+    <>
+      <div className="flex min-w-0 items-center">
+        {row}
+        <button type="button" aria-expanded={show} aria-label={t(show ? "msg.hidePictures" : "msg.showPictures")} onClick={() => setShow(!show)} className="g-press grid size-7 shrink-0 place-items-center rounded-sm text-ink-3 hover:g-picked focus-visible:g-picked pointer-coarse:size-9">
+          <ImageIcon size={14} aria-hidden />
+        </button>
+      </div>
+      {show && <Pictures session={session} s={step} />}
     </>
   );
 }

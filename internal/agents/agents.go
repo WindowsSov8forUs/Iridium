@@ -56,7 +56,11 @@ type Info struct {
 	// ModelNamed: its models' names say whose they are (agy's Gemini, Claude, GPT-OSS), so a
 	// session goes by its model's name alone, not after the agent's (satori.SessionName).
 	ModelNamed bool
-	New        func(emit func(agent.Event), logf func(string, ...any)) agent.Driver
+	// New creates the driver for this agent.
+	New func(emit func(agent.Event), logf func(string, ...any)) agent.Driver
+	// ToolsHash fingerprints the launch-time hooks/MCP/extensions contract so idle holders
+	// started with an older contract are stopped and resumed with the current one.
+	ToolsHash func() string
 	// Find is the transcript of the session, "" if there is none yet.
 	Find   func(w Where) (string, error)
 	Format transcript.Format
@@ -89,6 +93,7 @@ var all = []Info{
 		New: func(emit func(agent.Event), logf func(string, ...any)) agent.Driver {
 			return claude.New(claude.Options{Emit: emit, Logf: logf})
 		},
+		ToolsHash: claude.ToolsHash,
 		Find:    func(w Where) (string, error) { return transcript.Find(w.ClaudeHome, w.ID) },
 		Format:  transcript.Claude,
 		HomeDir: ".claude", HomeVars: []string{"CLAUDE_CONFIG_DIR"}, SessionEnv: []string{"CLAUDE_CODE_SESSION_ID"},
@@ -98,12 +103,13 @@ var all = []Info{
 		Agent: api.AgentCodex, Name: "Codex",
 		Caps: agent.Caps{
 			Modes: codex.Modes, DefaultMode: codex.DefaultMode, ModeSwitch: "next turn", Quota: true,
-			Efforts: []string{"minimal", "low", "medium", "high", "xhigh", "max", "ultra"}, Effort: true,
+			ModelEfforts: true, Effort: true,
 		},
 		OwnID: true, KeepsPrompt: true,
 		New: func(emit func(agent.Event), logf func(string, ...any)) agent.Driver {
 			return codex.New(codex.Options{Emit: emit, Logf: logf})
 		},
+		ToolsHash: codex.ToolsHash,
 		Find: func(w Where) (string, error) {
 			if w.ID == "" {
 				return "", nil
@@ -124,6 +130,7 @@ var all = []Info{
 		New: func(emit func(agent.Event), logf func(string, ...any)) agent.Driver {
 			return pi.New(pi.Options{Emit: emit, Logf: logf})
 		},
+		ToolsHash: pi.ToolsHash,
 		Find:    func(w Where) (string, error) { return transcript.FindPi(transcript.PiSessions(w.Env, w.Cwd), w.ID) },
 		Format:  transcript.Pi,
 		HomeDir: ".pi", HomeVars: []string{"PI_CODING_AGENT_DIR", "PI_CODING_AGENT_SESSION_DIR"}, SessionEnv: []string{"PI_SESSION_ID"},
@@ -141,6 +148,7 @@ var all = []Info{
 		New: func(emit func(agent.Event), logf func(string, ...any)) agent.Driver {
 			return dsh.New(dsh.Options{Emit: emit, Logf: logf})
 		},
+		ToolsHash: dsh.ToolsHash,
 		Find:    func(w Where) (string, error) { return transcript.FindDsh(transcript.DshHome(w.Env), w.ID) },
 		Format:  transcript.Dsh,
 		HomeDir: ".dsh", HomeVars: []string{"DSH_HOME"}, SessionEnv: []string{"DSH_IRIDIUM_SESSION", "DSH_SESSION_ID"},
@@ -152,12 +160,13 @@ var all = []Info{
 		Agent: api.AgentAgy, Name: "Antigravity",
 		Caps: agent.Caps{
 			Modes: agy.Modes, DefaultMode: agy.DefaultMode, ModeSwitch: "now", Efforts: agy.Efforts, ModelEfforts: true,
-			Quota: true, Effort: true,
+			Quota: true, Effort: true, ReplayInput: true,
 		},
 		OwnID: true, OwnRecord: true, ModelNamed: true, KeepsPrompt: true,
 		New: func(emit func(agent.Event), logf func(string, ...any)) agent.Driver {
 			return agy.New(agy.Options{Emit: emit, Logf: logf})
 		},
+		ToolsHash: agy.ToolsHash,
 		Find: func(w Where) (string, error) {
 			if w.Record == "" {
 				return "", nil
@@ -184,6 +193,14 @@ func Get(a api.Agent) (Info, bool) {
 		return Info{}, false
 	}
 	return all[i], true
+}
+
+// ToolsHash returns agent a's current launch-time tool/hook/MCP contract fingerprint ("" if none).
+func ToolsHash(a api.Agent) string {
+	if i, ok := Get(a); ok && i.ToolsHash != nil {
+		return i.ToolsHash()
+	}
+	return ""
 }
 
 // Homes are the agents' own directories (Info.HomeDir under home, and where getenv says their

@@ -12,6 +12,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"sync"
 	"time"
 
@@ -136,6 +137,9 @@ func (h *Hub) Seal(session string, proc, n int) {
 
 // Sub is one stream.
 type Sub struct {
+	// MinInterval limits repeat sends of a state. Set before Run.
+	MinInterval time.Duration
+
 	h      *Hub
 	keys   []string
 	wants  map[string]bool
@@ -143,6 +147,9 @@ type Sub struct {
 	dirty  map[string]bool
 	drafts []api.DraftEvent
 	wake   chan struct{}
+	// Run keeps its pacing across changes to the keys of this stream.
+	sent    map[string]time.Time
+	drafted time.Time
 	// Filter, if set before Serve, gives what this stream may see of a state's JSON (a terminal
 	// that sees only some sessions gets only those in "list").
 	Filter func(key string, value []byte) []byte
@@ -154,16 +161,37 @@ type Sub struct {
 // Subscribe opens a stream for keys. Every key is due at once: the whole state on connect, and
 // on every reconnect, which is a new stream.
 func (h *Hub) Subscribe(keys []string) *Sub {
-	s := &Sub{h: h, keys: keys, wants: map[string]bool{}, dirty: map[string]bool{}, wake: make(chan struct{}, 1)}
-	for _, k := range keys {
-		s.wants[k] = true
-		s.dirty[k] = true
+	s := &Sub{MinInterval: Coalesce, h: h, wake: make(chan struct{}, 1), sent: map[string]time.Time{}}
+	if len(keys) > 0 {
+		s.SetKeys(keys)
 	}
 	h.mu.Lock()
 	h.subs[s] = struct{}{}
 	h.mu.Unlock()
-	s.poke()
 	return s
+}
+
+// SetKeys replaces the keys between calls to Run. Publishers hold the hub
+// lock when checking wants and queuing changes. Keep pending states and
+// drafts for retained keys; new keys start with a snapshot.
+func (s *Sub) SetKeys(keys []string) {
+	wants := make(map[string]bool, len(keys))
+	dirty := make(map[string]bool)
+	s.h.mu.Lock()
+	defer s.h.mu.Unlock()
+	for _, k := range keys {
+		wants[k] = true
+		if !s.wants[k] || s.dirty[k] {
+			dirty[k] = true
+		}
+	}
+	for k := range s.sent {
+		if !wants[k] {
+			delete(s.sent, k)
+		}
+	}
+	s.drafts = slices.DeleteFunc(s.drafts, func(d api.DraftEvent) bool { return !wants["session:"+d.Session] })
+	s.keys, s.wants, s.dirty = keys, wants, dirty
 }
 
 func (s *Sub) Close() {
@@ -210,8 +238,6 @@ func (s *Sub) poke() {
 // Run serves the subscription: each "state" (api.StateEvent) and "draft" (api.DraftEvent) to
 // emit, ping every Ping, flush after each batch.
 func (s *Sub) Run(ctx context.Context, emit func(event string, data []byte) error, pinged func() error, flush func()) error {
-	sent := map[string]time.Time{}
-	var drafted time.Time
 	ping := time.NewTicker(Ping)
 	defer ping.Stop()
 	for {
@@ -229,7 +255,7 @@ func (s *Sub) Run(ctx context.Context, emit func(event string, data []byte) erro
 			if !s.dirty[k] {
 				continue
 			}
-			if wait := sent[k].Add(Coalesce).Sub(now); wait > 0 {
+			if wait := s.sent[k].Add(s.MinInterval).Sub(now); wait > 0 {
 				soonest(wait)
 				continue
 			}
@@ -237,10 +263,10 @@ func (s *Sub) Run(ctx context.Context, emit func(event string, data []byte) erro
 			due = append(due, k)
 		}
 		if len(s.drafts) > 0 {
-			if wait := drafted.Add(DraftEvery).Sub(now); wait > 0 && len(due) == 0 {
+			if wait := s.drafted.Add(DraftEvery).Sub(now); wait > 0 && len(due) == 0 {
 				soonest(wait)
 			} else {
-				drafts, s.drafts, drafted = s.drafts, nil, now
+				drafts, s.drafts, s.drafted = s.drafts, nil, now
 			}
 		}
 		s.mu.Unlock()
@@ -260,7 +286,7 @@ func (s *Sub) Run(ctx context.Context, emit func(event string, data []byte) erro
 			if err := emit("state", []byte(fmt.Sprintf("{\"key\":%q,\"value\":%s}", k, v))); err != nil {
 				return err
 			}
-			sent[k] = now
+			s.sent[k] = now
 		}
 		if len(drafts) > 0 || len(due) > 0 {
 			flush()

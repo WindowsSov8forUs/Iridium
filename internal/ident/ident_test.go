@@ -21,6 +21,23 @@ func known() Known {
 
 // What each form is, and the way back from it.
 func TestForms(t *testing.T) {
+	for id, want := range map[string]string{
+		self + "/kumo":     self,
+		self + "/agent:s1": self,
+		peer + "/kumo":     peer,
+		"local":            "",
+		"system":           "",
+		"*":                "",
+		"agent:*":          "",
+		"kumo":             "",
+		"/kumo":            "",
+		self + "/":         "",
+		"":                 "",
+	} {
+		if got := Node(id); got != want {
+			t.Errorf("Node(%q) = %q, want %q", id, got, want)
+		}
+	}
 	for id, want := range map[string]Kind{
 		self + "/kumo":          Person,
 		self + "/agent:s1":      Agent,

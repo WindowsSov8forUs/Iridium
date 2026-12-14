@@ -15,7 +15,6 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
-	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -69,7 +68,7 @@ type Config struct {
 	OnTerminals func()
 	// OnUsers runs, on its own goroutine, after who uses a computer may have changed: an app's
 	// owner or users changed, or an app or a login was removed.
-	OnUsers func()
+	OnUsers func(computer string)
 	// OnProfile runs, on its own goroutine, after an endpoint's name or avatar changed
 	// (UpdateProfile).
 	OnProfile func(endpointID string)
@@ -127,6 +126,7 @@ type Gate struct {
 
 // Identity is who sent a request, as Wrap found it: an app, and the login within it that spoke.
 type Identity struct {
+	Limited bool // the originating node did not grant host use
 	// App: an app's ID (its TOKEN), Self (this node's people: a browser with a passkey), or
 	// HostID (the host).
 	App string
@@ -429,14 +429,21 @@ func (g *Gate) commitLocked(c Change) error {
 		return nil
 	}
 	shown := len(c.DeleteEndpoints) > 0
-	users := shown
+	var users []string
+	for _, id := range c.DeleteEndpoints {
+		if g.st.endpoints[id].Type == TypeComputer {
+			users = append(users, id)
+		}
+	}
 	for _, e := range c.Endpoints {
 		if e.ID == g.cfg.Self {
 			continue // never listed
 		}
 		old, ok := g.st.endpoints[e.ID]
 		shown = shown || !ok || old.Name != e.Name || old.Kind != e.Kind || old.AvatarVersion != e.AvatarVersion
-		users = users || old.Owner != e.Owner || !slices.Equal(old.Users, e.Users)
+		if old.Type == TypeComputer && old.Owner != "" && old.Owner != e.Owner {
+			users = append(users, e.ID)
+		}
 	}
 	if err := g.store.Apply(c); err != nil {
 		g.log.Error("gate: store", "err", err)
@@ -446,8 +453,10 @@ func (g *Gate) commitLocked(c Change) error {
 	if shown && g.cfg.OnTerminals != nil {
 		go g.cfg.OnTerminals()
 	}
-	if users && g.cfg.OnUsers != nil {
-		go g.cfg.OnUsers()
+	if g.cfg.OnUsers != nil {
+		for _, id := range users {
+			go g.cfg.OnUsers(id)
+		}
 	}
 	return nil
 }

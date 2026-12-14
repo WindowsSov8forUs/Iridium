@@ -53,6 +53,11 @@ type Server struct {
 	// Asked: when a join to it was last asked for (Join, Rejoin; Unix ms): one that stopped
 	// (declined, its name refused) is tried again for it, the rest unchanged.
 	Asked int64 `json:"asked,omitempty"`
+	// Local desktop reminder policies for this server:
+	// ApprovalReminder: "" / "popup" (corner popup + badge), "badge", "silent"
+	// MentionReminder: "" / "notification" (native OS notification + badge), "badge", "silent"
+	ApprovalReminder string `json:"approvalReminder,omitempty"`
+	MentionReminder  string `json:"mentionReminder,omitempty"`
 }
 
 // Config is the app's own, kept on this computer: what it joins and how. What an Iridium may do
@@ -78,20 +83,17 @@ type Config struct {
 	LoginItemGone bool    `json:"loginItemGone,omitempty"`
 	Zoom          float64 `json:"zoom,omitempty"` // the window's, as last set (⌘= ⌘- ⌘0); 0: 1
 	Frame         Frame   `json:"frame,omitzero"` // the main window's place and size, as last left
+	HubFrame      Frame   `json:"hubFrame,omitzero"` // the standalone inbox/favorites window's place and size
 	// Away: the Iridiums in windows of their own (mainwin.go), opened again at the next start.
 	Away []Away `json:"away,omitempty"`
 	// Imported: the Iridiums a service of before had joined on its command line (--join), put in
 	// the settings once (ImportJoins): what is changed of them since stays.
 	Imported []string `json:"imported,omitempty"`
 	// NoServer: no Iridium of this computer's own (ir server off, ir start --no-server).
-	NoServer bool `json:"noServer,omitempty"`
-	// Me: who the person at the window says they are on the app's first page (kumo, 2026-11-22):
-	// this computer's window logs in at its Iridium so (hostname.go), and an invite registers
-	// under the name.
-	Me Me `json:"me,omitzero"`
-	// WindowLogin: this computer's window was logged in at its Iridium once (hostname.go); logged
-	// out since, its page asks who.
-	WindowLogin bool `json:"windowLogin,omitempty"`
+	NoServer     bool      `json:"noServer,omitempty"`
+	DoNotDisturb bool      `json:"doNotDisturb,omitempty"`
+	HideDock     bool      `json:"hideDock,omitempty"`
+	Shortcuts    Shortcuts `json:"shortcuts,omitzero"`
 }
 
 // Away is an Iridium in a window of its own, where and as large as that window was last.
@@ -122,12 +124,6 @@ func (c Config) away(address string) *Away {
 		}
 	}
 	return nil
-}
-
-// Me is the app's first page's: a name, a face (a data: URL of the cropped image).
-type Me struct {
-	Name   string `json:"name,omitempty"`
-	Avatar string `json:"avatar,omitempty"`
 }
 
 var cfgMu sync.Mutex

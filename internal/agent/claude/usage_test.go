@@ -135,3 +135,34 @@ func TestQuotaReadsKept(t *testing.T) {
 		t.Fatalf("pro: %s %q", got, q.PlanType)
 	}
 }
+
+// A resumed process may be taken up in its first turn. Its log starts with
+// the previous process's spend, and subsequent quota reads include work in flight.
+func TestFirstTurnAcrossRestart(t *testing.T) {
+	for _, initial := range []bool{true, false} {
+		h := &harness{t: t}
+		d := New(Options{Emit: h.record, Logf: t.Logf})
+		d.Attach(func([]byte) error { return nil }, 2)
+		if initial {
+			d.Feed([]byte(`{"type":"control_response","response":{"subtype":"success","request_id":"old-2","response":{"session":{"model_usage":{"opus":{"inputTokens":100,"costUSD":1}}}}}}`), true)
+		}
+		d.Feed([]byte(`{"type":"system","subtype":"session_state_changed","state":"running"}`), true)
+		d.Feed([]byte(`{"type":"control_response","response":{"subtype":"success","request_id":"new-2","response":{"session":{"model_usage":{"opus":{"inputTokens":125,"costUSD":1.25}}}}}}`), false)
+		d.Feed([]byte(`{"type":"result","usage":{"input_tokens":50},"modelUsage":{"opus":{"inputTokens":150,"costUSD":1.5},"haiku":{"outputTokens":5,"costUSD":0.01}}}`), false)
+		turns := find[agent.TurnUsage](h)
+		if len(turns) != 1 || turns[0].Total == nil {
+			t.Fatalf("turns: %+v", turns)
+		}
+		u := turns[0]
+		if !initial {
+			if u.Before != nil || u.Tokens.Input != 50 {
+				t.Errorf("no initial reading: %+v", u)
+			}
+			continue
+		}
+		delta := u.Total.Since(u.Before)
+		if delta["opus"].Input != 50 || delta["opus"].CostUSD != 0.5 || delta["haiku"].Output != 5 || delta["haiku"].CostUSD != 0.01 {
+			t.Errorf("first turn: %+v", delta)
+		}
+	}
+}

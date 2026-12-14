@@ -1,7 +1,6 @@
 // squeeze.ts's worker: a picture decoded upright, scaled to fit in halves then the rest (each step
 // smoothed, as one big step is not), and encoded by libwebp.
 import encode, { init } from "@jsquash/webp/encode";
-import plainURL from "@jsquash/webp/codec/enc/webp_enc.wasm?url";
 import simdURL from "@jsquash/webp/codec/enc/webp_enc_simd.wasm?url";
 import { BIG, fit, QUALITY } from "./squeeze-fit";
 
@@ -11,7 +10,7 @@ export type Answer = { id: number; webp?: ArrayBuffer; error?: string };
 let ready: Promise<unknown> | null = null;
 
 async function shrink(file: File): Promise<ArrayBuffer> {
-  ready ??= init({ locateFile: (p: string) => (p.includes("simd") ? simdURL : plainURL) });
+  ready ??= init({ locateFile: () => simdURL });
   await ready;
   const bmp = await createImageBitmap(file, { imageOrientation: "from-image" });
   const to = fit(bmp.width, bmp.height);

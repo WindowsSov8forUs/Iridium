@@ -54,7 +54,7 @@ func TestWorkspaces(t *testing.T) {
 	if u, _ := s.Ungrouped(); len(u) != 0 {
 		t.Errorf("ungrouped after regrouped: %+v", u)
 	}
-	if err := s.RenameWorkspace(ws, "x"); err != ErrNoWorkspace {
+	if err := s.UpdateWorkspace(ws, new("x"), nil); err != ErrNoWorkspace {
 		t.Errorf("rename gone: %v", err)
 	}
 	// Grouped by discovery: only one in none not moved there by you.
@@ -77,5 +77,41 @@ func TestWorkspaces(t *testing.T) {
 	s.Move("c", 0)
 	if ok, _ := s.AssignAuto("c", ws2); ok {
 		t.Error("c, moved to none by you, grouped")
+	}
+}
+
+func TestWorkspaceMigration86(t *testing.T) {
+	t.Parallel()
+	path := filepath.Join(t.TempDir(), "db")
+	atSchema(t, path, 85, func(exec func(string, ...any)) {
+		exec("INSERT INTO workspaces(id,name,path,sort,created_at,creator,hidden,flat) VALUES(8,'project','/project',3,42,'owner',1,1)")
+		exec("INSERT INTO assignments(session,workspace,manual,at) VALUES ('room',8,1,27),('loose',NULL,1,33)")
+	})
+	db, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	ws, err := db.Workspaces()
+	if err != nil || len(ws) != 1 || ws[0].ID != 8 || ws[0].Name != "project" || ws[0].Path != "/project" || !ws[0].Flat {
+		t.Fatalf("groups after upgrade: %+v %v", ws, err)
+	}
+	a, err := db.Assignments()
+	if err != nil || len(a) != 2 || a["room"] != (Assignment{8, true}) || a["loose"] != (Assignment{0, true}) {
+		t.Fatalf("assignments after upgrade: %+v %v", a, err)
+	}
+	for _, name := range []string{"a", "b"} {
+		if _, err := db.CreateWorkspace(name, ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := db.UpdateWorkspace(8, nil, new("")); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.DeleteWorkspace(8, false); err != nil {
+		t.Fatal(err)
+	}
+	if marks, err := db.Ungrouped(); err != nil || len(marks) != 0 {
+		t.Fatalf("unbound group left a folder mark: %+v %v", marks, err)
 	}
 }

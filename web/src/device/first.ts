@@ -9,7 +9,7 @@ import { getCarried, onCarried, setCarried } from "../store";
 const KEY = "ir-first";
 const CHATS = "ir-first-chats";
 const FACES = ["faces", "avatars"];
-const ROWS = ["list", "guilds"];
+const ROWS = ["list", "guilds", "noderows"];
 
 const chatsKept = () => {
   try {
@@ -19,11 +19,14 @@ const chatsKept = () => {
   }
 };
 
-// The list as put back, till the stream's own takes its place.
+// The list and remote node rows as put back, till the stream's own take their place.
 let restored: unknown;
+let restoredNodeRows: unknown;
 /** Whether the sessions' list is still this device's, not yet the server's: what reads a turn
  *  ending from it (unread, turns' ends, chats let go) waits for the server's. */
 export const listFromDevice = () => restored !== undefined && getCarried("list") === restored;
+/** Whether carried "noderows" is still this device's restored copy, not yet from the server stream. */
+export const nodeRowsFromDevice = () => restoredNodeRows !== undefined && getCarried("noderows") === restoredNodeRows;
 
 /** Puts back what was kept, before the page is first drawn; a state already there is left. */
 export function restore() {
@@ -34,25 +37,69 @@ export function restore() {
     if (!kept) return;
     for (const k of chatsKept() ? [...FACES, ...ROWS] : FACES) if (kept[k] !== undefined && getCarried(k) === undefined) setCarried(k, kept[k]);
     if (getCarried("list") === kept.list) restored = kept.list;
+    if (getCarried("noderows") === kept.noderows) restoredNodeRows = kept.noderows;
   } catch {
     // Not readable (private mode, a broken entry): drawn from the stream as before.
   }
 }
 
-/** How long to wait before persisting changes while the page stays open: pagehide and
- *  visibilitychange flush immediately, so active streaming does not rewrite SQLite every 2s. */
-const SAVE_DELAY = 30_000;
+/** How long to wait before persisting sidebar state (docs/plan.md "本机缓存": 2s after changes,
+ *  and immediately on pagehide / beforeunload / visibilitychange). */
+export const SAVE_DELAY = 2_000;
+/** Sidebar rows truncate last.text to a single line: cap the stored preview so hundreds of
+ *  sessions with long prompts never overflow localStorage's 5 MB quota and drop faces/rows. */
+const MAX_LAST_TEXT = 200;
+
+function slimList(list: unknown, activeOnly = false): unknown {
+  if (!Array.isArray(list)) return list;
+  let changed = false;
+  const next: unknown[] = [];
+  for (const item of list) {
+    if (!item || typeof item !== "object") {
+      next.push(item);
+      continue;
+    }
+    const s = item as { archived?: boolean; subagent?: boolean; last?: { text?: unknown } };
+    if (activeOnly && (s.archived || s.subagent)) {
+      changed = true;
+      continue;
+    }
+    if (s.last && typeof s.last.text === "string" && s.last.text.length > MAX_LAST_TEXT) {
+      changed = true;
+      next.push({ ...item, last: { ...s.last, text: s.last.text.slice(0, MAX_LAST_TEXT) } });
+    } else {
+      next.push(item);
+    }
+  }
+  return changed ? next : list;
+}
+
+function slimNodeRows(nr: unknown, activeOnly = false): unknown {
+  if (!nr || typeof nr !== "object") return nr;
+  const channels = (nr as { channels?: unknown }).channels;
+  const slim = slimList(channels, activeOnly);
+  return slim === channels ? nr : { ...(nr as Record<string, unknown>), channels: slim };
+}
+
 let due: ReturnType<typeof setTimeout> | undefined;
 let lastSaved: string | undefined;
 // Let go (forgetFirst): nothing written again till the page is loaded anew.
 let gone = false;
+export function flushFirst() {
+  if (due !== undefined) {
+    clearTimeout(due);
+    due = undefined;
+  }
+  save();
+}
 function save() {
   due = undefined;
   if (gone) return;
+  const keepRows = chatsKept();
   const out: Record<string, unknown> = {};
-  for (const k of chatsKept() ? [...FACES, ...ROWS] : FACES) {
+  for (const k of keepRows ? [...FACES, ...ROWS] : FACES) {
     const v = getCarried(k);
-    if (v !== undefined) out[k] = v;
+    if (v !== undefined) out[k] = k === "list" ? slimList(v) : k === "noderows" ? slimNodeRows(v) : v;
   }
   let raw: string;
   try {
@@ -65,19 +112,64 @@ function save() {
     localStorage.setItem(KEY, raw);
     lastSaved = raw;
   } catch {
-    // Full or refused: the next start waits for the stream.
+    // Quota tight: first drop archived/subagent rows so active sidebar & favorite rows survive;
+    // only if even active rows do not fit fall back to faces and guilds alone.
+    if (!keepRows || (out.list === undefined && out.noderows === undefined)) return;
+    try {
+      const compact: Record<string, unknown> = { ...out };
+      if (compact.list !== undefined) compact.list = slimList(compact.list, true);
+      if (compact.noderows !== undefined) compact.noderows = slimNodeRows(compact.noderows, true);
+      const activeRaw = JSON.stringify(compact);
+      localStorage.setItem(KEY, activeRaw);
+      lastSaved = activeRaw;
+      return;
+    } catch {}
+    try {
+      const { list: _list, noderows: _nr, ...essential } = out;
+      const fallback = JSON.stringify(essential);
+      localStorage.setItem(KEY, fallback);
+      lastSaved = fallback;
+    } catch {}
   }
 }
 
-/** Keeps them as they change: written a little after (not at each of a turn's many), and as the
- *  page hides. */
+/** Trims an oversized ir-first entry in localStorage so small essential keys (e.g. favorites)
+ *  can always be persisted even when localStorage is near its 5 MB quota. */
+export function shrinkFirst(): boolean {
+  try {
+    const raw = localStorage.getItem(KEY);
+    if (!raw) return false;
+    const kept = JSON.parse(raw) as Record<string, unknown> | null;
+    if (!kept || (kept.list === undefined && kept.noderows === undefined)) return false;
+    const compact: Record<string, unknown> = { ...kept };
+    if (compact.list !== undefined) compact.list = slimList(compact.list, true);
+    if (compact.noderows !== undefined) compact.noderows = slimNodeRows(compact.noderows, true);
+    const activeRaw = JSON.stringify(compact);
+    if (activeRaw.length < raw.length) {
+      localStorage.setItem(KEY, activeRaw);
+      lastSaved = activeRaw;
+      return true;
+    }
+    const { list: _list, noderows: _nr, ...essential } = kept;
+    const fallback = JSON.stringify(essential);
+    localStorage.setItem(KEY, fallback);
+    lastSaved = fallback;
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Keeps them as they change: written 2s after (not at each of a turn's many), and as the
+ *  page hides or unloads. */
 export function watch() {
   const keys = new Set([...FACES, ...ROWS]);
   onCarried((k) => {
     if (keys.has(k) && due === undefined) due = setTimeout(save, SAVE_DELAY);
   });
-  addEventListener("pagehide", () => due !== undefined && (clearTimeout(due), save()));
-  document.addEventListener("visibilitychange", () => document.visibilityState === "hidden" && due !== undefined && (clearTimeout(due), save()));
+  addEventListener("pagehide", () => due !== undefined && flushFirst());
+  addEventListener("beforeunload", () => due !== undefined && flushFirst());
+  document.addEventListener("visibilitychange", () => document.visibilityState === "hidden" && due !== undefined && flushFirst());
 }
 
 /** Whether the sessions are kept too (the 缓存 page's 在本机保存会话内容); off, they are let go. */

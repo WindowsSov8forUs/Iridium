@@ -43,6 +43,7 @@ type Offer struct {
 // both sides show; State: "" a person at B has not answered yet, else how it ended: denied,
 // expired, or refused (B took no request: Error says why). Ended, it stays so till asked again.
 type Pair struct {
+	Confirm string `json:"confirm,omitempty"`
 	Request string `json:"request,omitempty"`
 	Code    string `json:"code,omitempty"`
 	State   string `json:"state,omitempty"`
@@ -54,15 +55,21 @@ type Pair struct {
 // far it has got: SN, B's last event (IDENTIFY's, to resume); App, B as an app here. Token "": not paired yet, it asks B to
 // pair as As (this Iridium's name there), Pair how that stands.
 type Link struct {
-	ID      string  `json:"id"`
-	Name    string  `json:"name"`
-	URL     string  `json:"url"`
-	Token   string  `json:"token"`
-	As      string  `json:"as,omitempty"`
-	Pair    *Pair   `json:"pair,omitempty"`
-	Offered []Offer `json:"offered"`
-	SN      int64   `json:"sn,omitempty"`
-	App     string  `json:"app,omitempty"`
+	By          *api.PairLogin `json:"by,omitempty"`
+	Requested   *api.LinkScope `json:"requested,omitempty"`
+	ReceiveOnly bool           `json:"receiveOnly,omitempty"`
+
+	On         bool    `json:"on"`
+	All        bool    `json:"all,omitempty"`
+	ID         string  `json:"id"`
+	Name       string  `json:"name"`
+	URL        string  `json:"url"`
+	Token      string  `json:"token"`
+	As         string  `json:"as,omitempty"`
+	Pair       *Pair   `json:"pair,omitempty"`
+	Offered    []Offer `json:"offered"`
+	SN         int64   `json:"sn,omitempty"`
+	App        string  `json:"app,omitempty"`
 	// BackOwed: B links back, and is still owed its TOKEN here for it; Back: the logins B offers
 	// here in turn (none: linked all the same).
 	BackOwed bool            `json:"backOwed,omitempty"`
@@ -118,20 +125,9 @@ func check(n NewLink, dialsIn bool) (Link, error) {
 	if strings.ContainsFunc(tok, unicode.IsSpace) {
 		return Link{}, bad("token: the TOKEN of this Iridium's app at B, or none (it pairs there)")
 	}
-	seen := map[string]bool{}
-	var offered []Offer
-	for _, x := range n.Offered {
-		// The login is the kind: one each (kumo, 2026-12-07: logins named apart, Fable or a
-		// role's name, were the same claude twice or more at B).
-		o := Offer{Login: string(x.Agent), Agent: x.Agent, Cwd: x.Cwd}
-		if !o.Agent.Known() {
-			return Link{}, bad("offered %q: a kind of agent (claude, codex, pi, dsh, agy); roles are not offered", cmp.Or(string(x.Agent), x.Login))
-		}
-		if seen[o.Login] {
-			return Link{}, bad("offered agent %s twice", o.Login)
-		}
-		seen[o.Login] = true
-		offered = append(offered, o)
+	offered, err := CheckOffers(n.Offered)
+	if err != nil {
+		return Link{}, err
 	}
 	name := strings.TrimSpace(n.Name)
 	named := name != ""
@@ -142,7 +138,10 @@ func check(n NewLink, dialsIn bool) (Link, error) {
 	if err != nil {
 		return Link{}, err
 	}
-	return Link{ID: newID(), Name: name, Named: named, URL: u.String(), Token: tok, As: strings.TrimSpace(n.As), Offered: offered, Groups: groups}, nil
+	if n.All {
+		groups = nil
+	}
+	return Link{On: true, All: n.All, ID: newID(), Name: name, Named: named, URL: u.String(), Token: tok, As: strings.TrimSpace(n.As), Offered: offered, Groups: groups}, nil
 }
 
 // peerHost marks a synthetic address used only on the peer transport.
@@ -185,20 +184,49 @@ type file struct {
 	Links []Link `json:"links"`
 }
 
-// load reads the links kept at path; none there, none.
-func load(path string) ([]Link, error) {
+// load reads the links kept at path; none there, none. It also captures any legacy
+// master fields once for the 0.3.0-drop-link-master upgrade before any save rewrites the file.
+func load(path string) ([]Link, map[string]string, bool, error) {
 	b, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
-		return nil, nil
+		return nil, nil, false, nil
 	}
 	if err != nil {
-		return nil, err
+		return nil, nil, false, err
 	}
 	var f file
 	if err := json.Unmarshal(b, &f); err != nil {
-		return nil, fmt.Errorf("%s: %w", path, err)
+		return nil, nil, false, fmt.Errorf("%s: %w", path, err)
 	}
-	return f.Links, nil
+	masters, dirty := readLegacyMasters(b)
+	return f.Links, masters, dirty, nil
+}
+
+func readLegacyMasters(b []byte) (map[string]string, bool) {
+	var raw struct {
+		Links []struct {
+			ID         string `json:"id"`
+			Master     string `json:"master"`
+			MasterName string `json:"masterName"`
+		} `json:"links"`
+	}
+	if json.Unmarshal(b, &raw) != nil {
+		return nil, false
+	}
+	var masters map[string]string
+	dirty := false
+	for _, l := range raw.Links {
+		if l.Master != "" || l.MasterName != "" {
+			dirty = true
+		}
+		if who := strings.TrimSpace(l.Master); l.ID != "" && who != "" {
+			if masters == nil {
+				masters = map[string]string{}
+			}
+			masters[l.ID] = who
+		}
+	}
+	return masters, dirty
 }
 
 // UpgradeOffers makes the offers kept before 0.2.114 as Check makes them (byKind) and keeps them
@@ -261,10 +289,11 @@ func save(path string, ls []Link) error {
 func (l Link) view() View {
 	// Offered is a list where nothing is offered too: never null to a page (v0.2.98: a link with
 	// none drew its page blank).
-	v := View{ID: l.ID, Name: l.Name, URL: l.URL, App: l.App, As: l.As, Offered: []OfferState{}, Groups: append([]int64{}, l.Groups...)}
+	v := View{On: l.On, All: l.All, ID: l.ID, Name: l.Name, URL: l.URL, App: l.App, As: l.As, Offered: []OfferState{}, Groups: append([]int64{}, l.Groups...)}
 	if l.Token == "" {
 		v.Pairing = "asking"
 		if p := l.Pair; p != nil {
+			v.Confirm = l.Pair.Confirm
 			v.Pairing, v.Code = cmp.Or(p.State, "pending"), p.Code
 			if p.State != "" {
 				v.Code, v.Error, v.Refusal = "", p.Error, p.Refusal
@@ -278,7 +307,7 @@ func (l Link) view() View {
 }
 
 // Shares: l shares folder group g with B.
-func (l Link) Shares(g int64) bool { return g != 0 && slices.Contains(l.Groups, g) }
+func (l Link) Shares(g int64) bool { return l.On && g != 0 && (l.All || slices.Contains(l.Groups, g)) }
 
 // offer is l's offer of login, if any.
 func (l Link) offer(login string) (Offer, bool) {
@@ -287,4 +316,23 @@ func (l Link) offer(login string) (Offer, bool) {
 		return Offer{}, false
 	}
 	return l.Offered[i], true
+}
+
+func CheckOffers(entries []api.ServerLinkOffer) ([]Offer, error) {
+	seen := map[string]bool{}
+	var offered []Offer
+	for _, x := range entries {
+		// The login is the kind: one each (kumo, 2026-12-07: logins named apart, Fable or a
+		// role's name, were the same claude twice or more at B).
+		o := Offer{Login: string(x.Agent), Agent: x.Agent, Cwd: x.Cwd}
+		if !o.Agent.Known() {
+			return nil, bad("offered %q: a kind of agent (claude, codex, pi, dsh, agy); roles are not offered", cmp.Or(string(x.Agent), x.Login))
+		}
+		if seen[o.Login] {
+			return nil, bad("offered agent %s twice", o.Login)
+		}
+		seen[o.Login] = true
+		offered = append(offered, o)
+	}
+	return offered, nil
 }

@@ -289,74 +289,23 @@ func (s *Server) isComputer(info gate.EndpointInfo) bool {
 }
 
 func (s *Server) machineRoutes(mux *http.ServeMux) {
-	mux.HandleFunc("PUT /v1/internal/apps/{id}/users", s.approverOr(s.owns("id"), s.putComputerUsers))
+	mux.HandleFunc("GET /v1/internal/machines/{m}/access", s.machineAccess)
+	mux.HandleFunc("PUT /v1/internal/machines/{m}/access/{who}", s.machineAccess)
+	mux.HandleFunc("DELETE /v1/internal/machines/{m}/access/{who}", s.machineAccess)
+	mux.HandleFunc("PUT /v1/internal/machines/{m}/master", s.machineAccess)
 	mux.HandleFunc("PUT /v1/internal/apps/{id}/owner", s.approverOr(s.owns("id"), s.putOwner))
-	mux.HandleFunc("POST /v1/internal/computers/{id}/grant", s.approverOr(s.owns("id"), s.postGrant))
-	mux.HandleFunc("PUT /v1/internal/computers/local/{agent}/config", s.approver(s.putAgentConfig)) // local: api.HostID
-	mux.HandleFunc("GET /v1/internal/external/sessions", s.panelOnly(s.searchExternal))
-	mux.HandleFunc("POST /v1/internal/external/adopt", s.panelOnly(s.adoptExternal))
+	mux.HandleFunc("POST /v1/internal/computers/{id}/grant", s.ownerOnly(s.postGrant))
+	mux.HandleFunc("PUT /v1/internal/computers/local/{agent}/config", s.bashPerson(s.putAgentConfig)) // local: api.HostID
+	mux.HandleFunc("GET /v1/internal/external/sessions", s.bashPerson(s.searchExternal))
+	mux.HandleFunc("POST /v1/internal/external/adopt", s.bashPerson(s.adoptExternal))
 }
 
-// putOwner is PUT /v1/internal/apps/{id}/owner: whose computer app {id} is (api.SetOwner).
+// putOwner is PUT /v1/internal/apps/{id}/owner: personal computers are locked to the login that
+// connected them and cannot be transferred or unclaimed.
 func (s *Server) putOwner(w http.ResponseWriter, r *http.Request) {
-	info, ok := s.computerInfo(r.PathValue("id"))
-	if !ok {
+	if _, ok := s.computerInfo(r.PathValue("id")); !ok {
 		refuse(w, http.StatusUnprocessableEntity, "no_such_computer", "no such computer")
 		return
 	}
-	var req api.SetOwner
-	if !readJSON(w, r, &req) {
-		return
-	}
-	login := ""
-	switch c := callerOf(r); {
-	case req.Clear:
-	case req.Login != "":
-		for _, e := range s.gate().Access().Endpoints {
-			if e.Kind == gate.KindPanel && (e.ID == req.Login || s.personID(e.ID) == req.Login || strings.EqualFold(e.Name, req.Login)) {
-				login = e.ID
-				break
-			}
-		}
-		if login == "" {
-			refuse(w, http.StatusUnprocessableEntity, "no_such_login", "no such person: "+req.Login)
-			return
-		}
-		// One who keeps its own computer only (ownComputer) gives it to nobody else.
-		if !s.mayApprove(c) && login != c.Login {
-			forbid(w, errApprove)
-			return
-		}
-	case c.Web():
-		login = c.Login
-	default:
-		refuse(w, http.StatusUnprocessableEntity, "no_login", "name the login it is (login), or clear")
-		return
-	}
-	if _, err := s.gate().SetManualOwner(info.ID, login); err != nil {
-		s.gateDone(w, err)
-		return
-	}
-	s.logf("server: %s made %s's owner %q", callerOf(r).Name, info.Name, login)
-	s.terminalsChanged()
-	reply(w, http.StatusOK, map[string]bool{"ok": true})
-}
-
-// putComputerUsers is PUT /v1/internal/apps/{id}/users: whom computer app {id} is shared with
-// (api.SetComputerUsers), by its owner or one who manages.
-func (s *Server) putComputerUsers(w http.ResponseWriter, r *http.Request) {
-	info, ok := s.computerInfo(r.PathValue("id"))
-	if !ok {
-		refuse(w, http.StatusUnprocessableEntity, "no_such_computer", "no such computer")
-		return
-	}
-	var req api.SetComputerUsers
-	if !readJSON(w, r, &req) {
-		return
-	}
-	err := s.gate().SetComputerUsers(info.ID, info.Owner, req.Users)
-	if err == nil {
-		s.terminalsChanged()
-	}
-	s.gateDone(w, err)
+	fail(w, http.StatusBadRequest, "a personal computer is locked to its owner")
 }

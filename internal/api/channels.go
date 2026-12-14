@@ -38,6 +38,7 @@ type ChannelMember struct {
 
 // ChannelMembers are a channel's members: Channel, its id.
 type ChannelMembers struct {
+	Limited bool            `json:"limited,omitempty"` // linked channel with messages and mentions only
 	Channel string          `json:"channel"`
 	Members []ChannelMember `json:"members"`
 	// Joined: the caller is one of its people (may speak, answer, change the members); not
@@ -148,6 +149,7 @@ type Injection struct {
 type ChannelAgent struct {
 	Session string `json:"session"`
 	Agent   Agent  `json:"agent,omitempty"`
+	Node    string `json:"node,omitempty"` // where the session runs, as on Session
 	Nick    string `json:"nick,omitempty"`
 	Status  Status `json:"status,omitempty"` // empty at rest
 	Avatar  string `json:"avatar,omitempty"`
@@ -156,7 +158,7 @@ type ChannelAgent struct {
 // ShowSession puts on a what its channel shows of its session s: its harness, and its lamp
 // (Session.Lamp) while lit for this channel: none at rest, not connected, or at work for another.
 func (a *ChannelAgent) ShowSession(s Session, channel string) {
-	a.Agent = s.Agent
+	a.Agent, a.Node = s.Agent, s.Node
 	if s.Offline || s.WorkChannel != "" && s.WorkChannel != channel {
 		return
 	}
@@ -338,5 +340,11 @@ type ManagedChannel struct {
 // or restores the sessions without joining a channel.
 type ArchiveAgents struct {
 	Sessions []string `json:"sessions"`
+	Archived *bool    `json:"archived"`
+}
+
+// ArchiveChannels archives or restores a selection of channels in one batch.
+type ArchiveChannels struct {
+	Channels []string `json:"channels"`
 	Archived *bool    `json:"archived"`
 }

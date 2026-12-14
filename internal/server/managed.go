@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"slices"
+	"sync"
 
 	"github.com/kumoSleeping/iridium/internal/access"
 	"github.com/kumoSleeping/iridium/internal/agents"
@@ -42,7 +43,7 @@ func (s *Server) agentList(ctx context.Context, c caller) (agentList, error) {
 	}
 	a.rows = rows
 	a.allowed = make(map[string]bool, len(rows))
-	manager, who := s.manager(c), c.ID()
+	manager, who := s.nonGuest(c), c.ID()
 	for _, row := range rows {
 		if manager || who != "" && openers[row.ID] == who {
 			a.allowed[row.ID] = true
@@ -132,74 +133,232 @@ func (s *Server) archiveAgents(w http.ResponseWriter, r *http.Request) {
 	ids := session.ArchiveIDs(a.rows, req.Sessions, *req.Archived)
 	for _, id := range ids {
 		if !a.allowed[id] {
-			if s.manager(c) {
+			if s.nonGuest(c) {
 				refuse(w, http.StatusNotFound, "no_such_session", session.ErrNotFound.Error())
 			} else {
-				forbid(w, &access.Denied{Reason: "only a manager or the session's opener may archive it"})
+				forbid(w, &access.Denied{Reason: "only a login with bash or the session's opener may archive it"})
 			}
 			return
 		}
 	}
+	var archivedChs []string
 	if *req.Archived {
-		err = s.removeAgents(ctx, c, ids, "", true)
+		archivedChs, err = s.removeAgents(ctx, c, ids, "", true)
 	} else {
-		for _, id := range ids {
-			if err = s.ss.Archive(ctx, id, false); err != nil {
-				break
-			}
-		}
+		err = s.archiveSessionsBatch(ctx, ids, false)
 		s.membersChanged()
 	}
 	if err != nil {
 		s.memberFault(w, err)
 		return
 	}
+	out := map[string]any{"ok": true}
+	if len(archivedChs) > 0 {
+		out["channels"] = archivedChs
+	}
+	reply(w, http.StatusOK, out)
+}
+
+// archiveChannels archives or restores a selection of channels in one batch.
+func (s *Server) archiveChannels(w http.ResponseWriter, r *http.Request) {
+	c := callerOf(r)
+	if !c.person() {
+		forbid(w, errGuest)
+		return
+	}
+	var req api.ArchiveChannels
+	if !readJSON(w, r, &req) {
+		return
+	}
+	if len(req.Channels) == 0 || req.Archived == nil {
+		fail(w, http.StatusBadRequest, "channels and archived are required")
+		return
+	}
+	seen := make(map[string]bool, len(req.Channels))
+	ids := make([]string, 0, len(req.Channels))
+	for _, ch := range req.Channels {
+		if ch == "" || seen[ch] {
+			continue
+		}
+		if _, ok := s.ch.Channel(ch); !ok {
+			refuse(w, http.StatusNotFound, "no_such_session", session.ErrNotFound.Error())
+			return
+		}
+		if err := s.managesChannel(c, ch); err != nil {
+			s.error(w, err)
+			return
+		}
+		seen[ch] = true
+		ids = append(ids, ch)
+	}
+	if len(ids) == 0 {
+		fail(w, http.StatusBadRequest, "channels and archived are required")
+		return
+	}
+	if err := s.m.ArchiveBatch(r.Context(), ids, *req.Archived); err != nil {
+		s.memberFault(w, err)
+		return
+	}
+	s.membersChanged()
 	reply(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
+// archiveSessionsBatch archives or restores local IDs in one store transaction
+// and fans out any linked-node sessions concurrently.
+func (s *Server) archiveSessionsBatch(ctx context.Context, ids []string, on bool) error {
+	var local, far []string
+	for _, id := range ids {
+		if s.far.Far(id) != "" {
+			far = append(far, id)
+		} else {
+			local = append(local, id)
+		}
+	}
+	if len(local) > 0 {
+		if err := s.m.ArchiveBatch(ctx, local, on); err != nil {
+			return err
+		}
+	}
+	if len(far) == 0 {
+		return nil
+	}
+	const workers = 8
+	sem := make(chan struct{}, workers)
+	var wg sync.WaitGroup
+	var errMu sync.Mutex
+	var firstErr error
+	for _, id := range far {
+		wg.Add(1)
+		sem <- struct{}{}
+		go func(id string) {
+			defer wg.Done()
+			defer func() { <-sem }()
+			if err := s.ss.Archive(ctx, id, on); err != nil {
+				errMu.Lock()
+				if firstErr == nil {
+					firstErr = err
+				}
+				errMu.Unlock()
+			}
+		}(id)
+	}
+	wg.Wait()
+	return firstErr
+}
+
 // removeAgents archives before removing memberships. The member menu names
-// one channel in only. The management window leaves it empty for all channels.
-func (s *Server) removeAgents(ctx context.Context, c caller, ids []string, only string, archive bool) error {
+// one channel in only. The management window leaves it empty for all channels:
+// channels left with no agents are archived directly without posting leave events.
+func (s *Server) removeAgents(ctx context.Context, c caller, ids []string, only string, archive bool) ([]string, error) {
+	seenID := make(map[string]bool, len(ids))
+	uniq := make([]string, 0, len(ids))
+	for _, id := range ids {
+		if id != "" && !seenID[id] {
+			seenID[id] = true
+			uniq = append(uniq, id)
+		}
+	}
+	byID := make(map[string][]string, len(uniq))
+	affectedCh := make(map[string]bool)
+	for _, id := range uniq {
+		chs := s.ch.Of(id)
+		if only != "" {
+			if !slices.Contains(chs, only) {
+				return nil, channel.ErrNoMember
+			}
+			chs = []string{only}
+		}
+		byID[id] = chs
+		for _, ch := range chs {
+			affectedCh[ch] = true
+		}
+	}
+	// When batch-archiving from Agent Management, auto-archive any channel that
+	// has no remaining agents (and skip posting a leave event into it or into
+	// channels that are already archived).
+	autoArchiveCh := map[string]bool{}
+	alreadyArchivedCh := map[string]bool{}
+	var archivedChList []string
+	if only == "" && archive && len(affectedCh) > 0 {
+		vis, _ := s.st.Visibility()
+		canManage := s.nonGuest(c)
+		for ch := range affectedCh {
+			if !vis.Shown("", ch) {
+				alreadyArchivedCh[ch] = true
+				continue
+			}
+			if !canManage || s.managesChannel(c, ch) != nil {
+				continue
+			}
+			agents := s.ch.Agents(ch)
+			if len(agents) == 0 {
+				continue
+			}
+			allLeaving := true
+			for _, ag := range agents {
+				if !seenID[ag] {
+					allLeaving = false
+					break
+				}
+			}
+			if allLeaving {
+				autoArchiveCh[ch] = true
+				archivedChList = append(archivedChList, ch)
+			}
+		}
+		slices.Sort(archivedChList)
+	}
+	// Archive agents (and emptied channels) in one batch before removing
+	// memberships so the list never flashes an agent outside its channel.
+	alreadyRefreshed := map[string]bool{}
+	if archive {
+		toArchive := make([]string, 0, len(uniq)+len(archivedChList))
+		toArchive = append(toArchive, uniq...)
+		toArchive = append(toArchive, archivedChList...)
+		if err := s.archiveSessionsBatch(ctx, toArchive, true); err != nil {
+			return nil, err
+		}
+		for _, id := range toArchive {
+			if s.far.Far(id) == "" {
+				alreadyRefreshed[id] = true
+			}
+		}
+	}
 	touched := map[string]bool{}
 	defer func() {
-		if len(touched) > 0 {
+		if len(touched) > 0 || len(alreadyRefreshed) > 0 {
 			var refresh []string
 			for id := range touched {
-				refresh = append(refresh, id)
+				if !alreadyRefreshed[id] {
+					refresh = append(refresh, id)
+				}
 			}
 			s.membersChanged(refresh...)
 		}
 	}()
-	for _, id := range ids {
+	for _, id := range uniq {
 		member := ident.AgentOf(s.self, id)
-		chs := s.ch.Of(id)
-		if only != "" {
-			if !slices.Contains(chs, only) {
-				return channel.ErrNoMember
-			}
-			chs = []string{only}
-		}
-		if archive {
-			if err := s.ss.Archive(ctx, id, true); err != nil {
-				return err
-			}
-		}
 		touched[id] = true
-		for _, ch := range chs {
+		for _, ch := range byID[id] {
 			was, ok := s.memberRow(ch, member)
 			if !ok {
-				return channel.ErrNoMember
+				return nil, channel.ErrNoMember
 			}
 			if err := s.ch.Leave(ch, member); err != nil {
-				return err
+				return nil, err
+			}
+			if app := s.far.Far(id); app != "" {
+				s.sat.AgentLeft(ch, id, app)
 			}
 			touched[ch] = true
 			if archive {
 				s.keepArchived(ch, was)
 			}
-			s.tellMembers(c, ch, fmt.Sprintf("@%s 离开了频道", was.Shown()), channel.Event{Type: "leave", Member: member, Nick: was.Shown()})
+			if !autoArchiveCh[ch] && !alreadyArchivedCh[ch] {
+				s.tellMembers(c, ch, fmt.Sprintf("@%s 离开了频道", was.Shown()), channel.Event{Type: "leave", Member: member, Nick: was.Shown()})
+			}
 		}
 		s.farLeft(ctx, id)
 	}
-	return nil
+	return archivedChList, nil
 }

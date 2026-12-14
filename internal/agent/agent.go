@@ -5,6 +5,8 @@ package agent
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"regexp"
 	"strings"
@@ -135,6 +137,9 @@ type Driver interface {
 	// Feed is one whole line of the attached process's output. replay: an earlier daemon saw it;
 	// it only brings state back and is never answered.
 	Feed(line []byte, replay bool)
+	// ReplayInput is one whole line an earlier daemon wrote to the attached process's stdin
+	// (Caps.ReplayInput), delivered before output at or after its recorded out.log offset.
+	ReplayInput(line []byte)
 	// Detach: the process ended. Requests waiting on it fail.
 	Detach()
 	Send(ctx context.Context, m Message) error
@@ -236,12 +241,13 @@ type (
 		// Account, Plan: the login the agent runs under (Claude: e-mail, subscriptionType).
 		Account, Plan string
 	}
-	// TurnUsage is one turn's tokens, and the session's running totals as the agent counts them.
+	// TurnUsage is one turn's tokens and, where known, the session totals before and after it.
 	// CostUSD: the turn's own cost, where the agent prices each answer but keeps no totals by
 	// model (pi); nil if not known.
 	TurnUsage struct {
 		Tokens  Tokens
 		Context int // tokens the last request carried
+		Before  *Usage
 		Total   *Usage
 		CostUSD *float64
 	}
@@ -439,3 +445,13 @@ func GetEnv(env []string, k string) string {
 
 // ErrNoProgram: the agent's program is not there, as for a few seconds while it updates itself.
 var ErrNoProgram = errors.New("agent program not found")
+
+// HashBytes returns a short 12-hex-digit fingerprint of parts (used for driver tool contracts).
+func HashBytes(parts ...[]byte) string {
+	h := sha256.New()
+	for _, p := range parts {
+		h.Write(p)
+		h.Write([]byte{0})
+	}
+	return hex.EncodeToString(h.Sum(nil)[:6])
+}

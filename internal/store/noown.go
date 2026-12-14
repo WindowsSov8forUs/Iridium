@@ -23,7 +23,7 @@ var noOwnCleared = []struct{ table, column string }{{"usage", "channel"}, {"inje
 // noOwnNamed are the columns that name a channel and are left as they are where an old own
 // channel's id is in them: a member's favourites and a basic login's channels, the session as
 // the list has it; counted.
-var noOwnNamed = []struct{ table, column string }{{"favorites", "channel"}, {"login_channels", "channel"}}
+var noOwnNamed = []struct{ table, column string }{{"favorites", "channel"}}
 
 // NoOwnReport is what NoOwn did. Backup: the copy of the database made before it. IDs: how many
 // session ids it cleared as channels. Deleted: rows deleted, by table ("meta.own", "meta.archived",

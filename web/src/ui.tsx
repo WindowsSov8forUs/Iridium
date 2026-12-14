@@ -1,6 +1,7 @@
 // Shared pieces (from the style sample, web/sample): tooltips that also open on long-press, the
 // popover shell, icon keys, agent logos with their status lamp, terminal avatars, switches.
 import { seedHue } from "./hues";
+import { keepPicBitmap, keptPicAny, keptPicExact, KeptBitmap } from "./piccache";
 import { PatternFace } from "./pattern";
 import { Dialog } from "@base-ui/react/dialog";
 import { Menu } from "@base-ui/react/menu";
@@ -8,7 +9,8 @@ import { Popover } from "@base-ui/react/popover";
 import { Tooltip } from "@base-ui/react/tooltip";
 import { Bot, Camera, Check, Copy, Monitor, Puzzle, ScrollText, UsersRound, type LucideIcon } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentProps, type ComponentType, type CSSProperties, type ReactElement, type ReactNode } from "react";
-import { InPopup } from "./api/query";
+import { currentMemberID } from "./api/client";
+import { InPopup } from "./api/inpopup";
 import type { Agent, Status } from "./api/types.gen";
 import { t } from "./i18n";
 import { useCarried } from "./store";
@@ -67,7 +69,7 @@ export function ago(ms: number | undefined, now = Date.now(), short = false): st
 
 /** The time now, again each minute: for what says how long ago. */
 let minute = Date.now();
-const minuteSubs = new Set<() => void>();
+const minuteSubs = /* @__PURE__ */ new Set<() => void>();
 export function useMinute(): number {
   return useSyncExternalStore(
     (f) => {
@@ -208,20 +210,42 @@ function held(row: HTMLElement, from: { x: number; y: number }, id: number, onMo
   addEventListener("pointercancel", up);
 }
 
+/** Two-step in-place confirmation (docs/前端设计规范.md "确认在原处"): the first press arms for 4 s,
+ *  the second runs; blur, a changed resetKey, or disarm resets it. When skip is true (e.g. a
+ *  non-destructive restore), the first press runs immediately. */
+export function useSure(run: () => void, skip = false, resetKey?: unknown) {
+  const [armed, setArmed] = useState(false);
+  const [seenKey, setSeenKey] = useState(resetKey);
+  if (!Object.is(resetKey, seenKey)) {
+    setSeenKey(resetKey);
+    if (armed) setArmed(false);
+  }
+  useEffect(() => {
+    if (!armed) return;
+    const id = setTimeout(() => setArmed(false), 4000);
+    return () => clearTimeout(id);
+  }, [armed]);
+  const disarm = useCallback(() => setArmed(false), []);
+  const press = () => {
+    if (skip || armed) {
+      setArmed(false);
+      run();
+    } else {
+      setArmed(true);
+    }
+  };
+  return { armed, disarm, press };
+}
+
 /** A key that takes something away for good: pressed once it turns red and its name becomes
  *  sure, only a second press does it (docs/前端设计规范.md "确认在原处"); left alone a moment, or the
  *  focus gone, it is as it was. No × anywhere: its sign is the caller's (a bin). The red is said
  *  over the key's own grey (text-err!): by the sheet's order alone the grey won, and the armed
  *  key was never red. */
 export function SureKey({ label, sure, run, className, children }: { label: string; sure: string; run: () => void; className?: string; children: ReactNode }) {
-  const [armed, setArmed] = useState(false);
-  useEffect(() => {
-    if (!armed) return;
-    const t = setTimeout(() => setArmed(false), 4000);
-    return () => clearTimeout(t);
-  }, [armed]);
+  const { armed, disarm, press } = useSure(run);
   return (
-    <IconKey label={armed ? sure : label} onClick={() => (armed ? (setArmed(false), run()) : setArmed(true))} onBlur={() => setArmed(false)} className={cn(className, armed && "g-picked text-err! hover:text-err!")}>
+    <IconKey label={armed ? sure : label} onClick={press} onBlur={disarm} className={cn(className, armed && "g-picked text-err! hover:text-err!")}>
       {children}
     </IconKey>
   );
@@ -432,7 +456,8 @@ export function OwnPopup({ open, from = "left bottom", className, style, childre
 export function PopSurface({
   children,
   className,
-  side = "bottom",
+  positionerClassName,
+  side,
   align = "start",
   sideOffset = 8,
   initialFocus,
@@ -443,6 +468,7 @@ export function PopSurface({
 }: {
   children: ReactNode;
   className?: string;
+  positionerClassName?: string;
   side?: "top" | "bottom" | "left" | "right";
   align?: "start" | "center" | "end";
   sideOffset?: number;
@@ -459,10 +485,10 @@ export function PopSurface({
 }) {
   return (
     <PopoverPortal>
-      <Placed side={side} align={align} sideOffset={sideOffset} anchor={anchor} still={still}>
+      <Placed side={side} align={align} sideOffset={sideOffset} anchor={anchor} still={still} className={positionerClassName}>
         {/* A still one never turns over: taller than its side's room, it scrolls inside the window
             rather than going off it (kumo, 2026-12-02: cut off under a face at the phone's bottom). */}
-        <Popover.Popup initialFocus={initialFocus ?? ((type) => type === "keyboard")} finalFocus={finalFocus} style={still ? { maxHeight: "var(--available-height)", overflowY: "auto", scrollbarWidth: "none", ...style } : style} className={cn("g-unfold glass thick float rounded-lg text-ink outline-none", className)}>
+        <Popover.Popup initialFocus={initialFocus ?? ((type) => type === "keyboard")} finalFocus={finalFocus} style={still ? { maxHeight: "var(--available-height)", overflowY: "auto", ...style } : style} className={cn("g-unfold glass thick float rounded-lg text-ink outline-none", still && "no-bar overscroll-contain", className)}>
           {children}
         </Popover.Popup>
       </Placed>
@@ -472,19 +498,20 @@ export function PopSurface({
 
 /** PopSurface's place; drawn only while it is open, so a still one's anchor is where it was as
  *  it opened: its box then, not the element, which moves. */
-function Placed({ children, side, align, sideOffset, anchor, still }: { children: ReactNode; side: "top" | "bottom" | "left" | "right"; align: "start" | "center" | "end"; sideOffset: number; anchor?: Element | { getBoundingClientRect: () => DOMRect } | null; still?: boolean }) {
+function Placed({ children, side, align, sideOffset, anchor, still, className }: { children: ReactNode; side?: "top" | "bottom" | "left" | "right"; align: "start" | "center" | "end"; sideOffset: number; anchor?: Element | { getBoundingClientRect: () => DOMRect } | null; still?: boolean; className?: string }) {
   const [box] = useState(() => (still && anchor ? anchor.getBoundingClientRect() : null));
   const at = useMemo(() => (box ? { getBoundingClientRect: () => box } : undefined), [box]);
-  // A still one's side is chosen once, as it opens: toward the side with more room, its anchor's
-  // middle against the window's (kumo, 2026-11-27; it went under with 450px left there). Not
-  // turned over after: what it holds grows and shrinks as it is read (a step's card), and it went
-  // under, over, under (kumo, 2026-11-25).
-  const [sure] = useState(() => {
-    if (!box || side !== "bottom" || typeof window === "undefined") return side;
-    return box.top + box.height / 2 > window.innerHeight / 2 ? "top" : side;
+  // A still one's side is chosen once, as it opens: honoring an explicit side (e.g. phone step
+  // cards measured against the top bar and composer), or else toward the side with more room, its
+  // anchor's middle against the window's (kumo, 2026-11-27). Not turned over after: what it holds
+  // grows and shrinks as it is read (a step's card), and it went under, over, under (kumo, 2026-11-25).
+  const [sure] = useState<"top" | "bottom" | "left" | "right">(() => {
+    if (side) return side;
+    if (!box || typeof window === "undefined") return "bottom";
+    return box.top + box.height / 2 > window.innerHeight / 2 ? "top" : "bottom";
   });
   return (
-    <Popover.Positioner side={box ? sure : side} align={align} sideOffset={sideOffset} collisionPadding={8} collisionAvoidance={box ? { side: "none", align: "shift" } : undefined} anchor={at ?? anchor ?? undefined} className="z-50">
+    <Popover.Positioner side={box ? sure : (side ?? "bottom")} align={align} sideOffset={sideOffset} collisionPadding={8} collisionAvoidance={box ? { side: "none", align: "shift" } : undefined} anchor={at ?? anchor ?? undefined} className={cn("z-50", className)}>
       {children}
     </Popover.Positioner>
   );
@@ -564,19 +591,26 @@ const STATUS_KEY = {
   idle: "status.idle",
 } as const;
 export const statusText = (s: Status) => t(STATUS_KEY[s] ?? "status.idle");
-/** The lamp a session shows: one running elsewhere that waits on you there (Claude says so in its
- *  registry) is amber as one here would be, though still read-only here. */
-export const lampOf = (s: { status: Status; needs?: string }): Status => (s.status === "elsewhere" && s.needs ? "waiting" : s.status);
-/** What a session's lamp says: elsewhere and waiting, that it waits on you there. */
-export const sessionStatusText = (s: { status: Status; needs?: string }) => (s.status === "elsewhere" && s.needs ? t("status.needsElsewhere") : statusText(s.status));
+/** Whether a channel's need-user mark targets the current viewer (true when unscoped). */
+export const needForMe = (s: { channel?: boolean; needs?: string; needsFor?: string[] }, member = currentMemberID()): boolean => {
+  if (!s.channel || !s.needs) return false;
+  if (!s.needsFor?.length) return true;
+  return !!member && s.needsFor.includes(member);
+};
+/** The lamp a session shows: a session elsewhere waiting on you, or a channel whose need targets you, is amber. */
+export const lampOf = (s: { status: Status; needs?: string; needsFor?: string[]; channel?: boolean }, member?: string): Status =>
+  (s.status === "elsewhere" && s.needs) || needForMe(s, member) ? "waiting" : s.status;
+/** What a session's lamp says: elsewhere and waiting, that it waits on you there; a channel needing you, that it needs you. */
+export const sessionStatusText = (s: { status: Status; needs?: string; needsFor?: string[]; channel?: boolean }, member?: string) =>
+  s.status === "elsewhere" && s.needs ? t("status.needsElsewhere") : needForMe(s, member) ? t("status.needs") : statusText(s.status);
 /** The lamp's look: waiting shows as needs (amber). */
 const LAMP: Record<Status, string> = { running: "running", compacting: "compacting", waiting: "needs", error: "error", starting: "starting", elsewhere: "elsewhere", idle: "idle" };
 
 /** A session row's status lamp, at the row's top right (the user, 2026-11-06): green, breathing, as
- *  it works; idle has none. */
-export function Lamp({ status }: { status: Status }) {
+ *  it works; idle has none. still: skip the mount pop (used inside persistent top-bar controls). */
+export function Lamp({ status, still }: { status: Status; still?: boolean }) {
   if (status === "idle") return null;
-  return <span key={status} className="row-lamp g-pop" data-s={LAMP[status]} role="img" aria-label={statusText(status)} />;
+  return <span key={status} className={cn("row-lamp", !still && "g-pop")} data-s={LAMP[status]} role="img" aria-label={statusText(status)} />;
 }
 
 /** Iridium's own mark: "Ir" on a rounded square, in ink (or the colour given). */
@@ -596,9 +630,9 @@ export function IrMark({ size = 16, className, ground = "currentColor", round }:
 /** Whether the host's face at an address loaded: known for the page's life, so a face drawn again
  *  (a window resized, a pane mounted anew) starts as it was, not as an empty circle till the
  *  answer comes back (kumo, 2026-11-27). */
-const serverFaces = new Map<string, boolean>();
+const serverFaces = /* @__PURE__ */ new Map<string, boolean>();
 
-export function ServerFace({ size = 32, over }: { size?: number; over?: ReactNode }) {
+export function ServerFace({ size = 32, over, script }: { size?: number; over?: ReactNode; script?: boolean }) {
   const v = useCarried<number>("avatars") ?? 0;
   const src = `/v1/internal/face?v=${v}`;
   const [, seen] = useState(0);
@@ -613,10 +647,14 @@ export function ServerFace({ size = 32, over }: { size?: number; over?: ReactNod
         <img src={src} alt="" draggable={false} onLoad={() => known || tell(true)} onError={() => tell(false)} className={cn("size-full rounded-full object-cover", known ? "" : "absolute inset-0 opacity-0")} style={{ boxShadow: "inset 0 0 0 0.5px var(--edge)" }} />
       )}
       {over}
-      {known === true && (
-        <span className="absolute -right-0.5 -bottom-0.5 grid rounded-[30%] bg-paper p-px">
-          <IrMark size={mark} className="text-ink" />
-        </span>
+      {script ? (
+        <Badge icon={ScrollText} size={Math.max(12, Math.round(size * 0.45))} label={t("apps.type.script")} />
+      ) : (
+        known === true && (
+          <span className="absolute -right-0.5 -bottom-0.5 grid rounded-[30%] bg-paper p-px">
+            <IrMark size={mark} className="text-ink" />
+          </span>
+        )
       )}
     </span>
   );
@@ -625,12 +663,12 @@ export function ServerFace({ size = 32, over }: { size?: number; over?: ReactNod
 /** A logo with its status lamp on the bottom-right corner; idle has none; compacting, the whole of
  *  it dancing (g-wine). ir: Iridium's mark in
  *  the agent's place (the phone's key to the session list). */
-export function LogoLamp({ agent, status, size = 16, ir, mark }: { agent: Agent; status: Status; size?: number; ir?: boolean; mark?: ReactNode }) {
+export function LogoLamp({ agent, status, size = 16, ir, mark, still }: { agent: Agent; status: Status; size?: number; ir?: boolean; mark?: ReactNode; still?: boolean }) {
   return (
     <span className={cn("relative inline-grid shrink-0 place-items-center", status === "compacting" && "g-wine")} style={mark ? { minWidth: size, height: size } : { width: size, height: size }}>
       {mark ?? (ir ? <IrMark size={size} className="text-ink" /> : <Logo agent={agent} size={size} />)}
       {status !== "idle" && (
-        <span key={status} className="lamp g-pop" data-s={LAMP[status]} role="img" aria-label={statusText(status)}>
+        <span key={status} className={cn("lamp", !still && "g-pop")} data-s={LAMP[status]} role="img" aria-label={statusText(status)}>
           <i />
         </span>
       )}
@@ -661,7 +699,26 @@ export function Avatar({ src, name, size = 20, type, badge, badgeSize, badgeLabe
         // The host is Iridium itself: its mark, never a letter (the owner, 2026-11-15).
         <IrMark size={size} className="text-ink" />
       ) : src && broken !== src ? (
-        <img src={src} alt="" draggable={false} onError={() => setBroken(src)} className="size-full rounded-face object-cover" style={{ boxShadow: "inset 0 0 0 0.5px var(--edge)" }} />
+        (() => {
+          const exact = keptPicExact(src, size);
+          const cached = exact ?? keptPicAny(src, size);
+          return (
+            <>
+              {cached && <KeptBitmap b={cached} className="[box-shadow:inset_0_0_0_0.5px_var(--edge)]" />}
+              {!exact && (
+                <img
+                  src={src}
+                  alt=""
+                  draggable={false}
+                  onLoad={(e) => keepPicBitmap(e.currentTarget, src, size)}
+                  onError={() => setBroken(src)}
+                  className={cn("size-full rounded-face object-cover", cached && "opacity-0")}
+                  style={{ boxShadow: "inset 0 0 0 0.5px var(--edge)" }}
+                />
+              )}
+            </>
+          );
+        })()
       ) : pattern ? (
         // None of its own: a face made from the seed, not a letter (kumo, 2026-11-27).
         <PatternFace seed={pattern} size={size} />
@@ -728,7 +785,7 @@ export function Badge({ icon: Icon, size, label }: { icon: LucideIcon; size: num
       className="absolute grid place-items-center rounded-full bg-disc text-ink-2"
       style={{ width: size, height: size, right: -3, bottom: -3, boxShadow: "inset 0 0 0 0.5px var(--disc-edge), 0 0 0 1.5px var(--row-bg, var(--paper))" }}
     >
-      <Icon strokeWidth={2.5} style={{ width: size * 0.66, height: size * 0.66 }} />
+      <Icon aria-hidden="true" strokeWidth={2.5} style={{ width: size * 0.66, height: size * 0.66 }} />
     </span>
   );
 }

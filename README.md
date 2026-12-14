@@ -14,8 +14,8 @@ Iridium 是一个纯 Go 写成的轻量服务（单个二进制，内嵌网页�
   自动发现在终端里已经跑起来或留在磁盘上的会话，按文件夹归组。在别处开着的会话可以实时看进度，退出后直接在这里接管；托管的进程由独立的 `hold` 看管，Iridium 重启或更新都不会打断正在跑的回合。
 - **在一个频道里拉多个 Agent 一起干活**
   每个会话本身就是一个频道。随时把不同模型、甚至不同电脑上的 Agent 邀请进同一个频道，用 `@称呼` 点名交办任务，或按接收规则让它们自动接话。支持引用、贴表情、撤回、折叠长消息，以及按关键词、`/命令` 或 `cron` 定时触发的频道脚本；每个文件夹组还带一个低延迟语音房间。
-- **角色卡与跨会话记忆**
-  给 Agent 设好头像、背景、简介与行为设定（支持直接导入 DSH Desktop / OMD 的人格），存成可复用的**角色**。Agent 可以主动把重要结论写进持久记忆（`remember`），跨会话、跨频道随时检索（`recall`）。
+- **可复用的角色卡与跨频道检索**
+  给 Agent 设好头像、背景、简介与行为设定（支持直接导入 DSH Desktop / OMD 的人格），存成可复用的**角色**，并通过 `recall` 跨频道检索历史消息。
 - **把别的电脑接进来**
   其他 Mac、Linux 或 Windows 电脑跑一条 `ir join`（或装上 [`dsh-remote-iridium`](https://github.com/otae-1204/dsh-remote-iridium) 插件），核对配对码就能接入。在这边就能直接开那台电脑上的 Agent、读写文件、跑命令（`ir sh`）或同步 DSH Desktop 工作区，各台机器的密钥留在当地。
 - **安全的公网访问与凭据注入**
@@ -69,8 +69,7 @@ ir api message.create channel_id=<id> content="…"                    # 往会�
 ir api GET internal/sessions/<id> --wait                             # 等目标会话当前回合结束
 
 ir api POST internal/channels/<频道 ID>/members agent=codex nick=codex    # 邀请另一个 Agent 进这个频道
-ir api internal/recall q="关键词"                                    # 搜记忆和历史消息
-ir api internal/remember text="…"                                    # 记下一条跨会话记忆
+ir api internal/recall q="关键词"                                    # 搜所在频道历史消息
 ir api POST internal/links path=/path/to/file                        # 生成发在回复里的文件或图片链接
 
 ir run --secret GITHUB_TOKEN -- gh release list                      # 把凭据注入命令并在输出里打码
@@ -78,10 +77,10 @@ ir run --secret GITHUB_TOKEN -- gh release list                      # 把凭据
 
 ## 文档
 
-- **概念与设计**：[术语表](GLOSSARY.md) · [设计计划](docs/plan.md) · [前端设计规范](docs/前端设计规范.md)
-- **功能细节**：[客户端与桌面窗口](docs/app.md) · [频道、角色与记忆](docs/channels.md) · [接入别的电脑](docs/exec.md) · [语音房间](docs/voice.md)
-- **接口与安全**：[内部接口](docs/api.md) · [应用接口 (Satori)](docs/satori.md) · [网页层与 Passkey](docs/web.md) · [TOKEN 门与权限](docs/gate.md) · [旧接口变更](docs/legacy.md)
-- **运维**：[部署指南](docs/deploy.md)
+- **概念与设计**：[术语表](GLOSSARY.md) · [设计计划](docs/plan.md) · [数据库结构与升级约定](docs/schema.md) · [前端设计规范](docs/前端设计规范.md)
+- **上手与运维**：[新用户上手与 0.3.0 配对指南](docs/getting-started.md) · [部署指南](docs/deploy.md)
+- **功能细节**：[客户端与桌面窗口](docs/app.md) · [频道与角色](docs/channels.md) · [接入别的电脑](docs/exec.md) · [语音房间](docs/voice.md)
+- **接口与安全**：[权限与单向 Link](docs/access.md) · [内部接口](docs/api.md) · [应用接口 (Satori)](docs/satori.md) · [网页层与 Passkey](docs/web.md) · [TOKEN 门与权限](docs/gate.md) · [旧接口变更](docs/legacy.md)
 
 ## 开发
 

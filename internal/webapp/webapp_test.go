@@ -90,9 +90,11 @@ func TestProbe(t *testing.T) {
 		}{
 			{"ir.new.example", "127.0.0.1:5000", "tok1", cf, 200, true},                             // the tunnel, the public Host
 			{"127.0.0.1:7810", "127.0.0.1:5000", "tok1", cf, 200, true},                             // loopback Host, but passed on
-			{"ir.new.example", "203.0.113.1:5000", "tok1", nil, 200, true},                          // a reverse proxy elsewhere
-			{"127.0.0.1:7810", "127.0.0.1:5000", "tok1", nil, 200, false},                           // looks like this machine
-			{"ir.new.example", "127.0.0.1:5000", "other", cf, http.StatusMisdirectedRequest, false}, // not a check of ours
+			{"ir.new.example", "203.0.113.1:5000", "tok1", nil, 200, true},                                           // a reverse proxy elsewhere
+			{"127.0.0.1:7810", "127.0.0.1:5000", "tok1", nil, 200, false},                                            // looks like this machine
+			{"192.168.1.5:7810", "192.168.1.9:5000", "tok1", nil, 200, false},                                        // unmarked LAN proxy looks private-direct
+			{"192.168.1.5:7810", "192.168.1.9:5000", "tok1", map[string]string{"X-Forwarded-For": "203.0.113.1"}, 200, true}, // marked LAN proxy
+			{"ir.new.example", "127.0.0.1:5000", "other", cf, http.StatusMisdirectedRequest, false},                  // not a check of ours
 		} {
 			code, got := ask(c.host, c.remote, c.probe, c.header)
 			if code != c.code || (code == 200 && (got.Probe != c.probe || got.Outside != c.outside)) {
@@ -1127,7 +1129,7 @@ func TestLocalModeOwnAddress(t *testing.T) {
 	}{
 		{"192.168.1.5:7810", "192.168.1.5:5000", nil, 200},
 		{"[fd7a:115c::5]:7810", "[fd7a:115c::5]:5000", nil, 200},
-		{"192.168.1.5:7810", "192.168.1.9:5000", nil, 421},                                                 // another machine
+		{"192.168.1.5:7810", "192.168.1.9:5000", nil, 200},                                                 // private LAN peer before public origin
 		{"192.168.1.5:7810", "192.168.1.5:5000", map[string]string{"X-Forwarded-For": "203.0.113.1"}, 421}, // passed on
 		{"evil.example:7810", "192.168.1.5:5000", nil, 421},
 	} {
@@ -1135,23 +1137,34 @@ func TestLocalModeOwnAddress(t *testing.T) {
 			t.Errorf("%s from %s %v: %d, want %d", c.host, c.remote, c.header, got, c.want)
 		}
 	}
-	// With a public origin too: the machine's own window, as on loopback, with its cookie
-	// (localwindow.go); another machine not, cookie or not.
+	// With a public origin: direct unproxied own-address and private LAN peers remain accessible
+	// so LAN browsers aren't locked out after turning public access on, whereas proxied or public
+	// peers are refused with 421.
 	p := newHarness(t, testOrigin)
 	for _, c := range []struct {
 		remote string
+		hdr    map[string]string
 		cookie bool
 		want   int
-	}{{"192.168.1.5:5000", true, 200}, {"192.168.1.5:5000", false, 421}, {"192.168.1.9:5000", true, 421}} {
+	}{
+		{"192.168.1.5:5000", nil, true, 200},
+		{"192.168.1.5:5000", nil, false, 200},
+		{"192.168.1.9:5000", nil, false, 200},
+		{"192.168.1.9:5000", map[string]string{"X-Forwarded-For": "203.0.113.1"}, true, 421},
+		{"203.0.113.5:5000", nil, true, 421},
+	} {
 		r := httptest.NewRequest("GET", "/v1/internal/x", nil)
 		r.Host, r.RemoteAddr = "192.168.1.5:7810", c.remote
+		for k, v := range c.hdr {
+			r.Header.Set(k, v)
+		}
 		if c.cookie {
 			r.AddCookie(&http.Cookie{Name: LocalCookie, Value: p.w.LocalSecret()})
 		}
 		w := httptest.NewRecorder()
 		p.h.ServeHTTP(w, r)
 		if w.Code != c.want {
-			t.Errorf("public, from %s, cookie %v: %d, want %d", c.remote, c.cookie, w.Code, c.want)
+			t.Errorf("public, from %s %v, cookie %v: %d, want %d", c.remote, c.hdr, c.cookie, w.Code, c.want)
 		}
 	}
 }

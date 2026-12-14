@@ -342,6 +342,57 @@ func TestSatori(t *testing.T) {
 	}
 }
 
+// Switching chats updates the subscription without another snapshot of the sidebar.
+// Each newly requested key is also a barrier: earlier keys would have arrived first.
+func TestWatchKeep(t *testing.T) {
+	t.Parallel()
+	l := start(t)
+	open := func() *satoriWS {
+		w := l.satoriDial(nil)
+		w.send(satori.OpIdentify, satori.Identify{Watch: []string{"list", "session:a"}})
+		if op, err := w.read(nil); err != nil || op != satori.OpReady {
+			t.Fatalf("READY: %d %v", op, err)
+		}
+		return w
+	}
+	w := open()
+	next := func(key string) {
+		t.Helper()
+		var frame satori.State
+		op, err := w.read(&frame)
+		if err != nil || op != satori.OpState || frame.Type != "state" {
+			t.Fatalf("want state %s, got op %d, %v", key, op, err)
+		}
+		var st api.StateEvent
+		if err := json.Unmarshal(frame.Data, &st); err != nil || st.Key != key || st.Ignored != "" {
+			t.Fatalf("want %s, got %s (ignored %q), %v", key, st.Key, st.Ignored, err)
+		}
+	}
+	watch := func(keys ...string) { w.send(satori.OpWatch, satori.Watch{Keys: keys}) }
+	next("list")
+	next("session:a")
+	watch("list", "session:b")
+	next("session:b")
+	l.s.hub.Set("session:a", api.SessionState{Session: api.Session{ID: "a"}})
+	l.s.hub.Set("list", []api.Session{{ID: "changed"}})
+	next("list")
+	watch("list", "session:a")
+	next("session:a")
+	// Repeating the same keys sends nothing. After clearing them even
+	// the old keys are new again.
+	watch("list", "session:a")
+	watch("list", "session:c")
+	next("session:c")
+	watch()
+	watch("list", "session:d")
+	next("list")
+	next("session:d")
+	w.c.CloseNow()
+	w = open()
+	next("list")
+	next("session:a")
+}
+
 // watchStates opens Satori's stream at base as header says (none: the host's own page), asks for
 // keys in IDENTIFY and gives every STATE (op 7) as it comes; the channel closes with the stream.
 func watchStates(t *testing.T, base string, header http.Header, keys ...string) <-chan satori.State {

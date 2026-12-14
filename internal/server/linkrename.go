@@ -93,6 +93,8 @@ func (s *Server) forgetApp(old, next string) {
 			}
 		}
 	}
+	s.forgetBotFaces(old)
+	s.forgetBotFaces(next)
 	s.remotes.forget(old, next)
 	s.turns.forgetApp(old)
 	if s.ch != nil {

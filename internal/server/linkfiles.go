@@ -20,6 +20,7 @@ import (
 	"github.com/kumoSleeping/iridium/internal/folder"
 	"github.com/kumoSleeping/iridium/internal/gate"
 	serverlink "github.com/kumoSleeping/iridium/internal/link"
+	"github.com/kumoSleeping/iridium/internal/passthrough"
 	"github.com/kumoSleeping/iridium/internal/pathsafe"
 	"github.com/kumoSleeping/iridium/internal/place"
 	"github.com/kumoSleeping/iridium/internal/remote/wire"
@@ -79,7 +80,7 @@ func (x linkShare) out(path string) string {
 	if x.name == "" {
 		return filepath.ToSlash(path)
 	}
-	return x.at + ":" + x.fold.Page(path)
+	return place.Join(x.at, x.fold.Page(path))
 }
 
 // at is the folder B reads and writes and path as a whole path there.
@@ -361,6 +362,20 @@ func (s *Server) overWire(w http.ResponseWriter, r *http.Request) {
 			_, _ = w.Write(b)
 			return
 		}
+	case "commit":
+		fold, name := s.folderPlace(w, r, p)
+		if fold == nil {
+			return
+		}
+		data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, sessions.MaxFolderRead))
+		if err != nil {
+			fail(w, http.StatusRequestEntityTooLarge, err.Error())
+			return
+		}
+		if s.commitFile(w, r, fold, name, q.Get("base"), data) {
+			w.WriteHeader(http.StatusNoContent)
+		}
+		return
 	case "write":
 		if err = x.FolderWrite(ctx, p, r.Body, num("size")); err == nil {
 			w.WriteHeader(http.StatusNoContent)
@@ -395,4 +410,16 @@ func (p linkPeer) linkCwd(ctx context.Context, dir string) (string, error) {
 		return "", fmt.Errorf("%w: cwd %q: no folder", session.ErrBadRequest, dir)
 	}
 	return path, nil
+}
+
+func (p linkPeer) FolderCommit(ctx context.Context, path, base string, data []byte) error {
+	fold, path, err := p.at(ctx, path)
+	if err != nil {
+		return err
+	}
+	err = fold.Commit(ctx, path, base, data)
+	if errors.Is(err, passthrough.ErrChanged) {
+		return fs.ErrExist
+	}
+	return linkErr(err)
 }

@@ -15,6 +15,20 @@
   /* The conversation's column and its composer: wide enough not to leave the sides empty on a
      wide screen (the user, 2026-11-13; it was 760px). */
   --chat-w: 1280px;
+  /* Single source of truth for the phone bottom dock, chat composer, Sheet, and FileWindow
+     alignment: exact same horizontal edges, bottom clearance, height, and concentric radius so the
+     bottom bar never changes width, height, or position across home, chat, sheet, and windows. */
+  --phone-dock-x: max(10px, env(safe-area-inset-left));
+  --phone-dock-r-x: max(10px, env(safe-area-inset-right));
+  --phone-dock-bottom: max(14px, calc(env(safe-area-inset-bottom) + 6px));
+  --phone-dock-h: 48px;
+  --phone-dock-gap: 8px;
+  --phone-dock-radius: calc(20px * var(--s));
+  --phone-stage-foot: calc(var(--phone-dock-bottom) + var(--phone-dock-h) + var(--phone-dock-gap));
+  --phone-panel-h: max(320px, 65dvh);
+  --wave-h: 238;
+  --wave-a: oklch(0.76 0.08 var(--wave-h));
+  --wave-deep: oklch(0.56 0.1 var(--wave-h));
   --paper: oklch(0.993 0 0);
   --ink: oklch(0.22 0 0);
   --ink-2: oklch(0.46 0 0);
@@ -97,10 +111,20 @@
   --series-6: #008300;
   --series-7: #6250d6;
   --series-8: #e34948;
+
+  /* Mobile swipe-to-reveal row action tones (swipe.tsx): WCAG AA contrast with white ink. */
+  --swipe-done: oklch(0.54 0.14 150);
+  --swipe-read: oklch(0.54 0.15 250);
+  --swipe-pin: oklch(0.48 0.025 255);
+  --swipe-archive: oklch(0.58 0.16 42);
+  --swipe-restore: var(--swipe-done);
+  --swipe-ink: oklch(0.99 0 0);
 }
 
 [data-theme="dark"] {
   color-scheme: dark;
+  --wave-a: oklch(0.78 0.08 var(--wave-h));
+  --wave-deep: oklch(0.58 0.1 var(--wave-h));
   --series-1: #3987e5;
   --series-2: #d95926;
   --series-3: #199e70;
@@ -151,6 +175,13 @@
   --ctx-3: oklch(0.66 0 0);
   --ctx-4: oklch(0.55 0 0);
   --ctx-5: oklch(0.45 0 0);
+
+  --swipe-done: oklch(0.50 0.14 150);
+  --swipe-read: oklch(0.51 0.14 250);
+  --swipe-pin: oklch(0.42 0.02 255);
+  --swipe-archive: oklch(0.54 0.15 42);
+  --swipe-restore: var(--swipe-done);
+  --swipe-ink: oklch(0.98 0 0);
 }
 
 @theme {
@@ -242,15 +273,77 @@
 .chat-input {
   --s: var(--s-body);
 }
-/* The settings window (manage.tsx; kumo, 2026-12-08: one size up): its lines, icons and pages a
-   step larger than the page's, its words (13px at 1) the size of the message words (15px). */
+/* The settings window (manage.tsx): matches the rest of the UI at 1x scale instead of oversizing
+   text/spacing, keeping desktop and mobile density crisp and consistent with the sidebar/chat. */
 .settings-scope {
-  --s: calc(var(--s-ui) * 15 / 13);
+  --s: var(--s-ui);
+}
+/* Pure-paper hairline group container for settings blocks (no-grey compliant: paper on paper with
+   a 0.5px edge hairline and subtle lift). */
+.settings-group {
+  border-radius: 13px;
+  background: var(--paper);
+  box-shadow: inset 0 0 0 0.5px var(--edge), 0 1px 2px oklch(0 0 0 / 0.025);
+}
+.settings-group:empty {
+  display: none;
 }
 /* A settings page's head (manage.tsx Head): kept at the pane's top, the page scrolling under it;
    its foot, the room under its line, fades the page out (kumo, 2026-12-08: no line). */
 .page-head {
   background: linear-gradient(var(--paper) calc(100% - 1.25rem), transparent);
+}
+/* Mobile full-screen floating settings stage: rises out from behind the anchored z-55 bottom
+   capsule bar, animating only transform and opacity on the compositor. */
+.settings-stage {
+  transition:
+    transform var(--dur-2) var(--ease-spring),
+    opacity var(--dur-2) var(--ease-out);
+}
+@starting-style {
+  .settings-stage {
+    opacity: 0;
+    transform: translateY(24px) scale(0.985);
+  }
+}
+.settings-stage[data-ending-style] {
+  opacity: 0;
+  transform: translateY(20px) scale(0.985);
+  pointer-events: none;
+  transition-duration: var(--dur-1);
+}
+.settings-backdrop {
+  transition: opacity var(--dur-2) var(--ease-out);
+}
+@starting-style {
+  .settings-backdrop {
+    opacity: 0;
+  }
+}
+.settings-backdrop[data-ending-style] {
+  opacity: 0;
+  pointer-events: none;
+  transition-duration: var(--dur-1);
+}
+/* Smoothly lower and fade the mobile chat composer into the anchored bottom bar slot when a
+   full-pane mobile floating overlay is open, preserving multi-line drafts underneath. */
+:root:has([data-settings-mobile-open]) [data-chat-composer-stack] {
+  opacity: 0;
+  transform: translateY(10px) scale(0.98);
+  pointer-events: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .settings-stage {
+    transition: opacity var(--dur-1) var(--ease-out);
+  }
+  @starting-style {
+    .settings-stage {
+      transform: none;
+    }
+  }
+  .settings-stage[data-ending-style] {
+    transform: none;
+  }
 }
 /* The page's own size again within another (the role cards in the settings' 角色: a card's
    measures are the roles' page's, its insides must not grow with the settings). */
@@ -312,8 +405,10 @@ body {
   overflow-y: auto;
   scrollbar-width: none;
 }
-[role="menu"]::-webkit-scrollbar {
-  display: none;
+@supports not (scrollbar-width: none) {
+  [role="menu"]::-webkit-scrollbar {
+    display: none;
+  }
 }
 body {
   margin: 0;
@@ -383,14 +478,15 @@ body {
     --win-x: max(24px, 3vw);
     --win-y: max(32px, 5dvh);
     --win-vh: 100dvh;
+    --win-foot: 0px;
     position: fixed;
     left: calc(50% + (env(safe-area-inset-left) - env(safe-area-inset-right)) / 2);
-    top: calc(50% + (env(safe-area-inset-top) - env(safe-area-inset-bottom)) / 2);
+    top: calc(50% + (env(safe-area-inset-top) - env(safe-area-inset-bottom) - var(--win-foot)) / 2);
     translate: -50% -50%;
     width: var(--win-w);
     height: var(--win-h);
     max-width: calc(100vw - 2 * var(--win-x) - env(safe-area-inset-left) - env(safe-area-inset-right));
-    max-height: calc(var(--win-vh) - 2 * var(--win-y) - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+    max-height: calc(var(--win-vh) - 2 * var(--win-y) - var(--win-foot) - env(safe-area-inset-top) - env(safe-area-inset-bottom));
   }
   .win[data-win="s"] {
     --win-w: calc(560px * var(--s));
@@ -412,16 +508,171 @@ body {
   .win[data-win="fit"] {
     height: auto;
   }
-  /* The phone's layout (ui.tsx PHONE): every kind one size, across all but the side gaps. */
+  /* The phone's layout (ui.tsx PHONE): flush edge-to-edge bottom sheet geometry sharing the
+     exact unified --phone-panel-h height (min 50dvh, draggable up to top bar) with .phone-sheet
+     so Sessions, Inbox, Usage, Terminal, and File Manager never jump height when switching. */
   @media (max-width: 519px), (max-width: 767px) and (max-aspect-ratio: 4/5) {
     .win {
-      --win-x: 12px;
-      --win-y: max(16px, 3dvh);
+      --win-top: max(12px, calc(env(safe-area-inset-top) + 8px));
+      left: 0;
+      right: 0;
+      top: auto;
+      bottom: 0;
+      translate: none;
+      width: auto;
+      max-width: none;
+      min-height: max(320px, 50dvh);
+      height: min(var(--phone-panel-h), calc(var(--win-vh) - var(--win-top)));
+      max-height: calc(var(--win-vh) - var(--win-top));
+      overscroll-behavior: contain;
     }
-    .win[data-win] {
-      --win-w: 100vw;
-      --win-h: calc(640px * var(--s));
+    .win[data-win="fit"] {
+      height: auto;
+      min-height: 0;
     }
+    .win[data-maximized] {
+      --win-top: 0px;
+      top: 0;
+      height: 100dvh;
+      max-height: 100dvh;
+    }
+    /* Make room for the compact restore button beside the close button inside maximized headers. */
+    .win[data-maximized] :is(header, .page-head) {
+      padding-right: 4.75rem;
+    }
+    @media (pointer: coarse) {
+      .win[data-maximized] :is(header, .page-head) {
+        padding-right: 5.25rem;
+      }
+    }
+  }
+}
+
+@media (pointer: coarse) {
+  :root {
+    --phone-dock-h: 56px;
+  }
+}
+
+/* Unlayered so it overrides responsive px utilities (e.g. sm:px-5 on 640–767px portrait PHONE). */
+.phone-dock-inset {
+  padding-bottom: var(--phone-dock-bottom);
+}
+@media (max-width: 519px), (max-width: 767px) and (max-aspect-ratio: 4/5) {
+  .phone-dock-inset {
+    padding-left: var(--phone-dock-x);
+    padding-right: var(--phone-dock-r-x);
+  }
+}
+
+/* Subtle paper stage veil behind the phone bottom dock under an open FileWindow, synced with
+   dock presence so it never bleaches out the home dock during Sheet open/close. */
+.phone-stage-veil {
+  position: fixed;
+  inset-inline: 0;
+  bottom: 0;
+  height: calc(var(--phone-stage-foot) + 6px);
+  pointer-events: none;
+  background: linear-gradient(
+    to bottom,
+    transparent 0%,
+    color-mix(in srgb, var(--paper) 88%, transparent) 14px,
+    var(--paper) 28px
+  );
+  transition: opacity var(--dur-1) var(--ease-out);
+}
+.phone-stage-veil[data-dock-steady] {
+  transition: none;
+}
+@starting-style {
+  .phone-stage-veil:not([data-dock-steady]) {
+    opacity: 0;
+  }
+}
+.phone-stage-veil[data-ending-style]:not([data-dock-steady]) {
+  opacity: 0;
+}
+
+/* Phone bottom sheet (sessions & settings): flush against left, right, and bottom edges with
+   only a crisp top hairline; reserves room inside for the floating bottom bar. */
+.phone-sheet {
+  left: 0;
+  right: 0;
+  bottom: 0;
+  border-top: 0.5px solid var(--edge);
+  border-radius: var(--radius-xl) var(--radius-xl) 0 0;
+  max-height: 100dvh;
+  overscroll-behavior: contain;
+}
+.phone-sheet[data-maximized] {
+  top: 0;
+  height: 100dvh;
+  max-height: 100dvh;
+  border-top: 0;
+  border-radius: 0;
+}
+/* Keep the top-most header row's trailing icon clear of the tucked top-right restore button
+   when maximized flush to the top, without adding any extra header bar height. */
+.phone-sheet[data-maximized] [data-phone-top-pad="row"] > [role="treeitem"]:first-child,
+.phone-sheet[data-maximized] [data-phone-top-pad="part"] {
+  padding-right: 2.5rem;
+}
+
+/* Seamless cross-overlay switching on PHONE: disable Sheet slide-up/down, disable FileWindow
+   scale/fade bounce, and drop outgoing panels cleanly so switching between Sessions, Inbox,
+   Search, Usage, Terminal, and File Manager swaps strictly in place with zero upward slide. */
+@media (max-width: 519px), (max-width: 767px) and (max-aspect-ratio: 4/5) {
+  :root[data-dock-swap] [data-window-shade]:not([data-ending-style]) {
+    opacity: 1;
+    transition: none;
+  }
+  :root[data-dock-swap] .phone-sheet.g-sheet {
+    transition: none !important;
+  }
+  :root[data-dock-swap] .win.g-unfold {
+    transform: none !important;
+    transition: none !important;
+  }
+  :root[data-dock-swap] .win.g-unfold:is([data-closed], [data-ending-style]) {
+    opacity: 0 !important;
+  }
+  :root[data-dock-swap] :is(.phone-sheet, .win) .g-stagger > * {
+    transform: none !important;
+    transition: none !important;
+  }
+  :is(.phone-sheet, .win)[data-sizing] {
+    transition: none !important;
+  }
+}
+
+/* Mobile permanent bottom dock (mobilecapsule.tsx): shares the exact geometry tokens of the chat
+   composer and home bar so opening a sheet or window never shifts its width, height, or edges.
+   The opaque bg-paper shell stays at opacity:1 from frame 0 so sliding Sheet rows/avatars never
+   bleed through and the dock never blinks out; only its inner content crossfades when entering
+   from a chat composer. */
+.mobile-capsule {
+  left: var(--phone-dock-x);
+  right: var(--phone-dock-r-x);
+  bottom: var(--phone-dock-bottom);
+  min-height: var(--phone-dock-h);
+  border-radius: var(--phone-dock-radius);
+}
+.mobile-capsule:not([data-dock-steady]) > [data-capsule-state] {
+  transition: opacity 110ms var(--ease-out);
+}
+@starting-style {
+  .mobile-capsule:not([data-dock-steady]) > [data-capsule-state] {
+    opacity: 0;
+  }
+}
+.mobile-capsule[data-ending-style] {
+  pointer-events: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .mobile-capsule .g-pop,
+  .mobile-capsule .row-lamp,
+  .mobile-capsule .row-lamp::after {
+    animation: none;
   }
 }
 @media (forced-colors: active) {
@@ -490,8 +741,10 @@ body {
 .no-bar {
   scrollbar-width: none;
 }
-.no-bar::-webkit-scrollbar {
-  display: none;
+@supports not (scrollbar-width: none) {
+  .no-bar::-webkit-scrollbar {
+    display: none;
+  }
 }
 /* Inner scroll of an expanded tool fold: reserve a whisper-thin 4px gutter so crossing from
    non-scrolling to scrolling never shifts row durations horizontally, while staying invisible
@@ -1185,5 +1438,43 @@ html[data-slicing="1"] * {
     align-items: center;
     padding-left: 0.875rem;
     background: linear-gradient(to right, transparent, var(--paper) 12px);
+  }
+}
+
+/* Mobile session row swipe-to-reveal (swipe.tsx): native CSS Scroll Snap with a full-width row
+   column and auto-sized trailing action buttons; `overscroll-behavior: chain` chains excess
+   scroll into the parent list without rubber-banding the revealed action strip. */
+.swipe-reveal {
+  display: grid;
+  grid-template-columns: 100% max-content;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scroll-snap-type: x mandatory;
+  scrollbar-width: none;
+  overscroll-behavior: auto;
+  overscroll-behavior: chain;
+}
+@supports not (scrollbar-width: none) {
+  .swipe-reveal::-webkit-scrollbar {
+    display: none;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .swipe-reveal {
+    scroll-behavior: smooth;
+  }
+}
+.swipe-reveal-content {
+  min-width: 0;
+  scroll-snap-align: start;
+  scroll-snap-stop: always;
+}
+.swipe-reveal-panel {
+  scroll-snap-align: end;
+  scroll-snap-stop: always;
+}
+@media (forced-colors: active) {
+  .swipe-reveal-panel button {
+    border: 1px solid ButtonBorder;
   }
 }

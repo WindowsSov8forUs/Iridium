@@ -22,7 +22,7 @@ import { useNodeRow } from "../noderows";
 import { FileBrowserTrigger } from "../filebrowser-trigger";
 import { t } from "../i18n";
 import { Folder, MessageSquare, MessagesSquare } from "lucide-react";
-import { MachineFace, OwnerBadge, type Machine } from "../machines";
+import { MachineFace, OwnerBadge, pathAtMachine, type Machine } from "../machines";
 import type { Place } from "../places";
 import { AGENTS, agentName, cn, Logo, tilde, Tip, titleOf } from "../ui";
 import { Face, FaceStack } from "./channel/face";
@@ -55,7 +55,7 @@ export function placeOf(m: { machine?: string; node?: string; path: string }, ms
   if (m.node) return undefined;
   if (!m.machine) return { path: m.path };
   const x = machineNamed(m.machine, ms);
-  return x && { machine: x.id, path: x.sep === "\\" ? m.path.replaceAll("\\", "/") : m.path };
+  return x && { machine: x.id, path: pathAtMachine(x, m.path) };
 }
 
 /** A folder's mark; at another computer (machine: its ID or name), its owner's face on its corner

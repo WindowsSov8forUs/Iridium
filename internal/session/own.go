@@ -285,15 +285,7 @@ func (m *Manager) ArchiveTree(ctx context.Context, id string, on bool) error {
 		}
 		return nil
 	}
-	for _, sid := range ids {
-		if err := m.SetArchived(ctx, sid, true); err != nil {
-			if sid == id {
-				return err
-			}
-			m.o.Logf("session %s: archived with %s: %v", sid, id, err)
-		}
-	}
-	return nil
+	return m.ArchiveBatch(ctx, ids, true)
 }
 
 // Detach takes session id out from under its launcher (SessionPatch.Detach): it goes in its own

@@ -170,7 +170,7 @@ type Records interface {
 	Guest(c Caller) bool
 	// Messages is a page of session id's record (Manager.Messages), its blocks' files named; Full
 	// the whole text of the block at at.
-	Messages(id string, before, after int64) (api.MessagePage, error)
+	Messages(id string, before, after int64, view api.RecordView) (api.MessagePage, error)
 	Full(id, at string) (string, error)
 	// Answer answers an ask's card as c.
 	Answer(ctx context.Context, c Caller, a api.CardAnswer) error
@@ -190,9 +190,9 @@ type Backend interface {
 	Workspaces() ([]api.Workspace, error)
 	// SeesGuild: c may see folder group w (its scope has the folder, or leads there).
 	SeesGuild(c Caller, w api.Workspace) bool
-	// Watch sends the states keys name to an event stream (Iridium's own, op STATE): what the
+	// Watch follows keys and their replacements on an event stream (Iridium's own, op STATE): what the
 	// pages show beyond chat (the session list, a session's whole state, drafts), till ctx ends.
-	Watch(ctx context.Context, r *http.Request, c Caller, keys []string, emit func(kind string, data []byte) error) error
+	Watch(ctx context.Context, r *http.Request, c Caller, changes <-chan Watch, emit func(kind string, data []byte) error) error
 	// Marks are the folders marked by hand; MarkFolder marks the folder of path (as grouped) as c.
 	Marks() []api.FolderMark
 	MarkFolder(c Caller, path string, p api.FolderPatch) error
@@ -539,6 +539,11 @@ const Platform = "iridium"
 // channel's events once, as the app, and reads its own logins' ids whole.
 type Peers interface {
 	Peer(app string) bool
+}
+
+// PeerEvents describes a channel once to a peer, which authorizes its own logins.
+type PeerEvents interface {
+	PeerAudience(Caller, string) *Audience
 }
 
 // Users is a Backend that says who a user is that is no agent of this Iridium's (an app's login,

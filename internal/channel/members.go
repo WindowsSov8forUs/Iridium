@@ -331,15 +331,49 @@ func (s *Service) Create(c store.Channel) error {
 	return s.st.PutChannel(c)
 }
 
-// Rename names a channel.
-func (s *Service) Rename(id, name, by string) error {
+// Update changes a channel's name and working directory together.
+func (s *Service) Update(id string, name *string, by string, cwd *string) error {
 	c, ok := s.Channel(id)
 	if !ok {
 		return ErrChannel
 	}
-	c.Name, c.NamedBy = name, by
+	if name != nil {
+		c.Name, c.NamedBy = *name, by
+	}
+	if cwd != nil {
+		c.Cwd, c.Machine = *cwd, ""
+	}
 	defer s.changed()
 	return s.st.PutChannel(c)
+}
+
+// SetNeed sets or clears a channel's one-line "needs you" note and its scoped target members.
+// When needSeq is non-nil, c.NeedSeq is updated; pass nil on user-reply auto-clear to preserve it.
+func (s *Service) SetNeed(id, need string, needFor []string, needSeq *int64) (bool, error) {
+	c, ok := s.Channel(id)
+	if !ok {
+		return false, ErrChannel
+	}
+	if need == "" {
+		needFor = nil
+	} else {
+		needFor = slices.Clone(needFor)
+	}
+	nextSeq := c.NeedSeq
+	if needSeq != nil {
+		nextSeq = *needSeq
+	}
+	visibleChanged := c.Need != need || !slices.Equal(c.NeedFor, needFor)
+	if !visibleChanged && c.NeedSeq == nextSeq {
+		return false, nil
+	}
+	c.Need = need
+	c.NeedFor = needFor
+	c.NeedSeq = nextSeq
+	if visibleChanged {
+		defer s.changed()
+	}
+	return visibleChanged, s.st.PutChannel(c)
 }
 
 // Remove takes a channel away, its members with it; what was said in it stays.
@@ -460,9 +494,7 @@ func (s *Service) SetPeople(channel string, people []string) error {
 		}
 	}
 	for _, p := range people {
-		if slices.Contains(people, Everyone) && p != Everyone {
-			continue // everyone: the rest says nothing more
-		}
+		// An explicit login grants entry even alongside Everyone.
 		if err := s.st.PutChannelMember(store.ChannelMember{Channel: channel, Member: p, Triggers: PersonRow}); err != nil {
 			return err
 		}

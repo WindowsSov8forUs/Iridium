@@ -119,7 +119,7 @@ function irApiOf(verb: string | undefined, method: string | undefined, args: str
       case "guilds":
         return "ir-ws";
       case "machines":
-        return rest[1] === "shell" ? "remote" : "ir-machines";
+        return rest.includes("access") || rest.includes("master") ? "ir-access" : rest[1] === "shell" ? "remote" : "ir-machines";
       case "shell":
         return "remote";
       case "apps":
@@ -206,7 +206,7 @@ function irOf(command: string): { sub: string; args: string[] } | undefined {
   return undefined;
 }
 
-/** One side of an ir cp: a place, "<computer>@<node>:<path>" (places.ts splitPlace, any script:
+/** One side of an ir cp: a place, "/@ir/<computer>@<node>/<path>" (places.ts splitPlace, any script:
  *  docs/node.md "名字"): at, its prefix as written; computer, its computer (none: the host); node,
  *  another Iridium it is at; its path as there written. One not whole, its words alone (path). */
 export type CpSide = { at?: string; computer?: string; node?: string; path: string };

@@ -18,10 +18,12 @@ const SystemID = "system"
 
 // App is an app as listed, or the host (Host) or this node's app (Web) beside them. No secrets.
 type App struct {
-	ID     string `json:"id"`
-	Name   string `json:"name"`
-	Type   string `json:"type,omitempty"`   // computer (it paired as one, saying its system), else what it is shown as (bot…)
-	Avatar string `json:"avatar,omitempty"` // URL for <img src>
+	Received  *LinkAccess   `json:"received,omitempty"`  // the incoming grant visible to this login
+	LinkGrant *MachineGrant `json:"linkGrant,omitempty"` // nil until a peer advertises its access policy
+	ID        string        `json:"id"`
+	Name      string        `json:"name"`
+	Type      string        `json:"type,omitempty"`   // computer (it paired as one, saying its system), else what it is shown as (bot…)
+	Avatar    string        `json:"avatar,omitempty"` // URL for <img src>
 	// Host: the host, listed with the apps but not managed. Web: this node's app, the built-in one
 	// (its logins people).
 	Host   bool `json:"host,omitempty"`
@@ -57,7 +59,7 @@ type App struct {
 	// paired at the host since, and for any app not a computer.
 	Owner *AppOwner `json:"owner,omitempty"`
 	// Users: the logins of this node (IDs) a computer is shared with besides its owner
-	// (PUT /v1/internal/apps/{id}/users); a guest sees those it sees, its own computer's all.
+	// through the machine roster. The owner can see all shares.
 	Users []string `json:"users,omitempty"`
 }
 
@@ -74,10 +76,27 @@ type SetOwner struct {
 	Clear bool   `json:"clear,omitempty"`
 }
 
-// SetComputerUsers is PUT /v1/internal/apps/{id}/users: whom a computer is shared with, the
-// whole list (logins of this node by ID); none, its owner's alone.
-type SetComputerUsers struct {
-	Users []string `json:"users"`
+// MachineGrant replaces one entry. Bash includes every group in the machine's scope.
+type MachineGrant struct {
+	Admin  bool    `json:"admin,omitempty"`
+	Bash   bool    `json:"bash,omitempty"`
+	Guilds []int64 `json:"guilds,omitempty"`
+}
+
+type MachineMember struct {
+	Who    string  `json:"who"`
+	Admin  bool    `json:"admin"`
+	Bash   bool    `json:"bash"`
+	Guilds []int64 `json:"guilds,omitempty"`
+}
+
+type MachineAccess struct {
+	Master string          `json:"master"`
+	Users  []MachineMember `json:"users"`
+}
+
+type SetMaster struct {
+	Who string `json:"who"`
 }
 
 // LocalLogin is POST /v1/internal/local/login (docs/node.md "本机"): this machine's own window or
@@ -166,48 +185,16 @@ type Login struct {
 	ApprovedAt  int64  `json:"approvedAt,omitempty"` // 0: waits to be approved
 	UsedToday   int64  `json:"usedToday"`
 	Device      Device `json:"device,omitempty"`
-	// Guest: a login of this node in 访客模式 (docs/api.md "身份"); not said of another app's, limited
-	// as every app is (Me.Guest). Guilds: a guest's folder groups, each channel in which it
-	// enters; Channels: those it was given one by one (to who manages only).
-	Guest    bool     `json:"guest,omitempty"`
-	Guilds   []int64  `json:"guilds,omitempty"`
-	Channels []string `json:"channels,omitempty"`
+	// Host grants, visible to its managers.
+	Master bool    `json:"master,omitempty"`
+	Admin  bool    `json:"admin,omitempty"`
+	Bash   bool    `json:"bash,omitempty"`
+	Guilds []int64 `json:"guilds,omitempty"`
 	// Of a login of this node: Authenticator, it has one (身份验证器); RenewLocked, wrong codes stopped
 	// some device of it from renewing (for an hour, or till one not a guest unlocks it:
 	// …/devices/{device}/unlock).
 	Authenticator bool `json:"authenticator,omitempty"`
 	RenewLocked   bool `json:"renewLocked,omitempty"`
-}
-
-// SetGuest is PUT /v1/internal/apps/{app}/logins/{login}/guest: the login out of 访客模式, or in
-// it with the folder groups it is given (Guilds: it enters every channel in them,
-// those made there later too). Channels: of those it was given one by one before, the ones it
-// keeps; none is given this way any more (kumo, 2026-12-02).
-type SetGuest struct {
-	Guest    bool     `json:"guest"`
-	Guilds   []int64  `json:"guilds,omitempty"`
-	Channels []string `json:"channels,omitempty"`
-}
-
-// GuestState answers PUT …/guest: whether the login is a guest, its folder groups and channels
-// now. Warn: each agent of a channel it enters that runs unattended (an approval mode that asks
-// nobody): what a guest asks of it there it does with no one asked.
-type GuestState struct {
-	Guest    bool        `json:"guest"`
-	Guilds   []int64     `json:"guilds"`
-	Channels []string    `json:"channels"`
-	Warn     []GuestWarn `json:"warn,omitempty"`
-}
-
-// GuestWarn is an agent that runs unattended in a channel a guest is given: the channel (its id,
-// its name), the agent's kind, its nick there, its approval mode (the agent's own id for it:
-// auto, dontAsk, bypassPermissions, danger-full-access).
-type GuestWarn struct {
-	Channel string `json:"channel"`
-	Name    string `json:"name,omitempty"`
-	Agent   Agent  `json:"agent"`
-	Nick    string `json:"nick"`
-	Mode    string `json:"mode"`
 }
 
 // Device is what an app or login runs on, set in its settings (PUT /v1/internal/me/device, ir apps
@@ -366,9 +353,11 @@ type Apps struct {
 // own window, ir and page logged in as a person; HostID for them as no one); Login: the login of
 // it. ID is the one its usage and rules are kept by.
 type Me struct {
-	ID   string `json:"id"`
-	Name string `json:"name"`
-	App  string `json:"app"`
+	CanBindPasskey bool   `json:"canBindPasskey,omitempty"` // this person may register a credential at the public origin
+	Welcome        bool   `json:"welcome,omitempty"`
+	ID             string `json:"id"`
+	Name           string `json:"name"`
+	App            string `json:"app"`
 	// Node: this Iridium's node ID (docs/node.md "身份"): its people "<node>/<login>", its agents
 	// "<node>/agent:<session>"; the app of its people's logins.
 	Node   string `json:"node"`
@@ -376,11 +365,12 @@ type Me struct {
 	Avatar string `json:"avatar,omitempty"`
 	// Local: by this machine's own way in (its window, ir, the page with no public origin): the
 	// host's rights; a person by its local login (Login set), else no one, who speaks nowhere.
-	Local bool `json:"local,omitempty"`
-	Web   bool `json:"web,omitempty"` // a login of this node
-	// Guest: it sees only the channels it is given (an app, every one: those whose people name it)
-	// and manages nothing (docs/api.md "身份"); the host never.
-	Guest bool `json:"guest,omitempty"`
+	Local  bool    `json:"local,omitempty"`
+	Web    bool    `json:"web,omitempty"` // a login of this node
+	Master bool    `json:"master,omitempty"`
+	Admin  bool    `json:"admin"`
+	Bash   bool    `json:"bash"`
+	Guilds []int64 `json:"guilds,omitempty"`
 	// Shell: it may open a shell at this Iridium's own computer (POST internal/terms with no
 	// computer), as the server decides it: the page's terminal keys there are drawn by this alone.
 	Shell     bool   `json:"shell,omitempty"`
@@ -389,18 +379,13 @@ type Me struct {
 	Public    bool   `json:"public"` // a public origin is set: passkeys are on
 }
 
-// NewInvite asks for a slot for a new login of this node: not a guest (the default), or a guest with
-// the folder groups it is given (Guilds). An agent's goes to a confirmation that one not a guest
-// (or the host) allows, who says there whether it is a guest and its channels (NeedAnswer). Channels: refused, but
-// for none (one channel is given by naming the login among its people, or by an agent's invite).
+// NewInvite grants a new login access, or issues another device for Login.
 type NewInvite struct {
-	Name     string   `json:"name,omitempty"`
-	Guest    bool     `json:"guest,omitempty"`
-	Guilds   []int64  `json:"guilds,omitempty"`
-	Channels []string `json:"channels,omitempty"`
-	// Login: 签发 again for this login there (its ID or name): the link logs in one more device
-	// of it; Name, Guest, Guilds and Channels are not read then.
-	Login string `json:"login,omitempty"`
+	Name   string  `json:"name,omitempty"`
+	Admin  bool    `json:"admin,omitempty"`
+	Bash   bool    `json:"bash,omitempty"`
+	Guilds []int64 `json:"guilds,omitempty"`
+	Login  string  `json:"login,omitempty"`
 }
 
 // Invite is a new invite of this node. URL holds the secret: only a login of this node (or a person's
@@ -472,8 +457,11 @@ const (
 // or what an agent's ir asked for that only a person may give. It waits in the carried state
 // "needs" till the host or a login of this node not a guest answers it. No secrets.
 type Need struct {
-	ID   string   `json:"id"`
-	Kind NeedKind `json:"kind"`
+	ReturnLink   string     `json:"returnLink,omitempty"`
+	ReturnScope  *LinkScope `json:"returnScope,omitempty"`
+	ReturnWho string     `json:"returnWho,omitempty"`
+	ID           string     `json:"id"`
+	Kind         NeedKind   `json:"kind"`
 	// Name: the invite's name; secret_set: the secret's; app_join: the name the app asks for;
 	// login_join: the login's.
 	Name      string `json:"name,omitempty"`
@@ -533,6 +521,7 @@ type ComputerGrant struct {
 
 // NeedAnswer is a person's answer to a Need (POST /v1/internal/needs/{id}).
 type NeedAnswer struct {
+	All   bool `json:"all,omitempty"`
 	Allow bool `json:"allow"`
 	// Value: secret_set's value, typed by the person; stored, never given back.
 	Value string `json:"value,omitempty"`
@@ -544,8 +533,10 @@ type NeedAnswer struct {
 	Offered []ServerLinkOffer `json:"offered,omitempty"`
 	// Groups: the same Iridium's: the folder groups shared there in turn (ServerLink.Groups).
 	Groups []int64 `json:"groups,omitempty"`
-	// Guest, Channels: invite, the login it makes (Guest not said: a guest, with Need.Channels).
-	Guest    *bool    `json:"guest,omitempty"`
+	// Invite approvals may also name the channel that initiated the request.
+	Admin    bool     `json:"admin,omitempty"`
+	Bash     bool     `json:"bash,omitempty"`
+	Guilds   []int64  `json:"guilds,omitempty"`
 	Channels []string `json:"channels,omitempty"`
 }
 
@@ -628,6 +619,7 @@ type ExternalSession struct {
 
 // Pairing answers a pairing request: the code to show, and the request to ask after.
 type Pairing struct {
+	Confirm string `json:"confirm,omitempty"`
 	Code    string `json:"code"`
 	Request string `json:"request"`
 }
@@ -657,8 +649,9 @@ type JoinCode struct {
 // PairState is how a pairing request stands (GET /v1/internal/pair/{request}): pending, allowed (with the
 // TOKEN, given once), denied or expired.
 type PairState struct {
-	Status string `json:"status"`
-	Token  string `json:"token,omitempty"`
+	Master *PairLogin `json:"master,omitempty"`
+	Status string     `json:"status"`
+	Token  string     `json:"token,omitempty"`
 	// Login: allowed, the ID Iridium gave the login it asked for (its name what it asked).
 	Login string `json:"login,omitempty"`
 	// LinkBack: allowed, the Iridium that allowed it links back (docs/link.md "双向"): it is
@@ -744,6 +737,7 @@ type PublicFlow struct {
 	Domain string `json:"domain,omitempty"`
 	// Local is where a reverse proxy or a tunnel of one's own sends requests (Method url).
 	Local string `json:"local,omitempty"`
+	URL   string `json:"url,omitempty"`
 }
 
 // PublicStep is one step: cloudflared, login, host, tunnel, check.

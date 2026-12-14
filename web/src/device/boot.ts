@@ -6,8 +6,19 @@ import { refresh } from "./state";
 import { sweepDue } from "./store";
 
 export function start() {
-  if (typeof navigator !== "undefined" && "serviceWorker" in navigator && window.isSecureContext)
+  if (typeof navigator !== "undefined" && "serviceWorker" in navigator && window.isSecureContext) {
+    navigator.serviceWorker.addEventListener("message", (e) => {
+      if (e.data?.type !== "renew" || !e.ports[0]) return;
+      const port = e.ports[0];
+      void import("../devicekey")
+        .then((m) => m.renewCookie())
+        .then(
+          (ok) => port.postMessage({ ok }),
+          () => port.postMessage({ ok: false }),
+        );
+    });
     void navigator.serviceWorker.register("/sw.js").catch(() => {});
+  }
   // The 缓存 page's numbers read ahead, after the sweep.
   void sweepDue(true)
     .catch(() => {})

@@ -49,6 +49,27 @@ func Base(sep, path string) string {
 	return path
 }
 
+// Native turns a place/page path p into the machine's native path using its separator and home.
+// On Windows (sep == `\`), a place's "/C/x" or "/C" drive form becomes `C:\x` or `C:\`.
+func Native(sep, home, p string) string {
+	switch {
+	case p == "" || p == "~":
+		return home
+	case strings.HasPrefix(p, "~/"):
+		p = strings.TrimSuffix(home, sep) + "/" + p[2:]
+	}
+	if sep == `\` {
+		if len(p) >= 2 && p[0] == '/' && (p[1]|0x20 >= 'a' && p[1]|0x20 <= 'z') && (len(p) == 2 || p[2] == '/') {
+			p = p[1:2] + ":" + p[2:]
+		}
+		p = strings.ReplaceAll(p, "/", `\`)
+		if len(p) == 2 && p[1] == ':' {
+			p += `\`
+		}
+	}
+	return p
+}
+
 // IsAbs reports whether path is absolute there: /… on Mac and Linux; C:\… or \\server\… on
 // Windows.
 func IsAbs(sep, path string) bool {

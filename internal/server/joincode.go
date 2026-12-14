@@ -6,10 +6,12 @@ import (
 	"encoding/base32"
 	"errors"
 	"net/http"
+	"strings"
 	"sync"
 	"time"
 
 	"github.com/kumoSleeping/iridium/internal/api"
+	"github.com/kumoSleeping/iridium/internal/store"
 )
 
 // A join code (docs/exec.md "接入码"; kumo, 2026-12-04): how a computer comes in as a person's
@@ -82,8 +84,18 @@ func (s *Server) joinCodeMake(w http.ResponseWriter, r *http.Request) {
 		forbid(w, errors.New("a join code is made by a person, in person: a login of this node or at the host"))
 		return
 	}
+	owner := pairerOf(c)
+	if owner == "" && c.Host() && s.st != nil {
+		if m, err := s.st.AccessList(store.Host); err == nil && m.Master != "" {
+			owner = strings.TrimPrefix(m.Master, s.self+"/")
+		}
+	}
+	if owner == "" {
+		forbid(w, errors.New("log in as a user first: a personal computer must belong to one user"))
+		return
+	}
 	now := time.Now()
-	code, ok := s.joins.make(pairerOf(c), now)
+	code, ok := s.joins.make(owner, now)
 	if !ok {
 		refuse(w, http.StatusForbidden, "too_many_pending", "too many join codes waiting: try again later")
 		return

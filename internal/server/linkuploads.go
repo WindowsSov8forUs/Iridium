@@ -43,7 +43,7 @@ func (s *Server) nodeUploadNew(w http.ResponseWriter, r *http.Request) bool {
 	if !ok {
 		return false
 	}
-	s.toNodeUpload(w, r, app, "/v1/internal/sessions/"+url.PathEscape(ch)+"/uploads")
+	s.forwardNodeUpload(w, r, app, "/v1/internal/sessions/"+url.PathEscape(ch)+"/uploads", true)
 	return true
 }
 
@@ -73,13 +73,13 @@ func (s *Server) nodeUpload(w http.ResponseWriter, r *http.Request) bool {
 		// A big chunk on a slow link takes a while (uploadPut's).
 		_ = http.NewResponseController(w).SetReadDeadline(time.Now().Add(10 * time.Minute))
 	}
-	s.toNodeUpload(w, r, app, path)
+	s.forwardNodeUpload(w, r, app, path, r.Method != http.MethodDelete)
 	return true
 }
 
-// toNodeUpload makes r at Iridium app's path as the login of r's caller there, who reads what it
-// shares: its answer as it is, an upload in it (api.Upload) named as here (nodeUploadHere).
-func (s *Server) toNodeUpload(w http.ResponseWriter, r *http.Request, app, path string) {
+// forwardNodeUpload streams the request as the caller's login. Only internal
+// upload tasks need their IDs qualified. Satori returns a map of form fields to URLs.
+func (s *Server) forwardNodeUpload(w http.ResponseWriter, r *http.Request, app, path string, rewriteUpload bool) {
 	c := callerOf(r)
 	if err := s.readsShared(c, app); err != nil {
 		forbid(w, err)
@@ -128,7 +128,7 @@ func (s *Server) toNodeUpload(w http.ResponseWriter, r *http.Request, app, path 
 		placeError(w, errOffline)
 		return
 	}
-	if r.Method != http.MethodDelete && (resp.StatusCode == http.StatusOK || resp.StatusCode == http.StatusConflict) {
+	if rewriteUpload && (resp.StatusCode == http.StatusOK || resp.StatusCode == http.StatusConflict) {
 		var u struct {
 			api.Upload
 			Error string `json:"error,omitempty"`

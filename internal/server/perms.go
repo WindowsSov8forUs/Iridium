@@ -1,7 +1,6 @@
 package server
 
 import (
-	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -21,79 +20,63 @@ import (
 	"github.com/kumoSleeping/iridium/internal/ident"
 	serverlink "github.com/kumoSleeping/iridium/internal/link"
 	"github.com/kumoSleeping/iridium/internal/place"
+	"github.com/kumoSleeping/iridium/internal/satori"
 	"github.com/kumoSleeping/iridium/internal/session"
+	"github.com/kumoSleeping/iridium/internal/store"
 )
 
-// Trust (docs/api.md "身份"; kumo, 2026-11-30), in place of 0.2's permissions (scopes and agent
-// lists, gone). The host is not a guest; a login of this node is a guest or not; an app, and its
-// logins with it, always is, by a fixed rule (kumo, 2026-12-04: every app limited, no switch).
-// An agent's ir is the login its turn is for (origin.go).
-//
-// Not guests: every session and channel, every agent. A guest: only the channels in the folder
-// groups it was given (store.LoginGuilds; those made there later too, none moved out), and those
-// given one by one (store.LoginChannels). An app: only the channels whose people name it or one
-// of its logins (not everyone's). Neither sees an agent's session itself, only the channels: it
-// names and wakes the agents there (mayWake). One not seen is not there for the caller (not
-// listed, not found). What else a guest may and may not do: guest.go.
-
-// guestCache is what is known of who is not a guest, read from the store as first asked.
-type guestCache struct {
-	mu     sync.Mutex
-	logins map[string]loginAccess // by a login of this node's ID
-	// guestIn: the channels some guest login of this node was given one by one, guestGuilds the
-	// folder groups; nil, not read yet.
-	guestIn     map[string]bool
-	guestGuilds map[int64]bool
-}
-
-// loginAccess is a login of this node's 访客模式, and a guest's folder groups and channels.
-type loginAccess struct {
-	nonGuest bool
-	guilds   []int64
-	channels []string
-}
-
-// loginAccessOf is login id of this node's; not known (the store failing), guest with none.
-func (s *Server) loginAccessOf(id string) loginAccess {
-	s.guests.mu.Lock()
-	defer s.guests.mu.Unlock()
-	if t, ok := s.guests.logins[id]; ok {
-		return t
+// can resolves the rights of the login represented by the current turn.
+// The local entry is privileged only on the host. An unowned Computer
+// cannot be used until it has been claimed.
+func (s *Server) can(id gate.Identity, machine string) store.Access {
+	if machine == store.Host && id.Host() {
+		return store.Access{Admin: true, Bash: true}
 	}
+	linkID, link := strings.CutPrefix(machine, "link:")
 	if s.st == nil {
-		return loginAccess{}
+		return store.Access{}
 	}
-	guest, err := s.st.LoginGuest(id)
+	if link {
+		l, ok := s.links.Get(linkID)
+		if !ok {
+			return store.Access{}
+		}
+		return s.linkGrant(l, id, true)
+	} else if !id.Web() {
+		return store.Access{}
+	}
+	m, err := s.st.AccessList(machine)
 	if err != nil {
-		s.logf("server: whether %s is a guest: %v", id, err)
-		return loginAccess{}
+		s.logf("server: access for %s: %v", machine, err)
+		return store.Access{}
 	}
-	t := loginAccess{nonGuest: !guest}
-	if !t.nonGuest {
-		if t.channels, err = s.st.LoginChannels(id); err != nil {
-			s.logf("server: %s's channels: %v", id, err)
-			return loginAccess{}
+	if machine != store.Host {
+		if m.Master != "" && id.ID() == m.Master {
+			return store.Access{Admin: true, Bash: true}
 		}
-		if t.guilds, err = s.st.LoginGuilds(id); err != nil {
-			s.logf("server: %s's folder groups: %v", id, err)
-			return loginAccess{}
-		}
+		return store.Access{}
 	}
-	if s.guests.logins == nil {
-		s.guests.logins = map[string]loginAccess{}
+	who := id.ID()
+	if who == m.Master {
+		return store.Access{Admin: true, Bash: true}
 	}
-	s.guests.logins[id] = t
-	return t
+	return m.Users[who]
 }
 
-// guestChanged forgets what is known of login id of this node: read again as next asked; its open
-// streams' WATCH begun again with it (watchStates).
-func (s *Server) guestChanged(id string) {
-	s.guests.mu.Lock()
-	delete(s.guests.logins, id)
-	s.guests.guestIn, s.guests.guestGuilds = nil, nil
-	s.guests.mu.Unlock()
-	s.watching.again(id)
+func (s *Server) hostMaster(who string) bool {
+	if s.st == nil || who == "" {
+		return false
+	}
+	m, err := s.st.AccessList(store.Host)
+	return err == nil && who == m.Master
+}
+
+func (s *Server) setHostAccess(login string, a store.Access) error {
+	if err := s.st.ChangeAccess(store.Host, s.personID(login), "", &a); err != nil {
+		return err
+	}
+	s.accessUpdated(store.Host, s.personID(login))
+	return nil
 }
 
 // accessKey is whose trust filters c's stream: a login of this node's ID, else its app's (an app's
@@ -151,31 +134,28 @@ func (w *watching) again(key string) {
 	}
 }
 
-// guestIn reports whether some guest login of this node enters channel ch: given it, or given the
-// folder group it is in.
+// A restricted login can enter by its own name or a folder grant.
+// Everyone and the whole node do not name a person.
 func (s *Server) guestIn(ch string) bool {
-	s.guests.mu.Lock()
-	if s.guests.guestIn == nil || s.guests.guestGuilds == nil {
-		if s.st == nil {
-			s.guests.mu.Unlock()
-			return false
-		}
-		in, err := s.st.GuestChannels()
-		gs, gerr := s.st.GuestGuilds()
-		if err = cmp.Or(err, gerr); err != nil {
-			s.guests.mu.Unlock()
-			s.logf("server: the channels of guests: %v", err)
-			return true // not known: as if one were there
-		}
-		s.guests.guestIn, s.guests.guestGuilds = in, gs
+	if s.st == nil || s.ch == nil {
+		return false
 	}
-	in, gs := s.guests.guestIn[ch], s.guests.guestGuilds
-	s.guests.mu.Unlock()
-	if in || len(gs) == 0 {
-		return in
+	m, err := s.st.AccessList(store.Host)
+	if err != nil {
+		return true
 	}
-	g, ok := s.guildOf(ch)
-	return ok && gs[g]
+	for _, p := range s.ch.People(ch) {
+		if node, _, ok := ident.Login(p); ok && node == s.self && p != m.Master && !m.Users[p].Bash {
+			return true
+		}
+	}
+	g := sync.OnceValue(func() int64 { id, _ := s.guildOf(ch); return id })
+	for who, a := range m.Users {
+		if who != m.Master && len(a.Guilds) > 0 && a.Allows(g()) {
+			return true
+		}
+	}
+	return false
 }
 
 // guildOf is the folder group channel id is listed in, if it is a channel a guest may be
@@ -207,32 +187,13 @@ func (s *Server) restricted(ch string) bool {
 	return false
 }
 
-// nonGuestID reports whether id is not a guest: the host; a login of this node not a guest. Never an
-// app's TOKEN or login (kumo, 2026-12-04), nor a computer's (its TOKEN is its executor's alone).
-func (s *Server) nonGuestID(id gate.Identity) bool {
-	switch {
-	case id.Host():
-		return true
-	case id.Web():
-		return s.loginAccessOf(id.Login).nonGuest
-	}
-	return false
-}
+// Host use and managing people are independent grants.
+func (s *Server) nonGuestID(id gate.Identity) bool { return s.can(id, store.Host).Bash }
+func (s *Server) nonGuest(c caller) bool           { return s.nonGuestID(c.Identity) }
+func (s *Server) manager(c caller) bool            { return s.can(c.Identity, store.Host).Admin }
+func (s *Server) panel(c caller) bool              { return !c.byAgent() && s.manager(c) }
+func (s *Server) guestLogin(id string) bool        { return !s.nonGuestID(s.webWho(id, "")) }
 
-// nonGuest reports whether c is nonGuest (an agent's ir: the login its turn is for).
-func (s *Server) nonGuest(c caller) bool { return s.nonGuestID(c.Identity) }
-
-// manager: c manages (approves in person, sees every app's usage, invites…): the host or a non-guest
-// login of this node, or an agent of a turn of one's. An app manages nothing.
-func (s *Server) manager(c caller) bool { return (c.Host() || c.Web()) && s.nonGuest(c) }
-
-// panel: c is a manager in person: never an agent's ir.
-func (s *Server) panel(c caller) bool { return !c.agent && s.manager(c) }
-
-// guestLogin reports whether login id of this node is in 访客模式.
-func (s *Server) guestLogin(id string) bool { return !s.loginAccessOf(id).nonGuest }
-
-// errNonGuestOnly: what only one not a guest may do.
 var errNonGuestOnly = &access.Denied{Reason: "only a login not a guest or the host may do this"}
 
 // needNonGuest is an error unless c is not a guest.
@@ -269,31 +230,25 @@ func (s *Server) enters(c caller, id string, guild func() (int64, bool)) bool {
 	// Another Iridium's app, its logins: the groups its link shares (linkremote.go), one check.
 	if l, ok := s.linkOf(c); ok {
 		g, found := guild()
-		return found && l.Shares(g) || s.named(c, id)
+		return found && s.sharedChannel(c, l, g) || s.returnChannel(c, id)
 	}
-	if !c.Web() {
-		return s.named(c, id)
+	if c.Web() {
+		if a := s.can(c.Identity, store.Host); len(a.Guilds) > 0 {
+			if g, ok := guild(); ok && a.Allows(g) {
+				return true
+			}
+		}
 	}
-	t := s.loginAccessOf(c.Login)
-	if slices.Contains(t.channels, id) {
-		return true
-	}
-	if len(t.guilds) == 0 {
-		return false
-	}
-	g, ok := guild()
-	return ok && slices.Contains(t.guilds, g)
+	return s.named(c, id)
 }
 
-// named: c, an app's TOKEN or a login of it, is one of channel id's people by name: the app or
-// that login (everyone, "*", does not count): what it enters (enters) and hears of
-// (satoriBackend.Member).
+// A local login needs an explicit mention. A Bot may also be named as a whole.
 func (s *Server) named(c caller, id string) bool {
-	if c.App == "" || c.Host() || c.App == s.self || s.ch == nil {
+	if c.App == "" || c.Host() || s.ch == nil {
 		return false
 	}
 	for _, m := range s.ch.People(id) {
-		if m == s.appMember(c.App) || c.Login != "" && m == s.loginID(c.App, c.Login) {
+		if c.App != s.self && m == s.appMember(c.App) || c.Login != "" && m == s.loginID(c.App, c.Login) {
 			return true
 		}
 	}
@@ -305,16 +260,16 @@ func (s *Server) named(c caller, id string) bool {
 func (s *Server) guildSeen(c caller, w api.Workspace) bool {
 	// Another Iridium's (its guild-* events, remoteGuildEvent): as its channels (Sees).
 	if w.Node != "" {
-		return s.manager(c)
+		return s.seesRemote(c, w.Node, satori.Audience{Guild: w.ID})
 	}
 	if l, _, ok := s.turnLink(c); ok {
-		return l.Shares(w.ID)
+		return l.Shares(w.ID) && (c.Login == "" || s.linkRights(c).Allows(w.ID))
 	}
 	if s.nonGuest(c) {
 		return true
 	}
 	if c.Web() {
-		return slices.Contains(s.loginAccessOf(c.Login).guilds, w.ID)
+		return s.can(c.Identity, store.Host).Allows(w.ID)
 	}
 	l, err := s.publishedSessions(context.Background())
 	if err != nil {
@@ -350,7 +305,21 @@ type linkShare struct {
 func (s *Server) linkShares(l serverlink.Link) ([]linkShare, error) {
 	at := map[string][]string{}
 	var apps []string
-	for _, g := range l.Groups {
+	if !l.On {
+		return nil, fs.ErrNotExist
+	}
+	groups := l.Groups
+	if l.All {
+		ws, err := s.st.Workspaces()
+		if err != nil {
+			return nil, err
+		}
+		groups = nil
+		for _, w := range ws {
+			groups = append(groups, w.ID)
+		}
+	}
+	for _, g := range groups {
 		w, err := s.st.Workspace(g)
 		if err != nil {
 			continue
@@ -403,7 +372,7 @@ func (s *Server) seenBy(c caller, st api.Session) bool {
 		}
 		return st.Workspace, s.grantable(st.ID)
 	}
-	return s.nonGuestAt(c, st.ID) || s.enters(c, st.ID, guild) || s.fellow(c, st.ID) || c.record != "" && c.record == st.ID
+	return s.nonGuestAtGuild(c, st.ID, guild) || s.enters(c, st.ID, guild) || s.fellow(c, st.ID) || c.record != "" && c.record == st.ID
 }
 
 // fellow: c is a session's agent, and id is itself, a channel it is a member of or the session of

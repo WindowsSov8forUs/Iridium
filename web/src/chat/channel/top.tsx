@@ -10,18 +10,18 @@ import { Archive, Check, Plus, Users, UsersRound } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { api, farPeopleOf, rawPeople, setFarPeople } from "../../api/client";
 import type { Agent, ChannelMember, ChannelMembers, Login, Script, Viewer } from "../../api/types.gen";
-import { agentsAt, appsAt, isComputer, useApps, useAppsAt, useMe, useManages } from "../../data";
+import { agentsAt, appsAt, isComputer, useApps, useAppsAt, useMe, useHostAccess } from "../../data";
 import { t, useLang } from "../../i18n";
 import { prefetchRoles } from "../../roles";
 import { useCarried, useList, useSession } from "../../store";
 import { HERE } from "../choices";
-import { carries } from "../../stream";
+import { isAway } from "../../stream";
 import { errText, toast } from "../../toast";
 import { change } from "../../pending";
 import { agentName, Avatar, cn, PeerFace, Tip, MenuPortal } from "../../ui";
 import { Marked, useAgentColor } from "../../colors";
 import { Face, MemberFace, MemberPic } from "./face";
-import { appPrefix, appPrefixAt, isAgent, localSession, recordOf } from "../../who";
+import { appPrefix, appPrefixAt, isAgent, localSession, personPattern, recordOf } from "../../who";
 import { nodeStateAhead } from "../../chats";
 import { ContextMark } from "../meters";
 import { mayAct, useMembers, useStates } from "./gate";
@@ -39,8 +39,8 @@ import { triggerWords, useRecvName } from "./recv";
 import { WorkKey } from "./workkey";
 import { actsOf } from "./menu";
 import { appAll, hasApp, hasLogin, isSeat, loginOf, peopleOf, pressApp, pressLogin } from "./setup";
-import { farNode, isFar, NODE_TYPE } from "../../node";
-import { WithNode } from "../../nodebadge";
+import { farNode, isFar, NODE_TYPE, type Placed } from "../../node";
+import { useNodeName } from "../../nodebadge";
 import { PersonItems, usePersonActs } from "./person";
 
 const HEAD = "truncate px-2.5 pt-2 pb-0.5 text-xs text-ink-3 select-none first:pt-1";
@@ -71,17 +71,18 @@ function Sub({ icon, label, name, lead, now, i, bare, children }: { icon: ReactN
 /** A person in the members' list (a login brought in, one looking): pressed or pointed at, what
  *  may be done to them (person.tsx PersonItems), as an agent's row opens its own. Nothing to do
  *  (oneself with no @): a plain row. */
-function PersonSub({ name, face, call }: { name: string; face: ReactNode; call?: (name: string) => void }) {
+function PersonSub({ of, name, face, call }: { of?: Placed; name: string; face: ReactNode; call?: (name: string) => void }) {
+  const label = useNodeName(of, name);
   const acts = usePersonActs(name, call);
   if (!acts.length)
     return (
       <div className="flex h-8 items-center gap-2.5 px-2.5 text-base pointer-coarse:h-9">
         <span className="grid">{face}</span>
-        <span className="min-w-0 flex-1 truncate">{name}</span>
+        <span className="min-w-0 flex-1 truncate">{label}</span>
       </div>
     );
   return (
-    <Sub icon={face} label={name} i={0}>
+    <Sub icon={face} label={label} i={0}>
       <PersonItems name={name} call={call} />
     </Sub>
   );
@@ -127,7 +128,7 @@ export function TopRight({ id }: { id: string }) {
   // Its agents' own model menus too (members.tsx MemberItems). A guest of the channel adds
   // agents of this Iridium and sets theirs as a member does (docs/api.md "身份"); no Bot, no
   // Iridium linked: those not asked ahead for it.
-  const full = useManages();
+  const full = useHostAccess();
   const apps = useAppsAt(id).data;
   // A node's channel: what is added is that node's — its roles, kinds, Bots and linked Iridiums
   // (docs/link.md "对方 agent 的操作": 远端和本地一样).
@@ -137,7 +138,7 @@ export function TopRight({ id }: { id: string }) {
     if (far) void qc.prefetchQuery(agentsAt(id));
     prefetchChoices(qc, kinds, { channel: id });
     for (const m of members?.members ?? []) if (isAgent(m.member) && m.agent) prefetchChoices(qc, [m.agent as Agent], far ? { channel: id } : HERE);
-    if (!full) return;
+    if (!full || members?.limited) return;
     if (far) void qc.prefetchQuery(appsAt(id));
     const ch = far ? id : undefined;
     // What each Iridium linked shares here, its roles and models asked of it (InviteBody's tabs).
@@ -160,12 +161,12 @@ export function TopRight({ id }: { id: string }) {
   const plusAhead = { onPointerEnter: () => (ahead(), intend()), onPointerDown: () => (ahead(), intend()), onFocus: () => (ahead(), intend()) };
   const keyAhead = useAhead(ahead, [id, kinds.join(" "), members?.members.length, apps?.logins?.length]);
   // Who is looking, the one looking counted in from the first draw (kumo, 2026-11-26): as the page
-  // comes back its own viewing is not told yet, the key not the bare icon meanwhile. The owner's
-  // too, this machine's own page as well (docs/node.md "所有者").
+  // comes back or switches channels its own viewing is not told by the stream yet, the key not the
+  // bare icon meanwhile. The owner's too, this machine's own page as well (docs/node.md "所有者").
   const told = useCarried<Viewer[]>(`viewers:${id}`) ?? [];
   const meRow = useMe().data;
-  const mine = members?.me;
-  const viewers = mine && meRow && carries(`viewers:${id}`) && !told.some((v) => v.member === mine) ? [{ member: mine, name: meRow.name, pages: 1, since: Date.now() }, ...told] : told;
+  const mine = members?.me ?? (far ? undefined : meRow?.id || undefined);
+  const viewers = mine && meRow && !isAway() && !told.some((v) => v.member === mine) ? [{ member: mine, name: meRow.name, pages: 1, since: Date.now() }, ...told] : told;
   // What an agent's menu asks with from the list (清空, 移出, 注入记录): the cards the face's
   // menu asks with, under the members' key.
   const key = useRef<HTMLButtonElement>(null);
@@ -174,13 +175,24 @@ export function TopRight({ id }: { id: string }) {
   const [script, setScript] = useState<ScriptPage | null>(null);
   // The + open by itself on a channel just made with no agent (create.tsx), once it may be
   // pressed (its members known). A guest too, of a channel it is in; a node's channel's too.
-  const may = mayAct(members);
+  const may = mayAct(members) && !members?.limited;
   const [adding, setAdding] = useState(false);
   // In the phone's layout no + of its own (kumo + Neon, 2026-11-26): the members' list has it at
   // its first row's end, pushing 邀请 as its next page; opened by itself, the list opens on it.
   const phone = usePaged();
   const [listOpen, setListOpen] = useState(false);
   const [inviteFirst, setInviteFirst] = useState(false);
+  // TopRight stays mounted inside the persistent top bar across channel switches: clear open
+  // popovers synchronously when switching to another channel.
+  const [forId, setForId] = useState(id);
+  if (forId !== id) {
+    setForId(id);
+    if (asked) setAsked(null);
+    if (script) setScript(null);
+    if (adding) setAdding(false);
+    if (listOpen) setListOpen(false);
+    if (inviteFirst) setInviteFirst(false);
+  }
   useEffect(() => {
     const take = () => may && takeAdd(id) && (ahead(), intend(), phone ? (setInviteFirst(true), setListOpen(true)) : setAdding(true));
     take();
@@ -191,24 +203,37 @@ export function TopRight({ id }: { id: string }) {
   // Asked for as the bar is drawn: the list and each card open whole (a non-guest's).
   useScripts(id);
   return (
-    <span className="g-fade flex shrink-0 items-center gap-0.5">
+    <span className={cn("flex shrink-0 items-center", phone ? "gap-0" : "gap-0.5")}>
       {/* Who works, a key left of the members' (kumo + Neon, 2026-11-26). */}
-      <WorkKey id={id} />
+      <WorkKey id={id} members={members} />
       {/* Each kind's models asked for once idle and as the key is pointed at, pressed or opened,
           for 邀请's menus to pop at once (pick.tsx). */}
       <Menu.Root open={listOpen} onOpenChange={(open) => (setListOpen(open), open ? ahead() : setInviteFirst(false))}>
         <Tip label={t("channel.ready")} side="bottom">
           <Menu.Trigger
             render={
-              <button ref={key} type="button" aria-label={t("channel.ready")} {...keyAhead} className="g-press flex h-8 items-center gap-1 rounded-md px-2 text-ink-2 hover:g-picked hover:text-ink data-popup-open:g-picked pointer-coarse:h-10">
+              <button
+                ref={key}
+                type="button"
+                aria-label={t("channel.ready")}
+                {...keyAhead}
+                className={cn(
+                  "g-press flex h-8 items-center rounded-md text-ink-2 hover:g-picked hover:text-ink data-popup-open:g-picked pointer-coarse:h-10",
+                  phone ? "gap-0.5 px-1" : "gap-1 px-2",
+                )}
+              >
                 {/* Who is looking, their faces in place of the icon and how many they are: one key,
                     not two side by side; the members' count said nothing (kumo, 2026-11-25). The
                     names at the menu's head. */}
                 {viewers.length ? (
                   <span className="flex items-center">
                     {viewers.slice(0, 3).map((v, i) => (
-                      <span key={v.member} className="grid rounded-face ring-2 ring-paper" style={{ marginLeft: i ? -5 : 0, zIndex: 3 - i }}>
-                        <MemberFace member={v.member} name={v.name} size={18} />
+                      <span
+                        key={v.member}
+                        className={cn("grid rounded-face ring-paper", phone ? "ring-[1.5px]" : "ring-2")}
+                        style={{ marginLeft: i ? (phone ? -7 : -5) : 0, zIndex: 3 - i }}
+                      >
+                        <MemberFace member={v.member} name={v.name} size={phone ? 17 : 18} />
                       </span>
                     ))}
                   </span>
@@ -268,11 +293,11 @@ export function TopRight({ id }: { id: string }) {
 function MemberList({ id, intend, viewers, ask, script, inviteFirst, done }: { id: string; intend: () => void; viewers: Viewer[]; ask: (a: Ask) => void; script: (p: ScriptPage) => void; inviteFirst?: boolean; done: () => void }) {
   const list = useList();
   // A guest: its agents as a member has them; no record, no scripts (docs/api.md "身份").
-  const full = useManages();
+  const full = useHostAccess();
   const scripts = useScripts(id) ?? [];
   const members = useMembers(id);
   const speaks = mayAct(members);
-  const may = speaks;
+  const may = speaks && !members?.limited;
   const agents = (members?.members ?? []).filter((m) => m.session);
   // Each one's light as the page's header has it (lib.ts agentRow): its carried state first.
   const states = useStates(agents.map((m) => m.session!));
@@ -320,14 +345,14 @@ function MemberList({ id, intend, viewers, ask, script, inviteFirst, done }: { i
         </PageOf>
       )}
       {far ? (
-        <FarMembers id={id} members={members} may={may} call={speaks ? lent.call : undefined} record={full ? lent.record : undefined} ask={ask} head={head} />
+        <FarMembers id={id} members={members} may={may} call={speaks ? lent.call : undefined} record={full && !members?.limited ? lent.record : undefined} ask={ask} head={head} />
       ) : (
         <>
       {/* No agents, no head for them (kumo, 2026-11-25). */}
       {agents.length > 0 && head(t("channel.agents"))}
       {agents.map((m, i) => {
         const a = agentRow(m.session!, m, states[i], list?.find((x) => x.id === m.session));
-        return <AgentSub key={m.member} id={id} a={a} may={may} call={lent.call} record={full ? lent.record : undefined} ask={ask} />;
+        return <AgentSub key={m.member} id={id} a={a} may={may} call={lent.call} record={full && !members?.limited ? lent.record : undefined} ask={ask} />;
       })}
       {/* Each app brought in, by its name, its logins under it (kumo, 2026-11-30): all of them
           where it came in whole, else those named. This node's people and the host's are every new
@@ -338,12 +363,9 @@ function MemberList({ id, intend, viewers, ask, script, inviteFirst, done }: { i
           {g.rows.map((r) => (
             <PersonSub
               key={r.member}
+              of={r.member}
               name={r.name}
-              face={
-                <WithNode of={r.member} size={16}>
-                  <Avatar src={r.avatar} name={r.name} size={16} />
-                </WithNode>
-              }
+              face={<Avatar src={r.avatar} name={r.name} size={16} pattern={personPattern(r.member)} />}
               call={speaks ? lent.call : undefined}
             />
           ))}
@@ -355,7 +377,7 @@ function MemberList({ id, intend, viewers, ask, script, inviteFirst, done }: { i
         <>
           {head(t("channel.viewing"))}
           {viewers.map((v) => (
-            <PersonSub key={v.member} name={v.name ?? ""} face={<MemberFace member={v.member} name={v.name} size={16} />} call={speaks ? lent.call : undefined} />
+            <PersonSub key={v.member} of={v.member} name={v.name ?? ""} face={<MemberFace member={v.member} name={v.name} size={16} />} call={speaks ? lent.call : undefined} />
           ))}
         </>
       )}
@@ -365,13 +387,13 @@ function MemberList({ id, intend, viewers, ask, script, inviteFirst, done }: { i
       {/* The channel's commands (docs/channels.md "命令"), if it has any: a row each, pressed its
           card. What wakes an agent is not listed here (kumo, 2026-11-24): it is the agent's own,
           in its 唤醒 and its 编辑资料. */}
-      {full && <Commands id={id} scripts={scripts} script={script} />}
+      {full && !members?.limited && <Commands id={id} scripts={scripts} script={script} />}
       {/* Its agents taken out and archived (kumo, 2026-11-27), at the foot: one pressed back at work here. */}
       {may && (members?.archived?.length ?? 0) > 0 && (
         <Sub icon={<Archive size={15} />} label={t("channel.archived")} now={String(members!.archived!.length)} i={0}>
           {members!.archived!.map((m) => (
             <Menu.Item key={m.member} onClick={() => void bringBack(m)} className={ITEM}>
-              {far ? <MemberPic member={m.member} name={m.shown || m.nick || m.name || ""} avatar={m.avatar} agent={m.agent} node={m.node} size={16} /> : <Face id={m.session!} agent={m.agent ?? "claude"} size={16} />}
+              {far ? <MemberPic member={m.member} name={m.shown || m.nick || m.name || ""} avatar={m.avatar} agent={m.agent} node={m.node} size={16} /> : <Face id={m.session!} agent={m.agent ?? "claude"} src={m.avatar} size={16} />}
               <span className="min-w-0 flex-1 truncate">{m.shown || m.nick || agentName(m.agent ?? "claude")}</span>
               <span className="shrink-0 text-xs text-ink-3">{t("channel.bringBack")}</span>
             </Menu.Item>
@@ -390,13 +412,13 @@ function MemberList({ id, intend, viewers, ask, script, inviteFirst, done }: { i
 function AgentSub({ id, a, may, call, record, ask }: { id: string; a: AgentRow; may: boolean; call?: (nick: string) => void; record?: (session: string, name?: string) => void; ask: (a: Ask) => void }) {
   const here = localSession(a) !== undefined;
   // Its record here by its ID (who.ts recordOf): a node's "<node>/<session>".
-  const rec = here ? null : recordOf(a) || null;
+  const rec = recordOf(a);
   const st = useSession(rec);
   // A node's agent: its state asked again once the list is drawn (idle), its menu whole as it opens.
-  useAhead(rec ? () => void nodeStateAhead(rec) : undefined, [rec]);
-  const icon = <WithNode of={a} size={16}>{here ? <Face id={a.session} agent={a.agent} size={16} /> : <MemberPic member={a.member} name={a.nick} avatar={a.avatar} agent={a.agent || undefined} node={a.node} size={16} />}</WithNode>;
-  const lead = <ContextMark session={st?.id ?? a.session} summary={st?.context} />;
-  const label = a.nick || agentName(a.agent);
+  useAhead(!here && rec ? () => void nodeStateAhead(rec) : undefined, [here, rec]);
+  const icon = <MemberPic member={a.member} name={a.nick} avatar={a.avatar} agent={a.agent || undefined} size={16} />;
+  const lead = <ContextMark session={rec} summary={st?.context} />;
+  const label = useNodeName(a, a.nick || agentName(a.agent));
   // Its colour, a stroke over its name (colors.tsx).
   const color = useAgentColor(a);
   const name = <Marked color={color}>{label}</Marked>;
@@ -434,12 +456,9 @@ function FarMembers({ id, members, may, call, record, ask, head }: { id: string;
       {people.map((m) => (
         <PersonSub
           key={m.member}
+          of={m}
           name={m.name || m.member}
-          face={
-            <WithNode of={m} size={16}>
-              <MemberPic member={m.member} name={m.name || m.member} avatar={m.avatar} agent={m.agent} node={m.node} size={16} />
-            </WithNode>
-          }
+          face={<MemberPic member={m.member} name={m.name || m.member} avatar={m.avatar} agent={m.agent} node={m.node} size={16} />}
           call={call}
         />
       ))}
@@ -507,7 +526,7 @@ export function InviteBody({ id, done }: { id: string; done: () => void }) {
   const people = peopleOf(members, farPeopleOf(members));
   // A guest adds this Iridium's agents alone: no Bot, no session there is, no Iridium linked
   // (docs/api.md "身份"). On a node's channel, a non-guest sees that node's Bots and Links too.
-  const full = useManages();
+  const full = useHostAccess();
   // No computers: they are not invited (the owner, 2026-11-14).
   const apps = (d?.apps ?? []).filter((a) => !isComputer(a));
   // Each app by what its logins' IDs begin with (who.ts appPrefixAt: a bot "<node>/<app>"), its
@@ -522,12 +541,12 @@ export function InviteBody({ id, done }: { id: string; done: () => void }) {
   // themselves, which the people follow. Its row is that: checked while it enters this channel, a
   // press naming it among the people or taking its name out; one in by this channel's group is in
   // by the group, not pressed here. None where it may not be given (an agent's own session).
-  const guests = new Set((d?.logins ?? []).filter((l) => l.guest).map((l) => loginOf(appOf(l), l.id)));
+  const guests = new Set((d?.logins ?? []).filter((l) => !l.bash && apps.some((a) => a.web && a.id === l.app)).map((l) => loginOf(appOf(l), l.id)));
   const apart = (m: string) => guests.has(m);
   const row = useList()?.find((x) => x.id === id);
   const grantable = !!row?.grantable;
   const byGroup = (l: Login) => !!row?.workspace && !!l.guilds?.includes(row.workspace);
-  const enters = (l: Login) => !!l.channels?.includes(id) || byGroup(l);
+  const enters = (l: Login) => people.includes(loginOf(appOf(l), l.id)) || byGroup(l);
   const entry = (l: Login) => {
     const me = loginOf(appOf(l), l.id);
     run(() => api.setPeople(id, enters(l) ? people.filter((p) => p !== me) : [...people, me]).finally(() => void qc.invalidateQueries({ queryKey: ["apps"] })));
@@ -547,7 +566,7 @@ export function InviteBody({ id, done }: { id: string; done: () => void }) {
       {shown(app).map((l) => (
         <Menu.Item key={l.id} closeOnClick={false} disabled={members?.me === loginOf(app, l.id) || (apart(loginOf(app, l.id)) && byGroup(l))} onClick={() => (apart(loginOf(app, l.id)) ? entry(l) : setPeople(pressLogin(people, ids, idsOf, app, l.id, members?.me, apart)))} className={ITEM}>
           {check(isIn(app, l))}
-          <Avatar src={l.avatar} name={l.name} size={16} />
+          <Avatar src={l.avatar} name={l.name} size={16} pattern={personPattern(loginOf(app, l.id))} />
           <span className="min-w-0 flex-1 truncate">{l.name}</span>
         </Menu.Item>
       ))}

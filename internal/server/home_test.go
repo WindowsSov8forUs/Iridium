@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/kumoSleeping/iridium/internal/api"
 	"github.com/kumoSleeping/iridium/internal/gate"
@@ -83,5 +84,70 @@ func TestHomeSums(t *testing.T) {
 	}
 	if strings.Contains(raw, w.guest) || strings.Contains(raw, w.l.work) || strings.Contains(raw, w.a) {
 		t.Fatalf("names the guest, a path or a session: %s", raw)
+	}
+}
+
+// Home's 7-day tokens match scope=used: B's own people's turns on a linked Iridium A are included,
+// while A's people's turns run on B are excluded.
+func TestHomeIncludesFarUsage(t *testing.T) {
+	t.Parallel()
+	b, a := start(t), start(t)
+	_ = pairLink(t, a, b)
+	me := b.s.personID(b.s.meID())
+	now := time.Now().UnixMilli()
+	for _, x := range []struct {
+		st *store.Store
+		u  store.Usage
+	}{
+		{b.s.st, store.Usage{At: now, Terminal: me, Session: "b-local", Agent: "claude", Model: "m1", Input: 10, Output: 5}},
+		{a.s.st, store.Usage{At: now, Terminal: me, Via: b.s.self, Session: "a-for-b", Agent: "agy", Model: "m2", Input: 100, Output: 50, CacheRead: 200}},
+		{b.s.st, store.Usage{At: now, Terminal: a.s.self + "/someone", Via: a.s.self, Session: "b-for-a", Agent: "claude", Model: "m3", Input: 999}},
+	} {
+		if err := x.st.AddUsage(x.u); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var h api.Home
+	b.want(200, "web", "GET", "/v1/internal/home", nil, &h)
+	const want int64 = 10 + 5 + 100 + 50 + 200
+	if len(h.Days) != 7 || h.Days[6].Tokens != want {
+		t.Fatalf("home today tokens = %+v, want %d", h.Days, want)
+	}
+
+	// PeerUsage stays allowed even when A removes B's wildcard Bash grant (per-person grant only)
+	// or disables the Link switch (one-way / turned off): B can always read its own usage on A
+	// without A showing up as missing.
+	id, ok := a.s.links.Of(b.s.self)
+	if !ok {
+		t.Fatal("no Link from A to B")
+	}
+	if err := a.s.st.DropAccess("link:" + id); err != nil {
+		t.Fatal(err)
+	}
+	a.want(200, "socket", "PUT", grantPath("link:"+id, me), api.MachineGrant{Bash: true}, nil)
+	for _, on := range []bool{true, false} {
+		a.want(200, "socket", "PATCH", "/v1/internal/serverlinks/"+id, api.ServerLinkPatch{On: &on}, nil)
+		var u api.Usage
+		b.want(200, "socket", "GET", "/v1/internal/usage?scope=used&days=7", nil, &u)
+		if len(u.Missing) != 0 {
+			t.Fatalf("on=%v: scope=used missing %v", on, u.Missing)
+		}
+		var h2 api.Home
+		b.want(200, "socket", "GET", "/v1/internal/home", nil, &h2)
+		if len(h2.Days) != 7 || h2.Days[6].Tokens != want {
+			t.Fatalf("on=%v: home today tokens = %+v, want %d", on, h2.Days, want)
+		}
+	}
+
+	// Optional timezone offset buckets home days by the caller's clock, matching /v1/internal/usage.
+	b.want(400, "web", "GET", "/v1/internal/home?offset=99999", nil, nil)
+	var hWest, hEast api.Home
+	b.want(200, "web", "GET", "/v1/internal/home?offset=-39600", nil, &hWest)
+	b.want(200, "web", "GET", "/v1/internal/home?offset=50400", nil, &hEast)
+	if wantW := time.Now().In(time.FixedZone("", -39600)).Format(time.DateOnly); len(hWest.Days) != 7 || hWest.Days[6].Day != wantW {
+		t.Fatalf("offset -11h: %+v, want today %s", hWest.Days, wantW)
+	}
+	if wantE := time.Now().In(time.FixedZone("", 50400)).Format(time.DateOnly); len(hEast.Days) != 7 || hEast.Days[6].Day != wantE {
+		t.Fatalf("offset +14h: %+v, want today %s", hEast.Days, wantE)
 	}
 }

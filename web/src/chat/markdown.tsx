@@ -7,8 +7,9 @@
 // message is not drawn again for each piece of a draft (Streamdown's memo).
 import { cjk } from "@streamdown/cjk";
 import { Check, Copy } from "lucide-react";
-import { isValidElement, memo, useEffect, useState, type ComponentProps, type ReactNode } from "react";
+import { createContext, isValidElement, memo, useContext, useEffect, useState, type ComponentProps, type ReactNode } from "react";
 import { defaultComponents, defaultRemarkPlugins, defaultUrlTransform, Streamdown, useIsCodeFenceIncomplete, type ExtraProps, type StreamdownProps } from "streamdown";
+import { InPopup } from "../api/inpopup";
 import type { FileRef } from "../api/types.gen";
 import { t } from "../i18n";
 import { cn } from "../ui";
@@ -19,11 +20,26 @@ import { Code } from "./hl";
 import { MathTex } from "./math";
 import { remarkMath, type MathMode } from "./math-syntax";
 import { NamedLink } from "./mention";
-import { nickOfURL, seqOfURL } from "./channel/lib";
+import { codeSeqParts, nickOfURL, seqOfURL } from "./channel/lib";
 import { PullLink, pullOfURL } from "./pull";
-import { NickLink, SeqLink } from "./channel/nick";
+import { NickLink, SeqLink, SeqRefs } from "./channel/nick";
 import { draftWords, fromSatori, refOf } from "./refs";
 import { useTyped } from "./typed";
+
+const InLink = createContext(false);
+
+function InlineCode(p: ComponentProps<"code"> & ExtraProps) {
+  const inLink = useContext(InLink);
+  const inPopup = useContext(InPopup);
+  const seqs = useContext(SeqRefs);
+  const parts = !inLink && !inPopup && seqs && typeof p.children === "string" ? codeSeqParts(p.children, seqs.end) : null;
+  if (!parts) return <defaultComponents.code {...p} />;
+  return (
+    <defaultComponents.code {...p}>
+      {parts.map((part, i) => (typeof part === "string" ? part : <SeqLink key={i} n={part.seq} />))}
+    </defaultComponents.code>
+  );
+}
 
 function CodeBlock({ className, children }: ComponentProps<"code"> & ExtraProps) {
   const [copied, setCopied] = useState(false);
@@ -112,7 +128,7 @@ export const MARKDOWN: Partial<StreamdownProps> = {
     code: (p) => {
       const math = (p as { "data-math"?: MathMode; "data-tex"?: string });
       if (math["data-math"]) return <MathTex mode={math["data-math"]} tex={math["data-tex"] ?? ""} source={textOf(p.children)} />;
-      return "data-block" in p ? <CodeBlock {...p} /> : <defaultComponents.code {...p} />;
+      return "data-block" in p ? <CodeBlock {...p} /> : <InlineCode {...p} />;
     },
     th: (p) => <defaultComponents.th {...p} style={{ ...p.style, minWidth: cellMin(textOf(p.children)) }} />,
     td: (p) => <defaultComponents.td {...p} style={{ ...p.style, minWidth: cellMin(textOf(p.children)) }} />,
@@ -127,9 +143,9 @@ export const MARKDOWN: Partial<StreamdownProps> = {
       if (seq) return <SeqLink n={seq} />;
       // A GitHub pull request (pull.tsx): its card; a bare address drawn by its name.
       const pr = pullOfURL(p.href);
-      if (pr) return <PullLink p={pr} label={textOf(p.children) === p.href ? undefined : p.children} />;
+      if (pr) return <InLink.Provider value={true}><PullLink p={pr} label={textOf(p.children) === p.href ? undefined : p.children} /></InLink.Provider>;
       const r = typeof p.href === "string" ? markdownRef(p.href, textOf(p.children)) : undefined;
-      return r ? <NamedLink m={r} /> : <defaultComponents.a {...p} />;
+      return r ? <NamedLink m={r} /> : <InLink.Provider value={true}><defaultComponents.a {...p} /></InLink.Provider>;
     },
   },
   lineNumbers: false,

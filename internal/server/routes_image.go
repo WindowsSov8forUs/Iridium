@@ -16,6 +16,9 @@ import (
 // ETag is its content's, so a page shown again asks only whether it changed. 425: not in the
 // record yet, to ask again.
 func (s *Server) image(w http.ResponseWriter, r *http.Request) {
+	if s.nodeFile(w, r, "image") {
+		return
+	}
 	q := r.URL.Query()
 	n, err := strconv.Atoi(q.Get("n"))
 	if err != nil {

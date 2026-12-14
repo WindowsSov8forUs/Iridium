@@ -24,7 +24,7 @@ func (s *Server) updateRoutes(mux *http.ServeMux) {
 		}
 		reply(w, http.StatusOK, all)
 	})
-	mux.HandleFunc("POST /v1/internal/update/check", s.admin(func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("POST /v1/internal/update/check", s.bashPerson(func(w http.ResponseWriter, r *http.Request) {
 		if s.Updater == nil {
 			fail(w, http.StatusConflict, "no updater")
 			return
@@ -38,7 +38,7 @@ func (s *Server) updateRoutes(mux *http.ServeMux) {
 		}
 		reply(w, http.StatusOK, st)
 	}))
-	mux.HandleFunc("POST /v1/internal/update", s.approver(func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("POST /v1/internal/update", s.bashPerson(func(w http.ResponseWriter, r *http.Request) {
 		var req api.ApplyUpdate
 		if r.ContentLength != 0 && !readJSON(w, r, &req) {
 			return

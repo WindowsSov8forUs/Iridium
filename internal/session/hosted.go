@@ -39,6 +39,8 @@ const (
 )
 
 type meta struct {
+	// Pi writes records under the directory where the conversation began.
+	PiDir   string    `json:"piDir,omitempty"`
 	ID      string    `json:"id"`
 	Agent   api.Agent `json:"agent"`
 	Cwd     string    `json:"cwd"`
@@ -70,7 +72,7 @@ func (h *Hosted) findTranscript() (string, error) {
 	if !ok {
 		return "", fmt.Errorf("no agent %s", mt.Agent)
 	}
-	where := agents.Where{ID: mt.agentID(), Cwd: mt.Cwd, Env: h.m.agentEnv(), ClaudeHome: h.m.o.Config.ClaudeDir(), Record: filepath.Join(h.dir, transcript.OwnFile)}
+	where := agents.Where{ID: mt.agentID(), Cwd: cmp.Or(mt.PiDir, mt.Cwd), Env: h.m.agentEnv(), ClaudeHome: h.m.o.Config.ClaudeDir(), Record: filepath.Join(h.dir, transcript.OwnFile)}
 	if info.OwnRecord {
 		return info.Find(where) // here, wherever the agent runs
 	}
@@ -83,8 +85,9 @@ func (h *Hosted) findTranscript() (string, error) {
 // seenMeta: the daemon had read process Proc's output up to Offset in out.log. What comes after
 // it a daemon taken up there has not seen: it is handled as it comes, not replayed.
 type seenMeta struct {
-	Proc   int   `json:"proc"`
-	Offset int64 `json:"offset"`
+	Proc       int   `json:"proc"`
+	Offset     int64 `json:"offset"`
+	LastActive int64 `json:"lastActive,omitempty"`
 }
 
 // procMeta: proc goes up by one each start; outStart is where its output begins in out.log.
@@ -93,8 +96,10 @@ type seenMeta struct {
 type procMeta struct {
 	Proc     int    `json:"proc"`
 	OutStart int64  `json:"outStart"`
+	InStart  int64  `json:"inStart,omitempty"`
 	Started  int64  `json:"started"`
 	Via      string `json:"via,omitempty"`
+	Tools    string `json:"tools,omitempty"`
 }
 
 // Hosted is one session Iridium hosts.
@@ -137,6 +142,7 @@ type Hosted struct {
 	pick       string
 	in         *hold.Input
 	proc       int
+	procTools  string
 	live       bool
 	starting   bool
 	stopAsked  bool
@@ -152,9 +158,8 @@ type Hosted struct {
 	errText    string
 	failed     string // why the driver gave the process up: the error once it has ended
 	lastActive time.Time
-	// shownAt: when the session last did something, as the list says (UpdatedAt): a turn begun or
-	// ended, a process started. Unlike lastActive, not a daemon's restart taking it up, nor the
-	// output replayed then (the user, 2026-11-06: every session read "just now" after a deploy).
+	// shownAt is the list time. Giving an input also postpones idle reaping
+	// (lastActive) but does not change the list time until its turn starts.
 	shownAt  time.Time
 	lastFrom string // who sent the last message: whose turn an agent's own turn is counted to
 	// lastLogin: the login of lastFrom's it came from, if one said (store.Input.Login).
@@ -182,8 +187,8 @@ type Hosted struct {
 	toolDraft  string        // the tool call draft draftN is being written as, if one is
 	toolName   string        // its tool's name
 	ready      chan struct{} // closed once the process said its use so far (attached)
-	base       *agent.Usage  // the session's use as of the last result, for each turn's share
 	file       *transcript.File
+	recordUsed time.Time // last transcript access, independent of sidebar and agent activity
 	end        int64
 	hasUserAt  bool
 	lastUserAt int64
@@ -230,6 +235,11 @@ type Hosted struct {
 
 	hadTurn  bool // the agent has the running turn: its end is told when the process ends
 	turnSeen bool // a turn began since this process started
+
+	// idleSaid: its launcher was last told the agent idles between turns (tellIdle), since
+	// idleAt; givenAt: when it was last given a message (writeLine).
+	idleSaid        bool
+	idleAt, givenAt time.Time
 
 	// endUntold: the agent went idle, the end of its turn not yet told (its TurnEnd is the next
 	// event). heldTaken: inputs given meanwhile, which that turn never took: told taken
@@ -303,6 +313,41 @@ func (h *Hosted) isLive() bool {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	return h.live
+}
+
+// SetCwd changes the next launch and the session facts used by the next input.
+// Serialize with launch so its prompt and process always use the same directory.
+func (m *Manager) SetCwd(ctx context.Context, id, cwd string) error {
+	h, err := m.settable(ctx, id)
+	if err != nil {
+		return err
+	}
+	h.startMu.Lock()
+	defer h.startMu.Unlock()
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	mt := h.meta
+	if mt.Machine != "" {
+		return ErrOtherComputer
+	}
+	if mt.Cwd == cwd {
+		return nil
+	}
+	if mt.Agent == api.AgentPi && mt.PiDir == "" {
+		file, err := transcript.FindPi(transcript.PiSessions(m.agentEnv(), mt.Cwd), mt.ID)
+		if err != nil {
+			return err
+		}
+		if file != "" || h.live {
+			mt.PiDir = mt.Cwd
+		}
+	}
+	mt.Cwd = cwd
+	if err := writeJSON(filepath.Join(h.dir, fileMeta), mt); err != nil {
+		return err
+	}
+	h.meta.Cwd, h.meta.PiDir = cwd, mt.PiDir
+	return nil
 }
 
 // start starts the session's agent unless it runs: through a holder in its own unit, resuming
@@ -382,7 +427,7 @@ func (h *Hosted) launch(ctx context.Context, proc int) error {
 	}
 	prompt := filepath.Join(h.dir, filePrompt)
 	self := m.self(h.id)
-	self.Session, self.Lang, self.Dir, self.Auto = h.id, m.tuned().Lang, h.meta.Cwd, h.meta.Agent == api.AgentClaude
+	self.Session, self.Lang, self.Dir, self.Agent, self.Auto = h.id, m.tuned().Lang, h.meta.Cwd, string(h.meta.Agent), h.meta.Agent == api.AgentClaude
 	if self.OS == "" && !self.Remote {
 		self.OS = runtime.GOOS
 	}
@@ -435,7 +480,8 @@ func (h *Hosted) launch(ctx context.Context, proc int) error {
 		return err
 	}
 	_ = os.Remove(filepath.Join(h.dir, fileStop))
-	pm := procMeta{Proc: proc, OutStart: hold.OutSize(h.dir), Started: time.Now().UnixMilli(), Via: via}
+	tools := agents.ToolsHash(h.meta.Agent)
+	pm := procMeta{Proc: proc, OutStart: hold.OutSize(h.dir), InStart: hold.InSize(h.dir), Started: time.Now().UnixMilli(), Via: via, Tools: tools}
 	if err := writeJSON(filepath.Join(h.dir, fileProc), pm); err != nil {
 		return err
 	}
@@ -456,14 +502,14 @@ func (h *Hosted) launch(ctx context.Context, proc int) error {
 	}
 	ready := make(chan struct{})
 	h.mu.Lock()
-	h.in, h.live, h.lastActive, h.stopAsked, h.ready = in, true, time.Now(), false, ready
+	h.in, h.procTools, h.live, h.lastActive, h.stopAsked, h.ready = in, tools, true, time.Now(), false, ready
 	h.stopAt, h.stopStep = time.Time{}, 0
 	h.shownAt = h.lastActive
 	h.mu.Unlock()
 	h.drv.Attach(in.WriteLine, proc)
 	h.caught.Store(true)
 	m.wg.Add(1)
-	go h.loop(proc, pm.OutStart, pm.OutStart)
+	go h.loop(proc, pm.OutStart, pm.OutStart, nil)
 	go h.attached(ready)
 	h.logf("started (%s, process %d)", map[bool]string{true: "resumed", false: "new"}[o.Resume], proc)
 	// Its context begins again from the system prompt (docs/inputs.md "账"): the channels' ledgers
@@ -512,30 +558,34 @@ func (h *Hosted) adopt() error {
 			shown = st.ModTime()
 		}
 	}
-	h.mu.Lock()
-	h.in, h.live, h.lastActive, h.ready = in, true, time.Now(), ready
-	h.shownAt = shown
-	h.mu.Unlock()
-	h.drv.Attach(in.WriteLine, pm.Proc)
-	// The output before where the last daemon had read is replayed to bring the driver's state
-	// back; what it wrote while no daemon read it (a turn's end, its usage) is new. A daemon
-	// that saved no offset is taken to have read it all.
 	replay := hold.OutSize(h.dir)
+	active := time.Now()
 	var seen seenMeta
 	if b, err := os.ReadFile(filepath.Join(h.dir, fileSeen)); err == nil && json.Unmarshal(b, &seen) == nil &&
 		seen.Proc == pm.Proc && seen.Offset >= pm.OutStart && seen.Offset <= replay {
 		replay = seen.Offset
+		if seen.LastActive > 0 {
+			active = time.UnixMilli(seen.LastActive)
+		}
 	}
-	h.caught.Store(replay <= pm.OutStart)
+	var inRep *hold.InReplay
+	if info, ok := agents.Get(h.meta.Agent); ok && info.Caps.ReplayInput {
+		inRep = hold.OpenInReplay(h.dir, pm.InStart, hold.InSize(h.dir), pm.OutStart)
+	}
+	h.mu.Lock()
+	h.in, h.procTools, h.live, h.lastActive, h.ready = in, pm.Tools, true, active, ready
+	h.shownAt = shown
+	h.mu.Unlock()
+	h.drv.Attach(in.WriteLine, pm.Proc)
 	h.m.wg.Add(1)
-	go h.loop(pm.Proc, pm.OutStart, replay)
+	go h.loop(pm.Proc, pm.OutStart, replay, inRep)
 	go h.attached(ready)
 	h.logf("taken up (process %d)", pm.Proc)
 	return nil
 }
 
-// attached reads the quota windows and the session's use so far, which each turn's share is
-// counted from; then ready closes. Claude answers it right after initialize, before any turn.
+// Wait for the initial quota read before the first input. Claude also learns the
+// session's starting totals from that response as it reads the output log.
 func (h *Hosted) attached(ready chan struct{}) {
 	defer close(ready)
 	ctx, cancel := context.WithTimeout(h.m.ctx, 10*time.Second)
@@ -545,11 +595,6 @@ func (h *Hosted) attached(ready chan struct{}) {
 		go h.refreshQuota() // a balance instead (dsh), not waited for
 		return
 	}
-	h.mu.Lock()
-	if h.base == nil {
-		h.base = u
-	}
-	h.mu.Unlock()
 	if len(u.Windows) > 0 {
 		h.setQuota(u, nil)
 	}
@@ -557,31 +602,35 @@ func (h *Hosted) attached(ready chan struct{}) {
 
 // loop feeds the agent's output to the driver as it comes, from outStart; lines before replay
 // an earlier daemon saw. It ends with the process.
-func (h *Hosted) loop(proc int, outStart, replay int64) {
+func (h *Hosted) loop(proc int, outStart, replay int64, inRep *hold.InReplay) {
 	defer h.m.wg.Done()
+	defer inRep.Close()
 	tail := hold.NewTail(filepath.Join(h.dir, hold.FileOutLog), outStart, agents.MaxLine)
 	defer tail.Close()
-	feed := func() int {
-		lines, err := tail.Read()
-		if err != nil {
-			h.logf("reading out.log: %v", err)
-		}
-		for _, l := range lines {
+	feed := func() (int, bool) {
+		n := 0
+		err := tail.ReadLines(func(l hold.Line) {
+			n++
+			inRep.DrainTo(l.Off, h.drv.ReplayInput)
 			if l.Data == nil {
 				h.logf("skipping a line of %d bytes at %d", l.Len, l.Off)
-				continue
+				return
 			}
 			if n, ok := skippedLine(l.Data); ok {
 				h.fed.Store(l.Off + l.Len)
 				h.skipped(n, l.Off < replay)
-				continue
+				return
 			}
 			h.replaying.Store(l.Off < replay)
 			h.fed.Store(l.Off + l.Len)
 			h.drv.Feed(l.Data, l.Off < replay)
-		}
+		})
+		inRep.DrainTo(tail.Offset(), h.drv.ReplayInput)
 		h.replaying.Store(false)
-		return len(lines)
+		if err != nil {
+			h.logf("reading out.log: %v", err)
+		}
+		return n, err == nil
 	}
 	// How far the output was read, saved now and then and as the daemon goes (seenMeta).
 	// Saved too once the output is quiet: a turn's end read and not saved would be read again as
@@ -590,25 +639,29 @@ func (h *Hosted) loop(proc int, outStart, replay int64) {
 	savedAt := int64(-1)
 	save := func() {
 		off := tail.Offset()
-		if err := writeJSON(filepath.Join(h.dir, fileSeen), seenMeta{Proc: proc, Offset: off}); err != nil {
+		h.mu.Lock()
+		active := h.lastActive.UnixMilli()
+		h.mu.Unlock()
+		if err := writeJSON(filepath.Join(h.dir, fileSeen), seenMeta{Proc: proc, Offset: off, LastActive: active}); err != nil {
 			h.logf("saving how far out.log was read: %v", err)
 		}
 		saved, savedAt = time.Now(), off
 	}
 	// Caught up with what an earlier daemon saw: a message sent meanwhile, queued behind the turn
 	// the replay had running, goes now if that turn ended (a replayed end releases nothing).
-	caught := replay <= outStart
+	caught := h.caught.Load()
 	told := false // NoticeCaught, once caught and nothing more to read now
 	var looked, read time.Time
 	for {
-		n := feed()
-		if !caught && tail.Offset() >= replay {
+		n, readOK := feed()
+		if !caught && readOK && tail.Offset() >= replay {
 			caught = true
 			h.caught.Store(true)
+			h.tellIdle()
 			h.mu.Lock()
 			idle := h.live && h.turn == agent.Idle
 			h.mu.Unlock()
-			if idle {
+			if idle && replay > outStart {
 				go func() {
 					ctx, cancel := context.WithTimeout(h.m.ctx, time.Minute)
 					defer cancel()
@@ -625,6 +678,17 @@ func (h *Hosted) loop(proc int, outStart, replay int64) {
 				save()
 			}
 			continue
+		}
+		// At EOF the daemon can let go of both files. The holder stays live:
+		// WriteLine reopens the pipe, and Read notices output even without input.
+		if caught && readOK {
+			h.mu.Lock()
+			idle, in := h.idleLocked(), h.in
+			h.mu.Unlock()
+			if idle {
+				in.CloseIdle()
+				tail.Close()
+			}
 		}
 		if tail.Offset() != savedAt {
 			save()
@@ -681,7 +745,10 @@ func (h *Hosted) exited(proc int, e *hold.Exit) {
 func (h *Hosted) ended(e *hold.Exit, boot bool) {
 	_, err := os.Stat(filepath.Join(h.dir, fileStop))
 	h.mu.Lock()
-	asked := h.stopAsked || err == nil
+	// Ended with its executor (an update's restart there) while told idle, and given nothing
+	// since: nothing was cut, no crash; the next message starts it again.
+	idleEnd := e != nil && e.From == "holder" && h.idleSaid && h.idleAt.After(h.givenAt)
+	asked := h.stopAsked || err == nil || idleEnd
 	h.live, h.starting, h.stopAsked = false, false, false
 	hadTasks := len(h.tasks) > 0
 	h.turn, h.asks, h.tasks = agent.Idle, nil, nil
@@ -694,7 +761,7 @@ func (h *Hosted) ended(e *hold.Exit, boot bool) {
 	// What the process applied went with it: the next one is asked again.
 	h.applied, h.appliedRead = agent.Applied{}, false
 	// The next process says the session's use so far when it attaches.
-	h.newSession, h.base = false, nil
+	h.newSession = false
 	hadTurn := h.hadTurn
 	h.hadTurn = false
 	var taken []Notice
@@ -852,11 +919,54 @@ func (h *Hosted) waitingLocked() []string {
 	return out
 }
 
+// givenFor: a message given counts the agent at work this long, whatever it says (tellIdle).
+const givenFor = 30 * time.Second
+
+// tellIdle tells a launcher that takes it (an executor's, remote.Launcher) whether the agent
+// idles between turns, as it changes: caught up, running, no turn, no ask, no task of its own,
+// not starting, and given no message within givenFor (which its turn may not have begun yet).
+// Ending it then loses nothing, and its executor need not wait for it to restart into an update.
+func (h *Hosted) tellIdle() {
+	l, ok := h.launcher().(interface{ Idle(unit string, idle bool) })
+	if !ok {
+		return
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	idle := h.caught.Load() && h.idleLocked() && time.Since(h.givenAt) >= givenFor
+	if idle == h.idleSaid {
+		return
+	}
+	h.idleSaid = idle
+	if idle {
+		h.idleAt = time.Now()
+	}
+	l.Idle(h.unit, idle) // under h.mu: told in the order it changed
+}
+
 // idleSince: whether the agent runs with nothing to do, and since when.
 func (h *Hosted) idleSince() (bool, time.Time) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	return h.live && !h.starting && h.turn == agent.Idle && len(h.asks) == 0 && len(h.tasks) == 0, h.lastActive
+	return h.caught.Load() && h.idleLocked(), h.lastActive
+}
+
+// toolsStale reports whether a live, idle process was started with an outdated driver tool
+// contract (hooks, MCP servers, extensions, or static allow rules) and has been idle long enough
+// to stop cleanly so the next turn resumes with the current contract.
+func (h *Hosted) toolsStale() bool {
+	want := agents.ToolsHash(h.meta.Agent)
+	if want == "" {
+		return false
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.caught.Load() && h.idleLocked() && len(h.queue) == 0 &&
+		h.procTools != want && time.Since(h.givenAt) >= givenFor && time.Since(h.lastActive) >= givenFor
+}
+
+func (h *Hosted) idleLocked() bool {
+	return h.live && !h.starting && h.turn == agent.Idle && len(h.asks) == 0 && len(h.tasks) == 0
 }
 
 // onEvent is the driver's emit.
@@ -988,8 +1098,8 @@ func (h *Hosted) onEvent(e agent.Event) {
 		h.turnBegunLocked(e.Input, replay) // whose it is (payer.go)
 		h.draftN++
 		h.toolDraft = ""
-		h.lastActive = time.Now()
 		if !replay {
+			h.lastActive = time.Now()
 			h.shownAt = h.lastActive
 		}
 		h.hadTurn, h.turnSeen, h.unborn = true, true, false
@@ -1041,10 +1151,11 @@ func (h *Hosted) onEvent(e agent.Event) {
 			h.endUntold = true // its TurnEnd comes next
 		case e.State != agent.Idle:
 			h.takenLocked(note)
+			h.givenAt = time.Time{} // what it was given, it took: idle again at its turn's end
 		}
 		h.turn = e.State
-		h.lastActive = time.Now()
 		if !replay {
+			h.lastActive = time.Now()
 			h.shownAt = h.lastActive
 		}
 		list = true
@@ -1054,8 +1165,8 @@ func (h *Hosted) onEvent(e agent.Event) {
 			h.logf("turn ended (process %d)", proc)
 			h.turnEnds++
 		}
-		h.lastActive = time.Now()
 		if !replay {
+			h.lastActive = time.Now()
 			h.shownAt = h.lastActive
 		}
 		h.hadTurn = false
@@ -1094,6 +1205,7 @@ func (h *Hosted) onEvent(e agent.Event) {
 		h.logf("turn failed: %s", e.Why)
 		h.turnFailed = failedWords(e.Why)
 	case agent.AskOpen:
+		e.Ask = restoreAskShadow(e.Ask)
 		if !replay && e.Ask.Kind == "permission" && h.allowedLocked(e.Ask) {
 			id := e.Ask.RequestID
 			later(func() { h.allow(id) })
@@ -1126,7 +1238,11 @@ func (h *Hosted) onEvent(e agent.Event) {
 	case agent.Tasks:
 		h.tasks = e.Tasks
 		h.tasksLocked(e.Tasks, replay) // whose each is (payer.go)
-		note(Notice{Kind: NoticeTasks})
+		ids := make([]string, len(e.Tasks))
+		for i, task := range e.Tasks {
+			ids[i] = task.ID
+		}
+		note(Notice{Kind: NoticeTasks, TaskIDs: ids})
 	case agent.Started:
 		// One that names no model (Codex's thread that says none) runs the one known: its turns'
 		// usage rows name it, not nothing (the usage page priced none of them).
@@ -1176,13 +1292,14 @@ func (h *Hosted) onEvent(e agent.Event) {
 			})
 		}
 	case agent.TurnUsage:
-		base, from, login, model, input := h.base, h.turnFrom, h.turnLogin, h.model, h.turnInput
-		if e.Total != nil {
-			h.base = e.Total
+		from, login, model, input := h.turnFrom, h.turnLogin, cmp.Or(h.model, h.meta.Model), h.turnInput
+		if h.newSession && e.Before == nil {
+			e.Before = &agent.Usage{}
 		}
+		h.newSession = false
 		h.mu.Unlock()
 		if !replay {
-			h.recordUsage(e, base, from, login, model, input)
+			h.recordUsage(e, from, login, model, input)
 		}
 		return
 	case agent.QuotaHit:
@@ -1222,6 +1339,7 @@ func (h *Hosted) onEvent(e agent.Event) {
 func (h *Hosted) transcript() *transcript.File {
 	h.mu.Lock()
 	f := h.file
+	h.recordUsed = time.Now()
 	h.mu.Unlock()
 	if f != nil {
 		return f
@@ -1233,11 +1351,28 @@ func (h *Hosted) transcript() *transcript.File {
 	info, _ := agents.Get(h.meta.Agent)
 	f = transcript.OpenAs(path, info.Format, h.m.o.Store.Sender)
 	h.mu.Lock()
-	if h.file == nil {
-		h.file = f
+	if h.file != nil {
+		f = h.file
+		h.mu.Unlock()
+		return f
 	}
-	f = h.file
+	h.file = f
+	from, end := h.tailFrom, h.end
 	h.mu.Unlock()
+	// A cold record still knows its end. Rebuild the carried blocks only when
+	// the record itself is read, never just to list the session.
+	if end > 0 {
+		tail := h.readTail(f, from, end)
+		h.mu.Lock()
+		restored := h.file == f && h.end == end && h.tail == nil
+		if restored {
+			h.tail = tail
+		}
+		h.mu.Unlock()
+		if restored {
+			h.publish()
+		}
+	}
 	return f
 }
 
@@ -1507,6 +1642,7 @@ func (h *Hosted) state(o store.Overlay, archived bool) api.SessionState {
 }
 
 func (h *Hosted) publish() {
+	h.tellIdle()
 	h.pubMu.Lock()
 	s := h.state(h.m.o.Store.Overlay(h.id), !h.shown())
 	h.m.o.Hub.Set("session:"+h.id, s)

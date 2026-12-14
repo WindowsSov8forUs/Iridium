@@ -182,8 +182,8 @@ func (r *Router) Watch(f func(session.Notice)) {
 func (r *Router) State(id string) (*api.SessionState, error) { return r.at(id).State(id) }
 func (r *Router) End(id string) (int64, error)               { return r.at(id).End(id) }
 func (r *Router) Where(id string) (api.Session, bool)        { return r.at(id).Where(id) }
-func (r *Router) Messages(id string, before, after int64) (api.MessagePage, error) {
-	return r.at(id).Messages(id, before, after)
+func (r *Router) Messages(id string, before, after int64, view api.RecordView) (api.MessagePage, error) {
+	return r.at(id).Messages(id, before, after, view)
 }
 func (r *Router) Raw(id string, before, after int64) (api.MessagePage, error) {
 	return r.at(id).Raw(id, before, after)
@@ -264,6 +264,9 @@ func (r *Router) Rules(ctx context.Context, id string) ([]api.AllowRule, error) 
 func (r *Router) ClearRules(ctx context.Context, id string) error {
 	return r.at(id).ClearRules(ctx, id)
 }
+func (r *Router) Injections(ctx context.Context, id string) ([]api.Injection, error) {
+	return r.at(id).Injections(ctx, id)
+}
 func (r *Router) Shell(ctx context.Context, id, line, cwd string) (api.ShellStarted, error) {
 	return r.at(id).Shell(ctx, id, line, cwd)
 }
@@ -288,14 +291,8 @@ func (r *Router) PatchAgent(ctx context.Context, id string, p AgentPatch) error 
 func (r *Router) Card(ctx context.Context, id string) (AgentCard, error) {
 	return r.at(id).Card(ctx, id)
 }
-func (r *Router) Memories(ctx context.Context, id string) ([]api.Memory, error) {
-	return r.at(id).Memories(ctx, id)
-}
 func (r *Router) Face(ctx context.Context, id string) ([]byte, string, error) {
 	return r.at(id).Face(ctx, id)
-}
-func (r *Router) ForgetMemory(ctx context.Context, id string, memory int64) error {
-	return r.at(id).ForgetMemory(ctx, id, memory)
 }
 func (r *Router) Archive(ctx context.Context, id string, on bool) error {
 	return r.at(id).Archive(ctx, id, on)

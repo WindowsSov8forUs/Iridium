@@ -10,12 +10,14 @@ import { queryClient } from "../api/client";
 import type { Block, ChannelMembers, ChannelReads, Session, SessionState } from "../api/types.gen";
 import { heldChats, lineOf, peekChat, type Chat } from "../chats";
 import type { Msg } from "../chat/channel/lib";
-import { channelLog, heldLog, keptChannelIds } from "../chat/channel/log";
+import { channelLog, heldLog, keptChannelIds, onChannelLog } from "../chat/channel/log";
 import { collectSpans, onSpans, restoreSpans, type KeptSpan } from "../chat/spans";
 import { putReactions, reactionsIn } from "../chat/reactions";
 import type { ReactionSum } from "../api/client";
+import { farNode, isFar } from "../node";
 import { getCarried, onCarried, setCarried } from "../store";
-import { listFromDevice } from "./first";
+import { recordID, who } from "../who";
+import { listFromDevice, nodeRowsFromDevice } from "./first";
 import { asked, db, done, drop, entries, getConf } from "./store";
 
 /** The copy's format: one that is not this is dropped whole (5: minimal brief step spans kept
@@ -88,9 +90,11 @@ export function copyOf(id: string, it?: Chat, now = Date.now()): Copy | null {
     if (reads) c.reads = reads;
     const sessions: Record<string, SessionState> = {};
     for (const m of members?.members ?? []) {
-      if (!m.session || m.session === id) continue;
-      const s = getCarried<SessionState>(`session:${m.session}`);
-      if (s) sessions[m.session] = s;
+      const w = !m.session && m.node ? who(m) : undefined;
+      const rec = m.session || (w?.kind === "agent" && w.node && w.session ? recordID(w.session, w.node) : undefined);
+      if (!rec || rec === id) continue;
+      const s = getCarried<SessionState>(`session:${rec}`);
+      if (s) sessions[rec] = s;
     }
     c.sessions = sessions;
   }
@@ -113,11 +117,9 @@ export async function restore(id: string, it: Chat): Promise<boolean> {
   // Step spans of past messages are immutable transcript slices: restore them even when newer
   // messages arrived in the channel since c.at.
   if (c.spans?.length) restoreSpans(c.spans);
-  // Older than what the server's list says of it: not drawn, to be put right a moment later
-  // (kumo, 2026-11-23: a message missing, then coming in with the page jumping). The server's
-  // is waited for instead. A list still this device's own tells nothing.
-  const row = listFromDevice() ? undefined : getCarried<Session[]>("list")?.find((s) => s.id === id);
-  if (row && row.updatedAt > c.at + 1000) return false;
+  // Always draw the cached copy on frame 0 even if newer messages arrived since c.at: firstScreen
+  // refreshes in the background and ChannelLog.take (bump late, stick.tsx) / Messages.retake merge
+  // server updates in place without blanking the pane or jumping the scroll position.
   const key = `session:${id}`;
   if (c.session && !getCarried(key)) setCarried(key, c.session);
   if (c.page && !it.log.loaded) {
@@ -190,15 +192,49 @@ export async function save(ids?: string[]) {
   });
 }
 
+/** Whether cached chat id should be dropped because its session/channel is archived or deleted.
+ *  Linked node channels ("<node>/<id>") are not in the local "list": keep them unless noderows was
+ *  read from the server, that node is online, and the channel is missing or archived there. */
+export function shouldUnload(
+  id: string,
+  live: ReadonlyMap<string, Session>,
+  far?: { read: boolean; onlineNodes?: ReadonlySet<string>; channels?: ReadonlyMap<string, Session> },
+): boolean {
+  if (!isFar(id)) {
+    const s = live.get(id);
+    return !s || !!s.archived;
+  }
+  if (!far?.read || !far.channels) return false;
+  const node = farNode(id);
+  if (!node || (far.onlineNodes && !far.onlineNodes.has(node))) return false;
+  const s = far.channels.get(id);
+  if (s?.offline) return false;
+  return !s || !!s.archived;
+}
+
 /** The chats this device keeps whose sessions are archived or gone from the list: let go. */
 export async function unload(list: Session[]) {
   if (!list.length) return;
   const live = new Map(list.map((s) => [s.id, s]));
-  const gone = (await entries()).filter((e) => {
-    if (e.cat !== "chat") return false;
-    const s = live.get(e.key.slice(5));
-    return !s || s.archived;
-  });
+  const carriedNr = !nodeRowsFromDevice()
+    ? getCarried<{ guilds: { node?: string; offline?: boolean }[]; channels: Session[] }>("noderows")
+    : undefined;
+  const queryNr =
+    (queryClient.getQueryState(["noderows"])?.dataUpdatedAt ?? 0) > 0
+      ? queryClient.getQueryData<{ guilds: { node?: string; offline?: boolean }[]; channels: Session[] }>(["noderows"])
+      : undefined;
+  const nr = carriedNr ?? queryNr;
+  const nrRead = nr !== undefined;
+  const apps = queryClient.getQueryData<{ apps?: { id: string; online?: boolean }[] }>(["apps"])?.apps;
+  const onlineNodes = nr
+    ? new Set(
+        (apps ?? [])
+          .filter((a) => a.online && !nr.guilds.some((g) => g.node === a.id && g.offline))
+          .map((a) => a.id),
+      )
+    : undefined;
+  const far = nr ? { read: nrRead, onlineNodes, channels: new Map(nr.channels.map((c) => [c.id, c])) } : undefined;
+  const gone = (await entries()).filter((e) => e.cat === "chat" && shouldUnload(e.key.slice(5), live, far));
   await drop(gone.map((e) => e.key));
   for (const e of gone) written.delete(e.key.slice(5));
 }
@@ -250,6 +286,7 @@ export function watch() {
   onSpans(() => {
     for (const id of keptChannelIds()) saveSoon(id);
   });
+  onChannelLog((id) => saveSoon(id));
   document.addEventListener("visibilitychange", () => {
     if (document.hidden) void save().catch(() => {});
   });

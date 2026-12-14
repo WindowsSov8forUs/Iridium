@@ -44,7 +44,10 @@ const (
 // Split cuts id at its first "/": the node and the rest, both not empty.
 func Split(id string) (node, rest string, ok bool) {
 	node, rest, ok = strings.Cut(id, "/")
-	return node, rest, ok && node != "" && rest != ""
+	if !ok || node == "" || rest == "" {
+		return "", "", false
+	}
+	return node, rest, true
 }
 
 // ValidNode: n is written as a node ID is (16 letters of base32, lower case: gate.NewID(10)).

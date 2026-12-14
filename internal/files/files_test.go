@@ -475,6 +475,24 @@ func TestThumbAndClaudeImage(t *testing.T) {
 		if got := w.Header().Get("Cache-Control"); w.Code != 200 || got != want {
 			t.Errorf("under %s: %d %q", v, w.Code, got)
 		}
+		w = httptest.NewRecorder()
+		r.s.ServeFile(w, httptest.NewRequest("GET", "/x?v="+v, nil), big)
+		if got := w.Header().Get("Cache-Control"); w.Code != 200 || got != want {
+			t.Errorf("ServeFile image under %s: %d %q", v, w.Code, got)
+		}
+		rawBytes, _ := os.ReadFile(big)
+		w = httptest.NewRecorder()
+		ServeGiven(w, httptest.NewRequest("GET", "/x?v="+v, nil), "big.png", st.ModTime(), bytes.NewReader(rawBytes))
+		if got := w.Header().Get("Cache-Control"); w.Code != 200 || got != want {
+			t.Errorf("ServeGiven image under %s: %d %q", v, w.Code, got)
+		}
+	}
+	txt := r.file("note.txt", "plain")
+	txtSt, _ := os.Stat(txt)
+	w = httptest.NewRecorder()
+	r.s.ServeFile(w, httptest.NewRequest("GET", "/x?v="+strconv.FormatInt(txtSt.ModTime().UnixMilli(), 10), nil), txt)
+	if got := w.Header().Get("Cache-Control"); got != "private, no-cache" {
+		t.Errorf("ServeFile non-image Cache-Control: %q", got)
 	}
 	w = httptest.NewRecorder()
 	r.s.Thumb(w, req, r.file("x.txt", "text"), ThumbSide)

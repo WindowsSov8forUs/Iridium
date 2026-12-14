@@ -1,10 +1,11 @@
 // Package place is how a place (a folder at a computer of a node: its host, or a computer joined
-// to it) is written for a person and an agent (docs/node.md "名字"; kumo, 2026-12-09, #4457):
-// "<computer>@<node>:<path>", always whole. The computer is looked up among that node's computers
-// alone, "host" being that node's host; the node among the nodes alone, this one by its own name.
-// So "host@Kumo-2:/a" is Kumo-2's host, "Otae-1@Kumo-2:/a" a computer joined to Kumo-2,
-// "host@otae:~/x" otae's host. Input is split at its first colon; the server resolves it
-// (placeRef). Stored, a place is "<app ID>:<path>" (the host's, its bare path): Key, FromKey.
+// to it) is written for a person and an agent (docs/node.md "名字"):
+// "/@ir/<computer>@<node>/<path>", always whole and free of colons so native file tools and ir
+// routes take the exact same string. The computer is looked up among that node's computers alone,
+// "host" being that node's host; the node among the nodes alone, this one by its own name.
+// So "/@ir/host@Kumo-2/a" is Kumo-2's host, "/@ir/Otae-1@Kumo-2/a" a computer joined to Kumo-2,
+// "/@ir/host@otae/~/x" otae's host, "/@ir/Win PC@Kumo-2/C/Users/k" a Windows drive there.
+// Stored internally, a place key remains "<app ID>:<path>" (the host's, its bare path): Key, FromKey.
 // web/src/places.ts writes it the same, by the same table of cases (testdata/places.json).
 package place
 
@@ -15,6 +16,9 @@ import (
 	"path/filepath"
 	"strings"
 )
+
+// Prefix begins every written place.
+const Prefix = "/@ir/"
 
 // Host is how the place's computer part names its node's host.
 const Host = "host"
@@ -37,13 +41,13 @@ func At(computer, node string) string {
 	return computer + "@" + node
 }
 
-// ErrForm: what is written where a place is is not one whole (<computer>@<node>:<path>).
-var ErrForm = errors.New("a place is written <computer>@<node>:<path>")
+// ErrForm: what is written where a place is is not one whole (/@ir/<computer>@<node>/<path>).
+var ErrForm = errors.New("a place is written /@ir/<computer>@<node>/<path>")
 
-// Whole is the error for what, written where a place is, not whole: what to write (want, a
+// Whole is the error for what, written where a place is, is not whole: what to write (want, a
 // place's prefix as it would be whole: "pc@Kumo-2", "host@otae").
 func Whole(what, want string) error {
-	return fmt.Errorf("%w: %q, as %s:<path>", ErrForm, what, want)
+	return fmt.Errorf("%w: %q, as /@ir/%s/<path>", ErrForm, what, want)
 }
 
 // IsHost: name is one of this node's reserved names (ASCII in any case, spaces around ignored).
@@ -57,22 +61,42 @@ func IsHost(name string) bool {
 	return false
 }
 
-// Split cuts s at its first colon into the app's name and the path there; ok false if s has no
-// prefix: no colon, nothing before it, a single ASCII letter (a Windows drive: C:\x), or what
-// only a path has before it (a slash, a backslash, a leading ~).
-func Split(s string) (name, path string, ok bool) {
-	i := strings.IndexByte(s, ':')
-	if i <= 0 {
+// Join writes path p at prefix at ("<computer>@<node>") as "/@ir/<at>[/<path>]".
+func Join(at, p string) string {
+	p = strings.ReplaceAll(p, `\`, "/")
+	switch {
+	case p == "":
+		return Prefix + at
+	case IsDrive(p):
+		rest := strings.TrimPrefix(p[2:], "/")
+		return Prefix + at + "/" + strings.ToUpper(p[:1]) + "/" + rest
+	case strings.HasPrefix(p, "/"):
+		return Prefix + at + p
+	case p == "~" || strings.HasPrefix(p, "~/") || p == "." || strings.HasPrefix(p, "./"):
+		return Prefix + at + "/" + p
+	default:
+		return Prefix + at + "/./" + p
+	}
+}
+
+// Split cuts "/@ir/<name>[/<path>]" into the app's prefix and the path there; ok false if s does
+// not start with "/@ir/" followed by a non-empty name free of colons and backslashes.
+func Split(s string) (name, p string, ok bool) {
+	rest, has := strings.CutPrefix(s, Prefix)
+	if !has || rest == "" {
 		return "", s, false
 	}
-	name = s[:i]
-	if IsDrive(s) {
+	name, tail, slash := strings.Cut(rest, "/")
+	if name == "" || strings.ContainsAny(name, `\:`) || strings.HasPrefix(name, "~") {
 		return "", s, false
 	}
-	if strings.ContainsAny(name, `/\`) || strings.HasPrefix(name, "~") {
-		return "", s, false
+	if !slash {
+		return name, "", true
 	}
-	return name, s[i+1:], true
+	if tail == "~" || strings.HasPrefix(tail, "~/") || tail == "." || strings.HasPrefix(tail, "./") {
+		return name, tail, true
+	}
+	return name, "/" + tail, true
 }
 
 // Place is a place resolved: App, its app's ID ("" the host); Path, as written there.
@@ -91,7 +115,7 @@ func Format(p Place, prefixOf func(id string) string) string {
 	if pre == "" {
 		pre = p.App
 	}
-	return pre + ":" + p.Path
+	return Join(pre, p.Path)
 }
 
 // Key is p as stored (a group's path, a layout's key, the folder its sessions are grouped by),
@@ -135,7 +159,8 @@ func FromKey(k string) Place {
 }
 
 // IsDrive: s begins with a Windows drive: a single ASCII letter, a colon, then a slash, a
-// backslash or nothing (C:\x, c:/x, C:); "m:C:/x" is a place at m.
+// backslash or nothing (C:\x, c:/x, C:).
 func IsDrive(s string) bool {
 	return len(s) >= 2 && s[1] == ':' && (s[0]|0x20 >= 'a' && s[0]|0x20 <= 'z') && (len(s) == 2 || s[2] == '/' || s[2] == '\\')
 }
+

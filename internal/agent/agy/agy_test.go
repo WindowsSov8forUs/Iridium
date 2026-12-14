@@ -579,6 +579,100 @@ func TestTakenUp(t *testing.T) {
 	}
 }
 
+// Live 2026-12-13: a process taken up mid-turn whose earlier prompt was not in outstanding is
+// steered by this daemon; agy 1.5.17 answers the earlier prompt with stopReason end_turn AND
+// usage populated. Because the new prompt is still in outstanding, the earlier prompt's answer
+// must not end the turn prematurely or split the in-progress message/thought.
+func TestTakenUpSteerWithUsageDoesNotEndTurn(t *testing.T) {
+	r := newRig(t)
+	r.d.Attach(r.write, 3)
+	for _, l := range []string{
+		`{"jsonrpc":"2.0","result":` + openedJSON + `,"id":"ir-aa-2"}`,
+		upd(`{"sessionUpdate":"agent_thought_chunk","content":{"type":"text","text":"thinking part 1 "}}`),
+	} {
+		r.d.Feed([]byte(l), true)
+	}
+	r.take()
+	if r.d.State() != agent.Running {
+		t.Fatalf("state %s", r.d.State())
+	}
+	send(t, r.d, "in-2", "steer after restart")
+	r.next("session/prompt")
+	r.take()
+
+	// Earlier daemon's prompt answers end_turn WITH usage as agy 1.5.17 takes in-2.
+	r.feed(`{"jsonrpc":"2.0","result":{"stopReason":"end_turn","usage":{"inputTokens":100,"outputTokens":20}},"id":"old-1"}`)
+	evs := r.take()
+	if r.d.State() != agent.Running {
+		t.Fatalf("earlier prompt's answer ended the turn while in-2 was outstanding: state=%s", r.d.State())
+	}
+	if te := find[agent.TurnEnd](evs); len(te) != 0 {
+		t.Fatalf("unexpected premature TurnEnd: %+v", te)
+	}
+	if rs := records(evs); len(rs) != 0 {
+		t.Fatalf("thought split prematurely: %+v", rs)
+	}
+	if u := find[agent.TurnUsage](evs); len(u) != 1 || u[0].Tokens.Input != 100 {
+		t.Fatalf("TurnUsage %+v", u)
+	}
+
+	// The thought finishes, then in-2 is recorded, then the reply arrives and in-2 finishes.
+	r.feed(
+		upd(`{"sessionUpdate":"agent_thought_chunk","content":{"type":"text","text":"part 2"}}`),
+		upd(`{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"got it"}}`),
+		`{"jsonrpc":"2.0","result":{"stopReason":"end_turn","usage":{"inputTokens":50,"outputTokens":10}},"id":"in-2"}`,
+	)
+	evs = r.take()
+	if r.d.State() != agent.Idle {
+		t.Fatalf("state %s, want idle", r.d.State())
+	}
+	if te := find[agent.TurnEnd](evs); len(te) != 1 || te[0].Reply != "got it" {
+		t.Fatalf("TurnEnd %+v", te)
+	}
+	var kinds []string
+	for _, e := range records(evs) {
+		kinds = append(kinds, e.Kind+":"+e.Text)
+	}
+	if want := []string{"thinking:thinking part 1 part 2", "user:steer after restart", "assistant:got it"}; !slices.Equal(kinds, want) {
+		t.Fatalf("records %q, want %q", kinds, want)
+	}
+}
+
+// When two prompts were sent by an earlier daemon before a restart, ReplayInput restores both
+// ids into outstanding so the first prompt's end_turn (even with usage, as in agy 1.5.17) does
+// not end the turn before the second finishes.
+func TestTakenUpReplayInputTwoPrompts(t *testing.T) {
+	r := newRig(t)
+	r.d.Attach(r.write, 3)
+	r.d.Feed([]byte(`{"jsonrpc":"2.0","result":`+openedJSON+`,"id":"ir-aa-2"}`), true)
+	r.d.ReplayInput([]byte(`{"jsonrpc":"2.0","id":"old-1","method":"session/prompt","params":{"sessionId":"` + sid + `","prompt":[{"type":"text","text":"one"}]}}`))
+	r.d.Feed([]byte(upd(`{"sessionUpdate":"agent_thought_chunk","content":{"type":"text","text":"working"}}`)), true)
+	r.d.ReplayInput([]byte(`{"jsonrpc":"2.0","id":"old-2","method":"session/prompt","params":{"sessionId":"` + sid + `","prompt":[{"type":"text","text":"two"}]}}`))
+	r.take()
+
+	// After restart: old-1 returns end_turn WITH usage; old-2 is still outstanding.
+	r.feed(`{"jsonrpc":"2.0","result":{"stopReason":"end_turn","usage":{"inputTokens":100,"outputTokens":10}},"id":"old-1"}`)
+	evs := r.take()
+	if r.d.State() != agent.Running {
+		t.Fatalf("old-1 ended the turn while old-2 was still outstanding: state=%s", r.d.State())
+	}
+	if te := find[agent.TurnEnd](evs); len(te) != 0 {
+		t.Fatalf("unexpected TurnEnd: %+v", te)
+	}
+
+	r.feed(
+		upd(`{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"done"}}`),
+		`{"jsonrpc":"2.0","result":{"stopReason":"end_turn","usage":{"inputTokens":20,"outputTokens":5}},"id":"old-2"}`,
+	)
+	evs = r.take()
+	if r.d.State() != agent.Idle {
+		t.Fatalf("state %s, want idle", r.d.State())
+	}
+	if te := find[agent.TurnEnd](evs); len(te) != 1 || te[0].Reply != "done" {
+		t.Fatalf("TurnEnd %+v", te)
+	}
+}
+
 func TestSignedOut(t *testing.T) {
 	r := newRig(t)
 	prog := filepath.Join(t.TempDir(), "agy")
@@ -783,6 +877,42 @@ func TestNoEchoAnsweredAtOnce(t *testing.T) {
 	}
 }
 
+// A restart replays old calls, then takes live reads from the same process.
+// Old paths may already refer to other files. Only snapshot live results.
+func TestTakenUpReadImage(t *testing.T) {
+	r := newRig(t)
+	r.d.Attach(r.write, 3)
+	path := filepath.Join(t.TempDir(), "screen.png")
+	data := []byte("\x89PNG\r\n\x1a\nscreen")
+	if err := os.WriteFile(path, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	start := upd(fmt.Sprintf(`{"sessionUpdate":"tool_call","toolCallId":"p","name":"read_file","kind":"read","rawInput":{"Path":%q}}`, path))
+	done := upd(`{"sessionUpdate":"tool_call_update","toolCallId":"p","status":"completed"}`)
+	for _, replay := range []bool{true, false} {
+		r.d.Feed([]byte(start), true)
+		r.d.Feed([]byte(done), replay)
+		got := records(r.take())
+		if len(got) != 2 || got[1].Kind != "result" {
+			t.Fatalf("read records: %+v", got)
+		}
+		if replay {
+			if len(got[1].Content) != 0 {
+				t.Fatal("history picked up today's file")
+			}
+			continue
+		}
+		raw, err := json.Marshal(got[1])
+		if err != nil {
+			t.Fatal(err)
+		}
+		b := transcript.Own(0, raw, -1, nil)
+		if len(b) != 1 || len(b[0].Images) != 1 || b[0].Images[0].Data != base64.StdEncoding.EncodeToString(data) {
+			t.Fatalf("missing picture after takeover: %+v", b)
+		}
+	}
+}
+
 // A picture agy read: its ACP says the path only, so the file is read where agy runs and kept
 // with the result, as pictures does for the page (otae, 2026-11-23); not a text file, a
 // failed read, nor one too big.
@@ -791,10 +921,10 @@ func TestPictureOfRead(t *testing.T) {
 	png := filepath.Join(dir, "a.PNG")
 	os.WriteFile(png, []byte("\x89PNG\r\n\x1a\nfake"), 0o600)
 	os.WriteFile(filepath.Join(dir, "a.txt"), []byte("hi"), 0o600)
-	d := &Driver{readFile: os.ReadFile}
 	read := func(status, kind, path string) json.RawMessage {
 		u := &update{Status: status, ToolKind: kind, RawInput: json.RawMessage(`{"Path":"` + path + `"}`)}
-		return d.pictureOf(u)
+		_, pic := readResult(u, tool{}, "")
+		return pic
 	}
 	got := read("completed", "read", png)
 	var blocks []map[string]string
@@ -811,7 +941,7 @@ func TestPictureOfRead(t *testing.T) {
 	u.Locations = append(u.Locations, struct {
 		Path string `json:"path"`
 	}{png})
-	if d.pictureOf(u) == nil {
+	if _, pic := readResult(u, tool{}, ""); pic == nil {
 		t.Errorf("by its location: none")
 	}
 }
@@ -822,14 +952,13 @@ func TestReadTextOf(t *testing.T) {
 	os.WriteFile(src, []byte("package main\n\nfunc main() {\n\tprintln(\"hi\")\n}\n"), 0o600)
 	bin := filepath.Join(dir, "bin.dat")
 	os.WriteFile(bin, []byte{0x00, 0x01, 0x02}, 0o600)
-	d := &Driver{readFile: os.ReadFile}
 
 	// Sliced read with StartLine/EndLine (as agy read_file passes).
 	u := &update{Status: "completed", ToolKind: "read", RawInput: json.RawMessage(`{"Path":"` + src + `","StartLine":3,"EndLine":4}`)}
-	got := d.readTextOf(u, tool{name: "read"})
+	got, _ := readResult(u, tool{name: "read"}, "")
 	want := "3: func main() {\n4: \tprintln(\"hi\")"
 	if got != want {
-		t.Fatalf("readTextOf slice = %q, want %q", got, want)
+		t.Fatalf("read slice = %q, want %q", got, want)
 	}
 
 	// Whole read using location fallback when RawInput omits Path.
@@ -837,15 +966,15 @@ func TestReadTextOf(t *testing.T) {
 	u2.Locations = append(u2.Locations, struct {
 		Path string `json:"path"`
 	}{src})
-	if full := d.readTextOf(u2, tool{name: "read"}); !strings.HasPrefix(full, "1: package main\n") || !strings.HasSuffix(full, "5: }") {
-		t.Fatalf("readTextOf full = %q", full)
+	if full, _ := readResult(u2, tool{name: "read"}, ""); !strings.HasPrefix(full, "1: package main\n") || !strings.HasSuffix(full, "5: }") {
+		t.Fatalf("full read = %q", full)
 	}
 
 	// Binary or failed read returns empty.
-	if b := d.readTextOf(&update{Status: "completed", ToolKind: "read", RawInput: json.RawMessage(`{"Path":"` + bin + `"}`)}, tool{name: "read"}); b != "" {
+	if b, _ := readResult(&update{Status: "completed", ToolKind: "read", RawInput: json.RawMessage(`{"Path":"` + bin + `"}`)}, tool{name: "read"}, ""); b != "" {
 		t.Fatalf("binary file should return empty, got %q", b)
 	}
-	if f := d.readTextOf(&update{Status: "failed", ToolKind: "read", RawInput: json.RawMessage(`{"Path":"` + src + `"}`)}, tool{name: "read"}); f != "" {
+	if f, _ := readResult(&update{Status: "failed", ToolKind: "read", RawInput: json.RawMessage(`{"Path":"` + src + `"}`)}, tool{name: "read"}, ""); f != "" {
 		t.Fatalf("failed read should return empty, got %q", f)
 	}
 }
@@ -956,5 +1085,76 @@ func TestCompact(t *testing.T) {
 	}
 	if st := find[agent.StateChange](evs); len(st) == 0 || st[0].State != agent.Compacting {
 		t.Errorf("StateChange %+v", st)
+	}
+}
+
+// Auto-compaction in agy emits no dedicated ACP event; a sharp live drop from a high usage_update
+// baseline records and emits Compacted, while a model switch resets the baseline so it does not.
+func TestAutoCompact(t *testing.T) {
+	r := newRig(t)
+	r.open("")
+	r.feed(upd(`{"sessionUpdate":"usage_update","used":120000,"size":1048576}`))
+	r.take()
+	// Minor drop does not trigger.
+	r.feed(upd(`{"sessionUpdate":"usage_update","used":90000,"size":1048576}`))
+	if c := find[agent.Compacted](r.take()); len(c) != 0 {
+		t.Fatalf("minor drop triggered compaction: %+v", c)
+	}
+	// >=40% drop from >=50k triggers Compacted.
+	r.feed(upd(`{"sessionUpdate":"usage_update","used":30000,"size":1048576}`))
+	evs := r.take()
+	if c := find[agent.Compacted](evs); len(c) != 1 || c[0].Before != 90000 || c[0].After != 30000 {
+		t.Fatalf("auto-compaction = %+v, want before=90000 after=30000", c)
+	}
+	// Model switch clears the baseline so a lower usage_update afterwards is not mistaken for compaction.
+	r.feed(upd(`{"sessionUpdate":"usage_update","used":150000,"size":1048576}`))
+	r.take()
+	r.feed(upd(`{"sessionUpdate":"config_option_update","configOptions":[{"id":"model","currentValue":"other-model","options":[{"value":"other-model","name":"Other"}]}]}`))
+	r.feed(upd(`{"sessionUpdate":"usage_update","used":20000,"size":1048576}`))
+	if c := find[agent.Compacted](r.take()); len(c) != 0 {
+		t.Fatalf("model switch falsely triggered compaction: %+v", c)
+	}
+}
+
+// When a second prompt is queued while the first is still running, current agy finishes the first
+// prompt with its own per-prompt usage before running the second. Both prompts' usage must be
+// emitted rather than dropping the earlier prompt's usage when outstanding is still non-empty.
+func TestQueuedPromptUsage(t *testing.T) {
+	r := newRig(t)
+	r.open("")
+	r.take()
+
+	send(t, r.d, "in-1", "first")
+	r.next("session/prompt")
+	send(t, r.d, "in-2", "second")
+	r.next("session/prompt")
+	r.take()
+
+	r.feed(
+		upd(`{"sessionUpdate":"usage_update","used":1200,"size":1048576}`),
+		upd(`{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"part1"}}`),
+		`{"jsonrpc":"2.0","result":{"stopReason":"end_turn","usage":{"inputTokens":100,"outputTokens":20,"cachedReadTokens":500}},"id":"in-1"}`,
+	)
+	evs := r.take()
+	if r.d.State() != agent.Running || len(find[agent.TurnEnd](evs)) != 0 {
+		t.Fatalf("after in-1 with in-2 queued: state=%v turnEnds=%v", r.d.State(), find[agent.TurnEnd](evs))
+	}
+	u1 := find[agent.TurnUsage](evs)
+	if len(u1) != 1 || u1[0].Tokens != (agent.Tokens{Input: 100, Output: 20, CacheRead: 500}) || u1[0].Context != 1200 {
+		t.Fatalf("first TurnUsage = %+v", u1)
+	}
+
+	r.feed(
+		upd(`{"sessionUpdate":"usage_update","used":1500,"size":1048576}`),
+		upd(`{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"part2"}}`),
+		`{"jsonrpc":"2.0","result":{"stopReason":"end_turn","usage":{"inputTokens":30,"outputTokens":10,"cachedReadTokens":200}},"id":"in-2"}`,
+	)
+	evs = r.take()
+	if r.d.State() != agent.Idle || len(find[agent.TurnEnd](evs)) != 1 {
+		t.Fatalf("after in-2: state=%v turnEnds=%v", r.d.State(), find[agent.TurnEnd](evs))
+	}
+	u2 := find[agent.TurnUsage](evs)
+	if len(u2) != 1 || u2[0].Tokens != (agent.Tokens{Input: 30, Output: 10, CacheRead: 200}) || u2[0].Context != 1500 {
+		t.Fatalf("second TurnUsage = %+v", u2)
 	}
 }

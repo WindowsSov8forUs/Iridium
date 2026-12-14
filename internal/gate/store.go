@@ -30,9 +30,6 @@ type Endpoint struct {
 	Owner string `json:"owner,omitempty"`
 	// OwnerManual keeps an explicit assignment or clear across desktop logins and reconnects.
 	OwnerManual bool `json:"ownerManual,omitempty"`
-	// Users: a computer's, the logins of this node (IDs) it is shared with besides its owner; none
-	// again as its owner changes, a login removed leaves them.
-	Users []string `json:"users,omitempty"`
 	// Aliases: an app's names before it was renamed, oldest first (docs/node.md "名字"): each still
 	// finds it, till another app takes it.
 	Aliases []string `json:"aliases,omitempty"`

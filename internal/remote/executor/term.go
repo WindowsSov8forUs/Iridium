@@ -36,16 +36,16 @@ type terminal struct {
 	started time.Time
 	p       *pty.PTY
 	done    chan struct{} // its program ended
-	stop    sync.Once
+	closing bool          // explicit close: no reconnect window
 
 	// mu is held while its output is pushed, so that what a connection hears is in order: all
 	// that was kept, then what comes.
-	mu    sync.Mutex
-	c     *wire.Conn
-	buf   []byte
-	base  int64
-	exit  *wire.TermExit
-	endAt time.Time
+	mu     sync.Mutex
+	c      *wire.Conn
+	buf    []byte
+	base   int64
+	exit   *wire.TermExit
+	expiry *time.Timer
 }
 
 func (e *Executor) termCall(method string, params json.RawMessage) (any, error) {
@@ -89,7 +89,7 @@ func (e *Executor) termCall(method string, params json.RawMessage) (any, error) 
 			t.mu.Unlock()
 		}
 	case "term.close":
-		t.end()
+		e.endTerm(t)
 	case "term.attach":
 		t.attach(c, p.From)
 	default:
@@ -142,12 +142,12 @@ func (e *Executor) termOpen(c *wire.Conn, p wire.TermOpen) (any, error) {
 	e.mu.Lock()
 	e.terms[p.Term] = t
 	e.mu.Unlock()
-	go t.run()
+	go e.runTerm(t)
 	e.o.Logf("executor: opened a terminal (%s)", p.Term)
 	return struct{}{}, nil
 }
 
-func (t *terminal) run() {
+func (e *Executor) runTerm(t *terminal) {
 	read := make(chan struct{})
 	go func() {
 		defer close(read)
@@ -173,12 +173,38 @@ func (t *terminal) run() {
 	case <-read:
 	case <-time.After(time.Second):
 	}
-	x := term.ExitOf(ps, err)
+	e.finishTerm(t, term.ExitOf(ps, err))
+}
+
+// finishTerm follows the final output, including bytes drained after Wait.
+// Only an agent's natural exit needs a window for a disconnected reader.
+func (e *Executor) finishTerm(t *terminal, x term.Exit) {
 	t.mu.Lock()
-	t.exit, t.endAt = &wire.TermExit{Term: t.open.Term, Code: x.Code, Signal: x.Signal, Error: x.Error}, time.Now()
+	t.exit = &wire.TermExit{Term: t.open.Term, Code: x.Code, Signal: x.Signal, Error: x.Error}
 	if t.c != nil {
 		_ = t.c.Notify(context.Background(), "term.exit", t.exit)
 	}
+	keep := t.open.Agent && !t.closing
+	if keep {
+		t.expiry = time.AfterFunc(term.Keep, func() { e.forgetTerm(t) })
+	}
+	t.mu.Unlock()
+	if !keep {
+		e.forgetTerm(t)
+	}
+}
+
+func (e *Executor) forgetTerm(t *terminal) {
+	e.mu.Lock()
+	if e.terms[t.open.Term] == t {
+		delete(e.terms, t.open.Term)
+	}
+	e.mu.Unlock()
+	t.mu.Lock()
+	if t.expiry != nil {
+		t.expiry.Stop()
+	}
+	t.buf, t.c = nil, nil
 	t.mu.Unlock()
 }
 
@@ -186,6 +212,9 @@ func (t *terminal) run() {
 func (t *terminal) wrote(p []byte) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	if t.exit != nil {
+		return
+	}
 	at := t.base + int64(len(t.buf))
 	t.buf = append(t.buf, p...)
 	if over := len(t.buf) - termKeep; over > 0 {
@@ -224,18 +253,28 @@ func (t *terminal) attach(c *wire.Conn, from int64) {
 	}
 }
 
-// end ends the terminal's program: a hangup, then for good.
-func (t *terminal) end() {
-	t.stop.Do(func() {
-		t.p.Hangup()
-		go func() {
-			select {
-			case <-t.done:
-			case <-time.After(termGrace):
-				t.p.Kill()
-			}
-		}()
-	})
+// endTerm hangs up a running program or releases its retained screen.
+func (e *Executor) endTerm(t *terminal) {
+	t.mu.Lock()
+	if t.closing {
+		t.mu.Unlock()
+		return
+	}
+	t.closing = true
+	ended := t.exit != nil
+	t.mu.Unlock()
+	if ended {
+		e.forgetTerm(t)
+		return
+	}
+	t.p.Hangup()
+	go func() {
+		select {
+		case <-t.done:
+		case <-time.After(termGrace):
+			t.p.Kill()
+		}
+	}()
 }
 
 func (t *terminal) state() wire.TermState {
@@ -244,21 +283,8 @@ func (t *terminal) state() wire.TermState {
 	return wire.TermState{TermOpen: t.open, Started: t.started.UnixMilli(), Base: t.base, End: t.base + int64(len(t.buf)), Exit: t.exit}
 }
 
-// termList is the terminals there are; those that ended ten minutes ago are forgotten.
 func (e *Executor) termList() wire.TermList {
-	e.mu.Lock()
-	ts := make([]*terminal, 0, len(e.terms))
-	for id, t := range e.terms {
-		t.mu.Lock()
-		old := t.exit != nil && time.Since(t.endAt) > term.Keep
-		t.mu.Unlock()
-		if old {
-			delete(e.terms, id)
-			continue
-		}
-		ts = append(ts, t)
-	}
-	e.mu.Unlock()
+	ts := e.allTerms()
 	out := wire.TermList{Terms: make([]wire.TermState, 0, len(ts))}
 	for _, t := range ts {
 		out.Terms = append(out.Terms, t.state())
@@ -291,6 +317,6 @@ func (e *Executor) allTerms() []*terminal {
 // endTerms ends every terminal: the executor closes, or its owner turned command lines off.
 func (e *Executor) endTerms() {
 	for _, t := range e.allTerms() {
-		t.end()
+		e.endTerm(t)
 	}
 }

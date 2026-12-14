@@ -15,6 +15,7 @@ import (
 	"github.com/kumoSleeping/iridium/internal/access"
 	"github.com/kumoSleeping/iridium/internal/api"
 	"github.com/kumoSleeping/iridium/internal/gate"
+	"github.com/kumoSleeping/iridium/internal/store"
 	"github.com/kumoSleeping/iridium/internal/webapp"
 )
 
@@ -120,11 +121,10 @@ func (s *Server) newPerson(names ...string) (gate.EndpointInfo, error) {
 		if err != nil {
 			return info, err
 		}
-		if s.guestLogin(info.ID) { // a login made here is a guest till said otherwise
-			if _, err := s.setGuest(info.ID, false, nil, nil, false); err != nil {
-				return info, err
-			}
+		if err := s.setHostAccess(info.ID, store.Access{Admin: true, Bash: true}); err != nil {
+			return info, err
 		}
+		_ = s.st.SetWelcomePending(info.ID)
 		return info, nil
 	}
 }

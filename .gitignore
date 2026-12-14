@@ -13,3 +13,4 @@ node_modules/
 # The fake dsh package the dsh driver tests read.
 !internal/agent/dsh/testdata/pkg/node_modules/
 .dsh-remote-iridium/
+__pycache__/

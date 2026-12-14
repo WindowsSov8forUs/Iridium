@@ -59,6 +59,13 @@ function read(id: string): Omit<Who, "id"> {
 /** id is an agent's, of any node. */
 export const isAgent = (id: string) => read(id).kind === "agent";
 
+/** Default avatar pattern seed for a person ("<node>/<login>", local or linked node);
+ *  undefined for bots, apps, agents, scripts, system, or unqualified placeholders. */
+export function personPattern(x: Placed): string | undefined {
+  const w = who(x);
+  return w.kind === "person" && w.app && w.login ? w.id : undefined;
+}
+
 /** The session of this Iridium's that x names: an agent's of this node (one a node runs for this
  *  one too: its ID is this one's); none for anyone else, an agent of another node's among them
  *  ("<node>/agent:<session>": its session is there, no route here takes it by its session). */

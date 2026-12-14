@@ -48,7 +48,7 @@ beforeEach(() => {
   vi.spyOn(api, "apps").mockResolvedValue({ apps: [BEE_APP], logins: [], invites: [] });
   vi.spyOn(api, "workspaces").mockResolvedValue([]);
   vi.spyOn(api, "settings").mockResolvedValue({} as never);
-  queryClient.setQueryData(["me"], { id: "me", app: "home", login: "me", local: true });
+  queryClient.setQueryData(["me"], { id: "me", app: "home", login: "me", local: true, admin: true, bash: true });
   queryClient.setQueryData(["apps"], { apps: [BEE_APP], logins: [], invites: [] });
   queryClient.setQueryData(nodeRowsQ.queryKey, BEE);
   setCarried("list", [ACCESS, OTHER]);

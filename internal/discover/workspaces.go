@@ -301,8 +301,16 @@ func (x *Index) Workspaces() ([]api.Workspace, error) {
 		x.o.Logf("discover: gone folders: %v", err)
 	}
 	out := make([]api.Workspace, 0, len(ws))
+	faces, err := x.o.Store.Faces()
+	if err != nil {
+		return nil, err
+	}
 	for _, w := range ws {
-		out = append(out, x.workspace(w, gone))
+		g := x.workspace(w, gone)
+		if v := faces.Versions[store.GuildAvatarKey(w.ID)]; v != "" {
+			g.Avatar = fmt.Sprintf("/v1/internal/guilds/%d/avatar?v=%s", w.ID, v)
+		}
+		out = append(out, g)
 	}
 	// In the order they were dragged to; those never dragged after them, as made.
 	rank := func(w api.Workspace) int {
@@ -341,7 +349,10 @@ func (x *Index) connected(id string) bool {
 // workspace is group w as the API gives it: at another computer, that computer, its name and
 // whether it is connected; its folder gone by gone (Store.GoneFolders; nil none).
 func (x *Index) workspace(w store.Workspace, gone map[store.GoneFolder]int64) api.Workspace {
-	out := api.Workspace{ID: w.ID, Name: w.Name, Path: w.Path, Only: x.onlyOwn(w), Scratch: x.scratch(w.Path), Gone: x.goneGroup(gone, w.Path)}
+	if w.Path == "" {
+		return api.Workspace{ID: w.ID, Name: w.Name, Color: api.Color(w.Color)}
+	}
+	out := api.Workspace{ID: w.ID, Name: w.Name, Path: w.Path, Color: api.Color(w.Color), Only: x.onlyOwn(w), Scratch: x.scratch(w.Path), Gone: x.goneGroup(gone, w.Path)}
 	if p := place.FromKey(w.Path); p.App != "" {
 		out.Computer, out.ComputerName, out.Folder = p.App, x.computerName(p.App), p.Path
 		// Its computer not connected (none known without executors): 已断开.
@@ -377,24 +388,46 @@ func groupKey(id int64) string { return "w" + strconv.FormatInt(id, 10) }
 // "<computer>:<path with />" at a computer (place.Key; the one way a group is made there); name ""
 // is the folder's name. It takes no session already grouped. A folder whose group was removed is
 // grouped again from now on.
-func (x *Index) CreateWorkspace(path, name string) (api.Workspace, error) {
+func (x *Index) CreateWorkspace(path, name string, color ...api.Color) (api.Workspace, error) {
+	var c api.Color
+	if len(color) > 0 {
+		c = color[0]
+		if !validColor(c) {
+			return api.Workspace{}, ErrColor
+		}
+	}
 	at := place.FromKey(path)
-	if at.App == "" {
+	if at.App == "" && path != "" {
 		path = filepath.Clean(path)
 		at.Path = path
 	}
 	if name = oneLine(name); name == "" {
+		if path == "" {
+			return api.Workspace{}, errors.New("a group needs a name")
+		}
 		name = folderName(at.Path)
 	}
 	id, err := x.o.Store.CreateWorkspace(name, path)
 	if err != nil {
 		return api.Workspace{}, err
 	}
-	if err := x.o.Store.Regrouped(path); err != nil {
-		return api.Workspace{}, err
+	if c != "" {
+		if err := x.o.Store.SetWorkspaceColor(id, string(c)); err != nil {
+			return api.Workspace{}, err
+		}
+		if path != "" && filepath.IsAbs(path) {
+			if err := x.o.Store.SetFolderColor(path, string(c)); err != nil {
+				return api.Workspace{}, err
+			}
+		}
+	}
+	if path != "" {
+		if err := x.o.Store.Regrouped(path); err != nil {
+			return api.Workspace{}, err
+		}
 	}
 	x.Changed()
-	return x.workspace(store.Workspace{ID: id, Name: name, Path: path}, nil), nil
+	return x.workspace(store.Workspace{ID: id, Name: name, Path: path, Color: string(c)}, nil), nil
 }
 
 // folderName is the last name of folder p ('/' or '\'-separated); p itself at a root.
@@ -409,12 +442,42 @@ func folderName(p string) string {
 	return t
 }
 
-func (x *Index) RenameWorkspace(id int64, name string) error {
-	if name = oneLine(name); name == "" {
-		return errors.New("a workspace needs a name")
+func (x *Index) UpdateWorkspace(id int64, name, path *string) error {
+	if name != nil {
+		n := oneLine(*name)
+		if n == "" {
+			return errors.New("a group needs a name")
+		}
+		name = &n
 	}
-	if err := x.o.Store.RenameWorkspace(id, name); err != nil {
+	if err := x.o.Store.UpdateWorkspace(id, name, path); err != nil {
 		return err
+	}
+	if path != nil && *path != "" {
+		if err := x.o.Store.Regrouped(*path); err != nil {
+			return err
+		}
+	}
+	x.Changed()
+	return nil
+}
+
+// SetWorkspaceColor tags group id with colour c ("" clears it) and syncs its local folder mark if bound.
+func (x *Index) SetWorkspaceColor(id int64, c api.Color) error {
+	if !validColor(c) {
+		return ErrColor
+	}
+	w, err := x.o.Store.Workspace(id)
+	if err != nil {
+		return err
+	}
+	if err := x.o.Store.SetWorkspaceColor(id, string(c)); err != nil {
+		return err
+	}
+	if w.Path != "" && filepath.IsAbs(w.Path) {
+		if err := x.o.Store.SetFolderColor(filepath.Clean(w.Path), string(c)); err != nil {
+			return err
+		}
 	}
 	x.Changed()
 	return nil
@@ -577,7 +640,11 @@ func (x *Index) MarkFolder(path string, p api.FolderPatch) error {
 		}
 	}
 	if p.Color != nil {
-		if err := st.SetFolderColor(filepath.Clean(path), string(*p.Color)); err != nil {
+		clean := filepath.Clean(path)
+		if err := st.SetFolderColor(clean, string(*p.Color)); err != nil {
+			return err
+		}
+		if err := st.SetWorkspaceColorByPath(clean, string(*p.Color)); err != nil {
 			return err
 		}
 	}

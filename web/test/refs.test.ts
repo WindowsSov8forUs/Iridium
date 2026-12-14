@@ -54,4 +54,15 @@ describe("fenced the one way", () => {
     expect(prSpans(nested).map((s) => s.from >= tail)).toEqual([true]);
     expect(nickSpans(nested, ["Rin"]).map((s) => s.from >= tail)).toEqual([true]);
   });
+
+  test("double backticks wrapping a single backtick do not leak inside or swallow following refs, nicks, or PRs", () => {
+    const line = "``#3 `b`` #1 @Rin a/b#2";
+    expect(refSpans(line, 9).map((s) => s.seq)).toEqual([1]);
+    expect(nickSpans(line, ["Rin"]).map((s) => s.nick)).toEqual(["Rin"]);
+    expect(prSpans(line).map((s) => `${s.owner}/${s.repo}#${s.n}`)).toEqual(["a/b#2"]);
+  });
+
+  test("joined hyphen and dot ranges between message numbers work consistently", () => {
+    expect(seqs("#1471-#1502 and #10..#20", 2000)).toEqual([1471, 1502, 10, 20]);
+  });
 });

@@ -1,6 +1,7 @@
 package server
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"slices"
@@ -210,6 +211,15 @@ func TestLinkRemoteGuildEvents(t *testing.T) {
 	if i := slices.IndexFunc(known, func(x satori.Guild) bool { return x.ID == gHere }); i < 0 || known[i].Name != "g2" {
 		t.Fatalf("known at B: %+v", known)
 	}
+	_, _, image := attachedFiles(t, a.work)
+	a.want(200, "web", "PUT", fmt.Sprint("/v1/internal/guilds/", g, "/avatar"), map[string]string{"avatar": base64.StdEncoding.EncodeToString(image)}, nil)
+	face := await("guild avatar", func(e satori.Event) bool {
+		return e.Type == "guild-updated" && e.Guild != nil && e.Guild.ID == gHere && e.Guild.Avatar != ""
+	}).Guild
+	if face.Data == nil || face.Avatar != face.Data.Avatar || !strings.HasPrefix(face.Avatar, "/v1/internal/nodes/") {
+		t.Fatalf("remote guild avatar: %+v", face)
+	}
+	b.want(200, "web", "GET", face.Avatar, nil, nil)
 	// Its channel renamed: channel-updated, by its id at B.
 	a.wantSat(200, "web", "channel.update", map[string]any{"channel_id": made.ID, "data": map[string]any{"name": "hall"}}, nil)
 	await("channel-updated", func(e satori.Event) bool {

@@ -3,6 +3,7 @@ module github.com/kumoSleeping/iridium
 go 1.27.3
 
 require (
+	github.com/andybalholm/brotli v1.3.0
 	github.com/coder/websocket v1.8.15
 	github.com/egoist/mygo v0.10.0
 	github.com/fsnotify/fsnotify v1.10.1

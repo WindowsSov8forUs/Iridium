@@ -15,6 +15,7 @@ import (
 	"strings"
 
 	"github.com/kumoSleeping/iridium/internal/api"
+	"github.com/kumoSleeping/iridium/internal/place"
 )
 
 // A computer of the Iridium that called an agent's turn (B), for ir cp, ir ls and a file linked
@@ -38,7 +39,7 @@ func (x callerFiles) do(ctx context.Context, method, route, path string, q url.V
 	if q == nil {
 		q = url.Values{}
 	}
-	q.Set("path", x.name+":"+path)
+	q.Set("path", place.Join(x.name, path))
 	req, err := http.NewRequestWithContext(ctx, method, "http://ir/v1/internal/"+route+"?"+q.Encode(), body)
 	if err != nil {
 		return nil, err
@@ -69,7 +70,9 @@ func (x callerFiles) FolderList(ctx context.Context, path string) (api.DirListin
 	if err := json.Unmarshal(b, &l); err != nil {
 		return api.DirListing{}, err
 	}
-	l.Path = strings.TrimPrefix(l.Path, x.name+":")
+	if _, rest, ok := place.Split(l.Path); ok {
+		l.Path = rest
+	}
 	return l, nil
 }
 
@@ -160,4 +163,9 @@ func callerRefused(w http.ResponseWriter, err error) bool {
 	w.WriteHeader(a.code)
 	_, _ = w.Write(a.body)
 	return true
+}
+
+func (x callerFiles) FolderCommit(ctx context.Context, path, base string, data []byte) error {
+	_, err := x.do(ctx, http.MethodPut, "files/commit", path, url.Values{"base": {base}}, bytes.NewReader(data), int64(len(data)))
+	return err
 }

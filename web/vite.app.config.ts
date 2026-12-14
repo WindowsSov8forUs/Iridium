@@ -7,6 +7,7 @@ import { defineConfig } from "vite";
 
 export default defineConfig({
   plugins: [react(), tailwindcss()],
+  publicDir: false,
   build: {
     outDir: resolve(import.meta.dirname, "../internal/desktop/assets/ui"),
     emptyOutDir: true,

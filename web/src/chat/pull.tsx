@@ -86,7 +86,7 @@ function PullCard({ p, pull }: { p: Pull; pull?: GitHubPull }) {
   const now = useMinute();
   const Mark = pull ? (STATE[pull.state as keyof typeof STATE] ?? GitPullRequest) : GitPullRequest;
   return (
-    <div className="grid min-h-0 gap-1.5 overflow-y-auto overscroll-contain px-3 py-3 text-sm">
+    <div className="grid min-w-0 gap-1.5 px-3 py-3 text-sm">
       <div className="flex min-w-0 items-center gap-1.5 text-xs text-ink-3">
         <Mark size={13} className={cn("shrink-0", pull?.state === "merged" && "text-ink-2")} aria-hidden />
         {pull && <span>{t(`pull.state.${pull.state}` as "pull.state.open")}</span>}

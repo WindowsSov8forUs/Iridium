@@ -33,11 +33,37 @@ import (
 
 // The test binary is also the holder and, through a link named claude, a fake Claude.
 func TestMain(m *testing.M) {
+	if filepath.Base(os.Args[0]) == "claude" {
+		os.Exit(testagent.Claude(markReplyDone))
+	}
 	if code, ok := testagent.Main(); ok {
 		os.Exit(code)
 	}
 	poll, replyLag = 50*time.Millisecond, 500*time.Millisecond
 	os.Exit(m.Run())
+}
+
+// The CLI rig uses the real relay. Mark a numbered reply once the relay has
+// seen it, so --wait gets the answer before a reminder can start another turn.
+// Match the number alone because the list renders mentions as display names.
+func markReplyDone(ch, reply string) {
+	text, ok := strings.CutPrefix(reply, "ok: #")
+	number, _, numbered := strings.Cut(text, ": ")
+	if !ok || !numbered {
+		return
+	}
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(poll) {
+		r := ir("api", "message.list", "channel_id="+ch)
+		if strings.Contains(r.out, "\tok: #"+number+":") {
+			break
+		}
+		if r.code != 0 || time.Now().After(deadline) {
+			panic("reply not delivered: " + r.err)
+		}
+	}
+	if r := ir("api", "PATCH", "internal/channels/"+ch, "need="); r.code != 0 {
+		panic(r.err)
+	}
 }
 
 // ir api's arguments: a path or a Satori method, the method, the body, the query.
@@ -571,5 +597,5 @@ func atHost(p string) string { return atComputer("", p) }
 
 // atComputer is path p at computer name of the test's Iridium, written whole.
 func atComputer(name, p string) string {
-	return place.At(name, irjoin.MachineName()) + ":" + p
+	return place.Join(place.At(name, irjoin.MachineName()), p)
 }

@@ -46,7 +46,7 @@ func smallFaces() {
 		return
 	}
 	big := func(s string) bool { return len(s) > 64<<10 }
-	need := big(c.Me.Avatar)
+	need := false
 	for _, s := range c.Servers {
 		need = need || big(s.Avatar) || big(s.Face)
 	}
@@ -54,9 +54,6 @@ func smallFaces() {
 		return
 	}
 	_, _ = updateConfig(func(c *Config) {
-		if big(c.Me.Avatar) {
-			c.Me.Avatar = smallFace(c.Me.Avatar)
-		}
 		for i := range c.Servers {
 			if big(c.Servers[i].Avatar) {
 				c.Servers[i].Avatar = smallFace(c.Servers[i].Avatar)

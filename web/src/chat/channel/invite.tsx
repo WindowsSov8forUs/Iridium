@@ -12,21 +12,22 @@ import { Tall } from "../../create";
 import { Menu } from "@base-ui/react/menu";
 import { useQueryClient } from "@tanstack/react-query";
 import { useQuery } from "../../api/query";
-import { LoaderCircle, Mail, Plus } from "lucide-react";
-import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { Folder, LoaderCircle, Mail, Plus } from "lucide-react";
+import { useContext, useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { api } from "../../api/client";
 import type { Agent, AgentChoices, App, ChannelMembers, Login, NewMember, Role, Trigger } from "../../api/types.gen";
-import { agentsAt, useMachines } from "../../data";
+import { agentsAt, useApps, useHostAccess, useMachines } from "../../data";
+import { FileBrowserHandle } from "../../filebrowser-trigger";
 import { t, useLang } from "../../i18n";
 import { MachineFace, type Machine } from "../../machines";
 import { picked, RoleFace, RoleLine, roleStart, useRoles, type RoleAs, type RoleNow } from "../../roles";
 import { useList, useSession } from "../../store";
 import { errText, toast } from "../../toast";
-import { AGENTS, agentName, Avatar, cn, Logo, MenuPortal, useLongPress, MENU_ITEM } from "../../ui";
+import { AGENTS, agentName, Avatar, cn, Logo, MenuPortal, tilde, useLongPress, MENU_ITEM } from "../../ui";
 import { joining } from "./joining";
-import { addingAt } from "./adding";
+import { addingAt, pressAdd, setInviteDir, setReopenTab, takeReopenTab, useInviteDir } from "./adding";
 import { nodeArg } from "../../places";
-import { farNode, isFar } from "../../node";
+import { farNode, isFar, nodeIn } from "../../node";
 import { isAgent } from "../../who";
 import { isSeat } from "./setup";
 import { useMembers } from "./gate";
@@ -112,18 +113,22 @@ export function useAdd(id: string, wake?: Wake, done?: () => void) {
     done?.();
     return p;
   };
-  /** who: the name said while it joins (a role's; a kind's own by default). */
-  const add = (agent: Agent, model: string, effort: string, preset = "", as?: RoleAs, m?: Machine, attach = "", who?: string) =>
-    put(who ?? agentName(agent), as ? `role:${as.role}` : m ? `${m.id}/${agent}` : agent, { ...(as ?? { agent, ...(model ? { model } : {}), ...(effort ? { effort } : {}), ...(preset ? { preset } : {}) }), ...(attach ? { attach } : {}) }, () => !as && notePicked(qc, agent, model, effort));
+  /** who: the name said while it joins (a role's; a kind's own by default). cwd: optional place override. */
+  const add = (agent: Agent, model: string, effort: string, preset = "", as?: RoleAs, m?: Machine, attach = "", who?: string, cwd?: string) =>
+    put(who ?? agentName(agent), as ? `role:${as.role}` : m ? `${m.id}/${agent}` : agent, { ...(as ?? { agent, ...(model ? { model } : {}), ...(effort ? { effort } : {}), ...(preset ? { preset } : {}) }), ...(attach ? { attach } : {}), ...(cwd ? { cwd } : {}) }, () => !as && notePicked(qc, agent, model, effort));
   /** An agent another Iridium runs (docs/link.md "无转发"): login, what app shares here, with the
    *  model and effort picked of that Iridium's (Kind); its name its own to choose, as a local
    *  one's (docs/channels.md "称呼"); who: the name said while it joins (add's). as: as a role of
    *  that Iridium's, of that kind (what roleStart gives; busy is then "far:<app>/role:<id>"). */
-  // A channel made at a node's folder (addingAt): its agents from there go in that folder.
-  const addFar = (app: string, login: string, who: string, model = "", effort = "", preset = "", attach = "", as?: RoleAs) => {
+  // A channel made at a node's folder (addingAt): its agents from there go in that folder unless overridden.
+  const addFar = (app: string, login: string, who: string, model = "", effort = "", preset = "", attach = "", as?: RoleAs, cwd?: string) => {
     const at = addingAt(id);
+    const place = cwd ?? (at?.node === app ? nodeArg(app, at.cwd) : undefined);
     const pick = as ?? { ...(model ? { model } : {}), ...(effort ? { effort } : {}), ...(preset ? { preset } : {}) };
-    return put(who, as ? `far:${app}/role:${as.role}` : `far:${app}/${login}`, { node: app, agent: login as Agent, ...(at?.node === app ? { cwd: nodeArg(app, at.cwd) } : {}), ...pick, ...(attach ? { attach } : {}) }, () => void qc.invalidateQueries({ queryKey: ["apps"] }));
+    return put(who, as ? `far:${app}/role:${as.role}` : `far:${app}/${login}`, { node: app, agent: login as Agent, ...(place ? { cwd: place } : {}), ...pick, ...(attach ? { attach } : {}) }, () => {
+      void qc.invalidateQueries({ queryKey: ["apps"] });
+      void qc.invalidateQueries({ queryKey: ["roles"] });
+    });
   };
   return { busy, add, addFar };
 }
@@ -143,8 +148,10 @@ export function AddAgents({ id, wake, setWake, done, tabs = [] }: { id: string; 
   const own = (useSession(id) ?? row)?.computer ?? "";
   const machines = useMachines(true);
   const qc = useQueryClient();
-  // A channel made at a node's folder opens on that node's tab (addingAt).
-  const [picked, setPicked] = useState(() => addingAt(id)?.node ?? "");
+  // A channel made at a node's folder opens on that node's tab (addingAt), or the tab reopened
+  // right after picking a directory in the file browser.
+  const [picked, setPicked] = useState(() => takeReopenTab(id) ?? addingAt(id)?.node ?? "");
+  const localDir = useInviteDir(id, "");
   // The tab picked; one gone since (its link taken away), Iridium's own.
   const tab = tabs.find((x) => x.id === picked);
   const m = machines.find((x) => x.id === (tab ? "" : picked));
@@ -158,7 +165,9 @@ export function AddAgents({ id, wake, setWake, done, tabs = [] }: { id: string; 
   const kinds = AGENTS.filter((k) => has.includes(k));
   const roles = useRoles(farNode(id));
   const shown = roles;
-  const { busy, add } = useAdd(id, wake, done);
+  const { busy, add: rawAdd } = useAdd(id, wake, done);
+  const add: typeof rawAdd = (agent, model, effort, preset, as, m, attach, who, cwd) =>
+    rawAdd(agent, model, effort, preset, as, m, attach, who, cwd ?? localDir?.place);
   // The server holds the limit (agents an agent started don't count); its 409 says agent 已满.
   const off = busy !== null;
   // Iridium's key pointed at or pressed: one is about to be added, its kinds' models asked of its
@@ -202,6 +211,7 @@ export function AddAgents({ id, wake, setWake, done, tabs = [] }: { id: string; 
           </div>
         ) : (
           <div className="flex min-w-0 flex-col">
+            <AgentLocationRow channel={id} done={done} />
             {shown.map((r, i) => (
               <RoleRow
                 key={r.id}
@@ -290,7 +300,7 @@ export function RolePreview({ role, at, off, busy, add, wake, setWake }: { role:
 
 /** A login another Iridium shares named as a kind of agent is that kind offered (its mark, its
  *  name); any other is a role of it. */
-const farKind = (l: Login) => (AGENTS.includes(l.id as Agent) ? (l.id as Agent) : undefined);
+export const farKind = (l: Login) => (AGENTS.includes(l.id as Agent) ? (l.id as Agent) : undefined);
 
 /** An Iridium linked, its tab in the + panel (kumo, 2026-12-05): its roles (asked of it, as
  *  Iridium's own tab has them: RoleRow) and then the kinds of agent it shares here, as Iridium's
@@ -299,16 +309,92 @@ const farKind = (l: Login) => (AGENTS.includes(l.id as Agent) ? (l.id as Agent) 
  *  added runs there and is a member here as an agent of this Iridium is, any number of times, each
  *  by its own name. Not connected, or too old to run them for this one (App.far): its state at the
  *  head, its rows faint. */
+/** Left-aligned host/path bar shown when adding an agent (local tab or a linked node's tab):
+ *  subtle read-only look at rest, clickable to open the file browser and change where the added
+ *  agent will run (kumo, 2026-12-13). */
+export function AgentLocationRow({ channel, app, done }: { channel: string; app?: App; done?: () => void }) {
+  useLang();
+  const appsData = useApps().data;
+  const full = useHostAccess();
+  const filesHandle = useContext(FileBrowserHandle);
+  const row = useList()?.find((x) => x.id === channel);
+  const session = useSession(channel) ?? row;
+  const nodeId = app?.id ?? "";
+  const override = useInviteDir(channel, nodeId);
+  const farChannel = isFar(channel);
+  const localHost = appsData?.ownName || appsData?.apps?.find((a) => a.host)?.name || t("group.here");
+  const hostName = app
+    ? app.name
+    : farChannel
+      ? nodeIn(farNode(channel)!, appsData?.apps).name
+      : localHost;
+  const defaultDir = app
+    ? (addingAt(channel)?.node === app.id ? addingAt(channel)!.cwd : "")
+    : farChannel
+      ? (session?.cwd ?? "")
+      : (session && !session.computer && !session.node && session.cwd) || "~/Iridium";
+  const rawDir = override?.display ?? defaultDir;
+  const locationText = rawDir ? `${hostName}:${tilde(rawDir)}` : hostName;
+  const fullLocation = rawDir ? `${hostName}:${rawDir}` : hostName;
+  const canPick =
+    full &&
+    !!filesHandle &&
+    (app ? app.online && !!app.far && (!app.linkGrant || app.linkGrant.bash) : !farChannel);
+  const openPicker = () => {
+    if (!canPick || !filesHandle) return;
+    done?.();
+    filesHandle.openWithPayload({
+      machine: nodeId,
+      path: rawDir,
+      pick: {
+        lockMachine: true,
+        label: t("browse.chooseFolder"),
+        onPick: async ({ path: nextPath }) => {
+          const place = app ? nodeArg(app.id, nextPath) : await api.place(undefined, nextPath);
+          setInviteDir(channel, nodeId, { display: nextPath, place });
+          setReopenTab(channel, nodeId);
+          requestAnimationFrame(() => pressAdd(channel));
+        },
+      },
+    });
+  };
+  if (!canPick) {
+    return (
+      <div data-invite-dir="" title={fullLocation} className="flex min-w-0 items-center gap-1.5 px-2.5 py-1 text-left text-xs text-ink-3 select-none">
+        <Folder size={13} className="shrink-0" aria-hidden />
+        <span dir="auto" className="min-w-0 flex-1 truncate">{locationText}</span>
+      </div>
+    );
+  }
+  return (
+    <button
+      type="button"
+      data-invite-dir=""
+      aria-label={`${t("group.cwd")} · ${locationText}`}
+      title={`${t("group.cwd")} · ${fullLocation}`}
+      onClick={openPicker}
+      className="g-press flex min-h-7 min-w-0 items-center gap-1.5 rounded-md px-2.5 py-1 text-left text-xs text-ink-3 outline-none hover:g-picked hover:text-ink pointer-coarse:min-h-9"
+    >
+      <Folder size={13} className="shrink-0" aria-hidden />
+      <span dir="auto" className="min-w-0 flex-1 truncate">{locationText}</span>
+    </button>
+  );
+}
+
 export function FarRows({ id, app, logins, wake, setWake, done }: { id: string; app: App; logins: Login[]; done?: () => void } & Waking) {
   const ch = isFar(id) ? id : undefined;
   const kinds = farShared(app, logins).filter((l) => !!farKind(l));
   const roles = useRoles(app.id, ch);
-  const { busy, add, addFar } = useAdd(id, wake, done);
+  const farDir = useInviteDir(id, app.id);
+  const { busy, add, addFar: rawAddFar } = useAdd(id, wake, done);
+  const addFar: typeof rawAddFar = (appId, login, who, model, effort, preset, attach, as, cwd) =>
+    rawAddFar(appId, login, who, model, effort, preset, attach, as, cwd ?? farDir?.place);
   const off = !app.far || busy !== null;
   useEffect(() => roles.forEach((r) => r.avatar && figAhead({ key: r.id, src: r.avatar })), [roles]);
   return (
     <>
       {!app.far && <div className="truncate px-2.5 pt-1 pb-0.5 text-xs text-ink-3 select-none">{app.online ? t("far.old") : t("status.offline")}</div>}
+      <AgentLocationRow channel={id} app={app} done={done} />
       {roles.map((r, i) => (
         <RoleRow
           key={r.id}

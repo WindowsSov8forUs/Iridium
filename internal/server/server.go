@@ -31,6 +31,7 @@ import (
 	"github.com/kumoSleeping/iridium/internal/hub"
 	"github.com/kumoSleeping/iridium/internal/joinscript"
 	serverlink "github.com/kumoSleeping/iridium/internal/link"
+	"github.com/kumoSleeping/iridium/internal/place"
 	"github.com/kumoSleeping/iridium/internal/pricing"
 	"github.com/kumoSleeping/iridium/internal/public"
 	"github.com/kumoSleeping/iridium/internal/relay"
@@ -48,6 +49,12 @@ import (
 )
 
 type Server struct {
+	loginMu  sync.Mutex // serialize login profile changes and their events
+	botFaces sync.Map   // botFaceKey to the current botFaceData
+
+	linkFeed       *hub.Hub
+	receivedAccess sync.Map   // app ID to api.LinkAccess
+	accessMu       sync.Mutex // serialize roster authorization and writes on this node
 	// personas: the agents' hosts' personas, kept a while (personas.go).
 	personas      personasCache
 	browserRanges browserRangeLog // recently logged 206 range reads (file_browser.go)
@@ -90,8 +97,8 @@ type Server struct {
 	facesSetMu sync.Mutex
 	publicMu   sync.Mutex
 
-	turns  origins    // whose turn each session runs (origin.go)
-	guests guestCache // who is not a guest, as read from the store (perms.go)
+	turns origins // whose turn each session runs (origin.go)
+
 	// watching: the open streams' WATCH by whose trust filters them, begun again as it changes.
 	watching     watching
 	handed       handed       // the input each agent was last handed, its turn going on (guest.go)
@@ -102,7 +109,7 @@ type Server struct {
 	termsSeq  atomic.Int64
 	termsMu   sync.Mutex
 	termsOnce sync.Once
-	termSocks termSocks // the terminal sockets open at computers (dropTermSockets)
+	termSocks termSocks // the terminal sockets open at computers (enforce)
 	// CLI runs the ir of a session at another machine (POST /v1/internal/cli); nil: none.
 	CLI CLIAt
 	// tokenFor stands in for the session manager's SessionToken in tests.
@@ -180,6 +187,10 @@ type Server struct {
 	edits   recalls // the channels a message was changed in by its sender (reactions.go editedFor)
 	// channelsSeq: the state "channels", up by one at each change of a channel's members.
 	channelsSeq atomic.Int64
+	// nodeRowsSeq: the state "noderows", bumped whenever cached remote node rows change.
+	nodeRowsSeq atomic.Int64
+	// nodeWatch tracks active SSE callers watching "noderows" for proactive background prewarming.
+	nodeWatch nodeWatchers
 	// scripts: the channels' scripts running and waiting (scripts.go); scriptsSeq, the state
 	// "scripts", up by one at each change of a script or a run of one.
 	scripts    scriptRuns
@@ -198,19 +209,21 @@ type Server struct {
 	listMu        sync.Mutex
 	listTimer     *time.Timer
 	listNotifying bool
+	// sideUrgent wakes watchSide immediately (e.g., need-user status toggled).
+	sideUrgent chan struct{}
 	// unreadDue: the unread is to be told again shortly (unreadSoon, unread.go).
 	unreadDue atomic.Bool
 	// closed: Close was called; what was to be told later is not (unreadSoon).
 	closed atomic.Bool
-	// memorySeq: the state "memory", up by one when an agent's memory changes; rolesSeq: the
-	// state "roles", when a role does.
-	memorySeq atomic.Int64
-	rolesSeq  atomic.Int64
+	// rolesSeq: the state "roles", up by one when a role changes.
+	rolesSeq atomic.Int64
 	// favoritesSeq: the state "favorites", up by one when anyone's favorites change; each page
 	// asks again for its own (favorites.go).
 	favoritesSeq atomic.Int64
-	// stopList stops giving Satori the session list (its channel events).
+	// lctx is cancelled by stopList in Close, bounding server-lifetime background loops.
+	lctx     context.Context
 	stopList func()
+	listWG   sync.WaitGroup // list and side subscriptions, including an in-flight side refresh
 	// links: the server connections to other Iridiums (links.go, docs/link.md).
 	links *serverlink.Manager
 	// peerCore: the core as webHandler made it, which serves another Iridium's requests on its
@@ -238,13 +251,14 @@ func New(cfg config.Config, m *session.Manager, h *hub.Hub, logf func(string, ..
 	if logf == nil {
 		logf = log.Printf
 	}
-	s := &Server{cfg: cfg, m: m, hub: h, st: m.Store(), logf: logf, terms: term.NewRegistry()}
+	s := &Server{linkFeed: hub.New(), cfg: cfg, m: m, hub: h, st: m.Store(), logf: logf, terms: term.NewRegistry(), sideUrgent: make(chan struct{}, 1)}
 	s.self = s.st.Node()
 	s.used.Store(time.Now().UnixMilli())
 	s.ir = linkIr{s: s, hello: &sync.Map{}}
 	s.wireSessions()
 	s.files = newFiles(cfg, s.ss, m.Visualizations, logf)
 	h.Set("terms", 0)
+	h.Set(nodeRowsKey, 0)
 	s.route = route.New(s.st)
 	s.route.Home = s.homeOf
 	s.route.Logf = logf
@@ -271,7 +285,7 @@ func New(cfg config.Config, m *session.Manager, h *hub.Hub, logf func(string, ..
 	// An agent's session in a channel (here, or another Iridium's it runs for) is titled by its
 	// agent's name, never by the channel's words it was first given.
 	m.SetMemberTitle(func(id string) (string, bool) {
-		if len(s.ch.Of(id)) == 0 && s.drivenFor(id) == "" {
+		if hs, forPeer := s.holdersOf(id); len(s.ch.Of(id)) == 0 && (!forPeer || len(hs) == 0) {
 			return "", false
 		}
 		return s.ch.Name(id), true
@@ -287,12 +301,13 @@ func New(cfg config.Config, m *session.Manager, h *hub.Hub, logf func(string, ..
 	// the two was told of none, then never (recalledFor; TestReactionsAndRecall, one run in twenty).
 	s.ch.OnRecall = s.recalls.add
 	s.sat = satori.New(satoriBackend{s}, logf)
-	s.ch.OnPeople = s.sat.PeopleChanged
+	s.ch.OnPeople = s.peopleChanged
 	s.sat.Channels(s.ch)
 	// The middle layer (docs/route.md "三层"): whom a channel's message wakes, what it is given,
 	// and on the way back what an agent writes, written where its turn was called.
 	s.relay = relay.New(relay.Deps{Log: s.ch, Sessions: s.ss, Route: s.route, Store: s.st, Events: s.sat, Host: relayHost{s},
 		Facts: relayFacts{s}, Ledger: s.st, Composer: relay.Assembler{}, Logf: logf})
+	s.relay.RequireTurnMark = true
 	m.SetChannelOf(s.channelOf)
 	m.SetSpawned(s.spawnedOf)
 	m.SetChannels(s.channelRows, s.channelRow)
@@ -312,6 +327,11 @@ func New(cfg config.Config, m *session.Manager, h *hub.Hub, logf func(string, ..
 	m.SetSelf(s.selfText)
 	m.SetMember(func(id, ch string) bool { return s.ch.In(ch, id) })
 	s.sat.Keep(satoriKeeper{s.st})
+	// Watchers resolve identities through the gate from their first snapshot.
+	if err := s.openGate(); err != nil {
+		s.initErr = err
+		return s
+	}
 	// The calls, what the agents write, their turns' ends (internal/relay).
 	s.ss.Watch(s.relay.Notice)
 	s.ss.Watch(s.faceFollows)
@@ -326,17 +346,14 @@ func New(cfg config.Config, m *session.Manager, h *hub.Hub, logf func(string, ..
 		}
 	})
 	lctx, lstop := context.WithCancel(context.Background())
+	s.lctx = lctx
 	s.stopList = lstop
-	go s.watchList(lctx)
-	go s.watchSide(lctx)
+	s.listWG.Go(func() { s.watchList(lctx) })
+	s.listWG.Go(func() { s.watchSide(lctx) })
 	go s.cronLoop(lctx)
 	go s.relay.Missed(lctx)
 	go s.loadLoop(lctx)
 	s.wireNeeds()
-	if err := s.openGate(); err != nil {
-		s.initErr = err
-		return s
-	}
 	s.upgrade(gatedUpgrades)
 	web, err := s.newWeb(cfg.Public.Origin)
 	if err != nil {
@@ -358,6 +375,12 @@ func New(cfg config.Config, m *session.Manager, h *hub.Hub, logf func(string, ..
 // Close closes the web layer and the gate and stops Satori's events.
 func (s *Server) Close() {
 	s.closed.Store(true)
+	// A side refresh already reading the store can finish after cancellation.
+	// Join the watchers before closing the gate or returning to the store owner.
+	if s.stopList != nil {
+		s.stopList()
+		s.listWG.Wait()
+	}
 	if a := s.localExec.Swap(nil); a != nil {
 		_ = a.Close()
 	}
@@ -373,9 +396,7 @@ func (s *Server) Close() {
 		s.listTimer = nil
 	}
 	s.listMu.Unlock()
-	if s.stopList != nil {
-		s.stopList()
-	}
+	s.remotes.close()
 	s.links.Close()
 	s.relay.Close()
 	s.sat.Close()
@@ -420,6 +441,7 @@ func (s *Server) Handler(local bool) http.Handler {
 	s.approvalRoutes(mux)
 	s.updateRoutes(mux)
 	s.settingsRoutes(mux)
+	s.namePoolRoutes(mux)
 	s.peerRoutes(mux)
 	s.syncRoutes(mux)
 	s.sessionRoutes(mux)
@@ -468,12 +490,20 @@ func (s *Server) noteUse(next http.Handler) http.Handler {
 // the daemon started, if none has).
 func (s *Server) SinceUse() time.Duration { return time.Since(time.UnixMilli(s.used.Load())) }
 
+// The handlers can already be serving settings changes during startup.
+// Even StatePath copies the whole Config because it has a value receiver.
+func (s *Server) listenConfig() config.Config {
+	s.cmu.Lock()
+	defer s.cmu.Unlock()
+	return s.cfg
+}
+
 // Listen opens the TCP address and the unix socket, or takes those handed over (package Listen).
 func (s *Server) Listen() (tcp, unix net.Listener, err error) {
 	if s.initErr != nil {
 		return nil, nil, s.initErr
 	}
-	return Listen(s.cfg)
+	return Listen(s.listenConfig())
 }
 
 // Serve serves both until ctx ends (ServeOn), the API from the first request: none answered as
@@ -491,8 +521,9 @@ func (s *Server) ServeOn(ctx context.Context, f *Front) error {
 	if s.initErr != nil {
 		return s.initErr
 	}
-	if ws := remote.LocalExecWSURL(f.Addr().String()); ws != "" && s.cfg.StatePath() != "" {
-		if a, lerr := remote.WriteLocalExec(s.cfg.StatePath(), ws); lerr == nil {
+	state := s.listenConfig().StatePath()
+	if ws := remote.LocalExecWSURL(f.Addr().String()); ws != "" && state != "" {
+		if a, lerr := remote.WriteLocalExec(state, ws); lerr == nil {
 			s.localExec.Store(a)
 		} else {
 			s.logf("server: local-exec credential file: %v", lerr)
@@ -626,6 +657,22 @@ func (s *Server) create(ctx context.Context, c caller, req api.NewSession) (stri
 			return "", err
 		}
 	}
+	// An explicit guild supplies the channel default even for an agent whose
+	// own session runs elsewhere. An unbound guild never inherits that cwd.
+	if !req.ForChannel && req.Workspace != 0 && req.Cwd == "" && req.Computer == "" {
+		g, err := s.st.Workspace(req.Workspace)
+		if err != nil {
+			return "", err
+		}
+		dir := place.FromKey(g.Path)
+		req.Computer, req.Cwd = cmp.Or(dir.App, gate.HostID), dir.Path
+		if req.Cwd == "" {
+			req.Cwd, err = s.scratchAt(ctx, "")
+			if err != nil {
+				return "", err
+			}
+		}
+	}
 	// Its folder as written: a place, ~, a path from the caller's own session's (places.go).
 	if err := s.where(ctx, c, &req); err != nil {
 		return "", err
@@ -677,6 +724,20 @@ func (s *Server) create(ctx context.Context, c caller, req api.NewSession) (stri
 		if err := s.st.SetOpener(id, c.ID()); err != nil {
 			s.logf("server: opener of %s: %v", id, err)
 		}
+		if err == nil && req.Role == "" && req.Agent != "" {
+			if who, ok := s.userOf(c, req.Caller); ok && who != "" {
+				if s.noteKindUse(who, api.KindUse{
+					Agent:  req.Agent,
+					Model:  req.Model,
+					Effort: req.Effort,
+					Preset: req.Preset,
+					Attach: req.Attach,
+					Avatar: s.AgentAvatar(id),
+				}) {
+					s.hub.Set("roles", s.rolesSeq.Add(1))
+				}
+			}
+		}
 	}
 	if err != nil && id == "" {
 		return "", &createError{err}
@@ -696,6 +757,19 @@ func (s *Server) sessionsGet(w http.ResponseWriter, r *http.Request) {
 		var err error
 		if node, err = s.nodeRef(r.URL.Query().Get("node")); err != nil {
 			s.error(w, err)
+			return
+		}
+		if node != "" {
+			if err := s.readsShared(c, node); err != nil {
+				forbid(w, err)
+				return
+			}
+			out, err := s.farSessions(r.Context(), node)
+			if err != nil {
+				s.error(w, err)
+				return
+			}
+			reply(w, http.StatusOK, out)
 			return
 		}
 	}
@@ -744,7 +818,7 @@ func (e fileErr) Unwrap() error        { return e.err }
 func (e fileErr) Is(target error) bool { return target == errFiles }
 
 // sendAs sends req into session id as c, from (the source tag): what Satori's message.create does. /clear starts the session anew.
-func (s *Server) sendAs(ctx context.Context, c caller, from, id string, req api.Send) (api.SendReply, error) {
+func (s *Server) sendAs(ctx context.Context, c caller, from, id string, req api.Send, beforeWake ...func()) (api.SendReply, error) {
 	// A script's ir speaks as the script; a script's command goes to the script, not to an agent
 	// (scripts.go).
 	if c.script != "" {
@@ -774,7 +848,11 @@ func (s *Server) sendAs(ctx context.Context, c caller, from, id string, req api.
 		req.Text = cmd
 		return s.command(ctx, c, from, id, to, req)
 	}
-	return s.sendChannel(ctx, c, from, id, req)
+	var hook func()
+	if len(beforeWake) > 0 {
+		hook = beforeWake[0]
+	}
+	return s.sendChannel(ctx, c, from, id, req, hook)
 }
 
 // command gives session to its own command (relay.Command), said in channel ch as c: not written
@@ -920,7 +998,7 @@ func stopperName(s *Server, session string, c ...caller) string {
 	return ""
 }
 
-var stateKey = regexp.MustCompile(`^(list|guilds|needs|update|terminals|machines|voice|channels|avatars|faces|ats|unread|memory|roles|favorites|side|cards|scripts|public|terms|(session|context|reads|viewers):[0-9a-zA-Z_-]{1,128})$`)
+var stateKey = regexp.MustCompile(`^(list|guilds|noderows|needs|update|terminals|machines|voice|channels|avatars|faces|ats|unread|roles|favorites|side|cards|scripts|public|terms|(session|context|reads|viewers):[0-9a-zA-Z_-]{1,128})$`)
 
 // stateKeys splits the states a WATCH asks for into those it carries and those it leaves
 // out (unknown, or not this caller's: needs are a person's or the host's; pairing,
@@ -930,7 +1008,7 @@ func (s *Server) stateKeys(c caller, keys []string) (carried []string, ignored [
 		switch {
 		case !stateKey.MatchString(k):
 			ignored = append(ignored, api.StateEvent{Key: k, Ignored: "unknown"})
-		case k == "public" && !s.panel(c), k == "needs" && !s.watchesNeeds(c):
+		case k == "public" && !s.localPanel(c), k == "needs" && !s.watchesNeeds(c):
 			ignored = append(ignored, api.StateEvent{Key: k, Ignored: "forbidden"})
 		case !slices.Contains(carried, k):
 			carried = append(carried, k)
@@ -939,69 +1017,111 @@ func (s *Server) stateKeys(c caller, keys []string) (carried []string, ignored [
 	return carried, ignored
 }
 
-// watchStates sends c the states keys name (at most api.MaxWatch) and the drafts,
-// through emit ("state" or "draft", the JSON), till ctx ends: Satori's /v1/events for the web layer.
-// What c is let see is read as it begins; c's trust changing (a login made a guest or not, a
-// guest's channels: guestChanged) begins it again on the same
-// connection, every state sent whole as now filtered. A state that did not change is not sent
-// again by the hub, so a list filtered for what it was before stayed on the page (kumo, 2026-12-02).
-func (s *Server) watchStates(ctx context.Context, c caller, keys []string, emit func(kind string, data []byte) error) error {
-	if len(keys) > api.MaxWatch {
-		keys = keys[:api.MaxWatch]
-	}
+// A connection keeps its subscription across WATCHes. Clearing the keys or
+// changing access starts a fresh subscription with all states filtered anew.
+func (s *Server) watchStates(ctx context.Context, c caller, changes <-chan satori.Watch, emit func(kind string, data []byte) error) error {
 	again, done := s.watching.add(accessKey(c))
 	defer done()
-	for {
-		wctx, cancel := context.WithCancel(ctx)
-		var restarted atomic.Bool
-		exited := make(chan struct{})
-		go func() {
-			defer close(exited)
-			select {
-			case <-again:
-				restarted.Store(true)
-				cancel()
-			case <-wctx.Done():
-			}
-		}()
-		err := s.watchOnce(wctx, c, keys, emit)
-		cancel()
-		<-exited
-		if err != nil || ctx.Err() != nil || !restarted.Load() {
-			return err
+	var sub *hub.Sub
+	var keys []string
+	viewing := map[string]func(){}
+	var unwatchNodes func()
+	reset := func() {
+		if sub != nil {
+			sub.Close()
+			sub = nil
+		}
+		if unwatchNodes != nil {
+			unwatchNodes()
+			unwatchNodes = nil
+		}
+		for k, leave := range viewing {
+			leave()
+			delete(viewing, k)
 		}
 	}
-}
-
-// watchOnce is watchStates as c's trust is now, till ctx ends.
-func (s *Server) watchOnce(ctx context.Context, c caller, keys []string, emit func(kind string, data []byte) error) error {
-	carried, ignored := s.stateKeys(c, keys)
-	for _, e := range ignored {
-		b, _ := json.Marshal(e)
-		if err := emit("state", b); err != nil {
-			return err
-		}
-	}
-	// Whoever watches who is looking at a channel is looking at it (channels.go "viewers").
-	for _, k := range carried {
-		if ch, ok := strings.CutPrefix(k, "viewers:"); ok && !c.byAgent() && s.seesID(c, ch) {
-			defer s.viewing(c, ch)()
-		}
-	}
-	sub := s.hub.Subscribe(carried)
-	defer sub.Close()
-	sub.Filter = s.streamFilter(c)
-	if !s.nonGuest(c) {
-		// The drafts of what is said in a channel it enters, as said there (guest.go draftsFor).
-		sub.Drafts = s.draftsFor(c)
-	}
-	// A session's state carries its transcript's tail: the credentials' values masked, as every
-	// answer that carries a transcript is (routes_secrets.go).
+	defer reset()
 	masked := func(kind string, data []byte) error {
-		data = s.jsonMask().Mask(data)
-		return emit(kind, data)
+		return emit(kind, s.jsonMask().Mask(data))
 	}
-	return sub.Run(ctx, masked, func() error { return nil }, func() {})
+	for {
+		if len(keys) == 0 {
+			select {
+			case <-ctx.Done():
+				return nil
+			case next := <-changes:
+				keys = next.Keys
+			}
+			continue
+		}
+		if len(keys) > api.MaxWatch {
+			keys = keys[:api.MaxWatch]
+		}
+		carried, ignored := s.stateKeys(c, keys)
+		for _, e := range ignored {
+			b, _ := json.Marshal(e)
+			if err := emit("state", b); err != nil {
+				return err
+			}
+		}
+		// Watching viewers counts as looking. A retained viewer stays present.
+		for k, leave := range viewing {
+			if !slices.Contains(carried, k) {
+				leave()
+				delete(viewing, k)
+			}
+		}
+		for _, k := range carried {
+			if ch, ok := strings.CutPrefix(k, "viewers:"); ok && viewing[k] == nil && !c.byAgent() && s.seesID(c, ch) {
+				viewing[k] = s.viewing(c, ch)
+			}
+		}
+		if slices.Contains(carried, nodeRowsKey) && (c.Web() || c.Host()) {
+			if unwatchNodes == nil {
+				unwatchNodes = s.nodeWatch.add(c)
+			}
+		} else if unwatchNodes != nil {
+			unwatchNodes()
+			unwatchNodes = nil
+		}
+		if sub == nil {
+			sub = s.hub.Subscribe(nil)
+			sub.Filter = s.streamFilter(c)
+			if !s.nonGuest(c) {
+				sub.Drafts = s.draftsFor(c)
+			}
+		}
+		sub.SetKeys(carried)
+
+		// Stop the sender between batches. The subscription stays registered
+		// while its keys change, so a concurrent Set or draft is not missed.
+		wctx, stop := context.WithCancel(ctx)
+		finished := make(chan error, 1)
+		go func() { finished <- sub.Run(wctx, masked, func() error { return nil }, func() {}) }()
+		accessChanged := false
+		select {
+		case err := <-finished:
+			stop()
+			return err
+		case <-again:
+			accessChanged = true
+		case next := <-changes:
+			keys = next.Keys
+		}
+		stop()
+		if err := <-finished; err != nil || ctx.Err() != nil {
+			return err
+		}
+		// Access may have changed while the last batch was going out.
+		select {
+		case <-again:
+			accessChanged = true
+		default:
+		}
+		if accessChanged || len(keys) == 0 {
+			reset()
+		}
+	}
 }
 
 func (s *Server) done(w http.ResponseWriter, err error) {

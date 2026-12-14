@@ -13,7 +13,7 @@ import { choicesQ, HERE, type At } from "./chat/choices";
 import { t } from "./i18n";
 import { zh, type Key } from "./i18n/zh";
 import { getCarried, useCarried } from "./store";
-import { agentsQ, keptQuery, manages, useManages } from "./data";
+import { agentsQ, keptQuery, canUseHost, useHostAccess } from "./data";
 import { hostPersonasQ } from "./persona";
 import { openRoles } from "./rolesopen";
 import { errText, toast } from "./toast";
@@ -26,24 +26,49 @@ import { agentName, cn, Logo } from "./ui";
 export function useRoles(node?: string, channel?: string): Role[] {
   const v = useCarried<number>("roles") ?? 0;
   // A non-guest's (docs/api.md "身份"): none for a guest.
-  const full = useManages();
-  const q = useQuery({ ...(node ? farRolesQ(node, channel) : rolesQ(v)), placeholderData: keepPreviousData, enabled: full });
+  const full = useHostAccess();
+  const q = useQuery({ ...(node ? farRolesQ(node, channel, v) : rolesQ(v)), placeholderData: keepPreviousData, enabled: full });
   return (full && q.data) || NONE;
 }
+
+// Only local role lists are Role[] owned here. The same prefix also covers linked
+// nodes and recent launches, including a map of last-used timestamps.
+export const localRoleLists = {
+  queryKey: ["roles"],
+  predicate: ({ queryKey }: { queryKey: readonly unknown[] }) => queryKey.length === 2 && typeof queryKey[1] === "number",
+};
 
 /** The roles as asked for, by the carried "roles" count. */
 const rolesQ = (v: number) => ({ queryKey: ["roles", v], staleTime: 30_000, ...keptQuery("roles", () => api.roles().catch((e) => (missing(e) ? [] : Promise.reject(e)))) });
 /** A node's roles, by its app's ID (and channel when read through another node's channel). */
-const farRolesQ = (node: string, channel?: string) => ({
-  queryKey: channel ? ["roles", "at", channel, node] : ["roles", "at", node],
+export const farRolesQ = (node: string, channel?: string, v = 0) => ({
+  queryKey: channel ? ["roles", "at", channel, node] : ["roles", v, "at", node],
   staleTime: 30_000,
-  queryFn: () => api.roles(node, channel).catch((e) => (missing(e) ? [] : Promise.reject(e))),
+  ...(channel
+    ? { queryFn: () => api.roles(node, channel).catch((e) => (missing(e) ? [] : Promise.reject(e))) }
+    : keptQuery(`roles:at:${node}`, () => api.roles(node).catch((e) => (missing(e) ? [] : Promise.reject(e))))),
+});
+/** Caller's last-used timestamps for linked nodes' agent kinds ("<node>/<agent>" -> ms). */
+export const farKindsUsedQ = (v: number) => ({
+  queryKey: ["roles", v, "used", "kinds"],
+  staleTime: 30_000,
+  ...keptQuery("roles:used:kinds", () => api.farKindsUsed().catch((e) => (missing(e) ? {} : Promise.reject(e)))),
+});
+/** Caller's recent non-role launch snapshots (local & linked nodes) with exact model, effort,
+ *  preset, start key and avatar. */
+export const recentKindsQ = (v: number) => ({
+  queryKey: ["roles", v, "used", "recent"],
+  staleTime: 30_000,
+  ...keptQuery("roles:used:recent", () => api.recentKindsUsed().catch((e) => (missing(e) ? [] : Promise.reject(e)))),
 });
 
 /** The roles asked for ahead (kumo, 2026-11-16: a row that comes after the "+" opened pushes
  *  the popover; docs/前端设计规范.md "后到的不撑开"): once the page is idle, and as the "+"
  *  is pointed at or pressed. node: another Iridium's, its roles. */
-export const prefetchRoles = (node?: string, channel?: string) => void queryClient.prefetchQuery(node ? farRolesQ(node, channel) : rolesQ(getCarried<number>("roles") ?? 0));
+export const prefetchRoles = (node?: string, channel?: string) => {
+  const v = getCarried<number>("roles") ?? 0;
+  void queryClient.prefetchQuery(node ? farRolesQ(node, channel, v) : rolesQ(v));
+};
 const NONE: Role[] = [];
 
 /** 存为角色, wherever it is asked (编辑资料, an agent's menu, a session's row's menu; docs/前端设计规范.md
@@ -53,7 +78,7 @@ const NONE: Role[] = [];
 export async function saveAsRole(session: string, over?: string): Promise<Role | undefined> {
   try {
     const r = await api.roleOf(session, over);
-    queryClient.setQueriesData<Role[]>({ queryKey: ["roles"] }, (old) => (Array.isArray(old) ? (old.some((x) => x.id === r.id) ? old.map((x) => (x.id === r.id ? r : x)) : [...old, r]) : old));
+    queryClient.setQueriesData<Role[]>(localRoleLists, (old) => (Array.isArray(old) ? (old.some((x) => x.id === r.id) ? old.map((x) => (x.id === r.id ? r : x)) : [...old, r]) : old));
     void queryClient.invalidateQueries({ queryKey: ["roles"] });
     toast(t("profile.roleSaved"), { description: r.name, open: () => openRoles(r.id) });
     return r;
@@ -72,8 +97,9 @@ export const sameRole = (roles: Role[], agent: string, name: string | undefined)
  *  menu) and the hosts' personas (its 设定's 导入); once idle, and as a key to it is pointed at or
  *  pressed. A guest's: none of it. */
 export function rolesBoardAhead() {
+  void import("./manage").catch(() => {});
   void import("./roleboard").catch(() => {});
-  if (!manages(queryClient.getQueryData<Me>(["me"]))) return;
+  if (!canUseHost(queryClient.getQueryData<Me>(["me"]))) return;
   prefetchRoles();
   void queryClient.prefetchQuery(hostPersonasQ);
   void queryClient.fetchQuery(agentsQ).then(

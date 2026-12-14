@@ -3,11 +3,12 @@
 // opened by its address) and by the record's window (recordwindow.tsx, docs/route.md), from the
 // same parts.
 import { keepPreviousData } from "@tanstack/react-query";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "../api/query";
 import type { Device, Session, SessionState as LiveSession } from "../api/types.gen";
 import { firstScreen, fresh, nodeStateAhead, stateAhead, type Chat, type Draft as Drafted } from "../chats";
 import { NO_ME, useMe, useWhoList, useWorkspaces } from "../data";
+import { t } from "../i18n";
 import { useList, useSession } from "../store";
 import { isFar } from "../node";
 import { drafts, opened } from "../stream";
@@ -17,11 +18,11 @@ import { renameOnly } from "./cmd";
 import { SystemPrompt } from "./context";
 import { Crash } from "./crash";
 import { folded, foldKey } from "./fold";
-import { givenOf } from "./given";
+import { givenOf, inlineInjections, matchGiven, type GivenEntry } from "./given";
 import { injectionsQ, lastIn } from "./recordopen";
 import { Draft } from "./markdown";
 import { sourceOf, withDevice } from "./refs";
-import { Said } from "./said";
+import { GivenText, Said } from "./said";
 import { Stick } from "./stick";
 
 const BUSY = new Set(["running", "compacting", "starting", "waiting"]);
@@ -106,10 +107,28 @@ export function RecordBody({ id, r, asGiven, plain, left, top, bottom, onJump }:
   const workspaces = useWorkspaces().data;
   const scroller = useRef<HTMLDivElement>(null);
   const shown = useMemo(() => folded(log.blocks, busy), [log.blocks, busy]);
-  const givenAt = (b: { id?: string }) => (b.id ? given.byInput.get(b.id) : undefined);
+  const matched = useMemo(() => (asGiven ? matchGiven(log.blocks, given) : undefined), [asGiven, log.blocks, given]);
+  const givenAt = (b: { at?: string; id?: string }) => (b.at ? matched?.get(b.at) : undefined) ?? (b.id ? given.byInput.get(b.id) : undefined);
   const cwd = s.cwd ?? row?.cwd ?? "";
   const running = shown.flatMap((b) => (b.kind === "running" ? [b.tool] : []));
-  const rows = shown.filter((b) => b.kind !== "running");
+  const rawRows = shown.filter((b) => b.kind !== "running");
+  // Deduplicate Codex <update> / historical <prompt-now> developer blocks when the next user
+  // block's matched injection already carries the exact same text.
+  const rows = asGiven
+    ? rawRows.filter((b, i) => {
+        if (b.kind !== "system" || b.event !== "iridium" || (!b.text?.startsWith("<update ") && !b.text?.startsWith("<prompt-now "))) return true;
+        const next = rawRows[i + 1];
+        const nextRec = next && next.kind === "user" ? givenAt(next) : undefined;
+        return !nextRec?.text.includes(b.text);
+      })
+    : rawRows;
+  const inline = useMemo(() => (asGiven ? inlineInjections(rows, given, log.loaded, log.more) : undefined), [asGiven, rows, given, log.loaded, log.more]);
+  const renderExtra = (e: GivenEntry) =>
+    e.rec.kind === "system" ? (
+      <SystemPrompt key={`sys-${e.id}-${e.at}`} rec={e.rec} at={e.at} updated />
+    ) : (
+      <GivenText key={`inj-${e.id}-${e.at}`} text={e.rec.text} rec={e.rec} label={t("given.tool-result")} session={id} />
+    );
   const textDrafts = log.drafts.filter((d) => !d.tool && d.text.trim());
   const toolDrafts = log.drafts.filter((d) => d.tool && !renamesDraft(d));
   // Who sent it, by its ID: a person of this node's "<node>/<login>" (its terminal this node, its
@@ -122,11 +141,21 @@ export function RecordBody({ id, r, asGiven, plain, left, top, bottom, onJump }:
   return (
     <Stick scroller={scroller} tail={grew} older={() => log.older()} draw={changed} place={chat.place} bottom={bottom} style={{ paddingTop: top, paddingBottom: bottom + 20 }}>
       <div data-column className="chat-scope mx-auto flex max-w-(--chat-w) flex-col gap-5 px-4 sm:px-6">
-        {/* Its system prompt, as given, where its record is read to its start. */}
-        {asGiven && given.system && log.loaded && !log.more && <SystemPrompt rec={given.system} />}
-        {rows.map((b) => (
-          <Said key={b.kind === "fold" ? (foldKey(b.steps) ?? b.at) : b.at} b={b} session={id} cwd={cwd} source={source} onJump={onJump} given={asGiven ? givenAt : undefined} left={left ? () => true : undefined} plain={plain} />
-        ))}
+        {/* Its system prompt: expanded at the record's start, or collapsible at the top while earlier
+            pages have not been loaded yet so the user does not have to scroll all the way up. */}
+        {asGiven && log.loaded && !log.more && inline?.topSystem && <SystemPrompt rec={inline.topSystem.rec} />}
+        {asGiven && log.loaded && log.more && given.system && <SystemPrompt rec={given.system} collapsible />}
+        {rows.map((b) => {
+          const before = inline?.beforeRow.get(b.at);
+          const key = b.kind === "fold" ? (foldKey(b.steps) ?? b.at) : b.at;
+          return (
+            <Fragment key={key}>
+              {before?.map(renderExtra)}
+              <Said b={b} session={id} cwd={cwd} source={source} onJump={onJump} given={asGiven ? givenAt : undefined} left={left ? () => true : undefined} plain={plain} />
+            </Fragment>
+          );
+        })}
+        {inline?.afterAll.map(renderExtra)}
         {textDrafts.map((d) => (
           <div key={`${d.proc}.${d.n}`} className="g-fade min-w-0 pr-6">
             <Draft text={d.text} live={!d.whole && busy} />

@@ -1,30 +1,47 @@
 /// <reference types="vitest/config" />
 // The web app (docs/plan.md "网页", "弱网"). `npm run build` writes it to internal/webui/dist, which
 // the Go binary embeds (internal/webui): hashed files under assets/ kept for good, the HTML asked
-// afresh, a brotli and a gzip beside each script and style.
+// afresh, each script, style and WebAssembly module stored only as its brotli (x.br).
 import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
-import { readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
-import { brotliCompressSync, constants, gzipSync } from "node:zlib";
+import { readFileSync, unlinkSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { brotliCompressSync, constants } from "node:zlib";
 import { defineConfig, type Plugin } from "vite";
 
 /** A package's module, or a bundler's helper: what goes in the libraries' files, apart from ours. Not
  *  the icons: which of them a part uses changes with our code, and would rename the libraries' files. */
 const LIB = /node_modules(?!\/lucide-react\/)|^\0/;
 
-/** Each script, style, WebAssembly file and the HTML get a brotli (x.br) and a gzip (x.gz) beside them, at the highest
- *  levels, as they are built once; internal/webui sends whichever the browser takes. */
+/** Each script, style and WebAssembly file (apart from index.html, which internal/webui writes ir-node
+ *  into) is replaced by its brotli (x.br) at the highest level; internal/webui serves it straight to
+ *  browsers and transcodes on demand for plain-HTTP clients that do not take br. */
+/** @jsquash/webp checks wasm-feature-detect simd() and falls back to ./codec/enc/webp_enc.js;
+ *  fixed-width WebAssembly SIMD is Baseline across all engines Iridium runs on, so point that
+ *  branch to webp_enc_simd.js and omit the unreachable non-SIMD JS + WASM copy. */
+function simdOnlyWebp(): Plugin {
+  return {
+    name: "iridium-simd-only-webp",
+    enforce: "pre",
+    resolveId(source, importer) {
+      if (importer?.replaceAll("\\", "/").includes("/node_modules/@jsquash/webp/") && source === "./codec/enc/webp_enc.js") {
+        return join(dirname(importer), "codec/enc/webp_enc_simd.js");
+      }
+      return null;
+    },
+  };
+}
+
 function precompress(): Plugin {
   return {
     name: "iridium-precompress",
     apply: "build",
     writeBundle({ dir }, bundle) {
-      for (const name of Object.keys(bundle).filter((f) => /\.(js|css|html|svg|webmanifest|wasm)$/.test(f))) {
+      for (const name of Object.keys(bundle).filter((f) => f !== "index.html" && /\.(js|css|html|svg|webmanifest|wasm)$/.test(f))) {
         const file = join(dir!, name);
         const raw = readFileSync(file);
         writeFileSync(`${file}.br`, brotliCompressSync(raw, { params: { [constants.BROTLI_PARAM_QUALITY]: 11 } }));
-        writeFileSync(`${file}.gz`, gzipSync(raw, { level: 9 }));
+        unlinkSync(file);
       }
     },
   };
@@ -88,14 +105,14 @@ function irNode(): Plugin {
 }
 
 export default defineConfig({
-  plugins: [react(), tailwindcss(), precompress(), later(), irNode()],
+  plugins: [simdOnlyWebp(), react(), tailwindcss(), precompress(), later(), irNode()],
   // A module worker (chat/squeeze.worker.ts): it loads its encoder as it is first asked.
-  worker: { format: "es" },
+  worker: { format: "es", plugins: () => [simdOnlyWebp()] },
   build: {
     outDir: "../internal/webui/dist",
     emptyOutDir: true,
     manifest: true,
-    chunkSizeWarningLimit: 1024, // test/build.test.ts guards what is sent
+    chunkSizeWarningLimit: 1024, // scripts/sizes.mjs guards what is sent
     rolldownOptions: {
       input: { index: `${import.meta.dirname}/index.html` },
       output: {
@@ -107,6 +124,8 @@ export default defineConfig({
             { name: "lib", test: LIB, tags: ["$initial"], priority: 2 },
             // Many Mermaid diagram types share large dependencies, but only with other diagrams.
             { name: "lib-diagram", test: /node_modules\/mermaid\//, entriesAware: true, priority: 2 },
+            // Temml is shared only between math-render.ts and Mermaid's katex-temml shim, never chat.
+            { name: "lib-math", test: /node_modules\/temml\//, entriesAware: true, priority: 2 },
             { name: "lib-shared", test: LIB, minShareCount: 2, priority: 1 },
             { name: "lib", test: LIB, entriesAware: true },
           ],
@@ -122,6 +141,8 @@ export default defineConfig({
       // Streamdown imports rehype-raw for its default plugins, which src/chat/markdown.tsx turns off:
       // a big part of the chat's libraries, never run (Rhodium #356).
       "rehype-raw": `${import.meta.dirname}/src/chat/no-raw.ts`,
+      // Mermaid imports katex only for MathML node labels; reuse Temml instead of bundling KaTeX.
+      katex: `${import.meta.dirname}/src/chat/katex-temml.ts`,
     },
   },
   server: {
@@ -136,6 +157,7 @@ export default defineConfig({
   },
   test: {
     environment: "happy-dom",
+    server: { deps: { inline: ["mermaid"] } },
     include: ["test/**/*.test.{ts,tsx}"],
     // This Iridium is the node "home" (setup.ts: the page's <meta name="ir-node">).
     setupFiles: ["test/setup.ts"],

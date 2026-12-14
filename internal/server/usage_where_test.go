@@ -70,7 +70,7 @@ func TestFarUsageWhere(t *testing.T) {
 	// A turn A counted to B's person (linkPeer.From: B's ID for them, by B's app there, B's node)
 	// is that person's at B, by no app, named as B names them; B as A names it is no source at B.
 	// One of a third node A names: A's name, its face read through A.
-	me, bAtA := b.s.personID(b.s.meID()), a.s.drivenFor(far)
+	me, bAtA := b.s.personID(b.s.meID()), a.s.remoteHolder(far)
 	const third = "cccccccccccccccc"
 	carol := third + "/carol"
 	if err := a.s.st.Keep(usageNameKey(carol), "Carol"); err != nil {

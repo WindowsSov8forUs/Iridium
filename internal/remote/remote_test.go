@@ -37,6 +37,7 @@ type rig struct {
 	state  string
 	refuse bool
 	opts   func(*executor.Options) // the Go executor's, changed
+	exe    *executor.Executor      // the Go one, running now
 }
 
 func (r *rig) setRefuse(v bool) {
@@ -73,7 +74,10 @@ func newRigWith(t *testing.T, kind string, hub func(*remote.Hub), opts func(*exe
 	if hub != nil {
 		hub(r.hub)
 	}
+	var serveWG sync.WaitGroup
 	r.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		serveWG.Add(1)
+		defer serveWG.Done()
 		if req.Header.Get("Authorization") != "Bearer tok" {
 			http.Error(w, "no", http.StatusUnauthorized)
 			return
@@ -87,7 +91,10 @@ func newRigWith(t *testing.T, kind string, hub func(*remote.Hub), opts func(*exe
 		}
 		h.Serve(w, req, "m1", "pc")
 	}))
-	t.Cleanup(r.srv.Close)
+	t.Cleanup(func() {
+		r.srv.Close()
+		serveWG.Wait()
+	})
 	r.startExecutor()
 	t.Cleanup(func() { r.stop() })
 	r.waitOnline()
@@ -132,6 +139,15 @@ func (r *rig) startExecutor() {
 	done := make(chan struct{})
 	go func() { _ = exe.Run(ctx); close(done) }()
 	r.drop, r.stop = exe.Drop, func() { cancel(); <-done; exe.Close() }
+	r.mu.Lock()
+	r.exe = exe
+	r.mu.Unlock()
+}
+
+func (r *rig) busy() int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.exe.Busy()
 }
 
 type testWriter struct{ t *testing.T }
@@ -244,6 +260,67 @@ func testRelay(t *testing.T, kind string) {
 		ents, _ := os.ReadDir(filepath.Join(r.state, "holds"))
 		return len(ents) == 0
 	})
+}
+
+// The sessions say which agents idle between turns (Launcher.Idle): the executor hears it as it
+// changes and each time it connects, and counts only the others busy (an update's restart need
+// not wait for them). Away, it counts them all. One that does not say CapIdle is told nothing.
+func TestIdleHolds(t *testing.T) {
+	t.Parallel()
+	r := newRig(t, "go")
+	r.start("u1")
+	r.start("u2")
+	l := r.machine().Launcher().(remote.Launcher)
+	if n := r.busy(); n != 2 {
+		t.Fatalf("none said idle: %d busy", n)
+	}
+	l.Idle("u1", true)
+	waitFor(t, "u1 idle there", func() bool { return r.busy() == 1 })
+	l.Idle("u2", true)
+	waitFor(t, "both idle there", func() bool { return r.busy() == 0 })
+	l.Idle("u2", false) // a turn begins
+	waitFor(t, "u2 at work there", func() bool { return r.busy() == 1 })
+	l.Idle("u2", true)
+	waitFor(t, "u2 idle again", func() bool { return r.busy() == 0 })
+
+	// Away: what was said is void; back: said again.
+	r.setRefuse(true)
+	r.drop()
+	waitFor(t, "offline", func() bool { _, ok := r.machine().Hello(); return !ok })
+	waitFor(t, "all at work while away", func() bool { return r.busy() == 2 })
+	r.setRefuse(false)
+	r.waitOnline()
+	waitFor(t, "idle again once back", func() bool { return r.busy() == 0 })
+
+	// This side restarts: its sessions say it again, the holders taken up.
+	r.mu.Lock()
+	r.hub = r.newHub()
+	r.mu.Unlock()
+	r.drop()
+	r.waitOnline()
+	waitFor(t, "all at work for a new hub", func() bool { return r.busy() == 2 })
+	l = r.machine().Launcher().(remote.Launcher)
+	l.Idle("u1", true)
+	l.Idle("u2", true)
+	time.Sleep(100 * time.Millisecond)
+	if n := r.busy(); n != 2 {
+		t.Fatalf("said idle before taken up: %d busy", n) // no hold of theirs known yet
+	}
+	for _, u := range []string{"u1", "u2"} {
+		if st, _ := l.State(context.Background(), u); !st.Exists {
+			t.Fatalf("%s not taken up", u)
+		}
+	}
+	waitFor(t, "idle as the new hub says", func() bool { return r.busy() == 0 })
+
+	// An older executor: nothing is sent it.
+	old := newRigWith(t, "go", nil, func(o *executor.Options) { o.NoIdle = true })
+	old.start("u3")
+	old.machine().Launcher().(remote.Launcher).Idle("u3", true)
+	time.Sleep(200 * time.Millisecond)
+	if n := old.busy(); n != 1 {
+		t.Fatalf("an older executor: %d busy", n)
+	}
 }
 
 func TestMirror(t *testing.T) { kinds(t, testMirror) }

@@ -19,6 +19,7 @@ import { openChat } from "./route";
 import { showSecret } from "./secrets";
 import { useList } from "./store";
 import { errText, toast } from "./toast";
+import { useMe } from "./data";
 import { Switch, titleOf } from "./ui";
 
 export { confirmTitle, confirmName, ConfirmIcon };
@@ -42,16 +43,17 @@ export function ConfirmCard({ c, at: here }: { c: Need; at: string }) {
  *  goes to this page alone, where it was allowed. */
 function InviteNeedCard({ c, at: here }: { c: Need; at: string }) {
   const { who, facts } = useAsked(c);
-  const [guest, setGuest] = useState(true);
+  const me = useMe().data;
+  const [bash, setBash] = useState(false);
   const [channels, setChannels] = useState<string[]>(() => c.channels ?? []);
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState<"allow" | "deny" | null>(null);
   const [leaving, setLeaving] = useState(false);
-  const ok = sendable(guest, { guilds: [], channels });
+  const ok = sendable(!bash, { guilds: [], channels });
   const answer = async (allow: boolean) => {
     setBusy(allow ? "allow" : "deny");
     try {
-      const r = await api.answerConfirm(c.id, allow, allow ? { guest, ...(guest ? { channels } : {}) } : undefined);
+      const r = await api.answerConfirm(c.id, allow, allow ? { bash, ...(!bash ? { channels } : {}) } : undefined);
       setLeaving(true);
       if (r.invite) showSecret({ invite: r.invite, at: here });
       else if (r.state === "failed") toast(t("err.confirm"), { error: true, description: r.error });
@@ -83,11 +85,11 @@ function InviteNeedCard({ c, at: here }: { c: Need; at: string }) {
         }
         extra={
           <div className="flex flex-col">
-            <div className="flex min-h-8 items-center gap-2">
-              <span className="min-w-0 flex-1 text-sm">{t("guest.mode")}</span>
-              <Switch label={t("guest.mode")} on={guest} onChange={setGuest} />
-            </div>
-            <Unfold open={guest} bleed>
+            {me?.bash && <div className="flex min-h-8 items-center gap-2">
+                <span className="min-w-0 flex-1 text-sm">{t("access.bash")}</span>
+                <Switch label={t("access.bash")} on={bash} onChange={setBash} />
+              </div>}
+            <Unfold open={!bash} bleed>
               <ChannelPicker picked={channels} set={setChannels} />
             </Unfold>
           </div>
@@ -432,12 +434,13 @@ function PairCard({ c }: { c: Need }) {
   const [leaving, setLeaving] = useState(false);
   // Another Iridium that said where it is: allowed, this one links back to it, offering what is
   // chosen here (docs/link.md "双向"); nothing chosen, linked all the same.
-  const back = c.pair?.type === "iridium" && !!c.pair.back;
-  const { chosen, groups, rows: offerRows, picker } = useOffers();
+  const back = !!c.returnLink || (c.pair?.type === "iridium" && !!c.pair.back);
+  const { chosen, groups, rows: offerRows, picker } = useOffers(c.returnScope);
+ const [all,setAll] = useState(!!c.returnScope?.all);
   const answer = async (allow: boolean) => {
     setBusy(allow ? "allow" : "deny");
     try {
-      const r = await api.answerConfirm(c.id, allow, allow && back ? { offered: chosen, groups } : undefined);
+      const r = await api.answerConfirm(c.id, allow, allow && back ? { offered: chosen, ...(all ? { all: true, groups: [] } : { groups }) } : undefined);
       setLeaving(true);
       if (r.state === "failed") toast(t("err.confirm"), { error: true, description: r.error });
       else toast(allow ? t("confirm.pairDone", { name: r.name ?? c.name ?? "" }) : t("toast.denied"));
@@ -454,7 +457,7 @@ function PairCard({ c }: { c: Need }) {
         icon={<ConfirmIcon c={c} size={16} />}
         title={confirmTitle(c)}
         tag={computer ? machineLine(c) : m?.program || m?.type || t("term.channel")}
-        summary={t("confirm.pairCode", { code: c.code ?? "" })}
+        summary={c.returnLink ? `${t("link.back")} · ${c.returnWho}` : t("confirm.pairCode", { code: c.code ?? "" })}
         open={open}
         setOpen={setOpen}
         keys={
@@ -474,7 +477,8 @@ function PairCard({ c }: { c: Need }) {
               <>
                 <span className="text-[length:calc(11px*var(--s))] leading-4 text-ink-4">{t("manage.shared")}</span>
                 {offerRows}
-                <div className="-mx-2">{picker}</div>
+                {c.returnLink && <label className="flex min-h-12 items-center justify-between">{t("link.all")}<Switch label={t("link.all")} on={all} onChange={setAll} /></label>}
+ {!all && <div className="-mx-2">{picker}</div>}
               </>
             )}
           </>

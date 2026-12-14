@@ -3,8 +3,9 @@
 // in inline code).
 import { codeFences, codeParts } from "./codeparts";
 import { type Agent, type Device, type Session, SourceIridium } from "../api/types.gen";
-import { cutAt, splitPlace } from "../places";
+import { cutAt, joinPlace, splitPlace } from "../places";
 import { titleOf } from "../ui";
+import { personPattern } from "../who";
 import { LINK } from "./gallery-lib";
 
 /** A user block's source as the page draws it (QQ-like: a face, a name, a badge on the face):
@@ -14,8 +15,8 @@ import { LINK } from "./gallery-lib";
  *  no device. */
 /** node (you, letter): the node one of another Iridium's is on (node.ts nodeOf), its badge on the face. */
 export type Source =
-  | { kind: "you"; name: string; avatar?: string; device: Device; system?: boolean; node?: string }
-  | { kind: "letter"; name: string; avatar?: string; channel: boolean; type?: string; agent?: Agent; session?: string; workflow?: boolean; where?: string; node?: string }
+  | { kind: "you"; name: string; avatar?: string; pattern?: string; device: Device; system?: boolean; node?: string }
+  | { kind: "letter"; name: string; avatar?: string; pattern?: string; channel: boolean; type?: string; agent?: Agent; session?: string; workflow?: boolean; where?: string; node?: string }
   | { kind: "iridium" };
 
 /** What sourceOf needs to know of who sent a message: an app (host: the node's row, this Iridium),
@@ -23,7 +24,10 @@ export type Source =
 export type Who = { id: string; name: string; avatar?: string; device?: Device; host?: boolean; web?: boolean; type?: string };
 
 /** Your words from terminal x. */
-export const yours = (x: Who): Extract<Source, { kind: "you" }> => ({ kind: "you", name: x.name, avatar: x.avatar, device: x.device ?? "computer" });
+export const yours = (x: Who): Extract<Source, { kind: "you" }> => {
+  const pattern = personPattern(x.id);
+  return { kind: "you", name: x.name, avatar: x.avatar, device: x.device ?? "computer", ...(pattern ? { pattern } : {}) };
+};
 /** A relay of Iridium's under name: its mark, no device. */
 const relay = (name: string): Extract<Source, { kind: "you" }> => ({ kind: "you", name, device: "none", system: true });
 
@@ -70,7 +74,8 @@ export function sourceOf(from: string | undefined, terminal: string | undefined,
   if (e?.web) return yours(e);
   if (!e && (from === "Iridium" || from === "主机" || from === "本机")) return machine();
   // A plugin writes "[name·sender]": the plugin's avatar, the whole tag as the name.
-  return { kind: "letter", name: from, avatar: e?.avatar, channel: true, ...(e?.type ? { type: e.type } : {}) };
+  const pattern = personPattern(e?.id ?? terminal);
+  return { kind: "letter", name: from, avatar: e?.avatar, channel: true, ...(e?.type ? { type: e.type } : {}), ...(pattern ? { pattern } : {}) };
 }
 
 /** src with the device its words were sent from (a browser's passkey's), when it is a person's
@@ -114,8 +119,8 @@ const SID_ONLY = new RegExp(`^${LINK_SID}$`);
 
 /** A session or a place named in words (docs/plan.md "@", 2026-11-12): a link of Iridium's in the
  *  words where it was put, the same written by you and by an agent. A session [title](ir:session/<id>),
- *  its id or the start of one; a place [name](ir:folder/<computer>@<node>:<path>)
- *  (ir:folder/host@Kumo-2:/home/otae/ir, ir:folder/otae-2@Kumo-2:C:\Code\Ds), the path as that
+ *  its id or the start of one; a place [name](ir:folder//@ir/<computer>@<node>/<path>)
+ *  (ir:folder//@ir/host@Kumo-2/home/otae/ir, ir:folder//@ir/otae-2@Kumo-2/C/Code/Ds), the path as that
  *  computer writes it, <…> round it when it has a space or a bracket. A place's at: its prefix as
  *  written; machine: its computer at this node (none: the host); node: another Iridium it is at.
  *  agent: a session's agent where known without the list (an ir new step's). text: the link as
@@ -164,7 +169,7 @@ export const sessionLink = (title: string, id: string) => `[${sayable(title)}](i
 /** How words name a place: by its prefix (at: "<computer>@<node>", atNode) and its path as that
  *  computer writes it. */
 export function placeLink(name: string, path: string, at: string): string {
-  const url = `ir:folder/${`${at}:${path}`.replace(/[<>\n]/g, "")}`;
+  const url = `ir:folder/${joinPlace(at, path).replace(/[<>\n]/g, "")}`;
   return `[${sayable(name) || "/"}](${/[\s()]/.test(url) ? `<${url}>` : url})`;
 }
 

@@ -1,8 +1,10 @@
 package server
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
@@ -222,6 +224,29 @@ func TestGuestMakesChannelInGroup(t *testing.T) {
 	}
 	if st, _ := l.s.ss.State(ch.ID); !st.Archived {
 		t.Fatal("not archived")
+	}
+	path := "/v1/internal/guilds/" + strconv.FormatInt(w.groupA, 10)
+	l.want(200, "socket", "PATCH", path, api.GuildPatch{Path: new("")}, nil)
+	code, unbound := mk(w.groupA, nil)
+	if code != 200 {
+		t.Fatalf("guest in unbound group: %d", code)
+	}
+	if st, err := l.s.ss.State(unbound.ID); err != nil || st.Cwd != filepath.Join(l.s.Home, api.ScratchDir) || st.Workspace != w.groupA {
+		t.Fatalf("guest working directory: %+v %v", st, err)
+	}
+	if code, _ := mk(w.groupA, map[string]any{"cwd": atHost(l.work)}); code != 403 {
+		t.Fatalf("guest chose an outside directory: %d", code)
+	}
+	_, _, img := attachedFiles(t, l.work)
+	l.want(200, "socket", "PUT", path+"/avatar", map[string]string{"avatar": base64.StdEncoding.EncodeToString(img)}, nil)
+	if code := w.get('B', path+"/avatar", nil); code != 200 {
+		t.Fatalf("guest reading a shared avatar: %d", code)
+	}
+	if code := w.get('B', "/v1/internal/guilds/"+strconv.FormatInt(w.groupB, 10)+"/avatar", nil); code != 422 {
+		t.Fatalf("unshared guild avatar: %d", code)
+	}
+	if code, _ := w.do('B', "DELETE", path+"/avatar", nil, ""); code != 403 {
+		t.Fatalf("guest removed a guild avatar: %d", code)
 	}
 }
 

@@ -4,7 +4,7 @@
 // (plan "弱网"): a row the mouse rests on, a session whose turn ends off screen, and those the page
 // warms of its own (src/warm.ts picks them): each one's newest page, held apart till it is visited.
 import { api, queryClient, type First } from "./api/client";
-import type { Block, DraftEvent, MessagePage, NewMember, Session, SessionState } from "./api/types.gen";
+import type { AgentQuota, Block, Quota, DraftEvent, MessagePage, NewMember, Session, SessionState } from "./api/types.gen";
 import { anyUnsentChannel, channelLog, heldLog } from "./chat/channel/log";
 import { seedSpans } from "./chat/spans";
 import { getCarried, setCarried } from "./store";
@@ -386,7 +386,7 @@ export class Messages {
 }
 
 /** How many blocks the chats seen lately hold in all, at most (Rhodium #415). */
-export const KEPT_BLOCKS = 2000;
+export const KEPT_BLOCKS = 4000;
 
 /** A session's chat as kept: its conversation, its scroll place as it was left. */
 /** place.from, n: the first turn drawn (its key) and how many from the end, when not all are
@@ -398,6 +398,19 @@ const newChat = (id: string, get?: Get): Chat => ({ log: new Messages(id, get), 
 const kept = new Map<string, Chat>();
 /** The one chat fetched ahead last, till its visit takes it: apart from those seen lately. */
 let early: { id: string; it: Chat; stop: AbortController } | undefined;
+
+function keepChat(id: string, it: Chat) {
+  kept.delete(id);
+  kept.set(id, it);
+  let all = 0;
+  for (const c of kept.values()) all += c.log.blocks.length;
+  for (const [k, c] of kept) {
+    if (all <= KEPT_BLOCKS || c === it) break;
+    all -= c.log.blocks.length;
+    kept.delete(k);
+    whole.delete(k);
+  }
+}
 
 /** The chat of session id, as last seen if kept; kept now, the least lately seen going once the
  *  blocks are over KEPT_BLOCKS, never this one. */
@@ -415,16 +428,7 @@ export function chatOf(id: string): Chat {
     it.log.back = true;
   }
   it ??= newChat(id);
-  kept.delete(id);
-  kept.set(id, it);
-  let all = 0;
-  for (const c of kept.values()) all += c.log.blocks.length;
-  for (const [k, c] of kept) {
-    if (all <= KEPT_BLOCKS || c === it) break;
-    all -= c.log.blocks.length;
-    kept.delete(k);
-    whole.delete(k);
-  }
+  keepChat(id, it);
   return it;
 }
 
@@ -504,7 +508,12 @@ export function nodeStateSoon(id: string): void {
 }
 /** The quota of the account a session another Iridium runs is under, asked of that one
  *  (meters.tsx QuotaBars): one it runs for this one, or an agent of its channel (nodeStateAhead). */
-export const sessionQuotaQ = (session: string) => ({ queryKey: ["quota", "session", session], queryFn: () => api.sessionQuota(session), staleTime: 30_000 });
+export const sessionQuotaQ = (session: string) => ({
+  queryKey: ["quota", "session", session],
+  queryFn: () => api.sessionQuota(session),
+  select: (q: AgentQuota | null): Quota => ({ agents: q ? [q] : [] }),
+  staleTime: 30_000,
+});
 
 /** A node's channel's agents (its members, who.ts), their states and quotas asked ahead. */
 const nodeAgentsAhead = (members: { member: string; node?: string }[]) =>
@@ -579,8 +588,40 @@ export function since(it: Chat, visit = false): void {
 const whole = new Set<string>();
 /** Whether channel id's page has all of its first screen: its channel's log (or its record for a
  *  transcript-only session). */
-export const isWhole = (id: string) => whole.has(id) && (!!heldLog(id) || !!peekChat(id)?.log.loaded);
+export const isWhole = (id: string) => !!heldLog(id) || (whole.has(id) && !!peekChat(id)?.log.loaded);
+
+/** Seeds a brand-new empty channel just created on this page so ChannelPage and pageTurn render
+ *  its Hand and composer whole on frame 0 without waiting on IndexedDB or GET /sessions/{id}/first. */
+export function seedMadeChannel(id: string, row?: { cwd?: string; computer?: string; workspace?: number }): void {
+  chatOf(id);
+  channelLog(id).log.take({ data: [], start: 0, end: 0, more: false });
+  whole.add(id);
+  if (!isFar(id) && !getCarried(`session:${id}`)) {
+    const now = Date.now();
+    setCarried(`session:${id}`, {
+      id,
+      agent: "" as SessionState["agent"],
+      cwd: row?.cwd ?? "",
+      ...(row?.computer ? { computer: row.computer } : {}),
+      ...(row?.workspace ? { workspace: row.workspace } : {}),
+      channel: true,
+      status: "idle",
+      hosted: false,
+      live: false,
+      updatedAt: now,
+      createdAt: now,
+      asks: [],
+      tasks: [],
+      queue: [],
+      end: 0,
+      proc: -1,
+    } as SessionState);
+  }
+}
 const firsts = new Map<string, Promise<void>>();
+/** Channels with an api.first() request in flight (including post-fromDevice background refresh). */
+const firstLive = new Map<string, Promise<void>>();
+export const firstPending = (id: string): Promise<void> | undefined => firstLive.get(id) ?? firsts.get(id);
 /** When each state the first screens brought came (ms). */
 const stateCame = new Map<string, number>();
 export const freshState = (id: string) => fresh(stateCame.get(id) ?? 0);
@@ -605,11 +646,16 @@ export function firstScreen(id: string, it: Chat = chatOf(id), init?: RequestIni
   const key = `session:${id}`;
   const was = getCarried<SessionState>(key);
   const log = it.log;
-  // A node's channel (docs/node.md "目标"): no first screen of Iridium's own there, nor a copy
-  // on this device; its newest messages and its members by Satori, which goes to the node.
+  // A node's channel (docs/node.md "目标"): restored from this device's copy on frame 0 while
+  // Satori refreshes its newest messages and members from the node in parallel.
   if (isFar(id)) {
-    p = Promise.all([
-      channelLog(id).log.newer().catch(() => {}),
+    const chLog = channelLog(id).log;
+    const since = chLog.mark();
+    const net = Promise.all([
+      (chLog.loaded && !chLog.restored
+        ? chLog.newer()
+        : api.channelMessages(id, {}).then((pg) => void (!init?.signal?.aborted && chLog.take(pg, since)))
+      ).catch(() => {}),
       // Its agents' states and quotas with them: their faces' lamps, the bars after their names,
       // drawn with the rest.
       api.members(id).then(
@@ -620,8 +666,35 @@ export function firstScreen(id: string, it: Chat = chatOf(id), init?: RequestIni
         },
         () => {},
       ),
-    ]).then(() => void (init?.signal?.aborted || whole.add(id)));
-    p = p.finally(() => {
+      api.reads(id).then(
+        (r) => {
+          if (init?.signal?.aborted || getCarried(`reads:${id}`)) return;
+          setCarried(`reads:${id}`, r);
+        },
+        () => {},
+      ),
+    ])
+      .then(() => {
+        if (!init?.signal?.aborted) {
+          whole.add(id);
+          copyLater(id);
+        }
+      })
+      .finally(() => {
+        if (firstLive.get(id) === net) firstLive.delete(id);
+      });
+    firstLive.set(id, net);
+    p = (
+      typeof indexedDB === "undefined"
+        ? net
+        : fromDevice(id, it).then((hit) => {
+            if (hit && !init?.signal?.aborted) {
+              whole.add(id);
+              return;
+            }
+            return net;
+          })
+    ).finally(() => {
       firsts.delete(id);
       if (it.coming === p) it.coming = undefined;
     });
@@ -635,26 +708,37 @@ export function firstScreen(id: string, it: Chat = chatOf(id), init?: RequestIni
     if (await fromDevice(id, it)) {
       whole.add(id);
       const mine = getCarried<SessionState>(key);
-      void api
+      const bg = api
         .first(id, {}, init)
         .then((f) => {
           if (getCarried(key) === mine) setCarried(key, f.session);
           putFirst(id, f, log);
           copyLater(id);
         })
-        .catch(() => {});
+        .catch(() => {})
+        .finally(() => {
+          if (firstLive.get(id) === bg) firstLive.delete(id);
+        });
+      firstLive.set(id, bg);
       return;
     }
-    try {
-      const f = await api.first(id, {}, init);
-      if (getCarried(key) === was) setCarried(key, f.session);
-      putFirst(id, f, log);
-      whole.add(id);
-      copyLater(id);
-    } catch {
-      // Stopped (the mouse left its row): nothing came. Else the page asks part by part.
-      if (!init?.signal?.aborted) whole.add(id);
-    }
+    const req = api
+      .first(id, {}, init)
+      .then((f) => {
+        if (getCarried(key) === was) setCarried(key, f.session);
+        putFirst(id, f, log);
+        whole.add(id);
+        copyLater(id);
+      })
+      .catch(() => {
+        // Stopped (the mouse left its row): nothing came. Else the page asks part by part.
+        if (!init?.signal?.aborted) whole.add(id);
+      })
+      .finally(() => {
+        if (firstLive.get(id) === req) firstLive.delete(id);
+      });
+    firstLive.set(id, req);
+    await req;
   })().finally(() => {
     firsts.delete(id);
     if (it.coming === p) it.coming = undefined;
@@ -716,17 +800,17 @@ function putFirst(id: string, f: First, log: Messages): void {
     stateCame.set(x, Date.now());
   }
   if (!f.log) return;
-  channelLog(id).log.take(f.log);
   if (f.work?.length) seedSpans(f.work);
+  channelLog(id).log.take(f.log);
   if (f.reads && !getCarried(`reads:${id}`)) setCarried(`reads:${id}`, f.reads);
 }
 
-/** Watches the list for turns that end: tells turnEnded. */
+/** Watches the list for turns that end: tells turnEnded for visible rows and chats already cached in memory. */
 export function watchTurns(list: Session[], was: Map<string, string>, open: string | null, visible: ReadonlySet<string>) {
   for (const s of list) {
     const before = was.get(s.id);
     was.set(s.id, s.status);
-    if ((before === "running" || before === "compacting") && (s.status === "idle" || s.status === "waiting") && visible.has(s.id)) turnEnded(s.id, open);
+    if ((before === "running" || before === "compacting") && (s.status === "idle" || s.status === "waiting") && (visible.has(s.id) || kept.has(s.id) || !!heldLog(s.id))) turnEnded(s.id, open);
   }
 }
 
@@ -746,13 +830,13 @@ let pumping = false;
 /** The chats warmed now, first first (for tests). */
 export const warmed = () => [...warm.keys()];
 
-/** Stop warming rows hidden by a fold immediately, before the next idle pick. */
+/** Stop warming rows hidden by a fold immediately, before the next idle pick. (Channels whose
+ *  log already landed stay whole via heldLog in channel/log.ts.) */
 export function coolExcept(want: ReadonlySet<string> | ReadonlyMap<string, number>): void {
   for (const [id, w] of warm) {
     if (want.has(id)) continue;
     w.stop.abort();
     warm.delete(id);
-    // Its first screen goes with it: not drawn as whole from nothing.
     if (!kept.has(id)) whole.delete(id);
   }
 }

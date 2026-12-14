@@ -2,12 +2,17 @@ package agy
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/base64"
 	"encoding/json"
+	"io"
+	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/kumoSleeping/iridium/internal/passthrough"
 )
 
 // names are agy's tools by the names the page knows (Claude's, pi's): seen in agy 1.5.9's
@@ -28,13 +33,15 @@ var names = map[string]string{
 	"read_url_content":     "webfetch",
 }
 
+var fileKeys = []string{"Path", "AbsolutePath", "TargetFile", "File"}
+
 // aliases are agy's input fields by the names the page reads (file_path, command...), each
 // given the first of its own that is there.
 var aliases = []struct {
 	to   string
 	from []string
 }{
-	{"file_path", []string{"Path", "AbsolutePath", "TargetFile", "File"}},
+	{"file_path", fileKeys},
 	{"command", []string{"CommandLine"}},
 	{"cwd", []string{"Cwd"}},
 	{"content", []string{"Content", "CodeContent"}},
@@ -51,6 +58,8 @@ var aliases = []struct {
 func toolOf(u *update) (string, any) {
 	name := u.Name
 	if n, ok := names[name]; ok {
+		name = n
+	} else if n, ok := passthrough.CanonicalTool(name); ok {
 		name = n
 	}
 	if name == "" {
@@ -117,37 +126,6 @@ const pictureMax = 8 << 20
 // pictureTypes are the pictures by the end of their name, as the model is given them.
 var pictureTypes = map[string]string{".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif", ".webp": "image/webp"}
 
-// pictureOf is the picture a read of u gave the model, as content blocks the record keeps
-// (transcript.Entry.Content): agy's ACP says only the file's path, so it is read where agy runs
-// as the read ends, the picture it was just given (otae, 2026-11-23: agy's 读图片 had nothing to
-// open). Nil for anything else, a failed read, or one not to be read.
-func (d *Driver) pictureOf(u *update) json.RawMessage {
-	if u.Status != "completed" || u.ToolKind != "read" || d.readFile == nil {
-		return nil
-	}
-	path := ""
-	if len(u.Locations) > 0 {
-		path = u.Locations[0].Path
-	}
-	if path == "" {
-		var in struct {
-			Path string `json:"Path"`
-		}
-		_ = json.Unmarshal(u.RawInput, &in)
-		path = in.Path
-	}
-	mime := pictureTypes[strings.ToLower(filepath.Ext(path))]
-	if mime == "" {
-		return nil
-	}
-	data, err := d.readFile(path)
-	if err != nil || len(data) == 0 || len(data) > pictureMax {
-		return nil
-	}
-	b, _ := json.Marshal([]map[string]string{{"type": "image", "data": base64.StdEncoding.EncodeToString(data), "mimeType": mime}})
-	return b
-}
-
 // readTextMax caps the raw file size read for a text read_file result, and readLinesMax /
 // readBytesMax mirror agy's read_file window (800 lines, 46 KiB).
 const (
@@ -156,48 +134,68 @@ const (
 	readBytesMax = 46080
 )
 
-// readTextOf reads the text slice that agy's read_file just gave the model when ACP's
-// tool_call_update omits output content (same reason as pictureOf above). Skips binary files,
-// pictures, failed reads, and oversized files.
-func (d *Driver) readTextOf(u *update, t tool) string {
-	if u.Status != "completed" || (u.ToolKind != "read" && t.name != "read") || d.readFile == nil {
-		return ""
+// ACP may give only a path. Snapshot it on a live completion, including
+// after a daemon restart. Replaying a call must never read today's file.
+func readResult(u *update, t tool, text string) (string, json.RawMessage) {
+	if u.Status != "completed" || (u.ToolKind != "read" && t.name != "read") {
+		return text, nil
 	}
 	path := ""
 	if len(u.Locations) > 0 {
 		path = u.Locations[0].Path
 	}
-	var startLine, endLine int
-	var in map[string]any
+	// The final update need not repeat the input from tool_call.
+	in, _ := t.input.(map[string]any)
+	var last map[string]any
 	if len(u.RawInput) > 0 {
-		_ = json.Unmarshal(u.RawInput, &in)
+		_ = json.Unmarshal(u.RawInput, &last)
 	}
-	if in == nil {
-		in, _ = t.input.(map[string]any)
-	}
-	if in != nil {
-		if path == "" {
-			for _, k := range []string{"Path", "file_path", "AbsolutePath", "TargetFile", "File"} {
-				if s, ok := in[k].(string); ok && s != "" {
-					path = s
-					break
-				}
+	file := func(m map[string]any) string {
+		if p, _ := m["file_path"].(string); p != "" {
+			return p
+		}
+		for _, k := range fileKeys {
+			if p, _ := m[k].(string); p != "" {
+				return p
 			}
 		}
-		if v, ok := in["StartLine"].(float64); ok && v > 0 {
-			startLine = int(v)
-		}
-		if v, ok := in["EndLine"].(float64); ok && v > 0 {
-			endLine = int(v)
-		}
-	}
-	if path == "" || pictureTypes[strings.ToLower(filepath.Ext(path))] != "" {
 		return ""
 	}
-	data, err := d.readFile(path)
-	if err != nil || len(data) == 0 || len(data) > readTextMax {
-		return ""
+	if path == "" {
+		path = cmp.Or(file(last), file(in))
 	}
+	mime := pictureTypes[strings.ToLower(filepath.Ext(path))]
+	if path == "" || (mime == "" && text != "") {
+		return text, nil
+	}
+	limit := readTextMax
+	if mime != "" {
+		limit = pictureMax
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return text, nil
+	}
+	defer f.Close()
+	data, err := io.ReadAll(io.LimitReader(f, int64(limit)+1))
+	if err != nil || len(data) == 0 || len(data) > limit {
+		return text, nil
+	}
+	if mime != "" {
+		b, _ := json.Marshal([]map[string]string{{"type": "image", "data": base64.StdEncoding.EncodeToString(data), "mimeType": mime}})
+		return text, b
+	}
+	line := func(k string) int {
+		v, ok := last[k].(float64)
+		if !ok {
+			v, _ = in[k].(float64)
+		}
+		return max(0, int(v))
+	}
+	return readText(data, line("StartLine"), line("EndLine")), nil
+}
+
+func readText(data []byte, startLine, endLine int) string {
 	sample := data[:min(len(data), 4096)]
 	if bytes.IndexByte(sample, 0) >= 0 || !utf8.Valid(sample) {
 		return ""

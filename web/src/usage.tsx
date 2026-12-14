@@ -30,15 +30,15 @@ import { SystemMark } from "./me";
 import { motion, reduced } from "./motion";
 import { errText } from "./toast";
 import { hueColor, useHues } from "./hues";
-import { keptQuery, manages, useApps } from "./data";
+import { keptQuery, canUseHost, useApps } from "./data";
 import { useUsageAt, type UsageAt } from "./route";
-import { useList } from "./store";
+import { useCarriedPick, useListRow } from "./store";
 import { agentName, AGENTS, Avatar, cn, keep, kept, Logo, PeerFace, PopSurface, ServerFace, Tip, tokens } from "./ui";
-import { byVia, grouped, groupOf, IRIDIUM, VIA } from "./usagevia";
+import { personPattern, selfNode } from "./who";
+import { byVia, grouped, groupOf, IRIDIUM } from "./usagevia";
 import { Pills } from "./pills";
 import { quotaQ, quotaRead, useQuota, useRefreshQuota } from "./quota";
 import { UsageQuota } from "./usagequota";
-import { WithNode } from "./nodebadge";
 import { farNode, NODE_TYPE, nodeIn } from "./node";
 
 export const dollars = (n: number) => (n >= 1000 ? `$${Math.round(n).toLocaleString("en-US")}` : n >= 100 ? `$${Math.round(n)}` : `$${n.toFixed(2)}`);
@@ -50,10 +50,10 @@ const RANGES = [1, 7, 30] as const;
  *  wherever it ran (scope=used), or 本机 Agent, the turns run here (the server's default). */
 type UsageScope = "agents" | "used";
 const SCOPES: readonly UsageScope[] = ["used", "agents"];
-/** The scope the page draws: the one last chosen on this device (chosen), where the page is
- *  everyone's here and a node is among the apps; else the turns run here. */
-const scopeOf = (at: UsageAt | undefined, apps: Apps | null | undefined, chosen: string | null): UsageScope =>
-  chosen === "used" && !at?.node && !at?.session && !!apps?.apps.some((a) => a.type === NODE_TYPE) ? "used" : "agents";
+/** The scope the page draws: the one last chosen on this device (chosen), defaulting to 本机使用
+ *  where the page is everyone's here and a node is among the apps; else the turns run here. */
+export const scopeOf = (at: UsageAt | undefined, apps: Apps | null | undefined, chosen: string | null): UsageScope =>
+  chosen !== "agents" && !at?.node && !at?.session && !!apps?.apps.some((a) => a.type === NODE_TYPE) ? "used" : "agents";
 
 /** The last days' usage. The last answer stays while another range loads. */
 export const usageQ = (days: number, at: UsageAt = {}, scope: UsageScope = "agents") => ({ queryKey: ["usage", days, at.node ?? "", at.session ?? "", scope], staleTime: 30_000, ...keptQuery(`usage:${days}:${at.node ?? ""}${at.session ? `:${at.session}` : ""}${scope === "used" ? ":used" : ""}`, () => api.usage(days, undefined, days === 1 ? "hour" : undefined, at.node, at.session, scope)) });
@@ -66,7 +66,7 @@ export const usageAhead = (at?: UsageAt) => {
   const scope = scopeOf(at, queryClient.getQueryData<Apps>(["apps"]), kept("usage.scope"));
   void queryClient.prefetchQuery(usageQ(FIRST_RANGE, at, scope));
   // Everyone's here: its 额度 too, and the usage here its 5 小时 and 7 天 windows are split by.
-  if (at?.node || at?.session || !manages(queryClient.getQueryData<Me>(["me"]))) return;
+  if (at?.node || at?.session || !canUseHost(queryClient.getQueryData<Me>(["me"]))) return;
   void queryClient.prefetchQuery(usageQ(1));
   if (scope === "used") void queryClient.prefetchQuery(usageQ(7));
   void queryClient.prefetchQuery(quotaQ);
@@ -77,8 +77,11 @@ const heatQ = (days: number, at: UsageAt, scope: UsageScope) => ({ queryKey: ["u
  *  or the one the session runs at, as the apps name it; "" everyone's here. */
 export function usePlaceName(at: UsageAt): string {
   const apps = useApps().data?.apps;
-  const row = useList()?.find((x) => x.id === at.session);
-  const id = at.node || row?.node || farNode(at.session) || "";
+  // A session another node hosts for us has no list row. An explicitly
+  // qualified session still asks its channel's node, wherever it runs.
+  const row = useListRow(at.session);
+  const node = useCarriedPick<{ node?: string }, string | undefined>(at.session ? "session:" + at.session : null, (s) => s?.node);
+  const id = at.node || farNode(at.session) || node || row?.node || "";
   return id ? (apps?.find((a) => a.id === id)?.name ?? id) : "";
 }
 const rangeName = (days: number) => (days === 1 ? t("usage.last24h") : t("usage.lastDays", { n: days }));
@@ -267,6 +270,8 @@ const weekdayName = (wd: number, narrow = false) => {
   return narrow ? fmt("w", { weekday: "narrow" }).format(d) : fmt("ws", { weekday: "short" }).format(d);
 };
 
+const usagePattern = (id: string, x?: { app?: string; type?: string }) => (id.includes("/") ? personPattern(id) : x && !x.type && x.app && x.app === selfNode() ? personPattern(`${x.app}/${id}`) : undefined);
+
 /** A login in the usage: its avatar and name; "" (who began the turns not known) and removed
  *  ones said so. The avatar takes the login's colour as a tint, not a ring. Another Iridium
  *  linked: its face, its name's first letter where it gave none. */
@@ -275,11 +280,7 @@ function who(u: Usage | undefined, id: string): { name: string; mark: (size: num
   if (x)
     return {
       name: x.name,
-      mark: (n, tint) => (x.app === SystemID ? <SystemMark size={n} tint={tint} /> : x.type === "iridium" ? <PeerFace src={x.avatar} size={n} id={id} name={x.name} /> : (
-          <WithNode of={id.slice(id.indexOf(VIA) + 1)} size={n}>
-            <Avatar src={x.avatar} name={x.name} size={n} tint={tint} />
-          </WithNode>
-        )),
+      mark: (n, tint) => (x.app === SystemID ? <SystemMark size={n} tint={tint} /> : x.type === "iridium" ? <PeerFace src={x.avatar} size={n} id={id} name={x.name} /> : <Avatar src={x.avatar} name={x.name} size={n} tint={tint} pattern={usagePattern(id, x)} />),
     };
   const Icon = id ? UserX : CircleHelp;
   return {
@@ -378,7 +379,7 @@ export function UsagePage() {
   const where = useUsageAt();
   const place = usePlaceName(where);
   const apps = useApps().data;
-  const [chosen, setScope] = useKept<UsageScope>("usage.scope", SCOPES, "agents");
+  const [chosen, setScope] = useKept<UsageScope>("usage.scope", SCOPES, "used");
   const scope = scopeOf(where, apps, chosen);
   // Two scopes to choose from: everyone's here, with another Iridium linked.
   const scoped = scopeOf(where, apps, "used") === "used";
@@ -659,29 +660,39 @@ export function UsagePage() {
   return (
     <div ref={root} className="flex min-h-0 flex-1 flex-col">
       {/* The title's line as the file browser's; the page's two choices on it with the room, else
-          on a line of their own under it, as plain words and marks (the user, 2026-11-08). No
-          close key (kumo, 2026-12-06: a press beside the window shuts it): narrow, the line only
-          for another computer's name, the turning mark on the choices' line. */}
+          on a line of their own under it, as plain words and marks (the user, 2026-11-08). */}
       <Dialog.Title className="sr-only">{place ? `${t("usage.title")} · ${place}` : t("usage.title")}</Dialog.Title>
-      {(wide || place || scopes) && (
-        <header className="flex h-12 shrink-0 items-center gap-1 px-3 pointer-coarse:h-13">
+      <header className="flex h-12 shrink-0 items-center gap-1 px-3 pr-12 pointer-coarse:h-13 pointer-coarse:pr-13">
           {/* No title at its top left (kumo, 2026-11-27): the window says what it is; another
-              computer's, its name in its place; with another Iridium linked, the scopes. */}
-          {scopes}
-          <span className="min-w-0 flex-1 truncate text-sm text-ink-3">{place}</span>
-          {wide && fetching}
-          {wide && (
-            <div className="flex items-center gap-4">
+              computer's, its name in its place; with another Iridium linked, the scopes. When
+              narrow without scopes or place, the ranges take the top-left lane opposite the × close key. */}
+          {!wide && !place && !scopes ? (
+            <>
               <Ranges value={days} onChange={(n) => (capture(), setDays(n), setDay(null))} />
-              <Harnesses on={(a) => !hidden.has(a)} onToggle={(a) => (capture(), toggleHarness(a))} onOnly={(a) => (capture(), onlyHarness(a))} />
-            </div>
+              <span className="flex min-w-0 flex-1 justify-end">{fetching}</span>
+            </>
+          ) : (
+            <>
+              {scopes}
+              <span className="min-w-0 flex-1 truncate text-sm text-ink-3">{place}</span>
+              {wide && fetching}
+              {wide && (
+                <div className="flex items-center gap-4">
+                  <Ranges value={days} onChange={(n) => (capture(), setDays(n), setDay(null))} />
+                  <Harnesses on={(a) => !hidden.has(a)} onToggle={(a) => (capture(), toggleHarness(a))} onOnly={(a) => (capture(), onlyHarness(a))} />
+                </div>
+              )}
+            </>
           )}
         </header>
-      )}
       {!wide && (
-        <div className={cn("flex h-9 shrink-0 items-center gap-2 px-3", !place && !scopes && "mt-3")}>
-          <Ranges value={days} onChange={(n) => (capture(), setDays(n), setDay(null))} />
-          <span className="flex min-w-0 flex-1 justify-center">{fetching}</span>
+        <div className={cn("flex min-h-9 shrink-0 flex-wrap items-center gap-x-2 gap-y-1 px-3", !place && !scopes && "-mt-1")}>
+          {(place || scopes) && (
+            <>
+              <Ranges value={days} onChange={(n) => (capture(), setDays(n), setDay(null))} />
+              <span className="flex min-w-0 flex-1 justify-center">{fetching}</span>
+            </>
+          )}
           <Harnesses on={(a) => !hidden.has(a)} onToggle={(a) => (capture(), toggleHarness(a))} onOnly={(a) => (capture(), onlyHarness(a))} />
         </div>
       )}
@@ -1369,7 +1380,7 @@ function GroupHead({ id, u, xs, metric, on, open, onOpen, onOnly }: { id: string
   return (
     <div data-row={`g:${id}`} className="g-fade -mx-1.5 flex min-w-0 items-center">
       <button type="button" aria-expanded={open} {...hold} className={cn("g-press flex min-w-0 flex-1 items-center gap-2.5 rounded-md px-1.5 py-1.5 text-left outline-offset-1 hover:g-picked", PRESS)}>
-        <span className={cn("grid transition-[opacity,filter] duration-(--dur-2)", !on && OUT)}>{id === IRIDIUM ? <ServerFace size={26} /> : w?.type === "iridium" ? <PeerFace src={w.avatar} size={26} id={id} name={name} /> : <Avatar src={w?.avatar} name={name} size={26} />}</span>
+        <span className={cn("grid transition-[opacity,filter] duration-(--dur-2)", !on && OUT)}>{id === IRIDIUM ? <ServerFace size={26} /> : w?.type === "iridium" ? <PeerFace src={w.avatar} size={26} id={id} name={name} /> : <Avatar src={w?.avatar} name={name} size={26} pattern={usagePattern(id, w ?? undefined)} />}</span>
         <span className={cn("flex min-w-0 flex-1 items-baseline gap-2 transition-[opacity,filter] duration-(--dur-2)", !on && OUT)}>
           <span className="flex min-w-0 flex-1 items-center gap-1">
             <span className="truncate text-sm font-medium">{name}</span>

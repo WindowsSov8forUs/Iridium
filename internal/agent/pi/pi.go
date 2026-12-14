@@ -25,8 +25,17 @@ import (
 //go:embed approval.ts
 var approvalSource []byte
 
+//go:embed passthrough.ts
+var passthroughSource []byte
+
 // ExtensionFile is the approval extension's name, written beside the session's system prompt.
 const ExtensionFile = "iridium-approval.ts"
+
+// PassthroughFile is the remote single-file passthrough extension's name.
+const PassthroughFile = "iridium-fs.ts"
+
+// ToolsHash fingerprints the embedded extensions loaded at launch.
+func ToolsHash() string { return agent.HashBytes(approvalSource, passthroughSource) }
 
 // MaxLine: longer output lines are skipped with a protocol error.
 const MaxLine = 64 << 20
@@ -158,8 +167,8 @@ func SplitLevel(s string) (model, level string) {
 	return s, ""
 }
 
-// Spawn gives the holder's spec. --session-id opens the session if this directory has it and
-// starts it if not, so a new session and a resumed one launch alike. pi never sees Claude's keys
+// --session finds the existing ID even after a directory change. Only
+// --session-id creates a new session with that ID. pi never sees Claude's keys
 // (its bundled Anthropic SDK reads them) nor a parent session's variables. Model is pi's
 // "provider/id", maybe with ":level".
 func (d *Driver) Spawn(o agent.SpawnOptions) (hold.Spec, error) {
@@ -176,7 +185,11 @@ func (d *Driver) Spawn(o agent.SpawnOptions) (hold.Spec, error) {
 	if !slices.Contains(Modes, mode) {
 		return hold.Spec{}, fmt.Errorf("pi: no approval mode %q (%s)", mode, strings.Join(Modes, ", "))
 	}
-	argv = append(argv, "--mode", "rpc", "--session-id", o.Session)
+	flag := "--session-id"
+	if o.Resume {
+		flag = "--session"
+	}
+	argv = append(argv, "--mode", "rpc", flag, o.Session)
 	if prompt != "" {
 		argv = append(argv, "--append-system-prompt", prompt)
 	}
@@ -199,6 +212,13 @@ func (d *Driver) Spawn(o agent.SpawnOptions) (hold.Spec, error) {
 			return hold.Spec{}, err
 		}
 		argv = append(argv, "-e", ext)
+	}
+	if !o.Probe && o.SystemPromptFile != "" {
+		fsExt, err := o.LaunchFile(PassthroughFile, passthroughSource)
+		if err != nil {
+			return hold.Spec{}, err
+		}
+		argv = append(argv, "-e", fsExt)
 	}
 	d.mu.Lock()
 	d.spawned, d.mode = true, mode

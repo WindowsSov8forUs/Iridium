@@ -33,10 +33,9 @@ import { useApps } from "./data";
 import { selfNode } from "./who";
 import { t, useLang } from "./i18n";
 import { Code } from "./chat/hl";
-import { Segmented } from "./me";
 import { Crop } from "./profile";
 import { Disc, ItemRow } from "./itemrow";
-import { Group, Item } from "./rows";
+import { Field } from "./rows";
 import { errText, nameError, toast, toasts } from "./toast";
 import { AGENTS as AGENT_MARKS, ago, CopyKey, IconKey, own, Switch, Tip, useLongPress, useMenuAt, usePointAnchor, fine, SureKey, MenuPortal, MENU_ROW } from "./ui";
 import { MenuItems, type MenuItem } from "./sidebar";
@@ -113,24 +112,46 @@ export function irLine(os: JoinOS, at: string, code: string, proxy = false): str
   return ["ir", ...joinArgs(at, code, proxy)].map((w) => word(os, w)).join(" ");
 }
 
+export type ConnectOptions = {
+  service?: boolean;
+  shell?: boolean;
+  name?: string;
+};
+
+/** Single-user native script line (connect.sh on macOS/Linux, connect.ps1 on Windows). */
+export function connectLine(
+  os: JoinOS,
+  at: string,
+  code: string,
+  opts: boolean | ConnectOptions = true,
+): string {
+  const o: ConnectOptions = typeof opts === "boolean" ? { service: opts } : opts;
+  const base = at.replace(/\/+$/, "");
+  const url = os === "win" ? `${base}/connect.ps1` : `${base}/connect.sh`;
+  const extras: string[] = [];
+  if (o.service === false) extras.push("--no-service");
+  if (o.shell === false) extras.push("--no-shell");
+  const name = o.name?.trim();
+  if (name) extras.push("--name", word(os, name));
+  const tail = extras.length ? " " + extras.join(" ") : "";
+  return os === "win"
+    ? `powershell -c "& ([scriptblock]::Create((irm ${word(os, url)}))) ${word(os, base)} ${word(os, code)}${tail}"`
+    : `curl -fsSL ${word(os, url)} | sh -s -- ${word(os, base)} ${word(os, code)}${tail}`;
+}
+
 /** A join code of this Iridium for the caller (POST /v1/internal/computers/code): asked for
  *  ahead of the page that shows it (joinCodeAhead), again before it runs out, and once it was
  *  used (a computer came). */
 export const joinCodeQ = { queryKey: ["joincode"], queryFn: () => api.joinCode(), staleTime: 8 * 60_000, refetchInterval: 8 * 60_000, gcTime: 8 * 60_000 };
 export const joinCodeAhead = () => void queryClient.prefetchQuery(joinCodeQ);
 
-/** 添加电脑, a page: the line to run on the computer, for its system; in it a code made for who
- *  reads this, by which that computer is theirs at once (kumo, 2026-12-04: no options, no
- *  pairing card). Two lines, each with its copy key in its title's row, one line high, scrolled
- *  sideways (to its end at first): for a computer without ir (the install script, then ir) and
- *  for one with it. What that computer may do is set on its own detail afterwards. */
-/** onBack none: drawn in place (the settings' 添加电脑 unfolding), no page of its own. */
+/** Personal computer script connector: configurable options and single-user commands for
+ *  macOS/Linux and Windows rendered together in settings-group cards on one page. */
 export function AddComputer({ onBack }: { onBack?: () => void }) {
   const qc = useQueryClient();
-  const [os, setOs] = useState<JoinOS>(
-    /Win/.test(navigator.platform) ? "win" : "unix",
-  );
-  const [proxy, setProxy] = useState(false);
+  const [service, setService] = useState(true);
+  const [shell, setShell] = useState(true);
+  const [name, setName] = useState("");
   const at = location.origin;
   const code = useQuery(joinCodeQ).data?.code ?? "";
   // A computer came (or went): the code may be spent, a new one for the next.
@@ -140,47 +161,69 @@ export function AddComputer({ onBack }: { onBack?: () => void }) {
     if (was.current !== undefined && n !== undefined && n !== was.current) void qc.invalidateQueries({ queryKey: ["joincode"] });
     was.current = n;
   }, [n, qc]);
-  const system = (v: JoinOS, label: string) => ({
-    v,
-    label,
-    icon: <span className="px-1 text-xs">{label}</span>,
-  });
-  const line = installLine(os, at, joinArgs(at, code, proxy), proxy);
-  const has = irLine(os, at, code, proxy);
+  const opts: ConnectOptions = { service, shell, name };
+  const unixLine = connectLine("unix", at, code, opts);
+  const winLine = connectLine("win", at, code, opts);
   const body = (
-    <>
-      <Segmented
-        label={t("apps.system")}
-        value={os}
-        onChange={(v) => setOs(v as JoinOS)}
-        items={[system("unix", "macOS / Linux"), system("win", "Windows")]}
-      />
-      <div className="flex flex-col">
-        <Item label={t("apps.joinProxy")}>
-          <Switch label={t("apps.joinProxy")} on={proxy} onChange={setProxy} />
-        </Item>
-      </div>
-      <Group title={t("apps.joinLine")} action={<CopyKey text={line} />}>
-        <Line text={line} lang={os === "win" ? "powershell" : "sh"} />
-      </Group>
-      <Group title={t("apps.joinHasIr")} action={<CopyKey text={has} />}>
-        <Line text={has} lang={os === "win" ? "powershell" : "sh"} />
-      </Group>
-    </>
+    <div className="flex flex-col">
+      <section className="flex flex-col py-2">
+        <span className="px-2 pb-1.5 text-[11px] font-medium leading-4 text-ink-3">{t("apps.options")}</span>
+        <div className="settings-group flex flex-col px-1 py-0.5">
+          <Field label={t("apps.registerService")}>
+            <Switch on={service} onChange={setService} label={t("apps.registerService")} />
+          </Field>
+          <Field label={t("apps.shell")}>
+            <Switch on={shell} onChange={setShell} label={t("apps.shell")} />
+          </Field>
+          <Field label={t("term.name")}>
+            <input
+              type="text"
+              value={name}
+              maxLength={12}
+              placeholder={t("apps.namePlaceholder")}
+              onChange={(e) => setName(e.target.value)}
+              aria-label={t("term.name")}
+              className="no-ring h-8 w-full max-w-44 min-w-0 rounded-md g-field px-2.5 text-sm text-ink placeholder:text-ink-3"
+            />
+          </Field>
+        </div>
+        <p className="m-0 px-2 pt-1.5 text-xs leading-5 text-ink-3">
+          {service ? t("apps.registerServiceOn") : t("apps.registerServiceOff")}
+        </p>
+      </section>
+
+      <section className="flex flex-col py-2">
+        <span className="px-2 pb-1.5 text-[11px] font-medium leading-4 text-ink-3">{t("apps.connectScript")}</span>
+        <div className="flex flex-col gap-3">
+          <div className="settings-group flex flex-col px-1 py-0.5">
+            <Field label="macOS / Linux">
+              <CopyKey text={unixLine} />
+            </Field>
+            <Line text={unixLine} lang="sh" />
+          </div>
+          <div className="settings-group flex flex-col px-1 py-0.5">
+            <Field label="Windows">
+              <CopyKey text={winLine} />
+            </Field>
+            <Line text={winLine} lang="powershell" />
+          </div>
+        </div>
+        <p className="m-0 px-2 pt-1.5 text-xs leading-5 text-ink-3">{t("apps.connectHint")}</p>
+      </section>
+    </div>
   );
-  if (!onBack) return <div className="flex flex-col gap-5 px-2 pt-1 pb-2">{body}</div>;
+  if (!onBack) return body;
   return (
     <Page title={t("apps.addComputer")} onBack={onBack} backLabel={t("manage.computers")}>
-      {body}
+      <div className="px-2">{body}</div>
     </Page>
   );
 }
 
-/** A command on one line, scrolled to its end: where the lines differ (the flags, the address). */
+/** A command block inside a settings-group card, wrapped so the full line stays readable. */
 function Line({ text, lang }: { text: string; lang: string }) {
-  // The whole line, wrapped where it does not fit (kumo, 2026-12-08: only its tail was in sight).
   return (
-    <pre className="m-0 shadow-[inset_1px_0_0_var(--edge)] px-3 py-2 text-[length:calc(13px*var(--s))] break-all whitespace-pre-wrap">
+    <pre className="m-0 px-2.5 pt-0.5 pb-2.5 font-mono text-[length:calc(12.5px*var(--s))] leading-5 break-all whitespace-pre-wrap select-all text-ink">
       <code>
         <Code text={text} lang={lang} />
       </code>
@@ -238,14 +281,18 @@ export async function setOwner(qc: QueryClient, id: string, o: SetOwner) {
   }
 }
 
-/** Shares computer id with users (logins of this node, by ID), the whole list; [] none. */
-export async function setComputerUsers(qc: QueryClient, id: string, users: string[]) {
-  try {
-    await api.setComputerUsers(id, users);
-    void qc.invalidateQueries({ queryKey: ["apps"] });
-  } catch (e) {
-    toast(t("err.action"), { error: true, description: errText(e) });
-  }
+/** Change only the grants edited here. Other logins may be outside this viewer's list. */
+export async function shareComputer(qc: QueryClient, app: App, node: string, picked: string[]) {
+  const before = new Set(app.users);
+  const after = new Set(picked);
+  const changes = [...new Set([...before, ...after])].filter((id) => before.has(id) !== after.has(id));
+  const results = await Promise.allSettled(changes.map((id) => {
+    const who = `${node}/${id}`;
+    return after.has(id) ? api.setAccess(app.id, who, { bash: true }) : api.revokeAccess(app.id, who);
+  }));
+  const failed = results.find((r) => r.status === "rejected");
+  if (failed) toast(t("err.action"), { error: true, description: errText(failed.reason) });
+  void qc.invalidateQueries({ queryKey: ["apps"] });
 }
 
 /** Asks computer a's for g (api.grantMachine): anything more is confirmed at its terminal, which
@@ -494,6 +541,8 @@ const day = (ms: number) => {
 /** A login's passkeys, asked for ahead by whatever shows their count. */
 export const passkeysQ = (id: string) => ({ queryKey: ["passkeys", id], queryFn: () => api.passkeys(id) });
 
+import { usePasskeyFlow } from "./passkeyflow";
+
 /** A login's passkeys and the links waiting for a new device; add: a link for one more. */
 export function usePasskeys(login: Login) {
   const qc = useQueryClient();
@@ -502,17 +551,15 @@ export function usePasskeys(login: Login) {
     void qc.invalidateQueries({ queryKey: ["passkeys", login.id] });
     void qc.invalidateQueries({ queryKey: ["apps"] });
   };
-  // Bound on this device (passkeybind.ts): the login's own page alone.
-  const add = async () => {
-    try {
-      await (await import("./passkeybind")).bindPasskeyHere(login.id);
+  const flow = usePasskeyFlow(
+    login.id,
+    () => {
       toast(t("passkey.bound"));
       changed();
-    } catch (e) {
-      toast(t("passkey.add"), { error: true, description: errText(e) });
-    }
-  };
-  return { q, changed, add };
+    },
+    { onError: (description) => toast(t("passkey.add"), { error: true, description }) },
+  );
+  return { q, changed, add: flow.bind, busy: flow.busy, waiting: flow.waiting };
 }
 
 /** The rows of a login's passkeys (a new device's link is the devices', devices.tsx). */

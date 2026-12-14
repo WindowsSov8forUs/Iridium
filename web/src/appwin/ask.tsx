@@ -4,6 +4,7 @@
 import { useEffect, useState } from "react";
 import type { Agent } from "../api/types.gen";
 import { agentName, Logo, Switch } from "../ui";
+import { Choice } from "../choice";
 import { ask, followTheme, onAnswer, whenReady } from "./bridge";
 import { useWords, w } from "./words";
 
@@ -74,22 +75,11 @@ export function AskPanel() {
           </span>
           <Switch label={w("以后都允许")} on={always} onChange={setAlways} />
         </div>
-        <div className="mt-2 flex gap-2">
-          <button
-            type="button"
-            onClick={() => answer(req.items.map(() => false))}
-            className="g-press h-9 flex-1 rounded-lg text-sm hover:g-picked"
-          >
-            {w("拒绝")}
-          </button>
-          <button
-            type="button"
-            onClick={() => answer(on)}
-            className="g-press h-9 flex-1 rounded-lg bg-ink text-sm font-medium text-paper"
-          >
-            {w("允许")}
-          </button>
-        </div>
+        <Choice
+          className="mt-2"
+          no={{ children: w("拒绝"), onClick: () => answer(req.items.map(() => false)) }}
+          go={{ children: w("允许"), onClick: () => answer(on) }}
+        />
       </div>
     </div>
   );

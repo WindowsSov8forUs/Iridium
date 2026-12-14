@@ -73,13 +73,35 @@ func TestMessagesBack(t *testing.T) {
 func TestComputers(t *testing.T) {
 	t.Parallel()
 	line := ComputersLine("kumo", []Computer{{Name: "host", OS: "linux"}, {Name: "kumodeMacBoo", OS: "darwin"}, {Name: "kumo-win", OS: "windows", Offline: true}, {Name: "box"}})
-	got := Of(IridiumPart(Iridium{Computers: line, Events: []string{Compacted("ir 问题")}})).String()
-	want := "<iridium>\nkumo's computers: host (Linux), kumodeMacBoo (macOS), kumo-win (Windows, not connected), box\nYour context was compacted."
+	got := Of(IridiumPart(Iridium{Computers: line, Events: []string{Resumed("ir 问题")}})).String()
+	want := "<iridium>\nkumo's computers: host (Linux), kumodeMacBoo (macOS), kumo-win (Windows, not connected), box\nIridium restarted"
 	if !strings.HasPrefix(got, want) {
 		t.Errorf("got:\n%s", got)
 	}
-	if got := ComputersLine("a<b", nil); got != "a&lt;b has no computer joined here." {
-		t.Errorf("none: %q", got)
+	if got := ComputersLine("a<b", nil); got != "" {
+		t.Errorf("none should be omitted: %q", got)
+	}
+}
+
+func TestUpdateAndTakePrompt(t *testing.T) {
+	t.Parallel()
+	upd := UpdateBlock(Update{Reason: "compacted", Agent: "agy", IR: true, Channel: "dev", ChannelID: "c1"})
+	if !strings.Contains(upd, `<update reason="compacted">`) || !strings.Contains(upd, "remote read/edit/write") || !strings.Contains(upd, "<iridium:done/>") {
+		t.Fatalf("unexpected update block:\n%s", upd)
+	}
+	// Alone inside <iridium> before <channel>: empty <iridium> wrapper is stripped cleanly.
+	in := Of(IridiumPart(Iridium{Update: upd}), ChannelPart(Channel{ID: "c1", Msgs: []Msg{{Seq: 1, Author: "kumo", Body: "hi"}}}))
+	prompt, rest := TakePrompt(in)
+	if prompt != upd {
+		t.Fatalf("prompt:\n%s\nwant:\n%s", prompt, upd)
+	}
+	if strings.Contains(rest.String(), "<iridium>") || !strings.HasPrefix(rest.String(), `<channel id="c1">`) {
+		t.Fatalf("rest should strip empty <iridium>:\n%s", rest.String())
+	}
+	// Alone with nothing after <iridium>: kept in the turn so the turn is never empty.
+	alone := Of(IridiumPart(Iridium{Update: upd}))
+	if p, r := TakePrompt(alone); p != "" || r.String() != alone.String() {
+		t.Fatalf("alone should stay in turn: p=%q r=%q", p, r.String())
 	}
 }
 
@@ -112,5 +134,32 @@ func TestAuthorPlatformRenderAndParse(t *testing.T) {
 	}
 	if ms[2].Who != `a"b` || ms[2].Platform != `QQ & "Bot"` || ms[2].Words != `<quote id="2"/>from bot` {
 		t.Errorf("ms[2]: %+v", ms[2])
+	}
+}
+
+func TestSystemPromptRemoteFilePassthrough(t *testing.T) {
+	t.Parallel()
+	claude := System(Self{Session: "s1", Name: "agent", Agent: "claude", IR: true}).String()
+	if !strings.Contains(claude, "/@ir/<computer>@<node>/<path>") || !strings.Contains(claude, "single-file read/edit/write") {
+		t.Errorf("claude prompt:\n%s", claude)
+	}
+	agy := System(Self{Session: "s1", Name: "agent", Agent: "agy", IR: true}).String()
+	if !strings.Contains(agy, "read_file/edit_file/write_file are local-disk only") || !strings.Contains(agy, "remote read/edit/write") {
+		t.Errorf("agy prompt:\n%s", agy)
+	}
+	codex := System(Self{Session: "s1", Name: "agent", Agent: "codex", IR: true}).String()
+	if !strings.Contains(codex, "apply_patch is local-disk only") || !strings.Contains(codex, "remote read/edit/write") {
+		t.Errorf("codex prompt:\n%s", codex)
+	}
+	for _, s := range []string{claude, agy, codex} {
+		for _, bad := range []string{"ir_read", "mcp", "<computer>@<node>:<path>"} {
+			if strings.Contains(strings.ToLower(s), bad) {
+				t.Errorf("prompt unexpectedly contains %q:\n%s", bad, s)
+			}
+		}
+	}
+	noIR := System(Self{Session: "s1", Name: "agent", IR: false}).String()
+	if strings.Contains(noIR, "/@ir/") {
+		t.Errorf("system prompt without IR unexpectedly includes /@ir/")
 	}
 }

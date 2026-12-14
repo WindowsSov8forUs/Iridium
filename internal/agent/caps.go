@@ -42,6 +42,9 @@ type Caps struct {
 	Quota bool
 	// ContextBreakdown: Context gives categories, not only a total.
 	ContextBreakdown bool
+	// ReplayInput: when taking up an earlier daemon's process, the host replays recorded stdin
+	// lines from in.log (Driver.ReplayInput) interleaved at their out.log offsets.
+	ReplayInput bool
 }
 
 // ErrUnsupported: the driver cannot do this (its Caps leave it out).
@@ -51,6 +54,7 @@ var ErrUnsupported = errors.New("the agent cannot do this")
 // ErrUnsupported, RunsItself false. A driver overrides what it does.
 type Base struct{}
 
+func (Base) ReplayInput([]byte)                             {}
 func (Base) RunsItself(string) bool                         { return false }
 func (Base) SetEffort(context.Context, string) error        { return ErrUnsupported }
 func (Base) SetUltracode(context.Context, bool) error       { return ErrUnsupported }

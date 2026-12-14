@@ -2,5 +2,5 @@
 
 package store
 
-// Each connection has its own SQLite page cache. Keep the pool warm between bursts.
+// Peak concurrent connections. Idle connections retain separate SQLite page caches.
 const maxConns = 16

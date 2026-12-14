@@ -9,12 +9,15 @@ import { Menu } from "@base-ui/react/menu";
 import { AtSign, Check, ChevronDown } from "lucide-react";
 import { useState, type CSSProperties, type ReactNode } from "react";
 import { t } from "../../i18n";
+import { nodeName, useNode } from "../../nodebadge";
 import { cn, MENU_ITEM as ITEM } from "../../ui";
 import type { RecvApp, RecvOption } from "./recv";
 
 /** A row of it: its tick (room kept for it unticked), its face, its name; run: what a press does
  *  (none: not to be pressed, read as any ticked row, not greyed). */
-function Row({ on, face, label, run, i, entry, inner }: { on: boolean; face: ReactNode; label: string; run?: () => void; i?: number; entry?: string; inner?: boolean }) {
+function Row({ on, face, label, run, i, entry, inner, member }: { on: boolean; face: ReactNode; label: string; run?: () => void; i?: number; entry?: string; inner?: boolean; member?: boolean }) {
+  const node = useNode(member && entry && entry !== "*" && !entry.endsWith("/*") ? entry : undefined);
+  const shown = node ? (label.startsWith("@") ? `@${nodeName(label.slice(1), node)}` : nodeName(label, node)) : label;
   return (
     <Menu.Item
       closeOnClick={false}
@@ -27,7 +30,7 @@ function Row({ on, face, label, run, i, entry, inner }: { on: boolean; face: Rea
     >
       <span className="grid size-3.5 shrink-0 place-items-center text-ink">{on && <Check size={14} />}</span>
       {face}
-      <span className="min-w-0 flex-1 truncate">{label}</span>
+      <span className="min-w-0 flex-1 truncate">{shown}</span>
     </Menu.Item>
   );
 }
@@ -76,7 +79,7 @@ export function WakeList({ main, apps, from, flip, top }: { main: RecvOption[]; 
     <div className="g-stagger flex flex-col">
       {head && <Row on={head.on} face={head.face} label={head.label} run={head.run} i={0} entry={head.entry} />}
       {main.map((o, j) => (
-        <Row key={o.entry} on={from.includes(o.entry)} face={o.face} label={o.label} run={flip(o.entry)} i={j + off} entry={o.entry} />
+        <Row key={o.entry} on={from.includes(o.entry)} face={o.face} label={o.label} run={flip(o.entry)} i={j + off} entry={o.entry} member />
       ))}
       {apps.map((app, j) =>
         app.direct ? (

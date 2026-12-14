@@ -8,6 +8,8 @@
 package relay
 
 import (
+	"fmt"
+	"strings"
 	"sync"
 	"time"
 
@@ -127,11 +129,14 @@ type Host interface {
 	TriggerWords(on []api.Trigger) string
 	OnText(ts []api.Trigger) string
 	// NoteInput notes whose an input given to session is; UnnoteInput forgets it; SaidOrigin is
-	// whose turn session's agent writes in now; CallBy is call c with whose it is (origin o: its
-	// Who and Name), so another Iridium that runs the session counts its use to them.
+	// whose turn session's agent writes in now; OriginOfInput resolves the human initiator of a
+	// previous input (or session's last turn) for Iridium-driven continuations (goOn); CallBy is
+	// call c with whose it is (origin o: its Who and Name), so another Iridium that runs the
+	// session counts its use to them.
 	NoteInput(session, input string, o gate.Identity)
 	UnnoteInput(input string)
 	SaidOrigin(session string) (gate.Identity, bool)
+	OriginOfInput(session, input string) (gate.Identity, bool)
 	// JoinedOrigin is whose session's turn going on is once an input of o's joins it (the
 	// lesser, as ir acts in it); none going on, o's: the turn it begins.
 	JoinedOrigin(session string, o gate.Identity) gate.Identity
@@ -156,6 +161,9 @@ type Host interface {
 	TellIn(session, ch string) bool
 	// ReadsChanged: how far channel ch is read changed.
 	ReadsChanged(ch string)
+	// ApplyTurnStatus applies an inline <iridium:done/> (need=="") or <iridium:need> status
+	// emitted by session (or an external bot when session=="") in channel ch.
+	ApplyTurnStatus(ch, session, need, to string)
 }
 
 // Relay is the middle layer: New, then Notice each session's notice, Close at the end.
@@ -183,6 +191,17 @@ type Relay struct {
 	backs   backs
 	// stoppedBy: who stopped each session's turn (a satori.User), till its calls are closed (closeCalls).
 	stoppedBy sync.Map
+
+	// RequireTurnMark: when true, an agent finishing a work-channel reply for a person after
+	// calling at least one tool without explicitly marking the channel status (<iridium:done/>
+	// or <iridium:need>...</iridium:need>) is sent back once to mark it before stopping.
+	RequireTurnMark bool
+	markMu          sync.Mutex
+	marked          map[string]map[string]bool // session -> channel marked during current turn
+	passedOn        map[string]map[string]bool // session -> channel handed off to another agent
+	usedTool        map[string]bool            // session called at least one tool during current turn
+	markNudged      map[string]bool            // "session\x00ch\x00seq" already nudged once
+	markAwaiting    map[string]bool            // "session\x00ch" currently in a mark-nudge turn
 
 	notices notices
 	// held, origin, live: each session's turn as its notices tell it (live.go); open: the work
@@ -217,6 +236,7 @@ func New(d Deps) *Relay {
 		d.Logf = func(string, ...any) {}
 	}
 	r := &Relay{log: d.Log, ss: d.Sessions, route: d.Route, st: d.Store, out: d.Events, host: d.Host, facts: d.Facts, ledger: d.Ledger, compose: d.Composer, logf: d.Logf,
+		marked: map[string]map[string]bool{}, passedOn: map[string]map[string]bool{}, usedTool: map[string]bool{}, markNudged: map[string]bool{}, markAwaiting: map[string]bool{},
 		held: map[string]held{}, origin: map[string]string{}, live: map[string]*saying{}, open: map[string]opened{}}
 	if r.facts == nil {
 		r.facts = logFacts{r}
@@ -252,6 +272,101 @@ func (r *Relay) MarkStopped(id string, by satori.User) { r.stoppedBy.Store(id, b
 
 // Unmark forgets who stopped session id's turn (the stop failed).
 func (r *Relay) Unmark(id string) { r.stoppedBy.Delete(id) }
+
+// MarkChannelState records that session id explicitly declared channel ch's turn-end state
+// (need="" for done/stage completed, or need="<one short line>" for needs-user).
+func (r *Relay) MarkChannelState(session, ch string) {
+	if session == "" || ch == "" {
+		return
+	}
+	r.markMu.Lock()
+	defer r.markMu.Unlock()
+	if r.marked[session] == nil {
+		r.marked[session] = map[string]bool{}
+	}
+	r.marked[session][ch] = true
+}
+
+// ClearChannelNudge clears pending turn-mark nudge state for channel ch when a person replies.
+func (r *Relay) ClearChannelNudge(ch string) {
+	if ch == "" {
+		return
+	}
+	r.markMu.Lock()
+	defer r.markMu.Unlock()
+	mid := "\x00" + ch + "\x00"
+	suf := "\x00" + ch
+	for k := range r.markNudged {
+		if strings.Contains(k, mid) {
+			delete(r.markNudged, k)
+		}
+	}
+	for k := range r.markAwaiting {
+		if strings.HasSuffix(k, suf) {
+			delete(r.markAwaiting, k)
+		}
+	}
+}
+
+func (r *Relay) resetTurnMarks(session string) {
+	r.markMu.Lock()
+	delete(r.marked, session)
+	delete(r.passedOn, session)
+	delete(r.usedTool, session)
+	r.markMu.Unlock()
+}
+
+func (r *Relay) noteUsedTool(session string) {
+	if session == "" {
+		return
+	}
+	r.markMu.Lock()
+	r.usedTool[session] = true
+	r.markMu.Unlock()
+}
+
+func (r *Relay) notePassedOn(session, ch string) {
+	if session == "" || ch == "" {
+		return
+	}
+	r.markMu.Lock()
+	if r.passedOn[session] == nil {
+		r.passedOn[session] = map[string]bool{}
+	}
+	r.passedOn[session][ch] = true
+	r.markMu.Unlock()
+}
+
+func (r *Relay) takeTurnMarks(session string) (marked, passed map[string]bool, usedTool bool) {
+	r.markMu.Lock()
+	marked, passed, usedTool = r.marked[session], r.passedOn[session], r.usedTool[session]
+	delete(r.marked, session)
+	delete(r.passedOn, session)
+	delete(r.usedTool, session)
+	r.markMu.Unlock()
+	return marked, passed, usedTool
+}
+
+func (r *Relay) takeMarkAwaiting(session, ch string) bool {
+	key := session + "\x00" + ch
+	r.markMu.Lock()
+	ok := r.markAwaiting[key]
+	delete(r.markAwaiting, key)
+	r.markMu.Unlock()
+	return ok
+}
+
+func (r *Relay) tryStartMarkNudge(session, ch string, seq int64) bool {
+	nudgeKey := fmt.Sprintf("%s\x00%s\x00%d", session, ch, seq)
+	r.markMu.Lock()
+	defer r.markMu.Unlock()
+	if r.markNudged[nudgeKey] {
+		return false
+	}
+	r.markNudged[nudgeKey] = true
+	r.markAwaiting[session+"\x00"+ch] = true
+	return true
+}
 
 // Lock holds session's agent for one message at a time: each is given what it has not seen,
 // once, and its turn's end is not looked at between.

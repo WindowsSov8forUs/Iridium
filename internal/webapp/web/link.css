@@ -1,0 +1,16 @@
+body { overflow: auto; }
+.card { max-width: 26rem; }
+h1 { font-size: 1.35rem; font-weight: 600; }
+form, fieldset { border: 0; margin: 0; padding: 0; display: flex; flex-direction: column; gap: .5rem; }
+form { margin-top: 1rem; gap: .875rem; }
+.section { border-top: 1px solid color-mix(in srgb, currentColor 10%, transparent); padding-top: .75rem; display: flex; flex-direction: column; gap: .625rem; }
+#back-scope { gap: .75rem; padding-top: .25rem; }
+.group-scope { display: flex; flex-direction: column; gap: .25rem; }
+legend { font-size: .8rem; font-weight: 500; color: var(--muted); padding-bottom: .15rem; }
+label { display: flex; align-items: center; gap: .625rem; min-height: 2.5rem; overflow-wrap: anywhere; cursor: pointer; }
+label.toggle { font-weight: 500; }
+input[type="checkbox"] { width: 1.05rem; height: 1.05rem; padding: 0; accent-color: var(--fg); flex-shrink: 0; }
+p { margin: 0; overflow-wrap: anywhere; }
+#status, #account { color: var(--muted); font-size: .9rem; }
+#status:not(:empty) { margin-top: .75rem; }
+.btn { margin-top: .5rem; }

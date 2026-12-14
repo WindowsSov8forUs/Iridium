@@ -4,7 +4,7 @@ import { useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { useQuery } from "../../api/query";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../../api/client";
-import type { ChannelMembers, Memory, Profile, SessionState } from "../../api/types.gen";
+import type { ChannelMembers, Profile, SessionState } from "../../api/types.gen";
 import { hostPersonasQ } from "../../persona";
 import { prefetchRoles } from "../../roles";
 import { getCarried, onCarried, useCarried } from "../../store";
@@ -87,7 +87,6 @@ export const profileQ = (channel: string, agent?: string) => ({
   queryFn: () => (agent ? api.memberCard(agentOfRecord(agent)).then((c): Profile => c) : (api.channelProfile(channel) as unknown as Promise<Profile>)),
   retry: false,
 });
-export const memoryQ = (session: string) => ({ queryKey: ["memory", session], queryFn: (): Promise<Memory[]> => api.memory(session), retry: false });
 
 /** What 编辑资料 draws (edit.tsx EditBody), asked before it is pressed: as the card it is a key of
  *  opens, and as that key is pointed at (prefetch.ts useAhead). session: the agent's, or the
@@ -96,7 +95,6 @@ export function prefetchEdit(qc: QueryClient, channel: string, session?: string,
   const card = agent && session ? qc.getQueryData<Profile>(cardQ(agentOfRecord(session)).queryKey) : undefined;
   if (card && !qc.getQueryData(profileQ(channel, session).queryKey)) qc.setQueryData(profileQ(channel, session).queryKey, card);
   void qc.prefetchQuery({ ...profileQ(channel, agent ? session : undefined), staleTime: 5_000 });
-  if (session) void qc.prefetchQuery({ ...memoryQ(session), staleTime: 5_000 });
   prefetchRoles();
   if (agent) void qc.prefetchQuery(hostPersonasQ);
 }

@@ -104,3 +104,16 @@ func TestSettleQuota(t *testing.T) {
 		t.Errorf("no reset time, QuotaKeep on: %s", names(ws))
 	}
 }
+
+// A full read can outlive its reset without another read. Keep a still-current week
+// even when an idle agent has not been queried for longer than QuotaKeep.
+func TestQuotaBetweenReads(t *testing.T) {
+	q, _ := MergeQuota(nil, api.AgentQuota{Windows: three()[:2]}, false, t0)
+	now := t0.Add(QuotaKeep + time.Hour)
+	if ws := SettleQuota(q.Windows, false, now); names(ws) != "weekly/" || ws[0].Percent != 60 {
+		t.Errorf("unknown plan: %+v", ws)
+	}
+	if ws := SettleQuota(q.Windows, true, t0.Add(3*time.Hour)); len(ws) != 2 || ws[0].Percent != 0 || ws[1].Percent != 60 {
+		t.Errorf("at reset: %+v", ws)
+	}
+}

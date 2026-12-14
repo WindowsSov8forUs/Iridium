@@ -1,39 +1,59 @@
-// The welcome (kumo, 2026-12-07: as a new phone is set up): a login just made on this device
-// (gate.js join, which keeps WELCOME) is taken through three pages over the whole window, each
-// one thing, each skipped as wanted: a passkey for this device, its GitHub account, the app (the
-// desktop app on a computer, the home screen on a phone). A page with nothing to do here (no
-// passkeys in this browser, GitHub bound, in the app already, nothing to install) is not shown.
-// Pages slide in (g-page); the step line at the foot says where one is. Each page is its mark on a
-// lifted card, its title, and the pair of keys (choice.tsx): 跳过 and its action (kumo, 2026-12-08:
-// no line under the title). Done or skipped, it is gone for this device.
-import { Check, Download, KeyRound, LoaderCircle, Smartphone } from "lucide-react";
+// Server-driven onboarding (kumo, 2026-12-07 & 2026-12-13): newly created logins (via local/LAN
+// browser, desktop app, or public invite) walk through up to three clean pages over the window:
+//  1. Passkey (only when public origin is on and this browser/app can bind one)
+//  2. GitHub (when not yet bound)
+//  3. Start using Iridium (always shown last: right white card「开始使用」, left plain text
+//     「下载 Iridium（XX MB）」 on computer browsers with a known package, omitted inside the app).
+// Pages slide in (g-page); StepLine at the foot marks progress. No explanatory prose under titles.
+import { Check, KeyRound, LoaderCircle } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
-import type { GitHubList } from "./api/types.gen";
+import { api, queryClient } from "./api/client";
 import { useQuery } from "./api/query";
-import { useMe } from "./data";
+import type { GitHubList, Me } from "./api/types.gen";
+import { Choice, StepLine, type ChoiceKey } from "./choice";
+import { useMe, useUpdate } from "./data";
 import { githubQ, GitHubMark, useGitHubBind } from "./github";
 import { t, useLang } from "./i18n";
 import { install, useInstall } from "./install";
 import { inApp } from "./irapp";
-import { errText } from "./toast";
 import { motion } from "./motion";
-import { Choice, StepLine, type ChoiceKey } from "./choice";
-import { cn, CopyKey, keep } from "./ui";
-import { WELCOME } from "./welcomedue";
+import { usePasskeyFlow } from "./passkeyflow";
+import { cn, CopyKey, IrMark } from "./ui";
 
+type Step = "passkey" | "github" | "start";
 
-type Step = "passkey" | "github" | "app";
+export type AppDownload = {
+  url: string;
+  os: string;
+  asset: string;
+  fallbackMB: number;
+};
 
 /** The desktop app's download for this computer, from the latest release; null: none fits. */
-function appDownload(): { url: string; os: string } | null {
-  const ua = navigator.userAgent;
+export function appDownload(ua = navigator.userAgent, touch = navigator.maxTouchPoints): AppDownload | null {
   const base = "https://github.com/kumoSleeping/Iridium/releases/latest/download/";
   const arm = /arm64|aarch64/i.test(ua);
-  if (/Windows/.test(ua)) return { url: base + `iridium-app-windows-${arm ? "arm64" : "amd64"}.exe`, os: "Windows" };
+  if (/Windows/.test(ua)) {
+    const asset = `iridium-app-windows-${arm ? "arm64" : "amd64"}.exe`;
+    return { url: base + asset, os: "Windows", asset, fallbackMB: arm ? 45 : 49 };
+  }
   // A Mac's browser does not say its chip; Apple silicon is the one sold since 2020.
-  if (/Macintosh/.test(ua) && navigator.maxTouchPoints <= 1) return { url: base + "iridium-app-darwin-arm64.zip", os: "macOS" };
-  if (/Linux/.test(ua) && !/Android/.test(ua)) return { url: base + `iridium-app-linux-${arm ? "arm64" : "amd64"}`, os: "Linux" };
+  if (/Macintosh/.test(ua) && touch <= 1) {
+    const asset = "iridium-app-darwin-arm64.zip";
+    return { url: base + asset, os: "macOS", asset, fallbackMB: 22 };
+  }
+  if (/Linux/.test(ua) && !/Android/.test(ua)) {
+    const asset = `iridium-app-linux-${arm ? "arm64" : "amd64"}`;
+    return { url: base + asset, os: "Linux", asset, fallbackMB: arm ? 45 : 48 };
+  }
   return null;
+}
+
+/** Formats the package size synchronously so the button label never shifts asynchronously. */
+export function formatAppSize(d: AppDownload, appSizes?: Record<string, number>): string {
+  const bytes = appSizes?.[d.asset];
+  const mb = bytes && bytes > 0 ? Math.max(1, Math.round(bytes / (1024 * 1024))) : d.fallbackMB;
+  return `${mb} MB`;
 }
 
 /** A phone or a tablet, by what its browser says (an iPad's Safari says Macintosh, with touch); a
@@ -45,31 +65,37 @@ export default function Welcome({ gone }: { gone: () => void }) {
   useLang();
   const me = useMe().data;
   const gh = useQuery<GitHubList>(githubQ);
-  const installs = useInstall();
-  // The pages there are, decided once the login and its GitHub are known, and kept: a page does
-  // not go from under one as it is done.
-  const [steps, setSteps] = useState<Step[] | null>(null);
+  const updateQ = useUpdate();
+  const needUpdate = !inApp() && !phone();
+
+  // Steps and resolved desktop package size are locked once initial data is known so nothing shifts.
+  const [ready, setReady] = useState<{ steps: Step[]; download: (AppDownload & { size: string }) | null } | null>(null);
   useEffect(() => {
-    if (steps || !me || gh.isPending) return;
+    if (ready || !me || gh.isPending || (needUpdate && updateQ.isPending)) return;
     const s: Step[] = [];
-    if (window.PublicKeyCredential) s.push("passkey");
+    if (me.canBindPasskey && (inApp() || window.PublicKeyCredential)) s.push("passkey");
     if (!gh.data?.bindings.some((b) => b.member === me.id)) s.push("github");
-    if (!inApp() && (phone() ? installs !== null : appDownload() !== null)) s.push("app");
-    setSteps(s);
-  }, [steps, me, gh.isPending, gh.data, installs]);
+    s.push("start");
+    const d = needUpdate ? appDownload() : null;
+    setReady({ steps: s, download: d ? { ...d, size: formatAppSize(d, updateQ.data?.appSizes) } : null });
+  }, [ready, me, gh.isPending, gh.data, needUpdate, updateQ.isPending, updateQ.data?.appSizes]);
+
   const [at, setAt] = useState(0);
   const [leaving, setLeaving] = useState(false);
+
   const finish = () => {
-    keep(WELCOME, null);
+    if (leaving) return;
     setLeaving(true);
+    queryClient.setQueryData<Me | undefined>(["me"], (prev) => (prev ? { ...prev, welcome: false } : prev));
+    void api.finishWelcome().catch(() => {});
     setTimeout(gone, motion.fade() + 50);
   };
-  useEffect(() => {
-    if (steps && steps.length === 0) finish();
-  }, [steps]);
+
   if (!me) return <div className="fixed inset-0 z-[60] bg-paper" />;
+  const steps = ready?.steps;
   const next = () => (steps && at + 1 < steps.length ? setAt(at + 1) : finish());
   const step = steps?.[at];
+
   return (
     <div
       role="dialog"
@@ -77,12 +103,12 @@ export default function Welcome({ gone }: { gone: () => void }) {
       aria-label={t("welcome.title")}
       className={cn("fixed inset-0 z-[60] flex flex-col bg-paper text-ink transition-opacity duration-(--dur-3)", leaving && "pointer-events-none opacity-0")}
     >
-      <div className="flex min-h-0 flex-1 items-center justify-center overflow-y-auto px-6 py-10">
+      <div className="no-bar flex min-h-0 flex-1 items-center justify-center overflow-y-auto px-6 py-10">
         {step && (
-          <div key={step} className="g-page flex w-full max-w-90 flex-col items-center text-center">
-            {step === "passkey" && <PasskeyPage login={me.id} next={next} />}
+          <div key={step} className="g-page flex w-full max-w-96 flex-col items-center text-center">
+            {step === "passkey" && <PasskeyPage login={me.login || me.id} next={next} />}
             {step === "github" && <GitHubPage next={next} />}
-            {step === "app" && <AppPage next={next} />}
+            {step === "start" && <StartPage download={ready?.download ?? null} finish={finish} />}
           </div>
         )}
       </div>
@@ -95,12 +121,11 @@ export default function Welcome({ gone }: { gone: () => void }) {
   );
 }
 
-/** A page's head: its mark on a lifted card, its title; a line under it only where it says what to
- *  do (the phone's menus to add it to the home screen). */
+/** A page's head: its mark on a lifted card, its title, and an optional action hint (iOS menu path). */
 function Head({ mark, title, line }: { mark: ReactNode; title: string; line?: string }) {
   return (
     <>
-      <div className="g-picked mb-5 grid size-16 place-items-center rounded-[18px] text-ink">{mark}</div>
+      <div className="g-picked mb-7 grid size-16 place-items-center rounded-2xl text-ink">{mark}</div>
       <h1 className="m-0 text-[20px] font-semibold tracking-tight">{title}</h1>
       {line && <p className="m-0 mt-2 text-md text-ink-3">{line}</p>}
     </>
@@ -129,25 +154,17 @@ function Said({ ok, err, wait }: { ok?: string; err?: string; wait?: string }) {
 }
 
 function PasskeyPage({ login, next }: { login: string; next: () => void }) {
-  const [busy, setBusy] = useState(false);
   const [done, setDone] = useState(false);
-  const [err, setErr] = useState("");
-  const bind = async () => {
-    setBusy(true);
-    setErr("");
-    try {
-      await (await import("./passkeybind")).bindPasskeyHere(login);
-      setDone(true);
-    } catch (e) {
-      setErr(errText(e));
-    }
-    setBusy(false);
-  };
+  const flow = usePasskeyFlow(login, () => setDone(true));
   return (
     <>
       <Head mark={<KeyRound size={30} strokeWidth={1.6} />} title={t("welcome.passkey")} />
-      <Said ok={done ? t("passkey.bound") : undefined} err={err} />
-      <Keys next={next} done={done} go={{ children: t("welcome.passkeyKey"), onClick: () => void bind(), busy }} />
+      <Said ok={done ? t("passkey.bound") : undefined} err={done ? "" : flow.error} wait={flow.waiting ? t("passkey.wait") : undefined} />
+      <Keys
+        next={next}
+        done={done}
+        go={{ children: t(flow.waiting ? "passkey.reopen" : "welcome.passkeyKey"), onClick: () => void flow.bind(), busy: flow.busy }}
+      />
     </>
   );
 }
@@ -208,23 +225,63 @@ function GitHubPage({ next }: { next: () => void }) {
   );
 }
 
-function AppPage({ next }: { next: () => void }) {
-  const [done, setDone] = useState(false);
+/** Final onboarding page: "开始使用 Iridium" with an emblem homologous to the home page's smooth
+ *  hairline curve and IrMark on a lifted paper card, followed by Choice. */
+function StartPage({ download, finish }: { download: (AppDownload & { size: string }) | null; finish: () => void }) {
+  const [installed, setInstalled] = useState(false);
+  const [downloaded, setDownloaded] = useState(false);
   const installs = useInstall();
-  if (phone())
-    return (
-      <>
-        <Head mark={<Smartphone size={30} strokeWidth={1.6} />} title={t("welcome.home")} line={installs === "ios" ? t("welcome.homeIos") : undefined} />
-        <Said ok={done ? t("welcome.homeDone") : undefined} />
-        <Keys next={next} done={done || installs === "ios"} go={{ children: t("welcome.homeKey"), onClick: () => void install().then(() => setDone(true)) }} />
-      </>
-    );
-  const d = appDownload();
+  const onPhone = phone();
+
+  const noKey: ChoiceKey | undefined = !inApp()
+    ? onPhone
+      ? installs === "key" && !installed
+        ? { children: t("welcome.home"), onClick: () => void install().then(() => setInstalled(true)) }
+        : undefined
+      : download
+        ? { children: t("welcome.appKey", { size: download.size }), href: download.url, onClick: () => setDownloaded(true) }
+        : undefined
+    : undefined;
+
   return (
     <>
-      <Head mark={<Download size={30} strokeWidth={1.6} />} title={t("welcome.app")} />
-      <Said ok={done ? t("app.downloaded") : undefined} />
-      <Keys next={next} done={done} go={d ? { children: t("welcome.appKey", { os: d.os }), href: d.url, onClick: () => setTimeout(() => setDone(true), 300) } : undefined} />
+      <div className="relative mb-7 flex h-28 w-full items-center justify-center">
+        {/* Hairline monotone curve homologous to home/home.tsx, softly fading at both ends. */}
+        <svg viewBox="0 0 320 96" aria-hidden className="pointer-events-none absolute inset-x-0 top-1/2 h-24 w-full -translate-y-1/2 overflow-visible">
+          <defs>
+            <linearGradient id="ir-welcome-line" x1="0%" y1="0%" x2="100%" y2="0%">
+              <stop offset="0%" stopColor="currentColor" stopOpacity="0" />
+              <stop offset="22%" stopColor="currentColor" stopOpacity="0.16" />
+              <stop offset="50%" stopColor="currentColor" stopOpacity="0.28" />
+              <stop offset="78%" stopColor="currentColor" stopOpacity="0.16" />
+              <stop offset="100%" stopColor="currentColor" stopOpacity="0" />
+            </linearGradient>
+            <radialGradient id="ir-welcome-halo" cx="50%" cy="50%" r="48%">
+              <stop offset="0%" stopColor="currentColor" stopOpacity="0.09" />
+              <stop offset="100%" stopColor="currentColor" stopOpacity="0" />
+            </radialGradient>
+          </defs>
+          <ellipse cx="160" cy="48" rx="92" ry="38" fill="url(#ir-welcome-halo)" className="text-ink" />
+          <path
+            d="M 8 68 C 58 68, 76 58, 112 52 C 136 48, 146 48, 160 48 C 174 48, 186 44, 212 36 C 244 26, 272 28, 312 24"
+            fill="none"
+            stroke="url(#ir-welcome-line)"
+            strokeWidth="1.5"
+            strokeLinecap="round"
+            className="text-ink"
+          />
+          <circle cx="160" cy="48" r="2.5" className="fill-ink/30" />
+        </svg>
+        <div className="g-picked relative grid size-17 place-items-center rounded-2xl text-ink">
+          <IrMark size={30} />
+        </div>
+      </div>
+      <h1 className="m-0 text-[20px] font-semibold tracking-tight">{t("welcome.app")}</h1>
+      {onPhone && !inApp() && installs === "ios" && <p className="m-0 mt-2 text-md text-ink-3">{t("welcome.homeIos")}</p>}
+      <Said ok={installed ? t("welcome.homeDone") : downloaded ? t("app.downloaded") : undefined} />
+      <div className="mt-5 flex w-full flex-col items-center gap-3">
+        <Choice no={noKey} go={{ children: t("welcome.start"), onClick: finish }} />
+      </div>
     </>
   );
 }

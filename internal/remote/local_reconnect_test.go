@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -170,10 +171,16 @@ func localReconnectRig(t *testing.T) (*Hub, func(wire.Hello) (*wire.Conn, func()
 	root := t.TempDir()
 	h := &Hub{Dir: func(unit string) string { return filepath.Join(root, unit) }}
 	var seq atomic.Int64
+	var serveWG sync.WaitGroup
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		serveWG.Add(1)
+		defer serveWG.Done()
 		h.ServeLocal(w, r, fmt.Sprintf("%s-%d", LocalExecID, seq.Add(1)), "local")
 	}))
-	t.Cleanup(srv.Close)
+	t.Cleanup(func() {
+		srv.Close()
+		serveWG.Wait()
+	})
 	return h, func(hi wire.Hello) (*wire.Conn, func()) {
 		t.Helper()
 		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)

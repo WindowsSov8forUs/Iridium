@@ -12,12 +12,14 @@ import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { knowMe } from "../src/api/client";
 import type { App, ChannelMembers, Login } from "../src/api/types.gen";
-import { msgOf, type AgentRow } from "../src/chat/channel/lib";
+import { agentRow, msgOf, type AgentRow } from "../src/chat/channel/lib";
 import { AgentBars, GroupView, personWho } from "../src/chat/channel/page";
 import { sessionQuotaQ } from "../src/chats";
+import { forgetRefreshes } from "../src/quota";
 import { go, route, useUsageAt } from "../src/route";
 import { usePlaceName } from "../src/usage";
 import { grouped, ordered } from "../src/chat/channel/rows";
+import { MemberPic } from "../src/chat/channel/face";
 import { AgentFace } from "../src/chat/channel/members";
 import { usePeople } from "../src/chat/channel/person";
 import { useRecvGroups, type RecvGroups } from "../src/chat/channel/recv";
@@ -43,7 +45,7 @@ import { SessionRow, sessionActions } from "../src/sidebar";
 const app = (id: string, more: Partial<App>): App => ({ id, name: id, online: true, usedToday: 0, ...more });
 // This Iridium is "home" (Me.node), its people "home/<login>", its agents "home/agent:<session>".
 const APPS = [app("otae", { type: "iridium", name: "otae" }), app("home", { web: true })];
-const ME = { id: "home/o1", name: "kumo", app: "home", node: "home", login: "o1", local: true, public: false, usedToday: 0 };
+const ME = { id: "home/o1", name: "kumo", app: "home", node: "home", login: "o1", local: true, public: false, admin: true, bash: true, usedToday: 0 };
 knowMe(ME);
 
 // Kaede, an agent of otae, as its channel's member and its message's author give it here.
@@ -55,6 +57,7 @@ let asked: string[];
 let fetched: typeof fetch;
 const roots: ReturnType<typeof createRoot>[] = [];
 beforeEach(() => {
+  forgetRefreshes();
   asked = [];
   fetched = globalThis.fetch;
   globalThis.fetch = (async (u: RequestInfo | URL) => {
@@ -297,9 +300,21 @@ describe("a node's agent's menu (docs/link.md \"谁\"; kumo, 2026-12-08: 远端�
   });
   const item = (items: HTMLElement[], label: string) => items.find((i) => (i.textContent ?? "").startsWith(label))!;
 
+  test("a Link agent in this channel saves a role here by its local session ID", async () => {
+    const row = { ...kaede, session: "s1", member: "home/agent:s1", nick: "Mio" };
+    setCarried("session:s1", state("s1", { node: "otae" }));
+    const host = await draw(<AgentFace channel="c1" a={row} may />);
+    const face = host.querySelector("button")!;
+    await act(async () => face.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, clientX: 10, clientY: 10 })));
+    const save = item([...document.querySelectorAll<HTMLElement>("[role=menuitem]")], t("profile.roleSave"));
+    expect(save).toBeDefined();
+    await act(async () => save.click());
+    expect(sent.find((x) => x.method === "POST" && x.url.endsWith("/v1/internal/roles"))?.body).toEqual({ session: "s1" });
+  });
+
   test("each done there, by otae/k1, otae/agent:k1, otae/c1; nothing asked by k1 as this one's", async () => {
     const box = await draw(<AgentFace channel="otae/c1" a={kaede} call={() => {}} record={() => {}} may size={28} />);
-    const face = box.querySelector<HTMLButtonElement>("button[aria-label^='Kaede']")!;
+    const face = box.querySelector<HTMLButtonElement>("button[aria-label^='otae/Kaede']")!;
     const open = async () => {
       await act(async () => face.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, clientX: 10, clientY: 10 })));
       await act(async () => new Promise((r) => setTimeout(r, 30)));
@@ -388,7 +403,7 @@ describe("a node's channel", () => {
     });
   });
 
-  test("its + and its card's 编辑资料, the card's profile and what is added asked of otae", async () => {
+  test("its + and its card's inline edit, the card's profile and what is added asked of otae", async () => {
     const top = await draw(<TopRight id="otae/c1" />);
     expect(top.querySelector(`button[aria-label="${t("channel.invite")}"]`)).toBeTruthy();
     await act(async () => new Promise((r) => setTimeout(r, 30)));
@@ -397,9 +412,11 @@ describe("a node's channel", () => {
     await act(async () => new Promise((r) => setTimeout(r, 30)));
     expect(kinds.value()?.map((k) => k.agent)).toEqual(["claude"]);
     expect(roles.value().map((r) => r.name)).toEqual(["Sora"]);
-    const card = await draw(<ChannelCard id="otae/c1" agent={"" as never} done={() => {}} />);
+    const card = await draw(<ChannelCard id="otae/c1" agent={"" as never} />);
     await act(async () => new Promise((r) => setTimeout(r, 30)));
-    expect(card.textContent).toContain(t("profile.edit"));
+    expect(card.textContent).not.toContain(t("profile.edit"));
+    expect(card.querySelector(`button[aria-label="${t("profile.avatarChange")}"]`)).toBeTruthy();
+    expect(card.querySelector(`button[aria-label="${t("menu.rename")}"]`)).toBeTruthy();
     expect(asked).toContain("/v1/internal/channels/otae%2Fc1/profile");
     expect(asked.some((u) => u === "/v1/internal/agents" || u === "/v1/internal/roles")).toBe(false);
   });
@@ -417,6 +434,15 @@ describe("a node's channel", () => {
       { channel_id: "otae/c1", _data: { color: "blue" } },
       { channel_id: "otae/c1", _data: { pinned: true } },
     ]);
+  });
+
+  test("channel with need offers mark done and clears it via channel PATCH", async () => {
+    const row = { id: "c1", title: "room", agent: "", cwd: "", status: "idle", hosted: false, live: false, updatedAt: 1, channel: true, needs: "confirm deploy" } as unknown as Session;
+    const done = sessionActions(row, () => {}).find((x) => x.label === t("menu.markDone"));
+    expect(done).toBeTruthy();
+    await act(async () => done!.run());
+    await act(async () => new Promise((r) => setTimeout(r, 20)));
+    expect(sent.find((x) => x.url.endsWith("/internal/channels/c1"))?.body).toEqual({ need: "" });
   });
 
 });
@@ -478,4 +504,64 @@ test("a node's agent quota bars: right-click opens usage for its node session, p
   expect(route().name).toBe("usage");
   expect(usageAtRef.value()).toEqual({ session: "otae/k1" });
   go({ name: "home" }, true);
+});
+
+const held: AgentRow = { ...kaede, member: "home/agent:h1", session: "h1", avatar: "/v1/internal/channels/h1/avatar?v=3" };
+const remoteQuota = { agent: "claude", at: Date.now(), windows: [{ group: "session", percent: 33 }] };
+
+test("a hosted Link agent keeps its own quota target before live state arrives", async () => {
+  go({ name: "chat", id: "localRoom" }, true);
+  // A slow local quota request must not hide the other node's bars.
+  client.setQueryData(sessionQuotaQ(held.session).queryKey, remoteQuota);
+  const usage = await renderHook(() => useUsageAt());
+  const host = await draw(<AgentBars a={held} />);
+  const key = host.querySelector<HTMLButtonElement>("button[aria-label^=\"" + t("quota.title") + "\"]");
+  expect(key).not.toBeNull();
+  await act(async () => key!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true })));
+  expect(usage.value()).toEqual({ session: held.session });
+  expect(asked).not.toContain("/v1/internal/quota");
+  go({ name: "home" }, true);
+});
+
+test("a hosted Link agent absent from the local list still names its usage window", async () => {
+  setCarried("session:h1", { id: "h1", node: "otae" });
+  try {
+    const place = await renderHook(() => usePlaceName({ session: held.session }));
+    expect(place.value()).toBe("otae");
+  } finally {
+    await act(async () => setCarried("session:h1", null));
+  }
+});
+
+test("a hosted Link agent refreshes only once for a pointer, focus and press", async () => {
+  client.setQueryData(["quota"], { agents: [] });
+  client.setQueryData(sessionQuotaQ(held.session).queryKey, remoteQuota);
+  const st = { id: "h1", node: "otae", agent: "claude", status: "idle", live: false } as SessionState;
+  const host = await draw(<AgentBars a={held} st={st} />);
+  const key = host.querySelector<HTMLButtonElement>("button[aria-label^=\"" + t("quota.title") + "\"]")!;
+  await act(async () => {
+    key.dispatchEvent(new PointerEvent("pointerover", { bubbles: true }));
+    key.focus();
+    key.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
+    key.dispatchEvent(new PointerEvent("pointerup", { bubbles: true }));
+  });
+  expect(asked.filter((x) => x.endsWith("/h1/quota?refresh=1"))).toHaveLength(1);
+});
+
+test("a guest cannot see cached session quota", async () => {
+  client.setQueryData(["me"], { id: "home/g", web: true, guest: true });
+  client.setQueryData(sessionQuotaQ(held.session).queryKey, remoteQuota);
+  const host = await draw(<AgentBars a={held} />);
+  expect(host.querySelector("button[aria-label^=\"" + t("quota.title") + "\"]")).toBeNull();
+  expect(asked.filter((x) => x.includes("/quota"))).toEqual([]);
+});
+
+test("a Link agent keeps its face, node and lamp from the channel row through membership", async () => {
+  const seed = { ...held, status: "running" as const };
+  const early = agentRow(held.session, undefined, undefined, undefined, seed);
+  expect(early).toMatchObject({ member: held.member, node: held.node, status: "running", avatar: held.avatar });
+  const row = agentRow(held.session, held);
+  const face = await draw(<AgentFace a={row} channel="localRoom" may />);
+  const member = await draw(<MemberPic {...row} size={16} />);
+  for (const host of [face, member]) expect(host.querySelector("img")?.getAttribute("src")).toBe(held.avatar);
 });

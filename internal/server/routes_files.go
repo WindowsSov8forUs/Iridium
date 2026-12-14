@@ -87,6 +87,7 @@ func (s *Server) fileRoutes(mux *http.ServeMux, local bool) {
 	mux.HandleFunc("GET /v1/internal/files", ir(s.nonGuestOr(func(c caller, r *http.Request) bool {
 		return s.hostAgent(c, r) || s.callerAgent(c, r) || s.computerPath(c, r)
 	}, s.listDir)))
+	mux.HandleFunc("POST /v1/internal/files/tool", ir(s.nonGuestOr(s.agentHere, s.fileTool)))
 	mux.HandleFunc("POST /v1/internal/files/copy", ir(s.nonGuestOr(s.agentHere, s.copyFile)))
 	if local {
 		mux.HandleFunc("POST /v1/internal/sessions/{id}/attach", s.use(s.attachPath))
@@ -97,9 +98,10 @@ func (s *Server) fileRoutes(mux *http.ServeMux, local bool) {
 	mux.HandleFunc("GET /v1/internal/files/stat", wire)
 	mux.HandleFunc("GET /v1/internal/files/read", wire)
 	mux.HandleFunc("PUT /v1/internal/files/write", wire)
+	mux.HandleFunc("PUT /v1/internal/files/commit", wire)
 	mux.HandleFunc("POST /v1/internal/files/mkdir", wire)
-	mux.HandleFunc("GET /v1/internal/web/files", s.panelOnly(s.browseFiles))
-	mux.HandleFunc("GET /v1/internal/web/files/content", s.panelOnly(s.browseFile))
+	mux.HandleFunc("GET /v1/internal/web/files", s.browseFiles)
+	mux.HandleFunc("GET /v1/internal/web/files/content", s.browseFile)
 }
 
 func (s *Server) lookup(w http.ResponseWriter, r *http.Request) (string, bool) {

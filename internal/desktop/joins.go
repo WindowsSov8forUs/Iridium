@@ -137,8 +137,8 @@ func comeBy(s Server) string {
 }
 
 // Stop ends every join (the app quitting): the agents they started end with them.
-// Busy is how many processes the joins running started run still (agents, command lines): a
-// restart ends them.
+// Busy is how many processes the joins running started are at work (command lines, agents but
+// those their Iridium says idle between turns, executor.Busy): a restart would cut them short.
 func (j *Joins) Busy() int {
 	j.mu.Lock()
 	var exs []*executor.Executor

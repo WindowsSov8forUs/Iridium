@@ -265,19 +265,7 @@ func (i remoteInfo) Sys() any           { return nil }
 // NativePath is page path p as the computer writes it: its separator, ~ (and "") for its home,
 // a bare drive its root.
 func NativePath(hi *wire.Hello, p string) string {
-	switch {
-	case p == "" || p == "~":
-		return hi.Home
-	case strings.HasPrefix(p, "~/"):
-		p = strings.TrimSuffix(hi.Home, hi.Sep) + "/" + p[2:]
-	}
-	if hi.Sep == `\` {
-		p = strings.ReplaceAll(p, "/", `\`)
-		if len(p) == 2 && p[1] == ':' {
-			p += `\`
-		}
-	}
-	return p
+	return remote.Native(hi.Sep, hi.Home, p)
 }
 
 // PagePath is the computer's path p as the page writes it: '/'-separated.
@@ -286,4 +274,11 @@ func PagePath(hi *wire.Hello, p string) string {
 		return strings.ReplaceAll(p, `\`, "/")
 	}
 	return p
+}
+
+func (c *computer) Commit(ctx context.Context, path, base string, data []byte) error {
+	if err := c.writes(); err != nil {
+		return err
+	}
+	return c.call(ctx, "fs.commit", wire.CommitParams{Path: path, Base: base, Data: data, Scope: c.scope}, nil)
 }

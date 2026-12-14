@@ -195,7 +195,7 @@ func (s *Service) serve(w http.ResponseWriter, r *http.Request, path, typ string
 	h := w.Header()
 	h.Set("ETag", ETag(st))
 	h.Set("Cache-Control", "private, no-cache")
-	if kept, _ := r.Context().Value(keptKey{}).(bool); kept {
+	if kept, _ := r.Context().Value(keptKey{}).(bool); kept || versionedImage(r, typ, st.ModTime(), download) {
 		h.Set("Cache-Control", "private, max-age=31536000, immutable")
 	}
 	h.Set("Content-Security-Policy", sandbox)
@@ -260,10 +260,23 @@ func ServeGiven(w http.ResponseWriter, r *http.Request, name string, mtime time.
 		}
 		typ = http.DetectContentType(head[:n])
 	}
+	download := r.URL.Query().Has("download") || !inline(typ)
 	h := w.Header()
-	h.Set("Cache-Control", "private, no-cache")
+	if versionedImage(r, typ, mtime, download) {
+		h.Set("Cache-Control", "private, max-age=31536000, immutable")
+	} else {
+		h.Set("Cache-Control", "private, no-cache")
+	}
 	h.Set("Content-Security-Policy", sandbox)
-	serveContent(w, r, name, typ, mtime, src, r.URL.Query().Has("download") || !inline(typ))
+	serveContent(w, r, name, typ, mtime, src, download)
+}
+
+// versionedImage reports whether an inline image request carries ?v=<mtime ms> matching the file's
+// modification time (as api.fileURL emits for GIFs, unthumbed images, and zoomed pictures), so its
+// response can be cached as immutable just like Thumb.
+func versionedImage(r *http.Request, typ string, mtime time.Time, download bool) bool {
+	return !download && !mtime.IsZero() && strings.HasPrefix(baseType(typ), "image/") &&
+		r.URL.Query().Get("v") == strconv.FormatInt(mtime.UnixMilli(), 10)
 }
 
 func serveContent(w http.ResponseWriter, r *http.Request, name, typ string, mtime time.Time, src io.ReadSeeker, download bool) {

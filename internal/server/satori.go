@@ -47,7 +47,7 @@ func (s *Server) withSatori(next http.Handler) http.Handler {
 		// turn's end), a channel there (its members: it leaves, adds one), or its computers and
 		// terminals there (ir sh): answered there, where its channels are, its ids that Iridium's
 		// (agentir.go).
-		if (callerSelf(r) || s.callerChannel(r)) && s.toCaller(w, r) {
+		if callerSelf(r) && s.toCaller(w, r) {
 			return
 		}
 		r, done := s.farRoute(w, r)
@@ -55,14 +55,17 @@ func (s *Server) withSatori(next http.Handler) http.Handler {
 			return
 		}
 		// A session by its id's start or self (resolve.go).
-		r, err := s.withSessionArg(r)
+		resolved, err := s.withSessionArg(r)
 		if err != nil {
 			refuse(w, http.StatusBadRequest, "bad_request", err.Error())
 			return
 		}
-		if s.callerSession(r) && s.toCaller(w, r) {
+		// A resolved local prefix, name or explicit self ID stays here,
+		// even when the caller has a session of the same name.
+		if resolved.URL.Path == r.URL.Path && s.callerTarget(w, r) {
 			return
 		}
+		r = resolved
 		// /v1/internal/<path>: Iridium's own API (Satori's "internal" routes, spec advanced/internal),
 		// served by next. Satori-Platform and Satori-User-ID, if given, must be the caller's.
 		// (button and the records' blocks are the Satori package's own.)
@@ -81,9 +84,8 @@ func (s *Server) withSatori(next http.Handler) http.Handler {
 			return
 		}
 		if s.sat != nil && (r.URL.Path == "/v1" || strings.HasPrefix(r.URL.Path, "/v1/")) {
-			// An agent's ir in a turn another Iridium called: answered there unless it names an id here
-			// or at a node linked here (agentir.go).
-			if s.routeSatori(r) && s.toCaller(w, r) {
+			// The node that owns the turn resolves its links (agentir.go).
+			if s.routeSatori(w, r) {
 				return
 			}
 			// Another Iridium's login: the methods it may call, whom it calls for (linkremote.go).
@@ -170,6 +172,9 @@ func (b satoriBackend) Who(r *http.Request) (satori.Caller, bool) {
 		return satori.Caller{}, false
 	}
 	sc := satori.Caller{App: id.App, AppName: id.Name, Login: id.Login}
+	if id.Node && id.Login != "" {
+		sc.Self = callerOf(r)
+	}
 	// Another Iridium's login reading the record of an agent of a channel it is shared (linkEntry).
 	if sid, ok := r.Context().Value(linkRecordKey{}).(string); ok {
 		sc.Self = caller{Identity: id, record: sid}
@@ -198,20 +203,29 @@ func (b satoriBackend) Logins(app string) []satori.LoginInfo {
 		}
 		return out
 	}
+	return b.appLogins(app, "")
+}
+
+func (b satoriBackend) appLogins(app, only string) []satori.LoginInfo {
 	l, err := b.s.st.Logins()
 	if err != nil {
 		b.s.logf("server: logins: %v", err)
 		return nil
 	}
 	var out []satori.LoginInfo
+	approved := 0
 	for _, x := range l {
 		if x.App == app && !x.ApprovedAt.IsZero() {
+			approved++
+			if only != "" && x.ID != only {
+				continue
+			}
 			out = append(out, satori.LoginInfo{ID: x.ID, Name: x.Name, Avatar: b.s.botFace(app, x.ID)})
 		}
 	}
 	// A bot's name is Iridium's to say, as a platform's (kumo, 2026-12-02): the app's for its one
 	// login (an app made by hand is one bot), the login's own among several.
-	if len(out) == 1 {
+	if approved == 1 && len(out) == 1 {
 		if info, ok := b.s.gate().Endpoint(app); ok {
 			out[0].Shown, out[0].Name = info.Name, info.Name
 		}
@@ -230,12 +244,12 @@ func (b satoriBackend) Track(r *http.Request, app string, closeFn func()) func()
 
 // Watch sends the states keys name (and the drafts) to a connection of a person or the host, as
 // the page's event stream had them (Iridium's own, op STATE).
-func (b satoriBackend) Watch(ctx context.Context, r *http.Request, c satori.Caller, keys []string, emit func(kind string, data []byte) error) error {
+func (b satoriBackend) Watch(ctx context.Context, r *http.Request, c satori.Caller, changes <-chan satori.Watch, emit func(kind string, data []byte) error) error {
 	cl := callerOf(r)
 	if cl.App != c.App {
 		cl = b.s.callerAs(c)
 	}
-	return b.s.watchStates(ctx, cl, keys, emit)
+	return b.s.watchStates(ctx, cl, changes, emit)
 }
 
 func (b satoriBackend) User(id string) (satori.User, bool) {
@@ -269,15 +283,8 @@ func (k satoriKeeper) Keep(session, typ string, data []byte) error {
 	return err
 }
 
-func (k satoriKeeper) Kept(since time.Time) ([][]byte, error) {
-	l, err := k.st.OutboxAfter("satori", 0)
-	var out [][]byte
-	for _, o := range l {
-		if o.At >= since.UnixMilli() {
-			out = append(out, []byte(o.Data))
-		}
-	}
-	return out, err
+func (k satoriKeeper) Kept(since time.Time, visit func([]byte) bool) error {
+	return k.st.VisitOutbox("satori", since, visit)
 }
 
 func (k satoriKeeper) Drop(before time.Time) error { return k.st.PruneOutbox(time.Since(before)) }
@@ -344,8 +351,8 @@ func (b satoriBackend) Peer(app string) bool {
 // Sees: the caller sees the session (seenBy).
 func (b satoriBackend) Sees(c satori.Caller, id string) bool {
 	// Another Iridium's channel (linkremote.go): one who reads what it shares.
-	if _, _, ok := b.s.remoteID(id); ok {
-		return b.s.manager(b.s.callerAs(c))
+	if app, _, ok := b.s.remoteID(id); ok {
+		return b.s.remoteVisible(b.s.callerAs(c), app, id)
 	}
 	// Where it is alone, not its whole state: asked for every event of every connection.
 	at, ok := b.s.ss.Where(id)
@@ -363,8 +370,8 @@ func (b satoriBackend) Guest(c satori.Caller) bool {
 	return id.Web() && b.s.guestLogin(id.Login)
 }
 
-func (b satoriBackend) Messages(id string, before, after int64) (api.MessagePage, error) {
-	return b.s.ss.Messages(id, before, after)
+func (b satoriBackend) Messages(id string, before, after int64, view api.RecordView) (api.MessagePage, error) {
+	return b.s.ss.Messages(id, before, after, view)
 }
 
 func (b satoriBackend) Full(id, at string) (string, error) { return b.s.ss.Full(id, at) }
@@ -409,29 +416,32 @@ func (b satoriBackend) Post(ctx context.Context, c satori.Caller, id, text strin
 	}
 	// Another Iridium's person or agent, in a channel shared with it (linkremote.go): its words;
 	// agents brought in with them by a person alone, as a guest of the channel brings them in
-	// (bringIn; docs/link.md "对方 agent 的操作").
-	if l, ok := s.linkOf(cl); ok {
-		if o.Members != nil {
-			if err := s.bringIn(ctx, cl, id, *o.Members, o.ID); err != nil {
-				return satori.SendResult{}, err
-			}
-		}
-		return s.linkPost(ctx, cl, l, id, text, refs, o)
-	}
+	// (bringIn; docs/link.md "对方 agent 的操作"). Validate _data.members upfront, then write the
+	// message first and invite the agents right after so the message arrives before the join line
+	// and still wakes the newly invited agents (kumo, 2026-12-13).
+	var beforeWake func()
 	if o.Members != nil {
-		if err := s.bringIn(ctx, cl, id, *o.Members, o.ID); err != nil {
+		st, err := s.validateBringIn(cl, id, *o.Members)
+		if err != nil {
 			return satori.SendResult{}, err
 		}
+		if st != nil {
+			setup := *o.Members
+			beforeWake = func() { s.doBringIn(ctx, cl, id, st, setup, o.ID) }
+		}
+	}
+	if l, ok := s.linkOf(cl); ok {
+		return s.linkPost(ctx, cl, l, id, text, refs, o, beforeWake)
 	}
 	req := api.Send{Text: text, Attachments: refs, Caller: o.Caller, ID: o.ID, Quote: o.Quote}
 	if _, ok := c.Self.(caller); ok {
-		return s.sendAs(ctx, cl, s.fromOf(cl, o.Caller), id, req)
+		return s.sendAs(ctx, cl, s.fromOf(cl, o.Caller), id, req, beforeWake)
 	}
 	from := s.loginFrom(c.App, c.Login, sourceTag(c))
 	if cl.Host() || cl.Web() {
 		from = s.fromOf(cl, o.Caller)
 	}
-	return s.sendAs(ctx, cl, from, id, req)
+	return s.sendAs(ctx, cl, from, id, req, beforeWake)
 }
 
 func (b satoriBackend) Answer(ctx context.Context, c satori.Caller, a api.CardAnswer) error {
@@ -621,7 +631,7 @@ func (b satoriBackend) Marks() []api.FolderMark {
 
 // MarkFolder: the panels' and the host's, as a group's name.
 func (b satoriBackend) MarkFolder(c satori.Caller, path string, p api.FolderPatch) error {
-	if !b.s.manager(b.s.callerAs(c)) {
+	if !b.s.nonGuest(b.s.callerAs(c)) {
 		return access.ErrManage
 	}
 	if b.s.Discover == nil {
@@ -693,50 +703,55 @@ func (b satoriBackend) UserOf(id string) (satori.User, bool) {
 	return u, true
 }
 
-// bringIn puts setup's agents in channel ch before words sent with them are said there
-// (message.create's _data.members; kumo, 2026-12-07): each as POST …/members adds one, its line
-// said and guild-member-added told; one that cannot be started is said not to be in it, as a
-// channel made with it says (addOthers), and the words still go. What wakes one not said (on), as
-// the + panel has it: the channel's first agent in, the words of the one who brought it in
-// (makerOn); another, @ alone. The words are never changed to call one (kumo, 2026-12-08: "@pi 你好"
-// for "你好"): the first hears them by its on; another wakes only where they @ it. People are not
-// changed here (PUT …/people). The words' input id sent again (the page trying again) brings none
-// in twice.
-func (s *Server) bringIn(ctx context.Context, c caller, ch string, setup api.ChannelSetup, input string) error {
+// validateBringIn checks setup and permissions for message.create's _data.members before the
+// message is written; returns the channel state when there are agents to invite (nil if empty).
+func (s *Server) validateBringIn(c caller, ch string, setup api.ChannelSetup) (*api.SessionState, error) {
 	if len(setup.People) > 0 || setup.Nick != "" || len(setup.On) > 0 {
-		return fmt.Errorf("%w: message.create's _data.members takes agents only; people: PUT internal/channels/{id}/people", session.ErrBadRequest)
+		return nil, fmt.Errorf("%w: message.create's _data.members takes agents only; people: PUT internal/channels/{id}/people", session.ErrBadRequest)
 	}
 	if len(setup.Agents) == 0 {
-		return nil
+		return nil, nil
 	}
 	st, err := s.ss.State(ch)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if _, is := s.ch.Channel(ch); !is {
-		return fmt.Errorf("%w: %s is no channel", session.ErrBadRequest, ch)
+		return nil, fmt.Errorf("%w: %s is no channel", session.ErrBadRequest, ch)
 	}
 	if err := s.managesChannel(c, ch); err != nil {
-		return err
+		return nil, err
 	}
 	if !s.nonGuest(c) {
 		if !s.guestActs(c, ch) {
-			return errGuest
+			return nil, errGuest
 		}
 		for _, a := range setup.Agents {
 			if err := guestMember(a); err != nil {
-				return err
+				return nil, err
 			}
 		}
 	}
 	for _, a := range setup.Agents {
 		if a.Nick != "" && !deliver.NickSyntax(a.Nick) {
-			return fmt.Errorf("%w: %w", session.ErrBadRequest, channel.ErrNick)
+			return nil, fmt.Errorf("%w: %w", session.ErrBadRequest, channel.ErrNick)
 		}
 	}
+	return st, nil
+}
+
+// doBringIn puts setup's agents into channel ch right after the words sent with them are written
+// (message.create's _data.members; kumo, 2026-12-13): each as POST …/members adds one, its line
+// said and guild-member-added told; one that cannot be started is said not to be in it, as a
+// channel made with it says (addOthers), and the words still go. What wakes one not said (on), as
+// the + panel has it: the channel's first agent in, the words of the one who brought it in
+// (makerOn); another, @ alone. The words are never changed to call one (kumo, 2026-12-08: "@pi 你好"
+// for "你好"): the first hears them by its on; another wakes only where they @ it. The words'
+// input id sent again (the page trying again) brings none in twice.
+func (s *Server) doBringIn(ctx context.Context, c caller, ch string, st *api.SessionState, setup api.ChannelSetup, input string) {
 	if input != "" {
 		if _, again := s.broughtIn.LoadOrStore(input, true); again {
-			return nil
+			return
 		}
 	}
 	lead := len(s.ch.Agents(ch)) == 0
@@ -757,5 +772,4 @@ func (s *Server) bringIn(ctx context.Context, c caller, ch string, setup api.Cha
 		lead = false
 	}
 	s.membersChanged()
-	return nil
 }

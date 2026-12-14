@@ -13,11 +13,11 @@ import { Hand } from "../src/chat/channel/hand";
 import { takePicks } from "../src/chat/channel/picks";
 import { setLang, t } from "../src/i18n";
 import { RoleBoard } from "../src/roleboard";
-import { closeRoles, showRole } from "../src/rolesopen";
+import { showRole } from "../src/rolesopen";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
-const LOCAL_ME = { id: "home/o1", name: "kumo", app: "home", node: "home", login: "o1", local: true, public: false, usedToday: 0 };
+const LOCAL_ME = { id: "home/o1", name: "kumo", app: "home", node: "home", login: "o1", local: true, public: false, admin: true, bash: true, usedToday: 0 };
 const roles: Role[] = [{ id: "r1", name: "Tester", agent: "claude", model: "opus" }];
 const claude: AgentChoices = {
   models: [{ value: "opus", name: "Opus", default: true, efforts: ["low", "medium", "high"] }],
@@ -52,7 +52,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
   for (const r of roots.splice(0)) act(() => r.unmount());
   document.body.innerHTML = "";
-  closeRoles();
+  showRole("");
 });
 
 const fire = (el: Element, type: string, x: number) => act(() => void el.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, clientX: x, button: 0 })));
@@ -72,7 +72,7 @@ const chipOf = (card: Element) => card.querySelector<HTMLElement>('[role="slider
 const cardOf = (host: Element, name: string) => host.querySelector(`button[aria-label="${name}"]`)!.parentElement!;
 
 test("the hand: a tap on the chip sets the level there; a picked card is picked at it; the keys move it", () => {
-  const host = draw(<Hand channel="c2" show bottom={0} />);
+  const host = draw(<Hand channel="c2" show />);
   const card = cardOf(host, "Claude");
   const key = card.querySelector("button")!;
   act(() => key.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1 })));
@@ -85,7 +85,7 @@ test("the hand: a tap on the chip sets the level there; a picked card is picked 
   expect(queryClient.getQueryData<AgentChoices>(["agent-choices", "claude", ""])!.picked).toEqual({ opus: "medium" });
   act(() => void chipOf(card).dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true })));
   expect(chipOf(card).getAttribute("aria-valuetext")).toBe(t("effort.high"));
-  expect(takePicks("c2").map((c) => c.body)).toEqual([{ agent: "claude", effort: "high" }]);
+  expect(takePicks("c2").map((c) => c.body)).toEqual([{ agent: "claude", model: "opus", effort: "high" }]);
 });
 
 test("the board: a card's chip dragged saves the role's effort at once, put back if refused", async () => {

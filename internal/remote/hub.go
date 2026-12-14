@@ -317,9 +317,9 @@ func (h *Hub) matchLocalMachine(process localProcess, states map[string]wire.Hol
 }
 
 // computerCaps are the optional parts of the protocol another computer is taken to speak: its
-// command lines (by PowerShell too), its grant, its files in pieces. What a host of agents adds is this computer's
-// own door's alone.
-var computerCaps = []string{wire.CapRun, wire.CapRunPS, wire.CapGrant, wire.CapGrantOnly, wire.CapWritePart, wire.CapWriteScope, wire.CapTerm}
+// command lines (by PowerShell too), its grant, its files in pieces, and idle-hold notifications.
+// What a host of agents adds is this computer's own door's alone.
+var computerCaps = []string{wire.CapRun, wire.CapRunPS, wire.CapGrant, wire.CapGrantOnly, wire.CapWritePart, wire.CapWriteScope, wire.CapTerm, wire.CapIdle}
 
 // Drop ends executor id's connection, if it has one: its Bot was revoked. Connecting again, its
 // TOKEN is turned away before it gets here.
@@ -362,6 +362,12 @@ type Machine struct {
 	localExec  bool
 	hostAgents []wire.AgentInfo
 	process    localProcess
+	// idle: the units whose agents idle between turns, as their sessions say (Launcher.Idle);
+	// told to the executor (holds.idle) by one sender at a time: idleSending, and idleAgain,
+	// told again once it is done.
+	idle        map[string]bool
+	idleSending bool
+	idleAgain   bool
 }
 
 // Local is a connected executor on this computer that has cap. When multiple local connections
@@ -584,6 +590,80 @@ func (m *Machine) connect(c *wire.Conn, hi *wire.Hello, states map[string]wire.H
 	for _, r := range relays {
 		r.connected(c, states)
 	}
+	m.tellIdle()
+}
+
+// setIdle: unit's agent idles between turns (idle) or not, as its session says; the executor is
+// told if that changes.
+func (m *Machine) setIdle(unit string, idle bool) {
+	m.mu.Lock()
+	if m.idle[unit] == idle {
+		m.mu.Unlock()
+		return
+	}
+	if idle {
+		if m.idle == nil {
+			m.idle = map[string]bool{}
+		}
+		m.idle[unit] = true
+	} else {
+		delete(m.idle, unit)
+	}
+	m.mu.Unlock()
+	m.tellIdle()
+}
+
+// tellIdle tells the executor, if it takes it (wire.CapIdle), which of its holds idle now
+// (wire.EventIdle): those of the idle units relayed through it. In order, never waited for:
+// one sender at a time, which tells it again if it changed meanwhile.
+func (m *Machine) tellIdle() {
+	m.mu.Lock()
+	if m.idleSending {
+		m.idleAgain = true
+		m.mu.Unlock()
+		return
+	}
+	m.idleSending = true
+	m.mu.Unlock()
+	go func() {
+		for {
+			m.sendIdle()
+			m.mu.Lock()
+			if !m.idleAgain {
+				m.idleSending = false
+				m.mu.Unlock()
+				return
+			}
+			m.idleAgain = false
+			m.mu.Unlock()
+		}
+	}()
+}
+
+func (m *Machine) sendIdle() {
+	if !m.Has(wire.CapIdle) {
+		return
+	}
+	m.mu.Lock()
+	c := m.conn
+	var rs []*relay
+	for unit := range m.idle {
+		if r := m.relays[unit]; r != nil {
+			rs = append(rs, r)
+		}
+	}
+	m.mu.Unlock()
+	if c == nil {
+		return
+	}
+	holds := []string{}
+	for _, r := range rs {
+		holds = append(holds, r.hold())
+	}
+	slices.Sort(holds)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	_ = c.Notify(ctx, wire.EventIdle, wire.IdleEvent{Holds: holds})
 }
 
 // disconnect forgets c if it is the machine's connection; false if a newer one replaced it.

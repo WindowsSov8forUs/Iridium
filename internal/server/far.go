@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/kumoSleeping/iridium/internal/gate"
 	"net/http"
 	"slices"
 	"strings"
@@ -34,6 +35,7 @@ type farRow struct {
 	App   string    `json:"app"`
 	Login string    `json:"login"`
 	Kind  api.Agent `json:"kind,omitempty"`
+	Role  string    `json:"role,omitempty"`
 	// Pending: that Iridium is yet to be asked to carry it on (Open with it as Resume), as the
 	// next time it connects: one this Iridium had before (revived, or of the kind it had for
 	// another Iridium's agent before 0.2.108), or one to be asked its ID there (upgradeFarIDs).
@@ -42,8 +44,9 @@ type farRow struct {
 
 // farSaved: when each one's state was last kept (farKeepEvery apart at most).
 type farSaved struct {
-	mu sync.Mutex
-	at map[string]time.Time
+	updates sync.RWMutex // drain in-flight snapshots before releasing the last reference
+	mu      sync.Mutex
+	at      map[string]time.Time
 }
 
 const farKeepEvery = 10 * time.Second
@@ -165,17 +168,12 @@ func (s *Server) farRenamed(app, old, next string) error {
 	if err != nil {
 		return err
 	}
-	s.far.Drop(old)
+	s.dropFar(old)
 	s.far.Put(next, app)
-	s.farSaved.mu.Lock()
-	delete(s.farSaved.at, old)
-	s.farSaved.mu.Unlock()
 	var st api.SessionState
 	if b := s.st.Kept(farStatePrefix + next); b != "" && json.Unmarshal([]byte(b), &st) == nil && st.ID == next {
 		s.far.Remote(app).Seed(st)
 	}
-	s.hub.Delete("session:" + old)
-	s.hub.Delete("context:" + old)
 	if st, err := s.ss.State(next); err == nil {
 		s.hub.Set("session:"+next, st)
 	}
@@ -225,6 +223,84 @@ func (s *Server) keepFarState(st api.SessionState) {
 	}
 }
 
+// farAttach mounts an existing session running on app's Iridium for caller c here.
+func (s *Server) farAttach(ctx context.Context, c caller, app, id string) (string, bool, error) {
+	if err := s.readsShared(c, app); err != nil {
+		return "", false, err
+	}
+	rm := s.far.Remote(app)
+	if !rm.Online() {
+		return "", false, fmt.Errorf("%w: %s", errOffline, s.nodeName(app))
+	}
+	got, err := rm.Open(ctx, sessions.Open{Resume: id, Only: true})
+	if errors.Is(err, sessions.ErrOlder) {
+		return "", false, errLinkOld
+	}
+	if err != nil {
+		return "", false, err
+	}
+	r, had := s.farOf(got)
+	if had && r.App != app {
+		return "", false, fmt.Errorf("%w: session %s belongs to another node", session.ErrBadRequest, got)
+	}
+	release := func() {
+		if !had {
+			_ = rm.Close(ctx, got)
+		}
+	}
+	st, err := rm.State(got)
+	if err != nil {
+		release()
+		return "", false, err
+	}
+	if !had {
+		login := ""
+		if slices.Contains(s.sharesOf(app), string(st.Agent)) {
+			login = string(st.Agent)
+		}
+		if err := s.keepFar(got, farRow{App: app, Login: login}); err != nil {
+			release()
+			return "", false, err
+		}
+		if err := s.st.SetOpener(got, c.ID()); err != nil {
+			s.farLeft(ctx, got)
+			return "", false, err
+		}
+		return got, true, nil
+	}
+	return got, false, nil
+}
+
+// farSessions lists the agent sessions offered on node's Link, overlaying local far state for any
+// already mounted here.
+func (s *Server) farSessions(ctx context.Context, node string) ([]api.Session, error) {
+	rm := s.far.Remote(node)
+	if !rm.Online() {
+		if len(s.sharesOf(node)) == 0 && s.nodeOnline(node) {
+			return []api.Session{}, nil
+		}
+		return nil, fmt.Errorf("%w: %s", errOffline, s.nodeName(node))
+	}
+	rows, err := rm.PeerSessions(ctx)
+	if errors.Is(err, sessions.ErrOlder) {
+		return nil, fmt.Errorf("%w: %s", errOffline, s.nodeName(node))
+	}
+	if err != nil {
+		return nil, err
+	}
+	out := make([]api.Session, 0, len(rows))
+	for _, row := range rows {
+		if st, ok := s.far.FarLast(row.ID); ok && st != nil && s.far.Far(row.ID) == node {
+			cp := *st
+			s.farHere(&cp)
+			row = cp.Session
+		}
+		row.Node = node
+		out = append(out, row)
+	}
+	return out, nil
+}
+
 // farMember is a session of the agent req.Login that app's Iridium shares, made there for
 // channel ch here as start, what a session of this one's would be started as (addAgent; a role
 // there among it, a face): kept as its; its card is that one's (sessions.Sessions.Card).
@@ -246,18 +322,68 @@ func (s *Server) farMember(ctx context.Context, c caller, ch string, req api.New
 	}
 	start.Agent, start.Cwd, start.Nick = api.Agent(req.Login), req.Cwd, req.Nick
 	rm := s.far.Remote(req.App)
+	ctx = gate.NewContext(ctx, c.Identity)
 	id, err := rm.Open(ctx, sessions.Open{Login: req.Login, Channel: s.channelName(ch), New: &start})
 	if err != nil {
 		return "", err
 	}
-	if err := s.keepFar(id, farRow{App: req.App, Login: req.Login}); err != nil {
+	if err := s.keepFar(id, farRow{App: req.App, Login: req.Login, Role: start.Role}); err != nil {
 		return "", err
 	}
 	if err := s.st.SetOpener(id, c.ID()); err != nil {
 		s.farLeft(ctx, id)
 		return "", err
 	}
+	if who, ok := s.userOf(c, ""); ok && who != "" {
+		changed := false
+		if err := s.st.RoleUsed(who, "far:"+req.App+"/kind:"+req.Login); err != nil {
+			s.logf("server: far kind %s/%s used: %v", req.App, req.Login, err)
+		} else {
+			changed = true
+		}
+		if start.Role != "" {
+			if roleID := s.farRoleID(ctx, c, req.App, start.Role); roleID != "" {
+				if err := s.st.RoleUsed(who, "far:"+req.App+"/role:"+roleID); err != nil {
+					s.logf("server: far role %s/%s used: %v", req.App, roleID, err)
+				} else {
+					changed = true
+				}
+			}
+		} else {
+			var avatar string
+			if st, ok := s.far.FarLast(id); ok && st != nil {
+				avatar = sessionFaceURL(st)
+			}
+			if s.noteKindUse(who, api.KindUse{
+				Node:   req.App,
+				Agent:  api.Agent(req.Login),
+				Model:  start.Model,
+				Effort: start.Effort,
+				Preset: start.Preset,
+				Attach: start.Attach,
+				Avatar: avatar,
+			}) {
+				changed = true
+			}
+		}
+		if changed {
+			s.hub.Set("roles", s.rolesSeq.Add(1))
+		}
+	}
 	return id, nil
+}
+
+// farRoleID resolves ref (a peer role ID or name) to its canonical role ID on app.
+func (s *Server) farRoleID(ctx context.Context, c caller, app, ref string) string {
+	var rs []api.Role
+	if err := s.nodeGet(ctx, c, app, "/v1/internal/roles", &rs); err != nil {
+		return ""
+	}
+	r, ok := roleIn(rs, ref, func(r api.Role) (string, string) { return r.ID, r.Name })
+	if !ok {
+		return ""
+	}
+	return r.ID
 }
 
 // keepFar keeps session id as r's, and has the router know it.
@@ -297,9 +423,28 @@ func (s *Server) farLeft(ctx context.Context, id string) {
 	if st, err := s.ss.State(id); err == nil && st.Archived {
 		return
 	}
+	s.dropFar(id)
+}
+
+// dropFar releases the router and both copies of its last state. A late
+// snapshot must not repopulate them after the session has left.
+func (s *Server) dropFar(id string) {
 	s.far.Drop(id)
+	s.farSaved.updates.Lock()
+	defer s.farSaved.updates.Unlock()
+	if s.far.Far(id) != "" {
+		return
+	}
+	s.farSaved.mu.Lock()
+	delete(s.farSaved.at, id)
+	s.farSaved.mu.Unlock()
+	s.farListed.Delete(id)
+	s.farNamed.Delete(id)
+	s.farFaced.Delete(id)
+	s.hub.Delete("session:" + id)
+	s.hub.Delete("context:" + id)
 	for _, k := range []string{farPrefix + id, farStatePrefix + id} {
-		if err := s.st.Keep(k, ""); err != nil {
+		if err := s.st.ForgetKept(k); err != nil {
 			s.logf("server: session %s elsewhere: forgetting it: %v", id, err)
 		}
 	}
@@ -364,19 +509,33 @@ func (s *Server) memberNode(req *api.NewMember) error {
 	// Its folder there: the path alone, the node's own; one at another place is none of it.
 	if node != "" && placed {
 		if aerr != nil || at.ID != node {
-			return fmt.Errorf("%w: cwd %s: a folder at %s (%s:<path>)", session.ErrBadRequest, req.Cwd, s.nodeName(node), place.At("", s.nodeName(node)))
+			return fmt.Errorf("%w: cwd %s: a folder at %s (/@ir/%s/<path>)", session.ErrBadRequest, req.Cwd, s.nodeName(node), place.At("", s.nodeName(node)))
 		}
 		// One at a computer there goes as it is written, for that Iridium to judge (linkPeer.linkCwd).
 		if at.Computer == "" {
 			req.Cwd = path
 		}
 	}
+	if prefix, rest, has := strings.Cut(req.Session, "/"); has {
+		sNode, err := s.nodeRef(prefix)
+		if err != nil {
+			return err
+		}
+		if rest == "" || ref != "" && sNode != node {
+			return fmt.Errorf("%w: session %s does not match node %s", session.ErrBadRequest, req.Session, req.Node)
+		}
+		node, req.Node, req.Session = sNode, sNode, rest
+	}
 	if node == "" {
 		req.App, req.Login = "", ""
 		return nil
 	}
 	if req.Session != "" {
-		return fmt.Errorf("%w: a session is added as it is, with no node", session.ErrBadRequest)
+		if req.Agent != "" || req.Role != "" || req.Cwd != "" {
+			return fmt.Errorf("%w: an existing session takes no agent, role or cwd", session.ErrBadRequest)
+		}
+		req.App, req.Login = node, ""
+		return nil
 	}
 	if shares := s.sharesOf(node); req.Agent == "" || !slices.Contains(shares, string(req.Agent)) {
 		offers := "none"

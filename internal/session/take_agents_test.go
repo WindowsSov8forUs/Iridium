@@ -89,6 +89,10 @@ func TestTakeCodexAndPi(t *testing.T) {
 	if got.meta.Agent != api.AgentPi || got.meta.agentID() != piID {
 		t.Errorf("taken pi: %+v", got.meta)
 	}
+	// Moving the working directory must not orphan the record under the old directory.
+	if err := r.m.SetCwd(ctx, piID, t.TempDir()); err != nil {
+		t.Fatal(err)
+	}
 	if p, _ := got.findTranscript(); filepath.Base(p) != "2026-01-01T00-00-00-386Z_"+piID+".jsonl" {
 		t.Errorf("pi transcript %q", p)
 	}

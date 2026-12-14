@@ -15,7 +15,7 @@ import { setHome } from "./ui";
 import { useGuilds } from "./guilds";
 import { opened } from "./stream";
 import { scratchNamed } from "./tree";
-import { isFar } from "./node";
+import { isFar, farNode } from "./node";
 import { knowApps } from "./places";
 import { appPrefix, loginID } from "./who";
 
@@ -59,23 +59,23 @@ export const selfQ = { queryKey: ["self"], queryFn: () => api.self(), retry: fal
 export const useAgents = () => useQuery(agentsQ);
 export const useAgent = (a: string) => useAgents().data?.find((x: AgentInfo) => x.agent === a);
 /** Iridium's settings: a non-guest's (docs/api.md "身份"); none asked for a guest. */
-export const useSettings = () => useQuery({ queryKey: ["settings"], staleTime: 60_000, enabled: manages(useMe().data), ...keptQuery("settings", orNone(api.settings)) });
+export const useSettings = () => useQuery({ queryKey: ["settings"], staleTime: 60_000, enabled: canUseHost(useMe().data), ...keptQuery("settings", orNone(api.settings)) });
 /** The update: as the stream carries it, else as asked for. */
 /** A version as the home shows it: no v, no build, no count past the tag; a beta as it is
  *  (v0.2.121-dev.4+g1a2b: 0.2.121; b.1a2b3c4). */
 export const versionShown = (v: string) => v.replace(/^v/, "").replace(/\+.*$/, "").replace(/-dev(\.\d+)*$/, "");
 
-export function useUpdate(): { data: UpdateState | null | undefined } {
+export function useUpdate(): { data: UpdateState | null | undefined; isPending: boolean } {
   const carried = useUpdateState();
   const q = useQuery({ queryKey: ["update"], queryFn: orNone(api.update), staleTime: 3_600_000, enabled: carried === undefined });
-  return { data: carried ?? q.data };
+  return { data: carried ?? q.data, isPending: carried === undefined && q.isPending };
 }
 /** The home folder, as the folder picker resolves ~: a non-guest's (folders are theirs alone). */
-export const useHome = () => useQuery({ ...foldersQ("~"), enabled: manages(useMe().data), select: (f) => (setHome(f.path), f.path) });
+export const useHome = () => useQuery({ ...foldersQ("~"), enabled: canUseHost(useMe().data), select: (f) => (setHome(f.path), f.path) });
 
 /** No one: while /v1/internal/me has not answered, or it refused. It manages nothing and is drawn
  *  as a blank face; this machine's own way in is the person it logged in as (Me.local), told by /me. */
-export const NO_ME: Me = { id: "", name: "", app: "", node: "", public: false, usedToday: 0 };
+export const NO_ME: Me = { id: "", name: "", app: "", node: "", public: false, usedToday: 0, bash: false, admin: false };
 
 /** What this browser kept from the page before, for its first draw: who this is, whose faces the
  *  messages have. A channel is drawn from this device's copy at once as the page loads; without
@@ -100,6 +100,9 @@ function keep<T>(key: string, v: T): T {
 /** A query kept in this browser too (kumo, 2026-11-27: 管理 and the usage drew empty, then filled
  *  as their answers came): drawn at once from the copy the page before kept, asked afresh at once
  *  all the same, the answer kept again. name: its place in the store. */
+export function keepQuery<T>(name: string, v: T): T {
+  return keep(`ir:q1:${name}`, v);
+}
 export function keptQuery<T>(name: string, fn: () => Promise<T>) {
   const key = `ir:q1:${name}`;
   return {
@@ -108,11 +111,8 @@ export function keptQuery<T>(name: string, fn: () => Promise<T>) {
     initialDataUpdatedAt: 0,
   };
 }
-// 3: Me.guest (2026-12-02, in place of Me.non-guest); one kept before has none, and a guest's page
-// would draw as one not a guest's till the answer came. 5: no owner (2026-12-07): this machine's
-// own page is a person by its local login, else no one ("local", no login), who logs in first.
-// 6: Me.node (2026-12-10), its people's IDs "<node>/<login>": one kept before has none.
-const ME_KEY = "ir:me6";
+// Host management and machine access are now independent.
+const ME_KEY = "ir:me7";
 // who3: no Who.owner (2026-12-07). who4: the IDs whole (docs/node.md "身份", 2026-12-10).
 const WHO_KEY = "ir:who4";
 
@@ -141,17 +141,14 @@ export const useMe = () =>
         return keep(ME_KEY, me);
       }
       const s = await orNone(api.gateSession)().catch((e) => soft<Awaited<ReturnType<typeof api.gateSession>>>(e));
-      if (s && !s.local) return { ...NO_ME, name: s.name ?? "", web: true, guest: true, public: true };
+      if (s && !s.local) return { ...NO_ME, name: s.name ?? "", web: true, public: true };
       return NO_ME;
     },
   });
 
-/** Not a guest (docs/api.md "身份"): this machine's own way in (Me.local, logged in or not), or a
- *  person of this node not in 访客模式; it manages and makes. A guest is shown only what it may do: its channels, speaking there, its own
- *  computers (kumo, 2026-11-30: hidden, not greyed). Not known yet: a guest. */
-export const manages = (me?: Me | null) => !!me && (!!me.local || !!me.web) && !me.guest;
-/** manages(), of the one looking. */
-export const useManages = () => manages(useMe().data);
+export const manages = (me?: Me | null) => !!me?.admin;
+export const canUseHost = (me?: Me | null) => !!me?.bash;
+export const useHostAccess = () => canUseHost(useMe().data);
 
 /** 访客模式 changed while the page is open (docs/api.md "身份"; kumo, 2026-12-02: a login made a
  *  guest and not again 16 s later drew as a guest's till reloaded, its "me" kept five minutes):
@@ -175,13 +172,14 @@ export function useGuestFollow() {
   const me = useMe().data;
   // Who it is and whether a guest: either changed, everything asked as the other is asked again
   // (one kept from before and refused as another: otae-c #551).
-  const full = me ? `${manages(me)}:${me.app}/${me.login ?? ""}` : undefined;
+  const full = me ? `${me.admin}:${me.bash}:${me.master}:${me.guilds}:${me.app}/${me.login ?? ""}` : undefined;
   const was = useRef(full);
   useEffect(() => {
     if (full === undefined) return;
     if (was.current !== undefined && was.current !== full) void qc.invalidateQueries({ predicate: (q) => q.queryKey[0] !== "me" });
+    else if (was.current === undefined && me?.login) void qc.invalidateQueries({ queryKey: ["favorites"] });
     was.current = full;
-  }, [full, qc]);
+  }, [full, me?.login, qc]);
 }
 
 /** The last count of app changes acted on (useApps). */
@@ -220,7 +218,9 @@ export const appsAt = (id: string) => ({ queryKey: ["apps", id], staleTime: 60_0
 export function useAppsAt(id: string) {
   const far = isFar(id);
   const local = useApps();
-  const remote = useQuery({ ...appsAt(id), enabled: far && manages(useMe().data) });
+  const host = canUseHost(useMe().data);
+  const grant = local.data?.apps.find((a) => a.id === farNode(id))?.linkGrant;
+  const remote = useQuery({ ...appsAt(id), enabled: far && (grant === undefined ? host : !!grant.bash) });
   return far ? remote : local;
 }
 

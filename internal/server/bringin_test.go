@@ -9,11 +9,11 @@ import (
 	"github.com/kumoSleeping/iridium/internal/satori"
 )
 
-// Words sent with members (message.create's _data.members; kumo, 2026-12-07: the empty channel's
-// cards): the agents come in first, each told as guild-member-added and said in a line of
-// Iridium's, then the words, kept as they were typed (kumo, 2026-12-08: never "@pi hello"). The
-// channel's first agent hears its inviter's words; another wakes by @ alone. The same input id
-// sent again brings none in twice.
+// Words sent with members (message.create's _data.members; kumo, 2026-12-13: the empty channel's
+// cards): the words land first, kept as they were typed (never "@pi hello"), then the agents come
+// in, each told as guild-member-added and said in a line of Iridium's, and the first agent still
+// hears and answers the words; another wakes by @ alone. The same input id sent again brings none
+// in twice.
 func TestWordsBringMembersIn(t *testing.T) {
 	t.Parallel()
 	l := start(t)
@@ -31,6 +31,7 @@ func TestWordsBringMembersIn(t *testing.T) {
 	body := map[string]any{"channel_id": room, "content": "hello", "_data": map[string]any{"id": id, "members": api.ChannelSetup{Agents: []api.NewMember{{Agent: api.AgentClaude}, {Agent: api.AgentClaude}}}}}
 	l.wantSat(200, "web", "message.create", body, nil)
 	var seen []string
+	added := 0
 	w.event(func(ev satori.Event) bool {
 		if ev.Channel == nil || ev.Channel.ID != room {
 			return false
@@ -41,20 +42,21 @@ func TestWordsBringMembersIn(t *testing.T) {
 				t.Fatalf("guild-member-added: member %+v", ev.Member)
 			}
 			seen = append(seen, "added")
+			added++
+			return added == 2
 		case ev.Type == "message-created" && ev.XData != nil && ev.XData.Kind == "user":
 			if ev.Message == nil || ev.Message.Content != "hello" {
 				t.Fatalf("the words changed: %+v", ev.Message)
 			}
 			seen = append(seen, "words")
-			return true
 		}
 		return false
 	})
-	if strings.Join(seen, " ") != "added added words" { // next: the bot is the join line's doer, not told its own doing
+	if strings.Join(seen, " ") != "words added added" {
 		t.Fatalf("events: %v", seen)
 	}
 	l.waitReply("web", room, "ok: hello")
-	// Kept in that order: both join lines, then the words as typed; only the first answers them.
+	// Kept in that order: the words as typed first, then both join lines, then the first agent's reply.
 	said := l.said("web", room)
 	var order []string
 	for _, x := range said {
@@ -67,7 +69,7 @@ func TestWordsBringMembersIn(t *testing.T) {
 			order = append(order, f[2])
 		}
 	}
-	if strings.Join(order, "|") != "join|join|hello|reply" {
+	if strings.Join(order, "|") != "hello|join|join|reply" {
 		t.Fatalf("said: %q", said)
 	}
 	ags := l.s.ch.Agents(room)

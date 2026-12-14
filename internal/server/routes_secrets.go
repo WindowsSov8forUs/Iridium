@@ -148,7 +148,7 @@ func (s *Server) secretUse(u store.SecretUse) api.SecretUse {
 func (s *Server) listSecrets(w http.ResponseWriter, r *http.Request) {
 	// Credentials are the host's and a non-guest's (docs/api.md "凭据"): to list (an agent's ir in
 	// their turn too) and set; to delete, the host's alone.
-	if c := callerOf(r); !s.manager(c) {
+	if c := callerOf(r); !s.nonGuest(c) {
 		forbid(w, errHostSecrets)
 		return
 	}
@@ -226,15 +226,9 @@ func (s *Server) setSecret(w http.ResponseWriter, r *http.Request) {
 	}
 	// One not a guest in person as well as the host: one answering an agent's secret_set already
 	// stores a value (the composer's 存, chat/savesecret.tsx, failed on every web login).
-	if !c.Host() && !s.panel(c) {
+	if !s.nonGuest(c) || c.byAgent() {
 		forbid(w, errHostSecrets)
 		return
-	}
-	if !s.panel(c) {
-		if req.Scope != "" || req.Workspaces != nil || req.Always != nil {
-			forbid(w, errors.New("only a web panel sets who may use a credential"))
-			return
-		}
 	}
 	if req.Value == "" && !exists {
 		fail(w, http.StatusBadRequest, "no value")

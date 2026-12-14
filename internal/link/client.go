@@ -29,7 +29,11 @@ import (
 // when Face, called only then, is new); an agent's kind and what it runs as ("Opus 5.5 High"): its
 // profile there, with its name and face. For, ForName: the person here the call is made for (its
 // whole ID), told B with each call (_data.for).
+const ForHeader = "Iridium-Link-For"
+const LimitedHeader = "Iridium-Link-Limited"
+
 type Login struct {
+	Limited     bool
 	ID, Name    string
 	Agent       api.Agent
 	Runs        string
@@ -59,7 +63,7 @@ type Client interface {
 	// Fetch asks path (with its query) of link id's Iridium with the TOKEN, h's headers that ask for
 	// a part or a version (Range, If-*) carried: its answer whatever its status, the body the
 	// caller's to close; not reached, ErrOffline.
-	Fetch(ctx context.Context, id, path string, h http.Header) (*http.Response, error)
+	Fetch(ctx context.Context, id, path string, h http.Header, as *Login) (*http.Response, error)
 	// Send makes req (its URL a path of link id's Iridium, with its query) there with the TOKEN,
 	// as login as there (made first, as Call's) where as is given: its answer whatever its status,
 	// the body the caller's to close; not reached, ErrOffline.
@@ -161,7 +165,7 @@ func (m *Manager) Call(ctx context.Context, id string, as Login, method string, 
 		obj["_data"], _ = json.Marshal(d)
 	}
 	b, _ := json.Marshal(obj)
-	return m.satori(ctx, l, as.ID, method, b)
+	return m.satori(ctx, l, as, method, b)
 }
 
 func (m *Manager) Register(ctx context.Context, id string, as Login) error {
@@ -173,7 +177,7 @@ func (m *Manager) Register(ctx context.Context, id string, as Login) error {
 		return &satori.Error{Status: http.StatusBadRequest, Code: "bad_login", Message: "no login for " + as.ID + " at the other Iridium"}
 	}
 	// Spoken as the first time: a login there, approved at once (B's gate.ApprovesLogin).
-	if _, err := m.satori(ctx, l, as.ID, "login.get", []byte("{}")); err != nil {
+	if _, err := m.satori(ctx, l, as, "login.get", []byte("{}")); err != nil {
 		return err
 	}
 	prof := map[string]string{"name": as.Name}
@@ -207,7 +211,7 @@ func validLogin(id string) bool {
 
 // satori calls B's Satori method as login of link l, body as it is: B's answer whole, or its
 // refusal as a *satori.Error; B not reached, ErrOffline.
-func (m *Manager) satori(ctx context.Context, l Link, login, method string, body []byte) (json.RawMessage, error) {
+func (m *Manager) satori(ctx context.Context, l Link, as Login, method string, body []byte) (json.RawMessage, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, l.addr()+"/v1/"+method, bytes.NewReader(body))
 	if err != nil {
 		return nil, err
@@ -215,7 +219,7 @@ func (m *Manager) satori(ctx context.Context, l Link, login, method string, body
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", "Bearer "+l.Token)
 	req.Header.Set(satori.HeaderPlatform, satori.Platform)
-	req.Header.Set(satori.HeaderUser, login)
+	as.headers(req)
 	resp, err := m.hc.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrOffline, err)
@@ -240,7 +244,7 @@ func (m *Manager) satori(ctx context.Context, l Link, login, method string, body
 // version of it.
 var carried = []string{"Range", "If-Range", "If-None-Match", "If-Modified-Since"}
 
-func (m *Manager) Fetch(ctx context.Context, id, path string, h http.Header) (*http.Response, error) {
+func (m *Manager) Fetch(ctx context.Context, id, path string, h http.Header, as *Login) (*http.Response, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, path, nil)
 	if err != nil {
 		return nil, err
@@ -250,7 +254,7 @@ func (m *Manager) Fetch(ctx context.Context, id, path string, h http.Header) (*h
 			req.Header.Set(k, v)
 		}
 	}
-	return m.Send(ctx, id, nil, req)
+	return m.Send(ctx, id, as, req)
 }
 
 func (m *Manager) Send(ctx context.Context, id string, as *Login, req *http.Request) (*http.Response, error) {
@@ -282,7 +286,7 @@ func (m *Manager) Send(ctx context.Context, id string, as *Login, req *http.Requ
 	out.Header.Set("Authorization", "Bearer "+l.Token)
 	if as != nil {
 		out.Header.Set(satori.HeaderPlatform, satori.Platform)
-		out.Header.Set(satori.HeaderUser, as.ID)
+		as.headers(out)
 	}
 	// No timeout of its own (a file may take long): ctx's.
 	resp, err := (&http.Client{Transport: m.hc.Transport}).Do(out)
@@ -290,4 +294,14 @@ func (m *Manager) Send(ctx context.Context, id string, as *Login, req *http.Requ
 		return nil, fmt.Errorf("%w: %v", ErrOffline, err)
 	}
 	return resp, nil
+}
+
+func (l Login) headers(r *http.Request) {
+	r.Header.Set(satori.HeaderUser, l.ID)
+	if l.For != "" {
+		r.Header.Set(ForHeader, l.For)
+	}
+	if l.Limited {
+		r.Header.Set(LimitedHeader, "1")
+	}
 }

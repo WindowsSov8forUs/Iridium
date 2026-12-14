@@ -71,6 +71,9 @@ func cmdAPI(e *env, args []string) int {
 	if err != nil {
 		return e.failf("%v\n%s", err, apiUsage)
 	}
+	if c.method == "POST" && c.path == "/v1/internal/serverlinks" && c.raw == nil && c.body["v"] == nil && c.body["token"] == nil {
+		c.body["v"] = 2
+	}
 	if c.path == "/v1/message.create" && !c.json {
 		return e.apiSend(c)
 	}
@@ -498,6 +501,34 @@ func (e *env) firstAgent(channel string) string {
 // agent's invite, a secret to type in) is waited on with --wait until a person decided.
 func (e *env) then(c *apiCall, raw []byte) int {
 	switch {
+	case c.path == "/v1/internal/serverlinks" && c.method == "POST" && !c.json:
+		var l api.ServerLink
+		if json.Unmarshal(raw, &l) != nil || l.ID == "" || l.Pairing == "" {
+			return -1
+		}
+		for until := time.Now().Add(15 * time.Second); time.Now().Before(until); time.Sleep(250 * time.Millisecond) {
+			var links []api.ServerLink
+			if err := e.do("GET", c.path, nil, &links); err != nil {
+				return e.fail(err)
+			}
+			for _, x := range links {
+				if x.ID != l.ID {
+					continue
+				}
+				if x.Confirm != "" {
+					fmt.Fprintln(e.out, x.Confirm)
+					return exitDone
+				}
+				if x.Code != "" {
+					fmt.Fprintln(e.out, x.Code)
+					return exitDone
+				}
+				if x.Pairing != "asking" {
+					return -1
+				}
+			}
+		}
+		return -1
 	case c.path == "/v1/channel.create" && !c.json:
 		var made satori.Channel
 		if json.Unmarshal(raw, &made) != nil || made.ID == "" {

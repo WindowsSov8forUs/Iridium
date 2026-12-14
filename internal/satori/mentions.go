@@ -284,3 +284,12 @@ func (s *Service) AgentJoined(ch, session string) {
 	}
 	s.emit(ss, Event{Type: "guild-member-added", User: u, Member: m}, nil, "")
 }
+
+// AgentLeft tells only the node running the removed agent. Its last agent
+// may have just left, so include no channel content or member profile.
+func (s *Service) AgentLeft(ch, session, app string) {
+	u := &User{ID: ident.AgentOf(s.node(), session), IsBot: true}
+	now := time.Now()
+	ev := Event{Type: "guild-member-removed", Timestamp: now.UnixMilli(), Channel: &Channel{ID: ch}, User: u, Member: &GuildMember{User: u}}
+	s.out.add(entry{at: now, session: ch, app: app, ev: ev})
+}

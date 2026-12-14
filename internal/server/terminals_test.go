@@ -209,7 +209,7 @@ func TestAppsAndClaude(t *testing.T) {
 	}
 	var me api.Me
 	l.want(200, bot, "GET", "/v1/internal/me", nil, &me)
-	if me.ID != botID || me.App != botID || me.Login != "" || me.Name != "bot" || me.Web || me.Local || !me.Guest {
+	if me.ID != botID || me.App != botID || me.Login != "" || me.Name != "bot" || me.Web || me.Local || me.Bash {
 		t.Fatalf("me: %+v", me)
 	}
 
@@ -233,7 +233,7 @@ func TestAppsAndClaude(t *testing.T) {
 	if l.want(200, bot, "GET", "/v1/internal/apps", nil, &pub); pub.Full || len(pub.Invites) != 0 {
 		t.Errorf("the public list: %+v", pub)
 	}
-	l.want(403, bot, "POST", "/v1/internal/invites", api.NewInvite{Name: "other"}, nil)
+	l.want(403, bot, "POST", "/v1/internal/invites", api.NewInvite{Name: "other", Bash: true}, nil)
 	l.want(403, bot, "DELETE", "/v1/internal/apps/bot", nil, nil)
 	if code := l.do("socket", "PUT", "/v1/internal/apps/"+botID+"/rules", map[string]any{"rules": map[string]any{}}, nil); code != 404 && code != 405 {
 		t.Errorf("the rules route: %d", code)
@@ -255,13 +255,14 @@ func TestAppsAndClaude(t *testing.T) {
 	// is on the agent's record of that turn, and the agent reads it as the message's author.
 	agent := l.agentOf(its)
 	page := l.page("web", agent)
-	hello := regexp.MustCompile(`<message id="\d+"><author name="mybot" platform="mybot"/>hello</message>\n</channel>$`)
+	mybotID := regexp.QuoteMeta(l.s.loginID(own.App.ID, "main"))
+	hello := regexp.MustCompile(`<message id="\d+"><author name="mybot" platform="mybot" id="` + mybotID + `"/>hello</message>\n</channel>$`)
 	if i := slices.IndexFunc(page.Blocks, func(b api.Block) bool { return b.Kind == "user" && hello.MatchString(b.Text) }); i < 0 || page.Blocks[i].From != "mybot" ||
 		api.Sender(page.Blocks[i].FromTerminal, page.Blocks[i].FromLogin) != l.s.loginID(own.App.ID, "main") {
 		t.Fatalf("blocks: %+v", page.Blocks)
 	}
 	inLog, _ := os.ReadFile(filepath.Join(l.cfg.StatePath(), "hold", agent, "in.log"))
-	if !regexp.MustCompile(`\\u003cauthor name=\\"mybot\\" platform=\\"mybot\\"/\\u003ehello`).Match(inLog) {
+	if !regexp.MustCompile(`\\u003cauthor name=\\"mybot\\" platform=\\"mybot\\" id=\\"` + mybotID + `\\"/\\u003ehello`).Match(inLog) {
 		t.Errorf("the agent did not see the tag: %s", inLog)
 	}
 	st := l.s.st
@@ -301,9 +302,10 @@ func waitUsage(t *testing.T, st *store.Store, id string) {
 	}
 }
 
-// Setting public.origin puts the passkey gate in front at once: the loopback page is no longer
-// 本机, the public host is the only one served, the setup link is written, and the config file
-// keeps it. An invite then is a join link on the public origin. Off again, it is 本机 again.
+// Setting public.origin puts the passkey gate in front of external traffic: direct loopback
+// remains 本机 (manageable without a CLI one-time link), proxied loopback is refused (421), the
+// public host requires a passkey login (401), the setup link is written, and the config file keeps
+// it. An invite then is a join link on the public origin. Off again, it is 本机 again.
 func TestPublicOrigin(t *testing.T) {
 	t.Parallel()
 	l := start(t)
@@ -325,10 +327,10 @@ func TestPublicOrigin(t *testing.T) {
 	if b, err := os.ReadFile(filepath.Join(l.cfg.StatePath(), "setup-token")); err != nil || !strings.HasPrefix(string(b), "https://ir.example.com/_ir/join#") {
 		t.Fatalf("setup link: %v", err)
 	}
-	// This machine's own window on loopback stays the host's (otae-c, 2026-11-30) with its cookie
-	// (otae-c, 2026-12-01), had over the socket by the host's own ir; without it, not; the same
-	// passed on by a tunnel does not.
-	l.want(421, "web", "GET", "/v1/internal/agents", nil, nil)
+	// Direct unproxied loopback stays the host's even after public.origin is on, without needing a
+	// CLI one-time link; the same request forwarded by a proxy/tunnel is refused with 421.
+	l.want(200, "web", "GET", "/v1/internal/agents", nil, nil)
+	l.want(200, "web", "GET", "/v1/internal/public", nil, &ps)
 	l.want(403, "agent", "POST", "/v1/internal/public/local", nil, nil)
 	var lw api.LocalWindow
 	l.want(200, "socket", "POST", "/v1/internal/public/local", nil, &lw)
@@ -338,21 +340,20 @@ func TestPublicOrigin(t *testing.T) {
 	if code := l.doWith("web", "GET", "/v1/internal/agents", nil, nil, http.Header{"Cookie": {lw.Cookie + "=" + lw.CookieValue}}); code != 200 {
 		t.Fatalf("with the cookie: %d", code)
 	}
-	// With it, a person at this computer, as the desktop window was: 管理 (Iridium's settings) and
-	// approving what waits, in person (panel, mayApprove); without it, 421 for both. Same origin,
-	// as the window's page sends.
-	window := http.Header{"Cookie": {lw.Cookie + "=" + lw.CookieValue}, "Origin": {l.base}, "Sec-Fetch-Site": {"same-origin"}}
+	// Direct loopback may manage settings and approve pending asks; proxied requests are refused.
+	direct := http.Header{"Origin": {l.base}, "Sec-Fetch-Site": {"same-origin"}}
+	proxied := http.Header{"Cf-Connecting-Ip": {"203.0.113.9"}, "Origin": {l.base}, "Sec-Fetch-Site": {"same-origin"}}
 	var waits api.Pending
-	l.want(202, "agent", "POST", "/v1/internal/invites", api.NewInvite{Name: "win"}, &waits)
+	l.want(202, "agent", "POST", "/v1/internal/invites", api.NewInvite{Name: "win", Bash: true}, &waits)
 	for _, c := range []struct {
 		hdr  http.Header
 		want int
-	}{{nil, 421}, {window, 200}} {
+	}{{proxied, 421}, {direct, 200}} {
 		if code := l.doWith("web", "GET", "/v1/internal/settings", nil, nil, c.hdr); code != c.want {
-			t.Fatalf("管理, cookie %v: %d", c.hdr != nil, code)
+			t.Fatalf("管理, want %d: %d", c.want, code)
 		}
 		if code := l.doWith("web", "POST", "/v1/internal/needs/"+waits.Need.ID, api.NeedAnswer{Allow: false}, nil, c.hdr); code != c.want {
-			t.Fatalf("approving, cookie %v: %d", c.hdr != nil, code)
+			t.Fatalf("approving, want %d: %d", c.want, code)
 		}
 	}
 	// A browser here: the link once, then its cookie.
@@ -399,7 +400,7 @@ func TestPublicOrigin(t *testing.T) {
 	}
 	// The socket is still 本机; a person's ir gets the link, an agent's a confirmation.
 	var inv api.Invite
-	l.want(200, "socket", "POST", "/v1/internal/invites", api.NewInvite{Name: "pad"}, &inv)
+	l.want(200, "socket", "POST", "/v1/internal/invites", api.NewInvite{Name: "pad", Bash: true}, &inv)
 	if !strings.HasPrefix(inv.URL, "https://ir.example.com/_ir/join#") || inv.Name != "pad" || inv.ExpiresAt == 0 {
 		t.Fatalf("invite: %+v", inv)
 	}
@@ -481,8 +482,20 @@ func (l *live) addPanel(name string) string {
 		l.t.Fatal(err)
 	}
 	// Not a guest, as one by an invite is (joined).
-	if _, err := l.s.st.SetLoginGuest(info.ID, false); err != nil {
+	if err := l.s.setHostAccess(info.ID, store.Access{Admin: true, Bash: true}); err != nil {
 		l.t.Fatal(err)
 	}
 	return info.ID
+}
+
+// grantAdmin gives this browser's login administration without host use.
+func (l *live) grantAdmin(b *browser) {
+	l.t.Helper()
+	var who api.Me
+	if code := b.do("GET", "/v1/internal/me", nil, &who); code != 200 {
+		l.t.Fatalf("me: %d", code)
+	}
+	if err := l.s.setHostAccess(who.Login, store.Access{Admin: true}); err != nil {
+		l.t.Fatal(err)
+	}
 }

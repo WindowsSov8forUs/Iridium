@@ -59,11 +59,11 @@ func (s *Server) unreadIn(p person, rows map[string]api.Session) api.ChannelUnre
 		s.logf("server: unread of %s: %v", p.member, err)
 		return out
 	}
-	c := caller{Identity: s.identity(p.app, p.login, p.name)}
+	c := s.personCaller(p)
 	for _, r := range reads {
 		// Another Iridium's channel: as its words have come here (linkremote.go).
 		if app, _, remote := s.remoteID(r.Channel); remote {
-			if s.manager(c) {
+			if s.remoteVisible(c, app, r.Channel) {
 				if u, ok := s.remoteUnread(app, r.Channel, r.Read, append(mine, p.member)); ok {
 					out[r.Channel] = u
 				}

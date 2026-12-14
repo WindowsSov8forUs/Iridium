@@ -3,10 +3,18 @@
 // kept (noderows.ts); a group of a node after this one's own, keyed by its ID here, never one of
 // this one's numbers (tree.ts withNodes); nothing made, moved or archived there; a channel opened
 // by its ID "<node>/<ID>", its members by guild.member.list, its file links read through the node.
+import { notifyManager, QueryClientProvider } from "@tanstack/react-query";
+import { act } from "react";
+import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { api, knowMe, queryClient } from "../src/api/client";
-import type { Session, Workspace } from "../src/api/types.gen";
-import { readNodeRows, type NodeRows } from "../src/noderows";
+import type { App, Session, Workspace } from "../src/api/types.gen";
+import { t } from "../src/i18n";
+import { zh } from "../src/i18n/zh";
+import { NodeGroupState } from "../src/nodebadge";
+import { nodeRowsQ, READ_EVERY, readNodeRows, useNodeRows, type NodeRows } from "../src/noderows";
+import { fromServer, fromServerNodeRows, patchSessions, reset as resetPending } from "../src/pending";
+import { setCarried } from "../src/store";
 import { newChannelThere } from "../src/create";
 import { buildTree, flat, nodeGroupKey, withNodes } from "../src/tree";
 
@@ -26,11 +34,19 @@ const BEE: NodeRows = {
 
 const json = (v: unknown) => new Response(JSON.stringify(v), { status: 200, headers: { "content-type": "application/json" } });
 
+const roots: ReturnType<typeof createRoot>[] = [];
 afterEach(() => {
+  for (const r of roots.splice(0)) act(() => r.unmount());
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
+  notifyManager.setScheduler((cb) => setTimeout(cb, 0));
   vi.useRealTimers();
   queryClient.clear();
+  resetPending();
+  setCarried("channels", undefined);
+  setCarried("noderows", undefined);
+  setCarried("list", undefined);
+  localStorage.clear();
   document.body.innerHTML = "";
 });
 
@@ -124,4 +140,243 @@ describe("made and moved there (docs/link.md \"对方 agent 的操作\")", () =>
     expect(sent.some((x) => x.url.endsWith("/channel.list"))).toBe(true);
   });
 
+});
+
+describe("online node with offline snapshot", () => {
+  const app = (id: string, online: boolean): App => ({ id, name: id, type: "iridium", online, usedToday: 0, linkGrant: { guilds: [1] } });
+
+  function mountProbe() {
+    function Probe() {
+      const rows = useNodeRows();
+      return <div data-off={rows.channels.some((c) => !!c.offline) ? "1" : "0"}>{rows.channels.map((c) => c.id).join(",")}</div>;
+    }
+    const box = document.createElement("div");
+    document.body.append(box);
+    const root = createRoot(box);
+    roots.push(root);
+    act(() =>
+      root.render(
+        <QueryClientProvider client={queryClient}>
+          <Probe />
+        </QueryClientProvider>,
+      ),
+    );
+    return box;
+  }
+
+  test("a carried channels bump arriving while initial nodeRowsAhead is in flight triggers a follow-up read", async () => {
+    vi.useFakeTimers();
+    notifyManager.setScheduler((cb) => queueMicrotask(cb));
+    knowMe(K1);
+    queryClient.setQueryData(["me"], K1);
+    queryClient.setQueryData(["apps"], { apps: [app("bee", true)], logins: [], invites: [] });
+    localStorage.setItem(
+      "ir:q1:noderows",
+      JSON.stringify({
+        guilds: [{ id: 1, name: "theirs", path: "", node: "bee" }],
+        channels: [S("bee/c1", 1, { cwd: "", node: "bee", offline: true })],
+      }),
+    );
+
+    let fetches = 0;
+    let releaseFirst!: () => void;
+    const firstGate = new Promise<void>((resolve) => {
+      releaseFirst = resolve;
+    });
+    vi.stubGlobal("fetch", async (url: string) => {
+      if (url.endsWith("/guild.list")) {
+        fetches++;
+        return json({ data: [{ id: "bee/1", name: "theirs", _data: { id: 1, name: "theirs", path: "", node: "bee" } }] });
+      }
+      if (url.endsWith("/channel.list")) {
+        const n = fetches;
+        if (n === 1) {
+          await firstGate;
+          return json({ data: [{ id: "bee/c1", type: 0, _data: S("bee/c1", 1, { cwd: "", node: "bee", offline: true }) }] });
+        }
+        return json({ data: [{ id: "bee/c1", type: 0, _data: S("bee/c1", 1, { cwd: "", node: "bee" }) }] });
+      }
+      throw new Error(`unexpected fetch: ${url}`);
+    });
+
+    const box = mountProbe();
+    expect(box.firstElementChild?.getAttribute("data-off")).toBe("1");
+
+    // Before settled() fires nodeRowsAhead(), mount itself must not start a fetch.
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(fetches).toBe(0);
+
+    // Let settled() fire nodeRowsAhead() so attempt #1 is in flight.
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2_500);
+    });
+    expect(fetches).toBe(1);
+    expect(box.firstElementChild?.getAttribute("data-off")).toBe("1");
+
+    // Server background refresh advances "channels" while attempt #1 is still in flight.
+    act(() => {
+      setCarried("channels", 1);
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+
+    // Attempt #1 lands with stale offline rows; queued follow-up read replaces them with online rows.
+    releaseFirst();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(READ_EVERY);
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(fetches).toBe(2);
+    expect(box.firstElementChild?.getAttribute("data-off")).toBe("0");
+  });
+
+  test("useNodeRows does not poll on its own and re-reads via readSoon(0) when the carried channels state advances", async () => {
+    vi.useFakeTimers();
+    notifyManager.setScheduler((cb) => queueMicrotask(cb));
+    knowMe(K1);
+    setCarried("channels", 1);
+    queryClient.setQueryData(["me"], K1);
+    queryClient.setQueryData(["apps"], { apps: [app("bee", true)], logins: [], invites: [] });
+    queryClient.setQueryData(nodeRowsQ.queryKey, {
+      guilds: [{ id: 1, name: "theirs", path: "", node: "bee" }],
+      channels: [S("bee/c1", 1, { cwd: "", node: "bee", offline: true })],
+    });
+
+    let fetches = 0;
+    vi.stubGlobal("fetch", async (url: string) => {
+      if (url.endsWith("/guild.list")) {
+        fetches++;
+        return json({ data: [{ id: "bee/1", name: "theirs", _data: { id: 1, name: "theirs", path: "", node: "bee" } }] });
+      }
+      if (url.endsWith("/channel.list")) {
+        return json({ data: [{ id: "bee/c1", type: 0, _data: S("bee/c1", 1, { cwd: "", node: "bee" }) }] });
+      }
+      throw new Error(`unexpected fetch: ${url}`);
+    });
+
+    const box = mountProbe();
+    expect(box.firstElementChild?.getAttribute("data-off")).toBe("1");
+
+    // Without server notification, no client-side polling runs on its own.
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(10_000);
+    });
+    expect(fetches).toBe(0);
+
+    // Server background refresh advances the carried "channels" state -> page reads online rows at once.
+    act(() => {
+      setCarried("channels", 2);
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(fetches).toBe(1);
+    expect(box.firstElementChild?.getAttribute("data-off")).toBe("0");
+  });
+
+  test("NodeGroupState distinguishes syncing (online + cached offline rows) from disconnected", () => {
+    const renderState = (node: { id: string; name: string; online: boolean }, syncing: boolean) => {
+      const box = document.createElement("div");
+      document.body.append(box);
+      const root = createRoot(box);
+      roots.push(root);
+      act(() => root.render(<NodeGroupState node={node} syncing={syncing} />));
+      return box;
+    };
+
+    const syncingBox = renderState({ id: "bee", name: "Bee", online: true }, true);
+    expect(syncingBox.textContent).toBe(t("status.syncing"));
+    expect(zh["status.syncing"]).toBe("同步中");
+    expect(syncingBox.querySelector("[aria-live], [role=status]")).toBeNull();
+
+    const offlineBox = renderState({ id: "bee", name: "Bee", online: false }, true);
+    expect(offlineBox.textContent).toBe(t("status.offline"));
+
+    const readyBox = renderState({ id: "bee", name: "Bee", online: true }, false);
+    expect(readyBox.textContent).toBe("");
+  });
+
+  test("carried noderows render without HTTP fallback and patchSessions archives remote channels optimistically", async () => {
+    knowMe(K1);
+    queryClient.setQueryData(["me"], K1);
+    queryClient.setQueryData(["apps"], { apps: [app("bee", true)], logins: [], invites: [] });
+    setCarried("list", local);
+    setCarried("noderows", fromServerNodeRows(BEE));
+
+    let resolvePatch!: () => void;
+    let rejectPatch!: (e: Error) => void;
+    const calls: string[] = [];
+    vi.stubGlobal("fetch", async (url: string) => {
+      calls.push(url);
+      if (url.endsWith("/channel.update")) {
+        await new Promise<void>((res, rej) => {
+          resolvePatch = res;
+          rejectPatch = rej;
+        });
+        return json({});
+      }
+      throw new Error(`unexpected fetch: ${url}`);
+    });
+
+    function ListProbe() {
+      const nr = useNodeRows();
+      const tr = withNodes(buildTree(local, ws, "未归类", 0, new Map()), nr.guilds, nr.channels);
+      const ids = tr.top.find((w) => w.key === nodeGroupKey("bee", 1))?.rows.map((r) => (r.kind === "session" ? r.s.id : "")) ?? [];
+      return <div data-ids={ids.join(",")} />;
+    }
+
+    const box = document.createElement("div");
+    document.body.append(box);
+    const root = createRoot(box);
+    roots.push(root);
+    act(() => root.render(<QueryClientProvider client={queryClient}><ListProbe /></QueryClientProvider>));
+
+    // Rendered immediately from carried "noderows" with zero guild.list/channel.list fetches.
+    expect(box.firstElementChild?.getAttribute("data-ids")).toBe("bee/c2,bee/c1");
+    expect(calls).toEqual([]);
+
+    // Archiving bee/c1 removes it from the sidebar synchronously before channel.update resolves.
+    let pending!: Promise<unknown>;
+    act(() => {
+      pending = patchSessions("bee/c1", { archived: true });
+    });
+    expect(box.firstElementChild?.getAttribute("data-ids")).toBe("bee/c2");
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(calls).toEqual(["/v1/channel.update"]);
+
+    // Unrelated local list updates must not drop the pending remote archive overlay.
+    act(() => {
+      setCarried("list", fromServer(local));
+    });
+    expect(box.firstElementChild?.getAttribute("data-ids")).toBe("bee/c2");
+
+    // Once channel.update resolves and SSE delivers the updated noderows without bee/c1, it stays gone.
+    resolvePatch();
+    await act(async () => {
+      await pending;
+      setCarried("noderows", fromServerNodeRows({ guilds: BEE.guilds, channels: BEE.channels.filter((c) => c.id !== "bee/c1") }));
+    });
+    expect(box.firstElementChild?.getAttribute("data-ids")).toBe("bee/c2");
+
+    // A rejected remote archive rolls back immediately.
+    let failed!: Promise<unknown>;
+    act(() => {
+      failed = patchSessions("bee/c2", { archived: true });
+    });
+    expect(box.firstElementChild?.getAttribute("data-ids")).toBe("");
+    await act(async () => {
+      await Promise.resolve();
+    });
+    rejectPatch(new Error("forbidden"));
+    await act(async () => {
+      await failed.catch(() => {});
+    });
+    expect(box.firstElementChild?.getAttribute("data-ids")).toBe("bee/c2");
+  });
 });

@@ -42,6 +42,14 @@ func TestLocalCookie(t *testing.T) {
 	os.WriteFile(cfgPath, []byte(`{"socket": "`+filepath.ToSlash(sock)+`"}`), 0o600)
 	t.Setenv("IRIDIUM_CONFIG", cfgPath)
 
+	localCookies.mu.Lock()
+	localCookies.set = nil
+	localCookies.mu.Unlock()
+	t.Cleanup(func() {
+		localCookies.mu.Lock()
+		localCookies.set = nil
+		localCookies.mu.Unlock()
+	})
 	var set []mygo.Cookie
 	was := setCookie
 	setCookie = func(c mygo.Cookie) error { set = append(set, c); return nil }
@@ -66,38 +74,5 @@ func TestLocalCookie(t *testing.T) {
 	}
 	if _, err := localWindowAsk(context.Background()); err != nil {
 		t.Fatal(err)
-	}
-}
-
-// The window logs in at this computer's Iridium the first time, as the name of the app's first
-// page, its cookie set for its host; never again after (kumo, 2026-12-07: no owner).
-func TestWindowLogin(t *testing.T) {
-	t.Setenv("IR_APP_CONFIG", filepath.Join(t.TempDir(), "app.json"))
-	var asked []api.LocalLogin
-	was := windowLoginAsk
-	windowLoginAsk = func(_ context.Context, me Me) (api.LocalLoginReply, int, error) {
-		asked = append(asked, api.LocalLogin{Name: me.Name, Window: true})
-		return api.LocalLoginReply{Login: "l1", Name: me.Name, Device: "d1", Token: "t0ken"}, 200, nil
-	}
-	defer func() { windowLoginAsk = was }()
-	var set []mygo.Cookie
-	wasSet := setCookie
-	setCookie = func(c mygo.Cookie) error { set = append(set, c); return nil }
-	defer func() { setCookie = wasSet }()
-	if _, err := updateConfig(func(c *Config) { c.setLocal("http://127.0.0.1:7810", true); c.Me = Me{Name: "Mio"} }); err != nil {
-		t.Fatal(err)
-	}
-	logf := func(string, ...any) {}
-	if windowLogin("https://ir.example.com", logf) || len(asked) != 0 {
-		t.Fatal("another Iridium's page logged in")
-	}
-	if !windowLogin("http://127.0.0.1:7810", logf) || len(set) != 1 || len(asked) != 1 || asked[0].Name != "Mio" {
-		t.Fatalf("logged in: %v %v", set, asked)
-	}
-	if c := set[0]; c.Name != "ir_local_login" || c.Value != "t0ken" || c.Domain != "127.0.0.1" || !c.HTTPOnly || c.Secure || c.SameSite != mygo.CookieSameSiteStrict {
-		t.Fatalf("the cookie: %+v", c)
-	}
-	if windowLogin("http://127.0.0.1:7810", logf) || len(asked) != 1 {
-		t.Fatal("logged in again")
 	}
 }

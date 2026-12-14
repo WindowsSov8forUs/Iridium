@@ -65,8 +65,8 @@ func TestCLIAtMachine(t *testing.T) {
 	if code, out, errs, exit := run(tok, "api", "channel.list"); code != 200 || exit != 0 || !strings.Contains(out, own[:8]) {
 		t.Fatalf("channel.list: %d %d %q %q", code, exit, out, errs)
 	}
-	// As an agent at the host (kumo, 2026-11-18): the apps, and a command line at the host.
-	if _, out, errs, exit := run(tok, "api", "GET", "internal/apps", "--pick", "apps.id,apps.online"); exit != 0 || !strings.Contains(out, botID) || !strings.Contains(out, "false") {
+	// An agent sees the host, but not an unclaimed Computer.
+	if _, out, errs, exit := run(tok, "api", "GET", "internal/apps", "--pick", "apps.id,apps.online"); exit != 0 || strings.Contains(out, botID) || !strings.Contains(out, api.HostID) {
 		t.Errorf("apps from there: %d %q %q", exit, out, errs)
 	}
 	if _, _, errs, exit := run(tok, "run", "--", "id"); exit != 1 || !strings.Contains(errs, "runs on the host") {
@@ -83,7 +83,7 @@ func TestCLIAtMachine(t *testing.T) {
 		t.Fatal(err)
 	}
 	// A path with no place: not whole, said as at its own computer.
-	if _, _, errs, exit := run(tok, "cp", filepath.Join(l.work, "a.txt"), filepath.Join(l.work, "b.txt")); exit == 0 || !strings.Contains(errs, "as "+atRef("pc")+":<path>") {
+	if _, _, errs, exit := run(tok, "cp", filepath.Join(l.work, "a.txt"), filepath.Join(l.work, "b.txt")); exit == 0 || !strings.Contains(errs, "as /@ir/"+atRef("pc")+"/<path>") {
 		t.Errorf("ir cp from there, no prefix: at its own computer, not here: %d %q", exit, errs)
 	}
 	if _, out, errs, exit := run(tok, "cp", atHost(filepath.Join(l.work, "a.txt")), atHost(filepath.Join(l.work, "b.txt"))); exit != 0 {

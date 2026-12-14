@@ -2,7 +2,6 @@ package desktop
 
 import (
 	"bytes"
-	"context"
 	"encoding/json"
 	"image"
 	"image/png"
@@ -11,6 +10,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -24,12 +24,9 @@ import (
 // to the pages as data: URLs; its stream gone, it is told down, its rows kept.
 func TestSideStream(t *testing.T) {
 	t.Setenv("IR_APP_CONFIG", filepath.Join(t.TempDir(), "app.json"))
-	was := pageCookies
-	pageCookies = func(string) string { return "" }
-	t.Cleanup(func() { pageCookies = was })
 	var pic bytes.Buffer
 	_ = png.Encode(&pic, image.NewRGBA(image.Rect(0, 0, 8, 8)))
-	faces := 0
+	var faces atomic.Int32
 	told := make(chan struct{})
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/v1/internal/face" { // the Iridium's own face, for the rail
@@ -38,9 +35,15 @@ func TestSideStream(t *testing.T) {
 			return
 		}
 		if strings.HasSuffix(r.URL.Path, "/avatar") {
-			faces++
+			faces.Add(1)
 			_, _ = w.Write(pic.Bytes())
 			return
+		}
+		select {
+		case <-told:
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		default:
 		}
 		ws, err := websocket.Accept(w, r, nil)
 		if err != nil {
@@ -66,17 +69,17 @@ func TestSideStream(t *testing.T) {
 	if _, err := updateConfig(func(c *Config) { c.Servers = append(c.Servers, Server{URL: srv.URL, LoggedIn: true, Title: "霓虹"}) }); err != nil {
 		t.Fatal(err)
 	}
-	u := &ui{upd: newSelfUpdate(update.Options{}, false, func() {}, func() {}, t.Logf)}
-	facesAt.Lock()
-	facesAt.t = time.Time{} // none fetched lately
-	facesAt.Unlock()
-	ctx, stop := context.WithCancel(context.Background())
-	defer stop()
-	done := make(chan error, 1)
-	go func() { done <- u.sideStream(ctx, srv.URL) }()
+	u := &ui{pageCookies: func(string) string { return "" }, upd: newSelfUpdate(update.Options{}, false, func() {}, func() {}, t.Logf)}
+	defer func() {
+		u.mu.Lock()
+		u.quitting = true
+		u.mu.Unlock()
+		u.sideSync()
+	}()
+	u.sideSync()
 	got := func() []sideServer {
 		c, _ := loadConfig()
-		return sidePayload(c, u.railOrder(c))
+		return u.sidePayload(c, u.railOrder(c))
 	}
 	deadline := time.Now().Add(5 * time.Second)
 	for {
@@ -88,17 +91,12 @@ func TestSideStream(t *testing.T) {
 			break
 		}
 		if time.Now().After(deadline) {
-			select {
-			case err := <-done:
-				t.Fatalf("payload: %+v; stream: %v", p, err)
-			default:
-			}
 			t.Fatalf("payload: %+v", p)
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
-	if faces != 1 {
-		t.Errorf("the face fetched %d times, once wanted", faces)
+	if n := faces.Load(); n != 1 {
+		t.Errorf("the face fetched %d times, once wanted", n)
 	}
 	// Its stream up, the Iridium's own face had for the rail (otae-c #577: one added kept its
 	// letter till the app started again).
@@ -111,12 +109,14 @@ func TestSideStream(t *testing.T) {
 		}
 	}
 	close(told)
-	<-done
-	sideFeed.Lock()
-	at := sideFeed.sides[srv.URL]
-	sideFeed.Unlock()
-	if len(at.Side.Favs) != 1 {
-		t.Errorf("rows lost as the stream ended: %+v", at)
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		p := got()
+		if len(p) == 1 && !p[0].Up && p[0].Side != nil && len(p[0].Side.Favs) == 1 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("stream down / rows kept never observed: %+v", p)
+		}
 	}
 }
 
@@ -137,7 +137,49 @@ func TestSidePayloadNotLent(t *testing.T) {
 	t.Setenv("IR_APP_CONFIG", filepath.Join(t.TempDir(), "app.json"))
 	c := Config{Servers: []Server{{URL: "https://ir-test.example", LoggedIn: true, Off: true}}}
 	u := &ui{}
-	if p := sidePayload(c, u.railOrder(c)); len(p) != 1 || p[0].URL != "https://ir-test.example" {
+	if p := u.sidePayload(c, u.railOrder(c)); len(p) != 1 || p[0].URL != "https://ir-test.example" {
 		t.Fatalf("payload: %+v", p)
+	}
+}
+
+func TestSideInstancesIsolated(t *testing.T) {
+	c := Config{Servers: []Server{{URL: "https://a.example", LoggedIn: true}}}
+	u1 := &ui{
+		pageCookies: func(string) string { return "sid=1" },
+		side:        sideState{sides: map[string]sideAt{"https://a.example": {Up: true, Side: api.Side{Asks: 2}}}},
+	}
+	u2 := &ui{
+		pageCookies: func(string) string { return "sid=2" },
+	}
+	if got1, got2 := u1.cookies("https://a.example"), u2.cookies("https://a.example"); got1 != "sid=1" || got2 != "sid=2" {
+		t.Fatalf("cookies leaked across instances: %q / %q", got1, got2)
+	}
+	if got1, got2 := u1.todoCount(), u2.todoCount(); got1 != 2 || got2 != 0 {
+		t.Fatalf("todoCount leaked across instances: %d / %d", got1, got2)
+	}
+	p1, p2 := u1.sidePayload(c, u1.railOrder(c)), u2.sidePayload(c, u2.railOrder(c))
+	if !p1[0].Up || p2[0].Up {
+		t.Fatalf("sidePayload leaked across instances: u1=%+v u2=%+v", p1[0], p2[0])
+	}
+}
+
+func TestTodoCountSkipsNonTargetChannelNeeds(t *testing.T) {
+	u := &ui{
+		side: sideState{sides: map[string]sideAt{
+			"https://a.example": {
+				Up: true,
+				Side: api.Side{
+					Asks: 1,
+					Needs: []api.SideRow{
+						{ID: "c1", Needs: "confirm", Asked: true, Mine: true, Lamp: api.StatusWaiting},
+						{ID: "c2", Needs: "for someone else", Asked: false, Mine: false, Lamp: api.StatusIdle},
+						{ID: "c3", At: "me", Mine: true, Lamp: api.StatusIdle},
+					},
+				},
+			},
+		}},
+	}
+	if got := u.todoCount(); got != 3 {
+		t.Fatalf("todoCount() = %d, want 3 (1 ask + c1 + c3, skipping c2)", got)
 	}
 }

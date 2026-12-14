@@ -2,13 +2,12 @@ package assemble
 
 import (
 	"strings"
-	"time"
 
 	"github.com/kumoSleeping/iridium/internal/prompts"
 )
 
 // Self is what a hosted agent's system prompt is made of (docs/inputs.md "三种话"): who it is,
-// where its driver runs, what it has, its role's words and what it chose to remember.
+// where its driver runs, what it has, and its role's words.
 type Self struct {
 	// Session: its session's id; ID: its user id, "<node>/agent:<session>" (docs/node.md "身份");
 	// Name: the name it chose ("" none yet; docs/channels.md "称呼").
@@ -17,27 +16,17 @@ type Self struct {
 	// computer's system ("linux", "darwin", "windows"), Dir its driver directory.
 	Ir, Machine, OS, Dir string
 	// Lang: the user's language as the web settings set it ("zh", "en"; "" not known).
-	Lang string
+	// Agent: the driver kind ("claude", "pi", "dsh", "agy", "codex").
+	Lang, Agent string
 	// Remote: at another machine than Iridium's own (an executor's); IR: it has ir; Auto: its agent
 	// has Claude's auto mode, whose classifier may deny a step.
 	Remote, IR, Auto bool
-	// Persona: its role's words, as written ("" none). Memory: the latest of what it chose to
-	// remember, latest first; More: how many more there are.
+	// Persona: its role's words, as written ("" none).
 	Persona string
-	Memory  []Memory
-	More    int
-	Zone    *time.Location
-}
-
-// Memory is one thing remembered: when (ms), where it is from, the words.
-type Memory struct {
-	At   int64
-	From string
-	Text string
 }
 
 // SystemSections are the system prompt's sections, in order.
-var SystemSections = []string{"self", "glossary", "rules", "ir", "role", "memory"}
+var SystemSections = []string{"self", "rules", "ir", "role"}
 
 // Has: the system prompt of s has section name.
 func (s Self) Has(name string) bool {
@@ -46,8 +35,6 @@ func (s Self) Has(name string) bool {
 		return s.IR
 	case "role":
 		return s.Persona != ""
-	case "memory":
-		return len(s.Memory) > 0
 	}
 	return true
 }
@@ -59,24 +46,12 @@ var languages = map[string]string{"zh": "Chinese", "en": "English"}
 type view struct {
 	Self
 	Language string
-	Memory   []memoryView
 }
-
-type memoryView struct{ Date, From, Text string }
 
 func (s Self) view() view {
 	v := view{Self: s, Language: languages[s.Lang]}
 	if o := systems[s.OS]; o != "" {
 		v.OS = o
-	}
-	zone := s.Zone
-	if zone == nil {
-		zone = time.UTC
-	}
-	for _, m := range s.Memory {
-		// To the day, so that the prompt changes only when something happened (an agent's cache
-		// holds over a restart).
-		v.Memory = append(v.Memory, memoryView{Date: time.UnixMilli(m.At).In(zone).Format("2006-01-02"), From: m.From, Text: oneLine(m.Text)})
 	}
 	return v
 }
@@ -107,6 +82,18 @@ func System(s Self) Injection {
 	}
 	p.Sections = keep
 	return Of(p)
+}
+
+// SystemHash names the instruction sections of s (rules, ir): what changes on an
+// Iridium release, independent of the agent's name, directory or role.
+func SystemHash(s Self) string {
+	var parts []string
+	for _, name := range []string{"rules", "ir"} {
+		if t := s.Section(name); t != "" {
+			parts = append(parts, t)
+		}
+	}
+	return prompts.Hash(strings.Join(parts, "\n"))
 }
 
 // oneLine is s with its runs of space and newlines one space.

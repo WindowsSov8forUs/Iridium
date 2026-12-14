@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"slices"
+	"sync"
 	"time"
 
 	"github.com/kumoSleeping/iridium/internal/store"
@@ -125,17 +126,63 @@ func (h *Hosted) shownLater() {
 	}()
 }
 
-// SetArchived archives session id (on: its marker taken off, how far its transcript goes noted,
-// a hosted one's agent stopped) or brings it back from the archive (its marker set).
-func (m *Manager) SetArchived(ctx context.Context, id string, on bool) error {
+// ArchiveBatch archives or restores all ids in one store transaction and one list refresh,
+// stopping live hosted agents concurrently instead of serially.
+func (m *Manager) ArchiveBatch(ctx context.Context, ids []string, on bool) error {
+	if len(ids) == 0 {
+		return nil
+	}
+	seen := make(map[string]bool, len(ids))
+	uniq := make([]string, 0, len(ids))
+	for _, id := range ids {
+		if id != "" && !seen[id] {
+			seen[id] = true
+			uniq = append(uniq, id)
+		}
+	}
+	if len(uniq) == 0 {
+		return nil
+	}
 	if !on {
-		return m.restore([]string{id})
+		return m.restore(uniq)
 	}
-	h, err := m.get(id)
-	if err != nil {
-		h = m.byAgentID(id)
+	type hostedItem struct {
+		h     *Hosted
+		live  bool
+		proc  int
+		quiet int64
 	}
-	if h == nil {
+	var hosted []hostedItem
+	hostedSeen := make(map[string]bool)
+	items := make([]store.HideItem, 0, len(uniq))
+	quietHorizon := time.Now().Add(2*m.o.Config.StopGrace.D() + 15*time.Second).UnixMilli()
+	for _, id := range uniq {
+		h, err := m.get(id)
+		if err != nil {
+			h = m.byAgentID(id)
+		}
+		if h != nil {
+			if hostedSeen[h.id] {
+				continue
+			}
+			hostedSeen[h.id] = true
+			h.mu.Lock()
+			live, proc := h.live, h.proc
+			h.mu.Unlock()
+			quiet := int64(0)
+			if live {
+				quiet = quietHorizon
+			}
+			size := int64(0)
+			if f := h.transcript(); f != nil {
+				size, _ = f.Size()
+			}
+			hosted = append(hosted, hostedItem{h: h, live: live, proc: proc, quiet: quiet})
+			for _, k := range h.keys() {
+				items = append(items, store.HideItem{Agent: string(h.meta.Agent), Session: k, Size: size, QuietUntil: quiet})
+			}
+			continue
+		}
 		s, f, ok := m.found(id)
 		if !ok {
 			return ErrNotFound
@@ -144,38 +191,70 @@ func (m *Manager) SetArchived(ctx context.Context, id string, on bool) error {
 		if f != nil && s.Computer == "" {
 			size, _ = f.Size()
 		}
-		err = m.o.Store.Hide(string(s.Agent), id, size, 0)
-		if err != nil {
-			return err
+		items = append(items, store.HideItem{Agent: string(s.Agent), Session: id, Size: size})
+	}
+	// Lock hosted sessions in ID order so overlapping batch archives cannot deadlock.
+	slices.SortFunc(hosted, func(a, b hostedItem) int { return cmp.Compare(a.h.id, b.h.id) })
+	for _, it := range hosted {
+		it.h.shownMu.Lock()
+	}
+	for _, it := range hosted {
+		it.h.hidSeq.Add(1)
+		if it.live {
+			it.h.hidProc.Store(int64(it.proc))
 		}
-		m.Refresh([]string{id})
-		return nil
 	}
-	h.mu.Lock()
-	live, proc := h.live, h.proc
-	h.mu.Unlock()
-	quiet := int64(0)
-	if live {
-		h.hidProc.Store(int64(proc))
-		// It may write as it ends: that is not activity (ended notes the size again).
-		quiet = time.Now().Add(2*m.o.Config.StopGrace.D() + 15*time.Second).UnixMilli()
+	err := m.o.Store.HideAll(items)
+	for _, it := range hosted {
+		if err == nil {
+			it.h.mu.Lock()
+			it.h.recordUsed = time.Time{}
+			it.h.mu.Unlock()
+		}
+		it.h.shownMu.Unlock()
 	}
-	// Under shownMu, as shownLater looks at hidSeq and shows: else one that looked before this
-	// showed after it, and the archive was undone (TestArchiveHosted, TestSatoriOnSocket).
-	h.shownMu.Lock()
-	h.hidSeq.Add(1)
-	err = h.hide(quiet)
-	h.shownMu.Unlock()
 	if err != nil {
 		return err
 	}
-	h.publish()
-	m.publishList()
-	if live {
-		m.o.Logf("session %s: archived, stopping its agent", h.id)
-		return h.stop(ctx)
+	m.Refresh(uniq)
+	var live []*Hosted
+	for _, it := range hosted {
+		if it.live {
+			live = append(live, it.h)
+		}
 	}
-	return nil
+	if len(live) == 0 {
+		return nil
+	}
+	const stopWorkers = 8
+	sem := make(chan struct{}, stopWorkers)
+	var wg sync.WaitGroup
+	var errMu sync.Mutex
+	var stopErr error
+	for _, h := range live {
+		m.o.Logf("session %s: archived, stopping its agent", h.id)
+		wg.Add(1)
+		sem <- struct{}{}
+		go func(h *Hosted) {
+			defer wg.Done()
+			defer func() { <-sem }()
+			if err := h.stop(ctx); err != nil {
+				errMu.Lock()
+				if stopErr == nil {
+					stopErr = err
+				}
+				errMu.Unlock()
+			}
+		}(h)
+	}
+	wg.Wait()
+	return stopErr
+}
+
+// SetArchived archives session id (on: its marker taken off, how far its transcript goes noted,
+// a hosted one's agent stopped) or brings it back from the archive (its marker set).
+func (m *Manager) SetArchived(ctx context.Context, id string, on bool) error {
+	return m.ArchiveBatch(ctx, []string{id}, on)
 }
 
 // hide takes h's marker off under each of its ids, noting its transcript's size.
@@ -189,6 +268,10 @@ func (h *Hosted) hide(quietUntil int64) error {
 			return err
 		}
 	}
+	// An archived record is eligible at the next sweep unless read again.
+	h.mu.Lock()
+	h.recordUsed = time.Time{}
+	h.mu.Unlock()
 	return nil
 }
 

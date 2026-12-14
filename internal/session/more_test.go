@@ -2,6 +2,7 @@ package session
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -14,6 +15,7 @@ import (
 	"github.com/kumoSleeping/iridium/internal/config"
 	"github.com/kumoSleeping/iridium/internal/hold"
 	"github.com/kumoSleeping/iridium/internal/store"
+	"github.com/kumoSleeping/iridium/internal/testagent"
 )
 
 var bg = context.Background()
@@ -24,6 +26,59 @@ func (r *rig) inLog(id string) string {
 }
 
 func said(s *api.SessionState, text string) bool { return s.Last != nil && s.Last.Text == text }
+
+// Only the second model in this account offers persistent. A change of model must
+// change which levels can be selected, including a switch back to the default.
+func TestCodexModelEffort(t *testing.T) {
+	t.Parallel()
+	r := newRig(t, nil)
+	file := filepath.Join(filepath.Dir(r.cfg.Programs["codex"]), testagent.CodexModels)
+	if err := os.WriteFile(file, []byte("gpt-6.2-astra\ngpt-6.3-astra:persistent\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ctx := t.Context()
+	id, err := r.m.Create(ctx, api.NewSession{Agent: api.AgentCodex, Cwd: r.cwd, Model: "gpt-6.3-astra", Effort: "persistent"}, "web")
+	if err != nil {
+		t.Fatal(err)
+	}
+	st := r.waitState(id, "Codex models", func(s *api.SessionState) bool { return len(s.Models) > 0 })
+	if st.EffortNow != "persistent" {
+		t.Fatalf("started at %q", st.EffortNow)
+	}
+	for _, model := range []string{"gpt-6.2-astra", ""} {
+		if err := r.m.SetModel(ctx, id, model); err != nil {
+			t.Fatal(err)
+		}
+		if err := r.m.SetEffort(ctx, id, "persistent"); !errors.Is(err, ErrBadRequest) {
+			t.Fatalf("model %q: expected rejection of persistent, got %v", model, err)
+		}
+	}
+	if err := r.m.SetModel(ctx, id, "gpt-6.3-astra"); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.m.SetEffort(ctx, id, "persistent"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.m.Send(ctx, id, "hello", "web"); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "Codex turn/start", func() bool {
+		for line := range strings.Lines(r.inLog(id)) {
+			_, frame, _ := strings.Cut(line, " ")
+			var msg struct {
+				Method string
+				Params struct{ Model, Effort string }
+			}
+			if json.Unmarshal([]byte(frame), &msg) == nil && msg.Method == "turn/start" {
+				if msg.Params.Model != "gpt-6.3-astra" || msg.Params.Effort != "persistent" {
+					t.Fatalf("turn/start: %+v", msg.Params)
+				}
+				return true
+			}
+		}
+		return false
+	})
+}
 
 // A message sent while a turn runs waits for it, then goes as the next turn; one can be steered
 // into the running turn, edited or deleted meanwhile.
@@ -412,6 +467,32 @@ func TestSpeaksOnly(t *testing.T) {
 	}
 	if speaksOnly(api.Ask{Kind: "question", Input: map[string]any{"command": "ir api message.create channel_id=c1 content=x"}}, in) {
 		t.Error("a question")
+	}
+}
+
+func TestMarksNeedOnly(t *testing.T) {
+	t.Parallel()
+	in := func(ch string) bool { return ch == "c1" || ch == "nodeA/c2" }
+	for cmd, want := range map[string]bool{
+		`ir api PATCH internal/channels/c1 need=""`:                       true,
+		`ir api PATCH internal/channels/c1 need=`:                         true,
+		`ir api PATCH internal/channels/c1 need="confirm deploy"`:         true,
+		`ir api PATCH internal/channels/c1 need='等确认方案'`:             true,
+		`ir api PATCH internal/channels/nodeA/c2 need="check"`:            true,
+		`ir api PATCH internal/channels/other need=""`:                    false,
+		`ir api PATCH internal/channels/c1 name="x"`:                      false,
+		`ir api PATCH internal/channels/c1 need="ok" name="x"`:            false,
+		`ir api POST internal/channels/c1 need=""`:                        false,
+		`ir api PATCH internal/channels/c1 need="" && rm -rf /`:           false,
+		`ir api PATCH internal/channels/c1 need="$(whoami)"`:              false,
+		`ir api PATCH internal/channels/c1/members need=""`:               false,
+	} {
+		if got := marksNeedOnly(api.Ask{Kind: "permission", Tool: "Bash", Input: map[string]any{"command": cmd}}, in); got != want {
+			t.Errorf("%q: got %v, want %v", cmd, got, want)
+		}
+	}
+	if marksNeedOnly(api.Ask{Kind: "question", Input: map[string]any{"command": `ir api PATCH internal/channels/c1 need=""`}}, in) {
+		t.Error("question should not match marksNeedOnly")
 	}
 }
 

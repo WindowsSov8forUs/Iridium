@@ -17,16 +17,22 @@ function initial(): Lang {
   return navigator.language.toLowerCase().startsWith("zh") ? "zh" : "en";
 }
 
-let lang: Lang = initial();
-const subs = new Set<() => void>();
-document.documentElement.lang = lang === "zh" ? "zh-CN" : "en";
+let lang: Lang | undefined;
+const subs = /* @__PURE__ */ new Set<() => void>();
 
-/** The language now. */
-export const langNow = (): Lang => lang;
+/** The language now; initialises documentElement.lang on first read so importing i18n has no side
+ *  effect in bundles (like appwin) that use their own words table. */
+export function langNow(): Lang {
+  if (!lang) {
+    lang = initial();
+    if (typeof document !== "undefined") document.documentElement.lang = lang === "zh" ? "zh-CN" : "en";
+  }
+  return lang;
+}
 
 export function setLang(l: Lang) {
   lang = l;
-  document.documentElement.lang = l === "zh" ? "zh-CN" : "en";
+  if (typeof document !== "undefined") document.documentElement.lang = l === "zh" ? "zh-CN" : "en";
   try {
     localStorage.setItem("lang", l);
   } catch {}
@@ -34,7 +40,7 @@ export function setLang(l: Lang) {
 }
 
 export function t(key: Key, vars?: Record<string, string | number>): string {
-  return tIn(lang, key, vars);
+  return tIn(langNow(), key, vars);
 }
 
 /** t in language l, whatever the page's is (the changelog's panel shows either). */
@@ -48,6 +54,6 @@ export function tIn(l: Lang, key: Key, vars?: Record<string, string | number>): 
 export function useLang(): Lang {
   return useSyncExternalStore(
     (f) => (subs.add(f), () => subs.delete(f)),
-    () => lang,
+    langNow,
   );
 }

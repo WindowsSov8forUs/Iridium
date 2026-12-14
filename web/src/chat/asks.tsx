@@ -16,7 +16,7 @@ import { useSecret } from "../secrets";
 import { t } from "../i18n";
 import { errText, toast } from "../toast";
 import { cn, tilde, Tip, MenuPortal, MENU_ITEM } from "../ui";
-import { useManages } from "../data";
+import { useHostAccess } from "../data";
 import { useCarried } from "../store";
 import { argOf, inputOf, kindOf } from "./fold";
 import { Markdown } from "./markdown";
@@ -53,7 +53,7 @@ function useAnswer(session: string, toasts = true) {
  *  exactly its needs (the stream's "needs", as GET needs); a plan or a tool approval is a
  *  non-guest member's. */
 export function useWait(a: Ask): string | undefined {
-  const full = useManages();
+  const full = useHostAccess();
   const needs = useCarried<Needs>("needs");
   if (full) return undefined;
   if (a.kind !== "question") return t("ask.waitNonGuest");
@@ -66,13 +66,13 @@ export function useWait(a: Ask): string | undefined {
  *  not to be answered. No toast: the line it becomes says it. */
 /** far: an ask of an agent of another Iridium (docs/link.md): a question is answered here by the
  *  one whose turn raised it (mine); the rest waits on that Iridium's own people. */
-export function AskInline({ session, ask, cwd, off, far }: { session: string; ask: Ask; cwd: string; off?: boolean; far?: { mine: boolean } }) {
+export function AskInline({ session, ask, cwd, off, far, bare }: { session: string; ask: Ask; cwd: string; off?: boolean; far?: { mine: boolean }; bare?: boolean }) {
   const { busy, answer } = useAnswer(session, false);
   const b = busy === ask.requestId;
   const own = useWait(ask);
   const wait = far ? (ask.kind !== "question" ? t("ask.waitFar") : far.mine ? undefined : t("ask.waitAsker")) : own;
   return (
-    <div inert={off} role="alertdialog" aria-label={titleOf(ask)} className={cn("@container rounded-lg border border-edge p-2.5 pl-3", off && "opacity-60")}>
+    <div inert={off} role="alertdialog" aria-label={titleOf(ask)} className={cn("@container", !bare && "rounded-lg border border-edge p-2.5 pl-3", off && "opacity-60")}>
       {ask.kind === "question" ? <Question a={ask} busy={b} wait={wait} send={(r) => void answer(ask, r)} /> : <Decide a={ask} cwd={cwd} busy={b} wait={wait} send={(r) => void answer(ask, r)} />}
     </div>
   );
@@ -134,7 +134,7 @@ export function Asks({ session, asks, cwd, confirms = [] }: { session: string; a
     // Padded out under negative margins: the cards' shadows (12px down, 32px blur) are not cut, nor
     // over the meters row under it. Whole, however long (the user, 2026-11-06): it scrolls only
     // where it would go past the top bar.
-    <div className="-mx-8 -mt-3 mb-[-36px] flex max-h-[calc(100dvh-10rem)] flex-col gap-2 overflow-y-auto px-8 pt-3 pb-11">
+    <div className="no-bar -mx-8 -mt-3 mb-[-36px] flex max-h-[calc(100dvh-10rem)] flex-col gap-2 overflow-y-auto overscroll-contain px-8 pt-3 pb-11">
       <SecretHere at={session} />
       {confirms.map((c) => (
         <ConfirmCard key={c.id} c={c} at={session} />

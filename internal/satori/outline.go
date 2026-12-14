@@ -90,7 +90,7 @@ func (s *Service) blockOutline(_ context.Context, c Caller, body []byte) (any, e
 	out := api.Outline{Turns: []api.OutlineTurn{}}
 	turns := 0
 	for pos := to; ; {
-		p, err := s.b.Messages(st.ID, pos, -1)
+		p, err := s.b.Messages(st.ID, pos, -1, api.RecordView{})
 		if err != nil {
 			return nil, err
 		}

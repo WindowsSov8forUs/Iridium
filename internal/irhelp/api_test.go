@@ -100,6 +100,7 @@ func TestMatchSlots(t *testing.T) {
 		{"DELETE", "internal/channels/n1/c1/members/n2/agent:s1", "internal/channels/{id}/members/{member}", []string{"internal", "channels", "n1/c1", "members", "n2/agent:s1"}},
 		{"GET", "internal/sessions/n1/c1/files/n1/r1/thumb", "internal/sessions/{id}/files/{ref}/thumb", []string{"internal", "sessions", "n1/c1", "files", "n1/r1", "thumb"}},
 		{"GET", "internal/members/n2/alice", "internal/members/{who}", []string{"internal", "members", "n2/alice"}},
+		{"PUT", "internal/machines/A/link/access/B/person", "internal/machines/{m}/access/{who}", []string{"internal", "machines", "A/link", "access", "B/person"}},
 		{"PUT", "internal/secrets/a/b", "", nil},
 		{"GET", "internal/channels/a/b/c/members", "", nil},
 	} {

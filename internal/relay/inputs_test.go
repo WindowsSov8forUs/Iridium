@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -371,18 +372,18 @@ func TestAcrossIridiums(t *testing.T) {
 	greet := c9
 	greet.Events = []string{"kumo invited you to this channel: greet"}
 	got, keep := g.r.Linked("a", greet, in, nil, true)
-	if strings.Count(got, "<iridium>") != 1 || !strings.Contains(got, "reviewer") || !strings.Contains(got, "<todo>choose your colour") || !strings.Contains(got, "kumo invited you") || !strings.HasSuffix(got, "</iridium>\n"+in) {
+	if strings.Count(got, "<iridium>") != 1 || !strings.Contains(got, "reviewer") || !strings.Contains(got, "kumo invited you") || !strings.HasSuffix(got, "</iridium>\n"+in) {
 		t.Errorf("its Iridium's words: %q", got)
 	}
 	keep()
 	if got, _ := g.r.Linked("a", c9, in, nil, true); got != in {
 		t.Errorf("told twice: %q", got)
 	}
-	// Compacted, then called in c8: told where its turn's output goes, by the channels' names
-	// (their IDs here node-l1's), c9 as l1's ir names it.
+	// Compacted, then called in c8: gets <update reason="compacted"> naming work channel c8
+	// (and c8 as l1's ir names it), plus work-moved pointing back to c9.
 	g.notice("a", "", session.Notice{Kind: session.NoticeCompacted})
 	got, _ = g.r.Linked("a", session.Call{Ir: "l1", Channel: "c8", Kind: session.CallWords}, in, nil, true)
-	if !strings.Contains(got, "posted to your work channel, room node-l1/c8;") || !strings.Contains(got, "To post in room node-l1/c9: message.create channel_id=c9\n") {
+	if !strings.Contains(got, `<update reason="compacted">`) || !strings.Contains(got, "work channel room node-l1/c8;") || !strings.Contains(got, "<iridium:done/>") || !strings.Contains(got, "To post in room node-l1/c9: message.create channel_id=c9\n") {
 		t.Errorf("its work channel: %q", got)
 	}
 	// A turn it began itself is the one's that drives it, this one (Whose): l1's call waits for
@@ -554,35 +555,59 @@ func TestFarFiles(t *testing.T) {
 	}
 }
 
-// A release changed the system prompt (docs/inputs.md "账"): an agent whose process holds the
-// older one (running on, or resumed by a driver that keeps its first: Kept) is told why in one
-// line and given the sections as they are now, marked reference; one whose process started since
-// was given them with its system prompt, and is told nothing.
+// A running session whose ledger predates cwd tracking learns its baseline
+// silently. Only a subsequent move belongs in the input.
+func TestCwdFromOldLedger(t *testing.T) {
+	g := newRig(t)
+	g.channel("c1", 0, "a")
+	f := g.withFacts("a")
+	g.call("c1", "a", "before upgrade")
+	call := func(dir, words string) string {
+		g.r.Lock("a")() // wait for the preceding input's ledger
+		s := f.self["a"]
+		s.Self.Dir = dir
+		f.self["a"] = s
+		return g.call("c1", "a", words)
+	}
+	if got := call("/project", "first after upgrade"); strings.Contains(got, `<changed cwd=`) {
+		t.Fatalf("unexpected cwd notice on upgrade: %s", got)
+	}
+	if got := call("/next", "after move"); strings.Count(got, `<changed cwd="/next"/>`) != 1 {
+		t.Fatalf("expected one cwd notice after move: %s", got)
+	}
+	if got := call("/next", "same directory"); strings.Contains(got, `<changed cwd=`) {
+		t.Fatalf("repeated cwd notice: %s", got)
+	}
+}
+
+// A release changed the system prompt (docs/inputs.md "账"): an agent whose process holds an
+// older base system prompt (running on, or resumed by a driver that keeps its first: Kept) gets
+// the compact <update reason="updated"> digest once; one whose process started anew reads the
+// current system prompt and gets nothing; after compaction, <update reason="compacted"> is
+// re-injected (along with <role> if the persona changed since process start).
 func TestPromptChanged(t *testing.T) {
 	g := newRig(t)
 	g.channel("c1", 0, "a")
 	f := g.withFacts("a")
 	g.call("c1", "a", "one")
-	previous := assemble.Latest() - 1
-	changed := assemble.PromptNow(f.self["a"].Self, previous)
 	behind := func() {
 		g.r.Lock("a")()
 		l, ok := g.r.ledger.SessionLedger("a")
 		if !ok {
 			t.Fatal("missing session ledger")
 		}
-		l.Prompt = previous
+		l.BaseSystem = "older-sys"
+		l.ToldUpdate = "older-upd"
 		if err := g.r.ledger.PutSessionLedger("a", l); err != nil {
 			t.Fatal(err)
 		}
 	}
-	told := func(got string) bool {
-		// The section the latest change is of, given whole (prompts/changes.json).
-		return strings.Contains(got, "\"></changed>\n<prompt-now note=") && changed != "" && strings.Contains(got, changed) && strings.Contains(got, "\n</prompt-now>\n")
+	told := func(got, reason string) bool {
+		return strings.Contains(got, `<update reason="`+reason+`">`) && strings.Contains(got, "\n</update>\n") && strings.Contains(got, "<iridium:done/>")
 	}
-	// Running on.
+	// Running on with outdated base prompt.
 	behind()
-	if got := g.call("c1", "a", "two"); !told(got) {
+	if got := g.call("c1", "a", "two"); !told(got, "updated") {
 		t.Errorf("running on:\n%s", got)
 	}
 	if got := g.call("c1", "a", "three"); strings.Contains(got, "<iridium>") {
@@ -591,14 +616,27 @@ func TestPromptChanged(t *testing.T) {
 	// Started anew, its system prompt read again (Claude, pi, dsh).
 	behind()
 	g.notice("a", "", session.Notice{Kind: session.NoticeStarted})
-	if got := g.call("c1", "a", "four"); strings.Contains(got, "<changed") || strings.Contains(got, "<prompt-now") {
+	if got := g.call("c1", "a", "four"); strings.Contains(got, "<update ") {
 		t.Errorf("started anew:\n%s", got)
 	}
-	// Resumed keeping its first (Codex, agy).
+	// Resumed keeping its first (Codex, agy): still gets <update reason="updated">.
 	behind()
 	g.notice("a", "", session.Notice{Kind: session.NoticeStarted, Kept: true})
-	if got := g.call("c1", "a", "five"); !told(got) {
+	if got := g.call("c1", "a", "five"); !told(got, "updated") {
 		t.Errorf("kept:\n%s", got)
+	}
+	// After compaction: <update reason="compacted"> is re-injected even though ToldUpdate was
+	// already current; an edited persona on a Kept session is also restored.
+	s := f.self["a"]
+	s.Self.Persona = "strict reviewer"
+	f.self["a"] = s
+	g.call("c1", "a", "six") // persona change delivered once
+	g.notice("a", "", session.Notice{Kind: session.NoticeCompacted})
+	if got := g.call("c1", "a", "seven"); !told(got, "compacted") || !strings.Contains(got, "<role>\nstrict reviewer\n</role>") {
+		t.Errorf("after compaction:\n%s", got)
+	}
+	if got := g.call("c1", "a", "eight"); strings.Contains(got, "<update ") {
+		t.Errorf("compacted update repeated:\n%s", got)
 	}
 }
 
@@ -629,8 +667,8 @@ func TestComputersTold(t *testing.T) {
 		g.wait("given", func() bool { return len(g.ss.given("a")) > n })
 		return g.last("a")
 	}
-	if got := by("u2", "three"); !strings.Contains(got, "u2 has no computer joined here.") || strings.Contains(got, mine) {
-		t.Errorf("another person:\n%s", got)
+	if got := by("u2", "three"); strings.Contains(got, "computer") || strings.Contains(got, mine) {
+		t.Errorf("another person with no computers should omit computers line:\n%s", got)
 	}
 	if got := g.call("c1", "a", "four"); strings.Contains(got, "computers") {
 		t.Errorf("the first person again:\n%s", got)
@@ -640,13 +678,13 @@ func TestComputersTold(t *testing.T) {
 	if got := g.call("c1", "a", "five"); !strings.Contains(got, "u1's computers: mac (macOS, not connected), win (Windows)") {
 		t.Errorf("changed:\n%s", got)
 	}
-	// Compacted: told again at the next input of each person's.
+	// Compacted: told again at the next input of each person's (omitted when none).
 	g.notice("a", "", session.Notice{Kind: session.NoticeCompacted})
 	if got := g.call("c1", "a", "six"); !strings.Contains(got, "u1's computers: mac") {
 		t.Errorf("after compaction:\n%s", got)
 	}
-	if got := by("u2", "seven"); !strings.Contains(got, "u2 has no computer") {
-		t.Errorf("after compaction, another person:\n%s", got)
+	if got := by("u2", "seven"); strings.Contains(got, "computer") {
+		t.Errorf("after compaction, another person with no computers:\n%s", got)
 	}
 	if got := g.call("c1", "a", "eight"); strings.Contains(got, "computers") {
 		t.Errorf("told twice after compaction:\n%s", got)
@@ -702,19 +740,91 @@ func TestAuthorPlatformInChannelWords(t *testing.T) {
 	}
 	g.wait("delivered", func() bool { return len(g.ss.given("a")) > n })
 	got := g.last("a")
-	if !strings.Contains(got, `<author name="kumo"/>local hello`) {
-		t.Errorf("local person should not have platform:\n%s", got)
+	if !strings.Contains(got, `<author name="kumo" id="`+localPerson+`"/>local hello`) {
+		t.Errorf("local person should have inline id on first message and no platform:\n%s", got)
 	}
 	if !strings.Contains(got, `<author name="b"/>agent hello`) {
-		t.Errorf("local agent should not have platform:\n%s", got)
+		t.Errorf("local agent should not have platform or inline id:\n%s", got)
 	}
-	if !strings.Contains(got, `<author name="kumo" platform="`+farNode+`"/>link hello`) {
-		t.Errorf("link person in history missing platform:\n%s", got)
+	if !strings.Contains(got, `<author name="kumo" platform="`+farNode+`" id="`+linkPerson+`"/>link hello`) {
+		t.Errorf("link person in history missing platform or inline id:\n%s", got)
 	}
-	if !strings.Contains(got, `<author name="alice" platform="qqbot"/>bot hello`) {
-		t.Errorf("bot speaker missing platform:\n%s", got)
+	if !strings.Contains(got, `<author name="alice" platform="qqbot" id="`+botUser+`"/>bot hello`) {
+		t.Errorf("bot speaker missing platform or inline id:\n%s", got)
 	}
-	if !strings.Contains(got, `<author name="kumo" platform="`+farNode+`"/>`) || !strings.Contains(got, `ping from link`) {
-		t.Errorf("link calling message missing platform:\n%s", got)
+	if !strings.Contains(got, `<author name="kumo" platform="`+farNode+`"/>`) || !strings.Contains(got, `ping from link`) || strings.Contains(got, `<author name="kumo" platform="`+farNode+`" id="`+linkPerson+`"/><at`) {
+		t.Errorf("link calling message should keep platform and omit duplicate id:\n%s", got)
+	}
+}
+
+func TestTurnStatusTagsAndToolEnforcement(t *testing.T) {
+	g := newRig(t)
+	g.r.RequireTurnMark = true
+	g.channel("c1", 0, "a")
+	takeLast := func(turn string) {
+		gs := g.ss.given("a")
+		g.notice("a", turn, session.Notice{Kind: session.NoticeTaken, Text: gs[len(gs)-1].input})
+	}
+
+	// 1) Pure text turn without tools and without status tag: passes without nudge.
+	g.call("c1", "a", "hello")
+	g.notice("a", "t1", session.Notice{Kind: session.NoticeTurnStart})
+	takeLast("t1")
+	g.notice("a", "t1", session.Notice{Kind: session.NoticeMessage, Text: "hi there"})
+	g.notice("a", "t1", session.Notice{Kind: session.NoticeTurnEnd})
+	g.r.Settled(2 * time.Second)
+	if len(g.ss.given("a")) != 1 {
+		t.Fatalf("no-tool turn should not be nudged, got %d inputs", len(g.ss.given("a")))
+	}
+
+	// 2) Turn with inline <iridium:need> strips tag from channel message and records status.
+	g.call("c1", "a", "work")
+	g.notice("a", "t2", session.Notice{Kind: session.NoticeTurnStart})
+	takeLast("t2")
+	g.notice("a", "t2", session.Notice{Kind: session.NoticeTool, Tool: "Bash"})
+	g.notice("a", "t2", session.Notice{Kind: session.NoticeMessage, Text: "Need your pick.\n<iridium:need to=\"kumo\">选方案</iridium:need>"})
+	g.notice("a", "t2", session.Notice{Kind: session.NoticeTurnEnd})
+	g.r.Settled(2 * time.Second)
+	msgs, _ := g.log.List("c1", 0, -1, 10)
+	last := msgs[len(msgs)-1]
+	if last.Text != "Need your pick." {
+		t.Fatalf("status tag not stripped: %q", last.Text)
+	}
+	g.h.mu.Lock()
+	gotStatuses := slices.Clone(g.h.statuses)
+	g.h.mu.Unlock()
+	if len(gotStatuses) != 1 || gotStatuses[0] != "c1|a|选方案|kumo" {
+		t.Fatalf("statuses: %v", gotStatuses)
+	}
+	if len(g.ss.given("a")) != 2 {
+		t.Fatalf("marked tool turn should not be nudged, got %d inputs", len(g.ss.given("a")))
+	}
+
+	// 3) Tool turn without status tag nudges once; replying with pure <iridium:done/> stays silent.
+	g.call("c1", "a", "run task")
+	g.notice("a", "t3", session.Notice{Kind: session.NoticeTurnStart})
+	takeLast("t3")
+	g.notice("a", "t3", session.Notice{Kind: session.NoticeTool, Tool: "Bash"})
+	g.notice("a", "t3", session.Notice{Kind: session.NoticeMessage, Text: "Ran command."})
+	g.notice("a", "t3", session.Notice{Kind: session.NoticeTurnEnd})
+	g.wait("mark nudge sent", func() bool { return len(g.ss.given("a")) >= 4 })
+	if !strings.Contains(g.last("a"), "<iridium:done/>") {
+		t.Fatalf("nudge should ask for XML status tag:\n%s", g.last("a"))
+	}
+	beforeCount := len(func() []channel.Message { ms, _ := g.log.List("c1", 0, -1, 20); return ms }())
+	g.notice("a", "t4", session.Notice{Kind: session.NoticeTurnStart})
+	takeLast("t4")
+	g.notice("a", "t4", session.Notice{Kind: session.NoticeMessage, Text: "<iridium:done/>"})
+	g.notice("a", "t4", session.Notice{Kind: session.NoticeTurnEnd})
+	g.r.Settled(2 * time.Second)
+	afterMsgs, _ := g.log.List("c1", 0, -1, 20)
+	if len(afterMsgs) != beforeCount {
+		t.Fatalf("pure <iridium:done/> should not post a channel message, got %q", afterMsgs[len(afterMsgs)-1].Text)
+	}
+	g.h.mu.Lock()
+	gotStatuses = slices.Clone(g.h.statuses)
+	g.h.mu.Unlock()
+	if len(gotStatuses) != 2 || gotStatuses[1] != "c1|a||" {
+		t.Fatalf("statuses after done: %v", gotStatuses)
 	}
 }

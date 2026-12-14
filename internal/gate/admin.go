@@ -22,19 +22,19 @@ var (
 
 // EndpointInfo is an app or a login of this node as listed: no secrets, no avatar bytes.
 type EndpointInfo struct {
-	ID          string    `json:"id"`
-	Name        string    `json:"name"`
-	Kind        string    `json:"kind"`             // KindPanel (a login of this node) or KindChannel (an app)
-	Type        string    `json:"type,omitempty"`   // an app's type, display only
-	Avatar      string    `json:"avatar,omitempty"` // URL with a version, for <img src>
-	Owner       string    `json:"owner,omitempty"`  // an app's owner, a login of this node (Endpoint.Owner)
-	OwnerManual bool      `json:"-"`
-	Users       []string  `json:"-"`                 // a computer's: whom it is shared with (Endpoint.Users); listed by the server as the caller sees them
-	Aliases     []string  `json:"aliases,omitempty"` // an app's old names (Endpoint.Aliases)
-	Online      int       `json:"online,omitempty"`  // tracked live connections
-	CreatedAt   time.Time `json:"createdAt"`
-	LastSeenAt  time.Time `json:"lastSeenAt,omitzero"`
-	ApprovedAt  time.Time `json:"approvedAt,omitzero"`
+	ID          string `json:"id"`
+	Name        string `json:"name"`
+	Kind        string `json:"kind"`             // KindPanel (a login of this node) or KindChannel (an app)
+	Type        string `json:"type,omitempty"`   // an app's type, display only
+	Avatar      string `json:"avatar,omitempty"` // URL with a version, for <img src>
+	Owner       string `json:"owner,omitempty"`  // an app's owner, a login of this node (Endpoint.Owner)
+	OwnerManual bool   `json:"-"`
+
+	Aliases    []string  `json:"aliases,omitempty"` // an app's old names (Endpoint.Aliases)
+	Online     int       `json:"online,omitempty"`  // tracked live connections
+	CreatedAt  time.Time `json:"createdAt"`
+	LastSeenAt time.Time `json:"lastSeenAt,omitzero"`
+	ApprovedAt time.Time `json:"approvedAt,omitzero"`
 }
 
 // Host: the host's own (HostID).
@@ -64,7 +64,7 @@ type Profile struct {
 }
 
 func infoOf(e Endpoint) EndpointInfo {
-	info := EndpointInfo{ID: e.ID, Name: e.Name, Kind: e.Kind, Type: e.Type, Owner: e.Owner, OwnerManual: e.OwnerManual, Users: slices.Clone(e.Users), Aliases: slices.Clone(e.Aliases),
+	info := EndpointInfo{ID: e.ID, Name: e.Name, Kind: e.Kind, Type: e.Type, Owner: e.Owner, OwnerManual: e.OwnerManual, Aliases: slices.Clone(e.Aliases),
 		CreatedAt: e.CreatedAt, LastSeenAt: e.LastSeenAt, ApprovedAt: e.ApprovedAt}
 	if e.AvatarVersion != "" {
 		info.Avatar = "/_ir/avatar/" + e.ID + "?v=" + e.AvatarVersion
@@ -197,27 +197,30 @@ const (
 
 // SetOwner sets the owner at pairing. An empty login clears the owner.
 func (g *Gate) SetOwner(id, login string) (EndpointInfo, error) {
-	info, _, err := g.setOwner(id, login, ownerPairing)
+	info, _, err := g.setOwner(id, login, ownerPairing, "")
 	return info, err
 }
 
 // SetManualOwner keeps login (including no owner) across desktop logins and reconnects.
-func (g *Gate) SetManualOwner(id, login string) (EndpointInfo, error) {
-	info, _, err := g.setOwner(id, login, ownerManual)
+func (g *Gate) SetManualOwner(id, previous, login string) (EndpointInfo, error) {
+	info, _, err := g.setOwner(id, login, ownerManual, previous)
 	return info, err
 }
 
 // SetAutoOwner assigns the desktop login unless the owner was set manually. It reports a change.
 func (g *Gate) SetAutoOwner(id, login string) (EndpointInfo, bool, error) {
-	return g.setOwner(id, login, ownerDesktop)
+	return g.setOwner(id, login, ownerDesktop, "")
 }
 
-func (g *Gate) setOwner(id, login string, source ownerSource) (EndpointInfo, bool, error) {
+func (g *Gate) setOwner(id, login string, source ownerSource, previous string) (EndpointInfo, bool, error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	e, ok := g.st.endpoints[id]
 	if !ok || e.Kind != KindChannel {
 		return EndpointInfo{}, false, ErrNotFound
+	}
+	if source == ownerManual && e.Owner != previous {
+		return EndpointInfo{}, false, ErrComputerOwner
 	}
 	if source == ownerDesktop && e.OwnerManual {
 		return infoOf(e), false, nil
@@ -228,7 +231,7 @@ func (g *Gate) setOwner(id, login string, source ownerSource) (EndpointInfo, boo
 		}
 	}
 	if e.Owner != login {
-		e.Owner, e.Users = login, nil
+		e.Owner = login
 	} else if source != ownerManual || e.OwnerManual {
 		return infoOf(e), false, nil
 	}
@@ -239,36 +242,6 @@ func (g *Gate) setOwner(id, login string, source ownerSource) (EndpointInfo, boo
 		return EndpointInfo{}, false, err
 	}
 	return infoOf(e), true, nil
-}
-
-// SetComputerUsers makes users (logins of this node, by ID) whom computer id is shared with, the
-// whole list: while owner, the one the caller was let through as, owns it still.
-func (g *Gate) SetComputerUsers(id, owner string, users []string) error {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	e, ok := g.st.endpoints[id]
-	if !ok || e.Kind != KindChannel || e.Type != TypeComputer {
-		return ErrNotFound
-	}
-	if owner == "" || e.Owner != owner {
-		return ErrComputerOwner
-	}
-	shared := make([]string, 0, len(users))
-	for _, u := range users {
-		if login, ok := g.st.endpoints[u]; !ok || login.Kind != KindPanel {
-			return ErrNotFound
-		}
-		if u != owner {
-			shared = append(shared, u)
-		}
-	}
-	slices.Sort(shared)
-	shared = slices.Compact(shared)
-	if slices.Equal(e.Users, shared) {
-		return nil
-	}
-	e.Users = shared
-	return g.commitLocked(Change{Endpoints: []Endpoint{e}})
 }
 
 // RenewToken gives app id a new TOKEN (an update pairing allowed): the old one stops working and
@@ -549,14 +522,10 @@ func (g *Gate) Revoke(ref string) error {
 	change := Change{DeleteEndpoints: []string{e.ID}}
 	if e.Kind == KindPanel {
 		for _, app := range g.st.endpoints {
-			switch {
-			case app.Owner == e.ID:
-				app.Owner, app.Users = "", nil
-			case slices.Contains(app.Users, e.ID):
-				app.Users = slices.DeleteFunc(slices.Clone(app.Users), func(id string) bool { return id == e.ID })
-			default:
+			if app.Owner != e.ID {
 				continue
 			}
+			app.Owner = ""
 			change.Endpoints = append(change.Endpoints, app)
 		}
 	}

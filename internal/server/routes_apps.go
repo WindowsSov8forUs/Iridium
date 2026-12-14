@@ -12,11 +12,13 @@ import (
 	"strings"
 	"time"
 
+	"github.com/kumoSleeping/iridium/internal/access"
 	"github.com/kumoSleeping/iridium/internal/api"
 	"github.com/kumoSleeping/iridium/internal/config"
 	"github.com/kumoSleeping/iridium/internal/gate"
 	"github.com/kumoSleeping/iridium/internal/satori"
 	"github.com/kumoSleeping/iridium/internal/secrets"
+	"github.com/kumoSleeping/iridium/internal/store"
 	"github.com/kumoSleeping/iridium/internal/webapp"
 )
 
@@ -25,6 +27,7 @@ import (
 // person) and public.origin. An app comes by pairing (pairing.go), or made by hand (appmake.go).
 func (s *Server) appRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /v1/internal/me", s.me)
+	mux.HandleFunc("POST /v1/internal/me/welcome", s.finishWelcome)
 	mux.HandleFunc("POST /v1/internal/local/login", s.localLogin)
 	mux.HandleFunc("GET /v1/internal/local/login", s.localLoginNow)
 	mux.HandleFunc("DELETE /v1/internal/local/login", s.localLogout)
@@ -47,12 +50,12 @@ func (s *Server) appRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /v1/internal/nodes/{node}/avatar", s.nodeAvatarGet) // linknode.go
 	s.passkeyRoutes(mux)
 	mux.HandleFunc("DELETE /v1/internal/apps/{id}", s.approverOr(s.owns("id"), s.revoke))
-	mux.HandleFunc("DELETE /v1/internal/apps/{id}/logins/{login}", s.approver(s.removeLogin))
+	mux.HandleFunc("DELETE /v1/internal/apps/{id}/logins/{login}", s.admin(s.removeLogin))
 	// The face of another app's login (this node's are the gate's: PUT apps/{id}/profile): a non-guest
 	// person gives or takes it; anyone sees it where the login speaks.
 	mux.HandleFunc("GET /v1/internal/apps/{id}/logins/{login}/avatar", s.loginAvatarGet)
-	mux.HandleFunc("PUT /v1/internal/apps/{id}/logins/{login}/avatar", s.approver(s.loginAvatarPut))
-	mux.HandleFunc("DELETE /v1/internal/apps/{id}/logins/{login}/avatar", s.approver(s.loginAvatarPut))
+	mux.HandleFunc("PUT /v1/internal/apps/{id}/logins/{login}/avatar", s.admin(s.loginAvatarPut))
+	mux.HandleFunc("DELETE /v1/internal/apps/{id}/logins/{login}/avatar", s.admin(s.loginAvatarPut))
 	// An app's own login's face, given by the app itself with its TOKEN (another Iridium's, for
 	// the roles it offers here: internal/link showFaces).
 	mux.HandleFunc("PUT /v1/internal/me/logins/{login}/avatar", s.ownLoginAvatarPut)
@@ -61,33 +64,23 @@ func (s *Server) appRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("PUT /v1/internal/me/logins/{login}/profile", s.ownLoginProfilePut)
 	// A person of this node (a login of its app, {app} its node ID) in 访客模式 or not, a guest's
 	// channels: one not a guest sets them (guest.go).
-	mux.HandleFunc("PUT /v1/internal/apps/{app}/logins/{login}/guest", s.approver(s.putGuest))
+
 	// Not s.manage: 签发 for itself is every login's in person (issueFor); a new login is who
 	// manages' (invite).
 	mux.HandleFunc("POST /v1/internal/invites", s.invite)
 	mux.HandleFunc("GET /v1/internal/needs", s.listNeeds) // needs_more.go
-	mux.HandleFunc("POST /v1/internal/needs/{id}", s.approverOr(func(c caller, r *http.Request) bool {
-		return s.pairsOwn(c, r) || s.answersOwn(c, r)
-	}, s.answerNeed))
-	// How one went, never a secret: for whoever manages, and any ir on the socket (an agent's in a
-	// session an app opened waits for its ir run's too).
-	mux.HandleFunc("GET /v1/internal/needs/{id}", func(w http.ResponseWriter, r *http.Request) {
-		if c := callerOf(r); !s.manager(c) && !c.socket {
-			forbid(w, errManageApps)
-			return
-		}
-		s.needState(w, r)
-	})
+	mux.HandleFunc("POST /v1/internal/needs/{id}", s.answerNeed)
+	mux.HandleFunc("GET /v1/internal/needs/{id}", s.needState)
 	mux.HandleFunc("GET /v1/internal/usage", s.usage) // routes_usage.go
 	// The home page's numbers, sums only: every caller's (routes_home.go).
 	mux.HandleFunc("GET /v1/internal/home", s.home)
 	mux.HandleFunc("POST /v1/internal/usage/reassign", s.usageMove)
 	// Each agent's account as last read: its quota windows, or its balance (dsh); asked for, not
 	// carried (kumo, 2026-11-24).
-	mux.HandleFunc("GET /v1/internal/quota", s.manage(func(w http.ResponseWriter, r *http.Request) { reply(w, http.StatusOK, s.m.Quota()) }))
-	mux.HandleFunc("POST /v1/internal/quota/refresh", s.manage(s.quotaRefresh))
+	mux.HandleFunc("GET /v1/internal/quota", s.nonGuestOnly(func(w http.ResponseWriter, r *http.Request) { reply(w, http.StatusOK, s.m.Quota()) }))
+	mux.HandleFunc("POST /v1/internal/quota/refresh", s.nonGuestOnly(s.quotaRefresh))
 	mux.HandleFunc("GET /v1/internal/sessions/{id}/quota", s.manageOrGuest(s.sessionQuota))
-	mux.HandleFunc("GET /v1/internal/public", s.manage(s.publicState))
+	mux.HandleFunc("GET /v1/internal/public", s.localManage(s.publicState))
 	// Opening or closing the web layer: a person's ir at the host only (decision 3), never a login.
 	mux.HandleFunc("PUT /v1/internal/public", func(w http.ResponseWriter, r *http.Request) {
 		if !callerOf(r).machine() {
@@ -96,8 +89,9 @@ func (s *Server) appRoutes(mux *http.ServeMux) {
 		}
 		s.setPublic(w, r)
 	})
-	// Turning the public address on, step by step (public.Flow, docs/public.md): a person only.
-	mux.HandleFunc("POST /v1/internal/public/flow", s.admin(func(w http.ResponseWriter, r *http.Request) {
+	// Turning the public address on, step by step (public.Flow, docs/public.md): a direct local/LAN
+	// host admin or host CLI only, never an external login arriving via public.origin.
+	mux.HandleFunc("POST /v1/internal/public/flow", s.localAdmin(func(w http.ResponseWriter, r *http.Request) {
 		var req api.StartPublic
 		if !readJSON(w, r, &req) || !s.hasFlow(w) {
 			return
@@ -108,7 +102,7 @@ func (s *Server) appRoutes(mux *http.ServeMux) {
 		}
 		s.publicState(w, r)
 	}))
-	mux.HandleFunc("POST /v1/internal/public/flow/answer", s.admin(func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("POST /v1/internal/public/flow/answer", s.localAdmin(func(w http.ResponseWriter, r *http.Request) {
 		var req api.PublicAnswer
 		if !readJSON(w, r, &req) || !s.hasFlow(w) {
 			return
@@ -119,7 +113,7 @@ func (s *Server) appRoutes(mux *http.ServeMux) {
 		}
 		s.publicState(w, r)
 	}))
-	mux.HandleFunc("POST /v1/internal/public/flow/retry", s.admin(func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("POST /v1/internal/public/flow/retry", s.localAdmin(func(w http.ResponseWriter, r *http.Request) {
 		if !s.hasFlow(w) {
 			return
 		}
@@ -129,7 +123,7 @@ func (s *Server) appRoutes(mux *http.ServeMux) {
 		}
 		s.publicState(w, r)
 	}))
-	mux.HandleFunc("DELETE /v1/internal/public", s.admin(func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("DELETE /v1/internal/public", s.localAdmin(func(w http.ResponseWriter, r *http.Request) {
 		if !s.hasFlow(w) {
 			return
 		}
@@ -197,7 +191,7 @@ func (s *Server) localBase() string {
 }
 
 // errManageApps answers one that would manage and does not.
-var errManageApps = errors.New("only people not guests and the host manage")
+var errManageApps = errors.New("only a host admin or the local entry can manage this")
 
 // manage lets who manages through (manager: also an agent's ir of a turn of one's, to read or to
 // ask a person); apps manage nothing.
@@ -224,8 +218,7 @@ func (s *Server) manageOrGuest(h http.HandlerFunc) http.HandlerFunc {
 	}
 }
 
-// admin lets a person through who manages: on a login of this node not a guest or at the host, never an
-// agent's ir (decision 15).
+// admin limits changes to a host admin in person or the local entry.
 func (s *Server) admin(h http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if !s.panel(callerOf(r)) {
@@ -236,32 +229,56 @@ func (s *Server) admin(h http.HandlerFunc) http.HandlerFunc {
 	}
 }
 
-// approver lets through who may approve needs (mayApprove).
-func (s *Server) approver(h http.HandlerFunc) http.HandlerFunc {
+// localPanel reports whether c is a host admin in person arriving directly at this machine (local
+// or private LAN browser, or host socket), never an external session arriving through public.origin.
+func (s *Server) localPanel(c caller) bool { return c.Host() && s.panel(c) }
+
+// localAdmin limits host-level configuration (such as public access) to direct local/LAN admins.
+func (s *Server) localAdmin(h http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		if !s.mayApprove(callerOf(r)) {
-			forbid(w, errApprove)
+		if !s.localPanel(callerOf(r)) {
+			forbid(w, errors.New("only a local host admin may change this"))
 			return
 		}
 		h(w, r)
 	}
 }
 
-// errApprove answers one that may not approve.
-var errApprove = errors.New("only the host, or a person not a guest, approves")
-
-// mayApprove: the caller may answer needs and say who is not a guest (decision 15): a
-// person at the host or on a login of this node not a guest (panel). Never an agent.
-func (s *Server) mayApprove(c caller) bool {
-	return c.session == "" && s.panel(c)
+// localManage allows direct local/LAN admins and host-socket managers (including local agents on a
+// manager's turn) to read host-level state, while blocking external public.origin logins.
+func (s *Server) localManage(h http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		c := callerOf(r)
+		if !(c.Host() || c.socket) || !s.manager(c) {
+			forbid(w, errors.New("only a local host manager may read this"))
+			return
+		}
+		h(w, r)
+	}
 }
 
-// panelOnly lets through what may widen and see secrets: a person (a login of this node) not a guest,
-// or at the host.
-func (s *Server) panelOnly(h http.HandlerFunc) http.HandlerFunc {
+func (s *Server) finishWelcome(w http.ResponseWriter, r *http.Request) {
+	c := callerOf(r)
+	if !c.person() || c.Login == "" {
+		forbid(w, errors.New("only a logged-in person finishes onboarding"))
+		return
+	}
+	if err := s.st.ClearWelcomePending(c.Login); err != nil {
+		s.error(w, err)
+		return
+	}
+	reply(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+var errApprove = errors.New("this request needs an authorized person")
+
+func (s *Server) bashUser(c caller) bool { return !c.byAgent() && s.nonGuest(c) }
+
+func (s *Server) bashPerson(h http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		if !s.panel(callerOf(r)) {
-			forbid(w, errors.New("only a person not a guest, or the host, may do this"))
+		c := callerOf(r)
+		if !s.bashUser(c) {
+			forbid(w, errNonGuestOnly)
 			return
 		}
 		h(w, r)
@@ -291,9 +308,27 @@ func (s *Server) apps(w http.ResponseWriter, r *http.Request) {
 		s.error(w, err)
 		return
 	}
-	if c := callerOf(r); !s.manager(c) {
+	c := callerOf(r)
+	manages := s.panel(c)
+	visible := out.Apps[:0]
+	for _, a := range out.Apps {
+		if !a.Host && (a.Computer != nil || a.Type == api.TypeComputer) && !s.can(c.Identity, a.ID).Bash {
+			continue
+		}
+		if a.Type == linkAppType && (c.Web() || c.Host()) {
+			s.receivedView(c, &a)
+		}
+		visible = append(visible, a)
+	}
+	out.Apps = visible
+	if !manages {
 		full := out
 		out = publicApps(out, s.self)
+		for i, a := range out.Apps {
+			if a.LinkGrant != nil && a.LinkGrant.Bash {
+				out.Apps[i].Far, out.Apps[i].Shares = full.Apps[i].Far, full.Apps[i].Shares
+			}
+		}
 		// Another Iridium's person adding to a channel its link shares (?channel=): the apps as
 		// one not a guest sees them, each Iridium's shares with them and whether it takes seats now
 		// (its + lists them, FarRows).
@@ -314,13 +349,13 @@ func (s *Server) apps(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 		}
-	} else if s.panel(c) {
+	} else {
 		if s.links != nil {
-			out.Links = s.linkViews()
+			out.Links = s.linkViews(c)
 		}
-		if s.Joins != nil {
-			out.Joined, _ = s.Joins.List()
-		}
+	}
+	if s.bashUser(c) && s.Joins != nil {
+		out.Joined, _ = s.Joins.List()
 	}
 	// This node's own name: a place here is written <computer>@<it> (docs/node.md "名字").
 	out.OwnName = s.ownName()
@@ -359,10 +394,9 @@ func (s *Server) allApps() (api.Apps, error) {
 				app.Type = api.TypeComputer
 			}
 		}
-		// Whose computer it is, from its pairing on (before its executor first said hello).
+		// Whose personal computer it is, locked strictly to that single login (never shared).
 		if o, ok := s.gate().Endpoint(e.Owner); ok && e.Owner != "" && o.Kind == gate.KindPanel && app.Type == api.TypeComputer {
 			app.Owner = &api.AppOwner{ID: o.ID, Name: o.Name}
-			app.Users = e.Users
 		}
 		if app.Type == linkAppType {
 			// Reached as the links say (nodeOnline: their connection, whichever side dialed it), not by
@@ -415,7 +449,7 @@ func publicApps(in api.Apps, self string) api.Apps {
 	for _, a := range in.Apps {
 		out.Apps = append(out.Apps, api.App{ID: a.ID, Name: a.Name, Type: a.Type, Avatar: a.Avatar, Host: a.Host, Web: a.Web,
 			Online: a.Online, Connections: a.Connections, LastSeenAt: a.LastSeenAt, Device: a.Device, Computer: a.Computer, Owner: a.Owner, Users: a.Users,
-			Version: a.Version, Old: a.Old})
+			Version: a.Version, Old: a.Old, Received: a.Received, LinkGrant: a.LinkGrant})
 	}
 	for _, l := range in.Logins {
 		if l.ApprovedAt == 0 && l.App != self {
@@ -442,12 +476,26 @@ func (s *Server) revoke(w http.ResponseWriter, r *http.Request) {
 		s.dropLogin(w, app, login)
 		return
 	}
-	s.gateDone(w, s.removeRef(ref))
+	s.gateDone(w, s.removeRef(callerOf(r), ref))
+}
+
+// Managing an existing login can also give its holder's rights to another
+// device. An admin cannot issue for, or remove, a peer or the Master.
+func (s *Server) managesLogin(c caller, login string) bool {
+	if !s.panel(c) {
+		return false
+	}
+	m, err := s.st.AccessList(store.Host)
+	if err != nil {
+		return false
+	}
+	who := s.personID(login)
+	return who != m.Master && (!m.Users[who].Admin || m.Master != "" && m.Master == c.ID())
 }
 
 // removeRef removes the app or login of this node ref (gate.Find's), or else the pending invite
 // ref. The last login of this node with a passkey stays (webapp.ErrLastPasskey).
-func (s *Server) removeRef(ref string) error {
+func (s *Server) removeRef(c caller, ref string) error {
 	if gate.IsHostRef(ref) {
 		return gate.ErrLocal
 	}
@@ -459,6 +507,9 @@ func (s *Server) removeRef(ref string) error {
 		return s.appMiss(ref)
 	}
 	if info.Kind == gate.KindPanel {
+		if !s.managesLogin(c, info.ID) {
+			return access.ErrManage
+		}
 		if err := s.web().MayRemove(info.ID); err != nil {
 			return err
 		}
@@ -471,7 +522,7 @@ func (s *Server) removeRef(ref string) error {
 func (s *Server) removeLogin(w http.ResponseWriter, r *http.Request) {
 	app, login := r.PathValue("id"), r.PathValue("login")
 	if app == s.self {
-		s.gateDone(w, s.removeRef(s.personID(login)))
+		s.gateDone(w, s.removeRef(callerOf(r), s.personID(login)))
 		return
 	}
 	s.dropLogin(w, app, login)
@@ -502,6 +553,7 @@ func (s *Server) dropLogin(w http.ResponseWriter, appRef, login string) {
 	if err := s.st.DeleteAvatar(s.loginAvatarKey(info.ID, login)); err != nil {
 		s.logf("server: the face of login %s of %s: %v", login, info.Name, err)
 	}
+	s.botFaces.Delete(botFaceKey{info.ID, login})
 	s.logf("server: login %s of %s removed", login, info.Name)
 	s.sat.LoginEvent(info.ID, "login-removed", satori.LoginInfo{ID: login, Name: login})
 	s.terminalsChanged()
@@ -585,15 +637,11 @@ func (s *Server) invite(w http.ResponseWriter, r *http.Request) {
 		reply(w, http.StatusAccepted, api.Pending{Need: cf})
 		return
 	}
-	if !s.mayApprove(c) {
+	if !s.panel(c) {
 		forbid(w, errApprove)
 		return
 	}
-	if len(req.Channels) > 0 {
-		refuse(w, http.StatusBadRequest, "channels", "a channel is no longer given by itself: give folder groups (guilds)")
-		return
-	}
-	slot, err := s.slotOf(req.Guest, req.Guilds, nil)
+	slot, err := s.slotOf(c, store.Access{Admin: req.Admin, Bash: req.Bash, Guilds: req.Guilds}, nil)
 	if err != nil {
 		s.fault(w, err)
 		return
@@ -632,9 +680,24 @@ func (s *Server) makeInvite(name string, slot inviteSlot) (*api.Invite, error) {
 // channels (the first-run link's: not a guest). Its row was made a guest; till this is done it
 // sees nothing. A channel gone since the invite was made is not given.
 func (s *Server) joined(j webapp.Joined) {
+	_ = s.st.SetWelcomePending(j.Endpoint.ID)
 	slot := readSlot(j.Perms)
 	if j.Setup {
-		slot = inviteSlot{}
+		who := s.personID(j.Endpoint.ID)
+		s.accessMu.Lock()
+		m, err := s.st.AccessList(store.Host)
+		if err == nil && m.Master == "" {
+			err = s.st.SetHostMaster(who)
+			s.accessMu.Unlock()
+			if err != nil {
+				s.logf("server: first master %s: %v", who, err)
+				return
+			}
+			s.accessUpdated(store.Host, who)
+			return
+		}
+		s.accessMu.Unlock()
+		slot = inviteSlot{Access: store.Access{Admin: true, Bash: true}}
 	}
 	var chs []string
 	for _, ch := range slot.Channels {
@@ -642,13 +705,19 @@ func (s *Server) joined(j webapp.Joined) {
 			chs = append(chs, ch)
 		}
 	}
-	gs := slices.DeleteFunc(slot.Guilds, func(g int64) bool { return !s.guildThere(g) })
-	if _, err := s.setGuest(j.Endpoint.ID, slot.Guest, gs, chs, true); err != nil {
-		s.logf("server: the new login %s's 访客模式: %v", j.Endpoint.ID, err)
-		s.guestChanged(j.Endpoint.ID)
+	slot.Guilds = slices.DeleteFunc(slot.Guilds, func(g int64) bool { return !s.guildThere(g) })
+	if err := s.setHostAccess(j.Endpoint.ID, slot.Access); err != nil {
+		s.logf("server: new login %s: %v", j.Endpoint.ID, err)
+		return
 	}
-	if slot.Guest {
-		s.logf("server: the new login %s is guest, in %d folder groups and %d channels", j.Endpoint.Name, len(gs), len(chs))
+	for _, ch := range chs {
+		people := s.ch.People(ch)
+		who := s.personID(j.Endpoint.ID)
+		if !slices.Contains(people, who) {
+			if err := s.ch.SetPeople(ch, append(people, who)); err != nil {
+				s.logf("server: name %s in %s: %v", who, ch, err)
+			}
+		}
 	}
 }
 
@@ -668,15 +737,26 @@ func (s *Server) answerNeed(w http.ResponseWriter, r *http.Request) {
 	}
 	id := r.PathValue("id")
 	c := callerOf(r)
-	// What a person may not give, or an answer that cannot stand, leaves the need waiting for one
-	// that may. Denying it is anyone's who answers, but what a computer turned down: its owner's.
-	cf, ok := s.asks.peek(id)
-	if ok && cf.Kind == api.NeedComputerGrant && !s.seesGrant(c, cf) {
-		forbid(w, errGrantOwner)
+	// Check the kind while the request is still available to its authorized audience.
+	cf, ok := s.asks.lookup(id, true)
+	if !s.mayHandleNeed(c, cf) {
+		forbid(w, errApprove)
 		return
 	}
+	var slot inviteSlot
 	if ok && a.Allow {
 		switch {
+		case cf.Kind == api.NeedInvite:
+			chs := a.Channels
+			if chs == nil && !a.Bash && len(a.Guilds) == 0 {
+				chs = cf.Channels
+			}
+			var err error
+			slot, err = s.slotOf(c, store.Access{Admin: a.Admin, Bash: a.Bash, Guilds: a.Guilds}, chs)
+			if err != nil {
+				s.fault(w, err)
+				return
+			}
 		case cf.Kind == api.NeedSecretSet && (a.Value == "" || len(a.Value) > secrets.MaxValue):
 			refuse(w, http.StatusUnprocessableEntity, "bad_value", "type the value (64 KiB at most)")
 			return
@@ -698,15 +778,7 @@ func (s *Server) answerNeed(w http.ResponseWriter, r *http.Request) {
 		_, err = s.st.DeleteLogin(cf.App.ID, cf.Login)
 	case !a.Allow:
 	case cf.Kind == api.NeedInvite:
-		// A guest unless the person says otherwise, in the channels the need offers or those said.
-		guest, chs := a.Guest == nil || *a.Guest, a.Channels
-		if chs == nil {
-			chs = cf.Channels
-		}
-		var slot inviteSlot
-		if slot, err = s.slotOf(guest, nil, chs); err == nil {
-			out.Invite, err = s.makeInvite(cf.Name, slot)
-		}
+		out.Invite, err = s.makeInvite(cf.Name, slot)
 		if err == nil {
 			st.Name, st.ExpiresAt = out.Invite.Name, out.Invite.ExpiresAt
 		}
@@ -716,6 +788,8 @@ func (s *Server) answerNeed(w http.ResponseWriter, r *http.Request) {
 		err = s.tokenAllowed(cf, c, &st)
 	case cf.Kind == api.NeedSecretUse:
 		s.allowSecretUse(cf, a.ForSession)
+	case cf.Kind == api.NeedAppJoin && cf.ReturnLink != "":
+		err = s.allowReturn(cf, a)
 	case cf.Kind == api.NeedAppJoin:
 		// The TOKEN goes to the asker alone, by its request; the person never sees it.
 		var tok *api.Token
@@ -756,6 +830,13 @@ func (s *Server) answerNeed(w http.ResponseWriter, r *http.Request) {
 
 // needState is how a need stands; ?wait=<seconds> (at most 60) waits for an answer.
 func (s *Server) needState(w http.ResponseWriter, r *http.Request) {
+	c := callerOf(r)
+	n, found := s.asks.lookup(r.PathValue("id"), false)
+	// An agent can poll its own request but cannot decide it.
+	if !s.mayHandleNeed(c, n) && !(c.socket && c.byAgent() && (!found || c.session == n.Session)) {
+		forbid(w, errApprove)
+		return
+	}
 	var d time.Duration
 	if v := r.URL.Query().Get("wait"); v != "" {
 		n, err := strconv.Atoi(v)
@@ -843,7 +924,11 @@ func (s *Server) SetPublicOrigin(origin string) error {
 func (s *Server) setPublicOrigin(origin string) error {
 	s.gmu.Lock()
 	defer s.gmu.Unlock()
+	// newWeb reads cfg.StatePath while other settings can change. SaveConfig
+	// takes cmu itself, after the new web layer has opened successfully.
+	s.cmu.Lock()
 	web, err := s.newWeb(origin)
+	s.cmu.Unlock()
 	if err != nil {
 		return err
 	}
@@ -961,12 +1046,10 @@ func (s *Server) ownLoginAvatarPut(w http.ResponseWriter, r *http.Request) {
 	if !good {
 		return
 	}
-	if err := s.st.PutAvatar(s.loginAvatarKey(c.App, login), img, v); err != nil {
+	if err := s.changeLogin(c.App, login, loginChange{avatar: img, version: v}); err != nil {
 		s.fault(w, err)
 		return
 	}
-	s.terminalsChanged()
-	go s.botChanged(c.App)
 	reply(w, http.StatusOK, map[string]any{"ok": true})
 }
 
@@ -977,21 +1060,17 @@ func (s *Server) loginAvatarPut(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	var err error
-	if r.Method == http.MethodDelete {
-		err = s.st.DeleteAvatar(s.loginAvatarKey(app, login))
-	} else {
-		img, v, good := avatarBody(w, r)
+	change := loginChange{removeAvatar: r.Method == http.MethodDelete}
+	if !change.removeAvatar {
+		var good bool
+		change.avatar, change.version, good = avatarBody(w, r)
 		if !good {
 			return
 		}
-		err = s.st.PutAvatar(s.loginAvatarKey(app, login), img, v)
 	}
-	if err != nil {
+	if err := s.changeLogin(app, login, change); err != nil {
 		s.fault(w, err)
 		return
 	}
-	s.terminalsChanged()
-	go s.botChanged(app)
 	reply(w, http.StatusOK, map[string]any{"ok": true})
 }

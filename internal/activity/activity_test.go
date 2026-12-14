@@ -63,3 +63,26 @@ func TestActivity(t *testing.T) {
 		t.Error("empty")
 	}
 }
+
+// A remote agent may change both its own files and files at another place.
+// The latter have the same identity through native tools and MCP.
+func TestRemoteFileActivity(t *testing.T) {
+	var a Activity
+	for _, c := range []Call{
+		{Name: "read", Input: `{"file_path":"/@ir/host@A/tmp/x"}`},
+		{Name: "Read", Input: `{"file_path":"/@ir/host@A/tmp/y"}`},
+		{Name: "edit", Input: `{"file_path":"/@ir/host@A/tmp/x","old_string":"a\nb","new_string":"x"}`},
+		{Name: "write", Input: `{"file_path":"/@ir/host@A/tmp/x","content":"a\nb\n"}`},
+		{Name: "Edit", Input: `{"file_path":"/@ir/host@A/tmp/x","old_string":"one","new_string":""}`},
+		{Name: "Write", Input: `{"path":"C:\\work\\file","content":"line"}`},
+		{Name: "mcp__other__write", Input: `{"path":"unrelated","content":"skip"}`},
+		{Name: "edit", Input: `{"file_path":"/@ir/host@A/tmp/z","new_string":"failed"}`, Failed: true},
+	} {
+		a.Add(c)
+	}
+	got := a.At("pc@B")
+	want := []File{{"/@ir/host@A/tmp/x", 3, 3}, {"/@ir/pc@B/C/work/file", 1, 0}}
+	if got.Read != 2 || got.Other != 2 || !reflect.DeepEqual(got.Files, want) {
+		t.Fatalf("remote activity: %+v", got)
+	}
+}

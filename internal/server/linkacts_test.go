@@ -199,6 +199,27 @@ func TestLinkRemoteChannelCreate(t *testing.T) {
 	}
 	// Into another group, as one of A's people not a guest moves it.
 	b.wantSat(200, "web", "channel.update", map[string]any{"channel_id": made.ID, "_data": map[string]any{"workspace": 0}}, nil)
+
+	// A linked login granted only specific guild(s) (without Bash) may still create a channel in
+	// a granted guild, and is refused in an ungranted guild.
+	link, ok := a.s.links.Of(b.s.self)
+	if !ok {
+		t.Fatal("missing offer on A")
+	}
+	guest := b.addGuest("guildonly")
+	who := b.s.personID(guest)
+	if err := a.s.st.ChangeAccess("link:"+link, who, "", &store.Access{Guilds: []int64{ws[g].ID}}); err != nil {
+		t.Fatal(err)
+	}
+	a.s.publishLinkAccess(link)
+	var guestMade satori.Channel
+	b.wantSat(200, guest, "channel.create", map[string]any{"guild_id": guild, "data": map[string]any{"name": "guest-new"}}, &guestMade)
+	if !strings.HasPrefix(guestMade.ID, node+"/") {
+		t.Fatalf("guest-made remote channel id: %q", guestMade.ID)
+	}
+	if code := b.sat(guest, "channel.create", map[string]any{"guild_id": fmt.Sprint(node, "/", h)}, nil); code < 400 {
+		t.Fatalf("guild-only linked user created channel in ungranted guild: %d", code)
+	}
 }
 
 // Link is free (docs/link.md "Link 互信"): a person here
@@ -259,25 +280,10 @@ func TestLinkRemoteFree(t *testing.T) {
 		t.Fatalf("its card read from B: %+v", card)
 	}
 
-	// Its memories, read and forgotten from B; where each is from, a channel as named at B.
-	mem, err := a.s.st.AddMemory(store.Memory{Owner: store.ChannelProfileKey(worker), Text: "likes tea", Session: worker, Channel: room})
-	if err != nil {
-		t.Fatal(err)
-	}
-	var mems []api.Memory
-	b.want(200, "web", "GET", "/v1/internal/memory?session="+rec, nil, &mems)
-	if len(mems) != 1 || mems[0].Text != "likes tea" || mems[0].Channel != node+"/"+room {
-		t.Fatalf("its memories from B: %+v", mems)
-	}
-	b.want(200, "web", "DELETE", fmt.Sprintf("/v1/internal/memory/%d?session=%s", mem, rec), nil, nil)
-	if left, _ := a.s.st.Memories(store.ChannelProfileKey(worker), 0); len(left) != 0 {
-		t.Fatalf("its memories at A: %+v", left)
-	}
-
 	// A command not waiting anywhere: none (no longer refused as words not its own).
 	b.wantSat(422, "web", "message.delete", map[string]any{"channel_id": node + "/" + room, "message_id": "no-such-input"}, nil)
 
-	// B's agents: of a turn of one not a guest's, of a turn of A's own person; not a guest's.
+	// B's agents: of a turn of one not a guest's, a turn on behalf of another node or a guest cannot use B's wildcard.
 	mine := b.create(200, "socket", api.NewSession{Agent: api.AgentClaude, Cwd: atHost(b.work), Text: "hello"})
 	b.waitReply("socket", mine, "ok: hello")
 	guest := b.addGuest("visitor")
@@ -286,7 +292,7 @@ func TestLinkRemoteFree(t *testing.T) {
 		want int
 	}{
 		{b.s.webWho(b.s.meID(), "me"), 200},
-		{gate.Identity{App: node, Login: "otae", Name: "otae"}, 200},
+		{gate.Identity{App: node, Login: "otae", Name: "otae"}, 422},
 		{b.s.webWho(guest, "visitor"), 403},
 	} {
 		b.s.noteOrigin(caller{Identity: x.who}, mine, "")

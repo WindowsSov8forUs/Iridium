@@ -299,7 +299,20 @@ func (w *Web) openTOTPLocked(c Cred) ([]byte, error) {
 // BindPasskeyOptions begins binding a passkey to login on the device asking: the creation
 // options for navigator.credentials.create and the ceremony's ID.
 func (w *Web) BindPasskeyOptions(login string) (flowID string, options any, err error) {
-	if !w.public {
+	return w.bindOptions(login, flowBind)
+}
+
+// PasskeyLink opens only a passkey ceremony. It issues no browser session or device login.
+func (w *Web) PasskeyLink(login string) (string, error) {
+	if !w.CanBindPasskey() {
+		return "", ErrNotPublic
+	}
+	id := w.flows.put(&flow{kind: flowBindLink, login: login}, w.now())
+	return w.origin + "/_ir/bind?bind_passkey=1#" + id, nil
+}
+
+func (w *Web) bindOptions(login string, kind flowKind) (flowID string, options any, err error) {
+	if !w.CanBindPasskey() {
 		return "", nil, ErrNotPublic
 	}
 	info, ok := w.core.Endpoint(login)
@@ -314,17 +327,24 @@ func (w *Web) BindPasskeyOptions(login string) (flowID string, options any, err 
 	if err != nil {
 		return "", nil, err
 	}
-	id := w.flows.put(&flow{kind: flowBind, session: session, login: login, name: info.Name, handle: handle}, w.now())
+	id := w.flows.put(&flow{kind: kind, session: session, login: login, name: info.Name, handle: handle}, w.now())
 	return id, creation.Response, nil
 }
 
 // BindPasskey ends the ceremony flowID for login with the browser's response: the passkey is
 // login's.
 func (w *Web) BindPasskey(login, flowID string, response json.RawMessage, r *http.Request) error {
-	now := w.now()
-	f := w.flows.take(flowID, flowBind, now)
+	f := w.flows.take(flowID, flowBind, w.now())
 	if f == nil || f.login != login {
 		return ErrNoFlow
+	}
+	return w.finishPasskey(f, response, r)
+}
+
+func (w *Web) finishPasskey(f *flow, response json.RawMessage, r *http.Request) error {
+	login, now := f.login, w.now()
+	if info, ok := w.core.Endpoint(login); !ok || info.Kind != gate.KindPanel {
+		return ErrNotFound
 	}
 	parsed, err := protocol.ParseCredentialCreationResponseBytes(response)
 	var cred *webauthn.Credential

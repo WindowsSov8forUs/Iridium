@@ -23,12 +23,13 @@ import { MARK_FOR, press } from "./bsattach";
 import { ScriptFace, useScripts } from "./channel/script";
 import { runShell, shellLine, useShellable } from "./shell";
 import { api, missing } from "../api/client";
+import { optimisticClearNeed } from "../pending";
 import type { Sent } from "../chats";
 import { t } from "../i18n";
 import { errText, toast } from "../toast";
 import { stopTurn } from "./live";
 import { useList } from "../store";
-import { foldersQ, useHome, useMachines, useManages, useWorkspaces } from "../data";
+import { foldersQ, useHome, useMachines, useHostAccess, useWorkspaces } from "../data";
 import { nodeRowOf } from "../noderows";
 import { ago, agentName, cn, fine, IconKey, keep, kept, OwnPopup, SHELL, SHELL_LINE, tilde, Tip, titleOf, useMinute } from "../ui";
 import { MentionMarks, mentionOf, PlaceIcon, SessionFace } from "./mention";
@@ -42,7 +43,9 @@ import { squeeze } from "./squeeze";
 import { squeezable } from "./squeeze-fit";
 import { findSecretish } from "./secretish";
 import { ALL_AGENTS, ALL_MEMBERS, atNamesKey, callOf, insertNick, insertWords, matchAgents, startsAt, type AgentRow } from "./channel/lib";
+import { AgentPic, Face } from "./channel/face";
 import { NickList } from "./channel/nicklist";
+import { localSession } from "../who";
 import { SaveSecret } from "./savesecret";
 import { clipFrom, FWD_TYPE, sendForm } from "./fwdclip";
 import { fwdLink, hasFwd } from "./fwdlink";
@@ -176,6 +179,9 @@ type Props = {
   solo?: LiveSession;
   /** The channel's agents, which @ lists and calls by nick. */
   nicks?: AgentRow[];
+  /** Agents configured to automatically wake when the current user speaks: drawn as a quiet
+   *  visual hint (`→ [avatar] Name, ...`) inside the empty box, never sent as text. */
+  listeners?: AgentRow[];
   /** The message being answered (Satori's <quote>): shown over the words, sent with them;
    *  unquote: put it away (Esc, or once sent). edit: it is one's own being changed (编辑): the
    *  words go to onEdit as its new words, the draft before them back in the box after. */
@@ -193,7 +199,7 @@ const everyoneRows = (): AgentRow[] => [
   { session: "", member: "agent:*", agent: "" as Agent, nick: ALL_AGENTS, name: t("channel.atAgents"), status: "idle", on: [] },
 ];
 
-export const Composer = forwardRef<ComposerHandle, Props>(function Composer({ s, solo, turn, onSent, onSentDone, cycleMode, openModel, openMode, openUsage, openContext, tools, nicks, quote, unquote, onEdit, people }, ref) {
+export const Composer = forwardRef<ComposerHandle, Props>(function Composer({ s, solo, turn, onSent, onSentDone, cycleMode, openModel, openMode, openUsage, openContext, tools, nicks, listeners, quote, unquote, onEdit, people }, ref) {
   const hasSolo = !!solo;
   const multi = (nicks?.length ?? 0) > 1;
   // The quote as last shown: its row keeps its words while it shuts.
@@ -408,7 +414,7 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer({ s,
   const list = /^\/\S*$/.test(text) && text !== shut ? (text === "/" ? cmds : matching(cmds, text.slice(1))) : [];
   const sessions = useList();
   const machines = useMachines();
-  const full = useManages();
+  const full = useHostAccess();
   const workspaces = useWorkspaces().data ?? [];
   const home = useHome().data; // ~ typed after the @ is this; named, a whole path
   // & names a session or a place; @ calls a member of the channel, by nick, or all of them.
@@ -560,7 +566,8 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer({ s,
     // quota stays your bubble, a clock by it (chats.ts waiting).
     onSent(sent);
     try {
-      const going = api.send(s.id, words, files.map((f) => f.ref), sent.input, sent.quote, content, sent.members);
+      const sendMsg = () => api.send(s.id, words, files.map((f) => f.ref), sent.input, sent.quote, content, sent.members);
+      const going = s.channel && s.needs && !/^\/\S/.test(words) ? optimisticClearNeed(s.id, sendMsg, (r) => !r.command) : sendMsg();
       sentWith(s.id, cards, going);
       const r = await going;
       sent.input = r.input || sent.input;
@@ -598,7 +605,7 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer({ s,
           }}
         />
       )}
-    <div className={cn(SHELL, SHELL_LINE, "vt-shell rest relative @container")}>
+    <div className={cn(SHELL, SHELL_LINE, "rest relative @container")}>
       {/* The message answered: its row opens and shuts as the attachments' does, no × (docs/
           前端设计规范.md): Esc, a Backspace in an empty box, or a press on it put it away. */}
       <div aria-hidden={!quote || undefined} className={cn("g-reveal", snap && "g-snap")} data-open={quote ? "" : undefined}>
@@ -610,7 +617,7 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer({ s,
       </div>
       <div aria-hidden={!row || undefined} className={cn("g-reveal", snap && "g-snap")} data-open={row ? "" : undefined}>
         <div className="flex min-h-0 items-end overflow-hidden">
-        <ul data-attachments className="m-0 flex min-w-0 flex-1 list-none gap-2 overflow-x-auto px-3.5 pt-3 pb-0">
+        <ul data-attachments onWheel={(e) => Math.abs(e.deltaY) > Math.abs(e.deltaX) && (e.currentTarget.scrollLeft += e.deltaY)} className="no-bar m-0 flex min-w-0 flex-1 list-none gap-2 overflow-x-auto px-3.5 pt-3 pb-0">
           {shownAtts.map((a) => {
             // Its part sent, 0..1; a picture keeps its own shape, its height the row's.
             const part = a.ref ? 1 : a.file.size ? a.sent / a.file.size : 0;
@@ -696,6 +703,35 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer({ s,
             box's own letters clear over it. */}
         <div className="min-w-0 flex-1 py-[1.5px] pointer-coarse:py-[5.5px]">
         <div className="chat-input relative">
+        {!text && !composing && !!listeners?.length && (
+          <div
+            aria-hidden
+            data-composer-listeners=""
+            className={cn(
+              BOX,
+              "pointer-events-none absolute inset-0 flex items-center gap-1 overflow-hidden whitespace-nowrap text-ink-3 select-none [mask-image:linear-gradient(to_right,#000_calc(100%-16px),transparent)]",
+            )}
+          >
+            <span className="shrink-0 text-ink-4">→</span>
+            {listeners.map((a, i) => {
+              const local = localSession(a);
+              const label = a.nick || a.name;
+              return (
+                <span key={a.member} className="inline-flex shrink-0 items-center gap-1">
+                  {i > 0 && <span className="-ml-0.5 text-ink-4">,</span>}
+                  <span className="inline-flex shrink-0 opacity-75">
+                    {local !== undefined ? (
+                      <Face id={local} agent={a.agent} size={16} logo={11} src={a.avatar} />
+                    ) : (
+                      <AgentPic member={a.member} avatar={a.avatar} agent={a.agent || undefined} size={16} logo={11} />
+                    )}
+                  </span>
+                  <span>{label}</span>
+                </span>
+              );
+            })}
+          </div>
+        )}
         {marked && <MentionMarks text={text} box={box} className={BOX} names={names} />}
         <textarea
           ref={box}
@@ -793,7 +829,7 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer({ s,
             else return;
             e.preventDefault();
           }}
-          className={cn("no-ring relative block max-h-55 min-h-7.25 w-full resize-none bg-transparent placeholder:text-ink-3", BOX, marked && "text-transparent [caret-color:var(--ink)]")}
+          className={cn("no-ring no-bar relative block max-h-55 min-h-7.25 w-full resize-none bg-transparent placeholder:text-ink-3", BOX, marked && "text-transparent [caret-color:var(--ink)]")}
         />
         </div>
         </div>

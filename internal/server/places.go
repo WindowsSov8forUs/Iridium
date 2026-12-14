@@ -120,15 +120,19 @@ func (s *Server) where(ctx context.Context, c caller, req *api.NewSession) error
 			return err
 		}
 		dir = p
-	case dir == "." || dir == "~":
+	case dir == ".":
 		dir = m.Home
-	case strings.HasPrefix(dir, "~/") || (m.Sep == `\` && strings.HasPrefix(dir, `~\`)):
+	case m.Sep == `\` && strings.HasPrefix(dir, `~\`):
 		dir = remote.Join(m.Sep, m.Home, dir[2:])
-	case remote.IsAbs(m.Sep, dir):
-	case own:
-		dir = remote.Join(m.Sep, bcwd, dir)
-	default: // a relative path elsewhere: from its home
-		dir = remote.Join(m.Sep, m.Home, dir)
+	default:
+		dir = remote.Native(m.Sep, m.Home, dir)
+		if !remote.IsAbs(m.Sep, dir) {
+			if own {
+				dir = remote.Join(m.Sep, bcwd, dir)
+			} else {
+				dir = remote.Join(m.Sep, m.Home, dir)
+			}
+		}
 	}
 	req.Computer, req.Cwd = machine, dir
 	return nil

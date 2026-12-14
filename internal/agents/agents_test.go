@@ -75,7 +75,7 @@ func TestForwardEnv(t *testing.T) {
 func TestCaps(t *testing.T) {
 	want := map[api.Agent]agent.Caps{
 		api.AgentClaude: {Effort: true, Ultracode: true, Applied: true, StopTask: true, Quota: true, ContextBreakdown: true},
-		api.AgentCodex:  {Effort: true, Quota: true},
+		api.AgentCodex:  {Effort: true, Quota: true, ModelEfforts: true},
 		api.AgentPi:     {Effort: true, ModelEfforts: true},
 		api.AgentDsh:    {Effort: true, Balance: true, ModelEfforts: true},
 		api.AgentAgy:    {Effort: true, Quota: true, ModelEfforts: true},

@@ -216,26 +216,22 @@ func (m *Manager) whenWired(f func()) {
 // totals where the totals before it are known, else the result's tokens, without a cost. from,
 // login: whose the turn is (turnBegunLocked); input: the one that began it, for the channel it
 // is for (Options.For).
-func (h *Hosted) recordUsage(e agent.TurnUsage, base *agent.Usage, from, login, model, input string) {
-	if base == nil {
-		h.mu.Lock()
-		if h.newSession {
-			base = &agent.Usage{}
-		}
-		h.mu.Unlock()
-	}
+func (h *Hosted) recordUsage(e agent.TurnUsage, from, login, model, input string) {
 	type row struct {
 		model  string
 		tokens agent.Tokens
 		cost   *float64
 	}
 	var rows []row
-	if base != nil && e.Total != nil {
-		for name, d := range e.Total.Since(base) {
+	if e.Before != nil && e.Total != nil {
+		for name, d := range e.Total.Since(e.Before) {
 			cost := d.CostUSD
 			rows = append(rows, row{name, d.Tokens, &cost})
 		}
 	} else if e.Tokens != (agent.Tokens{}) {
+		if model == "" && h.m.o.Store != nil {
+			model = h.m.o.Store.LastModel(h.id)
+		}
 		rows = append(rows, row{model, e.Tokens, e.CostUSD})
 	}
 	if len(rows) == 0 {

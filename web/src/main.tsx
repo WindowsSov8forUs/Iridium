@@ -1,6 +1,6 @@
 // The page (docs/plan.md "网页"): one sidebar and a main pane, kept live by one event stream.
 import { QueryClientProvider } from "@tanstack/react-query";
-import { lazy, StrictMode, Suspense } from "react";
+import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { queryClient } from "./api/client";
 import { App } from "./app";
@@ -10,14 +10,13 @@ import { applyChatSizes } from "./chat/size";
 import { restore, watch } from "./device/first";
 import { restoreFaceShapes } from "./faceshape";
 import { restoreFun } from "./fun";
+import { langNow } from "./i18n";
 import { watchInstall } from "./install";
 import "./styles.css";
-
-/** The desktop app's window of what waits on you (approve.tsx): its code alone, loaded for it. */
-const ApprovePage = lazy(() => import("./approve").then((m) => ({ default: m.ApprovePage })));
 import { watchUpgrade } from "./upgrade";
 import { watchOver } from "./keepover";
 
+langNow();
 watchUpgrade();
 // What the page had before a load for a new build, put back as it is drawn (keepover.ts).
 watchOver();
@@ -45,14 +44,7 @@ function Page() {
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
     <QueryClientProvider client={queryClient}>
-      {/* The desktop app's window of what waits on you (approve.tsx), nothing else in it. */}
-      {location.hash.startsWith("#/approve") ? (
-        <Suspense>
-          <ApprovePage />
-        </Suspense>
-      ) : (
-        <Page />
-      )}
+      <Page />
     </QueryClientProvider>
   </StrictMode>,
 );

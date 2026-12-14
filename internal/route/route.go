@@ -53,6 +53,8 @@ type Router struct {
 	idle map[int64]bool
 	// now: by session, the turn going on.
 	now map[string]string
+	// WorkChannel can be called with the session locked, so it cannot ask for its state.
+	running map[string][]string
 }
 
 // kept is how many turns of each session are kept in took and begun.
@@ -73,6 +75,7 @@ func (r *Router) Reopen() {
 	defer r.mu.Unlock()
 	r.open, r.took, r.pending = map[string][]Call{}, map[string][]string{}, map[string]string{}
 	r.begun, r.old, r.idle, r.now = map[string][]string{}, map[int64]bool{}, map[int64]bool{}, map[string]string{}
+	r.running = map[string][]string{}
 	cs, err := r.st.OpenCalls()
 	if err != nil {
 		r.logf("route: the calls: %v", err)
@@ -100,6 +103,14 @@ func (r *Router) Watch(n session.Notice) {
 		r.mu.Lock()
 		r.begun[n.Session] = last(append(r.begun[n.Session], n.Turn))
 		r.now[n.Session] = n.Turn
+		r.mu.Unlock()
+	case session.NoticeTasks:
+		r.mu.Lock()
+		if len(n.TaskIDs) == 0 {
+			delete(r.running, n.Session)
+		} else {
+			r.running[n.Session] = n.TaskIDs
+		}
 		r.mu.Unlock()
 	case session.NoticeTaken:
 		r.Take(n.Session, n.Turn, n.Text)
@@ -132,16 +143,23 @@ func (r *Router) Now(session string) string {
 	return r.now[session]
 }
 
-// WorkChannel is the call the turn session's agent is at now took, where it took one: where what it
-// writes now goes. False at rest, or in a turn it began itself. A turn going on from before this
-// process (not begun in it: its id new since a restart, or none told yet) took one where an old
-// call was taken by a turn whose end was not seen: that turn, going on (Of says which call).
+// WorkChannel returns the call taken by the current turn, or the held call it reports on
+// when it woke itself. A home channel alone gives no caller. After a restart, a previously
+// taken call whose turn never ended can still be active before the first notice.
 func (r *Router) WorkChannel(session string) (Call, bool) {
 	r.mu.Lock()
 	turn := r.now[session]
 	took := turn != "" && slices.Contains(r.took[session], turn)
 	if !took && !slices.Contains(r.begun[session], turn) {
 		took = slices.ContainsFunc(r.open[session], func(c Call) bool { return r.old[c.ID] && !c.Held && c.Turn != "" })
+	}
+	if !took && turn != "" {
+		cs := r.open[session]
+		if i := report(cs, func() []string { return r.running[session] }); i >= 0 {
+			c := cs[i]
+			r.mu.Unlock()
+			return c, true
+		}
 	}
 	r.mu.Unlock()
 	if !took {
@@ -263,6 +281,10 @@ func (r *Router) Of(session, turn string, running func() []string) (Call, bool) 
 	cs := slices.Clone(r.open[session])
 	begun := slices.Contains(r.begun[session], turn)
 	self := !slices.Contains(r.took[session], turn)
+	if running == nil {
+		ids := r.running[session]
+		running = func() []string { return ids }
+	}
 	r.mu.Unlock()
 	if turn != "" {
 		// Its words go to the channel that began it (its work channel), the latest call there: a

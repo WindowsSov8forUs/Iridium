@@ -1,12 +1,6 @@
-{{- /* <role> and <memory>: the agent's own words on how it works, and what it chose to remember. Data: assemble.Self. */ -}}
+{{- /* <role>: the agent's persona words on how it works. Data: assemble.Self. */ -}}
 {{define "role" -}}
 <role>
 {{body .Persona}}
 </role>
-{{- end}}
-{{define "memory" -}}
-<memory>
-{{range .Memory}}- {{.Date}}{{if .From}} ({{.From}}){{end}}: {{body .Text}}
-{{end}}{{if .More}}({{.More}} more: ir api GET internal/self)
-{{end}}</memory>
 {{- end}}

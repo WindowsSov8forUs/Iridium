@@ -1,6 +1,7 @@
 package executor
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -64,21 +65,58 @@ func (e *Executor) Roots() []string {
 	return slices.Clone(e.roots)
 }
 
-// Busy is how many of the processes it started run still (agents, command lines).
+// writtenBusy: a hold written to counts at work this long, whatever its Iridium said: a message
+// given an idle agent may reach it before the Iridium's word that it is no longer idle.
+const writtenBusy = 5 * time.Second
+
+// Busy is how many of the processes it started are at work: what a restart now would cut short
+// (the command lines — both plain runs and active command terminals — and the agents but those
+// idle between turns). Which agents idle, its Iridium says (holds.idle); one that never says
+// (older), or before it has said on this connection, every agent still running counts (kumo,
+// 2026-12-03: agents stay running between turns, and an executor with a few never restarted into
+// its update).
 func (e *Executor) Busy() int {
 	e.mu.Lock()
 	hs := make([]*holder, 0, len(e.holds))
 	for _, h := range e.holds {
 		hs = append(hs, h)
 	}
+	ts := make([]*terminal, 0, len(e.terms))
+	for _, t := range e.terms {
+		ts = append(ts, t)
+	}
 	n := len(e.runs)
+	idle := e.idle
 	e.mu.Unlock()
+	quiet := cmp.Or(e.o.WrittenBusy, writtenBusy)
 	for _, h := range hs {
-		if h.state().Exit == nil {
+		h.mu.Lock()
+		live, written := h.exit == nil, h.written
+		h.mu.Unlock()
+		if live && (!idle[h.id] || time.Since(written) < quiet) {
+			n++
+		}
+	}
+	for _, t := range ts {
+		t.mu.Lock()
+		running := t.exit == nil && t.open.Line != ""
+		t.mu.Unlock()
+		if running {
 			n++
 		}
 	}
 	return n
+}
+
+// idleSaid takes holds.idle: the holds idle now, all of them.
+func (e *Executor) idleSaid(p wire.IdleEvent) {
+	idle := make(map[string]bool, len(p.Holds))
+	for _, h := range p.Holds {
+		idle[h] = true
+	}
+	e.mu.Lock()
+	e.idle = idle
+	e.mu.Unlock()
 }
 
 // Shell: command lines run here now.
@@ -86,6 +124,13 @@ func (e *Executor) Shell() bool { return e.shellOn() }
 
 // event is an event from the Iridium.
 func (e *Executor) event(name string, params json.RawMessage) {
+	if name == wire.EventIdle {
+		var p wire.IdleEvent
+		if json.Unmarshal(params, &p) == nil {
+			e.idleSaid(p)
+		}
+		return
+	}
 	if name != wire.EventDenied {
 		return
 	}

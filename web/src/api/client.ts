@@ -11,6 +11,7 @@ import type {
   AgentInfo,
   ManagedAgent,
   ArchiveAgents,
+  ArchiveChannels,
   AllowRule,
   ApplyUpdate,
   CardAnswer,
@@ -18,6 +19,11 @@ import type {
   NeedAnswer,
   NeedReply,
   Needs,
+  NamePool,
+  NamePoolAdd,
+  NamePoolAddResult,
+  NamePoolRemove,
+  NamePoolRemoveResult,
   FolderReply,
   Folders,
   Invite,
@@ -27,12 +33,13 @@ import type {
   NewInvite,
   NewSession,
   NewUpload,
-  Role,
+  KindUse, Role,
   RolePatch,
   NewRole,
   HostPersona,
   SendReply,
   SessionPatch,
+  ChannelPatch,
   SessionState,
   SetDevice,
   SetMode,
@@ -45,11 +52,12 @@ import type {
   AppToken,
   Token,
   NewApp,
-  GuestState,
-  SetGuest,
+  MachineAccess,
+  MachineGrant,
+  MachineMember,
+  SetMaster,
   ComputerGrant,
   SetOwner,
-  SetComputerUsers,
   LocalLogin,
   LocalLoginReply,
   Computer,
@@ -72,7 +80,7 @@ import { isFar } from "../node";
 import { isAgent, selfNode } from "../who";
 import type { NewTerm, Release, Term, TermPin, TermScreen } from "./types.gen";
 import type { AgentChoices, Block, ChannelMembers, ChannelReads, Injection, ReadsDone, MemberPatch, NewMember } from "./types.gen";
-import type { Favorites, FavoritesPatch, MemberCard, Memory, Profile as Card, ProfilePatch, Recall, RecallHit, Self } from "./types.gen";
+import type { Favorites, FavoritesPatch, MemberCard, Profile as Card, ProfilePatch, Recall, RecallHit, Self } from "./types.gen";
 import type { NewScript, Script, ScriptPatch, ScriptRun } from "./types.gen";
 import type { Approvals, GitHubBinding, GitHubDevice, GitHubDeviceState, GitHubList, GitHubPull, SetGitHub } from "./types.gen";
 
@@ -143,11 +151,15 @@ export function speakAs(platform: string, user: string) {
 /** The one looking's ID whole, as /me says it (Me.id: "<node>/<login>", a bot's login's
  *  "<node>/<app>/<login>"); "" till it has, or with no login. */
 let meID = "";
+/** Current viewer's member ID ("<node>/<login>" or "<app>/*"), matching server memberOf. */
+let meMemberID = "";
 /** Who the page is, as /me says it: whom it speaks as, and its ID. */
 export function knowMe(me: Pick<Me, "id" | "app" | "login">) {
   speakAs(me.app, me.login || me.app);
   meID = me.login ? me.id : "";
+  meMemberID = me.login ? me.id : me.app ? `${me.app}/*` : "";
 }
+export const currentMemberID = () => meMemberID;
 export const speaker = () => ({ ...who });
 
 /** fetch, saying the request is the page's own (and, to /v1, which login speaks). Tests replace
@@ -318,8 +330,8 @@ function channelPatch(id: string, p: SessionPatch) {
 
 /** p as PATCH internal/sessions/{id} takes it: its fields alone. */
 function sessionPatch(p: SessionPatch): SessionPatch {
-  const { name, pinned, archived, workspace, color, order, detach } = p;
-  return Object.fromEntries(Object.entries({ name, pinned, archived, workspace, color, order, detach }).filter(([, v]) => v !== undefined)) as SessionPatch;
+  const { name, cwd, pinned, archived, workspace, color, order, detach } = p;
+  return Object.fromEntries(Object.entries({ name, cwd, pinned, archived, workspace, color, order, detach }).filter(([, v]) => v !== undefined)) as SessionPatch;
 }
 
 /** A session's first screen (GET …/first, docs/api.md): its state, its record's newest page and
@@ -358,7 +370,7 @@ export const api = {
   /** A page of session id's transcript: the newest, the one before line before, or what came after
    *  line after. internal/block.list (docs/satori.md "记录"), a message per block; _data says
    *  where the page is. */
-  messages: async (id: string, q: { before?: number; after?: number } = {}, init?: RequestInit): Promise<MessagePage> => {
+  messages: async (id: string, q: { before?: number; after?: number; brief?: boolean } = {}, init?: RequestInit): Promise<MessagePage> => {
     await whoKnown();
     const next = q.before ?? q.after;
     const r = await request("/v1/internal/block.list", {
@@ -366,10 +378,11 @@ export const api = {
       cache: "no-store",
       ...init,
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ channel_id: id, ...(next !== undefined && { next: String(next), direction: q.after !== undefined ? "after" : "before" }) }),
+      body: JSON.stringify({ channel_id: id, ...(next !== undefined && { next: String(next), direction: q.after !== undefined ? "after" : "before" }), ...(q.brief && { _data: { brief: true } }) }),
     });
     if (!r.ok) return fail(r);
-    const p = (await r.json()) as { data: SatoriMessage[]; _data?: { start: number; end: number; more: boolean } };
+    const p = (await r.json()) as { data: SatoriMessage[]; _data?: Partial<MessagePage> };
+    if (p._data?.brief) return { blocks: p._data.blocks ?? [], brief: true, start: p._data.start ?? 0, end: p._data.end ?? 0, more: !!p._data.more };
     for (const fn of seenBlocks) fn(id, p.data);
     return { blocks: p.data.map(blockOf), start: p._data?.start ?? 0, end: p._data?.end ?? 0, more: p._data?.more ?? false };
   },
@@ -419,6 +432,10 @@ export const api = {
     const qs = q.toString();
     return get<Role[]>(`/v1/internal/roles${qs ? `?${qs}` : ""}`);
   },
+  /** When the caller last started each linked node's agent kind ("<node>/<agent>" -> ms). */
+  farKindsUsed: () => get<Record<string, number>>("/v1/internal/roles?used=kinds"),
+  /** Recent non-role agent launch snapshots (local and linked nodes) with exact model/effort/preset/attach/avatar. */
+  recentKindsUsed: () => get<KindUse[]>("/v1/internal/roles?used=recent"),
   patchRole: (id: string, p: RolePatch) => write<Role>("PATCH", `/v1/internal/roles/${enc(id)}`, p),
   /** A role made from what is given (the roles page's + card, roleboard.tsx): its name and agent at least. */
   newRole: (p: Omit<NewRole, "id" | "session" | "over">) => write<Role>("POST", "/v1/internal/roles", p),
@@ -433,16 +450,13 @@ export const api = {
   /** An agent's card changed; channel: where it is said. */
   patchMemberCard: (who: string, p: ProfilePatch, channel?: string) => write<Card>("PATCH", `/v1/internal/members/${enc(who)}${channel ? `?channel=${enc(channel)}` : ""}`, p),
   channelProfile: (id: string) => get<Card>(`/v1/internal/channels/${enc(id)}/profile`),
-  patchChannel: (id: string, p: ProfilePatch) => write<Card>("PATCH", `/v1/internal/channels/${enc(id)}`, p),
+  patchChannel: (id: string, p: ChannelPatch) => write<Card>("PATCH", `/v1/internal/channels/${enc(id)}`, p),
   self: () => get<Self>("/v1/internal/self"),
   /** The channels this login favoured, in its order; put: the whole list. */
   favorites: () => get<Favorites>("/v1/internal/favorites"),
   putFavorites: (channels: string[]) => write<Favorites>("PUT", "/v1/internal/favorites", { channels }),
   patchFavorites: (p: FavoritesPatch) => write<Favorites>("PATCH", "/v1/internal/favorites", p),
-  /** What a session's agent chose to remember; forget: one of them gone. */
-  memory: (session: string) => get<Memory[]>(`/v1/internal/memory?session=${enc(session)}`),
-  forget: (session: string, id: number) => write<unknown>("DELETE", `/v1/internal/memory/${id}?session=${enc(session)}`),
-  /** 存为角色: copies of the session's card, memory and what it runs kept as a new role, or over
+  /** 存为角色: copies of the session's card and what it runs kept as a new role, or over
    *  role over (its id); the session is none of the role's. */
   roleOf: (session: string, over?: string) => write<Role>("POST", "/v1/internal/roles", over ? { session, over } : { session }),
   /** How far each member has read the channel; read: this login has read it up to message seq. */
@@ -461,8 +475,13 @@ export const api = {
    *  what is known. node: another Iridium's (agent: the login it shares), asked of it. */
   agentChoices: (agent: string, at: { channel?: string; node?: string }, probe?: boolean) =>
     get<AgentChoices>(`/v1/internal/agents/${encodeURIComponent(agent)}/choices?${new URLSearchParams([...(Object.entries(at).filter(([, v]) => v) as [string, string][]), ...(probe ? [["probe", "1"] as [string, string]] : [])])}`),
-  /** A block's whole text: internal/block.get, untruncated. */
-  block: async (id: string, at: string): Promise<{ text: string }> => ({ text: blockOf(await sat<SatoriMessage>("internal/block.get", { channel_id: id, message_id: at })).text ?? "" }),
+  /** The block at this position. A clipped tool's whole input comes back
+   *  as its text. A paired result may still need its own block.get. */
+  block: async (id: string, at: string): Promise<Block> => {
+    const b = blockOf(await sat<SatoriMessage>("internal/block.get", { channel_id: id, message_id: at }));
+    if (b.kind === "tool" && b.length && b.text) b.input = b.text;
+    return b;
+  },
   /** A channel made (with an agent started in it, or members): Satori's channel.create, its group
    *  guild_id, its name data.name, its agent's launcher data.parent_id. */
   create: async (s: NewSession & { name?: string }): Promise<{ id: string }> => {
@@ -534,12 +553,13 @@ export const api = {
   meta: () => request("/v1/meta", { method: "POST" }),
   /** channel: another Iridium's ("<node>/<id>"): the kinds it has, to add one there. */
   managedAgents: () => get<ManagedAgent[]>("/v1/internal/agents/managed"),
-  archiveAgents: (sessions: string[], archived: boolean) => write<{ ok: boolean }>("POST", "/v1/internal/agents/archive", { sessions, archived } satisfies ArchiveAgents),
+  archiveAgents: (sessions: string[], archived: boolean) => write<{ ok: boolean; channels?: string[] }>("POST", "/v1/internal/agents/archive", { sessions, archived } satisfies ArchiveAgents),
+  archiveChannels: (channels: string[], archived: boolean) => write<{ ok: boolean }>("POST", "/v1/internal/channels/archive", { channels, archived } satisfies ArchiveChannels),
   agents: (channel?: string) => get<AgentInfo[]>(`/v1/internal/agents${channel ? `?channel=${enc(channel)}` : ""}`),
   /** What each release changed, built in (docs/changelog.md), the latest first. */
   changelog: () => get<Release[]>("/v1/internal/changelog"),
   /** GET /v1/internal/home: the home page's sums, every caller's (a guest's too). */
-  home: () => get<Home>("/v1/internal/home"),
+  home: () => get<Home>(`/v1/internal/home?offset=${-new Date().getTimezoneOffset() * 60 || 0}`),
 
   // --- workspaces, folders, the session overlay ---
   /** This Iridium's folder groups: Satori's guild.list, each guild's own in its _data (Loose has none). */
@@ -560,13 +580,14 @@ export const api = {
   /** A folder group renamed, moved among the groups (position, 0 first), or taken apart at its
    *  folder (split: its subfolders groups of their own). */
   patchGuild: (id: number, p: GuildPatch) => writeAgain<{ ok: boolean }>("PATCH", `/v1/internal/guilds/${id}`, p),
+  guildAvatar: (id: number, image: Blob | null) => write<{ ok: boolean }>(image ? "PUT" : "DELETE", "/v1/internal/guilds/" + id + "/avatar", image ?? undefined),
   setGuildOrder: (keys: string[]) => writeAgain<{ ok: boolean }>("PUT", "/v1/internal/guilds/order", { keys }),
   /** A folder group made by hand: its folder a place (api.place), there now; answers the group. */
   newGuild: (g: NewGuild) => write<Workspace>("POST", "/v1/internal/guilds", g),
   /** A folder marked: its colour tag ("" off), pinned, where it was dragged (reorder.ts): channel.update of its channel. */
   markFolder: (path: string, p: FolderPatch) => sat<object>("channel.update", { channel_id: folderChannel(path), _data: p }, true),
   /** machine: a computer (its ID; none: the host); its paths '/'-separated. Asked and answered as
-   *  places ("<computer>@<node>:<path>", docs/node.md "名字"); given back as paths there. */
+   *  places ("/@ir/<computer>@<node>/<path>", docs/node.md "名字"); given back as paths there. */
   folders: async (path: string, machine?: string) => {
     await knowOwnNode();
     const f = await get<Folders>(`/v1/internal/folders?path=${enc(placeArg(machine, path))}`);
@@ -681,11 +702,15 @@ export const api = {
   /** A path at computer (its ID; none: the host) as an argument is written (places.ts placeArg),
    *  this Iridium's own name known first. */
   place: async (computer: string | undefined, path: string) => (await knowOwnNode(), placeArg(computer, path)),
-  /** POST /v1/internal/invites: a login's, or a guest's entering folder groups (docs/api.md "身份"). */
-  invite: (name: string, guest = false, guilds: number[] = []) =>
-    write<Invite>("POST", "/v1/internal/invites", { ...(name ? { name } : {}), ...(guest ? { guest, guilds } : {}) } satisfies NewInvite),
-  /** PUT …/logins/{login}/guest: the login in 访客模式 entering folder groups, or not; its warnings back. */
-  setGuest: async (login: string, guest: boolean, guilds: number[] = [], channels: string[] = []) => write<GuestState>("PUT", `${await personAt(login)}/guest`, { guest, ...(guest ? { guilds, channels } : {}) } satisfies SetGuest),
+  invite: (name: string, grant: MachineGrant) =>
+    write<Invite>("POST", "/v1/internal/invites", { ...(name ? { name } : {}), ...grant } satisfies NewInvite),
+  access: (machine: string) => get<MachineAccess>(`/v1/internal/machines/${enc(machine)}/access`),
+  setAccess: (machine: string, who: string, grant: MachineGrant) =>
+    write<MachineMember>("PUT", `/v1/internal/machines/${enc(machine)}/access/${enc(who)}`, grant),
+  revokeAccess: (machine: string, who: string) =>
+    write<{ ok: boolean }>("DELETE", `/v1/internal/machines/${enc(machine)}/access/${enc(who)}`),
+  setMaster: (machine: string, who: string) =>
+    write<{ ok: boolean }>("PUT", `/v1/internal/machines/${enc(machine)}/master`, { who } satisfies SetMaster),
   /** POST /v1/internal/apps: an app made by hand (a Bot by Satori), its TOKEN once. */
   makeApp: (name: string) => write<Token>("POST", "/v1/internal/apps", { name } satisfies NewApp),
   /** POST /v1/internal/computers/code: a code by which one computer joins as the caller's own. */
@@ -713,13 +738,16 @@ export const api = {
   grantMachine: (id: string, g: ComputerGrant) => write<Computer>("POST", `/v1/internal/computers/${enc(id)}/grant`, g satisfies ComputerGrant),
   /** PUT /v1/internal/apps/{id}/owner: computer id is the caller's (or o.login's), or nobody's (o.clear). */
   setOwner: (id: string, o: SetOwner) => write<{ ok: boolean }>("PUT", `/v1/internal/apps/${enc(id)}/owner`, o satisfies SetOwner),
-  setComputerUsers: (id: string, users: string[]) => write<{ ok: boolean }>("PUT", `/v1/internal/apps/${enc(id)}/users`, { users } satisfies SetComputerUsers),
+  /** POST /v1/internal/me/welcome: mark first-run onboarding completed for this login. */
+  finishWelcome: () => write<{ ok: boolean }>("POST", "/v1/internal/me/welcome"),
   /** POST /v1/internal/local/login: this machine's own page logs in as a person (docs/node.md "本机"): login, else name (a new one so named); its cookie set. */
   localLogin: (l: LocalLogin) => write<LocalLoginReply>("POST", "/v1/internal/local/login", l satisfies LocalLogin),
   /** DELETE /v1/internal/local/login: this machine's own page logs out (its device's login removed). */
   localLogout: () => write<{ ok: boolean }>("DELETE", "/v1/internal/local/login"),
   /** A login of 网页's passkeys, one per device (docs/web.md "通行密钥"). */
   passkeys: async (login: string) => get<Passkeys>(`${await personAt(login)}/passkeys`),
+  /** One-time browser passkey enrollment link on the public origin (used from desktop WebView or local HTTP). */
+  passkeyLink: async (login: string) => write<{ url: string }>("POST", `${await personAt(login)}/passkeys/link`),
   /** Binding a passkey on this device: navigator.credentials.create's options, then its answer. */
   passkeyOptions: async (login: string) => write<PasskeyCeremony>("POST", `${await personAt(login)}/passkeys/options`),
   bindPasskey: async (login: string, b: BindPasskey) => write<{ ok: boolean }>("POST", `${await personAt(login)}/passkeys`, b),
@@ -756,6 +784,11 @@ export const api = {
   secrets: () => get<Secrets>("/v1/internal/secrets"),
   putSecret: (name: string, s: SetSecret) => write<SecretInfo>("PUT", `/v1/internal/secrets/${enc(name)}`, s),
   deleteSecret: (name: string) => write<{ ok: boolean }>("DELETE", `/v1/internal/secrets/${enc(name)}`),
+
+  // --- automatic agent name pool (ir utils names) ---
+  namePool: () => get<NamePool>("/v1/internal/utils/names"),
+  addNamePool: (body: NamePoolAdd) => write<NamePoolAddResult>("POST", "/v1/internal/utils/names", body),
+  removeNamePool: (names: string[]) => write<NamePoolRemoveResult>("DELETE", "/v1/internal/utils/names", { names } satisfies NamePoolRemove),
 
   // --- GitHub (docs/api.md "GitHub"): a login's account; never its token back ---
   github: () => get<GitHubList>("/v1/internal/github"),

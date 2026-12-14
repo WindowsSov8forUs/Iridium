@@ -14,7 +14,7 @@ import { opened } from "../src/stream";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
-let me: Me = { id: "home/o1", name: "otae", app: "home", node: "home", login: "o1", web: true, guest: false, public: true, usedToday: 0 };
+let me: Me = { id: "home/o1", name: "otae", app: "home", node: "home", login: "o1", web: true, admin: true, bash: true, public: true, usedToday: 0 };
 let asked = 0;
 beforeEach(() => {
   queryClient.clear();
@@ -42,29 +42,29 @@ function Page() {
 const settle = () => act(async () => void (await new Promise((r) => setTimeout(r, 20))));
 
 test("访客模式 changed: me asked again, and the rest once it turns", async () => {
-  me = { ...me, guest: false };
+  me = { ...me, admin: true, bash: true };
   setCarried("terminals", 1);
   const host = document.createElement("div");
   const root = createRoot(host);
   await act(async () => root.render(<QueryClientProvider client={queryClient}><Page /></QueryClientProvider>));
   await settle();
   expect(asked).toBe(1);
-  expect(queryClient.getQueryData<Me>(["me"])?.guest).toBe(false);
+  expect(queryClient.getQueryData<Me>(["me"])?.bash).toBe(true);
   queryClient.setQueryData(["settings"], { kept: 1 });
   // Made a guest: the count moves; me says so; the rest asked again.
-  me = { ...me, guest: true };
+  me = { ...me, admin: false, bash: false };
   await act(async () => setCarried("terminals", 2));
   await settle();
   expect(asked).toBe(2);
-  expect(queryClient.getQueryData<Me>(["me"])?.guest).toBe(true);
+  expect(queryClient.getQueryData<Me>(["me"])?.bash).toBe(false);
   expect(queryClient.getQueryState(["settings"])?.isInvalidated).toBe(true);
   // Not a guest again, told as the stream opens again.
   queryClient.setQueryData(["settings"], { kept: 2 });
-  me = { ...me, guest: false };
+  me = { ...me, admin: true, bash: true };
   await act(async () => opened.forEach((f) => f()));
   await settle();
   expect(asked).toBe(3);
-  expect(queryClient.getQueryData<Me>(["me"])?.guest).toBe(false);
+  expect(queryClient.getQueryData<Me>(["me"])?.bash).toBe(true);
   expect(queryClient.getQueryState(["settings"])?.isInvalidated).toBe(true);
   // Nothing changed: me asked, the rest left as it is.
   queryClient.setQueryData(["settings"], { kept: 3 });

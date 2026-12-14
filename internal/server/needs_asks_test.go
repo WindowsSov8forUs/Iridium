@@ -7,6 +7,7 @@ import (
 
 	"github.com/kumoSleeping/iridium/internal/api"
 	"github.com/kumoSleeping/iridium/internal/gate"
+	"github.com/kumoSleeping/iridium/internal/store"
 )
 
 // The needs queue carries every session's open asks, for whoever may use the session (one that
@@ -15,7 +16,7 @@ func TestNeedsAsks(t *testing.T) {
 	t.Parallel()
 	l := start(t)
 	now := time.Now()
-	// u1 a guest given no channel, u2 a login of an app (limited as a guest), u3 a login of this node
+	// u1 an admin without bash, u2 a login of an app (limited as a guest), u3 a login of this node
 	// not a guest.
 	bot := l.newApp("bot")
 	l.s.st.AddLogin(bot.App.ID, "u", "u", 20, now)
@@ -24,7 +25,13 @@ func TestNeedsAsks(t *testing.T) {
 	}
 	u1 := caller{Identity: l.s.webWho(l.addGuest("narrow"), "")}
 	u2 := caller{Identity: gate.Identity{App: bot.App.ID, Login: "u"}}
-	u3 := caller{Identity: l.s.webWho(l.addPanel("pad"), "")}
+	u3 := caller{Identity: l.s.webWho(l.addGuest("pad"), "")}
+	if err := l.s.setHostAccess(u3.Login, store.Access{Bash: true}); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.s.setHostAccess(u1.Login, store.Access{Admin: true}); err != nil {
+		t.Fatal(err)
+	}
 
 	// The ask is the agent's session's, not its channel's.
 	cr := l.agentOf(l.create(200, "socket", api.NewSession{Agent: api.AgentClaude, Cwd: atHost(l.work), Text: "please ASK"}))
@@ -49,8 +56,11 @@ func TestNeedsAsks(t *testing.T) {
 	if f := l.s.streamFilter(u1); string(f("needs", mustJSON(l.s.asks.everything()))) != `{"pending":[]}` {
 		t.Fatal("u1's stream has the ask")
 	}
-	if code := l.answer("socket", api.CardAnswer{Card: ask.ID, Option: "allow"}); code != 200 {
-		t.Fatalf("answer: %d", code)
+	for _, who := range []caller{u1, u3} {
+		code := l.satAs(who.Login, "internal/button", map[string]string{"id": ask.ID, "option": "allow"}, nil)
+		if who.Login == u1.Login && code != 422 || who.Login == u3.Login && code != 200 {
+			t.Fatalf("answer %s: %d", who.Login, code)
+		}
 	}
 	for end := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
 		var ns api.Needs

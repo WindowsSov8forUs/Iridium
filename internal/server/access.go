@@ -11,8 +11,10 @@ import (
 	"github.com/kumoSleeping/iridium/internal/access"
 	"github.com/kumoSleeping/iridium/internal/api"
 	"github.com/kumoSleeping/iridium/internal/gate"
+	serverlink "github.com/kumoSleeping/iridium/internal/link"
 	"github.com/kumoSleeping/iridium/internal/satori"
 	"github.com/kumoSleeping/iridium/internal/session"
+	"github.com/kumoSleeping/iridium/internal/store"
 	"github.com/kumoSleeping/iridium/internal/webapp"
 	"github.com/kumoSleeping/iridium/internal/webui"
 )
@@ -28,6 +30,8 @@ const (
 
 // caller is who sent a request: the gate's identity, and for the socket whether an agent ran ir.
 type caller struct {
+	linkFor string
+
 	gate.Identity
 	socket  bool
 	agent   bool
@@ -77,7 +81,8 @@ func callerOf(r *http.Request) caller {
 	}
 	id, _ := gate.FromContext(r.Context())
 	// A session's own TOKEN: its agent's ir, at the machine (docs/exec.md "远端的 ir").
-	c := caller{Identity: id, agent: id.Session != "", session: id.Session}
+	id.Limited = id.Limited || r.Header.Get(serverlink.LimitedHeader) != ""
+	c := caller{Identity: id, agent: id.Session != "", session: id.Session, linkFor: r.Header.Get(serverlink.ForHeader)}
 	if id.Web() {
 		c.web = webapp.SessionOf(r.Context())
 	}
@@ -182,7 +187,7 @@ func (s *Server) openGate() error {
 		LocalExecToken: s.matchLocalExec,
 		OnRevoke:       s.revoked,
 		OnTerminals:    s.terminalsChanged,
-		OnUsers:        s.dropTermSockets,
+		OnUsers:        func(id string) { s.enforce(accessChange{machine: id}) },
 		OnProfile:      s.botChanged,
 		Open:           openPath,
 		LoginNameTaken: func(name string) bool { w := s.web(); return w != nil && w.NameTaken(name) },
@@ -226,12 +231,17 @@ func (s *Server) newWeb(origin string) (*webapp.Web, error) {
 // nothing of them.
 func (s *Server) terminalsChanged() {
 	s.hub.Set("terminals", s.terminalsSeq.Add(1))
+	if s.linkc != nil {
+		s.publishNodeRows()
+	}
 }
 
 // revoked forgets a revoked app's or login's web sessions and its machine. An executor's
 // connection ends now, not when it next connects.
 func (s *Server) revoked(id string) {
-	s.guestChanged(id)
+	s.forgetBotFaces(id)
+	s.enforce(accessChange{machine: store.Host, who: s.personID(id)})
+	s.watching.again(id)
 	// A person of this node's ("<self>/<id>"), an app's logins all together and each of them.
 	logins := strings.TrimSuffix(s.appMember(id), "*")
 	s.leaveAll(func(m string) bool { return m == s.personID(id) || m == id || strings.HasPrefix(m, logins) })
@@ -243,6 +253,17 @@ func (s *Server) revoked(id string) {
 	}
 	if s.st == nil {
 		return
+	}
+	// Personal computers are locked to a single login: removing a login revokes its computers too.
+	for _, e := range s.gate().Access().Endpoints {
+		if s.isComputer(e) && e.Owner == id {
+			if err := s.gate().Revoke(e.ID); err != nil {
+				s.logf("server: revoking %s's computer %s: %v", id, e.ID, err)
+			}
+		}
+	}
+	if err := s.st.DropAccess(id); err != nil {
+		s.logf("server: dropping %s's access: %v", id, err)
 	}
 	if err := s.st.ForgetMachine(id); err != nil {
 		s.logf("server: forgetting %s's machine: %v", id, err)
@@ -360,17 +381,6 @@ func (s *Server) stopping(h http.HandlerFunc) http.HandlerFunc {
 	}
 }
 
-// manages lets h through for those who manage only (manager).
-func (s *Server) manages(h http.HandlerFunc) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		if !s.manager(callerOf(r)) {
-			s.error(w, access.ErrManage)
-			return
-		}
-		h(w, r)
-	}
-}
-
 // checkCreate checks a new session: made by one not a guest, or by an agent of a turn of a guest
 // into the channel it works for (launches).
 func (s *Server) checkCreate(c caller, req *api.NewSession) error {
@@ -389,7 +399,7 @@ func (s *Server) checkSend(c caller, id string) error {
 // mayWatch checks the states an event stream asks for. It has answered when false.
 func (s *Server) mayWatch(w http.ResponseWriter, c caller, keys []string) bool {
 	for _, k := range keys {
-		if k == "public" && !s.panel(c) || k == "needs" && !s.watchesNeeds(c) {
+		if k == "public" && !s.localPanel(c) || k == "needs" && !s.watchesNeeds(c) {
 			return forbid(w, errors.New("only a person (a login of this node) or the host sees what waits for one"))
 		}
 	}
@@ -435,12 +445,13 @@ func (s *Server) appOf(info gate.EndpointInfo) api.App {
 
 // loginOf is a login of this node as the API lists it.
 func (s *Server) loginOf(info gate.EndpointInfo) api.Login {
+	a := s.can(s.webWho(info.ID, info.Name), store.Host)
 	passkeys, sessions := s.web().Counts(info.ID)
 	l := api.Login{
 		App: s.self, ID: info.ID, Name: info.Name, Avatar: info.Avatar, Passkeys: passkeys,
 		Sessions: sessions, Online: info.Online > 0, Connections: info.Online, CreatedAt: ms(info.CreatedAt), LastSeenAt: ms(info.LastSeenAt),
 		ApprovedAt: ms(info.ApprovedAt), UsedToday: s.usedToday(s.personID(info.ID)), Device: s.deviceOf(info.ID),
-		Guest: s.guestLogin(info.ID), Guilds: s.loginAccessOf(info.ID).guilds, Channels: s.loginAccessOf(info.ID).channels,
+		Admin: a.Admin, Bash: a.Bash, Master: s.hostMaster(s.personID(info.ID)), Guilds: a.Guilds,
 		RenewLocked: s.web().RenewLocked(info.ID),
 	}
 	l.Authenticator, _ = s.web().Authenticator(info.ID)
@@ -450,12 +461,26 @@ func (s *Server) loginOf(info gate.EndpointInfo) api.Login {
 // meOf is the caller as GET /v1/internal/me has it.
 func (s *Server) meOf(c caller, info gate.EndpointInfo) api.Me {
 	id := c.Identity
-	m := api.Me{ID: c.ID(), Name: info.Name, App: id.App, Node: s.self, Login: id.Login, Avatar: info.Avatar,
-		Local: id.Host(), Web: id.Web() && !id.Host(), UsedToday: s.usedToday(c.ID()), Public: s.web().Public()}
+	w := s.web()
+	m := api.Me{
+		CanBindPasskey: w != nil && w.CanBindPasskey() && c.person() && id.Login != "",
+		Welcome:        id.Login != "" && s.st.WelcomePending(id.Login),
+		ID:             c.ID(),
+		Name:           info.Name,
+		App:            id.App,
+		Node:           s.self,
+		Login:          id.Login,
+		Avatar:         info.Avatar,
+		Local:          id.Host(),
+		Web:            id.Web() && !id.Host(),
+		UsedToday:      s.usedToday(c.ID()),
+		Public:         w != nil && w.Public(),
+	}
 	if id.Host() || id.Web() {
 		m.Device = s.deviceOf(info.ID) // an app has none (k_glossary "电脑")
 	}
-	m.Guest = !s.nonGuest(c)
+	a := s.can(c.Identity, store.Host)
+	m.Master, m.Admin, m.Bash, m.Guilds = s.hostMaster(c.ID()), a.Admin, a.Bash, a.Guilds
 	m.Shell = !c.byAgent() && s.termsAt(c, "") == nil
 	return m
 }

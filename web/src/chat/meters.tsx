@@ -13,23 +13,23 @@ import type { SessionState as LiveSession } from "../api/types.gen";
 import { api } from "../api/client";
 import type { Agent, AgentQuota, Attached, Context, ContextCategory, InputTokens, Model, Preset, QuotaWindow } from "../api/types.gen";
 import { parse, type El } from "../satori";
-import { useAgent, useManages } from "../data";
+import { useAgent, useHostAccess } from "../data";
 import { t, useLang } from "../i18n";
 import { useCarriedPick, useContextState } from "../store";
 import { errText, toast } from "../toast";
 import { agentName, ago, buzz, cn, Logo, PHONE, PopSurface, Tip, tokens as tok, useLongPress, useMedia, useMinute, MenuPortal, MENU_LABEL, MENU_PICK, MENU_PICK_ROW } from "../ui";
 import { choicesQ, HERE, notePicked, type At } from "./choices";
 import { recordAhead, showRecord } from "./recordopen";
-import { nodeStateAhead, sessionQuotaQ } from "../chats";
+import { nodeStateAhead } from "../chats";
 import { farNode, isFar } from "../node";
 import { EffortSlider, levelName, noteLevelNames } from "./effort";
 import { hasMark, ModeMark, modeName } from "../modes";
 import { openUsage } from "../route";
-import { quotaKey, quotaRead, refreshQuota, useQuota, useReading, windowFor, windowName } from "../quota";
+import { currentWindows, quotaKey, quotaRead, refreshQuota, useQuota, useReading, windowFor, windowName } from "../quota";
 
 const k = (n: number) => (n >= 100_000 ? `${Math.round(n / 1000)}k` : n >= 1000 ? `${(n / 1000).toFixed(1)}k` : `${n}`);
 
-type CtxKind = "free" | "reserve" | "mcp" | "memory" | "agents" | "tools" | "system" | "messages" | "other";
+type CtxKind = "free" | "reserve" | "mcp" | "memory" | "agents" | "skills" | "tools" | "system" | "messages" | "other";
 /** What a category is, by the names Claude gives. */
 function ctxKind(c: ContextCategory): CtxKind {
   const n = `${c.id} ${c.name}`.toLowerCase();
@@ -38,6 +38,7 @@ function ctxKind(c: ContextCategory): CtxKind {
   if (n.includes("mcp")) return "mcp";
   if (n.includes("memory")) return "memory";
   if (n.includes("agent")) return "agents";
+  if (n.includes("skill")) return "skills";
   if (n.includes("tool")) return "tools";
   if (n.includes("system")) return "system";
   if (n.includes("message")) return "messages";
@@ -60,6 +61,7 @@ const TONE: Record<Exclude<CtxKind, "free" | "reserve">, string> = {
   mcp: "var(--ctx-2)",
   memory: "var(--ctx-3)",
   agents: "var(--ctx-4)",
+  skills: "var(--ctx-4)",
   other: "var(--ctx-5)",
 };
 const HATCH = "repeating-linear-gradient(135deg, var(--ink-4) 0 1.5px, transparent 1.5px 4px)";
@@ -188,9 +190,10 @@ export function ContextRing({ session, summary, tokens, open, onOpenChange, comp
   );
 }
 
-/** The context's breakdown, as the ring's popover says it: how full, the parts, the cache. */
+/** The context's breakdown, as the ring's popover says it: how full, the parts, deferred tools, the cache. */
 export function ContextDetail({ c, tokens }: { c: Context; tokens?: InputTokens }) {
   const parts = ctxParts(c);
+  const deferred = (c.categories ?? []).filter((x) => x.kind === "deferred" && x.tokens > 0);
   const hit = hitRate(tokens);
   return (
     <>
@@ -199,6 +202,16 @@ export function ContextDetail({ c, tokens }: { c: Context; tokens?: InputTokens 
         <span className="text-xs text-ink-3 tabular-nums">{t("ctx.used", { used: k(c.used), total: k(c.max ?? 0) })}</span>
       </div>
       {parts.length > 1 && <Meter parts={parts} label={k} />}
+      {deferred.length > 0 && (
+        <ul className="m-0 mt-2 grid list-none gap-1 border-t border-(--edge) pt-2 p-0">
+          {deferred.map((x) => (
+            <li key={x.id || x.name} className="flex items-center gap-2 text-xs text-ink-3">
+              <span className="flex-1">{x.id.includes("tool") || x.name.toLowerCase().includes("tool") ? t("ctx.deferredTools") : x.name}</span>
+              <span className="tabular-nums">{k(x.tokens)}</span>
+            </li>
+          ))}
+        </ul>
+      )}
       {/* The cache: a section as the context's above it, its title and rate, a bar of what was
           read from the cache, written to it, and neither, a line each (the user, 2026-11-12:
           not a footnote under a rule). */}
@@ -268,10 +281,9 @@ function resetIn(at: number | undefined, lang: string): string {
 
 const STALE = 15 * 60_000;
 
-/** What a window says under its bar: when it resets; one kept from an earlier read (cached: the
- *  last read lacked it) when that read was, or 已重置 once its reset time passed. */
+/** Show the reset status and, for a window missing from the last read, its read time. */
 export function windowNote(w: QuotaWindow, lang: string, now = Date.now()): string {
-  if (w.cached && w.resetsAt && w.resetsAt <= now) return t("quota.wasReset");
+  if (w.resetsAt && w.resetsAt <= now) return t("quota.wasReset");
   const time = resetIn(w.resetsAt, lang);
   const parts = time ? [t("quota.resets", { time })] : [];
   if (w.cached && w.at) parts.push(t("quota.readAt", { time: resetIn(w.at, lang) }));
@@ -284,7 +296,7 @@ const windowLabel = (agent: Agent, w: QuotaWindow, lang: string) =>
   `${windowName(agent, w)} ${Math.round(w.percent)}%${w.cached ? ` (${windowNote(w, lang)})` : ""}`;
 
 /** A window's fill and text tones: red full, amber nearly full. */
-const quotaTone = (pct: number) => (pct >= 95 ? ["bg-err", "text-err"] : pct >= 80 ? ["bg-need", "text-need"] : ["bg-ink-3", "text-ink-3"]) as [string, string];
+export const quotaTone = (pct: number) => (pct >= 95 ? ["bg-err", "text-err"] : pct >= 80 ? ["bg-need", "text-need"] : ["bg-ink-3", "text-ink-3"]) as [string, string];
 
 /** The agent's quota bars, after the model key in the row under the composer; clicked, each window
  *  in a popover as Claude Code's /usage: its name, a wide bar, the percent and when it resets
@@ -351,10 +363,10 @@ export function quotaAge(q: AgentQuota, live = false) {
  *  gliding to a new percent, the percent, when it resets), when it was read (读取中 while it is read
  *  again: refreshQuota); toUsage: the key to the usage at its foot. The popover's and Iridium's
  *  card's (AccountsQuota). */
-export function QuotaDetail({ q, windows, live, toUsage }: { q: AgentQuota; windows: QuotaWindow[]; live?: boolean; toUsage?: () => void }) {
+export function QuotaDetail({ q, windows, live, session, toUsage }: { q: AgentQuota; windows: QuotaWindow[]; live?: boolean; session?: string; toUsage?: () => void }) {
   const lang = useLang();
   const { idle, stale } = quotaAge(q, live);
-  const reading = useReading(q.agent);
+  const reading = useReading(q.agent, session);
   const balance = q.balance ?? [];
   return (
     <>
@@ -418,16 +430,10 @@ export function QuotaBars({ agent, machine, session, live, using, open, onOpenCh
   const lang = useLang();
   const phone = useMedia(PHONE) || !!compact;
   useMinute(); // "read 5 min ago" and the fading, again each minute
-  const quota = useQuota();
-  // session: one another Iridium runs, its account that Iridium's, asked of it (docs/link.md "会话接口").
+  const quota = useQuota(session);
   const qc = useQueryClient();
-  const farKey = sessionQuotaQ(session ?? "").queryKey;
-  const far = useQuery({ ...sessionQuotaQ(session ?? ""), enabled: !!session && !!quota, refetchInterval: 60_000 }).data;
-  // A non-guest's alone (useQuota): a guest reads none.
   const refresh = () => {
-    if (!quota) return;
-    if (session) void api.sessionQuota(session, true).then((q) => qc.setQueryData(farKey, q), () => {});
-    else if (!machine) refreshQuota(agent);
+    if (quota && (session || !machine)) refreshQuota(agent, session, qc);
   };
   // Opened from elsewhere (/usage), as pressed.
   useEffect(() => {
@@ -446,8 +452,8 @@ export function QuotaBars({ agent, machine, session, live, using, open, onOpenCh
   // Pressed (a hold or the right button begins so): the usage it opens asked for ahead.
   const usageAhead = () => void (quota && usage && import("../usage").then((m) => m.usageAhead({ session })).catch(() => {}));
   const hold = { ...lp, onPointerDown: (e: PointerEvent) => (refresh(), usageAhead(), lp.onPointerDown(e)), onPointerEnter: refresh, onFocus: refresh, onContextMenu: (e: MouseEvent) => (e.preventDefault(), toUsage()) };
-  const q: AgentQuota | undefined = session ? (far ?? undefined) : machine ? undefined : quota?.agents.filter((a) => a.agent === agent).sort((a, b) => b.at - a.at)[0];
-  const windows = (q?.windows ?? []).filter((w) => windowFor(w, using)); // all shown: no setting hides one (the user, 2026-11-06)
+  const q: AgentQuota | undefined = session ? quota?.agents[0] : machine ? undefined : quota?.agents.filter((a) => a.agent === agent).sort((a, b) => b.at - a.at)[0];
+  const windows = (q ? currentWindows(q) : []).filter((w) => windowFor(w, using)); // all shown: no setting hides one (the user, 2026-11-06)
   // dsh has no windows but money: its balance where the bars would be (the user, 2026-11-08).
   const balance = q?.balance ?? [];
   if (compact && (!q || (!windows.length && !balance.length))) return null;
@@ -496,7 +502,7 @@ export function QuotaBars({ agent, machine, session, live, using, open, onOpenCh
         />
       </Tip>
       <PopSurface side="top" align="start" className="w-[min(calc(300px*var(--s)),calc(100vw-16px))] p-3.5">
-        <QuotaDetail q={q} windows={windows} live={live} toUsage={usage ? toUsage : undefined} />
+        <QuotaDetail q={q} windows={windows} live={live} session={session} toUsage={usage ? toUsage : undefined} />
       </PopSurface>
     </Popover.Root>
   );
@@ -554,7 +560,7 @@ export { modeName };
 export function useMode(s: LiveSession) {
   const [want, setWant] = useState<string | null>(null);
   const info = useAgent(s.agent);
-  const full = useManages();
+  const full = useHostAccess();
   const modes: Mode[] = (s.modes ?? info?.modes ?? MODES[s.agent] ?? []).filter((id) => full || id === s.mode || !BYPASS_MODES.includes(id)).map((id) => ({ id }));
   const now = want ?? s.mode ?? info?.defaultMode ?? modes[0]?.id ?? "default";
   if (want !== null && s.mode === want) setWant(null);
@@ -843,11 +849,10 @@ export function featKeys(keys: AttachedKey[], press: (next: AttachedKey, want: R
 export function useModelMenu(s: LiveSession, at: At = HERE) {
   const lang = useLang();
   const qc = useQueryClient();
-  // A model just picked: the row shown, and what was sent for it ("": the agent's own).
-  const [want, setWant] = useState<{ value: string; sent: string } | null>(null);
+  const [want, setWant] = useState<string | null>(null);
   // A key pressed shows at once, till the session says it is so (or the press failed).
   const [pressWant, setPressWant] = useState<Record<string, boolean>>({});
-  if (want !== null && ((s.pick ?? "") === want.sent || s.model === want.value)) setWant(null);
+  if (want !== null && ((s.pick ?? "") === want || s.model === want)) setWant(null);
   // Its agent has not said its models yet (not started): those a session of its kind there said
   // last, the one it will run among them.
   const said = !!s.models?.length;
@@ -865,14 +870,13 @@ export function useModelMenu(s: LiveSession, at: At = HERE) {
     return !x || x.pressed === pressWant[p];
   });
   if (reached.length) setPressWant((m) => Object.fromEntries(Object.entries(m).filter(([p]) => !reached.includes(p))));
-  const v = modelView(said || !asked?.models.length ? s : { ...s, models: asked.models, efforts: s.efforts ?? asked.efforts, ran: asked.ran }, want?.value);
+  const v = modelView(said || !asked?.models.length ? s : { ...s, models: asked.models, efforts: s.efforts ?? asked.efforts, ran: asked.ran }, want);
   const { models, levels, level } = v;
   // Not known yet: the agent's name alone, till it says its model.
   const label = v.name || agentName(s.agent);
   const pickModel = async (model: string) => {
-    // The agent's own default is set as none: it stays the agent's to resolve.
-    const sent = models.find((m) => m.value === model)?.default ? "" : model;
-    setWant({ value: model, sent });
+    const sent = model === "default" ? "" : model;
+    setWant(sent);
     try {
       await api.model(s.id, sent);
       again();

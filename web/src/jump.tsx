@@ -19,12 +19,12 @@
 // (moves.ts useLeaving), the last hits standing till the next are in.
 import { keepPreviousData } from "@tanstack/react-query";
 import { MessageSquare, Search } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type MutableRefObject, type ReactNode } from "react";
 import { api } from "./api/client";
 import { useQuery } from "./api/query";
 import type { ExternalSession, RecallHit, Session } from "./api/types.gen";
 import { seek } from "./chat/channel/seek";
-import { useManages } from "./data";
+import { useHostAccess } from "./data";
 import { t } from "./i18n";
 import { Disc } from "./itemrow";
 import { useJumpWindow, type Item } from "./jump-window";
@@ -209,10 +209,37 @@ function Hit({ h, s, q, picked, onPick, chatCode }: { h: RecallHit; s?: Session;
   );
 }
 
+export type JumpBridge = {
+  keyDown: (e: ReactKeyboardEvent<HTMLInputElement>) => void;
+  submit: () => void;
+  count: number;
+  activeId?: string;
+};
+
 /** tree: the sidebar's order (none: the list's own). */
-export function Jump({ close, tree, open, chatCode }: { close: () => void; tree?: Tree; open: string | null; chatCode: () => void }) {
+export function Jump({
+  close,
+  tree,
+  open,
+  chatCode,
+  phone,
+  query,
+  onQuery,
+  bridgeRef,
+}: {
+  close: () => void;
+  tree?: Tree;
+  open: string | null;
+  chatCode: () => void;
+  phone?: boolean;
+  query?: string;
+  onQuery?: (v: string) => void;
+  bridgeRef?: MutableRefObject<JumpBridge | null>;
+}) {
   const all = useList();
-  const [typed, setTyped] = useOver("jump", "");
+  const [ownTyped, setOwnTyped] = useOver("jump", "");
+  const typed = query ?? ownTyped;
+  const setTyped = (v: string) => (onQuery ? onQuery(v) : setOwnTyped(v));
   const [pick, setPick] = useState(0);
   const [adopting, setAdopting] = useState("");
   const asked = useRested(typed);
@@ -220,7 +247,7 @@ export function Jump({ close, tree, open, chatCode }: { close: () => void; tree?
 
   // Sessions not listed yet, to adopt: a non-guest's (docs/api.md "身份"). Driven by what is typed
   // inside the box (popdata.test.ts meta.inside).
-  const full = useManages();
+  const full = useHostAccess();
   const extQ = useQuery({
     queryKey: ["external-sessions", asked],
     queryFn: ({ signal }) => api.searchExternal(asked, MOST, signal),
@@ -277,6 +304,12 @@ export function Jump({ close, tree, open, chatCode }: { close: () => void; tree?
   ], [list, ext, said.hits, none, t("jump.unsynced"), t("jump.said")]);
   const results = useJumpWindow(items, pick);
   const { box, count, picked, sel } = results;
+  const prevTyped = useRef(typed);
+  if (prevTyped.current !== typed) {
+    prevTyped.current = typed;
+    if (pick !== 0) setPick(0);
+    results.reset();
+  }
 
   // The next page of messages as the end of the list comes near.
   const end = useRef<HTMLDivElement>(null);
@@ -296,7 +329,7 @@ export function Jump({ close, tree, open, chatCode }: { close: () => void; tree?
     const box = root.current?.closest("aside") ?? root.current;
     const down = (e: PointerEvent) => {
       const el = e.target as Element | null;
-      if (el?.closest?.("[data-search-key]") || box?.contains(el)) return;
+      if (el?.closest?.("[data-search-key], [data-dock-search]") || box?.contains(el)) return;
       now.current.close();
     };
     document.addEventListener("pointerdown", down, true);
@@ -328,43 +361,61 @@ export function Jump({ close, tree, open, chatCode }: { close: () => void; tree?
     }
   };
 
+  const submitPicked = () => {
+    if (picked?.is === "session") go(picked.s.id);
+    else if (picked?.is === "ext") void adopt(picked.s);
+    else if (picked?.is === "hit") goSaid(picked.h);
+  };
+
+  const handleKeyDown = (e: ReactKeyboardEvent<HTMLInputElement>) => {
+    if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+    const by = { ArrowDown: 1, ArrowUp: -1 }[e.key];
+    if (by && count) {
+      const i = (sel + by + count) % count;
+      setPick(i);
+      results.reveal(i);
+    } else if (e.key === "Enter") {
+      submitPicked();
+    } else if (e.key === "Escape") {
+      e.stopPropagation();
+      close();
+    } else if (e.key !== "Tab") return;
+    e.preventDefault();
+  };
+
+  if (bridgeRef) {
+    bridgeRef.current = { keyDown: handleKeyDown, submit: submitPicked, count, activeId: picked?.key };
+  }
+
+  const dockOwned = !!phone && !!onQuery;
+  const searchBox = (
+    <label className={cn("g-picked flex h-9 shrink-0 items-center gap-2 rounded-md px-2.5 pointer-coarse:h-10", phone ? "rounded-lg" : "mx-2")} style={{ "--i": 0 } as CSSProperties}>
+      <Search size={15} className="shrink-0 text-ink-3" />
+      <input
+        autoFocus
+        role="combobox"
+        aria-expanded={count > 0}
+        aria-controls="jump-list"
+        aria-activedescendant={picked?.key}
+        aria-label={t("nav.search")}
+        data-keep="jump"
+        value={typed}
+        onChange={(e) => {
+          setTyped(e.target.value);
+          setPick(0);
+          results.reset();
+        }}
+        onKeyDown={handleKeyDown}
+        className="no-ring h-full min-w-0 flex-1 bg-transparent text-base pointer-coarse:text-md"
+      />
+    </label>
+  );
+
   return (
-    <div ref={root} role="search" onMouseDown={(e) => e.target instanceof HTMLInputElement || e.preventDefault()} className="g-stagger flex min-h-0 flex-1 flex-col text-ink">
-      <label className="g-picked mx-2 flex h-9 shrink-0 items-center gap-2 rounded-md px-2.5 pointer-coarse:h-10" style={{ "--i": 0 } as CSSProperties}>
-        <Search size={15} className="shrink-0 text-ink-3" />
-        <input
-          autoFocus
-          role="combobox"
-          aria-expanded={count > 0}
-          aria-controls="jump-list"
-          aria-activedescendant={picked?.key}
-          aria-label={t("nav.search")}
-          data-keep="jump"
-          value={typed}
-          onChange={(e) => {
-            setTyped(e.target.value);
-            setPick(0);
-            results.reset();
-          }}
-          onKeyDown={(e) => {
-            if (e.nativeEvent.isComposing || e.keyCode === 229) return;
-            const by = { ArrowDown: 1, ArrowUp: -1 }[e.key];
-            if (by && count) {
-              const i = (sel + by + count) % count;
-              setPick(i);
-              results.reveal(i);
-            } else if (e.key === "Enter" && picked?.is === "session") go(picked.s.id);
-            else if (e.key === "Enter" && picked?.is === "ext") void adopt(picked.s);
-            else if (e.key === "Enter" && picked?.is === "hit") goSaid(picked.h);
-            else if (e.key === "Escape") (e.stopPropagation(), close());
-            else if (e.key !== "Tab") return;
-            e.preventDefault();
-          }}
-          className="no-ring h-full min-w-0 flex-1 bg-transparent text-base pointer-coarse:text-md"
-        />
-      </label>
+    <div ref={root} role="search" onMouseDown={(e) => e.target instanceof HTMLInputElement || e.preventDefault()} className="flex min-h-0 flex-1 flex-col text-ink">
+      {!phone && searchBox}
       {/* Empty till something is typed: nothing drawn under the box, nothing asked. */}
-      <div ref={box} id="jump-list" role="listbox" aria-label={t("nav.search")} className="no-bar relative mt-1.5 min-h-0 flex-1 overflow-y-auto px-2 pb-3 [overflow-anchor:none]">
+      <div ref={box} id="jump-list" role="listbox" aria-label={t("nav.search")} className={cn("no-bar relative min-h-0 flex-1 overflow-y-auto px-2 [overflow-anchor:none]", phone ? "pt-1 pb-2" : "mt-1.5 pb-3")}>
         <div role="none" className="relative" style={{ minHeight: results.height }}>
           {results.rows.map(({ item: x, leaving }) => {
             const option = "at" in x;
@@ -391,6 +442,7 @@ export function Jump({ close, tree, open, chatCode }: { close: () => void; tree?
         </div>
         {!said.end && <div ref={end} aria-hidden className="h-px" />}
       </div>
+      {phone && !dockOwned && <div className="shrink-0 border-t border-edge px-2 py-2">{searchBox}</div>}
     </div>
   );
 }

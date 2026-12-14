@@ -302,6 +302,9 @@ func (m *Manager) CheckFolders(ctx context.Context) bool {
 	}
 	if ws, err := m.o.Store.Workspaces(); err == nil {
 		for _, w := range ws {
+			if w.Path == "" {
+				continue
+			}
 			p := place.FromKey(w.Path)
 			f := store.GoneFolder{Computer: p.App, Path: p.Path}
 			held[f], look[f] = true, true

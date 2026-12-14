@@ -19,6 +19,11 @@ type Approval struct {
 	Name  string `json:"name,omitempty"`
 	Agent Agent  `json:"agent,omitempty"`
 	Cwd   string `json:"cwd,omitempty"`
+	// Channel, ChannelName: the channel the agent works in, for jumping straight to it.
+	Channel     string `json:"channel,omitempty"`
+	ChannelName string `json:"channelName,omitempty"`
+	// Summary: one-line reason or action summary for the notification header.
+	Summary string `json:"summary,omitempty"`
 	Ask   *Ask   `json:"ask,omitempty"`
 	Need  *Need  `json:"need,omitempty"`
 }

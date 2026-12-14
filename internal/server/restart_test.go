@@ -44,6 +44,7 @@ func runDaemon(t *testing.T, cfg config.Config, st *store.Store, l *platform.Dir
 		t.Fatal(err)
 	}
 	srv = New(cfg, m, h, t.Logf)
+	srv.relay.RequireTurnMark = false // The restart fixture echoes messages without calling ir, as in start.
 	srv.Home = filepath.Join(cfg.StateDir, "home") // the scratch folder made there
 	logInHere(t, srv)
 	tcp, unix, err := srv.Listen()

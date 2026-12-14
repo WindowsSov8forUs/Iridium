@@ -63,22 +63,22 @@ export function Item({ label, hint, children, below }: { label: ReactNode; hint?
  *  is the column's width, its edges on the hairlines and the small titles, never out past them;
  *  its words in it by px-2, a line with no press too, so the names stand in one column (kumo,
  *  2026-12-03, said five times). No name carries an icon: none of the lines beside it has one. */
-export const FIELD_LINE = "g-press relative flex min-h-11 min-w-0 items-center gap-3 rounded-md px-2 text-left hover:g-picked-row";
+export const FIELD_LINE = "g-press relative flex min-h-10 min-w-0 items-center gap-3 rounded-md px-2.5 text-left hover:g-picked-row pointer-coarse:min-h-11";
 /** extra: the line's own props besides (a press's fetches ahead, prefetch.ts ahead). */
 export function Field({ label, children, onClick, open, extra }: { label: ReactNode; children: ReactNode; onClick?: () => void; open?: boolean; extra?: Record<string, unknown> }) {
   const body = (
     <>
-      <span className="min-w-0 max-w-[60%] shrink-0 truncate text-sm">{label}</span>
+      <span className="shrink-0 whitespace-nowrap text-sm">{label}</span>
       <span className="flex min-w-0 flex-1 items-center justify-end gap-2 overflow-hidden text-sm text-ink-2">{children}</span>
       {onClick && <ChevronRight size={15} className={cn("shrink-0 text-ink-4 transition-transform duration-(--dur-2) ease-(--ease-out)", open && "rotate-90")} />}
     </>
   );
   return onClick ? (
-    <button type="button" onClick={onClick} aria-expanded={open} className={FIELD_LINE} {...extra}>
+    <button type="button" onClick={onClick} aria-expanded={open} className={cn(FIELD_LINE, "w-full")} {...extra}>
       {body}
     </button>
   ) : (
-    <div className="flex min-h-11 min-w-0 items-center gap-3 px-2">{body}</div>
+    <div className="flex min-h-10 min-w-0 items-center gap-3 px-2.5 pointer-coarse:min-h-11">{body}</div>
   );
 }
 
@@ -102,30 +102,24 @@ export function Unfold({ open, bleed, children }: { open: boolean; bleed?: boole
   );
 }
 
-/** What takes a detail's thing away (删除电脑, 移除, 撤销), at its foot's right, the usual place
- *  (kumo, 2026-12-03): a key in the error's colour; pressed, it is raised and asks (as SureKey and
- *  the work key's stop: g-picked, the error's colour, no red slab), counting down
- *  1 s before a press does it (kumo, 2026-12-07: 5 s was too long); at the bottom of the pane however short the detail (mt-auto) (aria-disabled till then, so it keeps its focus); left (blur) or 10 s
- *  after, it asks no more. */
+/** What takes a detail's thing away (删除电脑, 移除, 撤销): a key in the error's colour; first
+ *  press arms confirmation immediately (no 1 s lock), second press runs it; blur or 10 s resets. */
 export function SureFoot({ label, sure, run }: { label: string; sure: string; run: () => void }) {
-  const [left, setLeft] = useState(-1); // -1 not asking; 1 counting; 0 a press does it
+  const [asking, setAsking] = useState(false);
   useEffect(() => {
-    if (left < 0) return;
-    const t = setTimeout(() => setLeft(left > 0 ? left - 1 : -1), left > 0 ? 1000 : 10000);
+    if (!asking) return;
+    const t = setTimeout(() => setAsking(false), 10000);
     return () => clearTimeout(t);
-  }, [left]);
-  const asking = left >= 0;
+  }, [asking]);
   return (
-    <div className="mt-auto flex justify-end pt-6">
+    <div className="flex justify-end pt-4">
       <button
         type="button"
-        aria-disabled={left > 0 || undefined}
-        onClick={() => (left === 0 ? (setLeft(-1), run()) : left < 0 && setLeft(1))}
-        onBlur={() => setLeft(-1)}
-        className={cn("g-press flex h-8 items-center gap-1.5 rounded-md px-3 text-sm text-err tabular-nums pointer-coarse:h-10", asking ? "g-picked" : "hover:g-picked", left > 0 && "cursor-default")}
+        onClick={() => (asking ? (setAsking(false), run()) : setAsking(true))}
+        onBlur={() => setAsking(false)}
+        className={cn("g-press flex h-8 items-center gap-1.5 rounded-md px-3 text-sm text-err pointer-coarse:h-10", asking ? "g-picked" : "hover:g-picked")}
       >
         {asking ? sure : label}
-        {left > 0 && <span className="text-ink-4">{left}</span>}
       </button>
     </div>
   );

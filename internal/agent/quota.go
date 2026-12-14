@@ -81,11 +81,9 @@ func MergeQuota(was *api.AgentQuota, read api.AgentQuota, partial bool, now time
 	return read, ""
 }
 
-// SettleQuota is windows as they stand at now: a Cached one whose reset time passed is at 0%
-// (its span is over and the plan still has it: a read that has it again says the new one), but
-// dropped where the plan is not told (planKnown false), as it may have gone with a changed plan;
-// one without a reset time, or any where the plan is not told, is dropped QuotaKeep after it was
-// read. Windows read by the last read are as they are. A new slice.
+// SettleQuota returns a copy as of now. A reset ends the span even if there
+// has been no further read. Keep a known plan's window at zero until its next
+// reading. QuotaKeep applies only to windows missing from a later read.
 func SettleQuota(windows []api.QuotaWindow, planKnown bool, now time.Time) []api.QuotaWindow {
 	if windows == nil {
 		return nil
@@ -93,15 +91,14 @@ func SettleQuota(windows []api.QuotaWindow, planKnown bool, now time.Time) []api
 	t := now.UnixMilli()
 	out := make([]api.QuotaWindow, 0, len(windows))
 	for _, w := range windows {
-		if w.Cached {
-			passed := w.ResetsAt != 0 && w.ResetsAt <= t
-			old := t-w.At > QuotaKeep.Milliseconds()
-			if !planKnown && (passed || old) || w.ResetsAt == 0 && old {
+		if w.Cached && (!planKnown || w.ResetsAt == 0) && t-w.At > QuotaKeep.Milliseconds() {
+			continue
+		}
+		if w.ResetsAt != 0 && w.ResetsAt <= t {
+			if !planKnown {
 				continue
 			}
-			if passed {
-				w.Percent = 0
-			}
+			w.Percent = 0
 		}
 		out = append(out, w)
 	}

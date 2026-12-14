@@ -34,7 +34,7 @@ export function Crash({ error, at }: { error: string; at?: "said" }) {
         )}
       </p>
       {open && (
-        <pre className="g-pop m-0 max-h-40 w-full max-w-160 overflow-auto shadow-[inset_1px_0_0_var(--edge)] px-3 py-2 text-left font-mono text-[length:calc(11px*var(--s))] leading-4.25 whitespace-pre-wrap text-ink-2">
+        <pre className="g-pop no-bar m-0 max-h-40 w-full max-w-160 overflow-auto overscroll-contain shadow-[inset_1px_0_0_var(--edge)] px-3 py-2 text-left font-mono text-[length:calc(11px*var(--s))] leading-4.25 whitespace-pre-wrap text-ink-2">
           {lines.join("\n")}
         </pre>
       )}

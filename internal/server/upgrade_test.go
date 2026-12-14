@@ -142,7 +142,7 @@ func TestUpgradeUsageLink(t *testing.T) {
 	if _, err := s.links.Add(serverlink.Link{ID: "l1", Name: "Bee", URL: "https://bee.example", App: "appB"}); err != nil {
 		t.Fatal(err)
 	}
-	s.st.Keep(session.DrivenKey+"run", "appX/run")
+	s.st.Keep(oldDrivenPrefix+"run", "appX/run")
 	for _, u := range []store.Usage{
 		{Terminal: oldLinkUsage, Session: "run", Agent: "claude", Model: "m", Input: 1},
 		{Terminal: oldLinkUsage, Session: "done", Agent: "claude", Model: "m", Input: 2},
@@ -195,8 +195,8 @@ func TestUpgradeNicks(t *testing.T) {
 		}
 	}
 	s.st.Keep(farPrefix+"c3c3c3c3", `{"app":"appB","login":"claude"}`)
-	for _, u := range append(upgrades, gatedUpgrades...) {
-		_ = s.st.Keep(upgradePrefix+u.name, "")
+	for _, name := range []string{"0.2.111-nicks", "0.2.113-names"} {
+		_ = s.st.Keep(upgradePrefix+name, "")
 	}
 	s.ch.Far = nil // the store's own, as the step sees it
 	s.upgrade(upgrades)
@@ -467,38 +467,6 @@ func TestUpgradeSecretScope(t *testing.T) {
 	}
 }
 
-// 0.2.121-memory-channels: a memory that names its own session as its channel (a session was one
-// before 2026-12-06) is from no channel; one from another channel keeps it.
-func TestUpgradeMemoryChannels(t *testing.T) {
-	t.Parallel()
-	s, _, _ := setup(t)
-	owner := store.ChannelProfileKey("s1")
-	if _, err := s.st.AddMemory(store.Memory{Owner: owner, Text: "own", Session: "s1", Channel: "s1", Seq: 4}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := s.st.AddMemory(store.Memory{Owner: owner, Text: "there", Session: "s1", Channel: "ch-1", Seq: 9}); err != nil {
-		t.Fatal(err)
-	}
-	_ = s.st.Keep(upgradePrefix+"0.2.121-memory-channels", "")
-	s.upgrade(upgrades)
-	ms, err := s.st.Memories(owner, 0)
-	if err != nil || len(ms) != 2 {
-		t.Fatalf("memories: %+v %v", ms, err)
-	}
-	for _, m := range ms {
-		switch m.Text {
-		case "own":
-			if m.Channel != "" || m.Seq != 0 {
-				t.Errorf("its own channel kept: %+v", m)
-			}
-		case "there":
-			if m.Channel != "ch-1" || m.Seq != 9 {
-				t.Errorf("another channel's lost: %+v", m)
-			}
-		}
-	}
-}
-
 // A session another Iridium runs, kept under a role's name from before, is asked for by its
 // agent's kind; one kept by its kind stays.
 func TestUpgradeFarLoginKind(t *testing.T) {
@@ -527,8 +495,8 @@ func TestUpgradeFarLoginKind(t *testing.T) {
 	}
 }
 
-// 0.2.123-far-cards: what was kept here of a session another Iridium runs (its card, its face,
-// what it remembers) is deleted; a session of this one's keeps its own.
+// 0.2.123-far-cards: what was kept here of a session another Iridium runs (its card, its face)
+// is deleted; a session of this one's keeps its own.
 func TestUpgradeFarCards(t *testing.T) {
 	t.Parallel()
 	s, _, _ := setup(t)
@@ -541,9 +509,6 @@ func TestUpgradeFarCards(t *testing.T) {
 			t.Fatal(err)
 		}
 		if err := s.st.PutAvatar(key, []byte("img"), "v1"); err != nil {
-			t.Fatal(err)
-		}
-		if _, err := s.st.AddMemory(store.Memory{Owner: key, Text: "likes tea"}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -561,16 +526,13 @@ func TestUpgradeFarCards(t *testing.T) {
 		if _, _, ok, _ := s.st.Avatar(key); ok {
 			n++
 		}
-		if ms, _ := s.st.Memories(key, 0); len(ms) == 1 {
-			n++
-		}
 		if f, _ := s.st.Faces(); f.Glyphs[key] != "" {
 			n++
 		}
 		return n
 	}
-	if n := left("own-1"); n != 4 {
-		t.Errorf("own-1: %d of 4 kept", n)
+	if n := left("own-1"); n != 3 {
+		t.Errorf("own-1: %d of 3 kept", n)
 	}
 	if n := left("far-1"); n != 0 {
 		t.Errorf("far-1: %d of 4 left", n)
@@ -625,6 +587,13 @@ func TestUpgradeAtPlaces(t *testing.T) {
 	if m, _, err := b.s.st.ChannelMessage(ch, seq); err != nil || m.Text != want {
 		t.Fatalf("got %q %v\nwant %q", m.Text, err, want)
 	}
+	wantIr := "[ir](ir:folder//@ir/host@" + own + "/~/ir) [x](ir:folder//@ir/host@" + own + "/x) [o](ir:folder//@ir/host@otae/srv) [m](ir:folder//@ir/mac@" + own + "/Users/k) [p](ir:folder//@ir/host@" + own + "/home/k) [s](<ir:folder//@ir/host@" + own + "/a b>) " +
+		"[a](ir:folder//@ir/host@" + own + "/y) [b](ir:folder//@ir/host@otae/z) [c](ir:folder//@ir/mac@otae/w) [d](ir:folder//@ir/host@" + own + "/C/win) host:/plain"
+	_ = b.s.st.Keep(upgradePrefix+"0.3.0-ir-places", "")
+	b.s.upgrade(gatedUpgrades)
+	if m, _, err := b.s.st.ChannelMessage(ch, seq); err != nil || m.Text != wantIr {
+		t.Fatalf("0.3.0-ir-places got %q %v\nwant %q", m.Text, err, wantIr)
+	}
 }
 
 // A computer paired before its type was kept (its hello alone marks it) is given the type
@@ -659,5 +628,386 @@ func TestUpgradeComputerType(t *testing.T) {
 	}
 	if _, err := g.CheckName("oldpc", api.TypeComputer); err != gate.ErrNameTaken {
 		t.Fatalf("a computer by its name: %v", err)
+	}
+}
+
+// Legacy single-owner driven:<id>, secondary joined:<whose>/<id>, and single-owner drove:<id> keys
+// migrate losslessly into multi-node held:<whose>/<id> and drove:<whose>/<id> keys, removing the
+// old keys and remaining idempotent on repeat runs.
+func TestUpgradeHeldSessions(t *testing.T) {
+	t.Parallel()
+	b := start(t)
+	st := b.s.st
+	for k, v := range map[string]string{
+		oldDrivenPrefix + "s1":       "nodeB/s1",
+		oldJoinedPrefix + "nodeC/s1": "1",
+		oldDrivenPrefix + "s2":       "nodeB/oldB2",
+		oldJoinedPrefix + "nodeD/s3": "1",
+		oldDrovePrefix + "s4":        "nodeB",
+	} {
+		if err := st.Keep(k, v); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := st.Keep(upgradePrefix+"0.3.0-held-sessions", ""); err != nil {
+		t.Fatal(err)
+	}
+	b.s.upgrade(gatedUpgrades)
+
+	for k, want := range map[string]string{
+		heldKey("s1", "nodeB"):  "peer",
+		heldKey("s1", "nodeC"):  "peer",
+		heldKey("s2", "nodeB"):  "peer",
+		heldKey("s3", "nodeD"):  "own",
+		droveKey("s4", "nodeB"): "1",
+	} {
+		if got := st.Kept(k); got != want {
+			t.Errorf("Kept(%q) = %q, want %q", k, got, want)
+		}
+	}
+	for _, prefix := range []string{oldDrivenPrefix, oldJoinedPrefix} {
+		if left, err := st.KeptUnder(prefix); err != nil || len(left) != 0 {
+			t.Errorf("leftover %q: %v (err=%v)", prefix, left, err)
+		}
+	}
+	if got := st.Kept(oldDrovePrefix + "s4"); got != "" {
+		t.Errorf("legacy drove:s4 still kept: %q", got)
+	}
+	if got, peer := b.s.holdersOf("s1"); !peer || !slices.Equal(got, []string{"nodeB", "nodeC"}) {
+		t.Errorf("holdersOf(s1) = %v, want [nodeB nodeC]", got)
+	}
+	// Idempotent second run changes nothing.
+	if err := b.s.upgradeHeldSessions(); err != nil {
+		t.Fatalf("second upgradeHeldSessions: %v", err)
+	}
+	if got := st.Kept(droveKey("s4", "nodeB")); got != "1" {
+		t.Errorf("droveKey after second run = %q, want 1", got)
+	}
+	// Releasing the original driven nodeB keeps s1 peer-started while nodeC still holds it.
+	if err := st.ForgetKept(heldKey("s1", "nodeB")); err != nil {
+		t.Fatal(err)
+	}
+	if got, peer := b.s.holdersOf("s1"); !peer || !slices.Equal(got, []string{"nodeC"}) {
+		t.Errorf("holdersOf(s1) after nodeB release = %v (forPeer=%v), want [nodeC] (forPeer=true)", got, peer)
+	}
+}
+
+// 0.3.0-drop-memories drops the retired memories table and all historical rows once.
+func TestUpgradeDropMemories(t *testing.T) {
+	t.Parallel()
+	s, cfg, _ := setup(t)
+	db, err := sql.Open("sqlite", "file:"+filepath.Join(cfg.StateDir, "iridium.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	for _, q := range []string{
+		`CREATE TABLE IF NOT EXISTS memories (
+			id INTEGER PRIMARY KEY AUTOINCREMENT,
+			owner TEXT NOT NULL,
+			text TEXT NOT NULL,
+			session TEXT NOT NULL DEFAULT '',
+			channel TEXT NOT NULL DEFAULT '',
+			seq INTEGER NOT NULL DEFAULT 0,
+			at INTEGER NOT NULL
+		)`,
+		`INSERT INTO memories (owner, text, session, channel, seq, at) VALUES ('c:s1', 'old note', 's1', 'ch1', 1, 100), ('r:r1', 'role note', 's1', '', 0, 101)`,
+	} {
+		if _, err := db.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := s.st.Keep(upgradePrefix+"0.3.0-drop-memories", ""); err != nil {
+		t.Fatal(err)
+	}
+	s.upgrade(gatedUpgrades)
+	if s.st.Kept(upgradePrefix+"0.3.0-drop-memories") == "" {
+		t.Fatal("0.3.0-drop-memories did not complete")
+	}
+	var n int
+	if err := db.QueryRow(`SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = 'memories'`).Scan(&n); err != nil || n != 0 {
+		t.Fatalf("memories table still present: count=%d err=%v", n, err)
+	}
+}
+
+
+// 0.3.0-drop-link-master migrates any legacy non-empty Master in links.json into
+// access(machine="link:"+id, who=master, bash=1) and strips Master fields from links.json.
+func TestUpgradeDropLinkMaster(t *testing.T) {
+	t.Parallel()
+	s, cfg, _ := setup(t)
+	linksPath := filepath.Join(cfg.StateDir, "links.json")
+	raw := `{"links":[
+  {"id":"lnk1","on":true,"name":"Beta","url":"https://beta.example.com","token":"tok1","app":"peer111111111111","master":"peer111111111111/alice","masterName":"Alice","offered":[]},
+  {"id":"lnk2","on":true,"name":"Gamma","url":"https://gamma.example.com","token":"tok2","app":"peer222222222222","offered":[]}
+]}`
+	if err := os.WriteFile(linksPath, []byte(raw), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s.links.Restart()
+	if err := s.st.Keep(upgradePrefix+"0.3.0-drop-link-master", ""); err != nil {
+		t.Fatal(err)
+	}
+	s.upgrade(gatedUpgrades)
+	if s.st.Kept(upgradePrefix+"0.3.0-drop-link-master") == "" {
+		t.Fatal("0.3.0-drop-link-master did not complete")
+	}
+	got, err := s.st.AccessList("link:lnk1")
+	if err != nil || !got.Users["peer111111111111/alice"].Bash || got.Users["peer111111111111/alice"].Admin {
+		t.Fatalf("lnk1 migrated access = %+v (err=%v)", got, err)
+	}
+	got2, err := s.st.AccessList("link:lnk2")
+	if err != nil || len(got2.Users) != 0 {
+		t.Fatalf("lnk2 unexpected access = %+v (err=%v)", got2, err)
+	}
+	after, err := os.ReadFile(linksPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(after), `"master"`) || strings.Contains(string(after), `"masterName"`) {
+		t.Fatalf("links.json still contains legacy master fields: %s", after)
+	}
+	// Second run is idempotent.
+	if err := s.upgradeDropLinkMaster(); err != nil {
+		t.Fatalf("second upgradeDropLinkMaster: %v", err)
+	}
+}
+
+// 0.3.0-host-master assigns the earliest registered non-guest admin login as host Master when none
+// is set yet, leaving an existing Master untouched.
+func TestUpgradeHostMaster(t *testing.T) {
+	t.Parallel()
+	b := start(t)
+	for _, e := range b.s.gate().Access().Endpoints {
+		if e.Kind == gate.KindPanel {
+			if err := b.s.st.ChangeAccess(store.Host, b.s.personID(e.ID), "", &store.Access{}); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	_ = b.addGuest("guest-first")
+	first := b.addPanel("alice")
+	second := b.addPanel("bob")
+	if got, err := b.s.st.AccessList(store.Host); err != nil || got.Master != "" {
+		t.Fatalf("initial host access = %+v (err=%v)", got, err)
+	}
+	if err := b.s.st.Keep(upgradePrefix+"0.3.0-host-master", ""); err != nil {
+		t.Fatal(err)
+	}
+	b.s.upgrade(gatedUpgrades)
+	if b.s.st.Kept(upgradePrefix+"0.3.0-host-master") == "" {
+		t.Fatal("0.3.0-host-master did not complete")
+	}
+	got, err := b.s.st.AccessList(store.Host)
+	want := b.s.personID(first)
+	if err != nil || got.Master != want {
+		t.Fatalf("upgraded host Master = %q, want %q (err=%v)", got.Master, want, err)
+	}
+	other := b.s.personID(second)
+	if err := b.s.st.SetHostMaster(other); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.s.upgradeHostMaster(); err != nil {
+		t.Fatalf("second upgradeHostMaster: %v", err)
+	}
+	if got, err := b.s.st.AccessList(store.Host); err != nil || got.Master != other {
+		t.Fatalf("existing host Master overwritten: %q, want %q (err=%v)", got.Master, other, err)
+	}
+}
+
+// 0.3.0-personal-computers deletes unowned or orphaned personal computers and strips any legacy
+// shared access rows on owned personal computers, leaving non-computer apps and links untouched.
+func TestUpgradePersonalComputers(t *testing.T) {
+	t.Parallel()
+	b := start(t)
+	g := b.s.gate()
+
+	alice := b.addPanel("alice")
+	bob := b.addPanel("bob")
+
+	// (a) Unowned computer -> deleted.
+	unowned, _, err := g.CreateApp("unowned-pc", api.TypeComputer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// (b) Computer whose owner login was later deleted -> deleted on upgrade.
+	charlie := b.addPanel("charlie")
+	orphaned, _, err := g.CreateApp("orphan-pc", api.TypeComputer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := g.SetOwner(orphaned.ID, charlie); err != nil {
+		t.Fatal(err)
+	}
+	if err := g.Revoke(charlie); err != nil {
+		t.Fatal(err)
+	}
+	// (c) Owned computer with valid owner + legacy shared access row -> kept, shares cleared.
+	owned, _, err := g.CreateApp("alice-mac", api.TypeComputer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := g.SetOwner(owned.ID, alice); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.s.st.ChangeAccess(owned.ID, b.s.personID(bob), b.s.personID(alice), &store.Access{Bash: true}); err != nil {
+		t.Fatal(err)
+	}
+	// (d) Non-computer bot and Link apps -> untouched.
+	bot, _, err := g.CreateApp("my-bot", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	peer, _, err := g.CreateApp("east", linkAppType)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if err := b.s.st.Keep(upgradePrefix+"0.3.0-personal-computers", ""); err != nil {
+		t.Fatal(err)
+	}
+	b.s.upgrade(gatedUpgrades)
+	if b.s.st.Kept(upgradePrefix+"0.3.0-personal-computers") == "" {
+		t.Fatal("0.3.0-personal-computers did not complete")
+	}
+
+	if _, ok := g.Endpoint(unowned.ID); ok {
+		t.Errorf("unowned computer %s still exists", unowned.ID)
+	}
+	if _, ok := g.Endpoint(orphaned.ID); ok {
+		t.Errorf("orphaned computer %s still exists", orphaned.ID)
+	}
+	if info, ok := g.Endpoint(owned.ID); !ok || info.Owner != alice {
+		t.Errorf("owned computer = %+v (ok=%v), want owner %q", info, ok, alice)
+	}
+	if list, err := b.s.st.AccessList(owned.ID); err != nil || len(list.Users) != 0 {
+		t.Errorf("owned computer shared access not cleared: %+v (err=%v)", list, err)
+	}
+	if _, ok := g.Endpoint(bot.ID); !ok {
+		t.Errorf("bot app %s was deleted", bot.ID)
+	}
+	if _, ok := g.Endpoint(peer.ID); !ok {
+		t.Errorf("link app %s was deleted", peer.ID)
+	}
+
+	// Idempotent second run.
+	if err := b.s.upgradePersonalComputers(); err != nil {
+		t.Fatalf("second upgradePersonalComputers: %v", err)
+	}
+	if info, ok := g.Endpoint(owned.ID); !ok || info.Owner != alice {
+		t.Errorf("owned computer after second run = %+v (ok=%v)", info, ok)
+	}
+}
+
+// 0.3.0-unbind-computer-groups turns legacy computer-bound folder groups into
+// ordinary unbound groups (keeping name, avatar, and channels) while clearing
+// remote computer attributes on those groups and their channels.
+func TestUpgradeUnbindComputerGroups(t *testing.T) {
+	t.Parallel()
+	b := startWith(t, withStartedDiscover(t))
+	st := b.s.st
+
+	remoteG, err := st.CreateWorkspace("nicokara-atlas", "mac123:/Users/kumo/nicokara-atlas")
+	if err != nil {
+		t.Fatal(err)
+	}
+	localDir := filepath.Join(b.work, "local-proj")
+	if err := os.MkdirAll(localDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	localG, err := st.CreateWorkspace("local-proj", localDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Put a custom avatar on the computer-bound group to verify it survives.
+	if err := st.PutAvatar(store.GuildAvatarKey(remoteG), []byte("png"), "v1"); err != nil {
+		t.Fatal(err)
+	}
+	// Remote channel inside the computer-bound group.
+	chRemote := session.NewChannelID()
+	if err := b.s.ch.Create(store.Channel{ID: chRemote, Name: "chat-1", Cwd: "/Users/kumo/nicokara-atlas", Machine: "mac123"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.Show("", chRemote); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.Assign(chRemote, remoteG, true); err != nil {
+		t.Fatal(err)
+	}
+	// Local channel already inside the computer-bound group keeps its local cwd.
+	chLocalInRemote := session.NewChannelID()
+	if err := b.s.ch.Create(store.Channel{ID: chLocalInRemote, Name: "local-in-remote", Cwd: localDir}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.Show("", chLocalInRemote); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.Assign(chLocalInRemote, remoteG, true); err != nil {
+		t.Fatal(err)
+	}
+	// Remote channel NOT in a computer-bound group (ungrouped) is left untouched.
+	chLoose := session.NewChannelID()
+	if err := b.s.ch.Create(store.Channel{ID: chLoose, Name: "loose", Cwd: "/Users/kumo/other", Machine: "mac123"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.Show("", chLoose); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := st.Keep(upgradePrefix+"0.3.0-unbind-computer-groups", ""); err != nil {
+		t.Fatal(err)
+	}
+	b.s.upgrade(gatedUpgrades)
+
+	// The computer-bound group is now an ordinary unbound group with name and avatar intact.
+	g, err := st.Workspace(remoteG)
+	if err != nil {
+		t.Fatalf("remoteG: %v", err)
+	}
+	if g.Name != "nicokara-atlas" || g.Path != "" {
+		t.Fatalf("remoteG after upgrade = %+v, want name nicokara-atlas and empty path", g)
+	}
+	if _, _, ok, err := st.Avatar(store.GuildAvatarKey(remoteG)); err != nil || !ok {
+		t.Fatalf("remoteG avatar lost: ok=%v err=%v", ok, err)
+	}
+	// Discover exposes zero remote attributes on it.
+	ws, err := b.s.Discover.Workspaces()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var gotRemote api.Workspace
+	for _, w := range ws {
+		if w.ID == remoteG {
+			gotRemote = w
+		}
+	}
+	if gotRemote.ID != remoteG || gotRemote.Name != "nicokara-atlas" || gotRemote.Path != "" || gotRemote.Computer != "" || gotRemote.ComputerName != "" || gotRemote.Folder != "" || gotRemote.Offline {
+		t.Fatalf("discover workspace = %+v, want clean unbound local group", gotRemote)
+	}
+	// The local group is untouched.
+	lg, err := st.Workspace(localG)
+	if err != nil || lg.Path != localDir {
+		t.Fatalf("localG = %+v %v, want %q", lg, err, localDir)
+	}
+	// Remote channel in remoteG stays in remoteG, loses Machine, and points at host scratch folder.
+	scratch := filepath.Join(b.s.Home, api.ScratchDir)
+	if c, ok := b.s.ch.Channel(chRemote); !ok || c.Machine != "" || c.Cwd != scratch || c.Name != "chat-1" {
+		t.Fatalf("chRemote = %+v (ok=%v), want local scratch %q", c, ok, scratch)
+	}
+	if o := st.Overlay(chRemote); o.Workspace != remoteG {
+		t.Fatalf("chRemote workspace = %d, want %d", o.Workspace, remoteG)
+	}
+	// Local channel in remoteG stays in remoteG and keeps its local cwd.
+	if c, ok := b.s.ch.Channel(chLocalInRemote); !ok || c.Machine != "" || c.Cwd != localDir {
+		t.Fatalf("chLocalInRemote = %+v (ok=%v), want local %q", c, ok, localDir)
+	}
+	// Ungrouped remote channel is untouched.
+	if c, ok := b.s.ch.Channel(chLoose); !ok || c.Machine != "mac123" || c.Cwd != "/Users/kumo/other" {
+		t.Fatalf("chLoose = %+v (ok=%v), want untouched remote", c, ok)
+	}
+	// Creating a new channel in the migrated group defaults to the host scratch folder (~/Iridium).
+	newCh := b.create(200, "web", api.NewSession{Workspace: remoteG})
+	if stCh, err := b.s.m.State(newCh); err != nil || stCh.Workspace != remoteG || stCh.Computer != "" || stCh.Cwd != scratch {
+		t.Fatalf("new channel in migrated group = %+v %v, want workspace=%d computer=\"\" cwd=%q", stCh, err, remoteG, scratch)
 	}
 }

@@ -98,7 +98,7 @@ func (n nodeAt) on(path string) string {
 	if n.pre == "" {
 		return path
 	}
-	return n.pre + ":" + path
+	return place.Join(n.pre, path)
 }
 
 // in is path, as that Iridium answers it, here: ok, it is at this place.
@@ -220,7 +220,7 @@ func (s *Server) placeOut(c caller, fold folder.Folder, path string) string {
 		return path
 	}
 	if comp := folderComputer(fold); comp != "" {
-		return place.At(comp, s.nodeName(fold.App())) + ":" + path
+		return place.Join(place.At(comp, s.nodeName(fold.App())), path)
 	}
 	return place.Format(place.Place{App: fold.App(), Path: path}, s.placePrefix)
 }
@@ -270,4 +270,8 @@ func readAll(ctx context.Context, fold folder.Folder, path string, limit int64) 
 	}
 	defer f.Close()
 	return io.ReadAll(io.LimitReader(f, limit+1))
+}
+
+func (n nodeAt) FolderCommit(ctx context.Context, path, base string, data []byte) error {
+	return n.Far.FolderCommit(ctx, n.on(path), base, data)
 }

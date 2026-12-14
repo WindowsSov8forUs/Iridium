@@ -70,7 +70,11 @@ func (r *Relay) quotaNotice(n session.Notice) {
 		if !ok {
 			return
 		}
-		l = snapshot(f, ledger.Session{Prompt: assemble.Latest()})
+		l = snapshot(f, ledger.Session{
+			BaseSystem:  assemble.SystemHash(f.Self),
+			BasePersona: assemble.Hash(f.Self.Persona),
+			ToldUpdate:  assemble.UpdateHash(f.Self),
+		})
 	}
 	l.Back = &ledger.Back{Channel: c.Channel, Seq: c.Seq, Input: c.Input, At: n.Resets}
 	r.putLedger(id, l)
@@ -170,7 +174,7 @@ func (r *Relay) cutShort(id string, c route.Call) bool {
 	if err != nil || st.Live || busy(st.Status) || st.Status == api.StatusError {
 		return false
 	}
-	p, err := r.ss.Messages(id, -1, c.Line)
+	p, err := r.ss.Messages(id, -1, c.Line, api.RecordView{})
 	if err != nil {
 		return false
 	}
@@ -193,7 +197,7 @@ func (r *Relay) cutShort(id string, c route.Call) bool {
 // neither is known, or Iridium sent it: then counted as the turn it goes on with was (its
 // payer), else to its opener, else Iridium's own (payerOf). Who, Name: theirs too (Host.CallBy), for
 // another Iridium that runs it.
-func (r *Relay) callerOf(id string, c route.Call, after string) session.Call {
+func (r *Relay) callerOf(id string, c route.Call, after string, origin *gate.Identity) session.Call {
 	call := session.Call{Channel: c.Channel, Seq: c.Seq, From: FromIridium}
 	terminal, login, tag, ok := "", "", "", false
 	if after != "" {
@@ -203,6 +207,9 @@ func (r *Relay) callerOf(id string, c route.Call, after string) session.Call {
 		terminal, login, tag, ok = r.st.LastSource(id)
 	}
 	if !ok || iridiums(terminal) {
+		if origin != nil {
+			return r.host.CallBy(call, origin)
+		}
 		if p := r.st.Payer(after); after != "" && p != "" {
 			call.Who = p
 			return call

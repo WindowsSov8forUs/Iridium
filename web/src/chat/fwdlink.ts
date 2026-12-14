@@ -2,6 +2,10 @@
 // 聊天记录 · N 条, written as a link [label](ir:forward/<channel>/<numbers>), the numbers as runs
 // (3-7,9). Pure, for the composer's box (boxed.ts) and tests.
 
+/** Clipboard representations of a copied forward, in paste events and the Async Clipboard API. */
+export const FWD_TYPE = "application/x-iridium-forward";
+export const FWD_MIME = "web " + FWD_TYPE;
+
 /** Numbers as runs: 3-7,9. */
 export function seqsText(seqs: readonly number[]): string {
   const ns = [...new Set(seqs)].sort((a, b) => a - b);

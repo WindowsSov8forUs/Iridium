@@ -27,9 +27,9 @@ func TestJoinCode(t *testing.T) {
 	})
 	l.want(200, "socket", "PUT", "/v1/internal/public", api.SetPublic{Origin: "https://ir.example.com"}, nil)
 	var inv api.Invite
-	l.want(200, "socket", "POST", "/v1/internal/invites", api.NewInvite{Name: "kumo"}, &inv)
+	l.want(200, "socket", "POST", "/v1/internal/invites", api.NewInvite{Name: "kumo", Bash: true}, &inv)
 	kumo := enter(l, inv.URL)
-	l.want(200, "socket", "POST", "/v1/internal/invites", api.NewInvite{Name: "pad", Guest: true}, &inv)
+	l.want(200, "socket", "POST", "/v1/internal/invites", api.NewInvite{Name: "pad"}, &inv)
 	pad := enter(l, inv.URL)
 	var me, padMe api.Me
 	kumo.do("GET", "/v1/internal/me", nil, &me)
@@ -56,13 +56,17 @@ func TestJoinCode(t *testing.T) {
 		_ = json.Unmarshal(raw, &st)
 		return resp.StatusCode, st
 	}
-	listed := func() []api.App {
+	listed := func(b *browser) []api.App {
 		t.Helper()
 		var as api.Apps
-		l.want(200, "socket", "GET", "/v1/internal/apps", nil, &as)
+		if b == nil {
+			l.want(200, "socket", "GET", "/v1/internal/apps", nil, &as)
+		} else if st := b.do("GET", "/v1/internal/apps", nil, &as); st != 200 {
+			t.Fatalf("apps: %d", st)
+		}
 		return as.Apps
 	}
-	join := func(c, name, machine string) (api.App, string) {
+	join := func(owner *browser, c, name, machine string) (api.App, string) {
 		t.Helper()
 		st, p, e := l.pairFrom("", api.PairRequest{Name: name, OS: "linux", MachineID: machine, JoinCode: c})
 		if st != 200 || p.Request == "" || p.Code != "" {
@@ -84,18 +88,22 @@ func TestJoinCode(t *testing.T) {
 		if !ok {
 			t.Fatal("the TOKEN is not one")
 		}
-		apps := listed()
+		apps := listed(owner)
 		i := slices.IndexFunc(apps, func(a api.App) bool { return a.ID == info.ID })
 		if i < 0 {
-			t.Fatalf("%s not listed", info.ID)
+			t.Fatalf("%s not listed to its owner", info.ID)
 		}
 		return apps[i], got.Token
 	}
 
 	c := code(kumo)
-	box, tok := join(c, "box", "box-hash")
+	box, tok := join(kumo, c, "box", "box-hash")
 	if box.Owner == nil || box.Owner.ID != me.Login || box.Type != api.TypeComputer || box.Name != "box" {
 		t.Fatalf("kumo's computer: %+v %+v", box, box.Owner)
+	}
+	// Another login does not see kumo's personal computer.
+	if slices.ContainsFunc(listed(pad), func(a api.App) bool { return a.ID == box.ID }) {
+		t.Fatalf("kumo's personal computer leaked to pad")
 	}
 	// Used: not again.
 	if st, _, e := l.pairFrom("", api.PairRequest{Name: "other", OS: "linux", JoinCode: c}); st != 403 || e.Code != "bad_code" {
@@ -132,19 +140,19 @@ func TestJoinCode(t *testing.T) {
 	if _ = json.Unmarshal(rec.Body.Bytes(), &raced); rec.Code != 409 || raced.Code != "name_taken" {
 		t.Fatalf("a lost race: %d %s", rec.Code, rec.Body)
 	}
-	again, _ := join(c, "box2", "box-hash")
+	again, _ := join(kumo, c, "box2", "box-hash")
 	if again.ID == box.ID || again.Name != "box2" {
 		t.Fatalf("by another name: %+v, was %+v", again, box)
 	}
 	// A guest's is the guest's.
-	two, _ := join(code(pad), "pad-box", "pad-hash")
+	two, _ := join(pad, code(pad), "pad-box", "pad-hash")
 	if two.Owner == nil || two.Owner.ID != padMe.Login {
 		t.Fatalf("the guest's: %+v %+v", two, two.Owner)
 	}
 	// At the host in person: the owner's. An agent makes none.
 	var hc api.JoinCode
 	l.want(200, "socket", "POST", "/v1/internal/computers/code", nil, &hc)
-	if h, _ := join(hc.Code, "hosted", "h-hash"); h.Owner == nil || h.Owner.ID != l.s.meID() {
+	if h, _ := join(nil, hc.Code, "hosted", "h-hash"); h.Owner == nil || h.Owner.ID != l.s.meID() {
 		t.Fatalf("made at the host: %+v", h.Owner)
 	}
 	l.want(403, "agent", "POST", "/v1/internal/computers/code", nil, nil)

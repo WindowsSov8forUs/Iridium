@@ -20,10 +20,9 @@ func TestUpdateGitHubTokens(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := l.s.st.SetLoginGuest(admin2.ID, false); err != nil {
+	if err := l.s.setHostAccess(admin2.ID, store.Access{Admin: true, Bash: true}); err != nil {
 		t.Fatal(err)
 	}
-	l.s.guestChanged(admin2.ID)
 
 	if err := l.s.st.PutGitHub(store.GitHub{Member: owner, Login: "owner", At: 100}, "tok-owner"); err != nil {
 		t.Fatal(err)

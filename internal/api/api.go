@@ -139,7 +139,7 @@ type Session struct {
 	// Channel: a row of the channels (docs/channels.md), not a session: no agent, no record; what
 	// is said in it is its messages. Listed in its folder, as a session is.
 	Channel bool `json:"channel,omitempty"`
-	// Grantable: one a guest may be given (PUT …/guest takes these alone): a channel.
+	// Grantable: a channel that may name a login as a member.
 	Grantable bool `json:"grantable,omitempty"`
 	// Agents: of a channel, the agents in it (docs/channels.md), in the order they joined. In: of
 	// a session, the channels it is in. Spawned: where it was started, if for a channel.
@@ -149,9 +149,14 @@ type Session struct {
 	// Done: a subagent that has finished (Claude: its transcript ends with its final answer, or it was stopped); the
 	// sidebar shows a subagent only while it works.
 	Done bool `json:"done,omitempty"`
-	// Needs: elsewhere, and its agent waits on you there (Claude: an ask or a question open in its
-	// terminal), what for in the agent's words; the lamp is amber.
+	// Needs: a one-line note saying why this row waits on someone (a channel marked by an agent, or an
+	// elsewhere session with an open ask in its terminal).
 	Needs string `json:"needs,omitempty"`
+	// NeedsFor: member IDs whom a channel's Needs targets (the turn trigger + people who spoke since
+	// the previous mark); empty means unscoped (everyone, or an elsewhere session).
+	NeedsFor []string `json:"needsFor,omitempty"`
+	// NeedsNames: display names of NeedsFor, so non-targets see who is needed without turning amber.
+	NeedsNames []string `json:"needsNames,omitempty"`
 	// Workflow: the run a workflow's agent is of (Claude's subagents/workflows/<run>/), the
 	// workflow's name and the agent's phase in it, as far as they are known.
 	Workflow  *SessionWorkflow `json:"workflow,omitempty"`
@@ -173,9 +178,43 @@ type Session struct {
 	Loose bool `json:"loose,omitempty"`
 }
 
-// Lamp is s's lamp alone (web/src/ui.tsx lampOf): elsewhere and asked there, waiting.
+// NeedsTarget reports whether member is targeted by s's channel need (true when unscoped).
+func (s Session) NeedsTarget(member string) bool {
+	if !s.Channel || s.Needs == "" {
+		return false
+	}
+	if len(s.NeedsFor) == 0 {
+		return true
+	}
+	if member == "" {
+		return false
+	}
+	for _, id := range s.NeedsFor {
+		if id == member {
+			return true
+		}
+	}
+	return false
+}
+
+// LampFor is s's lamp as member sees it (web/src/ui.tsx lampOf): elsewhere with a need waits;
+// a channel with a need waits only when member is among its targets.
+func (s Session) LampFor(member string) Status {
+	if s.Status == StatusElsewhere && s.Needs != "" {
+		return StatusWaiting
+	}
+	if s.NeedsTarget(member) {
+		return StatusWaiting
+	}
+	return s.Status
+}
+
+// Lamp is s's lamp alone without a viewer: elsewhere with a need, or an unscoped channel need.
 func (s Session) Lamp() Status {
 	if s.Status == StatusElsewhere && s.Needs != "" {
+		return StatusWaiting
+	}
+	if s.Channel && s.Needs != "" && len(s.NeedsFor) == 0 {
 		return StatusWaiting
 	}
 	return s.Status
@@ -490,14 +529,35 @@ type Image struct {
 	Later  bool   `json:"-"`
 }
 
+// RecordView selects a smaller reply from the owner of a transcript.
+// The default is the regular page. At selects one block or its nested result.
+type RecordView struct {
+	Brief bool   `json:"brief,omitempty"`
+	At    string `json:"at,omitempty"`
+}
+
 // MessagePage is up to 20 messages (things you or the agent said) with the blocks between them.
 // Start: before=<start> for the page before; End: after=<end> for what came after. More: there
 // is more before Start.
 type MessagePage struct {
 	Blocks []Block `json:"blocks"`
+	Brief  bool    `json:"brief,omitempty"`
 	Start  int64   `json:"start"`
 	End    int64   `json:"end"`
 	More   bool    `json:"more"`
+}
+
+// BlockAt finds one block, including a result paired into its call's line.
+func (p MessagePage) BlockAt(at string) (Block, bool) {
+	for _, b := range p.Blocks {
+		if b.At == at {
+			return b, true
+		}
+		if r := b.Result; r != nil && r.At == at {
+			return Block{At: r.At, Kind: BlockKindResult, ID: b.ID, Time: r.Time, Text: r.Text, Length: r.Length, Error: r.Error, Images: r.Images}, true
+		}
+	}
+	return Block{}, false
 }
 
 // FullText is a block's whole text.

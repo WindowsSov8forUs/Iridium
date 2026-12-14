@@ -8,39 +8,44 @@ import { Menu } from "@base-ui/react/menu";
 import { change } from "../../pending";
 import { Popover } from "@base-ui/react/popover";
 import { useQueryClient } from "@tanstack/react-query";
-import { AtSign, Box, Check, CircleStop, Contact, FoldVertical, Mail, PencilLine, Plus, ScrollText, ShieldCheck, UserCheck, UserMinus } from "lucide-react";
-import { useRef, useState, type CSSProperties, type ReactNode, type RefObject } from "react";
+import { useQuery } from "../../api/query";
+import { AtSign, Box, Check, CircleStop, Contact, FoldVertical, Mail, Plus, ScrollText, ShieldCheck, UserCheck, UserMinus } from "lucide-react";
+import { useEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from "react";
 import { api } from "../../api/client";
 import { stopTurn } from "../live";
-import type { ChannelMembers, Color, SessionState as LiveSession, Session, Trigger } from "../../api/types.gen";
+import type { ChannelMembers, Color, Profile, ProfilePatch, SessionState as LiveSession, Session, Trigger } from "../../api/types.gen";
 import { CardHead, MainKey, SecondKey } from "../../card";
+import { WorkingDirectory } from "../../directory";
+import { asDataURL } from "../../facepick";
 import { t, useLang } from "../../i18n";
 import { ModeMark, modeName } from "../../modes";
+import { PersonaEditor, PersonaRow } from "../../persona";
+import { Crop } from "../../profile";
 import { getCarried, setCarried, useList, useListRow, useSession } from "../../store";
 import { errText, toast } from "../../toast";
-import { useManages } from "../../data";
+import { useHostAccess } from "../../data";
 import { Marked, sessionTags, TagDots, useAgentColor, type Tags } from "../../colors";
 import { sameRole, saveAsRole, useRoles } from "../../roles";
 import { agentName, cn, Lamp, lampOf, PopSurface, sessionStatusText, usePointAnchor, ROOM_SIDE, MenuPortal, MENU_ITEM, MENU_PICK_ROW } from "../../ui";
 import { levelName } from "../effort";
 import { MODEL_POPUP, SessionModels, useModelMenu, useMode } from "../meters";
-import { EditBody } from "./edit";
-import { badgeSize, isFar } from "../../node";
-import { NodeBadge, NodeLine, useNode } from "../../nodebadge";
+import { Frame } from "./edit";
+import { isFar } from "../../node";
+import { NodeLine, nodeName, useNode } from "../../nodebadge";
 import { AgentPic, Face } from "./face";
 import { useFacePop } from "../facepop";
-import { prefetchEdit, useMembers } from "./gate";
+import { cardAhead, cardQ, prefetchEdit, profileQ, useMembers } from "./gate";
 import { useAhead } from "../../prefetch";
 import { recordAhead, showRecord } from "../recordopen";
 import { memberError } from "./key";
-import { callOf, type AgentRow } from "./lib";
-import { canOf, isAgent, localSession, recordOf, who, type Can } from "../../who";
+import { callOf, validNick, type AgentRow } from "./lib";
+import { agentOfRecord, canOf, isAgent, localSession, recordOf, who, type Can } from "../../who";
 import { nodeStateAhead } from "../../chats";
 import { memberMenu, type MenuKey } from "./menu";
 import { recvWords, useRecvGroups, useRecvName } from "./recv";
 import { WakeList } from "./wakelist";
 import { fromOf, hasMore, onOf, recvLabel, toggle, withFrom } from "./scripts";
-import { CARD_POP, ProfileCard, type CardKey } from "./profilecard";
+import { CARD_POP, InlineName, ProfileCard, type CardKey } from "./profilecard";
 import { Deeper, Paged } from "./pages";
 
 const ITEM = MENU_ITEM;
@@ -73,11 +78,12 @@ function Pic({ a, size, logo }: { a: AgentRow; size: number; logo: number }) {
  *  "<node>/<session>" (recordOf); none for one of this Iridium's. */
 const nodeRec = (a: AgentRow) => (who(a.member).node && isAgent(a.member) ? recordOf(a) : null);
 
-/** What an agent's lamp says: its row's; a node's agent's, its state as its node gave it (its row
- *  says what its message said), till then its row's. */
-function useStatus(a: AgentRow): AgentRow["status"] {
-  const st = useSession(nodeRec(a));
-  return st ? lampOf(st) : a.status;
+/** A local member's lamp comes with its row. For another node's member
+ *  the card waits for its state. The face can use the row meanwhile. */
+function useStatus(a: AgentRow): AgentRow["status"] | undefined {
+  const rec = nodeRec(a);
+  const st = useSession(rec);
+  return st ? lampOf(st) : rec ? undefined : a.status;
 }
 
 /** An agent's face beside what it said (the user, 2026-11-13): its harness's logo on a disc, its
@@ -87,14 +93,24 @@ function useStatus(a: AgentRow): AgentRow["status"] {
  *  lamp as its state there says, its card, its menu (what is done to it done there). Its state
  *  asked again as it is pointed at: its card and its menu whole as they open. */
 export function AgentFace({ channel, a, can = canOf(a), call, record, may, size = 28 }: { channel: string; a: AgentRow; can?: Can; call?: (nick: string) => void; record?: (session: string, name?: string) => void; may: boolean; size?: number }) {
+  const qc = useQueryClient();
+  const full = useHostAccess();
   const [asked, setAsked] = useState<Ask | null>(null);
   const node = useNode(a);
-  const status = useStatus(a);
+  const status = useStatus(a) ?? a.status;
   const rec = nodeRec(a);
-  const seen = useAhead(rec ? () => void nodeStateAhead(rec) : undefined, [rec]);
+  const seen = useAhead(
+    () => {
+      cardAhead(qc, a.member);
+      if (rec) void nodeStateAhead(rec);
+      if (may && full && can.edit) prefetchEdit(qc, channel, rec ?? a.session, true);
+    },
+    [qc, a.member, a.session, channel, rec, may, full, can.edit],
+  );
   // Its card and its menu, one open at a time (facepop.ts).
   const pop = useFacePop({ ahead: seen });
-  const label = [a.nick, a.name, status !== "idle" && sessionStatusText({ status })].filter(Boolean).join(" · ");
+  const shownNick = nodeName(a.nick, node);
+  const label = [shownNick, a.name, status !== "idle" && sessionStatusText({ status })].filter(Boolean).join(" · ");
   return (
     <>
       <button
@@ -108,13 +124,10 @@ export function AgentFace({ channel, a, can = canOf(a), call, record, may, size 
             smaller than the face); compacting, face and lamp dance together (g-wine). */}
         <span className={cn("relative grid size-full place-items-center", status === "compacting" && "g-wine")}>
           <Pic a={a} size={size} logo={Math.round(size * 0.57)} />
-          {/* Of another Iridium: its node's badge on the lower right (kumo, 2026-12-08). */}
-          {node && <NodeBadge node={node} size={badgeSize(size)} />}
           {/* At work or waiting only: no red for a process that ended badly (its message says so,
-              and the next one starts it again; kumo, 2026-12-03). The node's badge there: at the
-              upper right. */}
+              and the next one starts it again; kumo, 2026-12-03). */}
           {can.lamp && status !== "idle" && status !== "error" && (
-            <span className={cn("absolute right-0 grid rounded-full bg-paper p-px", node ? "top-0" : "bottom-0")}>
+            <span className="absolute right-0 bottom-0 grid rounded-full bg-paper p-px">
               <Lamp status={status} />
             </span>
           )}
@@ -134,32 +147,62 @@ export function AgentFace({ channel, a, can = canOf(a), call, record, may, size 
 
 
 /** An agent's card (the user, 2026-11-13, as QQ's; the one card, profilecard.tsx): its
- *  background, its face, nick, what it runs as, its state, its intro; not its context or usage,
- *  which have their own keys after its model's name (docs/前端设计规范.md "一样东西一个地方").
- *  Keys to call it here (@nick), 编辑资料 for one of the channel's people, to see its record (its window).
- *  can: what may be done with it here; a node's agent's (CAN_NODE): its name, what it runs as, its
- *  state as its node gives it, its node, 提及. */
+ *  background, its face, nick, what it runs as, its state; not its context or usage, which have
+ *  their own keys after its model's name (docs/前端设计规范.md "一样东西一个地方").
+ *  Editable agents support inline avatar, name, working directory, and persona editing directly on
+ *  the card (same pattern as GroupCard; no 编辑资料 button or menu item). Keys: 提及 and 上下文. */
 export function AgentCard({ channel, a, can = canOf(a), call, record, may, done }: { channel: string; a: AgentRow; can?: Can; call?: (nick: string) => void; record?: (session: string, name?: string) => void; may: boolean; done: () => void }) {
-  // 编辑资料: the card turns into it, in its own popover (kumo, 2026-11-16: never a page).
-  const [edit, setEdit] = useState(false);
-  if (edit && can.edit) return <EditBody editing={{ channel, agent: nodeRec(a) ?? a.session }} back={() => setEdit(false)} done={done} />;
-  return <CardOf channel={channel} a={a} can={can} call={call} record={record} may={may} done={done} edit={() => setEdit(true)} />;
-}
-
-function CardOf({ channel, a, can, call, record, may, done, edit }: Parameters<typeof AgentCard>[0] & { can: Can; edit: () => void }) {
   const qc = useQueryClient();
   const node = useNode(a);
   // A guest sees no agent's own session or record and changes no agent (docs/api.md "身份"):
   // its card keeps 提及.
-  const full = useManages();
+  const full = useHostAccess();
+  const rec = nodeRec(a) ?? a.session;
+  const editable = may && full && can.edit && !!rec;
+  const whoId = rec ? agentOfRecord(rec) : "";
+  const pq = profileQ(channel, rec || undefined);
+  const q = useQuery({
+    ...pq,
+    staleTime: 5_000,
+    enabled: editable,
+    initialData: whoId ? () => qc.getQueryData<Profile>(cardQ(whoId).queryKey) : undefined,
+    initialDataUpdatedAt: whoId ? () => qc.getQueryState(cardQ(whoId).queryKey)?.dataUpdatedAt : undefined,
+  });
+  const profile = q.data;
+  const [picture, setPicture] = useState<string>();
+  const [savingAvatar, setSavingAvatar] = useState(false);
+  const [persona, setPersona] = useState(false);
+  const file = useRef<HTMLInputElement>(null);
+  useEffect(
+    () => () => {
+      if (picture) URL.revokeObjectURL(picture);
+    },
+    [picture],
+  );
+  const save = async (patch: ProfilePatch) => {
+    const next = await api.patchMemberCard(whoId, patch, channel);
+    qc.setQueryData(pq.queryKey, (was: Profile | undefined) => ({ ...was, ...next }));
+    void qc.invalidateQueries({ queryKey: ["members", channel] });
+    void qc.invalidateQueries({ queryKey: ["card"] });
+  };
+  const saveAvatar = async (v: string) => {
+    if (savingAvatar) return;
+    setSavingAvatar(true);
+    try {
+      await save({ avatar: v });
+      setPicture(undefined);
+    } catch (e) {
+      toast(t("me.avatar"), { error: true, description: memberError(e) });
+    } finally {
+      setSavingAvatar(false);
+    }
+  };
   const keys: CardKey[] = [];
   // No 发消息 (kumo, 2026-12-05: no private chat with an agent either).
   if (call && a.nick) keys.push({ icon: <AtSign size={14} />, label: t("channel.call"), run: () => (done(), call(callOf(a))) });
-  if (may && full && can.edit) keys.push({ icon: <PencilLine size={14} />, label: t("profile.edit"), run: edit, ahead: () => prefetchEdit(qc, channel, nodeRec(a) ?? a.session, true) });
   // Its record, what it was given and did, in a window over the page (recordopen.ts): every
   // agent's, a member's of a channel of several too (docs/route.md).
   // A node's agent's by its id there (recordID), read through its node.
-  const rec = nodeRec(a) ?? a.session;
   if (record && full && can.record) keys.push({ icon: <ScrollText size={14} />, label: t("channel.session"), run: () => (done(), record(rec, a.nick)), ahead: () => void recordAhead(rec) });
   // Its kind's name; a node's agent's may not be said (none: its id).
   const kind = a.agent ? agentName(a.agent) : undefined;
@@ -167,37 +210,114 @@ function CardOf({ channel, a, can, call, record, may, done, edit }: Parameters<t
   // A node's agent's: as its state there says, once it came (asked with its channel, as its face
   // is pointed at); else not said.
   const status = useStatus(a);
-  const stated = here || !!useSession(nodeRec(a));
   // A node's agent: what it runs as there where it has no nick; under it, that where it is not its
   // nick, else its kind. Its colour a stroke over it (colors.tsx).
-  const name = a.nick || (here ? agentName(a.agent) : a.name || kind || a.member);
+  const rawName = a.nick || (here ? agentName(a.agent) : a.name || kind || a.member);
+  const name = nodeName(rawName, node);
   const color = useAgentColor(a);
+  const hasAvatar = profile ? Boolean(profile.avatar) : Boolean(a.avatar);
+
+  if (editable && picture) {
+    return (
+      <div className="g-slide p-3.5">
+        <Crop src={picture} onCancel={() => setPicture(undefined)} onDone={(blob) => void asDataURL(blob).then(saveAvatar, (e) => toast(t("me.avatar"), { error: true, description: memberError(e) }))} />
+      </div>
+    );
+  }
+  if (editable && persona) {
+    return (
+      <Frame back={() => setPersona(false)} title={t("profile.persona")}>
+        <PersonaEditor value={profile?.persona} save={(v) => save({ persona: v })} />
+      </Frame>
+    );
+  }
   return (
-    <ProfileCard
-      face={
-        <span className="g-disc grid size-14 place-items-center rounded-face">
-          <Pic a={a} size={56} logo={30} />
-        </span>
-      }
-      name={name}
-      color={color}
-      title={
-        <Marked color={color} wrap>
-          {name}
-        </Marked>
-      }
-      sub={here ? a.name || agentName(a.agent) : a.name && a.name !== a.nick ? a.name : kind}
-      state={
-        can.lamp && stated ? (
+    <>
+      {editable && (
+        <input
+          hidden
+          ref={file}
+          type="file"
+          accept="image/png,image/jpeg,image/webp"
+          onChange={(e) => {
+            const f = e.target.files?.[0];
+            e.target.value = "";
+            if (f) setPicture(URL.createObjectURL(f));
+          }}
+        />
+      )}
+      <ProfileCard
+        face={
+          <span className="g-disc grid size-14 place-items-center rounded-face">
+            <Pic a={a} size={56} logo={30} />
+          </span>
+        }
+        faceEdit={
+          editable
+            ? {
+                label: t("profile.avatarChange"),
+                onClick: () => file.current?.click(),
+                extra: hasAvatar ? (
+                  <button
+                    type="button"
+                    disabled={savingAvatar}
+                    onClick={() => void saveAvatar("")}
+                    className="g-press mb-0.5 cursor-pointer rounded-md px-1.5 py-0.5 text-xs text-ink-3 hover:g-picked hover:text-ink disabled:opacity-50"
+                  >
+                    {t("group.removeFace")}
+                  </button>
+                ) : undefined,
+              }
+            : undefined
+        }
+        name={name}
+        color={color}
+        title={
+          editable ? (
+            <InlineName
+              value={profile?.agentName ?? (a.nick || "")}
+              display={
+                <Marked color={color} wrap>
+                  {name}
+                </Marked>
+              }
+              label={t("profile.name")}
+              placeholder={profile?.name ?? (a.name || agentName(a.agent))}
+              max={32}
+              allowEmpty
+              validate={(v) => (v && !validNick(v) ? t("channel.nickBad") : "")}
+              save={(next) => save({ name: next })}
+              explain={memberError}
+            />
+          ) : (
+            <Marked color={color} wrap>
+              {name}
+            </Marked>
+          )
+        }
+        sub={here ? a.name || agentName(a.agent) : a.name && a.name !== a.nick ? a.name : kind}
+        state={
+          can.lamp && status ? (
+            <>
+              <Lamp status={status} />
+              {sessionStatusText({ status })}
+            </>
+          ) : undefined
+        }
+        more={
           <>
-            <Lamp status={status} />
-            {sessionStatusText({ status })}
+            <NodeLine node={node} />
+            {editable && (
+              <div className="flex flex-col px-2 pt-1">
+                {!isFar(channel) && <WorkingDirectory id={rec} agent />}
+                <PersonaRow value={profile?.persona} open={() => setPersona(true)} className="min-h-8 py-0.5 text-xs" />
+              </div>
+            )}
           </>
-        ) : undefined
-      }
-      more={<NodeLine node={node} />}
-      keys={keys}
-    />
+        }
+        keys={keys}
+      />
+    </>
   );
 }
 
@@ -316,13 +436,11 @@ export function ApprovePick({ channel, a, set, i }: { channel: string; a: AgentR
   );
 }
 
-/** What a member's menu asks with a card or a popover at its anchor: 移出 (asked first),
- *  编辑资料. */
-export type AskKind = "remove" | "edit";
+/** What a member's menu asks with a card at its anchor: 移出 (asked first). */
+export type AskKind = "remove";
 export type Ask = { kind: AskKind; a: AgentRow };
 
-/** The cards and the popover a member's menu opens, at anchor (the face; the members' key for
- *  the list): one of them at a time. */
+/** The card a member's menu opens, at anchor (the face; the members' key for the list). */
 export function MemberAsks({ channel, anchor, asked, done }: { channel: string; anchor: RefObject<HTMLElement | null>; asked: Ask | null; done: () => void }) {
   // The last one asked stays drawn while it folds away.
   const last = useRef(asked);
@@ -331,16 +449,7 @@ export function MemberAsks({ channel, anchor, asked, done }: { channel: string; 
   if (!x) return null;
   const open = (kind: AskKind) => asked?.kind === kind;
   const set = (o: boolean) => !o && done();
-  return (
-    <>
-      <RemoveAsk channel={channel} member={x.a.member} nick={x.a.nick} anchor={anchor} open={open("remove")} onOpenChange={set} />
-      {/* 编辑资料 from the menu: out of the face (or the members' key), as the card's own. */}
-      <At anchor={anchor} open={open("edit")} onOpenChange={set} className={CARD_POP}>
-        <EditBody editing={{ channel, agent: x.a.session }} done={done} />
-      </At>
-
-    </>
-  );
+  return <RemoveAsk channel={channel} member={x.a.member} nick={x.a.nick} anchor={anchor} open={open("remove")} onOpenChange={set} />;
 }
 
 /** A member's menu, at a point: its items (MemberItems) in a menu of their own. */
@@ -376,9 +485,8 @@ export function MemberItems({ channel, a, may, call, record, ask }: { channel: s
   // Its session's state: this Iridium's, or a node's agent's as its node gave it (nodeRec: asked
   // with its channel's first screen and as its face or row is pointed at, chats.ts nodeStateAhead),
   // its menu the same (docs/link.md "谁"; kumo, 2026-12-08: 远端和本地一样).
-  const id = localSession(a);
-  const real = useSession(id ?? nodeRec(a));
-  const row = useList()?.find((x) => id !== undefined && x.id === id);
+  const real = useSession(recordOf(a));
+  const row = useListRow(localSession(a));
   const s = real ?? (row && ghostOf(row));
   // A guest of the channel: what its agents are set to as a member has it, from what it is shown
   // of each (docs/api.md "身份"); before that is there, 提及 alone.
@@ -399,16 +507,14 @@ function Items({ channel, a, s, may, call, record, ask }: Parameters<typeof Memb
   useLang();
   const qc = useQueryClient();
   // A guest: no 编辑资料 of an agent, no record (docs/api.md "身份"; menu.ts memberMenu).
-  const full = useManages();
+  const full = useHostAccess();
   // 存为角色's: the roles there are, asked for ahead (roles.tsx prefetchRoles).
   const roles = useRoles();
   // A node's agent (who.ts): its session there by "<node>/<session>" (nodeRec), what is done to it
   // done there; what may be done, what its node gives (canOf, CAN_NODE).
   const far = nodeRec(a);
-  const sid = far ?? a.session;
+  const sid = recordOf(a);
   const can = canOf(a);
-  // What its items open in the popover at its face, asked as the menu opens: 编辑资料.
-  useAhead(() => full && can.edit && prefetchEdit(qc, channel, sid, true), [sid, channel, full, can.edit]);
   // A node's agent's record (上下文), read through its node: whole as it opens.
   useAhead(() => far && full && void recordAhead(far), [far, full]);
   // Its approval mode: one another Iridium runs for this one set there, as one of this one's
@@ -487,7 +593,6 @@ function Items({ channel, a, s, may, call, record, ask }: Parameters<typeof Memb
     stop: (i) => item(i, <CircleStop size={15} />, t("channel.stop"), () => void stopTurn(sid)),
     recv: (i) => <WakePick key="recv" channel={channel} a={a} set={setOn} i={i} />,
     approve: (i) => <ApprovePick key="approve" channel={channel} a={a} set={setApprovers} i={i} />,
-    edit: (i) => item(i, <PencilLine size={15} />, t("profile.edit"), later(() => ask("edit"))),
     // 存为角色 (roles.tsx saveAsRole): a role of its agent by its name there already, kept over it or
     // as a new one, a submenu of the two; else kept at once.
     role: (i) => {
@@ -520,7 +625,7 @@ function Items({ channel, a, s, may, call, record, ask }: Parameters<typeof Memb
     // The session the channel is stays in it: shown, not offered.
     remove: (i) => item(i, <UserMinus size={15} />, t("channel.remove"), later(() => ask("remove")), { tone: "text-err" }),
   };
-  const list = memberMenu({ may, full, call: !!call && !!a.nick, models: can.model ? m.models.length : 0, modes: far ? 0 : mode.modes.length, busy: can.stop && BUSY.has(s.status), session: !!view, keep: (!s.node || !!far) && !a.person, edit: can.edit, approve: (s.agent || a.agent) === "claude" });
+  const list = memberMenu({ may, full, call: !!call && !!a.nick, models: can.model ? m.models.length : 0, modes: far ? 0 : mode.modes.length, busy: can.stop && BUSY.has(s.status), session: !!view, keep: !a.person, approve: (s.agent || a.agent) === "claude" });
   // Its colour at the foot (kumo, 2026-12-08): its session's tag, the dots of its row's menu
   // (colors.tsx), for one of the channel's people, a guest too (guestPatch); a node's agent's set
   // there, its node deciding (agentTags). One run elsewhere for this one: kept there, set through

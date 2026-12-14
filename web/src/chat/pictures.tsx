@@ -11,6 +11,7 @@ import { t } from "../i18n";
 import { cn, Tip } from "../ui";
 import { pictureBox, Zoom } from "./files";
 import { pictureName, type Step } from "./fold";
+import { knownPicDims, rememberPicDims } from "./picdims";
 
 /** The pictures of step s's result. */
 export function Pictures({ session, s }: { session: string; s: Step }) {
@@ -60,8 +61,10 @@ function One({ url, p, name }: { url: string; p: Picture; name: string }) {
       },
       () => setFate("offline"),
     );
-  // Its size on the page, where the record tells: at most MAX_W × MAX_H, clamping extreme strips.
-  const box = pictureBox(p.w, p.h, MAX_W, MAX_H, 120, 72);
+  // Its size on the page, where the record tells (or cached from an earlier load): at most MAX_W × MAX_H, clamping extreme strips.
+  const [measured, setMeasured] = useState<{ w: number; h: number } | undefined>(() => (p.w && p.h ? undefined : knownPicDims(url)));
+  const dims = p.w && p.h ? { w: p.w, h: p.h } : measured;
+  const box = pictureBox(dims?.w, dims?.h, MAX_W, MAX_H, 120, 72);
   const sized = box ? { width: box.w, aspectRatio: `${box.w} / ${box.h}` } : undefined;
   const pos = box?.crop === "top" ? "object-top" : "object-center";
   if (fate === "none") return null;
@@ -85,16 +88,24 @@ function One({ url, p, name }: { url: string; p: Picture; name: string }) {
   return (
     <figure className="grid max-w-full gap-1">
       <Zoom full={url} name={name}>
-        <button type="button" aria-label={`${name} · ${t("msg.openImage")}`} className={cn("g-press block max-w-full overflow-hidden rounded-lg shadow-[0_0_0_0.5px_var(--edge)]", !sized && fate === "coming" && "h-24 w-40")}>
+        <button type="button" aria-label={`${name} · ${t("msg.openImage")}`} style={sized} className={cn("g-press block max-w-full overflow-hidden rounded-lg shadow-[0_0_0_0.5px_var(--edge)]", !sized && fate === "coming" && "h-24 w-40")}>
           <img
             key={`${asked}.${tries}`}
             src={asked || tries ? `${url}&try=${asked}.${tries}` : url}
             alt={name}
+            width={box?.w}
+            height={box?.h}
             loading="lazy"
-            style={sized}
-            onLoad={() => setFate("here")}
+            onLoad={(e) => {
+              const el = e.currentTarget;
+              if ((!p.w || !p.h) && el.naturalWidth && el.naturalHeight) {
+                rememberPicDims(url, el.naturalWidth, el.naturalHeight);
+                setMeasured((prev) => (prev && prev.w === el.naturalWidth && prev.h === el.naturalHeight ? prev : { w: el.naturalWidth, h: el.naturalHeight }));
+              }
+              setFate("here");
+            }}
             onError={lost}
-            className={cn("block max-w-full object-cover transition-opacity duration-(--dur-2) ease-(--ease-out)", pos, sized ? "h-auto" : "h-auto max-h-75 w-auto sm:max-w-105", fate === "here" ? (p.unsent ? "opacity-50" : "opacity-100") : "opacity-0")}
+            className={cn("block max-w-full object-cover transition-opacity duration-(--dur-2) ease-(--ease-out)", pos, sized ? "size-full" : "h-auto max-h-75 w-auto sm:max-w-105", fate === "here" ? (p.unsent ? "opacity-50" : "opacity-100") : "opacity-0")}
           />
         </button>
       </Zoom>

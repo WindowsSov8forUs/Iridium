@@ -147,110 +147,65 @@ export function fadeIn(el: HTMLElement, from: number) {
 /** Whether a send begun at from (pushIn's time) is still coming in. */
 export const pushing = (from: number) => ((document.timeline.currentTime as number | null) ?? performance.now()) - from < motion.move();
 
-/** How long a move to a chat waits for what it needs to be drawn whole, if that has not come yet:
- *  its first screen, in one not held whole, and its state (the composer and its keys). Its page is
- *  drawn whole as it turns, not empty and filled after. */
-// Less than the time between two presses as fast as a hand makes them (kumo, 2026-11-23: rows
-// pressed about 150 ms apart, each to be seen).
-const WAIT_FOR_PAGE = 100;
-/** Moves made this soon after the one before draw at once, whatever they have: each press is
- *  seen as it is made, filled in as its page comes, not waited for and then passed over. */
-const RAPID = 400;
+/** How long a move to an uncached chat waits for its first screen before drawing anyway. */
+const WAIT_FOR_PAGE = 60;
 
-/** Whether the engine is WebKit (Safari, macOS WKWebView, iOS): AppleWebKit without Blink.
- *  On macOS WebKit, document.startViewTransition leaks tens of megabytes of unmapped graphics
- *  memory per call that are never reclaimed; chat switches animate the incoming log pane directly. */
-export const isWebKit = (ua = typeof navigator !== "undefined" ? navigator.userAgent : "") =>
-  /AppleWebKit/i.test(ua) && !/Chrome|Chromium|Edg|OPR|Android/i.test(ua);
-
-/** Moves to a chat. Chat to chat, or from nothing open, on a computer: the main pane swaps quickly
- *  (motion.css "turn"), the old one fading out as the next fades in with a short drift, up as you go
- *  down the sidebar, down as you go up. order: the sessions as the sidebar lists them; on: whether
- *  to turn at all (not on a phone, whose pages push). Without a turn (a phone, a browser without
- *  view transitions) the chat is still drawn once it is whole, or the wait is over. Anything else
- *  is drawn at once. */
+/** Moves to a chat. Chat to chat, or from nothing open, on a computer: swaps synchronously into
+ *  the persistent top-bar shell and glides only the incoming viewport-capped [role="log"] with
+ *  WAAPI (no document.startViewTransition), keeping live backdrop-filter glass continuous across
+ *  every frame, avoiding full-page style recalculations and WebKit GPU memory leaks, and giving
+ *  identical non-blocking speed on both single and rapid back-and-forth switches. */
 export function pageTurn(order: () => string[], on: () => boolean): Turn {
   let seq = 0;
-  let turning: unknown = null;
-  // When the move before was made (kumo, 2026-11-23: rows pressed fast one after another, each
-  // less than the wait apart, drew none but the last).
-  let lastAt = -Infinity;
-  // While a turn runs the browser gives every press to the page's root (::view-transition's
-  // pointer-events notwithstanding): one made then, on a row of the sidebar, did nothing (measured,
-  // kumo 2026-11-23). It ends the turn and goes to what is under it.
-  if (typeof document !== "undefined")
-    document.addEventListener(
-      "click",
-      (e) => {
-        const vt = turning as { skipTransition?: () => void; finished?: Promise<void> } | null;
-        if (!vt || e.target !== document.documentElement || !e.isTrusted) return;
-        e.stopImmediatePropagation();
-        e.preventDefault();
-        const { clientX: x, clientY: y } = e;
-        vt.skipTransition?.();
-        void (vt.finished ?? Promise.resolve()).catch(() => {}).finally(() => {
-          const el = document.elementFromPoint(x, y);
-          if (el && el !== document.documentElement) (el as HTMLElement).click();
-        });
-      },
-      true,
-    );
+  let turning: Animation | null = null;
   return (from, to, draw) => {
-    const doc = document as Document & { startViewTransition?: (f: () => Promise<void> | void) => { finished: Promise<void> } };
-    const root = document.documentElement;
     const mine = ++seq;
-    const now = performance.now();
-    const rapid = now - lastAt < RAPID;
-    lastAt = now;
     // Out of the settings: the chat under them is drawn already.
     if (to.name !== "chat" || (from.name !== "chat" && from.name !== "home") || (from.name === "chat" && from.id === to.id) || document.hidden) return draw();
     const still = !!document.querySelector("[data-still]");
-    const webkit = isWebKit();
-    const turns = on() && !still && (webkit || !!doc.startViewTransition);
+    const turns = on() && !still;
     const ids = order();
     const a = from.name === "chat" ? ids.indexOf(from.id) : -1;
     const b = ids.indexOf(to.id);
     const dir = a < 0 || b < 0 || b > a ? "next" : "prev";
     const chat = peekChat(to.id);
-    // One held whole, with its state: drawn now, as it was; what came since is asked for meanwhile
-    // and comes in as anything new does (kumo, 2026-11-23: the swap waited a round trip for it each
-    // time, nothing new or not). Only one not held, or held in part, is waited for.
-    const whole = !!chat && isWhole(to.id);
+    // One whose log is already held draws immediately on the click while anything new is fetched
+    // in the background; only an uncached chat waits briefly for its first screen.
+    const whole = isWhole(to.id);
     if (!chat) ahead(to.id, true);
     else since(chat, true);
     const coming = whole ? undefined : peekChat(to.id)?.coming;
-    // Its state: waited for if none is held; one held from before is drawn, and freshened.
     const held = !!getCarried(`session:${to.id}`);
-    const state = stateAhead(to.id, held);
-    const wait = held ? [coming] : [coming, state];
+    const state = stateAhead(to.id, held || whole);
+    const wait = whole ? [] : held ? [coming] : [coming, state];
     const start = () => {
       if (mine !== seq) return; // a later move draws instead
-      // What still moves in the chat being left is put where it goes: the swap's picture of it is
-      // as it rests, not caught halfway.
-      for (const a of document.querySelector('[role="log"]')?.getAnimations({ subtree: true }) ?? []) if (a.effect?.getTiming().iterations !== Infinity) a.finish();
-      // Pressed fast: drawn in the next frame, no turn. A turn's change is drawn a frame later,
-      // and a press in that frame skipped it: the chat it was to draw was never seen.
-      if (rapid && turning) (turning as { skipTransition?: () => void }).skipTransition?.();
-      if (!turns || rapid) return draw();
-      if (webkit) {
-        flushSync(draw);
-        const log = document.querySelector<HTMLElement>('.g-turn [role="log"]');
-        const dist = parseFloat(token("--turn-in", "8px")) || 0;
-        const dy = dir === "next" ? dist : -dist;
-        log?.animate?.(
-          reduced() || !dy ? [{ opacity: 0 }, { opacity: 1 }] : [{ opacity: 0, transform: `translateY(${dy}px)` }, { opacity: 1, transform: "none" }],
-          { duration: ms(token("--turn-dur", "120ms")), easing: motion.ease("out") },
-        );
-        return;
-      }
-      root.dataset.turn = dir;
-      const vt = doc.startViewTransition!(() => flushSync(draw));
-      turning = vt;
-      // By the turn itself, not by whether anything moved since: the settings opened in the
-      // middle of one left the mark on, the bar and the composer drawn as for a turn.
-      void vt.finished.finally(() => turning === vt && (delete root.dataset.turn, (turning = null))).catch(() => {});
+      turning?.cancel();
+      turning = null;
+      // What still moves in the chat being left is put where it goes.
+      for (const a of document.querySelector('[role="log"]')?.getAnimations({ subtree: true }) ?? [])
+        if (a.effect?.getTiming().iterations !== Infinity) a.finish();
+      if (!turns || reduced()) return draw();
+      flushSync(draw);
+      const log = document.querySelector<HTMLElement>('.g-turn [role="log"]');
+      if (!log?.animate) return;
+      const dist = parseFloat(token("--turn-in", "5px")) || 0;
+      const dy = dir === "next" ? dist : -dist;
+      const dur = ms(token("--turn-dur", "110ms"));
+      // Start at partial opacity (never 0) so content stays behind the live frosted top bar and
+      // composer from frame 0 — zero blank flash and zero backdrop-filter drop.
+      const anim = log.animate(
+        dy ? [{ opacity: 0.6, transform: `translateY(${dy}px)` }, { opacity: 1, transform: "none" }] : [{ opacity: 0.6 }, { opacity: 1 }],
+        { duration: dur, easing: motion.ease("spring") },
+      );
+      turning = anim;
+      void anim.finished
+        .finally(() => {
+          if (turning === anim) turning = null;
+        })
+        .catch(() => {});
     };
-    if (still || rapid || !wait.some(Boolean)) return start();
+    if (still || !wait.some(Boolean)) return start();
     void Promise.race([Promise.all(wait), new Promise((r) => setTimeout(r, WAIT_FOR_PAGE))]).then(start);
   };
 }

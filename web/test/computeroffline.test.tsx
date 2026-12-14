@@ -36,8 +36,8 @@ const list = (id: string, offline: boolean) => [S("a", "/w/proj", 1), S("r", "/U
 beforeEach(() => {
   vi.spyOn(globalThis, "fetch").mockImplementation(async () => new Response("{}", { status: 404 }));
   vi.spyOn(api, "favorites").mockResolvedValue({ channels: [] });
-  vi.spyOn(api, "me").mockResolvedValue({ id: "me", app: "home", login: "me", local: true } as never);
-  queryClient.setQueryData(["me"], { id: "me", app: "home", login: "me", local: true });
+  vi.spyOn(api, "me").mockResolvedValue({ id: "me", app: "home", login: "me", local: true, admin: true, bash: true } as never);
+  queryClient.setQueryData(["me"], { id: "me", app: "home", login: "me", local: true, admin: true, bash: true });
   vi.spyOn(api, "workspaces").mockResolvedValue([]);
   vi.spyOn(api, "settings").mockResolvedValue({} as never);
 });

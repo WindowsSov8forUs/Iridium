@@ -2,6 +2,7 @@
 // said fold into one line; the calls still running at the end show on their own. Pure, for tests.
 import type { Block } from "../api/types.gen";
 import { t } from "../i18n";
+import { joinPlace, placePath } from "../places";
 import { cmdOfCall, cpOfCall, isShell, opensSession, renameOnly, type Cmd, type CpSide } from "./cmd";
 
 export type Tool = Block & { kind: "tool" };
@@ -121,7 +122,10 @@ export function inputOf(input = ""): Record<string, unknown> {
   }
 }
 
-const rel = (p: string, cwd?: string) => (cwd && p.startsWith(cwd + "/") ? p.slice(cwd.length + 1) : p);
+const rel = (p: string, cwd?: string) => {
+  const bare = placePath(p);
+  return cwd && bare.startsWith(cwd + "/") ? bare.slice(cwd.length + 1) : bare;
+};
 
 /** Lines added and taken. */
 export type Diff = { added: number; taken: number };
@@ -247,8 +251,8 @@ export function argOf(t: { name?: string; input?: string }, cwd?: string): { arg
   return { arg: first ? first.replace(/\s+/g, " ").slice(0, 200) : "", code: true };
 }
 
-/** One side of an ir cp as written: "machine:path" at another machine. */
-export const sideText = (x: CpSide) => (x.at ? `${x.at}:${x.path}` : x.path);
+/** One side of an ir cp as written: "/@ir/machine@node/path" at another machine. */
+export const sideText = (x: CpSide) => (x.at ? joinPlace(x.at, x.path) : x.path);
 
 /** A run of calls by one name in a fold: how many, how many failed, the lines its edits changed
  *  (failed ones changed nothing). Thinking's name is "". */

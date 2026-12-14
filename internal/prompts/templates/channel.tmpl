@@ -17,7 +17,7 @@
 <more count="{{.}}"/>
 {{- end}}
 {{define "message" -}}
-<message{{if .Seq}} id="{{.Seq}}"{{end}}><author name="{{attr .Author}}"{{if .Platform}} platform="{{attr .Platform}}"{{end}}/>{{if .Quote}}<quote id="{{.Quote}}"/>{{end}}{{.Body}}</message>
+<message{{if .Seq}} id="{{.Seq}}"{{end}}><author name="{{attr .Author}}"{{if .Platform}} platform="{{attr .Platform}}"{{end}}{{if .AuthorID}} id="{{attr .AuthorID}}"{{end}}/>{{if .Quote}}<quote id="{{.Quote}}"/>{{end}}{{.Body}}</message>
 {{- end}}
 {{- /* An event among the messages (docs/inputs.md "事件"): join, leave, rename; By: who did it. */ -}}
 {{define "event" -}}

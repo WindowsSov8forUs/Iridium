@@ -2,6 +2,9 @@ package server
 
 import (
 	"encoding/json"
+	"slices"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -159,7 +162,7 @@ func TestWorkAt(t *testing.T) {
 	}
 }
 
-func TestParseWorkTagAndBriefBlock(t *testing.T) {
+func TestParseWorkTag(t *testing.T) {
 	from, to, steps, ok := parseWorkTag(`hello<iridium:work steps="4" from="12" to="25" ms="900"/>`)
 	if !ok || from != 12 || to != 25 || steps != 4 {
 		t.Fatalf("parseWorkTag: got (%d, %d, %d, %v)", from, to, steps, ok)
@@ -167,36 +170,62 @@ func TestParseWorkTagAndBriefBlock(t *testing.T) {
 	if _, _, _, ok := parseWorkTag(`<iridium:work steps="0" running="true" from="10"/>`); ok {
 		t.Fatal("parseWorkTag should skip 0-step work")
 	}
+}
 
-	// Thinking text stripped to placeholder; empty thinking dropped.
-	if _, ok := briefBlock(api.Block{At: "1.0", Kind: api.BlockKindThinking, Text: "   "}); ok {
-		t.Fatal("empty thinking should be dropped")
+// The log is processed newest first. Spans may overlap and a result can be on the
+// next page. Read the union once, then respect each message's own bounds.
+func TestFirstWorkRanges(t *testing.T) {
+	log := &firstPage{Data: []json.RawMessage{
+		json.RawMessage(`{"user":{"id":"home/agent:a"},"content":"<iridium:work steps=\"1\" from=\"0\" to=\"30\"/>"}`),
+		json.RawMessage(`{"user":{"id":"home/agent:a"},"content":"<iridium:work steps=\"2\" from=\"10\" to=\"50\"/>"}`),
+	}}
+	var reads []string
+	ask := func(_, path string, body any) (json.RawMessage, int) {
+		b, _ := json.Marshal(body)
+		var q struct {
+			Next string
+			Data struct{ Brief bool } `json:"_data"`
+		}
+		if path != "/v1/internal/block.list" || json.Unmarshal(b, &q) != nil || !q.Data.Brief {
+			return nil, 400
+		}
+		reads = append(reads, q.Next)
+		if q.Next == "0" {
+			return json.RawMessage(`{"_data":{"brief":true,"start":0,"end":20,"blocks":[{"kind":"thinking","at":"0.0","text":"…"},{"kind":"tool","at":"10.0","id":"edit"}]}}`), 200
+		}
+		return json.RawMessage(`{"_data":{"brief":true,"start":20,"end":60,"blocks":[{"kind":"result","at":"20.0","id":"edit","error":true,"images":[{"mime":"image/png"}]},{"kind":"tool","at":"30.0","id":"test"},{"kind":"tool","at":"50.0","id":"later"}]}}`), 200
 	}
-	tb, ok := briefBlock(api.Block{At: "2.0", Kind: api.BlockKindThinking, Text: "very long chain of thought..."})
-	if !ok || tb.Text != "…" {
-		t.Fatalf("brief thinking: %+v %v", tb, ok)
+	work := firstWorks("home", ask, log, "", 0)
+	if !slices.Equal(reads, []string{"0", "20"}) || len(work) != 2 {
+		t.Fatalf("ranges %v: %+v", reads, work)
 	}
+	newer, older := work[0].Blocks, work[1].Blocks
+	if len(newer) != 2 || newer[0].ID != "edit" || newer[0].Result == nil || !newer[0].Result.Error || len(newer[0].Result.Images) != 1 || newer[1].ID != "test" ||
+		len(older) != 2 || older[0].Text != "…" || older[1].ID != "edit" {
+		t.Fatalf("newer: %+v; older: %+v", newer, older)
+	}
+}
 
-	// Edit tool strips file bodies, precomputes _diff, and strips result text/images.
-	eb, ok := briefBlock(api.Block{
-		At:    "3.0",
-		Kind:  api.BlockKindTool,
-		ID:    "t1",
-		Name:  "Edit",
-		Input: `{"file_path":"/a/b.go","old_string":"line1\nline2","new_string":"line1\nline2b\nline3"}`,
-		Result: &api.Result{
-			At:     "4.0",
-			Time:   200,
-			Text:   "huge output text that should not be shipped in /first",
-			Error:  false,
-			Images: []api.Image{{Mime: "image/png"}},
-		},
-	})
-	if !ok {
-		t.Fatal("brief edit failed")
+func TestBriefWork(t *testing.T) {
+	want := api.Image{Mime: "image/png", W: 20, H: 10, Unsent: true}
+	raw := want
+	raw.Data, raw.Handle, raw.Later = "private pixels", "private handle", true
+	blocks := []api.Block{
+		{At: "1.0", Kind: api.BlockKindThinking, Text: "   "},
+		{At: "2.0", Kind: api.BlockKindThinking, Text: "private thought"},
+		{At: "3.0", Kind: api.BlockKindTool, ID: "t1", Name: "Edit",
+			Input:  `{"file_path":"/a/b.go","old_string":"line1\nline2","new_string":"line1\nline2b\nline3"}`,
+			Result: &api.Result{At: "4.0", Time: 200, Text: "private output", Images: []api.Image{raw}}},
 	}
-	if eb.Result == nil || eb.Result.Text != "" || len(eb.Result.Images) != 0 || eb.Result.Time != 200 {
-		t.Fatalf("brief result not stripped: %+v", eb.Result)
+	blocks = append(blocks, api.Block{At: "4.1", Kind: api.BlockKindSystem, Event: api.SystemEventCompact, Compact: &api.Compaction{Before: 50, After: 12}, Text: "private context"})
+	p := satori.BriefPage(api.MessagePage{Blocks: blocks}, strings.TrimSpace)
+	work := briefSpan(p.Blocks, "", new(int64(0)), 5, 0)
+	if len(work) != 3 || work[0].Text != "private thought" || work[2].Compact == nil || work[2].Compact.After != 12 || work[2].Text != "" {
+		t.Fatalf("brief thinking: %+v", work)
+	}
+	eb := work[1]
+	if eb.Result == nil || eb.Result.Text != "" || !slices.Equal(eb.Result.Images, []api.Image{want}) || eb.Result.Time != 200 {
+		t.Fatalf("brief result: %+v", eb.Result)
 	}
 	var in map[string]any
 	if err := json.Unmarshal([]byte(eb.Input), &in); err != nil {
@@ -208,5 +237,73 @@ func TestParseWorkTagAndBriefBlock(t *testing.T) {
 	diff, _ := in["_diff"].(map[string]any)
 	if diff["added"] != float64(2) || diff["taken"] != float64(1) {
 		t.Fatalf("brief edit _diff: got %v, want +2 -1", diff)
+	}
+}
+
+// A message carrying both <iridium:work> and pre-reply _data.from..to collects both spans,
+// including an empty completed span so the client does not re-fetch it on mount.
+func TestFirstWorksDualSpan(t *testing.T) {
+	log := &firstPage{Data: []json.RawMessage{
+		json.RawMessage(`{"user":{"id":"home/agent:a"},"content":"<iridium:work steps=\"1\" from=\"10\" to=\"20\"/>","_data":{"from":0,"to":10}}`),
+	}}
+	ask := func(_, path string, body any) (json.RawMessage, int) {
+		if path != "/v1/internal/block.list" {
+			return nil, 400
+		}
+		return json.RawMessage(`{"_data":{"brief":true,"start":0,"end":25,"blocks":[{"kind":"tool","at":"12.0","id":"t1","name":"Read"}]}}`), 200
+	}
+	work := firstWorks("home", ask, log, "", 0)
+	if len(work) != 2 {
+		t.Fatalf("dual span count = %d, want 2: %+v", len(work), work)
+	}
+	if work[0].From == nil || *work[0].From != 10 || work[0].To != 20 || len(work[0].Blocks) != 1 {
+		t.Fatalf("work tag span = %+v, want [10,20) with 1 block", work[0])
+	}
+	if work[1].From == nil || *work[1].From != 0 || work[1].To != 10 || work[1].Blocks == nil || len(work[1].Blocks) != 0 {
+		t.Fatalf("pre-reply span = %+v, want [0,10) with empty non-nil blocks", work[1])
+	}
+}
+
+// A linked-node agent in a local channel (<other>/agent:<sid>) keeps its "<node>/" prefix for
+// both the internal/block.list route and the returned firstWork.Session key, matching the client.
+func TestFirstWorksLinkedAgentNodePrefix(t *testing.T) {
+	log := &firstPage{Data: []json.RawMessage{
+		json.RawMessage(`{"user":{"id":"home/agent:a"},"content":"<iridium:work steps=\"1\" from=\"0\" to=\"5\"/>"}`),
+		json.RawMessage(`{"user":{"id":"other/agent:b"},"content":"<iridium:work steps=\"1\" from=\"10\" to=\"20\"/>"}`),
+	}}
+	var (
+		mu    sync.Mutex
+		asked []string
+	)
+	ask := func(_, path string, body any) (json.RawMessage, int) {
+		if path != "/v1/internal/block.list" {
+			return nil, 400
+		}
+		b, _ := json.Marshal(body)
+		var q struct {
+			ChannelID string `json:"channel_id"`
+		}
+		_ = json.Unmarshal(b, &q)
+		mu.Lock()
+		asked = append(asked, q.ChannelID)
+		mu.Unlock()
+		switch q.ChannelID {
+		case "a":
+			return json.RawMessage(`{"_data":{"brief":true,"start":0,"end":10,"blocks":[{"kind":"tool","at":"1.0","id":"t1","name":"Read"}]}}`), 200
+		case "other/b":
+			return json.RawMessage(`{"_data":{"brief":true,"start":10,"end":25,"blocks":[{"kind":"tool","at":"12.0","id":"t2","name":"Bash"}]}}`), 200
+		default:
+			return nil, 404
+		}
+	}
+	work := firstWorks("home", ask, log, "", 0)
+	if len(work) != 2 {
+		t.Fatalf("linked agent work count = %d, want 2 (asked=%v): %+v", len(work), asked, work)
+	}
+	if work[0].Session != "other/b" || len(work[0].Blocks) != 1 {
+		t.Fatalf("linked agent work = %+v, want session other/b with 1 block", work[0])
+	}
+	if work[1].Session != "a" || len(work[1].Blocks) != 1 {
+		t.Fatalf("local agent work = %+v, want session a with 1 block", work[1])
 	}
 }

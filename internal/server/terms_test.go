@@ -120,14 +120,14 @@ func TestTerminalAtTheHost(t *testing.T) {
 	l := start(t)
 	var sc api.TermScreen
 	sc = api.TermScreen{}
-	l.want(200, "agent-in:one", "POST", "/v1/internal/terms/run", api.TermRun{Computer: atRef(""), Cwd: l.work, Line: `pwd; printf 'name? '; read n; echo "hi $n"; exit 5`}, &sc)
+	l.want(200, "agent-in:one", "POST", "/v1/internal/terms/run", api.TermRun{Computer: atRef(""), Cwd: l.work, Pin: true, Line: `pwd; printf 'name? '; read n; echo "hi $n"; exit 5`}, &sc)
 	if !sc.Running || !term.IsID(sc.Term) || sc.Text != l.work+"\nname?" {
 		t.Fatalf("left at its prompt: %+v", sc)
 	}
 	id := sc.Term
 	var ts []api.Term
 	l.want(200, "socket", "GET", "/v1/internal/terms", nil, &ts)
-	if len(ts) != 1 || ts[0].ID != id || ts[0].Computer != "" || ts[0].Session != "one" || ts[0].Ended != 0 {
+	if len(ts) != 1 || ts[0].ID != id || ts[0].Computer != "" || ts[0].Session != "one" || !ts[0].Pinned || ts[0].Ended != 0 {
 		t.Fatalf("listed %+v", ts)
 	}
 	// Another agent has not read it: nothing is typed, and it is shown the screen.
@@ -180,6 +180,14 @@ func TestTerminalAtTheHost(t *testing.T) {
 	if _, code := dialTerm(t, "http://ir", id, &websocket.DialOptions{HTTPClient: l.sock, HTTPHeader: http.Header{HeaderSession: {"one"}}}); code != 403 {
 		t.Fatalf("an agent on the page's socket: %d", code)
 	}
+	// The step can still show the final screen until the person closes that tab.
+	var ended api.Term
+	l.want(200, "web", "GET", "/v1/internal/terms/"+id, nil, &ended)
+	if ended.Pinned || ended.Ended == 0 {
+		t.Fatalf("ended command: %+v", ended)
+	}
+	l.want(200, "web", "POST", "/v1/internal/terms/"+id+"/pin", api.TermPin{Pin: false}, nil)
+	l.want(422, "agent-in:one", "GET", "/v1/internal/terms/"+id+"/screen?now", nil, nil)
 }
 
 // Terminals at a person's computer: opened there by its executor; its owner's alone; where none
@@ -191,9 +199,9 @@ func TestTerminalAtAComputer(t *testing.T) {
 	l := serveLive(t, s, cfg, work, func(s *Server, _ config.Config, _ string) { s.Remote = hub; s.WatchMachines() })
 	l.want(200, "socket", "PUT", "/v1/internal/public", api.SetPublic{Origin: "https://ir.example.com"}, nil)
 	var inv api.Invite
-	l.want(200, "socket", "POST", "/v1/internal/invites", api.NewInvite{Name: "kumo"}, &inv)
+	l.want(200, "socket", "POST", "/v1/internal/invites", api.NewInvite{Name: "kumo", Bash: true}, &inv)
 	kumo := enter(l, inv.URL)
-	l.want(200, "socket", "POST", "/v1/internal/invites", api.NewInvite{Name: "otae"}, &inv)
+	l.want(200, "socket", "POST", "/v1/internal/invites", api.NewInvite{Name: "otae", Bash: true}, &inv)
 	otae := enter(l, inv.URL)
 	var last *executor.Executor
 	join := func(name string, o executor.Options) string {
@@ -220,10 +228,17 @@ func TestTerminalAtAComputer(t *testing.T) {
 		}
 	}
 	pc := join("pc", executor.Options{Shell: true})
-	pcExe := last
 	join("old", executor.Options{Shell: true, NoTerm: true})
 	join("closed", executor.Options{})
-	l.want(200, "socket", "PUT", "/v1/internal/apps/pc/owner", api.SetOwner{Login: "kumo"}, nil)
+	var kumoMe api.Me
+	if st := kumo.do("GET", "/v1/internal/me", nil, &kumoMe); st != 200 {
+		t.Fatalf("kumo me: %d", st)
+	}
+	if _, err := l.s.gate().SetOwner(pc, kumoMe.Login); err != nil {
+		t.Fatal(err)
+	}
+	// Personal computers are locked to their single owner: owner transfer via API is rejected.
+	l.want(400, "socket", "PUT", "/v1/internal/apps/pc/owner", api.SetOwner{Login: "kumo"}, nil)
 
 	var sc api.TermScreen
 	sc = api.TermScreen{}
@@ -258,56 +273,47 @@ func TestTerminalAtAComputer(t *testing.T) {
 	}
 	p, _ := dialTerm(t, l.base, id, own)
 	p.until("go on? ")
-	// Shared with another login, its page draws it too; unshared, that socket ends at once, its
-	// owner's goes on.
+	// Personal computers cannot be shared with another login; non-owners cannot attach or open shells.
 	var friend api.Me
 	if code := otae.do("GET", "/v1/internal/me", nil, &friend); code != 200 {
 		t.Fatalf("otae: %d", code)
 	}
-	users := "/v1/internal/apps/" + pc + "/users"
-	if code := kumo.do("PUT", users, api.SetComputerUsers{Users: []string{friend.Login}}, nil); code != 200 {
-		t.Fatalf("share: %d", code)
+	users := grantPath(pc, friend.ID)
+	if code := kumo.do("PUT", users, api.MachineGrant{Bash: true}, nil); code != 400 {
+		t.Fatalf("share: %d, want 400", code)
 	}
 	theirs := *own
 	theirs.HTTPHeader = http.Header{"Origin": own.HTTPHeader["Origin"], "Cookie": {webapp.CookieName + "=" + otae.cookie}}
-	shared, code := dialTerm(t, l.base, id, &theirs)
-	if code != 101 {
-		t.Fatalf("shared, its socket: %d", code)
+	if _, code := dialTerm(t, l.base, id, &theirs); code != 403 && code != 422 {
+		t.Fatalf("non-owner socket: %d, want 403/422", code)
 	}
-	shared.until("go on? ")
-	if code := kumo.do("PUT", users, api.SetComputerUsers{Users: []string{}}, nil); code != 200 {
-		t.Fatalf("unshare: %d", code)
-	}
-	end := time.After(5 * time.Second)
-	for open := true; open; {
-		select {
-		case _, open = <-shared.out:
-		case <-end:
-			t.Fatal("unshared, its socket is open still")
-		}
+	var shell api.Term
+	if code := otae.do("POST", "/v1/internal/terms", api.NewTerm{Computer: atRef("pc")}, &shell); code != 403 {
+		t.Fatalf("non-owner shell: %d, want 403", code)
 	}
 	p.typeIn("y\r")
 	if x := p.told("exit"); x["exit"] != float64(3) {
 		t.Fatalf("the page was told %+v", x)
 	}
 	// The connection made again: the terminal runs on there, and is heard from where it left. An
-	// agent here runs at pc in a turn of pc's owner: pc is this machine's own login's again.
-	l.mine(pc)
+	// agent here runs at pc2 in a turn of pc2's owner (this machine's own login).
+	pc2 := join("pc2", executor.Options{Shell: true})
+	pcExe := last
 	sc = api.TermScreen{}
-	l.want(200, "agent-in:one", "POST", "/v1/internal/terms/run", api.TermRun{Computer: atRef("pc"), Line: `printf '1? '; read a; printf '2? '; read b; echo "end $a$b"`}, &sc)
+	l.want(200, "agent-in:one", "POST", "/v1/internal/terms/run", api.TermRun{Computer: atRef("pc2"), Line: `printf '1? '; read a; printf '2? '; read b; echo "end $a$b"`}, &sc)
 	if !sc.Running || sc.Text != "1?" {
-		t.Fatalf("at pc: %+v", sc)
+		t.Fatalf("at pc2: %+v", sc)
 	}
 	id = sc.Term
-	was, _ := hub.Machine(pc).Conn()
+	was, _ := hub.Machine(pc2).Conn()
 	pcExe.Drop()
 	<-was.Done()
 	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
-		if c, err := hub.Machine(pc).Conn(); err == nil && c != was {
+		if c, err := hub.Machine(pc2).Conn(); err == nil && c != was {
 			break
 		}
 		if time.Now().After(deadline) {
-			t.Fatal("pc did not come back")
+			t.Fatal("pc2 did not come back")
 		}
 	}
 	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(50 * time.Millisecond) {
@@ -322,10 +328,10 @@ func TestTerminalAtAComputer(t *testing.T) {
 	}
 	// This Iridium started again: what runs there is taken up as it was, by whom it was opened.
 	l.s.terms = term.NewRegistry()
-	l.s.termsSync(pc)
+	l.s.termsSync(pc2)
 	var tm api.Term
 	l.want(200, "socket", "GET", "/v1/internal/terms/"+id, nil, &tm)
-	if tm.Session != "one" || tm.Computer != pc || !strings.Contains(tm.Line, "read b") || tm.Ended != 0 {
+	if tm.Session != "one" || tm.Computer != pc2 || !strings.Contains(tm.Line, "read b") || tm.Ended != 0 {
 		t.Fatalf("taken up: %+v", tm)
 	}
 	sc = api.TermScreen{}
@@ -338,10 +344,52 @@ func TestTerminalAtAComputer(t *testing.T) {
 	if sc.Running || !strings.HasSuffix(sc.Text, "end xy") {
 		t.Fatalf("taken up and typed to: %+v", sc)
 	}
+	// A final screen belongs to both sides until it is dismissed. Check
+	// the executor independently of the host's registry, including after adoption.
+	checkScreen := func(id string, want bool) {
+		t.Helper()
+		list, err := hub.Machine(pc2).TermList(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if (l.s.terms.Get(id) != nil) != want {
+			t.Fatalf("host screen %s: want retained=%v", id, want)
+		}
+		for _, st := range list {
+			if st.Term != id {
+				continue
+			}
+			if !want || st.Exit == nil || st.End <= st.Base {
+				t.Fatalf("unexpected executor terminal %s, want retained=%v", id, want)
+			}
+			return
+		}
+		if want {
+			t.Fatalf("missing final screen at the executor: %s", id)
+		}
+	}
+	checkScreen(id, true)
+	l.want(200, "socket", "POST", "/v1/internal/terms/"+id+"/pin", api.TermPin{Pin: false}, nil)
+	checkScreen(id, false)
+
+	sc = api.TermScreen{}
+	l.want(200, "agent-in:one", "POST", "/v1/internal/terms/run", api.TermRun{Computer: atRef("pc2"), Line: "echo finished"}, &sc)
+	if sc.Running {
+		t.Fatalf("missing ended command: %+v", sc)
+	}
+	id = sc.Term
+	checkScreen(id, true)
+	sc = api.TermScreen{}
+	l.want(200, "agent-in:one", "DELETE", "/v1/internal/terms/"+id, nil, &sc)
+	if sc.Running || sc.Term != id || !strings.Contains(sc.Text, "finished") {
+		t.Fatalf("stopping an ended command: %+v", sc)
+	}
+	checkScreen(id, false)
+
 	// One known here that is not there any more (that Iridium started again) has ended.
-	lost := l.s.terms.Add(term.Info{ID: "t-ffff", Computer: pc}, 80, 24)
-	lost.Start(newFarTerm(l.s, hub.Machine(pc), lost, -1))
-	l.s.termsSync(pc)
+	lost := l.s.terms.Add(term.Info{ID: "t-ffff", Computer: pc2}, 80, 24)
+	lost.Start(newFarTerm(l.s, hub.Machine(pc2), lost, -1))
+	l.s.termsSync(pc2)
 	if ended, x, _ := lost.Ended(); !ended || x.Error == "" {
 		t.Fatalf("one not there any more: ended %v %+v", ended, x)
 	}
@@ -401,7 +449,7 @@ func TestPlaceForms(t *testing.T) {
 	if sc.Running || sc.Exit == nil || *sc.Exit != 0 {
 		t.Fatalf("ir sh host@%s: %+v", own, sc)
 	}
-	l.want(200, "socket", "GET", "/v1/internal/files?path="+url.QueryEscape("host@"+own+":"+l.work), nil, nil)
+	l.want(200, "socket", "GET", "/v1/internal/files?path="+url.QueryEscape(atHost(l.work)), nil, nil)
 	refused := func(method, path string, body any, says string) {
 		t.Helper()
 		var e api.Error
@@ -411,14 +459,14 @@ func TestPlaceForms(t *testing.T) {
 	}
 	// Each written in full (kumo #4457, #4483): one not whole says the whole one.
 	for computer, says := range map[string]string{
-		"host":           "as host@" + own + ":<path>",
-		"主机":             "as host@" + own + ":<path>",
-		"@":              "as host@" + own + ":<path>",
-		own:              "as host@" + own + ":<path>",
-		"主机@" + own:      "as host@" + own + ":<path>",
-		"otae":           "as host@otae:<path>",
-		"@otae":          "as host@otae:<path>",
-		"pc":             "as pc@" + own + ":<path>",
+		"host":           "as /@ir/host@" + own + "/<path>",
+		"主机":             "as /@ir/host@" + own + "/<path>",
+		"@":              "as /@ir/host@" + own + "/<path>",
+		own:              "as /@ir/host@" + own + "/<path>",
+		"主机@" + own:      "as /@ir/host@" + own + "/<path>",
+		"otae":           "as /@ir/host@otae/<path>",
+		"@otae":          "as /@ir/host@otae/<path>",
+		"pc":             "as /@ir/pc@" + own + "/<path>",
 		"pc@host":        "no such node: host",
 		"pc@otae":        "its owner's turns at otae only",
 		"host@otae":      "no such node",
@@ -426,14 +474,14 @@ func TestPlaceForms(t *testing.T) {
 	} {
 		refused("POST", "/v1/internal/terms/run", api.TermRun{Computer: computer, Line: "true"}, says)
 	}
-	refused("POST", "/v1/internal/terms/run", api.TermRun{Cwd: l.work, Line: "true"}, "as host@"+own+":<path>")
+	refused("POST", "/v1/internal/terms/run", api.TermRun{Cwd: l.work, Line: "true"}, "as /@ir/host@"+own+"/<path>")
 	for p, says := range map[string]string{
-		l.work:      "as host@" + own + ":<path>",
-		"~/x":       "as host@" + own + ":<path>",
-		"host:/x":   "as host@" + own + ":<path>",
-		"@:/x":      "as host@" + own + ":<path>",
-		"otae:/srv": "as host@otae:<path>",
-		"主机:/x":     "as host@" + own + ":<path>",
+		l.work:          "as /@ir/host@" + own + "/<path>",
+		"~/x":           "as /@ir/host@" + own + "/<path>",
+		"/@ir/host/x":   "as /@ir/host@" + own + "/<path>",
+		"/@ir/@/x":      "as /@ir/host@" + own + "/<path>",
+		"/@ir/otae/srv": "as /@ir/host@otae/<path>",
+		"/@ir/主机/x":     "as /@ir/host@" + own + "/<path>",
 	} {
 		refused("GET", "/v1/internal/files?path="+url.QueryEscape(p), nil, says)
 	}
@@ -459,5 +507,44 @@ func TestPlaceForms(t *testing.T) {
 	var e api.Error
 	if code := l.do("socket", "DELETE", "/v1/internal/apps/otae", nil, &e); code != 422 || e.Code != "not_found" || !strings.Contains(e.Message, "write otae@"+own+" or host@otae") {
 		t.Errorf("removed by a bare name: %d %+v", code, e)
+	}
+}
+
+// Closing a tab leaves its shell running. Natural exit and an explicit stop
+// both remove it, with the final screen still returned to the stopper.
+func TestShellRemoval(t *testing.T) {
+	l := start(t)
+	open := func() *term.Terminal {
+		t.Helper()
+		var x api.Term
+		l.want(200, "web", "POST", "/v1/internal/terms", api.NewTerm{Computer: atRef(""), Cwd: l.work}, &x)
+		tm := l.s.terms.Get(x.ID)
+		if tm == nil || !tm.Pinned() {
+			t.Fatal("missing shell tab")
+		}
+		t.Cleanup(tm.Stop)
+		return tm
+	}
+	for _, unpin := range []bool{true, false} {
+		tm := open()
+		path := "/v1/internal/terms/" + tm.ID
+		if unpin {
+			l.want(200, "web", "POST", path+"/pin", api.TermPin{Pin: false}, nil)
+			if tm.Pinned() || l.s.terms.Get(tm.ID) != tm {
+				t.Fatal("unpin removed a running shell")
+			}
+		}
+		if err := tm.Typed([]byte("exit\r"), "web"); err != nil {
+			t.Fatal(err)
+		}
+		if !tm.WaitEnd(t.Context(), 10*time.Second) || l.s.terms.Get(tm.ID) != nil {
+			t.Fatal("exited shell still registered")
+		}
+	}
+	tm := open()
+	var sc api.TermScreen
+	l.want(200, "web", "DELETE", "/v1/internal/terms/"+tm.ID, nil, &sc)
+	if sc.Term != tm.ID || sc.Running || l.s.terms.Get(tm.ID) != nil {
+		t.Fatalf("stopped shell: %+v", sc)
 	}
 }

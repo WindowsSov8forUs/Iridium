@@ -15,7 +15,7 @@ import type { Agent, Color, NewScript, Script, ScriptBy, ScriptRun, Trigger } fr
 import { t, useLang } from "../../i18n";
 import { Segmented } from "../../me";
 import { openChat } from "../../route";
-import { useManages } from "../../data";
+import { useHostAccess } from "../../data";
 import { useCarried, useList } from "../../store";
 import { Marked, TagDots } from "../../colors";
 import { errText, toast } from "../../toast";
@@ -41,7 +41,7 @@ export function useScripts(channel: string): Script[] | undefined {
   const seq = useCarried<number>("scripts");
   const qc = useQueryClient();
   // A non-guest's (docs/api.md "身份"): none asked for a guest.
-  const full = useManages();
+  const full = useHostAccess();
   const q = useQuery({ queryKey: scriptsKey(channel), queryFn: () => api.scripts(channel), staleTime: 5_000, retry: false, enabled: !!channel && full });
   const first = useRef(true);
   useEffect(() => {

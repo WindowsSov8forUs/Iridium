@@ -42,19 +42,27 @@ func (h *Hosted) updateTail(f *transcript.File, old, size int64) {
 	}
 	from := h.tailFrom
 	h.mu.Unlock()
+	t := h.readTail(f, from, size)
+	h.mu.Lock()
+	h.tail = t
+	h.mu.Unlock()
+}
+
+func (h *Hosted) readTail(f *transcript.File, from, size int64) *api.BlockTail {
 	t := &api.BlockTail{Start: from, End: size}
 	if size-from <= TailBytes {
 		if p, err := f.After(from); err == nil && p.End == size && small(p.Blocks) {
 			t.Blocks = p.Blocks
 			// The files they name, as a page of messages has them (Manager.SetAnnotate).
 			if a := h.m.annotate.Load(); a != nil {
-				(*a)(h.id, h.meta.Cwd, t.Blocks)
+				h.mu.Lock()
+				cwd := h.meta.Cwd
+				h.mu.Unlock()
+				(*a)(h.id, cwd, t.Blocks)
 			}
 		}
 	}
-	h.mu.Lock()
-	h.tail = t
-	h.mu.Unlock()
+	return t
 }
 
 // Annotate fills in blocks' Files (files.Service.AnnotateBlocks): what they name that exists.

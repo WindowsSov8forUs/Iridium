@@ -11,7 +11,7 @@ import { CacheTotal } from "./device/total";
 import { ahead as cacheAhead } from "./device/state";
 import { tellFun } from "./irapp";
 import { SizeRows } from "./looks";
-import { NO_ME, manages as managesApps, useMe } from "./data";
+import { NO_ME, canUseHost, useMe } from "./data";
 import { t, useLang } from "./i18n";
 import { LangSwitch, ThemeSwitch, type ThemePref } from "./me";
 import { openSettings } from "./route";
@@ -26,7 +26,7 @@ export function SettingsPanel({ theme, setTheme, done }: { theme: ThemePref; set
   const lang = useLang();
   const got = useMe().data;
   const me = got ?? NO_ME;
-  const manages = managesApps(got);
+  const bash = canUseHost(got);
   const confirms = useConfirms();
   const fun = useFun();
   return (
@@ -54,7 +54,7 @@ export function SettingsPanel({ theme, setTheme, done }: { theme: ThemePref; set
           </button>
           {/* One who manages alone: a row there from the first frame, its words changing, not its
               height (another's would come only with a newer release). */}
-          {manages && <UpdateItem manages shown />}
+          {bash && <UpdateItem manages shown />}
           <button type="button" onClick={() => (done(), openSettings())} className="g-press -mx-1.5 flex min-h-10 items-center gap-3 rounded-md px-1.5 py-1 text-left hover:g-picked">
             <span className="min-w-0 flex-1 truncate text-sm">{t("nav.me")}</span>
             {confirms.length > 0 && <span className="size-2 shrink-0 rounded-full bg-need" aria-label={t("nav.needsYou")} />}

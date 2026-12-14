@@ -14,6 +14,7 @@ import (
 	"github.com/kumoSleeping/iridium/internal/agent"
 	"github.com/kumoSleeping/iridium/internal/agents"
 	"github.com/kumoSleeping/iridium/internal/api"
+	"github.com/kumoSleeping/iridium/internal/ctx/assemble"
 	"github.com/kumoSleeping/iridium/internal/harness"
 	"github.com/kumoSleeping/iridium/internal/store"
 )
@@ -360,6 +361,9 @@ func (m *Manager) Answer(ctx context.Context, id string, a api.Answer) error {
 	if err := h.drv.Answer(ctx, a); err != nil {
 		return err
 	}
+	if step && !a.Allow {
+		m.given(id, "", assemble.Denied(a.Message))
+	}
 	if step {
 		h.releaseStep()
 	}
@@ -425,7 +429,30 @@ func (h *Hosted) allow(id string) {
 
 func (h *Hosted) allowedLocked(a api.Ask) bool {
 	in := func(ch string) bool { return h.m.member(h.id, ch) }
-	return renamesOnly(a, in) || looksUpOnly(a) || speaksOnly(a, in) || reactsOnly(a, in) || slices.ContainsFunc(h.rules, func(r store.AllowRule) bool { return ruleMatches(r, a) })
+	return renamesOnly(a, in) || looksUpOnly(a) || speaksOnly(a, in) || reactsOnly(a, in) || marksNeedOnly(a, in) || slices.ContainsFunc(h.rules, func(r store.AllowRule) bool { return ruleMatches(r, a) })
+}
+
+// marksNeedOnly: a shell call that only marks a channel's turn-end state (need="" for done/stage
+// completed or need="<one short line>" for needs-user) in a channel the agent is a member of:
+// never asked about.
+func marksNeedOnly(a api.Ask, in func(channel string) bool) bool {
+	input, _ := a.Input.(map[string]any)
+	s, _ := input["command"].(string)
+	if s == "" {
+		s, _ = input["cmd"].(string)
+	}
+	if a.Kind != "permission" {
+		return false
+	}
+	f, ok := shellWords(strings.TrimSpace(s))
+	if !ok || len(f) != 5 || f[0] != "ir" || f[1] != "api" || f[2] != "PATCH" {
+		return false
+	}
+	ch, ok := strings.CutPrefix(f[3], "internal/channels/")
+	if !ok || ch == "" || strings.HasSuffix(ch, "/") || !in(ch) {
+		return false
+	}
+	return strings.HasPrefix(f[4], "need=")
 }
 
 // renamesOnly: a shell call that only names a channel it is a member of (in: ir api
@@ -466,10 +493,10 @@ func renamesOnly(a api.Ask, in func(string) bool) bool {
 	return named && ch == 1
 }
 
-// looksUpOnly: a shell call that only reads Iridium's records of the agent itself or keeps a
-// note of its own (docs/channels.md "ir 工具", "记忆"): ir api [GET] internal/self,
-// internal/memory, internal/roles, internal/members/<who>, internal/recall q=… and
-// internal/remember text=…; never asked about. One simple command, its words as speaksOnly's.
+// looksUpOnly: a shell call that only reads Iridium's records of the agent itself
+// (docs/channels.md "ir 工具"): ir api [GET] internal/self,
+// internal/roles, internal/members/<who>, and internal/recall q=…;
+// never asked about. One simple command, its words as speaksOnly's.
 func looksUpOnly(a api.Ask) bool {
 	input, _ := a.Input.(map[string]any)
 	s, _ := input["command"].(string)
@@ -493,7 +520,7 @@ func looksUpOnly(a api.Ask) bool {
 	}
 	path, args := f[0], f[1:]
 	switch {
-	case path == "internal/self" || path == "internal/memory" || path == "internal/roles" || (get && strings.HasPrefix(path, "internal/members/")):
+	case path == "internal/self" || path == "internal/roles" || (get && strings.HasPrefix(path, "internal/members/")):
 		return len(args) == 0
 	case path == "internal/recall" && !get:
 		for _, w := range args {
@@ -502,8 +529,6 @@ func looksUpOnly(a api.Ask) bool {
 			}
 		}
 		return len(args) > 0
-	case path == "internal/remember" && !get:
-		return len(args) == 1 && strings.HasPrefix(args[0], "text=")
 	}
 	return false
 }
@@ -653,6 +678,7 @@ var fileTools = map[string]string{"Read": "file_path", "Edit": "file_path", "Mul
 // subjectOf is what a rule's pattern is matched against: a command, a file path; "" for other
 // tools, which only a rule without a pattern allows.
 func subjectOf(a api.Ask) string {
+	a = restoreAskShadow(a)
 	in, _ := a.Input.(map[string]any)
 	if a.Tool == "Bash" {
 		s, _ := in["command"].(string)
@@ -738,12 +764,17 @@ func (h *Hosted) efforts() []string {
 		}
 	}
 	for _, m := range models {
-		if m.Value == now {
-			if m.NoEffort && len(m.Efforts) == 0 {
-				return []string{}
-			}
-			return m.Efforts // pi's that does not reason: off alone
+		match := m.Default
+		if now != "" && now != "default" {
+			match = m.Value == now || m.Resolved == now
 		}
+		if !match {
+			continue
+		}
+		if m.NoEffort && len(m.Efforts) == 0 {
+			return []string{}
+		}
+		return m.Efforts // pi's that does not reason: off alone
 	}
 	return nil
 }

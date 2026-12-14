@@ -3,7 +3,8 @@
 // (manage.tsx; kumo, 2026-12-07). Also the bits the panel and the window share: the theme, the
 // language, the segmented control, Iridium's own mark.
 import { Monitor, Moon, Settings, Sun } from "lucide-react";
-import { useEffect, type ReactNode } from "react";
+import { useEffect } from "react";
+import { SEG_BOX, SEG_KEY, SEG_ON, Segmented } from "./segmented";
 import type { Me } from "./api/types.gen";
 import { api, queryClient } from "./api/client";
 import { NO_ME, useMe, useSettings } from "./data";
@@ -132,28 +133,4 @@ export function ThemeSwitch({ theme, setTheme }: { theme: ThemePref; setTheme: (
   );
 }
 
-/** Segmented's look, for keys drawn as its (looks.tsx): the pill, a key, a key chosen. */
-export const SEG_BOX = "flex rounded-md p-0.5";
-export const SEG_KEY = "g-press grid h-7 min-w-8 place-items-center rounded-[calc(5px*var(--s))] px-1.5 pointer-coarse:h-9";
-export const SEG_ON = "bg-paper text-ink shadow-[0_0_0_0.5px_var(--edge),0_1px_2px_var(--edge)]";
-
-export function Segmented({ label, value, onChange, items }: { label: string; value: string; onChange: (v: string) => void; items: { v: string; label: string; icon: ReactNode }[] }) {
-  return (
-    <div role="radiogroup" aria-label={label} className={SEG_BOX}>
-      {items.map((it) => (
-        <Tip key={it.v} label={it.label}>
-          <button
-            type="button"
-            role="radio"
-            aria-checked={value === it.v}
-            aria-label={it.label}
-            onClick={() => onChange(it.v)}
-            className={cn(SEG_KEY, value === it.v ? SEG_ON : "text-ink-3 hover:text-ink")}
-          >
-            {it.icon}
-          </button>
-        </Tip>
-      ))}
-    </div>
-  );
-}
+export { SEG_BOX, SEG_KEY, SEG_ON, Segmented };

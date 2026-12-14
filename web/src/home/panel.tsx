@@ -3,42 +3,33 @@
 // opens (the home page drew from it).
 import { useState, type ReactNode } from "react";
 import { useQuery } from "../api/query";
-import { agentsQ, useApps, useMachines, useUpdate, isComputer } from "../data";
-import { t, useLang, type Lang } from "../i18n";
+import { agentsQ, useApps, useMachines, useMe, useUpdate, isComputer } from "../data";
+import { t, useLang } from "../i18n";
 import { QuotaDetail } from "../chat/meters";
 import { quotaRead, useQuota } from "../quota";
 import { openChat, openSettings, needTab } from "../route";
 import { PublicLine } from "../publicaccess";
 import { agentName, Avatar, cn, Logo } from "../ui";
+import { loginID, personPattern } from "../who";
 import { MachineFace } from "../machines";
-import { useChangelog, useRunning } from "./data";
-import { LogLines, RunRow } from "./home";
+import { useRunning } from "./data";
+import { RunRow } from "./home";
 
-export type Kind = "run" | "status" | "quota" | "log";
+export type Kind = "run" | "status" | "quota";
 
-const NAME = { run: "home.running", status: "home.status", quota: "home.quota", log: "home.changelog" } as const;
+const NAME = { run: "home.running", status: "home.status", quota: "home.quota" } as const;
 
 /** A row of a panel: pressed, where it leads. */
 const ROW = "g-press flex w-full min-w-0 items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm outline-none hover:g-picked";
 const HEAD = "mt-3 mb-1 flex items-center justify-between px-2 text-xs text-ink-3 first:mt-0";
 
 export function HomePanel({ kind, done }: { kind: Kind; done: () => void }) {
-  const ui = useLang();
+  useLang();
   const [q, setQ] = useState("");
   const has = (...s: (string | undefined)[]) => !q.trim() || s.join(" ").toLowerCase().includes(q.trim().toLowerCase());
-  // The history (kumo, 2026-12-08): no search, no language keys; the page's language, large.
-  if (kind === "log")
-    return (
-      <div className="flex min-h-0 flex-1 flex-col">
-        <div className="px-6 pt-5 pb-1 text-lg font-semibold">{t("home.history")}</div>
-        <div className="no-bar min-h-0 flex-1 overflow-y-auto px-6 pb-8">
-          <Logs lang={ui} />
-        </div>
-      </div>
-    );
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <div className="flex items-center gap-2 px-4 pt-3.5 pb-2">
+      <div className="flex items-center gap-2 px-4 pt-3.5 pb-2 pr-13">
         <span className="min-w-0 flex-1 truncate font-semibold">{t(NAME[kind])}</span>
       </div>
       <input aria-label={t("home.search")} value={q} onChange={(e) => setQ(e.target.value)} className="no-ring mx-4 mb-2 h-8 rounded-lg g-field px-3 text-sm outline-none" />
@@ -69,6 +60,7 @@ function Runs({ has, done }: { has: Has; done: () => void }) {
 }
 
 function Status({ has, done }: { has: Has; done: () => void }) {
+  const me = useMe().data;
   const d = useApps().data;
   const machines = useMachines(true).filter((m) => has(m.name, m.os));
   const logins = (d?.logins ?? []).filter((l) => (l.approvedAt ?? 1) > 0 && has(l.name));
@@ -93,7 +85,7 @@ function Status({ has, done }: { has: Has; done: () => void }) {
       )))}
       {section(t("home.stat.logins"), logins.map((l) => (
         <button key={`${l.app}/${l.id}`} type="button" className={ROW} onClick={go("members")}>
-          <Avatar src={l.avatar} name={l.name} size={18} />
+          <Avatar src={l.avatar} name={l.name} size={18} pattern={personPattern(loginID(l, d?.apps))} />
           <span className="min-w-0 flex-1 truncate">{l.name}</span>
           <span className="shrink-0 text-xs text-ink-3">{[l.passkeys ? `Passkey ${l.passkeys}` : "", l.online ? t("home.isOnline") : ""].filter(Boolean).join("  ")}</span>
         </button>
@@ -115,12 +107,14 @@ function Status({ has, done }: { has: Has; done: () => void }) {
       {has(t("home.stat.public"), t("home.stat.version")) && (
         <>
           <div className={HEAD}>{t("home.access")}</div>
-          <div className={cn(ROW, "hover:bg-transparent")}>
-            <span className="min-w-0 flex-1">{t("home.stat.public")}</span>
-            <span className="flex min-w-0 items-center gap-2 text-xs text-ink-3">
-              <PublicLine />
-            </span>
-          </div>
+          {me?.local && me?.admin && (
+            <div className={cn(ROW, "hover:bg-transparent")}>
+              <span className="min-w-0 flex-1">{t("home.stat.public")}</span>
+              <span className="flex min-w-0 items-center gap-2 text-xs text-ink-3">
+                <PublicLine />
+              </span>
+            </div>
+          )}
           <div className={cn(ROW, "hover:bg-transparent")}>
             <span className="min-w-0 flex-1">{t("home.stat.version")}</span>
             <span className="shrink-0 text-xs text-ink-3 tabular-nums">{[up?.current, up?.available && up.latest ? `→ ${up.latest}` : ""].filter(Boolean).join(" ")}</span>
@@ -145,23 +139,6 @@ function Quotas({ has }: { has: Has }) {
           </div>
           <QuotaDetail q={q} windows={q.windows} live />
         </div>
-      ))}
-    </>
-  ) : (
-    <None />
-  );
-}
-
-/** Every version, the latest first: its number a heading, its changes a calm list under it. */
-function Logs({ lang }: { lang: Lang }) {
-  const all = useChangelog();
-  return all.length ? (
-    <>
-      {all.map((r) => (
-        <section key={r.version} className="mt-7 first:mt-4">
-          <h3 className="m-0 mb-3 text-md font-semibold tabular-nums">{r.version}</h3>
-          <LogLines r={r} l={lang} big />
-        </section>
       ))}
     </>
   ) : (

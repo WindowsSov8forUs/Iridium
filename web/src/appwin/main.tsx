@@ -2,18 +2,32 @@
 // app/assets/ui, with the web app's own parts and look.
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
+import { textPaste } from "../editmenu";
+import { FieldMenu } from "../fieldmenu";
 import "../styles.css";
 import { AskPanel } from "./ask";
+import { Hub } from "./hub";
 import { Login } from "./login";
+import { useWords, w } from "./words";
 
-// The web view's own menu (Reload and the like) nowhere in the app's pages: their rows have their
-// own (kumo, 2026-11-23). Where one types, the system's, for cut, copy and paste.
 addEventListener("contextmenu", (e) => {
-  if (!(e.target as Element).closest?.("input,textarea")) e.preventDefault();
+  if (!(e.target as Element).closest?.("input,textarea,[contenteditable]")) e.preventDefault();
 });
+
+function AppEditMenu() {
+  useWords();
+  return (
+    <FieldMenu
+      labels={{ cut: w("剪切"), copy: w("复制"), paste: w("粘贴"), selectAll: w("全选") }}
+      readClipboard={() => textPaste(true)}
+      onError={() => {}}
+    />
+  );
+}
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
-    {location.hash === "#ask" ? <AskPanel /> : <Login />}
+    <AppEditMenu />
+    {location.hash === "#ask" ? <AskPanel /> : location.hash === "#hub" || location.hash.startsWith("#hub:") ? <Hub /> : <Login />}
   </StrictMode>,
 );

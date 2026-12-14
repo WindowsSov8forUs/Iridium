@@ -1,7 +1,8 @@
 // Package webui serves the web app web/ builds into dist (npm run build), embedded into the
 // binary (plan "弱网"): the hashed files under /assets/ kept by browsers for good, everything else
-// asked afresh (no-cache, with an ETag, so asking is cheap), a script or style sent as its brotli or
-// gzip twin when the browser takes one. Wrap puts it in front of the API, whose JSON it gzips.
+// asked afresh (no-cache, with an ETag per encoding, so asking is cheap), each script, style and
+// WebAssembly module embedded once as its brotli (x.br) and transcoded on demand for plain-HTTP
+// clients that only take gzip or identity. Wrap puts it in front of the API, whose JSON it gzips.
 //
 // Mount (cmd/iridium, internal/server):
 //
@@ -14,7 +15,9 @@ import (
 	"crypto/sha256"
 	"embed"
 	"encoding/hex"
+	"errors"
 	"html"
+	"io"
 	"io/fs"
 	"mime"
 	"net/http"
@@ -22,6 +25,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/andybalholm/brotli"
 )
 
 //go:embed all:dist
@@ -43,7 +48,64 @@ const CSP = "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src
 
 type file struct {
 	raw, br, gz []byte
-	etag, ctype string
+	hash, ctype string
+	canGzip     bool
+	mu          sync.Mutex
+}
+
+func (f *file) etag(coding string) string {
+	if coding == "" {
+		return `"` + f.hash + `"`
+	}
+	return `"` + f.hash + "-" + coding + `"`
+}
+
+func (f *file) gzipBytes() ([]byte, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.gz != nil {
+		return f.gz, nil
+	}
+	var buf bytes.Buffer
+	zw := gzip.NewWriter(&buf)
+	var err error
+	switch {
+	case f.raw != nil:
+		_, err = zw.Write(f.raw)
+	case f.br != nil:
+		_, err = io.Copy(zw, brotli.NewReader(bytes.NewReader(f.br)))
+	default:
+		return nil, errors.New("no asset bytes")
+	}
+	if err == nil {
+		err = zw.Close()
+	}
+	if err != nil {
+		return nil, err
+	}
+	f.gz = buf.Bytes()
+	return f.gz, nil
+}
+
+func (f *file) plainBytes() ([]byte, error) {
+	if f.raw != nil {
+		return f.raw, nil
+	}
+	if f.br != nil {
+		return io.ReadAll(brotli.NewReader(bytes.NewReader(f.br)))
+	}
+	f.mu.Lock()
+	gz := f.gz
+	f.mu.Unlock()
+	if gz != nil {
+		zr, err := gzip.NewReader(bytes.NewReader(gz))
+		if err != nil {
+			return nil, err
+		}
+		defer zr.Close()
+		return io.ReadAll(zr)
+	}
+	return nil, errors.New("no asset bytes")
 }
 
 // App serves the build in fsys (Built(), or a test's). Without index.html (web/ not built) every
@@ -71,37 +133,66 @@ func Handler() *App { return New(Built()) }
 func (a *App) load() {
 	a.files = map[string]*file{}
 	_ = fs.WalkDir(a.fsys, ".", func(p string, d fs.DirEntry, err error) error {
-		if err != nil || d.IsDir() || strings.HasPrefix(p, ".") || strings.HasSuffix(p, ".br") || strings.HasSuffix(p, ".gz") || strings.HasPrefix(path.Base(p), ".") {
+		if err != nil || d.IsDir() || strings.Contains("/"+p, "/.") {
 			return nil
 		}
-		raw, err := fs.ReadFile(a.fsys, p)
+		data, err := fs.ReadFile(a.fsys, p)
 		if err != nil {
 			return nil
 		}
-		f := &file{raw: raw, ctype: contentType(p)}
-		if p == "index.html" && a.node != "" {
-			f.raw = bytes.Replace(raw, []byte("<head>"), []byte(`<head><meta name="ir-node" content="`+html.EscapeString(a.node)+`">`), 1)
-			var gz bytes.Buffer
-			zw := gzip.NewWriter(&gz)
-			_, _ = zw.Write(f.raw)
-			_ = zw.Close()
-			f.gz = gz.Bytes()
-		} else {
-			f.br, _ = fs.ReadFile(a.fsys, p+".br")
-			f.gz, _ = fs.ReadFile(a.fsys, p+".gz")
+		logical := p
+		kind := ""
+		switch {
+		case strings.HasSuffix(p, ".br"):
+			logical = strings.TrimSuffix(p, ".br")
+			kind = "br"
+		case strings.HasSuffix(p, ".gz"):
+			logical = strings.TrimSuffix(p, ".gz")
+			kind = "gz"
 		}
-		sum := sha256.Sum256(f.raw)
-		f.etag = `"` + hex.EncodeToString(sum[:8]) + `"`
-		a.files["/"+p] = f
+		if logical == "" || strings.Contains("/"+logical, "/.") {
+			return nil
+		}
+		key := "/" + logical
+		f := a.files[key]
+		if f == nil {
+			f = &file{ctype: contentType(logical)}
+			a.files[key] = f
+		}
+		switch kind {
+		case "br":
+			f.br = data
+		case "gz":
+			f.gz = data
+		default:
+			f.raw = data
+		}
 		return nil
 	})
+	if idx := a.files["/index.html"]; idx != nil && idx.raw != nil && a.node != "" {
+		idx.raw = bytes.Replace(idx.raw, []byte("<head>"), []byte(`<head><meta name="ir-node" content="`+html.EscapeString(a.node)+`">`), 1)
+		idx.br = nil
+		idx.gz = nil
+	}
+	for k, f := range a.files {
+		f.canGzip = f.gz != nil || f.br != nil || k == "/index.html"
+		src := f.raw
+		if src == nil {
+			src = f.br
+		}
+		if src == nil {
+			src = f.gz
+		}
+		sum := sha256.Sum256(src)
+		f.hash = hex.EncodeToString(sum[:8])
+	}
 }
 
 func contentType(p string) string {
 	switch path.Ext(p) {
 	case ".webmanifest":
 		return "application/manifest+json"
-	case ".js":
+	case ".js", ".mjs":
 		return "text/javascript; charset=utf-8"
 	case ".svg":
 		return "image/svg+xml"
@@ -157,22 +248,54 @@ func (a *App) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.Set("Content-Security-Policy", CSP)
 		h.Set("Referrer-Policy", "same-origin")
 	}
-	h.Set("ETag", f.etag)
+	enc := r.Header.Get("Accept-Encoding")
+	coding := ""
+	switch {
+	case f.br != nil && accepts(enc, "br"):
+		coding = "br"
+	case f.canGzip && accepts(enc, "gzip"):
+		coding = "gzip"
+	}
+	etag := f.etag(coding)
+	h.Set("ETag", etag)
 	h.Add("Vary", "Accept-Encoding")
-	if match := r.Header.Get("If-None-Match"); match != "" && strings.Contains(match, f.etag) {
+	if etagMatches(r.Header.Get("If-None-Match"), etag) {
 		w.WriteHeader(http.StatusNotModified)
 		return
 	}
-	body := f.raw
-	switch enc := r.Header.Get("Accept-Encoding"); {
-	case f.br != nil && accepts(enc, "br"):
-		h.Set("Content-Encoding", "br")
+	var (
+		body []byte
+		err  error
+	)
+	switch coding {
+	case "br":
 		body = f.br
-	case f.gz != nil && accepts(enc, "gzip"):
-		h.Set("Content-Encoding", "gzip")
-		body = f.gz
+	case "gzip":
+		body, err = f.gzipBytes()
+	default:
+		body, err = f.plainBytes()
+	}
+	if err != nil {
+		http.Error(w, "asset decode failed", http.StatusInternalServerError)
+		return
+	}
+	if coding != "" {
+		h.Set("Content-Encoding", coding)
 	}
 	http.ServeContent(w, r, "", time.Time{}, bytes.NewReader(body))
+}
+
+func etagMatches(header, want string) bool {
+	if header == "" {
+		return false
+	}
+	for _, part := range strings.Split(header, ",") {
+		tag := strings.TrimPrefix(strings.TrimSpace(part), "W/")
+		if tag == "*" || tag == want {
+			return true
+		}
+	}
+	return false
 }
 
 // accepts says whether an Accept-Encoding takes coding (not with q=0).

@@ -32,7 +32,7 @@ import { appPrefixAt } from "../src/who";
 
 // This Iridium is "home" (Me.node); otae a node linked to it.
 const APPS = [{ id: "otae", name: "otae", type: "iridium", online: true, usedToday: 0 }, { id: "home", name: "ir_web", web: true, online: true, usedToday: 0 }] as App[];
-const ME = { id: "home/o1", name: "kumo", app: "home", node: "home", login: "o1", local: true, public: false, usedToday: 0 };
+const ME = { id: "home/o1", name: "kumo", app: "home", node: "home", login: "o1", local: true, public: false, admin: true, bash: true, usedToday: 0 };
 knowMe(ME);
 
 const FAR = "otae/c1";
@@ -334,7 +334,7 @@ describe("SessionFace on a far channel (#885)", () => {
         { member: "otae/agent:k2", name: "Ren", node: "otae", agent: "codex", avatar: a2 },
       ],
     });
-    const card = await draw(<ChannelCard id={FAR} agent={"" as never} done={() => {}} />);
+    const card = await draw(<ChannelCard id={FAR} agent={"" as never} />);
     const cardSrcs = [...card.querySelectorAll("img")].map((i) => i.getAttribute("src"));
     expect(cardSrcs).toContain(a1);
     expect(cardSrcs).toContain(a2);

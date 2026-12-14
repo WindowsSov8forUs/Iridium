@@ -87,7 +87,7 @@ func (s *Service) channelMasked(ss api.Session) *Channel {
 }
 
 // channelFull is session ss as a channel with Iridium's own of it (_data), its words masked.
-func (s *Service) channelFull(ss api.Session) Channel {
+func (s *Service) channelFull(caller Caller, ss api.Session) Channel {
 	c := s.channelMasked(ss)
 	d := ss
 	d.Name, d.Title = s.b.Mask(d.Name), s.b.Mask(d.Title)
@@ -97,6 +97,9 @@ func (s *Service) channelFull(ss api.Session) Channel {
 		d.Last = &l
 	}
 	c.Data = &d
+	if p, ok := s.b.(PeerEvents); ok {
+		c.Audience = p.PeerAudience(caller, ss.ID)
+	}
 	return *c
 }
 
@@ -108,7 +111,7 @@ func (s *Service) guildOf(ss api.Session) *Guild {
 	g := &Guild{ID: guildID(ss)}
 	if ws, err := s.b.Workspaces(); err == nil {
 		if i := slices.IndexFunc(ws, func(w api.Workspace) bool { return w.ID == ss.Workspace }); i >= 0 {
-			g.Name = ws[i].Name
+			g.Name, g.Avatar = ws[i].Name, ws[i].Avatar
 		}
 	}
 	return g
@@ -183,7 +186,7 @@ func (s *Service) channelGet(ctx context.Context, c Caller, body []byte) (any, e
 	if err != nil {
 		return nil, err
 	}
-	return s.channelFull(st.Session), nil
+	return s.channelFull(c, st.Session), nil
 }
 
 // folder is the folder channel id, if c sees a session in it.
@@ -246,6 +249,14 @@ func (s *Service) channelList(ctx context.Context, c Caller, body []byte) (any, 
 	if err := decode(body, &req); err != nil {
 		return nil, err
 	}
+	at := 0
+	if req.Next != "" {
+		n, err := strconv.Atoi(req.Next)
+		if err != nil || n < 0 {
+			return nil, bad("next")
+		}
+		at = n
+	}
 	l, err := s.visible(ctx, c, req.Data.All)
 	if err != nil {
 		return nil, err
@@ -259,23 +270,42 @@ func (s *Service) channelList(ctx context.Context, c Caller, body []byte) (any, 
 			in = append(in, ss)
 		}
 	}
-	// The folders first, then the channels in them.
-	chans := s.folders(in)
-	for _, ss := range in {
-		chans = append(chans, s.channelFull(ss))
-	}
-	// Those other Iridiums share, after these.
-	if r, ok := s.b.(Remotes); ok && req.GuildID == "" {
-		chans = append(chans, r.RemoteChannels(ctx, c, req.Data.All)...)
-	}
-	if req.GuildID != "" && len(chans) == 0 && !s.guildThere(c, req.GuildID) {
+	// The folders first, then the channels in them. Build full channel payloads only for
+	// rows landing in the requested page, and only query linked peers when the page reaches them.
+	folders := s.folders(in)
+	localTotal := len(folders) + len(in)
+	if req.GuildID != "" && localTotal == 0 && !s.guildThere(c, req.GuildID) {
 		return nil, refuse(http.StatusUnprocessableEntity, "no_such_guild", "no guild "+req.GuildID)
 	}
-	p, next, err := page(chans, req.Next)
-	if err != nil {
-		return nil, err
+	var remote []Channel
+	if r, ok := s.b.(Remotes); ok && req.GuildID == "" && at+pageSize >= localTotal {
+		remote = r.RemoteChannels(ctx, c, req.Data.All)
 	}
-	return List[Channel]{Data: nonNil(p), Next: next}, nil
+	total := localTotal + len(remote)
+	at = min(at, total)
+	end := min(at+pageSize, total)
+	p := make([]Channel, 0, end-at)
+	if at < len(folders) {
+		fEnd := min(end, len(folders))
+		p = append(p, folders[at:fEnd]...)
+	}
+	if end > len(folders) && at < localTotal {
+		inStart := max(0, at-len(folders))
+		inEnd := min(len(in), end-len(folders))
+		for _, ss := range in[inStart:inEnd] {
+			p = append(p, s.channelFull(c, ss))
+		}
+	}
+	if end > localTotal {
+		rStart := max(0, at-localTotal)
+		rEnd := min(len(remote), end-localTotal)
+		p = append(p, remote[rStart:rEnd]...)
+	}
+	tok := ""
+	if end < total {
+		tok = strconv.Itoa(end)
+	}
+	return List[Channel]{Data: nonNil(p), Next: tok}, nil
 }
 
 func nonNil[T any](l []T) []T {
@@ -285,13 +315,17 @@ func nonNil[T any](l []T) []T {
 	return l
 }
 
+func workspaceGuild(w api.Workspace) Guild {
+	return Guild{ID: strconv.FormatInt(w.ID, 10), Name: w.Name, Avatar: w.Avatar, Data: &w}
+}
+
 // guilds are the folder groups c sees, then Loose.
 func (s *Service) guilds(c Caller) []Guild {
 	var out []Guild
 	if ws, err := s.b.Workspaces(); err == nil {
 		for _, w := range ws {
 			if s.b.SeesGuild(c, w) {
-				out = append(out, Guild{ID: strconv.FormatInt(w.ID, 10), Name: w.Name, Data: &w})
+				out = append(out, workspaceGuild(w))
 			}
 		}
 	}

@@ -3,7 +3,6 @@ package codex
 import (
 	"context"
 	"encoding/json"
-	"strings"
 	"sync"
 	"testing"
 
@@ -11,18 +10,19 @@ import (
 	"github.com/kumoSleeping/iridium/internal/ctx/assemble"
 )
 
-// The system prompt's sections Iridium sends again (a resumed thread keeps its first
-// developerInstructions) go as a developer message of the thread, thread/inject_items, and the
-// turn without them; a Codex that refuses inject_items gets them in the turn, marked reference.
+// Iridium's <update> digest goes as a developer message of the thread (thread/inject_items), and
+// the turn without it (stripping an empty <iridium> wrapper); a Codex that refuses inject_items
+// gets it in the turn as written.
 func TestPromptAsDeveloper(t *testing.T) {
-	const prompt = "<prompt-now note=\"reference\">\n<rules>\nnew rules\n</rules>\n</prompt-now>"
-	text := "<iridium>\n<changed reason=\"why\"></changed>\n" + prompt + "\n</iridium>\n<channel id=\"c1\">\n<message id=\"1\"><author name=\"kumo\"/>hi</message>\n</channel>"
+	const prompt = "<update reason=\"updated\">\nActive rules\n</update>"
+	text := "<iridium>\n" + prompt + "\n</iridium>\n<channel id=\"c1\">\n<message id=\"1\"><author name=\"kumo\"/>hi</message>\n</channel>"
+	const channelOnly = "<channel id=\"c1\">\n<message id=\"1\"><author name=\"kumo\"/>hi</message>\n</channel>"
 	for _, c := range []struct {
 		name   string
 		refuse bool
 		turn   string
 	}{
-		{"inject", false, strings.Replace(text, "\n"+prompt, "", 1)},
+		{"inject", false, channelOnly},
 		{"refused", true, text},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -78,5 +78,33 @@ func TestPromptAsDeveloper(t *testing.T) {
 	d.mu.Unlock()
 	if err := d.Send(context.Background(), agent.Message{ID: "in2", Text: assemble.Input("<channel id=\"c1\">\n</channel>")}); err != nil || n != 1 {
 		t.Errorf("%v, %d frames", err, n)
+	}
+}
+
+// thread/compacted emits Compacted when a build omits the contextCompaction item, and is deduped
+// when contextCompaction already fired in the same turn.
+func TestThreadCompactedFallback(t *testing.T) {
+	var compacted []agent.Compacted
+	d := New(Options{Emit: func(e agent.Event) {
+		if c, ok := e.(agent.Compacted); ok {
+			compacted = append(compacted, c)
+		}
+	}, Logf: t.Logf})
+	d.Attach(func([]byte) error { return nil }, 1)
+	d.Feed([]byte(`{"method":"turn/started","params":{"turn":{"id":"t1"}}}`), false)
+	d.Feed([]byte(`{"method":"thread/compacted","params":{}}`), false)
+	d.Feed([]byte(`{"method":"turn/completed","params":{"turn":{"id":"t1","status":"completed"}}}`), false)
+	if len(compacted) != 1 {
+		t.Fatalf("fallback compacted = %d, want 1", len(compacted))
+	}
+	// When contextCompaction item already fired in the same turn, thread/compacted does not duplicate it.
+	compacted = nil
+	d.Feed([]byte(`{"method":"turn/started","params":{"turn":{"id":"t2"}}}`), false)
+	d.Feed([]byte(`{"method":"item/started","params":{"item":{"id":"c1","type":"contextCompaction"}}}`), false)
+	d.Feed([]byte(`{"method":"item/completed","params":{"item":{"id":"c1","type":"contextCompaction"}}}`), false)
+	d.Feed([]byte(`{"method":"thread/compacted","params":{}}`), false)
+	d.Feed([]byte(`{"method":"turn/completed","params":{"turn":{"id":"t2","status":"completed"}}}`), false)
+	if len(compacted) != 1 {
+		t.Fatalf("deduped compacted = %d, want 1", len(compacted))
 	}
 }

@@ -80,7 +80,9 @@ func (farHome) words(_ string, _ bool, _ workAt, evs []string) (assemble.Iridium
 }
 func (h farHome) give(w assemble.Iridium, kind string, c *session.Call, rest ...assemble.Part) (assemble.Injection, assemble.Injection) {
 	c.Kind, c.Events = kind, w.Events
-	return assemble.Of(append([]assemble.Part{h.r.compose.Iridium(w)}, rest...)...), assemble.Of(rest...)
+	body := assemble.Of(rest...)
+	c.Parts = body.Record().Parts
+	return assemble.Of(append([]assemble.Part{h.r.compose.Iridium(w)}, rest...)...), body
 }
 func (farHome) note(string, string)    {}
 func (farHome) self(string, []string)  {}

@@ -97,7 +97,7 @@ func TestPeerTransport(t *testing.T) {
 	}
 	get := func() (string, error) {
 		t.Helper()
-		resp, err := m.Fetch(t.Context(), v.ID, "/v1/hello", nil)
+		resp, err := m.Fetch(t.Context(), v.ID, "/v1/hello", nil, nil)
 		if err != nil {
 			return "", err
 		}

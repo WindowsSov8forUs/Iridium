@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
+	"github.com/kumoSleeping/iridium/internal/api"
 	"github.com/kumoSleeping/iridium/internal/satori"
 )
 
@@ -209,5 +210,54 @@ func TestChatServer(t *testing.T) {
 	}
 	if _, err := (&loginTransport{k: k}).cookieNow(ctx); !errors.Is(err, errLoginGone) {
 		t.Fatalf("its key after logout: %v", err)
+	}
+}
+
+// WATCH only snapshots new keys. A chat switching channels must keep
+// the state of a shared agent and forget one that stayed in the old channel.
+func TestChatSwitchSharedAgent(t *testing.T) {
+	hc := &http.Client{Transport: roundTrip(func(r *http.Request) (*http.Response, error) {
+		body := "{}"
+		if r.URL.Path == "/v1/internal/channels/b/members" {
+			body = `{"channel":"b","members":[{"session":"shared"},{"session":"new"}]}`
+		}
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(body))}, nil
+	})}
+	c := newChat(&env{hc: hc, server: "test", as: &satori.Login{User: &satori.User{ID: "me"}}}, nil, io.Discard, 80, 24)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	c.ctx, c.ch = ctx, "a"
+	c.members.Members = []api.ChannelMember{{Session: "shared"}, {Session: "left"}}
+	c.watch()
+	c.state("session:shared", json.RawMessage(`{"id":"shared","model":"original","status":"idle"}`))
+	old := json.RawMessage(`{"id":"left","status":"running"}`)
+	c.state("session:left", old)
+	c.open("b")
+	for c.members.Channel != "b" || c.loading {
+		select {
+		case f := <-c.do:
+			f()
+		case <-ctx.Done():
+			t.Fatal("channel did not open")
+		}
+	}
+	if c.states["shared"].Model != "original" {
+		t.Error("lost the shared agent's state")
+	}
+	if c.busy() {
+		t.Error("a departed agent still marks the channel busy")
+	}
+	// A final update may still be in flight when the new WATCH is sent.
+	c.state("session:left", old)
+	if c.busy() {
+		t.Error("an old update brought the departed agent back")
+	}
+	c.state("session:new", json.RawMessage(`{"id":"new","status":"running"}`))
+	if !c.busy() {
+		t.Error("missing the new agent's state")
+	}
+	c.state("session:new", json.RawMessage("null"))
+	if c.busy() {
+		t.Error("a cleared session still marks the channel busy")
 	}
 }

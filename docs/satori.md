@@ -29,6 +29,7 @@
 - `message.delete {channel_id, message_id}`：撤回频道里的一条（`message_id` 是编号，也认输入的 ID 和 `b:<会话>:<块>`），所有人那里都没有了（`docs/channels.md`“撤回”）；还在排队的副本一并撤下。提问和事件 422 `no_such_message`；不是频道成员 403。会话 ID 422 `no_such_channel`（2026-12-06：会话队列里的输入只经频道里的那条撤）。频道里说的命令（`@<叫它的> /compact`，不是频道的消息）还在 agent 队列里时，`message_id` 给 `message.create` 回的 ID（输入的 ID）就从队列撤下，不记一行、不发事件；已经交出去的、别的频道说的 422 `no_such_message`（`Channels.Unqueue` → `relay.Unqueue`）。
 - `reaction.create {channel_id, message_id, emoji_id}`、`reaction.delete {…, user_id?}`（不给是自己的）、`reaction.clear {channel_id, message_id, emoji_id?}`、`reaction.list {channel_id, message_id, emoji_id}`（`List<User>`）：贴表情（`docs/channels.md`“表情”）。只收一个 Unicode 表情（也认 `emoji`），否则 400。`message.list`、`message.get` 的每条带 `_data.reactions`：`[{emoji, count, users, me}]`；`block.list` 里是频道消息的块带 `_data {seq, reactions}`。
 - `block.list` 带 `_data.blocks: true` 时，回答的 `_data.blocks` 另给这一页 Iridium 自己的块（`api.Block`，打码），`ir` 的 `--wait` 靠它读回复。
+- 折叠工作记录用 `block.list` 加 `_data.brief: true`。按原偏移翻页，`data` 为空，`_data.brief` 为真，`_data.blocks` 只含摘要与分段位置（空页可省略）。展开时用 `block.get` 取对应 `at` 的正文。
 - `channel.delete {channel_id}` 归档（记录不删）。归档会话时它的 agent 停下；归档频道不停里面的 agent。要能用它。agent 改会话的名不盖人起的（409 `named`）；频道谁都能改名，agent 也能改人起的（kumo，2026-12-06），频道记着最后是谁起的（`channels.named_by`：agent 或人的 ID），给 agent 的说明里写出来。
 - `upload.create`：一个 multipart，带字段 `channel_id`（频道；会话 ID 422 `no_such_channel`），每个文件回 `internal:{应用}/{登录}/files/{频道}/{ref}`。网页用分块的 `/v1/internal/uploads`。
 - `POST /v1/meta`：本应用已批准的登录，`proxy_urls` 为空。`/v1/meta/*`（webhook）不做。

@@ -5,9 +5,9 @@ import { replaceEqualDeep } from "@tanstack/react-query";
 import { useRef, useSyncExternalStore } from "react";
 import type { Needs, Context, Session, SessionState, UpdateState } from "./api/types.gen";
 
-const states = new Map<string, unknown>();
-const subs = new Map<string, Set<() => void>>();
-const any = new Set<(key: string) => void>();
+const states = /* @__PURE__ */ new Map<string, unknown>();
+const subs = /* @__PURE__ */ new Map<string, Set<() => void>>();
+const any = /* @__PURE__ */ new Set<(key: string) => void>();
 
 export function getCarried<T>(key: string): T | undefined {
   return states.get(key) as T | undefined;
@@ -33,7 +33,7 @@ export function onCarried(f: (key: string) => void): () => void {
   return () => void any.delete(f);
 }
 
-const listeners = new Map<string, (f: () => void) => () => void>();
+const listeners = /* @__PURE__ */ new Map<string, (f: () => void) => () => void>();
 /** The subscribe of key, one function per key, so a component drawn again keeps its subscription. */
 function listen(key: string) {
   let l = listeners.get(key);
@@ -61,7 +61,7 @@ const noop = () => () => {};
 
 export const useList = () => useCarried<Session[]>("list");
 
-const byId = new WeakMap<Session[], Map<string, Session>>();
+const byId = /* @__PURE__ */ new WeakMap<Session[], Map<string, Session>>();
 function listedByID() {
   const all = getCarried<Session[]>("list");
   if (!all) return;

@@ -12,7 +12,6 @@
 // (muting, another microphone, the encoder set again) is done with the capture hushed first.
 import { loadRnnoise, RnnoiseWorkletNode } from "@sapphi-red/web-noise-suppressor";
 import rnnoiseWorkletURL from "@sapphi-red/web-noise-suppressor/rnnoiseWorklet.js?url";
-import rnnoiseURL from "@sapphi-red/web-noise-suppressor/rnnoise.wasm?url";
 import rnnoiseSimdURL from "@sapphi-red/web-noise-suppressor/rnnoise_simd.wasm?url";
 import captureURL from "./capture.worklet.js?url&no-inline";
 import playURL from "./play.worklet.js?url&no-inline";
@@ -129,7 +128,7 @@ const listen = () => {
  *  browser's noise suppression is fallen back to. */
 async function denoiser(ctx: AudioContext): Promise<RnnoiseWorkletNode | null> {
   try {
-    rnnoiseBinary ??= loadRnnoise({ url: rnnoiseURL, simdUrl: rnnoiseSimdURL });
+    rnnoiseBinary ??= loadRnnoise({ url: rnnoiseSimdURL, simdUrl: rnnoiseSimdURL });
     const [binary] = await Promise.all([rnnoiseBinary, ctx.audioWorklet.addModule(rnnoiseWorkletURL)]);
     return new RnnoiseWorkletNode(ctx, { maxChannels: 1, wasmBinary: binary });
   } catch {

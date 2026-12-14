@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="referrer" content="no-referrer">
+<title>确认 Link · Iridium</title>
+<link rel="stylesheet" href="/_ir/gate.css">
+<link rel="stylesheet" href="/_ir/link.css">
+<script defer src="/_ir/link.js"></script>
+</head>
+<body>
+<main class="shell">
+<section class="card">
+<h1 id="heading">确认 Link</h1>
+<p id="status" role="status"></p>
+<form hidden method="post" aria-labelledby="heading">
+<p id="by"></p>
+<p id="account"></p>
+<div id="back-wrap" class="section" hidden>
+<label class="toggle"><input type="checkbox" id="share-back" name="shareBack"><span>同时共享本机给对方</span></label>
+<fieldset id="back-scope" hidden>
+<fieldset id="agents"><legend>Agent</legend></fieldset>
+<div class="group-scope">
+<label><input type="checkbox" name="all"><span>全部群组</span></label>
+<fieldset id="groups"><legend>指定群组</legend></fieldset>
+</div>
+</fieldset>
+</div>
+<button type="submit" class="btn">确认连接</button>
+</form>
+</section>
+</main>
+</body>
+</html>

@@ -20,7 +20,7 @@ import { setCarried } from "../src/store";
 const app = (id: string, more: Partial<App>): App => ({ id, name: id, online: true, usedToday: 0, ...more });
 // This Iridium is "home" (Me.node): its agents "home/agent:<session>".
 const APPS = [app("otae", { type: "iridium", name: "otae" }), app("home", { web: true })];
-const ME: Me = { id: "home/o1", name: "kumo", app: "home", node: "home", login: "o1", local: true, public: false, usedToday: 0 };
+const ME: Me = { id: "home/o1", name: "kumo", app: "home", node: "home", login: "o1", local: true, public: false, admin: true, bash: true, usedToday: 0 };
 
 const mio: AgentRow = { session: "s1", member: "home/agent:s1", agent: "claude", nick: "Mio", name: "Claude Opus", status: "idle", on: [] };
 const kaede: AgentRow = { session: "k1", member: "otae/agent:k1", agent: "claude", nick: "Kaede", name: "Claude Opus", status: "idle", on: [], node: "otae" };
@@ -105,9 +105,9 @@ describe("an agent's colour", () => {
   test("a node's agent: its colour as its node gave its state; its dots set it there, drawn at once", async () => {
     setCarried("session:otae/k1", { id: "k1", agent: "claude", cwd: "/w", status: "idle", updatedAt: 1, color: "purple", asks: [], tasks: [], queue: [], end: 0, proc: 1, node: "otae" } as unknown as SessionState);
     await draw(<AgentCard channel="otae/c1" a={kaede} may done={() => {}} />);
-    expect(stroke("Kaede")).toBe("purple");
+    expect(stroke("otae/Kaede")).toBe("purple");
     const box = await draw(<AgentFace channel="otae/c1" a={kaede} call={() => {}} record={() => {}} may size={28} />);
-    await menuOf(box, "Kaede");
+    await menuOf(box, "otae/Kaede");
     const keys = [...dots()!.querySelectorAll<HTMLElement>("[role='menuitem']")];
     expect(keys[5]!.getAttribute("aria-label")).toBe(t("color.off", { color: t("color.purple") }));
     await act(async () => keys[1]!.click());
@@ -116,7 +116,7 @@ describe("an agent's colour", () => {
     expect(patch?.url).toContain("/v1/internal/sessions/otae%2Fk1");
     expect(JSON.parse(patch!.body)).toEqual({ color: "orange" });
     await draw(<AgentCard channel="otae/c1" a={kaede} may done={() => {}} />);
-    expect(stroke("Kaede")).toBe("orange");
+    expect(stroke("otae/Kaede")).toBe("orange");
   });
 
   test("a far: remote-driven session in this channel reads and updates its live session state", async () => {
@@ -125,16 +125,16 @@ describe("an agent's colour", () => {
     setCarried("session:f1", { id: "f1", agent: "claude", cwd: "/w", status: "idle", updatedAt: 1, color: "orange", asks: [], tasks: [], queue: [], end: 0, proc: 1, node: "otae" } as unknown as SessionState);
 
     await draw(<AgentCard channel="c1" a={farDriven} may done={() => {}} />);
-    expect(stroke("Naimao")).toBe("orange");
+    expect(stroke("otae/Naimao")).toBe("orange");
 
     // Menu dots patch session:f1 and clear/update the brush immediately even without a list row.
     const box = await draw(<AgentFace channel="c1" a={farDriven} call={() => {}} record={() => {}} may size={28} />);
-    await menuOf(box, "Naimao");
+    await menuOf(box, "otae/Naimao");
     const keys = [...dots()!.querySelectorAll<HTMLElement>("[role='menuitem']")];
     expect(keys[1]!.getAttribute("aria-label")).toBe(t("color.off", { color: t("color.orange") }));
     await act(async () => keys[1]!.click());
     await settle();
-    expect(stroke("Naimao")).toBe("");
+    expect(stroke("otae/Naimao")).toBe("");
   });
 
   test("clearing a local session colour takes effect at once even while session:<id> still holds the old colour", async () => {
@@ -154,7 +154,7 @@ describe("an agent's colour", () => {
     setCarried("session:otae/h1", { id: "otae/h1", agent: "claude", cwd: "/w", status: "idle", updatedAt: 1, color: "green", asks: [], tasks: [], queue: [], end: 0, proc: 1, node: "starfx" } as unknown as SessionState);
     setCarried("session:otae/s9", { id: "otae/s9", agent: "claude", cwd: "/w", status: "idle", updatedAt: 1, color: "blue", asks: [], tasks: [], queue: [], end: 0, proc: 1, node: "home" } as unknown as SessionState);
     await draw(<AgentCard channel="otae/c1" a={onThird} may done={() => {}} />);
-    expect(stroke("Haru")).toBe("green");
+    expect(stroke("starfx/Haru")).toBe("green");
     await draw(<AgentCard channel="otae/c1" a={onSelf} may done={() => {}} />);
     expect(stroke("Sora")).toBe("blue");
   });

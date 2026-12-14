@@ -28,6 +28,8 @@ type Script struct {
 // Event: a line of the channel's own of these kinds (Events). Text: words an agent woken by it
 // is given beside what woke it.
 type Trigger struct {
+	Limited bool            `json:"limited,omitempty"`
+	By      string          `json:"by,omitempty"` // the login that scheduled this wake
 	Message *MessageTrigger `json:"message,omitempty"`
 	Command string          `json:"command,omitempty"`
 	Cron    string          `json:"cron,omitempty"`
@@ -54,6 +56,8 @@ type MessageTrigger struct {
 // ScriptBy is who made or changed a script, and when (At, ms): Member, a login "<app>/<login>"
 // or an agent "agent:<session>"; Name, what it goes by; an agent's Session, Nick and Model.
 type ScriptBy struct {
+	Limited bool   `json:"limited,omitempty"`
+	Who     string `json:"who,omitempty"` // login responsible for this version
 	Member  string `json:"member,omitempty"`
 	Name    string `json:"name,omitempty"`
 	Session string `json:"session,omitempty"`

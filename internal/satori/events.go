@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unique"
 
 	"github.com/coder/websocket"
 
@@ -51,6 +52,7 @@ type entry struct {
 	// not kept across a restart, and the one before it of the same message is dropped.
 	to      int
 	passing bool
+	avatar  unique.Handle[string] // keeps this login avatar shared while the event is retained
 }
 
 const (
@@ -62,7 +64,7 @@ const (
 type outbox struct {
 	mu   sync.Mutex
 	seq  int64
-	list []entry
+	list eventQueue
 	wake chan struct{}
 	// keep: where the events are kept across a restart (Service.Keep), dropped: when the old
 	// ones were last dropped there.
@@ -81,23 +83,19 @@ func (o *outbox) add(e entry) entry {
 	o.seq++
 	e.sn, e.ev.SN = o.seq, o.seq
 	if e.passing && e.ev.Message != nil {
-		for i := len(o.list) - 1; i >= 0 && i >= len(o.list)-64; i-- {
-			if l := o.list[i]; l.passing && l.session == e.session && l.ev.Message != nil && l.ev.Message.ID == e.ev.Message.ID {
-				o.list = slices.Delete(o.list, i, i+1)
+		for i := o.list.n - 1; i >= 0 && i >= o.list.n-64; i-- {
+			if l := o.list.at(i); l.passing && l.session == e.session && l.ev.Message != nil && l.ev.Message.ID == e.ev.Message.ID {
+				o.list.remove(i)
 				break
 			}
 		}
 	}
-	o.list = append(o.list, e)
+	o.list.push(e)
 	if !e.passing {
 		o.store(e, o.logf)
 	}
-	cut := 0
-	for cut < len(o.list) && (len(o.list)-cut > KeepMax || time.Since(o.list[cut].at) > Keep) {
-		cut++
-	}
-	if cut > 0 {
-		o.list = append([]entry(nil), o.list[cut:]...)
+	for o.list.n > 0 && time.Since(o.list.at(0).at) > Keep {
+		o.list.pop()
 	}
 	close(o.wake)
 	o.wake = make(chan struct{})
@@ -108,11 +106,22 @@ func (o *outbox) add(e entry) entry {
 func (o *outbox) after(sn int64) ([]entry, <-chan struct{}) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	i := len(o.list)
-	for i > 0 && o.list[i-1].sn > sn && time.Since(o.list[i-1].at) <= Keep {
+	i := o.list.n
+	for i > 0 {
+		e := o.list.at(i - 1)
+		if e.sn <= sn || time.Since(e.at) > Keep {
+			break
+		}
 		i--
 	}
-	return append([]entry(nil), o.list[i:]...), o.wake
+	var out []entry
+	if i < o.list.n {
+		out = make([]entry, o.list.n-i)
+		for j := range out {
+			out[j] = *o.list.at(i + j)
+		}
+	}
+	return out, o.wake
 }
 
 func (o *outbox) last() int64 {
@@ -125,8 +134,8 @@ func (o *outbox) last() int64 {
 func (o *outbox) message(session, id string) (entry, bool) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	for i := len(o.list) - 1; i >= 0; i-- {
-		e := o.list[i]
+	for i := o.list.n - 1; i >= 0; i-- {
+		e := *o.list.at(i)
 		if e.session == session && e.ev.Message != nil && e.ev.Message.ID == id {
 			return e, true
 		}
@@ -138,6 +147,7 @@ func (o *outbox) message(session, id string) (entry, bool) {
 // (mentions.go).
 func (s *Service) render(e entry, app, login string) Event {
 	ev := e.ev
+	ev.Audience = nil
 	if ev.Message != nil {
 		m := *ev.Message
 		var cev *channel.Event
@@ -492,27 +502,30 @@ func (s *Service) serveEvents(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	go s.deliver(ctx, cancel, cn, cursor)
-	// WATCH: the states this stream carries now (each WATCH replaces the last).
-	stopWatch := func() {}
-	defer func() { stopWatch() }()
-	watch := func(keys []string) {
-		stopWatch()
-		if len(keys) == 0 || !c.Only {
-			stopWatch = func() {}
+	// One watch per connection. A replacement does not cancel a frame in flight.
+	var changes chan Watch
+	watch := func(w Watch) {
+		if !c.Only {
 			return
 		}
-		wctx, wcancel := context.WithCancel(ctx)
-		stopWatch = wcancel
-		go func() {
-			err := s.b.Watch(wctx, r, c, keys, func(kind string, data []byte) error {
-				return cn.send(wctx, OpState, State{Type: kind, Data: data})
-			})
-			if err != nil && wctx.Err() == nil {
-				cancel()
+		if changes == nil {
+			if len(w.Keys) == 0 {
+				return
 			}
-		}()
+			changes = make(chan Watch, 1)
+			go func() {
+				defer cancel()
+				_ = s.b.Watch(ctx, r, c, changes, func(kind string, data []byte) error {
+					return cn.send(ctx, OpState, State{Type: kind, Data: data})
+				})
+			}()
+		}
+		select {
+		case changes <- w:
+		case <-ctx.Done():
+		}
 	}
-	watch(id.Watch)
+	watch(Watch{Keys: id.Watch})
 	for {
 		rctx, rcancel := context.WithTimeout(ctx, DeadAfter)
 		_, b, err := ws.Read(rctx)
@@ -532,7 +545,7 @@ func (s *Service) serveEvents(w http.ResponseWriter, r *http.Request) {
 		case OpWatch:
 			var wb Watch
 			if json.Unmarshal(sig.Body, &wb) == nil {
-				watch(wb.Keys)
+				watch(wb)
 			}
 		}
 	}
@@ -596,13 +609,17 @@ func (s *Service) deliver(ctx context.Context, cancel func(), cn *conn, done int
 					}
 				case cn.peer:
 					// Another Iridium: once, as its app, where it sees the channel.
-					if e.app == "" {
+					left := e.app == cn.app && e.login == "" && e.ev.Type == "guild-member-removed"
+					if e.app == "" || left {
 						var l LoginInfo
 						if len(logins) > 0 {
 							l = logins[0]
 						}
-						if c := (Caller{App: cn.app, Login: l.ID, LoginName: l.Name}); s.sees(c, e) && s.hears(c, e) {
+						if c := (Caller{App: cn.app}); left || s.sees(c, e) && s.hears(c, e) {
 							ev := s.render(e, cn.app, l.ID)
+							if p, ok := s.b.(PeerEvents); ok && ev.Channel != nil {
+								ev.Audience = p.PeerAudience(c, e.session)
+							}
 							if l.ID != "" {
 								lg := s.loginOf(cn.app, l, cn.sn(l.ID), false)
 								ev.Login = &lg

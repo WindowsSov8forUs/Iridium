@@ -13,12 +13,6 @@ import (
 	"github.com/kumoSleeping/iridium/internal/remote/wire"
 )
 
-// browserScope is the roots the caller may browse on app: nil, the whole computer, for one
-// not a guest; access.Denied for anyone else (docs/api.md "身份": no scopes).
-func (s *Server) browserScope(c caller, app string) ([]string, error) {
-	return nil, s.needNonGuest(c)
-}
-
 // browserLocation is a resolved web file-browser target: the folder there as the browser reads
 // it (within the login's scope) and the path there.
 type browserLocation struct {
@@ -31,6 +25,10 @@ type browserLocation struct {
 func (s *Server) browserAt(w http.ResponseWriter, r *http.Request) *browserLocation {
 	q := r.URL.Query()
 	c := callerOf(r)
+	if !webPerson(c) {
+		forbid(w, errGuest)
+		return nil
+	}
 	at, path, err := s.placeOf(c, q.Get("path"))
 	if err != nil {
 		s.error(w, err)
@@ -40,16 +38,9 @@ func (s *Server) browserAt(w http.ResponseWriter, r *http.Request) *browserLocat
 	if fold == nil {
 		return nil
 	}
-	scope, err := s.browserScope(c, cmp.Or(fold.App(), gate.HostID))
-	if err != nil {
-		s.error(w, err)
-		return nil
-	}
 	if path == "" {
 		path = "~"
-		if len(scope) > 0 {
-			path = scope[0]
-		} else if roots := fold.Roots(); len(roots) > 0 {
+		if roots := fold.Roots(); len(roots) > 0 {
 			path = roots[0]
 		}
 	}
@@ -57,10 +48,7 @@ func (s *Server) browserAt(w http.ResponseWriter, r *http.Request) *browserLocat
 		s.error(w, err)
 		return nil
 	}
-	for i, root := range scope {
-		scope[i], _ = s.pathAt(c, fold, root)
-	}
-	return &browserLocation{fold: fold.Browser(scope...), path: path}
+	return &browserLocation{fold: fold.Browser(), path: path}
 }
 
 // browseFiles is GET /v1/internal/web/files: one level of a folder on the host or a connected

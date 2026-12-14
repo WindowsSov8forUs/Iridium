@@ -22,6 +22,7 @@ import (
 	"github.com/kumoSleeping/iridium/internal/api"
 	"github.com/kumoSleeping/iridium/internal/ctx/assemble"
 	"github.com/kumoSleeping/iridium/internal/hold"
+	"github.com/kumoSleeping/iridium/internal/passthrough"
 	"github.com/kumoSleeping/iridium/internal/transcript"
 )
 
@@ -91,6 +92,7 @@ type Options struct {
 // open is what a process just spawned opens: a thread to resume, or a new one.
 type open struct {
 	cwd, thread, instructions string
+	files                     bool
 }
 
 type rpcError struct {
@@ -104,8 +106,8 @@ type reply struct {
 }
 
 type tool struct {
-	id, name string
-	input    any
+	id, server, name string
+	input            any
 }
 
 type pendingAsk struct {
@@ -188,10 +190,16 @@ type Driver struct {
 	// subs: the threads of this conversation's subagents (theirs too), each true while it works.
 	subs map[string]bool
 	// compact: a /compact went out; the next turn is its own. compactTurn: that turn's id.
-	compact     bool
-	compactTurn string
-	compactDone chan struct{}
-	compactAt   int // the context before a compaction item
+	compact       bool
+	compactTurn   string
+	compactDone   chan struct{}
+	compactAt     int  // the context before a compaction item
+	compactedTurn bool // emitted Compacted in the current turn (dedups item vs thread/compacted)
+}
+
+// ToolsHash fingerprints the MCP passthrough server contract attached at thread start/resume.
+func ToolsHash() string {
+	return agent.HashBytes([]byte(passthrough.Server), []byte("ir _file mcp"), []byte(strings.Join(passthrough.EnvVars, ",")))
 }
 
 func New(o Options) *Driver {
@@ -250,7 +258,7 @@ func (d *Driver) Spawn(o agent.SpawnOptions) (hold.Spec, error) {
 		}
 		instructions = string(b)
 	}
-	w := &open{cwd: o.Cwd, instructions: instructions}
+	w := &open{cwd: o.Cwd, instructions: instructions, files: !o.Probe && o.Session != ""}
 	if o.Resume {
 		w.thread = o.AgentSession
 	}
@@ -333,6 +341,14 @@ func (d *Driver) open(proc int, w *open, ready chan struct{}) {
 			}
 		}
 		params := map[string]any{"cwd": w.cwd, "approvalPolicy": policy(d.mode), "sandbox": "danger-full-access", "developerInstructions": w.instructions}
+		// Dynamic tools persist on threads created with them, but thread/resume
+		// cannot add them to an existing thread. MCP config works for both.
+		if w.files {
+			params["config"] = map[string]any{"mcp_servers": map[string]any{
+				passthrough.Server: map[string]any{"command": "ir", "args": []string{"_file", "mcp"},
+					"env_vars": passthrough.EnvVars},
+			}}
+		}
 		if d.pick.model != "" {
 			params["model"] = d.pick.model
 		}
@@ -462,7 +478,7 @@ func (d *Driver) resetLocked() {
 	if d.compactDone != nil {
 		close(d.compactDone)
 	}
-	d.compact, d.compactTurn, d.compactDone = false, "", nil
+	d.compact, d.compactTurn, d.compactDone, d.compactedTurn = false, "", nil, false
 	d.readyErr = nil
 	d.thread, d.model, d.effort, d.version = "", "", "", ""
 	d.models, d.usage, d.asks = nil, nil, nil
@@ -787,19 +803,14 @@ func (d *Driver) SetEffort(ctx context.Context, level string) error {
 		return err
 	}
 	d.mu.Lock()
-	name := d.pick.model
-	if name == "" {
-		name = d.model
-	}
+	name := cmp.Or(d.pick.model, d.model, "default")
 	d.mu.Unlock()
-	if name != "" {
-		models, err := d.listModels(ctx)
-		if err != nil {
-			return err
-		}
-		if m, ok := findModel(models, name); ok && len(m.Efforts) > 0 && !m.takes(level) {
-			return fmt.Errorf("codex: %s takes no effort %q", m.ID, level)
-		}
+	models, err := d.listModels(ctx)
+	if err != nil {
+		return err
+	}
+	if m, ok := findModel(models, name); ok && len(m.Efforts) > 0 && !m.takes(level) {
+		return fmt.Errorf("codex: %s takes no effort %q", m.ID, level)
 	}
 	d.mu.Lock()
 	d.pick.effort = level
@@ -1087,6 +1098,7 @@ func (d *Driver) feed(line []byte, replay bool) []byte {
 			return nil
 		}
 		d.turn = t.ID
+		d.compactedTurn = false
 		if d.compact && d.compactTurn == "" {
 			d.compactTurn = t.ID
 		}
@@ -1111,7 +1123,7 @@ func (d *Driver) feed(line []byte, replay bool) []byte {
 			d.move(agent.Compacting, "")
 		default:
 			if name, input, ok := toolOf(it); ok {
-				d.tools[it.ID] = tool{it.ID, name, input}
+				d.tools[it.ID] = tool{it.ID, it.Server, name, input}
 				d.EmitLocked(agent.ToolStart{ID: it.ID, Name: name, Input: input})
 			}
 		}
@@ -1134,6 +1146,7 @@ func (d *Driver) feed(line []byte, replay bool) []byte {
 			if d.usage != nil {
 				c.After = d.usage.Last.Total
 			}
+			d.compactedTurn = true
 			d.EmitLocked(c)
 			if d.state == agent.Compacting {
 				d.move(agent.Running, "")
@@ -1175,12 +1188,24 @@ func (d *Driver) feed(line []byte, replay bool) []byte {
 		}
 	case "account/rateLimits/updated":
 		d.rated(p.RateLimits)
+	case "thread/compacted":
+		if !d.compactedTurn {
+			c := agent.Compacted{Before: d.compactAt}
+			if d.usage != nil {
+				c.After = d.usage.Last.Total
+			}
+			d.compactedTurn = true
+			d.EmitLocked(c)
+			if d.state == agent.Compacting {
+				d.move(agent.Running, "")
+			}
+		}
 	case "turn/completed":
 		d.completed(p.Turn)
 	case "thread/status/changed", "thread/started", "configWarning", "remoteControl/status/changed", "account/updated",
 		"mcpServer/startupStatus/updated", "deprecationNotice", "turn/moderationMetadata", "thread/goal/cleared",
 		"hook/started", "hook/completed", "thread/settings/updated", "turn/diff/updated", "thread/queue/changed",
-		"thread/name/updated", "skills/changed", "turn/plan/updated", "thread/compacted":
+		"thread/name/updated", "skills/changed", "turn/plan/updated":
 	default:
 		d.Note(m.Method)
 	}
@@ -1317,7 +1342,7 @@ func (d *Driver) toAsk(m *message, p map[string]any) (api.Ask, bool) {
 		server := str("serverName")
 		a.Tool, a.Input = "mcp__"+server, meta["tool_params"]
 		for _, t := range d.tools {
-			if strings.HasPrefix(t.name, "mcp__"+server+"__") {
+			if t.server == server {
 				a.Tool, a.Input, a.ToolUseID = t.name, t.input, t.id
 			}
 		}
@@ -1474,7 +1499,7 @@ func (d *Driver) completed(raw json.RawMessage) {
 		d.EmitLocked(u)
 	}
 	d.run = agent.Tokens{}
-	d.turn, d.starting = "", false
+	d.turn, d.starting, d.compactedTurn = "", false, false
 	if compact {
 		d.endCompactLocked()
 	}
@@ -1531,6 +1556,9 @@ func toolOf(it item) (string, any, bool) {
 	case "imageGeneration":
 		return "image_gen", map[string]any{}, true
 	case "mcpToolCall":
+		if n, ok := passthrough.ServerTool(it.Server, it.Tool); ok {
+			return n, args, true
+		}
 		return "mcp__" + it.Server + "__" + it.Tool, args, true
 	case "dynamicToolCall":
 		return it.Tool, args, true

@@ -119,6 +119,8 @@ const (
 	// reads do: the path, resolved, within one of its folders. Without it nothing is written
 	// held to folders (folder.Computer's Within).
 	CapWriteScope = "fs.write.scope"
+	// CapIdle: it takes the event holds.idle (IdleEvent).
+	CapIdle = "holds.idle"
 )
 
 // AgentInfo is an agent installed there and how to start it. Argv is the program part, to which
@@ -467,4 +469,25 @@ const EventDenied = "denied"
 type DeniedEvent struct {
 	What string `json:"what"`
 	By   string `json:"by,omitempty"`
+}
+
+// EventIdle is the event holds.idle, to an executor that says CapIdle: the holds whose agents
+// idle between turns as the Iridium sees them (IdleEvent), sent as it connects and whenever that
+// changes. Ending one loses nothing (the Iridium starts it again, resumed, at the next message),
+// so an update's restart there need not wait for them (docs/exec.md "连上后跟上版本").
+const EventIdle = "holds.idle"
+
+// IdleEvent: Holds, all the holds idle now, each said again every time (none: none idle). Any
+// other is at work: in a turn, an ask open, a task of its own running, starting, or not known.
+type IdleEvent struct {
+	Holds []string `json:"holds"`
+}
+
+// CommitParams is fs.commit. A separate method makes an older executor
+// reject a conditional write instead of treating it as an unconditional one.
+type CommitParams struct {
+	Path  string   `json:"path"`
+	Base  string   `json:"base"`
+	Data  []byte   `json:"data"`
+	Scope []string `json:"scope,omitempty"`
 }

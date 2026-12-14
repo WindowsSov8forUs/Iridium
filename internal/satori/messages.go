@@ -153,18 +153,12 @@ func (s *Service) blockGet(_ context.Context, c Caller, body []byte) (any, error
 		// block by its uuid), else still in the queue.
 		return s.inputMessage(c, st, req.MessageID, noMessage)
 	}
-	p, err := s.b.Messages(st.ID, -1, off)
+	p, err := s.b.Messages(st.ID, -1, off, api.RecordView{At: req.MessageID})
 	if err != nil {
 		return nil, err
 	}
-	var b api.Block
-	if i := slices.IndexFunc(p.Blocks, func(b api.Block) bool { return b.At == req.MessageID }); i >= 0 {
-		b = p.Blocks[i]
-	} else if i := slices.IndexFunc(p.Blocks, func(b api.Block) bool { return b.Result != nil && b.Result.At == req.MessageID }); i >= 0 {
-		// A result on its call's line (Codex's): the page has it in its call's block.
-		c, r := p.Blocks[i], p.Blocks[i].Result
-		b = api.Block{At: r.At, Kind: api.BlockKindResult, ID: c.ID, Time: r.Time, Text: r.Text, Length: r.Length, Error: r.Error, Images: r.Images}
-	} else {
+	b, ok := p.BlockAt(req.MessageID)
+	if !ok {
 		return nil, noMessage
 	}
 	if b.Length > len([]rune(b.Text)) {
@@ -178,7 +172,7 @@ func (s *Service) blockGet(_ context.Context, c Caller, body []byte) (any, error
 // inputMessage is the message input id became: its block in the latest page, else its place
 // in the queue.
 func (s *Service) inputMessage(c Caller, st *api.SessionState, id string, none error) (any, error) {
-	p, err := s.b.Messages(st.ID, -1, -1)
+	p, err := s.b.Messages(st.ID, -1, -1, api.RecordView{})
 	if err != nil {
 		return nil, err
 	}
@@ -214,6 +208,7 @@ func (s *Service) blockList(_ context.Context, c Caller, body []byte) (any, erro
 		Order     string `json:"order"`
 		Data      struct {
 			Blocks bool `json:"blocks"`
+			Brief  bool `json:"brief"`
 		} `json:"_data"`
 	}
 	if err := decode(body, &req); err != nil {
@@ -243,16 +238,25 @@ func (s *Service) blockList(_ context.Context, c Caller, body []byte) (any, erro
 	} else if dir != "before" {
 		return nil, bad("with no next, the direction is before")
 	}
+	// Brief requests use the same session check and page boundaries. A peer
+	// that returned an ordinary page still must not send bodies to the client.
+	read := func(before, after int64) (api.MessagePage, error) {
+		p, err := s.b.Messages(st.ID, before, after, api.RecordView{Brief: req.Data.Brief})
+		if err != nil || !req.Data.Brief {
+			return p, err
+		}
+		return BriefPage(p, s.b.Mask), nil
+	}
 	var before, after *api.MessagePage
 	if dir == "before" || dir == "around" {
-		p, err := s.b.Messages(st.ID, at, -1) // at < 0: the latest
+		p, err := read(at, -1) // at < 0: the latest
 		if err != nil {
 			return nil, err
 		}
 		before = &p
 	}
 	if dir == "after" || dir == "around" {
-		p, err := s.b.Messages(st.ID, -1, at)
+		p, err := read(-1, at)
 		if err != nil {
 			return nil, err
 		}
@@ -263,8 +267,10 @@ func (s *Service) blockList(_ context.Context, c Caller, body []byte) (any, erro
 	var blocks []api.Block
 	add := func(bs []api.Block) {
 		for _, b := range bs {
-			out.Data = append(out.Data, s.messageOf(c, st.Session, b, guild))
-			if req.Data.Blocks {
+			if !req.Data.Brief {
+				out.Data = append(out.Data, s.messageOf(c, st.Session, b, guild))
+			}
+			if req.Data.Blocks || req.Data.Brief {
 				blocks = append(blocks, s.maskBlock(b))
 			}
 		}
@@ -289,9 +295,13 @@ func (s *Service) blockList(_ context.Context, c Caller, body []byte) (any, erro
 		more := false
 		if cut, ok := cutAfter(bs, limit); limit > 0 && ok {
 			bs, more, end = bs[:cut], true, lineOf(bs[cut].At)
+		} else if req.Data.Brief {
+			// The state already has a record end. Don't read the next
+			// page just to discard it while summarizing a range.
+			more = end > at && end < st.End
 		} else if len(bs) > 0 && end > at {
 			// The page stopped short of the end: more is written after it.
-			if rest, err := s.b.Messages(st.ID, -1, end); err == nil {
+			if rest, err := s.b.Messages(st.ID, -1, end, api.RecordView{}); err == nil {
 				more = len(rest.Blocks) > 0
 			}
 		}
@@ -314,7 +324,8 @@ func (s *Service) blockList(_ context.Context, c Caller, body []byte) (any, erro
 		slices.Reverse(out.Data)
 		slices.Reverse(blocks)
 	}
-	if req.Data.Blocks {
+	if req.Data.Blocks || req.Data.Brief {
+		out.XData.Brief = req.Data.Brief
 		out.XData.Blocks = nonNil(blocks)
 	}
 	return out, nil

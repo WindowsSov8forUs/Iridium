@@ -132,3 +132,74 @@ func TestAgyJoinedMidMessage(t *testing.T) {
 		t.Fatalf("notices %q", seq)
 	}
 }
+
+// Live 2026-12-13: a daemon restarts mid-turn and takes up a running agy process, then a user
+// steers a new message into the turn. agy answers the earlier daemon's prompt with end_turn and
+// usage immediately; the turn must not end prematurely (which closed the new call as silent).
+func TestAgyTakenUpSteer(t *testing.T) {
+	t.Setenv(testagent.AgyNoEcho, "1")
+	r := newRig(t, nil)
+	id, err := r.m.Create(context.Background(), api.NewSession{Agent: api.AgentAgy, Cwd: r.cwd, Text: testagent.AgySteer + " write it"}, "网页")
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.waitState(id, "the turn", func(s *api.SessionState) bool { return s.Status == api.StatusRunning })
+	time.Sleep(200 * time.Millisecond) // the first chunk is written to out.log
+
+	// Restart the daemon while the first prompt is still in flight.
+	r.m.Close()
+	time.Sleep(300 * time.Millisecond)
+	r.start(r.options())
+	r.waitState(id, "taken up running", func(s *api.SessionState) bool {
+		return s.Live && s.Model == "fake-flash" && s.Status == api.StatusRunning
+	})
+
+	var mu sync.Mutex
+	var turnEnds int
+	var notes []Notice
+	r.m.Watch(func(n Notice) {
+		if n.Session != id {
+			return
+		}
+		mu.Lock()
+		if n.Kind == NoticeTurnEnd {
+			turnEnds++
+		}
+		notes = append(notes, n)
+		mu.Unlock()
+	})
+
+	if _, _, err := r.m.SendWith(context.Background(), id, "@Neon also check", "网页", true); err != nil {
+		t.Fatal(err)
+	}
+	r.waitState(id, "the reply", func(s *api.SessionState) bool {
+		return s.Status == api.StatusIdle && s.Last != nil && s.Last.Text == "ok"
+	})
+	time.Sleep(100 * time.Millisecond)
+
+	mu.Lock()
+	gotEnds := turnEnds
+	var seq []string
+	for _, n := range notes {
+		if n.Kind == NoticeUserRecorded || n.Kind == NoticeMessage {
+			seq = append(seq, string(n.Kind)+":"+n.Text)
+		}
+	}
+	mu.Unlock()
+	if gotEnds != 1 {
+		t.Fatalf("NoticeTurnEnd count = %d, want 1 (premature turn end on steered taken-up session)", gotEnds)
+	}
+	var got []string
+	for _, b := range r.messages(id) {
+		if b.Kind == api.BlockKindUser || b.Kind == api.BlockKindAssistant {
+			got = append(got, string(b.Kind)+":"+b.Text)
+		}
+	}
+	want := []string{"user:" + testagent.AgySteer + " write it", "assistant:Here:\n```go\nfunc main() {}\n```", "user:@Neon also check", "assistant:ok"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("blocks %q, want %q", got, want)
+	}
+	if len(seq) < 3 || seq[len(seq)-3] != string(NoticeMessage)+":Here:\n```go\nfunc main() {}\n```" || !strings.HasPrefix(seq[len(seq)-2], string(NoticeUserRecorded)+":") {
+		t.Fatalf("notices %q", seq)
+	}
+}

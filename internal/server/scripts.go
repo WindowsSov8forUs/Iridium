@@ -291,6 +291,20 @@ func cond[T any](ok bool, a, b T) T {
 	return b
 }
 
+func (s *Server) removeScript(ch, name string) error {
+	if _, err := s.st.RemoveScript(ch, name); err != nil {
+		return err
+	}
+	k := scriptKey(ch, name)
+	s.scripts.mu.Lock()
+	defer s.scripts.mu.Unlock()
+	delete(s.scripts.next, k)
+	for _, stop := range s.scripts.active[k] {
+		stop()
+	}
+	return nil
+}
+
 func (s *Server) scriptRemove(w http.ResponseWriter, r *http.Request) {
 	// Another Iridium's channel: asked there, its to allow (nodeChannel).
 	if s.nodeChannel(w, r, "scripts/"+url.PathEscape(r.PathValue("name"))) {
@@ -304,7 +318,7 @@ func (s *Server) scriptRemove(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if _, err := s.st.RemoveScript(ch, x.Name); err != nil {
+	if err := s.removeScript(ch, x.Name); err != nil {
 		s.fault(w, err)
 		return
 	}
@@ -401,7 +415,7 @@ func triggersOf(x store.Script) []api.Trigger {
 // scriptBy is who c is, as a script keeps who made or changed it: an agent with its session,
 // model.
 func (s *Server) scriptBy(c caller) string {
-	by := api.ScriptBy{Member: s.readerOf(c), Name: s.satoriUser(c).Name, At: time.Now().UnixMilli()}
+	by := api.ScriptBy{Who: s.opener(c), Limited: c.Limited, Member: s.readerOf(c), Name: s.satoriUser(c).Name, At: time.Now().UnixMilli()}
 	if c.session != "" {
 		by.Member, by.Session, by.Nick = ident.AgentOf(s.self, c.session), c.session, s.ch.Shown(c.session)
 		by.Name = by.Nick
@@ -463,11 +477,12 @@ type scriptJob struct {
 // scriptRuns keeps one run of a script at a time, and at most one waiting behind it: the
 // latest (the ones between are dropped). links: the run each script running now goes on.
 type scriptRuns struct {
-	mu    sync.Mutex
-	busy  map[string]bool
-	next  map[string]*scriptJob
-	links map[string]relay.Link
-	cron  map[string]time.Time // the minute each script's cron last fired
+	active map[string]map[*scriptJob]context.CancelFunc
+	mu     sync.Mutex
+	busy   map[string]bool
+	next   map[string]*scriptJob
+	links  map[string]relay.Link
+	cron   map[string]time.Time // the minute each script's cron last fired
 }
 
 func scriptKey(ch, name string) string { return ch + "\x00" + strings.ToLower(name) }
@@ -575,7 +590,24 @@ func (s *Server) runScript(x store.Script, j scriptJob) store.ScriptRun {
 		s.scripts.mu.Unlock()
 	}()
 	ctx, cancel := context.WithTimeout(context.Background(), ScriptTimeout)
-	defer cancel()
+	s.scripts.mu.Lock()
+	if s.scripts.active == nil {
+		s.scripts.active = map[string]map[*scriptJob]context.CancelFunc{}
+	}
+	if s.scripts.active[k] == nil {
+		s.scripts.active[k] = map[*scriptJob]context.CancelFunc{}
+	}
+	s.scripts.active[k][&j] = cancel
+	s.scripts.mu.Unlock()
+	defer func() {
+		cancel()
+		s.scripts.mu.Lock()
+		delete(s.scripts.active[k], &j)
+		if len(s.scripts.active[k]) == 0 {
+			delete(s.scripts.active, k)
+		}
+		s.scripts.mu.Unlock()
+	}()
 	var cmd *exec.Cmd
 	if runtime.GOOS == "windows" {
 		cmd = exec.CommandContext(ctx, "cmd", "/C", x.Run)
@@ -647,6 +679,11 @@ func (s *Server) runScript(x store.Script, j scriptJob) store.ScriptRun {
 // it last, as an agent's ir acts for its session's turn.
 func (s *Server) scriptCaller(x store.Script) caller {
 	by := byOf(x.Changed)
+	if app, login, ok := ident.Login(by.Who); ok {
+		id := s.identity(app, login, by.Name)
+		id.Limited = by.Limited
+		return caller{Identity: id, agent: by.Session != ""}
+	}
 	if by.Session != "" {
 		if o, ok := s.originOf(by.Session); ok {
 			return caller{Identity: o, agent: true}

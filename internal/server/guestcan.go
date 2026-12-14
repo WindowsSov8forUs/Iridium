@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -16,6 +17,7 @@ import (
 	"github.com/kumoSleeping/iridium/internal/pathsafe"
 	"github.com/kumoSleeping/iridium/internal/place"
 	"github.com/kumoSleeping/iridium/internal/session"
+	"github.com/kumoSleeping/iridium/internal/store"
 )
 
 // Inside the channels and folder groups given to it, a guest acts as a member (kumo,
@@ -40,7 +42,7 @@ var errNonGuestHere = &access.Denied{Reason: "someone not a guest is in this cha
 // of another Iridium (isLinkCaller), acts in channel ch as one of its members: ch is a channel it
 // enters (another Iridium's: one its link shares); for an agent, one its session is in too.
 func (s *Server) guestActs(c caller, ch string) bool {
-	if !c.Web() && !s.isLinkCaller(c) || c.script != "" || s.ch == nil || s.nonGuest(c) {
+	if c.script != "" || s.ch == nil || s.nonGuest(c) {
 		return false
 	}
 	if _, is := s.ch.Channel(ch); !is {
@@ -48,6 +50,9 @@ func (s *Server) guestActs(c caller, ch string) bool {
 	}
 	if c.byAgent() && (c.session == "" || !s.ch.In(ch, c.session)) {
 		return false
+	}
+	if !c.Web() {
+		return s.nonGuestAt(c, ch)
 	}
 	return s.entersHere(c, ch)
 }
@@ -122,6 +127,12 @@ func (s *Server) steers(h http.HandlerFunc) http.HandlerFunc {
 
 // guestHere: c is a guest acting in the channel the request's {id} names (guestActs).
 func (s *Server) guestHere(c caller, r *http.Request) bool {
+	// A local login may manage a remote channel only under its own grant
+	// there. The provider checks the channel against the shared groups.
+	if app, _, remote := s.remoteID(r.PathValue("id")); remote && c.Web() {
+		grant, _ := s.receivedGrant(c, app)
+		return grant.Bash
+	}
 	ch, _, err := s.seeingChannel(c, r.PathValue("id"))
 	return err == nil && s.guestActs(c, ch)
 }
@@ -142,7 +153,7 @@ func (s *Server) webGuest(c caller, r *http.Request) bool {
 // channel shared with it, and whose + there, list them (docs/link.md "对方 agent 的操作").
 func (s *Server) readsChoices(c caller, r *http.Request) bool {
 	q := r.URL.Query()
-	return s.webGuest(c, r) || s.isLinkCaller(c) && (q.Get("node") == "" && q.Get("app") == "" || s.nonGuestAt(c, q.Get("channel")))
+	return s.webGuest(c, r) || s.linkRights(c).Bash && (q.Get("node") == "" && q.Get("app") == "" || s.nonGuestAt(c, q.Get("channel")))
 }
 
 // nonGuestAt: c acts on channel or session id as one not a guest, judged as its person (an
@@ -152,17 +163,22 @@ func (s *Server) readsChoices(c caller, r *http.Request) bool {
 // runs for it (linkPeer.Owns; docs/link.md "Link 互信"; its guests get nothing of a link, which
 // that Iridium holds back). The one check of it.
 func (s *Server) nonGuestAt(c caller, id string) bool {
+	return s.nonGuestAtGuild(c, id, func() (int64, bool) { return s.guildOf(id) })
+}
+
+func (s *Server) nonGuestAtGuild(c caller, id string, guild func() (int64, bool)) bool {
 	if s.nonGuest(c) {
 		return true
 	}
-	l, p, ok := s.turnLink(c)
-	if !ok || s.ch == nil || id == "" {
+	l, _, ok := s.turnLink(c)
+	if !ok || !s.linkRights(c).Bash || s.ch == nil || id == "" {
 		return false
 	}
 	if _, is := s.ch.Channel(id); is {
-		return s.entersHere(p, id)
+		g, found := guild()
+		return found && l.Shares(g)
 	}
-	return s.linkRecord(l, id) || linkPeer{s: s, l: l}.Owns(id)
+	return s.linkRecord(l, id) || linkPeer{s: s, l: l}.Drives(id)
 }
 
 // linkNonGuest: c is another Iridium's, in channel {id} its link shares (nonGuestAt): one not a
@@ -186,19 +202,30 @@ func (s *Server) usesAgent(c caller, ch, id string) (*api.SessionState, error) {
 // Iridium runs for a channel here is, driven by this one (that one let it, as it asked). False:
 // c is none such.
 func (s *Server) joinsItself(c caller, ch string, req api.NewMember) (caller, bool) {
-	sid, ok := strings.CutPrefix(c.Login, ident.AgentPrefix)
-	if !ok || sid == "" || req.Session != sid || !s.isLinkCaller(c) || !s.nonGuestAt(c, ch) {
+	callerSID, ok := strings.CutPrefix(c.Login, ident.AgentPrefix)
+	target := req.Session
+	if !ok || callerSID == "" || target == "" || !s.isLinkCaller(c) || !s.nonGuestAt(c, ch) {
 		return caller{}, false
 	}
-	if r, far := s.farOf(sid); !far {
-		if err := s.keepFar(sid, farRow{App: c.App}); err != nil {
-			s.logf("server: %s of app %s, joining %s: %v", sid, c.App, ch, err)
+	if s.ch != nil {
+		if _, is := s.ch.Channel(target); is {
+			return caller{}, false
+		}
+	}
+	if s.m != nil {
+		if _, err := s.m.State(target); err == nil {
+			return caller{}, false
+		}
+	}
+	if r, far := s.farOf(target); !far {
+		if err := s.keepFar(target, farRow{App: c.App}); err != nil {
+			s.logf("server: %s of app %s, joining %s: %v", target, c.App, ch, err)
 			return caller{}, false
 		}
 	} else if r.App != c.App {
 		return caller{}, false
 	}
-	return s.linkAgent(c.Identity, sid)
+	return s.linkAgent(c.Identity, target)
 }
 
 // guestMember checks a new member a guest adds to channel ch (memberAdd, a new channel's): a new
@@ -282,7 +309,7 @@ func (s *Server) nonGuestsIn(ch string) bool {
 			return true
 		}
 		info, ok := s.gate().Endpoint(id)
-		return ok && (info.Host() || info.Kind == gate.KindPanel && s.loginAccessOf(info.ID).nonGuest)
+		return ok && (info.Host() || info.Kind == gate.KindPanel && !s.guestLogin(info.ID))
 	}
 	if c, ok := s.ch.Channel(ch); ok && c.Creator != "" && nonGuest(c.Creator) {
 		return true
@@ -310,9 +337,9 @@ func (s *Server) guestChannel(c caller, req *api.NewSession) error {
 	// Another Iridium's: in a folder group its link shares.
 	given := func(g int64) bool {
 		if linked {
-			return l.Shares(g)
+			return l.Shares(g) && s.linkRights(c).Allows(g)
 		}
-		return c.Web() && slices.Contains(s.loginAccessOf(c.Login).guilds, g)
+		return c.Web() && s.can(c.Identity, store.Host).Allows(g)
 	}
 	if req.Workspace == 0 || !given(req.Workspace) {
 		return &access.Denied{Reason: "a guest makes a channel in a folder group given to it (guild_id)"}
@@ -327,9 +354,6 @@ func (s *Server) guestChannel(c caller, req *api.NewSession) error {
 	}
 	if req.Computer != "" || req.Node != "" {
 		return &access.Denied{Reason: "a guest makes a channel in its folder group's folder"}
-	}
-	if req.Cwd == "" {
-		req.Computer, req.Cwd = gate.HostID, gp.Path
 	}
 	if req.Members != nil {
 		if len(req.Members.People) > 0 && !linked {
@@ -346,13 +370,23 @@ func (s *Server) guestChannel(c caller, req *api.NewSession) error {
 
 // guestUnder checks, after where, that guest c's new channel's folder is folder group g's or
 // one under it.
-func (s *Server) guestUnder(c caller, req *api.NewSession) error {
+func (s *Server) guestUnder(ctx context.Context, c caller, req *api.NewSession) error {
 	if s.nonGuest(c) {
 		return nil
 	}
 	g, err := s.st.Workspace(req.Workspace)
 	if req.Cwd != "" {
 		req.Cwd = filepath.Clean(req.Cwd) // no "..": under it as written
+	}
+	if err == nil && g.Path == "" {
+		dir, e := s.scratchAt(ctx, "")
+		if e != nil {
+			return e
+		}
+		if req.Computer == "" && req.Cwd == dir {
+			return nil
+		}
+		return &access.Denied{Reason: "an unbound group uses the scratch directory"}
 	}
 	if err != nil || req.Computer != "" || !pathsafe.Within(req.Cwd, g.Path) {
 		return &access.Denied{Reason: "a guest makes a channel in its folder group's folder or one under it"}

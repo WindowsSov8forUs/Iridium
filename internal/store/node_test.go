@@ -95,6 +95,14 @@ func TestNodeIDs(t *testing.T) {
 		}
 		return out
 	}
+	if err := s.PutGitHub(GitHub{Member: fxKumo, Login: "octocat"}, "test-token"); err != nil {
+		t.Fatal(err)
+	}
+	// A binding already unreadable under its old key: this token was sealed for a different member.
+	unreadable := s.Kept(githubKey + fxKumo)
+	if err := s.Keep(githubKey+fxOtae, unreadable); err != nil {
+		t.Fatal(err)
+	}
 	before := rows()
 	rep, err := s.NodeIDs()
 	if err != nil {
@@ -165,9 +173,21 @@ func TestNodeIDs(t *testing.T) {
 	if !s.any(t, `SELECT rowid FROM channel_fts WHERE rowid = (SELECT rowid FROM channel_messages WHERE seq = 1)`) {
 		t.Error("the message rewritten not indexed")
 	}
+	wantGitHub(t, s, kumo, "octocat", "test-token")
+	otae := self + "/" + fxOtae
+	if s.Kept(githubKey+otae) != unreadable {
+		t.Fatal("the unreadable binding did not move intact")
+	}
+	if _, _, _, err := s.GitHubToken(otae); err == nil {
+		t.Fatal("expected the unreadable binding to still report an error")
+	}
+	binding := s.Kept(githubKey + kumo)
 	again, err := s.NodeIDs()
 	if err != nil || again.Backup != "" || len(again.Changed) != 0 {
 		t.Fatalf("run again: %+v %v", again, err)
+	}
+	if s.Kept(githubKey+kumo) != binding {
+		t.Fatal("running the upgrade again changed the binding")
 	}
 }
 
@@ -207,10 +227,15 @@ func TestRenameApp(t *testing.T) {
 	if _, err := s.db.Exec(`INSERT INTO avatars (key, image, version, at) VALUES (?, x'00', 'v', 1)`, "nodeface:"+fxPeer+":/v1/internal/channels/c9/avatar"); err != nil {
 		t.Fatal(err)
 	}
+	// The external GitHub login may have the same name as the app.
+	if err := s.PutGitHub(GitHub{Member: fxPeer + "/p1", Login: fxPeer}, "peer-token"); err != nil {
+		t.Fatal(err)
+	}
 	rows, err := s.RenameApp(fxPeer, next)
 	if err != nil {
 		t.Fatal(err)
 	}
+	wantGitHub(t, s, next+"/p1", fxPeer, "peer-token")
 	if rows["channel_messages.text"] != 1 {
 		t.Errorf("rows: %v", rows)
 	}
@@ -291,5 +316,33 @@ func TestRenameLeftovers(t *testing.T) {
 	}
 	if again, err := s.RenameLeftovers(); err != nil || len(again) != 0 {
 		t.Fatalf("run again: %v, %v", again, err)
+	}
+}
+
+// A warm list must reflect identity changes and removal of a designated Master.
+func TestAccessIdentityChanges(t *testing.T) {
+	s, _ := open(t)
+	const machine = "link:desk"
+	must(t, s.ChangeAccess(machine, "old/person", "", &Access{Bash: true}))
+	must(t, s.Keep("master", s.Node()+"/owner"))
+	if !grantsOf(t, s, machine).Users["old/person"].Bash || grantsOf(t, s, Host).Master == "" {
+		t.Fatal("missing initial rights")
+	}
+	_, err := s.RenameApp("old", "new")
+	must(t, err)
+	if m := grantsOf(t, s, machine); m.Users["old/person"].Bash || !m.Users["new/person"].Bash {
+		t.Error("rename left stale grants")
+	}
+	if m := grantsOf(t, s, Host); m.Master != s.Node()+"/owner" {
+		t.Error("unrelated rename changed Master")
+	}
+	must(t, s.ForgetKept("master"))
+	if grantsOf(t, s, Host).Master != "" {
+		t.Error("removed Master still has access")
+	}
+	_, err = s.db.Exec(`INSERT INTO apps(id,name,type,created_at,owner) VALUES('bot','bot','bot',1,'owner')`)
+	must(t, err)
+	if grantsOf(t, s, "bot").Master != "" {
+		t.Error("a Bot owner became a machine Master")
 	}
 }

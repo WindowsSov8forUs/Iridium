@@ -5,11 +5,14 @@
 // (全体成员, 全体Agent) a mark and the words, no key. One form, in a person's words and in an
 // agent's Markdown (chat/markdown.tsx, by the link lib.ts linkNicks makes of it).
 import { Popover } from "@base-ui/react/popover";
+import { useQueryClient } from "@tanstack/react-query";
 import { Bot, Users } from "lucide-react";
 import { createContext, useContext, useRef, useState, type ReactNode } from "react";
+import { ahead } from "../../prefetch";
 import { PopSurface } from "../../ui";
+import { cardAhead } from "./gate";
 import { Face, MemberPic } from "./face";
-import { agentID, localSession } from "../../who";
+import { agentID, localSession, who } from "../../who";
 import { Worded } from "../mention";
 import { fromSatori } from "../refs";
 import { ALL_AGENTS, ALL_MEMBERS, nickParts, userOf, type AgentRow, type Author } from "./lib";
@@ -53,10 +56,10 @@ export const namesOf = (agents: AgentRow[], people: AgentRow[]) => [...agents.ma
 
 const LINK = "inline-flex max-w-full items-baseline gap-1 rounded-sm align-baseline text-ink";
 
-export function NickLink({ nick }: { nick: string }) {
+export function NickLink({ nick, member }: { nick: string; member?: string }) {
   const ch = useContext(Nicks);
   const w = nick.toLowerCase();
-  const all = w === ALL_MEMBERS.toLowerCase() ? Users : w === ALL_AGENTS.toLowerCase() ? Bot : undefined;
+  const all = !member ? (w === ALL_MEMBERS.toLowerCase() ? Users : w === ALL_AGENTS.toLowerCase() ? Bot : undefined) : undefined;
   if (ch && all) {
     const Mark = all;
     return (
@@ -67,7 +70,17 @@ export function NickLink({ nick }: { nick: string }) {
       </span>
     );
   }
-  const m = ch && (ch.agents.find((x) => x.nick.toLowerCase() === w) ?? ch.people.find((x) => x.nick.toLowerCase() === w));
+  const byMember = (x: AgentRow) => {
+    if (!member) return false;
+    if (x.member === member) return true;
+    const parsed = who(member);
+    return parsed.kind === "agent" && !!parsed.session && x.session === parsed.session && (!parsed.node || !x.node || parsed.node === x.node);
+  };
+  const m =
+    ch &&
+    ((member && (ch.agents.find(byMember) ?? ch.people.find(byMember))) ||
+      ch.agents.find((x) => x.nick.toLowerCase() === w) ||
+      ch.people.find((x) => x.nick.toLowerCase() === w));
   if (!ch || !m) return <>@{nick}</>;
   return <MemberLink m={m} at />;
 }
@@ -95,6 +108,7 @@ export function ActorLink({ a, name }: { a: Author; name: string }) {
  *  before it), an agent's colour a stroke over them (colors.tsx Marked); pressed, its card. */
 function MemberLink({ m, at }: { m: AgentRow; at?: boolean }) {
   const ch = useContext(Nicks);
+  const qc = useQueryClient();
   const [open, setOpen] = useState(false);
   const key = useRef<HTMLButtonElement>(null);
   const color = useAgentColor(m);
@@ -103,12 +117,12 @@ function MemberLink({ m, at }: { m: AgentRow; at?: boolean }) {
     <Popover.Root open={open} onOpenChange={setOpen}>
       <Popover.Trigger
         render={
-          <button ref={key} type="button" className={`${LINK} underline decoration-ink-4 underline-offset-2 hover:decoration-ink-2`}>
+          <button ref={key} type="button" {...ahead(() => cardAhead(qc, m.member))} className={`${LINK} underline decoration-ink-4 underline-offset-2 hover:decoration-ink-2`}>
             <Marked color={color} wrap>
               {at && <span className="mr-0.5 text-ink-3">@</span>}
               {m.nick}
             </Marked>
-            <span className="self-center">{localSession(m) === undefined ? <MemberPic member={m.member} name={m.nick} avatar={m.avatar} agent={m.agent || undefined} node={m.node} size={14} /> : <Face id={m.session} agent={m.agent} size={14} />}</span>
+            <span className="self-center">{localSession(m) === undefined ? <MemberPic member={m.member} name={m.nick} avatar={m.avatar} agent={m.agent || undefined} node={m.node} size={14} /> : <Face id={m.session} agent={m.agent} src={m.avatar} size={14} />}</span>
           </button>
         }
       />

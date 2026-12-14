@@ -4,19 +4,29 @@
 // screen, close. Full screen is each system's own (kumo, 2026-11-22): a Mac's full screen (its green
 // button), Windows' maximise and back.
 import { Maximize2, Minimize2, Minus, Square, Copy, X } from "lucide-react";
-import { t } from "./i18n";
 import { cn, IconKey } from "./ui";
+
+export type WinKeyLabels = {
+  min: string;
+  max: string;
+  restore: string;
+  full: string;
+  unfull: string;
+  close: string;
+};
 
 /** Minimise, full screen (a Mac) or maximise (Windows, Linux), close. ask: the app asked a key's verb. */
 export function WinKeyPair({
   mac,
   full,
   ask,
+  labels,
   className,
 }: {
   mac: boolean;
   full: boolean;
   ask: (verb: string) => void;
+  labels: WinKeyLabels;
   className?: string;
 }) {
   return (
@@ -24,12 +34,12 @@ export function WinKeyPair({
       data-win-keys=""
       className={cn("flex shrink-0 items-center gap-0.5", className)}
     >
-      <IconKey label={t("app.min")} tipSide="bottom" onClick={() => ask("min")}>
+      <IconKey label={labels.min} tipSide="bottom" onClick={() => ask("min")}>
         <Minus size={15} />
       </IconKey>
       {mac ? (
         <IconKey
-          label={full ? t("app.unfull") : t("app.full")}
+          label={full ? labels.unfull : labels.full}
           tipSide="bottom"
           onClick={() => ask("full")}
         >
@@ -37,7 +47,7 @@ export function WinKeyPair({
         </IconKey>
       ) : (
         <IconKey
-          label={full ? t("app.restore") : t("app.max")}
+          label={full ? labels.restore : labels.max}
           tipSide="bottom"
           onClick={() => ask("max")}
         >
@@ -49,7 +59,7 @@ export function WinKeyPair({
         </IconKey>
       )}
       <IconKey
-        label={t("app.close")}
+        label={labels.close}
         tipSide="bottom"
         onClick={() => ask("close")}
       >

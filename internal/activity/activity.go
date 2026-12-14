@@ -9,6 +9,9 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+
+	"github.com/kumoSleeping/iridium/internal/passthrough"
+	"github.com/kumoSleeping/iridium/internal/place"
 )
 
 // File is a file the agent changed with an editing tool: Add lines written, Del lines taken out.
@@ -38,15 +41,17 @@ type Activity struct {
 	First int64 `json:"first,omitempty"`
 }
 
-// At is a with its files written as at place ("<place>:<path>"): what an agent at another
+// At is a with its files written as at place ("/@ir/<place>/<path>"): what an agent at another
 // machine changed is there, not here. "" leaves it as it is.
-func (a Activity) At(place string) Activity {
-	if place == "" || len(a.Files) == 0 {
+func (a Activity) At(at string) Activity {
+	if at == "" || len(a.Files) == 0 {
 		return a
 	}
 	files := make([]File, len(a.Files))
 	for i, f := range a.Files {
-		f.Path = place + ":" + f.Path
+		if _, _, whole := place.Split(f.Path); !whole {
+			f.Path = place.Join(at, f.Path)
+		}
 		files[i] = f
 	}
 	a.Files = files
@@ -94,7 +99,8 @@ func (a *Activity) Add(c Call) {
 		}
 		return ""
 	}
-	switch kinds[strings.ToLower(c.Name)] {
+	name := strings.ToLower(c.Name)
+	switch kinds[name] {
 	case "bash":
 		a.Bash++
 		if c.Failed {
@@ -149,7 +155,7 @@ func (a *Activity) Add(c Call) {
 		}
 		a.file(path, add, del, c.Failed)
 	case "write":
-		a.file(str("file_path", "path"), lines(str("content", "file_text")), 0, c.Failed)
+		a.file(str("file_path", "path"), lines(str("content", "file_text", "text")), 0, c.Failed)
 	case "patch":
 		patch := str("input", "patch")
 		if patch == "" {
@@ -171,6 +177,10 @@ func (a *Activity) file(path string, add, del int, failed bool) {
 	}
 	if path == "" {
 		path = "?"
+	} else if passthrough.IsVirtual(path) {
+		if p, err := passthrough.Place(path); err == nil {
+			path = p
+		}
 	}
 	for i := range a.Files {
 		if a.Files[i].Path == path {

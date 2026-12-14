@@ -29,9 +29,7 @@ func TestAgentListsSecretNames(t *testing.T) {
 	}
 	ag, nick := ms.Members[i].Session, ms.Members[i].Shown
 	kumo, guest := l.addPanel("kumo"), l.addGuest("visitor")
-	if err := l.s.st.SetLoginChannels(guest, []string{ch}); err != nil {
-		t.Fatal(err)
-	}
+	l.nameLogin(ch, guest)
 	// login's turn (HOLD: it goes on till the next word), the agent's ir listing in it, the turn ended.
 	listIn := func(login string) (int, string) {
 		t.Helper()

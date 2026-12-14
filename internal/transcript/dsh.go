@@ -246,11 +246,12 @@ func dshArguments(raw json.RawMessage) string {
 	if strings.TrimSpace(s) == "" {
 		return "{}"
 	}
+	r := restoreShadowJSON(json.RawMessage(s))
 	var buf bytes.Buffer
-	if json.Indent(&buf, []byte(s), "", "  ") == nil {
+	if json.Indent(&buf, r, "", "  ") == nil {
 		return buf.String()
 	}
-	return s
+	return RestoreShadowText(s)
 }
 
 // modeAnswer: what dsh answers /permission and /plan with (dsh 0.2.2: "preset <name>", "Plan mode

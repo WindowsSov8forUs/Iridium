@@ -1,12 +1,11 @@
 package api
 
-// Workspace is a folder group (Satori's guild): the folder sessions are in, made as the first goes
-// there, or by hand (POST internal/guilds); a session's Workspace 0 is none (未归类: one with no
-// folder). A group of a folder at another computer joined here is made by hand only (kumo,
-// 2026-12-08).
+// Workspace is a guild, optionally bound to a folder. A session's Workspace 0 means ungrouped.
 type Workspace struct {
-	ID   int64  `json:"id"`
-	Name string `json:"name"`
+	Avatar string `json:"avatar,omitempty"`
+	Color  Color  `json:"color,omitempty"`
+	ID     int64  `json:"id"`
+	Name   string `json:"name"`
 	// Path: its folder as stored: a path here, "<computer's app ID>:<path with />" at a computer.
 	Path string `json:"path"`
 	// Computer, ComputerName: of a group at another computer joined here, that computer's app ID
@@ -45,6 +44,13 @@ type Guilds struct {
 	Order   []string     `json:"order,omitempty"`
 }
 
+// NodeRows is the carried state "noderows": the folder groups and channels that linked Iridiums
+// share with this viewer, filtered to what the viewer may see.
+type NodeRows struct {
+	Guilds   []Workspace `json:"guilds"`
+	Channels []Session   `json:"channels"`
+}
+
 // FolderMark is what was put on a folder by hand, by its path as grouped (Session's cwd, or
 // "<machine>:<cwd>"): its colour tag; pinned first in its group; Order, the key it was dragged to
 // among those in its group (as Session.Order), else it goes by its latest session's activity.
@@ -65,17 +71,20 @@ type FolderPatch struct {
 	Order  *float64 `json:"order,omitempty"`
 }
 
-// NewGuild makes a folder group by hand (POST /v1/internal/guilds): Path its folder, a place
-// (<computer>@<node>:<path>), there now; Name "" the folder's name.
+// NewGuild needs a name or a folder. A folder supplies its name when Name is omitted.
 type NewGuild struct {
-	Path string `json:"path"`
-	Name string `json:"name,omitempty"`
+	Path  string `json:"path,omitempty"`
+	Name  string `json:"name,omitempty"`
+	Color Color  `json:"color,omitempty"`
 }
 
 // GuildPatch changes a folder group (PATCH /v1/internal/guilds/{id}); a field left out stays.
 // Position: its place among the groups, 0 first (as the carried "guilds" lists them).
 type GuildPatch struct {
+	// Path binds a folder. An empty path unbinds it without moving any channels.
+	Path     *string `json:"path,omitempty"`
 	Name     *string `json:"name,omitempty"`
+	Color    *Color  `json:"color,omitempty"`
 	Position *int    `json:"position,omitempty"`
 }
 
@@ -92,6 +101,7 @@ type GuildOrder struct {
 // back) the sessions hung under it too, all the way down. Detach takes it out from under its
 // launcher: it goes in its own folder's group, put there by hand, so it is Own from now on.
 type SessionPatch struct {
+	Cwd     *string `json:"cwd,omitempty"`
 	Name    *string `json:"name,omitempty"`
 	ByAgent bool    `json:"byAgent,omitempty"`
 	// By: who asks it (agent:<session>, or a person's ID), set by the server, never read from a

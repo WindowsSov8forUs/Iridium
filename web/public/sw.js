@@ -7,7 +7,9 @@
 // The faces, a session's pictures and the thumbnails of its files are answered from the cache
 // first; one not there is fetched and kept (a 200 that may be stored, whole: no Range). Each kept
 // is written down in the database with its kind, size and when it was last used; the page sweeps
-// by those (src/device/store.ts, which has the same database and names). A 401 empties it all.
+// by those (src/device/store.ts, which has the same database and names). Explicit logout posts
+// {type: "clear"}; a transient 401 from an expired short-lived device cookie asks an open client
+// to renew its cookie and retries once without wiping the cache.
 
 const IMAGES = "ir-images-1";
 const DB = "ir-device";
@@ -15,11 +17,21 @@ const DB = "ir-device";
 // in it till 2026-12-08, the only store then; now in "ir-key").
 const DB_VERSION = 2;
 const STORES = ["entries", "conf", "chats"];
+// Inline original images (e.g. GIFs, unthumbed pictures) past this size stay in HTTP streaming alone.
+const MAX_INLINE_IMAGE_BYTES = 32 * 1024 * 1024;
 
-/** The kind of picture a path is ("face", "image"), or null: not kept. */
-function category(path) {
-  if (/^\/v1\/internal\/(channels|people|roles)\/[^/]+\/(avatar|background)$/.test(path) || /^\/_ir\/avatar\/[^/]+$/.test(path) || /^\/v1\/internal\/apps\/[^/]+\/logins\/[^/]+\/avatar$/.test(path) || path === "/v1/internal/face") return "face";
+/** The kind of picture a path is ("face", "image", "file-image"), or null: not kept. */
+function category(path, search) {
+  if (
+    /^\/v1\/internal\/(channels|people|roles|guilds|agents)\/[^/]+\/(avatar|background)$/.test(path) ||
+    /^\/v1\/internal\/nodes\/[^/]+\/avatar$/.test(path) ||
+    /^\/_ir\/avatar\/[^/]+$/.test(path) ||
+    /^\/v1\/internal\/apps\/[^/]+\/logins\/[^/]+\/avatar$/.test(path) ||
+    path === "/v1/internal/face"
+  )
+    return "face";
   if (/^\/v1\/internal\/sessions\/[^/]+\/(image|files\/[^/]+\/thumb)$/.test(path)) return "image";
+  if (/^\/v1\/internal\/sessions\/[^/]+\/files\/[^/]+$/.test(path) && !/(?:^|[?&])(download(?:=|&|$)|preview=)/.test(search || "")) return "file-image";
   return null;
 }
 
@@ -31,7 +43,7 @@ self.addEventListener("fetch", (e) => {
   if (r.method !== "GET" || r.headers.has("range")) return;
   const url = new URL(r.url);
   if (url.origin !== location.origin) return;
-  const cat = category(url.pathname);
+  const cat = category(url.pathname, url.search);
   if (!cat) return;
   e.respondWith(serve(e, r, url.pathname + url.search, cat));
 });
@@ -40,6 +52,31 @@ self.addEventListener("message", (e) => {
   if (e.data && e.data.type === "clear") e.waitUntil(clearAll());
 });
 
+let renewing = null;
+/** Asks an open client window to renew the short-lived device-key cookie when an image hits 401. */
+function renewViaClient() {
+  return (renewing ??= (async () => {
+    try {
+      const clients = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
+      const client = clients[0];
+      if (!client || typeof MessageChannel === "undefined") return false;
+      return await new Promise((resolve) => {
+        const ch = new MessageChannel();
+        const timer = setTimeout(() => resolve(false), 3000);
+        ch.port1.onmessage = (ev) => {
+          clearTimeout(timer);
+          resolve(!!(ev.data && ev.data.ok));
+        };
+        client.postMessage({ type: "renew" }, [ch.port2]);
+      });
+    } catch (_) {
+      return false;
+    } finally {
+      renewing = null;
+    }
+  })());
+}
+
 async function serve(e, r, key, cat) {
   const c = await caches.open(IMAGES).catch(() => null);
   const hit = c && (await c.match(key).catch(() => undefined));
@@ -47,12 +84,15 @@ async function serve(e, r, key, cat) {
     e.waitUntil(touch(key));
     return hit;
   }
-  const res = await fetch(r);
+  let res = await fetch(r);
   if (res.status === 401) {
-    e.waitUntil(clearAll());
-    return res;
+    if (await renewViaClient()) res = await fetch(r);
+    if (res.status === 401) return res;
   }
-  if (c && res.status === 200 && res.type === "basic" && !/no-store/i.test(res.headers.get("cache-control") || "")) e.waitUntil(keep(c, key, res.clone(), cat));
+  const isImageFile = cat !== "file-image" || /^image\//i.test(res.headers.get("content-type") || "");
+  if (c && isImageFile && res.status === 200 && res.type === "basic" && !/no-store/i.test(res.headers.get("cache-control") || "")) {
+    e.waitUntil(keep(c, key, res.clone(), cat === "file-image" ? "image" : cat, cat === "file-image"));
+  }
   return res;
 }
 
@@ -73,9 +113,10 @@ function db() {
 }
 const done = (t) => new Promise((resolve, reject) => ((t.oncomplete = () => resolve()), (t.onerror = t.onabort = () => reject(t.error))));
 
-async function keep(c, key, res, cat) {
+async function keep(c, key, res, cat, capSize) {
   try {
     const body = await res.blob();
+    if (capSize && body.size > MAX_INLINE_IMAGE_BYTES) return;
     await c.put(key, new Response(body, { status: 200, headers: res.headers }));
     const t = (await db()).transaction("entries", "readwrite");
     t.objectStore("entries").put({ key, cat, size: body.size, used: Date.now() });

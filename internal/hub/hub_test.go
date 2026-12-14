@@ -153,6 +153,29 @@ func TestDraftTool(t *testing.T) {
 	}
 }
 
+// A new WATCH may arrive before the first batch is written. Keep queued
+// changes and the draft of a retained session; drop the abandoned session's.
+func TestSetKeysPending(t *testing.T) {
+	h := New()
+	sub := h.Subscribe([]string{"list", "session:a", "session:b"})
+	h.Set("list", "latest")
+	h.Draft("b", 1, 1, "gone")
+	h.Draft("a", 1, 1, "here")
+	sub.SetKeys([]string{"list", "session:a", "session:c"})
+	h.Seal("a", 1, 1)
+	ch, _ := stream(t, sub)
+	e, _ := next(t, ch, time.Second)
+	if d := draftOf(t, e); d.Session != "a" || d.Text != "here" || !d.Done {
+		t.Fatalf("draft after WATCH: %+v", d)
+	}
+	for _, k := range []string{"list", "session:a", "session:c"} {
+		e, _ := next(t, ch, time.Second)
+		if st := state(t, e); st.Key != k || k == "list" && st.Value != "latest" {
+			t.Fatalf("want %s, got %+v", k, st)
+		}
+	}
+}
+
 // A stream that opens after a call's first piece still hears its pieces as the call's, not words.
 func TestDraftToolMidway(t *testing.T) {
 	h := New()

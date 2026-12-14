@@ -98,7 +98,7 @@ func (f *fakeSessions) End(id string) (int64, error) {
 	return st.End, nil
 }
 
-func (f *fakeSessions) Messages(id string, before, after int64) (api.MessagePage, error) {
+func (f *fakeSessions) Messages(id string, before, after int64, view api.RecordView) (api.MessagePage, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if after > 0 {
@@ -247,7 +247,8 @@ type fakeHost struct {
 	people []string
 	// turns: whose each session's turn going on is (JoinedOrigin: it stays theirs); none, the
 	// input's.
-	turns map[string]gate.Identity
+	turns    map[string]gate.Identity
+	statuses []string
 }
 
 func (h *fakeHost) HasIR(string) bool                 { return true }
@@ -287,7 +288,8 @@ func (h *fakeHost) Opener(id string) (gate.Identity, bool) {
 	o, ok := h.openers[id]
 	return o, ok
 }
-func (h *fakeHost) SaidOrigin(string) (gate.Identity, bool) { return gate.Identity{}, false }
+func (h *fakeHost) SaidOrigin(string) (gate.Identity, bool)            { return gate.Identity{}, false }
+func (h *fakeHost) OriginOfInput(string, string) (gate.Identity, bool) { return gate.Identity{}, false }
 func (h *fakeHost) JoinedOrigin(id string, o gate.Identity) gate.Identity {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -302,7 +304,12 @@ func (h *fakeHost) NamesPerson(text string) bool {
 }
 func (h *fakeHost) Spawned(string) *api.Spawned { return nil }
 func (h *fakeHost) TellIn(string, string) bool  { return true }
-func (h *fakeHost) ReadsChanged(string)         {}
+func (h *fakeHost) ReadsChanged(string)                  {}
+func (h *fakeHost) ApplyTurnStatus(ch, sess, need, to string) {
+	h.mu.Lock()
+	h.statuses = append(h.statuses, fmt.Sprintf("%s|%s|%s|%s", ch, sess, need, to))
+	h.mu.Unlock()
+}
 func (h *fakeHost) Heard(ch string, seq int64, _, member, _ string, _ Link) {
 	h.mu.Lock()
 	h.heard = append(h.heard, fmt.Sprintf("%s %d %s", ch, seq, member))

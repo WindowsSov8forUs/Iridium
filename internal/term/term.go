@@ -15,8 +15,7 @@ import (
 // rawMax: the most of a terminal's bytes kept for a page that opens it later.
 const rawMax = 1 << 20
 
-// Keep: how long an ended terminal stays, to be read; a pinned one, after it is unpinned. A
-// variable, for tests.
+// Keep is the time to read an agent's final screen after a natural exit.
 var Keep = 10 * time.Minute
 
 // The size of a terminal an agent's command line runs in: wide, so that little is folded.
@@ -53,13 +52,16 @@ type Exit struct {
 
 // Info is what a terminal is, from its opening.
 type Info struct {
+	Limited  bool // the opener did not have host use on the originating node
 	ID       string
 	Computer string // the computer it is at ("": Iridium's own)
 	Line     string // the command line it runs; "": a person's shell
 	Cwd      string
 	By       string // who opened it, as shown
 	Opener   string // who opened it: the gate ID of the login (or app) it was, or its agent's turn was for
-	Session  string // the agent's session that opened it; "": a person did
+	Session  string // local session, if the agent runs here
+	Agent    bool   // also true for a command from a linked node without a local session
+	Changed  func() // tell subscribers of an exit or expiry
 	Started  time.Time
 }
 
@@ -68,17 +70,18 @@ type Info struct {
 type Terminal struct {
 	Info
 
-	mu     sync.Mutex
-	be     Backend
-	pinned bool // shown to people (a tab in their terminal window) and kept past Keep (Pin)
-	unpin  time.Time
-	raw    []byte
-	base   int64 // raw[0]'s place in all the program wrote
-	scr    *Screen
-	ended  bool
-	exit   Exit
-	endAt  time.Time
-	active time.Time // when it last wrote, or was last typed to
+	mu       sync.Mutex
+	be       Backend
+	pinned   bool // shown as a tab while running
+	registry *Registry
+	expiry   *time.Timer // under registry.mu
+	raw      []byte
+	base     int64 // raw[0]'s place in all the program wrote
+	scr      *Screen
+	ended    bool
+	exit     Exit
+	endAt    time.Time
+	active   time.Time // when it last wrote, or was last typed to
 	// ver grows with everything written and typed; seen is what each reader (an agent's session)
 	// last read it at: one that types must have read the screen as it is (Type).
 	ver  int64
@@ -147,38 +150,32 @@ func (t *Terminal) Feed(at int64, p []byte, replay bool) {
 // End is the program's end.
 func (t *Terminal) End(x Exit) {
 	t.mu.Lock()
-	defer t.mu.Unlock()
 	if t.ended {
+		t.mu.Unlock()
 		return
 	}
-	t.ended, t.exit, t.endAt = true, x, time.Now()
+	t.ended, t.exit, t.endAt, t.pinned = true, x, time.Now(), false
 	t.ver++
+	if t.registry != nil {
+		t.registry.ended(t)
+	}
 	close(t.done)
 	t.changed()
+	t.mu.Unlock()
+	if t.Changed != nil {
+		t.Changed()
+	}
 }
 
-// Pin shows the terminal to people, or no more (kumo, 2026-12-09): a pinned one is a tab in
-// their terminal window, and kept after its end till it is unpinned (then Keep more). A person's
-// shell is pinned from its opening; an agent's command line only as asked (ir sh --pin). It
-// reports whether that changed it.
+// Pin changes whether a running terminal is a tab.
 func (t *Terminal) Pin(on bool) bool {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	if t.pinned == on {
+	if t.ended || t.pinned == on {
 		return false
 	}
 	t.pinned = on
-	if !on {
-		t.unpin = time.Now()
-	}
 	return true
-}
-
-// gone: it ended Keep ago (or was unpinned Keep ago, after), and is not pinned.
-func (t *Terminal) gone() bool {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	return t.ended && !t.pinned && time.Since(t.endAt) > Keep && time.Since(t.unpin) > Keep
 }
 
 // Pinned reports whether the terminal is shown to people (Pin).
@@ -459,6 +456,7 @@ func (r *Registry) Add(in Info, cols, rows int) *Terminal {
 		in.Started = time.Now()
 	}
 	t := newTerminal(in, cols, rows)
+	t.registry = r
 	r.mu.Lock()
 	r.terms[in.ID] = t
 	r.mu.Unlock()
@@ -479,16 +477,45 @@ func (t *Terminal) Backend() Backend {
 	return t.be
 }
 
-// Drop forgets a terminal (one that could not start).
-func (r *Registry) Drop(id string) {
+// ended runs before Done closes. An agent can come back for its last screen.
+// Neither an old exit nor its timer may remove a newer terminal with the same ID.
+func (r *Registry) ended(t *Terminal) {
 	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.terms[t.ID] != t {
+		return
+	}
+	if !t.Agent && t.Session == "" {
+		delete(r.terms, t.ID)
+		return
+	}
+	t.expiry = time.AfterFunc(Keep, func() {
+		if r.drop(t.ID, t) && t.Changed != nil {
+			t.Changed()
+		}
+	})
+}
+
+// Drop forgets a terminal immediately, cancelling any pending expiry.
+func (r *Registry) Drop(id string) { r.drop(id, nil) }
+
+func (r *Registry) drop(id string, want *Terminal) bool {
+	id = strings.ToLower(id)
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	t := r.terms[id]
+	if t == nil || (want != nil && t != want) {
+		return false
+	}
+	if t.expiry != nil {
+		t.expiry.Stop()
+	}
 	delete(r.terms, id)
-	r.mu.Unlock()
+	return true
 }
 
 // Get is terminal id, or nil.
 func (r *Registry) Get(id string) *Terminal {
-	r.sweep()
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return r.terms[strings.ToLower(id)]
@@ -496,7 +523,6 @@ func (r *Registry) Get(id string) *Terminal {
 
 // List is the terminals, oldest first.
 func (r *Registry) List() []*Terminal {
-	r.sweep()
 	r.mu.Lock()
 	out := make([]*Terminal, 0, len(r.terms))
 	for _, t := range r.terms {
@@ -510,17 +536,6 @@ func (r *Registry) List() []*Terminal {
 		return out[i].ID < out[j].ID
 	})
 	return out
-}
-
-// sweep forgets the terminals that ended Keep ago, but the pinned (Pin).
-func (r *Registry) sweep() {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	for id, t := range r.terms {
-		if t.gone() {
-			delete(r.terms, id)
-		}
-	}
 }
 
 // IsID reports whether s looks like a terminal's ID: t- and four hex digits; one at another

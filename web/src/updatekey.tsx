@@ -2,7 +2,7 @@
 // release is found.
 import { ArrowUpCircle, LoaderCircle } from "lucide-react";
 import { useState } from "react";
-import { manages, useMe, useUpdate } from "./data";
+import { canUseHost, useMe, useUpdate } from "./data";
 import { t } from "./i18n";
 import { Tip } from "./ui";
 import { UpdateAsk } from "./updateask";
@@ -16,7 +16,7 @@ export function UpdateKey() {
   const me = useMe().data;
   const [ask, setAsk] = useState(false);
   const [key, setKey] = useState<HTMLButtonElement | null>(null);
-  if (!u?.available || !manages(me)) return null;
+  if (!u?.available || !canUseHost(me)) return null;
   const pct = u.phase === "downloading" && u.size ? Math.min(99, Math.floor(((u.got ?? 0) * 100) / u.size)) : null;
   const going = u.phase === "restarting";
   return (

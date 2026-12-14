@@ -75,11 +75,8 @@ func (s *Service) thumbFile(path string, side int) (string, string, error) {
 		return "", "", err
 	}
 	defer f.Close()
-	cfg, format, err := image.DecodeConfig(f)
-	if err != nil || !(format == "png" || format == "jpeg" || format == "gif" || format == "webp") {
-		return "", "", ErrNotImage
-	}
-	if cfg.Width <= 0 || cfg.Height <= 0 || cfg.Width*cfg.Height > maxPixels {
+	cfg, format, ok := checkedImage(f)
+	if !ok {
 		return "", "", ErrNotImage
 	}
 	if max(cfg.Width, cfg.Height) <= side && st.Size() <= thumbAsIs {
@@ -98,14 +95,7 @@ func (s *Service) thumbFile(path string, side int) (string, string, error) {
 			return base + ext, map[string]string{".jpg": "image/jpeg", ".png": "image/png"}[ext], nil
 		}
 	}
-	if _, err := f.Seek(0, io.SeekStart); err != nil {
-		return "", "", err
-	}
-	data, err := io.ReadAll(f)
-	if err != nil {
-		return "", "", err
-	}
-	img, err := scaled(data, format, side)
+	img, err := scaled(f, format, side)
 	if err != nil {
 		return "", "", err
 	}
@@ -141,10 +131,21 @@ func (s *Service) thumbFile(path string, side int) (string, string, error) {
 	return base + ext, typ, nil
 }
 
-// scaled decodes data (the first frame of a GIF), turns it upright by its EXIF orientation, and
-// scales it to fit side (never up).
-func scaled(data []byte, format string, side int) (*image.RGBA, error) {
-	src, _, err := image.Decode(bytes.NewReader(data))
+// Check dimensions before allocating storage for file bytes or decoded pixels.
+func checkedImage(f *os.File) (image.Config, string, bool) {
+	cfg, format, err := image.DecodeConfig(f)
+	ok := err == nil && (format == "png" || format == "jpeg" || format == "gif" || format == "webp") &&
+		cfg.Width > 0 && cfg.Height > 0 && cfg.Width <= maxPixels/cfg.Height
+	return cfg, format, ok
+}
+
+// scaled decodes the first frame directly from the file, turns it upright by
+// its EXIF orientation and scales it to fit side (never up).
+func scaled(f *os.File, format string, side int) (*image.RGBA, error) {
+	if _, err := f.Seek(0, io.SeekStart); err != nil {
+		return nil, err
+	}
+	src, _, err := image.Decode(f)
 	if err != nil {
 		return nil, ErrNotImage
 	}
@@ -157,7 +158,7 @@ func scaled(data []byte, format string, side int) (*image.RGBA, error) {
 	dst := image.NewRGBA(image.Rect(0, 0, w, h))
 	xdraw.CatmullRom.Scale(dst, dst.Bounds(), src, b, draw.Src, nil)
 	if format == "jpeg" {
-		dst = orient(dst, jpegOrientation(data))
+		dst = orient(dst, jpegOrientation(f))
 	}
 	return dst, nil
 }
@@ -165,21 +166,27 @@ func scaled(data []byte, format string, side int) (*image.RGBA, error) {
 // ForClaude is the image at path as Claude takes it: its own bytes where within Claude's limits,
 // else a copy scaled down. ok false: not a PNG, JPEG, GIF or WebP image, or past decoding.
 func ForClaude(path string) (agent.Image, bool) {
-	data, err := os.ReadFile(path)
+	f, err := os.Open(path)
 	if err != nil {
 		return agent.Image{}, false
 	}
-	cfg, format, err := image.DecodeConfig(bytes.NewReader(data))
-	if err != nil || !(format == "png" || format == "jpeg" || format == "gif" || format == "webp") {
+	defer f.Close()
+	cfg, format, ok := checkedImage(f)
+	if !ok {
 		return agent.Image{}, false
 	}
-	if cfg.Width <= 0 || cfg.Height <= 0 || cfg.Width*cfg.Height > maxPixels {
+	st, err := f.Stat()
+	if err != nil {
 		return agent.Image{}, false
 	}
-	if len(data) <= claudeMaxBytes && max(cfg.Width, cfg.Height) <= claudeMaxSide {
+	if st.Size() <= claudeMaxBytes && max(cfg.Width, cfg.Height) <= claudeMaxSide {
+		data := make([]byte, st.Size())
+		if _, err := f.ReadAt(data, 0); err != nil {
+			return agent.Image{}, false
+		}
 		return agent.Image{MediaType: "image/" + format, Data: data}, true
 	}
-	img, err := scaled(data, format, claudeSide)
+	img, err := scaled(f, format, claudeSide)
 	if err != nil {
 		return agent.Image{}, false
 	}
@@ -243,41 +250,47 @@ func imageSize(path string) (int, int) {
 		return 0, 0
 	}
 	defer f.Close()
-	// The EXIF segment is at most 64 KB, and comes first.
-	head := make([]byte, 72<<10)
-	n, _ := io.ReadFull(f, head)
-	head = head[:n]
-	cfg, format, err := image.DecodeConfig(io.MultiReader(bytes.NewReader(head), f))
+	cfg, format, err := image.DecodeConfig(f)
 	if err != nil || cfg.Width <= 0 || cfg.Height <= 0 {
 		return 0, 0
 	}
-	if format == "jpeg" && jpegOrientation(head) >= 5 {
+	if format == "jpeg" && jpegOrientation(f) >= 5 {
 		return cfg.Height, cfg.Width
 	}
 	return cfg.Width, cfg.Height
 }
 
 // jpegOrientation is a JPEG's EXIF orientation tag; 1 when there is none.
-func jpegOrientation(data []byte) int {
-	if len(data) < 4 || data[0] != 0xFF || data[1] != 0xD8 {
+func jpegOrientation(src io.ReaderAt) int {
+	var header [4]byte
+	if _, err := src.ReadAt(header[:2], 0); err != nil || header[0] != 0xFF || header[1] != 0xD8 {
 		return 1
 	}
-	for i := 2; i+4 <= len(data); {
-		if data[i] != 0xFF || data[i+1] == 0xDA || data[i+1] == 0xD9 {
+	for off := int64(2); ; {
+		if _, err := src.ReadAt(header[:], off); err != nil || header[0] != 0xFF || header[1] == 0xDA || header[1] == 0xD9 {
 			return 1
 		}
-		size := int(binary.BigEndian.Uint16(data[i+2:]))
-		if size < 2 || i+2+size > len(data) {
+		size := int(binary.BigEndian.Uint16(header[2:]))
+		if size < 2 {
 			return 1
 		}
-		if seg := data[i+4 : i+2+size]; data[i+1] == 0xE1 && len(seg) > 14 && string(seg[:6]) == "Exif\x00\x00" {
+		start := off + 4
+		off += int64(2 + size)
+		if header[1] != 0xE1 || size <= 16 {
+			continue
+		}
+		seg := make([]byte, size-2)
+		if _, err := src.ReadAt(seg, start); err != nil {
+			return 1
+		}
+		if string(seg[:6]) == "Exif\x00\x00" {
 			t := seg[6:]
 			var bo binary.ByteOrder = binary.BigEndian
 			if string(t[:2]) == "II" {
 				bo = binary.LittleEndian
 			}
 			ifd := int(bo.Uint32(t[4:]))
-			if ifd < 8 || ifd+2 > len(t) {
+			if ifd < 8 || ifd > len(t)-2 {
 				return 1
 			}
 			for k, n := 0, int(bo.Uint16(t[ifd:])); k < n; k++ {
@@ -294,9 +307,7 @@ func jpegOrientation(data []byte) int {
 			}
 			return 1
 		}
-		i += 2 + size
 	}
-	return 1
 }
 
 func hexToBase64(h string) (string, error) {

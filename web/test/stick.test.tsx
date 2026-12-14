@@ -5,7 +5,7 @@
 import { act, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
-import { Stick } from "../src/chat/stick";
+import { expandDown, Stick } from "../src/chat/stick";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -74,6 +74,36 @@ describe("a chat at its end", () => {
     document.dispatchEvent(new Event("visibilitychange"));
     grew(5000);
     expect(c.el.scrollTop).toBe(300);
+  });
+
+  test("stable page layout settlement snaps without scheduling ease-scroll animation", () => {
+    const c = open(<p>one</p>, 1);
+    frames = []; // ignore initial eased-room rAF
+    // Late image or tool row growth in the last row while tail has NOT changed.
+    grew(240);
+    expect(c.el.scrollTop).toBe(c.max());
+    expect(frames).toHaveLength(0);
+    // Once a real new message arrives (tail changes), growth eases via rAF as usual.
+    c.draw(<p>one and two</p>, 2);
+    grew(120);
+    expect(frames.length).toBeGreaterThan(0);
+  });
+
+  test("expandDown keeps header stationary on open and resumes following when collapsed back", () => {
+    const c = open(<p>one</p>, 1);
+    const before = c.el.scrollTop;
+    act(() => expandDown(c.el));
+    // Expanding a huge tool list grows downward; scrollTop does NOT jump to the new bottom.
+    grew(1800);
+    expect(c.el.scrollTop).toBe(before);
+    // Collapsing back to the original height returns to foot and resumes following.
+    grew(-1800);
+    expect(c.el.scrollTop).toBe(c.max());
+    // Subsequent new message follows again.
+    c.draw(<p>two</p>, 2);
+    frames = [];
+    grew(80);
+    expect(frames.length).toBeGreaterThan(0);
   });
 
 });

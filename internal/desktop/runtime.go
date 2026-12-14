@@ -108,14 +108,15 @@ func Runtime(ctx context.Context, o RuntimeOptions) int {
 			}
 		}
 		// Replaced by an update: the new one takes over (the joins start again under it), once
-		// the agents and command lines its joins started have ended (a restart ends them, a turn
-		// at work cut with them; 2026-12-01). One macOS has not let open yet waits till the app is
+		// the agents and command lines its joins started are not at work (a restart ends them, a
+		// turn at work cut with them; 2026-12-01): agents idle between turns, as their Iridium
+		// says, end with it and are started again at their next message (2026-12-03). One macOS has not let open yet waits till the app is
 		// opened once: run now, it would only bring up Gatekeeper's warning and end, and launchd
 		// would run it again and again.
 		if t := modTime(self); !t.Equal(exeTime) && time.Since(t) > 3*time.Second {
 			if n := j.Busy(); n > 0 {
 				if !waiting {
-					logf("runtime: %s replaced: starting it again once its %d processes have ended", self, n)
+					logf("runtime: %s replaced: starting it again once its %d processes at work are done", self, n)
 					waiting = true
 				}
 			} else if unopened(self) {

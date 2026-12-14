@@ -98,7 +98,7 @@ export function ShellRuns({ s }: { s: LiveSession }) {
           <X size={14} />
         </IconKey>
       </div>
-      <ol className="m-0 max-h-[40vh] list-none overflow-y-auto p-0">
+      <ol className="no-bar m-0 max-h-[40vh] list-none overflow-y-auto overscroll-contain p-0">
         {sh.runs.map((r) => (
           <li key={r.key} className="border-t border-edge px-3 py-1.5">
             <div className="flex items-center gap-2">
@@ -111,7 +111,7 @@ export function ShellRuns({ s }: { s: LiveSession }) {
               )}
             </div>
             {(r.out || r.err) && (
-              <pre className="m-0 mt-1 max-h-60 overflow-auto font-mono text-xs leading-4.5 whitespace-pre-wrap text-ink-2">
+              <pre className="no-bar m-0 mt-1 max-h-60 overflow-auto overscroll-contain font-mono text-xs leading-4.5 whitespace-pre-wrap text-ink-2">
                 {r.out}
                 {r.err && <span className="text-err">{r.err}</span>}
               </pre>

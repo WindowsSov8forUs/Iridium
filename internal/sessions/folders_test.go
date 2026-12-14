@@ -120,3 +120,7 @@ func TestFolders(t *testing.T) {
 		}
 	}
 }
+
+func (p peer) FolderCommit(ctx context.Context, path, base string, data []byte) error {
+	return fs.ErrPermission
+}

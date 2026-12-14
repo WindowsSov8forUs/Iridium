@@ -74,7 +74,7 @@ func (s *Server) usage(w http.ResponseWriter, r *http.Request) {
 	// session=<ID>: where that session's agent runs (another Iridium's, asked of it; the kept
 	// sessions.Router says which), for one who manages and sees it.
 	if id := r.URL.Query().Get("session"); id != "" {
-		if !s.manager(c) {
+		if !s.nonGuest(c) {
 			forbid(w, errors.New("only this node's people and the host see the usage where a session runs"))
 			return
 		}
@@ -118,7 +118,7 @@ func (s *Server) usage(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case ref == "me":
 		only = []string{c.ID()}
-	case ref == "" && !s.manager(c):
+	case ref == "" && !s.nonGuest(c):
 		only = []string{c.ID()}
 	case ref != "":
 		info, found := s.appRef(ref)
@@ -126,7 +126,7 @@ func (s *Server) usage(w http.ResponseWriter, r *http.Request) {
 			refuse(w, http.StatusUnprocessableEntity, "no_such_app", s.appMiss(ref).Error())
 			return
 		}
-		if !s.ownCard(c, info) && !s.manager(c) {
+		if !s.ownCard(c, info) && !s.nonGuest(c) {
 			forbid(w, errors.New("only this node's people and the host see another's usage"))
 			return
 		}
@@ -249,6 +249,9 @@ func (s *Server) withFar(ctx context.Context, out *api.Usage, apps []string, ask
 	got := make([]*api.Usage, len(apps))
 	var wg sync.WaitGroup
 	for i, app := range apps {
+		if s.far == nil {
+			continue
+		}
 		rm := s.far.Remote(app)
 		if !rm.Online() || may != nil && !may(rm) {
 			continue
@@ -364,7 +367,7 @@ func (s *Server) usageOf(days int, by string, loc *time.Location, of store.Usage
 // ir and scripts, 来源不明 the sessions Iridium had not opened). A person who manages.
 func (s *Server) usageMove(w http.ResponseWriter, r *http.Request) {
 	c := callerOf(r)
-	if !s.panel(c) {
+	if !s.bashUser(c) {
 		forbid(w, errors.New("only a person who manages moves usage: not an agent's ir"))
 		return
 	}

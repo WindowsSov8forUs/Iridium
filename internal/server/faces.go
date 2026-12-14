@@ -65,31 +65,43 @@ func (s *Server) facesOnList(l []api.Session) {
 	}
 }
 
-// facesNow is the state "faces" as it is now.
+// facesNow is the state "faces" as it is now: every hosted session or channel in the list, plus
+// every local agent member of any channel (which may not have entered the throttled list yet).
 func (s *Server) facesNow() map[string]string {
 	out := map[string]string{}
 	var l []api.Session
-	if json.Unmarshal(s.hub.Get("list"), &l) != nil {
+	_ = json.Unmarshal(s.hub.Get("list"), &l)
+	ids := make(map[string]bool, len(l))
+	for _, x := range l {
+		if x.Hosted || x.Channel {
+			ids[x.ID] = true
+		}
+	}
+	if s.ch != nil {
+		for _, id := range s.ch.AgentSessions() {
+			if !strings.Contains(id, "/") {
+				ids[id] = true
+			}
+		}
+	}
+	if len(ids) == 0 {
 		return out
 	}
 	src := s.knownFaces()
-	for _, x := range l {
-		if !x.Hosted && !x.Channel {
-			continue
-		}
-		st, err := s.ss.State(x.ID)
+	for id := range ids {
+		st, err := s.ss.State(id)
 		if err != nil {
 			continue
 		}
 		// An agent's, as its state says where it runs; a channel's, here.
 		v := st.Face
-		if x.Channel {
-			_, v, _ = avatarIn(src, x.ID, st)
+		if st.Channel {
+			_, v, _ = avatarIn(src, id, st)
 		}
-		out[x.ID] = v
-		if x.Channel {
-			_, v, _ = s.channelFaceIn(src, x.ID)
-			out["c:"+x.ID] = v
+		out[id] = v
+		if st.Channel {
+			_, cv, _ := s.channelFaceIn(src, id)
+			out["c:"+id] = cv
 		}
 	}
 	return out

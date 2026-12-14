@@ -39,7 +39,7 @@ func TestCmdPs(t *testing.T) {
 		want api.TermRun
 	}{
 		{[]string{"cmd", "win", "--", "dir", "/b"}, api.TermRun{Computer: "win", Line: "dir /b", With: "cmd"}},
-		{[]string{"ps", "win:C:\\Users", "Get-ChildItem", "-Force"}, api.TermRun{Computer: "win", Cwd: `C:\Users`, Line: "Get-ChildItem -Force", With: "ps"}},
+		{[]string{"ps", "/@ir/win/C/Users", "Get-ChildItem", "-Force"}, api.TermRun{Computer: "win", Cwd: "/C/Users", Line: "Get-ChildItem -Force", With: "ps"}},
 		{[]string{"ps", "--wait", "5", "win", "--", "Get-Date"}, api.TermRun{Computer: "win", Line: "Get-Date", With: "ps", Wait: 5}},
 		{[]string{"cmd", "win", "--wait", "7", "--", "ver", "--wait"}, api.TermRun{Computer: "win", Line: "ver --wait", With: "cmd", Wait: 7}},
 		{[]string{"cmd", `C:\work`, "--", "dir"}, api.TermRun{Cwd: `C:\work`, Line: "dir", With: "cmd"}},
@@ -92,7 +92,7 @@ func TestShNodeTerm(t *testing.T) {
 	out := run("sh", "abc123/t-0a1f")
 	run("sh", "abc123/t-0a1f", "--", "ls")
 	run("sh", "abc123/t-0a1f", "--stop")
-	run("sh", "host@otae:/srv/t-0a1f", "--", "ls")
+	run("sh", "/@ir/host@otae/srv/t-0a1f", "--", "ls")
 	want := []string{
 		"GET /v1/internal/terms/abc123%2Ft-0a1f/screen",
 		"POST /v1/internal/terms/abc123%2Ft-0a1f/input",

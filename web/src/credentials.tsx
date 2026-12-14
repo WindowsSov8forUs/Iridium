@@ -10,7 +10,7 @@ import { useRef, useState } from "react";
 import { api } from "./api/client";
 import type { SecretInfo, SecretScope } from "./api/types.gen";
 import { ConfirmCard } from "./confirms";
-import { secretsQ } from "./data";
+import { secretsQ, useMe } from "./data";
 import { t, useLang } from "./i18n";
 import { MenuItems } from "./sidebar";
 import { useConfirms } from "./store";
@@ -96,10 +96,12 @@ const scopeLabel = (s: SecretScope) => (s === "workspaces" ? t("secrets.scopeWor
  *  under the row: a value deleted is gone for good). */
 function SecretRow({ s }: { s: SecretInfo }) {
   const qc = useQueryClient();
+  const local = !!useMe().data?.local;
   const [menuAt, setMenuAt] = useMenuAt();
   const busy = useRef(false);
   const row = useRef<HTMLDivElement>(null);
   const lp = useLongPress(() => {
+    if (!local) return;
     const r = row.current?.getBoundingClientRect();
     setMenuAt(r ? { x: r.left + 40, y: r.bottom } : { x: 40, y: 40 });
   });
@@ -123,7 +125,7 @@ function SecretRow({ s }: { s: SecretInfo }) {
         ref={row}
         {...lp}
         onContextMenu={(e) => {
-          if (lp.onContextMenu(e) || !own(e)) return;
+          if (!local || lp.onContextMenu(e) || !own(e)) return;
           e.preventDefault();
           setMenuAt({ x: e.clientX, y: e.clientY });
         }}
@@ -136,7 +138,7 @@ function SecretRow({ s }: { s: SecretInfo }) {
         </span>
         <span className="shrink-0 text-xs text-ink-3 tabular-nums">{s.lastUse ? ago(s.lastUse.at) : t("secrets.unused")}</span>
       </div>
-      <Menu.Root open={menuAt !== null} onOpenChange={(o) => !o && setMenuAt(null)}>
+      <Menu.Root open={local && menuAt !== null} onOpenChange={(o) => !o && setMenuAt(null)}>
         <MenuPortal>
           <Menu.Positioner anchor={anchor} side="bottom" align="start" sideOffset={4} collisionPadding={8} className="z-50">
             <MenuItems items={[{ icon: <Trash2 size={15} />, label: t("secrets.delete"), sure: t("secrets.deleteSure"), run: () => void remove() }]} />

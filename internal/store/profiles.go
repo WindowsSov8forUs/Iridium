@@ -6,7 +6,7 @@ import (
 	"strings"
 )
 
-// Profiles, roles and memory (docs/channels.md "资料", "角色", "记忆").
+// Profiles and roles (docs/channels.md "资料", "角色").
 
 // ChannelProfileKey is the profile key of a channel, or of a session's agent: "c:<id>", by the
 // channel's id or the session's.
@@ -195,6 +195,31 @@ func (s *Store) ClearChannelAts(channel, reader string, seq int64) (bool, error)
 	return n > 0, nil
 }
 
+type Mention struct {
+	Channel, Name, Text string
+	Seq                 int64
+}
+
+// UnreadMentions returns the sender and words of each marked unread mention for reader.
+func (s *Store) UnreadMentions(reader string) ([]Mention, error) {
+	rows, err := s.db.Query(`SELECT a.channel, a.seq, m.name, m.text
+		FROM channel_ats a JOIN channel_messages m ON m.channel = a.channel AND m.seq = a.seq
+		WHERE a.reader = ? AND m.gone = 0 ORDER BY a.channel, a.seq`, reader)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Mention
+	for rows.Next() {
+		var m Mention
+		if err := rows.Scan(&m.Channel, &m.Seq, &m.Name, &m.Text); err != nil {
+			return nil, err
+		}
+		out = append(out, m)
+	}
+	return out, rows.Err()
+}
+
 // ChannelAts are what names reader and it has not read, in every channel.
 func (s *Store) ChannelAts(reader string) ([]ChannelAt, error) {
 	rows, err := s.db.Query(`SELECT channel, reader, seq, everyone FROM channel_ats WHERE reader = ?`, reader)
@@ -313,7 +338,7 @@ func (s *Store) RoleUses(login string) (map[string]int64, error) {
 	return out, rows.Err()
 }
 
-// DeleteRole takes role id away, with its profile and its memory (the sessions started from it
+// DeleteRole takes role id away, with its profile (the sessions started from it
 // keep their copies).
 func (s *Store) DeleteRole(id string) error {
 	if err := s.DropProfile(RoleProfileKey(id)); err != nil {
@@ -323,97 +348,8 @@ func (s *Store) DeleteRole(id string) error {
 		if _, err := tx.Exec(`DELETE FROM roles WHERE id = ?`, id); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(`DELETE FROM role_uses WHERE role = ?`, id); err != nil {
-			return err
-		}
-		_, err := tx.Exec(`DELETE FROM memories WHERE owner = ?`, RoleProfileKey(id))
+		_, err := tx.Exec(`DELETE FROM role_uses WHERE role = ?`, id)
 		return err
 	})
 }
 
-// ---- memory ----
-
-// Memory is something an agent chose to remember: Owner, whose it is (a session's key, or a
-// role card's: a copy); Session, the session that wrote it; Channel, Seq: the channel it was working for
-// then and how far that channel had come: where the memory is from.
-type Memory struct {
-	ID      int64
-	Owner   string
-	Text    string
-	Session string
-	Channel string
-	Seq     int64
-	At      int64
-}
-
-// SetMemories makes what owner remembers a copy of what from does, in its order; owner's own
-// are forgotten first (docs/channels.md "记忆": a role card's copied into a session started
-// from it, a session's onto the card saved from it).
-func (s *Store) SetMemories(owner, from string) error {
-	return s.Tx(func(tx *sql.Tx) error {
-		if _, err := tx.Exec(`DELETE FROM memories WHERE owner = ?`, owner); err != nil {
-			return err
-		}
-		_, err := tx.Exec(`INSERT INTO memories (owner, text, session, channel, seq, at)
-			SELECT ?, text, session, channel, seq, at FROM memories WHERE owner = ? ORDER BY id`, owner, from)
-		return err
-	})
-}
-
-// PutMemories makes what owner remembers ms (the latest first, as Memories gives them: where
-// each is from, when), owner's own forgotten first: a copy of what another remembers, read where
-// that one is (a session another Iridium runs).
-func (s *Store) PutMemories(owner string, ms []Memory) error {
-	return s.Tx(func(tx *sql.Tx) error {
-		if _, err := tx.Exec(`DELETE FROM memories WHERE owner = ?`, owner); err != nil {
-			return err
-		}
-		for i := len(ms) - 1; i >= 0; i-- {
-			m := ms[i]
-			if _, err := tx.Exec(`INSERT INTO memories (owner, text, session, channel, seq, at) VALUES (?, ?, ?, ?, ?, ?)`, owner, m.Text, m.Session, m.Channel, m.Seq, m.At); err != nil {
-				return err
-			}
-		}
-		return nil
-	})
-}
-
-// AddMemory keeps m (its owner, text and where it is from); its id.
-func (s *Store) AddMemory(m Memory) (int64, error) {
-	res, err := s.db.Exec(`INSERT INTO memories (owner, text, session, channel, seq, at) VALUES (?, ?, ?, ?, ?, ?)`, m.Owner, m.Text, m.Session, m.Channel, m.Seq, now())
-	if err != nil {
-		return 0, err
-	}
-	return res.LastInsertId()
-}
-
-// Memories are what owner remembers, the latest first, at most limit (0: all).
-func (s *Store) Memories(owner string, limit int) ([]Memory, error) {
-	if limit <= 0 {
-		limit = -1
-	}
-	rows, err := s.db.Query(`SELECT id, owner, text, session, channel, seq, at FROM memories WHERE owner = ? ORDER BY id DESC LIMIT ?`, owner, limit)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []Memory
-	for rows.Next() {
-		var m Memory
-		if err := rows.Scan(&m.ID, &m.Owner, &m.Text, &m.Session, &m.Channel, &m.Seq, &m.At); err != nil {
-			return nil, err
-		}
-		out = append(out, m)
-	}
-	return out, rows.Err()
-}
-
-// DeleteMemory forgets owner's memory id; false if it has none such.
-func (s *Store) DeleteMemory(owner string, id int64) (bool, error) {
-	res, err := s.db.Exec(`DELETE FROM memories WHERE owner = ? AND id = ?`, owner, id)
-	if err != nil {
-		return false, err
-	}
-	n, _ := res.RowsAffected()
-	return n > 0, nil
-}

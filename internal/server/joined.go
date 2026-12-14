@@ -42,7 +42,7 @@ func (s *Server) joinedRoutes(mux *http.ServeMux) {
 // joinsFor is the joins, for one who may manage (the host, a login not a guest, their agents);
 // ok false: refused, answered.
 func (s *Server) joinsFor(w http.ResponseWriter, c caller) (Joins, bool) {
-	if !s.manager(c) {
+	if !s.nonGuest(c) {
 		forbid(w, errNonGuestOnly)
 		return nil, false
 	}

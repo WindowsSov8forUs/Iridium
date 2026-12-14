@@ -140,12 +140,7 @@ func piBlocks(off int64, raw []byte, max int, sources Sources) []api.Block {
 					add(api.Block{Kind: api.BlockKindThinking, Text: text, Length: n})
 				}
 			case "toolCall":
-				input := "{}"
-				var buf bytes.Buffer
-				if len(i.Arguments) > 0 && json.Indent(&buf, i.Arguments, "", "  ") == nil {
-					input = buf.String()
-				}
-				text, n := clip(input, max)
+				text, n := formatToolInput(i.Arguments, max)
 				add(api.Block{Kind: api.BlockKindTool, ID: i.ID, Name: i.Name, Input: text, Length: n})
 			}
 		}

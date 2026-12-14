@@ -304,7 +304,13 @@ func (r *Relay) Deliver(ctx context.Context, d Delivery) (bool, error) {
 		p := r.payerOf(to, person)
 		payer = &p
 	}
-	_, queued, err := r.ss.SendAs(ctx, to, id, text.String(), r.host.CallBy(sc, payer), steer, imagesOf(runFiles, d.Images)...)
+	sc = r.host.CallBy(sc, payer)
+	// The computer list follows the same turn origin as ownWords, even
+	// when the latest speaker pays for a greeting started by someone else.
+	if p := work.For; p != nil && p.ID() != sc.Who {
+		sc.ComputersFor = &session.CallPerson{ID: p.ID(), Name: p.Name}
+	}
+	_, queued, err := r.ss.SendAs(ctx, to, id, text.String(), sc, steer, imagesOf(runFiles, d.Images)...)
 	if err != nil {
 		r.route.Drop(c)
 		r.host.UnnoteInput(id)

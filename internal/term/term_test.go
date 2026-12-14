@@ -25,7 +25,13 @@ func open(t *testing.T, r *Registry, line string) *Terminal {
 	if err := Local(tm, Argv(env, line), env, t.TempDir()); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(tm.Stop)
+	t.Cleanup(func() {
+		tm.Stop()
+		// The reader must finish before quick restores the shared linger duration.
+		if !tm.WaitEnd(context.Background(), 10*time.Second) {
+			t.Error("test terminal did not exit")
+		}
+	})
 	return tm
 }
 

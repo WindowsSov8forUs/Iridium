@@ -1,23 +1,21 @@
-// 访客模式 (docs/api.md "身份"; kumo, 2026-11-30, 2026-12-02): a person of this node a guest (only the
-// folder groups chosen for it, and channels given by themselves before, and its own computers)
-// or not (everything), what an invite, a login's detail in 管理 and an agent's invite need (its
-// one channel) choose with, one switch; a Bot's warning where one is paired or set up. One
-// implementation for each, wherever it is drawn.
 import { Popover } from "@base-ui/react/popover";
-import { useQueryClient } from "@tanstack/react-query";
-import { Check, ChevronRight, FolderOpen } from "lucide-react";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { Check, ChevronRight } from "lucide-react";
 import { useMemo, useRef, useState, type ReactNode } from "react";
-import { ApiError, api } from "./api/client";
-import type { Login, Session, Workspace } from "./api/types.gen";
+import { api } from "./api/client";
+import type { Color, Login, MachineGrant, Session, Workspace } from "./api/types.gen";
 import { Face } from "./chat/channel/face";
+import { useFolderColors } from "./colors";
+import { useMachines, useMe, useWorkspaces } from "./data";
+import { FolderMark } from "./groupcard";
+import type { FolderColors } from "./guilds";
 import { t } from "./i18n";
-import { Field } from "./rows";
-import { useList } from "./store";
-import { useWorkspaces } from "./data";
+import type { Machine } from "./machines";
 import { usePlaces } from "./reorder";
-import { buildTree } from "./tree";
-import { FIELD_LINE } from "./rows";
-import { errText } from "./toast";
+import { Field, FIELD_LINE, Unfold } from "./rows";
+import { useList } from "./store";
+import { errText, toast } from "./toast";
+import { buildTree, machineOf } from "./tree";
 import { cn, Logo, MENU_ITEM, PopSurface, Switch, titleOf } from "./ui";
 
 /** A channel a guest may be given: as the server's list marks it (Session.grantable, the guest
@@ -37,19 +35,31 @@ export function offered(list: Session[], picked: readonly string[]): Session[] {
  *  themselves (given before 2026-12-02, or by an agent's invite, or named among a channel's
  *  people). */
 export type Given = { guilds: number[]; channels: string[] };
-export const NOTHING: Given = { guilds: [], channels: [] };
+
 
 /** Whether a form, a guest or not, and what it gives may be sent: not a guest, or a guest given
  *  something. */
 export const sendable = (guest: boolean, g: Given) => !guest || g.guilds.length + g.channels.length > 0;
 
-/** 访客模式, one switch (kumo, 2026-12-02: in place of 信任 / 基本). */
-export function GuestField({ on, onChange }: { on: boolean; onChange: (on: boolean) => void }) {
+/** The same grant controls are used for an invite and an existing login. */
+export function AccessFields({ value, set, canAdmin, canBash, groups }: { canAdmin?: boolean; canBash?: boolean; groups?: Shown[]; value: MachineGrant; set: (g: MachineGrant) => void }) {
+  const me = useMe().data;
   return (
-    <Field label={t("guest.mode")}>
-      <span className="flex-1" />
-      <Switch label={t("guest.mode")} on={on} onChange={onChange} />
-    </Field>
+    <>
+      {(canAdmin ?? me?.master) && (
+        <Field label={t("access.admin")}>
+          <Switch label={t("access.admin")} on={!!value.admin} onChange={(admin) => set({ ...value, admin })} />
+        </Field>
+      )}
+      {((canBash ?? me?.bash) || value.bash) && (
+        <Field label={t("access.bash")}>
+          <Switch label={t("access.bash")} on={!!value.bash} onChange={(bash) => set({ admin: value.admin, bash })} />
+        </Field>
+      )}
+      <Unfold open={!value.bash} bleed>
+        <GroupPicker options={groups} picked={value.guilds ?? []} set={(guilds) => set({ ...value, guilds })} />
+      </Unfold>
+    </>
   );
 }
 
@@ -71,11 +81,11 @@ function ChannelMark({ s, size }: { s: Session; size: number }) {
  *  taken off). */
 export type Grant = { id: string; name: string; face: ReactNode; gone?: boolean };
 
-/** A folder group's mark, as the sidebar's group row has it. */
-function FolderMark() {
+/** A folder group's mark, reusing the sidebar's FolderMark (custom avatar, folder colour, remote badge). */
+function GroupMark({ w }: { w?: Pick<Shown, "avatar" | "name" | "color" | "remote" | "m" | "off"> }) {
   return (
-    <span className="grid size-4.5 shrink-0 place-items-center text-ink-2">
-      <FolderOpen size={15} />
+    <span className="grid size-4.5 shrink-0 place-items-center">
+      <FolderMark open={false} avatar={w?.avatar} name={w?.name} color={w?.color} remote={w?.remote} m={w?.m} off={w?.off} className="text-ink-2" />
     </span>
   );
 }
@@ -85,49 +95,178 @@ function FolderMark() {
  *  only while given: taken off, they are not offered again. */
 export function folderGrants(groups: Shown[], list: Session[], given: Given): Grant[] {
   // A group given before and not drawn now (emptied, gone): still there, to be taken off.
-  const gone = given.guilds.filter((g) => !groups.some((w) => w.id === g)).map((g) => ({ id: `g:${g}`, name: String(g), face: <FolderMark />, gone: true }));
-  const gs = [...groups.map((w) => ({ id: `g:${w.id}`, name: w.name, face: <FolderMark /> })), ...gone];
+  const gone = given.guilds.filter((g) => !groups.some((w) => w.id === g)).map((g) => ({ id: `g:${g}`, name: String(g), face: <GroupMark />, gone: true }));
+  const gs = [...groups.map((w) => ({ id: `g:${w.id}`, name: w.name, face: <GroupMark w={w} /> })), ...gone];
   const chs = given.channels.map((id) => {
     const s = list.find((x) => x.id === id);
-    return { id: `c:${id}`, name: s ? titleOf(s) : id, face: s ? <ChannelMark s={s} size={18} /> : <FolderMark />, gone: !s || !grantable(s) || !!s.archived };
+    return { id: `c:${id}`, name: s ? titleOf(s) : id, face: s ? <ChannelMark s={s} size={18} /> : <GroupMark />, gone: !s || !grantable(s) || !!s.archived };
   });
   return [...gs, ...chs];
 }
 
-/** A folder group as the sidebar draws it: its id and its name there. */
-export type Shown = { id: number; name: string };
+/** A folder group as the sidebar draws it: its id, name, avatar, folder colour and remote computer badge. */
+export type Shown = { id: number; name: string; avatar?: string; color?: Color; remote?: boolean; m?: Machine; off?: boolean };
+
+/** Map a group (sidebar WsNode or carried Workspace) into the picker's Shown shape. */
+export function shownGroup(
+  g: { id: number; name: string; root?: string; avatar?: string; color?: Color; machine?: string; offline?: boolean },
+  colors: FolderColors = {},
+  machines: readonly Machine[] = [],
+): Shown {
+  const root = g.root ?? "";
+  const color = g.color || (root ? colors[root] : undefined);
+  const machine = g.machine ?? (root ? machineOf(root) : undefined);
+  const m = machine ? machines.find((x) => x.id === machine) : undefined;
+  const off = !!machine && (!!g.offline || (!!m && !m.online));
+  return {
+    id: g.id,
+    name: g.name,
+    ...(g.avatar ? { avatar: g.avatar } : {}),
+    ...(color ? { color } : {}),
+    ...(machine ? { remote: true, m, off } : {}),
+  };
+}
 
 /** The folder groups the sidebar lists, in its order and by its names (kumo, 2026-12-07: not
  *  every group ever made); the pickers offer these. */
-export function shownGroups(list: Session[], ws: Workspace[], places: ReturnType<typeof usePlaces>): Shown[] {
-  return buildTree(list, ws, "", Date.now(), new Map(), places).workspaces.flatMap((n) => (n.id !== 0 ? [{ id: n.id, name: n.name }] : []));
+export function shownGroups(
+  list: Session[],
+  ws: Workspace[],
+  places: ReturnType<typeof usePlaces>,
+  colors: FolderColors = {},
+  machines: readonly Machine[] = [],
+): Shown[] {
+  return buildTree(list, ws, "", Date.now(), new Map(), places).workspaces.flatMap((n) => (n.id !== 0 ? [shownGroup(n, colors, machines)] : []));
 }
 
 function useShownGroups(): Shown[] {
   const list = useList() ?? [];
   const ws = useWorkspaces().data ?? [];
   const places = usePlaces();
-  return useMemo(() => shownGroups(list, ws, places), [list, ws, places]);
+  const colors = useFolderColors();
+  const machines = useMachines();
+  return useMemo(() => shownGroups(list, ws, places, colors, machines), [list, ws, places, colors, machines]);
 }
 
 /** Picked rows' ids, from what is given and back. */
-const idsOf = (g: Given) => [...g.guilds.map((x) => `g:${x}`), ...g.channels.map((x) => `c:${x}`)];
+
 const givenOf = (ids: string[]): Given => ({ guilds: ids.filter((x) => x.startsWith("g:")).map((x) => Number(x.slice(2))), channels: ids.filter((x) => x.startsWith("c:")).map((x) => x.slice(2)) });
 
-/** The folder groups a guest may be given, and the channels it keeps (FolderPicker over the
- *  groups and the list as carried: whole as it opens). */
-export function FolderPicker({ given, set }: { given: Given; set: (g: Given) => void }) {
+/** A machine grant only selects groups. Individual channels name their members directly. */
+export function GroupPicker({ picked, set, options }: { options?: Shown[]; picked: readonly number[]; set: (gs: number[]) => void }) {
   const list = useList() ?? [];
   const groups = useShownGroups();
-  return <GrantPicker label={t("guest.folders")} none={t("guest.noFolders")} options={folderGrants(groups, list, given)} picked={idsOf(given)} set={(ids) => set(givenOf(ids))} />;
+  return <GrantPicker label={t("guest.folders")} none={t("guest.noFolders")} options={folderGrants(options ?? groups, list, { guilds: [...picked], channels: [] })} picked={picked.map((g) => `g:${g}`)} set={(ids) => set(givenOf(ids).guilds)} />;
 }
 
-/** The folder groups a Link shares with the other Iridium (docs/link.md "共享"): the guest's
- *  picker (FolderPicker), its groups alone, none at first. */
-export function GroupPicker({ picked, set }: { picked: readonly number[]; set: (gs: number[]) => void }) {
+/** Single-row Link group scope picker combining All / Specific / None into one clean row. */
+export function LinkGroupPicker({
+  all,
+  picked,
+  onChange,
+}: {
+  all: boolean;
+  picked: readonly number[];
+  onChange: (next: { all: boolean; groups: number[] }) => void;
+}) {
   const list = useList() ?? [];
   const groups = useShownGroups();
-  return <GrantPicker label={t("guest.folders")} none={t("guest.noFolders")} options={folderGrants(groups, list, { guilds: [...picked], channels: [] })} picked={picked.map((g) => `g:${g}`)} set={(ids) => set(givenOf(ids).guilds)} />;
+  const options = folderGrants(groups, list, { guilds: [...picked], channels: [] });
+  const [open, setOpen] = useState(false);
+  const [draftAll, setDraftAll] = useState(all);
+  const [draftIds, setDraftIds] = useState<string[]>([]);
+  const key = useRef<HTMLButtonElement>(null);
+
+  const pickedIds = picked.map((g) => `g:${g}`);
+  const names = options.filter((o) => pickedIds.includes(o.id)).map((o) => o.name);
+  const summary = all ? t("link.groupsAll") : names.length ? names.join("  ") : t("link.groupsNone");
+  const muted = !all && !names.length;
+
+  const flip = (id: string) => {
+    setDraftAll(false);
+    setDraftIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
+  };
+
+  return (
+    <Popover.Root
+      open={open}
+      onOpenChange={(o) => {
+        if (o) {
+          setDraftAll(all);
+          setDraftIds(pickedIds);
+        }
+        setOpen(o);
+      }}
+    >
+      <Popover.Trigger
+        render={
+          <button ref={key} type="button" aria-label={t("link.groups")} className={cn(FIELD_LINE, "data-popup-open:g-picked-row")}>
+            <span className="min-w-0 max-w-[60%] shrink-0 truncate text-sm">{t("link.groups")}</span>
+            <span className={cn("min-w-0 flex-1 truncate text-right text-sm", muted ? "text-ink-3" : "text-ink-2")}>{summary}</span>
+            <ChevronRight size={15} className="shrink-0 text-ink-4" />
+          </button>
+        }
+      />
+      <PopSurface anchor={key.current} align="end" className="flex max-h-[min(calc(420px*var(--s)),var(--available-height))] w-[min(calc(300px*var(--s)),calc(100vw-16px))] flex-col p-1">
+        <div role="group" aria-label={t("link.groups")} className="no-bar min-h-0 flex-1 overflow-y-auto">
+          <button
+            type="button"
+            role="checkbox"
+            aria-checked={draftAll}
+            onClick={() => setDraftAll((v) => !v)}
+            className={cn(MENU_ITEM, "w-full text-left font-medium hover:g-picked-in focus-visible:g-picked-in")}
+          >
+            {check(draftAll)}
+            <span className="min-w-0 flex-1 truncate">{t("link.all")}</span>
+          </button>
+          {options.length > 0 && <div className="my-1 border-t border-edge" />}
+          {options.length ? (
+            options.map((o) => {
+              const on = !draftAll && draftIds.includes(o.id);
+              return (
+                <button
+                  key={o.id}
+                  type="button"
+                  role="checkbox"
+                  aria-checked={draftAll || on}
+                  onClick={() => flip(o.id)}
+                  className={cn(MENU_ITEM, "w-full text-left hover:g-picked-in focus-visible:g-picked-in", draftAll && "text-ink-3")}
+                >
+                  {check(draftAll || on)}
+                  {o.face}
+                  <span className={cn("min-w-0 flex-1 truncate", o.gone && "text-ink-3")}>{o.name}</span>
+                </button>
+              );
+            })
+          ) : (
+            <p className="m-0 flex h-8 items-center px-2.5 text-sm text-ink-3">{t("guest.noFolders")}</p>
+          )}
+        </div>
+        <div className="mt-1 flex shrink-0 items-center justify-between border-t border-edge pt-1">
+          <button
+            type="button"
+            onClick={() => {
+              onChange({ all: false, groups: [] });
+              setOpen(false);
+            }}
+            className={cn(MENU_ITEM, "w-fit text-ink-3 hover:g-picked-in hover:text-ink focus-visible:g-picked-in")}
+          >
+            {t("link.groupsNone")}
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              onChange(draftAll ? { all: true, groups: [] } : { all: false, groups: givenOf(draftIds).guilds });
+              setOpen(false);
+            }}
+            className={cn(MENU_ITEM, "w-fit font-medium hover:g-picked-in focus-visible:g-picked-in")}
+          >
+            {t("guest.pick")}
+          </button>
+        </div>
+      </PopSurface>
+    </Popover.Root>
+  );
 }
 
 /** The channels offered (offered), as the picker's rows. */
@@ -190,52 +329,19 @@ export function GrantPicker({ label, none, options, picked, set }: { label: stri
   );
 }
 
-/** What a change of 访客模式 said back: the server's lines on agents run unattended in the
- *  channels given, shown as they are; or why it was not made. */
-export type GuestNote = { error?: string };
-
-/** A login's 访客模式 and what a guest is given in 管理, changed at once (PUT …/guest): drawn
- *  changed as it is pressed, put back if refused (one making itself a guest: 409). The answer to the last change is the one kept, whatever order they come back in. */
-export type GuestNow = { guest: boolean } & Given;
-export function useGuest(l: Login) {
+/** Serialize edits for the same login. While saving, show the last choice. */
+export function LoginAccess({ login }: { login: Login }) {
   const qc = useQueryClient();
-  const was: GuestNow = { guest: !!l.guest, guilds: l.guilds ?? [], channels: l.channels ?? [] };
-  const [now, setNow] = useState<GuestNow>(was);
-  const [note, setNote] = useState<GuestNote>({});
-  const seq = useRef(0);
-  // What the list says changed elsewhere (another page, ir): taken, unless a change is on its way.
-  const said = `${was.guest} ${was.guilds.join(",")} ${was.channels.join(",")}`;
-  const [seen, setSeen] = useState(said);
-  if (said !== seen && seq.current === 0) (setSeen(said), setNow(was));
-  const put = async (next: GuestNow) => {
-    const before = now;
-    const n = ++seq.current;
-    setNow(next);
-    try {
-      const r = await api.setGuest(l.id, next.guest, next.guilds, next.channels);
-      if (n !== seq.current) return;
-      setNow({ guest: r.guest, guilds: r.guilds ?? [], channels: r.channels ?? [] });
-      setNote({});
-      await qc.invalidateQueries({ queryKey: ["apps"] });
-    } catch (e) {
-      if (n !== seq.current) return;
-      setNow(before);
-      setNote({ error: e instanceof ApiError && e.status === 409 ? t("guest.ownGuest") : `${t("guest.failed")}：${errText(e)}` });
-    } finally {
-      if (n === seq.current) seq.current = 0;
-    }
-  };
-  return { now, note, put };
+  const who = `${login.app}/${login.id}`;
+  const save = useMutation({
+    scope: { id: `host-access:${who}` },
+    mutationFn: async (grant: MachineGrant) => {
+      if (grant.admin || grant.bash || grant.guilds?.length) await api.setAccess("host", who, grant);
+      else await api.revokeAccess("host", who);
+    },
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["apps"] }),
+    onError: (error) => toast(t("guest.failed"), { error: true, description: errText(error) }),
+  });
+  const grant = { admin: login.admin, bash: login.bash, guilds: login.guilds };
+  return <AccessFields value={save.isPending ? save.variables : grant} set={(next) => save.mutate(next)} />;
 }
-
-/** What changing it went wrong with, a faint line; nothing when it went (kumo, 2026-12-03: no
- *  list of the agents run unattended in the channels given, in red). */
-export function GuestLines({ note }: { note: GuestNote }) {
-  if (!note.error) return null;
-  return (
-    <p role="status" className="g-fade m-0 pb-2 text-xs leading-5 text-ink-3">
-      {note.error}
-    </p>
-  );
-}
-

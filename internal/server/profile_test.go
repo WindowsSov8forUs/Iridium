@@ -7,45 +7,61 @@ import (
 	"github.com/kumoSleeping/iridium/internal/api"
 )
 
-// Memory and recall (docs/channels.md "记忆"): an agent keeps a note, finds it and the
-// channel's words again; a role's card has a copy of its session's, and a session started from
-// it a copy of the card's.
-func TestMemoryAndRoles(t *testing.T) {
+// A role can be saved before the Codex account that will run it has listed its models.
+func TestCodexRoleEffort(t *testing.T) {
 	t.Parallel()
-	l, ch, second := two(t)
+	l := start(t)
+	// This test has no avatar readers. Keep role edits from scheduling an asynchronous
+	// face refresh that can outlive the test's store.
+	l.s.faceMu.Lock()
+	l.s.faceDue = true
+	l.s.faceMu.Unlock()
+
+	const path = "/v1/internal/roles"
+	var role api.Role
+	l.want(200, "web", "POST", path, api.NewRole{Role: api.Role{
+		Name: "Astra", Agent: api.AgentCodex, Model: "gpt-6.3-astra", Effort: "persistent",
+	}}, &role)
+	if role.Effort != "persistent" {
+		t.Fatalf("created role: %+v", role)
+	}
+	for _, level := range []string{"future-level", "persistent"} {
+		l.want(200, "web", "PATCH", path+"/"+role.ID, api.RolePatch{Effort: &level}, nil)
+		var roles []api.Role
+		l.want(200, "web", "GET", path, nil, &roles)
+		if len(roles) != 1 || roles[0].Effort != level {
+			t.Fatalf("saved roles: %+v, want effort %q", roles, level)
+		}
+	}
+}
+
+// Recall and roles (docs/channels.md "角色"): channel message search works via POST internal/recall,
+// memory routes are gone (404), and a role's persona/avatar card copies cleanly onto sessions
+// started from it while remaining independent thereafter.
+func TestRecallAndRoles(t *testing.T) {
+	t.Parallel()
+	l, ch, _ := two(t)
 	first := l.memberIDs(ch)[0]
-	var kept struct{ ID int64 }
-	l.want(200, "agent-in:"+first, "POST", "/v1/internal/remember", api.Remember{Text: "kumo wants short answers (#1)"}, &kept)
-	l.want(400, "agent-in:"+first, "POST", "/v1/internal/remember", api.Remember{Text: strings.Repeat("x", api.MemoryMax+1)}, nil)
-	l.want(400, "web", "POST", "/v1/internal/remember", api.Remember{Text: "not an agent"}, nil)
-	var mem []api.Memory
-	l.want(200, "agent-in:"+first, "GET", "/v1/internal/memory", nil, &mem)
-	// Kept outside a call: kept in no channel (hereOf), at no message (a session is no channel,
-	// docs/route.md).
-	if len(mem) != 1 || mem[0].ID != kept.ID || mem[0].Session != first || mem[0].Channel != "" || mem[0].Seq != 0 {
-		t.Fatalf("its memory: %+v", mem)
-	}
+
+	// Memory routes are removed.
+	l.want(404, "agent-in:"+first, "POST", "/v1/internal/remember", map[string]string{"text": "note"}, nil)
+	l.want(404, "agent-in:"+first, "GET", "/v1/internal/memory", nil, nil)
+	l.want(404, "web", "DELETE", "/v1/internal/memory/1?session="+first, nil, nil)
+
+	// Channel message recall remains intact.
 	var hits []api.RecallHit
-	l.want(200, "agent-in:"+first, "POST", "/v1/internal/recall", api.Recall{Q: "short"}, &hits)
-	if len(hits) == 0 || hits[0].Kind != "memory" {
-		t.Errorf("recalled: %+v", hits)
-	}
 	l.want(200, "agent-in:"+first, "POST", "/v1/internal/recall", api.Recall{Q: "first"}, &hits)
 	if len(hits) == 0 || hits[0].Kind != "message" || hits[0].Channel != ch || !strings.Contains(hits[0].Get, "message.get") {
 		t.Errorf("recalled of the channel: %+v", hits)
 	}
-	// The other agent's memory is its own.
-	l.want(200, "agent-in:"+second, "GET", "/v1/internal/memory", nil, &mem)
-	if len(mem) != 0 {
-		t.Errorf("another's memory: %+v", mem)
-	}
-	// Kept as a role (存为角色): copies of its card and its memory go onto the card; a session
-	// started from it has copies of them, and is none of the role's (kumo, 2026-12-06).
-	l.want(200, "web", "PATCH", "/v1/internal/members/claude", map[string]any{"avatar": "🐟"}, nil)
+
+	// Kept as a role (存为角色): copies of its persona and avatar go onto the card; a session
+	// started from it gets copies of them and stays independent (kumo, 2026-12-06).
+	l.want(200, "web", "PATCH", "/v1/internal/members/claude", map[string]any{"avatar": "🐟", "persona": "concise reviewer"}, nil)
 	l.want(403, "agent-in:"+first, "POST", "/v1/internal/roles", api.NewRole{Session: first}, nil)
 	var role api.Role
 	l.want(200, "web", "POST", "/v1/internal/roles", api.NewRole{Session: first}, &role)
-	if role.Name != "claude" || role.Agent != api.AgentClaude || role.Avatar == "" || role.Memories != 1 {
+	if role.Name != "claude" || role.Agent != api.AgentClaude || role.Avatar == "" || role.Persona != "concise reviewer" {
 		t.Fatalf("the role: %+v", role)
 	}
 	var roles []api.Role
@@ -60,31 +76,24 @@ func TestMemoryAndRoles(t *testing.T) {
 	}
 	var p api.Self
 	l.want(200, "agent-in:"+third, "GET", "/v1/internal/self", nil, &p)
-	if len(p.Memory) != 1 || !strings.Contains(p.Avatar, "v=g") {
+	if p.Persona != "concise reviewer" || !strings.Contains(p.Avatar, "v=g") {
 		t.Errorf("a session of the role: %+v", p)
 	}
-	// Each its own from then on: what the new one remembers is neither the first's nor the card's.
-	l.want(200, "agent-in:"+third, "POST", "/v1/internal/remember", api.Remember{Text: "third's own"}, &kept)
-	l.want(200, "agent-in:"+first, "GET", "/v1/internal/memory", nil, &mem)
-	if len(mem) != 1 {
-		t.Errorf("the first's memory: %+v", mem)
+	// System prompt includes <role> persona and no <memory>.
+	sys := l.s.selfText(third)
+	if !sys.Has("role") || sys.Persona != "concise reviewer" {
+		t.Errorf("system prompt persona: %+v", sys)
 	}
-	l.want(200, "web", "GET", "/v1/internal/roles", nil, &roles)
-	if roles[0].Memories != 1 {
-		t.Errorf("the card's memory: %+v", roles[0])
+	// Updating third's persona stays independent of first and role until saved over.
+	l.want(200, "web", "PATCH", "/v1/internal/members/"+third, map[string]any{"persona": "updated persona"}, nil)
+	l.want(200, "agent-in:"+first, "GET", "/v1/internal/self", nil, &p)
+	if p.Persona != "concise reviewer" {
+		t.Errorf("first persona changed: %+v", p)
 	}
-	// A person forgets a memory: the session's alone.
-	l.want(200, "web", "DELETE", "/v1/internal/memory/"+itoa(kept.ID)+"?session="+third, nil, nil)
-	l.want(200, "agent-in:"+third, "GET", "/v1/internal/memory", nil, &mem)
-	if len(mem) != 1 || mem[0].Text != "kumo wants short answers (#1)" {
-		t.Errorf("forgotten: %+v", mem)
-	}
-	// 存为角色 over the card: the third's memory and card in place of what it had, its name kept.
-	l.want(200, "agent-in:"+third, "POST", "/v1/internal/remember", api.Remember{Text: "one more"}, nil)
 	l.want(404, "web", "POST", "/v1/internal/roles", api.NewRole{Session: third, Over: "nobody"}, nil)
 	l.want(200, "web", "POST", "/v1/internal/roles", api.NewRole{Session: third, Over: role.ID}, &role)
 	l.want(200, "web", "GET", "/v1/internal/roles", nil, &roles)
-	if len(roles) != 1 || role.Name != "claude" || role.Memories != 2 {
+	if len(roles) != 1 || role.Name != "claude" || role.Persona != "updated persona" {
 		t.Errorf("kept over: %+v; %+v", role, roles)
 	}
 	// Kept again, new: a name of its own.
@@ -93,11 +102,11 @@ func TestMemoryAndRoles(t *testing.T) {
 	if again.Name != "claude-2" || again.ID == role.ID {
 		t.Errorf("kept again: %+v", again)
 	}
-	// The card gone, the sessions keep what they remember.
+	// The card gone, the sessions keep their own persona.
 	l.want(200, "web", "DELETE", "/v1/internal/roles/"+role.ID, nil, nil)
-	l.want(200, "agent-in:"+third, "GET", "/v1/internal/memory", nil, &mem)
-	if len(mem) != 2 {
-		t.Errorf("after the role: %+v", mem)
+	l.want(200, "agent-in:"+third, "GET", "/v1/internal/self", nil, &p)
+	if p.Persona != "updated persona" {
+		t.Errorf("after role delete: %+v", p)
 	}
 	// No route makes a session a role's, or none's.
 	l.want(404, "web", "DELETE", "/v1/internal/sessions/"+third+"/role", nil, nil)

@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"fmt"
+	"math"
 	"net/http"
 	"net/url"
 	"path/filepath"
@@ -37,6 +38,15 @@ func (b *bridge) Invoke(ctx context.Context, msg string) {
 		return
 	}
 	b.u.message(p, msg, originOf(p.URL()), b.logf)
+}
+
+// Paste reads text from the OS clipboard for app-owned pages (and as a fallback on server pages).
+func (b *bridge) Paste(ctx context.Context) (string, error) {
+	p := mygo.CallerPage(ctx)
+	if p == nil {
+		return "", fmt.Errorf("no page")
+	}
+	return mygo.Clipboard.ReadText(), nil
 }
 
 // originOf is scheme://host[:port] of a page's URL; "": none.
@@ -168,22 +178,33 @@ func (u *ui) menuBar() *mygo.Menu {
 		{Label: say("重新载入"), Accelerator: "F5", Hidden: true, Click: on(u.reload)},
 		{Label: say("开发者工具"), Accelerator: "F12", Hidden: true, Click: on(devTools)},
 		mygo.Separator(),
-		{Label: say("放大"), Accelerator: "CmdOrCtrl+=", Click: click(func() { u.zoom(+1) })},
-		{Label: say("放大"), Accelerator: "CmdOrCtrl+Plus", Hidden: true, Click: click(func() { u.zoom(+1) })},
-		{Label: say("缩小"), Accelerator: "CmdOrCtrl+-", Click: click(func() { u.zoom(-1) })},
-		{Label: say("实际大小"), Accelerator: "CmdOrCtrl+0", Click: click(func() { u.zoom(0) })},
+		{Label: say("放大"), Accelerator: "CmdOrCtrl+=", Click: click(func() { u.zoomAll(+1, nil) })},
+		{Label: say("放大"), Accelerator: "CmdOrCtrl+Plus", Hidden: true, Click: click(func() { u.zoomAll(+1, nil) })},
+		{Label: say("缩小"), Accelerator: "CmdOrCtrl+-", Click: click(func() { u.zoomAll(-1, nil) })},
+		{Label: say("实际大小"), Accelerator: "CmdOrCtrl+0", Click: click(func() { u.zoomAll(0, nil) })},
 	}
-	// The rail's (mainwin.go): ⌘1–⌘9 its first nine (not hidden: GTK runs no hidden item's key);
-	// ⌘, 设置 (the app's). Ctrl+Tab and Ctrl+Shift+Tab are the pages' (railKeysJS): GTK keeps them.
+	// The rail's (mainwin.go): ⌘1–⌘9 (or ⌥1–⌥9 / off, per Shortcuts.Digits);
+	// ⌘, 设置 (the app's). Prev/next server shortcuts are handled in pages (shortcuts.js).
+	c, _ := loadConfig()
+	digits := c.Shortcuts.effective().Digits
 	servers := []*item{}
-	for i := range 9 {
-		servers = append(servers, &item{Label: fmt.Sprintf(say("第 %d 台"), i+1), Accelerator: fmt.Sprintf("CmdOrCtrl+%d", i+1),
-			Click: click(func() { go u.railPick(i) })})
+	if digits != "off" {
+		mod := "CmdOrCtrl"
+		if digits == "alt" {
+			mod = "Alt"
+		}
+		for i := range 9 {
+			servers = append(servers, &item{Label: fmt.Sprintf(say("第 %d 台"), i+1), Accelerator: fmt.Sprintf("%s+%d", mod, i+1),
+				Click: click(func() { go u.railPick(i) })})
+		}
 	}
-	view = append(view, mygo.Separator(), &item{Label: say("服务器"), Submenu: servers})
+	if len(servers) > 0 {
+		view = append(view, mygo.Separator(), &item{Label: say("服务器"), Submenu: servers})
+	}
 	if runtime.GOOS != "darwin" {
 		file := []*item{
-			{Label: say("设置"), Accelerator: "CmdOrCtrl+,", Click: click(func() { go u.showHome("local") })},
+			{Label: say("客户端设置"), Accelerator: "CmdOrCtrl+,", Click: click(func() { go u.openAppSettings("") })},
+			{Label: say("收件箱与收藏"), Accelerator: "CmdOrCtrl+Shift+I", Click: click(func() { go u.openHub("") })},
 			{Label: say("添加服务器…"), Accelerator: "CmdOrCtrl+N", Click: click(func() { go u.showHome("add") })},
 			closeItem,
 		}
@@ -193,11 +214,12 @@ func (u *ui) menuBar() *mygo.Menu {
 	return mygo.NewMenu([]*item{
 		{Label: "Iridium", Submenu: []*item{
 			{Role: mygo.RoleAbout}, mygo.Separator(),
-			{Label: say("设置…"), Accelerator: "CmdOrCtrl+,", Click: click(func() { go u.showHome("local") })}, mygo.Separator(),
+			{Label: say("客户端设置…"), Accelerator: "CmdOrCtrl+,", Click: click(func() { go u.openAppSettings("") })}, mygo.Separator(),
 			{Role: mygo.RoleHide}, {Role: mygo.RoleHideOthers}, {Role: mygo.RoleUnhide}, mygo.Separator(),
 			{Role: mygo.RoleQuit},
 		}},
 		{Label: say("文件"), Submenu: []*item{
+			{Label: say("收件箱与收藏"), Accelerator: "CmdOrCtrl+Shift+I", Click: click(func() { go u.openHub("") })},
 			{Label: say("添加服务器…"), Accelerator: "CmdOrCtrl+N", Click: click(func() { go u.showHome("add") })},
 			closeItem,
 		}},
@@ -214,32 +236,6 @@ func devTools(p *mygo.Page) {
 	}
 }
 
-// zoom makes the window in front's page larger (+1), smaller (-1) or as it was (0), and keeps it
-// for the next start (kumo, 2026-11-20).
-func (u *ui) zoom(step int) {
-	u.mu.Lock()
-	w := u.win
-	u.mu.Unlock()
-	p := u.pageIn(w)
-	if p == nil {
-		return
-	}
-	go func() {
-		z := p.ZoomFactor()
-		switch {
-		case step > 0:
-			z = min(z+0.1, 3)
-		case step < 0:
-			z = max(z-0.1, 0.3)
-		default:
-			z = 1
-		}
-		p.SetZoomFactor(z)
-		_, _ = updateConfig(func(c *Config) { c.Zoom = z })
-		u.redraw()
-	}()
-}
-
 // zoomOf is the pages' zoom as kept: 1 when none was.
 func zoomOf(c Config) float64 {
 	if c.Zoom <= 0 {
@@ -248,27 +244,53 @@ func zoomOf(c Config) float64 {
 	return c.Zoom
 }
 
-// zoomAll makes every page of the app's larger (+1), smaller (-1) or as it was (0), as 设置's
-// 缩放 (the keys ⌘= ⌘- ⌘0 the page in front alone), kept; then done.
-func (u *ui) zoomAll(step int, done func()) {
-	c, _ := loadConfig()
-	z := zoomOf(c)
+// stepZoom returns the zoom factor one step from cur (+1 larger, -1 smaller, 0 reset),
+// clamped to [0.3, 3].
+func stepZoom(cur float64, step int) float64 {
+	if cur <= 0 {
+		cur = 1
+	}
 	switch {
 	case step > 0:
-		z = min(z+0.1, 3)
+		return min(math.Round((cur+0.1)*10)/10, 3)
 	case step < 0:
-		z = max(z-0.1, 0.3)
+		return max(math.Round((cur-0.1)*10)/10, 0.3)
 	default:
-		z = 1
+		return 1
 	}
-	_, _ = updateConfig(func(c *Config) { c.Zoom = z })
-	ps := u.everyPage(nil)
+}
+
+// zoomPane applies zoom factor z to p's web view; swapped in tests without native web views.
+var zoomPane = func(p *pane, z float64) {
+	if v := p.view.Load(); v != nil {
+		v.Page().SetZoomFactor(z)
+	}
+}
+
+// zoomAll makes every page of the app's larger (+1), smaller (-1) or as it was (0), from either
+// the menu's keys (⌘= ⌘- ⌘0) or 设置's 缩放, kept; then done (if given).
+func (u *ui) zoomAll(step int, done func()) {
+	var z float64
+	if _, err := updateConfig(func(c *Config) {
+		z = stepZoom(zoomOf(*c), step)
+		c.Zoom = z
+	}); err != nil {
+		z = stepZoom(1, step)
+	}
+	ps := u.everyPane()
 	go func() {
 		for _, p := range ps {
-			p.SetZoomFactor(z)
+			zoomPane(p, z)
 		}
-		u.redraw() // the rail's gear kept level with the pages' foot
-		done()
+		u.mu.Lock()
+		hasUI := u.tray != nil || (u.main != nil && u.main.win != nil)
+		u.mu.Unlock()
+		if hasUI {
+			u.redraw() // the rail's gear kept level with the pages' foot
+		}
+		if done != nil {
+			done()
+		}
 	}()
 }
 

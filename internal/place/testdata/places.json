@@ -10,29 +10,49 @@
   },
   "split": [
     {
-      "in": "mac:~/x",
+      "in": "/@ir/mac/~/x",
       "name": "mac",
       "path": "~/x"
     },
     {
-      "in": "mac:",
+      "in": "/@ir/mac",
       "name": "mac",
       "path": ""
     },
     {
-      "in": "工作站:/srv/a:b",
+      "in": "/@ir/mac/",
+      "name": "mac",
+      "path": "/"
+    },
+    {
+      "in": "/@ir/工作站/srv/a:b",
       "name": "工作站",
       "path": "/srv/a:b"
     },
     {
-      "in": "Win PC:C:\\Users\\k",
+      "in": "/@ir/Win PC/C/Users/k",
       "name": "Win PC",
-      "path": "C:\\Users\\k"
+      "path": "/C/Users/k"
     },
     {
-      "in": "host:~/ir",
+      "in": "/@ir/Win PC/C/",
+      "name": "Win PC",
+      "path": "/C/"
+    },
+    {
+      "in": "/@ir/host/~/ir",
       "name": "host",
       "path": "~/ir"
+    },
+    {
+      "in": "/@ir/host/.",
+      "name": "host",
+      "path": "."
+    },
+    {
+      "in": "/@ir/host/./a/b",
+      "name": "host",
+      "path": "./a/b"
     },
     {
       "in": "C:\\Users\\k",
@@ -43,9 +63,9 @@
       "path": "c:/x"
     },
     {
-      "in": "m:C:/x",
+      "in": "/@ir/m/C/x",
       "name": "m",
-      "path": "C:/x"
+      "path": "/C/x"
     },
     {
       "in": "/abs:path",
@@ -60,8 +80,16 @@
       "path": "~/a:b"
     },
     {
-      "in": ":x",
-      "path": ":x"
+      "in": "/@ir/",
+      "path": "/@ir/"
+    },
+    {
+      "in": "/@ir//x",
+      "path": "/@ir//x"
+    },
+    {
+      "in": "host@Kumo-2:/x",
+      "path": "host@Kumo-2:/x"
     },
     {
       "in": "plain",
@@ -72,17 +100,17 @@
       "path": ""
     },
     {
-      "in": "pc@otae:/a",
+      "in": "/@ir/pc@otae/a",
       "name": "pc@otae",
       "path": "/a"
     },
     {
-      "in": "host@otae:~/x",
+      "in": "/@ir/host@otae/~/x",
       "name": "host@otae",
       "path": "~/x"
     },
     {
-      "in": "host@Kumo-2:/x",
+      "in": "/@ir/host@Kumo-2/x",
       "name": "host@Kumo-2",
       "path": "/x"
     }
@@ -91,32 +119,32 @@
     {
       "app": "a1",
       "path": "/tmp",
-      "out": "mac@Kumo-2:/tmp"
+      "out": "/@ir/mac@Kumo-2/tmp"
     },
     {
       "app": "a2",
       "path": "C:\\Users\\k",
-      "out": "Win PC@Kumo-2:C:\\Users\\k"
+      "out": "/@ir/Win PC@Kumo-2/C/Users/k"
     },
     {
       "app": "a5",
       "path": "/a",
-      "out": "pc@otae:/a"
+      "out": "/@ir/pc@otae/a"
     },
     {
       "app": "n1",
       "path": "~/x",
-      "out": "host@otae:~/x"
+      "out": "/@ir/host@otae/~/x"
     },
     {
       "app": "",
       "path": "~/ir",
-      "out": "host@Kumo-2:~/ir"
+      "out": "/@ir/host@Kumo-2/~/ir"
     },
     {
       "app": "gone",
       "path": "/y",
-      "out": "gone:/y"
+      "out": "/@ir/gone/y"
     }
   ],
   "key": [
@@ -150,6 +178,50 @@
       "app": "m",
       "path": "C:/x",
       "key": "m:C:/x"
+    }
+  ],
+  "machine": [
+    {
+      "sep": "\\",
+      "home": "C:\\Users\\k",
+      "in": "/C/x",
+      "page": "C:/x",
+      "native": "C:\\x"
+    },
+    {
+      "sep": "\\",
+      "home": "C:\\Users\\k",
+      "in": "/C",
+      "page": "C:/",
+      "native": "C:\\"
+    },
+    {
+      "sep": "\\",
+      "home": "C:\\Users\\k",
+      "in": "/C/",
+      "page": "C:/",
+      "native": "C:\\"
+    },
+    {
+      "sep": "\\",
+      "home": "C:\\Users\\k",
+      "in": "/c/Users/k",
+      "page": "c:/Users/k",
+      "native": "c:\\Users\\k"
+    },
+    {
+      "sep": "/",
+      "home": "/home/k",
+      "in": "/A/b",
+      "page": "/A/b",
+      "native": "/A/b"
+    },
+    {
+      "sep": "/",
+      "home": "/home/k",
+      "in": "/C",
+      "page": "/C",
+      "native": "/C"
     }
   ]
 }

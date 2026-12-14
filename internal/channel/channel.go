@@ -215,7 +215,7 @@ const Everyone = "*"
 // Sessions is what the channels ask of the sessions (session.Manager).
 type Sessions interface {
 	State(id string) (*api.SessionState, error)
-	Messages(id string, before, after int64) (api.MessagePage, error)
+	Messages(id string, before, after int64, view api.RecordView) (api.MessagePage, error)
 	Full(id, at string) (string, error)
 }
 
@@ -589,6 +589,16 @@ func (s *Service) Channels() []store.Channel {
 // Of are the channels session's agent is a member of, in the order it joined them.
 func (s *Service) Of(session string) []string { return s.members().of[session] }
 
+// AgentSessions are every session whose agent is a member of any channel.
+func (s *Service) AgentSessions() []string {
+	ix := s.members()
+	out := make([]string, 0, len(ix.of))
+	for id := range ix.of {
+		out = append(out, id)
+	}
+	return out
+}
+
 // In: session's agent is a member of channel (its row agent:<session> there).
 func (s *Service) In(channel, session string) bool {
 	return session != "" && slices.Contains(s.Of(session), channel)
@@ -668,7 +678,7 @@ func (s *Service) add(m Message) (Message, bool, error) {
 // calls after the last words it wrote (activity.Activity), the first one's time First.
 func (s *Service) Doing(session string) activity.Activity {
 	var did activity.Activity
-	p, err := s.ss.Messages(session, -1, -1)
+	p, err := s.ss.Messages(session, -1, -1, api.RecordView{})
 	if err != nil {
 		return did
 	}

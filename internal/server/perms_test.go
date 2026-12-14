@@ -13,6 +13,7 @@ import (
 	"github.com/kumoSleeping/iridium/internal/api"
 	"github.com/kumoSleeping/iridium/internal/gate"
 	"github.com/kumoSleeping/iridium/internal/satori"
+	"github.com/kumoSleeping/iridium/internal/store"
 	"github.com/kumoSleeping/iridium/internal/webapp"
 )
 
@@ -112,7 +113,7 @@ func TestAppLimited(t *testing.T) {
 
 	// Its TOKEN says it is a guest.
 	var me api.Me
-	if l.want(200, app.Token, "GET", "/v1/internal/me", nil, &me); !me.Guest {
+	if l.want(200, app.Token, "GET", "/v1/internal/me", nil, &me); me.Bash {
 		t.Fatalf("me: %+v", me)
 	}
 }
@@ -134,10 +135,8 @@ func TestGuestAndNonGuestLogins(t *testing.T) {
 		t.Fatal(err)
 	}
 	l.s.joined(webapp.Joined{Endpoint: info})
-	if err := l.s.st.SetLoginChannels(info.ID, []string{inA}); err != nil {
-		t.Fatal(err)
-	}
-	l.s.guestChanged(info.ID)
+	l.nameLogin(inA, info.ID)
+
 	guest := caller{Identity: l.s.webWho(info.ID, "guest")}
 	nonGuest := caller{Identity: l.s.webWho(l.addPanel("kumo"), "kumo")}
 	tok := l.s.webToken
@@ -158,17 +157,17 @@ func TestGuestAndNonGuestLogins(t *testing.T) {
 		t.Fatal("Satori's channels")
 	}
 	var me api.Me
-	if l.asLogin(tok, info.ID, "GET", "/v1/internal/me", nil, &me); !me.Guest {
+	if l.asLogin(tok, info.ID, "GET", "/v1/internal/me", nil, &me); me.Bash {
 		t.Fatalf("guest, said not a guest: %+v", me)
 	}
-	if me = (api.Me{}); l.asLogin(tok, nonGuest.Login, "GET", "/v1/internal/me", nil, &me) != 200 || me.Guest {
+	if me = (api.Me{}); l.asLogin(tok, nonGuest.Login, "GET", "/v1/internal/me", nil, &me) != 200 || !me.Bash {
 		t.Fatalf("not a guest, not said so: %+v", me)
 	}
 	for name, c := range map[string]struct {
 		c    caller
 		want bool
 	}{"guest": {guest, false}, "not a guest": {nonGuest, true}, "host": {caller{Identity: localIdentity, socket: true}, true}} {
-		if l.s.manager(c.c) != c.want || l.s.mayApprove(c.c) != c.want || (l.s.needNonGuest(c.c) == nil) != c.want {
+		if l.s.manager(c.c) != c.want || l.s.panel(c.c) != c.want || (l.s.needNonGuest(c.c) == nil) != c.want {
 			t.Errorf("%s: manages, approves, not a guest: want %v", name, c.want)
 		}
 	}
@@ -189,8 +188,8 @@ func TestGuestAndNonGuestLogins(t *testing.T) {
 		t.Error("a login not a guest does not get the whole list")
 	}
 	for _, lg := range as.Logins {
-		if lg.App == l.s.self && lg.Guest != (lg.ID == info.ID) {
-			t.Errorf("%s, a guest: %v", lg.Name, lg.Guest)
+		if lg.App == l.s.self && lg.Bash == (lg.ID == info.ID) {
+			t.Errorf("%s, a guest: %v", lg.Name, !lg.Bash)
 		}
 	}
 }
@@ -211,7 +210,7 @@ func TestInviteGuest(t *testing.T) {
 		l.s.joined(j)
 		return l.s.nonGuest(caller{Identity: l.s.webWho(info.ID, "")})
 	}
-	if _, err := l.s.makeInvite("pad", inviteSlot{}); err != nil {
+	if _, err := l.s.makeInvite("pad", inviteSlot{Access: store.Access{Bash: true}}); err != nil {
 		t.Fatal(err)
 	}
 	var slot []byte
@@ -229,7 +228,7 @@ func TestInviteGuest(t *testing.T) {
 	if !join("first", webapp.Joined{Setup: true}) {
 		t.Error("the first-run link's login a guest")
 	}
-	if g, _ := l.s.st.LoginGuest("nobody"); !g {
+	if !l.s.guestLogin("nobody") {
 		t.Error("one not there, not a guest")
 	}
 }
@@ -271,10 +270,8 @@ func TestNonGuestOnly(t *testing.T) {
 		t.Fatal(err)
 	}
 	l.s.joined(webapp.Joined{Endpoint: info}) // guest
-	if err := l.s.st.SetLoginChannels(info.ID, []string{ch}); err != nil {
-		t.Fatal(err)
-	}
-	l.s.guestChanged(info.ID)
+	l.nameLogin(ch, info.ID)
+
 	guest := l.s.webWho(info.ID, "guest")
 	kumo := l.addPanel("kumo")
 	nonGuest := l.s.webWho(kumo, "kumo")
@@ -317,14 +314,46 @@ func TestNonGuestOnly(t *testing.T) {
 		t.Errorf("the host's turn: %+v", got)
 	}
 
-	// Another's GitHub unbound: one not a guest only.
-	if code := l.asLogin(web, info.ID, "DELETE", "/v1/internal/github/local", nil, nil); code != 403 {
-		t.Errorf("a guest unbinds another's: %d", code)
-	}
+	// Another's binding, addressed by the full member ID through either kind of client.
+	member := l.s.personID(l.s.meID())
+	l.want(404, "socket", "DELETE", "/v1/internal/github/", nil, nil)
 	if code := l.asLogin(web, info.ID, "DELETE", "/v1/internal/github", nil, nil); code != 200 {
 		t.Errorf("its own (none): %d", code)
 	}
-	if code := l.asLogin(web, kumo, "DELETE", "/v1/internal/github/local", nil, nil); code != 200 {
-		t.Errorf("a login not a guest unbinds another's: %d", code)
+	for _, id := range []string{member, url.PathEscape(member)} {
+		l.want(200, "socket", "PUT", "/v1/internal/github", api.SetGitHub{Token: tok}, nil)
+		path := "/v1/internal/github/" + id
+		if code := l.asLogin(web, info.ID, "DELETE", path, nil, nil); code != 403 {
+			t.Errorf("a guest unbinds another's: %d", code)
+		}
+		l.want(200, agent, "GET", "/v1/internal/github/token", nil, nil)
+		if code := l.asLogin(web, kumo, "DELETE", path, nil, nil); code != 200 {
+			t.Errorf("a login not a guest unbinds another's: %d", code)
+		}
+		l.want(204, agent, "GET", "/v1/internal/github/token", nil, nil)
+	}
+}
+
+func TestUnownedLinkAccess(t *testing.T) {
+	w := newAccessWorldAs(t, true)
+	s := w.l.s
+	node := w.peer.App.ID
+	const key = "link:peerlink"
+	peer := gate.Identity{App: node, Node: true, Self: s.self, Login: "member"}
+	if err := s.st.ChangeAccess(key, node+"/*", "", &store.Access{Bash: true}); err != nil {
+		t.Fatal(err)
+	}
+	if !s.can(peer, key).Bash {
+		t.Fatal("upgrade lost wildcard access")
+	}
+	if err := s.st.ChangeAccess(key, peer.ID(), "", &store.Access{Guilds: []int64{w.groupA}}); err != nil {
+		t.Fatal(err)
+	}
+	if a := s.can(peer, key); a.Bash || !a.Allows(w.groupA) {
+		t.Fatal("explicit entry lost")
+	}
+	peer.App = "other"
+	if s.can(peer, key).Bash {
+		t.Fatal("another node got wildcard access")
 	}
 }

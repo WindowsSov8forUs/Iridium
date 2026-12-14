@@ -79,13 +79,8 @@ func ownBlocks(off int64, raw []byte, max int, sources Sources) []api.Block {
 		b.Kind = api.BlockKindThinking
 		b.Text, b.Length = clip(e.Text, max)
 	case api.BlockKindTool:
-		input := "{}"
-		var buf bytes.Buffer
-		if len(e.Input) > 0 && json.Indent(&buf, e.Input, "", "  ") == nil {
-			input = buf.String()
-		}
 		b.Kind, b.ID, b.Name = api.BlockKindTool, e.ID, e.Name
-		b.Input, b.Length = clip(input, max)
+		b.Input, b.Length = formatToolInput(e.Input, max)
 	case api.BlockKindResult:
 		b.Kind, b.ID, b.Error = api.BlockKindResult, e.ID, e.Error
 		b.Text, b.Length = clip(e.Text, max)

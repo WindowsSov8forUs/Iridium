@@ -1,12 +1,12 @@
 package server
 
 import (
+	"bytes"
 	"encoding/base64"
 	"errors"
 	"net"
 	"net/http"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/kumoSleeping/iridium/internal/api"
@@ -34,7 +34,7 @@ func (s *Server) madeBy(w http.ResponseWriter, c caller) (agent, ok bool) {
 	switch {
 	case c.agent:
 		return true, true
-	case s.mayApprove(c):
+	case s.bashUser(c):
 		return false, true
 	}
 	forbid(w, errApprove)
@@ -236,33 +236,44 @@ func (s *Server) appNameDone(w http.ResponseWriter, err error) {
 	s.gateDone(w, err)
 }
 
-// botFaces keeps the data: URLs of the bots' faces by their key and version: told whole in READY
-// and login.get, made once.
-var botFaces sync.Map
+type botFaceKey struct{ app, login string }
+type botFaceData struct{ version, url string }
+
+func (s *Server) forgetBotFaces(app string) {
+	s.botFaces.Range(func(key, _ any) bool {
+		if key.(botFaceKey).app == app {
+			s.botFaces.Delete(key)
+		}
+		return true
+	})
+}
 
 // botFace is login of app's face as its bot shows it (a data: URL): the login's own, else the
 // app's; "" none.
 func (s *Server) botFace(app, login string) string {
 	img, v, ok, err := s.st.Avatar(s.loginAvatarKey(app, login))
-	key := "l:" + app + "/" + login + "?" + v
+	key := botFaceKey{app, login}
 	if err != nil || !ok || len(img) == 0 {
+		s.botFaces.Delete(key)
 		img, v = s.gate().AvatarOf(app)
-		key = "a:" + app + "?" + v
+		key = botFaceKey{app: app}
 	}
 	if len(img) == 0 {
+		s.botFaces.Delete(key)
 		return ""
 	}
-	if u, ok := botFaces.Load(key); ok {
-		return u.(string)
+	if u, ok := s.botFaces.Load(key); ok && u.(botFaceData).version == v {
+		return u.(botFaceData).url
 	}
 	u := "data:" + http.DetectContentType(img) + ";base64," + base64.StdEncoding.EncodeToString(img)
-	botFaces.Store(key, u)
+	s.botFaces.Store(key, botFaceData{v, u})
 	return u
 }
 
-// botChanged tells app id's bots (its logins' connections) login-updated: its name or face
-// changed (gate OnProfile, a login's face given or taken).
-func (s *Server) botChanged(id string) {
+// App-wide changes also tell linked peers to refresh the server face.
+func (s *Server) botChanged(id string) { s.tellLogins(id, "") }
+
+func (s *Server) tellLogins(id, only string) {
 	info, ok := s.gate().Endpoint(id)
 	// A computer renamed: its folder groups say its name (api.Workspace.ComputerName).
 	if ok && s.isComputer(info) && s.Discover != nil {
@@ -271,9 +282,69 @@ func (s *Server) botChanged(id string) {
 	if !ok || info.Kind != gate.KindChannel || info.Host() || s.isComputer(info) || s.sat == nil {
 		return
 	}
-	for _, l := range (satoriBackend{s}).Logins(id) {
+	for _, l := range (satoriBackend{s}).appLogins(id, only) {
 		s.sat.LoginEvent(id, "login-updated", l)
 	}
+}
+
+// An omitted face keeps the old one. Agent metadata changes the roster, but
+// is not part of a Satori login. Only a changed name or face warrants an event.
+type loginChange struct {
+	name         string
+	avatar       []byte
+	version      string
+	removeAvatar bool
+	setAgent     bool
+	agent, runs  string
+}
+
+func (s *Server) changeLogin(app, login string, change loginChange) error {
+	s.loginMu.Lock()
+	defer s.loginMu.Unlock()
+	old, found, err := s.st.Login(app, login)
+	if err != nil || !found {
+		return err
+	}
+	renamed := change.name != "" && change.name != old.Name
+	metadata := change.setAgent && (old.Agent != change.agent || old.Runs != change.runs)
+	if renamed {
+		if _, err := s.st.RenameLogin(app, login, change.name); err != nil {
+			return err
+		}
+	}
+	if metadata {
+		if _, err := s.st.SetLoginAgent(app, login, change.agent, change.runs); err != nil {
+			return err
+		}
+	}
+	face := false
+	if change.removeAvatar || len(change.avatar) > 0 {
+		key := s.loginAvatarKey(app, login)
+		img, _, ok, err := s.st.Avatar(key)
+		if err != nil {
+			return err
+		}
+		if change.removeAvatar && ok {
+			err = s.st.DeleteAvatar(key)
+			face = true
+		} else if !change.removeAvatar && !bytes.Equal(img, change.avatar) {
+			err = s.st.PutAvatar(key, change.avatar, change.version)
+			face = true
+		}
+		if err != nil {
+			return err
+		}
+		if face {
+			s.botFaces.Delete(botFaceKey{app, login})
+		}
+	}
+	if renamed || face || metadata {
+		s.terminalsChanged()
+	}
+	if renamed || face {
+		s.tellLogins(app, login)
+	}
+	return nil
 }
 
 // A bot is its app to the people too (kumo #270, 2026-12-02: several bots read as one when each

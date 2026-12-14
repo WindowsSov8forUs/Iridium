@@ -54,7 +54,7 @@ const (
 // the fake Claude through a link named claude. ok false: run the tests.
 func Main() (code int, ok bool) {
 	if filepath.Base(os.Args[0]) == "claude" {
-		return Claude(), true
+		return Claude(nil), true
 	}
 	if filepath.Base(os.Args[0]) == "codex" {
 		return Codex(), true
@@ -146,7 +146,7 @@ var bgReport = func() time.Duration {
 	return 500 * time.Millisecond
 }()
 
-func Claude() int {
+func Claude(markDone func(channel, reply string)) int {
 	session := ""
 	for _, a := range os.Args[1:] {
 		if v, ok := strings.CutPrefix(a, "--session-id="); ok {
@@ -265,7 +265,13 @@ func Claude() int {
 	finish := func(f map[string]any, steered []map[string]any) {
 		// "(say nothing)" in the first line of what it was given: a turn that ends with no words.
 		if first, _, _ := strings.Cut(unprefixed(textOf(f)), "\n"); !strings.Contains(first, "(say nothing)") {
-			assistant("ok: " + unprefixed(textOf(f)))
+			reply := "ok: " + unprefixed(textOf(f))
+			assistant(reply)
+			if markDone != nil {
+				if ch := assemble.ChannelOf(textOf(f)); ch != "" {
+					markDone(ch, reply)
+				}
+			}
 		}
 		for _, s := range steered {
 			assistant("ok: " + unprefixed(textOf(s)))
@@ -435,7 +441,7 @@ func Claude() int {
 						map[string]any{"value": "haiku", "resolvedModel": "fake-haiku", "displayName": "Haiku"}}, "commands": []any{map[string]any{"name": "compact", "description": "Compact the conversation", "argumentHint": "<instructions>"}},
 						"account": map[string]any{"email": "user@example.com", "subscriptionType": "Claude Pro"}}}})
 			case "get_usage":
-				answer(id, map[string]any{"session": map[string]any{"total_cost_usd": cost, "model_usage": usage()}, "rate_limits": map[string]any{"limits": []any{map[string]any{"group": "session", "percent": 10, "resets_at": "2026-01-01T00:00:00Z"}}}})
+				answer(id, map[string]any{"session": map[string]any{"total_cost_usd": cost, "model_usage": usage()}, "rate_limits": map[string]any{"limits": []any{map[string]any{"group": "session", "percent": 10, "resets_at": time.Now().Add(time.Hour).UTC().Format(time.RFC3339)}}}})
 			case "get_context_usage":
 				answer(id, map[string]any{"totalTokens": 100, "maxTokens": 1000, "categories": []any{map[string]any{"id": "messages", "name": "Messages", "tokens": 100, "kind": "used"}}})
 			case "get_settings":

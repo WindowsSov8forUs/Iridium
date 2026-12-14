@@ -139,7 +139,7 @@ func (s *Store) MoveOwn(d OwnDefaults, newID func() string, info func(session st
 var ownTables = []struct{ table, column string }{
 	{"channel_reactions", "channel"}, {"channel_recalls", "channel"}, {"channel_reads", "channel"},
 	{"channel_ats", "channel"}, {"channel_scripts", "channel"}, {"script_runs", "channel"},
-	{"favorites", "channel"}, {"login_channels", "channel"}, {"memories", "channel"},
+	{"favorites", "channel"}, {"memories", "channel"},
 	{"usage", "channel"}, {"injections", "channel"}, {"profile_told", "channel"},
 	{"channel_messages", "said_in"},
 	// What the list keeps of a row: the row is the channel's.

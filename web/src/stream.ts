@@ -4,8 +4,8 @@
 // stream; one dropped comes back, and its first states bring the page up to date. Drafts, the
 // agent's words as it writes them, go to the open chat alone.
 import { api, type SatoriUser } from "./api/client";
-import { MaxWatch, type DraftEvent, type Session, type StateEvent } from "./api/types.gen";
-import { fromServer } from "./pending";
+import { MaxWatch, type DraftEvent, type NodeRows, type Session, type Side, type StateEvent } from "./api/types.gen";
+import { fromServer, fromServerNodeRows, fromServerSide } from "./pending";
 import { getCarried, setCarried, sharedRows, type Link } from "./store";
 
 /** Told each draft event. */
@@ -49,14 +49,14 @@ const link = (l: Partial<Link>) => setCarried("link", { ...(getCarried<Link>("li
 // colors, but for panels) is said to be ignored as the stream opens; the rest goes on.
 // "faces" ahead of "list": the rows' faces are known as the rows are first drawn. "side": this
 // Iridium's 待办 as the server works it out (sidebar.tsx InboxKey).
-const ALWAYS = ["faces", "list", "guilds", "update", "needs", "terminals", "channels", "avatars", "cards", "voice", "ats", "unread", "memory", "roles", "scripts", "favorites", "public", "terms", "side"];
+const ALWAYS = ["faces", "list", "guilds", "noderows", "update", "needs", "terminals", "channels", "avatars", "cards", "voice", "ats", "unread", "roles", "scripts", "favorites", "public", "terms", "side"];
 /** How many states a stream carries at most, the server's (api.MaxWatch): 40 here once, a
  *  channel of many agents had some of their states never carried. */
 export const MAX_KEYS = MaxWatch;
 /** More states the open chat asks for, in the order it wants them: a channel's other agents
  *  (also). */
 let extra: string[] = [];
-/** On WATCH or reconnect the server resends whole states. Compare the original frames only
+/** Reconnects and access changes resend whole states. Compare the original frames only
  *  for shared keys: a chat can get newer state outside the stream (chats.ts stateAhead). */
 const lastRaw = new Map<string, string>();
 /** The keys the daemon said it does not carry, and why ("unknown", "forbidden"). */
@@ -69,6 +69,8 @@ export const keysFor = (s: string | null, more: string[] = []) => [...new Set([.
  *  it, so the page stops watching it till it is touched again). */
 export const AWAY_AFTER = 15 * 60_000;
 let away = false;
+/** Whether the user has gone idle (AWAY_AFTER without interaction). */
+export const isAway = () => away;
 /** Whether the stream carries key now. */
 export const carries = (key: string) => keysFor(session, extra).includes(key);
 /** Satori's event stream, at this page's own address. */
@@ -94,9 +96,20 @@ function onState(e: StateEvent, raw: string) {
   // How far a channel is read, which the daemon holds only once someone read it since it began:
   // none said does not take away what the page asked for itself (chats.ts firstScreen).
   if (!e.ignored && e.value == null && e.key.startsWith("reads:") && getCarried(e.key)) return;
-  // The list: the changes made here and not in it yet drawn over it (pending.ts).
-  // Its rows that are as they were stay the objects they were (store.ts sharedRows).
-  setCarried(e.key, e.ignored ? null : e.key === "list" && Array.isArray(e.value) ? fromServer(sharedRows(e.value as Session[])) : e.value);
+  // The list and remote node rows: changes made here and not in them yet drawn over them (pending.ts).
+  // List rows that are as they were stay the objects they were (store.ts sharedRows).
+  setCarried(
+    e.key,
+    e.ignored
+      ? null
+      : e.key === "list" && Array.isArray(e.value)
+      ? fromServer(sharedRows(e.value as Session[]))
+      : e.key === "noderows" && e.value && typeof e.value === "object"
+      ? fromServerNodeRows(e.value as NodeRows)
+      : e.key === "side" && e.value && typeof e.value === "object"
+      ? fromServerSide(e.value as Side)
+      : e.value,
+  );
 }
 
 /** A PING on the open stream, one at a time; its PONG is the round trip, the top bar's dot. None

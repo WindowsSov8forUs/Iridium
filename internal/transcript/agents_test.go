@@ -191,3 +191,20 @@ func TestPiAborted(t *testing.T) {
 		t.Errorf("%+v", b)
 	}
 }
+
+func TestCodexDeveloperPromptNow(t *testing.T) {
+	for _, raw := range []string{
+		`<update reason=\"updated\">\nActive rules\n</update>`,
+		`<prompt-now scope=\"reference\">\n<rules>updated</rules>\n</prompt-now>`,
+	} {
+		promptLine := []byte(`{"timestamp":"2026-12-13T10:00:00Z","type":"response_item","payload":{"type":"message","role":"developer","content":[{"type":"input_text","text":"` + raw + `"}]}}`)
+		b := Codex(0, promptLine, -1, nil)
+		if len(b) != 1 || b[0].Kind != api.BlockKindSystem || b[0].Event != api.SystemEventIridium {
+			t.Fatalf("expected iridium system block for %s, got %+v", raw, b)
+		}
+	}
+	nativeLine := []byte(`{"timestamp":"2026-12-13T10:00:00Z","type":"response_item","payload":{"type":"message","role":"developer","content":[{"type":"input_text","text":"<collaboration_mode>default</collaboration_mode>"}]}}`)
+	if b := Codex(0, nativeLine, -1, nil); len(b) != 0 {
+		t.Fatalf("native developer item should stay skipped, got %+v", b)
+	}
+}

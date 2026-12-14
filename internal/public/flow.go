@@ -37,6 +37,7 @@ type Flow struct {
 	st     api.PublicFlow
 	saved  flowFile
 	cancel context.CancelFunc
+	cfPath string // executable already prepared by this flow
 	answer chan string
 	probes map[string]time.Time // tokens of the checks under way, till when
 }
@@ -113,7 +114,7 @@ func (f *Flow) Method() string {
 
 func (f *Flow) copyLocked() api.PublicFlow {
 	st := f.st
-	st.Local = f.local()
+	st.Local, st.URL = f.local(), f.saved.URL
 	st.Steps = append([]api.PublicStep(nil), f.st.Steps...)
 	if st.Steps == nil {
 		st.Steps = []api.PublicStep{}
@@ -169,8 +170,11 @@ func (f *Flow) Start(req api.StartPublic) error {
 // Retry goes on from where it stopped.
 func (f *Flow) Retry() error {
 	f.mu.Lock()
-	m := f.saved.Method
+	m, running := f.saved.Method, f.st.Running
 	f.mu.Unlock()
+	if running {
+		return nil
+	}
 	if m == "" {
 		return errors.New("还没开始")
 	}
@@ -230,25 +234,41 @@ func (f *Flow) logf(format string, a ...any) {
 	}
 }
 
-// run runs the steps in the background, from the first.
+// run resumes from the completed steps. A working tunnel only needs the external check.
 func (f *Flow) run() {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Minute)
 	f.mu.Lock()
+	if f.st.Running {
+		f.mu.Unlock()
+		cancel()
+		return
+	}
 	f.cancel = cancel
 	saved := f.saved
-	f.mu.Unlock()
-	f.set(func(st *api.PublicFlow) {
-		st.Running, st.Done, st.Link, st.Ask = true, false, "", ""
-		for i := range st.Steps {
-			if st.Steps[i].State != "done" {
-				st.Steps[i].State, st.Steps[i].Note = "wait", ""
-			}
+	checkOnly := false
+	for _, step := range f.st.Steps {
+		if step.Key == "tunnel" && step.State == "done" && saved.Host != "" {
+			checkOnly = true
 		}
-	})
+	}
+	st := &f.st
+	st.Running, st.Done, st.Link, st.Ask = true, false, "", ""
+	for i := range st.Steps {
+		if st.Steps[i].State != "done" {
+			st.Steps[i].State, st.Steps[i].Note = "wait", ""
+		}
+	}
+	started := f.copyLocked()
+	f.mu.Unlock()
+	if f.Publish != nil {
+		f.Publish(started)
+	}
 	go func() {
 		defer cancel()
 		var err error
-		if saved.Method == "cloudflare" {
+		if checkOnly {
+			err = f.check(ctx, "https://"+saved.Host)
+		} else if saved.Method == "cloudflare" {
 			err = f.cloudflare(ctx, saved)
 		} else {
 			err = f.check(ctx, saved.URL)
@@ -277,16 +297,31 @@ func (f *Flow) cloudflare(ctx context.Context, saved flowFile) error {
 	o := &f.O
 	o.Out = io.Discard
 	o.Ask = func(_, def string) (string, error) { return def, nil }
-	// 1. cloudflared.
-	f.step("cloudflared", "run", "")
-	cf, err := o.cloudflared(ctx)
-	if err != nil {
-		return f.fail("cloudflared", "download_failed", err)
+	// Reuse completed prerequisites when retrying a later step.
+	state := f.State()
+	done := func(key string) bool {
+		for _, step := range state.Steps {
+			if step.Key == key {
+				return step.State == "done"
+			}
+		}
+		return false
 	}
-	v, _ := cloudflaredVersion(ctx, cf)
-	f.step("cloudflared", "done", versionWord(v))
-	// 2. The login, reused once there.
-	f.step("login", "run", "")
+	cf := f.cfPath
+	var err error
+	if _, statErr := os.Stat(cf); !done("cloudflared") || statErr != nil {
+		f.step("cloudflared", "run", "")
+		cf, err = o.cloudflared(ctx)
+		if err != nil {
+			return f.fail("cloudflared", "download_failed", err)
+		}
+		v, _ := cloudflaredVersion(ctx, cf)
+		f.cfPath = cf
+		f.step("cloudflared", "done", versionWord(v))
+	}
+	if !done("login") {
+		f.step("login", "run", "")
+	}
 	if _, err := os.Stat(o.cert()); err != nil {
 		o.OnLink = func(link string) { f.set(func(st *api.PublicFlow) { st.Link = link }) }
 		if err := os.MkdirAll(filepath.Join(o.Dir, ".cloudflared"), 0o700); err != nil {
@@ -302,12 +337,15 @@ func (f *Flow) cloudflare(ctx context.Context, saved flowFile) error {
 	if err != nil {
 		return f.fail("login", "unauthorized", err)
 	}
-	domain := o.zoneName(ctx, z)
-	if domain == "" {
-		return f.fail("login", "no_domain", nil)
+	domain := state.Domain
+	if !done("login") || domain == "" {
+		domain = o.zoneName(ctx, z)
+		if domain == "" {
+			return f.fail("login", "no_domain", nil)
+		}
+		f.step("login", "done", domain)
+		f.set(func(st *api.PublicFlow) { st.Domain = domain })
 	}
-	f.step("login", "done", domain)
-	f.set(func(st *api.PublicFlow) { st.Domain = domain })
 	// 3, 4. The host name, then the tunnel and its DNS record; a record that is someone else's
 	// asks for another name.
 	host := ""
@@ -321,7 +359,13 @@ func (f *Flow) cloudflare(ctx context.Context, saved flowFile) error {
 				return err
 			}
 		}
-		f.step("host", "done", host)
+		if !done("host") || host != saved.Host {
+			f.mu.Lock()
+			f.saved.Host = host
+			_ = writeJSON(f.file(), f.saved)
+			f.mu.Unlock()
+			f.step("host", "done", host)
+		}
 		f.step("tunnel", "run", "")
 		taken, err := f.tunnelTo(ctx, cf, z, host)
 		if err != nil {
@@ -333,10 +377,6 @@ func (f *Flow) cloudflare(ctx context.Context, saved flowFile) error {
 		f.step("tunnel", "wait", "")
 		note, host = "dns_taken", ""
 	}
-	f.mu.Lock()
-	f.saved.Host = host
-	_ = writeJSON(f.file(), f.saved)
-	f.mu.Unlock()
 	f.step("tunnel", "done", "running")
 	// 5. From outside.
 	return f.check(ctx, "https://"+host)

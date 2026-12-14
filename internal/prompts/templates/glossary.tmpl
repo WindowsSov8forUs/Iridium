@@ -1,8 +1,0 @@
-{{- /* <glossary>: the words the other sections use. Data: assemble.Self. */ -}}
-{{define "glossary" -}}
-<glossary>
-work channel: given as you are woken; Iridium drives your messages there by default{{if .IR}}; to another channel you are in, in the same turn: message.create{{end}}.
-driver workspace: the folder you run in (<self>); your files are there{{if .Remote}}, not on Iridium's computer{{end}}.
-#123: message 123 of the channel; a pull request is owner/repo#123 or its address.
-</glossary>
-{{- end}}

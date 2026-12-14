@@ -100,10 +100,13 @@ func (s *Server) pickerRoots(fold folder.Folder) ([]string, error) {
 	return []string{home}, err
 }
 
-// pickerCaller: c may use the picker at fold's place (past folderAt's usesComputer): one not a
-// guest, or the owner of the computer; it has answered when false.
+// folderAt already checked access to remote folders. The host picker
+// also requires host use for an agent acting on a restricted login.
 func (s *Server) pickerCaller(w http.ResponseWriter, c caller, fold folder.Folder) bool {
-	if err := s.needNonGuest(c); err != nil && !s.ownComputer(c, fold.App()) {
+	if fold.App() != "" {
+		return true
+	}
+	if err := s.needNonGuest(c); err != nil {
 		s.error(w, err)
 		return false
 	}

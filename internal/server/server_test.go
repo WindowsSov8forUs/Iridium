@@ -10,12 +10,15 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
+	"github.com/kumoSleeping/iridium/internal/api"
 	"github.com/kumoSleeping/iridium/internal/config"
 	"github.com/kumoSleeping/iridium/internal/hub"
 	"github.com/kumoSleeping/iridium/internal/platform"
+	"github.com/kumoSleeping/iridium/internal/remote"
 	"github.com/kumoSleeping/iridium/internal/session"
 	"github.com/kumoSleeping/iridium/internal/store/storetest"
 	"github.com/kumoSleeping/iridium/internal/testagent"
@@ -74,6 +77,8 @@ func setupWith(t *testing.T, edit func(*session.Options)) (*Server, config.Confi
 	os.MkdirAll(srv.Home, 0o700)
 	// The tests call agents by numbered names (claude2): Iridium gives none (testNames).
 	srv.ch.GiveName = testNames(srv)
+	// Testagent echoes replies without calling ir api PATCH need=...; dedicated tests opt in.
+	srv.relay.RequireTurnMark = false
 	t.Cleanup(srv.Close)
 	// This machine's own ways in logged in as a person, as ir login and the page's 登录 do.
 	logInHere(t, srv)
@@ -141,5 +146,33 @@ func testNames(s *Server) func(string, func(string) bool) string {
 			nick = fmt.Sprintf("%s%d", stem, i)
 		}
 		return nick
+	}
+}
+
+// The local API can change the public origin and settings as soon as the
+// listeners open. The local executor still connects to this instance.
+func TestStartupConfig(t *testing.T) {
+	t.Parallel()
+	l := start(t)
+	const origin = "https://ir.example.com"
+	lang := "zh"
+	var wg sync.WaitGroup
+	wg.Go(func() {
+		if code := l.do("socket", "PUT", "/v1/internal/settings", api.SettingsPatch{Lang: &lang}, nil); code != http.StatusOK {
+			t.Errorf("settings: HTTP %d", code)
+		}
+	})
+	l.want(200, "socket", "PUT", "/v1/internal/public", api.SetPublic{Origin: origin}, nil)
+	wg.Wait()
+	l.stop()
+	if l.s.origin() != origin || l.s.m.Tuned().Lang != lang {
+		t.Fatal("lost a configuration change during startup")
+	}
+	local, err := remote.ReadLocalExec(l.cfg.StatePath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if local.WS != remote.LocalExecWSURL(strings.TrimPrefix(l.base, "http://")) || !l.s.matchLocalExec(local.Token) {
+		t.Fatal("local executor cannot connect to the running instance")
 	}
 }

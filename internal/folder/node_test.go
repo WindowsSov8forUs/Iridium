@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"io/fs"
 	"strings"
 	"testing"
 
@@ -100,4 +101,8 @@ func TestNode(t *testing.T) {
 	if _, err := n.Browser("/g/sub").Stat(ctx, "/g/big"); !errors.Is(err, pathsafe.ErrOutside) {
 		t.Fatalf("out of scope: %v", err)
 	}
+}
+
+func (f *far) FolderCommit(ctx context.Context, path, base string, data []byte) error {
+	return fs.ErrPermission
 }

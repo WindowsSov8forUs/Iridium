@@ -2,12 +2,6 @@ package server
 
 import (
 	"context"
-	"crypto/ecdsa"
-	"crypto/elliptic"
-	"crypto/rand"
-	"crypto/sha256"
-	"crypto/x509"
-	"encoding/base64"
 	"net/url"
 	"slices"
 	"strings"
@@ -20,7 +14,9 @@ import (
 	"github.com/kumoSleeping/iridium/internal/remote/executor"
 )
 
-// A desktop computer follows the app login until its owner is set manually.
+// A personal computer is strictly locked to the login that paired it: only its owner sees it in
+// /v1/internal/apps, reconnecting preserves its owner, and transferring, clearing, or sharing it
+// is rejected.
 func TestDesktopComputerOwner(t *testing.T) {
 	t.Parallel()
 	l := startWith(t, func(s *Server, _ config.Config, _ string) {
@@ -29,12 +25,11 @@ func TestDesktopComputerOwner(t *testing.T) {
 	})
 	l.want(200, "socket", "PUT", "/v1/internal/public", api.SetPublic{Origin: "https://ir.example.com"}, nil)
 	var inv api.Invite
-	l.want(200, "socket", "POST", "/v1/internal/invites", api.NewInvite{Name: "kumo"}, &inv)
+	l.want(200, "socket", "POST", "/v1/internal/invites", api.NewInvite{Name: "kumo", Bash: true}, &inv)
 	kumo := enter(l, inv.URL)
-	l.want(200, "socket", "POST", "/v1/internal/invites", api.NewInvite{Name: "pad", Guest: true}, &inv)
+	l.want(200, "socket", "POST", "/v1/internal/invites", api.NewInvite{Name: "pad"}, &inv)
 	pad := enter(l, inv.URL)
 
-	// pair pairs a computer on machine; run connects it saying program.
 	pair := func(name, machine, pairer string) api.Token {
 		t.Helper()
 		if code, _, e := l.pairFrom("", api.PairRequest{Name: name, OS: "darwin", MachineID: machine}); code != 200 {
@@ -61,11 +56,13 @@ func TestDesktopComputerOwner(t *testing.T) {
 		t.Cleanup(func() { cancel(); <-done; exe.Close() })
 		return cancel
 	}
-	owner := func(id string, online bool) string {
+	ownerFor := func(b *browser, id string, online bool) string {
 		t.Helper()
 		for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
 			var as api.Apps
-			l.want(200, "socket", "GET", "/v1/internal/apps", nil, &as)
+			if st := b.do("GET", "/v1/internal/apps", nil, &as); st != 200 {
+				t.Fatalf("apps: %d", st)
+			}
 			i := slices.IndexFunc(as.Apps, func(a api.App) bool { return a.ID == id })
 			if i >= 0 && as.Apps[i].Online == online {
 				if as.Apps[i].Owner == nil {
@@ -78,72 +75,22 @@ func TestDesktopComputerOwner(t *testing.T) {
 			}
 		}
 	}
-	// ownedBy is owner(id, true) once it is want: a computer is its app's login's as its hello is
-	// kept (machineSeen), a moment after it is online, or as the app's login is told
-	// (appLoggedIn), maybe just after that answers.
-	ownedBy := func(id, want string) string {
-		t.Helper()
-		for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
-			if o := owner(id, true); o == want || time.Now().After(deadline) {
-				return o
-			}
-		}
-	}
-	// login logs the desktop app on machine in as b's login, as the app does (applogin.go).
-	login := func(b *browser, machine string) {
-		t.Helper()
-		app := &browser{l: l}
-		secret := "the app's secret " + machine
-		v := sha256.Sum256([]byte(secret))
-		var st struct {
-			ID     string
-			Number int
-		}
-		if code := app.do("POST", "/_ir/api/app/start", map[string]string{"name": "kumo-mac", "verifier": base64.RawURLEncoding.EncodeToString(v[:]), "machine": machine}, &st); code != 200 {
-			t.Fatalf("app/start: %d", code)
-		}
-		if code := b.do("POST", "/_ir/api/app/answer", map[string]any{"id": st.ID, "allow": true, "pick": st.Number}, nil); code != 200 {
-			t.Fatalf("app/answer: %d", code)
-		}
-		var p struct{ Status, Ticket string }
-		if code := app.do("POST", "/_ir/api/app/poll", map[string]string{"id": st.ID, "secret": secret}, &p); code != 200 || p.Ticket == "" {
-			t.Fatalf("app/poll: %d %+v", code, p)
-		}
-		k, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-		der, _ := x509.MarshalPKIXPublicKey(&k.PublicKey)
-		if code := app.do("POST", "/_ir/api/app/finish", map[string]string{"ticket": p.Ticket, "key": base64.RawURLEncoding.EncodeToString(der)}, nil); code != 200 {
-			t.Fatalf("app/finish: %d", code)
-		}
-	}
-	var me api.Me
+
+	var me, padMe api.Me
 	kumo.do("GET", "/v1/internal/me", nil, &me)
-
-	// Joined first, the app logged in after: kumo's then. Its machine's other executor is not.
-	mac := pair("mac", "mac-hash", "")
-	run(mac, "ir-app 0.2.99", "mac-hash")
-	other := pair("mac-cli", "mac-hash", "")
-	run(other, "ir-computer 0.2.99", "mac-hash")
-	if o := owner(mac.App.ID, true); o != "" {
-		t.Fatalf("allowed by the host, before the app logged in: %q", o)
-	}
-	login(kumo, "mac-hash")
-	if o := ownedBy(mac.App.ID, me.Login); o != me.Login {
-		t.Fatalf("the app logged in as kumo: %q, want %q", o, me.Login)
-	}
-	if o := owner(other.App.ID, true); o != "" {
-		t.Fatalf("not the app's executor: %q", o)
-	}
-
-	// Approved by a different login: still kumo's once the desktop executor connects.
-	var padMe api.Me
 	pad.do("GET", "/v1/internal/me", nil, &padMe)
-	login(kumo, "pc-hash")
-	pc := pair("pc", "pc-hash", padMe.Login)
-	if o := owner(pc.App.ID, false); o != padMe.Login {
-		t.Fatalf("before hello: %q, want pairing login %q", o, padMe.Login)
+
+	// Paired by kumo: visible to kumo alone, never to pad or socket.
+	pc := pair("pc", "pc-hash", me.Login)
+	if o := ownerFor(kumo, pc.App.ID, false); o != me.Login {
+		t.Fatalf("before hello: %q, want %q", o, me.Login)
+	}
+	var padApps api.Apps
+	pad.do("GET", "/v1/internal/apps", nil, &padApps)
+	if slices.ContainsFunc(padApps.Apps, func(a api.App) bool { return a.ID == pc.App.ID }) {
+		t.Fatalf("kumo's personal computer visible to pad")
 	}
 
-	// OnChanged runs after WatchMachines has processed the hello or disconnect.
 	changed := make(chan struct{}, 1)
 	l.s.Remote.OnChanged(func(id string) {
 		if id == pc.App.ID {
@@ -161,73 +108,48 @@ func TestDesktopComputerOwner(t *testing.T) {
 			t.Fatal("timed out waiting for the pc connection to change")
 		}
 	}
-	stop := run(pc, "ir-app 0.2.99", "pc-hash")
+	stop := run(pc, "ir-connect-py 1", "pc-hash")
 	waitChange()
-	if o := owner(pc.App.ID, true); o != me.Login {
-		t.Fatalf("joined as kumo's app: %q", o)
+	if o := ownerFor(kumo, pc.App.ID, true); o != me.Login {
+		t.Fatalf("connected as kumo's: %q", o)
 	}
-	reconnect := func() {
-		stop()
-		waitChange()
-		stop = run(pc, "ir-app 0.2.99", "pc-hash")
-		waitChange()
+	// Reconnecting preserves the single locked owner.
+	stop()
+	waitChange()
+	stop = run(pc, "ir-connect-py 1", "pc-hash")
+	waitChange()
+	if o := ownerFor(kumo, pc.App.ID, true); o != me.Login {
+		t.Fatalf("after reconnect: %q", o)
 	}
 
+	// Owner transfer, clear, and sharing are all rejected with 400.
 	path := "/v1/internal/apps/" + pc.App.ID
-	l.want(200, "socket", "PUT", path+"/owner", api.SetOwner{Login: padMe.Login}, nil)
-	l.want(200, "socket", "PUT", path+"/users", api.SetComputerUsers{Users: []string{me.Login}}, nil)
-	checkTransfer := func() {
-		t.Helper()
-		info, ok := l.s.gate().Endpoint(pc.App.ID)
-		if !ok || info.Owner != padMe.Login || !slices.Equal(info.Users, []string{me.Login}) {
-			t.Fatalf("after manual transfer: owner %q, users %v", info.Owner, info.Users)
-		}
+	if code := kumo.do("PUT", "/v1/internal/machines/"+pc.App.ID+"/master", api.SetMaster{Who: padMe.ID}, nil); code != 400 {
+		t.Fatalf("master transfer: %d, want 400", code)
 	}
-	reconnect()
-	checkTransfer()
-	login(kumo, "pc-hash")
-	checkTransfer()
-
-	l.want(200, "socket", "PUT", path+"/owner", api.SetOwner{Clear: true}, nil)
-	reconnect()
-	if o := owner(pc.App.ID, true); o != "" {
-		t.Fatalf("after manual clear and reconnect: %q", o)
+	if code := kumo.do("PUT", path+"/owner", api.SetOwner{Login: padMe.Login}, nil); code != 400 {
+		t.Fatalf("owner transfer: %d, want 400", code)
+	}
+	if code := kumo.do("PUT", path+"/owner", api.SetOwner{Clear: true}, nil); code != 400 {
+		t.Fatalf("owner clear: %d, want 400", code)
+	}
+	if code := kumo.do("PUT", grantPath(pc.App.ID, padMe.ID), api.MachineGrant{Bash: true}, nil); code != 400 {
+		t.Fatalf("owner sharing: %d, want 400", code)
+	}
+	if info, ok := l.s.gate().Endpoint(pc.App.ID); !ok || info.Owner != me.Login {
+		t.Fatalf("owner mutated: %+v (ok=%v)", info, ok)
 	}
 
-	// A guest's app: its computer is its own as well (kumo, 2026-12-02).
-	login(pad, "pad-hash")
-	tab := pair("tab", "pad-hash", "")
-	run(tab, "ir-app 0.2.99", "pad-hash")
-	if o := ownedBy(tab.App.ID, padMe.Login); o != padMe.Login {
+	// A guest's computer is locked to that guest alone.
+	tab := pair("tab", "pad-hash", padMe.Login)
+	run(tab, "ir-connect-py 1", "pad-hash")
+	if o := ownerFor(pad, tab.App.ID, true); o != padMe.Login {
 		t.Fatalf("a guest's: %q", o)
 	}
-
-	// A link the guest issued for itself, opened in the app's own window (no browser; kumo,
-	// 2026-12-07): the app asks as before, its window enters with the request; the computer the
-	// app joined from is the guest's too.
-	tv := pair("tv", "tv-hash", "")
-	run(tv, "ir-app 0.2.99", "tv-hash")
-	if code := pad.do("POST", "/v1/internal/invites", api.NewInvite{Login: padMe.Login}, &inv); code != 200 {
-		t.Fatalf("pad issues for itself: %d", code)
-	}
-	app := &browser{l: l}
-	sum := sha256.Sum256([]byte("tv secret"))
-	var st struct {
-		ID   string
-		Join bool
-	}
-	if code := app.do("POST", "/_ir/api/app/start", map[string]string{"name": "tv", "verifier": base64.RawURLEncoding.EncodeToString(sum[:]), "machine": "tv-hash"}, &st); code != 200 || !st.Join {
-		t.Fatalf("app/start: %d %+v", code, st)
-	}
-	_, token, _ := strings.Cut(inv.URL, "#")
-	k, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	der, _ := x509.MarshalPKIXPublicKey(&k.PublicKey)
-	if code := app.do("POST", "/_ir/api/join/enter", map[string]any{"token": token, "key": base64.RawURLEncoding.EncodeToString(der),
-		"app": map[string]string{"id": st.ID, "secret": "tv secret"}}, nil); code != 200 {
-		t.Fatalf("join/enter in the app: %d", code)
-	}
-	if o := ownedBy(tv.App.ID, padMe.Login); o != padMe.Login {
-		t.Fatalf("joined in the app's window: %q, want %q", o, padMe.Login)
+	var kumoApps api.Apps
+	kumo.do("GET", "/v1/internal/apps", nil, &kumoApps)
+	if slices.ContainsFunc(kumoApps.Apps, func(a api.App) bool { return a.ID == tab.App.ID }) {
+		t.Fatalf("pad's personal computer visible to kumo")
 	}
 }
 
@@ -242,10 +164,10 @@ func TestGuestOwnComputer(t *testing.T) {
 	})
 	l.want(200, "socket", "PUT", "/v1/internal/public", api.SetPublic{Origin: "https://ir.example.com"}, nil)
 	var inv api.Invite
-	l.want(200, "socket", "POST", "/v1/internal/invites", api.NewInvite{Name: "pad", Guest: true}, &inv)
+	l.want(200, "socket", "POST", "/v1/internal/invites", api.NewInvite{Name: "pad"}, &inv)
 	pad := enter(l, inv.URL)
 	var me api.Me
-	if pad.do("GET", "/v1/internal/me", nil, &me); !me.Guest || me.Login == "" {
+	if pad.do("GET", "/v1/internal/me", nil, &me); me.Bash || me.Login == "" {
 		t.Fatalf("pad: %+v", me)
 	}
 
@@ -313,21 +235,17 @@ func TestGuestOwnComputer(t *testing.T) {
 		{"DELETE", "/v1/internal/apps/" + other.App.ID, nil},
 		{"PUT", "/v1/internal/apps/" + mine + "/owner", api.SetOwner{Login: "local"}},
 	} {
-		if code := pad.do(c.method, c.path, c.body, nil); code != 403 && code != 422 {
+		if code := pad.do(c.method, c.path, c.body, nil); code != 400 && code != 403 && code != 422 {
 			t.Fatalf("%s %s, not pad's: %d", c.method, c.path, code)
 		}
 	}
-	// Its own: renamed, nobody's, its own again, removed.
+	// Its own: renamed, owner locked (cannot clear), removed.
 	if code := pad.do("PUT", "/v1/internal/apps/"+mine+"/profile", map[string]string{"name": "pad-pc-2"}, nil); code != 200 {
 		t.Fatalf("its own renamed: %d", code)
 	}
-	if code := pad.do("PUT", "/v1/internal/apps/"+mine+"/owner", api.SetOwner{Clear: true}, nil); code != 200 {
-		t.Fatalf("its own made nobody's: %d", code)
+	if code := pad.do("PUT", "/v1/internal/apps/"+mine+"/owner", api.SetOwner{Clear: true}, nil); code != 400 {
+		t.Fatalf("its own cleared: %d, want 400", code)
 	}
-	if code := pad.do("PUT", "/v1/internal/apps/"+mine+"/owner", api.SetOwner{}, nil); code != 403 {
-		t.Fatalf("nobody's, taken by a guest: %d", code)
-	}
-	l.want(200, "socket", "PUT", "/v1/internal/apps/"+mine+"/owner", api.SetOwner{Login: me.Login}, nil)
 	if code := pad.do("DELETE", "/v1/internal/apps/"+mine, nil, nil); code != 200 {
 		t.Fatalf("its own removed: %d", code)
 	}
@@ -348,11 +266,11 @@ func TestComputerUsedByItsOwnerAlone(t *testing.T) {
 	})
 	l.want(200, "socket", "PUT", "/v1/internal/public", api.SetPublic{Origin: "https://ir.example.com"}, nil)
 	var inv api.Invite
-	l.want(200, "socket", "POST", "/v1/internal/invites", api.NewInvite{Name: "kumo"}, &inv)
+	l.want(200, "socket", "POST", "/v1/internal/invites", api.NewInvite{Name: "kumo", Bash: true}, &inv)
 	kumo := enter(l, inv.URL)
-	l.want(200, "socket", "POST", "/v1/internal/invites", api.NewInvite{Name: "otae"}, &inv)
+	l.want(200, "socket", "POST", "/v1/internal/invites", api.NewInvite{Name: "otae", Bash: true}, &inv)
 	otae := enter(l, inv.URL)
-	l.want(200, "socket", "POST", "/v1/internal/invites", api.NewInvite{Name: "pad", Guest: true}, &inv)
+	l.want(200, "socket", "POST", "/v1/internal/invites", api.NewInvite{Name: "pad"}, &inv)
 	pad := enter(l, inv.URL)
 	var me, other, guest api.Me
 	kumo.do("GET", "/v1/internal/me", nil, &me)
@@ -394,9 +312,9 @@ func TestComputerUsedByItsOwnerAlone(t *testing.T) {
 		method, path string
 		body         any
 	}{
-		{"GET", "/v1/internal/folders?path=" + url.QueryEscape(atRef(mac)+":~"), nil},
-		{"GET", "/v1/internal/web/files?path=" + url.QueryEscape(atRef(mac)+":"), nil},
-		{"POST", "/v1/internal/folders", api.NewFolder{Path: atRef(mac) + ":~", Name: "made"}},
+		{"GET", "/v1/internal/folders?path=" + url.QueryEscape(atComputer(mac, "~")), nil},
+		{"GET", "/v1/internal/web/files?path=" + url.QueryEscape(atComputer(mac, "")), nil},
+		{"POST", "/v1/internal/folders", api.NewFolder{Path: atComputer(mac, "~"), Name: "made"}},
 	}
 	// A command line there (ir sh, a terminal): its owner's, not another login's. This machine's
 	// own ir (kumo #4790): logged in nowhere, refused, told to log in; logged in, as that person,
@@ -409,11 +327,10 @@ func TestComputerUsedByItsOwnerAlone(t *testing.T) {
 	if code := l.do("socket", "POST", run, api.TermRun{Computer: mac, Line: "true"}, nil); code != 403 {
 		t.Fatalf("a command line at another's by this machine's ir logged in: %d, want 403", code)
 	}
-	l.want(200, "socket", "PUT", "/v1/internal/apps/"+mac+"/owner", api.SetOwner{Login: l.s.meID()}, nil)
-	if code := l.do("socket", "POST", run, api.TermRun{Computer: mac, Line: "true"}, nil); code != 200 {
-		t.Fatalf("a command line at its own by this machine's ir logged in: %d", code)
+	// Owner transfer via API is rejected; personal computers stay locked to their single owner.
+	if code := kumo.do("PUT", "/v1/internal/apps/"+mac+"/owner", api.SetOwner{Login: l.s.meID()}, nil); code != 400 {
+		t.Fatalf("owner transfer: %d, want 400", code)
 	}
-	l.want(200, "socket", "PUT", "/v1/internal/apps/"+mac+"/owner", api.SetOwner{Login: me.Login}, nil)
 	for who, b := range map[string]*browser{"another login": otae, "a guest": pad} {
 		if code := b.do("POST", run, api.TermRun{Computer: mac, Line: "true"}, nil); code != 403 {
 			t.Fatalf("a command line there by %s on the page: %d, want 403", who, code)
@@ -445,64 +362,74 @@ func TestComputerUsedByItsOwnerAlone(t *testing.T) {
 	if err := l.s.usesComputer(web(other.Login, true), mac); err == nil {
 		t.Fatal("an agent of another's turn uses it")
 	}
-	req := api.NewSession{Agent: api.AgentClaude, Cwd: mac + "@" + l.s.ownName() + ":~"}
+	req := api.NewSession{Agent: api.AgentClaude, Cwd: atComputer(mac, "~")}
 	if err := l.s.where(context.Background(), web(other.Login, false), &req); err == nil {
 		t.Fatal("another places a session there")
 	}
 
-	// A guest may use a shared computer in person or through its agent, but only its
-	// owner or an administrator can replace its users or change its settings.
-	usersPath := "/v1/internal/apps/" + mac + "/users"
-	setUsers := api.SetComputerUsers{Users: []string{guest.Login}}
-	if code := kumo.do("PUT", usersPath, setUsers, nil); code != 200 {
-		t.Fatalf("share: %d", code)
+	// Sharing personal computers is forbidden; non-owners cannot see or use them.
+	usersPath := grantPath(mac, guest.ID)
+	setUsers := api.MachineGrant{Bash: true}
+	if code := kumo.do("PUT", usersPath, setUsers, nil); code != 400 {
+		t.Fatalf("share: %d, want 400", code)
 	}
-	if code := pad.do("POST", run, api.TermRun{Computer: mac, Line: "true"}, nil); code != 200 {
-		t.Fatalf("shared terminal: %d", code)
-	}
-	if err := l.s.usesComputer(web(guest.Login, true), mac); err != nil {
-		t.Fatalf("shared guest turn: %v", err)
-	}
-	if code := pad.do("PUT", usersPath, api.SetComputerUsers{Users: []string{other.Login}}, nil); code != 403 {
-		t.Fatalf("guest reshared computer: %d", code)
+	if code := pad.do("POST", run, api.TermRun{Computer: mac, Line: "true"}, nil); code != 403 {
+		t.Fatalf("non-owner terminal: %d, want 403", code)
 	}
 	if l.s.seesGrant(web(guest.Login, false), api.Need{Computer: mac}) {
-		t.Fatal("shared guest can approve the computer's grants")
+		t.Fatal("non-owner can approve the computer's grants")
 	}
 	var listed api.Apps
 	if code := pad.do("GET", "/v1/internal/apps", nil, &listed); code != 200 {
 		t.Fatalf("list computers: %d", code)
 	}
-	i := slices.IndexFunc(listed.Apps, func(a api.App) bool { return a.ID == mac })
-	if i < 0 || !slices.Equal(listed.Apps[i].Users, setUsers.Users) {
-		t.Fatal("shared guest missing from computer listing")
+	if slices.ContainsFunc(listed.Apps, func(a api.App) bool { return a.ID == mac }) {
+		t.Fatal("kumo's computer leaked to non-owner pad")
 	}
 
-	// A guest's own: the guest in person, and an agent of its turn (kumo, 2026-12-07).
-	l.want(200, "socket", "PUT", "/v1/internal/apps/"+mac+"/owner", api.SetOwner{Login: guest.Login}, nil)
-	if code := pad.do("GET", "/v1/internal/folders?path="+url.QueryEscape(atRef(mac)+":~"), nil, nil); code != 200 {
+	// A guest's own personal computer: usable by the guest and its turn agents alone.
+	if code, _, e := l.pairFrom("", api.PairRequest{Name: "pad-mac", OS: "darwin", MachineID: "pad-hash"}); code != 200 {
+		t.Fatalf("pair pad-mac: %d %+v", code, e)
+	}
+	padNd := l.pending()
+	l.s.asks.take(padNd.ID)
+	padTok, err := l.s.pairAllowed(padNd, guest.Login)
+	if err != nil {
+		t.Fatal(err)
+	}
+	padExe, err := executor.New(executor.Options{URL: "ws" + strings.TrimPrefix(l.base, "http") + "/v1/internal/exec", Token: padTok.Token, State: t.TempDir(),
+		Logf: t.Logf, MachineID: "pad-hash", Home: t.TempDir(), Shell: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pCtx, pCancel := context.WithCancel(context.Background())
+	pDone := make(chan struct{})
+	go func() { _ = padExe.Run(pCtx); close(pDone) }()
+	t.Cleanup(func() { pCancel(); <-pDone; padExe.Close() })
+	padMac := padTok.App.ID
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		if mc := l.s.Remote.Find(padMac); mc != nil {
+			if _, ok := mc.Hello(); ok {
+				break
+			}
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("pad-mac never connected")
+		}
+	}
+	if code := pad.do("GET", "/v1/internal/folders?path="+url.QueryEscape(atComputer(padMac, "~")), nil, nil); code != 200 {
 		t.Fatalf("a guest's own, by the guest: %d", code)
 	}
-	if code := kumo.do("GET", "/v1/internal/folders?path="+url.QueryEscape(atRef(mac)+":~"), nil, nil); code != 403 {
+	if code := kumo.do("GET", "/v1/internal/folders?path="+url.QueryEscape(atComputer(padMac, "~")), nil, nil); code != 403 {
 		t.Fatalf("a guest's own, by another: %d", code)
 	}
-	if err := l.s.usesComputer(web(guest.Login, true), mac); err != nil {
+	if err := l.s.usesComputer(web(guest.Login, true), padMac); err != nil {
 		t.Fatalf("an agent of a guest's turn, at the guest's computer: %v", err)
 	}
-	if err := l.s.usesComputer(web(me.Login, true), mac); err == nil {
+	if err := l.s.usesComputer(web(me.Login, true), padMac); err == nil {
 		t.Fatal("an agent of another's turn uses a guest's computer")
 	}
-
-	if code := pad.do("PUT", usersPath, api.SetComputerUsers{Users: []string{other.Login}}, nil); code != 200 {
-		t.Fatalf("guest owner sharing: %d", code)
-	}
-
-	// Nobody's: nobody's to use till one claims it (kumo #4755).
-	l.want(200, "socket", "PUT", "/v1/internal/apps/"+mac+"/owner", api.SetOwner{Clear: true}, nil)
-	if code := otae.do("GET", "/v1/internal/folders?path="+url.QueryEscape(atRef(mac)+":~"), nil, nil); code != 403 {
-		t.Fatalf("nobody's, by one not a guest: %d", code)
-	}
-	if code := pad.do("GET", "/v1/internal/folders?path="+url.QueryEscape(atRef(mac)+":~"), nil, nil); code != 403 {
-		t.Fatalf("nobody's, by a guest: %d", code)
+	if code := pad.do("PUT", grantPath(padMac, other.ID), setUsers, nil); code != 400 {
+		t.Fatalf("guest owner sharing: %d, want 400", code)
 	}
 }

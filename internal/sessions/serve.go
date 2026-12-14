@@ -28,8 +28,8 @@ var PeerMay = map[string]bool{
 	"Answer": true, "AnswerCard": true, "Press": true,
 	"SetModel": true, "SetEffort": true, "SetPreset": true, "SetUltracode": true,
 	// What works here works the same across a Link.
-	"SetMode": true, "Rules": true, "ClearRules": true, "Shell": true, "ShellRead": true, "ShellStop": true,
-	"PatchAgent": true, "Card": true, "Memories": true, "Face": true, "ForgetMemory": true,
+	"SetMode": true, "Rules": true, "ClearRules": true, "Injections": true, "Shell": true, "ShellRead": true, "ShellStop": true,
+	"PatchAgent": true, "Card": true, "Face": true,
 }
 
 // Open is what another Iridium asks a session of: the login shared with it (a role, a kind of
@@ -66,6 +66,8 @@ type Peer interface {
 	// Choices: what a session of the login shared with it may be started with (its models,
 	// efforts), asked before it is opened.
 	Choices(ctx context.Context, login string) (api.AgentChoices, error)
+	// PeerSessions lists the agent sessions this Iridium runs and offers on this Link.
+	PeerSessions(ctx context.Context) ([]api.Session, error)
 	// PeerUsage is the usage here of that Iridium's own (its people, agents and bots' logins,
 	// and it as no one: GET internal/usage?app=<it>), as ask says; docs/link.md "用量".
 	PeerUsage(ctx context.Context, ask UsageAsk) (api.Usage, error)
@@ -92,8 +94,8 @@ type Peer interface {
 // it is of: a session, run for that Iridium; a folder's file, in a shared group's folder
 // (PeerFolders).
 var PeerCalls = map[string]bool{
-	"Open": true, "Close": true, "Choices": true, "PeerUsage": true,
-	"Folders": true, "FolderList": true, "FolderStat": true, "FolderRead": true, "FolderWritePart": true, "FolderMkdir": true,
+	"Open": true, "Close": true, "Choices": true, "PeerSessions": true, "PeerUsage": true,
+	"Folders": true, "FolderList": true, "FolderStat": true, "FolderRead": true, "FolderWritePart": true, "FolderCommit": true, "FolderMkdir": true,
 }
 
 var (
@@ -174,7 +176,7 @@ func Serve(ctx context.Context, c Conn, local Sessions, feed *Feed, h *hub.Hub, 
 		mu.Lock()
 		w := watched[n.Session]
 		mu.Unlock()
-		if w && n.Kind != session.NoticeWriting && n.Kind != session.NoticeThinking && n.Kind != session.NoticeUnwritten { // the words and thoughts as they come go as drafts
+		if w && p.Drives(n.Session) && n.Kind != session.NoticeWriting && n.Kind != session.NoticeThinking && n.Kind != session.NoticeUnwritten { // the words and thoughts as they come go as drafts
 			if !tells(p, n) {
 				return
 			}
@@ -190,11 +192,10 @@ func Serve(ctx context.Context, c Conn, local Sessions, feed *Feed, h *hub.Hub, 
 		}
 	})
 	defer stopTap()
-	var sub *hub.Sub
+	stopWatch := func() {}
 	defer func() {
-		if sub != nil {
-			sub.Close()
-		}
+		cancel()
+		stopWatch()
 	}()
 	watch := func(ids []string) {
 		var keys []string
@@ -208,13 +209,23 @@ func Serve(ctx context.Context, c Conn, local Sessions, feed *Feed, h *hub.Hub, 
 		mu.Lock()
 		watched = w
 		mu.Unlock()
-		if sub != nil {
-			sub.Close()
+		stopWatch()
+		s := h.Subscribe(keys)
+		wctx, stop := context.WithCancel(ctx)
+		done := make(chan struct{})
+		stopWatch = func() {
+			stop()
+			s.Close()
+			<-done
 		}
-		sub = h.Subscribe(keys)
-		s := sub
 		go func() {
-			_ = s.Run(ctx, func(event string, data []byte) error {
+			defer close(done)
+			_ = s.Run(wctx, func(event string, data []byte) error {
+				// Finish a frame already being written with the connection's context.
+				// Cancelling a WebSocket write would close the whole connection.
+				if err := wctx.Err(); err != nil {
+					return err
+				}
 				switch event {
 				case "state":
 					var st api.StateEvent
@@ -222,6 +233,9 @@ func Serve(ctx context.Context, c Conn, local Sessions, feed *Feed, h *hub.Hub, 
 						return nil
 					}
 					_, id, _ := strings.Cut(st.Key, ":")
+					if !p.Drives(id) {
+						return nil
+					}
 					if strings.HasPrefix(st.Key, "session:") {
 						data = withAskFor(p, id, data)
 					}
@@ -239,6 +253,9 @@ func Serve(ctx context.Context, c Conn, local Sessions, feed *Feed, h *hub.Hub, 
 	}
 	if err := greeted(ctx, c, p, watch); err != nil {
 		return err
+	}
+	if a, ok := p.(interface{ WatchAccess(context.Context, Conn) }); ok {
+		go a.WatchAccess(ctx, c)
 	}
 	for {
 		m, err := c.Read(ctx)
@@ -303,6 +320,11 @@ func greeted(ctx context.Context, c Conn, p Peer, watch func([]string)) error {
 // each checking at its entry what it is of; else one of Sessions' (PeerMay) of a session p drives
 // (Drives).
 func answer(ctx context.Context, local Sessions, p Peer, m Msg) ([]json.RawMessage, error) {
+	if a, ok := p.(interface{ CheckCall(Msg) error }); ok {
+		if err := a.CheckCall(m); err != nil {
+			return nil, err
+		}
+	}
 	if PeerCalls[m.M] {
 		return call(ctx, reflect.ValueOf(p), peerType, m.M, m.A)
 	}
@@ -318,6 +340,10 @@ func answer(ctx context.Context, local Sessions, p Peer, m Msg) ([]json.RawMessa
 	}
 	if (m.M == "Answer" || m.M == "AnswerCard") && !p.Theirs(id, "", "") {
 		return nil, session.ErrNotFound // an ask of a turn not its own
+	}
+	// A peer from before record views asks for an ordinary page.
+	if m.M == "Messages" && len(m.A) == 3 {
+		m.A = append(m.A, json.RawMessage("{}"))
 	}
 	// Its usage: of the turns it called alone (localSessions.Usage).
 	if m.M == "Usage" && len(m.A) > 1 {

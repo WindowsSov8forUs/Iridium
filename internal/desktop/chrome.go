@@ -107,6 +107,11 @@ func (u *ui) closePage(p *mygo.Page) {
 			}
 		}()
 		return
+	case hubName:
+		if p.Window() != nil {
+			go p.Window().Close()
+		}
+		return
 	case "ask", "":
 		return
 	}

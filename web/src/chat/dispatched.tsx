@@ -7,6 +7,7 @@ import { useQuery } from "../api/query";
 import { ArrowRight, ChevronRight, CircleX, LoaderCircle } from "lucide-react";
 import { useContext, useState } from "react";
 import { api } from "../api/client";
+import { wholeBlock, wholeText } from "./recordopen";
 import type { Block, Session } from "../api/types.gen";
 import { t } from "../i18n";
 import { cn, tokens as tokensText } from "../ui";
@@ -32,8 +33,8 @@ function useWhole(text: string, more?: More) {
   const load = () => {
     if (!more || whole !== undefined || state === "busy") return;
     setState("busy");
-    api.block(more.session, more.at).then(
-      (d) => (setWhole(more.read(d.text)), setState("idle")),
+    wholeBlock(more.session, more.at).then(
+      (d) => (setWhole(more.read(wholeText(d))), setState("idle")),
       () => setState("failed"),
     );
   };

@@ -19,8 +19,11 @@ import (
 var webFS embed.FS
 
 var pages = map[string][2]string{ // path → file, content type
+	"/_ir/link.js":  {"web/link.js", "application/javascript"},
+	"/_ir/link.css": {"web/link.css", "text/css; charset=utf-8"},
 	"/_ir/login":    {"web/gate.html", "text/html; charset=utf-8"},
 	"/_ir/app":      {"web/gate.html", "text/html; charset=utf-8"}, // the desktop app's login, allowed here
+	"/_ir/bind":     {"web/gate.html", "text/html; charset=utf-8"},
 	"/_ir/join":     {"web/gate.html", "text/html; charset=utf-8"},
 	"/_ir/gate.js":  {"web/gate.js", "text/javascript; charset=utf-8"},
 	"/_ir/gate.css": {"web/gate.css", "text/css; charset=utf-8"},
@@ -107,6 +110,40 @@ func (w *Web) serveAPI(rw http.ResponseWriter, r *http.Request) {
 	}
 	r.Body = http.MaxBytesReader(rw, r.Body, maxBody)
 	switch r.URL.Path {
+	case "/_ir/api/bind/options":
+		var req struct{ Token string }
+		if !decodeJSON(rw, r, &req) {
+			return
+		}
+		link := w.flows.take(req.Token, flowBindLink, w.now())
+		if link == nil {
+			w.failed(rw, key, "bind", http.StatusForbidden, "flow_expired", ErrNoFlow)
+			return
+		}
+		id, opts, err := w.bindOptions(link.login, flowBrowserBind)
+		if err != nil {
+			writeJSON(rw, http.StatusConflict, apiError{"bind_unavailable"})
+			return
+		}
+		writeJSON(rw, http.StatusOK, ceremony{Flow: id, Options: opts})
+	case "/_ir/api/bind/verify":
+		var req verifyRequest
+		if !decodeJSON(rw, r, &req) {
+			return
+		}
+		f := w.flows.take(req.Flow, flowBrowserBind, w.now())
+		if f == nil {
+			w.failed(rw, key, "bind", http.StatusForbidden, "flow_expired", ErrNoFlow)
+			return
+		}
+		if err := w.finishPasskey(f, req.Response, r); err != nil {
+			writeJSON(rw, http.StatusBadRequest, apiError{"bind_failed"})
+			return
+		}
+		if w.cfg.OnPasskey != nil {
+			w.cfg.OnPasskey(f.login)
+		}
+		writeJSON(rw, http.StatusOK, map[string]bool{"ok": true})
 	case "/_ir/api/join/check":
 		w.apiJoinCheck(rw, r, key)
 	case "/_ir/api/join/enter":

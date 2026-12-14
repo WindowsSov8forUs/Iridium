@@ -22,20 +22,21 @@ import { Face as ChannelFace } from "./channel/face";
 import { CARD_POP } from "./channel/profilecard";
 import { Popover } from "@base-ui/react/popover";
 import { api } from "../api/client";
+import { heldBlock, wholeBlock, wholeText } from "./recordopen";
 import type { Block, Device, FileRef, Result } from "../api/types.gen";
 import type { Sent } from "../chats";
 import { errText, toast } from "../toast";
 import { showTerm, termAhead, termNamed, termState, useTerms } from "../tty/open";
 import { t } from "../i18n";
 import type { Key } from "../i18n/zh";
-import { agentName, Avatar, Badge, cn, IconKey, Logo, PHONE, PopSurface, tilde, Tip, titleOf, useEver, useMedia, PopoverPortal } from "../ui";
+import { agentName, Avatar, Badge, cn, IconKey, Logo, PHONE, PopSurface, tilde, Tip, titleOf, useEver, useMedia } from "../ui";
 import { useHome, useMachines } from "../data";
 import { SystemMark } from "../me";
 import { openSettings } from "../route";
 import { Files, isLink, Picture, previews, SentFile, shownAs } from "./files";
 import { Pictures } from "./pictures";
 import { cmdOfCall, cpOfCall, isShell, newOfCall, type Cmd, type CpSide } from "./cmd";
-import { argOf, bgLaunch, diffSum, foldLine, foldSaid, foldSpan, inputOf, kindOf, runCmds, unifiedDiff, type Diff, type Kind, type Shown, type Step, type Tool } from "./fold";
+import { argOf, bgLaunch, diffSum, foldLine, foldSaid, foldSpan, inputOf, kindOf, runCmds, sideText, unifiedDiff, type Diff, type Kind, type Shown, type Step, type Tool } from "./fold";
 import { Code } from "./hl";
 import { Markdown, Streamed } from "./markdown";
 import { chatLogoSize, useChatFace, usePx } from "./size";
@@ -43,7 +44,7 @@ import { partialInput } from "./partial";
 import { machineNamed, MentionCard, NamedCards, Worded } from "./mention";
 import { draftWords, fromSatori, type Mention, sessionOf, type Source, withoutFiles, withoutNameLines } from "./refs";
 import { MachineFace } from "../machines";
-import { WithNode } from "../nodebadge";
+import { useNodeName } from "../nodebadge";
 import { useFacePop } from "./facepop";
 import { useList, useListRow } from "../store";
 import type { Agent } from "../api/types.gen";
@@ -224,19 +225,10 @@ const deviceOf = (who: You) => (who.device === "none" ? undefined : (DEVICES[who
  *  mark alone); a session's agent logo alone, no disc, no badge (the user, 2026-11-06); a plugin's
  *  or peer's avatar with its plug. */
 function Face({ who, size }: { who: You | From; size: number }) {
-  // Of another Iridium: its node's badge on the corner, not its device's nor its type's (kumo,
-  // 2026-12-08).
-  if ((who.kind === "you" && !who.system) || (who.kind === "letter" && who.channel))
-    if (who.node)
-      return (
-        <WithNode of={who} size={size}>
-          <Avatar src={who.avatar} name={who.name} size={size} />
-        </WithNode>
-      );
   if (who.kind === "you") {
     if (who.system) return <SystemMark size={size} />;
     const d = deviceOf(who);
-    return <Avatar src={who.avatar} name={who.name} size={size} badge={d?.[0]} badgeSize={BADGE} badgeLabel={d && t(d[1])} />;
+    return <Avatar src={who.avatar} name={who.name} size={size} pattern={who.pattern} badge={d?.[0]} badgeSize={BADGE} badgeLabel={d && t(d[1])} />;
   }
   const badge = who.workflow ? <Badge icon={WorkflowIcon} size={BADGE} label={t("msg.workflow")} /> : <Badge icon={Bot} size={BADGE} label={t("msg.agent")} />;
   if (who.agent) {
@@ -258,7 +250,7 @@ function Face({ who, size }: { who: You | From; size: number }) {
     const faceId = who.session;
     return faceId ? <ChannelFace id={faceId} agent={"claude" as Agent} size={size} none={fallback} /> : fallback;
   }
-  return <Avatar src={who.avatar} name={who.name} size={size} type={who.type} badgeSize={BADGE} />;
+  return <Avatar src={who.avatar} name={who.name} size={size} pattern={who.pattern} type={who.type} badgeSize={BADGE} />;
 }
 
 /** One message of the user's side, QQ-like: the face beside it, the name above, yours on the right.
@@ -275,7 +267,7 @@ const Sender = forwardRef<HTMLDivElement, { who: You | From; time?: number; n?: 
   // The face's card, pressed, and its menu, one open at a time (facepop.ts).
   const pop = useFacePop({ menu: !!menu });
   const mine = who.kind === "you";
-  const name = mine ? who.name : who.name;
+  const name = useNodeName(who, who.name);
   // A session's letter: its folder too, in the tip; the name is its title alone.
   const whole = !mine && who.where ? `${name} · ${tilde(who.where)}` : name;
   const tip = mine ? t("msg.fromPanel", { name: deviceOf(who) ? `${name} · ${t(deviceOf(who)![1])}` : name }) : jump ? t("msg.jump", { name: whole }) : who.channel ? t("msg.viaChannel", { name }) : whole;
@@ -665,9 +657,10 @@ export const Assistant = memo(function Assistant({ b, session, draft, plainNicks
 /** What the agent was given, as it was given (the 上下文 window; kumo, 2026-12-06): one block of
  *  its text, whoever it came from, no face, no bubble; its files under it; its size last, where
  *  what was given is kept (rec). */
-function GivenText({ text, rec, files, session }: { text: string; rec?: GivenRec; files?: FileRef[] | null; session: string }) {
+export function GivenText({ text, rec, files, session, label }: { text: string; rec?: GivenRec; files?: FileRef[] | null; session: string; label?: string }) {
   return (
     <div className="flex min-w-0 flex-col gap-2 shadow-[inset_1px_0_0_var(--edge)] px-3.5 py-2.5">
+      {label && <div className="text-xs font-medium text-ink-3">{label}</div>}
       {text && <p className="m-0 text-sm leading-6 whitespace-pre-wrap text-ink-2 [overflow-wrap:anywhere]">{text}</p>}
       {files?.map((f) => <Attached key={f.ref} session={session} f={f} />)}
       {rec && <GivenSize rec={rec} />}
@@ -680,7 +673,7 @@ const charsText = (n: number) => t("given.chars", { n: n.toLocaleString("en-US")
 
 /** The parts and sections the window names (docs/inputs.md "记账"); another (a fragment of a
  *  record kept before 0.2.112) as it is. */
-const GIVEN_NAMES = new Set(["system", "iridium", "channel", "message", "tool-result", "self", "glossary", "rules", "ir", "role", "memory", "changed", "todo", "computers", "events", "members", "more", "messages", "text", "tag", "words"]);
+const GIVEN_NAMES = new Set(["system", "iridium", "channel", "message", "tool-result", "self", "glossary", "rules", "ir", "role", "memory", "changed", "prompt", "todo", "computers", "events", "guild", "members", "more", "messages", "text", "tag", "words", "denied", "behind", "work-channel"]);
 export const givenName = (name: string) => (GIVEN_NAMES.has(name) ? t(`given.${name}` as Key) : undefined);
 
 /** What a thing given costs (docs/inputs.md "记账"): its characters, small and quiet under it;
@@ -773,7 +766,13 @@ export function Said({ b, session, cwd, source, onJump, card, menu, left, given:
         </Copyable>
       );
     case "system":
-      if (b.event === "iridium") return <Line icon={<RotateCcw size={12} />}>{b.text}</Line>;
+      if (b.event === "iridium") {
+        if (plain) {
+          const rec = givenAs?.(b);
+          return <GivenText text={rec?.text ?? b.text ?? ""} rec={rec} files={b.files} session={session} />;
+        }
+        return <Line icon={<RotateCcw size={12} />}>{b.text}</Line>;
+      }
       if (b.event === "compact") return <Compaction b={b} />;
       // A background task ended (a workflow, a background agent): its summary as Claude Code
       // says it; a subagent's, what it handed back (dispatched.tsx).
@@ -956,6 +955,32 @@ export const lasted = (ms: number) => (ms < 950 ? `${(ms / 1000).toFixed(1)}s` :
 /** How long a step took, once it is done. */
 export const tookOf = (s: Step) => (s.kind === "tool" && s.time && s.result?.time ? s.result.time - s.time : undefined);
 
+/** A step's card, the popover of a tool call (and what else opens one as it does: a pull
+ *  request named, pull.tsx). */
+export const STEP_POP = "flex w-[min(calc(620px*var(--s)),calc(100vw-16px))] flex-col";
+export const STEP_POP_MAX = "max-h-[min(72dvh,calc(620px*var(--s)),var(--available-height))]";
+
+/** On a phone, where a step's card stands: right over or under the row it is of, as wide as the
+ *  window less its margins, on whichever side has more room between the top bar and the bottom
+ *  composer (or viewport bottom), without ever moving the conversation scroll. Taken as it opens. */
+export type Over = { row: DOMRect; side: "top" | "bottom"; room: number };
+
+export function overRow(el: HTMLElement): Over | undefined {
+  if (!matchMedia(PHONE).matches) return undefined;
+  const row = el.getBoundingClientRect();
+  const log = el.closest<HTMLElement>("[role=log]");
+  const logRect = log?.getBoundingClientRect();
+  const logStyle = log ? getComputedStyle(log) : null;
+  const top = (logRect ? logRect.top + (parseFloat(logStyle!.paddingTop) || 0) : 0) + 4;
+  const bottom = Math.min(window.innerHeight, logRect ? logRect.bottom - (parseFloat(logStyle!.paddingBottom) || 0) : window.innerHeight) - 4;
+  const above = row.top - 4 - top;
+  const below = bottom - (row.bottom + 4);
+  const side: "top" | "bottom" = below > above ? "bottom" : "top";
+  return { row, side, room: Math.max(120, Math.floor(Math.max(above, below))) };
+}
+
+export const overIt = (o: Over) => ({ getBoundingClientRect: () => new DOMRect(8, o.row.top, window.innerWidth - 16, o.row.height) });
+
 /** In-place expandable step list with capped inner scroll and edge fades, and one shared StepCard
  *  popover. */
 function StepsFold({ steps, session, cwd }: { steps: Step[]; session: string; cwd: string }) {
@@ -965,8 +990,7 @@ function StepsFold({ steps, session, cwd }: { steps: Step[]; session: string; cw
   const listRef = useRef<HTMLDivElement>(null);
   const [edges, setEdges] = useState({ top: false, bottom: false });
   // Selected step in the shared StepCard popover (by its Step.at key), plus its row anchor rect.
-  const [sel, setSel] = useState<{ at: string; rect: DOMRect } | null>(null);
-  const everCard = useEver(sel !== null);
+  const [sel, setSel] = useState<{ at: string; rect: DOMRect; over?: Over; open: boolean } | null>(null);
   const wasSelAt = useRef<string | null>(null);
 
   const runs = useMemo(() => foldLine(steps), [steps]);
@@ -989,12 +1013,12 @@ function StepsFold({ steps, session, cwd }: { steps: Step[]; session: string; cw
   }, [open, steps.length]);
 
   const toggleOpen = () => {
-    if (open) setSel(null);
+    if (open) setSel((c) => c && { ...c, open: false });
     setOpen(!open);
   };
 
   const selStep = sel ? steps.find((s) => s.at === sel.at) : undefined;
-  const anchor = useMemo(() => (sel ? { getBoundingClientRect: () => sel.rect } : null), [sel]);
+  const anchor = useMemo(() => (sel ? (sel.over ? overIt(sel.over) : { getBoundingClientRect: () => sel.rect }) : null), [sel]);
 
   return (
     <div className="min-w-0">
@@ -1031,17 +1055,17 @@ function StepsFold({ steps, session, cwd }: { steps: Step[]; session: string; cw
                     if (s.kind === "tool" && toldOf(s)) return <Dispatch key={s.at} call={s as Tool} session={session} />;
                     if (s.kind === "tool" && s.result?.images?.length) return <StepView key={s.at} s={s} session={session} cwd={cwd} lifted num={index + 1} />;
                     const took = tookOf(s);
-                    const activeRow = sel?.at === s.at;
+                    const activeRow = !!sel?.open && sel.at === s.at;
                     return (
                       <button
                         key={s.at}
                         type="button"
                         aria-haspopup="dialog"
                         aria-expanded={activeRow}
-                        onPointerDown={() => (wasSelAt.current = sel?.at ?? null)}
+                        onPointerDown={() => (wasSelAt.current = sel?.open ? sel.at : null)}
                         onClick={(e) => {
-                          if (e.detail > 0 && wasSelAt.current === s.at) return setSel(null);
-                          setSel(activeRow ? null : { at: s.at, rect: e.currentTarget.getBoundingClientRect() });
+                          if (e.detail > 0 && wasSelAt.current === s.at) return setSel((c) => c && { ...c, open: false });
+                          setSel(activeRow ? (c) => c && { ...c, open: false } : { at: s.at, rect: e.currentTarget.getBoundingClientRect(), over: overRow(e.currentTarget), open: true });
                         }}
                         className={cn(ROW, "w-full shrink-0 px-1.5 text-left outline-none focus-visible:text-ink-2", activeRow && "text-ink")}
                       >
@@ -1058,15 +1082,11 @@ function StepsFold({ steps, session, cwd }: { steps: Step[]; session: string; cw
           )}
         </div>
       </div>
-      {everCard && (
-        <Popover.Root open={!!selStep} onOpenChange={(o) => !o && setSel(null)}>
-          <PopoverPortal>
-            <Popover.Positioner anchor={anchor} side={sel && sel.rect.top + sel.rect.height / 2 > window.innerHeight / 2 ? "top" : "bottom"} align="start" sideOffset={4} collisionPadding={8} collisionAvoidance={{ side: "none", align: "shift", fallbackAxisSide: "none" }} className="z-50">
-              <Popover.Popup initialFocus={(type) => type === "keyboard"} className="g-unfold glass thick float flex max-h-[min(72dvh,calc(620px*var(--s)),var(--available-height))] w-[min(calc(620px*var(--s)),calc(100vw-16px))] flex-col overflow-hidden rounded-xl text-ink outline-none">
-                {selStep && <StepCard key={selStep.at} s={selStep} session={session} />}
-              </Popover.Popup>
-            </Popover.Positioner>
-          </PopoverPortal>
+      {sel && selStep && (
+        <Popover.Root key={sel.at} open={sel.open} onOpenChange={(o) => !o && setSel((c) => c && { ...c, open: false })}>
+          <PopSurface anchor={anchor} side={sel.over?.side} still sideOffset={4} style={sel.over ? { maxHeight: sel.over.room } : undefined} className={cn(STEP_POP, sel.over ? "bg-(--glass-thick-solid)!" : STEP_POP_MAX)}>
+            <StepCard s={selStep} session={session} />
+          </PopSurface>
         </Popover.Root>
       )}
     </div>
@@ -1122,7 +1142,7 @@ function StepCall({ s, session, cwd, bare }: { s: Step; session: string; cwd: st
   // Where it was pressed stays as the card goes: put away, it folds back into that point, not
   // first thrown to the window's corner by an anchor gone (the user, 2026-11-08).
   const [open, setOpen] = useState(false);
-  const [at, setAt] = useState<{ x: number; y: number; h: number } | null>(null);
+  const [at, setAt] = useState<{ x: number; y: number; h: number; over?: Over } | null>(null);
   const row = useRef<HTMLButtonElement>(null);
   const toggle = (o: boolean, d: { event?: Event }) => {
     setOpen(o);
@@ -1130,24 +1150,20 @@ function StepCall({ s, session, cwd, bare }: { s: Step; session: string; cwd: st
     const r = row.current?.getBoundingClientRect();
     const e = d.event as MouseEvent | undefined;
     const pointed = e && "clientX" in e && e.detail > 0;
-    setAt({ x: pointed ? e.clientX : (r?.left ?? 0) + 22, y: r?.top ?? (pointed ? e.clientY : 0), h: r?.height ?? 0 });
+    setAt({ x: pointed ? e.clientX : (r?.left ?? 0) + 22, y: r?.top ?? (pointed ? e.clientY : 0), h: r?.height ?? 0, over: row.current ? overRow(row.current) : undefined });
   };
   // Its line's height at the press: the card is under the line or over it, never on it, so the
   // line can be pressed again to put the card away (kumo, 2026-11-24: over the line when there
   // was no room under, the pointer was left on the card).
-  const anchor = useMemo(() => (at ? { getBoundingClientRect: () => DOMRect.fromRect({ x: at.x, y: at.y, width: 0, height: at.h }) } : null), [at]);
+  const anchor = useMemo(() => (at ? (at.over ? overIt(at.over) : { getBoundingClientRect: () => DOMRect.fromRect({ x: at.x, y: at.y, width: 0, height: at.h }) }) : null), [at]);
   return (
     <Popover.Root open={open} onOpenChange={toggle}>
       <Popover.Trigger ref={row} className={cn(ROW, "w-full shrink-0 text-left outline-none focus-visible:text-ink-2", open && "text-ink-2")}>
         <StepLine s={s} cwd={cwd} bare={bare} />
       </Popover.Trigger>
-      <PopoverPortal>
-        <Popover.Positioner anchor={anchor} side={at && at.y + at.h / 2 > window.innerHeight / 2 ? "top" : "bottom"} align="start" sideOffset={4} collisionPadding={8} collisionAvoidance={{ side: "none", align: "shift", fallbackAxisSide: "none" }} className="z-50">
-          <Popover.Popup initialFocus={(type) => type === "keyboard"} className="g-unfold glass thick float flex max-h-[min(72dvh,calc(620px*var(--s)),var(--available-height))] w-[min(calc(620px*var(--s)),calc(100vw-16px))] flex-col overflow-hidden rounded-xl text-ink outline-none">
-            <StepCard s={s} session={session} />
-          </Popover.Popup>
-        </Popover.Positioner>
-      </PopoverPortal>
+      <PopSurface anchor={anchor} side={at?.over?.side} still sideOffset={4} style={at?.over ? { maxHeight: at.over.room } : undefined} className={cn(STEP_POP, at?.over ? "bg-(--glass-thick-solid)!" : STEP_POP_MAX)}>
+        <StepCard s={s} session={session} />
+      </PopSurface>
     </Popover.Root>
   );
 }
@@ -1177,7 +1193,7 @@ function CpArg({ from, to }: { from: CpSide; to: CpSide }) {
     return (
       <span className="flex min-w-0 shrink items-center gap-1">
         {m && <MachineFace m={m} size={px(12)} className={cn(!m.online && "opacity-50 grayscale")} />}
-        <span className="min-w-0 truncate">{x.at ? `${x.at}:${x.path}` : tilde(x.path)}</span>
+        <span className="min-w-0 truncate">{x.at ? sideText(x) : tilde(x.path)}</span>
       </span>
     );
   };
@@ -1229,7 +1245,7 @@ export function StepCard({ s, session }: { s: Step; session: string }) {
   })();
   const hasOut = s.kind === "tool" && s.result && (s.result.text.trim() !== "" || !!s.result.length);
   return (
-    <div className="grid min-h-0 gap-1 overflow-y-auto overscroll-contain px-3 py-3">
+    <div className="grid min-w-0 gap-1 px-3 py-3">
       {s.kind === "thinking" ? (
         <Clipped text={s.text ?? ""} length={s.length} at={s.at} session={session} prose asked />
       ) : (
@@ -1247,6 +1263,7 @@ export function StepCard({ s, session }: { s: Step; session: string }) {
             </Lead>
           ) : null}
           {/* Nothing came back (a cd), or not yet: no line for it, no 暂无结果 (kumo, 2026-11-25). */}
+          {!!s.result?.images?.length && <Pictures session={session} s={s} />}
           {/* The sessions it names by id, each a card going there (ir send, ir wait); not a list's
               many (ir ls): the sidebar has those. ir new's is under its line (Opened). */}
           {!newOfCall(s) && <NamedCards text={s.input ?? ""} also={s.result?.text} />}
@@ -1313,7 +1330,7 @@ const FILE = new Set(["file_path", "path", "filePath", "notebook_path"]);
 function DiffBlock({ oldText, newText }: { oldText: string; newText: string }) {
   const lines = useMemo(() => unifiedDiff(oldText, newText), [oldText, newText]);
   return (
-    <pre className="m-0 min-w-0 overflow-x-auto py-1.5 font-mono text-xs leading-4.5">
+    <pre className="no-bar m-0 min-w-0 overflow-x-auto py-1.5 font-mono text-xs leading-4.5">
       {lines.map((l, i) => (
         <div
           key={i}
@@ -1340,7 +1357,7 @@ function Pre({ text, error, cap, lang }: { text: string; error?: boolean; cap?: 
       className={cn(
         "m-0 min-w-0 py-1 pl-2.5 font-mono text-xs leading-4.5 whitespace-pre-wrap [overflow-wrap:anywhere]",
         error ? "text-err" : "text-ink-2",
-        cap && "max-h-80 overflow-auto",
+        cap && "no-bar max-h-80 overflow-auto overscroll-contain",
       )}
     >
       <Code text={text} lang={error ? undefined : lang} label />
@@ -1368,13 +1385,15 @@ function SubResult({ r, session, fold }: { r: Result; session: string; fold: boo
  *  fields: an input, shown field by field; cap: inline in the conversation, scrolled past 20 lines.
  *  asked: in a fold whose opening brings the whole (false till then): no key of its own. */
 function Clipped({ text, length, at, session, error, prose, fields, shell, cap, asked }: { text: string; length?: number; at: string; session: string; error?: boolean; prose?: boolean; fields?: boolean; shell?: boolean; cap?: boolean; asked?: boolean }) {
-  // Asked for ahead (wholeAhead: its row pointed at or pressed): had as it opens, or once it comes.
-  const [whole, setWhole] = useState<string | undefined>(() => wholes.get(wholeKey(session, at)));
+  const [whole, setWhole] = useState<string | undefined>(() => {
+    const b = heldBlock(session, at);
+    return b && wholeText(b);
+  });
   const [state, setState] = useState<"idle" | "busy" | "failed">("idle");
   const more = () => {
     setState("busy");
-    wholeOf(session, at).then(
-      (d) => (setWhole(d.text), setState("idle")),
+    wholeBlock(session, at).then(
+      (d) => (setWhole(wholeText(d)), setState("idle")),
       () => setState("failed"),
     );
   };
@@ -1393,33 +1412,6 @@ function Clipped({ text, length, at, session, error, prose, fields, shell, cap, 
       {state === "failed" && <span className="text-xs text-err">{t("err.whole")}</span>}
     </div>
   );
-}
-
-// A block's whole text, kept once read; coming: being read.
-const wholes = new Map<string, string>();
-const coming = new Map<string, Promise<{ text: string }>>();
-const wholeKey = (session: string, at: string) => `${session} ${at}`;
-function wholeOf(session: string, at: string): Promise<{ text: string }> {
-  const k = wholeKey(session, at);
-  const had = wholes.get(k);
-  if (had !== undefined) return Promise.resolve({ text: had });
-  let p = coming.get(k);
-  if (!p) {
-    p = api.block(session, at).then((d) => (wholes.set(k, d.text), d));
-    coming.set(k, p);
-    void p.catch(() => {}).finally(() => coming.delete(k));
-  }
-  return p;
-}
-/** What step s's card shows cut short (a long command, a long output), read whole ahead of the
- *  card: as its row is pointed at or pressed, so the card opens with it and is not drawn again
- *  (kumo, 2026-11-25: 一打开内容变了). Settles once they are had, or could not be. */
-export function wholeAhead(session: string, s: Step): Promise<unknown> {
-  const parts: string[] = [];
-  if (s.length && s.at) parts.push(s.at);
-  const r = s.kind === "tool" ? s.result : undefined;
-  if (r?.length && r.at) parts.push(r.at);
-  return Promise.all(parts.map((at) => wholeOf(session, at).catch(() => {})));
 }
 
 /** JSON as an object's lines; any other text as it is. */

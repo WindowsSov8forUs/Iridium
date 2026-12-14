@@ -204,7 +204,7 @@ func Match(method, path string) (Route, bool) {
 }
 
 // MatchSlots matches method and path (without /v1/) against API's routes and returns the matched
-// route and one value per segment of r.Path. Compound ID slots ({id}, {member}, {who}, {ref}) may
+// route and one value per segment of r.Path. Compound ID slots ({id}, {member}, {who}, {ref}, {m}) may
 // span two non-empty segments ("<node>/<id>"); 1-to-1 segment matches win over compound splits,
 // and more literal segments win among candidates (ambiguous ties return false).
 func MatchSlots(method, path string) (Route, []string, bool) {
@@ -267,7 +267,7 @@ func matchSlots(rs, segs []string) ([]string, bool) {
 		got = append([]string{segs[0]}, tail...)
 		hits++
 	}
-	if (tok == "{id}" || tok == "{member}" || tok == "{who}" || tok == "{ref}") && len(segs) >= 2 && segs[0] != "" && segs[1] != "" {
+	if (tok == "{id}" || tok == "{member}" || tok == "{who}" || tok == "{ref}" || tok == "{m}") && len(segs) >= 2 && segs[0] != "" && segs[1] != "" {
 		if tail, ok := matchSlots(rs[1:], segs[2:]); ok {
 			got = append([]string{segs[0] + "/" + segs[1]}, tail...)
 			hits++

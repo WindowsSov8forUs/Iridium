@@ -14,6 +14,7 @@ import (
 	"github.com/kumoSleeping/iridium/internal/config"
 	"github.com/kumoSleeping/iridium/internal/remote"
 	"github.com/kumoSleeping/iridium/internal/remote/executor"
+	"github.com/kumoSleeping/iridium/internal/satori"
 	"github.com/kumoSleeping/iridium/internal/session"
 )
 
@@ -145,10 +146,22 @@ func TestFarAgentLink(t *testing.T) {
 	for _, x := range a.s.links.Tokens() {
 		tok = x
 	}
-	if code := b.doWith(tok, "POST", "/v1/internal/links", map[string]string{"path": "host@east:" + pic}, nil, http.Header{HeaderSession: {far}}); code == 200 {
+	if code := b.doWith(tok, "POST", "/v1/internal/links", map[string]string{"path": "/@ir/host@east/" + strings.TrimPrefix(pic, "/")}, nil, http.Header{HeaderSession: {far}}); code == 200 {
 		t.Fatalf("a path at A, asked of B: %d", code)
 	}
 	if code := b.do("web", "POST", "/v1/internal/links", map[string]string{"ref": ref}, nil); code == 200 {
 		t.Fatal("a ref from the page")
+	}
+}
+
+
+func TestForwardOwnNodeRefusedAsNoSuchNode(t *testing.T) {
+	t.Parallel()
+	l := start(t)
+	guest := l.addGuest("visitor")
+	var e satori.Error
+	code := l.satAs(guest, "message.list", map[string]any{"channel_id": l.s.ownName() + "/ch-1"}, &e)
+	if code == http.StatusForbidden || !strings.Contains(e.Message, "is this one") {
+		t.Fatalf("Forward(%s/ch-1) = %d %+v, want no_such_node 'is this one'", l.s.ownName(), code, e)
 	}
 }

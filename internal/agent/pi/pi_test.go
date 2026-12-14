@@ -429,9 +429,17 @@ func TestSpawn(t *testing.T) {
 		t.Fatal(err)
 	}
 	ext := filepath.Join(state, ExtensionFile)
-	want := filepath.Join(bin, "pi") + " --mode rpc --session-id s1 --append-system-prompt " + pf + " --model opencode-go/deepseek-v4.1-flash --thinking low -e " + ext
+	fsExt := filepath.Join(state, PassthroughFile)
+	want := filepath.Join(bin, "pi") + " --mode rpc --session-id s1 --append-system-prompt " + pf + " --model opencode-go/deepseek-v4.1-flash --thinking low -e " + ext + " -e " + fsExt
 	if got := strings.Join(spec.Argv, " "); got != want {
 		t.Errorf("argv\n  %s\nwant\n  %s", got, want)
+	}
+	resumed, err := d.Spawn(agent.SpawnOptions{Session: "s1", Resume: true, Cwd: "/next", Env: env, Program: "pi", SystemPromptFile: pf})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resumed.Cwd != "/next" || !strings.Contains(strings.Join(resumed.Argv, " ")+" ", " --session s1 ") {
+		t.Fatalf("resume in %q: %v", resumed.Cwd, resumed.Argv)
 	}
 	slices.Sort(spec.Env)
 	if w := []string{"DEEPSEEK_API_KEY=d", "IRIDIUM_SESSION=s1", "PATH=" + bin}; !reflect.DeepEqual(spec.Env, w) {
@@ -441,8 +449,11 @@ func TestSpawn(t *testing.T) {
 		t.Errorf("extension %q", b)
 	}
 	spec, _ = d.Spawn(agent.SpawnOptions{Session: "s1", Env: env, Program: "pi", SystemPromptFile: pf})
-	if slices.Contains(spec.Argv, "-e") {
-		t.Errorf("auto loads the extension: %v", spec.Argv)
+	if slices.Contains(spec.Argv, ext) {
+		t.Errorf("auto loads the approval extension: %v", spec.Argv)
+	}
+	if !slices.Contains(spec.Argv, fsExt) {
+		t.Errorf("auto missing passthrough extension: %v", spec.Argv)
 	}
 	os.Remove(filepath.Join(bin, "node"))
 	if _, err := d.Spawn(agent.SpawnOptions{Session: "s1", Env: env, Program: "pi"}); err == nil {

@@ -32,7 +32,7 @@ func (s *Server) githubRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /v1/internal/github", s.listGitHub)
 	mux.HandleFunc("PUT /v1/internal/github", s.bindGitHub)
 	mux.HandleFunc("DELETE /v1/internal/github", s.unbindGitHub)
-	mux.HandleFunc("DELETE /v1/internal/github/{member}", s.unbindGitHub)
+	mux.HandleFunc("DELETE /v1/internal/github/{member...}", s.unbindGitHub)
 	mux.HandleFunc("GET /v1/internal/github/token", s.githubToken)
 	mux.HandleFunc("POST /v1/internal/github/device", s.beginGitHubDevice)
 	mux.HandleFunc("POST /v1/internal/github/device/{id}", s.pollGitHubDevice)
@@ -129,12 +129,16 @@ func (s *Server) unbindGitHub(w http.ResponseWriter, r *http.Request) {
 	}
 	member := r.PathValue("member")
 	if member == "" {
+		if strings.HasSuffix(r.URL.Path, "/") { // an empty {member...} is not the self route
+			http.NotFound(w, r)
+			return
+		}
 		if member = githubMember(c); member == "" {
 			s.error(w, errLoginNeeded)
 			return
 		}
 	}
-	if member != githubMember(c) && !s.panel(c) {
+	if member != githubMember(c) && !s.bashUser(c) {
 		forbid(w, errors.New("only one not a guest unbinds another's GitHub"))
 		return
 	}

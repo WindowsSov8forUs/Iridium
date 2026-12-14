@@ -3,9 +3,15 @@
 // list, this computer's terms for this one, the app's own), and asks things of it; what would give
 // this Iridium more of the computer the app asks the person in a dialog of its own, never here.
 import { useSyncExternalStore } from "react";
+import { aheadDone } from "./chats";
+import { seek } from "./chat/channel/seek";
 import { funOn, setFun } from "./fun";
 import { langNow, setLang, t } from "./i18n";
+import { openChat, openSettings, type SettingsTab } from "./route";
 import { toast, toasts } from "./toast";
+
+export type AppShortcuts = { global?: string; previous: string; next: string; digits: string };
+export type AppServerLink = { up: boolean; rtt?: number; since: string };
 
 /** An Iridium in the app's list, with this computer as joined to it. */
 export type AppServer = {
@@ -13,17 +19,30 @@ export type AppServer = {
   host: string;
   current: boolean;
   local?: boolean; // this computer's own Iridium: never joined, its state in status
+  loggedIn?: boolean;
+  title?: string; // its name in the app
+  name?: string; // signed-in account name there
+  avatar?: string; // signed-in account avatar data URL
+  face?: string; // the Iridium's own avatar data URL
   joined: boolean;
   wants?: boolean; // its join is on with nothing to come in by: its page gets it a join code
   status: string; // the join's state, short
+  said?: string;
   shell: boolean;
   roots: string[]; // none: all
-  agents: { name: string; on: boolean }[];
+  agents?: { name: string; on: boolean }[];
+  computer?: string; // this computer's name there
+  nameNote?: string; // rename refusal reason
+  alwaysAllow?: boolean;
+  approvalReminder?: string; // popup | badge | silent
+  mentionReminder?: string; // notification | badge | silent
+  link?: AppServerLink;
 };
 export type AppState = {
   app: "ir-app";
   version: string;
   name: string; // this computer's
+  hostName?: string; // this computer's host name
   servers: AppServer[];
   update: string; // a new version downloaded, waiting for a restart; "": none
   updatePct?: number; // the app's update downloading: how far
@@ -31,7 +50,11 @@ export type AppState = {
   updating?: boolean; // its restart pressed: being put in place (updatePct while fetched again)
   hasLocal?: boolean; // this computer's own Iridium is in the list
   server?: boolean; // this computer's own Iridium is on (ir server on|off)
-  public?: boolean; // it is on the internet (公网访问)
+  hideLocal?: boolean; // this computer hidden in the rail
+  hideDock?: boolean; // macOS: hide Dock icon when all windows closed
+  dnd?: boolean; // global do-not-disturb
+  zoom?: number; // the pages' zoom factor
+  shortcuts?: AppShortcuts;
   title?: string; // this Iridium's name in the app (its windows' titles); "": Iridium
   os?: string; // the app's system: darwin, windows, linux
   rail?: boolean; // the app's own key is its window's rail (internal/desktop/rail.go): none here
@@ -98,6 +121,30 @@ function showDownload(d: Download) {
   else toast(title, { description, timeout, ...data });
 }
 
+type OpenSettingsIntent = { tab?: string; server?: string };
+let pendingSettingsTarget: OpenSettingsIntent | null = null;
+const settingsOpenSubs = new Set<(intent: OpenSettingsIntent) => void>();
+const shortcutErrSubs = new Set<() => void>();
+
+/** Subscribe to desktop requests to open the web Settings surface at a tab/server. */
+export function onAppSettingsOpen(fn: (intent: OpenSettingsIntent) => void): () => void {
+  settingsOpenSubs.add(fn);
+  return () => void settingsOpenSubs.delete(fn);
+}
+
+/** Consume any pending desktop Settings target delivered before SettingsWindow mounted. */
+export function takeAppSettingsTarget(): OpenSettingsIntent | null {
+  const got = pendingSettingsTarget;
+  pendingSettingsTarget = null;
+  return got;
+}
+
+/** Subscribe to shortcut registration errors from desktop preferences.go. */
+export function onShortcutError(fn: () => void): () => void {
+  shortcutErrSubs.add(fn);
+  return () => void shortcutErrSubs.delete(fn);
+}
+
 window.addEventListener("ir-app", (e) => {
   const d = (e as CustomEvent).detail as Partial<AppState> & {
     max?: boolean;
@@ -106,8 +153,36 @@ window.addEventListener("ir-app", (e) => {
     fun?: boolean;
     lang?: string;
     look?: Look;
+    goto?: string;
+    seq?: number;
+    openSettings?: OpenSettingsIntent;
+    shortcutError?: boolean;
+    shortcuts?: AppShortcuts;
   };
   if (d.download) return showDownload(d.download);
+  // Desktop requested opening the web Settings page (e.g. rail App Settings button, Cmd+,, tray,
+  // server menu "授权操作", or standalone Hub's requests row).
+  if (d.openSettings && typeof d.openSettings === "object") {
+    const intent: OpenSettingsIntent = {
+      tab: typeof d.openSettings.tab === "string" ? d.openSettings.tab : "app",
+      server: typeof d.openSettings.server === "string" ? d.openSettings.server : undefined,
+    };
+    pendingSettingsTarget = intent;
+    openSettings((intent.tab as SettingsTab) || "app");
+    for (const fn of settingsOpenSubs) fn(intent);
+    return;
+  }
+  if (d.shortcutError) {
+    for (const fn of shortcutErrSubs) fn();
+    return;
+  }
+  if (!d.app && d.shortcuts) {
+    if (state) {
+      state = { ...state, shortcuts: d.shortcuts };
+      for (const f of told) f();
+    }
+    return;
+  }
   // The app's look as it is now (gui.go "look"), asked as this page comes back from hidden: what
   // was told while it was hidden it did not take (otae-c #156, #450).
   if (!d.app && d.look) return takeLook(d.look);
@@ -116,8 +191,7 @@ window.addEventListener("ir-app", (e) => {
     for (const f of themed) f(d.theme);
     return;
   }
-  // 风味装饰 and the language, the app's (gui.go setLook): chosen in its settings or on another
-  // Iridium's page, this one the same.
+  // 风味装饰 and the language, the app's (gui.go setLook): chosen on another Iridium's page, this one the same.
   if (!d.app && typeof d.fun === "boolean") return setFun(d.fun);
   if (!d.app && (d.lang === "zh" || d.lang === "en")) return takeLang(d.lang);
   if (!d.app && d.lang === "") return;
@@ -126,13 +200,19 @@ window.addEventListener("ir-app", (e) => {
     window.dispatchEvent(new CustomEvent("ir-side-width", { detail: (d as { sidebarW: number }).sidebarW }));
     return;
   }
-  // The other Iridiums' 收件箱 and 收藏, a row of theirs opened here: side.ts's, not the app's state.
-  if ("goto" in d) return switching();
+  // A channel opened here from the standalone Hub window, a mention notification, or an approval card.
+  if (typeof d.goto === "string" && d.goto) {
+    switching();
+    if (typeof d.seq === "number" && d.seq > 0) seek(d.goto, d.seq);
+    settleAfter(aheadDone(d.goto));
+    openChat(d.goto);
+    return;
+  }
   // Coming in under the page shown (internal/desktop/mainwin.go bringIn): drawn as it is to be
   // shown, it says so, and is shown then.
   if ((d as { settle?: boolean }).settle) {
     switching();
-    // What it is to show ready first (a chat read ahead, side.ts), 300 ms at most; then drawn: two
+    // What it is to show ready first (a chat read ahead), 300 ms at most; then drawn: two
     // frames, or 60 ms where frames are held back (a web view under another).
     const wait = Promise.race([settling, new Promise((r) => setTimeout(r, 300))]);
     settling = Promise.resolve();
@@ -144,8 +224,6 @@ window.addEventListener("ir-app", (e) => {
     });
     return;
   }
-  // side.ts's (the sides, a chat to fetch ahead or let go): not the app's state.
-  if ("side" in d || "ahead" in d || "behind" in d || "inbox" in d) return;
   // The window maximised or not (chrome.go followMax): its key's look alone.
   if (typeof d.max === "boolean") {
     max = d.max;

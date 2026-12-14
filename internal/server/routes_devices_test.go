@@ -83,10 +83,10 @@ func TestDevicesAndBind(t *testing.T) {
 	l.want(200, "socket", "PUT", "/v1/internal/public", api.SetPublic{Origin: "https://ir.example.com"}, nil)
 
 	var inv api.Invite
-	l.want(200, "socket", "POST", "/v1/internal/invites", api.NewInvite{Name: "pad", Guest: true}, &inv)
+	l.want(200, "socket", "POST", "/v1/internal/invites", api.NewInvite{Name: "pad"}, &inv)
 	pad := enter(l, inv.URL)
 	var me api.Me
-	if pad.do("GET", "/v1/internal/me", nil, &me); me.Name != "pad" || !me.Guest {
+	if pad.do("GET", "/v1/internal/me", nil, &me); me.Name != "pad" || me.Bash {
 		t.Fatalf("pad: %+v", me)
 	}
 	var setup api.AuthenticatorSetup
@@ -97,7 +97,7 @@ func TestDevicesAndBind(t *testing.T) {
 		t.Fatalf("bind a passkey, allowed: %d", code)
 	}
 	// Another's: not even a non-guest's for it.
-	l.want(200, "socket", "POST", "/v1/internal/invites", api.NewInvite{Name: "kumo"}, &inv)
+	l.want(200, "socket", "POST", "/v1/internal/invites", api.NewInvite{Name: "kumo", Bash: true}, &inv)
 	kumo := enter(l, inv.URL)
 	for _, p := range []string{"/authenticator", "/passkeys/options"} {
 		if code := kumo.do("POST", "/v1/internal/apps/"+l.s.self+"/logins/pad"+p, nil, nil); code != 403 {

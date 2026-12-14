@@ -135,7 +135,7 @@ describe("a shell call's sort", () => {
     expect(api("PUT internal/secrets/tok note=x --wait")).toBe("ir-secret");
     expect(api("GET internal/usage days==7")).toBe("ir-usage");
     expect(api("internal/apps")).toBe("ir-machines");
-    expect(api("PUT internal/apps/home/logins/x/guest guest:=true")).toBe("ir-access");
+    expect(api("PUT internal/machines/host/access/home/x bash:=true")).toBe("ir-access");
     expect(api("POST internal/button id=c1 option=yes")).toBe("ir-answer");
     expect(api("message.delete channel_id=a message_id=b")).toBe("delete");
     const shown = folded([
@@ -169,13 +169,13 @@ describe("an ir call's words (在哪干活)", () => {
   const bash = (command: string, result?: { text: string; error?: boolean }) => ({ name: "Bash", input: JSON.stringify({ command }), ...(result ? { result } : {}) });
   test("ir cp: from, to; each side a place as written, one not whole its words alone", () => {
     setOwnNode("Kumo-2");
-    expect(cpOfCall(bash("ir cp host@Kumo-2:a.txt kumo-mac@Kumo-2:~/"))).toEqual({ from: { at: "host@Kumo-2", path: "a.txt" }, to: { at: "kumo-mac@Kumo-2", computer: "kumo-mac", path: "~/" } });
-    expect(cpOfCall(bash("ir cp 'otae-2@Kumo-2:C:\\Code\\x.log' host@otae:/tmp/x.log"))).toEqual({ from: { at: "otae-2@Kumo-2", computer: "otae-2", path: "C:\\Code\\x.log" }, to: { at: "host@otae", node: "otae", path: "/tmp/x.log" } });
+    expect(cpOfCall(bash("ir cp /@ir/host@Kumo-2/./a.txt /@ir/kumo-mac@Kumo-2/~/"))).toEqual({ from: { at: "host@Kumo-2", path: "./a.txt" }, to: { at: "kumo-mac@Kumo-2", computer: "kumo-mac", path: "~/" } });
+    expect(cpOfCall(bash("ir cp '/@ir/otae-2@Kumo-2/C/Code/x.log' /@ir/host@otae/tmp/x.log"))).toEqual({ from: { at: "otae-2@Kumo-2", computer: "otae-2", path: "/C/Code/x.log" }, to: { at: "host@otae", node: "otae", path: "/tmp/x.log" } });
     expect(cpOfCall(bash("ir cp ./a:b ~/c"))).toEqual({ from: { path: "./a:b" }, to: { path: "~/c" } });
-    expect(cpOfCall(bash("ir cp 小机@Kumo-2:~/a.txt 'C:\\x'"))).toEqual({ from: { at: "小机@Kumo-2", computer: "小机", path: "~/a.txt" }, to: { path: "C:\\x" } });
+    expect(cpOfCall(bash("ir cp /@ir/小机@Kumo-2/~/a.txt 'C:\\x'"))).toEqual({ from: { at: "小机@Kumo-2", computer: "小机", path: "~/a.txt" }, to: { path: "C:\\x" } });
     expect(cpOfCall(bash("ir cp a"))).toBeUndefined();
     expect(cpOfCall(bash("ir files ab"))).toBeUndefined();
-    expect(argOf(bash("ir cp host@Kumo-2:a.txt kumo-mac@Kumo-2:~/"))).toEqual({ arg: "host@Kumo-2:a.txt → kumo-mac@Kumo-2:~/", code: true });
+    expect(argOf(bash("ir cp /@ir/host@Kumo-2/./a.txt /@ir/kumo-mac@Kumo-2/~/"))).toEqual({ arg: "/@ir/host@Kumo-2/./a.txt → /@ir/kumo-mac@Kumo-2/~/", code: true });
   });
   test("ir new: the session it printed first, its agent past the options; none before it is done or as it failed", () => {
     expect(newOfCall(bash("ir new --model x claude --machine m ~/x 'go 1a2b3c4d'", { text: "9f8e7d6c\nanswer" }))).toEqual({ id: "9f8e7d6c", agent: "claude" });

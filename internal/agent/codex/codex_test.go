@@ -226,6 +226,12 @@ func (h *harness) act(probe map[string]any) {
 		if p["cwd"] != "/w" || p["sandbox"] != "danger-full-access" || p["developerInstructions"] != prompt || !reflect.DeepEqual(p["approvalPolicy"], policyJSON(h.d.mode)) {
 			h.t.Errorf("%s: %v", method, p)
 		}
+		config, _ := p["config"].(map[string]any)
+		servers, _ := config["mcp_servers"].(map[string]any)
+		files, _ := servers["ir"].(map[string]any)
+		if files["command"] != "ir" || !reflect.DeepEqual(files["args"], []any{"_file", "mcp"}) {
+			h.t.Errorf("%s: missing remote file tools", method)
+		}
 		if method == "thread/resume" && (p["threadId"] != pp["threadId"] || p["excludeTurns"] != true) {
 			h.t.Errorf("resume: %v", p)
 		}
@@ -387,6 +393,28 @@ func TestTurn(t *testing.T) {
 	c, err := h.d.Context(context.Background())
 	if err != nil || c.Used != 15036 || c.Max == 0 || len(c.Categories) != 0 {
 		t.Errorf("context %+v %v", c, err)
+	}
+}
+
+// A resumed thread may omit its model. The recorded default takes ultra, Luna does not.
+func TestSetEffortByModel(t *testing.T) {
+	h := &harness{t: t, frames: map[string][]map[string]any{}}
+	h.d = New(Options{Logf: t.Logf, Emit: h.record})
+	h.d.Attach(h.write, 1)
+	h.d.Feed([]byte(`{"id":"ir-x","result":{"thread":{"id":"T"}}}`), true)
+
+	ctx := t.Context()
+	if err := h.d.SetEffort(ctx, "persistent"); err == nil || !strings.Contains(err.Error(), "persistent") {
+		t.Errorf("default model: expected rejection of persistent, got %v", err)
+	}
+	if err := h.d.SetEffort(ctx, "ultra"); err != nil {
+		t.Fatalf("default model: %v", err)
+	}
+	if err := h.d.SetModel(ctx, "gpt-6-luna"); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.d.SetEffort(ctx, "ultra"); err == nil || !strings.Contains(err.Error(), "ultra") {
+		t.Errorf("Luna: expected rejection of ultra, got %v", err)
 	}
 }
 

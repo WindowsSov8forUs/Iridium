@@ -12,7 +12,7 @@ import type { MenuItem } from "./sidebar";
 import { errText, toast } from "./toast";
 
 export const managedQ = (me: Me) => ({
-  queryKey: ["managedAgents", me.id, !!me.guest] as const,
+  queryKey: ["managedAgents", me.id, !!me.bash] as const,
   queryFn: api.managedAgents,
   staleTime: 5_000,
 });
@@ -27,7 +27,7 @@ function show(me?: Me) {
   subs.forEach((f) => f());
 }
 
-function agentsAhead() {
+export function agentsAhead() {
   const me = queryClient.getQueryData<Me>(["me"]);
   if (!me?.id || document.hidden) return;
   void load().catch(() => {});
@@ -53,9 +53,9 @@ export function agentsItem(): MenuItem {
 
 export function AgentsMount() {
   const me = useMe().data;
-  useAhead(me?.id ? agentsAhead : undefined, [me?.id, me?.guest]);
+  useAhead(me?.id ? agentsAhead : undefined, [me?.id, me?.bash]);
   const opened = useSyncExternalStore(subscribe, () => owner);
-  const open = !!opened && opened.id === me?.id && !!opened.guest === !!me?.guest;
+  const open = !!opened && opened.id === me?.id && !!opened.bash === !!me?.bash;
   return (
     <Dialog.Root open={open} onOpenChange={(v) => !v && show()}>
       <FileWindow size="l" className="@container">

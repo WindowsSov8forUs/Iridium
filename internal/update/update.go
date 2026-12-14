@@ -72,6 +72,7 @@ type Manifest struct {
 	Notes     string           `json:"notes,omitempty"`
 	URL       string           `json:"url,omitempty"`
 	SHA256    string           `json:"sha256,omitempty"`
+	AppSizes  map[string]int64 `json:"appSizes,omitempty"`
 	Size      int64            `json:"size,omitempty"`
 	Platforms map[string]Asset `json:"platforms,omitempty"`
 	// Schema is the database schema version the release migrates to (store.Schema), 0 unknown:
@@ -274,6 +275,9 @@ func (u *Updater) check(ctx context.Context, pre bool) (api.UpdateState, error) 
 	u.mu.Unlock()
 	st := u.set(func(s *api.UpdateState) {
 		s.Latest, s.Notes, s.Size, s.Available = m.Version, m.Notes, size, u.offers(m.Version, pre)
+		if len(m.AppSizes) > 0 {
+			s.AppSizes = m.AppSizes
+		}
 		s.CheckedAt, s.Error = time.Now().UnixMilli(), ""
 		if s.Phase == "checking" {
 			s.Phase = "idle"
@@ -423,6 +427,12 @@ func (u *Updater) fromRelease(ctx context.Context, repo string, r release) (Mani
 	}
 	var listed map[string]string
 	for _, a := range r.Assets {
+		if strings.HasPrefix(a.Name, "iridium-app-") && a.Size > 0 {
+			if m.AppSizes == nil {
+				m.AppSizes = map[string]int64{}
+			}
+			m.AppSizes[a.Name] = a.Size
+		}
 		plat, ok := assetPlatform(a.Name)
 		if !ok {
 			continue

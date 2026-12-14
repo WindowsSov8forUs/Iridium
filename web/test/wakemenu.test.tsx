@@ -93,7 +93,7 @@ beforeEach(() => {
   fetched = globalThis.fetch;
   globalThis.fetch = (async () => new Response("{}", { status: 404 })) as typeof fetch;
   client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
-  client.setQueryData(["me"], { id: "home/me1", name: "kumo", app: "home", node: "home", login: "me1", local: true, public: false, usedToday: 0 });
+  client.setQueryData(["me"], { id: "home/me1", name: "kumo", app: "home", node: "home", login: "me1", local: true, public: false, admin: true, bash: true, usedToday: 0 });
   client.setQueryData(["apps"], { apps: [{ id: "otae", name: "otae", type: "iridium", online: true, usedToday: 0 }], logins: [] as Login[], invites: [] });
   client.setQueryData(["members", FAR], far);
   client.setQueryData(["members", LOCAL], local);
@@ -186,15 +186,11 @@ describe("唤醒 of a channel of another Iridium (kumo #5108)", () => {
     // Each by its name (its face may be a letter).
     const label = (x: Element) => x.querySelector(":scope > span.truncate")?.textContent ?? "";
     const seen = () => [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].filter((x) => !x.closest("[inert]")).map(label);
-    const top = [t("on.at"), EVERYONE(), "kumo", "otae", "WindowsSov8", "@Mio", "@Rin", "@Sora", "kumo", "QQ", "Koishi", "Webhook"];
+    const top = [t("on.at"), EVERYONE(), "otae/kumo", "otae/otae", "otae/WindowsSov8", "@otae/Mio", "@otae/Rin", "@Sora", "kumo", "QQ", "Koishi", "Webhook"];
     expect(seen()).toEqual(top);
-    // The two named kumo: the person, then the Link (its row presses all of it).
-    const kumos = [...document.querySelectorAll<HTMLElement>("[data-wake]")].filter((x) => label(x) === "kumo").map((x) => x.dataset.wake);
-    expect(kumos).toEqual(["otae/u1", "home/*"]);
-    // Told apart by their faces: the person's with otae's badge on it (a person of otae's), the
-    // Link's a node's own face, no badge.
-    const badge = (entry: string) => !!document.querySelector(`[data-wake="${entry}"] [data-node="otae"]`);
-    expect([badge("otae/u1"), badge("home/*")]).toEqual([true, false]);
+    // Told apart by text prefix: the person of otae is "otae/kumo", the Link is "kumo", with no corner node badges on member faces.
+    expect(document.querySelector(`[data-wake="otae/u1"] [data-node]`)).toBeNull();
+    expect(document.querySelector(`[data-wake="home/*"] [data-node]`)).toBeNull();
     // QQ: one row, ticked as one of its logins is, its logins under it once pressed.
     const fold = document.querySelector<HTMLElement>('[data-fold="qq"]')!;
     const head = fold.querySelector<HTMLElement>("[aria-expanded]")!;

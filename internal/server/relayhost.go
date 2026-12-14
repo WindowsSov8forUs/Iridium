@@ -28,6 +28,9 @@ func (h relayHost) UnnoteInput(input string)             { h.s.unnoteInput(input
 func (h relayHost) Spawned(id string) *api.Spawned       { return h.s.spawnedOf(id) }
 func (h relayHost) TellIn(id, ch string) bool            { return h.s.tellIn(id, ch) }
 func (h relayHost) ReadsChanged(ch string)               { h.s.readsChanged(ch) }
+func (h relayHost) ApplyTurnStatus(ch, session, need, to string) {
+	h.s.applyTurnStatus(ch, session, need, to)
+}
 
 // HasIR: session id's agent has an ir that reaches this Iridium: one hosted here, or one another
 // Iridium runs that sends its ir on here in the turns this one calls (sessions.TakesIr).
@@ -45,7 +48,7 @@ func (h relayHost) IrNode(ir string) string { return h.s.callerApp(ir) }
 
 // Drives: the link of the Iridium session id is run here for (session.DrivenKey), as a call's Ir.
 func (h relayHost) Drives(id string) string {
-	if whose := h.s.drivenFor(id); whose != "" {
+	if whose := h.s.remoteHolder(id); whose != "" {
 		if l, ok := h.s.linkOfWhose(whose); ok {
 			return l.ID
 		}
@@ -62,6 +65,9 @@ func (h relayHost) NoteInput(id, input string, o gate.Identity)          { h.s.n
 func (h relayHost) CallBy(c session.Call, o *gate.Identity) session.Call { return h.s.callBy(c, o) }
 
 func (h relayHost) SaidOrigin(id string) (gate.Identity, bool) { return h.s.saidOrigin(id) }
+func (h relayHost) OriginOfInput(id, input string) (gate.Identity, bool) {
+	return h.s.inputOrigin(id, input)
+}
 
 func (h relayHost) JoinedOrigin(id string, o gate.Identity) gate.Identity {
 	return h.s.joinedOrigin(id, o)

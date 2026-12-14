@@ -271,7 +271,7 @@ func (f *fake) SeesListed(c Caller, ss api.Session) bool {
 
 func (f *fake) Guest(c Caller) bool { return c.Login == "u2" } // Bob, a guest
 
-func (f *fake) Messages(id string, before, after int64) (api.MessagePage, error) {
+func (f *fake) Messages(id string, before, after int64, view api.RecordView) (api.MessagePage, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	bs := f.blocks[id]
@@ -295,14 +295,19 @@ func (f *fake) Messages(id string, before, after int64) (api.MessagePage, error)
 
 func (f *fake) Full(id, at string) (string, error) { return "", errGone }
 
-func (f *fake) Watch(ctx context.Context, _ *http.Request, _ Caller, keys []string, emit func(string, []byte) error) error {
-	for _, k := range keys {
-		if err := emit("state", []byte(`{"key":"`+k+`","value":1}`)); err != nil {
-			return err
+func (f *fake) Watch(ctx context.Context, _ *http.Request, _ Caller, changes <-chan Watch, emit func(string, []byte) error) error {
+	for {
+		select {
+		case <-ctx.Done():
+			return nil
+		case w := <-changes:
+			for _, k := range w.Keys {
+				if err := emit("state", []byte(`{"key":"`+k+`","value":1}`)); err != nil {
+					return err
+				}
+			}
 		}
 	}
-	<-ctx.Done()
-	return nil
 }
 
 func (f *fake) Post(_ context.Context, c Caller, id, text string, refs []string, _ SendOpts) (SendResult, error) {
@@ -1052,10 +1057,15 @@ func (k *memKeeper) Keep(_, _ string, b []byte) error {
 	return nil
 }
 
-func (k *memKeeper) Kept(time.Time) ([][]byte, error) {
+func (k *memKeeper) Kept(_ time.Time, visit func([]byte) bool) error {
 	k.mu.Lock()
 	defer k.mu.Unlock()
-	return slices.Clone(k.kept), nil
+	for _, b := range slices.Backward(k.kept) {
+		if !visit(b) {
+			break
+		}
+	}
+	return nil
 }
 
 func (k *memKeeper) Drop(time.Time) error { return nil }
@@ -1185,6 +1195,31 @@ func TestFoldersPlacesAndQueue(t *testing.T) {
 	}
 	if m, _ := r.s.log.Get("c", 1); m.Text != "sooner & better" {
 		t.Errorf("the channel's message: %q", m.Text)
+	}
+}
+
+// A brief page is still subject to the record's visibility and masking.
+// Older record owners can send ordinary blocks even for a brief request.
+func TestBlockListBrief(t *testing.T) {
+	r := newRig(t)
+	r.f.addSession("s1", 0)
+	r.f.addBlock("s1", api.Block{Kind: api.BlockKindThinking, Text: "**Check** SECRET\n" + strings.Repeat("x", 200)})
+	r.f.addBlock("s1", api.Block{Kind: api.BlockKindTool, ID: "c", Name: "Bash", Input: `{"command":"echo SECRET"}`, Result: &api.Result{At: "20.0", Error: true, Text: "private output"}})
+	req := map[string]any{"channel_id": "s1", "_data": map[string]bool{"brief": true}}
+	var p BidiList[Message]
+	if code, _ := r.as("u1", "internal/block.list", req, &p); code != 200 || len(p.Data) != 0 || p.XData == nil || !p.XData.Brief || len(p.XData.Blocks) != 2 {
+		t.Fatalf("brief response: %d %+v", code, p)
+	}
+	x := p.XData.Blocks[1]
+	th := p.XData.Blocks[0].Text
+	if !strings.HasPrefix(th, "**Check** ****** ") || !strings.HasSuffix(th, "…") || len([]rune(th)) > 160 || !strings.Contains(x.Input, "echo ******") || x.Result == nil || !x.Result.Error || x.Result.Text != "" {
+		t.Fatalf("brief bodies: %+v", p.XData.Blocks)
+	}
+	r.f.mu.Lock()
+	r.f.hidden["s1"] = true
+	r.f.mu.Unlock()
+	if code, _ := r.as("u1", "internal/block.list", req, nil); code != 422 {
+		t.Fatalf("hidden record: %d", code)
 	}
 }
 

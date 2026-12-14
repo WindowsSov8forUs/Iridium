@@ -65,6 +65,22 @@ type Model struct {
 	// Default: the one the agent runs when no model is set (Claude's "default" entry is no row
 	// of its own: NamedModels marks the model it resolves to).
 	Default bool `json:"default,omitempty"`
+	// Avatar: model-level face URL (m:<agent>:<model>) when one has been saved for this model.
+	Avatar string `json:"avatar,omitempty"`
+}
+
+// KindUse is a person's last-used non-role launch configuration for an agent (local or at a
+// linked node) and model, used to restore exact model, thinking effort, preset, start key and
+// avatar in the empty channel's hand (kumo, 2026-12-13).
+type KindUse struct {
+	Node   string `json:"node,omitempty"`
+	Agent  Agent  `json:"agent"`
+	Model  string `json:"model,omitempty"`
+	Effort string `json:"effort,omitempty"`
+	Preset string `json:"preset,omitempty"`
+	Attach string `json:"attach,omitempty"`
+	Avatar string `json:"avatar,omitempty"`
+	Used   int64  `json:"used"`
 }
 
 // Attached is a piece of a session's page that something attached (docs/next/plugin.md): Satori

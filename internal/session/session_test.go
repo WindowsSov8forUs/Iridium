@@ -210,6 +210,49 @@ func TestStopAndResume(t *testing.T) {
 	}
 }
 
+// A process picked up after a directory change must start in the new
+// directory and resume the original conversation after a daemon restart.
+func TestResumeInNewDirectory(t *testing.T) {
+	t.Parallel()
+	r := newRig(t, nil)
+	ctx := t.Context()
+	id, err := r.m.Create(ctx, api.NewSession{Cwd: r.cwd, Text: "before"}, "web")
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.waitState(id, "reply", func(st *api.SessionState) bool {
+		return st.Status == api.StatusIdle && st.Last != nil && st.Last.Text == "ok: before"
+	})
+	next := t.TempDir()
+	if err := r.m.SetCwd(ctx, id, next); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.m.Stop(ctx, id); err != nil {
+		t.Fatal(err)
+	}
+	r.waitState(id, "exit", func(st *api.SessionState) bool { return !st.Live })
+	r.m.Close()
+	r.start(r.options())
+	h, err := r.m.get(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := h.start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(filepath.Join(r.cfg.StatePath(), "hold", id, hold.FileSpec))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var spec hold.Spec
+	if err := json.Unmarshal(raw, &spec); err != nil {
+		t.Fatal(err)
+	}
+	if spec.Cwd != next || !slices.Contains(spec.Argv, "--resume="+id) {
+		t.Fatalf("resume in %q: %v", spec.Cwd, spec.Argv)
+	}
+}
+
 // pendingStops accepts stops but keeps the processes live until test cleanup.
 type pendingStops struct {
 	platform.Launcher

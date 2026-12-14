@@ -27,6 +27,7 @@ type Far interface {
 	FolderRead(ctx context.Context, path string, offset, length int64) ([]byte, error)
 	FolderWrite(ctx context.Context, path string, r io.Reader, size int64) error
 	FolderMkdir(ctx context.Context, path string) error
+	FolderCommit(ctx context.Context, path, base string, data []byte) error
 }
 
 // farPiece is the most one FolderRead is asked for (sessions.MaxFolderRead).
@@ -240,4 +241,14 @@ func (f *farFile) Pieces() int                { return farPiece }
 // drive: p begins with a Windows drive (C:, C:\x, C:/x).
 func drive(p string) bool {
 	return len(p) >= 2 && p[1] == ':' && (p[0]|0x20 >= 'a' && p[0]|0x20 <= 'z') && (len(p) == 2 || p[2] == '/' || p[2] == '\\')
+}
+
+func (n *node) Commit(ctx context.Context, path, base string, data []byte) error {
+	if n.browser {
+		return errReadOnly
+	}
+	if err := n.in(path); err != nil {
+		return err
+	}
+	return farErr(n.f.FolderCommit(ctx, path, base, data))
 }

@@ -157,3 +157,29 @@ func TestUpgradeActiveNames(t *testing.T) {
 		}
 	}
 }
+
+func TestInjectionsNoCap(t *testing.T) {
+	s, _ := open(t)
+	if err := s.AddInjection(Injection{Session: "s1", At: 1, Record: `{"kind":"system","text":"sys"}`}); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 250; i++ {
+		if err := s.AddInjection(Injection{Session: "s1", Channel: "c1", Input: "in", Seq: int64(i + 1), At: int64(i + 2), Record: `{"kind":"channel","text":"msg"}`}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rows, err := s.Injections("s1", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != 251 {
+		t.Fatalf("got %d injections, want 251 (no 200 cap)", len(rows))
+	}
+	if rows[len(rows)-1].Record != `{"kind":"system","text":"sys"}` {
+		t.Fatalf("oldest injection lost system prompt: %+v", rows[len(rows)-1])
+	}
+	top5, err := s.Injections("s1", 5)
+	if err != nil || len(top5) != 5 {
+		t.Fatalf("limit 5: %d %v", len(top5), err)
+	}
+}

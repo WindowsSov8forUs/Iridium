@@ -119,14 +119,40 @@ func (s *Store) ShowAll(keys []ShowKey) (bool, error) {
 	return changed && err == nil, err
 }
 
+// HideItem identifies a visibility marker to hide in a batch.
+type HideItem struct {
+	Agent      string
+	Session    string
+	Size       int64
+	QuietUntil int64
+}
+
+// HideAll takes off all markers in items in a single transaction.
+func (s *Store) HideAll(items []HideItem) error {
+	if len(items) == 0 {
+		return nil
+	}
+	at := now()
+	return s.Tx(func(tx *sql.Tx) error {
+		stmt, err := tx.Prepare(`INSERT INTO shown (agent, session, shown, size, quiet_until, at) VALUES (?, ?, 0, ?, ?, ?)
+			ON CONFLICT (agent, session) DO UPDATE SET shown = 0, size = excluded.size, quiet_until = excluded.quiet_until, at = excluded.at`)
+		if err != nil {
+			return err
+		}
+		defer stmt.Close()
+		for _, it := range items {
+			if _, err := stmt.Exec(it.Agent, it.Session, it.Size, it.QuietUntil, at); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
 // Hide takes the marker of agent's session off, noting the transcript's size; growth past it
 // before quietUntil (ms, 0 for none) does not show it again.
 func (s *Store) Hide(agent, session string, size, quietUntil int64) error {
-	return s.Tx(func(tx *sql.Tx) error {
-		_, err := tx.Exec(`INSERT INTO shown (agent, session, shown, size, quiet_until, at) VALUES (?, ?, 0, ?, ?, ?)
-			ON CONFLICT (agent, session) DO UPDATE SET shown = 0, size = excluded.size, quiet_until = excluded.quiet_until, at = excluded.at`, agent, session, size, quietUntil, now())
-		return err
-	})
+	return s.HideAll([]HideItem{{Agent: agent, Session: session, Size: size, QuietUntil: quietUntil}})
 }
 
 // WatchingSince is when Iridium first watched the agents' transcripts (ms): set now, the first
