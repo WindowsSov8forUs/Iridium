@@ -121,7 +121,7 @@ func (r *Relay) sweepHeld(id string) {
 // routeOf is the channel what session id's agent writes in turn is written in:
 // that of the call the turn answers (route.Router.Of), where its agent is in it still; "" none.
 func (r *Relay) routeOf(id, turn string) string {
-	c, ok := r.route.Of(id, turn, func() []string { return r.tasksOf(id) })
+	c, ok := r.route.Of(id, turn)
 	// Another Iridium's call (c.Ir): that Iridium writes its words, in its channel.
 	if !ok || c.Ir != "" || !r.log.In(c.Channel, id) {
 		return ""
@@ -532,11 +532,14 @@ func (r *Relay) ObserveState(st api.SessionState) {
 	}
 	id := st.ID
 	_, settle := r.startup.LoadAndDelete(id)
+	running := taskIDs(st.Tasks)
+	if settle {
+		r.route.SeedTasks(id, running)
+	}
 	// At work still, or waiting on an ask it raised: its turn goes on, its end closes the call.
 	if len(st.Asks) != 0 || busy(st.Status) {
 		return
 	}
-	running := taskIDs(st.Tasks)
 	var held route.Call
 	if st.Status == api.StatusIdle {
 		held, _ = r.route.HoldOld(id, running)

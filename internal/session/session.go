@@ -1115,7 +1115,7 @@ func (m *Manager) readEnded() {
 		}
 		h.readEndedBefore()
 		h.caught.Store(true)
-		m.notify(Notice{Session: h.id, Kind: NoticeCaught})
+		h.notifyCaught()
 	}
 	m.publishList()
 }

@@ -102,13 +102,13 @@ func TestOf(t *testing.T) {
 	r.Home = func(s string) string { return "home" }
 	add(t, r, Call{Channel: "a", Seq: 1, Input: "i1"})
 	begin(r, "T1", "i1")
-	if c, ok := r.Of("s", "T1", nil); !ok || c.Channel != "a" || c.Turn != "T1" {
+	if c, ok := r.Of("s", "T1"); !ok || c.Channel != "a" || c.Turn != "T1" {
 		t.Fatalf("T1: %+v %v", c, ok)
 	}
 	// Taken before its call was made (the input given as SendAs returned).
 	begin(r, "T2", "i2")
 	add(t, r, Call{Channel: "b", Seq: 2, Input: "i2"})
-	if c, ok := r.Of("s", "T2", nil); !ok || c.Channel != "b" {
+	if c, ok := r.Of("s", "T2"); !ok || c.Channel != "b" {
 		t.Fatalf("T2: %+v %v", c, ok)
 	}
 	if c, ok := r.WorkChannel("s"); !ok || c.Channel != "b" {
@@ -116,21 +116,21 @@ func TestOf(t *testing.T) {
 	}
 	// Closed: its words told late still go there.
 	r.Ended("s", "T1", nil, false)
-	if c, ok := r.Of("s", "T1", nil); !ok || c.Channel != "a" || c.Open {
+	if c, ok := r.Of("s", "T1"); !ok || c.Channel != "a" || c.Open {
 		t.Fatalf("T1 closed: %+v %v", c, ok)
 	}
 	// A turn that took an input no call was made for: nowhere.
 	begin(r, "T3", "typed")
-	if c, ok := r.Of("s", "T3", nil); ok {
+	if c, ok := r.Of("s", "T3"); ok {
 		t.Fatalf("T3: %+v", c)
 	}
 	// One its agent began itself: home, as a call of no message.
 	begin(r, "T4", "")
-	if c, ok := r.Of("s", "T4", nil); !ok || c.Channel != "home" || c.Seq != 0 {
+	if c, ok := r.Of("s", "T4"); !ok || c.Channel != "home" || c.Seq != 0 {
 		t.Fatalf("T4: %+v %v", c, ok)
 	}
 	r.Home = nil
-	if _, ok := r.Of("s", "T4", nil); ok {
+	if _, ok := r.Of("s", "T4"); ok {
 		t.Fatal("T4 with no home")
 	}
 }
@@ -151,14 +151,14 @@ func TestOld(t *testing.T) {
 	if olds := r.Olds(); !slices.Equal(olds, []string{"s"}) {
 		t.Fatalf("olds: %v", olds)
 	}
-	if c, ok := r.Of("s", "before", nil); !ok || c.Channel != "a" {
+	if c, ok := r.Of("s", "before"); !ok || c.Channel != "a" {
 		t.Fatalf("a turn from before: %+v %v", c, ok)
 	}
 	if q := r.Queued("s"); !slices.Equal(q, []string{"i2"}) {
 		t.Fatalf("queued: %v", q)
 	}
 	begin(r, "N1", "")
-	if c, ok := r.Of("s", "N1", nil); ok {
+	if c, ok := r.Of("s", "N1"); ok {
 		t.Fatalf("a turn of this process: %+v", c)
 	}
 	if over := r.CloseOld("s"); len(over) != 1 || over[0].Channel != "a" {
@@ -235,7 +235,9 @@ func TestEndedNotTheNext(t *testing.T) {
 func TestHeld(t *testing.T) {
 	f := newFake()
 	r := New(f)
-	run := func(ts ...string) func() []string { return func() []string { return ts } }
+	run := func(ts ...string) {
+		r.Watch(session.Notice{Session: "s", Kind: session.NoticeTasks, TaskIDs: ts})
+	}
 	held := func(i int) Call { return r.Open("s")[i] }
 	add(t, r, Call{Channel: "a", Seq: 1, Input: "i1", Ir: "far", Spoke: true})
 	begin(r, "T1", "i1")
@@ -252,19 +254,21 @@ func TestHeld(t *testing.T) {
 		t.Fatalf("at rest with a held call: %+v", c)
 	}
 	// A turn that took an input answers no held call; one of the agent's own does.
+	run("t1")
 	begin(r, "T2", "typed")
 	if c, ok := r.WorkChannel("s"); ok {
 		t.Fatalf("typed input inherited a held call: %+v", c)
 	}
-	if c, ok := r.Of("s", "T2", run("t1")); ok {
+	if c, ok := r.Of("s", "T2"); ok {
 		t.Fatalf("a turn with an input answers the held call %+v", c)
 	}
 	r.Ended("s", "T2", []string{"t1"}, false)
+	run()
 	begin(r, "T3", "")
 	if c, ok := r.WorkChannel("s"); !ok || c.Ir != "far" {
 		t.Fatalf("report lost its caller: %+v %v", c, ok)
 	}
-	if c, ok := r.Of("s", "T3", run()); !ok || c.Channel != "a" {
+	if c, ok := r.Of("s", "T3"); !ok || c.Channel != "a" {
 		t.Fatalf("its own turn answers %+v %v", c, ok)
 	}
 	if over, _ := r.Ended("s", "T3", []string{"t1"}, false); len(over) != 0 {
@@ -272,8 +276,9 @@ func TestHeld(t *testing.T) {
 	}
 	// Another call taken, its turn with a task of its own.
 	add(t, r, Call{Channel: "b", Seq: 2, Input: "i2"})
+	run("t1")
 	begin(r, "T4", "i2")
-	if c, ok := r.Of("s", "T4", run("t1")); !ok || c.Channel != "b" {
+	if c, ok := r.Of("s", "T4"); !ok || c.Channel != "b" {
 		t.Fatalf("the turn that took the second answers %+v %v", c, ok)
 	}
 	over, wait = r.Ended("s", "T4", []string{"t1", "t2"}, false)
@@ -288,12 +293,12 @@ func TestHeld(t *testing.T) {
 		t.Fatalf("the third: over %+v calls %+v", over, r.Open("s"))
 	}
 	// The first's task over: the agent's own turn answers the first, not the later held one.
-	r.Watch(session.Notice{Session: "s", Kind: session.NoticeTasks, TaskIDs: []string{"t2"}})
+	run("t2")
 	begin(r, "T6", "")
 	if c, ok := r.WorkChannel("s"); !ok || c.Ir != "far" || c.Channel != "a" {
 		t.Fatalf("report for t1 routed to %+v %v", c, ok)
 	}
-	if c, ok := r.Of("s", "T6", nil); !ok || c.Channel != "a" {
+	if c, ok := r.Of("s", "T6"); !ok || c.Channel != "a" {
 		t.Fatalf("with t1 over its own turn answers %+v %v", c, ok)
 	}
 	// That turn starts a task of its own: the call it answered waits for it.
@@ -334,8 +339,9 @@ func TestHeld(t *testing.T) {
 	if len(over) != 0 || !wait || !held(0).Held {
 		t.Fatalf("late: over %v wait %v calls %+v", over, wait, r.Open("s"))
 	}
+	run()
 	begin(r, "T10", "")
-	if c, ok := r.Of("s", "T10", run()); !ok || c.Seq != 5 {
+	if c, ok := r.Of("s", "T10"); !ok || c.Seq != 5 {
 		t.Fatalf("late: its own turn answers %+v %v", c, ok)
 	}
 	if over, _ = r.Ended("s", "T10", nil, false); len(over) != 1 {
@@ -454,5 +460,22 @@ func TestWorkAcrossRestart(t *testing.T) {
 	r.Reopen()
 	if c, ok := r.WorkChannel("s"); ok {
 		t.Fatalf("taken by no turn: %+v", c)
+	}
+
+	// After replay only t2 is still running. The report is for the earlier call, a.
+	r = New(newFake())
+	a := add(t, r, Call{Channel: "a", Seq: 1, Ir: "far", Turn: "T1", Held: true, Tasks: []string{"t1"}})
+	add(t, r, Call{Channel: "b", Seq: 2, Turn: "T2", Held: true, Tasks: []string{"t2"}})
+	r.Reopen()
+	r.Watch(session.Notice{Session: "s", Kind: session.NoticeCaught, TaskIDs: []string{"t2"}})
+	if c, ok := r.WorkChannel("s"); ok {
+		t.Fatalf("at rest after reopening a held call: %+v", c)
+	}
+	begin(r, "N1", "")
+	if c, ok := r.Of("s", "N1"); !ok || c.ID != a.ID {
+		t.Errorf("reply after restart: %+v %v", c, ok)
+	}
+	if c, ok := r.WorkChannel("s"); !ok || c.ID != a.ID || c.Ir != "far" {
+		t.Fatalf("work channel after restart: %+v %v", c, ok)
 	}
 }

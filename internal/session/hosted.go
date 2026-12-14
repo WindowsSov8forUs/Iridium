@@ -600,6 +600,25 @@ func (h *Hosted) attached(ready chan struct{}) {
 	}
 }
 
+// notifyCaught publishes the tasks reconstructed during replay, in order with live notices.
+func (h *Hosted) notifyCaught() {
+	h.noteMu.Lock()
+	defer h.noteMu.Unlock()
+	h.mu.Lock()
+	ids := h.taskIDsLocked()
+	h.mu.Unlock()
+	h.m.notify(Notice{Session: h.id, Kind: NoticeCaught, TaskIDs: ids})
+}
+
+// taskIDsLocked snapshots the running tasks for a notice with h.mu held.
+func (h *Hosted) taskIDsLocked() []string {
+	ids := make([]string, len(h.tasks))
+	for i, task := range h.tasks {
+		ids[i] = task.ID
+	}
+	return ids
+}
+
 // loop feeds the agent's output to the driver as it comes, from outStart; lines before replay
 // an earlier daemon saw. It ends with the process.
 func (h *Hosted) loop(proc int, outStart, replay int64, inRep *hold.InReplay) {
@@ -695,7 +714,7 @@ func (h *Hosted) loop(proc int, outStart, replay int64, inRep *hold.InReplay) {
 		}
 		if caught && !told {
 			told = true
-			h.m.notify(Notice{Session: h.id, Kind: NoticeCaught})
+			h.notifyCaught()
 		}
 		e, _ := hold.ReadExit(h.dir)
 		if e == nil && time.Since(looked) > 2*time.Second {
@@ -1238,11 +1257,7 @@ func (h *Hosted) onEvent(e agent.Event) {
 	case agent.Tasks:
 		h.tasks = e.Tasks
 		h.tasksLocked(e.Tasks, replay) // whose each is (payer.go)
-		ids := make([]string, len(e.Tasks))
-		for i, task := range e.Tasks {
-			ids[i] = task.ID
-		}
-		note(Notice{Kind: NoticeTasks, TaskIDs: ids})
+		note(Notice{Kind: NoticeTasks, TaskIDs: h.taskIDsLocked()})
 	case agent.Started:
 		// One that names no model (Codex's thread that says none) runs the one known: its turns'
 		// usage rows name it, not nothing (the usage page priced none of them).

@@ -934,7 +934,7 @@ func (r *Relay) Whose(id, turn, input string) string {
 	if turn == "" {
 		turn = r.route.Now(id)
 	}
-	if c, ok := r.route.Of(id, turn, nil); ok && turn != "" {
+	if c, ok := r.route.Of(id, turn); ok && turn != "" {
 		return c.Ir
 	}
 	return r.host.Drives(id)

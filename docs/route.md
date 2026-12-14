@@ -72,7 +72,7 @@ func New(st Store) *Router
 func (r *Router) Watch(n session.Notice)
 func (r *Router) Add(c Call) (Call, error)
 func (r *Router) Drop(c Call)
-func (r *Router) Of(session, turn string, running func() []string) (Call, bool)
+func (r *Router) Of(session, turn string) (Call, bool)
 func (r *Router) WorkChannel(session string) (Call, bool)
 func (r *Router) Spoke(session, turn, channel string, to int64) (from *int64)
 func (r *Router) Ended(session, turn string, running []string, background bool) (over []Call, wait bool)
@@ -103,9 +103,9 @@ func (s *Service) Doing(session string) activity.Activity // 读记录
 
 `agent.Driver` 不变。
 
-`Of` 的顺序：这个回合收下的最近一个叫起（开着或关了）；这个进程之前就在跑的回合，取旧叫起里最近的；agent 自己开的回合（没收下输入：后台任务结束、它定的闹钟），取它在汇报的 `held` 叫起，没有就是为它开的那个频道（`Home`）。都没有：话只在记录里。
+`Of` 的顺序：这个回合收下的最近一个叫起（开着或关了）；这个进程之前就在跑的回合，取旧叫起里最近的；agent 自己开的回合（没收下输入：后台任务结束、它定的闹钟），取它在汇报的 `held` 叫起，没有就是为它开的那个频道（`Home`）。都没有：话只在记录里。`Of` 根据运行中的任务列表判断哪些任务已结束，这份列表由 `NoticeTasks` 实时更新、由 `NoticeCaught` 在回放结束时提供，只有订阅较晚且尚未收到这两种通知时才用启动状态补齐。
 
-`WorkChannel`（工作频道：`calledAt` 据它把 agent 的 `ir` 转回叫它的 Iridium）同 `Of`：这个回合收下了叫起的才有。重启后接着跑的回合 ID 是新的（`session.Turns`），收下过什么这个进程不知道：它不是这个进程开的（或者还没说过话），又有旧叫起是被一个没见结束的回合收下的（`Turn` 非空），就算那个回合，叫起取 `Of` 的。
+`WorkChannel` 取 `Of` 选定的叫起，`calledAt` 据此把 agent 的 `ir` 转回叫它的 Iridium。收下叫起的回合有工作频道。重启后接着跑的旧回合，即使回合 ID 变了，或还没收到第一条通知，也沿用它收下的叫起。agent 自己开启汇报回合时，工作频道来自它汇报的 `held` 叫起。空闲时，或 agent 自己开启回合却没有 `held` 叫起时，即使有 `Home` 也没有工作频道。
 
 ## 接缝
 

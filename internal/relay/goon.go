@@ -61,7 +61,7 @@ func (r *Relay) quotaNotice(n session.Notice) {
 	if n.Resets == 0 {
 		return // when it comes back is not said: not waited for
 	}
-	c, ok := r.route.Of(id, n.Turn, nil)
+	c, ok := r.route.Of(id, n.Turn)
 	if !ok || c.Ir != "" || !r.log.In(c.Channel, id) {
 		return
 	}

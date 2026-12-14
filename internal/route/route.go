@@ -104,13 +104,10 @@ func (r *Router) Watch(n session.Notice) {
 		r.begun[n.Session] = last(append(r.begun[n.Session], n.Turn))
 		r.now[n.Session] = n.Turn
 		r.mu.Unlock()
-	case session.NoticeTasks:
+	case session.NoticeCaught, session.NoticeTasks:
 		r.mu.Lock()
-		if len(n.TaskIDs) == 0 {
-			delete(r.running, n.Session)
-		} else {
-			r.running[n.Session] = n.TaskIDs
-		}
+		// Even an empty notice takes precedence over the startup snapshot (SeedTasks).
+		r.running[n.Session] = n.TaskIDs
 		r.mu.Unlock()
 	case session.NoticeTaken:
 		r.Take(n.Session, n.Turn, n.Text)
@@ -136,6 +133,16 @@ func (r *Router) Watch(n session.Notice) {
 	}
 }
 
+// SeedTasks fills in a NoticeCaught that preceded the relay's subscription. A notice
+// received while the session state was being read already has the newer task list.
+func (r *Router) SeedTasks(session string, running []string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if _, seen := r.running[session]; !seen {
+		r.running[session] = running
+	}
+}
+
 // Now is the turn session's agent is at now; "" at rest.
 func (r *Router) Now(session string) string {
 	r.mu.Lock()
@@ -143,9 +150,9 @@ func (r *Router) Now(session string) string {
 	return r.now[session]
 }
 
-// WorkChannel returns the call taken by the current turn, or the held call it reports on
-// when it woke itself. A home channel alone gives no caller. After a restart, a previously
-// taken call whose turn never ended can still be active before the first notice.
+// WorkChannel returns the call Of selects for a turn that took a call (even across a
+// restart) or a turn the agent began to report on a held call. It returns false at rest
+// or when the agent starts a turn with no held call, even if it has a home channel.
 func (r *Router) WorkChannel(session string) (Call, bool) {
 	r.mu.Lock()
 	turn := r.now[session]
@@ -154,18 +161,13 @@ func (r *Router) WorkChannel(session string) (Call, bool) {
 		took = slices.ContainsFunc(r.open[session], func(c Call) bool { return r.old[c.ID] && !c.Held && c.Turn != "" })
 	}
 	if !took && turn != "" {
-		cs := r.open[session]
-		if i := report(cs, func() []string { return r.running[session] }); i >= 0 {
-			c := cs[i]
-			r.mu.Unlock()
-			return c, true
-		}
+		took = slices.ContainsFunc(r.open[session], func(c Call) bool { return c.Held })
 	}
 	r.mu.Unlock()
 	if !took {
 		return Call{}, false
 	}
-	return r.Of(session, turn, nil)
+	return r.Of(session, turn)
 }
 
 // workCall is the latest of cs (in the order they were made) that turn took in the channel of
@@ -276,15 +278,12 @@ func (r *Router) given(c Call) bool {
 // took no input: a background task of its ended, a wake-up it set), the held call it reports on
 // (Report), or its home channel (Home) as a call of no message. False: none, its words stay in
 // its record.
-func (r *Router) Of(session, turn string, running func() []string) (Call, bool) {
+func (r *Router) Of(session, turn string) (Call, bool) {
 	r.mu.Lock()
 	cs := slices.Clone(r.open[session])
 	begun := slices.Contains(r.begun[session], turn)
 	self := !slices.Contains(r.took[session], turn)
-	if running == nil {
-		ids := r.running[session]
-		running = func() []string { return ids }
-	}
+	running := r.running[session]
 	r.mu.Unlock()
 	if turn != "" {
 		// Its words go to the channel that began it (its work channel), the latest call there: a
@@ -325,21 +324,20 @@ func (r *Router) Of(session, turn string, running func() []string) (Call, bool) 
 }
 
 // report is which of cs, held calls among them, a turn the agent began itself answers: the
-// latest with a task that is over (running: those going on now; asked only with several held),
+// latest with a task that is over (running: those going on now),
 // else the latest held; -1 with none held.
-func report(cs []Call, running func() []string) int {
+func report(cs []Call, running []string) int {
 	at, n := -1, 0
 	for i := range cs {
 		if cs[i].Held {
 			at, n = i, n+1
 		}
 	}
-	if n < 2 || running == nil {
+	if n < 2 {
 		return at
 	}
-	now := running()
 	for i := len(cs) - 1; i >= 0; i-- {
-		if cs[i].Held && slices.ContainsFunc(cs[i].Tasks, func(t string) bool { return !slices.Contains(now, t) }) {
+		if cs[i].Held && slices.ContainsFunc(cs[i].Tasks, func(t string) bool { return !slices.Contains(running, t) }) {
 			return i
 		}
 	}
@@ -394,7 +392,7 @@ func (r *Router) Ended(session, turn string, running []string, background bool) 
 	cs := r.open[session]
 	answered := -1
 	if self {
-		answered = report(cs, func() []string { return running })
+		answered = report(cs, running)
 	}
 	// Taken by this turn, or by one before it (its end not told); not by the next (an input
 	// given as this one ended), nor waiting in the queue still.

@@ -70,7 +70,7 @@ type Notice struct {
 	RequestID  string
 	Status     api.Status
 	Background bool
-	TaskIDs    []string `json:",omitempty"` // Running tasks on NoticeTasks.
+	TaskIDs    []string `json:",omitempty"` // Running tasks on NoticeCaught and NoticeTasks.
 	// Before, After on NoticeUserRecorded: byte offsets [Before, After) of the user block in the
 	// session's transcript, used to bound the settled prior work and start the next carrier's work.
 	Before, After int64
