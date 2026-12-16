@@ -5,6 +5,8 @@ import (
 	"sync/atomic"
 
 	"github.com/egoist/mygo"
+	_ "github.com/egoist/mygo/locales/zh-Hans"
+	_ "github.com/egoist/mygo/locales/zh-Hant"
 )
 
 // The app's own words (the rail, the tray, the menus) in the app's language: app.json lang, 设置 ›
@@ -96,9 +98,7 @@ var appEnglish atomic.Bool
 // takeLang sets the app's language from app.json's lang ("zh", "en"; "": the system's).
 func takeLang(lang string) {
 	if lang == "" {
-		if ls := mygo.App.PreferredLanguages(); len(ls) > 0 {
-			lang = ls[0]
-		}
+		lang = mygo.App.Locale()
 	}
 	appEnglish.Store(lang != "" && !strings.HasPrefix(strings.ToLower(lang), "zh"))
 }
