@@ -863,7 +863,7 @@ export function AgentBars({ a, st, can = CAN_ALL }: { a: AgentRow; st?: LiveSess
   return (
     <span className="flex shrink-0 items-center">
       <ContextRing session={id} summary={st?.context} tokens={st?.tokens} compact />
-      <QuotaBars agent={a.agent} machine={st?.computer} session={at.session} live={st?.live ?? false} using={st ? [st.model, st.pick, modelView(st).name] : []} compact usage={can.usage} />
+      <QuotaBars agent={a.agent} machine={st?.computer} session={id} usageAt={at} live={st?.live ?? false} using={st ? [st.model, st.pick, modelView(st).name] : []} compact usage={can.usage} />
     </span>
   );
 }

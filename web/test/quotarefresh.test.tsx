@@ -10,6 +10,7 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { queryClient } from "../src/api/client";
 import type { AgentInfo, Quota } from "../src/api/types.gen";
 import { AccountsQuota, QuotaBars } from "../src/chat/meters";
+import { sessionQuotaQ } from "../src/chats";
 import { t } from "../src/i18n";
 import { forgetRefreshes, quotaAgents, quotaRead, } from "../src/quota";
 
@@ -64,9 +65,9 @@ afterEach(() => {
 
 test("a guest's bars ask nothing", async () => {
   queryClient.setQueryData(["me"], { ...LOCAL_ME, local: false, admin: false, bash: false, web: true });
-  queryClient.setQueryData(["quota"], quota(10, Date.now()));
+  queryClient.setQueryData(sessionQuotaQ("s1").queryKey, quota(10, Date.now()).agents[0]);
   const asked = serve(quota(60, Date.now()));
-  draw(<QuotaBars agent="claude" live={false} using={[]} />);
+  draw(<QuotaBars agent="claude" session="s1" usageAt={{}} live={false} using={[]} />);
   await flush();
   expect(refreshes(asked)).toHaveLength(0);
 });
@@ -91,14 +92,14 @@ test("Iridium's quota: each account read, its agent, account and read time; none
   queryClient.setQueryData(["quota"], { agents: [] });
   expect(draw(<AccountsQuota />).textContent).toBe("");
   // One that ran at another computer (before 2026-12-04): no account's bars are its own.
-  queryClient.setQueryData(["quota"], q);
-  expect(draw(<QuotaBars agent="claude" machine="pc" live={false} using={[]} compact />).textContent).toBe("");
+  queryClient.setQueryData(sessionQuotaQ("s1").queryKey, q.agents[0]);
+  expect(draw(<QuotaBars agent="claude" session="s1" usageAt={{}} machine="pc" live={false} using={[]} compact />).textContent).toBe("");
 });
 
 test("single-window Codex compact quota renders one bar without an empty placeholder track", () => {
-  queryClient.setQueryData(["quota"], {
-    agents: [{ agent: "codex", windows: [{ group: "weekly", percent: 35 }], at: Date.now(), live: true }],
+  queryClient.setQueryData(sessionQuotaQ("s1").queryKey, {
+    agent: "codex", windows: [{ group: "weekly", percent: 35 }], at: Date.now(), live: true,
   });
-  const el = draw(<QuotaBars agent="codex" live using={[]} compact />);
+  const el = draw(<QuotaBars agent="codex" session="s1" usageAt={{}} live using={[]} compact />);
   expect(el.querySelectorAll(".bg-fill-2")).toHaveLength(1);
 });

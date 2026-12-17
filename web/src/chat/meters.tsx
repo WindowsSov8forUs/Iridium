@@ -24,7 +24,7 @@ import { nodeStateAhead } from "../chats";
 import { farNode, isFar } from "../node";
 import { EffortSlider, levelName, noteLevelNames } from "./effort";
 import { hasMark, ModeMark, modeName } from "../modes";
-import { openUsage } from "../route";
+import { openUsage, type UsageAt } from "../route";
 import { currentWindows, quotaAccountKey, quotaKey, quotaRead, refreshQuota, useQuota, useReading, windowFor, windowName } from "../quota";
 
 const k = (n: number) => (n >= 100_000 ? `${Math.round(n / 1000)}k` : n >= 1000 ? `${(n / 1000).toFixed(1)}k` : `${n}`);
@@ -453,10 +453,12 @@ export function QuotaDetail({ q, windows, live, session, model, toUsage }: { q: 
   );
 }
 
-/** compact: the phone's bars wherever it is (after an agent's model name, the user, 2026-11-13);
+/** session identifies the quota to read. usageAt selects where to open usage, which
+ *  includes everyone here for a local session.
+ *  compact: the phone's bars wherever it is (after an agent's model name, the user, 2026-11-13);
  *  pressed, the popover. Pointed at, pressed or opened, the quota is read again (refreshQuota):
  *  the popover opens with the last read at once, the new one gliding in. */
-export function QuotaBars({ agent, machine, session, live, using, open, onOpenChange, compact, usage = true }: { agent: Agent; machine?: string; session?: string; live: boolean; using: (string | undefined)[]; open?: boolean; onOpenChange?: (o: boolean) => void; compact?: boolean; usage?: boolean }) {
+export function QuotaBars({ agent, machine, session, usageAt, live, using, open, onOpenChange, compact, usage = true }: { agent: Agent; machine?: string; session: string; usageAt: UsageAt; live: boolean; using: (string | undefined)[]; open?: boolean; onOpenChange?: (o: boolean) => void; compact?: boolean; usage?: boolean }) {
   const lang = useLang();
   const phone = useMedia(PHONE) || !!compact;
   useMinute(); // "read 5 min ago" and the fading, again each minute
@@ -464,7 +466,7 @@ export function QuotaBars({ agent, machine, session, live, using, open, onOpenCh
   const quota = useQuota(session, model);
   const qc = useQueryClient();
   const refresh = () => {
-    if (quota && (session || !machine)) refreshQuota(agent, session, qc, model);
+    if (quota && !machine) refreshQuota(agent, session, qc, model);
   };
   // Opened from elsewhere (/usage), as pressed.
   useEffect(() => {
@@ -477,13 +479,13 @@ export function QuotaBars({ agent, machine, session, live, using, open, onOpenCh
   const toUsage = () => {
     if (!usage) return;
     onOpenChange?.(false);
-    openUsage({ session });
+    openUsage(usageAt);
   };
   const lp = useLongPress(() => toUsage());
   // Pressed (a hold or the right button begins so): the usage it opens asked for ahead.
-  const usageAhead = () => void (quota && usage && import("../usage").then((m) => m.usageAhead({ session })).catch(() => {}));
+  const usageAhead = () => void (quota && usage && import("../usage").then((m) => m.usageAhead(usageAt)).catch(() => {}));
   const hold = { ...lp, onPointerDown: (e: PointerEvent) => (refresh(), usageAhead(), lp.onPointerDown(e)), onPointerEnter: refresh, onFocus: refresh, onContextMenu: (e: MouseEvent) => (e.preventDefault(), toUsage()) };
-  const q: AgentQuota | undefined = session ? quota?.agents[0] : machine ? undefined : quota?.agents.filter((a) => a.agent === agent).sort((a, b) => b.at - a.at)[0];
+  const q = machine ? undefined : quota?.agents[0];
   const windows = (q ? currentWindows(q) : []).filter((w) => windowFor(w, using)); // all shown: no setting hides one (the user, 2026-11-06)
   // dsh has no windows but money: its balance where the bars would be (the user, 2026-11-08).
   const balance = q?.balance ?? [];
