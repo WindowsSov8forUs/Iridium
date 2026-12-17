@@ -8,21 +8,20 @@
 import type { Agent, AgentQuota, QuotaWindow, Usage, UsageRow } from "./api/types.gen";
 import { t, useLang } from "./i18n";
 import { windowNote } from "./chat/meters";
-import { quotaKey, windowName } from "./quota";
+import { QUOTA_GROUPS, quotaKey, windowName } from "./quota";
 import { AGENTS, cn, Logo, PeerFace, ServerFace, Tip } from "./ui";
 
 /** The 其他 part's key: turns no source is known for. */
 export const OTHER = "\u0002other";
 
 const HOUR = 3_600_000;
-const SPAN: Record<string, number> = { session: 5 * HOUR, weekly: 7 * 24 * HOUR };
 
 /** When a window's span began: its reset time less its length, else now less it; a span of a
  *  group not known, none. */
 export function spanStart(w: QuotaWindow, now = Date.now()): number | undefined {
-  const len = SPAN[w.group];
-  if (!len) return undefined;
-  return (w.resetsAt && w.resetsAt > now ? w.resetsAt : now) - len;
+  const span = QUOTA_GROUPS[w.group]?.span;
+  if (!span) return undefined;
+  return (w.resetsAt && w.resetsAt > now ? w.resetsAt : now) - span * HOUR;
 }
 
 /** Node usage and its anonymous share both use the viewer's fixed UTC offset, including across a clock change. */
@@ -129,6 +128,10 @@ export function UsageQuota({ qs, hour, week, hidden, order, color, name, nodes }
     ids.sort((a, b) => (rank.get(a) ?? rank.size) - (rank.get(b) ?? rank.size) || nodes.name(a).localeCompare(nodes.name(b)) || a.localeCompare(b));
   }
   const now = Date.now();
+  const usageFor = (w: QuotaWindow) => {
+    const span = QUOTA_GROUPS[w.group]?.span;
+    return span && span <= 24 ? hour : week;
+  };
   return (
     <section aria-label={t("quota.title")} className="g-fade flex flex-col gap-2">
       <span className="text-[length:calc(11px*var(--s))] leading-6 text-ink-4">{t("quota.title")}</span>
@@ -145,7 +148,7 @@ export function UsageQuota({ qs, hour, week, hidden, order, color, name, nodes }
             <ul className="m-0 flex list-none flex-col gap-3 p-0">
               {groups.get(id)!.flatMap((q) => q.windows.map((w) => (
                 <ShareRow key={`${id}\u0000${quotaKey(q, w)}`} agent={q.agent} w={w} label={windowName(q.agent, w, q.provider)}
-                  parts={shares(q.agent, w, w.group === "session" ? hour : week, known, order, now, nodes ? id : undefined, q.provider)}
+                  parts={shares(q.agent, w, usageFor(w), known, order, now, nodes ? id : undefined, q.provider)}
                   color={paint} name={named} />
               )))}
             </ul>

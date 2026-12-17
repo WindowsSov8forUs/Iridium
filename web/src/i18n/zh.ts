@@ -870,7 +870,11 @@ export const zh = {
   "ctx.uncached": "未缓存",
 
   "quota.session": "5 小时",
+  "quota.daily": "每日",
   "quota.weekly": "7 天",
+  "quota.monthly": "每月",
+  "quota.vibe": "Vibe 月度",
+  "quota.api": "API 月度",
   "quota.title": "额度",
   "quota.resets": "{time} 重置",
   "quota.read": "{ago}读取",

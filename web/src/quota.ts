@@ -7,6 +7,7 @@ import { api, queryClient } from "./api/client";
 import type { Agent, AgentInfo, AgentQuota, Quota, QuotaWindow } from "./api/types.gen";
 import { useAgents, useHostAccess } from "./data";
 import { t } from "./i18n";
+import type { Key } from "./i18n/zh";
 import { agentName, AGENTS } from "./ui";
 import type { UsageScope } from "./usagevia";
 
@@ -145,10 +146,21 @@ export function windowFor(w: QuotaWindow, using: (string | undefined)[]): boolea
   });
 }
 
+/** Each window group's name, and its span in hours where its usage is split by tokens (others are all 其他). */
+export const QUOTA_GROUPS: Record<string, { label: Key; span?: number }> = {
+  session: { label: "quota.session", span: 5 },
+  daily: { label: "quota.daily" },
+  weekly: { label: "quota.weekly", span: 7 * 24 },
+  monthly: { label: "quota.monthly" },
+  vibe: { label: "quota.vibe" },
+  api: { label: "quota.api" },
+};
+
 /** A window's name: the agent's, its span, the models it is for ("Claude 7 天 Fable"); Antigravity's
  *  windows are its models' families' own, by them and the span ("Gemini 5 小时", the user, 2026-11-16). */
 export function windowName(agent: Agent, w: QuotaWindow, provider?: string): string {
-  const base = w.group === "session" ? t("quota.session") : w.group === "weekly" ? t("quota.weekly") : w.group;
+  const label = QUOTA_GROUPS[w.group]?.label;
+  const base = label ? t(label) : w.group;
   if (agent === "agy" && w.model) return `${w.model} ${base}`;
   return `${provider || agentName(agent)} ${base}${w.model ? ` ${w.model}` : ""}`;
 }

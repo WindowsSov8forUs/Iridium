@@ -870,7 +870,11 @@ export const en: Dict = {
   "ctx.uncached": "Uncached",
 
   "quota.session": "5-hour",
+  "quota.daily": "daily",
   "quota.weekly": "7-day",
+  "quota.monthly": "monthly",
+  "quota.vibe": "Vibe monthly",
+  "quota.api": "API monthly",
   "quota.title": "Quota",
   "quota.resets": "Resets {time}",
   "quota.read": "Read {ago}",

@@ -313,7 +313,7 @@ export const quotaTone = (pct: number) => (pct >= 95 ? ["bg-err", "text-err"] : 
  *  then its Fable week; Antigravity's two families, each its 5 小时 and week); more than two such,
  *  the first a row and the rest the other; one only, its windows halved. Every window shown. */
 export function barRows<W extends { group: string; model?: string }>(windows: W[]): W[][] {
-  if (windows.length === 1) return windows[0]!.group === "weekly" ? [[], windows] : [windows, []];
+  if (windows.length === 1) return windows[0]!.group === "session" ? [windows, []] : [[], windows];
   if (windows.length <= 2) return [windows.slice(0, 1), windows.slice(1, 2)];
   const by = new Map<string, W[]>();
   for (const w of windows) by.set(w.model ?? "", [...(by.get(w.model ?? "") ?? []), w]);
