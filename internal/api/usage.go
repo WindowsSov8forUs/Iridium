@@ -114,11 +114,11 @@ type HomeDay struct {
 	Tokens int64  `json:"tokens"`
 }
 
-// HomeWindow is one quota window: its agent, span and model name it (as QuotaWindow), and how
-// much of it is used.
+// HomeWindow shows how much of a quota window is used, by agent, provider, span and model.
 type HomeWindow struct {
-	Agent   Agent   `json:"agent"`
-	Group   string  `json:"group"`
-	Model   string  `json:"model,omitempty"`
-	Percent float64 `json:"percent"`
+	Agent    Agent   `json:"agent"`
+	Provider string  `json:"provider,omitempty"`
+	Group    string  `json:"group"`
+	Model    string  `json:"model,omitempty"`
+	Percent  float64 `json:"percent"`
 }

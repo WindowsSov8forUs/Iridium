@@ -291,12 +291,12 @@ const UPDATE_AT = "ir:homeUpdateAt", UPDATE_EVERY = 10 * 60_000;
 const quotaSize = (small?: boolean, big?: boolean) => ({ logo: small ? 13 : big ? 17 : 15, width: small ? 22 : big ? 46 : 40, bar: small ? 3 : 4 });
 
 /** One agent's group: its logo and its bars. */
-function QuotaGroup({ agent, wins, small, big }: { agent: Agent; wins: HomeWindow[]; small?: boolean; big?: boolean }) {
+function QuotaGroup({ agent, provider, wins, small, big }: { agent: Agent; provider?: string; wins: HomeWindow[]; small?: boolean; big?: boolean }) {
   const { logo, width, bar } = quotaSize(small, big);
   return (
-    <span className="flex items-center gap-1.5">
+    <span className="flex items-center gap-1.5" title={provider}>
       <Logo agent={agent} size={logo} />
-      <MiniBars q={{ agent }} windows={wins} stale={false} width={width} bar={bar} className="shrink-0" />
+      <MiniBars q={{ agent, provider }} windows={wins} stale={false} width={width} bar={bar} className="shrink-0" />
     </span>
   );
 }
@@ -307,8 +307,8 @@ function QuotaGroups({ wins, small, big }: { wins: HomeWindow[] | undefined; sma
   if (!groups.length) return <span className="text-center font-semibold text-ink-3" style={{ minWidth: logo + width + 6 }}>—</span>;
   return (
     <span className={cn("flex items-center", small ? "gap-1.5" : "gap-3")}>
-      {groups.map(([a, ws]) => (
-        <QuotaGroup key={a} agent={a} wins={ws} small={small} big={big} />
+      {groups.map(({ key, agent, provider, wins }) => (
+        <QuotaGroup key={key} agent={agent} provider={provider} wins={wins} small={small} big={big} />
       ))}
     </span>
   );

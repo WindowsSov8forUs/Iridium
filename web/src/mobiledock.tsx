@@ -8,6 +8,7 @@ import { openSettings } from "./route";
 import { useLayoutEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
 import type { Agent, HomeWindow } from "./api/types.gen";
 import { barRows, quotaTone } from "./chat/meters";
+import { quotaAccountKey } from "./quota";
 import { adminBash, useApps, useHostAccess, useMe, useUpdate, versionShown } from "./data";
 import { openGame } from "./game/open";
 import { useChangelog, useHomeSums } from "./home/data";
@@ -33,15 +34,19 @@ export function useHomeDock() {
   return { full, me, shut, shell, sums, logs, up, version, newer: adminBash(me) && !!up?.available };
 }
 
-/** The windows read by agent, in the agents' order. */
-export function quotaByAgent(wins: readonly HomeWindow[] | undefined): [Agent, HomeWindow[]][] {
-  const by = new Map<Agent, HomeWindow[]>();
+/** Keep each provider's windows together, in agent order. */
+export function quotaByAgent(wins: readonly HomeWindow[] | undefined) {
+  const by = new Map<string, { key: string; agent: Agent; provider?: string; wins: HomeWindow[] }>();
   for (const w of wins ?? []) {
-    const l = by.get(w.agent) ?? [];
-    if (!l.some((x) => x.group === w.group && (x.model ?? "") === (w.model ?? ""))) l.push(w);
-    by.set(w.agent, l);
+    const key = quotaAccountKey(w);
+    const group = by.get(key);
+    if (!group) {
+      by.set(key, { key, agent: w.agent, provider: w.provider, wins: [w] });
+    } else if (!group.wins.some((x) => x.group === w.group && (x.model ?? "") === (w.model ?? ""))) {
+      group.wins.push(w);
+    }
   }
-  return [...by.entries()].sort(([a], [b]) => AGENTS.indexOf(a) - AGENTS.indexOf(b));
+  return [...by.values()].sort((a, b) => AGENTS.indexOf(a.agent) - AGENTS.indexOf(b.agent));
 }
 
 /** Merges every logged-in agent's windows into two rows via meters.tsx barRows (short-term row 0,
@@ -50,7 +55,7 @@ export function compactQuotaBars(wins: readonly HomeWindow[] | undefined): [numb
   const groups = quotaByAgent(wins);
   if (!groups.length) return [null, null];
   const rows: [number[], number[]] = [[], []];
-  for (const [, ws] of groups) {
+  for (const { wins: ws } of groups) {
     const [r0, r1] = barRows(ws);
     if (r0?.length) rows[0].push(...r0.map((w) => w.percent));
     if (r1?.length) rows[1].push(...r1.map((w) => w.percent));
@@ -96,26 +101,27 @@ export function CompactQuota({ wins, small = true }: { wins: readonly HomeWindow
   const count = groups.length;
 
   const current = count ? groups[step % count] : undefined;
-  const agentKey = current ? current[0] : "none";
+  const agentKey = current?.key ?? "none";
   const prevKey = useRef(agentKey);
   const fade = useRef(false);
   if (prevKey.current !== agentKey) {
     prevKey.current = agentKey;
     fade.current = true;
   }
-  const bars = current ? agentQuotaBars(current[1]) : compactQuotaBars(wins);
+  const bars = current ? agentQuotaBars(current.wins) : compactQuotaBars(wins);
   const shown = current ? bars.filter((pct): pct is number => pct !== null) : bars;
 
   return (
     <span className="flex items-center gap-1.5">
       <span
         key={agentKey}
-        data-quota-agent={current ? current[0] : undefined}
+        data-quota-agent={current?.agent}
+        title={current?.provider}
         className={cn(fade.current && "g-fade", "grid shrink-0 place-items-center")}
         style={{ width: small ? 16 : 18, height: small ? 16 : 18 }}
       >
         {current ? (
-          <Logo agent={current[0]} size={small ? 15 : 17} />
+          <Logo agent={current.agent} size={small ? 15 : 17} />
         ) : (
           <Gauge size={small ? 16 : 18} strokeWidth={1.6} aria-hidden className="text-ink-2 transition-colors duration-(--dur-1) group-hover:text-ink" />
         )}

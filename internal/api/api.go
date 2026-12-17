@@ -405,16 +405,16 @@ type ContextCategory struct {
 	Kind   string `json:"kind"` // used | buffer | free | deferred
 }
 
-// Quota is GET /v1/internal/quota: each agent's account as last read, its quota windows or its
-// balance.
+// Quota is GET /v1/internal/quota: the last read for each agent and provider.
 type Quota struct {
 	Agents []AgentQuota `json:"agents"`
 }
 
-// AgentQuota is one agent and account's windows. Live: a process of that agent and account runs,
-// so they are kept fresh; else they are the last read, and At says how old.
+// AgentQuota gives the windows and balance for one account on one provider.
+// Live means a process on this login keeps them fresh. At says when they were read.
 type AgentQuota struct {
-	Agent Agent `json:"agent"`
+	Agent    Agent  `json:"agent"`
+	Provider string `json:"provider,omitempty"` // pi: the provider in provider/model
 	// Node: the execution node in scope=used, empty for this Iridium.
 	Node    string `json:"node,omitempty"`
 	Account string `json:"account,omitempty"` // the login the agent reports (Claude: e-mail)

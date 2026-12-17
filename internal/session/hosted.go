@@ -606,7 +606,7 @@ func (h *Hosted) attached(ready chan struct{}) {
 		return
 	}
 	if len(u.Windows) > 0 {
-		h.setQuota(u, nil)
+		h.setQuota("", u, nil)
 	}
 }
 
@@ -1352,6 +1352,14 @@ func (h *Hosted) onEvent(e agent.Event) {
 		h.mu.Unlock()
 		if !replay {
 			h.recordUsage(e, from, login, model, input)
+		}
+		return
+	case agent.ProviderQuotas:
+		h.mu.Unlock()
+		if !replay {
+			for _, q := range e.Providers {
+				h.setQuota(q.Provider, &agent.Usage{Windows: q.Windows, Credits: q.Credits, Plan: q.PlanType, Partial: q.Partial}, q.Balance)
+			}
 		}
 		return
 	case agent.QuotaHit:

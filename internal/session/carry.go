@@ -224,7 +224,7 @@ func (h *Hosted) refreshQuota() {
 	ctx, cancel := context.WithTimeout(h.m.ctx, 10*time.Second)
 	defer cancel()
 	if u, err := h.drv.Quota(ctx); err == nil && len(u.Windows) > 0 {
-		h.setQuota(u, nil)
+		h.setQuota("", u, nil)
 	}
 	h.refreshBalance(ctx)
 }
@@ -239,27 +239,27 @@ func (h *Hosted) refreshBalance(ctx context.Context) bool {
 	if err != nil || len(got) == 0 {
 		return false
 	}
-	h.setQuota(nil, got)
+	h.setQuota("", nil, got)
 	return true
 }
 
-// setQuota keeps a read of the session's account: its windows (u) or its balance.
-func (h *Hosted) setQuota(u *agent.Usage, balance []api.Balance) {
+// setQuota keeps the session's quota for provider ("" for agents with a single provider).
+func (h *Hosted) setQuota(provider string, u *agent.Usage, balance []api.Balance) {
 	h.mu.Lock()
 	account, plan := h.account, h.plan
 	h.mu.Unlock()
 	if h.meta.Machine != "" {
 		return // ran at another computer: that login's, not this computer's
 	}
-	h.m.setQuota(api.AgentQuota{Agent: h.meta.Agent, Account: account, Plan: plan, Balance: balance}, u)
+	h.m.setQuota(api.AgentQuota{Agent: h.meta.Agent, Provider: provider, Account: account, Plan: plan, Balance: balance}, u)
 }
 
-// quotaKey tells one login's windows from another's: the agent and the account it reports.
-func quotaKey(a api.Agent, account string) string {
-	return string(a) + "\x00" + account
+// quotaKey distinguishes providers on one login. An empty provider identifies the login itself.
+func quotaKey(a api.Agent, provider, account string) string {
+	return string(a) + "\x00" + provider + "\x00" + account
 }
 
-func keyOf(q api.AgentQuota) string { return quotaKey(q.Agent, q.Account) }
+func keyOf(q api.AgentQuota) string { return quotaKey(q.Agent, q.Provider, q.Account) }
 
 // quotaKeyLocked is the key of the session's login; h.mu held. One that ran at another computer
 // has none of this computer's.
@@ -267,7 +267,7 @@ func (h *Hosted) quotaKeyLocked() string {
 	if h.meta.Machine != "" {
 		return "\x00elsewhere"
 	}
-	return quotaKey(h.meta.Agent, h.account)
+	return quotaKey(h.meta.Agent, "", h.account)
 }
 
 // keptQuota is an account's quota as kept (quota.json): with Login, the account mark the agent
@@ -354,8 +354,8 @@ func UpgradeQuota(state string) (int, error) {
 	return n, writeJSON(path, kept)
 }
 
-// Quota is the windows and balances of each agent's account, as last read; live where a
-// process of theirs runs. Of the accounts kept of an agent, the one it is logged in to here now
+// Quota gives each agent's windows and balances by provider, live when a process of the
+// login runs. Of the accounts kept per provider, the one the agent is logged in to now
 // (kumo, 2026-12-09: Antigravity's four accounts were sixteen rows): the newest read under its
 // account mark (AccountMark); none such (not read since, or not known: dsh, a login in a
 // keyring, no LoginHome), the one read last. Asked for (GET /v1/internal/quota), not carried:
@@ -381,23 +381,28 @@ func (m *Manager) Quota() api.Quota {
 	m.quotaMu.Lock()
 	defer m.quotaMu.Unlock()
 	mine := func(q keptQuota) bool { return cur[q.Agent] != "" && q.Login == cur[q.Agent] }
-	shown := map[api.Agent]string{} // the key shown of each agent
+	type agentProvider struct {
+		agent    api.Agent
+		provider string
+	}
+	shown := map[agentProvider]string{}
 	for k, a := range m.quota {
-		was, ok := shown[a.Agent]
+		group := agentProvider{a.Agent, a.Provider}
+		was, ok := shown[group]
 		if !ok {
-			shown[a.Agent] = k
+			shown[group] = k
 			continue
 		}
 		b := m.quota[was]
 		if c := cmp.Or(compareBool(mine(a), mine(b)), cmp.Compare(a.At, b.At), strings.Compare(was, k)); c > 0 {
-			shown[a.Agent] = k
+			shown[group] = k
 		}
 	}
 	q := api.Quota{Agents: []api.AgentQuota{}}
 	now := time.Now()
 	for _, k := range shown {
 		a := m.quota[k].AgentQuota
-		a.Live = live[k]
+		a.Live = live[quotaKey(a.Agent, "", a.Account)]
 		// A window kept from an earlier read, its reset time passed since, as it stands now.
 		a.Windows = agent.SettleQuota(a.Windows, a.PlanType != "" || a.Plan != "", now)
 		if a.Windows == nil {
@@ -421,6 +426,25 @@ func compareBool(a, b bool) int {
 	return -1
 }
 
+// QuotaFor selects the current login's quota for model. A pi model names its provider
+// before the first slash. Without a match it has no quota to show.
+func (m *Manager) QuotaFor(a api.Agent, model string) *api.AgentQuota {
+	provider := ""
+	if a == api.AgentPi {
+		var ok bool
+		provider, _, ok = strings.Cut(model, "/")
+		if !ok || provider == "" {
+			return nil
+		}
+	}
+	for _, q := range m.Quota().Agents {
+		if q.Agent == a && q.Provider == provider {
+			return &q
+		}
+	}
+	return nil
+}
+
 // QuotaOf is the windows of the session's agent and account, nil if none were read or another
 // account of its agent's is the one shown (Quota).
 func (m *Manager) QuotaOf(id string) (*api.AgentQuota, error) {
@@ -430,13 +454,13 @@ func (m *Manager) QuotaOf(id string) (*api.AgentQuota, error) {
 	}
 	h.mu.Lock()
 	k := h.quotaKeyLocked()
+	a, model := h.meta.Agent, h.model
 	h.mu.Unlock()
-	for _, q := range m.Quota().Agents {
-		if keyOf(q) == k {
-			return &q, nil
-		}
+	q := m.QuotaFor(a, model)
+	if q == nil || quotaKey(q.Agent, "", q.Account) != k {
+		return nil, nil
 	}
-	return nil, nil
+	return q, nil
 }
 
 // quotaLoop reads the windows again every QuotaEvery, through one running process of each agent

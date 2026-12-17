@@ -53,6 +53,33 @@ func TestQuotaOtherTokensInWindow(t *testing.T) {
 	}
 }
 
+// A pi window covers only its provider, even when both offer the same model.
+func TestQuotaOtherTokensByProvider(t *testing.T) {
+	t.Parallel()
+	s, _, _ := setup(t)
+	now := time.Now()
+	q := api.Quota{Agents: []api.AgentQuota{
+		{Agent: api.AgentPi, Provider: "opencode", Windows: []api.QuotaWindow{{Group: "session"}}},
+		{Agent: api.AgentPi, Provider: "opencode-go", Windows: []api.QuotaWindow{{Group: "session", Model: "flash"}}},
+	}}
+	for _, row := range []store.Usage{
+		{Model: "opencode/flash", Input: 10},
+		{Model: "opencode-go/flash", Input: 20},
+		{Model: "opencode-go/pro", Input: 40},
+	} {
+		row.Agent, row.At = "pi", now.UnixMilli()-1
+		if err := s.st.AddUsage(row); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := s.countOtherTokens(t.Context(), &q, now, func(_, _ string) bool { return false }); err != nil {
+		t.Fatal(err)
+	}
+	if q.Agents[0].Windows[0].OtherTokens != 10 || q.Agents[1].Windows[0].OtherTokens != 20 {
+		t.Fatalf("provider shares: %+v", q.Agents)
+	}
+}
+
 // An online peer with the previous method list. It must receive no quota RPC.
 type oldQuotaPeer struct {
 	t     *testing.T

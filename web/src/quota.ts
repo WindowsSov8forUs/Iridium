@@ -22,14 +22,14 @@ export const useUsageQuota = (scope: UsageScope) => {
   const q = useQuery({ ...usageQuotaQ(scope), enabled: full }).data;
   return full ? q : undefined;
 };
-const quotaAt = (session?: string) => (session ? sessionQuotaQ(session) : quotaQ);
+const quotaAt = (session?: string, model?: string) => (session ? sessionQuotaQ(session, model) : quotaQ);
 
 /** Read a session's account independently of this node's accounts.
  *  Keep both behind the same permission check, including cached data. */
-export const useQuota = (session?: string): Quota | undefined => {
+export const useQuota = (session?: string, model?: string): Quota | undefined => {
   const full = useHostAccess();
   const q = useQuery<AgentQuota | Quota | null, Error, Quota>({
-    ...(quotaAt(session) as { queryKey: readonly string[]; queryFn: () => Promise<AgentQuota | Quota | null>; select?: (q: AgentQuota | Quota | null) => Quota; staleTime: number }),
+    ...(quotaAt(session, model) as { queryKey: readonly string[]; queryFn: () => Promise<AgentQuota | Quota | null>; select?: (q: AgentQuota | Quota | null) => Quota; staleTime: number }),
     enabled: full,
     refetchInterval: quotaQ.refetchInterval,
   }).data;
@@ -37,7 +37,7 @@ export const useQuota = (session?: string): Quota | undefined => {
 };
 
 /** A session's read is independent of this node's and of other nodes'. */
-const readKey = (agent: Agent, session?: string) => (session ? "session:" + session : agent);
+const readKey = (agent: Agent, session?: string, model?: string) => (session ? `session:${session}\u0000${model ?? ""}` : agent);
 const reads = new Map<string, { at: number; out: boolean; slow: boolean }>();
 const readSubs = new Set<() => void>();
 const told = () => readSubs.forEach((f) => f());
@@ -48,8 +48,8 @@ const SLOW = 400;
 
 /** Pointing at, pressing and opening the bars share one refresh for the
  *  selected account. Keep the last read on failure. */
-export function refreshQuota(agent: Agent, session?: string, client = queryClient) {
-  const key = readKey(agent, session);
+export function refreshQuota(agent: Agent, session?: string, client = queryClient, model?: string) {
+  const key = readKey(agent, session, model);
   const now = Date.now();
   for (const [k, r] of reads) if (!r.out && now - r.at >= REFRESH_EVERY) reads.delete(k);
   if (reads.has(key)) return;
@@ -57,7 +57,7 @@ export function refreshQuota(agent: Agent, session?: string, client = queryClien
   reads.set(key, at);
   told();
   const slow = setTimeout(() => at.out && ((at.slow = true), told()), SLOW);
-  const { queryKey } = quotaAt(session);
+  const { queryKey } = quotaAt(session, model);
   const request = session ? api.sessionQuota(session, true) : api.quotaRefresh(agent);
   void request
     .then(async (q) => {
@@ -76,10 +76,10 @@ export function refreshQuota(agent: Agent, session?: string, client = queryClien
 
 /** Whether agent's quota is being read for a while now (refreshQuota): its read time says 读取中
  *  meanwhile. */
-export function useReading(agent: Agent, session?: string): boolean {
+export function useReading(agent: Agent, session?: string, model?: string): boolean {
   return useSyncExternalStore(
     (f) => (readSubs.add(f), () => readSubs.delete(f)),
-    () => !!reads.get(readKey(agent, session))?.slow,
+    () => !!reads.get(readKey(agent, session, model))?.slow,
   );
 }
 
@@ -122,8 +122,9 @@ export const quotaRead = (q: Quota | undefined): AgentQuota[] =>
     .filter((a) => a.windows.length > 0 || (a.balance?.length ?? 0) > 0)
     .sort((a, b) => AGENTS.indexOf(a.agent) - AGENTS.indexOf(b.agent) || b.at - a.at);
 
-/** A quota window's key, for hiding it in the settings: agent, account, window. */
-export const quotaKey = (q: { agent: Agent; account?: string }, w: QuotaWindow) => [q.agent, q.account ?? "", w.group, w.model ?? ""].join(":");
+/** Quota rows are separate for every provider on the same login. */
+export const quotaAccountKey = (q: Pick<AgentQuota, "agent" | "provider" | "account">) => [q.agent, q.provider ?? "", q.account ?? ""].join(":");
+export const quotaKey = (q: Pick<AgentQuota, "agent" | "provider" | "account">, w: QuotaWindow) => [quotaAccountKey(q), w.group, w.model ?? ""].join(":");
 
 const bare = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, "");
 /** Whether window w is this session's: one of all its models (no model), Claude's Fable window
@@ -146,10 +147,10 @@ export function windowFor(w: QuotaWindow, using: (string | undefined)[]): boolea
 
 /** A window's name: the agent's, its span, the models it is for ("Claude 7 天 Fable"); Antigravity's
  *  windows are its models' families' own, by them and the span ("Gemini 5 小时", the user, 2026-11-16). */
-export function windowName(agent: Agent, w: QuotaWindow): string {
+export function windowName(agent: Agent, w: QuotaWindow, provider?: string): string {
   const base = w.group === "session" ? t("quota.session") : w.group === "weekly" ? t("quota.weekly") : w.group;
   if (agent === "agy" && w.model) return `${w.model} ${base}`;
-  return `${agentName(agent)} ${base}${w.model ? ` ${w.model}` : ""}`;
+  return `${provider || agentName(agent)} ${base}${w.model ? ` ${w.model}` : ""}`;
 }
 
 /** An agent's plan as its quota read says it (Claude, Antigravity), in a word: Max, Pro; none known, "". */

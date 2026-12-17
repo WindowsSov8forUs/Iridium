@@ -41,7 +41,7 @@ func (s *Server) home(w http.ResponseWriter, r *http.Request) {
 	slices.SortStableFunc(q, func(a, b api.AgentQuota) int { return cmp.Compare(b.At, a.At) })
 	for _, a := range q {
 		for _, x := range a.Windows {
-			out.Quota = append(out.Quota, api.HomeWindow{Agent: a.Agent, Group: x.Group, Model: x.Model, Percent: x.Percent})
+			out.Quota = append(out.Quota, api.HomeWindow{Agent: a.Agent, Provider: a.Provider, Group: x.Group, Model: x.Model, Percent: x.Percent})
 		}
 	}
 	all, err := s.allApps()

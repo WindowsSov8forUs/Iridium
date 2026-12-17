@@ -645,8 +645,10 @@ type record struct {
 	Data    json.RawMessage `json:"data"`
 	Error   json.RawMessage `json:"error"`
 	// extension_ui_request
-	Method string `json:"method"`
-	Title  string `json:"title"`
+	Method     string `json:"method"`
+	Title      string `json:"title"`
+	StatusKey  string `json:"statusKey"`
+	StatusText string `json:"statusText"`
 	// message_*
 	Message *struct {
 		Role     string          `json:"role"`
@@ -722,6 +724,13 @@ func (d *Driver) feed(line []byte, replay bool) []byte {
 	case "response":
 		d.response(&m)
 	case "extension_ui_request":
+		if m.Method == "setStatus" && m.StatusKey == "iridium:quota" {
+			var quotas agent.ProviderQuotas
+			if json.Unmarshal([]byte(m.StatusText), &quotas) == nil && len(quotas.Providers) > 0 {
+				d.EmitLocked(quotas)
+			}
+			return nil
+		}
 		return d.dialog(&m, replay)
 	case "agent_start":
 		// Retries and steering start more runs before the turn settles; only the first starts it.

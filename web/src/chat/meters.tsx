@@ -25,7 +25,7 @@ import { farNode, isFar } from "../node";
 import { EffortSlider, levelName, noteLevelNames } from "./effort";
 import { hasMark, ModeMark, modeName } from "../modes";
 import { openUsage } from "../route";
-import { currentWindows, quotaKey, quotaRead, refreshQuota, useQuota, useReading, windowFor, windowName } from "../quota";
+import { currentWindows, quotaAccountKey, quotaKey, quotaRead, refreshQuota, useQuota, useReading, windowFor, windowName } from "../quota";
 
 const k = (n: number) => (n >= 100_000 ? `${Math.round(n / 1000)}k` : n >= 1000 ? `${(n / 1000).toFixed(1)}k` : `${n}`);
 
@@ -292,8 +292,8 @@ export function windowNote(w: QuotaWindow, lang: string, now = Date.now()): stri
 
 /** A window's name and percent, as the bars' label says it: one kept from an earlier read with
  *  when that was. */
-const windowLabel = (agent: Agent, w: QuotaWindow, lang: string) =>
-  `${windowName(agent, w)} ${Math.round(w.percent)}%${w.cached ? ` (${windowNote(w, lang)})` : ""}`;
+const windowLabel = (q: AgentQuota, w: QuotaWindow, lang: string) =>
+  `${windowName(q.agent, w, q.provider)} ${Math.round(w.percent)}%${w.cached ? ` (${windowNote(w, lang)})` : ""}`;
 
 /** A window's fill and text tones: red full, amber nearly full. */
 export const quotaTone = (pct: number) => (pct >= 95 ? ["bg-err", "text-err"] : pct >= 80 ? ["bg-need", "text-need"] : ["bg-ink-3", "text-ink-3"]) as [string, string];
@@ -330,7 +330,7 @@ export function barRows<W extends { group: string; model?: string }>(windows: W[
  *  the home page's capsule): up to two rows (barRows), omitting empty rows so single-window
  *  agents (e.g. weekly-only Codex) do not show a blank placeholder bar; a row of several windows
  *  draws shorter bars side by side; each fill gliding to its new percent; faded when stale. */
-export function MiniBars({ q, windows, stale, className, width = 36, bar = 3 }: { q: { agent: Agent; account?: string }; windows: QuotaWindow[]; stale: boolean; className?: string; width?: number; bar?: number }) {
+export function MiniBars({ q, windows, stale, className, width = 36, bar = 3 }: { q: Pick<AgentQuota, "agent" | "provider" | "account">; windows: QuotaWindow[]; stale: boolean; className?: string; width?: number; bar?: number }) {
   const rows = barRows(windows).filter((row) => row.length > 0);
   return (
     <span className={cn("flex flex-col justify-center transition-opacity", stale && "opacity-50", className)} style={{ width, gap: bar }}>
@@ -384,10 +384,10 @@ export function creditsText(c: QuotaCredits): string {
   return t("quota.creditsUnit", { n: creditsValue(c) });
 }
 
-export function QuotaDetail({ q, windows, live, session, toUsage }: { q: AgentQuota; windows: QuotaWindow[]; live?: boolean; session?: string; toUsage?: () => void }) {
+export function QuotaDetail({ q, windows, live, session, model, toUsage }: { q: AgentQuota; windows: QuotaWindow[]; live?: boolean; session?: string; model?: string; toUsage?: () => void }) {
   const lang = useLang();
   const { idle, stale } = quotaAge(q, live);
-  const reading = useReading(q.agent, session);
+  const reading = useReading(q.agent, session, model);
   const balance = q.balance ?? [];
   const credits = q.credits && q.credits.remaining > 0 ? q.credits : undefined;
   return (
@@ -417,7 +417,7 @@ export function QuotaDetail({ q, windows, live, session, toUsage }: { q: AgentQu
         {windows.map((w) => {
           const pct = Math.round(w.percent);
           const [fill, text] = quotaTone(pct);
-          const name = windowName(q.agent, w);
+          const name = windowName(q.agent, w, q.provider);
           const note = windowNote(w, lang);
           return (
             <li key={quotaKey(q, w)} className="grid gap-1.5">
@@ -460,10 +460,11 @@ export function QuotaBars({ agent, machine, session, live, using, open, onOpenCh
   const lang = useLang();
   const phone = useMedia(PHONE) || !!compact;
   useMinute(); // "read 5 min ago" and the fading, again each minute
-  const quota = useQuota(session);
+  const model = using[0];
+  const quota = useQuota(session, model);
   const qc = useQueryClient();
   const refresh = () => {
-    if (quota && (session || !machine)) refreshQuota(agent, session, qc);
+    if (quota && (session || !machine)) refreshQuota(agent, session, qc, model);
   };
   // Opened from elsewhere (/usage), as pressed.
   useEffect(() => {
@@ -501,7 +502,7 @@ export function QuotaBars({ agent, machine, session, live, using, open, onOpenCh
     );
   const { stale } = quotaAge(q, live);
   const title = windows.length ? t("quota.title") : credits && !balance.length ? t("quota.credits") : t("quota.balance");
-  const label = `${title}: ${[...windows.map((w) => windowLabel(agent, w, lang)), ...balance.map((b) => money(b.currency, b.total)), ...(credits ? [creditsText(credits)] : [])].join(", ")}`;
+  const label = `${title}: ${[...windows.map((w) => windowLabel(q, w, lang)), ...balance.map((b) => money(b.currency, b.total)), ...(credits ? [creditsText(credits)] : [])].join(", ")}`;
   return (
     <Popover.Root open={open} onOpenChange={opened}>
       <Tip label={title}>
@@ -538,7 +539,7 @@ export function QuotaBars({ agent, machine, session, live, using, open, onOpenCh
         />
       </Tip>
       <PopSurface side="top" align="start" className="w-[min(calc(300px*var(--s)),calc(100vw-16px))] p-3.5">
-        <QuotaDetail q={q} windows={windows} live={live} session={session} toUsage={usage ? toUsage : undefined} />
+        <QuotaDetail q={q} windows={windows} live={live} session={session} model={model} toUsage={usage ? toUsage : undefined} />
       </PopSurface>
     </Popover.Root>
   );
@@ -557,10 +558,10 @@ export function AccountsQuota({ className, agent }: { className?: string; agent?
   return (
     <div className={cn("grid gap-4", className)}>
       {qs.map((q) => (
-        <section key={`${q.agent}:${q.account ?? ""}`} aria-label={agentName(q.agent)} className="grid content-start gap-2">
+        <section key={quotaAccountKey(q)} aria-label={q.provider || agentName(q.agent)} className="grid content-start gap-2">
           <div className="flex min-w-0 items-center gap-2 text-sm">
             <Logo agent={q.agent} size={14} />
-            <span className="shrink-0 font-medium">{agentName(q.agent)}</span>
+            <span className="shrink-0 font-medium">{q.provider || agentName(q.agent)}</span>
             {(q.account || q.plan) && <span className="min-w-0 truncate text-xs text-ink-3">{[q.account, q.plan].filter(Boolean).join(" ")}</span>}
           </div>
           <div>

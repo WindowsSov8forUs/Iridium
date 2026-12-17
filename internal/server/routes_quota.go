@@ -81,9 +81,10 @@ func quotaModel(s string) string {
 // selects this viewer's usage; only its complement contributes to the anonymous share.
 func (s *Server) countOtherTokens(ctx context.Context, q *api.Quota, now time.Time, belongs func(terminal, via string) bool) error {
 	type window struct {
-		w      *api.QuotaWindow
-		start  int64
-		models []string
+		w        *api.QuotaWindow
+		start    int64
+		provider string
+		models   []string
 	}
 	windows := make(map[string][]window)
 	first := now.UnixMilli()
@@ -94,7 +95,7 @@ func (s *Server) countOtherTokens(ctx context.Context, q *api.Quota, now time.Ti
 			if !ok || start > now.UnixMilli() {
 				continue
 			}
-			entry := window{w: w, start: start}
+			entry := window{w: w, start: start, provider: agent.Provider}
 			for model := range strings.SplitSeq(w.Model, " · ") {
 				if m := quotaModel(model); m != "" {
 					entry.models = append(entry.models, m)
@@ -116,11 +117,19 @@ func (s *Server) countOtherTokens(ctx context.Context, q *api.Quota, now time.Ti
 		if len(ws) == 0 || r.Tokens <= 0 || belongs(r.Terminal, r.Via) {
 			continue
 		}
-		model := quotaModel(r.Model)
 		for _, entry := range ws {
 			if r.At < entry.start {
 				continue
 			}
+			model := r.Model
+			if entry.provider != "" {
+				var ok bool
+				model, ok = strings.CutPrefix(model, entry.provider+"/")
+				if !ok {
+					continue
+				}
+			}
+			model = quotaModel(model)
 			matches := entry.w.Model == ""
 			for _, name := range entry.models {
 				if strings.Contains(model, name) {

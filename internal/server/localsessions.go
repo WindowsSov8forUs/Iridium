@@ -231,13 +231,7 @@ func (l localSessions) Quota(ctx context.Context, id string, refresh bool) (*api
 		}
 		cancel()
 	}
-	var out *api.AgentQuota
-	for _, q := range l.Manager.Quota().Agents {
-		if q.Agent == st.Agent && (out == nil || q.At > out.At) {
-			out = &q
-		}
-	}
-	return out, nil
+	return l.Manager.QuotaFor(st.Agent, st.Model), nil
 }
 
 // Usage is the tokens used here where session id's agent runs: for one run for another Iridium

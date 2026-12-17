@@ -661,7 +661,7 @@ func (p linkPeer) PeerQuota(ctx context.Context, offset int) (api.Quota, error) 
 	for _, q := range p.s.m.Quota().Agents {
 		for _, offer := range offered {
 			if offer.Agent == q.Agent && len(q.Windows) > 0 {
-				out.Agents = append(out.Agents, api.AgentQuota{Agent: q.Agent, Windows: slices.Clone(q.Windows), At: q.At, Live: q.Live})
+				out.Agents = append(out.Agents, api.AgentQuota{Agent: q.Agent, Provider: q.Provider, Windows: slices.Clone(q.Windows), At: q.At, Live: q.Live})
 				break
 			}
 		}

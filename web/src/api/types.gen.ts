@@ -454,18 +454,18 @@ export interface ContextCategory {
   kind: string; // used | buffer | free | deferred
 }
 /**
- * Quota is GET /v1/internal/quota: each agent's account as last read, its quota windows or its
- * balance.
+ * Quota is GET /v1/internal/quota: the last read for each agent and provider.
  */
 export interface Quota {
   agents: AgentQuota[];
 }
 /**
- * AgentQuota is one agent and account's windows. Live: a process of that agent and account runs,
- * so they are kept fresh; else they are the last read, and At says how old.
+ * AgentQuota gives the windows and balance for one account on one provider.
+ * Live means a process on this login keeps them fresh. At says when they were read.
  */
 export interface AgentQuota {
   agent: Agent;
+  provider?: string; // pi: the provider in provider/model
   /**
    * Node: the execution node in scope=used, empty for this Iridium.
    */
@@ -4259,11 +4259,11 @@ export interface HomeDay {
   tokens: number /* int64 */;
 }
 /**
- * HomeWindow is one quota window: its agent, span and model name it (as QuotaWindow), and how
- * much of it is used.
+ * HomeWindow shows how much of a quota window is used, by agent, provider, span and model.
  */
 export interface HomeWindow {
   agent: Agent;
+  provider?: string;
   group: string;
   model?: string;
   percent: number /* float64 */;

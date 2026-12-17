@@ -509,8 +509,8 @@ export function nodeStateSoon(id: string): void {
 }
 /** The quota of the account a session another Iridium runs is under, asked of that one
  *  (meters.tsx QuotaBars): one it runs for this one, or an agent of its channel (nodeStateAhead). */
-export const sessionQuotaQ = (session: string) => ({
-  queryKey: ["quota", "session", session],
+export const sessionQuotaQ = (session: string, model?: string) => ({
+  queryKey: model ? ["quota", "session", session, model] : ["quota", "session", session],
   queryFn: () => api.sessionQuota(session),
   select: (q: AgentQuota | null): Quota => ({ agents: q ? [q] : [] }),
   staleTime: 30_000,

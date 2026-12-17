@@ -34,7 +34,13 @@ const bucketStart = (key: string, offset?: number) => {
 const bare = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, "");
 /** Whether a row's model is the window's: a window of all models, or one whose model (any of
  *  "Claude · GPT") the row's model holds. */
-const ofModel = (w: QuotaWindow, model: string) => !w.model || w.model.split(" · ").some((m) => !!bare(m) && bare(model).includes(bare(m)));
+const ofModel = (w: QuotaWindow, model: string, provider?: string) => {
+  if (provider) {
+    if (!model.startsWith(provider + "/")) return false;
+    model = model.slice(provider.length + 1);
+  }
+  return !w.model || w.model.split(" · ").some((m) => !!bare(m) && bare(model).includes(bare(m)));
+};
 
 const rowTokens = (r: UsageRow) => r.input + r.output + r.cacheRead + r.cacheWrite;
 
@@ -42,7 +48,7 @@ const rowTokens = (r: UsageRow) => r.input + r.output + r.cacheRead + r.cacheWri
  *  来源 list's), 其他 last; its parts add up to its percent. u: the hourly usage for a 5 小时 window,
  *  the daily for a 7 天 one (each bucket from its start counted whole). known: a source that has a
  *  name and colour; the rest are 其他. Nothing used in the span: all of it 其他. */
-export function shares(agent: Agent, w: QuotaWindow, u: Usage | undefined, known: (id: string) => boolean, order: readonly string[], now = Date.now(), node?: string): [string, number][] {
+export function shares(agent: Agent, w: QuotaWindow, u: Usage | undefined, known: (id: string) => boolean, order: readonly string[], now = Date.now(), node?: string, provider?: string): [string, number][] {
   const pct = Math.max(0, Math.min(100, w.percent));
   if (pct <= 0) return [];
   const start = spanStart(w, now);
@@ -55,7 +61,7 @@ export function shares(agent: Agent, w: QuotaWindow, u: Usage | undefined, known
   if (all) by.set(OTHER, all);
   for (const r of u.rows) {
     if (node !== undefined && (r.machine ?? "") !== node) continue;
-    if (r.agent !== agent || !ofModel(w, r.model) || bucketStart(r.day, offset) + step <= start) continue;
+    if (r.agent !== agent || !ofModel(w, r.model, provider) || bucketStart(r.day, offset) + step <= start) continue;
     const n = rowTokens(r);
     if (n <= 0) continue;
     const id = known(r.terminal) ? r.terminal : OTHER;
@@ -138,8 +144,8 @@ export function UsageQuota({ qs, hour, week, hidden, order, color, name, nodes }
             )}
             <ul className="m-0 flex list-none flex-col gap-3 p-0">
               {groups.get(id)!.flatMap((q) => q.windows.map((w) => (
-                <ShareRow key={`${id}\u0000${quotaKey(q, w)}`} agent={q.agent} w={w} label={windowName(q.agent, w)}
-                  parts={shares(q.agent, w, w.group === "session" ? hour : week, known, order, now, nodes ? id : undefined)}
+                <ShareRow key={`${id}\u0000${quotaKey(q, w)}`} agent={q.agent} w={w} label={windowName(q.agent, w, q.provider)}
+                  parts={shares(q.agent, w, w.group === "session" ? hour : week, known, order, now, nodes ? id : undefined, q.provider)}
                   color={paint} name={named} />
               )))}
             </ul>

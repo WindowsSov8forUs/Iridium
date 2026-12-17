@@ -251,6 +251,10 @@ type (
 		Total   *Usage
 		CostUSD *float64
 	}
+	// ProviderQuotas reports the providers whose quota the agent just read.
+	ProviderQuotas struct {
+		Providers []ProviderQuota `json:"providers"`
+	}
 	// QuotaHit: the agent was refused for its quota until ResetsAt (ms), or told it may go on.
 	QuotaHit struct {
 		Exhausted bool
@@ -297,6 +301,7 @@ func (Started) event()        {}
 func (Cleared) event()        {}
 func (Hello) event()          {}
 func (TurnUsage) event()      {}
+func (ProviderQuotas) event() {}
 func (QuotaHit) event()       {}
 func (Compacted) event()      {}
 func (ProtocolError) event()  {}
@@ -343,6 +348,16 @@ func (t Tokens) Sub(o Tokens) Tokens {
 type ModelUsage struct {
 	Tokens
 	CostUSD float64 `json:"costUsd"`
+}
+
+// ProviderQuota is one provider's read. Partial has the same meaning as in Usage.
+type ProviderQuota struct {
+	Provider string            `json:"provider"`
+	PlanType string            `json:"planType,omitempty"`
+	Partial  bool              `json:"partial,omitempty"`
+	Windows  []api.QuotaWindow `json:"windows,omitempty"`
+	Balance  []api.Balance     `json:"balance,omitempty"`
+	Credits  *api.QuotaCredits `json:"credits,omitempty"`
 }
 
 // Usage is a session's use so far, by model, as the agent counts it (Claude: across resumes),

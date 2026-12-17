@@ -314,6 +314,22 @@ func TestTurn(t *testing.T) {
 	}
 }
 
+// One RPC setStatus from pi can carry both quota windows and a different provider's balance.
+func TestProviderQuotas(t *testing.T) {
+	h := &harness{t: t}
+	d := New(Options{Emit: h.record})
+	d.Feed([]byte(`{"type":"extension_ui_request","id":"ac56eeb9-581c-4d8e-9f54-dd598f77f28d","method":"setStatus","statusKey":"iridium:quota","statusText":"{\"providers\":[{\"provider\":\"openai-codex\",\"planType\":\"plus\",\"partial\":true,\"windows\":[{\"group\":\"session\",\"percent\":24,\"resetsAt\":1797480000000}],\"credits\":{\"remaining\":12}},{\"provider\":\"deepseek\",\"balance\":[{\"currency\":\"CNY\",\"total\":85,\"granted\":10,\"toppedUp\":75}]}]}"}`), false)
+	want := []agent.ProviderQuota{
+		{Provider: "openai-codex", PlanType: "plus", Partial: true,
+			Windows: []api.QuotaWindow{{Group: "session", Percent: 24, ResetsAt: 1797480000000}},
+			Credits: &api.QuotaCredits{Remaining: 12}},
+		{Provider: "deepseek", Balance: []api.Balance{{Currency: "CNY", Total: 85, Granted: 10, ToppedUp: 75}}},
+	}
+	if got := find[agent.ProviderQuotas](h); len(got) != 1 || !reflect.DeepEqual(got[0].Providers, want) {
+		t.Fatalf("provider quotas: %+v", got)
+	}
+}
+
 func TestNestedToolEvents(t *testing.T) {
 	h := &harness{t: t}
 	d := New(Options{Emit: h.record})

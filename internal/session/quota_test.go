@@ -23,8 +23,8 @@ func TestQuotaOfThisComputerAlone(t *testing.T) {
 	here := &Hosted{m: m, id: "here", meta: meta{ID: "here", Agent: api.AgentCodex}, live: true}
 	there := &Hosted{m: m, id: "there", meta: meta{ID: "there", Agent: api.AgentCodex, Machine: "m1"}, live: true}
 	m.hosted["here"], m.hosted["there"] = here, there
-	here.setQuota(&agent.Usage{Windows: []api.QuotaWindow{{Group: "session", Percent: 10}}}, nil)
-	there.setQuota(&agent.Usage{Windows: []api.QuotaWindow{{Group: "session", Percent: 90}}}, nil)
+	here.setQuota("", &agent.Usage{Windows: []api.QuotaWindow{{Group: "session", Percent: 10}}}, nil)
+	there.setQuota("", &agent.Usage{Windows: []api.QuotaWindow{{Group: "session", Percent: 90}}}, nil)
 
 	if got := m.Quota().Agents; len(got) != 1 || got[0].Windows[0].Percent != 10 || !got[0].Live {
 		t.Fatalf("windows %+v, want this computer's alone", got)
@@ -47,6 +47,36 @@ func TestQuotaOfThisComputerAlone(t *testing.T) {
 	m2.loadQuota()
 	if got := m2.Quota().Agents; len(got) != 1 || got[0].Windows[0].Percent != 10 {
 		t.Fatalf("loaded %+v", got)
+	}
+}
+
+// One pi process reports several providers. Only the current model's provider is shown
+// in the session, and all providers on its login are live.
+func TestPiProviderQuota(t *testing.T) {
+	t.Parallel()
+	cfg := config.Default()
+	cfg.StateDir = t.TempDir()
+	m := &Manager{o: Options{Config: cfg, Logf: t.Logf}, hosted: map[string]*Hosted{}, quota: map[string]keptQuota{}}
+	h := &Hosted{m: m, id: "p", meta: meta{Agent: api.AgentPi}, live: true}
+	m.hosted[h.id] = h
+	h.onEvent(agent.ProviderQuotas{Providers: []agent.ProviderQuota{
+		{Provider: "openai-codex", Windows: []api.QuotaWindow{{Group: "weekly", Percent: 24}}},
+		{Provider: "deepseek", Balance: []api.Balance{{Currency: "CNY", Total: 85}}},
+	}})
+	if got := m.Quota().Agents; len(got) != 2 || !got[0].Live || !got[1].Live {
+		t.Fatalf("live providers: %+v", got)
+	}
+	h.model = "openai-codex/gpt-5.4"
+	if q, err := m.QuotaOf(h.id); err != nil || q == nil || len(q.Windows) != 1 || q.Windows[0].Percent != 24 {
+		t.Fatalf("windows: %+v %v", q, err)
+	}
+	h.model = "deepseek/deepseek-chat"
+	if q, err := m.QuotaOf(h.id); err != nil || q == nil || len(q.Balance) != 1 || q.Balance[0].Total != 85 {
+		t.Fatalf("balance: %+v %v", q, err)
+	}
+	h.model = "openai/gpt-5.4"
+	if q, err := m.QuotaOf(h.id); err != nil || q != nil {
+		t.Fatalf("unknown provider: %+v %v", q, err)
 	}
 }
 
