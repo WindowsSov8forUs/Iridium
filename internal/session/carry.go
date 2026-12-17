@@ -286,7 +286,8 @@ func (m *Manager) setQuota(q api.AgentQuota, u *agent.Usage) {
 		q.Windows, q.Credits, q.PlanType, partial = u.Windows, u.Credits, u.Plan, u.Partial
 	}
 	login := m.AccountMark(q.Agent)
-	m.mu.Lock()
+	m.quotaMu.Lock()
+	defer m.quotaMu.Unlock()
 	var was *api.AgentQuota
 	if w, ok := m.quota[keyOf(q)]; ok {
 		was = &w.AgentQuota
@@ -300,13 +301,14 @@ func (m *Manager) setQuota(q api.AgentQuota, u *agent.Usage) {
 	for _, q := range m.quota {
 		saved = append(saved, q)
 	}
-	m.mu.Unlock()
 	if err := writeJSON(filepath.Join(m.o.Config.StatePath(), fileQuota), saved); err != nil {
 		m.o.Logf("session: quota: %v", err)
 	}
 }
 
 func (m *Manager) loadQuota() {
+	m.quotaMu.Lock()
+	defer m.quotaMu.Unlock()
 	b, err := os.ReadFile(filepath.Join(m.o.Config.StatePath(), fileQuota))
 	if err != nil {
 		return
@@ -315,11 +317,9 @@ func (m *Manager) loadQuota() {
 	if json.Unmarshal(b, &saved) != nil {
 		return
 	}
-	m.mu.Lock()
 	for _, q := range saved {
 		m.quota[keyOf(q.AgentQuota)] = q
 	}
-	m.mu.Unlock()
 }
 
 // UpgradeQuota drops from the quota kept in state what an earlier Iridium read at another
@@ -369,17 +369,17 @@ func (m *Manager) Quota() api.Quota {
 		}
 		h.mu.Unlock()
 	}
-	m.mu.Lock()
+	m.quotaMu.Lock()
 	cur := map[api.Agent]string{}
 	for _, a := range m.quota {
 		cur[a.Agent] = ""
 	}
-	m.mu.Unlock()
+	m.quotaMu.Unlock()
 	for a := range cur {
-		cur[a] = m.AccountMark(a) // reads files: not under m.mu
+		cur[a] = m.AccountMark(a) // reads files: not under quotaMu
 	}
-	m.mu.Lock()
-	defer m.mu.Unlock()
+	m.quotaMu.Lock()
+	defer m.quotaMu.Unlock()
 	mine := func(q keptQuota) bool { return cur[q.Agent] != "" && q.Login == cur[q.Agent] }
 	shown := map[api.Agent]string{} // the key shown of each agent
 	for k, a := range m.quota {

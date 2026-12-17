@@ -127,8 +127,11 @@ type Manager struct {
 
 	mu     sync.Mutex
 	hosted map[string]*Hosted
-	loaded bool                 // Load was done
-	quota  map[string]keptQuota // by quotaKey
+	loaded bool // Load was done
+
+	// Serialize quota updates through the rename of quota.json so an older snapshot cannot win.
+	quotaMu sync.Mutex
+	quota   map[string]keptQuota // by quotaKey
 
 	wmu      sync.Mutex
 	watchers []func(Notice)
