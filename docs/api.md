@@ -270,7 +270,7 @@ agent 用 `ir sh <电脑>[:目录] -- 命令`：2026-12-04 起在终端里跑（
 
 ## 设置
 
-`GET /v1/internal/settings` 给 `Settings`：`idleReap`（`"1h"`、`"15m"`，`"0"` 是不回收）、`quotaHidden`（隐藏的额度条，`<agent>:<账号>:<窗口>:<模型>`）、`modes`（agent → 新会话的审批模式，没列的用 agent 自己的）、`lang`（用户的语言 `zh`/`en`，网页设置里选的；`""` 是还没告诉过，网页发现是空的就报自己的；托管 agent 下次启动时写进系统提示）、`beta`（Beta 更新：查更新也算 beta 版并自动安装，配置 `update.beta`，默认关；见“更新”）、`sync`（同步更新：和哪些 Link 的 Iridium 两边互相跟着升，节点 ID 的列表；配置 `update.sync`；只读，由 `PUT internal/apps/{id}/sync` 改，见 `docs/link.md`“同步更新”）。
+`GET /v1/internal/settings` 给 `Settings`：`idleReap`（`"1h"`、`"15m"`，`"0"` 是不回收）、`modes`（agent → 新会话的审批模式，没列的用 agent 自己的）、`lang`（用户的语言 `zh`/`en`，网页设置里选的；`""` 是还没告诉过，网页发现是空的就报自己的；托管 agent 下次启动时写进系统提示）、`beta`（Beta 更新：查更新也算 beta 版并自动安装，配置 `update.beta`，默认关；见“更新”）、`sync`（同步更新：和哪些 Link 的 Iridium 两边互相跟着升，节点 ID 的列表；配置 `update.sync`；只读，由 `PUT internal/apps/{id}/sync` 改，见 `docs/link.md`“同步更新”）。
 
 - `PUT /v1/internal/settings` 带 `SettingsPatch`，只改给了的项；`modes` 里给 `""` 是去掉那个 agent 的。时长不对、agent 没有这个模式回 400。
 - 先读配置文件，只改这几项再写回（文件里别的照旧），同时改内存：空闲回收下次判断时就用新的，审批模式从下一次拉起起。

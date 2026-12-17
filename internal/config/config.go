@@ -32,8 +32,6 @@ type Config struct {
 	StopGrace Duration `json:"stopGrace"`
 	// Modes are the approval mode a new session of each agent starts in; none: the agent's own.
 	Modes map[string]string `json:"modes,omitempty"`
-	// QuotaHidden are the quota bars the page does not show, each "<agent>:<account>:<group>:<model>".
-	QuotaHidden []string `json:"quotaHidden,omitempty"`
 	// Lang is the user's language, as the web settings last set it: "zh", "en"; "" not yet known.
 	// Hosted agents are told it (assemble.System).
 	Lang string `json:"lang,omitempty"`
@@ -133,10 +131,11 @@ type Update struct {
 // join it); crashResume and quotaResume (2026-11-24: nothing is continued by itself); pairing
 // (kumo, 2026-12-02: pairing is always open, no switch); update.follow (2026-12-11: one way, set
 // on one side; 同步更新, update.sync, is both ways, so none is taken over); public.enabled
-// (kumo #603, 2026-12-16: whether others log in follows from listen and public.origin). One is
+// (kumo #603, 2026-12-16: whether others log in follows from listen and public.origin).
+// quotaHidden (2026-12-17: no page reads or writes it since dce48054). One is
 // dropped before decoding only once Config has no field by its name, so it is listed ahead of its
 // removal; any other unknown field is still an error.
-var legacy = []string{"pairClosed", "chatDir", "update.manual", "update.every", "push", "enterInTurn", "crashResume", "quotaResume", "pairing", "update.follow", "public.enabled"}
+var legacy = []string{"pairClosed", "chatDir", "update.manual", "update.every", "push", "enterInTurn", "crashResume", "quotaResume", "pairing", "update.follow", "public.enabled", "quotaHidden"}
 
 // Source is where to look for new versions, "" for nowhere.
 func (u Update) Source(fallback string) string {

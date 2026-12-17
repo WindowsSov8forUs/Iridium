@@ -30,15 +30,15 @@ func TestSettings(t *testing.T) {
 	})
 	var st api.Settings
 	l.want(200, "web", "GET", "/v1/internal/settings", nil, &st)
-	if st.IdleReap != "30m" || len(st.QuotaHidden) != 0 || st.Modes == nil || st.Lang != "" {
+	if st.IdleReap != "30m" || st.Modes == nil || st.Lang != "" {
 		t.Fatalf("defaults: %+v", st)
 	}
 
-	reap, hidden := "15m", []string{"claude:me@example.com:weekly:", "claude:me@example.com:weekly:"}
+	reap := "15m"
 	fr, zh := "fr", "zh"
 	l.want(400, "web", "PUT", "/v1/internal/settings", api.SettingsPatch{Lang: &fr}, nil)
-	l.want(200, "web", "PUT", "/v1/internal/settings", api.SettingsPatch{IdleReap: &reap, QuotaHidden: &hidden, Modes: map[string]string{"claude": "plan", "codex": "untrusted"}, Lang: &zh}, &st)
-	if st.IdleReap != "15m" || len(st.QuotaHidden) != 1 || st.Modes["claude"] != "plan" || st.Modes["codex"] != "untrusted" || st.Lang != "zh" {
+	l.want(200, "web", "PUT", "/v1/internal/settings", api.SettingsPatch{IdleReap: &reap, Modes: map[string]string{"claude": "plan", "codex": "untrusted"}, Lang: &zh}, &st)
+	if st.IdleReap != "15m" || st.Modes["claude"] != "plan" || st.Modes["codex"] != "untrusted" || st.Lang != "zh" {
 		t.Fatalf("after the change: %+v", st)
 	}
 	if tu := l.s.m.Tuned(); tu.IdleReap != 15*time.Minute || tu.Modes["claude"] != "plan" {
@@ -48,7 +48,7 @@ func TestSettings(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if saved.IdleReap.D() != 15*time.Minute || saved.Modes["codex"] != "untrusted" || len(saved.QuotaHidden) != 1 || !slices.Equal(saved.FolderRoots, []string{l.work}) || saved.Lang != "zh" {
+	if saved.IdleReap.D() != 15*time.Minute || saved.Modes["codex"] != "untrusted" || !slices.Equal(saved.FolderRoots, []string{l.work}) || saved.Lang != "zh" {
 		t.Fatalf("file: %+v", saved)
 	}
 

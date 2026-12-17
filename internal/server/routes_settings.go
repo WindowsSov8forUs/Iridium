@@ -26,20 +26,16 @@ func (s *Server) settingsRoutes(mux *http.ServeMux) {
 func (s *Server) settings() api.Settings {
 	t := s.m.Tuned()
 	s.cmu.Lock()
-	hidden := slices.Clone(s.cfg.QuotaHidden)
 	beta, sync := s.cfg.Update.Beta, slices.Clone(s.cfg.Update.Sync)
 	s.cmu.Unlock()
 	if sync == nil {
 		sync = []string{}
 	}
-	if hidden == nil {
-		hidden = []string{}
-	}
 	modes := t.Modes
 	if modes == nil {
 		modes = map[string]string{}
 	}
-	return api.Settings{IdleReap: shortDuration(t.IdleReap), QuotaHidden: hidden, Modes: modes, Lang: t.Lang, Beta: beta, Sync: sync}
+	return api.Settings{IdleReap: shortDuration(t.IdleReap), Modes: modes, Lang: t.Lang, Beta: beta, Sync: sync}
 }
 
 func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
@@ -74,9 +70,6 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 	err := s.SaveConfig(func(c *config.Config) {
 		if p.IdleReap != nil {
 			c.IdleReap = config.Duration(reap)
-		}
-		if p.QuotaHidden != nil {
-			c.QuotaHidden = cleanKeys(*p.QuotaHidden)
 		}
 		if len(p.Modes) > 0 {
 			modes := maps.Clone(c.Modes)
@@ -176,15 +169,4 @@ func shortDuration(d time.Duration) string {
 		v = strings.TrimSuffix(v, "0m")
 	}
 	return v
-}
-
-// cleanKeys drops empty and repeated keys, keeping the order.
-func cleanKeys(keys []string) []string {
-	out := []string{}
-	for _, k := range keys {
-		if k = strings.TrimSpace(k); k != "" && !slices.Contains(out, k) {
-			out = append(out, k)
-		}
-	}
-	return out
 }

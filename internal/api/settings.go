@@ -5,8 +5,6 @@ package api
 type Settings struct {
 	// IdleReap: a hosted agent idle this long is stopped (its session stays), as "1h"; "0" never.
 	IdleReap string `json:"idleReap"`
-	// QuotaHidden: the quota bars not shown, each "<agent>:<account>:<group>:<model>".
-	QuotaHidden []string `json:"quotaHidden"`
 	// Modes: the approval mode a new session of each agent starts in; an agent left out starts in
 	// its own default.
 	Modes map[string]string `json:"modes"`
@@ -28,9 +26,8 @@ type SyncSet struct {
 
 // SettingsPatch changes what it gives and nothing else. A mode "" goes back to the agent's own.
 type SettingsPatch struct {
-	IdleReap    *string           `json:"idleReap,omitempty"`
-	QuotaHidden *[]string         `json:"quotaHidden,omitempty"`
-	Modes       map[string]string `json:"modes,omitempty"`
-	Lang        *string           `json:"lang,omitempty"`
-	Beta        *bool             `json:"beta,omitempty"`
+	IdleReap *string           `json:"idleReap,omitempty"`
+	Modes    map[string]string `json:"modes,omitempty"`
+	Lang     *string           `json:"lang,omitempty"`
+	Beta     *bool             `json:"beta,omitempty"`
 }
