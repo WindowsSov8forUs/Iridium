@@ -1,58 +1,28 @@
-// Server-driven onboarding (kumo, 2026-12-07 & 2026-12-17): newly created logins (via local/LAN
-// browser, desktop app, or public invite) walk through up to two clean pages over the window:
-//  1. Passkey (only when public origin is on and this browser/app can bind one)
-//  2. GitHub (when not yet bound)
-// Pages slide in (g-page); StepLine at the foot marks progress. No explanatory prose under titles.
-import { Check, KeyRound, LoaderCircle } from "lucide-react";
-import { useCallback, useEffect, useState, type ReactNode } from "react";
-import { api, queryClient } from "./api/client";
-import { useQuery } from "./api/query";
-import type { GitHubList, Me } from "./api/types.gen";
+// First login: offer a passkey, then local installation or Link if no agent is available.
+// WindowsSov8 #625 and #673: remove GitHub from onboarding and add a short subtitle to each page.
+import { Bot, Check, ChevronRight, Download, KeyRound, Link2, LoaderCircle } from "lucide-react";
+import { useState, type ReactNode } from "react";
 import { Choice, StepLine, type ChoiceKey } from "./choice";
-import { useMe } from "./data";
-import { githubQ, GitHubMark, useGitHubBind } from "./github";
 import { t, useLang } from "./i18n";
-import { inApp } from "./irapp";
-import { motion } from "./motion";
 import { usePasskeyFlow } from "./passkeyflow";
-import { cn, CopyKey } from "./ui";
+import { openSettings } from "./route";
+import { cn } from "./ui";
 
-type Step = "passkey" | "github";
+export type WelcomeStep = "passkey" | "harness";
 
-/** gone: it has faded out (the mount takes it away). */
-export default function Welcome({ gone }: { gone: () => void }) {
+export default function Welcome({ steps, login, finish }: { steps: WelcomeStep[]; login: string; finish: () => void }) {
   useLang();
-  const me = useMe().data;
-  const gh = useQuery<GitHubList>(githubQ);
-
-  // Steps are locked once initial data is known so nothing shifts.
-  const [steps, setSteps] = useState<Step[] | null>(null);
   const [at, setAt] = useState(0);
   const [leaving, setLeaving] = useState(false);
-
-  const complete = useCallback((immediate: boolean) => {
-    setLeaving((prev) => {
-      if (prev) return prev;
-      queryClient.setQueryData<Me | undefined>(["me"], (cur) => (cur ? { ...cur, welcome: false } : cur));
-      void api.finishWelcome().catch(() => {});
-      if (immediate) gone();
-      else setTimeout(gone, motion.fade() + 50);
-      return true;
-    });
-  }, [gone]);
-
-  useEffect(() => {
-    if (steps !== null || !me || gh.isPending) return;
-    const s: Step[] = [];
-    if (me.canBindPasskey && (inApp() || window.PublicKeyCredential)) s.push("passkey");
-    if (!gh.data?.bindings.some((b) => b.member === me.id)) s.push("github");
-    setSteps(s);
-    if (s.length === 0) complete(true);
-  }, [steps, me, gh.isPending, gh.data, complete]);
-
-  if (!me || !steps || steps.length === 0) return null;
-  const next = () => (at + 1 < steps.length ? setAt(at + 1) : complete(false));
   const step = steps[at];
+  const next = () => {
+    if (at + 1 < steps.length) {
+      setAt(at + 1);
+    } else {
+      setLeaving(true);
+      finish();
+    }
+  };
 
   return (
     <div
@@ -62,12 +32,9 @@ export default function Welcome({ gone }: { gone: () => void }) {
       className={cn("fixed inset-0 z-[60] flex flex-col bg-paper text-ink transition-opacity duration-(--dur-3)", leaving && "pointer-events-none opacity-0")}
     >
       <div className="no-bar flex min-h-0 flex-1 items-center justify-center overflow-y-auto px-6 py-10">
-        {step && (
-          <div key={step} className="g-page flex w-full max-w-96 flex-col items-center text-center">
-            {step === "passkey" && <PasskeyPage login={me.login || me.id} next={next} />}
-            {step === "github" && <GitHubPage next={next} />}
-          </div>
-        )}
+        <div key={step} className="g-page flex w-full max-w-96 flex-col items-center text-center">
+          {step === "passkey" ? <PasskeyPage login={login} next={next} /> : <HarnessPage next={next} />}
+        </div>
       </div>
       {steps.length > 1 && (
         <div className="flex shrink-0 justify-center pb-[max(2rem,env(safe-area-inset-bottom))]">
@@ -78,24 +45,20 @@ export default function Welcome({ gone }: { gone: () => void }) {
   );
 }
 
-/** A page's head: its mark on a lifted card, its title, and an optional action hint (iOS menu path). */
-function Head({ mark, title, line }: { mark: ReactNode; title: string; line?: string }) {
+function Head({ mark, title, line }: { mark: ReactNode; title: string; line: string }) {
   return (
     <>
       <div className="g-picked mb-7 grid size-16 place-items-center rounded-2xl text-ink">{mark}</div>
-      <h1 className="m-0 text-[20px] font-semibold tracking-tight">{title}</h1>
-      {line && <p className="m-0 mt-2 text-md text-ink-3">{line}</p>}
+      <h1 className="m-0 text-[20px] font-semibold tracking-tight text-ink">{title}</h1>
+      <p className="m-0 mt-2 text-balance text-md text-ink-3">{line}</p>
     </>
   );
 }
 
-/** The keys at a page's foot: 跳过 and its action (or 继续 alone once it is done); `also`, a second
- *  way, in small words under them. */
-function Keys({ go, also, next, done }: { go?: ChoiceKey; also?: ReactNode; next: () => void; done?: boolean }) {
+function Keys({ go, next, done }: { go: ChoiceKey; next: () => void; done?: boolean }) {
   return (
-    <div className="mt-5 flex w-full flex-col items-center gap-3">
+    <div className="mt-5 flex w-full">
       {done ? <Choice go={{ children: t("welcome.next"), onClick: next }} /> : <Choice no={{ children: t("welcome.skip"), onClick: next }} go={go} />}
-      {!done && also}
     </div>
   );
 }
@@ -115,7 +78,7 @@ function PasskeyPage({ login, next }: { login: string; next: () => void }) {
   const flow = usePasskeyFlow(login, () => setDone(true));
   return (
     <>
-      <Head mark={<KeyRound size={30} strokeWidth={1.6} />} title={t("welcome.passkey")} />
+      <Head mark={<KeyRound size={30} strokeWidth={1.6} />} title={t("welcome.passkey")} line={t("welcome.passkeyHint")} />
       <Said ok={done ? t("passkey.bound") : undefined} err={done ? "" : flow.error} wait={flow.waiting ? t("passkey.wait") : undefined} />
       <Keys
         next={next}
@@ -126,58 +89,30 @@ function PasskeyPage({ login, next }: { login: string; next: () => void }) {
   );
 }
 
-function GitHubPage({ next }: { next: () => void }) {
-  const [done, setDone] = useState(false);
-  const [paste, setPaste] = useState(false);
-  const [token, setToken] = useState("");
-  const g = useGitHubBind(() => setDone(true));
+function HarnessPage({ next }: { next: () => void }) {
+  const open = (tab: "agents" | "links") => {
+    next();
+    openSettings(tab);
+  };
+  const choices = [
+    { tab: "agents", icon: Download, title: t("welcome.install") },
+    { tab: "links", icon: Link2, title: t("welcome.link") },
+  ] as const;
   return (
     <>
-      <Head mark={<GitHubMark size={30} />} title={t("welcome.github")} />
-      {g.flow && !done ? (
-        <div className="mt-6 flex items-center gap-2">
-          <code className="font-mono text-2xl font-semibold tracking-widest select-all">{g.flow.code}</code>
-          <CopyKey text={g.flow.code} />
-        </div>
-      ) : paste && !done ? (
-        <form
-          className="mt-6 w-full"
-          onSubmit={(e) => {
-            e.preventDefault();
-            g.put(token);
-          }}
-        >
-          <input
-            type="password"
-            autoComplete="off"
-            value={token}
-            placeholder={t("github.token")}
-            aria-label={t("github.token")}
-            onChange={(e) => setToken(e.target.value)}
-            className="no-ring h-11 w-full rounded-xl g-field px-3.5 font-mono text-sm select-text"
-          />
-        </form>
-      ) : null}
-      <Said ok={done ? t("welcome.githubDone") : undefined} err={done ? "" : g.said} wait={g.flow ? t("github.waiting") : undefined} />
-      <Keys
-        next={next}
-        done={done}
-        go={
-          g.flow
-            ? { children: t("welcome.githubOpen"), href: g.flow.uri, external: true, onClick: () => void navigator.clipboard?.writeText(g.flow!.code).catch(() => {}) }
-            : paste
-              ? { children: t("github.bindKey"), onClick: () => g.put(token), disabled: !token.trim(), busy: g.busy }
-              : { children: t("welcome.githubKey"), onClick: g.begin, busy: g.busy }
-        }
-        also={
-          !g.flow &&
-          !paste && (
-            <button type="button" onClick={() => (setPaste(true), g.clear())} className="g-press rounded-md px-2 py-1 text-sm text-ink-3 hover:text-ink-2">
-              {t("github.usePaste")}
-            </button>
-          )
-        }
-      />
+      <Head mark={<Bot size={30} strokeWidth={1.6} />} title={t("welcome.harness")} line={t("welcome.harnessHint")} />
+      <div className="mt-6 flex w-full flex-col gap-3">
+        {choices.map(({ tab, icon: Icon, title }) => (
+          <button key={tab} type="button" onClick={() => open(tab)} className="g-press g-picked flex w-full items-center gap-3 rounded-2xl px-4 py-3.5 text-left">
+            <Icon size={21} strokeWidth={1.7} className="shrink-0 text-ink-2" aria-hidden />
+            <span className="min-w-0 flex-1 text-md font-semibold">{title}</span>
+            <ChevronRight size={16} className="shrink-0 text-ink-3" aria-hidden />
+          </button>
+        ))}
+      </div>
+      <div className="mt-6 w-full">
+        <Choice go={{ children: t("welcome.enter"), onClick: next }} />
+      </div>
     </>
   );
 }

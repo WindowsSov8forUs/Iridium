@@ -51,7 +51,8 @@ import { CardEffortLine, CardRunsLine, featKeys, nextPick, pickedKey, presetName
 import { addingAt, pressAdd } from "./adding";
 import { DRILL_BACK, DRILL_CHIP, DRILL_ON, genericHeld } from "./generics";
 import { anyOf, drawDecorCards, drawHandIdentity, handNameCandidates, hasIdentity, moreNames, nameHeld, seeded } from "./handname";
-import { farAt, farKind, farShared, wakeOn } from "./invite";
+import { availableAgents } from "../../agentkinds";
+import { farAt, wakeOn } from "./invite";
 import { defaultFirst } from "./pick";
 import { joining } from "./joining";
 import { repick, setFocusPick, toggle, undeal, useDealt, useFocusPick, usePicks } from "./picks";
@@ -609,34 +610,33 @@ function useHandData(phone: boolean, channel: string, at: At, drill: HandDrill, 
   // a node's channel's come with its recent uses.
   const list = useList();
   const used = kindsUsed(via ? undefined : list, me?.id);
-  const kinds = AGENTS.filter((k) => (info ?? []).some((a) => a.agent === k && !a.missing)).sort((a, b) => (used.get(b) ?? 0) - (used.get(a) ?? 0));
   const kindName = (k: Agent) => (info ?? []).find((a) => a.agent === k)?.name || agentName(k);
   // The channel's node's apps (the + panel's): the online linked Iridiums it offers, mixed in.
   const here = useApps().data;
   const { data: appsData, isLoading: appsLoading } = useAppsAt(channel);
   const ownName = via ? nodeIn(farNode(channel)!, here?.apps).name : here?.ownName || here?.apps?.find((a) => a.host)?.name || t("group.here");
-  const farNodes = full ? (appsData?.apps ?? []).filter((a) => a.type === "iridium" && a.online && a.far) : [];
+  const { kinds, farNodes } = availableAgents(info, full ? appsData : undefined);
+  kinds.sort((a, b) => (used.get(b) ?? 0) - (used.get(a) ?? 0));
   const farRoleResults = useQueries({
-    queries: farNodes.map((a) => ({ ...farRolesQ(a.id, via, rolesVer), placeholderData: keepPreviousData })),
+    queries: farNodes.map(({ app }) => ({ ...farRolesQ(app.id, via, rolesVer), placeholderData: keepPreviousData })),
   });
   const { data: farKindsUsed, isLoading: usedLoading } = useQuery({ ...farKindsUsedQ(rolesVer, via), enabled: full });
   const { data: recent, isLoading: recentLoading } = useQuery({ ...recentKindsQ(rolesVer, via), enabled: full });
   // Do not deal a temporary local hand while the remote catalog is arriving.
   // A warm cache renders immediately, including during background refreshes.
   const loading = !!via && (rolesLoading || agentsLoading || appsLoading || usedLoading || recentLoading || farRoleResults.some((r) => r.isLoading));
-  const logins = appsData?.logins ?? [];
-  const farHand: FarNodeHand[] = farNodes.map((a, i) => ({
-    id: a.id,
-    name: a.name,
+  const farHand: FarNodeHand[] = farNodes.map(({ app, kinds }, i) => ({
+    id: app.id,
+    name: app.name,
     roles: farRoleResults[i]?.data ?? [],
-    kinds: farShared(a, logins).map(farKind).filter((k): k is Agent => !!k),
+    kinds,
   }));
   const servers: ServerChip[] = [];
   if (bound.length > 0 || kinds.length > 0) {
     servers.push({ id: "", name: ownName, kinds, roles });
   }
   for (let i = 0; i < farNodes.length; i++) {
-    const a = farNodes[i]!;
+    const { app: a } = farNodes[i]!;
     const f = farHand[i]!;
     const shared = new Set(f.kinds);
     if (f.kinds.length > 0 || f.roles.some((r) => shared.has(r.agent))) {

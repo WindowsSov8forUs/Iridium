@@ -103,17 +103,6 @@ const UsagePage = part(() => import("./usage").then((m) => m.UsagePage));
 const GroupEdit = part(() => import("./groupedit").then((m) => m.GroupEdit));
 // The ⋯ menu's Game, over the pane (game/overlay.tsx): loaded as it is first opened.
 const GameLayer = lazy(() => import("./game/overlay"));
-// The welcome (welcome.tsx): server-driven onboarding for a newly created login.
-const Welcome = lazy(() => import("./welcome"));
-function WelcomeMount() {
-  const due = !!useMe().data?.welcome;
-  const [dismissed, setDismissed] = useState(false);
-  return due && !dismissed ? (
-    <Suspense fallback={<div className="fixed inset-0 z-[60] bg-paper" />}>
-      <Welcome gone={() => setDismissed(true)} />
-    </Suspense>
-  ) : null;
-}
 // The home page (home/home.tsx): its own part of the code, asked for as the pane with nothing open is drawn.
 const Home = lazy(() => import("./home/home").then((m) => ({ default: m.Home })));
 function GameMount() {
@@ -612,7 +601,6 @@ export function App() {
       </Suspense>
       <GameMount />
       <AgentsMount />
-      <WelcomeMount />
       <TermMount />
       <ChangelogMount />
       <Suspense fallback={null}>

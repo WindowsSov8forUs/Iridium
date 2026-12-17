@@ -6,6 +6,7 @@ import { queryClient } from "./api/client";
 import { App } from "./app";
 import { useMe } from "./data";
 import { LocalLogin } from "./locallogin";
+import { WelcomeMount } from "./welcomemount";
 import { applyChatSizes } from "./chat/size";
 import { restore, watch } from "./device/first";
 import { restoreFaceShapes } from "./faceshape";
@@ -49,6 +50,8 @@ createRoot(document.getElementById("root")!).render(
   <StrictMode>
     <QueryClientProvider client={queryClient}>
       <Page />
+      {/* Observe the first me response even when its cached login initially shows LocalLogin. */}
+      <WelcomeMount />
     </QueryClientProvider>
   </StrictMode>,
 );

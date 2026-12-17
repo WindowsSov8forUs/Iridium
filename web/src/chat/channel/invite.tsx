@@ -24,13 +24,13 @@ import { MachineFace, type Machine } from "../../machines";
 import { isDecor, picked, roleCalled, RoleFace, RoleLine, roleStart, useRoles, type RoleAs, type RoleNow } from "../../roles";
 import { useList, useSession } from "../../store";
 import { errText, toast } from "../../toast";
-import { AGENTS, agentName, Avatar, cn, Logo, MenuPortal, tilde, useLongPress, MENU_ITEM } from "../../ui";
+import { agentName, Avatar, cn, Logo, MenuPortal, tilde, useLongPress, MENU_ITEM } from "../../ui";
 import { joining } from "./joining";
 import { addingAt, pressAdd, setInviteDir, setReopenTab, takeReopenTab, useInviteDir } from "./adding";
 import { nodeArg } from "../../places";
 import { farNode, isFar, nodeIn } from "../../node";
 import { isAgent } from "../../who";
-import { isSeat } from "./setup";
+import { availableAgents, farKind, sharedKinds } from "../../agentkinds";
 import { useMembers } from "./gate";
 import { memberError } from "./key";
 import { Deeper, POPUP, usePages } from "./pages";
@@ -171,9 +171,7 @@ export function AddAgents({ id, wake, setWake, done, tabs = [] }: { id: string; 
   // A node's channel: what that node has, its kinds and its roles, added there as a guest of it
   // adds them (docs/link.md "对方 agent 的操作").
   const info = useQuery(agentsAt(id)).data;
-  const has = info?.filter((a) => !a.missing).map((a) => a.agent) ?? [];
-  // The rows: the kinds it has, in the kinds' own order.
-  const kinds = AGENTS.filter((k) => has.includes(k));
+  const { kinds } = availableAgents(info);
   // The bound role cards a row each; the generic ones (no agent) put on a kind in its model menu (Kind).
   const all = useRoles(farNode(id));
   const roles = all.filter((r) => !isDecor(r) && r.agent);
@@ -187,7 +185,7 @@ export function AddAgents({ id, wake, setWake, done, tabs = [] }: { id: string; 
   const off = busy !== null;
   // Iridium's key pointed at or pressed: one is about to be added, its kinds' models asked of its
   // agents if not known (a probe; kumo, 2026-12-01: on intent alone). Asked as its rows ask (Kind).
-  const intend = () => intendChoices(qc, has, own ? HERE : { channel: id });
+  const intend = () => intendChoices(qc, kinds, own ? HERE : { channel: id });
   // A channel whose folder is at another computer: one added runs at Iridium's, its scratch folder.
   const to = m && own ? m : undefined;
   // The panel gone: the splash is the channel's own again. The templates' faces asked for as it
@@ -233,7 +231,7 @@ export function AddAgents({ id, wake, setWake, done, tabs = [] }: { id: string; 
                 role={r}
                 at={to ? HERE : { channel: id }}
                 i={i}
-                off={off || !has.includes(r.agent)}
+                off={off || !kinds.includes(r.agent)}
                 busy={busy === `role:${r.id}`}
                 add={(effort) => void add(r.agent, "", "", "", roleStart(r, { effort }), to, "", r.name)}
                 {...waking}
@@ -311,10 +309,6 @@ export function RolePreview({ role, at, off, busy, add, wake, setWake }: { role:
     />
   );
 }
-
-/** A login another Iridium shares named as a kind of agent is that kind offered (its mark, its
- *  name); any other is a role of it. */
-export const farKind = (l: Login) => (AGENTS.includes(l.id as Agent) ? (l.id as Agent) : undefined);
 
 /** An Iridium linked, its tab in the + panel (kumo, 2026-12-05): its roles (asked of it, as
  *  Iridium's own tab has them: RoleRow) and then the kinds of agent it shares here, as Iridium's
@@ -398,7 +392,7 @@ export function AgentLocationRow({ channel, app, done }: { channel: string; app?
 
 export function FarRows({ id, app, logins, wake, setWake, done }: { id: string; app: App; logins: Login[]; done?: () => void } & Waking) {
   const ch = isFar(id) ? id : undefined;
-  const kinds = farShared(app, logins).filter((l) => !!farKind(l));
+  const kinds = sharedKinds(app, logins);
   const all = useRoles(app.id, ch);
   const roles = all.filter((r) => !isDecor(r) && r.agent);
   const generics = all.filter((r) => isDecor(r) || !r.agent);
@@ -428,7 +422,7 @@ export function FarRows({ id, app, logins, wake, setWake, done }: { id: string; 
       ))}
       {roles.length > 0 && kinds.length > 0 && <div role="separator" className="mx-2.5 my-1 border-t border-(--edge)" />}
       {kinds.map((l, i) => (
-        <Kind key={l.id} id={id} k={farKind(l)!} far={{ app, login: l, add: addFar }} i={roles.length + i} off={off} busy={busy === `far:${app.id}/${l.id}`} add={add} generics={generics} held={(g) => genericHeld(g, pool)} wake={wake} setWake={setWake} />
+        <Kind key={l.id} id={id} k={l.id} far={{ app, login: l, add: addFar }} i={roles.length + i} off={off} busy={busy === `far:${app.id}/${l.id}`} add={add} generics={generics} held={(g) => genericHeld(g, pool)} wake={wake} setWake={setWake} />
       ))}
     </>
   );
@@ -442,8 +436,6 @@ function usePoolFor(node: string | undefined, own: boolean, generics: readonly R
   return useQuery({ ...namePoolQ(node), enabled: (own || canUseAll(me)) && generics.some((g) => g.agentName) }).data;
 }
 
-/** What app (another Iridium) shares here that may be added: approved, no seat of the old way. */
-export const farShared = (app: App, logins: Login[]) => logins.filter((l) => l.app === app.id && (app.shares ?? []).includes(l.id) && (l.approvedAt || 0) > 0 && !isSeat(l.id));
 /** Where a shared login's models are asked: of its Iridium (choicesQ), through channel when the
  *  + panel is open on another node's channel. */
 export const farAt = (app: string, login: string, channel?: string): At => ({ ...(channel ? { channel } : {}), node: app, login });

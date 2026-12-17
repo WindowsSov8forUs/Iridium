@@ -238,7 +238,7 @@ export function SettingsWindow({
   if (bash) tops.push(NEW_LINK);
   const pathOf = (x?: SettingsTab): string[] => {
     if (x === "machines" || x === "computers") return me ? ["computers"] : ["me"];
-    if (x === "links") return linkRows[0] ? [linkRows[0].key] : [];
+    if (x === "links") return linkRows[0] ? [linkRows[0].key] : bash ? [NEW_LINK] : [];
     return x && tops.includes(x) ? [x] : [];
   };
   const [path, setPath] = useState<string[] | null>(() => desktopPath(takeAppSettingsTarget()));
