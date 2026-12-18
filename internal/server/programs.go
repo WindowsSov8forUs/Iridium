@@ -45,6 +45,7 @@ type programState struct {
 type programRequest struct {
 	Agent    api.Agent `json:"agent"`
 	Action   string    `json:"action"`
+	Addon    string    `json:"addon,omitempty"`
 	StopIdle bool      `json:"stopIdle"`
 }
 
@@ -71,7 +72,13 @@ func (s *Server) programAction(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &req) {
 		return
 	}
-	if !installer.Valid(req.Agent) || !slices.Contains([]string{"check", "upgrade", "reinstall", "install", "uninstall"}, req.Action) {
+	addonAction := req.Action == "addon-install" || req.Action == "addon-remove"
+	if addonAction {
+		if !installer.SupportsAddon(req.Agent, req.Addon) {
+			fail(w, 400, "unknown addon")
+			return
+		}
+	} else if req.Addon != "" || !installer.Valid(req.Agent) || !slices.Contains([]string{"check", "upgrade", "reinstall", "install", "uninstall"}, req.Action) {
 		fail(w, 400, "unknown program or action")
 		return
 	}
@@ -140,18 +147,31 @@ func (s *Server) runProgram(req programRequest, row programState) {
 		publish("preflight")
 		previous := row.Changed
 		var run func() error
-		run, err = p.engine.Plan(ctx, row.Info, req.Action)
-		if err == nil {
-			err = s.m.Maintain(ctx, a, req.StopIdle, func() error {
-				publish("execute")
-				err := run()
-				for _, key := range []string{choicesKey(a, ""), choicesMarkKey(a, "")} {
-					_ = s.st.ForgetKept(key)
-				}
-				row.Changed = time.Now().UnixMilli()
-				return err
-			})
+		run, err = p.engine.Plan(ctx, row.Info, req.Action, req.Addon)
+		if err != nil {
+			break
 		}
+		if req.Addon != "" {
+			// Only new sessions load the addon. Leave running and idle sessions alone.
+			publish("execute")
+			err = run()
+			publish("verify")
+			inspect()
+			addon := row.Addon(req.Addon)
+			if err == nil && (addon == nil || addon.Installed != (req.Action == "addon-install")) {
+				err = fmt.Errorf("unexpected addon state after %s", req.Action)
+			}
+			break
+		}
+		err = s.m.Maintain(ctx, a, req.StopIdle, func() error {
+			publish("execute")
+			err := run()
+			for _, key := range []string{choicesKey(a, ""), choicesMarkKey(a, "")} {
+				_ = s.st.ForgetKept(key)
+			}
+			row.Changed = time.Now().UnixMilli()
+			return err
+		})
 		if row.Changed != previous {
 			publish("verify")
 			inspect()

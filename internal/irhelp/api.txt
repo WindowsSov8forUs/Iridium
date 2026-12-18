@@ -298,8 +298,8 @@ POST internal/nodes/{node}/guilds/{guild}/decline - -> {ok}  group guild (its id
 # settings (admin)
 GET internal/storage - -> object  cached local disk inventory and job status; person with bash only
 POST internal/storage {action, agent?, days?, keep?, plan?, confirm?} -> object  scan, thumbs, backups, links, logs, vacuum, repair or purge a reviewed inventory; person with bash only
-GET internal/harness - -> object[]  local CLI installations, sessions and job progress; Host Admin[Bash] or their turn's agent
-POST internal/harness {agent, action, stopIdle?} -> object  check, install, upgrade, reinstall or uninstall a CLI; Host Admin[Bash] or their turn's agent
+GET internal/harness - -> object[]  local CLIs, usage addons, sessions and job progress; Host Admin[Bash] or their turn's agent
+POST internal/harness {agent, action, stopIdle?, addon?} -> object  check, install, upgrade, reinstall or uninstall a CLI; addon-install or addon-remove with addon="usage" for pi or dsh (sdk); Host Admin[Bash] or their turn's agent
 GET internal/settings - -> Settings  idle reaping, default modes, language; host or web
 PUT internal/settings {idleReap?, modes?, lang?} -> Settings  person only
 GET internal/public - -> PublicState  where it listens (listen, listenAll), the public address, whether others log in (gated: an address set or listening past loopback), how it is had (method), the tunnel, the steps to it (flow); the host's Master and Admin[Bash], from anywhere, their turns too

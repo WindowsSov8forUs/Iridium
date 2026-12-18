@@ -30,6 +30,14 @@ func TestProgramJobs(t *testing.T) {
 	path := "/v1/internal/harness"
 	req := programRequest{Agent: api.AgentClaude, Action: "check"}
 	l.want(400, "web", "POST", path, programRequest{Agent: req.Agent, Action: "exec"}, nil)
+	for _, bad := range []programRequest{
+		{Agent: api.AgentClaude, Action: "addon-install", Addon: "usage"},
+		{Agent: api.AgentPi, Action: "addon-install", Addon: "other"},
+		{Agent: api.AgentDsh, Action: "addon-remove"},
+		{Agent: api.AgentPi, Action: "uninstall", Addon: "usage"},
+	} {
+		l.want(400, "web", "POST", path, bad, nil)
+	}
 	l.want(202, "web", "POST", path, req, nil)
 	l.want(409, "web", "POST", path, req, nil)
 	// A foreground request must not wait on the registry.

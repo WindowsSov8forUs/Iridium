@@ -31,6 +31,7 @@ type Info struct {
 	Version                 string    `json:"version,omitempty"`
 	Latest                  string    `json:"latest,omitempty"`
 	Actions                 []string  `json:"actions"`
+	Addons                  []Addon   `json:"addons,omitempty"`
 	prefix, pkg, cask, real string
 }
 
@@ -134,6 +135,7 @@ func (e *Engine) Inspect(ctx context.Context, a api.Agent, program string) Info 
 		return i
 	}
 	i.real = real
+	i.Addons = e.addons(a)
 	check, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	if out, err := e.Run(check, p, "--version"); err == nil {

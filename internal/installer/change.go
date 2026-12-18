@@ -21,12 +21,35 @@ import (
 
 // Plan builds a command from a fresh inspection, never from client paths.
 // Validate ownership and write access before asking any idle process to exit.
-func (e *Engine) Plan(ctx context.Context, i Info, action string) (func() error, error) {
-	if !Valid(i.Agent) || !slices.Contains(i.Actions, action) {
-		return nil, errors.New("unsupported installation or action")
-	}
+func (e *Engine) Plan(ctx context.Context, i Info, action, addonID string) (func() error, error) {
 	command := func(exe string, args ...string) (func() error, error) {
 		return func() error { _, err := e.Run(ctx, exe, args...); return err }, nil
+	}
+	if addonID != "" {
+		addon := i.Addon(addonID)
+		if !SupportsAddon(i.Agent, addonID) || i.Path == "" || addon == nil || addon.Other != "" {
+			return nil, errors.New("unavailable or externally managed addon")
+		}
+		var verb string
+		switch {
+		case action == "addon-install" && !addon.Installed:
+			verb = "install"
+		case action == "addon-remove" && addon.Installed:
+			verb = "remove"
+		default:
+			return nil, errors.New("unsupported addon action or installation state")
+		}
+		pkg := usagePackages[i.Agent]
+		if i.Agent == api.AgentPi {
+			return command(i.Path, verb, "npm:"+pkg)
+		}
+		if verb == "install" {
+			verb = "add"
+		}
+		return command(i.Path, "plugin", "--profile", "sdk", verb, pkg)
+	}
+	if !Valid(i.Agent) || !slices.Contains(i.Actions, action) {
+		return nil, errors.New("unsupported installation or action")
 	}
 	switch i.Source {
 	case "npm":

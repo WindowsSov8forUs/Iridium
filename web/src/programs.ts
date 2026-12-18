@@ -1,7 +1,16 @@
 import { get } from "./api/client";
 import type { Agent } from "./api/types.gen";
 
-export type Action = "check" | "install" | "upgrade" | "reinstall" | "uninstall";
+export type Action = "check" | "install" | "upgrade" | "reinstall" | "uninstall" | "addon-install" | "addon-remove";
+
+export interface Addon {
+  id: string;
+  package: string;
+  installed?: boolean;
+  version?: string;
+  other?: string;
+}
+
 export interface Program {
   agent: Agent;
   source: string;
@@ -9,6 +18,7 @@ export interface Program {
   version?: string;
   latest?: string;
   actions: Action[] | null;
+  addons?: Addon[];
   running?: Action | "detect";
   idle: number;
   busy: number;

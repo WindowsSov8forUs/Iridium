@@ -316,8 +316,8 @@ agent 在频道里（`docs/channels.md`）。`{id}` 是频道的 ID；给会话�
 | `POST /v1/internal/recall` | 跨频道搜消息 |
 | `GET /v1/internal/storage` | 本机存储快照、任务状态、可清理条数和体积。仅有本机使用权的人。 |
 | `POST /v1/internal/storage` | 同上权限。`{action:"scan",agent?,days?,keep?}` 异步统计（默认全部、30 天、保留 3 份），202 后轮询 GET。清理传快照的 `plan` 和 `action`（`thumbs/backups/logs/links/vacuum/repair/purge`），15 分钟内限本人一次。`purge` 另传 `confirm:"DELETE"`，限明确归档且停用、无人持有的本机托管会话；私有存储只删 Iridium 记录。 |
-| `GET /v1/internal/harness` | 本机 CLI 的安装来源、版本、可用操作、运行数、任务阶段和错误。仅有本机使用权的人。 |
-| `POST /v1/internal/harness` | 同上权限。传 `{agent, action, stopIdle?}`，操作为 `check/install/upgrade/reinstall/uninstall`。202 后轮询 GET；同种不能并行。操作程序时不可有回合或审批；停空闲进程须明确 `stopIdle:true`。不改 Desktop、配置或会话。 |
+| `GET /v1/internal/harness` | 本机 CLI 的安装来源、版本、可用操作、运行数、任务阶段和错误。pi 和 dsh 的 `addons` 列出额度插件，`installed` 表示已登记，`version` 为读到的实际版本，`other` 为另行管理的来源。限 Admin[Bash] 或代其执行的 Agent。 |
+| `POST /v1/internal/harness` | 同上权限。管理 CLI 传 `{agent, action, stopIdle?}`，操作为 `check/install/upgrade/reinstall/uninstall`。操作程序时不可有回合或审批，停空闲进程须明确 `stopIdle:true`。安装额度插件传 `{"agent":"pi","action":"addon-install","addon":"usage"}`，移除用 `addon-remove`。pi 管理用户级 `pi-usage-for-iridium`，`agent` 换成 `dsh` 则管理 `sdk` 配置下的 `dsh-usage-for-iridium`。插件变更在新会话生效，已有会话继续运行。`other` 非空时在原安装位置管理。所有操作返回 202 后轮询 GET，同一 Agent 同时只能执行一项。 |
 | `GET /v1/internal/agents/managed` | 管理员列出本节点的全部 Agent，其他登录只列自己开启的。每行的 `in` 只含可见频道。 |
 | `POST /v1/internal/agents/archive` | 传 `{sessions: [会话 ID], archived: true}` 归档并移出本节点全部频道。传 `false` 恢复会话，重新入群请在相应频道找回。仍挂在所选会话下的子会话一同处理。管理员指定不存在的会话时整批返回 404。普通登录指定未知或他人的会话时整批返回 403。 |
 | `GET`、`POST /v1/internal/roles`、`PATCH`、`DELETE /v1/internal/roles/{id}` | 角色，见 `docs/channels.md`“角色”。`Role`：`name`、`agent`、`model`、`effort`、`preset`（dsh）、`color`、`persona`、`avatar`；`color` 是卡的颜色（`#rrggbb`，`""` 跟随头像）；`effort` 是以它开会话时的思考强度（`""` 是 agent 自己的；开时另给强度、或另换模型时不用它，迁移 78，kumo，2026-12-08）；`attach` 是开时按下的键（同 `NewSession.attach`：`claude.ultracode`、dsh 插件的键，`""` 无；不是该 agent 的键 400，开时另给的优先，agent 已没有这个键时不用，迁移 79）。存和改时 `effort` 要是该 agent 有的档（agent 不列档的不查），`preset` 只有 dsh 能有，否则 400。以角色开会话、邀请角色时 `model`、`effort`、`preset`、`attach` 给 `"-"` 是不用角色的，用 agent 自己的（`attach` 是不按键） |

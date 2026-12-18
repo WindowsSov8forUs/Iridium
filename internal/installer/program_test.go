@@ -55,14 +55,14 @@ func TestPackageSourceAndPreflight(t *testing.T) {
 		t.Fatal(v, err)
 	}
 	e.Writable = func(string) error { return errors.New("denied") }
-	if _, err := e.Plan(ctx, i, "upgrade"); err == nil {
+	if _, err := e.Plan(ctx, i, "upgrade", ""); err == nil {
 		t.Fatal("write preflight skipped")
 	}
 	e.Writable = func(string) error { return nil }
-	if _, err := e.Plan(ctx, i, "upgrade;bad"); err == nil {
+	if _, err := e.Plan(ctx, i, "upgrade;bad", ""); err == nil {
 		t.Fatal("unexpected action")
 	}
-	run, err := e.Plan(ctx, i, "uninstall")
+	run, err := e.Plan(ctx, i, "uninstall", "")
 	if err != nil {
 		t.Fatal(err)
 	}
