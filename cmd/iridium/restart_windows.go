@@ -86,19 +86,24 @@ var (
 	kernel32                  = windows.NewLazySystemDLL("kernel32.dll")
 	procGetConsoleProcessList = kernel32.NewProc("GetConsoleProcessList")
 	procFreeConsole           = kernel32.NewProc("FreeConsole")
+	procGetConsoleWindow      = kernel32.NewProc("GetConsoleWindow")
 )
 
 // hideConsole: the daemon or the runtime started by the logon task gets a console window of its
 // own; it lets it go (the window closes) when no one else is at that console. In a terminal it
-// stays. The runtime with none (let go, or started apart) writes its log and its server's to a
-// file (desktop.RuntimeLog): its children are given its stderr, not a console's handle let go.
+// stays. A console with no window (started with CREATE_NO_WINDOW, as the runtime starts its
+// server) stays too: a process with no console at all gives every console program it starts
+// without CREATE_NO_WINDOW a window of its own (WindowsSov8, 2026-12-18: 此电脑 opened with the
+// service just started, its server's check of each agent's --version popped up five or six
+// terminals). The runtime with none (let go, or started apart) writes its log and its server's to
+// a file (desktop.RuntimeLog): its children are given its stderr, not a console's handle let go.
 func hideConsole() {
 	if len(os.Args) < 2 || (os.Args[1] != "serve" && os.Args[1] != "run") {
 		return
 	}
 	var pids [2]uint32
 	n, _, _ := procGetConsoleProcessList.Call(uintptr(unsafe.Pointer(&pids[0])), 2)
-	if n == 1 {
+	if w, _, _ := procGetConsoleWindow.Call(); n == 1 && w != 0 {
 		_, _, _ = procFreeConsole.Call()
 	}
 	if os.Args[1] == "run" && n <= 1 {
