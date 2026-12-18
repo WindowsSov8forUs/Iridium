@@ -45,10 +45,9 @@ import { chatLogoSize, useChatFace } from "../size";
 import { Stick, toEnd } from "../stick";
 import { ReplyActions } from "./actions";
 import { EntryJump, useEntryUnread } from "./entryjump";
-import { justMade, onPressHand } from "./adding";
+import { justMade } from "./adding";
 import { Hand } from "./hand";
 import { CUScreenOverlay } from "./cuscreen";
-import { dropPicks, onTakePicks } from "./picks";
 import { isOpen, WorkLine } from "../work";
 import { agentRow, askQueue, atWords, plain, quoteAt, waitingSeqs, watchExtra, type AgentRow, type Author, type Did, type Msg, type Work, eventParts, eventBy, eventSelf, isEvent, personName, type EventWords } from "./lib";
 import { channelLog } from "./log";
@@ -243,21 +242,6 @@ export function ChannelPage({ id, sheet = 0, record }: { id: string; sheet?: num
       void log.latest().catch(() => {});
     };
   }, [id]);
-
-  const [handOpen, setHandOpen] = useState(false);
-  useEffect(() => {
-    setHandOpen(false);
-    const offOpen = onPressHand((ch) => {
-      if (ch === id && may && !members?.limited) setHandOpen(true);
-    });
-    const offTake = onTakePicks((ch) => {
-      if (ch === id) setHandOpen(false);
-    });
-    return () => {
-      offOpen();
-      offTake();
-    };
-  }, [id, may, members?.limited]);
 
   // What was sent from here, till the log has it (log.ts: by its input id or its number).
   const sent = log.sent;
@@ -708,7 +692,6 @@ export function ChannelPage({ id, sheet = 0, record }: { id: string; sheet?: num
     );
   }
   const emptyHand = !hold && !sent.length && !agents.length && !farAgents.length && (log.loaded ? !log.msgs.length : justMade(id));
-  const handOverlay = handOpen && !emptyHand;
   return (
     <Nicks.Provider value={nicks}>
      <ChannelWork key={id} channel={isFar(id) ? "" : id}>
@@ -717,16 +700,7 @@ export function ChannelPage({ id, sheet = 0, record }: { id: string; sheet?: num
      <Gallery shots={() => shotsOf(log.msgs.flatMap((m) => saidOf(m, id)), (session, f) => api.fileURL(session, f.ref, false, f.mtime), shownAs)}>
       <div ref={pane} className="relative h-full" onDragOver={(e) => files(e) || session(e) || place(e)} onDrop={drop}>
        {/* A forward pressed opens as a page over all of it (forwardcard.tsx). */}
-        {/* Empty channel hand OR mid-channel floating hand overlay triggered from + panel / top bar (kumo #167, #170). */}
-        <Hand
-          channel={id}
-          show={emptyHand || handOverlay}
-          overlay={handOverlay}
-          onClose={() => {
-            dropPicks(id);
-            setHandOpen(false);
-          }}
-        />
+        <Hand channel={id} show={emptyHand} />
         <CUScreenOverlay id={id} />
         <Stick key={hold ? "hold" : "whole"} scroller={scroller} tail={grew} older={() => log.older()} ahead={log.behind ? () => log.ahead() : undefined} latest={log.behind ? toLatest : undefined} draw={changed} snapshot={log.snapshot} onFollow={setAtEnd} bottom={stackH} quiet={asking} style={{ paddingTop: padTop, paddingBottom: stackH + 20 }}>
           <div data-column className="chat-scope relative isolate mx-auto flex max-w-(--chat-w) flex-col gap-5 px-4 [--depart-gap:1.25rem] sm:px-6">
@@ -767,7 +741,7 @@ export function ChannelPage({ id, sheet = 0, record }: { id: string; sheet?: num
             preview={(m) => plain(fromSatori(quoteText(m), (member) => nickBy(nicks, member)))}
           />
         )}
-        <div ref={stack} data-chat-composer-stack="" {...{ [PULL]: "" }} data-asking={asking || undefined} data-covered={sheet > 0 || undefined} data-sunk={(sheet > 0 && stackH > sheet - 16) || undefined} inert={sheet > 0} className={cn("g-sink phone-dock-inset absolute inset-x-0 bottom-0 px-2.5 sm:px-5", phone && sheet === 0 ? "z-41" : handOverlay ? "z-25" : "z-10")}>
+        <div ref={stack} data-chat-composer-stack="" {...{ [PULL]: "" }} data-asking={asking || undefined} data-covered={sheet > 0 || undefined} data-sunk={(sheet > 0 && stackH > sheet - 16) || undefined} inert={sheet > 0} className={cn("g-sink phone-dock-inset absolute inset-x-0 bottom-0 px-2.5 sm:px-5", phone && sheet === 0 ? "z-41" : "z-10")}>
           <div aria-hidden className="pointer-events-none absolute inset-x-0 bottom-0 h-[calc(44px+var(--phone-dock-bottom))] bg-[linear-gradient(to_bottom,transparent,var(--paper)_14px)]" />
           {/* data-pick-host: its rows give way to 选择文字's bar while words are picked (chat/picktext.tsx). */}
           <div data-pick-host className="chat-scope relative mx-auto max-w-(--chat-w)">

@@ -34,9 +34,9 @@ export const usePages = () => useContext(Ctx);
 type Place = "top" | "under" | "gone";
 
 /** One page of a Paged menu. first: the list itself, there as the menu opens (it does not come in). */
-function Layer({ place, first, children }: { place: Place; first?: boolean; children: ReactNode }) {
+function Layer({ place, first, bounded, children }: { place: Place; first?: boolean; bounded?: boolean; children: ReactNode }) {
   return (
-    <div data-page={place} inert={place !== "top" || undefined} aria-hidden={place !== "top" || undefined} className={cn("g-page flex flex-col", first && "g-page-first", place !== "top" && "absolute inset-x-0 top-0")}>
+    <div data-page={place} inert={place !== "top" || undefined} aria-hidden={place !== "top" || undefined} className={cn("g-page flex flex-col", first && "g-page-first", bounded && "max-h-[calc(min(480px*var(--s),50dvh,var(--available-height,100dvh))-0.75rem)] overflow-hidden", place !== "top" && "absolute inset-x-0 top-0")}>
       {children}
     </div>
   );
@@ -75,17 +75,17 @@ export function Paged({ force, children }: { force?: boolean; children: ReactNod
 
 /** The page id of a Paged menu, drawn while it is in the stack (or going back out): ‹ title at its
  *  head, back (bare: none). Its key is the caller's: a row (Deeper), or a key of its own (the members' +). */
-export function PageOf({ pages, id, title, bare, children }: { pages: Pages; id: string; title: string; bare?: boolean; children: ReactNode }) {
+export function PageOf({ pages, id, title, bare, bounded, children }: { pages: Pages; id: string; title: string; bare?: boolean; bounded?: boolean; children: ReactNode }) {
   const at = pages.stack.findIndex((p) => p.id === id);
   // Not in the stack: no page drawn (with none open, at -1 is no top: every row's page was drawn
   // at once, kumo 2026-11-25).
   const place: Place | null = at < 0 ? (pages.gone?.id === id ? "gone" : null) : at === pages.stack.length - 1 ? "top" : "under";
   if (!place || !pages.slot) return null;
   return createPortal(
-    <Layer place={place}>
+    <Layer place={place} bounded={bounded}>
       {/* bare: no 返回 at its head, a page with no way back (邀请 from the members' +, kumo 2026-11-26). */}
       {!bare && (
-        <Menu.Item closeOnClick={false} onClick={pages.pop} className={cn(ITEM, "text-ink-2")}>
+        <Menu.Item closeOnClick={false} onClick={pages.pop} className={cn(ITEM, "shrink-0 text-ink-2")}>
           <ChevronLeft size={15} />
           <span className="min-w-0 flex-1 truncate">{title}</span>
         </Menu.Item>
@@ -97,23 +97,19 @@ export function PageOf({ pages, id, title, bare, children }: { pages: Pages; id:
 }
 
 /** A row opening a next level: row, what the row shows (its icon, name, what is picked); title,
- *  the page's head; popup, the submenu's surface; bare: no › at its end. As pages: wait, what a
- *  press does instead while what the page shows is still to come; opened, it has come for such a
- *  press: the page goes in. */
-export function Deeper({ row, title, i, popup, bare, disabled, wait, opened, children }: { row: ReactNode; title: string; i: number; popup: string; bare?: boolean; disabled?: boolean; wait?: () => void; opened?: boolean; children: ReactNode }) {
+ *  the page's head; popup, the submenu's surface; bare: no › at its end.
+ *  Bounded pages scroll their lists internally so the actions stay in view. */
+export function Deeper({ row, title, i, popup, bare, disabled, bounded, children }: { row: ReactNode; title: string; i: number; popup: string; bare?: boolean; disabled?: boolean; bounded?: boolean; children: ReactNode }) {
   const pages = useContext(Ctx);
   const id = useId();
   const style = { "--i": i } as CSSProperties;
-  useEffect(() => {
-    if (opened && pages && !pages.stack.some((p) => p.id === id)) pages.push({ id, title });
-  }, [opened]);
   if (pages) {
     return (
       <>
-        <Menu.Item closeOnClick={false} disabled={disabled} onClick={() => (wait ? wait() : pages.push({ id, title }))} style={style} className={cn(ITEM, "data-disabled:opacity-40")}>
+        <Menu.Item closeOnClick={false} disabled={disabled} onClick={() => pages.push({ id, title })} style={style} className={cn(ITEM, "data-disabled:opacity-40")}>
           {row}
         </Menu.Item>
-        <PageOf pages={pages} id={id} title={title}>
+        <PageOf pages={pages} id={id} title={title} bounded={bounded}>
           {children}
         </PageOf>
       </>

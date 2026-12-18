@@ -1023,13 +1023,10 @@ export function ModelKey({ s, at, open, onOpenChange }: { s: LiveSession; at?: A
 }
 
 /** The model menu's inside (ModelKey's, and a new agent's under 邀请, chat/channel/pick.tsx):
- *  the models, a pick closing it; under them the effort track, tuned in place. foot: a key at the
+ *  keepOpen keeps a draft editable after a pick. Presets sit above the effort track. foot: a key at the
  *  track's right (featKey) even with no levels. */
-export function ModelList({ models, value, pickModel, levels, level, setEffort, featKey, featTag, foot, name }: { models: Model[]; value: string; pickModel: (v: string) => void; levels: string[]; level: string; setEffort: (e: string) => Promise<boolean>; featKey?: ReactNode; featTag?: ReactNode; foot?: boolean; name?: string }) {
+export function ModelList({ keepOpen, presets, models, value, pickModel, levels, level, setEffort, featKey, featTag, foot, name }: { keepOpen?: boolean; presets?: ReactNode; models: Model[]; value: string; pickModel: (v: string) => void; levels: string[]; level: string; setEffort: (e: string) => Promise<boolean>; featKey?: ReactNode; featTag?: ReactNode; foot?: boolean; name?: string }) {
   const grouped = new Set(models.map((m) => m.group).filter(Boolean)).size > 1;
-  // The phone's layout (kumo, 2026-11-25): the models' list in the middle, as high as the panel
-  // (at most half the window) leaves it under its head and over the effort and 添加, scrolling itself, its bar seen; the effort under it as everywhere, a rule over it
-  // and no words (EffortSlider bare), as little room as it can.
   const phone = useMedia(PHONE);
   const effort = (
     <>
@@ -1041,31 +1038,36 @@ export function ModelList({ models, value, pickModel, levels, level, setEffort, 
       )}
     </>
   );
+  const list = (
+    <Scrolled bar={phone} className={cn("min-h-0", !presets && "-m-1.5 p-1.5", phone && "touch-pan-y", phone && !keepOpen && "max-h-[calc(min(480px,50dvh)-9.5rem)] shrink-0")}>
+      <Menu.RadioGroup value={value} onValueChange={(x) => pickModel(x as string)} className="g-stagger flex flex-col">
+        {models.map((m, i) => (
+          <Fragment key={m.value}>
+            {/* Each provider's models under its name (dsh), when there is more than one
+                (the user, 2026-11-09). */}
+            {grouped && m.group && m.group !== models[i - 1]?.group && (
+              <div className={MENU_LABEL}>{m.group}</div>
+            )}
+            <Menu.RadioItem value={m.value} closeOnClick={!keepOpen} style={{ "--i": i } as CSSProperties} className={MENU_PICK_ROW}>
+              {/* The name alone: no model's blurb under it (the user, 2026-11-06). */}
+              <span className="min-w-0 flex-1 truncate py-1">{m.name}</span>
+              <Menu.RadioItemIndicator className="text-ink">
+                <Check size={14} />
+              </Menu.RadioItemIndicator>
+            </Menu.RadioItem>
+          </Fragment>
+        ))}
+      </Menu.RadioGroup>
+    </Scrolled>
+  );
   return (
     <>
-      {/* The models scroll inside, the foot stays; as high as there is room above, short of the
-          top by 40px, at most 640px (the user, 2026-11-06). */}
-      <Scrolled bar={phone} className={cn("-m-1.5 min-h-0 p-1.5", phone && "max-h-[calc(min(480px,50dvh)-9.5rem)] shrink-0 touch-pan-y")}>
-        <Menu.RadioGroup value={value} onValueChange={(x) => pickModel(x as string)} className="g-stagger flex flex-col">
-          {models.map((m, i) => (
-            <Fragment key={m.value}>
-              {/* Each provider's models under its name (dsh), when there is more than one
-                  (the user, 2026-11-09). */}
-              {grouped && m.group && m.group !== models[i - 1]?.group && (
-                <div className={MENU_LABEL}>{m.group}</div>
-              )}
-              {/* A pick closes the menu (Base UI keeps a radio item's open by default). */}
-              <Menu.RadioItem value={m.value} closeOnClick style={{ "--i": i } as CSSProperties} className={MENU_PICK_ROW}>
-                {/* The name alone: no model's blurb under it (the user, 2026-11-06). */}
-                <span className="min-w-0 flex-1 truncate py-1">{m.name}</span>
-                <Menu.RadioItemIndicator className="text-ink">
-                  <Check size={14} />
-                </Menu.RadioItemIndicator>
-              </Menu.RadioItem>
-            </Fragment>
-          ))}
-        </Menu.RadioGroup>
-      </Scrolled>
+      {presets ? (
+        <div className={cn("min-h-0", phone ? "grid h-[50dvh] grid-rows-2" : "flex flex-col")}>
+          {list}
+          <Scrolled bar={phone} className="min-h-0 border-t border-(--edge) pt-1 touch-pan-y">{presets}</Scrolled>
+        </div>
+      ) : list}
       {effort}
     </>
   );

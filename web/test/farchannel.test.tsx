@@ -18,7 +18,7 @@ import { nickBy, Nicks, NickWords, SeqRefs, type Named } from "../src/chat/chann
 import { GroupView } from "../src/chat/channel/page";
 import { grouped, ordered } from "../src/chat/channel/rows";
 import { ChannelCard } from "../src/chat/channel/channelcard";
-import { InviteBody } from "../src/chat/channel/top";
+import { BotList, InviteBody } from "../src/chat/channel/top";
 import { Bar } from "../src/chat/chat";
 import { SessionFace } from "../src/chat/mention";
 import { lendWork, unlendWork, WorkKey } from "../src/chat/channel/workkey";
@@ -258,7 +258,7 @@ describe("far channel + invite tabs", () => {
     expect(appPrefixAt({ id: "otae", web: true }, "otae")).toBe("otae");
   });
 
-  test("shows target node's Bot and Link tabs, reads roles/choices via channel+node, and adds peer agent", async () => {
+  test("shows only node tabs, reads roles/choices via channel+node, and adds peer agent", async () => {
     const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     qc.setQueryData(["me"], ME);
     qc.setQueryData(["apps"], { apps: [HOST_APP, ...APPS], logins: [] as Login[], invites: [] });
@@ -293,7 +293,7 @@ describe("far channel + invite tabs", () => {
     );
     const tabBtn = (label: string) => [...document.body.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent?.includes(label));
     expect(tabBtn(t("term.local"))).toBeTruthy();
-    expect(tabBtn("Bot")).toBeTruthy();
+    expect(tabBtn("Bot")).toBeUndefined();
     expect(tabBtn("starfx")).toBeTruthy();
 
     // Switch to starfx tab: queries roles and choices with channel=FAR and node=starfx.
@@ -302,10 +302,13 @@ describe("far channel + invite tabs", () => {
     expect(rolesSpy).toHaveBeenCalledWith("starfx", FAR);
     expect(choicesSpy).toHaveBeenCalledWith("claude", { channel: FAR, node: "starfx" }, false);
 
-    // Click Claude row under starfx tab: posts to FAR channel with node="starfx".
+    // A peer with an empty model list still requires confirmation.
     const claudeItem = [...document.body.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((el) => el.textContent?.includes("Claude"));
     expect(claudeItem).toBeTruthy();
     await act(async () => claudeItem!.click());
+    expect(addSpy).not.toHaveBeenCalled();
+    const invite = [...document.body.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((el) => el.textContent === t("channel.invite"))!;
+    await act(async () => invite.click());
     expect(addSpy).toHaveBeenCalledWith(FAR, expect.objectContaining({ node: "starfx", agent: "claude", greet: true }));
     qc.clear();
   });
@@ -335,7 +338,7 @@ describe("far channel + invite tabs", () => {
               <Menu.Portal>
                 <Menu.Positioner>
                   <Menu.Popup>
-                    <InviteBody id={FAR} done={() => {}} />
+                    <BotList id={FAR} />
                   </Menu.Popup>
                 </Menu.Positioner>
               </Menu.Portal>
@@ -344,9 +347,6 @@ describe("far channel + invite tabs", () => {
         </QueryClientProvider>,
       ),
     );
-    const tabBtn = (label: string) => [...document.body.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent?.includes(label));
-    await act(async () => tabBtn("Bot")!.click());
-    await act(async () => new Promise((r) => setTimeout(r, 20)));
     const koishi = [...document.body.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((el) => el.textContent?.includes("Koishi"));
     expect(koishi).toBeTruthy();
     await act(async () => {

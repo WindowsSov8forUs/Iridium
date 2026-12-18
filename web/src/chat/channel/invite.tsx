@@ -1,19 +1,11 @@
-// Adding agents to a channel (docs/channels.md "邀请"; kumo, 2026-11-25), under the + beside the
-// members' key at the bar's right (top.tsx). At its top the computers, one picked (AddAgents);
-// under them the templates (roles: face and name, a press adds one as that role) and the kinds
-// of agent, each row naming the model a press of it uses ("Claude · Opus 5.5": never "default",
-// the user, 2026-11-16) and opening the model and effort menu the chat's own model key has. A
-// kind's row pressed adds it with that model; a model picked there adds it with that one (kumo,
-// 2026-11-15: no filled 添加 key). On a phone (no hover) a press opens the menu, a row there adds.
-// The agent joins the channel as a session of its own, ready. The same kind may be added again.
-// Beside Iridium's own at the top, each Iridium linked (FarRows): what it shares here, added as
-// one of this Iridium's agents is (docs/link.md "无转发").
+// Invite agents from this node or a linked one. Each row opens a draft.
+// Only the Invite button submits the selected role, model and settings.
 import { Tall } from "../../create";
 import { Menu } from "@base-ui/react/menu";
 import { useQueryClient } from "@tanstack/react-query";
 import { useQuery } from "../../api/query";
-import { Folder, Layers, LoaderCircle, Mail, Plus } from "lucide-react";
-import { useContext, useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { Folder, LoaderCircle, Mail, Plus } from "lucide-react";
+import { useContext, useEffect, useState, type CSSProperties, type ReactNode } from "react";
 import { api } from "../../api/client";
 import type { Agent, AgentChoices, App, ChannelMembers, Login, NewMember, Role, Trigger } from "../../api/types.gen";
 import { agentsAt, canUseAll, useApps, useHostAccess, useMachines, useMe } from "../../data";
@@ -26,7 +18,7 @@ import { useList, useSession } from "../../store";
 import { errText, toast } from "../../toast";
 import { agentName, Avatar, cn, Logo, MenuPortal, tilde, useLongPress, MENU_ITEM } from "../../ui";
 import { joining } from "./joining";
-import { addingAt, pressAdd, pressHand, setInviteDir, setReopenTab, takeReopenTab, useInviteDir } from "./adding";
+import { addingAt, pressAdd, setInviteDir, setReopenTab, takeReopenTab, useInviteDir } from "./adding";
 import { nodeArg } from "../../places";
 import { farNode, isFar, nodeIn } from "../../node";
 import { isAgent } from "../../who";
@@ -34,7 +26,7 @@ import { availableAgents, farKind, sharedKinds } from "../../agentkinds";
 import { useMembers } from "./gate";
 import { memberError } from "./key";
 import { Deeper, POPUP, usePages } from "./pages";
-import { choicesQ, draftDefault, draftEffort, draftName, HERE, notePickedModel, pickedEffort, intendChoices, useRememberedModel, type At } from "../choices";
+import { choicesQ, draftDefault, draftEffort, HERE, notePickedModel, pickedEffort, intendChoices, useRememberedModel, type At } from "../choices";
 import { ahead } from "../../prefetch";
 import { PagedRow } from "../../pagedrow";
 import { ProfileCard } from "./profilecard";
@@ -47,20 +39,47 @@ import { CardPickTrigger, CardPickView, genericHeld } from "./generics";
 /** A row pointed at or come to by the keys: the splash draws what it would add (splash/). */
 const pointing = (f: Fig) => ({ onPointerEnter: () => point(f), onFocus: () => point(f) });
 
-/** A row's menu beside it, opened by pointing at it as before, and by a finger held on the row
- *  or the right button too (kumo, 2026-11-25: on a wide touch screen, an unfolded phone, there is
- *  no pointing, and a press adds at once: there was no way to the models). The press that ends a
- *  hold adds nothing. */
-function useHeld() {
+/** Roles and harnesses open the same confirmation surface on click, hover or long press. */
+function InviteRow({ title, row, fig, i, off, children }: { title: string; row: ReactNode; fig: Fig; i: number; off: boolean; children: ReactNode }) {
+  const pages = usePages();
   const [open, setOpen] = useState(false);
-  const set = setOpen;
-  const lp = useLongPress(() => set(true), { suppressTouchClick: true });
-  // Whether its menu was out as the row was pressed: then a press adds; with none out, a press
-  // brings it out, not adding at once (kumo, 2026-11-25: on an unfolded phone, wide but a finger,
-  // a tap added with no way to its models). A mouse's pointing brings it out before it presses.
-  const was = useRef(false);
-  const press = (add: () => void) => () => (was.current ? add() : set(true));
-  return { open, set, press, keys: { ...lp, onPointerDown: (e: React.PointerEvent) => ((was.current = open), lp.onPointerDown?.(e)), onContextMenu: (e: React.MouseEvent) => void (lp.onContextMenu(e) || (e.preventDefault(), set(true))) } };
+  const lp = useLongPress(() => setOpen(true), { suppressTouchClick: true });
+  if (pages)
+    return (
+      <Deeper row={row} title={title} i={i} popup="" disabled={off} bounded>
+        <Points fig={fig} />
+        {children}
+      </Deeper>
+    );
+  return (
+    <Menu.SubmenuRoot open={open} onOpenChange={setOpen}>
+      <Menu.SubmenuTrigger
+        disabled={off}
+        onClick={(e) => {
+          e.preventBaseUIHandler();
+          setOpen(true);
+        }}
+        style={{ "--i": i } as CSSProperties}
+        className={cn(ITEM, "data-disabled:opacity-40")}
+        {...pointing(fig)}
+        {...lp}
+        onContextMenu={(e) => {
+          if (lp.onContextMenu(e)) return;
+          e.preventDefault();
+          setOpen(true);
+        }}
+      >
+        {row}
+      </Menu.SubmenuTrigger>
+      <MenuPortal>
+        <Menu.Positioner className="z-50" sideOffset={4} collisionPadding={8}>
+          <Menu.Popup className={cn(POPUP, "flex max-h-[min(calc(560px*var(--s)),var(--available-height))] w-[min(calc(300px*var(--s)),calc(100vw-16px))] flex-col p-1.5")}>
+            {children}
+          </Menu.Popup>
+        </Menu.Positioner>
+      </MenuPortal>
+    </Menu.SubmenuRoot>
+  );
 }
 
 /** In a page of the panel (the portrait layout, where nothing is pointed at): while the page is
@@ -147,12 +166,7 @@ export function useAdd(id: string, wake?: Wake, done?: () => void) {
 /** A tab beside Iridium's own (AddAgents): its key at the top (face, name) and what it shows. */
 export type AddTab = { id: string; face: ReactNode; name: string; body: ReactNode };
 
-/** The agents to add, inside a menu (kumo, 2026-11-25): one row of keys at its top (no bar; paged
- *  by keys at its ends, kumo 2026-12-01: PagedRow), Iridium's own first, then the caller's tabs
- *  (kumo, 2026-12-05: the Bots as one, then each Iridium linked by its name, what it offers right
- *  under it: never a key over them all, which made a third level). Under Iridium's: the templates
- *  (roles) and the kinds of agent Iridium's computer has (kumo, 2026-12-04: an agent runs there
- *  alone). A template whose kind it lacks is drawn faint and not pressed. */
+/** One tab per node. Show its roles above the available harnesses. */
 export function AddAgents({ id, wake, setWake, done, tabs = [] }: { id: string; wake: Wake; setWake: (w: Wake) => void; done?: () => void; tabs?: AddTab[] }) {
   useLang();
   const row = useList()?.find((x) => x.id === id);
@@ -189,23 +203,6 @@ export function AddAgents({ id, wake, setWake, done, tabs = [] }: { id: string; 
   const intend = () => intendChoices(qc, kinds, own ? HERE : { channel: id });
   // A channel whose folder is at another computer: one added runs at Iridium's, its scratch folder.
   const to = m && own ? m : undefined;
-  const openHand = () => {
-    done?.();
-    pressHand(id);
-  };
-  const handKey = (
-    <button
-      type="button"
-      data-open-hand=""
-      aria-label={t("hand.open")}
-      title={t("hand.open")}
-      onClick={openHand}
-      className={cn(CHIP, "px-2")}
-    >
-      <Layers size={14} aria-hidden />
-      <span className="text-xs">{t("hand.open")}</span>
-    </button>
-  );
   // The panel gone: the splash is the channel's own again. The templates' faces asked for as it
   // is drawn: one pointed at is there to be drawn.
   useEffect(() => () => panelGone(), []);
@@ -231,7 +228,6 @@ export function AddAgents({ id, wake, setWake, done, tabs = [] }: { id: string; 
               </button>
             ))}
           </PagedRow>
-          <span className="shrink-0 pt-0">{handKey}</span>
         </div>
       ) : null}
       {/* The tab picked: its own rows, or Iridium's roles with the kinds right under them. The panel as tall as what it shows,
@@ -245,12 +241,7 @@ export function AddAgents({ id, wake, setWake, done, tabs = [] }: { id: string; 
           </div>
         ) : (
           <div className="flex min-w-0 flex-col">
-            <div className="flex items-center gap-1">
-              <div className="min-w-0 flex-1">
-                <AgentLocationRow channel={id} done={done} />
-              </div>
-              {tabs.length === 0 && <span className="shrink-0 pr-1">{handKey}</span>}
-            </div>
+            <AgentLocationRow channel={id} done={done} />
             {shown.map((r, i) => (
               <RoleRow
                 key={r.id}
@@ -276,10 +267,7 @@ export function AddAgents({ id, wake, setWake, done, tabs = [] }: { id: string; 
   );
 }
 
-/** One template's row: its face and name alone. Pressed on desktop (when submenu already open),
- *  adds with its defaults; pointed at on desktop or pressed on mobile (Paged), opens RoleConfirm
- *  where model, thinking effort, preset, attach, and optional decoration card can be adjusted
- *  before confirming 添加 (kumo #157, #170). */
+/** A role opens its editable confirmation page. */
 function RoleRow({
   role,
   at,
@@ -302,46 +290,23 @@ function RoleRow({
   add: (as: RoleAs, who?: string) => void;
 } & Waking) {
   const pages = usePages();
-  const held = useHeld();
-  const asked = useQuery(choicesQ(role.agent, at)).data;
-  const effort = draftEffort(asked, role.model ?? "", role.effort || pickedEffort(asked, role.model ?? ""));
-  const addDefault = () => add(roleStart(role, { effort }), role.name);
-  const style = { "--i": i } as CSSProperties;
-  const cls = cn(ITEM, "data-disabled:opacity-40");
   const of: Fig = { key: `role:${role.id}:${role.avatar ?? ""}`, src: role.avatar || undefined, agent: role.agent };
-  const fig = pointing(of);
   const row = (
     <>
       {busy ? <LoaderCircle size={16} className="animate-spin text-ink-3" /> : <RoleFace role={role} size={16} />}
       <span className="min-w-0 flex-1 truncate">{roleCalled(role)}</span>
     </>
   );
-  if (pages)
-    return (
-      <Deeper row={row} title={roleCalled(role)} i={i} popup="">
-        <Points fig={of} />
-        <RoleConfirm role={role} at={at} decors={decors} held={dHeld} off={off} busy={busy} add={(as, who) => (add(as, who), pages.pop())} wake={wake} setWake={setWake} />
-      </Deeper>
-    );
   return (
-    <Menu.SubmenuRoot open={held.open} onOpenChange={held.set}>
-      <Menu.SubmenuTrigger disabled={off} onClick={held.press(addDefault)} style={style} className={cls} {...fig} {...held.keys}>
-        {row}
-      </Menu.SubmenuTrigger>
-      <MenuPortal>
-        <Menu.Positioner className="z-50" sideOffset={4} collisionPadding={8}>
-          <Menu.Popup className={cn(POPUP, "flex max-h-[min(calc(560px*var(--s)),var(--available-height))] w-[min(calc(300px*var(--s)),calc(100vw-16px))] flex-col p-1.5")}>
-            <RoleConfirm role={role} at={at} decors={decors} held={dHeld} off={off} busy={busy} add={add} wake={wake} setWake={setWake} />
-          </Menu.Popup>
-        </Menu.Positioner>
-      </MenuPortal>
-    </Menu.SubmenuRoot>
+    <InviteRow row={row} title={roleCalled(role)} fig={of} i={i} off={off}>
+      <RoleConfirm role={role} at={at} decors={decors} held={dHeld} off={off} busy={busy} add={(as, who) => { add(as, who); pages?.pop(); }} wake={wake} setWake={setWake} />
+    </InviteRow>
   );
 }
 
 /** Confirmation view for inviting an existing role (kumo #157, #170): top decor card picker button
  *  (in-box Recommended + Refresh + Folders view), compact role summary, model & thinking effort
- *  selector (reusing DraftModels), and bottom Wake + Add footer. */
+ *  selector (reusing DraftModels), and bottom Wake + Invite footer. */
 export function RoleConfirm({
   role,
   at,
@@ -435,7 +400,7 @@ export function RoleConfirm({
               agent={role.agent}
               at={at}
               model={activeModel}
-              preferred={role.model || ""}
+              preferred={draft.model === "" ? undefined : role.model}
               effort={activeEffort}
               preset={activePreset}
               attach={activeAttach}
@@ -456,7 +421,7 @@ export function RoleConfirm({
 }
 
 /** A template as its card shows it, to be seen, not changed (kumo, 2026-11-25): its face, name,
- *  what it runs as, its persona; 添加 under them. */
+ *  what it runs as, its persona and the invitation action. */
 export function RolePreview({ role, at, off, busy, add, wake, setWake }: { role: RoleNow; at: At; off: boolean; busy: boolean; add: () => void } & Partial<Waking>) {
   return (
     <ProfileCard
@@ -464,7 +429,7 @@ export function RolePreview({ role, at, off, busy, add, wake, setWake }: { role:
       name={roleCalled(role)}
       sub={<RoleLine role={role} at={at} />}
       more={role.persona ? <p className="m-0 line-clamp-6 pt-2 text-sm leading-5 whitespace-pre-wrap text-ink-2 [overflow-wrap:anywhere]">{role.persona}</p> : undefined}
-      keys={[...(wake && setWake ? [{ key: "wake", icon: <Mail size={15} />, label: wakeLabel(wake), run: () => setWake(nextWake(wake)) }] : []), { icon: busy ? <LoaderCircle size={15} className="animate-spin" /> : <Plus size={15} />, label: t("role.add"), run: add, disabled: off, solid: true }]}
+      keys={[...(wake && setWake ? [{ key: "wake", icon: <Mail size={15} />, label: wakeLabel(wake), run: () => setWake(nextWake(wake)) }] : []), { icon: busy ? <LoaderCircle size={15} className="animate-spin" /> : <Plus size={15} />, label: t("channel.invite"), run: add, disabled: off, solid: true }]}
     />
   );
 }
@@ -613,163 +578,70 @@ function farFace(l: Login, size: number) {
   return !kind ? <Avatar src={l.avatar} name={l.name} size={size} /> : <Logo agent={kind} size={size} />;
 }
 
-/** One kind's row: its name and the model a press of it uses. Its models open beside it, with no
- *  mark of it at the row's end (kumo, 2026-11-25); in the phone's layout (Paged), pressed, they are
- *  the panel's next page. Its models not known (KindShape): while they are asked for (the first
- *  time its agent is started and asked, kumo 2026-12-01), a press waits for them and opens them as
- *  they come, never adding it as it is; known to be none (an agent that cannot say them), the name
- *  alone and a press adds it as it is. m: added at Iridium's computer (useAdd). */
-export function Kind({ id, k, m, far, i, off, busy, add, generics = [], held: gHeld = () => false, wake, setWake }: { id: string; k: Agent; m?: Machine; far?: Far; i: number; off: boolean; busy: boolean; add: ReturnType<typeof useAdd>["add"] } & Generics & Waking) {
+/** A harness is identified by name alone. Its model belongs to the draft. */
+export function Kind({ id, k, m, far, i, off, busy, add, ...options }: { id: string; k: Agent; m?: Machine; far?: Far; i: number; off: boolean; busy: boolean; add: ReturnType<typeof useAdd>["add"] } & Generics & Waking) {
   const pages = usePages();
-  const held = useHeld();
-  const qc = useQueryClient();
-  // Who asks its models: one who sees the channel (HERE: a channel at another computer's folder);
-  // another Iridium's, that Iridium (far; through id when id is another node's channel).
   const at = far ? farAt(far.app.id, far.login.id, isFar(id) ? id : undefined) : m ? HERE : { channel: id };
-  const [p, setP] = useState<{ model: string } & Draft>({ model: "" });
-  const q = useQuery({ ...choicesQ(k, at), enabled: !far || !!far.app.far });
-  const asked = q.data;
-  const shape = kindShape(asked, q.isFetching);
-  // The generic / decor card put on it (CardPickView), sent as its role or decor.
-  const [g, setG] = useState<Role>();
-  const [pickingCard, setPickingCard] = useState(false);
-  const remember = !far || !!farKind(far.login);
-  const pickedModel = useRememberedModel(k, at);
-  const preferred = remember ? pickedModel : "";
-  // Pressed while its models were being asked for: they open as they come (or, none, it is added).
-  const [wanted, setWanted] = useState(false);
-  const { send } = draftDefault(asked, preferred);
-  // The level set in its menu, else the one last picked for the model (each model its own).
-  const level = (model: string) => p.effort ?? pickedEffort(asked, model);
-  const effort = level(p.model || send);
-  // Its name: a kind's, or a role another Iridium shares; with the model a press of it uses.
+  const { data: asked, isFetching } = useQuery({ ...choicesQ(k, at), enabled: !far || !!far.app.far });
   const base = far && !farKind(far.login) ? far.login.name : agentName(k);
-  const named = far && !farKind(far.login) ? (draftDefault(asked).def ? `${base} · ${draftDefault(asked).def!.name}` : base) : draftName(k, asked, at);
-  const put = (model: string, eff: string, preset?: string, attach?: string, gen = g) =>
-    far
-      ? void far.add(far.app.id, far.login.id, gen?.agentName || gen?.name || base, model, eff, preset, attach, undefined, undefined, gen)
-      : void add(k, model, eff, preset, undefined, m, attach, gen?.agentName || gen?.name || undefined, undefined, gen);
-  const plain = () => put(p.model || send, draftEffort(asked, p.model || send, effort), p.preset, p.attach);
-  useEffect(() => {
-    if (!wanted || shape === "asking") return;
-    setWanted(false);
-    if (shape === "models") {
-      if (!pages) held.set(true);
-    } else if (!off) plain();
-  }, [wanted, shape]);
+  const of: Fig = far ? { key: `far:${far.app.id}/${far.login.id}`, src: far.login.avatar || undefined, agent: farKind(far.login) } : { key: `kind:${k}`, agent: k };
   const row = (
     <>
-      {busy || wanted ? <LoaderCircle size={16} className="animate-spin text-ink-3" /> : far ? farFace(far.login, 16) : <Logo agent={k} size={16} />}
-      <span className="min-w-0 flex-1 truncate">{named}</span>
+      {busy ? <LoaderCircle size={16} className="animate-spin text-ink-3" /> : far ? farFace(far.login, 16) : <Logo agent={k} size={16} />}
+      <span className="min-w-0 flex-1 truncate">{base}</span>
     </>
   );
-  const style = { "--i": i } as CSSProperties;
-  const cls = cn(ITEM, "data-disabled:opacity-40");
-  const pick = (x: Draft) => {
-    if (x.model !== undefined) {
-      if (remember) notePickedModel(k, at, x.model, asked);
-      put(x.model, draftEffort(asked, x.model, x.effort ?? level(x.model)), p.preset, p.attach);
-      return;
-    }
-    setP({ ...p, ...x });
+  const put = (model: string, effort: string, preset?: string, attach?: string, gen?: Role) => {
+    const name = gen?.agentName || gen?.name;
+    if (far) void far.add(far.app.id, far.login.id, name || base, model, effort, preset, attach, undefined, undefined, gen);
+    else void add(k, model, effort, preset, undefined, m, attach, name || undefined, undefined, gen);
+    pages?.pop();
   };
-  const of: Fig = far ? { key: `far:${far.app.id}/${far.login.id}`, src: far.login.avatar || undefined, agent: farKind(far.login) } : { key: `kind:${k}`, agent: k };
-  // Pointed at or pressed: another Iridium's models asked of it if not known yet (the panel asked
-  // them as it opened: top.tsx).
-  const ask = () => far && void qc.prefetchQuery(choicesQ(k, at));
-  const fig = far ? { onPointerEnter: () => (point(of), ask()), onFocus: () => (point(of), ask()), onPointerDown: ask } : pointing(of);
-  if (pages && shape !== "plain")
-    return (
-      <Deeper row={row} title={base} i={i} popup="" disabled={off} opened={wanted && shape === "models"} wait={shape === "asking" ? () => setWanted(true) : undefined}>
-        <Points fig={of} />
-        <KindPage
-          k={k}
-          at={at}
-          preferred={preferred}
-          add={(model, eff, preset, attach, gen, picked) => {
-            if (picked && remember) notePickedModel(k, at, model, asked);
-            put(model || send, draftEffort(asked, model || send, eff), preset, attach, gen);
-            pages.pop();
-          }}
-          off={off}
-          generics={generics}
-          held={gHeld}
-          wake={wake}
-          setWake={setWake}
-        />
-      </Deeper>
-    );
-  if (shape === "plain")
-    return (
-      <Menu.Item closeOnClick={false} disabled={off} onClick={plain} style={style} className={cls} {...fig}>
-        {row}
-      </Menu.Item>
-    );
-  if (shape === "asking")
-    return (
-      <Menu.Item closeOnClick={false} disabled={off} onClick={() => setWanted(true)} style={style} className={cls} {...fig}>
-        {row}
-      </Menu.Item>
-    );
   return (
-    <Menu.SubmenuRoot open={held.open} onOpenChange={(o) => (held.set(o), !o && setPickingCard(false))}>
-      <Menu.SubmenuTrigger disabled={off} onClick={held.press(plain)} style={style} className={cls} {...fig} {...held.keys}>
-        {row}
-      </Menu.SubmenuTrigger>
-      <MenuPortal>
-        <Menu.Positioner className="z-50" sideOffset={4} collisionPadding={8}>
-          <Menu.Popup className={cn(POPUP, "flex max-h-[min(calc(560px*var(--s)),var(--available-height))] w-[min(calc(300px*var(--s)),calc(100vw-16px))] flex-col p-1.5")}>
-            {pickingCard ? (
-              <CardPickView cards={generics} current={g} held={gHeld} title={t("invite.pickCard")} onPick={setG} onBack={() => setPickingCard(false)} />
-            ) : (
-              <>
-                <CardPickTrigger cards={generics} current={g} label={t("invite.pickCard")} kind="card" onOpen={() => setPickingCard(true)} onClear={() => setG(undefined)} />
-                <DraftModels agent={k} at={at} model={p.model} preferred={preferred} effort={effort} preset={p.preset} attach={p.attach ?? ""} set={pick} />
-                <AddFoot add={plain} off={off} wake={wake} setWake={setWake} />
-              </>
-            )}
-          </Menu.Popup>
-        </Menu.Positioner>
-      </MenuPortal>
-    </Menu.SubmenuRoot>
+    <InviteRow row={row} title={base} fig={of} i={i} off={off}>
+      <KindConfirm
+        k={k}
+        at={at}
+        asked={asked}
+        remember={!far || !!farKind(far.login)}
+        add={put}
+        off={off || busy || (isFetching && !asked?.models.length)}
+        {...options}
+      />
+    </InviteRow>
   );
 }
 
-/** What a kind's row is (Kind): its models known, a menu of them (models); being asked for, with
- *  none known yet, a row whose press waits for them (asking); none, the name alone, a press
- *  adding it as it is (plain). */
-export function kindShape(asked: AgentChoices | undefined, fetching: boolean): "models" | "asking" | "plain" {
-  if (asked?.models.length) return "models";
-  return fetching ? "asking" : "plain";
-}
-
-/** A kind's models as the panel's page (the phone's layout: no menu beside the row): one picked
- *  adds it with that one (add), the effort set first; top button opens in-box card picker. */
-function KindPage({ k, at, preferred = "", add, off, generics = [], held = () => false, wake, setWake }: { k: Agent; at: At; preferred?: string; add: (model: string, effort: string, preset?: string, attach?: string, generic?: Role, picked?: boolean) => void; off: boolean } & Generics & Waking) {
-  const asked = useQuery(choicesQ(k, at)).data;
-  const [p, setP] = useState<{ model: string } & Draft>({ model: "" });
+/** The same draft drives the desktop submenu and the phone's next page. */
+function KindConfirm({
+  k, at, asked, remember, add, off, generics = [], held = () => false, wake, setWake,
+}: {
+  k: Agent;
+  at: At;
+  asked?: AgentChoices;
+  remember: boolean;
+  add: (model: string, effort: string, preset?: string, attach?: string, generic?: Role) => void;
+  off: boolean;
+} & Generics & Waking) {
+  const last = useRememberedModel(k, at);
+  const [p, setP] = useState<Draft>({});
   const [g, setG] = useState<Role>();
   const [pickingCard, setPickingCard] = useState(false);
-  const { send } = draftDefault(asked, preferred);
-  const level = (model: string) => p.effort ?? pickedEffort(asked, model);
-  const effort = level(p.model || send);
-  const pick = (x: Draft) => {
-    if (x.model !== undefined) {
-      add(x.model, x.effort ?? level(x.model), p.preset, p.attach, g, true);
-      return;
-    }
-    setP({ ...p, ...x });
+  const preferred = remember && p.model !== "" ? last : "";
+  const model = p.model ?? draftDefault(asked, preferred).send;
+  const effort = p.effort === undefined ? pickedEffort(asked, model) : draftEffort(asked, model, p.effort);
+  const pick = (next: Draft) => setP((cur) => ({ ...cur, ...(next.model !== undefined && { effort: undefined }), ...next }));
+  const confirm = () => {
+    if (remember && p.model !== undefined) notePickedModel(k, at, model, asked);
+    add(model, effort, p.preset, p.attach, g);
   };
-  if (pickingCard) {
-    return (
-      <CardPickView cards={generics} current={g} held={held} title={t("invite.pickCard")} onPick={setG} onBack={() => setPickingCard(false)} />
-    );
-  }
+  if (pickingCard)
+    return <CardPickView cards={generics} current={g} held={held} title={t("invite.pickCard")} onPick={setG} onBack={() => setPickingCard(false)} />;
   return (
     <>
       <CardPickTrigger cards={generics} current={g} label={t("invite.pickCard")} kind="card" onOpen={() => setPickingCard(true)} onClear={() => setG(undefined)} />
-      <DraftModels agent={k} at={at} model={p.model} preferred={preferred} effort={effort} preset={p.preset} attach={p.attach ?? ""} set={pick} />
-      <AddFoot add={() => add(p.model, effort, p.preset, p.attach, g)} off={off} wake={wake} setWake={setWake} />
+      <DraftModels agent={k} at={at} model={model} preferred={preferred} effort={effort} preset={p.preset} attach={p.attach ?? ""} set={pick} />
+      <AddFoot add={confirm} off={off} wake={wake} setWake={setWake} />
     </>
   );
 }
@@ -781,8 +653,7 @@ const nextWake = (w: Wake) => WAKES[(WAKES.indexOf(w) + 1) % WAKES.length]!;
 /** "唤醒：仅 @ 时" (kumo, 2026-11-25: a colon after 唤醒). */
 const wakeLabel = (w: Wake) => t("wake.label", { w: t(`wake.${w}`) });
 
-/** Under a kind's models (kumo, 2026-11-25): what wakes the one added, a press going on to the
- *  next, and at the right 添加, solid, with the model it would use as it is. */
+/** Wake settings and the only action that sends an invitation. */
 function AddFoot({ add, off, wake, setWake }: { add: () => void; off: boolean } & Waking) {
   return (
     <>
@@ -794,7 +665,7 @@ function AddFoot({ add, off, wake, setWake }: { add: () => void; off: boolean } 
         </Menu.Item>
         <Menu.Item closeOnClick={false} disabled={off} onClick={add} className={cn(ITEM, "min-w-0 shrink-0 justify-center bg-ink px-3.5 text-paper data-disabled:opacity-40 data-highlighted:bg-ink/85 data-popup-open:bg-ink")}>
           <Plus size={15} />
-          <span className="truncate">{t("role.add")}</span>
+          <span className="truncate">{t("channel.invite")}</span>
         </Menu.Item>
       </div>
     </>

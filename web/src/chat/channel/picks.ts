@@ -61,13 +61,6 @@ const dealt = new Set<string>();
 export const useDealt = (ch: string) => useSyncExternalStore(sub, () => dealt.has(ch));
 export const undeal = (ch: string) => void (dealt.delete(ch) && tell());
 
-const takenSubs = new Set<(ch: string) => void>();
-/** Subscribe to composer submissions that consume picked hand cards (used to close mid-channel hand overlay). */
-export function onTakePicks(fn: (ch: string) => void): () => void {
-  takenSubs.add(fn);
-  return () => void takenSubs.delete(fn);
-}
-
 /** The cards picked in ch, taken as the composer sends: none picked after, the hand going. */
 export function takePicks(ch: string): Card[] {
   const out = picks.get(ch) ?? [];
@@ -76,7 +69,6 @@ export function takePicks(ch: string): Card[] {
     focused.delete(ch);
     dealt.add(ch);
     tell();
-    takenSubs.forEach((f) => f(ch));
   }
   return out;
 }

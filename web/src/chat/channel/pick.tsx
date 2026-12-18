@@ -88,15 +88,12 @@ export function PresetList({ presets, now, set, page, className }: { presets: Pr
 }
 
 /** The model menu for an agent not yet started (invite.tsx): useDraft's parts in one menu, the
- *  models, the effort at their foot, dsh's presets under it when there is more than one. */
+ *  models, dsh's presets, then the effort at their foot. */
 export function DraftModels(props: { agent: Agent; at: At; model: string; effort: string; preset?: string; attach: string; set: (p: Draft) => void; preferred?: string }) {
   const d = useDraft(props);
-  if (!d.v.models.length) return null;
+  const presets = d.presets.length > 1 && <PresetList presets={d.presets} now={d.now} set={d.setPreset} />;
+  if (!d.v.models.length && !presets) return null;
   return (
-    <>
-      <ModelList models={d.models} value={d.v.value} pickModel={d.pickModel} levels={d.v.levels} level={d.v.level} setEffort={d.setEffort} featKey={d.featKey} featTag={d.featTag} foot={!!d.feat} name={d.name} />
-      {/* Under the models, its own block (ModelList's foot is the effort's). */}
-      {d.presets.length > 1 && <PresetList presets={d.presets} now={d.now} set={d.setPreset} className="mt-1 border-t border-(--edge) pt-1" />}
-    </>
+    <ModelList keepOpen presets={presets} models={d.models} value={d.v.value} pickModel={d.pickModel} levels={d.v.levels} level={d.v.level} setEffort={d.setEffort} featKey={d.featKey} featTag={d.featTag} foot={!!d.feat} name={d.name} />
   );
 }

@@ -87,14 +87,3 @@ export function onPressAdd(fn: (id: string) => void): () => void {
   pressed.add(fn);
   return () => void pressed.delete(fn);
 }
-
-// Mid-channel floating hand overlay trigger (kumo #167, #170): opened from the + panel's hand key
-// or long-press / right-click on the top bar invite control.
-const handPressed = new Set<(id: string) => void>();
-/** Open channel id's floating hand overlay to invite agents using cards. */
-export const pressHand = (id: string) => handPressed.forEach((f) => f(id));
-/** Subscribe to floating hand overlay requests. */
-export function onPressHand(fn: (id: string) => void): () => void {
-  handPressed.add(fn);
-  return () => void handPressed.delete(fn);
-}

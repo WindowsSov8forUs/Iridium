@@ -607,7 +607,6 @@ export const en: Dict = {
   "hand.rename": "Rename",
   "hand.pickColor": "Pick colour",
   "hand.resize": "Drag to resize split (double-click to reset)",
-  "hand.open": "Cards",
   "invite.pickCard": "Pick card",
   "invite.pickDecor": "Pick decor",
   "invite.folders": "Folders",

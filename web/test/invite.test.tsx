@@ -1,7 +1,5 @@
-// The kinds of agent in the + panel (invite.tsx): one whose models are known names the one a
-// press uses and opens them; at another computer whose agent is still being asked for them
-// (kumo, 2026-12-01: a Claude there had no model to pick), a press waits for them and opens them,
-// never adding it as it is; one that cannot say them, its name alone, a press adds it.
+// Inviting an agent edits a draft until the user confirms it.
+import { t } from "../src/i18n";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
@@ -12,9 +10,9 @@ import { Dialog } from "@base-ui/react/dialog";
 import { Menu } from "@base-ui/react/menu";
 import { FileBrowserHandle } from "../src/filebrowser-trigger";
 import type { BrowseAt } from "../src/places";
-import { clearInviteDirs, onPressHand } from "../src/chat/channel/adding";
+import { clearInviteDirs } from "../src/chat/channel/adding";
 import { genericHeld } from "../src/chat/channel/generics";
-import { AddAgents, AgentLocationRow, kindShape, RoleConfirm, useAdd } from "../src/chat/channel/invite";
+import { AgentLocationRow, Kind, RoleConfirm, useAdd } from "../src/chat/channel/invite";
 import { DraftModels } from "../src/chat/channel/pick";
 import { choicesQ, notePickedModel, rememberedModel } from "../src/chat/choices";
 import { setCarried } from "../src/store";
@@ -59,15 +57,52 @@ afterEach(async () => {
 });
 
 describe("a kind's row", () => {
-  test("its shape: known models a menu, asked for a wait, none its name alone", () => {
-    expect(kindShape(models, false)).toBe("models");
-    expect(kindShape(models, true)).toBe("models");
-    expect(kindShape(undefined, true)).toBe("asking");
-    expect(kindShape({ models: [], efforts: [] }, true)).toBe("asking");
-    expect(kindShape({ models: [], efforts: [] }, false)).toBe("plain");
-    expect(kindShape(undefined, false)).toBe("plain");
+  async function renderKind() {
+    const choices = { ...models, models: [...models.models, { value: "sonnet", name: "Sonnet", efforts: ["low", "high"] }] };
+    queryClient.setQueryData(choicesQ("claude", { channel: "c1" }).queryKey, choices);
+    vi.spyOn(api, "agentChoices").mockResolvedValue(choices);
+    vi.spyOn(api, "members").mockResolvedValue({ channel: "c1", members: [] } as never);
+    const sent = vi.spyOn(api, "addMember").mockResolvedValue({ channel: "c1", members: [] } as never);
+    function Row() {
+      const { add } = useAdd("c1");
+      return <Kind id="c1" k="claude" i={0} off={false} busy={false} add={add} wake="self" setWake={() => {}} />;
+    }
+    await act(async () => root.render(
+      <QueryClientProvider client={queryClient}>
+        <Menu.Root open>
+          <Menu.Portal>
+            <Menu.Positioner>
+              <Menu.Popup><Row /></Menu.Popup>
+            </Menu.Positioner>
+          </Menu.Portal>
+        </Menu.Root>
+      </QueryClientProvider>,
+    ));
+    const row = document.body.querySelector<HTMLElement>('[role="menuitem"]')!;
+    await act(async () => row.click());
+    return { sent, row };
+  }
+
+  test("opening the harness by name never invites the default model, even on a second click", async () => {
+    const { sent, row } = await renderKind();
+    expect(row.textContent).toBe("Claude");
+    await act(async () => row.click());
+    expect(document.body.querySelector('[role="menuitemradio"][aria-checked="true"]')?.textContent).toContain("Opus");
+    expect(sent).not.toHaveBeenCalled();
   });
 
+  test("selecting a model and effort only submits the final draft on Invite", async () => {
+    const { sent } = await renderKind();
+    const item = [...document.body.querySelectorAll<HTMLElement>('[role="menuitemradio"]')].find((el) => el.textContent?.includes("Sonnet"))!;
+    await act(async () => item.click());
+    const slider = document.body.querySelector<HTMLElement>('input[type=range]')!;
+    await act(async () => { slider.dispatchEvent(new KeyboardEvent("keydown", { key: "End", bubbles: true })); });
+    expect(sent).not.toHaveBeenCalled();
+    const invite = [...document.body.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((el) => el.textContent === t("channel.invite"))!;
+    await act(async () => invite.click());
+    expect(sent).toHaveBeenCalledTimes(1);
+    expect(sent).toHaveBeenCalledWith("c1", expect.objectContaining({ agent: "claude", model: "sonnet", effort: "high" }));
+  });
 });
 
 // A channel whose folder is at another computer (a group there): one added from the + panel runs
@@ -295,38 +330,6 @@ describe("RoleConfirm model, effort and in-box card picker (#157, #170)", () => 
     expect(added).toHaveLength(1);
     expect(added[0]!.as).toMatchObject({ role: "r1", model: "sonnet", decor: "d2" });
     expect(added[0]!.who).toBe("Chihaya");
-  });
-
-  test("AddAgents top bar hand button closes the invite popup and triggers pressHand (#167, #170)", async () => {
-    queryClient.setQueryData(["agents"], [{ agent: "claude", name: "Claude", modes: [] }]);
-    queryClient.setQueryData(["roles", 0], []);
-    const done = vi.fn();
-    const opened: string[] = [];
-    const off = onPressHand((id) => opened.push(id));
-    try {
-      await act(async () =>
-        root.render(
-          <QueryClientProvider client={queryClient}>
-            <Menu.Root open>
-              <Menu.Portal>
-                <Menu.Positioner>
-                  <Menu.Popup>
-                    <AddAgents id="c-hand" wake="at" setWake={() => {}} done={done} />
-                  </Menu.Popup>
-                </Menu.Positioner>
-              </Menu.Portal>
-            </Menu.Root>
-          </QueryClientProvider>,
-        ),
-      );
-      const handBtn = document.body.querySelector<HTMLButtonElement>("[data-open-hand]")!;
-      expect(handBtn).not.toBeNull();
-      await act(async () => handBtn.click());
-      expect(done).toHaveBeenCalledTimes(1);
-      expect(opened).toEqual(["c-hand"]);
-    } finally {
-      off();
-    }
   });
 
   test("genericHeld never blocks cosmetic decor cards even when their name is active (#191, #197)", () => {

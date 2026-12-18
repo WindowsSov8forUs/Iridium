@@ -607,7 +607,6 @@ export const zh = {
   "hand.rename": "改名",
   "hand.pickColor": "选颜色",
   "hand.resize": "拖动调整左右宽度（双击复原）",
-  "hand.open": "手牌",
   "invite.pickCard": "选角色",
   "invite.pickDecor": "选装饰",
   "invite.folders": "文件夹",
