@@ -264,7 +264,9 @@ export function TopRight({ id }: { id: string }) {
           <MenuPortal>
             <Menu.Positioner side="bottom" align="end" sideOffset={6} collisionPadding={8} className="z-50">
               <Menu.Popup finalFocus={false} className={cn(POPUP, SUB, "w-[min(calc(300px*var(--s)),calc(100vw-16px))]")}>
-                <BotList id={id} />
+                <div className="g-stagger flex flex-col">
+                  <BotList id={id} />
+                </div>
               </Menu.Popup>
             </Menu.Positioner>
           </MenuPortal>
@@ -335,7 +337,10 @@ function MemberList({ id, hasBots, intend, viewers, ask, script, inviteFirst, do
   const botId = `bots:${id}`;
   const inviteId = `invite:${id}`;
   const plus = !!pages && may;
-  const invite = () => pages && !pages.stack.some((p) => p.id === inviteId) && pages.push({ id: inviteId, title: t("channel.invite") });
+  const openPage = (id: string, title: string) => {
+    if (pages && !pages.stack.some((p) => p.id === id)) pages.push({ id, title });
+  };
+  const invite = () => openPage(inviteId, t("channel.invite"));
   useEffect(() => {
     if (plus && inviteFirst) invite();
   }, [plus, inviteFirst]);
@@ -346,7 +351,7 @@ function MemberList({ id, hasBots, intend, viewers, ask, script, inviteFirst, do
       <div className="flex items-center">
         <div className={cn(HEAD, "min-w-0 flex-1 pt-1")}>{label}</div>
         {hasBots && (
-          <button type="button" aria-label="Bot" onClick={() => pages.push({ id: botId, title: "Bot" })} className="g-press grid size-8 shrink-0 place-items-center rounded-md text-ink-2 hover:g-picked hover:text-ink">
+          <button type="button" aria-label="Bot" onClick={() => openPage(botId, "Bot")} className="g-press grid size-8 shrink-0 place-items-center rounded-md text-ink-2 hover:g-picked hover:text-ink">
             <UsersRound size={15} />
           </button>
         )}

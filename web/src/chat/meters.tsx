@@ -1039,7 +1039,7 @@ export function ModelList({ keepOpen, presets, models, value, pickModel, levels,
     </>
   );
   const list = (
-    <Scrolled bar={phone} className={cn("min-h-0", !presets && "-m-1.5 p-1.5", phone && "touch-pan-y", phone && !keepOpen && "max-h-[calc(min(480px,50dvh)-9.5rem)] shrink-0")}>
+    <Scrolled bar={phone} className={cn("min-h-0", presets ? "-mx-1.5 px-1.5" : "-m-1.5 p-1.5", phone && "touch-pan-y", phone && !keepOpen && "max-h-[calc(min(480px,50dvh)-9.5rem)] shrink-0")}>
       <Menu.RadioGroup value={value} onValueChange={(x) => pickModel(x as string)} className="g-stagger flex flex-col">
         {models.map((m, i) => (
           <Fragment key={m.value}>
@@ -1065,7 +1065,9 @@ export function ModelList({ keepOpen, presets, models, value, pickModel, levels,
       {presets ? (
         <div className={cn("min-h-0", phone ? "grid h-[50dvh] grid-rows-2" : "flex flex-col")}>
           {list}
-          <Scrolled bar={phone} className="min-h-0 border-t border-(--edge) pt-1 touch-pan-y">{presets}</Scrolled>
+          <div className="flex min-h-0 flex-col border-t border-(--edge)">
+            <Scrolled bar={phone} className="-mx-1.5 min-h-0 flex-auto px-1.5 pt-1 touch-pan-y">{presets}</Scrolled>
+          </div>
         </div>
       ) : list}
       {effort}
