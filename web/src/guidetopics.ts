@@ -147,7 +147,7 @@ const zh: GuideContent = {
           title: "桌面应用",
           points: [
             { title: "从本机共享给服务器", detail: "登录服务器，右键点击服务器栏中的对应图标，选择「授权操作」。" },
-            { title: "检查权限", detail: "先设置命令行和可访问的文件夹，再开启「授权操作」并在本机确认。升级后如需重新开启，请先重设丢失的限制。" },
+            { title: "检查权限", detail: "先设置命令行和可访问的文件夹，再开启「授权操作」并在本机确认。" },
             { title: "控制屏幕", detail: "让 Agent 使用 icu 操作 host@<节点名>。macOS 需要屏幕录制和辅助功能权限。Linux 请在 X11 或 VNC 会话中启动 Iridium。" },
           ],
         },
@@ -553,7 +553,7 @@ const zh: GuideContent = {
               detail: "在「设置 › Link › 新建 Link」选择「双向互联」。登录对方节点打开确认链接。若确认账号没有管理权限，反向共享需由对方管理员在「设置 › 请求」批准。",
             },
             {
-              title: "单向共享（桌面端默认）",
+              title: "单向共享",
               detail: "在「设置 › Link › 新建 Link」填写目标地址并选择单向共享。确认配对的账号可管理这条 Link、读写文件和执行命令。默认不共享 Agent 和群组。提供方管理员可在 Link 详情调整名单、绑定账号或开启同步更新。",
             },
           ],
@@ -754,7 +754,7 @@ const en: GuideContent = {
           title: "Desktop app",
           points: [
             { title: "Share this machine with a server", detail: "Sign in to the server, right-click its icon on the server rail and choose Authorized actions." },
-            { title: "Check access", detail: "Review shell and folder access, then enable Authorized actions and confirm locally. After an upgrade, restore any missing restrictions first." },
+            { title: "Check access", detail: "Review shell and folder access, then enable Authorized actions and confirm locally." },
             { title: "Screen control", detail: "Ask the agent to use icu with host@<node>. On macOS, grant Screen Recording and Accessibility permissions. On Linux, start Iridium in an X11 or VNC session." },
           ],
         },
@@ -1159,7 +1159,7 @@ const en: GuideContent = {
               detail: "Choose a two-way Link for mutual sharing. Open the confirmation link while signed in to the peer. If the account lacks administrator access, the peer administrator approves the return scope in Settings › Requests.",
             },
             {
-              title: "One-way sharing (desktop default)",
+              title: "One-way sharing",
               detail: "Open Settings › Link › New Link, enter the server address and select one-way sharing. The confirming account can manage this Link, edit files and run commands. No agents or groups are selected by default. Provider admins can edit the access list, bind accounts and enable Sync updates on the Link page.",
             },
           ],

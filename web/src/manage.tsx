@@ -1977,7 +1977,7 @@ export function LinkMembersPage({ l, peer, peerLogins }: { l: ServerLink; peer?:
 }
 
 
-/** Explicit CLI joins are managed here even after the desktop app switches to Link. */
+/** Connections from this computer to other Iridium servers. */
 function JoinedRows({ list }: { list: Joined[] }) {
   const qc = useQueryClient();
   const waiting = list.some((j) => !j.connected);
