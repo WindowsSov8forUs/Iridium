@@ -14,8 +14,8 @@ import (
 	"strings"
 
 	"github.com/kumoSleeping/iridium/internal/api"
+	irjoin "github.com/kumoSleeping/iridium/internal/computer/join"
 	"github.com/kumoSleeping/iridium/internal/config"
-	"github.com/kumoSleeping/iridium/internal/iraddr"
 )
 
 // ir login at this computer's own Iridium (docs/web.md "命令行", docs/node.md "本机"; kumo,
@@ -40,7 +40,7 @@ type localLogin struct {
 
 // localLoginPath is where the local login for the socket at sock is kept.
 func localLoginPath(sock string) (string, error) {
-	base, err := iraddr.BaseDir()
+	base, err := irjoin.BaseDir()
 	if err != nil {
 		return "", err
 	}
@@ -98,7 +98,7 @@ func ownAddress(arg string) bool {
 	if err != nil {
 		cfg = config.Default()
 	}
-	u, err := iraddr.Address(arg)
+	u, err := irjoin.Address(arg)
 	if err != nil {
 		u = arg
 	}

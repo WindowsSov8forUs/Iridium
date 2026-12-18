@@ -16,6 +16,7 @@ import (
 	"github.com/kumoSleeping/iridium/internal/api"
 	"github.com/kumoSleeping/iridium/internal/config"
 	"github.com/kumoSleeping/iridium/internal/handoff"
+	"github.com/kumoSleeping/iridium/internal/remote/executor"
 	"github.com/kumoSleeping/iridium/internal/version"
 )
 
@@ -25,9 +26,9 @@ const serverEnv = "IRIDIUM_RUNTIME_SERVER"
 
 // The runtime (docs/app.md "运行时"): ir as started (ir start), the user's service. It holds what
 // the settings (the app's config, app.json) say, followed live as they change (the window's
-// switches, ir server): this computer's Iridium, a child process (iridium serve) while it is on.
-// The window is only a face on it: closing or quitting the window leaves it running; ir stop ends
-// it.
+// switches, ir server, a join made or taken away): this computer's Iridium, a child process (iridium
+// serve) while it is on, and the joins to other Iridiums. The window is only a face on it: closing
+// or quitting the window leaves both running; ir stop ends them.
 
 // RuntimeOptions are the runtime's.
 type RuntimeOptions struct {
@@ -46,10 +47,24 @@ func Runtime(ctx context.Context, o RuntimeOptions) int {
 		logf("runtime: %v", err)
 		return 1
 	}
-	// The binary is updated by the app (selfupdate.go, kumo, 2026-11-26) or this computer's
-	// Iridium; this loop starts again on it.
+	// The joins follow their Iridiums' release only where no window of the app can be (a server
+	// with no screen, an executor alone): elsewhere the app updates the binary itself from GitHub
+	// (selfupdate.go, kumo, 2026-11-26), and this loop starts again on it.
 	c, _ := loadConfig()
-	rec := &Record{Kind: "runtime"}
+	j := &Joins{Logf: logf, Record: &Record{Kind: "runtime"}, Update: c.NoServer && !CanShow(), Settings: true}
+	j.Ask = func(ctx context.Context, server, q string) bool {
+		return askWindow(ctx, server, "", []executor.Item{{Kind: "text", Value: q}})[0]
+	}
+	j.AskEach = func(ctx context.Context, server, by string, items []executor.Item) []bool {
+		return askWindow(ctx, server, by, items)
+	}
+	j.Widened = func(server string, shell bool, roots []string) {
+		_, _ = updateConfig(func(c *Config) {
+			if s := c.server(server); s != nil {
+				s.NoShell, s.Roots = !shell, roots
+			}
+		})
+	}
 	srv := &child{argv: []string{self, "serve", "-config", o.Config}, logf: logf}
 	if d, err := runDir(); err == nil && os.MkdirAll(d, 0o700) == nil {
 		srv.next = filepath.Join(d, "server.next")
@@ -75,12 +90,13 @@ func Runtime(ctx context.Context, o RuntimeOptions) int {
 		go srv.checkVersion(askUpdate(o.Config), nil, 2*time.Second, time.Minute)
 	}
 	defer srv.stop()
-	defer rec.remove()
-	rec.Exe = self
-	rec.save()
+	defer j.Stop()
+	j.Record.Exe = self
+	j.Record.save(nil)
 	var seen time.Time
 	exeTime := modTime(self)
-	held := false // replaced by one macOS has not let open: said once
+	held := false    // replaced by one macOS has not let open: said once
+	waiting := false // replaced while processes run here: said once
 	for {
 		if p, err := configPath(); err == nil {
 			if t := modTime(p); !t.Equal(seen) || seen.IsZero() {
@@ -90,20 +106,31 @@ func Runtime(ctx context.Context, o RuntimeOptions) int {
 					logf("runtime: settings: %v", err)
 				} else {
 					srv.want(c.serverOn())
+					j.Record.Server, j.Record.ServerPID = srv.state(), srv.server()
+					j.Sync(joinsOf(c))
 				}
 			}
 		}
-		// Replaced by an update: the new one takes over. One macOS has not let open yet waits till
-		// the app is opened once: run now, it would only bring up Gatekeeper's warning and end, and
-		// launchd would run it again and again.
+		// Replaced by an update: the new one takes over (the joins start again under it), once
+		// the agents and command lines its joins started are not at work (a restart ends them, a
+		// turn at work cut with them; 2026-12-01): agents idle between turns, as their Iridium
+		// says, end with it and are started again at their next message (2026-12-03). One macOS has not let open yet waits till the app is
+		// opened once: run now, it would only bring up Gatekeeper's warning and end, and launchd
+		// would run it again and again.
 		if t := modTime(self); !t.Equal(exeTime) && time.Since(t) > 3*time.Second {
-			if unopened(self) {
+			if n := j.Busy(); n > 0 {
+				if !waiting {
+					logf("runtime: %s replaced: starting it again once its %d processes at work are done", self, n)
+					waiting = true
+				}
+			} else if unopened(self) {
 				if !held {
 					logf("runtime: %s replaced by one macOS has not let open yet: this one goes on till the app is opened", self)
 					held = true
 				}
 			} else {
 				logf("runtime: %s replaced: starting it again", self)
+				j.Stop()
 				// The server goes on, taken over by the runtime started again: it starts again on
 				// the new binary itself as its update has it, its sockets kept (docs/public.md
 				// "更新不断连"). Stopped here as well, the address had nothing behind it for a
@@ -113,17 +140,30 @@ func Runtime(ctx context.Context, o RuntimeOptions) int {
 				}
 				srv.stop()
 				reexec(self)
-				exeTime, held = t, false
+				exeTime, held, waiting = t, false, false
 			}
 		}
-		rec.Server, rec.ServerPID = srv.state(), srv.server()
-		rec.save()
+		j.mu.Lock()
+		j.Record.Server, j.Record.ServerPID = srv.state(), srv.server()
+		j.mu.Unlock()
+		j.Save()
 		select {
 		case <-ctx.Done():
 			return 0
 		case <-time.After(2 * time.Second):
 		}
 	}
+}
+
+// joinsOf is the settings with only the Iridiums joined: never this computer's own.
+func joinsOf(c Config) Config {
+	out := Config{}
+	for _, s := range c.Servers {
+		if !s.Local {
+			out.Servers = append(out.Servers, s)
+		}
+	}
+	return out
 }
 
 func modTime(p string) time.Time {
@@ -377,10 +417,11 @@ func (c *child) checkVersion(ask func() (api.UpdateState, error), handover func(
 }
 
 // endRuntimes ends the other runtimes running here and waits till they have gone: one runtime
-// here, for this computer's Iridium. On Windows a runtime started again on a new binary is a
-// process apart, which the logon task takes as ended: ir start (schtasks /End, /Run) left it
-// running and started a second beside it, its server ending again and again on the first's lock
-// (otae-c #1148). Their servers go on, taken over (leftServer).
+// here, for the joins and this computer's Iridium. On Windows a runtime started again on a new
+// binary is a process apart, which the logon task takes as ended: ir start (schtasks /End, /Run)
+// left it running and started a second beside it, its joins refused and its server ending again
+// and again on the first's lock (otae-c #1148). Their servers go on, taken over (leftServer). Not
+// one kept by a service of before (JoinsOnly): that is the server's own process.
 func endRuntimes(logf func(string, ...any)) {
 	d, err := runDir()
 	if err != nil {
@@ -391,7 +432,7 @@ func endRuntimes(logf func(string, ...any)) {
 	for _, e := range ents {
 		var r Record
 		b, err := os.ReadFile(filepath.Join(d, e.Name()))
-		if err != nil || json.Unmarshal(b, &r) != nil || r.Kind != "runtime" || r.PID == 0 || r.PID == os.Getpid() {
+		if err != nil || json.Unmarshal(b, &r) != nil || r.Kind != "runtime" || r.JoinsOnly || r.PID == 0 || r.PID == os.Getpid() {
 			continue
 		}
 		if !runtimeProcess(r.PID, r.Since) {

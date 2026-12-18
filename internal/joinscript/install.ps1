@@ -2,6 +2,7 @@
 # installs (or updates); the arguments given are then run as ir:
 #   irm <this script> | iex                                                   installs ir
 #   & ([scriptblock]::Create((irm <this script>))) start                      then: this computer's Iridium, run at login
+#   & ([scriptblock]::Create((irm <this script>))) computer <address> <code>   then: a computer of that one (the line its page gives)
 # Iridium {{RELEASE}}, from {{BASE}}, checked against that release's SHA256SUMS. In
 # %LOCALAPPDATA%\Iridium (iridium.exe, ir.cmd; that folder on the user's Path), with Iridium in the
 # Start menu. ASCII only (irm may read it in any code page).
@@ -11,6 +12,7 @@
     try { [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12 } catch { }
     $base = '{{BASE}}'
     $release = '{{RELEASE}}'
+    $origin = '{{ORIGIN}}'
     $argv = @($args)
     $a = if (@($env:PROCESSOR_ARCHITEW6432, $env:PROCESSOR_ARCHITECTURE) -contains 'ARM64') { 'arm64' } else { 'amd64' }
     $prefix = Join-Path $env:LOCALAPPDATA 'Iridium'
@@ -126,5 +128,7 @@
     Write-Host 'Next:'
     Write-Host '  ir app                        Iridium (its window)'
     Write-Host '  ir start                      this computer''s Iridium (run at login)'
+    if ($origin) { Write-Host "  ir computer join $origin   a computer of $origin" }
+    else { Write-Host '  ir computer join <address>    a computer of that Iridium' }
     Write-Host '  ir status'
 } @args

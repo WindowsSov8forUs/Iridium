@@ -1,7 +1,19 @@
 package desktop
 
-// What ir start and ir server change: the settings the runtime follows (and the window shows),
-// app.json.
+import (
+	"cmp"
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/kumoSleeping/iridium/internal/computer/join"
+)
+
+// What ir start, ir server and a join (ir computer, the window, this computer's own Iridium) change: the settings the runtime follows (and
+// the window shows), app.json.
 
 // Fresh: no settings yet (ir has never been started or opened here).
 func Fresh() bool { return !configExists() }
@@ -39,11 +51,172 @@ func ServerOn() bool {
 // serverOn: this computer's own Iridium is in the list and not turned off.
 func (c Config) serverOn() bool { return c.local() != nil && !c.NoServer }
 
-// Needed: does anything here need the runtime (ir as a service): this computer's own Iridium on.
-// Only showing others in the window needs none.
+// Needed: does anything here need the runtime (ir as a service): this computer's own Iridium on,
+// or an Iridium joined? Only showing others in the window needs none.
 func Needed() bool {
 	c, _ := loadConfig()
-	return c.serverOn()
+	return c.needed()
+}
+
+func (c Config) needed() bool {
+	return c.serverOn() || slices.ContainsFunc(c.Servers, func(s Server) bool { return !s.Local && !s.Off })
+}
+
+// Join puts t's Iridiums in the settings, joined under t's terms (this computer's name there too,
+// when given).
+func Join(t Terms) error {
+	c, _ := loadConfig()
+	own, _ := localAddress()
+	for _, a := range t.Addrs {
+		if l := c.local(); a == own || l != nil && l.URL == a {
+			return ErrOwn
+		}
+	}
+	_, err := updateConfig(func(c *Config) {
+		for _, a := range t.Addrs {
+			s := t.server(a)
+			fresh := c.server(a) == nil
+			if fresh {
+				c.Servers = append(c.Servers, Server{URL: a})
+			}
+			e := c.server(a)
+			given := func(k string) bool { return fresh || !slices.Contains(t.Unset, k) }
+			e.Off = false
+			if given("shell") {
+				e.NoShell = s.NoShell
+			}
+			if given("roots") {
+				e.Roots = s.Roots
+			}
+			if given("proxy") {
+				e.Proxy = s.Proxy
+			}
+			e.Code, e.Card, e.Asked = t.Code, t.Card, time.Now().UnixMilli()
+			if t.Name != "" {
+				e.Computer = t.Name
+			}
+		}
+	})
+	return err
+}
+
+// ErrOwn: the address is this computer's own Iridium; it is this computer, never joined to itself
+// (test instance, 2026-12-07: joined at its own address, the entry was taken as 此电脑 and the
+// join said only 未接入).
+var ErrOwn = errors.New("这是本机自己的 Iridium，不用加入")
+
+// Rejoin asks for the join to address again, its terms as they are: one not paired yet, stopped
+// (declined there, its name refused), pairs again by a card unless it has a join code.
+func Rejoin(address string) error {
+	_, err := updateConfig(func(c *Config) {
+		if e := c.server(address); e != nil && !e.Local {
+			e.Off, e.Asked = false, time.Now().UnixMilli()
+			if e.Code == "" && !hasToken(address) {
+				e.Card = true
+			}
+		}
+	})
+	return err
+}
+
+// RenameAt makes name this computer's name at the Iridium at address (none: the host name):
+// paired, renamed there too, by its TOKEN (join.Rename: ErrNameTaken, ErrBadName), the name it
+// has there kept; not yet, what it pairs by.
+func RenameAt(ctx context.Context, address, name string) error {
+	name = strings.TrimSpace(name)
+	if hasToken(address) {
+		base, err := join.BaseDir()
+		if err != nil {
+			return err
+		}
+		if name, err = join.Rename(ctx, base, address, cmp.Or(name, join.MachineName())); err != nil {
+			return err
+		}
+	}
+	if name == join.MachineName() {
+		name = ""
+	}
+	_, err := updateConfig(func(c *Config) {
+		if s := c.server(address); s != nil && !s.Local {
+			s.Computer = name
+		}
+	})
+	return err
+}
+
+// Leave stops joining address (it stays in the window's list, not joined).
+func Leave(address string) error {
+	a, err := normalize(address)
+	if err != nil {
+		return err
+	}
+	found := false
+	_, err = updateConfig(func(c *Config) {
+		if s := c.server(a); s != nil && !s.Local && !s.Off {
+			s.Off, found = true, true
+		}
+	})
+	if err == nil && !found {
+		return fmt.Errorf("not joined to %s", a)
+	}
+	return err
+}
+
+// JoinState is this computer's join to an Iridium, as the settings and the runtime say it.
+type JoinState struct {
+	URL    string
+	Status string // what the runtime last said of it; "": none yet
+	Up     bool   // connected now
+	RTT    int64  // ms, the last round trip while up
+	// As the settings have it: this computer's name there, command lines, the only folders
+	// (none: all).
+	Name  string
+	Shell bool
+	Roots []string
+}
+
+// JoinStates are the Iridiums the settings join, each with its join's state; running false: no
+// runtime follows the settings here (nothing joins).
+func JoinStates() (out []JoinState, running bool) {
+	rec, running := RuntimeRecord()
+	c, _ := loadConfig()
+	for _, u := range Joined() {
+		st := JoinState{URL: u, Status: rec.Joins[u], Up: rec.Links[u].Up, RTT: rec.Links[u].RTT}
+		if s := c.server(u); s != nil {
+			st.Name, st.Shell, st.Roots = s.computerName(), !s.NoShell, s.Roots
+		}
+		out = append(out, st)
+	}
+	return out, running
+}
+
+// JoinStatus is the join to address (normalized), as JoinStates says it; ok false: not joined.
+func JoinStatus(address string) (st JoinState, running, ok bool) {
+	all, running := JoinStates()
+	for _, s := range all {
+		if s.URL == address {
+			return s, running, true
+		}
+	}
+	return JoinState{}, running, false
+}
+
+// Paired: a TOKEN for the Iridium at address is kept here; its join needs no pairing.
+func Paired(address string) bool { return hasToken(address) }
+
+// Normalize is address as the settings keep one.
+func Normalize(address string) (string, error) { return normalize(address) }
+
+// Joined are the Iridiums the settings join.
+func Joined() []string {
+	c, _ := loadConfig()
+	var out []string
+	for _, s := range c.Servers {
+		if !s.Off && !s.Local && !slices.Contains(out, s.URL) {
+			out = append(out, s.URL)
+		}
+	}
+	return out
 }
 
 // RuntimeRecord is the running runtime's record; ok false: none runs.

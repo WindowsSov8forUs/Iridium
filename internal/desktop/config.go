@@ -1,6 +1,7 @@
 package desktop
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"io/fs"
@@ -9,15 +10,20 @@ import (
 	"slices"
 	"sync"
 
-	"github.com/kumoSleeping/iridium/internal/iraddr"
+	"github.com/kumoSleeping/iridium/internal/computer/join"
 	"github.com/kumoSleeping/iridium/internal/version"
 )
 
-// Server is a page in the desktop app.
+// Server is an Iridium the app knows: its page in the window when it is the one shown, this
+// computer joined to it while it is on.
 type Server struct {
 	URL string `json:"url"`
-	// Local: this computer's own Iridium (local.go).
+	// Local: this computer's own Iridium (local.go), never joined: it is this computer.
 	Local bool `json:"local,omitempty"`
+	Off   bool `json:"off,omitempty"` // not joined (still shown when chosen)
+	// What it may do here (docs/exec.md): no command lines; only these folders ("": all).
+	NoShell bool     `json:"noShell,omitempty"`
+	Roots   []string `json:"roots,omitempty"`
 	// LoggedIn: the window was logged in to it (its cookie there); till its page says otherwise,
 	// it is opened at once, not the app's login page.
 	LoggedIn bool `json:"loggedIn,omitempty"`
@@ -31,6 +37,23 @@ type Server struct {
 	Title string `json:"title,omitempty"`
 	// Face: the Iridium's own (GET /v1/internal/face, a data: URL), what stands for it in the list.
 	Face string `json:"face,omitempty"`
+	// Proxy: this computer's iridium is fetched through this Iridium when it follows its release
+	// (ir join --proxy), not from GitHub.
+	Proxy bool `json:"proxy,omitempty"`
+	// AlwaysAllow: what this Iridium asks for here is allowed, not asked (the panel's 以后都允许).
+	AlwaysAllow bool `json:"alwaysAllow,omitempty"`
+	// Computer: this computer's name at this Iridium, what it pairs by (kumo, 2026-12-06: one name
+	// each, taken there or not); "": the host name (join.MachineName). Not Name, who the window
+	// is there.
+	Computer string `json:"computer,omitempty"`
+	// Code: a join code of this Iridium, to come in by (the line its page gave, or its page in
+	// the app's window, logged in): used once, then gone from here. Card: with no code, it pairs
+	// by a card a person there allows (an agent here asked to join it).
+	Code string `json:"code,omitempty"`
+	Card bool   `json:"card,omitempty"`
+	// Asked: when a join to it was last asked for (Join, Rejoin; Unix ms): one that stopped
+	// (declined, its name refused) is tried again for it, the rest unchanged.
+	Asked int64 `json:"asked,omitempty"`
 	// Local desktop reminder policies for this server:
 	// ApprovalReminder: "" / "popup" (corner popup + badge), "badge", "silent"
 	// MentionReminder: "" / "notification" (native OS notification + badge), "badge", "silent"
@@ -38,11 +61,14 @@ type Server struct {
 	MentionReminder  string `json:"mentionReminder,omitempty"`
 }
 
-// Config is the app's own, kept on this computer: the Iridiums in its list and how it shows
-// them.
+// Config is the app's own, kept on this computer: what it joins and how. What an Iridium may do
+// here is said here, never by the Iridium (docs/app.md "安全").
 type Config struct {
 	Servers []Server `json:"servers"`
 	Current string   `json:"current,omitempty"` // the one in the window
+	// Name: this computer's one name everywhere, before each Iridium had its own (Server.Computer):
+	// read once into each of them (loadConfig), then gone.
+	Name string `json:"name,omitempty"`
 
 	Theme string `json:"theme,omitempty"` // "dark" or "light", as the Iridium's page last was
 	// Fun and Lang: 风味装饰 and the language, the app's alone as the theme is, every Iridium's
@@ -76,6 +102,9 @@ type Config struct {
 	// FrontWindow: which of Windows was used last, in front at the next start.
 	FrontWindow int   `json:"frontWindow,omitempty"`
 	HubFrame    Frame `json:"hubFrame,omitzero"` // the standalone inbox/favorites window's place and size
+	// Imported records addresses already handled for legacy --join flags.
+	// Later starts must respect the user's current grants.
+	Imported []string `json:"imported,omitempty"`
 	// NoServer: no Iridium of this computer's own (ir server off, ir start --no-server).
 	NoServer        bool      `json:"noServer,omitempty"`
 	DoNotDisturb    bool      `json:"doNotDisturb,omitempty"`
@@ -90,7 +119,8 @@ type Config struct {
 	// RailMixed: the rail is the list in its order, this computer's where it was added or dragged
 	// to (kumo, 2026-12-15). A file from before had the rail put it first whatever the list said:
 	// read once, it is moved there (migrateRail), as it was seen.
-	RailMixed bool `json:"railMixed,omitempty"`
+	RailMixed         bool `json:"railMixed,omitempty"`
+	JoinGrantsChecked bool `json:"joinGrantsChecked,omitempty"`
 }
 
 func (c Config) betaOn() bool {
@@ -123,6 +153,7 @@ func loadConfig() (Config, error) {
 	b, err := readAppFile(p)
 	if errors.Is(err, fs.ErrNotExist) {
 		c.RailMixed = true
+		c.JoinGrantsChecked = true
 		return c, nil
 	}
 	if err != nil {
@@ -131,12 +162,34 @@ func loadConfig() (Config, error) {
 	if err := json.Unmarshal(b, &c); err != nil {
 		return c, err
 	}
+	c.migrateName()
 	c.migrateRail()
+	c.migrateJoinGrants()
 	c.migrateFrame()
 	if c.RailAt == "right" { // no rail at the right (kumo #303): at the left
 		c.RailAt = ""
 	}
 	return c, nil
+}
+
+// Versions without the executor saved pages without their join permissions.
+// A retained pairing alone cannot authorize shell or file access. Check once:
+// a later explicit grant with unrestricted access also omits noShell and roots.
+func (c *Config) migrateJoinGrants() {
+	if c.JoinGrantsChecked {
+		return
+	}
+	for i := range c.Servers {
+		s := &c.Servers[i]
+		if s.Local || s.Off || s.NoShell || len(s.Roots) != 0 || s.Asked != 0 || slices.Contains(c.Imported, s.URL) {
+			continue
+		}
+		s.Off = true
+		// The same versions dropped Imported. A service's old --join
+		// must not undo this decision on its next start.
+		c.Imported = append(c.Imported, s.URL)
+	}
+	c.JoinGrantsChecked = true
 }
 
 // migrateFrame makes the one frame of before the first window's; the next save leaves it out.
@@ -166,6 +219,23 @@ func (c *Config) migrateRail() {
 		c.Servers = slices.Insert(slices.Delete(c.Servers, i, i+1), 0, l)
 	}
 }
+
+// migrateName gives the one name of before (Name) to each Iridium that has none of its own; the
+// next save leaves it out.
+func (c *Config) migrateName() {
+	if c.Name == "" {
+		return
+	}
+	for i := range c.Servers {
+		if !c.Servers[i].Local && c.Servers[i].Computer == "" {
+			c.Servers[i].Computer = c.Name
+		}
+	}
+	c.Name = ""
+}
+
+// computerName is this computer's name at s: its own, else the host name.
+func (s Server) computerName() string { return cmp.Or(s.Computer, join.MachineName()) }
 
 func saveConfig(c Config) error {
 	p, err := configPath()
@@ -234,10 +304,12 @@ func (c *Config) local() *Server {
 	return nil
 }
 
-// add puts address in the list (once) and makes it the one shown.
+// add puts address in the list (once), not joined, and makes it the one shown.
 func (c *Config) add(address string) {
 	if !slices.ContainsFunc(c.Servers, func(s Server) bool { return s.URL == address }) {
-		c.Servers = append(c.Servers, Server{URL: address})
+		// Shown, not joined: joining is its own switch (kumo, 2026-11-22: only looking at others
+		// runs nothing here).
+		c.Servers = append(c.Servers, Server{URL: address, Off: true})
 	}
 	c.Current = address
 }
@@ -253,8 +325,8 @@ func (c *Config) current() string {
 	return ""
 }
 
-// normalize is an address as the list keeps one.
-func normalize(s string) (string, error) { return iraddr.Address(s) }
+// normalize is an address as join takes it.
+func normalize(s string) (string, error) { return join.Address(s) }
 
 // label is s as the app's lists say it: its name here, else its address.
 func (s Server) label() string {

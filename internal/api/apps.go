@@ -371,6 +371,8 @@ type Apps struct {
 	Full    bool            `json:"full,omitempty"`
 	// Links: the Links out to other Iridiums (docs/link.md), to one that may make them.
 	Links []ServerLink `json:"links,omitempty"`
+	// Joined: the Iridiums this computer is a computer of (GET /v1/internal/joined), to the same.
+	Joined []Joined `json:"joined,omitempty"`
 	// OwnName: this Iridium's own name, which a Link asks by at another unless given one; to the same.
 	OwnName string `json:"ownName,omitempty"`
 }
@@ -479,6 +481,10 @@ const (
 	// path outside its folders): allowed, the computer asks the person at its terminal. (Before
 	// 0.3: machine_grant.)
 	NeedComputerGrant NeedKind = "computer_grant"
+	// NeedComputerJoin, NeedComputerLeave: an agent asks that this computer join another Iridium
+	// as a computer there (Name: its address), or leave it (POST, DELETE /v1/internal/joined).
+	NeedComputerJoin  NeedKind = "computer_join"
+	NeedComputerLeave NeedKind = "computer_leave"
 	// NeedAsk: a session's question, approval or plan (Card), for whoever may use the session;
 	// answered through the card (POST /v1/internal/button), not POST /v1/internal/needs/{id}.
 	NeedAsk NeedKind = "ask"
@@ -665,6 +671,21 @@ type Pairing struct {
 	Confirm string `json:"confirm,omitempty"`
 	Code    string `json:"code"`
 	Request string `json:"request"`
+}
+
+// Joined is this computer as a computer of another Iridium (GET /v1/internal/joined): that
+// Iridium's address, and the join as it is: connected, else what it last said (配对码 ABC-DEF,
+// 已断开, …).
+type Joined struct {
+	URL       string `json:"url"`
+	Host      string `json:"host"`
+	Connected bool   `json:"connected"`
+	Status    string `json:"status,omitempty"`
+}
+
+// NewJoined is POST /v1/internal/joined: the Iridium to join (its address).
+type NewJoined struct {
+	Address string `json:"address"`
 }
 
 // JoinCode is POST /v1/internal/computers/code: a code for one computer to join as the caller's

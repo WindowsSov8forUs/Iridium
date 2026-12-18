@@ -55,9 +55,10 @@ examples:
   ir logout
   ir logout ir.example.com
 `,
-	"start": `usage: ir start [--headless]
+	"start": `usage: ir start [--headless] [--no-server]
   ir as this computer's service (at login too): the binary placed, the service written and
-  started (again), then its window unless --headless.
+  started (again), then its window unless --headless. --no-server: no Iridium of its own here,
+  only the ones it joins.
 examples:
   ir start                 the service and the window
   ir start --headless      the service alone (a server)
@@ -75,10 +76,10 @@ examples:
 	"server": `usage: ir server on|off
   This computer's own Iridium on or off; the service follows at once.
 examples:
-  ir server off
+  ir server off            joins only, no Iridium of its own
   ir server on
 `,
-	"serve": `usage: ir serve
+	"serve": `usage: ir serve [--no-server]
   What ir start runs, in this terminal, till it closes.
 examples:
   ir serve
@@ -87,6 +88,17 @@ examples:
   Iridium's window (the desktop app); one open already comes forward.
 examples:
   ir app
+`,
+	"computer": `usage: ir computer join <address> [--name <name>] [--roots a,b] [--no-shell] [--proxy] | ls | leave <address>
+  join: connect this machine to that Iridium as a Lite Bash connection (files and shell only): it
+  prints a code, a person there allows it; --name its name there (default: the host name),
+  --roots the folders it gives, --no-shell no command lines, --proxy its updates through that
+  Iridium. ls: the Iridiums joined. leave: not joined there any more.
+examples:
+  ir computer join ir.example.com
+  ir computer join ir.example.com --name mac --roots ~/code
+  ir computer ls
+  ir computer leave ir.example.com
 `,
 	"icu": `usage: ir icu [host@<node>] [--no-image] [--session name] [--no-zones] [--force] [--save path] [<script> | <<'EOF']
   Iridium Computer Use — desktop control on macOS, Windows or Linux X11/VNC (local or host@<node>; not Lite Bash).

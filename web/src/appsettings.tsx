@@ -2,7 +2,7 @@
 // desktop-only controls when inside the desktop app (useApp() !== null) and a download /
 // one-click install page when opened in a regular browser. Reuses the Settings primitives
 // (Head, Block, Field, Segmented, Switch, ItemRow, SureFoot) and the ir-app bridge (web/src/irapp.ts).
-import { Download, ExternalLink, Link2, LoaderCircle, Minus, Plus, RefreshCw } from "lucide-react";
+import { Download, ExternalLink, FolderPlus, LoaderCircle, Minus, Plus, RefreshCw, Trash2 } from "lucide-react";
 import { type ComponentType, type ReactNode, useEffect, useRef, useState } from "react";
 import { appDownload, appInstallCommand, appInstallScript, detectDesktopOS, formatAppSize, RELEASES_URL, type DesktopOS } from "./appdownload";
 import { Code } from "./chat/hl";
@@ -12,7 +12,7 @@ import { ask, onShortcutError, type AppServer, type AppShortcuts, type AppState 
 import { ItemRow } from "./itemrow";
 import { Field, SureFoot, Unfold } from "./rows";
 import { Segmented } from "./segmented";
-import { cn, CopyKey, IconKey, Switch, Tip } from "./ui";
+import { cn, CopyKey, IconKey, SureKey, Switch, Tip } from "./ui";
 
 export type SettingsHeadProps = { name: ReactNode; figures?: ReactNode; keys?: ReactNode; avatar?: ReactNode };
 export type SettingsBlockProps = { title?: ReactNode; children: ReactNode };
@@ -20,6 +20,7 @@ export type SettingsBlockProps = { title?: ReactNode; children: ReactNode };
 const DOT = {
   on: "var(--plus)",
   slow: "var(--need)",
+  away: "var(--err)",
   none: "var(--ink-4)",
 };
 
@@ -35,6 +36,29 @@ function FieldLabel({ title, sub }: { title: ReactNode; sub?: ReactNode }) {
 
 function Lamp({ color }: { color: string }) {
   return <span className="mr-1.5 inline-block size-1.5 rounded-full align-middle" style={{ background: color }} />;
+}
+
+function nameRefused(s: AppServer) {
+  return (s.joined && /^名字(已被占用|不能用)/.exec(s.said ?? "")?.[1]) || "";
+}
+
+function linkOf(s: AppServer): { dot: string; text: string } {
+  if (!s.joined) return { dot: DOT.none, text: t("app.notGranted") };
+  const refused = nameRefused(s);
+  if (refused && !s.link?.up) {
+    return { dot: DOT.away, text: refused === "已被占用" ? t("app.nameTaken") : t("app.nameBad") };
+  }
+  const l = s.link;
+  if (l?.up) {
+    return { dot: DOT.on, text: l.rtt ? t("app.connectedMs", { n: l.rtt }) : t("app.connected") };
+  }
+  const since = l ? Date.parse(l.since) : NaN;
+  const mins = since > 0 ? Math.floor((Date.now() - since) / 60000) : 0;
+  if (mins < 1) return { dot: DOT.slow, text: t("app.connecting") };
+  return {
+    dot: DOT.away,
+    text: mins < 60 ? t("app.disconnectedMin", { n: mins }) : t("app.disconnectedHour", { n: Math.floor(mins / 60) }),
+  };
 }
 
 function AppServerFace({ s, size = 32 }: { s: AppServer; size?: number }) {
@@ -475,17 +499,25 @@ export function AppSettingsPage({
       </Block>
 
       {remoteServers.length > 0 && (
-        <Block title={t("app.servers")}>
-          {remoteServers.map((s) => (
-            <ItemRow
-              key={s.url}
-              id={`app-srv:${s.url}`}
-              face={<AppServerFace s={s} size={32} />}
-              name={s.title || s.host}
-              line={s.name || s.host}
-              onClick={() => openServer(s.url)}
-            />
-          ))}
+        <Block title={t("app.grants")}>
+          {remoteServers.map((s) => {
+            const l = linkOf(s);
+            return (
+              <ItemRow
+                key={s.url}
+                id={`app-srv:${s.url}`}
+                face={<AppServerFace s={s} size={32} />}
+                name={s.title || s.host}
+                line={
+                  <span>
+                    <Lamp color={l.dot} />
+                    {l.text}
+                  </span>
+                }
+                onClick={() => openServer(s.url)}
+              />
+            );
+          })}
         </Block>
       )}
     </div>
@@ -530,20 +562,78 @@ function AppServerTitle({ s }: { s: AppServer }) {
   );
 }
 
-/** One remote server's reminders and the way to its Link on the local node. */
-export function AppServerDetail({ s, gone, Head, Block }: {
+function ComputerNameField({ s, host }: { s: AppServer; host?: string }) {
+  const current = s.computer || host || "";
+  const [editing, setEditing] = useState(false);
+  const [text, setText] = useState(current);
+  useEffect(() => setText(current), [current]);
+  const save = () => {
+    setEditing(false);
+    const v = text.trim();
+    if (v !== current) ask("computer", JSON.stringify({ url: s.url, name: v }));
+  };
+  if (editing) {
+    return (
+      <input
+        autoFocus
+        value={text}
+        onChange={(e) => setText(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === "Enter") save();
+          else if (e.key === "Escape") (setText(current), setEditing(false));
+        }}
+        onBlur={save}
+        placeholder={host || ""}
+        maxLength={40}
+        className="no-ring h-7 w-40 rounded-sm g-field px-2 text-right text-sm"
+      />
+    );
+  }
+  return (
+    <button
+      type="button"
+      onClick={() => setEditing(true)}
+      className="g-press max-w-44 truncate rounded-md px-2 py-1 text-sm text-ink-2 hover:g-picked hover:text-ink"
+    >
+      {current || host || "—"}
+    </button>
+  );
+}
+
+/** Detail subpage for one remote server's desktop reminders, authorized actions, and removal. */
+export function AppServerDetail({
+  app,
+  s,
+  gone,
+  Head,
+  Block,
+}: {
+  app: AppState;
   s: AppServer;
   gone: () => void;
   Head: ComponentType<SettingsHeadProps>;
   Block: ComponentType<SettingsBlockProps>;
 }) {
   useLang();
+  const terms = (patch: object) => ask("set", JSON.stringify({ url: s.url, ...patch }));
+  const roots = s.roots ?? [];
+  const l = linkOf(s);
+  const refused = nameRefused(s);
+  const nameErr =
+    s.nameNote ||
+    (refused === "已被占用" ? t("app.nameTaken") : refused === "不能用" ? t("app.nameBad") : "");
+
   return (
     <div className="flex flex-1 flex-col">
       <Head
         avatar={<AppServerFace s={s} size={40} />}
         name={<AppServerTitle s={s} />}
-        figures={<span>{s.host}</span>}
+        figures={
+          <span>
+            <Lamp color={l.dot} />
+            {s.host} · {l.text}
+          </span>
+        }
       />
 
       {s.loggedIn && s.name && (
@@ -554,18 +644,6 @@ export function AppServerDetail({ s, gone, Head, Block }: {
               <span className="truncate">{s.name}</span>
             </span>
           </Field>
-        </Block>
-      )}
-
-      {s.loggedIn && (
-        <Block title="Link">
-          <ItemRow
-            id="app-local-link"
-            face={<Link2 size={18} />}
-            name={t("app.localLink")}
-            line={t("app.localLinkHint")}
-            onClick={() => ask("link", s.url)}
-          />
         </Block>
       )}
 
@@ -596,7 +674,54 @@ export function AppServerDetail({ s, gone, Head, Block }: {
         </Field>
       </Block>
 
-      <p className="m-0 mt-auto px-2.5 py-2 text-xs leading-5 text-ink-3">{t("app.removeScope")}</p>
+      <Block title={t("app.grants")}>
+        <Field label={<FieldLabel title={t("app.grants")} sub={t("app.grantsSub")} />}>
+          <Switch label={t("app.grants")} on={!!s.joined} onChange={(v) => terms({ joined: v })} />
+        </Field>
+        <Field
+          label={
+            <FieldLabel
+              title={t("term.name")}
+              sub={nameErr ? <span className="text-err">{nameErr}</span> : t("app.nameThere")}
+            />
+          }
+        >
+          <ComputerNameField s={s} host={app.hostName} />
+        </Field>
+        <Field label={<FieldLabel title={t("app.shell")} sub={t("app.shellSub")} />}>
+          <Switch label={t("app.shell")} on={!!s.shell} onChange={(v) => terms({ shell: v })} />
+        </Field>
+        <Field label={<FieldLabel title={t("app.alwaysAllow")} sub={t("app.alwaysAllowSub")} />}>
+          <Switch label={t("app.alwaysAllow")} on={!!s.alwaysAllow} onChange={(v) => terms({ alwaysAllow: v })} />
+        </Field>
+      </Block>
+
+      <Block title={t("app.foldersHeading")}>
+        {roots.length === 0 && (
+          <Field label={<span className="text-ink-2">{t("app.allFoldersLabel")}</span>}>{null}</Field>
+        )}
+        {roots.map((r) => (
+          <Field key={r} label={<span className="font-mono text-xs text-ink-2">{r}</span>}>
+            <SureKey
+              label={t("app.remove")}
+              sure={t("app.removeSure")}
+              run={() => (roots.length > 1 ? terms({ roots: roots.filter((x) => x !== r) }) : terms({ all: true }))}
+              className="size-7"
+            >
+              <Trash2 size={14} />
+            </SureKey>
+          </Field>
+        ))}
+        <button
+          type="button"
+          onClick={() => ask("pickroot", s.url)}
+          className="g-press flex min-h-10 items-center gap-1.5 self-start rounded-md px-2 text-sm text-ink-2 hover:text-ink"
+        >
+          <FolderPlus size={15} />
+          {t("app.addFolder")}
+        </button>
+      </Block>
+
       <SureFoot label={t("app.removeServer")} sure={t("app.removeSure")} run={() => (ask("remove", s.url), gone())} />
     </div>
   );

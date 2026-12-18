@@ -192,6 +192,15 @@ func (u *ui) named(p *mygo.Page, name string) {
 	u.names[p] = name
 }
 
+// pickFolder asks the person here for one folder, in this computer's own picker.
+func pickFolder(title string) (string, error) {
+	paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{Title: title, Directory: true, CreateDirectories: true})
+	if err != nil || len(paths) == 0 {
+		return "", err
+	}
+	return paths[0], nil
+}
+
 // menuBar is the app's menu (see gui): on a Mac the menu bar's, elsewhere each window's, hidden.
 func (u *ui) menuBar() *mygo.Menu {
 	type item = mygo.MenuItem

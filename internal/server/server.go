@@ -137,6 +137,8 @@ type Server struct {
 	Flow *public.Flow
 	// front is the live TCP/unix server passed to ServeOn, used for live listen rebinds.
 	front atomic.Pointer[Front]
+	// Joins is this computer as a computer of other Iridiums (joined.go); nil: it joins none.
+	Joins Joins
 	// Prices, if set, prices the usage the agents gave no cost (GET /v1/internal/usage).
 	Prices *pricing.Catalog
 
@@ -508,6 +510,7 @@ func (s *Server) Handler(local bool) http.Handler {
 	s.channelRoutes(mux)  // channels.go
 	s.linkRoutes(mux)     // links.go
 	s.sessionsRoutes(mux) // linksessions.go
+	s.joinedRoutes(mux)   // joined.go
 	s.voiceRoutes(mux)
 	s.cuRoutes(mux)
 	s.termRoutes(mux) // terms.go
@@ -1379,7 +1382,8 @@ func (s *Server) matchLocalExec(tok string) bool {
 // execConnect takes an executor's WebSocket (docs/exec.md): a terminal with a TOKEN, as which the
 // machine is known, or a local loopback executor authenticated via the state-dir credential file.
 // execRename is PUT /v1/internal/exec/name {name}: a computer renames itself here with its own
-// TOKEN (kumo, 2026-12-06: its name is its own, as it paired by it). Taken: 409 name_taken; not a name: 422 bad_name.
+// TOKEN (kumo, 2026-12-06: its name is its own, as it paired by it; the desktop app's 名字 and
+// iridium computer join --name once paired). Taken: 409 name_taken; not a name: 422 bad_name.
 func (s *Server) execRename(w http.ResponseWriter, r *http.Request) {
 	c := callerOf(r)
 	info, ok := s.gate().Endpoint(c.App)

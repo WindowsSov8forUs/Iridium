@@ -99,7 +99,7 @@ func TestLeftServer(t *testing.T) {
 	defer server.Process.Kill()
 	answers := func() (api.UpdateState, error) { return api.UpdateState{Current: "v1"}, nil }
 	silent := func() (api.UpdateState, error) { return api.UpdateState{}, fmt.Errorf("no socket") }
-	(&Record{Kind: "runtime", PID: gone.Process.Pid, ServerPID: server.Process.Pid}).save()
+	(&Record{Kind: "runtime", PID: gone.Process.Pid, ServerPID: server.Process.Pid}).save(nil)
 	if got := leftServer(answers); got != server.Process.Pid {
 		t.Fatalf("left: %d", got)
 	}
@@ -108,14 +108,14 @@ func TestLeftServer(t *testing.T) {
 	}
 	// Its runtime alive: handed on its own way (serverEnv), or still at it.
 	(&Record{Kind: "runtime", PID: gone.Process.Pid}).remove()
-	(&Record{Kind: "runtime", PID: server.Process.Pid, ServerPID: server.Process.Pid}).save()
+	(&Record{Kind: "runtime", PID: server.Process.Pid, ServerPID: server.Process.Pid}).save(nil)
 	if got := leftServer(answers); got != 0 {
 		t.Fatalf("runtime alive: %d", got)
 	}
 }
 
-// TestEndRuntimes: a runtime that starts ends the others running here (otae-c #1148), not a
-// window.
+// TestEndRuntimes: a runtime that starts ends the others running here (otae-c #1148), not one a
+// service of before keeps (JoinsOnly), nor a window.
 func TestEndRuntimes(t *testing.T) {
 	t.Setenv("IR_APP_CONFIG", filepath.Join(t.TempDir(), "app.json"))
 	start := func() (*exec.Cmd, chan struct{}) {
@@ -129,9 +129,11 @@ func TestEndRuntimes(t *testing.T) {
 		return c, done
 	}
 	other, otherDone := start()
+	joins, joinsDone := start()
 	window, windowDone := start()
-	(&Record{Kind: "runtime", PID: other.Process.Pid, Since: time.Now()}).save()
-	(&Record{Kind: "window", PID: window.Process.Pid, Since: time.Now()}).save()
+	(&Record{Kind: "runtime", PID: other.Process.Pid, Since: time.Now()}).save(nil)
+	(&Record{Kind: "runtime", JoinsOnly: true, PID: joins.Process.Pid, Since: time.Now()}).save(nil)
+	(&Record{Kind: "window", PID: window.Process.Pid, Since: time.Now()}).save(nil)
 	was := runtimeProcess
 	runtimeProcess = func(pid int, since time.Time) bool { return alive(pid) }
 	t.Cleanup(func() { runtimeProcess = was })
@@ -141,7 +143,7 @@ func TestEndRuntimes(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("the other runtime runs on")
 	}
-	for name, done := range map[string]chan struct{}{"window": windowDone} {
+	for name, done := range map[string]chan struct{}{"joins only": joinsDone, "window": windowDone} {
 		select {
 		case <-done:
 			t.Fatalf("%s ended", name)

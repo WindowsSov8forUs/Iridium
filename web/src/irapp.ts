@@ -1,5 +1,7 @@
-// The desktop bridge shares window preferences and the server list. Access
-// to this machine is managed on its local Link page.
+// The desktop app (app/, docs/app.md): in its window this page has the app's bridge
+// (window._wails). Through it the page learns it is in the app and its state (the Iridiums in its
+// list, this computer's terms for this one, the app's own), and asks things of it; what would give
+// this Iridium more of the computer the app asks the person in a dialog of its own, never here.
 import { useSyncExternalStore } from "react";
 import { aheadDone } from "./chats";
 import { seek } from "./chat/channel/seek";
@@ -13,19 +15,32 @@ import { isColor } from "./tagcolor";
 import { toast, toasts } from "./toast";
 
 export type AppShortcuts = { global?: string; previous: string; next: string; digits: string };
+export type AppServerLink = { up: boolean; rtt?: number; since: string };
+
+/** An Iridium in the app's list, with this computer as joined to it. */
 export type AppServer = {
   url: string;
   host: string;
   current: boolean;
-  local?: boolean;
+  local?: boolean; // this computer's own Iridium: never joined, its state in status
   loggedIn?: boolean;
   title?: string; // its name in the app
   name?: string; // signed-in account name there
   avatar?: string; // signed-in account avatar data URL
   face?: string; // the Iridium's own avatar data URL
-  status?: string; // local server only
+  joined: boolean;
+  wants?: boolean; // its join is on with nothing to come in by: its page gets it a join code
+  status: string; // the join's state, short
+  said?: string;
+  shell: boolean;
+  roots: string[]; // none: all
+  agents?: { name: string; on: boolean }[];
+  computer?: string; // this computer's name there
+  nameNote?: string; // rename refusal reason
+  alwaysAllow?: boolean;
   approvalReminder?: string; // popup | badge | silent
   mentionReminder?: string; // notification | badge | silent
+  link?: AppServerLink;
 };
 export type AppState = {
   app: "ir-app";
@@ -164,7 +179,7 @@ window.addEventListener("ir-app", (e) => {
     return openHome();
   }
   // Desktop requested opening the web Settings page (e.g. rail App Settings button, Cmd+,, tray,
-  // server menu "Link", or standalone Hub's requests row).
+  // server menu "授权操作", or standalone Hub's requests row).
   if (d.openSettings && typeof d.openSettings === "object") {
     const intent: OpenSettingsIntent = {
       tab: typeof d.openSettings.tab === "string" ? d.openSettings.tab : "app",
@@ -333,7 +348,8 @@ function greet() {
   if (greeted || !b || typeof b.invoke !== "function") return;
   greeted = true;
   b.invoke("wails:runtime:ready");
-  b.invoke("ir:hello");
+  // What this page can do, for the app: it hands a join code (appkey.tsx useGiveJoinCode).
+  b.invoke("ir:hello:joincode");
   // The look as the app has it now: the address's (?theme=&fun=&lang=&sw=) is as it was when the
   // page was made, and a reload (刷新) keeps it.
   b.invoke("ir:look");

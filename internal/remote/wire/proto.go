@@ -67,7 +67,7 @@ type Hello struct {
 	Holds   []HoldState `json:"holds"`
 	// Shell: command lines run there, a person's on the page ($) and agents' (ir sh); else it
 	// starts nothing but its agents (each hold.start's argv begins with one of theirs). Its
-	// owner's choice, off unless said. Every executor since v0.2.0 says it, the
+	// owner's choice, off unless said (ir join --shell). Every executor since v0.2.0 says it, the
 	// dsh plugin too; the older two switches (noShell, agentShell) are not read (v0.2.109).
 	Shell *bool `json:"shell,omitempty"`
 	// Roots: the folders it reads and writes files under (as given, its own paths); none: all but
@@ -76,6 +76,10 @@ type Hello struct {
 	// MachineID is a hash of the computer's own ID (MachineHash): one equal to the Iridium's own
 	// is an app on the host, whose agents are not offered (they are the host's).
 	MachineID string `json:"machineId,omitempty"`
+	// IRClient: it puts an ir on the PATH of the agents it starts, which reaches the Iridium over
+	// HTTPS with the session's own TOKEN (hold.start's env IRIDIUM_TOKEN; docs/exec.md "远端的
+	// ir"): IRIDIUM_URL is set there to the address it connected to, unless the env has one.
+	IRClient bool `json:"irClient,omitempty"`
 	// Caps: the optional parts of the protocol it speaks (CapRun…); none from an older one.
 	Caps []string `json:"caps,omitempty"`
 	// Headless: a windowless local host started as an offline fallback (yields when the real

@@ -234,7 +234,7 @@ ir run [--secret 名,…] -- 命令 …   {{名}}、{{file:名}} 换进参数，
 ## 别的机器
 
 - 别的机器的 agent 由那台机器自己的 Iridium 驱动，经服务端连接进这边的频道；执行端以后只管文件和终端（kumo，2026-12-04，取代 2026-11-08 的“不做节点、不做两个 Iridium 之间对等互用”）。服务端连接见 `docs/link.md`，执行端见 `docs/exec.md`（dsh 插件、接入码）。
-- 桌面应用接入默认使用单向 Link。在服务器栏右键选择 Link，按需共享 Agent 或群组。仅需文件和命令行时，在「设置 › 轻量 Bash 连接」获取脚本，见 [接入说明](exec.md)。
+- 桌面应用在服务器栏右键选择「授权操作」，按服务器设置命令行和目录权限。也可在「设置 › 轻量 Bash 连接」获取脚本，见 [接入说明](exec.md)。
 - 第三方插件不进核心（用户，2026-11-09）：OMD（oh-my-dsh）这类 DSH Desktop 插件，Iridium 只收 dsh 插件经 `held.*` 给的通用数据（附加功能：开关、可用与否、名字、选项），不写认识它们的代码；翻译放在 dsh 插件的可选子插件里（`adapters/omd.js`），有那个插件才启用。见 `docs/exec.md`“附加功能”。
 - `ir` 认地点 `<电脑>@<节点>:路径`：`ir new <agent> <地点>`、`ir sh`、`ir cp`；列目录 `ir api internal/files path==<电脑>@<节点>:路径`。`ir sh` 经执行端的 `run`，老执行端退回 hold 方式。
 - 平台（用户，2026-11-08）：Linux、Mac 发布完整的 Iridium，也能当电脑接入；Windows 版不再发布，Windows 用 dsh 插件接入（接入的 Windows 代码留着，要的人自己构建）。不做代码签名和公证：命令行下载、`iridium push`、自更新都不经浏览器，不会被 Gatekeeper 拦；Mac arm64 要的 ad-hoc 签名 Go 链接时自带。Mac 上服务用 launchd，holder 各有一个监管进程（见 `deploy.md` “macOS”）。

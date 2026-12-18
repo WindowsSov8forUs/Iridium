@@ -1,28 +1,21 @@
-// Package apppair is ir pair: an app (a Bot, a script) asks an Iridium for its TOKEN by pairing
-// (POST /v1/internal/pair), a person there allows it, and the TOKEN goes into a file, never printed.
-package apppair
+package join
 
 import (
-	"bytes"
 	"cmp"
 	"context"
-	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
 	"net"
 	"net/http"
-	"net/url"
 	"os"
 	"os/signal"
 	"path/filepath"
 	"strings"
 	"time"
 
-	"github.com/kumoSleeping/iridium/internal/api"
 	"github.com/kumoSleeping/iridium/internal/config"
-	"github.com/kumoSleeping/iridium/internal/iraddr"
 )
 
 // PairUsage is ir pair's help.
@@ -90,10 +83,10 @@ func PairMain(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "ir pair: %v\n", err)
 		return 2
 	}
-	o := pairer{Name: *name, Type: *typ, Program: *program, Login: *login, Out: stdout}
+	o := Options{Name: *name, Bot: true, Type: *typ, Program: *program, Login: *login, Out: stdout}
 	endpoint := ""
 	if len(pos) == 1 {
-		if o.URL, err = iraddr.Address(pos[0]); err != nil {
+		if o.URL, err = Address(pos[0]); err != nil {
 			fmt.Fprintf(stderr, "ir pair: %v\n", err)
 			return 2
 		}
@@ -189,154 +182,4 @@ func setEnvLine(path, name, value string) error {
 		return err
 	}
 	return os.Chmod(path, 0o600)
-}
-
-// pairer is one app's pairing at an Iridium.
-type pairer struct {
-	URL     string // the Iridium: https://host[:port]
-	Name    string
-	Type    string
-	Program string
-	Login   string       // the login it speaks as, approved with it; "": none
-	Where   string       // the Iridium as a person reads it; "": URL
-	HTTP    *http.Client // nil: a client with timeouts
-	Out     io.Writer    // what a person reads
-}
-
-var (
-	ErrNameTaken = errors.New("名字已被占用")
-	ErrBadName   = errors.New("名字不能用")
-	ErrDenied    = errors.New("配对被拒绝")
-)
-
-var pairWait, pairPoll, pairFullWait = 30 * time.Second, 2 * time.Second, 5 * time.Second
-
-func (o *pairer) say(format string, a ...any) {
-	if o.Out != nil {
-		fmt.Fprintf(o.Out, format+"\n", a...)
-	}
-}
-
-func (o *pairer) where() string { return cmp.Or(o.Where, o.URL) }
-
-// pair asks the Iridium to pair until a person allows it (the TOKEN) or declines it. While it
-// takes no more requests (too many waiting) it asks again.
-func (o *pairer) pair(ctx context.Context) (string, error) {
-	who := api.PairRequest{Name: o.Name, Type: o.Type, Program: o.Program}
-	if o.Login != "" {
-		// What it asks is the login's name; its ID is Iridium's, given back as it is allowed.
-		who.Login = &api.PairLogin{ID: o.Login, Name: o.Login}
-	}
-	const path = "/v1/internal/pair"
-	full := false
-	for {
-		var p api.Pairing
-		code, refusal, err := o.call(ctx, http.MethodPost, path, who, &p)
-		if err == nil && code == http.StatusForbidden && refusal.Code == "too_many_pending" {
-			if !full {
-				o.say("%s 待批的配对太多：等待中", o.where())
-				full = true
-			}
-			if !sleep(ctx, pairFullWait) {
-				return "", ctx.Err()
-			}
-			continue
-		}
-		full = false
-		if err == nil && code == http.StatusConflict && refusal.Code == "name_taken" {
-			return "", ErrNameTaken
-		}
-		if err == nil && code == http.StatusUnprocessableEntity && refusal.Code == "bad_name" {
-			return "", fmt.Errorf("%w（%s）", ErrBadName, refusal.NameError)
-		}
-		if err == nil && code != http.StatusOK {
-			err = fmt.Errorf("HTTP %d %s", code, refusal.Message)
-		} else if err == nil && (p.Request == "" || p.Code == "") {
-			err = errors.New("no code in the answer")
-		}
-		if err != nil {
-			if ctx.Err() != nil {
-				return "", ctx.Err()
-			}
-			o.say("无法配对 %s：%v，%d 秒后重试", o.where(), err, int(pairWait/time.Second))
-			if !sleep(ctx, pairWait) {
-				return "", ctx.Err()
-			}
-			continue
-		}
-		o.say("配对码 %s：在 %s 的网页上核对后允许", p.Code, o.where())
-	poll:
-		for {
-			if !sleep(ctx, pairPoll) {
-				return "", ctx.Err()
-			}
-			var st api.PairState
-			code, _, err := o.call(ctx, http.MethodGet, path+"/"+url.PathEscape(p.Request), nil, &st)
-			switch {
-			case err != nil || (code != http.StatusOK && code != http.StatusUnprocessableEntity):
-				continue // as pending
-			case code == http.StatusUnprocessableEntity || st.Status == "expired":
-				o.say("配对码已过期，重新申请")
-				break poll
-			case st.Status == "allowed" && st.Token != "":
-				if st.Login != "" {
-					o.Login = st.Login
-				}
-				return st.Token, nil
-			case st.Status == "denied":
-				return "", ErrDenied
-			}
-		}
-	}
-}
-
-// call sends a JSON request to the Iridium: the status, the refusal if not 200, and the body read
-// into out.
-func (o *pairer) call(ctx context.Context, method, path string, body, out any) (int, api.Error, error) {
-	var refusal api.Error
-	var r io.Reader
-	if body != nil {
-		b, err := json.Marshal(body)
-		if err != nil {
-			return 0, refusal, err
-		}
-		r = bytes.NewReader(b)
-	}
-	req, err := http.NewRequestWithContext(ctx, method, o.URL+path, r)
-	if err != nil {
-		return 0, refusal, err
-	}
-	if body != nil {
-		req.Header.Set("Content-Type", "application/json")
-	}
-	hc := o.HTTP
-	if hc == nil {
-		hc = &http.Client{Timeout: 30 * time.Second}
-	}
-	resp, err := hc.Do(req)
-	if err != nil {
-		return 0, refusal, err
-	}
-	defer resp.Body.Close()
-	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
-	if resp.StatusCode == http.StatusOK && out != nil {
-		if err := json.Unmarshal(raw, out); err != nil {
-			return resp.StatusCode, refusal, err
-		}
-	}
-	if resp.StatusCode != http.StatusOK {
-		_ = json.Unmarshal(raw, &refusal)
-	}
-	return resp.StatusCode, refusal, nil
-}
-
-func sleep(ctx context.Context, d time.Duration) bool {
-	t := time.NewTimer(d)
-	defer t.Stop()
-	select {
-	case <-ctx.Done():
-		return false
-	case <-t.C:
-		return true
-	}
 }

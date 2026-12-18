@@ -125,9 +125,12 @@ func (l *localState) ensure(ctx context.Context, address string, logf func(strin
 	// ir started as the user's service (ir start --headless): its runtime starts this
 	// computer's Iridium, as the settings have it on.
 	_ = SetServer(true)
-	// The runtime already runs: it reads the settings every 2 seconds and starts this computer's
-	// Iridium itself.
-	if _, running := RuntimeRecord(); running && waitAnswer(ctx, address, startWait) {
+	// The runtime already runs (an Iridium is joined): it reads the settings every 2 seconds and
+	// starts this computer's Iridium itself. ir start would start the runtime again, and every
+	// join's connection with it (kumo, 2026-11-22: 此电脑 turned on, the others were cut off).
+	// One kept by a service of before runs joins only (RunJoins): ir start puts the runtime in
+	// its place at once.
+	if r, running := RuntimeRecord(); running && !r.JoinsOnly && waitAnswer(ctx, address, startWait) {
 		l.set(localRunning, nil)
 		return nil
 	}
@@ -178,7 +181,7 @@ func (l *localState) takeOver(ctx context.Context, address string, logf func(str
 	}
 	c, _ := loadConfig()
 	r, ok := RuntimeRecord()
-	if !ok || !c.serverOn() {
+	if !ok || r.JoinsOnly || !c.serverOn() {
 		return
 	}
 	v := localVersion()

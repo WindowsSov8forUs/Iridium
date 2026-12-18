@@ -1,6 +1,8 @@
 // Command iridium is the whole of Iridium in one binary: with no arguments (or `iridium app`) the
 // desktop app (internal/desktop), `iridium serve` the daemon alone, `iridium hold` the holder it
 // starts for each agent process, and run as ir it is the CLI.
+// A machine joins another Iridium as a computer by `iridium computer join`, or the line that
+// Iridium's page gives (`ir computer <address> <code>`).
 package main
 
 import (
@@ -19,8 +21,8 @@ import (
 	"time"
 
 	"github.com/kumoSleeping/iridium/internal/api"
-	"github.com/kumoSleeping/iridium/internal/apppair"
 	"github.com/kumoSleeping/iridium/internal/cli"
+	"github.com/kumoSleeping/iridium/internal/computer/join"
 	"github.com/kumoSleeping/iridium/internal/config"
 	cucli "github.com/kumoSleeping/iridium/icu/cli"
 	"github.com/kumoSleeping/iridium/internal/desktop"
@@ -53,7 +55,7 @@ const usage = `usage: ir <command>   (iridium is the same program: iridium ir <c
                                    this binary onto another account or machine, installed or restarted
   iridium node new <account> [-listen <addr>]
                                    a new account on this machine with an Iridium of its own (root once)
-`
+` + computerUsage
 
 // daemonOwn are the commands the daemon runs its own binary with (os.Executable), never a
 // person's: they stay the daemon's whatever name the binary goes by.
@@ -98,7 +100,7 @@ func main() {
 	}
 	if len(args) == 0 {
 		if desktop.CanShow() {
-			os.Exit(desktop.Main())
+			os.Exit(desktop.Main(desktop.Options{}))
 		}
 		fmt.Fprint(os.Stderr, usage)
 		os.Exit(2)
@@ -113,7 +115,7 @@ func main() {
 	case "run":
 		os.Exit(runtimeMain(args[1:]))
 	case "window":
-		os.Exit(desktop.Main())
+		os.Exit(desktop.Main(desktop.Options{NoServer: len(args) > 1 && args[1] == "--no-server"}))
 	case "tunnel":
 		os.Exit(public.RunCloudflared(args[1:]))
 	case "hold":
@@ -134,18 +136,20 @@ func main() {
 	// Older words, kept for what runs them (services, scripts): not in the usage.
 	case "version", "--version":
 		os.Exit(versionCmd())
+	case "headless":
+		os.Exit(run(append([]string{"--no-server"}, joinArgs(args[1:])...)))
 	}
 	fmt.Fprint(os.Stderr, usage)
 	os.Exit(2)
 }
 
-// irMain is ir: the runtime's commands and ir pair here, the rest the CLI's.
+// irMain is ir: join here, the rest the CLI's.
 func irMain(args []string) int {
 	if code, ok := runtimeCmd(args); ok {
 		return code
 	}
 	if len(args) > 0 && args[0] == "pair" {
-		return apppair.PairMain(args[1:], os.Stdout, os.Stderr)
+		return join.PairMain(args[1:], os.Stdout, os.Stderr)
 	}
 	return cli.Main(args)
 }
@@ -292,6 +296,7 @@ func serveOnce(cfgPath string) (code int, socks []handoff.Socket) {
 	srv.CLI = func(args []string, stdout, stderr io.Writer, hc *http.Client, machine, session, cwd string) int {
 		return cli.RunAt(args, stdout, stderr, hc, cli.At{Machine: machine, Session: session, Cwd: cwd})
 	}
+	srv.Joins = joins{}
 	srv.Updater = newUpdater(cfg, h, srv.Beta, srv.Follow, srv.UpdateGitHubTokens)
 	h.Set("update", srv.Updater.State())
 	srv.Prices = pricing.Open(state)

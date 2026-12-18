@@ -8,7 +8,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/kumoSleeping/iridium/internal/iraddr"
+	irjoin "github.com/kumoSleeping/iridium/internal/computer/join"
 )
 
 // The chat and another Iridium (docs/web.md "命令行"): with no Iridium of this computer's own to
@@ -92,8 +92,8 @@ func chatEnv(server string, e *env) error {
 // matchServer: those of all arg names, by name or address.
 func matchServer(all []chatServer, arg string) []chatServer {
 	key := ""
-	if u, err := iraddr.Address(arg); err == nil {
-		key = iraddr.Key(u)
+	if u, err := irjoin.Address(arg); err == nil {
+		key = irjoin.KeyOf(u)
 	}
 	var out []chatServer
 	for _, s := range all {

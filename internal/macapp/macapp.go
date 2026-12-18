@@ -1,6 +1,6 @@
 // Package macapp is Iridium.app, the macOS app around the one binary (docs/app.md "构建"): its
 // Info.plist and icon, written as a release makes the bundle (internal/desktop/sign) and again as
-// an update puts a new binary in it (internal/update), and its signature. Updated
+// an update puts a new binary in it (internal/update, internal/computer/join), and its signature. Updated
 // by its binary alone, an app kept the Info.plist and the icon it was installed with (2026-11-23).
 package macapp
 

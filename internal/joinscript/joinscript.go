@@ -1,6 +1,6 @@
 // Package joinscript is the script that installs ir, Iridium's program, on another computer
 // (docs/exec.md "安装"): install.sh (macOS, Linux) and install.ps1 (Windows). It only installs;
-// what is given after it runs as ir (sh -s -- start, …). The same
+// what is given after it runs as ir (sh -s -- computer <address> <code>, …). The same
 // script two ways:
 //
 //   - a release's own assets (scripts/release.sh, Render), installing that release from GitHub;
@@ -60,7 +60,7 @@ func Serve(w http.ResponseWriter, r *http.Request, origin string) {
 	if proxied(r.URL.Query()) {
 		base = origin + BinaryPrefix
 	}
-	b, err := Render(strings.HasSuffix(r.URL.Path, ".ps1"), base, release)
+	b, err := Render(strings.HasSuffix(r.URL.Path, ".ps1"), base, release, origin)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
@@ -80,8 +80,9 @@ func proxied(q map[string][]string) bool {
 }
 
 // Render is the script (ps: PowerShell's, else sh's) installing release from base (where its
-// archives and SHA256SUMS are).
-func Render(ps bool, base, release string) ([]byte, error) {
+// archives and SHA256SUMS are); origin, the Iridium serving it ("": a release's own asset), only
+// shows in what it says to do next.
+func Render(ps bool, base, release, origin string) ([]byte, error) {
 	name := "install.sh"
 	if ps {
 		name = "install.ps1"
@@ -93,6 +94,6 @@ func Render(ps bool, base, release string) ([]byte, error) {
 	// The values sit in single quotes: none may close them.
 	clean := func(s string) string { return strings.NewReplacer("'", "", "\n", "", "\r", "").Replace(s) }
 	return []byte(strings.NewReplacer(
-		"{{BASE}}", clean(base), "{{RELEASE}}", clean(release),
+		"{{BASE}}", clean(base), "{{RELEASE}}", clean(release), "{{ORIGIN}}", clean(origin),
 	).Replace(string(b))), nil
 }

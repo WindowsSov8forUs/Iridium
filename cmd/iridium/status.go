@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"sort"
 	"strings"
 	"time"
 
@@ -18,7 +19,7 @@ import (
 )
 
 // statusCmd is ir status: the version, then what runs here: ir's service and its runtime, this
-// computer's Iridium (does it answer, where), and the window.
+// computer's Iridium (does it answer, where), the window, and each join with its last word.
 func statusCmd(args []string) int {
 	fs := flag.NewFlagSet("status", flag.ExitOnError)
 	path := fs.String("config", config.DefaultPath(), "this computer's Iridium's config file")
@@ -42,6 +43,9 @@ func printStatus(path, unit string) {
 	rt, running := desktop.RuntimeRecord()
 	if running {
 		fmt.Printf("ir      运行中（pid %d，%s 起）\n", rt.PID, rt.Since.Format("01-02 15:04"))
+		if rt.JoinsOnly {
+			fmt.Println("        旧的服务，只照设置接入（ir start 换成运行时）")
+		}
 	} else {
 		fmt.Println("ir      未运行")
 	}
@@ -72,6 +76,18 @@ func printStatus(path, unit string) {
 	for _, r := range desktop.Running() {
 		if r.Kind == "window" {
 			window = true
+		}
+		for _, a := range sortedKeys(r.Joins) {
+			what := ""
+			if r.Kind == "serve" {
+				what = fmt.Sprintf("（ir serve，pid %d）", r.PID)
+			}
+			fmt.Printf("接入    %s  %s%s\n", a, orNone(r.Joins[a]), what)
+		}
+	}
+	if !running {
+		for _, a := range desktop.Joined() {
+			fmt.Printf("接入    %s  —（ir 未运行）\n", a)
 		}
 	}
 	if window {
@@ -120,4 +136,13 @@ func orNone(s string) string {
 		return "—"
 	}
 	return s
+}
+
+func sortedKeys(m map[string]string) []string {
+	var k []string
+	for a := range m {
+		k = append(k, a)
+	}
+	sort.Strings(k)
+	return k
 }

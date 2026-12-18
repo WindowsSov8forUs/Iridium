@@ -1,9 +1,13 @@
-// The app's own pages (who, add, hub, notice, detail) in the app's language (app.json lang; "": system).
+// The app's own pages (ask, who, add, hub) in the app's language (app.json lang; "": system).
 // Written in Chinese as key; English here. Kept decoupled from main-app i18n.
 import { useSyncExternalStore } from "react";
 import { onAnswer } from "./bridge";
 
 const EN: Record<string, string> = {
+  "{who} 请求": "{who} asks",
+  命令行: "Command line",
+  "以后都允许 {who}": "Always allow {who}",
+  以后都允许: "Always allow",
   拒绝: "Deny",
   批准: "Approve",
   需要你: "Needs you",

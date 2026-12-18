@@ -1376,6 +1376,10 @@ export interface Apps {
    */
   links?: ServerLink[];
   /**
+   * Joined: the Iridiums this computer is a computer of (GET /v1/internal/joined), to the same.
+   */
+  joined?: Joined[];
+  /**
    * OwnName: this Iridium's own name, which a Link asks by at another unless given one; to the same.
    */
   ownName?: string;
@@ -1509,6 +1513,12 @@ export const NeedAppToken: NeedKind = "app_token";
  * 0.3: machine_grant.)
  */
 export const NeedComputerGrant: NeedKind = "computer_grant";
+/**
+ * NeedComputerJoin, NeedComputerLeave: an agent asks that this computer join another Iridium
+ * as a computer there (Name: its address), or leave it (POST, DELETE /v1/internal/joined).
+ */
+export const NeedComputerJoin: NeedKind = "computer_join";
+export const NeedComputerLeave: NeedKind = "computer_leave";
 /**
  * NeedAsk: a session's question, approval or plan (Card), for whoever may use the session;
  * answered through the card (POST /v1/internal/button), not POST /v1/internal/needs/{id}.
@@ -1748,6 +1758,23 @@ export interface Pairing {
   confirm?: string;
   code: string;
   request: string;
+}
+/**
+ * Joined is this computer as a computer of another Iridium (GET /v1/internal/joined): that
+ * Iridium's address, and the join as it is: connected, else what it last said (配对码 ABC-DEF,
+ * 已断开, …).
+ */
+export interface Joined {
+  url: string;
+  host: string;
+  connected: boolean;
+  status?: string;
+}
+/**
+ * NewJoined is POST /v1/internal/joined: the Iridium to join (its address).
+ */
+export interface NewJoined {
+  address: string;
 }
 /**
  * JoinCode is POST /v1/internal/computers/code: a code for one computer to join as the caller's

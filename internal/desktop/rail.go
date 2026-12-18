@@ -30,7 +30,7 @@ import (
 //   - not logged in to: faded, grey, a dashed ring;
 //   - bottom right: the number of pending requests or a green dot while something runs.
 // Pressed, it is shown in this window; dragged, it moves in the list (app.json); dragged out and
-// let go outside the window, another window shows it (kumo #185); its menu: Link, 改名,
+// let go outside the window, another window shows it (kumo #185); its menu: 授权操作, 改名,
 // 重新载入, 移除.
 
 const (
@@ -974,10 +974,7 @@ func (m *mainWin) railIcon(c *mui.Context, u *ui, r *railState, it railItem) {
 	url := it.url
 	// Drawn in the window as the pages' menus (otae-c, 2026-12-03: the system's on Windows).
 	slot.PopoverMenu(func(menu *mui.Menu) {
-		if menu.Item("Link").Disabled(it.local || !it.loggedIn).Chosen() {
-			go u.openLocalLink(url, appLog())
-		}
-		if menu.Item(say("设置…")).Disabled(it.local).Chosen() {
+		if menu.Item(say("授权操作")).Disabled(it.local || !it.loggedIn).Chosen() {
 			go u.openAppSettings(url)
 		}
 		if menu.Item(say("改名")).Chosen() {
@@ -1216,12 +1213,13 @@ func (u *ui) removeServer(address, label string) {
 	}
 	u.mu.Unlock()
 	r, err := mygo.Dialog.Message(mygo.MessageOptions{Parent: parent, Type: mygo.MessageWarning, Message: fmt.Sprintf(say("移除 %s？"), label),
-		Detail: say("从服务器栏移除。已有 Link 请在本机的 Link 设置中管理。"), Buttons: []string{say("移除"), say("取消")}, DefaultButton: 1, CancelButton: 1,
+		Detail: say("断开该服务器的接入，保留已有 Link。"), Buttons: []string{say("移除"), say("取消")}, DefaultButton: 1, CancelButton: 1,
 		DestructiveButtons: []int{0}})
 	if err != nil || r.Button != 0 {
 		return
 	}
-	if _, err := updateConfig(func(c *Config) { c.remove(address) }); err == nil {
+	if c, err := updateConfig(func(c *Config) { c.remove(address) }); err == nil {
+		u.joins.Sync(c)
 		u.gone(address)
 		u.redraw()
 	}

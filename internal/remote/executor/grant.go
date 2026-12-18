@@ -219,6 +219,7 @@ func (e *Executor) grant(ctx context.Context, p wire.GrantParams) (any, error) {
 	e.mu.Unlock()
 	if changed {
 		e.o.Logf("executor: granted: shell %v, roots %s", out.Shell, strings.Join(out.Roots, ", "))
+		e.widened()
 	}
 	return out, nil
 }
@@ -249,24 +250,49 @@ func (it Item) String() string {
 	return it.Kind
 }
 
-// askEach asks the person here about items, all of them in one question (Ask): one answer each,
-// the same; no one there, or no answer in askFor, is no to all.
+// askEach asks the person here about items, one answer each: AskEach, else all of them in one
+// question (Ask); no one there, or no answer in askFor, is no to all.
 func (e *Executor) askEach(ctx context.Context, by string, items []Item) []bool {
 	no := make([]bool, len(items))
-	var s []string
-	for _, it := range items {
-		s = append(s, it.String())
-	}
-	q := strings.Join(s, "，")
-	if by != "" {
-		q = by + " 请求" + q
-	}
-	if e.ask(ctx, q) {
-		for i := range no {
-			no[i] = true
+	if e.o.AskEach == nil {
+		var s []string
+		for _, it := range items {
+			s = append(s, it.String())
 		}
+		q := strings.Join(s, "，")
+		if by != "" {
+			q = by + " 请求" + q
+		}
+		if e.ask(ctx, q) {
+			for i := range no {
+				no[i] = true
+			}
+		}
+		return no
 	}
-	return no
+	e.asked.Lock()
+	defer e.asked.Unlock()
+	if ctx.Err() != nil {
+		return no
+	}
+	ctx, cancel := context.WithTimeout(ctx, askFor)
+	defer cancel()
+	yes := e.o.AskEach(ctx, by, items)
+	if len(yes) != len(items) || ctx.Err() != nil {
+		return no
+	}
+	return yes
+}
+
+// widened tells its owner what it allows now (Options.Widened), after a grant changed it.
+func (e *Executor) widened() {
+	if e.o.Widened == nil {
+		return
+	}
+	e.mu.Lock()
+	shell, roots := e.shell, slices.Clone(e.roots)
+	e.mu.Unlock()
+	e.o.Widened(shell, roots)
 }
 
 // ask asks the person at its terminal q, one question at a time: no one there (Options.Ask nil),

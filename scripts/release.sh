@@ -164,7 +164,7 @@ finish() {
 	tag=$version
 	for f in install.sh install.ps1; do
 		sed -e "s|{{BASE}}|https://github.com/kumoSleeping/Iridium/releases/download/$tag/|g" \
-			-e "s|{{RELEASE}}|$tag|g" "internal/joinscript/$f" >"$out/$f"
+			-e "s|{{RELEASE}}|$tag|g" -e "s|{{ORIGIN}}||g" "internal/joinscript/$f" >"$out/$f"
 	done
 	case $tag in b.*) {
 		echo

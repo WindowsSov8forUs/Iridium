@@ -11,7 +11,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/kumoSleeping/iridium/internal/machineid"
+	"github.com/kumoSleeping/iridium/internal/computer/join"
 
 	"github.com/kumoSleeping/iridium/internal/agents"
 	"github.com/kumoSleeping/iridium/internal/api"
@@ -577,7 +577,7 @@ func (s *Server) upgradeNodeName() error {
 	if s.st.Kept(serverNameKey) != "" {
 		return nil
 	}
-	n := machineid.Name()
+	n := join.MachineName()
 	// Not CheckName: this node's own name, unset, is the host name already (ownName). Compared
 	// with the nodes' alone (kumo #4310: a computer's or an app's may be the same).
 	for _, e := range s.gate().Access().Endpoints {

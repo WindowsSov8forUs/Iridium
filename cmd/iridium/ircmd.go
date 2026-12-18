@@ -23,18 +23,20 @@ import (
 	"github.com/kumoSleeping/iridium/internal/macapp"
 )
 
-// ir start, stop, server (docs/app.md "运行时"): ir as the user's service, the runtime (iridium
-// run), and what it holds: this computer's Iridium on or off. The settings are the app's (desktop.Config), the same the window's switches change; the
+// ir start, stop, server, join, leave (docs/app.md "运行时"): ir as the user's service, the
+// runtime (iridium run), and what it holds: this computer's Iridium on or off, the Iridiums it
+// joins. The settings are the app's (desktop.Config), the same the window's switches change; the
 // runtime follows them live.
 
 const runtimeUsage = `  ir app                           Iridium's window (the desktop app); one open already comes forward
-  ir start [--headless]            ir as this computer's service (at login, too), and its window
-                                   unless --headless
+  ir start [--headless] [--no-server]
+                                   ir as this computer's service (at login, too), and its window
+                                   unless --headless; --no-server: no Iridium of its own here
   ir stop                          the service stopped and taken away (the settings kept)
   ir server on|off                 this computer's own Iridium on or off
   ir cu <command>                 capture and control the local screen (macOS)
   ir status                        the version, and what runs here
-  ir serve                         the same in this terminal, till it closes
+  ir serve [--no-server]           the same in this terminal, till it closes
 `
 
 // byAgent: does an agent run this (a session's ir), not a person at a terminal? What starts at
@@ -53,20 +55,20 @@ func byAgent() bool {
 
 func refuseAgent(cmd string) bool {
 	if byAgent() {
-		fmt.Fprintf(os.Stderr, "ir %s 改的是这台电脑的开机自启，要人在终端里运行；agent 不能替你运行。\n", cmd)
+		fmt.Fprintf(os.Stderr, "ir %s 改的是这台电脑的开机自启和接入，要人在终端里运行；agent 不能替你运行（接入别的 Iridium：ir api help joined）。\n", cmd)
 		return true
 	}
 	return false
 }
 
-// runtimeCmd is ir's start, stop, server, status, serve; ok false: not one of them.
+// runtimeCmd is ir's start, stop, server, computer; ok false: not one of them.
 func runtimeCmd(args []string) (int, bool) {
 	if len(args) == 0 {
 		return 0, false
 	}
 	// Its help (irhelp.Command): -h is never one of its arguments.
 	switch args[0] {
-	case "app", "start", "stop", "server", "status", "serve":
+	case "app", "start", "stop", "server", "computer", "status", "serve":
 		if irhelp.Wants(args[1:]) {
 			fmt.Print(irhelp.Command(args[0]))
 			return 0, true
@@ -83,6 +85,8 @@ func runtimeCmd(args []string) (int, bool) {
 		return stopCmd(args[1:]), true
 	case "server":
 		return serverCmd(args[1:]), true
+	case "computer":
+		return computerCmd(args[1:]), true
 	case "status":
 		return statusCmd(args[1:]), true
 	case "serve":
@@ -91,7 +95,7 @@ func runtimeCmd(args []string) (int, bool) {
 	return 0, false
 }
 
-// startCmd is ir start: this computer's Iridium turned on in the settings, the binary placed,
+// startCmd is ir start: the settings changed as asked (--no-server), the binary placed,
 // the service that runs the runtime written and started (again, on this binary, if it ran), and
 // the window opened unless --headless (or there is no screen).
 func startCmd(args []string) int {
@@ -100,7 +104,7 @@ func startCmd(args []string) int {
 	}
 	fs := flag.NewFlagSet("ir start", flag.ContinueOnError)
 	var rf runFlags
-	rf.register(fs)
+	rf.registerOwn(fs)
 	headless := fs.Bool("headless", false, "no window")
 	asIs := fs.Bool("as-is", false, "the settings as they are (the window's start: this computer's Iridium not turned on)")
 	unit := fs.String("unit", "iridium", "the service's name")
@@ -110,20 +114,20 @@ func startCmd(args []string) int {
 		return 2
 	}
 	if !*asIs {
-		// ir start runs this computer's own Iridium: asked for here, in words.
-		if err := desktop.SetServer(true); err != nil {
+		// ir start runs this computer's own Iridium unless --no-server: asked for here, in words.
+		if err := desktop.SetServer(!rf.noServer); err != nil {
 			return failedCmd("start", err)
 		}
 	}
 	if !desktop.Needed() {
-		fmt.Fprintln(os.Stderr, "ir start: nothing to run: this computer's Iridium is off (ir server on)")
+		fmt.Fprintln(os.Stderr, "ir start: nothing to run: --no-server with no Iridium joined")
 		return 2
 	}
 	if err := startRuntime(rf.config, *unit, *prefix, *bin); err != nil {
 		return failedCmd("start", err)
 	}
 	if !*headless && desktop.CanShow() {
-		openWindow()
+		openWindow(rf.noServer)
 	}
 	printStatus(rf.config, *unit)
 	return 0
@@ -150,13 +154,16 @@ func startRuntime(cfg, unit, prefix, bin string) error {
 }
 
 // openWindow starts the window apart (one runs already: it shows that one).
-func openWindow() {
+func openWindow(noServer bool) {
 	self, err := os.Executable()
 	if err != nil {
 		return
 	}
 	// "app" is the public launcher; invoking it here would launch another copy recursively.
 	cmd := exec.Command(self, "window")
+	if noServer {
+		cmd.Args = append(cmd.Args, "--no-server")
+	}
 	desktop.Detach(cmd)
 	if cmd.Start() == nil {
 		_ = cmd.Process.Release()
@@ -183,7 +190,7 @@ func appCmd() int {
 			return 0
 		}
 	}
-	openWindow()
+	openWindow(false)
 	return 0
 }
 
@@ -219,7 +226,7 @@ func serverCmd(args []string) int {
 }
 
 // applied: the runtime takes the settings at once; one not running is started; with nothing left
-// for it (this computer's Iridium off) the service is taken away.
+// for it (no Iridium of this computer's own, none joined) the service is taken away.
 func applied(cmd, cfg string) int {
 	if !desktop.Needed() {
 		if install.Look("iridium").File != "" {
@@ -264,10 +271,11 @@ func ensureRuntime(cfg string) error {
 	return startRuntime(cfg, "iridium", prefix, bin)
 }
 
-// runtimeFollows: a runtime runs, which does what the settings say.
+// runtimeFollows: a runtime runs that does what the settings say: not one kept by a service of
+// before (joins only) while this computer's Iridium is on in them.
 func runtimeFollows() bool {
-	_, ok := desktop.RuntimeRecord()
-	return ok
+	r, ok := desktop.RuntimeRecord()
+	return ok && !(r.JoinsOnly && desktop.ServerOn())
 }
 
 // keepServer: the service s, about to be the runtime's, runs this computer's Iridium (serve with

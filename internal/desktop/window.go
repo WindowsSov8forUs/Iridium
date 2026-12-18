@@ -1,23 +1,37 @@
 package desktop
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
 	"slices"
+	"sort"
+	"strings"
 	"sync"
 	"time"
 
 	"github.com/egoist/mygo"
 )
 
-// Refresh the tray when the local runtime starts or stops.
+// follow draws the tray again when what the runtime says changes (its joins' states, this
+// computer's Iridium's), looked at every few seconds: the runtime is another process.
 func (u *ui) follow() {
-	var last string
+	last := ""
 	for {
 		time.Sleep(3 * time.Second)
-		r, _ := RuntimeRecord()
-		if r.Server != last {
-			last = r.Server
+		r, ok := RuntimeRecord()
+		var b strings.Builder
+		fmt.Fprint(&b, ok, r.Server)
+		keys := make([]string, 0, len(r.Joins))
+		for k := range r.Joins {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		for _, k := range keys {
+			fmt.Fprint(&b, k, r.Joins[k])
+		}
+		if s := b.String(); s != last {
+			last = s
 			u.redraw()
 		}
 	}
@@ -37,9 +51,10 @@ func (u *ui) updateChanged() {
 // bundle as updated.
 func (u *ui) restartApp() { mygo.App.Relaunch() }
 
-// syncRuntime takes ir's service away once the settings need it no more (kumo, 2026-11-22: this
-// computer's Iridium turned off, the window then only showing others); startLocal starts it.
-// Looked at as the settings change.
+// syncRuntime keeps ir's service as the settings need it (kumo, 2026-11-22): started once
+// something needs it (an Iridium joined here; this computer's own is started by startLocal),
+// taken away once nothing does, the window then only showing others. Looked at as the settings
+// change.
 func (u *ui) syncRuntime(logf func(string, ...any)) {
 	var seen time.Time
 	for ; ; time.Sleep(2 * time.Second) {
@@ -53,7 +68,16 @@ func (u *ui) syncRuntime(logf func(string, ...any)) {
 				}
 				seen = t
 				_, running := RuntimeRecord()
-				if self, err := os.Executable(); err == nil && !c.serverOn() && running {
+				need := c.needed()
+				self, err := os.Executable()
+				switch {
+				case err != nil:
+				case need && !running && !c.serverOn():
+					cmd := exec.Command(self, "start", "--headless", "--as-is")
+					quiet(cmd)
+					out, err := cmd.CombinedOutput()
+					logf("runtime: ir start --headless --as-is: %v\n%s", err, out)
+				case !need && running:
 					cmd := exec.Command(self, "stop")
 					quiet(cmd)
 					out, err := cmd.CombinedOutput()

@@ -16,7 +16,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/kumoSleeping/iridium/internal/machineid"
+	irjoin "github.com/kumoSleeping/iridium/internal/computer/join"
 
 	"github.com/kumoSleeping/iridium/internal/agents"
 	"github.com/kumoSleeping/iridium/internal/api"
@@ -621,5 +621,5 @@ func atHost(p string) string { return atComputer("", p) }
 
 // atComputer is path p at computer name of the test's Iridium, written whole.
 func atComputer(name, p string) string {
-	return place.Join(place.At(name, machineid.Name()), p)
+	return place.Join(place.At(name, irjoin.MachineName()), p)
 }

@@ -53,7 +53,9 @@ func (s *sideState) init() {
 // sideRetry: how long a stream that ended waits before it is opened again, at most.
 const sideRetry = 30 * time.Second
 
-// sideSync watches all signed-in servers, including those without a Link.
+// sideSync reads the side of every Iridium logged in to (this computer's too), and no other; one
+// this computer is not lent to (授权操作 off) as well: that switch is the computer's, not the rail's
+// (otae-c, 2026-12-07: the test instance's own favorites were gone from its page).
 func (u *ui) sideSync() {
 	u.mu.Lock()
 	quitting := u.quitting

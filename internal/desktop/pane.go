@@ -110,6 +110,47 @@ func (u *ui) paneOn(address string) *pane {
 	return nil
 }
 
+// toServerPages gives m to every page of server; false: none open.
+func (u *ui) toServerPages(server string, m map[string]any) bool {
+	u.mu.Lock()
+	var ps []*mygo.Page
+	for _, p := range u.panes {
+		if u.shows[p.name] == server {
+			ps = append(ps, p.page())
+		}
+	}
+	u.mu.Unlock()
+	for _, p := range ps {
+		reply(p, m)
+	}
+	return len(ps) > 0
+}
+
+// openOutOfSight makes server's page in the window used last without showing it.
+func (u *ui) openOutOfSight(server string) {
+	c, _ := loadConfig()
+	if s := c.server(server); s == nil || !(s.LoggedIn || s.Local && loopback(s.URL)) {
+		return
+	}
+	m := u.mainWindow()
+	if m == nil {
+		return
+	}
+	u.mu.Lock()
+	have := m.panes[server] != nil
+	u.mu.Unlock()
+	if have {
+		return
+	}
+	p := &pane{}
+	if err := u.newPane(p, m.win, server, server+"/"); err != nil {
+		return
+	}
+	u.mu.Lock()
+	m.panes[server] = p
+	u.mu.Unlock()
+}
+
 // chatLink is the address of a chat on server.
 func chatLink(server, id string) string {
 	return server + "/#/s/" + url.PathEscape(id)

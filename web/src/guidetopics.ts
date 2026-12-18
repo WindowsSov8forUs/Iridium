@@ -123,7 +123,7 @@ const zh: GuideContent = {
             },
             {
               title: "桌面应用或手机主屏幕",
-              detail: "在桌面应用中添加节点地址，或用手机浏览器将网页添加到主屏幕。要向服务器开放本机，请在桌面应用的服务器栏中右键点击该服务器，选择 Link。",
+              detail: "在桌面应用中添加节点地址，或用手机浏览器将网页添加到主屏幕。要向服务器开放本机，请在桌面应用的服务器栏中右键点击该服务器，选择「授权操作」。",
             },
             {
               title: "通过 Link 共享时：留在对方自己的 Iridium",
@@ -138,7 +138,7 @@ const zh: GuideContent = {
       id: "q-computer",
       title: "怎样让 Agent 操作另一台电脑？",
       tag: "场景指引",
-      summary: "桌面端用单向 Link。只需文件和终端时，也可以运行连接脚本。",
+      summary: "桌面端可按服务器设置命令行和目录权限，也可用轻量 Bash 连接脚本。",
       lead: "要控制屏幕，请在目标 Mac 或 Linux 桌面上建立 Link。只登录服务器不会开放本机。",
       related: "computer",
       actions: [{ target: "computers", label: "添加轻量 Bash 连接" }, { target: "new:link", label: "新建 Link" }],
@@ -146,8 +146,8 @@ const zh: GuideContent = {
         {
           title: "桌面应用",
           points: [
-            { title: "从本机共享给服务器", detail: "登录服务器，右键点击服务器栏中的对应图标，选择 Link。按提示启动本机服务并登录本机，核对目标地址和共享范围，点「创建」。已有 Link 会直接打开详情页。" },
-            { title: "检查权限", detail: "确认配对的账号可以管理这条 Link、读写本机文件并运行命令。Agent 和群组按需勾选。在本机「设置 › Link」中可调整名单或关闭共享。" },
+            { title: "从本机共享给服务器", detail: "登录服务器，右键点击服务器栏中的对应图标，选择「授权操作」。" },
+            { title: "检查权限", detail: "先设置命令行和可访问的文件夹，再开启「授权操作」并在本机确认。升级后如需重新开启，请先重设丢失的限制。" },
             { title: "控制屏幕", detail: "让 Agent 使用 icu 操作 host@<节点名>。macOS 需要屏幕录制和辅助功能权限。Linux 请在 X11 或 VNC 会话中启动 Iridium。" },
           ],
         },
@@ -435,7 +435,7 @@ const zh: GuideContent = {
           points: [
             {
               title: "用云端 Agent 修改笔记本上的代码",
-              detail: "在笔记本的桌面应用里登录服务器，从服务器栏打开 Link，向服务器单向共享本机。",
+              detail: "在笔记本的桌面应用里登录服务器，右键点击服务器图标，选择「授权操作」，指定项目文件夹后开启接入。",
             },
             {
               title: "多节点 Link 协同",
@@ -554,7 +554,7 @@ const zh: GuideContent = {
             },
             {
               title: "单向共享（桌面端默认）",
-              detail: "在服务器栏右键点击目标服务器，选择 Link。确认配对的账号可管理这条 Link、读写文件和执行命令。默认不共享 Agent 和群组。提供方管理员可在 Link 详情调整名单、绑定账号或开启同步更新。",
+              detail: "在「设置 › Link › 新建 Link」填写目标地址并选择单向共享。确认配对的账号可管理这条 Link、读写文件和执行命令。默认不共享 Agent 和群组。提供方管理员可在 Link 详情调整名单、绑定账号或开启同步更新。",
             },
           ],
         },
@@ -731,7 +731,7 @@ const en: GuideContent = {
             },
             {
               title: "Desktop app or mobile home screen",
-              detail: "Add the server to the desktop app or save the page to a phone’s home screen. To share this machine with a server, right-click it in the desktop server rail and select Link.",
+              detail: "Add the server to the desktop app or save the page to a phone’s home screen. To share this machine with a server, right-click it in the desktop server rail and select Authorized actions.",
             },
             {
               title: "Over a Link: stay in their own Iridium",
@@ -745,7 +745,7 @@ const en: GuideContent = {
       id: "q-computer",
       title: "How can agents work on another machine?",
       tag: "Scenario",
-      summary: "Use a one-way Link in the desktop app or a script for files and terminals only.",
+      summary: "Set shell and folder access per server in the desktop app, or use a Lite Bash script.",
       lead: "For screen control, create a Link from the Mac or Linux desktop you want to control. Signing in alone keeps your machine private.",
       related: "computer",
       actions: [{ target: "computers", label: "Add Lite Bash" }, { target: "new:link", label: "New Link" }],
@@ -753,8 +753,8 @@ const en: GuideContent = {
         {
           title: "Desktop app",
           points: [
-            { title: "Share this machine with a server", detail: "Sign in to the server, right-click its icon on the server rail and choose Link. Start the local server and sign in locally if prompted. Review the destination and scope, then create the Link. Existing Links open directly." },
-            { title: "Check access", detail: "The confirming account can manage the Link, edit files and run commands on this machine. Agent and group sharing is optional. Manage access or turn off sharing in local Settings › Link." },
+            { title: "Share this machine with a server", detail: "Sign in to the server, right-click its icon on the server rail and choose Authorized actions." },
+            { title: "Check access", detail: "Review shell and folder access, then enable Authorized actions and confirm locally. After an upgrade, restore any missing restrictions first." },
             { title: "Screen control", detail: "Ask the agent to use icu with host@<node>. On macOS, grant Screen Recording and Accessibility permissions. On Linux, start Iridium in an X11 or VNC session." },
           ],
         },
@@ -1042,7 +1042,7 @@ const en: GuideContent = {
           points: [
             {
               title: "Editing laptop code from a server",
-              detail: "On your laptop, sign in to the server in the desktop app and choose Link on the server rail to share the laptop with that server.",
+              detail: "On your laptop, sign in to the server in the desktop app and right-click its icon. Choose Authorized actions, select the project folder and enable access.",
             },
             {
               title: "Multi-node Link federation",
@@ -1160,7 +1160,7 @@ const en: GuideContent = {
             },
             {
               title: "One-way sharing (desktop default)",
-              detail: "Right-click the server on the desktop rail and choose Link. The confirming account can manage this Link, edit files and run commands. No agents or groups are selected by default. Provider admins can edit the access list, bind accounts and enable Sync updates on the Link page.",
+              detail: "Open Settings › Link › New Link, enter the server address and select one-way sharing. The confirming account can manage this Link, edit files and run commands. No agents or groups are selected by default. Provider admins can edit the access list, bind accounts and enable Sync updates on the Link page.",
             },
           ],
         },

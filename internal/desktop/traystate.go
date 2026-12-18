@@ -31,6 +31,8 @@ func (r trayRequest) description() string {
 	switch r.Kind {
 	case api.NeedLoginJoin:
 		kind = say("登录请求")
+	case api.NeedComputerLeave:
+		kind = say("断开此电脑")
 	default:
 		return r.Summary
 	}

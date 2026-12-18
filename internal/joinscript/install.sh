@@ -3,12 +3,14 @@
 # installs (or updates); what follows `sh -s --` is then run as ir:
 #   curl -fsSL <this script> | sh                                installs ir
 #   curl -fsSL <this script> | sh -s -- start                    then: this computer's Iridium, as a service
+#   curl -fsSL <this script> | sh -s -- computer <address> <code>   then: a computer of that one (the line its page gives)
 # Iridium {{RELEASE}}, from {{BASE}}, each file checked against that release's SHA256SUMS. In
 # ~/.local/opt/iridium, ir in ~/.local/bin; on macOS with a screen, Iridium.app in /Applications
 # (that one program for both); on a Linux desktop, an entry in its menu.
 set -eu
 base='{{BASE}}'
 release='{{RELEASE}}'
+origin='{{ORIGIN}}'
 case "$(uname -s)" in
 Darwin) os=darwin ;;
 Linux) os=linux ;;
@@ -160,4 +162,9 @@ if [ -n "$app" ] || { [ "$os" = linux ] && { [ -n "${DISPLAY:-}" ] || [ -n "${WA
 	echo "  ir app                        打开 Iridium（窗口）"
 fi
 echo "  ir start                      本机运行 Iridium（服务，开机自启）"
+if [ -n "$origin" ]; then
+	echo "  ir computer join $origin   接入 ${origin}，当它的电脑"
+else
+	echo "  ir computer join <地址>       接入那台 Iridium，当它的电脑"
+fi
 echo "  ir status                     查看状态"

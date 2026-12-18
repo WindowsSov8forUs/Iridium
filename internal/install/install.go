@@ -36,7 +36,7 @@ type Options struct {
 	// Command is what the service runs of iridium's: "" is serve (the daemon alone); ir start's
 	// is run (the runtime).
 	Command string
-	// Args are more of its own, written after it as given.
+	// Args are more of its own (--no-server, --join A, ...), written after it as given.
 	Args []string
 	// Restart: started already, it is started again (on the binary just placed).
 	Restart bool

@@ -768,6 +768,7 @@ export const api = {
   makeApp: (name: string) => write<Token>("POST", "/v1/internal/apps", { name } satisfies NewApp),
   /** POST /v1/internal/computers/code: a code by which one computer joins as the caller's own. */
   joinCode: () => write<JoinCode>("POST", "/v1/internal/computers/code"),
+  leaveJoined: (host: string) => write<{ ok: boolean }>("DELETE", `/v1/internal/joined/${enc(host)}`),
   /** POST /v1/internal/serverlinks: a Link out to another Iridium; no TOKEN given, it pairs there. */
   newLink: (p: NewServerLink) => write<ServerLink>("POST", "/v1/internal/serverlinks", p),
   /** POST …/serverlinks/{id}/pair: a pairing that ended asked of the other Iridium again, by the

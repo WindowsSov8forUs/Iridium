@@ -239,6 +239,9 @@ var accessTable = map[string]accessRow{
 	"PUT internal/computers/local/{agent}/config": {who: "HMS"},
 	"POST internal/computers/{id}/grant":          {id: "$PC"}, // Only its owner can approve a grant. This Computer has none.
 	"POST internal/computers/code":                {who: "HMSGN"},
+	"GET internal/joined":                         {who: "HMS"},
+	"POST internal/joined":                        {who: "HMS", body: `{"address":"https://other.example.com"}`},
+	"DELETE internal/joined/{host}":               {who: "HMS"},
 	"GET internal/external/sessions":              {who: "HMS", skip: true},
 	"POST internal/external/adopt":                {who: "HMS"},
 	"POST internal/cli":                           {who: ""},

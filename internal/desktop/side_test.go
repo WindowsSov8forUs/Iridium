@@ -135,7 +135,7 @@ func TestFavReorder(t *testing.T) {
 // is read and given to the pages (otae-c, 2026-12-07: its page lost its own favorites).
 func TestSidePayloadNotLent(t *testing.T) {
 	t.Setenv("IR_APP_CONFIG", filepath.Join(t.TempDir(), "app.json"))
-	c := Config{Servers: []Server{{URL: "https://ir-test.example", LoggedIn: true}}}
+	c := Config{Servers: []Server{{URL: "https://ir-test.example", LoggedIn: true, Off: true}}}
 	u := &ui{}
 	if p := u.sidePayload(c, u.railOrder(c)); len(p) != 1 || p[0].URL != "https://ir-test.example" {
 		t.Fatalf("payload: %+v", p)

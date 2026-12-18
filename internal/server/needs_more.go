@@ -115,7 +115,7 @@ func needRefusal(c caller, n api.Need) error {
 		return errNotOwner.Doing("handling a computer access request")
 	case api.NeedSecretSet, api.NeedSecretUse:
 		return &access.Denied{Need: access.NeedRule, Rule: "the credential's Master or an Admin of its roster, or for a new one an administrator with Bash, in person"}
-	case api.NeedAppMake, api.NeedAppToken:
+	case api.NeedAppMake, api.NeedAppToken, api.NeedComputerJoin, api.NeedComputerLeave:
 		return &access.Denied{Need: access.NeedBash, Rule: "ask a qualified administrator to handle this request in person"}
 	case api.NeedLinkBind:
 		return &access.Denied{Need: access.NeedPerson, Rule: "use the login receiving this binding request"}
@@ -144,7 +144,7 @@ func (s *Server) mayHandleNeed(c caller, n api.Need) bool {
 		return s.mayAnswerSecretSet(c, n.Name) || s.mayStoreForTask(c, n)
 	case api.NeedSecretUse:
 		return s.mayAnswerSecretUse(c, n)
-	case api.NeedAppMake, api.NeedAppToken:
+	case api.NeedAppMake, api.NeedAppToken, api.NeedComputerJoin, api.NeedComputerLeave:
 		return s.bashUser(c)
 	case "":
 		return s.panel(c) || s.bashUser(c)

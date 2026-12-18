@@ -24,7 +24,8 @@ irm https://github.com/kumoSleeping/Iridium/releases/latest/download/install.ps1
 |---|---|---|
 | 桌面日常使用 | `ir start` | 注册开机自启服务并打开桌面窗口，默认监听 `http://127.0.0.1:7810` |
 | 无头服务器 | `ir start --headless` | 只跑后台服务，不开窗口（也可通过 `iridium install -now` 安装服务） |
-| 检查运行状态 | `ir status` | 查看版本、服务、本机监听与窗口 |
+| 仅作执行器接入别处 | `ir start --no-server` | 不起本机服务，配合 `ir computer join <地址>` 接入其他 Iridium |
+| 检查运行状态 | `ir status` | 查看版本、服务、本机监听与已接入节点 |
 
 > **Linux 服务器提示**：务必启用用户 linger，否则账号退出登录后服务、托管 Agent 与隧道都会停止。执行 `loginctl show-user <用户> -p Linger` 确认输出 `yes`；若非 `yes`，运行一次 `sudo loginctl enable-linger <用户>`。
 
@@ -78,7 +79,7 @@ ir public
 ## 4. 多端登录（网页、桌面 App、CLI）
 
 - **网页端**：通过通行密钥登录，或在已登录设备打开设置左栏首行的**个人页（自己的头像与名字）**，在「登入」栏添加新设备（核对短码放行）或随时撤销单台设备。
-- **桌面 App**　登录服务器后，在服务器栏右键点击该服务器并选择「Link」。按提示启动本机服务，登录本机，核对服务器地址后点「创建」。默认从本机向服务器单向共享。确认配对的账号可管理这条 Link，在本机读写文件和运行命令。Agent 和群组需另行勾选。要停止共享，在本机「设置 › Link」关闭共享或删除 Link。
+- **桌面 App**　登录服务器后，在服务器栏右键点击该服务器，选择「授权操作」。先核对命令行权限和可访问的文件夹，再开启接入。如需共享 Agent 或群组，在本机「设置 › Link」创建 Link。
 - **命令行 `ir`**：
   - **登录本机**：在宿主机终端运行 `ir login`（多登录时加 `--as <名字>`），经本机 socket 绑定当前终端身份；退出用 `ir logout`。
   - **添加设备的链接**：在宿主机终端运行 `ir login link <登录>`，打印一条 10 分钟、一次性的链接（要公网地址）。

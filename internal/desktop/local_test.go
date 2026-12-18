@@ -171,7 +171,7 @@ func TestTakeOver(t *testing.T) {
 		t.Fatal(err)
 	}
 	rec := &Record{Kind: "runtime"}
-	rec.save()
+	rec.save(nil)
 	var moved atomic.Bool // the service's binary is the app's now
 	var placedAt atomic.Value
 	ask, place, def, was := localVersion, placeExe, defaultServiceExe, version.Version
@@ -209,7 +209,7 @@ func TestTakeOver(t *testing.T) {
 	// A runtime that says its binary: this one put in its place, no ir start.
 	os.Remove(log)
 	rec.Exe = filepath.Join(dir, "service", "iridium")
-	rec.save()
+	rec.save(nil)
 	(&localState{}).takeOver(ctx, srv.URL, t.Logf)
 	if got, _ := placedAt.Load().(string); got != filepath.Join(dir, "service") || len(calls()) != 0 {
 		t.Fatalf("placed at %q, calls %v", got, calls())
@@ -217,7 +217,7 @@ func TestTakeOver(t *testing.T) {
 	// A runtime of before with the binary where ir start puts it: put there.
 	moved.Store(false)
 	rec.Exe = ""
-	rec.save()
+	rec.save(nil)
 	defaultServiceExe = func() string { return filepath.Join(dir, "opt", "iridium") }
 	(&localState{}).takeOver(ctx, srv.URL, t.Logf)
 	if got, _ := placedAt.Load().(string); got != filepath.Join(dir, "opt") || len(calls()) != 0 {

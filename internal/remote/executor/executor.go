@@ -1,7 +1,6 @@
-// Package executor is the exec protocol's other end (docs/exec.md) in Go: it connects out to an
-// Iridium, starts the processes asked for and relays them, and serves files under the roots it
-// allows. Nothing in Iridium runs it: tests use it as a computer joined there, as Lite Bash's
-// agent (internal/connectscript) is.
+// Package executor connects the desktop and CLI to an Iridium (docs/exec.md),
+// starts the processes asked for and relays them, and serves files under the roots it allows.
+// Tests use it as the machine at the other end; it is also what the dsh plugin follows.
 package executor
 
 import (
@@ -15,6 +14,7 @@ import (
 	"io"
 	"io/fs"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -56,6 +56,12 @@ type Options struct {
 	// allowed it. nil: no one to ask, and grants of more are declined.
 	// It gives up as ctx ends (no answer in time: no).
 	Ask func(ctx context.Context, question string) bool
+	// AskEach, when set, is asked in Ask's place, the request taken apart: each thing asked for
+	// (Item) allowed or not on its own (the desktop app's panel). Its answer is one bool an item.
+	AskEach func(ctx context.Context, by string, items []Item) []bool
+	// Widened is told what it allows after a request changed it (a grant, wider or narrower), so
+	// that its owner's settings keep it.
+	Widened func(shell bool, roots []string)
 	// Denied tells the person at its terminal of something it turned down (Denial), each once a
 	// minute at most.
 	Denied func(Denial)
@@ -83,9 +89,18 @@ type Options struct {
 	WrittenBusy time.Duration
 	Env         []string // nil: os.Environ(); the hello gives it without secrets (helloEnv)
 	Program     string   // what the hello says it is; "": iridium-executor
+	// IR: an ir program (this binary) for the agents started with their session's own TOKEN: linked
+	// as <State>/bin/ir, first on their PATH (docs/exec.md "远端的 ir"). "": none.
+	IR string
 	// HTTPClient dials the Iridium; nil: http.DefaultClient.
 	HTTPClient *http.Client
-	Logf       func(string, ...any)
+	// Connected is told each time the hello is answered: the terminal name the Iridium knows it by.
+	Connected func(name string)
+	// Replied is told the whole answer to each hello, after Connected (the Iridium's version).
+	Replied func(wire.HelloReply)
+	// Disconnected is told each time a connection ends, before it dials again.
+	Disconnected func(err error)
+	Logf         func(string, ...any)
 }
 
 // ErrRefused: the Iridium turned the TOKEN down (401): its Bot is gone, connecting again is no use.
@@ -154,6 +169,9 @@ func (e *Executor) Run(ctx context.Context) error {
 			wait = time.Second
 		}
 		e.o.Logf("executor: connection ended: %v; again in %v", err, wait)
+		if e.o.Disconnected != nil {
+			e.o.Disconnected(err)
+		}
 		select {
 		case <-ctx.Done():
 		case <-time.After(wait):
@@ -248,6 +266,12 @@ func (e *Executor) session(ctx context.Context) error {
 	e.mu.Lock()
 	e.up = c
 	e.mu.Unlock()
+	if e.o.Connected != nil {
+		e.o.Connected(named.Name)
+	}
+	if e.o.Replied != nil {
+		e.o.Replied(named)
+	}
 	return <-done
 }
 
@@ -351,11 +375,66 @@ func (e *Executor) hello() wire.Hello {
 	return wire.Hello{
 		Protocol: wire.Protocol, Program: e.o.Program, OS: e.goos(), Arch: runtime.GOARCH,
 		Home: home, Sep: string(filepath.Separator), Scratch: filepath.Join(e.o.State, "scratch"),
-		Env: helloEnv(e.o.Env), Holds: holds,
+		Env: helloEnv(e.o.Env), Holds: holds, IRClient: e.o.IR != "",
 		Shell: &shell, Roots: roots,
 		MachineID: e.o.MachineID, Caps: caps,
 	}
 }
+
+// withIR is env for an agent started with its session's own TOKEN: ir first on its PATH, in its
+// holder's bin/ (dir), a script with the address (this connection's, unless env has one) and the
+// TOKEN written in, as an agent's commands need not get its environment, which runs this binary
+// by the name ir (bin/.ir/ir, a link).
+func (e *Executor) withIR(env []string, dir string) []string {
+	get := func(k string) (string, int) {
+		for i, kv := range env {
+			if name, v, _ := strings.Cut(kv, "="); strings.EqualFold(name, k) {
+				return v, i
+			}
+		}
+		return "", -1
+	}
+	tok, _ := get("IRIDIUM_TOKEN")
+	if e.o.IR == "" || tok == "" {
+		return env
+	}
+	env = slices.Clone(env)
+	u, i := get("IRIDIUM_URL")
+	if u == "" {
+		if i >= 0 {
+			env = slices.Delete(env, i, i+1)
+		}
+		base := strings.Replace(strings.Replace(e.o.URL, "wss://", "https://", 1), "ws://", "http://", 1)
+		if p, err := url.Parse(base); err == nil {
+			u = p.Scheme + "://" + p.Host
+			env = append(env, "IRIDIUM_URL="+u)
+		}
+	}
+	bin := filepath.Join(dir, "bin")
+	link := filepath.Join(bin, ".ir", "ir")
+	script := "#!/bin/sh\nIRIDIUM_URL=" + shQuote(u) + " IRIDIUM_TOKEN=" + shQuote(tok) + " exec " + shQuote(link) + " \"$@\"\n"
+	err := os.MkdirAll(filepath.Dir(link), 0o700)
+	if err == nil {
+		os.Remove(link)
+		err = os.Symlink(e.o.IR, link)
+	}
+	if err == nil {
+		err = os.WriteFile(filepath.Join(bin, "ir"), []byte(script), 0o700)
+	}
+	if err != nil {
+		e.o.Logf("executor: ir for its agents: %v", err)
+		return env
+	}
+	if p, i := get("PATH"); i >= 0 {
+		env[i] = env[i][:strings.Index(env[i], "=")+1] + bin + string(filepath.ListSeparator) + p
+	} else {
+		env = append(env, "PATH="+bin)
+	}
+	return env
+}
+
+// shQuote is s as one word for sh.
+func shQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
 
 // Set is what its owner allows now, at this computer (the desktop app's switches, kumo,
 // 2026-11-20): command lines, the folders served (none: all). At once for what starts from now
@@ -577,6 +656,7 @@ func (e *Executor) start(id string, spec spec) (any, error) {
 	if err := os.MkdirAll(h.dir, 0o700); err != nil {
 		return nil, err
 	}
+	spec.Env = e.withIR(spec.Env, h.dir)
 	out, err := os.OpenFile(filepath.Join(h.dir, fileOut), os.O_WRONLY|os.O_APPEND|os.O_CREATE, 0o600)
 	if err != nil {
 		return nil, err

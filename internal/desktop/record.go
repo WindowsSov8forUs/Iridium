@@ -10,18 +10,32 @@ import (
 )
 
 // Record is what one iridium process here runs, kept on disk for iridium status: the window, or
-// the runtime. One file each (<config dir>/Iridium/run/<pid>.json), gone when it ends;
+// serve with its joins. One file each (<config dir>/Iridium/run/<pid>.json), gone when it ends;
 // one whose process is gone is taken as ended.
 type Record struct {
-	Kind   string `json:"kind"`             // "runtime" or "window"
+	Kind   string `json:"kind"`             // "runtime", "window" or "serve"
 	Server string `json:"server,omitempty"` // the runtime's: this computer's Iridium's state
 	// ServerPID, Exe: the runtime's server's process, and its own binary (the service's): one
 	// started after it ended without a word (the service restarted) takes its server over, and
 	// the app puts its own binary in Exe's place (local.go takeOver).
-	ServerPID int       `json:"serverPid,omitempty"`
-	Exe       string    `json:"exe,omitempty"`
-	PID       int       `json:"pid"`
-	Since     time.Time `json:"since"`
+	ServerPID int    `json:"serverPid,omitempty"`
+	Exe       string `json:"exe,omitempty"`
+	// JoinsOnly: a runtime's record kept by a service of before (RunJoins): it follows only the
+	// joins of the settings; this computer's Iridium runs there as its own command line says,
+	// never started or stopped by the settings (ir start puts the runtime in its place).
+	JoinsOnly bool              `json:"joinsOnly,omitempty"`
+	PID       int               `json:"pid"`
+	Since     time.Time         `json:"since"`
+	Joins     map[string]string `json:"joins"` // each Iridium joined: what it said last
+	// Links: each Iridium joined, its connection: up, the round trip, since when it is as it is.
+	Links map[string]Link `json:"links,omitempty"`
+}
+
+// Link is a join's connection as the list shows it.
+type Link struct {
+	Up    bool      `json:"up"`
+	RTT   int64     `json:"rtt,omitempty"` // ms
+	Since time.Time `json:"since"`
 }
 
 // RuntimeLog is the runtime's log where it has no terminal (Windows: the logon task's, or one
@@ -51,10 +65,14 @@ func runDir() (string, error) {
 	return filepath.Join(filepath.Dir(p), "run"), nil
 }
 
-// save writes the record.
-func (r *Record) save() {
+// save writes the record with the joins' states (under the Joins' lock).
+func (r *Record) save(joins map[string]string) {
 	if r.PID == 0 {
 		r.PID, r.Since = os.Getpid(), time.Now()
+	}
+	r.Joins = map[string]string{}
+	for k, v := range joins {
+		r.Joins[k] = v
 	}
 	d, err := runDir()
 	if err != nil || os.MkdirAll(d, 0o700) != nil {

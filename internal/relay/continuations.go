@@ -43,7 +43,7 @@ func (c ContinuationResult) Valid() bool {
 	}
 	switch api.NeedKind(c.Kind) {
 	case api.NeedComputerGrant, api.NeedSecretSet, api.NeedSecretUse,
-		api.NeedAppMake, api.NeedAppToken:
+		api.NeedAppMake, api.NeedAppToken, api.NeedComputerJoin:
 		switch c.Outcome {
 		case "allowed", "denied", "expired", "failed":
 			return true

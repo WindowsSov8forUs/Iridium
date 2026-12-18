@@ -25,6 +25,7 @@ import {
   Plug,
   Plus,
   RefreshCw,
+  Server,
   Trash2,
   type LucideIcon,
   Users,
@@ -39,7 +40,7 @@ import { ask, onAppSettingsOpen, previewLook, takeAppSettingsTarget, tellFrame, 
 import { setFrame, useFrame } from "./frame";
 import { install, useInstall } from "./install";
 import { api, write } from "./api/client";
-import type { Agent, AgentQuota, App, Computer, ExecAgent, Login, MachineGrant, MachineMember, Need, PendingInvite, SecretInfo, ServerLink } from "./api/types.gen";
+import type { Agent, AgentQuota, App, Computer, ExecAgent, Joined, Login, MachineGrant, MachineMember, Need, PendingInvite, SecretInfo, ServerLink } from "./api/types.gen";
 import { AddComputer, ComputerFolders, joinCodeAhead, clock, ofWeb, PasskeyList, passkeysQ, Rename, usePasskeys, revoke, systems, useFacePick, useGrant } from "./apps";
 import { MainKey, SecondKey } from "./card";
 import { ConfirmCard } from "./confirms";
@@ -54,7 +55,7 @@ import { ColorDots } from "./colors";
 import { mayShell } from "./tty/open";
 import { TermRows } from "./tty/rows";
 import { AuthenticatorFold, AuthenticatorState, DevicesCount, DevicesFold, devicesQ } from "./devices";
-import { AddItemRow, ItemRow, Seen } from "./itemrow";
+import { AddItemRow, Disc, ItemRow, Seen } from "./itemrow";
 import { BetaSwitch, SyncSwitch, SignOut, UpdateItem } from "./system";
 import { GitHubFold, GitHubWho, githubQ } from "./github";
 import { ConceptHint, GuidePage, GuideTopicPage } from "./guide";
@@ -111,11 +112,9 @@ const NEW_COMPUTER = "new:computer";
 const NEW_APP = "new:app";
 const NEW_LINK = "new:link";
 
-// A desktop shortcut points at a server. Resolve it against the local
-// node's current Links once the roster arrives, including pending Links.
+// The rail can open a specific server’s grants in App Settings.
 function desktopPath(intent: ReturnType<typeof takeAppSettingsTarget>): string[] | null {
   if (intent?.tab === "app") return intent.server ? ["app", "d:" + encodeURIComponent(intent.server)] : ["app"];
-  if (intent?.tab === "links" && intent.server) return [NEW_LINK, intent.server];
   return null;
 }
 /** Two halves from this width of the window on: the list a sidebar at the left, the page chosen at
@@ -348,10 +347,7 @@ export function SettingsWindow({
       }),
     [],
   );
-  const target = path?.[0] === NEW_LINK ? path[1] : undefined;
-  const peer = target && me?.local ? appState?.servers.find((s) => !s.local && s.loggedIn && s.url === target) : undefined;
-  const existing = peer && links.find((l) => l.url === peer.url);
-  const asked = target ? (existing ? ["k:" + existing.id] : [NEW_LINK]) : path ?? pathOf(tab);
+  const asked = path ?? pathOf(tab);
   // Desktop shows a default page beside the sidebar; mobile starts at the overview list inside
   // the bottom panel and pushes/flips into the selected page in place.
   const at = wide ? (asked.length ? asked : ["me"]) : asked;
@@ -779,7 +775,7 @@ export function SettingsWindow({
     ) : cur === NEW_APP ? (
       <NewApp done={(x) => made(x || undefined)} />
     ) : cur === NEW_LINK ? (
-      !target || (data && peer) ? <NewLinkPage key={target} target={peer?.url} done={made} /> : null
+      <NewLinkPage done={made} />
     ) : cur === NEW_INVITE ? (
       <NewInvite done={(x) => made(x ? `i:${x}` : undefined)} />
     ) : cur === NEW_COMPUTER ? (
@@ -803,7 +799,7 @@ export function SettingsWindow({
     ) : guideTopic ? (
       <GuideTopicPage key={guideTopic} id={guideTopic} Head={Head} onTopic={openGuideTopic} onJump={pick} access={guideAccess} />
     ) : desktopServer && appState ? (
-      <AppServerDetail key={desktopServer.url} s={desktopServer} gone={() => made()} Head={Head} Block={Block} />
+      <AppServerDetail key={desktopServer.url} app={appState} s={desktopServer} gone={() => made()} Head={Head} Block={Block} />
     ) : null;
 
   useEffect(() => void (cur !== "requests" && secretNow()?.at === NEED_HERE && showSecret(null)), [cur]);
@@ -1981,6 +1977,63 @@ export function LinkMembersPage({ l, peer, peerLogins }: { l: ServerLink; peer?:
 }
 
 
+/** Explicit CLI joins are managed here even after the desktop app switches to Link. */
+function JoinedRows({ list }: { list: Joined[] }) {
+  const qc = useQueryClient();
+  const waiting = list.some((j) => !j.connected);
+  useEffect(() => {
+    if (!waiting) return;
+    const id = setInterval(() => void qc.invalidateQueries({ queryKey: ["apps"] }), 4000);
+    return () => clearInterval(id);
+  }, [waiting, qc]);
+  if (!list.length) return null;
+  const leave = async (host: string) => {
+    try {
+      await api.leaveJoined(host);
+      await qc.invalidateQueries({ queryKey: ["apps"] });
+    } catch (e) {
+      toast(t("manage.leave"), { error: true, description: errText(e) });
+    }
+  };
+  return (
+    <Block title={t("manage.joined")}>
+      {list.map((j) => (
+        <ItemRow
+          key={j.url}
+          id={`joined:${j.host}`}
+          face={
+            <Disc>
+              <Server size={18} />
+            </Disc>
+          }
+          name={<span className="truncate">{j.host}</span>}
+          line={<JoinedState j={j} />}
+          end={
+            <SureKey label={t("manage.leave")} sure={t("manage.leaveSure")} run={() => void leave(j.host)}>
+              <Trash2 size={14} />
+            </SureKey>
+          }
+        />
+      ))}
+    </Block>
+  );
+}
+
+/** How a join stands, in a word: connected; the code a person there checks and allows; else what
+ *  the join last said, its first clause. */
+function JoinedState({ j }: { j: Joined }) {
+  if (j.connected)
+    return (
+      <>
+        <span className="size-1.5 shrink-0 rounded-full bg-run" aria-hidden />
+        {t("link.connected")}
+      </>
+    );
+  const said = (j.status ?? "").split("：")[0];
+  const code = /^配对码 (\S+)/.exec(said)?.[1];
+  return <>{code ? t("confirm.pairCode", { code }) : said || t("top.connecting")}</>;
+}
+
 // --- agents as lines ---
 
 /** An agent as a line of its own (kumo, 2026-11-27: side by side there was no room for more):
@@ -2306,28 +2359,26 @@ function NewApp({ done }: { done: (row?: string) => void }) {
 /** A box typed in on a field's line (新建's address and name). */
 const FIELD_BOX = "no-ring h-9 w-full min-w-0 rounded-md g-field px-2.5 text-sm placeholder:text-ink-3";
 
-/** A desktop server shortcut supplies a fixed one-way destination. */
-type NewLinkProps = { target?: string; done: (row?: string) => void };
+type NewLinkProps = { done: (row?: string) => void };
 
-function NewLinkPage({ target, done }: NewLinkProps) {
+function NewLinkPage({ done }: NewLinkProps) {
   const nav = useContext(Nav);
   return (
     <div className="flex flex-col">
       <Head
-        name={target ? t("app.oneWayLink") : t("link.add")}
+        name={t("link.add")}
         keys={<ConceptHint title={t("concept.linkAsk")} body={t("concept.linkDesc")} onOpenGuide={() => nav.guide?.("link")} />}
       />
-      <NewLink target={target} done={done} />
+      <NewLink done={done} />
     </div>
   );
 }
 
-function NewLink({ target, done }: NewLinkProps) {
+function NewLink({ done }: NewLinkProps) {
   const qc = useQueryClient();
   const me = useMe().data;
   const canAdmin = isMaster(me) || !!me?.admin;
-  const [input, setInput] = useState("");
-  const url = target ?? input;
+  const [url, setUrl] = useState("");
   const [busy, setBusy] = useState(false);
   const { chosen, rows: offerRows } = useOffers(undefined, undefined, useAgentAbout());
   const [mode, setMode] = useState<"one" | "two">("one");
@@ -2379,50 +2430,42 @@ function NewLink({ target, done }: NewLinkProps) {
     >
       <Block title={t("link.connection")}>
         <Field label={t("manage.endpoint")}>
-          {target ? (
-            <span className="min-w-0 text-right text-sm break-all">{target}</span>
-          ) : (
-            <input autoFocus={fine()} value={url} onChange={(e) => setInput(e.target.value)} aria-label={t("manage.endpoint")} placeholder="https://" inputMode="url" autoCapitalize="none" autoCorrect="off" spellCheck={false} className={FIELD_BOX} />
-          )}
+          <input autoFocus={fine()} value={url} onChange={(e) => setUrl(e.target.value)} aria-label={t("manage.endpoint")} placeholder="https://" inputMode="url" autoCapitalize="none" autoCorrect="off" spellCheck={false} className={FIELD_BOX} />
         </Field>
-        {target ? (
-          <p className="m-0 px-2.5 text-sm leading-5 text-ink-2">{t("app.linkScope")}</p>
-        ) : (
-          <div className="flex flex-col gap-2 px-2 py-2">
-            <span className="text-xs font-medium text-ink-2">{t("link.mode")}</span>
-            <div role="radiogroup" aria-label={t("link.mode")} className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-              {modes.map((m) => {
-                const Icon = m.icon;
-                const on = mode === m.value;
-                return (
-                  <button
-                    key={m.value}
-                    type="button"
-                    role="radio"
-                    aria-checked={on}
-                    aria-label={m.label}
-                    onClick={() => setMode(m.value)}
-                    className={cn(
-                      "g-press flex flex-col gap-1.5 rounded-xl border p-3 text-left transition-colors",
-                      on ? "g-picked border-transparent" : "border-transparent hover:g-picked",
+        <div className="flex flex-col gap-2 px-2 py-2">
+          <span className="text-xs font-medium text-ink-2">{t("link.mode")}</span>
+          <div role="radiogroup" aria-label={t("link.mode")} className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+            {modes.map((m) => {
+              const Icon = m.icon;
+              const on = mode === m.value;
+              return (
+                <button
+                  key={m.value}
+                  type="button"
+                  role="radio"
+                  aria-checked={on}
+                  aria-label={m.label}
+                  onClick={() => setMode(m.value)}
+                  className={cn(
+                    "g-press flex flex-col gap-1.5 rounded-xl border p-3 text-left transition-colors",
+                    on ? "g-picked border-transparent" : "border-transparent hover:g-picked",
+                  )}
+                >
+                  <div className="flex items-center gap-1.5">
+                    <Icon size={14} aria-hidden className={on ? "text-ink" : "text-ink-3"} />
+                    <span className={cn("text-sm font-medium", on ? "text-ink" : "text-ink-2")}>{m.label}</span>
+                    {m.recommended && (
+                      <span className="g-tag ml-auto rounded-sm px-1.5 text-[11px] leading-4.5 font-medium text-ink-2">
+                        {t("link.recommended")}
+                      </span>
                     )}
-                  >
-                    <div className="flex items-center gap-1.5">
-                      <Icon size={14} aria-hidden className={on ? "text-ink" : "text-ink-3"} />
-                      <span className={cn("text-sm font-medium", on ? "text-ink" : "text-ink-2")}>{m.label}</span>
-                      {m.recommended && (
-                        <span className="g-tag ml-auto rounded-sm px-1.5 text-[11px] leading-4.5 font-medium text-ink-2">
-                          {t("link.recommended")}
-                        </span>
-                      )}
-                    </div>
-                    <p className="m-0 text-xs leading-5 text-ink-3">{m.desc}</p>
-                  </button>
-                );
-              })}
-            </div>
+                  </div>
+                  <p className="m-0 text-xs leading-5 text-ink-3">{m.desc}</p>
+                </button>
+              );
+            })}
           </div>
-        )}
+        </div>
       </Block>
       <Block title={t("manage.shared")}>
         <PartLabel label="Agent" />
@@ -3102,6 +3145,7 @@ export function ComputerDetail({ a }: { a: App }) {
   const qc = useQueryClient();
   const nav = useContext(Nav);
   const me = useMe().data;
+  const { joined } = useApps().data ?? {};
   const grant = useGrant(a);
   const [folders, setFolders] = useState(false);
   // Command lines as asked, till what the computer says comes back (a yes there takes a while).
@@ -3186,6 +3230,7 @@ export function ComputerDetail({ a }: { a: App }) {
           {a.host ? <HostRoster open={(id) => nav.open(`l:${id}`)} /> : <MachineRoster machine={a.id} manage={owns} />}
         </Block>
       )}
+      {a.host && <JoinedRows list={joined ?? []} />}
       {may && (
         <SureFoot label={t("apps.deleteComputer")} sure={t("term.revokeSure")} run={() => void revoke(qc, a.id, a.name)} />
       )}

@@ -41,7 +41,11 @@ func TestSettingsTargetServer(t *testing.T) {
 }
 
 func TestHelloIncludesAppSettingsState(t *testing.T) {
-	t.Setenv("IR_APP_CONFIG", filepath.Join(t.TempDir(), "app.json"))
+	home := t.TempDir()
+	t.Setenv("XDG_STATE_HOME", home)
+	t.Setenv("HOME", home)
+	t.Setenv("LOCALAPPDATA", home)
+	t.Setenv("IR_APP_CONFIG", filepath.Join(home, "app.json"))
 	c := Config{
 		Theme:        "dark",
 		HideLocal:    true,
@@ -53,7 +57,8 @@ func TestHelloIncludesAppSettingsState(t *testing.T) {
 			{URL: "http://127.0.0.1:7810", Local: true},
 			{
 				URL: "https://beta.example", Title: "Beta", LoggedIn: true, Name: "kumo",
-				ApprovalReminder: "badge", MentionReminder: "silent",
+				AlwaysAllow: true, ApprovalReminder: "badge", MentionReminder: "silent",
+				Computer: "devbox",
 			},
 		},
 	}
@@ -71,7 +76,7 @@ func TestHelloIncludesAppSettingsState(t *testing.T) {
 		t.Fatalf("servers len = %d", len(servers))
 	}
 	beta := servers[1]
-	if beta["title"] != "Beta" || beta["approvalReminder"] != "badge" || beta["mentionReminder"] != "silent" {
+	if beta["title"] != "Beta" || beta["alwaysAllow"] != true || beta["approvalReminder"] != "badge" || beta["mentionReminder"] != "silent" || beta["computer"] != "devbox" {
 		t.Fatalf("server fields in hello: %+v", beta)
 	}
 }

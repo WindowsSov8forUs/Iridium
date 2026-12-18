@@ -13,7 +13,7 @@ import (
 	"time"
 	"unicode"
 
-	"github.com/kumoSleeping/iridium/internal/machineid"
+	"github.com/kumoSleeping/iridium/internal/computer/join"
 
 	"github.com/kumoSleeping/iridium/internal/access"
 	"github.com/kumoSleeping/iridium/internal/agents"
@@ -358,7 +358,7 @@ func (s *Server) setOwnName(name string) (string, error) {
 // its address, nor the name of the person who linked it: two Iridiums of one person were both
 // that person (kumo, 2026-12-05).
 func (s *Server) ownName() string {
-	return cmp.Or(strings.TrimSpace(s.st.Kept(serverNameKey)), machineid.Name())
+	return cmp.Or(strings.TrimSpace(s.st.Kept(serverNameKey)), join.MachineName())
 }
 
 // checkOffers: each offer is a kind of agent this Iridium runs (never a role).
