@@ -13,6 +13,7 @@ import (
 	"github.com/coder/websocket"
 
 	"github.com/kumoSleeping/iridium/internal/access"
+	"github.com/kumoSleeping/iridium/internal/agent"
 	"github.com/kumoSleeping/iridium/internal/api"
 	"github.com/kumoSleeping/iridium/internal/files"
 	"github.com/kumoSleeping/iridium/internal/pathsafe"
@@ -163,11 +164,14 @@ const (
 	codeExists    = "exists"
 	codeOther     = "error"
 	codeNickTaken = "nick_taken"
+	codeNoDefault = "no_default_model"
 )
 
 func errOf(err error) *Err {
 	code := codeOther
 	switch {
+	case errors.Is(err, agent.ErrNoDefaultModel):
+		code = codeNoDefault
 	case errors.Is(err, store.ErrNickTaken):
 		code = codeNickTaken
 	case errors.Is(err, session.ErrNotFound):
@@ -202,6 +206,8 @@ func errOf(err error) *Err {
 
 func (e *Err) err() error {
 	switch e.Code {
+	case codeNoDefault:
+		return agent.ErrNoDefaultModel
 	case codeNickTaken:
 		return store.ErrNickTaken
 	case codeNotFound:

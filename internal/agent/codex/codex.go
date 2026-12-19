@@ -802,8 +802,11 @@ func (d *Driver) SetModel(ctx context.Context, model string) error {
 		effort = m.DefaultEffort
 	}
 	d.pick.model, d.pick.effort = m.ID, effort
-	d.model = m.ID
-	d.EmitLocked(agent.Started{Session: d.thread, Model: m.ID, Effort: cmp.Or(effort, m.DefaultEffort)})
+	// An active turn continues on its original model until turn/completed.
+	if d.state == agent.Idle {
+		d.model = m.ID
+		d.EmitLocked(agent.Started{Session: d.thread, Model: m.ID, Effort: cmp.Or(effort, m.DefaultEffort)})
+	}
 	d.DrainLocked()
 	return nil
 }
@@ -1560,6 +1563,10 @@ func (d *Driver) completed(raw json.RawMessage) {
 		d.EmitLocked(agent.TurnFailed{Why: t.Error.Message})
 	}
 	d.EmitLocked(agent.TurnEnd{Reply: reply, Background: len(d.subagents) > 0, CompactOnly: compact})
+	if d.pick.model != "" && d.pick.model != d.model {
+		d.model = d.pick.model
+		d.EmitLocked(agent.Started{Session: d.thread, Model: d.model, Effort: d.pick.effort})
+	}
 	d.reply.final, d.reply.last = "", ""
 }
 

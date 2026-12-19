@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/kumoSleeping/iridium/internal/agent"
 	"github.com/kumoSleeping/iridium/internal/api"
 	"github.com/kumoSleeping/iridium/internal/session"
 	"github.com/kumoSleeping/iridium/internal/store"
@@ -81,7 +82,20 @@ func (s *Server) setModel(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := agentCtx(r)
 	defer cancel()
-	s.settle(w, r, s.ss.SetModel(ctx, r.PathValue("id"), req.Model))
+	id := r.PathValue("id")
+	if err := s.ss.SetModel(ctx, id, req.Model); err != nil {
+		if errors.Is(err, agent.ErrNoDefaultModel) {
+			refuse(w, http.StatusBadRequest, "no_default_model", err.Error())
+		} else {
+			s.fault(w, r, err)
+		}
+		return
+	}
+	result := map[string]any{"ok": true}
+	if st, err := s.ss.State(id); err == nil && st.ModelWait != "" {
+		result["modelWait"] = st.ModelWait
+	}
+	reply(w, http.StatusOK, result)
 }
 
 func (s *Server) setMode(w http.ResponseWriter, r *http.Request) {

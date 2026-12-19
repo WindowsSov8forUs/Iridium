@@ -287,6 +287,7 @@ export interface SessionState extends Session {
   asks: Ask[];
   tasks: Task[];
   model?: string;
+  modelWait?: string; // Pick takes effect after "turn_end" or while "restarting".
   mode?: string; // the approval (permission) mode
   /**
    * End: how far the transcript has been read; GET messages?after=<your end> for new blocks.

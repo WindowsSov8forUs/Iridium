@@ -94,6 +94,6 @@ export function DraftModels(props: { agent: Agent; at: At; model: string; effort
   const presets = d.presets.length > 1 && <PresetList presets={d.presets} now={d.now} set={d.setPreset} />;
   if (!d.v.models.length && !presets) return null;
   return (
-    <ModelList keepOpen presets={presets} models={d.models} value={d.v.value} pickModel={d.pickModel} levels={d.v.levels} level={d.v.level} setEffort={d.setEffort} featKey={d.featKey} featTag={d.featTag} foot={!!d.feat} name={d.name} />
+    <ModelList keepOpen bounded presets={presets} models={d.models} value={d.v.value} pickModel={d.pickModel} levels={d.v.levels} level={d.v.level} setEffort={d.setEffort} featKey={d.featKey} featTag={d.featTag} foot={!!d.feat} name={d.name} />
   );
 }

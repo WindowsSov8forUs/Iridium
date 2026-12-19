@@ -432,6 +432,26 @@ func TestSetModel(t *testing.T) {
 	}
 }
 
+// pi has already switched models when it reports the available thinking levels.
+func TestSwitchDropsUnsupportedLevel(t *testing.T) {
+	h := replay(t, "set-model")
+	h.d.mu.Lock()
+	h.d.effort = "xhigh"
+	h.d.mu.Unlock()
+	done := make(chan error, 1)
+	go func() { done <- h.d.SetModel(t.Context(), "deepseek/deepseek-flash") }()
+	req := h.next()
+	h.d.Feed([]byte(fmt.Sprintf(`{"id":%q,"type":"response","command":"set_model","success":true}`, req["id"])), false)
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	h.d.mu.Lock()
+	defer h.d.mu.Unlock()
+	if h.d.model != "deepseek/deepseek-flash" || h.d.effort != "" {
+		t.Fatalf("switch: model=%q effort=%q", h.d.model, h.d.effort)
+	}
+}
+
 func TestSpawn(t *testing.T) {
 	bin := t.TempDir()
 	os.WriteFile(filepath.Join(bin, "pi"), []byte("#!/usr/bin/env node\n"), 0o755)

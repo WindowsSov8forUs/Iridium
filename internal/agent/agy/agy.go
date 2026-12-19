@@ -828,7 +828,7 @@ func (d *Driver) SetModel(ctx context.Context, model string) error {
 	if name == "" || name == "default" {
 		name = d.defaultModel()
 		if name == "" {
-			return nil
+			return agent.ErrNoDefaultModel
 		}
 	}
 	if err := d.setOption(ctx, "model", name); err != nil {

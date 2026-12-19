@@ -625,12 +625,14 @@ function Items({ channel, a, s, may, call, record, ask }: Parameters<typeof Memb
     model: (i) => (
       <Deeper
         key="model"
+        bounded
         row={
           <>
             <span className="text-ink-2">
               <Box size={15} />
             </span>
             <span className="flex-1">{t("composer.model")}</span>
+            {m.switching?.mark}
             <span className="max-w-40 truncate text-xs text-ink-3">{[m.label, m.level && m.levels.length > 0 ? levelName(m.level) : ""].filter(Boolean).join(" · ")}</span>
           </>
         }
@@ -638,7 +640,7 @@ function Items({ channel, a, s, may, call, record, ask }: Parameters<typeof Memb
         i={i}
         popup={MODEL_POPUP}
       >
-        <SessionModels m={m} />
+        <SessionModels m={m} bounded />
       </Deeper>
     ),
     mode: (i) => (

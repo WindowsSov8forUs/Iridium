@@ -405,8 +405,11 @@ describe("a node's agent's menu (docs/link.md \"谁\"; kumo, 2026-12-08: 远端�
     await act(async () => haiku!.click());
     await act(async () => new Promise((r) => setTimeout(r, 30)));
     expect(sent.find((x) => x.url.endsWith("/model"))).toMatchObject({ method: "PUT", url: "/v1/internal/sessions/otae%2Fk1/model", body: { model: "haiku" } });
+    expect(haiku!.isConnected).toBe(true);
+    await act(async () => {
+      haiku!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    });
     // What wakes it: a person's words, set there.
-    document.body.querySelectorAll("[role=menu]").forEach((m) => m.remove());
     const again = await open();
     await act(async () => item(again, t("channel.recv")).click());
     await act(async () => new Promise((r) => setTimeout(r, 30)));

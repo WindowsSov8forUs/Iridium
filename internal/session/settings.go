@@ -35,7 +35,9 @@ func (m *Manager) SetModel(ctx context.Context, id, model string) error {
 	if err != nil {
 		return err
 	}
-	restart := false // the agent takes it only at launch (dsh): it restarts with it
+	h.setMu.Lock()
+	defer h.setMu.Unlock()
+	restart := false
 	if h.isLive() {
 		if err := h.drv.SetModel(ctx, cmp.Or(model, "default")); errors.Is(err, agent.ErrRestart) {
 			restart = true
@@ -48,16 +50,26 @@ func (m *Manager) SetModel(ctx context.Context, id, model string) error {
 	}
 	h.mu.Lock()
 	h.meta.Model = model
-	// The next turn's init names it as the agent resolved it; none set: the agent's own, which
-	// the state names from its models till then (api.NameModel).
-	h.model = model
 	proc := h.proc
+	h.modelWait = ""
+	switch {
+	case restart && h.live:
+		if h.turn != agent.Idle || len(h.asks) > 0 {
+			h.modelWait = "turn_end"
+		} else {
+			h.modelWait = "restarting"
+		}
+	case h.live && h.meta.Agent == api.AgentCodex && h.turn != agent.Idle && model != h.model:
+		h.modelWait = "turn_end"
+	default:
+		h.model = model
+	}
+	wait := h.modelWait
 	h.mu.Unlock()
 	h.publish()
-	if restart {
-		h.restartForMode()
-	} else if h.isLive() {
-		// A model switch may change the level in use and whether ultracode can be had.
+	if wait == "restarting" {
+		go h.restart()
+	} else if wait == "" && h.isLive() {
 		go h.readApplied(proc)
 	}
 	return nil
@@ -174,10 +186,15 @@ func (h *Hosted) restart() {
 	h.mu.Lock()
 	h.restarting = true
 	h.mu.Unlock()
+	h.publish()
 	defer func() {
 		h.mu.Lock()
-		h.restarting = false
+		if h.restarting {
+			h.restarting = false
+			h.modelWait = ""
+		}
 		h.mu.Unlock()
+		h.publish()
 	}()
 	if err := h.stop(ctx); err != nil {
 		h.logf("restarting: %v", err)

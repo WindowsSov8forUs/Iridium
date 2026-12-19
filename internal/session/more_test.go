@@ -11,6 +11,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/kumoSleeping/iridium/internal/agent"
 	"github.com/kumoSleeping/iridium/internal/api"
 	"github.com/kumoSleeping/iridium/internal/config"
 	"github.com/kumoSleeping/iridium/internal/hold"
@@ -78,6 +79,55 @@ func TestCodexModelEffort(t *testing.T) {
 		}
 		return false
 	})
+	h, err := r.m.get(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	turn := func(method string) {
+		h.mu.Lock()
+		thread := h.meta.AgentID
+		h.mu.Unlock()
+		b, _ := json.Marshal(map[string]any{"method": method, "params": map[string]any{"threadId": thread, "turn": map[string]string{"id": "running"}}})
+		h.drv.Feed(b, false)
+	}
+	turn("turn/started")
+	if err := r.m.SetModel(ctx, id, "gpt-6.2-astra"); err != nil {
+		t.Fatal(err)
+	}
+	st, err = r.m.State(id)
+	if err != nil || st.Pick != "gpt-6.2-astra" || st.Model != "gpt-6.3-astra" || st.ModelWait != "turn_end" {
+		t.Fatalf("during turn: model=%q pick=%q wait=%q err=%v", st.Model, st.Pick, st.ModelWait, err)
+	}
+	turn("turn/completed")
+	st, err = r.m.State(id)
+	if err != nil || st.Model != "gpt-6.2-astra" || st.ModelWait != "" {
+		t.Fatalf("after turn: model=%q wait=%q err=%v", st.Model, st.ModelWait, err)
+	}
+}
+
+// A launch-only model chosen during a turn must not replace the running
+// model until the new process reports it.
+func TestDshModelWait(t *testing.T) {
+	r := newRig(t, nil)
+	const id = "dddddddd-dddd-4ddd-8ddd-dddddddddddd"
+	const old = "deepseek-official/deepseek-flash"
+	const next = "deepseek-official/deepseek-v4-pro"
+	h := r.m.newHosted(meta{ID: id, Agent: api.AgentDsh, Cwd: r.cwd, Model: old})
+	h.live, h.turn = true, agent.Running
+	r.m.mu.Lock()
+	r.m.hosted[id] = h
+	r.m.mu.Unlock()
+	h.show()
+	if err := r.m.SetModel(t.Context(), id, next); err != nil {
+		t.Fatal(err)
+	}
+	st, err := r.m.State(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.Model != old || st.Pick != next || st.ModelWait != "turn_end" {
+		t.Fatalf("during turn: %q %q %q", st.Model, st.Pick, st.ModelWait)
+	}
 }
 
 // A message sent while a turn runs waits for it, then goes as the next turn; one can be steered
@@ -474,18 +524,18 @@ func TestMarksNeedOnly(t *testing.T) {
 	t.Parallel()
 	in := func(ch string) bool { return ch == "c1" || ch == "nodeA/c2" }
 	for cmd, want := range map[string]bool{
-		`ir api PATCH internal/channels/c1 need=""`:                       true,
-		`ir api PATCH internal/channels/c1 need=`:                         true,
-		`ir api PATCH internal/channels/c1 need="confirm deploy"`:         true,
-		`ir api PATCH internal/channels/c1 need='等确认方案'`:             true,
-		`ir api PATCH internal/channels/nodeA/c2 need="check"`:            true,
-		`ir api PATCH internal/channels/other need=""`:                    false,
-		`ir api PATCH internal/channels/c1 name="x"`:                      false,
-		`ir api PATCH internal/channels/c1 need="ok" name="x"`:            false,
-		`ir api POST internal/channels/c1 need=""`:                        false,
-		`ir api PATCH internal/channels/c1 need="" && rm -rf /`:           false,
-		`ir api PATCH internal/channels/c1 need="$(whoami)"`:              false,
-		`ir api PATCH internal/channels/c1/members need=""`:               false,
+		`ir api PATCH internal/channels/c1 need=""`:               true,
+		`ir api PATCH internal/channels/c1 need=`:                 true,
+		`ir api PATCH internal/channels/c1 need="confirm deploy"`: true,
+		`ir api PATCH internal/channels/c1 need='等确认方案'`:          true,
+		`ir api PATCH internal/channels/nodeA/c2 need="check"`:    true,
+		`ir api PATCH internal/channels/other need=""`:            false,
+		`ir api PATCH internal/channels/c1 name="x"`:              false,
+		`ir api PATCH internal/channels/c1 need="ok" name="x"`:    false,
+		`ir api POST internal/channels/c1 need=""`:                false,
+		`ir api PATCH internal/channels/c1 need="" && rm -rf /`:   false,
+		`ir api PATCH internal/channels/c1 need="$(whoami)"`:      false,
+		`ir api PATCH internal/channels/c1/members need=""`:       false,
 	} {
 		if got := marksNeedOnly(api.Ask{Kind: "permission", Tool: "Bash", Input: map[string]any{"command": cmd}}, in); got != want {
 			t.Errorf("%q: got %v, want %v", cmd, got, want)

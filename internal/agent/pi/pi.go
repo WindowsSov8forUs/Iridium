@@ -481,20 +481,29 @@ func (d *Driver) SetModel(ctx context.Context, model string) error {
 		return err
 	}
 	d.mu.Lock()
-	if level == "" {
+	inherited := level == ""
+	if inherited {
 		level = d.effort
 	}
-	d.model = name
-	d.EmitLocked(agent.Started{Session: d.session, Model: name, Effort: level})
-	d.DrainLocked()
-	if level == "" {
-		return nil
+	d.model, d.effort = name, ""
+	d.mu.Unlock()
+	var err error
+	if level != "" {
+		err = d.setEffort(ctx, level, inherited)
 	}
-	return d.SetEffort(ctx, level)
+	d.mu.Lock()
+	d.EmitLocked(agent.Started{Session: d.session, Model: name, Effort: d.effort})
+	d.DrainLocked()
+	return err
 }
 
 // SetEffort sets the thinking level of this process, if its model takes it.
 func (d *Driver) SetEffort(ctx context.Context, level string) error {
+	return d.setEffort(ctx, level, false)
+}
+
+// A new model may reject a level inherited from the previous model.
+func (d *Driver) setEffort(ctx context.Context, level string, inherited bool) error {
 	d.mu.Lock()
 	name := d.model
 	d.mu.Unlock()
@@ -508,6 +517,9 @@ func (d *Driver) SetEffort(ctx context.Context, level string) error {
 	}
 	_ = json.Unmarshal(r, &body)
 	if !slices.Contains(body.Levels, level) {
+		if inherited {
+			return nil
+		}
 		return fmt.Errorf("pi: %s takes no thinking level %q (%s)", name, level, strings.Join(body.Levels, ", "))
 	}
 	if _, err := d.rpc(ctx, "set_thinking_level", map[string]any{"level": level}); err != nil {

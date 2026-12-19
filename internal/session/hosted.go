@@ -206,8 +206,9 @@ type Hosted struct {
 	queue   []api.Queued // under mu
 	qimages map[string][]agent.Image
 
-	restartDue bool // restart the agent at the turn's end, for its new mode
-	restarting bool // stopped to start again: no pause, no crash
+	modelWait  string // Pick is pending while Model still describes the running agent.
+	restartDue bool   // restart the agent at the turn's end, for its new mode
+	restarting bool   // stopped to start again: no pause, no crash
 	// quiet: this start is a restart for a setting (model, effort, mode, preset), shown idle, not
 	// starting: nothing was sent (the user, 2026-11-06). quietNext: the next start is one.
 	quiet, quietNext bool
@@ -861,6 +862,10 @@ func (h *Hosted) ended(e *hold.Exit, boot bool) {
 	h.live, h.starting, h.stopAsked = false, false, false
 	hadTasks := len(h.tasks) > 0
 	h.turn, h.asks, h.tasks, h.goesOn = agent.Idle, nil, nil, ""
+	if !h.restarting {
+		h.modelWait = ""
+		h.restartDue = false
+	}
 	h.taskFrom, h.taskEnded, h.selfTurn = nil, nil, false
 	var withdrawn []Notice
 	if hadTasks {
@@ -1302,6 +1307,13 @@ func (h *Hosted) onEvent(e agent.Event) {
 		later(h.refreshContext)
 		// The quota is not read with the turn: quotaLoop reads it on its own, each minute (the user,
 		// 2026-11-06).
+		if !replay && h.modelWait == "turn_end" {
+			if h.meta.Agent == api.AgentCodex {
+				h.model, h.modelWait = h.meta.Model, ""
+			} else {
+				h.modelWait, h.restartDue = "restarting", true
+			}
+		}
 		if !replay && h.restartDue {
 			// A mode that switches only with a restart (pi): now, then what waited goes.
 			h.restartDue = false
@@ -1369,6 +1381,9 @@ func (h *Hosted) onEvent(e agent.Event) {
 		// One that names no model (Codex's thread that says none) runs the one known: its turns'
 		// usage rows name it, not nothing (the usage page priced none of them).
 		h.model = cmp.Or(e.Model, h.model)
+		if h.modelWait == "restarting" {
+			h.modelWait = ""
+		}
 		if e.Effort != "" {
 			h.effortNow = e.Effort
 		}
@@ -1791,6 +1806,7 @@ func (h *Hosted) state(o store.Overlay, archived bool) api.SessionState {
 		t := h.tokens
 		s.Tokens = &t
 	}
+	s.ModelWait = h.modelWait
 	s.Pick, s.EffortNow, s.Next, s.Preset = h.meta.Model, h.effortNow, h.next, h.preset
 	if len(h.models) > 0 {
 		s.Models = apiModels(h.models)

@@ -851,6 +851,14 @@ func TestDefaultModel(t *testing.T) {
 		break
 	}
 	r.opened()
+	// A refreshed catalog without a default cannot resolve the default alias.
+	r.d.mu.Lock()
+	r.d.models = nil
+	r.d.mu.Unlock()
+	if err := r.d.SetModel(t.Context(), "default"); err != agent.ErrNoDefaultModel {
+		t.Fatalf("no default: %v", err)
+	}
+
 }
 
 // agy answers a turn's prompt before Send has the driver again (a fast fake under load, in CI):

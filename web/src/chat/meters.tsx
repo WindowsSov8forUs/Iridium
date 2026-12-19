@@ -6,7 +6,7 @@
 import { Menu } from "@base-ui/react/menu";
 import { Popover } from "@base-ui/react/popover";
 import { useQueryClient } from "@tanstack/react-query";
-import { Check, ChevronDown, ChevronRight, ScrollText, Workflow } from "lucide-react";
+import { Check, ChevronDown, ChevronRight, Clock, LoaderCircle, ScrollText, Workflow } from "lucide-react";
 import { useQuery } from "../api/query";
 import { Fragment, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type MouseEvent, type PointerEvent, type ReactNode } from "react";
 import type { SessionState as LiveSession } from "../api/types.gen";
@@ -15,7 +15,7 @@ import type { Agent, AgentQuota, Attached, Context, ContextCategory, InputTokens
 import { parse, type El } from "../satori";
 import { useAgent, useHostAccess } from "../data";
 import { t, useLang } from "../i18n";
-import { useCarriedPick, useContextState } from "../store";
+import { getCarried, onCarried, setCarried, useCarried, useCarriedPick, useContextState } from "../store";
 import { errText, toast } from "../toast";
 import { agentName, ago, buzz, cn, Logo, PHONE, PopSurface, Tip, tokens as tok, useLongPress, useMedia, useMinute, MenuPortal, MENU_LABEL, MENU_PICK, MENU_PICK_ROW } from "../ui";
 import { choicesQ, HERE, notePicked, rememberedLevel, type At } from "./choices";
@@ -710,7 +710,7 @@ function Scrolled({ className, bar, children }: { className?: string; bar?: bool
 }
 
 /** ran: the model its kind last ran there, for an agent that names no default. */
-type ModelOf = Pick<LiveSession, "agent" | "model" | "pick" | "models" | "efforts" | "effort" | "effortNow"> & { ran?: string };
+type ModelOf = Pick<LiveSession, "agent" | "model" | "pick" | "modelWait" | "models" | "efforts" | "effort" | "effortNow"> & { ran?: string };
 
 /** What the model key shows, from the session's state (want: a model just picked, not yet in it).
  *  No model is called "default" (the user, 2026-11-16): def is the one the agent runs with none
@@ -725,7 +725,7 @@ export function modelView(s: ModelOf, want?: string | null) {
   noteLevelNames(models);
   // "default" from a state kept from before: none set.
   const named = (x?: string | null) => (x && x !== "default" ? x : "");
-  const pick = named(want ?? s.pick);
+  const pick = named(want ?? (s.modelWait ? s.model : s.pick));
   const now = named(want ?? s.model);
   const def = models.find((m) => m.default) ?? (s.ran ? models.find((m) => m.value === s.ran) : undefined);
   // The value set, while what is in use is it (two aliases may resolve to one id).
@@ -879,24 +879,40 @@ export function featKeys(keys: AttachedKey[], press: (next: AttachedKey, want: R
   return { feat, cur, name, featKey, featTag };
 }
 
-/** A session's model menu, wherever it is opened (the composer's key, an agent's face's menu:
- *  kumo, 2026-11-16, one menu, the same in both): its models (those a session of its kind said
- *  last, before its own agent says), the effort track, its features (UltraCode). What a pick
- *  wants is shown at once, till the session says it is so. */
+// Share the pending selection across the composer and member menus, even
+// when the menu that submitted it closes before the new session state arrives.
+const switchKey = (id: string) => "model-switch:" + id;
+onCarried((key) => {
+  if (!key.startsWith("session:")) return;
+  const k = switchKey(key.slice(8));
+  const target = getCarried<string>(k);
+  if (target === undefined) return;
+  const s = getCarried<LiveSession>(key);
+  if (!s || (s.pick ?? "") === target || s.model === target) setCarried(k, null);
+});
+
+/** A pending selection never moves the check off the active model. */
+function SwitchMark({ wait }: { wait: string }) {
+  return wait === "turn_end" ? (
+    <span className="flex shrink-0 items-center gap-1 text-xs text-ink-2">
+      <Clock size={14} />{t("model.nextTurn")}
+    </span>
+  ) : <LoaderCircle size={14} className="shrink-0 animate-spin" aria-label={t("model.switching")} />;
+}
+
 /** at: where its kind's models are asked where it has said none: a node's agent's, its channel there
  *  (its node says them, docs/link.md "谁"); its state asked of its node again as a pick is made. */
 export function useModelMenu(s: LiveSession, at: At = HERE) {
   const lang = useLang();
   const qc = useQueryClient();
-  const [want, setWant] = useState<string | null>(null);
+  const pending = useCarried<string>(switchKey(s.id));
   // A key pressed shows at once, till the session says it is so (or the press failed).
   const [pressWant, setPressWant] = useState<Record<string, boolean>>({});
-  if (want !== null && ((s.pick ?? "") === want || s.model === want)) setWant(null);
   // Its agent has not said its models yet (not started): those a session of its kind there said
   // last, the one it will run among them.
   const node = s.node || farNode(s.id);
   const where = node && !isFar(at.channel) ? { ...at, node, login: s.agent } : at;
-  const current = modelView(s, want);
+  const current = modelView(s);
   const needsCatalog = !s.models?.length || (!current.cur?.noEffort && !current.levels.length);
   const asked = useQuery({ ...choicesQ(s.agent, where), enabled: needsCatalog }).data;
   // A node's agent's state is its node's (chats.ts nodeStateAhead): asked again once it is set.
@@ -921,24 +937,32 @@ export function useModelMenu(s: LiveSession, at: At = HERE) {
       const entry = catalog.models.find((x) => x.value === m.value || x.resolved === m.value);
       return entry && !m.noEffort && !m.efforts?.length ? { ...entry, ...m, efforts: entry.efforts } : m;
     }) : catalog.models;
-    v = modelView({ ...s, models: available, efforts: s.efforts?.length ? s.efforts : catalog.efforts, ran: catalog.ran }, want);
+    v = modelView({ ...s, models: available, efforts: s.efforts?.length ? s.efforts : catalog.efforts, ran: catalog.ran });
   }
   const { models, levels, level } = v;
   // Not known yet: the agent's name alone, till it says its model.
   const label = v.name || agentName(s.agent);
+  const wait = pending !== undefined ? "switching" : s.modelWait;
+  const target = pending ?? s.pick ?? "";
+  const switching = wait ? { value: target || v.def?.value || "default", mark: <SwitchMark wait={wait} /> } : undefined;
   const pickModel = async (model: string) => {
     const sent = model === "default" ? "" : model;
-    setWant(sent);
+    const key = switchKey(s.id);
+    if (getCarried(key) !== undefined || (s.modelWait && target === sent)) return;
+    setCarried(key, sent);
     try {
-      await api.model(s.id, sent);
+      const result = await api.model(s.id, sent);
       const next = modelView({ ...s, models, efforts: s.efforts?.length ? s.efforts : catalog?.efforts }, sent);
       const remembered = rememberedLevel(next.cur?.resolved || next.value);
-      if (remembered && next.levels.includes(remembered)) {
+      if (result.modelWait === "turn_end") {
+        toast(t(s.asks?.length ? "model.waitAsk" : "model.waitTurn"), { description: next.name || model });
+      }
+      if (remembered && next.levels.includes(remembered) && !result.modelWait) {
         await api.effort(s.id, remembered).catch((e) => toast(t("err.effort"), { error: true, description: errText(e) }));
       }
       again();
     } catch (e) {
-      setWant(null);
+      if (getCarried(key) === sent) setCarried(key, null);
       toast(t("err.model"), { error: true, description: errText(e) });
     }
   };
@@ -970,21 +994,20 @@ export function useModelMenu(s: LiveSession, at: At = HERE) {
   };
   const { feat, cur, name, featKey, featTag } = featKeys(keys, (x, w) => void press(x, w));
   const on = feat?.pressed ? [feat] : [];
-  return { v, models, levels, level, label, name, feat, cur, on, featKey, featTag, pickModel, setEffort };
+  return { v, models, levels, level, label, name, feat, cur, on, featKey, featTag, pickModel, setEffort, switching };
 }
 
 /** The model menu's inside for a session (useModelMenu): the composer's key's and an agent's
  *  face's menu's. */
-export function SessionModels({ m }: { m: ReturnType<typeof useModelMenu> }) {
-  return <ModelList models={m.models} value={m.v.value} pickModel={(x) => void m.pickModel(x)} levels={m.levels} level={m.level} setEffort={m.setEffort} featKey={m.featKey} featTag={m.featTag} foot={!!m.feat} name={m.name} />;
+export function SessionModels({ m, bounded }: { m: ReturnType<typeof useModelMenu>; bounded?: boolean }) {
+  return <ModelList keepOpen bounded={bounded} switching={m.switching} models={m.models} value={m.v.value} pickModel={(x) => void m.pickModel(x)} levels={m.levels} level={m.level} setEffort={m.setEffort} featKey={m.featKey} featTag={m.featTag} foot={!!m.feat} name={m.name} />;
 }
 
 /** The model menu's popup, the composer's and a face's menu's submenu alike. */
 export const MODEL_POPUP = "g-unfold glass thick float flex max-h-[min(calc(640px*var(--s)),calc(var(--available-height)-40px))] w-72 max-w-[calc(100vw-16px)] flex-col rounded-lg p-1.5 text-ink outline-none";
 
 /** The model, its thinking level and its features (UltraCode), under the composer, each in use at
- *  once. A model picked closes the menu; the level and a feature at its foot are tuned in place, it
- *  stays. */
+ *  once. The menu stays open for all three changes. */
 export function ModelKey({ s, at, open, onOpenChange }: { s: LiveSession; at?: At; open?: boolean; onOpenChange?: (o: boolean) => void }) {
   const m = useModelMenu(s, at);
   const { models, levels, level, label, name, feat, cur, on } = m;
@@ -996,7 +1019,7 @@ export function ModelKey({ s, at, open, onOpenChange }: { s: LiveSession; at?: A
           disabled={!models.length}
           render={
             <button type="button" aria-label={`${t("composer.model")}: ${label}${level ? ` · ${levelName(level)}` : ""}${on.length ? ` · ${name}` : ""}`} className="g-press flex h-7 min-w-0 items-center gap-1 rounded-md px-2 text-xs text-ink-3 hover:g-picked hover:text-ink data-popup-open:g-picked disabled:hover:bg-transparent pointer-coarse:h-9">
-              {/* No icon: the model's name says what this is. */}
+              {m.switching?.mark}
               <span key={label} className="g-fade truncate">
                 {label}
               </span>
@@ -1025,7 +1048,7 @@ export function ModelKey({ s, at, open, onOpenChange }: { s: LiveSession; at?: A
 /** The model menu's inside (ModelKey's, and a new agent's under 邀请, chat/channel/pick.tsx):
  *  keepOpen keeps a draft editable after a pick. Presets sit above the effort track. foot: a key at the
  *  track's right (featKey) even with no levels. */
-export function ModelList({ keepOpen, presets, models, value, pickModel, levels, level, setEffort, featKey, featTag, foot, name }: { keepOpen?: boolean; presets?: ReactNode; models: Model[]; value: string; pickModel: (v: string) => void; levels: string[]; level: string; setEffort: (e: string) => Promise<boolean>; featKey?: ReactNode; featTag?: ReactNode; foot?: boolean; name?: string }) {
+export function ModelList({ keepOpen, bounded, switching, presets, models, value, pickModel, levels, level, setEffort, featKey, featTag, foot, name }: { keepOpen?: boolean; bounded?: boolean; switching?: { value: string; mark: ReactNode }; presets?: ReactNode; models: Model[]; value: string; pickModel: (v: string) => void; levels: string[]; level: string; setEffort: (e: string) => Promise<boolean>; featKey?: ReactNode; featTag?: ReactNode; foot?: boolean; name?: string }) {
   const grouped = new Set(models.map((m) => m.group).filter(Boolean)).size > 1;
   const phone = useMedia(PHONE);
   const effort = (
@@ -1039,7 +1062,7 @@ export function ModelList({ keepOpen, presets, models, value, pickModel, levels,
     </>
   );
   const list = (
-    <Scrolled bar={phone} className={cn("min-h-0", presets ? "-mx-1.5 px-1.5" : "-m-1.5 p-1.5", phone && "touch-pan-y", phone && !keepOpen && "max-h-[calc(min(480px,50dvh)-9.5rem)] shrink-0")}>
+    <Scrolled bar={phone} className={cn("min-h-0", presets ? "-mx-1.5 px-1.5" : "-m-1.5 p-1.5", phone && "touch-pan-y", phone && !bounded && "max-h-[calc(min(480px,50dvh)-9.5rem)] shrink-0")}>
       <Menu.RadioGroup value={value} onValueChange={(x) => pickModel(x as string)} className="g-stagger flex flex-col">
         {models.map((m, i) => (
           <Fragment key={m.value}>
@@ -1051,6 +1074,7 @@ export function ModelList({ keepOpen, presets, models, value, pickModel, levels,
             <Menu.RadioItem value={m.value} closeOnClick={!keepOpen} style={{ "--i": i } as CSSProperties} className={MENU_PICK_ROW}>
               {/* The name alone: no model's blurb under it (the user, 2026-11-06). */}
               <span className="min-w-0 flex-1 truncate py-1">{m.name}</span>
+              {switching?.value === m.value && switching.mark}
               <Menu.RadioItemIndicator className="text-ink">
                 <Check size={14} />
               </Menu.RadioItemIndicator>

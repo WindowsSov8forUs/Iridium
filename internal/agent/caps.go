@@ -76,6 +76,9 @@ type Applied struct {
 // ErrNoUltracode: the process's model cannot take ultracode now.
 var ErrNoUltracode = errors.New("the model cannot use ultracode")
 
+// ErrNoDefaultModel means the driver has no model to select for the default alias.
+var ErrNoDefaultModel = errors.New("no default model")
+
 // ErrRestart: the running process cannot take the change (dsh's model and effort are its
 // process's); the host keeps the setting and restarts the agent with it, now if idle, else when
 // the turn ends.

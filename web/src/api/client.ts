@@ -703,7 +703,7 @@ export const api = {
 
   // --- the session's settings ---
   mode: (id: string, mode: string) => writeAgain<{ ok: boolean }>("PUT", `${S(id)}/mode`, { mode } satisfies SetMode),
-  model: (id: string, model: string) => writeAgain<{ ok: boolean }>("PUT", `${S(id)}/model`, { model } satisfies SetModel),
+  model: (id: string, model: string) => writeAgain<{ ok: boolean; modelWait?: string }>("PUT", `${S(id)}/model`, { model } satisfies SetModel),
   effort: (id: string, effort: string) => writeAgain<{ ok: boolean }>("PUT", `${S(id)}/effort`, { effort }),
   preset: (id: string, preset: string) => writeAgain<{ ok: boolean }>("PUT", `${S(id)}/preset`, { preset } satisfies SetPreset),
   presets: (id: string) => get<Presets>(`${S(id)}/presets`),

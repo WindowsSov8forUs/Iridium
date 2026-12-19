@@ -480,6 +480,12 @@ describe("model key", () => {
     { value: "claude-haiku-4-5", name: "Haiku 4.5", resolved: "claude-haiku-4-5", noEffort: true },
   ];
   const base = { agent: "claude" as const, models: claude, efforts: ["low", "medium", "high", "xhigh", "max"] };
+  test("a queued model does not replace the running model until the turn ends", () => {
+    const pending = { agent: "codex" as const, models: [{ value: "a", name: "A" }, { value: "b", name: "B" }], model: "a", pick: "b", modelWait: "turn_end" };
+    expect(modelView(pending).value).toBe("a");
+    expect(modelView({ ...pending, model: "b", modelWait: "" }).value).toBe("b");
+  });
+
   test("no model is called default: none set, the row of the model the agent runs is the one ticked", () => {
     // Before the agent says what it runs: the row its list marks.
     const none = modelView({ ...base });

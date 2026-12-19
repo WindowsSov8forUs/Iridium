@@ -278,11 +278,12 @@ type LastSaid struct {
 
 // SessionState is the carried state "session:<id>": the open session.
 type SessionState struct {
-	Session `tstype:",extends"`
-	Asks    []Ask  `json:"asks"`
-	Tasks   []Task `json:"tasks"`
-	Model   string `json:"model,omitempty"`
-	Mode    string `json:"mode,omitempty"` // the approval (permission) mode
+	Session   `tstype:",extends"`
+	Asks      []Ask  `json:"asks"`
+	Tasks     []Task `json:"tasks"`
+	Model     string `json:"model,omitempty"`
+	ModelWait string `json:"modelWait,omitempty"` // Pick takes effect after "turn_end" or while "restarting".
+	Mode      string `json:"mode,omitempty"`      // the approval (permission) mode
 	// End: how far the transcript has been read; GET messages?after=<your end> for new blocks.
 	End int64 `json:"end"`
 	// Proc: the agent process's number, up by one at each start; drafts of another are stale.
