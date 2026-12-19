@@ -1312,7 +1312,7 @@ func (h *Hosted) onEvent(e agent.Event) {
 		// 2026-11-06).
 		if !replay && h.modelWait == "turn_end" {
 			if h.meta.Agent == api.AgentCodex {
-				h.model, h.modelWait = h.meta.Model, ""
+				h.model, h.modelWait = cmp.Or(h.meta.Model, h.model), ""
 			} else {
 				h.modelWait, h.restartDue = "restarting", true
 			}

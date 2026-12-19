@@ -882,8 +882,10 @@ export function featKeys(keys: AttachedKey[], press: (next: AttachedKey, want: R
 // Share the pending selection across the composer and member menus, even
 // when the menu that submitted it closes before the new session state arrives.
 const switchKey = (id: string) => "model-switch:" + id;
-const modelWrites = new Set<string>();
 type PendingModel = { model: string };
+// One writer per session. Its entry is the latest selection, even when
+// another menu made that selection while the current PUT was in flight.
+const modelWrites = new Map<string, PendingModel>();
 onCarried((key) => {
   if (!key.startsWith("session:")) return;
   const k = switchKey(key.slice(8));
@@ -948,24 +950,35 @@ export function useModelMenu(s: LiveSession, at: At = HERE) {
   const target = pending?.model ?? s.pick ?? "";
   const switching = wait ? { value: target || v.def?.value || "default", wait, mark: <SwitchMark wait={wait} compact /> } : undefined;
   const pickModel = async (model: string) => {
-    const sent = model === "default" ? "" : model;
     const key = switchKey(s.id);
-    if (modelWrites.has(s.id)) return;
-    const request = { model: sent };
-    const clear = () => {
-      if (getCarried(key) === request) setCarried(key, null);
-    };
-    setCarried(key, request);
-    modelWrites.add(s.id);
-    try {
-      const result = await api.model(s.id, sent).finally(() => modelWrites.delete(s.id));
-      // Local state normally arrives on the stream. A dropped event must not
-      // leave a stale spinner, or let an old timeout clear a later request.
+    const previous = modelWrites.get(s.id);
+    const selection = { model: model === "default" ? "" : model };
+    if (previous?.model === selection.model) return;
+    modelWrites.set(s.id, selection);
+    setCarried(key, selection);
+    if (previous) return;
+
+    for (;;) {
+      const request = modelWrites.get(s.id)!;
+      let result;
+      try {
+        result = await api.model(s.id, request.model);
+      } catch (e) {
+        toast(t("err.model"), { error: true, description: errText(e) });
+      }
+      if (modelWrites.get(s.id) !== request) continue;
+      modelWrites.delete(s.id);
+      const clear = () => {
+        if (getCarried(key) === request) setCarried(key, null);
+      };
+      if (!result) return clear();
+
+      // A dropped local event must not leave the spinner up indefinitely.
       if (!isFar(s.id)) setTimeout(clear, 5000);
-      const next = modelView({ ...s, models, efforts: s.efforts?.length ? s.efforts : catalog?.efforts }, sent);
+      const next = modelView({ ...s, models, efforts: s.efforts?.length ? s.efforts : catalog?.efforts }, request.model);
       const remembered = rememberedLevel(next.cur?.resolved || next.value);
       if (result.modelWait === "turn_end") {
-        toast(t(s.asks?.length ? "model.waitAsk" : "model.waitTurn"), { description: next.name || model });
+        toast(t(s.asks?.length ? "model.waitAsk" : "model.waitTurn"), { description: next.name || request.model });
       }
       if (remembered && next.levels.includes(remembered) && !result.modelWait) {
         await api.effort(s.id, remembered).catch((e) => toast(t("err.effort"), { error: true, description: errText(e) }));
@@ -974,9 +987,7 @@ export function useModelMenu(s: LiveSession, at: At = HERE) {
         await refreshNodeState(s.id);
         clear();
       }
-    } catch (e) {
-      clear();
-      toast(t("err.model"), { error: true, description: errText(e) });
+      return;
     }
   };
   const setEffort = async (effort: string) => {
@@ -1088,7 +1099,7 @@ export function ModelList({ keepOpen, bounded, switching, presets, models, value
               value={m.value}
               closeOnClick={!keepOpen}
               // Selecting the already checked model cancels a queued switch.
-              onClick={m.value === value && switching?.wait === "turn_end" && switching.value !== value ? () => pickModel(m.value) : undefined}
+              onClick={m.value === value && switching && switching.value !== value ? () => pickModel(m.value) : undefined}
               style={{ "--i": i } as CSSProperties}
               className={MENU_PICK_ROW}
             >

@@ -241,6 +241,34 @@ describe("the work key of a node's channel", () => {
   });
 });
 
+test("rapid model picks show the latest choice and send it after the in-flight write", async () => {
+  const id = "otae/k1";
+  const models = ["old", "a", "b", "c"].map((value) => ({ value, name: value.toUpperCase() }));
+  const old = { ...state(id, "running"), model: "old", models };
+  setCarried(`session:${id}`, old);
+  let finish!: () => void;
+  const write = vi.spyOn(api, "model").mockResolvedValue({ ok: true })
+    .mockImplementationOnce(() => new Promise((resolve) => { finish = () => resolve({ ok: true }); }));
+  const read = vi.spyOn(api, "session").mockResolvedValue({ ...old, model: "c", pick: "c" });
+  let menu!: ReturnType<typeof useModelMenu>;
+  function Model() {
+    menu = useModelMenu(useSession(id)!);
+    return <span>{menu.label}</span>;
+  }
+  const host = await draw(<Model />);
+  let first!: Promise<void>;
+  await act(async () => { first = menu.pickModel("a"); });
+  await act(async () => { void menu.pickModel("b"); void menu.pickModel("c"); });
+  expect(menu.switching?.value).toBe("c");
+  expect(host.textContent).toBe("OLD");
+  expect(write.mock.calls).toEqual([[id, "a"]]);
+  await act(async () => { finish(); await first; });
+  expect(write.mock.calls).toEqual([[id, "a"], [id, "c"]]);
+  expect(read).toHaveBeenCalledTimes(1);
+  expect(host.textContent).toBe("C");
+  expect(menu.switching).toBeUndefined();
+});
+
 test("a model change supersedes a pending peer read and stays usable after a failed refresh", async () => {
   const id = "otae/k1";
   const old = { ...state(id, "running"), model: "opus", models: [{ value: "opus", name: "Opus" }, { value: "haiku", name: "Haiku" }] };
