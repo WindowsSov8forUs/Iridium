@@ -20,17 +20,18 @@ import (
 	"syscall"
 	"time"
 
+	cucli "github.com/kumoSleeping/iridium/icu/cli"
 	"github.com/kumoSleeping/iridium/internal/api"
 	"github.com/kumoSleeping/iridium/internal/cli"
 	"github.com/kumoSleeping/iridium/internal/computer/join"
 	"github.com/kumoSleeping/iridium/internal/config"
-	cucli "github.com/kumoSleeping/iridium/icu/cli"
 	"github.com/kumoSleeping/iridium/internal/desktop"
 	"github.com/kumoSleeping/iridium/internal/handoff"
 	"github.com/kumoSleeping/iridium/internal/harness"
 	hdsh "github.com/kumoSleeping/iridium/internal/harness/dsh"
 	"github.com/kumoSleeping/iridium/internal/hold"
 	"github.com/kumoSleeping/iridium/internal/hub"
+	"github.com/kumoSleeping/iridium/internal/install"
 	"github.com/kumoSleeping/iridium/internal/platform"
 	"github.com/kumoSleeping/iridium/internal/pricing"
 	"github.com/kumoSleeping/iridium/internal/public"
@@ -47,6 +48,7 @@ const usage = `usage: ir <command>   (iridium is the same program: iridium ir <c
 ` + runtimeUsage + `
   iridium                          the window (from the app's icon), ir started under it
   iridium install [options] [-public <host>], iridium uninstall
+  Windows: iridium install --place, iridium uninstall --app [--quiet] [--purge]
                                    the daemon alone as the user's service (a server), as before ir
                                    start; -public: on the internet through Cloudflare
   iridium push [-i <key>] [-listen <addr>] <user@host>
@@ -95,6 +97,11 @@ func main() {
 	// Opened from the Finder, an older macOS adds -psn_<process serial number>.
 	if len(args) == 1 && strings.HasPrefix(args[0], "-psn_") {
 		args = nil
+	}
+	if runtime.GOOS == "windows" && version.Version != "dev" && (len(args) == 0 || args[0] == "window") {
+		if err := install.PlaceApp(true); err != nil {
+			log.Printf("desktop installation: %v", err)
+		}
 	}
 	if len(args) == 0 {
 		if desktop.CanShow() {

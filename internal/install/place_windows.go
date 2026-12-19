@@ -6,11 +6,13 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
+	"unsafe"
 
+	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/registry"
 )
 
@@ -44,14 +46,17 @@ func link(dst, bin string) error {
 		return err
 	}
 	cmd := "@\"" + dst + "\" ir %*\r\n"
-	if err := os.WriteFile(filepath.Join(bin, "ir.cmd"), []byte(cmd), 0o755); err != nil {
-		return err
+	file := filepath.Join(bin, "ir.cmd")
+	if b, _ := os.ReadFile(file); string(b) != cmd {
+		if err := os.WriteFile(file, []byte(cmd), 0o755); err != nil {
+			return err
+		}
 	}
-	return addUserPath(bin)
+	return userPath(bin, true)
 }
 
-// addUserPath puts dir on HKCU\Environment's Path once.
-func addUserPath(dir string) error {
+// userPath preserves the type, quoting and order of all other Path entries.
+func userPath(dir string, add bool) error {
 	k, err := registry.OpenKey(registry.CURRENT_USER, "Environment", registry.QUERY_VALUE|registry.SET_VALUE)
 	if err != nil {
 		return err
@@ -61,14 +66,33 @@ func addUserPath(dir string) error {
 	if err != nil && !errors.Is(err, registry.ErrNotExist) {
 		return err
 	}
-	parts := filepath.SplitList(cur)
-	if slices.ContainsFunc(parts, func(p string) bool { return strings.EqualFold(filepath.Clean(p), filepath.Clean(dir)) }) {
+	var parts []string
+	for _, entry := range strings.Split(cur, ";") {
+		if strings.EqualFold(filepath.Clean(strings.Trim(entry, "\"")), filepath.Clean(dir)) {
+			if add {
+				return nil
+			}
+			continue
+		}
+		if cur != "" {
+			parts = append(parts, entry)
+		}
+	}
+	if add {
+		parts = append(parts, dir)
+	}
+	v := strings.Join(parts, ";")
+	if cur == v {
 		return nil
 	}
-	parts = append(parts, dir)
-	v := strings.Join(slices.DeleteFunc(parts, func(p string) bool { return p == "" }), ";")
 	if typ == registry.EXPAND_SZ {
-		return k.SetExpandStringValue("Path", v)
+		err = k.SetExpandStringValue("Path", v)
+	} else {
+		err = k.SetStringValue("Path", v)
 	}
-	return k.SetStringValue("Path", v)
+	if err == nil {
+		// WM_SETTINGCHANGE, with SMTO_ABORTIFHUNG.
+		windows.NewLazySystemDLL("user32.dll").NewProc("SendMessageTimeoutW").Call(0xffff, 0x1a, 0, uintptr(unsafe.Pointer(syscall.StringToUTF16Ptr("Environment"))), 2, 1000, 0)
+	}
+	return err
 }

@@ -32,6 +32,13 @@ import (
 // (ir public --host): Cloudflare asks the person to log in once, the rest is done, and the first
 // invite is printed.
 func installCmd(args []string) int {
+	if runtime.GOOS == "windows" && len(args) == 1 && args[0] == "--place" {
+		if err := install.PlaceApp(false); err != nil {
+			log.Print(err)
+			return 1
+		}
+		return 0
+	}
 	fs := flag.NewFlagSet("install", flag.ExitOnError)
 	var rf runFlags
 	rf.registerOwn(fs) // never a join (iridium computer join)

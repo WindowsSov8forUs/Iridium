@@ -32,6 +32,12 @@
 
 curl 只装程序，`sh -s --` 后面的交给 `ir`。见 `docs/exec.md`。
 
+### Windows（WindowsSov8 #1045、#1059、#1065）
+
+双击发布版程序即可安装到 `%LOCALAPPDATA%\Iridium` 并启动。已有的 Iridium 登录任务改用新路径。以后从开始菜单打开，或在新终端执行 `ir app`。只安装、不启动窗口可用 `iridium.exe install --place`。安装和更新均不创建桌面快捷方式。
+
+在 Windows「设置 › 应用 › 已安装的应用」卸载 Iridium，或执行 `iridium.exe uninstall --app`。默认保留配置、会话和配对。要一并删除这些本机数据，使用 `iridium.exe uninstall --app --purge`。仅移除后台任务仍用 `iridium.exe uninstall`。
+
 ## 应用页面（2026-11-22）
 
 只用框架支持得稳的东西（kumo，2026-11-22）：所有窗口都是普通窗口，用到时才建，不预先藏着建好，不用透明、悬浮；Mac 上不用无边框（隐藏标题栏的普通窗口），Windows、Linux 无边框（kumo，2026-11-22：所有系统都不要标题栏，见「系统的标准操作」）。换过框架的讨论见本文末「窗口框架」。状态到了才画，画出来就是完整的。

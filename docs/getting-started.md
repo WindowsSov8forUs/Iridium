@@ -12,7 +12,9 @@
 curl -fsSL https://github.com/kumoSleeping/Iridium/releases/latest/download/install.sh | sh
 ```
 
-**Windows (PowerShell)**
+**Windows**（WindowsSov8 #1045、#1059、#1065）
+
+双击下载的发布版程序即可安装并打开。下次从开始菜单启动。卸载默认保留数据，彻底删除前请先查看[卸载说明](app.md)。也可使用 PowerShell 安装
 
 ```powershell
 irm https://github.com/kumoSleeping/Iridium/releases/latest/download/install.ps1 | iex

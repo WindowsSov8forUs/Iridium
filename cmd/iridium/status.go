@@ -119,8 +119,31 @@ func printStatus(path, unit string) {
 // uninstallCmd is `iridium uninstall`: the service install made, stopped and taken away.
 func uninstallCmd(args []string) int {
 	fs := flag.NewFlagSet("uninstall", flag.ExitOnError)
+	app := fs.Bool("app", false, "remove the Windows desktop app for this user")
+	purge := fs.Bool("purge", false, "also remove the app's data and settings")
+	quiet := fs.Bool("quiet", false, "suppress uninstall output")
 	unit := fs.String("unit", "iridium", "the service's name")
 	fs.Parse(args)
+	if *app {
+		if *unit != "iridium" || fs.NArg() != 0 {
+			fs.Usage()
+			return 2
+		}
+		if err := install.UninstallApp(*purge); err != nil {
+			if !*quiet {
+				fmt.Fprintln(os.Stderr, err)
+			}
+			return 1
+		}
+		if !*quiet {
+			fmt.Println("Iridium uninstalled")
+		}
+		return 0
+	}
+	if *purge || *quiet {
+		fs.Usage()
+		return 2
+	}
 	if err := install.Uninstall(*unit, func(f string, a ...any) { fmt.Printf(f+"\n", a...) }); err != nil {
 		fmt.Fprintf(os.Stderr, "iridium uninstall: %v\n", err)
 		return 1

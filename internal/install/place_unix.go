@@ -30,3 +30,7 @@ func link(dst, bin string) error {
 	}
 	return os.Rename(tmp, ir)
 }
+
+// PlaceApp and UninstallApp are Windows desktop operations.
+func PlaceApp(launch bool) error    { return os.ErrInvalid }
+func UninstallApp(purge bool) error { return os.ErrInvalid }

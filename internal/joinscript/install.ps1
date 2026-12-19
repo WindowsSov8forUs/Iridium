@@ -92,33 +92,13 @@
         # Windows 10 and later have tar.exe (bsdtar).
         tar.exe -xzf $file -C $tmp ./iridium.exe
         if ($LASTEXITCODE) { throw "could not unpack $archive" }
-        # A running iridium.exe cannot be replaced, only renamed.
-        if (Test-Path $exe) {
-            Get-ChildItem -Path $prefix -Filter 'iridium.exe.old*' -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue
-            Move-Item -Force $exe ("$exe.old." + [DateTime]::UtcNow.Ticks)
-        }
-        Move-Item -Force (Join-Path $tmp 'iridium.exe') $exe
+        & (Join-Path $tmp 'iridium.exe') install --place
+        if ($LASTEXITCODE) { throw "could not install Iridium" }
     } finally {
         Remove-Item -Recurse -Force $tmp -ErrorAction SilentlyContinue
     }
-    # ir: ir.cmd beside it, that folder on the user's Path (and this session's).
-    [IO.File]::WriteAllText((Join-Path $prefix 'ir.cmd'), "@`"$exe`" ir %*`r`n")
-    $path = [Environment]::GetEnvironmentVariable('Path', 'User')
-    if (-not (($path -split ';') -contains $prefix)) {
-        [Environment]::SetEnvironmentVariable('Path', ((@($path -split ';') + $prefix) | Where-Object { $_ }) -join ';', 'User')
-    }
+    # Refresh the current shell as well.
     if (-not (($env:Path -split ';') -contains $prefix)) { $env:Path = "$env:Path;$prefix" }
-    # Iridium in the Start menu.
-    try {
-        $lnk = Join-Path ([Environment]::GetFolderPath('Programs')) 'Iridium.lnk'
-        $s = (New-Object -ComObject WScript.Shell).CreateShortcut($lnk)
-        $s.TargetPath = $exe
-        $s.WorkingDirectory = $prefix
-        # Minimised: iridium.exe is a console program (its CLI), its console let go as the app starts;
-        # shown, it flashed up first.
-        $s.WindowStyle = 7
-        $s.Save()
-    } catch { Write-Host "No Start menu entry: $_" }
     # Not exit: run through iex, that would close the person's window.
     if ($argv.Count) {
         & $exe ir @argv

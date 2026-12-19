@@ -98,7 +98,11 @@ var (
 // terminals). The runtime with none (let go, or started apart) writes its log and its server's to
 // a file (desktop.RuntimeLog): its children are given its stderr, not a console's handle let go.
 func hideConsole() {
-	if len(os.Args) < 2 || (os.Args[1] != "serve" && os.Args[1] != "run") {
+	if len(os.Args) == 1 {
+		if programName == "ir" || programName == "ir-cu" || programName == "gh" {
+			return
+		}
+	} else if os.Args[1] != "serve" && os.Args[1] != "run" && os.Args[1] != "window" {
 		return
 	}
 	var pids [2]uint32
@@ -106,7 +110,7 @@ func hideConsole() {
 	if w, _, _ := procGetConsoleWindow.Call(); n == 1 && w != 0 {
 		_, _, _ = procFreeConsole.Call()
 	}
-	if os.Args[1] == "run" && n <= 1 {
+	if len(os.Args) > 1 && os.Args[1] == "run" && n <= 1 {
 		if f := desktop.RuntimeLog(); f != nil {
 			os.Stdout, os.Stderr = f, f
 			log.SetOutput(f)
