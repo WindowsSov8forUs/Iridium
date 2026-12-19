@@ -48,11 +48,25 @@ func PlaceApp(launch bool) error {
 	if err != nil {
 		return err
 	}
+	lnk, err := startMenuLink()
+	if err != nil {
+		return err
+	}
+	installed := strings.EqualFold(filepath.Clean(self), filepath.Join(prefix, exeName))
+	if launch && installed && appCurrent(prefix, lnk) {
+		return nil
+	}
 	dst, err := Place(self, prefix, prefix)
 	if err != nil {
 		return err
 	}
-	if launch && !strings.EqualFold(filepath.Clean(self), dst) {
+	if err := moveTask("iridium", dst); err != nil {
+		return err
+	}
+	if err := registerApp(dst, lnk); err != nil {
+		return err
+	}
+	if launch && !installed {
 		cmd := exec.Command(dst, os.Args[1:]...)
 		cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: windows.CREATE_NO_WINDOW}
 		if err := cmd.Start(); err != nil {
@@ -60,18 +74,26 @@ func PlaceApp(launch bool) error {
 		}
 		os.Exit(0)
 	}
-	lnk, err := startMenuLink()
-	if err != nil {
-		return err
-	}
-	if err := registerApp(dst, lnk); err != nil {
-		return err
-	}
-	if err := moveTask("iridium", dst); err != nil {
-		return err
-	}
-
 	return nil
+}
+
+// appCurrent avoids repeating shell registration and starting schtasks on normal launches.
+func appCurrent(prefix, lnk string) bool {
+	k, err := registry.OpenKey(registry.CURRENT_USER, uninstallKey, registry.QUERY_VALUE)
+	if err != nil {
+		return false
+	}
+	defer k.Close()
+	v, _, err := k.GetStringValue("DisplayVersion")
+	if err != nil || v != version.Version {
+		return false
+	}
+	for _, file := range []string{lnk, filepath.Join(prefix, "ir.cmd")} {
+		if st, err := os.Stat(file); err != nil || !st.Mode().IsRegular() {
+			return false
+		}
+	}
+	return true
 }
 
 // registerApp refreshes the current user's Start menu and Installed apps entry.
@@ -131,7 +153,7 @@ func appTask(unit string) ([]byte, string, error) {
 	text := fromUTF16(raw)
 	argv := argvOf("windows", text)
 	if len(argv) < 2 || (argv[1] != "run" && argv[1] != "serve") || !bytes.Contains(text, []byte("Iridium (written by iridium install)")) {
-		return nil, "", fmt.Errorf("task %s is not an Iridium installation", unit)
+		return nil, "", nil
 	}
 	return text, argv[0], nil
 }

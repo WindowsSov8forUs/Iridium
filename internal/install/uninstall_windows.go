@@ -21,7 +21,7 @@ func installedImage(prefix, path string) bool {
 		return false
 	}
 	name := strings.ToLower(filepath.Base(path))
-	if name == exeName {
+	if name == exeName || name == exeName+".prev" {
 		return true
 	}
 	suffix, ok := strings.CutPrefix(name, exeName+".old.")
@@ -98,17 +98,14 @@ func uninstallApp(prefix, link, unit string, purge bool) error {
 	if err != nil {
 		return err
 	}
-	if task != "" {
-		if !installedImage(prefix, task) {
-			return fmt.Errorf("task %s points outside the installation", unit)
-		}
+	if task != "" && installedImage(prefix, task) {
 		// Stop only verified process handles, never an arbitrary task by name.
 		if _, err := runTask("/Delete", "/TN", unit, "/F"); err != nil {
 			return err
 		}
-	}
-	if err := os.Remove(unitFile(unit)); err != nil && !os.IsNotExist(err) {
-		return err
+		if err := os.Remove(unitFile(unit)); err != nil && !os.IsNotExist(err) {
+			return err
+		}
 	}
 	if err := stopApp(prefix); err != nil {
 		return err
@@ -138,6 +135,16 @@ func uninstallApp(prefix, link, unit string, purge bool) error {
 	return removeImages(prefix)
 }
 
+// updateFile recognizes only the installer's and updater's top-level side files.
+func updateFile(name string) bool {
+	name = strings.ToLower(name)
+	switch name {
+	case exeName + ".trial", exeName + ".refused", exeName + ".next":
+		return true
+	}
+	return strings.HasPrefix(name, ".iridium-install-") || strings.HasPrefix(name, ".iridium-update-")
+}
+
 // Windows keeps the running image locked. Rename it before scheduling deletion
 // so a reinstall at the original path cannot be removed by the delayed command.
 func removeImages(prefix string) error {
@@ -154,7 +161,7 @@ func removeImages(prefix string) error {
 	}
 	for _, e := range entries {
 		path := filepath.Join(prefix, e.Name())
-		if e.IsDir() || !installedImage(prefix, path) {
+		if e.IsDir() || (!installedImage(prefix, path) && !updateFile(e.Name())) {
 			continue
 		}
 		if !strings.EqualFold(path, self) {
