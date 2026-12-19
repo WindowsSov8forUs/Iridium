@@ -863,6 +863,9 @@ func (h *Hosted) ended(e *hold.Exit, boot bool) {
 	hadTasks := len(h.tasks) > 0
 	h.turn, h.asks, h.tasks, h.goesOn = agent.Idle, nil, nil, ""
 	if !h.restarting {
+		if h.modelWait != "" {
+			h.model = h.meta.Model
+		}
 		h.modelWait = ""
 		h.restartDue = false
 	}

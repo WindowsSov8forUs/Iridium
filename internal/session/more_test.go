@@ -128,6 +128,14 @@ func TestDshModelWait(t *testing.T) {
 	if st.Model != old || st.Pick != next || st.ModelWait != "turn_end" {
 		t.Fatalf("during turn: %q %q %q", st.Model, st.Pick, st.ModelWait)
 	}
+	h.ended(nil, false)
+	st, err = r.m.State(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.Model != next || st.Pick != next || st.ModelWait != "" {
+		t.Fatalf("stopped: model=%q pick=%q wait=%q", st.Model, st.Pick, st.ModelWait)
+	}
 }
 
 // A message sent while a turn runs waits for it, then goes as the next turn; one can be steered

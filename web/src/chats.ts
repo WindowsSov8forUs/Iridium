@@ -504,6 +504,13 @@ export function nodeStateAhead(id: string, again = false): Promise<boolean> {
   nodeAsking.set(id, p);
   return p;
 }
+/** A read started before a confirmed write must not win the refresh. */
+export function refreshNodeState(id: string) {
+  nodeAsking.delete(id);
+  nodeCame.delete(id);
+  return nodeStateAhead(id, true);
+}
+
 /** Shared channels fetch the agent on demand. A quiet turn may send no more
  *  messages, so show the confirmed removal even without a new state event. */
 export async function revokeTurnPermission(id: string) {
@@ -516,8 +523,7 @@ export async function revokeTurnPermission(id: string) {
   const remaining = before.turnHolders?.filter((h) => turnHolders.some((next) => next.who === h.who && next.role === h.role)) ?? [];
   if (getCarried(key) !== before || remaining.length !== turnHolders.length) {
     // A read started before the confirmation cannot tell us who joined.
-    nodeAsking.delete(id);
-    await nodeStateAhead(id, true);
+    await refreshNodeState(id);
     return;
   }
   setCarried(key, { ...before, turnHolders: remaining, turnRevoked });

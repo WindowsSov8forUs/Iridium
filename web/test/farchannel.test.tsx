@@ -25,7 +25,8 @@ import { lendWork, unlendWork, WorkKey } from "../src/chat/channel/workkey";
 import { Assistant } from "../src/chat/said";
 import { fromSatori } from "../src/chat/refs";
 import { t } from "../src/i18n";
-import { getCarried, setCarried } from "../src/store";
+import { getCarried, setCarried, useSession } from "../src/store";
+import { useModelMenu } from "../src/chat/meters";
 import { nodeStateAhead, revokeTurnPermission } from "../src/chats";
 import { appsAt, agentsAt } from "../src/data";
 import { appPrefixAt } from "../src/who";
@@ -238,6 +239,36 @@ describe("the work key of a node's channel", () => {
     await act(async () => new Promise((r) => setTimeout(r, 20)));
     expect(key()).toBeNull();
   });
+});
+
+test("a model change supersedes a pending peer read and stays usable after a failed refresh", async () => {
+  const id = "otae/k1";
+  const old = { ...state(id, "running"), model: "opus", models: [{ value: "opus", name: "Opus" }, { value: "haiku", name: "Haiku" }] };
+  setCarried(`session:${id}`, old);
+  let finishOld!: (s: SessionState) => void;
+  const write = vi.spyOn(api, "model").mockResolvedValue({ ok: true });
+  vi.spyOn(api, "session")
+    .mockReturnValueOnce(new Promise<SessionState>((resolve) => { finishOld = resolve; }))
+    .mockResolvedValueOnce({ ...old, model: "haiku", pick: "haiku" })
+    .mockRejectedValueOnce(new Error("disconnected"))
+    .mockResolvedValueOnce(old);
+  let menu!: ReturnType<typeof useModelMenu>;
+  function Model() {
+    menu = useModelMenu(useSession(id)!);
+    return <span>{menu.label}</span>;
+  }
+  const host = await draw(<Model />);
+  const pending = nodeStateAhead(id, true);
+  await act(async () => menu.pickModel("haiku"));
+  expect(host.textContent).toBe("Haiku");
+  finishOld(old);
+  await act(async () => { await pending; });
+  expect(host.textContent).toBe("Haiku");
+  await act(async () => menu.pickModel("opus"));
+  expect(menu.switching).toBeUndefined();
+  await act(async () => menu.pickModel("opus"));
+  expect(write).toHaveBeenCalledTimes(3);
+  expect(host.textContent).toBe("Opus");
 });
 
 describe("far channel + invite tabs", () => {

@@ -20,7 +20,7 @@ import { errText, toast } from "../toast";
 import { agentName, ago, buzz, cn, Logo, PHONE, PopSurface, Tip, tokens as tok, useLongPress, useMedia, useMinute, MenuPortal, MENU_LABEL, MENU_PICK, MENU_PICK_ROW } from "../ui";
 import { choicesQ, HERE, notePicked, rememberedLevel, type At } from "./choices";
 import { recordAhead, showRecord } from "./recordopen";
-import { nodeStateAhead } from "../chats";
+import { refreshNodeState } from "../chats";
 import { farNode, isFar } from "../node";
 import { EffortSlider, levelName, noteLevelNames } from "./effort";
 import { hasMark, ModeMark, modeName } from "../modes";
@@ -882,22 +882,25 @@ export function featKeys(keys: AttachedKey[], press: (next: AttachedKey, want: R
 // Share the pending selection across the composer and member menus, even
 // when the menu that submitted it closes before the new session state arrives.
 const switchKey = (id: string) => "model-switch:" + id;
+const modelWrites = new Set<string>();
+type PendingModel = { model: string };
 onCarried((key) => {
   if (!key.startsWith("session:")) return;
   const k = switchKey(key.slice(8));
-  const target = getCarried<string>(k);
+  const target = getCarried<PendingModel>(k)?.model;
   if (target === undefined) return;
   const s = getCarried<LiveSession>(key);
   if (!s || (s.pick ?? "") === target || s.model === target) setCarried(k, null);
 });
 
 /** A pending selection never moves the check off the active model. */
-function SwitchMark({ wait }: { wait: string }) {
+function SwitchMark({ wait, compact }: { wait: string; compact?: boolean }) {
+  if (compact && wait === "turn_end") return <Clock size={13} className="shrink-0 text-ink-2" aria-label={t("model.nextTurn")} />;
   return wait === "turn_end" ? (
     <span className="flex shrink-0 items-center gap-1 text-xs text-ink-2">
       <Clock size={14} />{t("model.nextTurn")}
     </span>
-  ) : <LoaderCircle size={14} className="shrink-0 animate-spin" aria-label={t("model.switching")} />;
+  ) : <LoaderCircle size={compact ? 13 : 14} className="shrink-0 animate-spin" aria-label={t("model.switching")} />;
 }
 
 /** at: where its kind's models are asked where it has said none: a node's agent's, its channel there
@@ -905,7 +908,7 @@ function SwitchMark({ wait }: { wait: string }) {
 export function useModelMenu(s: LiveSession, at: At = HERE) {
   const lang = useLang();
   const qc = useQueryClient();
-  const pending = useCarried<string>(switchKey(s.id));
+  const pending = useCarried<PendingModel>(switchKey(s.id));
   // A key pressed shows at once, till the session says it is so (or the press failed).
   const [pressWant, setPressWant] = useState<Record<string, boolean>>({});
   // Its agent has not said its models yet (not started): those a session of its kind there said
@@ -915,8 +918,7 @@ export function useModelMenu(s: LiveSession, at: At = HERE) {
   const current = modelView(s);
   const needsCatalog = !s.models?.length || (!current.cur?.noEffort && !current.levels.length);
   const asked = useQuery({ ...choicesQ(s.agent, where), enabled: needsCatalog }).data;
-  // A node's agent's state is its node's (chats.ts nodeStateAhead): asked again once it is set.
-  const again = () => void (isFar(s.id) && nodeStateAhead(s.id, true));
+  const again = () => isFar(s.id) && refreshNodeState(s.id);
   const info = useAgent(s.agent);
   const own = attachedKeys(s, "effort", lang);
   // Before its agent runs (none attached yet), Claude's UltraCode, off: a press goes to Iridium's
@@ -943,15 +945,23 @@ export function useModelMenu(s: LiveSession, at: At = HERE) {
   // Not known yet: the agent's name alone, till it says its model.
   const label = v.name || agentName(s.agent);
   const wait = pending !== undefined ? "switching" : s.modelWait;
-  const target = pending ?? s.pick ?? "";
-  const switching = wait ? { value: target || v.def?.value || "default", mark: <SwitchMark wait={wait} /> } : undefined;
+  const target = pending?.model ?? s.pick ?? "";
+  const switching = wait ? { value: target || v.def?.value || "default", wait, mark: <SwitchMark wait={wait} compact /> } : undefined;
   const pickModel = async (model: string) => {
     const sent = model === "default" ? "" : model;
     const key = switchKey(s.id);
-    if (getCarried(key) !== undefined || (s.modelWait && target === sent)) return;
-    setCarried(key, sent);
+    if (modelWrites.has(s.id)) return;
+    const request = { model: sent };
+    const clear = () => {
+      if (getCarried(key) === request) setCarried(key, null);
+    };
+    setCarried(key, request);
+    modelWrites.add(s.id);
     try {
-      const result = await api.model(s.id, sent);
+      const result = await api.model(s.id, sent).finally(() => modelWrites.delete(s.id));
+      // Local state normally arrives on the stream. A dropped event must not
+      // leave a stale spinner, or let an old timeout clear a later request.
+      if (!isFar(s.id)) setTimeout(clear, 5000);
       const next = modelView({ ...s, models, efforts: s.efforts?.length ? s.efforts : catalog?.efforts }, sent);
       const remembered = rememberedLevel(next.cur?.resolved || next.value);
       if (result.modelWait === "turn_end") {
@@ -960,9 +970,12 @@ export function useModelMenu(s: LiveSession, at: At = HERE) {
       if (remembered && next.levels.includes(remembered) && !result.modelWait) {
         await api.effort(s.id, remembered).catch((e) => toast(t("err.effort"), { error: true, description: errText(e) }));
       }
-      again();
+      if (isFar(s.id)) {
+        await refreshNodeState(s.id);
+        clear();
+      }
     } catch (e) {
-      if (getCarried(key) === sent) setCarried(key, null);
+      clear();
       toast(t("err.model"), { error: true, description: errText(e) });
     }
   };
@@ -1048,7 +1061,7 @@ export function ModelKey({ s, at, open, onOpenChange }: { s: LiveSession; at?: A
 /** The model menu's inside (ModelKey's, and a new agent's under 邀请, chat/channel/pick.tsx):
  *  keepOpen keeps a draft editable after a pick. Presets sit above the effort track. foot: a key at the
  *  track's right (featKey) even with no levels. */
-export function ModelList({ keepOpen, bounded, switching, presets, models, value, pickModel, levels, level, setEffort, featKey, featTag, foot, name }: { keepOpen?: boolean; bounded?: boolean; switching?: { value: string; mark: ReactNode }; presets?: ReactNode; models: Model[]; value: string; pickModel: (v: string) => void; levels: string[]; level: string; setEffort: (e: string) => Promise<boolean>; featKey?: ReactNode; featTag?: ReactNode; foot?: boolean; name?: string }) {
+export function ModelList({ keepOpen, bounded, switching, presets, models, value, pickModel, levels, level, setEffort, featKey, featTag, foot, name }: { keepOpen?: boolean; bounded?: boolean; switching?: { value: string; wait: string }; presets?: ReactNode; models: Model[]; value: string; pickModel: (v: string) => void; levels: string[]; level: string; setEffort: (e: string) => Promise<boolean>; featKey?: ReactNode; featTag?: ReactNode; foot?: boolean; name?: string }) {
   const grouped = new Set(models.map((m) => m.group).filter(Boolean)).size > 1;
   const phone = useMedia(PHONE);
   const effort = (
@@ -1071,10 +1084,17 @@ export function ModelList({ keepOpen, bounded, switching, presets, models, value
             {grouped && m.group && m.group !== models[i - 1]?.group && (
               <div className={MENU_LABEL}>{m.group}</div>
             )}
-            <Menu.RadioItem value={m.value} closeOnClick={!keepOpen} style={{ "--i": i } as CSSProperties} className={MENU_PICK_ROW}>
+            <Menu.RadioItem
+              value={m.value}
+              closeOnClick={!keepOpen}
+              // Selecting the already checked model cancels a queued switch.
+              onClick={m.value === value && switching?.wait === "turn_end" && switching.value !== value ? () => pickModel(m.value) : undefined}
+              style={{ "--i": i } as CSSProperties}
+              className={MENU_PICK_ROW}
+            >
               {/* The name alone: no model's blurb under it (the user, 2026-11-06). */}
               <span className="min-w-0 flex-1 truncate py-1">{m.name}</span>
-              {switching?.value === m.value && switching.mark}
+              {switching?.value === m.value && <SwitchMark wait={switching.wait} />}
               <Menu.RadioItemIndicator className="text-ink">
                 <Check size={14} />
               </Menu.RadioItemIndicator>

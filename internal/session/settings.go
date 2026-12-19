@@ -191,6 +191,9 @@ func (h *Hosted) restart() {
 		h.mu.Lock()
 		if h.restarting {
 			h.restarting = false
+			if !h.live && h.modelWait != "" {
+				h.model = h.meta.Model
+			}
 			h.modelWait = ""
 		}
 		h.mu.Unlock()
