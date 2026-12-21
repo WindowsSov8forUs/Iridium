@@ -741,3 +741,29 @@ test("a Link agent keeps its face, node and lamp from the channel row through me
   const member = await draw(<MemberPic {...row} size={16} />);
   for (const host of [face, member]) expect(host.querySelector("img")?.getAttribute("src")).toBe(held.avatar);
 });
+
+test("the members menu shows a remote agent's node name at row end and omits it for local agents", async () => {
+  client.setQueryData(["members", "c1"], {
+    channel: "c1",
+    joined: true,
+    members: [
+      { member: "home/agent:s1", session: "s1", nick: "Sora", agent: "claude", on: [] },
+      { member: "home/agent:h1", session: "h1", nick: "Kaede", node: "otae", agent: "claude", on: [] },
+    ],
+  });
+  client.setQueryData(["scripts", "c1"], []);
+  client.setQueryData(["viewers", "c1"], []);
+  const top = await draw(<TopRight id="c1" />);
+  const key = top.querySelector<HTMLButtonElement>(`button[aria-label="${t("channel.ready")}"]`)!;
+  expect(key).toBeTruthy();
+  await act(async () => key.click());
+  await act(async () => {});
+  const items = [...document.body.querySelectorAll<HTMLElement>('[role="menuitem"]')];
+  const localRow = items.find((el) => el.textContent?.includes("Sora"));
+  const remoteRow = items.find((el) => el.textContent?.includes("Kaede"));
+  expect(localRow).toBeTruthy();
+  expect(remoteRow).toBeTruthy();
+  expect(remoteRow!.textContent).toContain("otae");
+  expect(localRow!.textContent).not.toContain("home");
+  expect(localRow!.textContent).not.toContain("otae");
+});
