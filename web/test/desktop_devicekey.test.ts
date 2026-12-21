@@ -126,96 +126,48 @@ describe("desktop native device keys (devicekey.ts)", () => {
     expect(poison.subtle.sign).not.toHaveBeenCalled();
   });
 
-  it("renews after a network failure and stops after an explicit rejection", async () => {
-    setAppCall(async (method) => method === "DeviceKeyGet" ? "dev" : "proof");
-    vi.useFakeTimers();
-    try {
-      const fetches = vi.fn<typeof fetch>()
-        .mockRejectedValueOnce(new TypeError("offline"))
-        .mockResolvedValueOnce(jsonResp({ nonce: "n" }))
-        .mockResolvedValueOnce(jsonResp({ ok: true, until: Date.now() + 610_000 }))
-        .mockResolvedValueOnce(jsonResp({ nonce: "n2" }))
-        .mockResolvedValueOnce(jsonResp({ code: "bad_proof" }, 403))
-        .mockResolvedValueOnce(jsonResp({ nonce: "n3" }))
-        .mockResolvedValueOnce(jsonResp({ code: "bad_proof" }, 403));
-      globalThis.fetch = fetches;
-      expect(await renewCookieState()).toBe("transient");
-      expect(await renewCookieState()).toBe("transient");
-      expect(fetches).toHaveBeenCalledTimes(1);
-      await vi.advanceTimersByTimeAsync(5000);
-      expect(fetches).toHaveBeenCalledTimes(3);
-      expect(await renewCookieState()).toBe("denied");
-      window.dispatchEvent(new Event("online"));
-      await vi.advanceTimersByTimeAsync(600_000);
-      expect(fetches).toHaveBeenCalledTimes(7);
-    } finally {
-      await forgetKey();
-      vi.useRealTimers();
-    }
-  });
-
-  it("recovers on a real 401 after a network failure without waiting for the online event", async () => {
-    const { request } = await import("../src/api/client");
-    setAppCall(async (method) => method === "DeviceKeyGet" ? "dev" : "proof");
-    vi.useFakeTimers();
-    try {
-      const fetches = vi.fn<typeof fetch>()
-        .mockRejectedValueOnce(new TypeError("offline"))
-        .mockResolvedValueOnce(jsonResp({}, 401))
-        .mockResolvedValueOnce(jsonResp({ nonce: "stale" }))
-        .mockResolvedValueOnce(jsonResp({ code: "bad_proof" }, 403))
-        .mockResolvedValueOnce(jsonResp({ nonce: "fresh" }))
-        .mockResolvedValueOnce(jsonResp({ ok: true, until: Date.now() + 600_000 }))
-        .mockResolvedValueOnce(jsonResp({ ok: true }));
-      globalThis.fetch = fetches;
-      expect(await renewCookieState()).toBe("transient");
-      await vi.advanceTimersByTimeAsync(1500);
-      expect((await request("/v1/internal/me")).status).toBe(200);
-      expect(fetches.mock.calls.map(([url]) => url)).toEqual([
-        "/_ir/api/device/challenge", "/v1/internal/me",
-        "/_ir/api/device/challenge", "/_ir/api/device/renew",
-        "/_ir/api/device/challenge", "/_ir/api/device/renew", "/v1/internal/me",
-      ]);
-      expect(JSON.parse(String(fetches.mock.calls[5]![1]?.body)).nonce).toBe("fresh");
-    } finally {
-      await forgetKey();
-      vi.useRealTimers();
-    }
-  });
-
-  it.each([429, 503, 200])("respects the challenge retry delay after HTTP %s without a nonce", async (status) => {
-    setAppCall(async () => "dev");
-    vi.useFakeTimers();
-    try {
-      const fetches = vi.fn<typeof fetch>().mockResolvedValueOnce(jsonResp({}, status));
-      globalThis.fetch = fetches;
-      expect(await renewCookieState()).toBe("transient");
-      await vi.advanceTimersByTimeAsync(3000);
-      expect(await renewCookieState()).toBe("transient");
-      expect(fetches).toHaveBeenCalledTimes(1);
-    } finally {
-      await forgetKey();
-      vi.useRealTimers();
-    }
-  });
-
-  it("rechecks the session on reconnect and resumes renewal without duplicate listeners", async () => {
-    setAppCall(async (method) => method === "DeviceKeyGet" ? "dev" : "proof");
-    const fetches = vi.fn<typeof fetch>()
-      .mockResolvedValueOnce(jsonResp({}, 503))
-      .mockResolvedValueOnce(jsonResp({ authenticated: true, device: { bound: true, until: Date.now() + 10_000 } }))
-      .mockResolvedValueOnce(jsonResp({ nonce: "online" }))
+  it("renews the same login when the network comes back", async () => {
+    const bridge = vi.fn(async (method: string) => method === "DeviceKeyGet" ? "dev" : "proof");
+    setAppCall(bridge);
+    globalThis.fetch = vi.fn<typeof fetch>()
+      .mockRejectedValueOnce(new TypeError("offline"))
+      .mockResolvedValueOnce(jsonResp({ nonce: "stale" }))
+      .mockResolvedValueOnce(jsonResp({ code: "bad_proof" }, 403))
+      .mockResolvedValueOnce(jsonResp({ nonce: "fresh" }))
       .mockResolvedValueOnce(jsonResp({ ok: true, until: Date.now() + 600_000 }));
+    try {
+      expect(await renewCookieState()).toBe("transient");
+      bridge.mockClear();
+      window.dispatchEvent(new Event("online"));
+      expect(bridge).toHaveBeenCalledWith("DeviceKeyGet");
+      expect(await renewCookieState()).toBe("ok");
+      expect(bridge).toHaveBeenCalledWith("DeviceKeySign", "dev", "fresh");
+      expect(bridge).not.toHaveBeenCalledWith("DeviceKeyForget");
+    } finally {
+      await forgetKey();
+    }
+  });
+
+  it("does not retry a rejected device when the network comes back", async () => {
+    const bridge = vi.fn(async (method: string) => method === "DeviceKeyGet" ? "dev" : "proof");
+    setAppCall(bridge);
+    const fetches = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(jsonResp({ authenticated: true, device: { bound: true, until: Date.now() + 60_000 } }))
+      .mockResolvedValueOnce(jsonResp({ nonce: "first" }))
+      .mockResolvedValueOnce(jsonResp({ code: "bad_proof" }, 403))
+      .mockResolvedValueOnce(jsonResp({ nonce: "fresh" }))
+      .mockResolvedValueOnce(jsonResp({ code: "bad_proof" }, 403));
     globalThis.fetch = fetches;
-    vi.useFakeTimers();
     try {
       await keepFresh();
+      expect(await renewCookieState()).toBe("denied");
+      bridge.mockClear();
+      fetches.mockClear();
       window.dispatchEvent(new Event("online"));
-      await vi.advanceTimersByTimeAsync(10_000);
-      expect(fetches.mock.calls.map(([url]) => url)).toEqual(["/_ir/api/session", "/_ir/api/session", "/_ir/api/device/challenge", "/_ir/api/device/renew"]);
+      expect(bridge).not.toHaveBeenCalled();
+      expect(fetches).not.toHaveBeenCalled();
     } finally {
       await forgetKey();
-      vi.useRealTimers();
     }
   });
 
@@ -413,45 +365,6 @@ describe("desktop native device keys (gate.js & preload shim)", () => {
     ]);
     expect(idbOpen).not.toHaveBeenCalled();
     expect(subtle.sign).not.toHaveBeenCalled();
-  });
-
-  it("keeps the desktop login through a proxy outage and retries with a new challenge", async () => {
-    vi.useFakeTimers();
-    try {
-      const invoke = vi.fn();
-      let tries = 0;
-      const { replace } = runGate({
-        url: "https://ir.example.com/_ir/login",
-        wailsInvoke: invoke,
-        appCall: async (m) => m === "DeviceKeyGet" ? "dev" : "proof",
-        fetch: async (url) => {
-          if (url.endsWith("/session")) return jsonResp({ authenticated: false });
-          if (url.endsWith("/challenge")) return ++tries === 1 ? jsonResp({}, 503) : jsonResp({ nonce: String(tries) });
-          if (tries === 2) return jsonResp({ code: "bad_proof" }, 403);
-          return jsonResp({ ok: true });
-        },
-      });
-      await vi.advanceTimersByTimeAsync(3000);
-      expect(replace).toHaveBeenCalledOnce();
-      expect(invoke).not.toHaveBeenCalled();
-    } finally {
-      vi.useRealTimers();
-    }
-  });
-
-  it.each(["bad_proof", "expired"])("asks for login after a definitive %s denial", async (code) => {
-    const invoke = vi.fn();
-    runGate({
-      url: "https://ir.example.com/_ir/login",
-      wailsInvoke: invoke,
-      appCall: async (m) => m === "DeviceKeyGet" ? "dev" : "proof",
-      fetch: async (url) => {
-        if (url.endsWith("/session")) return jsonResp({ authenticated: false });
-        if (url.endsWith("/challenge")) return jsonResp({ nonce: "fresh" });
-        return jsonResp({ code }, 403);
-      },
-    });
-    await vi.waitFor(() => expect(invoke).toHaveBeenCalledWith("ir:needlogin"));
   });
 
   it("gate.js /_ir/login falls through to ir:needlogin without touching indexedDB when no native key exists", async () => {

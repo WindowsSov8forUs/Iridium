@@ -132,7 +132,7 @@ function retry(action: () => Promise<unknown>, offline = false) {
   listen();
   clearTimeout(timer);
   retrying = action;
-  const delay = 5000 * 2 ** Math.min(fails++, 3);
+  const delay = [3000, 6000, 12000, 30000][Math.min(fails++, 3)];
   // A 401 after a transport error can be the first sign that the proxy
   // recovered. A busy server still needs the full interval between attempts.
   cooldownUntil = Date.now() + (offline ? 1000 : delay);
