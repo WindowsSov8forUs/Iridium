@@ -199,22 +199,34 @@ type statusError int
 func (e statusError) Error() string { return http.StatusText(int(e)) }
 
 func post(ctx context.Context, url string, body, into any) error {
+	_, err := postJSON(ctx, httpc, "", url, body, into)
+	return err
+}
+
+// postJSON also returns the response headers for native device renewal.
+func postJSON(ctx context.Context, client *http.Client, origin, url string, body, into any) (http.Header, error) {
 	b, _ := json.Marshal(body)
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(b))
 	if err != nil {
-		return err
+		return nil, err
 	}
 	req.Header.Set("Content-Type", "application/json")
-	res, err := httpc.Do(req)
+	if origin != "" {
+		req.Header.Set("Origin", origin)
+	}
+	res, err := client.Do(req)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer res.Body.Close()
-	data, _ := io.ReadAll(io.LimitReader(res.Body, 64<<10))
 	if res.StatusCode != http.StatusOK {
-		return statusError(res.StatusCode)
+		return nil, statusError(res.StatusCode)
 	}
-	return json.Unmarshal(data, into)
+	data, err := io.ReadAll(io.LimitReader(res.Body, 64<<10))
+	if err != nil {
+		return nil, err
+	}
+	return res.Header, json.Unmarshal(data, into)
 }
 
 // isIridium: does address answer as an Iridium (its /_ir/health)? Not one, not added.

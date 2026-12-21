@@ -140,7 +140,13 @@ func gui(o Options) int {
 		u.quitting = false
 		u.mu.Unlock()
 	})
+	offNetwork := mygo.Network.OnChanged(func(status mygo.NetworkStatus) {
+		if status.Online {
+			go u.wakePanes("")
+		}
+	})
 	mygo.App.OnQuit(func() {
+		offNetwork()
 		u.mu.Lock()
 		u.quitting = true
 		u.mu.Unlock()
@@ -525,7 +531,15 @@ func (u *ui) message(p *mygo.Page, msg, origin string, logf func(string, ...any)
 		return
 	}
 	if verb == "jserror" {
-		// What went wrong in a page the window shows (pageJS), for the log: nothing is done on it.
+		// Only the empty-root signal from this server starts a recovery.
+		if server != "" && strings.HasPrefix(arg, "empty page: ") {
+			// A queued report may belong to the document before a login redirect.
+			current := p.URL()
+			if pn := u.paneOf(p); pn != nil && originOf(current) == originOf(server) && pathOf(current) == pathOf(strings.TrimPrefix(arg, "empty page: ")) {
+				u.paneFailed(pn, server, true)
+			}
+			return
+		}
 		if len(arg) > 2000 {
 			arg = arg[:2000]
 		}

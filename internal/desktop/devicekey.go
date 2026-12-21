@@ -305,7 +305,13 @@ func (b *bridge) DeviceKeySave(ctx context.Context, device string) error {
 	if err != nil {
 		return err
 	}
-	return b.keyStore().Save(o, device)
+	if err := b.keyStore().Save(o, device); err != nil {
+		return err
+	}
+	if b.u != nil {
+		b.u.sideRestart(o)
+	}
+	return nil
 }
 
 // DeviceKeyGet returns the active device ID stored for the calling page's origin ("" if none).
@@ -333,5 +339,11 @@ func (b *bridge) DeviceKeyForget(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	return b.keyStore().Forget(o)
+	if err := b.keyStore().Forget(o); err != nil {
+		return err
+	}
+	if b.u != nil {
+		b.u.sideRestart(o)
+	}
+	return nil
 }

@@ -19,6 +19,7 @@ import (
 	"github.com/kumoSleeping/iridium/internal/gate"
 	"github.com/kumoSleeping/iridium/internal/handoff"
 	"github.com/kumoSleeping/iridium/internal/satori"
+	"github.com/kumoSleeping/iridium/internal/webapp"
 )
 
 // Background detection of 收件箱 and 收藏 across the Iridiums: the app reads each Iridium's own
@@ -34,7 +35,9 @@ type sideState struct {
 	faces map[string]string // by the face's whole URL: a data: URL ("" none or not had)
 	asked map[string]bool   // faces being fetched
 	// failed: when a face's fetch last failed: asked again after faceRetry, not at every side.
-	failed map[string]time.Time
+	failed  map[string]time.Time
+	cookies map[string]*http.Cookie // native renewals, scoped to one server
+	denied  map[string]bool         // wait for a fresh login before using a rejected key
 }
 
 type sideAt struct {
@@ -48,6 +51,8 @@ func (s *sideState) init() {
 	if s.runs == nil {
 		s.runs, s.sides, s.faces, s.asked = map[string]context.CancelFunc{}, map[string]sideAt{}, map[string]string{}, map[string]bool{}
 		s.failed = map[string]time.Time{}
+		s.cookies = make(map[string]*http.Cookie)
+		s.denied = make(map[string]bool)
 	}
 }
 
@@ -78,6 +83,8 @@ func (u *ui) sideSync() {
 			stop()
 			delete(u.side.runs, addr)
 			delete(u.side.sides, addr)
+			delete(u.side.cookies, addr)
+			delete(u.side.denied, addr)
 			removed = append(removed, addr)
 		}
 	}
@@ -104,6 +111,8 @@ func (u *ui) sideSync() {
 func (u *ui) sideRestart(address string) {
 	u.side.Lock()
 	u.side.init()
+	delete(u.side.cookies, address)
+	delete(u.side.denied, address)
 	if stop := u.side.runs[address]; stop != nil {
 		stop()
 		delete(u.side.runs, address)
@@ -139,7 +148,9 @@ func (u *ui) sideRun(ctx context.Context, address string) {
 		if changed {
 			u.railRefresh()
 		}
-		if err == handoff.ErrStarting || time.Since(began) > time.Minute {
+		if websocket.CloseStatus(err) == 4004 && u.renewSideCookie(ctx, address) {
+			wait = time.Second
+		} else if err == handoff.ErrStarting || time.Since(began) > time.Minute {
 			wait = time.Second
 		}
 		appLog()("side %s: %v (again in %v)", address, err, wait)
@@ -165,11 +176,92 @@ func defaultPageCookies(address string) string {
 	return strings.Join(parts, "; ")
 }
 
+// cookies overlays only the session cookie. The WebView manages its own
+// host-only cookie and may have no live page while the app is in the tray.
 func (u *ui) cookies(address string) string {
-	if u.pageCookies != nil {
-		return u.pageCookies(address)
+	read := u.pageCookies
+	if read == nil {
+		read = defaultPageCookies
 	}
-	return defaultPageCookies(address)
+	raw := read(address)
+	u.side.Lock()
+	ck := u.side.cookies[address]
+	u.side.Unlock()
+	if ck == nil || time.Now().After(ck.Expires) {
+		return raw
+	}
+	parts := []string{ck.Name + "=" + ck.Value}
+	for _, part := range strings.Split(raw, ";") {
+		part = strings.TrimSpace(part)
+		name, _, _ := strings.Cut(part, "=")
+		if part != "" && name != ck.Name {
+			parts = append(parts, part)
+		}
+	}
+	return strings.Join(parts, "; ")
+}
+
+// renewSideCookie proves the device to its own origin without following
+// redirects. A refused key must not exhaust the server's login attempts.
+func (u *ui) renewSideCookie(ctx context.Context, address string) bool {
+	u.side.Lock()
+	u.side.init()
+	if ctx.Err() != nil || u.side.denied[address] {
+		u.side.Unlock()
+		return false
+	}
+	delete(u.side.cookies, address)
+	u.side.Unlock()
+	origin := originOf(address)
+	id, err := defaultDeviceKeys.Get(origin)
+	if err != nil || id == "" {
+		return false
+	}
+	var header http.Header
+	var result struct {
+		OK    bool
+		Until int64
+	}
+	// The server keeps challenges in memory. After a restart, sign a
+	// fresh one once before treating a rejected proof as a lost login.
+	for range 2 {
+		var challenge struct{ Nonce string }
+		_, err = postJSON(ctx, trayClient, origin, origin+"/_ir/api/device/challenge", map[string]string{"device": id}, &challenge)
+		if err != nil {
+			break
+		}
+		sig, e := defaultDeviceKeys.Sign(origin, id, challenge.Nonce)
+		if e != nil {
+			return false
+		}
+		header, err = postJSON(ctx, trayClient, origin, origin+"/_ir/api/device/renew", map[string]string{"device": id, "nonce": challenge.Nonce, "signature": sig}, &result)
+		if err != statusError(http.StatusForbidden) {
+			break
+		}
+	}
+	u.side.Lock()
+	defer u.side.Unlock()
+	if ctx.Err() != nil {
+		return false
+	}
+	if err == statusError(http.StatusBadRequest) || err == statusError(http.StatusUnauthorized) || err == statusError(http.StatusForbidden) {
+		u.side.denied[address] = true
+	}
+	if err != nil || !result.OK {
+		return false
+	}
+	name := webapp.HTTPCookieName
+	if strings.HasPrefix(origin, "https://") {
+		name = webapp.CookieName
+	}
+	for _, ck := range (&http.Response{Header: header}).Cookies() {
+		if ck.Name == name && ck.Value != "" && ck.MaxAge >= 0 {
+			ck.Expires = time.UnixMilli(result.Until)
+			u.side.cookies[address] = ck
+			return true
+		}
+	}
+	return false
 }
 
 func wsOf(u string) string {
@@ -195,6 +287,8 @@ func (u *ui) sideStream(ctx context.Context, address string) error {
 		return err
 	}
 	defer ws.CloseNow()
+	ctx, stop := context.WithCancel(ctx)
+	defer stop()
 	ws.SetReadLimit(8 << 20)
 	send := func(op int, body any) error {
 		b, _ := json.Marshal(map[string]any{"op": op, "body": body})
@@ -248,8 +342,16 @@ func (u *ui) sideStream(ctx context.Context, address string) error {
 		appLog()("side %s: %d favs, %d needs, %d done, %d running", address, len(st.Value.Favs), len(st.Value.Needs), len(st.Value.Done), len(st.Value.Running))
 		u.side.Lock()
 		u.side.init()
+		if ctx.Err() != nil {
+			u.side.Unlock()
+			return ctx.Err()
+		}
+		connected := !u.side.sides[address].Up
 		u.side.sides[address] = sideAt{Side: st.Value, Up: true}
 		u.side.Unlock()
+		if connected {
+			go u.wakePanes(address)
+		}
 		u.sideFaces(address, st.Value)
 		u.sideAlerts(address, st.Value)
 		u.hubRefresh()

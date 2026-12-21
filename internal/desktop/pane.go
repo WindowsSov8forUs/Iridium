@@ -3,6 +3,7 @@ package desktop
 import (
 	"net/url"
 	"sync/atomic"
+	"time"
 
 	"github.com/egoist/mygo"
 	mui "github.com/egoist/mygo/ui"
@@ -26,8 +27,11 @@ type pane struct {
 	loading atomic.Bool
 	// stuck: loading still after loadPatience: the cover offers 重试 (retry). loads counts its
 	// loads, each one's patience its own.
-	stuck atomic.Bool
-	loads atomic.Int64
+	stuck         atomic.Bool
+	loads         atomic.Int64
+	failed, empty atomic.Bool
+	recoverFails  int // protected by u.mu, as is recoverTimer
+	recoverTimer  *time.Timer
 }
 
 func (p *pane) page() *mygo.Page { return p.view.Load().Page() }

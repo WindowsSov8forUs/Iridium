@@ -207,6 +207,7 @@ func (u *ui) newMain(f Frame) *mainWin {
 		u.wins = slices.DeleteFunc(u.wins, func(x *mygo.Window) bool { return x == w })
 		for _, x := range u.panes {
 			if x.win == w {
+				x.stopRecovery()
 				delete(u.shows, x.name)
 				delete(u.names, x.page())
 			}
@@ -343,6 +344,9 @@ func (u *ui) bringIn(m *mainWin, address string, p *pane, before func(*mygo.Page
 
 // settledIn: pg has drawn what it was to (web/src/irapp.ts settle).
 func (u *ui) settledIn(pg *mygo.Page) {
+	if p := u.paneOf(pg); p != nil {
+		u.painted(p)
+	}
 	u.mu.Lock()
 	defer u.mu.Unlock()
 	for _, m := range u.mains {
@@ -398,9 +402,20 @@ func (u *ui) showServerIn(m *mainWin, address, link string, before func(*mygo.Pa
 			m.lastURL = map[string]string{}
 		}
 		m.lastURL[address] = cleanPaneURL(link, address+"/")
+		p.stopRecovery()
+		p.failed.Store(false)
+		p.empty.Store(false)
 		u.mu.Unlock()
-		_ = p.page().LoadURL(themed(link))
+		if err := p.page().LoadURL(themed(link)); err != nil {
+			u.paneFailed(p, address, false)
+		}
 	} else {
+		n := p.loads.Load()
+		if p.dead(address, p.page().URL()) {
+			u.recoverPane(p, address, n, p.page().LoadURL)
+			u.showPane(m, address, p)
+			return
+		}
 		u.mu.Lock()
 		in := m.shown != address && !p.loading.Load()
 		u.mu.Unlock()
@@ -738,7 +753,6 @@ func (u *ui) newPane(p *pane, w *mygo.Window, address, link string) error {
 	u.named(v.Page(), name)
 	// A page that says nothing of being drawn (an Iridium of before): uncovered a while after its
 	// document is ready. None at all after loadPatience: the cover offers 重试 (Neon-ir #629).
-	v.Page().OnDOMReady(func() { time.AfterFunc(1200*time.Millisecond, func() { u.painted(p) }) })
 	u.bePatient(p)
 	u.mu.Lock()
 	if u.shows == nil {
@@ -747,6 +761,29 @@ func (u *ui) newPane(p *pane, w *mygo.Window, address, link string) error {
 	u.shows[name] = address
 	u.panes = append(u.panes, p)
 	u.mu.Unlock()
+	pg := v.Page()
+	pg.OnDidFailLoad(func(*mygo.LoadError) { u.paneFailed(p, address, false) })
+	pg.OnDidNavigate(func(raw string) {
+		if originOf(raw) != originOf(address) {
+			return
+		}
+		u.mu.Lock()
+		p.stopRecovery()
+		p.failed.Store(false)
+		p.empty.Store(false)
+		if p.loading.Load() {
+			u.bePatient(p)
+		}
+		u.mu.Unlock()
+	})
+	pg.OnDOMReady(func() {
+		n := p.loads.Load()
+		time.AfterFunc(1200*time.Millisecond, func() {
+			if p.loads.Load() == n && originOf(pg.URL()) == originOf(address) {
+				u.paintLoad(p, n, false)
+			}
+		})
+	})
 	return nil
 }
 
@@ -754,6 +791,7 @@ func (u *ui) newPane(p *pane, w *mygo.Window, address, link string) error {
 func (u *ui) dropPane(p *pane) {
 	v := p.view.Load()
 	u.mu.Lock()
+	p.stopRecovery()
 	u.panes = slices.DeleteFunc(u.panes, func(x *pane) bool { return x == p })
 	delete(u.shows, p.name)
 	if v != nil {
@@ -923,6 +961,14 @@ func (u *ui) retryLoad(p *pane) {
 	if p.view.Load() == nil {
 		return
 	}
+	u.mu.Lock()
+	address := u.shows[p.name]
+	n := p.loads.Load()
+	u.mu.Unlock()
+	if address != "" && p.dead(address, p.page().URL()) {
+		go u.recoverPane(p, address, n, p.page().LoadURL)
+		return
+	}
 	p.loading.Store(true)
 	p.stuck.Store(false)
 	u.bePatient(p)
@@ -931,11 +977,23 @@ func (u *ui) retryLoad(p *pane) {
 }
 
 // painted: p's page has drawn (it said so, ir:painted, or its time is up): the cover over it fades.
-func (u *ui) painted(p *pane) {
-	// ir:painted already waits two animation frames. Start fading the cover
-	// immediately; pages without the bridge still have the DOM-ready fallback.
-	if p.loading.Swap(false) {
-		p.stuck.Store(false)
+func (u *ui) painted(p *pane) { u.paintLoad(p, p.loads.Load(), true) }
+
+// Only the matching DOM-ready fallback may stand in for the page's own signal.
+func (u *ui) paintLoad(p *pane, n int64, confirmed bool) {
+	u.mu.Lock()
+	if p.loads.Load() != n || !confirmed && (p.failed.Load() || p.empty.Load()) {
+		u.mu.Unlock()
+		return
+	}
+	p.stopRecovery()
+	p.recoverFails = 0
+	p.failed.Store(false)
+	p.empty.Store(false)
+	p.stuck.Store(false)
+	changed := p.loading.Swap(false)
+	u.mu.Unlock()
+	if changed {
 		u.railRefresh()
 	}
 }
