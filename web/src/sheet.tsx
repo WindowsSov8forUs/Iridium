@@ -389,8 +389,12 @@ function attachPanelResize(opts: PanelResizeOpts): { active: () => boolean; dest
 /** Attaches 1:1 GPU-composited vertical drag-resizing along the top handle/bar of any PHONE
  *  FileWindow (.win). During the drag, height is expanded once to the max roof and only GPU
  *  `translate3d` updates per animation frame (zero layout reflow, zero :root style recalc, zero
- *  React re-renders); final height is committed once on release to sync every panel. */
-export function usePhonePanelDrag(popupRef: RefObject<HTMLDivElement | null>, enabled: boolean) {
+ *  React re-renders); final height is committed once on release to sync every panel. When onClose
+ *  is given, dragging DISMISS px past the floor (not while maximized) dismisses the window down
+ *  via --unfold-from without overwriting the saved height. */
+export function usePhonePanelDrag(popupRef: RefObject<HTMLDivElement | null>, enabled: boolean, onClose?: () => void) {
+  const closeRef = useRef(onClose);
+  closeRef.current = onClose;
   useEffect(() => {
     if (!enabled) return;
     const resize = attachPanelResize({
@@ -408,6 +412,23 @@ export function usePhonePanelDrag(popupRef: RefObject<HTMLDivElement | null>, en
       onCommit: (g, wasMaxed) => {
         if (wasMaxed) setPhonePanelMaximized(false);
         commitPhonePanelHeight(g);
+      },
+      canDismiss: () => !!closeRef.current,
+      onDismiss: (_x, node, topOffset) => {
+        if (node) {
+          const drop = topOffset >= node.offsetHeight ? `translateY(${topOffset + 20}px)` : "translateY(calc(100% + 20px))";
+          node.style.setProperty("--unfold-from", drop);
+          node.style.transform = "";
+        }
+        closeRef.current?.();
+        if (node) {
+          // Defer until after React commits data-closed (e.g. batched inside act or transitions).
+          queueMicrotask(() => {
+            if (!node.hasAttribute("data-closed") && !node.hasAttribute("data-ending-style")) {
+              node.style.removeProperty("--unfold-from");
+            }
+          });
+        }
       },
       resetOnDestroy: true,
     });

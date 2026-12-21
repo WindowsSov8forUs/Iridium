@@ -154,7 +154,6 @@ export function FileWindow({ size = "m", keepMounted, above, className, children
   const closeBtn = useRef<HTMLButtonElement | null>(null);
   const popupEl = useRef<HTMLDivElement | null>(null);
   const moRef = useRef<MutationObserver | null>(null);
-  usePhonePanelDrag(popupEl, canMax);
 
   const entryRef = useRef<ActiveWindow | null>(null);
   if (!entryRef.current) {
@@ -173,6 +172,7 @@ export function FileWindow({ size = "m", keepMounted, above, className, children
       },
     };
   }
+  usePhonePanelDrag(popupEl, canMax, () => entryRef.current?.close());
 
   const setHost = useCallback((el: HTMLDivElement | null) => {
     const cur = entryRef.current!;
@@ -193,6 +193,8 @@ export function FileWindow({ size = "m", keepMounted, above, className, children
     if (el) {
       const sync = () => {
         const hidden = el.hidden;
+        const shut = el.hasAttribute("data-closed") || el.hasAttribute("data-ending-style");
+        if (hidden || !shut) el.style.removeProperty("--unfold-from");
         if (hidden) {
           cur.closing = false;
           if (windows.includes(cur)) {
@@ -201,7 +203,6 @@ export function FileWindow({ size = "m", keepMounted, above, className, children
           }
           return;
         }
-        const shut = el.hasAttribute("data-closed") || el.hasAttribute("data-ending-style");
         const had = windows.includes(cur);
         if (!had) {
           cur.closing = shut;
