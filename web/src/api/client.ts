@@ -223,8 +223,10 @@ export async function request(url: string, init: RequestInit = {}): Promise<Resp
   const r = await fetch(url, { ...init, headers });
   if (r.status !== 401 || typeof window === "undefined" || url.startsWith("/_ir/")) return r;
   // The cookie lasts minutes: one more by this device's key (devicekey.ts), and again.
-  const { renewCookie } = await import("../devicekey");
-  if (await renewCookie()) {
+  const { renewCookieState } = await import("../devicekey");
+  const state = await renewCookieState();
+  if (state === "transient") return r;
+  if (state === "ok") {
     const again = await fetch(url, { ...init, headers });
     if (again.status !== 401) return again;
   }

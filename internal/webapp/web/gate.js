@@ -231,6 +231,7 @@ async function keyNamed(k, id) {
 async function proof(rec, code) {
   const c = await api('/_ir/api/device/challenge', { device: rec.id });
   if (c.status !== 200) return c;
+  if (!c.data?.nonce) throw new Error('missing challenge');
   const call = appCall();
   let signature;
   if (call && rec.native) {
@@ -497,22 +498,25 @@ async function initJoin() {
 
 // --- logging in ---
 
-/** This device's login renewed by its key, if it has one: true when in again. Its login expired
- *  but the authenticator may renew it here: the 续期 view. */
+/** A temporary failure leaves the login and native device key in place. */
 async function renewByKey(then) {
   const rec = await keyGet();
-  if (!rec || !rec.id || (!rec.key && !rec.native)) return false;
+  if (!rec || !rec.id || (!rec.key && !rec.native)) return 'denied';
   let r;
-  try { r = await proof(rec); } catch { return false; }
-  if (r.status === 200) {
+  try {
+    r = await proof(rec);
+    if (r.status === 403 && r.data?.code === 'bad_proof') r = await proof(rec);
+  } catch { return 'transient'; }
+  if (r.status === 200 && r.data?.ok) {
     await then();
-    return true;
+    return 'ok';
   }
-  if (r.data.code === 'expired' && (r.data.renew || r.data.locked)) {
+  if (![400, 401, 403].includes(r.status)) return 'transient';
+  if (r.data?.code === 'expired' && (r.data.renew || r.data.locked)) {
     showRenew(rec, r.data, then);
-    return true;
+    return 'ok';
   }
-  return false;
+  return 'denied';
 }
 
 function showRenew(rec, d, then) {
@@ -725,13 +729,47 @@ function showLogin(s, then) {
   };
 }
 
+// Retry only while the initial login check owns the page. A prompt already
+// open for a passkey or an authenticator code must never be replaced.
+let retryLogin;
+let loginTimer;
+let loginFailures = 0;
+function retryGate() {
+  if (!retryLogin) return;
+  const run = retryLogin;
+  retryLogin = undefined;
+  clearTimeout(loginTimer);
+  void run();
+}
+window.addEventListener('online', () => {
+  loginFailures = 0;
+  retryGate();
+});
+
+async function loginSession(then, retry) {
+  let r;
+  try { r = await api('/_ir/api/session'); } catch { /* retry below */ }
+  if (r?.status === 200 && typeof r.data?.authenticated === 'boolean') {
+    window.__irSession = r.data;
+    if (r.data.authenticated) {
+      await then();
+      return;
+    }
+    const state = await renewByKey(then);
+    if (state === 'ok') return;
+    if (state === 'denied') return r.data;
+  } else if (r && [400, 401, 403].includes(r.status)) {
+    return {};
+  }
+  view('wait');
+  retryLogin = retry;
+  loginTimer = setTimeout(retryGate, [3000, 6000, 12000, 30000][Math.min(loginFailures++, 3)]);
+}
+
 async function initLogin() {
-  const s = (await api('/_ir/api/session')).data;
-  window.__irSession = s;
   const then = () => location.replace(nextUrl());
-  if (s.authenticated) return then();
-  // Its key first, in the desktop app's window too: only a device that cannot renew logs in anew.
-  if (await renewByKey(then)) return;
+  const s = await loginSession(then, initLogin);
+  if (!s) return;
   if (inApp) return needLogin(); // the app's own page instead
   loginShown = true;
   showLogin(s, then);
@@ -742,12 +780,9 @@ async function initLogin() {
 /** The page as it is on a logged-in device: another asks to log in as this login. */
 async function initApp() {
   const id = new URLSearchParams(location.search).get('id') || '';
-  const s = (await api('/_ir/api/session')).data;
-  window.__irSession = s;
-  // No id: 添加设备 from the identity page, the new device's code typed here first.
+  // With no id the logged-in device is entering another device's code.
   const then = () => (id ? showApp(id) : showCode());
-  if (s.authenticated) return then();
-  if (await renewByKey(then)) return;
+  if (!await loginSession(then, initApp)) return;
   view('login');
   showAdd(false);
   $('add').hidden = true; // a passkey alone here: no cell kept for 添加设备

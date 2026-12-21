@@ -115,63 +115,125 @@ const post = async (path: string, body: unknown): Promise<{ status: number; data
 
 /** When the cookie now ends (ms), 0 not known. */
 let until = 0;
-let pending: Promise<boolean> | null = null;
+export type RenewOutcome = "ok" | "transient" | "denied";
+let pending: Promise<RenewOutcome> | undefined;
 let timer: ReturnType<typeof setTimeout> | undefined;
+let retrying: (() => Promise<unknown>) | undefined;
+let fails = 0;
+let cooldownUntil = 0;
+let generation = 0;
 
-/** Gets the next cookie by this device's key: whether it came. One at a time. */
-export function renewCookie(): Promise<boolean> {
-  return (pending ??= (async () => {
-    try {
-      const call = appCall();
-      if (call) {
-        const id = await call("DeviceKeyGet");
-        if (typeof id !== "string" || !id) return false;
-        const c = await post("/_ir/api/device/challenge", { device: id });
-        if (c.status !== 200 || !c.data.nonce) return false;
-        const sig = await call("DeviceKeySign", id, c.data.nonce);
-        if (typeof sig !== "string" || !sig) return false;
-        const r = await post("/_ir/api/device/renew", { device: id, nonce: c.data.nonce, signature: sig });
-        if (r.status !== 200) return false;
-        schedule(r.data.until ?? 0);
-        return true;
-      }
-      const rec = await get();
-      if (!rec?.id || !rec.key) return false;
-      const c = await post("/_ir/api/device/challenge", { device: rec.id });
-      if (c.status !== 200 || !c.data.nonce) return false;
-      const msg = new TextEncoder().encode(`iridium-device-proof\n${location.origin}\n${rec.id}\n${c.data.nonce}`);
-      const sig = await crypto.subtle.sign({ name: "ECDSA", hash: "SHA-256" }, rec.key, msg);
-      const r = await post("/_ir/api/device/renew", { device: rec.id, nonce: c.data.nonce, signature: b64u(sig) });
-      if (r.status !== 200) return false;
-      schedule(r.data.until ?? 0);
-      return true;
-    } catch {
-      return false;
-    } finally {
-      pending = null;
+function listen() {
+  document.addEventListener("visibilitychange", watch);
+  window.addEventListener("online", online);
+}
+
+function retry(action: () => Promise<unknown>, offline = false) {
+  listen();
+  clearTimeout(timer);
+  retrying = action;
+  const delay = 5000 * 2 ** Math.min(fails++, 3);
+  // A 401 after a transport error can be the first sign that the proxy
+  // recovered. A busy server still needs the full interval between attempts.
+  cooldownUntil = Date.now() + (offline ? 1000 : delay);
+  timer = setTimeout(wake, delay);
+}
+
+function wake() {
+  const action = retrying;
+  retrying = undefined;
+  clearTimeout(timer);
+  if (action) void action();
+  else void renewCookieState();
+}
+
+function watch() {
+  if (document.visibilityState === "visible" && (retrying || (until && until - Date.now() < 5 * 60_000))) wake();
+}
+
+function online() {
+  fails = 0;
+  if (retrying || (until && until - Date.now() < 5 * 60_000)) wake();
+}
+
+// The native and WebCrypto stores sign the same single-use challenge.
+async function renew(turn: number): Promise<RenewOutcome> {
+  const call = appCall();
+  const rec = call ? null : await get();
+  const id = call ? await call("DeviceKeyGet") : rec?.id;
+  if (typeof id !== "string" || !id || (!call && !rec?.key)) return "denied";
+  for (let attempt = 0; ; attempt++) {
+    const c = await post("/_ir/api/device/challenge", { device: id });
+    if (c.status === 400) return "denied";
+    const nonce = c.data?.nonce;
+    if (c.status !== 200 || !nonce) return "transient";
+    let signature;
+    if (call) {
+      signature = await call("DeviceKeySign", id, nonce);
+      if (typeof signature !== "string" || !signature) return "denied";
+    } else {
+      const msg = new TextEncoder().encode(`iridium-device-proof\n${location.origin}\n${id}\n${nonce}`);
+      signature = b64u(await crypto.subtle.sign({ name: "ECDSA", hash: "SHA-256" }, rec!.key, msg));
     }
-  })());
+    if (turn !== generation) return "denied";
+    const r = await post("/_ir/api/device/renew", { device: id, nonce, signature });
+    if (turn !== generation) return "denied";
+    if (r.status === 200 && r.data?.ok) {
+      schedule(r.data.until ?? 0);
+      return "ok";
+    }
+    // Challenges live in memory. A server restart can invalidate even a new nonce.
+    if (!attempt && r.status === 403 && r.data?.code === "bad_proof") continue;
+    return [400, 401, 403].includes(r.status) ? "denied" : "transient";
+  }
+}
+
+/** Share one request, including its backoff, across the timer and every 401. */
+export function renewCookieState(): Promise<RenewOutcome> {
+  if (pending) return pending;
+  if (retrying === renewCookieState && Date.now() < cooldownUntil) return Promise.resolve("transient");
+  const turn = ++generation;
+  clearTimeout(timer);
+  retrying = undefined;
+  pending = renew(turn).catch(() => "offline" as const).then((result) => {
+    if (turn !== generation) return "denied";
+    pending = undefined;
+    if (result === "transient" || result === "offline") {
+      retry(renewCookieState, result === "offline");
+      return "transient";
+    }
+    if (result === "denied") schedule(0);
+    return result;
+  });
+  return pending;
+}
+
+/** The service worker needs only whether it can repeat its request now. */
+export async function renewCookie(): Promise<boolean> {
+  return (await renewCookieState()) === "ok";
 }
 
 /** The next renewal halfway to the cookie's end. */
 function schedule(end: number) {
   until = end;
+  cooldownUntil = 0;
   clearTimeout(timer);
-  if (!end) return;
-  timer = setTimeout(() => void renewCookie(), Math.max(10_000, (end - Date.now()) / 2));
+  retrying = undefined;
+  fails = 0;
+  if (end) timer = setTimeout(() => void renewCookieState(), Math.max(10_000, (end - Date.now()) / 2));
 }
 
 /** A device from before keys binds one: its cookie the short kind from now. */
-async function bind() {
+async function bind(turn: number) {
   try {
     const call = appCall();
     if (call) {
       const pub = await call("DeviceKeyNew");
       if (typeof pub !== "string" || !pub) return;
       const r = await post("/_ir/api/device/bind", { key: pub });
-      if (r.status !== 200 || !r.data.device) return;
+      if (turn !== generation || r.status !== 200 || !r.data.device) return;
       await call("DeviceKeySave", r.data.device);
-      schedule(r.data.until ?? 0);
+      if (turn === generation) schedule(r.data.until ?? 0);
       return;
     }
     const pair = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, false, ["sign", "verify"]);
@@ -179,9 +241,9 @@ async function bind() {
     if (!(await get("pending"))) return;
     const pub = b64u(await crypto.subtle.exportKey("spki", pair.publicKey));
     const r = await post("/_ir/api/device/bind", { key: pub });
-    if (r.status !== 200 || !r.data.device) return;
+    if (turn !== generation || r.status !== 200 || !r.data.device) return;
     await put({ id: r.data.device, key: pair.privateKey });
-    schedule(r.data.until ?? 0);
+    if (turn === generation) schedule(r.data.until ?? 0);
   } catch {
     // No WebCrypto or IndexedDB here: the old cookie goes on as it was.
   }
@@ -189,24 +251,34 @@ async function bind() {
 
 /** Starts keeping this device's cookie fresh, once the page is up. */
 export async function keepFresh() {
+  listen();
+  if (pending) return;
+  const turn = ++generation;
   let s: Session;
   try {
-    s = (await (await fetch("/_ir/api/session", { credentials: "same-origin", cache: "no-store" })).json()) as Session;
+    const r = await fetch("/_ir/api/session", { credentials: "same-origin", cache: "no-store" });
+    if (turn !== generation) return;
+    if (r.status === 429 || r.status >= 500) return retry(keepFresh);
+    if (!r.ok) return;
+    s = await r.json();
   } catch {
+    if (turn === generation) retry(keepFresh);
     return;
   }
+  if (turn !== generation) return;
+  if (typeof s?.authenticated !== "boolean") return retry(keepFresh);
   if (!s.authenticated || s.local || !s.device) return;
-  if (s.device.legacy) return void bind();
-  if (!s.device.bound) return; // 未绑定: the browser's session only
-  schedule(s.device.until);
-  document.addEventListener("visibilitychange", () => {
-    if (document.visibilityState === "visible" && until && until - Date.now() < 5 * 60_000) void renewCookie();
-  });
+  if (s.device.legacy) return void bind(turn);
+  if (s.device.bound) schedule(s.device.until);
 }
 
 /** Lets this device's key go, as the login ends here (logged out). */
 export async function forgetKey() {
-  clearTimeout(timer);
+  generation++;
+  pending = undefined;
+  schedule(0);
+  document.removeEventListener("visibilitychange", watch);
+  window.removeEventListener("online", online);
   const call = appCall();
   if (call) {
     await call("DeviceKeyForget").catch(() => {});
