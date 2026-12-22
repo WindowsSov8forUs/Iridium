@@ -25,6 +25,7 @@ import (
 	"github.com/kumoSleeping/iridium/internal/store/storetest"
 	"github.com/kumoSleeping/iridium/internal/testagent"
 	"github.com/kumoSleeping/iridium/internal/update"
+	"github.com/kumoSleeping/iridium/internal/webapp"
 )
 
 // A runtime that inherited the server may request a socket-preserving
@@ -218,5 +219,99 @@ func TestRestartOverHTTP(t *testing.T) {
 		if time.Now().After(deadline) {
 			t.Fatalf("the reply not said in the channel: %+v", said.Data)
 		}
+	}
+}
+
+// Listing channels while Server.New is still running must not panic on a nil gate when the latest
+// message mentions a person, and must resolve the mention name from the first snapshot onward.
+func TestRestartListChannelMention(t *testing.T) {
+	r := newRestartRig(t)
+	l, stop := r.up()
+	ch := l.create(200, "socket", api.NewSession{Cwd: atHost(r.work)})
+	l.want(200, "socket", "PUT", "/v1/internal/channels/"+ch+"/people", api.People{People: []string{l.s.self + "/*"}}, nil)
+	info, err := l.s.gate().CreateWebLogin("alice")
+	if err != nil {
+		t.Fatal(err)
+	}
+	l.s.joined(webapp.Joined{Endpoint: info})
+	if err := l.s.setHostAccess(info.ID, store.Access{Harness: []string{api.AllHarness}, All: true}); err != nil {
+		t.Fatal(err)
+	}
+	var msgResp map[string]any
+	if code := asWeb(l, info.ID, "POST", "/v1/message.create", map[string]any{
+		"channel_id": ch,
+		"content":    `<at id="` + l.s.personID(info.ID) + `"/> hello`,
+	}, &msgResp); code != 200 {
+		t.Fatalf("message.create: %d %v", code, msgResp)
+	}
+	stop()
+
+	h := hub.New()
+	m, err := session.New(session.Options{
+		Config:     r.cfg,
+		Store:      r.st,
+		Hub:        h,
+		Launcher:   r.l,
+		Exe:        os.Args[0],
+		UnitPrefix: "iridium-test-",
+		Logf:       t.Logf,
+		Poll:       10 * time.Millisecond,
+		ReadEvery:  20 * time.Millisecond,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Start(); err != nil {
+		m.Close()
+		t.Fatal(err)
+	}
+	done := make(chan struct{})
+	errs := make(chan string, 1)
+	go func() {
+		for {
+			select {
+			case <-done:
+				errs <- ""
+				return
+			default:
+			}
+			rows, err := m.List(context.Background())
+			if err != nil {
+				errs <- "m.List: " + err.Error()
+				return
+			}
+			for _, row := range rows {
+				if row.ID == ch && (row.Last == nil || !strings.Contains(row.Last.Text, "@alice")) {
+					errs <- "channel " + ch + " listed without resolved @alice preview"
+					return
+				}
+			}
+		}
+	}()
+	srv := New(r.cfg, m, h, t.Logf)
+	close(done)
+	msg := <-errs
+	defer func() {
+		srv.Close()
+		m.Close()
+	}()
+	if msg != "" {
+		t.Fatal(msg)
+	}
+	rows, err := m.List(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, row := range rows {
+		if row.ID == ch {
+			found = true
+			if row.Last == nil || !strings.Contains(row.Last.Text, "@alice") {
+				t.Fatalf("expected @alice preview, got %+v", row.Last)
+			}
+		}
+	}
+	if !found {
+		t.Fatalf("channel %s missing from m.List", ch)
 	}
 }

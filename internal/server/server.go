@@ -359,6 +359,12 @@ func New(cfg config.Config, m *session.Manager, h *hub.Hub, logf func(string, ..
 		}
 		return assemble.CredentialSaved(name, place.At("", node), channel)
 	}
+	// Open the gate after satori and relay exist (so Close is safe on initErr) and before exposing
+	// channels or session watchers to m, so list snapshots resolve identities from the start.
+	if err := s.openGate(); err != nil {
+		s.initErr = err
+		return s
+	}
 	m.SetChannelOf(s.channelOf)
 	m.SetSpawned(s.markSpawned)
 	m.SetChannels(s.channelRows, s.channelRow)
@@ -388,11 +394,6 @@ func New(cfg config.Config, m *session.Manager, h *hub.Hub, logf func(string, ..
 	m.SetSelf(s.selfText)
 	m.SetMember(func(id, ch string) bool { return s.ch.In(ch, id) })
 	s.sat.Keep(satoriKeeper{s.st})
-	// Watchers resolve identities through the gate from their first snapshot.
-	if err := s.openGate(); err != nil {
-		s.initErr = err
-		return s
-	}
 	// What a link's change starts resolves identities: from here on, not while loadFar restores
 	// the peers that were updating.
 	s.links.OnChange = func() { s.terminalsChanged(); s.dropsSoon(); s.pairPlacesSoon(); go s.pushFarHoldersAll() }
