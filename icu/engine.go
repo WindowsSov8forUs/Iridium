@@ -951,6 +951,38 @@ func topWindowAt(wins []Window, pt FloatPoint) *Window {
 	return nil
 }
 
+func (w Window) frame() image.Rectangle {
+	return image.Rect(int(math.Round(w.OriginX)), int(math.Round(w.OriginY)), int(math.Round(w.OriginX+w.LogicalW)), int(math.Round(w.OriginY+w.LogicalH)))
+}
+
+// covered: do the windows in front of w hide all of it? wins is front to back.
+func covered(w Window, wins []Window) bool {
+	i := slices.IndexFunc(wins, func(o Window) bool { return o.ID == w.ID })
+	return i > 0 && hides(wins[:i], w.frame())
+}
+
+// hides: what the first window over r leaves of it, the ones after must hide.
+func hides(over []Window, r image.Rectangle) bool {
+	for i, o := range over {
+		c := r.Intersect(o.frame())
+		if c.Empty() {
+			continue
+		}
+		for _, rest := range []image.Rectangle{
+			{Min: r.Min, Max: image.Pt(r.Max.X, c.Min.Y)},
+			{Min: image.Pt(r.Min.X, c.Max.Y), Max: r.Max},
+			{Min: image.Pt(r.Min.X, c.Min.Y), Max: image.Pt(c.Min.X, c.Max.Y)},
+			{Min: image.Pt(c.Max.X, c.Min.Y), Max: image.Pt(r.Max.X, c.Max.Y)},
+		} {
+			if !rest.Empty() && !hides(over[i+1:], rest) {
+				return false
+			}
+		}
+		return true
+	}
+	return false
+}
+
 func (e *Engine) resolveContextSpace(st *FrameState) (Display, *Window, error) {
 	if st != nil && st.Background && st.Window != nil {
 		wins, err := e.AllWindows()
@@ -1229,6 +1261,9 @@ func (e *Engine) commitFrame(
 	if wb, ok := e.backend.(WindowBackend); ok {
 		if wins, err := wb.Windows(); err == nil {
 			st.WindowsSnap = wins
+			if bg && winCopy != nil {
+				winCopy.Covered = covered(*winCopy, wins)
+			}
 		}
 	}
 

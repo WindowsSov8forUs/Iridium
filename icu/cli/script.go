@@ -25,6 +25,7 @@ type ScriptStepResult struct {
 	Changed         *bool  `json:"changed,omitempty"`
 	SettledReason   string `json:"settled_reason,omitempty"`
 	Offscreen       bool   `json:"offscreen,omitempty"` // its window is not on the screen now
+	Covered         bool   `json:"covered,omitempty"`   // other windows hide all of its window
 	Interrupted     bool   `json:"interrupted,omitempty"`
 	InterruptReason string `json:"interrupt_reason,omitempty"`
 	ElapsedMS       int64  `json:"elapsed_ms"`
@@ -184,6 +185,7 @@ func RunScript(ctx context.Context, eng *cu.Engine, r io.Reader, stopNoChange, s
 			step.Changed = sr.Changed
 			step.SettledReason = sr.SettledReason
 			step.Offscreen = sr.Window != nil && sr.Window.Offscreen
+			step.Covered = sr.Window != nil && sr.Window.Covered
 			step.Interrupted = sr.Interrupted
 			step.InterruptReason = sr.InterruptReason
 			if sr.Marked != "" {

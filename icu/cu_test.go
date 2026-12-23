@@ -771,6 +771,29 @@ func TestCoveredWindowReceivesOnlyItsOwnInput(t *testing.T) {
 	}
 }
 
+// FlClash under two windows, neither of which hides it alone (2026-12-23): it stopped drawing.
+func TestCovered(t *testing.T) {
+	win := func(id uint32, x, y, w, h float64) Window {
+		return Window{ID: id, OriginX: x, OriginY: y, LogicalW: w, LogicalH: h}
+	}
+	app, settings, target := win(1, 160, 62, 1260, 800), win(2, 914, 60, 723, 625), win(3, 853, 104, 680, 580)
+	for name, c := range map[string]struct {
+		wins []Window
+		want bool
+	}{
+		"two together":     {[]Window{app, settings, target}, true},
+		"one alone":        {[]Window{app, target}, false},
+		"a strip shows":    {[]Window{app, win(2, 170, 60, 723, 625), target}, false},
+		"one is behind it": {[]Window{app, target, settings}, false},
+		"a hole shows":     {[]Window{win(4, 800, 100, 800, 100), win(5, 800, 200, 300, 500), win(6, 1200, 200, 400, 500), win(7, 1100, 300, 100, 400), target}, false},
+		"not on screen":    {[]Window{app, settings}, false},
+	} {
+		if got := covered(target, c.wins); got != c.want {
+			t.Errorf("%s: covered = %v", name, got)
+		}
+	}
+}
+
 func TestFullscreenUnifiedToolbarOriginOffset(t *testing.T) {
 	// Reproduces djay Pro on macOS Retina (1710x1112 display, 38pt notch menu bar, 52pt fullscreen toolbar):
 	// kCGWindowBounds reports OriginY=90, LogicalH=1022 (90+1022=1112), while CaptureWindow includes

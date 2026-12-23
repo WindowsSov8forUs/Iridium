@@ -103,6 +103,7 @@ Clicking, Scrolling & Input Guide:
   - Opt-in Background Isolation (macOS; only when an isolated virtual screen is explicitly requested):
       Covered windows already receive screenshots & input in place via 'shot --window <app>'
       without moving windows or hotplugging displays (which triggers a macOS WindowServer redraw).
+      covered=true: other windows hide all of it. Some apps (Flutter) stop drawing until a part shows.
       When explicit isolation is wanted: ir cu display up && ir cu display move <app>
 
 Targets:
@@ -667,6 +668,11 @@ func finish(res any, err error, plain bool) int {
 
 const offscreenNote = "note: the window is not on the screen now (on another Space, minimized or hidden); its picture can be an old one, and changed=false does not mean the action failed"
 
+const coveredNote = "note: other windows hide all of this one; some apps (Flutter) stop drawing then, so its picture can be an old one and an action can seem to do nothing. Move what covers it so that a part of it shows (see windows), then take a fresh shot"
+
+// stale: could the covered window's picture be an old one? One that changed is drawn.
+func stale(covered bool, changed *bool) bool { return covered && (changed == nil || !*changed) }
+
 func printPlain(w io.Writer, res any) {
 	switch v := res.(type) {
 	case string:
@@ -732,11 +738,17 @@ func printPlain(w io.Writer, res any) {
 			if v.Window.Offscreen {
 				extra += " onscreen=false"
 			}
+			if v.Window.Covered {
+				extra += " covered=true"
+			}
 		}
 		fmt.Fprintf(w, "seq=%d marks=%d out=%dx%d elapsed=%dms detect=%dms%s%s\nmarked=%s\n",
 			v.Seq, v.MarksCount, v.Out.W, v.Out.H, v.ElapsedMS, v.DetectMS, changed, extra, v.Marked)
 		if v.Window != nil && v.Window.Offscreen {
 			fmt.Fprintln(w, offscreenNote)
+		}
+		if v.Window != nil && stale(v.Window.Covered, v.Changed) {
+			fmt.Fprintln(w, coveredNote)
 		}
 		if v.Raw != "" {
 			fmt.Fprintf(w, "raw=%s\n", v.Raw)
@@ -765,6 +777,9 @@ func printPlain(w io.Writer, res any) {
 			if s.Offscreen {
 				st += " onscreen=false"
 			}
+			if s.Covered {
+				st += " covered=true"
+			}
 			if s.Interrupted {
 				st += fmt.Sprintf(" interrupted=%s", s.InterruptReason)
 			}
@@ -776,6 +791,9 @@ func printPlain(w io.Writer, res any) {
 		}
 		if slices.ContainsFunc(v.Steps, func(s ScriptStepResult) bool { return s.Offscreen }) {
 			fmt.Fprintln(w, offscreenNote)
+		}
+		if slices.ContainsFunc(v.Steps, func(s ScriptStepResult) bool { return stale(s.Covered, s.Changed) }) {
+			fmt.Fprintln(w, coveredNote)
 		}
 		if v.FinalMarked != "" {
 			fmt.Fprintf(w, "final_marked=%s\n", v.FinalMarked)

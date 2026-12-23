@@ -60,6 +60,7 @@
   - Linux：唤醒 AT-SPI2（兼容 `at-spi2-core 2.62+` 属性变更）；未遮挡时 X11 走免 root MPX。
   - 若目标进程开启了本地调试端口，三端均可透明升级到 **CDP**，完整解决后台 `:hover` 与遮挡节流。
 - **Firefox / Gecko**：macOS 保持窗口作用域 hit-test + `AXEnhancedUserInterface`；Windows/Linux 走 UIA3 / AT-SPI2 + MPX。
+- **Flutter（macOS）**：窗口被其他窗口完全盖住时停止绘制，截图是旧画面，点击也没有反应；露出一部分就恢复（FlClash，2026-12-23）。窗口被完全盖住时结果带 `covered=true`，画面没有变化时再加一行说明（各平台、各框架相同）。
 - **WPF / UWP / WinUI3（Windows）**：原生 UIA3 + WGC 双栈完整覆盖，不再受 MSAA 限制。
 - **GTK3/4、Qt5/6（Linux）**：点击与填字走 AT-SPI2；未遮挡的拖动/右键/组合键走 X11 免 root MPX 或 Wayland `ext-transient-seat-v1`。
 - **经典 Win32 / 传统 X11 / 终端**：保持 `PostMessage` + MSAA / `XSendEvent`（遮挡下仍可用）。

@@ -133,6 +133,7 @@ type ActionRecord struct {
 // Window describes one application window for background targeting.
 type Window struct {
 	Offscreen bool    `json:"offscreen,omitempty"`
+	Covered   bool    `json:"covered,omitempty"` // the windows in front of it hide all of it (a bound window's results)
 	ID        uint32  `json:"id"`
 	PID       int32   `json:"pid"`
 	App       string  `json:"app"`
