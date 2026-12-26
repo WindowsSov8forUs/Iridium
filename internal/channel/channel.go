@@ -39,7 +39,7 @@ const (
 	// "note" before 0.2.118 (store migration 75), its author Iridium's then.
 	KindEvent = "event"
 	// KindWork: an agent at work that has said nothing yet in its turn: no words, its Data.Work
-	// alone (docs/next/ui.md). Agents are not given it; a page draws it as a line.
+	// alone (docs/satori.md "边写边发与工作行"). Agents are not given it; a page draws it as a line.
 	KindWork = "work"
 )
 
@@ -262,7 +262,7 @@ type Data struct {
 	Device string `json:"device,omitempty"`
 	// Script: the script of the channel's IR that said it (its author "script:<name>").
 	Script string `json:"script,omitempty"`
-	// Writing: the agent is writing it now: its text is what there is so far (docs/next/ui.md).
+	// Writing: the agent is writing it now: its text is what there is so far (docs/satori.md "边写边发与工作行").
 	Writing bool `json:"writing,omitempty"`
 	// Work: what the agent did after saying it (or, of a KindWork, before it said anything),
 	// counted live.

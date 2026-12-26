@@ -6,9 +6,10 @@ var commands = map[string]string{
 	"invite": `用法：ir invite [名字] [--admin] [--bash] [--all] [--harness <种类,…>] [--for <账号>]
   生成一次性邀请链接（10 分钟有效，用一次）。需要先开启外网访问（ir public）。
   不带 --for 时签发新账号邀请；不传权限参数时账号没有任何权限；
+  单传 --bash 会自动授予全部 Harness；单传 --admin 会自动授予全部 Harness 与全部群组（显式传 --harness 时不再从 --admin 推断全部群组）。
   对方接受前后都能在“设置 › 成员”修改。
-  --admin        授予管理员（Member）权限（含本机终端与全部群组）
-  --bash         授予本机终端权限
+  --admin        授予管理权限（含本机终端；未指定 --harness 时含全部 Harness 与全部群组）
+  --bash         授予本机终端权限（未指定 --harness 时含全部 Harness）
   --all          授予全部群组访问权限
   --harness <种类,…>  可用的 Harness，如 claude,codex；all 为全部
   --for <账号>   为已有账号签发新设备一次性登录链接（不能与名字或权限参数同用）
@@ -28,7 +29,7 @@ var commands = map[string]string{
   与另一台 Iridium 建立 Link。默认使用对方；--share 共享本机；--both 双向。
   发出申请后显示确认地址和码，等待对方接受、拒绝或过期（10 分钟）。
   两边默认都是 0 权限。--member：给予对面的账号本机管理权限（文件、终端、成员），
-  不含群组和 Harness。发起时给对方点确认的账号，接受时给发起申请的账号。
+  不含群组和 Harness；发起时须配合 --share 或 --both（不能用于默认“使用对方”），ir link accept 可单独加 --member。
   以本机 Master 的账号操作；本机没有账号时只能用 --share。
   ls        待接受的申请和已有的 Link
   accept    接受申请，码由发起方提供，ID 见 ls
@@ -57,7 +58,7 @@ examples:
   ir public url https://ir.example.com         自己的地址（反向代理、Tailscale Funnel 等）
   ir public listen all                         监听 0.0.0.0（局域网或公网 IP 直连）
   ir public listen local                       仅监听 127.0.0.1
-  ir public off                                关闭（不能经公网地址本身）
+  ir public off                                关闭公网地址与受管隧道（不改 listen；开过直连须再跑 ir public listen local）
 `,
 	"run": `用法：ir run [--secret 名,…] -- 命令 参数…
   带凭据跑一条命令：参数里的 {{名}} 换成值，{{file:名}} 换成存着值的临时文件（命令结束就删）；
@@ -148,7 +149,7 @@ examples:
 `,
 	"ipo": `usage: ir ipo <phone>@<node> [--no-image] [--session name] [--no-zones] [--force] [--save path] [<script> | <<'EOF']
   View and operate an added Android phone (for computers use ir icu).
-  Runs the script the ipo tool takes and prints its text; --save writes the picture.
+  Runs the script the ipo tool takes and prints its text; CLI flags are --no-image / --no-zones / --force (--save writes the picture).
   Script, one command a line (no wait/sleep; actions wait to settle):
     shot, zoom <A..F|C4|U3|x,y,w,h> [--size N], ui,
     tap <target> [--double], hold <target> [--ms N], swipe <from> <to> [--ms N],

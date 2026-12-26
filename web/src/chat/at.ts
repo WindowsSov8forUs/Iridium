@@ -1,4 +1,4 @@
-// What @ may name in the composer (docs/plan.md "@"), pure for tests: the sessions, this machine's
+// What @ may name in the composer (docs/channels.md "元素"), pure for tests: the sessions, this machine's
 // groups, each machine's workspaces and groups listed there; a path typed after the @ (/…, ~/…,
 // /@ir/<computer>@<node>/…), that folder and the folders in it. A name is only a reference: it delivers
 // nothing, notifies no one, grants nothing.

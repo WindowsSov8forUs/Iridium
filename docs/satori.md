@@ -1,6 +1,6 @@
 # Satori with ir
 
-应用用 Satori 协议和 Iridium 说话。规范版本：satorijs/docs@50fee9ef（副本 `~/kumo/satori-spec-50fee9ef/`）。频道见 `docs/channels.md`。实现在 `internal/satori`，server 侧的接线在 `internal/server/satori.go`。定下的事见 `docs/next/decisions.md` 1、25–31，计划见 `docs/next/draft.md` 三。
+应用用 Satori 协议和 Iridium 说话。规范版本：satorijs/docs@50fee9ef（副本 `~/kumo/satori-spec-50fee9ef/`）。频道见 `docs/channels.md`。实现在 `internal/satori`，server 侧的接线在 `internal/server/satori.go`。相关权限与身份边界见 `docs/access.md` 与 `docs/node.md`。
 
 ## 对应
 
@@ -23,7 +23,7 @@
 - `message.get`、`message.list`：频道里说的话，一句一条，不含思考和工具调用；会话 ID 422 `no_such_channel`（`route.md`）。`message.list` 是 BidiList，翻页标记是消息的编号；`limit` 默认 50，至多 500；没有 `next` 时只能 `before`。多一个 `_data {start, end, more}`：这页第一条和最后一条的编号、前面还有没有。`_data.q` 给词时只回有这些词的消息，`_data.by` 只回这个成员说的（`docs/channels.md`“搜索”）。`message.get` 的 `message_id` 也认输入的 ID 和提问的卡片。
 - `POST /v1/internal/block.list`、`block.get`（参数同上）：一个会话自己的记录，一块一条消息，内容见下面“记录”；翻页标记是记录里行的偏移，`limit` 按块数、在行首截，可能略多。`_data {start, end, more}`：这页从哪行起、读时记录到哪、前面还有没有。网页读记录走它。agent 也能读别的会话的（只读，打码）。Bot 能读所在频道里 agent 的，见“Bot 读工具记录”。
 - `channel.get`、`channel.list {guild_id?, next?, _data?: {all}}`（不给 `guild_id` 是全部；先列文件夹，再列频道；不列归档的，`_data.all` 也列归档的；`channel.get` 对会话 ID 422）、`guild.get`、`guild.list`（只列范围里的）、`guild.member.list {guild_id, next?}`、`guild.member.get {guild_id, user_id}`（组里各会话的 agent：`user` 是 `<节点>/agent:<会话>`，带 `joined_at`；带 `_data.channel_id` 时是那个频道的成员，`nick` 是它在那里的名字；再加本应用的登录，带 `_data.channel_id` 时只加其中是那个频道的人的，和 `GET …/members` 一致。`_data.channel_id` 只列那个频道的成员，`joined_at` 是加入频道的时间，2026-11-13）、`login.get`、`user.get`。`channel.get`、`channel.list` 的每个 channel 带 `_data`：频道的那一行（同 `GET /v1/internal/sessions` 的一项，`channel` 为真，名字、最后一句打码）；`guild.get`、`guild.list` 的 guild 带 `_data`：文件夹组（`path`、`only`，目录不在了 `gone`；别的电脑上的组另带 `computer`（应用 ID）、`computerName`、`folder`（那台电脑上的路径，不带前缀），2026-12-08），`loose` 没有。频道目录不在了照样 `channel.get` 得到，`_data` 带 `gone`、`archived`。网页拿不到携带状态 `guilds` 时用 `guild.list` 的 `_data`。
-- `channel.create {guild_id?, data?: {name, parent_id}, _data: {agent, cwd, text?, model?, mode?, effort?, preset?}}`（2026-11-11）：建一个频道。带 `_data.agent`：频道建好后把这个 agent 作为第一个成员起在里面（kumo，2026-12-05），回的 ID 是频道的，不是 agent 会话的；agent 起不来则不建频道。不带 `_data.agent` 是建一个无 agent 的频道（`_data.cwd` 是它列在哪个文件夹，2026-11-13）。`guild_id` 是文件夹组（不给或 `loose` 按目录归组），`data.parent_id` 是拉起者（不给是发话的会话自己，`ir` 开的就挂在自己下面），`data.name` 是名字；`_data` 是 agent 怎么起。回这个频道的 Channel（同 `channel.get`），随后照常有 `channel-added`。`ir api channel.create` 先印 ID，带 `text` 等频道里那个 agent 接了再返回，`--wait` 等到它这一回合结束。
+- `channel.create {guild_id?, data?: {name, parent_id}, _data: {agent, cwd, text?, model?, mode?, effort?, preset?}}`（2026-11-11）：建一个频道。带 `_data.agent`：频道建好后把这个 agent 作为第一个成员起在里面（kumo，2026-12-05），回的 ID 是频道的，不是 agent 会话的；agent 起不来则不建频道。不带 `_data.agent` 是建一个无 agent 的频道（`_data.cwd` 须为完整地点如 `/@ir/host@<节点>/~/project`，或传已绑目录的 `guild_id`；空频道可省，2026-11-13）。`guild_id` 是文件夹组（不给或 `loose` 按目录归组），`data.parent_id` 是拉起者（不给是发话的会话自己，`ir` 开的就挂在自己下面），`data.name` 是名字；`_data` 是 agent 怎么起。回这个频道的 Channel（同 `channel.get`），随后照常有 `channel-added`。`ir api channel.create` 先印 ID，带 `text` 等频道里那个 agent 接了再返回，`--wait` 等到它这一回合结束。
 - `channel.update {channel_id, data?: {name}, _data?: {archived, pinned, color, order, workspace}}`（只收频道，会话 ID 422；改会话用 `PATCH /v1/internal/sessions/{id}`）改名，`_data.archived` 归档或恢复（挂在它下面的一起），`pinned` 置顶，`color` 颜色标签（`red`…`purple`，空串去掉），`order` 拖到的位置（毫秒，0 去掉），`workspace` 手动放进那个组（0 未归类）。文件夹（`folder:…`）只收 `_data.color`（本机的文件夹）、`pinned`、`order`，只有面板和本机能改。
 - `message.update {channel_id, message_id, content | _data.text}`（2026-11-11）：`message_id` 是频道里的编号（也认输入的 ID）。人改自己在频道里说过的话（kumo，2026-12-01）：不管交没交给 agent，所有人那里都改，`_data.edited` 记改的时间，推 `message-updated`（整条）；还在队列里的副本一起改。别人的话只改还在 agent 队列里的副本（它叫起的每个 agent 的那条），都交出去了 422 `no_such_message`。会话 ID 422 `no_such_channel`：会话队列里的输入只经频道里的那条改（2026-12-06）。
 - `message.delete {channel_id, message_id}`：撤回频道里的一条（`message_id` 是编号，也认输入的 ID 和 `b:<会话>:<块>`），所有人那里都没有了（`docs/channels.md`“撤回”）；还在排队的副本一并撤下。提问和事件 422 `no_such_message`；不是频道成员 403。会话 ID 422 `no_such_channel`（2026-12-06：会话队列里的输入只经频道里的那条撤）。频道里说的命令（`@<叫它的> /compact`，不是频道的消息）还在 agent 队列里时，`message_id` 给 `message.create` 回的 ID（输入的 ID）就从队列撤下，不记一行、不发事件；已经交出去的、别的频道说的 422 `no_such_message`（`Channels.Unqueue` → `relay.Unqueue`）。
@@ -40,7 +40,7 @@
 
 ## ir
 
-`ir api`（`internal/cli/api.go`，用法见 `plan.md`“ir”）走同样的 `/v1/`：本机 socket 上和远端会话的 `ir`（`POST /v1/internal/cli`）也挂着 Satori。
+`ir api`（`internal/cli/api.go`）走同样的 `/v1/`：本机 socket 上和远端会话的 `ir`（`POST /v1/internal/cli`）也挂着 Satori。
 
 - Iridium 自己加的：`channel_id` 认 ID 开头（`Resolver`，见 `api.md`“会话 ID”）；`message.create` 的 `_data.text` 代替 `content`（纯文字，这边转义），`_data.paths` 是主机上的文件（只认本机 socket 的 `ir`）。
 
@@ -124,7 +124,9 @@ Bot 用原有 `/v1/events` 收获准频道的消息，用 `message.get` 读原�
 | `channel-added` / `channel-updated` / `channel-removed` | 会话出现、改名或换组、归档或消失（看得见它的登录）；目录不在了也是 `channel-removed`，回来是 `channel-added`（`channels.md`“路径不存在”） | — |
 | `login-added` / `login-removed` | 本应用的登录被批准、被移除（发给本应用的连接；网页的连接只收自己的） | — |
 
-实时消息（`docs/next/ui.md`，2026-11-24）：连接在 IDENTIFY 里带 `_live: true` 时，agent 在回合里说的话不再等写完才来：
+### 边写边发与工作行
+
+连接在 IDENTIFY 里带 `_live: true` 时，agent 在回合里说的话不再等写完才来：
 
 - 它开始写一段话：`message-created`，`_data.writing: true`，内容是已经写出来的。
 - 写的过程：`message-updated`，同一个 `message.id`，内容是整份，至多 120ms 一次；写完再来一次，不带 `writing`。这些中间的更新不存，断线重连只补最后一次。
@@ -146,9 +148,11 @@ Bot 用原有 `/v1/events` 收获准频道的消息，用 `message.get` 读原�
 - `<button type="action">`：应用按下时 `POST /v1/internal/button {id}`。只需一个选择的（审批、计划、单个单选问题）立即作答；多个问题或多选的按钮累计，按 `#submit` 提交。也可以一次答完：`{id: <卡片>, choices, words, message}`（同 CardAnswer）。
 - `<button type="input">`：`text` 是 `<卡片>#w<题号> `、`#deny `、`#reject `，用户接着写的话用 `message.create` 发出，就是这一题自己的回答或拒绝的理由，不进会话。
 
+提问多选时按到一半的按钮只在内存中保留，重启后需重新选择。
+
 ## 元素
 
-收发都用 Satori 元素（`internal/satori/elements.go`）。Iridium 发：文字、`<img>`/`<file>`（`internal:` 地址）、`<button>`、`<p>`、`<b>`。会话用 `<sharp>`，位置和文件用 `<a>`，叫 agent 是 `<at id="<节点>/agent:<会话>" name/>`（agent 写的 `<at name>` 存成这样；人写的 `@称呼` 照原文）（`docs/channels.md`“叫起谁”）；收到的 `<at>` 照原样存，给出时仍是 `<at>`（2026-12-06 前转成 `@名字`），收到的 `<sharp>` 转成网页的写法 `[名字](ir:session/<id>)`（2026-11-12，`plan.md`“@”）。
+收发都用 Satori 元素（`internal/satori/elements.go`）。Iridium 发：文字、`<img>`/`<file>`（`internal:` 地址）、`<button>`、`<p>`、`<b>`。会话用 `<sharp>`，位置和文件用 `<a>`，叫 agent 是 `<at id="<节点>/agent:<会话>" name/>`（agent 写的 `<at name>` 存成这样；人写的 `@称呼` 照原文）（`docs/channels.md`“叫起谁”）；收到的 `<at>` 照原样存，给出时仍是 `<at>`（2026-12-06 前转成 `@名字`），收到的 `<sharp>` 转成网页的写法 `[名字](ir:session/<id>)`（2026-11-12，`docs/channels.md`“元素”）。
 
 ## 和规范不一样的地方
 
@@ -169,7 +173,7 @@ Bot 用原有 `/v1/events` 收获准频道的消息，用 `message.get` 读原�
 
 ## 接 Koishi 等框架
 
-Bot 是这台 Iridium 的一个用户（kumo，2026-12-24）：先建（名字、头像、颜色，创建者是建它的登录），再接程序；没接程序时照样在频道成员里，显示「未连接」。名字和这台的成员、别的 Bot 都不重复，`@名字` 点的就是它。
+Bot 是这台 Iridium 的一个用户（kumo，2026-12-24，权限随创建者，见 `docs/access.md`）：先建（名字、头像、颜色，创建者是建它的登录），再接程序；没接程序时照样在频道成员里，显示「未连接」。名字和这台的成员、别的 Bot 都不重复，`@名字` 点的就是它。
 
 名字和头像由 Iridium 定（kumo，2026-12-02，同 Discord、QQ）：`login.user` 带 `name`、`avatar`（`data:` URL，只在 READY、`login.get`、`login-*` 事件里带）、`is_bot`。创建者或管理员用 `PUT /v1/internal/apps/{id}/profile` 改，Bot 收到 `login-updated`。同一个 TOKEN 可以有几条连接，任一条在线即在线。
 
@@ -187,17 +191,14 @@ ir bot join|leave koishi 闲聊；ir bot disconnect koishi；ir bot   # 列出
 
 管理员、Bot 的创建者，以及他们回合里的 agent 直接完成（新建归 `Admin`），新 Bot 的创建者就是那个人。别人、没登录的（`--at <地址>` 接到别的 Iridium）打印配对码，由人在请求卡片上允许：接到一个还没有程序连过的 Bot，或填名字新建，再选加入的频道；默认照申请填好。
 
-Koishi 的 `koishi.yml`：`adapter-satori` 的 `endpoint` 是打印出的地址（本机 `http://127.0.0.1:7810`，不带 `/v1`），`token: ${{ env.IR_TOKEN }}`。命令要带前缀（频道 `type` 0，按群聊）。
+Koishi 的 `koishi.yml`：`adapter-satori` 的 `endpoint` 是打印出的地址（端口以 `ir status` 为准，新实例从 `7650` 起；不带 `/v1`），`token: ${{ env.IR_TOKEN }}`。命令要带前缀（频道 `type` 0，按群聊）。
 
 NoneBot 的 `.env`（`nonebot-adapter-satori` 1.3.0 的 `ClientInfo`：`host`、`port`、`path`、`token`、`secure`；对过源码，kumo，2026-12-02）：
 
 ```
-SATORI_CLIENTS='[{"host": "127.0.0.1", "port": 7810, "path": "", "token": "<TOKEN>"}]'
+SATORI_CLIENTS='[{"host": "127.0.0.1", "port": 7650, "path": "", "token": "<TOKEN>"}]'  # 端口以 ir status 为准
 # 公网地址：{"host": "ir.example.com", "port": 443, "path": "", "token": "<TOKEN>", "secure": true}
 ```
 
 把 Bot 加进频道，它才收到那个频道的消息；点它用 `@它的名字`。
 
-## 还没做
-
-- 提问多选时按到一半的按钮只在内存里，重启后要从头按。

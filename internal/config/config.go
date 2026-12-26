@@ -151,7 +151,7 @@ type Update struct {
 // legacy are fields an older file may still have that are no longer read, as dotted paths:
 // update.manual and update.every (kumo, 2026-11-26: updates only when asked, nothing on a timer);
 // push (kumo, 2026-11-26: Web Push is gone);
-// pairClosed (0.2: pairing opens for a while, docs/next/decisions.md) and chatDir (0.2: the
+// pairClosed (0.2: pairing opens for a while, docs/api.md "配对") and chatDir (0.2: the
 // plugins' chat layer is gone); enterInTurn (2026-11-19: words sent while a turn runs always
 // join it); crashResume and quotaResume (2026-11-24: nothing is continued by itself); pairing
 // (kumo, 2026-12-02: pairing is always open, no switch); update.follow (2026-12-11: one way, set

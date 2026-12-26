@@ -131,7 +131,7 @@ export function ChannelCard({
   const row = rowIn(useList(), id) ?? farRow ?? session;
   const isChannel = row ? !!row.channel : true;
   const members = useMembers(id, "", isChannel);
-  // Inline edits (name, face, local cwd): one of its people's, a guest of it too (docs/api.md "身份").
+  // Inline edits (name, face, local cwd): one of its people's, a guest of it too (docs/access.md "成员").
   // A node's channel: its row as the node shares it; its card and edits asked of the node,
   // done there (docs/link.md "对方 agent 的操作").
   const may = isChannel && mayAct(members);

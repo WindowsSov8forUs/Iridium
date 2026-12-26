@@ -1,8 +1,8 @@
 # 执行端
 
-“执行端”是协议名（exec）。接入方称为**电脑**，每个接入程序是电脑上的一条**连接**（`docs/next/k_glossary.md`“电脑”）。
+“执行端”是协议名（exec）。接入方称为**电脑**，每个接入程序是电脑上的一条**连接**（`GLOSSARY.md`）。
 
-另一台机器（Windows、Mac、Linux）跑一个**执行端**：替这边启动 agent 进程、转发它的输入输出、读写文件。会话还是这边托管，网页、驱动、记录解析、卡片全部照旧。第一个实现是 dsh 插件 `dsh-remote-iridium`（2026-11-08 定）；第二个是 Iridium 二进制自己的 `ir join <地址>`（Linux、Mac）；第三个是单独的小程序 `ir-computer <地址>`（Windows、Mac、Linux，2026-11-13），2026-11-22 起由 `ir` 本身取代（现在是网页给的那一行，或 `iridium computer join <地址>`，见“安装”）。不做节点：别的机器都以执行端接入，见 `plan.md`“别的机器”（用户，2026-11-08）。
+另一台机器（Windows、Mac、Linux）跑一个**执行端**：替这边启动 agent 进程、转发它的输入输出、读写文件。会话还是这边托管，网页、驱动、记录解析、卡片全部照旧。第一个实现是 dsh 插件 `dsh-remote-iridium`（2026-11-08 定）；第二个是 Iridium 二进制自己的 `ir join <地址>`（Linux、Mac）；第三个是单独的小程序 `ir-computer <地址>`（Windows、Mac、Linux，2026-11-13），2026-11-22 起由 `ir` 本身取代（现在是网页给的那一行，或 `iridium computer join <地址>`，见“安装”）。接入的电脑只提供文件与命令行，远端节点上的 agent 经 `docs/link.md` 接入。
 
 **2026-12-04 起（kumo）**：agent 只由它所在那台机器上的 Iridium 驱动。接入的电脑只有文件和命令行：握手里报的 agent 不收，能力只留 `run`、`grant`、分块写，它发来的事件（`desktop.*`、`session.attach`）不处理（`internal/remote/hub.go`）。下面讲在那边跑 agent 的部分（镜像、进程、问模型、远端工作区、远端 DSH、挂元素、通道、远端的 ir）现在只用于本机的门（`ServeLocal`：这台电脑上的 DSH Desktop 用执行端协议接进来），别的电脑上不再发生。以前在别的电脑上跑过的会话照旧列着、能读，不能再启动；别的 Iridium 上的 agent 经 Link 用（`docs/link.md`）。
 
@@ -21,7 +21,7 @@
 
 ## 连接
 
-- 执行端主动连 `wss://<Iridium>/v1/internal/exec`（dsh 插件只接受 https，或到本机、内网地址的 http：公网的明文 http 拒绝），头 `Authorization: Bearer <TOKEN>`。执行端就是一个 Bot（提供机器的那种，见 `plan.md`“交互终端”）：用 Bot 的 TOKEN 接入，终端类型也显示“Bot”，名字就是机器名（≤12 字符）。Claude 和别的 agent 一样：用那台机器上的登录、原样跑（不加 `--bare`）。
+- 执行端主动连 `wss://<Iridium>/v1/internal/exec`（dsh 插件只接受 https，或到本机、内网地址的 http：公网的明文 http 拒绝），头 `Authorization: Bearer <TOKEN>`。电脑用自己的 TOKEN 接入（不代表任何人，见 `docs/gate.md`）。
 - 配对（用户，2026-11-08）：插件里只有服务器地址，没有 TOKEN，人人同一个包。第一次不带 TOKEN 连 `/v1/internal/pair`（门外不用登录的口，什么也不给），报机器名、系统、装了哪些 agent，两边显示同一个 4 位配对码；网页弹确认卡片“home-pc 请求接入（Windows · dsh 0.2.2）”，带 Passkey 的面板点允许后，TOKEN 经这条连接发给执行端，它存起来以后自己用。限速，同时最多几个待批，10 分钟没人管作废。插件和 `ir join` 用同一个口：`POST /v1/internal/pair` 带握手内容（同 `hello` 的 `name`、`os`、`arch`、`program`、`shell`；dsh 插件报旧的 `noShell`、`agentShell`，照 `agentShell && !noShell` 换成 `shell`；卡片据此写能否执行命令），回 `{code, request}`；再轮询 `GET /v1/internal/pair/<request>`，等到允许（拿 TOKEN）或拒绝。不带 agent 的应用也用它（`ir bot`），见 `api.md`。配对一直开着，没有开关（kumo，2026-12-02）；待批的太多时对方收到 403 `too_many_pending`，过一会儿再申请。名字由申请方定（kumo，2026-12-06）：已被占用当即 409 `name_taken`，不出卡，卡上也不能改名；每次允许都是新的一台。
 - 接入是单向的（用户，2026-11-08）：批准的一方能用申请方的 agent 和文件；反过来要对方也申请一次。
 - 一个 TOKEN 同时只有一条连接，新连上的顶掉旧的。
@@ -59,7 +59,7 @@
 - `shell`（2026-11-10）：命令行开关，主人定，默认开（kumo，2026-11-18；此前默认关、`--shell` 才开，`--shell` 照收、不起作用），接入后在那台电脑的详情里关。开着：网页上的人（`$`）和这边 agent 的 `ir sh` 都能在那台机器上执行命令；关着：只启动自己的 agent，`hold.start` 的 `argv` 必须以某个 agent 的 `argv` 开头，否则报 `denied`，`run` 也报 `denied`。v0.2.0 起的执行端和 dsh 插件都报 `shell`；hello 里旧的 `noShell`、`agentShell` 不再看，也不再报（v0.2.109）。
 - `roots`（2026-11-17）：可访问的文件夹（那边的完整路径），有 `grant` 能力的执行端才报；不报为不知道。
 - `machineId`（2026-11-10）：这台电脑标识的哈希（Linux `/etc/machine-id`，Mac `IOPlatformUUID`，Windows `MachineGuid`；`sha256("iridium machine " + 标识)` 的前 16 字节，hex）。和这边自己的一样，就是主机上的应用：去掉它报的 agent（主机的 agent 只归主机），连接照收。环境变量 `IRIDIUM_MACHINE_ID` 换掉标识（测试、和主实例在同一台电脑的 ir-test 用；`none` 表示没有）。只防误操作，不防伪造。
-- `caps`（2026-11-09）：会讲的可选部分。`held`：`held.list`、`held.send`、`held.get`、`held.set` 和事件 `held.changed`（见“可选”）；`agent.prepare`：`agent.presets`、`agent.prepare`（2026-11-11，见“dsh 插件”）；`session.attach`：发事件 `session.attach`、收事件 `session.button`（见“挂元素”）。dsh 插件报这三项（`held` 在 dsh 有 `agents` 服务时）；没有的就没有这些功能，旧名（`dsh.*`、`held.features`）不再认。`run`（2026-11-10）：见“命令”；`ir join`、exec-mini 报，dsh 插件不报。`term`（2026-12-04）：见“终端”；Linux、macOS 的执行端报，Windows 不报。
+- `caps`（2026-11-09）：会讲的可选部分。`dsh.inproc`：进程内运行并支持预设查询（`agent.presets` 为调用方法，见“dsh 插件”）；`session.attach`：发事件 `session.attach`、收事件 `session.button`（见“挂元素”）。dsh 插件报这些能力；没有的就没有对应功能，旧名（`held.features`）不再认。`run`（2026-11-10）：见“命令”；`ir join`、exec-mini 报，dsh 插件不报。`term`（2026-12-04）：见“终端”；Linux、macOS 的执行端报，Windows 不报。
 
 **接入就是让这边能在那台机器上以那个账户运行程序。** `hold.start` 的 `argv` 由这边定，执行端不加限制（`shell` 关着时除外）；`roots` 只管文件读写，管不住进程。所以同不同意由那台机器的主人决定：装插件、跑 `ir join` 就是同意；不想让这边执行命令，就带 `--no-shell`；只开放部分文件夹，带 `--roots`。默认两样都不限（kumo，2026-11-18：这边和那台电脑是同一个人的，默认的限制只是添堵），凭据文件照旧不给（见“文件”）。
 
@@ -93,15 +93,6 @@
 
 - stdout 原样追加到它那边的 `out.log`，stderr 另存（这边要时用 `fs.read` 读）。
 - 执行端自己退出时，它启动的进程跟着结束（管道断了）。这边当作崩溃，等下一条消息再拉起。
-
-## 问模型（kumo，2026-12-01）
-
-一台电脑上某种 agent 有哪些模型，平时是它在那边跑过的会话说的（会话进程握手时报，这边记下，`choices:<种类>:<电脑>`）。还没跑过的，在有人要往那边加一个时（网页的 + 、那台电脑的键被指到或按下，`GET /v1/internal/agents/{agent}/choices?machine=&probe=1`）问一次：照开会话的路子在那边起它的进程（`hold.start`，协议不加东西，旧执行端、dsh 插件一样），等它握手报出模型就停掉（`hold.stop`、`hold.forget`），记下，以后照记下的答。页面开着、空闲时预取只读已知的，不起进程（不带 `probe`）。
-
-- 只问 Claude（`initialize`）、Codex（`model/list`）、pi（`get_available_models`）、OpenCode（ACP 新建临时会话，读取模型后删除）；dsh 照旧用它自己的目录（`desktop.models` 或探测）。agy 的模型只在开会话时报，问一次就在那边留下一个空会话：不问，它在那边跑过一次之后才有。
-- 一种 agent 一台电脑同时只问一个，答过的 10 分钟内照答；失败后 1、5、30 分钟（之后每次 30 分钟）内不再起，这期间直接答“没有”；问到了或那台电脑重连就重新算。
-- 起的是什么：那边的 agent 程序本身，家目录里，那边的环境（这边的 `IRIDIUM_TOKEN` 去掉，不发 TOKEN，执行端也就不放 `ir`）；没有系统提示，不写任何启动文件到那边（scratch 不动；pi 用 `auto`，不放审批扩展）；不发消息，没有回合。这边的托管目录用完即删，不建会话、不进列表、不记用量、不通知谁；守护进程中途退出留下的，下次启动（本机）或那台电脑重连（那边）时停掉删掉。
-- 它自己启动时做的事照做：Claude 带 `--settings '{"disableAllHooks":true}'`，用户的 hooks（`SessionStart` 在内）不跑（不认这个键的旧版 Claude 会跑）；Claude 在第一回合前不写记录，Codex 第一回合前不写 rollout（以代码和驱动里的注释为据，未用真 agent 实测）；pi 启动时照常加载它自己的扩展，第一回合前是否写会话文件未实测。
 
 ## 命令（可选，`run`，2026-11-10）
 
@@ -160,52 +151,7 @@ agent 的 `ir sh`：每条命令一个新进程，不经托管进程，不写文
 
 - 允许的目录由执行端自己配，先解析符号链接再比。握手里 agent 的 `scope`（dsh 的包目录）另外可读、不可写（2026-11-18）：这边要从里面读预设才能起 dsh，它常在允许的目录之外（`/opt/homebrew/…`）。一律 `denied`（读写都是）：TOKEN、`~/.ssh`；dsh 家目录的 `.credentials.yaml`、`.env`、`profiles/`（含插件配置）；Claude 的 `.credentials.json`、Codex 的 `auth.json`、pi 的 `~/.pi/agent/auth.json`；`~/.aws`、`~/.config/gh`、`~/.gnupg`、`~/.netrc`、`~/.npmrc`、`~/.git-credentials`、`~/.docker/config.json`。对话记录等其余文件照常。
 - 文件浏览器用 `fs.list.browser {path, scope?}`，回 `{entries, open}`。当前目录未开放但能通往开放目录时，`open` 为 `false`，只列路径入口。列表里不列点开头的；`fs.*.browser` 不再拒路上有点开头的路径（kumo #4740：谁都不能用的只由 `pathsafe.Deny` 定，在执行端里）。
-- 大文件分块，同 `plan.md`“文件传输”。
-
-## 可选
-
-- `fs.watch {path}` 和事件 `changed {path, size}`：文件变了就报，合并着报。没有它这边定时 `fs.stat`。
-- 余额：这边要读那边 DeepSeek 的密钥才能查；不做，那台机器上的会话不查余额（这边不拿它的环境、不读本机同名路径）。
-- 额度窗口：照常问那边的 agent 进程（Codex `account/rateLimits/read`），是那台机器的登录的，可能是另一个账号（Codex 不报账号），所以按 agent、账号和机器分开记，不和这边的混。
-- dsh 插件另有这些（见“远端 DSH”“dsh 插件”“挂元素”），别的执行端回 `unsupported`，照握手的 `caps` 用。
-  - `held.list {}` → `{sessions, running, unsynced, unsyncedUngrouped}`：插件所在的 dsh 进程（DSH Desktop）里此刻打开着的会话（Desktop 载入了它、拿着写锁，下称“Desktop 拿着”），其中 agent 正在干活的，插件设置里不同步到这边的工作区（文件夹或名字），以及未分组的会话是否也不同步。
-  - `held.send {session, text, steer?}` → `{}`：把消息交给 Desktop 里这个会话的 agent（没有就 `not_found`）。
-  - `held.get {session}` → `{held, model?, effort?}`：会话在那边此刻的样子。`held`：Desktop 拿着它；只有这时才给 `model`（`供应商/模型`）和 `effort`（会话的模型选择里的档位）。
-  - `held.set {session, model | effort}` → 同 `held.get`，改后的：每次只改一样，只对 Desktop 拿着的会话（否则 `not_found`）。经 dsh 的 `sessionController.selectModel`（同 Desktop 的模型选择）：换模型时新模型有原来的档位就保留。审批模式不经这里。
-  - 事件 `held.changed {session, live}`：Desktop 里换了模型或档位；`live` 同 `held.get` 的回答，每个会话每秒最多两次。
-  - `agent.presets {agent}` → `{presets: [{id, name?, description?, plugins, broken?}], default}`：插件所在 dsh 进程的 Agent 预设注册表（`agentPresets` 的 `list()`、`defaultId`，`plugins` 是 `readDocument` 给的子插件行 YAML）：这边按它列预设，自建和改过的预设也能用。
-  - `agent.personas {agent}` → `{personas: [{id, name, description?, text, from?}]}`（otae，2026-11-22；`caps` 里报 `agent.personas` 才问）：插件所在 dsh 进程里能导入成设定的人格（见 `docs/channels.md`“角色”“从 dsh 人格导入”）。`text` 是插件拼好的整段正文，这边原样当设定，不知道它原来分几块；`from` 只用来在网页上写出处（“OMD 人格”）。没有可列的回空表。
-  - `agent.prepare {agent, session?, cwd?, preset?, system?, persona?}` → `{patches, preset?}`（2026-11-11）：这边在那台机器上起 dsh（或探测模型）前问一次，插件按 Desktop 此刻的设置写几个补丁，只回路径，依次加在 `--profile sdk` 之后：Desktop 的模型（基础包里的 `dsh-llm*` 行和 `agent-default-model`，照它的配置和开关，`!!js` 原样）；预设用到 Desktop profile 里别的 bundle 时，整个预设（见下“第三方包的预设”，`system` 是这边的系统提示，接在预设人设后），`preset: true`；插件自己在会话进程里的那部分（`session.js`）。没有 `session` 时只给模型。里面可能有密钥和口令：文件只在那台机器上，执行端不对外读。插件起会话时顺手把它登记到 `cwd` 对应的工作区（没有就新建），Desktop 侧边栏里就有它。`persona: "own"`（otae，2026-11-22；`caps` 里报 `session.persona` 才给）：这个会话有 Iridium 的设定（在 `system` 里），插件让 dsh 里别的人格对这个会话让位；怎么让是插件的事。不给时插件照常，dsh 里的人格跟 Desktop 此刻选的一样。
-
-## 机器并进应用（0.2，2026-11-11）
-
-- 没有单独的“机器”：执行端就是一个带 Agent 的应用，`GET /v1/internal/apps` 里它的 `computer` 是最后一次 `hello` 报的情况加上在线、延迟。
-- 接入的电脑不带 agent（kumo，2026-12-04）：握手里报的不收，`computer.agents` 只有 Iridium 这台有；逐个开关（`PUT /v1/internal/apps/{id}/agents`）和 `--agents` 都删了。
-- 电脑与应用分组列出（2026-11-13）：配对申请带 `os` 的为电脑（`type` 固定为 `computer`），其余为应用。连接按 hello 的 `machineId` 归入电脑：同一台电脑的其余连接带最早配对的那条的应用 ID（`computer.under`，主机上的带 `local`），列表据此把它们排在一起，平铺不分层级。`machineId` 存于 `machines.info`，不新增表。
-
-## 网页（用户，2026-11-08）
-
-- 不做“添加 harness”：执行端连上就自动出现，终端列表里是一个 Bot。
-- 新会话选 agent：别的机器上的 agent 在 logo 右下角带那个 Bot 的头像（插件上传，默认按系统），旁边写机器名，以区分本机和多台机器；没连上的画淡，点了提示“未连接”。
-- 会话列表（用户，2026-11-10）：远端组名后带那个头像，组里会话不再带；不在远端组里的远端会话（挂在拉起者下面的）logo 右下角一朵云、名字后面带头像，头像按字形中线对齐。断开时状态灯显示“已断开”。
-
-## 远端工作区（用户，2026-11-10）
-
-**2026-12-08 起（kumo）**：别的电脑上的组只手动建（`POST /v1/internal/guilds`，那台电脑的主人；`plan.md`“分组”），不再按会话所在的文件夹自动建；那里没有手动建的组的会话、频道在未分组。下面讲自动列出远端组的部分是以前的做法。组里的频道在那台电脑的文件夹；agent 照 2026-12-04 的规矩在本机跑，用那台电脑（文件、`ir sh`）照旧只给主人（`usesComputer`）。
-
-取代 11-08、11-09 的“远端组全部列出”“看哪台”和远端组里的本机协调者。（服务端：`Session.own`、`detach`、归档连带、DSH 工作区的会话数，见 `api.md`；会话列表、“+”、@、对话顶上的位置已做，2026-11-10）
-
-- 默认只列本机。远端组（`/@ir/<电脑>@<节点>/<路径>`）里有人开的、没归档的会话才列；不另记状态。人开的：网页“+”开的、你在终端里 `ir new <agent> <电脑>@<节点>:路径` 开的、从拉起者下面拖出来的；agent 开的不算。列出来的组里会话全列。
-- 不做“添加”键：在哪开会话，哪就显示。顶上的“+”选了远端机器，列它的 DSH 工作区（名字、路径、会话数，不标显示与否），点一行就在那里开 agent，这个组随之列出，里面原有的会话一起出来；没有 dsh 的机器用“其他文件夹…”。不想看了，组右键“归档这里的 N 个会话”。插件里关了“同步到 Iridium”的工作区不在这个列表里。
-- 列出来的组：里面的会话全列，在那台机器上直接用 DSH 开的也算（约 30 秒内出现，“同步 DSH”立刻）。
-- 不列的：没列的组，会话列表不列、跳转框搜不到；Desktop 里不在任何工作区的会话也不列。只是这边不列，照常扫描、托管。
-- 组的“+”只开那台机器的 agent；不在文件夹里开别的机器的 agent，没有本机协调者挂在远端组里（API 的 `at` 删掉）。2026-11-18 起别的机器的 agent 可以邀请进频道，在它自己的家目录干活（`channels.md`“网页”）。
-- “+”（2026-11-10）：顶上的每次从本机开。DSH 工作区每行名字、路径、会话数（`DshWorkspace.sessions`），点一行进那台机器的 agent 页。别处按了一个没列出的位置（消息里的位置卡片、对话顶上的位置），顶上的“+”直接开到那台机器、那个目录的 agent 页（手机先拉出面板）。机器已移除的组没有“+”，会话菜单的“新会话”只写“已移除的机器”。
-- 派出的会话：会话里用 `ir new` 开的（本机、远端都算）是拉起者所在频道的成员（`docs/channels.md`“成员”“拉起”，kumo，2026-11-15），侧栏不列，从频道顶栏的成员键进去（远端的带那台机器的头像）。移出频道后按自己的目录归组照常列出。
-- 会话列表（2026-11-10；2026-11-15 改）：子代理不列（kumo，2026-11-15），在父会话页里和成员键里（`docs/plan.md`）。为频道开的（邀请新开的、拉起的）不列。远端组只为人开的会话列出。
-- 归档里：本机的、人开的、列出来的组里的、有拉起者的；没人开的远端组里的（DSH Desktop 那边归档的）不进。跳转框、标题和图标上的未读数也不算没列出的。没列出的会话请求的确认（邀请、TOKEN）照样单独一行在最上面，免得 agent 卡住。
-- 配对就是授权，没有按文件夹、按提及给的授权。电脑的 TOKEN 只连 `/v1/internal/exec`（2026-11-30）；有主人的电脑上，主人的 `ir cli`（聊天）也用它，按主人的登录算（2026-12-03，见 `gate.md`“电脑的 TOKEN”）。远端会话回头用 `ir` 操作这边，按那一回合的登录算（见下）。`ir sh` 要那台机器开着 `shell`。
-- 迁移：用 `at` 开的旧协调者回到它本机目录的组；组的 `hidden` 列不再用。
+- 大文件分块传输（见 `docs/api.md`“文件和上传”）。
 
 ## 平台差异
 
@@ -277,47 +223,9 @@ agent 的 `ir sh`：每条命令一个新进程，不经托管进程，不写文
 
 实测（2026-11-27，dsh 0.2.2-rc.5）：本机直连、进程内开会话、`/permission`、会话内 `ir` 身份、与网页双向竞速审批、回合中断续接、设置页均端到端通过。
 
-## 这边要做的
-
-已做（2026-11-08）：1、3、4、5 里的端点和“已断开”标记、7。代码：`internal/remote`（连接、转发、镜像）、`internal/remote/wire`（协议，各系统都能编）、`internal/remote/executor`（Go 写的参考执行端，测试用；dsh 插件照它做）、`internal/session/remote.go`。分组按 `机器ID:路径`（`/` 分隔）。配对口和网页的确认卡片也已做（`internal/server/routes_pair.go`）；机器列表（断开的也列，记在库里；0.2 起并进应用：`GET /v1/internal/apps` 的 `computer`）、新会话里别的机器的 agent、会话的机器角标和“已断开”灯已做（`internal/server/machines.go`、`web/src/machines.tsx`）。别的机器上选目录也已做（目录选择器上方切换机器，`GET /v1/internal/folders?machine=`，路径给网页时一律用 `/`）。还没做：上传到那边、`pathsafe`。
-
-1. `platform.Launcher` 加远端实现：`Start` 读托管目录的 `spec.json` 发 `hold.start`，起转发（管道 → `hold.write`，`out` → 镜像 `out.log`，`exit` → 镜像 `exit`）；`State` 看执行端报的 `holds`。会话按所在机器选用哪个。
-2. 会话的 `meta` 记机器；目录存作 `<电脑 ID>:路径`。分组、显示、`pathsafe` 认这种写法。
-3. dsh 驱动的 `Spawn` 不再直接读本机：程序、包、家目录取握手的 `agents`；预设的 yml 用 `fs.read` 取到本地缓存再生成 patch，patch 和系统提示用 `fs.write` 写到那边。
-4. 记录：找文件用 `fs.list`，读用镜像。
-5. `/v1/internal/exec` 端点、TOKEN、在线状态；会话断开时状态灯显示“已断开”，不当作停止。
-6. 网页：新会话选机器；列表标机器名。
-7. 一个 Go 写的参考执行端（`internal/remote/executor`），测试用；回放录制的假 dsh 在 `internal/testagent/dsh.go`。
-8. （已做）Claude 在执行端：驱动的 `Spawn` 按 `Remote` 走（系统提示文件写到那边），记录在那边的 `~/.claude/projects/` 用 `FindRemote` 找。只读那边的 `~/.claude`。项目目录名照 Claude 的规则（每个不是 ASCII 字母数字的 UTF-16 单元换成 `-`）；超过 200 的 Claude 会截断加哈希，这种找不到记录。
-9. （已做，`internal/computer/join`）二进制的执行端模式（当时叫 `ir join <地址>`，2026-12-04 换成接入码），复用 `internal/remote/executor`，配对、存 TOKEN、常驻（见“平台差异”）、找 agent（npm 的 `.cmd` 垫片解析成 `node` + 入口 js）。
-10. （已做）`ir cp`、列目录（`GET /v1/internal/files?path=<电脑>@<节点>:路径`）认执行端的地点（`fs.read`/`fs.write`/`fs.list`），只给本机的 `ir`：读按 `MaxRead` 分块不限大小；写到那边按 `MaxRead` 分块（`fs.write.part`，2026-11-30），不限大小；没报 `fs.write.part` 的旧执行端仍是一次 `fs.write`，限 4MB。`ir sh` 已做。
-11. （已做）执行端上的会话里 agent 调 `ir`，见“远端的 ir”。
-12. 任何 agent 都能在执行端跑（2026-11-08）：驱动不分本机和那边，程序取 `SpawnOptions.Command`（那边是握手的 `argv`），启动文件经 `LaunchFile`、系统提示经 `PromptFile`（那边写进 scratch）；agent 的不同只在注册表一行（`internal/agents`）：`FindRemote`（那边的记录在哪）、`HomeEnv`（握手给的家目录放进哪个变量）、`MinRemote`（最低版本）。已接：Claude、dsh、pi（已做，用 `scripts/dev/exec-mini.py` 在测试实例上实测：开会话、工具调用、记录镜像、执行端重启后续跑、停止）、Codex（2026-11-09，只有测试，实机待跑）。Codex 的家目录是那边的 `CODEX_HOME`，没有就 `~/.codex`；记录是 `sessions/YYYY/MM/DD/rollout-<那边本地时间>-<线程>.jsonl`，日期按那边的本地时间。线程 id 是 UUIDv7，前 48 位是毫秒时间：取它的 UTC 日期和前后各一天（任何时区的本地日期都在其中）三个目录，再看 `archived_sessions/`；不是 v7 的（旧版）从最新的日目录往回找，最多 400 个。没有线程（第一回合前）就没有记录；停了再开按线程 `thread/resume`。系统提示在这边读、经协议发过去，那边不写文件。测试：`internal/agents` 的 `TestCodexFindRemote`（三个日期、归档、旧 id、上限），`internal/session` 的 `TestRemoteCodex`（Go 参考执行端：用握手的 `argv` 和那边的 `CODEX_HOME` 启动、按线程找到记录并镜像；没有假的 Codex app-server，agent 是一个记下启动参数的 shell，回合没测）。
-13. 发现那边自己开的会话：dsh 的已做（见“远端 DSH”），不用执行端新增请求；Claude、pi 还没做。
-
-## 远端 DSH（用户，2026-11-08）
-
-那台机器上 dsh 自己的工作区和会话（DSH Desktop 开的），这边照样能选、能看、能接着聊。只用现有的 `fs.list`、`fs.read`、`fs.stat`，执行端不用改。代码：`internal/dshhome`（读 dsh 家目录里的文件）、`internal/discover/remote.go`（扫描、镜像）。
-
-- 读什么：家目录取 dsh 的 `home`（握手），没有就 `DSH_HOME`，再没有就 `~/.dsh`。
-  - `storages/workspace.json`：工作区（`unit` 为 `workspace`、`version` 2；`global.workspaceIds` 是顺序，`tables.workspaces[id]` 有 `path`、`title`、`sessionIds`；`global.archivedSessionIds` 是 Desktop 里归档的会话）。
-  - `storages/session_projcache/sessions/<id>.json`：每个会话一份小文件，`record.identity.cwd`、`rows.title.val`、`rows.timeContext.val.lastMessageTime`。
-  - `sessions/--<目录>--/<id>/session.vN.jsonl.zstd`：记录。开头那一帧的第一行是会话头（`cwd`、`origin`、`parentSession`），读前 8KB（不够再读 64KB）就有，用来认子 agent。
-  - 版本对不上的一律当没有：工作区退回用会话所在的文件夹，摘要退回用会话头。
-- 扫描：每台连着、装了 dsh 的机器每 30 秒一次，连上时立刻一次；只看变了的：`sessions/` 下的目录按修改时间、摘要文件按修改时间；没有摘要的会话每 10 分钟逐个看一次。同时最多 8 个请求。结果存在状态目录 `remote-dsh/<机器>.json`，重启、机器断开时照样列出。
-- 列表：全部扫描，有人开的会话的组才列（2026-11-10，见“远端工作区”）。不照本机“开始监视前就有的进归档”：第一次见到就显示，Desktop 里归档的进归档；之后 Desktop 里新归档的这边也归档，归档的有新内容再出来。显示标记的大小按那边记录文件的大小。分组照 `机器ID:路径`。
-- 记录：打开时才拉（`Mirror`，增量），放在状态目录 `remote-dsh/<机器>/<会话>/`；拉过的会话，扫描看到变了就跟着拉。断开时用已拉的。
-- 接着聊：发消息即接管（本机发现的 dsh 会话同样），在那台机器上 `session/resume`。插件每 5 秒报一次 Desktop 里开着哪些（`held.list`），这些会话显示“在别处运行”。Desktop 开着（拿着写锁）的会话，消息交给 Desktop 自己的那个 agent（插件的 `held.send`；`followup`／`steer`，来源 `user`，文本前带来源标记），任务在 Desktop 里接着跑，这边从镜像的记录里看（`SendReply.desktop`；`ir api message.create --wait` 等记录里出现回复、5 秒不再变化）；Desktop 没有它的 agent 时照常在那边 `session/resume`，被写锁拒绝（`session/writer-held`，Windows 上是命名信号量，这边查不到）就报“正在另一个 dsh（DSH Desktop）里打开”。用户，2026-11-08：执行端断开一次（Desktop 重启），Desktop 回来后会自己载入这些会话并拿着写锁，之前就再也接不上。接管后这边的进程运行期间 Desktop 写不了它，停掉就放开。Desktop 拿着、这边没在跑的会话，网页上改模型、强度直接在 Desktop 里改（`held.set`），不接管；会话状态的 `effortNow` 是它在 Desktop 里此刻跑的档位（2026-11-09）。
-- 进 Desktop 的工作区：这边在那台机器上开的 dsh 会话，会话进程里插件的那部分一建出会话就告诉 Desktop 里的插件，由它登记到会话目录的工作区（没有就新建），只登记一次。Desktop 的会话列表只随它自己进程里的会话刷新，别的进程建的会话要重新载入窗口才出现：插件在浏览器里的那一半盯着工作区列表，工作区里有会话列表没有的会话时，让会话列表重新拉一次（每个会话最多三次）。
-- 分组（用户，2026-11-08；2026-11-10 改）：Desktop 里不在任何工作区的会话（它的“未分组”）不归组（`workspace` 0，`loose`），不列，除非人开的或挂在拉起者下面；以前自动放进组的留在原组。读不到工作区登记表时照文件夹分组。执行端重新配对换了机器 ID，自动归到旧 ID 分组的会话改归新 ID 的分组。
-- 不同步（用户，2026-11-08）：插件在 dsh 设置里有自己的一页“Iridium”（`settings.section`，不在“插件”里；dsh web 和 DSH Desktop 共用这套设置外壳），上面是地址，下面每个工作区一个开关“同步到 Iridium”，最后一行是“未分组”（不在任何工作区里的会话，多是一次性的对话）。关掉的工作区按文件夹记在插件配置的 `unsynced`，未分组记在 `ungrouped: false`，随 `held.list` 报给这边（`unsynced`、`unsyncedUngrouped`）；这些会话（连同它们的子 agent）不列出，新会话的工作区列表里也没有，改了几秒内生效。只是这边不列，执行端照样能读那些文件。
-- 隐藏：撤了（2026-11-10）：组列不列由里面有没有人开的会话定，组的 `hidden`（库、`PATCH`）删掉。
-- 同步（用户，2026-11-09）：远端组右键菜单的“同步 DSH”（那台机器装了 dsh 才有；2026-12-04 起接口已删）立刻重读那台机器：工作区和会话（不等 30 秒的扫描）、模型和供应商（带 Desktop 此刻的设置重新探测，不用 3 分钟的缓存）、预设；那台机器的会话随即刷新。在跑的 agent 用的还是启动时的，下次启动才换。
-- 插件在 Desktop 进程里用 dsh 自己的服务：`sessions.list()`、`agents.get()`、`sessionController.selectModel`（插件的 `held.js`），`workspaceRegistry` 的 `resolveByPath`、`create`、`attachSession`。`ir` 的接入没有 `held.list`：不显示 Desktop 里开着的。
-
 ## 挂元素（2026-11-11）
 
-会话页面上多出的东西（`docs/next/plugin.md`）：一段 Satori 元素，挂在会话的某个位置，网页照元素画。核心不看内容，只存、显示、把按下的按钮交回挂它的一方。现在网页认一个位置 `effort`：思考强度滑条右边，第一个按钮是那把键，其余的按钮在键按下时排在滑条下面一行（子模式）。`<button>` 多认 `pressed`（开着）、`disabled`、`title`（说明或原因）。
+会话页面上多出的东西：一段 Satori 元素，挂在会话的某个位置，网页照元素画。核心不看内容，只存、显示、把按下的按钮交回挂它的一方。现在网页认一个位置 `effort`：思考强度滑条右边，第一个按钮是那把键，其余的按钮在键按下时排在滑条下面一行（子模式）。`<button>` 多认 `pressed`（开着）、`disabled`、`title`（说明或原因）。
 
 - 来源：Iridium 自己（Claude 的 UltraCode，`from` 为 `ir`）；执行端（`m:<机器>`，事件 `session.attach {session, place, content}`：`session` 是那台机器上 agent 自己的会话 id，执行端在本机时是本机的会话，`content` 是字符串或按语言的 `{"zh": …, "en": …}`，空即去掉；执行端断开，它挂的都去掉，重连后它再挂）；应用（`a:<应用>`，`PUT /v1/internal/sessions/{id}/attach/{place}`）。
 - 限制：位置名 `a-z0-9-`，至多 16 字；一份至多 4KB；同一来源一个会话至多 4 段；存内存，重启后由挂的一方再挂。
@@ -328,28 +236,18 @@ agent 的 `ir sh`：每条命令一个新进程，不经托管进程，不写文
 
 核心（`internal/session`、`server`、`cli`、`chat`、`remote`）不认识具体的 agent：某个 agent 独有的事放在它的通道里（`internal/harness/<agent>`），核心按会话的 agent 取通道、只问能力（`harness.Stater`、`Sender`、`Setter`、`Launcher`、`Models`、`Presets`、`Syncer`、`Retuner`、`Imager`），在 `cmd/iridium` 接线。静态的差异仍写在 `agents.Info` 的行里，驱动的差异仍是驱动的可选接口。
 
-- dsh 的通道（`internal/harness/dsh`）：DSH Desktop 拿着的会话（`held.*`：状态、转交消息、改模型强度）、模型目录（探测）、预设、启动时问插件的 `agent.presets`、`agent.prepare`（远端，和本机的 Desktop）。
+- dsh 的通道（`internal/harness/dsh`）：模型目录（探测）、预设与 `agent.presets`（本机 DSH Desktop）。
 - 工具读的图（`Imager`，2026-11-09）：记录里只写 handle、不带图的，由通道读。dsh 的 `read_image` 把图存进附件库（`<home>/attachments/v1/objects/<前两位>/<sha256>`），记录里是 `sha256:<hex>`；通道按会话所在的机器读本机的或经执行端 `fs.read`，核对 sha256，最近读的在内存里留 64MB。执行端不用改。
 - `Setter` 对在这边跑着的会话也问（2026-11-09）：由通道说是不是它的。dsh 的不接在这边跑着的会话，照旧走驱动。
 - Claude、Codex、pi 暂无通道：它们的差异都在 `agents.Info` 和驱动接口里。
 - 新接口只加在核心真要做决定的地方（显示状态、发消息、改设置、启动、显示图片），形状按核心的决定定，不按某个 agent 的协议定；只属于 dsh 的概念留在它的通道里。
-- 守护测试 `internal/harness/neutral_test.go`：核心包里出现 dsh 的名字就失败。还没搬的列在它的 `pending` 里：`/dsh/` 路由、`SendReply.desktop` 的等待、远端 dsh 会话的发现（`internal/discover/remote.go`，最大的一块，单独做）。UltraCode 的键在核心里画（`internal/session/attach.go`），和插件挂的走同一条路。
+- 守护测试 `internal/harness/neutral_test.go`：核心包里出现 dsh 的名字就失败。尚未迁出的条目列在它的 `pending` 里。UltraCode 的键在核心里画（`internal/session/attach.go`），和插件挂的走同一条路。
 
-## 远端的 ir（用户，2026-11-08）
+## 会话 TOKEN 与转发（远端的 ir）
 
-跨机器的多 agent 协同：本机的主 agent 经 @ 知道远端的位置，用 `ir new <agent> <电脑>@<节点>:路径` 给那边的 dsh 派活、看结果、搬文件；派出的会话挂在它下面（“远端工作区”）。那边的会话也能回过来找它。
-
-- `ir new <agent> <电脑>@<节点>:路径 "任务"` 在那台机器上开（路径按那边的写法，`~` 和空是那边的家目录；`/@ir/host@<节点>/<路径>` 是主机，写法见 `node.md`“名字”）。`--workspace <组>` 放进指定的组。会话里跑的，新会话挂在拉起者下面。`ir api channel.list guild_id=<组>` 只列那个组的会话；`channel.list`、`guild.list` 的目录一律写全：`/@ir/host@<本机名>/~/ir`、`/@ir/mac@<本机名>/Users/k/x`。位置的写法见 `internal/place`（网页 `web/src/places.ts`，同一张用例表）。
-- 那边的 `ir`：执行端握手声明 `irClient`，这边每次在那边启动 agent 时生成一个只属于这个会话的 TOKEN（前缀 `irs_`，托管目录只存它的哈希，重启一次换一个），经 `IRIDIUM_TOKEN` 给执行端；执行端在这个会话的托管目录里放一个 `ir`（`holds/<会话>/bin/`），排在它 PATH 的最前面，地址（自己连的那个，`IRIDIUM_URL` 给了就用它）和 TOKEN 直接写在里面：agent 跑的命令不一定拿得到它的环境变量（dsh 跑命令就不带 `IRIDIUM_*`，2026-11-08 实测）。dsh 插件的是 `ir.js`（`ir`、`ir.cmd` 用插件所在的 node 跑；DSH Desktop 里是它自己的程序，带 `ELECTRON_RUN_AS_NODE`）；`ir join` 的是这个二进制本身（脚本再执行 `bin/.ir/ir` 这个链接，按名字 `ir` 进命令行模式）。
-- 那边的 `ir` 只转发：把参数和当前目录发到 `POST /v1/internal/cli`，这边照常跑 `ir`，输出一行一行流回去，最后是退出码。请求算那台机器的 Bot 发的、代表这个会话：Bot 的规则照旧，算 agent 发的（消息并进对方当前回合），信里写成来自这个会话。Bot 被删，它的会话 TOKEN 一起失效。
-- 那边能用的：`new`（目录写全，可开到别的机器）、`send`、`wait`、`read`、`ls`、`find`、`stop`、`archive`、`unarchive`、`rename`、`ws`、`apps`。不能用：`cp`、`files`、`sh`、`run`、`secret`、`bot`、`usage` 和管理命令，这些碰的是 Iridium 所在机器的文件、命令和秘密，留给本机的会话和面板。
-- 2026-11-11 起 `ir` 只剩 `ir api`、`ir run`；那边能用 `ir api`。2026-12-03 起（kumo）那边也能用 `ir sh (<电脑>@<节点> | /@ir/<电脑>@<节点>/<目录>) -- 命令` 和 `ir cp <从> <到>`：就是 `ir api` 的 `machines/{id}/shell`（等到结束，边跑边出，退出码照搬）和 `files/copy` 的简写，权限不变。`files/copy` 在 HTTP 上只给别的电脑上 agent 的 `ir`（会话 TOKEN），要不是访客，跟它已经能 `ir sh host@<本机名>` 一样；网页、Bot 的 TOKEN 照旧 403。`ir run` 在凭据所在的主机上执行。有那台主机的执行权限时，可用 `ir sh` 调用那里的 `ir run`；主机按原发起人的凭据名单和范围校验。
-- 系统提示：执行端有 `ir` 的，给那边能用的命令（`irhelp.Remote`）；没有的，不提 `ir`。文件链接那行都给（2026-12-07 起，kumo 定）；秘密、Bot 两行只给主机上的。
-- 2026-12-07 起那边的 `ir` 能用 `POST internal/links`：会话所在那台电脑上的路径（写全），经执行端读来复制到主机再给链接（`docs/api.md`“文件链接”）。
-
-## 暂不做
-
-目录传输。
+- 本机 `ServeLocal` 执行端（DSH Desktop 进程内托管）在握手声明 `irClient` 时，每次启动会话生成一个仅属于该会话的 `irs_` TOKEN（托管目录只存哈希，重启重发），并写入托管目录的 `bin/ir`（`ir.js` / `ir.cmd`）。
+- 转发接口 `POST /v1/internal/cli` 将参数与当前目录流式转交本机 `ir` 执行并回传输出与退出码；身份代表该会话及其当前回合持有人（见 `docs/may.md`、`docs/gate.md`）。
+- 目录复制已由 `ir cp` 与文件接口支持（`internal/cli/shcp.go`、`ir api help files`）。
 
 ## 停不掉的进程（2026-11-19）
 

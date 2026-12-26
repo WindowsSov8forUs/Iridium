@@ -19,8 +19,8 @@ import (
 	"github.com/kumoSleeping/iridium/internal/version"
 )
 
-// The computers of the apps that run agents or command lines (docs/exec.md "握手"; draft 二「带
-// Agent」: no machines apart from apps): what each executor last said of itself (kept in the store,
+// The computers of the apps that run agents or command lines (docs/exec.md "握手"; no machines
+// apart from apps): what each executor last said of itself (kept in the store,
 // so one away is listed too), whether it is connected now, which of its agents are turned off.
 // GET /v1/internal/apps lists them with their apps; the pages fetch it again on the carried "terminals".
 

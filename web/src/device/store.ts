@@ -1,4 +1,4 @@
-// What this device keeps of this Iridium (docs/plan.md "本机缓存"): the pictures the worker keeps
+// What this device keeps of this Iridium (docs/web.md "本机缓存"): the pictures the worker keeps
 // (public/sw.js: faces, a session's pictures, thumbnails) and the chats' latest pages (chats.ts),
 // each written down in one database with its kind, size and last use. Swept by how long since it
 // was used and by the whole's size, at start and once a day; let go whole as the login ends.

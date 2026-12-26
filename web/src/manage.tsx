@@ -1650,7 +1650,7 @@ function AddComputerPage() {
   );
 }
 
-/** 凭据 (docs/api.md "身份": this machine's own way in alone): what waits on top, then each, a
+/** 凭据 (docs/access.md "成员": this machine's own way in alone): what waits on top, then each, a
  *  line making a new one. */
 function SecretsList() {
   const nav = useContext(Nav);

@@ -12,7 +12,7 @@ import (
 	"github.com/kumoSleeping/iridium/internal/fault"
 )
 
-// This computer as a computer of other Iridiums (docs/exec.md "接到别的 Iridium"; kumo,
+// This computer as a computer of other Iridiums (docs/exec.md "连接"; kumo,
 // 2026-12-04). A person joins it to one by the line that Iridium's page gives (ir computer
 // <address> <code>, run here); the desktop app, by logging in there. Here: what it is joined to
 // (GET /v1/internal/joined), taking it out of one (DELETE /v1/internal/joined/{host}), and an

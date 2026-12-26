@@ -1,4 +1,4 @@
-// What moved the page, and why (docs/动画调查.md §3.1 "移动记录"): each thing that moves rows, changes
+// What moved the page, and why (docs/动画.md "验收"): each thing that moves rows, changes
 // a row's height by an animation, or writes a scroll position says so here, with its reason. Only
 // a record: it changes nothing. Read by the probes (web/scripts) as window.__moves; the last ones
 // kept.

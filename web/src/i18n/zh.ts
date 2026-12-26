@@ -1907,7 +1907,7 @@ export const zh = {
   "manage.create": "创建",
   "manage.renewSure": "再按一次重新生成",
   "manage.linkHidden": "已隐藏",
-  // 身份 (docs/api.md "身份"; kumo, 2026-11-30): guest or not.
+  // 身份 (docs/access.md "成员"; kumo, 2026-11-30): guest or not.
   "ask.waitNonGuest": "等待成员批准",
   "ask.waitAsker": "等待其他成员回答",
   "ask.waitFar": "等待对方批准",

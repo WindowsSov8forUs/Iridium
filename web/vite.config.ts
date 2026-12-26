@@ -1,5 +1,5 @@
 /// <reference types="vitest/config" />
-// The web app (docs/plan.md "网页", "弱网"). `npm run build` writes it to internal/webui/dist, which
+// The web app (docs/web.md). `npm run build` writes it to internal/webui/dist, which
 // the Go binary embeds (internal/webui): hashed files under assets/ kept for good, the HTML asked
 // afresh, each script, style and WebAssembly module stored only as its brotli (x.br).
 import tailwindcss from "@tailwindcss/vite";
@@ -158,7 +158,7 @@ export default defineConfig({
   server: {
     host: "127.0.0.1",
     port: 7820,
-    // Allow importing the single-source AI guide (../internal/irhelp/guide.md?raw) in dev/vitest.
+    // Allow reading files from the repo root in dev/vitest (user guide lives in src/guidetopics.ts).
     fs: { allow: [".."] },
     // The daemon's own guard takes the page's Host and Origin as they are: keep the Host.
     proxy: {

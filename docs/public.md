@@ -134,8 +134,9 @@ cloudflared 由 Iridium 跑，不再装成单独的系统服务（以前 Mac 是
 
 步骤在守护进程里跑（`public.Flow`），记在状态目录的 `cloudflared/flow.json`；页面关了照样往下走，停在出错或要回答的那一步。
 
-- `GET /v1/internal/public`：`PublicState`：`gated`（谁要登录，推出来的）、`origin`、`listen`、`listenAll`，加了方式（`method`）、隧道在不在跑（`tunnel`）、步骤（`flow`：每一步 `key`、`state`（wait、run、ask、done、fail）、`note`；授权链接 `link`；问子域名时 `ask` 和 `domain`；自定义域名时本机地址 `local`）。事件里的 `public` 是同一份，只给本机 Master 和 `Member`。他们回合里的 agent 可读（`GET`）。
-- `POST /v1/internal/public/local`：本机窗口的入口（一次性链接和本机 cookie），只限主机自己的 `ir`（socket，本人），非访客的网页登录也不行：经网络要本机 cookie 就又是那个洞。`GET /_ir/local?code=` 换 cookie，只在本机地址、没有转发头时答。
-- `POST /v1/internal/public/flow {method, host?|url?}`：开始或接着做；`POST …/flow/answer {host}`：回答子域名；`POST …/flow/retry`：从停下的那一步接着做；`DELETE /v1/internal/public`：关闭；`PUT /v1/internal/public {origin, listenAll?}`：给了 `listenAll` 只切监听，否则设公网地址（空为清掉）；`POST …/tunnel` 同。只有本机 Master 和 `Member` 本人，哪里来的都行；清地址（`DELETE`、`PUT` 空地址）和切监听不能经公网地址本身，`Me.viaPublic` 告诉网页这次请求是不是经公网地址来的（按钮置灰）。这台网页终端里的 `ir` 都不行。
+- 完整路由表与请求字段见 `ir api help public`（以 `internal/irhelp/api.txt` 为准）。
+- `GET /v1/internal/public`：本机 Master 与管理员（及他们回合里的 agent）可读 `PublicState`；事件里的 `public` 为同一份。
+- `POST /v1/internal/public/local`：仅限主机自己的 `ir`（socket，本人）获取一次性链接与本机 cookie；`GET /_ir/local?code=` 仅在本机地址且无转发头时换 cookie。
+- 启停流程、设公网地址与切监听仅限本机 Master 与管理员本人，且网页终端里的 `ir` 一律禁止；清地址和切监听不能经公网地址本身执行（网页按 `Me.viaPublic` 置灰）。
 - 外网检查：`/_ir/health?probe=<随机串>`，检查进行中这个串有效，不管 Host 都回答 `{ok, probe, outside}`；`outside` 为否（回环或本机地址、没有转发头）就不通过。
 - 子域名撞名：用授权时拿到的令牌查 Cloudflare 的 DNS 记录，指向本机这条隧道的复用，别的不动、再问名字。关闭时删的也只是指向这条隧道的那条记录。

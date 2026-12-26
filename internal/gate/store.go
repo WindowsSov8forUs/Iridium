@@ -13,7 +13,7 @@ import (
 )
 
 // Endpoint kinds: what the gate holds, a login of this node (a person, or a Bot) or an app. The
-// store keeps logins and apps in tables of their own (docs/next/decisions.md 1-4).
+// store keeps logins and apps in tables of their own (docs/gate.md "应用和登录").
 const (
 	KindPanel   = "panel"   // a person: one browser, logs in with a passkey
 	KindBot     = "bot"     // a Bot: a program speaks as it, by its TOKEN (none: nothing connects)

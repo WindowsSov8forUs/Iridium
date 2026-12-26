@@ -41,7 +41,7 @@ const runsKey = (channel: string, name: string) => ["scriptRuns", channel, name]
 export function useScripts(channel: string): Script[] | undefined {
   const seq = useCarried<number>("scripts");
   const qc = useQueryClient();
-  // A non-guest's (docs/api.md "身份"): none asked for a guest.
+  // A non-guest's (docs/access.md "成员"): none asked for a guest.
   const full = useHostAccess();
   const q = useQuery({ queryKey: scriptsKey(channel), queryFn: () => api.scripts(channel), staleTime: 5_000, retry: false, enabled: !!channel && full });
   const first = useRef(true);

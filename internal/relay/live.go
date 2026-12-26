@@ -12,7 +12,7 @@ import (
 	"github.com/kumoSleeping/iridium/internal/session"
 )
 
-// Messages as they are written (docs/next/ui.md): what an agent says in a turn a channel's
+// Messages as they are written (docs/satori.md "边写边发与工作行"): what an agent says in a turn a channel's
 // message woke is a message of that channel (docs/route.md: routeOf says which) from the moment it
 // begins to write it (message-created, _data.writing), changed as it grows (message-updated, the
 // whole of it each time) and once more when it is whole. What it does after is that message's

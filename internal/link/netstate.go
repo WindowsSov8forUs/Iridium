@@ -1,7 +1,7 @@
 package link
 
 // Trusted-network discovery, candidate address filtering, source-IP-bound dialing, and 5s
-// network re-evaluation for direct links (link-direct-design.md §4.2, §5.3, §6.5).
+// network re-evaluation for direct links (docs/link.md "局域网直连").
 
 import (
 	"context"

@@ -1,6 +1,6 @@
 // Package machineid is a hash of this computer's own ID, which an executor's hello says
 // (wire.Hello.MachineID): an app on the Iridium's own computer is told by it, so the host's agents
-// are not offered twice (docs/next/decisions.md 22). It guards against a mistake, not an attacker:
+// are not offered twice (docs/access.md "同一台机器"). It guards against a mistake, not an attacker:
 // any executor may say any hash.
 package machineid
 

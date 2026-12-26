@@ -138,7 +138,7 @@ export const Bar = memo(function Bar({ s, onSheet, onSide, onBack, recordOnly, o
   const late = cold.current && s?.id === firstId.current ? "g-fade" : "";
   const more = useRef<HTMLButtonElement>(null);
   // A guest sees only the channels it is in, where it adds agents and renames as a member does
-  // (docs/api.md "身份"); its row's menu is its own (sessionActions).
+  // (docs/access.md "成员"); its row's menu is its own (sessionActions).
   const full = useHostAccess();
   // Desktop ⋯ holds only the session's own actions and colour tags; no 新建会话 here (kumo, 2026-12-05).
   // A phone's ⋯ puts 待办 first, its count a mark on ⋯ (kumo #223: "把右上角的收件箱改成那个三个点

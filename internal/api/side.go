@@ -1,7 +1,7 @@
 package api
 
 // Side is the carried state "side" and GET /v1/internal/side: the caller's 收件箱 and 收藏 as rows
-// (docs/workspaces.md "底部"), worked out here so that the desktop app shows another Iridium's
+// (docs/app.md "应用页面"), worked out here so that the desktop app shows another Iridium's
 // beside this one's without that Iridium's page (docs/app.md "跨服"). The page draws this
 // Iridium's own from it too: one way of telling them.
 type Side struct {

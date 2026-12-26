@@ -23,7 +23,7 @@ tar xzf iridium-linux-amd64.tar.gz
 ```
 
 - ARM 机器换成 `iridium-linux-arm64.tar.gz`。`-prefix`、`-bin` 改位置。
-- 之后升级：打开设置时查新版，有新版点“更新”（全部手动，2026-11-26；`POST /v1/internal/update`，仅 `admin[bash]`）；进不了设置时在那台电脑上重跑安装脚本（只换程序，按 Release 的 SHA256SUMS 校验），再 `systemctl --user restart iridium`。
+- 之后升级：打开设置时查新版，常规稳定版服务端手动点“更新”（`POST /v1/internal/update`，仅 `admin[bash]`）；开启 Beta 或 Link 同步更新时自动跟进，桌面端预下载与完整策略见 `docs/api.md`“更新”。进不了设置时在那台电脑上重跑安装脚本（只换程序，按 Release 的 SHA256SUMS 校验），再 `systemctl --user restart iridium`。
 
 从源码装：
 
@@ -61,19 +61,19 @@ CI 里每个平台一台 Linux 机器同时编（`release.sh … build`，`PLATF
 ir public        # 在真正的终端里跑；网页的设置里只看状态
 ```
 
-1. 选方式：Cloudflare（要一个托管在 Cloudflare 上的域名），或自定义域名（反代、Tailscale Funnel 等，指向 `http://127.0.0.1:7810`）。
+1. 选方式：Cloudflare（要一个托管在 Cloudflare 上的域名），或自定义域名（反代、Tailscale Funnel 等，指向 `ir status` 显示的本机端口；新实例从 `7650` 起取空闲端口）。
 2. Cloudflare：打开它给的登录链接选域名，填子域名（默认 `ir`），它建隧道、加 DNS、跑隧道。自定义域名：填地址。
 3. 外网检查通过后才开 Passkey。
 4. `ir invite` 拿邀请，手机打开，起名、注册 Passkey。
 
-撤掉：`ir public off`（Cloudflare 的隧道和 DNS 记录一起删）。细节见 `docs/public.md`。
+撤掉：`ir public off`（Cloudflare 的隧道和 DNS 记录一起删；若曾开启 `listen all` 直连，还须再跑 `ir public listen local` 恢复仅回环监听）。细节见 `docs/public.md`。
 
 ## 检查
 
 ```sh
 systemctl --user is-active iridium.service      # active
-ss -ltn | grep ':7810 '                         # 只听 127.0.0.1
-curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:7810/   # 200
+ir status                                       # 查看实际监听地址与端口（新实例从 7650 起）
+curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:<端口>/   # 200
 ir api channel.list
 ```
 
@@ -125,3 +125,12 @@ rm -r ~/.local/opt/iridium ~/.local/bin/ir ~/.config/systemd/user/iridium.servic
 ## 测试部署
 
 `scripts/test-deploy.sh up|down`：装到临时目录、临时状态，用假 agent，单元名 `iridium-test-deploy-*`，随机端口。不碰正式服务。
+
+## 为系统预留
+
+所有 agent、它们启动的服务和本机终端命令（`ir sh`、网页终端）合在独立资源组里（`internal/reserve`），总占用上限为整机扣除预留后的余量；Iridium 主进程、隧道和系统在其外：
+
+- **Linux（systemd）**：统一放入 `iridium-work-*.slice`（设置 `MemoryMax` / `CPUQuota`）；CPU 争用时先按人平分，再按该人的 agent 与服务平分（无人使用的算力可借给他人）；内存超限时仅在 slice 内先杀 agent 派生进程，再杀服务。`/tmp` 内存盘写入计入对应 slice。
+- **Windows**：使用嵌套 Job Object，CPU 公平调度规则相同，内存达上限后不再继续分配。
+- **macOS / 无 systemd Linux**：以低优先级（`nice` 10）运行，不设 CPU 硬上限；macOS 每 3 秒巡检一次内存，超限时结束 agent 派生的最大进程。
+- **默认值与配置**：默认预留内存为整机 1/4（2–6 GB，不超过一半），CPU 为 8 核及以上留 2 核、2–7 核留 1 核、单核不留；可在设置 › Iridium 调整，或写配置项 `reserve.memoryMB`、`reserve.cpuCores`（省略为自动，`0` 为不预留）。更新前已启动的进程在下次启动后纳入。

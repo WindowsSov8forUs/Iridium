@@ -324,7 +324,7 @@ func (s *Service) placed(m channel.Message) *activity.Activity {
 }
 
 // activityElement is what an agent did before it said a message, as an element after the
-// words (docs/satori.md "活动"): counts as attributes; paths: the files changed too, each a
+// words (docs/channels.md "活动"): counts as attributes; paths: the files changed too, each a
 // child. "" for nothing done.
 func activityElement(a *activity.Activity, paths bool) string {
 	if a == nil || a.Empty() {
@@ -396,7 +396,7 @@ type LogData struct {
 	// Writing: the agent is writing it now (channel.Data.Writing).
 	Writing bool `json:"writing,omitempty"`
 	// Ask: an ask's message while the ask is open: the ask itself (api.Ask, its words masked),
-	// for a page to put in place of its composer till it is answered (docs/next/ui.md). None once
+	// for a page to put in place of its composer till it is answered (docs/satori.md "边写边发与工作行"). None once
 	// it is over: the message-updated that says so has none.
 	Ask json.RawMessage `json:"ask,omitempty"`
 	// Answer: an ask's message once a person answered it: who and what (channel.Answer).

@@ -51,7 +51,7 @@ type Identify struct {
 	Watch []string `json:"_watch,omitempty"`
 	// Live: Iridium's own: the connection takes an agent's message as it is written
 	// (message-created as it begins, message-updated as it grows and as its work goes on:
-	// docs/next/ui.md) in place of message-created once it is whole.
+	// docs/satori.md "边写边发与工作行") in place of message-created once it is whole.
 	Live bool `json:"_live,omitempty"`
 	// Rows: Iridium's own: "live" and "archived" whole once, then by the rows that changed
 	// (api.RowsChange).

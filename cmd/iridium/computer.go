@@ -19,7 +19,7 @@ import (
 	"github.com/kumoSleeping/iridium/internal/irhelp"
 )
 
-// iridium computer (docs/exec.md "电脑一端"): this computer as a computer of other Iridiums, for
+// iridium computer (docs/exec.md "安装"): this computer as a computer of other Iridiums, for
 // one with no window. It changes the settings the runtime follows (internal/desktop, the same the
 // app's page changes) and reads what the runtime says of each join; the joining is the runtime's.
 

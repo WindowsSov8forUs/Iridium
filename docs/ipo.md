@@ -12,7 +12,7 @@
 - `tap` / `hold` / `swipe` / `scroll`：支持色标编号（如 `C4`）、控件编号（如 `U3`）和上一张图的像素坐标（`x,y`）（`force` 可跳过焦点窗口与局部画面校验，不跳过前台应用、屏幕方向与锁屏/禁截保护）。`tap`、`hold`、`swipe` 比对目标处局部画面；`scroll` 不比对局部画面，只检查前台应用、焦点窗口（未开 `force` 时）与屏幕方向，便于连续滚动。`U` 编号对照执行 `ui` 那一刻保存的独立参考画面、应用与窗口（即使 `image: false` 也会更新，也支持对新 `U` 编号直接 `zoom`）；色标与像素坐标仍对照上次真正返回给调用方的全屏图；后续无目标的 `type` 与非导航 `key` 对照最新活跃屏幕的应用与窗口。
 - `type` / `key` / `back` / `home` / `recents` / `wake` / `open` / `apps`：`type` 仅支持英文、数字和常用 ASCII 符号（含中文或非法字符整段拒绝且零命令执行）；`type` 与非导航 `key` 仍对照上一行操作后的屏幕状态；`wake` 单独用于点亮息屏；`open` 仅接受包名且启动前校验存在；`apps [关键词]` 列出已启用应用包名。
 
-MCP 工具（`ipo`）与命令行（`ir ipo <手机>@<节点> ...`）均接收 `phone`、`script`、`image`（默认 `true`）、`session`、`no_zones` 和 `force`。
+命令行用法为 `ir ipo <手机>@<节点> [--no-image] [--no-zones] [--force]`（见 `ir ipo --help`）；MCP 工具 `ipo` 的字段（`phone`、`script`、`image`、`session`、`no_zones`、`force`）以 `internal/ipo/prompt.go` 为准。
 
 ## 防误触、并发与人手打断
 

@@ -3,7 +3,7 @@
 import { describe, expect, test } from "vitest";
 import { keepMe, pressLogin, setApp } from "../src/chat/channel/setup";
 
-// A guest is in a channel by its own name alone (docs/api.md "身份"): 全部 does not bring it
+// A guest is in a channel by its own name alone (docs/access.md "成员"): 全部 does not bring it
 // in, and naming everyone else does not gather it into 全部.
 // Each app by its ID whole: this Iridium's people "home", a linked one's "peer".
 describe("a login apart (a guest)", () => {

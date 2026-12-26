@@ -930,7 +930,7 @@ func (s *Server) upgradeUsageModels() error {
 	return nil
 }
 
-// folderRef is a place link in words (docs/plan.md "@"): ir:folder/<where>, <…> round it when
+// folderRef is a place link in words (docs/channels.md "元素" "@"): ir:folder/<where>, <…> round it when
 // it has a space.
 var folderRef = regexp.MustCompile(`(<ir:folder/)([^<>\n]+)>|(ir:folder/)([^\s()<>\[\]]+)`)
 

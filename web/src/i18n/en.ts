@@ -1907,7 +1907,7 @@ export const en: Dict = {
   "manage.create": "Create",
   "manage.renewSure": "Press again to renew",
   "manage.linkHidden": "Hidden",
-  // 身份 (docs/api.md "身份"; kumo, 2026-11-30): guest or not.
+  // 身份 (docs/access.md "成员"; kumo, 2026-11-30): guest or not.
   "ask.waitNonGuest": "Waiting for a Member",
   "ask.waitAsker": "Waiting for another member",
   "ask.waitFar": "Waiting for the other side",

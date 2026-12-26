@@ -55,7 +55,7 @@ export const agentsQ = { queryKey: ["agents"], staleTime: 3_600_000, ...keptQuer
  *  node's (docs/link.md "对方 agent 的操作"). */
 export const agentsAt = (id: string) => (isFar(id) ? { queryKey: ["agents", catalogScope(id)], staleTime: 60_000, ...keptQuery(`agents:${catalogScope(id)}`, (api) => api.agents(id)) } : agentsQ);
 /** The credentials (GET secrets): names, notes, never values; this machine's own way in alone
- *  (docs/api.md "身份"). The settings' 凭据 (credentials.tsx), its count and the composer's 存为凭据
+ *  (docs/access.md "成员"). The settings' 凭据 (credentials.tsx), its count and the composer's 存为凭据
  *  (chat/savesecret.tsx) read it; asked ahead with the settings (app.tsx loadPanels). */
 export const secretsQ = { queryKey: ["secrets"], queryFn: asked((api) => api.secrets()), staleTime: 30_000 };
 /** Hosts reachable for live ICU screen preview (probed by the server; empty when unsupported). */
@@ -68,7 +68,7 @@ export const foldersQ = (path: string, machine?: string) => ({ queryKey: ["folde
 export const selfQ = { queryKey: ["self"], queryFn: () => api.self(), retry: false };
 export const useAgents = () => useQuery(agentsQ);
 export const useAgent = (a: string) => useAgents().data?.find((x: AgentInfo) => x.agent === a);
-/** Iridium's settings: a non-guest's (docs/api.md "身份"); none asked for a guest. */
+/** Iridium's settings: a non-guest's (docs/access.md "成员"); none asked for a guest. */
 export const settingsQ = { queryKey: ["settings"], staleTime: 60_000, ...keptQuery("settings", orNone((api) => api.settings())) };
 export const useSettings = () => useQuery({ ...settingsQ, enabled: canUseHost(useMe().data) });
 /** The update: as the stream carries it, else as asked for. */
@@ -250,7 +250,7 @@ export const readsNames = (me?: Pick<Me, "all"> | null) => !!me?.all;
 export const useHostAccess = () => canUseHost(useMe().data);
 export const useAllAccess = () => canUseAll(useMe().data);
 
-/** 访客模式 changed while the page is open (docs/api.md "身份"; kumo, 2026-12-02: a login made a
+/** 访客模式 changed while the page is open (docs/access.md "成员"; kumo, 2026-12-02: a login made a
  *  guest and not again 16 s later drew as a guest's till reloaded, its "me" kept five minutes):
  *  who this is is asked again as the stream's count of app changes moves (such a change moves
  *  it) and as the stream opens again; once it says otherwise, everything asked for as the other
@@ -400,7 +400,7 @@ export function useAppsAt(id: string) {
   return far ? { data: enabled ? remote.data : undefined, isLoading: remote.isLoading } : { ...local, isLoading: false };
 }
 
-/** A computer (k_glossary "电脑"): the host, or an app that paired as one or has said its system.
+/** A computer (docs/node.md "四样东西"): the host, or an app that paired as one or has said its system.
  *  Not among a channel's people: it is not invited (the owner, 2026-11-14). */
 export const isComputer = (a: Pick<App, "host" | "computer" | "type">) => !!a.host || !!a.computer || a.type === "computer";
 

@@ -1,4 +1,4 @@
-// The conversation's one table (docs/next/ui.md §3 "行表"; src/chat/channel/log.ts, rows.ts): what
+// The conversation's one table (docs/前端设计规范.md "对话里谁在哪"; src/chat/channel/log.ts, rows.ts): what
 // the events, the log's pages and this page's own bubbles make of the rows, in what order, under
 // which heads. The same events always give the same rows.
 import { describe, expect, test } from "vitest";

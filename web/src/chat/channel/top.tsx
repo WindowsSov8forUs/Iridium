@@ -129,7 +129,7 @@ export function TopRight({ id }: { id: string }) {
   const kinds = (useQuery(agentsAt(id)).data ?? []).filter((a) => !a.missing).map((a) => a.agent);
   const members = useMembers(id);
   // Its agents' own model menus too (members.tsx MemberItems). A guest of the channel adds
-  // agents of this Iridium and sets theirs as a member does (docs/api.md "身份"); no Bot, no
+  // agents of this Iridium and sets theirs as a member does (docs/access.md "成员"); no Bot, no
   // Iridium linked: those not asked ahead for it.
   const full = useHostAccess();
   const apps = useAppsAt(id).data;
@@ -344,7 +344,7 @@ export function TopRight({ id }: { id: string }) {
  *  card (script); then 邀请. */
 function MemberList({ id, intend, viewers, joinedBots, ask, script, inviteFirst, done }: { id: string; intend: () => void; viewers: Viewer[]; joinedBots: ChannelBot[]; ask: (a: Ask) => void; script: (p: ScriptPage) => void; inviteFirst?: boolean; done: () => void }) {
   const list = useList();
-  // A guest: its agents as a member has them; no record, no scripts (docs/api.md "身份").
+  // A guest: its agents as a member has them; no record, no scripts (docs/access.md "成员").
   const full = useHostAccess();
   const scripts = useScripts(id) ?? [];
   const members = useMembers(id);

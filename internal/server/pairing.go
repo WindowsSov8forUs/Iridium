@@ -30,7 +30,7 @@ import (
 	"github.com/kumoSleeping/iridium/internal/session"
 )
 
-// Pairing (draft 二「接入」, decisions 6-11): the one way an app comes in, a computer (Lite Bash)
+// Pairing (docs/api.md "配对"): the one way an app comes in, a computer (Lite Bash)
 // or any other (ir bot). POST /v1/internal/pair, past the gate without a login, always taken (kumo,
 // 2026-12-02: no switch; the limits below and a person's allowing keep it): a code to show and a request to ask after. A
 // person sees an app_join need with the same code. The name is the asker's (kumo, 2026-12-06): one
@@ -666,7 +666,7 @@ func cleanPair(m api.PairRequest) api.PairRequest {
 		m.OS = ""
 	}
 	m.Name = strings.TrimSpace(m.Name)
-	// A computer or an app, by what it says (k_glossary "电脑"): one that says its system is a
+	// A computer or an app, by what it says (docs/node.md "四样东西"): one that says its system is a
 	// computer, whatever its type says; no other is.
 	m.Type = truncRunes(strings.TrimSpace(m.Type), 16)
 	if m.OS != "" {

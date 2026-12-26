@@ -38,7 +38,7 @@ func (e *NameError) Error() string { return "gate: name " + strings.ReplaceAll(e
 
 // reservedNames are taken by what is built in: this node (place.HostNames: host, 主机, 本机,
 // local, Iridium), the old app ir_web, Iridium itself (shown as Ir) and unknown sources (未知), in both
-// UI languages (docs/next/decisions.md 5).
+// UI languages (docs/gate.md "应用和登录").
 var reservedNames = append(slices.Clone(place.HostNames), "ir_web", "Ir", "未知", "unknown")
 
 // termIDShape: a terminal's ID (term.IsID: t- and four hex digits), which ir sh takes in a

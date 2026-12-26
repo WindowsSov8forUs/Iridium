@@ -1,6 +1,6 @@
 // A channel as a chat (docs/channels.md): every chat in Iridium — 0, 1, or several agents — is
 // drawn by this one page. Its members are a key at the bar's right (top.tsx). The conversation is
-// the channel's messages and nothing else (docs/next/ui.md §1), as the log holds them (log.ts,
+// the channel's messages and nothing else (docs/前端设计规范.md "对话里谁在哪"), as the log holds them (log.ts,
 // rows.ts): your words a bubble on the right, anyone else's on the left under their face, one face
 // for a run of one sender's; an agent's as Markdown under its face, nick and what it runs as, its
 // usage (context ring, quota bars) after that, what it did after each one line under it (work.tsx);
@@ -592,7 +592,7 @@ export function ChannelPage({ id, sheet = 0, record }: { id: string; sheet?: num
   }, [id, hold, log.loaded]);
   // Who works, lent to the top bar's work key (workkey.tsx) before paint at each draw: its agents,
   // a node's channel's its node's (their states by stateAt, as their records are). Stopping a turn
-  // is one of the channel's people's, a guest's too (docs/api.md "身份").
+  // is one of the channel's people's, a guest's too (docs/access.md "成员").
   const workers = isFar(id) ? farAgents : agents;
   useLayoutEffect(() => void lendWork(id, { agents: workers, stateAt, msgs: log.msgs, jump: fx.jump, may, solo: workers.length === 1 }));
   useLayoutEffect(() => () => unlendWork(id), [id]);
@@ -925,7 +925,7 @@ export function ChannelPage({ id, sheet = 0, record }: { id: string; sheet?: num
  *  message: what the page gives it stays the same objects till then. */
 const ChannelComposer = memo(function ChannelComposer({ composer, s, solo: sole, agents, listeners, people, quote, unquote, onEdit, onSent, onSentDone, modelOpen, setModelOpen, modeOpen, setModeOpen }: { composer: React.RefObject<ComposerHandle | null>; s: LiveSession; solo?: LiveSession; agents: AgentRow[]; listeners?: AgentRow[]; people: AgentRow[]; quote?: { n: number; who: ReactNode; text: ReactNode; edit?: boolean }; unquote: () => void; onEdit: (n: number, words: string) => Promise<void>; onSent: (x: Sent) => void; onSentDone: (x: Sent) => void; modelOpen: boolean; setModelOpen: (o: boolean) => void; modeOpen: boolean; setModeOpen: (o: boolean) => void }) {
   // The sole agent's own commands, keys and model, mode and effort: one of the channel's people's,
-  // a guest's too, from what it is shown of the agent (docs/api.md "身份"; its modes no bypass).
+  // a guest's too, from what it is shown of the agent (docs/access.md "成员"; its modes no bypass).
   const solo = sole;
   useLang();
   const mode = useMode(solo ?? s);
@@ -1044,7 +1044,7 @@ export function ReadMarks({ readers, agents }: { readers: Reader[]; agents: Agen
  *  pressed its record (上下文, recordopen.ts). off: shown, not to be answered (the one looking is
  *  not of the channel's people). */
 export function Of({ a, children, off }: { a: AgentRow; children: ReactNode; off?: boolean }) {
-  // A guest sees no agent's own session (docs/api.md "身份"): its name, not a key to it.
+  // A guest sees no agent's own session (docs/access.md "成员"): its name, not a key to it.
   const full = useHostAccess();
   // Its record fetched ahead, the window whole as it opens.
   const ahead = useAhead(full ? () => void recordAhead(a.session) : undefined, [a.session, full]);

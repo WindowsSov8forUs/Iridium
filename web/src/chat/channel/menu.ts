@@ -6,7 +6,7 @@
 export type MenuKey = "call" | "compact" | "model" | "mode" | "stop" | "recv" | "approve" | "role" | "session" | "remove";
 
 /** The items of an agent's menu, in order. may: the one looking is of the channel's people (else
- *  only what reads), a guest of it too; full: not a guest (docs/api.md "身份"); call: the page has
+ *  only what reads), a guest of it too; full: not a guest (docs/access.md "成员"); call: the page has
  *  a composer to put "@nick" in; models, modes: how many it may pick from (its effort is the model
  *  menu's track, as the composer's: kumo, 2026-11-16); busy: it is at work; session: its session
  *  may be opened from here. No 审批模式 and no 上下文 in it (kumo, 2026-11-25: the mode is hardly

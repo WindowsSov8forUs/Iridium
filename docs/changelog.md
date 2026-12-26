@@ -24,7 +24,7 @@
 
 ## 发版时
 
-只在 `AGENTS.md`“Releases”允许时（kumo，2026-12-11）：0.2.xxx 由负责人（kumo、WindowsSov8、otae-c、StarFreedomX）在 Ir 里要、被反问一次后确认；0.3.0 只有 kumo 在 Ir 里明说。别的时候合并、推送都只是 Beta，不打标签、不写这一版的文件。
+仅在 `AGENTS.md`“Releases”授权时才发正式版，发版权限与确认流程以 `AGENTS.md` 为唯一准绳。其余合并、推送均只是 Beta，不打标签、不写更新日志。
 
 1. `scripts/changelog.sh draft`：要发的版本、规则、模板和上一版以来的提交（只打印，不写文件）。
 2. 按提交写 `changelog/<版本>.md`：用户看得见的变化，不是一条提交一条；版本内来回改的不写。

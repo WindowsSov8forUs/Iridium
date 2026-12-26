@@ -1,4 +1,4 @@
-// 编辑资料 (docs/next/group.md "改资料"): the one page a card is changed on, opened from the
+// 编辑资料 (docs/channels.md "资料"): the one page a card is changed on, opened from the
 // card, the face's menu, the members' list, the bar's face, ⋯. What is being edited is kept
 // here; the chat draws the page over itself (chat.tsx), its code fetched then (edit.tsx).
 import { useSyncExternalStore } from "react";

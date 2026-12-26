@@ -1,5 +1,5 @@
 // Package dshhome reads what DeepSeek Harness keeps in its home ($DSH_HOME, ~/.dsh) besides the
-// transcripts themselves (docs/exec.md "远端 DSH"): its workspace registry, the one DSH Desktop's
+// transcripts themselves (docs/exec.md "dsh 插件"): its workspace registry, the one DSH Desktop's
 // sidebar shows (storages/workspace.json); its sessions' projection cache, one small document per
 // session with its folder and title (storages/session_projcache/sessions/<id>.json); and a
 // transcript's header line, from the first bytes of its zstd file. Formats as of dsh 0.2.2;

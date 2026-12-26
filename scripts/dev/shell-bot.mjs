@@ -1,5 +1,5 @@
 // ir join in Node, for a developer's tests, not shipped (docs/exec.md "开发测试用的连接"): joins this
-// computer to an Iridium once (a computer, k_glossary "电脑"), then lets its agents run command lines
+// computer to an Iridium once (a computer, docs/node.md "四样东西"), then lets its agents run command lines
 // here (ir sh). No agents of its own; anyone can write one like it. ir join <url> --shell, its
 // agents turned off in 应用管理, does the same without Node. Started when wanted, not kept running:
 // it exits after IDLE minutes with nothing started (30 by default, 0 never), and when the Iridium

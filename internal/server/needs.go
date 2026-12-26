@@ -21,7 +21,7 @@ const (
 	KeepAnswered = 10 * time.Minute
 )
 
-// needs are what waits for a person (k_glossary "需要"): apps asking to pair or for other
+// needs are what waits for a person (docs/api.md "需要"): apps asking to pair or for other
 // permissions, logins speaking the first time, and what agents' ir asked for that a person must
 // give (plan "ir": the token never enters the agent's conversation). Only pending Computer
 // requests survive a restart here. Other kinds may depend on process-local

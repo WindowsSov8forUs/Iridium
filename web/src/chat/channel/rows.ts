@@ -1,4 +1,4 @@
-// The conversation's rows (docs/next/ui.md §3 "行表"), pure for tests: a channel's messages, each
+// The conversation's rows (docs/前端设计规范.md "对话里谁在哪"), pure for tests: a channel's messages, each
 // number once, put in as the log, the events and this device's copy bring them; the bubbles of
 // what was sent from this page till each is a message; their order; and the runs of one sender
 // under one head. The table that holds them is log.ts ChannelLog; the page only draws what it gives.
@@ -91,7 +91,7 @@ export const RUN_GAP = 5 * 60_000;
 export const MARK_GAP = 60 * 60_000;
 const dayOf = (t: number) => new Date(t).toDateString();
 
-/** Rows one after another from one sender, under one head (docs/next/ui.md §1.5: nobody else's
+/** Rows one after another from one sender, under one head (docs/前端设计规范.md "对话里谁在哪": nobody else's
  *  between), each within RUN_GAP of the one before. author: the first's; none for a bubble of the
  *  one looking. key: the first row's. mark: the time said over it (a while, or a day, since the
  *  row before; the channel's first). bare: the same sender's run going on with only Iridium's
@@ -232,7 +232,7 @@ export function readMarks<S, R extends { member: string; seq: number }>(groups: 
   return out;
 }
 
-/** The asks open in the channel, as its messages say (docs/next/ui.md: an ask is a message that
+/** The asks open in the channel, as its messages say (docs/前端设计规范.md "对话里谁在哪": an ask is a message that
  *  carries the ask while it is open, and none once the update that ends it came): by the session
  *  of the agent that asks, oldest first. state: what each agent's own state says is open, taken
  *  only for an ask whose message is not among those held (said before the page's first). */

@@ -383,7 +383,7 @@ function BindNeedCard({ c }: { c: Need }) {
   );
 }
 
-/** An agent's ir invite (docs/api.md "身份"): the one allowing it says what the login it makes gets,
+/** An agent's ir invite (docs/access.md "成员"): the one allowing it says what the login it makes gets,
  *  as New invite does, with the channel the agent was called in (Need.channels). The link goes to
  *  this page alone, where it was allowed. */
 function InviteNeedCard({ c, at: here }: { c: Need; at: string }) {
@@ -964,7 +964,7 @@ function PairCard({ c }: { c: Need }) {
   );
 }
 
-/** A session's ask in the needs list (k_glossary "需要"): one choice answers it here, through its
+/** A session's ask in the needs list (docs/api.md "需要"): one choice answers it here, through its
  *  card as the session's own panel does, when its keys fit a row (two, short); one of more choices
  *  (several questions, many or long options) opens the session. */
 function AskNeedCard({ c }: { c: Need }) {

@@ -1,5 +1,5 @@
 // A channel's log as the page holds it (docs/channels.md), the one table the conversation is drawn
-// from (docs/next/ui.md §3 "行表"): the newest page, those before it as you scroll up, and what is
+// from (docs/前端设计规范.md "对话里谁在哪"): the newest page, those before it as you scroll up, and what is
 // said since: an event's message put in as it comes (made, changed: the whole of it again; taken
 // back), what the events missed fetched after the last number held; this device's copy before the
 // server's; and what was sent from this page, a bubble till it is a message. Each number once.

@@ -10,7 +10,7 @@ import (
 )
 
 // Windows on Iridiums are the app's own (kumo, otae-c, 2026-11-26: several Iridiums in one
-// window, a rail of them at its left as Discord's; docs/app.md "一个窗口多台服务器"): a window
+// window, a rail of them at its left as Discord's; docs/app.md "应用页面"): a window
 // of native UI (mygo's Content) showing the page of one of its panes, each an Iridium's page in
 // a web view (mygo.WebView). A pane not shown keeps its page: its connections, where it was
 // scrolled, what was typed in it. Window things (focus, close, its frame, maximised) are the

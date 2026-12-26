@@ -25,7 +25,7 @@ import (
 )
 
 // discoverRoutes are the workspaces, what lies over a session, and the folder picker
-// (docs/api.md "工作区和目录").
+// (docs/api.md "文件夹组和目录").
 func (s *Server) discoverRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /v1/internal/folders", s.folders)
 	mux.HandleFunc("POST /v1/internal/folders", s.makeFolder)

@@ -123,7 +123,7 @@ const SESSION_URL = new RegExp(String.raw`^ir:session\/(${LINK_SID})$`);
 const PROC_URL = /^ir:proc\/([0-9A-Za-z_.:-]{1,128})$/;
 const SID_ONLY = new RegExp(`^${LINK_SID}$`);
 
-/** A session, a place, or a managed process named in words (docs/plan.md "@", 2026-11-12): a link
+/** A session, a place, or a managed process named in words (docs/channels.md "元素", 2026-11-12): a link
  *  of Iridium's in the words where it was put, the same written by you and by an agent. */
 export type Mention =
   | { kind: "session"; title: string; id: string; agent?: string; text: string }

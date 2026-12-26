@@ -37,7 +37,7 @@ func (s *Server) peerApp(w http.ResponseWriter, r *http.Request) (string, bool) 
 }
 
 // linkUpdating records that the linked peer on this authenticated yamux connection is about to
-// restart for an update (docs/next/link-updating.md §3.1).
+// restart for an update (docs/link.md "对端更新中的重连与提示").
 func (s *Server) linkUpdating(w http.ResponseWriter, r *http.Request) {
 	peer, ok := s.peerApp(w, r)
 	if !ok {

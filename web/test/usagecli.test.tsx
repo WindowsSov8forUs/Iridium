@@ -1,4 +1,4 @@
-// CLI 补发统计 (docs/terminal-design.md 六): what CLI agents run in web terminals used, counted from
+// CLI 补发统计 (docs/term.md "底下" 六): what CLI agents run in web terminals used, counted from
 // their transcripts, is a line of its own in the 模型 table, right under its model's line, its logo
 // marked with a terminal; the lines above it stay what went through Iridium. A model used only by
 // CLIs stands where its figures put it. The person it is counted to has it among their own.

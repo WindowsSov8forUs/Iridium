@@ -19,7 +19,7 @@ import (
 	"github.com/kumoSleeping/iridium/internal/remote/wire"
 )
 
-// The folder picker (docs/api.md "工作区和目录"): here, at a computer, at another Iridium linked
+// The folder picker (docs/api.md "文件夹组和目录"): here, at a computer, at another Iridium linked
 // here, one way over the place's folder.Folder; what differs is the place's own (its guard, its
 // executor's roots, what it shares) and the picker's roots here (pickerRoots).
 

@@ -1,4 +1,4 @@
-// An agent's work as one line under its message (src/chat/work.tsx; docs/next/ui.md §3 "在干活"):
+// An agent's work as one line under its message (src/chat/work.tsx; docs/前端设计规范.md "对话里谁在哪" "在干活"):
 // the same one line in every state, running, done, or as an older message says it; pressed, its
 // steps open under it from the agent's record, and that is kept in this browser.
 import { QueryClientProvider } from "@tanstack/react-query";

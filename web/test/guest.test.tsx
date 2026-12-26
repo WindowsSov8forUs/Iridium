@@ -1,4 +1,4 @@
-// 身份 on the page (docs/api.md "身份"; src/guest.tsx): the channels a guest may be given,
+// 身份 on the page (docs/access.md "成员"; src/guest.tsx): the channels a guest may be given,
 // the invite form's submit rules, a login's host access changed with the server's warnings and the last
 // full login's refusal, an agent's invite need's defaults; and every entry point a guest
 // does not have, absent for it and there for a full one.
@@ -215,7 +215,7 @@ describe("an agent's invite need", () => {
   });
 });
 
-// Each entry point a guest does not have (docs/api.md "身份"): absent for it (hidden, not
+// Each entry point a guest does not have (docs/access.md "成员"): absent for it (hidden, not
 // greyed), there for a full one. present(el) says whether it is in what was drawn.
 type Entry = { name: string; draw: () => Promise<HTMLElement> | HTMLElement; present: (el: HTMLElement) => boolean };
 const label = (words: string) => (el: HTMLElement) => !!el.querySelector(`[aria-label="${words}"]`);
@@ -322,7 +322,7 @@ describe("a guest's page: what it may not do is not there", () => {
   });
 });
 
-// An ask's message in a channel, as a guest sees it (docs/api.md "身份"): open while the
+// An ask's message in a channel, as a guest sees it (docs/access.md "成员"): open while the
 // message carries the live ask; hers when it is among her needs (the stream's "needs").
 describe("a guest's asks", () => {
   const card = (id: string, kind: string) => ({ id, kind, title: "", summary: [], options: [] });

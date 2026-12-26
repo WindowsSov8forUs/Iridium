@@ -3,10 +3,10 @@
 // row of files (the user, 2026-11-08). One way a session shows in a conversation (the user,
 // 2026-11-09): a session named among the words (older messages, letters) or by its id (an agent's
 // words, ir send 4ceb1321 in a step) is the same card, in a row under it; the words stay as they
-// were written. Each goes there. A place named (docs/plan.md "@", 2026-11-10) is a card of the same
+// were written. Each goes there. A place named (docs/channels.md "元素", 2026-11-10) is a card of the same
 // kind: its folder (a cloud on it at another machine), its name, where it is. It opens the file
 // browser when the page has one.
-// Sessions and places named in what is written (docs/plan.md "@"; the user, 2026-11-12): a link of
+// Sessions and places named in what is written (docs/channels.md "元素"; the user, 2026-11-12): a link of
 // Iridium's among the words (refs.ts Mention), where it was put, drawn there as a download link is:
 // its agent's logo (a folder for a place), its name, underlined; pressed, a session opens it and a
 // folder opens the file browser (or openPlace outside a page with one). In the composer's box the

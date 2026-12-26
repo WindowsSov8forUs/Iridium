@@ -18,7 +18,7 @@ import (
 	"github.com/kumoSleeping/iridium/internal/store"
 )
 
-// The login a turn is for (decision 18, draft 二「权限」): of the input that began it. A person's
+// The login a turn is for (docs/may.md): of the input that began it. A person's
 // message is for that person; a message an agent sends with ir from session S, or a session it
 // starts, for S's own turn's login, down the chain to the first person. An agent's ir acts as
 // that login (within its app's), not as whoever first opened the session.

@@ -1,4 +1,4 @@
-// A place (a folder at this machine or at another, docs/plan.md "@"): pressed where it is named (a
+// A place (a folder at this machine or at another, docs/channels.md "元素"): pressed where it is named (a
 // card in a chat, the chat's 在哪干活), it is shown in the list: its group opened and scrolled to, as
 // a listed group holds it (sidebar.tsx); else the file browser opens there (app.tsx), 在此新建 in it. Nothing is kept.
 

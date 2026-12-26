@@ -1,4 +1,4 @@
-// 在哪干活 (docs/plan.md, 2026-11-10), pure for tests: the places under a chat's title, shown only
+// 在哪干活 (docs/channels.md "网页", 2026-11-10), pure for tests: the places under a chat's title, shown only
 // as the session runs at another machine, dispatched work (sessions hung under it, tree.ts
 // standing) or named a place (@):
 // its own folder first; each place it dispatched to, the sessions there; the places it named and

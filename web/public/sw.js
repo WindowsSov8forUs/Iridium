@@ -1,4 +1,4 @@
-// The page's worker: the device's own cache of pictures (docs/plan.md "本机缓存"). Web Push's
+// The page's worker: the device's own cache of pictures (docs/web.md "本机缓存"). Web Push's
 // handlers are gone (kumo, 2026-11-26). Registered by every page that can (https, or localhost;
 // src/device/boot.ts).
 

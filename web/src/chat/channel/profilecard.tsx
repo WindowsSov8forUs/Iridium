@@ -1,4 +1,4 @@
-// The card a face or an @name opens (docs/next/group.md "资料卡"; the user, 2026-11-16): one
+// The card a face or an @name opens (docs/channels.md "资料"; the user, 2026-11-16): one
 // for people, agents and apps. A banner (its face, large and out of focus: no background of its
 // own, kumo 2026-11-25), the face on
 // the banner's lower edge, then what it is called, what it runs as and its state, its intro (a

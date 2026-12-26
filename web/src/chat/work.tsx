@@ -1,4 +1,4 @@
-// What an agent did after a message of its own, as one line under its words (docs/next/ui.md §3
+// What an agent did after a message of its own, as one line under its words (docs/前端设计规范.md "对话里谁在哪"
 // "在干活"; a message of kind "work", no words, is this line alone). One line high whatever it says:
 // where the agent works when that is not the channel's folder, then while it runs its step and the
 // call, the stop key at the right; done, how many steps and how long. What older messages say they

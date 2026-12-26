@@ -1,4 +1,4 @@
-// Cards (docs/next/group.md "资料卡", "改资料"): an agent's menu as a list, the line a changed card
+// Cards (docs/channels.md "资料"): an agent's menu as a list, the line a changed card
 // leaves in a channel.
 import { describe, expect, test } from "vitest";
 import { eventParts, type EventWords } from "../src/chat/channel/lib";

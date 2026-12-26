@@ -5,7 +5,7 @@ import (
 	"strings"
 )
 
-// legacy answers every 0.1 /api path with no route: 404, not the web app's page (docs/legacy.md).
+// legacy answers every 0.1 /api path with no route: 404, not the web app's page (docs/api.md "请求").
 // The last three kept (/api/exec, /api/cli, /api/pair) served executors, ir join and the dsh plugin
 // from before v0.2.1; none is left.
 func legacy(next http.Handler) http.Handler {

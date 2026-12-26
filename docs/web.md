@@ -1,12 +1,12 @@
-# 网页（ir_web，`internal/webapp`）
+# 网页（`internal/webapp`）
 
 网页是内置的应用，单独一层，站在核心（`docs/gate.md`）前面，同一个进程。浏览器才需要的都在这里：Passkey、Cookie、邀请、首次设置链接、公网地址和它的 Host/Origin 检查、private 缓存、网页文件本身。
 
 ## 开和关
 
-- 开：设了公网地址（`ir public`）。关：没设（`ir public off`），只能在主机的 CLI 上（决定 3）。不另设开关。
-- 关着时：TCP 上不出登录页（`/_ir/login`、`/_ir/join` 跳回 `/`），不收 `/_ir/api/*` 的 Passkey 请求，不认 Cookie；本机浏览器是主机的页面，查过 Host（只认回环名字和 `hosts`）和 Origin 后经 `gate.AsHost` 交给核心。带 TOKEN 的照样进。
-- 开着时：浏览器要 Cookie；回环上带转发头的也一样（cloudflared 从回环连进来）。本机自己的窗口（回环 Host、回环来源、没有转发头）照旧是主机，见 `docs/gate.md`“本机的窗口”。Host 只认公网地址的主机名；带 Bearer TOKEN 的另认回环名字。
+- 开：设了 `public.origin` 或监听非回环地址（即 `config.Gated` 为真）。关：未设公网地址且仅监听回环（见 `docs/public.md`；关闭公网时若开过 `listen all` 还须 `ir public listen local`）。不另设开关；通行密钥（Passkey）可选，不强制绑定。
+- 关着时：TCP 上不出登录页（`/_ir/login`、`/_ir/join` 跳回 `/`），不收 `/_ir/api/*` 的 Passkey 请求，不认 Cookie；本机浏览器经查 Host（仅回环名字和 `hosts`）与 Origin 后走 `gate.AsHost` 交给核心。带 TOKEN 的照样进。
+- 开着时：浏览器要 Cookie；回环上带转发头的也一样（cloudflared 从回环连进来）。本机自己的窗口还须带 `ir_local` Cookie，见 `docs/public.md`“本机窗口”。Host 只认公网地址的主机名（直连监听按允许地址）；带 Bearer TOKEN 的另认回环名字。
 
 ## 一个请求怎么走
 
@@ -15,7 +15,7 @@
 | `/_ir/*`（头像除外） | 网页层自己答：页面、`/_ir/health`、`/_ir/api/session`、Passkey 流程、登出 |
 | 带 `Authorization: Bearer` | 原样交给核心（应用、执行端 `/v1/internal/exec`、远端 `ir` `/v1/internal/cli`、配对、`/v1/events`），公网模式下响应改 private |
 | 网页关着 | 查 Host/Origin 后经 `gate.AsHost` 算本机：带本机登录的 cookie（`ir_local_login`）是那个人，没有是谁也不是（`docs/node.md`“本机”） |
-| Cookie 有效 | 去掉 Cookie，设 `Authorization: Bearer <ir_web 的 TOKEN>`、`Satori-Platform: ir_web`、`Satori-User-ID: <登录 ID>`（浏览器自己带的这几个头一律替换），交给核心 |
+| Cookie 有效 | 去掉 Cookie，设 `Authorization: Bearer <本节点应用 TOKEN>`、`Satori-Platform: <本节点 ID>`、`Satori-User-ID: <登录 ID>`（浏览器自己带的这几个头一律替换），交给核心 |
 | 都没有，路径是开放的 | 不带身份交给核心（配对、`/v1/events`）或网页文件（图标、manifest） |
 | 其余 | 页面导航 302 到 `/_ir/login?next=…`，别的 401 |
 
@@ -50,7 +50,7 @@
 - 每个登录都能自己绑定通行密钥（自己的个人页；管理员在“设置 › 成员 › 本机”自己那张卡片上也有，连同登入和 GitHub，kumo，2026-12-22），没有“允许自行绑定”（kumo，2026-12-02）。
 - 邀请占着的名字别的登录不能用；邀请可按 ID 或名字撤掉（`DELETE /v1/internal/apps/{id}`）。
 - 首次：开着且还没有登录时，启动会在状态目录写 `setup-token`（0600，不过期的 join 链接）；每次重启换新的，有了登录就删掉。
-- 最后一个有通行密钥的登录删不了（`MayRemove`，409 `last_passkey`）。
+- **两类通行密钥删除边界**：删单个登录的某把通行密钥（`RemovePasskey`）会同时终止使用该密钥签发的设备会话；而删除整个登录账户时，若它是全实例最后一个绑有通行密钥的登录则会拒绝（`MayRemove`，409 `last_passkey`）。
 
 ## 申请账号（kumo，2026-12-23）
 
@@ -116,3 +116,12 @@
 | POST | `/_ir/api/logout` | 锁定本设备，断开它转发的连接 |
 
 `/_ir/` 下的 WebSocket 一律 404。
+
+## 本机缓存
+
+浏览器和桌面应用按服务器各存一份（浏览器按来源隔离），代码不进首屏：
+
+- **图片与资源缓存**：`web/public/sw.js` 在 `https` 与 `localhost` 下注册，对头像、会话图片与缩略图（带版本/修改时间，回 `immutable`）优先走 Cache Storage（仅缓存 200 整份响应，放行 Range 与 `no-store`）；文件下载本身不缓存。`theme.js` 使用 `stale-while-revalidate`。
+- **首屏与查询副本**：IndexedDB 数据库 `ir-device`（版本 2；设备密钥单独存于 `ir-key`）的 `conf` 存储保存首屏携带状态（`first`）、未读数（`unread`）与查询上一份结果（`q:<名字>`），避免写入 macOS WebKit 不回收 WAL 的 `localStorage`。在收到服务端新数据前，恢复的列表不用于判断回合结束、未读或卸载会话。
+- **会话表层与预取**：打开过的会话存最新一页（20 条话、至多 200 块；多 agent 频道另存最新 50 条及状态），打开时先渲染本机副本再与服务端对齐。
+- **记账与清理**：按类别（图片、头像、会话）记录大小和最后使用时间；启动时及每日一次清理超期或超出上限的数据（默认保留 7 天、上限 200 MB，设置 › 存储/缓存可改可清空）。会话归档或删除即删，退出登录或收到 401 时全清。不支持 Service Worker 的环境退回浏览器 HTTP 缓存且不报错。

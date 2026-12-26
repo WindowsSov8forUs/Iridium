@@ -1,4 +1,4 @@
-// A face, chosen (docs/next/group.md "改资料"): a picture uploaded, or none (kumo, 2026-12-08: no
+// A face, chosen (docs/channels.md "资料"): a picture uploaded, or none (kumo, 2026-12-08: no
 // emoji, no colour). One row: what it is, what it looks like now, a key for each way.
 // And a line of a card that is typed (Field: what it is called by, its intro).
 // Used by 编辑资料 (chat/channel/edit.tsx) and this panel's own profile (profile.tsx).

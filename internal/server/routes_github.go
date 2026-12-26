@@ -731,7 +731,7 @@ func (s *Server) bindGitHub(w http.ResponseWriter, r *http.Request) {
 	reply(w, http.StatusOK, b)
 }
 
-// unbindGitHub: one's own, in person; another's, one not a guest (docs/api.md "身份").
+// unbindGitHub: one's own, in person; another's, one not a guest (docs/access.md "成员").
 func (s *Server) unbindGitHub(w http.ResponseWriter, r *http.Request) {
 	c := callerOf(r)
 	if !c.person() {

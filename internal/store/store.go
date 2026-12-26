@@ -418,10 +418,10 @@ var schema = []string{
 	`CREATE TABLE IF NOT EXISTS favorite_colors (member TEXT PRIMARY KEY, color TEXT NOT NULL);`,
 	// 50: the name each member gave its favorites' folder ("" or none: 收藏; kumo, 2026-11-26).
 	`CREATE TABLE IF NOT EXISTS favorite_names (member TEXT PRIMARY KEY, name TEXT NOT NULL);`,
-	// 51: trusted and basic in place of permissions (docs/api.md "身份", kumo, 2026-11-30); the
+	// 51: trusted and basic in place of permissions (docs/access.md "成员", kumo, 2026-11-30); the
 	// scopes and agent lists (logins.perms, apps.perms) are no longer read.
 	peopleSchema,
-	// 52: a basic login is given folder groups (docs/api.md "身份", kumo, 2026-12-02): it enters
+	// 52: a basic login is given folder groups (docs/access.md "成员", kumo, 2026-12-02): it enters
 	// every channel in them, those made there later too. The channels given one by one before
 	// (login_channels) stay as they are.
 	`CREATE TABLE IF NOT EXISTS login_guilds (
@@ -507,7 +507,7 @@ var schema = []string{
 	);
 	CREATE INDEX calls_open ON calls (session) WHERE open = 1;
 	CREATE INDEX calls_turn ON calls (session, turn) WHERE turn != '';`,
-	// 66: CLI 补发统计 (docs/terminal-design.md 六): a CLI agent run in a web terminal, counted from
+	// 66: CLI 补发统计 (docs/term.md "底下" 六): a CLI agent run in a web terminal, counted from
 	// its transcript (internal/cliusage), its rows told apart (source 'cli', the terminal), and
 	// how far each transcript is read.
 	cliUsageSchema,
@@ -929,7 +929,7 @@ const maxBackups = 2
 
 // backup copies the database to <path>.v<N>.bak (0600, by VACUUM INTO) before the migrations
 // from version N run, so a rollback to the binary before has its database to go back to
-// (docs/next/prep.md §4). Nothing for a new database (version 0) or one up to date. A copy there
+// (docs/schema.md "库文件与运行约定"). Nothing for a new database (version 0) or one up to date. A copy there
 // already is kept: it is of the same version, from an upgrade that failed and rolled back.
 func backup(db *sql.DB, path string) (bool, error) {
 	var v int

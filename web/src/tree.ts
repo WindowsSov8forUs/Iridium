@@ -19,8 +19,8 @@
 // (2026-11-09).
 // This machine's groups are always listed; a group at another machine only while a person opened a
 // session in it (Session.own) not archived; a session one started (ir new, Session.launcher) hangs
-// under the topmost listed one it came from, a whole session, listed always (docs/exec.md
-// "远端工作区", the user, 2026-11-10). One 未归类, this machine's.
+// under the topmost listed one it came from, a whole session, listed always (docs/api.md
+// "文件夹组和目录", the user, 2026-11-10). One 未归类, this machine's.
 import type { Color, Session, Workspace } from "./api/types.gen";
 import type { Places } from "./guilds";
 import { isDrive } from "./places";
@@ -98,7 +98,7 @@ const under = (path: string, root: string) => root !== "" && (path === root || p
 
 const rel = (path: string, root: string) => (path === root ? "" : path.slice(root.length).replace(/^\/+/, ""));
 
-/** Where the sessions not archived stand in the list (docs/exec.md "远端工作区"). rows: listed on
+/** Where the sessions not archived stand in the list (docs/api.md "文件夹组和目录"). rows: listed on
  *  their own, in their group (or 未归类). hung: the dispatched ones (a launcher, not own) under the
  *  topmost listed session they came from, a chain all under it, in the list's order. own: opened by
  *  a person as the page takes it: Session.own, or one whose launcher is not listed (archived, gone,
@@ -565,7 +565,7 @@ export function withNodes(t: Tree, guilds: readonly Workspace[], channels: reado
   return { ...t, workspaces: put(t.workspaces), top: put(t.top) };
 }
 
-/** A guest's list (docs/api.md "身份"): the folder groups given it, each with its folders, as a
+/** A guest's list (docs/access.md "成员"): the folder groups given it, each with its folders, as a
  *  non-guest's (kumo, 2026-12-03); the channels given one by one in a group not given (未归类
  *  here) flat under them, no row of their own: the pinned first, then the latest (where dragged
  *  to, else its last activity). */

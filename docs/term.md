@@ -54,7 +54,7 @@ agent 读取终端屏幕上显示的文字。颜色去掉；被终端折行的�
 - 轻量 Bash 接入的 Windows 没有 Iridium，用同一套代码单独编的小程序（`cmd/ir-bash`），见 `docs/exec.md`「轻量 Bash 连接」。
 - `caps` 里没有 `run.sh` 的（旧版 Iridium、旧的轻量 Bash）回 422 `use_cmd_or_ps`。
 
-**`ir cmd`、`ir ps`**（kumo，2026-12-08）：只给 Windows。`ir cmd <电脑>[:目录] -- 命令` 交给 `cmd.exe /d /s /c`，`ir ps <电脑>[:目录] -- 命令` 交给 PowerShell，都是一次跑到结束、不能往里输入，`--wait` 是最多跑几秒（默认 100），到了就停。PowerShell 有 `pwsh` 用 `pwsh`，没有用自带的 `powershell.exe`，带 `-NoProfile -NonInteractive -ExecutionPolicy Bypass`，命令转成 UTF-16LE 的 base64，用 `-Command` 里的一个脚本块整条交过去，不经 cmd 的引号（不用 `-EncodedCommand`：输出不是控制台时它把报错写成 CLIXML，5.1 加 `-OutputFormat Text` 也一样）；前面加一句把输出设成 UTF-8、pwsh 不带颜色，后面加一句：最后一条失败时退出码取那个程序自己的，没有就是 1。一行最多 11800 字（UTF-16 计）。按电脑的系统认：`ir cmd`/`ir ps` 到别的系统（包括 Iridium 自己这台不是 Windows 时）回 422 `use_sh`，报错里写该用哪个。`ir ps` 到更早版本的 Windows 电脑（`caps` 里没有 `run.ps`，会把整条当 cmd 跑）回 422 `ps_unsupported`，叫人去更新那边；`ir cmd` 照旧能用。接口是 `POST internal/terms/run` 的 `with`：不给或 `sh`、`cmd`、`ps`。
+**`ir cmd`、`ir ps`**（kumo，2026-12-08）：只给 Windows。`ir cmd /@ir/<电脑>@<节点>/[目录] -- 命令` 交给 `cmd.exe /d /s /c`，`ir ps /@ir/<电脑>@<节点>/[目录] -- 命令` 交给 PowerShell（也可只给 `<电脑>@<节点>`），都是一次跑到结束、不能往里输入，`--wait` 是最多跑几秒（默认 100），到了就停。PowerShell 有 `pwsh` 用 `pwsh`，没有用自带的 `powershell.exe`，带 `-NoProfile -NonInteractive -ExecutionPolicy Bypass`，命令转成 UTF-16LE 的 base64，用 `-Command` 里的一个脚本块整条交过去，不经 cmd 的引号（不用 `-EncodedCommand`：输出不是控制台时它把报错写成 CLIXML，5.1 加 `-OutputFormat Text` 也一样）；前面加一句把输出设成 UTF-8、pwsh 不带颜色，后面加一句：最后一条失败时退出码取那个程序自己的，没有就是 1。一行最多 11800 字（UTF-16 计）。按电脑的系统认：`ir cmd`/`ir ps` 到别的系统（包括 Iridium 自己这台不是 Windows 时）回 422 `use_sh`，报错里写该用哪个。`ir ps` 到更早版本的 Windows 电脑（`caps` 里没有 `run.ps`，会把整条当 cmd 跑）回 422 `ps_unsupported`，叫人去更新那边；`ir cmd` 照旧能用。接口是 `POST internal/terms/run` 的 `with`：不给或 `sh`、`cmd`、`ps`。
 
 调用的人中途走了（工具超时被杀），刚开的那条命令一并停掉：没人知道它的编号。
 
@@ -67,7 +67,7 @@ agent 读取终端屏幕上显示的文字。颜色去掉；被终端折行的�
 - 频道上下文里没有终端（原来的 `channel.context.terms`、`terms-ended` 和注入单里的 `terms` 都删了）。
 - `ir sh` 自己的输出：命令没结束时末尾一行给编号和三条命令；它开着的不止一个时再一行写总数；`--stop` 之后还有别的在跑也写。
 - 没结束就返回的命令，结束后叫醒开它的 agent，忙时等它空下来；同一件事里已经结束的几条合成一次说（kumo，2026-12-24），输出读得到的和读不到的分开。开它的回合里已读到结束的（包括自己 `--stop`、读时得知终端已不在），不再叫醒。忙时各条命令照样查，结束的先记下。叫醒时屏幕已不在的，通知写明输出读不到。结果它已从别处看到的，按通知只回状态标签：频道不添消息，也不记 `silent`；这一回合没用工具、等的人也没变时，原来的等待和按钮留着（kumo，2026-12-24）。
-- 系统提示的 `ir sh` 那一行说了没结束的命令留在终端里、怎么列、怎么读、怎么结束，和 `--pin`：只在人要看或要用时才钉住（2026-12-09）。
+- 系统提示的 `<ir>` 段（`internal/prompts/templates/ir.tmpl`）只留一行 `ir sh` heredoc 示例；列出、读取、停止、`--pin` 等子命令详情以 `ir sh --help` 为准。
 
 ## 网页
 
@@ -91,5 +91,5 @@ agent 读取终端屏幕上显示的文字。颜色去掉；被终端折行的�
 - Windows 和旧执行端没有终端：命令走老办法（`run`，再老的是托管进程），跑到结束，超时就停，不能中途输入。
 - 网页输入框里的 `$` 没动，仍是老办法。
 - 触屏（kumo，2026-12-05，`web/src/tty/window.tsx`）：xterm.js 不管手指拖动，网页自己接：一根手指上下拖，按拖过的行数滚（`scrollLines`），松手按速度再滑一段；全屏程序里读鼠标的（vim 开了 mouse、tmux）给它滚轮事件，不读的（less、man）每行发一个上下方向键。终端下面一排键发的是 Esc、Tab、方向键的字节（方向键看程序设的光标键模式）；Ctrl 亮着时下一个键入的字符换成它的控制码。格数自己算（框的宽高除以一格的宽高），不用 `@xterm/addon-fit`：触屏上不留滚动条那 14 像素。
-- CLI 补发统计（kumo，2026-12-06；`terminal-design.md` 六）：每个终端的环境里有 `IRIDIUM_TERM=<编号>`；终端记着最近 256 次回车是谁按的（网页的登录，或 agent 回合所为的登录）。在本机终端里跑的 Claude Code、Codex、pi，事后读取对话记录，每回合按模型记一行用量（`source` 为 `cli`），算给这一回合前最后按回车的人，没人按过算给开终端的人。Iridium 托管的会话不算。
+- CLI 用量记录：仅保留存量 `usage.source='cli'` 与 `cli_cursor` 记录的读取与用量页展示，不再从进程树自动采集补发。
 - 服务端是用 `nohup` 起的时候，它起的程序也忽略 SIGHUP：结束终端时挂断不起作用，等 2 秒后的 KILL。

@@ -420,7 +420,7 @@ func (s *Server) usedToday(id string) int64 {
 
 // using is session id if the caller may use it (start, write to, answer, steer): one it sees; an
 // agent's session it sees only as one beside it in a channel (fellow) not, but its own and a
-// channel (api.Session.Channel) yes. No agent is kept from anyone (docs/api.md "身份").
+// channel (api.Session.Channel) yes. No agent is kept from anyone (docs/access.md "成员").
 func (s *Server) using(c caller, id string) (*api.SessionState, error) {
 	st, err := s.usingState(id)
 	if err != nil {
@@ -578,7 +578,7 @@ func (s *Server) meOf(c caller, info gate.EndpointInfo) api.Me {
 		m.Name, m.Avatar = cmp.Or(id.Name, id.Login), ""
 	}
 	if id.Host() || id.Web() {
-		m.Device = s.deviceOf(info.ID) // an app has none (k_glossary "电脑")
+		m.Device = s.deviceOf(info.ID) // an app has none (docs/node.md "四样东西")
 	}
 	// One of a bound pair: the pair's name and face, its own beside (docs/link.md "账号绑定").
 	if b, ok := s.boundOf(c.ID()); ok {

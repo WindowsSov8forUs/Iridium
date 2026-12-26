@@ -11,7 +11,7 @@ import (
 	"github.com/kumoSleeping/iridium/internal/store"
 )
 
-// Who opened a session, and where the list has it (docs/exec.md "远端工作区", the user,
+// Who opened a session, and where the list has it (docs/api.md "文件夹组和目录", the user,
 // 2026-11-10): one a person opened is Own; one an agent started (ir new) hangs under its launcher
 // on the page; a group at another machine is listed only while it holds an Own session not
 // archived.

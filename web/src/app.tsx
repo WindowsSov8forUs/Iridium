@@ -181,7 +181,7 @@ const loadPanels = () => {
   void queryClient.prefetchQuery(agentsQ);
   void queryClient.prefetchQuery({ ...selfQ, staleTime: 30_000 });
   // The credentials' rows too: their page slid in empty and filled after. This machine's own way
-  // in alone (docs/api.md "身份": GET secrets).
+  // in alone (docs/access.md "成员": GET secrets).
   if (canUseHost(me)) void queryClient.prefetchQuery(secretsQ);
 };
 /** The usage's key pointed at or pressed: its code, and the figures it first draws. */
@@ -202,7 +202,7 @@ opened.add((node) => {
   if (node) return;
   void queryClient.invalidateQueries({ queryKey: quotaQ.queryKey });
 });
-// The roles and the quota: a non-guest's (docs/api.md "身份"), not asked for a guest.
+// The roles and the quota: a non-guest's (docs/access.md "成员"), not asked for a guest.
 const fullNow = () => canUseHost(queryClient.getQueryData<Me>(["me"]));
 void settled().then(() => (fullNow() && (rolesBoardAhead(), procsAhead(), void queryClient.prefetchQuery(cuHostsQ)), manages(queryClient.getQueryData<Me>(["me"])) && void queryClient.prefetchQuery(quotaQ), movesAhead(), void queryClient.prefetchQuery(agentsQ), void SettingsPanel.load().catch(() => {}), void queryClient.prefetchQuery({ ...selfQ, staleTime: 30_000 }), void queryClient.prefetchQuery(termsQ)));
 // This device's cookie kept fresh by its key (devicekey.ts), from the start: it lasts minutes.
@@ -300,7 +300,7 @@ export function App() {
   // Each minute too: a subagent long quiet is let go.
   const minute = useMinute();
   const places = usePlaces();
-  // Non-guest, or a guest (docs/api.md "身份"): both by their groups and folders, a guest's
+  // Non-guest, or a guest (docs/access.md "成员"): both by their groups and folders, a guest's
   // channels given one by one flat (tree.ts guestTree).
   const full = canUseHost(useMe().data);
   useEffect(() => {
@@ -484,7 +484,7 @@ export function App() {
   const lastFilesPayload = useRef<BrowseAt | undefined>(undefined);
   const machines = useMachines();
   // The file browser and what is made from it (在此新建) are open to users with host access or
-  // at least one paired computer (docs/api.md "身份").
+  // at least one paired computer (docs/access.md "成员").
   const filesAllowed = full || machines.length > 0;
   // A place no listed group holds, pressed (places.ts): the file browser there, 在此新建 in it.
   useEffect(() => onCreateAt((p) => filesAllowed && filesHandle.openWithPayload(p)), [filesAllowed, filesHandle]);

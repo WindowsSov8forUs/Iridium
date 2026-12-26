@@ -187,7 +187,7 @@ function AgentCardEffort({ s, at }: { s: LiveSession; at?: ChoicesAt }) {
 export function AgentCard({ channel, a, can = canOf(a), call, record, may, done }: { channel: string; a: AgentRow; can?: Can; call?: (nick: string) => void; record?: (session: string, name?: string) => void; may: boolean; done: () => void }) {
   const qc = useQueryClient();
   const node = useNode(a);
-  // A guest sees no agent's own session or record and changes no agent (docs/api.md "身份"):
+  // A guest sees no agent's own session or record and changes no agent (docs/access.md "成员"):
   // its card keeps 提及.
   const full = useHostAccess();
   const far = nodeRec(a);
@@ -578,7 +578,7 @@ export function MemberItems({ channel, a, may, call, record, ask, done }: { chan
   const row = useListRow(localSession(a));
   const s = real ?? (row && ghostOf(row));
   // A guest of the channel: what its agents are set to as a member has it, from what it is shown
-  // of each (docs/api.md "身份"); before that is there, 提及 alone.
+  // of each (docs/access.md "成员"); before that is there, 提及 alone.
   if (!s) {
     return call && a.nick ? (
       <Menu.Item onClick={() => requestAnimationFrame(() => call(callOf(a)))} style={{ "--i": 0 } as CSSProperties} className={ITEM}>
@@ -627,7 +627,7 @@ function SessionQuotaMenu({ agent, machine, session, usageAt, live, using, usage
 function Items({ channel, a, s, may, call, record, ask, done }: Parameters<typeof MemberItems>[0] & { s: LiveSession }) {
   useLang();
   const qc = useQueryClient();
-  // A guest: no 编辑资料 of an agent, no record (docs/api.md "身份"; menu.ts memberMenu).
+  // A guest: no 编辑资料 of an agent, no record (docs/access.md "成员"; menu.ts memberMenu).
   const full = useHostAccess();
   // 存为角色's: the roles there are, asked for ahead (roles.tsx prefetchRoles).
   const roles = useRoles();

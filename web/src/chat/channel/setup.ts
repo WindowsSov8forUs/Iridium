@@ -30,7 +30,7 @@ export const peopleOf = (m?: Partial<Pick<ChannelMembers, "channel" | "members" 
   return (m?.members ?? []).filter((x) => !x.session && who(x).kind !== "agent").map((x) => x.member);
 };
 
-/** A member brought in by its own name alone (a guest: docs/api.md "身份", its name among a
+/** A member brought in by its own name alone (a guest: docs/access.md "成员", its name among a
  *  channel's people gives it the channel; everyone or its app's all do not). None: no such one. */
 export type Apart = (member: string) => boolean;
 const none: Apart = () => false;

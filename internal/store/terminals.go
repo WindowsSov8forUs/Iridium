@@ -1,7 +1,7 @@
 package store
 
 // terminalsSchema is migration 3. The tables of migration 1 for terminals were placeholders and
-// never written; the gate's endpoints take their place (docs/gate.md "存储接口"). Permissions have
+// never written; the gate's endpoints take their place (docs/gate.md "存储"). Permissions have
 // no foreign key: the built-in 本机 is no row, and the gate deletes a terminal in the same
 // transaction that deletes its rules (ApplyGate).
 const terminalsSchema = `DROP TABLE permissions;

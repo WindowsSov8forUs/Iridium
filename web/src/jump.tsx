@@ -246,7 +246,7 @@ export function Jump({
   const asked = useRested(typed);
   const typedNow = typed.trim();
 
-  // Sessions not listed yet, to adopt: a non-guest's (docs/api.md "身份"). Driven by what is typed
+  // Sessions not listed yet, to adopt: a non-guest's (docs/access.md "成员"). Driven by what is typed
   // inside the box (popdata.test.ts meta.inside).
   const full = useHostAccess();
   const extQ = useQuery({

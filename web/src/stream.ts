@@ -14,7 +14,7 @@ export const drafts = new Set<(d: DraftEvent) => void>();
 /** A Satori event (op EVENT) as far as the page reads one: a message said in a channel, changed
  *  (message-updated: the whole of it again), taken back (what it was from in _data), an emoji put
  *  on one or taken off (user, emoji). An agent's message is told as it begins to be written
- *  (_data.writing) and again as it grows and as its work goes on (docs/next/ui.md). */
+ *  (_data.writing) and again as it grows and as its work goes on (docs/satori.md "边写边发与工作行"). */
 export type SatoriEvent = { type: string; channel?: { id: string }; guild?: { id: string; name?: string }; message?: { id: string; content: string; created_at?: number; updated_at?: number; user?: SatoriUser; member?: { nick?: string }; _data?: { kind?: string; ask?: unknown; card?: string; event?: unknown; session?: string; block?: string; from?: number; to?: number; input?: string; writing?: boolean; quote?: number; choice?: number; wait?: WaitNote; buttons?: ReplyButton[] } }; user?: { id: string; name?: string; _data?: { node?: string } }; emoji?: { id: string; name?: string }; _data?: { kind?: string } };
 /** Told each Satori event: what was said in the channels this login sees (chat/channel). */
 export const events = new Set<(e: SatoriEvent) => void>();
@@ -220,7 +220,7 @@ function connect() {
   synced = false;
   sock.onopen = () => {
     if (ws !== sock) return;
-    // _live: an agent's message as it is written, its work in it (docs/next/ui.md). _rows: the
+    // _live: an agent's message as it is written, its work in it (docs/satori.md "边写边发与工作行"). _rows: the
     // list whole once, then by the rows that changed.
     sock.send(JSON.stringify({ op: OP.identify, body: { _watch: keysFor(session, extra), _live: true, _rows: true } }));
   };

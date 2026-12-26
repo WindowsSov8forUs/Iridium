@@ -4,7 +4,7 @@
 // stop key (that is on the agent's row at work, live.tsx StopKey); empty, it waits; with words in
 // the agent's turn they join it at once (kumo, 2026-11-19: no queue to choose, nothing above the
 // composer for one). / at
-// the start lists the session's commands; @ lists what to name (docs/plan.md "@", 2026-11-10):
+// the start lists the session's commands; @ lists what to name (docs/channels.md "元素", 2026-11-10):
 // sessions, this machine's groups, each machine's workspaces, a folder by its path; a session's or
 // a group's row dropped here names one too, on a phone the list alone: a link where the caret is,
 // the box showing its mark and its name, one piece a Backspace takes whole (the user, 2026-11-12;
@@ -654,7 +654,7 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer({ s,
   };
   // A path typed after the @: its folder and those in it, asked for as the picker does (~ the
   // daemon's to resolve, the folder named by the path it gives). Folders are a non-guest's
-  // (docs/api.md "身份").
+  // (docs/access.md "成员").
   const path = word && full ? atPath(word.q, machines, home) : null;
   const folders = useQuery({ ...foldersQ(path?.dir ?? "", path?.m?.id), enabled: !!path });
   const sections: AtSection[] = !word
@@ -699,7 +699,7 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer({ s,
   // The empty channel's cards picked (channel/hand.tsx): sent with the words, or alone.
   const hand = usePicks(s.id);
   const empty = !text.trim() && !atts.length && !hand.length && !handed.length;
-  // $ and a command line: a non-guest's (docs/api.md "身份").
+  // $ and a command line: a non-guest's (docs/access.md "成员").
   const shellable = useShellable(s) && full;
 
   /** Page-handled commands for the channel's sole agent: true when done here. */

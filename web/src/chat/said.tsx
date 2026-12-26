@@ -270,7 +270,7 @@ function Face({ who, size }: { who: You | From; size: number }) {
 /** card: what its face opens, pressed (a person's card in a channel, chat/channel/person.tsx). */
 /** time: when it was said, after the name on the line the name already has. menu: what the
  *  face's right button (a finger held down) opens, at that point. bare: under the head of the one before it
- *  from the same sender (docs/next/ui.md §1.5): no face nor name, their room kept. */
+ *  from the same sender (docs/前端设计规范.md "对话里谁在哪"): no face nor name, their room kept. */
 type FaceMenu = (at: { x: number; y: number } | null, close: () => void) => ReactNode;
 const Sender = forwardRef<HTMLDivElement, { who: You | From; time?: number; n?: number; jump?: () => void; left?: boolean; card?: ReactNode; menu?: FaceMenu; under?: ReactNode; bare?: boolean; wide?: boolean; children: ReactNode }>(function Sender({ who, time, n, jump, left, card, menu, under, bare, wide, children }, ref) {
   // The face's card, pressed, and its menu, one open at a time (facepop.ts).

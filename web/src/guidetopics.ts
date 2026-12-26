@@ -88,7 +88,7 @@ const zh: GuideContent = {
               title: "第二步：生成签发链接发给朋友",
               tag: "ir invite",
               detail:
-                "在「设置 › 成员 › 邀请」或终端运行 ir invite 创建邀请链接。你可以按需把对方设为访问全部或指定群组的 Restricted，或授予 Member，互不打扰。",
+                "在「设置 › 成员 › 邀请」或终端运行 ir invite 创建邀请链接，按成员卡逐项勾选管理成员、Harness 与群组（全部或指定），互不打扰。",
             },
           ],
         },
@@ -260,7 +260,7 @@ const zh: GuideContent = {
       title: "磁盘越占越大，想安全瘦身又不想误删历史？",
       tag: "常见场景",
       summary: "先分析存储生成快照，再按安全/按需分级勾选手动清理队列。",
-      lead: "Iridium 默认不自动删除历史备份、日志与归档会话。需要释放空间时，在「设置 › 服务器存储」先分析生成 15 分钟有效快照，再按项勾选清理。",
+      lead: "Iridium 会自动轮转数据库备份（迁移后留 2 份，定期维护最多留 3 份）并清理过期临时备份、日志与超 90 天额度记录；附件与归档会话不会自动删除。需要释放更多空间时，在「设置 › 服务器存储」先分析生成 15 分钟有效快照，再按项勾选清理。",
       related: "storage",
       actions: [{ target: "storage", label: "前往 设置 › 服务器存储" }],
       sections: [
@@ -457,26 +457,26 @@ const zh: GuideContent = {
       id: "access",
       title: "成员与权限",
       tag: "三级权限与统一名单",
-      summary: "本机与 Link 采用三级授权，群组仅管可见范围，轻量 Bash 连接与凭据按使用和管理两级授权。",
-      highlights: ["Master / Member / Restricted", "统一名单"],
+      summary: "本机与 Link 按成员卡分项授权（管理成员、Harness、群组），轻量 Bash 连接与凭据按使用和管理两级授权（电脑另可授桌面控制 icu）。",
+      highlights: ["分项成员卡", "统一名单"],
       lead: "在本机、Link、轻量 Bash 连接或凭据的名单中选择成员，按需授予权限。",
       actions: [{ target: "members", label: "前往「设置 › 成员」" }],
       sections: [
         {
-          title: "本机与 Link 的三种身份",
+          title: "本机与 Link 的成员卡权限",
           points: [
             {
               title: "Master",
               tag: "仅本机",
-              detail: "本机最高权限，拥有完整成员能力，不会被其他成员修改或移除；仅可在本机终端运行 ir master 变更。",
+              detail: "本机最高权限，拥有全部能力，不会被其他成员修改或移除；仅可在本机终端运行 ir master 变更。",
             },
             {
-              title: "Member",
-              detail: "全量管理与机器权限：本机文件与终端、凭据、公网配置、服务更新、Harness 安装、存储维护、出站 Link、全部群组，以及管理其他成员、Restricted 账号、Bot 与脚本权限。",
+              title: "管理成员 / Harness / 群组",
+              detail: "成员卡按三项独立配置：勾选管理成员（admin）可管理他人并自带本机/Link 终端与文件权限（群组仍可单独挑）；本机勾选任一 Harness 自动带终端、文件与凭据权限（仅限所选群组），不选 Harness 为纯聊天成员；Link 借用对端 Harness 只跑会话，只有管理成员带对端终端与文件。",
             },
             {
-              title: "Restricted",
-              detail: "可进入已分配群组（全部或指定）及其中频道、调用共享 Agent、只读角色卡和命名池；不能改节点配置，也不可访问本机文件或终端（仍可使用自己名下的轻量 Bash 连接）。群组仅管可见，不开放绑定目录。",
+              title: "群组可见范围",
+              detail: "群组仅决定侧栏与频道可见范围，不开放所绑定的磁盘目录；未分配终端权限的账号仍可使用自己名下的轻量 Bash 连接。",
             },
           ],
         },
@@ -541,7 +541,7 @@ const zh: GuideContent = {
             },
             {
               title: "群组、频道与工作目录",
-              detail: "共享出的群组会作为远端群组出现在对方侧栏，双方成员在同一个频道里协同推进任务，并按各自节点名单读写共享目录。跨节点访问限定在直连单跳内。",
+              detail: "共享出的群组会作为远端群组出现在对方侧栏，双方成员在同一个频道里协同推进任务，并按各自节点名单读写共享目录。跨节点访问最多经过 3 个节点（2 跳，第 4 个节点会被拒绝）。",
             },
           ],
         },
@@ -608,8 +608,8 @@ const zh: GuideContent = {
       id: "storage",
       title: "存储与清理队列",
       tag: "运维维护",
-      summary: "自动止血仅限瞬态缓冲，历史备份、日志与库内冗余全部走手动勾选队列。",
-      highlights: ["默认不自动删历史数据", "安全项 / 按需项分级勾选", "支持 Agent 只读扫描与受控执行"],
+      summary: "后台自动轮转旧备份与过期日志，其余附件、归档会话与库内冗余走手动勾选队列。",
+      highlights: ["备份与日志自动轮转", "安全项 / 按需项分级勾选", "支持 Agent 只读扫描与受控执行"],
       lead: "在「设置 › 服务器存储」，你可以先做只读分析拿到快照，再按风险分级挑选要释放的磁盘目录与数据库冗余行。",
       actions: [{ target: "storage", label: "前往 设置 › 服务器存储" }],
       sections: [
@@ -617,9 +617,9 @@ const zh: GuideContent = {
           title: "自动清理 vs 手动清理",
           points: [
             {
-              title: "自动止血（仅限瞬态缓冲）",
+              title: "自动轮转与止血",
               tag: "自动",
-              detail: "Satori 断线重连队列 outbox 保持 24 小时 TTL 与 10,000 条落库上限，且状态事件不再内嵌 base64 头像；过期审批卡与配对码自动过期。其余历史数据绝不自动删，便于保留排查或压测样本。",
+              detail: "Satori outbox 保持 24 小时 TTL 与 10,000 条上限；过期审批卡与配对码自动过期。数据库迁移后仅留最近 2 份常规备份，定期维护最多留 3 份并清理过期临时备份、单元日志、堆栈、冷日志与超 90 天额度记录。附件与归档会话不会自动删除。",
             },
             {
               title: "安全可清理（L1）",
@@ -641,13 +641,13 @@ const zh: GuideContent = {
         {
           title: "SQLite 空闲页（freelist）与 VACUUM",
           text: [
-            "清理数据库行后，旧数据页会先转为空闲页（freelist）供后续写入复用，不会立刻缩小 iridium.db 文件体积。需要立刻落盘释放空间时，可在批量清理时勾选「清理后顺便压缩数据库」，或在维护区单独点「压缩数据库」（需磁盘至少预留 2 倍当前数据库体积的空闲空间）。",
+            "清理数据库行后，旧数据页会先转为空闲页（freelist）供后续写入复用，不会立刻缩小 iridium.db 文件体积。需要立刻落盘释放空间时，可在批量清理时勾选「清理后顺便压缩数据库」，或在维护区单独点「压缩数据库」（需磁盘至少预留 2 倍当前数据库体积再加 64 MiB 的空闲空间）。",
           ],
         },
         {
           title: "让 Agent 协助排查与清理",
           text: [
-            "本机 Member 自己回合内的 Agent 可以调用 GET/POST internal/storage。约定上 Agent 默认只做扫描与汇总，列出可清理项后等你确认再执行 apply 或 purge。",
+            "本机管理成员（admin+bash）回合内的 Agent 可以调用 GET/POST internal/storage（设置目录免扫描计划，清理动作须 15 分钟内扫描快照）。约定上 Agent 默认只做扫描与汇总，列出可清理项后等你确认再执行 apply 或 purge。",
           ],
           callouts: [
             { code: "ir api help storage", note: "查看存储扫描与清理队列 API 参数" },
@@ -696,7 +696,7 @@ const en: GuideContent = {
               title: "Step 2: Send an invite link",
               tag: "ir invite",
               detail:
-                "Create an invite under Settings › Members › Invite or with ir invite. Pick Restricted (all open or selected groups) or Member as needed.",
+                "Create an invite under Settings › Members › Invite or with ir invite. Grant admin, Harness kinds, and groups (all or selected) individually on the member card as needed.",
             },
           ],
         },
@@ -867,7 +867,7 @@ const en: GuideContent = {
       title: "Disk usage keeps growing—how do I clean safely without losing history?",
       tag: "Scenario",
       summary: "Analyze storage first to capture a snapshot, then pick items from the manual cleanup queue.",
-      lead: "Iridium never auto-deletes historical backups, logs, or archived sessions. Open Settings › Server storage to run a read-only scan, then clean selected items.",
+      lead: "Iridium auto-rotates regular DB backups (2 kept after migration, up to 3 during periodic cleanup) and prunes expired temp backups, logs, and quota readings older than 90 days; attachments and archived sessions are not auto-deleted. Open Settings › Server storage to scan and clean selected items.",
       related: "storage",
       actions: [{ target: "storage", label: "Open Settings › Server storage" }],
       sections: [
@@ -1070,19 +1070,19 @@ const en: GuideContent = {
       actions: [{ target: "members", label: "Open Settings › Members" }],
       sections: [
         {
-          title: "Three roles on Host and Links",
+          title: "Member card axes on Host and Links",
           points: [
             {
               title: "Master (Host only)",
-              detail: "The node's top authority with full Member capabilities; cannot be changed or removed by other members. Reassigned only in the local terminal via ir master.",
+              detail: "The node's top authority with full access; cannot be changed or removed by other members. Reassigned only in the local terminal via ir master.",
             },
             {
-              title: "Member",
-              detail: "Full administration and machine access: host files and shell, credentials, public access, updates, harness installation, storage cleanup, outgoing Links, all groups, and managing other Members and Restricted, bot, script and cron tiers.",
+              title: "Admin / Harness / Groups",
+              detail: "Configured independently: admin manages others and carries host/Link shell and file rights (groups remain selectable). On Host, granting any Harness automatically includes shell, files, and credentials within selected groups; no Harness means chat-only. On Links, borrowing Harness runs sessions without host shell/files unless admin is enabled.",
             },
             {
-              title: "Restricted",
-              detail: "Access to assigned groups (all or selected) and their channels, shared agents, and read-only role cards and name pool; no config changes and no host file or shell access (own Lite Bash connections remain usable). Groups govern visibility only; bound folders are not opened.",
+              title: "Group visibility",
+              detail: "Groups govern sidebar and channel visibility only; bound folders are not opened. Accounts without host shell may still use their own Lite Bash connections.",
             },
           ],
         },
@@ -1147,7 +1147,7 @@ const en: GuideContent = {
             },
             {
               title: "Groups, channels and workspace files",
-              detail: "Shared groups appear as remote groups in the peer sidebar so both sides collaborate in the same channels and edit shared folders under each node's roster. Cross-node access stays within a single direct hop.",
+              detail: "Shared groups appear as remote groups in the peer sidebar so both sides collaborate in the same channels and edit shared folders under each node's roster. Cross-node access allows up to 3 nodes (2 hops; a 4th node is refused).",
             },
           ],
         },
@@ -1214,8 +1214,8 @@ const en: GuideContent = {
       id: "storage",
       title: "Storage & Cleanup Queue",
       tag: "Maintenance",
-      summary: "Auto-trim applies only to transient buffers; backups, logs, and DB bloat stay in a manual queue.",
-      highlights: ["No auto-deletion of history", "Safe vs optional tiered queue", "Agent read-only scan & confirmed apply"],
+      summary: "Old backups and expired logs auto-rotate; attachments, archived sessions, and DB bloat stay in a manual queue.",
+      highlights: ["Auto-rotating backups & logs", "Safe vs optional tiered queue", "Agent read-only scan & confirmed apply"],
       lead: "In Settings › Server storage, run a read-only scan to capture a 15-minute plan snapshot, then clean selected disk directories and database rows on demand.",
       actions: [{ target: "storage", label: "Open Settings › Server storage" }],
       sections: [
@@ -1223,9 +1223,9 @@ const en: GuideContent = {
           title: "Automatic vs manual cleanup",
           points: [
             {
-              title: "Automatic (transient buffers only)",
+              title: "Automatic rotation & trimming",
               tag: "Auto",
-              detail: "The Satori reconnect outbox keeps a 24h TTL and a 10,000-row SQLite cap without inline base64 avatars; expired approval cards and pairing codes expire automatically. Historical files and records are never auto-deleted.",
+              detail: "The Satori outbox keeps a 24h TTL and a 10,000-row cap; expired approval cards and pairing codes expire automatically. Regular DB backups keep the latest 2 after migration and up to 3 during periodic cleanup, which also prunes expired temp backups, unit logs, stacks, cold logs, and quota readings older than 90 days. Attachments and archived sessions are not auto-deleted.",
             },
             {
               title: "Safe to clean (L1)",
@@ -1247,13 +1247,13 @@ const en: GuideContent = {
         {
           title: "SQLite freelist & VACUUM",
           text: [
-            "Deleting database rows turns old pages into reusable SQLite freelist space rather than shrinking iridium.db immediately. Check Compact database (VACUUM) after DB row cleanup or click Vacuum database separately (requires free disk space of at least 2× the current DB size).",
+            "Deleting database rows turns old pages into reusable SQLite freelist space rather than shrinking iridium.db immediately. Check Compact database (VACUUM) after DB row cleanup or click Vacuum database separately (requires free disk space of at least 2× the current DB size + 64 MiB).",
           ],
         },
         {
           title: "Using agents for storage checks",
           text: [
-            "Agents acting inside a Host Member's turn can call GET/POST internal/storage. By convention, agents only scan and report reclaimable items first, waiting for your confirmation before running apply or purge.",
+            "Agents acting inside a Host Admin's (admin+bash) turn can call GET/POST internal/storage (locations needs no scan plan; cleanup actions require a 15-minute plan snapshot). By convention, agents only scan and report reclaimable items first, waiting for your confirmation before running apply or purge.",
           ],
           callouts: [
             { code: "ir api help storage", note: "Read storage scan and cleanup queue API reference" },

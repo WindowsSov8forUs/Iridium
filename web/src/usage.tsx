@@ -133,7 +133,7 @@ export const hitOf = (s: { input: number; cacheRead: number; cacheWrite: number 
 const LOW_HIT = 0.8;
 
 /** cli: what CLI agents run in web terminals used of it, counted from their transcripts (CLI 补发统计,
- *  docs/terminal-design.md 六): a line of its own under the model's, its logo marked. */
+ *  docs/term.md "底下"): a line of its own under the model's, its logo marked. */
 type ModelSum = { key: string; agent: Agent; model: string; sum: Sum; cli?: boolean };
 type LoginSum = { id: string; sum: Sum; rangeValue: number; models: ModelSum[] };
 

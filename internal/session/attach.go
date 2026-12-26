@@ -14,7 +14,7 @@ import (
 	"github.com/kumoSleeping/iridium/internal/remote/wire"
 )
 
-// What is attached to a session's page (docs/next/plugin.md): Satori elements at a place, from an
+// What is attached to a session's page (docs/exec.md "挂元素"): Satori elements at a place, from an
 // executor's plugin (session.attach, its own until it goes), an app (PUT …/attach/{place}) or
 // Iridium itself (Claude's UltraCode). Iridium reads none of it: it keeps it, in memory, shows it
 // with the session, and gives a press of a button in it back to where it came from.

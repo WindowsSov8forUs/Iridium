@@ -1000,7 +1000,7 @@ func (m *Manager) list(ctx context.Context, agentsOnly bool) ([]api.Session, err
 	out := make([]api.Session, 0, len(hosted))
 	seen := map[string]bool{}
 	// One started for another Iridium's channel (HeldPeer) and in no channel here is no row
-	// here: the channel it works in is that Iridium's (docs/link.md "无转发"). A session of this
+	// here: the channel it works in is that Iridium's (docs/link.md "会话接口"). A session of this
 	// node's own (HeldOwn) stays listed here even when it joins a peer's channel.
 	held := map[string]bool{}
 	if !agentsOnly {

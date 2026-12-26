@@ -1,4 +1,4 @@
-// Package satori is Satori with ir (docs/satori.md, docs/next/draft.md 三): apps talk to Iridium
+// Package satori is Satori with ir (docs/satori.md): apps talk to Iridium
 // in the Satori protocol. An app (platform: its ID) speaks as one of its logins (user.id) to the
 // sessions (channels), grouped by the web's folder groups (guilds). HTTP POST /v1/{resource}.{method}
 // forwards to Iridium's own logic through Backend; the WebSocket /v1/events carries what the
@@ -219,7 +219,7 @@ var (
 )
 
 // Restrictor is a Backend that keeps some callers from some people, and some channels from what
-// an agent in them does elsewhere (docs/api.md "身份").
+// an agent in them does elsewhere (docs/access.md "成员").
 type Restrictor interface {
 	// SeesUser: c may know of user id (a login's, an app's, the host's, "agent:<session>").
 	SeesUser(c Caller, id string) bool
@@ -234,7 +234,7 @@ func (s *Service) seesUser(c Caller, id string) bool {
 }
 
 // RecordGuard is a Backend that keeps some records from some callers: an agent's ir does not
-// read the record of another agent it shares a channel with (docs/channels.md "隔离").
+// read the record of another agent it shares a channel with (docs/channels.md "读别的 agent 的记录").
 type RecordGuard interface {
 	MayReadRecord(c Caller, session string) bool
 }

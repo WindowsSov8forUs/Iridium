@@ -17,7 +17,7 @@ import (
 	"github.com/kumoSleeping/iridium/internal/store"
 )
 
-// The needs queue beyond the applications (k_glossary "需要"; draft 二「消息」): every session's
+// The needs queue beyond the applications (docs/api.md "需要"): every session's
 // open asks (questions, approvals, plans) for the logins that may use the session. The carried
 // state "needs" holds them all; each stream and GET /v1/internal/needs gets what its caller may see
 // (needsFor): the applications for a person or the host, as before; an ask for

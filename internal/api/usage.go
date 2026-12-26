@@ -44,7 +44,7 @@ type UsageRow struct {
 	// its model's maker's list price (models.dev); 0 when neither is known.
 	CostUSD float64 `json:"costUsd,omitempty"`
 	// CLI: a CLI agent run in a web terminal, counted from its transcript to whoever gave it its
-	// prompt (CLI 补发统计, docs/terminal-design.md 六); false, turns through Iridium.
+	// prompt (CLI 补发统计, docs/term.md "底下"); false, turns through Iridium.
 	CLI bool `json:"cli,omitempty"`
 }
 

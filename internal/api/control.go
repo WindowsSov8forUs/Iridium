@@ -85,7 +85,7 @@ type KindUse struct {
 	Used   int64  `json:"used"`
 }
 
-// Attached is a piece of a session's page that something attached (docs/next/plugin.md): Satori
+// Attached is a piece of a session's page that something attached (docs/exec.md "挂元素"): Satori
 // elements at Place ("effort": at the effort track's right, its first button the key, the rest
 // its options while it is pressed), by From ("ir": Iridium's own, Claude's UltraCode; "m:<machine>":
 // an executor's plugin; "a:<app>": an app), Content by language ("" for any). A button in it is

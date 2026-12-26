@@ -21,7 +21,7 @@
 4. 存注入单（`injections`，每个会话留最近 200 份）：每段每节的字数、全文、来自哪个频道、哪条消息、输入的 ID。
 5. 开叫起（`route.Router.Add`），交给 agent（`SendAs`）。
 
-只有 `relay.Deliver` 开叫起。回合中工作频道叫它的新消息（时机 3）也经 `Deliver`，插进那个回合；不叫它的不给（不旁听）。`ir` 发话的回执（时机 4）只存注入单，不开叫起。在为别的频道干活时被叫：同样插进那个回合（kumo，2026-12-07；之前排队等回合结束），消息上写着它的频道；这个回合写的话仍发进开这个回合的频道（`route.Of` 取那个频道最近的叫起），答这边用 `message.create`。只有 `/compact` 这类命令排队。agent 只在它是成员的频道发话，不在的回 403 并写明怎么加入；看得见的频道它能自己加入、改名、归档（访客的回合里不行，`channels.md`“发话”）。带 agent 的 `channel.create` 是“建频道＋加成员”（`createWith`）。
+只有 `relay.Deliver` 开叫起。回合中工作频道叫它的新消息（时机 3）也经 `Deliver`，插进那个回合；不叫它的不给（不旁听）。`ir` 发话的回执（时机 4）只存注入单，不开叫起。在为别的频道干活时被叫：同样插进那个回合（kumo，2026-12-07；之前排队等回合结束），消息上写着它的频道；这个回合写的话仍发进开这个回合的频道（`route.Of` 取那个频道最近的叫起），答这边用 `message.create`。只有 `/compact` 这类命令排队。agent 只在它是成员的频道发话，不在的回 403 并写明怎么加入；看得见的频道它能自己加入、改名、归档（受限于当前回合持有人的权限，`docs/may.md`）。带 agent 的 `channel.create` 是“建频道＋加成员”（`createWith`）。
 
 ## 出：agent → 频道
 
@@ -150,7 +150,7 @@ func (m *Manager) Forward(w http.ResponseWriter, r *http.Request, id, session st
 - B 的提示词：A 说过 `Gives: ir` 的远端 agent 也有 `ir`（`relayHost.HasIR`），作用在叫它的这个 Iridium。
 - 老 B 不发 `Takes`：A 不转，照旧在本机答；老 A 不发 `Gives`：B 照旧告诉 agent 它没有 `ir`。
 
-### 三层（第 3 步，已拆）
+### 三层
 
 kumo（2026-12-06）：中间拆成三层，各自注入，服务端只接线。
 
@@ -220,7 +220,6 @@ func (r *Relay) Unqueue(ch, input string, may func(string) error) (string, error
 | `satori.Service.Routes`、`Stretch`、`OnSaid`、`OnAsk`、`OnTurnStart`、`OnTurnEnd`，`Service.Notice` 和它的队列 | 没有：`relay.Notice` 收通知，调 `Events` 说出去 |
 | `satori.Settler`（可选） | `Channels.Settled` |
 | `satoriBackend.Send` → `sendChannel` → `deliverAs` | `Channels.Post` → `sendChannel`（权限、文件）→ `relay.Post` → `relay.Deliver` |
-| `server/channels.go`（3294 行）、`missed.go`、`halts.go`、`satori/live.go` 的回合部分 | `internal/relay`；`channels.go` 剩 1884 行 |
 | `route.New` 读开着的叫起 | 同；另有 `Router.Reopen()`（测试模拟重启） |
 
 Satori 只收频道（2026-12-06）：`message.*`、`upload.create`、`channel.get`、`channel.update`、`channel.delete` 对会话 ID 422 `no_such_channel`。给 agent 的命令在频道里说：`@<叫它的> /compact`（它在频道里的名字或 `agent:<会话>`，`channels.md`“称呼”；`relay.Command` 认出，`command` 交给那个 agent，不说进频道；`channels.md`“叫起谁”）。排队的输入跟着频道里那条改、撤（`relay.EditGiven`）。仍按会话 ID 的只有：`internal/block.*`（会话的记录）、提问的卡片和按钮、agent 用户（`agent:<会话>`）。网页传给会话走 `POST internal/sessions/{id}/uploads`。`Records` 的行里频道是 `api.Session.Channel`。
@@ -250,7 +249,3 @@ Satori 只收频道（2026-12-06）：`message.*`、`upload.create`、`channel.g
 
 更早的 `0.2.109-own-channels`（`store.MoveOwn`，`internal/store/own.go`）把有人说过话的会话自己的频道搬成了真的频道，备份 `iridium.db.own.bak`，报告 `iridium.own.txt`。
 
-## 第 2、3 步
-
-- 第 2 步（已做）：权限就是成员关系；成员不再造假行；Satori 和 `ir` 里会话 ID 不当频道（`channel.list` 只列频道，`message.*` 对会话 ID 给 422 `no_such_channel`，会话列表改用 `GET internal/sessions`）；提示词不再说会话有频道；`SendAs` 带 `Call`；agent 的 `ir` 去叫起它的 Iridium；Satori 的 `Identity` 拆出。
-- 第 3 步：三层拆完（待做）；已做（2026-12-06）：`TurnFor` 只给叫起的频道（没有就是空）；资料卡、头像只按频道 ID 或会话 ID；`/clear` 只搬会话的成员关系、称呼和资料、`spawned`；网页（见“网页”）；升级（见“升级”）。

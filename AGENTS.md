@@ -1,6 +1,6 @@
 # Iridium
 
-A lightweight Go rewrite of Rhodium: one web page (plus the desktop app and `ir` CLI) that hosts and discovers local Claude Code, Codex, pi, DeepSeek Harness (dsh) and Antigravity (agy) sessions, connects to joined computers for files and terminals (`docs/exec.md`), and links to other Iridiums (`docs/link.md`). The plan is `docs/plan.md` (Chinese); read it first.
+A lightweight Go rewrite of Rhodium: one web page (plus the desktop app and `ir` CLI) that hosts local Claude Code, Codex, pi, DeepSeek Harness (dsh), Antigravity (agy) and OpenCode sessions, connects to joined computers for files and terminals (`docs/exec.md`), and links to other Iridiums (`docs/link.md`).
 
 ## Leads (kumo, 2026-12-26): this comes before every other rule here
 
@@ -43,4 +43,3 @@ These four may each change or overturn anything kumo set before or has on record
 - **Security.** Never print tokens, cookies or passkey material. External access always has a login (issued links; passkeys optional), and this machine's window is the host only with its local cookie (`docs/public.md`).
 - **Faults.** What goes wrong is one registered cause: a `Kind` in `internal/fault/kinds.go`, its words `code.<code>` in both languages (`docs/faults.md`). Two causes, two kinds; never a code or status written where it happens, never a cause guessed from a status in `web/` (kumo, 2026-12-22).
 - **Tests.** A test earns its place by guarding what would plausibly break and matter: access control, stored data and upgrades, parsing of recorded agent traffic and wire protocols, one core scenario per feature, a non-trivial algorithm's branches, a project rule (`neutral_test.go`, `movers.test.ts`). None for copy, markup, styles, sizes or animation; none that sleeps or steps timers to see timing; none for a one-line function, a library's or the browser's own behaviour, or what the types already say; none repeating another's path (kumo, 2026-12-09). `go test ./...` and `go vet ./...` must pass before a commit; frontend: `npm run check` in `web/`. `npm run build` says the pages' sizes as text (`web/scripts/sizes.mjs`, from what it built); there is no mark and no warning (user, 2026-11-23).
-- **Branches.** Work on a branch in its own worktree; once checks pass, commit locally, rebase/merge onto `origin/main`, and push `main` directly as a beta without asking for commit or push confirmation (see "Releases").

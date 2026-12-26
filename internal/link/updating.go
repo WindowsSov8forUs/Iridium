@@ -12,7 +12,7 @@ import (
 )
 
 // UpdatingPath is the peer-only route a node calls on its open yamux peer connections right before
-// restarting for an update (docs/next/link-updating.md §3.1).
+// restarting for an update (docs/link.md "对端更新中的重连与提示").
 const UpdatingPath = "/v1/internal/link/updating"
 
 // updatingGrace is the single window a peer stays marked as updating before falling back to

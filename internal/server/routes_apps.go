@@ -49,7 +49,7 @@ func (s *Server) appRoutes(mux *http.ServeMux) {
 	// The device it runs on: its own, or (who manages) another's.
 	mux.HandleFunc("PUT /v1/internal/me/device", func(w http.ResponseWriter, r *http.Request) { s.setDevice(w, r, "") })
 	mux.HandleFunc("PUT /v1/internal/apps/{id}/device", func(w http.ResponseWriter, r *http.Request) { s.setDevice(w, r, r.PathValue("id")) })
-	// The list is public (draft 二「消息」); what manages them only to one that manages (apps).
+	// The list is public; what manages them only to one that manages (apps).
 	mux.HandleFunc("GET /v1/internal/apps", s.apps)
 	mux.HandleFunc("GET /v1/internal/nodes", s.nodes)
 	mux.HandleFunc("GET /v1/internal/nodes/{node}/avatar", s.nodeAvatarGet) // linknode.go
@@ -916,7 +916,7 @@ func (s *Server) ask(w http.ResponseWriter, c caller, kind api.NeedKind, name st
 }
 
 // makeInvite makes a slot for a login of this node of 访客模式 (and channels) slot says
-// (docs/api.md "身份").
+// (docs/access.md "成员").
 func (s *Server) makeInvite(name string, slot inviteSlot) (*api.Invite, error) {
 	b, err := json.Marshal(slot)
 	if err != nil {

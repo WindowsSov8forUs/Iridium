@@ -1,4 +1,4 @@
-// Other machines' executors (docs/exec.md "网页"): a Bot each, its agents offered for new sessions,
+// Other machines' executors (docs/前端设计规范.md "列表"): a Bot each, its agents offered for new sessions,
 // its sessions out of their group marked with its owner's face on the agent's logo (OwnerBadge;
 // kumo, 2026-12-08, the cloud before) and its face after the name (2026-11-10). Its face is its Bot's avatar, or by its system: a Windows window, a laptop for
 // a Mac, a monitor for Linux.
@@ -63,7 +63,7 @@ export function remoteOf(path: string, ms: Machine[]): { m: Machine; cwd: string
   return { m, cwd: m.sep === "\\" ? p.replaceAll("/", "\\") : p };
 }
 
-/** Whose agents a folder offers (docs/exec.md "远端工作区", 2026-11-10): this machine's for one
+/** Whose agents a folder offers (docs/前端设计规范.md "列表", 2026-11-10): this machine's for one
  *  here; at another, that machine's alone, in its own path there; none ("gone") for one at a machine
  *  no more there (its Bot gone). */
 export function agentsAt(path: string, ms: Machine[]): "here" | "gone" | { m: Machine; cwd: string } {

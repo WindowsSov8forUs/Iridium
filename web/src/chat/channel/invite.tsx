@@ -144,7 +144,7 @@ export function useAdd(id: string, wake?: Wake, done?: () => void) {
       ...(cwd ? { cwd } : {}),
     });
   };
-  /** An agent another Iridium runs (docs/link.md "无转发"): login, what app shares here, with the
+  /** An agent another Iridium runs (docs/link.md "会话接口"): login, what app shares here, with the
    *  model and effort picked of that Iridium's (Kind); its name its own to choose, as a local
    *  one's (docs/channels.md "称呼"); who: the name said while it joins (add's). as: as a role of
    *  that Iridium's, of that kind (what roleStart gives; busy is then "far:<app>/role:<id>"). generic:

@@ -31,7 +31,7 @@ export type Src = { session: string; block?: string; from?: number; to?: number 
 
 /** input: a person's message, the input it was sent as (a session's record has it by that id);
  *  an agent's sent with ir, the same. A merged forward in its text is drawn apart (forward.ts
- *  msgWords). writing: an agent's, still being written (docs/next/ui.md: told as it begins and as
+ *  msgWords). writing: an agent's, still being written (docs/前端设计规范.md "对话里谁在哪": told as it begins and as
  *  it grows); work: what the agent did after it (<iridium:work>); a message of kind "work" is
  *  that alone, no words. did: what it did before it, as older messages say (<iridium:activity>).
  *  far: a person's (an app's login's) that is an agent's words of another Iridium, written here

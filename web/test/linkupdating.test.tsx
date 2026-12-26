@@ -1,4 +1,4 @@
-// Link peer updating UI indicators (docs/next/link-updating.md §3.2):
+// Link peer updating UI indicators (docs/link.md "对端更新中的重连与提示"):
 // updating peers show 更新中 / 连接中（应用更新） in existing slots without masking true disconnects.
 import { Tooltip } from "@base-ui/react/tooltip";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";

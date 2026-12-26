@@ -4,7 +4,7 @@
 // ledger), putting them together the assembly layer's (internal/ctx/assemble), handing them over
 // the drivers'.
 //
-// The system prompt is five templates, one for each of its sections (self, glossary, rules, ir,
+// The system prompt is four templates, one for each of its sections (self, rules, ir,
 // profile: <role>); Iridium's words one (iridium); a channel's words one (channel).
 // A template defines its pieces as named blocks ({{define "name"}}), rendered one at a time, so
 // that each section's size is known.

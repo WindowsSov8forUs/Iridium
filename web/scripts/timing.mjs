@@ -1,4 +1,4 @@
-// The conversation's timing, measured frame by frame (docs/前端设计规范.md "动画协调"): what the
+// The conversation's timing, measured frame by frame (docs/动画.md): what the
 // user sees as a chat is switched to, a message is sent (one line, several, a picture), an answer
 // streams and its turn ends. Against a test daemon with the fake claude (scripts/test-deploy.sh up),
 // never a real one:

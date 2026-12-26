@@ -1,4 +1,4 @@
-// Link peer reconnect auto-resume (docs/next/link-updating.md §3.3):
+// Link peer reconnect auto-resume (docs/link.md "对端更新中的重连与提示"):
 // unified opened(node?) dispatcher, remote channel failed-send auto-retry via existing retry(x),
 // filebrowser refresh, and upload.ts 503 node_updating handling without fail-count exhaustion.
 import { Tooltip } from "@base-ui/react/tooltip";

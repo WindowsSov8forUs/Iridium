@@ -1,4 +1,4 @@
-// The carried states (docs/api.md "事件流"): each the whole of a small thing, by key, as the event
+// The carried states (docs/api.md "携带状态"): each the whole of a small thing, by key, as the event
 // stream last brought it, and what else the page keeps live in memory (the stream's own state, the
 // round trip). Components read them with useCarried; each is held whole.
 import { replaceEqualDeep } from "@tanstack/react-query";

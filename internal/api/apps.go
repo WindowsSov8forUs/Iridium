@@ -5,7 +5,7 @@ import (
 	"slices"
 )
 
-// Apps and their logins (0.2, docs/next/k_glossary.md "应用"): an app connects with its TOKEN (a dsh
+// Apps and their logins (0.2, GLOSSARY.md): an app connects with its TOKEN (a dsh
 // plugin, an executor, Koishi), this node's own is the built-in one whose logins are people
 // (browsers with a passkey), and the host is the machine Iridium runs on: listed with them, never
 // managed. See docs/api.md.
@@ -63,9 +63,9 @@ type App struct {
 	LastSeenAt  int64  `json:"lastSeenAt,omitempty"`
 	UsedToday   int64  `json:"usedToday"` // tokens of the turns it started today
 	// Device: what the host runs on, as the badge on its messages' avatar shows; a browser's own
-	// (Login.Device). Not another app's: a computer or a Bot has no device (k_glossary "电脑").
+	// (Login.Device). Not another app's: a computer or a Bot has no device (docs/node.md "四样东西").
 	Device Device `json:"device,omitempty"`
-	// Computer: a computer (docs/next/k_glossary.md "电脑"): the host's own, or what an app that
+	// Computer: a computer (docs/node.md "四样东西"): the host's own, or what an app that
 	// runs agents or command lines (an executor: Lite Bash, a dsh plugin) last said in its hello;
 	// nil for any other app.
 	Computer *Computer `json:"computer,omitempty"`
@@ -409,7 +409,7 @@ type PendingInvite struct {
 }
 
 // Apps is GET /v1/internal/apps (ir apps): the host first, this node's app (with a public origin),
-// the apps; the logins of this node; the invites not taken. Public (draft 二「消息」): any caller gets
+// the apps; the logins of this node; the invites not taken. Public: any caller gets
 // the apps (names, types, avatars, online, computers) and the approved logins; their 访客模式 and
 // usage, the logins waiting and the invites only one that manages (Full).
 type Apps struct {
@@ -552,7 +552,7 @@ const (
 	NeedConnect NeedKind = "connect"
 )
 
-// Need is what waits for a person (docs/next/k_glossary.md "需要"): an app's or a login's request,
+// Need is what waits for a person (docs/api.md "需要"): an app's or a login's request,
 // or what an agent's ir asked for that only a person may give. It waits in the carried state
 // "needs" till the host or a login of this node not a guest answers it. No secrets.
 type Need struct {

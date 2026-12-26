@@ -5,15 +5,15 @@ Read this before answering how Iridium works, how to configure/share/connect it,
 ## 1. Workspace: Groups, Channels & Roles
 - **Groups (Guilds)**: Logical workspaces that may bind a local folder or one available via Lite Bash, share one folder across multiple topic groups, or stay unbound; support one level of subgroups.
 - **Channels**: Independent threads hosting 0..N local or linked agents and people, with live work rows and optional channel scripts (`ir api help wake`).
-- **Agents & Harnesses**: Native drivers for Claude Code, Codex, pi, DeepSeek Harness (`dsh`), and Antigravity (`agy`).
+- **Agents & Harnesses**: Native drivers for Claude Code, Codex, pi, DeepSeek Harness (`dsh`), Antigravity (`agy`), and OpenCode (see `GET internal/agents` for what is available here).
 - **Roles (`Settings › Roles / 角色`)**: Reusable cards storing title, persona, avatar, color, and optional harness/model/effort. A card with `agentName` reserves that name (excluded from random draws).
 - **Name pool**: Unnamed new agents draw a free name from the node's pool (`ir utils names`).
 
 ## 2. Access Model & Rosters (0.3.0)
-- **Members** (`Settings › 成员`: 本机, Bot 和脚本, one page per Link): one row per member, on the host roster (people, Bots, scripts) or a Link's (the other Iridium's people), with no separate Bash switch:
+- **Members** (`Settings › 成员`: 本机, one page per Link; Bots and scripts have separate entries in Settings): one row per member on the host roster (people, scripts) or a Link's (the other Iridium's people), with no separate Bash switch. Bots have no `host` row; their rights follow their creator (`owner`).
   - **Master** (Host only, crowned): everything; cannot be edited/removed by other members; changed only in local terminal via `ir master`.
   - **管理成员** (`admin`, Member manager): edits others' rows; brings host/Link shell & file rights without locking groups to all.
-  - **ShareLink**: offers the Harness it uses over a Link (new Link, kinds ticked on one). Host people only.
+  - **ShareLink**: backend field retained; in the web member card, offering Harness over a Link is folded into `管理成员` (`admin`). Host people only.
   - **Harness**: the agent kinds it may start and wake (`*` every kind, `[]` none). On the host, having any Harness (or 管理成员) grants terminal, files, credentials, and agents without approval within the member's groups; `[]` is a chat-only guest. On a Link, borrowing a host Harness runs sessions in shared channels without host terminal/files unless 管理成员 is on.
   - **Groups**: all, or the ones picked (including when 管理成员 is on).
   - No row is the default: a login of this node gets every kind, no group, and no host shell; another Iridium's account uses the Link's 默认配置 (`<peer>/*`, Harness and groups only, no Admin). An account with its own row follows only that row (it may have more or fewer rights than 默认配置); third-node forwarded accounts never use 默认配置.
@@ -28,7 +28,7 @@ Read this before answering how Iridium works, how to configure/share/connect it,
 - **Cross-node resource IDs**: `<node>/<channel_id>`, `<node>/<guild_id>`, `<node>/agent:<session_id>`.
 
 ## 4. Startup & External Access
-- **Service CLI**: `ir start` (service + desktop window, first free port from 7650), `ir start --headless` (server/SSH), `ir start --no-server` (joins only, no local Link host), `ir status`, `ir stop`.
+- **Service CLI**: `ir start` (service + desktop window, first free port from 7650), `ir start --headless` (server/SSH), `ir start --no-server` (joins only, requires an already-joined server — new machines run `ir computer join <address>` first), `ir status`, `ir stop`.
 - **Derived login gate** (no separate switch):
   - Setting a public address (`Settings › Iridium › Public access / 公网访问`, `ir public url <url>`) **or** listening on `0.0.0.0` (`ir public listen all`) automatically requires invite-link login (`ir invite` / `Settings › Members / 成员`) for all external clients; `https://` domains also allow passkeys (configured on the user's account page).
   - With neither set, access is loopback-only (`127.0.0.1`).
@@ -46,7 +46,7 @@ Read this before answering how Iridium works, how to configure/share/connect it,
 
 ## 6. Link (Node Federation)
 - **Role**: Encrypted connection between two independent Iridium servers (`Settings › Link › New Link` / `设置 › Link › 新建 Link`) to share agents, role cards, and group channels.
-- **Direction**: `Settings › Link › New Link`, or `ir link <address>` in this machine's terminal. Use the other (default; its admin approves), share this one (`--share`), or both ways (`--both`). Neither side has any access at first: admin access (Admin alone, with no groups or Harness yet; those are chosen on its row in `Settings › 成员 › 来自 <peer> 的成员`) is given by a switch on each side's own card (`--member`), or later per account in `Settings › 成员 › 来自 <peer> 的成员`.
+- **Direction**: `Settings › Link › New Link`, or `ir link <address>` in this machine's terminal. Use the other (default; its admin approves), share this one (`--share`), or both ways (`--both`). Neither side has any access at first: admin access (Admin alone, with no groups or Harness yet; those are chosen on its row in `Settings › 成员 › 来自 <peer> 的成员`) is given by `--member` (on `ir link`, requires `--share` or `--both`; `ir link accept` may pass `--member` alone), or later per account in `Settings › 成员 › 来自 <peer> 的成员`.
   - Use a public server from a machine behind NAT: ask from that machine, default direction.
   - Reach a container with no login: in it, `ir link <address> --share --member`; accept at the other. Mount its state directory: rebuilt without it, it is a new Iridium.
   - Answer from a terminal: `ir link ls`, then `ir link accept <code|ID> [--member]` or `deny`. A person runs these, never an agent.
@@ -73,11 +73,11 @@ Read this before answering how Iridium works, how to configure/share/connect it,
 
 ## 9. Storage & Cleanup Queue (`Settings › Server storage / 服务器存储`)
 - **Auto vs Manual boundary**:
-  - **Auto (transient buffer only)**: Satori `outbox` enforces a 24h TTL and a 10,000-row SQLite cap (`KeepMax`) without inline base64 avatars in persisted rows; expired approval cards and pairing codes auto-expire. Historical backups, logs, attachments, and archived sessions are **never** auto-deleted, so nodes kept for debugging or stress testing stay intact.
-  - **Manual queue (`GET/POST internal/storage`)**: Available to a **Host Member** or an agent inside a Host Member's turn. Every write action requires the `plan` token from the latest `scan` (valid 15 minutes; invalidated when filters change or after any write).
+  - **Auto**: Satori `outbox` enforces a 24h TTL and a 10,000-row SQLite cap (`KeepMax`) without inline base64 avatars; expired approval cards and pairing codes auto-expire. After DB migration, `pruneBackups` keeps the latest **2** regular backups. Periodic background cleanup keeps up to **3** regular backups and prunes expired temp backups, unit logs, stack dumps, cold logs, and quota readings older than 90 days. Attachments and archived sessions are not auto-deleted.
+  - **Manual queue (`GET/POST internal/storage`)**: Available to a **Host Admin (`admin+bash`)** or an agent inside their turn. `action="locations"` needs no scan plan; cleanup, vacuum, repair, and purge require the `plan` token from the latest `scan` (valid 15 minutes, bound to the caller).
 - **Risk tiers**:
   - **L1 Safe (`tier: "safe"`)**: `disk:backups_legacy` (`greeted.bak`, `own.bak`, `v*.bak.<n>`, `bak-*`, `*.own.txt`), `disk:backups_excess` (regular `v*.bak` beyond `keep`), `disk:released`, `disk:thumbs`, `disk:logs_stacks` (`stacks-*.txt` + >7d debug logs), `db:transient_and_legacy` (`outbox`, expired/inactive `inputs(sent)`, `calls(open=0)`, retired `permissions`/`session_at`).
   - **L2 Optional (`tier: "caution"`)**: `disk:hold_outlog` (archived, stopped sessions with verified native transcripts only; active sessions and Agy-only records are protected), `disk:links_unreferenced` (orphan copies with zero references in `channel_messages`), `db:injections_archived`, `db:fts_archived` (clears FTS5 index for archived channels while keeping `channel_messages` untouched), `disk:remote_dsh`.
   - **L3 Separate (`action: "purge"`)**: Permanently deletes local hosted sessions archived longer than `days` (default 30) plus verified native Claude/Codex/Pi transcripts. No manual text input required—bound to the reviewed `plan` snapshot.
-- **SQLite compaction**: Deleting DB rows moves pages into `freelist`; pass `vacuumAfter:=true` on `apply` or call `action="vacuum"` separately (requires free disk space >= 2× current DB size).
+- **SQLite compaction**: Deleting DB rows moves pages into `freelist`; pass `vacuumAfter:=true` on `apply` or call `action="vacuum"` separately (requires free disk space >= 2× current DB size + 64 MiB).
 - **Agent convention**: Never clean on your own initiative. Run `action="scan"`, summarize reclaimable items by tier and `freelist`, and present clickable `<button>` choices before executing `apply` or `purge`.

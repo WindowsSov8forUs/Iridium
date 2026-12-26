@@ -15,7 +15,7 @@ type Asking struct {
 	From    string
 }
 
-// Asking is every hosted session with asks open (the needs queue, k_glossary "需要"), in no order.
+// Asking is every hosted session with asks open (the needs queue, docs/api.md "需要"), in no order.
 func (m *Manager) Asking() []Asking {
 	m.mu.Lock()
 	hosted := make([]*Hosted, 0, len(m.hosted))

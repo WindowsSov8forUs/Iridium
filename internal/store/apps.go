@@ -13,7 +13,7 @@ import (
 	"github.com/kumoSleeping/iridium/internal/webapp"
 )
 
-// appsSchema is migration 26 (0.2, docs/next/decisions.md 1-6): terminals split into apps and the
+// appsSchema is migration 26 (0.2, docs/gate.md "应用和登录"): terminals split into apps and the
 // logins of ir_web; the host stays "local".
 //
 //   - The old logins table (the panels' browser cookies) is web_sessions, by login.

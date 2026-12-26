@@ -47,7 +47,7 @@ func (l *live) said(as, id string) []string {
 	var out []string
 	for _, m := range page.Data {
 		// One being written, or said where its agent was called and not yet whole there, is not
-		// said yet as these tests mean it (docs/next/ui.md): a page draws it, nothing else has it.
+		// said yet as these tests mean it (docs/satori.md "边写边发与工作行"): a page draws it, nothing else has it.
 		var d satori.LogData
 		if raw, err := json.Marshal(m.Data); err == nil {
 			_ = json.Unmarshal(raw, &d)

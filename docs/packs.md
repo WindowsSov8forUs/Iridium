@@ -80,12 +80,7 @@ cat-ears/
 在服务端那台机器上。`<id>` 是文件夹名或 zip 名：小写字母、数字、`-`，以字母或数字开头，最多 32 字。直接放进去、网页导入、`ir pack` 三种方式结果一样。
 
 - `ir pack <文件夹或 zip>`：检查并导入，回答改了哪几处、哪些文件没用上和原因。`--check` 只检查。
-- `GET internal/packs` 回 `PackList`：`{packs: Pack[], dir?, here?}`，`dir`（文件夹）只给有管理权限的人，`here` 为真时可以打开它。
-- `PUT internal/packs/{id}`（正文是 zip）回 `PackImport`：`Pack` 加 `ignored: [{file, reason}]`。`?check=1` 只检查。
-- `DELETE internal/packs/{id}` 删除装扮包。
-- `POST internal/packs/folder` 在服务器这台机器上打开文件夹，只在这台机器上用。
-- `GET internal/packs/{id}/{文件}?v=<内容哈希>` 给图，长期缓存，同头像。
-- 启用：`PATCH internal/self packs:=["cat-ears","sakura"]`，人和 agent 都一样。
+- 接口路径与请求字段见 `ir api help packs`；`POST internal/packs/folder` 仅在服务器本机可用，图像资源带内容哈希长期缓存（同头像），人和 agent 均通过 `PATCH internal/self` 启用。
 
 `Pack`：`{id, name, slots: string[], files: {名字: 地址}, colors: {处: "#rrggbb"}, drift?, by?}`。`by` 是导入的人，直接放进文件夹的为空。
 

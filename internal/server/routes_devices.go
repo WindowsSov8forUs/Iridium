@@ -1,6 +1,6 @@
 package server
 
-// A login of this node's devices and how they are managed (docs/api.md "身份", docs/web.md "设备"):
+// A login of this node's devices and how they are managed (docs/web.md "设备登录"):
 //
 //   - 签发 again for a login there (POST internal/invites {login}): one not a guest in person or
 //     the host; or the login itself in person, guest or not, from a device not added by 添加设备

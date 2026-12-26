@@ -1,4 +1,4 @@
-// 编辑资料 (docs/next/group.md "改资料", "资料卡"; kumo, 2026-11-16: never a page of its own):
+// 编辑资料 (docs/channels.md "资料"; kumo, 2026-11-16: never a page of its own):
 // what a card turns into in its own popover (g-slide, back to the card at its top left), or what
 // pops out of a menu's item. An agent's: what it is called by, its intro, its persona (a page of
 // the popover: persona.tsx), its face, its background; 存为角色. A channel's: its name in place of the nick, its face apart from its agents' (kumo,

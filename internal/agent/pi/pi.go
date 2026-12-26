@@ -50,7 +50,7 @@ var Modes = []string{"auto", "ask"}
 
 const DefaultMode = "auto"
 
-// Levels are pi's thinking levels (docs/cli.md --thinking), in its order.
+// Levels are pi's thinking levels (pi's docs/cli.md --thinking), in its order.
 var Levels = []string{"off", "minimal", "low", "medium", "high", "xhigh", "max"}
 
 // piModel is a model as get_available_models gives it: what its levels are read from too.

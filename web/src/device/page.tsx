@@ -1,4 +1,4 @@
-// The 缓存 page (docs/plan.md "本机缓存"): what this device keeps of this Iridium, by kind (图片,
+// The 缓存 page (docs/web.md "本机缓存"): what this device keeps of this Iridium, by kind (图片,
 // 头像, 会话: how many, how much, each let go on its own), how long a thing unused is kept, how
 // much at most, and whether the chats are kept at all. Its numbers are read ahead (state.ts).
 import { ChevronLeft, Trash2 } from "lucide-react";

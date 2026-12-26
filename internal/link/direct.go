@@ -1,6 +1,6 @@
 package link
 
-// Authenticated LAN/loopback direct transport between paired Iridiums (link-direct-design.md).
+// Authenticated LAN/loopback direct transport between paired Iridiums (docs/link.md "局域网直连").
 // The existing public peer connection carries one-time offers and ask notices (DirectPath); the
 // direct TCP listener speaks only TLS 1.3 with an in-memory self-signed certificate pinned by its
 // SHA-256 fingerprint, followed by an exporter-bound HMAC proof and an RTT check before handing

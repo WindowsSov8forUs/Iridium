@@ -5,12 +5,12 @@
 - `ir cli`：先选服务器（知道不止一台时），再选群组、频道。
 - `ir cli -c <频道>`：进那个频道（id、id 的开头或名字）。
 - `ir cli --agent claude`：新建一个带这个 agent 的频道；`--agent`、`--role`、`--bot` 可以写多个。
-- `ir cli --server <名字>`：进这台电脑配对过的那个 Iridium（名字或地址；`local` 是本机的）。
+- `ir cli --server <名字>`：进已通过 `ir login <地址>` 登录的那个 Iridium（名字或地址；`local` 是本机的）。
 
 ## 服务器和身份
 
-- 本机：走本机的 unix socket，身份是主机（Iridium）。
-- 配对过的服务器：用这台电脑配对时的 TOKEN 走 HTTPS，按这台电脑主人的登录算（见 `gate.md`“电脑的 TOKEN”）。服务器地址由执行端每次启动时写在配对目录里（`internal/computer/join/paired.go`）。
+- 本机：走本机的 unix socket；本机存在登录时带上对应登录身份，否则为主机。
+- 远端服务器：先运行 `ir login <地址>` 完成设备登录（见 `docs/web.md`“命令行”），再连接聊天。
 
 ## 画面
 
@@ -27,8 +27,3 @@
 - Esc 不停 agent，只关掉打开的东西。Ctrl+C 退出。
 - 审批、提问：打选项的数字回车。
 
-## 还没做
-
-- 消息下面的表情。
-- 滚出屏幕的老消息改了、被贴了表情不更新（拉一下窗口大小重画）。
-- 本机发消息的署名是主机，不是人。

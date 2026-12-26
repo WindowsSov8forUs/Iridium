@@ -5,7 +5,7 @@ import (
 	"errors"
 )
 
-// CLI 补发统计 (docs/terminal-design.md 六; internal/cliusage): a CLI agent (Claude Code, Codex, pi)
+// CLI 补发统计 (docs/term.md "底下" 六; internal/cliusage): a CLI agent (Claude Code, Codex, pi)
 // a person runs in a web terminal is counted from its transcript, after the fact, to whoever gave
 // it its prompt. Its rows are usage rows of source SourceCLI; cli_cursor says how far each
 // transcript is read.

@@ -575,7 +575,7 @@ function makeApi(node: string) {
   /** The personas the agents' hosts give, to take as a persona (docs/exec.md agent.personas). */
   personas: () => get<HostPersona[]>("/v1/internal/personas"),
   deleteRole: (id: string, node?: string) => write<{ ok: boolean }>("DELETE", `/v1/internal/roles/${enc(id)}${node ? `?node=${enc(node)}` : ""}`),
-  // --- cards (docs/next/group.md "资料卡"): a member's, a channel's, the one looking's own ---
+  // --- cards (docs/channels.md "资料"): a member's, a channel's, the one looking's own ---
   /** who: an ID whole (who.ts): an agent's "<node>/agent:<session>", a person's "<node>/<login>", an app's, its ID (bare; lib.ts userOf). */
   memberCard: (who: string) => get<MemberCard>(`/v1/internal/members/${enc(who)}`),
   /** An agent's card changed; channel: where it is said. */
@@ -673,8 +673,6 @@ function makeApi(node: string) {
   revokeTurnPermission: (id: string) => write<{ ok: boolean; changed: boolean; turnHolders: TurnHolder[]; turnRevoked: boolean }>("DELETE", `${S(id)}/turn/permission`),
   /** Stops one background task of the session's agent alone (Task.stop). */
   stopTask: (id: string, task: string) => write<{ ok: boolean }>("POST", `${S(id)}/tasks/${enc(task)}/stop`),
-  /** The session's public read-only link (docs/api.md "公开链接"): its state; made anew (its URL only
-   *  in this answer); revoked. */
   /** A command line at the session's machine, in cwd ("": its folder) (docs/api.md "命令"). */
   shell: (id: string, line: string, cwd?: string) => write<ShellStarted>("POST", `${S(id)}/shell`, { line, ...(cwd ? { cwd } : {}) } satisfies ShellRun),
   shellRead: (run: string, from: number) => get<ShellOutput>(`/v1/internal/shell/${enc(run)}?from=${from}`),

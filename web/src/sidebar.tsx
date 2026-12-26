@@ -185,7 +185,7 @@ export function Sidebar(p: Props) {
   const whole = p.whole ?? p.tree;
   const machines = useMachines();
   // A guest's list is its groups and folders as a non-guest's, its channels given one by one flat
-  // (app.tsx, tree.ts guestTree); nothing dragged into a new place (docs/api.md "身份"). Its
+  // (app.tsx, tree.ts guestTree); nothing dragged into a new place (docs/access.md "成员"). Its
   // "+" makes a channel in a group given to it, of this computer (makes).
   const full = useHostAccess();
   // Another Iridium's groups (noderows.ts, tree.ts withNodes): their node, its badge on the
@@ -1884,7 +1884,7 @@ function WsRow({ avatar, groupColor, flip, id, name, root, sessions, hung, machi
   // This server's computer, for its card (its system).
   const host = useMachines(true).find((m) => !m.id);
   const me = useMe().data;
-  // A guest: no change to the group or its sessions (docs/api.md "身份").
+  // A guest: no change to the group or its sessions (docs/access.md "成员").
   const full = canUseHost(me);
   // The group itself changed: by who manages here, or its computer's owner (docs/access.md). A
   // node's group (docs/node.md "目标"): its own there, nothing changed here.
@@ -2575,7 +2575,7 @@ export function sessionActions(s: Session, rename: () => void, full = true, onPi
       { icon: <Pencil size={15} />, label: t("menu.rename"), run: rename },
       { icon: <Copy size={15} />, label: t("menu.copyId"), run: run(() => writeText(s.id), t("toast.copied")) },
     ];
-  // A guest, of a channel it is in (docs/api.md "身份"): its own 收藏, 标为已读 and 免打扰, the
+  // A guest, of a channel it is in (docs/access.md "成员"): its own 收藏, 标为已读 and 免打扰, the
   // channel's pin and name, the ID; not its archiving (one not a guest may be in it).
   if (!full)
     return [

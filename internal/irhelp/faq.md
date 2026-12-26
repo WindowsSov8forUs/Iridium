@@ -5,9 +5,9 @@
 > **状态标签**：
 > - `现行`：当前设计边界或常见误解，照做即可
 > - `已修`：历史故障，若仍出现多为节点/客户端版本过旧
-> - `待修`：截至 `origin/main`（`82ac3928`）仍存在的问题与临时绕行
+> - `待修`：截至 `origin/main`（`e724681a`）仍存在的问题与临时绕行
 >
-> **来源**：`origin/main`（`82ac3928`）的 `changelog/0.2.120–0.3.1.md`、`docs/`、`internal/fault/kinds.go`、提交记录，以及频道内 kumo 反馈记录。
+> **来源**：`origin/main`（`e724681a`）的 `changelog/0.2.120–0.3.1.md`、`docs/`、`internal/fault/kinds.go`、提交记录，以及频道内 kumo 反馈记录。
 
 ---
 
@@ -119,7 +119,7 @@
 
 ### Q3.2 报 `node_sessions_down` 或 Link 半断后长时间卡住
 - **标签**：`已修`（`0.2.126`、`docs/link.md`）
-- **原因**：Link 已连但会话 WebSocket 断开或对方响应过慢（30s ping / 5s pong）。
+- **原因**：Link 已连但会话 WebSocket 断开或对方响应过慢（30s ping / 15s pong）。
 - **解法**：检查对端网络与版本；若为 `node_unanswered`（504），表示请求已发出但断前未回，**可能已执行**，重试前先查状态。
 
 ### Q3.3 报 `fourth_hop_refused`（403）
@@ -173,7 +173,7 @@
 - **解法**：当前回合权限持有者共绑定 ≥2 个 GitHub 账号时回 `409`，指定 `IR_GITHUB_USER=<名字或@login>` 再跑；所有持有者被撤权回 `403`；禁止运行 `gh auth login`。
 
 ### Q4.5 不想把密码/API Key 贴进聊天
-- **标签**：`现行`（`docs/plan.md`、`internal/irhelp/guide.md`）
+- **标签**：`现行`（`docs/deploy.md`、`internal/irhelp/guide.md`）
 - **解法**：在 `设置 › 凭据` 或 `<button type="secret" name="NAME" note="…">` 保存，执行时用 `ir run --secret NAME -- <命令>`（支持 `{{NAME}}`、`{{file:NAME}}` 与环境变量）；输出（含 base64/URL 编码）自动打码成 `[secret:NAME]`。
 
 ---
@@ -228,7 +228,7 @@
 - **解法**：Agent 交接必须写 `<at name="…"/>`（重名加 `platform="…"`）。
 
 ### Q6.3 `agy` 回复出现 `⚠ agent executor error` 后整个频道静默卡死
-- **标签**：`待修`（截至 `82ac3928`，Satoe 正在跟进 `#9`）
+- **标签**：`待修`（截至 `e724681a`，Satoe 正在跟进 `#9`）
 - **原因**：`agy` 把执行错误当普通文本回复发出，未触发失败通知也未回叫派活方。
 - **解法**：人工重新 `@` 或换模型重试。
 
@@ -268,7 +268,7 @@
 - **解法**：改用 AT-SPI2 可达控件，或在 X11 / VNC 会话中运行。
 
 ### Q7.4 模型不相信 ICU 点击，改为自己估算坐标
-- **标签**：`现行`（`0a31167d #30`、`82ac3928`）
+- **标签**：`现行`（`0a31167d #30`、`e724681a`）
 - **解法**：优先使用 ICU 提供的标记/元素点击，必要时用 `ir icu record start | stop` 录屏核对真实指针位置。
 
 ---
@@ -277,8 +277,8 @@
 
 ### Q8.1 磁盘或 SQLite 越来越大
 - **标签**：`现行`（`internal/irhelp/guide.md`）
-- **原因**：为避免误删调试数据，Iridium 默认不自动删备份、日志、附件和归档会话（只自动清 24h `outbox` 等瞬态缓冲）。
-- **解法**：在 `设置 › 服务器存储` 先只读分析生成 15 分钟有效快照，按安全项勾选清理；或让 Agent 调 `ir api POST internal/storage action=scan days:=30 keep:=3` 汇总后由人确认。缩小数据库文件需勾选 `VACUUM`（至少预留 2 倍当前库体积的空闲空间）。
+- **原因**：自动维护仅轮转旧备份（迁移后留 2 份、定期维护最多留 3 份）并清理过期临时备份、日志、堆栈与超 90 天额度记录；附件、归档会话和库内冗余行不会自动删除。
+- **解法**：在 `设置 › 服务器存储` 先只读分析生成 15 分钟有效快照，按安全项勾选清理；或让 Agent 调 `ir api POST internal/storage action=scan days:=30 keep:=3` 汇总后由人确认。压缩门槛见 `ir api help storage`。
 
 ### Q8.2 前端偶现旧版缓存、白屏、跳动或手机复制异常
 - **标签**：`已修`（`0.2.123`、`#278`、`9809b1ea`、`0171667b`）

@@ -107,7 +107,7 @@ type SpawnOptions struct {
 	// providers'); nil, or an error: the driver's own idea.
 	Catalog func() (Catalog, error)
 	// Host: where the agent runs, its host composes its launch from its own settings (an
-	// executor's agent.prepare: dsh's DSH Desktop, docs/next/plugin.md); nil: the driver does.
+	// executor's agent.prepare: dsh's DSH Desktop, docs/exec.md "dsh 插件"); nil: the driver does.
 	Host *Host
 	// Persona: the session has a persona of Iridium's (its profile's, in the system prompt): a
 	// host's own personas give way to it.

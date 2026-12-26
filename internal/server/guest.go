@@ -19,7 +19,7 @@ import (
 	"github.com/kumoSleeping/iridium/internal/store"
 )
 
-// What a guest may do (docs/api.md "身份"; kumo, 2026-11-30): a guest login of this node, an app
+// What a guest may do (docs/access.md "成员"; kumo, 2026-11-30): a guest login of this node, an app
 // (its TOKEN and its logins: every one, kumo 2026-12-04), an agent in a turn one of them started.
 // It sees only its channels (perms.go
 // seenBy) and the people who share one with it; there it speaks, names and wakes the agents

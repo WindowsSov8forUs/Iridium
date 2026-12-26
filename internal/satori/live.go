@@ -9,7 +9,7 @@ import (
 	"github.com/kumoSleeping/iridium/internal/channel"
 )
 
-// Messages as they are written (docs/next/ui.md; internal/relay writes them): what an agent says
+// Messages as they are written (docs/satori.md "边写边发与工作行"; internal/relay writes them): what an agent says
 // in a turn a channel's message woke is a message of that channel from the moment it begins to
 // write it (message-created, _data.writing), changed as it grows (message-updated, the whole of it
 // each time) and once more when it is whole. What it does after is that message's work

@@ -1,4 +1,4 @@
-// The first screen from this device (docs/plan.md "本机缓存"; kumo, 2026-11-23: the faces came
+// The first screen from this device (docs/web.md "本机缓存"; kumo, 2026-11-23: the faces came
 // late at each start of the app, the cache there but unused): the carried states the sidebar is
 // drawn from, kept here as the stream brings them and put back before the first frame, so a start
 // draws the rows with their faces at once (their versions known, the pictures the cache's), not
@@ -104,7 +104,7 @@ export async function restore() {
   }
 }
 
-/** How long to wait before persisting sidebar state (docs/plan.md "本机缓存": a minute after
+/** How long to wait before persisting sidebar state (docs/web.md "本机缓存": a minute after
  *  changes, and as the page hides or unloads). It is the whole of what the sidebar draws, written
  *  again as any session's last words change, 0.7 MB each time: every 10s it was 6 GB a day to the
  *  disk while agents worked, for a copy only a page killed outright reads that late. */

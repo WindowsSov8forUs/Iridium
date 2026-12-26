@@ -467,7 +467,7 @@ func plain(b *strings.Builder, els []Element, ref func(e Element) string) {
 				b.WriteString(inner + " (" + href + ")")
 			}
 		case "sharp":
-			// A session as the page's composer names it (docs/plan.md "@"): [title](ir:session/<id>).
+			// A session as the page's composer names it (docs/channels.md "元素"): [title](ir:session/<id>).
 			name := e.Attr("name")
 			if name == "" {
 				name = Plain(e.Children, ref)

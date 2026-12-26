@@ -1,4 +1,4 @@
-// The chats this device keeps (docs/plan.md "本机缓存"): of each session visited, the newest page
+// The chats this device keeps (docs/web.md "本机缓存"): of each session visited, the newest page
 // of its record as its first screen draws it (the older pages are not kept: scrolling up asks for
 // them), its state and members, and with other agents in its channel the channel's newest
 // messages and their states. Opening it draws this at once; the

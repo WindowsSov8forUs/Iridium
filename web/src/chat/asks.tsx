@@ -78,7 +78,7 @@ function useAnswer(session: string, toasts = true) {
   return { busy, leaving, answer };
 }
 
-/** What an open ask shows, for a guest, in place of its keys (docs/api.md "身份"):
+/** What an open ask shows, for a guest, in place of its keys (docs/access.md "成员"):
  *  undefined, its keys; "", none and no words (its needs not come yet: not taken for another's);
  *  else what it waits on. A guest answers the questions of turns it began alone, which are
  *  exactly its needs (the stream's "needs", as GET needs); a plan or a tool approval is a
