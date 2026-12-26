@@ -141,9 +141,7 @@ func resolveServiceExe(cfgPath, prefix, bin, defPrefix string, serverOn bool, ou
 	}
 	switch action {
 	case install.StartUseInstalled:
-		if out != nil {
-			fmt.Fprintf(out, "本机数据库版本为 %d，高于当前程序支持的 %d；不覆盖已安装的 %s，直接启动它。\n", db, own, target)
-		}
+		printUseInstalled(out, db, own, target)
 		return target, nil
 	case install.StartRefuseNewer:
 		return "", install.NewerDatabaseError(db, own, true)
@@ -330,10 +328,14 @@ func delegateStart(cfgPath, prefix, defPrefix string, rawArgs []string, out io.W
 	if self, err := selfExe(); err == nil && sameExecutable(self, target) {
 		return 0, false
 	}
+	printUseInstalled(out, db, own, target)
+	return run(target, append([]string{"start"}, rawArgs...)), true
+}
+
+func printUseInstalled(out io.Writer, db, own int, target string) {
 	if out != nil {
 		fmt.Fprintf(out, "本机数据库版本为 %d，高于当前程序支持的 %d；不覆盖已安装的 %s，直接启动它。\n", db, own, target)
 	}
-	return run(target, append([]string{"start"}, rawArgs...)), true
 }
 
 func runInstalledStart(exe string, args []string) int {

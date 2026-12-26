@@ -183,17 +183,20 @@ func downloadName(raw string) (link, name string) {
 // before it, on a computer too (应用设置's keys back).
 func (u *ui) back(m *mainWin) {
 	u.mu.Lock()
-	shown, p, prev := m.shown, m.panes[m.shown], m.lastShown
+	shown, view, p, prev := m.shown, m.view, m.panes[m.shown], m.lastShown
 	u.mu.Unlock()
 	c, _ := loadConfig()
 	switch {
+	case shown == "" && view == "console":
+		if to := u.consoleBackTarget(c, prev); to != "" {
+			u.showServerIn(m, to, "", nil)
+		} else {
+			u.showHomeIn(m, "who")
+		}
+		return
 	case shown == "" && len(c.Servers) > 0:
 		if to := u.consoleBackTarget(c, prev); to != "" {
 			u.showServerIn(m, to, "", nil)
-			return
-		}
-		if u.here.currentServerError() == ServerErrorDatabaseNewer {
-			u.showHomeIn(m, "who")
 			return
 		}
 	case p != nil && !atFirst(p.page().URL()):

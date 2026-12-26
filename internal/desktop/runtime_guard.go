@@ -18,7 +18,7 @@ import (
 	"github.com/kumoSleeping/iridium/internal/version"
 )
 
-// probeTimeout bounds each schema/version probe; antivirus scanning a new binary on Windows can
+// probeTimeout bounds the schema probe; antivirus scanning a new binary on Windows can
 // take several seconds. Tests override it.
 var probeTimeout = 30 * time.Second
 
@@ -31,9 +31,9 @@ const (
 )
 
 // probeBinarySchema asks exe for its database schema version via `exe schema`.
-// If exe does not understand `schema`, it falls back to `exe version`.
-// A timeout returns an error immediately without running a second probe.
-func probeBinarySchema(ctx context.Context, exe string) (schema int, known bool, ver string, err error) {
+// Exit code 2 means exe does not know the `schema` subcommand (known=false, err=nil).
+// Timeouts, corrupt binaries, unexpected output, and other failures return err.
+func probeBinarySchema(ctx context.Context, exe string) (schema int, known bool, err error) {
 	c1, cancel1 := context.WithTimeout(ctx, probeTimeout)
 	defer cancel1()
 	cmd := exec.CommandContext(c1, exe, "schema")
@@ -42,28 +42,23 @@ func probeBinarySchema(ctx context.Context, exe string) (schema int, known bool,
 	if e == nil {
 		s := strings.TrimSpace(string(out))
 		if n, perr := strconv.Atoi(s); perr == nil && n > 0 {
-			return n, true, "", nil
+			return n, true, nil
 		}
+		return 0, false, fmt.Errorf("invalid schema output: %q", s)
 	}
 	if c1.Err() != nil {
-		return 0, false, "", c1.Err()
+		return 0, false, c1.Err()
 	}
-	c2, cancel2 := context.WithTimeout(ctx, probeTimeout)
-	defer cancel2()
-	vcmd := exec.CommandContext(c2, exe, "version")
-	quiet(vcmd)
-	vout, ve := vcmd.Output()
-	if ve != nil {
-		return 0, false, "", ve
+	var exitErr *exec.ExitError
+	if errors.As(e, &exitErr) && exitErr.ExitCode() == 2 {
+		return 0, false, nil
 	}
-	v := strings.TrimSpace(string(vout))
-	v = strings.TrimSpace(strings.TrimPrefix(v, "iridium "))
-	return 0, false, v, nil
+	return 0, false, e
 }
 
 // shouldBlockReplacement decides whether the runtime must stay on its current binary instead of
 // handing over to the replacement at self. A slow/errored probe defers handover until the next tick.
-func shouldBlockReplacement(self, selfVersion string, dbSchema int, refused []string, probe func(string) (int, bool, string, error)) (guardAction, string) {
+func shouldBlockReplacement(self, selfVersion string, dbSchema int, refused []string, probe func(string) (int, bool, error)) (guardAction, string) {
 	if dbSchema <= 0 {
 		return guardAllow, ""
 	}
@@ -75,23 +70,17 @@ func shouldBlockReplacement(self, selfVersion string, dbSchema int, refused []st
 	if probe == nil {
 		return guardAllow, ""
 	}
-	schema, known, ver, err := probe(self)
+	schema, known, err := probe(self)
 	if known {
 		if schema < dbSchema {
 			return guardBlock, fmt.Sprintf("schema %d < database %d", schema, dbSchema)
 		}
 		return guardAllow, ""
 	}
-	if err != nil || ver == "" {
-		if err != nil {
-			return guardDefer, err.Error()
-		}
-		return guardDefer, "unknown binary version"
+	if err != nil {
+		return guardDefer, err.Error()
 	}
-	if update.Stable(ver) && !update.Newer(ver, "v0.3.1") {
-		return guardBlock, fmt.Sprintf("stable %s lacks schema command for database %d", ver, dbSchema)
-	}
-	return guardAllow, ""
+	return guardBlock, fmt.Sprintf("binary lacks schema command for database %d", dbSchema)
 }
 
 // restoreSelf atomically puts the contents of the running binary handle back at dst.
@@ -128,7 +117,7 @@ func restoreSelf(f *os.File, dst string) error {
 // restores selfFile outside macOS .app bundles, and returns the disk modTime to avoid repeating
 // probes once blocked. On guardDefer, handover is skipped for this tick and retried next tick.
 func guardReplacement(ctx context.Context, self string, selfFile *os.File, dbSchema int, logf func(string, ...any)) (guardAction, time.Time, bool, string) {
-	action, why := shouldBlockReplacement(self, version.Version, dbSchema, update.Refused(self), func(exe string) (int, bool, string, error) {
+	action, why := shouldBlockReplacement(self, version.Version, dbSchema, update.Refused(self), func(exe string) (int, bool, error) {
 		return probeBinarySchema(ctx, exe)
 	})
 	if action != guardBlock {

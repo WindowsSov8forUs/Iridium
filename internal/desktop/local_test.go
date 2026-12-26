@@ -536,3 +536,33 @@ func TestHomeViewClearsStaleStartupErrorWhenAnswering(t *testing.T) {
 		t.Fatalf("here state = (%q, %v), want (%q, nil)", st, err, localRunning)
 	}
 }
+
+func TestCurrentServerErrorSkipsProbeWhileEnvReading(t *testing.T) {
+	prevSchema := localSchema
+	called := false
+	localSchema = func() int {
+		called = true
+		envRead.Wait()
+		return 999
+	}
+	defer func() { localSchema = prevSchema }()
+
+	envRead.Add(1)
+	envReading.Store(true)
+	defer func() {
+		envReading.Store(false)
+		envRead.Done()
+	}()
+
+	var l localState
+	done := make(chan string, 1)
+	go func() { done <- l.currentServerError() }()
+	select {
+	case got := <-done:
+		if got != "" || called {
+			t.Fatalf("got %q called=%v, want empty without probing while envReading", got, called)
+		}
+	case <-time.After(200 * time.Millisecond):
+		t.Fatal("currentServerError blocked while envReading")
+	}
+}

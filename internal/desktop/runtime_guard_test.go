@@ -4,6 +4,7 @@ package desktop
 
 import (
 	"context"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -22,34 +23,46 @@ func writeFakeBinary(t *testing.T, dir, name, body string) string {
 }
 
 func TestShouldBlockReplacement(t *testing.T) {
-	probe := func(schema int, known bool, ver string) func(string) (int, bool, string, error) {
-		return func(string) (int, bool, string, error) { return schema, known, ver, nil }
+	probe := func(schema int, known bool, err error) func(string) (int, bool, error) {
+		return func(string) (int, bool, error) { return schema, known, err }
 	}
-	if a, _ := shouldBlockReplacement("/x", "b.1234567", 0, nil, probe(10, true, "")); a != guardAllow {
+	if a, _ := shouldBlockReplacement("/x", "b.1234567", 0, nil, probe(10, true, nil)); a != guardAllow {
 		t.Fatal("no db should allow replacement")
 	}
-	if a, _ := shouldBlockReplacement("/x", "b.1234567", 123, nil, probe(122, true, "")); a != guardBlock {
+	if a, _ := shouldBlockReplacement("/x", "b.1234567", 123, nil, probe(122, true, nil)); a != guardBlock {
 		t.Fatal("lower schema should be blocked")
 	}
-	if a, _ := shouldBlockReplacement("/x", "b.1234567", 123, nil, probe(123, true, "")); a != guardAllow {
+	if a, _ := shouldBlockReplacement("/x", "b.1234567", 123, nil, probe(123, true, nil)); a != guardAllow {
 		t.Fatal("same schema should be allowed")
 	}
-	if a, _ := shouldBlockReplacement("/x", "b.1234567", 123, nil, probe(124, true, "")); a != guardAllow {
+	if a, _ := shouldBlockReplacement("/x", "b.1234567", 123, nil, probe(124, true, nil)); a != guardAllow {
 		t.Fatal("newer schema should be allowed")
 	}
-	for _, old := range []string{"v0.3.1", "v0.3.0", "v0.2.120"} {
-		if a, _ := shouldBlockReplacement("/x", "b.1234567", 123, nil, probe(0, false, old)); a != guardBlock {
-			t.Fatalf("stable %s without schema should be blocked", old)
-		}
+	if a, _ := shouldBlockReplacement("/x", "b.1234567", 123, nil, probe(0, false, nil)); a != guardBlock {
+		t.Fatal("binary lacking schema command should be blocked")
 	}
-	for _, okVer := range []string{"b.abcdef0", "v0.3.2"} {
-		if a, _ := shouldBlockReplacement("/x", "b.1234567", 123, nil, probe(0, false, okVer)); a != guardAllow {
-			t.Fatalf("%s without schema should be allowed", okVer)
-		}
+	if a, _ := shouldBlockReplacement("/x", "b.1234567", 123, nil, probe(0, false, errors.New("probe failed"))); a != guardDefer {
+		t.Fatal("probe error should defer handover")
 	}
 	// StartTrial rollback: current beta listed in .refused must allow handover.
-	if a, _ := shouldBlockReplacement("/x", "b.1234567", 123, []string{"b.1234567"}, probe(0, false, "v0.3.1")); a != guardAllow {
+	if a, _ := shouldBlockReplacement("/x", "b.1234567", 123, []string{"b.1234567"}, probe(0, false, nil)); a != guardAllow {
 		t.Fatal("refused beta rollback must be allowed")
+	}
+}
+
+func TestProbeBinarySchemaExitCodes(t *testing.T) {
+	dir := t.TempDir()
+	unknown := writeFakeBinary(t, dir, "old", `exit 2`)
+	if n, known, err := probeBinarySchema(context.Background(), unknown); known || err != nil || n != 0 {
+		t.Fatalf("exit 2 = (%d, %v, %v), want (0, false, nil)", n, known, err)
+	}
+	failed := writeFakeBinary(t, dir, "bad", `exit 1`)
+	if _, known, err := probeBinarySchema(context.Background(), failed); known || err == nil {
+		t.Fatalf("exit 1 = (known=%v, err=%v), want err", known, err)
+	}
+	garbled := writeFakeBinary(t, dir, "garbled", `echo notanumber`)
+	if _, known, err := probeBinarySchema(context.Background(), garbled); known || err == nil {
+		t.Fatalf("invalid output = (known=%v, err=%v), want err", known, err)
 	}
 }
 

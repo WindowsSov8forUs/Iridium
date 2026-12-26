@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/kumoSleeping/iridium/internal/config"
@@ -36,6 +37,7 @@ var (
 // service start together at login, and one looked for at once would not be up yet, and be started
 // again.
 var envRead sync.WaitGroup
+var envReading atomic.Bool
 
 // localPath is the daemon's config file: IRIDIUM_CONFIG (tests), else its default. Always waits
 // for envRead so a shell-set XDG_CONFIG_HOME wins even when a stale file exists at the default path.
@@ -126,6 +128,7 @@ func (l *localState) ensure(ctx context.Context, address string, logf func(strin
 		l.set(localRunning, nil)
 		return nil
 	}
+	envRead.Wait()
 	if l.currentServerError() == ServerErrorDatabaseNewer {
 		l.set("未运行", ErrDatabaseNewer)
 		return ErrDatabaseNewer
@@ -379,6 +382,14 @@ func (l *localState) currentServerError() string {
 				l.err = nil
 			}
 			l.mu.Unlock()
+		}
+		return ""
+	}
+	if envReading.Load() {
+		if l != nil {
+			if _, err := l.get(); errors.Is(err, ErrDatabaseNewer) {
+				return ServerErrorDatabaseNewer
+			}
 		}
 		return ""
 	}

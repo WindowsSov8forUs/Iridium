@@ -137,7 +137,11 @@ func gui(o Options) int {
 	if runtime.GOOS == "darwin" {
 		// Beside the window, which opened only once the shell was done: seconds, with nvm and conda in
 		// its files (StarFreedomX, 2026-12-24).
-		envRead.Go(func() { loginEnv(logf) })
+		envReading.Store(true)
+		envRead.Go(func() {
+			defer envReading.Store(false)
+			loginEnv(logf)
+		})
 	}
 	mygo.App.OnNotificationClick(func(id string) { go u.noticePressed(id, "") })
 	mygo.App.OnSecondInstance(func([]string, string) { go u.show() })
