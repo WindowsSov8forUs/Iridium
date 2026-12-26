@@ -18,8 +18,23 @@ import (
 func TestLeft(t *testing.T) {
 	t.Parallel()
 	r := newRig(t, nil)
-	plain, set := r.ended("plain"), r.ended("set")
 	ctx := t.Context()
+	endedWithContext := func(text string) string {
+		t.Helper()
+		id, err := r.m.Create(ctx, api.NewSession{Cwd: r.cwd, Text: text}, "网页")
+		if err != nil {
+			t.Fatal(err)
+		}
+		r.waitState(id, "the context", func(s *api.SessionState) bool {
+			return s.Context != nil && s.Context.Max == 1000 && s.Status == api.StatusIdle && s.Last != nil && s.Last.Text == "ok: "+text
+		})
+		if err := r.m.Stop(ctx, id); err != nil {
+			t.Fatal(err)
+		}
+		r.waitState(id, "the stop", func(s *api.SessionState) bool { return !s.Live })
+		return id
+	}
+	plain, set := endedWithContext("plain"), endedWithContext("set")
 	for _, err := range []error{
 		r.m.SetModel(ctx, set, "sonnet"), r.m.SetMode(ctx, set, "plan"), r.m.SetEffort(ctx, set, "low"),
 	} {
