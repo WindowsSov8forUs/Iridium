@@ -161,3 +161,6 @@ func ListenOf(configPath string) string {
 	}
 	return config.Default().Listen
 }
+
+// Swap puts tmp in dst's place using the platform's replacement logic.
+func Swap(tmp, dst string) error { return swap(tmp, dst) }

@@ -17,6 +17,7 @@ import (
 	"github.com/kumoSleeping/iridium/internal/config"
 	"github.com/kumoSleeping/iridium/internal/cuhost"
 	"github.com/kumoSleeping/iridium/internal/handoff"
+	"github.com/kumoSleeping/iridium/internal/install"
 	"github.com/kumoSleeping/iridium/internal/remote/executor"
 	"github.com/kumoSleeping/iridium/internal/update"
 	"github.com/kumoSleeping/iridium/internal/version"
@@ -45,6 +46,10 @@ func Runtime(ctx context.Context, o RuntimeOptions) int {
 	if err != nil {
 		logf("runtime: %v", err)
 		return 1
+	}
+	selfFile, _ := openSelf(self)
+	if selfFile != nil {
+		defer selfFile.Close()
 	}
 	// The joins follow their Iridiums' release only where no window of the app can be (a server
 	// with no screen, an executor alone): elsewhere the app updates the binary itself from GitHub
@@ -105,6 +110,8 @@ func Runtime(ctx context.Context, o RuntimeOptions) int {
 	go watchPeerLinks(ctx, o.Config, linkChanges, logf)
 	var seen time.Time
 	exeTime := modTime(self)
+	var checkedTime time.Time
+	var deferredTime time.Time
 	held := false    // replaced by one macOS has not let open: said once
 	waiting := false // replaced while processes run here: said once
 	for {
@@ -144,30 +151,48 @@ func Runtime(ctx context.Context, o RuntimeOptions) int {
 		// opened once: run now, it would only bring up Gatekeeper's warning and end, and launchd
 		// would run it again and again.
 		if t := modTime(self); !t.Equal(exeTime) && time.Since(t) > 3*time.Second {
-			if n := j.Busy(); n > 0 {
-				if !waiting {
-					logf("runtime: %s replaced: starting it again once its %d processes at work are done", self, n)
-					waiting = true
-				}
-			} else if unopened(self) {
+			if unopened(self) {
 				if !held {
 					logf("runtime: %s replaced by one macOS has not let open yet: this one goes on till the app is opened", self)
 					held = true
 				}
 			} else {
-				logf("runtime: %s replaced: starting it again", self)
-				j.Stop()
-				// The server goes on, taken over by the runtime started again: it starts again on
-				// the new binary itself as its update has it, its sockets kept (docs/public.md
-				// "更新不断连"). Stopped here as well, the address had nothing behind it for a
-				// minute after each update (502; 2026-12-05).
-				if pid := srv.server(); pid != 0 {
-					reexecKeeping(self, append(withoutEnv(os.Environ(), serverEnv), serverEnv+"="+strconv.Itoa(pid)))
-					prepareLocalRestart(ctx, o.Config, pid)
+				if !t.Equal(checkedTime) {
+					action, seenTime, why := guardReplacement(ctx, self, selfFile, install.DatabaseSchema(o.Config), logf)
+					switch action {
+					case guardBlock:
+						exeTime, checkedTime, deferredTime, held, waiting = seenTime, time.Time{}, time.Time{}, false, false
+					case guardAllow:
+						checkedTime, deferredTime = t, time.Time{}
+					case guardDefer:
+						if !t.Equal(deferredTime) {
+							logf("runtime: %s replacement probe failed (%s): deferring handover", self, why)
+							deferredTime = t
+						}
+					}
 				}
-				srv.stop()
-				reexec(self)
-				exeTime, held, waiting = t, false, false
+				if !t.Equal(exeTime) && t.Equal(checkedTime) {
+					if n := j.Busy(); n > 0 {
+						if !waiting {
+							logf("runtime: %s replaced: starting it again once its %d processes at work are done", self, n)
+							waiting = true
+						}
+					} else {
+						logf("runtime: %s replaced: starting it again", self)
+						j.Stop()
+						// The server goes on, taken over by the runtime started again: it starts again on
+						// the new binary itself as its update has it, its sockets kept (docs/public.md
+						// "更新不断连"). Stopped here as well, the address had nothing behind it for a
+						// minute after each update (502; 2026-12-05).
+						if pid := srv.server(); pid != 0 {
+							reexecKeeping(self, append(withoutEnv(os.Environ(), serverEnv), serverEnv+"="+strconv.Itoa(pid)))
+							prepareLocalRestart(ctx, o.Config, pid)
+						}
+						srv.stop()
+						reexec(self)
+						exeTime, checkedTime, deferredTime, held, waiting = t, time.Time{}, time.Time{}, false, false
+					}
+				}
 			}
 		}
 		icuState, icuTarget := cuh.State()
