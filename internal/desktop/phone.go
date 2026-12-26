@@ -187,12 +187,8 @@ func (u *ui) back(m *mainWin) {
 	u.mu.Unlock()
 	c, _ := loadConfig()
 	switch {
-	case shown == "" && view == "console":
-		if to := u.consoleBackTarget(c, prev); to != "" {
-			u.showServerIn(m, to, "", nil)
-		} else {
-			u.showHomeIn(m, "who")
-		}
+	case !isPhone && shown == "" && view == "console":
+		u.toggleConsoleIn(m)
 		return
 	case shown == "" && len(c.Servers) > 0:
 		if to := u.consoleBackTarget(c, prev); to != "" {

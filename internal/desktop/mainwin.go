@@ -532,7 +532,7 @@ func (u *ui) toggleConsoleIn(m *mainWin) {
 	if target := u.consoleBackTarget(c, prev); target != "" {
 		u.showServerIn(m, target, "", nil)
 	} else {
-		u.showHomeIn(m, "who")
+		u.showHomeIn(m, firstView)
 	}
 }
 
