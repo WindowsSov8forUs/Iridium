@@ -138,7 +138,8 @@ func encodeWebPFFmpeg(w io.Writer, img image.Image, ffmpegPath string, quality i
 	if err := enc.Encode(&in, img); err != nil {
 		return err
 	}
-	cmd := exec.Command(ffmpegPath, "-v", "error", "-f", "image2pipe", "-vcodec", "png", "-i", "-", "-c:v", "libwebp", "-quality", fmt.Sprint(quality), "-f", "webp", "-")
+	// Use image2pipe so older ffmpeg versions do not leave RIFF size as 0 on non-seekable stdout.
+	cmd := exec.Command(ffmpegPath, "-v", "error", "-f", "image2pipe", "-vcodec", "png", "-i", "-", "-c:v", "libwebp", "-quality", fmt.Sprint(quality), "-f", "image2pipe", "-")
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = &in, w, &stderr
 	if err := cmd.Run(); err != nil {
 		return fmt.Errorf("ffmpeg webp failed: %w (%s)", err, strings.TrimSpace(stderr.String()))
