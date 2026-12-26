@@ -31,11 +31,19 @@ var (
 	startWait = 30 * time.Second
 )
 
-// localPath is the daemon's config file: IRIDIUM_CONFIG (tests), else its default.
+// envRead: the login shell's environment, on its way while the window opens (gui). Waited for before
+// the service is started, which is given its PATH, and before it is looked for: the app and the
+// service start together at login, and one looked for at once would not be up yet, and be started
+// again.
+var envRead sync.WaitGroup
+
+// localPath is the daemon's config file: IRIDIUM_CONFIG (tests), else its default. Always waits
+// for envRead so a shell-set XDG_CONFIG_HOME wins even when a stale file exists at the default path.
 func localPath() string {
 	if p := os.Getenv("IRIDIUM_CONFIG"); p != "" {
 		return p
 	}
+	envRead.Wait()
 	return config.DefaultPath()
 }
 
@@ -126,6 +134,7 @@ func (l *localState) ensure(ctx context.Context, address string, logf func(strin
 	// ir started as the user's service (ir start --headless): its runtime starts this
 	// computer's Iridium, as the settings have it on.
 	_ = SetServer(true)
+	envRead.Wait()
 	// The runtime already runs (an Iridium is joined): it reads the settings every 2 seconds and
 	// starts this computer's Iridium itself. ir start would start the runtime again, and every
 	// join's connection with it (kumo, 2026-11-22: 此电脑 turned on, the others were cut off).
@@ -214,6 +223,7 @@ func (l *localState) takeOver(ctx context.Context, address string, logf func(str
 	if service == "" || apart {
 		// ir start points the service at the app (install.Place) and starts it again there.
 		logf("local: this computer's Iridium runs %s from %s, the app %s: ir start from %s", v, service, version.Version, self)
+		envRead.Wait()
 		cmd := exec.CommandContext(ctx, self, "start", "--headless", "--as-is", "-config", localPath())
 		quiet(cmd)
 		out, err := cmd.CombinedOutput()

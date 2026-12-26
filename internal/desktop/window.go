@@ -124,6 +124,7 @@ func (u *ui) restartApp() {
 // taken away once nothing does, the window then only showing others. Looked at as the settings
 // change.
 func (u *ui) syncRuntime(logf func(string, ...any)) {
+	envRead.Wait()
 	var seen time.Time
 	for ; ; time.Sleep(2 * time.Second) {
 		if p, err := configPath(); err == nil {

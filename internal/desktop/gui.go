@@ -94,7 +94,9 @@ type settingsIntent struct {
 
 func gui(o Options) int {
 	logf := appLog()
-	loginEnv(logf)
+	if runtime.GOOS != "darwin" {
+		loginEnv(logf) // before GTK, which takes variables of its own (GTK_IM_MODULE) as it starts
+	}
 	// The app's own pages: web/src/appwin, built into assets/ui (npm run build:app).
 	page, _ := fs.Sub(assets, "assets/ui")
 	icon, _ := assets.ReadFile("assets/icon.png")
@@ -131,6 +133,11 @@ func gui(o Options) int {
 	// A second start (the app opened again) shows this one's window.
 	if !mygo.App.RequestSingleInstanceLock() {
 		return 0
+	}
+	if runtime.GOOS == "darwin" {
+		// Beside the window, which opened only once the shell was done: seconds, with nvm and conda in
+		// its files (StarFreedomX, 2026-12-24).
+		envRead.Go(func() { loginEnv(logf) })
 	}
 	mygo.App.OnNotificationClick(func(id string) { go u.noticePressed(id, "") })
 	mygo.App.OnSecondInstance(func([]string, string) { go u.show() })
@@ -191,9 +198,10 @@ func gui(o Options) int {
 	// Link needs the local server even on upgrades from remote-only or stopped
 	// configurations, unless the user explicitly chose off or link-only mode in #console / ir server.
 	c, err := loadConfig()
+	wantLocal := !o.NoServer && c.ServerMode != "off" && c.ServerMode != "link"
 	if o.NoServer {
 		c, err = setServer(false)
-	} else if c.ServerMode != "off" && c.ServerMode != "link" {
+	} else if wantLocal && (runtime.GOOS != "darwin" || c.local() == nil) {
 		c, err = setServer(true)
 	}
 	if err != nil {
@@ -232,8 +240,12 @@ func gui(o Options) int {
 		go dropLoginItem()
 	})
 	u.joins.Sync(c)
-	if err == nil && c.serverOn() {
-		go u.startLocal(c.local().URL, logf)
+	if err == nil && (c.serverOn() || (wantLocal && runtime.GOOS == "darwin")) {
+		addr := ""
+		if l := c.local(); l != nil {
+			addr = l.URL
+		}
+		go u.startLocal(addr, logf)
 	}
 	go u.syncRuntime(logf)
 	u.followAsks()
@@ -357,7 +369,16 @@ func (u *ui) recookie(address string, logf func(string, ...any)) {
 // it, shows it.
 func (u *ui) startLocal(address string, logf func(string, ...any)) {
 	u.redraw()
-	err := u.here.ensure(context.Background(), address, logf)
+	envRead.Wait()
+	c0, err := setServer(true)
+	if err == nil {
+		if l := c0.local(); l != nil {
+			address = l.URL
+		}
+		err = u.here.ensure(context.Background(), address, logf)
+	} else {
+		u.here.set("未运行", err)
+	}
 	if errors.Is(err, errBusy) {
 		// Already being started (the app's own start): that one, as it ends, shows it if waited
 		// for. Taken as a failure, the window picked never came (2026-11-22).
@@ -1732,7 +1753,14 @@ func (u *ui) switchToIn(m *mainWin, address, link string) {
 	if s.Local {
 		if st, _ := u.here.get(); st != localRunning {
 			// Not running yet: start it in the background and switch to it once up.
-			_, _ = updateConfig(func(c *Config) { c.Current = address; c.NoServer = false })
+			_, _ = updateConfig(func(c *Config) {
+				if l := c.local(); l != nil {
+					c.Current = l.URL
+				} else {
+					c.Current = address
+				}
+				c.NoServer = false
+			})
 			if m == nil {
 				m = u.mainWindow()
 			}

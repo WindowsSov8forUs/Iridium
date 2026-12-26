@@ -126,6 +126,60 @@ func TestLocalAddress(t *testing.T) {
 	}
 }
 
+func TestLocalPathWaitsForEnvOverDefaultConfig(t *testing.T) {
+	home := t.TempDir()
+	alt := filepath.Join(t.TempDir(), "xdg")
+	if err := os.MkdirAll(filepath.Join(home, ".config", "iridium"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(alt, "iridium"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	defCfg := filepath.Join(home, ".config", "iridium", "config.json")
+	altCfg := filepath.Join(alt, "iridium", "config.json")
+	if err := os.WriteFile(defCfg, []byte(`{"listen": "127.0.0.1:7810"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(altCfg, []byte(`{"listen": "127.0.0.1:7899"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOME", home)
+	t.Setenv("IRIDIUM_CONFIG", "")
+	t.Setenv("XDG_CONFIG_HOME", "")
+	t.Setenv("IR_APP_CONFIG", filepath.Join(t.TempDir(), "app.json"))
+
+	envRead.Add(1)
+	done := make(chan struct {
+		path string
+		addr string
+		err  error
+	}, 1)
+	go func() {
+		p := localPath()
+		a, err := localAddress()
+		done <- struct {
+			path string
+			addr string
+			err  error
+		}{p, a, err}
+	}()
+	select {
+	case got := <-done:
+		envRead.Done()
+		t.Fatalf("localPath returned before envRead finished: %+v", got)
+	case <-time.After(50 * time.Millisecond):
+	}
+	t.Setenv("XDG_CONFIG_HOME", alt)
+	envRead.Done()
+	got := <-done
+	if got.err != nil || got.path != altCfg || got.addr != "http://127.0.0.1:7899" {
+		t.Fatalf("got %+v, want %q and http://127.0.0.1:7899", got, altCfg)
+	}
+	if c, err := setServer(true); err != nil || c.local() == nil || c.local().URL != "http://127.0.0.1:7899" {
+		t.Fatalf("setServer(true): %+v %v", c.local(), err)
+	}
+}
+
 // health answers as an Iridium does.
 func health() *httptest.Server {
 	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

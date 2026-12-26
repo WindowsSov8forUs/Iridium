@@ -124,6 +124,7 @@ func (s *selfUpdate) run() {
 		}
 		update.DropStaged(exe, time.Hour)
 	}
+	envRead.Wait() // the way to GitHub may be a proxy the shell's files name
 	s.check(true)
 	for range time.Tick(time.Minute) {
 		s.checkAfter(updateEvery)
