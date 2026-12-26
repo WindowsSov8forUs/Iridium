@@ -2,11 +2,13 @@ package desktop
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -348,5 +350,189 @@ func TestLocalAddressWithUnknownFieldAndNewerDB(t *testing.T) {
 	localSchema = func() int { return store.Schema() + 2 }
 	if got, err := localAddress(); err != nil || got != "http://127.0.0.1:7911" {
 		t.Fatalf("newer DB with unknown field: got=(%q, %v), want http://127.0.0.1:7911", got, err)
+	}
+}
+
+func TestEnsureStopsOnDatabaseNewer(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("a shell script stands for the binary")
+	}
+	dir := t.TempDir()
+	logFile := filepath.Join(dir, "calls")
+	exe := filepath.Join(dir, "iridium")
+	if err := os.WriteFile(exe, []byte("#!/bin/sh\necho \"$1\" >> "+logFile+"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("IRIDIUM_CONFIG", filepath.Join(dir, "config.json"))
+	t.Setenv("IR_APP_CONFIG", filepath.Join(dir, "app.json"))
+	rec := &Record{Kind: "runtime", Server: "未运行", ServerError: ServerErrorDatabaseNewer}
+	rec.save(nil)
+	rd, _ := runDir()
+	t.Cleanup(func() { _ = os.RemoveAll(rd) })
+
+	oldSelf, oldDef, oldSchema := selfExe, defaultServiceExe, localSchema
+	defer func() { selfExe, defaultServiceExe, localSchema = oldSelf, oldDef, oldSchema }()
+	selfExe = func() (string, error) { return exe, nil }
+	defaultServiceExe = func() string { return exe }
+	localSchema = func() int { return store.Schema() + 5 }
+
+	var l localState
+	err := l.ensure(context.Background(), "http://127.0.0.1:1", t.Logf)
+	if !errors.Is(err, ErrDatabaseNewer) {
+		t.Fatalf("runtime record database-newer: err=%v, want ErrDatabaseNewer", err)
+	}
+	if b, _ := os.ReadFile(logFile); len(b) != 0 {
+		t.Fatalf("must not run ir start or iridium run: %q", b)
+	}
+
+	// No runtime record, database newer than app, and self is the installed binary.
+	_ = os.RemoveAll(rd)
+	var l2 localState
+	err = l2.ensure(context.Background(), "http://127.0.0.1:1", t.Logf)
+	if !errors.Is(err, ErrDatabaseNewer) {
+		t.Fatalf("no runtime database-newer: err=%v, want ErrDatabaseNewer", err)
+	}
+	if b, _ := os.ReadFile(logFile); len(b) != 0 {
+		t.Fatalf("must not run ir start or iridium run without runtime: %q", b)
+	}
+}
+
+func TestEnsureClearsStaleDatabaseNewerAfterRecovery(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("IRIDIUM_CONFIG", filepath.Join(dir, "config.json"))
+	t.Setenv("IR_APP_CONFIG", filepath.Join(dir, "app.json"))
+	rec := &Record{Kind: "runtime", Server: "运行中"}
+	rec.save(nil)
+	rd, _ := runDir()
+	t.Cleanup(func() { _ = os.RemoveAll(rd) })
+
+	srv := health()
+	defer srv.Close()
+
+	var l localState
+	l.set("未运行", ErrDatabaseNewer)
+	if got := l.currentServerError(); got != "" {
+		t.Fatalf("stale ErrDatabaseNewer not cleared when live runtime recovered: %q", got)
+	}
+	if _, err := l.get(); err != nil {
+		t.Fatalf("cached ErrDatabaseNewer should be cleared, got %v", err)
+	}
+	if err := l.ensure(context.Background(), srv.URL, t.Logf); err != nil {
+		t.Fatalf("ensure after recovery: %v", err)
+	}
+	if st, err := l.get(); st != localRunning || err != nil {
+		t.Fatalf("state after recovery = (%q, %v), want (%q, nil)", st, err, localRunning)
+	}
+	l.bg.Wait()
+}
+
+func TestEnsureNeverSpawnsRunAfterStartFailsOrReportsNewer(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("a shell script stands for the binary")
+	}
+	for _, mode := range []string{"start-fails", "start-reports-newer"} {
+		t.Run(mode, func(t *testing.T) {
+			dir := t.TempDir()
+			logFile := filepath.Join(dir, "calls")
+			other := filepath.Join(dir, "installed")
+			if err := os.WriteFile(other, []byte("#!/bin/sh\n"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			appCfg := filepath.Join(dir, "app.json")
+			t.Setenv("IRIDIUM_CONFIG", filepath.Join(dir, "config.json"))
+			t.Setenv("IR_APP_CONFIG", appCfg)
+			rd, _ := runDir()
+			t.Cleanup(func() { _ = os.RemoveAll(rd) })
+			exe := filepath.Join(dir, "self")
+			var script string
+			if mode == "start-fails" {
+				script = "#!/bin/sh\necho \"$1\" >> " + logFile + "\nexit 1\n"
+			} else {
+				script = "#!/bin/sh\necho \"$1\" >> " + logFile + "\n" +
+					"mkdir -p " + rd + "\n" +
+					"printf '{\"kind\":\"runtime\",\"pid\":%d,\"server\":\"未运行\",\"serverError\":\"database-newer\"}' " + strconv.Itoa(os.Getpid()) + " > " + filepath.Join(rd, strconv.Itoa(os.Getpid())+".json") + "\n" +
+					"exit 0\n"
+			}
+			if err := os.WriteFile(exe, []byte(script), 0o755); err != nil {
+				t.Fatal(err)
+			}
+
+			oldSelf, oldDef, oldSchema, oldWait := selfExe, defaultServiceExe, localSchema, startWait
+			defer func() { selfExe, defaultServiceExe, localSchema, startWait = oldSelf, oldDef, oldSchema, oldWait }()
+			selfExe = func() (string, error) { return exe, nil }
+			defaultServiceExe = func() string { return other }
+			localSchema = func() int { return store.Schema() + 5 }
+			startWait = 3 * time.Second
+
+			start := time.Now()
+			var l localState
+			err := l.ensure(context.Background(), "http://127.0.0.1:1", t.Logf)
+			if !errors.Is(err, ErrDatabaseNewer) {
+				t.Fatalf("err = %v, want ErrDatabaseNewer", err)
+			}
+			if mode == "start-reports-newer" && time.Since(start) >= 2*time.Second {
+				t.Fatalf("waited too long for database-newer: %v", time.Since(start))
+			}
+			b, _ := os.ReadFile(logFile)
+			calls := strings.Fields(string(b))
+			if len(calls) != 1 || calls[0] != "start" {
+				t.Fatalf("expected only [start], got %v", calls)
+			}
+		})
+	}
+}
+
+func TestEnsureSlowNewerBinaryReportsUnresponsiveNotDatabaseNewer(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("a shell script stands for the binary")
+	}
+	dir := t.TempDir()
+	logFile := filepath.Join(dir, "calls")
+	other := filepath.Join(dir, "installed")
+	if err := os.WriteFile(other, []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("IRIDIUM_CONFIG", filepath.Join(dir, "config.json"))
+	t.Setenv("IR_APP_CONFIG", filepath.Join(dir, "app.json"))
+	rd, _ := runDir()
+	t.Cleanup(func() { _ = os.RemoveAll(rd) })
+	exe := filepath.Join(dir, "self")
+	script := "#!/bin/sh\necho \"$1\" >> " + logFile + "\n" +
+		"mkdir -p " + rd + "\n" +
+		"printf '{\"kind\":\"runtime\",\"pid\":%d,\"server\":\"启动中\"}' " + strconv.Itoa(os.Getpid()) + " > " + filepath.Join(rd, strconv.Itoa(os.Getpid())+".json") + "\n" +
+		"exit 0\n"
+	if err := os.WriteFile(exe, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	oldSelf, oldDef, oldSchema, oldWait := selfExe, defaultServiceExe, localSchema, startWait
+	defer func() { selfExe, defaultServiceExe, localSchema, startWait = oldSelf, oldDef, oldSchema, oldWait }()
+	selfExe = func() (string, error) { return exe, nil }
+	defaultServiceExe = func() string { return other }
+	localSchema = func() int { return store.Schema() + 5 }
+	startWait = 200 * time.Millisecond
+
+	var l localState
+	err := l.ensure(context.Background(), "http://127.0.0.1:1", t.Logf)
+	if err == nil || errors.Is(err, ErrDatabaseNewer) || err.Error() != "本机 Iridium 未响应" {
+		t.Fatalf("err = %v, want 本机 Iridium 未响应", err)
+	}
+	b, _ := os.ReadFile(logFile)
+	if calls := strings.Fields(string(b)); len(calls) != 1 || calls[0] != "start" {
+		t.Fatalf("expected only [start], got %v", calls)
+	}
+}
+
+func TestHomeViewClearsStaleStartupErrorWhenAnswering(t *testing.T) {
+	srv := health()
+	defer srv.Close()
+	u := &ui{upd: &selfUpdate{}}
+	u.here.set("未运行", errors.New("本机 Iridium 未响应"))
+	c := Config{Servers: []Server{{URL: srv.URL, Local: true}}}
+	msg := u.homeView(c, "who", "")
+	if _, hasErr := msg["error"]; hasErr {
+		t.Fatalf("stale error should be cleared when local server answers: %v", msg["error"])
+	}
+	if st, err := u.here.get(); st != localRunning || err != nil {
+		t.Fatalf("here state = (%q, %v), want (%q, nil)", st, err, localRunning)
 	}
 }

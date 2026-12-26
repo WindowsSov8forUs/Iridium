@@ -7,6 +7,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -209,6 +210,9 @@ func serveOnce(cfgPath string, linkOnly bool) (code int, socks []handoff.Socket)
 	cfg, err := config.Load(*path)
 	if err != nil {
 		log.Print(err)
+		if _, _, newer := install.CheckDatabase(*path); newer {
+			return desktop.ExitSchemaNewer, nil
+		}
 		return 1, nil
 	}
 	state := cfg.StatePath()
@@ -267,6 +271,9 @@ func serveOnce(cfgPath string, linkOnly bool) (code int, socks []handoff.Socket)
 	st, err := store.Open(filepath.Join(state, "iridium.db"))
 	if err != nil {
 		log.Print(err)
+		if errors.Is(err, store.ErrSchemaNewer) {
+			return desktop.ExitSchemaNewer, nil
+		}
 		return 1, nil
 	}
 	defer st.Close()

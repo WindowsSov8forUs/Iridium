@@ -16,6 +16,7 @@ Windows 优先用发布页的 `Iridium-Setup-<版本>-<架构>.exe`。安装器�
 - 开始菜单快捷方式默认勾选，建在 `Iridium` 文件夹里（`Iridium` 和 `卸载 Iridium`）；桌面图标默认勾选，可在任务页取消。卸载入口也在 Windows 设置 › 应用 › Iridium。
 - 命令行安装：`Iridium-Setup-<版本>-amd64.exe /VERYSILENT /CURRENTUSER /MERGETASKS=startmenuicon,desktopicon`；ARM64 换对应文件；`/LANG=chinesesimplified` 可强制简体中文。
 - `install.ps1` 也装到 `%LOCALAPPDATA%\Programs\Iridium`；发布包里的原始 exe 和 `install.sh` 不受影响。
+- 双击较旧的下载 exe 且本机数据库已由更新版本升级时，不覆盖已安装程序、不改计划任务和注册表，直接拉起已安装程序并退出；若当前程序本身就是较旧版，则进入应用页面提示更新（不反复重启后台）。
 - 程序内更新在“仅为我安装”时可原地替换二进制；所有用户安装在 `%ProgramFiles%` 下会弹 UAC，允许后由新版的提权助手自动覆盖原安装目录并继续重启。两种方式都保留正在跑的 holder。程序仍在后台运行时重跑安装器，安装器会先把原 `iridium.exe` 改名为 `iridium.exe.old.<数字>` 再写入新版，不会用 Restart Manager 结束后台服务或 holder。
 
 ## 退出与托盘

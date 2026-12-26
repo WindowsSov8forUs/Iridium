@@ -30,6 +30,8 @@ type State = {
   current?: string; // the server used last
   servers: Server[];
   server?: boolean; // this computer's local web server on
+  serverError?: string; // e.g. "database-newer"
+  beta?: boolean; // app Beta updates switch
   update?: string; // the app's update ready, for a restart (selfupdate.go); "": none
   updatePct?: number; // it downloading: how far
   updateError?: string; // its download, or putting it in place, failed
@@ -119,7 +121,7 @@ export function Login({ initialView }: { initialView?: Part }) {
           const of = n?.server ? s.servers.find((x) => x.url === n.server) : undefined;
           return n?.server && (!of || of.loggedIn) ? null : n;
         });
-        setPart((p) => p ?? (s.servers.length === 0 ? "who" : "add"));
+        setPart((p) => p ?? (s.servers.length === 0 || s.serverError === "database-newer" ? "who" : "add"));
       }
       if (typeof d.pick === "string") (setBusy(""), setNote(null), setPart("add"), setPicked(d.pick));
       const server = typeof d.server === "string" ? d.server : undefined;
@@ -214,6 +216,8 @@ export function Login({ initialView }: { initialView?: Part }) {
               />
             ) : part === "add" ? (
               <AddPage st={st} busy={busy} note={note} reach={go2("reach")} pick={(u) => (setNote(null), setPicked(u))} back={backOf(st, () => go("who"))} />
+            ) : st.serverError === "database-newer" ? (
+              <DatabaseNewer beta={st.beta} more={() => go("add")} />
             ) : (
               <FirstLaunch
                 entering={busy === "local" || st.servers.some((s) => s.local && s.status === "启动中")}
@@ -264,6 +268,20 @@ function Swap({ id, children }: { id: string; children: ReactNode }) {
     >
       {shown.children}
     </div>
+  );
+}
+
+/** Local database was upgraded by a newer version: point to Updates without restarting the server. */
+function DatabaseNewer({ beta, more }: { beta?: boolean; more: () => void }) {
+  return (
+    <>
+      <PlanetHead
+        title={w("本机数据已由更新的版本升级，请更新应用")}
+        line={beta ? undefined : w("若数据来自测试版，请打开 Beta 更新")}
+      />
+      <Choice go={{ children: w("检查更新"), onClick: () => ask("ir:open-updates") }} />
+      <PlanetWords onClick={more}>{w("连接已有服务器")}</PlanetWords>
+    </>
   );
 }
 

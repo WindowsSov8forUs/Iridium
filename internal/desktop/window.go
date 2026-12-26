@@ -24,7 +24,7 @@ func (u *ui) follow() {
 		time.Sleep(3 * time.Second)
 		r, ok := RuntimeRecord()
 		var b strings.Builder
-		fmt.Fprint(&b, ok, r.Server)
+		fmt.Fprint(&b, ok, r.Server, r.ServerError)
 		keys := make([]string, 0, len(r.Joins))
 		for k := range r.Joins {
 			keys = append(keys, k)

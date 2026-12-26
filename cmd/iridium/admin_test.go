@@ -163,3 +163,30 @@ func TestDelegateStart(t *testing.T) {
 		t.Fatalf("same schema must not delegate: delegated=%v called=%v", delegated, called)
 	}
 }
+
+func TestServeOnceConfigErrorWithNewerDatabaseExits78(t *testing.T) {
+	own := store.Schema()
+	dir := t.TempDir()
+	state := filepath.Join(dir, "state")
+	if err := os.MkdirAll(state, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	db, err := sql.Open("sqlite", filepath.Join(state, "iridium.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec("PRAGMA user_version = " + strconv.Itoa(own+2)); err != nil {
+		db.Close()
+		t.Fatal(err)
+	}
+	db.Close()
+	cfg := filepath.Join(dir, "config.json")
+	b, _ := json.Marshal(map[string]any{"stateDir": state, "futureUnknownField": true})
+	if err := os.WriteFile(cfg, b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	code, _ := serveOnce(cfg, false)
+	if code != 78 {
+		t.Fatalf("serveOnce exit code = %d, want 78", code)
+	}
+}

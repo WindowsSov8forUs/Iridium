@@ -126,6 +126,10 @@ func (l *localState) ensure(ctx context.Context, address string, logf func(strin
 		l.set(localRunning, nil)
 		return nil
 	}
+	if l.currentServerError() == ServerErrorDatabaseNewer {
+		l.set("未运行", ErrDatabaseNewer)
+		return ErrDatabaseNewer
+	}
 	l.set(localStarting, nil)
 	self, err := selfExe()
 	if err == nil {
@@ -144,17 +148,44 @@ func (l *localState) ensure(ctx context.Context, address string, logf func(strin
 	// join's connection with it (kumo, 2026-11-22: 此电脑 turned on, the others were cut off).
 	// One kept by a service of before runs joins only (RunJoins): ir start puts the runtime in
 	// its place at once.
-	if r, running := RuntimeRecord(); running && !r.JoinsOnly && waitAnswer(ctx, address, startWait) {
-		l.set(localRunning, nil)
-		return nil
+	if r, running := RuntimeRecord(); running && !r.JoinsOnly {
+		ok, newer := waitLocalAnswer(ctx, address, startWait)
+		if ok {
+			l.set(localRunning, nil)
+			return nil
+		}
+		if newer {
+			l.set("未运行", ErrDatabaseNewer)
+			return ErrDatabaseNewer
+		}
 	}
 	cmd := exec.CommandContext(ctx, self, "start", "--headless", "--as-is", "-config", localPath())
 	quiet(cmd)
 	out, err := cmd.CombinedOutput()
 	logf("local: ir start --headless: %v\n%s", err, out)
-	if err == nil && waitAnswer(ctx, address, startWait) {
-		l.set(localRunning, nil)
-		return nil
+	if err == nil {
+		ok, newer := waitLocalAnswer(ctx, address, startWait)
+		if ok {
+			l.set(localRunning, nil)
+			return nil
+		}
+		if newer {
+			l.set("未运行", ErrDatabaseNewer)
+			return ErrDatabaseNewer
+		}
+	}
+	if r, running := RuntimeRecord(); running && r.ServerError == ServerErrorDatabaseNewer {
+		l.set("未运行", ErrDatabaseNewer)
+		return ErrDatabaseNewer
+	}
+	if err == nil && install.DatabaseNewer(localSchema(), store.Schema()) {
+		unresp := errors.New("本机 Iridium 未响应")
+		l.set("未运行", unresp)
+		return unresp
+	}
+	if install.DatabaseNewer(localSchema(), store.Schema()) {
+		l.set("未运行", ErrDatabaseNewer)
+		return ErrDatabaseNewer
 	}
 	// No user service here (no systemd for the user, say): the runtime on its own, apart from the
 	// app, so that it keeps running when the app quits. It runs till the computer restarts.
@@ -167,9 +198,12 @@ func (l *localState) ensure(ctx context.Context, address string, logf func(strin
 	}
 	logf("local: iridium run started apart, pid %d", serve.Process.Pid)
 	_ = serve.Process.Release()
-	if waitAnswer(ctx, address, startWait) {
+	if ok, newer := waitLocalAnswer(ctx, address, startWait); ok {
 		l.set(localRunning, nil)
 		return nil
+	} else if newer {
+		l.set("未运行", ErrDatabaseNewer)
+		return ErrDatabaseNewer
 	}
 	err = errors.New("本机 Iridium 未响应")
 	l.set("未运行", err)
@@ -326,4 +360,71 @@ func socketClient(sock string, timeout time.Duration) *http.Client {
 	return &http.Client{Timeout: timeout, Transport: &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 		return (&net.Dialer{}).DialContext(ctx, "unix", sock)
 	}}}
+}
+
+// ErrDatabaseNewer is returned when the local database schema is newer than this binary and
+// starting or restarting the local server would fail until the app is updated.
+var ErrDatabaseNewer = errors.New("本机数据已由更新的版本升级，请更新应用")
+
+// currentServerError returns ServerErrorDatabaseNewer when the running runtime reports it or
+// when no runtime runs and this binary is older than the database without another installed copy.
+func (l *localState) currentServerError() string {
+	if r, running := RuntimeRecord(); running && !r.JoinsOnly {
+		if r.ServerError != "" {
+			return r.ServerError
+		}
+		if l != nil {
+			l.mu.Lock()
+			if errors.Is(l.err, ErrDatabaseNewer) {
+				l.err = nil
+			}
+			l.mu.Unlock()
+		}
+		return ""
+	}
+	if dbNewerWithoutOther() {
+		return ServerErrorDatabaseNewer
+	}
+	if l != nil {
+		if _, err := l.get(); errors.Is(err, ErrDatabaseNewer) {
+			return ServerErrorDatabaseNewer
+		}
+	}
+	return ""
+}
+
+func dbNewerWithoutOther() bool {
+	if !install.DatabaseNewer(localSchema(), store.Schema()) {
+		return false
+	}
+	self, err := selfExe()
+	if err != nil {
+		return false
+	}
+	if r, err := filepath.EvalSymlinks(self); err == nil {
+		self = r
+	}
+	inst := defaultServiceExe()
+	if inst == "" && runtime.GOOS == "windows" {
+		inst = install.NewerProgramPath()
+	}
+	return inst == "" || sameFile(self, inst)
+}
+
+func waitLocalAnswer(ctx context.Context, address string, d time.Duration) (answered, dbNewer bool) {
+	end := time.Now().Add(d)
+	for time.Now().Before(end) {
+		if answers(ctx, address) {
+			return true, false
+		}
+		if r, ok := RuntimeRecord(); ok && r.ServerError == ServerErrorDatabaseNewer {
+			return false, true
+		}
+		select {
+		case <-ctx.Done():
+			return false, false
+		case <-time.After(500 * time.Millisecond):
+		}
+	}
+	return false, false
 }

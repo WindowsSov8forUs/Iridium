@@ -75,11 +75,11 @@ func TestGuardReplacementRestoresSelfAndNotPrev(t *testing.T) {
 	_ = os.Chtimes(self, past, past)
 
 	var logs []string
-	action, seenTime, _ := guardReplacement(context.Background(), self, selfFile, 123, func(f string, a ...any) {
+	action, seenTime, restored, _ := guardReplacement(context.Background(), self, selfFile, 123, func(f string, a ...any) {
 		logs = append(logs, f)
 	})
-	if action != guardBlock {
-		t.Fatal("expected v0.3.1 replacement to be blocked")
+	if action != guardBlock || !restored {
+		t.Fatalf("expected v0.3.1 replacement to be blocked and restored, got action=%v restored=%v", action, restored)
 	}
 	if seenTime.IsZero() || !seenTime.Equal(modTime(self)) {
 		t.Fatalf("seenTime %v does not match restored modTime %v", seenTime, modTime(self))
@@ -119,11 +119,11 @@ func TestGuardReplacementReadOnlyStillBlocks(t *testing.T) {
 	t.Cleanup(func() { _ = os.Chmod(dir, 0o755) })
 
 	var logs []string
-	action, seenTime, _ := guardReplacement(context.Background(), self, selfFile, 123, func(f string, a ...any) {
+	action, seenTime, restored, _ := guardReplacement(context.Background(), self, selfFile, 123, func(f string, a ...any) {
 		logs = append(logs, f)
 	})
-	if action != guardBlock {
-		t.Fatal("lower schema replacement must stay blocked even when restore fails")
+	if action != guardBlock || restored {
+		t.Fatalf("lower schema replacement must stay blocked with restored=false when restore fails, got action=%v restored=%v", action, restored)
 	}
 	if seenTime.IsZero() || !seenTime.Equal(modTime(self)) {
 		t.Fatalf("seenTime %v should advance to on-disk modTime %v to stop re-probing", seenTime, modTime(self))
@@ -176,7 +176,7 @@ func TestGuardReplacementDefersOnProbeTimeout(t *testing.T) {
 		t.Fatal(err)
 	}
 	var logs []string
-	action, seenTime, _ := guardReplacement(context.Background(), self, selfFile, 123, func(f string, a ...any) {
+	action, seenTime, _, _ := guardReplacement(context.Background(), self, selfFile, 123, func(f string, a ...any) {
 		logs = append(logs, f)
 	})
 	if action != guardDefer {
@@ -209,10 +209,10 @@ func TestGuardReplacementBundleSkipsSingleFileRestore(t *testing.T) {
 		t.Fatal(err)
 	}
 	var logs []string
-	action, seenTime, _ := guardReplacement(context.Background(), self, selfFile, 123, func(f string, a ...any) {
+	action, seenTime, restored, _ := guardReplacement(context.Background(), self, selfFile, 123, func(f string, a ...any) {
 		logs = append(logs, f)
 	})
-	if action != guardBlock || seenTime.IsZero() {
+	if action != guardBlock || restored || seenTime.IsZero() {
 		t.Fatalf("bundle should block and record modTime: action=%v seen=%v", action, seenTime)
 	}
 	if got, _ := os.ReadFile(self); !strings.Contains(string(got), "v0.3.1") {
@@ -220,5 +220,176 @@ func TestGuardReplacementBundleSkipsSingleFileRestore(t *testing.T) {
 	}
 	if len(logs) != 1 || !strings.Contains(logs[0], "app bundle") {
 		t.Fatalf("unexpected logs: %v", logs)
+	}
+}
+
+func TestChildStopsLoopOnSchemaNewerAndRecovers(t *testing.T) {
+	dir := t.TempDir()
+	script := writeFakeBinary(t, dir, "srv", "exit 78")
+	changedCh := make(chan struct{}, 16)
+	var logs []string
+	c := &child{
+		argv: []string{script},
+		logf: func(f string, a ...any) { logs = append(logs, f) },
+		poll: 20 * time.Millisecond,
+		onChange: func() {
+			select {
+			case changedCh <- struct{}{}:
+			default:
+			}
+		},
+	}
+	c.want(true)
+	t.Cleanup(c.stop)
+
+	deadline := time.Now().Add(5 * time.Second)
+	for c.serverError() != ServerErrorDatabaseNewer && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if got := c.serverError(); got != ServerErrorDatabaseNewer {
+		t.Fatalf("serverError = %q, want %q", got, ServerErrorDatabaseNewer)
+	}
+	if st := c.state(); st != "未运行" {
+		t.Fatalf("state = %q, want 未运行", st)
+	}
+	// Replace script with a healthy process and bump mtime so child clears serverError and restarts.
+	writeFakeBinary(t, dir, "srv.ok", "exec sleep 30")
+	if err := os.Rename(filepath.Join(dir, "srv.ok"), script); err != nil {
+		t.Fatal(err)
+	}
+	nextTime := time.Now().Add(2 * time.Second)
+	_ = os.Chtimes(script, nextTime, nextTime)
+
+	deadline = time.Now().Add(5 * time.Second)
+	for (c.serverError() != "" || c.pid() == 0) && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if c.serverError() != "" || c.pid() == 0 {
+		t.Fatalf("did not recover after binary update: err=%q pid=%d logs=%v", c.serverError(), c.pid(), logs)
+	}
+}
+
+func TestChildSkipsBlockedUnrestoredBinaryUntilUpdated(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root can write read-only dirs")
+	}
+	dir := t.TempDir()
+	work := t.TempDir()
+	oldRuns := filepath.Join(work, "old-runs")
+	started := filepath.Join(work, "started")
+	newRan := filepath.Join(work, "new-ran")
+
+	exe := writeFakeBinary(t, dir, "iridium", `echo ready > "`+started+`"`+"\nexec sleep 30")
+	selfFile, err := os.Open(exe)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer selfFile.Close()
+
+	c := &child{
+		argv: []string{exe},
+		logf: func(string, ...any) {},
+		poll: 20 * time.Millisecond,
+	}
+	c.want(true)
+	t.Cleanup(c.stop)
+
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		if _, err := os.Stat(started); err == nil && c.pid() != 0 && c.state() == "运行中" {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if _, err := os.Stat(started); err != nil || c.pid() == 0 || c.state() != "运行中" {
+		t.Fatalf("initial server did not start: startedErr=%v pid=%d state=%q", err, c.pid(), c.state())
+	}
+
+	// Replace with an older-schema binary that exits 1 (like v0.3.1), then make dir read-only so restore fails.
+	oldScript := `if [ "$1" = "schema" ]; then echo 120; exit 0; fi` + "\n" +
+		`echo ran >> "` + oldRuns + `"` + "\n" +
+		`exit 1`
+	writeFakeBinary(t, dir, "iridium.old", oldScript)
+	if err := os.Rename(filepath.Join(dir, "iridium.old"), exe); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(dir, 0o555); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(dir, 0o755) })
+
+	action, seenTime, restored, _ := guardReplacement(context.Background(), exe, selfFile, 123, func(string, ...any) {})
+	if action != guardBlock || restored || seenTime.IsZero() {
+		t.Fatalf("expected unrestored block, got action=%v restored=%v seen=%v", action, restored, seenTime)
+	}
+	c.blockExe(seenTime)
+
+	// While the current server stays up, status remains running without error.
+	if st := c.state(); st != "运行中" || c.serverError() != "" {
+		t.Fatalf("running server must stay unaffected: state=%q err=%q", st, c.serverError())
+	}
+
+	// Kill the running server: child must not launch the old binary and must report database-newer immediately.
+	p, err := os.FindProcess(c.pid())
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = p.Kill()
+
+	deadline = time.Now().Add(5 * time.Second)
+	for c.serverError() != ServerErrorDatabaseNewer && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if c.serverError() != ServerErrorDatabaseNewer || c.state() != "未运行" {
+		t.Fatalf("after exit want database-newer/未运行, got %q/%q", c.serverError(), c.state())
+	}
+	time.Sleep(120 * time.Millisecond)
+	if _, err := os.Stat(oldRuns); !os.IsNotExist(err) {
+		t.Fatalf("old binary must not run after server exit, stat err=%v", err)
+	}
+
+	// Turning the local server off and back on must still refuse to launch the old binary.
+	c.want(false)
+	if c.state() != "已关闭" || c.serverError() != "" {
+		t.Fatalf("after off want 已关闭/'', got %q/%q", c.state(), c.serverError())
+	}
+	c.want(true)
+	deadline = time.Now().Add(5 * time.Second)
+	for c.serverError() != ServerErrorDatabaseNewer && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if c.serverError() != ServerErrorDatabaseNewer || c.state() != "未运行" {
+		t.Fatalf("after off+on want database-newer/未运行, got %q/%q", c.serverError(), c.state())
+	}
+	time.Sleep(120 * time.Millisecond)
+	if _, err := os.Stat(oldRuns); !os.IsNotExist(err) {
+		t.Fatalf("old binary must not run after off+on, stat err=%v", err)
+	}
+
+	// Restoring directory write permission and installing a newer binary clears the error and recovers.
+	if err := os.Chmod(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeFakeBinary(t, dir, "iridium.ok", `echo ok > "`+newRan+`"`+"\nexec sleep 30")
+	if err := os.Rename(filepath.Join(dir, "iridium.ok"), exe); err != nil {
+		t.Fatal(err)
+	}
+	nextTime := time.Now().Add(2 * time.Second)
+	if err := os.Chtimes(exe, nextTime, nextTime); err != nil {
+		t.Fatal(err)
+	}
+
+	deadline = time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		if _, err := os.Stat(newRan); err == nil && c.serverError() == "" && c.pid() != 0 {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if _, err := os.Stat(newRan); err != nil || c.serverError() != "" || c.pid() == 0 {
+		t.Fatalf("did not recover with newer binary: newRanErr=%v serverErr=%q pid=%d", err, c.serverError(), c.pid())
+	}
+	if _, err := os.Stat(oldRuns); !os.IsNotExist(err) {
+		t.Fatalf("old binary ran unexpectedly during recovery, stat err=%v", err)
 	}
 }

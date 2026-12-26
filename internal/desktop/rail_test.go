@@ -363,4 +363,12 @@ func TestConsoleBackTarget(t *testing.T) {
 	if got := u.consoleBackTarget(c, "https://gone.example"); got != "http://127.0.0.1:7810" {
 		t.Fatalf("fallback to first valid server: got %q", got)
 	}
+	u.here.set("未运行", ErrDatabaseNewer)
+	if got := u.consoleBackTarget(c, "http://127.0.0.1:7810"); got != "https://prev.example" {
+		t.Fatalf("database-newer local must be skipped: got %q", got)
+	}
+	onlyLocal := Config{Current: "http://127.0.0.1:7810", Servers: []Server{{URL: "http://127.0.0.1:7810", Local: true}}}
+	if got := u.consoleBackTarget(onlyLocal, "http://127.0.0.1:7810"); got != "" {
+		t.Fatalf("only dead local server should return empty: got %q", got)
+	}
 }

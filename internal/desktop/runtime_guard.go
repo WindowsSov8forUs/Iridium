@@ -127,20 +127,22 @@ func restoreSelf(f *os.File, dst string) error {
 // guardReplacement blocks replacing self with a binary that cannot open the current database,
 // restores selfFile outside macOS .app bundles, and returns the disk modTime to avoid repeating
 // probes once blocked. On guardDefer, handover is skipped for this tick and retried next tick.
-func guardReplacement(ctx context.Context, self string, selfFile *os.File, dbSchema int, logf func(string, ...any)) (guardAction, time.Time, string) {
+func guardReplacement(ctx context.Context, self string, selfFile *os.File, dbSchema int, logf func(string, ...any)) (guardAction, time.Time, bool, string) {
 	action, why := shouldBlockReplacement(self, version.Version, dbSchema, update.Refused(self), func(exe string) (int, bool, string, error) {
 		return probeBinarySchema(ctx, exe)
 	})
 	if action != guardBlock {
-		return action, time.Time{}, why
+		return action, time.Time{}, false, why
 	}
+	restored := false
 	if inBundle(self) {
 		// Replacing a single executable inside a macOS .app bundle breaks its signature.
 		logf("runtime: %s replaced with older binary (%s): keeping current app bundle without restoring single file", self, why)
 	} else if err := restoreSelf(selfFile, self); err != nil {
 		logf("runtime: %s replaced with older binary (%s): keeping current runtime; restore failed: %v", self, why, err)
 	} else {
+		restored = true
 		logf("runtime: %s replaced with older binary (%s): restored running binary", self, why)
 	}
-	return guardBlock, modTime(self), why
+	return guardBlock, modTime(self), restored, why
 }

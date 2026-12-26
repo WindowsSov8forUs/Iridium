@@ -22,10 +22,10 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
-	"github.com/kumoSleeping/iridium/internal/phone"
 	"github.com/kumoSleeping/iridium/internal/computer/join"
 	"github.com/kumoSleeping/iridium/internal/hold"
 	"github.com/kumoSleeping/iridium/internal/macapp"
+	"github.com/kumoSleeping/iridium/internal/phone"
 	"github.com/kumoSleeping/iridium/internal/procmon"
 	"github.com/kumoSleeping/iridium/internal/remote/executor"
 	"github.com/kumoSleeping/iridium/internal/store"
@@ -411,10 +411,13 @@ func (u *ui) startLocal(address string, logf func(string, ...any)) {
 		u.switchToIn(waiting, address, "")
 		return
 	}
+	if err != nil && waiting != nil && c.current() == address {
+		u.showHomeIn(waiting, "who")
+	}
 	// The app's own page says how it went.
 	st := u.pageState(c)
-	if err != nil {
-		st["error"], st["server"] = "未能启动："+err.Error(), address
+	if err != nil && !errors.Is(err, ErrDatabaseNewer) {
+		st["error"] = "未能启动：" + err.Error()
 	}
 	reply(u.homePage(), st)
 }
@@ -1078,6 +1081,8 @@ func (u *ui) local(p *mygo.Page, verb, arg string) {
 		if arg != "" && c.server(arg) != nil {
 			go u.pickRoot(p, arg, "")
 		}
+	case "open-updates":
+		go u.openUpdates()
 	case "restart":
 		if v := u.upd.view(); v.Phase == "" || v.Phase == "failed" {
 			u.upd.relaunch()
@@ -1379,10 +1384,14 @@ func (u *ui) pageState(c Config) map[string]any {
 		}
 		list = append(list, e)
 	}
-	return u.upd.view().fields(map[string]any{"os": runtime.GOOS, "servers": list, "current": c.current(), "theme": c.Theme, "hasLocal": c.local() != nil,
-		"server": c.serverOn(), "hideDock": c.HideDock, "dnd": c.DoNotDisturb,
+	m := map[string]any{"os": runtime.GOOS, "servers": list, "current": c.current(), "theme": c.Theme, "hasLocal": c.local() != nil,
+		"server": c.serverOn(), "beta": c.betaOn(), "hideDock": c.HideDock, "dnd": c.DoNotDisturb,
 		"shortcuts": c.Shortcuts.effective(), "hostName": machineName(),
-		"fun": c.Fun, "lang": c.Lang, "zoom": zoomOf(c), "version": version.Short(version.Version)})
+		"fun": c.Fun, "lang": c.Lang, "zoom": zoomOf(c), "version": version.Short(version.Version)}
+	if se := u.here.currentServerError(); se != "" {
+		m["serverError"] = se
+	}
+	return u.upd.view().fields(m)
 }
 
 // checkUpdate looks for the app's update now (检查更新), page p told what came of it: its state
@@ -1751,6 +1760,15 @@ func (u *ui) switchToIn(m *mainWin, address, link string) {
 		return
 	}
 	if s.Local {
+		if u.here.currentServerError() == ServerErrorDatabaseNewer {
+			_, _ = updateConfig(func(c *Config) { c.Current = address })
+			home("who")
+			if hp := u.homePage(); hp != nil {
+				c2, _ := loadConfig()
+				reply(hp, u.pageState(c2))
+			}
+			return
+		}
 		if st, _ := u.here.get(); st != localRunning {
 			// Not running yet: start it in the background and switch to it once up.
 			_, _ = updateConfig(func(c *Config) {

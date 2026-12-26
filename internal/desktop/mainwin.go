@@ -2,6 +2,8 @@ package desktop
 
 import (
 	"cmp"
+	"context"
+	"errors"
 	"fmt"
 	"net/url"
 	"runtime"
@@ -39,8 +41,8 @@ type mainWin struct {
 	// the rail button again returns straight to it.
 	lastShown   string
 	railOut     atomic.Bool // the rail stands beside the page (drawIn)
-	view        string // the home's part: who, add, console
-	focusServer string // server detail requested before the home page's first hello
+	view        string      // the home's part: who, add, console
+	focusServer string      // server detail requested before the home page's first hello
 	// hiddenAt, lastURL, evictTimer: background server WebView LRU eviction (u.mu's).
 	hiddenAt   map[string]time.Time
 	lastURL    map[string]string
@@ -529,6 +531,8 @@ func (u *ui) toggleConsoleIn(m *mainWin) {
 	c, _ := loadConfig()
 	if target := u.consoleBackTarget(c, prev); target != "" {
 		u.showServerIn(m, target, "", nil)
+	} else {
+		u.showHomeIn(m, "who")
 	}
 }
 
@@ -538,7 +542,14 @@ func (u *ui) consoleBackTarget(c Config, prev string) string {
 			return false
 		}
 		s := c.server(a)
-		return s != nil && (s.LoggedIn || s.Local && loopback(s.URL))
+		if s == nil {
+			return false
+		}
+		if s.Local && loopback(s.URL) {
+			st, _ := u.here.get()
+			return st != "未运行" && u.here.currentServerError() != ServerErrorDatabaseNewer
+		}
+		return s.LoggedIn
 	}
 	switch {
 	case ok(prev):
@@ -546,7 +557,15 @@ func (u *ui) consoleBackTarget(c Config, prev string) string {
 	case ok(c.current()):
 		return c.current()
 	default:
-		return u.nextShown("")
+		if target := u.nextShown(""); target != "" && ok(target) {
+			return target
+		}
+		for _, s := range c.Servers {
+			if ok(s.URL) {
+				return s.URL
+			}
+		}
+		return ""
 	}
 }
 
@@ -610,6 +629,22 @@ func (u *ui) homeView(c Config, view, focusServer string) map[string]any {
 	if view != "console" {
 		msg := u.pageState(c)
 		msg["view"] = view
+		if u.here.currentServerError() == "" {
+			if _, err := u.here.get(); err != nil && !errors.Is(err, ErrDatabaseNewer) {
+				if local := c.local(); local != nil {
+					ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+					up := answers(ctx, local.URL)
+					cancel()
+					if up {
+						u.here.set(localRunning, nil)
+						msg = u.pageState(c)
+						msg["view"] = view
+						return msg
+					}
+				}
+				msg["error"] = "未能启动：" + err.Error()
+			}
+		}
 		return msg
 	}
 	msg := map[string]any{"view": view, "theme": c.Theme, "lang": c.Lang, "console": u.consoleState(c), "roster": u.rosterView()}

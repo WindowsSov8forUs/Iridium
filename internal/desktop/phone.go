@@ -192,6 +192,10 @@ func (u *ui) back(m *mainWin) {
 			u.showServerIn(m, to, "", nil)
 			return
 		}
+		if u.here.currentServerError() == ServerErrorDatabaseNewer {
+			u.showHomeIn(m, "who")
+			return
+		}
 	case p != nil && !atFirst(p.page().URL()):
 		if p.page().CanGoBack() {
 			p.page().GoBack()

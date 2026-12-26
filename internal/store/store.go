@@ -1106,7 +1106,7 @@ func (s *Store) migrate() error {
 			return err
 		}
 		if v > len(schema) {
-			return fmt.Errorf("schema version %d is newer than this binary's %d", v, len(schema))
+			return SchemaNewerError{DB: v, Own: len(schema)}
 		}
 		for ; v < len(schema); v++ {
 			if _, err := tx.Exec(schema[v]); err != nil {
@@ -1991,3 +1991,17 @@ func (s *Store) PruneOutboxCap(plugin string, keep time.Duration, maxRows int) e
 		plugin, plugin, maxRows)
 	return err
 }
+
+// ErrSchemaNewer matches errors returned when iridium.db has a higher schema than this binary.
+var ErrSchemaNewer = errors.New("schema version is newer than this binary") // internal: matched locally by cmd/iridium to choose ExitSchemaNewer
+
+// SchemaNewerError wraps a newer-database migration refusal while preserving its message text.
+type SchemaNewerError struct {
+	DB, Own int
+}
+
+func (e SchemaNewerError) Error() string {
+	return fmt.Sprintf("schema version %d is newer than this binary's %d", e.DB, e.Own)
+}
+
+func (e SchemaNewerError) Is(target error) bool { return target == ErrSchemaNewer }

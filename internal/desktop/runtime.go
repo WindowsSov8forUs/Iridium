@@ -3,6 +3,7 @@ package desktop
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"os"
 	"os/exec"
@@ -75,7 +76,13 @@ func Runtime(ctx context.Context, o RuntimeOptions) int {
 			}
 		})
 	}
-	srv := &child{argv: []string{self, "serve", "-config", o.Config}, logf: logf}
+	recordChanged := make(chan struct{}, 1)
+	srv := &child{argv: []string{self, "serve", "-config", o.Config}, logf: logf, onChange: func() {
+		select {
+		case recordChanged <- struct{}{}:
+		default:
+		}
+	}}
 	if d, err := runDir(); err == nil && os.MkdirAll(d, 0o700) == nil {
 		srv.next = filepath.Join(d, "server.next")
 	}
@@ -134,7 +141,7 @@ func Runtime(ctx context.Context, o RuntimeOptions) int {
 						srv.want(false)
 					}
 					icuState, icuTarget := cuh.State()
-					j.Record.Server, j.Record.ServerMode, j.Record.ServerPID = srv.state(), mode, srv.server()
+					j.Record.Server, j.Record.ServerError, j.Record.ServerMode, j.Record.ServerPID = srv.state(), srv.serverError(), mode, srv.server()
 					j.Record.ICUState, j.Record.ICUTarget, j.Record.ICUMemBytes = icuState, icuTarget, cuh.MemoryBytes()
 					j.Sync(joinsOf(c))
 					select {
@@ -158,11 +165,17 @@ func Runtime(ctx context.Context, o RuntimeOptions) int {
 				}
 			} else {
 				if !t.Equal(checkedTime) {
-					action, seenTime, why := guardReplacement(ctx, self, selfFile, install.DatabaseSchema(o.Config), logf)
+					action, seenTime, restored, why := guardReplacement(ctx, self, selfFile, install.DatabaseSchema(o.Config), logf)
 					switch action {
 					case guardBlock:
 						exeTime, checkedTime, deferredTime, held, waiting = seenTime, time.Time{}, time.Time{}, false, false
+						if restored {
+							srv.blockExe(time.Time{})
+						} else {
+							srv.blockExe(seenTime)
+						}
 					case guardAllow:
+						srv.blockExe(time.Time{})
 						checkedTime, deferredTime = t, time.Time{}
 					case guardDefer:
 						if !t.Equal(deferredTime) {
@@ -197,13 +210,14 @@ func Runtime(ctx context.Context, o RuntimeOptions) int {
 		}
 		icuState, icuTarget := cuh.State()
 		j.mu.Lock()
-		j.Record.Server, j.Record.ServerPID = srv.state(), srv.server()
+		j.Record.Server, j.Record.ServerError, j.Record.ServerPID = srv.state(), srv.serverError(), srv.server()
 		j.Record.ICUState, j.Record.ICUTarget, j.Record.ICUMemBytes = icuState, icuTarget, cuh.MemoryBytes()
 		j.mu.Unlock()
 		j.Save()
 		select {
 		case <-ctx.Done():
 			return 0
+		case <-recordChanged:
 		case <-time.After(2 * time.Second):
 		}
 	}
@@ -231,16 +245,56 @@ func modTime(p string) time.Time {
 // child is this computer's Iridium as the runtime's child: started while wanted, started again
 // (after a pause) if it ends on its own, stopped when not wanted.
 type child struct {
-	argv []string
-	logf func(string, ...any)
+	argv     []string
+	logf     func(string, ...any)
+	onChange func()
+	poll     time.Duration // program-file check interval when paused on ExitSchemaNewer (tests override)
 
-	mu    sync.Mutex
-	on    bool
-	proc  *os.Process
-	done  chan struct{}
-	held  bool   // waiting for macOS to let the program open: said once (loop's own)
-	adopt int    // a server to be taken over: the runtime before this one's (serverEnv), or the one it handed over to
-	next  string // where a server handing over says to which process (handoff.NextEnv)
+	mu          sync.Mutex
+	on          bool
+	proc        *os.Process
+	done        chan struct{}
+	wake        chan struct{}
+	serverErr   string
+	blockedTime time.Time // modTime of an on-disk binary blocked without restoring
+	held        bool      // waiting for macOS to let the program open: said once (loop's own)
+	adopt       int       // a server to be taken over: the runtime before this one's (serverEnv), or the one it handed over to
+	next        string    // where a server handing over says to which process (handoff.NextEnv)
+}
+
+func (c *child) changed() {
+	if c.onChange != nil {
+		c.onChange()
+	}
+}
+
+func (c *child) serverError() string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.serverErr
+}
+
+// blockExe records (or clears, when zero) the modTime of an on-disk binary blocked without
+// restoring, so child refuses to launch that file while the running server stays unaffected.
+func (c *child) blockExe(mt time.Time) {
+	c.mu.Lock()
+	c.blockedTime = mt
+	c.mu.Unlock()
+}
+
+func (c *child) blockedExeLocked(exe string) bool {
+	if c.blockedTime.IsZero() {
+		return false
+	}
+	mt := modTime(exe)
+	if mt.IsZero() {
+		return false
+	}
+	if !mt.Equal(c.blockedTime) {
+		c.blockedTime = time.Time{}
+		return false
+	}
+	return true
 }
 
 func (c *child) state() string {
@@ -249,6 +303,8 @@ func (c *child) state() string {
 	switch {
 	case !c.on:
 		return "已关闭"
+	case c.serverErr != "":
+		return "未运行"
 	case c.proc != nil:
 		return "运行中"
 	}
@@ -294,10 +350,25 @@ func (c *child) want(on bool) {
 	was := c.on
 	c.on = on
 	adopt := 0
+	clearErr := false
+	if on && !was {
+		c.wake = make(chan struct{})
+	}
 	if !on {
 		adopt, c.adopt = c.adopt, 0
+		if c.serverErr != "" {
+			c.serverErr = ""
+			clearErr = true
+		}
+		if c.wake != nil {
+			close(c.wake)
+			c.wake = nil
+		}
 	}
 	c.mu.Unlock()
+	if clearErr {
+		c.changed()
+	}
 	if on && !was {
 		go c.loop()
 	}
@@ -378,6 +449,19 @@ func (c *child) loop() {
 			time.Sleep(5 * time.Second)
 			continue
 		}
+		if c.adopt == 0 && c.blockedExeLocked(c.argv[0]) {
+			exe := c.argv[0]
+			blockedAt := c.blockedTime
+			c.serverErr = ServerErrorDatabaseNewer
+			c.held = false
+			c.mu.Unlock()
+			c.changed()
+			c.logf("runtime: server: %s cannot open newer database: waiting for program update", exe)
+			if !c.waitProgramChange(exe, blockedAt) {
+				return
+			}
+			continue
+		}
 		c.held = false
 		p, wait, err := c.start()
 		if err != nil {
@@ -414,8 +498,61 @@ func (c *child) loop() {
 			c.logf("runtime: server %d handed over to %d", p.Pid, nx)
 			continue
 		}
+		var exitErr *exec.ExitError
+		if errors.As(err, &exitErr) && exitErr.ExitCode() == ExitSchemaNewer {
+			c.mu.Lock()
+			c.serverErr = ServerErrorDatabaseNewer
+			exe := c.argv[0]
+			c.mu.Unlock()
+			c.changed()
+			c.logf("runtime: server cannot open newer database (%v): waiting for program update", err)
+			if !c.waitProgramChange(exe, modTime(exe)) {
+				return
+			}
+			continue
+		}
+		c.mu.Lock()
+		blocked := c.adopt == 0 && c.blockedExeLocked(c.argv[0])
+		c.mu.Unlock()
+		if blocked {
+			continue
+		}
 		c.logf("runtime: server ended (%v): starting it again", err)
 		time.Sleep(2 * time.Second)
+	}
+}
+
+func (c *child) waitProgramChange(exe string, failedAt time.Time) bool {
+	poll := c.poll
+	if poll <= 0 {
+		poll = 2 * time.Second
+	}
+	t := time.NewTicker(poll)
+	defer t.Stop()
+	for {
+		c.mu.Lock()
+		if !c.on {
+			c.mu.Unlock()
+			return false
+		}
+		wake := c.wake
+		c.mu.Unlock()
+		select {
+		case <-wake:
+			return false
+		case <-t.C:
+			if mt := modTime(exe); !mt.Equal(failedAt) {
+				c.mu.Lock()
+				c.serverErr = ""
+				if c.blockedTime.Equal(failedAt) {
+					c.blockedTime = time.Time{}
+				}
+				on := c.on
+				c.mu.Unlock()
+				c.changed()
+				return on
+			}
+		}
 	}
 }
 

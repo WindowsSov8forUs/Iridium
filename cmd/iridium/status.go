@@ -54,7 +54,16 @@ func printStatus(path, unit string) {
 	mode := desktop.ServerMode()
 	switch {
 	case err != nil:
-		fmt.Printf("服务器  配置读不了：%v\n", err)
+		if _, _, newer := install.CheckDatabase(path); (running && rt.ServerError == desktop.ServerErrorDatabaseNewer) || newer {
+			state := "未运行"
+			if running && rt.Server != "" {
+				state = rt.Server
+			}
+			fmt.Printf("服务器  %s\n", state)
+			fmt.Println("        本机数据已由更新的版本升级，请更新程序")
+		} else {
+			fmt.Printf("服务器  配置读不了：%v\n", err)
+		}
 	case mode == "off":
 		fmt.Println("服务器  已关闭（ir server on | ir server link）")
 	case mode == "link":
@@ -63,13 +72,17 @@ func printStatus(path, unit string) {
 			state = rt.Server
 		}
 		fmt.Printf("服务器  %s（仅 Agent 驱动）  %s\n", state, cfg.SocketPath())
+		if running && rt.ServerError == desktop.ServerErrorDatabaseNewer {
+			fmt.Println("        本机数据已由更新的版本升级，请更新程序")
+		}
 	default:
 		addr := "http://" + cfg.Listen
 		if h, p, err := net.SplitHostPort(cfg.Listen); err == nil && (h == "" || h == "0.0.0.0" || h == "::") {
 			addr = "http://" + net.JoinHostPort("127.0.0.1", p)
 		}
 		state := "未运行"
-		if answers(addr) {
+		answering := answers(addr)
+		if answering {
 			state = "运行中"
 		} else if running && rt.Server != "" {
 			state = rt.Server
@@ -79,6 +92,9 @@ func printStatus(path, unit string) {
 			line += "  公网 " + cfg.Public.Origin
 		}
 		fmt.Println(line)
+		if !answering && running && rt.ServerError == desktop.ServerErrorDatabaseNewer {
+			fmt.Println("        本机数据已由更新的版本升级，请更新程序")
+		}
 	}
 	icuWord := "已关闭（ir icu on）"
 	if desktop.ICUOn() {

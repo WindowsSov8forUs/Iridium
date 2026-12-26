@@ -62,3 +62,19 @@ test("a computer: only those not logged in to; the others are in its rail", () =
   expect(host.querySelector('[aria-label="添加此电脑"]')).not.toBeNull();
   expect(button("返回")).toBeUndefined();
 });
+
+test("database-newer shows update guidance, hides beta note when beta is on, and opens updates", async () => {
+  act(() => root.render(<Login key="db-newer" initialView="who" />));
+  tell({ os: "linux", lang: "zh", servers: [], serverError: "database-newer", beta: false });
+  expect(host.textContent).toContain("本机数据已由更新的版本升级，请更新应用");
+  expect(host.textContent).toContain("若数据来自测试版，请打开 Beta 更新");
+  act(() => button("检查更新")!.click());
+  expect(said).toContain("ir:open-updates");
+
+  tell({ os: "linux", lang: "zh", servers: [], serverError: "database-newer", beta: true });
+  expect(host.textContent).toContain("本机数据已由更新的版本升级，请更新应用");
+  expect(host.textContent).not.toContain("若数据来自测试版，请打开 Beta 更新");
+
+  act(() => button("连接已有服务器")!.click());
+  await vi.waitFor(() => expect(host.textContent).toContain("添加服务器"), 10_000);
+});

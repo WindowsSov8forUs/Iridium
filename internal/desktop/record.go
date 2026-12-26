@@ -13,9 +13,10 @@ import (
 // serve with its joins. One file each (<config dir>/Iridium/run/<pid>.json), gone when it ends;
 // one whose process is gone is taken as ended.
 type Record struct {
-	Kind       string `json:"kind"`                 // "runtime", "window" or "serve"
-	Server     string `json:"server,omitempty"`     // the runtime's: this computer's Iridium's state
-	ServerMode string `json:"serverMode,omitempty"` // "off", "link", "full"
+	Kind        string `json:"kind"`                  // "runtime", "window" or "serve"
+	Server      string `json:"server,omitempty"`      // the runtime's: this computer's Iridium's state
+	ServerError string `json:"serverError,omitempty"` // e.g. "database-newer"
+	ServerMode  string `json:"serverMode,omitempty"`  // "off", "link", "full"
 	ICUState    string `json:"icuState,omitempty"`    // "off", "sleeping", "running"
 	ICUTarget   string `json:"icuTarget,omitempty"`   // active window/display label
 	ICUMemBytes uint64 `json:"icuMemBytes,omitempty"` // retained cuhost frame buffer bytes
@@ -120,3 +121,9 @@ func Running() []Record {
 	sort.Slice(out, func(i, j int) bool { return out[i].Since.Before(out[j].Since) })
 	return out
 }
+
+// ExitSchemaNewer is the daemon exit code when iridium.db is newer than the binary.
+const ExitSchemaNewer = 78
+
+// ServerErrorDatabaseNewer is recorded in RuntimeRecord.ServerError on ExitSchemaNewer.
+const ServerErrorDatabaseNewer = "database-newer"
