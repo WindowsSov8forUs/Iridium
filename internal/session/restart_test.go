@@ -133,7 +133,7 @@ func (r *rig) ended(text string) string {
 		r.t.Fatal(err)
 	}
 	r.waitState(id, "the reply", func(s *api.SessionState) bool {
-		return s.Status == api.StatusIdle && s.Last != nil && s.Last.Text == "ok: "+text
+		return s.Status == api.StatusIdle && s.Last != nil && s.Last.Text == "ok: "+text && s.Context != nil
 	})
 	if err := r.m.Stop(context.Background(), id); err != nil {
 		r.t.Fatal(err)
