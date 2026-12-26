@@ -21,6 +21,7 @@ import (
 )
 
 const uninstallKey = `Software\Microsoft\Windows\CurrentVersion\Uninstall\Iridium`
+const innoUninstallKey = `Software\Microsoft\Windows\CurrentVersion\Uninstall\{6D3D6F87-4E62-4C34-A2A2-6CF0C7D87E31}_is1`
 const managedMarker = ".iridium-setup"
 
 // legacyAppDir is where pre-installer builds kept the program beside its data. New installs use
@@ -62,6 +63,40 @@ func ProgramPath() string {
 	}
 	if dir, err := legacyAppDir(); err == nil {
 		if p := filepath.Join(dir, exeName); fileExists(p) {
+			return p
+		}
+	}
+	return ""
+}
+
+// newerProgramPath is only used when the database is newer than this binary, so same-schema
+// callers of ProgramPath keep their existing behavior (never targeting a separate setup install).
+func newerProgramPath() string {
+	if p := ProgramPath(); p != "" {
+		return p
+	}
+	return registryProgramPath()
+}
+
+func registryProgramPath() string {
+	for _, entry := range []struct {
+		root registry.Key
+		key  string
+	}{
+		{registry.CURRENT_USER, innoUninstallKey},
+		{registry.LOCAL_MACHINE, innoUninstallKey},
+		{registry.CURRENT_USER, uninstallKey},
+	} {
+		k, err := registry.OpenKey(entry.root, entry.key, registry.QUERY_VALUE)
+		if err != nil {
+			continue
+		}
+		loc, _, _ := k.GetStringValue("InstallLocation")
+		k.Close()
+		if loc == "" {
+			continue
+		}
+		if p := filepath.Join(filepath.Clean(loc), exeName); fileExists(p) {
 			return p
 		}
 	}
@@ -121,6 +156,26 @@ func PlaceApp(launch bool) error {
 	// uninstall entry, and rewrites PATH only through the explicit setup helper.
 	if isManaged(filepath.Dir(self)) {
 		return nil
+	}
+	dbSchema, ownSchema, newer := CheckDatabase("")
+	if newer {
+		installedPath := newerProgramPath()
+		samePath := func(a, b string) bool {
+			return same(a, b) || strings.EqualFold(filepath.Clean(a), filepath.Clean(b))
+		}
+		switch DecidePlaceApp(dbSchema, ownSchema, launch, self, installedPath, samePath) {
+		case PlaceLaunchInstalled:
+			cmd := exec.Command(installedPath, os.Args[1:]...)
+			cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: windows.CREATE_NO_WINDOW}
+			if err := cmd.Start(); err != nil {
+				return err
+			}
+			os.Exit(0)
+		case PlaceKeepSelf:
+			return nil
+		case PlaceRefuseNewer:
+			return NewerDatabaseError(dbSchema, ownSchema, false)
+		}
 	}
 	prefix, err := defaultProgramDir()
 	if err != nil {

@@ -50,9 +50,13 @@ func localPath() string {
 // localAddress is where the window finds this computer's Iridium: its public address when it has
 // one (on loopback its page answers that host only), else its listening address on loopback.
 func localAddress() (string, error) {
-	cfg, err := config.Load(localPath())
+	path := localPath()
+	cfg, err := config.Load(path)
 	if err != nil {
-		return "", err
+		if !install.DatabaseNewer(localSchema(), store.Schema()) {
+			return "", err
+		}
+		cfg.Listen = install.ListenOf(path)
 	}
 	// Always this machine's own address, a public one or not: no login for the window there
 	// (otae-c, 2026-11-30: on the public address it had to log in, and seemed gone till then).
@@ -216,7 +220,7 @@ func (l *localState) takeOver(ctx context.Context, address string, logf func(str
 	}
 	// A database the service's binary has migrated past this one: this one would not open it, and
 	// the service would not start. The app's own update brings it there first.
-	if at, own := localSchema(), store.Schema(); at > own {
+	if at, own := localSchema(), store.Schema(); install.DatabaseNewer(at, own) {
 		logf("local: this computer's Iridium runs %s, its database at %d, the app's %s at %d: left as it is", v, at, version.Version, own)
 		return
 	}
@@ -280,14 +284,7 @@ func sameFile(a, b string) bool {
 }
 
 // localSchema is the version this computer's Iridium's database is at (0 not known). Tests change it.
-var localSchema = func() int {
-	cfg, err := config.Load(localPath())
-	if err != nil {
-		return 0
-	}
-	v, _ := store.VersionAt(filepath.Join(cfg.StatePath(), "iridium.db"))
-	return v
-}
+var localSchema = func() int { return install.DatabaseSchema(localPath()) }
 
 // placeExe puts exe in the service's place (prefix). Tests change it.
 var placeExe = func(exe, prefix string) (string, error) { return install.Place(exe, prefix, "") }

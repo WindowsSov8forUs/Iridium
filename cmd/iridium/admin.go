@@ -2,8 +2,10 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"log"
 	"net"
 	"os"
@@ -99,16 +101,22 @@ func installCmd(args []string) int {
 	return goPublic(exe, cfgPath, *pub)
 }
 
-// placeFlags are where the binary is kept and where ir goes (install, ir start).
-func placeFlags(fs *flag.FlagSet) (prefix, bin *string) {
+// defaultPlacePrefix returns the default binary directory and ir link directory for this OS.
+func defaultPlacePrefix() (defPrefix, defBin string) {
 	home, _ := os.UserHomeDir()
-	defPrefix, defBin := filepath.Join(home, ".local", "opt", "iridium"), filepath.Join(home, ".local", "bin")
+	defPrefix, defBin = filepath.Join(home, ".local", "opt", "iridium"), filepath.Join(home, ".local", "bin")
 	if runtime.GOOS == "windows" {
 		// A managed installation keeps its chosen directory; a portable copy is placed in
 		// %LOCALAPPDATA%\Programs\Iridium. Data remains in %LOCALAPPDATA%\Iridium.
 		defPrefix = install.ProgramDir()
 		defBin = defPrefix
 	}
+	return defPrefix, defBin
+}
+
+// placeFlags are where the binary is kept and where ir goes (install, ir start).
+func placeFlags(fs *flag.FlagSet) (prefix, bin *string) {
+	defPrefix, defBin := defaultPlacePrefix()
 	prefix = fs.String("prefix", defPrefix, "where the binary is kept (copied there when it runs from elsewhere)")
 	bin = fs.String("bin", defBin, `where the ir link goes; "" none`)
 	return prefix, bin
@@ -124,17 +132,38 @@ type service struct {
 	args                      []string
 }
 
-// register places the binary (internal/install.Place) and writes the service, started with now
-// (again, with restart, if it runs). It gives where the binary is.
-func (s service) register() (string, error) {
-	home, _ := os.UserHomeDir()
-	exe, err := os.Executable()
+// resolveServiceExe picks the installed binary when the database is newer, or places self otherwise.
+func resolveServiceExe(cfgPath, prefix, bin, defPrefix string, serverOn bool, out io.Writer, selfExe func() (string, error), place func(string, string, string) (string, error)) (string, error) {
+	useGlobal := runtime.GOOS == "windows" && install.IsDefaultPrefix(prefix, defPrefix)
+	action, target, db, own := install.CheckStart(cfgPath, prefix, useGlobal)
+	if action == install.StartRefuseNewer && !serverOn {
+		action = install.StartInstall
+	}
+	switch action {
+	case install.StartUseInstalled:
+		if out != nil {
+			fmt.Fprintf(out, "本机数据库版本为 %d，高于当前程序支持的 %d；不覆盖已安装的 %s，直接启动它。\n", db, own, target)
+		}
+		return target, nil
+	case install.StartRefuseNewer:
+		return "", install.NewerDatabaseError(db, own, true)
+	}
+	exe, err := selfExe()
 	if err == nil {
 		exe, err = filepath.EvalSymlinks(exe)
 	}
 	if err == nil {
-		exe, err = install.Place(exe, s.prefix, s.bin)
+		exe, err = place(exe, prefix, bin)
 	}
+	return exe, err
+}
+
+// register places the binary (internal/install.Place) and writes the service, started with now
+// (again, with restart, if it runs). It gives where the binary is.
+func (s service) register() (string, error) {
+	home, _ := os.UserHomeDir()
+	defPrefix, _ := defaultPlacePrefix()
+	exe, err := resolveServiceExe(s.config, s.prefix, s.bin, defPrefix, s.command != "run" || desktop.ServerMode() != "off", os.Stdout, os.Executable, install.Place)
 	if err != nil {
 		return "", err
 	}
@@ -275,5 +304,48 @@ func newUpdater(cfg config.Config, h *hub.Hub, beta func() bool, follow, ghToken
 
 func versionCmd() int {
 	fmt.Println("iridium", version.Version)
+	return 0
+}
+
+func sameExecutable(a, b string) bool {
+	if a == "" || b == "" {
+		return false
+	}
+	if fa, err := os.Stat(a); err == nil {
+		if fb, err := os.Stat(b); err == nil && os.SameFile(fa, fb) {
+			return true
+		}
+	}
+	return install.SameInstallDir(a, b, runtime.GOOS == "windows")
+}
+
+// delegateStart hands `ir start` directly to an installed newer binary when the local database is
+// newer, so the newer binary reads config.json and writes the service itself. Never execs self.
+func delegateStart(cfgPath, prefix, defPrefix string, rawArgs []string, out io.Writer, selfExe func() (string, error), run func(exe string, args []string) int) (code int, delegated bool) {
+	useGlobal := runtime.GOOS == "windows" && install.IsDefaultPrefix(prefix, defPrefix)
+	action, target, db, own := install.CheckStart(cfgPath, prefix, useGlobal)
+	if action != install.StartUseInstalled || target == "" {
+		return 0, false
+	}
+	if self, err := selfExe(); err == nil && sameExecutable(self, target) {
+		return 0, false
+	}
+	if out != nil {
+		fmt.Fprintf(out, "本机数据库版本为 %d，高于当前程序支持的 %d；不覆盖已安装的 %s，直接启动它。\n", db, own, target)
+	}
+	return run(target, append([]string{"start"}, rawArgs...)), true
+}
+
+func runInstalledStart(exe string, args []string) int {
+	cmd := exec.Command(exe, args...)
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
+	if err := cmd.Run(); err != nil {
+		var exitErr *exec.ExitError
+		if errors.As(err, &exitErr) {
+			return exitErr.ExitCode()
+		}
+		fmt.Fprintf(os.Stderr, "ir start: %v\n", err)
+		return 1
+	}
 	return 0
 }

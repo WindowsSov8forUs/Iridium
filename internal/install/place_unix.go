@@ -53,3 +53,5 @@ func ProgramPath() string {
 	}
 	return ""
 }
+
+func newerProgramPath() string { return ProgramPath() }

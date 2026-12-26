@@ -329,3 +329,24 @@ func TestTakeOver(t *testing.T) {
 	}
 	l.bg.Wait()
 }
+
+func TestLocalAddressWithUnknownFieldAndNewerDB(t *testing.T) {
+	dir := t.TempDir()
+	cfgPath := filepath.Join(dir, "config.json")
+	t.Setenv("IRIDIUM_CONFIG", cfgPath)
+	if err := os.WriteFile(cfgPath, []byte(`{"listen":"0.0.0.0:7911","futureOption":true}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	oldSchema := localSchema
+	defer func() { localSchema = oldSchema }()
+
+	localSchema = store.Schema
+	if _, err := localAddress(); err == nil {
+		t.Fatal("same schema with unknown field should still fail strict config.Load")
+	}
+
+	localSchema = func() int { return store.Schema() + 2 }
+	if got, err := localAddress(); err != nil || got != "http://127.0.0.1:7911" {
+		t.Fatalf("newer DB with unknown field: got=(%q, %v), want http://127.0.0.1:7911", got, err)
+	}
+}

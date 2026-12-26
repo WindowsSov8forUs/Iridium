@@ -120,6 +120,10 @@ func startCmd(args []string) int {
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
+	defPrefix, _ := defaultPlacePrefix()
+	if code, ok := delegateStart(rf.config, *prefix, defPrefix, args, os.Stdout, os.Executable, runInstalledStart); ok {
+		return code
+	}
 	if !*asIs {
 		// ir start runs this computer's own Iridium unless --no-server: asked for here, in words.
 		if err := desktop.SetServer(!rf.noServer); err != nil {
@@ -130,11 +134,12 @@ func startCmd(args []string) int {
 		fmt.Fprintln(os.Stderr, "ir start: nothing to run: --no-server with no Iridium joined")
 		return 2
 	}
-	if err := startRuntime(rf.config, *unit, *prefix, *bin); err != nil {
+	exe, err := startRuntime(rf.config, *unit, *prefix, *bin)
+	if err != nil {
 		return failedCmd("start", err)
 	}
 	if !*headless && desktop.CanShow() {
-		openWindow(rf.noServer)
+		openWindowWith(exe, rf.noServer)
 	}
 	printStatus(rf.config, *unit)
 	return 0
@@ -142,29 +147,36 @@ func startCmd(args []string) int {
 
 // startRuntime has the runtime running as the service: written (again) and started, started
 // again if it ran (it may run an older binary), and waited for.
-func startRuntime(cfg, unit, prefix, bin string) error {
+func startRuntime(cfg, unit, prefix, bin string) (string, error) {
 	_, running := desktop.RuntimeRecord()
 	// A service there already is restarted to take its new command: one `iridium install` made
 	// (serve, no runtime record) kept running the server as it was, the runtime never came and the
 	// join was dropped (test instance, 2026-12-07).
 	restart := running || install.Look(unit).File != ""
 	s := service{config: cfg, unit: unit, prefix: prefix, bin: bin, now: true, reload: true, restart: restart, command: "run"}
-	if _, err := s.register(); err != nil {
-		return err
+	exe, err := s.register()
+	if err != nil {
+		return "", err
 	}
 	for end := time.Now().Add(20 * time.Second); time.Now().Before(end); time.Sleep(300 * time.Millisecond) {
 		if r, ok := desktop.RuntimeRecord(); ok && (!running || time.Since(r.Since) < 30*time.Second) {
-			return nil
+			return exe, nil
 		}
 	}
-	return fmt.Errorf("ir 20 秒内没有起来（ir status 看服务的状态）")
+	return "", fmt.Errorf("ir 20 秒内没有起来（ir status 看服务的状态）")
 }
 
 // openWindow starts the window apart (one runs already: it shows that one).
-func openWindow(noServer bool) {
-	self, err := os.Executable()
-	if err != nil {
-		return
+func openWindow(noServer bool) { openWindowWith("", noServer) }
+
+func openWindowWith(exe string, noServer bool) {
+	self := exe
+	if self == "" {
+		var err error
+		self, err = os.Executable()
+		if err != nil {
+			return
+		}
 	}
 	// "app" is the public launcher; invoking it here would launch another copy recursively.
 	cmd := exec.Command(self, "window")
@@ -294,7 +306,8 @@ func ensureRuntime(cfg string) error {
 		}
 		bin = prefix
 	}
-	return startRuntime(cfg, "iridium", prefix, bin)
+	_, err := startRuntime(cfg, "iridium", prefix, bin)
+	return err
 }
 
 // runtimeFollows: a runtime runs that does what the settings say: not one kept by a service of
