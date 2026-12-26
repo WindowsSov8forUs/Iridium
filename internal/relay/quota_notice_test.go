@@ -52,7 +52,7 @@ func TestFormatResetTimeTimezone(t *testing.T) {
 }
 
 func TestSilentQuotaAndMidTurnErrors(t *testing.T) {
-	resetAt := time.Date(2026, 12, 26, 10, 20, 0, 0, time.UTC).UnixMilli()
+	resetAt := time.Now().Add(2 * time.Hour).UnixMilli()
 	silentEvents := func(g *rig) []told {
 		var out []told
 		for _, x := range g.ev.since(0) {
