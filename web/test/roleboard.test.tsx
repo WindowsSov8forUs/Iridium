@@ -300,19 +300,36 @@ test("a role card's effort: its own, not the level last picked for its model", (
   }
 });
 
-test("another filter: its cards from the top; back from a card, the cards as they were scrolled", () => {
-  const host = draw(<RoleBoard />);
-  const list = () => host.querySelector<HTMLElement>(".role-grid")!.parentElement!;
-  list().scrollTop = 120;
-  list().dispatchEvent(new Event("scroll"));
+test("back from a card: the settings' page as it was scrolled", () => {
+  choices();
+  const apps = {
+    apps: [{ id: "peer", name: "Peer", type: "iridium", online: true, far: true, shares: ["claude"], linkGrant: { admin: true }, usedToday: 0 }],
+    logins: [],
+    invites: [],
+    links: [{ id: "lk1", name: "Peer", app: "peer", url: "https://peer.example", all: true }],
+    computers: [],
+  };
+  queryClient.setQueryData(["apps"], apps);
+  vi.spyOn(api, "apps").mockResolvedValue(apps as never);
+  vi.spyOn(api, "settings").mockResolvedValue({} as never);
+  const host = draw(
+    <Dialog.Root open>
+      <SettingsWindow fullPage tab="roles" theme="auto" setTheme={() => {}} onClose={() => {}} />
+    </Dialog.Root>,
+  );
+  press(host.querySelector('[data-flip="item:r:local"] > [role="button"]')!);
+  const page = host.querySelector(".role-grid")!.closest<HTMLElement>(".overflow-y-auto")!;
+  page.scrollTop = 120;
   press(host.querySelector('button[aria-label="Claude · Tester"]')!);
+  // A card's page, shorter than the cards: a browser brings it back to its top.
+  page.scrollTop = 0;
   act(() => showRole(""));
-  expect(list().scrollTop).toBe(120);
-  press([...host.querySelectorAll("button")].find((b) => b.textContent === "Codex")!);
-  expect(list().scrollTop).toBe(0);
-  press(host.querySelector('button[aria-label="Codex · Planner"]')!);
-  act(() => showRole(""));
-  expect(list().scrollTop).toBe(0);
+  expect(page.scrollTop).toBe(120);
+  // Opening another machine from a card's page must not restore the first machine's scroll.
+  press(host.querySelector('button[aria-label="Claude · Tester"]')!);
+  page.scrollTop = 40;
+  press(host.querySelector('[data-flip="item:r:peer"] > [role="button"]')!);
+  expect(page.scrollTop).toBe(40);
 });
 
 test("a card's face: its reserved name the title, its label under it; none reserved, its kind's name", () => {

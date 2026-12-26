@@ -61,16 +61,20 @@ export function RoleBoard({
   readOnly,
   offeredAgents,
   flat,
+  active = true,
 }: {
   header?: (count: number) => ReactNode;
   node?: string;
   readOnly?: boolean;
   offeredAgents?: Agent[];
   flat?: { title: ReactNode; onOpen: () => void; create: boolean };
+  active?: boolean;
 } = {}) {
   useLang();
-  const roleScroll = useRef(0);
-  const decks = useRef<HTMLDivElement>(null);
+  // The settings' page (manage.tsx) scrolls the cards: how far it was as one of them was opened.
+  const root = useRef<HTMLDivElement>(null);
+  const leftAt = useRef<number | null>(null);
+  const page = () => root.current?.closest<HTMLElement>(".overflow-y-auto");
   const grid = useRef<HTMLDivElement>(null);
   const decorGrid = useRef<HTMLDivElement>(null);
   // "": all role cards; GENERIC: generic role cards; else a kind's role cards.
@@ -121,7 +125,11 @@ export function RoleBoard({
   const visible = kind === GENERIC ? roleCards.filter((r) => !r.agent) : kind ? roleCards.filter((r) => r.agent === kind) : roleCards;
   // A new role card: generic under 通用, else of the kind filtered.
   const first = kind === GENERIC ? NO_AGENT : (creatable.find((k) => k === kind) ?? creatable[0] ?? NO_AGENT);
-  const open = (id: string) => (flat?.onOpen(), showRole(id));
+  const open = (id: string) => {
+    leftAt.current = page()?.scrollTop ?? null;
+    flat?.onOpen();
+    showRole(id);
+  };
   const make = readOnly || (flat && !flat.create) ? undefined : () => open("new:" + first);
   const makeDecor = readOnly || (flat && !flat.create) ? undefined : () => open("new:decor");
   const kindName = (k: Agent) => (!node && infos.find((a) => a.agent === k)?.name) || agentName(k);
@@ -133,8 +141,6 @@ export function RoleBoard({
   const decorFolders = subfolders(decorCards, decorFolder);
   const decorHere = cardsIn(decorCards, decorFolder);
   const enter = (path: string) => {
-    roleScroll.current = 0;
-    if (decks.current) decks.current.scrollTop = 0;
     setWent(within(path, folder) ? "in" : "up");
     setFolder(path);
   };
@@ -145,12 +151,19 @@ export function RoleBoard({
   // Cards come, go or are filtered: the others glide to their new places (motion.ts useMoves).
   useMoves(grid, true)([...folders.map((f) => "f:" + f), ...here.map((r) => r.id)].join(","), folder);
   useMoves(decorGrid, true)([...decorFolders.map((f) => "f:" + f), ...decorHere.map((r) => r.id)].join(","), decorFolder);
-  // Back from a card: the cards as they were scrolled.
+  // Back from a card: the page as it was scrolled (not when another machine is opened or this one closes).
   useLayoutEffect(() => {
-    if (decks.current) decks.current.scrollTop = roleScroll.current;
-  }, [view]);
+    if (!active) {
+      leftAt.current = null;
+      return;
+    }
+    const el = page();
+    if (view || !el || leftAt.current === null) return;
+    el.scrollTop = leftAt.current;
+    leftAt.current = null;
+  }, [active, view]);
   return (
-    <div key={`${node ?? ""}:${view}`} data-dir={dir === "back" ? "back" : undefined} className={cn("flex min-h-0 flex-1 flex-col", dir && "g-slide")}>
+    <div ref={root} key={`${node ?? ""}:${view}`} data-dir={dir === "back" ? "back" : undefined} className={cn("flex min-h-0 flex-1 flex-col", dir && "g-slide")}>
       {role ? (
         <Editor role={role} hue={hueOf(`role:${role.id}`)} node={node} readOnly={readOnly} kinds={kinds} kindName={kindName} folders={allFolders(isDecor(role) ? decorCards : roleCards)} />
       ) : freshDecor ? (
@@ -161,24 +174,14 @@ export function RoleBoard({
         <>
           {flat ? null : header ? header(roles.length) : <h2 className="m-0 shrink-0 px-4 pt-4 text-xl font-semibold @[520px]:px-6">{t("role.title")}</h2>}
           <div className={cn("role-decks flex flex-col pt-2", !flat && "min-h-0 flex-1", little ? "[--card-w:112px] [--card-h:146px]" : "[--card-w:152px] [--card-h:208px]")}>
-            <div
-              ref={decks}
-              onScroll={(e) => {
-                roleScroll.current = e.currentTarget.scrollTop;
-              }}
-              className={cn(!flat && "min-h-0 flex-1")}
-            >
+            <div className={cn(!flat && "min-h-0 flex-1")}>
               <OpenRole.Provider value={open}>
                 <DeckHeading
                   label={t("role.roles")}
                   title={flat?.title}
                   count={visible.length}
                   value={kind}
-                  onChange={(v) => {
-                    roleScroll.current = 0;
-                    if (decks.current) decks.current.scrollTop = 0;
-                    setKind(v);
-                  }}
+                  onChange={setKind}
                   filters={[
                     { key: "", label: t("role.filterAll") },
                     { key: GENERIC, label: t("role.generic"), icon: <UsersRound size={13} /> },
