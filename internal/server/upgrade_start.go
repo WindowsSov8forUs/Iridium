@@ -21,9 +21,9 @@ import (
 
 // BeforeLoad runs the steps of what an older Iridium left on disk, before the sessions it hosts
 // are loaded (session.Manager.Load): l is the launcher their holders run under.
-func BeforeLoad(cfg config.Config, st *store.Store, l platform.Launcher, logf func(string, ...any)) {
+func BeforeLoad(cfg config.Config, st *store.Store, l platform.Launcher, logf func(string, ...any)) (ran bool) {
 	unitPrefix := cmp.Or(cfg.UnitPrefix, session.UnitPrefix)
-	upgrade.Run(st, []upgrade.Step{
+	return upgrade.Run(st, []upgrade.Step{
 		{Name: "0.2.109-link-sessions", Run: func() error { return upgradeLinkSessions(cfg.StatePath(), st, l, unitPrefix, logf) }},
 		{Name: "0.2.121-quota-machines", Run: func() error { return upgradeQuota(cfg.StatePath(), logf) }},
 		{Name: "0.2.126-node-ids", Run: func() error { return upgradeNodeIDs(st, logf) }},

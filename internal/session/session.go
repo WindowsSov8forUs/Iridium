@@ -92,6 +92,9 @@ type Options struct {
 	// records of the sessions found ended are read after it (readEnded), not beside what the start
 	// itself reads, but for those a call is still open of. nil: at once.
 	Serving <-chan struct{}
+	// Left: the ended sessions the daemon before left for this start (left.go); one not among them,
+	// or whose directory is gone, is as its files say.
+	Left Left
 	// QuotaEvery: how often running agents' quota windows are read, on their own, not with a turn
 	// (the user, 2026-11-06); 0 is a minute.
 	QuotaEvery time.Duration
@@ -326,11 +329,25 @@ func (m *Manager) Load() {
 	if done {
 		return
 	}
+	before := make(map[string]*left, len(m.o.Left))
+	for i := range m.o.Left {
+		before[m.o.Left[i].Meta.ID] = &m.o.Left[i]
+	}
+	m.o.Left = nil
 	dirs, _ := os.ReadDir(m.holdRoot())
 	readAtOnce(dirs, func(d fs.DirEntry) {
-		if !d.Type().IsRegular() {
-			m.load(d.Name())
+		if d.Type().IsRegular() {
+			return
 		}
+		var h *Hosted
+		if l := before[d.Name()]; l != nil {
+			h = m.leftHosted(l)
+		} else if h = m.load(d.Name()); h == nil {
+			return
+		}
+		m.mu.Lock()
+		m.hosted[h.id] = h
+		m.mu.Unlock()
 	})
 }
 
@@ -357,26 +374,23 @@ func readAtOnce[T any](xs []T, f func(T)) {
 	wg.Wait()
 }
 
-// load makes known the session whose directory in holdRoot is name; one with no meta is none (a
-// shell's, a probe's).
-func (m *Manager) load(name string) {
+// load is the session whose directory in holdRoot is name; nil for one with no meta (a shell's, a
+// probe's).
+func (m *Manager) load(name string) *Hosted {
 	p := filepath.Join(m.holdRoot(), name, fileMeta)
 	var mt meta
 	b, err := os.ReadFile(p)
 	if errors.Is(err, fs.ErrNotExist) {
-		return
+		return nil
 	}
 	if err == nil {
 		err = json.Unmarshal(b, &mt)
 	}
 	if err != nil || mt.ID != name {
 		m.o.Logf("session: skipping %s: %v", p, err)
-		return
+		return nil
 	}
-	h := m.newHosted(mt)
-	m.mu.Lock()
-	m.hosted[mt.ID] = h
-	m.mu.Unlock()
+	return m.newHosted(mt)
 }
 
 // Start takes up the sessions an earlier daemon hosted, whose holders may still run, and starts
@@ -1373,9 +1387,9 @@ func (m *Manager) readEnded() {
 	m.publishList()
 }
 
-// readEach reads each of hs's records as readEnded does, till the daemon goes; which says in the
-// log which of them these are. yield: after each, what is asked of the daemon meanwhile goes first
-// (yieldRead).
+// readEach reads each of hs's records that changed as readEnded does, till the daemon goes; which
+// says in the log which of them these are. yield: after each, what is asked of the daemon
+// meanwhile goes first (yieldRead).
 func (m *Manager) readEach(hs []*Hosted, which string, yield bool) {
 	began, n := time.Now(), 0
 	for _, h := range hs {
@@ -1396,8 +1410,8 @@ func (m *Manager) readEach(hs []*Hosted, which string, yield bool) {
 			m.yieldRead(time.Since(at))
 		}
 	}
-	if n > 0 {
-		m.o.Logf("session: read the records of %d ended sessions %s in %s", n, which, time.Since(began).Round(time.Millisecond))
+	if len(hs) > 0 {
+		m.o.Logf("session: read the records of %d of %d ended sessions %s in %s, the others unchanged", n, len(hs), which, time.Since(began).Round(time.Millisecond))
 	}
 }
 

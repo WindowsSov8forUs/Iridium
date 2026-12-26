@@ -122,6 +122,7 @@ type Hosted struct {
 
 	removed   atomic.Bool // retired by permanent deletion
 	unread    atomic.Bool // found ended as this daemon began, its record not read yet (endedBefore)
+	left      *left       // as the daemon before left it (left.go), till taken up (adopt)
 	startMu   sync.Mutex  // one start at a time
 	pubMu     sync.Mutex  // serializes state snapshot + hub.Set so older publishes cannot overwrite newer ones
 	replaying atomic.Bool
@@ -155,13 +156,18 @@ type Hosted struct {
 	newSession bool // never started: its usage so far is nothing
 	// unborn: its agent has no session of it yet (none on record at its last launch, no turn
 	// since): its start keys are Iridium's to show, their pick (kept under pickKey) given at launch.
-	unborn     bool
-	pick       string
-	in         *hold.Input
-	proc       int
-	procTools  string
-	live       bool
-	starting   bool
+	unborn    bool
+	pick      string
+	in        *hold.Input
+	proc      int
+	procTools string
+	live      bool
+	starting  bool
+	// exit: how the last process ended, as its holder said; nil if it did not, or while one starts or
+	// runs. stopFile: fileStop was there then. ran: the model its last turn ran. For Manager.Left.
+	exit       *hold.Exit
+	stopFile   bool
+	ran        string
 	stopAsked  bool
 	stopAt     time.Time // when a stop was first asked of this process; stopStep: how far it was pressed (reap)
 	stopStep   int
@@ -313,31 +319,56 @@ func ranAs(model, last string) bool {
 }
 
 func (m *Manager) newHosted(mt meta) *Hosted {
+	h := m.bareHosted(mt)
+	h.loadQueue()
+	h.setStored(h.readStored())
+	return h
+}
+
+// leftHosted is newHosted for a session the daemon before left (Options.Left): nothing is read.
+func (m *Manager) leftHosted(l *left) *Hosted {
+	h := m.bareHosted(l.Meta)
+	h.left = l
+	h.setStored(l.Stored)
+	return h
+}
+
+func (m *Manager) bareHosted(mt meta) *Hosted {
 	h := &Hosted{m: m, meta: mt, id: mt.ID, dir: filepath.Join(m.holdRoot(), mt.ID), unit: m.o.UnitPrefix + mt.ID, model: mt.Model, mode: mt.Mode, lastActive: time.UnixMilli(mt.Created), shownAt: time.UnixMilli(mt.Created), turn: agent.Idle}
 	h.drv = m.newDriver(mt.Agent, mt.ID, h.onEvent)
 	h.qimages = map[string][]agent.Image{}
-	h.loadQueue()
-	if st, err := m.o.Store.Settings(mt.ID); err == nil {
-		h.effort, h.ultracode, h.preset = st.Effort, st.Ultracode, st.Preset
-		h.meta.Model = cmp.Or(st.Model, h.meta.Model)
-		h.meta.Mode = cmp.Or(st.Mode, h.meta.Mode)
-		h.model, h.mode = h.meta.Model, h.meta.Mode
+	return h
+}
+
+func (h *Hosted) readStored() stored {
+	var s stored
+	db := h.m.o.Store
+	s.Settings, _ = db.Settings(h.id)
+	s.Ran = db.LastModel(h.id)
+	s.Rules, _ = db.Rules(h.id)
+	s.Pick = db.Kept(pickKey(h.id))
+	if c := h.savedContext(); c != nil {
+		s.Context = &api.ContextSummary{Used: c.Used, Max: c.Max, At: c.At}
 	}
+	if in, cr, cw, err := db.SessionInput(h.id); err == nil {
+		s.Tokens = api.InputTokens{Input: in, CacheRead: cr, CacheWrite: cw}
+	}
+	return s
+}
+
+func (h *Hosted) setStored(s stored) {
+	st := s.Settings
+	h.effort, h.ultracode, h.preset = st.Effort, st.Ultracode, st.Preset
+	h.meta.Model = cmp.Or(st.Model, h.meta.Model)
+	h.meta.Mode = cmp.Or(st.Mode, h.meta.Mode)
+	h.model, h.mode = h.meta.Model, h.meta.Mode
 	// One that names no model, or a family of them (Claude's opus): the one it last ran (its
 	// usage), not nothing or the family's name until it runs again (its name, its model's face;
 	// the user, 2026-11-16: a group's Claude, and sessions of opus, showed the logo).
-	if last := m.o.Store.LastModel(mt.ID); last != "" && ranAs(h.model, last) {
-		h.model = last
+	if s.Ran != "" && ranAs(h.model, s.Ran) {
+		h.model = s.Ran
 	}
-	h.rules, _ = m.o.Store.Rules(mt.ID)
-	h.pick = m.o.Store.Kept(pickKey(mt.ID))
-	if c := h.savedContext(); c != nil {
-		h.ctxSum = &api.ContextSummary{Used: c.Used, Max: c.Max, At: c.At}
-	}
-	if in, cr, cw, err := m.o.Store.SessionInput(mt.ID); err == nil {
-		h.tokens = api.InputTokens{Input: in, CacheRead: cr, CacheWrite: cw}
-	}
-	return h
+	h.ran, h.rules, h.pick, h.ctxSum, h.tokens = s.Ran, s.Rules, s.Pick, s.Context, s.Tokens
 }
 
 func (h *Hosted) logf(format string, a ...any) {
@@ -457,6 +488,7 @@ func (h *Hosted) startLocked(ctx context.Context, asked int64) error {
 	h.starting, h.errText = true, ""
 	h.quiet, h.quietNext = h.quietNext, false
 	h.next = "" // its own conversation again, resumed
+	h.exit = nil
 	h.proc++
 	proc := h.proc
 	h.mu.Unlock()
@@ -632,6 +664,13 @@ func (h *Hosted) launch(ctx context.Context, proc int) error {
 // adopt takes up a session an earlier daemon hosted: if its holder still runs, the output seen
 // before is fed again to bring the driver's state back, and initialize is sent again.
 func (h *Hosted) adopt() error {
+	if l := h.left; l != nil {
+		h.proc = l.Proc
+		h.via.Store(l.Via)
+		h.ended(&l.Exit, true)
+		h.left = nil
+		return nil
+	}
 	var pm procMeta
 	b, err := os.ReadFile(filepath.Join(h.dir, fileProc))
 	if err == nil {
@@ -929,12 +968,19 @@ func (h *Hosted) exited(proc int, e *hold.Exit) {
 // end the daemon did not ask for, other than a clean exit, is an error. boot: found ended as
 // this daemon takes up what an earlier one hosted (adopt), not seen ending by this one.
 func (h *Hosted) ended(e *hold.Exit, boot bool) {
-	_, err := os.Stat(filepath.Join(h.dir, fileStop))
+	var stopFile bool
+	if h.left != nil {
+		stopFile = h.left.Stopped
+	} else {
+		_, err := os.Stat(filepath.Join(h.dir, fileStop))
+		stopFile = err == nil
+	}
 	h.mu.Lock()
+	h.exit, h.stopFile = e, stopFile
 	// Ended with its executor (an update's restart there) while told idle, and given nothing
 	// since: nothing was cut, no crash; the next message starts it again.
 	idleEnd := e != nil && e.From == "holder" && h.idleSaid && h.idleAt.After(h.givenAt)
-	asked := h.stopAsked || err == nil || idleEnd
+	asked := h.stopAsked || stopFile || idleEnd
 	h.live, h.starting, h.stopAsked = false, false, false
 	hadTasks := len(h.tasks) > 0
 	h.turn, h.asks, h.tasks, h.goesOn, h.awaitingTurn = agent.Idle, nil, nil, "", false
@@ -976,7 +1022,11 @@ func (h *Hosted) ended(e *hold.Exit, boot bool) {
 	if boot {
 		// Ended before this daemon: its record read after the daemon serves (Manager.Start),
 		// listed meanwhile as it was last (said.json).
-		h.loadSaid()
+		if h.left != nil {
+			h.setSaid(h.left.Said)
+		} else {
+			h.loadSaid()
+		}
 		h.m.endedBefore(h)
 	} else {
 		h.endedRead(true)
@@ -1727,7 +1777,7 @@ func (h *Hosted) endedRead(list bool) {
 // readEndedBefore is endedRead for a session found ended as this daemon began (readEnded),
 // unless it was started since: a live one's record is its own to read, and what an ended one
 // notes (hidden, said.json) is not so of it. Its start waits for the read. False: not read here,
-// started since or read as it was opened (readOpened).
+// started since or read as it was opened (readOpened), or unchanged.
 func (h *Hosted) readEndedBefore() bool {
 	h.startMu.Lock()
 	defer h.startMu.Unlock()
@@ -1747,11 +1797,31 @@ func (h *Hosted) readOpened() {
 
 // readUnreadLocked reads h's record as an ended one's, once, and says whether it did; startMu held.
 func (h *Hosted) readUnreadLocked() bool {
-	if !h.unread.Swap(false) || h.isLive() {
+	if !h.unread.Swap(false) || h.isLive() || h.unchanged() {
 		return false
 	}
 	h.endedRead(false)
 	return true
+}
+
+// unchanged: h's record is as long as it was as said.json was kept, so that what was read of it then
+// is still so. It is not read for that: a record read is indexed whole (transcript.File), and those
+// of some 500 ended sessions were 2 GB off the disk at each start, for minutes, which put out of the
+// cache the small files the next start reads (2026-12-25). It is as one let go of (trimRecord): its
+// end known, its tail made as it is opened.
+func (h *Hosted) unchanged() bool {
+	h.mu.Lock()
+	end := h.end
+	h.mu.Unlock()
+	if end == 0 {
+		return false
+	}
+	path, err := h.findTranscript()
+	if err != nil || path == "" {
+		return false
+	}
+	st, err := os.Stat(path)
+	return err == nil && st.Size() == end
 }
 
 // saidMeta: a session's title and last words as its record said them, its record's size then;
@@ -1774,16 +1844,20 @@ func (h *Hosted) saveSaid() {
 	}
 }
 
-// loadSaid lists h as said.json has it, till its record is read.
+// loadSaid lists h as said.json has it, its record's end as it was then, till that is looked at.
 func (h *Hosted) loadSaid() {
 	var sm saidMeta
 	b, err := os.ReadFile(filepath.Join(h.dir, fileSaid))
 	if err != nil || json.Unmarshal(b, &sm) != nil {
 		return
 	}
+	h.setSaid(sm)
+}
+
+func (h *Hosted) setSaid(sm saidMeta) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	h.said = cached{size: sm.Size, title: sm.Title, last: sm.Last}
+	h.said, h.end = cached{size: sm.Size, title: sm.Title, last: sm.Last}, sm.Size
 	if sm.Last != nil && sm.Last.At > h.shownAt.UnixMilli() {
 		h.shownAt = time.UnixMilli(sm.Last.At)
 	}

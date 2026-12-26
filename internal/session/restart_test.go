@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -124,26 +125,75 @@ func TestContextAndQuotaAfterRestart(t *testing.T) {
 	})
 }
 
+// ended is a new session that was told text, answered it, and whose agent was then stopped.
+func (r *rig) ended(text string) string {
+	r.t.Helper()
+	id, err := r.m.Create(context.Background(), api.NewSession{Cwd: r.cwd, Text: text}, "网页")
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	r.waitState(id, "the reply", func(s *api.SessionState) bool {
+		return s.Status == api.StatusIdle && s.Last != nil && s.Last.Text == "ok: "+text
+	})
+	if err := r.m.Stop(context.Background(), id); err != nil {
+		r.t.Fatal(err)
+	}
+	r.waitState(id, "the stop", func(s *api.SessionState) bool { return !s.Live })
+	return id
+}
+
+// The record of a session found ended is read again only if it is not as long as it was: what it
+// said meanwhile (its agent run outside Iridium) is seen, one unchanged is read as it is opened.
+func TestEndedUnchangedNotRead(t *testing.T) {
+	t.Parallel()
+	r := newRig(t, nil)
+	same, grew := r.ended("same"), r.ended("grew")
+	was, err := r.m.State(same)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h, err := r.m.get(grew)
+	if err != nil {
+		t.Fatal(err)
+	}
+	record, err := h.findTranscript()
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.m.Close()
+	b, err := os.ReadFile(record)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := bytes.SplitAfter(bytes.TrimSpace(b), []byte("\n"))
+	more := bytes.ReplaceAll(lines[len(lines)-1], []byte("ok: grew"), []byte("ok: more"))
+	if err := os.WriteFile(record, slices.Concat(bytes.TrimSpace(b), []byte("\n"), more, []byte("\n")), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	r.start(r.options())
+	s := r.waitState(grew, "what was said meanwhile", func(s *api.SessionState) bool { return s.Last != nil && s.Last.Text == "ok: more" })
+	if s.Tail == nil || s.Tail.End != s.End {
+		t.Errorf("grew: end %d, tail %+v", s.End, s.Tail)
+	}
+	waitFor(t, "the other looked at", func() bool { _, known := r.m.InTurn(same); return known })
+	if s, err = r.m.State(same); err != nil || s.End != was.End || s.Tail != nil || s.Title != was.Title || s.Last == nil || *s.Last != *was.Last {
+		t.Errorf("unchanged: %+v, was %+v, %v", s, was, err)
+	}
+	if n := len(r.messages(same)); n != 2 {
+		t.Errorf("unchanged, opened: %d messages", n)
+	}
+	if s, err = r.m.State(same); err != nil || s.Tail == nil || len(s.Tail.Blocks) != 2 {
+		t.Errorf("unchanged, opened: tail %+v, %v", s.Tail, err)
+	}
+}
+
 // The records of the sessions found ended are read once the daemon serves (Options.Serving): one
 // with a call still open, or opened, is read before; one started before is not taken for ended.
 func TestEndedReadOnceServing(t *testing.T) {
 	t.Parallel()
 	r := newRig(t, nil)
-	ended := func(text string) string {
-		id, err := r.m.Create(context.Background(), api.NewSession{Cwd: r.cwd, Text: text}, "网页")
-		if err != nil {
-			t.Fatal(err)
-		}
-		r.waitState(id, "the reply", func(s *api.SessionState) bool {
-			return s.Status == api.StatusIdle && s.Last != nil && s.Last.Text == "ok: "+text
-		})
-		if err := r.m.Stop(context.Background(), id); err != nil {
-			t.Fatal(err)
-		}
-		r.waitState(id, "the stop", func(s *api.SessionState) bool { return !s.Live })
-		return id
-	}
-	called, opened, started, left := ended("called"), ended("opened"), ended("started"), ended("left")
+	called, opened, started, left := r.ended("called"), r.ended("opened"), r.ended("started"), r.ended("left")
 	if _, err := r.store.AddCall(store.Call{Session: called, Channel: "c", Seq: 1, Open: true}); err != nil {
 		t.Fatal(err)
 	}

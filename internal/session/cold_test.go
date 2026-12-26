@@ -38,11 +38,11 @@ func TestColdRecord(t *testing.T) {
 		}
 		return s
 	}
+	page := r.messages(id) // unchanged over the restart: read as it is opened
 	before := snapshot()
 	if before.Tail == nil || len(before.Tail.Blocks) == 0 {
 		t.Fatal("missing original tail")
 	}
-	page := r.messages(id)
 	now := time.Now()
 	h.trimRecord(now)
 	if snapshot().Tail == nil {

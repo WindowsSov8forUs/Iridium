@@ -267,8 +267,13 @@ func serveOnce(cfgPath string, linkOnly bool) (code int, socks []handoff.Socket)
 		return 1, nil
 	}
 	defer st.Close()
-	// The upgrade steps of what an older Iridium left on disk, before anything reads it.
-	server.BeforeLoad(cfg, st, launcher(state), log.Printf)
+	schema, _ := st.Version()
+	before := takeLeft(state, schema)
+	// The upgrade steps of what an older Iridium left on disk, before anything reads it; what one of
+	// them changed is not as the daemon before knew it.
+	if server.BeforeLoad(cfg, st, launcher(state), log.Printf) {
+		before = left{}
+	}
 	parts.End("store")
 	h := hub.New()
 	var srv *server.Server // names terminals in source tags, once it is there
@@ -289,7 +294,7 @@ func serveOnce(cfgPath string, linkOnly bool) (code int, socks []handoff.Socket)
 	defer dshChannel.Close()
 	channels := harness.Set{api.AgentDsh: dshChannel}
 	loginHome, _ := os.UserHomeDir() // the agents' logins (session.LoginMark)
-	m, err := session.New(session.Options{Config: cfg, Store: st, Hub: h, Launcher: launcher(state), UnitPrefix: cfg.UnitPrefix, Tag: tag, Owner: owner, Person: person, For: turnFor, Wired: wired, Serving: front.Ready(), Remote: executors, Channels: channels, LoginHome: loginHome, LoginEnv: true})
+	m, err := session.New(session.Options{Config: cfg, Store: st, Hub: h, Launcher: launcher(state), UnitPrefix: cfg.UnitPrefix, Tag: tag, Owner: owner, Person: person, For: turnFor, Wired: wired, Serving: front.Ready(), Remote: executors, Channels: channels, LoginHome: loginHome, LoginEnv: true, Left: before.Sessions})
 	if err != nil {
 		log.Print(err)
 		return 1, nil
@@ -303,6 +308,12 @@ func serveOnce(cfgPath string, linkOnly bool) (code int, socks []handoff.Socket)
 		log.Print(err)
 		return 1, nil
 	}
+	var restarting atomic.Bool
+	defer func() {
+		if restarting.Load() { // srv and m are closed: what they know stays so
+			leave(state, st, m, srv)
+		}
+	}()
 	defer m.Close()
 	parts.End("sessions")
 	go func() {
@@ -310,7 +321,7 @@ func serveOnce(cfgPath string, linkOnly bool) (code int, socks []handoff.Socket)
 			log.Printf("session: limiting all work together: %v", err)
 		}
 	}()
-	srv = server.New(cfg, m, h, nil)
+	srv = server.NewAfter(cfg, m, h, nil, before.Server)
 	close(wired)
 	parts.End("server")
 	defer srv.Close()
@@ -330,7 +341,6 @@ func serveOnce(cfgPath string, linkOnly bool) (code int, socks []handoff.Socket)
 	srv.CUHost().Ask = desktop.AskRights
 	srv.Prices = pricing.Open(state)
 	srv.FolderRoots = cfg.FolderRoots
-	var restarting atomic.Bool
 	if linkOnly {
 		log.Printf("iridium %s: serving link-only on %s", version.Version, cfg.SocketPath())
 	} else {

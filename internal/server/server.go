@@ -287,6 +287,11 @@ type Server struct {
 // webapp: passkeys, cookies, the page) stands in front of the core's TOKEN gate (package gate);
 // the unix socket is the host.
 func New(cfg config.Config, m *session.Manager, h *hub.Hub, logf func(string, ...any)) *Server {
+	return NewAfter(cfg, m, h, logf, Left{})
+}
+
+// NewAfter is New after a server that left left.
+func NewAfter(cfg config.Config, m *session.Manager, h *hub.Hub, logf func(string, ...any), left Left) *Server {
 	if logf == nil {
 		logf = log.Printf
 	}
@@ -346,7 +351,7 @@ func New(cfg config.Config, m *session.Manager, h *hub.Hub, logf func(string, ..
 		return c.Channel
 	})
 	parts.End("channels")
-	s.loadFar()
+	s.loadFar(left.Far)
 	parts.End("far")
 	s.upgrade(upgrades) // upgrade.go
 	parts.End("upgrades")
@@ -499,8 +504,13 @@ func New(cfg config.Config, m *session.Manager, h *hub.Hub, logf func(string, ..
 	parts.End("web")
 	h.Set("update", s.updateState())
 	h.Set("terminals", int64(0))
-	s.atsChanged()    // who was named and has not read it (ats.go)
-	s.unreadChanged() // how much each login has not read (unread.go)
+	s.atsChanged() // who was named and has not read it (ats.go)
+	// How much each login has not read (unread.go).
+	if left.Unread != nil {
+		s.unreadAsLeft(left.Unread)
+	} else {
+		s.unreadChanged()
+	}
 	parts.End("unread")
 	m.SetNodeOnline(func(id string) bool {
 		return s.isNodeApp(id) && s.nodeOnline(id)
@@ -710,6 +720,9 @@ func (s *Server) ServeOn(ctx context.Context, f *Front) error {
 	go s.files.Janitor(ctx)
 	if f.h[0].Load() == nil {
 		f.Use(s.Handler(false), s.Handler(true))
+	}
+	if s.unread.left {
+		s.unreadSoon()
 	}
 	defer func() {
 		if f.ParkOnExit() {

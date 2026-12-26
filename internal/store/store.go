@@ -836,6 +836,9 @@ var schema = []string{
 	);`,
 	// 122: how each account's quota windows went (AddQuotaReadings), quota.json having the last read alone.
 	quotaReadingsSchema,
+	// 123: the faces' versions, read off the index alone (AvatarVersions): in the table each is behind
+	// its images, and a start read all of those from the disk to reach it.
+	`CREATE INDEX avatars_version ON avatars(key, version);`,
 }
 
 // steps run in Go after the migration of their version, in the same transaction.

@@ -469,6 +469,10 @@ func (h *Hosted) recordUsage(e agent.TurnUsage, from, login, model, input string
 			h.tokens.CacheWrite += int64(t.CacheWrite)
 			h.mu.Unlock()
 		}
+		ran := h.m.o.Store.LastModel(h.id)
+		h.mu.Lock()
+		h.ran = ran
+		h.mu.Unlock()
 		if !e.Part {
 			if err := h.m.o.Store.EndTurnUsage(h.id); err != nil {
 				h.logf("usage: %v", err)

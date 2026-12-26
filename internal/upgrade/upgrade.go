@@ -26,12 +26,13 @@ type Step struct {
 	Run  func() error
 }
 
-// Run runs each of steps not yet done, in order.
-func Run(kv KV, steps []Step, logf func(string, ...any)) {
+// Run runs each of steps not yet done, in order; ran: there was one.
+func Run(kv KV, steps []Step, logf func(string, ...any)) (ran bool) {
 	for _, u := range steps {
 		if kv.Kept(Prefix+u.Name) != "" {
 			continue
 		}
+		ran = true
 		at := time.Now()
 		if err := u.Run(); err != nil {
 			logf("upgrade %s: %v (tried again at the next start)", u.Name, err)
@@ -42,4 +43,5 @@ func Run(kv KV, steps []Step, logf func(string, ...any)) {
 		}
 		logf("upgrade %s done in %s", u.Name, time.Since(at).Round(time.Millisecond))
 	}
+	return ran
 }

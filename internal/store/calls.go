@@ -94,9 +94,10 @@ func (s *Store) DropCall(id int64) error {
 	return err
 }
 
-// OpenCalls are every session's open calls, in the order they were made.
+// OpenCalls are every session's open calls, in the order they were made. +id: ordered by id itself,
+// SQLite reads every call there was, a second of a start from a cold disk, for the few in calls_open.
 func (s *Store) OpenCalls() ([]Call, error) {
-	return s.calls(`SELECT ` + callCols + ` FROM calls WHERE open = 1 ORDER BY id`)
+	return s.calls(`SELECT ` + callCols + ` FROM calls WHERE open = 1 ORDER BY +id`)
 }
 
 // TurnCalls are the calls turn of session took, open or not, in the order they were made.

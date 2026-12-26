@@ -107,9 +107,10 @@ func (s *Server) PrepareLinkRestart() {
 }
 
 // loadFar restores the sessions and the previous daemon's one-shot reconnect and updating windows
-// before the relay can hand off replies from turns still running.
-func (s *Server) loadFar() {
-	s.loadFarOf("")
+// before the relay can hand off replies from turns still running. left: the sessions' last states
+// as that daemon left them (Left).
+func (s *Server) loadFar(left map[string]json.RawMessage) {
+	s.loadFarOf("", left)
 	if raw := s.st.Kept(linkRestartKey); raw != "" {
 		if err := s.st.ForgetKept(linkRestartKey); err != nil {
 			s.logf("server: removing Link reconnect deadlines: %v", err)
@@ -132,7 +133,7 @@ func (s *Server) loadFar() {
 }
 
 // loadFarOf is loadFar of the sessions app's Iridium runs ("": every one's): their IDs.
-func (s *Server) loadFarOf(app string) (ids []string) {
+func (s *Server) loadFarOf(app string, left map[string]json.RawMessage) (ids []string) {
 	rows, err := s.st.KeptUnder(farPrefix)
 	if err != nil {
 		s.logf("server: sessions elsewhere: %v", err)
@@ -146,7 +147,11 @@ func (s *Server) loadFarOf(app string) (ids []string) {
 		}
 		ids = append(ids, id)
 		var st api.SessionState
-		if b := s.st.Kept(farStatePrefix + id); b != "" && json.Unmarshal([]byte(b), &st) == nil && st.ID == id {
+		b := left[id]
+		if b == nil {
+			b = []byte(s.st.Kept(farStatePrefix + id))
+		}
+		if len(b) > 0 && json.Unmarshal(b, &st) == nil && st.ID == id {
 			st.Offline = true
 			s.far.Remote(r.App).Seed(st)
 			s.seedFarShown(st)
@@ -271,16 +276,21 @@ func (s *Server) keepFarState(st api.SessionState) {
 	}
 	s.farSaved.at[st.ID] = time.Now()
 	s.farSaved.mu.Unlock()
-	// A push queued before Leave can arrive after it. Membership is local.
-	st.In = s.ch.Of(st.ID)
-	st.Offline = false
-	b, err := json.Marshal(st)
+	b, err := s.farStateKept(st)
 	if err == nil {
 		err = s.st.Keep(farStatePrefix+st.ID, string(b))
 	}
 	if err != nil {
 		s.logf("server: session %s elsewhere: keeping its state: %v", st.ID, err)
 	}
+}
+
+// farStateKept is st as it is kept.
+func (s *Server) farStateKept(st api.SessionState) ([]byte, error) {
+	// A push queued before Leave can arrive after it. Membership is local.
+	st.In = s.ch.Of(st.ID)
+	st.Offline = false
+	return json.Marshal(st)
 }
 
 // farAttach mounts an existing session running on app's Iridium for caller c here.

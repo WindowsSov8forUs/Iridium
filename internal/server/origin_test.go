@@ -36,6 +36,7 @@ type restartRig struct {
 	st   *store.Store
 	l    *platform.Direct
 	work string
+	left Left // what the next up is given
 }
 
 func newRestartRig(t *testing.T) *restartRig {
@@ -73,7 +74,7 @@ func (r *restartRig) upWith(hook func(*Server)) (*live, func()) {
 	if err := m.Start(); err != nil {
 		t.Fatal(err)
 	}
-	srv = New(r.cfg, m, h, logf)
+	srv = NewAfter(r.cfg, m, h, logf, r.left)
 	srv.relay.RequireTurnMark = false // The restart fixture echoes messages without calling ir, as in start.
 	srv.ch.GiveName = testNames(srv)
 	if hook != nil {

@@ -26,6 +26,8 @@ type unreadState struct {
 	// Guarded by Server.unreadMu: initialized on cold start and incrementally patched per channel.
 	cache   map[string]api.ChannelUnreads
 	persons map[string]bool
+	// left: cache is as the server before left it (unreadAsLeft), to be counted anew.
+	left bool
 
 	// Gathers dirty channel IDs (or all=true for a full refresh) over unreadDelay.
 	mu        sync.Mutex
@@ -115,6 +117,20 @@ func (s *Server) unreadChanged() {
 	s.unreadMu.Lock()
 	defer s.unreadMu.Unlock()
 	s.unreadChangedAllLocked()
+}
+
+// unreadAsLeft tells the pages the unread the server before left, till ServeOn has it counted anew:
+// counting reads the end of every channel read, seconds from a cold disk.
+func (s *Server) unreadAsLeft(all map[string]api.ChannelUnreads) {
+	s.unreadMu.Lock()
+	defer s.unreadMu.Unlock()
+	known := map[string]bool{}
+	for _, p := range s.persons() {
+		known[p.member] = true
+	}
+	maps.DeleteFunc(all, func(member string, _ api.ChannelUnreads) bool { return !known[member] })
+	s.unread.cache, s.unread.persons, s.unread.left = all, known, true
+	s.hub.Set("unread", cloneAllUnreads(all))
 }
 
 func (s *Server) unreadChangedAllLocked() {

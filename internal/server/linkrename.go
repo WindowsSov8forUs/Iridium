@@ -92,7 +92,7 @@ func (s *Server) forgetApp(old, next string) {
 		s.far.Forget(old)
 		s.far.Forget(next)
 		s.farPending.take(old)
-		for _, id := range s.loadFarOf(next) {
+		for _, id := range s.loadFarOf(next, nil) {
 			if st, err := s.ss.State(id); err == nil {
 				s.hub.Set("session:"+id, st)
 			}
