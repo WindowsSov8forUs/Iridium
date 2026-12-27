@@ -32,6 +32,7 @@ import { Choose, type ChooseOption } from "../../choose";
 import { phonesEntryQ, cuHostsQ, useApps, useCUAccess, useHostAccess, useMachines } from "../../data";
 import { t, useLang } from "../../i18n";
 import { phoneStateText } from "../../phones";
+import { cutAt, ownNode } from "../../places";
 import { KEY } from "../../rows";
 import { MachineFace, type Machine } from "../../machines";
 import { farNode, NODE_TYPE } from "../../node";
@@ -682,8 +683,8 @@ function useCUStream(
 
 function hostShort(host?: string): string {
   if (!host) return "";
-  const at = host.indexOf("@");
-  return at >= 0 ? host.slice(at + 1) : host;
+  const at = cutAt(host);
+  return at ? at.computer || at.node || ownNode() : host;
 }
 
 function statusDotClass(status: StreamStatus, hasTarget: boolean): string {
@@ -1045,8 +1046,7 @@ export function CUScreenOverlay({
       ? hosts
       : [{ host: live.host, name: hostShort(live.host), os: live.os, supported: !hostsFetched }, ...hosts];
     if (wantHost && wantKind === "phone" && !out.some((h) => h.host === wantHost) && (!hostsFetched || hostsFetching)) {
-      const at = wantHost.indexOf("@");
-      return [{ host: wantHost, name: at >= 0 ? wantHost.slice(0, at) : wantHost, os: "android", kind: "phone", supported: true }, ...out];
+      return [{ host: wantHost, name: hostShort(wantHost), os: "android", kind: "phone", supported: true }, ...out];
     }
     return out;
   }, [canSeeLive, hosts, live?.host, live?.os, hostsFetched, hostsFetching, wantHost, wantKind]);
