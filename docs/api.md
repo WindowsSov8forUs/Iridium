@@ -364,7 +364,7 @@ agent 在频道里（`docs/channels.md`）。`{id}` 是频道的 ID；给会话�
 | `GET /v1/internal/phones` | → `Phones` | 返回调用者可用或可管理的手机与实时 `adb` 状态；无可见手机时不执行任何 `adb` 命令。`adb` 字段仅对管理者返回。 |
 | `GET /v1/internal/phones/attached` | `?machine=<host\|电脑>&adb=<路径?>` → `AttachedPhones` | 仅对应电脑手机管理者本人：列出该电脑当前 `adb` 看到的设备与已添加标记；无权直接 403，不执行命令。 |
 | `POST /v1/internal/phones` | `NewPhone {machine, serial, name, adb?}` → `Phone` | 仅对应电脑手机管理者本人：添加手机（允许 `unauthorized` 先入库）；名称与电脑、手机共享命名空间，重名 409 `name_taken`，同机同序列号 409 `phone_taken`。 |
-| `PATCH /v1/internal/phones/{id}` | `PhonePatch {name?, serial?, adb?}` → `Phone` | 仅管理者本人：改名（不跑 `adb`，省略 `state`）、换序列号（保留名单）或改 `adb` 位置（空串按 `PATH` 与常见安装位置查找）；`state` 含 `ready`、`computer_offline`、`no_shell`、`disconnected`、`unauthorized`、`no_adb`、`too_old`。 |
+| `PATCH /v1/internal/phones/{id}` | `PhonePatch {name?, serial?, adb?}` → `Phone` | 仅管理者本人：改名（不跑 `adb`，省略 `state`；旧名字记为别名，最多 8 个，仍可解析，列表与接口返回只写新名字，被同节点另一台手机或电脑占用后失效）、换序列号（保留名单）或改 `adb` 位置（空串按 `PATH` 与常见安装位置查找）；`state` 含 `ready`、`computer_offline`、`no_shell`、`disconnected`、`unauthorized`、`no_adb`、`too_old`。 |
 | `DELETE /v1/internal/phones/{id}` | → `{ok}` | 仅管理者本人：移除手机及 `phone:<ID>` 名单。 |
 | `POST /v1/internal/phones/run` | `{phone, script, image?, session?, noZones?, force?}` → `CUResult` | 查看与操作安卓手机：先判权后校验整段脚本，每行执行前重查权限；含防点错、真人抢占停脚本与三态故障提示；经 Link 转发，旧节点返回 409 `peer_old`。 |
 | `POST /v1/internal/phones/input` | `PhoneInput {phone, kind, x?, y?, x2?, y2?, durationMs?}` → `CUInputResult` | 仅限本人从实时画面直接点击、长按、滑动或按返回/桌面/最近任务；立即中断正在运行的 agent 脚本与慢截图，不等 `1.2s` 稳定；旧节点返回 409 `peer_old`。 |

@@ -56,6 +56,10 @@ type Config struct {
 	// OnRevoke runs after an app or login of this node is removed and its tracked connections closed.
 	OnRevoke func(endpointID string)
 
+	// OnComputerName runs synchronously outside g.mu after a TypeComputer app is created, renamed,
+	// or typed as TypeComputer under name.
+	OnComputerName func(name string)
+
 	// SessionToken resolves a session's own bearer token (one with its prefix, never a channel's):
 	// the channel whose machine the session runs at (or HostID for a local session), and the
 	// session. nil: none is taken.

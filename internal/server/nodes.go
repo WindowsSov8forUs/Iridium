@@ -114,7 +114,11 @@ func (s *Server) computerInfo(ref string) (gate.EndpointInfo, bool) {
 		}
 		ref = comp
 	}
-	return s.gate().FindAppWhere(ref, s.isComputer)
+	info, ok := s.gate().FindAppWhere(ref, s.isComputer)
+	if ok && info.ID != ref && gate.NameKey(info.Name) != gate.NameKey(ref) && s.st != nil && s.st.PhoneNameTaken(ref, "") {
+		return gate.EndpointInfo{}, false
+	}
+	return info, ok
 }
 
 // findComputer is computerInfo's computer's ID, or an executor connected by an ID the gate has no
@@ -163,7 +167,7 @@ func (s *Server) appRef(ref string) (gate.EndpointInfo, bool) {
 // another Iridium says how it is written.
 func (s *Server) appMiss(ref string) error {
 	var whole []string
-	if info, ok := s.gate().FindAppWhere(ref, s.isComputer); ok {
+	if info, ok := s.computerInfo(ref); ok {
 		whole = append(whole, place.At(info.Name, s.ownName()))
 	}
 	if info, ok := s.gate().FindAppWhere(ref, isNode); ok {
@@ -236,6 +240,9 @@ func (s *Server) placeRef(c caller, ref string) (placeAt, error) {
 		default:
 			if cid, found := s.findComputer(node); found {
 				return placeAt{Kind: placeComputer}, place.Whole(ref, place.At(s.placeName(cid), s.ownName()))
+			}
+			if ph, found := s.findPhoneByName(node); found {
+				return placeAt{Kind: placePhone}, place.Whole(ref, place.At(ph.Name, s.ownName()))
 			}
 			if own != "" {
 				// Node unknown directly here: forward to the calling hub B for 3-node routing (A -> B -> C).

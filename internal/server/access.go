@@ -259,21 +259,26 @@ func (s *Server) gateLog() *slog.Logger {
 // openGate opens the core's gate over the store, and the web layer's TOKEN with it.
 func (s *Server) openGate() error {
 	g, err := gate.New(gate.Config{
-		Store:          s.st.Gate(),
-		Self:           s.self,
-		SessionToken:   s.sessionToken,
-		LocalExecToken: s.matchLocalExec,
-		OnRevoke:       s.revoked,
-		OnTerminals:    s.terminalsChanged,
-		OnUsers:        func(id string) { s.enforce(accessChange{machine: id}) },
-		OnProfile:      s.appChanged,
-		Open:           openPath,
-		LoginNameTaken: func(name string) bool { w := s.web(); return w != nil && w.NameTaken(name) },
+		Store:             s.st.Gate(),
+		Self:              s.self,
+		SessionToken:      s.sessionToken,
+		LocalExecToken:    s.matchLocalExec,
+		OnRevoke:          s.revoked,
+		OnTerminals:       s.terminalsChanged,
+		OnUsers:           func(id string) { s.enforce(accessChange{machine: id}) },
+		OnProfile:         s.appChanged,
+		Open:              openPath,
+		LoginNameTaken:    func(name string) bool { w := s.web(); return w != nil && w.NameTaken(name) },
 		ComputerNameTaken: func(name string) bool { return s.st != nil && s.st.PhoneNameTaken(name, "") },
-		NodeName:       s.ownName,
-		Host:           hostStore{s},
-		Manager:        func(id gate.Identity) bool { return s.manager(caller{Identity: id}) },
-		Logger:         s.gateLog(),
+		OnComputerName: func(name string) {
+			if s.st != nil {
+				_ = s.st.DropPhoneAlias(name)
+			}
+		},
+		NodeName: s.ownName,
+		Host:     hostStore{s},
+		Manager:  func(id gate.Identity) bool { return s.manager(caller{Identity: id}) },
+		Logger:   s.gateLog(),
 	})
 	if err != nil {
 		return err

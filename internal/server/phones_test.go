@@ -1,19 +1,31 @@
 package server
 
 import (
+	"bytes"
 	"context"
+	"database/sql"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"image"
+	"image/jpeg"
+	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 
 	"github.com/kumoSleeping/iridium/internal/api"
 	"github.com/kumoSleeping/iridium/internal/gate"
+	"github.com/kumoSleeping/iridium/internal/ipo"
+	"github.com/kumoSleeping/iridium/internal/place"
+	"github.com/kumoSleeping/iridium/internal/satori"
 	"github.com/kumoSleeping/iridium/internal/store"
 )
 
@@ -306,5 +318,248 @@ func TestADBCommonFallback(t *testing.T) {
 	}
 	if psExp := remoteADBLine("windows", `C:\my dir\it's\adb.exe`, "devices"); !strings.Contains(psExp, `'C:\my dir\it''s\adb.exe'`) || strings.Contains(psExp, "LOCALAPPDATA") {
 		t.Fatalf("unexpected explicit ps line: %s", psExp)
+	}
+}
+
+type aliasPhoneRunner struct {
+	mu         sync.Mutex
+	lastSerial string
+	jpegB64    string
+}
+
+func (r *aliasPhoneRunner) Run(_ context.Context, _ string, args ...string) (string, error) {
+	r.mu.Lock()
+	if len(args) >= 2 && args[0] == "-s" {
+		r.lastSerial = args[1]
+	}
+	r.mu.Unlock()
+	joined := strings.Join(args, " ")
+	if strings.Contains(joined, "getprop ro.product.cpu.abi") {
+		return "arm64-v8a\n", nil
+	}
+	if len(args) >= 4 && strings.HasPrefix(args[3], "echo ") && strings.HasSuffix(args[3], " | base64 -d | sh") {
+		b64 := strings.TrimSuffix(strings.TrimPrefix(args[3], "echo "), " | base64 -d | sh")
+		if decoded, err := base64.StdEncoding.DecodeString(b64); err == nil && strings.Contains(string(decoded), "IPO_INPUT_OK") {
+			return "IPO_INPUT_OK\n", nil
+		}
+	}
+	return "IPO_CUR_SIZE:720x1600\nIPO_FRONT_PKG:com.test\nIPO_FOCUS_WIN:w1\nIPO_HELPER_OK\n" +
+		`{"origW":720,"origH":1600,"outW":2,"outH":2,"captures":1,"settled":true,"marks":[]}` + "\n" + r.jpegB64 + "\n", nil
+}
+
+func (r *aliasPhoneRunner) RunStream(ctx context.Context, _ io.Writer, _ string, _ ...string) error {
+	<-ctx.Done()
+	return ctx.Err()
+}
+
+func (r *aliasPhoneRunner) PushHelper(context.Context, string, string, []byte, string) error {
+	return nil
+}
+
+func (r *aliasPhoneRunner) serial() string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.lastSerial
+}
+
+func tinyJPEGB64(t *testing.T) string {
+	t.Helper()
+	var buf bytes.Buffer
+	if err := jpeg.Encode(&buf, image.NewRGBA(image.Rect(0, 0, 2, 2)), nil); err != nil {
+		t.Fatal(err)
+	}
+	return base64.StdEncoding.EncodeToString(buf.Bytes())
+}
+
+func TestPhoneAliases(t *testing.T) {
+	w := newAccessWorld(t)
+	adb := &fakeADB{}
+	w.l.s.adbExecFor = func(string) adbExec { return adb }
+	helperGZ, jpegB64 := gzipBytes(t, []byte("fake-helper")), tinyJPEGB64(t)
+	w.l.s.ipo.SetHelperForTest("arm64", helperGZ)
+	runner := &aliasPhoneRunner{jpegB64: jpegB64}
+	w.l.s.phoneRunnerFor = func(string) ipo.Runner { return runner }
+	if _, err := w.l.s.gate().SetOwner(w.pc.App.ID, w.kumo); err != nil {
+		t.Fatal(err)
+	}
+	own := w.l.s.ownName()
+	phoneRun := func(caller byte, target string) (int, string) {
+		return w.do(caller, "POST", "/v1/internal/phones/run", []byte(`{"phone":"`+target+`","script":"shot"}`), "application/json")
+	}
+	mustRunOK := func(label, target, wantSerial string) {
+		t.Helper()
+		code, raw := phoneRun('M', target)
+		var res api.CUResult
+		if code != http.StatusOK || json.Unmarshal([]byte(raw), &res) != nil || !res.OK || runner.serial() != wantSerial {
+			t.Fatalf("%s: want 200 ok=true serial=%s, got code=%d ok=%v err=%q serial=%q raw=%s", label, wantSerial, code, res.OK, res.Error, runner.serial(), raw)
+		}
+	}
+	phoneInput := func(caller byte, target string) (int, string) {
+		return w.do(caller, "POST", "/v1/internal/phones/input", []byte(`{"phone":"`+target+`","kind":"home"}`), "application/json")
+	}
+	patchName := func(id, name string) api.Phone {
+		t.Helper()
+		code, raw := w.do('M', "PATCH", "/v1/internal/phones/"+id, []byte(`{"name":"`+name+`"}`), "application/json")
+		if code != http.StatusOK {
+			t.Fatalf("patch name %s -> %s: %d %s", id, name, code, raw)
+		}
+		var out api.Phone
+		if err := json.Unmarshal([]byte(raw), &out); err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+
+	// 1. Rename SamplePhone -> A56: list & cu/hosts show only A56; old name resolves run, input, stream, and 403.
+	code, raw := w.do('M', "POST", "/v1/internal/phones", []byte(`{"machine":"`+w.pc.App.ID+`","serial":"emu-alias-1","name":"SamplePhone"}`), "application/json")
+	if code != http.StatusOK {
+		t.Fatalf("create SamplePhone: %d %s", code, raw)
+	}
+	var p1 api.Phone
+	if err := json.Unmarshal([]byte(raw), &p1); err != nil {
+		t.Fatal(err)
+	}
+	renamed := patchName(p1.ID, "A56")
+	if renamed.Name != "A56" {
+		t.Fatalf("want A56, got %+v", renamed)
+	}
+	if _, raw := w.do('M', "GET", "/v1/internal/phones", nil, ""); !strings.Contains(raw, `"A56"`) || strings.Contains(raw, `"SamplePhone"`) {
+		t.Fatalf("GET phones should show only A56: %s", raw)
+	}
+	if _, raw := w.do('M', "GET", "/v1/internal/cu/hosts", nil, ""); !strings.Contains(raw, `"A56"`) || strings.Contains(raw, `"SamplePhone"`) {
+		t.Fatalf("GET cu/hosts should show only A56: %s", raw)
+	}
+	mustRunOK("run via alias SamplePhone", place.At("SamplePhone", own), "emu-alias-1")
+	if code, raw := phoneInput('M', place.At("SamplePhone", own)); code != http.StatusOK {
+		t.Fatalf("input via alias SamplePhone: %d %s", code, raw)
+	}
+	if code, raw := w.do('G', "POST", "/v1/internal/phones/run", []byte(`{"phone":"`+place.At("SamplePhone", own)+`","script":"shot"}`), "application/json"); code != http.StatusForbidden {
+		t.Fatalf("unauthorized guest via alias: want 403, got %d %s", code, raw)
+	}
+	streamCtx, streamCancel := context.WithCancel(t.Context())
+	streamReq, _ := http.NewRequestWithContext(streamCtx, "GET", w.l.base+"/v1/internal/phones/stream?phone="+url.QueryEscape(place.At("SamplePhone", own)), nil)
+	streamReq.Header.Set("Authorization", "Bearer "+w.webTok)
+	streamReq.Header.Set(HeaderLogin, w.kumo)
+	streamReq.Header.Set(satori.HeaderPlatform, w.l.s.self)
+	streamResp, err := w.l.web.Do(streamReq)
+	if err != nil {
+		t.Fatalf("stream via alias: %v", err)
+	}
+	streamCancel()
+	_ = streamResp.Body.Close()
+	if streamResp.StatusCode != http.StatusOK {
+		t.Fatalf("stream via alias: want 200, got %d", streamResp.StatusCode)
+	}
+	// Case-only rename keeps old alias usable.
+	patchName(p1.ID, "a56")
+	mustRunOK("old alias SamplePhone after case-only rename", place.At("SamplePhone", own), "emu-alias-1")
+	mustRunOK("current name a56 after case-only rename", place.At("a56", own), "emu-alias-1")
+	// Cross-node call via old name resolves to the renamed phone.
+	r := newFarRig(t)
+	r.b.s.adbExecFor = func(string) adbExec { return &fakeADB{} }
+	r.b.s.ipo.SetHelperForTest("arm64", helperGZ)
+	farRunner := &aliasPhoneRunner{jpegB64: jpegB64}
+	r.b.s.phoneRunnerFor = func(string) ipo.Runner { return farRunner }
+	rCode := r.b.asLogin(r.b.s.webToken, r.kumo, "POST", "/v1/internal/phones", map[string]any{"machine": r.g.id, "serial": "emu-far-1", "name": "OldFar"}, nil)
+	if rCode != http.StatusOK {
+		t.Fatalf("create far phone: %d", rCode)
+	}
+	var farPh api.Phone
+	if ps, err := r.b.s.st.Phones(); err != nil || len(ps) != 1 {
+		t.Fatalf("far phones: %+v %v", ps, err)
+	} else {
+		farPh.ID = ps[0].ID
+	}
+	r.b.asLogin(r.b.s.webToken, r.kumo, "PATCH", "/v1/internal/phones/"+farPh.ID, map[string]any{"name": "NewFar"}, nil)
+	r.call(r.kumo)
+	var farRes api.CUResult
+	if c, body := r.ir("POST", "/v1/internal/phones/run", api.PhoneRun{Phone: "OldFar@Bravo", Script: "shot"}); c != http.StatusOK || json.Unmarshal([]byte(body), &farRes) != nil || !farRes.OK || farRunner.serial() != "emu-far-1" {
+		t.Fatalf("cross-node run via old name OldFar@Bravo: code=%d ok=%v err=%q serial=%q body=%s", c, farRes.OK, farRes.Error, farRunner.serial(), body)
+	}
+
+	// 2. Rename back to SamplePhone (keeps a56, no duplicate slot), then verify the 8-alias cap.
+	patchName(p1.ID, "SamplePhone")
+	mustRunOK("renamed back to SamplePhone", place.At("SamplePhone", own), "emu-alias-1")
+	mustRunOK("alias a56 after rename back", place.At("a56", own), "emu-alias-1")
+	for i := 0; i <= 6; i++ {
+		patchName(p1.ID, fmt.Sprintf("N%d", i))
+	}
+	mustRunOK("a56 still within 8 aliases at N6", place.At("a56", own), "emu-alias-1")
+	patchName(p1.ID, "N7")
+	if code, raw := phoneRun('M', place.At("a56", own)); code == http.StatusOK {
+		t.Fatalf("evicted alias a56 at N7 should fail, got %d %s", code, raw)
+	}
+	patchName(p1.ID, "N8")
+	patchName(p1.ID, "N9")
+	if code, raw := phoneRun('M', place.At("N0", own)); code == http.StatusOK {
+		t.Fatalf("evicted alias N0 should fail, got %d %s", code, raw)
+	}
+	for i := 1; i <= 9; i++ {
+		mustRunOK(fmt.Sprintf("recent name/alias N%d", i), place.At(fmt.Sprintf("N%d", i), own), "emu-alias-1")
+	}
+
+	// 3a. Alias taken by another phone is permanently dropped (even after deleting the second phone).
+	code, raw = w.do('M', "POST", "/v1/internal/phones", []byte(`{"machine":"`+w.pc.App.ID+`","serial":"emu-alias-2","name":"N1"}`), "application/json")
+	if code != http.StatusOK {
+		t.Fatalf("create phone 2 taking N1: %d %s", code, raw)
+	}
+	var p2 api.Phone
+	_ = json.Unmarshal([]byte(raw), &p2)
+	if code, raw := w.do('M', "DELETE", "/v1/internal/phones/"+p2.ID, nil, ""); code != http.StatusOK {
+		t.Fatalf("delete phone 2: %d %s", code, raw)
+	}
+	if code, raw := phoneRun('M', place.At("N1", own)); code == http.StatusOK {
+		t.Fatalf("alias N1 should stay dead after deleting phone 2, got %d %s", code, raw)
+	}
+
+	// 3b. Alias taken by a computer is permanently dropped (even after revoking the computer).
+	pc2Info, _, err := w.l.s.gate().CreateApp("N2", gate.TypeComputer)
+	if err != nil {
+		t.Fatalf("create computer taking N2: %v", err)
+	}
+	if code, raw := phoneRun('M', place.At("N2", own)); code != http.StatusUnprocessableEntity || !strings.Contains(raw, "是电脑") {
+		t.Fatalf("N2 taken by computer: want 422 computer error, got %d %s", code, raw)
+	}
+	if err := w.l.s.gate().Revoke(pc2Info.ID); err != nil {
+		t.Fatal(err)
+	}
+	if code, raw := phoneRun('M', place.At("N2", own)); code == http.StatusOK {
+		t.Fatalf("alias N2 should stay dead after revoking computer, got %d %s", code, raw)
+	}
+
+	// 4. Current phone name always beats computer's old alias (including legacy DB coexistence).
+	oldPC, _, err := w.l.s.gate().CreateApp("OldPC", gate.TypeComputer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	newName := "NewPC"
+	if _, err := w.l.s.gate().UpdateProfile(oldPC.ID, gate.Profile{Name: &newName}); err != nil {
+		t.Fatal(err)
+	}
+	patchName(p1.ID, "OldPC")
+	mustRunOK("phone taking computer old alias OldPC", place.At("OldPC", own), "emu-alias-1")
+	// Simulate legacy coexistence where NewPC's aliases still contain OldPC in store.
+	if err := w.l.s.st.Tx(func(tx *sql.Tx) error {
+		_, err := tx.Exec(`UPDATE apps SET aliases = '["OldPC"]' WHERE id = ?`, oldPC.ID)
+		return err
+	}); err != nil {
+		t.Fatalf("inject legacy alias: %v", err)
+	}
+	if err := w.l.s.gate().Reload(); err != nil {
+		t.Fatalf("reload gate: %v", err)
+	}
+	if _, ok := w.l.s.computerInfo("OldPC"); ok {
+		t.Fatalf("computerInfo(OldPC) must yield to current phone name OldPC")
+	}
+	mustRunOK("legacy coexistence OldPC", place.At("OldPC", own), "emu-alias-1")
+
+	// 5. Deleting phone invalidates its current name and all remaining aliases.
+	if code, raw := w.do('M', "DELETE", "/v1/internal/phones/"+p1.ID, nil, ""); code != http.StatusOK {
+		t.Fatalf("delete p1: %d %s", code, raw)
+	}
+	for _, gone := range []string{"OldPC", "N9", "N8"} {
+		if code, raw := phoneRun('M', place.At(gone, own)); code == http.StatusOK {
+			t.Fatalf("deleted phone name/alias %s should fail, got %d %s", gone, code, raw)
+		}
 	}
 }

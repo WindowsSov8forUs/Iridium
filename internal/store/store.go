@@ -839,6 +839,9 @@ var schema = []string{
 	// 123: the faces' versions, read off the index alone (AvatarVersions): in the table each is behind
 	// its images, and a start read all of those from the disk to reach it.
 	`CREATE INDEX avatars_version ON avatars(key, version);`,
+	// 124: a phone's old names (docs/node.md "名字"): a JSON list, '' none.
+	// Each still finds it, till another phone or computer takes that name.
+	`ALTER TABLE phones ADD COLUMN aliases TEXT NOT NULL DEFAULT '';`,
 }
 
 // steps run in Go after the migration of their version, in the same transaction.

@@ -211,6 +211,12 @@ func (g *Gate) CreateAppID(id, name, typ string) (EndpointInfo, string, error) {
 
 // SetType sets app id's type (shown, and which names it is unique among: nameClass).
 func (g *Gate) SetType(id, typ string) (EndpointInfo, error) {
+	var computerName string
+	defer func() {
+		if computerName != "" && g.cfg.OnComputerName != nil {
+			g.cfg.OnComputerName(computerName)
+		}
+	}()
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	e, ok := g.st.endpoints[id]
@@ -228,6 +234,9 @@ func (g *Gate) SetType(id, typ string) (EndpointInfo, error) {
 	e.Type = typ
 	if err := g.commitLocked(Change{Endpoints: []Endpoint{e}}); err != nil {
 		return EndpointInfo{}, err
+	}
+	if typ == TypeComputer {
+		computerName = e.Name
 	}
 	return infoOf(e), nil
 }
@@ -311,8 +320,21 @@ func (g *Gate) createToken(id, name, typ string) (EndpointInfo, string, error) {
 	if err != nil {
 		return EndpointInfo{}, "", err
 	}
+	if nameClass(typ) == TypeComputer && g.cfg.OnComputerName != nil {
+		g.cfg.OnComputerName(n)
+	}
 	g.log.Info("gate: app TOKEN issued", "endpoint", e.ID, "name", e.Name)
 	return infoOf(e), token, nil
+}
+
+// DropComputerAlias removes name from every computer's old names when a phone takes it.
+func (g *Gate) DropComputerAlias(name string) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	others := g.unaliasLocked(name, Endpoint{Kind: KindChannel, Type: TypeComputer})
+	if len(others) > 0 {
+		_ = g.commitLocked(Change{Endpoints: others})
+	}
 }
 
 // unaliasLocked is the apps of of's type but of that had name as an old one, without it: of has taken it
@@ -332,13 +354,16 @@ func (g *Gate) unaliasLocked(name string, of Endpoint) []Endpoint {
 	return out
 }
 
-// renamedLocked is e's aliases once it is renamed to n: its name till now one more (the oldest
-// dropped past maxAliases), n none of them.
-func renamedLocked(e Endpoint, n string) []string {
-	k := nameKey(n)
-	out := slices.DeleteFunc(slices.Clone(e.Aliases), func(a string) bool { return nameKey(a) == k || nameKey(a) == nameKey(e.Name) })
-	if e.Name != "" && nameKey(e.Name) != k {
-		out = append(out, e.Name)
+// RenamedAliases is the alias list after renaming cur (with aliases) to next: cur is kept
+// unless only case/width changed, next is dropped, and the oldest entries past maxAliases go.
+func RenamedAliases(cur string, aliases []string, next string) []string {
+	k, ck := nameKey(next), nameKey(cur)
+	out := slices.DeleteFunc(slices.Clone(aliases), func(a string) bool {
+		ak := nameKey(a)
+		return ak == k || ak == ck
+	})
+	if cur != "" && ck != k {
+		out = append(out, cur)
 	}
 	if len(out) > maxAliases {
 		out = out[len(out)-maxAliases:]
@@ -501,6 +526,12 @@ func (g *Gate) UpdateProfile(ref string, p Profile) (EndpointInfo, error) {
 		}
 	}
 	held := p.Name != nil && g.nameHeld(*p.Name)
+	var computerName string
+	defer func() {
+		if computerName != "" && g.cfg.OnComputerName != nil {
+			g.cfg.OnComputerName(computerName)
+		}
+	}()
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	if IsHostRef(ref) || g.isHostNameLocked(ref) {
@@ -520,7 +551,7 @@ func (g *Gate) UpdateProfile(ref string, p Profile) (EndpointInfo, error) {
 			return EndpointInfo{}, ErrNameTaken
 		}
 		if e.Kind == KindChannel {
-			e.Aliases = renamedLocked(e, n)
+			e.Aliases = RenamedAliases(e.Name, e.Aliases, n)
 			others = g.unaliasLocked(n, e)
 		}
 		e.Name = n
@@ -533,6 +564,9 @@ func (g *Gate) UpdateProfile(ref string, p Profile) (EndpointInfo, error) {
 	}
 	if err := g.commitLocked(Change{Endpoints: append(others, e)}); err != nil {
 		return EndpointInfo{}, err
+	}
+	if p.Name != nil && e.Kind == KindChannel && nameClass(e.Type) == TypeComputer {
+		computerName = e.Name
 	}
 	g.log.Info("gate: profile updated", "endpoint", e.ID, "name", e.Name, "avatar", e.AvatarVersion != "")
 	if g.cfg.OnProfile != nil {

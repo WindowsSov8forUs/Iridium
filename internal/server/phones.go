@@ -745,6 +745,7 @@ func (s *Server) createPhone(w http.ResponseWriter, r *http.Request) {
 		s.phoneError(w, r, err)
 		return
 	}
+	s.gate().DropComputerAlias(created.Name)
 	s.terminalsChanged()
 	reply(w, http.StatusOK, s.phoneAPI(created, state, reason, created.Model, s.may(c, store.PhoneMachine(created.ID), access.NeedBash) == nil, true))
 }
@@ -825,6 +826,9 @@ func (s *Server) patchPhone(w http.ResponseWriter, r *http.Request) {
 			go s.cleanupPhoneHelper(p)
 		}
 	}
+	if req.Name != nil {
+		s.gate().DropComputerAlias(updated.Name)
+	}
 	s.updatePhoneStream(updated)
 	if !serialChanged && !adbChanged {
 		outModel = updated.Model
@@ -868,12 +872,25 @@ func (s *Server) findPhoneByName(name string) (store.Phone, bool) {
 		return store.Phone{}, false
 	}
 	want := gate.NameKey(name)
-	for _, p := range all {
+	var byAlias *store.Phone
+	for i := range all {
+		p := &all[i]
 		if gate.NameKey(p.Name) == want {
-			return p, true
+			return *p, true
+		}
+		if byAlias == nil {
+			for _, a := range p.Aliases {
+				if gate.NameKey(a) == want {
+					byAlias = p
+					break
+				}
+			}
 		}
 	}
-	return store.Phone{}, false
+	if byAlias == nil {
+		return store.Phone{}, false
+	}
+	return *byAlias, true
 }
 
 func (s *Server) phoneNoTermErr(ref, phoneID string) error {
