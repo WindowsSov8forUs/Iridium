@@ -960,6 +960,7 @@ func (p linkPeer) Open(ctx context.Context, o sessions.Open) (string, error) {
 		if err := s.st.ForgetKept(droveKey(resume, app)); err != nil {
 			return "", err
 		}
+		_ = s.st.ForgetKept(archReleasedKey(resume, app))
 		s.m.Refresh([]string{resume})
 		s.logf("server: existing session %s attached for app %s", resume, app)
 		return resume, nil
@@ -1014,6 +1015,7 @@ func (p linkPeer) Open(ctx context.Context, o sessions.Open) (string, error) {
 		}
 		s.logf("server: session %s here runs for app %s", here, app)
 	}
+	_ = s.st.ForgetKept(archReleasedKey(here, app))
 	return here, nil
 }
 
@@ -1032,6 +1034,10 @@ func (p linkPeer) Close(ctx context.Context, id string) error {
 		return err
 	}
 	emptyBefore := p.s.clearPeerJoining(id, whose)
+	released := p.s.st.Kept(archReleasedKey(id, whose)) != ""
+	if released {
+		_ = p.s.st.ForgetKept(archReleasedKey(id, whose))
+	}
 	if p.s.own != nil {
 		var err error
 		if emptyBefore {
@@ -1053,7 +1059,7 @@ func (p linkPeer) Close(ctx context.Context, id string) error {
 	if err := p.s.st.Keep(droveKey(id, whose), "1"); err != nil {
 		return err
 	}
-	if rem, _ := p.s.holdersOf(id); len(rem) == 0 && (p.s.ch == nil || len(p.s.ch.Of(id)) == 0) {
+	if rem, _ := p.s.holdersOf(id); !released && len(rem) == 0 && (p.s.ch == nil || len(p.s.ch.Of(id)) == 0) {
 		// /clear leaves a busy old session to finish its turn (session/clear.go);
 		// MoveAgent already moved its ownership row to next, so Close must not cut it off (#3819).
 		clearedBusy := false

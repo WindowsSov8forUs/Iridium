@@ -621,14 +621,32 @@ func (p linkPeer) SyncOwnership(ctx context.Context, raw json.RawMessage) (json.
 	if p.s.own == nil {
 		return nil, session.ErrNotFound
 	}
+	whose := p.whose()
 	var req ownership.SyncOwnershipReq
-	if json.Unmarshal(raw, &req) == nil {
-		whose := p.whose()
+	hasReq := json.Unmarshal(raw, &req) == nil
+	if hasReq {
 		for _, it := range req.Sessions {
 			p.s.clearPeerJoining(it.Session, whose)
 		}
 	}
-	return p.s.own.HandleSyncOwnership(ctx, p.whose(), raw)
+	reply, err := p.s.own.HandleSyncOwnership(ctx, whose, raw)
+	if err == nil && hasReq && len(req.Sessions) > 0 && p.s.st != nil {
+		var resp ownership.SyncOwnershipResp
+		if json.Unmarshal(reply, &resp) == nil {
+			activeOK := make(map[string]bool, len(resp.Results))
+			for _, res := range resp.Results {
+				if res.Rejected == "" && !res.Retryable && !res.View.Archived {
+					activeOK[res.Session] = true
+				}
+			}
+			for _, it := range req.Sessions {
+				if len(it.Channels) > 0 && activeOK[it.Session] {
+					_ = p.s.st.ForgetKept(archReleasedKey(it.Session, whose))
+				}
+			}
+		}
+	}
+	return reply, err
 }
 
 // SyncSession implements sessions.OwnershipPeer (opaque passthrough).
@@ -636,11 +654,20 @@ func (p linkPeer) SyncSession(ctx context.Context, raw json.RawMessage) (json.Ra
 	if p.s.own == nil {
 		return nil, session.ErrNotFound
 	}
+	whose := p.whose()
 	var req ownership.SyncSessionReq
-	if json.Unmarshal(raw, &req) == nil {
-		p.s.clearPeerJoining(req.Session, p.whose())
+	hasReq := json.Unmarshal(raw, &req) == nil
+	if hasReq {
+		p.s.clearPeerJoining(req.Session, whose)
 	}
-	return p.s.own.HandleSyncSession(ctx, p.whose(), raw)
+	reply, err := p.s.own.HandleSyncSession(ctx, whose, raw)
+	if err == nil && hasReq && len(req.Channels) > 0 && p.s.st != nil {
+		var resp ownership.SyncSessionResp
+		if json.Unmarshal(reply, &resp) == nil && resp.Rejected == "" && !resp.Retryable && !resp.View.Archived {
+			_ = p.s.st.ForgetKept(archReleasedKey(req.Session, whose))
+		}
+	}
+	return reply, err
 }
 
 // ArchiveFromHome implements sessions.OwnershipPeer (opaque passthrough).
@@ -941,33 +968,22 @@ func (s *Server) clearPeerJoining(sid, peer string) bool {
 	return ok && e.emptyBefore && time.Since(e.at) <= 2*time.Minute
 }
 
-// releaseHeldOnArchive moves peer holds on id to drove: (when HeldPeer) and clears
-// held: once R archives id locally, so a late Close from a peer after a quick restore
-// returns ErrNotFound instead of re-archiving id (#3964).
+func archReleasedKey(id, whose string) string { return "arch-released:" + id + "/" + whose }
+
+// releaseHeldOnArchive persists that R itself archived id for each ownership-sync
+// holder while keeping held: intact. A late Close from that peer only releases its
+// hold without re-archiving id (even across R restarts); older peers and offline
+// peers keep their hold so restoring id leaves them able to talk (#4075).
 func (s *Server) releaseHeldOnArchive(id string) {
 	if s.st == nil || id == "" {
 		return
 	}
-	prefix := session.HeldPrefix(id)
-	rows, err := s.st.KeptUnder(prefix)
-	if err != nil {
-		s.logf("ownership: read held on archive %s: %v", id, err)
-		return
-	}
-	for k, v := range rows {
-		whose := strings.TrimPrefix(k, prefix)
-		if whose == "" {
-			continue
-		}
-		if forPeer, ok := session.ParseHeldValue(v); ok && forPeer {
-			if err := s.st.Keep(droveKey(id, whose), "1"); err != nil {
-				s.logf("ownership: keep drove on archive %s/%s: %v", id, whose, err)
-				continue
+	peers, _ := s.holdersOf(id)
+	for _, p := range peers {
+		if s.peerOwnership(p) {
+			if err := s.st.Keep(archReleasedKey(id, p), "1"); err != nil {
+				s.logf("ownership: keep arch-released %s/%s: %v", id, p, err)
 			}
-		}
-		s.clearPeerJoining(id, whose)
-		if err := s.st.ForgetKept(k); err != nil {
-			s.logf("ownership: forget held on archive %s/%s: %v", id, whose, err)
 		}
 	}
 }

@@ -2326,6 +2326,11 @@ func TestOwnershipStage3cRegressions(t *testing.T) {
 	t.Run("OwnershipViewPerChannelVisibility", func(t *testing.T) {
 		a, r := start(t), start(t)
 		pairLink(t, r, a)
+		// Wait for pairLink's initial grant push so it cannot overwrite the test grant.
+		waitCond(t, "real link access received", func() bool {
+			_, ok := a.s.receivedAccess.Load(r.s.self)
+			return ok
+		})
 		full1 := r.s.self + "/ch-alpha"
 		full2 := r.s.self + "/ch-beta"
 		gA := a.addGuest("guestA")
@@ -2424,6 +2429,171 @@ func TestOwnershipStage3cRegressions(t *testing.T) {
 		}
 		if arch := a.s.archivedOf(ca); len(arch) != 1 {
 			t.Fatalf("expected 1 archived entry in ca (nextSID), got %+v", arch)
+		}
+	})
+
+	t.Run("ArchivedAndRestoredWhileChannelOffline", func(t *testing.T) {
+		for _, kind := range []string{"forChannel", "standalone"} {
+			t.Run(kind, func(t *testing.T) {
+				an := startPersistNode(t, t.TempDir())
+				a, r := an.liveView(), start(t)
+				app := pairLink(t, r, a).App
+				ca := makeChannel(t, a, "ca")
+				var c string
+				if kind == "forChannel" {
+					c = addFar(t, a, app, ca, "H")
+				} else {
+					cr := makeChannel(t, r, "cr")
+					c = addLocalAgent(t, r, cr, "L")
+					a.want(200, "web", "POST", "/v1/internal/channels/"+ca+"/members", api.NewMember{Session: c, Node: app, Nick: "H"}, nil)
+				}
+				waitCond(t, "R synced ca seat", func() bool {
+					v, ok := r.s.own.Inspect(c)
+					return ok && slices.ContainsFunc(v.RunsIn, func(s ownership.Seat) bool { return s.Channel == a.s.self+"/"+ca })
+				})
+				k0, b0 := a.send("web", ca, api.Send{Text: "@H wordone"})
+				if k0 != 200 {
+					t.Fatalf("initial send: %d", k0)
+				}
+				a.waitSaid("web", ca, " @H ", "ok: #"+strconv.FormatInt(b0.Seq, 10)+":")
+				r.idle(c)
+				an.stop()
+				on, off := true, false
+				r.want(200, "web", "PATCH", "/v1/internal/sessions/"+c, api.SessionPatch{Archived: &on}, nil)
+				time.Sleep(300 * time.Millisecond)
+				r.want(200, "web", "PATCH", "/v1/internal/sessions/"+c, api.SessionPatch{Archived: &off}, nil)
+				an.start()
+				a = an.liveView()
+				waitCond(t, "A reconnected", func() bool { return a.s.far.Remote(app).Online() })
+				time.Sleep(1200 * time.Millisecond)
+				if a.s.ch.In(ca, c) {
+					k, b := a.send("web", ca, api.Send{Text: "@H wordtwo"})
+					if k != 200 {
+						t.Fatalf("agent stayed seated in ca but send failed (%d), held=%v", k, r.s.heldBy(a.s.self, c))
+					}
+					a.waitSaid("web", ca, " @H ", "ok: #"+strconv.FormatInt(b.Seq, 10)+":")
+				}
+			})
+		}
+	})
+
+	t.Run("ArchivedAndRestoredWithOldPeer", func(t *testing.T) {
+		for _, kind := range []string{"forChannel", "standalone"} {
+			t.Run(kind, func(t *testing.T) {
+				a, r := start(t), start(t)
+				a.s.own.Close()
+				a.s.own = nil
+				app := pairLink(t, r, a).App
+				ca := makeChannel(t, a, "ca")
+				var c string
+				if kind == "forChannel" {
+					c = addFar(t, a, app, ca, "H")
+				} else {
+					cr := makeChannel(t, r, "cr")
+					c = addLocalAgent(t, r, cr, "L")
+					a.want(200, "web", "POST", "/v1/internal/channels/"+ca+"/members", api.NewMember{Session: c, Node: app, Nick: "H"}, nil)
+				}
+				k0, b0 := a.send("web", ca, api.Send{Text: "@H wordone"})
+				if k0 != 200 {
+					t.Fatalf("initial send: %d", k0)
+				}
+				a.waitSaid("web", ca, " @H ", "ok: #"+strconv.FormatInt(b0.Seq, 10)+":")
+				r.idle(c)
+				on, off := true, false
+				r.want(200, "web", "PATCH", "/v1/internal/sessions/"+c, api.SessionPatch{Archived: &on}, nil)
+				time.Sleep(800 * time.Millisecond)
+				r.want(200, "web", "PATCH", "/v1/internal/sessions/"+c, api.SessionPatch{Archived: &off}, nil)
+				time.Sleep(800 * time.Millisecond)
+				if a.s.ch.In(ca, c) {
+					k, b := a.send("web", ca, api.Send{Text: "@H wordtwo"})
+					if k != 200 {
+						t.Fatalf("old peer agent stayed seated in ca but send failed (%d), held=%v", k, r.s.heldBy(a.s.self, c))
+					}
+					a.waitSaid("web", ca, " @H ", "ok: #"+strconv.FormatInt(b.Seq, 10)+":")
+				}
+			})
+		}
+	})
+
+	t.Run("StandaloneBringBackFromChannelArchive", func(t *testing.T) {
+		for _, old := range []bool{false, true} {
+			name := "new"
+			if old {
+				name = "old"
+			}
+			t.Run(name, func(t *testing.T) {
+				a, r := start(t), start(t)
+				if old {
+					a.s.own.Close()
+					a.s.own = nil
+				}
+				app := pairLink(t, r, a).App
+				ca, cr := makeChannel(t, a, "ca"), makeChannel(t, r, "cr")
+				c := addLocalAgent(t, r, cr, "L")
+				a.want(200, "web", "POST", "/v1/internal/channels/"+ca+"/members", api.NewMember{Session: c, Node: app, Nick: "H"}, nil)
+				if !old {
+					waitCond(t, "R synced ca seat", func() bool {
+						v, ok := r.s.own.Inspect(c)
+						return ok && slices.ContainsFunc(v.RunsIn, func(s ownership.Seat) bool { return s.Channel == a.s.self+"/"+ca })
+					})
+				}
+				on := true
+				r.want(200, "web", "PATCH", "/v1/internal/sessions/"+c, api.SessionPatch{Archived: &on}, nil)
+				if old {
+					time.Sleep(600 * time.Millisecond)
+					if a.s.ch.In(ca, c) {
+						a.want(200, "web", "DELETE", "/v1/internal/channels/"+ca+"/members/"+url.PathEscape(r.s.self+"/agent:"+c), nil, nil)
+						time.Sleep(400 * time.Millisecond)
+					}
+				} else {
+					waitCond(t, "A has archived entry", func() bool { return len(a.s.archivedOf(ca)) == 1 })
+				}
+				if arch := a.s.archivedOf(ca); len(arch) > 0 {
+					a.want(200, "web", "POST", "/v1/internal/channels/"+ca+"/archived/"+url.PathEscape(arch[0].Member), nil, nil)
+					k, b := a.send("web", ca, api.Send{Text: "@H wordtwo"})
+					if k != 200 {
+						t.Fatalf("send after bring back: %d", k)
+					}
+					a.waitSaid("web", ca, " @H ", "ok: #"+strconv.FormatInt(b.Seq, 10)+":")
+				} else if !old {
+					t.Fatal("expected archived entry for new channel node")
+				}
+			})
+		}
+	})
+
+	t.Run("LateCloseAfterRRestartDoesNotReArchive", func(t *testing.T) {
+		an := startPersistNode(t, t.TempDir())
+		rn := startPersistNode(t, t.TempDir())
+		a, r := an.liveView(), rn.liveView()
+		app := pairLink(t, r, a).App
+		ca := makeChannel(t, a, "ca")
+		c := addFar(t, a, app, ca, "H")
+		waitCond(t, "R synced home", func() bool {
+			v, ok := r.s.own.Inspect(c)
+			return ok && v.Home == a.s.self+"/"+ca
+		})
+		// Stop A before archiving so A's Close cannot arrive until after R restarts.
+		an.stop()
+		on, off := true, false
+		r.want(200, "web", "PATCH", "/v1/internal/sessions/"+c, api.SessionPatch{Archived: &on}, nil)
+		waitCond(t, "R persisted arch-released", func() bool { return r.s.st.Kept(archReleasedKey(c, a.s.self)) != "" })
+		r.want(200, "web", "PATCH", "/v1/internal/sessions/"+c, api.SessionPatch{Archived: &off}, nil)
+		rn.stop()
+		rn.start()
+		r = rn.liveView()
+		if r.s.st.Kept(archReleasedKey(c, a.s.self)) == "" {
+			t.Fatal("expected arch-released marker to survive R restart")
+		}
+		// Simulate a late Close arriving after R restarted.
+		rm := linkPeer{s: r.s, l: serverlink.Link{App: a.s.self}}
+		_ = rm.Close(context.Background(), c)
+		st, err := r.s.m.State(c)
+		if err != nil || st.Archived {
+			t.Fatalf("late Close after R restart re-archived session: st=%+v err=%v", st, err)
+		}
+		if r.s.st.Kept(archReleasedKey(c, a.s.self)) != "" {
+			t.Fatal("expected arch-released marker cleared after Close")
 		}
 	})
 }
