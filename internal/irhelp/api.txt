@@ -196,6 +196,8 @@ GET internal/cu/stream ?computer&channel&window&display&tier&video -> binary str
 POST internal/cu/stream/ack {stream, bytes} -> 204 acknowledge cumulative live-preview bytes processed by viewer
 POST internal/cu/input {computer?, kind, windowId?, displayId?, x?, y?, button?, count?, dx?, dy?, key?, mods?, text?} -> CUInputResult send low-latency interactive pointer/keyboard input or clipboard paste/copy to a host display or window (Bash access required)
 POST internal/cu/run {computer?, script, session?, format?, maxWidth?, quality?, raw?, noZones?, noOverlay?, force?} -> CUResult run one ir cu command per line on this host or host@<linked node> (macOS or Linux X11, Bash access required). Reuse session to act on the last capture. Returns the marked image, marks and optional raw image in the response.
+! GET internal/cu/captures - -> CUCaptures list active local screen captures (bare host socket only)
+! POST internal/cu/captures/stop {id?, all?} -> CUCaptures stop one or all active local screen captures (bare host socket only)
 POST internal/sessions/inject-image {tag?, text?, images} -> InjectImagesResult steer 1..8 images into the calling hosted session's running turn (used by agy icu/read MCP tools)
 
 # shell

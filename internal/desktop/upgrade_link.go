@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"time"
@@ -481,11 +482,25 @@ func (u *ui) loopConsoleTelemetry(ctx context.Context) {
 	t := time.NewTicker(2 * time.Second)
 	defer t.Stop()
 	wasOpen := false
+	lastLinuxCaps := ""
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-t.C:
+			if runtime.GOOS == "linux" {
+				u.mu.Lock()
+				hasTray := u.tray != nil
+				u.mu.Unlock()
+				if hasTray {
+					if sig := captureSignature(queryAllCaptures(ctx).Active); sig != lastLinuxCaps {
+						lastLinuxCaps = sig
+						if c, err := loadConfig(); err == nil {
+							u.drawMenu(c)
+						}
+					}
+				}
+			}
 			panes := u.openConsolePages()
 			open := len(panes) > 0
 			if open != wasOpen {

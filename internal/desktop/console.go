@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	"github.com/kumoSleeping/iridium/internal/api"
 	"github.com/kumoSleeping/iridium/internal/computer/join"
 	"github.com/kumoSleeping/iridium/internal/macright"
 	"github.com/kumoSleeping/iridium/internal/version"
@@ -59,8 +60,9 @@ type ConsoleShellMod struct {
 }
 
 type ConsoleICUMod struct {
-	On           bool   `json:"on"`
-	ActiveWindow string `json:"activeWindow,omitempty"`
+	On           bool            `json:"on"`
+	ActiveWindow string          `json:"activeWindow,omitempty"`
+	Captures     []api.CUCapture `json:"captures,omitempty"`
 	// Rights are macOS's, each had or not; none elsewhere.
 	Rights []ConsoleRight `json:"rights,omitempty"`
 }
@@ -236,8 +238,11 @@ func (u *ui) consoleState(c Config) ConsoleState {
 
 	rec, running := RuntimeRecord()
 	execOn, allRoots, roots := deriveShellSummary(c)
+	caps := queryAllCaptures(context.Background())
 	icuWin := ""
-	if running && rec.ICUState == "running" {
+	if len(caps.Active) > 0 {
+		icuWin = cmp.Or(caps.Active[0].Target, say("运行中"))
+	} else if running && rec.ICUState == "running" {
 		icuWin = rec.ICUTarget
 	}
 
@@ -251,6 +256,7 @@ func (u *ui) consoleState(c Config) ConsoleState {
 		ICU: ConsoleICUMod{
 			On:           c.icuEnabled(),
 			ActiveWindow: icuWin,
+			Captures:     caps.Active,
 			Rights:       consoleRights(),
 		},
 		Agent: ConsoleAgentMod{
@@ -443,6 +449,8 @@ func (u *ui) consoleAction(p *mygo.Page, arg string) {
 		go u.openPublic()
 	case "proc":
 		go u.consoleProc(p, body)
+	case "cu-stop":
+		go u.consoleCUStop(p, body)
 	}
 }
 
@@ -630,4 +638,15 @@ func (u *ui) consoleGive(p *mygo.Page, body string) {
 	u.redraw()
 	u.tellAppState(c)
 	u.rosterRefresh()
+}
+
+func (u *ui) consoleCUStop(p *mygo.Page, body string) {
+	var req api.CUCaptureStop
+	if json.Unmarshal([]byte(body), &req) != nil {
+		return
+	}
+	stopCaptures(context.Background(), req)
+	c, _ := loadConfig()
+	u.pushConsole(p, c)
+	u.redraw()
 }

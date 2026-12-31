@@ -157,7 +157,14 @@ func (e *Executor) cuCall(ctx context.Context, method string, params json.RawMes
 		e.mu.Unlock()
 
 		go func() {
-			defer unsub()
+			defer func() {
+				unsub()
+				e.mu.Lock()
+				if e.cuStreams[req.Stream] == st {
+					delete(e.cuStreams, req.Stream)
+				}
+				e.mu.Unlock()
+			}()
 			for {
 				select {
 				case <-sctx.Done():
@@ -183,6 +190,9 @@ func (e *Executor) cuCall(ctx context.Context, method string, params json.RawMes
 							return
 						}
 						sub.EndWrite(len(pkt.Wire))
+						if pkt.Stopped {
+							return
+						}
 					}
 				}
 			}

@@ -666,6 +666,8 @@ func (s *Server) Handler(local bool) http.Handler {
 	s.updateRoutes(mux)
 	if local {
 		mux.HandleFunc("POST /v1/internal/update/runtime", s.runtimeUpdate)
+		mux.HandleFunc("GET /v1/internal/cu/captures", s.cuCaptures)
+		mux.HandleFunc("POST /v1/internal/cu/captures/stop", s.cuCapturesStop)
 		s.pprofRoutes(mux)
 	}
 	s.settingsRoutes(mux)

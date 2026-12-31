@@ -2,6 +2,7 @@ package desktop
 
 import (
 	"cmp"
+	"context"
 	"fmt"
 	"runtime"
 	"strconv"
@@ -11,6 +12,7 @@ import (
 	"github.com/egoist/mygo"
 	mui "github.com/egoist/mygo/ui"
 
+	"github.com/kumoSleeping/iridium/internal/api"
 	"github.com/kumoSleeping/iridium/internal/version"
 )
 
@@ -47,6 +49,7 @@ type trayPanelState struct {
 	localURL    string
 	dnd         bool
 	todo        int
+	captures    []api.CUCapture
 	requests    []trayRequest
 	servers     []trayServerRow
 }
@@ -87,6 +90,7 @@ func (u *ui) buildTrayPanel(c Config) trayPanelState {
 		version:  version.Short(version.Version),
 		dnd:      c.DoNotDisturb,
 		todo:     u.todoN(),
+		captures: queryAllCaptures(context.Background()).Active,
 		requests: u.allRequests(c),
 	}
 	if u.upd != nil {
@@ -448,6 +452,50 @@ func (u *ui) trayPanelView(c *mui.Context) {
 								}
 							}
 						})
+					})
+				}
+			})
+		}
+
+		// Active screen captures
+		if len(st.captures) > 0 {
+			mui.Column(c.Key("captures")).Background(p.paper).Radius(10).Border(1, p.edge).Padding(10, 12).Gap(6).Children(func() {
+				mui.Row(c).AlignItems(mui.Center).Gap(6).Children(func() {
+					mui.Box(c).Size(7, 7).Radius(3.5).Background(p.plus).Shrink(0)
+					mui.Text(c, fmt.Sprintf("%s (%d)", say("正在捕捉屏幕"), len(st.captures))).FontSize(12).Bold().TextColor(p.ink)
+					mui.Spacer(c).Grow(1)
+					allBtn := mui.Row(c).Height(22).PaddingX(8).Radius(6).Border(1, p.edge).Background(p.fill).AlignItems(mui.Center).Cursor(mui.CursorPointer)
+					if allBtn.Hovered() {
+						allBtn.Background(p.fill2)
+					}
+					allBtn.Children(func() {
+						mui.Text(c, say("全部断开")).FontSize(11).TextColor(p.ink)
+					})
+					if allBtn.Clicked() {
+						go func() {
+							stopCaptures(context.Background(), api.CUCaptureStop{All: true})
+							u.redraw()
+						}()
+					}
+				})
+				for _, cap := range st.captures {
+					id := cap.ID
+					mui.Row(c.Key("cap-" + id)).AlignItems(mui.Center).Gap(6).Children(func() {
+						mui.Text(c, captureLine(cap)).FontSize(11.5).TextColor(p.ink2).NoWrap().Shrink(1)
+						mui.Spacer(c).Grow(1)
+						btn := mui.Row(c).Height(20).PaddingX(7).Radius(5).Border(1, p.edge).Background(p.fill).AlignItems(mui.Center).Shrink(0).Cursor(mui.CursorPointer)
+						if btn.Hovered() {
+							btn.Background(p.fill2)
+						}
+						btn.Children(func() {
+							mui.Text(c, say("断开")).FontSize(11).TextColor(p.ink)
+						})
+						if btn.Clicked() {
+							go func() {
+								stopCaptures(context.Background(), api.CUCaptureStop{ID: id})
+								u.redraw()
+							}()
+						}
 					})
 				}
 			})

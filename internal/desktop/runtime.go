@@ -87,6 +87,8 @@ func Runtime(ctx context.Context, o RuntimeOptions) int {
 		srv.next = filepath.Join(d, "server.next")
 	}
 	endRuntimes(logf)
+	stopCapSock := serveRuntimeCaptures(ctx, cuh, logf)
+	defer stopCapSock()
 	handoverFor := func(pid int) func() bool {
 		if !c.serverOn() || !version.Tagged() {
 			return nil

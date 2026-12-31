@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	"github.com/kumoSleeping/iridium/internal/api"
 	"github.com/kumoSleeping/iridium/internal/computer/join"
 	"github.com/kumoSleeping/iridium/internal/hold"
 	"github.com/kumoSleeping/iridium/internal/macapp"
@@ -1919,6 +1920,7 @@ func (u *ui) drawMenu(c Config) {
 	// rail does not): 打开 Iridium, 设置… (授权操作, 此电脑's service and whether the rail lists it are
 	// there); the update; 退出. The version is in 设置.
 	var m []*item
+	m = append(m, u.captureMenuItems()...)
 	if n := u.todoN(); n > 0 {
 		m = append(m, &item{ID: "todo", Label: fmt.Sprintf("%s %d", say("待办"), n), Click: click(func() { go u.openInbox() })}, mygo.Separator())
 	}
@@ -2034,6 +2036,45 @@ func (u *ui) probe() {
 			u.switchTo(c.current())
 		}
 	}
+}
+
+func (u *ui) captureMenuItems() []*mygo.MenuItem {
+	caps := queryAllCaptures(context.Background())
+	if len(caps.Active) == 0 {
+		return nil
+	}
+	type item = mygo.MenuItem
+	click := func(f func()) func(*mygo.MenuItem, *mygo.Window) {
+		return func(*mygo.MenuItem, *mygo.Window) { f() }
+	}
+	m := []*item{
+		{Label: fmt.Sprintf("%s (%d)", say("正在捕捉屏幕"), len(caps.Active)), Disabled: true},
+	}
+	for _, cap := range caps.Active {
+		id := cap.ID
+		m = append(m, &item{
+			Label: say("断开") + " · " + captureLine(cap),
+			Click: click(func() {
+				go func() {
+					stopCaptures(context.Background(), api.CUCaptureStop{ID: id})
+					u.redraw()
+				}()
+			}),
+		})
+	}
+	m = append(m,
+		&item{
+			Label: say("全部断开"),
+			Click: click(func() {
+				go func() {
+					stopCaptures(context.Background(), api.CUCaptureStop{All: true})
+					u.redraw()
+				}()
+			}),
+		},
+		mygo.Separator(),
+	)
+	return m
 }
 
 // trayClick handles a click on the tray's icon (macOS, Windows) on the main thread.

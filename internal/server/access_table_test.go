@@ -399,6 +399,8 @@ var accessTable = map[string]accessRow{
 	"POST internal/update/check":                        {who: "HMS", skip: true},
 	"POST internal/update":                              {who: "HMS", skip: true},
 	"POST internal/update/runtime":                      {who: "H", skip: true},         // Host socket without a login, covered by TestRuntimeUpdate.
+	"GET internal/cu/captures":                          {who: "H", skip: true},         // Host socket without a login, covered by TestCUCapturesAuthNonSpoofableChannelAndStop.
+	"POST internal/cu/captures/stop":                    {who: "H", skip: true},         // Host socket without a login, covered by TestCUCapturesAuthNonSpoofableChannelAndStop.
 	"POST internal/link/update":                         {body: `{"version":"v1.2.3"}`}, // L names a login; the bare Link token is tested by TestSyncUpdateNotice
 	"GET internal/face":                                 {who: "HMSGNAPLKRVU", nf: true},
 	"GET internal/nodes/{node}/avatar":                  {who: "HMSLKRPVU", nf: true}, // no such node: a 422 of its own; another Iridium's person too, and a Bot whose owner reads what that node shares

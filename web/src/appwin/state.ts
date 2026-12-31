@@ -87,9 +87,12 @@ export type ModKey = "shell" | "icu" | "agent" | "web";
 /** What macOS must give for Computer Use, by the name its own settings have (rights_darwin.go). */
 export type Right = { key: "screen" | "access"; name: string; ok: boolean };
 
+import type { CUCapture } from "../api/types.gen";
+export type { CUCapture };
+
 export type ConsoleMods = {
   shell: { on: boolean; exec: boolean; allRoots: boolean; roots: string[] };
-  icu: { on: boolean; activeWindow?: string; rights?: Right[] };
+  icu: { on: boolean; activeWindow?: string; captures?: CUCapture[]; rights?: Right[] };
   /** Link. */
   agent: { on: boolean };
   web: { on: boolean; running?: boolean; addr?: string; publicUrl?: string };

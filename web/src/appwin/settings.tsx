@@ -81,7 +81,7 @@ function modState(m: ConsoleMods, k: ModKey, st: ConsoleState): [LampTone, strin
   if (st.runtimeUp === false) return ["off", w("ir 未运行")];
   if (k === "shell") return ["on", m.shell.allRoots ? w("全部文件夹") : w("{n} 个文件夹", { n: m.shell.roots.length })];
   const lacks = missing(m.icu);
-  if (k === "icu") return lacks ? ["need", w("缺 {n} 项授权", { n: lacks })] : m.icu.activeWindow ? ["on", w("运行中")] : ["sleep", w("休眠")];
+  if (k === "icu") return lacks ? ["need", w("缺 {n} 项授权", { n: lacks })] : m.icu.captures?.length ? ["on", w("捕捉中 ({n})", { n: m.icu.captures.length })] : m.icu.activeWindow ? ["on", w("运行中")] : ["sleep", w("休眠")];
   return ["on", w("{n} 台", { n: st.peers.filter((p) => p.given && p.online).length })];
 }
 
@@ -299,6 +299,9 @@ function ModPage({ a, k }: { a: App; k: ModKey }) {
           </>
         )}
       </section>
+      {k === "icu" && (mod.icu.on || !!mod.icu.captures?.length) && (
+        <CapturesSection captures={mod.icu.captures ?? []} />
+      )}
       {k === "icu" && !!mod.icu.rights?.length && (
         <Section title={w("系统授权")}>
           {mod.icu.rights.map((x) => (
@@ -312,6 +315,63 @@ function ModPage({ a, k }: { a: App; k: ModKey }) {
         </Section>
       )}
     </>
+  );
+}
+
+function captureKindText(kind: string): string {
+  if (kind === "stream") return w("实时预览");
+  if (kind === "script") return w("脚本");
+  if (kind === "record") return w("录屏");
+  return kind;
+}
+
+function captureTierText(tier?: string): string {
+  if (tier === "mini") return w("小窗");
+  if (tier === "large") return w("大图");
+  if (tier === "high") return w("高帧");
+  return "";
+}
+
+function captureHead(c: NonNullable<ConsoleMods["icu"]["captures"]>[number]): string {
+  const parts: string[] = [];
+  if (c.by?.name) parts.push(c.by.name);
+  if (c.by?.node) parts.push(c.by.node);
+  if (c.by?.channel) parts.push(c.by.channel);
+  return parts.join(" · ") || captureKindText(c.kind);
+}
+
+function captureSub(c: NonNullable<ConsoleMods["icu"]["captures"]>[number]): string {
+  const parts: string[] = [captureKindText(c.kind)];
+  if (c.target) parts.push(c.target);
+  const tier = captureTierText(c.tier);
+  if (tier) parts.push(tier);
+  return parts.join(" · ");
+}
+
+function CapturesSection({ captures }: { captures: NonNullable<ConsoleMods["icu"]["captures"]> }) {
+  return (
+    <Section
+      title={w("当前捕捉")}
+      end={
+        captures.length > 0 ? (
+          <WordKey label={w("全部断开")} run={() => ask("ir:console:cu-stop:" + JSON.stringify({ all: true }))} />
+        ) : undefined
+      }
+    >
+      {captures.length === 0 ? (
+        <p className="m-0 px-2.5 py-2.5 text-[13px] text-ink-3">{w("当前无活跃捕捉")}</p>
+      ) : (
+        captures.map((cap) => (
+          <Line
+            key={cap.id}
+            label={<><Lamp tone="on" /><span className="truncate">{captureHead(cap)}</span></>}
+            sub={captureSub(cap)}
+          >
+            <WordKey label={w("断开")} run={() => ask("ir:console:cu-stop:" + JSON.stringify({ id: cap.id }))} />
+          </Line>
+        ))
+      )}
+    </Section>
   );
 }
 

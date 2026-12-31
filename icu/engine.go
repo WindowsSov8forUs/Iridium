@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/kumoSleeping/iridium/icu/uimark"
@@ -38,13 +39,15 @@ type Options struct {
 	NoOverlay  bool // Skip drawing cursor/last-action markers (uimark boxes still drawn).
 	Force      bool // Skip visual drift checks, never change the input destination.
 	Cursor     Cursor
-	Turns      *Turns                  // Set where scripts of other sessions run beside this one.
-	Open       func() (Backend, error) // For what outlives a script, a recording; nil: NewNativeBackend.
+	Turns      *Turns                          // Set where scripts of other sessions run beside this one.
+	Open       func() (Backend, error)         // For what outlives a script, a recording; nil: NewNativeBackend.
+	OnTarget   func(win *Window, disp Display) // Called when the session captures a window or display.
 }
 
 // MemorySession holds only the current full-resolution capture and the coordinates
 // used to act on it. Its owner serializes scripts that use the same screen.
 type MemorySession struct {
+	mu    sync.Mutex
 	state *FrameState
 	full  image.Image
 	rec   *recorder // the film being made
@@ -1634,6 +1637,9 @@ func (e *Engine) saveFrame(st *FrameState, full image.Image, raw, marked *image.
 			st.LastAction.Text = ""
 		}
 		mem.state, mem.full = st, full
+		if e.opts.OnTarget != nil {
+			e.opts.OnTarget(st.Window, st.Display)
+		}
 		return nil
 	}
 

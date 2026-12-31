@@ -3225,6 +3225,9 @@ export interface CUBy {
   face?: string; // where its face is had
   node?: string; // its Iridium's name
   at?: string; // the address Face is had at; "": this computer's own Iridium
+  session?: string;
+  channelId?: string;
+  channel?: string;
 }
 /**
  * CUResult includes the last frame even if an action was intercepted.
@@ -3417,6 +3420,30 @@ export interface InjectImagesResult {
 export interface CUStreamAck {
   stream: string;
   bytes: number /* int64 */;
+}
+/**
+ * CUCapture describes one active local screen capture.
+ */
+export interface CUCapture {
+  id: string;
+  kind: string; // "stream", "script", or "record"
+  by?: CUBy;
+  target?: string; // captured window or display label
+  tier?: string; // stream tier: "mini", "large", "high"
+  since: number /* int64 */;
+}
+/**
+ * CUCaptures lists active local screen captures.
+ */
+export interface CUCaptures {
+  active: CUCapture[];
+}
+/**
+ * CUCaptureStop stops one local capture by ID, or all active captures when All is true.
+ */
+export interface CUCaptureStop {
+  id?: string;
+  all?: boolean;
 }
 
 //////////
