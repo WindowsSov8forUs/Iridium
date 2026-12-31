@@ -2054,4 +2054,59 @@ func TestOwnershipStage3cRegressions(t *testing.T) {
 			t.Fatalf("Open+Close after restore archived/kept home: ok=%v home=%q runsIn=%v archived=%v err=%v", ok, v.Home, v.RunsIn, st.Archived, err)
 		}
 	})
+
+	t.Run("BringBackAndReArchive", func(t *testing.T) {
+		// Halfway-failed bring-back between new peers re-archives and remains recoverable.
+		a, r := start(t), start(t)
+		app := pairLink(t, r, a).App
+		ca := makeChannel(t, a, "ca")
+		c := addFar(t, a, app, ca, "H")
+		waitCond(t, "initial home synced", func() bool {
+			v, ok := r.s.own.Inspect(c)
+			return ok && v.Home == a.s.self+"/"+ca
+		})
+		mem := r.s.self + "/agent:" + c
+		a.want(200, "web", "DELETE", "/v1/internal/channels/"+ca+"/members/"+url.PathEscape(mem)+"?archive=1", nil, nil)
+		waitCond(t, "archived at R and listed at A", func() bool {
+			st, err := r.s.m.State(c)
+			return err == nil && st.Archived && len(a.s.archivedOf(ca)) == 1
+		})
+		rm := a.s.far.Remote(app)
+		if _, err := rm.Open(context.Background(), sessions.Open{Resume: c, Only: true}); err != nil {
+			t.Fatal(err)
+		}
+		if err := rm.Close(context.Background(), c); err != nil {
+			t.Fatal(err)
+		}
+		waitCond(t, "re-archived after aborted bring-back", func() bool {
+			st, err := r.s.m.State(c)
+			return err == nil && st.Archived
+		})
+		a.want(200, "web", "POST", "/v1/internal/channels/"+ca+"/archived/"+url.PathEscape(mem), nil, nil)
+		waitCond(t, "rejoined ca", func() bool {
+			st, err := r.s.m.State(c)
+			return err == nil && !st.Archived && a.s.ch.In(ca, c)
+		})
+		// Immediately archive again (both ?archive=1 and plain leave) and bring back.
+		for i, q := range []string{"?archive=1", ""} {
+			a.want(200, "web", "DELETE", "/v1/internal/channels/"+ca+"/members/"+url.PathEscape(mem)+q, nil, nil)
+			waitCond(t, "re-archived "+strconv.Itoa(i), func() bool {
+				st, err := r.s.m.State(c)
+				return err == nil && st.Archived && len(a.s.archivedOf(ca)) == 1
+			})
+			a.want(200, "web", "POST", "/v1/internal/channels/"+ca+"/archived/"+url.PathEscape(mem), nil, nil)
+			waitCond(t, "brought back "+strconv.Itoa(i), func() bool {
+				st, err := r.s.m.State(c)
+				return err == nil && !st.Archived && a.s.ch.In(ca, c)
+			})
+		}
+		// Old peer (no ownership sync): plain leave after bring-back still archives immediately.
+		a.s.own.Close()
+		a.s.own = nil
+		a.want(200, "web", "DELETE", "/v1/internal/channels/"+ca+"/members/"+url.PathEscape(mem), nil, nil)
+		waitCond(t, "old-peer re-archived", func() bool {
+			st, err := r.s.m.State(c)
+			return err == nil && st.Archived
+		})
+	})
 }

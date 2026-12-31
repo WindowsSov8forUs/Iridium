@@ -898,6 +898,18 @@ type peerJoinEntry struct {
 	emptyBefore bool
 }
 
+// markPeerJoining marks sid as joining peer and sets emptyBefore only when sid
+// had no home, was not archived before Open, and peer supports ownership sync (#3870).
+func (s *Server) markPeerJoining(sid, peer string, archivedBefore bool) {
+	emptyBefore := false
+	if s.own != nil && !archivedBefore && s.peerOwnership(peer) {
+		if v, ok := s.own.Inspect(sid); ok && v.Home == "" && !v.Archived {
+			emptyBefore = true
+		}
+	}
+	s.notePeerJoining(sid, peer, emptyBefore)
+}
+
 func (s *Server) notePeerJoining(sid, peer string, emptyBefore bool) {
 	if sid == "" || peer == "" {
 		return

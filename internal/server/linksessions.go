@@ -873,19 +873,13 @@ func (p linkPeer) Open(ctx context.Context, o sessions.Open) (string, error) {
 					return "", err
 				}
 			}
-			emptyBefore := false
-			if s.own != nil {
-				if v, ok := s.own.Inspect(here); ok && v.Home == "" {
-					emptyBefore = true
-				}
-			}
 			if err := s.st.Keep(heldKey(here, app), session.HeldPeer); err != nil {
 				return "", err
 			}
 			if err := s.st.ForgetKept(droveKey(here, app)); err != nil {
 				return "", err
 			}
-			s.notePeerJoining(here, app, emptyBefore)
+			s.markPeerJoining(here, app, st.Archived)
 			if s.own != nil {
 				if err := s.own.RecordPeerHold(here, app, true); err != nil {
 					s.logf("ownership: record peer hold %s for %s: %v", here, app, err)
@@ -942,17 +936,11 @@ func (p linkPeer) Open(ctx context.Context, o sessions.Open) (string, error) {
 				return "", err
 			}
 		}
-		emptyBefore := false
-		if s.own != nil {
-			if v, ok := s.own.Inspect(resume); ok && v.Home == "" {
-				emptyBefore = true
-			}
-		}
 		hv := s.joinHeldValue(resume)
 		if err := s.st.Keep(heldKey(resume, app), hv); err != nil {
 			return "", err
 		}
-		s.notePeerJoining(resume, app, emptyBefore)
+		s.markPeerJoining(resume, app, st.Archived)
 		if s.own != nil {
 			if err := s.own.RecordPeerHold(resume, app, hv == session.HeldPeer); err != nil {
 				s.logf("ownership: record peer hold %s for %s: %v", resume, app, err)

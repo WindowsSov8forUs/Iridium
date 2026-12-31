@@ -1027,13 +1027,7 @@ func (s *Server) nodeMembersAt(w http.ResponseWriter, r *http.Request, sub strin
 			s.error(w, r, err)
 			return true
 		}
-		emptyBefore := false
-		if s.own != nil {
-			if v, ok := s.own.Inspect(sid); ok && v.Home == "" {
-				emptyBefore = true
-			}
-		}
-		s.notePeerJoining(sid, app, emptyBefore)
+		s.markPeerJoining(sid, app, false)
 		if s.own != nil {
 			if err := s.own.RecordPeerHold(sid, app, hv == session.HeldPeer); err != nil {
 				s.logf("ownership: record peer hold %s for %s: %v", sid, app, err)
