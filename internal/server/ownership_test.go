@@ -7,6 +7,7 @@ import (
 	"errors"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -945,6 +946,85 @@ func TestOwnershipAutoRestoreClearSlowPeerAndRecoverable(t *testing.T) {
 	}
 	if vNoRevert, _ := r.s.own.Inspect(peerSID); vNoRevert.Home != r.s.self+"/"+chLocal {
 		t.Fatalf("home reverted to createdChannel after concrete assignment: got %+v", vNoRevert)
+	}
+
+	// #3507: Dropping peer hold removes "<A>/*" from RunsIn without wiping RecoverableIn.
+	peerLink, ok := r.s.links.ByApp(a.s.self)
+	if !ok {
+		t.Fatalf("missing link for peer %s on R", a.s.self)
+	}
+	// Case 1: old A removes A-created agent still seated in R's channel (and preserves RecoverableIn).
+	oldPeerSID := addLocalAgent(t, r, chLocal, "OldPeerDrop")
+	if err := r.s.st.Keep(heldKey(oldPeerSID, a.s.self), session.HeldPeer); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.s.st.PutOwnership(store.OwnershipRecord{
+		Session:             oldPeerSID,
+		ForChannel:          true,
+		Home:                a.s.self + "/*",
+		RemoteRunsIn:        []store.OwnershipSeat{{Channel: a.s.self + "/*", JoinedAt: 1}},
+		RemoteRecoverableIn: []string{a.s.self + "/" + chA},
+		Rev:                 1,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := (linkPeer{s: r.s, l: peerLink}).Close(context.Background(), oldPeerSID); err != nil {
+		t.Fatal(err)
+	}
+	vOldPeer, ok := r.s.own.Inspect(oldPeerSID)
+	if !ok || vOldPeer.Home != r.s.self+"/"+chLocal ||
+		slices.ContainsFunc(vOldPeer.RunsIn, func(s ownership.Seat) bool { return strings.HasPrefix(s.Channel, a.s.self+"/") }) ||
+		!slices.Contains(vOldPeer.RecoverableIn, a.s.self+"/"+chA) {
+		t.Fatalf("case 1 unexpected state after Close: %+v", vOldPeer)
+	}
+
+	// Case 2: old A removes R-created agent (held=own); "<A>/*" cleared even after R removes & archives.
+	ownDropSID := addLocalAgent(t, r, chLocal, "OwnPeerDrop")
+	if err := r.s.st.Keep(heldKey(ownDropSID, a.s.self), session.HeldOwn); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.s.own.RecordPeerHold(ownDropSID, a.s.self, false); err != nil {
+		t.Fatal(err)
+	}
+	if vBefore, _ := r.s.own.Inspect(ownDropSID); !slices.ContainsFunc(vBefore.RunsIn, func(s ownership.Seat) bool { return s.Channel == a.s.self+"/*" }) {
+		t.Fatalf("expected <A>/* seat before Close, got %+v", vBefore)
+	}
+	if err := (linkPeer{s: r.s, l: peerLink}).Close(context.Background(), ownDropSID); err != nil {
+		t.Fatal(err)
+	}
+	if vAfterClose, _ := r.s.own.Inspect(ownDropSID); slices.ContainsFunc(vAfterClose.RunsIn, func(s ownership.Seat) bool { return strings.HasPrefix(s.Channel, a.s.self+"/") }) {
+		t.Fatalf("case 2 <A>/* remained after Close(own): %+v", vAfterClose)
+	}
+	if err := r.s.ch.Leave(chLocal, r.s.self+"/agent:"+ownDropSID); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.s.st.Hide(string(api.AgentClaude), ownDropSID, 0, 0); err != nil {
+		t.Fatal(err)
+	}
+	if vFinal, _ := r.s.own.Inspect(ownDropSID); len(vFinal.RunsIn) != 0 || vFinal.Home != "" {
+		t.Fatalf("case 2 expected empty runsIn and home after R leave+archive, got %+v", vFinal)
+	}
+
+	// Case 3: both new; R's agent tries to join A's unshared channel and gets 403 -> "<A>/*" undone.
+	privADir := filepath.Join(a.work, "priv-a")
+	_ = os.MkdirAll(privADir, 0o700)
+	var chPrivAObj satori.Channel
+	a.wantSat(200, "web", "channel.create", map[string]any{"data": map[string]string{"name": "priv-a"}, "_data": map[string]string{"cwd": atHost(privADir)}}, &chPrivAObj)
+	deniedSID := addLocalAgent(t, r, chLocal, "DeniedJoin")
+	vDeniedBefore, ok := r.s.own.Inspect(deniedSID)
+	if !ok {
+		t.Fatalf("case 3 missing initial ownership row for %s", deniedSID)
+	}
+	var rawErr string
+	if code := r.do("agent-in:"+deniedSID, "POST", "/v1/internal/channels/"+url.PathEscape(a.s.self+"/"+chPrivAObj.ID)+"/members", api.NewMember{Session: deniedSID}, &rawErr); code != 403 {
+		t.Fatalf("case 3 expected 403, got %d: %s", code, rawErr)
+	}
+	if r.s.heldBy(a.s.self, deniedSID) {
+		t.Fatalf("case 3 expected held: undone for %s", deniedSID)
+	}
+	if vDenied, ok := r.s.own.Inspect(deniedSID); !ok || vDenied.Rev <= vDeniedBefore.Rev ||
+		slices.ContainsFunc(vDenied.RunsIn, func(s ownership.Seat) bool { return strings.HasPrefix(s.Channel, a.s.self+"/") }) {
+		t.Fatalf("case 3 unexpected state after 403 join refusal: ok=%v before=%+v after=%+v", ok, vDeniedBefore, vDenied)
 	}
 	_ = sessions.ErrOffline
 }

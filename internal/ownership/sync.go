@@ -142,31 +142,50 @@ func (s *Service) HandleSyncOwnership(_ context.Context, peer string, raw json.R
 	return json.Marshal(resp)
 }
 
+// DropPeerHold removes peer's active seats (including "<peer>/*") when peer
+// drops its held: entry or a join attempt fails, while preserving peer's
+// remote_recoverable_in entries (#3507).
+func (s *Service) DropPeerHold(sid, peer string) error {
+	return s.clearPeer(sid, peer, false, "")
+}
+
 func (s *Service) clearPeerSeats(sid, peer string) {
+	if err := s.clearPeer(sid, peer, true, peer); err != nil {
+		s.host.Logf("ownership: clearPeerSeats %s/%s: %v", sid, peer, err)
+	}
+}
+
+func (s *Service) clearPeer(sid, peer string, clearRecov bool, skipPeer string) error {
+	if sid == "" || peer == "" {
+		return nil
+	}
 	mu := s.sessionLock(sid)
 	mu.Lock()
 	defer mu.Unlock()
 	rec, hasRec, err := s.st.Get(sid)
-	if err != nil || !hasRec || !RecordHasPeer(rec, peer) {
-		return
+	if err != nil {
+		return err
+	}
+	if !hasRec || !RecordHasPeer(rec, peer) {
+		return nil
 	}
 	localSeats, err := s.host.LocalChannels(sid)
 	if err != nil {
-		s.host.Logf("ownership: clearPeerSeats %s/%s: read local channels: %v", sid, peer, err)
-		return
+		return fmt.Errorf("read local channels: %w", err)
 	}
 	_, archived, err := s.host.SessionExists(sid)
 	if err != nil {
-		s.host.Logf("ownership: clearPeerSeats %s/%s: read session state: %v", sid, peer, err)
-		return
+		return fmt.Errorf("read session state: %w", err)
 	}
 	leg, err := s.host.LegacyFacts(sid)
 	if err != nil {
-		s.host.Logf("ownership: clearPeerSeats %s/%s: read legacy facts: %v", sid, peer, err)
-		return
+		return fmt.Errorf("read legacy facts: %w", err)
 	}
 	remote := MergePeerSeats(peer, rec.RemoteRunsIn, nil, s.host.Now())
-	recov := MergePeerRecoverable(peer, rec.RemoteRecoverableIn, nil)
+	recov := rec.RemoteRecoverableIn
+	if clearRecov {
+		recov = MergePeerRecoverable(peer, rec.RemoteRecoverableIn, nil)
+	}
 	preferred := ""
 	if node, _, ok := SplitChannel(rec.Home); !ok || node != peer {
 		preferred = rec.Home
@@ -188,14 +207,14 @@ func (s *Service) clearPeerSeats(sid, peer string) {
 		Preferred:   preferred,
 	})
 	if EqualRecords(rec, next) {
-		return
+		return nil
 	}
 	next.Rev = rec.Rev + 1
 	if err := s.st.Put(next); err != nil {
-		s.host.Logf("ownership: clearPeerSeats %s/%s: write: %v", sid, peer, err)
-		return
+		return fmt.Errorf("write: %w", err)
 	}
-	s.notifyPeers(sid, next, NormalizeSeats(localSeats), archived, peer)
+	s.notifyPeers(sid, next, NormalizeSeats(localSeats), archived, skipPeer)
+	return nil
 }
 
 // HandleSyncSession runs on running node R when channel node A sends a single

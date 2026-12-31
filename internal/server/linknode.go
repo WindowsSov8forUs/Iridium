@@ -1060,6 +1060,10 @@ func (s *Server) nodeMembersAt(w http.ResponseWriter, r *http.Request, sub strin
 		if !in {
 			if err := s.st.ForgetKept(heldKey(sid, app)); err != nil {
 				s.logf("server: %s, not let in at %s: %v", sid, app, err)
+			} else if s.own != nil {
+				if err := s.own.DropPeerHold(sid, app); err != nil {
+					s.logf("ownership: drop peer hold %s for %s: %v", sid, app, err)
+				}
 			}
 		} else {
 			s.m.Refresh([]string{sid})

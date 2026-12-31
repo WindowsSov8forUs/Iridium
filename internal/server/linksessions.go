@@ -1009,6 +1009,11 @@ func (p linkPeer) Close(ctx context.Context, id string) error {
 	if err := p.s.st.ForgetKept(heldKey(id, whose)); err != nil {
 		return err
 	}
+	if p.s.own != nil {
+		if err := p.s.own.DropPeerHold(id, whose); err != nil {
+			p.s.logf("ownership: drop peer hold %s for %s: %v", id, whose, err)
+		}
+	}
 	if !forPeer {
 		return nil
 	}
