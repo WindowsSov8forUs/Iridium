@@ -124,3 +124,69 @@ func TestAutoMaintain(t *testing.T) {
 		t.Error("vacuumed, the old database gives no room back")
 	}
 }
+
+func TestCleanArchivedInjectionsKeepsActiveRemote(t *testing.T) {
+	t.Parallel()
+	st, err := Open(filepath.Join(t.TempDir(), "iridium.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	ctx := t.Context()
+	now := time.Now().UnixMilli()
+	before := now - 24*time.Hour.Milliseconds()
+	oldAt := before - 1000
+
+	exec := func(q string, args ...any) {
+		t.Helper()
+		if _, err := st.db.ExecContext(ctx, q, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec(`INSERT INTO shown (agent, session, shown, size, at) VALUES ('claude', 'local-active', 1, 0, ?), ('claude', 'local-arch', 0, 0, ?), ('codex', 'remote-arch', 0, 0, ?)`, now, now, now)
+	exec(`INSERT INTO meta (key, value) VALUES ('far:remote-far', '{"app":"peer"}'), ('far:remote-arch', '{"app":"peer"}')`)
+	exec(`INSERT INTO channel_members (channel, member, joined_at) VALUES ('ch1', 'peerA/agent:remote-ch-pref', ?), ('ch1', 'agent:remote-ch-bare', ?), ('ch1', 'peerA/agent:remote-arch', ?)`, now, now, now)
+	exec(`INSERT INTO injections (session, input, record, at) VALUES
+		('local-active', 'i1', 'keep-local', ?),
+		('local-active', 'i2', 'drop-expired', ?),
+		('local-arch', 'i3', 'drop-local-arch', ?),
+		('remote-far', 'i4', 'keep-far', ?),
+		('remote-far', 'i5', 'drop-far-expired', ?),
+		('remote-ch-pref', 'i6', 'keep-ch-pref', ?),
+		('remote-ch-bare', 'i7', 'keep-ch-bare', ?),
+		('remote-arch', 'i8', 'drop-remote-arch', ?),
+		('absent', 'i9', 'drop-absent', ?)`,
+		now, oldAt, now, now, oldAt, now, now, now, now)
+
+	scan, err := st.ScanMaintenance(ctx, before)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if scan.InjectionsCount != 5 {
+		t.Fatalf("ScanMaintenance.InjectionsCount = %d, want 5", scan.InjectionsCount)
+	}
+	deleted, err := st.CleanArchivedInjections(ctx, before)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if deleted != scan.InjectionsCount {
+		t.Fatalf("CleanArchivedInjections deleted %d, scan reported %d", deleted, scan.InjectionsCount)
+	}
+	rows, err := st.db.QueryContext(ctx, `SELECT input FROM injections ORDER BY input`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var got []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			t.Fatal(err)
+		}
+		got = append(got, id)
+	}
+	want := "i1,i4,i6,i7"
+	if strings.Join(got, ",") != want {
+		t.Fatalf("remaining injections = %v, want %s", got, want)
+	}
+}

@@ -40,6 +40,27 @@ type MaintenanceScan struct {
 
 var msgLinkRef = regexp.MustCompile(`ir:([a-z2-7]{10})|"(?:id|ref)":"([a-z2-7]{10})"|/(?:links|files(?:/[^/"'\s<>]+)?)/([a-z2-7]{10})`)
 
+// activeSessionSQL reports whether the session identified by SQL expression col is active:
+// explicitly shown (shown=1), or lacking any shown marker while still tracked by far:<id> or
+// present in channel_members (matched by session ID regardless of any <node>/ prefix).
+// Sessions explicitly marked archived (shown=0, local or remote) are not active.
+func activeSessionSQL(col string) string {
+	return `(
+		EXISTS (SELECT 1 FROM shown s WHERE s.session = ` + col + ` AND s.shown = 1)
+		OR (
+			NOT EXISTS (SELECT 1 FROM shown s WHERE s.session = ` + col + `)
+			AND (
+				EXISTS (SELECT 1 FROM meta m WHERE m.key = 'far:' || ` + col + ` AND m.value <> '')
+				OR EXISTS (
+					SELECT 1 FROM channel_members cm
+					WHERE cm.member = 'agent:' || ` + col + `
+					   OR (INSTR(cm.member, '/agent:') > 0 AND SUBSTR(cm.member, INSTR(cm.member, '/agent:') + 7) = ` + col + `)
+				)
+			)
+		)
+	)`
+}
+
 // DBStats reads SQLite page_count, page_size, and freelist_count without modifying the database.
 func (s *Store) DBStats(ctx context.Context) (DBStats, error) {
 	var st DBStats
@@ -84,7 +105,7 @@ func (s *Store) ScanMaintenance(ctx context.Context, beforeMs int64) (Maintenanc
 	if err := s.db.QueryRowContext(ctx, `
 		SELECT COUNT(*), COALESCE(SUM(LENGTH(CAST(record AS BLOB))), 0)
 		FROM injections i
-		WHERE i.at < ? OR NOT EXISTS (SELECT 1 FROM shown s WHERE s.session = i.session AND s.shown = 1)`,
+		WHERE i.at < ? OR NOT `+activeSessionSQL("i.session"),
 		beforeMs).Scan(&out.InjectionsCount, &out.InjectionsBytes); err != nil {
 		return out, err
 	}
@@ -223,7 +244,7 @@ func (s *Store) CleanArchivedInjections(ctx context.Context, beforeMs int64) (in
 	err := s.Tx(func(tx *sql.Tx) error {
 		res, err := tx.ExecContext(ctx, `
 			DELETE FROM injections
-			WHERE at < ? OR NOT EXISTS (SELECT 1 FROM shown s WHERE s.session = injections.session AND s.shown = 1)`,
+			WHERE at < ? OR NOT `+activeSessionSQL("injections.session"),
 			beforeMs)
 		if err != nil {
 			return err
