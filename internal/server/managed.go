@@ -391,7 +391,7 @@ func (s *Server) removeAgents(ctx context.Context, c caller, ids []string, only 
 		if len(touched) > 0 || len(alreadyRefreshed) > 0 {
 			var refresh []string
 			for id := range touched {
-				if !alreadyRefreshed[id] {
+				if !alreadyRefreshed[id] && s.far.Far(id) == "" {
 					refresh = append(refresh, id)
 				}
 			}
