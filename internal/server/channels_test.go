@@ -1161,6 +1161,10 @@ func TestContinueArchived(t *testing.T) {
 	if st, err := l.s.ss.State(id); err != nil || st.Archived || !l.s.ch.In(next, id) || st.AgentName != own || l.s.ch.ShownIn(next, id) != own {
 		t.Fatalf("continued: %+v, %v", st, err)
 	}
+	// In Phase 3, archiving unseats id into each channel's archived list; bringing back restores nicks.
+	member := url.PathEscape(ident.AgentOf(l.s.self, id))
+	l.want(200, "web", "POST", "/v1/internal/channels/"+ch+"/archived/"+member, nil, nil)
+	l.want(200, "web", "POST", "/v1/internal/channels/"+keep+"/archived/"+member, nil, nil)
 	if m, ok := l.s.memberRow(ch, ident.AgentOf(l.s.self, id)); !ok || m.Nick != "Kai" || l.s.ch.ShownIn(keep, id) != "Kiri" {
 		t.Fatalf("restored member: %+v, kept %q", m, l.s.ch.ShownIn(keep, id))
 	}

@@ -68,7 +68,32 @@ func (o ownershipStore) Get(sid string) (ownership.Record, bool, error) {
 }
 
 func (o ownershipStore) Put(rec ownership.Record) error {
-	return o.st.PutOwnership(toStoreRecord(rec))
+	var namesChanged bool
+	if o.s != nil {
+		if prev, ok, _ := o.st.GetOwnership(rec.Session); ok {
+			prevBy := map[string]string{}
+			for _, x := range prev.RemoteRunsIn {
+				prevBy[x.Channel] = x.Name
+			}
+			for _, x := range rec.RemoteRunsIn {
+				if prevBy[x.Channel] != x.Name {
+					namesChanged = true
+					break
+				}
+			}
+		}
+	}
+	if err := o.st.PutOwnership(toStoreRecord(rec)); err != nil {
+		return err
+	}
+	if namesChanged && o.s != nil {
+		touched := []string{rec.Session}
+		if o.s.ch != nil {
+			touched = append(touched, o.s.ch.Of(rec.Session)...)
+		}
+		o.s.membersChanged(touched...)
+	}
+	return nil
 }
 
 func (o ownershipStore) Delete(sid string) error {
@@ -115,12 +140,13 @@ func (o ownershipStore) PutFarOwnership(sid string, snap ownership.FarSnapshot) 
 		return err
 	}
 	if o.s != nil && (!had || !bytes.Equal(prev, b)) {
-		var touched []string
-		touched = append(touched, sid)
+		// Pass only local channel IDs — never a far session ID — so s.m.Refresh
+		// cannot overwrite the far session's pushed hub state (background/holders).
+		var chs []string
 		if o.s.ch != nil {
-			touched = append(touched, o.s.ch.Of(sid)...)
+			chs = o.s.ch.Of(sid)
 		}
-		o.s.membersChanged(touched...)
+		o.s.membersChanged(chs...)
 	}
 	return nil
 }
@@ -437,6 +463,17 @@ func (h ownershipHost) OnOwnerArchived(sid string) {
 	go h.s.onOwnerArchived(sid, false)
 }
 
+func (h ownershipHost) OnOwnerCleared(oldSID, nextSID string) {
+	go h.s.onOwnerCleared(oldSID, nextSID)
+}
+
+func (h ownershipHost) ClearedTo(oldSID string) string {
+	if h.s.st == nil || oldSID == "" {
+		return ""
+	}
+	return h.s.st.Kept("cleared-to:" + oldSID)
+}
+
 func (h ownershipHost) Logf(format string, args ...any) {
 	h.s.logf(format, args...)
 }
@@ -625,17 +662,7 @@ func (p linkPeer) ClearSession(ctx context.Context, raw json.RawMessage) (json.R
 	if err != nil {
 		return json.Marshal(ownership.ClearSessionResp{Status: http.StatusInternalServerError, Error: err.Error()})
 	}
-	if nid != "" && nid != req.Session && p.s.st != nil {
-		prefix := session.HeldPrefix(req.Session)
-		if rows, kerr := p.s.st.KeptUnder(prefix); kerr == nil {
-			for k, v := range rows {
-				holder := strings.TrimPrefix(k, prefix)
-				if holder != "" && v != "" {
-					_ = p.s.st.Keep(heldKey(nid, holder), v)
-				}
-			}
-		}
-	}
+
 	return json.Marshal(ownership.ClearSessionResp{Session: nid, Status: http.StatusOK})
 }
 
@@ -982,6 +1009,36 @@ func (s *Server) archiveLegacyFarAfterChannels(ctx context.Context, channels []s
 	}
 }
 
+func (s *Server) onOwnerCleared(oldSID, nextSID string) {
+	if oldSID == "" || nextSID == "" || oldSID == nextSID || s.far == nil {
+		return
+	}
+	v, _ := s.ownArchMu.LoadOrStore(oldSID, &sync.Mutex{})
+	mu := v.(*sync.Mutex)
+	mu.Lock()
+	defer mu.Unlock()
+	app := s.far.Far(oldSID)
+	if app == "" {
+		return
+	}
+	oldChs := s.ch.Of(oldSID)
+	ctx := context.Background()
+	if _, _, err := s.farAttach(ctx, caller{Identity: gate.HostIdentity}, app, nextSID); err != nil {
+		s.logf("ownership: owner cleared attach %s -> %s: %v", oldSID, nextSID, err)
+		return
+	}
+	s.cleared(oldSID, nextSID)
+	if s.st != nil {
+		_ = s.st.DeleteFarSyncState(oldSID)
+	}
+	s.farLeft(ctx, oldSID)
+	if s.own != nil && len(oldChs) > 0 {
+		if err := s.own.OnJoined(ctx, nextSID, oldChs[0]); err != nil {
+			s.logf("ownership: owner cleared sync %s -> %s: %v", oldSID, nextSID, err)
+		}
+	}
+}
+
 func (s *Server) clearFarSession(ctx context.Context, c caller, from, ch, to, via string) (api.SendReply, error) {
 	app := s.far.Far(to)
 	rm := s.far.Remote(app)
@@ -1012,20 +1069,11 @@ func (s *Server) clearFarSession(ctx context.Context, c caller, from, ch, to, vi
 	}
 	nid := resp.Session
 	if nid != "" && nid != to {
-		if _, _, err := s.farAttach(ctx, caller{Identity: gate.HostIdentity}, app, nid); err != nil {
-			return api.SendReply{}, err
-		}
-		s.cleared(to, nid)
+		s.onOwnerCleared(to, nid)
 		if err := s.st.SetOpener(nid, c.ID()); err != nil {
 			s.logf("server: opener of %s: %v", nid, err)
 		}
 		s.noteInput(nid, "", s.originFor(c, via))
-		s.farLeft(ctx, to)
-		if s.own != nil {
-			if err := s.own.OnJoined(ctx, nid, ch); err != nil {
-				s.logf("ownership: far clear %s -> %s: %v", to, nid, err)
-			}
-		}
 	}
 	return api.SendReply{Session: ch, To: to, Command: true}, nil
 }
@@ -1065,7 +1113,6 @@ func (s *Server) onOwnerArchived(sid string, force bool) {
 	}
 	if len(chs) > 0 || force {
 		s.farLeft(ctx, sid)
-		touched = append(touched, sid)
 		s.membersChanged(touched...)
 	}
 }

@@ -66,6 +66,8 @@ func (h *autoMemHost) ArchiveOwned(context.Context, []string) error        { h.c
 func (h *autoMemHost) IsWorking(string) bool                               { return h.working }
 func (h *autoMemHost) PeerJoining(string, string) bool                     { return h.joining }
 func (h *autoMemHost) OnOwnerArchived(string)                              {}
+func (h *autoMemHost) OnOwnerCleared(string, string)                       {}
+func (h *autoMemHost) ClearedTo(string) string                             { return "" }
 func (h *autoMemHost) LegacyFacts(string) (LegacyFacts, error)             { return LegacyFacts{HasSpawned: true, SpawnedChannel: "c1"}, nil }
 func (h *autoMemHost) Logf(string, ...any)                                 {}
 

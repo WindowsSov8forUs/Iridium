@@ -75,6 +75,8 @@ type Host interface {
 	IsWorking(session string) bool
 	PeerJoining(session, peer string) bool
 	OnOwnerArchived(sid string)
+	OnOwnerCleared(oldSID, nextSID string)
+	ClearedTo(oldSID string) string
 	LegacyFacts(session string) (LegacyFacts, error)
 	Logf(format string, args ...any)
 }
@@ -556,12 +558,38 @@ func (s *Service) OnArchived(_ context.Context, sid string, on bool) error {
 // from oldSID to nextSID inside its SQLite transaction. If oldSID had been
 // archived beforehand without BeginClear, ComputeRecord restores home from
 // nextSID's unarchived seats.
-func (s *Service) OnCleared(_, nextSID string) {
+func (s *Service) OnCleared(oldSID, nextSID string) {
 	if nextSID == "" || s.host.FarApp(nextSID) != "" {
 		return
 	}
 	notArch := false
 	_ = s.recomputeLocal(nextSID, &notArch, true, "")
+	if oldSID != "" && oldSID != nextSID {
+		s.pushClearedToPeers(oldSID, nextSID)
+	}
+}
+
+// OnChannelRenamed propagates a channel's new Name without bumping ownership Rev (#3753).
+func (s *Service) OnChannelRenamed(_ context.Context, chID string) {
+	if chID == "" {
+		return
+	}
+	peers := map[string]bool{}
+	for _, sid := range s.host.ChannelAgents(chID) {
+		if sid == "" {
+			continue
+		}
+		if app := s.host.FarApp(sid); app != "" {
+			if err := s.markFarChanged(app, sid, false); err == nil {
+				peers[app] = true
+			}
+		} else if rec, ok, err := s.st.Get(sid); err == nil && ok {
+			s.notifyPeers(sid, rec, "")
+		}
+	}
+	for peer := range peers {
+		s.kickPeerSync(peer)
+	}
 }
 
 // RecordPeerHold records that peer holds sid (from Open/attach/revive).

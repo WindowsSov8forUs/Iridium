@@ -851,6 +851,20 @@ func (s *Server) addPreparedAgent(ctx context.Context, c caller, ch string, st *
 // cleared: session next goes on in session old's place (/clear). It is in the channels old was
 // in, under old's nick and face; what old started for a channel, next started. Old, in the archive, is in none of them any more.
 func (s *Server) cleared(old, next string) {
+	// Running node R: copy held: entries before Moved fires OnAgentMoved/OnCleared so
+	// peers can immediately attach next, and persist cleared-to: for offline peers (#3753).
+	if old != "" && next != "" && old != next && (s.far == nil || s.far.Far(next) == "") && s.st != nil {
+		prefix := session.HeldPrefix(old)
+		if rows, err := s.st.KeptUnder(prefix); err == nil {
+			for k, v := range rows {
+				holder := strings.TrimPrefix(k, prefix)
+				if holder != "" && v != "" {
+					_ = s.st.Keep(heldKey(next, holder), v)
+				}
+			}
+		}
+		_ = s.st.Keep("cleared-to:"+old, next)
+	}
 	if err := s.ch.Moved(old, next); err != nil {
 		s.logf("server: %s going on as %s: its channels: %v", old, next, err)
 		return

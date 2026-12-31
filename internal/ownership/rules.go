@@ -159,7 +159,21 @@ func NormalizeStrings(list []string) []string {
 	return out
 }
 
-// EqualRecords compares ownership facts ignoring Rev.
+// seatsNamesChanged reports whether two seat lists differ in any channel Name.
+func seatsNamesChanged(a, b []Seat) bool {
+	na, nb := NormalizeSeats(a), NormalizeSeats(b)
+	if len(na) != len(nb) {
+		return true
+	}
+	for i := range na {
+		if na[i].Channel != nb[i].Channel || na[i].Name != nb[i].Name {
+			return true
+		}
+	}
+	return false
+}
+
+// EqualRecords compares ownership facts ignoring Rev and channel Names.
 func EqualRecords(a, b Record) bool {
 	if a.Session != b.Session || a.ForChannel != b.ForChannel || a.Home != b.Home || a.CreatedBy != b.CreatedBy {
 		return false
@@ -207,6 +221,7 @@ func MergePeerSeats(peer string, existing, incoming []Seat, now int64) []Seat {
 		}
 		kept = append(kept, Seat{
 			Channel:  s.Channel,
+			Name:     s.Name,
 			Archived: s.Archived,
 			JoinedAt: joined,
 		})
@@ -394,7 +409,11 @@ func ComputeRecord(in ComputeInput) Record {
 				// succeeds so restarts, reconnects, and turn-ends retry without extra fields.
 				// Seatless sessions (upgrade backfill 5.1#4) and sessions already cleared of
 				// home (e.g. restored from Agent Management) stay empty and are not archived.
-				if home == "" && len(allSeats) > 0 && (!in.HasPrev || in.Prev.Home != "") {
+				// Also preserve Prev.Home when all seats dropped to zero (e.g. offline remove
+				// or peer Close) so NeedsArchive still catches the owed archive (#3753).
+				if home == "" && len(allSeats) == 0 && in.HasPrev && in.Prev.Home != "" {
+					home = in.Prev.Home
+				} else if home == "" && len(allSeats) > 0 && (!in.HasPrev || in.Prev.Home != "") {
 					for _, candidate := range []string{in.Prev.Home, preferred} {
 						if candidate == "" || IsWildcardChannel(candidate) {
 							continue

@@ -523,8 +523,12 @@ func (s *Server) patch(ctx context.Context, id string, req api.SessionPatch) err
 				ids = append(ids, sid)
 			}
 		}
+		renamed := req.Name != nil
 		if err := s.ch.Update(id, req.Name, req.By, req.Cwd); err != nil {
 			return managerErr{err}
+		}
+		if renamed && s.own != nil {
+			s.own.OnChannelRenamed(ctx, id)
 		}
 		req.Name, req.Cwd = nil, nil
 		s.m.Refresh(ids)

@@ -20,6 +20,7 @@ import (
 
 	"github.com/kumoSleeping/iridium/internal/api"
 	"github.com/kumoSleeping/iridium/internal/config"
+	serverlink "github.com/kumoSleeping/iridium/internal/link"
 	"github.com/kumoSleeping/iridium/internal/ownership"
 	"github.com/kumoSleeping/iridium/internal/platform"
 	"github.com/kumoSleeping/iridium/internal/satori"
@@ -1311,6 +1312,8 @@ func (h *slowTestHost) LegacyFacts(string) (ownership.LegacyFacts, error) {
 func (h *slowTestHost) ArchiveOwned(context.Context, []string) error { return nil }
 func (h *slowTestHost) IsWorking(string) bool                         { return false }
 func (h *slowTestHost) PeerJoining(string, string) bool               { return false }
+func (h *slowTestHost) OnOwnerCleared(string, string)                 {}
+func (h *slowTestHost) ClearedTo(string) string                       { return "" }
 func (h *slowTestHost) OnOwnerArchived(string)                 {}
 func (h *slowTestHost) Logf(string, ...any)                    {}
 
@@ -1705,6 +1708,163 @@ func TestOwnershipPhase3Regressions(t *testing.T) {
 		}
 		if v, ok := r.s.own.Inspect(farSID); !ok || v.Home == "" || v.Archived {
 			t.Fatalf("R ownership lost home or marked archived on failure: ok=%v v=%+v", ok, v)
+		}
+	})
+}
+
+func TestOwnershipStage3bRegressions(t *testing.T) {
+	t.Parallel()
+
+	t.Run("OfflineRemoveAndArchiveReconnect", func(t *testing.T) {
+		for _, how := range []string{"leave", "archive"} {
+			t.Run(how, func(t *testing.T) {
+				a := start(t)
+				rn := startPersistNode(t, t.TempDir())
+				t.Cleanup(rn.stop)
+				r := rn.liveView()
+				app := pairLink(t, r, a).App
+				ca := makeChannel(t, a, "ca")
+				var ms api.ChannelMembers
+				a.want(200, "web", "POST", "/v1/internal/channels/"+ca+"/members", api.NewMember{Agent: api.AgentClaude, Node: app, Nick: "H"}, &ms)
+				c := ms.Members[slices.IndexFunc(ms.Members, func(m api.ChannelMember) bool { return m.Nick == "H" })].Session
+				waitCond(t, "initial home synced", func() bool {
+					v, ok := r.s.own.Inspect(c)
+					return ok && v.Home == a.s.self+"/"+ca
+				})
+				rn.stop()
+				waitCond(t, "R offline", func() bool { return !a.s.far.Remote(app).Online() })
+				if how == "leave" {
+					a.want(200, "web", "DELETE", "/v1/internal/channels/"+ca+"/members/"+url.PathEscape(r.s.self+"/agent:"+c), nil, nil)
+				} else {
+					on := true
+					a.want(200, "web", "POST", "/v1/internal/channels/archive", api.ArchiveChannels{Channels: []string{ca}, Archived: &on}, nil)
+				}
+				rn.start()
+				r = rn.liveView()
+				waitCond(t, "R reconnected", func() bool { return a.s.far.Remote(app).Online() })
+				waitCond(t, "R archived after reconnect", func() bool {
+					st, err := r.s.m.State(c)
+					return err == nil && st.Archived
+				})
+				if len(a.s.archivedOf(ca)) != 1 {
+					t.Fatalf("expected %s in A archived list after offline %s", c, how)
+				}
+			})
+		}
+	})
+
+	t.Run("ThreeNodeClearAndOfflinePeerReconnect", func(t *testing.T) {
+		a, r := start(t), start(t)
+		dn := startPersistNode(t, t.TempDir())
+		t.Cleanup(dn.stop)
+		d := dn.liveView()
+		appA := pairLink(t, r, a).App
+		var made serverlink.View
+		r.want(200, "socket", "POST", "/v1/internal/serverlinks", serverlink.NewLink{
+			Name: "Dee", URL: d.base, As: "east",
+			Users: []api.MachineMember{{Who: d.s.self + "/*", All: true, Harness: []string{"*"}}},
+		}, &made)
+		waitCond(t, "Dee pairing need at D", func() bool {
+			var ns api.Needs
+			d.want(200, "socket", "GET", "/v1/internal/needs", nil, &ns)
+			for _, n := range ns.Pending {
+				if n.Kind == api.NeedAppJoin && n.Name == "east" {
+					d.want(200, "socket", "POST", "/v1/internal/needs/"+n.ID, api.NeedAnswer{Allow: true}, nil)
+					return true
+				}
+			}
+			return false
+		})
+		var appD string
+		waitCond(t, "Dee remote online", func() bool {
+			var apps api.Apps
+			d.want(200, "socket", "GET", "/v1/internal/apps", nil, &apps)
+			for _, x := range apps.Apps {
+				if x.Type == "iridium" && x.Name == "east" && d.s.far.Remote(x.ID).Online() {
+					appD = x.ID
+					return true
+				}
+			}
+			return false
+		})
+		ca, cr, cd := makeChannel(t, a, "ca"), makeChannel(t, r, "cr"), makeChannel(t, d, "cd")
+		var ms api.ChannelMembers
+		a.want(200, "web", "POST", "/v1/internal/channels/"+ca+"/members", api.NewMember{Agent: api.AgentClaude, Node: appA, Nick: "H"}, &ms)
+		c := ms.Members[slices.IndexFunc(ms.Members, func(m api.ChannelMember) bool { return m.Nick == "H" })].Session
+		r.want(200, "web", "POST", "/v1/internal/channels/"+cr+"/members", api.NewMember{Session: c, Nick: "HR"}, nil)
+		d.want(200, "web", "POST", "/v1/internal/channels/"+cd+"/members", api.NewMember{Session: c, Node: appD, Nick: "HD"}, nil)
+		waitCond(t, "three seats synced", func() bool {
+			v, ok := r.s.own.Inspect(c)
+			return ok && len(v.RunsIn) >= 3
+		})
+		// Give c message history so /clear creates a new session.
+		code, br := a.send("web", ca, api.Send{Text: "@H before"})
+		if code != 200 {
+			t.Fatalf("send: %d", code)
+		}
+		a.waitSaid("web", ca, " @H ", "ok: #"+strconv.FormatInt(br.Seq, 10)+":")
+		a.idle(c)
+		// Take D offline while R executes /clear; A updates online, D updates on reconnect.
+		dn.stop()
+		var dAppAtR string
+		for _, l := range r.s.links.List() {
+			if l.Name == "Dee" {
+				dAppAtR = l.App
+			}
+		}
+		if dAppAtR != "" {
+			waitCond(t, "D offline at R", func() bool { return !r.s.far.Remote(dAppAtR).Online() })
+		} else {
+			time.Sleep(300 * time.Millisecond)
+		}
+		code, crResp := r.send("web", cr, api.Send{Text: "@HR /clear"})
+		if code != 200 || !crResp.Command {
+			t.Fatalf("@HR /clear: %d %+v", code, crResp)
+		}
+		var nid string
+		waitCond(t, "R and A switched to new session", func() bool {
+			for _, x := range r.s.ch.Agents(cr) {
+				if x != c {
+					nid = x
+					break
+				}
+			}
+			return nid != "" && a.s.ch.In(ca, nid) && !a.s.ch.In(ca, c)
+		})
+		// Restart D; SyncOwnership returns ClearedTo so D swaps cd too.
+		dn.start()
+		d = dn.liveView()
+		waitCond(t, "D swapped on reconnect", func() bool {
+			return d.s.ch.In(cd, nid) && !d.s.ch.In(cd, c)
+		})
+		if v, ok := r.s.own.Inspect(nid); !ok || v.Home != a.s.self+"/"+ca {
+			t.Fatalf("expected home preserved on %s, got ok=%v v=%+v", nid, ok, v)
+		}
+	})
+
+	t.Run("BidirectionalNamesAndRenameWithoutRevBump", func(t *testing.T) {
+		a, r := start(t), start(t)
+		_, app := pairBoth(t, r, a)
+		ca, cr := makeChannel(t, a, "ANAME"), makeChannel(t, r, "RNAME")
+		var ms api.ChannelMembers
+		a.want(200, "web", "POST", "/v1/internal/channels/"+ca+"/members", api.NewMember{Agent: api.AgentClaude, Node: app, Nick: "H"}, &ms)
+		c := ms.Members[slices.IndexFunc(ms.Members, func(m api.ChannelMember) bool { return m.Nick == "H" })].Session
+		r.want(200, "web", "POST", "/v1/internal/channels/"+cr+"/members", api.NewMember{Session: c, Nick: "HR"}, nil)
+		containsName := func(l *live, ch, want string) bool {
+			var raw string
+			l.do("web", "GET", "/v1/internal/channels/"+ch+"/members", nil, &raw)
+			return strings.Contains(raw, want)
+		}
+		waitCond(t, "both directions see names", func() bool {
+			return containsName(a, ca, "RNAME") && containsName(r, cr, "ANAME")
+		})
+		vBefore, _ := r.s.own.Inspect(c)
+		r.want(200, "web", "PATCH", "/v1/internal/channels/"+cr, map[string]any{"name": "NEWNAME"}, nil)
+		waitCond(t, "A receives renamed channel", func() bool {
+			return containsName(a, ca, "NEWNAME")
+		})
+		if vAfter, _ := r.s.own.Inspect(c); vAfter.Rev != vBefore.Rev {
+			t.Fatalf("rename bumped rev %d -> %d", vBefore.Rev, vAfter.Rev)
 		}
 	})
 }

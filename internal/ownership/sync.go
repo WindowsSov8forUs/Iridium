@@ -42,6 +42,7 @@ type SyncSessionResult struct {
 	Ignored   bool     `json:"ignored,omitempty"`
 	Rejected  string   `json:"rejected,omitempty"`
 	Retryable bool     `json:"retryable,omitempty"`
+	ClearedTo string   `json:"clearedTo,omitempty"`
 	View      PeerView `json:"view"`
 }
 
@@ -79,8 +80,9 @@ type OwnershipPush struct {
 	Epoch         int64    `json:"epoch"`
 	Session       string   `json:"session"`
 	Rev           int64    `json:"rev"`
-	OwnerArchived bool     `json:"ownerArchived,omitempty"`
-	View          PeerView `json:"view"`
+	OwnerArchived  bool     `json:"ownerArchived,omitempty"`
+	OwnerClearedTo string   `json:"ownerClearedTo,omitempty"`
+	View           PeerView `json:"view"`
 }
 
 // ArchiveFromHomeReq asks running node R to whole-archive a session from its home channel.
@@ -174,6 +176,15 @@ func (s *Service) HandleSyncOwnership(ctx context.Context, peer string, raw json
 	}
 	for _, item := range req.Sessions {
 		reported[item.Session] = true
+		if to := s.resolveCleared(item.Session); to != "" {
+			reported[to] = true
+			resp.Results = append(resp.Results, SyncSessionResult{
+				Session:   item.Session,
+				AckSeq:    item.Seq,
+				ClearedTo: to,
+			})
+			continue
+		}
 		res := s.applyPeerItem(peer, item, true)
 		if res.Rejected == "" && !res.Retryable {
 			s.syncMu.Lock()
@@ -484,8 +495,14 @@ func (s *Service) applyPeerItem(peer string, item SyncSessionItem, auto bool) Sy
 	}
 
 	changed := !hasRec || !EqualRecords(rec, next)
+	namesChanged := hasRec && !changed && seatsNamesChanged(rec.RemoteRunsIn, next.RemoteRunsIn)
 	if changed {
 		next.Rev = rec.Rev + 1
+		if err := s.st.Put(next); err != nil {
+			return SyncSessionResp{Session: item.Session, Retryable: true, Rejected: err.Error()}
+		}
+	} else if namesChanged {
+		next.Rev = rec.Rev
 		if err := s.st.Put(next); err != nil {
 			return SyncSessionResp{Session: item.Session, Retryable: true, Rejected: err.Error()}
 		}
@@ -529,7 +546,7 @@ func (s *Service) OnPeerConnected(ctx context.Context, peer string) error {
 	}
 	items := make([]SyncSessionItem, 0, len(sids))
 	for _, sid := range sids {
-		item, err := s.buildSyncItem(sid)
+		item, err := s.buildSyncItem(peer, sid)
 		if err != nil {
 			s.host.Logf("ownership: build SyncOwnership item %s for %s: %v", sid, peer, err)
 			s.scheduleSyncRetry(peer)
@@ -566,6 +583,11 @@ func (s *Service) OnPeerConnected(ctx context.Context, peer string) error {
 		}
 		if res.Rejected != "" {
 			s.host.Logf("ownership: peer %s rejected %s during SyncOwnership: %s", peer, res.Session, res.Rejected)
+			continue
+		}
+		if res.ClearedTo != "" {
+			_ = s.st.ClearFarDirty(peer, res.Session, res.AckSeq)
+			s.host.OnOwnerCleared(res.Session, res.ClearedTo)
 			continue
 		}
 		// Unconditional baseline reset on first-packet handshake (handles R's .bak rollback).
@@ -630,8 +652,13 @@ func (s *Service) applyOwnershipPush(_ string, curEpoch int64, msg OwnershipPush
 	}
 	mu := s.sessionLock(msg.Session)
 	mu.Lock()
+	if msg.OwnerClearedTo != "" {
+		mu.Unlock()
+		s.host.OnOwnerCleared(msg.Session, msg.OwnerClearedTo)
+		return nil
+	}
 	if prev, ok, err := s.st.GetFarOwnership(msg.Session); err == nil && ok {
-		if prev.Epoch == msg.Epoch && msg.Rev <= prev.Rev {
+		if prev.Epoch == msg.Epoch && (msg.Rev < prev.Rev || (msg.Rev == prev.Rev && !seatsNamesChanged(prev.View.RunsIn, msg.View.RunsIn))) {
 			mu.Unlock()
 			return nil
 		}
@@ -648,7 +675,7 @@ func (s *Service) applyOwnershipPush(_ string, curEpoch int64, msg OwnershipPush
 	return err
 }
 
-func (s *Service) buildSyncItem(sid string) (SyncSessionItem, error) {
+func (s *Service) buildSyncItem(peer, sid string) (SyncSessionItem, error) {
 	seq, err := s.st.FarSeq(sid)
 	if err != nil {
 		return SyncSessionItem{}, err
@@ -658,6 +685,12 @@ func (s *Service) buildSyncItem(sid string) (SyncSessionItem, error) {
 		return SyncSessionItem{}, err
 	}
 	seats := NormalizeSeats(rawSeats)
+	for i := range seats {
+		_, bare, ok := SplitChannel(seats[i].Channel)
+		if !ok || !s.host.ChannelSharedWithPeer(bare, peer) {
+			seats[i].Name = ""
+		}
+	}
 	recov, err := s.host.LocalArchivedChannels(sid)
 	if err != nil {
 		return SyncSessionItem{}, err
@@ -683,6 +716,58 @@ func (s *Service) buildSyncItem(sid string) (SyncSessionItem, error) {
 		CreatedBy:      createdBy,
 		CreatedChannel: createdCh,
 	}, nil
+}
+
+func (s *Service) resolveCleared(sid string) string {
+	cur := sid
+	seen := map[string]bool{}
+	for cur != "" && !seen[cur] {
+		seen[cur] = true
+		next := s.host.ClearedTo(cur)
+		if next == "" {
+			break
+		}
+		cur = next
+	}
+	if cur == sid {
+		return ""
+	}
+	return cur
+}
+
+func (s *Service) pushClearedToPeers(oldSID, nextSID string) {
+	rec, ok, err := s.st.Get(nextSID)
+	if err != nil || !ok {
+		return
+	}
+	peers := map[string]bool{}
+	for _, seat := range rec.RemoteRunsIn {
+		if node, _, ok := SplitChannel(seat.Channel); ok && node != "" && node != s.host.Node() {
+			peers[node] = true
+		}
+	}
+	for peer := range peers {
+		if ShouldSkipSync(s.host.PeerSupportsOwnership(peer)) || !s.host.PeerOnline(peer) {
+			continue
+		}
+		s.syncMu.Lock()
+		epoch := s.peerRecvEpoch[peer]
+		s.syncMu.Unlock()
+		raw, err := json.Marshal(OwnershipPush{
+			Epoch:          epoch,
+			Session:        oldSID,
+			Rev:            rec.Rev,
+			OwnerClearedTo: nextSID,
+		})
+		if err != nil {
+			continue
+		}
+		go func(p string, payload []byte) {
+			if err := s.host.PushOwnership(s.ctx, p, payload); err != nil {
+				s.host.Logf("ownership: push clear %s->%s to %s failed: %v", oldSID, nextSID, p, err)
+			}
+		}(peer, raw)
+	}
 }
 
 func (s *Service) kickPeerSync(peer string) {
@@ -762,7 +847,7 @@ func (s *Service) flushDirtyPeer(ctx context.Context, peer string) bool {
 	}
 	allOK := true
 	for _, sid := range dirty {
-		item, err := s.buildSyncItem(sid)
+		item, err := s.buildSyncItem(peer, sid)
 		if err != nil {
 			allOK = false
 			continue

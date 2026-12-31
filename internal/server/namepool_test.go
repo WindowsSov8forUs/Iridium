@@ -484,6 +484,8 @@ func TestRestoreReusedAgentName(t *testing.T) {
 				l.want(200, "web", "POST", room+"/archived/"+member, nil, nil)
 			} else {
 				l.want(200, "web", "PATCH", session, api.SessionPatch{Archived: new(false)}, nil)
+				// In Phase 3, session-list restore keeps the agent in archivedOf until brought back.
+				l.want(200, "web", "POST", room+"/archived/"+member, nil, nil)
 			}
 			var ms api.ChannelMembers
 			l.want(200, "web", "GET", room+"/members", nil, &ms)
