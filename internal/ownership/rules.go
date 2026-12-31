@@ -237,6 +237,22 @@ func CombineSeats(local, remote []Seat) []Seat {
 	return NormalizeSeats(all)
 }
 
+// HasUnarchivedSeat reports whether seats contains any unarchived seat other than excludeCh.
+func HasUnarchivedSeat(seats []Seat, excludeCh string) bool {
+	for _, s := range seats {
+		if s.Channel != excludeCh && !s.Archived {
+			return true
+		}
+	}
+	return false
+}
+
+// NeedsArchive reports whether rec owes a pending archive (decisions.md #3670):
+// channel-owned, not yet archived, home still non-empty, and zero unarchived seats remain.
+func NeedsArchive(rec Record, local []Seat, archived bool) bool {
+	return rec.ForChannel && !archived && rec.Home != "" && !HasUnarchivedSeat(CombineSeats(local, rec.RemoteRunsIn), "")
+}
+
 // PickHome chooses the authoritative home channel under decisions.md rules 1-6:
 //   - standalone sessions (!forChannel) and archived sessions have no home;
 //   - if preferred is still seated and unarchived, keep it;
@@ -369,7 +385,40 @@ func ComputeRecord(in ComputeInput) Record {
 				}
 			}
 			if home == "" {
-				home, _ = PickHome(forChannel, in.Archived, preferred, CombineSeats(local, remote))
+				allSeats := CombineSeats(local, remote)
+				home, _ = PickHome(forChannel, in.Archived, preferred, allSeats)
+				// Owed archive (#3670): when zero unarchived seats remain but the session is
+				// still seated in archived channel(s), keep a non-empty home until archiving
+				// succeeds so restarts, reconnects, and turn-ends retry without extra fields.
+				// Seatless sessions (upgrade backfill 5.1#4) and sessions already cleared of
+				// home (e.g. restored from Agent Management) stay empty and are not archived.
+				if home == "" && len(allSeats) > 0 && (!in.HasPrev || in.Prev.Home != "") {
+					for _, candidate := range []string{in.Prev.Home, preferred} {
+						if candidate == "" || IsWildcardChannel(candidate) {
+							continue
+						}
+						for _, s := range allSeats {
+							if s.Channel == candidate {
+								home = candidate
+								break
+							}
+						}
+						if home != "" {
+							break
+						}
+					}
+					if home == "" {
+						for _, s := range allSeats {
+							if !IsWildcardChannel(s.Channel) {
+								home = s.Channel
+								break
+							}
+						}
+					}
+					if home == "" {
+						home = allSeats[0].Channel
+					}
+				}
 			}
 		}
 	}

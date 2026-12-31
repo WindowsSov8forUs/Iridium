@@ -71,7 +71,9 @@ type Host interface {
 	SendSyncOwnership(ctx context.Context, peer string, raw []byte) ([]byte, error)
 	SendSyncSession(ctx context.Context, peer string, raw []byte) ([]byte, error)
 	PushOwnership(ctx context.Context, peer string, raw []byte) error
-	ArchiveOwned(ctx context.Context, sids []string)
+	ArchiveOwned(ctx context.Context, sids []string) error
+	IsWorking(session string) bool
+	PeerJoining(session, peer string) bool
 	OnOwnerArchived(sid string)
 	LegacyFacts(session string) (LegacyFacts, error)
 	Logf(format string, args ...any)
@@ -105,6 +107,7 @@ type Service struct {
 	retrying    map[string]bool
 	pushDirty   map[string]map[string]int64
 	pendingArch map[string]bool
+	pendingAuto map[string]bool
 }
 
 // New creates an ownership Service over st and host.
@@ -126,6 +129,7 @@ func New(st Store, host Host) *Service {
 		retrying:      make(map[string]bool),
 		pushDirty:     make(map[string]map[string]int64),
 		pendingArch:   make(map[string]bool),
+		pendingAuto:   make(map[string]bool),
 	}
 	s.epochSeq.Store(time.Now().UnixNano())
 	return s
@@ -308,17 +312,7 @@ func (s *Service) CheckLeave(sid, ch string) (shouldArchive bool, err error) {
 		return false, err
 	}
 	full := FullChannel(s.host.Node(), ch)
-	for _, seat := range local {
-		if seat.Channel != full && !seat.Archived {
-			return false, nil
-		}
-	}
-	for _, seat := range rec.RemoteRunsIn {
-		if seat.Channel != full && !seat.Archived {
-			return false, nil
-		}
-	}
-	return true, nil
+	return !HasUnarchivedSeat(CombineSeats(local, rec.RemoteRunsIn), full), nil
 }
 
 // OtherActiveCount counts unarchived seats of sid other than excludeCh (full "<node>/<ch>").
@@ -348,22 +342,17 @@ func (s *Service) IsArchivedOnly(sid string) (bool, error) {
 	}
 	if s.host.FarApp(sid) != "" {
 		local, err := s.host.LocalChannels(sid)
-		if err != nil || len(local) == 0 {
+		if err != nil || len(local) == 0 || HasUnarchivedSeat(local, "") {
 			return false, err
 		}
-		for _, seat := range local {
-			if !seat.Archived {
-				return false, nil
-			}
-		}
 		snap, ok, err := s.st.GetFarOwnership(sid)
-		if err != nil || !ok {
+		if err != nil || !ok || !snap.View.ForChannel {
 			return false, err
 		}
 		return !snap.View.HasOtherActive && snap.View.Home != "" && !IsWildcardChannel(snap.View.Home), nil
 	}
 	rec, ok, err := s.st.Get(sid)
-	if err != nil || !ok {
+	if err != nil || !ok || !rec.ForChannel {
 		return false, err
 	}
 	local, err := s.host.LocalChannels(sid)
@@ -371,15 +360,7 @@ func (s *Service) IsArchivedOnly(sid string) (bool, error) {
 		return false, err
 	}
 	all := CombineSeats(local, rec.RemoteRunsIn)
-	if len(all) == 0 {
-		return false, nil
-	}
-	for _, seat := range all {
-		if !seat.Archived {
-			return false, nil
-		}
-	}
-	return true, nil
+	return len(all) > 0 && !HasUnarchivedSeat(all, ""), nil
 }
 
 // CheckArchiveFromHome validates whole-archive authorization from home channel fullCh.
@@ -479,8 +460,19 @@ func (s *Service) queueArchive(sid string) {
 	s.retryMu.Unlock()
 }
 
-// DrainPendingArchives pops all queued orphan sessions and asks the host to archive
-// them outside session/shownMu locks (#3535/#3557).
+func (s *Service) queueAutoArchive(sid string) {
+	if sid == "" {
+		return
+	}
+	s.retryMu.Lock()
+	if !s.closed {
+		s.pendingAuto[sid] = true
+	}
+	s.retryMu.Unlock()
+}
+
+// DrainPendingArchives pops all queued user-initiated orphan sessions and archives
+// them immediately outside session/shownMu locks (#3535/#3557/#3670).
 func (s *Service) DrainPendingArchives(ctx context.Context) {
 	s.retryMu.Lock()
 	if len(s.pendingArch) == 0 {
@@ -494,7 +486,66 @@ func (s *Service) DrainPendingArchives(ctx context.Context) {
 	clear(s.pendingArch)
 	s.retryMu.Unlock()
 	slices.Sort(sids)
-	s.host.ArchiveOwned(ctx, sids)
+	if err := s.host.ArchiveOwned(ctx, sids); err != nil {
+		s.host.Logf("ownership: archive owned %v: %v", sids, err)
+	}
+}
+
+// DrainPendingAutoArchives processes owed archives from startup, reconnect, or upgrade.
+// Idle sessions are archived immediately; working sessions keep home intact and are
+// re-evaluated when their turn finishes (#3670).
+func (s *Service) DrainPendingAutoArchives(ctx context.Context) {
+	s.retryMu.Lock()
+	if len(s.pendingAuto) == 0 {
+		s.retryMu.Unlock()
+		return
+	}
+	sids := make([]string, 0, len(s.pendingAuto))
+	for sid := range s.pendingAuto {
+		sids = append(sids, sid)
+	}
+	clear(s.pendingAuto)
+	s.retryMu.Unlock()
+	slices.Sort(sids)
+	for _, sid := range sids {
+		s.tryAutoArchive(ctx, sid)
+	}
+}
+
+// OnTurnEnded re-evaluates whether sid still owes an archive when its turn finishes (#3670).
+func (s *Service) OnTurnEnded(ctx context.Context, sid string) {
+	if sid == "" || s.host.FarApp(sid) != "" {
+		return
+	}
+	s.tryAutoArchive(ctx, sid)
+}
+
+func (s *Service) tryAutoArchive(ctx context.Context, sid string) {
+	mu := s.sessionLock(sid)
+	mu.Lock()
+	rec, ok, err := s.st.Get(sid)
+	if err != nil || !ok || !rec.ForChannel || rec.Home == "" {
+		mu.Unlock()
+		return
+	}
+	exists, archived, err := s.host.SessionExists(sid)
+	if err != nil || !exists || archived {
+		mu.Unlock()
+		return
+	}
+	local, err := s.host.LocalChannels(sid)
+	if err != nil || !NeedsArchive(rec, local, archived) {
+		mu.Unlock()
+		return
+	}
+	if s.host.IsWorking(sid) {
+		mu.Unlock()
+		return
+	}
+	mu.Unlock()
+	if err := s.host.ArchiveOwned(ctx, []string{sid}); err != nil {
+		s.host.Logf("ownership: auto archive %s: %v", sid, err)
+	}
 }
 
 // OnArchived records a local session's archive or restore state change
@@ -668,16 +719,7 @@ func (s *Service) recomputeLocalWithOrphan(sid string, archivedOverride *bool, f
 		}
 		s.notifyPeers(sid, next, "")
 	}
-	shouldArchive := next.ForChannel && !archived && next.Home == "" && hasRec && rec.Home != ""
-	if shouldArchive {
-		for _, seat := range CombineSeats(local, next.RemoteRunsIn) {
-			if !seat.Archived {
-				shouldArchive = false
-				break
-			}
-		}
-	}
-	return shouldArchive, nil
+	return NeedsArchive(next, local, archived), nil
 }
 
 // markFarChanged records dirty sync state durably and returns immediately.
@@ -801,6 +843,9 @@ func (s *Service) ReconcileStartup() (created, updated, deleted int, err error) 
 				return created, updated, deleted, err
 			}
 			updated++
+		}
+		if exists && NeedsArchive(next, local, info.Archived) {
+			s.queueAutoArchive(sid)
 		}
 	}
 	if created > 0 || updated > 0 || deleted > 0 {

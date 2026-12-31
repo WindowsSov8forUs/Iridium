@@ -988,6 +988,7 @@ func (p linkPeer) Open(ctx context.Context, o sessions.Open) (string, error) {
 			return "", err
 		}
 		s.m.Refresh([]string{here})
+		s.notePeerJoining(here, app)
 		if s.own != nil {
 			if err := s.own.RecordPeerHold(here, app, true); err != nil {
 				s.logf("ownership: record peer hold %s for %s: %v", here, app, err)
@@ -1017,10 +1018,12 @@ func (p linkPeer) Close(ctx context.Context, id string) error {
 	if err := p.s.st.ForgetKept(heldKey(id, whose)); err != nil {
 		return err
 	}
+	p.s.clearPeerJoining(id, whose)
 	if p.s.own != nil {
 		if err := p.s.own.DropPeerHold(id, whose); err != nil {
 			p.s.logf("ownership: drop peer hold %s for %s: %v", id, whose, err)
 		}
+		p.s.own.DrainPendingArchives(ctx)
 	}
 	if !forPeer {
 		return nil

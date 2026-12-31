@@ -680,8 +680,10 @@ func TestOwnershipAutoRestoreClearSlowPeerAndRecoverable(t *testing.T) {
 		return ok && !snap.View.Archived && snap.Rev > snapArch.Rev
 	})
 	vRest, _ := r.s.own.Inspect(sid)
-	if vRest.Archived || vRest.Home == "" {
-		t.Fatalf("expected restored home on R, got %+v", vRest)
+	// In Phase 3 (decisions.md:109,175), archiving sid unseats it from all channels
+	// and clears home, so restoring leaves Archived=false and Home="".
+	if vRest.Archived || vRest.Home != "" {
+		t.Fatalf("expected restored agent with empty home on R, got %+v", vRest)
 	}
 	revRest := vRest.Rev
 	// Duplicate Show does NOT flip marker or bump rev.
@@ -1306,7 +1308,9 @@ func (h *slowTestHost) PushOwnership(ctx context.Context, _ string, raw []byte) 
 func (h *slowTestHost) LegacyFacts(string) (ownership.LegacyFacts, error) {
 	return ownership.LegacyFacts{}, nil
 }
-func (h *slowTestHost) ArchiveOwned(context.Context, []string) {}
+func (h *slowTestHost) ArchiveOwned(context.Context, []string) error { return nil }
+func (h *slowTestHost) IsWorking(string) bool                         { return false }
+func (h *slowTestHost) PeerJoining(string, string) bool               { return false }
 func (h *slowTestHost) OnOwnerArchived(string)                 {}
 func (h *slowTestHost) Logf(string, ...any)                    {}
 
@@ -1483,5 +1487,224 @@ func TestOwnershipPhase3Acceptance(t *testing.T) {
 	r.want(200, "web", "POST", "/v1/internal/agents/archive", api.ArchiveAgents{Sessions: []string{p11SID}, Archived: &archOn}, nil)
 	waitCond(t, "A moves p11 out of chP11 into archived: after OwnerArchived", func() bool {
 		return !a.s.ch.In(chP11, p11SID) && a.s.st.Kept(archivedKey(chP11, r.s.self+"/agent:"+p11SID)) != ""
+	})
+}
+
+func TestOwnershipPhase3Regressions(t *testing.T) {
+	t.Parallel()
+
+	t.Run("FarChildParent_SoleLeave_ArchiveMark_FarClear", func(t *testing.T) {
+		a, r := start(t), start(t)
+		app := pairLink(t, r, a).App
+		ca := makeChannel(t, a, "ca")
+		p := addLocalAgent(t, a, ca, "Parent")
+		var ms api.ChannelMembers
+		a.want(200, "agent-in:"+p, "POST", "/v1/internal/channels/"+ca+"/members", api.NewMember{Agent: api.AgentClaude, Node: app, Nick: "Child"}, &ms)
+		c := ms.Members[slices.IndexFunc(ms.Members, func(m api.ChannelMember) bool { return m.Nick == "Child" })].Session
+		waitCond(t, "sync child", func() bool {
+			_, ok := a.s.own.FarSnapshot(c)
+			return ok
+		})
+		// Part 1.2: parent link preserved on A.
+		if sp := (relayHost{a.s}).Spawned(c); sp == nil || sp.By != p {
+			t.Fatalf("Spawned(%s) = %+v, want By=%s", c, sp, p)
+		}
+		// Part 1.3: archive menu marks far agent.
+		var list []api.Session
+		a.want(200, "web", "GET", "/v1/internal/sessions", nil, &list)
+		foundMark := false
+		for _, row := range list {
+			if row.ID == ca {
+				for _, m := range row.Agents {
+					if m.Session == c {
+						foundMark = m.ArchiveWith
+					}
+				}
+			}
+		}
+		if !foundMark {
+			t.Fatalf("archive menu did not set ArchiveWith for far agent %s", c)
+		}
+		// Part 2.4: cross-node /clear with message history.
+		code, br := a.send("web", ca, api.Send{Text: "@Child before"})
+		if code != 200 {
+			t.Fatalf("send: %d", code)
+		}
+		a.waitSaid("web", ca, " @Child ", "ok: #"+strconv.FormatInt(br.Seq, 10)+":")
+		a.idle(c)
+		code, cr := a.send("web", ca, api.Send{Text: "@Child /clear"})
+		if code != 200 || !cr.Command {
+			t.Fatalf("@Child /clear: %d %+v", code, cr)
+		}
+		var nid string
+		waitCond(t, "far clear moved", func() bool {
+			ags := a.s.ch.Agents(ca)
+			if slices.Contains(ags, c) {
+				return false
+			}
+			for _, x := range ags {
+				if x != p {
+					nid = x
+					return true
+				}
+			}
+			return false
+		})
+		if got := a.s.far.Far(nid); got != app {
+			t.Fatalf("cleared far app=%q want %q", got, app)
+		}
+		if got := a.s.createdBySession(nid); got != p {
+			t.Fatalf("cleared createdBy=%q want %q", got, p)
+		}
+		if st, err := r.s.m.State(c); err != nil || !st.Archived {
+			t.Fatalf("old far session archived=%v err=%v", st.Archived, err)
+		}
+		waitCond(t, "cleared ownership synced", func() bool {
+			v, ok := r.s.own.Inspect(nid)
+			return ok && v.ForChannel && v.Home == a.s.self+"/"+ca
+		})
+		// Part 2.3: plain leave of far agent from sole channel archives at R and keeps in A's archived list.
+		mem := url.PathEscape(r.s.self + "/agent:" + nid)
+		a.want(200, "web", "DELETE", "/v1/internal/channels/"+ca+"/members/"+mem, nil, nil)
+		waitCond(t, "sole leave archived", func() bool {
+			st, err := r.s.m.State(nid)
+			return err == nil && st.Archived && len(a.s.archivedOf(ca)) == 1
+		})
+	})
+
+	t.Run("SessionListArchiveUnseats", func(t *testing.T) {
+		a, r := start(t), start(t)
+		app := pairLink(t, r, a).App
+		c1, c2, ca := makeChannel(t, r, "c1"), makeChannel(t, r, "c2"), makeChannel(t, a, "ca")
+		s := addLocalAgent(t, r, c1, "L")
+		r.want(200, "web", "POST", "/v1/internal/channels/"+c2+"/members", api.NewMember{Session: s}, nil)
+		a.want(200, "web", "POST", "/v1/internal/channels/"+ca+"/members", api.NewMember{Session: s, Node: app}, nil)
+		waitCond(t, "peer seated", func() bool {
+			v, ok := r.s.own.Inspect(s)
+			return ok && slices.ContainsFunc(v.RunsIn, func(x ownership.Seat) bool { return strings.HasPrefix(x.Channel, a.s.self+"/") })
+		})
+		r.want(200, "web", "PATCH", "/v1/internal/sessions/"+s, map[string]any{"archived": true}, nil)
+		waitCond(t, "all unseated", func() bool {
+			return !r.s.ch.In(c1, s) && !r.s.ch.In(c2, s) && !a.s.ch.In(ca, s)
+		})
+		if len(r.s.archivedOf(c1)) != 1 || len(r.s.archivedOf(c2)) != 1 || len(a.s.archivedOf(ca)) != 1 {
+			t.Fatalf("archived lists: c1=%d c2=%d ca=%d", len(r.s.archivedOf(c1)), len(r.s.archivedOf(c2)), len(a.s.archivedOf(ca)))
+		}
+	})
+
+	t.Run("StartupOrphanAndSeatless", func(t *testing.T) {
+		for _, forget := range []bool{false, true} {
+			n := startPersistNode(t, t.TempDir())
+			l := n.liveView()
+			c1 := makeChannel(t, l, "c1")
+			s := addLocalAgent(t, l, c1, "L")
+			// Seatless channel-owned session must NOT be archived (#3670 exception 1).
+			seatless := addLocalAgent(t, l, c1, "SL")
+			l.want(200, "web", "PATCH", "/v1/internal/sessions/"+seatless, map[string]any{"archived": true}, nil)
+			l.want(200, "web", "PATCH", "/v1/internal/sessions/"+seatless, map[string]any{"archived": false}, nil)
+			l.s.inArchiveBatch.Add(1)
+			if err := l.s.m.ArchiveBatch(context.Background(), []string{c1}, true); err != nil {
+				t.Fatal(err)
+			}
+			l.s.inArchiveBatch.Add(-1)
+			if forget {
+				_ = l.s.st.DeleteOwnership(s)
+			}
+			n.stop()
+			n.start()
+			l = n.liveView()
+			waitCond(t, "startup orphan archived", func() bool {
+				st, err := l.s.m.State(s)
+				return err == nil && st.Archived
+			})
+			if st, err := l.s.m.State(seatless); err != nil || st.Archived {
+				t.Fatalf("seatless agent archived=%v err=%v", st.Archived, err)
+			}
+			n.stop()
+		}
+	})
+
+	t.Run("OldPeerDrainAndPeerJoiningGuard", func(t *testing.T) {
+		a, r := start(t), start(t)
+		app := pairLink(t, r, a).App
+		// Exception 2 (#3670): freshly Open'd session omitted from SyncOwnership is NOT archived.
+		rm := a.s.far.Remote(app)
+		fresh, err := rm.Open(context.Background(), sessions.Open{Login: string(api.AgentClaude)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !r.s.isPeerJoining(fresh, a.s.self) {
+			t.Fatalf("expected peerJoining mark on %s for %s", fresh, a.s.self)
+		}
+		hsRaw, _ := json.Marshal(ownership.SyncOwnershipReq{Sessions: nil})
+		if _, err := rm.SyncOwnership(context.Background(), hsRaw); err != nil {
+			t.Fatal(err)
+		}
+		if st, err := r.s.m.State(fresh); err != nil || st.Archived {
+			t.Fatalf("fresh peer-joining session wrongly archived: archived=%v err=%v", st.Archived, err)
+		}
+		// Part 2.5: old peer lets go via Close -> immediate archive.
+		a.s.own.Close()
+		a.s.own = nil
+		ca, cr := makeChannel(t, a, "ca"), makeChannel(t, r, "cr")
+		s := addLocalAgent(t, r, cr, "L")
+		a.want(200, "web", "POST", "/v1/internal/channels/"+ca+"/members", api.NewMember{Session: s, Node: app}, nil)
+		waitCond(t, "old peer hold recorded", func() bool {
+			v, ok := r.s.own.Inspect(s)
+			return ok && slices.ContainsFunc(v.RunsIn, func(x ownership.Seat) bool { return strings.HasPrefix(x.Channel, a.s.self+"/") })
+		})
+		on := true
+		r.want(200, "web", "POST", "/v1/internal/channels/archive", api.ArchiveChannels{Channels: []string{cr}, Archived: &on}, nil)
+		a.want(200, "web", "DELETE", "/v1/internal/channels/"+ca+"/members/"+url.PathEscape(r.s.self+"/agent:"+s), nil, nil)
+		waitCond(t, "old peer drain archived", func() bool {
+			v, ok := r.s.own.Inspect(s)
+			return ok && v.Archived && v.Home == ""
+		})
+	})
+
+	t.Run("StandaloneCwdAndArchiveFailurePropagation", func(t *testing.T) {
+		a := start(t)
+		rn := startPersistNode(t, t.TempDir())
+		t.Cleanup(rn.stop)
+		r := rn.liveView()
+		app := pairLink(t, r, a).App
+		c1 := makeChannel(t, r, "c1")
+		st, err := r.s.m.Create(context.Background(), api.NewSession{Agent: api.AgentClaude, Cwd: r.work}, "网页")
+		if err != nil {
+			t.Fatal(err)
+		}
+		r.want(200, "web", "POST", "/v1/internal/channels/"+c1+"/members", api.NewMember{Session: st}, nil)
+		on := true
+		r.want(200, "web", "POST", "/v1/internal/channels/archive", api.ArchiveChannels{Channels: []string{c1}, Archived: &on}, nil)
+		r.want(200, "web", "PATCH", "/v1/internal/sessions/"+st, map[string]any{"cwd": atHost(filepath.Dir(r.work))}, nil)
+
+		// Part 2.6: R SQLite failure must fail ArchiveFromHome at A and keep seat + home intact.
+		ca := makeChannel(t, a, "ca")
+		var ms api.ChannelMembers
+		a.want(200, "web", "POST", "/v1/internal/channels/"+ca+"/members", api.NewMember{Agent: api.AgentClaude, Node: app, Nick: "F"}, &ms)
+		farSID := ms.Members[slices.IndexFunc(ms.Members, func(m api.ChannelMember) bool { return m.Nick == "F" })].Session
+		waitCond(t, "far synced", func() bool {
+			_, ok := a.s.own.FarSnapshot(farSID)
+			return ok
+		})
+		db, err := sql.Open("sqlite", "file:"+filepath.Join(rn.cfg.StateDir, "iridium.db")+"?_pragma=busy_timeout(5000)")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer db.Close()
+		if _, err := db.Exec("CREATE TRIGGER zz_fail BEFORE UPDATE ON shown WHEN NEW.session='" + farSID + "' BEGIN SELECT RAISE(ABORT,'boom'); END"); err != nil {
+			t.Fatal(err)
+		}
+		var raw string
+		code := a.do("web", "DELETE", "/v1/internal/channels/"+ca+"/members/"+url.PathEscape(r.s.self+"/agent:"+farSID)+"?archive=1", nil, &raw)
+		if code == 200 {
+			t.Fatalf("expected failure when R DB fails, got 200: %s", raw)
+		}
+		if !a.s.ch.In(ca, farSID) {
+			t.Fatalf("A removed %s despite R archive failure", farSID)
+		}
+		if v, ok := r.s.own.Inspect(farSID); !ok || v.Home == "" || v.Archived {
+			t.Fatalf("R ownership lost home or marked archived on failure: ok=%v v=%+v", ok, v)
+		}
 	})
 }

@@ -282,14 +282,28 @@ func TestFarMember(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitUntil(t, 10*time.Second, "started ahead at A", live(true))
-	// Out of the channel: A is told, and it is forgotten here.
+	// Out of its sole channel (Phase 3): channel-owned far agent archives at A and stays
+	// in ch's archived list on B; a standalone session leaving is detached completely.
 	b.want(200, "web", "DELETE", "/v1/internal/channels/"+ch+"/members/"+ident.AgentOf(b.s.self, far), nil, nil)
-	if b.s.far.Far(far) != "" {
-		t.Fatal("still routed there")
+	waitUntil(t, 5*time.Second, "archived at A", func() bool {
+		st, err := a.s.m.State(far)
+		return err == nil && st.Archived
+	})
+	if len(b.s.archivedOf(ch)) != 1 {
+		t.Fatalf("expected far agent in archived list, got %+v", b.s.archivedOf(ch))
+	}
+	ownSID, err := a.s.m.Create(context.Background(), api.NewSession{Agent: api.AgentClaude, Cwd: a.work}, "网页")
+	if err != nil {
+		t.Fatal(err)
+	}
+	b.want(200, "web", "POST", "/v1/internal/channels/"+ch+"/members", api.NewMember{Session: ownSID, Node: rm.App}, nil)
+	b.want(200, "web", "DELETE", "/v1/internal/channels/"+ch+"/members/"+ident.AgentOf(b.s.self, ownSID), nil, nil)
+	if b.s.far.Far(ownSID) != "" {
+		t.Fatal("standalone session still routed there")
 	}
 	// A late snapshot from the old stream cannot restore detached state.
-	rm.OnState("context:"+far, []byte(`{"used":17}`))
-	for _, key := range []string{"session:" + far, "context:" + far} {
+	rm.OnState("context:"+ownSID, []byte(`{"used":17}`))
+	for _, key := range []string{"session:" + ownSID, "context:" + ownSID} {
 		if got := b.s.hub.Get(key); string(got) != "null" {
 			t.Fatalf("still carrying %s", key)
 		}

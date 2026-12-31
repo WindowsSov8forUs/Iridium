@@ -93,6 +93,19 @@ type ArchiveFromHomeReq struct {
 	HolderNonGuest bool   `json:"holderNonGuest,omitempty"`
 }
 
+// ClearSessionReq is sent by channel node A to running node R for cross-node /clear.
+type ClearSessionReq struct {
+	Session string `json:"session"`
+	From    string `json:"from,omitempty"`
+}
+
+// ClearSessionResp is R's reply to ClearSessionReq.
+type ClearSessionResp struct {
+	Session string `json:"session,omitempty"`
+	Status  int    `json:"status,omitempty"`
+	Error   string `json:"error,omitempty"`
+}
+
 // ArchiveFromHomeResp is R's reply to ArchiveFromHomeReq.
 type ArchiveFromHomeResp struct {
 	Session string   `json:"session"`
@@ -127,7 +140,9 @@ func (s *Service) HandleArchiveFromHome(ctx context.Context, peer string, raw js
 		}
 		return json.Marshal(ArchiveFromHomeResp{Session: req.Session, Status: status, Error: err.Error()})
 	}
-	s.host.ArchiveOwned(ctx, []string{req.Session})
+	if err := s.host.ArchiveOwned(ctx, []string{req.Session}); err != nil {
+		return json.Marshal(ArchiveFromHomeResp{Session: req.Session, Status: 500, Error: err.Error()})
+	}
 	rec, _, _ := s.st.Get(req.Session)
 	pv, _ := s.peerViewOf(req.Session, peer)
 	return json.Marshal(ArchiveFromHomeResp{Session: req.Session, Status: 200, Rev: rec.Rev, View: pv})
@@ -159,7 +174,7 @@ func (s *Service) HandleSyncOwnership(ctx context.Context, peer string, raw json
 	}
 	for _, item := range req.Sessions {
 		reported[item.Session] = true
-		res := s.applyPeerItem(peer, item)
+		res := s.applyPeerItem(peer, item, true)
 		if res.Rejected == "" && !res.Retryable {
 			s.syncMu.Lock()
 			if s.peerRecvEpoch[peer] == epoch {
@@ -188,9 +203,12 @@ func (s *Service) HandleSyncOwnership(ctx context.Context, peer string, raw json
 		if reported[r.Session] || !RecordHasPeer(r, peer) {
 			continue
 		}
-		s.clearPeerSeats(r.Session, peer)
+		if s.host.PeerJoining(r.Session, peer) {
+			continue
+		}
+		s.clearPeerSeats(r.Session, peer, true)
 	}
-	s.DrainPendingArchives(ctx)
+	s.DrainPendingAutoArchives(ctx)
 	return json.Marshal(resp)
 }
 
@@ -198,16 +216,16 @@ func (s *Service) HandleSyncOwnership(ctx context.Context, peer string, raw json
 // drops its held: entry or a join attempt fails, while preserving peer's
 // remote_recoverable_in entries (#3507).
 func (s *Service) DropPeerHold(sid, peer string) error {
-	return s.clearPeer(sid, peer, false, "")
+	return s.clearPeer(sid, peer, false, "", false)
 }
 
-func (s *Service) clearPeerSeats(sid, peer string) {
-	if err := s.clearPeer(sid, peer, true, peer); err != nil {
+func (s *Service) clearPeerSeats(sid, peer string, auto bool) {
+	if err := s.clearPeer(sid, peer, true, peer, auto); err != nil {
 		s.host.Logf("ownership: clearPeerSeats %s/%s: %v", sid, peer, err)
 	}
 }
 
-func (s *Service) clearPeer(sid, peer string, clearRecov bool, skipPeer string) error {
+func (s *Service) clearPeer(sid, peer string, clearRecov bool, skipPeer string, auto bool) error {
 	if sid == "" || peer == "" {
 		return nil
 	}
@@ -243,9 +261,6 @@ func (s *Service) clearPeer(sid, peer string, clearRecov bool, skipPeer string) 
 		preferred = rec.Home
 	}
 	prev := rec
-	if node, _, ok := SplitChannel(prev.Home); ok && node == peer {
-		prev.Home = ""
-	}
 	next := ComputeRecord(ComputeInput{
 		Node:        s.host.Node(),
 		Session:     sid,
@@ -266,15 +281,10 @@ func (s *Service) clearPeer(sid, peer string, clearRecov bool, skipPeer string) 
 		return fmt.Errorf("write: %w", err)
 	}
 	s.notifyPeers(sid, next, skipPeer)
-	if rec.Home != "" && next.ForChannel && !archived && next.Home == "" {
-		allArch := true
-		for _, seat := range CombineSeats(localSeats, next.RemoteRunsIn) {
-			if !seat.Archived {
-				allArch = false
-				break
-			}
-		}
-		if allArch {
+	if NeedsArchive(next, localSeats, archived) {
+		if auto {
+			s.queueAutoArchive(sid)
+		} else {
 			s.queueArchive(sid)
 		}
 	}
@@ -326,7 +336,7 @@ func (s *Service) HandleSyncSession(ctx context.Context, peer string, raw json.R
 		Recoverable:    req.Recoverable,
 		CreatedBy:      req.CreatedBy,
 		CreatedChannel: req.CreatedChannel,
-	})
+	}, false)
 	if res.Rejected == "" && !res.Retryable {
 		s.syncMu.Lock()
 		if s.peerRecvEpoch[peer] == req.Epoch && req.Seq > s.peerLastSeq[peer][req.Session] {
@@ -338,7 +348,7 @@ func (s *Service) HandleSyncSession(ctx context.Context, peer string, raw json.R
 	return json.Marshal(res)
 }
 
-func (s *Service) applyPeerItem(peer string, item SyncSessionItem) SyncSessionResp {
+func (s *Service) applyPeerItem(peer string, item SyncSessionItem, auto bool) SyncSessionResp {
 	if item.Session == "" {
 		return SyncSessionResp{Rejected: "empty session"}
 	}
@@ -441,8 +451,8 @@ func (s *Service) applyPeerItem(peer string, item SyncSessionItem) SyncSessionRe
 			remoteSeats = MergePeerSeats(peer, rec.RemoteRunsIn, item.Channels, s.host.Now())
 			if hasRec && prev.Home == FullChannel(peer, "*") {
 				// Expanding "<peer>/*": pick strictly among peer's unarchived channels
-				// (CreatedChannel first, else earliest joinedAt); if none, fall through (#3535).
-				prev.Home = ""
+				// (CreatedChannel first, else earliest joinedAt); if none, keep a seat
+				// as home if owed an archive (#3535/#3670).
 				var peerSeats []Seat
 				for _, seat := range remoteSeats {
 					if node, _, ok := SplitChannel(seat.Channel); ok && node == peer {
@@ -450,6 +460,9 @@ func (s *Service) applyPeerItem(peer string, item SyncSessionItem) SyncSessionRe
 					}
 				}
 				preferred, _ = PickHome(true, false, createdCh, peerSeats)
+				if preferred != "" {
+					prev.Home = ""
+				}
 			} else if hasRec && rec.Home != "" && !IsWildcardChannel(rec.Home) {
 				// Once Home is concrete, never revert it back to CreatedChannel (#3468 item 3).
 				preferred = ""
@@ -483,15 +496,10 @@ func (s *Service) applyPeerItem(peer string, item SyncSessionItem) SyncSessionRe
 	if changed {
 		s.notifyPeers(item.Session, next, peer)
 	}
-	if hasRec && rec.Home != "" && next.ForChannel && !archived && next.Home == "" {
-		allArch := true
-		for _, seat := range CombineSeats(localSeats, next.RemoteRunsIn) {
-			if !seat.Archived {
-				allArch = false
-				break
-			}
-		}
-		if allArch {
+	if NeedsArchive(next, localSeats, archived) {
+		if auto {
+			s.queueAutoArchive(item.Session)
+		} else {
 			s.queueArchive(item.Session)
 		}
 	}

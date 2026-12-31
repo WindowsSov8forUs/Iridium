@@ -1280,3 +1280,10 @@ func (r *Remote) ArchiveFromHome(ctx context.Context, raw json.RawMessage) (json
 	err := r.call(ctx, "ArchiveFromHome", []any{&out}, raw)
 	return out, err
 }
+
+// ClearSession asks running node R to /clear a session held by this node.
+func (r *Remote) ClearSession(ctx context.Context, raw json.RawMessage) (json.RawMessage, error) {
+	var out json.RawMessage
+	err := r.call(ctx, "ClearSession", []any{&out}, raw)
+	return out, err
+}

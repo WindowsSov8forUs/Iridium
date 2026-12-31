@@ -479,6 +479,9 @@ func (s *Server) patch(ctx context.Context, id string, req api.SessionPatch) err
 		if err := s.ss.Archive(ctx, id, *req.Archived); err != nil {
 			return managerErr{err}
 		}
+		if *req.Archived {
+			s.drainPendingUnseats(ctx)
+		}
 		if !*req.Archived && s.st.NameRevision() != before {
 			s.membersChanged()
 		}

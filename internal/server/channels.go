@@ -1295,7 +1295,9 @@ func (s *Server) markSpawned(list []api.Session) {
 	for _, row := range list {
 		fullCh := s.ownFullChannel(row.ID)
 		for j, a := range row.Agents {
-			if s.own != nil && s.far.Far(a.Session) == "" {
+			if s.far != nil && s.far.Far(a.Session) != "" {
+				row.Agents[j].ArchiveWith = s.farWillArchiveWith(a.Session, row.ID)
+			} else if s.own != nil {
 				sole, _ := s.own.CheckLeave(a.Session, row.ID)
 				row.Agents[j].ArchiveWith = sole && s.own.HomeOf(a.Session) == fullCh
 			}
@@ -2688,7 +2690,11 @@ func (s *Server) memberRemove(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	} else {
-		if s.own != nil && (s.far == nil || s.far.Far(id) == "") {
+		if s.far != nil && s.far.Far(id) != "" {
+			if s.farIsSoleChannel(id, ch) {
+				archive = true
+			}
+		} else if s.own != nil {
 			if sole, err := s.own.CheckLeave(id, ch); err == nil && sole {
 				archive = true
 			}
