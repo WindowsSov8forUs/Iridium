@@ -2,11 +2,35 @@ package ownership
 
 import (
 	"context"
+	"errors"
+	"net/http"
 	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
 )
+
+// Typed refusal errors for whole-archive validation (design.md 4.2).
+var (
+	ErrNotHome           = errors.New("not the agent's home channel")
+	ErrRevConflict       = errors.New("agent ownership changed; refresh and confirm again")
+	ErrHasOtherActive    = errors.New("agent is still active in another channel")
+	ErrUnconfirmedPeer   = errors.New("agent's home channel has not synced from its peer yet")
+	ErrNotCreator        = errors.New("an agent may archive only a session it created")
+	ErrGuestMultiChannel = errors.New("a guest cannot archive an agent active in another channel")
+)
+
+// StatusCode maps ownership refusal errors to HTTP status codes.
+func StatusCode(err error) int {
+	switch {
+	case errors.Is(err, ErrRevConflict), errors.Is(err, ErrUnconfirmedPeer):
+		return http.StatusConflict
+	case errors.Is(err, ErrNotHome), errors.Is(err, ErrHasOtherActive), errors.Is(err, ErrNotCreator), errors.Is(err, ErrGuestMultiChannel):
+		return http.StatusForbidden
+	default:
+		return 0
+	}
+}
 
 // Store is the persistence contract implemented by internal/store/ownership.go.
 type Store interface {
@@ -47,6 +71,8 @@ type Host interface {
 	SendSyncOwnership(ctx context.Context, peer string, raw []byte) ([]byte, error)
 	SendSyncSession(ctx context.Context, peer string, raw []byte) ([]byte, error)
 	PushOwnership(ctx context.Context, peer string, raw []byte) error
+	ArchiveOwned(ctx context.Context, sids []string)
+	OnOwnerArchived(sid string)
 	LegacyFacts(session string) (LegacyFacts, error)
 	Logf(format string, args ...any)
 }
@@ -72,12 +98,13 @@ type Service struct {
 	peerSendEpoch map[string]int64                    // A's latest epoch received from running node R
 	pendingPushes map[string]map[string]OwnershipPush // pushes received before SyncOwnership returned
 
-	retryMu    sync.Mutex
-	closed     bool
-	syncActive map[string]bool
-	pushActive map[string]bool
-	retrying   map[string]bool
-	pushDirty  map[string]map[string]int64
+	retryMu     sync.Mutex
+	closed      bool
+	syncActive  map[string]bool
+	pushActive  map[string]bool
+	retrying    map[string]bool
+	pushDirty   map[string]map[string]int64
+	pendingArch map[string]bool
 }
 
 // New creates an ownership Service over st and host.
@@ -98,6 +125,7 @@ func New(st Store, host Host) *Service {
 		pushActive:    make(map[string]bool),
 		retrying:      make(map[string]bool),
 		pushDirty:     make(map[string]map[string]int64),
+		pendingArch:   make(map[string]bool),
 	}
 	s.epochSeq.Store(time.Now().UnixNano())
 	return s
@@ -185,29 +213,197 @@ func (s *Service) OnJoined(_ context.Context, sid, ch string) error {
 	return s.recomputeLocal(sid, nil, true, "")
 }
 
-// OnLeft records session leaving a local channel (called via channel.Service hook).
-func (s *Service) OnLeft(_ context.Context, sid, ch string) error {
+// HomeOf returns the authoritative home channel ("<node>/<ch>") for a local or far session.
+func (s *Service) HomeOf(sid string) string {
+	if sid == "" {
+		return ""
+	}
+	if s.host.FarApp(sid) != "" {
+		if snap, ok, err := s.st.GetFarOwnership(sid); err == nil && ok {
+			return snap.View.Home
+		}
+		return ""
+	}
+	if rec, ok, err := s.st.Get(sid); err == nil && ok {
+		return rec.Home
+	}
+	return ""
+}
+
+// CreatedByOf returns the parent agent ID ("<node>/agent:<sid>") that started sid, if any.
+func (s *Service) CreatedByOf(sid string) string {
+	if sid == "" {
+		return ""
+	}
+	if rec, ok, err := s.st.Get(sid); err == nil && ok {
+		return rec.CreatedBy
+	}
+	return ""
+}
+
+// PeerHoldsSeat reports whether peer has any active seat (including "<peer>/*") for sid.
+func (s *Service) PeerHoldsSeat(sid, peer string) bool {
+	if sid == "" || peer == "" {
+		return false
+	}
+	rec, ok, err := s.st.Get(sid)
+	if err != nil || !ok {
+		return false
+	}
+	for _, seat := range rec.RemoteRunsIn {
+		if node, _, ok := SplitChannel(seat.Channel); ok && node == peer {
+			return true
+		}
+	}
+	return false
+}
+
+// CheckLeave reports whether removing sid from local channel ch leaves a
+// channel-owned session with zero remaining unarchived channels (so it must be archived).
+func (s *Service) CheckLeave(sid, ch string) (shouldArchive bool, err error) {
+	if sid == "" || ch == "" || s.host.FarApp(sid) != "" {
+		return false, nil
+	}
+	rec, ok, err := s.st.Get(sid)
+	if err != nil || !ok || !rec.ForChannel {
+		return false, err
+	}
+	_, archived, err := s.host.SessionExists(sid)
+	if err != nil || archived {
+		return false, err
+	}
+	local, err := s.host.LocalChannels(sid)
+	if err != nil {
+		return false, err
+	}
+	full := FullChannel(s.host.Node(), ch)
+	for _, seat := range local {
+		if seat.Channel != full && !seat.Archived {
+			return false, nil
+		}
+	}
+	for _, seat := range rec.RemoteRunsIn {
+		if seat.Channel != full && !seat.Archived {
+			return false, nil
+		}
+	}
+	return true, nil
+}
+
+// OtherActiveCount counts unarchived seats of sid other than excludeCh (full "<node>/<ch>").
+func (s *Service) OtherActiveCount(sid, excludeCh string) (int, error) {
+	rec, ok, err := s.st.Get(sid)
+	if err != nil || !ok {
+		return 0, err
+	}
+	local, err := s.host.LocalChannels(sid)
+	if err != nil {
+		return 0, err
+	}
+	count := 0
+	for _, seat := range CombineSeats(local, rec.RemoteRunsIn) {
+		if seat.Channel != excludeCh && !seat.Archived {
+			count++
+		}
+	}
+	return count, nil
+}
+
+// IsArchivedOnly reports whether sid is seated in at least one channel and all
+// of its seats are archived (read-only gate, design.md 4.1).
+func (s *Service) IsArchivedOnly(sid string) (bool, error) {
+	if sid == "" {
+		return false, nil
+	}
+	if s.host.FarApp(sid) != "" {
+		local, err := s.host.LocalChannels(sid)
+		if err != nil || len(local) == 0 {
+			return false, err
+		}
+		for _, seat := range local {
+			if !seat.Archived {
+				return false, nil
+			}
+		}
+		snap, ok, err := s.st.GetFarOwnership(sid)
+		if err != nil || !ok {
+			return false, err
+		}
+		return !snap.View.HasOtherActive && snap.View.Home != "" && !IsWildcardChannel(snap.View.Home), nil
+	}
+	rec, ok, err := s.st.Get(sid)
+	if err != nil || !ok {
+		return false, err
+	}
+	local, err := s.host.LocalChannels(sid)
+	if err != nil {
+		return false, err
+	}
+	all := CombineSeats(local, rec.RemoteRunsIn)
+	if len(all) == 0 {
+		return false, nil
+	}
+	for _, seat := range all {
+		if !seat.Archived {
+			return false, nil
+		}
+	}
+	return true, nil
+}
+
+// CheckArchiveFromHome validates whole-archive authorization from home channel fullCh.
+func (s *Service) CheckArchiveFromHome(sid, fullCh string, expectedRev int64, allowShared bool, byAgent string, holderNonGuest bool) (Record, error) {
+	rec, ok, err := s.st.Get(sid)
+	if err != nil {
+		return Record{}, err
+	}
+	if !ok || !rec.ForChannel || rec.Home == "" {
+		return Record{}, ErrNotHome
+	}
+	if IsWildcardChannel(rec.Home) {
+		return Record{}, ErrUnconfirmedPeer
+	}
+	if expectedRev > 0 && rec.Rev != expectedRev {
+		return Record{}, ErrRevConflict
+	}
+	if rec.Home != fullCh {
+		return Record{}, ErrNotHome
+	}
+	otherActive, err := s.OtherActiveCount(sid, fullCh)
+	if err != nil {
+		return Record{}, err
+	}
+	if byAgent != "" {
+		if rec.CreatedBy == "" || rec.CreatedBy != byAgent {
+			return Record{}, ErrNotCreator
+		}
+		if otherActive > 0 && !holderNonGuest {
+			return Record{}, ErrGuestMultiChannel
+		}
+	} else if !allowShared && otherActive > 0 {
+		return Record{}, ErrHasOtherActive
+	}
+	return rec, nil
+}
+
+// Remove is the single entry point when sid leaves local channel ch.
+// For local sessions it returns shouldArchive=true when the agent is channel-owned
+// and no unarchived seat remains.
+func (s *Service) Remove(_ context.Context, sid, ch string) (bool, error) {
 	if sid == "" || ch == "" {
-		return nil
+		return false, nil
 	}
 	if app := s.host.FarApp(sid); app != "" {
-		return s.markFarChanged(app, sid, true)
+		return false, s.markFarChanged(app, sid, true)
 	}
-	return s.recomputeLocal(sid, nil, true, "")
+	return s.recomputeLocalWithOrphan(sid, nil, true, "")
 }
 
-// OnChannelArchived records local channels becoming archived and triggers
-// async background sync for any far agents seated inside them.
-func (s *Service) OnChannelArchived(_ context.Context, channels []string) error {
-	return s.handleChannelsState(channels)
-}
-
-// OnChannelRestored records local channels becoming active again.
-func (s *Service) OnChannelRestored(_ context.Context, channels []string) error {
-	return s.handleChannelsState(channels)
-}
-
-func (s *Service) handleChannelsState(channels []string) error {
+// ArchiveChannels is the single entry point when local channels are archived (on=true)
+// or restored (on=false). Orphaned local agents are queued in pendingArch instead of
+// being archived immediately so callers holding session locks (e.g. ArchiveBatch) never
+// deadlock (#3535/#3557). Call DrainPendingArchives after locks are released.
+func (s *Service) ArchiveChannels(_ context.Context, channels []string, on bool) error {
 	seen := make(map[string]bool)
 	peers := make(map[string]bool)
 	var firstErr error
@@ -224,7 +420,11 @@ func (s *Service) handleChannelsState(channels []string) error {
 					peers[app] = true
 				}
 			} else {
-				err = s.recomputeLocal(sid, nil, true, "")
+				var shouldArch bool
+				shouldArch, err = s.recomputeLocalWithOrphan(sid, nil, true, "")
+				if err == nil && on && shouldArch {
+					s.queueArchive(sid)
+				}
 			}
 			if err != nil && firstErr == nil {
 				firstErr = err
@@ -235,6 +435,35 @@ func (s *Service) handleChannelsState(channels []string) error {
 		s.kickPeerSync(peer)
 	}
 	return firstErr
+}
+
+func (s *Service) queueArchive(sid string) {
+	if sid == "" {
+		return
+	}
+	s.retryMu.Lock()
+	if !s.closed {
+		s.pendingArch[sid] = true
+	}
+	s.retryMu.Unlock()
+}
+
+// DrainPendingArchives pops all queued orphan sessions and asks the host to archive
+// them outside session/shownMu locks (#3535/#3557).
+func (s *Service) DrainPendingArchives(ctx context.Context) {
+	s.retryMu.Lock()
+	if len(s.pendingArch) == 0 {
+		s.retryMu.Unlock()
+		return
+	}
+	sids := make([]string, 0, len(s.pendingArch))
+	for sid := range s.pendingArch {
+		sids = append(sids, sid)
+	}
+	clear(s.pendingArch)
+	s.retryMu.Unlock()
+	slices.Sort(sids)
+	s.host.ArchiveOwned(ctx, sids)
 }
 
 // OnArchived records a local session's archive or restore state change
@@ -342,17 +571,22 @@ func (s *Service) OnFarRecoverableChanged(_ context.Context, sid string) error {
 // Record fields (archived bit, local seat membership, or local channel archive
 // flag) genuinely flipped.
 func (s *Service) recomputeLocal(sid string, archivedOverride *bool, forceBump bool, preferred string) error {
+	_, err := s.recomputeLocalWithOrphan(sid, archivedOverride, forceBump, preferred)
+	return err
+}
+
+func (s *Service) recomputeLocalWithOrphan(sid string, archivedOverride *bool, forceBump bool, preferred string) (bool, error) {
 	mu := s.sessionLock(sid)
 	mu.Lock()
 	defer mu.Unlock()
 
 	rec, hasRec, err := s.st.Get(sid)
 	if err != nil {
-		return err
+		return false, err
 	}
 	local, err := s.host.LocalChannels(sid)
 	if err != nil {
-		return err
+		return false, err
 	}
 	var archived bool
 	if archivedOverride != nil {
@@ -360,12 +594,25 @@ func (s *Service) recomputeLocal(sid string, archivedOverride *bool, forceBump b
 	} else {
 		_, archived, err = s.host.SessionExists(sid)
 		if err != nil {
-			return err
+			return false, err
 		}
 	}
 	leg, err := s.host.LegacyFacts(sid)
 	if err != nil {
-		return err
+		return false, err
+	}
+	remoteSeats := rec.RemoteRunsIn
+	remoteRecov := rec.RemoteRecoverableIn
+	if archived && len(remoteSeats) > 0 {
+		extra := make([]string, 0, len(remoteRecov)+len(remoteSeats))
+		extra = append(extra, remoteRecov...)
+		for _, seat := range remoteSeats {
+			if !IsWildcardChannel(seat.Channel) {
+				extra = append(extra, seat.Channel)
+			}
+		}
+		remoteRecov = NormalizeStrings(extra)
+		remoteSeats = nil
 	}
 	next := ComputeRecord(ComputeInput{
 		Node:        s.host.Node(),
@@ -373,24 +620,33 @@ func (s *Service) recomputeLocal(sid string, archivedOverride *bool, forceBump b
 		Prev:        rec,
 		HasPrev:     hasRec,
 		LocalSeats:  local,
-		RemoteSeats: rec.RemoteRunsIn,
-		RemoteRecov: rec.RemoteRecoverableIn,
+		RemoteSeats: remoteSeats,
+		RemoteRecov: remoteRecov,
 		Archived:    archived,
 		Legacy:      leg,
 		Preferred:   preferred,
 	})
 	// Do not create rows for untracked sessions that have no seats or legacy ownership.
 	if !hasRec && !next.ForChannel && len(local) == 0 && len(next.RemoteRunsIn) == 0 {
-		return nil
+		return false, nil
 	}
 	if !hasRec || !EqualRecords(rec, next) || forceBump {
 		next.Rev = rec.Rev + 1
 		if err := s.st.Put(next); err != nil {
-			return err
+			return false, err
 		}
 		s.notifyPeers(sid, next, "")
 	}
-	return nil
+	shouldArchive := next.ForChannel && !archived && next.Home == "" && hasRec && rec.Home != ""
+	if shouldArchive {
+		for _, seat := range CombineSeats(local, next.RemoteRunsIn) {
+			if !seat.Archived {
+				shouldArchive = false
+				break
+			}
+		}
+	}
+	return shouldArchive, nil
 }
 
 // markFarChanged records dirty sync state durably and returns immediately.

@@ -1273,3 +1273,10 @@ func (r *Remote) SyncSession(ctx context.Context, raw json.RawMessage) (json.Raw
 	err := r.call(ctx, "SyncSession", []any{&out}, raw)
 	return out, err
 }
+
+// ArchiveFromHome asks running node R to whole-archive a session from its home channel.
+func (r *Remote) ArchiveFromHome(ctx context.Context, raw json.RawMessage) (json.RawMessage, error) {
+	var out json.RawMessage
+	err := r.call(ctx, "ArchiveFromHome", []any{&out}, raw)
+	return out, err
+}

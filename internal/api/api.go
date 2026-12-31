@@ -158,9 +158,10 @@ type Session struct {
 	Voices []string `json:"voices,omitempty"`
 	// Agents: of a channel, the agents in it (docs/channels.md), in the order they joined. In: of
 	// a session, the channels it is in. Spawned: where it was started, if for a channel.
-	Agents  []ChannelAgent `json:"agents,omitempty"`
-	In      []string       `json:"in,omitempty"`
-	Spawned *Spawned       `json:"spawned,omitempty"`
+	Agents    []ChannelAgent `json:"agents,omitempty"`
+	In        []string       `json:"in,omitempty"`
+	Spawned   *Spawned       `json:"spawned,omitempty"`
+	Ownership *Ownership     `json:"ownership,omitempty"`
 	// Done: a subagent that has finished (Claude: its transcript ends with its final answer, or it was stopped); the
 	// sidebar shows a subagent only while it works.
 	Done bool `json:"done,omitempty"`

@@ -76,10 +76,61 @@ type SyncSessionResp struct {
 
 // OwnershipPush is sent from R to A when a local session's ownership view changes.
 type OwnershipPush struct {
-	Epoch   int64    `json:"epoch"`
+	Epoch         int64    `json:"epoch"`
+	Session       string   `json:"session"`
+	Rev           int64    `json:"rev"`
+	OwnerArchived bool     `json:"ownerArchived,omitempty"`
+	View          PeerView `json:"view"`
+}
+
+// ArchiveFromHomeReq asks running node R to whole-archive a session from its home channel.
+type ArchiveFromHomeReq struct {
+	Session        string `json:"session"`
+	Channel        string `json:"channel"` // bare channel ID on peer node
+	ExpectedRev    int64  `json:"expectedRev,omitempty"`
+	AllowShared    bool   `json:"allowShared"`
+	ByAgent        string `json:"byAgent,omitempty"`
+	HolderNonGuest bool   `json:"holderNonGuest,omitempty"`
+}
+
+// ArchiveFromHomeResp is R's reply to ArchiveFromHomeReq.
+type ArchiveFromHomeResp struct {
 	Session string   `json:"session"`
+	Status  int      `json:"status,omitempty"`
+	Error   string   `json:"error,omitempty"`
 	Rev     int64    `json:"rev"`
 	View    PeerView `json:"view"`
+}
+
+// HandleArchiveFromHome validates whole-archive authorization from peer's home
+// channel and triggers global archival outside session locks.
+func (s *Service) HandleArchiveFromHome(ctx context.Context, peer string, raw json.RawMessage) (json.RawMessage, error) {
+	if peer == "" {
+		return nil, fmt.Errorf("ownership: empty peer")
+	}
+	var req ArchiveFromHomeReq
+	if err := json.Unmarshal(raw, &req); err != nil {
+		return nil, fmt.Errorf("ownership: decode ArchiveFromHomeReq: %w", err)
+	}
+	if req.Session == "" || req.Channel == "" {
+		return json.Marshal(ArchiveFromHomeResp{Session: req.Session, Status: 400, Error: "session and channel are required"})
+	}
+	fullCh := FullChannel(peer, req.Channel)
+	mu := s.sessionLock(req.Session)
+	mu.Lock()
+	_, err := s.CheckArchiveFromHome(req.Session, fullCh, req.ExpectedRev, req.AllowShared, req.ByAgent, req.HolderNonGuest)
+	mu.Unlock()
+	if err != nil {
+		status := StatusCode(err)
+		if status == 0 {
+			return nil, err
+		}
+		return json.Marshal(ArchiveFromHomeResp{Session: req.Session, Status: status, Error: err.Error()})
+	}
+	s.host.ArchiveOwned(ctx, []string{req.Session})
+	rec, _, _ := s.st.Get(req.Session)
+	pv, _ := s.peerViewOf(req.Session, peer)
+	return json.Marshal(ArchiveFromHomeResp{Session: req.Session, Status: 200, Rev: rec.Rev, View: pv})
 }
 
 // HandleSyncOwnership runs on running node R when channel node A sends its
@@ -87,7 +138,7 @@ type OwnershipPush struct {
 // lastSeq[peer, sid] for every reported session (handling A's .bak rollback),
 // clears peer's seats on any session omitted from req.Sessions (when A rolled
 // back past that session's join), validates inputs, and returns redacted PeerViews.
-func (s *Service) HandleSyncOwnership(_ context.Context, peer string, raw json.RawMessage) (json.RawMessage, error) {
+func (s *Service) HandleSyncOwnership(ctx context.Context, peer string, raw json.RawMessage) (json.RawMessage, error) {
 	if peer == "" {
 		return nil, fmt.Errorf("ownership: empty peer")
 	}
@@ -139,6 +190,7 @@ func (s *Service) HandleSyncOwnership(_ context.Context, peer string, raw json.R
 		}
 		s.clearPeerSeats(r.Session, peer)
 	}
+	s.DrainPendingArchives(ctx)
 	return json.Marshal(resp)
 }
 
@@ -214,13 +266,25 @@ func (s *Service) clearPeer(sid, peer string, clearRecov bool, skipPeer string) 
 		return fmt.Errorf("write: %w", err)
 	}
 	s.notifyPeers(sid, next, skipPeer)
+	if rec.Home != "" && next.ForChannel && !archived && next.Home == "" {
+		allArch := true
+		for _, seat := range CombineSeats(localSeats, next.RemoteRunsIn) {
+			if !seat.Archived {
+				allArch = false
+				break
+			}
+		}
+		if allArch {
+			s.queueArchive(sid)
+		}
+	}
 	return nil
 }
 
 // HandleSyncSession runs on running node R when channel node A sends a single
 // session's full channel snapshot. Stale epochs or seq <= lastSeq are ignored
 // without dropping newer state.
-func (s *Service) HandleSyncSession(_ context.Context, peer string, raw json.RawMessage) (json.RawMessage, error) {
+func (s *Service) HandleSyncSession(ctx context.Context, peer string, raw json.RawMessage) (json.RawMessage, error) {
 	if peer == "" {
 		return nil, fmt.Errorf("ownership: empty peer")
 	}
@@ -270,6 +334,7 @@ func (s *Service) HandleSyncSession(_ context.Context, peer string, raw json.Raw
 		}
 		s.syncMu.Unlock()
 	}
+	s.DrainPendingArchives(ctx)
 	return json.Marshal(res)
 }
 
@@ -355,10 +420,23 @@ func (s *Service) applyPeerItem(peer string, item SyncSessionItem) SyncSessionRe
 		var remoteSeats []Seat
 		preferred := createdCh
 		prev := rec
-		if access == PeerRecoverableOnly {
-			remoteSeats = nil
+		if access == PeerRecoverableOnly || archived {
+			// If R already archived the session, keep peer seats out of RemoteRunsIn
+			// and record peer's reported channels as recoverable so A reconciles cleanly.
+			remoteSeats = rec.RemoteRunsIn
+			if archived {
+				recovAdd := make([]string, 0, len(remoteRecov)+len(item.Channels))
+				recovAdd = append(recovAdd, remoteRecov...)
+				for _, seat := range item.Channels {
+					recovAdd = append(recovAdd, seat.Channel)
+				}
+				remoteRecov = NormalizeStrings(recovAdd)
+				remoteSeats = MergePeerSeats(peer, rec.RemoteRunsIn, nil, s.host.Now())
+			}
 			preferred = ""
-			createdBy = ""
+			if access == PeerRecoverableOnly {
+				createdBy = ""
+			}
 		} else {
 			remoteSeats = MergePeerSeats(peer, rec.RemoteRunsIn, item.Channels, s.host.Now())
 			if hasRec && prev.Home == FullChannel(peer, "*") {
@@ -404,6 +482,18 @@ func (s *Service) applyPeerItem(peer string, item SyncSessionItem) SyncSessionRe
 	})
 	if changed {
 		s.notifyPeers(item.Session, next, peer)
+	}
+	if hasRec && rec.Home != "" && next.ForChannel && !archived && next.Home == "" {
+		allArch := true
+		for _, seat := range CombineSeats(localSeats, next.RemoteRunsIn) {
+			if !seat.Archived {
+				allArch = false
+				break
+			}
+		}
+		if allArch {
+			s.queueArchive(item.Session)
+		}
 	}
 	return SyncSessionResp{
 		Session: item.Session,
@@ -479,6 +569,9 @@ func (s *Service) OnPeerConnected(ctx context.Context, peer string) error {
 			s.host.Logf("ownership: save far snapshot %s: %v", res.Session, err)
 		}
 		_ = s.st.ClearFarDirty(peer, res.Session, res.AckSeq)
+		if res.View.Archived {
+			s.host.OnOwnerArchived(res.Session)
+		}
 	}
 	// Replay any pushes that arrived on this epoch before SyncOwnership returned.
 	for _, msg := range pending {
@@ -519,7 +612,8 @@ func (s *Service) HandleOwnershipPush(_ context.Context, peer string, raw json.R
 		return nil
 	}
 	s.syncMu.Unlock()
-	return s.applyOwnershipPush(peer, curEpoch, msg)
+	err := s.applyOwnershipPush(peer, curEpoch, msg)
+	return err
 }
 
 func (s *Service) applyOwnershipPush(_ string, curEpoch int64, msg OwnershipPush) error {
@@ -528,17 +622,22 @@ func (s *Service) applyOwnershipPush(_ string, curEpoch int64, msg OwnershipPush
 	}
 	mu := s.sessionLock(msg.Session)
 	mu.Lock()
-	defer mu.Unlock()
 	if prev, ok, err := s.st.GetFarOwnership(msg.Session); err == nil && ok {
 		if prev.Epoch == msg.Epoch && msg.Rev <= prev.Rev {
+			mu.Unlock()
 			return nil
 		}
 	}
-	return s.st.PutFarOwnership(msg.Session, FarSnapshot{
+	err := s.st.PutFarOwnership(msg.Session, FarSnapshot{
 		Epoch: msg.Epoch,
 		Rev:   msg.Rev,
 		View:  msg.View,
 	})
+	mu.Unlock()
+	if err == nil && (msg.OwnerArchived || msg.View.Archived) {
+		s.host.OnOwnerArchived(msg.Session)
+	}
+	return err
 }
 
 func (s *Service) buildSyncItem(sid string) (SyncSessionItem, error) {
@@ -701,16 +800,22 @@ func (s *Service) flushDirtyPeer(ctx context.Context, peer string) bool {
 			_ = s.st.ClearFarDirty(peer, sid, item.Seq)
 			continue
 		}
+		ownerArch := false
 		if !resp.Ignored {
 			if prev, ok, _ := s.st.GetFarOwnership(sid); !ok || prev.Epoch != epoch || resp.Rev > prev.Rev {
-				_ = s.st.PutFarOwnership(sid, FarSnapshot{
+				if err := s.st.PutFarOwnership(sid, FarSnapshot{
 					Epoch: epoch,
 					Rev:   resp.Rev,
 					View:  resp.View,
-				})
+				}); err == nil && resp.View.Archived {
+					ownerArch = true
+				}
 			}
 		}
 		_ = s.st.ClearFarDirty(peer, sid, resp.AckSeq)
+		if ownerArch {
+			s.host.OnOwnerArchived(sid)
+		}
 	}
 	return allOK
 }
@@ -853,7 +958,7 @@ func (s *Service) flushPushPeer(peer string) bool {
 		s.syncMu.Lock()
 		epoch := s.peerRecvEpoch[peer]
 		s.syncMu.Unlock()
-		raw, err := json.Marshal(OwnershipPush{Epoch: epoch, Session: id, Rev: rec.Rev, View: pv})
+		raw, err := json.Marshal(OwnershipPush{Epoch: epoch, Session: id, Rev: rec.Rev, OwnerArchived: archived, View: pv})
 		if err != nil {
 			allOK = false
 			continue

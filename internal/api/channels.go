@@ -210,6 +210,25 @@ type Spawned struct {
 	Channel string `json:"channel"`
 }
 
+// OwnershipSeat is one caller-visible channel seat in Ownership.
+type OwnershipSeat struct {
+	Channel  string `json:"channel"`
+	Name     string `json:"name,omitempty"`
+	Archived bool   `json:"archived,omitempty"`
+}
+
+// Ownership is the caller-visible home-channel summary of a session.
+type Ownership struct {
+	ForChannel         bool            `json:"forChannel"`
+	Home               string          `json:"home,omitempty"`
+	HomeHidden         bool            `json:"homeHidden,omitempty"`
+	CreatedBy          string          `json:"createdBy,omitempty"`
+	RunsIn             []OwnershipSeat `json:"runsIn,omitempty"`
+	OtherChannelsCount int             `json:"otherChannelsCount,omitempty"`
+	CanArchive         bool            `json:"canArchive,omitempty"`
+	Rev                int64           `json:"rev,omitempty"`
+}
+
 // ChannelSetup is who a new channel has beside the agent it is made with. Agents: more agents,
 // each a session of its own (NewMember), in it by a subscription: called by what names it, what
 // it writes there said there. People: who may speak in it ("*" everyone, "<app>/*",

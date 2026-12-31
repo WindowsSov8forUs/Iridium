@@ -125,6 +125,7 @@ type Peer interface {
 type OwnershipPeer interface {
 	SyncOwnership(ctx context.Context, raw json.RawMessage) (json.RawMessage, error)
 	SyncSession(ctx context.Context, raw json.RawMessage) (json.RawMessage, error)
+	ArchiveFromHome(ctx context.Context, raw json.RawMessage) (json.RawMessage, error)
 }
 
 var PeerCalls = map[string]bool{
@@ -152,7 +153,7 @@ func Methods() []string {
 			out = append(out, n)
 		}
 	}
-	out = append(out, "InputState", "RevokeTurn", "SyncOwnership", "SyncSession")
+	out = append(out, "InputState", "RevokeTurn", "SyncOwnership", "SyncSession", "ArchiveFromHome")
 	return out
 }
 
@@ -421,7 +422,7 @@ func answer(ctx context.Context, local Sessions, feed *Feed, p Peer, m Msg, repl
 	if err != nil {
 		return nil, err
 	}
-	if m.M == "SyncOwnership" || m.M == "SyncSession" {
+	if m.M == "SyncOwnership" || m.M == "SyncSession" || m.M == "ArchiveFromHome" {
 		op, ok := p.(OwnershipPeer)
 		if !ok {
 			return nil, fmt.Errorf("%w: %s is not supported", session.ErrBadRequest, m.M)
@@ -431,10 +432,13 @@ func answer(ctx context.Context, local Sessions, feed *Feed, p Peer, m Msg, repl
 		}
 		var out json.RawMessage
 		var err error
-		if m.M == "SyncOwnership" {
+		switch m.M {
+		case "SyncOwnership":
 			out, err = op.SyncOwnership(ctx, m.A[0])
-		} else {
+		case "SyncSession":
 			out, err = op.SyncSession(ctx, m.A[0])
+		case "ArchiveFromHome":
+			out, err = op.ArchiveFromHome(ctx, m.A[0])
 		}
 		if err != nil {
 			return nil, err
