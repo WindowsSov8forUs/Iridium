@@ -1014,9 +1014,10 @@ func TestOwnershipAutoRestoreClearSlowPeerAndRecoverable(t *testing.T) {
 	if err := r.s.st.Hide(string(api.AgentClaude), ownDropSID, 0, 0); err != nil {
 		t.Fatal(err)
 	}
-	if vFinal, _ := r.s.own.Inspect(ownDropSID); len(vFinal.RunsIn) != 0 || vFinal.Home != "" {
-		t.Fatalf("case 2 expected empty runsIn and home after R leave+archive, got %+v", vFinal)
-	}
+	waitCond(t, "case 2 empty runsIn and home after R leave+archive", func() bool {
+		vFinal, ok := r.s.own.Inspect(ownDropSID)
+		return ok && len(vFinal.RunsIn) == 0 && vFinal.Home == ""
+	})
 
 	// Case 3: both new; R's agent tries to join A's unshared channel and gets 403 -> "<A>/*" undone.
 	privADir := filepath.Join(a.work, "priv-a")
@@ -2600,5 +2601,26 @@ func TestOwnershipStage3cRegressions(t *testing.T) {
 		if r.s.st.Kept(archReleasedKey(c, a.s.self)) != "" {
 			t.Fatal("expected arch-released marker cleared after Close")
 		}
+	})
+
+	t.Run("BackOnlyWhereListed", func(t *testing.T) {
+		a, r := start(t), start(t)
+		app := pairLink(t, r, a).App
+		ca, other := makeChannel(t, a, "ca"), makeChannel(t, a, "other")
+		c := addFar(t, a, app, ca, "H")
+		waitCond(t, "home", func() bool { v, ok := r.s.own.Inspect(c); return ok && v.Home == a.s.self+"/"+ca })
+		mem := r.s.self + "/agent:" + c
+		a.want(200, "web", "DELETE", "/v1/internal/channels/"+ca+"/members/"+url.PathEscape(mem)+"?archive=1", nil, nil)
+		waitCond(t, "archived", func() bool { st, err := r.s.m.State(c); return err == nil && st.Archived })
+		for _, m := range []api.NewMember{{Session: c, Node: app}, {Session: c}, {Session: mem}} {
+			code := a.do("web", "POST", "/v1/internal/channels/"+other+"/members", m, nil)
+			st, _ := r.s.m.State(c)
+			if code < 300 || !st.Archived || a.s.ch.In(other, c) {
+				t.Fatalf("brought back where not listed: session=%q node=%q code=%d archived=%v inOther=%v", m.Session, m.Node, code, st.Archived, a.s.ch.In(other, c))
+			}
+		}
+		// Bringing it back in the listed channel ca still succeeds.
+		a.want(200, "web", "POST", "/v1/internal/channels/"+ca+"/archived/"+url.PathEscape(mem), nil, nil)
+		waitCond(t, "restored in ca", func() bool { st, err := r.s.m.State(c); return err == nil && !st.Archived && a.s.ch.In(ca, c) })
 	})
 }

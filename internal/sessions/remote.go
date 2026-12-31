@@ -748,12 +748,18 @@ func (r *Remote) Face(ctx context.Context, id string, size ...string) (img []byt
 // that Iridium is done with it (Close, the server's, once it is in no channel). Back: that
 // Iridium asked to carry it on (Open with it as Resume, by the login it was asked of as: Login).
 func (r *Remote) Archive(ctx context.Context, id string, on bool) error {
+	return r.ArchiveIn(ctx, id, "", on)
+}
+
+// ArchiveIn is Archive scoped to channel ch when unarchiving so the running node
+// can verify per-channel recovery eligibility (#4131, #4135).
+func (r *Remote) ArchiveIn(ctx context.Context, id, ch string, on bool) error {
 	if !on {
 		login := ""
 		if r.Login != nil {
 			login = r.Login(id)
 		}
-		got, err := r.Open(ctx, Open{Login: login, Resume: id, Only: true})
+		got, err := r.Open(ctx, Open{Login: login, Resume: id, Only: true, ChannelID: ch})
 		if err != nil {
 			return err
 		}

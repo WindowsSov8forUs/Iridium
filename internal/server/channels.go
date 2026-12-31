@@ -742,7 +742,17 @@ func (s *Server) addPreparedAgent(ctx context.Context, c caller, ch string, st *
 			return "", fmt.Errorf("%w: %s is a channel, not an agent's session", session.ErrBadRequest, id)
 		}
 		if agent.Archived {
-			if err := s.ss.Archive(ctx, id, false); err != nil {
+			var err error
+			if s.far != nil {
+				if app := s.far.Far(id); app != "" {
+					err = s.far.Remote(app).ArchiveIn(ctx, id, ch, false)
+				} else {
+					err = s.ss.Archive(ctx, id, false)
+				}
+			} else {
+				err = s.ss.Archive(ctx, id, false)
+			}
+			if err != nil {
 				rollbackFar()
 				return "", err
 			}
