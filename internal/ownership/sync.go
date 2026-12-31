@@ -713,6 +713,7 @@ func (s *Service) applyOwnershipPush(peer string, curEpoch int64, msg OwnershipP
 }
 
 func (s *Service) buildSyncItem(peer, sid string) (SyncSessionItem, error) {
+	s.waitLeaving(sid)
 	seq, err := s.st.FarSeq(sid)
 	if err != nil {
 		return SyncSessionItem{}, err

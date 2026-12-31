@@ -73,6 +73,8 @@ type Host interface {
 // Service coordinates ownership recording, startup reconciliation, and
 // cross-node synchronization. In Phase 2 it never stops or archives sessions.
 type Service struct {
+	leaving sync.Map // sid -> *sync.Mutex, held while sid leaves all local channels
+
 	st   Store
 	host Host
 
@@ -904,4 +906,20 @@ func (s *Service) ReconcileStartup() (created, updated, deleted int, err error) 
 		s.host.Logf("ownership: startup reconcile: created=%d updated=%d deleted=%d", created, updated, deleted)
 	}
 	return created, updated, deleted, nil
+}
+
+// LeavingAll runs f, which removes sid from all local channels; peers wait until
+// f returns before building a sync snapshot so intermediate seats are never sent (#4119).
+func (s *Service) LeavingAll(sid string, f func()) {
+	v, _ := s.leaving.LoadOrStore(sid, &sync.Mutex{})
+	v.(*sync.Mutex).Lock()
+	defer v.(*sync.Mutex).Unlock()
+	f()
+}
+
+func (s *Service) waitLeaving(sid string) {
+	if v, ok := s.leaving.Load(sid); ok {
+		v.(*sync.Mutex).Lock()
+		v.(*sync.Mutex).Unlock()
+	}
 }

@@ -672,6 +672,11 @@ func TestOwnershipAutoRestoreClearSlowPeerAndRecoverable(t *testing.T) {
 		snap, ok := a.s.own.FarSnapshot(sid)
 		return ok && snap.View.Archived
 	})
+	// Wait for archive unseating on both nodes to finish before restoring (#4119).
+	waitCond(t, "archive finished unseating on both nodes", func() bool {
+		v, ok := r.s.own.Inspect(sid)
+		return ok && v.Archived && v.Home == "" && !r.s.ch.In(chR, sid) && !a.s.ch.In(chA, sid)
+	})
 	snapArch, _ := a.s.own.FarSnapshot(sid)
 	if _, err := r.s.st.Show(string(api.AgentClaude), sid); err != nil {
 		t.Fatal(err)

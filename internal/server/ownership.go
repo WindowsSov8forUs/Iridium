@@ -1241,12 +1241,19 @@ func (s *Server) onOwnerArchived(sid string, force bool, who *caller) {
 	}
 	chs := s.ch.Of(sid)
 	var touched []string
-	for _, ch := range chs {
-		announce := !channelArchived(vis, ch)
-		if err := s.leaveAgent(actor, ch, sid, true, announce); err != nil {
-			s.logf("ownership: owner archived leave %s from %s: %v", sid, ch, err)
+	leaveAll := func() {
+		for _, ch := range chs {
+			announce := !channelArchived(vis, ch)
+			if err := s.leaveAgent(actor, ch, sid, true, announce); err != nil {
+				s.logf("ownership: owner archived leave %s from %s: %v", sid, ch, err)
+			}
+			touched = append(touched, ch)
 		}
-		touched = append(touched, ch)
+	}
+	if s.own != nil {
+		s.own.LeavingAll(sid, leaveAll)
+	} else {
+		leaveAll()
 	}
 	if len(chs) > 0 || force {
 		s.farLeft(ctx, sid)

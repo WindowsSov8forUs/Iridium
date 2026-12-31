@@ -92,4 +92,5 @@ Iridium 把结构变更与数据迁移明确分为两层：
 
 - 架构迁移 126 新增 `session_ownership` 表（列：`session`、`for_channel`、`home`、`created_by`、`remote_runs_in`、`remote_recoverable_in`、`rev`），升级前仅留自动生成的 `<db>.v125.bak`（不再另存 `.pre-agent-id.bak`）。
 - 频道节点 `meta` 中保留的按会话同步键：`far-seq:<sid>`（单调递增序号）、`far-dirty:<peer>`（待确认会话集合）、`far-ownership:<sid>`（裁剪后的对端归属快照与版本基准）。
+- 运行节点 `meta` 中的 `arch-released:<sid>/<peer>` 键记录本节点已自行归档该会话（仅对支持归属同步的对端写入，不删 `held:`）：迟到的 `Close` 消费该标记后仅放手而不再次归档（重启不丢）；会话被重新 `Open` 成功、或对端报告仍有活跃频道且运行节点当前未归档时清除。
 - 频道的 `archived:<ch>/<member>` 名单长期保留（存储昵称与唤醒规则，用于带回），不属于旧版兼容记录。
