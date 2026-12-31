@@ -339,7 +339,7 @@ func (s *Server) applyOneQueueItem(ctx context.Context, row spaceReport, id stri
 	case queueTmpOrphans:
 		return row.Clean(ctx, "tmp_orphans", s.files.Unlinked)
 	case queueTransientLegacyDB:
-		_, err := s.st.CleanTransientAndLegacy(ctx, row.beforeMs)
+		_, err := s.st.CleanTransientAndLegacy(ctx)
 		return err
 	case queueHoldOutLogs:
 		_, err := s.m.CleanOutLogs(ctx, row.ArchiveSpace)

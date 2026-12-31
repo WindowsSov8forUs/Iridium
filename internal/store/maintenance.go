@@ -89,8 +89,7 @@ func (s *Store) ScanMaintenance(ctx context.Context, beforeMs int64) (Maintenanc
 		SELECT COUNT(*), COALESCE(SUM(LENGTH(CAST(text AS BLOB))), 0)
 		FROM inputs i
 		WHERE i.state = 'sent'
-		  AND (i.created_at < ? OR NOT EXISTS (SELECT 1 FROM shown s WHERE s.session = i.session AND s.shown = 1))`,
-		beforeMs).Scan(&out.SentInputsCount, &out.SentInputsBytes); err != nil {
+		  AND NOT `+activeSessionSQL("i.session")).Scan(&out.SentInputsCount, &out.SentInputsBytes); err != nil {
 		return out, err
 	}
 	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*), COALESCE(SUM(LENGTH(CAST(tasks AS BLOB)) + 160), 0) FROM calls WHERE open = 0`).Scan(&out.ClosedCallsCount, &out.ClosedCallsBytes); err != nil {
@@ -205,9 +204,9 @@ func firstNonEmpty(vals ...string) string {
 	return ""
 }
 
-// CleanTransientAndLegacy deletes outbox rows, expired/inactive sent inputs, closed calls,
+// CleanTransientAndLegacy deletes outbox rows, inactive sent inputs, closed calls,
 // and rows from retired legacy tables (permissions, session_at) in a single transaction.
-func (s *Store) CleanTransientAndLegacy(ctx context.Context, beforeMs int64) (int64, error) {
+func (s *Store) CleanTransientAndLegacy(ctx context.Context) (int64, error) {
 	var total int64
 	err := s.Tx(func(tx *sql.Tx) error {
 		stmts := []struct {
@@ -216,7 +215,7 @@ func (s *Store) CleanTransientAndLegacy(ctx context.Context, beforeMs int64) (in
 			optional bool
 		}{
 			{`DELETE FROM outbox`, nil, false},
-			{`DELETE FROM inputs WHERE state = 'sent' AND (created_at < ? OR NOT EXISTS (SELECT 1 FROM shown s WHERE s.session = inputs.session AND s.shown = 1))`, []any{beforeMs}, false},
+			{`DELETE FROM inputs WHERE state = 'sent' AND NOT ` + activeSessionSQL("inputs.session"), nil, false},
 			{`DELETE FROM calls WHERE open = 0`, nil, false},
 			{`DELETE FROM permissions`, nil, true},
 			{`DELETE FROM session_at`, nil, true},
