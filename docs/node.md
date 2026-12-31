@@ -52,11 +52,11 @@
 | 通配 | `*` 所有人（不含 agent）、`agent:*` 所有 agent、`<node>/*` 那个节点的人（不含 Bot） |
 
 - 本机没登录的路子 `local`、Iridium 自己 `system` 不说话、不出本机，照旧。Bot 看自己（Satori 的 `self_id`、`Satori-User-ID`）也是全写。
-- 认是谁只看 ID：第一段是节点；其后 `agent:` 开头是 agent，`script:` 开头是命令，`bot:` 开头是 Bot，否则是人。一处函数（服务端 `store`，网页 `who.ts`），本机和别处一样，不看 `_data.node` 猜。本机的会话只有节点是本机的 agent。页面只从 `index.html` 的 `<meta name="ir-node">` 得知本机节点，第一次画之前就有；开发用的 devserve 和 vite 开发服务器启动时问一次所代理 daemon 的 `/me`，同样写进页面。
+- 认是谁只看 ID：第一段是节点；其后 `agent:` 开头是 agent，`script:` 开头是命令，`bot:` 开头是 Bot，否则是人。一处函数（服务端 `store`，网页 `who.ts`），本机和别处一样，不看 `_data.node` 猜。agent ID 恒为 `<运行节点>/agent:<会话>`；本机挂载的远端会话（`far:<会话>` 指向该运行节点）按双向解析识别（`routedSession`），本机名字池、本机计费与防冒充（`ownAgentLogin`）仍只认本机节点（`LocalSession`）。网页状态键保持裸 `session:<会话>` / `context:<会话>` 不变。页面只从 `index.html` 的 `<meta name="ir-node">` 得知本机节点，第一次画之前就有；开发用的 devserve 和 vite 开发服务器启动时问一次所代理 daemon 的 `/me`，同样写进页面。
 - 频道、组、会话、文件、终端这些东西不是身份：本机的照旧不带前缀，别处的是 `<node>/<ID>`，Link 上照旧加、去前缀。
 - 收 ID 的地方（Satori 正文的 `<at id>`、`user_id`，路径和正文里的成员，`on` 的 from，频道的人）一个函数解析：写得不全（`agent:x`、光登录名、`ir_web/…`）回 422 `bad_id`，错误里写出全写（同 `bad_place`），整条话不发。`<at name>` 照旧按名字。
 - Link 来的话，只认对方节点下的身份（`<对方>/…`）是它说的，同今天；写成这边的人的话不叫醒。
-- 还没统一的一处：替别处跑的会话（`far:`）在频道所在的节点是那边的成员 `<那边>/agent:<会话>`，在跑它的节点是 `<这边>/agent:<会话>`，同一个会话两个 ID；自己加进别处频道的会话同样（`link.md`“加入”）。下一轮“运行节点唯一驱动”再改。
+- 混跑与升级：节点在会话连接 `Hello` 的 `gives`/`takes` 中宣告 `"agent-id"`。新频道节点收到旧运行节点发来的 `<频道节点>/agent:<会话>` 时由 `parseID` 归一化为 `<运行节点>/agent:<会话>`（仅用于目标查找，审批人先归一化再验自审批与循环环，不改调用方认证）；新运行节点访问未宣告 `"agent-id"` 的旧频道节点时，在成员路径里将 `self` 与本机 agent ID 翻译回 `<频道节点>/agent:<会话>`。删除 Link 或应用时 `leaveAll` 排除 agent，远端 agent 留在频道里显示离线，对端的人照旧离开。启动升级 `0.3.0-far-agent-ids`（`iridium.db.pre-agent-id.bak`）在一个事务里把库内旧的 `<本机>/agent:<远端会话>` 改写成 `<运行节点>/agent:<远端会话>` 并增量重建 `channel_fts`。
 
 升级（`0.3.2-bot-users`，一个事务）：每个 Bot 应用和它的登录合成一个 `<node>/bot:<原应用 ID>`，创建者、名字、头像、TOKEN 和记着旧 ID 的地方一并改过来。
 

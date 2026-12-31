@@ -145,6 +145,10 @@ const GivesHTTPFiles = "httpfiles"
 // Iridium resolves them (docs/link.md "文件链接").
 const TakesLinks = "links"
 
+// GivesAgentID: this node writes and reads agent IDs as <running-node>/agent:<session>
+// across channels, members, and cards (announced in both Hello.Gives and Hello.Takes).
+const GivesAgentID = "agent-id"
+
 // Err is a call's error, by kind, that B makes its own of again (the same status on its pages as
 // for a session of its own).
 type Err struct {

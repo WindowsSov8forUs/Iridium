@@ -60,7 +60,7 @@ func (s *Server) wireSessions() {
 		rm.Login = func(id string) string { r, _ := s.farOf(id); return r.Login }
 		rm.SetArchived = s.farArchived
 		rm.Linked = func() bool { return s.nodeOnline(rm.App) }
-		rm.Takes = []string{sessions.TakesIr, sessions.TakesLinks} // withAgent, linkAgent; linkThere
+		rm.Takes = []string{sessions.TakesIr, sessions.TakesLinks, sessions.GivesAgentID} // withAgent, linkAgent; linkThere
 		rm.Name = s.ownName
 		// Its hello says its node ID, and this one's this one's: its app here renamed to it
 		// where it is not yet (linkrename.go).
@@ -508,6 +508,24 @@ func (s *Server) stood(app string, h *sessions.Hello, err error) {
 			s.Updater.Poke() // 同步更新: the release followed may have changed
 		}
 	}
+}
+
+// peerAgentID reports whether peer node app speaks unified <running-node>/agent:<session> IDs.
+func (s *Server) peerAgentID(app string) bool {
+	if app == "" {
+		return false
+	}
+	if s.far != nil {
+		if rm := s.far.Remote(app); rm.Online() {
+			return rm.Gives(sessions.GivesAgentID)
+		}
+	}
+	if s.links != nil {
+		if l, ok := s.links.ByApp(app); ok {
+			return s.ir.Takes(l.ID, sessions.GivesAgentID)
+		}
+	}
+	return false
 }
 
 // standOf is how app's sessions connections with this one stand (stood).

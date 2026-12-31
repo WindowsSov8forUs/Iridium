@@ -231,7 +231,7 @@ func (f *Feed) inFlightInput(id, input string) bool {
 func Serve(ctx context.Context, c Conn, local Sessions, feed *Feed, h *hub.Hub, p Peer, node string, logf func(string, ...any)) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	if err := c.Write(ctx, Msg{Hello: &Hello{Node: node, Methods: Methods(), Gives: []string{TakesIr, GivesChannelUsage, GivesHTTPFiles}, OwnIDs: true, Wire: WireNow, Version: version.Version}}); err != nil {
+	if err := c.Write(ctx, Msg{Hello: &Hello{Node: node, Methods: Methods(), Gives: []string{TakesIr, GivesChannelUsage, GivesHTTPFiles, GivesAgentID}, OwnIDs: true, Wire: WireNow, Version: version.Version}}); err != nil {
 		return err
 	}
 	var mu sync.Mutex

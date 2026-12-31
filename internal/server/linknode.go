@@ -981,12 +981,7 @@ func (s *Server) nodeMembersAt(w http.ResponseWriter, r *http.Request, sub strin
 	}
 	path := "/v1/internal/channels/" + url.PathEscape(ch) + "/" + sub
 	if m := r.PathValue("member"); m != "" {
-		// "self", an agent's own (docs/channels.md "称呼"): its member there, by that one's ID
-		// ("<that node>/agent:<session>", docs/node.md "身份").
-		if c := callerOf(r); m == "self" && c.session != "" {
-			m = ident.AgentOf(app, c.session)
-		}
-		path += "/" + url.PathEscape(m)
+		path += "/" + url.PathEscape(s.memberPathID(app, m, callerOf(r)))
 	}
 	// An agent here putting itself or a same-node teammate of its active channel into app's channel
 	// (docs/link.md "加入"): app may drive it before it is asked (it reads its state as it lets it
@@ -1115,6 +1110,25 @@ func (s *Server) callerChannelHas(ctx context.Context, callerSession, ir, target
 		return false
 	}
 	return slices.ContainsFunc(ms.Members, func(m api.ChannelMember) bool { return m.Session == target })
+}
+
+// memberPathID translates a member path segment for peer node app: "self" becomes
+// <running-node>/agent:<session> for peers announcing "agent-id", or legacy
+// <app>/agent:<session> for older peers; explicit local agent IDs also translate
+// back to <app>/agent:<session> for older peers.
+func (s *Server) memberPathID(app, m string, c caller) string {
+	if m == "self" && c.session != "" {
+		if s.peerAgentID(app) {
+			return s.agentID(c.session)
+		}
+		return ident.AgentOf(app, c.session)
+	}
+	if !s.peerAgentID(app) {
+		if node, sid, ok := ident.Session(m); ok && node == s.self {
+			return ident.AgentOf(app, sid)
+		}
+	}
+	return m
 }
 
 // leavesThere is the session hosted here that r's agent caller takes out of app's channel.
