@@ -90,7 +90,7 @@ func (r *Relay) agentMembers(ch string) []assemble.Member {
 	var out []assemble.Member
 	for _, m := range ms {
 		if m.Agent() {
-			out = append(out, assemble.Member{Name: m.Shown(), ID: ident.AgentOf(r.st.Node(), m.Session)})
+			out = append(out, assemble.Member{Name: m.Shown(), ID: r.agentID(m.Session)})
 		}
 	}
 	return out

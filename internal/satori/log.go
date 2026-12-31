@@ -14,7 +14,6 @@ import (
 	"github.com/kumoSleeping/iridium/internal/api"
 	"github.com/kumoSleeping/iridium/internal/channel"
 	"github.com/kumoSleeping/iridium/internal/fault"
-	"github.com/kumoSleeping/iridium/internal/ident"
 	"github.com/kumoSleeping/iridium/internal/session"
 	"github.com/kumoSleeping/iridium/internal/store"
 )
@@ -27,7 +26,7 @@ import (
 // name the one it chose ("" none yet; never its model's or its kind's: docs/channels.md "称呼"),
 // no nick (its name in a channel is its member's: memberOf), what it runs as now in _data.runs.
 func (s *Service) agentOf(session string) *User {
-	u := User{ID: ident.AgentOf(s.node(), session), IsBot: true}
+	u := User{ID: s.agentID(session), IsBot: true}
 	st, err := s.b.Session(session)
 	if err != nil {
 		return &u
@@ -489,7 +488,7 @@ func (s *Service) Whole(m channel.Message, kind, origin string) {
 // noteIn writes a line that is not words into channel ch, one session's agent is in: an ask (ref
 // its card), an error.
 func (s *Service) noteIn(ch, session, kind, text, ref, origin string) (channel.Message, bool) {
-	m, isNew, err := s.log.Say(channel.Message{ChannelMessage: store.ChannelMessage{Channel: ch, Author: ident.AgentOf(s.node(), session),
+	m, isNew, err := s.log.Say(channel.Message{ChannelMessage: store.ChannelMessage{Channel: ch, Author: s.agentID(session),
 		Kind: kind, Text: text, Ref: ref, Origin: origin}, D: channel.Data{Session: session, Card: ref}})
 	if err != nil {
 		s.logf("satori: channel %s of %s: %v", ch, session, err)

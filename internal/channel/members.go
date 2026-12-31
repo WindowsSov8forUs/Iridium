@@ -124,7 +124,7 @@ func (s *Service) Join(channel, session string, on []api.Trigger, nick string, f
 	if s.In(channel, session) {
 		return Member{}, ErrMember
 	}
-	on, err := s.CleanOn(on, ident.AgentOf(s.st.Node(), session))
+	on, err := s.CleanOn(on, s.agentID(session))
 	if err != nil {
 		return Member{}, err
 	}
@@ -142,7 +142,7 @@ func (s *Service) Join(channel, session string, on []api.Trigger, nick string, f
 		return Member{}, err
 	}
 	nick = namepool.ChannelNick(scope.Own, nick)
-	row := store.ChannelMember{Channel: channel, Member: ident.AgentOf(s.st.Node(), session), Triggers: EncodeTriggers(on), Nick: nick}
+	row := store.ChannelMember{Channel: channel, Member: s.agentID(session), Triggers: EncodeTriggers(on), Nick: nick}
 	err = s.st.JoinChannelMember(&row, fromArchive, scope)
 	s.changed()
 	if err != nil {
@@ -595,7 +595,7 @@ func (s *Service) Remove(id string) error {
 // Seen moves session's read position in its channel up to seq.
 func (s *Service) Seen(channel, session string, seq int64) {
 	defer s.changed()
-	if err := s.st.SetChannelSeen(channel, ident.AgentOf(s.st.Node(), session), seq); err != nil {
+	if err := s.st.SetChannelSeen(channel, s.agentID(session), seq); err != nil {
 		s.logf("channel %s: %s read to %d: %v", channel, session, seq, err)
 	}
 }
@@ -604,7 +604,7 @@ func (s *Service) Seen(channel, session string, seq int64) {
 // that never reached it.
 func (s *Service) Unseen(channel, session string, seq int64) {
 	defer s.changed()
-	if err := s.st.RewindChannelSeen(channel, ident.AgentOf(s.st.Node(), session), seq); err != nil {
+	if err := s.st.RewindChannelSeen(channel, s.agentID(session), seq); err != nil {
 		s.logf("channel %s: %s back to %d: %v", channel, session, seq, err)
 	}
 }

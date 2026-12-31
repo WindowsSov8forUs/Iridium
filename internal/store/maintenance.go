@@ -8,8 +8,6 @@ import (
 	"os"
 	"regexp"
 	"time"
-
-	"github.com/kumoSleeping/iridium/internal/ident"
 )
 
 // DBStats reports SQLite page allocation and reclaimable freelist bytes.
@@ -293,7 +291,7 @@ func (s *Store) DropArchive(agent string, ids map[string]int64, heldPrefix strin
 				return errors.New("archive changed")
 			}
 			var used bool
-			err = tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM channel_members WHERE member=?) OR EXISTS(SELECT 1 FROM meta WHERE key GLOB ? AND value!='') OR EXISTS(SELECT 1 FROM shown WHERE session=? AND shown=1)`, ident.AgentOf(s.Node(), id), heldPrefix+id+"/*", id).Scan(&used)
+			err = tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM channel_members WHERE member=?) OR EXISTS(SELECT 1 FROM meta WHERE key GLOB ? AND value!='') OR EXISTS(SELECT 1 FROM shown WHERE session=? AND shown=1)`, s.AgentID(id), heldPrefix+id+"/*", id).Scan(&used)
 			if err != nil {
 				return err
 			}

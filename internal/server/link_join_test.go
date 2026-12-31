@@ -238,7 +238,7 @@ func TestLinkJoinDefaultWake(t *testing.T) {
 
 	bRoomRef := url.PathEscape(b.s.self + "/" + bRoom)
 	leadCaller := "agent-in:" + aLead
-	leadMemberOnB := ident.AgentOf(b.s.self, aLead)
+	leadMemberOnB := ident.AgentOf(a.s.self, aLead)
 
 	// Self-join wakes on A's caller only (not the agent itself).
 	a.want(200, leadCaller, "POST", "/v1/internal/channels/"+bRoomRef+"/members", api.NewMember{Session: aLead}, nil)

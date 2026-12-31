@@ -13,7 +13,6 @@ import (
 	"github.com/kumoSleeping/iridium/internal/api"
 	"github.com/kumoSleeping/iridium/internal/channel"
 	"github.com/kumoSleeping/iridium/internal/fault"
-	"github.com/kumoSleeping/iridium/internal/ident"
 	"github.com/kumoSleeping/iridium/internal/session"
 	"github.com/kumoSleeping/iridium/internal/store"
 )
@@ -483,7 +482,7 @@ func (s *Server) removeAgents(ctx context.Context, c caller, ids []string, only 
 }
 
 func (s *Server) leaveAgent(c caller, ch, id string, archive, announce bool) error {
-	member := ident.AgentOf(s.self, id)
+	member := s.agentID(id)
 	was, ok := s.memberRow(ch, member)
 	if !ok {
 		return channel.ErrNoMember

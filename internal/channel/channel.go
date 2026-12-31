@@ -969,7 +969,7 @@ func (s *Service) Begin(ch, session, text string, writing bool, pre int64) (Mess
 			return m, nil
 		}
 	}
-	m, _, err := s.add(Message{ChannelMessage: store.ChannelMessage{Channel: ch, Author: ident.AgentOf(s.st.Node(), session), Kind: KindSaid, Text: text},
+	m, _, err := s.add(Message{ChannelMessage: store.ChannelMessage{Channel: ch, Author: s.agentID(session), Kind: KindSaid, Text: text},
 		D: Data{Session: session, Writing: writing}})
 	return m, err
 }
@@ -1074,7 +1074,7 @@ func (s *Service) Wrote(ch string, seq int64, text string) (Message, bool) {
 // BeginWork: session's agent is at work in its turn, called in channel ch, and has said nothing
 // in it: a message of no words there that carries the work.
 func (s *Service) BeginWork(ch, session string, w Work) (Message, error) {
-	m, _, err := s.add(Message{ChannelMessage: store.ChannelMessage{Channel: ch, Author: ident.AgentOf(s.st.Node(), session), Kind: KindWork,
+	m, _, err := s.add(Message{ChannelMessage: store.ChannelMessage{Channel: ch, Author: s.agentID(session), Kind: KindWork,
 		Ref: fmt.Sprintf("w:%s:%d", session, time.Now().UnixNano())}, D: Data{Session: session, Work: &w}})
 	return m, err
 }

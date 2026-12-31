@@ -60,7 +60,7 @@ import { CUScreenOverlay } from "./cuscreen";
 import { StageSeat } from "./stage";
 import { StageHost } from "./stagestate";
 import { isOpen, WorkLine } from "../work";
-import { agentRow, askQueue, atWords, plain, quoteAt, waitingSeqs, watchExtra, type AgentRow, type Author, type Did, type Msg, type Work, eventParts, eventBy, eventSelf, isEvent, personName, type EventWords } from "./lib";
+import { agentRow, farAgentRow, askQueue, atWords, plain, quoteAt, waitingSeqs, watchExtra, type AgentRow, type Author, type Did, type Msg, type Work, eventParts, eventBy, eventSelf, isEvent, personName, type EventWords } from "./lib";
 import { channelLog } from "./log";
 import { contentKey, preparedHeight, usePrepareRows } from "./prepare";
 import { overheard } from "./overhear";
@@ -194,7 +194,7 @@ export function ChannelPage({ id, sheet = 0, record }: { id: string; sheet?: num
     // A node's channel has its agents from its members alone (seedAgents): till they come, its row's.
     const source =
       !members && isFar(id)
-        ? (row?.agents ?? []).map((a) => ({ ...agentRow(a.session, undefined, undefined, undefined, a), member: agentID({ session: a.session, node: farNode(id) }) }))
+        ? (row?.agents ?? []).map((a) => farAgentRow({ member: agentID({ session: a.session, node: a.node || farNode(id) }), session: a.session, nick: a.nick, agent: a.agent, avatar: a.avatar, node: a.node || farNode(id), on: a.wakeFrom?.length ? [{ message: { from: a.wakeFrom } }] : [] }, undefined, farNode(id)))
         : [...agents, ...farAgents];
     for (const a of source) {
       if (seen.has(a.member)) continue;
@@ -269,7 +269,7 @@ export function ChannelPage({ id, sheet = 0, record }: { id: string; sheet?: num
       log.heard({ ...e.message, _data: { ...e._data, ...e.message._data } }, e.type);
       // Another Iridium's agent said something: its state as its node has it, again (its lamp).
       const by = e.message.user && whoIs(e.message.user);
-      if (by?.kind === "agent" && by.node && by.session) nodeStateSoon(recordID(by.session, by.node));
+      if (isFar(id) && by?.kind === "agent" && by.session) nodeStateSoon(recordID(by.session, farNode(id)));
       changed();
     };
     events.add(hear);
@@ -1200,7 +1200,8 @@ export const GroupView = memo(function GroupView({ g, channel, agents, who, reco
   const size = useChatFace();
   // Its harness and folder alone, of its row of the list: not drawn again as it works. An agent of
   // another Iridium's (who.ts) has none here: its session is there.
-  const here = a?.kind === "agent" ? localSession(agentID(a)) : undefined;
+  const chNode = a?.kind === "agent" ? farNode(channel) : undefined;
+  const here = a?.kind === "agent" ? localSession({ member: agentID(a), node: a.node, ...(chNode ? { via: chNode } : {}) }) : undefined;
   const far = a?.kind === "agent" && here === undefined;
   const now = !far && a?.kind === "agent" ? agents.find((x) => x.session === a.session) : undefined;
   // Another Iridium's, as its channel's members have it: its name there, what calls it.
@@ -1210,11 +1211,11 @@ export const GroupView = memo(function GroupView({ g, channel, agents, who, reco
   const listedCwd = useRowField(now ? undefined : here, (r) => r?.cwd);
   // Another Iridium's: its state as its node gives it (chats.ts nodeStateAhead, asked with the
   // channel's first screen), carried as this one's are.
-  const remote = far && a.node ? recordID(a.session, a.node) : null;
-  const grant = useApps().data?.apps.find((app) => far && app.id === a.node)?.linkGrant;
+  const remote = chNode && a?.kind === "agent" ? recordID(a.session, chNode) : null;
+  const grant = useApps().data?.apps.find((app) => far && app.id === chNode)?.linkGrant;
   const runningNode = useCarriedPick<LiveSession, LiveSession["node"] | undefined>(remote ? "session:" + remote : null, (st) => st?.node);
   const remoteAgent = useCarriedPick<LiveSession, LiveSession["agent"] | undefined>(remote ? "session:" + remote : null, (st) => st?.agent);
-  const color = useAgentColor(a?.kind === "agent" ? { session: a.session, member: agentID(a), node: a.node } : undefined);
+  const color = useAgentColor(a?.kind === "agent" ? { session: a.session, member: agentID(a), node: a.node, ...(chNode ? { via: chNode } : {}) } : undefined);
   const agentNode = useNode(a?.kind === "agent" ? (now ?? { member: agentID(a), node: runningNode || a.runningNode || a.node }) : undefined);
   const msgs = g.lines.flatMap((l) => (l.m ? [l.m] : []));
   // The channel's events (and a line of no one's), drawn by their kind, whoever did them.
@@ -1239,8 +1240,8 @@ export const GroupView = memo(function GroupView({ g, channel, agents, who, reco
   if (a.kind === "script") return <ScriptGroup msgs={msgs} bare={g.bare} channel={channel} quote={quote} quoted={quoted} old={old} jump={jump} />;
   // Another Iridium's: its row as its message says it, drawn by the same face, card and line as
   // this one's, what may be done with it here what its node gives (who.ts canOf, CAN_NODE).
-  const row: AgentRow | undefined = now ?? (far ? { session: a.session, member: agentID(a), agent: a.agent ?? remoteAgent ?? ("" as AgentRow["agent"]), nick: listed?.nick || a.nick, call: listed?.call || a.nick || agentID(a), name: a.name, status: "idle", on: [], ...(a.avatar ? { avatar: a.avatar } : {}), node: runningNode || a.runningNode || a.node } : undefined);
-  const can = far && grant && !grant.bash ? CAN_NODE_SHUT : canOf({ member: agentID(a), node: a.node });
+  const row: AgentRow | undefined = now ?? (far ? { ...farAgentRow({ member: agentID(a), session: a.session, nick: listed?.nick || a.nick, agent: a.agent ?? remoteAgent ?? ("" as AgentRow["agent"]), avatar: a.avatar, node: runningNode || a.runningNode || a.node, on: [] }, undefined, chNode), call: listed?.call || a.nick || agentID(a), name: a.name } : undefined);
+  const can = far && grant && !grant.bash ? CAN_NODE_SHUT : canOf({ member: agentID(a), node: a.node, ...(chNode ? { via: chNode } : {}) });
   // One no longer in the channel, or an outsider writing via ir: its harness as the list has it.
   const agent = now?.agent ?? listedAgent;
   // Where its asks are answered: its session's, here; another Iridium's, the channel's.
@@ -1282,7 +1283,7 @@ export const GroupView = memo(function GroupView({ g, channel, agents, who, reco
               channel={channel}
               // Another Iridium's agent: its record read there ("<node>/<session>"), its line opened
               // as this one's; nothing else of it here, its turn not stopped (can, CAN_NODE).
-              session={far ? recordID(m.src?.session ?? a.session, a.node) : (m.src?.session ?? a.session)}
+              session={far ? recordID(m.src?.session ?? a.session, chNode) : (m.src?.session ?? a.session)}
               own={own}
               author={agentID(a)}
               name={row?.nick || a.nick || a.name}

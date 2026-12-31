@@ -626,7 +626,7 @@ func (s *Server) inviteAgent(ctx context.Context, c caller, ch string, st *api.S
 	if err != nil {
 		return "", 0, err
 	}
-	m, ok := s.memberRow(ch, ident.AgentOf(s.self, id))
+	m, ok := s.memberRow(ch, s.agentID(id))
 	if !ok {
 		return id, -1, nil
 	}
@@ -2012,7 +2012,7 @@ func (s *Server) tellMembers(c caller, ch, text string, ev channel.Event) int64 
 func (s *Server) actorOf(c caller) satori.User {
 	switch {
 	case c.session != "":
-		return satori.User{ID: ident.AgentOf(s.self, c.session), Name: s.ch.Shown(c.session)}
+		return satori.User{ID: s.agentID(c.session), Name: s.ch.Shown(c.session)}
 	case c.script != "":
 		_, name, _ := strings.Cut(c.script, "/")
 		return satori.User{ID: s.scriptMember(name), Name: name}
@@ -2081,7 +2081,7 @@ func (s *Server) setNewPeople(c caller, ch string, people []string) error {
 func (s *Server) memberArg(w http.ResponseWriter, c caller, r *http.Request) (string, bool) {
 	m := r.PathValue("member")
 	if m == "self" && c.session != "" {
-		return ident.AgentOf(s.self, c.session), true
+		return s.agentID(c.session), true
 	}
 	m, err := s.parseID(m)
 	if err != nil {
@@ -3116,7 +3116,7 @@ func (s *Server) memberRestore(w http.ResponseWriter, r *http.Request) {
 // id="agent:<session>" name/> (its name there), which calls whoever says it (an agent's plain
 // "@name" calls no one; docs/inputs.md "@").
 func (s *Server) callWords(ch, session string) string {
-	return satori.String([]satori.Element{satori.Tag("at", []string{"id", ident.AgentOf(s.self, session), "name", s.ch.ShownIn(ch, session)})})
+	return satori.String([]satori.Element{satori.Tag("at", []string{"id", s.agentID(session), "name", s.ch.ShownIn(ch, session)})})
 }
 
 // handWords are an agent's words text handed to the agent of session in channel ch: text, then
@@ -3129,7 +3129,7 @@ func (s *Server) handWords(ch, session, text string) string {
 	}
 	return text + "\n" + satori.String([]satori.Element{{
 		Type:     "iridium:next",
-		Attrs:    []satori.Attr{{Key: "id", Value: ident.AgentOf(s.self, session)}, {Key: "name", Value: s.ch.ShownIn(ch, session)}},
+		Attrs:    []satori.Attr{{Key: "id", Value: s.agentID(session)}, {Key: "name", Value: s.ch.ShownIn(ch, session)}},
 		Children: []satori.Element{satori.Text(wait)},
 	}})
 }

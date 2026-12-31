@@ -48,7 +48,8 @@ func (r *Relay) Agents(ch string) ([]deliver.Agent, map[string]channel.Member) {
 				if !read && slices.ContainsFunc(on, func(t api.Trigger) bool { return t.Message != nil && len(t.Message.From) > 0 }) {
 					pairs, read = r.host.Pairs(), true
 				}
-				out = append(out, deliver.Agent{Session: m.Session, Member: m.Member, Call: m.Shown(), Platform: r.Platform(m.Member), On: deliver.PairedOn(on, pairs)})
+				member := r.agentID(m.Session)
+				out = append(out, deliver.Agent{Session: m.Session, Member: member, Call: m.Shown(), Platform: r.Platform(member), On: deliver.PairedOn(on, pairs)})
 			}
 		}
 	}

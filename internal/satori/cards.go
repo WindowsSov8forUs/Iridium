@@ -450,7 +450,7 @@ func (s *Service) noteAnswer(id string, cd *api.Card, c Caller, a api.CardAnswer
 		}
 		ans := channel.Answer{By: c.Login, Name: c.LoginName, Option: a.Option, Label: label, At: now}
 		if c.AgentSession != "" {
-			ans.By = ident.AgentOf(s.node(), c.AgentSession)
+			ans.By = s.agentID(c.AgentSession)
 			ans.Name = "@" + s.log.ShownIn(ch, c.AgentSession)
 		}
 		m, ok := s.log.Revise(ch, l.Seq, nil, func(d *channel.Data) { x := ans; d.Answer = &x })

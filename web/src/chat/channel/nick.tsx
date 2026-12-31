@@ -17,7 +17,7 @@ import { useHostAccess } from "../../data";
 import { sessionQuotaQ } from "../../chats";
 import { getCarried } from "../../store";
 import type { SessionState as LiveSession } from "../../api/types.gen";
-import { agentID, canOf, localSession, recordOf, who } from "../../who";
+import { agentID, agentOfRecord, canOf, localSession, recordOf, who } from "../../who";
 import { HERE, prefetchChoices } from "../choices";
 import { isFar } from "../../node";
 import { InQuote } from "../inquote";
@@ -140,7 +140,8 @@ function MemberLink({ m, at }: { m: AgentRow; at?: boolean }) {
   const color = useAgentColor(m);
   if (!ch) return <>{m.nick}</>;
   const prefetch = () => {
-    cardAhead(qc, m.member);
+    const rec = m.person ? "" : recordOf(m);
+    cardAhead(qc, m.via && rec ? agentOfRecord(rec) : m.member, !!m.via);
     if (!m.person && full) {
       const sid = recordOf(m);
       if (sid) {

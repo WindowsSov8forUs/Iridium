@@ -280,7 +280,7 @@ func (s *Server) packOwner(c caller) string {
 		if o, ok := s.originOf(c.session); ok && o.Login != "" {
 			return s.loginID(o.App, o.Login)
 		}
-		return ident.AgentOf(s.self, c.session)
+		return s.agentID(c.session)
 	}
 	return s.memberOf(c)
 }

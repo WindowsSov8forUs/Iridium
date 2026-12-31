@@ -228,11 +228,11 @@ func TestMentions(t *testing.T) {
 	g.h.far = map[string]bool{"e": true}
 	p := person("c2", `<at name="`+shown+`"/> which?`)
 	p.Session, p.Member, p.By = "a", "n1/agent:a", "n1/agent:a"
-	if _, err := g.r.Post(context.Background(), p); !errors.Is(err, ErrNoMention) || !strings.Contains(err.Error(), "n1/agent:d") || !strings.Contains(err.Error(), "n1/agent:e") || !strings.Contains(err.Error(), `platform="east"`) {
+	if _, err := g.r.Post(context.Background(), p); !errors.Is(err, ErrNoMention) || !strings.Contains(err.Error(), "n1/agent:d") || !strings.Contains(err.Error(), "east/agent:e") || !strings.Contains(err.Error(), `platform="east"`) {
 		t.Errorf("one name, two members: %v", err)
 	}
 	// A platform selects a single member for both a message and a command.
-	for _, tc := range []struct{ platform, want string }{{"east", "e"}, {"", "d"}, {"west", ""}} {
+	for _, tc := range []struct{ platform, want, wantID string }{{"east", "e", "east/agent:e"}, {"", "d", "n1/agent:d"}, {"west", "", ""}} {
 		at := `<at name="` + shown + `" platform="` + tc.platform + `"/>`
 		p := person("c2", at+" hello")
 		p.Session, p.Member, p.By = "a", "n1/agent:a", "n1/agent:a"
@@ -246,7 +246,7 @@ func TestMentions(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if ms, _ := g.log.List("c2", 0, -1, 10); len(ms) == 0 || !strings.Contains(ms[len(ms)-1].Text, `id="n1/agent:`+tc.want+`"`) {
+		if ms, _ := g.log.List("c2", 0, -1, 10); len(ms) == 0 || !strings.Contains(ms[len(ms)-1].Text, `id="`+tc.wantID+`"`) {
 			t.Errorf("platform %q: kept as %+v", tc.platform, ms)
 		}
 		if to, _, ok := g.r.Command("c2", at+" /clear", true); !ok || to != tc.want {

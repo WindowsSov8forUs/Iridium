@@ -13,8 +13,8 @@ import { getCarried, onCarried, useCarried, useItems } from "../../store";
 import { errText, toast } from "../../toast";
 import { useMe } from "../../data";
 import { farAgentRow, userOf, type AgentRow } from "./lib";
-import { isFar } from "../../node";
-import { agentOfRecord, isAgent, oneID, recordOf, selfNode, who as whoIs } from "../../who";
+import { farNode, isFar } from "../../node";
+import { agentOfRecord, isAgent, localSession, noteMounted, oneID, recordID, selfNode, who as whoIs } from "../../who";
 
 type PendingMemberPatch = { seq: number; on?: Trigger[]; approvers?: string[]; until?: number };
 const pendingMemberPatches = new Map<string, Map<string, PendingMemberPatch>>();
@@ -113,14 +113,14 @@ export async function saveNickname(qc: QueryClient, channel: string, member: str
  *  node's agent or bot (its ID another node's: who.ts; docs/node.md "目标"): its card is the node's, drawn
  *  from what the channel gave (enabled false; cardAhead skips it). A node's person has one here
  *  (their rights over the Link). */
-export const cardQ = (who: string) => {
+export const cardQ = (who: string, far = false) => {
   const id = oneID(who);
   const w = whoIs(id);
-  return { queryKey: ["card", id], queryFn: () => api.memberCard(id), staleTime: 5_000, retry: false, enabled: !!id && (!w.node || w.kind === "person") };
+  return { queryKey: ["card", id], queryFn: () => api.memberCard(id), staleTime: 5_000, retry: false, enabled: !!id && (!w.node || w.kind === "person" || !!localSession(id) || far) };
 };
-/** who's card asked ahead, as cardQ says (not a node's agent's). */
-export function cardAhead(qc: QueryClient, who: string) {
-  const q = cardQ(who);
+/** who's card asked ahead, as cardQ says (a mounted far agent's locally; a peer channel's via its channel node). */
+export function cardAhead(qc: QueryClient, who: string, far = false) {
+  const q = cardQ(who, far);
   if (q.enabled) void qc.prefetchQuery(q);
 }
 
@@ -137,10 +137,11 @@ export function useStates(ids: string[]): (SessionState | undefined)[] {
  *  nodeStateAhead carries them): rows, each as a row of this one's agents (lib.ts farAgentRow),
  *  its state at the same place in states. None in a channel of this Iridium's. */
 export function useFarAgents(id: string, members?: ChannelMembers): { rows: AgentRow[]; recs: string[]; states: (SessionState | undefined)[] } {
-  const ms = useMemo(() => (isFar(id) ? (members?.members ?? []).filter((m) => isAgent(m.member)) : []), [id, members]);
-  const recs = useMemo(() => ms.map(recordOf), [ms]);
+  const chNode = farNode(id);
+  const ms = useMemo(() => (chNode ? (members?.members ?? []).filter((m) => isAgent(m.member)) : []), [chNode, members]);
+  const recs = useMemo(() => ms.map((m) => recordID(whoIs(m.member).session ?? "", chNode)), [ms, chNode]);
   const states = useStates(recs);
-  const rows = useMemo(() => ms.map((m, i) => farAgentRow(m, states[i])), [ms, states]);
+  const rows = useMemo(() => ms.map((m, i) => farAgentRow(m, states[i], chNode)), [ms, states, chNode]);
   return { rows, recs, states };
 }
 
@@ -219,6 +220,7 @@ export function useMembers(id: string, sig = "", enabled = true) {
   // background and keys not come a moment after, the card grown (docs/前端设计规范.md "弹窗、页面
   // 打开时就是完整的").
   const data = applyPendingMembers(id, q.data as ChannelMembers | undefined);
+  if (data && !isFar(id)) noteMounted(data.members);
   const self = useMe().data?.id;
   // A node's channel: its members' cards are the node's, none asked here.
   const who = data ? [...(self ? [self] : []), ...(isFar(id) ? [] : data.members.map((m) => (m.session ? m.member : userOf(m.member))))].join(" ") : "";

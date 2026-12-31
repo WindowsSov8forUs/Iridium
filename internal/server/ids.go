@@ -129,7 +129,18 @@ func (s *Server) known() ident.Known {
 // parseID reads id taken as input (a member, a sender of an on's from, an <at id>, a user_id): a
 // whole ID or a wildcard; a short form an *ident.ShortError naming the whole form (badID: 422
 // bad_id).
-func (s *Server) parseID(id string) (string, error) { return s.known().Parse(id) }
+func (s *Server) parseID(id string) (string, error) {
+	got, err := s.known().Parse(id)
+	if err != nil {
+		return "", err
+	}
+	if node, sid, ok := ident.Session(got); ok && node == s.self {
+		if app := s.farNode(sid); app != "" {
+			return ident.AgentOf(app, sid), nil
+		}
+	}
+	return got, nil
+}
 
 // identityOf is the identity user id is here: a person of this node or of an Iridium linked here,
 // a bot's login; "local" the host. None: an agent, a command, a wildcard, Iridium's own.

@@ -69,7 +69,9 @@ func (s *Server) guestColorOnly(c caller, r *http.Request) bool {
 	}
 	who := r.PathValue("who")
 	if _, _, remote := s.remoteID(who); remote {
-		return false
+		if _, mounted := s.sessionOf(who); !mounted {
+			return false
+		}
 	}
 	id, _, err := s.who(r.Context(), c, who)
 	return err == nil && id != "" && s.guestSteers(c, id)
@@ -416,7 +418,7 @@ func persona(v string) (string, error) {
 func (s *Server) agentProfile(ctx context.Context, id string) api.Profile {
 	// Its card where it runs (sessions.Sessions.Card), as its state.
 	card, _ := s.ss.Card(ctx, id)
-	out := api.Profile{ID: ident.AgentOf(s.self, id), Kind: api.CardKindAgent, Session: id, Name: s.ch.Shown(id), AgentName: s.ch.Name(id), Role: card.Role, Persona: card.Persona, Face: card.FaceInfo}
+	out := api.Profile{ID: s.agentID(id), Kind: api.CardKindAgent, Session: id, Name: s.ch.Shown(id), AgentName: s.ch.Name(id), Role: card.Role, Persona: card.Persona, Face: card.FaceInfo}
 	st, err := s.ss.State(id)
 	if err == nil {
 		out.Agent, out.Status, out.Color = st.Agent, st.Status, st.Color
@@ -530,7 +532,7 @@ func (s *Server) who(ctx context.Context, c caller, name string) (session string
 	}
 	st, err := s.ss.State(id)
 	// An agent of a channel a guest enters: its card, not its session (guest.go).
-	if err != nil || st.Channel || !s.seenBy(c, st.Session) && !s.seesUser(c, ident.AgentOf(s.self, id)) {
+	if err != nil || st.Channel || !s.seenBy(c, st.Session) && !s.seesUser(c, s.agentID(id)) {
 		return "", "", fmt.Errorf("%w: no member %q (an agent's name, a session's id, a login's name)", errNoSession, name)
 	}
 	return id, "", nil
@@ -663,7 +665,7 @@ func (s *Server) patchAgent(ctx context.Context, c caller, id, in string, p api.
 		}
 	}
 	if p.Packs != nil {
-		if err := s.wearPacks(ident.AgentOf(s.self, id), *p.Packs); err != nil {
+		if err := s.wearPacks(s.agentID(id), *p.Packs); err != nil {
 			return err
 		}
 	}
@@ -672,10 +674,10 @@ func (s *Server) patchAgent(ctx context.Context, c caller, id, in string, p api.
 	}
 	// An agent is not told of what it changed itself.
 	if c.session != "" {
-		s.toldNow(c.session, ident.AgentOf(s.self, id), what...)
+		s.toldNow(c.session, s.agentID(id), what...)
 	}
 	for _, ch := range s.noteChannels(c, id, in) {
-		s.profileNote(c, ch, ident.AgentOf(s.self, id), s.ch.ShownIn(ch, id), what)
+		s.profileNote(c, ch, s.agentID(id), s.ch.ShownIn(ch, id), what)
 	}
 	s.cardsChanged(patch.Avatar != nil || patch.Template != nil || patch.Appearance != nil)
 	return nil
@@ -1282,7 +1284,7 @@ func (s *Server) memberCardGet(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// A guest: a card of who shares a channel with it alone (guest.go).
-	if who := cmp.Or(person, ident.AgentOf(s.self, id)); !s.nonGuest(c) && !s.seesUser(c, who) {
+	if who := cmp.Or(person, s.agentID(id)); !s.nonGuest(c) && !s.seesUser(c, who) {
 		s.error(w, r, errNoSession)
 		return
 	}
@@ -1294,7 +1296,7 @@ func (s *Server) memberCardGet(w http.ResponseWriter, r *http.Request) {
 	}
 	p := s.agentProfile(r.Context(), id)
 	p.Mine = s.shares(c, id)
-	out := api.MemberCard{Profile: p, Said: s.saidBy(c, ident.AgentOf(s.self, id), id)}
+	out := api.MemberCard{Profile: p, Said: s.saidBy(c, s.agentID(id), id)}
 	for _, mc := range s.selfChannels(id, 8) {
 		if st, err := s.ss.State(mc.Channel); err == nil && s.seenBy(c, st.Session) {
 			out.Channels = append(out.Channels, mc)
@@ -1398,7 +1400,7 @@ func head(text string, n int) string {
 // selfChannels are the channels session id's agent is a member of, those it spoke in last first,
 // at most limit: when it last spoke there, who else spoke around then, the head of what it said.
 func (s *Server) selfChannels(id string, limit int) []api.MeChannel {
-	me := ident.AgentOf(s.self, id)
+	me := s.agentID(id)
 	var out []api.MeChannel
 	for _, ch := range s.ch.Of(id) {
 		mc := api.MeChannel{Channel: ch, Name: s.channelName(ch)}
@@ -1648,7 +1650,7 @@ func (s *Server) saidBy(c caller, member, id string) []api.RecallHit {
 // toldNow: session's agent changed what of the card key ("agent:<id>", "channel:<id>") itself:
 // what it knows already, kept in its ledgers so that it is not told it back (docs/inputs.md).
 func (s *Server) toldNow(session, key string, what ...string) {
-	if key == ident.AgentOf(s.self, session) {
+	if key == s.agentID(session) {
 		s.relay.Own(session, what...)
 	} else if ch, ok := strings.CutPrefix(key, "channel:"); ok {
 		s.relay.OwnChannel(session, ch)

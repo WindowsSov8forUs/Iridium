@@ -534,7 +534,7 @@ func (r *Relay) waitSaid(ch, id string) *channel.WaitNote {
 	if err != nil {
 		return nil
 	}
-	me := ident.AgentOf(r.st.Node(), id)
+	me := r.agentID(id)
 	var spoke []string
 	var choices []int64
 	for _, m := range slices.Backward(rows) {

@@ -176,7 +176,7 @@ describe("RemoveAsk single-channel archive enforcement", () => {
     return (
       <>
         <button ref={anchor} type="button">anchor</button>
-        <RemoveAsk channel={channel} member={member} nick="Mika" anchor={anchor} open onOpenChange={() => {}} />
+        <RemoveAsk channel={channel} a={{ session: "ag1", member, agent: "claude", nick: "Mika", name: "", status: "idle", on: [] }} anchor={anchor} open onOpenChange={() => {}} />
       </>
     );
   }

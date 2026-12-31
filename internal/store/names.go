@@ -71,7 +71,7 @@ type NickScope struct {
 }
 
 func (s *Store) CheckChannelNick(channel, id, nick string, scope NickScope) error {
-	return s.checkChannelNick(s.db, channel, ident.AgentOf(s.Node(), id), nick, scope)
+	return s.checkChannelNick(s.db, channel, s.AgentID(id), nick, scope)
 }
 
 func (s *Store) checkChannelNick(tx poolReader, channel, member, nick string, scope NickScope) error {
@@ -151,7 +151,7 @@ func (s *Store) resolveChannelNick(tx poolReader, channel, member, nick string, 
 // SetChannelNick never creates a new member. The channel node owns this
 // nickname even when a different node hosts the agent.
 func (s *Store) SetChannelNick(channel, id, nick string, scope NickScope) error {
-	member := ident.AgentOf(s.Node(), id)
+	member := s.AgentID(id)
 	err := s.Tx(func(tx *sql.Tx) error {
 		if err := s.checkChannelNick(tx, channel, member, nick, scope); err != nil {
 			return err

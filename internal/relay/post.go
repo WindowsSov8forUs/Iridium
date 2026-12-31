@@ -107,7 +107,7 @@ func (r *Relay) Post(ctx context.Context, p Post) (api.SendReply, error) {
 		text, words = satori.WithNames(text, r.host.NameOf), satori.WithNames(words, r.host.NameOf)
 	}
 	if sender != "" {
-		u = satori.User{ID: ident.AgentOf(r.st.Node(), sender)}
+		u = satori.User{ID: r.agentID(sender)}
 		_, by := r.Agents(ch)
 		me := by[sender]
 		// What it has not seen is given to it now (docs/inputs.md, timing 4): with the refusal,
@@ -163,7 +163,7 @@ func (r *Relay) Post(ctx context.Context, p Post) (api.SendReply, error) {
 	}
 	who := deliver.From{Member: p.Member, Session: sender, Quiet: sender != ""}
 	if sender != "" {
-		who.Member = ident.AgentOf(r.st.Node(), sender)
+		who.Member = r.agentID(sender)
 	}
 	var wake []string
 	var texts map[string][]api.Trigger
@@ -261,7 +261,7 @@ func (r *Relay) Post(ctx context.Context, p Post) (api.SendReply, error) {
 		t := wake[i]
 		said := words
 		if strings.TrimSpace(p.Given) == "" && waitNote != nil {
-			said = targetText(waitNote, ident.AgentOf(r.st.Node(), t))
+			said = targetText(waitNote, r.agentID(t))
 		}
 		return r.Deliver(ctx, Delivery{Channel: ch, To: t, Seq: seq, Said: said + r.host.OnText(texts[t]), Input: id, From: from, Images: p.Images, Link: next, Origin: &origin})
 	})

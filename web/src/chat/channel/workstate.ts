@@ -116,10 +116,10 @@ export function looseSubs(list: Session[] | undefined, agents: string[], tasks: 
 
 /** The message an agent's turn is writing now: its last one being written or at work. rec: where
  *  its record is here (who.ts recordID: its session, a node's agent's "<node>/<session>"). */
-export function writingOf(msgs: Msg[], rec: string): Msg | undefined {
+export function writingOf(msgs: Msg[], rec: string, chNode?: string): Msg | undefined {
   for (let i = msgs.length - 1; i >= 0; i--) {
     const m = msgs[i]!;
-    if (m.author.kind === "agent" && recordID(m.author.session, m.author.node) === rec && (m.writing || m.work?.running)) return m;
+    if (m.author.kind === "agent" && recordID(m.author.session, chNode || m.author.node) === rec && (m.writing || m.work?.running)) return m;
   }
   return undefined;
 }

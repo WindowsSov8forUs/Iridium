@@ -743,7 +743,7 @@ func (s *Server) seesAgentFace(c caller, id string) bool {
 			return found && s.sharedChannel(c, l, g) || s.returnChannel(c, ch)
 		})
 	}
-	return s.seesUser(c, ident.AgentOf(s.self, id))
+	return s.seesUser(c, s.agentID(id))
 }
 
 func (s *Server) sharedChannel(c caller, l serverlink.Link, g int64) bool {

@@ -117,12 +117,35 @@ export function personPattern(x: Placed): string | undefined {
   return w.kind === "person" && w.app && w.login ? oneID(w.id) : undefined;
 }
 
-/** The session of this Iridium's that x names: an agent's of this node (one a node runs for this
- *  one too: its ID is this one's); none for anyone else, an agent of another node's among them
- *  ("<node>/agent:<session>": its session is there, no route here takes it by its session). */
+// Far sessions mounted on this node (registered by local channels' member lists).
+// Their member ID is <running-node>/agent:<session>, while state and record keys stay bare <session>.
+const mountedByMember = new Map<string, string>();
+const mountedBySession = new Map<string, string>();
+export function noteMounted(members: readonly { member: string; session?: string }[]) {
+  for (const m of members) {
+    const w = who(m.member);
+    if (w.kind === "agent" && w.node && m.session && w.session === m.session) {
+      mountedByMember.set(w.id, m.session);
+      mountedBySession.set(m.session, w.id);
+    }
+  }
+}
+export function resetMounted() {
+  mountedByMember.clear();
+  mountedBySession.clear();
+}
+
+/** The bare session ID that x names on this Iridium: undefined whenever x carries via (another
+ *  node's channel always routes through its host node); otherwise either a local agent
+ *  (<self>/agent:<session>) or a mounted far agent held by a local channel here (marked local or
+ *  registered via noteMounted). */
 export function localSession(x: Placed, at = self): string | undefined {
+  if (at === self && typeof x === "object" && x !== null && x.via) return undefined;
   const w = who(x, at);
-  return w.kind === "agent" && !w.node ? w.session : undefined;
+  if (w.kind !== "agent") return undefined;
+  if (!w.node) return w.session;
+  if (at === self && typeof x === "object" && x !== null && x.local) return w.session;
+  return at === self ? mountedByMember.get(w.id) : undefined;
 }
 
 /** What may be done here with an agent (kumo, 2026-12-08: a node's agent is drawn by the same code
@@ -148,7 +171,7 @@ export const CAN_NODE: Can = { ...CAN_NONE, open: true, lamp: true, record: true
 export const canOf = (x: Placed): Can => {
   const w = who(x);
   if (w.kind !== "agent") return CAN_NONE;
-  return w.node ? CAN_NODE : CAN_ALL;
+  return localSession(x) ? CAN_ALL : CAN_NODE;
 };
 
 /** Where an agent's record and state are read here, of its session (as its own Iridium has it)
@@ -159,9 +182,11 @@ export const recordID = (session: string, node?: string) => (node ? `${node}/${s
 /** Where the agent a row names (a channel's agent, by its member's ID) has its record and state
  *  here (recordID): this Iridium's by its session, a node's by "<node>/<session>". A row that
  *  names no agent: its session as it says. */
-export const recordOf = (a: { member: string; session?: string }) => {
+export const recordOf = (a: { member: string; session?: string; local?: boolean; via?: string }) => {
+  const local = localSession(a);
+  if (local) return local;
   const w = who(a.member);
-  return w.kind === "agent" ? recordID(w.session!, w.node) : (a.session ?? "");
+  return w.kind === "agent" ? recordID(w.session!, a.via || w.node) : (a.session ?? "");
 };
 
 /** An agent's ID, of its session and node (none: this one): "<node>/agent:<session>". */
@@ -172,7 +197,8 @@ export const agentID = (a: { session: string; node?: string }) => `${a.node || s
 export const agentOfRecord = (rec: string) => {
   if (isAgent(rec)) return rec;
   const i = rec.lastIndexOf("/");
-  return agentID(i < 0 ? { session: rec } : { session: rec.slice(i + 1), node: rec.slice(0, i) });
+  if (i < 0) return mountedBySession.get(rec) ?? agentID({ session: rec });
+  return agentID({ session: rec.slice(i + 1), node: rec.slice(0, i) });
 };
 
 /** A channel's command of this Iridium's as an author: "<self>/script:<name>". */

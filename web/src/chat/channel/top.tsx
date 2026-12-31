@@ -23,7 +23,7 @@ import { agentName, Avatar, cn, PeerFace, Tip, MenuPortal } from "../../ui";
 import { useAgentColor } from "../../agentcolor";
 import { Marked } from "../../marked";
 import { Face, MemberFace, MemberPic } from "./face";
-import { appPrefixAt, isAgent, localSession, oneID, pairOf, recordOf } from "../../who";
+import { appPrefixAt, isAgent, localSession, oneID, pairOf, recordID, recordOf, who } from "../../who";
 import { nodeStateAhead, sessionQuotaQ } from "../../chats";
 import { ContextMark } from "../meters";
 import { mayAct, useMembers, useStates } from "./gate";
@@ -154,7 +154,7 @@ export function TopRight({ id }: { id: string }) {
     if (members?.limited) return;
     if (full) {
       for (const m of members?.members ?? []) {
-        const sid = m.session ?? "";
+        const sid = far ? recordID(who(m.member).session ?? m.session ?? "", farNode(id)) : (m.session ?? "");
         if (isAgent(m.member) && sid) ask(sessionQuotaQ(sid, getCarried<LiveSession>(`session:${sid}`)?.model));
       }
       if (far) ask(appsAt(id));
@@ -534,7 +534,7 @@ function FarMembers({ id, members, may, call, record, ask, head, done }: { id: s
     <>
       {agents.length > 0 && head(t("channel.agents"))}
       {agents.map((m) => (
-        <AgentSub key={m.member} id={id} a={farAgentRow(m)} may={may} call={call} record={record} ask={ask} done={done} />
+        <AgentSub key={m.member} id={id} a={farAgentRow(m, undefined, farNode(id))} may={may} call={call} record={record} ask={ask} done={done} />
       ))}
     </>
   );

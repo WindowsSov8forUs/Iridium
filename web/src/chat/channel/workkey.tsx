@@ -31,6 +31,7 @@ import { stopTurn } from "../live";
 import { recordAhead, showRecord } from "../recordopen";
 import { subName } from "../subwork";
 import { MemberFace } from "./face";
+import { farNode } from "../../node";
 import { mayAct, useFarAgents, useStates } from "./gate";
 import { heldLog } from "./log";
 import { seek } from "./seek";
@@ -119,7 +120,7 @@ function useWorkers(id: string, l: WorkLent | undefined, list: Session[] | undef
   });
   const since = (w: Worker<AgentRow>) => {
     const rec = recordOf(w.a);
-    const m = l && writingOf(l.msgs, rec);
+    const m = l && writingOf(l.msgs, rec, farNode(id));
     return m?.work?.at ?? m?.time ?? first(`turn ${rec} ${stateAt(rec)?.proc ?? 0}`);
   };
   return { ws, since };
@@ -143,10 +144,10 @@ export function useChannelWork(id: string, members: ChannelMembers | undefined, 
   const farRow = useNodeRow(far ? id : undefined);
   const row = rowIn(list, id) ?? farRow;
   const seedAgents = useMemo(() => {
-    if (lentDirect) return [];
+    if (lentDirect || far) return [];
     const fromMembers = (members?.members ?? []).flatMap((m) => (m.session ? [{ session: m.session, agent: m.agent, nick: m.shown || m.nick }] : []));
     if (fromMembers.length) return fromMembers;
-    return far ? [] : (row?.agents ?? []);
+    return row?.agents ?? [];
   }, [lentDirect, members, row, far]);
   const sessions = useMemo(() => seedAgents.map((a) => a.session), [seedAgents]);
   const states = useStates(sessions);
@@ -186,7 +187,7 @@ export function useChannelWork(id: string, members: ChannelMembers | undefined, 
     : [];
   const primary = l && ws[0];
   const primaryRec = primary ? recordOf(primary.a) : "";
-  const primaryMsg = primary && l ? writingOf(l.msgs, primaryRec) : undefined;
+  const primaryMsg = primary && l ? writingOf(l.msgs, primaryRec, farNode(id)) : undefined;
   const primaryStage = primary && l
     ? primary.phase === "reply"
       ? stageWord(stageOf(l.stateAt(primaryRec)?.status, primaryMsg))
@@ -273,7 +274,7 @@ export function WorkGroups({ work }: { work: ChannelWorkView }) {
         const rec = recordOf(w.a);
         const st = l.stateAt(rec);
         // Only to the message its turn writes now; none yet, no key (its room kept).
-        const m = writingOf(l.msgs, rec);
+        const m = writingOf(l.msgs, rec, farNode(work.id));
         return (
           <Group
             key={rec}

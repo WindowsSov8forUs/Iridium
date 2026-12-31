@@ -481,6 +481,10 @@ func (s *Server) nodeSession(w http.ResponseWriter, r *http.Request, sub string)
 	if !ok {
 		return false
 	}
+	if s.far != nil && s.far.Far(sid) == app {
+		r.SetPathValue("id", sid)
+		return false
+	}
 	if err := s.readsShared(callerOf(r), app); err != nil {
 		s.forbid(w, r, err)
 		return true
@@ -920,6 +924,9 @@ func (s *Server) nodeMember(w http.ResponseWriter, r *http.Request) bool {
 	who := r.PathValue("who")
 	app, rest, ok := s.remoteID(who)
 	if !ok || !strings.HasPrefix(rest, ident.AgentPrefix) {
+		return false
+	}
+	if _, mounted := s.sessionOf(who); mounted {
 		return false
 	}
 	if r.Method == http.MethodPatch {

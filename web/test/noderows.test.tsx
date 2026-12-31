@@ -118,7 +118,7 @@ describe("a node's channel", () => {
       logins,
     });
     // One that has chosen no name is shown as its node shows it, called by its ID.
-    expect(farAgentRow(ms.members[1]!)).toMatchObject({ member: "bee/agent:s2", nick: "Gemini Neon", call: "bee/agent:s2" });
+    expect(farAgentRow(ms.members[1]!, undefined, "bee")).toMatchObject({ member: "bee/agent:s2", nick: "Gemini Neon", call: "bee/agent:s2" });
     // How far each has read is the node's: none asked here.
     expect(await api.reads("bee/c1")).toEqual({ channel: "bee/c1", end: 0, readers: [] });
   });

@@ -16,7 +16,6 @@ import (
 	"github.com/kumoSleeping/iridium/internal/api"
 	"github.com/kumoSleeping/iridium/internal/fault"
 	"github.com/kumoSleeping/iridium/internal/folder"
-	"github.com/kumoSleeping/iridium/internal/ident"
 	"github.com/kumoSleeping/iridium/internal/place"
 	"github.com/kumoSleeping/iridium/internal/session"
 	"github.com/kumoSleeping/iridium/internal/store"
@@ -438,7 +437,7 @@ func (s *Server) patchAs(ctx context.Context, cl caller, id string, p api.Sessio
 	}
 	p.By = cl.ID()
 	if cl.session != "" {
-		p.By = ident.AgentOf(s.self, cl.session)
+		p.By = s.agentID(cl.session)
 	}
 	if isChannel && p.Archived != nil {
 		if err := s.archiveChannelSet(ctx, cl, []string{id}, *p.Archived); err != nil {

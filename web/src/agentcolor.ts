@@ -9,7 +9,7 @@ import type { Color, ColorPreview, SessionState } from "./api/types.gen";
 import { useCarriedPick, useRowField } from "./store";
 import { isAgent, localSession, recordID, recordOf } from "./who";
 
-export function useAgentColor(a: { session: string; member: string; node?: string; person?: boolean } | undefined): Color | undefined {
+export function useAgentColor(a: { session: string; member: string; node?: string; person?: boolean; via?: string } | undefined): Color | undefined {
   const here = a && !a.person ? localSession(a) : undefined;
   const color = useRowField(here, (row) => row && (row.color ?? ""));
   const id = a && !a.person ? (here ?? (a.member && isAgent(a.member) ? recordOf(a) : a.node && a.session ? recordID(a.session, a.node) : null)) : null;

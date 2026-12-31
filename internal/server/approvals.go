@@ -326,7 +326,7 @@ func (s *Server) escalateAsk(c caller, id, request, reason string) error {
 		}
 	}
 	esc := api.AskEscalated{
-		By:     ident.AgentOf(s.self, c.session),
+		By:     s.agentID(c.session),
 		Name:   "@" + shown,
 		Reason: reason,
 		At:     time.Now().UnixMilli(),

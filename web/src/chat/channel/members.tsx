@@ -39,7 +39,7 @@ import { cardAhead, cardQ, patchChannelMember, prefetchEdit, profileQ, saveNickn
 import { useAhead } from "../../prefetch";
 import { recordAhead, showRecord } from "../recordopen";
 import { callOf, validNick, type AgentRow } from "./lib";
-import { agentOfRecord, canOf, isAgent, localSession, othersOf, recordOf, who, type Can } from "../../who";
+import { agentOfRecord, canOf, isAgent, localSession, noteMounted, othersOf, recordOf, who, type Can } from "../../who";
 import { nodeStateAhead, sessionQuotaQ } from "../../chats";
 import { openUsage, type UsageAt } from "../../route";
 import { memberMenu, type MenuKey } from "./menu";
@@ -84,7 +84,7 @@ function Pic({ a, size, logo }: { a: AgentRow; size: number; logo: number }) {
 
 /** A node's agent (who.ts): its state as its node gave it (chats.ts nodeStateAhead), by
  *  "<node>/<session>" (recordOf); none for one of this Iridium's. */
-const nodeRec = (a: AgentRow) => (who(a.member).node && isAgent(a.member) ? recordOf(a) : null);
+const nodeRec = (a: AgentRow) => (isAgent(a.member) && !localSession(a) && (a.via || who(a.member).node) ? recordOf(a) : null);
 
 /** A local member's lamp comes with its row. For another node's member
  *  the card waits for its state. The face can use the row meanwhile. */
@@ -112,7 +112,8 @@ export function AgentFace({ channel, a, can = canOf(a), call, record, may, size 
   const rec = nodeRec(a);
   const seen = useAhead(
     () => {
-      cardAhead(qc, a.member);
+      if (!isFar(channel) && localSession(a)) noteMounted([a]);
+      cardAhead(qc, rec ? agentOfRecord(rec) : a.member, !!rec);
       if (may && channel) {
         void qc.prefetchQuery({ queryKey: ["members", channel], queryFn: () => api.members(channel), staleTime: 5_000 });
       }
@@ -542,7 +543,7 @@ export function MemberAsks({ channel, anchor, asked, done }: { channel: string; 
   if (!x) return null;
   const open = (kind: AskKind) => asked?.kind === kind;
   const set = (o: boolean) => !o && done();
-  return <RemoveAsk channel={channel} member={x.a.member} nick={x.a.nick} anchor={anchor} open={open("remove")} onOpenChange={set} />;
+  return <RemoveAsk channel={channel} a={x.a} anchor={anchor} open={open("remove")} onOpenChange={set} />;
 }
 
 /** A member's menu, at a point: its items (MemberItems) in a menu of their own. */
@@ -777,12 +778,13 @@ const hungUnder = (id: string, list: Session[]): number => {
  *  一个实现"). A session started for this channel (spawned here) is archived with it, the main
  *  key, those it started too, how many said; 仅移出 keeps it (it shows in its folder then). One
  *  that was not (brought in by an ir) only leaves: its session stays (otae, 2026-11-23). */
-export function RemoveAsk({ channel, member, nick, anchor, open, onOpenChange }: { channel: string; member: string; nick: string; anchor: RefObject<HTMLElement | null>; open: boolean; onOpenChange: (o: boolean) => void }) {
+export function RemoveAsk({ channel, a, anchor, open, onOpenChange }: { channel: string; a: AgentRow; anchor: RefObject<HTMLElement | null>; open: boolean; onOpenChange: (o: boolean) => void }) {
+  const { member, nick } = a;
   const qc = useQueryClient();
   const list = useList();
   const [busy, setBusy] = useState<"" | "out" | "archive">("");
   const done = () => onOpenChange(false);
-  const id = localSession(member) ?? "";
+  const id = localSession(a) ?? "";
   const s = id ? rowIn(list, id) : undefined;
   // One another Iridium runs for this one: no row in the list, its state (the channel's agents',
   // carried) says where it was started.
