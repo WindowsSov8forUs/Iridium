@@ -50,11 +50,19 @@ import (
 // in: where what it writes in a turn it began itself is written when no call is open for it (a
 // wake-up it set itself, a task's end told late; route.Router.Home). "" for any other.
 func (s *Server) homeOf(id string) string {
-	sp := s.spawnedOf(id)
-	if sp == nil || sp.Channel == "" {
+	in := s.ch.Of(id)
+	if len(in) != 1 {
 		return ""
 	}
-	if in := s.ch.Of(id); len(in) != 1 || in[0] != sp.Channel {
+	if s.own != nil {
+		node, bare, ok := ownership.SplitChannel(s.own.HomeOf(id))
+		if ok && node == s.self && bare == in[0] {
+			return bare
+		}
+		return ""
+	}
+	sp := s.spawnedOf(id)
+	if sp == nil || sp.Channel != in[0] {
 		return ""
 	}
 	return sp.Channel

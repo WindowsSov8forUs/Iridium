@@ -1255,6 +1255,18 @@ func (s *Server) ownershipViewFor(c caller, ch, sid string) *api.Ownership {
 	return out
 }
 
+// peerHolders returns (peers, forChannel) for sid via ownership (legacy held: only when s.own is nil).
+func (s *Server) peerHolders(sid string) ([]string, bool) {
+	if s.own != nil {
+		v, ok := s.own.Inspect(sid)
+		if !ok {
+			return nil, false
+		}
+		return s.own.SeatPeers(sid), v.ForChannel
+	}
+	return s.holdersOf(sid)
+}
+
 // peerDrives reports whether peer currently holds an active seat for sid (via ownership).
 func (s *Server) peerDrives(peer, sid string) bool {
 	if s.own != nil {

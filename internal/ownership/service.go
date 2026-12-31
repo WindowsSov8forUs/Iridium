@@ -277,12 +277,6 @@ func (s *Service) SeatPeers(sid string) []string {
 	return NormalizeStrings(peers)
 }
 
-// IsPeerOwned reports whether sid is channel-owned and currently has >=1 remote seat.
-func (s *Service) IsPeerOwned(sid string) bool {
-	rec, ok, err := s.st.Get(sid)
-	return err == nil && ok && rec.ForChannel && len(rec.RemoteRunsIn) > 0
-}
-
 // IsRemoteOnly reports whether sid is channel-owned with remote seats and zero local seats.
 func (s *Service) IsRemoteOnly(sid string) bool {
 	rec, ok, err := s.st.Get(sid)

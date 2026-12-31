@@ -22,7 +22,6 @@ import (
 type agentList struct {
 	rows    []api.Session
 	allowed map[string]bool
-	far     map[string]api.SessionState
 }
 
 func (s *Server) agentList(ctx context.Context, c caller) (agentList, error) {
@@ -35,7 +34,6 @@ func (s *Server) agentList(ctx context.Context, c caller) (agentList, error) {
 	if err != nil {
 		return a, err
 	}
-	a.far = map[string]api.SessionState{}
 	a.rows = rows
 	a.allowed = make(map[string]bool, len(rows))
 	manager, who := s.nonGuest(c), c.ID()
@@ -70,13 +68,11 @@ func (s *Server) managedAgents(w http.ResponseWriter, r *http.Request) {
 		if !a.allowed[row.ID] {
 			continue
 		}
-		st, far := a.far[row.ID]
-		if !far {
-			st.Session = row
-			st.Model = s.m.AgentModel(row.ID)
-			st.AgentName = s.ch.Name(row.ID)
-			_, st.Face, _ = avatarIn(faces, row.ID, &st)
-		}
+		var st api.SessionState
+		st.Session = row
+		st.Model = s.m.AgentModel(row.ID)
+		st.AgentName = s.ch.Name(row.ID)
+		_, st.Face, _ = avatarIn(faces, row.ID, &st)
 		model := agents.ModelName(st)
 		item := api.ManagedAgent{
 			ID: row.ID, Agent: row.Agent, Name: cmp.Or(st.AgentName, model),

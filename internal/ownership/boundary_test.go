@@ -28,7 +28,19 @@ var forbiddenImports = []string{
 //   - internal/ownership never imports database/sql, server, relay, channel, session, sessions, or satori.
 //   - session_ownership SQL and far-seq:/far-dirty:/far-ownership: keys stay inside
 //     internal/store/ownership.go (with store.go only including ownershipSchema in schema[]).
-//   - Legacy keys (spawned:, held:, drove:) are deferred to Phase 3.
+//   - Legacy keys (spawned:, held:, drove:) are allowed only in explicitly listed
+//     compatibility, adapter, atomic-move, and historical-upgrade files.
+var legacyKeyAllowed = map[string]string{
+	"internal/server/ownership.go":    "ownership adapter: backfill, LegacyFacts, old-peer fallback, far child createdBy",
+	"internal/server/channels.go":     "spawnedKey helper + compat writes for mixed-version and s.own==nil fallback",
+	"internal/server/linksessions.go": "heldKey/droveKey/wasPeerDriven compat for old peers and Open Resume",
+	"internal/server/upgrade.go":      "historical upgrade steps",
+	"internal/session/session.go":    "HeldKey constants and nil-hook fallback",
+	"internal/store/channels.go":     "MoveAgent SQLite atomic rename of legacy spawned:",
+	"internal/store/own.go":          "historical own-channel migration SQL",
+	"internal/store/relay.go":        "historical migration dropMemberCopies",
+}
+
 func TestBoundary(t *testing.T) {
 	t.Parallel()
 	root := filepath.Join("..", "..")
@@ -71,10 +83,11 @@ func TestBoundary(t *testing.T) {
 				}
 			}
 		}
-		if rel != "internal/store/ownership.go" {
+		{
 			var sc scanner.Scanner
 			file := fset.AddFile(rel, fset.Base(), len(src))
 			sc.Init(file, src, nil, 0)
+			_, allowLegacy := legacyKeyAllowed[rel]
 			for {
 				_, tok, lit := sc.Scan()
 				if tok == token.EOF {
@@ -87,12 +100,21 @@ func TestBoundary(t *testing.T) {
 				if err != nil {
 					val = lit
 				}
-				if strings.Contains(val, "session_ownership") {
-					t.Errorf("%s references session_ownership directly; use internal/store/ownership.go", rel)
+				if rel != "internal/store/ownership.go" {
+					if strings.Contains(val, "session_ownership") {
+						t.Errorf("%s references session_ownership directly; use internal/store/ownership.go", rel)
+					}
+					for _, prefix := range []string{"far-seq:", "far-dirty:", "far-ownership:"} {
+						if strings.HasPrefix(val, prefix) || strings.Contains(val, prefix) {
+							t.Errorf("%s accesses %q directly; use internal/store/ownership.go", rel, prefix)
+						}
+					}
 				}
-				for _, prefix := range []string{"far-seq:", "far-dirty:", "far-ownership:"} {
-					if strings.HasPrefix(val, prefix) || strings.Contains(val, prefix) {
-						t.Errorf("%s accesses %q directly; use internal/store/ownership.go", rel, prefix)
+				if !allowLegacy {
+					for _, prefix := range []string{"spawned:", "held:", "drove:"} {
+						if strings.HasPrefix(val, prefix) || strings.Contains(val, prefix) {
+							t.Errorf("%s accesses legacy key %q directly; route through internal/ownership or document in legacyKeyAllowed", rel, prefix)
+						}
 					}
 				}
 			}

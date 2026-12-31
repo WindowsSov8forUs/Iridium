@@ -234,7 +234,7 @@ Link 共享的除了 agent 种类，还有文件夹组（kumo，2026-12-06，`do
 - A 只答它替 B 跑的会话（`driven:` 记录）和 A 自己加进 B 频道的会话（`joined:`，见“加入”），别的一律“找不到”。B 能调的是频道里的人对 agent 做的事：读、发、停、答、选模型和思考强度、文件（`sessions.PeerMay`）。B 发来的话在 A 记作来自 B（下面“用量”），agent 看到的标签仍是 `[link]`。
 - 审批模式、规则、命令行、名字（见“Link 互信”）：同改模型，都在 `PeerMay` 里，B 按自己的规则判（访客的模式、命令行只给非访客），A 照办。命令行的 run 在 B 叫 `<会话>~<A 的 run>`，`Router` 按它把读、停（`ShellRead`、`ShellStop`）交回 A。审批请求（`AskApproval`）不转：它是 agent 自己在 A 上问的（`ir` 的 confirm 不经 B）。
 - 资料（人设、头像）在跑它的那台，同名字：读 `Sessions.Card`（人设、头像、`faceInfo` 层级及 `faceGlyph`）、`Face(ctx, id, size...)`（可变长参数传 `[]string{"large"}` 取 512px 大图，旧节点忽略多传参数并回 128px），改 `PatchAgent`（人设、头像；头像由改的一方做好 128px 小图与 512px `large` 大图，不再带 `model` 连带写模型默认）。B 不存它的资料：成员卡、头像（地址的 `v` 是状态的 `face`）、存为模板或外观都读 A 的；头像取回后和对方的其他头像一样存在 `nodeface:` 下，版本变了再取，A 断开时给存着的。0.2.123 之前 B 存过的（`c:<ID>` 下的资料、头像、记忆，`far:<ID>` 的会话）由升级步骤 `0.2.123-far-cards` 全部删掉。`<节点>/<会话>` 那种（对方频道里对方自己的 agent）不经这里，经节点转给对方（见“对方 agent 的操作”）。
-- 归档（远端和本地一样，kumo，2026-12-08，#3681）：移出并归档时 `Sessions.Archive`，本机是 `ArchiveTree`；远端的在 B 照本机会话的记法标成归档（`shown` 标记，按种类；`farHere` 读它），不在任何频道后照常 `Close`，但 `far:`、`far-state:` 留着：A 那边已不是它的，状态用最后一次的。找回时 B 先照本地查权限，再 `Open{resume, only}` 让 A 接着跑（A 在 `Close` 时记下 `drove:<ID>`，只认原来那个 B）。
+- 归档（远端和本地一样，kumo，2026-12-08，#3681；第 3 段按所属频道收口）：新版节点间在所属频道 `?archive=1` 走 `ArchiveFromHome` 由运行节点复核后全局归档并推送 `ownerArchived: true`，对端把成员从全部频道移入各自的“归档”名单；旧版运行节点（未宣告 `"ownership"`）照旧走 `Sessions.Archive` 与 `Close`，由频道节点按本机记录判断所属频道。远端已归档且仍在“归档”名单里的会话保留 `far:`、`far-state:`，找回时先查权限再 `Open{resume, only}` 让 A 接着跑（A 在 `Close` 时记下 `drove:<ID>`）。
 - B 调 `Open{login, channel, new}` 在 A 上新建共享的 Agent。入口节点按调用者权限读取跨节点卡片。模板和头像来源无需与 A 直连。A 按本机规则检查模型与共享目录、分配名字和颜色。移出频道调 `Close`。
 - B 上的状态：A 推来的状态叠上 B 自己的名字、分组、所在频道（颜色是 A 的）；`Machine` 是那个应用。A 不在线时用最后一次存下的状态（`far-state:<ID>`，10 秒最多存一次；启动时读回的也是），标 `Offline`，调用直接报“不在线”。
 - 列表里频道的行（2026-12-10，#159）：每个 agent 带它在这个频道的灯（`ChannelAgent.status`：为这个频道干活、等人时亮；不在线、为别的频道干活不亮），侧边栏、组卡和 `GET internal/side` 照它点亮频道；A 跑的那些在 B 没有自己的行，头像也带在这里（状态的 `face`）。A 的状态里带 `workChannel`；回合以 `<iridium:working/>` 结束的（后台进行中）A 不知道是在 B 的哪个频道说的，由 B 记（`sessions.Remote.GoesOn`），加在 A 的状态上：只在 B 亮，A 自己的界面不亮；断线时不亮，重连后 A 的进程没换、记录没往前走才接着亮；显示的东西变了 B 才重排列表。别的节点的频道的行照样画它的 agent 的头像和灯：头像经那个节点取（`nodeFaceURL`），那边没给的按会话经那个节点取。
@@ -329,4 +329,5 @@ A 替 B 跑的会话花的是 A 的额度，算在 B 名下，不算 A 自己的
 
 - 会话连接握手宣告 `"ownership"` 能力后，频道节点在重连时串行发送 `SyncOwnership`（首包双向重置序号与版本基准，缺席会话清除对端在席位置），变更时发送 `SyncSession`（携带该会话本节点完整频道与可恢复名单快照）。
 - 运行节点通过 `Msg.Ownership` 推送裁剪后的 `OwnershipPush`（仅含对端所属及共享给对端的频道，其余只给总数 `otherChannelsCount` 与 `hasOtherActive`）；会话在运行节点被全局归档时附带 `ownerArchived: true`，对端将成员从所有频道移入各自“归档”名单。
-- 从远端所属频道执行 `?archive=1` 整个归档时，频道节点经 `ArchiveFromHome` 把 `{session, channel, expectedRev, allowShared, byAgent, holderNonGuest}` 发给运行节点做权威复核（版本或所属频道变化返回 `409`，多频道无权限返回 `403`）。
+- 从远端所属频道执行 `?archive=1` 整个归档时，频道节点经 `ArchiveFromHome` 把 `{session, channel, expectedRev, allowShared, byAgent, holderNonGuest}` 发给运行节点做权威复核（版本或所属频道变化返回 `409`，多频道无权限返回 `403`，运行节点写库失败返回 `500` 且频道节点不移出）。
+- 跨节点 `/clear` 经 `ClearSession` 发往运行节点执行，保持 `held:`、`created_by` 与所属频道衔接（已有对话历史时生成新会话并把频道席位、昵称、头像、来源一并迁移）。

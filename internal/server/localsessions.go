@@ -309,9 +309,9 @@ func (l localSessions) Usage(ctx context.Context, id string, ask sessions.UsageA
 	s := l.s
 	var of store.UsageOf
 	whose, only := "", []string(nil)
-	if w := s.callerApp(ask.Ir); w != "" && s.heldBy(w, id) {
+	if w := s.callerApp(ask.Ir); w != "" && s.peerDrives(w, id) {
 		whose = w
-		hs, forPeer := s.holdersOf(id)
+		hs, forPeer := s.peerHolders(id)
 		if !forPeer || s.ch != nil && len(s.ch.Of(id)) > 0 || len(hs) > 1 {
 			only = []string{w}
 		}
@@ -326,7 +326,7 @@ func (l localSessions) Usage(ctx context.Context, id string, ask sessions.UsageA
 	of.Sessions = func(x string) bool {
 		v, seen := runFor[x]
 		if !seen {
-			v = s.heldBy(whose, x)
+			v = s.peerDrives(whose, x)
 			runFor[x] = v
 		}
 		return v
