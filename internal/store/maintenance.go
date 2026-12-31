@@ -279,6 +279,10 @@ func (s *Store) DropArchive(agent string, ids map[string]int64, heldPrefix strin
 	if len(ids) == 0 {
 		return errors.New("missing archive")
 	}
+	agentIDs := make(map[string]string, len(ids))
+	for id := range ids {
+		agentIDs[id] = s.AgentID(id)
+	}
 	defer s.shownChanged()
 	return s.Tx(func(tx *sql.Tx) error {
 		for id, at := range ids {
@@ -291,7 +295,7 @@ func (s *Store) DropArchive(agent string, ids map[string]int64, heldPrefix strin
 				return errors.New("archive changed")
 			}
 			var used bool
-			err = tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM channel_members WHERE member=?) OR EXISTS(SELECT 1 FROM meta WHERE key GLOB ? AND value!='') OR EXISTS(SELECT 1 FROM shown WHERE session=? AND shown=1)`, s.AgentID(id), heldPrefix+id+"/*", id).Scan(&used)
+			err = tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM channel_members WHERE member=?) OR EXISTS(SELECT 1 FROM meta WHERE key GLOB ? AND value!='') OR EXISTS(SELECT 1 FROM shown WHERE session=? AND shown=1)`, agentIDs[id], heldPrefix+id+"/*", id).Scan(&used)
 			if err != nil {
 				return err
 			}

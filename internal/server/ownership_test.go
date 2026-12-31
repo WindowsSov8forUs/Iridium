@@ -800,14 +800,13 @@ func TestOwnershipAutoRestoreClearSlowPeerAndRecoverable(t *testing.T) {
 		}
 		time.Sleep(150 * time.Millisecond)
 	}
-	waitCond(t, "slow peer receives all 3 agents", func() bool {
-		return slowHost.hasDelivered("f1", "NODEA/ch-a") &&
+	waitCond(t, "slow peer receives all 3 agents and clears dirty", func() bool {
+		dirty, err := slowSt.FarDirty("NODER")
+		return err == nil && len(dirty) == 0 &&
+			slowHost.hasDelivered("f1", "NODEA/ch-a") &&
 			slowHost.hasDelivered("f2", "NODEA/ch-a") &&
 			slowHost.hasDelivered("f3", "NODEA/ch-a")
 	})
-	if dirty, _ := slowSt.FarDirty("NODER"); len(dirty) != 0 {
-		t.Fatalf("expected zero remaining dirty entries for NODER, got %v", dirty)
-	}
 	startAt := time.Now()
 	if err := slowSvc.ArchiveChannels(context.Background(), []string{"slow-ch"}, true); err != nil {
 		t.Fatal(err)
@@ -851,6 +850,7 @@ func TestOwnershipAutoRestoreClearSlowPeerAndRecoverable(t *testing.T) {
 		t.Fatalf("expected active channel from drove:-only peer to be rejected, got %+v", badResp)
 	}
 	// Recoverable-only report from drove:-only peer succeeds and leaves runsIn/home untouched.
+	waitCond(t, "droveSID unseated after Hide", func() bool { return !r.s.ch.In(chC1, droveSID) })
 	beforeDrove, _ := r.s.own.Inspect(droveSID)
 	okRecov, _ := json.Marshal(ownership.SyncSessionReq{
 		Epoch:       dHSResp.Epoch,
@@ -1310,12 +1310,12 @@ func (h *slowTestHost) LegacyFacts(string) (ownership.LegacyFacts, error) {
 	return ownership.LegacyFacts{}, nil
 }
 func (h *slowTestHost) ArchiveOwned(context.Context, []string) error { return nil }
-func (h *slowTestHost) IsWorking(string) bool                         { return false }
-func (h *slowTestHost) PeerJoining(string, string) bool               { return false }
-func (h *slowTestHost) OnOwnerCleared(string, string)                 {}
-func (h *slowTestHost) ClearedTo(string) string                       { return "" }
-func (h *slowTestHost) OnOwnerArchived(string)                 {}
-func (h *slowTestHost) Logf(string, ...any)                    {}
+func (h *slowTestHost) IsWorking(string) bool                        { return false }
+func (h *slowTestHost) PeerJoining(string, string) bool              { return false }
+func (h *slowTestHost) OnOwnerCleared(string, string)                {}
+func (h *slowTestHost) ClearedTo(string) string                      { return "" }
+func (h *slowTestHost) OnOwnerArchived(string)                       {}
+func (h *slowTestHost) Logf(string, ...any)                          {}
 
 // Phase 3 acceptance: A->B->C chained archive, non-home restore, plain leave vs
 // whole-archive (?archive=1, 403/409, otherChannelsCount, leave announcements),
@@ -1647,20 +1647,22 @@ func TestOwnershipPhase3Regressions(t *testing.T) {
 			t.Fatalf("fresh peer-joining session wrongly archived: archived=%v err=%v", st.Archived, err)
 		}
 		// Part 2.5: old peer lets go via Close -> immediate archive.
-		a.s.own.Close()
-		a.s.own = nil
-		ca, cr := makeChannel(t, a, "ca"), makeChannel(t, r, "cr")
-		s := addLocalAgent(t, r, cr, "L")
-		a.want(200, "web", "POST", "/v1/internal/channels/"+ca+"/members", api.NewMember{Session: s, Node: app}, nil)
+		a2, r2 := start(t), start(t)
+		a2.s.own.Close()
+		a2.s.own = nil
+		app2 := pairLink(t, r2, a2).App
+		ca, cr := makeChannel(t, a2, "ca"), makeChannel(t, r2, "cr")
+		s := addLocalAgent(t, r2, cr, "L")
+		a2.want(200, "web", "POST", "/v1/internal/channels/"+ca+"/members", api.NewMember{Session: s, Node: app2}, nil)
 		waitCond(t, "old peer hold recorded", func() bool {
-			v, ok := r.s.own.Inspect(s)
-			return ok && slices.ContainsFunc(v.RunsIn, func(x ownership.Seat) bool { return strings.HasPrefix(x.Channel, a.s.self+"/") })
+			v, ok := r2.s.own.Inspect(s)
+			return ok && slices.ContainsFunc(v.RunsIn, func(x ownership.Seat) bool { return strings.HasPrefix(x.Channel, a2.s.self+"/") })
 		})
 		on := true
-		r.want(200, "web", "POST", "/v1/internal/channels/archive", api.ArchiveChannels{Channels: []string{cr}, Archived: &on}, nil)
-		a.want(200, "web", "DELETE", "/v1/internal/channels/"+ca+"/members/"+url.PathEscape(r.s.self+"/agent:"+s), nil, nil)
+		r2.want(200, "web", "POST", "/v1/internal/channels/archive", api.ArchiveChannels{Channels: []string{cr}, Archived: &on}, nil)
+		a2.want(200, "web", "DELETE", "/v1/internal/channels/"+ca+"/members/"+url.PathEscape(r2.s.self+"/agent:"+s), nil, nil)
 		waitCond(t, "old peer drain archived", func() bool {
-			v, ok := r.s.own.Inspect(s)
+			v, ok := r2.s.own.Inspect(s)
 			return ok && v.Archived && v.Home == ""
 		})
 	})
@@ -2145,6 +2147,283 @@ func TestOwnershipStage3cRegressions(t *testing.T) {
 					return err == nil && st.Archived
 				})
 			})
+		}
+	})
+
+	t.Run("FarArchiveAttributesCaller", func(t *testing.T) {
+		a, r, d := start(t), start(t), start(t)
+		appA := pairLink(t, r, a).App
+		var made serverlink.View
+		r.want(200, "socket", "POST", "/v1/internal/serverlinks", serverlink.NewLink{
+			Name: "Dee", URL: d.base, As: "east",
+			Users: []api.MachineMember{{Who: d.s.self + "/*", All: true, Harness: []string{"*"}}},
+		}, &made)
+		waitCond(t, "Dee pairing need at D", func() bool {
+			var ns api.Needs
+			d.want(200, "socket", "GET", "/v1/internal/needs", nil, &ns)
+			for _, n := range ns.Pending {
+				if n.Kind == api.NeedAppJoin && n.Name == "east" {
+					d.want(200, "socket", "POST", "/v1/internal/needs/"+n.ID, api.NeedAnswer{Allow: true}, nil)
+					return true
+				}
+			}
+			return false
+		})
+		var appD string
+		waitCond(t, "Dee remote online", func() bool {
+			var apps api.Apps
+			d.want(200, "socket", "GET", "/v1/internal/apps", nil, &apps)
+			for _, x := range apps.Apps {
+				if x.Type == "iridium" && x.Name == "east" && d.s.far.Remote(x.ID).Online() {
+					appD = x.ID
+					return true
+				}
+			}
+			return false
+		})
+		ca, ca2, cd := makeChannel(t, a, "ca"), makeChannel(t, a, "ca2"), makeChannel(t, d, "cd")
+		c := addFar(t, a, appA, ca, "H")
+		a.want(200, "web", "POST", "/v1/internal/channels/"+ca2+"/members", api.NewMember{Session: c, Node: appA, Nick: "H2"}, nil)
+		d.want(200, "web", "POST", "/v1/internal/channels/"+cd+"/members", api.NewMember{Session: c, Node: appD, Nick: "HD"}, nil)
+		waitCond(t, "all three seats synced", func() bool {
+			v, ok := r.s.own.Inspect(c)
+			return ok && v.Home == a.s.self+"/"+ca && len(v.RunsIn) == 3
+		})
+		mem := r.s.self + "/agent:" + c
+		a.want(200, "web", "DELETE", "/v1/internal/channels/"+ca+"/members/"+url.PathEscape(mem)+"?archive=1", nil, nil)
+		leaveAuthor := func(l *live, ch string) string {
+			var msgs struct {
+				Data []struct {
+					Content string `json:"content"`
+					User    struct {
+						Name string `json:"name"`
+					} `json:"user"`
+				} `json:"data"`
+			}
+			l.wantSat(200, "web", "message.list", map[string]any{"channel_id": ch}, &msgs)
+			for _, m := range msgs.Data {
+				if strings.Contains(m.Content, "移出了频道") || strings.Contains(m.Content, "离开了频道") {
+					return m.User.Name
+				}
+			}
+			return ""
+		}
+		waitCond(t, "leave announcements on A and D", func() bool {
+			return leaveAuthor(a, ca) != "" && leaveAuthor(a, ca2) != "" && leaveAuthor(d, cd) != ""
+		})
+		if got := leaveAuthor(a, ca); got != "用户" {
+			t.Fatalf("home channel ca leave author = %q, want 用户", got)
+		}
+		if got := leaveAuthor(a, ca2); got != "用户" {
+			t.Fatalf("other local channel ca2 leave author = %q, want 用户", got)
+		}
+		if got := leaveAuthor(d, cd); got != "Iridium" {
+			t.Fatalf("other node channel cd leave author = %q, want Iridium", got)
+		}
+	})
+
+	t.Run("QuickArchiveAndRestoreStaysRestored", func(t *testing.T) {
+		a, r := start(t), start(t)
+		app := pairLink(t, r, a).App
+		for i, wait := range []time.Duration{0, 20, 100, 300} {
+			ch := makeChannel(t, a, "qr"+strconv.Itoa(i))
+			c := addFar(t, a, app, ch, "Q"+strconv.Itoa(i))
+			waitCond(t, "seated", func() bool { v, ok := r.s.own.Inspect(c); return ok && v.Home == a.s.self+"/"+ch })
+			on, off := true, false
+			r.want(200, "web", "PATCH", "/v1/internal/sessions/"+c, api.SessionPatch{Archived: &on}, nil)
+			time.Sleep(wait * time.Millisecond)
+			r.want(200, "web", "PATCH", "/v1/internal/sessions/"+c, api.SessionPatch{Archived: &off}, nil)
+			time.Sleep(800 * time.Millisecond)
+			if st, err := r.s.m.State(c); err != nil || st.Archived {
+				t.Fatalf("restored after %vms was archived again: archived=%v err=%v", wait, st.Archived, err)
+			}
+		}
+	})
+
+	t.Run("ParentHolderLivePermission", func(t *testing.T) {
+		l := start(t)
+		c1, c2 := makeChannel(t, l, "p1"), makeChannel(t, l, "p2")
+		parent := addLocalAgent(t, l, c1, "Parent")
+		child := addLocalAgent(t, l, c1, "Child")
+		l.want(200, "web", "POST", "/v1/internal/channels/"+c2+"/members", api.NewMember{Session: child, Nick: "Child2"}, nil)
+		l.s.keepSpawned(child, api.Spawned{By: parent, Channel: c1})
+		if rec, ok, err := l.s.st.GetOwnership(child); err != nil || !ok {
+			t.Fatalf("child ownership missing: ok=%v err=%v", ok, err)
+		} else {
+			rec.CreatedBy = l.s.agentID(parent)
+			rec.Rev++
+			if err := l.s.st.PutOwnership(rec); err != nil {
+				t.Fatal(err)
+			}
+		}
+		guest := l.addGuest("guest-p")
+		staff := l.addGuest("staff-p")
+		if err := l.s.st.ChangeAccess(store.Host, l.s.personID(staff), "", &store.Access{Bash: true}); err != nil {
+			t.Fatal(err)
+		}
+		// Two live holders on parent's turn: first is guest (no bash), second is non-guest (bash).
+		guestID := l.s.webWho(guest, "G")
+		staffID := l.s.webWho(staff, "S")
+		l.s.turns.mu.Lock()
+		l.s.turns.inputs["in-guest"] = noted{session: parent, o: guestID, at: time.Now()}
+		l.s.turns.inputs["in-staff"] = noted{session: parent, o: staffID, at: time.Now()}
+		l.s.turns.turn[parent] = &turnOf{id: "t1", base: &guestID, inputs: []string{"in-guest", "in-staff"}}
+		l.s.turns.mu.Unlock()
+		pc := caller{Identity: guestID, session: parent}
+		if !l.s.holderNonGuest(pc) {
+			t.Fatal("expected parent with second non-guest holder to qualify")
+		}
+		if view := l.s.ownershipViewFor(pc, c1, child); view == nil || !view.CanArchive {
+			t.Fatalf("expected CanArchive=true with active non-guest holder, got %+v", view)
+		}
+		// Revoking the non-guest holder immediately removes multi-channel archive privilege.
+		if err := l.s.st.ChangeAccess(store.Host, l.s.personID(staff), "", nil); err != nil {
+			t.Fatal(err)
+		}
+		if l.s.holderNonGuest(pc) {
+			t.Fatal("expected parent after staff revocation to lose non-guest qualification")
+		}
+		if view := l.s.ownershipViewFor(pc, c1, child); view == nil || view.CanArchive {
+			t.Fatalf("expected CanArchive=false after revocation, got %+v", view)
+		}
+		if _, err := l.s.own.CheckArchiveFromHome(child, l.s.self+"/"+c1, 0, false, l.s.agentID(parent), l.s.holderNonGuest(pc)); !errors.Is(err, ownership.ErrGuestMultiChannel) {
+			t.Fatalf("expected ErrGuestMultiChannel after revocation, got %v", err)
+		}
+	})
+
+	t.Run("RestoreChecksRecoverableList", func(t *testing.T) {
+		a, r := start(t), start(t)
+		app := pairLink(t, r, a).App
+		ca, ca2 := makeChannel(t, a, "ra"), makeChannel(t, a, "ra2")
+		c := addFar(t, a, app, ca, "R1")
+		waitCond(t, "initial home synced", func() bool {
+			v, ok := r.s.own.Inspect(c)
+			return ok && v.Home == a.s.self+"/"+ca
+		})
+		mem := r.s.self + "/agent:" + c
+		a.want(200, "web", "DELETE", "/v1/internal/channels/"+ca+"/members/"+url.PathEscape(mem)+"?archive=1", nil, nil)
+		waitCond(t, "archived at R", func() bool { st, err := r.s.m.State(c); return err == nil && st.Archived })
+		// Channel ca2 is NOT in c's recoverable list: direct add must be refused and leave c archived.
+		if code := a.do("web", "POST", "/v1/internal/channels/"+ca2+"/members", api.NewMember{Session: c, Node: app}, nil); code != http.StatusForbidden {
+			t.Fatalf("expected 403 joining archived agent into non-recoverable ca2, got %d", code)
+		}
+		if st, err := r.s.m.State(c); err != nil || !st.Archived || r.s.heldBy(a.s.self, c) {
+			t.Fatalf("refused restore changed state: archived=%v held=%v err=%v", st.Archived, r.s.heldBy(a.s.self, c), err)
+		}
+		// Immediate restore from ca (syncing recoverable before Open) succeeds.
+		a.want(200, "web", "POST", "/v1/internal/channels/"+ca+"/archived/"+url.PathEscape(mem), nil, nil)
+		waitCond(t, "restored in ca", func() bool { st, err := r.s.m.State(c); return err == nil && !st.Archived && a.s.ch.In(ca, c) })
+		// Old peer omitting ChannelID still restores via drove:/peer recoverable check.
+		a.want(200, "web", "DELETE", "/v1/internal/channels/"+ca+"/members/"+url.PathEscape(mem)+"?archive=1", nil, nil)
+		waitCond(t, "re-archived for old peer check", func() bool { st, err := r.s.m.State(c); return err == nil && st.Archived })
+		rm := a.s.far.Remote(app)
+		if _, err := rm.Open(context.Background(), sessions.Open{Resume: c, Only: true}); err != nil {
+			t.Fatalf("expected old-peer Open without ChannelID to succeed, got %v", err)
+		}
+		_ = rm.Close(context.Background(), c)
+	})
+
+	t.Run("OwnershipViewPerChannelVisibility", func(t *testing.T) {
+		a, r := start(t), start(t)
+		pairLink(t, r, a)
+		full1 := r.s.self + "/ch-alpha"
+		full2 := r.s.self + "/ch-beta"
+		gA := a.addGuest("guestA")
+		gB := a.addGuest("guestB")
+		pA := a.s.personID(gA)
+		pB := a.s.personID(gB)
+		// Peer R shares guild 101 with guestA and guild 102 with guestB.
+		a.s.receiveLinkAccess(r.s.self, api.LinkAccess{
+			On:     true,
+			Groups: []int64{101, 102},
+			Users: []api.MachineMember{
+				{Who: pA, Guilds: []int64{101}},
+				{Who: pB, Guilds: []int64{102}},
+			},
+		})
+		a.s.remotes.update(a.s, r.s.self, func(n *remoteNode) {
+			if n.Audiences == nil {
+				n.Audiences = make(map[string]satori.Audience)
+			}
+			n.Audiences[full1] = satori.Audience{Guild: 101}
+			n.Audiences[full2] = satori.Audience{Guild: 102}
+		})
+		ca := makeChannel(t, a, "LocalHome")
+		sid := addLocalAgent(t, a, ca, "Multi")
+		if err := a.s.st.PutOwnership(store.OwnershipRecord{
+			Session:    sid,
+			ForChannel: true,
+			Home:       full2,
+			RemoteRunsIn: []store.OwnershipSeat{
+				{Channel: full1, Name: "AlphaCh", JoinedAt: 1},
+				{Channel: full2, Name: "BetaCh", JoinedAt: 2},
+			},
+			Rev: 1,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		// guestA sees AlphaCh (not home BetaCh); BetaCh is counted only.
+		vA := a.s.ownershipViewFor(caller{Identity: a.s.webWho(gA, "guestA")}, ca, sid)
+		if vA == nil || !vA.HomeHidden || vA.Home != "" || vA.OtherChannelsCount != 1 ||
+			!slices.ContainsFunc(vA.RunsIn, func(s api.OwnershipSeat) bool { return s.Channel == full1 && s.Name == "AlphaCh" }) ||
+			slices.ContainsFunc(vA.RunsIn, func(s api.OwnershipSeat) bool { return s.Channel == full2 }) {
+			t.Fatalf("guestA view wrong: %+v", vA)
+		}
+		// guestB sees BetaCh (home); AlphaCh is counted only.
+		vB := a.s.ownershipViewFor(caller{Identity: a.s.webWho(gB, "guestB")}, ca, sid)
+		if vB == nil || vB.HomeHidden || vB.Home != full2 || vB.OtherChannelsCount != 1 ||
+			!slices.ContainsFunc(vB.RunsIn, func(s api.OwnershipSeat) bool { return s.Channel == full2 && s.Name == "BetaCh" }) ||
+			slices.ContainsFunc(vB.RunsIn, func(s api.OwnershipSeat) bool { return s.Channel == full1 }) {
+			t.Fatalf("guestB view wrong: %+v", vB)
+		}
+	})
+
+	t.Run("OfflineClearThenArchiveStaysArchived", func(t *testing.T) {
+		an := startPersistNode(t, t.TempDir())
+		a, r := an.liveView(), start(t)
+		app := pairLink(t, r, a).App
+		ca, cr := makeChannel(t, a, "ca"), makeChannel(t, r, "cr")
+		oldSID := addFar(t, a, app, ca, "H")
+		r.want(200, "web", "POST", "/v1/internal/channels/"+cr+"/members", api.NewMember{Session: oldSID, Nick: "HR"}, nil)
+		waitCond(t, "R synced ca seat", func() bool {
+			v, ok := r.s.own.Inspect(oldSID)
+			return ok && len(v.RunsIn) == 2
+		})
+		code, br := r.send("web", cr, api.Send{Text: "@HR before"})
+		if code != 200 {
+			t.Fatalf("send: %d", code)
+		}
+		r.waitSaid("web", cr, " @HR ", "ok: #"+strconv.FormatInt(br.Seq, 10)+":")
+		r.idle(oldSID)
+
+		an.stop()
+		r.send("web", cr, api.Send{Text: "@HR /clear"})
+		waitCond(t, "R cleared oldSID", func() bool { return !r.s.ch.In(cr, oldSID) })
+		agents := r.s.ch.Agents(cr)
+		if len(agents) != 1 {
+			t.Fatalf("expected 1 agent in cr after clear, got %v", agents)
+		}
+		nextSID := agents[0]
+		r.want(200, "web", "PATCH", "/v1/internal/sessions/"+nextSID, map[string]any{"archived": true}, nil)
+		waitCond(t, "R archived nextSID", func() bool {
+			st, err := r.s.ss.State(nextSID)
+			return err == nil && st.Archived
+		})
+
+		an.start()
+		a = an.liveView()
+		waitCond(t, "A reconnected to R", func() bool { return a.s.far.Remote(app).Online() })
+		waitCond(t, "A removed oldSID from ca", func() bool { return !a.s.ch.In(ca, oldSID) })
+		time.Sleep(800 * time.Millisecond)
+		st, err := r.s.ss.State(nextSID)
+		if err != nil || !st.Archived {
+			t.Fatalf("expected nextSID %s to stay archived on R after A reconnected, got st=%+v err=%v", nextSID, st, err)
+		}
+		if a.s.ch.In(ca, oldSID) || a.s.ch.In(ca, nextSID) {
+			t.Fatalf("expected neither old nor next seated in ca, old=%v next=%v", a.s.ch.In(ca, oldSID), a.s.ch.In(ca, nextSID))
+		}
+		if arch := a.s.archivedOf(ca); len(arch) != 1 {
+			t.Fatalf("expected 1 archived entry in ca (nextSID), got %+v", arch)
 		}
 	})
 }

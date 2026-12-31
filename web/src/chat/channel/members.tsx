@@ -784,13 +784,15 @@ export function RemoveAsk({ channel, a, anchor, open, onOpenChange }: { channel:
   const list = useList();
   const [busy, setBusy] = useState<"" | "out" | "archive">("");
   const done = () => onOpenChange(false);
+  const lang = useLang();
+  const fresh = useMembers(channel)?.members.find((m) => m.member === a.member);
   const id = localSession(a) ?? "";
-  const { otherVisible, otherHidden, canArchive, mustArchive, rev } = removeAskView(a.ownership, channel);
+  const { otherVisible, otherHidden, canArchive, mustArchive, rev } = removeAskView(fresh ? fresh.ownership : a.ownership, channel);
   const bare = (full?: string) => (!full ? "" : full.includes("/") ? full.slice(full.indexOf("/") + 1) : full);
   const hung = canArchive && list ? hungUnder(id, list) : 0;
   const summary = (() => {
     if (!canArchive) return t("channel.removeHint");
-    const names = otherVisible.map((r) => r.name || bare(r.channel)).join("、");
+    const names = otherVisible.map((r) => r.name || bare(r.channel)).join(lang === "zh" ? "、" : ", ");
     const hungSuffix = hung ? t("channel.removeArchiveHungSuffix", { n: hung }) : "";
     if (names && otherHidden > 0) return t("channel.removeArchiveOtherBoth", { names, n: otherHidden }) + hungSuffix;
     if (names) return t("channel.removeArchiveOtherNames", { names }) + hungSuffix;

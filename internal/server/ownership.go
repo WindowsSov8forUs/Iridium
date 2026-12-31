@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/kumoSleeping/iridium/internal/access"
 	"github.com/kumoSleeping/iridium/internal/api"
 	"github.com/kumoSleeping/iridium/internal/channel"
 	"github.com/kumoSleeping/iridium/internal/fault"
@@ -464,7 +465,7 @@ func (h ownershipHost) PeerJoining(sid, peer string) bool {
 }
 
 func (h ownershipHost) OnOwnerArchived(sid string) {
-	go h.s.onOwnerArchived(sid, false)
+	go h.s.onOwnerArchived(sid, false, nil)
 }
 
 func (h ownershipHost) OnOwnerCleared(oldSID, nextSID string) {
@@ -579,6 +580,9 @@ func (s *Server) initOwnership() {
 			}
 			if s.far != nil && s.far.Far(id) != "" {
 				continue
+			}
+			if !shown {
+				s.releaseHeldOnArchive(id)
 			}
 			if err := s.own.OnArchived(context.Background(), id, !shown); err != nil {
 				s.logf("ownership: archived(%v) %s: %v", !shown, id, err)
@@ -937,6 +941,37 @@ func (s *Server) clearPeerJoining(sid, peer string) bool {
 	return ok && e.emptyBefore && time.Since(e.at) <= 2*time.Minute
 }
 
+// releaseHeldOnArchive moves peer holds on id to drove: (when HeldPeer) and clears
+// held: once R archives id locally, so a late Close from a peer after a quick restore
+// returns ErrNotFound instead of re-archiving id (#3964).
+func (s *Server) releaseHeldOnArchive(id string) {
+	if s.st == nil || id == "" {
+		return
+	}
+	prefix := session.HeldPrefix(id)
+	rows, err := s.st.KeptUnder(prefix)
+	if err != nil {
+		s.logf("ownership: read held on archive %s: %v", id, err)
+		return
+	}
+	for k, v := range rows {
+		whose := strings.TrimPrefix(k, prefix)
+		if whose == "" {
+			continue
+		}
+		if forPeer, ok := session.ParseHeldValue(v); ok && forPeer {
+			if err := s.st.Keep(droveKey(id, whose), "1"); err != nil {
+				s.logf("ownership: keep drove on archive %s/%s: %v", id, whose, err)
+				continue
+			}
+		}
+		s.clearPeerJoining(id, whose)
+		if err := s.st.ForgetKept(k); err != nil {
+			s.logf("ownership: forget held on archive %s/%s: %v", id, whose, err)
+		}
+	}
+}
+
 func (s *Server) isPeerJoining(sid, peer string) bool {
 	if sid == "" || peer == "" {
 		return false
@@ -1037,7 +1072,7 @@ func (s *Server) archiveLegacyFarAfterChannels(ctx context.Context, channels []s
 					s.logf("ownership: legacy far archive %s: %v", sid, err)
 					continue
 				}
-				s.onOwnerArchived(sid, true)
+				s.onOwnerArchived(sid, true, nil)
 			}
 		}
 	}
@@ -1057,7 +1092,53 @@ func (s *Server) onOwnerCleared(oldSID, nextSID string) {
 	}
 	oldChs := s.ch.Of(oldSID)
 	ctx := context.Background()
-	if _, _, err := s.farAttach(ctx, caller{Identity: gate.HostIdentity}, app, nextSID); err != nil {
+	if s.own != nil {
+		if snap, ok := s.own.FarSnapshot(nextSID); ok && snap.View.Archived {
+			// nextSID is already archived on its running node (e.g. cleared then archived while offline).
+			// Never call farAttach/Open here or the running node would unarchive it.
+			oldRow, hasRow := s.farOf(oldSID)
+			if !hasRow {
+				oldRow = farRow{App: app}
+			}
+			oldRow.Pending = false
+			if err := s.keepFar(nextSID, oldRow); err != nil {
+				s.logf("ownership: owner cleared archived keepFar %s -> %s: %v", oldSID, nextSID, err)
+				return
+			}
+			if st, _ := s.far.FarLast(oldSID); st != nil {
+				cp := *st
+				cp.ID = nextSID
+				cp.Node = app
+				cp.Status = api.StatusIdle
+				cp.Background = false
+				cp.WorkChannel = ""
+				cp.Waits = nil
+				cp.In = nil
+				s.farHere(&cp)
+				cp.Archived = true
+				s.far.Remote(app).Seed(cp)
+				s.seedFarShown(cp)
+				s.farSaved.updates.Lock()
+				s.farSaved.mu.Lock()
+				delete(s.farSaved.at, nextSID)
+				s.farSaved.mu.Unlock()
+				s.keepFarState(cp)
+				s.farSaved.updates.Unlock()
+			}
+			s.cleared(oldSID, nextSID)
+			if s.st != nil {
+				_ = s.st.ClearFarSnapshot(oldSID)
+			}
+			s.farLeft(ctx, oldSID)
+			s.onOwnerArchived(nextSID, true, nil)
+			return
+		}
+	}
+	oldCh := ""
+	if len(oldChs) > 0 {
+		oldCh = oldChs[0]
+	}
+	if _, _, err := s.farAttach(ctx, caller{Identity: gate.HostIdentity}, app, nextSID, oldCh); err != nil {
 		s.logf("ownership: owner cleared attach %s -> %s: %v", oldSID, nextSID, err)
 		return
 	}
@@ -1115,7 +1196,7 @@ func (s *Server) clearFarSession(ctx context.Context, c caller, from, ch, to, vi
 // onOwnerArchived runs on channel node A when running node R archives sid globally.
 // Moves sid out of every local channel into archived: (announcing only in unarchived
 // channels) and marks its far record archived while preserving state for archivedOf.
-func (s *Server) onOwnerArchived(sid string, force bool) {
+func (s *Server) onOwnerArchived(sid string, force bool, who *caller) {
 	if sid == "" || s.far == nil || s.far.Far(sid) == "" {
 		return
 	}
@@ -1135,12 +1216,18 @@ func (s *Server) onOwnerArchived(sid string, force bool) {
 		}
 	}
 	vis, _ := s.st.Visibility()
-	hostCaller := caller{Identity: gate.HostIdentity}
+	actor := caller{Identity: gate.HostIdentity}
+	if who != nil {
+		actor = *who
+		s.archBy.Delete(sid)
+	} else if av, ok := s.archBy.LoadAndDelete(sid); ok {
+		actor = av.(caller)
+	}
 	chs := s.ch.Of(sid)
 	var touched []string
 	for _, ch := range chs {
 		announce := !channelArchived(vis, ch)
-		if err := s.leaveAgent(hostCaller, ch, sid, true, announce); err != nil {
+		if err := s.leaveAgent(actor, ch, sid, true, announce); err != nil {
 			s.logf("ownership: owner archived leave %s from %s: %v", sid, ch, err)
 		}
 		touched = append(touched, ch)
@@ -1155,14 +1242,10 @@ func (s *Server) holderNonGuest(c caller) bool {
 	if !c.byAgent() {
 		return s.nonGuest(c)
 	}
-	o, ok := s.saidOrigin(c.session)
-	if !ok {
-		return false
-	}
-	return s.nonGuest(caller{Identity: o})
+	return s.may(c, store.Host, access.NeedBash) == nil
 }
 
-func (s *Server) archiveRemoteFromHome(ctx context.Context, c caller, ch, id string, expectedRev int64) error {
+func (s *Server) archiveRemoteFromHome(ctx context.Context, c caller, ch, id string, expectedRev int64) (retErr error) {
 	app := s.far.Far(id)
 	if !s.peerOwnership(app) {
 		// Old running node (design.md 5.2 #2): apply local home rules and remove/archive via legacy RPCs.
@@ -1194,6 +1277,14 @@ func (s *Server) archiveRemoteFromHome(ctx context.Context, c caller, ch, id str
 	if err != nil {
 		return err
 	}
+	// Record caller before sending so an OwnerArchived push arriving ahead of the reply
+	// attributes the leave announcements on this node to c (#3964).
+	s.archBy.Store(id, c)
+	defer func() {
+		if retErr != nil {
+			s.archBy.Delete(id)
+		}
+	}()
 	replyRaw, err := rm.ArchiveFromHome(ctx, raw)
 	if err != nil {
 		return err
@@ -1210,7 +1301,7 @@ func (s *Server) archiveRemoteFromHome(ctx context.Context, c caller, ch, id str
 	case http.StatusBadRequest:
 		return fault.New(fault.BadRequest, resp.Error)
 	case 0, http.StatusOK:
-		s.onOwnerArchived(id, true)
+		s.onOwnerArchived(id, true, &c)
 		return nil
 	default:
 		return fmt.Errorf("ownership: ArchiveFromHome failed (%d): %s", resp.Status, resp.Error)
@@ -1301,7 +1392,7 @@ func (s *Server) ownershipViewFor(c caller, ch, sid string) *api.Ownership {
 				otherHidden++
 			}
 		} else if seat.Channel != fullCh {
-			if ok && !ownership.IsWildcardChannel(seat.Channel) && seat.Name != "" && s.readsShared(c, node) == nil {
+			if ok && !ownership.IsWildcardChannel(seat.Channel) && seat.Name != "" && s.readsShared(c, node) == nil && s.remoteVisible(c, node, seat.Channel) {
 				out.RunsIn = append(out.RunsIn, api.OwnershipSeat{
 					Channel:  seat.Channel,
 					Name:     seat.Name,

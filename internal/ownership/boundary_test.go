@@ -35,10 +35,10 @@ var legacyKeyAllowed = map[string]string{
 	"internal/server/channels.go":     "spawnedKey helper + compat writes for mixed-version and s.own==nil fallback",
 	"internal/server/linksessions.go": "heldKey/droveKey/wasPeerDriven compat for old peers and Open Resume",
 	"internal/server/upgrade.go":      "historical upgrade steps",
-	"internal/session/session.go":    "HeldKey constants and nil-hook fallback",
-	"internal/store/channels.go":     "MoveAgent SQLite atomic rename of legacy spawned:",
-	"internal/store/own.go":          "historical own-channel migration SQL",
-	"internal/store/relay.go":        "historical migration dropMemberCopies",
+	"internal/session/session.go":     "HeldKey constants and nil-hook fallback",
+	"internal/store/channels.go":      "MoveAgent SQLite atomic rename of legacy spawned:",
+	"internal/store/own.go":           "historical own-channel migration SQL",
+	"internal/store/relay.go":         "historical migration dropMemberCopies",
 }
 
 func TestBoundary(t *testing.T) {

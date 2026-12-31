@@ -2600,24 +2600,6 @@ export interface ChannelMember {
   avatar?: string;
   ownership?: Ownership;
 }
-
-export interface OwnershipSeat {
-  channel: string;
-  name?: string;
-  archived?: boolean;
-}
-
-export interface Ownership {
-  forChannel: boolean;
-  home?: string;
-  homeHidden?: boolean;
-  createdBy?: string;
-  runsIn?: OwnershipSeat[];
-  otherChannelsCount?: number;
-  canArchive?: boolean;
-  mustArchive?: boolean;
-  rev?: number;
-}
 /**
  * ChannelMembers are a channel's members: Channel, its id.
  */
@@ -2793,6 +2775,28 @@ export interface ChannelAgent {
 export interface Spawned {
   by?: string;
   channel: string;
+}
+/**
+ * OwnershipSeat is one caller-visible channel seat in Ownership.
+ */
+export interface OwnershipSeat {
+  channel: string;
+  name?: string;
+  archived?: boolean;
+}
+/**
+ * Ownership is the caller-visible home-channel summary of a session.
+ */
+export interface Ownership {
+  forChannel: boolean;
+  home?: string;
+  homeHidden?: boolean;
+  createdBy?: string;
+  runsIn?: OwnershipSeat[];
+  otherChannelsCount?: number /* int */;
+  canArchive?: boolean;
+  mustArchive?: boolean;
+  rev?: number /* int64 */;
 }
 /**
  * ChannelSetup is who a new channel has beside the agent it is made with. Agents: more agents,

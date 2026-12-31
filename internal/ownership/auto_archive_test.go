@@ -22,11 +22,11 @@ func (m *autoMemStore) List() ([]Record, error) {
 	}
 	return out, nil
 }
-func (m *autoMemStore) FarSeq(string) (int64, error)                     { return 0, nil }
-func (m *autoMemStore) BumpFarSeq(string) (int64, error)                 { return 1, nil }
-func (m *autoMemStore) MarkFarDirty(string, string) error                { return nil }
-func (m *autoMemStore) ClearFarDirty(string, string, int64) error        { return nil }
-func (m *autoMemStore) FarDirty(string) ([]string, error)                { return nil, nil }
+func (m *autoMemStore) FarSeq(string) (int64, error)              { return 0, nil }
+func (m *autoMemStore) BumpFarSeq(string) (int64, error)          { return 1, nil }
+func (m *autoMemStore) MarkFarDirty(string, string) error         { return nil }
+func (m *autoMemStore) ClearFarDirty(string, string, int64) error { return nil }
+func (m *autoMemStore) FarDirty(string) ([]string, error)         { return nil, nil }
 func (m *autoMemStore) GetFarOwnership(sid string) (FarSnapshot, bool, error) {
 	s, ok := m.far[sid]
 	return s, ok, nil
@@ -42,21 +42,23 @@ type autoMemHost struct {
 	joining  bool
 }
 
-func (h *autoMemHost) Node() string                                       { return "R" }
-func (h *autoMemHost) Now() int64                                         { return 100 }
-func (h *autoMemHost) LocalChannels(string) ([]Seat, error)               { return h.seats, nil }
-func (h *autoMemHost) LocalArchivedChannels(string) ([]string, error)     { return nil, nil }
-func (h *autoMemHost) AllLocalSeatedAgents() ([]string, error)            { return []string{"s1"}, nil }
-func (h *autoMemHost) LocalSessions() ([]LocalSessionInfo, error)         { return []LocalSessionInfo{{Session: "s1", Archived: h.archived}}, nil }
-func (h *autoMemHost) ChannelAgents(string) []string                      { return []string{"s1"} }
-func (h *autoMemHost) FarApp(string) string                               { return "" }
-func (h *autoMemHost) FarSessionsOf(string) ([]string, error)             { return nil, nil }
-func (h *autoMemHost) SessionExists(string) (bool, bool, error)           { return true, h.archived, nil }
-func (h *autoMemHost) PeerOnline(string) bool                             { return false }
-func (h *autoMemHost) PeerSupportsOwnership(string) bool                  { return true }
-func (h *autoMemHost) PeerHolds(string, string) (bool, bool)              { return false, false }
-func (h *autoMemHost) PeersHolding(string) ([]string, error)              { return nil, nil }
-func (h *autoMemHost) ChannelSharedWithPeer(string, string) bool          { return false }
+func (h *autoMemHost) Node() string                                   { return "R" }
+func (h *autoMemHost) Now() int64                                     { return 100 }
+func (h *autoMemHost) LocalChannels(string) ([]Seat, error)           { return h.seats, nil }
+func (h *autoMemHost) LocalArchivedChannels(string) ([]string, error) { return nil, nil }
+func (h *autoMemHost) AllLocalSeatedAgents() ([]string, error)        { return []string{"s1"}, nil }
+func (h *autoMemHost) LocalSessions() ([]LocalSessionInfo, error) {
+	return []LocalSessionInfo{{Session: "s1", Archived: h.archived}}, nil
+}
+func (h *autoMemHost) ChannelAgents(string) []string             { return []string{"s1"} }
+func (h *autoMemHost) FarApp(string) string                      { return "" }
+func (h *autoMemHost) FarSessionsOf(string) ([]string, error)    { return nil, nil }
+func (h *autoMemHost) SessionExists(string) (bool, bool, error)  { return true, h.archived, nil }
+func (h *autoMemHost) PeerOnline(string) bool                    { return false }
+func (h *autoMemHost) PeerSupportsOwnership(string) bool         { return true }
+func (h *autoMemHost) PeerHolds(string, string) (bool, bool)     { return false, false }
+func (h *autoMemHost) PeersHolding(string) ([]string, error)     { return nil, nil }
+func (h *autoMemHost) ChannelSharedWithPeer(string, string) bool { return false }
 func (h *autoMemHost) SendSyncOwnership(context.Context, string, []byte) ([]byte, error) {
 	return nil, nil
 }
@@ -64,14 +66,20 @@ func (h *autoMemHost) SendSyncSession(context.Context, string, []byte) ([]byte, 
 	return nil, nil
 }
 func (h *autoMemHost) PushOwnership(context.Context, string, []byte) error { return nil }
-func (h *autoMemHost) ArchiveOwned(context.Context, []string) error        { h.calls++; h.archived = true; return nil }
-func (h *autoMemHost) IsWorking(string) bool                               { return h.working }
-func (h *autoMemHost) PeerJoining(string, string) bool                     { return h.joining }
-func (h *autoMemHost) OnOwnerArchived(string)                              {}
-func (h *autoMemHost) OnOwnerCleared(string, string)                       {}
-func (h *autoMemHost) ClearedTo(string) string                             { return "" }
-func (h *autoMemHost) LegacyFacts(string) (LegacyFacts, error)             { return LegacyFacts{HasSpawned: true, SpawnedChannel: "c1"}, nil }
-func (h *autoMemHost) Logf(string, ...any)                                 {}
+func (h *autoMemHost) ArchiveOwned(context.Context, []string) error {
+	h.calls++
+	h.archived = true
+	return nil
+}
+func (h *autoMemHost) IsWorking(string) bool           { return h.working }
+func (h *autoMemHost) PeerJoining(string, string) bool { return h.joining }
+func (h *autoMemHost) OnOwnerArchived(string)          {}
+func (h *autoMemHost) OnOwnerCleared(string, string)   {}
+func (h *autoMemHost) ClearedTo(string) string         { return "" }
+func (h *autoMemHost) LegacyFacts(string) (LegacyFacts, error) {
+	return LegacyFacts{HasSpawned: true, SpawnedChannel: "c1"}, nil
+}
+func (h *autoMemHost) Logf(string, ...any) {}
 
 func TestAutoArchiveWaitsForTurnAndRechecks(t *testing.T) {
 	st := &autoMemStore{
@@ -153,9 +161,9 @@ type retryMemHost struct {
 	syncReqs []SyncSessionReq
 }
 
-func (h *retryMemHost) PeerOnline(string) bool                  { return h.online }
-func (h *retryMemHost) PeerHolds(string, string) (bool, bool)   { return true, true }
-func (h *retryMemHost) FarSessionsOf(string) ([]string, error)  { return []string{"s1"}, nil }
+func (h *retryMemHost) PeerOnline(string) bool                 { return h.online }
+func (h *retryMemHost) PeerHolds(string, string) (bool, bool)  { return true, true }
+func (h *retryMemHost) FarSessionsOf(string) ([]string, error) { return []string{"s1"}, nil }
 func (h *retryMemHost) SendSyncOwnership(_ context.Context, _ string, raw []byte) ([]byte, error) {
 	h.hsCalls++
 	if h.onHS != nil {

@@ -26,7 +26,7 @@ import { useNamed, usePeople } from "../src/chat/channel/person";
 import { useRecvGroups, type RecvGroups } from "../src/chat/channel/recv";
 import { WorkLine } from "../src/chat/work";
 import { collectSpans, resetSpans } from "../src/chat/spans";
-import { t } from "../src/i18n";
+import { setLang, t } from "../src/i18n";
 import { agentOfRecord, CAN_ALL, CAN_NODE, CAN_NONE, canOf, localSession, noteMounted, recordOf, resetMounted } from "../src/who";
 import { setCarried, useCarried } from "../src/store";
 import { events, opened } from "../src/stream";
@@ -543,6 +543,57 @@ describe("a node's agent's menu (docs/link.md \"谁\"; kumo, 2026-12-08: 远端�
       expect(buttons).toEqual([t("me.cancel"), t("channel.removeOnly"), t("channel.removeArchive")]);
     } finally {
       setCarried("list", prevList);
+    }
+  });
+
+  test("RemoveAsk follows fresh member ownership updates and uses locale-specific separators", async () => {
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const row = agentRow("s1", {
+      member: "home/agent:s1",
+      session: "s1",
+      nick: "Mio",
+      agent: "claude",
+      on: [],
+      ownership: { forChannel: true, home: "c1", canArchive: true, mustArchive: false, rev: 1, runsIn: [{ channel: "c1", name: "One" }, { channel: "c2", name: "Two" }, { channel: "c3", name: "Three" }], otherChannelsCount: 1 },
+    });
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const root = createRoot(host);
+    const render = async () => {
+      await act(async () => {
+        root.render(
+          <QueryClientProvider client={qc}>
+            <Tooltip.Provider>
+              <RemoveAsk channel="c1" a={row} anchor={{ current: document.body }} open onOpenChange={() => {}} />
+            </Tooltip.Provider>
+          </QueryClientProvider>,
+        );
+      });
+    };
+    try {
+      setLang("zh");
+      qc.setQueryData<ChannelMembers>(["members", "c1"], { channel: "c1", joined: true, members: [{ member: row.member, session: "s1", nick: "Mio", agent: "claude", on: [], ownership: row.ownership }], apps: [], logins: [] });
+      await render();
+      expect(document.querySelector('[role="alertdialog"]')?.textContent).toContain("“Two、Three”及另外 1 个频道");
+      expect(document.querySelector('[role="alertdialog"]')?.textContent).not.toContain("个其他频道");
+      // Simulate post-409 refetch updating cached ownership inside the open dialog.
+      await act(async () => {
+        qc.setQueryData<ChannelMembers>(["members", "c1"], {
+          channel: "c1",
+          joined: true,
+          members: [{ member: row.member, session: "s1", nick: "Mio", agent: "claude", on: [], ownership: { forChannel: true, home: "c1", canArchive: true, mustArchive: false, rev: 2, runsIn: [{ channel: "c1", name: "One" }, { channel: "c2", name: "Two" }, { channel: "c4", name: "Four" }], otherChannelsCount: 2 } }],
+          apps: [],
+          logins: [],
+        });
+      });
+      await until(() => document.querySelector('[role="alertdialog"]')?.textContent?.includes("“Two、Four”及另外 2 个频道"));
+      await act(async () => setLang("en"));
+      expect(document.querySelector('[role="alertdialog"]')?.textContent).toContain("“Two, Four” and 2 other channels");
+    } finally {
+      await act(async () => root.unmount());
+      host.remove();
+      setLang("zh");
+      qc.clear();
     }
   });
 

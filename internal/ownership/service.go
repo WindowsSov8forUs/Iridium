@@ -2,35 +2,24 @@ package ownership
 
 import (
 	"context"
-	"errors"
-	"net/http"
 	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/kumoSleeping/iridium/internal/fault"
 )
 
 // Typed refusal errors for whole-archive validation (design.md 4.2).
 var (
-	ErrNotHome           = errors.New("not the agent's home channel")
-	ErrRevConflict       = errors.New("agent ownership changed; refresh and confirm again")
-	ErrHasOtherActive    = errors.New("agent is still active in another channel")
-	ErrUnconfirmedPeer   = errors.New("agent's home channel has not synced from its peer yet")
-	ErrNotCreator        = errors.New("an agent may archive only a session it created")
-	ErrGuestMultiChannel = errors.New("a guest cannot archive an agent active in another channel")
+	ErrNotHome           = fault.New(fault.Forbidden, "not the agent's home channel")
+	ErrRevConflict       = fault.New(fault.Conflict, "agent ownership changed; refresh and confirm again")
+	ErrHasOtherActive    = fault.New(fault.Forbidden, "agent is still active in another channel")
+	ErrUnconfirmedPeer   = fault.New(fault.Conflict, "agent's home channel has not synced from its peer yet")
+	ErrNotCreator        = fault.New(fault.Forbidden, "an agent may archive only a session it created")
+	ErrGuestMultiChannel = fault.New(fault.Forbidden, "a guest cannot archive an agent active in another channel")
+	ErrNotRecoverable    = fault.New(fault.Forbidden, "session is not in this channel's recoverable archive list")
 )
-
-// StatusCode maps ownership refusal errors to HTTP status codes.
-func StatusCode(err error) int {
-	switch {
-	case errors.Is(err, ErrRevConflict), errors.Is(err, ErrUnconfirmedPeer):
-		return http.StatusConflict
-	case errors.Is(err, ErrNotHome), errors.Is(err, ErrHasOtherActive), errors.Is(err, ErrNotCreator), errors.Is(err, ErrGuestMultiChannel):
-		return http.StatusForbidden
-	default:
-		return 0
-	}
-}
 
 // Store is the persistence contract implemented by internal/store/ownership.go.
 type Store interface {
@@ -359,6 +348,36 @@ func (s *Service) IsArchivedOnly(sid string) (bool, error) {
 	}
 	all := CombineSeats(local, rec.RemoteRunsIn)
 	return len(all) > 0 && !HasUnarchivedSeat(all, ""), nil
+}
+
+// CanRestoreForPeer reports whether peer may unarchive sid for channel chID ("" for old peers).
+// New peers (chID != "") must have "<peer>/<chID>" in RemoteRecoverableIn; drove: is accepted
+// only for old peers that omit chID (#3988).
+func (s *Service) CanRestoreForPeer(sid, peer, chID string, hasDrove bool) error {
+	if sid == "" || peer == "" {
+		return ErrNotRecoverable
+	}
+	rec, ok, err := s.st.Get(sid)
+	if err != nil {
+		return err
+	}
+	if chID != "" {
+		if ok && slices.Contains(rec.RemoteRecoverableIn, FullChannel(peer, chID)) {
+			return nil
+		}
+		return ErrNotRecoverable
+	}
+	if ok {
+		for _, ch := range rec.RemoteRecoverableIn {
+			if node, _, splitOK := SplitChannel(ch); splitOK && node == peer {
+				return nil
+			}
+		}
+	}
+	if hasDrove {
+		return nil
+	}
+	return ErrNotRecoverable
 }
 
 // CheckArchiveFromHome validates whole-archive authorization from home channel fullCh.

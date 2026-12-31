@@ -867,6 +867,11 @@ func (p linkPeer) Open(ctx context.Context, o sessions.Open) (string, error) {
 			if err != nil || !p.canAttach(st.Session, o.Login) {
 				break
 			}
+			if st.Archived && s.own != nil {
+				if err := s.own.CanRestoreForPeer(o.Resume, app, o.ChannelID, true); err != nil {
+					return "", err
+				}
+			}
 			here = o.Resume
 			if st.Archived {
 				if err := s.m.ArchiveTree(ctx, here, false); err != nil {
@@ -932,6 +937,12 @@ func (p linkPeer) Open(ctx context.Context, o sessions.Open) (string, error) {
 			return "", p.denyKind(st.Session.Agent)
 		}
 		if st.Archived {
+			if s.own != nil {
+				hasDrove := s.st.Kept(droveKey(resume, app)) != ""
+				if err := s.own.CanRestoreForPeer(resume, app, o.ChannelID, hasDrove); err != nil {
+					return "", err
+				}
+			}
 			if err := s.m.ArchiveTree(ctx, resume, false); err != nil {
 				return "", err
 			}

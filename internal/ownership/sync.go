@@ -7,6 +7,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/kumoSleeping/iridium/internal/fault"
 )
 
 // RetryDelays matches design.md 2.3: exponential backoff for online single-call
@@ -78,9 +80,9 @@ type SyncSessionResp struct {
 
 // OwnershipPush is sent from R to A when a local session's ownership view changes.
 type OwnershipPush struct {
-	Epoch         int64    `json:"epoch"`
-	Session       string   `json:"session"`
-	Rev           int64    `json:"rev"`
+	Epoch          int64    `json:"epoch"`
+	Session        string   `json:"session"`
+	Rev            int64    `json:"rev"`
 	OwnerArchived  bool     `json:"ownerArchived,omitempty"`
 	OwnerClearedTo string   `json:"ownerClearedTo,omitempty"`
 	View           PeerView `json:"view"`
@@ -137,7 +139,10 @@ func (s *Service) HandleArchiveFromHome(ctx context.Context, peer string, raw js
 	_, err := s.CheckArchiveFromHome(req.Session, fullCh, req.ExpectedRev, req.AllowShared, req.ByAgent, req.HolderNonGuest)
 	mu.Unlock()
 	if err != nil {
-		status := StatusCode(err)
+		status := 0
+		if k := fault.Of(err); k != nil {
+			status = k.Status
+		}
 		if status == 0 {
 			return nil, err
 		}
@@ -179,10 +184,13 @@ func (s *Service) HandleSyncOwnership(ctx context.Context, peer string, raw json
 		reported[item.Session] = true
 		if to := s.resolveCleared(item.Session); to != "" {
 			reported[to] = true
+			pv, _ := s.peerViewOf(to, peer)
 			resp.Results = append(resp.Results, SyncSessionResult{
 				Session:   item.Session,
 				AckSeq:    item.Seq,
+				Rev:       pv.Rev,
 				ClearedTo: to,
+				View:      pv,
 			})
 			continue
 		}
@@ -603,6 +611,15 @@ func (s *Service) OnPeerConnected(ctx context.Context, peer string) error {
 		if res.ClearedTo != "" {
 			_ = s.st.ClearFarDirty(peer, res.Session, res.AckSeq)
 			s.clearSyncAutoIfClean(peer, res.Session, res.AckSeq)
+			if res.View.Session != "" {
+				if err := s.st.PutFarOwnership(res.ClearedTo, FarSnapshot{
+					Epoch: resp.Epoch,
+					Rev:   res.Rev,
+					View:  res.View,
+				}); err != nil {
+					s.host.Logf("ownership: save cleared far snapshot %s: %v", res.ClearedTo, err)
+				}
+			}
 			s.host.OnOwnerCleared(res.Session, res.ClearedTo)
 			continue
 		}
@@ -1025,6 +1042,21 @@ func (s *Service) clearSyncAutoIfClean(peer, sid string, ackSeq int64) {
 		}
 	}
 	s.retryMu.Unlock()
+}
+
+// SyncPeerNow marks sid dirty for peer and flushes synchronously so R holds the latest
+// recoverable list before A sends Open(ChannelID) for an immediate restore (#3988).
+func (s *Service) SyncPeerNow(ctx context.Context, peer, sid string) error {
+	if peer == "" || sid == "" || ShouldSkipSync(s.host.PeerSupportsOwnership(peer)) || !s.host.PeerOnline(peer) {
+		return nil
+	}
+	if err := s.markFarChanged(peer, sid, false); err != nil {
+		return err
+	}
+	if !s.flushDirtyPeer(ctx, peer) {
+		return fmt.Errorf("ownership: sync %s to %s failed", sid, peer)
+	}
+	return nil
 }
 
 func (s *Service) scheduleSyncRetry(peer string) {

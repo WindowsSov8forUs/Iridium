@@ -712,7 +712,7 @@ func (s *Server) addPreparedAgent(ctx context.Context, c caller, ch string, st *
 	if id != "" {
 		if req.App != "" {
 			var err error
-			id, attachedFar, err = s.farAttach(ctx, c, req.App, id)
+			id, attachedFar, err = s.farAttach(ctx, c, req.App, id, ch)
 			if err != nil {
 				return "", err
 			}
@@ -2696,8 +2696,7 @@ func (s *Server) memberRemove(w http.ResponseWriter, r *http.Request) {
 			allowShared := s.nonGuest(c) && !c.byAgent()
 			if s.own != nil {
 				if _, err := s.own.CheckArchiveFromHome(id, s.ownFullChannel(ch), expectedRev, allowShared, byAgent, holderNonGuest); err != nil {
-					status := ownership.StatusCode(err)
-					if status == http.StatusConflict {
+					if fault.Of(err).Is(fault.Conflict) {
 						refuse(w, fault.Conflict, err.Error())
 						return
 					}
@@ -3140,6 +3139,13 @@ func (s *Server) memberRestore(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 60*time.Second)
 	defer cancel()
+	if s.far != nil && s.own != nil {
+		if app := s.far.Far(id); app != "" && s.peerOwnership(app) {
+			if err := s.own.SyncPeerNow(ctx, app, id); err != nil {
+				s.logf("ownership: sync recoverable before restore %s/%s: %v", app, id, err)
+			}
+		}
+	}
 	if _, err := s.addAgent(ctx, c, ch, st, api.NewMember{Session: id, On: a.On, Nick: a.Own, FromArchive: true}); err != nil {
 		s.error(w, r, err)
 		return
