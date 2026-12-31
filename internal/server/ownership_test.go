@@ -2109,4 +2109,42 @@ func TestOwnershipStage3cRegressions(t *testing.T) {
 			return err == nil && st.Archived
 		})
 	})
+
+	t.Run("OnlineArchiveBusyStopsImmediately", func(t *testing.T) {
+		for _, how := range []string{"archive", "leave", "rename-leave"} {
+			t.Run(how, func(t *testing.T) {
+				a, r := start(t), start(t)
+				app := pairLink(t, r, a).App
+				ca := makeChannel(t, a, "ca")
+				c := addFar(t, a, app, ca, "H")
+				waitCond(t, "initial home synced", func() bool {
+					v, ok := r.s.own.Inspect(c)
+					return ok && v.Home == a.s.self+"/"+ca
+				})
+				waitCond(t, "far dirty drained", func() bool {
+					d, _ := a.s.st.FarDirty(r.s.self)
+					return len(d) == 0
+				})
+				f := filepath.Join(t.TempDir(), "go")
+				t.Cleanup(func() { _ = os.WriteFile(f, nil, 0o600) })
+				r.ownTurn(c, f+" UNTIL")
+				r.running(c)
+				mem := r.s.self + "/agent:" + c
+				switch how {
+				case "archive":
+					on := true
+					a.want(200, "web", "POST", "/v1/internal/channels/archive", api.ArchiveChannels{Channels: []string{ca}, Archived: &on}, nil)
+				case "leave":
+					a.want(200, "web", "DELETE", "/v1/internal/channels/"+ca+"/members/"+url.PathEscape(mem), nil, nil)
+				case "rename-leave":
+					a.wantSat(200, "web", "channel.update", map[string]any{"channel_id": ca, "data": map[string]any{"name": "NEW"}}, nil)
+					a.want(200, "web", "DELETE", "/v1/internal/channels/"+ca+"/members/"+url.PathEscape(mem), nil, nil)
+				}
+				waitCond(t, "busy far agent stopped at once ("+how+")", func() bool {
+					st, err := r.s.m.State(c)
+					return err == nil && st.Archived
+				})
+			})
+		}
+	})
 }

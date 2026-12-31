@@ -199,8 +199,6 @@ func TestRetrySyncUsesAutoFlag(t *testing.T) {
 	if err := svc.markFarChanged("R", "s1", false); err != nil {
 		t.Fatal(err)
 	}
-	// Reset auto for the live attempt so we specifically verify retry flips Auto=true.
-	svc.clearSyncAutoIfClean("R", "s1", 1)
 	if svc.flushDirtyPeer(context.Background(), "R") {
 		t.Fatal("expected first attempt to return false on Retryable")
 	}
@@ -221,7 +219,6 @@ func TestRetrySyncUsesAutoFlag(t *testing.T) {
 	if err := svc.markFarChanged("R", "s1", false); err != nil {
 		t.Fatal(err)
 	}
-	svc.clearSyncAutoIfClean("R", "s1", st.seq["s1"])
 	if svc.flushDirtyPeer(context.Background(), "R") {
 		t.Fatal("expected transport error to return false")
 	}

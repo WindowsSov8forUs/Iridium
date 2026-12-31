@@ -763,7 +763,7 @@ func (s *Service) markFarChanged(peer, sid string, kick bool) error {
 		}
 		// Changes queued while offline or without an active epoch must be treated as
 		// auto-reconcile on delivery so working agents finish their turn (#3890).
-		if !kick || !s.host.PeerOnline(peer) || s.peerEpoch(peer) == 0 {
+		if !s.host.PeerOnline(peer) || s.peerEpoch(peer) == 0 {
 			s.markSyncAuto(peer, sid)
 		}
 		return s.st.MarkFarDirty(peer, sid)
