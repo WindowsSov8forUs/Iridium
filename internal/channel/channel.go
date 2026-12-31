@@ -488,6 +488,10 @@ type Service struct {
 	// OnPeople, if set, is told channel's people as they were and as they are, after SetPeople
 	// changed them.
 	OnPeople func(channel string, before, after []string)
+	// OnAgentJoined, OnAgentLeft, and OnAgentMoved notify ownership after membership commits.
+	OnAgentJoined func(channel, session string)
+	OnAgentLeft   func(channel, session string)
+	OnAgentMoved  func(old, next string)
 
 	// GiveName supplies deterministic names in tests. NameOnJoin gives an
 	// unnamed standalone session its initial name when it first joins.

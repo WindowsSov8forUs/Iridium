@@ -1022,9 +1022,15 @@ func (s *Server) nodeMembersAt(w http.ResponseWriter, r *http.Request, sub strin
 	}
 	had := sid == "" || s.heldBy(app, sid)
 	if !had {
-		if err := s.st.Keep(heldKey(sid, app), s.joinHeldValue(sid)); err != nil {
+		hv := s.joinHeldValue(sid)
+		if err := s.st.Keep(heldKey(sid, app), hv); err != nil {
 			s.error(w, r, err)
 			return true
+		}
+		if s.own != nil {
+			if err := s.own.RecordPeerHold(sid, app, hv == session.HeldPeer); err != nil {
+				s.logf("ownership: record peer hold %s for %s: %v", sid, app, err)
+			}
 		}
 	}
 	in := false

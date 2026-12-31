@@ -66,6 +66,7 @@ var upgrades = []upgradeStep{
 	{"0.3.0-drop-web-token", (*Server).upgradeDropWebToken},
 	{"0.3.0-agent-avatar-layers", (*Server).upgradeAgentAvatarLayers},
 	{"0.3.0-far-agent-ids", (*Server).upgradeFarAgentIDs},
+	{"0.3.0-ownership-backfill", (*Server).upgradeOwnershipBackfill},
 }
 
 // gatedUpgrades run once the gate is open: they need the people (persons, Tag). 0.2.113's names

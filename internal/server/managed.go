@@ -498,6 +498,11 @@ func (s *Server) leaveAgent(c caller, ch, id string, archive, announce bool) err
 	}
 	if archive {
 		s.keepArchived(ch, was)
+		if s.far.Far(id) != "" && s.own != nil {
+			if err := s.own.OnFarRecoverableChanged(context.Background(), id); err != nil {
+				s.logf("ownership: recoverable %s in %s: %v", id, ch, err)
+			}
+		}
 	}
 	if announce {
 		s.tellMembers(c, ch, fmt.Sprintf("@%s 离开了频道", was.Shown()), channel.Event{Type: "leave", Member: member, Nick: was.Shown()})

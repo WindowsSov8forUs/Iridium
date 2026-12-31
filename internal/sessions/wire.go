@@ -54,10 +54,11 @@ type Msg struct {
 	Sub *[]string `json:"sub,omitempty"`
 	// What happens in session S (A to B): a notice, a state of A's hub ({key, value}: the
 	// session's, its context's), a piece of what its agent writes.
-	S      string          `json:"s,omitempty"`
-	Notice *session.Notice `json:"notice,omitempty"`
-	State  json.RawMessage `json:"state,omitempty"`
-	Draft  *api.DraftEvent `json:"draft,omitempty"`
+	S         string          `json:"s,omitempty"`
+	Notice    *session.Notice `json:"notice,omitempty"`
+	State     json.RawMessage `json:"state,omitempty"`
+	Draft     *api.DraftEvent `json:"draft,omitempty"`
+	Ownership json.RawMessage `json:"ownership,omitempty"`
 }
 
 // Hello is what A says first: the methods it answers; and B's answer.
@@ -148,6 +149,10 @@ const TakesLinks = "links"
 // GivesAgentID: this node writes and reads agent IDs as <running-node>/agent:<session>
 // across channels, members, and cards (announced in both Hello.Gives and Hello.Takes).
 const GivesAgentID = "agent-id"
+
+// GivesOwnership: this node tracks and syncs running-node agent ownership
+// records (internal/ownership). sessions transports payloads opaquely.
+const GivesOwnership = "ownership"
 
 // Err is a call's error, by kind, that B makes its own of again (the same status on its pages as
 // for a session of its own).

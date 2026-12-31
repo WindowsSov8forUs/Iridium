@@ -120,6 +120,13 @@ type Peer interface {
 // PeerCalls are the calls of Peer another Iridium may make, made by their names as those of
 // Sessions are (none is written out here); every other is refused. Each checks at its entry what
 // it is of: a session, run for that Iridium.
+// OwnershipPeer is optionally implemented by Peer to handle opaque
+// SyncOwnership and SyncSession payloads without coupling sessions to ownership.
+type OwnershipPeer interface {
+	SyncOwnership(ctx context.Context, raw json.RawMessage) (json.RawMessage, error)
+	SyncSession(ctx context.Context, raw json.RawMessage) (json.RawMessage, error)
+}
+
 var PeerCalls = map[string]bool{
 	"Open": true, "Close": true, "Choices": true, "PeerSessions": true, "PeerUsage": true, "PeerQuota": true, "PeerSync": true, "PeerGitHub": true, "Decline": true, "EmbedSaid": true,
 }
@@ -145,7 +152,7 @@ func Methods() []string {
 			out = append(out, n)
 		}
 	}
-	out = append(out, "InputState", "RevokeTurn")
+	out = append(out, "InputState", "RevokeTurn", "SyncOwnership", "SyncSession")
 	return out
 }
 
@@ -231,7 +238,7 @@ func (f *Feed) inFlightInput(id, input string) bool {
 func Serve(ctx context.Context, c Conn, local Sessions, feed *Feed, h *hub.Hub, p Peer, node string, logf func(string, ...any)) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	if err := c.Write(ctx, Msg{Hello: &Hello{Node: node, Methods: Methods(), Gives: []string{TakesIr, GivesChannelUsage, GivesHTTPFiles, GivesAgentID}, OwnIDs: true, Wire: WireNow, Version: version.Version}}); err != nil {
+	if err := c.Write(ctx, Msg{Hello: &Hello{Node: node, Methods: Methods(), Gives: []string{TakesIr, GivesChannelUsage, GivesHTTPFiles, GivesAgentID, GivesOwnership}, OwnIDs: true, Wire: WireNow, Version: version.Version}}); err != nil {
 		return err
 	}
 	var mu sync.Mutex
@@ -332,6 +339,9 @@ func Serve(ctx context.Context, c Conn, local Sessions, feed *Feed, h *hub.Hub, 
 	if a, ok := p.(interface{ WatchAccess(context.Context, Conn) }); ok {
 		go a.WatchAccess(ctx, c)
 	}
+	if o, ok := p.(interface{ WatchOwnership(context.Context, Conn) }); ok {
+		go o.WatchOwnership(ctx, c)
+	}
 	for {
 		m, err := c.Read(ctx)
 		if err != nil {
@@ -410,6 +420,26 @@ func answer(ctx context.Context, local Sessions, feed *Feed, p Peer, m Msg, repl
 	p, err := p.CheckCall(m)
 	if err != nil {
 		return nil, err
+	}
+	if m.M == "SyncOwnership" || m.M == "SyncSession" {
+		op, ok := p.(OwnershipPeer)
+		if !ok {
+			return nil, fmt.Errorf("%w: %s is not supported", session.ErrBadRequest, m.M)
+		}
+		if len(m.A) != 1 {
+			return nil, fmt.Errorf("%w: %s: expected 1 argument", session.ErrBadRequest, m.M)
+		}
+		var out json.RawMessage
+		var err error
+		if m.M == "SyncOwnership" {
+			out, err = op.SyncOwnership(ctx, m.A[0])
+		} else {
+			out, err = op.SyncSession(ctx, m.A[0])
+		}
+		if err != nil {
+			return nil, err
+		}
+		return []json.RawMessage{out}, nil
 	}
 	if PeerCalls[m.M] {
 		return call(ctx, reflect.ValueOf(p), peerType, m.M, m.A, m.part, reply)

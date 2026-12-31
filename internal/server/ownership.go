@@ -1,0 +1,627 @@
+package server
+
+import (
+	"context"
+	"encoding/json"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/kumoSleeping/iridium/internal/ownership"
+	"github.com/kumoSleeping/iridium/internal/session"
+	"github.com/kumoSleeping/iridium/internal/sessions"
+	"github.com/kumoSleeping/iridium/internal/store"
+)
+
+type ownershipStore struct {
+	st *store.Store
+}
+
+func toOwnRecord(r store.OwnershipRecord) ownership.Record {
+	runs := make([]ownership.Seat, len(r.RemoteRunsIn))
+	for i, s := range r.RemoteRunsIn {
+		runs[i] = ownership.Seat{Channel: s.Channel, Archived: s.Archived, JoinedAt: s.JoinedAt}
+	}
+	return ownership.Record{
+		Session:             r.Session,
+		ForChannel:          r.ForChannel,
+		Home:                r.Home,
+		CreatedBy:           r.CreatedBy,
+		RemoteRunsIn:        runs,
+		RemoteRecoverableIn: slices.Clone(r.RemoteRecoverableIn),
+		Rev:                 r.Rev,
+	}
+}
+
+func toStoreRecord(r ownership.Record) store.OwnershipRecord {
+	runs := make([]store.OwnershipSeat, len(r.RemoteRunsIn))
+	for i, s := range r.RemoteRunsIn {
+		runs[i] = store.OwnershipSeat{Channel: s.Channel, Archived: s.Archived, JoinedAt: s.JoinedAt}
+	}
+	return store.OwnershipRecord{
+		Session:             r.Session,
+		ForChannel:          r.ForChannel,
+		Home:                r.Home,
+		CreatedBy:           r.CreatedBy,
+		RemoteRunsIn:        runs,
+		RemoteRecoverableIn: slices.Clone(r.RemoteRecoverableIn),
+		Rev:                 r.Rev,
+	}
+}
+
+func (o ownershipStore) Get(sid string) (ownership.Record, bool, error) {
+	r, ok, err := o.st.GetOwnership(sid)
+	if err != nil || !ok {
+		return ownership.Record{}, false, err
+	}
+	return toOwnRecord(r), true, nil
+}
+
+func (o ownershipStore) Put(rec ownership.Record) error {
+	return o.st.PutOwnership(toStoreRecord(rec))
+}
+
+func (o ownershipStore) Delete(sid string) error {
+	return o.st.DeleteOwnership(sid)
+}
+
+func (o ownershipStore) List() ([]ownership.Record, error) {
+	rows, err := o.st.ListOwnership()
+	if err != nil {
+		return nil, err
+	}
+	out := make([]ownership.Record, len(rows))
+	for i, r := range rows {
+		out[i] = toOwnRecord(r)
+	}
+	return out, nil
+}
+
+func (o ownershipStore) FarSeq(sid string) (int64, error)     { return o.st.FarSeq(sid) }
+func (o ownershipStore) BumpFarSeq(sid string) (int64, error) { return o.st.BumpFarSeq(sid) }
+func (o ownershipStore) MarkFarDirty(peer, sid string) error  { return o.st.MarkFarDirty(peer, sid) }
+func (o ownershipStore) ClearFarDirty(peer, sid string, seq int64) error {
+	return o.st.ClearFarDirty(peer, sid, seq)
+}
+func (o ownershipStore) FarDirty(peer string) ([]string, error) { return o.st.FarDirty(peer) }
+func (o ownershipStore) GetFarOwnership(sid string) (ownership.FarSnapshot, bool, error) {
+	raw, ok, err := o.st.GetFarOwnershipRaw(sid)
+	if err != nil || !ok {
+		return ownership.FarSnapshot{}, false, err
+	}
+	var snap ownership.FarSnapshot
+	if err := json.Unmarshal(raw, &snap); err != nil {
+		return ownership.FarSnapshot{}, false, err
+	}
+	return snap, true, nil
+}
+func (o ownershipStore) PutFarOwnership(sid string, snap ownership.FarSnapshot) error {
+	b, err := json.Marshal(snap)
+	if err != nil {
+		return err
+	}
+	return o.st.PutFarOwnershipRaw(sid, b)
+}
+func (o ownershipStore) DeleteFarSyncState(sid string) error { return o.st.DeleteFarSyncState(sid) }
+
+type ownershipHost struct {
+	s *Server
+}
+
+func (h ownershipHost) Node() string { return h.s.self }
+func (h ownershipHost) Now() int64   { return time.Now().UnixMilli() }
+
+func (h ownershipHost) LocalChannels(sid string) ([]ownership.Seat, error) {
+	if h.s.st == nil || sid == "" {
+		return nil, nil
+	}
+	vis, err := h.s.st.Visibility()
+	if err != nil {
+		return nil, err
+	}
+	rows, err := h.s.st.AllChannelMembers()
+	if err != nil {
+		return nil, err
+	}
+	var out []ownership.Seat
+	for _, m := range rows {
+		msid, ok := h.s.sessionOf(m.Member)
+		if !ok || msid != sid {
+			continue
+		}
+		out = append(out, ownership.Seat{
+			Channel:  ownership.FullChannel(h.s.self, m.Channel),
+			Archived: channelArchived(vis, m.Channel),
+			JoinedAt: m.Joined,
+		})
+	}
+	return out, nil
+}
+
+func (h ownershipHost) LocalArchivedChannels(sid string) ([]string, error) {
+	if h.s.st == nil || sid == "" {
+		return nil, nil
+	}
+	rows, err := h.s.st.KeptUnder("archived:")
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	for k, v := range rows {
+		if v == "" {
+			continue
+		}
+		rest := strings.TrimPrefix(k, "archived:")
+		ch, member, ok := strings.Cut(rest, "/")
+		if !ok || ch == "" || member == "" {
+			continue
+		}
+		msid, isAgent := h.s.sessionOf(member)
+		if !isAgent {
+			if _, after, found := strings.Cut(member, "/agent:"); found && after == sid {
+				msid, isAgent = after, true
+			}
+		}
+		if isAgent && msid == sid {
+			out = append(out, ownership.FullChannel(h.s.self, ch))
+		}
+	}
+	return ownership.NormalizeStrings(out), nil
+}
+
+func (h ownershipHost) AllLocalSeatedAgents() ([]string, error) {
+	if h.s.st == nil {
+		return nil, nil
+	}
+	rows, err := h.s.st.AllChannelMembers()
+	if err != nil {
+		return nil, err
+	}
+	seen := make(map[string]bool)
+	var out []string
+	for _, m := range rows {
+		sid, ok := h.s.sessionOf(m.Member)
+		if !ok || sid == "" || seen[sid] || (h.s.far != nil && h.s.far.Far(sid) != "") {
+			continue
+		}
+		seen[sid] = true
+		out = append(out, sid)
+	}
+	return out, nil
+}
+
+func (h ownershipHost) LocalSessions() ([]ownership.LocalSessionInfo, error) {
+	seen := make(map[string]ownership.LocalSessionInfo)
+	if h.s.m != nil {
+		list, err := h.s.m.List(context.Background())
+		if err != nil {
+			return nil, err
+		}
+		for _, row := range list {
+			if row.Channel || row.Subagent || row.Node != "" {
+				continue
+			}
+			if h.s.far != nil && h.s.far.Far(row.ID) != "" {
+				continue
+			}
+			seen[row.ID] = ownership.LocalSessionInfo{Session: row.ID, Archived: row.Archived}
+		}
+	}
+	if h.s.st != nil {
+		vis, err := h.s.st.Visibility()
+		if err != nil {
+			return nil, err
+		}
+		for vk, row := range vis {
+			agent, sid := vk[0], vk[1]
+			if agent == "" || sid == "" {
+				continue
+			}
+			if h.s.far != nil && h.s.far.Far(sid) != "" {
+				continue
+			}
+			if h.s.ch != nil {
+				if _, isCh := h.s.ch.Channel(sid); isCh {
+					continue
+				}
+			}
+			if _, had := seen[sid]; !had {
+				seen[sid] = ownership.LocalSessionInfo{Session: sid, Archived: !row.Shown}
+			}
+		}
+	}
+	out := make([]ownership.LocalSessionInfo, 0, len(seen))
+	for _, v := range seen {
+		out = append(out, v)
+	}
+	return out, nil
+}
+
+func (h ownershipHost) ChannelAgents(ch string) []string {
+	if h.s.ch == nil || ch == "" {
+		return nil
+	}
+	return h.s.ch.Agents(ch)
+}
+
+func (h ownershipHost) FarApp(sid string) string {
+	if h.s.far == nil || sid == "" {
+		return ""
+	}
+	return h.s.far.Far(sid)
+}
+
+func (h ownershipHost) FarSessionsOf(peer string) ([]string, error) {
+	if h.s.st == nil || peer == "" {
+		return nil, nil
+	}
+	rows, err := h.s.st.KeptUnder(farPrefix)
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	for k, v := range rows {
+		var r farRow
+		if v == "" || json.Unmarshal([]byte(v), &r) != nil || r.App != peer {
+			continue
+		}
+		sid := strings.TrimPrefix(k, farPrefix)
+		if sid != "" {
+			out = append(out, sid)
+		}
+	}
+	slices.Sort(out)
+	return out, nil
+}
+
+func (h ownershipHost) SessionExists(sid string) (exists, archived bool, err error) {
+	if sid == "" {
+		return false, false, nil
+	}
+	if h.s.m != nil {
+		if st, merr := h.s.m.State(sid); merr == nil {
+			return true, st.Archived, nil
+		}
+	}
+	if h.s.st != nil {
+		vis, verr := h.s.st.Visibility()
+		if verr != nil {
+			return false, false, verr
+		}
+		for vk, row := range vis {
+			if vk[0] != "" && vk[1] == sid {
+				return true, !row.Shown, nil
+			}
+		}
+	}
+	return false, false, nil
+}
+
+func (h ownershipHost) PeerOnline(peer string) bool {
+	if peer == "" {
+		return false
+	}
+	if h.s.far != nil && h.s.far.Remote(peer).Online() {
+		return true
+	}
+	_, ok := h.s.ownConns.Load(peer)
+	return ok
+}
+
+func (h ownershipHost) PeerSupportsOwnership(peer string) bool {
+	return h.s.peerOwnership(peer)
+}
+
+func (h ownershipHost) PeerHolds(peer, sid string) (forPeer, ok bool) {
+	return h.s.heldValue(peer, sid)
+}
+
+func (h ownershipHost) PeersHolding(sid string) ([]string, error) {
+	if h.s.st == nil || sid == "" {
+		return nil, nil
+	}
+	prefix := session.HeldPrefix(sid)
+	rows, err := h.s.st.KeptUnder(prefix)
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	for k, v := range rows {
+		whose := strings.TrimPrefix(k, prefix)
+		if _, ok := session.ParseHeldValue(v); ok && whose != "" {
+			out = append(out, whose)
+		}
+	}
+	slices.Sort(out)
+	return out, nil
+}
+
+func (h ownershipHost) ChannelSharedWithPeer(chID, peer string) bool {
+	if chID == "" || peer == "" || h.s.links == nil {
+		return false
+	}
+	g, ok := h.s.guildOf(chID)
+	if !ok {
+		return false
+	}
+	l, ok := h.s.links.ByApp(peer)
+	if !ok {
+		return false
+	}
+	return h.s.linkHasGroup(l, g)
+}
+
+func (h ownershipHost) SendSyncOwnership(ctx context.Context, peer string, raw []byte) ([]byte, error) {
+	if h.s.far == nil {
+		return nil, sessions.ErrOffline
+	}
+	return h.s.far.Remote(peer).SyncOwnership(ctx, raw)
+}
+
+func (h ownershipHost) SendSyncSession(ctx context.Context, peer string, raw []byte) ([]byte, error) {
+	if h.s.far == nil {
+		return nil, sessions.ErrOffline
+	}
+	return h.s.far.Remote(peer).SyncSession(ctx, raw)
+}
+
+func (h ownershipHost) PushOwnership(ctx context.Context, peer string, raw []byte) error {
+	v, ok := h.s.ownConns.Load(peer)
+	if !ok {
+		return sessions.ErrOffline
+	}
+	c, ok := v.(sessions.Conn)
+	if !ok {
+		return sessions.ErrOffline
+	}
+	return c.Write(ctx, sessions.Msg{Ownership: raw})
+}
+
+func (h ownershipHost) LegacyFacts(sid string) (ownership.LegacyFacts, error) {
+	return h.s.legacyFactsOf(sid)
+}
+
+func (h ownershipHost) Logf(format string, args ...any) {
+	h.s.logf(format, args...)
+}
+
+func (s *Server) legacyFactsOf(sid string) (ownership.LegacyFacts, error) {
+	var f ownership.LegacyFacts
+	if sp := s.spawnedOf(sid); sp != nil {
+		f.HasSpawned = true
+		f.SpawnedChannel = sp.Channel
+		f.SpawnedBy = sp.By
+	}
+	if s.st != nil {
+		heldPrefix := session.HeldPrefix(sid)
+		rows, err := s.st.KeptUnder(heldPrefix)
+		if err != nil {
+			return f, err
+		}
+		for k, v := range rows {
+			whose := strings.TrimPrefix(k, heldPrefix)
+			if forPeer, ok := session.ParseHeldValue(v); ok && whose != "" {
+				f.Held = append(f.Held, ownership.HeldPeer{Peer: whose, ForPeer: forPeer})
+			}
+		}
+		slices.SortFunc(f.Held, func(a, b ownership.HeldPeer) int {
+			return strings.Compare(a.Peer, b.Peer)
+		})
+		drovePrefix := "drove:" + sid + "/"
+		drows, err := s.st.KeptUnder(drovePrefix)
+		if err != nil {
+			return f, err
+		}
+		for k, v := range drows {
+			if v != "" {
+				f.DrovePeers = append(f.DrovePeers, strings.TrimPrefix(k, drovePrefix))
+			}
+		}
+		slices.Sort(f.DrovePeers)
+	}
+	return f, nil
+}
+
+func (s *Server) ownFullChannel(ch string) string {
+	return ownership.FullChannel(s.self, ch)
+}
+
+func (s *Server) peerOwnership(app string) bool {
+	if app == "" {
+		return false
+	}
+	if s.far != nil {
+		if rm := s.far.Remote(app); rm.Online() {
+			return rm.Gives(sessions.GivesOwnership)
+		}
+	}
+	if s.links != nil {
+		if l, ok := s.links.ByApp(app); ok {
+			return s.ir.Takes(l.ID, sessions.GivesOwnership)
+		}
+	}
+	return false
+}
+
+func (s *Server) initOwnership() {
+	if s.st == nil || s.ch == nil {
+		return
+	}
+	s.own = ownership.New(ownershipStore{st: s.st}, ownershipHost{s: s})
+	s.ch.OnAgentJoined = func(ch, sid string) {
+		if s.own != nil {
+			if err := s.own.OnJoined(context.Background(), sid, ch); err != nil {
+				s.logf("ownership: join %s in %s: %v", sid, ch, err)
+			}
+		}
+	}
+	s.ch.OnAgentLeft = func(ch, sid string) {
+		if s.own != nil {
+			if err := s.own.OnLeft(context.Background(), sid, ch); err != nil {
+				s.logf("ownership: leave %s from %s: %v", sid, ch, err)
+			}
+		}
+	}
+	s.ch.OnAgentMoved = func(old, next string) {
+		if s.own != nil {
+			s.own.OnCleared(old, next)
+		}
+	}
+	s.st.OnShown = func(ids []string, shown bool) {
+		if s.own == nil || s.closed.Load() {
+			return
+		}
+		var chs []string
+		for _, id := range ids {
+			if _, isCh := s.ch.Channel(id); isCh {
+				chs = append(chs, id)
+				continue
+			}
+			if s.far != nil && s.far.Far(id) != "" {
+				continue
+			}
+			if err := s.own.OnArchived(context.Background(), id, !shown); err != nil {
+				s.logf("ownership: archived(%v) %s: %v", !shown, id, err)
+			}
+		}
+		if len(chs) > 0 {
+			var err error
+			if shown {
+				err = s.own.OnChannelRestored(context.Background(), chs)
+			} else {
+				err = s.own.OnChannelArchived(context.Background(), chs)
+			}
+			if err != nil {
+				s.logf("ownership: channel shown(%v) %v: %v", shown, chs, err)
+			}
+		}
+	}
+	if _, _, _, err := s.own.ReconcileStartup(); err != nil {
+		s.logf("ownership: startup reconcile: %v", err)
+	}
+}
+
+// SyncOwnership implements sessions.OwnershipPeer (opaque passthrough).
+func (p linkPeer) SyncOwnership(ctx context.Context, raw json.RawMessage) (json.RawMessage, error) {
+	if p.s.own == nil {
+		return nil, session.ErrNotFound
+	}
+	return p.s.own.HandleSyncOwnership(ctx, p.whose(), raw)
+}
+
+// SyncSession implements sessions.OwnershipPeer (opaque passthrough).
+func (p linkPeer) SyncSession(ctx context.Context, raw json.RawMessage) (json.RawMessage, error) {
+	if p.s.own == nil {
+		return nil, session.ErrNotFound
+	}
+	return p.s.own.HandleSyncSession(ctx, p.whose(), raw)
+}
+
+// WatchOwnership tracks the peer's active sessions.Conn for R -> A ownership pushes.
+func (p linkPeer) WatchOwnership(ctx context.Context, c sessions.Conn) {
+	whose := p.whose()
+	if whose == "" {
+		return
+	}
+	p.s.ownConns.Store(whose, c)
+	<-ctx.Done()
+	p.s.ownConns.CompareAndDelete(whose, c)
+}
+
+func (s *Server) computeOwnershipBackfill() (ownership.BackfillOutput, error) {
+	h := ownershipHost{s: s}
+	infos, err := h.LocalSessions()
+	if err != nil {
+		return ownership.BackfillOutput{}, err
+	}
+	seated, err := h.AllLocalSeatedAgents()
+	if err != nil {
+		return ownership.BackfillOutput{}, err
+	}
+	localSeats := make(map[string][]ownership.Seat, len(seated))
+	legacy := make(map[string]ownership.LegacyFacts)
+	seenIDs := make(map[string]bool, len(infos)+len(seated))
+
+	for _, info := range infos {
+		seenIDs[info.Session] = true
+	}
+	for _, sid := range seated {
+		seats, err := h.LocalChannels(sid)
+		if err != nil {
+			return ownership.BackfillOutput{}, err
+		}
+		localSeats[sid] = seats
+		seenIDs[sid] = true
+	}
+	for _, prefix := range []string{spawnedKey(""), session.HeldKey, "drove:"} {
+		rows, err := s.st.KeptUnder(prefix)
+		if err != nil {
+			return ownership.BackfillOutput{}, err
+		}
+		for k, v := range rows {
+			if v == "" {
+				continue
+			}
+			var sid string
+			switch prefix {
+			case spawnedKey(""):
+				sid = strings.TrimPrefix(k, prefix)
+			case session.HeldKey:
+				sid, _, _ = session.ParseHeldKey(k)
+			case "drove:":
+				sid, _, _ = strings.Cut(strings.TrimPrefix(k, prefix), "/")
+			}
+			if sid != "" && (s.far == nil || s.far.Far(sid) == "") {
+				seenIDs[sid] = true
+			}
+		}
+	}
+	for sid := range seenIDs {
+		leg, err := h.LegacyFacts(sid)
+		if err != nil {
+			return ownership.BackfillOutput{}, err
+		}
+		if leg.HasSpawned || len(leg.Held) > 0 || len(leg.DrovePeers) > 0 {
+			legacy[sid] = leg
+		}
+	}
+
+	return ownership.ComputeBackfill(ownership.BackfillInput{
+		Node:       h.Node(),
+		Now:        h.Now(),
+		Sessions:   infos,
+		LocalSeats: localSeats,
+		Legacy:     legacy,
+	}), nil
+}
+
+// upgradeOwnershipBackfill populates session_ownership for every node
+// (including nodes with zero far agents) without stopping or archiving any agent.
+func (s *Server) upgradeOwnershipBackfill() error {
+	out, err := s.computeOwnershipBackfill()
+	if err != nil {
+		return err
+	}
+	recs := make([]store.OwnershipRecord, len(out.Records))
+	for i, r := range out.Records {
+		recs[i] = toStoreRecord(r)
+	}
+	inserted, err := s.st.SeedOwnership(recs)
+	if err != nil {
+		return err
+	}
+	s.logf("server: upgrade: ownership backfill seeded %d/%d rows (confirmed orphans=%d, needs reconcile=%d)",
+		inserted, len(recs), len(out.Confirmed), len(out.NeedsReconcile))
+	for _, c := range out.Confirmed {
+		s.logf("server: upgrade: ownership orphan [confirmed] session=%s reason=%s spawned=%s", c.Session, c.Reason, c.SpawnedChannel)
+	}
+	for _, c := range out.NeedsReconcile {
+		s.logf("server: upgrade: ownership orphan [needs_reconcile] session=%s peers=%v spawned=%s", c.Session, c.HeldPeers, c.SpawnedChannel)
+	}
+	return nil
+}
+
+func channelArchived(vis store.Visibility, ch string) bool {
+	row, ok := vis.Row("", ch)
+	return ok && !row.Shown
+}

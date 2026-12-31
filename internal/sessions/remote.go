@@ -57,11 +57,12 @@ var bg = context.Background()
 // made there over the connection it dialed (Attach). Its sessions' states carry App as their
 // Iridium: where they are, and not here.
 type Remote struct {
-	OnAccess func(api.LinkAccess)
-	OnPacks  func(api.Packs)
-	Linked   func() bool // the link with that Iridium is up (offErr)
-	Holders  func(context.Context) (string, bool, *[]string)
-	App      string // that Iridium, as an app here
+	OnAccess    func(api.LinkAccess)
+	OnPacks     func(api.Packs)
+	OnOwnership func(json.RawMessage)
+	Linked      func() bool // the link with that Iridium is up (offErr)
+	Holders     func(context.Context) (string, bool, *[]string)
+	App         string // that Iridium, as an app here
 	// Notify is told each notice of its sessions; OnState, each state of one ({key, value}, the
 	// value's Iridium made App); OnDraft, each piece of what one's agent writes. Set before Attach.
 	Notify  func(session.Notice)
@@ -249,6 +250,10 @@ func (r *Remote) Attach(ctx context.Context, c Conn) (err error) {
 		case m.Draft != nil:
 			if r.OnDraft != nil {
 				r.OnDraft(*m.Draft)
+			}
+		case m.Ownership != nil:
+			if r.OnOwnership != nil {
+				r.OnOwnership(m.Ownership)
 			}
 		}
 	}
@@ -1254,3 +1259,17 @@ func cutRun(run string) (id, there string, ok bool) {
 }
 
 var _ Sessions = (*Remote)(nil)
+
+// SyncOwnership sends an opaque ownership handshake payload to running node R.
+func (r *Remote) SyncOwnership(ctx context.Context, raw json.RawMessage) (json.RawMessage, error) {
+	var out json.RawMessage
+	err := r.call(ctx, "SyncOwnership", []any{&out}, raw)
+	return out, err
+}
+
+// SyncSession sends an opaque single-session ownership snapshot to running node R.
+func (r *Remote) SyncSession(ctx context.Context, raw json.RawMessage) (json.RawMessage, error) {
+	var out json.RawMessage
+	err := r.call(ctx, "SyncSession", []any{&out}, raw)
+	return out, err
+}

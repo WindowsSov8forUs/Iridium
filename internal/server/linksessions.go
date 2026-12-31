@@ -55,12 +55,19 @@ func (s *Server) wireSessions() {
 			s.terminalsChanged()
 		}
 		rm.OnPacks = func(p api.Packs) { s.receivePacks(rm.App, p) } // packs.go
-		rm.Caller = s.farCaller                                      // usagewho.go
+		rm.OnOwnership = func(raw json.RawMessage) {
+			if s.own != nil {
+				if err := s.own.HandleOwnershipPush(context.Background(), rm.App, raw); err != nil {
+					s.logf("ownership: push from %s: %v", rm.App, err)
+				}
+			}
+		}
+		rm.Caller = s.farCaller // usagewho.go
 		rm.UsageHere = func(u *api.Usage) { s.farUsage(rm.App, u) }
 		rm.Login = func(id string) string { r, _ := s.farOf(id); return r.Login }
 		rm.SetArchived = s.farArchived
 		rm.Linked = func() bool { return s.nodeOnline(rm.App) }
-		rm.Takes = []string{sessions.TakesIr, sessions.TakesLinks, sessions.GivesAgentID} // withAgent, linkAgent; linkThere
+		rm.Takes = []string{sessions.TakesIr, sessions.TakesLinks, sessions.GivesAgentID, sessions.GivesOwnership} // withAgent, linkAgent; linkThere
 		rm.Name = s.ownName
 		// Its hello says its node ID, and this one's this one's: its app here renamed to it
 		// where it is not yet (linkrename.go).
@@ -77,6 +84,13 @@ func (s *Server) wireSessions() {
 			go s.pushFarHoldersFor(rm.App)
 			s.tellPlacesAt(rm.App)
 			s.edgesSoon()
+			if s.own != nil {
+				go func() {
+					if err := s.own.OnPeerConnected(context.Background(), rm.App); err != nil {
+						s.logf("ownership: connect sync with %s: %v", rm.App, err)
+					}
+				}()
+			}
 		}
 		rm.OnState = func(key string, v json.RawMessage) {
 			kind, id, _ := strings.Cut(key, ":")
@@ -857,6 +871,11 @@ func (p linkPeer) Open(ctx context.Context, o sessions.Open) (string, error) {
 			if err := s.st.ForgetKept(droveKey(here, app)); err != nil {
 				return "", err
 			}
+			if s.own != nil {
+				if err := s.own.RecordPeerHold(here, app, true); err != nil {
+					s.logf("ownership: record peer hold %s for %s: %v", here, app, err)
+				}
+			}
 			s.m.Refresh([]string{here})
 			s.logf("server: session %s here runs for app %s again", here, app)
 		case h != "" && h != o.Resume && p.Drives(h):
@@ -908,8 +927,14 @@ func (p linkPeer) Open(ctx context.Context, o sessions.Open) (string, error) {
 				return "", err
 			}
 		}
-		if err := s.st.Keep(heldKey(resume, app), s.joinHeldValue(resume)); err != nil {
+		hv := s.joinHeldValue(resume)
+		if err := s.st.Keep(heldKey(resume, app), hv); err != nil {
 			return "", err
+		}
+		if s.own != nil {
+			if err := s.own.RecordPeerHold(resume, app, hv == session.HeldPeer); err != nil {
+				s.logf("ownership: record peer hold %s for %s: %v", resume, app, err)
+			}
 		}
 		if err := s.st.ForgetKept(droveKey(resume, app)); err != nil {
 			return "", err
@@ -955,6 +980,11 @@ func (p linkPeer) Open(ctx context.Context, o sessions.Open) (string, error) {
 			return "", err
 		}
 		s.m.Refresh([]string{here})
+		if s.own != nil {
+			if err := s.own.RecordPeerHold(here, app, true); err != nil {
+				s.logf("ownership: record peer hold %s for %s: %v", here, app, err)
+			}
+		}
 		if name := o.Channel; name != "" {
 			if err := s.patch(ctx, here, api.SessionPatch{Name: &name}); err != nil {
 				s.logf("server: session %s run for app %s: its name: %v", here, app, err)

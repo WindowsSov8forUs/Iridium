@@ -1,0 +1,1028 @@
+package server
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"net"
+	"net/http"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/kumoSleeping/iridium/internal/api"
+	"github.com/kumoSleeping/iridium/internal/config"
+	"github.com/kumoSleeping/iridium/internal/ownership"
+	"github.com/kumoSleeping/iridium/internal/platform"
+	"github.com/kumoSleeping/iridium/internal/satori"
+	"github.com/kumoSleeping/iridium/internal/session"
+	"github.com/kumoSleeping/iridium/internal/sessions"
+	"github.com/kumoSleeping/iridium/internal/store"
+	"github.com/kumoSleeping/iridium/internal/testagent"
+)
+
+func waitCond(t *testing.T, label string, cond func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(12 * time.Second)
+	for {
+		if cond() {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out waiting for %s", label)
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+}
+
+func backupSQLite(t *testing.T, dbPath, dst string) {
+	t.Helper()
+	_ = os.Remove(dst)
+	db, err := sql.Open("sqlite", "file:"+dbPath+"?_pragma=busy_timeout(5000)")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.Exec(`VACUUM INTO ?`, dst); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func restoreSQLite(t *testing.T, src, dbPath string) {
+	t.Helper()
+	for _, sfx := range []string{"", "-wal", "-shm"} {
+		_ = os.Remove(dbPath + sfx)
+	}
+	data, err := os.ReadFile(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(dbPath, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func makeChannel(t *testing.T, n *live, name string) string {
+	t.Helper()
+	var ch satori.Channel
+	n.wantSat(200, "web", "channel.create", map[string]any{
+		"data":  map[string]string{"name": name},
+		"_data": map[string]string{"cwd": atHost(n.work)},
+	}, &ch)
+	return ch.ID
+}
+
+func addLocalAgent(t *testing.T, n *live, ch, nick string) string {
+	t.Helper()
+	var ms api.ChannelMembers
+	n.want(200, "web", "POST", "/v1/internal/channels/"+ch+"/members", api.NewMember{Agent: api.AgentClaude, Nick: nick}, &ms)
+	i := slices.IndexFunc(ms.Members, func(m api.ChannelMember) bool { return m.Nick == nick })
+	if i < 0 {
+		t.Fatalf("agent %s missing from channel %s", nick, ch)
+	}
+	return ms.Members[i].Session
+}
+
+// 1. Upgrading a v125 DB with zero far agents creates .v125.bak only, builds
+// session_ownership (without legacy_orphan), backfills local sessions, keeps
+// HeldOwn standalone sessions standalone, and sets user_version = 126.
+func TestOwnershipNoFarAgentUpgrade(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	dbPath := filepath.Join(dir, "iridium.db")
+	st, err := store.Open(dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	self := st.Node()
+	_ = st.PutChannel(store.Channel{ID: "ch-arch", Name: "arch", Cwd: dir, Created: 1})
+	_ = st.PutChannel(store.Channel{ID: "ch-live", Name: "live", Cwd: dir, Created: 2})
+	_ = st.Hide("", "ch-arch", 0, 0)
+	_ = st.PutChannelMember(store.ChannelMember{Channel: "ch-arch", Member: self + "/agent:s-orphan", Joined: 10})
+	_ = st.PutChannelMember(store.ChannelMember{Channel: "ch-arch", Member: self + "/agent:s-transfer", Joined: 10})
+	_ = st.PutChannelMember(store.ChannelMember{Channel: "ch-live", Member: self + "/agent:s-transfer", Joined: 20})
+	_ = st.Keep("spawned:s-orphan", `{"channel":"ch-arch"}`)
+	_ = st.Keep("spawned:s-transfer", `{"channel":"ch-arch"}`)
+	_ = st.Keep("held:s-own-standalone/peerX", session.HeldOwn)
+	_, _ = st.Show("claude", "s-orphan")
+	_, _ = st.Show("claude", "s-transfer")
+	_, _ = st.Show("claude", "s-own-standalone")
+	_, _ = st.Show("claude", "s-standalone")
+	st.Close()
+
+	raw, err := sql.Open("sqlite", "file:"+dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := raw.Exec(`DROP TABLE session_ownership; PRAGMA user_version = 125;`); err != nil {
+		raw.Close()
+		t.Fatal(err)
+	}
+	raw.Close()
+
+	st2, err := store.Open(dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st2.Close()
+
+	if _, err := os.Stat(dbPath + ".v125.bak"); err != nil {
+		t.Fatalf("expected .v125.bak backup: %v", err)
+	}
+	if _, err := os.Stat(dbPath + ".pre-agent-id.bak"); err == nil {
+		t.Fatalf("unexpected .pre-agent-id.bak created")
+	}
+
+	s := &Server{st: st2, self: st2.Node(), logf: t.Logf}
+	out, err := s.computeOwnershipBackfill()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(out.Confirmed) != 1 || out.Confirmed[0].Session != "s-orphan" {
+		t.Fatalf("unexpected confirmed orphans: %+v", out.Confirmed)
+	}
+	if len(out.NeedsReconcile) != 0 {
+		t.Fatalf("unexpected needsReconcile: %+v", out.NeedsReconcile)
+	}
+	if err := s.upgradeOwnershipBackfill(); err != nil {
+		t.Fatal(err)
+	}
+	tr, ok, err := st2.GetOwnership("s-transfer")
+	if err != nil || !ok || !tr.ForChannel || tr.Home != self+"/ch-live" {
+		t.Fatalf("s-transfer=(%+v, %v, %v), want home=%s/ch-live", tr, ok, err, self)
+	}
+	sa, ok, err := st2.GetOwnership("s-standalone")
+	if err != nil || !ok || sa.ForChannel || sa.Home != "" {
+		t.Fatalf("s-standalone=(%+v, %v, %v), want standalone", sa, ok, err)
+	}
+	ownPeer, ok, err := st2.GetOwnership("s-own-standalone")
+	if err != nil || !ok || ownPeer.ForChannel || ownPeer.Home != "" {
+		t.Fatalf("s-own-standalone promoted: (%+v, %v, %v)", ownPeer, ok, err)
+	}
+
+	checkDB, err := sql.Open("sqlite", "file:"+dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer checkDB.Close()
+	var uv int
+	if err := checkDB.QueryRow(`PRAGMA user_version`).Scan(&uv); err != nil || uv != 126 {
+		t.Fatalf("user_version=%d err=%v, want 126", uv, err)
+	}
+}
+
+// 2. Out-of-order SyncSession, stale epoch, reverse R->A stale rev push,
+// standalone HeldOwn staying standalone over SyncSession, and omitting a
+// session on SyncOwnership clearing peer seats (#3451 items 1 & 4).
+func TestOwnershipOutOfOrderTwoNodes(t *testing.T) {
+	a, r := start(t), start(t)
+	rm := pairLink(t, r, a)
+
+	ch1 := makeChannel(t, a, "room1")
+	ch2 := makeChannel(t, a, "room2")
+	var ms api.ChannelMembers
+	a.want(200, "web", "POST", "/v1/internal/channels/"+ch1+"/members", api.NewMember{Agent: api.AgentClaude, Node: rm.App, Nick: "Helper"}, &ms)
+	sid := ms.Members[slices.IndexFunc(ms.Members, func(m api.ChannelMember) bool { return m.Nick == "Helper" })].Session
+
+	waitCond(t, "R records A/ch1", func() bool {
+		v, ok := r.s.own.Inspect(sid)
+		return ok && slices.ContainsFunc(v.RunsIn, func(s ownership.Seat) bool { return s.Channel == a.s.self+"/"+ch1 })
+	})
+
+	// Capture epoch from live SyncOwnership handshake.
+	rawHS, _ := json.Marshal(ownership.SyncOwnershipReq{
+		Sessions: []ownership.SyncSessionItem{{
+			Session:     sid,
+			Seq:         10,
+			Channels:    []ownership.Seat{{Channel: a.s.self + "/" + ch1, Archived: false, JoinedAt: 100}},
+			Recoverable: []string{},
+		}},
+	})
+	respRaw, err := rm.SyncOwnership(context.Background(), rawHS)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var hsResp ownership.SyncOwnershipResp
+	_ = json.Unmarshal(respRaw, &hsResp)
+	epoch := hsResp.Epoch
+
+	// Send newer seq=20 first, then stale seq=15 and stale epoch.
+	newerRaw, _ := json.Marshal(ownership.SyncSessionReq{
+		Epoch:   epoch,
+		Session: sid,
+		Seq:     20,
+		Channels: []ownership.Seat{
+			{Channel: a.s.self + "/" + ch1, Archived: true, JoinedAt: 100},
+			{Channel: a.s.self + "/" + ch2, Archived: false, JoinedAt: 200},
+		},
+		Recoverable: []string{},
+	})
+	rNew, err := rm.SyncSession(context.Background(), newerRaw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var newResp ownership.SyncSessionResp
+	_ = json.Unmarshal(rNew, &newResp)
+	if newResp.Ignored || newResp.Rejected != "" {
+		t.Fatalf("newer SyncSession unexpected: %+v", newResp)
+	}
+	revAfter20 := newResp.Rev
+
+	staleRaw, _ := json.Marshal(ownership.SyncSessionReq{
+		Epoch:       epoch,
+		Session:     sid,
+		Seq:         15,
+		Channels:    []ownership.Seat{{Channel: a.s.self + "/" + ch1, Archived: false, JoinedAt: 100}},
+		Recoverable: []string{},
+	})
+	rStale, _ := rm.SyncSession(context.Background(), staleRaw)
+	var staleResp ownership.SyncSessionResp
+	_ = json.Unmarshal(rStale, &staleResp)
+	if !staleResp.Ignored {
+		t.Fatalf("expected stale seq=15 ignored, got %+v", staleResp)
+	}
+
+	badEpochRaw, _ := json.Marshal(ownership.SyncSessionReq{
+		Epoch:       epoch - 1,
+		Session:     sid,
+		Seq:         99,
+		Channels:    []ownership.Seat{{Channel: a.s.self + "/" + ch1, Archived: false, JoinedAt: 100}},
+		Recoverable: []string{},
+	})
+	rBadEpoch, _ := rm.SyncSession(context.Background(), badEpochRaw)
+	var badEpochResp ownership.SyncSessionResp
+	_ = json.Unmarshal(rBadEpoch, &badEpochResp)
+	if !badEpochResp.Ignored || badEpochResp.Rejected != "stale epoch" {
+		t.Fatalf("expected stale epoch ignored, got %+v", badEpochResp)
+	}
+
+	v, ok := r.s.own.Inspect(sid)
+	if !ok || v.Rev != revAfter20 || len(v.RunsIn) != 2 {
+		t.Fatalf("stale update mutated state: %+v (want rev=%d, 2 seats)", v, revAfter20)
+	}
+
+	// Reverse direction R -> A push: higher rev=50 accepted, stale rev=40 ignored.
+	curSnap, _ := a.s.own.FarSnapshot(sid)
+	hi, _ := json.Marshal(ownership.OwnershipPush{Epoch: curSnap.Epoch, Session: sid, Rev: 50, View: ownership.PeerView{Session: sid, Node: r.s.self, ForChannel: true, Home: a.s.self + "/" + ch2, Rev: 50}})
+	lo, _ := json.Marshal(ownership.OwnershipPush{Epoch: curSnap.Epoch, Session: sid, Rev: 40, View: ownership.PeerView{Session: sid, Node: r.s.self, ForChannel: true, Home: a.s.self + "/" + ch1, Rev: 40}})
+	if err := a.s.own.HandleOwnershipPush(context.Background(), r.s.self, hi); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.s.own.HandleOwnershipPush(context.Background(), r.s.self, lo); err != nil {
+		t.Fatal(err)
+	}
+	snap, ok := a.s.own.FarSnapshot(sid)
+	if !ok || snap.Rev != 50 || snap.View.Home != a.s.self+"/"+ch2 {
+		t.Fatalf("A accepted stale push: %+v", snap)
+	}
+
+	// Omitting sid on SyncOwnership clears peer A's seats for sid (#3451 item 4).
+	emptyHS, _ := json.Marshal(ownership.SyncOwnershipReq{Sessions: []ownership.SyncSessionItem{}})
+	if _, err := rm.SyncOwnership(context.Background(), emptyHS); err != nil {
+		t.Fatal(err)
+	}
+	vAfterOmit, ok := r.s.own.Inspect(sid)
+	if !ok || len(vAfterOmit.RunsIn) != 0 {
+		t.Fatalf("omitted session still retained peer seats: %+v", vAfterOmit)
+	}
+
+	// Standalone HeldOwn session attached to peer A stays standalone (#3451 item 1).
+	standaloneID, err := r.s.m.Create(context.Background(), api.NewSession{Agent: api.AgentClaude, Cwd: r.work}, "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = r.s.st.Keep(heldKey(standaloneID, a.s.self), session.HeldOwn)
+	if err := r.s.own.RecordPeerHold(standaloneID, a.s.self, false); err != nil {
+		t.Fatal(err)
+	}
+	sv, ok := r.s.own.Inspect(standaloneID)
+	if !ok || sv.ForChannel || sv.Home != "" {
+		t.Fatalf("RecordPeerHold(forPeer=false) promoted standalone session: %+v", sv)
+	}
+	saHS, _ := json.Marshal(ownership.SyncOwnershipReq{
+		Sessions: []ownership.SyncSessionItem{{
+			Session:     standaloneID,
+			Seq:         1,
+			Channels:    []ownership.Seat{{Channel: a.s.self + "/" + ch1, Archived: false, JoinedAt: 300}},
+			Recoverable: []string{},
+		}},
+	})
+	if _, err := rm.SyncOwnership(context.Background(), saHS); err != nil {
+		t.Fatal(err)
+	}
+	sv2, ok := r.s.own.Inspect(standaloneID)
+	if !ok || sv2.ForChannel || sv2.Home != "" || len(sv2.RunsIn) != 1 {
+		t.Fatalf("SyncOwnership promoted standalone session: %+v", sv2)
+	}
+}
+
+type persistNode struct {
+	t      *testing.T
+	root   string
+	dbPath string
+	work   string
+	cfg    config.Config
+	l      *platform.Direct
+	st     *store.Store
+	d      *daemon
+	base   string
+}
+
+func startPersistNode(t *testing.T, root string) *persistNode {
+	t.Helper()
+	stateDir := filepath.Join(root, "state")
+	work := filepath.Join(root, "work")
+	bin := filepath.Join(root, "bin")
+	for _, d := range []string{stateDir, work, bin} {
+		_ = os.MkdirAll(d, 0o700)
+	}
+	cfg := config.Default()
+	cfg.Listen = "127.0.0.1:0"
+	cfg.StateDir = stateDir
+	cfg.Socket = testagent.Socket(t)
+	cfg.ClaudeHome = filepath.Join(root, "claude")
+	cfg.Programs = testagent.Programs(t, bin)
+	pn := &persistNode{
+		t:      t,
+		root:   root,
+		dbPath: filepath.Join(stateDir, "iridium.db"),
+		work:   work,
+		cfg:    cfg,
+		l:      &platform.Direct{},
+	}
+	pn.start()
+	t.Cleanup(func() {
+		pn.stop()
+		testagent.KillAll(pn.l, "iridium-test-", session.HoldRoot(cfg.StatePath()))
+	})
+	return pn
+}
+
+func (pn *persistNode) start() {
+	pn.t.Helper()
+	st, err := store.Open(pn.dbPath)
+	if err != nil {
+		pn.t.Fatal(err)
+	}
+	pn.st = st
+	pn.d = runDaemon(pn.t, pn.cfg, st, pn.l)
+	pn.base = pn.d.base
+	pn.cfg.Listen = strings.TrimPrefix(pn.base, "http://")
+}
+
+func (pn *persistNode) stop() {
+	if pn.d != nil {
+		if pn.d.srv.links != nil {
+			pn.d.srv.links.Close()
+		}
+		pn.d.stop()
+		pn.d = nil
+	}
+	if pn.st != nil {
+		_ = pn.st.Close()
+		pn.st = nil
+	}
+}
+
+func (pn *persistNode) liveView() *live {
+	cfg := pn.cfg
+	sock := &http.Client{Timeout: 20 * time.Second, Transport: loggedIn{state: cfg.StatePath(), socket: true, rt: &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+		return (&net.Dialer{}).DialContext(ctx, "unix", cfg.SocketPath())
+	}}}}
+	web := stateClient(cfg.StatePath())
+	return &live{t: pn.t, s: pn.d.srv, cfg: cfg, base: pn.base, work: pn.work, web: web, sock: sock, stop: pn.stop}
+}
+
+// 3. Channel node A rolls back via .bak and reconnects to R: R resets
+// lastSeq[A, sid] and accepts subsequent lower seq updates from restored A.
+func TestOwnershipChannelNodeBackupRollbackReconnect(t *testing.T) {
+	a := startPersistNode(t, t.TempDir())
+	r := startPersistNode(t, t.TempDir())
+	al, rl := a.liveView(), r.liveView()
+	rm := pairLink(t, rl, al)
+
+	ch1 := makeChannel(t, al, "c1")
+	ch2 := makeChannel(t, al, "c2")
+	ch3 := makeChannel(t, al, "c3")
+	ch4 := makeChannel(t, al, "c4")
+	var ms api.ChannelMembers
+	al.want(200, "web", "POST", "/v1/internal/channels/"+ch1+"/members", api.NewMember{Agent: api.AgentClaude, Node: rm.App, Nick: "Helper"}, &ms)
+	sid := ms.Members[slices.IndexFunc(ms.Members, func(m api.ChannelMember) bool { return m.Nick == "Helper" })].Session
+
+	waitCond(t, "R knows ch1", func() bool {
+		v, ok := r.d.srv.own.Inspect(sid)
+		return ok && len(v.RunsIn) == 1 && v.RunsIn[0].Channel == a.d.srv.self+"/"+ch1
+	})
+	bak := filepath.Join(t.TempDir(), "a.bak")
+	backupSQLite(t, a.dbPath, bak)
+
+	al.want(200, "web", "POST", "/v1/internal/channels/"+ch2+"/members", api.NewMember{Session: sid, Node: rm.App}, nil)
+	al.want(200, "web", "POST", "/v1/internal/channels/"+ch3+"/members", api.NewMember{Session: sid, Node: rm.App}, nil)
+	waitCond(t, "R knows ch2 and ch3", func() bool {
+		v, ok := r.d.srv.own.Inspect(sid)
+		return ok && len(v.RunsIn) == 3
+	})
+	seqBefore, _ := a.st.FarSeq(sid)
+
+	a.stop()
+	restoreSQLite(t, bak, a.dbPath)
+	a.start()
+	al = a.liveView()
+	waitCond(t, "A reconnects to R", func() bool {
+		return al.s.far.Remote(rm.App).Online()
+	})
+	waitCond(t, "R resets to restored A/ch1", func() bool {
+		v, ok := r.d.srv.own.Inspect(sid)
+		return ok && len(v.RunsIn) == 1 && v.RunsIn[0].Channel == a.d.srv.self+"/"+ch1
+	})
+
+	al.want(200, "web", "POST", "/v1/internal/channels/"+ch4+"/members", api.NewMember{Session: sid, Node: rm.App}, nil)
+	seqAfter, _ := a.st.FarSeq(sid)
+	if seqAfter >= seqBefore {
+		t.Fatalf("expected restored seqAfter=%d < seqBefore=%d", seqAfter, seqBefore)
+	}
+	waitCond(t, "R accepts post-rollback seq update with ch4", func() bool {
+		v, ok := r.d.srv.own.Inspect(sid)
+		return ok && slices.ContainsFunc(v.RunsIn, func(s ownership.Seat) bool { return s.Channel == a.d.srv.self+"/"+ch4 })
+	})
+}
+
+// 4. Running node R rolls back via .bak and reconnects to A: A resets its rev
+// baseline downward and accepts subsequent lower rev pushes from restored R.
+func TestOwnershipRunningNodeBackupRollbackReconnect(t *testing.T) {
+	a := startPersistNode(t, t.TempDir())
+	r := startPersistNode(t, t.TempDir())
+	al, rl := a.liveView(), r.liveView()
+	rm := pairLink(t, rl, al)
+
+	chA := makeChannel(t, al, "a1")
+	chR1 := makeChannel(t, rl, "r1")
+	chR2 := makeChannel(t, rl, "r2")
+	chR3 := makeChannel(t, rl, "r3")
+	var ms api.ChannelMembers
+	al.want(200, "web", "POST", "/v1/internal/channels/"+chA+"/members", api.NewMember{Agent: api.AgentClaude, Node: rm.App, Nick: "Helper"}, &ms)
+	sid := ms.Members[slices.IndexFunc(ms.Members, func(m api.ChannelMember) bool { return m.Nick == "Helper" })].Session
+
+	waitCond(t, "A caches initial rev", func() bool {
+		_, ok := a.d.srv.own.FarSnapshot(sid)
+		return ok
+	})
+	bak := filepath.Join(t.TempDir(), "r.bak")
+	backupSQLite(t, r.dbPath, bak)
+
+	rl.want(200, "web", "POST", "/v1/internal/channels/"+chR1+"/members", api.NewMember{Session: sid}, nil)
+	rl.want(200, "web", "POST", "/v1/internal/channels/"+chR2+"/members", api.NewMember{Session: sid}, nil)
+	var revBefore int64
+	waitCond(t, "A observes advanced rev", func() bool {
+		snap, ok := a.d.srv.own.FarSnapshot(sid)
+		if ok && snap.Rev >= 3 {
+			revBefore = snap.Rev
+			return true
+		}
+		return false
+	})
+
+	r.stop()
+	restoreSQLite(t, bak, r.dbPath)
+	r.start()
+	rl = r.liveView()
+	waitCond(t, "A reconnects to restored R", func() bool {
+		return al.s.far.Remote(rm.App).Online()
+	})
+	waitCond(t, "A resets rev baseline downward", func() bool {
+		snap, ok := a.d.srv.own.FarSnapshot(sid)
+		return ok && snap.Rev < revBefore
+	})
+
+	rl.want(200, "web", "POST", "/v1/internal/channels/"+chR3+"/members", api.NewMember{Session: sid}, nil)
+	var revAfter int64
+	waitCond(t, "A accepts post-rollback lower rev update", func() bool {
+		snap, ok := a.d.srv.own.FarSnapshot(sid)
+		if ok && snap.Rev < revBefore && snap.View.HasOtherActive {
+			revAfter = snap.Rev
+			return true
+		}
+		return false
+	})
+	if revAfter >= revBefore {
+		t.Fatalf("expected revAfter=%d < revBefore=%d", revAfter, revBefore)
+	}
+}
+
+// 5. Third-party and unshared local channels are strictly redacted; forged
+// foreign channels, REAL unheld agent sessions, and unverified local createdBy
+// (referencing a REAL local agent session) are rejected or stripped.
+func TestOwnershipRedactionAndPeerValidation(t *testing.T) {
+	a, r, c := start(t), start(t), start(t)
+	rmA := pairLink(t, r, a)
+	pairNamed(t, r, c, "To-c", "From-r")
+	if rl, ok := r.s.links.Of(c.s.self); ok {
+		r.want(200, "socket", "PUT", grantPath("link:"+rl, c.s.personID(c.s.meID())), api.MachineGrant{All: true, Bash: true, Admin: true, Harness: []string{"*"}}, nil)
+	}
+
+	sharedDir := filepath.Join(r.work, "shared-g")
+	privDir := filepath.Join(r.work, "priv-g")
+	_ = os.MkdirAll(sharedDir, 0o700)
+	_ = os.MkdirAll(privDir, 0o700)
+	var chSharedObj, chPrivObj satori.Channel
+	r.wantSat(200, "web", "channel.create", map[string]any{"data": map[string]string{"name": "shared-room"}, "_data": map[string]string{"cwd": atHost(sharedDir)}}, &chSharedObj)
+	r.wantSat(200, "web", "channel.create", map[string]any{"data": map[string]string{"name": "secret-private-room"}, "_data": map[string]string{"cwd": atHost(privDir)}}, &chPrivObj)
+	chShared, chPriv := chSharedObj.ID, chPrivObj.ID
+	if l, ok := r.s.links.ByApp(a.s.self); ok {
+		gShared, _ := r.s.guildOf(chShared)
+		r.want(200, "socket", "PUT", grantPath("link:"+l.ID, a.s.self+"/*"), api.MachineGrant{Guilds: []int64{gShared}, Harness: []string{"*"}}, nil)
+	}
+	chA := makeChannel(t, a, "room-a")
+	chC := makeChannel(t, c, "third-party-c-room")
+
+	var ms api.ChannelMembers
+	a.want(200, "web", "POST", "/v1/internal/channels/"+chA+"/members", api.NewMember{Agent: api.AgentClaude, Node: rmA.App, Nick: "Helper"}, &ms)
+	sid := ms.Members[slices.IndexFunc(ms.Members, func(m api.ChannelMember) bool { return m.Nick == "Helper" })].Session
+	r.want(200, "web", "POST", "/v1/internal/channels/"+chShared+"/members", api.NewMember{Session: sid}, nil)
+	r.want(200, "web", "POST", "/v1/internal/channels/"+chPriv+"/members", api.NewMember{Session: sid}, nil)
+	c.want(200, "web", "POST", "/v1/internal/channels/"+chC+"/members", api.NewMember{Session: sid, Node: r.s.self}, nil)
+
+	waitCond(t, "R tracks all 4 channels", func() bool {
+		v, ok := r.s.own.Inspect(sid)
+		return ok && len(v.RunsIn) == 4
+	})
+
+	reqRaw, _ := json.Marshal(ownership.SyncOwnershipReq{
+		Sessions: []ownership.SyncSessionItem{{
+			Session:     sid,
+			Seq:         100,
+			Channels:    []ownership.Seat{{Channel: a.s.self + "/" + chA, Archived: false, JoinedAt: 1}},
+			Recoverable: []string{},
+		}},
+	})
+	respRaw, err := rmA.SyncOwnership(context.Background(), reqRaw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rawStr := string(respRaw)
+	for _, want := range []string{chA, chShared} {
+		if !strings.Contains(rawStr, want) {
+			t.Fatalf("expected visible channel %q in peer response: %s", want, rawStr)
+		}
+	}
+	for _, leak := range []string{chPriv, "secret-private-room", chC, "third-party-c-room"} {
+		if strings.Contains(rawStr, leak) {
+			t.Fatalf("peer response leaked %q: %s", leak, rawStr)
+		}
+	}
+	var hs ownership.SyncOwnershipResp
+	_ = json.Unmarshal(respRaw, &hs)
+	if len(hs.Results) != 1 || hs.Results[0].View.OtherChannelsCount != 2 || !hs.Results[0].View.HasOtherActive {
+		t.Fatalf("unexpected redacted view: %+v", hs)
+	}
+
+	// Forged foreign channel rejected.
+	forgedCh, _ := json.Marshal(ownership.SyncSessionReq{
+		Epoch:       hs.Epoch,
+		Session:     sid,
+		Seq:         101,
+		Channels:    []ownership.Seat{{Channel: c.s.self + "/" + chC}},
+		Recoverable: []string{},
+	})
+	fcRaw, _ := rmA.SyncSession(context.Background(), forgedCh)
+	var fcResp ownership.SyncSessionResp
+	_ = json.Unmarshal(fcRaw, &fcResp)
+	if fcResp.Rejected == "" {
+		t.Fatalf("expected foreign channel rejection, got %+v", fcResp)
+	}
+
+	// REAL unheld local agent session (NOT a channel ID!) rejected.
+	unheldSID := addLocalAgent(t, r, chPriv, "Unheld")
+	forgedSess, _ := json.Marshal(ownership.SyncSessionReq{
+		Epoch:       hs.Epoch,
+		Session:     unheldSID,
+		Seq:         1,
+		Channels:    []ownership.Seat{{Channel: a.s.self + "/" + chA}},
+		Recoverable: []string{},
+	})
+	fsRaw, _ := rmA.SyncSession(context.Background(), forgedSess)
+	var fsResp ownership.SyncSessionResp
+	_ = json.Unmarshal(fsRaw, &fsResp)
+	if fsResp.Rejected == "" {
+		t.Fatalf("expected unheld real agent session rejection, got %+v", fsResp)
+	}
+
+	// REAL local agent session held by peer A, with createdBy naming unheldSID (NOT in A's channels) -> stripped to "".
+	freshSID := addLocalAgent(t, r, chPriv, "Fresh")
+	_ = r.s.st.Keep(heldKey(freshSID, a.s.self), session.HeldPeer)
+	badCB, _ := json.Marshal(ownership.SyncSessionReq{
+		Epoch:       hs.Epoch,
+		Session:     freshSID,
+		Seq:         1,
+		Channels:    []ownership.Seat{{Channel: a.s.self + "/" + chA}},
+		Recoverable: []string{},
+		CreatedBy:   r.s.self + "/agent:" + unheldSID,
+	})
+	cbRaw, _ := rmA.SyncSession(context.Background(), badCB)
+	var cbResp ownership.SyncSessionResp
+	_ = json.Unmarshal(cbRaw, &cbResp)
+	if cbResp.Rejected != "" {
+		t.Fatalf("expected seat accepted with createdBy stripped, got %+v", cbResp)
+	}
+	fv, ok := r.s.own.Inspect(freshSID)
+	if !ok || fv.CreatedBy != "" {
+		t.Fatalf("expected stripped createdBy, got %+v", fv)
+	}
+}
+
+// 6. Auto-restore bumps rev + restores home + pushes to peer (#3451 item 2),
+// /clear preserves home (#3451 item 3), unmake leaves, atomic JoinWith rolls back,
+// slow peer does not block channel archiving (#3451 item 5), and archived: list
+// syncs into R's remote_recoverable_in (#3451 item 6).
+func TestOwnershipAutoRestoreClearSlowPeerAndRecoverable(t *testing.T) {
+	a, r := start(t), start(t)
+	rm := pairLink(t, r, a)
+
+	chR := makeChannel(t, r, "r-room")
+	chA := makeChannel(t, a, "a-room")
+	var ms api.ChannelMembers
+	a.want(200, "web", "POST", "/v1/internal/channels/"+chA+"/members", api.NewMember{Agent: api.AgentClaude, Node: rm.App, Nick: "Helper"}, &ms)
+	sid := ms.Members[slices.IndexFunc(ms.Members, func(m api.ChannelMember) bool { return m.Nick == "Helper" })].Session
+	r.want(200, "web", "POST", "/v1/internal/channels/"+chR+"/members", api.NewMember{Session: sid}, nil)
+
+	waitCond(t, "A gets initial snapshot", func() bool {
+		snap, ok := a.s.own.FarSnapshot(sid)
+		return ok && !snap.View.Archived
+	})
+
+	// Archive and auto-restore local session sid via store.Hide / store.Show ->
+	// R bumps rev, restores home, AND pushes Archived=false to A (#3451 item 2).
+	if err := r.s.st.Hide(string(api.AgentClaude), sid, 0, 0); err != nil {
+		t.Fatal(err)
+	}
+	waitCond(t, "A sees Archived=true", func() bool {
+		snap, ok := a.s.own.FarSnapshot(sid)
+		return ok && snap.View.Archived
+	})
+	snapArch, _ := a.s.own.FarSnapshot(sid)
+	if _, err := r.s.st.Show(string(api.AgentClaude), sid); err != nil {
+		t.Fatal(err)
+	}
+	waitCond(t, "A sees auto-restored Archived=false with higher rev", func() bool {
+		snap, ok := a.s.own.FarSnapshot(sid)
+		return ok && !snap.View.Archived && snap.Rev > snapArch.Rev
+	})
+	vRest, _ := r.s.own.Inspect(sid)
+	if vRest.Archived || vRest.Home == "" {
+		t.Fatalf("expected restored home on R, got %+v", vRest)
+	}
+	revRest := vRest.Rev
+	// Duplicate Show does NOT flip marker or bump rev.
+	if _, err := r.s.st.Show(string(api.AgentClaude), sid); err != nil {
+		t.Fatal(err)
+	}
+	if vDup, _ := r.s.own.Inspect(sid); vDup.Rev != revRest {
+		t.Fatalf("duplicate Show bumped rev %d -> %d", revRest, vDup.Rev)
+	}
+
+	// Recoverable list synced from A's archived: table and via keepArchived (#3451 item 6).
+	member := r.s.self + "/agent:" + sid
+	if err := a.s.st.Keep(archivedKey(chA, member), `{"at":1,"nick":"Helper"}`); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.s.own.OnFarRecoverableChanged(context.Background(), sid); err != nil {
+		t.Fatal(err)
+	}
+	waitCond(t, "R records remote_recoverable_in", func() bool {
+		v, ok := r.s.own.Inspect(sid)
+		return ok && slices.Contains(v.RecoverableIn, a.s.self+"/"+chA)
+	})
+	// Clearing archived: removes it from R's remote_recoverable_in.
+	if err := a.s.st.Keep(archivedKey(chA, member), ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.s.own.OnFarRecoverableChanged(context.Background(), sid); err != nil {
+		t.Fatal(err)
+	}
+	waitCond(t, "R clears remote_recoverable_in", func() bool {
+		v, ok := r.s.own.Inspect(sid)
+		return ok && !slices.Contains(v.RecoverableIn, a.s.self+"/"+chA)
+	})
+
+	// /clear sequence (BeginClear -> SetArchived -> Moved -> EndClear) preserves exact home (#3451 item 3).
+	chC1 := makeChannel(t, r, "clear-room-1")
+	chC2 := makeChannel(t, r, "clear-room-2")
+	oldSID := addLocalAgent(t, r, chC1, "Old")
+	r.want(200, "web", "POST", "/v1/internal/channels/"+chC2+"/members", api.NewMember{Session: oldSID}, nil)
+	beforeClear, _ := r.s.own.Inspect(oldSID)
+	if beforeClear.Home != r.s.self+"/"+chC1 {
+		t.Fatalf("expected home=%s/%s, got %+v", r.s.self, chC1, beforeClear)
+	}
+	r.s.st.BeginClear(oldSID)
+	if err := r.s.st.Hide(string(api.AgentClaude), oldSID, 0, 0); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.s.ch.Moved(oldSID, "next-cleared-sid"); err != nil {
+		t.Fatal(err)
+	}
+	r.s.st.EndClear(oldSID)
+	afterClear, ok := r.s.own.Inspect("next-cleared-sid")
+	if !ok || !afterClear.ForChannel || afterClear.Home != beforeClear.Home {
+		t.Fatalf("/clear lost home: got %+v want %s", afterClear, beforeClear.Home)
+	}
+
+	// Atomic JoinWith failure leaves zero session_ownership row.
+	boom := errors.New("boom")
+	_, err := r.s.ch.JoinWith(chR, "ghost-sid", nil, "", false, func(tx *sql.Tx) error {
+		if err := r.s.st.InsertNewOwnershipTx(tx, "ghost-sid", r.s.self+"/"+chR, ""); err != nil {
+			return err
+		}
+		return boom
+	})
+	if !errors.Is(err, boom) {
+		t.Fatalf("expected boom, got %v", err)
+	}
+	if _, ok, _ := r.s.st.GetOwnership("ghost-sid"); ok {
+		t.Fatal("failed JoinWith persisted ownership row")
+	}
+
+	// Channel unmake (ch.Remove) updates ownership.
+	if err := r.s.ch.Remove(chC2); err != nil {
+		t.Fatal(err)
+	}
+	if vGone, ok := r.s.own.Inspect("next-cleared-sid"); !ok || slices.ContainsFunc(vGone.RunsIn, func(s ownership.Seat) bool { return s.Channel == r.s.self+"/"+chC2 }) {
+		t.Fatalf("expected chC2 removed after unmake, got %+v", vGone)
+	}
+
+	// Slow peer does NOT block OnChannelArchived (#3451 item 5) AND concurrent joins
+	// queued while syncing are ALL eventually delivered (#3468 item 1).
+	var slowCalls atomic.Int32
+	firstStarted := make(chan struct{}, 1)
+	slowHost := &slowTestHost{
+		NodeID:    "NODEA",
+		Agents:    []string{"f1", "f2", "f3"},
+		Far:       "NODER",
+		Delay:     1 * time.Second,
+		Calls:     &slowCalls,
+		FirstHit:  firstStarted,
+		Delivered: make(map[string]ownership.SyncSessionReq),
+	}
+	slowSt, err := store.Open(filepath.Join(t.TempDir(), "slow.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer slowSt.Close()
+	slowSvc := ownership.New(ownershipStore{st: slowSt}, slowHost)
+	defer slowSvc.Close()
+	if err := slowSvc.OnPeerConnected(context.Background(), "NODER"); err != nil {
+		t.Fatal(err)
+	}
+	// Trigger f1, wait until first SendSyncSession is in flight, then enqueue f2 and f3.
+	slowHost.setChan("f1", "ch-a")
+	if err := slowSvc.OnJoined(context.Background(), "f1", "ch-a"); err != nil {
+		t.Fatal(err)
+	}
+	<-firstStarted
+	for _, fid := range []string{"f2", "f3"} {
+		slowHost.setChan(fid, "ch-a")
+		if err := slowSvc.OnJoined(context.Background(), fid, "ch-a"); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(150 * time.Millisecond)
+	}
+	waitCond(t, "slow peer receives all 3 agents", func() bool {
+		return slowHost.hasDelivered("f1", "NODEA/ch-a") &&
+			slowHost.hasDelivered("f2", "NODEA/ch-a") &&
+			slowHost.hasDelivered("f3", "NODEA/ch-a")
+	})
+	if dirty, _ := slowSt.FarDirty("NODER"); len(dirty) != 0 {
+		t.Fatalf("expected zero remaining dirty entries for NODER, got %v", dirty)
+	}
+	startAt := time.Now()
+	if err := slowSvc.OnChannelArchived(context.Background(), []string{"slow-ch"}); err != nil {
+		t.Fatal(err)
+	}
+	if elapsed := time.Since(startAt); elapsed > 500*time.Millisecond {
+		t.Fatalf("OnChannelArchived blocked on slow peer for %v", elapsed)
+	}
+
+	// Pre-upgrade archived remote agent with drove: only (no held:) can sync
+	// RecoverableIn into R, while active Channels from that peer are rejected (#3468 item 2).
+	droveSID := addLocalAgent(t, r, chC1, "DroveOnly")
+	if err := r.s.st.Hide(string(api.AgentClaude), droveSID, 0, 0); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.s.st.Keep("drove:"+droveSID+"/"+a.s.self, "1"); err != nil {
+		t.Fatal(err)
+	}
+	droveMember := r.s.self + "/agent:" + droveSID
+	if err := a.s.st.Keep(archivedKey(chA, droveMember), `{"at":1,"nick":"DroveOnly"}`); err != nil {
+		t.Fatal(err)
+	}
+	// Active seat reported by drove:-only peer must be rejected.
+	dHS, _ := json.Marshal(ownership.SyncOwnershipReq{Sessions: nil})
+	dHSRaw, err := rm.SyncOwnership(context.Background(), dHS)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var dHSResp ownership.SyncOwnershipResp
+	_ = json.Unmarshal(dHSRaw, &dHSResp)
+	badActive, _ := json.Marshal(ownership.SyncSessionReq{
+		Epoch:       dHSResp.Epoch,
+		Session:     droveSID,
+		Seq:         1,
+		Channels:    []ownership.Seat{{Channel: a.s.self + "/" + chA}},
+		Recoverable: []string{a.s.self + "/" + chA},
+	})
+	badRaw, _ := rm.SyncSession(context.Background(), badActive)
+	var badResp ownership.SyncSessionResp
+	_ = json.Unmarshal(badRaw, &badResp)
+	if badResp.Rejected == "" {
+		t.Fatalf("expected active channel from drove:-only peer to be rejected, got %+v", badResp)
+	}
+	// Recoverable-only report from drove:-only peer succeeds and leaves runsIn/home untouched.
+	beforeDrove, _ := r.s.own.Inspect(droveSID)
+	okRecov, _ := json.Marshal(ownership.SyncSessionReq{
+		Epoch:       dHSResp.Epoch,
+		Session:     droveSID,
+		Seq:         2,
+		Channels:    []ownership.Seat{},
+		Recoverable: []string{a.s.self + "/" + chA},
+	})
+	okRaw, err := rm.SyncSession(context.Background(), okRecov)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var okResp ownership.SyncSessionResp
+	_ = json.Unmarshal(okRaw, &okResp)
+	if okResp.Rejected != "" {
+		t.Fatalf("expected drove:-only recoverable report accepted, got %+v", okResp)
+	}
+	afterDrove, ok := r.s.own.Inspect(droveSID)
+	if !ok || !slices.Contains(afterDrove.RecoverableIn, a.s.self+"/"+chA) ||
+		len(afterDrove.RunsIn) != len(beforeDrove.RunsIn) || afterDrove.Home != beforeDrove.Home {
+		t.Fatalf("unexpected drove:-only state: before=%+v after=%+v", beforeDrove, afterDrove)
+	}
+
+	// Peer-created agent also seated in a local channel keeps provisional "<A>/*" home
+	// after backfill, settles onto A's CreatedChannel on first reconcile, and does NOT
+	// revert after home transfers to local chR (#3468 item 3).
+	chLocal := makeChannel(t, r, "local-co")
+	peerSID := "peer-created-co-sid"
+	if err := r.s.st.PutChannelMember(store.ChannelMember{Channel: chLocal, Member: r.s.self + "/agent:" + peerSID, Joined: 50}); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.s.st.Keep(heldKey(peerSID, a.s.self), session.HeldPeer); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.s.st.Show(string(api.AgentClaude), peerSID); err != nil {
+		t.Fatal(err)
+	}
+	bfOut, err := r.s.computeOwnershipBackfill()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var bfRec store.OwnershipRecord
+	var foundBF bool
+	for _, rec := range bfOut.Records {
+		if rec.Session == peerSID {
+			bfRec = toStoreRecord(rec)
+			foundBF = true
+		}
+	}
+	if !foundBF || bfRec.Home != a.s.self+"/*" {
+		t.Fatalf("expected provisional home %s/*, found=%v rec=%+v", a.s.self, foundBF, bfRec)
+	}
+	if err := r.s.st.PutOwnership(bfRec); err != nil {
+		t.Fatal(err)
+	}
+	firstSync, _ := json.Marshal(ownership.SyncOwnershipReq{
+		Sessions: []ownership.SyncSessionItem{{
+			Session:        peerSID,
+			Seq:            1,
+			Channels:       []ownership.Seat{{Channel: a.s.self + "/" + chA, Archived: false, JoinedAt: 200}},
+			Recoverable:    []string{},
+			CreatedChannel: a.s.self + "/" + chA,
+		}},
+	})
+	fsRaw, err := rm.SyncOwnership(context.Background(), firstSync)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fsResp ownership.SyncOwnershipResp
+	_ = json.Unmarshal(fsRaw, &fsResp)
+	if vSettled, _ := r.s.own.Inspect(peerSID); vSettled.Home != a.s.self+"/"+chA {
+		t.Fatalf("expected home settled to createdChannel %s/%s, got %+v", a.s.self, chA, vSettled)
+	}
+	// Archiving chA transfers home to local chLocal.
+	archSync, _ := json.Marshal(ownership.SyncSessionReq{
+		Epoch:          fsResp.Epoch,
+		Session:        peerSID,
+		Seq:            2,
+		Channels:       []ownership.Seat{{Channel: a.s.self + "/" + chA, Archived: true, JoinedAt: 200}},
+		Recoverable:    []string{},
+		CreatedChannel: a.s.self + "/" + chA,
+	})
+	if _, err := rm.SyncSession(context.Background(), archSync); err != nil {
+		t.Fatal(err)
+	}
+	if vMoved, _ := r.s.own.Inspect(peerSID); vMoved.Home != r.s.self+"/"+chLocal {
+		t.Fatalf("expected home transferred to %s/%s, got %+v", r.s.self, chLocal, vMoved)
+	}
+	// Reconnecting with unarchived chA and CreatedChannel must NOT revert home from chLocal.
+	reconnSync, _ := json.Marshal(ownership.SyncOwnershipReq{
+		Sessions: []ownership.SyncSessionItem{{
+			Session:        peerSID,
+			Seq:            3,
+			Channels:       []ownership.Seat{{Channel: a.s.self + "/" + chA, Archived: false, JoinedAt: 200}},
+			Recoverable:    []string{},
+			CreatedChannel: a.s.self + "/" + chA,
+		}},
+	})
+	if _, err := rm.SyncOwnership(context.Background(), reconnSync); err != nil {
+		t.Fatal(err)
+	}
+	if vNoRevert, _ := r.s.own.Inspect(peerSID); vNoRevert.Home != r.s.self+"/"+chLocal {
+		t.Fatalf("home reverted to createdChannel after concrete assignment: got %+v", vNoRevert)
+	}
+	_ = sessions.ErrOffline
+}
+
+type slowTestHost struct {
+	NodeID    string
+	Agents    []string
+	Far       string
+	Delay     time.Duration
+	Calls     *atomic.Int32
+	FirstHit  chan struct{}
+	mu        sync.Mutex
+	Seats     map[string][]ownership.Seat
+	Delivered map[string]ownership.SyncSessionReq
+}
+
+func (h *slowTestHost) setChan(sid, ch string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.Seats == nil {
+		h.Seats = make(map[string][]ownership.Seat)
+	}
+	h.Seats[sid] = []ownership.Seat{{Channel: h.NodeID + "/" + ch, JoinedAt: time.Now().UnixMilli()}}
+}
+
+func (h *slowTestHost) hasDelivered(sid, ch string) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	req, ok := h.Delivered[sid]
+	if !ok {
+		return false
+	}
+	return slices.ContainsFunc(req.Channels, func(s ownership.Seat) bool { return s.Channel == ch })
+}
+
+func (h *slowTestHost) Node() string { return h.NodeID }
+func (h *slowTestHost) Now() int64   { return time.Now().UnixMilli() }
+func (h *slowTestHost) LocalChannels(sid string) ([]ownership.Seat, error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return slices.Clone(h.Seats[sid]), nil
+}
+func (h *slowTestHost) LocalArchivedChannels(string) ([]string, error)       { return nil, nil }
+func (h *slowTestHost) AllLocalSeatedAgents() ([]string, error)              { return h.Agents, nil }
+func (h *slowTestHost) LocalSessions() ([]ownership.LocalSessionInfo, error) { return nil, nil }
+func (h *slowTestHost) ChannelAgents(string) []string                        { return h.Agents }
+func (h *slowTestHost) FarApp(string) string                                 { return h.Far }
+func (h *slowTestHost) FarSessionsOf(string) ([]string, error)               { return h.Agents, nil }
+func (h *slowTestHost) SessionExists(string) (bool, bool, error)             { return false, false, nil }
+func (h *slowTestHost) PeerOnline(string) bool                               { return true }
+func (h *slowTestHost) PeerSupportsOwnership(string) bool                    { return true }
+func (h *slowTestHost) PeerHolds(string, string) (bool, bool)                { return true, true }
+func (h *slowTestHost) PeersHolding(string) ([]string, error)                { return nil, nil }
+func (h *slowTestHost) ChannelSharedWithPeer(string, string) bool            { return false }
+func (h *slowTestHost) SendSyncOwnership(ctx context.Context, _ string, _ []byte) ([]byte, error) {
+	h.Calls.Add(1)
+	return json.Marshal(ownership.SyncOwnershipResp{Epoch: 1})
+}
+func (h *slowTestHost) SendSyncSession(ctx context.Context, _ string, raw []byte) ([]byte, error) {
+	h.Calls.Add(1)
+	var req ownership.SyncSessionReq
+	_ = json.Unmarshal(raw, &req)
+	select {
+	case h.FirstHit <- struct{}{}:
+	default:
+	}
+	select {
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	case <-time.After(h.Delay):
+	}
+	h.mu.Lock()
+	h.Delivered[req.Session] = req
+	h.mu.Unlock()
+	return json.Marshal(ownership.SyncSessionResp{Session: req.Session, AckSeq: req.Seq, Rev: 1})
+}
+func (h *slowTestHost) PushOwnership(context.Context, string, []byte) error { return nil }
+func (h *slowTestHost) LegacyFacts(string) (ownership.LegacyFacts, error) {
+	return ownership.LegacyFacts{}, nil
+}
+func (h *slowTestHost) Logf(string, ...any) {}

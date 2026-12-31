@@ -39,6 +39,7 @@ import (
 	"github.com/kumoSleeping/iridium/internal/laps"
 	serverlink "github.com/kumoSleeping/iridium/internal/link"
 	"github.com/kumoSleeping/iridium/internal/namepool"
+	"github.com/kumoSleeping/iridium/internal/ownership"
 	"github.com/kumoSleeping/iridium/internal/packs"
 	"github.com/kumoSleeping/iridium/internal/place"
 	"github.com/kumoSleeping/iridium/internal/pricing"
@@ -97,6 +98,8 @@ type Server struct {
 	far             *sessions.Router
 	feed            *sessions.Feed
 	farSaved        farSaved
+	own             *ownership.Service
+	ownConns        sync.Map   // peer app -> active sessions.Conn for ownership pushes
 	farPage         sync.Mutex // what the pages are told of a far session, with whether its work goes on as it is then (sayFar)
 	toldAway        sync.Map   // a session's id → the turn ranAway last told it in (profile.go)
 	farListed       sync.Map   // a far session's id → what the list showed of it last (linksessions.go)
@@ -391,6 +394,7 @@ func NewAfter(cfg config.Config, m *session.Manager, h *hub.Hub, logf func(strin
 	parts.End("far")
 	s.upgrade(upgrades) // upgrade.go
 	parts.End("upgrades")
+	s.initOwnership()
 	// Known to have a message taken back before it is written: an agent given something between
 	// the two was told of none, then never (recalledFor; TestReactionsAndRecall, one run in twenty).
 	s.ch.OnRecall = s.recalls.add
@@ -610,6 +614,9 @@ func (s *Server) Close() {
 	s.termMu.Unlock()
 	s.remotes.close()
 	s.links.Close()
+	if s.own != nil {
+		s.own.Close()
+	}
 	s.relay.Close()
 	s.sat.Close()
 	if s.Procs != nil {

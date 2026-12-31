@@ -1,6 +1,7 @@
 package channel
 
 import (
+	"database/sql"
 	"fmt"
 	"slices"
 	"strings"
@@ -119,34 +120,48 @@ func (s *Service) SetNick(channel, session, nick string) error {
 // otherwise the agent uses its own name.
 // A returning member keeps a free nickname or gets an unambiguous fallback.
 func (s *Service) Join(channel, session string, on []api.Trigger, nick string, fromArchive bool) (Member, error) {
+	return s.JoinWith(channel, session, on, nick, fromArchive, nil)
+}
+
+// JoinWith adds session to channel and runs inTx inside the same SQLite transaction.
+func (s *Service) JoinWith(channel, session string, on []api.Trigger, nick string, fromArchive bool, inTx func(*sql.Tx) error) (Member, error) {
 	s.jmu.Lock()
-	defer s.jmu.Unlock()
 	if s.In(channel, session) {
+		s.jmu.Unlock()
 		return Member{}, ErrMember
 	}
 	on, err := s.CleanOn(on, s.agentID(session))
 	if err != nil {
+		s.jmu.Unlock()
 		return Member{}, err
 	}
 	if err := namepool.Validate(nick); err != nil {
+		s.jmu.Unlock()
 		return Member{}, err
 	}
 	if err := s.written(channel); err != nil {
+		s.jmu.Unlock()
 		return Member{}, err
 	}
 	if err := s.given(channel, session); err != nil {
+		s.jmu.Unlock()
 		return Member{}, err
 	}
 	scope, err := s.nickScope(channel, session, nick, fromArchive)
 	if err != nil {
+		s.jmu.Unlock()
 		return Member{}, err
 	}
 	nick = namepool.ChannelNick(scope.Own, nick)
 	row := store.ChannelMember{Channel: channel, Member: s.agentID(session), Triggers: EncodeTriggers(on), Nick: nick}
-	err = s.st.JoinChannelMember(&row, fromArchive, scope)
+	err = s.st.JoinChannelMemberWith(&row, fromArchive, scope, inTx)
 	s.changed()
+	s.jmu.Unlock()
 	if err != nil {
 		return Member{}, err
+	}
+	if inTx == nil && s.OnAgentJoined != nil {
+		s.OnAgentJoined(channel, session)
 	}
 	return Member{ChannelMember: row, Session: session, Name: s.Name(session)}, nil
 }
@@ -155,9 +170,13 @@ func (s *Service) Join(channel, session string, on []api.Trigger, nick string, f
 // a member of (its name in each), its name and its face are next's.
 func (s *Service) Moved(old, next string) error {
 	s.jmu.Lock()
-	defer s.jmu.Unlock()
-	defer s.changed()
-	return s.st.MoveAgent(old, next)
+	err := s.st.MoveAgent(old, next)
+	s.changed()
+	s.jmu.Unlock()
+	if err == nil && s.OnAgentMoved != nil {
+		s.OnAgentMoved(old, next)
+	}
+	return err
 }
 
 // ReID: session old is next, the same session by another ID (store.RenameSession): every row
@@ -173,7 +192,8 @@ func (s *Service) ReID(old, next string) (map[string]int64, error) {
 // Leave takes member out of channel.
 func (s *Service) Leave(channel, member string) error {
 	var before []string
-	if _, agent := s.sessionOf(member); !agent && !ident.IsAgent(member) && s.OnPeople != nil {
+	sid, agent := s.sessionOf(member)
+	if !agent && !ident.IsAgent(member) && s.OnPeople != nil {
 		before = s.People(channel)
 	}
 	ok, err := s.st.RemoveChannelMember(channel, member)
@@ -189,6 +209,9 @@ func (s *Service) Leave(channel, member string) error {
 	}
 	if err == nil && before != nil {
 		s.OnPeople(channel, before, s.People(channel))
+	}
+	if err == nil && agent && s.OnAgentLeft != nil {
+		s.OnAgentLeft(channel, sid)
 	}
 	return err
 }
@@ -588,8 +611,15 @@ func (s *Service) Remove(id string) error {
 	if _, ok := s.Channel(id); !ok {
 		return ErrChannel
 	}
-	defer s.changed()
-	return s.st.DeleteChannel(id)
+	agents := s.Agents(id)
+	err := s.st.DeleteChannel(id)
+	s.changed()
+	if err == nil && s.OnAgentLeft != nil {
+		for _, sid := range agents {
+			s.OnAgentLeft(id, sid)
+		}
+	}
+	return err
 }
 
 // Seen moves session's read position in its channel up to seq.

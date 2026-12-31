@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"cmp"
 	"context"
+	"database/sql"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -799,7 +800,18 @@ func (s *Server) addPreparedAgent(ctx context.Context, c caller, ch string, st *
 		req.On = s.makerOn(c, id)
 	}
 	s.ownCron(c, req.On, nil)
-	m, err := s.ch.Join(ch, id, req.On, nick, req.FromArchive)
+	var inTx func(*sql.Tx) error
+	if started && !far {
+		createdBy := ""
+		if c.session != "" {
+			createdBy = s.agentID(c.session)
+		}
+		home := s.ownFullChannel(ch)
+		inTx = func(tx *sql.Tx) error {
+			return s.st.InsertNewOwnershipTx(tx, id, home, createdBy)
+		}
+	}
+	m, err := s.ch.JoinWith(ch, id, req.On, nick, req.FromArchive, inTx)
 	if err != nil {
 		if started {
 			// Not in the channel after all: not started for it either.
@@ -3099,6 +3111,10 @@ func (s *Server) memberRestore(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := s.st.Keep(archivedKey(ch, member), ""); err != nil {
 		s.logf("server: channel %s: forgetting %s as archived: %v", ch, member, err)
+	} else if s.far.Far(id) != "" && s.own != nil {
+		if err := s.own.OnFarRecoverableChanged(ctx, id); err != nil {
+			s.logf("ownership: recoverable cleared %s in %s: %v", id, ch, err)
+		}
 	}
 	if m, ok := s.memberRow(ch, member); ok {
 		s.tellMembers(c, ch, fmt.Sprintf("@%s 加入了频道", m.Shown()), channel.Event{Type: "join", Member: m.Member, Nick: m.Shown(), Name: s.agentName(id)})

@@ -97,6 +97,11 @@ func (s *Server) reviveDrive(app, id string, o serverlink.Offer, resume string) 
 	if err := s.st.Keep(heldKey(here, app), session.HeldPeer); err != nil {
 		return "", false
 	}
+	if s.own != nil {
+		if err := s.own.RecordPeerHold(here, app, true); err != nil {
+			s.logf("ownership: record peer hold %s for %s: %v", here, app, err)
+		}
+	}
 	s.m.Refresh([]string{here})
 	s.logf("server: revive: session %s here carried on for %s of app %s", here, id, app)
 	return here, true
