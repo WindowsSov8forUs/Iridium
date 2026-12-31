@@ -12,7 +12,6 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, use
 import type { Block, NodeRows, SessionState } from "../api/types.gen";
 import { useApps, useHostAccess } from "../data";
 import { farNode, nodeIn } from "../node";
-import { motion, reduced } from "../motion";
 import { ahead, useAhead } from "../prefetch";
 import { faultOf } from "../faults";
 import { toast } from "../toast";
@@ -433,7 +432,7 @@ export function WorkLine({ channel, n, part, session, work, did, span, may, esc,
   // switching from "思考中" to the first line of streamed text causes zero downward sink (#107).
   const idle = !!work && running && !steps;
   return (
-    <div ref={setRoot} className="min-w-0" onClickCapture={reverse}>
+    <div ref={setRoot} data-parts="" className="min-w-0" onClickCapture={reverse}>
       {/* The room right of its keys opens all of it too (kumo, 2026-11-25); each key keeps its own. */}
       {/* data-copy: its words copied with a selection across it (copytext.ts), chosen or not. */}
       <div data-copy onClick={(e) => opens && !one && !(e.target as Element).closest("button") && toggle()} className={cn("flex min-w-0 items-center gap-1.5 text-sm text-ink-3 select-none", idle ? "h-(--body-line)" : "h-7 pointer-coarse:h-9", opens && !one && "cursor-pointer")}>
@@ -724,46 +723,25 @@ function useStepWindow(reveal: RefObject<HTMLDivElement | null>, count: number, 
   return { list, first: Math.min(count, range.first), end: Math.min(count, range.end) };
 }
 
-/** Commit the full extent at rest. While opening or closing, only the
- *  visible travel matters. The far end can change outside the viewport. */
+/** Commit the full extent at once and animate via compositor Slide + clip-path. */
 function useStepReveal(ref: RefObject<HTMLDivElement | null>, open: boolean) {
   const [retained, retain] = useState(open);
   const previous = useRef(open);
-  const frame = useRef(0);
   useLayoutEffect(() => {
     const el = ref.current;
     if (!el || previous.current === open) return;
     previous.current = open;
-    const pane = el.closest<HTMLElement>('[role="log"]');
-    const extent = pane?.clientHeight || window.innerHeight;
-    const content = el.firstElementChild;
-    const height = Math.min(extent, content?.getBoundingClientRect().height ?? 0);
-    const start = frame.current ? el.getBoundingClientRect().height : open ? 0 : height;
-    cancelAnimationFrame(frame.current);
-    const finish = () => {
-      frame.current = 0;
-      el.removeAttribute("data-folding");
-      el.style.removeProperty("height");
-      engineOf(el)?.endFold(el);
-      retain(open);
-    };
-    const duration = motion.fold(open);
-    if (!height || reduced() || !duration || start === (open ? height : 0)) return finish();
-    if (open) retain(true);
-    el.setAttribute("data-folding", "");
-    const began = performance.now();
-    const step = (now: number) => {
-      const t = Math.max(0, (now - began) / duration);
-      if (t >= 1) return finish();
-      // A summary can arrive while opening. Keep the edge under the
-      // pointer even when the final list is taller than the pane.
-      const end = open ? Math.min(extent, content!.getBoundingClientRect().height) : 0;
-      el.style.height = Math.round(end + (start - end) * (1 - t) ** 3) + "px";
-      frame.current = requestAnimationFrame(step);
-    };
-    step(began);
+    if (open) {
+      retain(true);
+      engineOf(el)?.commitFold(el, true, () => {});
+      return;
+    }
+    const keeping = engineOf(el)?.commitFold(el, false, () => retain(false));
+    if (!keeping) retain(false);
   }, [ref, open]);
-  useLayoutEffect(() => () => cancelAnimationFrame(frame.current), []);
+  useLayoutEffect(() => () => {
+    if (ref.current) engineOf(ref.current)?.cancelFold(ref.current);
+  }, [ref]);
   return open || retained;
 }
 
@@ -846,7 +824,7 @@ function StepList({ reveal, session, cwd, steps, live, held, only, open, reserve
       spacer();
       rows.push(step
         ? <WorkStep key={step.at} session={session} cwd={cwd} step={step} button={stepKey(step)} show={pictures.has(step.at)} toggle={() => togglePictures(step.at)} />
-        : <div key={"missing-" + i} data-step-placeholder="" aria-hidden="true" className="flex h-7 shrink-0 items-center pointer-coarse:h-9"><span className="h-2 w-1/3 rounded-sm bg-fill" /></div>);
+        : <div key={"missing-" + i} data-step-placeholder="" aria-hidden="true" className="flex shrink-0 items-center"><span className="h-2 w-1/3 rounded-sm bg-fill" /></div>);
     }
     gap += total - limit;
     spacer();
@@ -869,13 +847,13 @@ function StepList({ reveal, session, cwd, steps, live, held, only, open, reserve
       <div ref={reveal} onClickCapture={onRevealClick} inert={!open || undefined} aria-hidden={!open || undefined} className="step-reveal" data-open={open ? "" : undefined}>
         <div className="min-w-0 shrink-0">
           {mounted && (
-            <div ref={body} className="ml-0.75 flex min-w-0 flex-col overflow-hidden pl-3 shadow-[inset_1px_0_0_var(--edge)]">
+            <div ref={body} className="ml-0.75 flex min-w-0 shrink-0 flex-col overflow-hidden pl-3 shadow-[inset_1px_0_0_var(--edge)]">
               {rows}
               {/* What it thinks now, after its steps: the last of it, whole, as it goes. */}
               {/* Its thinking now, or just done and not yet in the record (held): its last words. */}
               {(live ?? held) !== undefined && (!only || only.name === "") && (
                 // As a thinking step done is (otae-c #1075).
-                <div className={cn(ROW, "hover:text-ink-3")}>
+                <div data-step-think="" className={cn(ROW, "hover:text-ink-3")}>
                   <ThinkingLine text={live ?? held} now={live !== undefined} />
                 </div>
               )}

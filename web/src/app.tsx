@@ -62,7 +62,7 @@ import { onChunkLoadFailure, shouldHoldChunkReload, useUpgrading } from "./upgra
 import { useOffer, useOffered } from "./menukey";
 import { centred } from "../../internal/webapp/web/planet.js";
 import { PlanetDots, PlanetWait, usePlanet } from "./planet";
-import { cn, IrMark, kept, keep, params, PHONE, Tip, useEver, useMedia, useMinute, usePresence, DialogPortal, MenuPortal } from "./ui";
+import { cn, IrMark, kept, keep, params, PHONE, Tip, useEver, useMedia, useMinute, DialogPortal, MenuPortal } from "./ui";
 import TermWindow from "./tty/frame";
 import { loadTermWindow, termsQ, useTermOpen } from "./tty/open";
 import { loadProcsWindow, procsAhead, registerProcsLoader, useProcsOpen } from "./procsopen";
@@ -978,9 +978,7 @@ function SettingsSurface({
   setTheme: (v: ThemePref) => void;
   onClose: () => void;
 }) {
-  const presence = usePresence(open);
   const folded = settingsFold.use();
-  useEffect(() => () => settingsFold.set(false), [open]);
   const closeRef = useRef(onClose);
   closeRef.current = onClose;
   const [round, setRound] = useState(0);
@@ -990,11 +988,16 @@ function SettingsSurface({
     if (open) setRound((n) => n + 1);
   }
 
-  const wasShown = useRef(presence.shown);
   useEffect(() => {
-    if (wasShown.current && !presence.shown && !open) showRole("");
-    wasShown.current = presence.shown;
-  }, [presence.shown, open]);
+    if (open) {
+      return () => {
+        settingsFold.set(false);
+        showRole("");
+      };
+    }
+    settingsFold.set(false);
+    showRole("");
+  }, [open]);
 
   useEffect(() => {
     if (!open) return;
@@ -1009,14 +1012,11 @@ function SettingsSurface({
     return () => removeEventListener("keydown", onKey);
   }, [open]);
 
-  if (!presence.shown) return null;
+  if (!open) return null;
 
   return (
     <div
-      ref={presence.ref}
-      {...presence.attrs}
       data-settings-surface=""
-      inert={!open || undefined}
       className="settings-backdrop absolute inset-0 z-46 flex bg-paper text-ink outline-none"
     >
       <Suspense fallback={<Waiting />}>

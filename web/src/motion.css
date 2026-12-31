@@ -263,16 +263,19 @@
   margin-bottom: calc(-5 * var(--spacing));
 }
 .step-reveal {
-  --step-height: calc(7 * var(--spacing));
+  --step-height: round(calc(7 * var(--spacing)), 1px);
   display: flex;
   flex-direction: column;
   overflow: clip;
   min-height: 0;
 }
+.step-reveal :is([data-step-row], [data-step-placeholder], [data-collapse], [data-step-think]) {
+  height: var(--step-height);
+}
 .step-reveal:not([data-open]) { height: 0; }
 .step-reveal[data-up] { justify-content: flex-end; }
 @media (pointer: coarse) {
-  .step-reveal { --step-height: calc(9 * var(--spacing)); }
+  .step-reveal { --step-height: round(calc(9 * var(--spacing)), 1px); }
 }
 .g-reveal.g-snap,
 .g-reveal.g-snap > * {

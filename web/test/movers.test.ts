@@ -23,7 +23,6 @@ const using = (re: RegExp) =>
 test("an animation made by script only where it is listed", () => {
   expect(using(/\.animate\(/)).toEqual([
     "chat/channel/jump.ts", // the message a quote went to, lit for a moment (colour only)
-    "chat/longwords.tsx", // long words opened or folded: their own height
     "chat/scroll/send.ts", // a message sent: its words, its pictures, on their way over the page
     "chat/scroll/slide.ts", // the conversation meanwhile: what is seen of it, to where it already is
     "lamp.ts", // a lamp breathing in place (its opacity, its halo's size)

@@ -902,7 +902,7 @@ function FarSettings(props: Parameters<typeof SettingsView>[0]) {
     return (
       <div className="settings-scope relative flex min-w-0 flex-1 bg-paper">
         <InSide>
-          <div data-settings-list="" className="absolute inset-0 z-10 bg-rail px-2 pt-1.5"><ServerPick {...(props.onServer ? { onServer: props.onServer } : {})} /></div>
+          <div data-settings-list="" className="settings-backdrop absolute inset-0 z-10 bg-rail px-2 pt-1.5"><ServerPick {...(props.onServer ? { onServer: props.onServer } : {})} /></div>
         </InSide>
         <header data-app-drag className="absolute inset-x-0 top-0 z-20 flex h-12 items-center gap-1 pr-2 pl-4 shadow-[0_0.5px_0_var(--edge)] pointer-coarse:h-13">
           {props.lead}

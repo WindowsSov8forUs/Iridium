@@ -25,7 +25,7 @@ import { motion, reduced } from "../../motion";
 import { moveLog } from "../../motionlog";
 import { fingersLeft, fingersUp, WHEEL_PAUSE } from "../../wheelway";
 import { onlyABox } from "../../seen";
-import { rising, sending, Slide, type Move, type Spot } from "./slide";
+import { folding, rising, sending, Slide, type Move, type Skip, type Spot, type Way } from "./slide";
 
 /** More than the pane's own height left to the end is not a line written: a page come at once (a
  *  tab back in front with all that was said while it was behind, a first screen filled late, a
@@ -114,6 +114,8 @@ export class Engine {
   sent: Flight | null = null;
   /** What is seen on its way to where it is (slide.ts). */
   private slide: Slide | null = null;
+  /** One-shot fold curve and mask skip for the next settle("fold"). */
+  private foldStep: { way: Way; skip?: Skip } | null = null;
   /** The pieces seen or nearly, each where it was in the page when last looked at; the scroll then. */
   private was = new Map<HTMLElement, { y: number; of: Element | null }>();
   /** The boxes whose parts were among them. */
@@ -302,6 +304,8 @@ export class Engine {
    *  of what is seen is drawn where it was, and goes to its place. how: at its place now (once), or by
    *  a fold's own frames (own), what was on its way going on. */
   private ease(from: number, how: How, why = "") {
+    const step = this.foldStep;
+    this.foldStep = null;
     if (how === "once") this.now();
     const once = this.fresh || document.hidden || reduced();
     if (once) this.land();
@@ -317,10 +321,10 @@ export class Engine {
     if (spots.some((s, i) => tooFar(s, px[i]!))) return (this.now(), this.land());
     if (!this.slide && Math.abs(most) < PX) return;
     if (Math.abs(most) >= PX) moveLog("scroll.slide", why, { dy: -Math.round(most) });
-    (this.slide ??= new Slide(this.column as HTMLElement, () => (this.slide = null))).step(spots, px, rising(motion.move()), (s, px) => {
+    (this.slide ??= new Slide(this.column as HTMLElement, () => (this.slide = null))).step(spots, px, step?.way ?? rising(motion.move()), (s, px) => {
       const y = s.y - el.scrollTop;
       return Math.max(y, y + px) + s.h > 0 && Math.min(y, y + px) < this.tall;
-    });
+    }, step?.skip);
     this.slide?.aim();
     if (this.slide?.empty) this.land();
   }
@@ -407,14 +411,14 @@ export class Engine {
     // Put at the end at once: opened, back in front. What changed unseen leaves no room.
     const at = why === "open" || why === "shown" ? why : "";
     const over = at ? 0 : this.moved();
+    // A height that draws its own change (g-reveal): the end stays where it is each frame, so what is
+    // under the change does not move and what is over it does, both ways alike (kumo, 2026-11-24).
+    // While a message is on its way it is eased with it instead.
+    const hands = this.hands(), sent = !hands && !!this.slide?.sending, own = this.running.size > 0 && !sent, giving = this.giving && !hands && !own;
     // Shorter over the last words: the scroll stays, what is under the change goes up and leaves its
     // room at the end.
-    const up = over > PX ? over : 0;
-    if (up) moveLog("scroll.under", "over the last words", { dy: -Math.round(up) });
-    // A height that draws its own change (words folding, a list opening): the end stays where it is
-    // each frame, so what is under the change does not move and what is over it does, both ways
-    // alike (kumo, 2026-11-24). While a message is on its way it is eased with it instead.
-    const hands = this.hands(), sent = !hands && !!this.slide?.sending, own = this.running.size > 0 && !sent, giving = this.giving && !hands && !own;
+    const up = over > (own ? 0.01 : PX) ? over : 0;
+    if (up > PX) moveLog("scroll.under", "over the last words", { dy: -Math.round(up) });
     const was = this.goal + up;
     let top = this.at() + up;
     if (resized) this.setRoom(0);
@@ -430,7 +434,7 @@ export class Engine {
       top = this.goal;
     } else if (down > 0 || (!hands && -down > PX)) top = this.goal;
     // Written only when it is not there: a reader's own glide goes on.
-    if (Math.abs(this.pane.scrollTop - top) > PX) this.put(top);
+    if (Math.abs(this.pane.scrollTop - top) > (own ? 0.05 : PX)) this.put(top);
     else this.pos = top;
     this.keep();
     return pin === "own" ? "own" : pin ? "once" : "on";
@@ -442,7 +446,7 @@ export class Engine {
     const top = this.pane.scrollTop + d;
     const most = Math.max(this.room, this.spare?.px ?? 0);
     if (most) this.setRoom(Math.min(most, Math.max(0, top - this.end(top))));
-    if (Math.abs(d) >= PX) this.put(top);
+    if (Math.abs(d) >= 0.05) this.put(top);
     this.pos = this.pane.scrollTop;
   }
 
@@ -532,19 +536,70 @@ export class Engine {
 
   // ---- folds
 
+  /** Snapshot visible pieces right before a synchronous fold layout mutation. */
+  beforeFold() {
+    if (!this.pane) return;
+    this.measure();
+    this.keep();
+    if (!this.slide) this.look();
+  }
+  /** Commit a LongWords fold in one layout pass and animate on the compositor via Slide. */
+  foldWords(box: HTMLElement, inner: HTMLElement, from: number) {
+    const prevCut = this.slide?.cancelFold(box);
+    const fullH = Math.max(inner.offsetHeight, from);
+    const effFrom = prevCut !== undefined ? Math.max(0, fullH - prevCut) : from;
+    const to = box.offsetHeight;
+    if (Math.abs(to - effFrom) < PX) return;
+    const opening = to > effFrom;
+    const duration = motion.fold(opening);
+    moveLog("longwords", "fold", { dy: Math.round(to - effFrom) });
+    if (!duration || reduced() || document.hidden) return this.settle("fold");
+    const way = folding(duration);
+    this.foldStep = { way, skip: { customMask: inner } };
+    this.settle("fold");
+    this.foldStep = null;
+    if (this.fresh) return;
+    const slide = (this.slide ??= new Slide(this.column as HTMLElement, () => (this.slide = null)));
+    if (opening) {
+      slide.foldClip(box, inner, Math.max(0, to - effFrom), 0, way, (px) => `inset(0px 0px ${Math.max(0, px)}px 0px)`, () => {});
+      return;
+    }
+    const innerH = Math.max(inner.offsetHeight, effFrom);
+    const paneRect = this.pane.getBoundingClientRect(), boxRect = box.getBoundingClientRect();
+    const upRoom = Math.max(0, innerH - to);
+    const downRoom = Math.max(0, Math.min(innerH - to, paneRect.bottom - boxRect.bottom));
+    box.style.maxHeight = `${to + upRoom + downRoom}px`;
+    box.style.marginTop = `${-upRoom}px`;
+    box.style.paddingTop = `${upRoom}px`;
+    if (downRoom > 0) {
+      box.style.paddingBottom = `${downRoom}px`;
+      box.style.marginBottom = `${-downRoom}px`;
+      box.style.maskImage = `linear-gradient(to bottom, black calc(100% - ${downRoom + 35}px), transparent calc(100% - ${downRoom}px))`;
+    }
+    const clean = () => {
+      const max = box.getAttribute("data-fold-max");
+      box.style.maxHeight = box.hasAttribute("data-open") || !max ? "" : `${max}px`;
+      for (const k of ["margin-top", "padding-top", "padding-bottom", "margin-bottom", "mask-image"]) box.style.removeProperty(k);
+    };
+    slide.foldClip(box, inner, Math.max(0, innerH - effFrom), Math.max(0, innerH - to), way, (px) => `inset(0px 0px ${Math.max(0, px)}px 0px)`, clean);
+  }
   /** Before a fold changes: which edge of the pressed line stays, by the room there is above the
    *  composer (up with the keyboard too), and the same one when it turns back midway. */
   startFold(row: HTMLElement, opening: boolean) {
-    // On its way: held where it is drawn.
-    const off = this.slide?.off(row);
-    this.land();
-    if (off) this.put(this.pos - off);
+    const reversing = this.fold?.row === row && row.hasAttribute("data-folding");
+    if (!reversing) {
+      // On its way: held where it is drawn.
+      const off = this.slide?.off(row);
+      this.land();
+      if (off) this.put(this.pos - off);
+      this.beforeFold();
+    }
     const el = this.pane, pane = el.getBoundingClientRect(), box = row.getBoundingClientRect(), pad = getComputedStyle(el);
     const above = box.top - pane.top - parseFloat(pad.paddingTop || "0");
     const end = pane.bottom - parseFloat(pad.paddingBottom || "0");
     const below = end - box.bottom;
     let free = 0;
-    if (!row.hasAttribute("data-folding")) {
+    if (!reversing) {
       if (opening) {
         // Later messages can move down too. Leave room for the smallest
         // multi-step list (two steps and the collapse button) above the composer.
@@ -556,17 +611,135 @@ export class Engine {
       } else if (below < -1 && above >= -1) row.removeAttribute("data-up");
     }
     const up = row.hasAttribute("data-up");
-    if (!up && opening) this.leave(true);
+    if (!up && opening && !reversing) this.leave(true);
     if (up && free > PX && !this.spare) this.spare = { row, px: free };
     const edge = up ? "bottom" : "top";
-    if (this.fold?.row !== row || this.fold.edge !== edge) this.fold = { row, edge, at: row.getBoundingClientRect()[edge] };
+    if (!reversing || this.fold?.row !== row || this.fold.edge !== edge) this.fold = { row, edge, at: row.getBoundingClientRect()[edge] };
   }
-  /** The last frame of a fold: its edge placed, the place kept after it. */
-  endFold(row: HTMLElement) {
-    if (this.fold?.row !== row) return;
-    const shut = !row.hasAttribute("data-open");
+  /** Commit a StepList fold in one layout pass and animate via compositor Slide + clip-path.
+   *  Returns true while a closing fold keeps its departing DOM retained until the clip ends. */
+  commitFold(row: HTMLElement, opening: boolean, onShut: () => void): boolean {
+    const f = this.fold;
+    const wasShown = this.slide?.cancelFold(row);
+    const content = row.firstElementChild as HTMLElement | null;
+    if (!f || f.row !== row || !content) {
+      row.removeAttribute("data-folding");
+      return false;
+    }
+    if (!opening && this.spare?.row === row) this.spare = null;
+    const contentH = content.getBoundingClientRect().height;
+    const fromScroll = this.pane.scrollTop;
     this.measure();
-    this.toEdge(this.fold);
+    this.toEdge(f);
+    this.goal = this.pos;
+    this.keep();
+    const paneRect = this.pane.getBoundingClientRect();
+    const up = f.edge === "bottom";
+    const edgeY = row.getBoundingClientRect()[f.edge];
+    const room = up ? Math.max(0, edgeY - paneRect.top) : Math.max(0, paneRect.bottom - edgeY);
+    const maxTravel = Math.min(contentH, room);
+    const startShown = wasShown !== undefined ? Math.min(wasShown, maxTravel) : opening ? 0 : maxTravel;
+    const endShown = opening ? maxTravel : 0;
+    const deltaShown = endShown - startShown;
+    const duration = motion.fold(opening);
+    if (!contentH || !duration || reduced() || document.hidden || Math.abs(deltaShown) < PX) {
+      row.removeAttribute("data-folding");
+      this.finishFoldState(row, !opening);
+      return false;
+    }
+    row.setAttribute("data-folding", "");
+    const way = folding(duration);
+    const slide = (this.slide ??= new Slide(this.column as HTMLElement, () => (this.slide = null)));
+    const prevWas = new Map(this.was);
+    const by: number[] = [], spots = this.look(by), gone = this.pane.scrollTop - fromScroll;
+    const moveBit = up ? Node.DOCUMENT_POSITION_PRECEDING : Node.DOCUMENT_POSITION_FOLLOWING;
+    const movePx = up ? deltaShown : -deltaShown;
+    const px = spots.map((s, i) => {
+      if (s.el === row || row.contains(s.el) || !(row.compareDocumentPosition(s.el) & moveBit)) return 0;
+      const d = by[i]! + gone;
+      if (Number.isNaN(d)) return !opening ? movePx : 0;
+      if (opening && Math.abs(d) > maxTravel + 1) {
+        const at = s.y - this.pane.scrollTop + d;
+        if (at < this.tall && at + s.h > 0) slide.fly(s.el, d, d - movePx, way);
+        return 0;
+      }
+      if (!opening && Math.abs(d) > maxTravel + 1) return movePx - slide.left(s.el);
+      return d;
+    });
+    if (opening && contentH > maxTravel + 1) {
+      const shift = up ? contentH : -contentH;
+      for (const [el] of prevWas) {
+        if (!el.isConnected || this.was.has(el) || el === row || row.contains(el) || !(row.compareDocumentPosition(el) & moveBit)) continue;
+        const r = el.getBoundingClientRect();
+        if (r.bottom + shift > paneRect.top && r.top + shift < paneRect.bottom) slide.fly(el, shift, shift - movePx, way);
+      }
+    }
+    slide.step(spots, px, way, (s, p) => {
+      const y = s.y - this.pane.scrollTop;
+      return Math.max(y, y + p) + s.h > 0 && Math.min(y, y + p) < this.tall;
+    }, { foldRow: row });
+    if (opening) {
+      slide.foldClip(
+        row,
+        row,
+        startShown,
+        endShown,
+        way,
+        (shown) => {
+          const cut = Math.max(0, contentH - shown);
+          return up ? `inset(${cut}px 0px 0px 0px)` : `inset(0px 0px ${cut}px 0px)`;
+        },
+        () => row.removeAttribute("data-folding"),
+        () => this.finishFoldState(row, false),
+      );
+      if (slide.empty) this.land();
+      return false;
+    }
+    row.style.overflow = "visible";
+    row.style.position = "relative";
+    row.style.pointerEvents = "none";
+    content.style.position = "absolute";
+    content.style.left = "0";
+    content.style.right = "0";
+    content.style.maxHeight = `${startShown}px`;
+    content.style.overflow = "clip";
+    if (up) {
+      content.style.bottom = "0";
+      content.style.display = "flex";
+      content.style.flexDirection = "column";
+      content.style.justifyContent = "flex-end";
+    } else {
+      content.style.top = "0";
+    }
+    const clean = () => {
+      row.removeAttribute("data-folding");
+      for (const k of ["overflow", "position", "pointer-events"]) row.style.removeProperty(k);
+      for (const k of ["position", "left", "right", "top", "bottom", "max-height", "overflow", "display", "flex-direction", "justify-content"]) content.style.removeProperty(k);
+    };
+    slide.foldClip(
+      row,
+      content,
+      startShown,
+      0,
+      way,
+      (shown) => {
+        const cut = Math.max(0, startShown - shown);
+        return up ? `inset(${cut}px 0px 0px 0px)` : `inset(0px 0px ${cut}px 0px)`;
+      },
+      clean,
+      () => {
+        this.finishFoldState(row, true);
+        onShut();
+      },
+    );
+    return true;
+  }
+  cancelFold(row: HTMLElement) {
+    this.slide?.cancelFold(row);
+    if (this.fold?.row === row) this.fold = null;
+  }
+  private finishFoldState(row: HTMLElement, shut: boolean) {
+    if (this.fold?.row !== row) return;
     this.fold = null;
     if (shut && this.spare?.row === row) this.spare = null;
     this.goal = this.pos;
@@ -861,5 +1034,3 @@ export const moveDown = (el: HTMLElement | null, by: number) => engineOf(el)?.do
 /** A list opened from its header: it goes down in place, the header under the pointer; shut again
  *  back to the foot without scrolling away, the end is followed again. */
 export const expandDown = (el: HTMLElement | null) => engineOf(el)?.leave(true);
-/** A height that draws its own change (longwords.tsx). */
-export const trackFold = (row: HTMLElement, a: Animation) => engineOf(row)?.playing(a);
