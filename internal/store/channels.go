@@ -564,6 +564,12 @@ func (s *Store) PutChannelMember(m ChannelMember) error {
 // JoinChannelMember checks the nickname and writes the membership in one transaction.
 // A restore can assign a free channel nickname without changing the agent’s base name.
 func (s *Store) JoinChannelMember(m *ChannelMember, fromArchive bool, scope NickScope) error {
+	return s.JoinChannelMemberWith(m, fromArchive, scope, nil)
+}
+
+// JoinChannelMemberWith runs inTx (if non-nil) inside the same SQLite
+// transaction as inserting the channel membership row (decisions.md / #3410).
+func (s *Store) JoinChannelMemberWith(m *ChannelMember, fromArchive bool, scope NickScope, inTx func(*sql.Tx) error) error {
 	if m.Joined == 0 {
 		m.Joined = now()
 	}
@@ -576,7 +582,13 @@ func (s *Store) JoinChannelMember(m *ChannelMember, fromArchive bool, scope Nick
 		_, err = tx.Exec(`INSERT INTO channel_members (channel, member, triggers, seen, joined_at, nick, approvers) VALUES (?, ?, ?, ?, ?, ?, ?)
           ON CONFLICT (channel, member) DO UPDATE SET triggers = excluded.triggers, approvers = excluded.approvers`,
 			m.Channel, m.Member, m.Triggers, m.Seen, m.Joined, m.Nick, m.Approvers)
-		return err
+		if err != nil {
+			return err
+		}
+		if inTx != nil {
+			return inTx(tx)
+		}
+		return nil
 	})
 	if err == nil && m.Nick != "" {
 		s.nameRevision.Add(1)
@@ -633,7 +645,14 @@ func (s *Store) MoveAgent(old, next string) error {
 			return err
 		}
 	}
-	return tx.Commit()
+	if err := moveOwnershipTx(tx, old, next, oldID, nextID); err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	s.clearing.Delete(old)
+	return nil
 }
 
 // RenameSession names session old next everywhere this database names it, in one transaction:

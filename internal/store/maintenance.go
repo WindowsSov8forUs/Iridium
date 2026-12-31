@@ -303,6 +303,9 @@ func (s *Store) DropArchive(agent string, ids map[string]int64, heldPrefix strin
 					return err
 				}
 			}
+			if err := deleteOwnershipTx(tx, id); err != nil {
+				return err
+			}
 		}
 		return stage()
 	})

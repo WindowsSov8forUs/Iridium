@@ -3,9 +3,7 @@ package store
 import (
 	"database/sql"
 	"encoding/json"
-	"errors"
 	"fmt"
-	"os"
 	"strings"
 	"time"
 
@@ -23,8 +21,7 @@ type AgentIDReport struct {
 
 // UpgradeFarAgentIDs rewrites legacy <self>/agent:<farSid> IDs to <running-node>/agent:<farSid>
 // across all tables in one SQLite transaction, incrementally rebuilding channel_fts for changed
-// message text/data. Before writing any row it copies the database to <path>.pre-agent-id.bak
-// (if not already present). Safe to re-run (idempotent).
+// message text/data. Safe to re-run (idempotent).
 func (s *Store) UpgradeFarAgentIDs() (AgentIDReport, error) {
 	return s.upgradeFarAgentIDs(nil)
 }
@@ -57,18 +54,6 @@ func (s *Store) upgradeFarAgentIDs(afterRewrite func(*sql.Tx) error) (AgentIDRep
 	if !need {
 		rep.Ms = time.Since(start).Milliseconds()
 		return rep, nil
-	}
-
-	if s.path != "" && s.path != ":memory:" {
-		bak := s.path + ".pre-agent-id.bak"
-		if _, statErr := os.Stat(bak); errors.Is(statErr, os.ErrNotExist) {
-			if err := copyTo(s.db, bak); err != nil {
-				return rep, fmt.Errorf("backup %s: %w", bak, err)
-			}
-		} else if statErr != nil {
-			return rep, statErr
-		}
-		rep.Backup = bak
 	}
 
 	defer func() {

@@ -843,6 +843,8 @@ var schema = []string{
 	splitCards,
 	// 125: optional default avatars on templates split from the same original card.
 	templateAvatars,
+	// 126: authoritative running-node agent ownership records (no legacy_orphan column).
+	ownershipSchema,
 }
 
 // steps run in Go after the migration of their version, in the same transaction.
@@ -868,6 +870,10 @@ type Store struct {
 	unread unreadCache
 	// faces: the faces as Faces read them at once, kept till one changes (faces.go).
 	faces faceCache
+	// OnShown, if set, is called after ShowAll/HideAll commits sessions whose
+	// shown marker actually changed (decisions.md / #3410).
+	OnShown  func(ids []string, shown bool)
+	clearing sync.Map // session IDs currently inside /clear archive-then-move
 	// logins: the logins of other apps as Logins read them at once, kept till one changes (logins.go).
 	logins loginCache
 	// shown: the markers as Visibility reads them at once, kept till one changes (shown.go).

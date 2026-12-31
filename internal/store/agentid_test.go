@@ -96,11 +96,11 @@ func TestUpgradeFarAgentIDs(t *testing.T) {
 	if rep.Changed == 0 {
 		t.Fatalf("expected changed rows > 0, got %+v", rep)
 	}
-	if rep.Backup != dbPath+".pre-agent-id.bak" {
-		t.Fatalf("unexpected backup path: %q", rep.Backup)
+	if rep.Backup != "" {
+		t.Fatalf("expected no pre-agent-id backup (schema migration keeps .v125.bak), got %q", rep.Backup)
 	}
-	if _, err := os.Stat(rep.Backup); err != nil {
-		t.Fatalf("backup file missing: %v", err)
+	if _, err := os.Stat(dbPath + ".pre-agent-id.bak"); err == nil {
+		t.Fatalf("unexpected .pre-agent-id.bak created")
 	}
 
 	// 3. Zero remaining legacy far IDs across entire database.
