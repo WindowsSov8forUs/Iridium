@@ -976,7 +976,7 @@ func (s *Server) create(ctx context.Context, c caller, req api.NewSession) (stri
 		if err == nil && req.Agent != "" {
 			if who, ok := s.userOf(c, req.Caller); ok && who != "" {
 				s.noteCards(who, req)
-				if s.noteKindUse(who, api.KindUse{
+				if s.noteKindUseAt(who, id, api.KindUse{
 					Agent:          req.Agent,
 					Model:          req.Model,
 					Effort:         req.Effort,
@@ -987,7 +987,6 @@ func (s *Server) create(ctx context.Context, c caller, req api.NewSession) (stri
 					Appearance:     cmp.Or(req.UsedAppearance, req.Appearance),
 					AppearanceNode: req.UsedAppearanceNode,
 				}) {
-					s.noteSessionKindUse(id)
 					s.hub.Set("modeluses", s.modelUsesSeq.Add(1))
 				}
 			}

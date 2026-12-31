@@ -250,7 +250,7 @@ func TestKindUseCardsAndGlobalScope(t *testing.T) {
 func TestKindUseTemplateNoPhantomAndGuestScopeBlocked(t *testing.T) {
 	l := start(t)
 
-	// 1. Launching once with a template produces only the templated KindUse, never a phantom bare row from backfill.
+	// 1. Launching once with a template and no model fills in the session's resolved model into the single templated entry.
 	var tpl api.Template
 	l.want(200, "web", "POST", "/v1/internal/templates", api.NewTemplate{Name: "Supervisor", Persona: "watch"}, &tpl)
 	ch := l.create(200, "web", api.NewSession{Agent: api.AgentClaude, Cwd: atHost(l.work), Text: "first", Template: tpl.ID})
@@ -258,17 +258,28 @@ func TestKindUseTemplateNoPhantomAndGuestScopeBlocked(t *testing.T) {
 
 	var recent []api.KindUse
 	l.want(200, "web", "GET", "/v1/internal/model-uses?used=recent", nil, &recent)
-	if len(recent) != 1 || recent[0].Template != tpl.ID {
-		t.Fatalf("expected exactly 1 templated entry with no phantom bare row, got %+v", recent)
+	if len(recent) != 1 || recent[0].Template != tpl.ID || recent[0].Model == "" {
+		t.Fatalf("expected 1 templated entry with resolved model filled in, got %+v", recent)
 	}
 
-	// 1b. Launching once without naming a model also produces only 1 bare entry (no duplicate resolved-model backfill).
+	// 1b. Launching once without naming a model records only 1 bare entry with the actual model,
+	// and switching models in that session updates it to the switched model.
 	ch2 := l.create(200, "web", api.NewSession{Agent: api.AgentClaude, Cwd: atHost(l.work), Text: "second"})
 	l.waitReply("web", ch2, "ok: second")
 	var recent2 []api.KindUse
 	l.want(200, "web", "GET", "/v1/internal/model-uses?used=recent", nil, &recent2)
-	if len(recent2) != 2 {
-		t.Fatalf("expected exactly 2 entries (templated + bare), got %+v", recent2)
+	if len(recent2) != 2 || recent2[0].Template != "" || recent2[0].Model == "" {
+		t.Fatalf("expected 2 entries (bare with resolved model + templated), got %+v", recent2)
+	}
+	for _, a := range l.memberIDs(ch2) {
+		l.want(200, "web", "PUT", "/v1/internal/sessions/"+a+"/model", api.SetModel{Model: "haiku"}, nil)
+	}
+	l.send("web", ch2, api.Send{Text: "third"})
+	l.waitReply("web", ch2, "ok: third")
+	var afterSwitch []api.KindUse
+	l.want(200, "web", "GET", "/v1/internal/model-uses?used=recent", nil, &afterSwitch)
+	if len(afterSwitch) != 2 || afterSwitch[0].Model != "haiku" || afterSwitch[0].Template != "" {
+		t.Fatalf("expected switched model haiku recorded without empty-model duplicate, got %+v", afterSwitch)
 	}
 
 	// 2. A guest (no host grant, or guild-only grant) calling scope=all never sees other users' history.

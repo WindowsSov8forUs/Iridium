@@ -47,13 +47,9 @@ const (
 	kindUseSessPrefix = "kindusesess:"
 )
 
-func (s *Server) noteSessionKindUse(id string) {
-	if id == "" {
-		return
-	}
-	if err := s.st.Keep(kindUseSessPrefix+id, "1"); err != nil {
-		s.logf("server: kind use session %s: %v", id, err)
-	}
+type kindUseSession struct {
+	Who string      `json:"who"`
+	Use api.KindUse `json:"use"`
 }
 
 func normalizeKindUse(u api.KindUse) api.KindUse {
@@ -89,6 +85,10 @@ func kindHideKey(who string, u api.KindUse) string {
 }
 
 func (s *Server) noteKindUse(who string, u api.KindUse) bool {
+	return s.noteKindUseAt(who, "", u)
+}
+
+func (s *Server) noteKindUseAt(who, sessionID string, u api.KindUse) bool {
 	if who == "" || u.Agent == "" {
 		return false
 	}
@@ -109,6 +109,13 @@ func (s *Server) noteKindUse(who string, u api.KindUse) bool {
 	if err := s.st.Keep(key, string(b)); err != nil {
 		s.logf("server: kind use %s: %v", key, err)
 		return false
+	}
+	if sessionID != "" {
+		if sb, err := json.Marshal(kindUseSession{Who: who, Use: u}); err == nil {
+			if err := s.st.Keep(kindUseSessPrefix+sessionID, string(sb)); err != nil {
+				s.logf("server: kind use session %s: %v", sessionID, err)
+			}
+		}
 	}
 	return true
 }
@@ -273,12 +280,20 @@ func (s *Server) recentKindUses(ctx context.Context, who string) []api.KindUse {
 		}
 	}
 
-	// Include sessions opened before recent model snapshots were recorded.
-	notedSessions := map[string]bool{}
+	// Backfill from existing sessions opened by this person, and upgrade any launch
+	// snapshot whose initial Model was empty with the model the session actually ran
+	// (or switched to), preserving any template/appearance from the original launch.
+	notedSessions := map[string]kindUseSession{}
 	if kept, err := s.st.KeptUnder(kindUseSessPrefix); err == nil {
-		for k := range kept {
-			if id, ok := strings.CutPrefix(k, kindUseSessPrefix); ok && id != "" {
-				notedSessions[id] = true
+		for k, raw := range kept {
+			id, ok := strings.CutPrefix(k, kindUseSessPrefix)
+			if !ok || id == "" {
+				continue
+			}
+			var ks kindUseSession
+			if json.Unmarshal([]byte(raw), &ks) == nil && ks.Use.Agent != "" {
+				ks.Use = normalizeKindUse(ks.Use)
+				notedSessions[id] = ks
 			}
 		}
 	}
@@ -286,14 +301,53 @@ func (s *Server) recentKindUses(ctx context.Context, who string) []api.KindUse {
 		op, ok := s.openerOf(id)
 		return ok && s.memberOf(caller{Identity: op}) == who
 	}
+	applySession := func(id, node string, agent api.Agent, model, effort, preset string, updated int64, legacyLocal bool) {
+		if ks, ok := notedSessions[id]; ok {
+			if ks.Who != "" && ks.Who != who {
+				return
+			}
+			if ks.Use.Model == "" && model != "" {
+				emptySlot := kindUseSlot(ks.Use)
+				if cur, exists := byKey[emptySlot]; exists && cur.Used <= ks.Use.Used {
+					delete(byKey, emptySlot)
+				}
+			}
+			entry := ks.Use
+			entry.Model = cmp.Or(model, ks.Use.Model)
+			entry.Effort = cmp.Or(effort, ks.Use.Effort)
+			entry.Preset = cmp.Or(preset, ks.Use.Preset)
+			entry.Used = max(ks.Use.Used, updated)
+			entry.Avatar = ""
+			if entry.Node == "" {
+				entry.Avatar = modelFaceURLIn(faces, entry.Agent, entry.Model)
+			}
+			merge(entry)
+			return
+		}
+		// Legacy sessions created with a template/appearance/persona are not bare-model launches.
+		if legacyLocal {
+			if p := s.st.Profile(store.ChannelProfileKey(id)); p.FaceTemplate != "" || p.FaceAppearance != "" || p.Role != "" || p.Persona != "" || p.Avatar != "" {
+				return
+			}
+		}
+		var avatar string
+		if node == "" {
+			avatar = modelFaceURLIn(faces, agent, model)
+		}
+		merge(api.KindUse{
+			Node:   node,
+			Agent:  agent,
+			Model:  model,
+			Effort: effort,
+			Preset: preset,
+			Avatar: avatar,
+			Used:   updated,
+		})
+	}
 
 	if list, err := s.m.List(ctx); err == nil {
 		for _, x := range list {
-			if x.Channel || x.Subagent || x.Node != "" || x.Agent == "" || notedSessions[x.ID] || !owned(x.ID) {
-				continue
-			}
-			// Legacy sessions created with a template/appearance/persona are not bare-model launches.
-			if p := s.st.Profile(store.ChannelProfileKey(x.ID)); p.FaceTemplate != "" || p.FaceAppearance != "" || p.Role != "" || p.Persona != "" || p.Avatar != "" {
+			if x.Channel || x.Subagent || x.Node != "" || x.Agent == "" || !owned(x.ID) {
 				continue
 			}
 			st, err := s.ss.State(x.ID)
@@ -304,15 +358,7 @@ func (s *Server) recentKindUses(ctx context.Context, who string) []api.KindUse {
 			if !api.KnownModel(model) {
 				model = ""
 			}
-			avatar := modelFaceURLIn(faces, x.Agent, model)
-			merge(api.KindUse{
-				Agent:  x.Agent,
-				Model:  model,
-				Effort: cmp.Or(st.Effort, st.EffortNow),
-				Preset: st.Preset,
-				Avatar: avatar,
-				Used:   max(x.CreatedAt, x.UpdatedAt),
-			})
+			applySession(x.ID, "", x.Agent, model, cmp.Or(st.Effort, st.EffortNow), st.Preset, max(x.CreatedAt, x.UpdatedAt), true)
 		}
 	}
 
@@ -320,7 +366,7 @@ func (s *Server) recentKindUses(ctx context.Context, who string) []api.KindUse {
 	if farRows, err := s.st.KeptUnder(farPrefix); err == nil {
 		for k, raw := range farRows {
 			id, ok := strings.CutPrefix(k, farPrefix)
-			if !ok || id == "" || notedSessions[id] || !owned(id) {
+			if !ok || id == "" || !owned(id) {
 				continue
 			}
 			var row farRow
@@ -343,14 +389,7 @@ func (s *Server) recentKindUses(ctx context.Context, who string) []api.KindUse {
 			if !api.KnownModel(model) {
 				model = ""
 			}
-			merge(api.KindUse{
-				Node:   row.App,
-				Agent:  api.Agent(row.Login),
-				Model:  model,
-				Effort: cmp.Or(st.Effort, st.EffortNow),
-				Preset: st.Preset,
-				Used:   max(st.CreatedAt, st.UpdatedAt),
-			})
+			applySession(id, row.App, api.Agent(row.Login), model, cmp.Or(st.Effort, st.EffortNow), st.Preset, max(st.CreatedAt, st.UpdatedAt), false)
 		}
 	}
 

@@ -448,7 +448,7 @@ func (s *Server) farMember(ctx context.Context, c caller, ch string, req api.New
 	}
 	if who, ok := s.userOf(c, ""); ok && who != "" {
 		s.noteCards(who, used)
-		if s.noteKindUse(who, api.KindUse{
+		if s.noteKindUseAt(who, id, api.KindUse{
 			Node:           req.App,
 			Agent:          api.Agent(req.Login),
 			Model:          start.Model,
@@ -460,7 +460,6 @@ func (s *Server) farMember(ctx context.Context, c caller, ch string, req api.New
 			Appearance:     cmp.Or(req.UsedAppearance, req.Appearance),
 			AppearanceNode: req.UsedAppearanceNode,
 		}) {
-			s.noteSessionKindUse(id)
 			s.hub.Set("modeluses", s.modelUsesSeq.Add(1))
 		}
 	}
