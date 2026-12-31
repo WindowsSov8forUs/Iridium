@@ -324,7 +324,7 @@ func (s *Service) RecordPeerHold(sid, peer string, forPeer bool) error {
 	if err := s.st.Put(next); err != nil {
 		return err
 	}
-	s.notifyPeers(sid, next, NormalizeSeats(local), archived, "")
+	s.notifyPeers(sid, next, "")
 	return nil
 }
 
@@ -388,7 +388,7 @@ func (s *Service) recomputeLocal(sid string, archivedOverride *bool, forceBump b
 		if err := s.st.Put(next); err != nil {
 			return err
 		}
-		s.notifyPeers(sid, next, NormalizeSeats(local), archived, "")
+		s.notifyPeers(sid, next, "")
 	}
 	return nil
 }

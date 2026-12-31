@@ -213,7 +213,7 @@ func (s *Service) clearPeer(sid, peer string, clearRecov bool, skipPeer string) 
 	if err := s.st.Put(next); err != nil {
 		return fmt.Errorf("write: %w", err)
 	}
-	s.notifyPeers(sid, next, NormalizeSeats(localSeats), archived, skipPeer)
+	s.notifyPeers(sid, next, skipPeer)
 	return nil
 }
 
@@ -403,7 +403,7 @@ func (s *Service) applyPeerItem(peer string, item SyncSessionItem) SyncSessionRe
 		return s.host.ChannelSharedWithPeer(chID, peer)
 	})
 	if changed {
-		s.notifyPeers(item.Session, next, NormalizeSeats(localSeats), archived, peer)
+		s.notifyPeers(item.Session, next, peer)
 	}
 	return SyncSessionResp{
 		Session: item.Session,
@@ -914,7 +914,7 @@ func (s *Service) peerViewOf(sid, peer string) (PeerView, bool) {
 	}), true
 }
 
-func (s *Service) notifyPeers(sid string, rec Record, localSeats []Seat, archived bool, skipPeer string) {
+func (s *Service) notifyPeers(sid string, rec Record, skipPeer string) {
 	peers := make(map[string]bool)
 	for _, seat := range rec.RemoteRunsIn {
 		if node, _, ok := SplitChannel(seat.Channel); ok && node != s.host.Node() && node != skipPeer {

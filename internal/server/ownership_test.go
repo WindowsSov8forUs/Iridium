@@ -480,9 +480,13 @@ func TestOwnershipRunningNodeBackupRollbackReconnect(t *testing.T) {
 	rl.want(200, "web", "POST", "/v1/internal/channels/"+chR1+"/members", api.NewMember{Session: sid}, nil)
 	rl.want(200, "web", "POST", "/v1/internal/channels/"+chR2+"/members", api.NewMember{Session: sid}, nil)
 	var revBefore int64
-	waitCond(t, "A observes advanced rev", func() bool {
+	rRec, ok := r.d.srv.own.Inspect(sid)
+	if !ok {
+		t.Fatalf("missing ownership record on R for %s", sid)
+	}
+	waitCond(t, "A observes R current rev", func() bool {
 		snap, ok := a.d.srv.own.FarSnapshot(sid)
-		if ok && snap.Rev >= 3 {
+		if ok && snap.Rev == rRec.Rev {
 			revBefore = snap.Rev
 			return true
 		}
