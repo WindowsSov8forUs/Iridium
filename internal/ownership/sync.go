@@ -1,0 +1,865 @@
+package ownership
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"slices"
+	"strings"
+	"time"
+)
+
+// RetryDelays matches design.md 2.3: exponential backoff for online single-call
+// timeout retries, deduplicated per peer.
+var RetryDelays = []time.Duration{
+	2 * time.Second,
+	5 * time.Second,
+	15 * time.Second,
+	60 * time.Second,
+}
+
+// SyncSessionItem is one session's complete snapshot on channel node A.
+type SyncSessionItem struct {
+	Session        string   `json:"session"`
+	Seq            int64    `json:"seq"`
+	Channels       []Seat   `json:"channels"`
+	Recoverable    []string `json:"recoverable"`
+	CreatedBy      string   `json:"createdBy,omitempty"`
+	CreatedChannel string   `json:"createdChannel,omitempty"`
+}
+
+// SyncOwnershipReq is sent serially by channel node A on every new sessions
+// connection to running node R.
+type SyncOwnershipReq struct {
+	Sessions []SyncSessionItem `json:"sessions"`
+}
+
+// SyncSessionResult is R's reply for one session in SyncOwnershipReq.
+type SyncSessionResult struct {
+	Session   string   `json:"session"`
+	AckSeq    int64    `json:"ackSeq"`
+	Rev       int64    `json:"rev"`
+	Ignored   bool     `json:"ignored,omitempty"`
+	Rejected  string   `json:"rejected,omitempty"`
+	Retryable bool     `json:"retryable,omitempty"`
+	View      PeerView `json:"view"`
+}
+
+// SyncOwnershipResp carries R's new connection epoch plus per-session baselines.
+// A unconditionally resets far-ownership:<sid>.rev from each non-rejected result.
+type SyncOwnershipResp struct {
+	Epoch   int64               `json:"epoch"`
+	Results []SyncSessionResult `json:"results"`
+}
+
+// SyncSessionReq carries one session's full channel snapshot from A to R.
+type SyncSessionReq struct {
+	Epoch          int64    `json:"epoch"`
+	Session        string   `json:"session"`
+	Seq            int64    `json:"seq"`
+	Channels       []Seat   `json:"channels"`
+	Recoverable    []string `json:"recoverable"`
+	CreatedBy      string   `json:"createdBy,omitempty"`
+	CreatedChannel string   `json:"createdChannel,omitempty"`
+}
+
+// SyncSessionResp is R's reply to SyncSessionReq.
+type SyncSessionResp struct {
+	Session   string   `json:"session"`
+	AckSeq    int64    `json:"ackSeq"`
+	Rev       int64    `json:"rev"`
+	Ignored   bool     `json:"ignored,omitempty"`
+	Rejected  string   `json:"rejected,omitempty"`
+	Retryable bool     `json:"retryable,omitempty"`
+	View      PeerView `json:"view"`
+}
+
+// OwnershipPush is sent from R to A when a local session's ownership view changes.
+type OwnershipPush struct {
+	Epoch   int64    `json:"epoch"`
+	Session string   `json:"session"`
+	Rev     int64    `json:"rev"`
+	View    PeerView `json:"view"`
+}
+
+// HandleSyncOwnership runs on running node R when channel node A sends its
+// first-packet SyncOwnership handshake. It assigns a new epoch for peer, resets
+// lastSeq[peer, sid] for every reported session (handling A's .bak rollback),
+// clears peer's seats on any session omitted from req.Sessions (when A rolled
+// back past that session's join), validates inputs, and returns redacted PeerViews.
+func (s *Service) HandleSyncOwnership(_ context.Context, peer string, raw json.RawMessage) (json.RawMessage, error) {
+	if peer == "" {
+		return nil, fmt.Errorf("ownership: empty peer")
+	}
+	var req SyncOwnershipReq
+	if err := json.Unmarshal(raw, &req); err != nil {
+		return nil, fmt.Errorf("ownership: decode SyncOwnership: %w", err)
+	}
+	epoch := s.nextEpoch()
+	s.syncMu.Lock()
+	s.peerRecvEpoch[peer] = epoch
+	s.peerLastSeq[peer] = make(map[string]int64, len(req.Sessions))
+	s.syncMu.Unlock()
+
+	reported := make(map[string]bool, len(req.Sessions))
+	resp := SyncOwnershipResp{
+		Epoch:   epoch,
+		Results: make([]SyncSessionResult, 0, len(req.Sessions)),
+	}
+	for _, item := range req.Sessions {
+		reported[item.Session] = true
+		res := s.applyPeerItem(peer, item)
+		if res.Rejected == "" && !res.Retryable {
+			s.syncMu.Lock()
+			if s.peerRecvEpoch[peer] == epoch {
+				s.peerLastSeq[peer][item.Session] = item.Seq
+			}
+			s.syncMu.Unlock()
+		}
+		resp.Results = append(resp.Results, SyncSessionResult{
+			Session:   res.Session,
+			AckSeq:    res.AckSeq,
+			Rev:       res.Rev,
+			Ignored:   res.Ignored,
+			Rejected:  res.Rejected,
+			Retryable: res.Retryable,
+			View:      res.View,
+		})
+	}
+
+	// Clear peer seats for any session absent from peer's full handshake snapshot
+	// (e.g., peer rolled back via .bak to before that session joined peer).
+	allRows, err := s.st.List()
+	if err != nil {
+		return nil, fmt.Errorf("ownership: list rows during SyncOwnership: %w", err)
+	}
+	for _, r := range allRows {
+		if reported[r.Session] || !RecordHasPeer(r, peer) {
+			continue
+		}
+		s.clearPeerSeats(r.Session, peer)
+	}
+	return json.Marshal(resp)
+}
+
+func (s *Service) clearPeerSeats(sid, peer string) {
+	mu := s.sessionLock(sid)
+	mu.Lock()
+	defer mu.Unlock()
+	rec, hasRec, err := s.st.Get(sid)
+	if err != nil || !hasRec || !RecordHasPeer(rec, peer) {
+		return
+	}
+	localSeats, err := s.host.LocalChannels(sid)
+	if err != nil {
+		s.host.Logf("ownership: clearPeerSeats %s/%s: read local channels: %v", sid, peer, err)
+		return
+	}
+	_, archived, err := s.host.SessionExists(sid)
+	if err != nil {
+		s.host.Logf("ownership: clearPeerSeats %s/%s: read session state: %v", sid, peer, err)
+		return
+	}
+	leg, err := s.host.LegacyFacts(sid)
+	if err != nil {
+		s.host.Logf("ownership: clearPeerSeats %s/%s: read legacy facts: %v", sid, peer, err)
+		return
+	}
+	remote := MergePeerSeats(peer, rec.RemoteRunsIn, nil, s.host.Now())
+	recov := MergePeerRecoverable(peer, rec.RemoteRecoverableIn, nil)
+	preferred := ""
+	if node, _, ok := SplitChannel(rec.Home); !ok || node != peer {
+		preferred = rec.Home
+	}
+	prev := rec
+	if node, _, ok := SplitChannel(prev.Home); ok && node == peer {
+		prev.Home = ""
+	}
+	next := ComputeRecord(ComputeInput{
+		Node:        s.host.Node(),
+		Session:     sid,
+		Prev:        prev,
+		HasPrev:     true,
+		LocalSeats:  localSeats,
+		RemoteSeats: remote,
+		RemoteRecov: recov,
+		Archived:    archived,
+		Legacy:      leg,
+		Preferred:   preferred,
+	})
+	if EqualRecords(rec, next) {
+		return
+	}
+	next.Rev = rec.Rev + 1
+	if err := s.st.Put(next); err != nil {
+		s.host.Logf("ownership: clearPeerSeats %s/%s: write: %v", sid, peer, err)
+		return
+	}
+	s.notifyPeers(sid, next, NormalizeSeats(localSeats), archived, peer)
+}
+
+// HandleSyncSession runs on running node R when channel node A sends a single
+// session's full channel snapshot. Stale epochs or seq <= lastSeq are ignored
+// without dropping newer state.
+func (s *Service) HandleSyncSession(_ context.Context, peer string, raw json.RawMessage) (json.RawMessage, error) {
+	if peer == "" {
+		return nil, fmt.Errorf("ownership: empty peer")
+	}
+	var req SyncSessionReq
+	if err := json.Unmarshal(raw, &req); err != nil {
+		return nil, fmt.Errorf("ownership: decode SyncSession: %w", err)
+	}
+	s.syncMu.Lock()
+	curEpoch := s.peerRecvEpoch[peer]
+	var prevSeq int64
+	if m := s.peerLastSeq[peer]; m != nil {
+		prevSeq = m[req.Session]
+	}
+	s.syncMu.Unlock()
+
+	if curEpoch == 0 || req.Epoch != curEpoch {
+		return json.Marshal(SyncSessionResp{
+			Session:   req.Session,
+			AckSeq:    prevSeq,
+			Ignored:   true,
+			Rejected:  "stale epoch",
+			Retryable: true,
+		})
+	}
+	if req.Seq <= prevSeq {
+		pv, _ := s.peerViewOf(req.Session, peer)
+		return json.Marshal(SyncSessionResp{
+			Session: req.Session,
+			AckSeq:  prevSeq,
+			Rev:     pv.Rev,
+			Ignored: true,
+			View:    pv,
+		})
+	}
+	res := s.applyPeerItem(peer, SyncSessionItem{
+		Session:        req.Session,
+		Seq:            req.Seq,
+		Channels:       req.Channels,
+		Recoverable:    req.Recoverable,
+		CreatedBy:      req.CreatedBy,
+		CreatedChannel: req.CreatedChannel,
+	})
+	if res.Rejected == "" && !res.Retryable {
+		s.syncMu.Lock()
+		if s.peerRecvEpoch[peer] == req.Epoch && req.Seq > s.peerLastSeq[peer][req.Session] {
+			s.peerLastSeq[peer][req.Session] = req.Seq
+		}
+		s.syncMu.Unlock()
+	}
+	return json.Marshal(res)
+}
+
+func (s *Service) applyPeerItem(peer string, item SyncSessionItem) SyncSessionResp {
+	if item.Session == "" {
+		return SyncSessionResp{Rejected: "empty session"}
+	}
+	if err := ValidatePeerChannels(peer, item.Channels, item.Recoverable); err != nil {
+		s.host.Logf("ownership: rejected SyncSession from %s for %s: %v", peer, item.Session, err)
+		return SyncSessionResp{Session: item.Session, Rejected: err.Error()}
+	}
+	mu := s.sessionLock(item.Session)
+	mu.Lock()
+	defer mu.Unlock()
+
+	rec, hasRec, err := s.st.Get(item.Session)
+	if err != nil {
+		return SyncSessionResp{Session: item.Session, Retryable: true, Rejected: err.Error()}
+	}
+	leg, err := s.host.LegacyFacts(item.Session)
+	if err != nil {
+		return SyncSessionResp{Session: item.Session, Retryable: true, Rejected: err.Error()}
+	}
+	_, peerHolds := s.host.PeerHolds(peer, item.Session)
+	peerDrove := slices.Contains(leg.DrovePeers, peer)
+	access := ClassifyPeerSession(peer, item.Session, rec, hasRec, peerHolds, peerDrove)
+	if access == PeerDenied {
+		msg := fmt.Sprintf("peer %s does not hold session %s", peer, item.Session)
+		s.host.Logf("ownership: rejected SyncSession: %s", msg)
+		return SyncSessionResp{Session: item.Session, Rejected: msg}
+	}
+	if access == PeerRecoverableOnly && len(item.Channels) > 0 {
+		msg := fmt.Sprintf("peer %s only drove session %s; active channels rejected", peer, item.Session)
+		s.host.Logf("ownership: rejected SyncSession: %s", msg)
+		return SyncSessionResp{Session: item.Session, Rejected: msg}
+	}
+
+	createdBy := item.CreatedBy
+	if createdBy != "" {
+		if !ValidatePeerCreatedBy(peer, s.host.Node(), createdBy) {
+			s.host.Logf("ownership: dropping invalid createdBy %q from peer %s for %s", createdBy, peer, item.Session)
+			createdBy = ""
+		} else if cbNode, rest, ok := SplitChannel(createdBy); ok && cbNode == s.host.Node() {
+			parentSID := strings.TrimPrefix(rest, "agent:")
+			_, parentHeld := s.host.PeerHolds(peer, parentSID)
+			if !parentHeld {
+				if parentRec, ok, _ := s.st.Get(parentSID); ok && RecordHasPeer(parentRec, peer) {
+					parentHeld = true
+				}
+			}
+			if !parentHeld {
+				s.host.Logf("ownership: dropping unverified local createdBy %q from peer %s for %s", createdBy, peer, item.Session)
+				createdBy = ""
+			}
+		}
+	}
+
+	createdCh := item.CreatedChannel
+	if createdCh != "" && !ValidatePeerCreatedChannel(peer, createdCh) {
+		s.host.Logf("ownership: dropping invalid createdChannel %q from peer %s for %s", createdCh, peer, item.Session)
+		createdCh = ""
+	}
+
+	localSeats, err := s.host.LocalChannels(item.Session)
+	if err != nil {
+		return SyncSessionResp{Session: item.Session, Retryable: true, Rejected: err.Error()}
+	}
+	exists, archived, err := s.host.SessionExists(item.Session)
+	if err != nil {
+		return SyncSessionResp{Session: item.Session, Retryable: true, Rejected: err.Error()}
+	}
+	if !exists && len(localSeats) == 0 && !hasRec && !peerHolds && !peerDrove {
+		return SyncSessionResp{Session: item.Session, Rejected: fmt.Sprintf("unknown session %s", item.Session)}
+	}
+
+	remoteRecov := MergePeerRecoverable(peer, rec.RemoteRecoverableIn, item.Recoverable)
+	var next Record
+	if access == PeerRecoverableOnly && hasRec {
+		// drove:-only peer updates ONLY remote_recoverable_in; never adds seats or alters home/forChannel.
+		next = rec
+		next.RemoteRecoverableIn = remoteRecov
+	} else {
+		var remoteSeats []Seat
+		preferred := createdCh
+		if access == PeerRecoverableOnly {
+			remoteSeats = nil
+			preferred = ""
+			createdBy = ""
+		} else {
+			remoteSeats = MergePeerSeats(peer, rec.RemoteRunsIn, item.Channels, s.host.Now())
+			// Only allow CreatedChannel while resolving a legacy "<peer>/*" placeholder
+			// (or when Home is empty). Once Home is concrete, never revert it back (#3468 item 3).
+			if hasRec && rec.Home != "" && !IsWildcardChannel(rec.Home) {
+				preferred = ""
+			}
+		}
+		prev := rec
+		// When peer's first SyncOwnership expanded "<peer>/*", clear the resolved wildcard
+		// home so ComputeRecord prefers CreatedChannel (or earliest unarchived seat).
+		if access == PeerFull && hasRec && prev.Home == FullChannel(peer, "*") {
+			prev.Home = ""
+		}
+		next = ComputeRecord(ComputeInput{
+			Node:        s.host.Node(),
+			Session:     item.Session,
+			Prev:        prev,
+			HasPrev:     hasRec,
+			LocalSeats:  localSeats,
+			RemoteSeats: remoteSeats,
+			RemoteRecov: remoteRecov,
+			Archived:    archived,
+			Legacy:      leg,
+			CreatedBy:   createdBy,
+			Preferred:   preferred,
+		})
+	}
+
+	changed := !hasRec || !EqualRecords(rec, next)
+	if changed {
+		next.Rev = rec.Rev + 1
+		if err := s.st.Put(next); err != nil {
+			return SyncSessionResp{Session: item.Session, Retryable: true, Rejected: err.Error()}
+		}
+	}
+	pv := BuildPeerView(s.host.Node(), next, localSeats, archived, peer, func(chID string) bool {
+		return s.host.ChannelSharedWithPeer(chID, peer)
+	})
+	if changed {
+		s.notifyPeers(item.Session, next, NormalizeSeats(localSeats), archived, peer)
+	}
+	return SyncSessionResp{
+		Session: item.Session,
+		AckSeq:  item.Seq,
+		Rev:     next.Rev,
+		View:    pv,
+	}
+}
+
+// OnPeerConnected runs on channel node A serially at the start of every new
+// sessions connection when peer advertises "ownership".
+func (s *Service) OnPeerConnected(ctx context.Context, peer string) error {
+	if peer == "" || ShouldSkipSync(s.host.PeerSupportsOwnership(peer)) {
+		return nil
+	}
+	pmu := s.peerSyncLock(peer)
+	pmu.Lock()
+	defer pmu.Unlock()
+
+	sids, err := s.host.FarSessionsOf(peer)
+	if err != nil {
+		s.host.Logf("ownership: list far sessions for %s: %v", peer, err)
+		s.scheduleSyncRetry(peer)
+		return err
+	}
+	items := make([]SyncSessionItem, 0, len(sids))
+	for _, sid := range sids {
+		item, err := s.buildSyncItem(sid)
+		if err != nil {
+			s.host.Logf("ownership: build SyncOwnership item %s for %s: %v", sid, peer, err)
+			s.scheduleSyncRetry(peer)
+			return err
+		}
+		items = append(items, item)
+	}
+	raw, err := json.Marshal(SyncOwnershipReq{Sessions: items})
+	if err != nil {
+		return err
+	}
+	replyRaw, err := s.host.SendSyncOwnership(ctx, peer, raw)
+	if err != nil {
+		s.host.Logf("ownership: SyncOwnership to %s failed: %v", peer, err)
+		s.scheduleSyncRetry(peer)
+		return err
+	}
+	var resp SyncOwnershipResp
+	if err := json.Unmarshal(replyRaw, &resp); err != nil {
+		s.scheduleSyncRetry(peer)
+		return fmt.Errorf("ownership: decode SyncOwnershipResp from %s: %w", peer, err)
+	}
+	s.syncMu.Lock()
+	s.peerSendEpoch[peer] = resp.Epoch
+	pending := s.pendingPushes[peer]
+	delete(s.pendingPushes, peer)
+	s.syncMu.Unlock()
+
+	needRetry := false
+	for _, res := range resp.Results {
+		if res.Retryable {
+			needRetry = true
+			continue
+		}
+		if res.Rejected != "" {
+			s.host.Logf("ownership: peer %s rejected %s during SyncOwnership: %s", peer, res.Session, res.Rejected)
+			continue
+		}
+		// Unconditional baseline reset on first-packet handshake (handles R's .bak rollback).
+		if err := s.st.PutFarOwnership(res.Session, FarSnapshot{
+			Epoch: resp.Epoch,
+			Rev:   res.Rev,
+			View:  res.View,
+		}); err != nil {
+			s.host.Logf("ownership: save far snapshot %s: %v", res.Session, err)
+		}
+		_ = s.st.ClearFarDirty(peer, res.Session, res.AckSeq)
+	}
+	// Replay any pushes that arrived on this epoch before SyncOwnership returned.
+	for _, msg := range pending {
+		if msg.Epoch == resp.Epoch {
+			_ = s.applyOwnershipPush(peer, resp.Epoch, msg)
+		}
+	}
+	if needRetry {
+		s.scheduleSyncRetry(peer)
+	} else if dirty, err := s.st.FarDirty(peer); err == nil && len(dirty) > 0 {
+		s.scheduleSyncRetry(peer)
+	}
+	return nil
+}
+
+// HandleOwnershipPush runs on channel node A when running node R pushes a new
+// redacted PeerView. Pushes arriving before the active epoch handshake completes
+// are buffered and replayed once SyncOwnership finishes.
+func (s *Service) HandleOwnershipPush(_ context.Context, peer string, raw json.RawMessage) error {
+	var msg OwnershipPush
+	if err := json.Unmarshal(raw, &msg); err != nil {
+		return fmt.Errorf("ownership: decode OwnershipPush: %w", err)
+	}
+	if msg.Session == "" || (msg.View.Node != "" && msg.View.Node != peer) {
+		return fmt.Errorf("ownership: OwnershipPush node mismatch (%q vs %q)", msg.View.Node, peer)
+	}
+	s.syncMu.Lock()
+	curEpoch := s.peerSendEpoch[peer]
+	if curEpoch == 0 || (msg.Epoch != 0 && msg.Epoch != curEpoch) {
+		if s.pendingPushes[peer] == nil {
+			s.pendingPushes[peer] = make(map[string]OwnershipPush)
+		}
+		prev, had := s.pendingPushes[peer][msg.Session]
+		if !had || msg.Epoch != prev.Epoch || msg.Rev > prev.Rev {
+			s.pendingPushes[peer][msg.Session] = msg
+		}
+		s.syncMu.Unlock()
+		return nil
+	}
+	s.syncMu.Unlock()
+	return s.applyOwnershipPush(peer, curEpoch, msg)
+}
+
+func (s *Service) applyOwnershipPush(_ string, curEpoch int64, msg OwnershipPush) error {
+	if msg.Epoch != 0 && msg.Epoch != curEpoch {
+		return nil
+	}
+	mu := s.sessionLock(msg.Session)
+	mu.Lock()
+	defer mu.Unlock()
+	if prev, ok, err := s.st.GetFarOwnership(msg.Session); err == nil && ok {
+		if prev.Epoch == msg.Epoch && msg.Rev <= prev.Rev {
+			return nil
+		}
+	}
+	return s.st.PutFarOwnership(msg.Session, FarSnapshot{
+		Epoch: msg.Epoch,
+		Rev:   msg.Rev,
+		View:  msg.View,
+	})
+}
+
+func (s *Service) buildSyncItem(sid string) (SyncSessionItem, error) {
+	seq, err := s.st.FarSeq(sid)
+	if err != nil {
+		return SyncSessionItem{}, err
+	}
+	rawSeats, err := s.host.LocalChannels(sid)
+	if err != nil {
+		return SyncSessionItem{}, err
+	}
+	seats := NormalizeSeats(rawSeats)
+	recov, err := s.host.LocalArchivedChannels(sid)
+	if err != nil {
+		return SyncSessionItem{}, err
+	}
+	recov = NormalizeStrings(recov)
+	leg, err := s.host.LegacyFacts(sid)
+	if err != nil {
+		return SyncSessionItem{}, err
+	}
+	createdBy := ""
+	if leg.SpawnedBy != "" {
+		createdBy = NormalizeAgentID(s.host.Node(), leg.SpawnedBy)
+	}
+	createdCh := ""
+	if leg.SpawnedChannel != "" {
+		createdCh = FullChannel(s.host.Node(), leg.SpawnedChannel)
+	}
+	return SyncSessionItem{
+		Session:        sid,
+		Seq:            seq,
+		Channels:       seats,
+		Recoverable:    recov,
+		CreatedBy:      createdBy,
+		CreatedChannel: createdCh,
+	}, nil
+}
+
+func (s *Service) kickPeerSync(peer string) {
+	if peer == "" || ShouldSkipSync(s.host.PeerSupportsOwnership(peer)) || !s.host.PeerOnline(peer) {
+		return
+	}
+	s.retryMu.Lock()
+	if s.closed || s.syncActive[peer] {
+		s.retryMu.Unlock()
+		return
+	}
+	s.syncActive[peer] = true
+	s.wg.Add(1)
+	s.retryMu.Unlock()
+
+	go func() {
+		defer s.wg.Done()
+		for {
+			if !s.flushDirtyPeer(s.ctx, peer) {
+				s.retryMu.Lock()
+				delete(s.syncActive, peer)
+				s.retryMu.Unlock()
+				s.scheduleSyncRetry(peer)
+				return
+			}
+			s.retryMu.Lock()
+			if s.closed || !s.host.PeerOnline(peer) || ShouldSkipSync(s.host.PeerSupportsOwnership(peer)) {
+				delete(s.syncActive, peer)
+				s.retryMu.Unlock()
+				return
+			}
+			dirty, err := s.st.FarDirty(peer)
+			if err != nil {
+				delete(s.syncActive, peer)
+				s.retryMu.Unlock()
+				s.scheduleSyncRetry(peer)
+				return
+			}
+			if len(dirty) == 0 {
+				delete(s.syncActive, peer)
+				s.retryMu.Unlock()
+				return
+			}
+			s.retryMu.Unlock()
+		}
+	}()
+}
+
+func (s *Service) flushDirtyPeer(ctx context.Context, peer string) bool {
+	if ShouldSkipSync(s.host.PeerSupportsOwnership(peer)) || !s.host.PeerOnline(peer) {
+		return false
+	}
+	s.syncMu.Lock()
+	epoch := s.peerSendEpoch[peer]
+	s.syncMu.Unlock()
+	if epoch == 0 {
+		if err := s.OnPeerConnected(ctx, peer); err != nil {
+			return false
+		}
+		s.syncMu.Lock()
+		epoch = s.peerSendEpoch[peer]
+		s.syncMu.Unlock()
+		if epoch == 0 {
+			return false
+		}
+	}
+	pmu := s.peerSyncLock(peer)
+	pmu.Lock()
+	defer pmu.Unlock()
+
+	dirty, err := s.st.FarDirty(peer)
+	if err != nil {
+		return false
+	}
+	if len(dirty) == 0 {
+		return true
+	}
+	allOK := true
+	for _, sid := range dirty {
+		item, err := s.buildSyncItem(sid)
+		if err != nil {
+			allOK = false
+			continue
+		}
+		req := SyncSessionReq{
+			Epoch:          epoch,
+			Session:        item.Session,
+			Seq:            item.Seq,
+			Channels:       item.Channels,
+			Recoverable:    item.Recoverable,
+			CreatedBy:      item.CreatedBy,
+			CreatedChannel: item.CreatedChannel,
+		}
+		raw, err := json.Marshal(req)
+		if err != nil {
+			allOK = false
+			continue
+		}
+		replyRaw, err := s.host.SendSyncSession(ctx, peer, raw)
+		if err != nil {
+			s.host.Logf("ownership: SyncSession %s to %s failed: %v", sid, peer, err)
+			allOK = false
+			continue
+		}
+		var resp SyncSessionResp
+		if err := json.Unmarshal(replyRaw, &resp); err != nil {
+			allOK = false
+			continue
+		}
+		if resp.Rejected == "stale epoch" {
+			s.syncMu.Lock()
+			s.peerSendEpoch[peer] = 0
+			s.syncMu.Unlock()
+			return false
+		}
+		if resp.Retryable {
+			// Transient DB/read error on R: keep dirty and retry.
+			allOK = false
+			continue
+		}
+		if resp.Rejected != "" {
+			s.host.Logf("ownership: peer %s permanently rejected SyncSession %s: %s", peer, sid, resp.Rejected)
+			_ = s.st.ClearFarDirty(peer, sid, item.Seq)
+			continue
+		}
+		if !resp.Ignored {
+			if prev, ok, _ := s.st.GetFarOwnership(sid); !ok || prev.Epoch != epoch || resp.Rev > prev.Rev {
+				_ = s.st.PutFarOwnership(sid, FarSnapshot{
+					Epoch: epoch,
+					Rev:   resp.Rev,
+					View:  resp.View,
+				})
+			}
+		}
+		_ = s.st.ClearFarDirty(peer, sid, resp.AckSeq)
+	}
+	return allOK
+}
+
+// scheduleRetry is the single deduplicated exponential backoff worker used for
+// both A->R sync retries ("sync:"+peer) and R->A push retries ("push:"+peer).
+func (s *Service) scheduleRetry(key string, fn func() bool) {
+	s.retryMu.Lock()
+	if s.closed || s.retrying[key] {
+		s.retryMu.Unlock()
+		return
+	}
+	s.retrying[key] = true
+	s.wg.Add(1)
+	s.retryMu.Unlock()
+
+	go func() {
+		defer s.wg.Done()
+		defer func() {
+			s.retryMu.Lock()
+			delete(s.retrying, key)
+			s.retryMu.Unlock()
+		}()
+		for attempt := 0; ; attempt++ {
+			delay := RetryDelays[min(attempt, len(RetryDelays)-1)]
+			t := time.NewTimer(delay)
+			select {
+			case <-s.ctx.Done():
+				t.Stop()
+				return
+			case <-t.C:
+			}
+			if fn() {
+				return
+			}
+		}
+	}()
+}
+
+func (s *Service) scheduleSyncRetry(peer string) {
+	s.scheduleRetry("sync:"+peer, func() bool {
+		return s.flushDirtyPeer(s.ctx, peer)
+	})
+}
+
+func (s *Service) schedulePushRetry(peer, sid string) {
+	s.retryMu.Lock()
+	if s.closed {
+		s.retryMu.Unlock()
+		return
+	}
+	if s.pushDirty[peer] == nil {
+		s.pushDirty[peer] = make(map[string]bool)
+	}
+	s.pushDirty[peer][sid] = true
+	s.retryMu.Unlock()
+
+	s.scheduleRetry("push:"+peer, func() bool {
+		s.retryMu.Lock()
+		sids := make([]string, 0, len(s.pushDirty[peer]))
+		for id := range s.pushDirty[peer] {
+			sids = append(sids, id)
+		}
+		s.retryMu.Unlock()
+		if len(sids) == 0 {
+			return true
+		}
+		slices.Sort(sids)
+		allOK := true
+		for _, id := range sids {
+			if !s.host.PeerOnline(peer) {
+				allOK = false
+				break
+			}
+			rec, ok, err := s.st.Get(id)
+			if err != nil {
+				allOK = false
+				continue
+			}
+			if !ok {
+				s.retryMu.Lock()
+				delete(s.pushDirty[peer], id)
+				s.retryMu.Unlock()
+				continue
+			}
+			local, err := s.host.LocalChannels(id)
+			if err != nil {
+				allOK = false
+				continue
+			}
+			_, archived, err := s.host.SessionExists(id)
+			if err != nil {
+				allOK = false
+				continue
+			}
+			pv := BuildPeerView(s.host.Node(), rec, local, archived, peer, func(chID string) bool {
+				return s.host.ChannelSharedWithPeer(chID, peer)
+			})
+			s.syncMu.Lock()
+			epoch := s.peerRecvEpoch[peer]
+			s.syncMu.Unlock()
+			raw, _ := json.Marshal(OwnershipPush{Epoch: epoch, Session: id, Rev: rec.Rev, View: pv})
+			if err := s.host.PushOwnership(s.ctx, peer, raw); err != nil {
+				allOK = false
+				continue
+			}
+			s.retryMu.Lock()
+			delete(s.pushDirty[peer], id)
+			s.retryMu.Unlock()
+		}
+		return allOK
+	})
+}
+
+func (s *Service) peerViewOf(sid, peer string) (PeerView, bool) {
+	rec, ok, err := s.st.Get(sid)
+	if err != nil || !ok {
+		return PeerView{}, false
+	}
+	local, err := s.host.LocalChannels(sid)
+	if err != nil {
+		return PeerView{}, false
+	}
+	_, archived, err := s.host.SessionExists(sid)
+	if err != nil {
+		return PeerView{}, false
+	}
+	return BuildPeerView(s.host.Node(), rec, local, archived, peer, func(chID string) bool {
+		return s.host.ChannelSharedWithPeer(chID, peer)
+	}), true
+}
+
+func (s *Service) notifyPeers(sid string, rec Record, localSeats []Seat, archived bool, skipPeer string) {
+	peers := make(map[string]bool)
+	for _, seat := range rec.RemoteRunsIn {
+		if node, _, ok := SplitChannel(seat.Channel); ok && node != s.host.Node() && node != skipPeer {
+			peers[node] = true
+		}
+	}
+	for _, ch := range rec.RemoteRecoverableIn {
+		if node, _, ok := SplitChannel(ch); ok && node != s.host.Node() && node != skipPeer {
+			peers[node] = true
+		}
+	}
+	if held, err := s.host.PeersHolding(sid); err == nil {
+		for _, peer := range held {
+			if peer != "" && peer != skipPeer {
+				peers[peer] = true
+			}
+		}
+	}
+	for peer := range peers {
+		if ShouldSkipSync(s.host.PeerSupportsOwnership(peer)) || !s.host.PeerOnline(peer) {
+			continue
+		}
+		s.syncMu.Lock()
+		epoch := s.peerRecvEpoch[peer]
+		s.syncMu.Unlock()
+		pv := BuildPeerView(s.host.Node(), rec, localSeats, archived, peer, func(chID string) bool {
+			return s.host.ChannelSharedWithPeer(chID, peer)
+		})
+		raw, err := json.Marshal(OwnershipPush{
+			Epoch:   epoch,
+			Session: sid,
+			Rev:     rec.Rev,
+			View:    pv,
+		})
+		if err != nil {
+			continue
+		}
+		if err := s.host.PushOwnership(s.ctx, peer, raw); err != nil {
+			s.host.Logf("ownership: push %s to %s failed: %v", sid, peer, err)
+			s.schedulePushRetry(peer, sid)
+		}
+	}
+}
