@@ -107,6 +107,7 @@ type Service struct {
 	syncActive  map[string]bool
 	pushActive  map[string]bool
 	retrying    map[string]bool
+	syncAuto    map[string]map[string]bool // deferred/retry changes sent with Auto=true (#3890)
 	pushDirty   map[string]map[string]int64
 	pendingArch map[string]bool
 	pendingAuto map[string]bool
@@ -129,6 +130,7 @@ func New(st Store, host Host) *Service {
 		syncActive:    make(map[string]bool),
 		pushActive:    make(map[string]bool),
 		retrying:      make(map[string]bool),
+		syncAuto:      make(map[string]map[string]bool),
 		pushDirty:     make(map[string]map[string]int64),
 		pendingArch:   make(map[string]bool),
 		pendingAuto:   make(map[string]bool),
@@ -758,6 +760,11 @@ func (s *Service) markFarChanged(peer, sid string, kick bool) error {
 		defer mu.Unlock()
 		if _, err := s.st.BumpFarSeq(sid); err != nil {
 			return err
+		}
+		// Changes queued while offline or without an active epoch must be treated as
+		// auto-reconcile on delivery so working agents finish their turn (#3890).
+		if !kick || !s.host.PeerOnline(peer) || s.peerEpoch(peer) == 0 {
+			s.markSyncAuto(peer, sid)
 		}
 		return s.st.MarkFarDirty(peer, sid)
 	}()

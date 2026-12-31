@@ -1590,9 +1590,9 @@ func TestOwnershipPhase3Regressions(t *testing.T) {
 		waitCond(t, "all unseated", func() bool {
 			return !r.s.ch.In(c1, s) && !r.s.ch.In(c2, s) && !a.s.ch.In(ca, s)
 		})
-		if len(r.s.archivedOf(c1)) != 1 || len(r.s.archivedOf(c2)) != 1 || len(a.s.archivedOf(ca)) != 1 {
-			t.Fatalf("archived lists: c1=%d c2=%d ca=%d", len(r.s.archivedOf(c1)), len(r.s.archivedOf(c2)), len(a.s.archivedOf(ca)))
-		}
+		waitCond(t, "archived lists populated", func() bool {
+			return len(r.s.archivedOf(c1)) == 1 && len(r.s.archivedOf(c2)) == 1 && len(a.s.archivedOf(ca)) == 1
+		})
 	})
 
 	t.Run("StartupOrphanAndSeatless", func(t *testing.T) {

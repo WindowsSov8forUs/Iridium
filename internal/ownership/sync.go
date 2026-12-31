@@ -58,6 +58,7 @@ type SyncSessionReq struct {
 	Epoch          int64    `json:"epoch"`
 	Session        string   `json:"session"`
 	Seq            int64    `json:"seq"`
+	Auto           bool     `json:"auto,omitempty"`
 	Channels       []Seat   `json:"channels"`
 	Recoverable    []string `json:"recoverable"`
 	CreatedBy      string   `json:"createdBy,omitempty"`
@@ -357,7 +358,7 @@ func (s *Service) HandleSyncSession(ctx context.Context, peer string, raw json.R
 		Recoverable:    req.Recoverable,
 		CreatedBy:      req.CreatedBy,
 		CreatedChannel: req.CreatedChannel,
-	}, false)
+	}, req.Auto)
 	if res.Rejected == "" && !res.Retryable {
 		s.syncMu.Lock()
 		if s.peerRecvEpoch[peer] == req.Epoch && req.Seq > s.peerLastSeq[peer][req.Session] {
@@ -366,6 +367,7 @@ func (s *Service) HandleSyncSession(ctx context.Context, peer string, raw json.R
 		s.syncMu.Unlock()
 	}
 	s.DrainPendingArchives(ctx)
+	s.DrainPendingAutoArchives(ctx)
 	return json.Marshal(res)
 }
 
@@ -544,6 +546,9 @@ func (s *Service) OnPeerConnected(ctx context.Context, peer string) error {
 	if peer == "" || ShouldSkipSync(s.host.PeerSupportsOwnership(peer)) {
 		return nil
 	}
+	s.syncMu.Lock()
+	s.peerSendEpoch[peer] = 0
+	s.syncMu.Unlock()
 	pmu := s.peerSyncLock(peer)
 	pmu.Lock()
 	defer pmu.Unlock()
@@ -597,6 +602,7 @@ func (s *Service) OnPeerConnected(ctx context.Context, peer string) error {
 		}
 		if res.ClearedTo != "" {
 			_ = s.st.ClearFarDirty(peer, res.Session, res.AckSeq)
+			s.clearSyncAutoIfClean(peer, res.Session, res.AckSeq)
 			s.host.OnOwnerCleared(res.Session, res.ClearedTo)
 			continue
 		}
@@ -609,6 +615,7 @@ func (s *Service) OnPeerConnected(ctx context.Context, peer string) error {
 			s.host.Logf("ownership: save far snapshot %s: %v", res.Session, err)
 		}
 		_ = s.st.ClearFarDirty(peer, res.Session, res.AckSeq)
+		s.clearSyncAutoIfClean(peer, res.Session, res.AckSeq)
 		if res.View.Archived {
 			s.host.OnOwnerArchived(res.Session)
 		}
@@ -867,9 +874,10 @@ func (s *Service) flushDirtyPeer(ctx context.Context, peer string) bool {
 		return true
 	}
 	allOK := true
-	for _, sid := range dirty {
+	for i, sid := range dirty {
 		item, err := s.buildSyncItem(peer, sid)
 		if err != nil {
+			s.markSyncAuto(peer, sid)
 			allOK = false
 			continue
 		}
@@ -877,6 +885,7 @@ func (s *Service) flushDirtyPeer(ctx context.Context, peer string) bool {
 			Epoch:          epoch,
 			Session:        item.Session,
 			Seq:            item.Seq,
+			Auto:           s.isSyncAuto(peer, sid),
 			Channels:       item.Channels,
 			Recoverable:    item.Recoverable,
 			CreatedBy:      item.CreatedBy,
@@ -884,34 +893,46 @@ func (s *Service) flushDirtyPeer(ctx context.Context, peer string) bool {
 		}
 		raw, err := json.Marshal(req)
 		if err != nil {
+			s.markSyncAuto(peer, sid)
 			allOK = false
 			continue
 		}
 		replyRaw, err := s.host.SendSyncSession(ctx, peer, raw)
 		if err != nil {
 			s.host.Logf("ownership: SyncSession %s to %s failed: %v", sid, peer, err)
-			allOK = false
-			continue
+			for _, rem := range dirty[i:] {
+				s.markSyncAuto(peer, rem)
+			}
+			s.syncMu.Lock()
+			s.peerSendEpoch[peer] = 0
+			s.syncMu.Unlock()
+			return false
 		}
 		var resp SyncSessionResp
 		if err := json.Unmarshal(replyRaw, &resp); err != nil {
+			s.markSyncAuto(peer, sid)
 			allOK = false
 			continue
 		}
 		if resp.Rejected == "stale epoch" {
+			for _, rem := range dirty[i:] {
+				s.markSyncAuto(peer, rem)
+			}
 			s.syncMu.Lock()
 			s.peerSendEpoch[peer] = 0
 			s.syncMu.Unlock()
 			return false
 		}
 		if resp.Retryable {
-			// Transient DB/read error on R: keep dirty and retry.
+			// Transient DB/read error on R: keep dirty and retry as auto (#3890).
+			s.markSyncAuto(peer, sid)
 			allOK = false
 			continue
 		}
 		if resp.Rejected != "" {
 			s.host.Logf("ownership: peer %s permanently rejected SyncSession %s: %s", peer, sid, resp.Rejected)
 			_ = s.st.ClearFarDirty(peer, sid, item.Seq)
+			s.clearSyncAutoIfClean(peer, sid, item.Seq)
 			continue
 		}
 		ownerArch := false
@@ -927,6 +948,7 @@ func (s *Service) flushDirtyPeer(ctx context.Context, peer string) bool {
 			}
 		}
 		_ = s.st.ClearFarDirty(peer, sid, resp.AckSeq)
+		s.clearSyncAutoIfClean(peer, sid, resp.AckSeq)
 		if ownerArch {
 			s.host.OnOwnerArchived(sid)
 		}
@@ -967,6 +989,42 @@ func (s *Service) scheduleRetry(key string, fn func() bool) {
 			}
 		}
 	}()
+}
+
+func (s *Service) peerEpoch(peer string) int64 {
+	s.syncMu.Lock()
+	defer s.syncMu.Unlock()
+	return s.peerSendEpoch[peer]
+}
+
+func (s *Service) markSyncAuto(peer, sid string) {
+	s.retryMu.Lock()
+	defer s.retryMu.Unlock()
+	if s.syncAuto[peer] == nil {
+		s.syncAuto[peer] = make(map[string]bool)
+	}
+	s.syncAuto[peer][sid] = true
+}
+
+func (s *Service) isSyncAuto(peer, sid string) bool {
+	s.retryMu.Lock()
+	defer s.retryMu.Unlock()
+	return s.syncAuto[peer][sid]
+}
+
+func (s *Service) clearSyncAutoIfClean(peer, sid string, ackSeq int64) {
+	curSeq, err := s.st.FarSeq(sid)
+	if err != nil || ackSeq < curSeq {
+		return
+	}
+	s.retryMu.Lock()
+	if m := s.syncAuto[peer]; m != nil {
+		delete(m, sid)
+		if len(m) == 0 {
+			delete(s.syncAuto, peer)
+		}
+	}
+	s.retryMu.Unlock()
 }
 
 func (s *Service) scheduleSyncRetry(peer string) {
