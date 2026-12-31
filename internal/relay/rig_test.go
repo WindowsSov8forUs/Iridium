@@ -14,6 +14,7 @@ import (
 	"github.com/kumoSleeping/iridium/internal/api"
 	"github.com/kumoSleeping/iridium/internal/channel"
 	"github.com/kumoSleeping/iridium/internal/ctx/assemble"
+	"github.com/kumoSleeping/iridium/internal/deliver"
 	"github.com/kumoSleeping/iridium/internal/gate"
 	"github.com/kumoSleeping/iridium/internal/ident"
 	"github.com/kumoSleeping/iridium/internal/route"
@@ -287,6 +288,7 @@ type fakeHost struct {
 	// input's.
 	turns    map[string]gate.Identity
 	statuses []string
+	archived map[string][]deliver.Agent
 	// agents: a status tag's targets that are agents (PlanStatus), by name; each is woken.
 	agents map[string]bool
 	// goesOn: each session's channel its work goes on in past its turn (GoesOn).
@@ -311,11 +313,14 @@ func (h *fakeHost) Far(id string) (string, bool) {
 }
 func (h *fakeHost) FarCounts(string) (bool, bool)       { return false, false }
 func (h *fakeHost) FarGone(string) (string, bool, bool) { return "", false, false }
-func (h *fakeHost) OwnName() string                     { return "here" }
-func (h *fakeHost) Same(string) (string, string, bool)  { return "", "", false }
-func (h *fakeHost) Pairs() map[string][]string          { return h.pairs }
-func (h *fakeHost) NameOf(id string) string             { return h.known[id] }
-func (h *fakeHost) TriggerWords([]api.Trigger) string   { return "" }
+func (h *fakeHost) ArchivedAgents(ch string) []deliver.Agent {
+	return h.archived[ch]
+}
+func (h *fakeHost) OwnName() string                    { return "here" }
+func (h *fakeHost) Same(string) (string, string, bool) { return "", "", false }
+func (h *fakeHost) Pairs() map[string][]string         { return h.pairs }
+func (h *fakeHost) NameOf(id string) string            { return h.known[id] }
+func (h *fakeHost) TriggerWords([]api.Trigger) string  { return "" }
 func (h *fakeHost) OnText(ts []api.Trigger) string {
 	var b strings.Builder
 	for _, t := range ts {

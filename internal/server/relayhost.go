@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/kumoSleeping/iridium/internal/api"
+	"github.com/kumoSleeping/iridium/internal/deliver"
 	"github.com/kumoSleeping/iridium/internal/gate"
 	"github.com/kumoSleeping/iridium/internal/ident"
 	"github.com/kumoSleeping/iridium/internal/relay"
@@ -75,6 +76,33 @@ func (h relayHost) Far(id string) (string, bool) {
 
 func (h relayHost) FarCounts(id string) (bool, bool)       { return h.s.farCounts(id) }
 func (h relayHost) FarGone(id string) (string, bool, bool) { return h.s.farGone(id) }
+
+func (h relayHost) ArchivedAgents(ch string) []deliver.Agent {
+	var out []deliver.Agent
+	seen := map[string]bool{}
+	add := func(session, member, nick string) {
+		if session == "" || seen[session] {
+			return
+		}
+		st, ok := h.s.knownState(session)
+		if !ok || !st.Archived || st.Gone {
+			return
+		}
+		seen[session] = true
+		out = append(out, deliver.Agent{Session: session, Member: member, Call: nick, Platform: h.s.relay.Platform(member)})
+	}
+	for _, m := range h.s.archivedOf(ch) {
+		add(m.Session, m.Member, m.Nick)
+	}
+	if ms, err := h.s.ch.Named(ch); err == nil {
+		for _, m := range ms {
+			if m.Agent() {
+				add(m.Session, m.Member, m.Shown())
+			}
+		}
+	}
+	return out
+}
 
 func (h relayHost) InputState(ctx context.Context, id, input string) (string, error) {
 	if h.s.far == nil {

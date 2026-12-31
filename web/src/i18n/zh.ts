@@ -2057,6 +2057,7 @@ export const zh = {
   "code.not_installed": "agent 程序未安装",
   "code.unsupported": "agent 不支持此操作",
   "code.agent_ending": "agent 正在停止",
+  "code.agent_archived": "已归档，恢复后才能叫醒",
   "code.not_recallable": "只能撤回成员的消息",
   "code.not_yet": "记录未写入",
   "code.color_taken": "与其他 Agent 的颜色过于接近",

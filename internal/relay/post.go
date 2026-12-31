@@ -298,10 +298,11 @@ func (r *Relay) Post(ctx context.Context, p Post) (api.SendReply, error) {
 		r.seen(ch, sender, given)
 	}
 	// Some got it, some not: said in the channel, where everyone sees whom it did not reach.
-	_, by := r.Agents(ch)
+	active, by := r.Agents(ch)
 	for _, t := range failed {
 		r.undelivered(ch, seq, by[t].Shown(), why[t], lk.Origin)
 	}
+	r.noteArchived(ch, seq, text, sender, who, lk.Origin, active)
 	return out, nil
 }
 
@@ -670,11 +671,14 @@ func (r *Relay) passOn(m channel.Message, sender string) {
 func (r *Relay) passOnWith(m channel.Message, sender string, overrideOrigin *gate.Identity, allowed map[string]bool) {
 	list, by := r.Agents(m.Channel)
 	lk := r.Chain.Of(m.Channel, sender)
+	who := deliver.From{Member: m.Author, Session: sender}
+	if overrideOrigin == nil {
+		r.noteArchived(m.Channel, m.Seq, m.Text, sender, who, lk.Origin, list)
+	}
 	if len(list) < 2 {
 		r.handoffResult(m.Channel, m.Seq, sender, lk.Origin, m.D.Wait, nil, nil)
 		return
 	}
-	who := deliver.From{Member: m.Author, Session: sender}
 	waitAgents := r.waitAgentSessions(m, sender, list)
 	wake, _, _, paused := r.wakes(m.Text, who, lk, list, waitAgents)
 	if paused {

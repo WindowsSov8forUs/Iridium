@@ -20,6 +20,7 @@ import (
 	"github.com/kumoSleeping/iridium/internal/api"
 	"github.com/kumoSleeping/iridium/internal/channel"
 	"github.com/kumoSleeping/iridium/internal/ctx/ledger"
+	"github.com/kumoSleeping/iridium/internal/deliver"
 	"github.com/kumoSleeping/iridium/internal/gate"
 	"github.com/kumoSleeping/iridium/internal/ident"
 	"github.com/kumoSleeping/iridium/internal/route"
@@ -131,6 +132,8 @@ type Host interface {
 	Far(session string) (app string, ok bool)
 	FarCounts(session string) (counts, far bool)
 	FarGone(session string) (cwd string, gone, far bool)
+	// ArchivedAgents returns channel ch's agents confirmed archived (in its archived list or still seated, excluding gone/unknown).
+	ArchivedAgents(ch string) []deliver.Agent
 	OwnName() string
 	IrNode(ir string) string
 	Drives(session string) string

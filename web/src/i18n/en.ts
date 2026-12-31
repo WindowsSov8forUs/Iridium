@@ -2057,6 +2057,7 @@ export const en: Dict = {
   "code.not_installed": "The agent's program is not installed",
   "code.unsupported": "Not supported by this agent",
   "code.agent_ending": "The agent is stopping",
+  "code.agent_archived": "Archived; restore to wake",
   "code.not_recallable": "Only a member's message can be recalled",
   "code.not_yet": "Not recorded yet",
   "code.color_taken": "Too close to another agent’s colour",
