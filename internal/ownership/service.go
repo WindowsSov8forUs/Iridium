@@ -258,6 +258,37 @@ func (s *Service) PeerHoldsSeat(sid, peer string) bool {
 	return false
 }
 
+// SeatPeers returns sorted distinct peer node IDs with active seats for sid.
+func (s *Service) SeatPeers(sid string) []string {
+	rec, ok, err := s.st.Get(sid)
+	if err != nil || !ok || len(rec.RemoteRunsIn) == 0 {
+		return nil
+	}
+	var peers []string
+	for _, seat := range rec.RemoteRunsIn {
+		if node, _, ok := SplitChannel(seat.Channel); ok && node != "" && node != s.host.Node() {
+			peers = append(peers, node)
+		}
+	}
+	return NormalizeStrings(peers)
+}
+
+// IsPeerOwned reports whether sid is channel-owned and currently has >=1 remote seat.
+func (s *Service) IsPeerOwned(sid string) bool {
+	rec, ok, err := s.st.Get(sid)
+	return err == nil && ok && rec.ForChannel && len(rec.RemoteRunsIn) > 0
+}
+
+// IsRemoteOnly reports whether sid is channel-owned with remote seats and zero local seats.
+func (s *Service) IsRemoteOnly(sid string) bool {
+	rec, ok, err := s.st.Get(sid)
+	if err != nil || !ok || !rec.ForChannel || len(rec.RemoteRunsIn) == 0 {
+		return false
+	}
+	local, err := s.host.LocalChannels(sid)
+	return err == nil && len(local) == 0
+}
+
 // CheckLeave reports whether removing sid from local channel ch leaves a
 // channel-owned session with zero remaining unarchived channels (so it must be archived).
 func (s *Service) CheckLeave(sid, ch string) (shouldArchive bool, err error) {

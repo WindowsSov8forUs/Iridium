@@ -640,6 +640,12 @@ func (s *Server) wasPeerDriven(id string) bool {
 // joinHeldValue is the held value for session id when it joins or is attached to another linked
 // Iridium's channel: peer-started if id is (or was) peer-started, else HeldOwn.
 func (s *Server) joinHeldValue(id string) string {
+	if s.own != nil {
+		if s.own.IsPeerOwned(id) {
+			return session.HeldPeer
+		}
+		return session.HeldOwn
+	}
 	if _, forPeer := s.holdersOf(id); forPeer || s.wasPeerDriven(id) {
 		return session.HeldPeer
 	}

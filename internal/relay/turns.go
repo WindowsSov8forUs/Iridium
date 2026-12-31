@@ -282,7 +282,7 @@ func (r *Relay) closeCalls(id string, over []route.Call, busyAfter bool) {
 		}
 		r.out.Happened(c.Channel, stopper, "@"+nick+" "+words, "", &ev)
 		// Started by another agent for this channel: that one is told too, unless it stopped it.
-		if sp := r.host.Spawned(id); sp != nil && sp.By != "" && sp.By != id && sp.Channel == c.Channel && !(stopped && stopper.ID == r.agentID(sp.By)) {
+		if sp := r.host.Spawned(id); sp != nil && sp.By != "" && sp.By != id && slices.Contains(r.log.Agents(c.Channel), sp.By) && !(stopped && stopper.ID == r.agentID(sp.By)) {
 			r.tellSilent(sp.By, id, nick, c)
 		}
 	}

@@ -9,6 +9,7 @@ import (
 	"github.com/kumoSleeping/iridium/internal/deliver"
 	"github.com/kumoSleeping/iridium/internal/gate"
 	"github.com/kumoSleeping/iridium/internal/ident"
+	"github.com/kumoSleeping/iridium/internal/ownership"
 	"github.com/kumoSleeping/iridium/internal/relay"
 	"github.com/kumoSleeping/iridium/internal/satori"
 	"github.com/kumoSleeping/iridium/internal/session"
@@ -29,9 +30,19 @@ func (h relayHost) OwnName() string                      { return h.s.ownName() 
 func (h relayHost) TriggerWords(on []api.Trigger) string { return h.s.triggerWords(on) }
 func (h relayHost) OnText(ts []api.Trigger) string       { return h.s.onText(ts) }
 func (h relayHost) UnnoteInput(input string)             { h.s.unnoteInput(input) }
-func (h relayHost) Spawned(id string) *api.Spawned       { return h.s.spawnedOf(id) }
-func (h relayHost) TellIn(id, ch string) bool            { return h.s.tellIn(id, ch) }
-func (h relayHost) ReadsChanged(ch string)               { h.s.readsChanged(ch) }
+func (h relayHost) Spawned(id string) *api.Spawned {
+	if h.s.own != nil {
+		by := h.s.createdBySession(id)
+		if by == "" {
+			return nil
+		}
+		_, ch, _ := ownership.SplitChannel(h.s.own.HomeOf(id))
+		return &api.Spawned{By: by, Channel: ch}
+	}
+	return h.s.spawnedOf(id)
+}
+func (h relayHost) TellIn(id, ch string) bool { return h.s.tellIn(id, ch) }
+func (h relayHost) ReadsChanged(ch string)    { h.s.readsChanged(ch) }
 func (h relayHost) PlanStatus(ch, session, body string, st satori.TurnStatus) relay.StatusPlan {
 	return h.s.planStatus(ch, session, body, st)
 }

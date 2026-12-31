@@ -217,7 +217,7 @@ func (f relayFacts) Session(id string) (relay.SessionFacts, bool) {
 func (f relayFacts) Computers(id string, o gate.Identity) (string, []assemble.Computer, bool) {
 	s := f.s
 	// A turn another Iridium called: the hosts and its person's computers there (farcomputers.go).
-	if s.heldBy(o.App, id) {
+	if s.peerDrives(o.App, id) {
 		if l, ok := s.linkOfWhose(o.App); ok {
 			return s.farComputersFor(id, l.ID, o)
 		}

@@ -618,7 +618,7 @@ export function quoteAt(m: Pick<Msg, "author">, mine: boolean, agents: Pick<Agen
  *  as, its name in the channel else its model's; call: what calls it there, callOf); or
  *  (person) a login or an app, its name as nick, its app (or 应用) as name, its avatar. node: the
  *  node it is on (node.ts nodeOf), none for this Iridium's. */
-export type AgentRow = { session: string; member: string; agent: Agent; agentName?: string; nick: string; call?: string; name: string; status: Status; on: Trigger[]; approvers?: string[]; avatar?: string; person?: boolean; node?: string; local?: boolean; via?: string };
+export type AgentRow = { session: string; member: string; agent: Agent; agentName?: string; nick: string; call?: string; name: string; status: Status; on: Trigger[]; approvers?: string[]; avatar?: string; person?: boolean; node?: string; local?: boolean; via?: string; ownership?: import("../../api/types.gen").Ownership };
 
 /** A channel's agent as every place that lists it draws it (the page's agents and header, the
  *  members' list): one row, one light. m: its member row. Before it arrives
@@ -632,7 +632,7 @@ export function agentRow(session: string, m: ChannelMember | undefined, live?: L
   const avatar = m ? m.avatar : seed?.avatar;
   const member = m?.member ?? agentID({ session, node });
   const on = m ? onOf(m.on) : seed?.wakeFrom?.length ? [{ message: { from: seed.wakeFrom } }] : [];
-  return { session, member, agent, agentName: m?.agentName, nick: m?.shown || m?.nick || seed?.nick || "", call: m ? m.nick || member : undefined, name: m?.name ?? agentName(agent), status: of ? lampOf(of) : (m?.status ?? seed?.status ?? "idle"), on, ...(avatar ? { avatar } : {}), ...(m?.approvers?.length ? { approvers: m.approvers } : {}), ...(node ? { node } : {}), local: true };
+  return { session, member, agent, agentName: m?.agentName, nick: m?.shown || m?.nick || seed?.nick || "", call: m ? m.nick || member : undefined, name: m?.name ?? agentName(agent), status: of ? lampOf(of) : (m?.status ?? seed?.status ?? "idle"), on, ...(avatar ? { avatar } : {}), ...(m?.approvers?.length ? { approvers: m.approvers } : {}), ...(node ? { node } : {}), ...(m?.ownership ? { ownership: m.ownership } : {}), local: true };
 }
 /** What agentRow reads of a session's state or list row. */
 type Lit = { agent?: string; status: Status; needs?: string; node?: string | null };
@@ -642,7 +642,7 @@ type Lit = { agent?: string; status: Status; needs?: string; node?: string | nul
  *  state says (st: carried by where its record is, who.ts recordOf), else idle. */
 export function farAgentRow(m: ChannelMember, st: Lit | undefined, via: string | undefined): AgentRow {
   const session = who(m.member).session ?? "";
-  return { session, member: m.member, agent: (m.agent ?? "") as Agent, agentName: m.agentName, nick: m.shown || m.nick || m.name || m.member, call: m.nick || m.member, name: "", status: st ? lampOf(st) : "idle", on: m.on ?? [], ...(m.approvers?.length ? { approvers: m.approvers } : {}), ...(m.avatar ? { avatar: m.avatar } : {}), ...(m.node ? { node: m.node } : {}), ...(via ? { via } : {}) };
+  return { session, member: m.member, agent: (m.agent ?? "") as Agent, agentName: m.agentName, nick: m.shown || m.nick || m.name || m.member, call: m.nick || m.member, name: "", status: st ? lampOf(st) : "idle", on: m.on ?? [], ...(m.approvers?.length ? { approvers: m.approvers } : {}), ...(m.avatar ? { avatar: m.avatar } : {}), ...(m.node ? { node: m.node } : {}), ...(via ? { via } : {}), ...(m.ownership ? { ownership: m.ownership } : {}) };
 }
 
 /** Whose card a member string opens: a person's or a Bot's, itself (its ID); a node's people's

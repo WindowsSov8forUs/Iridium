@@ -461,6 +461,9 @@ func (s *Server) initOwnership() {
 		return
 	}
 	s.own = ownership.New(ownershipStore{st: s.st}, ownershipHost{s: s})
+	if s.m != nil {
+		s.m.SetRemoteHeld(s.own.IsRemoteOnly)
+	}
 	s.ch.OnAgentJoined = func(ch, sid string) {
 		if s.own != nil {
 			if err := s.own.OnJoined(context.Background(), sid, ch); err != nil {
@@ -887,4 +890,43 @@ func (s *Server) ownershipViewFor(c caller, ch, sid string) *api.Ownership {
 		}
 	}
 	return out
+}
+
+// peerDrives reports whether peer currently holds an active seat for sid (via ownership).
+func (s *Server) peerDrives(peer, sid string) bool {
+	if s.own != nil {
+		return s.own.PeerHoldsSeat(sid, peer)
+	}
+	return s.heldBy(peer, sid)
+}
+
+// peerHoldValue returns (forChannel, ok) for peer's seat on sid via ownership.
+func (s *Server) peerHoldValue(peer, sid string) (bool, bool) {
+	if s.own != nil {
+		if !s.own.PeerHoldsSeat(sid, peer) {
+			return false, false
+		}
+		v, ok := s.own.Inspect(sid)
+		return ok && v.ForChannel, true
+	}
+	return s.heldValue(peer, sid)
+}
+
+// createdBySession resolves sid's parent agent session ID via ownership (falling back
+// to legacy spawned: only when s.own is nil).
+func (s *Server) createdBySession(sid string) string {
+	if s.own != nil {
+		cb := s.own.CreatedByOf(sid)
+		if cb == "" {
+			return ""
+		}
+		if parent, ok := s.sessionOf(cb); ok {
+			return parent
+		}
+		return ""
+	}
+	if sp := s.spawnedOf(sid); sp != nil {
+		return sp.By
+	}
+	return ""
 }

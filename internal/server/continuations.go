@@ -44,7 +44,7 @@ func (s *Server) continuationResult(w http.ResponseWriter, r *http.Request) {
 // after its turn ended. The receiving node decides if it can still resume.
 func (s *Server) returnContinuation(ctx context.Context, ir string, result relay.ContinuationResult) bool {
 	l, ok := s.links.Get(ir)
-	if !ok || !l.On || !s.heldBy(linkWhose(l), result.Session) {
+	if !ok || !l.On || !s.peerDrives(linkWhose(l), result.Session) {
 		return true
 	}
 	if s.linkc == nil {

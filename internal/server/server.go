@@ -1129,6 +1129,11 @@ func (s *Server) command(ctx context.Context, c caller, from, ch, to string, req
 		via = req.Caller
 	}
 	if session.IsClear(req.Text) {
+		if s.own != nil {
+			if archOnly, _ := s.own.IsArchivedOnly(to); archOnly {
+				return api.SendReply{}, &access.Denied{What: "clearing this agent", Rule: "all channels this agent is in are archived"}
+			}
+		}
 		nid, err := s.m.Clear(ctx, to, from)
 		if nid != "" && nid != to {
 			if err := s.st.SetOpener(nid, c.ID()); err != nil {

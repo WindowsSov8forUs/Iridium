@@ -88,7 +88,13 @@ func (s *Server) reviveDrive(app, id string, o serverlink.Offer, resume string) 
 	if err != nil || (o.Agent != "" && st.Agent != api.Agent(o.Agent)) {
 		return "", false
 	}
-	if hs, _ := s.holdersOf(here); len(hs) > 0 && (len(hs) != 1 || hs[0] != app || here != id) {
+	hs := []string(nil)
+	if s.own != nil {
+		hs = s.own.SeatPeers(here)
+	} else {
+		hs, _ = s.holdersOf(here)
+	}
+	if len(hs) > 0 && (len(hs) != 1 || hs[0] != app || here != id) {
 		return "", false
 	}
 	if err := s.st.Keep(drivesKey(app, id), here); err != nil {

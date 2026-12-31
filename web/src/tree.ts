@@ -67,9 +67,15 @@ export type Run = { id: string; name: string; phase: string; done: number; total
 /** member: a session in a channel, by the channel whose row its lamp lights. */
 export type Tree = { workspaces: WsNode[]; top: WsNode[]; archived: Session[]; where: Map<string, string>; kids: Map<string, Session[]>; runs: Map<string, Run[]>; hung: Map<string, Session[]>; unlisted: Set<string>; member: Map<string, string> };
 
-/** The channel a session is in whose row its lamp lights: the one it was started for, if it is in
- *  it still, else the first (Session.spawned, Session.in); none: in no channel. */
-export const channelOf = (s: Pick<Session, "spawned" | "in">) => (!s.in?.length ? undefined : s.spawned?.channel && s.in.includes(s.spawned.channel) ? s.spawned.channel : s.in[0]);
+const bareChannel = (full?: string) => (!full ? undefined : full.includes("/") ? full.slice(full.indexOf("/") + 1) : full);
+/** The channel a session is in whose row its lamp lights: its home channel if seated there,
+ *  else the one it was started for, else the first; none: in no channel. */
+export const channelOf = (s: Pick<Session, "ownership" | "spawned" | "in">) => {
+  if (!s.in?.length) return undefined;
+  const home = bareChannel(s.ownership?.home);
+  if (home && s.in.includes(home)) return home;
+  return s.spawned?.channel && s.in.includes(s.spawned.channel) ? s.spawned.channel : s.in[0];
+};
 
 /** How long a subagent may write nothing and still count as at work: one its parent dropped (a
  *  stop, a crash) never writes its final answer. */

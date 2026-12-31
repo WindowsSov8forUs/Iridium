@@ -789,30 +789,44 @@ export function RemoveAsk({ channel, a, anchor, open, onOpenChange }: { channel:
   // One another Iridium runs for this one: no row in the list, its state (the channel's agents',
   // carried) says where it was started.
   const st = useSession(id && !s ? id : null);
+  const own = a.ownership;
   const spawned = s?.spawned ?? st?.spawned;
+  const bare = (full?: string) => (!full ? "" : full.includes("/") ? full.slice(full.indexOf("/") + 1) : full);
+  const otherVisible = own?.runsIn?.filter((r) => bare(r.channel) !== bare(channel)) ?? [];
+  const otherHidden = own?.otherChannelsCount ?? 0;
   // Whether this agent also belongs to another unarchived channel (so plain 移出 keeps it alive there).
-  const inOtherChannel = (() => {
-    if (!id) return false;
-    const channels = s?.in ?? st?.in ?? [];
-    if (channels.some((c) => c !== channel && !(rowIn(list, c)?.archived))) return true;
-    return !!list?.some((c) => c.channel && !c.archived && c.id !== channel && c.agents?.some((a) => a.session === id));
-  })();
-  // Channel-owned agents cannot survive outside channels (kumo #871, #881):
-  // when this is its only unarchived channel, only offer 移出并归档 (no 仅移出).
-  const mustArchive = !!spawned && !inOtherChannel && (!isFar(channel) || (st?.in?.length ?? 0) <= 1);
-  const canArchive = isFar(channel) || mustArchive || (!!spawned && spawned.channel === channel);
+  const inOtherChannel = own
+    ? otherVisible.some((r) => !r.archived) || otherHidden > 0
+    : (() => {
+        if (!id) return false;
+        const channels = s?.in ?? st?.in ?? [];
+        if (channels.some((c) => c !== channel && !(rowIn(list, c)?.archived))) return true;
+        return !!list?.some((c) => c.channel && !c.archived && c.id !== channel && c.agents?.some((a) => a.session === id));
+      })();
+  const isHome = own ? !own.homeHidden && bare(own.home) === bare(channel) : !!spawned && spawned.channel === channel;
+  const mustArchive = own ? own.forChannel && isHome && !inOtherChannel && otherVisible.length === 0 : !!spawned && !inOtherChannel && (!isFar(channel) || (st?.in?.length ?? 0) <= 1);
+  const canArchive = own ? !!own.canArchive : isFar(channel) || mustArchive || (!!spawned && spawned.channel === channel);
   const hung = canArchive && list ? hungUnder(id, list) : 0;
+  const summary = (() => {
+    if (!canArchive) return t("channel.removeHint");
+    const names = otherVisible.map((r) => r.name || bare(r.channel)).join("、");
+    if (names && otherHidden > 0) return t("channel.removeArchiveOtherBoth", { names, n: otherHidden });
+    if (names) return t("channel.removeArchiveOtherNames", { names });
+    if (otherHidden > 0) return t("channel.removeArchiveOtherCount", { n: otherHidden });
+    return hung ? t("channel.removeArchiveHintN", { n: hung }) : t("channel.removeArchiveHint");
+  })();
   const out = async (archive: boolean) => {
     setBusy(archive ? "archive" : "out");
     try {
       // 移出并归档 in the one request (the server archives it first, then takes it out): the list
       // never has it out and not yet archived, shown in its folder a moment (kumo, 2026-11-26).
-      const ms = archive && id ? await change(id, { archived: true }, () => api.removeMember(channel, member, true)) : await api.removeMember(channel, member, archive);
+      const ms = archive && id ? await change(id, { archived: true }, () => api.removeMember(channel, member, true, own?.rev)) : await api.removeMember(channel, member, archive);
       // A node's channel's asked again (its rows are its node's: api.ts farMembers).
       if (isFar(channel)) void qc.invalidateQueries({ queryKey: ["members", channel] });
       else qc.setQueryData<ChannelMembers>(["members", channel], ms);
       done();
     } catch (e) {
+      if ((e as { body?: { code?: string } })?.body?.code === "conflict") void qc.invalidateQueries({ queryKey: ["members", channel] });
       toast(t("err.action"), { error: true, description: errText(e) });
     } finally {
       setBusy("");
@@ -825,7 +839,7 @@ export function RemoveAsk({ channel, a, anchor, open, onOpenChange }: { channel:
         <CardHead
           icon={<UserMinus size={16} />}
           title={title}
-          summary={canArchive ? (hung ? t("channel.removeArchiveHintN", { n: hung }) : t("channel.removeArchiveHint")) : t("channel.removeHint")}
+          summary={summary}
           keys={
             canArchive ? (
               <>

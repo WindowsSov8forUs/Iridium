@@ -200,6 +200,7 @@ export interface Session {
   agents?: ChannelAgent[];
   in?: string[];
   spawned?: Spawned;
+  ownership?: Ownership;
   /**
    * Done: a subagent that has finished (Claude: its transcript ends with its final answer, or it was stopped); the
    * sidebar shows a subagent only while it works.
@@ -2597,6 +2598,24 @@ export interface ChannelMember {
    * Its card (Profile): Avatar where it is an emoji or a colour.
    */
   avatar?: string;
+  ownership?: Ownership;
+}
+
+export interface OwnershipSeat {
+  channel: string;
+  name?: string;
+  archived?: boolean;
+}
+
+export interface Ownership {
+  forChannel: boolean;
+  home?: string;
+  homeHidden?: boolean;
+  createdBy?: string;
+  runsIn?: OwnershipSeat[];
+  otherChannelsCount?: number;
+  canArchive?: boolean;
+  rev?: number;
 }
 /**
  * ChannelMembers are a channel's members: Channel, its id.

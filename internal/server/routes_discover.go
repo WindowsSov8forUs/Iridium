@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/kumoSleeping/iridium/internal/access"
 	"github.com/kumoSleeping/iridium/internal/api"
 	"github.com/kumoSleeping/iridium/internal/fault"
 	"github.com/kumoSleeping/iridium/internal/folder"
@@ -502,7 +503,11 @@ func (s *Server) patch(ctx context.Context, id string, req api.SessionPatch) err
 			// Only agents started here that still follow this channel's directory
 			// move with it. Attached sessions and explicit overrides stay put.
 			for _, sid := range s.ch.Agents(id) {
-				if sp := s.spawnedOf(sid); sp == nil || sp.Channel != id {
+				if s.own != nil {
+					if s.own.HomeOf(sid) != s.ownFullChannel(id) {
+						continue
+					}
+				} else if sp := s.spawnedOf(sid); sp == nil || sp.Channel != id {
 					continue
 				}
 				st, ok := s.m.Where(sid)
@@ -521,6 +526,11 @@ func (s *Server) patch(ctx context.Context, id string, req api.SessionPatch) err
 		req.Name, req.Cwd = nil, nil
 		s.m.Refresh(ids)
 	} else if req.Cwd != nil {
+		if s.own != nil {
+			if archOnly, _ := s.own.IsArchivedOnly(id); archOnly {
+				return &access.Denied{What: "changing this agent's folder", Rule: "all channels this agent is in are archived"}
+			}
+		}
 		if err := s.m.SetCwd(ctx, id, *req.Cwd); err != nil {
 			return managerErr{err}
 		}

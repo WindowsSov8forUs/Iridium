@@ -1095,8 +1095,8 @@ func (s *Server) canBringThere(ctx context.Context, c caller, target string) (ok
 		return false, false
 	}
 	whose := linkWhose(l)
-	callerPeer, ok1 := s.heldValue(whose, c.session)
-	targetPeer, ok2 := s.heldValue(whose, target)
+	callerPeer, ok1 := s.peerHoldValue(whose, c.session)
+	targetPeer, ok2 := s.peerHoldValue(whose, target)
 	if !ok1 || !ok2 || !callerPeer || !targetPeer {
 		return false, false
 	}
