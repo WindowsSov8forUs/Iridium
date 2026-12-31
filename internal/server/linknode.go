@@ -1121,6 +1121,8 @@ func (s *Server) leavesThere(r *http.Request, c caller, app, sub string) (string
 		target = c.session
 	case strings.HasPrefix(m, app+"/"+ident.AgentPrefix):
 		target = strings.TrimPrefix(m, app+"/"+ident.AgentPrefix)
+	case strings.HasPrefix(m, s.self+"/"+ident.AgentPrefix):
+		target = strings.TrimPrefix(m, s.self+"/"+ident.AgentPrefix)
 	case strings.HasPrefix(m, ident.AgentPrefix):
 		target = strings.TrimPrefix(m, ident.AgentPrefix)
 	default:

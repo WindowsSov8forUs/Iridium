@@ -33,7 +33,31 @@ func (s *Store) loadNode() error {
 	return nil
 }
 
-// SessionOfMember is the session of this node member is, if it is one's agent.
+// FarApp returns the node ID that runs session if meta keeps a far:<session> row for it.
+func (s *Store) FarApp(session string) string {
+	if session == "" || s.db == nil {
+		return ""
+	}
+	var raw string
+	if err := s.db.QueryRow(`SELECT value FROM meta WHERE key = ?`, "far:"+session).Scan(&raw); err != nil || raw == "" {
+		return ""
+	}
+	var r struct {
+		App string `json:"app"`
+	}
+	if json.Unmarshal([]byte(raw), &r) != nil {
+		return ""
+	}
+	return r.App
+}
+
+// AgentID returns the canonical <running-node>/agent:<session> ID for session.
+func (s *Store) AgentID(session string) string {
+	return ident.RoutedAgentOf(s.Node(), session, s.FarApp)
+}
+
+// SessionOfMember is the session of this node member is, if it is one's local agent.
+// Kept strictly for local name-pool checks; channel membership uses routed resolution.
 func (s *Store) SessionOfMember(member string) (string, bool) {
 	return ident.LocalSession(s.Node(), member)
 }

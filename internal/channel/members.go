@@ -173,7 +173,7 @@ func (s *Service) ReID(old, next string) (map[string]int64, error) {
 // Leave takes member out of channel.
 func (s *Service) Leave(channel, member string) error {
 	var before []string
-	if _, agent := s.st.SessionOfMember(member); !agent && s.OnPeople != nil {
+	if _, agent := s.sessionOf(member); !agent && !ident.IsAgent(member) && s.OnPeople != nil {
 		before = s.People(channel)
 	}
 	ok, err := s.st.RemoveChannelMember(channel, member)
@@ -325,7 +325,8 @@ func (s *Service) CleanApprovers(list []string, self string) ([]string, error) {
 			continue
 		}
 		if s.ParseID != nil {
-			if _, err := s.ParseID(raw); err != nil {
+			var err error
+			if raw, err = s.ParseID(raw); err != nil {
 				return nil, err
 			}
 		}
@@ -645,7 +646,7 @@ func (s *Service) People(channel string) []string {
 	ms, _ := s.Members(channel)
 	var out []string
 	for _, m := range ms {
-		if !m.Agent() {
+		if !m.Agent() && !ident.IsAgent(m.Member) {
 			out = append(out, m.Member)
 		}
 	}
@@ -671,7 +672,8 @@ func (s *Service) SetPeople(channel string, people []string) error {
 	}
 	for _, p := range people {
 		if s.ParseID != nil {
-			if _, err := s.ParseID(p); err != nil {
+			var err error
+			if p, err = s.ParseID(p); err != nil {
 				return err
 			}
 		}

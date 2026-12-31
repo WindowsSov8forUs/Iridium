@@ -107,7 +107,7 @@ func (s *Server) userFilter(c caller) func(string) bool {
 			next++
 			for _, m := range members {
 				switch {
-				case m.Agent():
+				case m.Agent() || ident.IsAgent(m.Member):
 					agents[m.Member] = true
 				case m.Member == channel.Everyone:
 					everyone = true
@@ -365,11 +365,14 @@ func (s *Server) itselfOrLinked(param string) func(c caller, r *http.Request) bo
 		if itself(c, r) {
 			return true
 		}
-		if app, rest, remote := s.remoteID(r.PathValue(param)); remote && strings.HasPrefix(rest, ident.AgentPrefix) && s.forwardsForTurnOrWeb(c) {
+		who := r.PathValue(param)
+		if id, ok := s.sessionOf(who); ok {
+			return s.nonGuestAt(c, id)
+		}
+		if app, rest, remote := s.remoteID(who); remote && strings.HasPrefix(rest, ident.AgentPrefix) && s.forwardsForTurnOrWeb(c) {
 			return s.readsShared(c, app) == nil
 		}
-		id, ok := s.sessionOf(r.PathValue(param))
-		return ok && s.nonGuestAt(c, id)
+		return false
 	}
 }
 
@@ -378,7 +381,7 @@ func (s *Server) itselfOrLinked(param string) func(c caller, r *http.Request) bo
 func (s *Server) itself(param string) func(c caller, r *http.Request) bool {
 	return func(c caller, r *http.Request) bool {
 		v := strings.TrimPrefix(r.PathValue(param), "@")
-		return c.session != "" && (v == "self" || v == c.session || v == ident.AgentOf(s.self, c.session) || s.ch != nil && s.ch.Name(c.session) != "" && strings.EqualFold(v, s.ch.Name(c.session)))
+		return c.session != "" && (v == "self" || v == c.session || v == s.agentID(c.session) || v == ident.AgentOf(s.self, c.session) || s.ch != nil && s.ch.Name(c.session) != "" && strings.EqualFold(v, s.ch.Name(c.session)))
 	}
 }
 

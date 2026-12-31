@@ -466,7 +466,7 @@ func (s *Server) ownProfile(id string) (api.Profile, bool) {
 		}
 		return out, true
 	}
-	if app, login, ok := s.appLoginOf(id); ok && app != s.self && s.st != nil {
+	if app, login, ok := s.appLoginOf(id); ok && app != s.self && !ident.IsAgent(id) && s.st != nil {
 		if row, found, err := s.st.Login(app, login); err == nil && found {
 			return api.Profile{ID: id, Kind: api.CardKindPerson, Name: cmp.Or(row.Name, s.peerBoundName(id), login), Avatar: s.loginAvatarURL(app, login)}, true
 		}
@@ -518,7 +518,7 @@ func (s *Server) who(ctx context.Context, c caller, name string) (session string
 		if info, ok := s.gate().Find(name); ok {
 			return "", s.cardID(info), nil
 		}
-		if app, login, ok := s.appLoginOf(name); ok && app != s.self && s.st != nil {
+		if app, login, ok := s.appLoginOf(name); ok && app != s.self && !ident.IsAgent(name) && s.st != nil {
 			if _, found, err := s.st.Login(app, login); err == nil && found {
 				return "", s.loginID(app, login), nil
 			}
@@ -811,16 +811,18 @@ func (s *Server) waitPersonOf(ch, member string) channel.WaitWho {
 			who.Name = p.Name
 		}
 		who.Avatar = p.Avatar
-	} else if app, login, ok := s.appLoginOf(member); ok {
-		if app == s.self {
-			if p, ok := s.personProfile(login); ok {
-				if who.Name == "" {
-					who.Name = p.Name
+	} else if !ident.IsAgent(member) {
+		if app, login, ok := s.appLoginOf(member); ok {
+			if app == s.self {
+				if p, ok := s.personProfile(login); ok {
+					if who.Name == "" {
+						who.Name = p.Name
+					}
+					who.Avatar = p.Avatar
 				}
-				who.Avatar = p.Avatar
+			} else {
+				who.Avatar = s.loginAvatarURL(app, login)
 			}
-		} else {
-			who.Avatar = s.loginAvatarURL(app, login)
 		}
 	}
 	if who.Name == "" {

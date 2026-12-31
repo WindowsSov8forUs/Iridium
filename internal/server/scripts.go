@@ -694,7 +694,10 @@ func (s *Server) scriptCaller(x store.Script) caller {
 		if o, ok := s.originOf(by.Session); ok {
 			return caller{Identity: o, agent: true}
 		}
-		return caller{Identity: gate.HostIdentity, agent: true}
+		return caller{Identity: gate.Identity{App: s.self, Self: s.self, Limited: true}, agent: true}
+	}
+	if ident.IsAgent(by.Member) {
+		return caller{Identity: gate.Identity{App: s.self, Self: s.self, Limited: true}, agent: true}
 	}
 	if app, login, ok := s.appLoginOf(by.Member); ok && app != gate.HostID {
 		if login == "*" {

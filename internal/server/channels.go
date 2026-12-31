@@ -1140,6 +1140,13 @@ func (s *Server) needNamesOf(ch string, members []string) []string {
 		name := ""
 		if app, ok := strings.CutSuffix(m, "/*"); ok {
 			name = s.Tag(app)
+		} else if ident.IsAgent(m) {
+			if sid, ok := s.sessionOf(m); ok {
+				name = s.ch.ShownIn(ch, sid)
+			}
+			if name == "" {
+				name = m
+			}
 		} else {
 			if s.gate() != nil {
 				if p, ok := s.personProfile(m); ok && p.Name != "" {

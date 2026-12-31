@@ -294,7 +294,7 @@ func (s *Store) UpgradeActiveNames(updatedAt func(string) int64) error {
 		latest := make(map[string]int64)
 		keep := ""
 		for _, n := range rows {
-			id, agent := s.SessionOfMember(n.Member)
+			id, agent := s.SessionOfMember(n.Member) // local name pool only
 			if !agent {
 				keep = n.Member // a person always keeps their login name
 				break

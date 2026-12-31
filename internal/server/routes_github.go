@@ -970,7 +970,7 @@ func (s *Server) UpdateGitHubTokens() []string {
 	var out []string
 	for _, g := range all {
 		app, login, ok := s.appLoginOf(g.Member)
-		if !ok || app != s.self || login == "" || s.guestLogin(login) {
+		if !ok || app != s.self || login == "" || ident.IsAgent(g.Member) || s.guestLogin(login) {
 			continue
 		}
 		if gt := s.gate(); gt != nil {

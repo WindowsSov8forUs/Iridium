@@ -108,8 +108,23 @@ type Store interface {
 	Node() string
 }
 
-// sessionOf is the session of this node id is the agent of, if it is one.
-func (r *Relay) sessionOf(id string) (string, bool) { return ident.LocalSession(r.st.Node(), id) }
+func (r *Relay) farNode(id string) string {
+	if r.host == nil {
+		return ""
+	}
+	app, _ := r.host.Far(id)
+	return app
+}
+
+// agentID returns the canonical <running-node>/agent:<session> ID for session.
+func (r *Relay) agentID(id string) string {
+	return ident.RoutedAgentOf(r.st.Node(), id, r.farNode)
+}
+
+// sessionOf resolves id when it is a local agent or a far agent routed to its running node.
+func (r *Relay) sessionOf(id string) (string, bool) {
+	return ident.RoutedSession(r.st.Node(), id, r.farNode)
+}
 
 // Host is the rest of Iridium the relay asks (the server): an agent's own (its ir, hints, the
 // title's turn), names and faces, terminals, profiles, recalls, whose turn is whose, the @-marks,

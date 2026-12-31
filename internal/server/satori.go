@@ -651,6 +651,9 @@ func (b satoriBackend) Named(id string) []satori.Mention {
 	return out
 }
 
+// FarNode returns the running node ID for a mounted remote session ("" if local or unknown).
+func (b satoriBackend) FarNode(session string) string { return b.s.farNode(session) }
+
 // UserOf is who login id ("<node>/<login>") is now (satori.Users): a Bot of this node by its name
 // and face; another Iridium's (a node's app) as it told with its profile (link.Client.Register):
 // its name and face, its node, a Bot, or an agent of its a bot of the kind and model it said. This

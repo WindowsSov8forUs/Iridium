@@ -364,6 +364,7 @@ func NewAfter(cfg config.Config, m *session.Manager, h *hub.Hub, logf func(strin
 	s.ch.OnePerson = func(id string) string { return s.oneID(s.needMemberNorm(id)) }
 	// One another Iridium runs: its name is that one's, as its last state said it (docs/link.md).
 	s.ch.Far = s.far.FarLast
+	s.ch.FarNode = s.far.Far
 	m.SetNamed(s.ch.Name)
 	// Its face's version, the face it is drawn with (avatarOf), its image not read.
 	m.SetFaced(func(id string, st *api.SessionState) string {
