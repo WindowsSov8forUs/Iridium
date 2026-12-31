@@ -65,6 +65,7 @@ var upgrades = []upgradeStep{
 	{"0.2.124-wake-gone", (*Server).upgradeWakeGone},
 	{"0.3.0-drop-web-token", (*Server).upgradeDropWebToken},
 	{"0.3.0-agent-avatar-layers", (*Server).upgradeAgentAvatarLayers},
+	{"0.3.0-far-agent-ids", (*Server).upgradeFarAgentIDs},
 }
 
 // gatedUpgrades run once the gate is open: they need the people (persons, Tag). 0.2.113's names
@@ -1915,5 +1916,21 @@ func (s *Server) upgradeAgentAvatarLayers() error {
 		s.facesChanged()
 		s.m.Refresh(changed)
 	}
+	return nil
+}
+
+// upgradeFarAgentIDs rewrites legacy <self>/agent:<farSid> IDs to <running-node>/agent:<farSid>
+// after backing up the database to <path>.pre-agent-id.bak.
+func (s *Server) upgradeFarAgentIDs() error {
+	rep, err := s.st.UpgradeFarAgentIDs()
+	if err != nil {
+		return err
+	}
+	if rep.Changed == 0 {
+		return nil
+	}
+	s.ch.Reread()
+	s.facesChanged()
+	s.logf("server: upgrade: %d legacy far agent IDs rewritten in %dms (backup: %s)", rep.Changed, rep.Ms, rep.Backup)
 	return nil
 }
