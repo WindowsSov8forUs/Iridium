@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -1308,3 +1309,179 @@ func (h *slowTestHost) LegacyFacts(string) (ownership.LegacyFacts, error) {
 func (h *slowTestHost) ArchiveOwned(context.Context, []string) {}
 func (h *slowTestHost) OnOwnerArchived(string)                 {}
 func (h *slowTestHost) Logf(string, ...any)                    {}
+
+// Phase 3 acceptance: A->B->C chained archive, non-home restore, plain leave vs
+// whole-archive (?archive=1, 403/409, otherChannelsCount, leave announcements),
+// Agent Management local-only + Problem 4 restore/bring-back, Problem 11
+// OwnerArchived, cross-node ArchiveFromHome, offline home-channel archive
+// reconcile, and cwd follow following transferred home.
+func TestOwnershipPhase3Acceptance(t *testing.T) {
+	a, r := start(t), start(t)
+	rm := pairLink(t, r, a)
+	archOn, archOff := true, false
+
+	// 1. A -> B -> C chained archive (local) + restore A does not steal home.
+	chA1 := makeChannel(t, r, "chain-a")
+	chB1 := makeChannel(t, r, "chain-b")
+	chC1 := makeChannel(t, r, "chain-c")
+	sid := addLocalAgent(t, r, chA1, "Chainer")
+	r.want(200, "web", "POST", "/v1/internal/channels/"+chB1+"/members", api.NewMember{Session: sid}, nil)
+	r.want(200, "web", "POST", "/v1/internal/channels/"+chC1+"/members", api.NewMember{Session: sid}, nil)
+	if v, ok := r.s.own.Inspect(sid); !ok || v.Home != r.s.self+"/"+chA1 {
+		t.Fatalf("expected initial home chA1, got %+v", v)
+	}
+	// Archiving non-home chC1 does not transfer home or archive agent.
+	r.want(200, "web", "POST", "/v1/internal/channels/archive", api.ArchiveChannels{Channels: []string{chC1}, Archived: &archOn}, nil)
+	if v, ok := r.s.own.Inspect(sid); !ok || v.Home != r.s.self+"/"+chA1 || v.Archived {
+		t.Fatalf("archiving non-home changed home or archived: %+v", v)
+	}
+	r.want(200, "web", "POST", "/v1/internal/channels/archive", api.ArchiveChannels{Channels: []string{chC1}, Archived: &archOff}, nil)
+	// Archiving chA1 transfers home to earliest remaining unarchived seat chB1.
+	r.want(200, "web", "POST", "/v1/internal/channels/archive", api.ArchiveChannels{Channels: []string{chA1}, Archived: &archOn}, nil)
+	if v, ok := r.s.own.Inspect(sid); !ok || v.Home != r.s.self+"/"+chB1 || v.Archived {
+		t.Fatalf("expected home transferred to chB1, got %+v", v)
+	}
+	// Restoring chA1 does NOT steal home back from chB1.
+	r.want(200, "web", "POST", "/v1/internal/channels/archive", api.ArchiveChannels{Channels: []string{chA1}, Archived: &archOff}, nil)
+	if v, ok := r.s.own.Inspect(sid); !ok || v.Home != r.s.self+"/"+chB1 {
+		t.Fatalf("restoring chA1 stole home: %+v", v)
+	}
+	r.want(200, "web", "POST", "/v1/internal/channels/archive", api.ArchiveChannels{Channels: []string{chA1}, Archived: &archOn}, nil)
+	// Archiving chB1 transfers home to chC1.
+	r.want(200, "web", "POST", "/v1/internal/channels/archive", api.ArchiveChannels{Channels: []string{chB1}, Archived: &archOn}, nil)
+	if v, ok := r.s.own.Inspect(sid); !ok || v.Home != r.s.self+"/"+chC1 || v.Archived {
+		t.Fatalf("expected home transferred to chC1, got %+v", v)
+	}
+	// Archiving last unarchived home chC1 stops & archives sid and moves all 3 into archived:.
+	r.want(200, "web", "POST", "/v1/internal/channels/archive", api.ArchiveChannels{Channels: []string{chC1}, Archived: &archOn}, nil)
+	if v, ok := r.s.own.Inspect(sid); !ok || !v.Archived || v.Home != "" {
+		t.Fatalf("expected agent archived after chC1 archived, got %+v", v)
+	}
+	for _, ch := range []string{chA1, chB1, chC1} {
+		if r.s.ch.In(ch, sid) {
+			t.Fatalf("expected %s removed from %s", sid, ch)
+		}
+		if r.s.st.Kept(archivedKey(ch, r.s.self+"/agent:"+sid)) == "" {
+			t.Fatalf("expected %s in archived list of %s", sid, ch)
+		}
+	}
+
+	// 2. Problem 4: restore from Agent Management keeps sid in archivedOf(chC1),
+	// and bringing back from chC1 makes chC1 the new home.
+	r.want(200, "web", "POST", "/v1/internal/channels/archive", api.ArchiveChannels{Channels: []string{chC1}, Archived: &archOff}, nil)
+	r.want(200, "web", "POST", "/v1/internal/agents/archive", api.ArchiveAgents{Sessions: []string{sid}, Archived: &archOff}, nil)
+	if v, ok := r.s.own.Inspect(sid); !ok || v.Archived || v.Home != "" {
+		t.Fatalf("expected unarchived with empty home after Agent Management restore, got %+v", v)
+	}
+	if !slices.ContainsFunc(r.s.archivedOf(chC1), func(m api.ChannelMember) bool { return m.Session == sid }) {
+		t.Fatalf("Problem 4: restored agent disappeared from archivedOf(chC1)")
+	}
+	r.want(200, "web", "POST", "/v1/internal/channels/"+chC1+"/archived/"+url.PathEscape(r.s.self+"/agent:"+sid), nil, nil)
+	if v, ok := r.s.own.Inspect(sid); !ok || v.Home != r.s.self+"/"+chC1 {
+		t.Fatalf("expected brought-back chC1 to become home, got %+v", v)
+	}
+
+	// 3. Plain leave transfers home; ?archive=1 refuses non-home (403) & stale rev (409),
+	// succeeds from home, announces in other unarchived channels, and does not archive empty channels.
+	chD1 := makeChannel(t, r, "leave-d")
+	chE1 := makeChannel(t, r, "leave-e")
+	lSID := addLocalAgent(t, r, chD1, "Leaver")
+	r.want(200, "web", "POST", "/v1/internal/channels/"+chE1+"/members", api.NewMember{Session: lSID}, nil)
+	memberL := url.PathEscape(r.s.self + "/agent:" + lSID)
+	// Non-home ?archive=1 -> 403.
+	var raw string
+	if code := r.do("web", "DELETE", "/v1/internal/channels/"+chE1+"/members/"+memberL+"?archive=1", nil, &raw); code != 403 {
+		t.Fatalf("expected 403 archiving from non-home, got %d: %s", code, raw)
+	}
+	// Stale expectedRev on home -> 409.
+	if code := r.do("web", "DELETE", "/v1/internal/channels/"+chD1+"/members/"+memberL+"?archive=1&expectedRev=999", nil, &raw); code != 409 {
+		t.Fatalf("expected 409 for stale expectedRev, got %d: %s", code, raw)
+	}
+	// Plain leave from home chD1 transfers home to chE1 without archiving.
+	r.want(200, "web", "DELETE", "/v1/internal/channels/"+chD1+"/members/"+memberL, nil, nil)
+	if v, ok := r.s.own.Inspect(lSID); !ok || v.Archived || v.Home != r.s.self+"/"+chE1 {
+		t.Fatalf("expected plain leave to transfer home to chE1, got %+v", v)
+	}
+	// Whole-archive from home chE1 (joined into chF1 too) removes from both and keeps chF1 unarchived.
+	chF1 := makeChannel(t, r, "leave-f")
+	r.want(200, "web", "POST", "/v1/internal/channels/"+chF1+"/members", api.NewMember{Session: lSID}, nil)
+	vBeforeArch, _ := r.s.own.Inspect(lSID)
+	r.want(200, "web", "DELETE", "/v1/internal/channels/"+chE1+"/members/"+memberL+"?archive=1&expectedRev="+strconv.FormatInt(vBeforeArch.Rev, 10), nil, nil)
+	if v, ok := r.s.own.Inspect(lSID); !ok || !v.Archived || v.Home != "" {
+		t.Fatalf("expected whole-archive from home chE1, got %+v", v)
+	}
+	if r.s.ch.In(chF1, lSID) {
+		t.Fatalf("expected lSID removed from chF1 after whole-archive")
+	}
+	if vis, _ := r.s.st.Visibility(); !vis.Shown("", chF1) {
+		t.Fatalf("expected chF1 to remain unarchived after whole-archive")
+	}
+
+	// 4. Guest multi-channel gating & otherChannelsCount (including archived-but-seated channels).
+	// Verify CheckArchiveFromHome refuses !allowShared and guest-held parent agent when otherActive > 0.
+	chG1 := makeChannel(t, r, "gate-g")
+	chH1 := makeChannel(t, r, "gate-h")
+	gSID := addLocalAgent(t, r, chG1, "Gated")
+	r.want(200, "web", "POST", "/v1/internal/channels/"+chH1+"/members", api.NewMember{Session: gSID}, nil)
+	if _, err := r.s.own.CheckArchiveFromHome(gSID, r.s.self+"/"+chG1, 0, false, "", false); !errors.Is(err, ownership.ErrHasOtherActive) {
+		t.Fatalf("expected ErrHasOtherActive for !allowShared with active chH1, got %v", err)
+	}
+	if _, err := r.s.own.CheckArchiveFromHome(gSID, r.s.self+"/"+chG1, 0, true, r.s.self+"/agent:other", false); !errors.Is(err, ownership.ErrNotCreator) {
+		t.Fatalf("expected ErrNotCreator, got %v", err)
+	}
+	// Redacted hidden count via ownershipViewFor for a channel-less caller (no access to chH1).
+	if ov := r.s.ownershipViewFor(caller{}, chG1, gSID); ov == nil || ov.OtherChannelsCount != 1 {
+		t.Fatalf("expected otherChannelsCount=1 for caller without chH1 access, got %+v", ov)
+	}
+	// Archiving chH1 keeps it counted in otherChannelsCount (design.md 8) while allowing !allowShared.
+	r.want(200, "web", "POST", "/v1/internal/channels/archive", api.ArchiveChannels{Channels: []string{chH1}, Archived: &archOn}, nil)
+	if ov := r.s.ownershipViewFor(caller{}, chG1, gSID); ov == nil || ov.OtherChannelsCount != 1 {
+		t.Fatalf("expected archived-but-seated chH1 still counted in otherChannelsCount=1, got %+v", ov)
+	}
+	if _, err := r.s.own.CheckArchiveFromHome(gSID, r.s.self+"/"+chG1, 0, false, "", false); err != nil {
+		t.Fatalf("expected !allowShared allowed when only archived chH1 remains, got %v", err)
+	}
+
+	// 5. Agent Management lists ONLY local agents on A (far agent from R excluded).
+	chFarA := makeChannel(t, a, "far-home-a")
+	var farMS api.ChannelMembers
+	a.want(200, "web", "POST", "/v1/internal/channels/"+chFarA+"/members", api.NewMember{Agent: api.AgentClaude, Node: rm.App, Nick: "RemoteOnly"}, &farMS)
+	farSID := farMS.Members[slices.IndexFunc(farMS.Members, func(m api.ChannelMember) bool { return m.Nick == "RemoteOnly" })].Session
+	var managedA []api.ManagedAgent
+	a.want(200, "web", "GET", "/v1/internal/agents", nil, &managedA)
+	if slices.ContainsFunc(managedA, func(m api.ManagedAgent) bool { return m.ID == farSID }) {
+		t.Fatalf("Agent Management on A leaked remote session %s", farSID)
+	}
+
+	// 6. Cross-node ArchiveFromHome: A archives farSID from its home chFarA -> removed on R too.
+	chFarR := makeChannel(t, r, "far-side-r")
+	r.want(200, "web", "POST", "/v1/internal/channels/"+chFarR+"/members", api.NewMember{Session: farSID}, nil)
+	waitCond(t, "A knows farSID home is chFarA", func() bool {
+		snap, ok := a.s.own.FarSnapshot(farSID)
+		return ok && snap.View.Home == a.s.self+"/"+chFarA
+	})
+	memberFar := url.PathEscape(r.s.self + "/agent:" + farSID)
+	// Non-home R channel refuses ?archive=1.
+	if code := r.do("web", "DELETE", "/v1/internal/channels/"+chFarR+"/members/"+memberFar+"?archive=1", nil, &raw); code != 403 {
+		t.Fatalf("expected 403 on non-home R channel, got %d: %s", code, raw)
+	}
+	a.want(200, "web", "DELETE", "/v1/internal/channels/"+chFarA+"/members/"+memberFar+"?archive=1", nil, nil)
+	waitCond(t, "R archived farSID and removed from chFarR", func() bool {
+		v, ok := r.s.own.Inspect(farSID)
+		return ok && v.Archived && !r.s.ch.In(chFarR, farSID)
+	})
+
+	// 7. Problem 11: OwnerArchived from R's Agent Management removes agent from A's channel into archived:.
+	chP11 := makeChannel(t, a, "p11-a")
+	var p11MS api.ChannelMembers
+	a.want(200, "web", "POST", "/v1/internal/channels/"+chP11+"/members", api.NewMember{Agent: api.AgentClaude, Node: rm.App, Nick: "P11"}, &p11MS)
+	p11SID := p11MS.Members[slices.IndexFunc(p11MS.Members, func(m api.ChannelMember) bool { return m.Nick == "P11" })].Session
+	waitCond(t, "R tracks p11 in chP11", func() bool {
+		v, ok := r.s.own.Inspect(p11SID)
+		return ok && v.Home == a.s.self+"/"+chP11
+	})
+	r.want(200, "web", "POST", "/v1/internal/agents/archive", api.ArchiveAgents{Sessions: []string{p11SID}, Archived: &archOn}, nil)
+	waitCond(t, "A moves p11 out of chP11 into archived: after OwnerArchived", func() bool {
+		return !a.s.ch.In(chP11, p11SID) && a.s.st.Kept(archivedKey(chP11, r.s.self+"/agent:"+p11SID)) != ""
+	})
+}

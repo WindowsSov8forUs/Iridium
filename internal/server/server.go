@@ -101,6 +101,7 @@ type Server struct {
 	own             *ownership.Service
 	ownConns        sync.Map // peer app -> active sessions.Conn for ownership pushes
 	inArchiveBatch  atomic.Int32
+	ownArchMu       sync.Map   // sid -> *sync.Mutex serializing onOwnerArchived
 	farPage         sync.Mutex // what the pages are told of a far session, with whether its work goes on as it is then (sayFar)
 	toldAway        sync.Map   // a session's id → the turn ranAway last told it in (profile.go)
 	farListed       sync.Map   // a far session's id → what the list showed of it last (linksessions.go)

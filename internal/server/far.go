@@ -504,8 +504,10 @@ func (s *Server) farLeft(ctx context.Context, id string) {
 	if err := s.far.Remote(r.App).Close(ctx, id); err != nil {
 		s.logf("server: session %s elsewhere: telling it done with: %v", id, err)
 	}
-	if st, err := s.ss.State(id); err == nil && st.Archived {
-		return
+	if chs, err := (ownershipHost{s: s}).LocalArchivedChannels(id); err == nil && len(chs) > 0 {
+		if st, err := s.ss.State(id); err == nil && st.Archived {
+			return
+		}
 	}
 	s.dropFar(id)
 }

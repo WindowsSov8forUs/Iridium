@@ -655,7 +655,7 @@ func (p linkPeer) CheckCall(m sessions.Msg) (sessions.Peer, error) {
 	if !l.On {
 		return nil, &access.Denied{What: what, Rule: "the Link is off"}
 	}
-	if m.M == "SyncOwnership" || m.M == "SyncSession" {
+	if m.M == "SyncOwnership" || m.M == "SyncSession" || m.M == "ArchiveFromHome" {
 		return p, nil
 	}
 	// What that Iridium's people do to an agent this one runs for it (sessions.PeerMay, Drives

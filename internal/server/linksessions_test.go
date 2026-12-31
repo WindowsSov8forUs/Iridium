@@ -919,10 +919,12 @@ func TestFarAgentCard(t *testing.T) {
 	for _, node := range []*live{a, b} {
 		var rows []api.ManagedAgent
 		node.want(200, "web", "GET", "/v1/internal/agents/managed", nil, &rows)
-		if !slices.ContainsFunc(rows, func(row api.ManagedAgent) bool {
-			return row.ID == far && (node == a || len(row.In) == 1 && row.In[0].ID == ch)
-		}) {
-			t.Fatalf("managed at %s: %+v", node.s.self, rows)
+		hasFar := slices.ContainsFunc(rows, func(row api.ManagedAgent) bool { return row.ID == far })
+		if node == a && !hasFar {
+			t.Fatalf("managed at running node %s missing %s: %+v", node.s.self, far, rows)
+		}
+		if node == b && hasFar {
+			t.Fatalf("managed at channel node %s leaked remote %s: %+v", node.s.self, far, rows)
 		}
 	}
 
@@ -982,13 +984,10 @@ func TestFarAgentCard(t *testing.T) {
 	for _, id := range []string{old, ch} {
 		b.want(200, "web", "POST", "/v1/internal/channels/archive", api.ArchiveChannels{Channels: []string{id}, Archived: &on}, nil)
 	}
-	if b.s.ch.In(old, far) || len(b.s.archivedOf(old)) != 1 {
-		t.Fatal("archived subscription not moved to recoverable members")
-	}
+	waitCond(t, "channel archive releases peer and archives both memberships", func() bool {
+		return !b.s.ch.In(old, far) && len(b.s.archivedOf(old)) == 1 && !b.s.ch.In(ch, far) && a.s.remoteHolder(far) == ""
+	})
 	checkSnapshot()
-	if a.s.remoteHolder(far) != "" || b.s.ch.In(ch, far) {
-		t.Fatal("channel archive did not release the peer")
-	}
 }
 
 // An agent of A puts itself in a channel of B's (docs/link.md "加入"): a member there as one A

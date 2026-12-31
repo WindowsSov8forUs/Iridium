@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/kumoSleeping/iridium/internal/api"
@@ -391,7 +392,7 @@ func (h ownershipHost) ArchiveOwned(ctx context.Context, sids []string) {
 }
 
 func (h ownershipHost) OnOwnerArchived(sid string) {
-	go h.s.onOwnerArchived(sid)
+	go h.s.onOwnerArchived(sid, false)
 }
 
 func (h ownershipHost) Logf(format string, args ...any) {
@@ -712,11 +713,15 @@ func (s *Server) archiveOwned(ctx context.Context, sids []string) {
 // onOwnerArchived runs on channel node A when running node R archives sid globally.
 // Moves sid out of every local channel into archived: (announcing only in unarchived
 // channels) and marks its far record archived while preserving state for archivedOf.
-func (s *Server) onOwnerArchived(sid string) {
+func (s *Server) onOwnerArchived(sid string, force bool) {
 	if sid == "" || s.far == nil || s.far.Far(sid) == "" {
 		return
 	}
-	if s.own != nil {
+	v, _ := s.ownArchMu.LoadOrStore(sid, &sync.Mutex{})
+	mu := v.(*sync.Mutex)
+	mu.Lock()
+	defer mu.Unlock()
+	if !force && s.own != nil {
 		if snap, ok := s.own.FarSnapshot(sid); ok && !snap.View.Archived {
 			return
 		}
@@ -738,7 +743,7 @@ func (s *Server) onOwnerArchived(sid string) {
 		}
 		touched = append(touched, ch)
 	}
-	if len(chs) > 0 {
+	if len(chs) > 0 || force {
 		s.farLeft(ctx, sid)
 		touched = append(touched, sid)
 		s.membersChanged(touched...)
@@ -792,7 +797,7 @@ func (s *Server) archiveRemoteFromHome(ctx context.Context, c caller, ch, id str
 	case http.StatusBadRequest:
 		return fault.New(fault.BadRequest, resp.Error)
 	case 0, http.StatusOK:
-		s.onOwnerArchived(id)
+		s.onOwnerArchived(id, true)
 		return nil
 	default:
 		return fmt.Errorf("ownership: ArchiveFromHome failed (%d): %s", resp.Status, resp.Error)
