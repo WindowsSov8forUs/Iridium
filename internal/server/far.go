@@ -37,7 +37,6 @@ type farRow struct {
 	App   string    `json:"app"`
 	Login string    `json:"login"`
 	Kind  api.Agent `json:"kind,omitempty"`
-	Card  bool      `json:"card,omitempty"`
 
 	// Pending: that Iridium is yet to be asked to carry it on (Open with it as Resume), as the
 	// next time it connects: one this Iridium had before (revived, or of the kind it had for
@@ -440,8 +439,7 @@ func (s *Server) farMember(ctx context.Context, c caller, ch string, req api.New
 	if err != nil {
 		return "", err
 	}
-	hasCard := req.UsedTemplate != "" || req.UsedAppearance != "" || req.Template != "" || req.Appearance != ""
-	if err := s.keepFar(id, farRow{App: req.App, Login: req.Login, Card: hasCard}); err != nil {
+	if err := s.keepFar(id, farRow{App: req.App, Login: req.Login}); err != nil {
 		return "", err
 	}
 	if err := s.st.SetOpener(id, c.ID()); err != nil {
@@ -462,6 +460,7 @@ func (s *Server) farMember(ctx context.Context, c caller, ch string, req api.New
 			Appearance:     cmp.Or(req.UsedAppearance, req.Appearance),
 			AppearanceNode: req.UsedAppearanceNode,
 		}) {
+			s.noteSessionKindUse(id)
 			s.hub.Set("modeluses", s.modelUsesSeq.Add(1))
 		}
 	}

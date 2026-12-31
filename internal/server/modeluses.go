@@ -42,9 +42,19 @@ func (s *Server) modelUses(w http.ResponseWriter, r *http.Request) {
 }
 
 const (
-	kindUsePrefix  = "kinduse:"
-	kindHidePrefix = "kindhide:"
+	kindUsePrefix     = "kinduse:"
+	kindHidePrefix    = "kindhide:"
+	kindUseSessPrefix = "kindusesess:"
 )
+
+func (s *Server) noteSessionKindUse(id string) {
+	if id == "" {
+		return
+	}
+	if err := s.st.Keep(kindUseSessPrefix+id, "1"); err != nil {
+		s.logf("server: kind use session %s: %v", id, err)
+	}
+}
 
 func normalizeKindUse(u api.KindUse) api.KindUse {
 	if u.Model == "default" {
@@ -264,6 +274,14 @@ func (s *Server) recentKindUses(ctx context.Context, who string) []api.KindUse {
 	}
 
 	// Include sessions opened before recent model snapshots were recorded.
+	notedSessions := map[string]bool{}
+	if kept, err := s.st.KeptUnder(kindUseSessPrefix); err == nil {
+		for k := range kept {
+			if id, ok := strings.CutPrefix(k, kindUseSessPrefix); ok && id != "" {
+				notedSessions[id] = true
+			}
+		}
+	}
 	owned := func(id string) bool {
 		op, ok := s.openerOf(id)
 		return ok && s.memberOf(caller{Identity: op}) == who
@@ -271,11 +289,10 @@ func (s *Server) recentKindUses(ctx context.Context, who string) []api.KindUse {
 
 	if list, err := s.m.List(ctx); err == nil {
 		for _, x := range list {
-			if x.Channel || x.Subagent || x.Node != "" || x.Agent == "" || !owned(x.ID) {
+			if x.Channel || x.Subagent || x.Node != "" || x.Agent == "" || notedSessions[x.ID] || !owned(x.ID) {
 				continue
 			}
-			// Sessions created with a template/appearance/persona already record their own launch snapshot;
-			// do not fabricate a duplicate bare-model history row from them.
+			// Legacy sessions created with a template/appearance/persona are not bare-model launches.
 			if p := s.st.Profile(store.ChannelProfileKey(x.ID)); p.FaceTemplate != "" || p.FaceAppearance != "" || p.Role != "" || p.Persona != "" || p.Avatar != "" {
 				continue
 			}
@@ -303,11 +320,11 @@ func (s *Server) recentKindUses(ctx context.Context, who string) []api.KindUse {
 	if farRows, err := s.st.KeptUnder(farPrefix); err == nil {
 		for k, raw := range farRows {
 			id, ok := strings.CutPrefix(k, farPrefix)
-			if !ok || id == "" || !owned(id) {
+			if !ok || id == "" || notedSessions[id] || !owned(id) {
 				continue
 			}
 			var row farRow
-			if json.Unmarshal([]byte(raw), &row) != nil || row.App == "" || row.Login == "" || row.Card {
+			if json.Unmarshal([]byte(raw), &row) != nil || row.App == "" || row.Login == "" {
 				continue
 			}
 			var st *api.SessionState

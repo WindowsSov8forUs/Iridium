@@ -20,7 +20,7 @@ import {
   type ReactNode,
 } from "react";
 import { api, queryClient } from "../../api/client";
-import type { Agent, AgentChoices, Appearance, ChannelMembers, Model, NewMember, Template } from "../../api/types.gen";
+import type { Agent, AgentChoices, Appearance, ChannelMembers, KindUse, Model, NewMember, Template } from "../../api/types.gen";
 import { agentsAt, canUseHost, manages, useAppsAt, useMe } from "../../data";
 import { isAgent } from "../../who";
 import { isFar } from "../../node";
@@ -217,6 +217,21 @@ function useHorizontalWheel(ref: RefObject<HTMLElement | null>, active = true, o
   }, [ref, active, onMove]);
 }
 
+/** Aggregate all launches (bare or with template/appearance) for one model: a bare hide
+ *  tombstone suppresses uses at or before it, while any newer launch restores the model. */
+export function modelRecentUse(saved: readonly KindUse[], model: Pick<Model, "value" | "resolved">) {
+  const matches = saved.filter((x) => (x.model || "") === model.value || (!!model.resolved && x.model === model.resolved));
+  let hiddenAt = 0;
+  for (const x of matches) {
+    if (x.hidden && !x.template && !x.appearance && x.used > hiddenAt) hiddenAt = x.used;
+  }
+  let latest: KindUse | undefined;
+  for (const x of matches) {
+    if (!x.hidden && x.used > hiddenAt && (!latest || x.used > latest.used)) latest = x;
+  }
+  return { use: latest, hidden: !latest && hiddenAt > 0 };
+}
+
 function useSources(channel: string) {
   const qc = useQueryClient();
   const via = isFar(channel) ? channel : undefined;
@@ -241,7 +256,7 @@ function useSources(channel: string) {
   const sources: Source[] = [];
   for (const [i, { h, agent, at }] of catalog.entries()) {
     const choices = lists[i]?.data;
-    const saved = (recent ?? []).filter((x) => (x.node ?? "") === h.id && x.agent === agent && !x.template && !x.appearance);
+    const saved = (recent ?? []).filter((x) => (x.node ?? "") === h.id && x.agent === agent);
     const preferred = draftDefault(choices, rememberedModel(agent, at)).def;
     const models: Model[] = (choices?.models ?? []).filter((m) => knownModel(m.value));
     if (preferred && !knownModel(preferred.value) && knownModel(preferred.resolved) && !models.some((m) => m.value === preferred.resolved)) {
@@ -252,7 +267,7 @@ function useSources(channel: string) {
         models.push({ value: x.model, name: x.model });
     if (!models.length) models.push({ ...preferred, value: "", name: preferred?.name || agentName(agent) });
     for (const model of models) {
-      const use = saved.find((x) => (x.model || "") === model.value || (!!model.resolved && x.model === model.resolved));
+      const { use, hidden } = modelRecentUse(saved, model);
       const levels = model.noEffort ? [] : (model.efforts ?? choices?.efforts ?? []);
       const effort = pickedEffort(choices, model.value) || draftEffort(choices, model.value, use?.effort ?? "");
       const key = JSON.stringify([h.id, agent, model.value]);
@@ -265,7 +280,7 @@ function useSources(channel: string) {
         avatar: model.avatar || use?.avatar,
         nodeName: h.name,
         name: model.name || agentName(agent),
-        used: use?.hidden ? -1 : (use?.used ?? (model === preferred || model.value === preferred?.resolved || model.default ? 1 : 0)),
+        used: hidden ? -1 : (use?.used ?? (model === preferred || model.value === preferred?.resolved || model.default ? 1 : 0)),
         body: {
           agent,
           ...(h.id ? { node: h.id } : {}),

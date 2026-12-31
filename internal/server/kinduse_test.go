@@ -262,6 +262,15 @@ func TestKindUseTemplateNoPhantomAndGuestScopeBlocked(t *testing.T) {
 		t.Fatalf("expected exactly 1 templated entry with no phantom bare row, got %+v", recent)
 	}
 
+	// 1b. Launching once without naming a model also produces only 1 bare entry (no duplicate resolved-model backfill).
+	ch2 := l.create(200, "web", api.NewSession{Agent: api.AgentClaude, Cwd: atHost(l.work), Text: "second"})
+	l.waitReply("web", ch2, "ok: second")
+	var recent2 []api.KindUse
+	l.want(200, "web", "GET", "/v1/internal/model-uses?used=recent", nil, &recent2)
+	if len(recent2) != 2 {
+		t.Fatalf("expected exactly 2 entries (templated + bare), got %+v", recent2)
+	}
+
 	// 2. A guest (no host grant, or guild-only grant) calling scope=all never sees other users' history.
 	other := l.s.personID("alice")
 	l.s.noteKindUse(other, api.KindUse{Agent: api.AgentClaude, Model: "opus", Used: 1000})

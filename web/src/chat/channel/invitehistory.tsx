@@ -2,7 +2,7 @@
 import { Menu } from "@base-ui/react/menu";
 import { useQueryClient } from "@tanstack/react-query";
 import { useQuery } from "../../api/query";
-import { ChevronRight, LoaderCircle, X } from "lucide-react";
+import { ChevronRight, LoaderCircle, Trash2 } from "lucide-react";
 import { useId, useRef, useState } from "react";
 import { api } from "../../api/client";
 import type { Agent, App, Apps, KindUse, Login, NewMember } from "../../api/types.gen";
@@ -11,11 +11,12 @@ import { t, useLang } from "../../i18n";
 import { findCard, recentKindsQ, useChannelAppearances, useChannelTemplates } from "../../libraries";
 import { farNode, isFar, nodeIn } from "../../node";
 import { NodeBadge, NodeChip } from "../../nodebadge";
+import { Pills } from "../../pills";
 import { sharedKinds, farKind } from "../../agentkinds";
 import { nodeArg } from "../../places";
 import { useCarried } from "../../store";
 import { errText, toast } from "../../toast";
-import { agentName, ago, Avatar, cn, Logo, MenuPortal, useLongPress, useMinute } from "../../ui";
+import { agentName, ago, Avatar, cn, Logo, MenuPortal, SureKey, useLongPress, useMinute } from "../../ui";
 import { levelName } from "../effort";
 import { choicesQ, type At } from "../choices";
 import {
@@ -153,23 +154,15 @@ export function HistoryRows({
       <div className="flex min-h-7 items-center justify-between gap-2 px-2.5 py-1 text-xs text-ink-3 select-none">
         <span className="truncate">{t("invite.recentUsed")}</span>
         {canGlobal && (
-          <div role="group" aria-label={t("invite.history")} className="inline-flex shrink-0 items-center gap-0.5 rounded-md bg-ink/[0.045] p-0.5">
-            {(["me", "all"] as const).map((s) => (
-              <button
-                key={s}
-                type="button"
-                aria-pressed={scope === s}
-                data-history-scope={s}
-                onClick={() => changeScope(s)}
-                className={cn(
-                  "g-press h-5 cursor-pointer rounded-[5px] px-1.5 text-[11px] font-medium outline-none transition-colors",
-                  scope === s ? "bg-picked text-ink shadow-[0_0.5px_1.5px_oklch(0_0_0/0.12),0_0_0_0.5px_oklch(0_0_0/0.06)]" : "text-ink-3 hover:text-ink",
-                )}
-              >
-                {t(s === "me" ? "invite.scopeMe" : "invite.scopeAll")}
-              </button>
-            ))}
-          </div>
+          <Pills
+            label={t("invite.history")}
+            value={scope}
+            onChange={changeScope}
+            options={[
+              { value: "me", label: t("invite.scopeMe") },
+              { value: "all", label: t("invite.scopeAll") },
+            ]}
+          />
         )}
       </div>
       {items.length === 0 ? (
@@ -184,6 +177,7 @@ export function HistoryRows({
               now={now}
               off={busy !== null}
               busy={busy === `hist:${item.key}`}
+              canRemove={full}
               put={put}
               onRemove={() => void remove(item.use)}
               wake={wake}
@@ -202,6 +196,7 @@ function HistoryRow({
   now,
   off,
   busy,
+  canRemove,
   put,
   onRemove,
   wake,
@@ -223,6 +218,7 @@ function HistoryRow({
   now: number;
   off: boolean;
   busy: boolean;
+  canRemove: boolean;
   put: ReturnType<typeof useAdd>["put"];
   onRemove: () => void;
   wake: Wake;
@@ -355,21 +351,18 @@ function HistoryRow({
     </>
   );
 
-  const removeButton = (
-    <button
-      type="button"
-      aria-label={t("invite.removeHistory")}
-      title={t("invite.removeHistory")}
-      data-history-remove=""
-      onClick={(e) => {
-        e.stopPropagation();
-        onRemove();
-      }}
-      className="g-press grid size-6 shrink-0 cursor-pointer place-items-center rounded-md text-ink-3 outline-none hover:bg-ink/[0.07] hover:text-ink focus-visible:bg-ink/[0.07] focus-visible:text-ink pointer-coarse:size-8"
-    >
-      <X size={13} />
-    </button>
-  );
+  const removeButton = canRemove ? (
+    <span onClick={(e) => e.stopPropagation()} className="inline-flex shrink-0">
+      <SureKey
+        label={t("invite.removeHistory")}
+        sure={t("invite.removeHistorySure")}
+        run={onRemove}
+        className="size-6 pointer-coarse:size-8"
+      >
+        <Trash2 size={13} />
+      </SureKey>
+    </span>
+  ) : null;
 
   if (pages) {
     return (
@@ -401,7 +394,7 @@ function HistoryRow({
                 e.stopPropagation();
                 pages.push({ id: pageId, title });
               }}
-              className="g-press grid size-7 shrink-0 cursor-pointer place-items-center rounded-md text-ink-3 outline-none hover:bg-ink/[0.07] hover:text-ink"
+              className="g-press grid size-7 shrink-0 cursor-pointer place-items-center rounded-md text-ink-3 outline-none hover:g-picked hover:text-ink focus-visible:g-picked focus-visible:text-ink"
             >
               <ChevronRight size={14} />
             </button>
@@ -458,7 +451,7 @@ function HistoryRow({
                   e.stopPropagation();
                   setTweakOpen((v) => !v);
                 }}
-                className="g-press grid size-6 shrink-0 cursor-pointer place-items-center rounded-md text-ink-3 outline-none hover:bg-ink/[0.07] hover:text-ink focus-visible:bg-ink/[0.07] focus-visible:text-ink"
+                className="g-press grid size-6 shrink-0 cursor-pointer place-items-center rounded-md text-ink-3 outline-none hover:g-picked hover:text-ink focus-visible:g-picked focus-visible:text-ink pointer-coarse:size-8"
               >
                 <ChevronRight size={14} />
               </button>

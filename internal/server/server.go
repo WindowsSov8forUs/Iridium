@@ -987,6 +987,7 @@ func (s *Server) create(ctx context.Context, c caller, req api.NewSession) (stri
 					Appearance:     cmp.Or(req.UsedAppearance, req.Appearance),
 					AppearanceNode: req.UsedAppearanceNode,
 				}) {
+					s.noteSessionKindUse(id)
 					s.hub.Set("modeluses", s.modelUsesSeq.Add(1))
 				}
 			}
