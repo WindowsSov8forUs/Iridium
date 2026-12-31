@@ -440,11 +440,11 @@ func (h ownershipHost) ArchiveOwned(ctx context.Context, sids []string) error {
 	return h.s.archiveOwned(ctx, sids)
 }
 
-func (h ownershipHost) IsWorking(sid string) bool {
-	if h.s.m == nil || sid == "" {
+func (s *Server) isWorking(sid string) bool {
+	if s.m == nil || sid == "" {
 		return false
 	}
-	st, err := h.s.m.State(sid)
+	st, err := s.m.State(sid)
 	if err != nil {
 		return false
 	}
@@ -453,6 +453,10 @@ func (h ownershipHost) IsWorking(sid string) bool {
 		return true
 	}
 	return false
+}
+
+func (h ownershipHost) IsWorking(sid string) bool {
+	return h.s.isWorking(sid)
 }
 
 func (h ownershipHost) PeerJoining(sid, peer string) bool {
@@ -471,7 +475,7 @@ func (h ownershipHost) ClearedTo(oldSID string) string {
 	if h.s.st == nil || oldSID == "" {
 		return ""
 	}
-	return h.s.st.Kept("cleared-to:" + oldSID)
+	return h.s.st.NextCleared(oldSID)
 }
 
 func (h ownershipHost) Logf(format string, args ...any) {
@@ -889,18 +893,36 @@ func (s *Server) drainPendingUnseats(_ context.Context) {
 	s.leaveAllLocalChannels(active)
 }
 
-func (s *Server) notePeerJoining(sid, peer string) {
-	if sid == "" || peer == "" {
-		return
-	}
-	s.peerJoining.Store(peer+"\x00"+sid, time.Now())
+type peerJoinEntry struct {
+	at          time.Time
+	emptyBefore bool
 }
 
-func (s *Server) clearPeerJoining(sid, peer string) {
+func (s *Server) notePeerJoining(sid, peer string, emptyBefore bool) {
 	if sid == "" || peer == "" {
 		return
 	}
-	s.peerJoining.Delete(peer + "\x00" + sid)
+	key := peer + "\x00" + sid
+	if !emptyBefore {
+		if v, ok := s.peerJoining.Load(key); ok {
+			if prev, ok := v.(peerJoinEntry); ok && prev.emptyBefore && time.Since(prev.at) <= 2*time.Minute {
+				emptyBefore = true
+			}
+		}
+	}
+	s.peerJoining.Store(key, peerJoinEntry{at: time.Now(), emptyBefore: emptyBefore})
+}
+
+func (s *Server) clearPeerJoining(sid, peer string) bool {
+	if sid == "" || peer == "" {
+		return false
+	}
+	v, ok := s.peerJoining.LoadAndDelete(peer + "\x00" + sid)
+	if !ok {
+		return false
+	}
+	e, ok := v.(peerJoinEntry)
+	return ok && e.emptyBefore && time.Since(e.at) <= 2*time.Minute
 }
 
 func (s *Server) isPeerJoining(sid, peer string) bool {
@@ -912,8 +934,8 @@ func (s *Server) isPeerJoining(sid, peer string) bool {
 	if !ok {
 		return false
 	}
-	t, ok := v.(time.Time)
-	if !ok || time.Since(t) > 2*time.Minute {
+	e, ok := v.(peerJoinEntry)
+	if !ok || time.Since(e.at) > 2*time.Minute {
 		s.peerJoining.Delete(key)
 		return false
 	}
@@ -1029,7 +1051,7 @@ func (s *Server) onOwnerCleared(oldSID, nextSID string) {
 	}
 	s.cleared(oldSID, nextSID)
 	if s.st != nil {
-		_ = s.st.DeleteFarSyncState(oldSID)
+		_ = s.st.ClearFarSnapshot(oldSID)
 	}
 	s.farLeft(ctx, oldSID)
 	if s.own != nil && len(oldChs) > 0 {

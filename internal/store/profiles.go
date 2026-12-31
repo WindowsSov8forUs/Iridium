@@ -119,13 +119,20 @@ func (s *Store) AvatarVersions(prefix string) (map[string]string, error) {
 
 // ---- the sessions before a cleared one ----
 
+// NextCleared is the session session was most recently cleared into (MoveAgent), or "".
+func (s *Store) NextCleared(session string) string {
+	var next string
+	_ = s.db.QueryRow(`SELECT session FROM session_before WHERE before = ? ORDER BY at DESC LIMIT 1`, session).Scan(&next)
+	return next
+}
+
 // Now is the session session goes on as now: the one it was cleared into, and on through each
 // cleared after (MoveAgent); session itself if it never was.
 func (s *Store) Now(session string) string {
 	seen := map[string]bool{session: true}
 	for range 64 {
-		var next string
-		if s.db.QueryRow(`SELECT session FROM session_before WHERE before = ? ORDER BY at DESC LIMIT 1`, session).Scan(&next) != nil || seen[next] {
+		next := s.NextCleared(session)
+		if next == "" || seen[next] {
 			break
 		}
 		seen[next] = true

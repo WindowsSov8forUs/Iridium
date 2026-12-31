@@ -873,12 +873,19 @@ func (p linkPeer) Open(ctx context.Context, o sessions.Open) (string, error) {
 					return "", err
 				}
 			}
+			emptyBefore := false
+			if s.own != nil {
+				if v, ok := s.own.Inspect(here); ok && v.Home == "" {
+					emptyBefore = true
+				}
+			}
 			if err := s.st.Keep(heldKey(here, app), session.HeldPeer); err != nil {
 				return "", err
 			}
 			if err := s.st.ForgetKept(droveKey(here, app)); err != nil {
 				return "", err
 			}
+			s.notePeerJoining(here, app, emptyBefore)
 			if s.own != nil {
 				if err := s.own.RecordPeerHold(here, app, true); err != nil {
 					s.logf("ownership: record peer hold %s for %s: %v", here, app, err)
@@ -935,10 +942,17 @@ func (p linkPeer) Open(ctx context.Context, o sessions.Open) (string, error) {
 				return "", err
 			}
 		}
+		emptyBefore := false
+		if s.own != nil {
+			if v, ok := s.own.Inspect(resume); ok && v.Home == "" {
+				emptyBefore = true
+			}
+		}
 		hv := s.joinHeldValue(resume)
 		if err := s.st.Keep(heldKey(resume, app), hv); err != nil {
 			return "", err
 		}
+		s.notePeerJoining(resume, app, emptyBefore)
 		if s.own != nil {
 			if err := s.own.RecordPeerHold(resume, app, hv == session.HeldPeer); err != nil {
 				s.logf("ownership: record peer hold %s for %s: %v", resume, app, err)
@@ -988,7 +1002,7 @@ func (p linkPeer) Open(ctx context.Context, o sessions.Open) (string, error) {
 			return "", err
 		}
 		s.m.Refresh([]string{here})
-		s.notePeerJoining(here, app)
+		s.notePeerJoining(here, app, false)
 		if s.own != nil {
 			if err := s.own.RecordPeerHold(here, app, true); err != nil {
 				s.logf("ownership: record peer hold %s for %s: %v", here, app, err)
@@ -1018,27 +1032,46 @@ func (p linkPeer) Close(ctx context.Context, id string) error {
 	if err := p.s.st.ForgetKept(heldKey(id, whose)); err != nil {
 		return err
 	}
-	p.s.clearPeerJoining(id, whose)
+	emptyBefore := p.s.clearPeerJoining(id, whose)
 	if p.s.own != nil {
-		if err := p.s.own.DropPeerHold(id, whose); err != nil {
+		var err error
+		if emptyBefore {
+			err = p.s.own.CancelPeerHold(id, whose)
+		} else {
+			err = p.s.own.DropPeerHold(id, whose)
+		}
+		if err != nil {
 			p.s.logf("ownership: drop peer hold %s for %s: %v", id, whose, err)
 		}
 		p.s.own.DrainPendingArchives(ctx)
 	}
-	if !forPeer {
+	if !forPeer || emptyBefore {
+		if emptyBefore && p.s.m != nil {
+			p.s.m.Refresh([]string{id})
+		}
 		return nil
 	}
 	if err := p.s.st.Keep(droveKey(id, whose), "1"); err != nil {
 		return err
 	}
 	if rem, _ := p.s.holdersOf(id); len(rem) == 0 && (p.s.ch == nil || len(p.s.ch.Of(id)) == 0) {
-		if p.s.m != nil {
-			if err := p.s.m.ArchiveTree(ctx, id, true); err != nil && !errors.Is(err, session.ErrNotFound) {
+		// /clear leaves a busy old session to finish its turn (session/clear.go);
+		// MoveAgent already moved its ownership row to next, so Close must not cut it off (#3819).
+		clearedBusy := false
+		if p.s.st != nil && p.s.st.NextCleared(id) != "" && p.s.isWorking(id) {
+			if _, hasRec, err := p.s.st.GetOwnership(id); err == nil && !hasRec {
+				clearedBusy = true
+			}
+		}
+		if !clearedBusy {
+			if p.s.m != nil {
+				if err := p.s.m.ArchiveTree(ctx, id, true); err != nil && !errors.Is(err, session.ErrNotFound) {
+					return err
+				}
+				p.s.forgetFarSession(id)
+			} else if err := p.s.ss.Stop(ctx, id); err != nil && !errors.Is(err, session.ErrNotLive) {
 				return err
 			}
-			p.s.forgetFarSession(id)
-		} else if err := p.s.ss.Stop(ctx, id); err != nil && !errors.Is(err, session.ErrNotLive) {
-			return err
 		}
 	}
 	p.s.m.Refresh([]string{id})

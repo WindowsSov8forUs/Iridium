@@ -1027,6 +1027,13 @@ func (s *Server) nodeMembersAt(w http.ResponseWriter, r *http.Request, sub strin
 			s.error(w, r, err)
 			return true
 		}
+		emptyBefore := false
+		if s.own != nil {
+			if v, ok := s.own.Inspect(sid); ok && v.Home == "" {
+				emptyBefore = true
+			}
+		}
+		s.notePeerJoining(sid, app, emptyBefore)
 		if s.own != nil {
 			if err := s.own.RecordPeerHold(sid, app, hv == session.HeldPeer); err != nil {
 				s.logf("ownership: record peer hold %s for %s: %v", sid, app, err)
@@ -1058,10 +1065,17 @@ func (s *Server) nodeMembersAt(w http.ResponseWriter, r *http.Request, sub strin
 	})
 	if !had {
 		if !in {
+			emptyBefore := s.clearPeerJoining(sid, app)
 			if err := s.st.ForgetKept(heldKey(sid, app)); err != nil {
 				s.logf("server: %s, not let in at %s: %v", sid, app, err)
 			} else if s.own != nil {
-				if err := s.own.DropPeerHold(sid, app); err != nil {
+				var err error
+				if emptyBefore {
+					err = s.own.CancelPeerHold(sid, app)
+				} else {
+					err = s.own.DropPeerHold(sid, app)
+				}
+				if err != nil {
 					s.logf("ownership: drop peer hold %s for %s: %v", sid, app, err)
 				}
 			}

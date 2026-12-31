@@ -266,7 +266,15 @@ func deleteOwnershipTx(tx *sql.Tx, sid string) error {
 }
 
 func deleteFarSyncStateTx(tx *sql.Tx, sid string) error {
-	for _, p := range []string{farSeqPrefix, farOwnershipPrefix} {
+	return clearFarSyncStateTx(tx, sid, false)
+}
+
+func clearFarSyncStateTx(tx *sql.Tx, sid string, keepSeq bool) error {
+	prefixes := []string{farSeqPrefix, farOwnershipPrefix}
+	if keepSeq {
+		prefixes = []string{farOwnershipPrefix}
+	}
+	for _, p := range prefixes {
 		if err := txKeep(tx, p+sid, ""); err != nil {
 			return err
 		}
@@ -465,6 +473,18 @@ func (s *Store) DeleteFarSyncState(sid string) error {
 		return nil
 	}
 	return s.Tx(func(tx *sql.Tx) error {
-		return deleteFarSyncStateTx(tx, sid)
+		return clearFarSyncStateTx(tx, sid, false)
+	})
+}
+
+// ClearFarSnapshot removes far-ownership: and far-dirty:* entries for sid while
+// keeping far-seq: monotonic so a cleared session later restored and re-joined
+// is not dropped by peerLastSeq (#3819).
+func (s *Store) ClearFarSnapshot(sid string) error {
+	if sid == "" {
+		return nil
+	}
+	return s.Tx(func(tx *sql.Tx) error {
+		return clearFarSyncStateTx(tx, sid, true)
 	})
 }

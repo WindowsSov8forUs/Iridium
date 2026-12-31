@@ -730,8 +730,12 @@ func (s *Service) recomputeLocalWithOrphan(sid string, archivedOverride *bool, f
 		Legacy:      leg,
 		Preferred:   preferred,
 	})
-	// Do not create rows for untracked sessions that have no seats or legacy ownership.
+	// Do not create rows for untracked sessions that have no seats or legacy ownership,
+	// nor recreate an archived ghost row right after /clear moved it to next (#3819).
 	if !hasRec && !next.ForChannel && len(local) == 0 && len(next.RemoteRunsIn) == 0 {
+		return false, nil
+	}
+	if !hasRec && archived && len(local) == 0 && len(next.RemoteRunsIn) == 0 && s.host.ClearedTo(sid) != "" {
 		return false, nil
 	}
 	if !hasRec || !EqualRecords(rec, next) || forceBump {

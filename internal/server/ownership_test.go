@@ -1746,9 +1746,9 @@ func TestOwnershipStage3bRegressions(t *testing.T) {
 					st, err := r.s.m.State(c)
 					return err == nil && st.Archived
 				})
-				if len(a.s.archivedOf(ca)) != 1 {
-					t.Fatalf("expected %s in A archived list after offline %s", c, how)
-				}
+				waitCond(t, "A archived list updated after offline "+how, func() bool {
+					return len(a.s.archivedOf(ca)) == 1
+				})
 			})
 		}
 	})
@@ -1865,6 +1865,193 @@ func TestOwnershipStage3bRegressions(t *testing.T) {
 		})
 		if vAfter, _ := r.s.own.Inspect(c); vAfter.Rev != vBefore.Rev {
 			t.Fatalf("rename bumped rev %d -> %d", vBefore.Rev, vAfter.Rev)
+		}
+	})
+}
+
+func TestOwnershipStage3cRegressions(t *testing.T) {
+	t.Parallel()
+
+	addFar := func(t *testing.T, a *live, app, ch, nick string) string {
+		t.Helper()
+		var ms api.ChannelMembers
+		a.want(200, "web", "POST", "/v1/internal/channels/"+ch+"/members", api.NewMember{Agent: api.AgentClaude, Node: app, Nick: nick}, &ms)
+		i := slices.IndexFunc(ms.Members, func(m api.ChannelMember) bool { return m.Nick == nick })
+		if i < 0 {
+			t.Fatalf("far agent %s not found in %s", nick, ch)
+		}
+		return ms.Members[i].Session
+	}
+
+	t.Run("PushRejectsWrongPeer", func(t *testing.T) {
+		a, r, d := start(t), start(t), start(t)
+		app := pairLink(t, r, a).App
+		var made serverlink.View
+		d.want(200, "socket", "POST", "/v1/internal/serverlinks", serverlink.NewLink{
+			Name: "Dee", URL: a.base, As: "asDee",
+			Users: []api.MachineMember{{Who: a.s.self + "/*", All: true, Harness: []string{"*"}}},
+		}, &made)
+		waitCond(t, "Dee pairing need at A", func() bool {
+			var ns api.Needs
+			a.want(200, "socket", "GET", "/v1/internal/needs", nil, &ns)
+			for _, n := range ns.Pending {
+				if n.Kind == api.NeedAppJoin && n.Name == "asDee" {
+					a.want(200, "socket", "POST", "/v1/internal/needs/"+n.ID, api.NeedAnswer{Allow: true}, nil)
+					return true
+				}
+			}
+			return false
+		})
+		var appD string
+		waitCond(t, "Dee remote ready at A", func() bool {
+			var apps api.Apps
+			a.want(200, "socket", "GET", "/v1/internal/apps", nil, &apps)
+			for _, x := range apps.Apps {
+				if x.Type == "iridium" && x.Name == "asDee" && a.s.far.Remote(x.ID).Online() {
+					appD = x.ID
+					return true
+				}
+			}
+			return false
+		})
+		ca, cb, cr := makeChannel(t, a, "ca"), makeChannel(t, a, "cb"), makeChannel(t, r, "cr")
+		c := addFar(t, a, app, ca, "H")
+		c2 := addFar(t, a, app, cb, "K")
+		other := addLocalAgent(t, r, cr, "Private")
+		waitCond(t, "initial far homes synced", func() bool {
+			v1, ok1 := r.s.own.Inspect(c)
+			v2, ok2 := r.s.own.Inspect(c2)
+			return ok1 && ok2 && v1.Home == a.s.self+"/"+ca && v2.Home == a.s.self+"/"+cb
+		})
+		rawClear, _ := json.Marshal(ownership.OwnershipPush{Session: c, OwnerClearedTo: other})
+		if err := a.s.own.HandleOwnershipPush(context.Background(), appD, rawClear); err == nil {
+			t.Fatal("expected forged OwnerClearedTo push from wrong peer to fail")
+		}
+		rawArch, _ := json.Marshal(ownership.OwnershipPush{Session: c2, OwnerArchived: true})
+		if err := a.s.own.HandleOwnershipPush(context.Background(), appD, rawArch); err == nil {
+			t.Fatal("expected forged OwnerArchived push from wrong peer to fail")
+		}
+		rawView, _ := json.Marshal(ownership.OwnershipPush{Session: c2, Rev: 999, View: ownership.PeerView{Session: c2, Node: app, ForChannel: true, Archived: true, Rev: 999}})
+		if err := a.s.own.HandleOwnershipPush(context.Background(), appD, rawView); err == nil {
+			t.Fatal("expected forged PeerView push from wrong peer to fail")
+		}
+		if !a.s.ch.In(ca, c) || a.s.ch.In(ca, other) || !a.s.ch.In(cb, c2) {
+			t.Fatalf("forged push mutated channels: inCa=%v otherInCa=%v inCb=%v", a.s.ch.In(ca, c), a.s.ch.In(ca, other), a.s.ch.In(cb, c2))
+		}
+	})
+
+	t.Run("RestoredOldNotSwappedOnReconnect", func(t *testing.T) {
+		a := start(t)
+		rn := startPersistNode(t, t.TempDir())
+		t.Cleanup(rn.stop)
+		r := rn.liveView()
+		app := pairLink(t, r, a).App
+		ca, ca2 := makeChannel(t, a, "ca"), makeChannel(t, a, "ca2")
+		c := addFar(t, a, app, ca, "H")
+		a.send("web", ca, api.Send{Text: "@H before"})
+		a.waitSaid("web", ca, "ok: #", "before")
+		a.idle(c)
+		a.send("web", ca, api.Send{Text: "@H /clear"})
+		waitCond(t, "old cleared and archived", func() bool {
+			st, err := r.s.m.State(c)
+			return !a.s.ch.In(ca, c) && err == nil && st.Archived
+		})
+		if r.s.st.NextCleared(c) == "" {
+			t.Fatal("expected session_before entry for cleared session")
+		}
+		if r.s.st.Kept("cleared-to:"+c) != "" {
+			t.Fatal("cleared-to meta key must not be written")
+		}
+		r.want(200, "web", "PATCH", "/v1/internal/sessions/"+c, map[string]any{"archived": false}, nil)
+		a.want(200, "web", "POST", "/v1/internal/channels/"+ca2+"/members", api.NewMember{Session: c, Node: app}, nil)
+		waitCond(t, "restored old joined ca2", func() bool {
+			v, ok := r.s.own.Inspect(c)
+			return ok && v.Home == a.s.self+"/"+ca2
+		})
+		rn.stop()
+		waitCond(t, "R offline", func() bool { return !a.s.far.Remote(app).Online() })
+		rn.start()
+		r = rn.liveView()
+		waitCond(t, "R online after restart", func() bool { return a.s.far.Remote(app).Online() })
+		time.Sleep(1200 * time.Millisecond)
+		st, err := r.s.m.State(c)
+		if !a.s.ch.In(ca2, c) || err != nil || st.Archived {
+			t.Fatalf("restored old session swapped/archived after reconnect: inCa2=%v archived=%v err=%v", a.s.ch.In(ca2, c), st.Archived, err)
+		}
+	})
+
+	t.Run("BusyClearLetsTurnFinish", func(t *testing.T) {
+		for _, how := range []string{"from A", "from R, A in it"} {
+			t.Run(how, func(t *testing.T) {
+				a, r := start(t), start(t)
+				app := pairLink(t, r, a).App
+				ca, cr := makeChannel(t, a, "ca"), makeChannel(t, r, "cr")
+				c := addFar(t, a, app, ca, "H")
+				if how != "from A" {
+					r.want(200, "web", "POST", "/v1/internal/channels/"+cr+"/members", api.NewMember{Session: c, Nick: "HR"}, nil)
+				}
+				waitCond(t, "initial home synced", func() bool {
+					v, ok := r.s.own.Inspect(c)
+					return ok && v.Home == a.s.self+"/"+ca
+				})
+				f := filepath.Join(t.TempDir(), "go")
+				r.ownTurn(c, f+" UNTIL")
+				r.running(c)
+				if how == "from A" {
+					a.send("web", ca, api.Send{Text: "@H /clear"})
+				} else {
+					r.send("web", cr, api.Send{Text: "@HR /clear"})
+				}
+				waitCond(t, "A replaced old with new", func() bool { return !a.s.ch.In(ca, c) })
+				time.Sleep(500 * time.Millisecond)
+				st, err := r.s.m.State(c)
+				if err != nil || st.Status != api.StatusRunning || st.Archived {
+					t.Fatalf("busy clear %s interrupted old turn: status=%s archived=%v err=%v", how, st.Status, st.Archived, err)
+				}
+				if err := os.WriteFile(f, nil, 0o600); err != nil {
+					t.Fatal(err)
+				}
+				waitCond(t, "old turn finished with ok:", func() bool {
+					st2, err := r.s.m.State(c)
+					return err == nil && st2.Last != nil && strings.HasPrefix(st2.Last.Text, "ok:")
+				})
+				st2, _ := r.s.m.State(c)
+				if st2.Archived {
+					t.Fatalf("busy clear %s archived old session after turn finished", how)
+				}
+			})
+		}
+	})
+
+	t.Run("FailedJoinRestoresEmptyHome", func(t *testing.T) {
+		a, r := start(t), start(t)
+		app := pairLink(t, r, a).App
+		ca, cr := makeChannel(t, a, "ca"), makeChannel(t, r, "cr")
+		addLocalAgent(t, a, ca, "Taken")
+		s := addLocalAgent(t, r, cr, "L")
+		r.want(200, "web", "PATCH", "/v1/internal/sessions/"+s, map[string]any{"archived": true}, nil)
+		r.want(200, "web", "PATCH", "/v1/internal/sessions/"+s, map[string]any{"archived": false}, nil)
+		code := a.do("web", "POST", "/v1/internal/channels/"+ca+"/members", api.NewMember{Session: s, Node: app, Nick: "Taken"}, nil)
+		if code != http.StatusConflict {
+			t.Fatalf("expected 409 nick conflict, got %d", code)
+		}
+		waitCond(t, "restored home back to empty", func() bool {
+			v, ok := r.s.own.Inspect(s)
+			st, err := r.s.m.State(s)
+			return ok && v.Home == "" && len(v.RunsIn) == 0 && err == nil && !st.Archived
+		})
+		rm := a.s.far.Remote(app)
+		if _, err := rm.Open(context.Background(), sessions.Open{Resume: s, Only: true}); err != nil {
+			t.Fatal(err)
+		}
+		if err := rm.Close(context.Background(), s); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(500 * time.Millisecond)
+		v, ok := r.s.own.Inspect(s)
+		st, err := r.s.m.State(s)
+		if !ok || v.Home != "" || len(v.RunsIn) != 0 || err != nil || st.Archived {
+			t.Fatalf("Open+Close after restore archived/kept home: ok=%v home=%q runsIn=%v archived=%v err=%v", ok, v.Home, v.RunsIn, st.Archived, err)
 		}
 	})
 }

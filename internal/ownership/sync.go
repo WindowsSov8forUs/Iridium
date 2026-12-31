@@ -227,16 +227,23 @@ func (s *Service) HandleSyncOwnership(ctx context.Context, peer string, raw json
 // drops its held: entry or a join attempt fails, while preserving peer's
 // remote_recoverable_in entries (#3507).
 func (s *Service) DropPeerHold(sid, peer string) error {
-	return s.clearPeer(sid, peer, false, "", false)
+	return s.clearPeer(sid, peer, false, "", false, false)
+}
+
+// CancelPeerHold drops peer's provisional "<peer>/*" hold after a failed join
+// on a session that had no home before Open (e.g. restored from Agent Management),
+// returning Home to "" instead of treating the aborted join as an owed archive (#3819).
+func (s *Service) CancelPeerHold(sid, peer string) error {
+	return s.clearPeer(sid, peer, false, "", false, true)
 }
 
 func (s *Service) clearPeerSeats(sid, peer string, auto bool) {
-	if err := s.clearPeer(sid, peer, true, peer, auto); err != nil {
+	if err := s.clearPeer(sid, peer, true, peer, auto, false); err != nil {
 		s.host.Logf("ownership: clearPeerSeats %s/%s: %v", sid, peer, err)
 	}
 }
 
-func (s *Service) clearPeer(sid, peer string, clearRecov bool, skipPeer string, auto bool) error {
+func (s *Service) clearPeer(sid, peer string, clearRecov bool, skipPeer string, auto, cancelJoin bool) error {
 	if sid == "" || peer == "" {
 		return nil
 	}
@@ -272,6 +279,9 @@ func (s *Service) clearPeer(sid, peer string, clearRecov bool, skipPeer string, 
 		preferred = rec.Home
 	}
 	prev := rec
+	if cancelJoin && len(localSeats) == 0 && len(remote) == 0 && rec.Home == FullChannel(peer, "*") {
+		prev.Home = ""
+	}
 	next := ComputeRecord(ComputeInput{
 		Node:        s.host.Node(),
 		Session:     sid,
@@ -625,8 +635,8 @@ func (s *Service) HandleOwnershipPush(_ context.Context, peer string, raw json.R
 	if err := json.Unmarshal(raw, &msg); err != nil {
 		return fmt.Errorf("ownership: decode OwnershipPush: %w", err)
 	}
-	if msg.Session == "" || (msg.View.Node != "" && msg.View.Node != peer) {
-		return fmt.Errorf("ownership: OwnershipPush node mismatch (%q vs %q)", msg.View.Node, peer)
+	if msg.Session == "" || peer == "" || s.host.FarApp(msg.Session) != peer || (msg.View.Node != "" && msg.View.Node != peer) {
+		return fmt.Errorf("ownership: OwnershipPush rejected for %q from %q (owner %q, view node %q)", msg.Session, peer, s.host.FarApp(msg.Session), msg.View.Node)
 	}
 	s.syncMu.Lock()
 	curEpoch := s.peerSendEpoch[peer]
@@ -646,9 +656,12 @@ func (s *Service) HandleOwnershipPush(_ context.Context, peer string, raw json.R
 	return err
 }
 
-func (s *Service) applyOwnershipPush(_ string, curEpoch int64, msg OwnershipPush) error {
+func (s *Service) applyOwnershipPush(peer string, curEpoch int64, msg OwnershipPush) error {
 	if msg.Epoch != 0 && msg.Epoch != curEpoch {
 		return nil
+	}
+	if msg.Session == "" || peer == "" || s.host.FarApp(msg.Session) != peer || (msg.View.Node != "" && msg.View.Node != peer) {
+		return fmt.Errorf("ownership: OwnershipPush rejected for %q from %q (owner %q, view node %q)", msg.Session, peer, s.host.FarApp(msg.Session), msg.View.Node)
 	}
 	mu := s.sessionLock(msg.Session)
 	mu.Lock()
@@ -723,6 +736,14 @@ func (s *Service) resolveCleared(sid string) string {
 	seen := map[string]bool{}
 	for cur != "" && !seen[cur] {
 		seen[cur] = true
+		// Once a cleared session is restored/reused it gets an active/non-empty ownership row
+		// again (MoveAgent moved the old row to next); stop following session_before from it (#3819).
+		if rec, hasRec, err := s.st.Get(cur); err == nil && hasRec {
+			_, archived, exErr := s.host.SessionExists(cur)
+			if (exErr == nil && !archived) || rec.Home != "" || len(rec.RemoteRunsIn) > 0 || len(rec.RemoteRecoverableIn) > 0 {
+				break
+			}
+		}
 		next := s.host.ClearedTo(cur)
 		if next == "" {
 			break

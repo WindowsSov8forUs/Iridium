@@ -102,7 +102,7 @@ type Server struct {
 	ownConns        sync.Map // peer app -> active sessions.Conn for ownership pushes
 	inArchiveBatch  atomic.Int32
 	ownArchMu       sync.Map   // sid -> *sync.Mutex serializing onOwnerArchived
-	peerJoining     sync.Map   // peer+"\x00"+sid -> time.Time (Open before first SyncSession)
+	peerJoining     sync.Map   // peer+"\x00"+sid -> peerJoinEntry (Open before first SyncSession)
 	unseatMu        sync.Mutex
 	pendingUnseat   map[string]bool
 	farPage         sync.Mutex // what the pages are told of a far session, with whether its work goes on as it is then (sayFar)
