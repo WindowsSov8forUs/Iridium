@@ -16,6 +16,7 @@ import (
 // legacy/mixed-version peer placeholder).
 type Seat struct {
 	Channel  string `json:"channel"`
+	Name     string `json:"name,omitempty"`
 	Archived bool   `json:"archived"`
 	JoinedAt int64  `json:"joinedAt"`
 }
@@ -163,8 +164,9 @@ func EqualRecords(a, b Record) bool {
 	if a.Session != b.Session || a.ForChannel != b.ForChannel || a.Home != b.Home || a.CreatedBy != b.CreatedBy {
 		return false
 	}
-	return slices.Equal(NormalizeSeats(a.RemoteRunsIn), NormalizeSeats(b.RemoteRunsIn)) &&
-		slices.Equal(NormalizeStrings(a.RemoteRecoverableIn), NormalizeStrings(b.RemoteRecoverableIn))
+	return slices.EqualFunc(NormalizeSeats(a.RemoteRunsIn), NormalizeSeats(b.RemoteRunsIn), func(x, y Seat) bool {
+		return x.Channel == y.Channel && x.Archived == y.Archived && x.JoinedAt == y.JoinedAt
+	}) && slices.Equal(NormalizeStrings(a.RemoteRecoverableIn), NormalizeStrings(b.RemoteRecoverableIn))
 }
 
 // MergePeerSeats replaces peer's seats in existing with incoming (all assumed

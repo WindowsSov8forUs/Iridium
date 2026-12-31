@@ -537,7 +537,7 @@ describe("a node's agent's menu (docs/link.md \"谁\"; kumo, 2026-12-08: 远端�
     const prevList = undefined;
     setCarried("list", [{ id: "s1", agent: "claude", status: "idle", cwd: "/w", createdAt: 1, updatedAt: 2, in: ["otae/c1"], spawned: { channel: "otae/c1" } } as Session]);
     try {
-      const ownInFar = farAgentRow({ member: "home/agent:s1", session: "s1", nick: "Sora", agent: "claude", on: [] }, undefined, "otae");
+      const ownInFar = farAgentRow({ member: "home/agent:s1", session: "s1", nick: "Sora", agent: "claude", on: [], ownership: { forChannel: true, home: "otae/c1", canArchive: true, mustArchive: false, runsIn: [{ channel: "home/c2", name: "Local2", archived: false }] } }, undefined, "otae");
       await draw(<RemoveAsk channel="otae/c1" a={ownInFar} anchor={{ current: document.body }} open onOpenChange={() => {}} />);
       const buttons = [...document.querySelectorAll<HTMLButtonElement>('[role="alertdialog"] button')].map((b) => b.textContent?.trim());
       expect(buttons).toEqual([t("me.cancel"), t("channel.removeOnly"), t("channel.removeArchive")]);
@@ -564,7 +564,7 @@ describe("a node's agent's menu (docs/link.md \"谁\"; kumo, 2026-12-08: 远端�
   });
 
   test("each done there, by otae/k1, otae/agent:k1, otae/c1; nothing asked by k1 as this one's", async () => {
-    const box = await draw(<AgentFace channel="otae/c1" a={kaede} call={() => {}} record={() => {}} may size={28} />);
+    const box = await draw(<AgentFace channel="otae/c1" a={{ ...kaede, ownership: { forChannel: true, home: "otae/c1", canArchive: true, mustArchive: false } }} call={() => {}} record={() => {}} may size={28} />);
     const face = box.querySelector<HTMLButtonElement>("button[aria-label^='Kaede']")!;
     const open = async () => {
       await act(async () => face.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, clientX: 10, clientY: 10 })));

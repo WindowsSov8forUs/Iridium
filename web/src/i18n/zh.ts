@@ -804,6 +804,7 @@ export const zh = {
   "channel.removeArchive": "移出并归档",
   "channel.removeArchiveHint": "为这个频道开的会话，可在归档里恢复",
   "channel.removeArchiveHintN": "为这个频道开的会话；它拉起的 {n} 个一并归档",
+  "channel.removeArchiveHungSuffix": "；它拉起的 {n} 个一并归档",
   "channel.removeArchiveOtherNames": "归档后将停止运行，并同时从“{names}”移出",
   "channel.removeArchiveOtherCount": "归档后将停止运行，并同时从另外 {n} 个其他频道移出",
   "channel.removeArchiveOtherBoth": "归档后将停止运行，并同时从“{names}”及另外 {n} 个其他频道移出",

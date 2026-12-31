@@ -804,6 +804,7 @@ export const en: Dict = {
   "channel.removeArchive": "Remove and archive",
   "channel.removeArchiveHint": "Opened for this channel; restorable from the archive",
   "channel.removeArchiveHintN": "Opened for this channel; the {n} it started are archived too",
+  "channel.removeArchiveHungSuffix": "; the {n} it started are archived too",
   "channel.removeArchiveOtherNames": "Stops running and also removes from “{names}”",
   "channel.removeArchiveOtherCount": "Stops running and also removes from {n} other channels",
   "channel.removeArchiveOtherBoth": "Stops running and also removes from “{names}” and {n} other channels",

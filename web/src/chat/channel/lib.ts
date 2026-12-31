@@ -620,6 +620,22 @@ export function quoteAt(m: Pick<Msg, "author">, mine: boolean, agents: Pick<Agen
  *  node it is on (node.ts nodeOf), none for this Iridium's. */
 export type AgentRow = { session: string; member: string; agent: Agent; agentName?: string; nick: string; call?: string; name: string; status: Status; on: Trigger[]; approvers?: string[]; avatar?: string; person?: boolean; node?: string; local?: boolean; via?: string; ownership?: import("../../api/types.gen").Ownership };
 
+const bareChannel = (full?: string) => (!full ? "" : full.includes("/") ? full.slice(full.indexOf("/") + 1) : full);
+
+/** Display projection of the server's ownership summary for RemoveAsk (decisions.md:130). */
+export function removeAskView(own: import("../../api/types.gen").Ownership | undefined, channel: string) {
+  const ch = bareChannel(channel);
+  const otherVisible = own?.runsIn?.filter((r) => bareChannel(r.channel) !== ch) ?? [];
+  const otherHidden = own?.otherChannelsCount ?? 0;
+  return {
+    otherVisible,
+    otherHidden,
+    canArchive: !!own?.canArchive,
+    mustArchive: !!own?.mustArchive,
+    rev: own?.rev,
+  };
+}
+
 /** A channel's agent as every place that lists it draws it (the page's agents and header, the
  *  members' list): one row, one light. m: its member row. Before it arrives
  *  the channel's list row supplies the picture, node and lamp. Its kind and node as it runs

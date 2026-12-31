@@ -227,6 +227,7 @@ type Ownership struct {
 	RunsIn             []OwnershipSeat `json:"runsIn,omitempty"`
 	OtherChannelsCount int             `json:"otherChannelsCount,omitempty"`
 	CanArchive         bool            `json:"canArchive,omitempty"`
+	MustArchive        bool            `json:"mustArchive,omitempty"`
 	Rev                int64           `json:"rev,omitempty"`
 }
 

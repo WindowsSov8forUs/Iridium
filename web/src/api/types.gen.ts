@@ -2615,6 +2615,7 @@ export interface Ownership {
   runsIn?: OwnershipSeat[];
   otherChannelsCount?: number;
   canArchive?: boolean;
+  mustArchive?: boolean;
   rev?: number;
 }
 /**

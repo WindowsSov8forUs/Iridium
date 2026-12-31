@@ -19,7 +19,7 @@ import { CardHead, MainKey, SecondKey } from "../../card";
 import { WorkingDirectory } from "../../directory";
 import { t, useLang } from "../../i18n";
 import { ModeMark, modeName } from "../../modes";
-import { getCarried, setCarried, rowIn, useCarried, useContextState, useList, useListRow, useSession, useRowField, useCarriedPick } from "../../store";
+import { getCarried, setCarried, useCarried, useContextState, useList, useListRow, useSession, useRowField, useCarriedPick } from "../../store";
 import { errText, toast } from "../../toast";
 import { useHostAccess } from "../../data";
 import { TagDots } from "../../colors";
@@ -38,7 +38,7 @@ import { useFacePop } from "../facepop";
 import { cardAhead, cardQ, patchChannelMember, prefetchEdit, profileQ, saveNickname, useMembers } from "./gate";
 import { useAhead } from "../../prefetch";
 import { recordAhead, showRecord } from "../recordopen";
-import { callOf, validNick, type AgentRow } from "./lib";
+import { callOf, removeAskView, validNick, type AgentRow } from "./lib";
 import { agentOfRecord, canOf, isAgent, localSession, noteMounted, othersOf, recordOf, who, type Can } from "../../who";
 import { nodeStateAhead, sessionQuotaQ } from "../../chats";
 import { openUsage, type UsageAt } from "../../route";
@@ -785,34 +785,16 @@ export function RemoveAsk({ channel, a, anchor, open, onOpenChange }: { channel:
   const [busy, setBusy] = useState<"" | "out" | "archive">("");
   const done = () => onOpenChange(false);
   const id = localSession(a) ?? "";
-  const s = id ? rowIn(list, id) : undefined;
-  // One another Iridium runs for this one: no row in the list, its state (the channel's agents',
-  // carried) says where it was started.
-  const st = useSession(id && !s ? id : null);
-  const own = a.ownership;
-  const spawned = s?.spawned ?? st?.spawned;
+  const { otherVisible, otherHidden, canArchive, mustArchive, rev } = removeAskView(a.ownership, channel);
   const bare = (full?: string) => (!full ? "" : full.includes("/") ? full.slice(full.indexOf("/") + 1) : full);
-  const otherVisible = own?.runsIn?.filter((r) => bare(r.channel) !== bare(channel)) ?? [];
-  const otherHidden = own?.otherChannelsCount ?? 0;
-  // Whether this agent also belongs to another unarchived channel (so plain 移出 keeps it alive there).
-  const inOtherChannel = own
-    ? otherVisible.some((r) => !r.archived) || otherHidden > 0
-    : (() => {
-        if (!id) return false;
-        const channels = s?.in ?? st?.in ?? [];
-        if (channels.some((c) => c !== channel && !(rowIn(list, c)?.archived))) return true;
-        return !!list?.some((c) => c.channel && !c.archived && c.id !== channel && c.agents?.some((a) => a.session === id));
-      })();
-  const isHome = own ? !own.homeHidden && bare(own.home) === bare(channel) : !!spawned && spawned.channel === channel;
-  const mustArchive = own ? own.forChannel && isHome && !inOtherChannel && otherVisible.length === 0 : !!spawned && !inOtherChannel && (!isFar(channel) || (st?.in?.length ?? 0) <= 1);
-  const canArchive = own ? !!own.canArchive : isFar(channel) || mustArchive || (!!spawned && spawned.channel === channel);
   const hung = canArchive && list ? hungUnder(id, list) : 0;
   const summary = (() => {
     if (!canArchive) return t("channel.removeHint");
     const names = otherVisible.map((r) => r.name || bare(r.channel)).join("、");
-    if (names && otherHidden > 0) return t("channel.removeArchiveOtherBoth", { names, n: otherHidden });
-    if (names) return t("channel.removeArchiveOtherNames", { names });
-    if (otherHidden > 0) return t("channel.removeArchiveOtherCount", { n: otherHidden });
+    const hungSuffix = hung ? t("channel.removeArchiveHungSuffix", { n: hung }) : "";
+    if (names && otherHidden > 0) return t("channel.removeArchiveOtherBoth", { names, n: otherHidden }) + hungSuffix;
+    if (names) return t("channel.removeArchiveOtherNames", { names }) + hungSuffix;
+    if (otherHidden > 0) return t("channel.removeArchiveOtherCount", { n: otherHidden }) + hungSuffix;
     return hung ? t("channel.removeArchiveHintN", { n: hung }) : t("channel.removeArchiveHint");
   })();
   const out = async (archive: boolean) => {
@@ -820,7 +802,7 @@ export function RemoveAsk({ channel, a, anchor, open, onOpenChange }: { channel:
     try {
       // 移出并归档 in the one request (the server archives it first, then takes it out): the list
       // never has it out and not yet archived, shown in its folder a moment (kumo, 2026-11-26).
-      const ms = archive && id ? await change(id, { archived: true }, () => api.removeMember(channel, member, true, own?.rev)) : await api.removeMember(channel, member, archive);
+      const ms = archive && id ? await change(id, { archived: true }, () => api.removeMember(channel, member, true, rev)) : await api.removeMember(channel, member, archive);
       // A node's channel's asked again (its rows are its node's: api.ts farMembers).
       if (isFar(channel)) void qc.invalidateQueries({ queryKey: ["members", channel] });
       else qc.setQueryData<ChannelMembers>(["members", channel], ms);

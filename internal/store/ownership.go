@@ -33,6 +33,7 @@ const (
 // OwnershipSeat mirrors a remote channel seat stored in remote_runs_in JSON.
 type OwnershipSeat struct {
 	Channel  string `json:"channel"`
+	Name     string `json:"name,omitempty"`
 	Archived bool   `json:"archived"`
 	JoinedAt int64  `json:"joinedAt"`
 }
