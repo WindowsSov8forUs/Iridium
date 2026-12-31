@@ -1636,7 +1636,7 @@ func (s *Server) upgradeArchiveOrphanChannelAgents() error {
 	if err != nil {
 		return err
 	}
-	shared, err := s.sharedAgents()
+	shared, err := s.upgradeSharedAgents()
 	if err != nil {
 		return err
 	}
@@ -1934,4 +1934,20 @@ func (s *Server) upgradeFarAgentIDs() error {
 	s.facesChanged()
 	s.logf("server: upgrade: %d legacy far agent IDs rewritten in %dms (backup: %s)", rep.Changed, rep.Ms, rep.Backup)
 	return nil
+}
+
+func (s *Server) upgradeSharedAgents() (map[string]bool, error) {
+	held, err := s.st.KeptUnder(session.HeldKey)
+	if err != nil {
+		return nil, err
+	}
+	shared := make(map[string]bool)
+	for key, value := range held {
+		if id, _, ok := session.ParseHeldKey(key); ok {
+			if _, valid := session.ParseHeldValue(value); valid {
+				shared[id] = true
+			}
+		}
+	}
+	return shared, nil
 }

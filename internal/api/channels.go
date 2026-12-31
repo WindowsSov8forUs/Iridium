@@ -35,7 +35,8 @@ type ChannelMember struct {
 	Computer string `json:"computer,omitempty"`
 	Node     string `json:"node,omitempty"`
 	// Its card (Profile): Avatar where it is an emoji or a colour.
-	Avatar string `json:"avatar,omitempty"`
+	Avatar    string     `json:"avatar,omitempty"`
+	Ownership *Ownership `json:"ownership,omitempty"`
 }
 
 // ChannelMembers are a channel's members: Channel, its id.

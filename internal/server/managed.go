@@ -36,12 +36,6 @@ func (s *Server) agentList(ctx context.Context, c caller) (agentList, error) {
 		return a, err
 	}
 	a.far = map[string]api.SessionState{}
-	for _, st := range s.far.FarStates() {
-		s.farHere(&st)
-		st.Node = s.far.Far(st.ID)
-		a.far[st.ID] = st
-		rows = append(rows, st.Session)
-	}
 	a.rows = rows
 	a.allowed = make(map[string]bool, len(rows))
 	manager, who := s.nonGuest(c), c.ID()
@@ -203,82 +197,25 @@ func (s *Server) archiveChannels(w http.ResponseWriter, r *http.Request) {
 	reply(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
-// Any channel-owned agent with no other unarchived channel (and not held by a
-// remote Link) is archived with the channel so agents cannot survive outside channels.
-// Restore the channel alone: its archived members are individually recoverable.
-func (s *Server) archiveChannelSet(ctx context.Context, c caller, channels []string, on bool) error {
-	var refresh []string
-	defer func() { s.membersChanged(refresh...) }()
+// archiveChannelSet archives or restores channels via session.ArchiveBatch.
+// Ownership updates happen inside store.OnShown (after the shown cache refreshes),
+// and any local agents that lost their last unarchived home channel are queued
+// and drained strictly after ArchiveBatch releases session locks (#3535/#3557).
+func (s *Server) archiveChannelSet(ctx context.Context, _ caller, channels []string, on bool) error {
+	defer s.membersChanged(channels...)
 	if !on {
-		return s.m.ArchiveBatch(ctx, channels, on)
+		return s.m.ArchiveBatch(ctx, channels, false)
 	}
-	vis, err := s.st.Visibility()
+	s.inArchiveBatch.Add(1)
+	err := s.m.ArchiveBatch(ctx, channels, true)
+	s.inArchiveBatch.Add(-1)
 	if err != nil {
 		return err
 	}
-	shared, err := s.sharedAgents()
-	if err != nil {
-		return err
+	if s.own != nil {
+		s.own.DrainPendingArchives(ctx)
 	}
-	selected := make(map[string]bool, len(channels))
-	for _, ch := range channels {
-		selected[ch] = true
-	}
-	var roots, extra []string
-	leave := map[string][]string{}
-	for _, ch := range channels {
-		for _, id := range s.ch.Agents(ch) {
-			if leave[id] != nil {
-				continue
-			}
-			chs := s.ch.Of(id)
-			if !followsArchive(s.spawnedOf(id), ch, shared[id], chs, selected, func(other string) bool {
-				row, ok := vis.Row("", other)
-				return !ok || row.Shown
-			}) {
-				continue
-			}
-			roots = append(roots, id)
-			leave[id] = chs
-			for _, other := range chs {
-				if !selected[other] {
-					extra = append(extra, other)
-				}
-			}
-		}
-	}
-	if len(roots) == 0 {
-		return s.m.ArchiveBatch(ctx, channels, true)
-	}
-	rows, err := s.m.AgentRows(ctx)
-	if err != nil {
-		return err
-	}
-	// A child with memberships must qualify in its own right. Do not cross
-	// a shared launcher into its subtree, even for a channel-less grandchild.
-	for i, row := range rows {
-		if row.Launcher == "" || leave[row.ID] != nil {
-			continue
-		}
-		if shared[row.ID] || len(s.ch.Of(row.ID)) > 0 {
-			rows[i].Launcher = ""
-		}
-	}
-	agents := session.ArchiveIDs(rows, roots, true)
-	all := append(slices.Clone(channels), agents...)
-	if err := s.archiveSessionsBatch(ctx, all, true); err != nil {
-		return err
-	}
-	refresh = append(slices.DeleteFunc(all, func(id string) bool { return s.far.Far(id) != "" }), extra...)
-	for _, id := range agents {
-		for _, ch := range leave[id] {
-			if err := s.leaveAgent(c, ch, id, true, false); err != nil {
-				return err
-			}
-		}
-		s.farLeft(ctx, id)
-	}
-	return s.archiveAgain(ctx, agents)
+	return nil
 }
 
 // archiveAgain archives those of agents, archived and out of their channels, that a message
@@ -366,19 +303,17 @@ func (s *Server) removeAgents(ctx context.Context, c caller, ids []string, only 
 			if !slices.Contains(chs, only) {
 				return nil, channel.ErrNoMember
 			}
-			leaveChs := []string{only}
-			// When archiving a member out of its last active channel, also clean up
-			// memberships in any already-archived channels silently (recording it in
-			// their archived member list so restoring those channels can recover it).
 			if archive {
+				// Whole-archive from home removes the agent from ALL local channels
+				// (announcing only in unarchived channels, design.md 8.2).
 				for _, ch := range chs {
-					if ch != only && !vis.Shown("", ch) {
-						leaveChs = append(leaveChs, ch)
+					if !vis.Shown("", ch) {
 						alreadyArchivedCh[ch] = true
 					}
 				}
+			} else {
+				chs = []string{only}
 			}
-			chs = leaveChs
 		}
 		byID[id] = chs
 		for _, ch := range chs {
@@ -427,12 +362,11 @@ func (s *Server) removeAgents(ctx context.Context, c caller, ids []string, only 
 		if only != "" {
 			// Also archive channel-less, unshared sessions hung under the removed agent.
 			if rows, err := s.m.AgentRows(ctx); err == nil {
-				shared, _ := s.sharedAgents()
 				for i, row := range rows {
 					if row.Launcher == "" || seenID[row.ID] {
 						continue
 					}
-					if shared[row.ID] || len(s.ch.Of(row.ID)) > 0 {
+					if len(s.ch.Of(row.ID)) > 0 || (s.own != nil && func() bool { v, ok := s.own.Inspect(row.ID); return ok && len(v.RunsIn) > 0 }()) {
 						rows[i].Launcher = ""
 					}
 				}
@@ -508,26 +442,4 @@ func (s *Server) leaveAgent(c caller, ch, id string, archive, announce bool) err
 		s.tellMembers(c, ch, fmt.Sprintf("@%s 离开了频道", was.Shown()), channel.Event{Type: "leave", Member: member, Nick: was.Shown()})
 	}
 	return nil
-}
-
-func (s *Server) sharedAgents() (map[string]bool, error) {
-	held, err := s.st.KeptUnder(session.HeldKey)
-	if err != nil {
-		return nil, err
-	}
-	shared := make(map[string]bool)
-	for key, value := range held {
-		if id, _, ok := session.ParseHeldKey(key); ok {
-			if _, valid := session.ParseHeldValue(value); valid {
-				shared[id] = true
-			}
-		}
-	}
-	return shared, nil
-}
-
-func followsArchive(sp *api.Spawned, ch string, shared bool, channels []string, selected map[string]bool, shown func(string) bool) bool {
-	return sp != nil && !shared && !slices.ContainsFunc(channels, func(other string) bool {
-		return other != ch && !selected[other] && shown(other)
-	})
 }

@@ -99,7 +99,8 @@ type Server struct {
 	feed            *sessions.Feed
 	farSaved        farSaved
 	own             *ownership.Service
-	ownConns        sync.Map   // peer app -> active sessions.Conn for ownership pushes
+	ownConns        sync.Map // peer app -> active sessions.Conn for ownership pushes
+	inArchiveBatch  atomic.Int32
 	farPage         sync.Mutex // what the pages are told of a far session, with whether its work goes on as it is then (sayFar)
 	toldAway        sync.Map   // a session's id → the turn ranAway last told it in (profile.go)
 	farListed       sync.Map   // a far session's id → what the list showed of it last (linksessions.go)

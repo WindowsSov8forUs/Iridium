@@ -805,7 +805,7 @@ func TestOwnershipAutoRestoreClearSlowPeerAndRecoverable(t *testing.T) {
 		t.Fatalf("expected zero remaining dirty entries for NODER, got %v", dirty)
 	}
 	startAt := time.Now()
-	if err := slowSvc.OnChannelArchived(context.Background(), []string{"slow-ch"}); err != nil {
+	if err := slowSvc.ArchiveChannels(context.Background(), []string{"slow-ch"}, true); err != nil {
 		t.Fatal(err)
 	}
 	if elapsed := time.Since(startAt); elapsed > 500*time.Millisecond {
@@ -1305,4 +1305,6 @@ func (h *slowTestHost) PushOwnership(ctx context.Context, _ string, raw []byte) 
 func (h *slowTestHost) LegacyFacts(string) (ownership.LegacyFacts, error) {
 	return ownership.LegacyFacts{}, nil
 }
-func (h *slowTestHost) Logf(string, ...any) {}
+func (h *slowTestHost) ArchiveOwned(context.Context, []string) {}
+func (h *slowTestHost) OnOwnerArchived(string)                 {}
+func (h *slowTestHost) Logf(string, ...any)                    {}

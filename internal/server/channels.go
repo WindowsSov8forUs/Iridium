@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -28,6 +29,7 @@ import (
 	"github.com/kumoSleeping/iridium/internal/gate"
 	"github.com/kumoSleeping/iridium/internal/ident"
 	"github.com/kumoSleeping/iridium/internal/namepool"
+	"github.com/kumoSleeping/iridium/internal/ownership"
 	"github.com/kumoSleeping/iridium/internal/place"
 	"github.com/kumoSleeping/iridium/internal/relay"
 	"github.com/kumoSleeping/iridium/internal/satori"
@@ -322,6 +324,7 @@ func (s *Server) membersOf(c caller, ch string) (api.ChannelMembers, error) {
 					}
 				}
 			}
+			am.Ownership = s.ownershipViewFor(c, ch, m.Session)
 		}
 		out.Members = append(out.Members, am)
 	}
@@ -1278,23 +1281,24 @@ func (s *Server) markSpawned(list []api.Session) {
 		s.logf("server: reading session origins: %v", err)
 		return
 	}
-	archived := make(map[string]bool)
 	for i := range list {
 		list[i].Spawned = parseSpawned(kept[spawnedKey(list[i].ID)])
-		if list[i].Archived {
-			archived[list[i].ID] = true
+		if s.own != nil {
+			home := s.own.HomeOf(list[i].ID)
+			if home != "" {
+				if node, bare, ok := ownership.SplitChannel(home); ok && node == s.self && slices.Contains(list[i].In, bare) {
+					list[i].Ownership = &api.Ownership{ForChannel: true, Home: home}
+				}
+			}
 		}
 	}
-	shared, err := s.sharedAgents()
-	if err != nil {
-		s.logf("server: reading shared agents: %v", err)
-		return
-	}
-	shown := func(id string) bool { return !archived[id] }
 	for _, row := range list {
+		fullCh := s.ownFullChannel(row.ID)
 		for j, a := range row.Agents {
-			sp := parseSpawned(kept[spawnedKey(a.Session)])
-			row.Agents[j].ArchiveWith = followsArchive(sp, row.ID, shared[a.Session], s.ch.Of(a.Session), nil, shown)
+			if s.own != nil && s.far.Far(a.Session) == "" {
+				sole, _ := s.own.CheckLeave(a.Session, row.ID)
+				row.Agents[j].ArchiveWith = sole && s.own.HomeOf(a.Session) == fullCh
+			}
 		}
 	}
 }
@@ -2641,54 +2645,58 @@ func (s *Server) memberRemove(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	archive := r.URL.Query().Get("archive") == "1"
-	sp := s.spawnedOf(id)
-	sole := false
-	if sp != nil {
-		vis, err := s.st.Visibility()
-		if err != nil {
-			s.error(w, r, err)
-			return
+	var expectedRev int64
+	if rawRev := r.URL.Query().Get("expectedRev"); rawRev != "" {
+		if v, err := strconv.ParseInt(rawRev, 10, 64); err == nil {
+			expectedRev = v
 		}
-		shared, err := s.sharedAgents()
-		if err != nil {
-			s.error(w, r, err)
-			return
-		}
-		sole = followsArchive(sp, ch, shared[id], s.ch.Of(id), nil, func(other string) bool {
-			row, ok := vis.Row("", other)
-			return !ok || row.Shown
-		})
 	}
-	// ?archive=1: its session archived with it, in the one step (移出并归档, kumo, 2026-11-26):
-	// archived first, so the list never has it out of the channel and not yet archived (shown in
-	// its folder a moment, then gone). Channel-owned agents cannot survive outside channels
-	// (kumo #871, #881): removing from their last unarchived channel always archives them.
+	// ?archive=1: whole-archive from the agent's home channel (design.md 4.2).
+	// Removing a channel-owned agent from its last unarchived channel also archives it.
 	if archive {
-		// One not started for a channel here (brought in from elsewhere: by an ir, or another
-		// Iridium's own agent putting itself in) is only taken out (docs/channels.md "移出").
-		if c.byAgent() && (c.session == "" || sp == nil || sp.By != c.session) {
-			s.forbid(w, r, &access.Denied{What: "archiving this agent", Rule: "an agent's ir archives only a session it started itself; without archive it is only taken out"})
-			return
-		}
-		if sp == nil || (sp.Channel != ch && !sole) {
-			s.forbid(w, r, &access.Denied{What: "archiving this agent", Rule: "an agent not started for this channel is only taken out"})
-			return
-		}
 		if _, err := s.usesAgent(c, ch, id); err != nil {
 			s.error(w, r, err)
 			return
 		}
-		// A guest archives an agent in no other unarchived channel.
-		if !s.nonGuest(c) && !c.byAgent() && !sole {
-			s.forbid(w, r, &access.Denied{What: "archiving this agent", Need: access.NeedBash, Rule: "without it, only an agent in no other channel is archived; without archive it is only taken out"})
+		if s.far != nil && s.far.Far(id) != "" {
+			if err := s.archiveRemoteFromHome(r.Context(), c, ch, id, expectedRev); err != nil {
+				s.error(w, r, err)
+				return
+			}
+		} else {
+			byAgent := ""
+			holderNonGuest := false
+			if c.byAgent() {
+				byAgent = s.agentID(c.session)
+				holderNonGuest = s.holderNonGuest(c)
+			}
+			allowShared := s.nonGuest(c) && !c.byAgent()
+			if s.own != nil {
+				if _, err := s.own.CheckArchiveFromHome(id, s.ownFullChannel(ch), expectedRev, allowShared, byAgent, holderNonGuest); err != nil {
+					status := ownership.StatusCode(err)
+					if status == http.StatusConflict {
+						refuse(w, fault.Conflict, err.Error())
+						return
+					}
+					s.forbid(w, r, &access.Denied{What: "archiving this agent", Rule: err.Error()})
+					return
+				}
+			}
+			if _, err := s.removeAgents(r.Context(), c, []string{id}, ch, true); err != nil {
+				s.error(w, r, err)
+				return
+			}
+		}
+	} else {
+		if s.own != nil && (s.far == nil || s.far.Far(id) == "") {
+			if sole, err := s.own.CheckLeave(id, ch); err == nil && sole {
+				archive = true
+			}
+		}
+		if _, err := s.removeAgents(r.Context(), c, []string{id}, ch, archive); err != nil {
+			s.error(w, r, err)
 			return
 		}
-	} else if sole && s.far.Far(id) == "" {
-		archive = true
-	}
-	if _, err := s.removeAgents(r.Context(), c, []string{id}, ch, archive); err != nil {
-		s.error(w, r, err)
-		return
 	}
 	out, err := s.membersOf(c, ch)
 	if err != nil {
@@ -3058,7 +3066,7 @@ func (s *Server) archivedOf(ch string) []api.ChannelMember {
 			continue
 		}
 		st, ok := s.knownState(id)
-		if !ok || !st.Archived {
+		if !ok {
 			continue
 		}
 		am := api.ChannelMember{Member: member, Session: id, Nick: a.Nick, On: a.On, Agent: st.Agent, Status: st.Status, Cwd: st.Cwd, Computer: st.Computer, Node: st.Node, Name: s.sessionName(st)}

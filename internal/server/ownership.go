@@ -3,10 +3,15 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"net/http"
 	"slices"
 	"strings"
 	"time"
 
+	"github.com/kumoSleeping/iridium/internal/api"
+	"github.com/kumoSleeping/iridium/internal/fault"
+	"github.com/kumoSleeping/iridium/internal/gate"
 	"github.com/kumoSleeping/iridium/internal/ownership"
 	"github.com/kumoSleeping/iridium/internal/session"
 	"github.com/kumoSleeping/iridium/internal/sessions"
@@ -381,6 +386,14 @@ func (h ownershipHost) LegacyFacts(sid string) (ownership.LegacyFacts, error) {
 	return h.s.legacyFactsOf(sid)
 }
 
+func (h ownershipHost) ArchiveOwned(ctx context.Context, sids []string) {
+	h.s.archiveOwned(ctx, sids)
+}
+
+func (h ownershipHost) OnOwnerArchived(sid string) {
+	go h.s.onOwnerArchived(sid)
+}
+
 func (h ownershipHost) Logf(format string, args ...any) {
 	h.s.logf(format, args...)
 }
@@ -457,7 +470,7 @@ func (s *Server) initOwnership() {
 	}
 	s.ch.OnAgentLeft = func(ch, sid string) {
 		if s.own != nil {
-			if err := s.own.OnLeft(context.Background(), sid, ch); err != nil {
+			if _, err := s.own.Remove(context.Background(), sid, ch); err != nil {
 				s.logf("ownership: leave %s from %s: %v", sid, ch, err)
 			}
 		}
@@ -485,14 +498,11 @@ func (s *Server) initOwnership() {
 			}
 		}
 		if len(chs) > 0 {
-			var err error
-			if shown {
-				err = s.own.OnChannelRestored(context.Background(), chs)
-			} else {
-				err = s.own.OnChannelArchived(context.Background(), chs)
-			}
-			if err != nil {
+			if err := s.own.ArchiveChannels(context.Background(), chs, !shown); err != nil {
 				s.logf("ownership: channel shown(%v) %v: %v", shown, chs, err)
+			}
+			if !shown && s.inArchiveBatch.Load() == 0 {
+				go s.own.DrainPendingArchives(context.Background())
 			}
 		}
 	}
@@ -515,6 +525,14 @@ func (p linkPeer) SyncSession(ctx context.Context, raw json.RawMessage) (json.Ra
 		return nil, session.ErrNotFound
 	}
 	return p.s.own.HandleSyncSession(ctx, p.whose(), raw)
+}
+
+// ArchiveFromHome implements sessions.OwnershipPeer (opaque passthrough).
+func (p linkPeer) ArchiveFromHome(ctx context.Context, raw json.RawMessage) (json.RawMessage, error) {
+	if p.s.own == nil {
+		return nil, session.ErrNotFound
+	}
+	return p.s.own.HandleArchiveFromHome(ctx, p.whose(), raw)
 }
 
 // WatchOwnership tracks the peer's active sessions.Conn for R -> A ownership pushes.
@@ -624,4 +642,249 @@ func (s *Server) upgradeOwnershipBackfill() error {
 func channelArchived(vis store.Visibility, ch string) bool {
 	row, ok := vis.Row("", ch)
 	return ok && !row.Shown
+}
+
+// archiveOwned stops & archives local sessions (plus unseated subagents) and removes
+// them from all local channels into each channel's archived list, announcing only in
+// unarchived channels (design.md 8.1-8.2). Does NOT auto-archive emptied channels.
+func (s *Server) archiveOwned(ctx context.Context, sids []string) {
+	var local []string
+	seen := map[string]bool{}
+	for _, id := range sids {
+		if id == "" || seen[id] || (s.far != nil && s.far.Far(id) != "") {
+			continue
+		}
+		seen[id] = true
+		local = append(local, id)
+	}
+	if len(local) == 0 {
+		return
+	}
+	var toArchive []string
+	if s.m != nil {
+		if rows, err := s.m.AgentRows(ctx); err == nil {
+			for i, row := range rows {
+				if row.Launcher == "" || seen[row.ID] {
+					continue
+				}
+				if len(s.ch.Of(row.ID)) > 0 {
+					rows[i].Launcher = ""
+					continue
+				}
+				if s.own != nil {
+					if v, ok := s.own.Inspect(row.ID); ok && len(v.RunsIn) > 0 {
+						rows[i].Launcher = ""
+					}
+				}
+			}
+			toArchive = session.ArchiveIDs(rows, local, true)
+		}
+	}
+	if len(toArchive) == 0 {
+		toArchive = local
+	}
+	if err := s.archiveSessionsBatch(ctx, toArchive, true); err != nil {
+		s.logf("ownership: archive owned %v: %v", toArchive, err)
+		return
+	}
+	vis, _ := s.st.Visibility()
+	hostCaller := caller{Identity: gate.HostIdentity}
+	var touched []string
+	for _, id := range toArchive {
+		touched = append(touched, id)
+		for _, ch := range s.ch.Of(id) {
+			announce := !channelArchived(vis, ch)
+			if err := s.leaveAgent(hostCaller, ch, id, true, announce); err != nil {
+				s.logf("ownership: archive owned leave %s from %s: %v", id, ch, err)
+			}
+			touched = append(touched, ch)
+		}
+	}
+	if err := s.archiveAgain(ctx, toArchive); err != nil {
+		s.logf("ownership: archive again %v: %v", toArchive, err)
+	}
+	s.membersChanged(touched...)
+}
+
+// onOwnerArchived runs on channel node A when running node R archives sid globally.
+// Moves sid out of every local channel into archived: (announcing only in unarchived
+// channels) and marks its far record archived while preserving state for archivedOf.
+func (s *Server) onOwnerArchived(sid string) {
+	if sid == "" || s.far == nil || s.far.Far(sid) == "" {
+		return
+	}
+	if s.own != nil {
+		if snap, ok := s.own.FarSnapshot(sid); ok && !snap.View.Archived {
+			return
+		}
+	}
+	ctx := context.Background()
+	if st, _ := s.far.FarLast(sid); st != nil {
+		if err := s.st.Hide(string(st.Agent), sid, 0, 0); err != nil {
+			s.logf("ownership: owner archived hide %s: %v", sid, err)
+		}
+	}
+	vis, _ := s.st.Visibility()
+	hostCaller := caller{Identity: gate.HostIdentity}
+	chs := s.ch.Of(sid)
+	var touched []string
+	for _, ch := range chs {
+		announce := !channelArchived(vis, ch)
+		if err := s.leaveAgent(hostCaller, ch, sid, true, announce); err != nil {
+			s.logf("ownership: owner archived leave %s from %s: %v", sid, ch, err)
+		}
+		touched = append(touched, ch)
+	}
+	if len(chs) > 0 {
+		s.farLeft(ctx, sid)
+		touched = append(touched, sid)
+		s.membersChanged(touched...)
+	}
+}
+
+func (s *Server) holderNonGuest(c caller) bool {
+	if !c.byAgent() {
+		return s.nonGuest(c)
+	}
+	o, ok := s.saidOrigin(c.session)
+	if !ok {
+		return false
+	}
+	return s.nonGuest(caller{Identity: o})
+}
+
+func (s *Server) archiveRemoteFromHome(ctx context.Context, c caller, ch, id string, expectedRev int64) error {
+	app := s.far.Far(id)
+	rm := s.far.Remote(app)
+	if !rm.Online() {
+		return fault.New(fault.NodeOffline.At(http.StatusServiceUnavailable), "running node is offline; use remove only to leave this channel")
+	}
+	req := ownership.ArchiveFromHomeReq{
+		Session:        id,
+		Channel:        ch,
+		ExpectedRev:    expectedRev,
+		AllowShared:    s.nonGuest(c) && !c.byAgent(),
+		HolderNonGuest: s.holderNonGuest(c),
+	}
+	if c.byAgent() {
+		req.ByAgent = s.agentID(c.session)
+	}
+	raw, err := json.Marshal(req)
+	if err != nil {
+		return err
+	}
+	replyRaw, err := rm.ArchiveFromHome(ctx, raw)
+	if err != nil {
+		return err
+	}
+	var resp ownership.ArchiveFromHomeResp
+	if err := json.Unmarshal(replyRaw, &resp); err != nil {
+		return fmt.Errorf("ownership: decode ArchiveFromHomeResp: %w", err)
+	}
+	switch resp.Status {
+	case http.StatusConflict:
+		return fault.New(fault.Conflict, resp.Error)
+	case http.StatusForbidden:
+		return fault.New(fault.Forbidden, resp.Error)
+	case http.StatusBadRequest:
+		return fault.New(fault.BadRequest, resp.Error)
+	case 0, http.StatusOK:
+		s.onOwnerArchived(id)
+		return nil
+	default:
+		return fmt.Errorf("ownership: ArchiveFromHome failed (%d): %s", resp.Status, resp.Error)
+	}
+}
+
+func (s *Server) ownershipViewFor(c caller, ch, sid string) *api.Ownership {
+	if s.own == nil || sid == "" {
+		return nil
+	}
+	fullCh := s.ownFullChannel(ch)
+	var (
+		forChannel   bool
+		home         string
+		createdBy    string
+		allSeats     []ownership.Seat
+		remoteHidden int
+		hasOtherAct  bool
+		rev          int64
+	)
+	if s.far != nil && s.far.Far(sid) != "" {
+		snap, ok := s.own.FarSnapshot(sid)
+		if !ok {
+			return nil
+		}
+		forChannel = snap.View.ForChannel
+		home = snap.View.Home
+		allSeats = snap.View.RunsIn
+		remoteHidden = snap.View.OtherChannelsCount
+		hasOtherAct = snap.View.HasOtherActive
+		rev = snap.Rev
+	} else {
+		v, ok := s.own.Inspect(sid)
+		if !ok {
+			return nil
+		}
+		forChannel = v.ForChannel
+		home = v.Home
+		createdBy = v.CreatedBy
+		allSeats = v.RunsIn
+		rev = v.Rev
+	}
+
+	out := &api.Ownership{
+		ForChannel: forChannel,
+		CreatedBy:  createdBy,
+		Rev:        rev,
+	}
+	otherHidden := remoteHidden
+	homeVisible := false
+	hasOtherActive := hasOtherAct
+	for _, seat := range allSeats {
+		node, bare, ok := ownership.SplitChannel(seat.Channel)
+		if seat.Channel != fullCh && !seat.Archived {
+			hasOtherActive = true
+		}
+		if ok && node == s.self {
+			if s.seenBy(c, api.Session{ID: bare, Channel: true}) {
+				name := ""
+				if s.ch != nil {
+					if info, ok := s.ch.Channel(bare); ok {
+						name = info.Name
+					}
+				}
+				out.RunsIn = append(out.RunsIn, api.OwnershipSeat{
+					Channel:  seat.Channel,
+					Name:     name,
+					Archived: seat.Archived,
+				})
+				if seat.Channel == home {
+					homeVisible = true
+				}
+			} else if seat.Channel != fullCh {
+				otherHidden++
+			}
+		} else if seat.Channel != fullCh {
+			otherHidden++
+		}
+	}
+	if home != "" {
+		if homeVisible || home == fullCh {
+			out.Home = home
+		} else {
+			out.HomeHidden = true
+		}
+	}
+	out.OtherChannelsCount = otherHidden
+	if forChannel && home == fullCh && !ownership.IsWildcardChannel(home) {
+		if c.byAgent() {
+			out.CanArchive = createdBy != "" && createdBy == s.agentID(c.session) && (!hasOtherActive || s.holderNonGuest(c))
+		} else if s.nonGuest(c) {
+			out.CanArchive = true
+		} else if !hasOtherActive {
+			out.CanArchive = true
+		}
+	}
+	return out
 }
