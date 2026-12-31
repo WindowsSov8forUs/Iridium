@@ -1026,6 +1026,174 @@ func TestOwnershipAutoRestoreClearSlowPeerAndRecoverable(t *testing.T) {
 		slices.ContainsFunc(vDenied.RunsIn, func(s ownership.Seat) bool { return strings.HasPrefix(s.Channel, a.s.self+"/") }) {
 		t.Fatalf("case 3 unexpected state after 403 join refusal: ok=%v before=%+v after=%+v", ok, vDeniedBefore, vDenied)
 	}
+
+	// #3535/#3537 item 1: archiving/restoring channels via real HTTP immediately updates ownership.
+	cr := makeChannel(t, r, "arch-cr")
+	cr2 := makeChannel(t, r, "arch-cr2")
+	localArchSID := addLocalAgent(t, r, cr, "Mover")
+	r.want(200, "web", "POST", "/v1/internal/channels/"+cr2+"/members", api.NewMember{Session: localArchSID}, nil)
+	archOn, archOff := true, false
+	r.want(200, "web", "POST", "/v1/internal/channels/archive", api.ArchiveChannels{Channels: []string{cr}, Archived: &archOn}, nil)
+	if v, ok := r.s.own.Inspect(localArchSID); !ok || v.Home != r.s.self+"/"+cr2 {
+		t.Fatalf("expected immediate home transfer %s/%s after archiving cr, got ok=%v view=%+v", r.s.self, cr2, ok, v)
+	}
+	r.want(200, "web", "POST", "/v1/internal/channels/archive", api.ArchiveChannels{Channels: []string{cr}, Archived: &archOff}, nil)
+	// Remote channel transfer via real HTTP: created in chA, also in cr -> archive chA transfers home to cr.
+	var farMS api.ChannelMembers
+	a.want(200, "web", "POST", "/v1/internal/channels/"+chA+"/members", api.NewMember{Agent: api.AgentClaude, Node: rm.App, Nick: "FarMover"}, &farMS)
+	farMoverSID := farMS.Members[slices.IndexFunc(farMS.Members, func(m api.ChannelMember) bool { return m.Nick == "FarMover" })].Session
+	r.want(200, "web", "POST", "/v1/internal/channels/"+cr+"/members", api.NewMember{Session: farMoverSID}, nil)
+	waitCond(t, "R records FarMover home at chA", func() bool {
+		v, ok := r.s.own.Inspect(farMoverSID)
+		return ok && v.Home == a.s.self+"/"+chA
+	})
+	a.want(200, "web", "POST", "/v1/internal/channels/archive", api.ArchiveChannels{Channels: []string{chA}, Archived: &archOn}, nil)
+	waitCond(t, "R transfers FarMover home to cr after chA archived", func() bool {
+		v, ok := r.s.own.Inspect(farMoverSID)
+		return ok && v.Home == r.s.self+"/"+cr
+	})
+	a.want(200, "web", "POST", "/v1/internal/channels/archive", api.ArchiveChannels{Channels: []string{chA}, Archived: &archOff}, nil)
+
+	// #3535/#3537 item 2: old peer "<A>/*" stays on original channel restore; once peer upgrades,
+	// choose strictly within A's unarchived channels (CreatedChannel first, else earliest joinedAt,
+	// else fall through to normal rules when all of A's channels are archived).
+	r.want(200, "web", "POST", "/v1/internal/channels/archive", api.ArchiveChannels{Channels: []string{cr}, Archived: &archOn}, nil)
+	// Subcase 2a: earliest joinedAt among A's channels beats restored SpawnedChannel cr.
+	chOrig := makeChannel(t, r, "orig-r")
+	oldHoldSID := addLocalAgent(t, r, chOrig, "OldHold")
+	if err := r.s.st.Keep(heldKey(oldHoldSID, a.s.self), session.HeldPeer); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.s.own.RecordPeerHold(oldHoldSID, a.s.self, true); err != nil {
+		t.Fatal(err)
+	}
+	r.want(200, "web", "POST", "/v1/internal/channels/archive", api.ArchiveChannels{Channels: []string{chOrig}, Archived: &archOn}, nil)
+	if v, ok := r.s.own.Inspect(oldHoldSID); !ok || v.Home != a.s.self+"/*" {
+		t.Fatalf("expected home transferred to %s/*, got ok=%v view=%+v", a.s.self, ok, v)
+	}
+	r.want(200, "web", "POST", "/v1/internal/channels/archive", api.ArchiveChannels{Channels: []string{chOrig}, Archived: &archOff}, nil)
+	if v, ok := r.s.own.Inspect(oldHoldSID); !ok || v.Home != a.s.self+"/*" {
+		t.Fatalf("restoring chOrig stole home from %s/*: got %+v", a.s.self, v)
+	}
+	upgradeEarliest, _ := json.Marshal(ownership.SyncOwnershipReq{
+		Sessions: []ownership.SyncSessionItem{{
+			Session: oldHoldSID,
+			Seq:     1,
+			Channels: []ownership.Seat{
+				{Channel: a.s.self + "/late", Archived: false, JoinedAt: 500},
+				{Channel: a.s.self + "/early", Archived: false, JoinedAt: 400},
+			},
+			Recoverable: []string{},
+		}},
+	})
+	if _, err := rm.SyncOwnership(context.Background(), upgradeEarliest); err != nil {
+		t.Fatal(err)
+	}
+	if v, ok := r.s.own.Inspect(oldHoldSID); !ok || v.Home != a.s.self+"/early" {
+		t.Fatalf("expected upgraded peer earliest channel %s/early, got %+v", a.s.self, v)
+	}
+	// Subcase 2b: CreatedChannel wins over earliest joinedAt among A's channels.
+	createdSID := addLocalAgent(t, r, chOrig, "OldHoldCreated")
+	if err := r.s.st.Keep(heldKey(createdSID, a.s.self), session.HeldPeer); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.s.own.RecordPeerHold(createdSID, a.s.self, true); err != nil {
+		t.Fatal(err)
+	}
+	r.want(200, "web", "POST", "/v1/internal/channels/archive", api.ArchiveChannels{Channels: []string{chOrig}, Archived: &archOn}, nil)
+	r.want(200, "web", "POST", "/v1/internal/channels/archive", api.ArchiveChannels{Channels: []string{chOrig}, Archived: &archOff}, nil)
+	upgradeCreated, _ := json.Marshal(ownership.SyncOwnershipReq{
+		Sessions: []ownership.SyncSessionItem{{
+			Session: createdSID,
+			Seq:     1,
+			Channels: []ownership.Seat{
+				{Channel: a.s.self + "/early", Archived: false, JoinedAt: 100},
+				{Channel: a.s.self + "/created", Archived: false, JoinedAt: 200},
+			},
+			CreatedChannel: a.s.self + "/created",
+			Recoverable:    []string{},
+		}},
+	})
+	if _, err := rm.SyncOwnership(context.Background(), upgradeCreated); err != nil {
+		t.Fatal(err)
+	}
+	if v, ok := r.s.own.Inspect(createdSID); !ok || v.Home != a.s.self+"/created" {
+		t.Fatalf("expected CreatedChannel %s/created, got %+v", a.s.self, v)
+	}
+	// Subcase 2c: peer upgrades with all channels archived -> falls through to restored chOrig.
+	fallSID := addLocalAgent(t, r, chOrig, "OldHoldFall")
+	if err := r.s.st.Keep(heldKey(fallSID, a.s.self), session.HeldPeer); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.s.own.RecordPeerHold(fallSID, a.s.self, true); err != nil {
+		t.Fatal(err)
+	}
+	r.want(200, "web", "POST", "/v1/internal/channels/archive", api.ArchiveChannels{Channels: []string{chOrig}, Archived: &archOn}, nil)
+	r.want(200, "web", "POST", "/v1/internal/channels/archive", api.ArchiveChannels{Channels: []string{chOrig}, Archived: &archOff}, nil)
+	upgradeArchived, _ := json.Marshal(ownership.SyncOwnershipReq{
+		Sessions: []ownership.SyncSessionItem{{
+			Session:     fallSID,
+			Seq:         1,
+			Channels:    []ownership.Seat{{Channel: a.s.self + "/gone", Archived: true, JoinedAt: 100}},
+			Recoverable: []string{},
+		}},
+	})
+	if _, err := rm.SyncOwnership(context.Background(), upgradeArchived); err != nil {
+		t.Fatal(err)
+	}
+	if v, ok := r.s.own.Inspect(fallSID); !ok || v.Home != r.s.self+"/"+chOrig {
+		t.Fatalf("expected fallthrough to %s/%s when peer has no unarchived channels, got %+v", r.s.self, chOrig, v)
+	}
+
+	// #3535/#3537 item 3: stalled R->A PushOwnership does not block local mutations,
+	// and once unblocked peer ends at the latest rev without older pushes overwriting newer.
+	pushHit := make(chan struct{}, 1)
+	pushBlock := make(chan struct{})
+	var pushCalls atomic.Int32
+	pushHost := &slowTestHost{
+		NodeID:    "NODER",
+		Agents:    []string{"p1"},
+		Far:       "",
+		Delay:     10 * time.Millisecond,
+		Calls:     &pushCalls,
+		Delivered: make(map[string]ownership.SyncSessionReq),
+		PushHit:   pushHit,
+		PushBlock: pushBlock,
+	}
+	pushSt, err := store.Open(filepath.Join(t.TempDir(), "push.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pushSt.Close()
+	pushSvc := ownership.New(ownershipStore{st: pushSt}, pushHost)
+	defer pushSvc.Close()
+	pushHost.setChan("p1", "c1")
+	if err := pushSvc.RecordPeerHold("p1", "NODEA", true); err != nil {
+		t.Fatal(err)
+	}
+	<-pushHit
+	tPush := time.Now()
+	if err := pushSvc.OnArchived(context.Background(), "p1", true); err != nil {
+		t.Fatal(err)
+	}
+	if err := pushSvc.OnArchived(context.Background(), "p1", false); err != nil {
+		t.Fatal(err)
+	}
+	if elapsed := time.Since(tPush); elapsed > 500*time.Millisecond {
+		t.Fatalf("mutations blocked on stalled PushOwnership for %v", elapsed)
+	}
+	close(pushBlock)
+	wantRec, _, _ := pushSt.GetOwnership("p1")
+	waitCond(t, "peer receives latest push rev", func() bool {
+		ps := pushHost.getPushes()
+		return len(ps) >= 2 && ps[len(ps)-1].Rev == wantRec.Rev && !ps[len(ps)-1].View.Archived
+	})
+	for i := 1; i < len(pushHost.getPushes()); i++ {
+		ps := pushHost.getPushes()
+		if ps[i].Rev < ps[i-1].Rev {
+			t.Fatalf("out-of-order pushes: %+v", ps)
+		}
+	}
 	_ = sessions.ErrOffline
 }
 
@@ -1036,9 +1204,18 @@ type slowTestHost struct {
 	Delay     time.Duration
 	Calls     *atomic.Int32
 	FirstHit  chan struct{}
+	PushHit   chan struct{}
+	PushBlock chan struct{}
 	mu        sync.Mutex
 	Seats     map[string][]ownership.Seat
 	Delivered map[string]ownership.SyncSessionReq
+	Pushes    []ownership.OwnershipPush
+}
+
+func (h *slowTestHost) getPushes() []ownership.OwnershipPush {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return slices.Clone(h.Pushes)
 }
 
 func (h *slowTestHost) setChan(sid, ch string) {
@@ -1077,7 +1254,7 @@ func (h *slowTestHost) SessionExists(string) (bool, bool, error)             { r
 func (h *slowTestHost) PeerOnline(string) bool                               { return true }
 func (h *slowTestHost) PeerSupportsOwnership(string) bool                    { return true }
 func (h *slowTestHost) PeerHolds(string, string) (bool, bool)                { return true, true }
-func (h *slowTestHost) PeersHolding(string) ([]string, error)                { return nil, nil }
+func (h *slowTestHost) PeersHolding(string) ([]string, error)                { return []string{"NODEA"}, nil }
 func (h *slowTestHost) ChannelSharedWithPeer(string, string) bool            { return false }
 func (h *slowTestHost) SendSyncOwnership(ctx context.Context, _ string, _ []byte) ([]byte, error) {
 	h.Calls.Add(1)
@@ -1101,7 +1278,26 @@ func (h *slowTestHost) SendSyncSession(ctx context.Context, _ string, raw []byte
 	h.mu.Unlock()
 	return json.Marshal(ownership.SyncSessionResp{Session: req.Session, AckSeq: req.Seq, Rev: 1})
 }
-func (h *slowTestHost) PushOwnership(context.Context, string, []byte) error { return nil }
+func (h *slowTestHost) PushOwnership(ctx context.Context, _ string, raw []byte) error {
+	if h.PushBlock != nil {
+		select {
+		case h.PushHit <- struct{}{}:
+		default:
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-h.PushBlock:
+		}
+	}
+	var msg ownership.OwnershipPush
+	if json.Unmarshal(raw, &msg) == nil {
+		h.mu.Lock()
+		h.Pushes = append(h.Pushes, msg)
+		h.mu.Unlock()
+	}
+	return nil
+}
 func (h *slowTestHost) LegacyFacts(string) (ownership.LegacyFacts, error) {
 	return ownership.LegacyFacts{}, nil
 }

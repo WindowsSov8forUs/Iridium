@@ -131,7 +131,6 @@ type ShowKey struct{ Agent, Session string }
 
 // ShowAll restores a tree and reassigns only names taken while archived.
 func (s *Store) ShowAll(keys []ShowKey) (bool, error) {
-	defer s.shownChanged()
 	var changed bool
 	var redraw []string
 	var flipped []string
@@ -170,11 +169,14 @@ func (s *Store) ShowAll(keys []ShowKey) (bool, error) {
 		}
 		return nil
 	})
-	if err == nil && len(redraw) > 0 {
-		s.nameRevision.Add(1)
-	}
-	if err == nil && len(flipped) > 0 && s.OnShown != nil {
-		s.OnShown(flipped, true)
+	if err == nil {
+		s.shownChanged()
+		if len(redraw) > 0 {
+			s.nameRevision.Add(1)
+		}
+		if len(flipped) > 0 && s.OnShown != nil {
+			s.OnShown(flipped, true)
+		}
 	}
 	return changed && err == nil, err
 }
@@ -192,7 +194,6 @@ func (s *Store) HideAll(items []HideItem) error {
 	if len(items) == 0 {
 		return nil
 	}
-	defer s.shownChanged()
 	at := now()
 	var flipped []string
 	seenFlip := map[string]bool{}
@@ -219,15 +220,18 @@ func (s *Store) HideAll(items []HideItem) error {
 		}
 		return nil
 	})
-	if err == nil && len(flipped) > 0 && s.OnShown != nil {
-		out := flipped[:0]
-		for _, id := range flipped {
-			if _, ok := s.clearing.Load(id); !ok {
-				out = append(out, id)
+	if err == nil {
+		s.shownChanged()
+		if len(flipped) > 0 && s.OnShown != nil {
+			out := flipped[:0]
+			for _, id := range flipped {
+				if _, ok := s.clearing.Load(id); !ok {
+					out = append(out, id)
+				}
 			}
-		}
-		if len(out) > 0 {
-			s.OnShown(out, false)
+			if len(out) > 0 {
+				s.OnShown(out, false)
+			}
 		}
 	}
 	return err

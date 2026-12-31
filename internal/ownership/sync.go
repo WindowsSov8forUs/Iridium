@@ -354,23 +354,28 @@ func (s *Service) applyPeerItem(peer string, item SyncSessionItem) SyncSessionRe
 	} else {
 		var remoteSeats []Seat
 		preferred := createdCh
+		prev := rec
 		if access == PeerRecoverableOnly {
 			remoteSeats = nil
 			preferred = ""
 			createdBy = ""
 		} else {
 			remoteSeats = MergePeerSeats(peer, rec.RemoteRunsIn, item.Channels, s.host.Now())
-			// Only allow CreatedChannel while resolving a legacy "<peer>/*" placeholder
-			// (or when Home is empty). Once Home is concrete, never revert it back (#3468 item 3).
-			if hasRec && rec.Home != "" && !IsWildcardChannel(rec.Home) {
+			if hasRec && prev.Home == FullChannel(peer, "*") {
+				// Expanding "<peer>/*": pick strictly among peer's unarchived channels
+				// (CreatedChannel first, else earliest joinedAt); if none, fall through (#3535).
+				prev.Home = ""
+				var peerSeats []Seat
+				for _, seat := range remoteSeats {
+					if node, _, ok := SplitChannel(seat.Channel); ok && node == peer {
+						peerSeats = append(peerSeats, seat)
+					}
+				}
+				preferred, _ = PickHome(true, false, createdCh, peerSeats)
+			} else if hasRec && rec.Home != "" && !IsWildcardChannel(rec.Home) {
+				// Once Home is concrete, never revert it back to CreatedChannel (#3468 item 3).
 				preferred = ""
 			}
-		}
-		prev := rec
-		// When peer's first SyncOwnership expanded "<peer>/*", clear the resolved wildcard
-		// home so ComputeRecord prefers CreatedChannel (or earliest unarchived seat).
-		if access == PeerFull && hasRec && prev.Home == FullChannel(peer, "*") {
-			prev.Home = ""
 		}
 		next = ComputeRecord(ComputeInput{
 			Node:        s.host.Node(),
@@ -751,72 +756,143 @@ func (s *Service) scheduleSyncRetry(peer string) {
 	})
 }
 
-func (s *Service) schedulePushRetry(peer, sid string) {
+func (s *Service) enqueuePush(peer, sid string, rev int64) {
 	s.retryMu.Lock()
 	if s.closed {
 		s.retryMu.Unlock()
 		return
 	}
 	if s.pushDirty[peer] == nil {
-		s.pushDirty[peer] = make(map[string]bool)
+		s.pushDirty[peer] = make(map[string]int64)
 	}
-	s.pushDirty[peer][sid] = true
+	if rev > s.pushDirty[peer][sid] {
+		s.pushDirty[peer][sid] = rev
+	}
+	s.retryMu.Unlock()
+	s.kickPeerPush(peer)
+}
+
+func (s *Service) kickPeerPush(peer string) {
+	if peer == "" || ShouldSkipSync(s.host.PeerSupportsOwnership(peer)) || !s.host.PeerOnline(peer) {
+		return
+	}
+	s.retryMu.Lock()
+	if s.closed || s.pushActive[peer] || len(s.pushDirty[peer]) == 0 {
+		s.retryMu.Unlock()
+		return
+	}
+	s.pushActive[peer] = true
+	s.wg.Add(1)
 	s.retryMu.Unlock()
 
-	s.scheduleRetry("push:"+peer, func() bool {
-		s.retryMu.Lock()
-		sids := make([]string, 0, len(s.pushDirty[peer]))
-		for id := range s.pushDirty[peer] {
-			sids = append(sids, id)
-		}
-		s.retryMu.Unlock()
-		if len(sids) == 0 {
-			return true
-		}
-		slices.Sort(sids)
-		allOK := true
-		for _, id := range sids {
-			if !s.host.PeerOnline(peer) {
-				allOK = false
-				break
-			}
-			rec, ok, err := s.st.Get(id)
-			if err != nil {
-				allOK = false
-				continue
-			}
-			if !ok {
+	go func() {
+		defer s.wg.Done()
+		for {
+			if !s.flushPushPeer(peer) {
 				s.retryMu.Lock()
-				delete(s.pushDirty[peer], id)
+				delete(s.pushActive, peer)
 				s.retryMu.Unlock()
-				continue
+				s.schedulePushRetry(peer)
+				return
 			}
-			local, err := s.host.LocalChannels(id)
-			if err != nil {
-				allOK = false
-				continue
+			s.retryMu.Lock()
+			if s.closed || !s.host.PeerOnline(peer) || ShouldSkipSync(s.host.PeerSupportsOwnership(peer)) || len(s.pushDirty[peer]) == 0 {
+				delete(s.pushActive, peer)
+				s.retryMu.Unlock()
+				return
 			}
-			_, archived, err := s.host.SessionExists(id)
-			if err != nil {
-				allOK = false
-				continue
-			}
-			pv := BuildPeerView(s.host.Node(), rec, local, archived, peer, func(chID string) bool {
-				return s.host.ChannelSharedWithPeer(chID, peer)
-			})
-			s.syncMu.Lock()
-			epoch := s.peerRecvEpoch[peer]
-			s.syncMu.Unlock()
-			raw, _ := json.Marshal(OwnershipPush{Epoch: epoch, Session: id, Rev: rec.Rev, View: pv})
-			if err := s.host.PushOwnership(s.ctx, peer, raw); err != nil {
-				allOK = false
-				continue
-			}
+			s.retryMu.Unlock()
+		}
+	}()
+}
+
+func (s *Service) flushPushPeer(peer string) bool {
+	if ShouldSkipSync(s.host.PeerSupportsOwnership(peer)) || !s.host.PeerOnline(peer) {
+		return false
+	}
+	s.retryMu.Lock()
+	sids := make([]string, 0, len(s.pushDirty[peer]))
+	for id := range s.pushDirty[peer] {
+		sids = append(sids, id)
+	}
+	s.retryMu.Unlock()
+	if len(sids) == 0 {
+		return true
+	}
+	slices.Sort(sids)
+	allOK := true
+	for _, id := range sids {
+		if !s.host.PeerOnline(peer) {
+			allOK = false
+			break
+		}
+		rec, ok, err := s.st.Get(id)
+		if err != nil {
+			allOK = false
+			continue
+		}
+		if !ok {
 			s.retryMu.Lock()
 			delete(s.pushDirty[peer], id)
 			s.retryMu.Unlock()
+			continue
 		}
-		return allOK
+		local, err := s.host.LocalChannels(id)
+		if err != nil {
+			allOK = false
+			continue
+		}
+		_, archived, err := s.host.SessionExists(id)
+		if err != nil {
+			allOK = false
+			continue
+		}
+		pv := BuildPeerView(s.host.Node(), rec, local, archived, peer, func(chID string) bool {
+			return s.host.ChannelSharedWithPeer(chID, peer)
+		})
+		s.syncMu.Lock()
+		epoch := s.peerRecvEpoch[peer]
+		s.syncMu.Unlock()
+		raw, err := json.Marshal(OwnershipPush{Epoch: epoch, Session: id, Rev: rec.Rev, View: pv})
+		if err != nil {
+			allOK = false
+			continue
+		}
+		if err := s.host.PushOwnership(s.ctx, peer, raw); err != nil {
+			s.host.Logf("ownership: push %s to %s failed: %v", id, peer, err)
+			allOK = false
+			continue
+		}
+		s.retryMu.Lock()
+		if s.pushDirty[peer][id] <= rec.Rev {
+			delete(s.pushDirty[peer], id)
+		}
+		s.retryMu.Unlock()
+	}
+	return allOK
+}
+
+func (s *Service) schedulePushRetry(peer string) {
+	s.scheduleRetry("push:"+peer, func() bool {
+		s.retryMu.Lock()
+		if s.closed || s.pushActive[peer] || len(s.pushDirty[peer]) == 0 {
+			s.retryMu.Unlock()
+			return true
+		}
+		s.pushActive[peer] = true
+		s.retryMu.Unlock()
+
+		ok := s.flushPushPeer(peer)
+
+		s.retryMu.Lock()
+		delete(s.pushActive, peer)
+		more := !s.closed && len(s.pushDirty[peer]) > 0
+		s.retryMu.Unlock()
+		if ok && more {
+			s.kickPeerPush(peer)
+			return true
+		}
+		return ok
 	})
 }
 
@@ -861,24 +937,6 @@ func (s *Service) notifyPeers(sid string, rec Record, localSeats []Seat, archive
 		if ShouldSkipSync(s.host.PeerSupportsOwnership(peer)) || !s.host.PeerOnline(peer) {
 			continue
 		}
-		s.syncMu.Lock()
-		epoch := s.peerRecvEpoch[peer]
-		s.syncMu.Unlock()
-		pv := BuildPeerView(s.host.Node(), rec, localSeats, archived, peer, func(chID string) bool {
-			return s.host.ChannelSharedWithPeer(chID, peer)
-		})
-		raw, err := json.Marshal(OwnershipPush{
-			Epoch:   epoch,
-			Session: sid,
-			Rev:     rec.Rev,
-			View:    pv,
-		})
-		if err != nil {
-			continue
-		}
-		if err := s.host.PushOwnership(s.ctx, peer, raw); err != nil {
-			s.host.Logf("ownership: push %s to %s failed: %v", sid, peer, err)
-			s.schedulePushRetry(peer, sid)
-		}
+		s.enqueuePush(peer, sid, rec.Rev)
 	}
 }

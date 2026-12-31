@@ -92,4 +92,47 @@ func TestOwnershipCRUDAndMoveAgentAtomic(t *testing.T) {
 	if _, ok, _ := st.GetFarOwnershipRaw("far-1"); ok {
 		t.Fatal("far-ownership not deleted")
 	}
+
+	// Shown cache must already reflect committed state inside OnShown, and failed
+	// writes must leave both cache and OnShown untouched (#3535/#3537 item 1).
+	if _, err := st.Show("", "ch-vis"); err != nil {
+		t.Fatal(err)
+	}
+	var cbCalls int
+	var cbShown, cbSawShown bool
+	st.OnShown = func(ids []string, shown bool) {
+		cbCalls++
+		cbShown = shown
+		vis, verr := st.Visibility()
+		if verr != nil {
+			t.Errorf("Visibility inside OnShown: %v", verr)
+			return
+		}
+		cbSawShown = vis.Shown("", ids[0])
+	}
+	if err := st.Hide("", "ch-vis", 0, 0); err != nil {
+		t.Fatal(err)
+	}
+	if cbCalls != 1 || cbShown || cbSawShown {
+		t.Fatalf("after Hide: calls=%d shown=%v sawShown=%v", cbCalls, cbShown, cbSawShown)
+	}
+	if _, err := st.Show("", "ch-vis"); err != nil {
+		t.Fatal(err)
+	}
+	if cbCalls != 2 || !cbShown || !cbSawShown {
+		t.Fatalf("after Show: calls=%d shown=%v sawShown=%v", cbCalls, cbShown, cbSawShown)
+	}
+	if _, err := st.db.Exec(`CREATE TRIGGER fail_shown_update BEFORE UPDATE ON shown BEGIN SELECT RAISE(ABORT, 'boom'); END`); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.Hide("", "ch-vis", 0, 0); err == nil {
+		t.Fatal("expected Hide failure from trigger")
+	}
+	if cbCalls != 2 {
+		t.Fatalf("OnShown fired on failed Hide: calls=%d", cbCalls)
+	}
+	if vis, err := st.Visibility(); err != nil || !vis.Shown("", "ch-vis") {
+		t.Fatalf("cache changed on failed Hide: err=%v shown=%v", err, vis.Shown("", "ch-vis"))
+	}
+	_, _ = st.db.Exec(`DROP TRIGGER fail_shown_update`)
 }

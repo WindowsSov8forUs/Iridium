@@ -308,32 +308,30 @@ func ComputeRecord(in ComputeInput) Record {
 	home := ""
 	if forChannel && !in.Archived {
 		awaitingPeer := ""
-		if !in.Legacy.HasSpawned {
-			if in.HasPrev && IsWildcardChannel(in.Prev.Home) {
-				if pNode, _, ok := SplitChannel(in.Prev.Home); ok {
-					for _, s := range remote {
-						if s.Channel == in.Prev.Home {
-							awaitingPeer = pNode
-							break
-						}
+		if in.HasPrev && IsWildcardChannel(in.Prev.Home) {
+			if pNode, _, ok := SplitChannel(in.Prev.Home); ok {
+				for _, s := range remote {
+					if s.Channel == in.Prev.Home && !s.Archived {
+						awaitingPeer = pNode
+						break
 					}
 				}
 			}
-			if awaitingPeer == "" && (!in.HasPrev || in.Prev.Home == "") {
-				for _, h := range in.Legacy.Held {
-					if !h.ForPeer {
-						continue
-					}
-					wild := FullChannel(h.Peer, "*")
-					for _, s := range remote {
-						if s.Channel == wild {
-							awaitingPeer = h.Peer
-							break
-						}
-					}
-					if awaitingPeer != "" {
+		}
+		if awaitingPeer == "" && !in.Legacy.HasSpawned && (!in.HasPrev || in.Prev.Home == "") {
+			for _, h := range in.Legacy.Held {
+				if !h.ForPeer {
+					continue
+				}
+				wild := FullChannel(h.Peer, "*")
+				for _, s := range remote {
+					if s.Channel == wild && !s.Archived {
+						awaitingPeer = h.Peer
 						break
 					}
+				}
+				if awaitingPeer != "" {
+					break
 				}
 			}
 		}

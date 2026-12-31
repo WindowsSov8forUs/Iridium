@@ -75,8 +75,9 @@ type Service struct {
 	retryMu    sync.Mutex
 	closed     bool
 	syncActive map[string]bool
+	pushActive map[string]bool
 	retrying   map[string]bool
-	pushDirty  map[string]map[string]bool
+	pushDirty  map[string]map[string]int64
 }
 
 // New creates an ownership Service over st and host.
@@ -94,8 +95,9 @@ func New(st Store, host Host) *Service {
 		peerSendEpoch: make(map[string]int64),
 		pendingPushes: make(map[string]map[string]OwnershipPush),
 		syncActive:    make(map[string]bool),
+		pushActive:    make(map[string]bool),
 		retrying:      make(map[string]bool),
-		pushDirty:     make(map[string]map[string]bool),
+		pushDirty:     make(map[string]map[string]int64),
 	}
 	s.epochSeq.Store(time.Now().UnixNano())
 	return s
