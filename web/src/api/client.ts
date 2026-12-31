@@ -592,15 +592,26 @@ function makeApi(node: string) {
   /** When the caller last started each linked node's agent kind ("<node>/<agent>" -> ms).
    *  channel: another node's channel ("<node>/<ch>"): as that node keeps them. */
   farKindsUsed: (channel?: string) => get<Record<string, number>>(`/v1/internal/model-uses?used=kinds${channel ? `&channel=${enc(channel)}` : ""}`),
-  /** Recent model launches (local and linked nodes) with exact model/effort/preset/attach/avatar.
-   *  channel: another node's channel ("<node>/<ch>"): as that node keeps them. */
-  recentKindsUsed: (channel?: string) => get<KindUse[]>(`/v1/internal/model-uses?used=recent${channel ? `&channel=${enc(channel)}` : ""}`),
-  /** Hide a recent model from the caller's empty-channel hand. */
-  deleteKindUse: (p: { node?: string; agent?: Agent; model?: string }) => {
+  /** Recent model launches (local and linked nodes) with exact model/effort/preset/attach/cards/avatar.
+   *  channel: another node's channel ("<node>/<ch>"): as that node keeps them.
+   *  scope: "me" (default, caller only) or "all" (merged across users within caller's access). */
+  recentKindsUsed: (channel?: string, scope?: "me" | "all") => {
+    const q = new URLSearchParams({ used: "recent" });
+    if (channel) q.set("channel", channel);
+    if (scope === "all") q.set("scope", "all");
+    return get<KindUse[]>(`/v1/internal/model-uses?${q.toString()}`);
+  },
+  /** Hide a recent launch configuration from the caller's history and empty-channel hand. */
+  deleteKindUse: (p: { channel?: string; node?: string; agent?: Agent; model?: string; template?: string; templateNode?: string; appearance?: string; appearanceNode?: string }) => {
     const q = new URLSearchParams();
+    if (p.channel) q.set("channel", p.channel);
     if (p.node) q.set("node", p.node);
     if (p.agent) q.set("agent", p.agent);
     if (p.model) q.set("model", p.model);
+    if (p.template) q.set("template", p.template);
+    if (p.templateNode) q.set("templateNode", p.templateNode);
+    if (p.appearance) q.set("appearance", p.appearance);
+    if (p.appearanceNode) q.set("appearanceNode", p.appearanceNode);
     return write<{ ok: boolean }>("DELETE", `/v1/internal/model-uses?${q.toString()}`);
   },
   putModelAvatar: (agent: Agent, model: string, avatar: string, node?: string) =>

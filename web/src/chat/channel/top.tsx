@@ -6,13 +6,13 @@
 import { Menu } from "@base-ui/react/menu";
 import { useQueryClient } from "@tanstack/react-query";
 import { useQuery } from "../../api/query";
-import { Archive, Bot, Check, Plus, Users } from "lucide-react";
+import { Archive, Bot, Check, History, Plus, Users } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { api, farPeopleOf, rawPeople, setFarPeople } from "../../api/client";
 import { TypeBot, type Agent, type AgentChoices, type App, type ChannelBot, type ChannelMember, type ChannelMembers, type Script, type Viewer } from "../../api/types.gen";
 import { agentsAt, appsAt, useApps, useAppsAt, useMe, useHostAccess } from "../../data";
 import { t, useLang } from "../../i18n";
-import { prefetchChannelCards } from "../../libraries";
+import { prefetchChannelCards, recentKindsQ } from "../../libraries";
 import { getCarried, rowIn, useCarried, useList, useSession } from "../../store";
 import type { SessionState as LiveSession } from "../../api/types.gen";
 import { choicesQ, HERE, type At } from "../choices";
@@ -29,8 +29,9 @@ import { ContextMark } from "../meters";
 import { mayAct, useMembers, useStates } from "./gate";
 import { availableAgents, invitePeers, sharedKinds } from "../../agentkinds";
 import { AddAgents, farAt, FarRows, intendFarChoices, ITEM, POPUP, type Wake } from "./invite";
+import { HistoryRows } from "./invitehistory";
 import { Deeper, PageOf, Paged, SUB, usePaged, usePages } from "./pages";
-import { onAskAdd, onPressAdd, takeAdd } from "./adding";
+import { HISTORY_TAB, inviteHistoryScope, onAskAdd, onPressAdd, takeAdd } from "./adding";
 import { intendChoices } from "./pick";
 import { ahead as prefetchAhead, lately, useAhead } from "../../prefetch";
 import { agentRow, farAgentRow, type AgentRow } from "./lib";
@@ -148,6 +149,7 @@ export function TopRight({ id }: { id: string }) {
       else ask(q);
     };
     prefetchChannelCards(id, qc, open);
+    if (far ? full : !members?.limited) ask(recentKindsQ(far ? id : undefined, undefined, full ? inviteHistoryScope() : "me"));
     if (far) ask(agentsAt(id));
     for (const k of kinds) choices(k, { channel: id });
     for (const m of members?.members ?? []) if (isAgent(m.member) && m.agent) choices(m.agent as Agent, far ? { channel: id } : HERE);
@@ -671,18 +673,32 @@ export function InviteBody({ id, done }: { id: string; done: () => void }) {
   const qc = useQueryClient();
   const members = useMembers(id);
   const full = useHostAccess();
+  const far = isFar(id);
   const d = useAppsAt(id).data;
+  const info = useQuery(agentsAt(id)).data;
+  const { kinds } = availableAgents(info);
   // What wakes the one added (kumo, 2026-11-25): the channel's first agent, only the one adding
   // it; one added after, only its @. As the panel opens; a press changes it.
   const [picked, setWake] = useState<Wake | null>(null);
   const wake: Wake = picked ?? ((members?.members ?? []).some((m) => m.session || isAgent(m.member)) ? "at" : "self");
-  const peers = invitePeers(d, full, isFar(id));
+  const peers = invitePeers(d, full, far);
+  const showHistory = far ? full : !members?.limited;
+  const historyTab = showHistory
+    ? {
+        id: HISTORY_TAB,
+        face: <History size={14} className="shrink-0" />,
+        name: t("invite.history"),
+        intend: () => void qc.prefetchQuery(recentKindsQ(far ? id : undefined, undefined, full ? inviteHistoryScope() : "me")),
+        body: <HistoryRows id={id} kinds={kinds} peers={peers} logins={d?.logins ?? []} apps={d ?? undefined} wake={wake} setWake={setWake} done={done} />,
+      }
+    : undefined;
   return (
     <AddAgents
       id={id}
       wake={wake}
       setWake={setWake}
       done={done}
+      history={historyTab}
       tabs={peers.map((a) => {
         const logins = (d?.logins ?? []).filter((l) => l.app === a.id);
         return {

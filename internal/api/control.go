@@ -70,18 +70,23 @@ type Model struct {
 }
 
 // KindUse is a person's last-used launch configuration for an agent (local or at a
-// linked node) and model, used to restore exact model, thinking effort, preset, start key and
-// avatar in the empty channel's hand (kumo, 2026-12-13).
+// linked node), model, and optional template/appearance cards, used by the + menu
+// history tab and the empty channel's hand.
 type KindUse struct {
-	Node   string `json:"node,omitempty"`
-	Agent  Agent  `json:"agent"`
-	Model  string `json:"model,omitempty"`
-	Effort string `json:"effort,omitempty"`
-	Preset string `json:"preset,omitempty"`
-	Attach string `json:"attach,omitempty"`
-	Avatar string `json:"avatar,omitempty"`
-	Hidden bool   `json:"hidden,omitempty"`
-	Used   int64  `json:"used"`
+	Node           string `json:"node,omitempty"`
+	Agent          Agent  `json:"agent"`
+	Model          string `json:"model,omitempty"`
+	Effort         string `json:"effort,omitempty"`
+	Preset         string `json:"preset,omitempty"`
+	Attach         string `json:"attach,omitempty"`
+	Template       string `json:"template,omitempty"`
+	TemplateNode   string `json:"templateNode,omitempty"`
+	Appearance     string `json:"appearance,omitempty"`
+	AppearanceNode string `json:"appearanceNode,omitempty"`
+	Avatar         string `json:"avatar,omitempty"`
+	By             string `json:"by,omitempty"`
+	Hidden         bool   `json:"hidden,omitempty"`
+	Used           int64  `json:"used"`
 }
 
 // Attached is a piece of a session's page that something attached (docs/exec.md "挂元素"): Satori

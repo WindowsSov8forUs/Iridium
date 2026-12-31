@@ -241,7 +241,7 @@ function useSources(channel: string) {
   const sources: Source[] = [];
   for (const [i, { h, agent, at }] of catalog.entries()) {
     const choices = lists[i]?.data;
-    const saved = (recent ?? []).filter((x) => (x.node ?? "") === h.id && x.agent === agent);
+    const saved = (recent ?? []).filter((x) => (x.node ?? "") === h.id && x.agent === agent && !x.template && !x.appearance);
     const preferred = draftDefault(choices, rememberedModel(agent, at)).def;
     const models: Model[] = (choices?.models ?? []).filter((m) => knownModel(m.value));
     if (preferred && !knownModel(preferred.value) && knownModel(preferred.resolved) && !models.some((m) => m.value === preferred.resolved)) {
@@ -522,7 +522,7 @@ function Table({ channel, bottom }: { channel: string; bottom: number }) {
   const [menuCard, setMenuCard] = useState<Source>();
   const hideModel = async (c: Source) => {
     try {
-      await api.deleteKindUse({ node: c.body.node, agent: c.agent, model: c.body.model });
+      await api.deleteKindUse({ channel: isFar(channel) ? channel : undefined, node: c.body.node, agent: c.agent, model: c.body.model });
       await qc.invalidateQueries({ queryKey: ["modeluses"] });
     } catch (e) {
       toast(errText(e), { error: true });

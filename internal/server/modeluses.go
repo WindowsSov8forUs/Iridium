@@ -5,19 +5,28 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"net/url"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/kumoSleeping/iridium/internal/api"
 	"github.com/kumoSleeping/iridium/internal/fault"
+	"github.com/kumoSleeping/iridium/internal/store"
 )
 
 func (s *Server) modelUses(w http.ResponseWriter, r *http.Request) {
 	if _, _, far := s.remoteID(r.URL.Query().Get("channel")); far && s.nodeAsk(w, r, "/v1/internal/model-uses") {
 		return
 	}
-	entries := s.recentKindUses(r.Context(), s.memberOf(callerOf(r)))
+	c := callerOf(r)
+	who := s.memberOf(c)
+	var entries []api.KindUse
+	if strings.TrimSpace(r.URL.Query().Get("scope")) == "all" && s.nonGuest(c) {
+		entries = s.recentKindUsesAll(r.Context(), c, who)
+	} else {
+		entries = s.recentKindUses(r.Context(), who)
+	}
 	if r.URL.Query().Get("used") == "kinds" {
 		out := map[string]int64{}
 		for _, u := range entries {
@@ -37,33 +46,52 @@ const (
 	kindHidePrefix = "kindhide:"
 )
 
-func kindUseKey(who, node string, agent api.Agent, model string) string {
-	scope := cmp.Or(node, "local")
-	slot := cmp.Or(model, "default")
-	return kindUsePrefix + who + ":" + scope + ":" + string(agent) + ":" + slot
+func normalizeKindUse(u api.KindUse) api.KindUse {
+	if u.Model == "default" {
+		u.Model = ""
+	}
+	if u.Template == "" {
+		u.TemplateNode = ""
+	}
+	if u.Appearance == "" {
+		u.AppearanceNode = ""
+	}
+	return u
 }
 
-func kindHideKey(who, node string, agent api.Agent, model string) string {
-	scope := cmp.Or(node, "local")
-	slot := cmp.Or(model, "default")
-	return kindHidePrefix + who + ":" + scope + ":" + string(agent) + ":" + slot
+func kindUseSlot(u api.KindUse) string {
+	u = normalizeKindUse(u)
+	scope := cmp.Or(u.Node, "local")
+	slot := cmp.Or(u.Model, "default")
+	base := scope + ":" + string(u.Agent) + ":" + slot
+	if u.Template == "" && u.Appearance == "" {
+		return base
+	}
+	return base + ":c:" + url.PathEscape(u.TemplateNode) + "|" + url.PathEscape(u.Template) + "|" + url.PathEscape(u.AppearanceNode) + "|" + url.PathEscape(u.Appearance)
+}
+
+func kindUseKey(who string, u api.KindUse) string {
+	return kindUsePrefix + who + ":" + kindUseSlot(u)
+}
+
+func kindHideKey(who string, u api.KindUse) string {
+	return kindHidePrefix + who + ":" + kindUseSlot(u)
 }
 
 func (s *Server) noteKindUse(who string, u api.KindUse) bool {
 	if who == "" || u.Agent == "" {
 		return false
 	}
-	if u.Model == "default" {
-		u.Model = ""
-	}
+	u = normalizeKindUse(u)
+	u.By = ""
 	if u.Used == 0 {
 		u.Used = time.Now().UnixMilli()
 	}
 	if u.Avatar == "" && u.Node == "" && u.Model != "" {
 		u.Avatar = s.modelFaceURL(u.Agent, u.Model)
 	}
-	_ = s.st.ForgetKept(kindHideKey(who, u.Node, u.Agent, u.Model))
-	key := kindUseKey(who, u.Node, u.Agent, u.Model)
+	_ = s.st.ForgetKept(kindHideKey(who, u))
+	key := kindUseKey(who, u)
 	b, err := json.Marshal(u)
 	if err != nil {
 		return false
@@ -76,30 +104,37 @@ func (s *Server) noteKindUse(who string, u api.KindUse) bool {
 }
 
 func (s *Server) modelUseDelete(w http.ResponseWriter, r *http.Request) {
+	if _, _, far := s.remoteID(r.URL.Query().Get("channel")); far && s.nodeAsk(w, r, "/v1/internal/model-uses") {
+		return
+	}
 	who := s.memberOf(callerOf(r))
 	if who == "" {
 		refuse(w, fault.BadRequest, "no caller")
 		return
 	}
 	q := r.URL.Query()
-	node := strings.TrimSpace(q.Get("node"))
-	agent := api.Agent(strings.TrimSpace(q.Get("agent")))
-	model := strings.TrimSpace(q.Get("model"))
-	if model == "default" {
-		model = ""
-	}
+	u := normalizeKindUse(api.KindUse{
+		Node:           strings.TrimSpace(q.Get("node")),
+		Agent:          api.Agent(strings.TrimSpace(q.Get("agent"))),
+		Model:          strings.TrimSpace(q.Get("model")),
+		Template:       strings.TrimSpace(q.Get("template")),
+		TemplateNode:   strings.TrimSpace(q.Get("templateNode")),
+		Appearance:     strings.TrimSpace(q.Get("appearance")),
+		AppearanceNode: strings.TrimSpace(q.Get("appearanceNode")),
+	})
 	now := time.Now().UnixMilli()
-	if agent == "" {
+	if u.Agent == "" {
 		refuse(w, fault.BadRequest, "agent required")
 		return
 	}
-	if err := s.st.ForgetKept(kindUseKey(who, node, agent, model)); err != nil {
+	if err := s.st.ForgetKept(kindUseKey(who, u)); err != nil {
 		s.error(w, r, err)
 		return
 	}
-	hideKey := kindHideKey(who, node, agent, model)
-	marker := api.KindUse{Node: node, Agent: agent, Model: model, Hidden: true, Used: now}
-	b, err := json.Marshal(marker)
+	hideKey := kindHideKey(who, u)
+	u.Hidden = true
+	u.Used = now
+	b, err := json.Marshal(u)
 	if err != nil {
 		s.error(w, r, err)
 		return
@@ -112,6 +147,61 @@ func (s *Server) modelUseDelete(w http.ResponseWriter, r *http.Request) {
 	reply(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
+func compareKindUse(a, b api.KindUse) int {
+	if c := cmp.Compare(a.Node, b.Node); c != 0 {
+		return c
+	}
+	if c := cmp.Compare(a.Agent, b.Agent); c != 0 {
+		return c
+	}
+	if c := cmp.Compare(a.Model, b.Model); c != 0 {
+		return c
+	}
+	if c := cmp.Compare(a.TemplateNode, b.TemplateNode); c != 0 {
+		return c
+	}
+	if c := cmp.Compare(a.Template, b.Template); c != 0 {
+		return c
+	}
+	if c := cmp.Compare(a.AppearanceNode, b.AppearanceNode); c != 0 {
+		return c
+	}
+	return cmp.Compare(a.Appearance, b.Appearance)
+}
+
+func (s *Server) canUseKindUse(c caller, u api.KindUse) bool {
+	if u.Agent == "" {
+		return false
+	}
+	if u.Node == "" {
+		use, _ := s.agentRights(c, u.Agent)
+		return use
+	}
+	return s.canUsePeerAgent(c, u.Node, string(u.Agent))
+}
+
+func (s *Server) hiddenKindUses(who string) (map[string]bool, []api.KindUse) {
+	hiddenKinds := map[string]bool{}
+	var hiddenList []api.KindUse
+	if who == "" {
+		return hiddenKinds, hiddenList
+	}
+	if kept, err := s.st.KeptUnder(kindHidePrefix + who + ":"); err == nil {
+		for _, raw := range kept {
+			var u api.KindUse
+			if json.Unmarshal([]byte(raw), &u) != nil || !u.Hidden {
+				continue
+			}
+			u = normalizeKindUse(u)
+			if u.Agent != "" {
+				hiddenKinds[kindUseSlot(u)] = true
+			}
+			hiddenList = append(hiddenList, u)
+		}
+	}
+	return hiddenKinds, hiddenList
+}
+
 // recentKindUses returns a person's recent agent launch configurations, combining
 // explicitly saved snapshots with a backfill from existing local and linked-node sessions opened
 // by that person (so models, efforts and avatars used before this snapshot existed are restored),
@@ -120,33 +210,15 @@ func (s *Server) recentKindUses(ctx context.Context, who string) []api.KindUse {
 	if who == "" {
 		return []api.KindUse{}
 	}
-	hiddenKinds := map[string]bool{}
-	var hiddenList []api.KindUse
-	if kept, err := s.st.KeptUnder(kindHidePrefix + who + ":"); err == nil {
-		for _, raw := range kept {
-			var u api.KindUse
-			if json.Unmarshal([]byte(raw), &u) != nil || !u.Hidden {
-				continue
-			}
-			if u.Model == "default" {
-				u.Model = ""
-			}
-			if u.Agent != "" {
-				hiddenKinds[kindUseKey(who, u.Node, u.Agent, u.Model)] = true
-			}
-			hiddenList = append(hiddenList, u)
-		}
-	}
+	hiddenKinds, hiddenList := s.hiddenKindUses(who)
 
 	byKey := map[string]api.KindUse{}
 	merge := func(u api.KindUse) {
 		if u.Agent == "" {
 			return
 		}
-		if u.Model == "default" {
-			u.Model = ""
-		}
-		k := kindUseKey(who, u.Node, u.Agent, u.Model)
+		u = normalizeKindUse(u)
+		k := kindUseSlot(u)
 		if hiddenKinds[k] {
 			return
 		}
@@ -181,6 +253,7 @@ func (s *Server) recentKindUses(ctx context.Context, who string) []api.KindUse {
 		for _, raw := range kept {
 			var u api.KindUse
 			if json.Unmarshal([]byte(raw), &u) == nil && u.Agent != "" {
+				u = normalizeKindUse(u)
 				u.Avatar = ""
 				if u.Node == "" {
 					u.Avatar = modelFaceURLIn(faces, u.Agent, u.Model)
@@ -197,9 +270,13 @@ func (s *Server) recentKindUses(ctx context.Context, who string) []api.KindUse {
 	}
 
 	if list, err := s.m.List(ctx); err == nil {
-
 		for _, x := range list {
 			if x.Channel || x.Subagent || x.Node != "" || x.Agent == "" || !owned(x.ID) {
+				continue
+			}
+			// Sessions created with a template/appearance/persona already record their own launch snapshot;
+			// do not fabricate a duplicate bare-model history row from them.
+			if p := s.st.Profile(store.ChannelProfileKey(x.ID)); p.FaceTemplate != "" || p.FaceAppearance != "" || p.Role != "" || p.Persona != "" || p.Avatar != "" {
 				continue
 			}
 			st, err := s.ss.State(x.ID)
@@ -230,7 +307,7 @@ func (s *Server) recentKindUses(ctx context.Context, who string) []api.KindUse {
 				continue
 			}
 			var row farRow
-			if json.Unmarshal([]byte(raw), &row) != nil || row.App == "" || row.Login == "" {
+			if json.Unmarshal([]byte(raw), &row) != nil || row.App == "" || row.Login == "" || row.Card {
 				continue
 			}
 			var st *api.SessionState
@@ -255,8 +332,7 @@ func (s *Server) recentKindUses(ctx context.Context, who string) []api.KindUse {
 				Model:  model,
 				Effort: cmp.Or(st.Effort, st.EffortNow),
 				Preset: st.Preset,
-
-				Used: max(st.CreatedAt, st.UpdatedAt),
+				Used:   max(st.CreatedAt, st.UpdatedAt),
 			})
 		}
 	}
@@ -269,22 +345,71 @@ func (s *Server) recentKindUses(ctx context.Context, who string) []api.KindUse {
 		if b.Used != a.Used {
 			return cmp.Compare(b.Used, a.Used)
 		}
-		if a.Node != b.Node {
-			return cmp.Compare(a.Node, b.Node)
-		}
-		if a.Agent != b.Agent {
-			return cmp.Compare(a.Agent, b.Agent)
-		}
-		return cmp.Compare(a.Model, b.Model)
+		return compareKindUse(a, b)
 	})
-	slices.SortFunc(hiddenList, func(a, b api.KindUse) int {
-		if a.Node != b.Node {
-			return cmp.Compare(a.Node, b.Node)
+	slices.SortFunc(hiddenList, compareKindUse)
+	return append(out, hiddenList...)
+}
+
+// recentKindUsesAll merges all users' recent launch configurations visible to caller c.
+// Caller's own entries and hide tombstones remain authoritative; other users' entries
+// are filtered by c's access rights and annotated with By (display name).
+func (s *Server) recentKindUsesAll(ctx context.Context, c caller, who string) []api.KindUse {
+	own := s.recentKindUses(ctx, who)
+	hiddenKinds, hiddenList := s.hiddenKindUses(who)
+
+	byKey := map[string]api.KindUse{}
+	ownKeys := map[string]bool{}
+	for _, u := range own {
+		if u.Hidden {
+			continue
 		}
-		if a.Agent != b.Agent {
-			return cmp.Compare(a.Agent, b.Agent)
+		k := kindUseSlot(u)
+		byKey[k] = u
+		ownKeys[k] = true
+	}
+
+	faces := s.knownFaces()
+	if kept, err := s.st.KeptUnder(kindUsePrefix); err == nil {
+		for rawKey, raw := range kept {
+			var u api.KindUse
+			if json.Unmarshal([]byte(raw), &u) != nil || u.Agent == "" || u.Hidden {
+				continue
+			}
+			u = normalizeKindUse(u)
+			slot := kindUseSlot(u)
+			rest, ok := strings.CutPrefix(rawKey, kindUsePrefix)
+			if !ok {
+				continue
+			}
+			owner, ok := strings.CutSuffix(rest, ":"+slot)
+			if !ok || owner == "" || owner == who {
+				continue
+			}
+			if hiddenKinds[slot] || ownKeys[slot] || !s.canUseKindUse(c, u) {
+				continue
+			}
+			u.Avatar = ""
+			if u.Node == "" {
+				u.Avatar = modelFaceURLIn(faces, u.Agent, u.Model)
+			}
+			u.By = s.loginName(owner)
+			if cur, exists := byKey[slot]; !exists || u.Used > cur.Used {
+				byKey[slot] = u
+			}
 		}
-		return cmp.Compare(a.Model, b.Model)
+	}
+
+	out := make([]api.KindUse, 0, len(byKey)+len(hiddenList))
+	for _, u := range byKey {
+		out = append(out, u)
+	}
+	slices.SortFunc(out, func(a, b api.KindUse) int {
+		if b.Used != a.Used {
+			return cmp.Compare(b.Used, a.Used)
+		}
+		return compareKindUse(a, b)
 	})
+	slices.SortFunc(hiddenList, compareKindUse)
 	return append(out, hiddenList...)
 }

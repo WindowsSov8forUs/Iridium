@@ -138,7 +138,12 @@ type NewMember struct {
 	TemplateNode   string `json:"templateNode,omitempty"`
 	Appearance     string `json:"appearance,omitempty"`
 	AppearanceNode string `json:"appearanceNode,omitempty"`
-	TemplateAvatar string `json:"templateAvatar,omitempty"` // Snapshot for a template on another node.
+	// Original card references captured before prepareMemberCards flattens cross-node cards.
+	UsedTemplate       string `json:"-"`
+	UsedTemplateNode   string `json:"-"`
+	UsedAppearance     string `json:"-"`
+	UsedAppearanceNode string `json:"-"`
+	TemplateAvatar     string `json:"templateAvatar,omitempty"` // Snapshot for a template on another node.
 	RoleLabel      string `json:"roleLabel,omitempty"`
 	Persona        string `json:"persona,omitempty"`
 	Avatar         string `json:"avatar,omitempty"`

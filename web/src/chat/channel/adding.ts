@@ -1,4 +1,33 @@
 import { useSyncExternalStore } from "react";
+import { keep, kept } from "../../ui";
+
+/** Tab id of the History tab at the left end of the + invite panel. */
+export const HISTORY_TAB = "\u0000history";
+export type InviteHistoryScope = "me" | "all";
+export type CardSort = "default" | "recent";
+
+const LAST_TAB_KEY = "invite.lastTab";
+const HISTORY_SCOPE_KEY = "invite.historyScope";
+const CARD_SORT_KEY = "invite.cardSort";
+
+/** Last tab in the + panel from which the user added an agent: HISTORY_TAB, "" (local), or a peer node id. */
+export function rememberedInviteTab(): string | undefined {
+  const raw = kept(LAST_TAB_KEY);
+  if (raw === null) return undefined;
+  if (raw === "history") return HISTORY_TAB;
+  if (raw === "local") return "";
+  return raw.startsWith("node:") ? raw.slice(5) : undefined;
+}
+export function rememberInviteTab(tab: string): void {
+  const encoded = tab === HISTORY_TAB ? "history" : tab === "" ? "local" : `node:${tab}`;
+  keep(LAST_TAB_KEY, encoded);
+}
+
+export const inviteHistoryScope = (): InviteHistoryScope => (kept(HISTORY_SCOPE_KEY) === "all" ? "all" : "me");
+export const setInviteHistoryScope = (scope: InviteHistoryScope): void => keep(HISTORY_SCOPE_KEY, scope === "all" ? "all" : null);
+
+export const cardSortMode = (): CardSort => (kept(CARD_SORT_KEY) === "recent" ? "recent" : "default");
+export const setCardSortMode = (mode: CardSort): void => keep(CARD_SORT_KEY, mode === "recent" ? "recent" : null);
 
 // A channel just made with no agent yet (create.tsx): the + beside its members' key opens on it
 // by itself, once (top.tsx): adding its agents is what there is to do in it.

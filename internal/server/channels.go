@@ -738,7 +738,9 @@ func (s *Server) addPreparedAgent(ctx context.Context, c caller, ch string, st *
 		}
 	} else {
 		ns := api.NewSession{Agent: req.Agent, Cwd: cmp.Or(req.Cwd, st.Cwd), Computer: st.Computer, Model: req.Model, Mode: req.Mode,
-			Effort: req.Effort, Preset: req.Preset, Attach: req.Attach, Template: req.Template, Appearance: req.Appearance, RoleLabel: req.RoleLabel, TemplateAvatar: req.TemplateAvatar, Nick: req.Nick, Persona: req.Persona, Avatar: req.Avatar,
+			Effort: req.Effort, Preset: req.Preset, Attach: req.Attach, Template: req.Template, Appearance: req.Appearance,
+			UsedTemplate: req.UsedTemplate, UsedTemplateNode: req.UsedTemplateNode, UsedAppearance: req.UsedAppearance, UsedAppearanceNode: req.UsedAppearanceNode,
+			RoleLabel: req.RoleLabel, TemplateAvatar: req.TemplateAvatar, Nick: req.Nick, Persona: req.Persona, Avatar: req.Avatar,
 			Color: req.Color, PreviewNick: req.PreviewNick, PreviewColor: req.PreviewColor, ForChannel: true}
 		switch {
 		case req.Cwd != "":

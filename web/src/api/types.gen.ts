@@ -3071,8 +3071,8 @@ export interface Model {
 }
 /**
  * KindUse is a person's last-used launch configuration for an agent (local or at a
- * linked node) and model, used to restore exact model, thinking effort, preset, start key and
- * avatar in the empty channel's hand (kumo, 2026-12-13).
+ * linked node), model, and optional template/appearance cards, used by the + menu
+ * history tab and the empty channel's hand.
  */
 export interface KindUse {
   node?: string;
@@ -3081,7 +3081,12 @@ export interface KindUse {
   effort?: string;
   preset?: string;
   attach?: string;
+  template?: string;
+  templateNode?: string;
+  appearance?: string;
+  appearanceNode?: string;
   avatar?: string;
+  by?: string;
   hidden?: boolean;
   used: number /* int64 */;
 }

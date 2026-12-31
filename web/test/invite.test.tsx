@@ -12,8 +12,10 @@ import { appsAt, useGuestFollow } from "../src/data";
 import { Menu } from "@base-ui/react/menu";
 import { FileBrowserHandle } from "../src/filebrowser-trigger";
 import type { BrowseAt } from "../src/places";
-import { clearInviteDirs } from "../src/chat/channel/adding";
+import { clearInviteDirs, HISTORY_TAB, rememberInviteTab } from "../src/chat/channel/adding";
 import { AddAgents, AgentLocationRow, Kind, useAdd } from "../src/chat/channel/invite";
+import { HistoryRows } from "../src/chat/channel/invitehistory";
+import { SingleCardChoice } from "../src/chat/channel/cardchoices";
 import { TopRight } from "../src/chat/channel/top";
 import { DraftModels } from "../src/chat/channel/pick";
 import { choicesQ, notePickedModel, rememberedModel } from "../src/chat/choices";
@@ -414,5 +416,151 @@ describe("invitation permissions", () => {
       });
     });
     await until(() => expect(agentsSpy).toHaveBeenCalledTimes(1));
+  });
+});
+
+describe("invite history tab, tab memory, and card sorting", () => {
+  test("SingleCardChoice toggles between default and recent order and persists selection", async () => {
+    const items = [
+      { id: "a", name: "First Default", persona: "p1", used: 100, origin: { source: "", name: "Local" } },
+      { id: "b", name: "Recently Used", persona: "p2", used: 500, origin: { source: "", name: "Local" } },
+      { id: "c", name: "Never Used", persona: "p3", used: 0, origin: { source: "", name: "Local" } },
+    ];
+    await act(async () =>
+      root.render(
+        <SingleCardChoice kind="template" items={items} onBack={() => {}} pick={() => {}} />,
+      ),
+    );
+    const ids = () => [...host.querySelectorAll<HTMLElement>("[data-card-option]")].map((el) => el.dataset.cardOption);
+    expect(ids()).toEqual(["", "a", "b", "c"]);
+
+    const sortBtn = host.querySelector<HTMLButtonElement>("[data-card-sort]")!;
+    expect(sortBtn.dataset.cardSort).toBe("default");
+    await act(async () => sortBtn.click());
+    expect(sortBtn.dataset.cardSort).toBe("recent");
+    expect(ids()).toEqual(["", "b", "a", "c"]);
+
+    // Persists across remount.
+    await act(async () => root.render(<div />));
+    await act(async () =>
+      root.render(
+        <SingleCardChoice kind="template" items={items} onBack={() => {}} pick={() => {}} />,
+      ),
+    );
+    expect(host.querySelector<HTMLButtonElement>("[data-card-sort]")?.dataset.cardSort).toBe("recent");
+    expect(ids()).toEqual(["", "b", "a", "c"]);
+  });
+
+  test("History tab invites directly, remembers active tab, falls back when peer is offline, and supports scope switch & remove", async () => {
+    const channel = "c-hist";
+    queryClient.setQueryData(["agents"], [{ agent: "claude", name: "Claude", denied: false }]);
+    queryClient.setQueryData(["apps"], {
+      ownName: "Kumo-2",
+      apps: [
+        { id: "", name: "Kumo-2", host: true, online: true, usedToday: 0, computer: { home: "/home/kumo", os: "linux" } },
+        { id: "otae", name: "otae", type: "iridium", far: true, online: true, usedToday: 0 },
+      ],
+      logins: [],
+      invites: [],
+    });
+    queryClient.setQueryData(["templates", 0, "", ""], [{ id: "tpl-1", name: "Supervisor", persona: "watch" }]);
+    queryClient.setQueryData(["appearances", 0, "", ""], []);
+    queryClient.setQueryData(["modeluses", 0, ""], [
+      { agent: "claude", model: "opus", effort: "high", template: "tpl-1", used: 2000 },
+    ]);
+    queryClient.setQueryData(["modeluses", 0, "", "all"], [
+      { agent: "claude", model: "sonnet", effort: "medium", by: "Alice", used: 3000 },
+      { agent: "claude", model: "opus", effort: "high", template: "tpl-1", used: 2000 },
+    ]);
+    vi.spyOn(api, "recentKindsUsed").mockImplementation(async (_ch, scope) =>
+      scope === "all"
+        ? [
+            { agent: "claude", model: "sonnet", effort: "medium", by: "Alice", used: 3000 },
+            { agent: "claude", model: "opus", effort: "high", template: "tpl-1", used: 2000 },
+          ]
+        : [{ agent: "claude", model: "opus", effort: "high", template: "tpl-1", used: 2000 }],
+    );
+    const delSpy = vi.spyOn(api, "deleteKindUse").mockResolvedValue({ ok: true });
+    const addSpy = vi.spyOn(api, "addMember").mockResolvedValue({ channel, members: [] } as never);
+    vi.spyOn(api, "members").mockResolvedValue({ channel, members: [] } as never);
+
+    const mountPanel = async (withPeer = true) => {
+      const historyTab = {
+        id: HISTORY_TAB,
+        face: <span />,
+        name: t("invite.history"),
+        body: (
+          <HistoryRows
+            id={channel}
+            kinds={["claude"]}
+            peers={[]}
+            logins={[]}
+            apps={{ ownName: "Kumo-2", apps: [{ id: "", name: "Kumo-2", host: true, online: true, usedToday: 0 }], logins: [], invites: [] }}
+            wake="self"
+            setWake={() => {}}
+          />
+        ),
+      };
+      await act(async () =>
+        root.render(
+          <QueryClientProvider client={queryClient}>
+            <Tooltip.Provider>
+              <Menu.Root open>
+                <Menu.Portal>
+                  <Menu.Positioner>
+                    <Menu.Popup>
+                      <AddAgents
+                        id={channel}
+                        wake="self"
+                        setWake={() => {}}
+                        history={historyTab}
+                        tabs={withPeer ? [{ id: "otae", face: <span />, name: "otae", body: <div data-peer-otae="">otae</div> }] : []}
+                      />
+                    </Menu.Popup>
+                  </Menu.Positioner>
+                </Menu.Portal>
+              </Menu.Root>
+            </Tooltip.Provider>
+          </QueryClientProvider>,
+        ),
+      );
+    };
+
+    // First open defaults to local, with History tab leftmost.
+    await mountPanel(true);
+    const tabBtns = [...document.body.querySelectorAll<HTMLButtonElement>("[data-invite-tab]")];
+    expect(tabBtns.map((b) => b.dataset.inviteTab)).toEqual(["history", "local", "otae"]);
+    expect(tabBtns[1]!.getAttribute("aria-pressed")).toBe("true");
+
+    // Switch to History tab and click the history row -> invites directly with template and remembers History tab.
+    await act(async () => tabBtns[0]!.click());
+    const inviteRow = document.body.querySelector<HTMLButtonElement>("[data-history-invite]")!;
+    expect(inviteRow.textContent).toContain("Supervisor");
+    await act(async () => inviteRow.click());
+    expect(addSpy).toHaveBeenCalledWith(channel, expect.objectContaining({ agent: "claude", model: "opus", effort: "high", template: "tpl-1" }));
+
+    // Reopen + -> lands directly on History tab.
+    await act(async () => root.render(<div />));
+    await mountPanel(true);
+    expect(document.body.querySelector<HTMLButtonElement>('[data-invite-tab="history"]')?.getAttribute("aria-pressed")).toBe("true");
+
+    // Switch to Global scope -> shows Alice's entry.
+    await act(async () => document.body.querySelector<HTMLButtonElement>('[data-history-scope="all"]')!.click());
+    await until(() => expect(document.body.textContent).toContain("Alice"));
+
+    // Remove templated history entry -> passes template to deleteKindUse.
+    const removeBtns = [...document.body.querySelectorAll<HTMLButtonElement>("[data-history-remove]")];
+    await act(async () => removeBtns[1]!.click());
+    expect(delSpy).toHaveBeenCalledWith(expect.objectContaining({ agent: "claude", model: "opus", template: "tpl-1" }));
+
+    // Remembered peer tab opens on that peer, and falls back to local when that peer is offline.
+    rememberInviteTab("otae");
+    await act(async () => root.render(<div />));
+    await mountPanel(true);
+    expect(document.body.querySelector<HTMLButtonElement>('[data-invite-tab="otae"]')?.getAttribute("aria-pressed")).toBe("true");
+
+    await act(async () => root.render(<div />));
+    await mountPanel(false);
+    expect(document.body.querySelector<HTMLButtonElement>('[data-invite-tab="local"]')?.getAttribute("aria-pressed")).toBe("true");
   });
 });
