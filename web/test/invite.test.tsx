@@ -12,7 +12,7 @@ import { appsAt, useGuestFollow } from "../src/data";
 import { Menu } from "@base-ui/react/menu";
 import { FileBrowserHandle } from "../src/filebrowser-trigger";
 import type { BrowseAt } from "../src/places";
-import { clearInviteDirs, HISTORY_TAB, rememberInviteTab } from "../src/chat/channel/adding";
+import { clearInviteDirs, HISTORY_TAB } from "../src/chat/channel/adding";
 import { AddAgents, AgentLocationRow, Kind, useAdd } from "../src/chat/channel/invite";
 import { HistoryRows } from "../src/chat/channel/invitehistory";
 import { modelRecentUse } from "../src/chat/channel/hand";
@@ -533,17 +533,22 @@ describe("invite history tab, tab memory, and card sorting", () => {
     expect(tabBtns.map((b) => b.dataset.inviteTab)).toEqual(["history", "local", "otae"]);
     expect(tabBtns[1]!.getAttribute("aria-pressed")).toBe("true");
 
-    // Switch to History tab and click the history row -> invites directly with template and remembers History tab.
+    // Switching to History tab remembers it immediately even before inviting.
     await act(async () => tabBtns[0]!.click());
-    const inviteRow = document.body.querySelector<HTMLButtonElement>("[data-history-invite]")!;
-    expect(inviteRow.textContent).toContain("Supervisor");
-    await act(async () => inviteRow.click());
-    expect(addSpy).toHaveBeenCalledWith(channel, expect.objectContaining({ agent: "claude", model: "opus", effort: "high", template: "tpl-1" }));
-
-    // Reopen + -> lands directly on History tab.
     await act(async () => root.render(<div />));
     await mountPanel(true);
     expect(document.body.querySelector<HTMLButtonElement>('[data-invite-tab="history"]')?.getAttribute("aria-pressed")).toBe("true");
+
+    // Opening a history row opens the pre-filled model/template submenu without inviting prematurely;
+    // clicking Invite submits the saved configuration in one click.
+    const trigger = document.body.querySelector<HTMLElement>("[data-history-trigger]")!;
+    expect(trigger.textContent).toContain("Supervisor");
+    await act(async () => trigger.click());
+    expect(addSpy).not.toHaveBeenCalled();
+    expect(document.body.querySelector('[data-invite-card="template"]')?.textContent).toContain("Supervisor");
+    const confirmInvite = [...document.body.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((el) => el.textContent === t("channel.invite"))!;
+    await act(async () => confirmInvite.click());
+    expect(addSpy).toHaveBeenCalledWith(channel, expect.objectContaining({ agent: "claude", model: "opus", effort: "high", template: "tpl-1" }));
 
     // Switch to Global scope via Pills -> shows Alice's entry.
     const globalRadio = document.body.querySelector<HTMLButtonElement>(`button[role="radio"][aria-label="${t("invite.scopeAll")}"]`)!;
@@ -566,8 +571,8 @@ describe("invite history tab, tab memory, and card sorting", () => {
     expect(document.body.querySelector(`button[aria-label="${t("invite.removeHistory")}"]`)).toBeNull();
     queryClient.setQueryData(["me"], { admin: true, bash: true, local: true });
 
-    // Remembered peer tab opens on that peer, and falls back to local when that peer is offline.
-    rememberInviteTab("otae");
+    // Switching to a peer tab remembers it on reopen, and falls back to local when that peer is offline.
+    await act(async () => document.body.querySelector<HTMLButtonElement>('[data-invite-tab="otae"]')!.click());
     await act(async () => root.render(<div />));
     await mountPanel(true);
     expect(document.body.querySelector<HTMLButtonElement>('[data-invite-tab="otae"]')?.getAttribute("aria-pressed")).toBe("true");

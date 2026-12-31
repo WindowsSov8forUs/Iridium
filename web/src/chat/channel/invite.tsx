@@ -174,8 +174,8 @@ export function AddAgents({
   const own = (useSession(id) ?? row)?.computer ?? "";
   const machines = useMachines(true);
   const qc = useQueryClient();
-  // Priority: reopening after picking a directory -> channel created at a node -> last tab where
-  // the user added an agent (history, local, or a peer node) -> local host.
+  // Priority: reopening after picking a directory -> channel created at a node -> last tab the
+  // user visited/added from (history, local, or a peer node) -> local host.
   const [picked, setPicked] = useState(() => {
     const reopen = takeReopenTab(id);
     if (reopen !== undefined) return reopen;
@@ -185,6 +185,10 @@ export function AddAgents({
     if (remembered !== undefined) return remembered;
     return "";
   });
+  const selectTab = (next: string) => {
+    setPicked(next);
+    rememberInviteTab(next);
+  };
   const localDir = useInviteDir(id, "");
   // The tab picked; one gone since (its link taken away), falls back to Iridium's own.
   const onHistory = !!history && picked === HISTORY_TAB;
@@ -227,7 +231,7 @@ export function AddAgents({
                 type="button"
                 data-invite-tab="history"
                 aria-pressed={activeTab?.id === history.id}
-                onClick={() => setPicked(history.id)}
+                onClick={() => selectTab(history.id)}
                 className={CHIP}
                 {...(history.intend ? ahead(history.intend) : {})}
               >
@@ -236,7 +240,7 @@ export function AddAgents({
               </button>
             )}
             {showLocal && (
-              <button type="button" data-invite-tab="local" aria-pressed={!activeTab} onClick={() => setPicked("")} className={CHIP} {...ahead(intend)}>
+              <button type="button" data-invite-tab="local" aria-pressed={!activeTab} onClick={() => selectTab("")} className={CHIP} {...ahead(intend)}>
                 <MachineFace m={host} size={14} />
                 <span className="max-w-32 truncate">{t("term.local")}</span>
               </button>
@@ -247,7 +251,7 @@ export function AddAgents({
                 type="button"
                 data-invite-tab={x.id}
                 aria-pressed={activeTab?.id === x.id}
-                onClick={() => setPicked(x.id)}
+                onClick={() => selectTab(x.id)}
                 className={CHIP}
                 {...(x.intend ? ahead(x.intend) : {})}
               >
@@ -581,7 +585,7 @@ export function KindConfirm({
   const pickedAppearance = findCard(appearances, cards.appearance, cards.appearanceNode);
   const last = useRememberedModel(k, at);
   const [p, setP] = useState<Draft>(() => initialDraft ?? {});
-  const preferred = remember && p.model !== "" ? last : "";
+  const preferred = initialDraft?.model || (remember && p.model !== "" ? last : "");
   const model = p.model ?? draftDefault(asked, preferred).send;
   const effort = p.effort === undefined ? pickedEffort(asked, model) : draftEffort(asked, model, p.effort);
   const pick = (next: Draft) => setP((cur) => ({ ...cur, ...(next.model !== undefined && { effort: undefined }), ...next }));

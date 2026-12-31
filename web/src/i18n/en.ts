@@ -705,7 +705,6 @@ export const en: Dict = {
   "invite.sortRecent": "Recent",
   "invite.sortDefault": "Default",
   "invite.sortLabel": "Sort order",
-  "invite.tweak": "Adjust",
   "invite.removeHistory": "Remove from history",
   "invite.removeHistorySure": "Confirm remove",
   "channel.event.leave": "{nick} removed",

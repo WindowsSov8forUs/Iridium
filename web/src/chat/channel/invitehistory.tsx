@@ -2,7 +2,7 @@
 import { Menu } from "@base-ui/react/menu";
 import { useQueryClient } from "@tanstack/react-query";
 import { useQuery } from "../../api/query";
-import { ChevronRight, LoaderCircle, Trash2 } from "lucide-react";
+import { LoaderCircle, Trash2 } from "lucide-react";
 import { useId, useRef, useState } from "react";
 import { api } from "../../api/client";
 import type { Agent, App, Apps, KindUse, Login, NewMember } from "../../api/types.gen";
@@ -228,9 +228,9 @@ function HistoryRow({
   const pages = usePages();
   const pageId = useId();
   const rowRef = useRef<HTMLDivElement>(null);
-  const [tweakOpen, setTweakOpen] = useState(false);
+  const [open, setOpen] = useState(false);
   const [subpage, setSubpage] = useState<InviteSubpage>("");
-  const lp = useLongPress(() => setTweakOpen(true), { suppressTouchClick: true });
+  const lp = useLongPress(() => setOpen(true), { suppressTouchClick: true });
   const dir = useInviteDir(id, far?.app.id ?? "");
   const { data: asked } = useQuery({ ...choicesQ(u.agent, at), enabled: !far || !!far.app.far });
 
@@ -264,24 +264,8 @@ function HistoryRow({
       ...(folder ? { cwd: folder } : {}),
     };
     void put(title, `hist:${item.key}`, body);
-    setTweakOpen(false);
+    setOpen(false);
     pages?.pop();
-  };
-
-  const inviteDirect = () => {
-    if (off || busy) return;
-    submit(
-      {
-        ...(u.model ? { model: u.model } : {}),
-        ...(u.effort ? { effort: u.effort } : {}),
-        ...(u.preset ? { preset: u.preset } : {}),
-        ...(u.attach ? { attach: u.attach } : {}),
-      },
-      {
-        ...(u.template ? { template: u.template, ...(tplSource ? { templateNode: tplSource } : {}) } : {}),
-        ...(u.appearance ? { appearance: u.appearance, ...(appSource ? { appearanceNode: appSource } : {}) } : {}),
-      },
-    );
   };
 
   const initialDraft: Draft = {
@@ -343,8 +327,8 @@ function HistoryRow({
           </span>
         </span>
       </span>
-      {u.used > 0 && !tweakOpen && (
-        <span className="shrink-0 text-[11px] tabular-nums text-ink-4 group-hover/hist:hidden pointer-coarse:hidden">
+      {u.used > 0 && (!canRemove || !open) && (
+        <span className={cn("shrink-0 text-[11px] tabular-nums text-ink-4", canRemove && "group-hover/hist:hidden pointer-coarse:hidden")}>
           {ago(u.used, now, true)}
         </span>
       )}
@@ -371,35 +355,20 @@ function HistoryRow({
           ref={rowRef}
           data-history-row=""
           className={cn(
-            "group/hist relative flex min-h-11 w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left outline-none transition-[transform,background] hover:g-picked-in focus-within:g-picked-in",
+            "group/hist relative flex min-h-11 w-full items-center gap-1 rounded-lg px-2 py-1.5 text-left outline-none transition-[transform,background] hover:g-picked-in focus-within:g-picked-in",
             off && "pointer-events-none opacity-40",
           )}
         >
           <button
             type="button"
             disabled={off}
-            data-history-invite=""
-            onClick={inviteDirect}
-            className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 text-left outline-none"
+            data-history-trigger=""
+            onClick={() => pages.push({ id: pageId, title })}
+            className="flex min-w-0 flex-1 cursor-default items-center gap-2 text-left outline-none"
           >
             {rowContent}
           </button>
-          <span className="flex shrink-0 items-center gap-0.5">
-            <button
-              type="button"
-              aria-label={t("invite.tweak")}
-              title={t("invite.tweak")}
-              data-history-tweak=""
-              onClick={(e) => {
-                e.stopPropagation();
-                pages.push({ id: pageId, title });
-              }}
-              className="g-press grid size-7 shrink-0 cursor-pointer place-items-center rounded-md text-ink-3 outline-none hover:g-picked hover:text-ink focus-visible:g-picked focus-visible:text-ink"
-            >
-              <ChevronRight size={14} />
-            </button>
-            {removeButton}
-          </span>
+          {removeButton}
         </div>
         <PageOf pages={pages} id={pageId} title={title} bare={!!subpage} bounded>
           {confirmBody}
@@ -409,56 +378,38 @@ function HistoryRow({
   }
 
   return (
-    <Menu.SubmenuRoot
-      open={tweakOpen}
-      onOpenChange={(next) => {
-        if (!next) setTweakOpen(false);
-      }}
-    >
+    <Menu.SubmenuRoot open={open} onOpenChange={setOpen}>
       <div
         ref={rowRef}
         data-history-row=""
         className={cn(
-          "group/hist relative flex min-h-11 w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left outline-none transition-[transform,background] hover:g-picked-in focus-within:g-picked-in",
-          tweakOpen && "g-picked-in",
+          "group/hist relative flex min-h-11 w-full items-center gap-1 rounded-lg px-2 py-1.5 text-left outline-none transition-[transform,background] hover:g-picked-in focus-within:g-picked-in",
+          open && "g-picked-in",
           off && "pointer-events-none opacity-40",
         )}
       >
-        <button
-          type="button"
+        <Menu.SubmenuTrigger
           disabled={off}
-          data-history-invite=""
-          onClick={inviteDirect}
+          data-history-trigger=""
+          onClick={(e) => {
+            e.preventBaseUIHandler();
+            setOpen(true);
+          }}
           {...lp}
           onContextMenu={(e) => {
             if (lp.onContextMenu(e)) return;
             e.preventDefault();
-            setTweakOpen(true);
+            setOpen(true);
           }}
-          className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 text-left outline-none"
+          className="flex min-w-0 flex-1 cursor-default items-center gap-2 text-left outline-none"
         >
           {rowContent}
-        </button>
-        <span className={cn("hidden shrink-0 items-center gap-0.5 group-hover/hist:flex pointer-coarse:flex", tweakOpen && "flex")}>
-          <Menu.SubmenuTrigger
-            render={
-              <button
-                type="button"
-                aria-label={t("invite.tweak")}
-                title={t("invite.tweak")}
-                data-history-tweak=""
-                onClick={(e) => {
-                  e.stopPropagation();
-                  setTweakOpen((v) => !v);
-                }}
-                className="g-press grid size-6 shrink-0 cursor-pointer place-items-center rounded-md text-ink-3 outline-none hover:g-picked hover:text-ink focus-visible:g-picked focus-visible:text-ink pointer-coarse:size-8"
-              >
-                <ChevronRight size={14} />
-              </button>
-            }
-          />
-          {removeButton}
-        </span>
+        </Menu.SubmenuTrigger>
+        {removeButton && (
+          <span className={cn("hidden shrink-0 items-center group-hover/hist:flex pointer-coarse:flex", open && "flex")}>
+            {removeButton}
+          </span>
+        )}
       </div>
       <MenuPortal>
         <Menu.Positioner anchor={rowRef} className="z-50" sideOffset={4} collisionPadding={8}>
