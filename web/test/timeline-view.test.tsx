@@ -4,6 +4,7 @@ import { createRoot } from "react-dom/client";
 import { describe, expect, test, vi } from "vitest";
 import { api, ApiError } from "../src/api/client";
 import { TimelineView } from "../src/chat/channel/timeline";
+import { RANGE, setLayer } from "../src/chat/size";
 import { clearTimelineMem, loadTimeline, saveTimeline } from "../src/device/timelines";
 import * as store from "../src/device/store";
 import { t } from "../src/i18n";
@@ -187,5 +188,101 @@ describe("TimelineView", () => {
     act(() => firstRow.click());
     expect(onPick).toHaveBeenCalledWith(1);
     ui.unmount();
+  });
+
+  test("scales row height and scroll positioning with chat font size", async () => {
+    clearTimelineMem();
+    const ch = "ch-timeline-font-size";
+    const base = new Date(2026, 9, 1, 10, 0, 0).getTime();
+    const buckets = Array.from({ length: 200 }, (_, i) => ({
+      first: i * 10 + 1,
+      last: (i + 1) * 10,
+      at: base + i * 3_600_000,
+      endAt: base + i * 3_600_000 + 60_000,
+      count: 10,
+      preview: `段 ${i + 1}`,
+      senders: [],
+    }));
+    await saveTimeline(ch, { channel: ch, end: 2000, total: 2000, buckets });
+
+    try {
+      setLayer("chat", 19);
+      const ui = mount(<TimelineView id={ch} logEnd={2000} anchorSeq={2000} top={48} bottom={136} onPick={() => {}} />);
+      const scroller = ui.host.querySelector<HTMLElement>("[data-timeline-view]")!;
+      const lastRow = ui.host.querySelector<HTMLElement>('[data-tl-idx="199"]')!;
+      expect(lastRow).not.toBeNull();
+      const expectedRowH = Math.round(56 * (19 / 16));
+      const expectedGap = Math.max(2, Math.round(2 * (19 / 16)));
+      const expectedStride = expectedRowH + expectedGap;
+      expect(lastRow.style.height).toBe(`${expectedRowH}px`);
+      const viewH = window.innerHeight > 0 ? window.innerHeight : 720;
+      const expectedMax = Math.max(0, 48 + (200 * expectedStride - expectedGap) + 136 - viewH);
+      expect(scroller.scrollTop).toBe(expectedMax);
+      ui.unmount();
+    } finally {
+      setLayer("chat", RANGE.chat.base);
+    }
+  });
+
+  test("re-centers onto fresh active bucket after stale cache refresh unless the user scrolled away", async () => {
+    clearTimelineMem();
+    const ch = "ch-timeline-stale-recenter";
+    const confSpy = vi.spyOn(store, "getConf").mockResolvedValue({ ...store.DEFAULTS, chats: false });
+    const base = new Date(2026, 9, 1, 10, 0, 0).getTime();
+    const allBuckets = Array.from({ length: 120 }, (_, i) => ({
+      first: i * 10 + 1,
+      last: (i + 1) * 10,
+      at: base + i * 3_600_000,
+      endAt: base + i * 3_600_000 + 60_000,
+      count: 10,
+      preview: `段 ${i + 1}`,
+      senders: [],
+    }));
+    // Stale cache is missing the newest 6 buckets (ends at 1140 instead of 1200).
+    await saveTimeline(ch, { channel: ch, end: 1140, total: 1140, buckets: allBuckets.slice(0, 114) });
+
+    let resolveFetch!: (tl: { channel: string; end: number; total: number; buckets: typeof allBuckets }) => void;
+    const fetchSpy = vi.spyOn(api, "channelTimeline").mockImplementation(
+      () => new Promise((r) => { resolveFetch = r; }),
+    );
+
+    // Case 1: user has not scrolled -> fresh arrival moves scrollTop & mounts bucket 119.
+    const ui1 = mount(<TimelineView id={ch} logEnd={1200} anchorSeq={1200} top={48} bottom={136} onPick={() => {}} />);
+    const scroller1 = ui1.host.querySelector<HTMLElement>("[data-timeline-view]")!;
+    const staleTop = scroller1.scrollTop;
+    expect(ui1.host.querySelector('[data-tl-idx="113"]')).not.toBeNull();
+    expect(ui1.host.querySelector('[data-tl-idx="119"]')).toBeNull();
+
+    await act(async () => {
+      resolveFetch({ channel: ch, end: 1200, total: 1200, buckets: allBuckets });
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(ui1.host.querySelector('[data-tl-idx="119"]')).not.toBeNull();
+    expect(scroller1.scrollTop).toBeGreaterThan(staleTop);
+    ui1.unmount();
+
+    // Case 2: user scrolls to top before fresh data arrives -> scrollTop is NOT hijacked.
+    clearTimelineMem();
+    await saveTimeline(ch, { channel: ch, end: 1140, total: 1140, buckets: allBuckets.slice(0, 114) });
+    const ui2 = mount(<TimelineView id={ch} logEnd={1200} anchorSeq={1200} top={48} bottom={136} onPick={() => {}} />);
+    const scroller2 = ui2.host.querySelector<HTMLElement>("[data-timeline-view]")!;
+    act(() => {
+      scroller2.scrollTop = 0;
+      scroller2.dispatchEvent(new Event("scroll"));
+    });
+    expect(ui2.host.querySelector('[data-tl-idx="0"]')).not.toBeNull();
+
+    await act(async () => {
+      resolveFetch({ channel: ch, end: 1200, total: 1200, buckets: allBuckets });
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(scroller2.scrollTop).toBe(0);
+    expect(ui2.host.querySelector('[data-tl-idx="0"]')).not.toBeNull();
+    ui2.unmount();
+
+    fetchSpy.mockRestore();
+    confSpy.mockRestore();
   });
 });

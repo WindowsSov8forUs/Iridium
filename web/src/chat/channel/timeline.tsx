@@ -14,15 +14,14 @@ import { isFar } from "../../node";
 import { errText } from "../../toast";
 import { cn, Spinner } from "../../ui";
 import { clock, markDay } from "../said";
+import { useChatSizes } from "../size";
 import { MemberPicView } from "./face";
 import { useTimelineState } from "./timeline-ctl";
 
 const MAX_SENDERS = 3;
-const ROW_H = 56; // h-14 (--spacing: 4px)
-const ROW_GAP = 2; // gap-0.5
-const ROW_STRIDE = ROW_H + ROW_GAP;
+const BASE_ROW_H = 56; // h-14 at default --s-chat = 1
+const BASE_ROW_GAP = 2; // gap-0.5 at default --s-chat = 1
 const OVERSCAN = 5;
-const SCROLL_STEP = ROW_STRIDE * 3;
 const inflight = new Map<string, Promise<ChannelTimeline>>();
 type AppsSnap = ReturnType<typeof useApps>["data"];
 
@@ -59,11 +58,21 @@ function formatBucketTime(at: number): string {
   return day ? `${day} ${hm}` : hm;
 }
 
-function centeredScroll(total: number, activeIdx: number, viewH: number, top: number, bottom: number): number {
+function centeredScroll(
+  total: number,
+  activeIdx: number,
+  viewH: number,
+  top: number,
+  bottom: number,
+  rowH: number,
+  rowGap: number,
+): number {
   if (total <= 0 || activeIdx < 0) return 0;
-  const bandH = Math.max(ROW_H, viewH - top - bottom);
-  const maxScroll = Math.max(0, total * ROW_STRIDE - ROW_GAP - bandH);
-  const raw = activeIdx * ROW_STRIDE - (bandH - ROW_H) / 2;
+  const stride = rowH + rowGap;
+  const bandH = Math.max(rowH, viewH - top - bottom);
+  const contentH = total * stride - rowGap;
+  const maxScroll = Math.max(0, top + contentH + bottom - viewH);
+  const raw = activeIdx * stride - (bandH - rowH) / 2;
   return Math.max(0, Math.min(raw, maxScroll));
 }
 
@@ -73,6 +82,8 @@ const TimelineRow = memo(function TimelineRow({
   active,
   far,
   apps,
+  rowH,
+  avatarSize,
   onPick,
 }: {
   bucket: TimelineBucket;
@@ -80,6 +91,8 @@ const TimelineRow = memo(function TimelineRow({
   active: boolean;
   far: boolean;
   apps?: AppsSnap;
+  rowH: number;
+  avatarSize: number;
   onPick: (seq: number) => void;
 }) {
   return (
@@ -88,8 +101,9 @@ const TimelineRow = memo(function TimelineRow({
       data-tl-idx={idx}
       data-tl-first={b.first}
       onClick={() => onPick(b.first)}
+      style={{ height: rowH }}
       className={cn(
-        "g-press flex h-14 w-full shrink-0 flex-col justify-center gap-0.5 rounded-lg px-2.5 text-left transition-colors [contain:layout_style] hover:g-picked-row",
+        "g-press flex w-full shrink-0 flex-col justify-center gap-0.5 rounded-lg px-2.5 text-left transition-colors [contain:layout_style] hover:g-picked-row",
         active && "g-picked",
       )}
     >
@@ -111,7 +125,7 @@ const TimelineRow = memo(function TimelineRow({
                     name={snd.name}
                     agent={snd.agent}
                     avatar={far ? (snd.avatar ?? "") : snd.avatar}
-                    size={16}
+                    size={avatarSize}
                     apps={apps}
                   />
                 </span>
@@ -148,6 +162,15 @@ export function TimelineView({
   useLang();
   const far = isFar(id);
   const apps = useApps().data;
+  const chatScale = useChatSizes().chat;
+  // Match .chat-scope scaling (--s-chat) in integer px so row heights and spacers stay exact
+  // across every chat font size (14–19) with zero cumulative drift.
+  const rowH = Math.round(BASE_ROW_H * chatScale);
+  const rowGap = Math.max(2, Math.round(BASE_ROW_GAP * chatScale));
+  const stride = rowH + rowGap;
+  const scrollStep = stride * 3;
+  const avatarSize = Math.round(16 * chatScale);
+
   const [data, setData] = useState<ChannelTimeline | undefined>(() => peekTimeline(id));
   const [loading, setLoading] = useState(() => !peekTimeline(id));
   const [error, setError] = useState<string | null>(null);
@@ -162,12 +185,14 @@ export function TimelineView({
     height: typeof window !== "undefined" && window.innerHeight > 0 ? window.innerHeight : 720,
   }));
   const scrollRef = useRef(0);
-  const positioned = useRef<string | null>(null);
+  const userScrolled = useRef(false);
+  const expectScroll = useRef<number | null>(null);
 
   const prevId = useRef(id);
   if (prevId.current !== id) {
     prevId.current = id;
-    positioned.current = null;
+    userScrolled.current = false;
+    expectScroll.current = null;
     scrollRef.current = 0;
     const hit = peekTimeline(id);
     setData(hit);
@@ -218,8 +243,6 @@ export function TimelineView({
     return buckets.length - 1;
   }, [buckets, anchorSeq]);
 
-  const posKey = buckets.length > 0 ? `${id}:1` : null;
-
   useEffect(() => {
     const el = listRef.current;
     if (!el || typeof ResizeObserver === "undefined") return;
@@ -231,43 +254,62 @@ export function TimelineView({
     return () => ro.disconnect();
   }, []);
 
+  const autoTop = centeredScroll(buckets.length, activeIdx, win.height, top, bottom, rowH, rowGap);
+
+  // Keep the active bucket centered across initial open, stale-cache refresh, chat font size
+  // changes, and viewport resizes until the user manually scrolls away.
   useLayoutEffect(() => {
-    if (!posKey || positioned.current === posKey) return;
-    positioned.current = posKey;
+    if (!buckets.length || userScrolled.current) return;
     const el = listRef.current;
-    const target = centeredScroll(buckets.length, activeIdx, win.height, top, bottom);
-    if (el) el.scrollTop = target;
-    scrollRef.current = target;
-  }, [posKey, buckets.length, activeIdx, top, bottom, win.height]);
+    if (el) {
+      expectScroll.current = autoTop;
+      el.scrollTop = autoTop;
+    }
+    scrollRef.current = autoTop;
+  }, [id, buckets.length, activeIdx, autoTop]);
+
+  const markUserIntent = () => {
+    expectScroll.current = null;
+  };
 
   const onScroll = (e: UIEvent<HTMLDivElement>) => {
     const el = e.currentTarget;
     const next = el.scrollTop;
     const h = el.clientHeight || win.height;
     const maxScroll = Math.max(0, el.scrollHeight - el.clientHeight);
+    if (expectScroll.current !== null) {
+      const expected = el.scrollHeight > 0 ? Math.max(0, Math.min(expectScroll.current, maxScroll)) : expectScroll.current;
+      expectScroll.current = null;
+      if (Math.abs(next - expected) <= 4) {
+        scrollRef.current = next;
+        return;
+      }
+    }
+    userScrolled.current = true;
     const atEdge = (next <= 0 && scrollRef.current > 0) || (maxScroll > 0 && next >= maxScroll && scrollRef.current < maxScroll);
-    if (atEdge || Math.abs(next - scrollRef.current) >= SCROLL_STEP) {
+    if (atEdge || Math.abs(next - scrollRef.current) >= scrollStep) {
       scrollRef.current = next;
       setWin((w) => (w.top === next && w.height === h ? w : { top: next, height: h }));
     }
   };
 
-  // On the first frame before useLayoutEffect positions the scroller, compute the window around
-  // activeIdx directly so opening never mounts rows from the wrong end of a large channel.
-  const effectiveTop = posKey && positioned.current !== posKey
-    ? centeredScroll(buckets.length, activeIdx, win.height, top, bottom)
-    : (win.top ?? scrollRef.current);
-  const firstVisible = Math.floor(Math.max(0, effectiveTop - top) / ROW_STRIDE);
-  const lastVisible = Math.ceil((effectiveTop + win.height) / ROW_STRIDE);
+  // Before the user manually scrolls, compute the window directly around activeIdx so both initial
+  // mount and stale-cache refresh render the target rows on the same frame without flashing.
+  const effectiveTop = userScrolled.current ? (win.top ?? scrollRef.current) : autoTop;
+  const firstVisible = Math.floor(Math.max(0, effectiveTop - top) / stride);
+  const lastVisible = Math.ceil((effectiveTop + win.height) / stride);
   const start = Math.max(0, Math.min(firstVisible - OVERSCAN, Math.max(0, buckets.length - 1)));
   const end = Math.min(buckets.length, lastVisible + OVERSCAN);
-  const topSpacer = start * ROW_STRIDE;
-  const bottomSpacer = Math.max(0, (buckets.length - end) * ROW_STRIDE);
+  const topSpacer = start * stride;
+  const bottomSpacer = Math.max(0, (buckets.length - end) * stride);
 
   return (
     <div
       ref={listRef}
       data-timeline-view=""
+      onWheel={markUserIntent}
+      onTouchStart={markUserIntent}
+      onPointerDown={markUserIntent}
       onScroll={onScroll}
       className="g-fade no-bar absolute inset-0 z-[9] overflow-y-auto [contain:strict]"
       style={{ paddingTop: top, paddingBottom: bottom }}
@@ -296,7 +338,7 @@ export function TimelineView({
         ) : (
           <>
             {topSpacer > 0 && <div aria-hidden style={{ height: topSpacer }} />}
-            <div className="flex flex-col gap-0.5">
+            <div className="flex flex-col" style={{ gap: rowGap }}>
               {buckets.slice(start, end).map((b, offset) => {
                 const i = start + offset;
                 return (
@@ -307,6 +349,8 @@ export function TimelineView({
                     active={i === activeIdx}
                     far={far}
                     apps={apps}
+                    rowH={rowH}
+                    avatarSize={avatarSize}
                     onPick={handlePick}
                   />
                 );
