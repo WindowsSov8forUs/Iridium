@@ -2425,7 +2425,11 @@ export function NewInvite({ done }: { done: (id?: string) => void }) {
 }
 
 function InviteRights({ row, put, peers, setPeers }: { row: Row; put: (p: Partial<Row>) => void; peers: PeerGrant[]; setPeers: (next: PeerGrant[]) => void }) {
+  const qc = useQueryClient();
   const groups = useShownGroups();
+  useEffect(() => {
+    peerMembersAhead(qc);
+  }, [qc]);
   return (
     <Block>
       <div className="px-2.5 pb-1">

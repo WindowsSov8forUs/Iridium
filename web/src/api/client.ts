@@ -974,6 +974,7 @@ function makeApi(node: string) {
   renewDevice: async (login: string, id: string) => write<DeviceRenewed>("POST", `${personAt(login)}/devices/${enc(id)}/renew`),
   /** 签发 for a login there: a one-time link that logs in one more device of it. */
   setInvite: (id: string, grant: EditInvite) => write<MachineGrant>("PATCH", `/v1/internal/invites/${enc(id)}`, grant),
+  cancelPeerGrant: (node: string, login: string) => write<{ ok: boolean }>("DELETE", `/v1/internal/peer-grants/${enc(node)}/${enc(login)}`),
   issue: (login: string) => write<Invite>("POST", "/v1/internal/invites", { login } satisfies NewInvite),
   /** What a passkey is on: a device, or "" by the browser it is used in. */
   passkeyDevice: async (login: string, id: string, device: Device | "") =>

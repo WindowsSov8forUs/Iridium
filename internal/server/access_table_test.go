@@ -347,6 +347,7 @@ var accessTable = map[string]accessRow{
 	"GET internal/sessions/{id}/quota":             {who: "HMSGALKU", nf: true, agents: "GALKVU"},
 	"POST internal/invites":                        {who: "HMS"}, // a new login; {login}: the Master alone (TestIssueForLogin)
 	"PATCH internal/invites/{id}":                  {who: "HMS", nf: true},
+	"DELETE internal/peer-grants/{node}/{login}":   {who: "HMS"},
 	"GET internal/needs":                           {who: "HMSGNPLKR"},
 	"GET internal/needs/{id}":                      {who: "HMSAVU"},
 	"POST internal/needs/{id}":                     {who: "HMS", body: `{"allow":false}`},

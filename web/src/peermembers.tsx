@@ -1,11 +1,11 @@
-// Cross-node member rights inside a single person card and invite form (kumo #1, #14, #114):
+// Cross-node member rights inside a single person card and invite form (kumo #1, #14, #114, #178):
 // each linked Iridium where the caller is a Member (Admin+Bash) is edited in place, writing to
 // that peer's incoming Link roster for this node while keeping each node autonomous.
 import { useEffect, useMemo, useState } from "react";
-import type { QueryClient } from "@tanstack/react-query";
-import { apiAt, clientAt } from "./api/client";
+import { useQueryClient, type QueryClient } from "@tanstack/react-query";
+import { api, apiAt, clientAt } from "./api/client";
 import { useQuery } from "./api/query";
-import type { AgentInfo, App, Apps, Guilds, MachineAccess, Me, PeerGrant } from "./api/types.gen";
+import type { AgentInfo, App, Apps, Guilds, MachineAccess, Me, PeerGrant, PendingPeerGrant } from "./api/types.gen";
 import { agentsQ, appsQ, farGuildsQ, meQ, settingsQ, useApps, useMe, useSettings } from "./data";
 import { shownGroup, type Shown } from "./guest";
 import { t } from "./i18n";
@@ -46,7 +46,7 @@ export function useManageablePeers(): ManageablePeer[] {
 }
 
 /** Prefetch manageable peers' Link metadata and incoming Link rosters ahead of opening a member card
- *  (AGENTS.md UI rule: data warm before unfolding, never flashing empty then jumping). */
+ *  or invite form (AGENTS.md UI rule: data warm before unfolding, never flashing empty then jumping). */
 export function peerMembersAhead(qc: QueryClient): void {
   const me = qc.getQueryData<Me | null>(meQ.queryKey);
   const selfNode = me?.node;
@@ -85,10 +85,55 @@ function peerKinds(peer: ManageablePeer, peerAgents?: AgentInfo[] | null): strin
   return offered.length > 0 ? offered : AGENTS;
 }
 
+function sortedStrings(list: string[]): string[] {
+  return [...list].sort();
+}
+function sortedNums(list: number[]): number[] {
+  return [...list].sort((a, b) => a - b);
+}
+function rowsEqual(a: Row, b: Row): boolean {
+  if (a.admin !== b.admin || a.all !== b.all) return false;
+  const ag = a.all ? [] : sortedNums(a.guilds);
+  const bg = b.all ? [] : sortedNums(b.guilds);
+  if (ag.length !== bg.length || ag.some((v, i) => v !== bg[i])) return false;
+  const ah = sortedStrings(a.harness);
+  const bh = sortedStrings(b.harness);
+  return ah.length === bh.length && ah.every((v, i) => v === bh[i]);
+}
+
+function PendingPeerGrantBanner({ pending, onCancel }: { pending: PendingPeerGrant; onCancel: () => void }) {
+  const failed = pending.state === "failed";
+  return (
+    <div
+      data-pending-peer-grant={pending.node}
+      data-pending-state={pending.state}
+      className={cn(
+        "mt-1.5 flex items-center gap-2 rounded-md px-2 py-1 text-xs",
+        failed ? "bg-err/10 text-err" : "bg-need/10 text-need",
+      )}
+    >
+      <span className="min-w-0 flex-1 truncate">
+        {failed ? t("members.peerSyncFailed") : t("members.peerSyncPending")}
+        {failed && pending.error ? ` · ${pending.error}` : ""}
+      </span>
+      <button
+        type="button"
+        onClick={onCancel}
+        className="g-press shrink-0 rounded px-1.5 py-0.5 text-xs font-medium text-ink-2 hover:g-picked hover:text-ink"
+      >
+        {failed ? t("members.peerSyncDismiss") : t("members.peerSyncCancel")}
+      </button>
+    </div>
+  );
+}
+
 /** One manageable peer's Link roster row for `who` ("<self>/<login>"), edited in place. */
 function PeerMemberBlock({ peer, who, selfNode }: { peer: ManageablePeer; who: string; selfNode: string }) {
+  const qc = useQueryClient();
   const peerClient = clientAt(peer.id);
   const peerApi = apiAt(peer.id);
+  const pending = useApps().data?.pendingPeerGrants?.find((g) => g.who === who && g.node === peer.id);
+  const login = who.includes("/") ? who.slice(who.indexOf("/") + 1) : who;
 
   useEffect(() => {
     if (peer.online) void serverAhead(peer.id);
@@ -109,19 +154,39 @@ function PeerMemberBlock({ peer, who, selfNode }: { peer: ManageablePeer; who: s
   const groups = useMemo(() => peerShownGroups(peerGuilds), [peerGuilds]);
   const kinds = useMemo(() => peerKinds(peer, peerAgents), [peer, peerAgents]);
 
+  const cancelPending = () => {
+    if (!login) return;
+    void api.cancelPeerGrant(peer.id, login).then(
+      () => void qc.invalidateQueries({ queryKey: ["apps"] }),
+      (e) => toast(t("guest.failed"), { error: true, description: errText(e) }),
+    );
+  };
+
   if (!peer.online) {
     return (
-      <div data-peer-rights={peer.id} className="mt-2.5 border-t border-edge pt-2.5 opacity-60">
-        <div className="flex items-center gap-2 text-xs text-ink-3">
+      <div data-peer-rights={peer.id} className="mt-2.5 border-t border-edge pt-2.5">
+        <div className="flex items-center gap-2 text-xs text-ink-3 opacity-60">
           <PeerFace src={peer.avatar} id={peer.id} name={peer.name} size={18} />
           <span className="truncate font-medium text-ink-2">{peer.name}</span>
           <span className="ml-auto shrink-0">{t("server.offline")}</span>
         </div>
+        {pending && <PendingPeerGrantBanner pending={pending} onCancel={cancelPending} />}
       </div>
     );
   }
 
-  if (!machine) return null;
+  if (!machine) {
+    if (!pending) return null;
+    return (
+      <div data-peer-rights={peer.id} className="mt-2.5 border-t border-edge pt-2.5">
+        <div className="flex items-center gap-2 text-xs text-ink-3">
+          <PeerFace src={peer.avatar} id={peer.id} name={peer.name} size={18} />
+          <span className="truncate font-medium text-ink-2">{peer.name}</span>
+        </div>
+        <PendingPeerGrantBanner pending={pending} onCancel={cancelPending} />
+      </div>
+    );
+  }
 
   const save = (patch: Partial<Row>) => {
     const next: Row = { ...shown, ...patch };
@@ -145,6 +210,9 @@ function PeerMemberBlock({ peer, who, selfNode }: { peer: ManageablePeer; who: s
             return { ...prev, users: exists ? prev.users.map((u) => (u.who === who ? entry : u)) : [...prev.users, entry] };
           });
           setDraft(undefined);
+          if (pending && login) {
+            void api.cancelPeerGrant(peer.id, login).then(() => qc.invalidateQueries({ queryKey: ["apps"] }), () => {});
+          }
           await peerClient.invalidateQueries({ queryKey: accessQ(machine).queryKey });
         },
         (e) => {
@@ -162,6 +230,9 @@ function PeerMemberBlock({ peer, who, selfNode }: { peer: ManageablePeer; who: s
           prev ? { ...prev, users: prev.users.filter((u) => u.who !== who) } : prev,
         );
         setDraft(undefined);
+        if (pending && login) {
+          void api.cancelPeerGrant(peer.id, login).then(() => qc.invalidateQueries({ queryKey: ["apps"] }), () => {});
+        }
         await peerClient.invalidateQueries({ queryKey: accessQ(machine).queryKey });
       },
       (e) => {
@@ -178,6 +249,7 @@ function PeerMemberBlock({ peer, who, selfNode }: { peer: ManageablePeer; who: s
         <span className="min-w-0 flex-1 truncate text-xs font-medium text-ink">{peer.name}</span>
         {access.data !== undefined && (own ? <ResetKey onClick={reset} /> : <span className="shrink-0 text-[11px] text-ink-3">{t("members.default")}</span>)}
       </div>
+      {pending && <PendingPeerGrantBanner pending={pending} onCancel={cancelPending} />}
       {access.data !== undefined && (
         <Rights
           kind="peer"
@@ -222,8 +294,7 @@ export function PeerMemberRights({ who }: { who: string }) {
   );
 }
 
-function rowFromPeerGrant(g?: PeerGrant): Row {
-  if (!g) return EMPTY_LINK_DEFAULT;
+function rowFromPeerGrant(g: PeerGrant): Row {
   return {
     admin: !!g.admin,
     all: !!g.all,
@@ -233,62 +304,81 @@ function rowFromPeerGrant(g?: PeerGrant): Row {
   };
 }
 
-function peerGrantFromRow(node: string, r: Row): PeerGrant | null {
-  const guilds = r.all ? [] : r.guilds;
-  if (!r.admin && !r.all && guilds.length === 0 && r.harness.length === 0) return null;
+function peerGrantFromRow(node: string, r: Row): PeerGrant {
   return {
     node,
     admin: r.admin,
     bash: r.admin,
     all: r.all,
-    guilds,
+    guilds: r.all ? [] : r.guilds,
     harness: r.harness,
   };
 }
 
-function InvitePeerBlock({ peer, grant, onChange }: { peer: ManageablePeer; grant?: PeerGrant; onChange: (next: PeerGrant | null) => void }) {
+function InvitePeerBlock({ peer, selfNode, grant, onChange }: { peer: ManageablePeer; selfNode: string; grant?: PeerGrant; onChange: (next: PeerGrant | null) => void }) {
   const peerClient = clientAt(peer.id);
 
   useEffect(() => {
     if (peer.online) void serverAhead(peer.id);
   }, [peer.id, peer.online]);
 
+  const peerApps = useQuery({ ...appsQ, enabled: peer.online, meta: { inside: true } }, peerClient).data;
   const peerAgents = useQuery({ ...agentsQ, enabled: peer.online, meta: { inside: true } }, peerClient).data;
   const peerGuilds = useQuery({ ...farGuildsQ, enabled: peer.online, meta: { inside: true } }, peerClient).data;
+  const peerLink = peerApps?.links?.find((l) => l.app === selfNode);
+  const machine = peerLink ? `link:${peerLink.id}` : "";
+  const access = useQuery({ ...accessQ(machine), enabled: peer.online && !!machine }, peerClient);
+
+  const deflt = rowOf(access.data?.users?.find((u) => u.who === `${selfNode}/*`)) ?? EMPTY_LINK_DEFAULT;
+  const shown = grant ? rowFromPeerGrant(grant) : deflt;
   const groups = useMemo(() => peerShownGroups(peerGuilds), [peerGuilds]);
   const kinds = useMemo(() => peerKinds(peer, peerAgents), [peer, peerAgents]);
-  const row = rowFromPeerGrant(grant);
+
+  if (!peer.online) {
+    return (
+      <div data-invite-peer={peer.id} className="mt-2.5 border-t border-edge pt-2.5 opacity-60">
+        <div className="mb-1 flex items-center gap-2">
+          <PeerFace src={peer.avatar} id={peer.id} name={peer.name} size={18} />
+          <span className="min-w-0 flex-1 truncate text-xs font-medium text-ink">{peer.name}</span>
+          <span className="shrink-0 text-[11px] text-ink-3">{t("server.offline")}</span>
+        </div>
+        {grant && <Rights kind="peer" row={shown} kinds={kinds} groups={groups} groupIds={groups.map((g) => g.id)} />}
+      </div>
+    );
+  }
+
+  if (!machine) return null;
 
   return (
-    <div data-invite-peer={peer.id} className={cn("mt-2.5 border-t border-edge pt-2.5", !peer.online && "opacity-60")}>
+    <div data-invite-peer={peer.id} className="mt-2.5 border-t border-edge pt-2.5">
       <div className="mb-1 flex items-center gap-2">
         <PeerFace src={peer.avatar} id={peer.id} name={peer.name} size={18} />
         <span className="min-w-0 flex-1 truncate text-xs font-medium text-ink">{peer.name}</span>
-        {!peer.online && <span className="shrink-0 text-[11px] text-ink-3">{t("server.offline")}</span>}
+        {access.data !== undefined && (grant ? <ResetKey onClick={() => onChange(null)} /> : <span className="shrink-0 text-[11px] text-ink-3">{t("members.default")}</span>)}
       </div>
-      <Rights
-        kind="peer"
-        row={row}
-        {...(peer.online
-          ? {
-              put: (patch: Partial<Row>) => {
-                const next: Row = { ...row, ...patch };
-                onChange(peerGrantFromRow(peer.id, next));
-              },
-            }
-          : {})}
-        kinds={kinds}
-        groups={groups}
-        groupIds={groups.map((g) => g.id)}
-      />
+      {access.data !== undefined && (
+        <Rights
+          kind="peer"
+          row={shown}
+          put={(patch: Partial<Row>) => {
+            const next: Row = { ...shown, ...patch };
+            onChange(rowsEqual(next, deflt) ? null : peerGrantFromRow(peer.id, next));
+          }}
+          kinds={kinds}
+          groups={groups}
+          groupIds={groups.map((g) => g.id)}
+        />
+      )}
     </div>
   );
 }
 
 /** Cross-node pending grant pickers rendered inside NewInvite and InviteDetail. */
 export function InvitePeerRights({ peers: value, setPeers }: { peers: PeerGrant[]; setPeers: (next: PeerGrant[]) => void }) {
+  const me = useMe().data;
+  const selfNode = me?.node ?? "";
   const manageable = useManageablePeers();
-  if (manageable.length === 0) return null;
+  if (!selfNode || manageable.length === 0) return null;
 
   const update = (node: string, next: PeerGrant | null) => {
     const rest = value.filter((g) => g.node !== node);
@@ -301,6 +391,7 @@ export function InvitePeerRights({ peers: value, setPeers }: { peers: PeerGrant[
         <InvitePeerBlock
           key={p.id}
           peer={p}
+          selfNode={selfNode}
           grant={value.find((g) => g.node === p.id)}
           onChange={(next) => update(p.id, next)}
         />

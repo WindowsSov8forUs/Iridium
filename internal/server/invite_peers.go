@@ -14,19 +14,30 @@ import (
 	"time"
 
 	"github.com/kumoSleeping/iridium/internal/api"
+	"github.com/kumoSleeping/iridium/internal/gate"
 	serverlink "github.com/kumoSleeping/iridium/internal/link"
 	"github.com/kumoSleeping/iridium/internal/session"
 )
 
 const pendingPeerGrantsKey = "pending-peer-grants"
 
+const (
+	peerGrantPending = "pending"
+	peerGrantFailed  = "failed"
+)
+
 type pendingPeerGrant struct {
-	Who   string        `json:"who"`
-	By    string        `json:"by"`
-	Grant api.PeerGrant `json:"grant"`
+	Who       string        `json:"who"`
+	By        string        `json:"by"`
+	Grant     api.PeerGrant `json:"grant"`
+	State     string        `json:"state,omitempty"` // pending | failed
+	Error     string        `json:"error,omitempty"`
+	CreatedAt int64         `json:"createdAt,omitempty"`
 }
 
 // cleanPeerGrants validates and normalizes cross-node pending grants carried on an invite.
+// Explicit empty grants are preserved so an invite can override a peer's non-empty default;
+// omitting a peer from the list inherits that peer's default access.
 func (s *Server) cleanPeerGrants(in []api.PeerGrant) ([]api.PeerGrant, error) {
 	if len(in) == 0 {
 		return nil, nil
@@ -69,11 +80,6 @@ func (s *Server) cleanPeerGrants(in []api.PeerGrant) ([]api.PeerGrant, error) {
 				}
 			}
 		}
-		// Skip completely empty peer grants so clearing all options on a peer drops it cleanly.
-		if !raw.Admin && !raw.All && len(guilds) == 0 && len(harness) == 0 {
-			delete(byNode, node)
-			continue
-		}
 		clean := api.PeerGrant{
 			Node:    node,
 			Admin:   raw.Admin,
@@ -111,6 +117,11 @@ func (s *Server) loadPendingPeerGrantsLocked() []pendingPeerGrant {
 	if json.Unmarshal([]byte(raw), &list) != nil {
 		return nil
 	}
+	for i := range list {
+		if list[i].State == "" {
+			list[i].State = peerGrantPending
+		}
+	}
 	return list
 }
 
@@ -129,11 +140,104 @@ func (s *Server) savePendingPeerGrantsLocked(list []pendingPeerGrant) {
 	_ = s.st.Keep(pendingPeerGrantsKey, string(b))
 }
 
+// pendingPeerGrantsView returns the manager-visible list of queued and failed peer grants.
+func (s *Server) pendingPeerGrantsView() []api.PendingPeerGrant {
+	s.peerGrantsMu.Lock()
+	list := s.loadPendingPeerGrantsLocked()
+	s.peerGrantsMu.Unlock()
+	if len(list) == 0 {
+		return nil
+	}
+	out := make([]api.PendingPeerGrant, 0, len(list))
+	for _, it := range list {
+		if !s.localLoginExists(it.Who) {
+			continue
+		}
+		out = append(out, api.PendingPeerGrant{
+			Who:       it.Who,
+			Node:      it.Grant.Node,
+			Grant:     it.Grant,
+			State:     it.State,
+			Error:     it.Error,
+			CreatedAt: it.CreatedAt,
+		})
+	}
+	return out
+}
+
+func (s *Server) localLoginExists(who string) bool {
+	if s == nil || s.gate() == nil {
+		return false
+	}
+	login, ok := strings.CutPrefix(who, s.self+"/")
+	if !ok || login == "" {
+		return false
+	}
+	info, found := s.gate().Endpoint(login)
+	return found && info.Kind == gate.KindPanel
+}
+
+// dropPeerGrantsForWho removes all pending or failed cross-node invite grants for a deleted login.
+func (s *Server) dropPeerGrantsForWho(who string) {
+	if who == "" {
+		return
+	}
+	s.peerGrantsMu.Lock()
+	list := s.loadPendingPeerGrantsLocked()
+	before := len(list)
+	list = slices.DeleteFunc(list, func(it pendingPeerGrant) bool { return it.Who == who })
+	changed := len(list) != before
+	if changed {
+		s.savePendingPeerGrantsLocked(list)
+	}
+	s.peerGrantsMu.Unlock()
+	if changed {
+		s.terminalsChanged()
+	}
+}
+
+// cancelPeerGrant handles DELETE /v1/internal/peer-grants/{node}/{login}: cancels a pending
+// cross-node invite grant or dismisses a failed one (local human Admin in person only).
+func (s *Server) cancelPeerGrant(w http.ResponseWriter, r *http.Request) {
+	c := callerOf(r)
+	if !s.manager(c) {
+		s.forbid(w, r, errManageApps)
+		return
+	}
+	if c.byAgent() {
+		s.forbid(w, r, errApprove)
+		return
+	}
+	node := strings.TrimSpace(r.PathValue("node"))
+	login := strings.TrimSpace(r.PathValue("login"))
+	if node == "" || login == "" {
+		s.error(w, r, fmt.Errorf("%w: node and login are required", session.ErrBadRequest))
+		return
+	}
+	who := s.personID(login)
+	s.peerGrantsMu.Lock()
+	list := s.loadPendingPeerGrantsLocked()
+	before := len(list)
+	list = slices.DeleteFunc(list, func(it pendingPeerGrant) bool {
+		return it.Who == who && it.Grant.Node == node
+	})
+	changed := len(list) != before
+	if changed {
+		s.savePendingPeerGrantsLocked(list)
+	}
+	s.peerGrantsMu.Unlock()
+	if changed {
+		s.terminalsChanged()
+	}
+	reply(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
 // queuePeerGrants persists cross-node grants for a newly joined login and kicks off delivery.
 func (s *Server) queuePeerGrants(who, by string, grants []api.PeerGrant) {
 	if who == "" || len(grants) == 0 {
 		return
 	}
+	now := time.Now().UnixMilli()
 	s.peerGrantsMu.Lock()
 	list := s.loadPendingPeerGrantsLocked()
 	nodes := make([]string, 0, len(grants))
@@ -141,20 +245,35 @@ func (s *Server) queuePeerGrants(who, by string, grants []api.PeerGrant) {
 		list = slices.DeleteFunc(list, func(it pendingPeerGrant) bool {
 			return it.Who == who && it.Grant.Node == g.Node
 		})
-		list = append(list, pendingPeerGrant{Who: who, By: by, Grant: g})
+		list = append(list, pendingPeerGrant{
+			Who:       who,
+			By:        by,
+			Grant:     g,
+			State:     peerGrantPending,
+			CreatedAt: now,
+		})
 		if !slices.Contains(nodes, g.Node) {
 			nodes = append(nodes, g.Node)
 		}
 	}
 	s.savePendingPeerGrantsLocked(list)
 	s.peerGrantsMu.Unlock()
+	s.terminalsChanged()
 	for _, node := range nodes {
 		go s.flushPeerGrantsFor(node)
 	}
 }
 
-// flushPeerGrantsFor delivers any queued invite peer grants targeting peerApp.
-// Permanently rejected grants (4xx) are dropped; transient/offline failures stay queued.
+type peerGrantOutcome int
+
+const (
+	peerGrantRetry peerGrantOutcome = iota
+	peerGrantDone
+	peerGrantFail
+)
+
+// flushPeerGrantsFor delivers pending invite peer grants targeting peerApp.
+// Failed grants stay visible with their error until dismissed or overwritten manually.
 func (s *Server) flushPeerGrantsFor(peerApp string) {
 	if s == nil || s.linkc == nil || peerApp == "" {
 		return
@@ -163,7 +282,7 @@ func (s *Server) flushPeerGrantsFor(peerApp string) {
 	all := s.loadPendingPeerGrantsLocked()
 	var due []pendingPeerGrant
 	for _, it := range all {
-		if it.Grant.Node == peerApp {
+		if it.Grant.Node == peerApp && it.State == peerGrantPending {
 			due = append(due, it)
 		}
 	}
@@ -174,51 +293,88 @@ func (s *Server) flushPeerGrantsFor(peerApp string) {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 
-	done := make(map[string]bool, len(due)) // who -> remove from queue
+	removed := make(map[string]bool, len(due))
+	failed := make(map[string]string, len(due))
 	delivered := false
 	for _, it := range due {
-		remove, ok := s.deliverPeerGrant(ctx, it)
-		if remove {
-			done[it.Who] = true
-		}
-		if ok {
-			delivered = true
+		out, reason, ok := s.deliverPeerGrant(ctx, it)
+		switch out {
+		case peerGrantDone:
+			removed[it.Who] = true
+			if ok {
+				delivered = true
+			}
+		case peerGrantFail:
+			failed[it.Who] = reason
 		}
 	}
-	if len(done) > 0 {
+	changed := len(removed) > 0 || len(failed) > 0
+	if changed {
 		s.peerGrantsMu.Lock()
 		cur := s.loadPendingPeerGrantsLocked()
-		cur = slices.DeleteFunc(cur, func(it pendingPeerGrant) bool {
-			return it.Grant.Node == peerApp && done[it.Who]
-		})
-		s.savePendingPeerGrantsLocked(cur)
+		next := cur[:0]
+		for _, it := range cur {
+			if it.Grant.Node == peerApp && removed[it.Who] {
+				continue
+			}
+			if it.Grant.Node == peerApp {
+				if msg, isFail := failed[it.Who]; isFail {
+					it.State = peerGrantFailed
+					it.Error = msg
+				}
+			}
+			next = append(next, it)
+		}
+		s.savePendingPeerGrantsLocked(next)
 		s.peerGrantsMu.Unlock()
 	}
 	if delivered {
 		s.invalidateRemoteViews(peerApp, nil)
+	}
+	if changed || delivered {
 		s.terminalsChanged()
 	}
 }
 
-// deliverPeerGrant sends one queued grant to its peer node as the inviter.
-// Returns (removeFromQueue, succeeded).
-func (s *Server) deliverPeerGrant(ctx context.Context, it pendingPeerGrant) (remove bool, ok bool) {
+func peerErrorMessage(status int, raw []byte) string {
+	var body struct {
+		Error   string `json:"error"`
+		Message string `json:"message"`
+	}
+	if json.Unmarshal(raw, &body) == nil {
+		if msg := strings.TrimSpace(body.Message); msg != "" {
+			return msg
+		}
+		if msg := strings.TrimSpace(body.Error); msg != "" {
+			return msg
+		}
+	}
+	if msg := strings.TrimSpace(string(raw)); msg != "" && len(msg) < 200 {
+		return msg
+	}
+	return fmt.Sprintf("HTTP %d", status)
+}
+
+// deliverPeerGrant sends one queued grant to its peer node as the human inviter.
+func (s *Server) deliverPeerGrant(ctx context.Context, it pendingPeerGrant) (outcome peerGrantOutcome, reason string, delivered bool) {
+	// 0. Never deliver for a deleted login; never escalate to Master if the inviter is gone.
+	if !s.localLoginExists(it.Who) {
+		return peerGrantDone, "", false
+	}
+	if it.By == "" || !s.localLoginExists(s.personID(it.By)) {
+		return peerGrantFail, "inviter login is no longer active", false
+	}
 	id, linked := s.linkc.Of(it.Grant.Node)
 	if !linked {
-		return false, false
+		return peerGrantRetry, "", false
 	}
-	inviter := caller{Identity: s.noOne()}
-	if login := it.By; login != "" {
-		inviter = caller{Identity: s.webWho(login, "")}
-	} else if m := s.hostMasterLogin(); m != "" {
-		inviter = caller{Identity: s.webWho(m, "")}
-	}
+	inviter := caller{Identity: s.webWho(it.By, "")}
 	as := s.linkLogin(inviter, it.Grant.Node)
 
 	// 1. Discover the peer's outgoing Link ID back to this server.
 	reqApps, err := http.NewRequestWithContext(ctx, http.MethodGet, "/v1/internal/apps", http.NoBody)
 	if err != nil {
-		return true, false
+		return peerGrantFail, err.Error(), false
 	}
 	reqApps.Header.Set(headerSettings, "person")
 	respApps, err := s.linkc.Send(ctx, id, &as, reqApps)
@@ -226,20 +382,21 @@ func (s *Server) deliverPeerGrant(ctx context.Context, it pendingPeerGrant) (rem
 		if !errors.Is(err, serverlink.ErrOffline) {
 			s.logf("server: peer grant %s -> %s apps: %v", it.Who, it.Grant.Node, err)
 		}
-		return false, false
+		return peerGrantRetry, "", false
 	}
 	rawApps, _ := io.ReadAll(io.LimitReader(respApps.Body, 4<<20))
 	respApps.Body.Close()
 	if respApps.StatusCode == http.StatusUnauthorized || respApps.StatusCode == http.StatusForbidden {
-		s.logf("server: peer grant %s -> %s refused (%d)", it.Who, it.Grant.Node, respApps.StatusCode)
-		return true, false
+		msg := peerErrorMessage(respApps.StatusCode, rawApps)
+		s.logf("server: peer grant %s -> %s refused (%d): %s", it.Who, it.Grant.Node, respApps.StatusCode, msg)
+		return peerGrantFail, msg, false
 	}
 	if respApps.StatusCode < 200 || respApps.StatusCode >= 300 {
-		return false, false
+		return peerGrantRetry, "", false
 	}
 	var apps api.Apps
 	if json.Unmarshal(rawApps, &apps) != nil {
-		return false, false
+		return peerGrantRetry, "", false
 	}
 	var peerLinkID string
 	for _, l := range apps.Links {
@@ -249,11 +406,47 @@ func (s *Server) deliverPeerGrant(ctx context.Context, it pendingPeerGrant) (rem
 		}
 	}
 	if peerLinkID == "" {
-		s.logf("server: peer grant %s -> %s: peer has no outgoing link back to %s", it.Who, it.Grant.Node, s.self)
-		return true, false
+		msg := "peer has no outgoing link back to this server"
+		s.logf("server: peer grant %s -> %s: %s", it.Who, it.Grant.Node, msg)
+		return peerGrantFail, msg, false
 	}
 
-	// 2. Write the Link-roster entry for the newly joined user on the peer.
+	// 2. Check peer roster first: if an admin already set a row for this user on the peer,
+	//    never overwrite their manual edit.
+	rosterPath := "/v1/internal/machines/" + url.PathEscape("link:"+peerLinkID) + "/access"
+	reqGet, err := http.NewRequestWithContext(ctx, http.MethodGet, rosterPath, http.NoBody)
+	if err != nil {
+		return peerGrantFail, err.Error(), false
+	}
+	reqGet.Header.Set(headerSettings, "person")
+	respGet, err := s.linkc.Send(ctx, id, &as, reqGet)
+	if err != nil {
+		if !errors.Is(err, serverlink.ErrOffline) {
+			s.logf("server: peer grant %s -> %s roster get: %v", it.Who, it.Grant.Node, err)
+		}
+		return peerGrantRetry, "", false
+	}
+	rawGet, _ := io.ReadAll(io.LimitReader(respGet.Body, 4<<20))
+	respGet.Body.Close()
+	if respGet.StatusCode == http.StatusUnauthorized || respGet.StatusCode == http.StatusForbidden {
+		msg := peerErrorMessage(respGet.StatusCode, rawGet)
+		s.logf("server: peer grant %s -> %s roster refused (%d): %s", it.Who, it.Grant.Node, respGet.StatusCode, msg)
+		return peerGrantFail, msg, false
+	}
+	if respGet.StatusCode < 200 || respGet.StatusCode >= 300 {
+		return peerGrantRetry, "", false
+	}
+	var existing api.MachineAccess
+	if json.Unmarshal(rawGet, &existing) == nil {
+		for _, u := range existing.Users {
+			if u.Who == it.Who {
+				s.logf("server: peer grant %s -> %s skipped: explicit peer row already exists", it.Who, it.Grant.Node)
+				return peerGrantDone, "", false
+			}
+		}
+	}
+
+	// 3. Write the Link-roster entry for the newly joined user on the peer.
 	grant := api.MachineGrant{
 		Admin:   it.Grant.Admin,
 		Bash:    it.Grant.Admin,
@@ -266,12 +459,12 @@ func (s *Server) deliverPeerGrant(ctx context.Context, it pendingPeerGrant) (rem
 	}
 	body, err := json.Marshal(grant)
 	if err != nil {
-		return true, false
+		return peerGrantFail, err.Error(), false
 	}
-	path := "/v1/internal/machines/" + url.PathEscape("link:"+peerLinkID) + "/access/" + url.PathEscape(it.Who)
+	path := rosterPath + "/" + url.PathEscape(it.Who)
 	reqPut, err := http.NewRequestWithContext(ctx, http.MethodPut, path, bytes.NewReader(body))
 	if err != nil {
-		return true, false
+		return peerGrantFail, err.Error(), false
 	}
 	reqPut.Header.Set("Content-Type", "application/json")
 	reqPut.Header.Set(headerSettings, "person")
@@ -280,16 +473,17 @@ func (s *Server) deliverPeerGrant(ctx context.Context, it pendingPeerGrant) (rem
 		if !errors.Is(err, serverlink.ErrOffline) {
 			s.logf("server: peer grant %s -> %s put: %v", it.Who, it.Grant.Node, err)
 		}
-		return false, false
+		return peerGrantRetry, "", false
 	}
 	rawPut, _ := io.ReadAll(io.LimitReader(respPut.Body, 4<<10))
 	respPut.Body.Close()
 	if respPut.StatusCode >= 200 && respPut.StatusCode < 300 {
-		return true, true
+		return peerGrantDone, "", true
 	}
 	if respPut.StatusCode >= 400 && respPut.StatusCode < 500 && respPut.StatusCode != http.StatusTooManyRequests {
-		s.logf("server: peer grant %s -> %s rejected (%d): %s", it.Who, it.Grant.Node, respPut.StatusCode, strings.TrimSpace(string(rawPut)))
-		return true, false
+		msg := peerErrorMessage(respPut.StatusCode, rawPut)
+		s.logf("server: peer grant %s -> %s rejected (%d): %s", it.Who, it.Grant.Node, respPut.StatusCode, msg)
+		return peerGrantFail, msg, false
 	}
-	return false, false
+	return peerGrantRetry, "", false
 }

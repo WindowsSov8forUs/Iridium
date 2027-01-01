@@ -76,6 +76,7 @@ func (s *Server) appRoutes(mux *http.ServeMux) {
 	// manages' (invite).
 	mux.HandleFunc("POST /v1/internal/invites", s.invite)
 	mux.HandleFunc("PATCH /v1/internal/invites/{id}", s.editInvite)
+	mux.HandleFunc("DELETE /v1/internal/peer-grants/{node}/{login}", s.cancelPeerGrant)
 	mux.HandleFunc("GET /v1/internal/needs", s.listNeeds) // needs_more.go
 	mux.HandleFunc("POST /v1/internal/needs/{id}", s.answerNeed)
 	mux.HandleFunc("GET /v1/internal/needs/{id}", s.needState)
@@ -566,6 +567,7 @@ func (s *Server) appList(full bool) (api.Apps, error) {
 			}
 			out.Invites = append(out.Invites, p)
 		}
+		out.PendingPeerGrants = s.pendingPeerGrantsView()
 	}
 	// A bound pair's two logins by the name and face it chose (docs/link.md "账号绑定").
 	for i := range out.Logins {
@@ -754,6 +756,9 @@ func (s *Server) removeRef(c caller, ref string) error {
 	if err := s.gate().Revoke(info.ID); err != nil {
 		return err
 	}
+	if info.Kind == gate.KindPanel {
+		s.dropPeerGrantsForWho(s.personID(info.ID))
+	}
 	for _, ph := range droppedPhones {
 		s.ipo.DropPhone(ph.ID)
 		s.stopPhoneStream(ph.ID)
@@ -856,6 +861,10 @@ func (s *Server) invite(w http.ResponseWriter, r *http.Request) {
 		s.gateDone(w, r, err)
 		return
 	}
+	if len(req.Peers) > 0 && c.byAgent() {
+		s.forbid(w, r, errApprove)
+		return
+	}
 	if c.agent && !s.panel(c) {
 		cf := s.asks.addNeed(api.Need{Kind: api.NeedInvite, Name: req.Name, Asker: c.Name, Session: c.session, Channels: s.inviteChannels(c.session)})
 		s.logf("server: %s asks a person for an invite (%s), need %s", c.Name, req.Name, cf.ID)
@@ -915,6 +924,10 @@ func (s *Server) editInvite(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !s.panel(c) {
+		s.forbid(w, r, errApprove)
+		return
+	}
+	if req.Peers != nil && c.byAgent() {
 		s.forbid(w, r, errApprove)
 		return
 	}

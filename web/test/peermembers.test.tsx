@@ -162,16 +162,30 @@ describe("cross-node member rights & invites", () => {
         links: [{ id: linkId, on: true, name: "Kumo-2", url: "https://kumo.example", app: HERE, connected: true, offered: ["agy", "claude"] }],
       });
       peerClient.setQueryData(["agents"], [{ agent: "agy", name: "Antigravity" }, { agent: "claude", name: "Claude" }]);
-      peerClient.setQueryData(["guilds"], { guilds: [] });
+      peerClient.setQueryData(["guilds"], { guilds: [{ id: 10, name: "fxproj", path: "/srv/fxproj" }] });
       peerClient.setQueryData(["machineAccess", `link:${linkId}`], {
         master: `${peerId}/fx`,
-        users: [{ who: `${HERE}/*`, admin: false, bash: false, all: false, guilds: [], harness: [] }],
+        users: [{ who: `${HERE}/*`, admin: false, bash: false, all: false, guilds: [], harness: peerId === PEER ? ["claude"] : [] }],
       });
     }
   });
 
-  test("PeerMemberRights orders online peers before offline, shows all without truncation, saves without stale flash, and hides non-admin peers", async () => {
-    const setAccess = vi.spyOn(apiAt(PEER), "setAccess").mockResolvedValue({ who: `${HERE}/alice`, admin: false, bash: false, harness: ["agy"] });
+  test("PeerMemberRights orders online peers before offline, shows all without truncation, saves without stale flash, hides non-admin peers, and supports cancelling/dismissing queued peer grants", async () => {
+    const setAccess = vi.spyOn(apiAt(PEER), "setAccess").mockResolvedValue({ who: `${HERE}/alice`, admin: false, bash: false, harness: ["claude", "agy"] });
+    const cancelGrant = vi.spyOn(api, "cancelPeerGrant").mockResolvedValue({ ok: true });
+    const appsPayload = {
+      ownName: "Kumo-2",
+      apps: [PEER_OFFLINE, PEER_ONLINE, PEER_ONLINE_2, PEER_NO_ADMIN],
+      logins: [{ app: HERE, id: "alice", name: "alice", online: true, usedToday: 0 } as Login],
+      invites: [],
+      links: [],
+      pendingPeerGrants: [
+        { who: `${HERE}/alice`, node: OFFLINE_PEER, grant: { node: OFFLINE_PEER, harness: ["agy"] }, state: "pending", createdAt: 1 },
+        { who: `${HERE}/alice`, node: PEER, grant: { node: PEER, harness: ["agy"] }, state: "failed", error: "403 forbidden", createdAt: 2 },
+      ],
+    } as unknown as Apps;
+    queryClient.setQueryData(["apps"], appsPayload);
+    vi.spyOn(api, "apps").mockResolvedValue(appsPayload);
     const el = await draw(<PeerMemberRights who={`${HERE}/alice`} />);
     await flush();
 
@@ -179,6 +193,17 @@ describe("cross-node member rights & invites", () => {
     const renderedIds = [...el.querySelectorAll<HTMLElement>("[data-peer-rights]")].map((n) => n.dataset.peerRights);
     expect(renderedIds).toEqual([PEER, PEER2, OFFLINE_PEER]);
     expect(el.querySelector(`[data-peer-rights="${NO_ADMIN_PEER}"]`)).toBeNull();
+
+    // Pending banner on offline peer is visible and cancellable; failed banner on online peer shows error and is dismissible.
+    const pendingBanner = el.querySelector<HTMLElement>(`[data-pending-peer-grant="${OFFLINE_PEER}"][data-pending-state="pending"]`)!;
+    expect(pendingBanner).toBeTruthy();
+    await click(pendingBanner.querySelector("button"));
+    expect(cancelGrant).toHaveBeenCalledWith(OFFLINE_PEER, "alice");
+
+    const failedBanner = el.querySelector<HTMLElement>(`[data-pending-peer-grant="${PEER}"][data-pending-state="failed"]`)!;
+    expect(failedBanner.textContent).toContain("403 forbidden");
+    await click(failedBanner.querySelector("button"));
+    expect(cancelGrant).toHaveBeenCalledWith(PEER, "alice");
 
     const onlineBlock = el.querySelector<HTMLElement>(`[data-peer-rights="${PEER}"]`)!;
     const agyBtn = [...onlineBlock.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent?.includes("Antigravity"))!;
@@ -190,13 +215,13 @@ describe("cross-node member rights & invites", () => {
       bash: false,
       all: false,
       guilds: [],
-      harness: ["agy"],
+      harness: ["claude", "agy"],
     });
     // Cache updated immediately so chip remains checked without flashing back to empty.
     expect(agyBtn.getAttribute("aria-checked")).toBe("true");
   });
 
-  test("NewInvite sends selected peer grants in peers payload", async () => {
+  test("NewInvite starts from peer default access (never drops default Harness when adding a group) and resets back to default", async () => {
     const invite = vi.spyOn(api, "invite").mockResolvedValue({ id: "i1", url: "https://kumo.example/_ir/join#t", expiresAt: 1 });
     const el = await draw(<NewInvite done={() => {}} />);
     await flush();
@@ -204,9 +229,13 @@ describe("cross-node member rights & invites", () => {
     const localClaude = [...el.querySelectorAll<HTMLButtonElement>('[role="group"][aria-label="Harness"] button')].find((b) => b.textContent?.trim() === "Claude");
     await click(localClaude);
 
+    // PEER default already includes Claude; checking a group preserves Claude instead of wiping it out.
     const peerBlock = el.querySelector<HTMLElement>(`[data-invite-peer="${PEER}"]`)!;
-    const peerAgy = [...peerBlock.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent?.includes("Antigravity"));
-    await click(peerAgy);
+    const peerClaude = [...peerBlock.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent?.trim() === "Claude")!;
+    expect(peerClaude.getAttribute("aria-checked")).toBe("true");
+
+    const peerGroup = [...peerBlock.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent?.includes("fxproj"))!;
+    await click(peerGroup);
 
     const createBtn = [...el.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent?.trim() === t("manage.makeLink"));
     await click(createBtn);
@@ -215,7 +244,7 @@ describe("cross-node member rights & invites", () => {
       all: false,
       guilds: [],
       harness: ["claude"],
-      peers: [{ node: PEER, admin: false, bash: false, all: false, guilds: [], harness: ["agy"] }],
+      peers: [{ node: PEER, admin: false, bash: false, all: false, guilds: [10], harness: ["claude"] }],
     });
   });
 });

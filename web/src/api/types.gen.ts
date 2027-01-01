@@ -1539,6 +1539,18 @@ export interface PendingInvite {
   peers?: PeerGrant[];
 }
 /**
+ * PendingPeerGrant is a cross-node member grant from an accepted invite waiting to sync
+ * to a peer node, or kept visible after failure so an admin can inspect or dismiss it.
+ */
+export interface PendingPeerGrant {
+  who: string;
+  node: string;
+  grant: PeerGrant;
+  state: string; // pending | failed
+  error?: string;
+  createdAt: number /* int64 */;
+}
+/**
  * Apps is GET /v1/internal/apps (ir apps): the host first, this node's app (with a public origin),
  * the apps; the logins of this node; the invites not taken. Public: any caller gets
  * the apps (names, types, avatars, online, computers) and the approved logins; their 访客模式 and
@@ -1561,6 +1573,10 @@ export interface Apps {
    * OwnName: this Iridium's own name, which a Link asks by at another unless given one; to the same.
    */
   ownName?: string;
+  /**
+   * PendingPeerGrants: cross-node invite grants waiting to sync or failed on peer delivery (managers only).
+   */
+  pendingPeerGrants?: PendingPeerGrant[];
 }
 /**
  * Me is GET /v1/internal/me: who calls. App: the app (Node for a browser and for this machine's

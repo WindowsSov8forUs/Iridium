@@ -431,6 +431,17 @@ type PendingInvite struct {
 	Peers []PeerGrant `json:"peers,omitempty"`
 }
 
+// PendingPeerGrant is a cross-node member grant from an accepted invite waiting to sync
+// to a peer node, or kept visible after failure so an admin can inspect or dismiss it.
+type PendingPeerGrant struct {
+	Who       string    `json:"who"`
+	Node      string    `json:"node"`
+	Grant     PeerGrant `json:"grant"`
+	State     string    `json:"state"` // pending | failed
+	Error     string    `json:"error,omitempty"`
+	CreatedAt int64     `json:"createdAt"`
+}
+
 // Apps is GET /v1/internal/apps (ir apps): the host first, this node's app (with a public origin),
 // the apps; the logins of this node; the invites not taken. Public: any caller gets
 // the apps (names, types, avatars, online, computers) and the approved logins; their 访客模式 and
@@ -446,6 +457,8 @@ type Apps struct {
 	Joined []Joined `json:"joined,omitempty"`
 	// OwnName: this Iridium's own name, which a Link asks by at another unless given one; to the same.
 	OwnName string `json:"ownName,omitempty"`
+	// PendingPeerGrants: cross-node invite grants waiting to sync or failed on peer delivery (managers only).
+	PendingPeerGrants []PendingPeerGrant `json:"pendingPeerGrants,omitempty"`
 }
 
 // Me is GET /v1/internal/me: who calls. App: the app (Node for a browser and for this machine's
