@@ -9,7 +9,7 @@ import { useQuery } from "../../api/query";
 import { Archive, Bot, Check, ChevronDown, History, Plus, TextSearch, Users } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { api, farPeopleOf, rawPeople, setFarPeople } from "../../api/client";
-import { TypeBot, type Agent, type AgentChoices, type App, type ChannelBot, type ChannelMember, type ChannelMembers, type Guilds, type NodeRows, type Script, type Session, type Viewer } from "../../api/types.gen";
+import { TypeBot, type Agent, type AgentChoices, type App, type ChannelBot, type ChannelMember, type ChannelMembers, type Guilds, type Script, type Session, type Viewer } from "../../api/types.gen";
 import { agentsAt, appsAt, useApps, useAppsAt, useMe, useHostAccess } from "../../data";
 import { t, useLang } from "../../i18n";
 import { prefetchChannelCards, recentKindsQ } from "../../libraries";
@@ -217,7 +217,8 @@ export function TopRight({ id }: { id: string }) {
   const logKey = barLog.use();
   const logOpen = useLog((l) => !!l?.open && l.channel === id);
   const termKey = barTerm.use();
-  const shellTargets = (apps?.apps ?? []).filter((a) => mayShell(a, meRow));
+  const localApps = useApps().data?.apps;
+  const shellTargets = (localApps ?? []).filter((a) => mayShell(a, meRow));
   const showPlusKey = !phone || bar.invite;
   const mergeWorkOnPhone = phone && !bar.splitFaces;
   const [listOpen, setListOpen] = useState(false);
@@ -263,16 +264,13 @@ export function TopRight({ id }: { id: string }) {
           tipSide="bottom"
           {...prefetchAhead(termAhead)}
           onClick={() => {
-            const nr = getCarried<NodeRows>("noderows") ?? qc.getQueryData<NodeRows>(["noderows"]);
             const target = channelTermTarget({
               id,
               targets: shellTargets,
               list: getCarried<Session[]>("list"),
               guilds: getCarried<Guilds>("guilds")?.guilds,
-              farChannels: nr?.channels,
-              farGuilds: nr?.guilds,
             });
-            void openAnyTerm(target.computer, target.cwd);
+            void openAnyTerm(target.computer, target.cwd, target.channel);
           }}
           className={phone ? "h-9 w-8 pointer-coarse:h-9 pointer-coarse:w-8" : undefined}
         >

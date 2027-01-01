@@ -10,8 +10,8 @@ import { api, queryClient } from "../api/client";
 import { useQuery } from "../api/query";
 import type { App, Me, Session, Term, Workspace } from "../api/types.gen";
 import { t } from "../i18n";
-import { isFar, NODE_TYPE } from "../node";
-import { atNode, placeFromKey } from "../places";
+import { farNode, NODE_TYPE } from "../node";
+import { placeFromKey } from "../places";
 import { useCarried } from "../store";
 import { errText, toast } from "../toast";
 
@@ -173,8 +173,9 @@ export function mayShell(a: App, me?: Me | null): boolean {
 }
 
 /** A new shell at computer ("": Iridium's own), opened in the window (its tab picked), in folder
- *  cwd (none: the home there). A terminal is of its computer and who opened it, never of a channel. */
-export async function openShell(computer: string, cwd?: string): Promise<void> {
+ *  cwd (none: the home there). Optional channel lets the target node resolve that channel's bound
+ *  group folder locally. A terminal is of its computer and who opened it, never of a channel. */
+export async function openShell(computer: string, cwd?: string, channel?: string): Promise<void> {
   const n = ++asked;
   if (!shown && !opening) {
     opening = true;
@@ -184,7 +185,7 @@ export async function openShell(computer: string, cwd?: string): Promise<void> {
     await loadTermWindow();
     // A usual window's size till the page says its own, as it draws.
     // The list asked again with it: the window's other tabs as they are now.
-    const [made] = await Promise.all([api.termNew({ ...(computer ? { computer } : {}), ...(cwd ? { cwd } : {}), cols: 100, rows: 30 }), queryClient.fetchQuery({ ...termsQ, staleTime: 0 }).catch(() => {})]);
+    const [made] = await Promise.all([api.termNew({ ...(computer ? { computer } : {}), ...(cwd ? { cwd } : {}), cols: 100, rows: 30 }, channel), queryClient.fetchQuery({ ...termsQ, staleTime: 0 }).catch(() => {})]);
     queryClient.setQueryData<Term[]>(["terms"], (l) => [...(l ?? []).filter((x) => x.id !== made.id), made]);
     if (n !== asked) return;
     pickTerm(made);
@@ -233,8 +234,8 @@ export async function openTermAt(computer: string): Promise<void> {
 }
 
 /** Opens the latest running pinned human shell across any machine, or starts a new one at
- *  fallbackComputer ("": main node) and optional fallbackCwd if none is running. */
-export async function openAnyTerm(fallbackComputer: string, fallbackCwd?: string): Promise<void> {
+ *  fallbackComputer ("": main node) and optional fallbackCwd / fallbackChannel if none is running. */
+export async function openAnyTerm(fallbackComputer: string, fallbackCwd?: string, fallbackChannel?: string): Promise<void> {
   const cached = queryClient
     .getQueryData<Term[]>(["terms"])
     ?.filter((x) => !x.ended && !x.line && !x.session && x.pinned)
@@ -258,45 +259,35 @@ export async function openAnyTerm(fallbackComputer: string, fallbackCwd?: string
     /* said as the new one does not open, if it does not */
   }
   if (n !== asked) return;
-  return openShell(fallbackComputer, fallbackCwd);
+  return openShell(fallbackComputer, fallbackCwd, fallbackChannel);
 }
 
-/** Resolves the computer and bound folder of the current channel's group for opening a new
- *  terminal from the channel top bar when no shell is running yet (kumo #266). */
+/** Resolves the computer and bound folder (or remote channel ID for peer-side resolution) of the
+ *  current channel's group for opening a new terminal from the channel top bar when no shell is
+ *  running yet (kumo #266). */
 export function channelTermTarget({
   id,
   targets,
   list,
   guilds,
-  farChannels,
-  farGuilds,
 }: {
   id: string;
   targets: readonly App[];
   list?: readonly Session[];
   guilds?: readonly Workspace[];
-  farChannels?: readonly Session[];
-  farGuilds?: readonly Workspace[];
-}): { computer: string; cwd?: string } {
+}): { computer: string; cwd?: string; channel?: string } {
   const defaultComputer = targets.find((a) => a.host) ? "" : (targets[0]?.id ?? "");
   const canHost = targets.some((a) => a.host);
   const canTarget = (appId: string) => targets.some((a) => a.id === appId);
-  const far = isFar(id);
-  const row = far ? farChannels?.find((c) => c.id === id) : list?.find((c) => c.id === id);
+  const node = farNode(id);
+  if (node) {
+    // Remote guild folders are intentionally omitted from noderows (linkremote.go:1085);
+    // pass the channel ID so the peer resolves its group's bound computer and folder locally.
+    return canTarget(node) ? { computer: node, channel: id } : { computer: defaultComputer };
+  }
+  const row = list?.find((c) => c.id === id);
   const wid = row?.workspace ?? 0;
   if (!row || !wid) return { computer: defaultComputer };
-  if (row.node) {
-    if (!canTarget(row.node)) return { computer: defaultComputer };
-    const g = farGuilds?.find((x) => x.node === row.node && x.id === wid);
-    if (!g || g.gone) return { computer: row.node };
-    const parsed = placeFromKey(g.path);
-    const mId = g.computer || parsed.machine;
-    const folder = g.folder || parsed.path;
-    if (mId) {
-      return { computer: atNode(mId, row.node), ...(folder ? { cwd: folder } : {}) };
-    }
-    return { computer: row.node, ...(folder ? { cwd: folder } : {}) };
-  }
   const g = guilds?.find((x) => x.id === wid);
   if (!g || g.gone) return { computer: defaultComputer };
   const parsed = placeFromKey(g.path);

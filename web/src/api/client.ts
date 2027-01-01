@@ -747,8 +747,9 @@ function makeApi(node: string) {
   shellStop: (run: string) => write<{ ok: boolean }>("DELETE", `/v1/internal/shell/${enc(run)}`),
   /** The terminals at the computers this login may run command lines at (docs/term.md). */
   terms: () => get<Term[]>("/v1/internal/terms"),
-  /** A shell opened at a computer ("": Iridium's own), for the terminal's window. */
-  termNew: (p: NewTerm) => write<Term>("POST", "/v1/internal/terms", p),
+  /** A shell opened at a computer ("": Iridium's own), for the terminal's window. Optional channel
+   *  lets the target node resolve that channel's bound group folder on its own side (kumo #266). */
+  termNew: (p: NewTerm, channel?: string) => write<Term>("POST", `/v1/internal/terms${channel ? `?channel=${enc(channel)}` : ""}`, p),
   /** A terminal's program ended. */
   termStop: (id: string) => write<TermScreen>("DELETE", `/v1/internal/terms/${enc(id)}`),
   /** A terminal shown to people or not (a tab in the window; docs/term.md): unpinned as its tab is closed. */

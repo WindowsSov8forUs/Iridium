@@ -161,32 +161,27 @@ test("remote Link terminal tab strips node prefix and channelTermTarget resolves
     { id: "ch-gone", workspace: 4, agent: "claude", status: "idle", cwd: "", name: "c4", updatedAt: 1 },
     { id: "ch-win", workspace: 5, agent: "claude", status: "idle", cwd: "", name: "c5", updatedAt: 1 },
   ] as never;
-  const farGuilds = [
-    { id: 9, node: "otae", name: "RemoteRepo", path: "/home/otae/repo" },
-    { id: 10, node: "otae", name: "RemoteMac", path: "rmac:/Users/kumo/app", computer: "rmac", folder: "/Users/kumo/app" },
-  ];
-  const farChannels = [
-    { id: "otae/ch-far", node: "otae", workspace: 9, agent: "claude", status: "idle", cwd: "", name: "cf", updatedAt: 1 },
-    { id: "otae/ch-far-mac", node: "otae", workspace: 10, agent: "claude", status: "idle", cwd: "", name: "cfm", updatedAt: 1 },
-  ] as never;
-
   expect(channelTermTarget({ id: "ch-local", targets, list, guilds })).toEqual({ computer: "", cwd: "/home/iridium/kumo/Iridium" });
   expect(channelTermTarget({ id: "ch-mac", targets, list, guilds })).toEqual({ computer: "mac-1", cwd: "/Users/kumo/proj" });
   expect(channelTermTarget({ id: "ch-unbound", targets, list, guilds })).toEqual({ computer: "" });
   expect(channelTermTarget({ id: "ch-gone", targets, list, guilds })).toEqual({ computer: "" });
   expect(channelTermTarget({ id: "ch-win", targets, list, guilds })).toEqual({ computer: "", cwd: "C:/proj" });
-  expect(channelTermTarget({ id: "otae/ch-far", targets, list, guilds, farChannels, farGuilds })).toEqual({ computer: "otae", cwd: "/home/otae/repo" });
-  expect(channelTermTarget({ id: "otae/ch-far-mac", targets, list, guilds, farChannels, farGuilds })).toEqual({ computer: "rmac@otae", cwd: "/Users/kumo/app" });
+  expect(channelTermTarget({ id: "otae/ch-far", targets, list, guilds })).toEqual({ computer: "otae", channel: "otae/ch-far" });
+  expect(channelTermTarget({ id: "other/ch-far", targets, list, guilds })).toEqual({ computer: "" });
 });
 
-test("openAnyTerm passes channel group folder cwd when no shell is running yet", async () => {
+test("openAnyTerm passes channel group folder cwd or remote channel id when no shell is running yet", async () => {
   vi.spyOn(api, "terms").mockResolvedValue([]);
   const made: Term = { id: "t-9abc", cols: 100, rows: 30, started: 10, pinned: true, cwd: "/home/iridium/kumo/Iridium" };
   const termNewSpy = vi.spyOn(api, "termNew").mockResolvedValue(made);
   try {
     queryClient.removeQueries({ queryKey: ["terms"] });
     await ttyOpen.openAnyTerm("", "/home/iridium/kumo/Iridium");
-    expect(termNewSpy).toHaveBeenCalledWith(expect.objectContaining({ cwd: "/home/iridium/kumo/Iridium" }));
+    expect(termNewSpy).toHaveBeenCalledWith(expect.objectContaining({ cwd: "/home/iridium/kumo/Iridium" }), undefined);
+
+    queryClient.removeQueries({ queryKey: ["terms"] });
+    await ttyOpen.openAnyTerm("otae", undefined, "otae/ch-far");
+    expect(termNewSpy).toHaveBeenCalledWith(expect.objectContaining({ computer: "otae" }), "otae/ch-far");
   } finally {
     hideTerm();
     queryClient.removeQueries({ queryKey: ["terms"] });

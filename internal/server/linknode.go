@@ -551,7 +551,6 @@ func (s *Server) nodeSession(w http.ResponseWriter, r *http.Request, sub string)
 // there of the one who does it (linkLogin), that Iridium's to allow (it takes such a login for a
 // guest of the channels the link shares) and to refuse, its refusal the answer.
 
-// nodeSend makes r (its method, its query with this one's ids of app's made app's own, and its
 // peerRouteMissing reports whether a peer HTTP response indicates an unregistered route on an
 // older Iridium (plain-text 404 without a known Iridium fault code, or 405/501). When appCodes is
 // non-empty, only JSON faults carrying one of those codes count as real application 404s; when

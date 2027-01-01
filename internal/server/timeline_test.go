@@ -1,6 +1,10 @@
 package server
 
 import (
+	"net/url"
+	"os"
+	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -72,5 +76,56 @@ func TestPeerRouteMissing(t *testing.T) {
 	}
 	if !isIPOPeerOldResponse(404, []byte(`{"code":"other_404","message":"unknown"}`)) {
 		t.Fatal("IPO unknown 404 code should still report peer_old")
+	}
+}
+
+// POST /v1/internal/terms?channel=<peer>/<ch> opens the shell on the peer node in that channel's
+// bound workspace folder (without exposing the remote folder path in noderows, kumo #266).
+func TestRemoteChannelTermBoundFolder(t *testing.T) {
+	t.Parallel()
+	a := start(t)
+	b := start(t)
+	pairBoth(t, a, b)
+
+	projDir := filepath.Join(b.work, "remoteproj")
+	if err := os.MkdirAll(projDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	var g api.Workspace
+	b.want(200, "web", "POST", "/v1/internal/guilds", map[string]any{
+		"name": "RemoteProj",
+		"path": atHost(projDir),
+	}, &g)
+	var ch struct{ ID string }
+	b.wantSat(200, "web", "channel.create", map[string]any{
+		"guild_id": strconv.FormatInt(g.ID, 10),
+		"data":     map[string]any{"name": "far-ch"},
+		"_data":    map[string]any{"cwd": atHost(projDir)},
+	}, &ch)
+
+	farID := b.s.self + "/" + ch.ID
+	var made api.Term
+	a.want(200, "web", "POST", "/v1/internal/terms?channel="+url.QueryEscape(farID), api.NewTerm{
+		Computer: b.s.self,
+		Cols:     80,
+		Rows:     24,
+	}, &made)
+	localID := strings.TrimPrefix(made.ID, b.s.self+"/")
+	if localID == made.ID {
+		t.Fatalf("expected peer-prefixed term ID, got %+v", made)
+	}
+	if bt := b.s.terms.Get(localID); bt != nil {
+		t.Cleanup(bt.Stop)
+	} else {
+		t.Fatalf("expected terminal %q running on peer B", localID)
+	}
+	if made.Computer != b.s.self {
+		t.Fatalf("computer = %q, want %q", made.Computer, b.s.self)
+	}
+	if made.Cwd != projDir {
+		t.Fatalf("cwd = %q, want %q", made.Cwd, projDir)
+	}
+	if got := a.s.terms.List(); len(got) != 0 {
+		t.Fatalf("expected no local terminal on A, got %+v", got)
 	}
 }

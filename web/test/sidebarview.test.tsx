@@ -389,12 +389,13 @@ describe("recent view (time-ordered, local-only, lazy loaded)", () => {
     await act(async () => root.unmount());
   });
 
-  test("folding all groups reuses the real sidebar list (keeping +, new-subfolder, archive, subgroup hiding) and picking a group restores memory plus opens it", async () => {
+  test("folding all groups reuses the real sidebar list (keeping active channel, +, new-subfolder, archive, subgroup hiding) and picking a group restores memory plus opens it", async () => {
     queryClient.setQueryData(["me"], { id: "me", name: "kumo", local: true, admin: true, bash: true, all: true });
     vi.spyOn(api, "me").mockResolvedValue({ id: "me", name: "kumo", local: true, admin: true, bash: true, all: true } as never);
     const tree = buildTree(
       [
-        S("a1", "/a", 1, { updatedAt: 300, title: "Alpha Chat" }),
+        S("a1", "/a", 1, { updatedAt: 300, title: "Alpha Active" }),
+        S("a2", "/a", 1, { updatedAt: 280, title: "Alpha Sibling" }),
         S("sub1", "/a/sub", 4, { updatedAt: 250, title: "Sub Chat" }),
         S("b1", "/b", 2, { updatedAt: 200, title: "Beta Chat" }),
         S("c1", "/c", 3, { updatedAt: 100, title: "Gamma Chat" }),
@@ -430,7 +431,7 @@ describe("recent view (time-ordered, local-only, lazy loaded)", () => {
               more={() => 0}
               showMore={() => {}}
               foldBack={() => {}}
-              selected=""
+              selected="a1"
               onSelect={() => {}}
               phone={false}
               searching={false}
@@ -449,14 +450,16 @@ describe("recent view (time-ordered, local-only, lazy loaded)", () => {
 
     try {
       await act(async () => render());
-      expect(host.textContent).toContain("Alpha Chat");
+      expect(host.textContent).toContain("Alpha Active");
+      expect(host.textContent).toContain("Alpha Sibling");
       expect(host.textContent).toContain("AlphaSub");
       expect(host.textContent).not.toContain("Gamma Chat");
 
-      // Cycle to folded: all children and subgroups collapse, remembered set untouched, real rows stay.
+      // Cycle to folded: active channel peeks under its folded group (kumo #428), unselected siblings & subgroups collapse, remembered set untouched.
       await act(async () => cycleSidebarView());
       expect(sidebarViewNow()).toBe("folded");
-      expect(host.textContent).not.toContain("Alpha Chat");
+      expect(host.textContent).toContain("Alpha Active");
+      expect(host.textContent).not.toContain("Alpha Sibling");
       expect(host.textContent).not.toContain("AlphaSub");
       expect(host.querySelector('[data-flip="archive"]')).not.toBeNull();
       expect([...open]).toEqual([alphaKey]);
@@ -469,13 +472,60 @@ describe("recent view (time-ordered, local-only, lazy loaded)", () => {
       expect(menuText()).toContain(t("new.subFolder"));
       await act(async () => void document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
 
-      // Clicking Gamma exits folded, restores Alpha (remembered, including subgroup), and opens Gamma.
+      // Clicking Gamma exits folded, restores Alpha (remembered, including sibling & subgroup), and opens Gamma.
       await act(async () => gammaRow.click());
       expect(sidebarViewNow()).toBe("groups");
-      expect(host.textContent).toContain("Alpha Chat");
+      expect(host.textContent).toContain("Alpha Active");
+      expect(host.textContent).toContain("Alpha Sibling");
       expect(host.textContent).toContain("AlphaSub");
       expect(host.textContent).toContain("Gamma Chat");
       expect(host.textContent).not.toContain("Beta Chat");
+    } finally {
+      await act(async () => root.unmount());
+    }
+  });
+
+  test("zoom gesture fold-out and zoom-in preserves sidebar scroll position", async () => {
+    const list = Array.from({ length: 12 }, (_, i) => S(`s${i}`, "/w", 1, { updatedAt: 1000 - i }));
+    const tree = buildTree(list, [{ id: 1, name: "proj", path: "/w" }], "未归类", 0);
+    const host = document.createElement("div");
+    document.body.append(host);
+    const root = createRoot(host);
+    try {
+      await act(async () =>
+        root.render(
+          <QueryClientProvider client={queryClient}>
+            <Tooltip.Provider>
+              <Sidebar tree={tree} expanded={() => true} toggle={() => {}} more={() => 0} showMore={() => {}} foldBack={() => {}} selected="" onSelect={() => {}} phone={false} searching={false} search={null} onSearch={() => {}} confirms={[]} onConfirm={() => {}} wsPlus={(_w, el) => el} me={null} chatCode={() => {}} panelsCode={() => {}} />
+            </Tooltip.Provider>
+          </QueryClientProvider>,
+        ),
+      );
+      const listEl = host.querySelector<HTMLElement>('[role="tree"]')!;
+      listEl.scrollTop = 600;
+      await act(async () => void listEl.dispatchEvent(new Event("scroll")));
+
+      const wheelZoom = (deltaY: number, timeStamp: number) => {
+        const ev = new WheelEvent("wheel", { bubbles: true, cancelable: true, deltaY });
+        Object.defineProperty(ev, "ctrlKey", { value: true });
+        Object.defineProperty(ev, "timeStamp", { value: timeStamp });
+        listEl.dispatchEvent(ev);
+      };
+
+      // Simulate zoom-out via Ctrl+wheel; browser clamps scrollTop to 0 as folded list shrinks.
+      await act(async () => {
+        wheelZoom(120, 1000);
+        listEl.scrollTop = 0;
+      });
+      expect(sidebarViewNow()).toBe("folded");
+      expect(listEl.scrollTop).toBe(0);
+
+      // Zoom back in via Ctrl+wheel after quiet window -> restores 600.
+      await act(async () => {
+        wheelZoom(-120, 1500);
+      });
+      expect(sidebarViewNow()).toBe("groups");
+      expect(listEl.scrollTop).toBe(600);
     } finally {
       await act(async () => root.unmount());
     }

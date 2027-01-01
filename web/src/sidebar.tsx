@@ -246,7 +246,7 @@ export function Sidebar(p: Props) {
   useEffect(() => {
     if (p.searching && overview) setSidebarOverview(false);
   }, [p.searching, overview]);
-  const overviewSavedScroll = useRef<number | null>(null);
+  const overviewSavedScroll = useRef<{ mode: SidebarMode; top: number } | null>(null);
   const overviewAnchor = useRef<{ flip: string; offset: number | null } | null>(null);
   const prevOverview = useRef(overview);
   useLayoutEffect(() => {
@@ -254,7 +254,9 @@ export function Sidebar(p: Props) {
     if (!el || prevOverview.current === overview) return;
     prevOverview.current = overview;
     if (overview) {
-      overviewSavedScroll.current = el.scrollTop;
+      // Read the pre-fold scroll offset from tracked refs rather than el.scrollTop: by commit time
+      // the folded list has already shrunk and the browser has already clamped el.scrollTop.
+      overviewSavedScroll.current = { mode, top: !recent ? groupsScroll.current : scrolled.current };
       overviewAnchor.current = null;
       el.scrollTop = 0;
     } else if (overviewAnchor.current) {
@@ -279,14 +281,16 @@ export function Sidebar(p: Props) {
           }
         }
       }
-    } else if (!recent && overviewSavedScroll.current !== null) {
-      el.scrollTop = overviewSavedScroll.current;
-      scrolled.current = overviewSavedScroll.current;
+    } else if (overviewSavedScroll.current && overviewSavedScroll.current.mode === mode) {
+      const top = overviewSavedScroll.current.top;
+      el.scrollTop = top;
+      scrolled.current = top;
+      if (!recent) groupsScroll.current = top;
       overviewSavedScroll.current = null;
     } else {
       overviewSavedScroll.current = null;
     }
-  }, [overview, recent]);
+  }, [overview, recent, mode]);
   // A group in another (kumo #428, #477: one level): drawn in it, under its rows, while it is
   // open; one hidden goes under 已隐藏 itself.
   const topKeys = new Set(p.tree.top.map((w) => w.key));
@@ -427,7 +431,7 @@ export function Sidebar(p: Props) {
   const favRows = favs.map((s) => ({ k: `fav:${s.id}`, stays: peeksFav(s), peeks: peeksFav(s), s }));
   const favMore = p.more(FAV);
   const favFold = foldMore(favRows, (x) => x.stays, favMore);
-  const shownFavs = favShownOpen ? favFold.shown : foldAll ? [] : favRows.filter((x) => x.peeks);
+  const shownFavs = favShownOpen ? favFold.shown : favRows.filter((x) => x.peeks);
   const favRest = favShownOpen ? favFold.rest : shownFavs.length > 0 ? favRows.length - shownFavs.length : 0;
   const favShape = favRows.length ? `${favShownOpen}:${shownFavs.map((x) => x.k).join(",")}${favRest ? `+${favRest}` : ""}${favShownOpen && favFold.less ? "-" : ""}` : "";
 
@@ -446,7 +450,7 @@ export function Sidebar(p: Props) {
       // open here shown under it folded.
       const own = (w: WsNode) => w.rows.flatMap((r) => (r.kind === "session" ? [r.s] : folderSessions(r.f)));
       const all = "rows" in g ? [...own(g), ...(subsOf.get(g.key) ?? []).flatMap(own)] : folderSessions(g);
-      const shown = flat ? all : foldAll ? [] : all.filter(peeks);
+      const shown = flat ? all : all.filter(peeks);
       const rest = !flat && shown.length > 0 ? all.length - shown.length : 0;
       sections.set(g.key, { shown, rest, less: false });
       return;
@@ -679,7 +683,14 @@ export function Sidebar(p: Props) {
   const picking = picked !== null;
   useZoomGesture(list, {
     zoomedOut: overview,
-    onZoomOut: () => setSidebarOverview(true),
+    onZoomOut: () => {
+      if (list.current) {
+        const top = list.current.scrollTop;
+        scrolled.current = top;
+        if (!recent) groupsScroll.current = top;
+      }
+      setSidebarOverview(true);
+    },
     onZoomIn: () => setSidebarOverview(false),
     disabled: p.searching || picking,
   });
@@ -878,8 +889,8 @@ export function Sidebar(p: Props) {
             flip={`more:${key}`}
             expanded={!f.rest}
             prepare={() => prepare(nextRow(g, isOpen))}
-            onClick={() => (f.rest ? (isOpen ? p.showMore(key) : p.toggle(key)) : p.foldBack([key]))}
-            onExpandAll={f.rest > 0 ? () => { if (!isOpen) p.toggle(key); p.showMore(key, allCount); } : undefined}
+            onClick={() => (f.rest ? (isOpen ? p.showMore(key) : foldAll ? toggleFromFoldAll(key, "rows" in g ? `w:${key}` : `f:${key}`) : p.toggle(key)) : p.foldBack([key]))}
+            onExpandAll={f.rest > 0 ? () => { if (!isOpen) (foldAll ? toggleFromFoldAll(key, "rows" in g ? `w:${key}` : `f:${key}`) : p.toggle(key)); p.showMore(key, allCount); } : undefined}
             label={<span className="text-ink-3">{f.rest ? t("nav.more", { n: f.rest }) : t("nav.less")}</span>}
             // Opened some, more still under it: 收起 at its right too (kumo, 2026-12-03).
             end={
@@ -1162,8 +1173,8 @@ export function Sidebar(p: Props) {
                 flip={`more:${FAV}`}
                 expanded={!favRest}
                 prepare={nextFav}
-                onClick={() => (favRest ? (favShownOpen ? p.showMore(FAV) : p.toggle(FAV)) : p.foldBack([FAV]))}
-                onExpandAll={favRest > 0 ? () => { if (!favShownOpen) p.toggle(FAV); p.showMore(FAV, favRows.length); } : undefined}
+                onClick={() => (favRest ? (favShownOpen ? p.showMore(FAV) : foldAll ? toggleFromFoldAll(FAV, "fav") : p.toggle(FAV)) : p.foldBack([FAV]))}
+                onExpandAll={favRest > 0 ? () => { if (!favShownOpen) (foldAll ? toggleFromFoldAll(FAV, "fav") : p.toggle(FAV)); p.showMore(FAV, favRows.length); } : undefined}
                 label={<span className="text-ink-3">{favRest ? t("nav.more", { n: favRest }) : t("nav.less")}</span>}
                 end={
                   favShownOpen && favFold.rest > 0 && favMore > 0 ? (

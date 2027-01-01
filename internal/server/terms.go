@@ -513,6 +513,11 @@ func (s *Server) termNew(w http.ResponseWriter, r *http.Request) {
 		s.nodeTermSend(w, r, at.ID, "/v1/internal/terms")
 		return
 	}
+	if chRef := strings.TrimSpace(r.URL.Query().Get("channel")); chRef != "" && req.Cwd == "" && computer == "" {
+		if targetComp, targetCwd, ok := s.channelTermPlace(c, chRef); ok {
+			computer, req.Cwd = targetComp, targetCwd
+		}
+	}
 	if req.Cols < 2 || req.Rows < 1 {
 		req.Cols, req.Rows = 80, 24
 	}
@@ -524,6 +529,61 @@ func (s *Server) termNew(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	reply(w, http.StatusOK, termInfo(t))
+}
+
+// channelTermPlace resolves the bound computer and folder of channel chRef's workspace for a
+// caller opening a new terminal from the channel top bar (kumo #266). Returns ok=false when c
+// cannot see the channel, the workspace has no live bound folder, or its bound computer cannot
+// host a POSIX shell for c (leaving c on the node's host default folder).
+func (s *Server) channelTermPlace(c caller, chRef string) (string, string, bool) {
+	ch, _, err := s.seeingChannel(c, chRef)
+	if err != nil {
+		return "", "", false
+	}
+	wid := s.st.Overlay(ch).Workspace
+	if wid <= 0 && s.m != nil {
+		if st, err := s.m.State(ch); err == nil {
+			wid = st.Workspace
+		}
+	}
+	if wid <= 0 {
+		return "", "", false
+	}
+	var path string
+	if s.m != nil {
+		all, err := s.m.Workspaces()
+		if err != nil {
+			return "", "", false
+		}
+		for _, w := range all {
+			if w.ID == wid {
+				if w.Gone || w.Offline {
+					return "", "", false
+				}
+				path = w.Path
+				break
+			}
+		}
+	} else if ws, err := s.st.Workspace(wid); err == nil {
+		path = ws.Path
+	}
+	if path == "" {
+		return "", "", false
+	}
+	p := place.FromKey(path)
+	if p.App != "" {
+		if s.termsAt(c, p.App) != nil || s.systemOf(p.App) == "windows" {
+			return "", "", false
+		}
+		if s.Remote == nil || s.Remote.Find(p.App) == nil {
+			return "", "", false
+		}
+		return p.App, p.Path, true
+	}
+	if p.Path == "" {
+		return "", "", false
+	}
+	return "", p.Path, true
 }
 
 // termRun is POST /v1/internal/terms/run: ir sh <computer> -- <line>, and at a Windows computer
