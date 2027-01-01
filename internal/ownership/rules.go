@@ -408,7 +408,7 @@ func ComputeRecord(in ComputeInput) Record {
 				// still seated in archived channel(s), keep a non-empty home until archiving
 				// succeeds so restarts, reconnects, and turn-ends retry without extra fields.
 				// Seatless sessions (upgrade backfill 5.1#4) and sessions already cleared of
-				// home (e.g. restored from Agent Management) stay empty and are not archived.
+				// home (e.g. restored from the sidebar Archive) stay empty and are not archived.
 				// Also preserve Prev.Home when all seats dropped to zero (e.g. offline remove
 				// or peer Close) so NeedsArchive still catches the owed archive (#3753).
 				if home == "" && len(allSeats) == 0 && in.HasPrev && in.Prev.Home != "" {

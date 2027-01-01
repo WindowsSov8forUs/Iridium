@@ -319,7 +319,7 @@ func (s *Server) removeAgents(ctx context.Context, c caller, ids []string, only 
 			affectedCh[ch] = true
 		}
 	}
-	// When batch-archiving from Agent Management, auto-archive any channel that
+	// When batch-archiving via /internal/agents/archive, auto-archive any channel that
 	// has no remaining agents (and skip posting a leave event into it or into
 	// channels that are already archived).
 	autoArchiveCh := map[string]bool{}

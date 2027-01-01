@@ -240,7 +240,7 @@ func (s *Service) DropPeerHold(sid, peer string) error {
 }
 
 // CancelPeerHold drops peer's provisional "<peer>/*" hold after a failed join
-// on a session that had no home before Open (e.g. restored from Agent Management),
+// on a session that had no home before Open (e.g. restored from the sidebar Archive),
 // returning Home to "" instead of treating the aborted join as an owed archive (#3819).
 func (s *Service) CancelPeerHold(sid, peer string) error {
 	return s.clearPeer(sid, peer, false, "", false, true)

@@ -1328,7 +1328,7 @@ func (h *slowTestHost) Logf(string, ...any)                                     
 
 // Ownership acceptance: A->B->C chained archive, non-home restore, plain leave vs
 // whole-archive (?archive=1, 403/409, otherChannelsCount, leave announcements),
-// Agent Management local-only + Problem 4 restore/bring-back, Problem 11
+// managed agents list local-only + Problem 4 restore/bring-back, Problem 11
 // OwnerArchived, cross-node ArchiveFromHome, offline home-channel archive
 // reconcile, and cwd follow following transferred home.
 func TestOwnershipPhase3Acceptance(t *testing.T) {
@@ -1382,12 +1382,12 @@ func TestOwnershipPhase3Acceptance(t *testing.T) {
 		}
 	}
 
-	// 2. Problem 4: restore from Agent Management keeps sid in archivedOf(chC1),
+	// 2. Problem 4: restore from sidebar Archive (/internal/agents/archive) keeps sid in archivedOf(chC1),
 	// and bringing back from chC1 makes chC1 the new home.
 	r.want(200, "web", "POST", "/v1/internal/channels/archive", api.ArchiveChannels{Channels: []string{chC1}, Archived: &archOff}, nil)
 	r.want(200, "web", "POST", "/v1/internal/agents/archive", api.ArchiveAgents{Sessions: []string{sid}, Archived: &archOff}, nil)
 	if v, ok := r.s.own.Inspect(sid); !ok || v.Archived || v.Home != "" {
-		t.Fatalf("expected unarchived with empty home after Agent Management restore, got %+v", v)
+		t.Fatalf("expected unarchived with empty home after archive restore, got %+v", v)
 	}
 	if !slices.ContainsFunc(r.s.archivedOf(chC1), func(m api.ChannelMember) bool { return m.Session == sid }) {
 		t.Fatalf("Problem 4: restored agent disappeared from archivedOf(chC1)")
@@ -1458,7 +1458,7 @@ func TestOwnershipPhase3Acceptance(t *testing.T) {
 		t.Fatalf("expected !allowShared allowed when only archived chH1 remains, got %v", err)
 	}
 
-	// 5. Agent Management lists ONLY local agents on A (far agent from R excluded).
+	// 5. Managed agents list returns ONLY local agents on A (far agent from R excluded).
 	chFarA := makeChannel(t, a, "far-home-a")
 	var farMS api.ChannelMembers
 	a.want(200, "web", "POST", "/v1/internal/channels/"+chFarA+"/members", api.NewMember{Agent: api.AgentClaude, Node: rm.App, Nick: "RemoteOnly"}, &farMS)
@@ -1466,7 +1466,7 @@ func TestOwnershipPhase3Acceptance(t *testing.T) {
 	var managedA []api.ManagedAgent
 	a.want(200, "web", "GET", "/v1/internal/agents", nil, &managedA)
 	if slices.ContainsFunc(managedA, func(m api.ManagedAgent) bool { return m.ID == farSID }) {
-		t.Fatalf("Agent Management on A leaked remote session %s", farSID)
+		t.Fatalf("managed agents list on A leaked remote session %s", farSID)
 	}
 
 	// 6. Cross-node ArchiveFromHome: A archives farSID from its home chFarA -> removed on R too.
@@ -1487,7 +1487,7 @@ func TestOwnershipPhase3Acceptance(t *testing.T) {
 		return ok && v.Archived && !r.s.ch.In(chFarR, farSID)
 	})
 
-	// 7. Problem 11: OwnerArchived from R's Agent Management removes agent from A's channel into archived:.
+	// 7. Problem 11: OwnerArchived from R's /internal/agents/archive removes agent from A's channel into archived:.
 	chP11 := makeChannel(t, a, "p11-a")
 	var p11MS api.ChannelMembers
 	a.want(200, "web", "POST", "/v1/internal/channels/"+chP11+"/members", api.NewMember{Agent: api.AgentClaude, Node: rm.App, Nick: "P11"}, &p11MS)
