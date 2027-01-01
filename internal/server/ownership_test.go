@@ -2720,4 +2720,32 @@ func TestOwnershipStage3cRegressions(t *testing.T) {
 			}
 		}
 	})
+
+	t.Run("NickTakenAfterRestoreDoesNotArchive", func(t *testing.T) {
+		a, r := start(t), start(t)
+		app := pairLink(t, r, a).App
+		for wi, where := range []string{"alone", "in cr"} {
+			other := "Other" + strconv.Itoa(wi)
+			ca, cr := makeChannel(t, a, "nt"+where), makeChannel(t, r, "nr"+where)
+			c := addFar(t, a, app, ca, "Same"+strconv.Itoa(wi))
+			waitCond(t, "home synced", func() bool { v, ok := r.s.own.Inspect(c); return ok && v.Home == a.s.self+"/"+ca })
+			on, off := true, false
+			r.want(200, "web", "PATCH", "/v1/internal/sessions/"+c, api.SessionPatch{Archived: &on}, nil)
+			waitCond(t, "listed at A", func() bool { return len(a.s.archivedOf(ca)) == 1 })
+			r.want(200, "web", "PATCH", "/v1/internal/sessions/"+c, api.SessionPatch{Archived: &off}, nil)
+			waitCond(t, "unarchived at R", func() bool { st, err := r.s.m.State(c); return err == nil && !st.Archived })
+			if where == "in cr" {
+				r.want(200, "web", "POST", "/v1/internal/channels/"+cr+"/members", api.NewMember{Session: c, Nick: "R1"}, nil)
+			}
+			_ = addFar(t, a, app, ca, other)
+			code := a.do("web", "POST", "/v1/internal/channels/"+ca+"/members", api.NewMember{Session: c, Node: app, Nick: other}, nil)
+			if code < 300 {
+				t.Fatalf("%s: expected nick conflict refusal, got %d", where, code)
+			}
+			time.Sleep(400 * time.Millisecond)
+			if st, err := r.s.m.State(c); err != nil || st.Archived {
+				t.Fatalf("%s: failed join archived session on R: archived=%v err=%v", where, st.Archived, err)
+			}
+		}
+	})
 }

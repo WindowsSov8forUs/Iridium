@@ -612,11 +612,11 @@ func (s *Service) OnPeerConnected(ctx context.Context, peer string) error {
 			_ = s.st.ClearFarDirty(peer, res.Session, res.AckSeq)
 			s.clearSyncAutoIfClean(peer, res.Session, res.AckSeq)
 			if res.View.Session != "" {
-				if err := s.st.PutFarOwnership(res.ClearedTo, FarSnapshot{
+				if _, err := s.putFarSnapshot(res.ClearedTo, FarSnapshot{
 					Epoch: resp.Epoch,
 					Rev:   res.Rev,
 					View:  res.View,
-				}); err != nil {
+				}, true); err != nil {
 					s.host.Logf("ownership: save cleared far snapshot %s: %v", res.ClearedTo, err)
 				}
 			}
@@ -624,11 +624,11 @@ func (s *Service) OnPeerConnected(ctx context.Context, peer string) error {
 			continue
 		}
 		// Unconditional baseline reset on first-packet handshake (handles R's .bak rollback).
-		if err := s.st.PutFarOwnership(res.Session, FarSnapshot{
+		if _, err := s.putFarSnapshot(res.Session, FarSnapshot{
 			Epoch: resp.Epoch,
 			Rev:   res.Rev,
 			View:  res.View,
-		}); err != nil {
+		}, true); err != nil {
 			s.host.Logf("ownership: save far snapshot %s: %v", res.Session, err)
 		}
 		_ = s.st.ClearFarDirty(peer, res.Session, res.AckSeq)
@@ -687,29 +687,40 @@ func (s *Service) applyOwnershipPush(peer string, curEpoch int64, msg OwnershipP
 	if msg.Session == "" || peer == "" || s.host.FarApp(msg.Session) != peer || (msg.View.Node != "" && msg.View.Node != peer) {
 		return fmt.Errorf("ownership: OwnershipPush rejected for %q from %q (owner %q, view node %q)", msg.Session, peer, s.host.FarApp(msg.Session), msg.View.Node)
 	}
-	mu := s.sessionLock(msg.Session)
-	mu.Lock()
 	if msg.OwnerClearedTo != "" {
-		mu.Unlock()
 		s.host.OnOwnerCleared(msg.Session, msg.OwnerClearedTo)
 		return nil
 	}
-	if prev, ok, err := s.st.GetFarOwnership(msg.Session); err == nil && ok {
-		if prev.Epoch == msg.Epoch && (msg.Rev < prev.Rev || (msg.Rev == prev.Rev && !seatsNamesChanged(prev.View.RunsIn, msg.View.RunsIn))) {
-			mu.Unlock()
-			return nil
-		}
-	}
-	err := s.st.PutFarOwnership(msg.Session, FarSnapshot{
+	saved, err := s.putFarSnapshot(msg.Session, FarSnapshot{
 		Epoch: msg.Epoch,
 		Rev:   msg.Rev,
 		View:  msg.View,
-	})
-	mu.Unlock()
-	if err == nil && (msg.OwnerArchived || msg.View.Archived) {
+	}, false)
+	if err == nil && saved && (msg.OwnerArchived || msg.View.Archived) {
 		s.host.OnOwnerArchived(msg.Session)
 	}
 	return err
+}
+
+// putFarSnapshot serializes far-ownership updates per session so a stale
+// SyncSession reply or push from the same epoch cannot overwrite a newer push.
+// reset is true only for the first-packet SyncOwnership baseline handshake,
+// which must overwrite unconditionally to reflect peer .bak rollbacks (#4209).
+func (s *Service) putFarSnapshot(sid string, snap FarSnapshot, reset bool) (bool, error) {
+	mu := s.sessionLock(sid)
+	mu.Lock()
+	defer mu.Unlock()
+	if !reset {
+		if prev, ok, err := s.st.GetFarOwnership(sid); err == nil && ok && prev.Epoch == snap.Epoch {
+			if snap.Rev < prev.Rev || (snap.Rev == prev.Rev && !seatsNamesChanged(prev.View.RunsIn, snap.View.RunsIn)) {
+				return false, nil
+			}
+		}
+	}
+	if err := s.st.PutFarOwnership(sid, snap); err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 func (s *Service) buildSyncItem(peer, sid string) (SyncSessionItem, error) {
@@ -955,14 +966,12 @@ func (s *Service) flushDirtyPeer(ctx context.Context, peer string) bool {
 		}
 		ownerArch := false
 		if !resp.Ignored {
-			if prev, ok, _ := s.st.GetFarOwnership(sid); !ok || prev.Epoch != epoch || resp.Rev > prev.Rev {
-				if err := s.st.PutFarOwnership(sid, FarSnapshot{
-					Epoch: epoch,
-					Rev:   resp.Rev,
-					View:  resp.View,
-				}); err == nil && resp.View.Archived {
-					ownerArch = true
-				}
+			if saved, err := s.putFarSnapshot(sid, FarSnapshot{
+				Epoch: epoch,
+				Rev:   resp.Rev,
+				View:  resp.View,
+			}, false); err == nil && saved && resp.View.Archived {
+				ownerArch = true
 			}
 		}
 		_ = s.st.ClearFarDirty(peer, sid, resp.AckSeq)

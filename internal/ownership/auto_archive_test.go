@@ -4,7 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 )
 
 type autoMemStore struct {
@@ -307,5 +310,145 @@ func TestRetrySyncUsesAutoFlag(t *testing.T) {
 	}
 	if rh.calls != 1 {
 		t.Fatalf("expected Auto=false while working to archive immediately, got calls=%d", rh.calls)
+	}
+}
+
+type hookFarStore struct {
+	mu sync.Mutex
+	*autoMemStore
+	dirty []string
+	onGet func(sid string)
+}
+
+func (s *hookFarStore) FarDirty(string) ([]string, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]string(nil), s.dirty...), nil
+}
+
+func (s *hookFarStore) ClearFarDirty(_ string, sid string, _ int64) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := s.dirty[:0]
+	for _, d := range s.dirty {
+		if d != sid {
+			out = append(out, d)
+		}
+	}
+	s.dirty = out
+	return nil
+}
+
+func (s *hookFarStore) GetFarOwnership(sid string) (FarSnapshot, bool, error) {
+	s.mu.Lock()
+	snap, ok, err := s.autoMemStore.GetFarOwnership(sid)
+	onGet := s.onGet
+	s.mu.Unlock()
+	if onGet != nil {
+		onGet(sid)
+	}
+	return snap, ok, err
+}
+
+func (s *hookFarStore) PutFarOwnership(sid string, snap FarSnapshot) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.autoMemStore.PutFarOwnership(sid, snap)
+}
+
+type staleReplyHost struct {
+	*autoMemHost
+	node   string
+	farApp string
+	reply  func() ([]byte, error)
+}
+
+func (h *staleReplyHost) Node() string           { return h.node }
+func (h *staleReplyHost) PeerOnline(string) bool { return true }
+func (h *staleReplyHost) FarApp(string) string   { return h.farApp }
+func (h *staleReplyHost) SendSyncSession(context.Context, string, []byte) ([]byte, error) {
+	return h.reply()
+}
+
+func TestSyncReplyDoesNotOverwriteNewerPush(t *testing.T) {
+	inGet := make(chan struct{}, 1)
+	releaseGet := make(chan struct{})
+	var once sync.Once
+	st := &hookFarStore{
+		autoMemStore: &autoMemStore{
+			recs: map[string]Record{},
+			far: map[string]FarSnapshot{
+				"s1": {
+					Epoch: 10,
+					Rev:   1,
+					View:  PeerView{Session: "s1", Node: "R", RunsIn: []Seat{{Channel: "A/ca", Name: "ca"}}},
+				},
+			},
+		},
+		dirty: []string{"s1"},
+	}
+	host := &staleReplyHost{
+		autoMemHost: &autoMemHost{},
+		node:        "A",
+		farApp:      "R",
+		reply: func() ([]byte, error) {
+			return json.Marshal(SyncSessionResp{
+				Session: "s1",
+				AckSeq:  1,
+				Rev:     2,
+				View:    PeerView{Session: "s1", Node: "R", RunsIn: []Seat{{Channel: "A/ca", Name: "ca"}}},
+			})
+		},
+	}
+	svc := New(st, host)
+	defer svc.Close()
+	svc.peerSendEpoch["R"] = 10
+
+	// Pause flushDirtyPeer right after it reads rev=1 so HandleOwnershipPush
+	// attempts to write rev=3 at the exact interleaving window (#4209).
+	var armed atomic.Bool
+	armed.Store(true)
+	st.onGet = func(sid string) {
+		if sid == "s1" && armed.Load() {
+			once.Do(func() {
+				inGet <- struct{}{}
+				<-releaseGet
+			})
+		}
+	}
+
+	syncDone := make(chan bool, 1)
+	go func() { syncDone <- svc.flushDirtyPeer(context.Background(), "R") }()
+	<-inGet
+
+	rawPush, _ := json.Marshal(OwnershipPush{
+		Epoch:   10,
+		Session: "s1",
+		Rev:     3,
+		View: PeerView{
+			Session: "s1",
+			Node:    "R",
+			RunsIn:  []Seat{{Channel: "A/ca", Name: "ca"}, {Channel: "R/cr", Name: "cr"}},
+		},
+	})
+	pushDone := make(chan error, 1)
+	go func() { pushDone <- svc.HandleOwnershipPush(context.Background(), "R", rawPush) }()
+	select {
+	case err := <-pushDone:
+		close(releaseGet)
+		<-syncDone
+		t.Fatalf("push bypassed sessionLock while flushDirtyPeer held snapshot read (err=%v)", err)
+	case <-time.After(30 * time.Millisecond):
+	}
+	close(releaseGet)
+	if err := <-pushDone; err != nil {
+		t.Fatalf("push failed: %v", err)
+	}
+	if !<-syncDone {
+		t.Fatal("flushDirtyPeer returned false")
+	}
+	got, ok, err := st.autoMemStore.GetFarOwnership("s1")
+	if err != nil || !ok || got.Rev != 3 || len(got.View.RunsIn) != 2 {
+		t.Fatalf("expected rev=3 with 2 seats preserved, got ok=%v err=%v snap=%+v", ok, err, got)
 	}
 }

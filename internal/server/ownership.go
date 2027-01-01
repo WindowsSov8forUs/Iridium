@@ -813,9 +813,6 @@ func channelArchived(vis store.Visibility, ch string) bool {
 	return ok && !row.Shown
 }
 
-// archiveOwned stops & archives local sessions (plus unseated subagents) and removes
-// them from all local channels into each channel's archived list, announcing only in
-// unarchived channels (design.md 8.1-8.2). Does NOT auto-archive emptied channels.
 type keyLocks struct {
 	mu sync.Mutex
 	m  map[string]*keyLock
@@ -870,6 +867,9 @@ func (k *keyLocks) lockAll(ids []string) func() {
 	}
 }
 
+// archiveOwned stops & archives local sessions (plus unseated subagents) and removes
+// them from all local channels into each channel's archived list, announcing only in
+// unarchived channels (design.md 8.1-8.2). Does NOT auto-archive emptied channels.
 func (s *Server) archiveOwned(ctx context.Context, sids []string, owed func(string) bool) error {
 	var local []string
 	seen := map[string]bool{}

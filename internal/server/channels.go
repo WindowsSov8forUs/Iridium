@@ -749,7 +749,7 @@ func (s *Server) addPreparedAgent(ctx context.Context, c caller, ch string, st *
 		if agent.Archived || inArchived {
 			var err error
 			if app := s.far.Far(id); app != "" {
-				if inArchived && s.own != nil && s.peerOwnership(app) {
+				if inArchived && req.App == "" && s.own != nil && s.peerOwnership(app) {
 					if err := s.own.SyncPeerNow(ctx, app, id); err != nil {
 						s.logf("ownership: sync recoverable before restore %s/%s: %v", app, id, err)
 					}
