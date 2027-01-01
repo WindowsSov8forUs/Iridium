@@ -400,6 +400,7 @@ func (s *Server) apps(w http.ResponseWriter, r *http.Request) {
 			if len(s.peerActors(c)) > 0 {
 				s.receivedView(c, &a)
 			}
+			a.Usage = s.peerUsageOf(c, a.ID)
 			if c.Web() || c.Host() {
 				a.PendingAsk = s.pendingLinkAskOf(c, a.ID)
 				if manages {
@@ -684,7 +685,7 @@ func publicApps(in api.Apps) api.Apps {
 		out.Apps = append(out.Apps, api.App{ID: a.ID, Name: a.Name, Type: a.Type, Avatar: a.Avatar, Color: a.Color, Host: a.Host, Web: a.Web,
 			Online: a.Online, Updating: a.Updating, Connections: a.Connections, CreatedAt: a.CreatedAt, LastSeenAt: a.LastSeenAt, Device: a.Device, Computer: a.Computer, Owner: a.Owner, Users: a.Users, Node: a.Node, InOnly: a.InOnly,
 			HasToken: a.HasToken, RunAs: a.RunAs,
-			Version: a.Version, Old: a.Old, Received: a.Received, LinkGrant: a.LinkGrant, PendingAsk: a.PendingAsk, PendingOffer: a.PendingOffer})
+			Version: a.Version, Old: a.Old, Received: a.Received, LinkGrant: a.LinkGrant, PendingAsk: a.PendingAsk, PendingOffer: a.PendingOffer, Usage: a.Usage})
 	}
 	for _, l := range in.Logins {
 		out.Logins = append(out.Logins, api.Login{App: l.App, ID: l.ID, Name: l.Name, Avatar: l.Avatar, OwnName: l.OwnName, OwnAvatar: l.OwnAvatar, Online: l.Online, Connections: l.Connections,

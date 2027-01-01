@@ -19,6 +19,14 @@ const HostID = "local"
 // channel, its words to an agent (relays, reminders, a turn resumed); shown as Iridium.
 const SystemID = "system"
 
+// A linked Iridium's usage as a login here reads it (App.Usage): PeerUsageAll, its own usage page, as
+// a Member there (GET internal/nodes/{node}/settings/usage); PeerUsageOwn, this node's there alone
+// (GET internal/usage?peer=).
+const (
+	PeerUsageAll = "all"
+	PeerUsageOwn = "own"
+)
+
 // App is an app as listed, or the host (Host) or this node's app (Web) beside them. No secrets.
 type App struct {
 	Received     *LinkAccess    `json:"received,omitempty"`     // the incoming grant visible to this login
@@ -53,6 +61,8 @@ type App struct {
 	// node_sessions_down, peer_old, not_shared…
 	Why    string   `json:"why,omitempty"`
 	Shares []string `json:"shares,omitempty"`
+	// Usage: a linked Iridium's as this login reads it: PeerUsageAll, PeerUsageOwn, or "" nothing.
+	Usage string `json:"usage,omitempty"`
 	// Version: another Iridium's (a Link's app), its release as it last said (sessions.Hello);
 	// Old: its connection refused as of another version, "peer" (it is older) or "here" (this one
 	// is), till one is made (docs/link.md "版本").

@@ -21,6 +21,12 @@ describe("usage scopeOf", () => {
     expect(scopeOf({ peer: "peer" }, withNode, null)).toBe("agents");
   });
 
+  test("a linked node whose whole usage is read has both", () => {
+    const all = { apps: [{ id: "peer", name: "peer", type: NODE_TYPE, usage: "all" }] } as Apps;
+    expect(scopeOf({ peer: "peer" }, all, null)).toBe("used");
+    expect(scopeOf({ peer: "peer" }, all, "agents")).toBe("agents");
+  });
+
   test("keeps peer queries apart in query keys", () => {
     const a = usageQ(7, { peer: "peer-a" }, "agents");
     const b = usageQ(7, { peer: "peer-b" }, "agents");

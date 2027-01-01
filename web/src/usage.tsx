@@ -22,7 +22,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useQuery } from "./api/query";
 import { ChevronRight, CircleHelp, Hash, LoaderCircle, UserX, X } from "lucide-react";
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent, type PointerEvent, type ReactNode, type RefObject } from "react";
-import { api, queryClient } from "./api/client";
+import { api, apiAt, queryClient } from "./api/client";
 import { type Agent, type AgentQuota, type Apps, type Me, type Quota, SystemID, type Usage, type UsageRow } from "./api/types.gen";
 import { hitRate } from "./chat/meters";
 import { t, useLang } from "./i18n";
@@ -41,7 +41,7 @@ import { byNode, byVia, grouped, groupOf, IRIDIUM, loginOf, type UsageScope } fr
 import { Pills } from "./pills";
 import { quotaQ, quotaRead, usageQuotaQ, useUsageQuota, useRefreshQuota } from "./quota";
 import { UsageQuota } from "./usagequota";
-import { farNode, NODE_TYPE, nodeIn } from "./node";
+import { farNode, NODE_TYPE, nodeIn, type NodeInfo } from "./node";
 import { useRowHeight, useViewport, virtualRows } from "./virtual";
 
 export const dollars = (n: number) => (n >= 1000 ? `$${Math.round(n).toLocaleString("en-US")}` : n >= 100 ? `$${Math.round(n)}` : `$${n.toFixed(2)}`);
@@ -53,12 +53,19 @@ const RANGES = [1, 7, 30] as const;
  *  wherever it ran (scope=used), or 本机 Agent, the turns run here (the server's default). */
 const SCOPES: readonly UsageScope[] = ["used", "agents"];
 /** The scope the page draws: the one last chosen on this device (chosen), defaulting to 本机使用
- *  where the page is everyone's here and a node is among the apps; else the turns run here. */
+ *  where the page is everyone's here and a node is among the apps, or all of a linked node's
+ *  (App.usage); else the turns run here. */
 export const scopeOf = (at: UsageAt | undefined, apps: Apps | null | undefined, chosen: string | null): UsageScope =>
-  chosen !== "agents" && !at?.node && !at?.session && !at?.peer && !!apps?.apps.some((a) => a.type === NODE_TYPE) ? "used" : "agents";
+  chosen !== "agents" && !at?.node && !at?.session && (at?.peer ? readsAll(apps, at.peer) : !!apps?.apps.some((a) => a.type === NODE_TYPE)) ? "used" : "agents";
 
+/** All of a linked node's usage is this login's to read (App.usage): its own page's. */
+const readsAll = (apps: Apps | null | undefined, peer: string) => !!apps?.apps.some((a) => a.id === peer && a.usage === "all");
+const askUsage = (days: number, by: Parameters<typeof api.usage>[2], at: UsageAt, scope: UsageScope) =>
+  at.peer && readsAll(queryClient.getQueryData<Apps>(["apps"]), at.peer)
+    ? apiAt(at.peer).usage(days, undefined, by, undefined, undefined, scope)
+    : api.usage(days, undefined, by, at.node, at.session, scope, at.peer);
 /** The last days' usage. The last answer stays while another range loads. */
-export const usageQ = (days: number, at: UsageAt = {}, scope: UsageScope = "agents") => ({ queryKey: ["usage", days, at.node ?? "", at.session ?? "", at.peer ?? "", scope], staleTime: 30_000, ...keptQuery(`usage:${days}:${at.node ?? ""}${at.session ? `:${at.session}` : ""}${at.peer ? `:peer:${at.peer}` : ""}${scope === "used" ? ":used" : ""}`, () => api.usage(days, undefined, days === 1 ? "hour" : undefined, at.node, at.session, scope, at.peer)) });
+export const usageQ = (days: number, at: UsageAt = {}, scope: UsageScope = "agents") => ({ queryKey: ["usage", days, at.node ?? "", at.session ?? "", at.peer ?? "", scope], staleTime: 30_000, ...keptQuery(`usage:${days}:${at.node ?? ""}${at.session ? `:${at.session}` : ""}${at.peer ? `:peer:${at.peer}` : ""}${scope === "used" ? ":used" : ""}`, () => askUsage(days, days === 1 ? "hour" : undefined, at, scope)) });
 // A previous time range can stand in while loading, but its target and scope must match the list's keys.
 const withinTarget = (at: UsageAt, scope: UsageScope) => (previous: Usage | undefined, query?: { queryKey: readonly unknown[] }) => {
   const k = query?.queryKey;
@@ -87,9 +94,9 @@ export const usageAhead = (at?: UsageAt) => {
   if (scope === "used") void queryClient.prefetchQuery(quotaQ); // The local accounts to refresh on open.
 };
 /** The last days' usage by weekday and hour: the heat map's. */
-const heatQ = (days: number, at: UsageAt, scope: UsageScope) => ({ queryKey: ["usage", days, at.node ?? "", at.session ?? "", at.peer ?? "", "weekhour", scope], queryFn: () => api.usage(days, undefined, "weekhour", at.node, at.session, scope, at.peer), staleTime: 30_000 });
+const heatQ = (days: number, at: UsageAt, scope: UsageScope) => ({ queryKey: ["usage", days, at.node ?? "", at.session ?? "", at.peer ?? "", "weekhour", scope], queryFn: () => askUsage(days, "weekhour", at, scope), staleTime: 30_000 });
 /** The last days' usage grouped by channel (by=channel), fetched on hover/pick inside the window. */
-const channelQ = (days: number, at: UsageAt, scope: UsageScope) => ({ queryKey: ["usage", days, at.node ?? "", at.session ?? "", at.peer ?? "", "channel", scope], queryFn: () => api.usage(days, undefined, "channel", at.node, at.session, scope, at.peer), staleTime: 30_000, meta: { inside: true } });
+const channelQ = (days: number, at: UsageAt, scope: UsageScope) => ({ queryKey: ["usage", days, at.node ?? "", at.session ?? "", at.peer ?? "", "channel", scope], queryFn: () => askUsage(days, "channel", at, scope), staleTime: 30_000, meta: { inside: true } });
 function usePlaceID(at: UsageAt): string {
   // A session another node hosts for us has no list row. An explicitly
   // qualified session still asks its channel's node, wherever it runs.
@@ -140,8 +147,8 @@ type LoginSum = { id: string; sum: Sum; rangeValue: number; models: ModelSum[] }
 type PickLogin = { login: string } | { group: string };
 type LoginFilter = { only?: PickLogin; toggled: ReadonlySet<string> };
 const ALL_LOGINS: LoginFilter = { toggled: new Set() };
-const matchesPick = (id: string, pick: PickLogin, u: Usage | undefined, scope: UsageScope) =>
-  "group" in pick ? groupOf(u, id, scope) === pick.group : id === pick.login;
+const matchesPick = (id: string, pick: PickLogin, u: Usage | undefined, scope: UsageScope, home?: string) =>
+  "group" in pick ? groupOf(u, id, scope, home) === pick.group : id === pick.login;
 
 const MAKERS: Record<string, string> = { gpt: "GPT", deepseek: "DeepSeek", glm: "GLM", qwen: "Qwen", kimi: "Kimi", gemini: "Gemini", grok: "Grok", claude: "" };
 
@@ -432,12 +439,12 @@ export function UsagePage() {
   const [chosen, setScope] = useKept<UsageScope>("usage.scope", SCOPES, "used");
   const scope = scopeOf(where, apps, chosen);
   const nodes = scope === "used";
-  // Two scopes to choose from: everyone's here, with another Iridium linked.
+  // Two scopes to choose from: everyone's here, with another Iridium linked, or all of that one's.
   const scoped = scopeOf(where, apps, "used") === "used";
   const linkedNodes = useMemo(
     () =>
       (apps?.apps ?? [])
-        .filter((a) => a.type === NODE_TYPE)
+        .filter((a) => a.type === NODE_TYPE && a.usage)
         .map((a) => nodeIn(a.id, apps?.apps))
         .sort((a, b) => a.name.toLowerCase().localeCompare(b.name.toLowerCase())),
     [apps],
@@ -449,7 +456,7 @@ export function UsagePage() {
   // The range of what is shown: a range chosen shows only once its figures came, the page changing
   // all at once, the bars rising (the user, 2026-11-08: not half the old and half the new).
   const range = u ? (hourly(u.days[0] ?? "") ? 1 : u.days.length) : days;
-  const canChannels = !where.session;
+  const canChannels = !where.session && (!where.peer || scoped);
   const byChannel = canChannels && dim === "channels";
   const heat = view === "heat" && range > 1;
   const hq = useQuery({ ...heatQ(range, where, scope), enabled: heat, placeholderData: withinTarget(where, scope) });
@@ -468,7 +475,7 @@ export function UsagePage() {
       if (!scoped) return;
       const other = scope === "used" ? "agents" : "used";
       void qc.prefetchQuery(usageQ(days, where, other));
-      if (canUseHost(qc.getQueryData<Me>(["me"]))) {
+      if (!where.peer && canUseHost(qc.getQueryData<Me>(["me"]))) {
         void quotaAhead(qc, where, other);
         void qc.prefetchQuery(usageQ(1, where, other));
         void qc.prefetchQuery(usageQ(7, where, other));
@@ -494,7 +501,7 @@ export function UsagePage() {
   const weekU = useMemo(() => keyUsage(weekQ), [weekQ, keyUsage]);
   const monthU = useMemo(() => keyUsage(monthQ), [monthQ, keyUsage]);
   const s = useMemo(() => summarize(rows, day, m.value), [rows, day, m]);
-  const groups = useMemo(() => grouped(u, s.byLogin, scope), [u, s.byLogin, scope]);
+  const groups = useMemo(() => grouped(u, s.byLogin, scope, where.peer), [u, s.byLogin, scope, where.peer]);
   const cRows = useMemo(() => (cq.data?.rows ?? []).filter((r) => !hidden.has(r.agent)), [cq.data, hidden]);
   const cs = useMemo(() => summarizeChannels(cRows, m.value), [cRows, m]);
   const channelColors = useMemo(() => paint(cs.order.map((id) => id || "\u0001none")), [cs.order]);
@@ -551,6 +558,7 @@ export function UsagePage() {
   const colors = useHues(ids);
   const loginColor = (id: string) => colors.get(nodes ? loginOf(id) : id)!;
   const groupName = (id: string) => {
+    if (id === IRIDIUM && where.peer) return place;
     if (id === IRIDIUM) return (nodes && apps?.ownName) || "Iridium";
     return u?.terminals[id]?.name ?? (nodes ? nodeIn(id, apps?.apps).name : t("usage.removed"));
   };
@@ -564,9 +572,9 @@ export function UsagePage() {
   // Right click or hold: only this harness in; when it already is, all back.
   const onlyHarness = (a: Agent) => setHidden(harnesses.length === 1 && harnesses[0] === a ? new Set() : new Set(AGENTS.filter((o) => o !== a)));
   const on = useMemo(() => (id: string) => {
-    const included = !filter.only || matchesPick(id, filter.only, u, scope);
+    const included = !filter.only || matchesPick(id, filter.only, u, scope, where.peer);
     return filter.toggled.has(id) ? !included : included;
-  }, [filter, u, scope]);
+  }, [filter, u, scope, where.peer]);
   const shown = s.order.filter(on);
   const many = s.order.length > 1;
   const all = shown.length === s.order.length;
@@ -617,7 +625,7 @@ export function UsagePage() {
   };
   const everyone = () => setFilter(ALL_LOGINS);
   const only = (pick: PickLogin) => {
-    const match = (id: string) => matchesPick(id, pick, u, scope);
+    const match = (id: string) => matchesPick(id, pick, u, scope, where.peer);
     if (s.order.every((id) => on(id) === match(id))) return everyone();
     // Keep the node or its login selected across ranges and independent heat-map responses.
     // The sources view admits newly seen logins as before.
@@ -860,7 +868,7 @@ export function UsagePage() {
               return (
                 <div key={`g:${g.id}`} className="flex flex-col">
                   <GroupHead
-                    group={g} u={u} name={groupName(g.id)} metric={metric}
+                    group={g} u={u} home={where.peer ? nodeIn(where.peer, apps?.apps) : undefined} name={groupName(g.id)} metric={metric}
                     whole={whole} color={nodeColors.get(g.id)} on={g.xs.some((x) => on(x.id))} open={open}
                     onOpen={() => (nodes ? setOpened : setFolded)((prev) => flip(prev, g.id))}
                     onOnly={() => only({ group: g.id })}
@@ -899,7 +907,8 @@ export function UsagePage() {
       <header className="flex h-12 shrink-0 items-center gap-1 px-3 pr-12 pointer-coarse:h-13 pointer-coarse:pr-13">
           {/* No title at its top left (kumo, 2026-11-27): the window says what it is; with another
               Iridium linked or opened at one, the top-left switcher picks this node or a Link node,
-              while 本机使用 | 本机 Agent sits as Pills beside the chart switch on local views.
+              while 本机使用 | 本机 Agent sits as Pills beside the chart switch, there too
+              with all of its usage to read.
               When narrow without one, the ranges take the top-left lane opposite the × close key. */}
           {!wide && !switcher ? (
             <>
@@ -933,8 +942,9 @@ export function UsagePage() {
       )}
       <div data-pane="" className={cn("win-reach win-foot no-bar relative min-h-0 flex-1 overflow-y-auto pb-4", wide ? "pt-2" : "pt-3")}>
         <div className={cn("flex flex-col", wide ? "gap-5 px-5" : "gap-4 px-3")}>
-          {q.isError && <p className="m-0 text-sm text-ink-3">{errText(q.error)}</p>}
-          {wide ? (
+          {q.isError && <p className={cn("m-0 text-sm text-ink-3", !u && "py-6 text-center")}>{errText(q.error)}</p>}
+          {/* Refused with nothing read: the words alone, no blocks waiting for what will not come. */}
+          {q.isError && !u ? null : wide ? (
             <>
               {/* With the room (kumo, 2026-11-25): the figures in a column of their own, the chart
                   beside them as tall as they are; under both, who and their models side by side,
@@ -1670,10 +1680,10 @@ const flip = (set: ReadonlySet<string>, id: string) => {
 };
 
 /** A group of sources' head (usagevia.ts): Iridium's face, or the app's (a computer's, another
- *  Iridium's linked: PeerFace),
+ *  Iridium's linked: PeerFace; home, the linked one looked at, in Iridium's place),
  *  its name, how many under it, their sum; pressed, they fold or open under it; right-clicked or
  *  held, they alone are in the chart. */
-function GroupHead({ group: { id, xs }, u, name, metric, whole, color, on, open, onOpen, onOnly }: { group: { id: string; xs: LoginSum[] }; u: Usage | undefined; name: string; metric: Metric; whole: number; color?: string; on: boolean; open: boolean; onOpen: () => void; onOnly: () => void }) {
+function GroupHead({ group: { id, xs }, u, home, name, metric, whole, color, on, open, onOpen, onOnly }: { group: { id: string; xs: LoginSum[] }; u: Usage | undefined; home?: NodeInfo; name: string; metric: Metric; whole: number; color?: string; on: boolean; open: boolean; onOpen: () => void; onOnly: () => void }) {
   const sum = zero();
   for (const x of xs) add(sum, x.sum);
   const w = id === IRIDIUM ? null : u?.terminals[id];
@@ -1682,7 +1692,7 @@ function GroupHead({ group: { id, xs }, u, name, metric, whole, color, on, open,
   return (
     <div data-row={`g:${id}`} className="g-fade -mx-1.5 flex min-w-0 items-center">
       <button type="button" aria-expanded={open} {...hold} className={cn("g-press flex min-w-0 flex-1 items-center gap-2.5 rounded-md px-1.5 py-1.5 text-left outline-offset-1 hover:g-picked", PRESS)}>
-        <span className={cn("grid transition-[opacity,filter] duration-(--dur-2)", !on && OUT)}>{id === IRIDIUM ? <ServerFace size={26} /> : w?.type === "iridium" ? <PeerFace src={w.avatar} size={26} id={id} name={name} /> : <Avatar src={w?.avatar} name={name} size={26} pattern={usagePattern(id, w ?? undefined)} />}</span>
+        <span className={cn("grid transition-[opacity,filter] duration-(--dur-2)", !on && OUT)}>{id === IRIDIUM ? home ? <PeerFace src={home.face} size={26} id={home.id} name={name} /> : <ServerFace size={26} /> : w?.type === "iridium" ? <PeerFace src={w.avatar} size={26} id={id} name={name} /> : <Avatar src={w?.avatar} name={name} size={26} pattern={usagePattern(id, w ?? undefined)} />}</span>
         <span className={cn("flex min-w-0 flex-1 flex-col transition-[opacity,filter] duration-(--dur-2)", !on && OUT)}>
           <span className="flex w-full items-baseline gap-2">
             <span className="flex min-w-0 flex-1 items-center gap-1">

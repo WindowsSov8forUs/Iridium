@@ -1059,6 +1059,14 @@ export const HostID = "local";
  * channel, its words to an agent (relays, reminders, a turn resumed); shown as Iridium.
  */
 export const SystemID = "system";
+export const PeerUsageAll = "all";
+export const PeerUsageOwn = "own";
+/**
+ * A linked Iridium's usage as a login here reads it (App.Usage): PeerUsageAll, its own usage page, as
+ * a Member there (GET internal/nodes/{node}/settings/usage); PeerUsageOwn, this node's there alone
+ * (GET internal/usage?peer=).
+ */
+export type PeerUsage = typeof PeerUsageAll | typeof PeerUsageOwn;
 /**
  * App is an app as listed, or the host (Host) or this node's app (Web) beside them. No secrets.
  */
@@ -1105,6 +1113,10 @@ export interface App {
    */
   why?: string;
   shares?: string[];
+  /**
+   * Usage: a linked Iridium's as this login reads it: PeerUsageAll, PeerUsageOwn, or "" nothing.
+   */
+  usage?: string;
   /**
    * Version: another Iridium's (a Link's app), its release as it last said (sessions.Hello);
    * Old: its connection refused as of another version, "peer" (it is older) or "here" (this one
