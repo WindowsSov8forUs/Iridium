@@ -167,7 +167,6 @@ func (s *Service) peerSyncLock(peer string) *sync.Mutex {
 	return l
 }
 
-// Inspect returns the unredacted ownership view for session, if known.
 func viewFromRecord(node string, rec Record, local []Seat, archived bool) View {
 	return View{
 		Session:       rec.Session,
@@ -271,6 +270,7 @@ func (snap *Snapshot) LocalSeats(sid string) []Seat {
 	return snap.local[sid]
 }
 
+// Inspect returns the unredacted ownership view for session, if known.
 func (s *Service) Inspect(sid string) (View, bool) {
 	rec, ok, err := s.st.Get(sid)
 	if err != nil || !ok {
