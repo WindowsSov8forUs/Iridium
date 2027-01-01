@@ -22,6 +22,8 @@ export type ChannelFaceProps = {
   groupOf?: (s: Session) => WsNode | undefined;
   status: Status;
   statusLabel: string;
+  asked: boolean;
+  kidsAt: boolean;
   away: boolean;
   whenAt: number;
   selected: boolean;
@@ -91,6 +93,8 @@ export function ChannelFaceKey(p: ChannelFaceProps) {
               agent={p.one?.agent ?? p.s.agent}
               session={p.s}
               groupOf={p.groupOf}
+              asked={p.asked}
+              kidsAt={p.kidsAt}
               selected={p.selected}
               onOpen={p.onOpen}
               done={() => setOpen(false)}

@@ -9,7 +9,7 @@ import { favoriteAt, keepFavoriteRows, put, useFavorites } from "../src/favorite
 import { t } from "../src/i18n";
 import { Sidebar } from "../src/sidebar";
 import { setCarried } from "../src/store";
-import { buildTree } from "../src/tree";
+import { buildTree, FOLD_STEP, foldMore } from "../src/tree";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -250,5 +250,117 @@ describe("favorites", () => {
       await act(async () => root.unmount());
       host.remove();
     }
+  });
+
+  test("7 expanded favorites keep 收起 across all items and clicking 收起 folds the unselected tail, matching foldMore", async () => {
+    const makeFavs = (count: number) =>
+      Array.from({ length: count }, (_, i) => ({
+        id: `f${i}`,
+        title: `Fav ${i}`,
+        cwd: "/w",
+        updatedAt: 100 - i,
+        agent: "claude",
+        status: "idle",
+        hosted: false,
+        live: false,
+        workspace: 1,
+        channel: true,
+      }) as Session);
+
+    const seven = makeFavs(7);
+    setCarried("list", seven);
+    queryClient.setQueryData(["me"], LOCAL_ME);
+    queryClient.setQueryData(["favorites"], { channels: seven.map((s) => s.id) });
+    vi.spyOn(api, "favorites").mockResolvedValue({ channels: seven.map((s) => s.id) });
+    vi.spyOn(api, "apps").mockResolvedValue({ apps: [], logins: [], invites: [] });
+    vi.spyOn(api, "workspaces").mockResolvedValue([]);
+    vi.spyOn(api, "settings").mockResolvedValue({} as never);
+    const tree = buildTree(seven, [{ id: 1, name: "proj", path: "/w" }], "未归类", 0);
+
+    const host = document.createElement("div");
+    document.body.append(host);
+    const root = createRoot(host);
+    let setSel!: (id: string) => void;
+    function Harness() {
+      const [selected, setSelected] = useState("f0");
+      const [moreMap, setMoreMap] = useState<Record<string, number>>({ fav: FOLD_STEP });
+      setSel = setSelected;
+      return (
+        <QueryClientProvider client={queryClient}>
+          <Tooltip.Provider>
+            <Sidebar
+              tree={tree}
+              expanded={(k) => k === "fav"}
+              toggle={() => {}}
+              more={(k) => moreMap[k] ?? 0}
+              showMore={(k, by = FOLD_STEP) => setMoreMap((o) => ({ ...o, [k]: (o[k] ?? 0) + by }))}
+              foldBack={(ks) =>
+                setMoreMap((o) => {
+                  const next = { ...o };
+                  for (const k of ks) delete next[k];
+                  return next;
+                })
+              }
+              selected={selected}
+              onSelect={setSelected}
+              phone={false}
+              searching={false}
+              search={null}
+              onSearch={() => {}}
+              confirms={[]}
+              onConfirm={() => {}}
+              wsPlus={(_w, el) => el}
+              me={null}
+              chatCode={() => {}}
+              panelsCode={() => {}}
+            />
+          </Tooltip.Provider>
+        </QueryClientProvider>
+      );
+    }
+
+    const favCount = () => host.querySelectorAll('[data-flip^="fav:"]').length;
+    const moreBtn = () => host.querySelector<HTMLButtonElement>('[data-flip="more:fav"]');
+    try {
+      await act(async () => root.render(<Harness />));
+      // Expanded with 7 favorites: selecting items 1, 6, or 7 keeps all 7 rows and the 收起 control visible.
+      for (const id of ["f0", "f5", "f6"]) {
+        await act(async () => setSel(id));
+        expect(favCount()).toBe(7);
+        expect(moreBtn()?.getAttribute("aria-expanded")).toBe("true");
+      }
+
+      // Clicking 收起 while the 6th favorite (f5) is selected folds f6 while keeping f0..f4 + f5.
+      await act(async () => setSel("f5"));
+      await act(async () => moreBtn()!.click());
+      expect(favCount()).toBe(6);
+      expect(host.querySelector('[data-flip="fav:f5"]')).not.toBeNull();
+      expect(host.querySelector('[data-flip="fav:f6"]')).toBeNull();
+      expect(moreBtn()?.getAttribute("aria-expanded")).toBe("false");
+
+      // Clicking 还有 1 个 expands f6 back and restores 收起.
+      await act(async () => moreBtn()!.click());
+      expect(favCount()).toBe(7);
+      expect(host.querySelector('[data-flip="fav:f6"]')).not.toBeNull();
+      expect(moreBtn()?.getAttribute("aria-expanded")).toBe("true");
+
+      // Folding on f5 then moving selection to f0 folds f5 too.
+      await act(async () => moreBtn()!.click());
+      await act(async () => setSel("f0"));
+      expect(favCount()).toBe(5);
+      expect(host.querySelector('[data-flip="fav:f5"]')).toBeNull();
+      expect(host.querySelector('[data-flip="fav:f6"]')).toBeNull();
+    } finally {
+      await act(async () => root.unmount());
+      host.remove();
+    }
+
+    // Same foldMore rule applies to groups/folders: 6 items never fold, 7 items fold consistently, all-kept never shows a dead 收起.
+    const six = makeFavs(6);
+    expect(foldMore(six, (s) => s.id === "f5", 0)).toEqual({ shown: six, rest: 0, less: false });
+    expect(foldMore(six, (s) => s.id === "f5", FOLD_STEP)).toEqual({ shown: six, rest: 0, less: false });
+    expect(foldMore(seven, (s) => s.id === "f5", FOLD_STEP)).toEqual({ shown: seven, rest: 0, less: true });
+    expect(foldMore(seven, (s) => s.id === "f5", 0)).toEqual({ shown: seven.slice(0, 6), rest: 1, less: false });
+    expect(foldMore(seven, () => true, FOLD_STEP)).toEqual({ shown: seven, rest: 0, less: false });
   });
 });

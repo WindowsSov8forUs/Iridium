@@ -7,9 +7,10 @@ import { act } from "react";
 import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { queryClient } from "../src/api/client";
+import { knowMe, queryClient } from "../src/api/client";
 import type { Session, SessionState } from "../src/api/types.gen";
 import { ChatPage } from "../src/chat/chat";
+import { ChannelCard } from "../src/chat/channel/channelcard";
 import { channelLog } from "../src/chat/channel/log";
 import { unlendWork } from "../src/chat/channel/workkey";
 import { isWhole } from "../src/chats";
@@ -86,6 +87,7 @@ afterEach(() => {
   setCarried("session:ag-b", null);
   setCarried("reads:sw-a", null);
   setCarried("reads:sw-b", null);
+  knowMe({ id: "", app: "", login: "" });
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
@@ -122,7 +124,7 @@ test("a chat gone to has its name and its agents at work in the first draw", () 
       root.render(
         <QueryClientProvider client={queryClient}>
           <Tooltip.Provider>
-            <ChatPage id={id} />
+            <ChatPage id={id} asked={false} kidsAt={false} />
           </Tooltip.Provider>
         </QueryClientProvider>,
       );
@@ -136,6 +138,75 @@ test("a chat gone to has its name and its agents at work in the first draw", () 
   renderChat("sw-b");
   expect(host.querySelector("header h1")?.textContent).toBe("Beta");
   expect(host.querySelector(workSelector)).toBeTruthy();
+});
+
+test("channel top-bar lamp and ChannelCard use live list status over stale session snapshot", () => {
+  knowMe({ id: "local/u1", app: "", login: "u1" });
+  const needsRow = {
+    ...rowOf("sw-a", "Alpha", "ag-a"),
+    status: "idle",
+    needs: "confirm plan",
+    needsFor: ["local/u1"],
+    agents: [{ session: "ag-a", agent: "claude", nick: "Alpha-bot", status: "idle" }],
+  } as unknown as Session;
+  // Stale cached session:<id> snapshot without needs must not mask the live list row's amber lamp.
+  const staleSession = { ...stateOf("sw-a", "Alpha", true), status: "idle" } as unknown as SessionState;
+  setCarried("list", [needsRow]);
+  setCarried("session:sw-a", staleSession);
+  setCarried("reads:sw-a", { readers: [] });
+  queryClient.setQueryData(["members", "sw-a"], {
+    channel: "sw-a",
+    joined: true,
+    me: "u1",
+    members: [{ member: "agent:ag-a", session: "ag-a", agent: "claude", nick: "Alpha-bot" }],
+  });
+  channelLog("sw-a").log.take({ data: [], start: 0, end: 0, more: false });
+
+  act(() => {
+    root.render(
+      <QueryClientProvider client={queryClient}>
+        <Tooltip.Provider>
+          <ChatPage id="sw-a" asked={false} kidsAt={false} />
+        </Tooltip.Provider>
+      </QueryClientProvider>,
+    );
+  });
+  expect(host.querySelector("header .lamp")?.getAttribute("data-s")).toBe("needs");
+
+  // Clearing needs on the live list row clears the top-bar lamp; running member lights it green.
+  const idleRow = { ...needsRow, needs: undefined, needsFor: undefined } as Session;
+  act(() => setCarried("list", [idleRow]));
+  expect(host.querySelector("header .lamp")).toBeNull();
+  act(() => {
+    setCarried("list", [{ ...idleRow, agents: [{ session: "ag-a", agent: "claude", nick: "Alpha-bot", status: "running" }] }]);
+  });
+  expect(host.querySelector("header .lamp")?.getAttribute("data-s")).toBe("running");
+
+  // ChannelCard shares the same lamp/status path for targeted needs and pending confirmations.
+  act(() => setCarried("list", [needsRow]));
+  act(() => {
+    root.render(
+      <QueryClientProvider client={queryClient}>
+        <Tooltip.Provider>
+          <ChannelCard id="sw-a" agent="claude" asked={false} kidsAt={false} />
+        </Tooltip.Provider>
+      </QueryClientProvider>,
+    );
+  });
+  expect(host.querySelector(".row-lamp")?.getAttribute("data-s")).toBe("needs");
+  expect(host.textContent).not.toContain(t("status.idle"));
+
+  act(() => setCarried("list", [idleRow]));
+  act(() => {
+    root.render(
+      <QueryClientProvider client={queryClient}>
+        <Tooltip.Provider>
+          <ChannelCard id="sw-a" agent="claude" asked={true} kidsAt={false} />
+        </Tooltip.Provider>
+      </QueryClientProvider>,
+    );
+  });
+  expect(host.querySelector(".row-lamp")?.getAttribute("data-s")).toBe("needs");
 });
 
 test("chats this page has, gone to and fro quickly: each drawn as it is pressed", () => {

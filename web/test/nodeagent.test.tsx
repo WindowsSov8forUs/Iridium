@@ -543,7 +543,7 @@ describe("a node's channel", () => {
     await until(() => kinds.value()?.length && roles.value().length);
     expect(kinds.value()?.map((k) => k.agent)).toEqual(["claude"]);
     expect(roles.value().map((r) => r.name)).toEqual(["Sora"]);
-    const card = await draw(<ChannelCard id="otae/c1" agent={"" as never} />);
+    const card = await draw(<ChannelCard id="otae/c1" agent={"" as never} asked={false} kidsAt={false} />);
     await until(() => card.querySelector(`button[aria-label="${t("menu.rename")}"]`));
     expect(card.textContent).not.toContain(t("profile.edit"));
     expect(card.querySelector(`button[aria-label="${t("profile.avatarChange")}"]`)).toBeTruthy();
