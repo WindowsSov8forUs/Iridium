@@ -11,6 +11,7 @@ import type {
   PhoneInput,
   ClearAgentsReply,
   ClearAgentsRequest,
+  ClearServicesReply,
   ManagedProc,
   Pending,
   ProcDetectReply,
@@ -1081,6 +1082,7 @@ function makeApi(node: string) {
   },
   deleteProc: (id: string) => write<{ ok: boolean }>("DELETE", `/v1/internal/procs/${enc(id)}`),
   stopIdleAgents: () => write<ClearAgentsReply>("POST", "/v1/internal/procs/clear-agents", {} satisfies ClearAgentsRequest),
+  clearTempServices: () => write<ClearServicesReply>("POST", "/v1/internal/procs/clear-services"),
 
   // --- Interactive web pages (static file/dir & proxied local service) ---
   webpages: (opts?: { channel?: string; guild?: string }, init?: RequestInit) => {

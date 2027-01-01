@@ -362,6 +362,7 @@ var accessTable = map[string]accessRow{
 	"GET internal/procs":                  {who: "HMSLV"},
 	"POST internal/procs":                 {who: "HMSLV"},
 	"POST internal/procs/clear-agents":    {who: "HMSLV"},
+	"POST internal/procs/clear-services":  {who: "HMSLV"},
 	"POST internal/procs/detect":          {who: "HMSLV"},
 	"PATCH internal/procs/{id}":           {who: "HMSLV", nf: true},
 	"POST internal/procs/{id}/start":      {who: "HMSLV", nf: true},

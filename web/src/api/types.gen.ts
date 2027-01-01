@@ -4459,6 +4459,7 @@ export interface ManagedProc {
   healthState?: string; // "" | "healthy" | "unhealthy"
   stopCmd?: string;
   restart?: string; // "no" | "on-failure" | "always"
+  persistent?: boolean; // true: kept across one-click cleanup
   port?: number /* int */;
   web?: boolean; // the port answers / with a page
   restartRequired?: boolean;
@@ -4511,6 +4512,7 @@ export interface ProcSpec {
   health?: string; // "" | "port" | "http:/path"
   stop_cmd?: string;
   restart?: string; // "no" | "on-failure" | "always"
+  persistent?: boolean; // false (default): temporary; true: persistent
   port?: number /* int */;
   start?: boolean;
   /**
@@ -4534,6 +4536,7 @@ export interface ProcPatch {
   health?: string;
   stop_cmd?: string;
   restart?: string;
+  persistent?: boolean;
   port?: number /* int */;
   start_timeout?: number /* int */;
   confirm?: string;
@@ -4589,6 +4592,13 @@ export interface ClearAgentsRequest {
 export interface ClearAgentsReply {
   ok: boolean;
   stopped: number /* int */;
+}
+/**
+ * ClearServicesReply is the reply of POST /v1/internal/procs/clear-services.
+ */
+export interface ClearServicesReply {
+  ok: boolean;
+  removed: number /* int */;
 }
 
 //////////

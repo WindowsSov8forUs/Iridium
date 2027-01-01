@@ -421,9 +421,9 @@ DELETE internal/utils/names {names} -> NamePoolRemoveResult  remove added names;
 
 # procs
 GET internal/procs?history&node - -> ProcsSnapshot  list Iridium self, managed services, running agents, and tunnel with live CPU/mem/IO telemetry (a systemd unit by its cgroup, else its process tree), and host: the whole machine's CPU and memory (one saturated CPU is 100%) (history=1 adds 60-point history; node=<name|id> queries a linked node); Host Bash  view=id,name,kind,state,pid,port,latest.cpuPercent,latest.memBytes
-POST internal/procs?node {id?, name, argv, cwd?, env?, secrets?, mode?, health?, stop_cmd?, restart?, port?, start?, start_timeout?, wait_ready?, mount?, confirm?} -> ManagedProc  register or update a managed container (a change that does not start is taken back: it runs as before, lastError says why; start_timeout: seconds a start may take, 120; mode: service | console; health: port | http:/path; stop_cmd: graceful stdin stop command; secrets: secret names subject to credential scope/approval policy; wait_ready: wait for readiness or return failure logs; mount: auto-mount port as channel/guild webpage); Host Bash
+POST internal/procs?node {id?, name, argv, cwd?, env?, secrets?, mode?, health?, stop_cmd?, restart?, persistent?, port?, start?, start_timeout?, wait_ready?, mount?, confirm?} -> ManagedProc  register or update a managed container (default temporary: persistent=false, removable by clear-services when stopped; set persistent=true to keep long-term; a change that does not start is taken back: it runs as before, lastError says why; start_timeout: seconds a start may take, 120; mode: service | console; health: port | http:/path; stop_cmd: graceful stdin stop command; secrets: secret names subject to credential scope/approval policy; wait_ready: wait for readiness or return failure logs; mount: auto-mount port as channel/guild webpage); Host Bash
 POST internal/procs/detect?node {cwd} -> ProcDetectReply  inspect a project directory (package.json, go.mod, pyproject.toml, jar, Makefile) and suggest startup commands & ports; Host Bash
-PATCH internal/procs/{id}?node {name?, argv?, cwd?, env?, secrets?, mode?, health?, stop_cmd?, restart?, port?, start_timeout?, confirm?} -> ManagedProc  update a managed service's config; Host Bash
+PATCH internal/procs/{id}?node {name?, argv?, cwd?, env?, secrets?, mode?, health?, stop_cmd?, restart?, persistent?, port?, start_timeout?, confirm?} -> ManagedProc  update a managed service's config (persistent: true keeps it across clear-services); Host Bash
 POST internal/procs/{id}/start?node - -> ManagedProc  start a stopped or failed managed service; Host Bash
 POST internal/procs/{id}/stop?node - -> ManagedProc  stop a managed service or a running agent process (agent:<session>, without archiving); Host Bash
 POST internal/procs/{id}/restart?node - -> ManagedProc  restart a managed service; Host Bash
@@ -432,6 +432,7 @@ GET internal/procs/{id}/logs?tail&stream&node - -> ProcLogs  read tail of stdout
 GET internal/procs/{id}/logs/stream?tail&node - -> SSE  live stdout/stderr log stream; Host Bash
 DELETE internal/procs/{id}?node - -> {ok}  stop and remove a managed service (and unmount any service webpages); Host Bash
 POST internal/procs/clear-agents?node {all?} -> ClearAgentsReply  stop running hosted agent processes without archiving channels (all=false stops idle only); Host Bash
+POST internal/procs/clear-services?node - -> ClearServicesReply  remove stopped or failed temporary services the caller can manage (keeps running and persistent services, unmounts their webpages); Host Bash
 
 # webpages
 GET internal/webpages?channel&guild - -> WebPageList  list interactive web pages mounted to a channel (includes its guild's pages) or a guild; returns per-caller isolated serve_url

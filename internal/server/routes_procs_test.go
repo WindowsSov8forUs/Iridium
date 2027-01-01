@@ -540,3 +540,89 @@ func TestProcsOwnershipProtection(t *testing.T) {
 		t.Fatalf("master delete memberB proc = %d, want 200", code)
 	}
 }
+
+func TestProcsPersistentAndClearServices(t *testing.T) {
+	t.Parallel()
+	l := start(t)
+
+	l.want(200, "socket", "PUT", "/v1/internal/public", api.SetPublic{Origin: "https://ir.example.com"}, nil)
+	master := l.addGuest("clear-master")
+	member := l.addGuest("clear-member")
+	l.want(200, "socket", "PUT", "/v1/internal/machines/host/master", api.SetMaster{Who: l.s.personID(master)}, nil)
+	if err := l.s.setHostAccess(member, store.Access{Admin: true, Bash: true, All: true, Harness: []string{api.AllHarness}}); err != nil {
+		t.Fatal(err)
+	}
+
+	falseVal, trueVal := false, true
+	mk := func(who, id string, startNow, persistent bool) api.ManagedProc {
+		var out api.ManagedProc
+		spec := api.ProcSpec{
+			ID:      id,
+			Name:    id,
+			Argv:    []string{"/bin/sh", "-c", "sleep 30"},
+			Cwd:     t.TempDir(),
+			Restart: "no",
+			Start:   &startNow,
+		}
+		if persistent {
+			spec.Persistent = &trueVal
+		}
+		if code := l.asLogin(l.s.webToken, who, "POST", "/v1/internal/procs", spec, &out); code != 200 {
+			t.Fatalf("create %s = %d", id, code)
+		}
+		t.Cleanup(func() {
+			l.do("socket", "DELETE", "/v1/internal/procs/"+id, nil, nil)
+		})
+		return out
+	}
+
+	// Default service is temporary (persistent=false).
+	mTempStopped := mk(master, "m-temp-stopped", false, false)
+	if mTempStopped.Persistent || mTempStopped.State != "stopped" {
+		t.Fatalf("unexpected m-temp-stopped: %+v", mTempStopped)
+	}
+	mTempRunning := mk(master, "m-temp-running", true, false)
+	if mTempRunning.Persistent || mTempRunning.State != "running" {
+		t.Fatalf("unexpected m-temp-running: %+v", mTempRunning)
+	}
+	mKeepStopped := mk(master, "m-keep-stopped", false, true)
+	if !mKeepStopped.Persistent || mKeepStopped.State != "stopped" {
+		t.Fatalf("unexpected m-keep-stopped: %+v", mKeepStopped)
+	}
+	memTempStopped := mk(member, "mem-temp-stopped", false, false)
+	if memTempStopped.Owner != member || memTempStopped.Persistent {
+		t.Fatalf("unexpected mem-temp-stopped: %+v", memTempStopped)
+	}
+
+	// Toggle persistent via PATCH and verify persistence.
+	var patched api.ManagedProc
+	if code := l.asLogin(l.s.webToken, master, "PATCH", "/v1/internal/procs/m-keep-stopped", api.ProcPatch{Persistent: &falseVal}, &patched); code != 200 || patched.Persistent {
+		t.Fatalf("patch persistent=false failed: code=%d proc=%+v", code, patched)
+	}
+	if code := l.asLogin(l.s.webToken, master, "PATCH", "/v1/internal/procs/m-keep-stopped", api.ProcPatch{Persistent: &trueVal}, &patched); code != 200 || !patched.Persistent {
+		t.Fatalf("patch persistent=true failed: code=%d proc=%+v", code, patched)
+	}
+
+	// Member clearing services only removes member's own stopped temporary service, never master's.
+	var cleared api.ClearServicesReply
+	if code := l.asLogin(l.s.webToken, member, "POST", "/v1/internal/procs/clear-services", nil, &cleared); code != 200 {
+		t.Fatalf("member clear-services = %d", code)
+	}
+	if !cleared.OK || cleared.Removed != 1 {
+		t.Fatalf("member clear-services = %+v, want removed=1", cleared)
+	}
+	l.want(404, "socket", "GET", "/v1/internal/procs/mem-temp-stopped/logs", nil, nil)
+	l.want(200, "socket", "GET", "/v1/internal/procs/m-temp-stopped/logs", nil, nil)
+
+	// Master clearing services removes master's stopped temporary service, keeps running temporary and stopped persistent.
+	cleared = api.ClearServicesReply{}
+	if code := l.asLogin(l.s.webToken, master, "POST", "/v1/internal/procs/clear-services", nil, &cleared); code != 200 {
+		t.Fatalf("master clear-services = %d", code)
+	}
+	if !cleared.OK || cleared.Removed != 1 {
+		t.Fatalf("master clear-services = %+v, want removed=1", cleared)
+	}
+	l.want(404, "socket", "GET", "/v1/internal/procs/m-temp-stopped/logs", nil, nil)
+	l.want(200, "socket", "GET", "/v1/internal/procs/m-temp-running/logs", nil, nil)
+	l.want(200, "socket", "GET", "/v1/internal/procs/m-keep-stopped/logs", nil, nil)
+}

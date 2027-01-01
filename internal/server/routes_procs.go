@@ -135,6 +135,7 @@ func (s *Server) procRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /v1/internal/procs", s.procsNodeAccess(s.procsList))
 	mux.HandleFunc("POST /v1/internal/procs", s.procsNodeAccess(s.procsCreate))
 	mux.HandleFunc("POST /v1/internal/procs/clear-agents", s.procsNodeAccess(s.procsClearAgents))
+	mux.HandleFunc("POST /v1/internal/procs/clear-services", s.procsNodeAccess(s.procsClearServices))
 	mux.HandleFunc("POST /v1/internal/procs/detect", s.procsNodeAccess(s.procsDetect))
 	mux.HandleFunc("PATCH /v1/internal/procs/{id}", s.procsNodeAccess(s.procsPatch))
 	mux.HandleFunc("POST /v1/internal/procs/{id}/start", s.procsNodeAccess(s.procsStart))
@@ -330,6 +331,7 @@ func (s *Server) toManagedProc(c caller, e prochost.Entry) api.ManagedProc {
 		Health:          e.Health,
 		HealthState:     e.HealthState,
 		Restart:         string(e.Restart),
+		Persistent:      e.Persistent,
 		Port:            e.Port,
 		Web:             e.Web,
 		RestartRequired: e.RestartRequired,
@@ -480,8 +482,9 @@ func (s *Server) procsCreate(w http.ResponseWriter, r *http.Request) {
 		Mode:    req.Mode,
 		Health:  req.Health,
 		StopCmd: req.StopCmd,
-		Restart: prochost.RestartPolicy(req.Restart),
-		Port:    req.Port,
+		Restart:    prochost.RestartPolicy(req.Restart),
+		Persistent: req.Persistent,
+		Port:       req.Port,
 		Start:   req.Start,
 
 		StartTimeout: req.StartTimeout,
@@ -608,8 +611,9 @@ func (s *Server) procsPatch(w http.ResponseWriter, r *http.Request) {
 		Mode:    req.Mode,
 		Health:  req.Health,
 		StopCmd: req.StopCmd,
-		Restart: rp,
-		Port:    req.Port,
+		Restart:    rp,
+		Persistent: req.Persistent,
+		Port:       req.Port,
 
 		StartTimeout: req.StartTimeout,
 	})
@@ -919,4 +923,19 @@ func (s *Server) procsClearAgents(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	reply(w, http.StatusOK, api.ClearAgentsReply{OK: true, Stopped: stopped})
+}
+
+func (s *Server) procsClearServices(w http.ResponseWriter, r *http.Request) {
+	ph := s.requireProcs(w)
+	if ph == nil {
+		return
+	}
+	c := callerOf(r)
+	removed := ph.ClearStoppedTemporary(r.Context(), func(e prochost.Entry) bool {
+		return s.canManageProc(c, e)
+	})
+	for _, id := range removed {
+		s.unmountProcWebPages(id)
+	}
+	reply(w, http.StatusOK, api.ClearServicesReply{OK: true, Removed: len(removed)})
 }
