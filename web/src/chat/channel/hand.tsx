@@ -143,33 +143,50 @@ export function wheelArc(cx: number, vx: number, radius: number, maxDeg = 12) {
  *  (right), using the pre-redesign wheelArc curvature centered at area / 2.
  *  Picked cards hug the left side of the divider by divGap and candidate cards hug the right
  *  side by divGap so both sides read as one continuous unbroken fan. */
-export function stageOf(leftCount: number, rightCount: number, area: number, cw: number, small = false, splitW?: number, extraRightPad = 0) {
+export function stageOf(leftCount: number, rightCount: number, area: number, cw: number, small = false, splitW?: number) {
   const narrow = area < 520 || small;
   const leftPad = narrow ? 10 : 20;
   const rightPad = narrow ? 10 : 20;
-  const divGap = narrow ? 10 : 12;
+  const divGap = narrow ? 12 : 16;
   const pitch = Math.round(cw * (narrow ? 0.9 : 0.92));
-  const minLeftW = area > 0 ? Math.min(Math.floor(area * 0.44), Math.max(cw + divGap + leftPad, narrow ? 132 : 188)) : 0;
-  const maxLeftW = Math.max(minLeftW, Math.floor(area * 0.58));
-  const defaultLeftW = leftCount > 0 ? Math.min(maxLeftW, Math.max(minLeftW, (leftCount - 1) * pitch + cw + leftPad + divGap)) : 0;
+
+  const leftSpan = leftCount > 0 ? (leftCount - 1) * pitch + cw : 0;
+  const rightSpan = rightCount > 0 ? (rightCount - 1) * pitch + cw : 0;
+
+  const minLeftW = area > 0 ? Math.min(Math.floor(area * 0.44), Math.max(cw + divGap + leftPad, narrow ? 132 : 196)) : 0;
+  const minRightW = area > 0 ? Math.min(Math.floor(area * 0.48), cw + divGap + rightPad) : 0;
+  const maxLeftW = Math.max(minLeftW, Math.min(Math.floor(area * 0.56), Math.max(minLeftW, area - minRightW)));
+
+  // Balanced default split: center the combined fan when both sides fit; otherwise give picked
+  // cards their natural unclipped width up to maxLeftW so desktop picks never clip at the divider.
+  let defaultLeftW = 0;
+  if (leftCount > 0) {
+    const naturalLeft = leftSpan + divGap;
+    const naturalRight = divGap + rightSpan;
+    const totalFan = naturalLeft + naturalRight;
+    if (totalFan + leftPad + rightPad <= area) {
+      const fanLeft = Math.round((area - totalFan) / 2);
+      defaultLeftW = Math.max(minLeftW, Math.min(maxLeftW, fanLeft + naturalLeft));
+    } else {
+      defaultLeftW = Math.min(maxLeftW, Math.max(minLeftW, leftPad + naturalLeft));
+    }
+  }
   const leftW = leftCount > 0 ? Math.max(minLeftW, Math.min(maxLeftW, Math.round(splitW ?? defaultLeftW))) : 0;
   const rightW = Math.max(0, area - leftW);
 
-  const leftSpan = leftCount > 0 ? (leftCount - 1) * pitch + cw : 0;
   // Right-align picked cards inside the left pane so the newest picked card hugs the divider cleanly.
   const leftStart = leftCount > 0 ? Math.max(leftPad, leftW - divGap - leftSpan) : leftPad;
   const leftOverflow = leftW > 0 && leftCount > 0 && leftSpan + leftPad + divGap > leftW;
   const leftTrack = Math.max(leftW, leftSpan + leftPad + divGap);
 
-  const rightSpan = rightCount > 0 ? (rightCount - 1) * pitch + cw : 0;
   const rightBaseX =
     leftCount > 0
       ? divGap
       : rightSpan + 2 * rightPad > area
         ? rightPad
         : Math.round((area - rightSpan) / 2);
-  const rightOverflow = rightW > 0 && rightCount > 0 && rightBaseX + rightSpan + rightPad + extraRightPad > rightW;
-  const rightTrack = Math.max(rightW, rightBaseX + rightSpan + rightPad + extraRightPad);
+  const rightOverflow = rightW > 0 && rightCount > 0 && rightBaseX + rightSpan + rightPad > rightW;
+  const rightTrack = Math.max(rightW, rightBaseX + rightSpan + rightPad);
 
   // Exact same continuous arc geometry as fanOf/a5165963: one unbroken rainbow arc centered at area / 2.
   const radius = Math.max(narrow ? 1100 : 1800, narrow ? area * 2.8 : area * 2.4);
@@ -216,22 +233,29 @@ export function stageOf(leftCount: number, rightCount: number, area: number, cw:
   };
 }
 
-/** Direct horizontal scroll on vertical mouse wheel or horizontal trackpad swipe, without React state. */
+/** Convert pure vertical mouse-wheel scrolling into horizontal strip scrolling while leaving
+ *  native macOS/trackpad horizontal & diagonal two-finger swipes completely untouched so they
+ *  never oscillate between dx and dy. */
 function useHorizontalWheel(ref: RefObject<HTMLElement | null>, active = true, onMove?: () => void) {
   useEffect(() => {
     const el = ref.current;
     if (!el || !active) return;
+    let lastHorizAt = 0;
     const onWheel = (e: WheelEvent) => {
       if (e.ctrlKey) return;
-      const max = el.scrollWidth - el.clientWidth;
-      if (max <= 0) return;
       const scale = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? Math.max(el.clientWidth, 1) : 1;
       const dx = e.deltaX * scale;
       const dy = e.deltaY * scale;
-      const delta = Math.abs(dx) > 0 && Math.abs(dx) * 1.5 >= Math.abs(dy) ? dx : dy;
-      if (delta === 0) return;
+      // Trackpad horizontal/diagonal swipe: let native smooth horizontal scroll handle it directly.
+      if (dx !== 0) {
+        lastHorizAt = performance.now();
+        return;
+      }
+      if (dy === 0 || performance.now() - lastHorizAt < 300) return;
+      const max = el.scrollWidth - el.clientWidth;
+      if (max <= 0) return;
       e.preventDefault();
-      const next = Math.max(0, Math.min(max, el.scrollLeft + delta));
+      const next = Math.max(0, Math.min(max, el.scrollLeft + dy));
       if (next !== el.scrollLeft) {
         el.scrollLeft = next;
         onMove?.();
@@ -413,6 +437,7 @@ function Strength({ card, set, small, extra }: { card: Card; set: (level: string
 
 /** Subtle arc-aligned vertical divider separating picked cards (left) from the deck (right). */
 function StageDivider({
+  dividerRef,
   leftW,
   minLeftW,
   maxLeftW,
@@ -420,6 +445,7 @@ function StageDivider({
   onResize,
   onReset,
 }: {
+  dividerRef?: RefObject<HTMLDivElement | null>;
   leftW: number;
   minLeftW: number;
   maxLeftW: number;
@@ -434,6 +460,7 @@ function StageDivider({
   };
   return (
     <div
+      ref={dividerRef}
       role="separator"
       aria-orientation="vertical"
       aria-label={t("hand.resize")}
@@ -482,7 +509,7 @@ function StageDivider({
       }}
       className={cn(
         "group pointer-events-auto absolute top-3 bottom-5 z-30 w-5 cursor-col-resize touch-none outline-none pointer-coarse:w-7",
-        !dragging && "transition-[left,transform] duration-300 ease-(--ease-out)",
+        !dragging && "transition-[left,transform] duration-350 ease-(--ease-out)",
       )}
     >
       <span
@@ -517,16 +544,17 @@ type Drag = {
   target: number;
 };
 
-type DealAnim = {
-  newKey: string;
-  clickedKey: string;
-  clickedIdx: number;
-  anchorScreenX: number;
-  anchorY: number;
-  anchorRot: number;
-  desiredScroll: number;
-  anchored: boolean;
+type StageTransition = {
+  prevLeftW: number;
+  prevLeftPos: Map<string, { screenX: number; y: number; r: number }>;
   prevRightPos: Map<string, { screenX: number; y: number; r: number }>;
+  deal?: {
+    newKey: string;
+    fromKey: string;
+    fromX: number;
+    fromY: number;
+    fromR: number;
+  };
 };
 
 const tinyBase = "g-press grid shrink-0 place-items-center rounded-full pointer-coarse:size-6";
@@ -606,7 +634,7 @@ export function LeadCard({ channel, card }: { channel: string; card: Card }) {
   const appearance = findCard(useChannelAppearances(channel, true), card.body.appearance, card.body.appearanceNode);
   const avatar = appearance?.avatar || template?.avatar || card.avatar;
   return (
-    <div className="mx-3 mb-1 flex items-center gap-1.5 text-xs text-ink-3">
+    <div className="pointer-events-none absolute inset-x-3 bottom-full mb-1.5 flex items-center gap-1.5 text-xs text-ink-3">
       <span aria-hidden>→</span>
       {avatar ? <img alt="" src={avatar} className="size-4 rounded-face object-cover" /> : <Logo size={14} agent={card.agent} />}
       <Marked key={card.key} color={handColor(card)}>
@@ -706,15 +734,14 @@ function Table({ channel, bottom }: { channel: string; bottom: number }) {
 
   const stageCanvas = useRef<HTMLDivElement>(null);
   const arcBox = useRef<HTMLDivElement>(null);
+  const dividerRef = useRef<HTMLDivElement>(null);
   const leftPane = useRef<HTMLDivElement>(null);
   const rightPane = useRef<HTMLDivElement>(null);
   const drillRow = useRef<HTMLDivElement>(null);
   const leftSlots = useRef(new Map<string, HTMLDivElement>());
   const rightSlots = useRef(new Map<string, HTMLDivElement>());
-  const dealAnimRef = useRef<DealAnim | null>(null);
+  const stageTransRef = useRef<StageTransition | null>(null);
   const flyTimers = useRef<number[]>([]);
-  const wheelRafL = useRef(0);
-  const wheelRafR = useRef(0);
   const glideTimerL = useRef(0);
   const glideTimerR = useRef(0);
 
@@ -727,7 +754,6 @@ function Table({ channel, bottom }: { channel: string; bottom: number }) {
   const swiped = useRef(false);
   const [editing, edit] = useState("");
   const [splitW, setSplitW] = useState<number | undefined>(undefined);
-  const [extraRightPad, setExtraRightPad] = useState(0);
 
   // All available Harnesses across hosts (in canonical AGENTS order), for the far-left joint Harness filter.
   const allKinds = useMemo(() => {
@@ -776,8 +802,8 @@ function Table({ channel, bottom }: { channel: string; bottom: number }) {
 
   const hasCards = cards.length > 0;
   const stage = useMemo(
-    () => stageOf(cards.length, Math.max(1, rightKeys.length), area, width, small, splitW, extraRightPad),
-    [cards.length, rightKeys.length, area, width, small, splitW, extraRightPad],
+    () => stageOf(cards.length, Math.max(1, rightKeys.length), area, width, small, splitW),
+    [cards.length, rightKeys.length, area, width, small, splitW],
   );
 
   // Exact arc vertical room so neither top crown nor outer tilted corners ever clip.
@@ -789,8 +815,8 @@ function Table({ channel, bottom }: { channel: string; bottom: number }) {
   const taglineH = compact ? 0 : small ? 36 : 48;
   const totalH = taglineH + stripH + drillH;
 
-  // Desktop: slightly upper-center; phone: comfortable mid-low thumb zone; short/keyboard: clamps to 0 so <nav> is never clipped.
-  const freeH = Math.max(0, h - totalH);
+  // Reserve a constant 24px floor for the floating LeadCard so picking the 1st card shifts nothing vertically.
+  const freeH = Math.max(0, h - 24 - totalH);
   const stageTop = freeH <= 0
     ? 0
     : phone
@@ -818,13 +844,14 @@ function Table({ channel, bottom }: { channel: string; bottom: number }) {
   }, []);
 
   const syncLeftWheel = useCallback(
-    (animate = false) => {
+    (animate = false, trans?: StageTransition) => {
       const s = leftPane.current;
       if (!s || !hasCards) return;
       const sl = s.scrollLeft;
       const max = Math.max(0, s.scrollWidth - s.clientWidth);
-      if (animate) clearLeftGlide();
+      if (animate || trans) clearLeftGlide();
       let moved = false;
+      const flipItems: Array<{ el: HTMLDivElement; rest: string }> = [];
       for (let i = 0; i < cards.length; i++) {
         const c = cards[i]!;
         const slotEl = leftSlots.current.get(c.key);
@@ -836,11 +863,31 @@ function Table({ channel, bottom }: { channel: string; bottom: number }) {
         const y = p.y + (d?.mode === "remove" ? d.dy : 0);
         const r = d?.mode === "sort" ? wheelArc(x - sl + width / 2, stage.arcCenter, stage.radius, stage.maxDeg).r : p.r;
         const next = `translate3d(${x.toFixed(1)}px, ${y.toFixed(1)}px, 0) rotate(${r.toFixed(2)}deg)`;
+        if (trans && !d && !reduced() && c.key !== trans.deal?.newKey) {
+          const old = trans.prevLeftPos.get(c.key);
+          if (old) {
+            const startX = old.screenX + sl;
+            if (Math.abs(startX - x) > 0.5 || Math.abs(old.y - y) > 0.5 || Math.abs(old.r - r) > 0.15) {
+              slotEl.style.transition = "none";
+              slotEl.style.transform = `translate3d(${startX.toFixed(1)}px, ${old.y.toFixed(1)}px, 0) rotate(${old.r.toFixed(2)}deg)`;
+              flipItems.push({ el: slotEl, rest: next });
+              continue;
+            }
+          }
+        }
         if (animate && !d && slotEl.style.transform && slotEl.style.transform !== next && !reduced()) {
-          slotEl.style.transition = "transform 300ms cubic-bezier(0.22, 1, 0.36, 1)";
+          slotEl.style.transition = "transform 340ms cubic-bezier(0.22, 1, 0.36, 1)";
           moved = true;
         }
         slotEl.style.transform = next;
+      }
+      if (flipItems.length) {
+        void s.offsetWidth;
+        for (const item of flipItems) {
+          item.el.style.transition = "transform 360ms cubic-bezier(0.22, 1, 0.36, 1)";
+          item.el.style.transform = item.rest;
+        }
+        moved = true;
       }
       const fadeL = sl > 3;
       const fadeR = max - sl > 3;
@@ -850,18 +897,18 @@ function Table({ channel, bottom }: { channel: string; bottom: number }) {
           : "";
       s.style.maskImage = mask;
       s.style.webkitMaskImage = mask;
-      if (moved) glideTimerL.current = window.setTimeout(clearLeftGlide, 320);
+      if (moved) glideTimerL.current = window.setTimeout(clearLeftGlide, 380);
     },
     [cards, drag, hasCards, stage, width, clearLeftGlide],
   );
 
   const syncRightWheel = useCallback(
-    (animate = false, ignoreDrag = false, deal?: DealAnim) => {
+    (animate = false, ignoreDrag = false, trans?: StageTransition) => {
       const s = rightPane.current;
       if (!s) return;
       const sl = s.scrollLeft;
       const max = Math.max(0, s.scrollWidth - s.clientWidth);
-      if (animate || deal) clearRightGlide();
+      if (animate || trans) clearRightGlide();
       let moved = false;
       const flipItems: Array<{ el: HTMLDivElement; rest: string }> = [];
       for (let j = 0; j < rightKeys.length; j++) {
@@ -871,24 +918,12 @@ function Table({ channel, bottom }: { channel: string; bottom: number }) {
         const p = stage.rightSlot(j, sl);
         const dy = !ignoreDrag && drag?.mode === "place" && drag.key === k ? drag.dy : 0;
         const rest = `translate3d(${p.x.toFixed(1)}px, ${(p.y + dy).toFixed(1)}px, 0) rotate(${p.r.toFixed(2)}deg)`;
-        if (deal && !dy && !reduced()) {
-          if (deal.anchored && j === deal.clickedIdx) {
-            // Clicked card stays physically anchored at its exact pre-click screen position.
-            slotEl.style.transition = "none";
-            slotEl.style.transform = rest;
-            continue;
-          }
-          if (deal.anchored && j > deal.clickedIdx) {
-            // Cards right of the anchored clicked card give a tactile rightward elastic squeeze.
-            slotEl.style.transition = "none";
-            slotEl.style.transform = `translate3d(${(p.x + (small ? 12 : 16)).toFixed(1)}px, ${p.y.toFixed(1)}px, 0) rotate(${p.r.toFixed(2)}deg)`;
-            flipItems.push({ el: slotEl, rest });
-            continue;
-          }
-          const old = deal.prevRightPos.get(k);
+        if (trans && !dy && !reduced()) {
+          const old = trans.prevRightPos.get(k);
           if (old) {
-            const startX = old.screenX - stage.leftW + sl;
-            if (Math.abs(startX - p.x) > 0.5 || Math.abs(old.y - p.y) > 0.5 || Math.abs(old.r - p.r) > 0.2) {
+            const rawStartX = old.screenX - stage.leftW + sl;
+            const startX = Math.max(-width * 0.45, rawStartX);
+            if (Math.abs(startX - p.x) > 0.5 || Math.abs(old.y - p.y) > 0.5 || Math.abs(old.r - p.r) > 0.15) {
               slotEl.style.transition = "none";
               slotEl.style.transform = `translate3d(${startX.toFixed(1)}px, ${old.y.toFixed(1)}px, 0) rotate(${old.r.toFixed(2)}deg)`;
               flipItems.push({ el: slotEl, rest });
@@ -897,7 +932,7 @@ function Table({ channel, bottom }: { channel: string; bottom: number }) {
           }
         }
         if (animate && !dy && slotEl.style.transform && slotEl.style.transform !== rest && !reduced()) {
-          slotEl.style.transition = "transform 280ms cubic-bezier(0.22, 1, 0.36, 1)";
+          slotEl.style.transition = "transform 340ms cubic-bezier(0.22, 1, 0.36, 1)";
           moved = true;
         }
         slotEl.style.transform = rest;
@@ -918,27 +953,20 @@ function Table({ channel, bottom }: { channel: string; bottom: number }) {
           : "";
       s.style.maskImage = mask;
       s.style.webkitMaskImage = mask;
-      if (moved) glideTimerR.current = window.setTimeout(clearRightGlide, 390);
+      if (moved) glideTimerR.current = window.setTimeout(clearRightGlide, 380);
     },
-    [rightKeys, drag, stage, small, clearRightGlide],
+    [rightKeys, drag, stage, width, clearRightGlide],
   );
 
+  // Sync arc transforms synchronously inside onScroll so 60Hz/120Hz trackpad scrolls never lag by a frame.
   const onLeftScroll = useCallback(() => {
     clearLeftGlide();
-    if (wheelRafL.current) return;
-    wheelRafL.current = requestAnimationFrame(() => {
-      wheelRafL.current = 0;
-      syncLeftWheel(false);
-    });
+    syncLeftWheel(false);
   }, [syncLeftWheel, clearLeftGlide]);
 
   const onRightScroll = useCallback(() => {
     clearRightGlide();
-    if (wheelRafR.current) return;
-    wheelRafR.current = requestAnimationFrame(() => {
-      wheelRafR.current = 0;
-      syncRightWheel(false);
-    });
+    syncRightWheel(false);
   }, [syncRightWheel, clearRightGlide]);
 
   useHorizontalWheel(leftPane, hasCards, onLeftScroll);
@@ -947,8 +975,6 @@ function Table({ channel, bottom }: { channel: string; bottom: number }) {
 
   useEffect(
     () => () => {
-      if (wheelRafL.current) cancelAnimationFrame(wheelRafL.current);
-      if (wheelRafR.current) cancelAnimationFrame(wheelRafR.current);
       clearLeftGlide();
       clearRightGlide();
       for (const id of flyTimers.current) clearTimeout(id);
@@ -957,19 +983,16 @@ function Table({ channel, bottom }: { channel: string; bottom: number }) {
     [clearLeftGlide, clearRightGlide],
   );
 
-  // Reset scroll and extra right slack when switching host / Harness filter or craft tab.
+  // Reset scroll when switching host / Harness filter or craft tab.
   const rightScope = crafting ? `craft:${craftTab}:${craft.node}:${craft.folder}` : `model:${node}:${[...hiddenHarnesses].sort().join(",")}`;
   useLayoutEffect(() => {
-    setExtraRightPad(0);
     if (rightPane.current?.scrollTo) rightPane.current.scrollTo(0, 0);
   }, [rightScope]);
 
-  // Reset split width when all picked cards are cleared.
+  // Reset manual split width when all picked cards are cleared.
   useLayoutEffect(() => {
     if (!hasCards) {
       setSplitW(undefined);
-      setExtraRightPad(0);
-      if (rightPane.current?.scrollTo) rightPane.current.scrollTo(0, 0);
     }
   }, [hasCards]);
 
@@ -977,59 +1000,91 @@ function Table({ channel, bottom }: { channel: string; bottom: number }) {
   const prevAreaRef = useRef(area);
   const prevSigRef = useRef(rightSig);
 
-  // Synchronize left & right rainbow arcs and run the anchored deal + unclipped cross-divider peel-off animation.
+  // Synchronize left & right rainbow arcs and run smooth FLIP + parabolic arc flight on deal/remove.
   useLayoutEffect(() => {
-    const deal = dealAnimRef.current;
-    if (deal) {
-      dealAnimRef.current = null;
-      const rPane = rightPane.current;
+    const trans = stageTransRef.current;
+    if (trans) {
+      stageTransRef.current = null;
       const lPane = leftPane.current;
-      if (rPane && deal.clickedIdx >= 0) {
-        rPane.scrollLeft = deal.desiredScroll;
-      }
       if (lPane) {
-        lPane.scrollLeft = Math.max(0, stage.leftTrack - stage.leftW);
+        const maxL = Math.max(0, stage.leftTrack - stage.leftW);
+        lPane.scrollLeft = trans.deal ? maxL : Math.min(lPane.scrollLeft, maxL);
       }
-      syncRightWheel(false, true, deal);
-      syncLeftWheel(false);
+      syncLeftWheel(false, trans);
+      syncRightWheel(false, true, trans);
 
-      // Fly an unclipped clone across the divider from the clicked card's exact arc coords to the new left slot!
-      const newSlot = leftSlots.current.get(deal.newKey);
-      const container = arcBox.current;
-      const newCardEl = newSlot?.firstElementChild as HTMLElement | null;
-      const canFly = !reduced() && !!newSlot && !!newCardEl && !!container && !!lPane && newCardEl.getBoundingClientRect().width > 0;
-      if (canFly) {
-        const destIdx = cards.findIndex((c) => c.key === deal.newKey);
-        if (destIdx >= 0) {
-          const dest = stage.leftSlot(destIdx, lPane.scrollLeft);
-          const destScreenX = dest.x - lPane.scrollLeft;
-          const clone = newCardEl.cloneNode(true) as HTMLElement;
-          clone.inert = true;
-          clone.setAttribute("aria-hidden", "true");
-          delete clone.dataset.placedCard;
-          clone.querySelector("[data-agent-pick]")?.removeAttribute("data-agent-pick");
-          for (const child of clone.querySelectorAll("[id]")) child.removeAttribute("id");
-          Object.assign(clone.style, {
-            position: "absolute",
-            left: "0",
-            bottom: `${foot}px`,
-            zIndex: "45",
-            pointerEvents: "none",
-            willChange: "transform",
-            transition: "none",
-            transform: `translate3d(${deal.anchorScreenX.toFixed(1)}px, ${deal.anchorY.toFixed(1)}px, 0) rotate(${deal.anchorRot.toFixed(2)}deg) scale(1.02)`,
-          });
-          newSlot.style.opacity = "0";
-          container.append(clone);
-          void clone.offsetWidth;
-          clone.style.transition = "transform 380ms cubic-bezier(0.22, 1, 0.36, 1)";
-          clone.style.transform = `translate3d(${destScreenX.toFixed(1)}px, ${dest.y.toFixed(1)}px, 0) rotate(${dest.r.toFixed(2)}deg) scale(1)`;
-          const timer = window.setTimeout(() => {
-            clone.remove();
-            newSlot.style.opacity = "";
-            flyTimers.current = flyTimers.current.filter((x) => x !== timer);
-          }, 395);
-          flyTimers.current.push(timer);
+      // Gentle entrance for the divider when transitioning from 0 -> 1 picked card.
+      if (trans.prevLeftW === 0 && stage.leftW > 0 && dividerRef.current && !reduced()) {
+        const divEl = dividerRef.current;
+        const rot = stage.dividerRot.toFixed(2);
+        divEl.style.transition = "none";
+        divEl.style.opacity = "0";
+        divEl.style.transform = `translateX(-50%) rotate(${rot}deg) scaleY(0.55)`;
+        void divEl.offsetWidth;
+        divEl.style.transition = "opacity 260ms var(--ease-out), transform 280ms var(--ease-out)";
+        divEl.style.opacity = "1";
+        divEl.style.transform = `translateX(-50%) rotate(${rot}deg) scaleY(1)`;
+        const dTimer = window.setTimeout(() => {
+          divEl.style.transition = "";
+          divEl.style.opacity = "";
+          flyTimers.current = flyTimers.current.filter((x) => x !== dTimer);
+        }, 300);
+        flyTimers.current.push(dTimer);
+      }
+
+      if (trans.deal && !reduced()) {
+        const { newKey, fromX, fromY, fromR } = trans.deal;
+        // Fly an unclipped clone in a smooth parabolic arc over the divider into its new left slot.
+        const newSlot = leftSlots.current.get(newKey);
+        const container = arcBox.current;
+        const newCardEl = newSlot?.firstElementChild as HTMLElement | null;
+        const canFly = !!newSlot && !!newCardEl && !!container && !!lPane && newCardEl.getBoundingClientRect().width > 0;
+        if (canFly) {
+          const destIdx = cards.findIndex((c) => c.key === newKey);
+          if (destIdx >= 0) {
+            const dest = stage.leftSlot(destIdx, lPane.scrollLeft);
+            const destX = dest.x - lPane.scrollLeft;
+            const wrap = document.createElement("div");
+            const clone = newCardEl.cloneNode(true) as HTMLElement;
+            clone.inert = true;
+            clone.setAttribute("aria-hidden", "true");
+            delete clone.dataset.placedCard;
+            clone.querySelector("[data-agent-pick]")?.removeAttribute("data-agent-pick");
+            for (const child of clone.querySelectorAll("[id]")) child.removeAttribute("id");
+            Object.assign(wrap.style, {
+              position: "absolute",
+              left: "0",
+              bottom: `${foot}px`,
+              zIndex: "45",
+              pointerEvents: "none",
+              willChange: "transform",
+              transition: "none",
+              transform: `translate3d(${fromX.toFixed(1)}px, ${fromY.toFixed(1)}px, 0) rotate(${fromR.toFixed(2)}deg)`,
+            });
+            Object.assign(clone.style, {
+              willChange: "transform",
+              transition: "transform 165ms cubic-bezier(0.22, 1, 0.36, 1)",
+              transform: "translateY(0px) scale(1)",
+            });
+            wrap.append(clone);
+            newSlot.style.opacity = "0";
+            container.append(wrap);
+            void wrap.offsetWidth;
+            wrap.style.transition = "transform 370ms cubic-bezier(0.22, 1, 0.36, 1)";
+            wrap.style.transform = `translate3d(${destX.toFixed(1)}px, ${dest.y.toFixed(1)}px, 0) rotate(${dest.r.toFixed(2)}deg)`;
+            clone.style.transform = `translateY(${small ? -12 : -18}px) scale(1.032)`;
+            const apexTimer = window.setTimeout(() => {
+              clone.style.transition = "transform 205ms cubic-bezier(0.22, 1, 0.36, 1)";
+              clone.style.transform = "translateY(0px) scale(1)";
+              flyTimers.current = flyTimers.current.filter((x) => x !== apexTimer);
+            }, 165);
+            const endTimer = window.setTimeout(() => {
+              wrap.remove();
+              newSlot.style.opacity = "";
+              flyTimers.current = flyTimers.current.filter((x) => x !== endTimer);
+            }, 390);
+            flyTimers.current.push(apexTimer, endTimer);
+          }
         }
       }
       prevAreaRef.current = area;
@@ -1042,7 +1097,7 @@ function Table({ channel, bottom }: { channel: string; bottom: number }) {
     prevSigRef.current = rightSig;
     syncLeftWheel(animate && !drag);
     syncRightWheel(animate && !drag);
-  }, [area, rightSig, cards, stage, drag, foot, syncLeftWheel, syncRightWheel]);
+  }, [area, rightSig, cards, stage, drag, foot, small, syncLeftWheel, syncRightWheel]);
 
   const setLeftSlotRef = (key: string, nodeEl: HTMLDivElement | null) => {
     if (nodeEl) leftSlots.current.set(key, nodeEl);
@@ -1074,10 +1129,27 @@ function Table({ channel, bottom }: { channel: string; bottom: number }) {
     keysToComposer(channel);
   };
 
+  const captureStage = (deal?: StageTransition["deal"]): StageTransition => {
+    const lScroll = leftPane.current?.scrollLeft ?? 0;
+    const rScroll = rightPane.current?.scrollLeft ?? 0;
+    const prevLeftPos = new Map<string, { screenX: number; y: number; r: number }>();
+    for (let i = 0; i < cards.length; i++) {
+      const p = stage.leftSlot(i, lScroll);
+      prevLeftPos.set(cards[i]!.key, { screenX: p.x - lScroll, y: p.y, r: p.r });
+    }
+    const prevRightPos = new Map<string, { screenX: number; y: number; r: number }>();
+    for (let j = 0; j < rightKeys.length; j++) {
+      const p = stage.rightSlot(j, rScroll);
+      prevRightPos.set(rightKeys[j]!, { screenX: stage.leftW + p.x - rScroll, y: p.y, r: p.r });
+    }
+    return { prevLeftW: stage.leftW, prevLeftPos, prevRightPos, deal };
+  };
+
   const dismissPlaced = (card: Card) => {
     const slotNode = leftSlots.current.get(card.key);
     const cardNode = (slotNode?.firstElementChild as HTMLElement | null) ?? slotNode;
     if (cardNode && stageCanvas.current && !reduced()) fadeCard(cardNode, stageCanvas.current);
+    stageTransRef.current = captureStage();
     removeCard(channel, card.key);
   };
 
@@ -1090,42 +1162,11 @@ function Table({ channel, bottom }: { channel: string; bottom: number }) {
     const idx = display.findIndex((x) => x.key === source.key);
     if (idx >= 0) {
       const rScroll = rightPane.current?.scrollLeft ?? 0;
-      const prevRightPos = new Map<string, { screenX: number; y: number; r: number }>();
-      for (let j = 0; j < rightKeys.length; j++) {
-        const p = stage.rightSlot(j, rScroll);
-        prevRightPos.set(rightKeys[j]!, { screenX: stage.leftW + p.x - rScroll, y: p.y, r: p.r });
-      }
-      const anchorScreenX = stage.leftW + (stage.rightBaseX + idx * stage.pitch - rScroll);
-      const { r: anchorRot, y: anchorY } = wheelArc(anchorScreenX + width / 2, stage.arcCenter, stage.radius, stage.maxDeg);
-
-      // Open the divider cleanly to the left of the clicked card; clamp scroll so the clicked card
-      // NEVER tucks behind the divider when there isn't enough room on its left (slides smoothly right instead).
-      const nextCount = cards.length + 1;
-      const idealLeft = Math.min(stage.maxLeftW, Math.max(stage.minLeftW, (nextCount - 1) * stage.pitch + width + stage.leftPad + stage.divGap));
-      const anchorLeft = Math.max(stage.minLeftW, Math.min(Math.round(area * 0.44), Math.round(anchorScreenX - stage.divGap)));
-      const nextLeftW = cards.length === 0 ? anchorLeft : Math.max(splitW ?? stage.leftW, Math.min(idealLeft, anchorLeft));
-      setSplitW(nextLeftW);
-      const nextRightW = Math.max(0, area - nextLeftW);
-      const cardLocalX = stage.divGap + idx * stage.pitch;
-      const rawDesired = Math.max(0, Math.round(nextLeftW + cardLocalX - anchorScreenX));
-      const maxScrollVisible = idx * stage.pitch;
-      const desiredScroll = Math.min(rawDesired, maxScrollVisible);
-      const anchored = rawDesired <= maxScrollVisible;
-      const baseRightTrack = stage.divGap + stage.rightSpan + stage.rightPad;
-      const neededExtra = Math.max(0, desiredScroll + nextRightW - baseRightTrack);
-      if (neededExtra > 0) setExtraRightPad((prev) => Math.max(prev, neededExtra));
-
-      dealAnimRef.current = {
-        newKey: key,
-        clickedKey: source.key,
-        clickedIdx: idx,
-        anchorScreenX,
-        anchorY,
-        anchorRot,
-        desiredScroll,
-        anchored,
-        prevRightPos,
-      };
+      const fromX = stage.leftW + (stage.rightBaseX + idx * stage.pitch - rScroll);
+      const { r: fromR, y: fromY } = wheelArc(fromX + width / 2, stage.arcCenter, stage.radius, stage.maxDeg);
+      stageTransRef.current = captureStage({ newKey: key, fromKey: source.key, fromX, fromY, fromR });
+    } else {
+      stageTransRef.current = captureStage();
     }
 
     placeCard(channel, { ...c, key, body: { ...source.body, ...(cwd ? { cwd } : {}) } });
@@ -1311,7 +1352,7 @@ function Table({ channel, bottom }: { channel: string; bottom: number }) {
           swiped.current = false;
         }}
         onClick={dismissBackground}
-        className="relative flex min-h-0 w-full flex-1 flex-col items-center"
+        className="relative flex min-h-0 w-full flex-1 flex-col items-center pb-6"
       >
         <div
           aria-hidden
@@ -1322,7 +1363,11 @@ function Table({ channel, bottom }: { channel: string; bottom: number }) {
         <div
           className={cn(
             "no-bar flex min-h-0 w-full flex-initial flex-col items-center",
-            lift > 0 || dropPad > 0 ? "overflow-visible" : "overflow-x-hidden overflow-y-auto",
+            lift > 0 || dropPad > 0
+              ? "overflow-visible"
+              : freeH > 0
+                ? "overflow-hidden"
+                : "overflow-x-hidden overflow-y-auto overscroll-y-none",
           )}
         >
           {!compact && (
@@ -1352,7 +1397,7 @@ function Table({ channel, bottom }: { channel: string; bottom: number }) {
                 onClick={dismissBackground}
                 onScroll={onLeftScroll}
                 className={cn(
-                  "no-bar absolute top-0 left-0 touch-pan-x overflow-x-auto overflow-y-hidden overscroll-x-contain",
+                  "no-bar absolute top-0 left-0 touch-pan-x overflow-x-auto overflow-y-hidden overscroll-none",
                   dropPad > 0 ? "z-30" : "z-10",
                 )}
                 style={{ width: stage.leftW, height: stripH + dropPad, marginBottom: -dropPad }}
@@ -1404,7 +1449,7 @@ function Table({ channel, bottom }: { channel: string; bottom: number }) {
                           />
 
                           {/* Top-band action cluster: rename/reroll (hidden & unclickable until hover/active) beside the white check/× badge. */}
-                          <div className={cn("absolute z-10 flex items-center", compact ? "top-1 right-1 gap-0" : small ? "top-1.5 right-1.5 gap-0" : "top-2 right-2 gap-0.5")}>
+                          <div className={cn("absolute z-10 flex items-center", compact ? "top-1 right-1 gap-0" : "top-1.5 right-1.5 gap-0.5")}>
                             <span
                               className={cn(
                                 "flex shrink-0 items-center transition-opacity duration-(--dur-1)",
@@ -1419,7 +1464,7 @@ function Table({ channel, bottom }: { channel: string; bottom: number }) {
                                 onPointerDown={(e) => e.stopPropagation()}
                                 className={cn(
                                   active ? `${tinyBase} text-[#fff]/85 hover:text-[#fff]` : `${tinyBase} text-ink-2 hover:text-ink`,
-                                  small ? "size-5" : "size-5.5",
+                                  "size-5",
                                 )}
                                 title={t("hand.rename")}
                                 aria-label={t("hand.rename")}
@@ -1428,7 +1473,7 @@ function Table({ channel, bottom }: { channel: string; bottom: number }) {
                                   edit(c.key);
                                 }}
                               >
-                                <Pencil size={small ? 11 : 12} />
+                                <Pencil size={small ? 11 : 11.5} />
                               </button>
                               <button
                                 data-tool=""
@@ -1436,7 +1481,7 @@ function Table({ channel, bottom }: { channel: string; bottom: number }) {
                                 onPointerDown={(e) => e.stopPropagation()}
                                 className={cn(
                                   active ? `${tinyBase} text-[#fff]/85 hover:text-[#fff]` : `${tinyBase} text-ink-2 hover:text-ink`,
-                                  small ? "size-5" : "size-5.5",
+                                  "size-5",
                                 )}
                                 title={t("hand.reroll")}
                                 aria-label={t("hand.reroll")}
@@ -1445,7 +1490,7 @@ function Table({ channel, bottom }: { channel: string; bottom: number }) {
                                   enqueueNamePreview(channel, c.key, true);
                                 }}
                               >
-                                <RefreshCw size={small ? 11 : 12} />
+                                <RefreshCw size={small ? 11 : 11.5} />
                               </button>
                             </span>
                             <button
@@ -1630,6 +1675,7 @@ function Table({ channel, bottom }: { channel: string; bottom: number }) {
               </div>
 
               <StageDivider
+                dividerRef={dividerRef}
                 leftW={stage.leftW}
                 minLeftW={stage.minLeftW}
                 maxLeftW={stage.maxLeftW}
@@ -1645,7 +1691,7 @@ function Table({ channel, bottom }: { channel: string; bottom: number }) {
             ref={rightPane}
             data-model-strip=""
             onScroll={onRightScroll}
-            className="no-bar absolute inset-y-0 z-10 touch-pan-x overflow-x-auto overflow-y-hidden overscroll-x-contain"
+            className="no-bar absolute inset-y-0 z-10 touch-pan-x overflow-x-auto overflow-y-hidden overscroll-none"
             style={{
               left: stage.leftW,
               width: stage.rightW,

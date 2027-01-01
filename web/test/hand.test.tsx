@@ -582,3 +582,59 @@ test("clicking the leftmost card keeps it visible past the divider instead of sc
   // For index 0, maxScrollVisible is 0 so card 0 sits cleanly at divGap right of the divider (never negative!).
   expect(rightPane.scrollLeft).toBe(0);
 });
+
+test("stageOf balances combined fan and keeps 3 picked cards unclipped on desktop", () => {
+  const s3 = stageOf(3, 5, 1080, 164, false);
+  expect(s3.leftOverflow).toBe(false);
+  expect(s3.leftStart + s3.leftSpan + s3.divGap).toBeLessThanOrEqual(s3.leftW);
+
+  // When both sides fit comfortably, combined fan is centered symmetrically.
+  const s1 = stageOf(1, 3, 1200, 164, false);
+  const fanLeft = s1.leftStart;
+  const fanRight = s1.leftW + s1.rightBaseX + s1.rightSpan;
+  expect(Math.abs(fanLeft - (1200 - fanRight))).toBeLessThanOrEqual(2);
+});
+
+test("diagonal trackpad wheel events are not hijacked into vertical/horizontal oscillation", async () => {
+  qc.clear();
+  qc.setQueryData(["me"], { id: "u1", name: "u", role: "member", admin: true });
+  qc.setQueryData(["agents"], ["claude", "pi", "dsh", "antigravity"].map((agent) => ({ agent, name: agent })));
+  qc.setQueryData(["apps"], { ownName: "Host", apps: [{ id: "", name: "Host", host: true, kinds: ["claude", "pi", "dsh", "antigravity"] }] });
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  onTestFinished(async () => {
+    await act(async () => root.unmount());
+    dropPicks("ch-trackpad");
+    undeal("ch-trackpad");
+    host.remove();
+    qc.clear();
+  });
+
+  await act(async () =>
+    root.render(
+      <QueryClientProvider client={qc}>
+        <Tooltip.Provider>
+          <Hand channel="ch-trackpad" show />
+        </Tooltip.Provider>
+      </QueryClientProvider>,
+    ),
+  );
+
+  const strip = host.querySelector<HTMLElement>("[data-model-strip]")!;
+  Object.defineProperty(strip, "scrollWidth", { value: 1200, configurable: true });
+  Object.defineProperty(strip, "clientWidth", { value: 600, configurable: true });
+  strip.scrollLeft = 100;
+
+  // Diagonal Mac trackpad event (both dx and opposite-sign dy) must NOT be prevented or flipped by dy.
+  const diag = new WheelEvent("wheel", { deltaX: 8, deltaY: -12, cancelable: true, bubbles: true });
+  strip.dispatchEvent(diag);
+  expect(diag.defaultPrevented).toBe(false);
+  expect(strip.scrollLeft).toBe(100);
+
+  // Stray dy-only frame right after a horizontal gesture (<300ms) is ignored too.
+  const tail = new WheelEvent("wheel", { deltaX: 0, deltaY: -10, cancelable: true, bubbles: true });
+  strip.dispatchEvent(tail);
+  expect(tail.defaultPrevented).toBe(false);
+  expect(strip.scrollLeft).toBe(100);
+});
