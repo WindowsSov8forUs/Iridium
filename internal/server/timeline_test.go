@@ -159,3 +159,47 @@ func TestChannelTermBoundFolder(t *testing.T) {
 		t.Fatalf("expected only the prior local terminal on A, got %+v", got)
 	}
 }
+
+// A login that can see a host-bound channel (All=true) but has no host shell permission (Bash=false)
+// must not be routed to the host folder via ?channel= and must be refused opening a host shell.
+func TestChannelTermNoHostBash(t *testing.T) {
+	t.Parallel()
+	l := start(t)
+	hostDir := filepath.Join(l.work, "hostonly")
+	if err := os.MkdirAll(hostDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	var g api.Workspace
+	l.want(200, "web", "POST", "/v1/internal/guilds", map[string]any{
+		"name": "HostOnly",
+		"path": atHost(hostDir),
+	}, &g)
+	var ch struct{ ID string }
+	l.wantSat(200, "web", "channel.create", map[string]any{
+		"guild_id": strconv.FormatInt(g.ID, 10),
+		"data":     map[string]any{"name": "host-ch"},
+		"_data":    map[string]any{"cwd": atHost(hostDir)},
+	}, &ch)
+
+	l.want(200, "socket", "PUT", "/v1/internal/public", api.SetPublic{Origin: "https://ir.example.com"}, nil)
+	var inv api.Invite
+	l.want(200, "socket", "POST", "/v1/internal/invites", api.NewInvite{Name: "guest", All: true}, &inv)
+	guest := enter(l, inv.URL)
+	var me api.Me
+	if code := guest.do("GET", "/v1/internal/me", nil, &me); code != 200 || me.Login == "" {
+		t.Fatalf("guest me: %d %+v", code, me)
+	}
+
+	guestCaller := caller{Identity: l.s.webWho(me.Login, "guest")}
+	if comp, cwd, ok := l.s.channelTermPlace(guestCaller, ch.ID); ok || comp != "" || cwd != "" {
+		t.Fatalf("guest without host bash got channelTermPlace = (%q, %q, %v), want denied", comp, cwd, ok)
+	}
+	if code := guest.do("POST", "/v1/internal/terms?channel="+url.QueryEscape(ch.ID), api.NewTerm{Cols: 80, Rows: 24}, nil); code != 403 {
+		t.Fatalf("guest POST terms?channel: got %d, want 403", code)
+	}
+
+	hostCaller := caller{Identity: l.s.webWho(l.s.meID(), "web")}
+	if comp, cwd, ok := l.s.channelTermPlace(hostCaller, ch.ID); !ok || comp != "" || cwd != hostDir {
+		t.Fatalf("host caller channelTermPlace = (%q, %q, %v), want (\"\", %q, true)", comp, cwd, ok, hostDir)
+	}
+}

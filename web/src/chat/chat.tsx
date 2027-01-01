@@ -36,7 +36,7 @@ import { ChannelPage } from "./channel/page";
 import { CARD_POP } from "./channel/profilecard";
 import { LogPanel } from "./channel/chatlogpanel";
 import { TopRight } from "./channel/top";
-import { useTimelineCtl } from "./channel/timeline-ctl";
+import { useTimelineCtl, useTimelineOpen } from "./channel/timeline-ctl";
 import { RecordBody, useRecord } from "./record";
 import { showRecord } from "./recordopen";
 export { StageLayer } from "./channel/stage";
@@ -155,19 +155,7 @@ export const Bar = memo(function Bar({ s, asked, kidsAt, onSheet, onSide, onBack
   // The phone's: its words out where the link is not well, or always by 外观 (topbar.ts).
   const linkLong = barLink.use();
   const linkOut = !!onSheet && (linkLong || linkStatus.abnormal);
-  const timelineCtl = useTimelineCtl(s && !recordOnly ? s.id : undefined);
   const mark = onInbox ? needN || doneN : 0;
-  const lead = [
-    ...(onInbox ? [{ icon: <Inbox size={15} />, label: needN ? `${t("nav.inbox")} ${badge(needN)}` : t("nav.inbox"), run: onInbox }] : []),
-    ...(onSheet
-      ? [
-          ...(timelineCtl ? [{ icon: <History size={15} />, label: t(timelineCtl.open ? "timeline.close" : "timeline.open"), ahead: timelineCtl.prefetch, run: timelineCtl.toggle }] : []),
-          ...(canCU && s && !far ? [{ icon: <Monitor size={15} />, label: t("stage.cu"), run: () => setCUScreenMode(s.id, "open") }] : []),
-          ...(full ? [{ icon: <VenetianMask size={15} />, label: t("settings.roles"), ahead: rolesBoardAhead, run: () => openRoles() }] : []),
-          allReadItem(),
-        ]
-      : []),
-  ];
   const qc = useQueryClient();
   useAhead(full && s && !s.channel && !s.subagent ? () => prefetchSaveCards(qc, s.id) : undefined, [qc, full, s?.id, s?.channel, s?.subagent]);
   const acts = s ? [...sessionActions(s, () => setRenamingId(s.id), full)] : [];
@@ -227,26 +215,7 @@ export const Bar = memo(function Bar({ s, asked, kidsAt, onSheet, onSide, onBack
         </div>
         {onSheet && <VoiceDock side="bottom" />}
         {s && !recordOnly && <TopRight id={s.id} />}
-        {!onSheet && timelineCtl && (
-          <Tip label={t(timelineCtl.open ? "timeline.close" : "timeline.open")} side="bottom">
-            <button
-              type="button"
-              data-timeline-key=""
-              aria-label={t(timelineCtl.open ? "timeline.close" : "timeline.open")}
-              aria-pressed={timelineCtl.open}
-              onPointerEnter={timelineCtl.prefetch}
-              onFocus={timelineCtl.prefetch}
-              onClick={timelineCtl.toggle}
-              className={cn(
-                "g-press grid size-8 shrink-0 place-items-center rounded-md text-ink-2 hover:g-picked hover:text-ink pointer-coarse:size-10",
-                timelineCtl.open && "g-picked text-ink",
-                late,
-              )}
-            >
-              <History size={16} />
-            </button>
-          </Tip>
-        )}
+        {!onSheet && s && !recordOnly && <TimelineBarKey channel={s.id} late={late} />}
         {!s && !onSheet && <span aria-hidden className="size-8 shrink-0 pointer-coarse:size-10" />}
         {s && (!onSheet || onInbox) && (
           <span className="relative grid">
@@ -267,9 +236,17 @@ export const Bar = memo(function Bar({ s, asked, kidsAt, onSheet, onSide, onBack
               </Tip>
               <MenuPortal>
                 <Menu.Positioner side="bottom" align="end" sideOffset={6} collisionPadding={8} className="z-50">
-                  <MenuItems lead={lead} items={acts} tags={sessionTags(s, full)} className="min-w-56" paged>
-                    {full && !s.channel && !s.subagent && <SaveCards session={s.id} />}
-                  </MenuItems>
+                  <BarMoreItems
+                    s={s}
+                    recordOnly={recordOnly}
+                    onSheet={onSheet}
+                    onInbox={onInbox}
+                    needN={needN}
+                    canCU={canCU}
+                    far={far}
+                    full={full}
+                    acts={acts}
+                  />
                 </Menu.Positioner>
               </MenuPortal>
             </Menu.Root>
@@ -282,6 +259,76 @@ export const Bar = memo(function Bar({ s, asked, kidsAt, onSheet, onSide, onBack
     </header>
   );
 });
+
+const TimelineBarKey = memo(function TimelineBarKey({ channel, late }: { channel: string; late: string }) {
+  useLang();
+  const ctl = useTimelineCtl(channel);
+  const open = useTimelineOpen(channel);
+  if (!ctl) return null;
+  return (
+    <Tip label={t(open ? "timeline.close" : "timeline.open")} side="bottom">
+      <button
+        type="button"
+        data-timeline-key=""
+        aria-label={t(open ? "timeline.close" : "timeline.open")}
+        aria-pressed={open}
+        onPointerEnter={ctl.prefetch}
+        onFocus={ctl.prefetch}
+        onClick={ctl.toggle}
+        className={cn(
+          "g-press grid size-8 shrink-0 place-items-center rounded-md text-ink-2 hover:g-picked hover:text-ink pointer-coarse:size-10",
+          open && "g-picked text-ink",
+          late,
+        )}
+      >
+        <History size={16} />
+      </button>
+    </Tip>
+  );
+});
+
+function BarMoreItems({
+  s,
+  recordOnly,
+  onSheet,
+  onInbox,
+  needN,
+  canCU,
+  far,
+  full,
+  acts,
+}: {
+  s: Session;
+  recordOnly?: boolean;
+  onSheet?: () => void;
+  onInbox?: () => void;
+  needN: number;
+  canCU: boolean;
+  far: boolean;
+  full: boolean;
+  acts: ReturnType<typeof sessionActions>;
+}) {
+  useLang();
+  const channel = onSheet && !recordOnly ? s.id : undefined;
+  const timelineCtl = useTimelineCtl(channel);
+  const timelineOpen = useTimelineOpen(channel);
+  const lead = [
+    ...(onInbox ? [{ icon: <Inbox size={15} />, label: needN ? `${t("nav.inbox")} ${badge(needN)}` : t("nav.inbox"), run: onInbox }] : []),
+    ...(onSheet
+      ? [
+          ...(timelineCtl ? [{ icon: <History size={15} />, label: t(timelineOpen ? "timeline.close" : "timeline.open"), ahead: timelineCtl.prefetch, run: timelineCtl.toggle }] : []),
+          ...(canCU && !far ? [{ icon: <Monitor size={15} />, label: t("stage.cu"), run: () => setCUScreenMode(s.id, "open") }] : []),
+          ...(full ? [{ icon: <VenetianMask size={15} />, label: t("settings.roles"), ahead: rolesBoardAhead, run: () => openRoles() }] : []),
+          allReadItem(),
+        ]
+      : []),
+  ];
+  return (
+    <MenuItems lead={lead} items={acts} tags={sessionTags(s, full)} className="min-w-56" paged>
+      {full && !s.channel && !s.subagent && <SaveCards session={s.id} />}
+    </MenuItems>
+  );
+}
 
 /** The channel's face before the title, pressed: its card in a popover out of the face. Without
  *  a face of its own, its agents' (one's, or several stacked). */

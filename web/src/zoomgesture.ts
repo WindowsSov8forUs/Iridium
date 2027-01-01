@@ -74,11 +74,13 @@ function shouldYield(target: EventTarget | null): boolean {
 }
 
 export type ZoomGestureOpts = {
-  zoomedOut: boolean;
+  zoomedOut: boolean | (() => boolean);
   onZoomOut: () => void;
   onZoomIn: () => void;
   disabled?: boolean;
 };
+
+const isZoomedOut = (o: ZoomGestureOpts) => (typeof o.zoomedOut === "function" ? o.zoomedOut() : o.zoomedOut);
 
 export function useZoomGesture(target: HTMLElement | null | RefObject<HTMLElement | null>, opts: ZoomGestureOpts) {
   const latest = useRef(opts);
@@ -96,7 +98,7 @@ export function useZoomGesture(target: HTMLElement | null | RefObject<HTMLElemen
       if (o.disabled || !e.ctrlKey || e.metaKey || shouldYield(e.target)) return;
       e.preventDefault();
       const unit = e.deltaMode === WheelEvent.DOM_DELTA_LINE ? 16 : e.deltaMode === WheelEvent.DOM_DELTA_PAGE ? 400 : 1;
-      const act = stepWheelZoom(wheelState, e.deltaY * unit, o.zoomedOut, e.timeStamp || Date.now());
+      const act = stepWheelZoom(wheelState, e.deltaY * unit, isZoomedOut(o), e.timeStamp || Date.now());
       if (act === "out") o.onZoomOut();
       else if (act === "in") o.onZoomIn();
     };
@@ -121,10 +123,11 @@ export function useZoomGesture(target: HTMLElement | null | RefObject<HTMLElemen
       e.preventDefault();
       if (safariFired) return;
       const scale = (e as Event & { scale?: number }).scale ?? 1;
-      if (!o.zoomedOut && scale < 0.84) {
+      const out = isZoomedOut(o);
+      if (!out && scale < 0.84) {
         safariFired = true;
         o.onZoomOut();
-      } else if (o.zoomedOut && scale > 1.16) {
+      } else if (out && scale > 1.16) {
         safariFired = true;
         o.onZoomIn();
       }
@@ -166,10 +169,11 @@ export function useZoomGesture(target: HTMLElement | null | RefObject<HTMLElemen
       const ratio = touchDist(e.touches) / touchStartDist;
       if (Math.abs(ratio - 1) > 0.08 && e.cancelable) e.preventDefault();
       if (touchFired) return;
-      if (!o.zoomedOut && ratio < 0.82) {
+      const out = isZoomedOut(o);
+      if (!out && ratio < 0.82) {
         touchFired = true;
         o.onZoomOut();
-      } else if (o.zoomedOut && ratio > 1.18) {
+      } else if (out && ratio > 1.18) {
         touchFired = true;
         o.onZoomIn();
       }

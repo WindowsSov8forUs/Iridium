@@ -150,4 +150,42 @@ describe("TimelineView", () => {
     confSpy.mockRestore();
     dbSpy.mockRestore();
   });
+
+  test("windows large bucket lists to the viewport around activeIdx and loads earlier buckets on scroll", async () => {
+    clearTimelineMem();
+    const ch = "ch-timeline-large";
+    const base = new Date(2026, 9, 1, 10, 0, 0).getTime();
+    const buckets = Array.from({ length: 400 }, (_, i) => ({
+      first: i * 40 + 1,
+      last: (i + 1) * 40,
+      at: base + i * 3_600_000,
+      endAt: base + i * 3_600_000 + 60_000,
+      count: 40,
+      preview: `第 ${i + 1} 段消息`,
+      senders: [],
+    }));
+    await saveTimeline(ch, { channel: ch, end: 16_000, total: 16_000, buckets });
+
+    const onPick = vi.fn();
+    const ui = mount(<TimelineView id={ch} logEnd={16_000} anchorSeq={15_990} top={48} bottom={64} onPick={onPick} />);
+    const initialRows = ui.host.querySelectorAll<HTMLButtonElement>("[data-tl-first]");
+    // Must only mount the viewport window around the latest bucket, not all 400 rows.
+    expect(initialRows.length).toBeGreaterThan(0);
+    expect(initialRows.length).toBeLessThan(60);
+    expect(ui.host.querySelector('[data-tl-idx="399"]')).not.toBeNull();
+    expect(ui.host.querySelector('[data-tl-idx="0"]')).toBeNull();
+
+    // Scrolling to the top mounts the earliest bucket and allows clicking to jump there.
+    const scroller = ui.host.querySelector<HTMLElement>("[data-timeline-view]")!;
+    act(() => {
+      scroller.scrollTop = 0;
+      scroller.dispatchEvent(new Event("scroll"));
+    });
+    const firstRow = ui.host.querySelector<HTMLButtonElement>('[data-tl-idx="0"]')!;
+    expect(firstRow).not.toBeNull();
+    expect(firstRow.textContent).toContain("第 1 段消息");
+    act(() => firstRow.click());
+    expect(onPick).toHaveBeenCalledWith(1);
+    ui.unmount();
+  });
 });
