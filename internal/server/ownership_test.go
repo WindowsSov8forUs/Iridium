@@ -1,16 +1,19 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"maps"
 	"net"
 	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -2776,41 +2779,64 @@ func TestOwnershipStage3cRegressions(t *testing.T) {
 	})
 }
 
+// reads counts only what the goroutine it was made on asks: the running server's own refreshes ask too.
+type reads struct {
+	on   string
+	n    map[string]int
+	open bool
+}
+
+func goroutine() string {
+	var b [64]byte
+	return string(bytes.Fields(b[:runtime.Stack(b[:], false)])[1])
+}
+func (r *reads) saw(what string) {
+	if goroutine() == r.on && r.open {
+		r.n[what]++
+	}
+}
+
 type countOwnStore struct {
 	ownershipStore
-	list, listFar, get int
+	*reads
 }
 
 func (c *countOwnStore) List() ([]ownership.Record, error) {
-	c.list++
+	c.saw("records")
 	return c.ownershipStore.List()
 }
 func (c *countOwnStore) ListFarOwnership() (map[string]ownership.FarSnapshot, error) {
-	c.listFar++
+	c.saw("far")
 	return c.ownershipStore.ListFarOwnership()
 }
 func (c *countOwnStore) Get(sid string) (ownership.Record, bool, error) {
-	c.get++
+	c.saw("one record")
 	return c.ownershipStore.Get(sid)
 }
 
 type countOwnHost struct {
 	ownershipHost
-	allSeats, localCh int
+	*reads
 }
 
 func (c *countOwnHost) AllLocalSeats() (map[string][]ownership.Seat, map[string]bool, error) {
-	c.allSeats++
+	c.saw("seats")
 	return c.ownershipHost.AllLocalSeats()
 }
 func (c *countOwnHost) LocalChannels(sid string) ([]ownership.Seat, error) {
-	c.localCh++
+	c.saw("one session's seats")
 	return c.ownershipHost.LocalChannels(sid)
 }
 
 func TestWholeListRemoteHeldConstantReads(t *testing.T) {
-	measure := func(n int) (list, listFar, allSeats, get, localCh int) {
-		a, r := start(t), start(t)
+	measure := func(n int) map[string]int {
+		count := &reads{on: goroutine(), n: map[string]int{}}
+		a := start(t)
+		r := startWith(t, func(s *Server, _ config.Config, _ string) {
+			s.own.Close()
+			s.own = ownership.New(&countOwnStore{ownershipStore{st: s.st, s: s}, count}, &countOwnHost{ownershipHost{s: s}, count})
+			s.m.SetRemoteHeld(s.own.RemoteOnlySet)
+		})
 		app := pairLink(t, r, a).App
 		ca := makeChannel(t, a, "ca")
 		cr := makeChannel(t, r, "cr")
@@ -2837,18 +2863,9 @@ func TestWholeListRemoteHeldConstantReads(t *testing.T) {
 			}
 			return true
 		})
-		cs := &countOwnStore{ownershipStore: ownershipStore{st: r.s.st, s: r.s}}
-		ch := &countOwnHost{ownershipHost: ownershipHost{s: r.s}}
-		oldOwn := r.s.own
-		r.s.own = ownership.New(cs, ch)
-		r.s.m.SetRemoteHeld(r.s.own.RemoteOnlySet)
-		defer func() {
-			r.s.own.Close()
-			r.s.own = oldOwn
-			r.s.m.SetRemoteHeld(oldOwn.RemoteOnlySet)
-		}()
-
+		count.open = true
 		rows, err := r.s.m.List(context.Background())
+		count.open = false
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -2864,13 +2881,11 @@ func TestWholeListRemoteHeldConstantReads(t *testing.T) {
 				t.Fatalf("n=%d: dual-seated session %s missing from list", n, sid)
 			}
 		}
-		return cs.list, cs.listFar, ch.allSeats, cs.get, ch.localCh
+		return count.n
 	}
-	l2, lf2, as2, g2, lc2 := measure(2)
-	l20, lf20, as20, g20, lc20 := measure(20)
-	if l2 != l20 || lf2 != lf20 || as2 != as20 || g2 != 0 || g20 != 0 || lc2 != 0 || lc20 != 0 {
-		t.Fatalf("expected constant reads with zero per-session lookups, got n=2:(%d,%d,%d,%d,%d) n=20:(%d,%d,%d,%d,%d)",
-			l2, lf2, as2, g2, lc2, l20, lf20, as20, g20, lc20)
+	few, many := measure(2), measure(20)
+	if !maps.Equal(few, many) || few["records"] == 0 || few["one record"]+few["one session's seats"] != 0 {
+		t.Fatalf("one rebuild reads %v with 2 agents, %v with 20", few, many)
 	}
 }
 
