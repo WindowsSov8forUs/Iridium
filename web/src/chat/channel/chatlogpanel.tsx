@@ -9,7 +9,7 @@ import { Check, FileText, Film, GitCompareArrows, Image as Picture, Link2, Searc
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type MouseEvent, type ReactNode, type RefObject } from "react";
 import { api } from "../../api/client";
 import { useInfiniteQuery, useQueries } from "../../api/query";
-import type { FileRef } from "../../api/types.gen";
+import type { Agent, FileRef } from "../../api/types.gen";
 import { useMe } from "../../data";
 import { t, useLang } from "../../i18n";
 import { Marked, useRested } from "../../jump";
@@ -17,6 +17,7 @@ import { PagedRow } from "../../pagedrow";
 import { errText } from "../../toast";
 import { agentName, cn, Logo, PopoverPortal, Spinner, usePhone } from "../../ui";
 import { agentID, isAgent, pairOf, recordID } from "../../who";
+import { bareModel } from "../choices";
 import { size } from "../files";
 import { argOf, kindOf, plus, type Diff } from "../fold";
 import { quoteText } from "../forwardcard";
@@ -220,24 +221,20 @@ const Kinds = memo(function Kinds({ has, is }: { has: Has[]; is: Is[] }) {
   );
 });
 
-/** runs: what an agent runs as, in words (Opus 5.6 High); model: that without its effort; ids: its
- *  model's own name, which it may be looked for by too. */
-type Person = Who & { runs?: string; model?: string; ids?: string };
-const runsOf = (m: { name?: string; model?: string; effort?: string }) => {
-  const runs = m.name || [m.model, m.effort].filter(Boolean).join(" ");
-  return { runs, model: m.effort && runs.toLowerCase().endsWith(` ${m.effort.toLowerCase()}`) ? runs.slice(0, -m.effort.length - 1) : runs, ids: m.model ?? "" };
-};
-const TWO = "g-press flex h-10 max-w-[calc(184px*var(--s))] shrink-0 items-center gap-2 rounded-md pr-2.5 pl-1.5 text-left outline-none select-none hover:g-picked focus-visible:g-picked aria-pressed:g-picked pointer-coarse:h-11";
+/** model: an agent's, in short; runs: what it runs as in full, which it may be looked for by too. */
+type Person = Who & { model?: string; runs?: string };
+const runsOf = (m: { agent?: Agent; name?: string; model?: string; effort?: string }) => ({ model: bareModel(m.name || m.model || "", agentName(m.agent!), m.effort), runs: [m.name, m.model].filter(Boolean).join(" ") });
+const TWO = "g-press flex h-9 max-w-[calc(136px*var(--s))] shrink-0 items-center gap-1.5 rounded-md pr-2 pl-1.5 text-left outline-none select-none hover:g-picked focus-visible:g-picked aria-pressed:g-picked pointer-coarse:h-10";
 
-/** Who may be picked, each a face with a name over what it runs as. While words are typed that name
+/** Who may be picked, each a face with a name over its model. While words are typed that name
  *  some of them or a model, those alone, models first (kumo, 2027-01-02): one pressed is picked,
  *  the words, used up, go (done). Those picked stay to be let go. */
 const People = memo(function People({ people, by, typed, done }: { people: Person[]; by: string[]; typed: string; done: () => void }) {
   const words = typed.trim().toLowerCase().split(/\s+/).filter(Boolean);
   const named = (s: string) => words.length > 0 && words.every((w) => s.toLowerCase().includes(w));
   const models = new Map<string, Person[]>();
-  for (const p of people) if (p.model && named(`${p.model} ${p.ids}`)) models.set(p.model, [...(models.get(p.model) ?? []), p]);
-  const hits = new Set(people.filter((p) => named(`${p.name} ${p.runs ?? ""} ${p.ids ?? ""}`)).map((p) => p.id));
+  for (const p of people) if (p.model && named(p.runs ?? "")) models.set(p.model, [...(models.get(p.model) ?? []), p]);
+  const hits = new Set(people.filter((p) => named(`${p.name} ${p.runs ?? ""}`)).map((p) => p.id));
   const found = hits.size > 0;
   const shown = found ? [...people.filter((p) => hits.has(p.id)), ...people.filter((p) => !hits.has(p.id) && by.includes(p.id))] : people;
   return (
@@ -246,15 +243,15 @@ const People = memo(function People({ people, by, typed, done }: { people: Perso
         const ids = of.map((p) => p.id), on = ids.every((id) => by.includes(id));
         return (
           <button key={`model ${model}`} type="button" aria-pressed={on} onClick={() => (narrow({ by: on ? by.filter((id) => !ids.includes(id)) : [...new Set([...by, ...ids])] }), done())} className={TWO}>
-            <span className="grid size-6 shrink-0 place-items-center"><Logo agent={of[0]!.agent!} size={18} /></span>
+            <span className="grid size-5.5 shrink-0 place-items-center"><Logo agent={of[0]!.agent!} size={18} /></span>
             <Lines name={model} under={t("log.agents", { n: of.length })} />
           </button>
         );
       })}
       {shown.map((p) => (
         <button key={p.id} type="button" aria-pressed={by.includes(p.id)} onClick={() => (narrow({ by: flip(by, p.id) }), hits.has(p.id) && done())} className={TWO}>
-          <WhoFace w={p} size={24} />
-          <Lines name={p.name} under={p.runs} />
+          <WhoFace w={p} size={22} />
+          <Lines name={p.name} under={p.model} />
         </button>
       ))}
     </PagedRow>

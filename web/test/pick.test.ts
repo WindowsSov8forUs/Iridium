@@ -4,7 +4,7 @@ import { afterEach, describe, expect, test, vi } from "vitest";
 import { api, ApiError, queryClient } from "../src/api/client";
 import { QueryClient } from "@tanstack/react-query";
 import type { AgentChoices } from "../src/api/types.gen";
-import { draftEffort, draftName, notePicked, notePickedModel, pickedEffort, rememberedModel } from "../src/chat/choices";
+import { bareModel, draftEffort, draftName, notePicked, notePickedModel, pickedEffort, rememberedModel } from "../src/chat/choices";
 import { choicesQ, defaultFirst, draftDefault } from "../src/chat/channel/pick";
 
 afterEach(() => (localStorage.clear(), vi.restoreAllMocks()));
@@ -204,4 +204,15 @@ describe("choices asked on intent", () => {
     autoIntendChoices(qc, "agy", {});
     await vi.waitFor(() => expect(model()).toBe("gemini-4-hydrogen"), { timeout: 10_000 });
   });
+});
+
+test("an agent's model alone: no harness, maker or effort", () => {
+  for (const [runs, harness, effort, want] of [
+    ["Opus 5.6 High", "Claude Code", "high", "Opus 5.6"],
+    ["Gemini Helium Xhigh", "Antigravity", "xhigh", "Helium"],
+    ["Codex GPT-6.3-Astra Low", "Codex", "", "6.3-Astra"],
+    ["DeepSeek Flash", "DeepSeek Harness", "", "DeepSeek Flash"],
+    ["Codex High", "Codex", "high", "Codex"],
+    ["Claude", "Claude", "", "Claude"],
+  ] as const) expect(bareModel(runs, harness, effort)).toBe(want);
 });
