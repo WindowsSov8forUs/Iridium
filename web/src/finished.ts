@@ -5,7 +5,9 @@
 // - It counts as at work for as long as it has a timeline, ended or cancelled or not: one made by
 //   animate(), and a CSS one a script got by getAnimations(). Each chat turned to left the one before
 //   whole in memory: 24 000 elements of a page of 2 500 after 17 minutes (macOS 27.2, 2026-12-23).
-//   So its timeline is taken as it is done with.
+//   So its timeline is taken as it is done with, and what it did with it: in Chromium one that ended
+//   and has no timeline runs for ever, and whatever moves that element next is drawn by the page, a
+//   frame behind what the browser moves by itself and still while the page is busy (2027-01-02).
 // - Its `finished`, once fulfilled, holds its animation and the animation its promise. The same
 //   promise is made from its events instead.
 
@@ -34,7 +36,7 @@ function look() {
   for (const [a, was] of had) {
     const now = over(a);
     if (was && now) {
-      a.timeline = null;
+      a.timeline = a.effect = null;
       had.delete(a);
     } else {
       had.set(a, now);

@@ -1,5 +1,5 @@
 // finished.ts: the promise as the browser's own, made from the animation's events; an animation a
-// script has had loses its timeline once it is done with, and only then.
+// script has had loses its timeline, and what it did, once it is done with, and only then.
 import { expect, test, vi } from "vitest";
 import { finishedOf, keep } from "../src/finished";
 
@@ -34,8 +34,9 @@ test("lets go of what is done with, once its events have been sent; never of wha
     vi.runOnlyPendingTimers();
     expect(done.every((a) => a.timeline)).toBe(true);
     vi.runAllTimers();
-    expect(done.map((a) => a.timeline)).toEqual(done.map(() => null));
-    expect(kept.every((a) => a.timeline)).toBe(true);
+    // With no timeline alone, Chromium has an ended one running for ever.
+    expect(done.map((a) => [a.timeline, a.effect])).toEqual(done.map(() => [null, null]));
+    expect(kept.every((a) => a.timeline && a.effect)).toBe(true);
     // The next one had: those left are looked at again.
     (kept[0] as { playState: string }).playState = "finished";
     for (const a of kept.slice(1)) (a.effect as unknown as { target: { isConnected: boolean } }).target.isConnected = false;
