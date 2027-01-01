@@ -69,6 +69,9 @@ func TestUpgradeFarAgentIDs(t *testing.T) {
 			if _, err := st.db.Exec(`INSERT INTO channel_fts (rowid, terms) VALUES (?, ?)`, rowid, search.Terms(indexed(msg, data))); err != nil {
 				t.Fatal(err)
 			}
+			if _, err := st.db.Exec(`INSERT INTO channel_kinds (channel, seq, bits, who) VALUES ('ch1', 1, 1, ?)`, legacy); err != nil {
+				t.Fatal(err)
+			}
 		}
 	}
 	// Also keep one local agent untouched.
@@ -111,6 +114,11 @@ func TestUpgradeFarAgentIDs(t *testing.T) {
 	}
 	if left, err := st.hasFarAgentIDs(ident.AgentOf(self, ""), strings.NewReplacer(pairs...)); err != nil || left {
 		t.Fatalf("remaining legacy far IDs: left=%v err=%v", left, err)
+	}
+	// Derived channel_kinds index row dropped by the channel_messages update trigger.
+	var kindLegacy int
+	if err := st.db.QueryRow(`SELECT count(*) FROM channel_kinds WHERE who = ?`, ident.AgentOf(self, sids[0])).Scan(&kindLegacy); err != nil || kindLegacy != 0 {
+		t.Fatalf("legacy channel_kinds row remained: count=%d err=%v", kindLegacy, err)
 	}
 	// Local agent untouched.
 	var localCount int

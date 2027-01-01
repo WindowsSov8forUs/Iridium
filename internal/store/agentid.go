@@ -76,7 +76,7 @@ func (s *Store) upgradeFarAgentIDs(afterRewrite func(*sql.Tx) error) (AgentIDRep
 		if err := rewriteFarAgentMessages(tx, prefix, repl, rep.Rows); err != nil {
 			return err
 		}
-		tables, err := strs(tx, `SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE 'channel_fts%' ORDER BY name`)
+		tables, err := strs(tx, `SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE 'channel_fts%' AND name <> 'channel_kinds' ORDER BY name`)
 		if err != nil {
 			return err
 		}
@@ -145,7 +145,7 @@ func (s *Store) farAgentMap(self string) (map[string]string, error) {
 }
 
 func (s *Store) hasFarAgentIDs(prefix string, repl *strings.Replacer) (bool, error) {
-	tables, err := strs(s.db, `SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE 'channel_fts%' ORDER BY name`)
+	tables, err := strs(s.db, `SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE 'channel_fts%' AND name <> 'channel_kinds' ORDER BY name`)
 	if err != nil {
 		return false, err
 	}
