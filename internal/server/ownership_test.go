@@ -1281,6 +1281,7 @@ func (h *slowTestHost) ChannelAgents(string) []string                        { r
 func (h *slowTestHost) FarApp(string) string                                 { return h.Far }
 func (h *slowTestHost) FarSessionsOf(string) ([]string, error)               { return h.Agents, nil }
 func (h *slowTestHost) SessionExists(string) (bool, bool, error)             { return false, false, nil }
+func (h *slowTestHost) PeerSessionExists(string) (bool, bool, error)         { return false, false, nil }
 func (h *slowTestHost) PeerOnline(string) bool                               { return true }
 func (h *slowTestHost) PeerSupportsOwnership(string) bool                    { return true }
 func (h *slowTestHost) PeerHolds(string, string) (bool, bool)                { return true, true }
@@ -3771,6 +3772,218 @@ func TestPersonOnlyBringBackAndClear(t *testing.T) {
 		}
 		if st, err := r.s.m.State(rid); err != nil || !st.Archived {
 			t.Fatalf("unseated archived session should remain archived after refusal: archived=%v err=%v", st.Archived, err)
+		}
+	})
+}
+
+func TestFolderGoneKeepsSeats(t *testing.T) {
+	hideDir := func(t *testing.T, r *live, sid string) (orig, bak string) {
+		t.Helper()
+		_ = r.s.m.Stop(t.Context(), sid)
+		st, err := r.s.m.State(sid)
+		if err != nil {
+			t.Fatalf("state %s: %v", sid, err)
+		}
+		orig = st.Cwd
+		bak = filepath.Join(filepath.Dir(orig), "gone-bak-"+sid)
+		if err := os.Rename(orig, bak); err != nil {
+			t.Fatalf("rename %s -> %s: %v", orig, bak, err)
+		}
+		t.Cleanup(func() {
+			if _, err := os.Stat(orig); os.IsNotExist(err) {
+				_ = os.Rename(bak, orig)
+			}
+		})
+		if _, err := r.s.m.Recheck(t.Context(), sid); err != nil {
+			t.Fatalf("recheck gone %s: %v", sid, err)
+		}
+		waitCond(t, "folder marked gone", func() bool {
+			s, err := r.s.m.State(sid)
+			return err == nil && s.Gone
+		})
+		return orig, bak
+	}
+	restoreDir := func(t *testing.T, r *live, sid, orig, bak string) {
+		t.Helper()
+		if err := os.Rename(bak, orig); err != nil {
+			t.Fatalf("restore %s -> %s: %v", bak, orig, err)
+		}
+		if _, err := r.s.m.Recheck(t.Context(), sid); err != nil {
+			t.Fatalf("recheck restored %s: %v", sid, err)
+		}
+		waitCond(t, "folder restored", func() bool {
+			s, err := r.s.m.State(sid)
+			return err == nil && !s.Gone && !s.Archived
+		})
+	}
+
+	for _, who := range []string{"none", "channel node", "running node", "rename"} {
+		t.Run("Restart_"+strings.ReplaceAll(who, " ", "_"), func(t *testing.T) {
+			a, r := startPersistNode(t, t.TempDir()), startPersistNode(t, t.TempDir())
+			al, rl := a.liveView(), r.liveView()
+			rm := pairLink(t, rl, al)
+			ca, cb := makeChannel(t, al, "ca"), makeChannel(t, al, "cb")
+			var ms api.ChannelMembers
+			al.want(200, "web", "POST", "/v1/internal/channels/"+ca+"/members", api.NewMember{Agent: api.AgentClaude, Node: rm.App, Nick: "H"}, &ms)
+			sid := ms.Members[slices.IndexFunc(ms.Members, func(y api.ChannelMember) bool { return y.Nick == "H" })].Session
+			al.want(200, "web", "POST", "/v1/internal/channels/"+cb+"/members", api.NewMember{Session: sid, Node: rm.App, Nick: "H2"}, nil)
+			waitCond(t, "two seats synced", func() bool {
+				v, ok := rl.s.own.Inspect(sid)
+				return ok && len(v.RunsIn) == 2
+			})
+			orig, bak := hideDir(t, rl, sid)
+			// Also exercise list rebuild path while gone.
+			_, _ = rl.s.m.List(t.Context())
+			time.Sleep(400 * time.Millisecond)
+			switch who {
+			case "channel node":
+				a.stop()
+				a.start()
+				al = a.liveView()
+			case "running node":
+				r.stop()
+				r.start()
+				rl = r.liveView()
+			case "rename":
+				al.wantSat(200, "web", "channel.update", map[string]any{"channel_id": cb, "data": map[string]any{"name": "renamed"}}, nil)
+			}
+			waitCond(t, "peer online", func() bool { return al.s.far.Remote(rm.App).Online() })
+			waitCond(t, "ownership synced while gone", func() bool {
+				v, ok := rl.s.own.Inspect(sid)
+				return ok && v.Home == al.s.self+"/"+ca && len(v.RunsIn) == 2
+			})
+			time.Sleep(800 * time.Millisecond)
+			if !al.s.ch.In(ca, sid) || !al.s.ch.In(cb, sid) {
+				t.Fatalf("%s: agent lost seat while folder gone: ca=%v cb=%v filed=(%d,%d)", who, al.s.ch.In(ca, sid), al.s.ch.In(cb, sid), len(al.s.archivedOf(ca)), len(al.s.archivedOf(cb)))
+			}
+			if len(al.s.archivedOf(ca)) != 0 || len(al.s.archivedOf(cb)) != 0 {
+				t.Fatalf("%s: agent filed in archived list while folder gone: ca=%d cb=%d", who, len(al.s.archivedOf(ca)), len(al.s.archivedOf(cb)))
+			}
+			if snap, ok := al.s.own.FarSnapshot(sid); ok && snap.View.Archived {
+				t.Fatalf("%s: channel node saw gone agent as archived: %+v", who, snap.View)
+			}
+			restoreDir(t, rl, sid, orig, bak)
+			time.Sleep(300 * time.Millisecond)
+			if !al.s.ch.In(ca, sid) || !al.s.ch.In(cb, sid) {
+				t.Fatalf("%s: agent lost seat after folder returned: ca=%v cb=%v", who, al.s.ch.In(ca, sid), al.s.ch.In(cb, sid))
+			}
+			v, ok := rl.s.own.Inspect(sid)
+			if !ok || v.Home != al.s.self+"/"+ca || len(v.RunsIn) != 2 || len(v.RecoverableIn) != 0 {
+				t.Fatalf("%s: ownership changed across folder gone: ok=%v v=%+v", who, ok, v)
+			}
+		})
+	}
+
+	for _, offline := range []bool{false, true} {
+		name := "ManualArchiveWhileGone_Online"
+		if offline {
+			name = "ManualArchiveWhileGone_Offline"
+		}
+		t.Run(name, func(t *testing.T) {
+			a, r := startPersistNode(t, t.TempDir()), startPersistNode(t, t.TempDir())
+			al, rl := a.liveView(), r.liveView()
+			rm := pairLink(t, rl, al)
+			ca, cb := makeChannel(t, al, "ca"), makeChannel(t, al, "cb")
+			var ms api.ChannelMembers
+			al.want(200, "web", "POST", "/v1/internal/channels/"+ca+"/members", api.NewMember{Agent: api.AgentClaude, Node: rm.App, Nick: "H"}, &ms)
+			sid := ms.Members[slices.IndexFunc(ms.Members, func(y api.ChannelMember) bool { return y.Nick == "H" })].Session
+			al.want(200, "web", "POST", "/v1/internal/channels/"+cb+"/members", api.NewMember{Session: sid, Node: rm.App, Nick: "H2"}, nil)
+			waitCond(t, "two seats synced", func() bool {
+				v, ok := rl.s.own.Inspect(sid)
+				return ok && len(v.RunsIn) == 2
+			})
+			orig, bak := hideDir(t, rl, sid)
+			if offline {
+				a.stop()
+			}
+			rl.want(200, "web", "PATCH", "/v1/internal/sessions/"+sid, map[string]any{"archived": true}, nil)
+			if offline {
+				a.start()
+				al = a.liveView()
+				waitCond(t, "peer online", func() bool { return al.s.far.Remote(rm.App).Online() })
+			}
+			mem := rl.s.self + "/agent:" + sid
+			waitCond(t, "manual archive unseated and filed on A", func() bool {
+				if al.s.ch.In(ca, sid) || al.s.ch.In(cb, sid) {
+					return false
+				}
+				hasA, hasB := false, false
+				for _, am := range al.s.archivedOf(ca) {
+					if am.Member == mem {
+						hasA = true
+					}
+				}
+				for _, am := range al.s.archivedOf(cb) {
+					if am.Member == mem {
+						hasB = true
+					}
+				}
+				return hasA && hasB
+			})
+			if !offline {
+				a.stop()
+				a.start()
+				al = a.liveView()
+				waitCond(t, "peer online after restart", func() bool { return al.s.far.Remote(rm.App).Online() })
+				time.Sleep(400 * time.Millisecond)
+				if al.s.ch.In(ca, sid) || al.s.ch.In(cb, sid) {
+					t.Fatalf("manually archived gone agent returned after restart: ca=%v cb=%v", al.s.ch.In(ca, sid), al.s.ch.In(cb, sid))
+				}
+			}
+			if err := os.Rename(bak, orig); err != nil {
+				t.Fatalf("restore %s -> %s: %v", bak, orig, err)
+			}
+			if _, err := rl.s.m.Recheck(t.Context(), sid); err != nil {
+				t.Fatalf("recheck restored %s: %v", sid, err)
+			}
+			waitCond(t, "gone flag cleared while still archived", func() bool {
+				st, err := rl.s.m.State(sid)
+				return err == nil && !st.Gone && st.Archived
+			})
+			if al.s.ch.In(ca, sid) || al.s.ch.In(cb, sid) {
+				t.Fatalf("manually archived agent re-entered channel after folder returned: ca=%v cb=%v", al.s.ch.In(ca, sid), al.s.ch.In(cb, sid))
+			}
+			al.want(200, "web", "POST", "/v1/internal/channels/"+ca+"/archived/"+url.PathEscape(mem), nil, nil)
+			waitCond(t, "brought back after folder returned", func() bool {
+				st, err := rl.s.m.State(sid)
+				return err == nil && !st.Archived && !st.Gone && al.s.ch.In(ca, sid)
+			})
+		})
+	}
+
+	t.Run("AddToSecondAndRemove", func(t *testing.T) {
+		a, r := start(t), start(t)
+		app := pairLink(t, r, a).App
+		ca, cb := makeChannel(t, a, "ca"), makeChannel(t, a, "cb")
+		var ms api.ChannelMembers
+		a.want(200, "web", "POST", "/v1/internal/channels/"+ca+"/members", api.NewMember{Agent: api.AgentClaude, Node: app, Nick: "H"}, &ms)
+		sid := ms.Members[slices.IndexFunc(ms.Members, func(y api.ChannelMember) bool { return y.Nick == "H" })].Session
+		waitCond(t, "ownership synced", func() bool {
+			v, ok := r.s.own.Inspect(sid)
+			return ok && v.Home == a.s.self+"/"+ca
+		})
+		orig, bak := hideDir(t, r, sid)
+		_, _ = r.s.m.List(t.Context())
+		time.Sleep(600 * time.Millisecond)
+		if !a.s.ch.In(ca, sid) || len(a.s.archivedOf(ca)) != 0 {
+			t.Fatalf("agent left first channel while folder gone: in=%v filed=%d", a.s.ch.In(ca, sid), len(a.s.archivedOf(ca)))
+		}
+		var body string
+		if code := a.do("web", "POST", "/v1/internal/channels/"+cb+"/members", api.NewMember{Session: sid, Node: app, Nick: "B"}, &body); code != http.StatusOK {
+			t.Fatalf("adding gone agent to second channel: got %d want 200: %s", code, body)
+		}
+		a.want(200, "web", "DELETE", "/v1/internal/channels/"+cb+"/members/"+url.PathEscape(r.s.self+"/agent:"+sid), nil, nil)
+		time.Sleep(800 * time.Millisecond)
+		if !a.s.ch.In(ca, sid) {
+			t.Fatalf("removing gone agent from second channel removed it from first (filed ca=%d cb=%d)", len(a.s.archivedOf(ca)), len(a.s.archivedOf(cb)))
+		}
+		if len(a.s.archivedOf(ca)) != 0 {
+			t.Fatalf("first channel archived list non-empty: %d", len(a.s.archivedOf(ca)))
+		}
+		restoreDir(t, r, sid, orig, bak)
+		time.Sleep(300 * time.Millisecond)
+		if !a.s.ch.In(ca, sid) {
+			t.Fatalf("agent missing from first channel after folder returned")
 		}
 	})
 }

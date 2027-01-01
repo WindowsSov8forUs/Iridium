@@ -54,6 +54,7 @@ type Host interface {
 	FarApp(session string) string
 	FarSessionsOf(peer string) ([]string, error)
 	SessionExists(session string) (exists, archived bool, err error)
+	PeerSessionExists(session string) (exists, archived bool, err error)
 	PeerOnline(peer string) bool
 	PeerSupportsOwnership(peer string) bool
 	PeerHolds(peer, session string) (forPeer, ok bool)

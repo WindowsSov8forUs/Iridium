@@ -384,12 +384,22 @@ func (h ownershipHost) FarSessionsOf(peer string) ([]string, error) {
 }
 
 func (h ownershipHost) SessionExists(sid string) (exists, archived bool, err error) {
+	return h.sessionExists(sid, true)
+}
+
+// PeerSessionExists reports archived=false for auto-archived missing-folder sessions
+// so peers do not unseat or permanently archive them while the folder is away.
+func (h ownershipHost) PeerSessionExists(sid string) (exists, archived bool, err error) {
+	return h.sessionExists(sid, false)
+}
+
+func (h ownershipHost) sessionExists(sid string, includeGone bool) (exists, archived bool, err error) {
 	if sid == "" {
 		return false, false, nil
 	}
 	if h.s.m != nil {
 		if st, merr := h.s.m.State(sid); merr == nil {
-			return true, st.Archived, nil
+			return true, st.Archived && (includeGone || !h.s.onlyFolderGone(st)), nil
 		}
 	}
 	if h.s.st != nil {
@@ -1674,4 +1684,14 @@ func (s *Server) createdBySession(sid string) string {
 		return parent
 	}
 	return ""
+}
+
+// onlyFolderGone reports whether st looks archived solely because its working folder is
+// missing rather than because it was manually archived.
+func (s *Server) onlyFolderGone(st *api.SessionState) bool {
+	if !st.Gone || s.st == nil {
+		return false
+	}
+	vis, err := s.st.Visibility()
+	return err == nil && vis.Shown(string(st.Session.Agent), st.Session.ID)
 }
