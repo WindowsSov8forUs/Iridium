@@ -706,7 +706,6 @@ export const zh = {
   "invite.sortDefault": "默认",
   "invite.sortLabel": "排序方式",
   "invite.removeHistory": "移出历史",
-  "invite.removeHistorySure": "确认移出历史",
   "channel.event.leave": "{nick} 已移出",
   "channel.event.leaveSelf": "{nick} 已退出",
   "channel.event.rename": "{from} 改名为 {nick}",

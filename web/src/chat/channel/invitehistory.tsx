@@ -16,7 +16,7 @@ import { sharedKinds, farKind } from "../../agentkinds";
 import { nodeArg } from "../../places";
 import { useCarried } from "../../store";
 import { errText, toast } from "../../toast";
-import { agentName, ago, Avatar, cn, Logo, MenuPortal, SureKey, useLongPress, useMinute } from "../../ui";
+import { agentName, ago, Avatar, cn, IconKey, Logo, MenuPortal, useLongPress, useMinute } from "../../ui";
 import { levelName } from "../effort";
 import { choicesQ, type At } from "../choices";
 import {
@@ -337,14 +337,13 @@ function HistoryRow({
 
   const removeButton = canRemove ? (
     <span onClick={(e) => e.stopPropagation()} className="inline-flex shrink-0">
-      <SureKey
+      <IconKey
         label={t("invite.removeHistory")}
-        sure={t("invite.removeHistorySure")}
-        run={onRemove}
-        className="size-6 pointer-coarse:size-8"
+        onClick={onRemove}
+        className="size-7 text-ink-3 hover:text-ink pointer-coarse:size-8"
       >
         <Trash2 size={13} />
-      </SureKey>
+      </IconKey>
     </span>
   ) : null;
 

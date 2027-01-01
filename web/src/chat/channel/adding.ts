@@ -9,6 +9,7 @@ export type CardSort = "default" | "recent";
 const LAST_TAB_KEY = "invite.lastTab";
 const HISTORY_SCOPE_KEY = "invite.historyScope";
 const CARD_SORT_KEY = "invite.cardSort";
+const BOT_OPEN_KEY = "invite.botOpen";
 
 /** Last tab in the + panel from which the user added an agent: HISTORY_TAB, "" (local), or a peer node id. */
 export function rememberedInviteTab(): string | undefined {
@@ -28,6 +29,10 @@ export const setInviteHistoryScope = (scope: InviteHistoryScope): void => keep(H
 
 export const cardSortMode = (): CardSort => (kept(CARD_SORT_KEY) === "recent" ? "recent" : "default");
 export const setCardSortMode = (mode: CardSort): void => keep(CARD_SORT_KEY, mode === "recent" ? "recent" : null);
+
+/** Whether the Bot section at the foot of the + panel is expanded (default collapsed). */
+export const inviteBotOpen = (): boolean => kept(BOT_OPEN_KEY) === "1";
+export const setInviteBotOpen = (open: boolean): void => keep(BOT_OPEN_KEY, open ? "1" : null);
 
 // A channel just made with no agent yet (create.tsx): the + beside its members' key opens on it
 // by itself, once (top.tsx): adding its agents is what there is to do in it.

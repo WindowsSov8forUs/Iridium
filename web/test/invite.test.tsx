@@ -555,12 +555,9 @@ describe("invite history tab, tab memory, and card sorting", () => {
     await act(async () => globalRadio.click());
     await until(() => expect(document.body.textContent).toContain("Alice"));
 
-    // Remove templated history entry uses SureKey (two-click confirm) and passes template to deleteKindUse.
+    // Remove templated history entry deletes in a single click and passes template to deleteKindUse.
     const removeBtns = [...document.body.querySelectorAll<HTMLButtonElement>(`button[aria-label="${t("invite.removeHistory")}"]`)];
     await act(async () => removeBtns[1]!.click());
-    expect(delSpy).not.toHaveBeenCalled();
-    const confirmBtn = document.body.querySelector<HTMLButtonElement>(`button[aria-label="${t("invite.removeHistorySure")}"]`)!;
-    await act(async () => confirmBtn.click());
     expect(delSpy).toHaveBeenCalledWith(expect.objectContaining({ agent: "claude", model: "opus", template: "tpl-1" }));
 
     // Guest sees neither the Personal/All scope switch nor the delete button.

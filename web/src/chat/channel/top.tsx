@@ -6,7 +6,7 @@
 import { Menu } from "@base-ui/react/menu";
 import { useQueryClient } from "@tanstack/react-query";
 import { useQuery } from "../../api/query";
-import { Archive, Bot, Check, History, Plus, Users } from "lucide-react";
+import { Archive, Bot, Check, ChevronDown, History, Plus, Users } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { api, farPeopleOf, rawPeople, setFarPeople } from "../../api/client";
 import { TypeBot, type Agent, type AgentChoices, type App, type ChannelBot, type ChannelMember, type ChannelMembers, type Script, type Viewer } from "../../api/types.gen";
@@ -31,7 +31,7 @@ import { availableAgents, invitePeers, sharedKinds } from "../../agentkinds";
 import { AddAgents, farAt, FarRows, intendFarChoices, ITEM, POPUP, type Wake } from "./invite";
 import { HistoryRows } from "./invitehistory";
 import { Deeper, PageOf, Paged, SUB, usePaged, usePages } from "./pages";
-import { HISTORY_TAB, inviteHistoryScope, onAskAdd, onPressAdd, takeAdd } from "./adding";
+import { HISTORY_TAB, inviteBotOpen, inviteHistoryScope, onAskAdd, onPressAdd, setInviteBotOpen, takeAdd } from "./adding";
 import { intendChoices } from "./pick";
 import { ahead as prefetchAhead, lately, useAhead } from "../../prefetch";
 import { agentRow, farAgentRow, type AgentRow } from "./lib";
@@ -586,10 +586,12 @@ const botEntriesOf = (apps: App[], node: string | undefined, group: string): Bot
     .sort((a, b) => (b.createdAt ?? 0) - (a.createdAt ?? 0) || a.id.localeCompare(b.id))
     .map((a) => ({ id: appPrefixAt(a, node), name: a.name, avatar: a.avatar, online: a.online, hasOwner: !!a.owner, group }));
 
-/** Fixed Bot section at the foot of the + panel (visible across node tabs): flat direct toggle rows,
- *  sorted newest→oldest, no search box, capped at 5 inline before "全部 Bot ›". */
+/** Collapsible Bot section at the foot of the + panel (visible across node tabs): collapsed by
+ *  default, remembers its last expanded/collapsed state, sorted newest→oldest, capped at 5 inline
+ *  before "全部 Bot ›". */
 export function BotList({ id }: { id: string }) {
   const qc = useQueryClient();
+  const [open, setOpen] = useState(inviteBotOpen);
   const members = useMembers(id);
   const far = isFar(id);
   const node = farNode(id);
@@ -612,9 +614,17 @@ export function BotList({ id }: { id: string }) {
   if (!entries.length) return null;
 
   const isJoined = (e: BotEntry) => (members?.bots ?? []).some((b) => b.member === e.id);
+  const toggleOpen = () => {
+    const next = !open;
+    setOpen(next);
+    setInviteBotOpen(next);
+  };
 
   // Everyone else stays as they are, "*" too: it brings no Bot in.
-  const toggle = (e: BotEntry) => run(() => api.setPeople(id, isJoined(e) ? people.filter((p) => p !== e.id) : [...people, e.id]));
+  const toggle = (e: BotEntry) => {
+    setInviteBotOpen(true);
+    run(() => api.setPeople(id, isJoined(e) ? people.filter((p) => p !== e.id) : [...people, e.id]));
+  };
 
   const renderRow = (e: BotEntry) => {
     const joined = isJoined(e);
@@ -645,24 +655,39 @@ export function BotList({ id }: { id: string }) {
 
   return (
     <div className="mt-1 border-t border-(--edge) pt-1">
-      <div className={HEAD}>Bot</div>
-      {renderGrouped(entries.slice(0, 5))}
-      {entries.length > 5 && (
-        <Deeper
-          title={t("bot.all")}
-          i={0}
-          popup={cn(POPUP, SUB)}
-          row={
-            <>
-              <Bot size={15} className="shrink-0 text-ink-2" />
-              <span className="min-w-0 flex-1 truncate">{t("bot.all")}</span>
-            </>
-          }
-        >
-          <div className="g-stagger flex max-h-[min(calc(320px*var(--s)),55vh)] flex-col overflow-y-auto">
-            {renderGrouped(entries)}
-          </div>
-        </Deeper>
+      <button
+        type="button"
+        data-bot-toggle=""
+        aria-expanded={open}
+        onClick={toggleOpen}
+        className="g-press flex h-7 w-full cursor-pointer items-center gap-1.5 rounded-md px-2 text-xs text-ink-2 outline-none select-none hover:g-picked hover:text-ink pointer-coarse:h-9"
+      >
+        <Bot size={13} className="shrink-0 text-ink-3" />
+        <span className="font-medium">Bot</span>
+        <span className="text-[11px] tabular-nums text-ink-3">{entries.length}</span>
+        <ChevronDown size={13} className={cn("ml-auto shrink-0 text-ink-3 transition-transform duration-(--dur-2)", !open && "-rotate-90")} />
+      </button>
+      {open && (
+        <div className="mt-0.5 flex flex-col">
+          {renderGrouped(entries.slice(0, 5))}
+          {entries.length > 5 && (
+            <Deeper
+              title={t("bot.all")}
+              i={0}
+              popup={cn(POPUP, SUB)}
+              row={
+                <>
+                  <Bot size={15} className="shrink-0 text-ink-2" />
+                  <span className="min-w-0 flex-1 truncate">{t("bot.all")}</span>
+                </>
+              }
+            >
+              <div className="g-stagger flex max-h-[min(calc(320px*var(--s)),55vh)] flex-col overflow-y-auto">
+                {renderGrouped(entries)}
+              </div>
+            </Deeper>
+          )}
+        </div>
       )}
     </div>
   );

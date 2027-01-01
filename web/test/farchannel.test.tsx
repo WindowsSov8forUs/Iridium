@@ -345,7 +345,7 @@ describe("far channel + invite tabs", () => {
         </QueryClientProvider>,
       ),
     );
-    const tabBtn = (label: string) => [...document.body.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent?.includes(label));
+    const tabBtn = (label: string) => [...document.body.querySelectorAll<HTMLButtonElement>("button[data-invite-tab]")].find((b) => b.textContent?.includes(label));
     expect(tabBtn(t("term.local"))).toBeTruthy();
     expect(tabBtn("Bot")).toBeUndefined();
     expect(tabBtn("starfx")).toBeTruthy();
@@ -400,6 +400,7 @@ describe("far channel + invite tabs", () => {
         </QueryClientProvider>,
       ),
     );
+    await act(async () => document.body.querySelector<HTMLButtonElement>("[data-bot-toggle]")!.click());
     const scout = [...document.body.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((el) => el.textContent?.includes("Scout"));
     expect(scout).toBeTruthy();
     // Flat direct toggle: clicking adds otae/bot:k1 while keeping "*".
