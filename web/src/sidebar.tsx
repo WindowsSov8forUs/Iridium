@@ -10,7 +10,7 @@
 // on a row fetches its chat ahead.
 import { Menu } from "@base-ui/react/menu";
 import { Popover } from "@base-ui/react/popover";
-import { Archive, ArchiveRestore, RotateCw, Bookmark, Clock, Layers, BookmarkMinus, BookmarkX, Bot, Check, CheckCheck, CornerDownRight, Inbox, ChevronRight, Copy, Ellipsis, ListChecks, ListCollapse, MessageSquarePlus, Moon, Pencil, Pin, PinOff, Plus, Search, Square, FolderPlus, TextSearch, Trash2, UnfoldVertical, Link2Off, Eye, EyeOff } from "lucide-react";
+import { Archive, ArchiveRestore, RotateCw, Bookmark, Clock, BookmarkMinus, BookmarkX, Bot, Check, CheckCheck, CornerDownRight, Inbox, ChevronRight, Copy, Ellipsis, ListChecks, ListCollapse, MessageSquarePlus, Moon, Pencil, Pin, PinOff, Plus, Search, Square, FolderPlus, TextSearch, Trash2, UnfoldVertical, Link2Off, Eye, EyeOff } from "lucide-react";
 import { ConfirmIcon, confirmName, confirmTitle } from "./confirmname";
 import { Fragment, lazy, memo, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactElement, type ReactNode, type RefObject } from "react";
 import { tellSidebarW } from "./irapp";
@@ -29,7 +29,7 @@ import { t, useLang } from "./i18n";
 import { motion, useMoves } from "./motion";
 import { allFolders, parentKey, folderSessions, foldersHolding, FOLD_STEP, foldMore, groupHolding, machineOf, recentList, remotePath, type Folder as FolderNode, type Tree, type WsNode } from "./tree";
 import { sidebarMode, type SidebarMode } from "./sidebarmode";
-import { recentTimeBuckets, setSidebarOverview, toggleSidebarOverview, useSidebarOverview, type RecentBucketKey, type RecentTimeBucket } from "./sidebarzoom";
+import { recentTimeBuckets, setSidebarOverview, useSidebarOverview, type RecentBucketKey, type RecentTimeBucket } from "./sidebarzoom";
 import { useZoomGesture } from "./zoomgesture";
 import { createAt, onOpenPlace, type Place } from "./places";
 import { openWindows } from "./file-window";
@@ -245,7 +245,7 @@ export function Sidebar(p: Props) {
     if (p.searching && overview) setSidebarOverview(false);
   }, [p.searching, overview]);
   const overviewSavedScroll = useRef<number | null>(null);
-  const overviewPicked = useRef(false);
+  const overviewAnchor = useRef<{ flip: string; offset: number | null } | null>(null);
   const prevOverview = useRef(overview);
   useLayoutEffect(() => {
     const el = list.current;
@@ -253,17 +253,32 @@ export function Sidebar(p: Props) {
     prevOverview.current = overview;
     if (overview) {
       overviewSavedScroll.current = el.scrollTop;
-      overviewPicked.current = false;
+      overviewAnchor.current = null;
       el.scrollTop = 0;
-    } else if (!overviewPicked.current && overviewSavedScroll.current !== null) {
+    } else if (overviewAnchor.current) {
+      const anchor = overviewAnchor.current;
+      overviewAnchor.current = null;
+      overviewSavedScroll.current = null;
+      const target = el.querySelector<HTMLElement>(`[data-flip="${CSS.escape(anchor.flip)}"]`);
+      if (target) {
+        if (anchor.offset !== null) {
+          const desired = Math.max(0, Math.min(anchor.offset, Math.max(0, el.clientHeight - 72)));
+          const delta = target.getBoundingClientRect().top - el.getBoundingClientRect().top - desired;
+          el.scrollTop = Math.max(0, el.scrollTop + delta);
+          scrolled.current = el.scrollTop;
+          if (!recent) groupsScroll.current = el.scrollTop;
+        } else {
+          target.scrollIntoView({ block: "nearest", behavior: "auto" });
+        }
+      }
+    } else if (!recent && overviewSavedScroll.current !== null) {
       el.scrollTop = overviewSavedScroll.current;
       scrolled.current = overviewSavedScroll.current;
       overviewSavedScroll.current = null;
     } else {
       overviewSavedScroll.current = null;
-      overviewPicked.current = false;
     }
-  }, [overview]);
+  }, [overview, recent]);
   // A group in another (kumo #428, #477: one level): drawn in it, under its rows, while it is
   // open; one hidden goes under 已隐藏 itself.
   const topKeys = new Set(p.tree.top.map((w) => w.key));
@@ -663,27 +678,27 @@ export function Sidebar(p: Props) {
     () => (overview && recent ? recentTimeBuckets(recentAll) : []),
     [overview, recent, recentAll],
   );
-  const scrollOverviewTarget = (flipKey: string) => {
-    requestAnimationFrame(() => {
-      list.current?.querySelector<HTMLElement>(`[data-flip="${CSS.escape(flipKey)}"]`)?.scrollIntoView({ block: "nearest", behavior: "smooth" });
-    });
+  const captureOverviewAnchor = (ovFlip: string, targetFlip: string) => {
+    const el = list.current;
+    const row = el?.querySelector<HTMLElement>(`[data-flip="${CSS.escape(ovFlip)}"]`);
+    const offset = el && row ? row.getBoundingClientRect().top - el.getBoundingClientRect().top : null;
+    overviewAnchor.current = { flip: targetFlip, offset };
   };
   const pickOverviewGroup = (w: WsNode, parent?: WsNode) => {
-    overviewPicked.current = true;
+    captureOverviewAnchor(`ov:w:${w.key}`, `w:${w.key}`);
     if (parent && !p.expanded(parent.key)) p.toggle(parent.key);
     if (!p.expanded(w.key)) p.toggle(w.key);
     setSidebarOverview(false);
-    scrollOverviewTarget(`w:${w.key}`);
   };
   const pickOverviewBucket = (b: RecentTimeBucket) => {
-    overviewPicked.current = true;
+    const first = b.sessions[0];
+    overviewAnchor.current = first ? { flip: `s:${first.id}`, offset: null } : null;
     setRecentShown((n) => Math.max(n, b.firstIndex + RECENT_STEP));
     setSidebarOverview(false);
-    const first = b.sessions[0];
-    if (first) scrollOverviewTarget(`s:${first.id}`);
   };
   const pickOverviewFavorites = () => {
-    overviewPicked.current = true;
+    overviewAnchor.current = null;
+    overviewSavedScroll.current = null;
     if (!recent && !p.expanded(FAV)) p.toggle(FAV);
     setSidebarOverview(false);
     requestAnimationFrame(() => {
@@ -691,10 +706,9 @@ export function Sidebar(p: Props) {
     });
   };
   const pickOverviewHidden = () => {
-    overviewPicked.current = true;
+    captureOverviewAnchor("ov:hidden", HIDDEN);
     if (!p.expanded(HIDDEN)) p.toggle(HIDDEN);
     setSidebarOverview(false);
-    scrollOverviewTarget(HIDDEN);
   };
   const canPick = useCallback(
     (s: Session, archived: boolean) =>
@@ -1220,7 +1234,7 @@ export function Sidebar(p: Props) {
         onScroll={(e) => {
           const el = e.currentTarget;
           scrolled.current = el.scrollTop;
-          if (!recent) groupsScroll.current = el.scrollTop;
+          if (!recent && !overview) groupsScroll.current = el.scrollTop;
           if (hasMoreRecent && el.scrollHeight - el.scrollTop - el.clientHeight < 200) loadMoreRecent();
         }}
         onPointerDown={recent ? (e) => { if (!picking && !(e.target as Element)?.closest?.("[role=treeitem], button, a, input")) listLp.onPointerDown(e); } : undefined}
@@ -1576,33 +1590,9 @@ export function PlusKey(p: Pick<Props, "panelsCode"> & { dock?: boolean; searchi
   );
 }
 
-function OverviewKey() {
-  useLang();
-  const overview = useSidebarOverview();
-  const label = t(overview ? "sidebar.overviewExit" : "sidebar.overview");
-  return (
-    <Tip label={label} side="bottom">
-      <button
-        type="button"
-        data-sidebar-overview=""
-        aria-label={label}
-        aria-pressed={overview}
-        onClick={toggleSidebarOverview}
-        className={cn(
-          "g-press grid size-8 place-items-center rounded-md text-ink-2 hover:g-picked hover:text-ink pointer-coarse:size-10",
-          overview && "g-picked text-ink",
-        )}
-      >
-        <Layers size={16} />
-      </button>
-    </Tip>
-  );
-}
-
 export function HeadKeys(p: Pick<Props, "searching" | "onSearch" | "panelsCode" | "selected" | "onSelect" | "onConfirm" | "chatCode"> & { tree?: Tree }) {
   return (
     <span className="flex shrink-0 items-center gap-0.5">
-      <OverviewKey />
       <InboxKey selected={p.selected} onSelect={p.onSelect} onConfirm={p.onConfirm} chatCode={p.chatCode} />
       <PlusKey searching={p.searching} onSearch={p.onSearch} panelsCode={p.panelsCode} tree={p.tree} />
     </span>
@@ -2075,7 +2065,14 @@ function ViewPick({ mode, hasAbove = false, index = 0 }: { mode: SidebarMode; ha
   return (
     <Menu.Group style={{ "--i": index } as CSSProperties} className={cn("flex flex-col", hasAbove && "mt-1.5 border-t border-edge pt-1.5")}>
       <Menu.GroupLabel className={MENU_LABEL}>{t("menu.view")}</Menu.GroupLabel>
-      <Menu.RadioGroup value={mode} onValueChange={(v) => sidebarMode.set(v as SidebarMode)} className="flex flex-col">
+      <Menu.RadioGroup
+        value={mode}
+        onValueChange={(v) => {
+          setSidebarOverview(false);
+          sidebarMode.set(v as SidebarMode);
+        }}
+        className="flex flex-col"
+      >
         {(["groups", "recent"] as const).map((v) => (
           <Menu.RadioItem key={v} value={v} closeOnClick className={MENU_PICK}>
             <span className="flex-1">{t(v === "groups" ? "menu.viewGroups" : "menu.viewRecent")}</span>

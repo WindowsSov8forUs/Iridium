@@ -104,6 +104,7 @@ import { barCU, barInvite, barLink, barLog, barSplitFaces } from "./topbar";
 import { setQuickQuote, useQuickQuote } from "./quickquote";
 import { setCUScreenAuto, useCUScreenAuto } from "./chat/channel/custream";
 import { sidebarMode, type SidebarMode } from "./sidebarmode";
+import { setSidebarOverview } from "./sidebarzoom";
 import { oldText } from "./nodebadge";
 import { waveLeaf } from "./wavehue";
 import { orderByLink, placeLink, saveLinkOrder } from "./linkorder";
@@ -954,7 +955,10 @@ function LooksPage({ theme, setTheme }: { theme: ThemePref; setTheme: (v: ThemeP
           <Pills
             label={t("nav.sidebar")}
             value={sidebarMode.use()}
-            onChange={(v) => sidebarMode.set(v as SidebarMode)}
+            onChange={(v) => {
+              setSidebarOverview(false);
+              sidebarMode.set(v as SidebarMode);
+            }}
             options={[
               { value: "groups", label: t("menu.viewGroups") },
               { value: "recent", label: t("menu.viewRecent") },

@@ -53,6 +53,7 @@ import { ToastList, toasts } from "./toast";
 import { buildTree, flat, flatRecent, guestTree, keptTree, FOLD_STEP, scratchKeys, withNodes, type Tree } from "./tree";
 import { useMineTree } from "./onlymine";
 import { sidebarMode } from "./sidebarmode";
+import { cycleSidebarView } from "./sidebarzoom";
 import { useFavorites } from "./favorites";
 import { usePickableGroups } from "./newchannel";
 import { useNodeRows } from "./noderows";
@@ -569,7 +570,7 @@ export function App() {
     setNewGroupOpen(true);
   }, []);
   const onSidebarMode = useCallback(() => {
-    sidebarMode.set(sidebarMode.now() === "recent" ? "groups" : "recent");
+    cycleSidebarView();
   }, []);
   const dockExtras: DockExtras | undefined = phone
     ? {

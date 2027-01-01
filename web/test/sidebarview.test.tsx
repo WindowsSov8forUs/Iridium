@@ -15,6 +15,7 @@ import { MeKey } from "../src/me";
 import { MobileDockBar } from "../src/mobiledock";
 import { NewChannelPick, pickableGroups } from "../src/newchannel";
 import { SIDEBAR_MODE_KEY, sidebarMode } from "../src/sidebarmode";
+import { cycleSidebarView, setSidebarOverview, sidebarViewNow } from "../src/sidebarzoom";
 import { HeadKeys, RECENT_STEP, Sidebar } from "../src/sidebar";
 import { setCarried } from "../src/store";
 import { buildTree, flat, flatRecent, recentList, type Folder, type WsNode } from "../src/tree";
@@ -62,6 +63,7 @@ describe("the groups", () => {
 describe("recent view (time-ordered, local-only, lazy loaded)", () => {
   beforeEach(() => {
     localStorage.clear();
+    setSidebarOverview(false);
     sidebarMode.set("groups");
     setCarried("list", undefined);
     queryClient.clear();
@@ -76,6 +78,7 @@ describe("recent view (time-ordered, local-only, lazy loaded)", () => {
   });
   afterEach(() => {
     vi.restoreAllMocks();
+    setSidebarOverview(false);
     sidebarMode.set("groups");
     localStorage.removeItem(SIDEBAR_MODE_KEY);
     setCarried("list", undefined);
@@ -340,14 +343,19 @@ describe("recent view (time-ordered, local-only, lazy loaded)", () => {
     );
     const btn = host.querySelector<HTMLButtonElement>("[data-sidebar-mode-key]")!;
     expect(btn).not.toBeNull();
+    expect(sidebarViewNow()).toBe("groups");
+    await act(async () => btn.click());
+    expect(sidebarViewNow()).toBe("folded");
     expect(sidebarMode.now()).toBe("groups");
     await act(async () => btn.click());
+    expect(sidebarViewNow()).toBe("recent");
     expect(sidebarMode.now()).toBe("recent");
     await act(async () => btn.click());
+    expect(sidebarViewNow()).toBe("groups");
     expect(sidebarMode.now()).toBe("groups");
 
-    // A phone's bar: the same, and a new channel from its + menu.
-    const onMode = vi.fn(() => sidebarMode.set(sidebarMode.now() === "recent" ? "groups" : "recent"));
+    // A phone's bar: the same 3-state cycle, and a new channel from its + menu.
+    const onMode = vi.fn(() => cycleSidebarView());
     const onNewGr = vi.fn();
     const dockTree = buildTree([S("a", "/a", 1, { updatedAt: 100 })], [{ id: 1, name: "Alpha", path: "/a" }], "未归类", 0);
     const dockPickable = pickableGroups(dockTree, [], { id: "me", name: "kumo", host: true, hostAccess: true } as never, [], []);
@@ -373,7 +381,85 @@ describe("recent view (time-ordered, local-only, lazy loaded)", () => {
     await act(async () => mobNewCh.click());
     expect(document.body.querySelector("[data-pick-list]")).not.toBeNull();
     await act(async () => host.querySelector<HTMLButtonElement>("[data-dock-key='sidebar-mode']")!.click());
-    expect(sidebarMode.now()).toBe("recent");
+    expect(sidebarViewNow()).toBe("folded");
+    await act(async () => host.querySelector<HTMLButtonElement>("[data-dock-key='sidebar-mode']")!.click());
+    expect(sidebarViewNow()).toBe("recent");
+    await act(async () => host.querySelector<HTMLButtonElement>("[data-dock-key='sidebar-mode']")!.click());
+    expect(sidebarViewNow()).toBe("groups");
+    await act(async () => root.unmount());
+  });
+
+  test("folding all groups preserves remembered expansions and picking a group restores memory plus opens it", async () => {
+    const tree = buildTree(
+      [
+        S("a1", "/a", 1, { updatedAt: 300, title: "Alpha Chat" }),
+        S("b1", "/b", 2, { updatedAt: 200, title: "Beta Chat" }),
+        S("c1", "/c", 3, { updatedAt: 100, title: "Gamma Chat" }),
+      ],
+      [
+        { id: 1, name: "Alpha", path: "/a" },
+        { id: 2, name: "Beta", path: "/b" },
+        { id: 3, name: "Gamma", path: "/c" },
+      ],
+      "未归类",
+      0,
+    );
+    const alphaKey = tree.top[0]!.key;
+    const gammaKey = tree.top[2]!.key;
+    const open = new Set<string>([alphaKey]);
+    const host = document.createElement("div");
+    document.body.append(host);
+    const root = createRoot(host);
+    const render = () =>
+      root.render(
+        <QueryClientProvider client={queryClient}>
+          <Tooltip.Provider>
+            <Sidebar
+              tree={tree}
+              expanded={(k) => open.has(k)}
+              toggle={(k) => {
+                if (open.has(k)) open.delete(k);
+                else open.add(k);
+                render();
+              }}
+              more={() => 0}
+              showMore={() => {}}
+              foldBack={() => {}}
+              selected=""
+              onSelect={() => {}}
+              phone={false}
+              searching={false}
+              search={null}
+              onSearch={() => {}}
+              confirms={[]}
+              onConfirm={() => {}}
+              wsPlus={(_w, el) => el}
+              me={null}
+              chatCode={() => {}}
+              panelsCode={() => {}}
+            />
+          </Tooltip.Provider>
+        </QueryClientProvider>,
+      );
+
+    await act(async () => render());
+    expect(host.textContent).toContain("Alpha Chat");
+    expect(host.textContent).not.toContain("Gamma Chat");
+
+    // Cycle to folded: all children collapse, remembered set untouched.
+    await act(async () => cycleSidebarView());
+    expect(sidebarViewNow()).toBe("folded");
+    expect(host.textContent).not.toContain("Alpha Chat");
+    expect([...open]).toEqual([alphaKey]);
+
+    // Clicking Gamma exits folded, restores Alpha (remembered), and opens Gamma.
+    const gammaRow = host.querySelector<HTMLElement>(`[data-flip="ov:w:${gammaKey}"]`)!;
+    expect(gammaRow).not.toBeNull();
+    await act(async () => gammaRow.click());
+    expect(sidebarViewNow()).toBe("groups");
+    expect(host.textContent).toContain("Alpha Chat");
+    expect(host.textContent).toContain("Gamma Chat");
+    expect(host.textContent).not.toContain("Beta Chat");
     await act(async () => root.unmount());
   });
 

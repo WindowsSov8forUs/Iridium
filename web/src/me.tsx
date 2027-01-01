@@ -2,7 +2,7 @@
 // name, a key to the small panel (settings.tsx), and at its right end a key to the settings window
 // (manage.tsx; kumo, 2026-12-07). Also the bits the panel and the window share: the theme, the
 // language, the segmented control, Iridium's own mark.
-import { Clock, FolderTree, Monitor, Moon, Settings, Sun, UserRound } from "lucide-react";
+import { Clock, FolderTree, ListCollapse, Monitor, Moon, Settings, Sun, UserRound } from "lucide-react";
 import { useEffect } from "react";
 import { SEG_BOX, SEG_KEY, SEG_ON, Segmented } from "./segmented";
 import type { Me } from "./api/types.gen";
@@ -11,7 +11,7 @@ import { NO_ME, useMe, useSettings } from "./data";
 import { setLang, t, useLang, type Lang } from "./i18n";
 import { tellAppLang, tellTheme } from "./irapp";
 import { toggleMine, useOnlyMine } from "./onlymine";
-import { sidebarMode } from "./sidebarmode";
+import { cycleSidebarView, useSidebarView } from "./sidebarzoom";
 import { useConfirms } from "./store";
 import { Avatar, cn, IconKey, IrMark, keep, kept, Tip } from "./ui";
 
@@ -33,7 +33,7 @@ export function MeKey({ open, onOpen, dot, code, settings }: { open: boolean; on
   const name = me.name;
   // The dot: a request waiting (the settings' 请求, kumo 2026-11-27), else a newer release.
   const needs = useConfirms().length > 0;
-  const recent = sidebarMode.use() === "recent";
+  const view = useSidebarView();
   const mine = useOnlyMine();
   // The sidebar mode toggle and settings key at the pill's right end, over it (kumo, 2026-11-27,
   // 2026-12-17): keys of their own, not inside the button. Under a finger taller, not wider: the
@@ -73,12 +73,16 @@ export function MeKey({ open, onOpen, dot, code, settings }: { open: boolean; on
       )}
       <IconKey
         data-sidebar-mode-key=""
-        label={t(recent ? "menu.viewGroups" : "menu.viewRecent")}
-        aria-pressed={recent}
-        onClick={() => sidebarMode.set(recent ? "groups" : "recent")}
-        className="size-8 text-ink-4 transition-colors hover:text-ink-2 duration-(--dur-2) pointer-coarse:h-9 pointer-coarse:w-8"
+        data-sidebar-view={view}
+        label={t(view === "groups" ? "sidebar.foldAll" : view === "folded" ? "menu.viewRecent" : "menu.viewGroups")}
+        aria-pressed={view !== "groups"}
+        onClick={cycleSidebarView}
+        className={cn(
+          "size-8 transition-colors duration-(--dur-2) pointer-coarse:h-9 pointer-coarse:w-8",
+          view === "folded" ? "g-picked text-ink" : "text-ink-4 hover:text-ink-2",
+        )}
       >
-        {recent ? <Clock size={16} /> : <FolderTree size={16} />}
+        {view === "recent" ? <Clock size={16} /> : view === "folded" ? <ListCollapse size={16} /> : <FolderTree size={16} />}
       </IconKey>
       {settings && (
         <IconKey label={t("nav.me")} onClick={settings} onPointerEnter={code} onPointerDown={code} className="size-8 text-ink-4 transition-colors hover:text-ink-2 duration-(--dur-2) pointer-coarse:h-9 pointer-coarse:w-8">

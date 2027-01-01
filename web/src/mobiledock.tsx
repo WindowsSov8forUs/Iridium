@@ -6,10 +6,9 @@
 import { Menu } from "@base-ui/react/menu";
 import { Popover } from "@base-ui/react/popover";
 import { waveTint } from "./wavehue";
-import { BookOpen, ChevronDown, ChevronLeft, Clock, FileUp, FolderPlus, FolderTree, Gauge, Layers, MessageSquarePlus, Plus, Search, Settings, UserRound } from "lucide-react";
+import { BookOpen, ChevronDown, ChevronLeft, Clock, FileUp, FolderPlus, FolderTree, Gauge, ListCollapse, MessageSquarePlus, Plus, Search, Settings, UserRound } from "lucide-react";
 import { toggleMine, useOnlyMine } from "./onlymine";
-import { toggleSidebarOverview, useSidebarOverview } from "./sidebarzoom";
-import { sidebarMode } from "./sidebarmode";
+import { useSidebarView } from "./sidebarzoom";
 import { openChat, openSettings } from "./route";
 import { NewChannelPop, type PickableGroups } from "./newchannel";
 import { useLayoutEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
@@ -405,9 +404,8 @@ export function MobileDockBar({
   onHistory,
 }: MobileDockProps) {
   useLang();
-  const recent = sidebarMode.use() === "recent";
+  const view = useSidebarView();
   const mine = useOnlyMine();
-  const overview = useSidebarOverview();
   const items: PagerItem[] = [];
   if (onSettings) {
     items.push({
@@ -538,24 +536,6 @@ export function MobileDockBar({
       ),
     });
   }
-  if (onSidebarMode) {
-    items.push({
-      k: "sidebar-overview",
-      el: (
-        <button
-          type="button"
-          data-dock-key="sidebar-overview"
-          aria-label={t(overview ? "sidebar.overviewExit" : "sidebar.overview")}
-          aria-pressed={overview}
-          title={t(overview ? "sidebar.overviewExit" : "sidebar.overview")}
-          onClick={toggleSidebarOverview}
-          className={cn(DOCK_KEY, overview && "g-picked text-ink")}
-        >
-          <Layers size={17} strokeWidth={1.8} aria-hidden="true" />
-        </button>
-      ),
-    });
-  }
   items.push({
     k: "quota",
     el: (
@@ -585,13 +565,20 @@ export function MobileDockBar({
         <button
           type="button"
           data-dock-key="sidebar-mode"
-          aria-label={t(recent ? "menu.viewGroups" : "menu.viewRecent")}
-          aria-pressed={recent}
-          title={t(recent ? "menu.viewGroups" : "menu.viewRecent")}
+          data-sidebar-view={view}
+          aria-label={t(view === "groups" ? "sidebar.foldAll" : view === "folded" ? "menu.viewRecent" : "menu.viewGroups")}
+          aria-pressed={view !== "groups"}
+          title={t(view === "groups" ? "sidebar.foldAll" : view === "folded" ? "menu.viewRecent" : "menu.viewGroups")}
           onClick={onSidebarMode}
-          className={cn(DOCK_KEY, recent && "g-picked text-ink")}
+          className={cn(DOCK_KEY, view !== "groups" && "g-picked text-ink")}
         >
-          {recent ? <Clock size={17} strokeWidth={1.8} aria-hidden="true" /> : <FolderTree size={17} strokeWidth={1.8} aria-hidden="true" />}
+          {view === "recent" ? (
+            <Clock size={17} strokeWidth={1.8} aria-hidden="true" />
+          ) : view === "folded" ? (
+            <ListCollapse size={17} strokeWidth={1.8} aria-hidden="true" />
+          ) : (
+            <FolderTree size={17} strokeWidth={1.8} aria-hidden="true" />
+          )}
         </button>
       ),
     });

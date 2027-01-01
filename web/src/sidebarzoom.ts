@@ -1,7 +1,9 @@
-// Sidebar semantic zoom overview state (kumo #1, #144): shared between Sidebar (desktop HeadKeys +
-// zoom gesture) and MobileDockBar (phone bottom dock button, placed after only-mine and before quota).
+// Sidebar semantic zoom / fold-all overview state (kumo #1, #144, #251, #253, #256, #258):
+// unifies grouped semantic zoom-out with the 3-state sidebar view toggle (groups -> folded -> recent),
+// while gestures (Ctrl+wheel / pinch) also toggle overview in both groups and recent modes.
 import { useSyncExternalStore } from "react";
 import type { Session } from "./api/types.gen";
+import { sidebarMode } from "./sidebarmode";
 
 let overviewOn = false;
 const subs = new Set<() => void>();
@@ -17,8 +19,31 @@ export function setSidebarOverview(on: boolean) {
   tell();
 }
 
-export function toggleSidebarOverview() {
-  setSidebarOverview(!overviewOn);
+export type SidebarView = "groups" | "folded" | "recent";
+
+export function sidebarViewNow(): SidebarView {
+  return sidebarMode.now() === "recent" ? "recent" : overviewOn ? "folded" : "groups";
+}
+
+export function useSidebarView(): SidebarView {
+  const mode = sidebarMode.use();
+  const overview = useSidebarOverview();
+  return mode === "recent" ? "recent" : overview ? "folded" : "groups";
+}
+
+/** 3-state sidebar view cycle (kumo #251, #253): groups (remembered folds) -> folded (all groups
+ *  collapsed without overwriting memory) -> recent (time-ordered) -> groups. */
+export function cycleSidebarView() {
+  const mode = sidebarMode.now();
+  if (mode === "groups" && !overviewOn) {
+    setSidebarOverview(true);
+  } else if (mode === "groups") {
+    setSidebarOverview(false);
+    sidebarMode.set("recent");
+  } else {
+    setSidebarOverview(false);
+    sidebarMode.set("groups");
+  }
 }
 
 export type RecentBucketKey = "today" | "yesterday" | "week" | "month" | "earlier";
