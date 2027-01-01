@@ -31,15 +31,15 @@ func (h relayHost) TriggerWords(on []api.Trigger) string { return h.s.triggerWor
 func (h relayHost) OnText(ts []api.Trigger) string       { return h.s.onText(ts) }
 func (h relayHost) UnnoteInput(input string)             { h.s.unnoteInput(input) }
 func (h relayHost) Spawned(id string) *api.Spawned {
-	if h.s.own != nil {
-		by := h.s.createdBySession(id)
-		if by == "" {
-			return nil
-		}
-		_, ch, _ := ownership.SplitChannel(h.s.own.HomeOf(id))
-		return &api.Spawned{By: by, Channel: ch}
+	if h.s.own == nil {
+		return nil
 	}
-	return h.s.spawnedOf(id)
+	by := h.s.createdBySession(id)
+	if by == "" {
+		return nil
+	}
+	_, ch, _ := ownership.SplitChannel(h.s.own.HomeOf(id))
+	return &api.Spawned{By: by, Channel: ch}
 }
 func (h relayHost) TellIn(id, ch string) bool { return h.s.tellIn(id, ch) }
 func (h relayHost) ReadsChanged(ch string)    { h.s.readsChanged(ch) }

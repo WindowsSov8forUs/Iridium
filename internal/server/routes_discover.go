@@ -506,11 +506,7 @@ func (s *Server) patch(ctx context.Context, id string, req api.SessionPatch) err
 			// Only agents started here that still follow this channel's directory
 			// move with it. Attached sessions and explicit overrides stay put.
 			for _, sid := range s.ch.Agents(id) {
-				if s.own != nil {
-					if s.own.HomeOf(sid) != s.ownFullChannel(id) {
-						continue
-					}
-				} else if sp := s.spawnedOf(sid); sp == nil || sp.Channel != id {
+				if s.own == nil || s.own.HomeOf(sid) != s.ownFullChannel(id) {
 					continue
 				}
 				st, ok := s.m.Where(sid)

@@ -573,7 +573,7 @@ func (s *Server) ownFullChannel(ch string) string {
 }
 
 func (s *Server) peerOwnership(app string) bool {
-	if app == "" {
+	if app == "" || s.noOwnership.Load() {
 		return false
 	}
 	if s.far != nil {
@@ -665,7 +665,7 @@ func (s *Server) initOwnership() {
 }
 
 // SupportsOwnership reports whether this node runs the ownership sync service.
-func (p linkPeer) SupportsOwnership() bool { return p.s.own != nil }
+func (p linkPeer) SupportsOwnership() bool { return p.s.own != nil && !p.s.noOwnership.Load() }
 
 // SyncOwnership implements sessions.OwnershipPeer (opaque passthrough).
 func (p linkPeer) SyncOwnership(ctx context.Context, raw json.RawMessage) (json.RawMessage, error) {
@@ -1604,40 +1604,34 @@ func (s *Server) ownershipViewWith(snap *ownership.Snapshot, vis store.Visibilit
 	return out
 }
 
-// peerHolders returns (peers, forChannel) for sid via ownership (legacy held: only when s.own is nil).
+// peerHolders returns (peers, forChannel) for sid via ownership.
 func (s *Server) peerHolders(sid string) ([]string, bool) {
-	if s.own != nil {
-		v, ok := s.own.Inspect(sid)
-		if !ok {
-			return nil, false
-		}
-		return s.own.SeatPeers(sid), v.ForChannel
+	if s.own == nil {
+		return nil, false
 	}
-	return s.holdersOf(sid)
+	v, ok := s.own.Inspect(sid)
+	if !ok {
+		return nil, false
+	}
+	return s.own.SeatPeers(sid), v.ForChannel
 }
 
 // peerDrives reports whether peer currently holds an active seat for sid (via ownership).
 func (s *Server) peerDrives(peer, sid string) bool {
-	if s.own != nil {
-		return s.own.PeerHoldsSeat(sid, peer)
-	}
-	return s.heldBy(peer, sid)
+	return s.own != nil && s.own.PeerHoldsSeat(sid, peer)
 }
 
 // peerHoldValue returns (forChannel, ok) for peer's seat on sid via ownership.
 func (s *Server) peerHoldValue(peer, sid string) (bool, bool) {
-	if s.own != nil {
-		if !s.own.PeerHoldsSeat(sid, peer) {
-			return false, false
-		}
-		v, ok := s.own.Inspect(sid)
-		return ok && v.ForChannel, true
+	if s.own == nil || !s.own.PeerHoldsSeat(sid, peer) {
+		return false, false
 	}
-	return s.heldValue(peer, sid)
+	v, ok := s.own.Inspect(sid)
+	return ok && v.ForChannel, true
 }
 
-// createdBySession resolves sid's parent agent session ID via ownership (falling back
-// to legacy spawned: only when s.own is nil).
+// createdBySession resolves sid's parent agent session ID via ownership (for local
+// sessions) or the channel node's spawned record (for far sessions).
 func (s *Server) createdBySession(sid string) string {
 	if s.far != nil && s.far.Far(sid) != "" {
 		if sp := s.spawnedOf(sid); sp != nil {
@@ -1645,18 +1639,15 @@ func (s *Server) createdBySession(sid string) string {
 		}
 		return ""
 	}
-	if s.own != nil {
-		cb := s.own.CreatedByOf(sid)
-		if cb == "" {
-			return ""
-		}
-		if parent, ok := s.sessionOf(cb); ok {
-			return parent
-		}
+	if s.own == nil {
 		return ""
 	}
-	if sp := s.spawnedOf(sid); sp != nil {
-		return sp.By
+	cb := s.own.CreatedByOf(sid)
+	if cb == "" {
+		return ""
+	}
+	if parent, ok := s.sessionOf(cb); ok {
+		return parent
 	}
 	return ""
 }

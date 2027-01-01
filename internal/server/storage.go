@@ -725,20 +725,16 @@ func (s *Server) residuals(ctx context.Context, c caller) ([]string, map[string]
 		if row.Live || row.Archived || row.Gone || row.Offline || row.Subagent || row.Status != api.StatusIdle || !list.allowed[id] || !vis.Shown(string(row.Agent), id) {
 			continue
 		}
-		if s.own != nil {
-			v, ok := s.own.Inspect(id)
-			if !ok || !v.ForChannel {
-				continue
-			}
-			archOnly, _ := s.own.IsArchivedOnly(id)
-			if !archOnly {
-				continue
-			}
-		} else {
-			sp := s.spawnedOf(id)
-			if sp == nil || !slices.Contains(chs, sp.Channel) {
-				continue
-			}
+		if s.own == nil {
+			continue
+		}
+		v, ok := s.own.Inspect(id)
+		if !ok || !v.ForChannel {
+			continue
+		}
+		archOnly, _ := s.own.IsArchivedOnly(id)
+		if !archOnly {
+			continue
 		}
 		if slices.ContainsFunc(chs, func(ch string) bool {
 			v, ok := vis.Row("", ch)

@@ -1657,8 +1657,7 @@ func TestOwnershipPhase3Regressions(t *testing.T) {
 		}
 		// Part 2.5: old peer lets go via Close -> immediate archive.
 		a2, r2 := start(t), start(t)
-		a2.s.own.Close()
-		a2.s.own = nil
+		a2.s.noOwnership.Store(true)
 		app2 := pairLink(t, r2, a2).App
 		ca, cr := makeChannel(t, a2, "ca"), makeChannel(t, r2, "cr")
 		s := addLocalAgent(t, r2, cr, "L")
@@ -2112,8 +2111,7 @@ func TestOwnershipStage3cRegressions(t *testing.T) {
 			})
 		}
 		// Old peer (no ownership sync): plain leave after bring-back still archives immediately.
-		a.s.own.Close()
-		a.s.own = nil
+		a.s.noOwnership.Store(true)
 		a.want(200, "web", "DELETE", "/v1/internal/channels/"+ca+"/members/"+url.PathEscape(mem), nil, nil)
 		waitCond(t, "old-peer re-archived", func() bool {
 			st, err := r.s.m.State(c)
@@ -2331,8 +2329,7 @@ func TestOwnershipStage3cRegressions(t *testing.T) {
 		}
 		// Real old peer omitting ChannelID still restores via drove:/peer recoverable check.
 		a2, r2 := start(t), start(t)
-		a2.s.own.Close()
-		a2.s.own = nil
+		a2.s.noOwnership.Store(true)
 		app2 := pairLink(t, r2, a2).App
 		caOld := makeChannel(t, a2, "ca-old")
 		cOld := addFar(t, a2, app2, caOld, "OldR")
@@ -2504,8 +2501,7 @@ func TestOwnershipStage3cRegressions(t *testing.T) {
 		for _, kind := range []string{"forChannel", "standalone"} {
 			t.Run(kind, func(t *testing.T) {
 				a, r := start(t), start(t)
-				a.s.own.Close()
-				a.s.own = nil
+				a.s.noOwnership.Store(true)
 				app := pairLink(t, r, a).App
 				ca := makeChannel(t, a, "ca")
 				var c string
@@ -2547,8 +2543,7 @@ func TestOwnershipStage3cRegressions(t *testing.T) {
 			t.Run(name, func(t *testing.T) {
 				a, r := start(t), start(t)
 				if old {
-					a.s.own.Close()
-					a.s.own = nil
+					a.s.noOwnership.Store(true)
 				}
 				app := pairLink(t, r, a).App
 				ca, cr := makeChannel(t, a, "ca"), makeChannel(t, r, "cr")
