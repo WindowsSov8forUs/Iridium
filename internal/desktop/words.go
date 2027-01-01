@@ -29,6 +29,7 @@ var enWords = map[string]string{
 	"提醒":         "Mentions and notes",
 	"后台运行":       "Running in the background",
 	"后台运行中，接收通知": "Running in the background for notifications",
+	"语音中":        "In voice",
 
 	"此电脑":     "This computer",
 	"设置":      "Settings",

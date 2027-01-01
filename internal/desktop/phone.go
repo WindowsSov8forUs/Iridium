@@ -178,10 +178,22 @@ func downloadName(raw string) (link, name string) {
 	return link, name
 }
 
-// back is the system's back key: the page shown goes back a step of its own; from its first page,
-// or with none, the app goes to the background. The app's own page goes back to the Iridium shown
+// shutJS shuts what is open over the page, the last opened first, as Esc does: a menu, a card, a
+// preview, the list pulled up over a chat. A window that is a step of the page's own
+// (web/src/route.ts over) is not one: the page goes back from it.
+const shutJS = `(function(){var open=[].filter.call(document.querySelectorAll("[role=dialog][data-open],[role=alertdialog][data-open],[role=menu][data-open],[role=listbox][data-open]"),function(e){return e.getClientRects().length});var at=open.pop();if(at&&!open.length&&/^#\/(settings|usage|link)/.test(location.hash))return false;if(!at&&document.querySelector(".phone-sheet:not([inert])"))at=document.body;if(!at)return false;if(at.contains(document.activeElement)&&at!==document.body)at=document.activeElement;at.dispatchEvent(new KeyboardEvent("keydown",{key:"Escape",code:"Escape",bubbles:true,cancelable:true}));return true})()`
+
+// back is the system's back key: what is open over the page shuts (shutJS), else the page shown
+// goes back a step of its own; from its first page, or with none, the app goes to the background. The app's own page goes back to the Iridium shown
 // before it, on a computer too (应用设置's keys back).
 func (u *ui) back(m *mainWin) {
+	if isPhone {
+		if did, err := phone.Ask(shutJS); err != nil {
+			appLog()("back: %v", err)
+		} else if did == "true" {
+			return
+		}
+	}
 	u.mu.Lock()
 	shown, view, p, prev := m.shown, m.view, m.panes[m.shown], m.lastShown
 	u.mu.Unlock()

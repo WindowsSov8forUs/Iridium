@@ -41,6 +41,16 @@ func Model() (string, error) {
 // Paper is the pages' ground ("#rrggbb"), which shows under the system's bars.
 func Paper(color string) error { return call("paper", map[string]string{"color": color}, nil) }
 
+// Ask runs js in the page in front and is what it comes to, as JSON: null with none, or one that
+// does not answer.
+func Ask(js string) (string, error) {
+	var r struct {
+		JSON string `json:"json"`
+	}
+	err := call("ask", map[string]string{"js": js}, &r)
+	return r.JSON, err
+}
+
 // Leave puts the app in the background, as the back key does where there is nothing to go back to.
 func Leave() error { return call("leave", nil, nil) }
 
@@ -50,14 +60,18 @@ func Browse(url string) error { return call("browse", map[string]string{"url": u
 // Front puts away the browser Browse opened over the app.
 func Front() error { return call("front", nil, nil) }
 
+// Save puts a copy of the file at path in the system's Downloads.
+func Save(path string) error { return call("save", map[string]string{"path": path}, nil) }
+
 // NoticeWords are the app's kinds of notifications as the system's settings list them (Asks,
-// Told, Kept), what the one that stands while the app is kept running says, and the picture of
-// them all in the status bar: a PNG, its alpha alone.
+// Told, Kept), what the one that stands while the app is kept running says, and what it says in
+// voice (Voice), and the picture of them all in the status bar: a PNG, its alpha alone.
 type NoticeWords struct {
 	Asks     string `json:"asks"`
 	Told     string `json:"told"`
 	Kept     string `json:"kept"`
 	KeptText string `json:"keptText"`
+	Voice    string `json:"voiceText"`
 	Icon     []byte `json:"icon"`
 }
 

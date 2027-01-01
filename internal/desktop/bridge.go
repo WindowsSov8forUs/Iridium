@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	"github.com/kumoSleeping/iridium/internal/phone"
 )
 
 // The pages' side of the app on mygo. An Iridium's page (web/src/irapp.ts) and the app's own
@@ -539,8 +540,12 @@ func (u *ui) guard(p *mygo.Page, origin string) {
 			d.tell(downloadNotice{ID: l.URL, Name: filepath.Base(l.Path), State: "gone"})
 		}
 	})
+	if isPhone {
+		// None made: MyGo's web view opens the link in the browser. Without this MyGo's Go side opens it too.
+		p.SetWindowOpenHandler(func(mygo.WindowOpenRequest) *mygo.WindowOptions { return nil })
+	}
 	p.SetPermissionHandler(func(r mygo.PermissionRequest) bool {
-		if origin == "" || r.Origin != origin {
+		if origin == "" || originOf(r.Origin) != origin { // Android's ends in a slash
 			return false
 		}
 		for _, k := range r.Permissions {
@@ -568,7 +573,14 @@ func (d downloads) failed(id, raw, name string, err error) {
 func (d downloads) done(id, raw, path string) {
 	pageLog()("download %s done", pathOf(raw))
 	d.tell(downloadNotice{ID: id, Name: filepath.Base(path), State: "done"})
-	go mygo.Shell.ShowItemInFolder(path) // a phone's: its share sheet, which saves it too
+	go func() {
+		if isPhone { // its share sheet, beside: on many a phone that has nothing that saves
+			if err := phone.Save(path); err != nil {
+				pageLog()("download not in Downloads: %v", err)
+			}
+		}
+		mygo.Shell.ShowItemInFolder(path)
+	}()
 }
 
 // fetch saves raw, of p's own Iridium, at path with p's cookies (download.go).
