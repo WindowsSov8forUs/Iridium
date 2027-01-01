@@ -6,7 +6,7 @@ import { expect, test, vi, onTestFinished } from "vitest";
 import { api, queryClient as qc } from "../src/api/client";
 import { t } from "../src/i18n";
 import { choicesQ } from "../src/chat/choices";
-import { Hand, deckOf, inviteOnly, membersOf, type Card } from "../src/chat/channel/hand";
+import { Hand, inviteOnly, membersOf, stageOf, wheelArc, type Card } from "../src/chat/channel/hand";
 import { dropPicks, takePicks, undeal } from "../src/chat/channel/picks";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -231,21 +231,354 @@ test("the first successful invitation wakes on the creator's words after a refus
   }
 });
 
-test("the deck compresses before it scrolls and leaves room for the focused card", () => {
-  const width = 164;
-  const area = 860;
-  const pair = deckOf(2, area, width, false);
-  const group = deckOf(6, area, width, false);
-  const crowded = deckOf(16, area, width, false);
-  expect(pair.step).toBeLessThan(width);
-  expect(group.step).toBeLessThan(pair.step);
-  expect(group.overflow).toBe(false);
-  expect(crowded.step).toBeLessThan(group.step);
-  expect(crowded.overflow).toBe(true);
-  expect(deckOf(24, area, width, false).step).toBe(crowded.step);
+test("stageOf keeps left and right cards on one unbroken rainbow arc with an arc-aligned divider", () => {
+  const area = 960;
+  const cw = 164;
+  const single = stageOf(0, 6, area, cw, false);
+  const split = stageOf(1, 6, area, cw, false, 240);
 
-  const opened = deckOf(6, area, width, false, 2);
-  expect(opened.slotX(1)).toBeLessThan(group.slotX(1));
-  expect(opened.slotX(3)).toBeGreaterThan(group.slotX(3));
-  expect(opened.slotX(3) - opened.slotX(2)).toBeGreaterThanOrEqual(width);
+  // Curvature stays identical before and after splitting.
+  expect(split.radius).toBe(single.radius);
+  expect(split.maxDeg).toBe(single.maxDeg);
+  expect(split.arcCenter).toBe(area / 2);
+
+  // Left card hugs the divider by divGap and right card starts divGap past the divider.
+  const leftEdge = split.leftSlot(0, 0).x + cw;
+  const rightEdge = split.leftW + split.rightSlot(0, 0).x;
+  expect(split.leftW - leftEdge).toBe(split.divGap);
+  expect(rightEdge - split.leftW).toBe(split.divGap);
+
+  // Divider tilt matches the exact rainbow arc angle at leftW.
+  expect(split.dividerRot).toBeCloseTo(wheelArc(split.leftW, split.arcCenter, split.radius, split.maxDeg).r, 4);
+});
+
+test("joint Harness filter and machine chips filter recent cards and reset mixed on host switch", async () => {
+  qc.clear();
+  localStorage.clear();
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  const claudeChoices = { models: [{ value: "sonnet", name: "Sonnet", default: true, efforts: ["high"] }], efforts: ["high"] };
+  const agyChoices = { models: [{ value: "neon", name: "Gemini Neon", default: true, efforts: ["high"] }], efforts: ["high"] };
+  const piChoices = { models: [{ value: "ds", name: "DeepSeek", default: true }], efforts: [] };
+  qc.setQueryData(["me"], { id: "home/o1", node: "home", admin: true, bash: true, all: true });
+  qc.setQueryData(["apps"], {
+    ownName: "Kumo-2",
+    apps: [
+      { id: "home", name: "Kumo-2", host: true },
+      { id: "starfx", name: "starfx", far: true, shares: ["agy"], type: "iridium", online: true, linkGrant: { all: true } },
+    ],
+    logins: [{ app: "starfx", id: "agy", name: "Antigravity", approvedAt: 1 }],
+  });
+  qc.setQueryData(["agents"], [
+    { agent: "claude", name: "Claude" },
+    { agent: "pi", name: "pi" },
+  ]);
+  qc.setQueryData(choicesQ("claude", { channel: "c2" }).queryKey, claudeChoices);
+  qc.setQueryData(choicesQ("pi", { channel: "c2" }).queryKey, piChoices);
+  qc.setQueryData(choicesQ("agy", { node: "starfx", login: "agy" }).queryKey, agyChoices);
+  qc.setQueryData(["members", "c2"], { channel: "c2", me: "home/o1", members: [] });
+  qc.setQueryData(["templates", 0, "", ""], []);
+  qc.setQueryData(["appearances", 0, "", ""], []);
+  qc.setQueryData(["modeluses", 0, ""], [
+    { node: "starfx", agent: "agy", model: "neon", used: 300 },
+    { agent: "claude", model: "sonnet", used: 200 },
+    { agent: "pi", model: "ds", used: 100 },
+  ]);
+  vi.spyOn(api, "agentChoices").mockResolvedValue(claudeChoices);
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      observe() {}
+      disconnect() {}
+    },
+  );
+  onTestFinished(async () => {
+    await act(async () => root.unmount());
+    dropPicks("c2");
+    undeal("c2");
+    host.remove();
+    qc.clear();
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  await act(async () =>
+    root.render(
+      <QueryClientProvider client={qc}>
+        <Tooltip.Provider>
+          <Hand channel="c2" show />
+        </Tooltip.Provider>
+      </QueryClientProvider>,
+    ),
+  );
+
+  const cardNames = () => Array.from(host.querySelectorAll<HTMLElement>("[data-card-pick]")).map((n) => n.getAttribute("aria-label") ?? "");
+  // Default: all hosts & all Harnesses mixed by recency; Roles button visible on desktop.
+  expect(cardNames()).toEqual(["Gemini Neon · starfx", "Sonnet · Kumo-2", "DeepSeek · Kumo-2"]);
+  expect(host.querySelector(`[aria-label="${t("settings.roles")}"]`)).not.toBeNull();
+  expect(host.querySelector("[data-harness-filter]")).not.toBeNull();
+
+  // Click Claude icon to toggle Claude off -> Gemini Neon & DeepSeek remain.
+  await act(async () => host.querySelector<HTMLButtonElement>('[data-harness-key="claude"]')!.click());
+  expect(cardNames()).toEqual(["Gemini Neon · starfx", "DeepSeek · Kumo-2"]);
+
+  // Right-click Claude icon to isolate only Claude.
+  await act(async () => {
+    host.querySelector<HTMLButtonElement>('[data-harness-key="claude"]')!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+  });
+  expect(cardNames()).toEqual(["Sonnet · Kumo-2"]);
+
+  // Selecting Kumo-2 machine chip shows Kumo-2 recent with all of Kumo-2's Harnesses mixed again.
+  await act(async () => host.querySelector<HTMLButtonElement>('[data-host-chip="local"]')!.click());
+  expect(cardNames()).toEqual(["Sonnet · Kumo-2", "DeepSeek · Kumo-2"]);
+  expect(host.querySelector<HTMLButtonElement>('[data-harness-key="agy"]')!.disabled).toBe(true);
+
+  // Clicking Kumo-2 again returns to all-hosts recent.
+  await act(async () => host.querySelector<HTMLButtonElement>('[data-host-chip="local"]')!.click());
+  expect(cardNames()).toEqual(["Gemini Neon · starfx", "Sonnet · Kumo-2", "DeepSeek · Kumo-2"]);
+
+  // Picking a card opens the divider and leaves the source card on the right with a ×1 badge.
+  expect(host.querySelector("[data-stage-divider]")).toBeNull();
+  await act(async () => host.querySelector<HTMLElement>("[data-card-pick]")!.click());
+  expect(host.querySelector("[data-stage-divider]")).not.toBeNull();
+  expect(host.querySelectorAll("[data-placed-card]").length).toBe(1);
+  expect(host.querySelector("[data-model-source]")!.textContent).toContain("×1");
+});
+
+test("phone width hides the bottom Roles button while keeping the far-left Harness filter", async () => {
+  qc.clear();
+  localStorage.clear();
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  const choices = { models: [{ value: "sonnet", name: "Sonnet", default: true }], efforts: [] };
+  qc.setQueryData(["me"], { id: "home/o1", node: "home", admin: true, bash: true, all: true });
+  qc.setQueryData(["apps"], { ownName: "Kumo-2", apps: [{ id: "home", name: "Kumo-2", host: true }], logins: [] });
+  qc.setQueryData(["agents"], [
+    { agent: "claude", name: "Claude" },
+    { agent: "pi", name: "pi" },
+  ]);
+  qc.setQueryData(choicesQ("claude", { channel: "c3" }).queryKey, choices);
+  qc.setQueryData(choicesQ("pi", { channel: "c3" }).queryKey, choices);
+  qc.setQueryData(["members", "c3"], { channel: "c3", me: "home/o1", members: [] });
+  qc.setQueryData(["templates", 0, "", ""], []);
+  qc.setQueryData(["appearances", 0, "", ""], []);
+  qc.setQueryData(["modeluses", 0, ""], []);
+  vi.spyOn(api, "agentChoices").mockResolvedValue(choices);
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      cb: ResizeObserverCallback;
+      constructor(cb: ResizeObserverCallback) {
+        this.cb = cb;
+      }
+      observe(target: Element) {
+        Object.defineProperty(target, "clientWidth", { value: 390, configurable: true });
+        Object.defineProperty(target, "clientHeight", { value: 720, configurable: true });
+        this.cb([], this as unknown as ResizeObserver);
+      }
+      disconnect() {}
+    },
+  );
+  onTestFinished(async () => {
+    await act(async () => root.unmount());
+    dropPicks("c3");
+    undeal("c3");
+    host.remove();
+    qc.clear();
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  await act(async () =>
+    root.render(
+      <QueryClientProvider client={qc}>
+        <Tooltip.Provider>
+          <Hand channel="c3" show />
+        </Tooltip.Provider>
+      </QueryClientProvider>,
+    ),
+  );
+
+  expect(host.querySelector("[data-harness-filter]")).not.toBeNull();
+  expect(host.querySelector(`nav [aria-label="${t("settings.roles")}"]`)).toBeNull();
+});
+
+
+test("excluding a Harness only narrows recent cards, host selection stays recent and excludes hidden models, right-click opens hide menu, and Android hold + contextmenu does not bounce back", async () => {
+  qc.clear();
+  localStorage.clear();
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  const claudeChoices = {
+    models: [
+      { value: "opus", name: "Opus", default: true, efforts: ["high"] },
+      { value: "sonnet", name: "Sonnet", efforts: ["high"] },
+      { value: "haiku", name: "Haiku", efforts: [] },
+    ],
+    efforts: ["high"],
+  };
+  const piChoices = { models: [{ value: "ds", name: "DeepSeek", default: true }], efforts: [] };
+  const agyChoices = { models: [{ value: "neon", name: "Gemini Neon", default: true }], efforts: [] };
+  qc.setQueryData(["me"], { id: "home/o1", node: "home", admin: true, bash: true, all: true });
+  qc.setQueryData(["apps"], {
+    ownName: "Kumo-2",
+    apps: [
+      { id: "home", name: "Kumo-2", host: true },
+      { id: "starfx", name: "starfx", far: true, shares: ["agy"], type: "iridium", online: true, linkGrant: { all: true } },
+    ],
+    logins: [{ app: "starfx", id: "agy", name: "Antigravity", approvedAt: 1 }],
+  });
+  qc.setQueryData(["agents"], [
+    { agent: "claude", name: "Claude" },
+    { agent: "pi", name: "pi" },
+  ]);
+  qc.setQueryData(choicesQ("claude", { channel: "c4" }).queryKey, claudeChoices);
+  qc.setQueryData(choicesQ("pi", { channel: "c4" }).queryKey, piChoices);
+  qc.setQueryData(choicesQ("agy", { node: "starfx", login: "agy" }).queryKey, agyChoices);
+  qc.setQueryData(["members", "c4"], { channel: "c4", me: "home/o1", members: [] });
+  qc.setQueryData(["templates", 0, "", ""], []);
+  qc.setQueryData(["appearances", 0, "", ""], []);
+  qc.setQueryData(["modeluses", 0, ""], [
+    { agent: "claude", model: "opus", used: 300 },
+    { agent: "claude", model: "haiku", used: 200, hidden: true },
+    { node: "starfx", agent: "agy", model: "neon", used: 250 },
+  ]);
+  vi.spyOn(api, "agentChoices").mockResolvedValue(claudeChoices);
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      cb: ResizeObserverCallback;
+      constructor(cb: ResizeObserverCallback) {
+        this.cb = cb;
+      }
+      observe(target: Element) {
+        Object.defineProperty(target, "clientWidth", { value: 1200, configurable: true });
+        Object.defineProperty(target, "clientHeight", { value: 400, configurable: true });
+        this.cb([], this as unknown as ResizeObserver);
+      }
+      disconnect() {}
+    },
+  );
+  onTestFinished(async () => {
+    await act(async () => root.unmount());
+    dropPicks("c4");
+    undeal("c4");
+    host.remove();
+    qc.clear();
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  await act(async () =>
+    root.render(
+      <QueryClientProvider client={qc}>
+        <Tooltip.Provider>
+          <Hand channel="c4" show />
+        </Tooltip.Provider>
+      </QueryClientProvider>,
+    ),
+  );
+
+  // 1200x520 short desktop window still keeps the Roles button (only phone hides it).
+  expect(host.querySelector(`nav [aria-label="${t("settings.roles")}"]`)).not.toBeNull();
+
+  const cardNames = () => Array.from(host.querySelectorAll<HTMLElement>("[data-card-pick]")).map((n) => n.getAttribute("aria-label"));
+  expect(cardNames()).toEqual(["Opus · Kumo-2", "Gemini Neon · starfx", "DeepSeek · Kumo-2"]);
+
+  // Turning off Antigravity only removes Antigravity and never expands unused Claude models.
+  await act(async () => host.querySelector<HTMLButtonElement>('[data-harness-key="agy"]')!.click());
+  expect(cardNames()).toEqual(["Opus · Kumo-2", "DeepSeek · Kumo-2"]);
+
+  // Selecting Kumo-2 stays on Kumo-2 recent and still excludes hidden Haiku and unused Sonnet.
+  await act(async () => host.querySelector<HTMLButtonElement>('[data-host-chip="local"]')!.click());
+  expect(cardNames()).toEqual(["Opus · Kumo-2", "DeepSeek · Kumo-2"]);
+
+  // Android touch hold followed by browser contextmenu stays isolated instead of bouncing back to all.
+  const claudeKey = host.querySelector<HTMLButtonElement>('[data-harness-key="claude"]')!;
+  vi.useFakeTimers();
+  try {
+    const piKey = host.querySelector<HTMLButtonElement>('[data-harness-key="pi"]')!;
+    await act(async () => {
+      piKey.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, button: 0, clientX: 10, clientY: 10 }));
+      vi.advanceTimersByTime(500);
+      piKey.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+      piKey.dispatchEvent(new MouseEvent("pointerup", { bubbles: true }));
+    });
+    expect(piKey.getAttribute("aria-pressed")).toBe("true");
+    expect(claudeKey.getAttribute("aria-pressed")).toBe("false");
+  } finally {
+    vi.useRealTimers();
+  }
+
+  // Right-click on a source card opens the hide-from-recommendations menu.
+  await act(async () => {
+    host.querySelector<HTMLElement>("[data-model-source]")!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 100, clientY: 100 }));
+  });
+  expect(document.querySelector('[role="menu"]')?.textContent).toContain(t("cards.hide"));
+});
+test("clicking the leftmost card keeps it visible past the divider instead of scrolling it behind the divider", async () => {
+  qc.clear();
+  localStorage.clear();
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  const choices = {
+    models: [
+      { value: "m1", name: "Model 1", default: true },
+      { value: "m2", name: "Model 2" },
+      { value: "m3", name: "Model 3" },
+    ],
+    efforts: [],
+  };
+  qc.setQueryData(["me"], { id: "home/o1", node: "home", admin: true, bash: true, all: true });
+  qc.setQueryData(["apps"], { ownName: "Kumo-2", apps: [{ id: "home", name: "Kumo-2", host: true }], logins: [] });
+  qc.setQueryData(["agents"], [{ agent: "claude", name: "Claude" }]);
+  qc.setQueryData(choicesQ("claude", { channel: "c5" }).queryKey, choices);
+  qc.setQueryData(["members", "c5"], { channel: "c5", me: "home/o1", members: [] });
+  qc.setQueryData(["templates", 0, "", ""], []);
+  qc.setQueryData(["appearances", 0, "", ""], []);
+  qc.setQueryData(["modeluses", 0, ""], []);
+  vi.spyOn(api, "agentChoices").mockResolvedValue(choices);
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      cb: ResizeObserverCallback;
+      constructor(cb: ResizeObserverCallback) {
+        this.cb = cb;
+      }
+      observe(target: Element) {
+        Object.defineProperty(target, "clientWidth", { value: 390, configurable: true });
+        Object.defineProperty(target, "clientHeight", { value: 720, configurable: true });
+        this.cb([], this as unknown as ResizeObserver);
+      }
+      disconnect() {}
+    },
+  );
+  onTestFinished(async () => {
+    await act(async () => root.unmount());
+    dropPicks("c5");
+    undeal("c5");
+    host.remove();
+    qc.clear();
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  await act(async () =>
+    root.render(
+      <QueryClientProvider client={qc}>
+        <Tooltip.Provider>
+          <Hand channel="c5" show />
+        </Tooltip.Provider>
+      </QueryClientProvider>,
+    ),
+  );
+
+  await act(async () => host.querySelectorAll<HTMLElement>("[data-card-pick]")[0]!.click());
+  const rightPane = host.querySelector<HTMLElement>("[data-model-strip]")!;
+  // For index 0, maxScrollVisible is 0 so card 0 sits cleanly at divGap right of the divider (never negative!).
+  expect(rightPane.scrollLeft).toBe(0);
 });

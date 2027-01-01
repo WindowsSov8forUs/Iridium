@@ -690,6 +690,7 @@ export const zh = {
   "home.start": "开始",
   "home.nothing": "无结果",
   "hand.rename": "改名",
+  "hand.resize": "调整左右分区",
   "cards.autoName": "随机称呼",
   "cards.hide": "从推荐中隐藏",
   "cards.remove": "移除",

@@ -21,7 +21,7 @@ import { Popover } from "@base-ui/react/popover";
 import { useQueryClient } from "@tanstack/react-query";
 import { useQuery } from "./api/query";
 import { ChevronRight, CircleHelp, Hash, LoaderCircle, UserX, X } from "lucide-react";
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent, type PointerEvent, type ReactNode, type RefObject } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from "react";
 import { api, apiAt, queryClient } from "./api/client";
 import { type Agent, type AgentQuota, type Apps, type Me, type Quota, SystemID, type Usage, type UsageRow } from "./api/types.gen";
 import { hitRate } from "./chat/meters";
@@ -38,6 +38,7 @@ import { useCarriedPick, useListRow } from "./store";
 import { agentName, AGENTS, Avatar, cn, keep, kept, Logo, PeerFace, PHONE, PopSurface, ServerFace, TerminalIcon, Tip, tokens, useMedia } from "./ui";
 import { personPattern, selfNode } from "./who";
 import { byNode, byVia, grouped, groupOf, IRIDIUM, loginOf, type UsageScope } from "./usagevia";
+import { Harnesses, PRESS, useHold } from "./harnesses";
 import { Pills } from "./pills";
 import { quotaQ, quotaRead, usageQuotaQ, useUsageQuota, useRefreshQuota } from "./quota";
 import { UsageQuota } from "./usagequota";
@@ -923,7 +924,7 @@ export function UsagePage() {
               {wide && (
                 <div className="flex items-center gap-4">
                   <Ranges value={days} onChange={(n) => (capture(), setDays(n), setDay(null))} />
-                  <Harnesses on={(a) => !hidden.has(a)} onToggle={(a) => (capture(), toggleHarness(a))} onOnly={(a) => (capture(), onlyHarness(a))} />
+                  <Harnesses className="-mr-1" on={(a) => !hidden.has(a)} onToggle={(a) => (capture(), toggleHarness(a))} onOnly={(a) => (capture(), onlyHarness(a))} />
                 </div>
               )}
             </>
@@ -937,7 +938,7 @@ export function UsagePage() {
               <span className="flex min-w-0 flex-1 justify-center">{fetching}</span>
             </>
           )}
-          <Harnesses on={(a) => !hidden.has(a)} onToggle={(a) => (capture(), toggleHarness(a))} onOnly={(a) => (capture(), onlyHarness(a))} />
+          <Harnesses className="-mr-1" on={(a) => !hidden.has(a)} onToggle={(a) => (capture(), toggleHarness(a))} onOnly={(a) => (capture(), onlyHarness(a))} />
         </div>
       )}
       <div data-pane="" className={cn("win-reach win-foot no-bar relative min-h-0 flex-1 overflow-y-auto pb-4", wide ? "pt-2" : "pt-3")}>
@@ -1050,53 +1051,6 @@ export function UsagePage() {
   );
 }
 
-/** The avatar's tap and its hold: a right click, or a touch held still (phones, where a long press
- *  sends no context menu: iOS). The tap after a hold is no tap. */
-function useHold(onTap: () => void, onHold: () => void) {
-  const timer = useRef(0);
-  const at = useRef<{ x: number; y: number } | null>(null);
-  const held = useRef(false);
-  const hold = () => {
-    clearTimeout(timer.current);
-    if (held.current) return;
-    held.current = true;
-    navigator.vibrate?.(10);
-    onHold();
-  };
-  const cancel = () => {
-    clearTimeout(timer.current);
-    at.current = null;
-  };
-  useEffect(() => () => clearTimeout(timer.current), []);
-  return {
-    onPointerDown: (e: PointerEvent) => {
-      held.current = false;
-      cancel();
-      if (e.pointerType === "mouse") return;
-      at.current = { x: e.clientX, y: e.clientY };
-      timer.current = window.setTimeout(hold, 450);
-    },
-    onPointerMove: (e: PointerEvent) => {
-      if (at.current && Math.hypot(e.clientX - at.current.x, e.clientY - at.current.y) > 8) cancel();
-    },
-    onPointerUp: cancel,
-    onPointerCancel: cancel,
-    // A touch's own context menu (Android) is the hold; a mouse's right click is one at once.
-    onContextMenu: (e: MouseEvent) => {
-      e.preventDefault();
-      if (at.current) hold();
-      else if (!held.current) onHold();
-    },
-    onClick: () => {
-      if (held.current) held.current = false;
-      else onTap();
-    },
-  };
-}
-
-/** Pressed keys: no text selected, no callout over the avatar. */
-const PRESS = "touch-manipulation select-none [-webkit-touch-callout:none]";
-
 /** The ranges as words (Glide). */
 function Ranges({ value, onChange }: { value: number; onChange: (n: number) => void }) {
   return <Glide label={t("usage.range")} value={value} onChange={onChange} options={RANGES.map((n) => ({ value: n, label: t("usage.days", { n }), name: rangeName(n) }))} />;
@@ -1142,39 +1096,6 @@ function HeatIcon() {
     <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden fill="currentColor">
       {[0, 1, 2].flatMap((r) => [0, 1, 2].map((c) => <rect key={`${r}${c}`} x={0.5 + c * 4} y={0.5 + r * 4} width="3" height="3" rx="0.8" opacity={(r + c) % 2 ? 0.45 : 1} />))}
     </svg>
-  );
-}
-
-/** The harnesses as a row of their bare marks (no box: the user, 2026-11-08), each one pressed in
- *  or out of the whole page, faint and grey when out. */
-function Harnesses({ on, onToggle, onOnly }: { on: (a: Agent) => boolean; onToggle: (a: Agent) => void; onOnly: (a: Agent) => void }) {
-  return (
-    <div role="group" aria-label={t("usage.harness")} className="-mr-1 flex items-center">
-      {AGENTS.map((a) => (
-        <HarnessKey key={a} a={a} on={on(a)} onToggle={() => onToggle(a)} onOnly={() => onOnly(a)} />
-      ))}
-    </div>
-  );
-}
-
-function HarnessKey({ a, on, onToggle, onOnly }: { a: Agent; on: boolean; onToggle: () => void; onOnly: () => void }) {
-  const hold = useHold(onToggle, onOnly);
-  return (
-    <Tip label={agentName(a)}>
-      <button
-        type="button"
-        aria-pressed={on}
-        aria-label={agentName(a)}
-        {...hold}
-        className={cn(
-          "g-press grid size-7 place-items-center rounded-full transition-[opacity,filter,background-color] duration-(--dur-2) hover:g-picked pointer-coarse:size-9",
-          PRESS,
-          !on && "opacity-30 grayscale hover:opacity-60",
-        )}
-      >
-        <Logo agent={a} size={15} />
-      </button>
-    </Tip>
   );
 }
 

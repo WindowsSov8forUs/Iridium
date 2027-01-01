@@ -690,6 +690,7 @@ export const en: Dict = {
   "home.start": "Start",
   "home.nothing": "No results",
   "hand.rename": "Rename",
+  "hand.resize": "Resize hand split",
   "cards.autoName": "Random name",
   "cards.hide": "Hide from recommendations",
   "cards.remove": "Remove",
