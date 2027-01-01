@@ -1412,7 +1412,7 @@ func (s *Server) archiveRemoteFromHome(ctx context.Context, c caller, ch, id str
 		if sp == nil || s.legacyFarHome(id) != ch {
 			return fault.New(fault.Forbidden, "not the agent's home channel")
 		}
-		if s.hasOtherUnarchivedLocal(id, ch) && (!s.nonGuest(c) || c.byAgent()) {
+		if s.hasOtherUnarchivedLocal(id, ch) && (!s.nonGuestAt(c, ch) || c.byAgent()) {
 			return fault.New(fault.Forbidden, "agent is still active in another channel")
 		}
 		_, err := s.removeAgents(ctx, c, []string{id}, ch, true)
@@ -1426,7 +1426,7 @@ func (s *Server) archiveRemoteFromHome(ctx context.Context, c caller, ch, id str
 		Session:        id,
 		Channel:        ch,
 		ExpectedRev:    expectedRev,
-		AllowShared:    s.nonGuest(c) && !c.byAgent(),
+		AllowShared:    s.nonGuestAt(c, ch) && !c.byAgent(),
 		HolderNonGuest: s.holderNonGuest(c),
 	}
 	if c.byAgent() {
@@ -1600,7 +1600,7 @@ func (s *Server) ownershipViewWith(snap *ownership.Snapshot, vis store.Visibilit
 		out.MustArchive = !hasOtherActive
 		if c.byAgent() {
 			out.CanArchive = createdBy != "" && createdBy == s.agentID(c.session) && (!hasOtherActive || s.holderNonGuest(c))
-		} else if s.nonGuest(c) {
+		} else if s.nonGuestAt(c, ch) {
 			out.CanArchive = true
 		} else if !hasOtherActive {
 			out.CanArchive = true

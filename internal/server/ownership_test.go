@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/kumoSleeping/iridium/internal/api"
+	"github.com/kumoSleeping/iridium/internal/gate"
 	"github.com/kumoSleeping/iridium/internal/config"
 	serverlink "github.com/kumoSleeping/iridium/internal/link"
 	"github.com/kumoSleeping/iridium/internal/ownership"
@@ -2943,5 +2944,120 @@ func TestSnapshotParityFolderGone(t *testing.T) {
 		if k[1] == goneSID && !row.Shown {
 			t.Fatalf("expected folder-gone agent %s not to be manually archived when channel archived", goneSID)
 		}
+	}
+}
+
+func TestSharedArchiveUsesNonGuestAt(t *testing.T) {
+	for _, where := range []string{"local", "far"} {
+		t.Run(where, func(t *testing.T) {
+			a, r, c := start(t), start(t), start(t)
+			pairBoth(t, a, c)
+			app := ""
+			if where == "far" {
+				app = pairLink(t, r, a).App
+			}
+			sharedDir := filepath.Join(a.work, "shared-"+where)
+			otherDir := filepath.Join(a.work, "other-"+where)
+			_ = os.MkdirAll(sharedDir, 0o700)
+			_ = os.MkdirAll(otherDir, 0o700)
+			var caObj, cbObj, coObj satori.Channel
+			a.wantSat(200, "web", "channel.create", map[string]any{"data": map[string]string{"name": "home-" + where}, "_data": map[string]string{"cwd": atHost(sharedDir)}}, &caObj)
+			a.wantSat(200, "web", "channel.create", map[string]any{"data": map[string]string{"name": "second-" + where}, "_data": map[string]string{"cwd": atHost(sharedDir)}}, &cbObj)
+			a.wantSat(200, "web", "channel.create", map[string]any{"data": map[string]string{"name": "unshared-" + where}, "_data": map[string]string{"cwd": atHost(otherDir)}}, &coObj)
+			ca, cb := caObj.ID, cbObj.ID
+			gShared, _ := a.s.guildOf(ca)
+			gOther, _ := a.s.guildOf(coObj.ID)
+
+			al, ok := a.s.links.Of(c.s.self)
+			if !ok {
+				t.Fatal("missing link from A to C")
+			}
+			setCGrant := func(g api.MachineGrant) {
+				for _, login := range []string{gate.HostID, c.s.meID()} {
+					if login != "" {
+						a.want(200, "socket", "PUT", grantPath("link:"+al, c.s.personID(login)), g, nil)
+					}
+				}
+			}
+
+			var sid, mem string
+			var owner *live
+			if where == "local" {
+				sid = addLocalAgent(t, a, ca, "H")
+				a.want(200, "web", "POST", "/v1/internal/channels/"+cb+"/members", api.NewMember{Session: sid, Nick: "H2"}, nil)
+				owner = a
+				mem = a.s.self + "/agent:" + sid
+			} else {
+				var ms api.ChannelMembers
+				a.want(200, "web", "POST", "/v1/internal/channels/"+ca+"/members", api.NewMember{Agent: api.AgentClaude, Node: app, Nick: "H"}, &ms)
+				sid = ms.Members[slices.IndexFunc(ms.Members, func(m api.ChannelMember) bool { return m.Nick == "H" })].Session
+				a.want(200, "web", "POST", "/v1/internal/channels/"+cb+"/members", api.NewMember{Session: sid, Node: app, Nick: "H2"}, nil)
+				owner = r
+				mem = r.s.self + "/agent:" + sid
+				waitCond(t, "R tracks home and second channel", func() bool {
+					v, ok := r.s.own.Inspect(sid)
+					return ok && v.Home == a.s.self+"/"+ca && len(v.RunsIn) == 2
+				})
+			}
+			farPath := "/v1/internal/channels/" + url.PathEscape(a.s.self+"/"+ca) + "/members"
+			getOwn := func() *api.Ownership {
+				var ms api.ChannelMembers
+				c.want(200, "web", "GET", farPath, nil, &ms)
+				i := slices.IndexFunc(ms.Members, func(m api.ChannelMember) bool { return m.Session == sid })
+				if i < 0 {
+					return nil
+				}
+				return ms.Members[i].Ownership
+			}
+			var raw string
+
+			// 1. Linked user with ordinary (no Bash) grant on shared guild: canArchive=false, DELETE ?archive=1 -> 403.
+			setCGrant(api.MachineGrant{Guilds: []int64{gShared}, Harness: []string{"*"}})
+			waitCond(t, "C sees ownership", func() bool { o := getOwn(); return o != nil && o.Rev > 0 })
+			o := getOwn()
+			if o.CanArchive {
+				t.Fatalf("ordinary linked user unexpectedly got canArchive=true: %+v", o)
+			}
+			if code := c.do("web", "DELETE", farPath+"/"+url.PathEscape(mem)+"?archive=1&expectedRev="+strconv.FormatInt(o.Rev, 10), nil, &raw); code != 403 {
+				t.Fatalf("ordinary linked user archive expected 403, got %d: %s", code, raw)
+			}
+
+			// 2. Linked user with Bash+Admin on a DIFFERENT guild (not sharing ca's guild): refused.
+			a.want(200, "socket", "PUT", grantPath("link:"+al, c.s.self+"/*"), api.MachineGrant{Guilds: []int64{gOther}, Harness: []string{"*"}}, nil)
+			setCGrant(api.MachineGrant{Guilds: []int64{gOther}, Bash: true, Admin: true, Harness: []string{"*"}})
+			if code := c.do("web", "DELETE", farPath+"/"+url.PathEscape(mem)+"?archive=1&expectedRev="+strconv.FormatInt(o.Rev, 10), nil, &raw); code != 403 {
+				t.Fatalf("unshared-guild linked user archive expected 403, got %d: %s", code, raw)
+			}
+
+			// 3. Local user on A with Bash ONLY in gOther: nonGuest is true, nonGuestAt(ca) is false.
+			localOther := a.addGuest("ogb")
+			a.want(200, "socket", "PUT", grantPath(store.Host, a.s.personID(localOther)), api.MachineGrant{Guilds: []int64{gOther}, Harness: []string{"codex"}}, nil)
+			cOther := caller{Identity: a.s.webWho(localOther, "")}
+			if !a.s.nonGuest(cOther) || a.s.nonGuestAt(cOther, ca) {
+				t.Fatalf("expected nonGuest=true and nonGuestAt(ca)=false for local user scoped to gOther")
+			}
+			if ov := a.s.ownershipViewFor(cOther, ca, sid); ov == nil || ov.CanArchive {
+				t.Fatalf("local user with Bash only in another guild got canArchive=true: %+v", ov)
+			}
+			var rawLocal string
+			if code := a.asLogin(a.s.webToken, localOther, "DELETE", "/v1/internal/channels/"+ca+"/members/"+url.PathEscape(mem)+"?archive=1", nil, &rawLocal); code != 403 && code != 422 {
+				t.Fatalf("local user scoped to gOther archive expected 403/422, got %d: %s", code, rawLocal)
+			}
+			if !a.s.ch.In(ca, sid) || !a.s.ch.In(cb, sid) {
+				t.Fatalf("local user scoped to gOther unexpectedly changed membership")
+			}
+
+			// 4. Linked user with Bash+Admin on gShared: canArchive=true, DELETE ?archive=1 succeeds (200) across both channels.
+			setCGrant(api.MachineGrant{Guilds: []int64{gShared}, Bash: true, Admin: true, Harness: []string{"*"}})
+			o = getOwn()
+			if o == nil || !o.CanArchive {
+				t.Fatalf("linked Bash user on shared guild expected canArchive=true, got %+v", o)
+			}
+			c.want(200, "web", "DELETE", farPath+"/"+url.PathEscape(mem)+"?archive=1&expectedRev="+strconv.FormatInt(o.Rev, 10), nil, nil)
+			waitCond(t, "shared agent archived from both channels", func() bool {
+				v, ok := owner.s.own.Inspect(sid)
+				return ok && v.Archived && !a.s.ch.In(ca, sid) && !a.s.ch.In(cb, sid)
+			})
+		})
 	}
 }

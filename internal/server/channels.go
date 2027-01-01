@@ -2730,7 +2730,7 @@ func (s *Server) memberRemove(w http.ResponseWriter, r *http.Request) {
 				byAgent = s.agentID(c.session)
 				holderNonGuest = s.holderNonGuest(c)
 			}
-			allowShared := s.nonGuest(c) && !c.byAgent()
+			allowShared := s.nonGuestAt(c, ch) && !c.byAgent()
 			if s.own != nil {
 				if _, err := s.own.CheckArchiveFromHome(id, s.ownFullChannel(ch), expectedRev, allowShared, byAgent, holderNonGuest); err != nil {
 					if fault.Of(err).Is(fault.Conflict) {

@@ -335,7 +335,7 @@ agent 在频道里（`docs/channels.md`）。`{id}` 是频道的 ID；给会话�
 | `PUT /v1/internal/channels/{id}/people` | `People {people}`：谁能在频道里说话，`["*"]` 或不给是所有人；人，或他回合里在这个频道的 agent，要在群里 |
 | `PUT`、`DELETE /v1/internal/channels/{id}/people/{person}` | → `ChannelMembers`：加一个、去一个，全写的 ID（Bot 是 `<节点>/bot:<ID>`）；同上 |
 | `PATCH /v1/internal/channels/{id}/members/{member}` | `MemberPatch {nick?, on?}`；`nick` 由真人或 Agent 设置，仅当前频道查重。`""` 回退到只读本名 `agentName`。Agent 改自己可用 `self`。重名返回 `409 nick_taken`。`on` 是唤醒（整份替换，`docs/channels.md`“唤醒”），频道里任何成员都能改任何 agent 的；回答的 `warn` 是订阅连成的圈 |
-| `DELETE /v1/internal/channels/{id}/members/{member}` | 移出一个 agent（`<节点>/agent:<会话>`；写得不全 422 `bad_id`，别的 400）。普通移出时，若它仍在其他未归档频道里，会话继续工作（移出所属频道时归属转给最早加入的未归档频道）；从最后一个未归档频道移出也会归档。传 `?archive=1` 仅限所属频道执行（其他频道 403；传 `?expectedRev=` 且归属已变返回 409），归档并从本节点及已连接节点的全部频道移出。频道里的 agent 也能移出 agent（含自身），归档仅限它启动的会话（共享给其他未归档频道时还需其持有人为非访客）。 |
+| `DELETE /v1/internal/channels/{id}/members/{member}` | 移出一个 agent（`<节点>/agent:<会话>`；写得不全 422 `bad_id`，别的 400）。普通移出时，若它仍在其他未归档频道里，会话继续工作（移出所属频道时归属转给最早加入的未归档频道）；从最后一个未归档频道移出也会归档。传 `?archive=1` 仅限所属频道执行（其他频道 403；传 `?expectedRev=` 且归属已变返回 409），归档并从本节点及已连接节点的全部频道移出。频道里的 agent 也能移出 agent（含自身），归档仅限它启动的会话（若它仍在其他未归档频道里，需调用者在该频道为非访客，含共享了该频道且有 Bash 权限的 Link 登录；agent 代理仍需其持有人为非访客）。 |
 | `GET /v1/internal/sessions/{id}/injections` | 频道给过这个 agent 什么，新的在前：`Injection {id, seq, input, at, record}`；`record` 是 `{kind, parts: [{kind, sections: [{name, chars}], chars}], chars, text}`（`docs/inputs.md`“记账”） |
 
 - 携带状态 `channels`：一个只增的数，任何频道的成员变了就加一；页面据此重读成员。

@@ -329,5 +329,5 @@ A 替 B 跑的会话花的是 A 的额度，算在 B 名下，不算 A 自己的
 
 - 会话连接握手宣告 `"ownership"` 能力后，频道节点在重连时串行发送 `SyncOwnership`（首包双向重置序号与版本基准，缺席会话清除对端在席位置），变更时发送 `SyncSession`（携带该会话本节点完整频道与可恢复名单快照）。
 - 运行节点通过 `Msg.Ownership` 推送裁剪后的 `OwnershipPush`（仅含对端所属及共享给对端的频道，其余只给总数 `otherChannelsCount` 与 `hasOtherActive`）；会话在运行节点被全局归档时附带 `ownerArchived: true`，对端将成员从所有频道移入各自“归档”名单。
-- 从远端所属频道执行 `?archive=1` 整个归档时，频道节点经 `ArchiveFromHome` 把 `{session, channel, expectedRev, allowShared, byAgent, holderNonGuest}` 发给运行节点做权威复核（版本或所属频道变化返回 `409`，多频道无权限返回 `403`，运行节点写库失败返回 `500` 且频道节点不移出）。
+- 从远端所属频道执行 `?archive=1` 整个归档时，频道节点经 `ArchiveFromHome` 把 `{session, channel, expectedRev, allowShared, byAgent, holderNonGuest}` 发给运行节点做权威复核（`allowShared` 按该频道的 `nonGuestAt` 计算，含共享了该频道且有 Bash 权限的 Link 登录）（版本或所属频道变化返回 `409`，多频道无权限返回 `403`，运行节点写库失败返回 `500` 且频道节点不移出）。
 - 跨节点 `/clear` 经 `ClearSession` 发往运行节点执行，保持 `held:`、`created_by` 与所属频道衔接（已有对话历史时生成新会话并把频道席位、昵称、头像、来源一并迁移）。
