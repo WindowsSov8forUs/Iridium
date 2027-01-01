@@ -24,7 +24,7 @@ var forbiddenImports = []string{
 	module + "internal/satori",
 }
 
-// Phase 2 boundary checks (decisions.md "模块边界"):
+// Ownership module boundary checks:
 //   - internal/ownership never imports database/sql, server, relay, channel, session, sessions, or satori.
 //   - session_ownership SQL and far-seq:/far-dirty:/far-ownership: keys stay inside
 //     internal/store/ownership.go (with store.go only including ownershipSchema in schema[]).

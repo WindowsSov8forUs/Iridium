@@ -2690,7 +2690,7 @@ func (s *Server) memberRemove(w http.ResponseWriter, r *http.Request) {
 			expectedRev = v
 		}
 	}
-	// ?archive=1: whole-archive from the agent's home channel (design.md 4.2).
+	// ?archive=1: whole-archive from the agent's home channel.
 	// Removing a channel-owned agent from its last unarchived channel also archives it.
 	if archive {
 		if _, err := s.usesAgent(c, ch, id); err != nil {

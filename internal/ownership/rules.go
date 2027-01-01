@@ -264,13 +264,13 @@ func HasUnarchivedSeat(seats []Seat, excludeCh string) bool {
 	return false
 }
 
-// NeedsArchive reports whether rec owes a pending archive (decisions.md #3670):
+// NeedsArchive reports whether rec owes a pending archive:
 // channel-owned, not yet archived, home still non-empty, and zero unarchived seats remain.
 func NeedsArchive(rec Record, local []Seat, archived bool) bool {
 	return rec.ForChannel && !archived && rec.Home != "" && !HasUnarchivedSeat(CombineSeats(local, rec.RemoteRunsIn), "")
 }
 
-// PickHome chooses the authoritative home channel under decisions.md rules 1-6:
+// PickHome chooses the authoritative home channel:
 //   - standalone sessions (!forChannel) and archived sessions have no home;
 //   - if preferred is still seated and unarchived, keep it;
 //   - otherwise transfer to the earliest unarchived seat by (JoinedAt, Channel);
@@ -313,7 +313,7 @@ type ComputeInput struct {
 // ComputeRecord is the single function computing a session's ownership record
 // for all local events, peer sync updates, startup reconciliation, and backfill.
 // held: entries with ForPeer == false (HeldOwn) NEVER mark a standalone session
-// as forChannel or assign it a home (decisions.md / design.md 5.1 / #3451).
+// as forChannel or assign it a home.
 func ComputeRecord(in ComputeInput) Record {
 	local := NormalizeSeats(in.LocalSeats)
 	remote := NormalizeSeats(in.RemoteSeats)

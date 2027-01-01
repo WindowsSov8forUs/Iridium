@@ -686,7 +686,7 @@ func TestOwnershipAutoRestoreClearSlowPeerAndRecoverable(t *testing.T) {
 		return ok && !snap.View.Archived && snap.Rev > snapArch.Rev
 	})
 	vRest, _ := r.s.own.Inspect(sid)
-	// In Phase 3 (decisions.md:109,175), archiving sid unseats it from all channels
+	// Archiving sid unseats it from all channels
 	// and clears home, so restoring leaves Archived=false and Home="".
 	if vRest.Archived || vRest.Home != "" {
 		t.Fatalf("expected restored agent with empty home on R, got %+v", vRest)
@@ -1323,7 +1323,7 @@ func (h *slowTestHost) ClearedTo(string) string                                 
 func (h *slowTestHost) OnOwnerArchived(string)                                          {}
 func (h *slowTestHost) Logf(string, ...any)                                             {}
 
-// Phase 3 acceptance: A->B->C chained archive, non-home restore, plain leave vs
+// Ownership acceptance: A->B->C chained archive, non-home restore, plain leave vs
 // whole-archive (?archive=1, 403/409, otherChannelsCount, leave announcements),
 // Agent Management local-only + Problem 4 restore/bring-back, Problem 11
 // OwnerArchived, cross-node ArchiveFromHome, offline home-channel archive
@@ -1446,7 +1446,7 @@ func TestOwnershipPhase3Acceptance(t *testing.T) {
 	if ov := r.s.ownershipViewFor(caller{}, chG1, gSID); ov == nil || ov.OtherChannelsCount != 1 {
 		t.Fatalf("expected otherChannelsCount=1 for caller without chH1 access, got %+v", ov)
 	}
-	// Archiving chH1 keeps it counted in otherChannelsCount (design.md 8) while allowing !allowShared.
+	// Archiving chH1 keeps it counted in otherChannelsCount while allowing !allowShared.
 	r.want(200, "web", "POST", "/v1/internal/channels/archive", api.ArchiveChannels{Channels: []string{chH1}, Archived: &archOn}, nil)
 	if ov := r.s.ownershipViewFor(caller{}, chG1, gSID); ov == nil || ov.OtherChannelsCount != 1 {
 		t.Fatalf("expected archived-but-seated chH1 still counted in otherChannelsCount=1, got %+v", ov)

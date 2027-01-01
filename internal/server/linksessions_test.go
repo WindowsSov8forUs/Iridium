@@ -282,7 +282,7 @@ func TestFarMember(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitUntil(t, 10*time.Second, "started ahead at A", live(true))
-	// Out of its sole channel (Phase 3): channel-owned far agent archives at A and stays
+	// Out of its sole channel: channel-owned far agent archives at A and stays
 	// in ch's archived list on B; a standalone session leaving is detached completely.
 	b.want(200, "web", "DELETE", "/v1/internal/channels/"+ch+"/members/"+ident.AgentOf(b.s.self, far), nil, nil)
 	waitUntil(t, 5*time.Second, "archived at A", func() bool {

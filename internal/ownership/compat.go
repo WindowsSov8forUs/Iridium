@@ -12,7 +12,7 @@ type HeldPeer struct {
 
 // LegacyFacts holds read-only information from the three legacy ownership keys
 // (spawned:, held:, drove:). Channel archived: lists are NOT legacy compat:
-// they belong to channels long-term (decisions.md / #3395).
+// they belong to channels long-term because they keep nicks and wake rules for bring-back.
 // No function in this file writes legacy keys back (no dual-write).
 type LegacyFacts struct {
 	HasSpawned     bool

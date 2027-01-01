@@ -869,7 +869,7 @@ func (k *keyLocks) lockAll(ids []string) func() {
 
 // archiveOwned stops & archives local sessions (plus unseated subagents) and removes
 // them from all local channels into each channel's archived list, announcing only in
-// unarchived channels (design.md 8.1-8.2). Does NOT auto-archive emptied channels.
+// unarchived channels. Does NOT auto-archive emptied channels.
 func (s *Server) archiveOwned(ctx context.Context, sids []string, owed func(string) bool) error {
 	var local []string
 	seen := map[string]bool{}
@@ -1333,7 +1333,7 @@ func (s *Server) holderNonGuest(c caller) bool {
 func (s *Server) archiveRemoteFromHome(ctx context.Context, c caller, ch, id string, expectedRev int64) (retErr error) {
 	app := s.far.Far(id)
 	if !s.peerOwnership(app) {
-		// Old running node (design.md 5.2 #2): apply local home rules and remove/archive via legacy RPCs.
+		// Old running node: apply local home rules and remove/archive via legacy RPCs.
 		sp := s.spawnedOf(id)
 		if sp == nil || s.legacyFarHome(id) != ch {
 			return fault.New(fault.Forbidden, "not the agent's home channel")
@@ -1421,7 +1421,7 @@ func (s *Server) ownershipViewFor(c caller, ch, sid string) *api.Ownership {
 			hasOtherAct = snap.View.HasOtherActive
 			rev = snap.Rev
 		} else {
-			// Old running node (design.md 5.2 #2): compute from A-local seats/spawned.
+			// Old running node: compute from A-local seats/spawned.
 			sp := s.spawnedOf(sid)
 			forChannel = sp != nil
 			if sp != nil {

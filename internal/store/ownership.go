@@ -214,7 +214,7 @@ func (s *Store) ListOwnership() ([]OwnershipRecord, error) {
 
 // InsertNewOwnershipTx writes the initial row for a brand-new channel agent
 // inside JoinChannelMemberWith's SQLite transaction so seat and ownership
-// commit atomically (decisions.md / #3410).
+// commit atomically.
 func (s *Store) InsertNewOwnershipTx(tx *sql.Tx, session, home, createdBy string) error {
 	if session == "" {
 		return nil

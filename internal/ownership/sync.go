@@ -11,7 +11,7 @@ import (
 	"github.com/kumoSleeping/iridium/internal/fault"
 )
 
-// RetryDelays matches design.md 2.3: exponential backoff for online single-call
+// RetryDelays defines exponential backoff for online single-call
 // timeout retries, deduplicated per peer.
 var RetryDelays = []time.Duration{
 	2 * time.Second,

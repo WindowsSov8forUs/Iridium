@@ -10,7 +10,7 @@ import (
 	"github.com/kumoSleeping/iridium/internal/fault"
 )
 
-// Typed refusal errors for whole-archive validation (design.md 4.2).
+// Typed refusal errors for whole-archive validation.
 var (
 	ErrNotHome           = fault.New(fault.Forbidden, "not the agent's home channel")
 	ErrRevConflict       = fault.New(fault.Conflict, "agent ownership changed; refresh and confirm again")
@@ -70,8 +70,8 @@ type Host interface {
 	Logf(format string, args ...any)
 }
 
-// Service coordinates ownership recording, startup reconciliation, and
-// cross-node synchronization. In Phase 2 it never stops or archives sessions.
+// Service coordinates ownership recording, startup reconciliation, archive/leave
+// decisions, and cross-node synchronization.
 type Service struct {
 	leaving sync.Map // sid -> *sync.Mutex, held while sid leaves all local channels
 
@@ -324,7 +324,7 @@ func (s *Service) OtherActiveCount(sid, excludeCh string) (int, error) {
 }
 
 // IsArchivedOnly reports whether sid is seated in at least one channel and all
-// of its seats are archived (read-only gate, design.md 4.1).
+// of its seats are archived.
 func (s *Service) IsArchivedOnly(sid string) (bool, error) {
 	if sid == "" {
 		return false, nil

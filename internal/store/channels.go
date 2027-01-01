@@ -568,7 +568,7 @@ func (s *Store) JoinChannelMember(m *ChannelMember, fromArchive bool, scope Nick
 }
 
 // JoinChannelMemberWith runs inTx (if non-nil) inside the same SQLite
-// transaction as inserting the channel membership row (decisions.md / #3410).
+// transaction as inserting the channel membership row.
 func (s *Store) JoinChannelMemberWith(m *ChannelMember, fromArchive bool, scope NickScope, inTx func(*sql.Tx) error) error {
 	if m.Joined == 0 {
 		m.Joined = now()

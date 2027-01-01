@@ -871,7 +871,7 @@ type Store struct {
 	// faces: the faces as Faces read them at once, kept till one changes (faces.go).
 	faces faceCache
 	// OnShown, if set, is called after ShowAll/HideAll commits sessions whose
-	// shown marker actually changed (decisions.md / #3410).
+	// shown marker actually changed.
 	OnShown  func(ids []string, shown bool)
 	clearing sync.Map // session IDs currently inside /clear archive-then-move
 	// logins: the logins of other apps as Logins read them at once, kept till one changes (logins.go).

@@ -622,7 +622,7 @@ export type AgentRow = { session: string; member: string; agent: Agent; agentNam
 
 const bareChannel = (full?: string) => (!full ? "" : full.includes("/") ? full.slice(full.indexOf("/") + 1) : full);
 
-/** Display projection of the server's ownership summary for RemoveAsk (decisions.md:130). */
+/** Display projection of the server's ownership summary for RemoveAsk. */
 export function removeAskView(own: import("../../api/types.gen").Ownership | undefined, channel: string) {
   const ch = bareChannel(channel);
   const otherVisible = own?.runsIn?.filter((r) => bareChannel(r.channel) !== ch) ?? [];

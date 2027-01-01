@@ -211,7 +211,7 @@ func (s *Server) archiveChannelSet(ctx context.Context, _ caller, channels []str
 	if s.own != nil {
 		s.own.DrainPendingArchives(ctx)
 	}
-	// Old running nodes do not support ownership pushes (design.md 5.2 #2):
+	// Old running nodes do not support ownership pushes:
 	// archive any channel-owned far agent whose local channels are now all archived.
 	s.archiveLegacyFarAfterChannels(ctx, channels)
 	return nil
@@ -304,7 +304,7 @@ func (s *Server) removeAgents(ctx context.Context, c caller, ids []string, only 
 			}
 			if archive {
 				// Whole-archive from home removes the agent from ALL local channels
-				// (announcing only in unarchived channels, design.md 8.2).
+				// (announcing only in unarchived channels).
 				for _, ch := range chs {
 					if !vis.Shown("", ch) {
 						alreadyArchivedCh[ch] = true
