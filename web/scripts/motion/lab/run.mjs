@@ -36,7 +36,8 @@ async function one(x, lane) {
     const left = x.stays && rec.moves.find((m) => m.who === "scroll.leave")?.t, after = left ? rec.F.filter((f) => f.t > left + 100) : [];
     if (left) out.bad = out.bad.filter((b) => b.kind !== "jump" || Math.abs(b.t - (left - rec.F[0].t)) > 100); // the wheel's own
     if (after.some((f) => f.st > after[0].st + 2)) out.bad.push({ kind: "taken back", px: after.at(-1).st - after[0].st, t: 0, what: "" });
-    if (x.allowDown) out.bad = out.bad.filter((b) => b.kind !== "down" || b.px > 80);
+    // However far between two looks: at once, it is a jump.
+    if (x.allowDown) out.bad = out.bad.filter((b) => b.kind !== "down");
     if (process.env.SHOT) await s.page.screenshot({ path: `${process.env.SHOT}/${x.id}.png` });
   } catch (e) {
     out = { error: String(e.message).split("\n")[0], bad: [] };

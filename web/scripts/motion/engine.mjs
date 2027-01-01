@@ -205,7 +205,7 @@ const wheel = async (dy) => {
   await sleep(700);
 };
 const toBottom = async () => {
-  const k = await page.$("main [role=log] ~ button, [role=log] + button");
+  const k = await page.$("main [role=log] ~ div > button:last-child");
   if (k) await k.click();
   else await wheel(100000);
   await sleep(1200);
@@ -246,7 +246,7 @@ await scene("B stream, scrolled up 600px", async () => {
 });
 await scene("B then the key to go down pressed, and a message after", async () => {
   await start();
-  const k = await page.$("[role=log] ~ button");
+  const k = await page.$("main [role=log] ~ div > button:last-child");
   if (!k) return { error: "no key" };
   await k.click();
   await sleep(1200);

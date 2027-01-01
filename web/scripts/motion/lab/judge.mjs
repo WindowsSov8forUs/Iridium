@@ -23,7 +23,7 @@ export function judge({ F: all, marks, moves }, { mode = "end", foot = 20 } = {}
     for (const m of b.M) {
       const p = was.get(m[0]);
       if (!p) continue;
-      if (seen(a, p[1], p[2]) || seen(b, m[1], m[2])) d.push([m[0], m[1] - p[1], m[2] - p[2], m[1], m[2], m[1] - m[3] - p[1]]);
+      if (seen(a, p[1], p[2]) || seen(b, m[1], m[2])) d.push([m[0], m[1] - p[1], m[2] - p[2], m[1], m[2], m[1] - m[3] - p[1], -p[3]]);
       if (Math.abs(m[2] - p[2]) > 0.6) heights.push([at(b), m[0], p[2], m[2]]);
     }
     D.push({ d, dt: b.t - a.t });
@@ -40,9 +40,10 @@ export function judge({ F: all, marks, moves }, { mode = "end", foot = 20 } = {}
     let snap = null;
     // The most of a way that is gone in the time between two looks (slide.ts rising, sending).
     const part = Math.min(1, (D[i].dt + 17) * 0.0125);
-    for (const [k, d, , top, h, to] of D[i].d) {
-      // On its way to its place (to: how far off that was at the look before); else it stands.
-      const past = d - Math.min(Math.max(d, Math.min(0, to * part)), Math.max(0, to * part));
+    for (const [k, d, , top, h, to, left] of D[i].d) {
+      // On its way to its place (to: how far off that was at the look before), or to the one it had till then
+      // (left: what was behind it still); else it stands.
+      const past = d - Math.min(Math.max(d, Math.min(0, to * part, left * part)), Math.max(0, to * part, left * part));
       // Up out of sight it is at its place at once, and nobody sees it.
       if (Math.abs(past) > 6 && (d > 0 || seen(f, top, h)) && (!snap || Math.abs(past) > Math.abs(snap[1]))) snap = [k, past, top];
     }

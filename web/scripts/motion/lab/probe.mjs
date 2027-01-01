@@ -10,22 +10,30 @@ export function probe() {
   // however few frames the page's own thread got to look at. By the way's own clock where one plays: at
   // its end WebKit tells the page a transform from midway, till the page's thread has seen it end, while
   // what it draws is at its place (its layers looked at, a Mac, 2026-12-24). stale: how much of what a
-  // rect says is that.
+  // rect says is that. A rect may be of another moment than the style: at its place, the style midway
+  // still (107px told that nobody saw, 2027-01-02). So what it has is told by where el is laid out.
   let ways = new Map();
+  const laid = (el) => {
+    let y = 0;
+    for (let x = el; x instanceof HTMLElement; x = x.offsetParent) y += x.offsetTop + (x.offsetParent?.clientTop ?? 0);
+    return y;
+  };
   const wayOf = (a) => {
-    const t = a.currentTime, end = a.effect.getTiming().duration, px = (k) => +(k.transform?.match(/translateY\((-?[\d.e-]+)px\)/)?.[1] ?? 0);
-    if (typeof t !== "number" || t >= end) return 0;
+    const t = Math.max(0, a.currentTime ?? NaN), end = a.effect.getTiming().duration, px = (k) => +(k.transform?.match(/translateY\((-?[\d.e-]+)px\)/)?.[1] ?? 0);
+    if (!(t < end)) return 0;
     const K = a.effect.getKeyframes(), i = Math.max(1, K.findIndex((k) => k.computedOffset > t / end)), p = K[i - 1], q = K[i];
     return px(p) + ((px(q) - px(p)) * (t / end - p.computedOffset)) / (q.computedOffset - p.computedOffset || 1);
   };
   const moves = (K) => K.length > 1 && K.every((k) => /^(none|translateY\([^)]*\))$/.test(k.transform ?? ""));
-  const shift = (el, top) => {
-    let y = 0, stale = 0;
+  const shift = (el, top, r) => {
+    let y = 0, told = 0;
     for (let x = el; x && x !== top; x = x.parentElement) {
-      const t = getComputedStyle(x).transform, m = t === "none" ? 0 : new DOMMatrixReadOnly(t).m42, real = ways.get(x) ?? m;
-      y += real;
-      stale += m - real;
+      const t = getComputedStyle(x).transform, m = t === "none" ? 0 : new DOMMatrixReadOnly(t).m42;
+      y += ways.get(x) ?? m;
+      told += m;
     }
+    // Laid out to a whole px for each box it is in: 3 at the most.
+    const col = top.firstElementChild, has = r.top - col.getBoundingClientRect().top - laid(el) + laid(col), stale = ([told, y].find((px) => Math.abs(has - px) < 3) ?? has) - y;
     return [r1(y), Math.abs(stale) < 1 ? 0 : stale];
   };
   const P = (w.__lab = { on: false, F: [], marks: [] });
@@ -40,7 +48,7 @@ export function probe() {
       const b = g.getBoundingClientRect();
       if (b.bottom < p.top - 400 || b.top > p.bottom + 400) continue;
       const inner = g.firstElementChild, ih = inner ? inner.getBoundingClientRect().height : -1;
-      f.G.push([g.dataset.group ?? "row" + idOf(g), r1(b.top - shift(g, e)[1]), r1(b.height), r1(ih), g.className.includes("g-depart") ? 1 : 0]);
+      f.G.push([g.dataset.group ?? "row" + idOf(g), r1(b.top - shift(g, e, b)[1]), r1(b.height), r1(ih), g.className.includes("g-depart") ? 1 : 0]);
       if (!inner) continue;
       // Each thing with a place of its own: a message's words, what is over and under them, a head.
       // Down to where el is drawn, by its own clip and those of the boxes it is in (slide.ts masks).
@@ -57,7 +65,7 @@ export function probe() {
         // A box of parts, or taller than two panes: it goes part by part (engine.ts look).
         if ((el.hasAttribute("data-parts") || q.height > p.height * 2) && el.firstElementChild) return void [...el.children].forEach((x, i) => put(i ? k + "." + i : k, x));
         if (!q.height || !q.width || q.bottom < p.top - 200 || q.top > p.bottom + 200 || getComputedStyle(el).position === "absolute") return;
-        const [on, stale] = shift(el, e);
+        const [on, stale] = shift(el, e, q);
         f.M.push([k, r1(q.top - stale), r1(q.height), on, Math.max(0, r1(q.bottom - edgeOf(el)))]);
       };
       for (const m of inner.querySelectorAll("[data-seq], [data-bubble-bg], .msg-head")) {
