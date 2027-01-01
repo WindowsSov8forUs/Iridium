@@ -111,6 +111,7 @@ const StageLayer = part(() => import("./chat/chat").then((m) => m.StageLayer));
 // A session's record in a window over the page (上下文), whatever page
 // is under it: its code comes with the chat's (chat/recordopen.ts).
 const RecordWindow = part(() => import("./chat/recordwindow").then((m) => m.RecordWindow));
+const ChatLogWindow = part(() => import("./chat/channel/chatlogwindow").then((m) => m.ChatLogWindow));
 const SettingsPanel = part(() => import("./settings").then((m) => m.SettingsPanel));
 const SettingsWindow = part(() => import("./manage").then((m) => m.SettingsWindow));
 const UsagePage = part(() => import("./usage").then((m) => m.UsagePage));
@@ -154,6 +155,7 @@ export const loadChat = ChatPage.load;
   const at = route();
   void loadChat().catch(() => {});
   void RecordWindow.load().catch(() => {});
+  void ChatLogWindow.load().catch(() => {});
   if (at.name === "chat") void firstScreen(at.id);
 }
 /** The settings and the jump box, their code run, the settings' answers asked: once idle, or a
@@ -666,6 +668,9 @@ export function App() {
       <ChangelogMount />
       <Suspense fallback={null}>
         <RecordWindow />
+      </Suspense>
+      <Suspense fallback={null}>
+        <ChatLogWindow />
       </Suspense>
     </main>
   );

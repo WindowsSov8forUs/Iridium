@@ -235,6 +235,8 @@ type PageData struct {
 	Start int64 `json:"start"`
 	End   int64 `json:"end"`
 	More  bool  `json:"more"`
+	// Count: how many messages there are in all by what was asked (_data.count).
+	Count *int `json:"count,omitempty"`
 	// Blocks: the page's blocks as Iridium has them, their words masked, when asked for
 	// (_data.blocks): ir's --wait reads them.
 	Blocks []api.Block `json:"blocks,omitempty"`

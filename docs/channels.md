@@ -158,6 +158,23 @@ Iridium 不是频道的成员，不在频道里说话（kumo，2026-12-07）。�
 - 实测（300 个频道、18000 条消息）：之前每个频道查一次、每个频道读一次状态，一次 0.6–5 秒；现在 2–13 毫秒。
 - 不搜 agent 的记录（思考、工具调用和输出）：说给频道的话都已在频道里；记录体量大、多是工具输出，又在各台电脑上，要增量建索引得跟着每份记录的写入，另做。
 
+## 聊天记录
+
+一个频道说过的话，按词、人、内容和状态一起筛（kumo，2027-01-02；`internal/satori/filter.go`，网页 `chat/channel/chatlog.ts`、`chatlogwindow.tsx`）。入口：⋯ 和侧栏右键菜单的“聊天记录”，顶栏的键（默认关，设置 › 外观 › 顶栏）。
+
+`message.list` 的 `_data`，几样同时给就同时满足：
+
+- `q`、`by`：同“搜索”；`by` 可给几个，任一人说的。
+- `has`（任一）：`image`、`video`、`file`（其他文件）、`link`、`change`（用编辑工具改过文件）。
+- `is`（全部）：`said`（人和 agent 的话，不含事件）、`reply`（最终回复：agent 一轮的最后一句）、`wait`（待定：还在等调用方答）、`chosen`（已决定：选过选项，选的什么在每条的 `_data.chosen`）、`marked`（调用方的书签）。
+- `count: true`：答里 `_data.count` 是共多少条。对方 Iridium 太旧时没有这一项，网页据此提示版本过旧。
+
+例：`{"channel_id":"…","limit":40,"_data":{"is":["said","reply"],"has":["link"],"by":["Neon"],"count":true}}`。改动的文件和行数由 `GET …/work` 按同样的条件给。实测一个 15000 条的频道，每次 0.2–0.7 秒。
+
+### 书签
+
+`PUT` / `DELETE /v1/internal/channels/{id}/marks/{seq}`：消息右键（长按）“加书签”“移除书签”。各人自己的，别人看不到；记在 `channel_marks`，消息撤回时一起删。经 Link 的频道记在对方，按本人在那边的登录。
+
 ## 已读
 
 - 每个成员在每个频道有一个已读位置（读到第几条）。人：页面看到哪条就 `POST …/read {seq}`，按登录记（`channel_reads`），只进不退。agent：给过它的最后一条（`channel_members.seen`）。

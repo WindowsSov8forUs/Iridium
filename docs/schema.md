@@ -32,7 +32,7 @@ Iridium 的持久化元数据保存在单个 SQLite 数据库中。对话原文�
 - **`channel_members`**（主键 `(channel, member)`）：成员关系、Agent 唤醒规则（`triggers` JSON 数组）、已读位点（`seen`）、频道称呼（`nick`）与审批转发名单（`approvers` JSON 数组）。
 - **`channel_messages`**（主键 `(channel, seq)`）：频道消息流水、来源（`origin`）、跨节点跳数（`hop`）、撤回标记（`gone`）、引用（`ref`）与改写标记。
 - **`channel_fts`**：FTS5 虚表（`unicode61`），为 `POST /v1/internal/recall` 提供跨频道消息全文检索。
-- **`channel_reads`** / **`channel_ats`** / **`channel_reactions`** / **`channel_recalls`**：成员已读位点、未读 `@` 提醒、表情回应与撤回记录。
+- **`channel_reads`** / **`channel_ats`** / **`channel_reactions`** / **`channel_recalls`** / **`channel_marks`**：成员已读位点、未读 `@` 提醒、表情回应、撤回记录与各人的书签。
 - **`channel_scripts`** / **`script_runs`**：频道脚本定义、触发器、色标与历史执行输出。
 
 ### 3. 会话、工作区与执行追踪

@@ -20,8 +20,8 @@ def main():
     sessions = set(channels)
     for ch in channels:
         for (m,) in src.execute("select member from channel_members where channel=?", (ch,)):
-            if m.startswith("agent:"):
-                sessions.add(m[6:])
+            if "agent:" in m:  # "<node>/agent:<session>"
+                sessions.add(m.split("agent:", 1)[1])
     print(f"{len(channels)} channels, {len(sessions)} sessions")
     for t in sorted(tables(src) & tables(dst)):
         if t in NEVER or t.startswith("channel_fts"):

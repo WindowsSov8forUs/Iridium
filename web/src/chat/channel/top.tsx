@@ -6,7 +6,7 @@
 import { Menu } from "@base-ui/react/menu";
 import { useQueryClient } from "@tanstack/react-query";
 import { useQuery } from "../../api/query";
-import { Archive, Bot, Check, ChevronDown, History, Plus, Users } from "lucide-react";
+import { Archive, Bot, Check, ChevronDown, History, Plus, TextSearch, Users } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { api, farPeopleOf, rawPeople, setFarPeople } from "../../api/client";
 import { TypeBot, type Agent, type AgentChoices, type App, type ChannelBot, type ChannelMember, type ChannelMembers, type Script, type Viewer } from "../../api/types.gen";
@@ -19,7 +19,7 @@ import { choicesQ, HERE, type At } from "../choices";
 import { isAway } from "../../stream";
 import { errText, toast } from "../../toast";
 import { change } from "../../pending";
-import { agentName, Avatar, cn, PeerFace, Tip, MenuPortal } from "../../ui";
+import { agentName, Avatar, cn, IconKey, PeerFace, Tip, MenuPortal } from "../../ui";
 import { useAgentColor } from "../../agentcolor";
 import { Marked } from "../../marked";
 import { Face, MemberFace, MemberPic } from "./face";
@@ -42,6 +42,8 @@ import { ruleLine } from "./scripts";
 import { triggerWords, useRecvName } from "./recv";
 import { useChannelWork, WorkFaces, WorkGroups, WorkKey } from "./workkey";
 import { CUScreenKey } from "./cuscreen";
+import { barLog, usePortraitBar } from "../../topbar";
+import { logAhead, showLog } from "./chatlog";
 import { StageKey } from "./stage";
 import { actsOf } from "./menu";
 import { peopleOf } from "./setup";
@@ -210,6 +212,10 @@ export function TopRight({ id }: { id: string }) {
   // In the phone's layout no + of its own (kumo + Neon, 2026-11-26): the members' list has it at
   // its first row's end, pushing 邀请 as its next page; opened by itself, the list opens on it.
   const phone = usePaged();
+  const bar = usePortraitBar();
+  const logKey = barLog.use();
+  const showPlusKey = !phone || bar.invite;
+  const mergeWorkOnPhone = phone && !bar.splitFaces;
   const [listOpen, setListOpen] = useState(false);
   const [inviteFirst, setInviteFirst] = useState(false);
   // TopRight stays mounted inside the persistent top bar across channel switches: clear open
@@ -224,25 +230,30 @@ export function TopRight({ id }: { id: string }) {
     if (inviteFirst) setInviteFirst(false);
   }
   useEffect(() => {
-    const take = () => canInvite && takeAdd(id) && (ahead(), intend(), phone ? (setInviteFirst(true), setListOpen(true)) : setAdding(true));
+    const take = () => canInvite && takeAdd(id) && (ahead(), intend(), !showPlusKey ? (setInviteFirst(true), setListOpen(true)) : setAdding(true));
     take();
     return onAskAdd(take);
-  }, [id, canInvite, phone]);
+  }, [id, canInvite, showPlusKey]);
   // ⋯'s 添加 Agent on a phone: the computer's + panel, under the members' key.
   useEffect(() => onPressAdd((at) => at === id && canInvite && (ahead(), intend(), setAdding(true))));
   // Asked for as the bar is drawn: the list and each card open whole (a non-guest's).
   useScripts(id);
   // Phone 3A merge: single right-side Activity/Members capsule shows live working agents when active
   // (falling back to viewers when idle), opening a combined popup with Working above Members.
-  const phoneWork = useChannelWork(id, members, phone && listOpen);
-  const showPhoneWork = phone && phoneWork.on;
+  const phoneWork = useChannelWork(id, members, mergeWorkOnPhone && listOpen);
+  const showPhoneWork = mergeWorkOnPhone && phoneWork.on;
   const maxViewers = phone ? 2 : 3;
   return (
     <span className={cn("flex shrink-0 items-center", phone ? "gap-0" : "gap-0.5")}>
       {/* Independent channel pages key (shown only when pages exist) side-by-side with Desktop key. */}
       <StageKey id={id} />
-      <CUScreenKey id={id} hideIdleOnPhone />
-      {!phone && <WorkKey id={id} members={members} />}
+      {logKey && (
+        <IconKey label={t("log.title")} tipSide="bottom" {...prefetchAhead(() => logAhead(id))} onClick={() => showLog(id)} className={phone ? "h-9 w-8 pointer-coarse:h-9 pointer-coarse:w-8" : undefined}>
+          <TextSearch size={16} />
+        </IconKey>
+      )}
+      <CUScreenKey id={id} hideIdleOnPhone={!bar.cu} />
+      {(!phone || bar.splitFaces) && <WorkKey id={id} members={members} />}
       {/* Each kind's models asked for once idle and as the key is pointed at, pressed or opened,
           for 邀请's menus to pop at once (pick.tsx). */}
       <Menu.Root open={listOpen} onOpenChange={(open) => (setListOpen(open), open ? ahead() : setInviteFirst(false))}>
@@ -306,7 +317,7 @@ export function TopRight({ id }: { id: string }) {
       </Menu.Root>
       {canInvite && (
         <Menu.Root open={adding} onOpenChange={(open) => (setAdding(open), open && ahead())}>
-          {!phone && (
+          {showPlusKey && (
             <Tip label={t("channel.invite")} side="bottom">
               <Menu.Trigger
                 render={
@@ -314,7 +325,10 @@ export function TopRight({ id }: { id: string }) {
                     type="button"
                     aria-label={t("channel.invite")}
                     {...plusAhead}
-                    className="g-press grid size-8 place-items-center rounded-md text-ink-2 hover:g-picked hover:text-ink data-popup-open:g-picked pointer-coarse:size-10"
+                    className={cn(
+                      "g-press grid shrink-0 place-items-center rounded-md text-ink-2 hover:g-picked hover:text-ink data-popup-open:g-picked",
+                      phone ? "h-9 w-8" : "size-8 pointer-coarse:size-10",
+                    )}
                   >
                     <Plus size={16} />
                   </button>
@@ -323,7 +337,7 @@ export function TopRight({ id }: { id: string }) {
             </Tip>
           )}
           <MenuPortal>
-            <Menu.Positioner anchor={phone ? key : undefined} side="bottom" align="end" sideOffset={6} collisionPadding={8} className="z-50">
+            <Menu.Positioner anchor={showPlusKey ? undefined : key} side="bottom" align="end" sideOffset={6} collisionPadding={8} className="z-50">
               <Menu.Popup finalFocus={false} className={cn(POPUP, SUB, "w-[min(calc(344px*var(--s)),calc(100vw-16px))]")}>
                 <Invite id={id} done={() => setAdding(false)} />
               </Menu.Popup>

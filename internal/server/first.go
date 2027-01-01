@@ -201,6 +201,19 @@ func (s *Server) channelWorkGet(w http.ResponseWriter, r *http.Request) {
 		}
 		body["limit"] = n
 	}
+	// Narrowed as that page of message.list is.
+	data := map[string]any{}
+	for _, k := range []string{"by", "has", "is"} {
+		if v := q[k]; len(v) > 0 {
+			data[k] = v
+		}
+	}
+	if v := q.Get("q"); v != "" {
+		data["q"] = v
+	}
+	if len(data) > 0 {
+		body["_data"] = data
+	}
 	raw, code := ask("POST", "/v1/message.list", body)
 	if code != http.StatusOK {
 		w.Header().Set("Content-Type", "application/json")

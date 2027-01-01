@@ -6,7 +6,7 @@
 // pressed puts yours on or takes it off, the count (or a long press, a right click) shows who.
 import { Menu } from "@base-ui/react/menu";
 import { Popover } from "@base-ui/react/popover";
-import { SmilePlus, Undo2 } from "lucide-react";
+import { Bookmark, BookmarkMinus, SmilePlus, Undo2 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { sat } from "../api/client";
 import { useApps, useMe } from "../data";
@@ -14,6 +14,7 @@ import { t } from "../i18n";
 import { rowIn, useList } from "../store";
 import { errText, toast } from "../toast";
 import { Avatar, cn, own, PopSurface, useLongPress, MenuPortal, MENU_ITEM, MENU_KEY, MENU_LABEL } from "../ui";
+import { mark, useMarked } from "./channel/chatlog";
 import { AgentPic, Face } from "./channel/face";
 import { loginID, personPattern, who } from "../who";
 import { BotMenuItem } from "../botwork";
@@ -92,14 +93,22 @@ export function ReactRows({ act }: { act: Act }) {
   );
 }
 
-/** The menu's 撤回: pressed once, red and 确认撤回, the menu staying open; again, the message is
+/** The menu's 加书签 (chatlog.ts), one's own, and its 撤回: pressed once, red and 确认撤回, the menu staying open; again, the message is
  *  taken back for everyone (docs/前端设计规范.md "确认在原处"). */
 export function RecallItem({ act }: { act: Act }) {
-  const { id } = useTarget(act);
+  const { id, seq } = useTarget(act);
   const [armed, setArmed] = useState(false);
-  if (!act.may || !id) return null;
+  const marked = useMarked(act.channel, seq);
+  const markItem = seq ? (
+    <Menu.Item onClick={() => void mark(act.channel, seq, !marked).catch(failed)} className={ITEM}>
+      <span className="text-ink-2">{marked ? <BookmarkMinus size={15} /> : <Bookmark size={15} />}</span>
+      {t(marked ? "log.unmark" : "log.mark")}
+    </Menu.Item>
+  ) : null;
+  if (!act.may || !id) return markItem;
   return (
     <>
+    {markItem}
     {act.botTask && !!act.seq && <BotMenuItem seq={act.seq} />}
     <Menu.Item
       closeOnClick={armed}

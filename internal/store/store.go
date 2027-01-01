@@ -843,6 +843,8 @@ var schema = []string{
 	splitCards,
 	// 125: optional default avatars on templates split from the same original card.
 	templateAvatars,
+	// 126: the messages each person marked (marks.go; docs/channels.md "书签").
+	marksSchema,
 }
 
 // steps run in Go after the migration of their version, in the same transaction.

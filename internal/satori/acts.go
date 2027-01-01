@@ -79,7 +79,7 @@ func (s *Service) me(c Caller, ch string) string {
 	return c.Login
 }
 
-// withReactions puts each listed message's reactions in its _data.
+// withReactions puts each listed message's reactions in its _data, and whether the caller marked it.
 func (s *Service) withReactions(c Caller, ch string, ms []Message) {
 	if s.log == nil || len(ms) == 0 {
 		return
@@ -90,16 +90,19 @@ func (s *Service) withReactions(c Caller, ch string, ms []Message) {
 			seqs = append(seqs, n)
 		}
 	}
-	by := s.log.Reactions(ch, seqs)
-	if len(by) == 0 {
+	by, me := s.log.Reactions(ch, seqs), s.me(c, ch)
+	marks := s.log.Marks(ch, me)
+	if len(by)+len(marks) == 0 {
 		return
 	}
-	me := s.me(c, ch)
 	for i, m := range ms {
 		n, _ := strconv.ParseInt(m.ID, 10, 64)
 		d, ok := m.Data.(LogData)
-		if rs := by[n]; ok && len(rs) > 0 {
-			d.Reactions = s.sums(rs, me)
+		if rs := by[n]; ok && len(rs)+len(marks) > 0 {
+			d.Marked = marks[n]
+			if len(rs) > 0 {
+				d.Reactions = s.sums(rs, me)
+			}
 			ms[i].Data = d
 		}
 	}

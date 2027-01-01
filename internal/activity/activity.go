@@ -84,6 +84,15 @@ var kinds = map[string]string{
 	"agent": "agent", "task": "agent", "spawn_agent": "agent",
 }
 
+// Edits tells whether the tool called name changes files.
+func Edits(name string) bool {
+	switch kinds[strings.ToLower(name)] {
+	case "edit", "write", "patch":
+		return true
+	}
+	return false
+}
+
 // Add counts call c into a.
 func (a *Activity) Add(c Call) {
 	if a.First == 0 {

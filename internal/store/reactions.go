@@ -156,6 +156,7 @@ func (s *Store) RecallChannelMessage(channel string, seq int64, by string) (bool
 		{`DELETE FROM channel_fts WHERE rowid = ?`, []any{id}},
 		{`DELETE FROM channel_reactions WHERE channel = ? AND seq = ?`, []any{channel, seq}},
 		{`DELETE FROM channel_ats WHERE channel = ? AND seq = ?`, []any{channel, seq}},
+		{`DELETE FROM channel_marks WHERE channel = ? AND seq = ?`, []any{channel, seq}},
 		{`INSERT OR REPLACE INTO channel_recalls (channel, seq, by, at) VALUES (?, ?, ?, ?)`, []any{channel, seq, by, at}},
 	} {
 		if _, err := tx.Exec(q.q, q.args...); err != nil {

@@ -126,7 +126,7 @@ export type WaitNote = { text: string; targets?: WaitWho[]; working?: boolean };
 /** Quick-action button attached below an agent's reply (<button type="send|secret">). */
 export type ReplyButton = { type: "send" | "secret" | string; label: string; text?: string; name?: string; note?: string };
 /** A message of a channel's log (Satori's message.list): id its number there. */
-export type ChannelMessage = { id: string; content: string; created_at?: number; user?: SatoriUser; member?: { nick?: string }; _data?: { kind?: string; ask?: unknown; card?: string; event?: unknown; session?: string; block?: string; from?: number; to?: number; input?: string; device?: Device; script?: string; reactions?: ReactionSum[]; writing?: boolean; far?: boolean; for?: string; answer?: AskAnswer; asked?: Asked; edited?: number; quote?: number; choice?: number; wait?: WaitNote; buttons?: ReplyButton[] } };
+export type ChannelMessage = { id: string; content: string; created_at?: number; user?: SatoriUser; member?: { nick?: string }; _data?: { kind?: string; ask?: unknown; card?: string; event?: unknown; session?: string; block?: string; from?: number; to?: number; input?: string; device?: Device; script?: string; reactions?: ReactionSum[]; writing?: boolean; far?: boolean; for?: string; answer?: AskAnswer; asked?: Asked; edited?: number; quote?: number; choice?: number; wait?: WaitNote; buttons?: ReplyButton[]; marked?: boolean; chosen?: string } };
 /** How an ask was answered (channel.Answer): who, the option's id, what was chosen in words. */
 export type AskAnswer = { by?: string; name?: string; option?: string; label?: string; at: number };
 /** What an ask asked, kept past its close (channel.Asked). */
@@ -140,6 +140,9 @@ export const seenBlocks = new Set<(session: string, ms: (SatoriMessage & { _data
 /** A page of a channel's log: start and end, the numbers of its first and last; more, earlier ones. */
 /** later: messages newer than the page's are left (asked after or around one). */
 export type ChannelPage = { data: ChannelMessage[]; start: number; end: number; more: boolean; later?: boolean };
+/** What message.list's _data narrows a log by (internal/satori/filter.go): any of by, any of has, all
+ *  of is. */
+export type LogAsk = { q?: string; by?: string[]; has?: string[]; is?: string[] };
 
 /** The gate's GET /_ir/api/session (docs/gate.md). */
 export type GateSession = { authenticated: boolean; name?: string; local?: boolean; setup?: boolean };
@@ -532,14 +535,34 @@ function makeApi(node: string) {
     const later = (q.after !== undefined || q.around !== undefined) && !!p.next;
     return { data: p.data, start: p._data?.start ?? 0, end: p._data?.end ?? 0, more: p._data?.more ?? false, ...(later ? { later } : {}) };
   },
+  /** The newest of channel id's messages ask leaves, before number before; with none, how many there
+   *  are in all. An Iridium from before these filters says no count: what it gave is the log whole. */
+  channelRecords: async (id: string, ask: LogAsk, q: { before?: number; limit: number; signal?: AbortSignal }): Promise<ChannelPage & { count?: number }> => {
+    await whoKnown();
+    const r = await request("/v1/message.list", {
+      method: "POST",
+      cache: "no-store",
+      headers: { "content-type": "application/json" },
+      ...(q.signal ? { signal: q.signal } : {}),
+      body: JSON.stringify({ channel_id: id, limit: q.limit, ...(q.before !== undefined ? { next: String(q.before), direction: "before" } : {}), _data: { ...ask, ...(q.before === undefined ? { count: true } : {}) } }),
+    });
+    if (!r.ok) return fail(r);
+    const p = (await r.json()) as { data: ChannelMessage[]; _data?: { start: number; end: number; more: boolean; count?: number } };
+    if (!p._data || (q.before === undefined && p._data.count === undefined)) throw new ApiError(422, "peer_old", { code: "peer_old" });
+    for (const fn of seenLog) fn(id, p.data);
+    return { data: p.data, start: p._data.start, end: p._data.end, more: p._data.more, ...(p._data.count !== undefined ? { count: p._data.count } : {}) };
+  },
+  /** Message n marked by the one looking (书签), or the mark taken off. */
+  mark: (id: string, n: number, on: boolean) => write<object>(on ? "PUT" : "DELETE", `/v1/internal/channels/${enc(id)}/marks/${n}`),
   /** Brief work step spans for a page of channel id's messages; null if the peer lacks /work (404). */
-  channelWork: async (id: string, q: { before?: number; after?: number; limit?: number } = {}, init?: RequestInit): Promise<NonNullable<First["work"]> | null> => {
+  channelWork: async (id: string, q: { before?: number; after?: number; limit?: number; ask?: LogAsk } = {}, init?: RequestInit): Promise<NonNullable<First["work"]> | null> => {
     const wk = `${node}:${farNode(id) ?? ""}`;
     if (noChannelWork.has(wk)) return null;
     const qs = new URLSearchParams();
     if (q.before !== undefined) qs.set("before", String(q.before));
     if (q.after !== undefined) qs.set("after", String(q.after));
     if (q.limit !== undefined && q.limit > 0) qs.set("limit", String(q.limit));
+    for (const [k, v] of Object.entries(q.ask ?? {})) for (const x of [v].flat()) qs.append(k, x);
     const tail = qs.toString();
     const timeout = AbortSignal.timeout(10_000);
     const signal = init?.signal ? AbortSignal.any([init.signal, timeout]) : timeout;

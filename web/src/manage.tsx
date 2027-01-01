@@ -99,6 +99,7 @@ import { FlavorSettings } from "./flavor-settings";
 import { packsAhead } from "./packshelf";
 import { MyScene, useGround } from "./packs";
 import { setMenuKey, useMenuKey } from "./menukey";
+import { barCU, barInvite, barLink, barLog, barSplitFaces } from "./topbar";
 import { setQuickQuote, useQuickQuote } from "./quickquote";
 import { setCUScreenAuto, useCUScreenAuto } from "./chat/channel/custream";
 import { sidebarMode, type SidebarMode } from "./sidebarmode";
@@ -981,7 +982,34 @@ function LooksPage({ theme, setTheme }: { theme: ThemePref; setTheme: (v: ThemeP
           </Field>
         )}
       </Block>
+      <TopBarBlock cu={full} />
     </div>
+  );
+}
+
+/** 顶栏: the keys it may have besides (topbar.ts), all off at first; but for 聊天记录's, the phone's
+ *  layout's alone. cu: whether 小电脑 is theirs to use. */
+function TopBarBlock({ cu }: { cu: boolean }) {
+  const phone = usePhone();
+  return (
+    <Block title={t("looks.bar")}>
+      <BarRow label={t("log.title")} of={barLog} />
+      {phone && (
+        <>
+          <BarRow label={t("looks.barLink")} of={barLink} />
+          {cu && <BarRow label={t("looks.barCU")} of={barCU} />}
+          <BarRow label={t("looks.barSplitFaces")} of={barSplitFaces} />
+          <BarRow label={t("looks.barInvite")} of={barInvite} />
+        </>
+      )}
+    </Block>
+  );
+}
+function BarRow({ label, of }: { label: string; of: typeof barLog }) {
+  return (
+    <Field label={label}>
+      <Switch on={of.use()} onChange={of.set} label={label} />
+    </Field>
   );
 }
 

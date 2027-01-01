@@ -129,6 +129,8 @@ var accessTable = map[string]accessRow{
 	"GET internal/channels/{id}/reads":               {who: "HMSGAPLKRVU"},
 	"GET internal/channels/{id}/work":                {who: "HMSGAPLKRVU"},
 	"POST internal/channels/{id}/read":               {who: "HMSGPLKR", body: `{"seq":1}`},
+	"PUT internal/channels/{id}/marks/{seq}":         {who: "HMSGPLKR"},
+	"DELETE internal/channels/{id}/marks/{seq}":      {who: "HMSGPLKR"},
 	"POST internal/channels/{id}/continue":           {who: "HMSGPLK", body: `{"seq":1}`},
 	"GET internal/ats":                               {who: "HMSGNAPLKRVU"},
 	"GET internal/unread":                            {who: "HMSGNAPLKRVU"},
@@ -835,6 +837,8 @@ func (w *accessWorld) fill(k byte, method, p string, t target, r accessRow) stri
 			return w.task
 		case "{place}":
 			return "claude.ultracode"
+		case "{seq}":
+			return "1"
 		}
 		return "nosuch"
 	})

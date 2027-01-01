@@ -172,7 +172,7 @@ const rel = (p: string, cwd?: string) => {
 /** Lines added and taken. */
 export type Diff = { added: number; taken: number };
 const split = (s: unknown): string[] => (typeof s === "string" && s ? s.replace(/\n$/, "").split("\n") : []);
-const plus = (a: Diff | undefined, b: Diff): Diff => ({ added: (a?.added ?? 0) + b.added, taken: (a?.taken ?? 0) + b.taken });
+export const plus = (a: Diff | undefined, b: Diff): Diff => ({ added: (a?.added ?? 0) + b.added, taken: (a?.taken ?? 0) + b.taken });
 
 /** The lines b adds to a and takes from it: past their common start and end, less the longest run
  *  they share (a middle too long to compare counts whole). */

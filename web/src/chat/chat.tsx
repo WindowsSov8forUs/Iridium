@@ -38,6 +38,7 @@ import { TopRight } from "./channel/top";
 import { RecordBody, useRecord } from "./record";
 import { showRecord } from "./recordopen";
 export { StageLayer } from "./channel/stage";
+import { barLink } from "../topbar";
 import { usePx } from "./size";
 
 /** sheet: on a phone, the sidebar's sheet is out this tall (sheet.tsx): the bottom stack sinks out
@@ -149,6 +150,9 @@ export const Bar = memo(function Bar({ s, asked, kidsAt, onSheet, onSide, onBack
   // ... 加个那个右上角的角标就行"), then 小电脑, 模板与外观 and 全部已读 above them.
   const { n: needN, doneN } = useInboxData();
   const linkStatus = useLinkStatus();
+  // The phone's: its words out where the link is not well, or always by 外观 (topbar.ts).
+  const linkLong = barLink.use();
+  const linkOut = !!onSheet && (linkLong || linkStatus.abnormal);
   const mark = onInbox ? needN || doneN : 0;
   const lead = [
     ...(onInbox ? [{ icon: <Inbox size={15} />, label: needN ? `${t("nav.inbox")} ${badge(needN)}` : t("nav.inbox"), run: onInbox }] : []),
@@ -180,7 +184,7 @@ export const Bar = memo(function Bar({ s, asked, kidsAt, onSheet, onSide, onBack
               status collapses into a 6px corner dot on [Ir] to save ~40px for the channel title. */}
           {onSheet && !onBack && (
             <PhoneIrKey home={false} className="relative ml-0.5 grid shrink-0 place-items-center p-1.5">
-              {!linkStatus.abnormal && (
+              {!linkOut && (
                 <span
                   aria-label={linkStatus.label}
                   title={linkStatus.label}
@@ -209,8 +213,8 @@ export const Bar = memo(function Bar({ s, asked, kidsAt, onSheet, onSide, onBack
               )}
             </>
           )}
-          {/* On a phone, healthy link status sits as a corner dot on [Ir]; expand the label only when abnormal. */}
-          {onSheet && linkStatus.abnormal && <LinkDot className="shrink-0" />}
+          {/* On a phone, healthy link status sits as a corner dot on [Ir]; expand the label when abnormal or asked to (topbar.ts). */}
+          {linkOut && <LinkDot className="shrink-0" />}
           {onSide && (
             <span className="flex shrink-0">
               <LinkDot className="shrink-0" />

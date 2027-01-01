@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -78,6 +79,8 @@ func (s *Server) channelRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /v1/internal/channels/{id}/reads", s.readsGet)
 	mux.HandleFunc("GET /v1/internal/channels/{id}/work", s.channelWorkGet)
 	mux.HandleFunc("POST /v1/internal/channels/{id}/read", s.readPost)
+	mux.HandleFunc("PUT /v1/internal/channels/{id}/marks/{seq}", s.markSet)
+	mux.HandleFunc("DELETE /v1/internal/channels/{id}/marks/{seq}", s.markSet)
 	mux.HandleFunc("POST /v1/internal/reads", s.readsPost)
 	mux.HandleFunc("GET /v1/internal/unread", s.unreadGet)
 	mux.HandleFunc("POST /v1/internal/channels/{id}/continue", s.goOn)
@@ -2588,6 +2591,36 @@ func (s *Server) readPost(w http.ResponseWriter, r *http.Request) {
 	}
 	s.readTo(ch, s.readerOf(c), seq, seq >= s.ch.End(ch)) // what named it up to there (ats.go)
 	reply(w, http.StatusOK, s.readsOf(ch))
+}
+
+// markSet marks a message for the person asking (docs/channels.md "书签"), or takes the mark off.
+func (s *Server) markSet(w http.ResponseWriter, r *http.Request) {
+	if s.nodeChannel(w, r, "marks/"+url.PathEscape(r.PathValue("seq"))) {
+		return
+	}
+	c := callerOf(r)
+	ch, _, err := s.seeingChannel(c, r.PathValue("id"))
+	if err != nil {
+		s.error(w, r, err)
+		return
+	}
+	if c.byAgent() {
+		s.forbid(w, r, &access.Denied{What: "marking a message", Rule: "the marks are a person's own"})
+		return
+	}
+	seq, err := strconv.ParseInt(r.PathValue("seq"), 10, 64)
+	if err != nil || seq < 1 {
+		refuse(w, fault.BadRequest, "seq: the number of a message of the channel")
+		return
+	}
+	switch err := s.ch.Mark(ch, seq, s.memberOf(c), r.Method == http.MethodPut); {
+	case errors.Is(err, channel.ErrNoMessage):
+		refuse(w, fault.NoSuchMessage, err.Error())
+	case err != nil:
+		s.error(w, r, err)
+	default:
+		reply(w, http.StatusOK, struct{}{})
+	}
 }
 
 // memberRemove takes a member out; an agent's session stays, as any session.
