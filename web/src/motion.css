@@ -234,18 +234,30 @@
 [data-box]:has(> :empty) {
   margin-bottom: calc(-5 * var(--spacing));
 }
+/* A line's steps (chat/work.tsx), in two boxes: what is seen of them as they open and shut, and all of them
+   (chat/scroll/slide.ts fold). The row is as tall as it ends up at once. */
 .step-reveal {
   --step-height: round(calc(7 * var(--spacing)), 1px);
+}
+.step-reveal,
+.step-reveal > div,
+.step-reveal > div > div {
   display: flex;
+  flex: none;
   flex-direction: column;
+  min-width: 0;
   overflow: clip;
-  min-height: 0;
 }
 .step-reveal :is([data-step-row], [data-step-placeholder], [data-collapse], [data-step-think]) {
   height: var(--step-height);
 }
 .step-reveal:not([data-open]) { height: 0; }
-.step-reveal[data-up] { justify-content: flex-end; }
+.step-reveal[data-folding]:not([data-open]) { overflow: visible; }
+.step-reveal[data-up],
+.step-reveal[data-up] > div,
+.step-reveal[data-up] > div > div {
+  justify-content: flex-end;
+}
 @media (pointer: coarse) {
   .step-reveal { --step-height: round(calc(9 * var(--spacing)), 1px); }
 }

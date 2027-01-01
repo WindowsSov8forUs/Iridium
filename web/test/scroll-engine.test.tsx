@@ -438,7 +438,7 @@ describe("a chat at its end", () => {
     afterEach(() => {
       vi.useRealTimers();
       proto.getBoundingClientRect = rect;
-      for (const k of ["animate", "offsetTop", "offsetParent"]) delete (proto as unknown as Record<string, unknown>)[k];
+      for (const k of ["animate", "offsetTop", "offsetParent", "offsetHeight"]) delete (proto as unknown as Record<string, unknown>)[k];
       stale = undefined;
     });
 
@@ -639,71 +639,147 @@ describe("a chat at its end", () => {
         expect(c.y("words")).toBeCloseTo(was, 0);
       });
 
-      test("an upward fold commits layout once, keeps bottom text at 0px, and reverses midway without a jump", () => {
-        const foldDoc = (stepH: number) => (
-          <div data-box="" data-parts="">
-            <div data-parts="">
-              <div data-at="1780 16" id="head" />
-              <div data-parts="" data-seq="1">
-                <div data-parts="" data-said="a" data-at="1800 100" id="box">
-                  <div data-at="1800 100" id="words" />
+      // kumo, 2027-01-02: what opens and shuts was cut by a clip-path, frames behind the lines beside it, which lay
+      // on each other as long. What is seen of it ends where they go, in every frame, turned back midway too.
+      describe("what opens and shuts", () => {
+        /** A line of work, its steps (tall px of them) open to h, between what is said over it and under it. */
+        const page = (top: number, tall: number, h: number) => (
+          <>
+            <div data-box="" data-at={`${top - 36} 36`} id="over">over</div>
+            <div data-box="" data-parts="" data-at={`${top} ${28 + h}`}>
+              <div data-at={`${top} 28`} id="line" />
+              <div data-at={`${top + 28} ${h}`} data-open={h ? "" : undefined} id="steps">
+                <div data-at={`${top + 28} ${tall}`}>
+                  <div>steps</div>
                 </div>
-                <div data-parts="" id="work">
-                  <div data-at="1904 28" id="work-head" />
-                  <div data-at={`1932 ${stepH}`} data-open={stepH ? "" : undefined} id="steps">
-                    <div data-at="1932 84">steps</div>
+              </div>
+            </div>
+            <div data-box="" data-at={`${top + 28 + h} 36`} id="under">under</div>
+            <div data-box="" data-at={`${1964 + h} 36`}>last</div>
+          </>
+        );
+        const read = (el: HTMLElement) => act(() => void el.dispatchEvent(new WheelEvent("wheel", { deltaY: -10 })));
+        /** Its steps pressed: look, as they are laid out and in each of frames after. */
+        const press = (c: ReturnType<typeof open>, top: number, tall: number, look: () => void) => {
+          const steps = c.el.querySelector<HTMLElement>("#steps")!, engine = engineOf(steps)!;
+          return (opening: boolean, frames: number) => {
+            engine.startFold(steps, opening);
+            high += opening ? tall : -tall;
+            c.draw(page(top, tall, opening ? tall : 0), 2);
+            engine.commitFold(steps, opening, () => {});
+            for (look(); frames--; look()) on(16);
+          };
+        };
+
+        test.each([["down", 84], ["up", 84], ["down", 3000], ["up", 3000]])("steps opened and shut %s, %ipx of them: laid out once, cut where the lines on that side go, the others still", (side, tall) => {
+          const up = side === "up", top = up ? 1904 : 1400, c = open(page(top, tall, 0)), at = (id: string) => c.el.querySelector("#" + id)!.getBoundingClientRect();
+          if (!up) read(c.el);
+          c.draw(page(top, tall, 0), 2);
+          grew(0);
+          const steps = c.el.querySelector<HTMLElement>("#steps")!, win = steps.firstElementChild as HTMLElement;
+          const line = at("line").bottom, path: number[] = [];
+          /** How far apart the lines on both sides of the steps are: one of them has not moved, and the steps are
+           *  seen from it to the other. */
+          const fold = press(c, top, tall, () => {
+            const most = parseFloat(win.style.height) || tall, row = at("steps"), [over, under] = [at("line").bottom, at("under").top];
+            expect(up ? under : over).toBe(line);
+            expect(at("over").bottom).toBeCloseTo(at("line").top, 3);
+            if (steps.hasAttribute("data-folding")) expect(up ? row.bottom - most + off(win) : row.top + most + off(win)).toBeCloseTo(up ? over : under, 1);
+            expect(off(win) + off(win.firstElementChild!)).toBe(0);
+            path.push(under - over);
+          });
+          // Turned back midway, and again: on from where they are.
+          const paths = [[true, 4], [false, 3], [true, 4], [false, 16]].map(([opening, frames]) => (fold(opening as boolean, frames as number), path.splice(0)));
+          expect(steps.hasAttribute("data-up")).toBe(up);
+          for (const [i, p] of paths.entries()) {
+            expect(p).toEqual([...p].sort((a, b) => (i % 2 ? b - a : a - b)));
+            // Between two frames a browser goes straight.
+            expect(Math.abs(p[0]! - (paths[i - 1]?.at(-1) ?? 0))).toBeLessThan(3);
+          }
+          expect(paths[3]!.at(-1)).toBe(0);
+          expect(plays.some(({ frames }) => frames[0]!.clipPath)).toBe(false);
+        });
+
+        test.each([[84, 1444], [3000, 1600]])("%ipx shut near the end, no room left to keep its line where it is: it comes down, its steps with it, as what is under goes up", (tall, from) => {
+          const c = open(page(1700, tall, tall)), { el } = c, at = (id: string) => c.el.querySelector("#" + id)!.getBoundingClientRect();
+          high = 2000 + tall;
+          held(el, from);
+          read(el);
+          act(() => void el.dispatchEvent(new Event("scroll")));
+          const was = at("line").top, foot = Math.min(PANE, at("under").top), line: number[] = [], under: number[] = [];
+          const steps = c.el.querySelector<HTMLElement>("#steps")!, win = steps.firstElementChild as HTMLElement;
+          press(c, 1700, tall, () => {
+            (line.push(at("line").top), under.push(at("under").top));
+            expect(at("over").bottom).toBeCloseTo(at("line").top, 3);
+            if (!steps.hasAttribute("data-folding")) return;
+            expect(at("steps").top).toBeCloseTo(at("line").bottom, 3);
+            expect(at("steps").top + parseFloat(win.style.height) + off(win)).toBeCloseTo(at("under").top, 0);
+          })(false, 16);
+          expect([line[0], under[0]]).toEqual([was, foot]);
+          expect(line).toEqual([...line].sort((a, b) => a - b));
+          expect(under).toEqual([...under].sort((a, b) => b - a));
+          expect([line.at(-1), under.at(-1)]).toEqual([300, 328]);
+        });
+
+        test.each([
+          ["shut", 400, [[100, 24]], 1400],
+          ["opened, more than a pane of them", 100, [[3000, 24]], 1400],
+          ["shut from the foot, more than a pane of them", 3000, [[100, 24]], 4100],
+          ...[400, 900, 3000].map((h) => [`opened to ${h}px and turned back midway again and again`, 100, [[h, 4], [100, 3], [h, 4], [100, 24]], 1400] as const),
+        ] as const)("long words in a bubble, %s: its ground, the key and what is under it go with their foot, what is over it with their top", (_, first, turns, scroll) => {
+          /** Long words of h px, the key under them, in their bubble; what is said before and next. */
+          const said = (h: number) => (
+            <>
+              <div data-box="" data-at="1350 36" id="over">over</div>
+              <div data-box="" data-parts="" data-at={`1400 ${h + 50}`}>
+                <div data-at={`1400 ${h + 50}`}>
+                  <span data-bubble-bg="" data-at={`1400 ${h + 50}`} id="ground" />
+                  <div data-at={`1410 ${h + 30}`} data-parts="">
+                    <div data-at={`1410 ${h}`} id="words">
+                      <div>
+                        <div>words</div>
+                      </div>
+                    </div>
+                    <div data-at={`${1410 + h} 30`} id="key">less</div>
                   </div>
                 </div>
               </div>
-              <div data-seq="2" data-at={`${1940 + stepH} 40`} id="last">
-                <div data-said="b" data-at={`${1940 + stepH} 40`}>last</div>
-              </div>
-            </div>
-          </div>
-        );
-        const c = open(foldDoc(0));
-        c.draw(foldDoc(0), 2);
-        grew(0);
-        const y = at(c), was = ["head", "words", "work-head", "last"].map(y);
-        const steps = () => c.el.querySelector<HTMLElement>("#steps")!;
-        const eng = engineOf(steps())!;
-
-        eng.startFold(steps(), true);
-        expect(steps().hasAttribute("data-up")).toBe(true);
-        high += 84;
-        c.draw(foldDoc(84), 2);
-        eng.commitFold(steps(), true, () => {});
-        expect(["head", "words", "work-head", "last"].map(y)).toEqual(was);
-
-        const still = new Set<number>([y("last")]);
-        const headPath = [y("work-head")];
-        for (let i = 0; i < 3; i++) {
-          on(16);
-          headPath.push(y("work-head"));
-          still.add(y("last"));
-        }
-        const mid = y("work-head");
-        expect(mid).toBeLessThan(was[2]! - 10);
-        expect(mid).toBeGreaterThan(was[2]! - 80);
-
-        // Reverse midway: no jump on the reversal frame, bottom text still 0px across every frame.
-        eng.startFold(steps(), false);
-        high -= 84;
-        c.draw(foldDoc(0), 2);
-        eng.commitFold(steps(), false, () => {});
-        expect(y("work-head")).toBeCloseTo(mid, 0);
-        still.add(y("last"));
-
-        const backPath = [y("work-head")];
-        for (let i = 0; i < 16; i++) {
-          on(16);
-          backPath.push(y("work-head"));
-          still.add(y("last"));
-        }
-        expect([...headPath].sort((a, b) => b - a)).toEqual(headPath);
-        expect([...backPath].sort((a, b) => a - b)).toEqual(backPath);
-        expect(backPath.at(-1)).toBe(was[2]);
-        expect([...still]).toEqual([was[3]]);
+              <div data-box="" data-at={`${1470 + h} 600`} id="under">under</div>
+            </>
+          );
+          Object.defineProperty(proto, "offsetHeight", { configurable: true, get(this: HTMLElement) { return this.getBoundingClientRect().height; } });
+          const c = open(said(first)), at = (id: string) => c.el.querySelector<HTMLElement>("#" + id)!.getBoundingClientRect();
+          high = 2070 + first;
+          read(c.el);
+          held(c.el, scroll);
+          act(() => void c.el.dispatchEvent(new Event("scroll")));
+          const words = c.el.querySelector<HTMLElement>("#words")!, engine = engineOf(words)!, win = words.firstElementChild as HTMLElement, ground = c.el.querySelector("#ground")!;
+          const foot = () => {
+            const drawn = ground.firstElementChild as HTMLElement | null;
+            return at("ground").top + (drawn ? parseFloat(drawn.style.height) + off(drawn) : at("ground").height);
+          };
+          let was: number = first;
+          for (const [h, frames] of turns) {
+            const from = foot(), seen = engine.beforeFold(words)!, path: number[] = [], top: number[] = [];
+            high += h - was;
+            c.draw(said(h), 2);
+            act(() => engine.foldWords(words, seen));
+            for (let i = 0; i < frames; i++, on(16)) {
+              (path.push(Math.round(foot() * 10) / 10), top.push(Math.round(at("ground").top)));
+              // Out of sight, they are where the pane ends.
+              if (h > was && foot() > PANE) break;
+              expect([at("key").top, at("under").top].map((y) => Math.round(y - foot()))).toEqual([-40, 20]);
+              expect(Math.round(at("over").bottom - at("ground").top)).toBe(-14);
+              if (win.style.minHeight) expect(at("words").top + parseFloat(win.style.minHeight) + off(win)).toBeCloseTo(at("key").top, 0);
+            }
+            // On from where it is, its top from the pane's own if that was farther up.
+            expect(Math.abs(path[0]! - from)).toBeLessThan(3);
+            expect(top[0]).toBe(scroll > 1400 ? -10 : 0);
+            expect(path).toEqual([...path].sort((a, b) => (h > was ? a - b : b - a)));
+            expect(top).toEqual([...top].sort((a, b) => a - b));
+            was = h;
+          }
+        });
       });
     });
   });

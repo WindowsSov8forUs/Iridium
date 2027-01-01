@@ -723,7 +723,7 @@ function useStepWindow(reveal: RefObject<HTMLDivElement | null>, count: number, 
   return { list, first: Math.min(count, range.first), end: Math.min(count, range.end) };
 }
 
-/** Commit the full extent at once and animate via compositor Slide + clip-path. */
+/** Laid out as it ends up at once, and seen to open and shut (scroll/engine.ts commitFold). */
 function useStepReveal(ref: RefObject<HTMLDivElement | null>, open: boolean) {
   const [retained, retain] = useState(open);
   const previous = useRef(open);
@@ -845,29 +845,31 @@ function StepList({ reveal, session, cwd, steps, live, held, only, open, reserve
   return (
     <>
       <div ref={reveal} onClickCapture={onRevealClick} inert={!open || undefined} aria-hidden={!open || undefined} className="step-reveal" data-open={open ? "" : undefined}>
-        <div className="min-w-0 shrink-0">
-          {mounted && (
-            <div ref={body} className="ml-0.75 flex min-w-0 shrink-0 flex-col overflow-hidden pl-3 shadow-[inset_1px_0_0_var(--edge)]">
-              {rows}
-              {/* What it thinks now, after its steps: the last of it, whole, as it goes. */}
-              {/* Its thinking now, or just done and not yet in the record (held): its last words. */}
-              {(live ?? held) !== undefined && (!only || only.name === "") && (
-                // As a thinking step done is (otae-c #1075).
-                <div data-step-think="" className={cn(ROW, "hover:text-ink-3")}>
-                  <ThinkingLine text={live ?? held} now={live !== undefined} />
-                </div>
-              )}
-            </div>
-          )}
-          {/* Put away from its end too, where a long one leaves its line far above (kumo,
-              2026-11-24): the whole row from the left edge, under the line's own key, the line
-              over it ending before it. */}
-          {mounted && (
-            <button type="button" data-collapse="" onClick={shut} className={cn(ROW, "w-full shrink-0 cursor-pointer gap-1.5 text-left text-xs text-ink-4 outline-none select-none hover:text-ink-2 focus-visible:text-ink-2")}>
-              <ChevronRight size={13} aria-hidden className="shrink-0 -rotate-90" />
-              {t("nav.less")}
-            </button>
-          )}
+        <div>
+          <div>
+            {mounted && (
+              <div ref={body} className="ml-0.75 flex min-w-0 shrink-0 flex-col overflow-hidden pl-3 shadow-[inset_1px_0_0_var(--edge)]">
+                {rows}
+                {/* What it thinks now, after its steps: the last of it, whole, as it goes. */}
+                {/* Its thinking now, or just done and not yet in the record (held): its last words. */}
+                {(live ?? held) !== undefined && (!only || only.name === "") && (
+                  // As a thinking step done is (otae-c #1075).
+                  <div data-step-think="" className={cn(ROW, "hover:text-ink-3")}>
+                    <ThinkingLine text={live ?? held} now={live !== undefined} />
+                  </div>
+                )}
+              </div>
+            )}
+            {/* Put away from its end too, where a long one leaves its line far above (kumo,
+                2026-11-24): the whole row from the left edge, under the line's own key, the line
+                over it ending before it. */}
+            {mounted && (
+              <button type="button" data-collapse="" onClick={shut} className={cn(ROW, "w-full shrink-0 cursor-pointer gap-1.5 text-left text-xs text-ink-4 outline-none select-none hover:text-ink-2 focus-visible:text-ink-2")}>
+                <ChevronRight size={13} aria-hidden className="shrink-0 -rotate-90" />
+                {t("nav.less")}
+              </button>
+            )}
+          </div>
         </div>
       </div>
       {/* One for each row: a still card's place is taken as it opens, and another row pressed

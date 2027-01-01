@@ -558,7 +558,8 @@ export function Letter({ src, text, time, n, onJump, words, quote, choice, card,
       {(far || !(text || !files)) && quote}
       {far && flow && <div className="max-w-full min-w-0 self-stretch">{flow}</div>}
       {!far && (text || !files) && (
-        <div className="relative max-w-[min(calc(560px*var(--s)),100%)] min-w-0 rounded-xl rounded-tl-sm bg-fill px-3.5 py-2">
+        <div className="relative max-w-[min(calc(560px*var(--s)),100%)] min-w-0 px-3.5 py-2">
+          <span data-bubble-bg className="absolute inset-0 rounded-xl rounded-tl-sm bg-fill" aria-hidden />
           <PackBubble who={wearer(src)} left className="rounded-xl rounded-tl-sm" />
           {quote && <span data-nopick className="relative mb-1 block">{quote}</span>}
           <p data-choice-body={choice ? "" : undefined} className="chat-body-text relative m-0 whitespace-pre-wrap [overflow-wrap:anywhere]">

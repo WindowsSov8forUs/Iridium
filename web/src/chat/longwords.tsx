@@ -12,14 +12,14 @@ import { cn } from "../ui";
 import { FOLD_AT, FOLD_SHOW } from "./channel/folds";
 import { FoldMenu, useFold, type Fold } from "./foldstate";
 import { chatBodyLine, useChatSizes } from "./size";
-import { engineOf } from "./scroll/engine";
+import { engineOf, type Words } from "./scroll/engine";
 
 /** One of the words' lines: 15px type on 23px lines. */
 const LINE = 23;
 
-/** A fold set from elsewhere (its message's menu): how tall it was just before (0: nothing to
+/** A fold set from elsewhere (its message's menu): how it was seen just before (none: nothing to
  *  glide), whether it was set by its own key (mine), its element. */
-type Prev = { h: number; mine: boolean; el: HTMLElement | null };
+type Prev = { was?: Words; mine: boolean; el: HTMLElement | null };
 
 /** fold: these are words that fold when long; lines: how many lines their text has, what they are
  *  taken as where nothing is laid out (tests, a hidden pane). ctl: the message's fold, set by hand
@@ -43,15 +43,14 @@ export function LongWords({ fold, lines, children, ctl, onOpen, onLong, prev, qu
   const inner = useRef<HTMLDivElement>(null);
   const long = drawn?.long ?? true;
   const open = ctl ? !ctl.folded : own || !long;
-  // Folded or opened from its menu: commits final height once and glides on the compositor via Slide.
+  // Folded or opened from its menu: seen to, as by its key.
   useLayoutEffect(() => {
     const p = prev?.current;
     if (!p) return;
     p.el = box.current;
-    if (!p.h || !p.el || !inner.current) return;
-    const h = p.h;
-    p.h = 0;
-    if (!reduced()) engineOf(p.el)?.foldWords(p.el, inner.current, h);
+    const { was } = p;
+    p.was = undefined;
+    if (was && p.el && !reduced()) engineOf(p.el)?.foldWords(p.el, was);
   });
   // Its lines as drawn, read while it folds (its whole height under the cut), before the frame is
   // painted: what is short opens in the same frame.
@@ -75,28 +74,30 @@ export function LongWords({ fold, lines, children, ctl, onOpen, onLong, prev, qu
       else setOwn(!open);
       if (!open) onOpen?.();
     };
-    const el = box.current, body = inner.current, engine = engineOf(el);
-    if (!el || !body || !engine || reduced()) return set();
-    const from = el.offsetHeight;
-    engine.beforeFold();
+    const el = box.current, engine = engineOf(el);
+    if (!el || !engine || reduced()) return set();
+    const was = engine.beforeFold(el)!;
     flushSync(set);
-    engine.foldWords(el, body, from);
+    engine.foldWords(el, was);
   };
   const more = (drawn?.lines ?? lines) - show;
   return (
     <div data-parts="" className="flex min-w-0 flex-col">
       {/* Its first lines, the last fading out: the last line and a half, never more (a step's
           record shows 28 lines and faded the 13 under them to nothing, kumo, 2026-11-24: 别虚化这么多). */}
-      <div
-        ref={box}
-        data-parts=""
-        data-open={open ? "" : undefined}
-        data-fold-max={open ? undefined : show * lineHeight}
-        className={cn("min-w-0", folds && "overflow-clip", !open && "[mask-image:linear-gradient(to_bottom,black_max(55%,calc(100%_-_35px)),transparent)]")}
-        style={open ? undefined : { maxHeight: show * lineHeight }}
-      >
-        <div ref={inner} className="min-w-0">
-          {children}
+      <div ref={box} className="min-w-0">
+        {/* data-parts: many screens of them, and they go part by part (scroll/engine.ts look), this cutting none. */}
+        <div
+          data-parts=""
+          className={cn("min-w-0", folds && "overflow-clip", !open && "[mask-image:linear-gradient(to_bottom,black_max(55%,calc(100%_-_35px)),transparent)]")}
+          style={open ? undefined : { maxHeight: show * lineHeight }}
+        >
+          {/* As tall as is seen of them while they fold (scroll/slide.ts). */}
+          <div className="min-w-0">
+            <div ref={inner} className="min-w-0">
+              {children}
+            </div>
+          </div>
         </div>
       </div>
       {folds && (
@@ -117,15 +118,12 @@ export function Foldable({ scope, id, auto, lines, children }: { scope: string; 
   // Measured short (LongWords): not folded of itself, its menu's 折叠 still folds it.
   const [shortAt, setShortAt] = useState<typeof layout>();
   const base = useFold(scope, id, auto && shortAt !== layout);
-  const prev = useRef<Prev>({ h: 0, mine: false, el: null });
+  const prev = useRef<Prev>({ mine: false, el: null });
   const ctl: Fold = {
     folded: base.folded,
     set: (f) => {
       const p = prev.current;
-      if (!p.mine && p.el) {
-        p.h = p.el.offsetHeight;
-        engineOf(p.el)?.beforeFold();
-      }
+      if (!p.mine && p.el) p.was = engineOf(p.el)?.beforeFold(p.el);
       p.mine = false;
       base.set(f);
     },
