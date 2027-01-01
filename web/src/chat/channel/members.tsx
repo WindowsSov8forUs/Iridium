@@ -827,6 +827,7 @@ export function RemoveAsk({ channel, a, anchor, open, onOpenChange }: { channel:
           icon={<UserMinus size={16} />}
           title={title}
           summary={summary}
+          wrapSummary
           keys={
             canArchive ? (
               <>

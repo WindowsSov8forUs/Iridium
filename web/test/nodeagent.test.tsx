@@ -672,8 +672,45 @@ describe("a node's agent's menu (docs/link.md \"谁\"; kumo, 2026-12-08: 远端�
         });
       });
       await until(() => document.querySelector('[role="alertdialog"]')?.textContent?.includes("“Two、Four”及另外 2 个频道"));
+      const summaryEl = [...(document.querySelector('[role="alertdialog"]')?.querySelectorAll("span") ?? [])].find((el) => el.children.length === 0 && el.textContent?.includes("“Two、Four”及另外 2 个频道"));
+      expect(summaryEl?.className).not.toContain("truncate");
+      expect(summaryEl?.className).toContain("whitespace-normal");
       await act(async () => setLang("en"));
       expect(document.querySelector('[role="alertdialog"]')?.textContent).toContain("“Two, Four” and 2 other channels");
+      // Four long channel names stay full and unwrapped-truncated in both zh and en.
+      await act(async () => {
+        setLang("zh");
+        qc.setQueryData<ChannelMembers>(["members", "c1"], {
+          channel: "c1",
+          joined: true,
+          members: [{
+            member: row.member,
+            session: "s1",
+            nick: "Mio",
+            agent: "claude",
+            on: [],
+            ownership: {
+              forChannel: true,
+              home: "c1",
+              canArchive: true,
+              mustArchive: false,
+              rev: 3,
+              runsIn: [
+                { channel: "c1", name: "HomeChannel" },
+                { channel: "c2", name: "VeryLongChannelAlphaName" },
+                { channel: "c3", name: "VeryLongChannelBetaName" },
+                { channel: "c4", name: "VeryLongChannelGammaName" },
+                { channel: "c5", name: "VeryLongChannelDeltaName" },
+              ],
+            },
+          }],
+          apps: [],
+          logins: [],
+        });
+      });
+      await until(() => document.querySelector('[role="alertdialog"]')?.textContent?.includes("VeryLongChannelAlphaName、VeryLongChannelBetaName、VeryLongChannelGammaName、VeryLongChannelDeltaName"));
+      await act(async () => setLang("en"));
+      expect(document.querySelector('[role="alertdialog"]')?.textContent).toContain("VeryLongChannelAlphaName, VeryLongChannelBetaName, VeryLongChannelGammaName, VeryLongChannelDeltaName");
     } finally {
       await act(async () => root.unmount());
       host.remove();
