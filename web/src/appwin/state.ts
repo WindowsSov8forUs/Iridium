@@ -80,6 +80,8 @@ export type ConsolePeer = {
   mentionReminder?: string; // "notification" | "badge" | "silent"
   /** This computer is given to it, by its parts that are on. */
   given?: boolean;
+  /** Connected in 0-privilege keepalive standby without Shell/CU/Link granted. */
+  standby?: boolean;
 };
 
 export type ModKey = "shell" | "icu" | "agent" | "web";

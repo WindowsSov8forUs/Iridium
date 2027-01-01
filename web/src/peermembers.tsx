@@ -5,7 +5,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { api, apiAt, clientAt } from "./api/client";
 import { useQuery } from "./api/query";
-import type { AgentInfo, App, Apps, Guilds, MachineAccess, Me, PeerGrant, PendingPeerGrant } from "./api/types.gen";
+import type { Agent, AgentInfo, App, Apps, Guilds, MachineAccess, Me, PeerGrant, PendingPeerGrant } from "./api/types.gen";
 import { agentsQ, appsQ, farGuildsQ, meQ, settingsQ, useApps, useMe, useSettings } from "./data";
 import { shownGroup, type Shown } from "./guest";
 import { t } from "./i18n";
@@ -15,7 +15,7 @@ import { EMPTY_LINK_DEFAULT, ResetKey, Rights, rowOf, type Row } from "./memberp
 import { NODE_TYPE } from "./node";
 import { isMember, serverAhead } from "./server";
 import { errText, toast } from "./toast";
-import { AGENTS, cn, PeerFace, ServerFace } from "./ui";
+import { agentName, AGENTS, cn, PeerFace, ServerFace } from "./ui";
 
 export type ManageablePeer = {
   id: string;
@@ -101,8 +101,36 @@ function rowsEqual(a: Row, b: Row): boolean {
   return ah.length === bh.length && ah.every((v, i) => v === bh[i]);
 }
 
+function peerSyncErrorText(code?: string): string {
+  if (!code) return "";
+  if (code === "no_admin") return t("members.peerSyncErr.no_admin");
+  if (code === "no_link") return t("members.peerSyncErr.no_link");
+  if (code === "inviter_gone") return t("members.peerSyncErr.inviter_gone");
+  return code;
+}
+
+function peerGrantSummary(g: PeerGrant): string {
+  const parts: string[] = [];
+  if (g.admin) parts.push(t("members.adminTag"));
+  const h = g.harness ?? [];
+  if (h.includes("*")) {
+    parts.push(`${t("members.all")} Harness`);
+  } else if (h.length > 0) {
+    parts.push(h.map((k) => agentName(k as Agent)).join("、"));
+  }
+  if (g.all) {
+    parts.push(t("members.allGroups"));
+  } else if ((g.guilds?.length ?? 0) > 0) {
+    parts.push(t("members.groupCount", { n: g.guilds!.length }));
+  }
+  if (parts.length === 0) parts.push(t("members.noHarness"));
+  return parts.join(" · ");
+}
+
 function PendingPeerGrantBanner({ pending, onCancel }: { pending: PendingPeerGrant; onCancel: () => void }) {
   const failed = pending.state === "failed";
+  const reason = failed ? peerSyncErrorText(pending.error) : "";
+  const summary = peerGrantSummary(pending.grant);
   return (
     <div
       data-pending-peer-grant={pending.node}
@@ -114,7 +142,8 @@ function PendingPeerGrantBanner({ pending, onCancel }: { pending: PendingPeerGra
     >
       <span className="min-w-0 flex-1 truncate">
         {failed ? t("members.peerSyncFailed") : t("members.peerSyncPending")}
-        {failed && pending.error ? ` · ${pending.error}` : ""}
+        {reason ? ` · ${reason}` : ""}
+        {summary ? ` · ${summary}` : ""}
       </span>
       <button
         type="button"
@@ -264,15 +293,42 @@ function PeerMemberBlock({ peer, who, selfNode }: { peer: ManageablePeer; who: s
   );
 }
 
-/** Local node label rendered above the local Rights section whenever cross-node peers are also shown. */
-export function LocalNodeHead() {
+/** Local node label rendered above the local Rights section whenever cross-node peers or pending grants are shown. */
+export function LocalNodeHead({ who }: { who?: string } = {}) {
   const peers = useManageablePeers();
-  const ownName = useApps().data?.ownName || t("settings.local");
-  if (peers.length === 0) return null;
+  const data = useApps().data;
+  const ownName = data?.ownName || t("settings.local");
+  const hasOrphan = !!who && (data?.pendingPeerGrants ?? []).some((g) => g.who === who && !peers.some((p) => p.id === g.node));
+  if (peers.length === 0 && !hasOrphan) return null;
   return (
     <div data-local-rights-head="" className="mb-1 flex items-center gap-2">
       <ServerFace here size={18} />
       <span className="min-w-0 flex-1 truncate text-xs font-medium text-ink">{ownName}</span>
+    </div>
+  );
+}
+
+/** Orphaned pending/failed peer grant (e.g. caller lost admin permission on that peer after inviting). */
+function OrphanPeerGrantBlock({ pending, who }: { pending: PendingPeerGrant; who: string }) {
+  const qc = useQueryClient();
+  const apps = useApps().data?.apps ?? [];
+  const peer = apps.find((a) => a.id === pending.node);
+  const name = peer?.name || pending.node;
+  const login = who.includes("/") ? who.slice(who.indexOf("/") + 1) : who;
+  const cancelPending = () => {
+    if (!login) return;
+    void api.cancelPeerGrant(pending.node, login).then(
+      () => void qc.invalidateQueries({ queryKey: ["apps"] }),
+      (e) => toast(t("guest.failed"), { error: true, description: errText(e) }),
+    );
+  };
+  return (
+    <div data-peer-rights={pending.node} className="mt-2.5 border-t border-edge pt-2.5">
+      <div className="flex items-center gap-2 text-xs text-ink-3">
+        <PeerFace src={peer?.avatar} id={pending.node} name={name} size={18} />
+        <span className="truncate font-medium text-ink-2">{name}</span>
+      </div>
+      <PendingPeerGrantBanner pending={pending} onCancel={cancelPending} />
     </div>
   );
 }
@@ -282,13 +338,18 @@ export function PeerMemberRights({ who }: { who: string }) {
   const me = useMe().data;
   const selfNode = me?.node ?? "";
   const peers = useManageablePeers();
+  const pendingAll = useApps().data?.pendingPeerGrants ?? [];
+  const orphaned = pendingAll.filter((g) => g.who === who && !peers.some((p) => p.id === g.node));
 
-  if (!selfNode || peers.length === 0) return null;
+  if (!selfNode || (peers.length === 0 && orphaned.length === 0)) return null;
 
   return (
     <div data-peer-member-rights="">
       {peers.map((p) => (
         <PeerMemberBlock key={p.id} peer={p} who={who} selfNode={selfNode} />
+      ))}
+      {orphaned.map((g) => (
+        <OrphanPeerGrantBlock key={g.node} pending={g} who={who} />
       ))}
     </div>
   );

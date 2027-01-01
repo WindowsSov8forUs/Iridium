@@ -5,7 +5,6 @@ import { useEffect, useMemo, useRef, useState, type ReactElement, type ReactNode
 import { type Api } from "./api/client";
 import { useApi } from "./api/useapi";
 import type { Color, MachineGrant, Me, Session, Workspace } from "./api/types.gen";
-import { useFar } from "./at";
 import { Face } from "./chat/channel/face";
 import { useFolderColors } from "./colors";
 import { canUseAll, isMaster, useApps, useMachines, useMe, useWorkspaces } from "./data";
@@ -15,7 +14,6 @@ import { GroupChip } from "./groupchip";
 import type { FolderColors } from "./guilds";
 import { t } from "./i18n";
 import type { Machine } from "./machines";
-import { nodeOf } from "./node";
 import { PICK_ROW, PickList, PickPop, PickRow } from "./pickpop";
 import { usePlaces } from "./reorder";
 import { FIELD_LINE } from "./rows";
@@ -619,24 +617,12 @@ export function shownGroups(
 }
 
 export function useShownGroups(): Shown[] {
-  const far = useFar();
   const list = useList();
   const ws = useWorkspaces().data ?? [];
   const places = usePlaces();
   const colors = useFolderColors();
   const machines = useMachines();
-  return useMemo(() => {
-    if (far && !list) {
-      const n = places.groups.length;
-      const tier = (w: Workspace) => (w.scratch ? (machineOf(w.path) ? 2 : 1) : 0);
-      const rank = (w: Workspace) => places.groups.indexOf(`w${w.id}`) + 1 || n + 1;
-      return [...ws]
-        .filter((w) => w.id !== 0 && !nodeOf(w))
-        .sort((a, b) => tier(a) - tier(b) || rank(a) - rank(b))
-        .map((w) => shownGroup({ ...w, root: w.path }, colors, machines));
-    }
-    return shownGroups(list ?? [], ws, places, colors, machines);
-  }, [far, list, ws, places, colors, machines]);
+  return useMemo(() => shownGroups(list ?? [], ws, places, colors, machines), [list, ws, places, colors, machines]);
 }
 
 /** Picked rows' ids, from what is given and back. */

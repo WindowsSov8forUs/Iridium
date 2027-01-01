@@ -251,11 +251,20 @@ export function GiveKey({ peers, give, open }: { peers: ConsolePeer[]; give: (ur
       </Popover.Trigger>
       <PopSurface side="bottom" align="end" className="flex max-h-[var(--available-height)] w-64 flex-col overflow-y-auto p-1.5">
         {peers.map((p) => (
-          <label key={p.url} className="flex h-10 shrink-0 cursor-pointer items-center gap-2.5 rounded-md px-2 text-sm hover:g-picked-in">
+          <div key={p.url} className="flex h-10 shrink-0 items-center gap-2 rounded-md px-2 text-sm hover:g-picked-in">
             <ServerCorner srv={{ title: p.name, ...(p.face ? { face: p.face } : {}) }} size={22} />
             <span className="min-w-0 flex-1 truncate">{p.name}</span>
+            {!p.given && p.standby && (
+              <button
+                type="button"
+                onClick={() => give(p.url, false)}
+                className="g-press shrink-0 rounded px-1.5 py-0.5 text-xs text-ink-2 hover:g-picked hover:text-ink"
+              >
+                {w("断开")}
+              </button>
+            )}
             <Switch label={p.name} on={!!p.given} onChange={(on) => give(p.url, on)} />
-          </label>
+          </div>
         ))}
         <button type="button" onClick={() => ask("ir:add")} className="g-press flex h-10 shrink-0 items-center gap-2.5 rounded-md px-2 text-left text-sm text-ink-2 hover:g-picked-in hover:text-ink">
           <span className="grid size-[22px] place-items-center">
@@ -269,12 +278,13 @@ export function GiveKey({ peers, give, open }: { peers: ConsolePeer[]; give: (ur
 }
 
 /** The cards. open: the one asked for (the rail's menu, a found row). */
-export function Places({ st, roster, grant, open, error }: { st: ConsoleState; roster: Roster; grant: Grant; open?: string; error?: ReactNode }) {
+export function Places({ st, roster, grant, give, open, error }: { st: ConsoleState; roster: Roster; grant: Grant; give?: (url: string, on: boolean) => void; open?: string; error?: ReactNode }) {
   const { shell, icu, agent, web } = st.mod;
   const at = (url: string) => roster.places?.find((p) => p.url === url);
   const groups: Shown[] = (roster.node.groups ?? []).map((g) => ({ id: g.id, name: g.name, ...(g.avatar ? { avatar: g.avatar } : {}), ...(g.color ? { color: g.color as Color } : {}) }));
   const lent = shell.on || icu.on || agent.on;
   const peers = lent ? st.peers.filter((p) => p.given) : [];
+  const standbyPeers = st.peers.filter((p) => !p.given && p.standby);
   const own = agent.on || web.on;
   return (
     <div className="flex flex-col gap-1">
@@ -283,7 +293,25 @@ export function Places({ st, roster, grant, open, error }: { st: ConsoleState; r
       {peers.map((p) => (
         <PlaceCard key={p.url} p={at(p.url)} peer={p} st={st} groups={groups} grant={grant} open={open === p.url} />
       ))}
-      {!own && peers.length === 0 && <p className="m-0 px-2.5 py-3 text-[13px] text-ink-3">{w("未开放")}</p>}
+      {standbyPeers.map((p) => (
+        <div key={p.url} data-standby-peer={p.url} className="flex min-h-[52px] items-center gap-2.5 rounded-xl px-2.5 py-[7px]">
+          <ServerCorner srv={{ title: p.name, ...(p.face ? { face: p.face } : {}) }} size={30} />
+          <div className="min-w-0 flex-1">
+            <div className="truncate text-sm leading-5 font-medium text-ink">{p.name}</div>
+            <div className="truncate text-xs text-ink-3">{w("待命（未开权限）")}</div>
+          </div>
+          {give && (
+            <button
+              type="button"
+              onClick={() => give(p.url, false)}
+              className="g-press h-7 shrink-0 rounded-md px-2.5 text-xs text-ink-2 hover:g-picked hover:text-ink"
+            >
+              {w("断开")}
+            </button>
+          )}
+        </div>
+      ))}
+      {!own && peers.length === 0 && standbyPeers.length === 0 && <p className="m-0 px-2.5 py-3 text-[13px] text-ink-3">{w("未开放")}</p>}
     </div>
   );
 }

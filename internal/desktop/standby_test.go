@@ -102,12 +102,32 @@ func TestStandbyRemovedOnServerClearsStandbyAndDoesNotReconnect(t *testing.T) {
 }
 
 func TestEnableLoggedInStandbyOnStartup(t *testing.T) {
+	home := t.TempDir()
+	for _, k := range []string{"HOME", "XDG_STATE_HOME", "LOCALAPPDATA"} {
+		t.Setenv(k, home)
+	}
+	base, err := join.BaseDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Pre-upgrade server that was previously paired and manually turned off (still has a kept token).
+	legacyOffURL := "https://legacy-off.example"
+	tokDir := filepath.Join(base, "tokens")
+	if err := os.MkdirAll(tokDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(tokDir, join.Key(legacyOffURL)), []byte("old-token\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
 	c := Config{
 		Servers: []Server{
 			{URL: "http://127.0.0.1:7810", Local: true, LoggedIn: true},
 			{URL: "https://existing.example", Off: true, LoggedIn: true},
 			{URL: "https://disconnected.example", Off: true, LoggedIn: true, StandbyOff: true},
 			{URL: "https://signedout.example", Off: true, LoggedIn: false},
+			{URL: legacyOffURL, Off: true, LoggedIn: true},
+			{URL: "https://asked-off.example", Off: true, LoggedIn: true, Asked: 12345},
 		},
 	}
 	if !enableLoggedInStandby(&c) {
@@ -124,5 +144,11 @@ func TestEnableLoggedInStandbyOnStartup(t *testing.T) {
 	}
 	if c.Servers[3].Standby || c.joinWanted(c.Servers[3]) {
 		t.Fatalf("signed-out server must not enter Standby: %+v", c.Servers[3])
+	}
+	if c.Servers[4].Standby || !c.Servers[4].StandbyOff || c.joinWanted(c.Servers[4]) {
+		t.Fatalf("pre-upgrade manually disconnected server (has token) must migrate to StandbyOff and not reconnect: %+v", c.Servers[4])
+	}
+	if c.Servers[5].Standby || !c.Servers[5].StandbyOff || c.joinWanted(c.Servers[5]) {
+		t.Fatalf("pre-upgrade previously joined server (Asked>0) must migrate to StandbyOff and not reconnect: %+v", c.Servers[5])
 	}
 }

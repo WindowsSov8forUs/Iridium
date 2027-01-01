@@ -180,8 +180,8 @@ describe("cross-node member rights & invites", () => {
       invites: [],
       links: [],
       pendingPeerGrants: [
-        { who: `${HERE}/alice`, node: OFFLINE_PEER, grant: { node: OFFLINE_PEER, harness: ["agy"] }, state: "pending", createdAt: 1 },
-        { who: `${HERE}/alice`, node: PEER, grant: { node: PEER, harness: ["agy"] }, state: "failed", error: "403 forbidden", createdAt: 2 },
+        { who: `${HERE}/alice`, node: OFFLINE_PEER, grant: { node: OFFLINE_PEER, admin: true, harness: ["claude", "codex"] }, state: "pending", createdAt: 1 },
+        { who: `${HERE}/alice`, node: NO_ADMIN_PEER, grant: { node: NO_ADMIN_PEER, harness: ["agy"] }, state: "failed", error: "no_admin", createdAt: 2 },
       ],
     } as unknown as Apps;
     queryClient.setQueryData(["apps"], appsPayload);
@@ -189,21 +189,23 @@ describe("cross-node member rights & invites", () => {
     const el = await draw(<PeerMemberRights who={`${HERE}/alice`} />);
     await flush();
 
-    // Online peers first, offline peer last; all 3 manageable peers rendered, non-admin peer hidden.
+    // Online manageable peers first, offline peer next, and orphaned failed peer (even without admin) still visible.
     const renderedIds = [...el.querySelectorAll<HTMLElement>("[data-peer-rights]")].map((n) => n.dataset.peerRights);
-    expect(renderedIds).toEqual([PEER, PEER2, OFFLINE_PEER]);
-    expect(el.querySelector(`[data-peer-rights="${NO_ADMIN_PEER}"]`)).toBeNull();
+    expect(renderedIds).toEqual([PEER, PEER2, OFFLINE_PEER, NO_ADMIN_PEER]);
 
-    // Pending banner on offline peer is visible and cancellable; failed banner on online peer shows error and is dismissible.
+    // Pending banner on offline peer shows the queued grant summary and is cancellable.
     const pendingBanner = el.querySelector<HTMLElement>(`[data-pending-peer-grant="${OFFLINE_PEER}"][data-pending-state="pending"]`)!;
-    expect(pendingBanner).toBeTruthy();
+    expect(pendingBanner.textContent).toContain("Claude");
+    expect(pendingBanner.textContent).toContain("Codex");
     await click(pendingBanner.querySelector("button"));
     expect(cancelGrant).toHaveBeenCalledWith(OFFLINE_PEER, "alice");
 
-    const failedBanner = el.querySelector<HTMLElement>(`[data-pending-peer-grant="${PEER}"][data-pending-state="failed"]`)!;
-    expect(failedBanner.textContent).toContain("403 forbidden");
+    // Failed banner on a peer where caller lost admin is still shown with localized reason and dismissible.
+    const failedBanner = el.querySelector<HTMLElement>(`[data-pending-peer-grant="${NO_ADMIN_PEER}"][data-pending-state="failed"]`)!;
+    expect(failedBanner.textContent).toContain(t("members.peerSyncErr.no_admin"));
+    expect(failedBanner.textContent).toContain("Antigravity");
     await click(failedBanner.querySelector("button"));
-    expect(cancelGrant).toHaveBeenCalledWith(PEER, "alice");
+    expect(cancelGrant).toHaveBeenCalledWith(NO_ADMIN_PEER, "alice");
 
     const onlineBlock = el.querySelector<HTMLElement>(`[data-peer-rights="${PEER}"]`)!;
     const agyBtn = [...onlineBlock.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent?.includes("Antigravity"))!;
@@ -250,16 +252,26 @@ describe("cross-node member rights & invites", () => {
 });
 
 describe("unified Link page deduplication", () => {
-  test("a physical machine with both a server Link and a personal computer appears once in Link, with computer detail reachable inside the Link card", async () => {
-    const linkedPC: App = {
-      id: "pc_same",
-      name: "StarFX-PC",
+  test("multiple computers on the same linked machine all appear inside that single Link card, never dropped or duplicated", async () => {
+    const linkedPC1: App = {
+      id: "pc_same_1",
+      name: "StarFX-PC-1",
       type: "computer",
       online: true,
       node: PEER,
       usedToday: 0,
       owner: { id: "kumo", name: "kumo" },
       computer: { os: "darwin", arch: "arm64", home: "/Users/kumo", sep: "/", agents: [], seenAt: 1, shell: true, grant: true, program: "iridium 0.3" },
+    };
+    const linkedPC2: App = {
+      id: "pc_same_2",
+      name: "StarFX-PC-2",
+      type: "computer",
+      online: true,
+      node: PEER,
+      usedToday: 0,
+      owner: { id: "alice", name: "alice" },
+      computer: { os: "darwin", arch: "arm64", home: "/Users/alice", sep: "/", agents: [], seenAt: 1, shell: true, grant: true, program: "iridium 0.3" },
     };
     const standalonePC: App = {
       id: "pc_only",
@@ -274,7 +286,7 @@ describe("unified Link page deduplication", () => {
 
     queryClient.setQueryData(["apps"], {
       ownName: "Kumo-2",
-      apps: [linkedPC, standalonePC, PEER_ONLINE],
+      apps: [linkedPC1, linkedPC2, standalonePC, PEER_ONLINE],
       logins: [{ app: HERE, id: "kumo", name: "kumo", online: true, usedToday: 0 } as Login],
       invites: [],
       links: [srvLink],
@@ -287,16 +299,17 @@ describe("unified Link page deduplication", () => {
     );
     await flush();
 
-    // Standalone computer is listed in the computers section; linkedPC is NOT duplicated there.
+    // Standalone computer is listed in the computers section; neither linked PC is duplicated there.
     expect(el.querySelector('[data-flip="item:computer:pc_only"]')).not.toBeNull();
-    expect(el.querySelector('[data-flip="item:computer:pc_same"]')).toBeNull();
+    expect(el.querySelector('[data-flip="item:computer:pc_same_1"]')).toBeNull();
+    expect(el.querySelector('[data-flip="item:computer:pc_same_2"]')).toBeNull();
 
-    // Unfolding the StarFX Link card reveals the attached computer row, and clicking it opens ComputerDetail.
+    // Unfolding the StarFX Link card reveals BOTH attached computer rows, and clicking opens ComputerDetail.
     const starCard = el.querySelector<HTMLElement>('section[aria-label="Link"] [aria-label="StarFX"]')!;
     await click(starCard.querySelector('[role="button"]'));
-    const innerPC = starCard.querySelector<HTMLElement>('[data-flip="item:computer:pc_same"]');
-    expect(innerPC).not.toBeNull();
-    await click(innerPC);
-    expect(el.textContent).toContain("StarFX-PC");
+    expect(starCard.querySelector('[data-flip="item:computer:pc_same_1"]')).not.toBeNull();
+    expect(starCard.querySelector('[data-flip="item:computer:pc_same_2"]')).not.toBeNull();
+    await click(starCard.querySelector('[data-flip="item:computer:pc_same_2"]'));
+    expect(el.textContent).toContain("StarFX-PC-2");
   });
 });

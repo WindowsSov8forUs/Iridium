@@ -159,7 +159,7 @@ function Mods({ a }: { a: App }) {
 
 const alert = (text: string) => (text ? <p role="alert" className="m-0 px-2.5 pb-1 text-xs text-err">{w(text)}</p> : null);
 
-const PlaceList = ({ a }: { a: App }) => <Places st={a.st} roster={a.roster} grant={a.grant} open={a.card} error={alert(a.rosterError)} />;
+const PlaceList = ({ a }: { a: App }) => <Places st={a.st} roster={a.roster} grant={a.grant} give={a.give} open={a.card} error={alert(a.rosterError)} />;
 
 function Section({ title, end, children }: { title: string; end?: ReactNode; children: ReactNode }) {
   return (
@@ -597,7 +597,7 @@ export function SettingsPage({ st: told, setSt, roster, setRoster, rosterError, 
       sendMod("shell", p);
     },
     give: (url, given) => {
-      setSt((x) => ({ ...x, peers: x.peers.map((y) => (y.url === url ? { ...y, given } : y)) }));
+      setSt((x) => ({ ...x, peers: x.peers.map((y) => (y.url === url ? { ...y, given, ...(given ? {} : { standby: false }) } : y)) }));
       ask("ir:console:give:" + JSON.stringify({ url, on: given }));
     },
     grant: (url, pc, rows) => {

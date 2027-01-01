@@ -128,8 +128,8 @@ func TestInvitePeerGrants(t *testing.T) {
 		}
 		time.Sleep(25 * time.Millisecond)
 	}
-	if failedRow.Error == "" {
-		t.Fatalf("expected non-empty error on failed peer grant: %+v", failedRow)
+	if failedRow.Error != peerErrNoAdmin {
+		t.Fatalf("expected error=%q on revoked-admin failure, got %+v", peerErrNoAdmin, failedRow)
 	}
 	list, err := b.s.st.AccessList("link:" + linkBA)
 	if err != nil {

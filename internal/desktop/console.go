@@ -145,7 +145,9 @@ type ConsolePeer struct {
 	MentionReminder  string   `json:"mentionReminder,omitempty"`
 	// Given: this computer is given to it, by its parts that are on (Shell, ICU, Agent).
 	Given bool `json:"given,omitempty"`
-	Shell bool `json:"shell"`
+	// Standby: 0-privilege keepalive connection is active without Shell/ICU/Agent granted.
+	Standby bool `json:"standby,omitempty"`
+	Shell   bool `json:"shell"`
 	Exec  bool `json:"exec"`
 	ICU   bool `json:"icu"`
 	Agent bool `json:"agent"`
@@ -305,6 +307,7 @@ func (u *ui) consoleState(c Config) ConsoleState {
 			ApprovalReminder: cmp.Or(s.ApprovalReminder, "notification"),
 			MentionReminder:  cmp.Or(s.MentionReminder, "notification"),
 			Given:            s.given(),
+			Standby:          s.Standby && s.LoggedIn && !s.given(),
 			Shell:            !s.Off && !c.ShellModOff,
 			Exec:             !s.NoShell,
 			ICU:              c.icuEnabled() && s.CU,

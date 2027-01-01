@@ -105,8 +105,7 @@ import { sidebarMode, type SidebarMode } from "./sidebarmode";
 import { oldText } from "./nodebadge";
 import { waveLeaf } from "./wavehue";
 import { orderByLink, placeLink, saveLinkOrder } from "./linkorder";
-import { useFar, useServer } from "./at";
-import { ServerScope } from "./server";
+import { useServer } from "./at";
 import { InvitePeerRights, LocalNodeHead, peerMembersAhead } from "./peermembers";
 import { useMoves } from "./motion";
 import { listDrop, type Edge } from "./reorder";
@@ -850,11 +849,7 @@ type LinkRowEntry = {
 
 /** Settings always stay on this server (top server switcher removed, kumo #114). */
 export function SettingsWindow(props: Parameters<typeof SettingsView>[0]) {
-  return (
-    <ServerScope node="">
-      <SettingsView {...props} />
-    </ServerScope>
-  );
+  return <SettingsView {...props} />;
 }
 
 const LINK_DRAG_LANE = "settings-links";
@@ -2077,7 +2072,6 @@ const BotFace = ({ a, size }: { a: App; size: number }) => (
 
 function BotCard({ a, defaultOpen }: { a: App; defaultOpen?: boolean }) {
   const nav = useContext(Nav);
-  const far = useFar();
   const api = useApi();
   const me = useMe().data;
   const qc = useQueryClient();
@@ -2167,7 +2161,7 @@ function BotCard({ a, defaultOpen }: { a: App; defaultOpen?: boolean }) {
             {a.hasToken ? t("bot.joinSet") : t("bot.joinUnset")}
           </Field>
         )}
-        {canEdit && !far && !channels.length && <ChannelPicker label={t("bot.channels")} picked={[]} set={(ids) => void into(ids)} />}
+        {canEdit && !channels.length && <ChannelPicker label={t("bot.channels")} picked={[]} set={(ids) => void into(ids)} />}
         {channels.length > 0 && (
           <Field label={t("bot.channels")}>
             <div className="flex min-w-0 flex-wrap items-center gap-1">
@@ -2175,7 +2169,6 @@ function BotCard({ a, defaultOpen }: { a: App; defaultOpen?: boolean }) {
                 <button
                   key={ch.id}
                   type="button"
-                  disabled={far}
                   onClick={() => go({ name: "chat", id: ch.id })}
                   className="g-press flex h-6 max-w-44 items-center gap-1 rounded-md px-2 text-xs text-ink-2 hover:g-picked hover:text-ink"
                 >
@@ -2520,7 +2513,6 @@ function InviteLink({ id }: { id: string }) {
 /** How a login gets in, each line unfolding under it: its passkeys, its devices, its GitHub. On its
  *  own page, and on one's own card in 成员 (kumo, 2026-12-22, #275). */
 function LoginRows({ l }: { l: Login }) {
-  const far = useFar();
   const me = useMe().data;
   const full = managesApps(me);
   const member = `${l.app}/${l.id}`;
@@ -2533,8 +2525,7 @@ function LoginRows({ l }: { l: Login }) {
   useQuery({ ...devicesQ(l.id), enabled: !!me?.public || !!me?.local });
   return (
     <>
-      {/* A passkey is changed on its own Iridium's page alone (kumo, 2026-12-22, #277). */}
-      {me?.public && !far && (
+      {me?.public && (
         <>
           <Field label={t("manage.passkeys")} onClick={flip("passkeys")} open={is("passkeys")}>
             {l.passkeys ? t("manage.count", { n: l.passkeys }) : <span className="text-ink-3">{t("manage.none")}</span>}
@@ -2676,7 +2667,6 @@ function PasskeysFold({ login }: { login: Login }) {
  *  whose creator is the one here; what a program connects as it with comes after, on its 接入.
  *  done: the Bot made. */
 function NewBot({ done }: { done: (id: string) => void }) {
-  const far = useFar();
   const api = useApi();
   const qc = useQueryClient();
   const me = useMe().data;
@@ -2740,7 +2730,7 @@ function NewBot({ done }: { done: (id: string) => void }) {
             />
           </Field>
         )}
-        {me && !far && (
+        {me && (
           <Field label={t("actors.creatorLabel")}>
             <span className="flex items-center gap-1.5">
               <Avatar src={me.avatar} name={me.name} size={18} pattern={me.id} />
@@ -3124,9 +3114,13 @@ function LinksPage({
     void saveLinkOrder(qc, next);
   };
   const linkedPeerIds = new Set(linkRows.map((r) => r.peerId));
-  const computerByNode = new Map<string, App>();
+  const computersByNode = new Map<string, App[]>();
   for (const c of [...ownComputers, ...sharedComputers]) {
-    if (c.node && linkedPeerIds.has(c.node) && !computerByNode.has(c.node)) computerByNode.set(c.node, c);
+    if (c.node && linkedPeerIds.has(c.node)) {
+      const list = computersByNode.get(c.node) ?? [];
+      list.push(c);
+      computersByNode.set(c.node, list);
+    }
   }
   const standaloneOwn = ownComputers.filter((c) => !(c.node && linkedPeerIds.has(c.node)));
   const standaloneShared = sharedComputers.filter((c) => !(c.node && linkedPeerIds.has(c.node)));
@@ -3169,7 +3163,7 @@ function LinksPage({
             <div ref={listRef} className="relative flex flex-col gap-1 py-1" {...(canReorder ? listDrop() : undefined)}>
               {canReorder && <DropLine list={listRef} />}
               {linkRows.map((m) => (
-                <LinkFoldCard key={m.key} entry={m} computer={computerByNode.get(m.peerId)} movable={canReorder} onReorder={reorderLink} autoOpen={focusKey === m.key || !!m.link?.pairing} />
+                <LinkFoldCard key={m.key} entry={m} computers={computersByNode.get(m.peerId) ?? []} movable={canReorder} onReorder={reorderLink} autoOpen={focusKey === m.key || !!m.link?.pairing} />
               ))}
             </div>
           </Block>
@@ -3183,13 +3177,13 @@ function LinksPage({
 
 function LinkFoldCard({
   entry,
-  computer,
+  computers,
   movable,
   onReorder,
   autoOpen,
 }: {
   entry: LinkRowEntry;
-  computer?: App;
+  computers: App[];
   movable: boolean;
   onReorder: (fromId: string, toId: string, edge: Edge) => void;
   autoOpen?: boolean;
@@ -3410,16 +3404,17 @@ function LinkFoldCard({
         ) : null}
       </Field>
 
-      {computer && (
+      {computers.map((c) => (
         <ItemRow
-          id={`computer:${computer.id}`}
-          face={<ComputerFace a={computer} size={22} />}
-          name={computer.name}
-          line={isStandbyComputer(computer) ? t("link.standby") : <PeerSeen a={computer} />}
+          key={c.id}
+          id={`computer:${c.id}`}
+          face={<ComputerFace a={c} size={22} />}
+          name={c.name}
+          line={isStandbyComputer(c) ? t("link.standby") : <PeerSeen a={c} />}
           end={<ChevronRight size={15} className="shrink-0 text-ink-4" />}
-          onClick={() => nav.open(`c:${computer.id}`)}
+          onClick={() => nav.open(`c:${c.id}`)}
         />
-      )}
+      ))}
 
       {l && (
         <Unfold open={ended}>
@@ -3950,7 +3945,6 @@ function ComputerRow({ a, owner }: { a: App; owner?: boolean }) {
 /** head: its face and name over it; roster: who may use it under it (those of a machine picked at the
  *  settings' top are its 成员). */
 export function ComputerDetail({ a, head = true, roster: listed = true, phones = [] }: { a: App; head?: boolean; roster?: boolean; phones?: Phone[] }) {
-  const far = useFar();
   const api = useApi();
   const qc = useQueryClient();
   const nav = useContext(Nav);
@@ -4038,7 +4032,7 @@ export function ComputerDetail({ a, head = true, roster: listed = true, phones =
           </>
         )}
       </Block>
-      {!far && <TermRows computer={a.id} may={mayShell(a, me)} />}
+      <TermRows computer={a.id} may={mayShell(a, me)} />
       {phones.length > 0 && (
         <PhonesBlock phones={phones} loaded loading={false} error="" onRetry={() => {}} canAdd={false} open={(id) => nav.open(`o:${id}`)} add={() => nav.open(NEW_PHONE)} />
       )}

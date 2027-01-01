@@ -5,7 +5,6 @@ import { type FormEvent, type ReactNode, useEffect, useId, useRef, useState } fr
 import { useQueries, useQuery } from "./api/query";
 import { useApi } from "./api/useapi";
 import type { App, AttachedPhone, CUHostInfo, Phone, PhonePatch, Phones } from "./api/types.gen";
-import { useFar } from "./at";
 import { MainKey } from "./card";
 import { useMasterOf } from "./credentials";
 import { cuHostsQ, isTransientPhoneListError, phonesEntryQ, phonesQ, useHostAccess, useMe } from "./data";
@@ -707,7 +706,6 @@ export function PhoneDetail({
 }) {
   const api = useApi();
   const qc = useQueryClient();
-  const far = useFar();
   const under = useUnder();
   const me = useMe().data;
   const full = useHostAccess();
@@ -860,7 +858,7 @@ export function PhoneDetail({
         }
       />
 
-      {!far && p.use && (
+      {p.use && (
         <div className="px-1 pb-2">
           <button type="button" disabled={!ready} onClick={viewScreen} className={KEY}>
             <Monitor size={14} aria-hidden="true" />

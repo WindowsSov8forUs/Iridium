@@ -5,9 +5,8 @@ import { notifyManager, QueryClientProvider } from "@tanstack/react-query";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { api, apiOf, clientAt, queryClient } from "../src/api/client";
+import { api, queryClient } from "../src/api/client";
 import type { Login, Me, ServerLink } from "../src/api/types.gen";
-import { ServerCtx } from "../src/at";
 import { t } from "../src/i18n";
 import { accessQ } from "../src/machineroster";
 import { LinkMembers, LocalMembers } from "../src/members";
@@ -179,43 +178,44 @@ test("签发链接: the Master's key on another's card, its link shown with a co
   await act(async () => master.root.unmount());
 });
 
-test("linked server settings keep directory-backed groups, bound tags, and accurate group counts without a far session list", async () => {
-  const win = clientAt("win");
-  win.clear();
-  win.setQueryData(["me"], { id: "home/k1", name: "kumo", app: "home", node: "win", login: "", web: false, public: true, admin: true, bash: true, master: false, usedToday: 0 } satisfies Me);
-  win.setQueryData(["apps"], {
-    ownName: "Winsov8-2",
+test("LinkMembers keeps accurate group counts (excluding stale guilds) and BoundTag flashes the bound local member", async () => {
+  queryClient.setQueryData(["apps"], {
+    ownName: "Kumo-2",
     apps: [
-      { id: "home", name: "Kumo-2", type: "iridium", online: true },
+      { id: "win", name: "Winsov8-2", type: "iridium", online: true },
       { id: "otae", name: "otae", type: "iridium", online: true },
     ],
     logins: [],
     invites: [],
     links: [],
   });
-  // No "win@list" is carried for a linked server's settings; directory-backed groups must still show.
-  setCarried("win@guilds", {
+  setCarried("guilds", {
     guilds: [
       { id: 10, name: "WindowsSov8", path: "" },
-      { id: 11, name: "Iridium", path: "/home/win/Iridium" },
+      { id: 11, name: "Iridium", path: "/home/kumo/Iridium" },
       { id: 12, name: "dot2ir", path: "" },
     ],
     folders: [],
   });
+  setCarried("list", [
+    { id: "c10", title: "A", agent: "", cwd: "", status: "idle", hosted: false, live: false, updatedAt: 1, channel: true, workspace: 10 },
+    { id: "c11", title: "B", agent: "", cwd: "/home/kumo/Iridium", status: "idle", hosted: false, live: false, updatedAt: 1, channel: true, workspace: 11 },
+    { id: "c12", title: "C", agent: "", cwd: "", status: "idle", hosted: false, live: false, updatedAt: 1, channel: true, workspace: 12 },
+  ] as never);
   setCarried("binds", {
     binds: [
       { here: "home/k1", hereName: "kumo", there: "otae/k1", thereName: "kumo", peer: "otae", state: "bound" },
       { here: "home/k1", hereName: "kumo", there: "win/k1", thereName: "kumo", peer: "win", state: "bound" },
     ],
   });
-  const link: ServerLink = { id: "lk-home", name: "Kumo-2", app: "home", url: "https://kumo.example", on: true, connected: true, offered: [] };
-  win.setQueryData(accessQ("host").queryKey, { master: "win/w1", users: [{ who: "win/k1", admin: true, bash: true, all: true, harness: ["*"] }] });
-  // guild 999 is stale/deleted; only 10 and 11 exist among the 3 groups on Winsov8-2.
-  win.setQueryData(accessQ("link:lk-home").queryKey, {
+  const link: ServerLink = { id: "lk-win", name: "Winsov8-2", app: "win", url: "https://win.example", on: true, connected: true, offered: [] };
+  queryClient.setQueryData(accessQ("host").queryKey, { master: "home/k1", users: [{ who: "home/k1", admin: true, bash: true, all: true, harness: ["*"] }] });
+  // guild 999 is stale/deleted; only 10 and 11 exist among the 3 groups on Kumo-2.
+  queryClient.setQueryData(accessQ("link:lk-win").queryKey, {
     master: "",
     users: [
-      { who: "home/k1", admin: false, bash: true, all: false, guilds: [10, 11, 999], harness: ["codex", "dsh"] },
-      { who: "home/fx", admin: false, bash: true, all: false, guilds: [10, 11, 12], harness: ["codex"] },
+      { who: "win/k1", admin: false, bash: true, all: false, guilds: [10, 11, 999], harness: ["codex", "dsh"] },
+      { who: "win/fx", admin: false, bash: true, all: false, guilds: [10, 11, 12], harness: ["codex"] },
     ],
   });
 
@@ -224,50 +224,35 @@ test("linked server settings keep directory-backed groups, bound tags, and accur
   const root = createRoot(host);
   await act(async () =>
     root.render(
-      <ServerCtx value="win">
-        <QueryClientProvider client={win}>
-          <Tooltip.Provider>
-            <LocalMembers logins={[{ id: "k1", app: "win", name: "kumo", online: true, approvedAt: 1 } as Login]} />
-            <LinkMembers
-              l={link}
-              peerLogins={[
-                { id: "k1", app: "home", name: "kumo", online: true, approvedAt: 1 } as Login,
-                { id: "fx", app: "home", name: "StarFreedomX", online: true, approvedAt: 1 } as Login,
-              ]}
-              manage
-            />
-          </Tooltip.Provider>
-        </QueryClientProvider>
-      </ServerCtx>,
+      <QueryClientProvider client={queryClient}>
+        <Tooltip.Provider>
+          <LocalMembers logins={[{ id: "k1", app: "home", name: "kumo", online: true, approvedAt: 1 } as Login]} />
+          <LinkMembers
+            l={link}
+            peerLogins={[
+              { id: "k1", app: "win", name: "kumo", online: true, approvedAt: 1 } as Login,
+              { id: "fx", app: "win", name: "StarFreedomX", online: true, approvedAt: 1 } as Login,
+            ]}
+            manage
+          />
+        </Tooltip.Provider>
+      </QueryClientProvider>,
     ),
   );
 
-  const peerKumo = host.querySelector<HTMLElement>('[data-member="home/k1"]')!;
-  const localKumo = host.querySelector<HTMLElement>('[data-member="win/k1"]')!;
-  const peerFx = host.querySelector<HTMLElement>('[data-member="home/fx"]')!;
-  // Stale guild 999 is excluded -> 2 groups, not 3; all 3 visible groups picked -> 全部群组.
+  const peerKumo = host.querySelector<HTMLElement>('[data-member="win/k1"]')!;
+  const localKumo = host.querySelector<HTMLElement>('[data-member="home/k1"]')!;
+  const peerFx = host.querySelector<HTMLElement>('[data-member="win/fx"]')!;
   expect(peerKumo.textContent).toContain(t("members.groupCount", { n: 2 }));
   expect(peerFx.textContent).toContain(t("members.allGroups"));
-  // Bound tag (已绑定 3) shows on far server settings and skips unmounted "otae/k1" to flash "win/k1".
   const bindBtn = [...peerKumo.querySelectorAll("button")].find((b) => b.textContent?.includes(t("members.bound", { n: 3 })))!;
   expect(bindBtn).toBeDefined();
   localKumo.scrollIntoView = vi.fn();
   await act(async () => bindBtn.click());
   expect(localKumo.classList.contains("member-flash")).toBe(true);
 
-  // Expanding peerKumo shows the directory-backed "Iridium" group chip checked alongside "WindowsSov8", plus BoundList.
-  const setWin = vi.spyOn(apiOf(win), "setAccess").mockResolvedValue({ who: "home/k1", admin: false, bash: true });
-  await act(async () => peerKumo.querySelector<HTMLElement>('[role="button"]')!.click());
-  const checked = [...peerKumo.querySelectorAll('[role="group"] [role="checkbox"][aria-checked="true"]')].map((b) => b.textContent);
-  expect(checked).toEqual(["Codex", "DeepSeek Harness", "WindowsSov8", "Iridium"]);
-  expect(peerKumo.textContent).toContain(t("members.boundAccounts"));
-  // A bound visiting Admin (me.id === "home/k1") may edit their own Link row on Winsov8-2 (e.g. toggling pi on).
-  const piChip = [...peerKumo.querySelectorAll<HTMLButtonElement>('[role="group"][aria-label="Harness"] button[role="checkbox"]')].find((b) => b.textContent === "pi")!;
-  expect(piChip.disabled).toBe(false);
-  await act(async () => piChip.click());
-  expect(setWin).toHaveBeenCalledWith("link:lk-home", "home/k1", { admin: false, all: false, guilds: [10, 11, 999], harness: ["codex", "dsh", "pi"], shareLink: false });
-
   await act(async () => root.unmount());
-  setCarried("win@guilds", null);
+  setCarried("guilds", null);
+  setCarried("list", null);
   setCarried("binds", null);
 });

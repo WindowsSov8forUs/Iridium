@@ -135,6 +135,7 @@ func (s Server) given() bool { return !s.Local && (!s.Off || s.CU || s.Link) }
 
 // give gives s every part that is on.
 func (c *Config) give(s *Server) {
+	s.StandbyOff = false
 	s.Off = c.ShellModOff
 	if c.icuEnabled() {
 		s.CU, s.NoShell = true, false
@@ -148,12 +149,21 @@ func (c *Config) give(s *Server) {
 func (s *Server) takeBack() { s.Off, s.CU, s.Link, s.Standby, s.StandbyOff = true, false, false, false, true }
 
 // enableLoggedInStandby turns on 0-privilege keepalive standby for remote servers already signed in
-// unless the user explicitly disconnected them (StandbyOff).
+// unless they were explicitly disconnected before (StandbyOff, or pre-upgrade servers that already
+// paired/connected and were turned off before StandbyOff existed).
 func enableLoggedInStandby(c *Config) bool {
 	changed := false
 	for i := range c.Servers {
 		s := &c.Servers[i]
-		if !s.Local && s.LoggedIn && !s.StandbyOff && !s.Standby {
+		if s.Local || s.given() || s.Standby || s.StandbyOff {
+			continue
+		}
+		if hasToken(s.URL) || s.Asked != 0 {
+			s.StandbyOff = true
+			changed = true
+			continue
+		}
+		if s.LoggedIn {
 			s.Standby = true
 			changed = true
 		}

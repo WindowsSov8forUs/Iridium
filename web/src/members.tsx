@@ -289,7 +289,7 @@ export function LocalMembers({ logins, onRemove, own }: { logins: Login[]; onRem
             groups={groups}
             {...(editable ? { write: (r: Row) => rows.put(who, r) } : {})}
             {...(editable && onRemove ? { onRemove: () => onRemove(l) } : {})}
-            {...(!l.master ? { first: <LocalNodeHead />, extra: <PeerMemberRights who={who} /> } : {})}
+            {...(!l.master ? { first: <LocalNodeHead who={who} />, extra: <PeerMemberRights who={who} /> } : {})}
             {...issue(l)}
             {...(own && who === self ? { own: own(l) } : {})}
           />

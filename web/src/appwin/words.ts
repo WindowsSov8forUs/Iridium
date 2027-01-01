@@ -223,6 +223,7 @@ const EN: Record<string, string> = {
   默认配置: "Default access",
   电脑: "Computer",
   无权限: "No access",
+  "待命（未开权限）": "Standby (no access)",
   未开放: "Not shared",
   开放的服务器: "Shared with",
   邀请: "Invite",

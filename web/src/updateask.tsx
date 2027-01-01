@@ -1,7 +1,6 @@
 // The ask before an update (otae, 2026-11-22: a look never updates by itself; one 更新 only): what
 // is new, the version now and the size, 取消 or 更新, out of what opened it. The settings' 版本 row
 // (settings.tsx) and the 更新 key by the settings key (updatekey.tsx) open this one.
-import { useFar } from "./at";
 import { Popover } from "@base-ui/react/popover";
 import { ArrowUpCircle } from "lucide-react";
 import { useState } from "react";
@@ -42,13 +41,12 @@ export function updateNotes(text: string, lang: Lang): string {
  *  only a request that got no answer is told. */
 export function UpdateAsk({ u, anchor, open, close, may, side = "top", align = "end" }: { u: UpdateState; anchor: Element | null; open: boolean; close: () => void; may: boolean; side?: "top" | "bottom"; align?: "start" | "end" }) {
   const api = useApi();
-  const far = useFar();
   const [busy, setBusy] = useState(false);
   const notes = updateNotes(u.notes ?? "", useLang());
   const failed = u.phase === "failed" && u.error;
   const apply = () => {
     setBusy(true);
-    if (!far) beginUpgrade();
+    beginUpgrade();
     void api.applyUpdate().then(
       (st) => {
         setBusy(false);

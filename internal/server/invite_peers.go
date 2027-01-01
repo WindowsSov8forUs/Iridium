@@ -24,6 +24,10 @@ const pendingPeerGrantsKey = "pending-peer-grants"
 const (
 	peerGrantPending = "pending"
 	peerGrantFailed  = "failed"
+
+	peerErrNoAdmin     = "no_admin"
+	peerErrNoLink      = "no_link"
+	peerErrInviterGone = "inviter_gone"
 )
 
 type pendingPeerGrant struct {
@@ -362,7 +366,7 @@ func (s *Server) deliverPeerGrant(ctx context.Context, it pendingPeerGrant) (out
 		return peerGrantDone, "", false
 	}
 	if it.By == "" || !s.localLoginExists(s.personID(it.By)) {
-		return peerGrantFail, "inviter login is no longer active", false
+		return peerGrantFail, peerErrInviterGone, false
 	}
 	id, linked := s.linkc.Of(it.Grant.Node)
 	if !linked {
@@ -387,9 +391,8 @@ func (s *Server) deliverPeerGrant(ctx context.Context, it pendingPeerGrant) (out
 	rawApps, _ := io.ReadAll(io.LimitReader(respApps.Body, 4<<20))
 	respApps.Body.Close()
 	if respApps.StatusCode == http.StatusUnauthorized || respApps.StatusCode == http.StatusForbidden {
-		msg := peerErrorMessage(respApps.StatusCode, rawApps)
-		s.logf("server: peer grant %s -> %s refused (%d): %s", it.Who, it.Grant.Node, respApps.StatusCode, msg)
-		return peerGrantFail, msg, false
+		s.logf("server: peer grant %s -> %s refused (%d)", it.Who, it.Grant.Node, respApps.StatusCode)
+		return peerGrantFail, peerErrNoAdmin, false
 	}
 	if respApps.StatusCode < 200 || respApps.StatusCode >= 300 {
 		return peerGrantRetry, "", false
@@ -397,6 +400,11 @@ func (s *Server) deliverPeerGrant(ctx context.Context, it pendingPeerGrant) (out
 	var apps api.Apps
 	if json.Unmarshal(rawApps, &apps) != nil {
 		return peerGrantRetry, "", false
+	}
+	// GET internal/apps returns 200 with Full=false and empty Links when the caller is not a Member on the peer.
+	if !apps.Full {
+		s.logf("server: peer grant %s -> %s refused: caller lacks admin permission on peer", it.Who, it.Grant.Node)
+		return peerGrantFail, peerErrNoAdmin, false
 	}
 	var peerLinkID string
 	for _, l := range apps.Links {
@@ -406,9 +414,8 @@ func (s *Server) deliverPeerGrant(ctx context.Context, it pendingPeerGrant) (out
 		}
 	}
 	if peerLinkID == "" {
-		msg := "peer has no outgoing link back to this server"
-		s.logf("server: peer grant %s -> %s: %s", it.Who, it.Grant.Node, msg)
-		return peerGrantFail, msg, false
+		s.logf("server: peer grant %s -> %s: peer has no outgoing link back to %s", it.Who, it.Grant.Node, s.self)
+		return peerGrantFail, peerErrNoLink, false
 	}
 
 	// 2. Check peer roster first: if an admin already set a row for this user on the peer,
@@ -429,9 +436,8 @@ func (s *Server) deliverPeerGrant(ctx context.Context, it pendingPeerGrant) (out
 	rawGet, _ := io.ReadAll(io.LimitReader(respGet.Body, 4<<20))
 	respGet.Body.Close()
 	if respGet.StatusCode == http.StatusUnauthorized || respGet.StatusCode == http.StatusForbidden {
-		msg := peerErrorMessage(respGet.StatusCode, rawGet)
-		s.logf("server: peer grant %s -> %s roster refused (%d): %s", it.Who, it.Grant.Node, respGet.StatusCode, msg)
-		return peerGrantFail, msg, false
+		s.logf("server: peer grant %s -> %s roster refused (%d)", it.Who, it.Grant.Node, respGet.StatusCode)
+		return peerGrantFail, peerErrNoAdmin, false
 	}
 	if respGet.StatusCode < 200 || respGet.StatusCode >= 300 {
 		return peerGrantRetry, "", false
@@ -479,6 +485,10 @@ func (s *Server) deliverPeerGrant(ctx context.Context, it pendingPeerGrant) (out
 	respPut.Body.Close()
 	if respPut.StatusCode >= 200 && respPut.StatusCode < 300 {
 		return peerGrantDone, "", true
+	}
+	if respPut.StatusCode == http.StatusUnauthorized || respPut.StatusCode == http.StatusForbidden {
+		s.logf("server: peer grant %s -> %s put refused (%d)", it.Who, it.Grant.Node, respPut.StatusCode)
+		return peerGrantFail, peerErrNoAdmin, false
 	}
 	if respPut.StatusCode >= 400 && respPut.StatusCode < 500 && respPut.StatusCode != http.StatusTooManyRequests {
 		msg := peerErrorMessage(respPut.StatusCode, rawPut)

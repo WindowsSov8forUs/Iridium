@@ -7,7 +7,6 @@
 import { useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { ExternalLink, LoaderCircle, Unlink } from "lucide-react";
 import { useEffect, useState } from "react";
-import { useFar } from "./at";
 import { ApiError, apiOf } from "./api/client";
 import { useApi } from "./api/useapi";
 import type { BindGitHub, GitHubDevice, GitHubList } from "./api/types.gen";
@@ -22,12 +21,9 @@ import { ago, Avatar, CopyKey, SureKey } from "./ui";
 /** Kept across reloads (data.ts keptQuery): the line drawn whole at once. */
 export const githubQ = { queryKey: ["github"], staleTime: 60_000, ...keptQuery("github", (api) => api.github()) };
 
-/** This page's person at the Iridium it is of, "<node>/<login>": in a linked one's settings (at.ts),
- *  the login there bound to them, "" for none. */
+/** This page's signed-in person, "<node>/<login>". */
 export function useOwn() {
-  const me = useMe().data;
-  const mine = useQuery<GitHubList>(githubQ).data?.mine;
-  return useFar() ? (mine ?? "") : (me?.id ?? "");
+  return useMe().data?.id ?? "";
 }
 
 /** The GitHub accounts of this login's pair with there (or of an ask to be it), as they are now. */
