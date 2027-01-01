@@ -96,9 +96,6 @@ func TestUpgradeFarAgentIDs(t *testing.T) {
 	if rep.Changed == 0 {
 		t.Fatalf("expected changed rows > 0, got %+v", rep)
 	}
-	if rep.Backup != "" {
-		t.Fatalf("expected no pre-agent-id backup (schema migration keeps .v125.bak), got %q", rep.Backup)
-	}
 	if _, err := os.Stat(dbPath + ".pre-agent-id.bak"); err == nil {
 		t.Fatalf("unexpected .pre-agent-id.bak created")
 	}

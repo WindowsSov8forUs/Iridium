@@ -1921,7 +1921,7 @@ func (s *Server) upgradeAgentAvatarLayers() error {
 }
 
 // upgradeFarAgentIDs rewrites legacy <self>/agent:<farSid> IDs to <running-node>/agent:<farSid>
-// after backing up the database to <path>.pre-agent-id.bak.
+// across all tables in one transaction.
 func (s *Server) upgradeFarAgentIDs() error {
 	rep, err := s.st.UpgradeFarAgentIDs()
 	if err != nil {
@@ -1932,7 +1932,7 @@ func (s *Server) upgradeFarAgentIDs() error {
 	}
 	s.ch.Reread()
 	s.facesChanged()
-	s.logf("server: upgrade: %d legacy far agent IDs rewritten in %dms (backup: %s)", rep.Changed, rep.Ms, rep.Backup)
+	s.logf("server: upgrade: %d legacy far agent IDs rewritten in %dms", rep.Changed, rep.Ms)
 	return nil
 }
 

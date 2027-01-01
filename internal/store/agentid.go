@@ -13,7 +13,6 @@ import (
 
 // AgentIDReport summarizes what UpgradeFarAgentIDs changed.
 type AgentIDReport struct {
-	Backup  string
 	Changed int64
 	Rows    map[string]int64
 	Ms      int64
