@@ -264,7 +264,7 @@ export function DirectoryRow({
             <ChevronRight
               size={15}
               aria-hidden
-              className={cn("shrink-0 text-ink-4 transition-transform duration-(--dur-1)", !useGlobal && open && "rotate-90")}
+              className={cn("shrink-0 text-ink-4 transition-transform duration-(--dur-1)", !useGlobal && open && "rotate-z-90")}
             />
           </button>
           {unbind && path && (

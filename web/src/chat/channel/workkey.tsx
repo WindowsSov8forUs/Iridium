@@ -482,7 +482,7 @@ function Group({
       <MemberFace member={w.a.member} name={w.a.nick || w.a.name} avatar={w.a.avatar} agent={w.a.agent} node={w.a.node} size={18} />
       <span className="min-w-0 truncate font-medium text-ink">{w.a.nick || w.a.name}</span>
       <NodeChip node={node} compact />
-      {folds && <ChevronRight size={13} aria-hidden className={cn("-ml-1 shrink-0 text-ink-4 transition-transform duration-(--dur-2)", !shut && "rotate-90")} />}
+      {folds && <ChevronRight size={13} aria-hidden className={cn("-ml-1 shrink-0 text-ink-4 transition-transform duration-(--dur-2)", !shut && "rotate-z-90")} />}
       <span key={replying ? stageWord(stage) : "back"} className="g-fade min-w-0 shrink-[2] truncate text-sm text-ink-3">
         {replying ? stageWord(stage) : t("bar.back", { n: w.running })}
       </span>

@@ -266,7 +266,7 @@ function Card({ channel, name, runNow, dir, back, edit, done }: { channel: strin
             <Slide open={!!ran}>{ran && <RunOut r={ran} />}</Slide>
             <button type="button" aria-expanded={list} onClick={() => setList(!list)} className="g-press mt-2 flex h-8 items-center gap-1 rounded-md px-2 text-sm text-ink-2 transition-[background-color,box-shadow] duration-(--dur-2) hover:g-picked hover:text-ink pointer-coarse:h-10">
               <span className="flex-1 text-left">{t("script.runs")}</span>
-              <ChevronRight size={14} className={cn("text-ink-4 transition-transform duration-(--dur-2)", list && "rotate-90")} />
+              <ChevronRight size={14} className={cn("text-ink-4 transition-transform duration-(--dur-2)", list && "rotate-z-90")} />
             </button>
             <Slide open={list}>
               <Runs runs={runs.data} lang={lang} />
@@ -378,7 +378,7 @@ function RunOut({ r }: { r: ScriptRun }) {
       <button type="button" aria-expanded={open} onClick={() => setOpen(!open)} className="flex h-6 w-full items-center gap-2 rounded-sm text-sm">
         <span className={cn("shrink-0", r.code !== 0 && "text-err")}>{outcome(r)}</span>
         <span className="flex-1 text-left text-xs text-ink-3 tabular-nums">{r.ms} ms</span>
-        {(r.out?.trim() || r.err?.trim()) && <ChevronRight size={14} className={cn("text-ink-4 transition-transform duration-(--dur-2)", open && "rotate-90")} />}
+        {(r.out?.trim() || r.err?.trim()) && <ChevronRight size={14} className={cn("text-ink-4 transition-transform duration-(--dur-2)", open && "rotate-z-90")} />}
       </button>
       <Slide open={open}>
         {text(t("script.out"), r.out)}

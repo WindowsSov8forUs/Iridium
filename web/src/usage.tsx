@@ -1619,7 +1619,7 @@ function GroupHead({ group: { id, xs }, u, home, name, metric, whole, color, on,
             <span className="flex min-w-0 flex-1 items-center gap-1">
               <span className="truncate text-sm font-medium">{name}</span>
               <span className="shrink-0 text-xs text-ink-4 tabular-nums">{xs.length}</span>
-              <ChevronRight size={13} className={cn("shrink-0 self-center text-ink-4 transition-transform duration-(--dur-2)", open && "rotate-90")} />
+              <ChevronRight size={13} className={cn("shrink-0 self-center text-ink-4 transition-transform duration-(--dur-2)", open && "rotate-z-90")} />
             </span>
             <span className="shrink-0 text-xs text-ink-3 tabular-nums">{second}</span>
             <span className="shrink-0 text-sm font-semibold tabular-nums">{main}</span>

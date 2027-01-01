@@ -593,7 +593,7 @@ export function StageOverlay({ id }: { id: string }) {
                     {t("stage.guild")}
                   </span>
                 )}
-                <ChevronDown size={13} className={cn("shrink-0 text-ink-3 transition-transform", drawerOpen && "rotate-180")} />
+                <ChevronDown size={13} className={cn("shrink-0 text-ink-3 transition-transform", drawerOpen && "rotate-z-180")} />
               </button>
             ) : (
               <span className="flex min-w-0 flex-1 items-center gap-1.5 px-1">

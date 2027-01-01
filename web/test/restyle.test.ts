@@ -35,3 +35,10 @@ test("no class that has the whole page gone over as the focus moves", () => {
 test("no selector that asks every element what it has", () => {
   expect(using(/^\s*\*?:has\(/m)).toEqual([]);
 });
+
+// Tailwind's rotate-* turns a thing by its `rotate`, and that of an <svg> Chromium leaves to the page: a frame
+// worked out again each 16 ms for as long as an arrow turns, all through what it opens (2027-01-02).
+// rotate-z-* turns it by its transform, which the browser plays by itself.
+test("no icon turned by the page itself", () => {
+  expect(using(/transition-(transform|all|\[[^\]]*rotate)[^\n]*[\s"'`:]-?rotate-[\d[(]/)).toEqual([]);
+});

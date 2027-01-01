@@ -443,7 +443,7 @@ export function WorkLine({ channel, n, part, session, work, did, span, may, esc,
           {...(one ? stepKey(one) : { "aria-expanded": opens ? open : undefined, onClick: () => toggle() })}
           className={cn("flex h-full min-w-0 items-center gap-1.5 rounded-sm text-left outline-none", !runs.length || one ? "flex-1" : "shrink-0", opens && "cursor-pointer hover:text-ink-2 focus-visible:text-ink-2", (open && !only) || (one && card?.open && card.step.at === one.at) ? "text-ink-2" : undefined)}
         >
-          {opens && !one && <ChevronRight size={13} aria-hidden className={cn("shrink-0 text-ink-4 transition-transform duration-(--dur-2)", open && "rotate-90")} />}
+          {opens && !one && <ChevronRight size={13} aria-hidden className={cn("shrink-0 text-ink-4 transition-transform duration-(--dur-2)", open && "rotate-z-90")} />}
           {away && <Where place={away} short />}
           {one && <StepLine s={one} cwd={cwd} />}
           {work ? (

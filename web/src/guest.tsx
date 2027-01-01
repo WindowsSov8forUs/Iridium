@@ -740,7 +740,7 @@ export function LinkGroupPicker({
               >
                 <span>{t("top.more")}</span>
                 {hidden > 0 && <span className="text-[11px] font-normal text-ink-3 tabular-nums">+{hidden}</span>}
-                <ChevronDown size={12} aria-hidden className="shrink-0 text-ink-3 transition-transform duration-(--dur-2) group-data-popup-open:rotate-180" />
+                <ChevronDown size={12} aria-hidden className="shrink-0 text-ink-3 transition-transform duration-(--dur-2) group-data-popup-open:rotate-z-180" />
               </button>
             }
           />
@@ -833,7 +833,7 @@ export function LinkGroupStrip({
               >
                 <span>{t("top.more")}</span>
                 {hidden > 0 && <span className="text-[11px] font-normal text-ink-3 tabular-nums">+{hidden}</span>}
-                <ChevronDown size={12} aria-hidden className="shrink-0 text-ink-3 transition-transform duration-(--dur-2) group-data-popup-open:rotate-180" />
+                <ChevronDown size={12} aria-hidden className="shrink-0 text-ink-3 transition-transform duration-(--dur-2) group-data-popup-open:rotate-z-180" />
               </button>
             }
           />

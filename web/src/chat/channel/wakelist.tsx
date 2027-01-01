@@ -50,7 +50,7 @@ function Fold({ app, from, flip, i }: { app: RecvApp; from: string[]; flip: (ent
         <span className="grid size-3.5 shrink-0 place-items-center text-ink">{hit && <Check size={14} />}</span>
         {app.face}
         <span className="min-w-0 flex-1 truncate">{app.name}</span>
-        <ChevronDown size={14} className={cn("shrink-0 text-ink-4 transition-transform duration-(--move) ease-(--ease-out)", open && "rotate-180")} />
+        <ChevronDown size={14} className={cn("shrink-0 text-ink-4 transition-transform duration-(--move) ease-(--ease-out)", open && "rotate-z-180")} />
       </Menu.Item>
       {/* Unfolded at the list's foot, what came is scrolled into sight once it is whole. */}
       <div

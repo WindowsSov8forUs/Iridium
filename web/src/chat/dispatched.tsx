@@ -78,7 +78,7 @@ export function Sent({ call, session, live }: { call: Pick<Tool, "name" | "input
       </span>
       <span className="min-w-0 flex-1 truncate text-xs">{firstWords(said.text)}</span>
       {failed && <CircleX size={13} className="shrink-0 text-err" aria-label={t("msg.failed")} />}
-      {more && <ChevronRight size={13} aria-hidden className={cn("shrink-0 text-ink-4 transition-transform duration-(--dur-2)", open && "rotate-90")} />}
+      {more && <ChevronRight size={13} aria-hidden className={cn("shrink-0 text-ink-4 transition-transform duration-(--dur-2)", open && "rotate-z-90")} />}
     </>
   );
   if (!more) return <div className={cn(LINE, live && "g-fade")}>{line}</div>;

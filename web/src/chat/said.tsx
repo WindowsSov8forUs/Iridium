@@ -729,7 +729,7 @@ export function GivenSize({ rec }: { rec: GivenRec }) {
     <div className={cn(size, "text-ink-4")}>
       <button type="button" aria-expanded={open} onClick={() => setOpen(!open)} className={cn("flex w-fit items-center gap-0.5 tabular-nums hover:text-ink-2", phone && "min-h-8")}>
         {charsText(rec.chars)}
-        <ChevronRight size={phone ? 14 : 12} className={cn("transition-transform duration-(--dur-2)", open && "rotate-90")} />
+        <ChevronRight size={phone ? 14 : 12} className={cn("transition-transform duration-(--dur-2)", open && "rotate-z-90")} />
       </button>
       <div inert={!open || undefined} aria-hidden={!open || undefined} className="g-reveal" data-open={open ? "" : undefined}>
         <div className="min-h-0 overflow-hidden">
@@ -847,7 +847,7 @@ function SystemFold({ b, session }: { b: Block; session: string }) {
     <details className="group/sys text-xs text-ink-3">
       <summary className={cn("flex cursor-default list-none items-center justify-center gap-1.5 py-1 [&::-webkit-details-marker]:hidden", b.event === "api_error" && "text-err")}>
         <span className="min-w-0 truncate">{t(SYSTEM[b.event ?? ""] ?? "sys.other")}</span>
-        <ChevronRight size={12} className="fold-chev shrink-0 transition-transform duration-(--dur-3) group-open/sys:rotate-90" />
+        <ChevronRight size={12} className="fold-chev shrink-0 transition-transform duration-(--dur-3) group-open/sys:rotate-z-90" />
       </summary>
       <Clipped text={b.text ?? ""} length={b.length} at={b.at} session={session} error={b.event === "api_error"} cap />
     </details>
@@ -1087,7 +1087,7 @@ function StepsFold({ steps, session, cwd }: { steps: Step[]; session: string; cw
         </span>
         {diff && <DiffStat d={diff} />}
         {span !== undefined && <span className="ml-auto shrink-0 pl-2 text-xs text-ink-4 tabular-nums">{lasted(span)}</span>}
-        <ChevronRight size={13} className={cn("shrink-0 text-ink-4 transition-transform duration-(--dur-2)", span === undefined && "ml-auto", open && "rotate-90")} />
+        <ChevronRight size={13} className={cn("shrink-0 text-ink-4 transition-transform duration-(--dur-2)", span === undefined && "ml-auto", open && "rotate-z-90")} />
       </button>
       <div ref={revealRef} inert={!open || undefined} aria-hidden={!open || undefined} className="g-reveal" data-open={open ? "" : undefined}>
         <div className="min-h-0 min-w-0 overflow-hidden">

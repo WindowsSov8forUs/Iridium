@@ -294,7 +294,7 @@ export function FoldCard({
         ) : bare ? (
           <span className="w-3.5 shrink-0" />
         ) : (
-          <svg viewBox="0 0 24 24" width={14} height={14} fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden className={cn("pointer-events-none shrink-0 text-ink-4 transition-transform duration-(--dur-2)", open && "rotate-90")}>
+          <svg viewBox="0 0 24 24" width={14} height={14} fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden className={cn("pointer-events-none shrink-0 text-ink-4 transition-transform duration-(--dur-2)", open && "rotate-z-90")}>
             <path d="m9 6 6 6-6 6" />
           </svg>
         )}

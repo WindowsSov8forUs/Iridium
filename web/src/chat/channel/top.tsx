@@ -697,7 +697,7 @@ export function BotList({ id }: { id: string }) {
         <Bot size={13} className="shrink-0 text-ink-3" />
         <span className="font-medium">Bot</span>
         <span className="text-[11px] tabular-nums text-ink-3">{entries.length}</span>
-        <ChevronDown size={13} className={cn("ml-auto shrink-0 text-ink-3 transition-transform duration-(--dur-2)", !open && "-rotate-90")} />
+        <ChevronDown size={13} className={cn("ml-auto shrink-0 text-ink-3 transition-transform duration-(--dur-2)", !open && "-rotate-z-90")} />
       </button>
       {open && (
         <div className="mt-0.5 flex flex-col">

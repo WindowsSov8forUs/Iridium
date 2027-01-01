@@ -80,7 +80,7 @@ export function ServerHead() {
     <div className="text-(--wave-on,#fff)">
       <button type="button" aria-label={t(open ? "menu.fold" : "menu.unfold")} aria-expanded={open} data-servers-fold="" onClick={() => out.set(open ? "" : "out")} className="g-press absolute top-0 right-0 flex h-7 min-w-14 items-center justify-end gap-1.5 pr-4 outline-none">
         {!open && asks > 0 && <Asks n={asks} />}
-        <ChevronDown size={16} className={cn("transition-[rotate] duration-(--dur-2) ease-(--ease-out)", open && "rotate-180")} />
+        <ChevronDown size={16} className={cn("transition-transform duration-(--dur-2) ease-(--ease-out)", open && "rotate-z-180")} />
       </button>
       <div inert={!open} className={cn("overflow-hidden transition-[height,opacity] duration-(--dur-2) ease-(--ease-out)", !open && "opacity-0")} style={{ height: open ? SERVERS_H : 0 }}>
         <nav aria-label="Iridium" data-server-rail="" className="flex items-center gap-1.5 px-3 pb-2" style={{ height: SERVERS_H }}>

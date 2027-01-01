@@ -19,7 +19,7 @@ export function SystemPrompt({ rec, at, updated, collapsible }: { rec: GivenRec;
     return (
       <div className="flex min-w-0 flex-col rounded-xl border border-edge px-3.5 py-2">
         <button type="button" aria-expanded={open} onClick={() => setOpen(!open)} className="flex w-full items-center gap-1.5 text-left text-xs font-medium text-ink-2 hover:text-ink">
-          <ChevronRight size={13} className={cn("shrink-0 text-ink-3 transition-transform duration-(--dur-2)", open && "rotate-90")} />
+          <ChevronRight size={13} className={cn("shrink-0 text-ink-3 transition-transform duration-(--dur-2)", open && "rotate-z-90")} />
           <span className="truncate">{title}</span>
           <span className="ml-auto shrink-0 font-normal text-ink-4 tabular-nums">{t("given.chars", { n: rec.chars.toLocaleString("en-US") })}</span>
         </button>

@@ -29,7 +29,7 @@ export function Crash({ error, at }: { error: string; at?: "said" }) {
         {lines.length > 0 && (
           <button type="button" onClick={() => setOpen((o) => !o)} aria-expanded={open} className="ml-0.5 inline-flex cursor-pointer items-center text-ink-3 hover:text-ink-2">
             {t("chat.crashDetails")}
-            <ChevronRight size={12} className={cn("transition-transform duration-(--dur-2) ease-(--ease-out)", open && "rotate-90")} aria-hidden />
+            <ChevronRight size={12} className={cn("transition-transform duration-(--dur-2) ease-(--ease-out)", open && "rotate-z-90")} aria-hidden />
           </button>
         )}
       </p>

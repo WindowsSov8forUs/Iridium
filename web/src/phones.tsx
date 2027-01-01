@@ -643,7 +643,7 @@ export function AddPhonePage({
                               canEdit ? (
                                 <span className="inline-flex shrink-0 items-center gap-1 text-xs text-ink-3">
                                   {p.state === "no_adb" && <span>{t("phones.enterAdb")}</span>}
-                                  <ChevronRight size={14} className={cn("transition-transform", open && "rotate-90")} aria-hidden="true" />
+                                  <ChevronRight size={14} className={cn("transition-transform", open && "rotate-z-90")} aria-hidden="true" />
                                 </span>
                               ) : undefined
                             }

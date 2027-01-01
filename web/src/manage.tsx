@@ -3373,7 +3373,7 @@ function LinkDirectBlock({ ld }: { ld: LinkDirectSettings }) {
               onClick={() => setOpen((v) => !v)}
               className="g-press grid size-6 shrink-0 place-items-center rounded-md text-ink-4 hover:g-picked hover:text-ink"
             >
-              <ChevronRight size={14} className={cn("transition-transform duration-(--dur-2)", open && "rotate-90")} aria-hidden />
+              <ChevronRight size={14} className={cn("transition-transform duration-(--dur-2)", open && "rotate-z-90")} aria-hidden />
             </button>
           )}
         </div>
