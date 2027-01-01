@@ -154,15 +154,15 @@ func isOverlayHelperWindow(app, title string) bool {
 
 // Windows lists visible layer-0 application windows in z-order via CoreGraphics.
 func (b *darwinBackend) Windows() ([]Window, error) {
-	return b.listWindows(cgWindowListOptionOnScreenOnly, 80, 60)
+	return b.listWindows(cgWindowListOptionOnScreenOnly, 0, 80, 60)
 }
 
-func (b *darwinBackend) AllWindows() ([]Window, error) { return b.listWindows(0, 80, 60) }
+func (b *darwinBackend) AllWindows() ([]Window, error) { return b.listWindows(0, 0, 80, 60) }
 
 // siblingWindowAt finds an onscreen layer-0 auxiliary bar/toolbar window (such as macOS
 // fullscreen NSToolbarFullScreenWindow, typically 52pt tall) belonging to pid at pt.
 func (b *darwinBackend) siblingWindowAt(pid int32, pt FloatPoint) (Window, bool) {
-	wins, err := b.listWindows(cgWindowListOptionOnScreenOnly, 24, 24)
+	wins, err := b.listWindows(cgWindowListOptionOnScreenOnly, 0, 24, 24)
 	if err != nil {
 		return Window{}, false
 	}
@@ -174,7 +174,7 @@ func (b *darwinBackend) siblingWindowAt(pid int32, pt FloatPoint) (Window, bool)
 	return Window{}, false
 }
 
-func (b *darwinBackend) listWindows(options uint32, minW, minH float64) ([]Window, error) {
+func (b *darwinBackend) listWindows(options uint32, level int64, minW, minH float64) ([]Window, error) {
 	api, err := loadWinAPI()
 	if err != nil {
 		return nil, err
@@ -209,7 +209,7 @@ func (b *darwinBackend) listWindows(options uint32, minW, minH float64) ([]Windo
 			continue
 		}
 		layer, _ := b.cfInt64(api, api.cfDictGetValue(dict, kLayer))
-		if layer != 0 {
+		if layer != level {
 			continue
 		}
 		if alpha, ok := b.cfFloat64(api, api.cfDictGetValue(dict, kAlpha)); ok && alpha <= 0.01 {
@@ -249,14 +249,27 @@ func (b *darwinBackend) listWindows(options uint32, minW, minH float64) ([]Windo
 	return out, nil
 }
 
-// CaptureWindow captures a single window by CGWindowID without raising it to the foreground.
+// CaptureWindow captures a window by CGWindowID, with its open menus, without raising it.
 func (b *darwinBackend) CaptureWindow(ctx context.Context, win Window) (image.Image, error) {
 	here, err := b.captureHere()
 	if err != nil {
 		return nil, err
 	}
+	menus := b.popups(win.PID)
 	if !here {
-		return b.captureCommand(ctx, "-o", "-l", fmt.Sprint(win.ID))
+		id := win.ID
+		if len(menus) > 0 {
+			id = menus[0].ID // a menu is pictured with the window under it
+		}
+		return b.captureCommand(ctx, "-o", "-l", fmt.Sprint(id))
+	}
+	if len(menus) > 0 && b.cg.windowsImage != nil {
+		ids := make([]uintptr, 0, len(menus)+1)
+		for _, m := range menus {
+			ids = append(ids, uintptr(m.ID))
+		}
+		bounds := cgRect{X: win.OriginX, Y: win.OriginY, W: win.LogicalW + float64(win.Beyond.W), H: win.LogicalH + float64(win.Beyond.H)}
+		return b.captureWindows(ctx, bounds, append(ids, uintptr(win.ID)))
 	}
 	// CGRectNull lets WindowServer determine the exact window bounds.
 	bounds := cgRect{X: math.Inf(1), Y: math.Inf(1)}

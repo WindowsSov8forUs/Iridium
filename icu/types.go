@@ -165,6 +165,7 @@ type FrameState struct {
 	Restless    Rect          `json:"restless,omitzero"`      // the part of the window that moves all the time
 	Loading     bool          `json:"loading,omitempty"`      // the picture is of a page still loading
 	Clean       bool          `json:"clean,omitempty"`        // ruler-only picture without detected box marks
+	Menu        *HeldMenu     `json:"menu,omitempty"`         // a menu the picture shows that is closed again
 	PrevThumb   []byte        `json:"prev_thumb,omitempty"`
 	PrevThumbW  int           `json:"prev_thumb_w,omitempty"`
 	PrevThumbH  int           `json:"prev_thumb_h,omitempty"`

@@ -935,6 +935,11 @@ func (e *Engine) keyboard(ctx context.Context, act *ActionRecord, keys []keyPres
 	if intercepted != nil {
 		return *intercepted, nil
 	}
+	if st != nil && st.Menu != nil && len(keys) == 1 && keys[0].key == "esc" && len(keys[0].mods) == 0 {
+		// The menu is closed already, and Esc would close something else: only the picture loses it.
+		changed := true
+		return e.commitFrame(disp, win, win != nil, baseImg, image.Rectangle{}, "", st, act, "key", &changed, "settled", false, "", 0)
+	}
 	in, err := e.inputFor(st, win, nil)
 	if err != nil {
 		return StepResult{}, err
@@ -1506,6 +1511,10 @@ func (e *Engine) commitFrame(
 		Clean:      clean,
 	}
 	e.restless = Rect{}
+	// A zoom, and a picture rendered late, leave a menu as it was.
+	if prev != nil && (settledReason == "flushed" || act != nil && act.Op == "zoom") {
+		st.Menu = prev.Menu
+	}
 	if act == nil || act.Op == "zoom" {
 		st.FocusMoved = prev != nil && prev.FocusMoved
 	}

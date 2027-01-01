@@ -186,6 +186,9 @@ func (e *Engine) Click(ctx context.Context, target string, p Press) (StepResult,
 	if e.held != nil {
 		return StepResult{}, fmt.Errorf("a button is down; up first")
 	}
+	if st, seen, res, ok := e.inMenu(target); ok {
+		return e.pick(ctx, st, seen, res, buildTargetAction(p.op(), target, res, nil), false)
+	}
 	st, res, disp, win, in, baseThumb, roi, track, intercepted, err := e.approach(ctx, target, true, true)
 	if err != nil {
 		return StepResult{}, err
@@ -194,57 +197,26 @@ func (e *Engine) Click(ctx context.Context, target string, p Press) (StepResult,
 		return *intercepted, nil
 	}
 	defer in.Done()
-	act := buildTargetAction(p.op(), target, res, track)
-	method := "mouse"
-	handled := false
-	e.showPointer(res.Screen, true)
-	if p.Button == ButtonLeft && p.Count == 1 && p.Hold == 0 && len(p.Mods) == 0 {
-		if np, ok := in.(NamedPresser); ok {
-			var m string
-			if m, handled, err = np.PressNamed(res.Screen); err != nil {
-				return StepResult{}, err
-			}
-			if handled {
-				method = m
-				if method == "" {
-					method = "ax_press"
-				}
-			}
-		} else if pr, ok := in.(Presser); ok {
-			if handled, err = pr.Press(res.Screen); err != nil {
-				return StepResult{}, err
-			}
-			if handled {
-				method = "ax_press"
-			}
-		}
-	} else if p.Button == ButtonRight && p.Count == 1 && p.Hold == 0 && len(p.Mods) == 0 {
-		if cm, ok := in.(ContextMenuer); ok {
-			var m string
-			if m, handled, err = cm.ContextMenu(res.Screen); err != nil {
-				return StepResult{}, err
-			}
-			if handled {
-				method = m
-				if method == "" {
-					method = "ax_menu"
-				}
-			}
-		}
+	if m, ok := in.(MenuInput); ok {
+		m.KeepMenus()
+		defer m.Shut()
 	}
-	if !handled {
-		if err = pressAt(ctx, in, res.Screen, p); err != nil {
-			return StepResult{}, err
-		}
-		if r, ok := in.(InputMethodReporter); ok {
-			if m := r.LastInputMethod(); m != "" {
-				method = m
-			}
-		}
+	act := buildTargetAction(p.op(), target, res, track)
+	e.showPointer(res.Screen, true)
+	method, err := e.press(ctx, in, res.Screen, p)
+	if err != nil {
+		return StepResult{}, err
 	}
 	in.Done()
 	e.showPointer(res.Screen, false)
 	out, err := e.waitAndCommit(ctx, disp, win, win != nil, st, before{thumb: baseThumb, roi: roi, at: &res.PixelPt}, act, method)
+	if err == nil {
+		if st != nil && st.Menu != nil && out.Changed != nil && !*out.Changed {
+			// The menu the last picture shows is gone from this one.
+			*out.Changed, out.SettledReason = true, "settled"
+		}
+		err = e.keepMenu(in, &out, res.Screen, p.Button, nil)
+	}
 	if err == nil && out.Changed != nil && !*out.Changed && !strings.Contains(out.Note, openedNote) {
 		if d, ok := in.(Doubter); ok {
 			addNote(&out.Note, d.Unheard())
@@ -259,6 +231,58 @@ func (e *Engine) Click(ctx context.Context, target string, p Press) (StepResult,
 		}
 	}
 	return out, err
+}
+
+// press presses p at pt: by accessibility where it is a plain click or a menu is asked of a
+// control that offers it, and with the mouse otherwise. It reports how.
+func (e *Engine) press(ctx context.Context, in Input, pt FloatPoint, p Press) (method string, err error) {
+	method = "mouse"
+	handled := false
+	if p.Button == ButtonLeft && p.Count == 1 && p.Hold == 0 && len(p.Mods) == 0 {
+		if np, ok := in.(NamedPresser); ok {
+			var m string
+			if m, handled, err = np.PressNamed(pt); err != nil {
+				return "", err
+			}
+			if handled {
+				method = m
+				if method == "" {
+					method = "ax_press"
+				}
+			}
+		} else if pr, ok := in.(Presser); ok {
+			if handled, err = pr.Press(pt); err != nil {
+				return "", err
+			}
+			if handled {
+				method = "ax_press"
+			}
+		}
+	} else if p.Button == ButtonRight && p.Count == 1 && p.Hold == 0 && len(p.Mods) == 0 {
+		if cm, ok := in.(ContextMenuer); ok {
+			var m string
+			if m, handled, err = cm.ContextMenu(pt); err != nil {
+				return "", err
+			}
+			if handled {
+				method = m
+				if method == "" {
+					method = "ax_menu"
+				}
+			}
+		}
+	}
+	if !handled {
+		if err = pressAt(ctx, in, pt, p); err != nil {
+			return "", err
+		}
+		if r, ok := in.(InputMethodReporter); ok {
+			if m := r.LastInputMethod(); m != "" {
+				method = m
+			}
+		}
+	}
+	return method, nil
 }
 
 func pressAt(ctx context.Context, in Input, pt FloatPoint, p Press) error {
@@ -287,6 +311,9 @@ func pressAt(ctx context.Context, in Input, pt FloatPoint, p Press) error {
 }
 
 func (e *Engine) Hover(ctx context.Context, target string) (StepResult, error) {
+	if st, seen, res, ok := e.inMenu(target); ok {
+		return e.pick(ctx, st, seen, res, buildTargetAction("hover", target, res, nil), true)
+	}
 	st, res, disp, win, in, baseThumb, roi, track, intercepted, err := e.approach(ctx, target, false, true)
 	if err != nil {
 		return StepResult{}, err
