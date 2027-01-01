@@ -367,20 +367,6 @@ func (s *Service) SeatPeers(sid string) []string {
 	return NormalizeStrings(peers)
 }
 
-func isRemoteOnly(rec Record, local []Seat) bool {
-	return rec.ForChannel && len(rec.RemoteRunsIn) > 0 && len(local) == 0
-}
-
-// IsRemoteOnly reports whether sid is channel-owned with remote seats and zero local seats.
-func (s *Service) IsRemoteOnly(sid string) bool {
-	rec, ok, err := s.st.Get(sid)
-	if err != nil || !ok {
-		return false
-	}
-	local, err := s.host.LocalChannels(sid)
-	return err == nil && isRemoteOnly(rec, local)
-}
-
 // RemoteOnlySet returns sessions that are channel-owned with remote seats and
 // zero local seats, reading ownership records and local seats at most once.
 func (s *Service) RemoteOnlySet() map[string]bool {
@@ -406,7 +392,7 @@ func (s *Service) RemoteOnlySet() map[string]bool {
 	}
 	out := make(map[string]bool)
 	for _, rec := range recs {
-		if isRemoteOnly(rec, local[rec.Session]) {
+		if rec.ForChannel && len(rec.RemoteRunsIn) > 0 && len(local[rec.Session]) == 0 {
 			out[rec.Session] = true
 		}
 	}
