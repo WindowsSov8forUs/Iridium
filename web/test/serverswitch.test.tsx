@@ -1,5 +1,5 @@
-// The settings of a linked Iridium (server.tsx, serverswitch.tsx): what they may ask, which servers
-// may be picked, and that no answer or change of one server is another's.
+// Cross-node API scoping (at.ts, server.tsx): what requests are routed to a peer Iridium and
+// that no answer or change of one server leaks into another.
 import { QueryClientProvider } from "@tanstack/react-query";
 import { act, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
@@ -8,10 +8,9 @@ import { useApi } from "../src/api/useapi";
 import { clientAt, queryClient } from "../src/api/client";
 import type { App, Apps, Settings } from "../src/api/types.gen";
 import { atURL } from "../src/at";
-import { setLang, t } from "../src/i18n";
+import { setLang } from "../src/i18n";
 import { keepQuery, useApps } from "../src/data";
 import { ServerScope } from "../src/server";
-import { ServerPick } from "../src/serverswitch";
 import { setCarried, useCarried } from "../src/store";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -39,8 +38,6 @@ async function draw(node: ReactNode) {
   return host;
 }
 
-const peer = (id: string, name: string, more: Partial<App>) => ({ id, name, type: "iridium", online: true, usedToday: 0, ...more }) as App;
-const MEMBER = { admin: true, bash: true } as App["linkGrant"];
 const give = (apps: App[]) => {
   queryClient.setQueryData(["apps"], { apps, ownName: "Home", logins: [], invites: [] } as unknown as Apps);
   queryClient.setQueryData(["settings"], { linkOrder: [] } as unknown as Settings);
@@ -55,50 +52,6 @@ afterEach(() => {
   for (const r of roots.splice(0)) act(() => r.unmount());
   document.body.innerHTML = "";
   vi.useRealTimers();
-});
-
-describe("ServerPick", () => {
-  test("no Link: no key", async () => {
-    give([]);
-    expect((await draw(<ServerPick onServer={() => {}} />)).querySelector("[data-server-pick]")).toBeNull();
-  });
-  test("one row: the name opens the server's own page, the arrows the servers; no Link, no arrows", async () => {
-    const open = vi.fn();
-    const onServer = vi.fn();
-    const page = { selected: false, open, update: true };
-    give([]);
-    const alone = await draw(<ServerPick onServer={onServer} page={page} />);
-    expect(alone.querySelector("[data-server-pick]")).toBeNull();
-    give([peer("a", "Alpha", { linkGrant: MEMBER })]);
-    const host = await draw(<ServerPick onServer={onServer} page={page} />);
-    const name = host.querySelector<HTMLElement>('[data-flip="settings:ir"]')!;
-    expect(name.textContent).toBe("Home");
-    expect(name.querySelector(`[aria-label="${t("settings.updateReady")}"]`)).not.toBeNull();
-    await act(async () => name.click());
-    expect(open).toHaveBeenCalledOnce();
-    expect(document.querySelector('[role="menu"]')).toBeNull();
-    await act(async () => host.querySelector<HTMLElement>("[data-server-pick]")!.click());
-    await act(async () => [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((x) => x.textContent!.includes("Alpha"))!.click());
-    expect(onServer).toHaveBeenCalledExactlyOnceWith("a");
-    expect(open).toHaveBeenCalledOnce();
-  });
-  test("one not connected, and one where this login is no Member, cannot be picked", async () => {
-    give([peer("a", "Alpha", { linkGrant: MEMBER }), peer("b", "Beta", { linkGrant: MEMBER, online: false }), peer("c", "Gamma", { linkGrant: { bash: true } as App["linkGrant"] })]);
-    const onServer = vi.fn();
-    const host = await draw(<ServerPick onServer={onServer} />);
-    const key = host.querySelector<HTMLElement>("[data-server-pick]")!;
-    expect(key.textContent).toContain("Home");
-    await act(async () => key.click());
-    const items = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')];
-    const of = (n: string) => items.find((x) => x.textContent!.includes(n))!;
-    expect(items).toHaveLength(4);
-    expect(of("Beta").textContent).toContain("已断开");
-    expect(of("Beta").getAttribute("aria-disabled")).toBe("true");
-    expect(of("Gamma").textContent).toContain("无成员权限");
-    expect(of("Gamma").getAttribute("aria-disabled")).toBe("true");
-    await act(async () => of("Alpha").click());
-    expect(onServer).toHaveBeenCalledExactlyOnceWith("a");
-  });
 });
 
 describe("ServerScope", () => {

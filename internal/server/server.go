@@ -67,6 +67,7 @@ type Server struct {
 	receivedAccess sync.Map                        // app ID to api.LinkAccess
 	peerActs       sync.Map                        // "<peer>\x00<self>/<login>" -> time.Time expiry when a local person writes to peer
 	accessMu       sync.Mutex                      // serialize roster authorization and writes on this node
+	peerGrantsMu   sync.Mutex                      // serialize pending cross-node invite grants in store.Kept
 	adbExecFor     func(machine string) adbExec    // test hook for phone adb commands (phones.go)
 	phoneRunnerFor func(machine string) ipo.Runner // test hook for phone ipo commands (phones.go)
 	connects       connects                        // applications for a connection (connectask.go)

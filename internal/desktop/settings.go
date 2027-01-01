@@ -144,8 +144,8 @@ func (c *Config) give(s *Server) {
 	}
 }
 
-// takeBack gives s nothing more; it stays in the window's list.
-func (s *Server) takeBack() { s.Off, s.CU, s.Link = true, false, false }
+// takeBack gives s nothing more; it stays in the window's list and does not auto-reconnect.
+func (s *Server) takeBack() { s.Off, s.CU, s.Link, s.Standby, s.StandbyOff = true, false, false, false, true }
 
 // SetICU turns the Computer Use module on or off in app.json.
 func SetICU(on bool) error {
@@ -195,7 +195,7 @@ func (c Config) joinWanted(s Server) bool {
 	if s.Local {
 		return false
 	}
-	return (!s.Off && !c.ShellModOff) || (c.icuEnabled() && s.CU) || c.offersAgents(s)
+	return (!s.Off && !c.ShellModOff) || (c.icuEnabled() && s.CU) || c.offersAgents(s) || (s.Standby && s.LoggedIn)
 }
 
 // ServerOn: is this computer's own Iridium on in the settings?

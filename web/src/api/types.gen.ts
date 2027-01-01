@@ -1507,6 +1507,19 @@ export interface PasskeyDevice {
   device: Device;
 }
 /**
+ * PeerGrant is a pending Link-roster grant on a remote node (Node = peer node ID here), queued
+ * with an invite and written to that peer's incoming Link roster for this server once the invitee
+ * joins.
+ */
+export interface PeerGrant {
+  node: string;
+  admin?: boolean;
+  bash?: boolean;
+  all?: boolean;
+  guilds?: number /* int64 */[];
+  harness?: string[];
+}
+/**
  * PendingInvite is a slot for a login of this node not taken yet.
  */
 export interface PendingInvite {
@@ -1520,6 +1533,10 @@ export interface PendingInvite {
    * changes it till then).
    */
   grant?: MachineGrant;
+  /**
+   * Peers: pending Link-roster grants on linked nodes, dispatched when this invite is taken.
+   */
+  peers?: PeerGrant[];
 }
 /**
  * Apps is GET /v1/internal/apps (ir apps): the host first, this node's app (with a public origin),
@@ -1606,7 +1623,21 @@ export interface NewInvite {
   all?: boolean;
   guilds?: number /* int64 */[];
   harness?: string[];
+  peers?: PeerGrant[];
   login?: string;
+}
+/**
+ * EditInvite is PATCH /v1/internal/invites/{id}: updates the host grant and optionally replaces
+ * pending cross-node grants (Peers == nil preserves existing peer grants).
+ */
+export interface EditInvite {
+  admin?: boolean;
+  bash?: boolean;
+  icu?: boolean;
+  all?: boolean;
+  guilds?: number /* int64 */[];
+  harness?: string[];
+  peers?: PeerGrant[];
 }
 /**
  * Invite is a new invite of this node. URL holds the secret: only a login of this node (or a person's

@@ -367,6 +367,7 @@ export function MemberCard({
   summary,
   admin,
   noRights,
+  extra,
 }: {
   who: string;
   face: ReactNode;
@@ -391,6 +392,8 @@ export function MemberCard({
   tag?: ReactNode;
   /** Under its rights: the accounts bound. */
   bound?: ReactNode;
+  /** Under local rights: cross-node peer rights for this member. */
+  extra?: ReactNode;
   /** Over its rights: what it has of another machine (the desktop app's 电脑). */
   first?: ReactNode;
   /** The line folded, for one with more to say than its row. */
@@ -424,6 +427,7 @@ export function MemberCard({
     >
       {first}
       {noRights === undefined ? rights : <Unfold open={!noRights}>{rights}</Unfold>}
+      {extra}
       {bound}
       {own && (
         <>

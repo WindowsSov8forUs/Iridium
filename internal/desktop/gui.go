@@ -645,6 +645,22 @@ func (u *ui) message(p *mygo.Page, msg, origin string, logf func(string, ...any)
 	switch verb {
 	case "confirm-link":
 		go confirmDesktopLink(c, server, arg, u.cookies)
+	case "join-server":
+		// Re-enable 0-privilege keepalive standby for this server from Settings › New Link › Desktop.
+		target := server
+		if target == "" {
+			target = arg
+		}
+		if target != "" {
+			_, _ = updateConfig(func(c *Config) {
+				if s := c.server(target); s != nil && !s.Local {
+					s.Standby = true
+					s.StandbyOff = false
+					s.Asked = time.Now().UnixMilli()
+				}
+			})
+			go u.codeWanted()
+		}
 	case "cancel-download":
 		// Stop an active download started from this page (bridge.go cancelDownload).
 		cancelDownload(p, arg)
@@ -1348,12 +1364,16 @@ func (u *ui) entered(p *mygo.Page, a, link, who string) {
 	_, _ = updateConfig(func(c *Config) {
 		if s := c.server(a); s != nil {
 			s.LoggedIn = true
+			if !s.Local && !s.StandbyOff {
+				s.Standby = true
+			}
 			if who != "" {
 				s.Name = who
 			}
 		}
 		c.Current = a
 	})
+	go u.codeWanted()
 	invalidatePageCookies(a)
 	go u.syncFaces() // its face in the rail now, not at the next start (otae-c #577)
 	// The page's wait is over: its spinner and its code go (kumo, 2026-11-22: it spun

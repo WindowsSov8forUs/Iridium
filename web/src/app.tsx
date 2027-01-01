@@ -169,8 +169,8 @@ const loadPanels = () => {
     void import("./actors").then((m) => void queryClient.prefetchQuery(m.actorsQ()));
     void import("./machineroster").then((m) => m.membersAhead(queryClient, true));
   }
+  if (me?.master || me?.local) void queryClient.prefetchQuery(programsQ);
   if (adminBash(me)) {
-    void queryClient.prefetchQuery(programsQ);
     void import("./storage").then(({ storageQ }) => queryClient.prefetchQuery(storageQ));
   }
   if (me?.local && me?.admin) void queryClient.prefetchQuery(publicQ);

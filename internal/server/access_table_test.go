@@ -374,8 +374,8 @@ var accessTable = map[string]accessRow{
 	"POST internal/webpages":                            {who: "HMSLV"},
 	"PATCH internal/webpages/{id}":                      {who: "HMSLV", nf: true},
 	"DELETE internal/webpages/{id}":                     {who: "HMSLV", nf: true},
-	"GET internal/harness":                              {who: "HMS", skip: true},
-	"POST internal/harness":                             {who: "HMS"},
+	"GET internal/harness":                              {who: "HM", skip: true},
+	"POST internal/harness":                             {who: "HM"},
 	"GET internal/settings":                             {who: "HMS"},
 	"PUT internal/settings":                             {who: "HMS", skip: true},
 	"GET internal/utils/names":                          {who: "HMSLKVU"}, // K can start an offered agent and see occupied names.

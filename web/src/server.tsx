@@ -12,7 +12,6 @@ import type { Apps } from "./api/types.gen";
 import { agentsQ, appsQ, farGuildsQ, farNeedsQ, meQ, secretsQ, settingsQ, updateQ } from "./data";
 import { confRows, confShelf } from "./device/store";
 import { NODE_TYPE } from "./node";
-import { programsQ } from "./programs";
 import { publicQ } from "./publicaccess";
 import { rolesAheadAt } from "./libraries";
 import { storageQ } from "./storage";
@@ -20,7 +19,7 @@ import { storageQ } from "./storage";
 /** What the settings of any server are drawn from first, and is kept. */
 const BASE = [meQ, appsQ, settingsQ, agentsQ, farGuildsQ, farNeedsQ, updateQ];
 /** What each of its pages counts or draws besides. */
-const PAGES = [secretsQ, actorsQ(), programsQ, storageQ, publicQ];
+const PAGES = [secretsQ, actorsQ(), storageQ, publicQ];
 
 const keyOf = (k: QueryKey) => JSON.stringify(k);
 const KEPT = new Set(BASE.map((q) => keyOf(q.queryKey)));

@@ -78,11 +78,42 @@ function WindowsMark({ size }: { size: number }) {
   );
 }
 
+/** Lite script computer (connect.sh / connect.ps1): reports program "ir-script …". */
+export const isLiteScriptComputer = (a: App) => !a.host && /^ir-script\b/i.test(a.computer?.program ?? "");
+
+/** Desktop App computer connected in 0-privilege keepalive standby (no shell, CU, or linked node). */
+export const isStandbyComputer = (a: App) =>
+  !a.host && !!a.online && !isLiteScriptComputer(a) && !!a.computer && !a.computer.shell && !a.computer.cu && !a.node;
+
 export function ComputerFace({ a, size }: { a: App; size: number }) {
   if (a.host) return <ServerFace size={size} />;
+  const lite = isLiteScriptComputer(a);
+  const standby = isStandbyComputer(a);
   return (
-    <span className={cn("inline-flex shrink-0 rounded-full transition-[opacity,filter] duration-(--dur-2)", !a.online && "opacity-50 grayscale")}>
-      <Avatar src={a.avatar} name={a.name} size={size} icon={Monitor} />
+    <span className="relative inline-flex shrink-0">
+      <span className={cn("inline-flex shrink-0 rounded-full transition-[opacity,filter] duration-(--dur-2)", !a.online && "opacity-50 grayscale")}>
+        <Avatar src={a.avatar} name={a.name} size={size} icon={Monitor} />
+      </span>
+      {lite ? (
+        <span
+          data-badge="script"
+          className="absolute -right-[2px] -bottom-[2px] grid size-3.5 place-items-center rounded-full bg-ink text-on-ink ring-2 ring-paper"
+          aria-hidden
+        >
+          <svg viewBox="0 0 12 12" width="8.5" height="8.5" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+            <path d="M2.2 3.8 5 6 2.2 8.2" />
+            <path d="M6.2 8.4h3.4" />
+          </svg>
+        </span>
+      ) : standby ? (
+        <span
+          data-badge="standby"
+          className="absolute -right-[2px] -bottom-[2px] grid size-3.5 place-items-center rounded-full bg-paper ring-2 ring-paper"
+          aria-hidden
+        >
+          <span className="size-2 rounded-full border-[1.5px] border-ink-3" />
+        </span>
+      ) : null}
     </span>
   );
 }

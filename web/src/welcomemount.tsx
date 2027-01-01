@@ -3,7 +3,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { api } from "./api/client";
 import { useQuery } from "./api/query";
 import { availableAgents } from "./agentkinds";
-import { adminBash, agentsQ, useAppsQuery, useMeQuery, type Me } from "./data";
+import { agentsQ, useAppsQuery, useMeQuery, type Me } from "./data";
 import { inApp } from "./irapp";
 import { motion } from "./motion";
 import type { WelcomeStep } from "./welcome";
@@ -20,7 +20,7 @@ export function WelcomeMount() {
 }
 
 function FirstLogin({ me }: { me: Me }) {
-  const checkHarness = adminBash(me);
+  const checkHarness = !!(me.master || me.local);
   const agents = useQuery({ ...agentsQ, enabled: checkHarness });
   const apps = useAppsQuery();
   const steps: WelcomeStep[] = [];

@@ -405,6 +405,18 @@ type PasskeyDevice struct {
 	Device Device `json:"device"`
 }
 
+// PeerGrant is a pending Link-roster grant on a remote node (Node = peer node ID here), queued
+// with an invite and written to that peer's incoming Link roster for this server once the invitee
+// joins.
+type PeerGrant struct {
+	Node    string   `json:"node"`
+	Admin   bool     `json:"admin,omitempty"`
+	Bash    bool     `json:"bash,omitempty"`
+	All     bool     `json:"all,omitempty"`
+	Guilds  []int64  `json:"guilds,omitempty"`
+	Harness []string `json:"harness,omitempty"`
+}
+
 // PendingInvite is a slot for a login of this node not taken yet.
 type PendingInvite struct {
 	ID        string `json:"id"`
@@ -415,6 +427,8 @@ type PendingInvite struct {
 	// Grant: what the login that takes it gets, the row it will have (PATCH internal/invites/{id}
 	// changes it till then).
 	Grant *MachineGrant `json:"grant,omitempty"`
+	// Peers: pending Link-roster grants on linked nodes, dispatched when this invite is taken.
+	Peers []PeerGrant `json:"peers,omitempty"`
 }
 
 // Apps is GET /v1/internal/apps (ir apps): the host first, this node's app (with a public origin),
@@ -476,13 +490,26 @@ type Me struct {
 // NewInvite grants a new login access, or issues another device for Login. What is not said is not
 // given (Admin or Bash alone: every Harness).
 type NewInvite struct {
-	Name    string   `json:"name,omitempty"`
-	Admin   bool     `json:"admin,omitempty"`
-	Bash    bool     `json:"bash,omitempty"`
-	All     bool     `json:"all,omitempty"`
-	Guilds  []int64  `json:"guilds,omitempty"`
-	Harness []string `json:"harness,omitempty"`
-	Login   string   `json:"login,omitempty"`
+	Name    string      `json:"name,omitempty"`
+	Admin   bool        `json:"admin,omitempty"`
+	Bash    bool        `json:"bash,omitempty"`
+	All     bool        `json:"all,omitempty"`
+	Guilds  []int64     `json:"guilds,omitempty"`
+	Harness []string    `json:"harness,omitempty"`
+	Peers   []PeerGrant `json:"peers,omitempty"`
+	Login   string      `json:"login,omitempty"`
+}
+
+// EditInvite is PATCH /v1/internal/invites/{id}: updates the host grant and optionally replaces
+// pending cross-node grants (Peers == nil preserves existing peer grants).
+type EditInvite struct {
+	Admin   bool         `json:"admin,omitempty"`
+	Bash    bool         `json:"bash,omitempty"`
+	ICU     bool         `json:"icu,omitempty"`
+	All     bool         `json:"all,omitempty"`
+	Guilds  []int64      `json:"guilds,omitempty"`
+	Harness []string     `json:"harness,omitempty"`
+	Peers   *[]PeerGrant `json:"peers,omitempty"`
 }
 
 // Invite is a new invite of this node. URL holds the secret: only a login of this node (or a person's

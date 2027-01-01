@@ -26,6 +26,7 @@ import type {
   ComputerAgentConfig,
   ComputerAgentState,
   DirListing,
+  EditInvite,
   ExternalSession,
   AgentInfo,
   ManagedAgent,
@@ -43,6 +44,7 @@ import type {
   NewLinkAccessAsk,
   NewLinkOfferAsk,
   NeedAnswer,
+  PeerGrant,
   NeedReply,
   Needs,
   FolderReply,
@@ -896,7 +898,7 @@ function makeApi(node: string) {
   /** A path at computer (its ID; none: the host) as an argument is written (places.ts placeArg),
    *  this Iridium's own name known first. */
   place: async (computer: string | undefined, path: string) => (await knowOwnNode(), placeArg(computer, path)),
-  invite: (name: string, grant: MachineGrant) =>
+  invite: (name: string, grant: MachineGrant & { peers?: PeerGrant[] }) =>
     write<Invite>("POST", "/v1/internal/invites", { ...(name ? { name } : {}), ...grant } satisfies NewInvite),
   access: (machine: string) => get<MachineAccess>(`/v1/internal/machines/${enc(machine)}/access`),
   setAccess: (machine: string, who: string, grant: MachineGrant) =>
@@ -971,7 +973,7 @@ function makeApi(node: string) {
   /** 续签 (admin): extends that device's login to a full 180 days from now. */
   renewDevice: async (login: string, id: string) => write<DeviceRenewed>("POST", `${personAt(login)}/devices/${enc(id)}/renew`),
   /** 签发 for a login there: a one-time link that logs in one more device of it. */
-  setInvite: (id: string, grant: MachineGrant) => write<MachineGrant>("PATCH", `/v1/internal/invites/${enc(id)}`, grant),
+  setInvite: (id: string, grant: EditInvite) => write<MachineGrant>("PATCH", `/v1/internal/invites/${enc(id)}`, grant),
   issue: (login: string) => write<Invite>("POST", "/v1/internal/invites", { login } satisfies NewInvite),
   /** What a passkey is on: a device, or "" by the browser it is used in. */
   passkeyDevice: async (login: string, id: string, device: Device | "") =>

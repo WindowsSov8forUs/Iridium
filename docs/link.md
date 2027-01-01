@@ -149,15 +149,13 @@ Link 共享的除了 agent 种类，还有文件夹组（kumo，2026-12-06，`do
 - 说话（kumo，2026-12-07：共享的组也能说话，不另设开关）：能读的就能说，Satori `message.create`，`channel_id` 写 `<节点>/<频道>`。B 填上说话的是谁（人：登录和名字；agent：登录 `agent:<会话>`、它的名字和种类），A 照外来应用的登录那样记下：作者是它的 ID `<B>/<登录>`，名字“<名字> · <B 在 A 叫什么>”，原文照存不打码；话里的 @ 照人的话叫起 A 频道里的 agent，回合算在 B 的这个登录名下。B 的 agent 把自己加进 A 的频道后，同 A 的成员叫醒（见“加入”）。
 - 发送检查（同 `docs/channels.md`）：B 记着每个 agent 读到每个共享频道的哪一条（读最新一页时记下，存在 `channel_reads`，重启不丢），说话时带过去（`seen`）；A 数那之后别人说的话（人的话和 agent 的回答、用 `ir` 发的话，不数进度行；同 `relay.Weighs`），超过 `relay.BehindMax` 条或有一条点了它的名字，就不发，回 409 `behind`，`missed` 是这些话（最多一页），B 记作已读，再说就能发。发出时没读的几条也随回答给它。
 
-## 管对方的设置（kumo，2026-12-22）
+## 跨节点配权与设置转发（2026-12-22；顶部视角切换废除，收口为成员卡内跨节点编辑）
 
-设置左上角那一行右边的箭头切换服务器：本机、各 Link 和自己的电脑，已断开的、只有对方连过来的、自己不是 Member 的 Link 灰掉不能选。没开 Link 的电脑由本机回答，只有“成员”和它自己的页（`docs/access.md`“同一台机器”）。选中后，Iridium、请求、Harness、模板与外观、脚本与定时、成员、Bot、Link、轻量 Bash 连接、凭据、服务端存储都是那台的，看和改与在那台自己的网页上一样；外观、风味装饰、APP 设置、本地缓存、导览、个人仍是本机的，点了回到本机。侧栏的频道不变。通行密钥只在那台自己的网页上改，这里不显示。GitHub、登入可以改：自己的那张卡片是那台上与自己绑定的登录（「账号绑定」），没绑定时没有自己的卡片。
-
-- **权限**：“API 能做的我们都能做”（kumo #245）。Link 名单里是 Member（管理员加 Bash）的，在对方的设置里就当那边的 Member：改成员身份、邀请、建 Link 和 Bot、公网、更新都行。那边的 Member 也做不到的（定 Master、只认那台机器前的）一样做不到；凭据按各自名单，只有名字。他回合里的 agent（含已绑定账号的来访回合，在三台跳数上限内，排除未绑定、Bot、脚本和已撤权回合）同他一样以 agent 身份看和改（对面仍由 `settingsMember` 按同一持有人查 Admin 与 Bash），改名单、答请求、绑定 GitHub 这些只由本人做的除外，同本机的 agent；它存凭据时出的请求，进展在 `needs/{id}` 读得到。
-- **怎么走**：`/v1/internal/nodes/{node}/settings/{path}`（GET、POST、PUT、PATCH、DELETE）经 Link 以本人的身份转成对方的 `/v1/internal/{path}`，带 `X-Iridium-Settings`。对方只对设置用到的路径（`settingsRoots`）、且 Link 行是 Member 的人，把请求当作 Member 的（`settingsMember`、`caller.member`，`server/nodesettings.go`）；频道、会话不在内，仍按 Link 的群组。
+- **前端入口**：废除设置页顶部的服务器视角切换器；设置页始终对应当前服务器。跨节点成员权限收口进「设置 › 成员」的个人卡片与「新建邀请」表单（`web/src/peermembers.tsx`），直接按节点展开编辑自己有 `Admin+Bash` 权限的在线对端（离线只读，无权限隐藏）；个人电脑（含桌面端 0 权限待命保活与轻量脚本 `>_`）、IPO 手机与服务器 Link 统一收口到「设置 › Link」，底部「新建 Link」分四页（服务器 / 桌面端 / 轻量脚本 / 手机）。
+- **权限**：跨节点设置转发仍走 `/v1/internal/nodes/{node}/settings/{path}`，对端按 Link 名单中的 Member（管理员加 Bash）判权（`settingsMember`、`caller.member`，`server/nodesettings.go`）。Harness 安装/升级/卸载（`harness` 不再纳入 `settingsRoots`）及 `idleReap`、`modes` 改为仅本机 Master 本人可配，不再经 Link 代理；频道、会话仍按 Link 群组判权。
+- **怎么走**：`/v1/internal/nodes/{node}/settings/{path}`（GET、POST、PUT、PATCH、DELETE）经 Link 以本人的身份转成对方的 `/v1/internal/{path}`，带 `X-Iridium-Settings`。对方只对设置用到的路径（`settingsRoots`）、且 Link 行是 Member 的人，把请求当作 Member 的。
 - **记在谁名下**：操作人是他自己的 `<节点>/<登录>`。要归在本机登录名下的（Bot、电脑和凭据的拥有者、Link 的发起人），归与他绑定的那个账号，没有绑定的归 Master（`loginFor`）。那个账号名下的电脑和凭据，在这里也是他自己的：转让、答电脑的请求、移除允许过的节点（`loginHere`）。
-- **网页**：同一个设置页，切换只换数据，停在同一页（`web/src/server.tsx`）。每台各有一份查询缓存（`clientAt`），页面在哪台的 `ServerScope` 里，读的缓存、状态和发出的请求（`useApi`、`apiOf`）就是哪台的，另一台的写不进来。可选的各台的基本数据（身份、应用、设置、Harness、群组、请求、更新）在设置打开前备好，也存在本设备上，切换时先画备好的，再读新的，只有变了的地方重画。没有推送，改完即重读，另每 15 秒读一次。
-- 两边都要是有这个接口的版本，对方较旧时写明。
+- **网页缓存**：每台节点各有一份独立查询缓存（`clientAt`、`apiAt`），读写隔离，另一台的写不进来。两边都要是有这个接口的版本，对方较旧时写明。
 
 ## 名字
 

@@ -75,6 +75,7 @@ func (s *Server) wireSessions() {
 			s.warmRemoteWatchers(rm.App)
 			s.warmMissingFarStates(rm.App)
 			go s.pushFarHoldersFor(rm.App)
+			go s.flushPeerGrantsFor(rm.App)
 			s.tellPlacesAt(rm.App)
 			s.edgesSoon()
 		}

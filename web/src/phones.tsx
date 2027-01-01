@@ -344,10 +344,12 @@ export function AddPhonePage({
   Head,
   choices,
   onCreated,
+  embedded = false,
 }: {
   Head: PhoneHeadFn;
   choices: PhoneComputerChoice[];
   onCreated: (id: string) => void;
+  embedded?: boolean;
 }) {
   const api = useApi();
   const qc = useQueryClient();
@@ -523,7 +525,7 @@ export function AddPhonePage({
 
   return (
     <div className="flex flex-col">
-      <Head name={<span id={formHeadingId}>{t("phones.add")}</span>} title={t("phones.add")} />
+      {!embedded && <Head name={<span id={formHeadingId}>{t("phones.add")}</span>} title={t("phones.add")} />}
       {choices.length === 0 ? (
         <p className="m-0 px-2.5 py-3 text-sm text-ink-3">{t("phones.noComputer")}</p>
       ) : (

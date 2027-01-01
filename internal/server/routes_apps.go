@@ -557,8 +557,12 @@ func (s *Server) appList(full bool) (api.Apps, error) {
 		for _, i := range s.web().Invites() {
 			p := api.PendingInvite{ID: i.ID, Name: i.Name, Setup: i.Setup, CreatedAt: ms(i.CreatedAt), ExpiresAt: ms(i.ExpiresAt)}
 			if !i.Setup {
-				g := api.MachineGrant(readSlot(i.Perms).Access)
+				slot := readSlot(i.Perms)
+				g := api.MachineGrant(slot.Access)
 				p.Grant = &g
+				if len(slot.Peers) > 0 {
+					p.Peers = slot.Peers
+				}
 			}
 			out.Invites = append(out.Invites, p)
 		}
@@ -867,6 +871,15 @@ func (s *Server) invite(w http.ResponseWriter, r *http.Request) {
 		s.error(w, r, err)
 		return
 	}
+	if len(req.Peers) > 0 {
+		peers, err := s.cleanPeerGrants(req.Peers)
+		if err != nil {
+			s.error(w, r, err)
+			return
+		}
+		slot.Peers = peers
+		slot.By = s.loginFor(c)
+	}
 	inv, err := s.makeInvite(req.Name, slot)
 	if err != nil {
 		s.gateDone(w, r, err)
@@ -892,7 +905,7 @@ func inviteGrant(a store.Access) store.Access {
 // editInvite is PATCH internal/invites/{id}: what the login that takes it gets, by who may make
 // one. The channels an agent's invite names stay.
 func (s *Server) editInvite(w http.ResponseWriter, r *http.Request) {
-	var req api.MachineGrant
+	var req api.EditInvite
 	if !readJSON(w, r, &req) {
 		return
 	}
@@ -905,13 +918,29 @@ func (s *Server) editInvite(w http.ResponseWriter, r *http.Request) {
 		s.forbid(w, r, errApprove)
 		return
 	}
-	slot, err := s.slotOf(c, inviteGrant(store.Access(req)), nil)
+	slot, err := s.slotOf(c, inviteGrant(store.Access{Admin: req.Admin, Bash: req.Bash, ICU: req.ICU, All: req.All, Guilds: req.Guilds, Harness: req.Harness}), nil)
 	if err != nil {
 		s.error(w, r, err)
 		return
 	}
+	var nextPeers []api.PeerGrant
+	if req.Peers != nil {
+		nextPeers, err = s.cleanPeerGrants(*req.Peers)
+		if err != nil {
+			s.error(w, r, err)
+			return
+		}
+	}
 	err = s.web().SetInvitePerms(r.PathValue("id"), func(old []byte) ([]byte, error) {
-		slot.Channels = readSlot(old).Channels
+		prev := readSlot(old)
+		slot.Channels = prev.Channels
+		if req.Peers != nil {
+			slot.Peers = nextPeers
+			slot.By = s.loginFor(c)
+		} else {
+			slot.Peers = prev.Peers
+			slot.By = prev.By
+		}
 		return json.Marshal(slot)
 	})
 	if errors.Is(err, webapp.ErrNotFound) {
@@ -990,6 +1019,9 @@ func (s *Server) joined(j webapp.Joined) {
 				s.logf("server: name %s in %s: %v", who, ch, err)
 			}
 		}
+	}
+	if len(slot.Peers) > 0 {
+		s.queuePeerGrants(s.personID(j.Endpoint.ID), slot.By, slot.Peers)
 	}
 }
 
