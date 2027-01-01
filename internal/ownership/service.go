@@ -521,6 +521,16 @@ func (s *Service) CheckArchiveFromHome(sid, fullCh string, expectedRev int64, al
 	if err != nil {
 		return Record{}, err
 	}
+	if peer, _, hasPeer := SplitChannel(fullCh); hasPeer && peer != s.host.Node() {
+		_, peerHolds := s.host.PeerHolds(peer, sid)
+		leg, lerr := s.host.LegacyFacts(sid)
+		if lerr != nil {
+			return Record{}, lerr
+		}
+		if ClassifyPeerSession(peer, sid, rec, ok, peerHolds, slices.Contains(leg.DrovePeers, peer)) == PeerDenied {
+			return Record{}, ErrNotHome
+		}
+	}
 	if !ok || !rec.ForChannel || rec.Home == "" {
 		return Record{}, ErrNotHome
 	}

@@ -789,3 +789,58 @@ func TestSyncAuthBeforeReply(t *testing.T) {
 		t.Fatalf("real vs fabricated Seq=0 SyncSession differed: real=%+v fake=%+v", zReal, zFake)
 	}
 }
+
+func TestArchiveFromHomeAuthBeforeRev(t *testing.T) {
+	ctx := context.Background()
+	st := &autoMemStore{
+		recs: map[string]Record{
+			"s1": {
+				Session:      "s1",
+				ForChannel:   true,
+				Home:         "R/cr", // ownership moved away from A/ch1
+				Rev:          3,
+				RemoteRunsIn: []Seat{{Channel: "A/ch1", JoinedAt: 10}},
+			},
+		},
+		far: map[string]FarSnapshot{},
+	}
+	h := &authTestHost{
+		exists: map[string]bool{"s1": true},
+		held:   map[string]map[string]bool{"s1": {"A": true}},
+	}
+	svc := New(st, h)
+	defer svc.Close()
+
+	ask := func(peer, sid, ch string, rev int64) ArchiveFromHomeResp {
+		raw, err := json.Marshal(ArchiveFromHomeReq{Session: sid, Channel: ch, ExpectedRev: rev, AllowShared: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		reply, err := svc.HandleArchiveFromHome(ctx, peer, raw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var resp ArchiveFromHomeResp
+		if err := json.Unmarshal(reply, &resp); err != nil {
+			t.Fatal(err)
+		}
+		return resp
+	}
+
+	fake := ask("nobody", "missing-sid", "x", 999)
+	realWrongRev := ask("nobody", "s1", "x", 999)
+	realRightRev := ask("nobody", "s1", "x", 3)
+	if fake.Status != 403 || realWrongRev.Status != 403 || realWrongRev.Error != fake.Error || realRightRev.Status != 403 || realRightRev.Error != fake.Error {
+		t.Fatalf("stranger leaked existence/rev: fake=%+v wrongRev=%+v rightRev=%+v", fake, realWrongRev, realRightRev)
+	}
+	// Related peer A whose home moved from A/ch1 (rev 2) to R/cr (rev 3) must still get 409.
+	stale := ask("A", "s1", "ch1", 2)
+	if stale.Status != 409 {
+		t.Fatalf("related peer with stale rev expected 409, got %+v", stale)
+	}
+	// Related peer A with current rev 3 (no longer home) gets 403.
+	notHome := ask("A", "s1", "ch1", 3)
+	if notHome.Status != 403 {
+		t.Fatalf("related peer with current rev but non-home expected 403, got %+v", notHome)
+	}
+}
