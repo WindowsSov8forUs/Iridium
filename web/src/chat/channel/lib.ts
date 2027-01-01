@@ -290,13 +290,13 @@ export const isSystem = (id: string) => id === SystemID;
  *  the middle by its kind, whoever did it. */
 export const isEvent = (m: Pick<Msg, "kind">) => m.kind === "event";
 
-/** m of the log as the page draws it; none for one without a number. */
-export function msgOf(m: ChannelMessage): Msg | undefined {
+/** m of the log as the page draws it; none for one without a number. math: its math is drawn there. */
+export function msgOf(m: ChannelMessage, math = true): Msg | undefined {
   const n = Number(m.id);
   if (!Number.isInteger(n) || n <= 0) return undefined;
   const b = blockOf({ id: m.id, content: m.content, created_at: m.created_at });
   // The math renderer fetched as math comes, before its row is drawn (mathload.ts).
-  if (b.text) seeMath(b.text);
+  if (math && b.text) seeMath(b.text);
   const u = m.user;
   // Who it is (who.ts, by its ID), of this Iridium or of another: an agent of another is one as
   // this one's are.

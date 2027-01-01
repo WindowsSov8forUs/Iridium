@@ -34,7 +34,7 @@ test("an animation made by script only where it is listed", () => {
 
 test("a conversation's scroll place written only by its follow, and where a thing goes to something", () => {
   expect(using(/\bscrollTop\s*[+-]?=[^=]|scrollIntoView\(|\.scrollTo\(/).filter((f) => f.startsWith("chat/"))).toEqual([
-    "chat/channel/chatlogwindow.tsx", // 聊天记录's own list: back where it was left, narrowed anew at its top
+    "chat/channel/chatlogpanel.tsx", // 聊天记录's own list: back where it was left, narrowed anew at its top
     "chat/channel/hand.tsx", // the phone's deck: its own strip, to the card in front or back to rest
     "chat/channel/jump.ts", // to the message a quote answers
     "chat/channel/wakelist.tsx", // 唤醒's own list: a Bot's logins, unfolded, into sight

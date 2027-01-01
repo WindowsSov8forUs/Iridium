@@ -775,6 +775,7 @@ func (s *Server) ServeOn(ctx context.Context, f *Front) error {
 		}
 	}
 	go s.files.Janitor(ctx)
+	go s.sat.SortAll(ctx)
 	if f.h[0].Load() == nil {
 		f.Use(s.Handler(false), s.Handler(true))
 	}

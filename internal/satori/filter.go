@@ -2,13 +2,14 @@ package satori
 
 import (
 	"encoding/json"
-	"fmt"
+	"regexp"
 	"slices"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
-	"github.com/kumoSleeping/iridium/internal/activity"
-	"github.com/kumoSleeping/iridium/internal/api"
 	"github.com/kumoSleeping/iridium/internal/channel"
+	"github.com/kumoSleeping/iridium/internal/store"
 )
 
 // names is a name or several, as JSON: "a" or ["a", "b"].
@@ -38,6 +39,8 @@ type listFilter struct {
 	Is names `json:"is"`
 	// Count: the page says how many there are in all.
 	Count bool `json:"count"`
+	// Brief: of each message's words the part to know it by, and its links apart (excerpt).
+	Brief bool `json:"brief"`
 }
 
 func (f *listFilter) check() error {
@@ -60,110 +63,68 @@ func (f listFilter) none() bool {
 	return f.Q == "" && len(f.By)+len(f.Has)+len(f.Is) == 0
 }
 
-// keeps tells whether a message of channel ch is one f leaves, for c; chosen: what was picked of
-// each (channel.Chosen), where f asks of it.
-func (s *Service) keeps(c Caller, ch string, f listFilter, chosen map[int64]string) (func(channel.Message) bool, error) {
-	var all []func(channel.Message) bool
+// picked is f of channel ch for c, as its index is asked (kinds.go).
+func (s *Service) picked(c Caller, ch string, f listFilter, chosen map[int64]string) (store.KindFilter, error) {
+	out := store.KindFilter{Words: f.Q}
 	if len(f.By) > 0 {
-		var by []func(channel.Message) bool
-		for _, n := range f.By {
-			by = append(by, s.SaidBy(n))
+		who, err := s.log.Authors(ch)
+		if err != nil {
+			return out, err
 		}
-		all = append(all, func(m channel.Message) bool {
-			return slices.ContainsFunc(by, func(is func(channel.Message) bool) bool { return is(m) })
-		})
+		out.All, out.Who = out.All|kindSpoke, []string{}
+		for _, n := range f.By {
+			by := s.SaidBy(n)
+			for _, w := range who {
+				if by(whose(ch, w)) {
+					out.Who = append(out.Who, w)
+				}
+			}
+		}
 	}
 	if len(f.Has) > 0 || len(f.Is) > 0 {
-		all = append(all, channel.Said)
+		out.All |= kindSaid
+	}
+	for _, h := range f.Has {
+		out.Any |= kindOf[h]
 	}
 	for _, i := range f.Is {
 		switch i {
 		case "reply":
-			all = append(all, func(m channel.Message) bool { return m.Kind == channel.KindSaid && m.D.Final })
+			out.All |= kindReply
 		case "wait":
 			open, err := s.waits(c, ch, chosen)
 			if err != nil {
-				return nil, err
+				return out, err
 			}
-			all = append(all, func(m channel.Message) bool { return open[m.Seq] })
+			out.Among = append(out.Among, open)
 		case "chosen":
-			all = append(all, func(m channel.Message) bool { _, ok := chosen[m.Seq]; return ok })
+			out.Among = append(out.Among, seqs(chosen))
 		case "marked":
-			marks := s.log.Marks(ch, s.me(c, ch))
-			all = append(all, func(m channel.Message) bool { return marks[m.Seq] })
+			out.Among = append(out.Among, seqs(s.log.Marks(ch, s.me(c, ch))))
 		}
 	}
-	if len(f.Has) > 0 {
-		all = append(all, func(m channel.Message) bool { return s.has(m, f.Has) })
-	}
-	return func(m channel.Message) bool {
-		for _, is := range all {
-			if !is(m) {
-				return false
-			}
-		}
-		return true
-	}, nil
+	return out, nil
 }
 
-func (s *Service) has(m channel.Message, kinds []string) bool {
-	var files []api.FileRef
-	if slices.ContainsFunc(kinds, func(k string) bool { return k == "image" || k == "video" || k == "file" }) {
-		files = s.logFiles(m)
+func seqs[V any](m map[int64]V) []int64 {
+	out := make([]int64, 0, len(m))
+	for n := range m {
+		out = append(out, n)
 	}
-	return slices.ContainsFunc(kinds, func(k string) bool {
-		switch k {
-		case "link":
-			return strings.Contains(m.Text, "https://") || strings.Contains(m.Text, "http://")
-		case "change":
-			if a := m.D.Activity; a != nil && len(a.Files) > 0 {
-				return true
-			}
-			w := m.D.Work
-			return w != nil && slices.ContainsFunc(append(strings.Fields(w.Tools), w.Tool), activity.Edits)
-		}
-		return slices.ContainsFunc(files, func(f api.FileRef) bool {
-			switch f.Kind {
-			case api.FileKindImage, api.FileKindVideo:
-				return string(f.Kind) == k
-			}
-			return k == "file"
-		})
-	})
+	return out
 }
 
-// waits are the messages of ch that wait for c still, as the page has them (web
-// chat/channel/actions.tsx replyStatesOf): an agent's that names c, or offers options to no one
-// named, none of them picked, c (for one naming no one, any person) having said nothing since.
-func (s *Service) waits(c Caller, ch string, chosen map[int64]string) (map[int64]bool, error) {
-	me, out := s.me(c, ch), map[int64]bool{}
-	person := false
+// chosen are channel ch's messages with an option picked, each with what was picked, in words.
+func (s *Service) chosen(ch string) (map[int64]string, error) {
+	out := map[int64]string{}
 	for before := int64(0); ; {
-		page, err := s.log.List(ch, before, -1, ListMax)
-		if err != nil || len(page) == 0 {
-			return out, err
+		page, err := s.log.Picked(ch, store.KindFilter{All: kindChoice}, before, -1, ListMax)
+		if err != nil {
+			return nil, err
 		}
 		for _, m := range slices.Backward(page) {
-			if m.Kind == channel.KindUser {
-				if u := s.authorOf(m, nil); u != nil && !u.IsBot {
-					if u.ID == me {
-						return out, nil
-					}
-					person = true
-				}
-				continue
-			}
-			if _, done := chosen[m.Seq]; done {
-				continue
-			}
-			named, anyone := false, false
-			if w := m.D.Wait; w != nil {
-				for _, t := range w.Targets {
-					named, anyone = named || t.Kind != "agent" && t.ID == me, true
-				}
-			}
-			if named || !anyone && !person && len(m.D.Buttons) > 0 {
-				out[m.Seq] = true
+			if _, later := out[m.D.Choice]; !later {
+				out[m.D.Choice] = m.Text
 			}
 		}
 		if len(page) < ListMax {
@@ -173,69 +134,137 @@ func (s *Service) waits(c Caller, ch string, chosen map[int64]string) (map[int64
 	}
 }
 
-// filtered is the channels' log's List of the messages f leaves for c, and how many there are in
-// all (-1 when not asked).
-func (s *Service) filtered(c Caller, ch string, f listFilter, chosen map[int64]string) (func(ch string, before, after int64, limit int) ([]channel.Message, error), int, error) {
-	list := s.log.List
-	if f.Q != "" {
-		list = func(ch string, before, after int64, limit int) ([]channel.Message, error) {
-			return s.log.Search(ch, f.Q, before, after, limit)
+// waits are the messages of ch that wait for c still, as the page has them (web
+// chat/channel/actions.tsx replyStatesOf): an agent's that names c, or offers options to no one
+// named, none of them picked, c (for one naming no one, any person) having said nothing since.
+func (s *Service) waits(c Caller, ch string, chosen map[int64]string) ([]int64, error) {
+	rows, err := s.log.Kinds(ch, store.KindFilter{Any: kindUser | kindAsks})
+	if err != nil {
+		return nil, err
+	}
+	me, out := s.me(c, ch), []int64{}
+	people, person := map[string]*User{}, false
+	for _, k := range slices.Backward(rows) {
+		if k.Bits&kindUser != 0 {
+			u, known := people[k.Who]
+			if !known {
+				u = s.authorOf(whose(ch, k.Who), nil)
+				people[k.Who] = u
+			}
+			if u != nil && !u.IsBot {
+				if u.ID == me {
+					return out, nil
+				}
+				person = true
+			}
+			continue
+		}
+		if _, done := chosen[k.Seq]; done {
+			continue
+		}
+		m, ok := s.log.Get(ch, k.Seq)
+		if !ok {
+			continue
+		}
+		named, anyone := false, false
+		if w := m.D.Wait; w != nil {
+			for _, t := range w.Targets {
+				named, anyone = named || t.Kind != "agent" && t.ID == me, true
+			}
+		}
+		if named || !anyone && !person && len(m.D.Buttons) > 0 {
+			out = append(out, k.Seq)
 		}
 	}
+	return out, nil
+}
+
+// filtered is the channels' log's List of the messages f leaves for c, how many there are in all
+// (-1 when not asked), and of those with an option picked what it was (where f asks of it).
+func (s *Service) filtered(c Caller, ch string, f listFilter) (func(ch string, before, after int64, limit int) ([]channel.Message, error), int, map[int64]string, error) {
 	if f.none() {
-		return list, -1, nil
+		return s.log.List, -1, nil, nil
 	}
-	is, err := s.keeps(c, ch, f, chosen)
+	if err := s.sort(ch); err != nil {
+		return nil, 0, nil, err
+	}
+	var chosen map[int64]string
+	if len(f.Is) > 0 {
+		var err error
+		if chosen, err = s.chosen(ch); err != nil {
+			return nil, 0, nil, err
+		}
+	}
+	k, err := s.picked(c, ch, f, chosen)
 	if err != nil {
-		return nil, 0, err
+		return nil, 0, nil, err
 	}
 	n := -1
 	if f.Count {
-		n = 0
-		for before := int64(0); ; {
-			page, err := list(ch, before, -1, ListMax)
-			if err != nil {
-				return nil, 0, fmt.Errorf("counting: %w", err)
-			}
-			for _, m := range page {
-				if is(m) {
-					n++
-				}
-			}
-			if len(page) < ListMax {
-				break
-			}
-			before = page[0].Seq
+		if n, err = s.log.Count(ch, k); err != nil {
+			return nil, 0, nil, err
 		}
 	}
-	return sifted(list, is), n, nil
+	return func(ch string, before, after int64, limit int) ([]channel.Message, error) {
+		return s.log.Picked(ch, k, before, after, limit)
+	}, n, chosen, nil
 }
 
-// sifted is list of the messages is holds for alone.
-func sifted(list func(ch string, before, after int64, limit int) ([]channel.Message, error), is func(channel.Message) bool) func(ch string, before, after int64, limit int) ([]channel.Message, error) {
-	return func(ch string, before, after int64, limit int) ([]channel.Message, error) {
-		out := []channel.Message{}
-		for {
-			page, err := list(ch, before, after, ListMax)
-			if err != nil {
-				return nil, err
-			}
-			kept := slices.DeleteFunc(slices.Clone(page), func(m channel.Message) bool { return !is(m) })
-			if after >= 0 {
-				out = append(out, kept...)
-				out = out[:min(len(out), limit)]
-			} else {
-				out = append(kept, out...)
-				out = out[max(0, len(out)-limit):]
-			}
-			if len(out) == limit || len(page) < ListMax {
-				return out, nil
-			}
-			if after >= 0 {
-				after = page[len(page)-1].Seq
-			} else {
-				before = page[0].Seq
-			}
+// excerptMax is how many characters an excerpt has; excerptLead, of them those before the words
+// looked for.
+const (
+	excerptMax  = 400
+	excerptLead = 60
+)
+
+var (
+	webLink  = regexp.MustCompile("https?://[^\\s<>\"'`)\\]）】，。]+")
+	whole    = regexp.MustCompile(`<[^<>\n]*>|!?\[[^\]\n]*\]\([^)\n]*\)`)
+	codeFull = regexp.MustCompile("(?s)```.*?(?:```|$)")
+)
+
+// excerpt is the part of text a message is known by in a list: its blocks of code out, from a little
+// before the first of words, no tag or link cut in two.
+func excerpt(text, words string) string {
+	if utf8.RuneCountInString(text) <= excerptMax {
+		return text
+	}
+	r := []rune(codeFull.ReplaceAllString(text, " "))
+	from, hit := 0, 0
+	if w := strings.Fields(words); len(w) > 0 {
+		low := strings.Map(unicode.ToLower, string(r))
+		if at := strings.Index(low, strings.Map(unicode.ToLower, w[0])); at >= 0 {
+			hit = utf8.RuneCountInString(low[:at])
+			from = max(0, hit-excerptLead)
 		}
 	}
+	to := min(len(r), from+excerptMax)
+	all := string(r)
+	for _, at := range whole.FindAllStringIndex(all, -1) {
+		a := utf8.RuneCountInString(all[:at[0]])
+		b := a + utf8.RuneCountInString(all[at[0]:at[1]])
+		if a < from && from < b {
+			if from = b; b > hit {
+				from = a
+			}
+		}
+		if from < a && a < to && to < b {
+			to = a
+		}
+	}
+	if to == len(r) {
+		return string(r[from:])
+	}
+	return string(r[from:to]) + "…"
+}
+
+// links are the pages' addresses in text, each once.
+func links(text string) []string {
+	var out []string
+	for _, u := range webLink.FindAllString(text, -1) {
+		if !slices.Contains(out, u) {
+			out = append(out, u)
+		}
+	}
+	return out
 }

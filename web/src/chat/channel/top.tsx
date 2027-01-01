@@ -43,7 +43,7 @@ import { triggerWords, useRecvName } from "./recv";
 import { useChannelWork, WorkFaces, WorkGroups, WorkKey } from "./workkey";
 import { CUScreenKey } from "./cuscreen";
 import { barLog, usePortraitBar } from "../../topbar";
-import { logAhead, showLog } from "./chatlog";
+import { hideLog, logAhead, showLog, useLog } from "./chatlog";
 import { StageKey } from "./stage";
 import { actsOf } from "./menu";
 import { peopleOf } from "./setup";
@@ -214,6 +214,7 @@ export function TopRight({ id }: { id: string }) {
   const phone = usePaged();
   const bar = usePortraitBar();
   const logKey = barLog.use();
+  const logOpen = useLog((l) => !!l?.open && l.channel === id);
   const showPlusKey = !phone || bar.invite;
   const mergeWorkOnPhone = phone && !bar.splitFaces;
   const [listOpen, setListOpen] = useState(false);
@@ -248,7 +249,7 @@ export function TopRight({ id }: { id: string }) {
       {/* Independent channel pages key (shown only when pages exist) side-by-side with Desktop key. */}
       <StageKey id={id} />
       {logKey && (
-        <IconKey label={t("log.title")} tipSide="bottom" {...prefetchAhead(() => logAhead(id))} onClick={() => showLog(id)} className={phone ? "h-9 w-8 pointer-coarse:h-9 pointer-coarse:w-8" : undefined}>
+        <IconKey label={t("log.title")} tipSide="bottom" data-log-key={id} {...prefetchAhead(() => logAhead(id))} aria-expanded={logOpen} onClick={() => (logOpen ? hideLog() : showLog(id))} className={cn("aria-expanded:g-picked", phone && "h-9 w-8 pointer-coarse:h-9 pointer-coarse:w-8")}>
           <TextSearch size={16} />
         </IconKey>
       )}

@@ -34,6 +34,7 @@ import { Face, FaceStack, type StackMember } from "./channel/face";
 import { isMulti, useRowLamp } from "./channel/lib";
 import { ChannelPage } from "./channel/page";
 import { CARD_POP } from "./channel/profilecard";
+import { LogPanel } from "./channel/chatlogpanel";
 import { TopRight } from "./channel/top";
 import { RecordBody, useRecord } from "./record";
 import { showRecord } from "./recordopen";
@@ -251,6 +252,7 @@ export const Bar = memo(function Bar({ s, asked, kidsAt, onSheet, onSide, onBack
             </Menu.Root>
           </span>
         )}
+        {s && !recordOnly && <LogPanel channel={s.id} more={more} />}
         <AppKey />
         <WinKeys />
       </div>

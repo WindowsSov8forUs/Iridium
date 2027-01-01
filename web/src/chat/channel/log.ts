@@ -15,7 +15,7 @@ type Get = (id: string, q: { before?: number; after?: number; limit?: number }) 
 type GetWork = (id: string, q: { before?: number; after?: number; limit?: number }) => Promise<NonNullable<First["work"]> | null>;
 const defaultGet: Get = (id, q) => api.channelMessages(id, q);
 
-const read = (ms: ChannelMessage[]) => ms.map(msgOf).filter((m): m is Msg => !!m);
+const read = (ms: ChannelMessage[]) => ms.map((m) => msgOf(m)).filter((m): m is Msg => !!m);
 
 /** What an event did to a message. */
 export type Told = "message-created" | "message-updated" | "message-deleted";

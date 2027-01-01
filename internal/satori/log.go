@@ -242,10 +242,13 @@ func escapeWords(text string) string {
 }
 
 // logContent is m's words as content, without its files.
-func (s *Service) logContent(m channel.Message) string {
+func (s *Service) logContent(m channel.Message) string { return s.asContent(m, s.b.Mask(m.Text)) }
+
+// asContent is m as content with words for its text.
+func (s *Service) asContent(m channel.Message, words string) string {
 	// Its words escaped; an <at> written in them (kept as it was sent: docs/inputs.md "@") an
 	// element again.
-	out := escapeWords(s.b.Mask(m.Text))
+	out := escapeWords(words)
 	if m.D.Choice > 0 {
 		out = `<choice of="` + strconv.FormatInt(m.D.Choice, 10) + `"/>` + out
 	} else if m.D.Quote > 0 {
@@ -287,11 +290,16 @@ func (s *Service) withVisualizations(m channel.Message) channel.Message {
 	return m
 }
 
-// logMessage is m as c reads it: its files as c's login may fetch them.
-func (s *Service) logMessage(c Caller, m channel.Message, ch *Channel, guild *Guild, seen map[string]*User) Message {
+// logMessage is m as c reads it: its files as c's login may fetch them. part: what of its words
+// is told (a list's: excerpt); nil, all.
+func (s *Service) logMessage(c Caller, m channel.Message, ch *Channel, guild *Guild, seen map[string]*User, part func(string) string) Message {
 	m = s.withVisualizations(s.log.WithDraft(m))
-	out := Message{ID: strconv.FormatInt(m.Seq, 10), Content: s.forApp(c.App, m.Channel, s.logContent(m), eventOf(m)), Channel: ch, Guild: guild,
-		User: s.authorOf(m, seen), Member: s.memberOf(m), CreatedAt: m.At, UpdatedAt: m.Edited, Data: logData(m)}
+	words, d := s.b.Mask(m.Text), logData(m)
+	if part != nil {
+		d.Links, words = links(words), part(words)
+	}
+	out := Message{ID: strconv.FormatInt(m.Seq, 10), Content: s.forApp(c.App, m.Channel, s.asContent(m, words), eventOf(m)), Channel: ch, Guild: guild,
+		User: s.authorOf(m, seen), Member: s.memberOf(m), CreatedAt: m.At, UpdatedAt: m.Edited, Data: d}
 	out.Content += fileElements(c.App, c.Login, fileOwner(m), s.logFiles(m))
 	// The files' paths only for the pages (a person's, the host's): an app gets the counts.
 	out.Content += activityElement(s.placed(m), c.Only) + s.unthought(c, workElement(m.D.Work))
@@ -393,6 +401,8 @@ type LogData struct {
 	Script string `json:"script,omitempty"`
 	// Reactions: the emoji put on it, each with who put it on (docs/channels.md "表情").
 	Reactions []ReactionSum `json:"reactions,omitempty"`
+	// Links: the pages' addresses in its words, each once; in a page asked with _data.brief alone.
+	Links []string `json:"links,omitempty"`
 	// Marked: the caller marked it (docs/channels.md "书签").
 	Marked bool `json:"marked,omitempty"`
 	// Chosen: what was picked of its options, in words; in a page asked with _data.is alone.
@@ -536,7 +546,7 @@ func (s *Service) messageGet(_ context.Context, c Caller, body []byte) (any, err
 	if !ok || isEvent(m) && !s.own(c) {
 		return nil, errNoMessage(req.MessageID)
 	}
-	out := []Message{s.logMessage(c, m, s.channelMasked(st.Session), s.guildOf(st.Session), nil)}
+	out := []Message{s.logMessage(c, m, s.channelMasked(st.Session), s.guildOf(st.Session), nil, nil)}
 	s.withReactions(c, st.ID, out)
 	return out[0], nil
 }
@@ -654,13 +664,7 @@ func (s *Service) messageList(_ context.Context, c Caller, body []byte) (any, er
 	limit = min(limit, ListMax)
 	var before, after []channel.Message
 	moreBefore, moreAfter := false, false
-	var chosen map[int64]string
-	if len(f.Is) > 0 {
-		if chosen, err = s.log.Chosen(st.ID); err != nil {
-			return nil, err
-		}
-	}
-	list, count, err := s.filtered(c, st.ID, f, chosen)
+	list, count, chosen, err := s.filtered(c, st.ID, f)
 	if err != nil {
 		return nil, err
 	}
@@ -690,6 +694,10 @@ func (s *Service) messageList(_ context.Context, c Caller, body []byte) (any, er
 	out := BidiList[Message]{Data: []Message{}, XData: &PageData{}}
 	ch, guild := s.channelMasked(st.Session), s.guildOf(st.Session)
 	seen, own := map[string]*User{}, s.own(c)
+	var part func(string) string
+	if f.Brief {
+		part = func(text string) string { return excerpt(text, f.Q) }
+	}
 	all := append(before, after...)
 	if at < 0 && f.none() {
 		s.readTo(c, st.ID, all)
@@ -697,7 +705,7 @@ func (s *Service) messageList(_ context.Context, c Caller, body []byte) (any, er
 	for _, m := range all {
 		// An app not Iridium's own: the channel's words alone, no events (own).
 		if own || !isEvent(m) {
-			out.Data = append(out.Data, s.logMessage(c, m, ch, guild, seen))
+			out.Data = append(out.Data, s.logMessage(c, m, ch, guild, seen, part))
 		}
 	}
 	if len(all) > 0 {

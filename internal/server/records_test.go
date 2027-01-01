@@ -113,6 +113,17 @@ func TestRecordsNarrowed(t *testing.T) {
 	if p, _ := list(map[string]any{"has": []string{"image"}}); !p.Data[0].Data.Marked {
 		t.Error("not said to be marked")
 	}
+	// What is taken back is in no list any more; what is written again, in those of what it is now.
+	said := say("nothing of note", channel.Data{Final: true})
+	has("no file", map[string]any{"has": []string{"file"}})
+	if err := l.s.ch.Edit(ch, said, "https://example.org"); err != nil {
+		t.Fatal(err)
+	}
+	has("a link now", map[string]any{"has": []string{"link"}, "by": []string{ident.AgentOf(l.s.self, agent)}}, 2, said)
+	if _, err := l.s.ch.Recall(ch, said, me.ID); err != nil {
+		t.Fatal(err)
+	}
+	has("no link any more", map[string]any{"has": []string{"link"}, "by": []string{ident.AgentOf(l.s.self, agent)}}, 2)
 	mark(200, "web", "DELETE", pic)
 	has("marked no more", map[string]any{"is": []string{"marked"}})
 }

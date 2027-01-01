@@ -40,16 +40,6 @@ func (s *Store) Marks(channel, member string) (map[int64]bool, error) {
 	return out, rows.Err()
 }
 
-// ChannelChoices are the messages of channel that pick an option of another (their data's
-// choice), in order.
-func (s *Store) ChannelChoices(channel string) ([]ChannelMessage, error) {
-	rows, err := s.db.Query(`SELECT `+messageCols+` FROM channel_messages WHERE channel = ? AND gone = 0 AND data LIKE '%"choice":%' ORDER BY seq`, channel)
-	if err != nil {
-		return nil, err
-	}
-	return messageRows(rows)
-}
-
 func messageRows(rows *sql.Rows) ([]ChannelMessage, error) {
 	defer rows.Close()
 	var out []ChannelMessage

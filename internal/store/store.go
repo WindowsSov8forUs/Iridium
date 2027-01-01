@@ -845,6 +845,8 @@ var schema = []string{
 	templateAvatars,
 	// 126: the messages each person marked (marks.go; docs/channels.md "书签").
 	marksSchema,
+	// 127: what each message is and carries, 聊天记录's index (kinds.go).
+	kindsSchema,
 }
 
 // steps run in Go after the migration of their version, in the same transaction.

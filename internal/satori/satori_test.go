@@ -352,6 +352,7 @@ func (f *fake) ServeFile(w http.ResponseWriter, r *http.Request, path string) {}
 func (f *fake) Mask(t string) string { return strings.ReplaceAll(t, "SECRET", "******") }
 
 func (f *fake) LinkFiles(string) []api.FileRef { return nil }
+func (f *fake) LinkKinds(string) []api.FileKind { return nil }
 
 func (f *fake) Tell(c Caller, method string, err error) error { return err }
 

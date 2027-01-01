@@ -127,7 +127,7 @@ export type WaitNote = { text: string; targets?: WaitWho[]; working?: boolean };
 /** Quick-action button attached below an agent's reply (<button type="send|secret">). */
 export type ReplyButton = { type: "send" | "secret" | string; label: string; text?: string; name?: string; note?: string };
 /** A message of a channel's log (Satori's message.list): id its number there. */
-export type ChannelMessage = { id: string; content: string; created_at?: number; user?: SatoriUser; member?: { nick?: string }; _data?: { kind?: string; ask?: unknown; card?: string; event?: unknown; session?: string; block?: string; from?: number; to?: number; input?: string; device?: Device; script?: string; reactions?: ReactionSum[]; writing?: boolean; far?: boolean; for?: string; answer?: AskAnswer; asked?: Asked; edited?: number; quote?: number; choice?: number; wait?: WaitNote; buttons?: ReplyButton[]; marked?: boolean; chosen?: string } };
+export type ChannelMessage = { id: string; content: string; created_at?: number; user?: SatoriUser; member?: { nick?: string }; _data?: { kind?: string; ask?: unknown; card?: string; event?: unknown; session?: string; block?: string; from?: number; to?: number; input?: string; device?: Device; script?: string; reactions?: ReactionSum[]; writing?: boolean; far?: boolean; for?: string; answer?: AskAnswer; asked?: Asked; edited?: number; quote?: number; choice?: number; wait?: WaitNote; buttons?: ReplyButton[]; marked?: boolean; links?: string[]; chosen?: string } };
 /** How an ask was answered (channel.Answer): who, the option's id, what was chosen in words. */
 export type AskAnswer = { by?: string; name?: string; option?: string; label?: string; at: number };
 /** What an ask asked, kept past its close (channel.Asked). */
@@ -545,7 +545,7 @@ function makeApi(node: string) {
       cache: "no-store",
       headers: { "content-type": "application/json" },
       ...(q.signal ? { signal: q.signal } : {}),
-      body: JSON.stringify({ channel_id: id, limit: q.limit, ...(q.before !== undefined ? { next: String(q.before), direction: "before" } : {}), _data: { ...ask, ...(q.before === undefined ? { count: true } : {}) } }),
+      body: JSON.stringify({ channel_id: id, limit: q.limit, ...(q.before !== undefined ? { next: String(q.before), direction: "before" } : {}), _data: { ...ask, brief: true, ...(q.before === undefined ? { count: true } : {}) } }),
     });
     if (!r.ok) return fail(r);
     const p = (await r.json()) as { data: ChannelMessage[]; _data?: { start: number; end: number; more: boolean; count?: number } };

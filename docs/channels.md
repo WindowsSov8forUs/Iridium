@@ -160,7 +160,7 @@ Iridium 不是频道的成员，不在频道里说话（kumo，2026-12-07）。�
 
 ## 聊天记录
 
-一个频道说过的话，按词、人、内容和状态一起筛（kumo，2027-01-02；`internal/satori/filter.go`，网页 `chat/channel/chatlog.ts`、`chatlogwindow.tsx`）。入口：⋯ 和侧栏右键菜单的“聊天记录”，顶栏的键（默认关，设置 › 外观 › 顶栏）。
+一个频道说过的话，按词、人、内容和状态一起筛（kumo，2027-01-02；`internal/satori/filter.go`，网页 `chat/channel/chatlog.ts`、`chatlogpanel.tsx`）。入口：⋯ 和侧栏右键菜单的“聊天记录”，顶栏的键（默认关，设置 › 外观 › 顶栏）。
 
 `message.list` 的 `_data`，几样同时给就同时满足：
 
@@ -168,8 +168,11 @@ Iridium 不是频道的成员，不在频道里说话（kumo，2026-12-07）。�
 - `has`（任一）：`image`、`video`、`file`（其他文件）、`link`、`change`（用编辑工具改过文件）。
 - `is`（全部）：`said`（人和 agent 的话，不含事件）、`reply`（最终回复：agent 一轮的最后一句）、`wait`（待定：还在等调用方答）、`chosen`（已决定：选过选项，选的什么在每条的 `_data.chosen`）、`marked`（调用方的书签）。
 - `count: true`：答里 `_data.count` 是共多少条。对方 Iridium 太旧时没有这一项，网页据此提示版本过旧。
+- `brief: true`：每条只给认得出它的一段字（最多 400 字，代码块去掉，有 `q` 时从找到的词前面一点起，标签和链接不切断），字里的网址另在 `_data.links`。
 
-例：`{"channel_id":"…","limit":40,"_data":{"is":["said","reply"],"has":["link"],"by":["Neon"],"count":true}}`。改动的文件和行数由 `GET …/work` 按同样的条件给。实测一个 15000 条的频道，每次 0.2–0.7 秒。
+例：`{"channel_id":"…","limit":40,"_data":{"is":["said","reply"],"has":["link"],"by":["Neon"],"count":true}}`。改动的文件和行数由 `GET …/work` 按同样的条件给。
+
+索引是 `channel_kinds`（迁移 127，`internal/store/kinds.go`）：每条消息一行，是什么、带什么记成位（`internal/satori/kinds.go`），加作者；筛选和计数只查它，取到的那一页才读消息。消息改了、撤回了，触发器删掉它那行，下次查之前补算。启动后在后台把旧消息慢慢补进去，没补到的频道查的时候补。某一位的意思改了，要另加迁移清空这张表。实测 15000 条的频道：每次 30–150 毫秒（原来 130–1300）。
 
 ### 书签
 
