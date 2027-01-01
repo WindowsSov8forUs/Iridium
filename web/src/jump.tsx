@@ -62,9 +62,10 @@ export const PAGE = 30;
 
 /** What was typed, once it has rested: the server is asked then, not at each key. Emptied, at
  *  once. */
-function useRested(typed: string) {
+export function useRested(typed: string) {
   const q = typed.trim();
-  const [rested, setRested] = useState("");
+  // What stands in it as it is first drawn has rested.
+  const [rested, setRested] = useState(q);
   useEffect(() => {
     if (!q) return setRested("");
     const id = setTimeout(() => setRested(q), REST);
@@ -76,8 +77,8 @@ function useRested(typed: string) {
 /** The words of q, as the found ones are marked: letters and digits, a run of CJK whole. */
 export const wordsOf = (q: string) => q.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean);
 
-/** text, the words of q in it marked. */
-export function Marked({ text, q }: { text: string; q: string }) {
+/** text, the words of q in it marked; className: how, in words as dark as the rest. */
+export function Marked({ text, q, className = "font-medium text-ink-2" }: { text: string; q: string; className?: string }) {
   const ws = wordsOf(q);
   if (!ws.length) return text;
   const re = new RegExp(ws.map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|"), "giu");
@@ -86,7 +87,7 @@ export function Marked({ text, q }: { text: string; q: string }) {
   for (const m of text.matchAll(re)) {
     out.push(
       text.slice(at, m.index),
-      <b key={m.index} className="font-medium text-ink-2">
+      <b key={m.index} className={className}>
         {m[0]}
       </b>,
     );

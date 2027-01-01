@@ -65,7 +65,8 @@ describe("BotList capping, ordering, and ownerless handling", () => {
     return qc;
   }
 
-  test("omits subpage entry when <= 5 Bots exist, sorts newest first, disables ownerless", async () => {
+  test("starts collapsed by default, remembers expanded/collapsed state, omits subpage entry when <= 5 Bots exist, sorts newest first, disables ownerless", async () => {
+    localStorage.clear();
     const apps = [1, 2, 3, 4, 5].map((n) => ({
       id: `bot:b${n}`,
       type: "bot",
@@ -77,6 +78,12 @@ describe("BotList capping, ordering, and ownerless handling", () => {
     })) as App[];
     const logins = apps.map((a) => ({ app: a.id, id: a.id, name: a.name, approvedAt: 1, online: a.online })) as Login[];
     const qc = await renderBots(apps, logins);
+    const toggle = document.body.querySelector<HTMLButtonElement>("[data-bot-toggle]")!;
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    expect(document.body.querySelectorAll('[role="menuitem"]').length).toBe(0);
+
+    await act(async () => toggle.click());
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
     const items = [...document.body.querySelectorAll<HTMLElement>('[role="menuitem"]')];
     expect(items.length).toBe(5);
     expect(items[0]!.textContent).toContain("Bot5");
@@ -87,7 +94,7 @@ describe("BotList capping, ordering, and ownerless handling", () => {
     qc.clear();
   });
 
-  test("caps at 5 inline and shows All Bots entry when >= 6 Bots exist", async () => {
+  test("caps at 5 inline and shows All Bots entry when >= 6 Bots exist, remembering expanded state", async () => {
     const apps = [1, 2, 3, 4, 5, 6].map((n) => ({
       id: `bot:b${n}`,
       type: "bot",
@@ -98,11 +105,15 @@ describe("BotList capping, ordering, and ownerless handling", () => {
       usedToday: 0,
     })) as App[];
     const logins = apps.map((a) => ({ app: a.id, id: a.id, name: a.name, approvedAt: 1, online: true })) as Login[];
+    // Still expanded from previous test's persisted state.
     const qc = await renderBots(apps, logins);
+    expect(document.body.querySelector<HTMLButtonElement>("[data-bot-toggle]")?.getAttribute("aria-expanded")).toBe("true");
     expect(document.body.textContent).toContain("Bot6");
     expect(document.body.textContent).toContain("Bot2");
     expect(document.body.textContent).not.toContain("Bot1");
     expect(document.body.textContent).toContain(t("bot.all"));
+    await act(async () => document.body.querySelector<HTMLButtonElement>("[data-bot-toggle]")!.click());
+    expect(document.body.querySelector<HTMLButtonElement>("[data-bot-toggle]")?.getAttribute("aria-expanded")).toBe("false");
     qc.clear();
   });
 });

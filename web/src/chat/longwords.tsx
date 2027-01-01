@@ -7,30 +7,15 @@ import { Ellipsis } from "lucide-react";
 import { useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { flushSync } from "react-dom";
 import { t, useLang } from "../i18n";
-import { motion, reduced } from "../motion";
-import { moveLog } from "../motionlog";
+import { reduced } from "../motion";
 import { cn } from "../ui";
 import { FOLD_AT, FOLD_SHOW } from "./channel/folds";
 import { FoldMenu, useFold, type Fold } from "./foldstate";
 import { chatBodyLine, useChatSizes } from "./size";
-import { trackFold } from "./scroll/engine";
+import { engineOf } from "./scroll/engine";
 
 /** One of the words' lines: 15px type on 23px lines. */
 const LINE = 23;
-
-/** A reversal starts at the visible height. Release only our previous
- *  animation before reading the new layout, including the folded max-height. */
-const folding = new WeakMap<HTMLElement, Animation>();
-function glide(el: HTMLElement, from: number) {
-  folding.get(el)?.cancel();
-  const to = el.offsetHeight;
-  if (to === from) return;
-  moveLog("longwords", "fold", { dy: to - from });
-  const frames = [from, to].map((h) => ({ height: h + "px", maxHeight: h + "px" }));
-  const animation = el.animate(frames, { duration: motion.fold(to > from), easing: motion.ease("out") });
-  folding.set(el, animation);
-  trackFold(el, animation);
-}
 
 /** A fold set from elsewhere (its message's menu): how tall it was just before (0: nothing to
  *  glide), whether it was set by its own key (mine), its element. */
@@ -56,19 +41,17 @@ export function LongWords({ fold, lines, children, ctl, onOpen, onLong, prev, qu
   const drawn = measurement?.layout === layout ? measurement : undefined;
   const box = useRef<HTMLDivElement>(null);
   const inner = useRef<HTMLDivElement>(null);
-  const outer = useRef<HTMLDivElement>(null);
   const long = drawn?.long ?? true;
   const open = ctl ? !ctl.folded : own || !long;
-  // Folded or opened from its menu: its height glides as a press's does, from how tall it was then
-  // first, a person's doing for the chat. Nothing measured otherwise.
+  // Folded or opened from its menu: commits final height once and glides on the compositor via Slide.
   useLayoutEffect(() => {
     const p = prev?.current;
     if (!p) return;
-    p.el = outer.current;
-    if (!p.h || !p.el) return;
+    p.el = box.current;
+    if (!p.h || !p.el || !inner.current) return;
     const h = p.h;
     p.h = 0;
-    if (!reduced()) glide(p.el, h);
+    if (!reduced()) engineOf(p.el)?.foldWords(p.el, inner.current, h);
   });
   // Its lines as drawn, read while it folds (its whole height under the cut), before the frame is
   // painted: what is short opens in the same frame.
@@ -92,18 +75,26 @@ export function LongWords({ fold, lines, children, ctl, onOpen, onLong, prev, qu
       else setOwn(!open);
       if (!open) onOpen?.();
     };
-    const el = box.current;
-    if (!el || reduced()) return set();
+    const el = box.current, body = inner.current, engine = engineOf(el);
+    if (!el || !body || !engine || reduced()) return set();
     const from = el.offsetHeight;
+    engine.beforeFold();
     flushSync(set);
-    glide(el, from);
+    engine.foldWords(el, body, from);
   };
   const more = (drawn?.lines ?? lines) - show;
   return (
-    <div ref={outer} className="flex min-w-0 flex-col">
+    <div data-parts="" className="flex min-w-0 flex-col">
       {/* Its first lines, the last fading out: the last line and a half, never more (a step's
           record shows 28 lines and faded the 13 under them to nothing, kumo, 2026-11-24: 别虚化这么多). */}
-      <div ref={box} className={cn("min-w-0", folds && "overflow-clip", !open && "[mask-image:linear-gradient(to_bottom,black_max(55%,calc(100%_-_35px)),transparent)]")} style={open ? undefined : { maxHeight: show * lineHeight }}>
+      <div
+        ref={box}
+        data-parts=""
+        data-open={open ? "" : undefined}
+        data-fold-max={open ? undefined : show * lineHeight}
+        className={cn("min-w-0", folds && "overflow-clip", !open && "[mask-image:linear-gradient(to_bottom,black_max(55%,calc(100%_-_35px)),transparent)]")}
+        style={open ? undefined : { maxHeight: show * lineHeight }}
+      >
         <div ref={inner} className="min-w-0">
           {children}
         </div>
@@ -131,7 +122,10 @@ export function Foldable({ scope, id, auto, lines, children }: { scope: string; 
     folded: base.folded,
     set: (f) => {
       const p = prev.current;
-      if (!p.mine && p.el) p.h = p.el.offsetHeight;
+      if (!p.mine && p.el) {
+        p.h = p.el.offsetHeight;
+        engineOf(p.el)?.beforeFold();
+      }
       p.mine = false;
       base.set(f);
     },

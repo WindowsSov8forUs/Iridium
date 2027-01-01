@@ -35,7 +35,6 @@ func (b *darwinInput) postActivation(active bool) bool {
 	b.cg.eventSetLocation(ev, cgPoint{Y: b.cg.displayBounds(b.cg.mainDisplayID()).H})
 	b.cg.eventSetIntField(ev, 83, subtype)
 	b.cg.eventSetIntField(ev, 51, int64(b.window.ID))
-	b.cg.eventSetIntField(ev, 58, b.group)
 	b.post(ev)
 	return true
 }
@@ -150,7 +149,8 @@ func (b *darwinBackend) windowsAbove(id uint32) []Window {
 // front app has just closed its own (kumo's Mac, 2026-12-25). The front app is then still
 // another, so frontPID tells nothing. With the window's app in front, the person went there.
 func (b *darwinInput) KeepOrder() {
-	if len(b.above) == 0 || frontPID() == b.window.PID {
+	// A menu brings its window forward: the order is set back once it is closed.
+	if len(b.above) == 0 || frontPID() == b.window.PID || b.menusKept() {
 		return
 	}
 	now, err := b.Windows()

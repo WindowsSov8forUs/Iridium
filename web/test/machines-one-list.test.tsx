@@ -1,5 +1,4 @@
-// Every machine is in the settings' switch, Link or no Link, and each has its members (kumo,
-// 2026-12-23): a computer of one's own with no Link opens at its 成员, one with a Link is one entry.
+// Personal computers live under Link (no top-bar server switcher), and each has its own member roster.
 import { Dialog } from "@base-ui/react/dialog";
 import { Tooltip } from "@base-ui/react/tooltip";
 import { QueryClientProvider } from "@tanstack/react-query";
@@ -11,7 +10,6 @@ import type { App, Apps, Login, Me, Settings } from "../src/api/types.gen";
 import { setLang } from "../src/i18n";
 import { SettingsWindow } from "../src/manage";
 import { MachineMembers } from "../src/machineroster";
-import { ServerPick } from "../src/serverswitch";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -28,7 +26,6 @@ const ME: Me = { id: `${HERE}/kumo`, name: "kumo", app: HERE, node: HERE, login:
 const login = (app: string, id: string, name = id): Login => ({ app, id, name, online: true, approvedAt: 1, usedToday: 0 }) as Login;
 const mac = (more: Partial<App> = {}): App => ({ id: "neo", name: "Neo", type: "computer", online: true, usedToday: 0, owner: { id: "kumo", name: "kumo" }, computer: { os: "darwin", arch: "arm64", home: "/Users/kumo", sep: "/", agents: [], shell: true, grant: true }, ...more }) as App;
 const node = (more: Partial<App> = {}): App => ({ id: FAR, name: "otae", type: "iridium", online: true, usedToday: 0, ...more }) as App;
-const MEMBER = { admin: true, bash: true } as App["linkGrant"];
 const LOGINS = [login(HERE, "kumo"), login(HERE, "win", "WindowsSov8"), login(HERE, "oc", "OC"), login(FAR, "otae")];
 
 const sent: string[] = [];
@@ -69,46 +66,14 @@ afterEach(() => {
   document.body.innerHTML = "";
 });
 
-test("the switch: a computer with no Link beside the servers; one with a Link, one entry", async () => {
-  const names = async (apps: App[]) => {
-    give(apps);
-    const el = await draw(<ServerPick onServer={() => {}} />);
-    await press(el.querySelector("[data-server-pick]"));
-    // The face of one with no picture is its first letter.
-    const got = [...document.querySelectorAll('[role="menuitem"]')].map((x) => x.textContent);
-    act(() => roots.pop()!.unmount());
-    document.body.innerHTML = "";
-    return got;
-  };
-  expect(await names([mac()])).toEqual(["Kumo-2", "Neo"]);
-  expect(await names([node({ name: "NeoLink", linkGrant: MEMBER }), mac({ node: FAR })])).toEqual(["Kumo-2", "NNeoLink"]);
-  // Its Iridium's settings cannot be read now: the computer's, which this one tells.
-  expect(await names([node({ name: "NeoLink", linkGrant: MEMBER, online: false }), mac({ node: FAR })])).toEqual(["Kumo-2", "Neo"]);
-  // Linked from its side alone, nothing is asked of it: the computer's; with none, why not.
-  expect(await names([node({ name: "NeoLink", linkGrant: MEMBER, inOnly: true }), mac({ node: FAR })])).toEqual(["Kumo-2", "Neo"]);
-  expect(await names([node({ name: "NeoLink", linkGrant: MEMBER, inOnly: true }), mac()])).toEqual(["Kumo-2", "NNeoLink仅对方连入", "Neo"]);
-  // Another login's computer is not in it.
-  expect(await names([node({ linkGrant: MEMBER }), mac({ owner: { id: "win", name: "win" } })])).toEqual(["Kumo-2", "Ootae"]);
-});
-
-test("a computer with no Link opens at its members, and has no page only an Iridium has", async () => {
+test("personal computer opens from Link page without a top-bar server switcher", async () => {
   give([mac()]);
-  const el = await draw(<Dialog.Root open><SettingsWindow tab="ir" theme="auto" setTheme={() => {}} /></Dialog.Root>);
-  await press(el.querySelector("[data-server-pick]"));
-  await press(item("menuitem", "Neo"));
+  const el = await draw(<Dialog.Root open><SettingsWindow tab="computers" theme="auto" setTheme={() => {}} /></Dialog.Root>);
+  expect(el.querySelector("[data-server-pick]")).toBeNull();
+  expect(el.querySelector('[data-flip="settings:computers"]')).not.toBeNull();
+  await press(el.querySelector('[data-flip="item:computer:neo"]'));
   await until(() => expect(row(el, `${HERE}/win`)).toBeTruthy());
-  const has = (x: string) => !!el.querySelector(`[data-flip="settings:${x}"]`);
-  expect(el.querySelector('[data-flip="settings:members"]')!.getAttribute("aria-selected")).toBe("true");
-  expect(["ir", "members", "looks", "cache"].map(has)).toEqual([true, true, true, true]);
-  expect(["harness", "roles", "scripts", "bots", "links", "secrets", "storage", "computers", "me"].map(has)).toEqual(Array(9).fill(false));
-  // Its own page: its command lines, folders and 删除连接; its members are the page beside.
-  await press(el.querySelector('[data-flip="settings:ir"]'));
   expect(el.textContent).toContain("删除连接");
-  expect(row(el, `${HERE}/win`)).toBeNull();
-  // Disconnected for good: this Iridium's settings again.
-  await act(async () => give([]));
-  await until(() => expect(el.textContent).toContain("Kumo-2"));
-  expect(has("harness")).toBe(true);
 });
 
 test("its members: every login with its tier, by Iridium; another's everyone may only be taken off", async () => {

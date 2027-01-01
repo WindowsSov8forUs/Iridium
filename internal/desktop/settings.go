@@ -135,6 +135,7 @@ func (s Server) given() bool { return !s.Local && (!s.Off || s.CU || s.Link) }
 
 // give gives s every part that is on.
 func (c *Config) give(s *Server) {
+	s.StandbyOff = false
 	s.Off = c.ShellModOff
 	if c.icuEnabled() {
 		s.CU, s.NoShell = true, false
@@ -144,8 +145,31 @@ func (c *Config) give(s *Server) {
 	}
 }
 
-// takeBack gives s nothing more; it stays in the window's list.
-func (s *Server) takeBack() { s.Off, s.CU, s.Link = true, false, false }
+// takeBack gives s nothing more; it stays in the window's list and does not auto-reconnect.
+func (s *Server) takeBack() { s.Off, s.CU, s.Link, s.Standby, s.KeepAlive, s.StandbyOff = true, false, false, false, false, true }
+
+// enableLoggedInStandby turns on 0-privilege keepalive standby for remote servers already signed in
+// unless they were explicitly disconnected before (StandbyOff, or pre-upgrade servers that already
+// paired/connected and were turned off before StandbyOff existed).
+func enableLoggedInStandby(c *Config) bool {
+	changed := false
+	for i := range c.Servers {
+		s := &c.Servers[i]
+		if s.Local || s.given() || s.Standby || s.StandbyOff {
+			continue
+		}
+		if hasToken(s.URL) || s.Asked != 0 {
+			s.StandbyOff = true
+			changed = true
+			continue
+		}
+		if s.LoggedIn {
+			s.Standby = true
+			changed = true
+		}
+	}
+	return changed
+}
 
 // SetICU turns the Computer Use module on or off in app.json.
 func SetICU(on bool) error {
@@ -191,11 +215,19 @@ func (c Config) effectiveServerMode() string {
 	return "off"
 }
 
+func (c Config) standbyWanted(s Server) bool {
+	return !s.Local && !s.StandbyOff && ((s.Standby && s.LoggedIn) || (s.KeepAlive && hasToken(s.URL)))
+}
+
+func (c Config) isStandby(s Server) bool {
+	return c.standbyWanted(s) && !s.given()
+}
+
 func (c Config) joinWanted(s Server) bool {
 	if s.Local {
 		return false
 	}
-	return (!s.Off && !c.ShellModOff) || (c.icuEnabled() && s.CU) || c.offersAgents(s)
+	return (!s.Off && !c.ShellModOff) || (c.icuEnabled() && s.CU) || c.offersAgents(s) || c.standbyWanted(s)
 }
 
 // ServerOn: is this computer's own Iridium on in the settings?
@@ -311,7 +343,7 @@ func Leave(address string) error {
 	}
 	found := false
 	_, err = updateConfig(func(c *Config) {
-		if s := c.server(a); s != nil && s.given() {
+		if s := c.server(a); s != nil && (s.given() || c.joinWanted(*s)) {
 			s.takeBack()
 			found = true
 		}

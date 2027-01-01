@@ -469,6 +469,8 @@ func hyprKeyName(k KeyCode) string {
 	}
 }
 
+func (in *waylandInput) ZoomKeys() string { return "ctrl" }
+
 func (in *waylandInput) PinchZoom(pt FloatPoint, delta int) error {
 	key := KeyCode("=")
 	steps := delta

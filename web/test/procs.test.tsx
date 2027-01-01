@@ -136,21 +136,51 @@ describe("sort and find", () => {
   };
   afterEach(() => localStorage.removeItem("ir.procsSort"));
 
-  test("the order kept on this device is used, what is not running last", async () => {
+  test("the order kept on this device is used, and inactive services fold below", async () => {
     await show();
+    // Stopped services are folded below the running grid by default.
+    expect(names()).toEqual(["iridium", "demo-web", "mc"]);
+    const toggle = box.querySelector("[data-procs-inactive] button") as HTMLButtonElement | null;
+    expect(toggle).not.toBeNull();
+    await act(async () => toggle!.click());
     expect(names()).toEqual(["iridium", "demo-web", "mc", "off"]);
     act(() => root.unmount());
     root = createRoot(box);
     // By the mean of the last samples (1), not the latest alone (90).
     localStorage.setItem("ir.procsSort", "cpu");
     await show();
-    expect(names()).toEqual(["demo-web", "mc", "iridium", "off"]);
+    expect(names()).toEqual(["demo-web", "mc", "iridium"]);
     act(() => root.unmount());
     root = createRoot(box);
     localStorage.setItem("ir.procsSort", "uptime");
     await show();
     expect(names()[0]).toBe("mc");
-    expect(names().at(-1)).toBe("off");
+  });
+
+  test("one-click cleanup counts only stopped temporary services and calls clear-services", async () => {
+    const snap = makeSnap();
+    const web = snap.procs[1]!;
+    snap.procs.push(
+      { ...web, id: "temp-off", name: "Temp Off", state: "stopped", persistent: false },
+      { ...web, id: "keep-off", name: "Keep Off", state: "stopped", persistent: true },
+    );
+    const qc = makeQC();
+    qc.setQueryData(procsQ.queryKey, snap);
+    vi.spyOn(api, "procs").mockResolvedValue(snap);
+    const clearSpy = vi.spyOn(api, "clearTempServices").mockResolvedValue({ ok: true, removed: 1 });
+    openProcs();
+    await act(async () =>
+      root.render(
+        <QueryClientProvider client={qc}>
+          <ProcsWindow />
+        </QueryClientProvider>,
+      ),
+    );
+    const clearBtn = [...box.querySelectorAll("button")].find((b) => /清理临时|Clear temp/i.test(b.textContent ?? ""));
+    expect(clearBtn).toBeDefined();
+    expect(clearBtn!.textContent).toContain("1");
+    await act(async () => clearBtn!.click());
+    expect(clearSpy).toHaveBeenCalledTimes(1);
   });
 
   test("finds by name and port", async () => {

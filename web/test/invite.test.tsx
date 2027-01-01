@@ -12,8 +12,11 @@ import { appsAt, useGuestFollow } from "../src/data";
 import { Menu } from "@base-ui/react/menu";
 import { FileBrowserHandle } from "../src/filebrowser-trigger";
 import type { BrowseAt } from "../src/places";
-import { clearInviteDirs } from "../src/chat/channel/adding";
+import { clearInviteDirs, HISTORY_TAB } from "../src/chat/channel/adding";
 import { AddAgents, AgentLocationRow, Kind, useAdd } from "../src/chat/channel/invite";
+import { HistoryRows } from "../src/chat/channel/invitehistory";
+import { modelRecentUse } from "../src/chat/channel/hand";
+import { SingleCardChoice } from "../src/chat/channel/cardchoices";
 import { TopRight } from "../src/chat/channel/top";
 import { DraftModels } from "../src/chat/channel/pick";
 import { choicesQ, notePickedModel, rememberedModel } from "../src/chat/choices";
@@ -414,5 +417,206 @@ describe("invitation permissions", () => {
       });
     });
     await until(() => expect(agentsSpy).toHaveBeenCalledTimes(1));
+  });
+});
+
+describe("invite history tab, tab memory, and card sorting", () => {
+  test("SingleCardChoice toggles between default and recent order and persists selection", async () => {
+    const items = [
+      { id: "a", name: "First Default", persona: "p1", used: 100, origin: { source: "", name: "Local" } },
+      { id: "b", name: "Recently Used", persona: "p2", used: 500, origin: { source: "", name: "Local" } },
+      { id: "c", name: "Never Used", persona: "p3", used: 0, origin: { source: "", name: "Local" } },
+    ];
+    await act(async () =>
+      root.render(
+        <SingleCardChoice kind="template" items={items} onBack={() => {}} pick={() => {}} />,
+      ),
+    );
+    const ids = () => [...host.querySelectorAll<HTMLElement>("[data-card-option]")].map((el) => el.dataset.cardOption);
+    expect(ids()).toEqual(["", "a", "b", "c"]);
+
+    const sortBtn = host.querySelector<HTMLButtonElement>("[data-card-sort]")!;
+    expect(sortBtn.dataset.cardSort).toBe("default");
+    await act(async () => sortBtn.click());
+    expect(sortBtn.dataset.cardSort).toBe("recent");
+    expect(ids()).toEqual(["", "b", "a", "c"]);
+
+    // Persists across remount.
+    await act(async () => root.render(<div />));
+    await act(async () =>
+      root.render(
+        <SingleCardChoice kind="template" items={items} onBack={() => {}} pick={() => {}} />,
+      ),
+    );
+    expect(host.querySelector<HTMLButtonElement>("[data-card-sort]")?.dataset.cardSort).toBe("recent");
+    expect(ids()).toEqual(["", "b", "a", "c"]);
+  });
+
+  test("History tab invites directly, remembers active tab, falls back when peer is offline, and supports scope switch & remove", async () => {
+    const channel = "c-hist";
+    queryClient.setQueryData(["agents"], [{ agent: "claude", name: "Claude", denied: false }]);
+    queryClient.setQueryData(["apps"], {
+      ownName: "Kumo-2",
+      apps: [
+        { id: "", name: "Kumo-2", host: true, online: true, usedToday: 0, computer: { home: "/home/kumo", os: "linux" } },
+        { id: "otae", name: "otae", type: "iridium", far: true, online: true, usedToday: 0 },
+      ],
+      logins: [],
+      invites: [],
+    });
+    queryClient.setQueryData(["templates", 0, "", ""], [{ id: "tpl-1", name: "Supervisor", persona: "watch" }]);
+    queryClient.setQueryData(["appearances", 0, "", ""], []);
+    queryClient.setQueryData(["modeluses", 0, ""], [
+      { agent: "claude", model: "opus", effort: "high", template: "tpl-1", used: 2000 },
+    ]);
+    queryClient.setQueryData(["modeluses", 0, "", "all"], [
+      { agent: "claude", model: "sonnet", effort: "medium", by: "Alice", used: 3000 },
+      { agent: "claude", model: "opus", effort: "high", template: "tpl-1", used: 2000 },
+    ]);
+    vi.spyOn(api, "recentKindsUsed").mockImplementation(async (_ch, scope) =>
+      scope === "all"
+        ? [
+            { agent: "claude", model: "sonnet", effort: "medium", by: "Alice", used: 3000 },
+            { agent: "claude", model: "opus", effort: "high", template: "tpl-1", used: 2000 },
+          ]
+        : [{ agent: "claude", model: "opus", effort: "high", template: "tpl-1", used: 2000 }],
+    );
+    const delSpy = vi.spyOn(api, "deleteKindUse").mockResolvedValue({ ok: true });
+    const addSpy = vi.spyOn(api, "addMember").mockResolvedValue({ channel, members: [] } as never);
+    vi.spyOn(api, "members").mockResolvedValue({ channel, members: [] } as never);
+
+    const mountPanel = async (withPeer = true) => {
+      const historyTab = {
+        id: HISTORY_TAB,
+        face: <span />,
+        name: t("invite.history"),
+        body: (
+          <HistoryRows
+            id={channel}
+            kinds={["claude"]}
+            peers={[]}
+            logins={[]}
+            apps={{ ownName: "Kumo-2", apps: [{ id: "", name: "Kumo-2", host: true, online: true, usedToday: 0 }], logins: [], invites: [] }}
+            wake="self"
+            setWake={() => {}}
+          />
+        ),
+      };
+      await act(async () =>
+        root.render(
+          <QueryClientProvider client={queryClient}>
+            <Tooltip.Provider>
+              <Menu.Root open>
+                <Menu.Portal>
+                  <Menu.Positioner>
+                    <Menu.Popup>
+                      <AddAgents
+                        id={channel}
+                        wake="self"
+                        setWake={() => {}}
+                        history={historyTab}
+                        tabs={withPeer ? [{ id: "otae", face: <span />, name: "otae", body: <div data-peer-otae="">otae</div> }] : []}
+                      />
+                    </Menu.Popup>
+                  </Menu.Positioner>
+                </Menu.Portal>
+              </Menu.Root>
+            </Tooltip.Provider>
+          </QueryClientProvider>,
+        ),
+      );
+    };
+
+    // First open defaults to local, with History tab leftmost.
+    await mountPanel(true);
+    const tabBtns = [...document.body.querySelectorAll<HTMLButtonElement>("[data-invite-tab]")];
+    expect(tabBtns.map((b) => b.dataset.inviteTab)).toEqual(["history", "local", "otae"]);
+    expect(tabBtns[1]!.getAttribute("aria-pressed")).toBe("true");
+
+    // Switching to History tab remembers it immediately even before inviting.
+    await act(async () => tabBtns[0]!.click());
+    await act(async () => root.render(<div />));
+    await mountPanel(true);
+    expect(document.body.querySelector<HTMLButtonElement>('[data-invite-tab="history"]')?.getAttribute("aria-pressed")).toBe("true");
+
+    // Opening a history row opens the pre-filled model/template submenu without inviting prematurely;
+    // clicking Invite submits the saved configuration in one click.
+    const trigger = document.body.querySelector<HTMLElement>("[data-history-trigger]")!;
+    expect(trigger.textContent).toContain("Supervisor");
+    await act(async () => trigger.click());
+    expect(addSpy).not.toHaveBeenCalled();
+    expect(document.body.querySelector('[data-invite-card="template"]')?.textContent).toContain("Supervisor");
+    const confirmInvite = [...document.body.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((el) => el.textContent === t("channel.invite"))!;
+    await act(async () => confirmInvite.click());
+    expect(addSpy).toHaveBeenCalledWith(channel, expect.objectContaining({ agent: "claude", model: "opus", effort: "high", template: "tpl-1" }));
+
+    // Switch to Global scope via Pills -> shows Alice's entry.
+    const globalRadio = document.body.querySelector<HTMLButtonElement>(`button[role="radio"][aria-label="${t("invite.scopeAll")}"]`)!;
+    await act(async () => globalRadio.click());
+    await until(() => expect(document.body.textContent).toContain("Alice"));
+
+    // Remove templated history entry deletes in a single click and passes template to deleteKindUse.
+    const removeBtns = [...document.body.querySelectorAll<HTMLButtonElement>(`button[aria-label="${t("invite.removeHistory")}"]`)];
+    await act(async () => removeBtns[1]!.click());
+    expect(delSpy).toHaveBeenCalledWith(expect.objectContaining({ agent: "claude", model: "opus", template: "tpl-1" }));
+
+    // Guest sees neither the Personal/All scope switch nor the delete button.
+    queryClient.setQueryData(["me"], { id: "n1/g1", login: "g1", name: "Guest", admin: false, bash: false, guilds: [1] });
+    await act(async () => root.render(<div />));
+    await mountPanel(true);
+    expect(document.body.querySelector(`button[role="radio"][aria-label="${t("invite.scopeAll")}"]`)).toBeNull();
+    expect(document.body.querySelector(`button[aria-label="${t("invite.removeHistory")}"]`)).toBeNull();
+    queryClient.setQueryData(["me"], { admin: true, bash: true, local: true });
+
+    // Switching to a peer tab remembers it on reopen, and falls back to local when that peer is offline.
+    await act(async () => document.body.querySelector<HTMLButtonElement>('[data-invite-tab="otae"]')!.click());
+    await act(async () => root.render(<div />));
+    await mountPanel(true);
+    expect(document.body.querySelector<HTMLButtonElement>('[data-invite-tab="otae"]')?.getAttribute("aria-pressed")).toBe("true");
+
+    await act(async () => root.render(<div />));
+    await mountPanel(false);
+    expect(document.body.querySelector<HTMLButtonElement>('[data-invite-tab="local"]')?.getAttribute("aria-pressed")).toBe("true");
+  });
+
+  test("modelRecentUse aggregates bare and templated launches and scopes bare hide to earlier uses", () => {
+    const model = { value: "opus" };
+    // Templated launch counts as the latest use and preserves effort.
+    expect(
+      modelRecentUse(
+        [
+          { agent: "claude", model: "opus", effort: "low", used: 1000 },
+          { agent: "claude", model: "opus", effort: "max", template: "tpl-1", used: 2000 },
+        ],
+        model,
+      ),
+    ).toEqual({
+      use: expect.objectContaining({ effort: "max", template: "tpl-1", used: 2000 }),
+      hidden: false,
+    });
+    // Bare hide at t=3000 suppresses both earlier bare (1000) and templated (2000) launches.
+    expect(
+      modelRecentUse(
+        [
+          { agent: "claude", model: "opus", effort: "low", used: 1000 },
+          { agent: "claude", model: "opus", effort: "max", template: "tpl-1", used: 2000 },
+          { agent: "claude", model: "opus", hidden: true, used: 3000 },
+        ],
+        model,
+      ),
+    ).toEqual({ use: undefined, hidden: true });
+    // A newer templated launch at t=4000 after the hide restores the model.
+    expect(
+      modelRecentUse(
+        [
+          { agent: "claude", model: "opus", hidden: true, used: 3000 },
+          { agent: "claude", model: "opus", effort: "high", template: "tpl-2", used: 4000 },
+        ],
+        model,
+      ),
+    ).toEqual({
+      use: expect.objectContaining({ effort: "high", template: "tpl-2", used: 4000 }),
+      hidden: false,
+    });
   });
 });

@@ -105,9 +105,9 @@ func addLocalAgent(t *testing.T, n *live, ch, nick string) string {
 	return ms.Members[i].Session
 }
 
-// 1. Upgrading a v125 DB with zero far agents creates .v125.bak only, builds
+// 1. Upgrading a v127 DB with zero far agents creates .v127.bak only, builds
 // session_ownership (without legacy_orphan), backfills local sessions, keeps
-// HeldOwn standalone sessions standalone, and sets user_version = 126.
+// HeldOwn standalone sessions standalone, and sets user_version = 128.
 func TestOwnershipNoFarAgentUpgrade(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
@@ -136,7 +136,7 @@ func TestOwnershipNoFarAgentUpgrade(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := raw.Exec(`DROP TABLE session_ownership; PRAGMA user_version = 125;`); err != nil {
+	if _, err := raw.Exec(`DROP TABLE session_ownership; PRAGMA user_version = 127;`); err != nil {
 		raw.Close()
 		t.Fatal(err)
 	}
@@ -148,8 +148,8 @@ func TestOwnershipNoFarAgentUpgrade(t *testing.T) {
 	}
 	defer st2.Close()
 
-	if _, err := os.Stat(dbPath + ".v125.bak"); err != nil {
-		t.Fatalf("expected .v125.bak backup: %v", err)
+	if _, err := os.Stat(dbPath + ".v127.bak"); err != nil {
+		t.Fatalf("expected .v127.bak backup: %v", err)
 	}
 	if _, err := os.Stat(dbPath + ".pre-agent-id.bak"); err == nil {
 		t.Fatalf("unexpected .pre-agent-id.bak created")
@@ -188,8 +188,8 @@ func TestOwnershipNoFarAgentUpgrade(t *testing.T) {
 	}
 	defer checkDB.Close()
 	var uv int
-	if err := checkDB.QueryRow(`PRAGMA user_version`).Scan(&uv); err != nil || uv != 126 {
-		t.Fatalf("user_version=%d err=%v, want 126", uv, err)
+	if err := checkDB.QueryRow(`PRAGMA user_version`).Scan(&uv); err != nil || uv != 128 {
+		t.Fatalf("user_version=%d err=%v, want 128", uv, err)
 	}
 }
 

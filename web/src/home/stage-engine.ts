@@ -5,7 +5,7 @@
 // same step, and draws what lies between the last two. On a Mac's WebKit, where a worker's picture costs more
 // than all the page's work, and where a worker cannot draw, it runs in the page (planet.js, craft).
 import { dwell } from "../../../internal/webapp/web/planet.js";
-import { SIZE, STEP, drag, find, front, grab, lasts, letGo, loose, makeWorld, release, step, swell, unwear, waveAmp, waveLen, wear, type Ball, type Scene, type Who } from "./balls";
+import { SIZE, STEP, drag, find, front, grab, letGo, loose, makeWorld, release, step, swell, unwear, waveLen, waveStrength, wear, type Ball, type Scene, type Who } from "./balls";
 import { across, lineOf, type Line } from "./line";
 
 /** What the page says. Places are in the stage's own px. */
@@ -262,16 +262,20 @@ export function stage(canvas: HTMLCanvasElement | OffscreenCanvas, say: (m: Said
   const waves = () => {
     const all = world.swells;
     if (!all.length) return;
-    gl.useProgram(water.P);
     const w = new Float32Array(24), l = new Float32Array(12);
-    all.forEach((s, i) => {
-      const u = s.age / lasts(s.c);
-      w.set([s.x + box.x - W / 2, s.y + box.y - H / 2, front(s), (1 - u) ** 1.3 * Math.min(1, s.age / 0.12) * waveAmp(s.c)], i * 4);
-      l[i * 2] = waveLen(s.c);
-    });
+    let n = 0;
+    for (const s of all) {
+      const amp = waveStrength(s);
+      if (!amp) continue;
+      w.set([s.x + box.x - W / 2, s.y + box.y - H / 2, front(s), amp], n * 4);
+      l[n * 2] = waveLen(s.c);
+      n++;
+    }
+    if (!n) return;
+    gl.useProgram(water.P);
     gl.uniform4fv(water.u("w"), w);
     gl.uniform2fv(water.u("l"), l);
-    gl.uniform1i(water.u("n"), all.length);
+    gl.uniform1i(water.u("n"), n);
     gl.uniform3fv(water.u("near"), ink.a.slice(0, 3));
     gl.uniform3fv(water.u("far"), ink.b.slice(0, 3));
     gl.uniform1f(water.u("most"), dark ? 0.34 : 0.54);

@@ -179,9 +179,10 @@ describe("from far back, a newer message gone to", () => {
   const n = (m: ChannelMessage) => Number(m.id);
   const all = Array.from({ length: 2000 }, (_, i): ChannelMessage => ({ id: String(i + 1), content: `m${i + 1}`, user: { id: "o1", name: "kumo" }, created_at: i + 1 }));
   const get = async (_: string, q: { before?: number; after?: number; around?: number; limit?: number }): Promise<ChannelPage> => {
-    const size = q.limit ?? 50;
+    // As the server: around has so many on each side.
+    const size = (q.limit ?? 50) * (q.around !== undefined ? 2 : 1);
     const at = q.around ?? q.after;
-    const from = q.around !== undefined ? Math.max(1, q.around - 25) : q.after !== undefined ? q.after + 1 : 2001 - size;
+    const from = q.around !== undefined ? Math.max(1, q.around - size / 2) : q.after !== undefined ? q.after + 1 : 2001 - size;
     const data = all.filter((m) => n(m) >= from && n(m) < from + size);
     return { data, start: from, end: n(data.at(-1) ?? { id: "0", content: "" }), more: from > 1, ...(at !== undefined && from + size <= 2000 ? { later: true } : {}) };
   };
@@ -189,23 +190,23 @@ describe("from far back, a newer message gone to", () => {
     const log = new ChannelLog("c", get);
     await log.newer();
     await around(log, 46, get);
-    expect([log.msgs[0]!.n, log.end, log.behind]).toEqual([21, 70, true]);
+    expect([log.msgs[0]!.n, log.end, log.behind]).toEqual([26, 65, true]);
     return log;
   };
   const whole = (log: ChannelLog) => log.msgs.every((m, i) => i === 0 || m.n === log.msgs[i - 1]!.n + 1);
 
   test("near: all between, in one stretch", async () => {
     const log = await back();
-    expect(await around(log, 300, get)).toBe(true);
-    expect([log.msgs[0]!.n, log.end, log.behind, whole(log)]).toEqual([21, 325, true, true]);
+    expect(await around(log, 150, get)).toBe(true);
+    expect([log.msgs[0]!.n, log.end, log.behind, whole(log)]).toEqual([26, 175, true, true]);
   });
 
   test("far: its page alone, and back again", async () => {
     const log = await back();
     expect(await around(log, 1000, get)).toBe(true);
-    expect([log.msgs[0]!.n, log.end, log.behind]).toEqual([975, 1024, true]);
+    expect([log.msgs[0]!.n, log.end, log.behind]).toEqual([980, 1019, true]);
     expect(await around(log, 46, get)).toBe(true);
-    expect([log.msgs[0]!.n, log.end, log.behind]).toEqual([21, 70, true]);
+    expect([log.msgs[0]!.n, log.end, log.behind]).toEqual([26, 65, true]);
   });
 
   test("a page that reaches the newest: no longer behind", async () => {

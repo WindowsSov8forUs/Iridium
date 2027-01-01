@@ -356,6 +356,9 @@ func (s *Server) serveLinkedCUVideoStream(
 				if werr != nil {
 					return
 				}
+				if pkt.kind == "error" && pkt.errorCode == fault.CUStopped.Code {
+					return
+				}
 			}
 		}
 		if rerr != nil {
@@ -519,6 +522,9 @@ func (s *Server) serveRemoteCUVideoStream(
 		if werr != nil {
 			return werr
 		}
+		if hdr.Kind == "error" && hdr.ErrorCode == fault.CUStopped.Code {
+			return errCUStopped
+		}
 		// Fallback for older non-browser clients that never send HTTP byte acks.
 		if hdr.Kind == "video" {
 			ackMu.Lock()
@@ -532,6 +538,9 @@ func (s *Server) serveRemoteCUVideoStream(
 		}
 		return nil
 	})
+	if errors.Is(err, errCUStopped) {
+		return
+	}
 	if !opened && err != nil {
 		if r.Context().Err() != nil {
 			return

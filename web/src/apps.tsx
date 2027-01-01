@@ -3,6 +3,7 @@
 // requests and a grant's wait as cards (confirms.tsx). No TOKEN is handed out here.
 import { faultOf } from "./faults";
 import { preapproveGrant, selfComputer } from "./irapp";
+import { isDesktopAppComputer } from "./machines";
 import { Menu } from "@base-ui/react/menu";
 import { useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { useQuery } from "./api/query";
@@ -233,9 +234,9 @@ export function useGrant(a: App) {
     const nowRoots = m?.roots ?? [];
     const nextRoots = g.roots ?? [];
     const sep = m?.sep || "/";
-    const more = g.shell === true || (g.only ? widerRoots(nowRoots, nextRoots, sep) : !!nextRoots.length);
+    const more = g.shell === true || g.files === true || g.cu === true || (g.only ? widerRoots(nowRoots, nextRoots, sep) : !!nextRoots.length);
     let preapproved = false;
-    if (more) {
+    if (more && g.cu !== true && g.files !== true) {
       const self = await selfComputer();
       if (self && self.name === a.name) {
         const all = !!g.only && nextRoots.length === 0 && nowRoots.length > 0;
@@ -259,7 +260,7 @@ export function useGrant(a: App) {
         code === "declined"
           ? t("grant.declined", { name: a.name })
           : code === "no_grant"
-            ? t("grant.noGrant", { name: a.name })
+            ? t(isDesktopAppComputer(a) ? "grant.noGrantApp" : "grant.noGrant", { name: a.name })
             : code === "offline"
               ? t("new.offline", { name: a.name })
               : t("err.action"),

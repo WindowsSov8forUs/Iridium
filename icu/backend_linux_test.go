@@ -217,6 +217,36 @@ func TestX11PopupOverlayAndIsolatedClick(t *testing.T) {
 		t.Fatalf("Virtual core pointer moved from (25,35) to (%d,%d)", coreNow.RootX, coreNow.RootY)
 	}
 
+	// A menu going past the window's right and bottom edges is pictured whole.
+	menuID, err := x.NewWindowId(clientConn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := x.CreateWindowChecked(clientConn, sc.RootDepth, menuID, root, 300, 260, 100, 90, 0,
+		x.WindowClassInputOutput, sc.RootVisual, x.CwBackPixel|x.CwOverrideRedirect, []uint32{0x00ff00, 1}).Check(); err != nil {
+		t.Fatal(err)
+	}
+	if err := x.MapWindowChecked(clientConn, menuID).Check(); err != nil {
+		t.Fatal(err)
+	}
+	winMeta.Beyond = xb.Reach(winMeta)
+	if winMeta.Beyond != (Size{W: 60, H: 50}) {
+		t.Fatalf("Reach = %+v, want 60x50", winMeta.Beyond)
+	}
+	wide, err := xb.CaptureWindow(context.Background(), winMeta)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := wide.Bounds().Size(); got != image.Pt(300, 230) {
+		t.Fatalf("picture is %v, want 300x230", got)
+	}
+	if got := wide.(*image.RGBA).RGBAAt(280, 215); got.G < 200 || got.R > 20 || got.B > 20 {
+		t.Fatalf("menu pixel past the window = %+v, want green", got)
+	}
+	if err := x.UnmapWindowChecked(clientConn, menuID).Check(); err != nil {
+		t.Fatal(err)
+	}
+
 	xin := in.(*xInput)
 	if got := xin.popupWindowAt(190, 195); got != popupID {
 		t.Fatalf("popupWindowAt(190,195) = %d, want popupID %d", got, popupID)

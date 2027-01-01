@@ -10,7 +10,7 @@
 // on a row fetches its chat ahead.
 import { Menu } from "@base-ui/react/menu";
 import { Popover } from "@base-ui/react/popover";
-import { Archive, ArchiveRestore, RotateCw, Bookmark, BookmarkMinus, BookmarkX, Bot, Check, CheckCheck, CornerDownRight, Inbox, ChevronRight, Copy, Ellipsis, ListChecks, ListCollapse, MessageSquarePlus, Moon, Pencil, Pin, PinOff, Plus, Search, Square, FolderPlus, Trash2, UnfoldVertical, Link2Off, Eye, EyeOff } from "lucide-react";
+import { Archive, ArchiveRestore, RotateCw, Bookmark, BookmarkMinus, BookmarkX, Bot, Check, CheckCheck, CornerDownRight, Inbox, ChevronRight, Copy, Ellipsis, ListChecks, ListCollapse, MessageSquarePlus, Moon, Pencil, Pin, PinOff, Plus, Search, Square, FolderPlus, TextSearch, Trash2, UnfoldVertical, Link2Off, Eye, EyeOff } from "lucide-react";
 import { ConfirmIcon, confirmName, confirmTitle } from "./confirmname";
 import { Fragment, lazy, memo, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactElement, type ReactNode, type RefObject } from "react";
 import { tellSidebarW } from "./irapp";
@@ -18,7 +18,7 @@ import { api } from "./api/client";
 import { openChat, useRoute } from "./route";
 import { settingsFold, settingsSlot } from "./sideshut";
 import { recordAhead, showRecord } from "./chat/recordopen";
-import type { Agent, Color, Guilds, Need, Session, Side, Status } from "./api/types.gen";
+import type { Agent, Color, Guilds, Need, Session, Side } from "./api/types.gen";
 import { freshTaken, NO_GUILDS, placesOf, useFresh, withGroupOrder, withMark, type Places } from "./guilds";
 import { colorName, colorVar, Marked, sessionTags, TagDots, useFolderColors, type Tags } from "./colors";
 import { ahead, behind, mayWarm } from "./chats";
@@ -27,7 +27,7 @@ import { warmUp } from "./warm";
 import { BUSY, chunkIds, pickRange, WORKING } from "./agentslist";
 import { t, useLang } from "./i18n";
 import { motion, useMoves } from "./motion";
-import { allFolders, parentKey, folderSessions, foldersHolding, FOLD_SHOW, FOLD_STEP, foldMore, groupHolding, machineOf, recentList, remotePath, type Folder as FolderNode, type Tree, type WsNode } from "./tree";
+import { allFolders, parentKey, folderSessions, foldersHolding, FOLD_STEP, foldMore, groupHolding, machineOf, recentList, remotePath, type Folder as FolderNode, type Tree, type WsNode } from "./tree";
 import { sidebarMode, type SidebarMode } from "./sidebarmode";
 import { createAt, onOpenPlace, type Place } from "./places";
 import { openWindows } from "./file-window";
@@ -39,11 +39,12 @@ import { LinkDot } from "./link";
 import { useLastSaid } from "./livepreview";
 import { errText, failed, toast } from "./toast";
 import { writeText } from "./clipboard";
+import { logAhead, showLog } from "./chat/channel/chatlog";
 import { useQueryClient } from "@tanstack/react-query";
 import { SaveCards, prefetchSaveCards } from "./chat/channel/savecards";
 import { canUseAll, canUseHost, manages, ownsComputer, useApps, useMachines, useMe, useSaidLine, useHostAccess, useUpdate } from "./data";
 import { jeb } from "./fun";
-import { agentName, ago, Avatar, cn, fine, IconKey, IrMark, keep, kept, Lamp, lampOf, Logo, needOf, own, sessionStatusText, statusText, TerminalIcon, tilde, Tip, titleOf, useEver, untitled, useLongPress, useMenuAt, useMinute, usePointAnchor, MenuPortal, MENU_ITEM, MENU_LABEL, MENU_PICK, MENU_ROW, PopSurface } from "./ui";
+import { agentName, ago, Avatar, cn, fine, IconKey, IrMark, keep, kept, Lamp, lampOf, Logo, needOf, own, TerminalIcon, tilde, Tip, titleOf, useEver, untitled, useLongPress, useMenuAt, useMinute, usePointAnchor, MenuPortal, MENU_ITEM, MENU_LABEL, MENU_PICK, MENU_ROW, PopSurface } from "./ui";
 import { AppLead, AppName } from "./appkey";
 import { change, clearChannelNeed, isMaking, MAKING, moveChannel, patchSessions, wasFlip } from "./pending";
 import { clearFavorites, hiddenKey, setGroupHidden, useHiddenGroups, inOpenFavorites, isFavorite, keepFavoriteRows, keptFavoriteRow, placeFavorite, setFavorite, setFavoritesColor, setFavoritesName, useFavorites, useFavoritesColor, useFavoritesName } from "./favorites";
@@ -57,8 +58,8 @@ import { FolderMark, GroupEdit, GroupKey } from "./groupcard";
 import { ChannelFaceKey } from "./channelrowcard";
 import { MyScene, useGround } from "./packs";
 import { NewChannelPop, usePickableGroups } from "./newchannel";
-import { getCarried, rowIn, setCarried, useCarried, useCarriedPick, useLink, useList, useListed, type LiveLamps } from "./store";
-import { channelLamp, isMulti, memberLamps } from "./chat/channel/lib";
+import { getCarried, rowIn, setCarried, useCarried, useLink, useList, useListed } from "./store";
+import { isMulti, useRowLamp } from "./chat/channel/lib";
 import { useVoiceItem, VoiceDock, VoiceMark } from "./voice/dock";
 import { ANY, AWAY, dropMark, dropTarget, groupHeadTarget, endDrag, listDrop, pinFolder, placeFolder, placeGroup as placeGroupKey, placeSession, startDrag, touchDrag, useDragged, useOver, type Dragged, type Edge, type Over } from "./reorder";
 import { usePx } from "./chat/size";
@@ -223,9 +224,9 @@ export function Sidebar(p: Props) {
   // A session in a channel (tree.ts member) is not a row either: theirs light the channel's.
   const me = useMe().data;
   const viewer = me ? (me.login ? me.id : me.app ? `${me.app}/*` : undefined) : undefined;
-  const { hungAt, listed } = useMemo(() => inTree(whole), [whole]);
-  const asked = new Set(p.confirms.flatMap((c) => (c.session && listed.has(c.session) ? [hungAt.get(c.session) ?? c.session] : [])));
-  for (const [at, ss] of p.tree.hung) if (ss.some((s) => lampOf(s, viewer) === "waiting")) asked.add(at);
+  const idx = useMemo(() => inTree(whole), [whole]);
+  const { hungAt, listed } = idx;
+  const asked = askedIds(p.confirms, p.tree, viewer, idx);
   // The groups I hid (kumo #428): out of the list, under 已隐藏 at its end, mine alone; others'
   // lists unchanged.
   const hiddenKeys = useHiddenGroups();
@@ -375,12 +376,7 @@ export function Sidebar(p: Props) {
   // a press). Only the single open session stays shown when folded.
   const favRows = favs.map((s) => ({ k: `fav:${s.id}`, stays: peeksFav(s), peeks: peeksFav(s), s }));
   const favMore = p.more(FAV);
-  const favCut = (n: number) => {
-    if (favRows.length <= n + 1) return { shown: favRows, rest: 0 };
-    const shown = favRows.filter((x, i) => i < n || x.stays);
-    return shown.length >= favRows.length - 1 ? { shown: favRows, rest: 0 } : { shown, rest: favRows.length - shown.length };
-  };
-  const favFold = { ...favCut(FOLD_SHOW + favMore), less: favMore > 0 && favCut(FOLD_SHOW + favMore).rest === 0 && favCut(FOLD_SHOW).rest > 0 };
+  const favFold = foldMore(favRows, (x) => x.stays, favMore);
   const shownFavs = favShownOpen ? favFold.shown : favRows.filter((x) => x.peeks);
   const favRest = favShownOpen ? favFold.rest : shownFavs.length > 0 ? favRows.length - shownFavs.length : 0;
   const favShape = favRows.length ? `${favShownOpen}:${shownFavs.map((x) => x.k).join(",")}${favRest ? `+${favRest}` : ""}${favShownOpen && favFold.less ? "-" : ""}` : "";
@@ -389,7 +385,7 @@ export function Sidebar(p: Props) {
   // shows only its peeks (plus "还有 N 个" when more rows are hidden underneath), reusing the same
   // folded path as an open section so expanding does not mount/unmount rows.
   type Section = WsNode | FolderNode;
-  const sections = new Map<string, ReturnType<typeof foldMore>>();
+  const sections = new Map<string, ReturnType<typeof foldMore<Session>>>();
   const children = (g: Section) => ("rows" in g ? tops(g) : g.children);
   // Opened a few at a time (tree.ts foldMore; the user, 2026-11-22: not all at once).
   const slice = (g: Section, extra = 0) => foldMore("rows" in g ? roots(g) : g.sessions, stays, p.more(g.key) + extra);
@@ -469,8 +465,8 @@ export function Sidebar(p: Props) {
     }
   };
   const nextFav = () => {
-    for (const x of favCut(FOLD_SHOW + favMore + (favOpen ? FOLD_STEP : 0)).shown) {
-      if ("s" in x && x.s && !visible.has(x.s.id)) return prepare(x.s);
+    for (const x of foldMore(favRows, (r) => r.stays, favMore + (favOpen ? FOLD_STEP : 0)).shown) {
+      if (x.s && !visible.has(x.s.id)) return prepare(x.s);
     }
   };
   // Scope FLIP moves by sidebar mode so switching between groups and recent never runs a cross-view
@@ -743,7 +739,7 @@ export function Sidebar(p: Props) {
   const groups = useRef(whole.workspaces);
   groups.current = whole.workspaces;
   const rowGroup = useCallback((s: Session) => groups.current.find((w) => w.id === (s.workspace ?? 0) && (w.node ?? "") === (s.node ?? "")), []);
-  const kidsAt = (s: Session) => !!p.tree.kids.get(s.id)?.length || !!p.tree.runs.get(s.id)?.length;
+  const kidsAt = (s: Session) => hasKids(p.tree, s.id);
   const row = (s: Session, depth: number, shown = false, flip = `s:${s.id}`, lane?: string, pinLine?: string, off = false, acceptOther?: boolean | ((d: Dragged) => boolean), reorder = true) => (
     <Fragment key={wasFlip(flip) ?? flip}>
       <SessionRow
@@ -1410,6 +1406,14 @@ function inTree(tree: Tree) {
   const listed = new Set([...tree.workspaces.flatMap((w) => w.rows.flatMap((r) => (r.kind === "session" ? [r.s.id] : folderSessions(r.f).map((s) => s.id)))), ...hungAt.keys()]);
   return { hungAt, listed };
 }
+
+/** Rows whose lamp waits on you from a pending confirmation or a hung session waiting on you. */
+export function askedIds(confirms: readonly Need[], tree: Tree, viewer?: string, index = inTree(tree)): Set<string> {
+  const asked = new Set(confirms.flatMap((c) => (c.session && index.listed.has(c.session) ? [index.hungAt.get(c.session) ?? c.session] : [])));
+  for (const [at, ss] of tree.hung) if (ss.some((s) => lampOf(s, viewer) === "waiting")) asked.add(at);
+  return asked;
+}
+export const hasKids = (tree: Tree, id: string) => !!tree.kids.get(id)?.length || !!tree.runs.get(id)?.length;
 
 /** The confirmations of no row listed here, 待办's first. The page keeps them (app.tsx), not the
  *  sidebar: a phone has the sidebar only while its sheet shows it, the inbox without it. */
@@ -2262,14 +2266,7 @@ export const SessionRow = memo(function SessionRow({ s, groupOf, where, depth, f
   const viewer = me ? (me.login ? me.id : me.app ? `${me.app}/*` : undefined) : undefined;
   const { need: shownNeed, me: needsMe } = needOf(s, viewer);
   const myNeed = !!s.channel && needsMe;
-  const ownLamp = lampOf(s, viewer);
-  const base = useCarriedPick<LiveLamps, Status>(selected && !far && ags?.length ? "liveLamps" : null, (live) => {
-    const lamps = memberLamps(s.id, ags ?? [], live);
-    if (kidsAt) lamps.push("running");
-    return channelLamp(ownLamp, lamps);
-  });
-  const status = asked && !BUSY.has(base) ? "waiting" : base;
-  const told = status !== base ? statusText("waiting") : base !== ownLamp ? statusText(base) : sessionStatusText(s, viewer);
+  const { status, told } = useRowLamp(s, { live: selected, asked, kidsAt, viewer });
   // How long ago it was last active (its turn ended, it was last written to), but in a turn. Unread,
   // it is in ink: no grey dot for it (the user, 2026-11-06).
   const fresh = unread > 0 && (!quiet || !!at) && status === "idle";
@@ -2429,6 +2426,8 @@ export const SessionRow = memo(function SessionRow({ s, groupOf, where, depth, f
           groupOf={groupOf}
           status={status}
           statusLabel={told}
+          asked={!!asked}
+          kidsAt={!!kidsAt}
           away={away}
           whenAt={whenAt}
           selected={selected}
@@ -2555,13 +2554,14 @@ export function Rename({ s, done, className }: { s: Session; done: () => void; c
 
 /** A session's actions: pin, rename, stop its agent while it works, archive; restore an archived
  *  one. */
-export function sessionActions(s: Session, rename: () => void, full = true, onPick?: () => void): { icon: ReactNode; label: string; detail?: ReactNode; run: () => void }[] {
+export function sessionActions(s: Session, rename: () => void, full = true, onPick?: () => void): { icon: ReactNode; label: string; detail?: ReactNode; ahead?: () => void; run: () => void }[] {
   const run = (f: () => Promise<unknown>, done?: string) => () =>
     void f().then(
       () => done && toast(done),
       (e) => toast(t("err.action"), { error: true, description: errText(e) }),
     );
   const markDone = s.channel && s.needs ? [{ icon: <Check size={15} />, label: t("menu.markDone"), run: run(() => clearChannelNeed(s.id)) }] : [];
+  const logItem = s.channel && !s.gone && !s.id.startsWith(MAKING) ? [{ icon: <TextSearch size={15} />, label: t("log.title"), ahead: () => logAhead(s.id), run: () => showLog(s.id) }] : [];
   const pickItem = onPick && !s.gone && !s.id.startsWith(MAKING) ? [{ icon: <ListChecks size={15} />, label: t("msg.pick"), run: onPick }] : [];
   // A node's channel (noderows.ts): as one here, what is changed of it changed there as this
   // login's there, a guest of it (docs/link.md "对方 agent 的操作"), its refusal told: archived,
@@ -2574,6 +2574,7 @@ export function sessionActions(s: Session, rename: () => void, full = true, onPi
       isFavorite(s.id) ? { icon: <BookmarkMinus size={15} />, label: t("menu.unfavorite"), run: () => setFavorite(s.id, false) } : { icon: <Bookmark size={15} />, label: t("menu.favorite"), run: () => setFavorite(s.id, true) },
       s.pinned ? { icon: <PinOff size={15} />, label: t("menu.unpin"), run: run(() => patchSessions(s.id, { pinned: false })) } : { icon: <Pin size={15} />, label: t("menu.pin"), run: run(() => patchSessions(s.id, { pinned: true })) },
       ...(unreadOf(s.id) > 0 || atOf(s.id) ? [{ icon: <CheckCheck size={15} />, label: t("menu.markRead"), run: run(() => markRead(s.id)) }] : []),
+      ...logItem,
       { icon: <Moon size={15} />, label: t(isQuiet(s.id) ? "menu.unquiet" : "menu.quiet"), run: () => setQuiet(s.id, !isQuiet(s.id)) },
       { icon: <Pencil size={15} />, label: t("menu.rename"), run: rename },
       { icon: <Copy size={15} />, label: t("menu.copyId"), run: run(() => writeText(s.id), t("toast.copied")) },
@@ -2586,6 +2587,7 @@ export function sessionActions(s: Session, rename: () => void, full = true, onPi
       ...(!s.archived || isFavorite(s.id) ? [isFavorite(s.id) ? { icon: <BookmarkMinus size={15} />, label: t("menu.unfavorite"), run: () => setFavorite(s.id, false) } : { icon: <Bookmark size={15} />, label: t("menu.favorite"), run: () => setFavorite(s.id, true) }] : []),
       ...(s.archived ? [] : [s.pinned ? { icon: <PinOff size={15} />, label: t("menu.unpin"), run: run(() => patchSessions(s.id, { pinned: false })) } : { icon: <Pin size={15} />, label: t("menu.pin"), run: run(() => patchSessions(s.id, { pinned: true })) }]),
       ...(unreadOf(s.id) > 0 || atOf(s.id) ? [{ icon: <CheckCheck size={15} />, label: t("menu.markRead"), run: run(() => markRead(s.id)) }] : []),
+      ...logItem,
       { icon: <Moon size={15} />, label: t(isQuiet(s.id) ? "menu.unquiet" : "menu.quiet"), run: () => setQuiet(s.id, !isQuiet(s.id)) },
       ...(s.archived ? [] : [{ icon: <Pencil size={15} />, label: t("menu.rename"), run: rename }]),
       { icon: <Copy size={15} />, label: t("menu.copyId"), run: run(() => writeText(s.id), t("toast.copied")) },
@@ -2616,6 +2618,7 @@ export function sessionActions(s: Session, rename: () => void, full = true, onPi
     s.pinned ? { icon: <PinOff size={15} />, label: t("menu.unpin"), run: run(() => patchSessions(s.id, { pinned: false })) } : { icon: <Pin size={15} />, label: t("menu.pin"), run: run(() => patchSessions(s.id, { pinned: true })) },
     // 标为已读 (otae, 2026-11-30): what is unread in it, or names me there, read on every device.
     ...(unreadOf(s.id) > 0 || atOf(s.id) ? [{ icon: <CheckCheck size={15} />, label: t("menu.markRead"), run: run(() => markRead(s.id)) }] : []),
+    ...logItem,
     { icon: <Moon size={15} />, label: t(isQuiet(s.id) ? "menu.unquiet" : "menu.quiet"), run: () => setQuiet(s.id, !isQuiet(s.id)) },
     { icon: <Pencil size={15} />, label: t("menu.rename"), run: rename },
     // A session is no chat (kumo, 2026-12-06): to talk to it, a channel made with it in it.

@@ -9,17 +9,17 @@ import { ChevronRight, FileText, Folder, LoaderCircle, Mail, Palette, Plus } fro
 import { useContext, useEffect, useState, type CSSProperties, type ReactNode } from "react";
 import { api } from "../../api/client";
 import type { Agent, AgentChoices, App, Appearance, ChannelMembers, Login, NewMember, Template, Trigger } from "../../api/types.gen";
-import { findCard, useChannelAppearances, useChannelTemplates, type ScopedCard } from "../../libraries";
+import { findCard, recentKindsQ, useChannelAppearances, useChannelTemplates, type ScopedCard } from "../../libraries";
 import { NodeBadge } from "../../nodebadge";
 import { agentsAt, canUseAll, useApps, useHostAccess, useMachines, useMe } from "../../data";
 import { FileBrowserHandle } from "../../filebrowser-trigger";
 import { t, useLang } from "../../i18n";
 import { MachineFace, type Machine } from "../../machines";
-import { rowIn, useList, useSession } from "../../store";
+import { rowIn, useCarried, useList, useSession } from "../../store";
 import { errText, toast } from "../../toast";
 import { agentName, Avatar, cn, Logo, MenuPortal, tilde, useLongPress, MENU_ITEM } from "../../ui";
 import { joining } from "./joining";
-import { type PickedDir, addingAt, pressAdd, setInviteDir, setReopenTab, takeReopenTab, useInviteDir } from "./adding";
+import { type PickedDir, addingAt, HISTORY_TAB, pressAdd, rememberedInviteTab, rememberInviteTab, setInviteDir, setReopenTab, takeReopenTab, useInviteDir } from "./adding";
 import { nodeArg } from "../../places";
 import { farNode, isFar, nodeIn } from "../../node";
 import { isAgent } from "../../who";
@@ -151,12 +151,13 @@ export function useAdd(id: string, wake?: Wake, done?: () => void) {
 
 export type AddTab = { id: string; face: ReactNode; name: string; body: ReactNode; intend?: () => void };
 
-/** One tab per node, listing its available harnesses. */
+/** One tab per node (plus optional History tab at the left), listing its available harnesses. */
 export function AddAgents({
   id,
   wake,
   setWake,
   done,
+  history,
   tabs = [],
   footer,
 }: {
@@ -164,6 +165,7 @@ export function AddAgents({
   wake: Wake;
   setWake: (w: Wake) => void;
   done?: () => void;
+  history?: AddTab;
   tabs?: AddTab[];
   footer?: ReactNode;
 }) {
@@ -172,12 +174,25 @@ export function AddAgents({
   const own = (useSession(id) ?? row)?.computer ?? "";
   const machines = useMachines(true);
   const qc = useQueryClient();
-  // A channel made at a node's folder opens on that node's tab (addingAt), or the tab reopened
-  // right after picking a directory in the file browser.
-  const [picked, setPicked] = useState(() => takeReopenTab(id) ?? addingAt(id)?.node ?? "");
+  // Priority: reopening after picking a directory -> channel created at a node -> last tab the
+  // user visited/added from (history, local, or a peer node) -> local host.
+  const [picked, setPicked] = useState(() => {
+    const reopen = takeReopenTab(id);
+    if (reopen !== undefined) return reopen;
+    const atNode = addingAt(id)?.node;
+    if (atNode) return atNode;
+    const remembered = rememberedInviteTab();
+    if (remembered !== undefined) return remembered;
+    return "";
+  });
+  const selectTab = (next: string) => {
+    setPicked(next);
+    rememberInviteTab(next);
+  };
   const localDir = useInviteDir(id, "");
-  // The tab picked; one gone since (its link taken away), Iridium's own.
-  const tab = tabs.find((x) => x.id === picked);
+  // The tab picked; one gone since (its link taken away), falls back to Iridium's own.
+  const onHistory = !!history && picked === HISTORY_TAB;
+  const tab = onHistory ? history : tabs.find((x) => x.id === picked);
   const m = machines.find((x) => x.id === (tab ? "" : picked));
   const host = machines.find((x) => !x.id);
   const waking = { wake, setWake };
@@ -186,7 +201,7 @@ export function AddAgents({
   const info = useQuery(agentsAt(id)).data;
   const { kinds } = availableAgents(info);
   const showLocal = !!host && (kinds.length > 0 || tabs.length === 0);
-  const activeTab = tab ?? (!showLocal ? tabs[0] : undefined);
+  const activeTab = tab ?? (!showLocal ? (tabs[0] ?? history) : undefined);
   const { busy, put } = useAdd(id, wake, done);
   // The server holds the limit (agents an agent started don't count); its 409 says agent 已满.
   const off = busy !== null;
@@ -201,16 +216,31 @@ export function AddAgents({
     else for (const k of kinds) autoIntendChoices(qc, k, localAt);
   }, [qc, activeTab?.id, kinds.join(" "), localAt.channel]);
   useEffect(() => () => panelGone(), []);
+  const showTabs = !!history || tabs.length > 0;
   return (
     <>
-      {tabs.length > 0 ? (
+      {showTabs ? (
         // As wide as the menu is without it: the row pages (PagedRow), it does not widen the menu.
         // Room round the keys for a picked one's hairline and shadow, which a scroller clips (kumo,
         // 2026-11-30): padded, and as much taken back outside.
         <div className="flex items-start gap-1">
-          <PagedRow className="-ml-1 -mt-1 min-w-0 flex-1" row="gap-1 px-1 pt-1 pb-2" picked={activeTab?.id ?? picked} labels={{ back: t("row.back"), on: t("row.on") }}>
+          <PagedRow className="-ml-1 -mt-1 min-w-0 flex-1" row="gap-1 px-1 pt-1 pb-2" picked={activeTab?.id ?? ""} labels={{ back: t("row.back"), on: t("row.on") }}>
+            {history && (
+              <button
+                key={history.id}
+                type="button"
+                data-invite-tab="history"
+                aria-pressed={activeTab?.id === history.id}
+                onClick={() => selectTab(history.id)}
+                className={CHIP}
+                {...(history.intend ? ahead(history.intend) : {})}
+              >
+                {history.face}
+                <span className="max-w-32 truncate">{history.name}</span>
+              </button>
+            )}
             {showLocal && (
-              <button type="button" aria-pressed={!activeTab} onClick={() => setPicked("")} className={CHIP} {...ahead(intend)}>
+              <button type="button" data-invite-tab="local" aria-pressed={!activeTab} onClick={() => selectTab("")} className={CHIP} {...ahead(intend)}>
                 <MachineFace m={host} size={14} />
                 <span className="max-w-32 truncate">{t("term.local")}</span>
               </button>
@@ -219,8 +249,9 @@ export function AddAgents({
               <button
                 key={x.id}
                 type="button"
+                data-invite-tab={x.id}
                 aria-pressed={activeTab?.id === x.id}
-                onClick={() => setPicked(x.id)}
+                onClick={() => selectTab(x.id)}
                 className={CHIP}
                 {...(x.intend ? ahead(x.intend) : {})}
               >
@@ -406,7 +437,7 @@ function farFace(l: Login, size: number) {
   return !kind ? <Avatar src={l.avatar} name={l.name} size={size} /> : <Logo agent={kind} size={size} />;
 }
 
-type InviteSubpage = "" | "template" | "appearance";
+export type InviteSubpage = "" | "template" | "appearance";
 
 /** A harness is identified by name alone. Its model belongs to the draft. */
 export function Kind({
@@ -438,6 +469,7 @@ export function Kind({
   const submit = (draft: Draft, cards: Selection) => {
     const prior = addingAt(id);
     const folder = cwd ?? (far && prior?.node === far.app.id ? nodeArg(far.app.id, prior.cwd) : undefined);
+    rememberInviteTab(far ? far.app.id : "");
     void put(base, far ? `far:${far.app.id}/${far.login.id}` : k, {
       agent: k,
       ...draft,
@@ -513,7 +545,7 @@ function CardEntryButton({
   );
 }
 
-function KindConfirm({
+export function KindConfirm({
   subpage,
   setSubpage,
   k,
@@ -521,6 +553,8 @@ function KindConfirm({
   channel,
   asked,
   remember,
+  initialDraft,
+  initialCards,
   add,
   off,
   wake,
@@ -533,19 +567,25 @@ function KindConfirm({
   channel: string;
   asked?: AgentChoices;
   remember: boolean;
+  initialDraft?: Draft;
+  initialCards?: Selection;
   add: (draft: Draft, cards: Selection) => void;
   off: boolean;
 } & Waking) {
   // Keep the current subpage visible through the exit animation. Reset when the panel unmounts.
   useEffect(() => () => setSubpage(""), [setSubpage]);
-  const [cards, setCards] = useState<Selection>({});
+  const [cards, setCards] = useState<Selection>(() => initialCards ?? {});
   const templates = useChannelTemplates(channel);
   const appearances = useChannelAppearances(channel);
+  const via = isFar(channel) ? channel : undefined;
+  const farHost = farNode(channel);
+  const modelUsesRev = useCarried<number>("modeluses") ?? 0;
+  const { data: recentUses } = useQuery({ ...recentKindsQ(via, modelUsesRev, "me"), enabled: !!subpage });
   const pickedTemplate = findCard(templates, cards.template, cards.templateNode);
   const pickedAppearance = findCard(appearances, cards.appearance, cards.appearanceNode);
   const last = useRememberedModel(k, at);
-  const [p, setP] = useState<Draft>({});
-  const preferred = remember && p.model !== "" ? last : "";
+  const [p, setP] = useState<Draft>(() => initialDraft ?? {});
+  const preferred = initialDraft?.model || (remember && p.model !== "" ? last : "");
   const model = p.model ?? draftDefault(asked, preferred).send;
   const effort = p.effort === undefined ? pickedEffort(asked, model) : draftEffort(asked, model, p.effort);
   const pick = (next: Draft) => setP((cur) => ({ ...cur, ...(next.model !== undefined && { effort: undefined }), ...next }));
@@ -558,6 +598,17 @@ function KindConfirm({
   };
   if (subpage) {
     const isTpl = subpage === "template";
+    const cardSource = (node?: string) => (farHost ? (node ? `${farHost}/${node}` : farHost) : (node ?? ""));
+    const recentCardUsed = (item: ScopedCard<Template | Appearance>) => {
+      let latest = item.used ?? 0;
+      for (const u of recentUses ?? []) {
+        if (u.hidden) continue;
+        const id = isTpl ? u.template : u.appearance;
+        const node = isTpl ? u.templateNode : u.appearanceNode;
+        if (id === item.id && cardSource(node) === item.origin.source && u.used > latest) latest = u.used;
+      }
+      return latest;
+    };
     return (
       <div className="flex max-h-[min(28rem,62dvh)] min-h-0 flex-col" data-invite-step={subpage}>
         <SingleCardChoice
@@ -565,6 +616,7 @@ function KindConfirm({
           items={isTpl ? templates : appearances}
           selected={isTpl ? cards.template : cards.appearance}
           source={isTpl ? cards.templateNode : cards.appearanceNode}
+          usedAt={recentCardUsed}
           onBack={() => setSubpage("")}
           pick={(id, node) => {
             setCards(isTpl ? { ...cards, template: id, templateNode: node } : { ...cards, appearance: id, appearanceNode: node });

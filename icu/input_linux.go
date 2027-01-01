@@ -23,6 +23,8 @@ type xInput struct {
 	pressed    x.Window
 	pressedMPX bool
 	lastMethod string
+	lost       string // why a press could only be sent, as the app may drop it
+	zoomKeys   string // what the last pinch was sent as, "" for a wheel
 	owes       bool   // the window has the front from an earlier press
 	gave       int    // how often KeepOrder gave the front back
 	done       func() // act's
@@ -89,6 +91,25 @@ func (in *xInput) isPointExposed(pt FloatPoint) bool {
 func (in *xInput) Press(pt FloatPoint) (bool, error) {
 	_, ok, err := in.PressNamed(pt)
 	return ok, err
+}
+
+// ScrollNamed scrolls by accessibility where the wheel could only be sent, as to a covered
+// window: most toolkits drop what is sent.
+func (in *xInput) ScrollNamed(pt FloatPoint, dx, dy int) (string, bool, error) {
+	if in.isPointExposed(pt) && in.mods == 0 && in.ensureMPX() != nil {
+		return "", false, nil
+	}
+	a, err := openATSPI()
+	if err != nil {
+		return "", false, nil
+	}
+	defer a.Close()
+	if !a.Scroll(in.meta, pt, dx, dy) {
+		return "", false, nil
+	}
+	in.Point(pt, false)
+	in.lastMethod = "atspi_scroll"
+	return "atspi_scroll", true, nil
 }
 
 // PressNamed tries AT-SPI2 over D-Bus first (works on GTK/Qt/Chromium even when
@@ -311,18 +332,19 @@ func (in *xInput) Point(pt FloatPoint, pressed bool) {
 
 func (in *xInput) Done() { in.done() }
 
-// Unheard says why a click may have come to nothing: events sent to a covered window are
-// marked as sent, and most toolkits of today take none of those.
+// Unheard says why the pointer may have come to nothing: what is sent to a window is marked as
+// sent, and most toolkits of today take none of it.
 func (in *xInput) Unheard() string {
-	if in.lastMethod != "x11_sendevent" {
+	if in.lost == "" {
 		return ""
 	}
+	note := "note: " + in.lost + ", so the app was only sent the event and may have dropped it"
 	a, err := openATSPI()
-	if err == nil {
-		a.Close()
-		return "the place is covered by another window, and the app may take no click there"
+	if err != nil {
+		return note + "; " + noATSPI
 	}
-	return "the place is covered by another window and " + noATSPI + ": most apps (Firefox, GTK, Chromium) take no click there"
+	a.Close()
+	return note
 }
 
 func (in *xInput) Hold(mods []Modifier) {
@@ -438,6 +460,14 @@ func (in *xInput) pointer(pt FloatPoint, kind, button byte) error {
 		return err
 	}
 	if kind == x.ButtonPress {
+		switch {
+		case !in.isPointExposed(pt):
+			in.lost = "the place is covered by another window"
+		case in.mods != 0:
+			in.lost = "a modifier is held"
+		default:
+			in.lost = "there is no second pointer here"
+		}
 		in.pressed = w
 		if button <= 5 {
 			in.held = uint16(x.ButtonMask1) << (button - 1)
@@ -488,7 +518,17 @@ func (in *xInput) Scroll(pt FloatPoint, dx, dy int) error {
 	return nil
 }
 
-func (in *xInput) PinchZoom(_ FloatPoint, delta int) error {
+func (in *xInput) ZoomKeys() string { return in.zoomKeys }
+
+// PinchZoom turns the wheel with ctrl held, which zooms at the place, where a real wheel
+// reaches it; elsewhere it presses ctrl with = or -.
+func (in *xInput) PinchZoom(pt FloatPoint, delta int) error {
+	if in.mods == 0 && in.isPointExposed(pt) {
+		if m := in.ensureMPX(); m != nil && m.xtestKbd != 0 {
+			return in.ctrlWheel(m, pt, delta)
+		}
+	}
+	in.zoomKeys = "ctrl"
 	key := KeyCode("=")
 	if delta < 0 {
 		delta = -delta
@@ -507,6 +547,37 @@ type xKey struct {
 	shift bool
 }
 type xKeymap map[x.Keysym]xKey
+
+func (in *xInput) ctrlWheel(m *xMPX, pt FloatPoint, delta int) error {
+	keys, err := in.keymap()
+	if err != nil {
+		return err
+	}
+	ctrl := keys[0xffe3].code
+	if ctrl == 0 {
+		return errors.New("modifier ctrl unavailable")
+	}
+	button := byte(4)
+	if delta < 0 {
+		button, delta = 5, -delta
+	}
+	if err := m.key(ctrl, true); err != nil {
+		return err
+	}
+	defer func() { _ = m.key(ctrl, false) }()
+	rx, ry := int16(math.Floor(pt.X)), int16(math.Floor(pt.Y))
+	for range delta {
+		if err := m.button(rx, ry, button, true); err != nil {
+			return err
+		}
+		if err := m.button(rx, ry, button, false); err != nil {
+			return err
+		}
+		time.Sleep(30 * time.Millisecond) // a page zooms step by step
+	}
+	in.lastMethod = "mpx_xtest"
+	return nil
+}
 
 // Do not rewrite the X server keymap to synthesize missing characters.
 func (in *xInput) keymap() (xKeymap, error) {

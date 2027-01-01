@@ -114,6 +114,17 @@ func changedPart(a, b *image.RGBA, but image.Rectangle) (part image.Rectangle, o
 	return part, rectArea(part)*2 < rectArea(b.Rect)
 }
 
+// overlaid reports that target is a place, not a mark, and what the picture the script's author
+// saw had there is not there now.
+func (e *Engine) overlaid(target string) bool {
+	if isMarkTarget(target) || strings.EqualFold(strings.TrimSpace(target), "here") ||
+		e.shownImg == nil || e.lastFullImg == nil || e.lastState == nil {
+		return false
+	}
+	r, err := ResolveTarget(e.lastState, target, e.pointer(e.lastState))
+	return err == nil && !sameAround(e.shownImg, e.lastFullImg, r.PixelPt)
+}
+
 // differsFromSeen reports whether the window looks other than in the picture the marks are of.
 func (e *Engine) differsFromSeen() bool {
 	if e.shownImg == nil || e.lastFullImg == nil {
@@ -149,15 +160,37 @@ func (e *Engine) ClickEach(ctx context.Context, targets []string, p Press) (Step
 		changed bool
 	}
 	var gots []got
+	// told is a step's line with the notes of its click under it.
+	told := func(line, note string) string {
+		if note != "" {
+			line += "\n  " + strings.ReplaceAll(note, "\n", "\n  ")
+		}
+		return line
+	}
 	for i, t := range targets {
-		res, err := e.Click(ctx, t, p)
+		var res StepResult
+		var err error
 		esc := ""
-		if err == nil && res.Interrupted && len(gots) > 0 && e.differsFromSeen() {
-			// What the click before opened lies over it, most likely: Esc closes a menu or a card.
-			if _, kerr := e.Keys(ctx, []string{"esc"}); kerr == nil {
-				esc = "after Esc "
-				res, err = e.Click(ctx, t, p)
+		// What the click before opened lies over the next, most likely: Esc closes a menu or a card.
+		dismiss := func() bool {
+			if !e.differsFromSeen() {
+				return false
 			}
+			kept, kerr := e.Keys(ctx, []string{"esc"})
+			if kerr == nil {
+				esc, last = "after Esc ", kept
+			}
+			return kerr == nil
+		}
+		// A place given by coordinates has no looks of its own to be found by: where what the
+		// picture had there is not there now, it is not clicked.
+		if len(gots) > 0 && e.overlaid(t) && !(dismiss() && !e.overlaid(t)) {
+			lines = append(lines, fmt.Sprintf("%s: %spassed over, something else is there now", t, esc))
+			continue
+		}
+		res, err = e.Click(ctx, t, p)
+		if err == nil && res.Interrupted && len(gots) > 0 && dismiss() {
+			res, err = e.Click(ctx, t, p)
 		}
 		if err != nil {
 			if ctx.Err() != nil {
@@ -171,7 +204,7 @@ func (e *Engine) ClickEach(ctx context.Context, targets []string, p Press) (Step
 		}
 		last = res
 		if res.Interrupted {
-			lines = append(lines, fmt.Sprintf("%s: %spassed over, it is not to be seen any more", t, esc))
+			lines = append(lines, told(fmt.Sprintf("%s: %spassed over, it is not to be seen any more", t, esc), res.Note))
 			continue
 		}
 		did++
@@ -192,7 +225,7 @@ func (e *Engine) ClickEach(ctx context.Context, targets []string, p Press) (Step
 			g := gots[k]
 			line := g.line
 			switch {
-			case k == len(gots)-1:
+			case k == len(gots)-1 && g.st == now:
 				line += "the last picture"
 			default:
 				e.lastState, e.lastFullImg = g.st, g.img
@@ -206,13 +239,16 @@ func (e *Engine) ClickEach(ctx context.Context, targets []string, p Press) (Step
 			if g.res.State != "" {
 				line += ", " + g.res.State
 			}
-			lines[i] = line + ", method=" + g.res.InputMethod
+			lines[i] = told(line+", method="+g.res.InputMethod, g.res.Note)
 			k++
 		}
 		e.lastState, e.lastFullImg = now, nowImg
 	}
 	if last.Seq == 0 {
 		return last, fmt.Errorf("none of them was clicked: %s", strings.Join(lines, "; "))
+	}
+	if did > 0 && did < len(targets) {
+		lines = append([]string{fmt.Sprintf("clicked %d of %d", did, len(targets))}, lines...)
 	}
 	last.Interrupted, last.InterruptReason = did == 0, map[bool]string{true: "target_scrolled_away"}[did == 0]
 	last.Changed = &any

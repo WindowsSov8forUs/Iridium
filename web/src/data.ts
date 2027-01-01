@@ -331,6 +331,7 @@ export const phonesQ = {
   queryKey: ["phones"] as const,
   queryFn: asked((api) => api.phones()),
   staleTime: 10_000,
+  meta: { inside: true },
   retry: (failureCount: number, err: unknown) => failureCount < 5 && isTransientPhoneListError(err),
   retryDelay: (attemptIndex: number) => [1000, 2000, 3000, 5000, 6000][attemptIndex] ?? 6000,
 };

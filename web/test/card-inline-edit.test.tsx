@@ -104,7 +104,7 @@ test("ChannelCard edits name and avatar inline and stays read-only for non-membe
   vi.spyOn(api, "members").mockResolvedValue({ channel: "ch1", joined: true, members: [] } as never);
   const patch = vi.spyOn(api, "patchChannel").mockResolvedValue({ ...chProfile, name: "Core Room" } as never);
 
-  await draw(<ChannelCard id="ch1" agent={"" as never} />);
+  await draw(<ChannelCard id="ch1" agent={"" as never} asked={false} kidsAt={false} />);
   await act(async () => await Promise.resolve());
   expect(host.querySelector(`button[aria-label="${t("profile.avatarChange")}"]`)).toBeTruthy();
 
@@ -115,7 +115,7 @@ test("ChannelCard edits name and avatar inline and stays read-only for non-membe
   expect(patch).toHaveBeenCalledWith("ch1", { name: "Core Room" });
 
   queryClient.setQueryData(["members", "ch1"], { channel: "ch1", joined: false, members: [] });
-  await draw(<ChannelCard id="ch1" agent={"" as never} />);
+  await draw(<ChannelCard id="ch1" agent={"" as never} asked={false} kidsAt={false} />);
   expect(host.querySelector(`button[aria-label="${t("profile.avatarChange")}"]`)).toBeNull();
   expect(host.querySelector(`button[aria-label="${t("menu.rename")}"]`)).toBeNull();
 });
@@ -130,7 +130,7 @@ test("a channel with no picture of its own has its one agent's", async () => {
   });
   setCarried("faces", { "c:ch-sole": "", "s-agy": "v1" });
 
-  await draw(<ChannelCard id="ch-sole" agent={"agy" as never} />);
+  await draw(<ChannelCard id="ch-sole" agent={"agy" as never} asked={false} kidsAt={false} />);
   await act(async () => await Promise.resolve());
   const face = host.querySelector(`button[aria-label="${t("profile.avatarChange")}"]`)!;
   expect(face.querySelector('img[src*="/v1/internal/channels/s-agy/avatar?v=v1"]')).not.toBeNull();

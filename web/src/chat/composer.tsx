@@ -44,7 +44,7 @@ import { atWord, procLink, type ProcRefItem } from "./refs";
 import { boxAt, boxed, edited, outOf, wordsAt, wordsEnd, type Name, type PlainRange } from "./boxed";
 import { arrowInto, atPath, atSections, pathSection, placeMention, typedPath, type AtHead, type AtRow, type AtSection, type NamedPlace } from "./at";
 import { MachineFace, MachineLink } from "../machines";
-import { CODE, previews, size, Zoom } from "./files";
+import { Clip, CODE, previews, size, Zoom } from "./files";
 import { giveUp, upload } from "./upload";
 import { squeeze } from "./squeeze";
 import { squeezable } from "./squeeze-fit";
@@ -312,7 +312,7 @@ function attachTo(id: string, files: File[]) {
       file,
       small: ctrl.small,
       sent: 0,
-      url: file.type.startsWith("image/") ? URL.createObjectURL(file) : undefined,
+      url: /^(image|video)\//.test(file.type) ? URL.createObjectURL(file) : undefined,
       ctrl,
     };
   });
@@ -969,9 +969,11 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer({ s,
             const part = a.ref ? 1 : a.file.size ? a.sent / a.file.size : 0;
             const going = !a.ref && !a.error;
             return (
-              <AttachmentItem key={a.key} image={a.url} remove={() => remove(a.key)}>
+              <AttachmentItem key={a.key} shown={!!a.url} image={a.file.type.startsWith("video/") ? undefined : a.url} remove={() => remove(a.key)}>
                 <span data-marked={a.key === picked || undefined} className={cn("relative block overflow-hidden rounded-lg shadow-[0_0_0_0.5px_var(--edge)] outline-offset-1 transition-[outline-color] duration-(--dur-2)", a.key === picked ? "outline-2 outline-ink outline-solid" : "outline-2 outline-transparent outline-solid")}>
-                  {a.url ? (
+                  {a.url && a.file.type.startsWith("video/") ? (
+                    <Clip small name={a.file.name} view={a.url} href={a.url} src={a.url} onLost={() => setUnsent(sid, (all) => all.map((x) => (x.key === a.key ? { ...x, url: undefined } : x)))} />
+                  ) : a.url ? (
                     <Zoom full={a.url} name={a.file.name} copy={false}>
                       <button type="button" aria-label={`${a.file.name} · ${t("msg.openImage")}`} className="block cursor-zoom-in">
                         <img
@@ -1438,7 +1440,7 @@ function Ring({ part }: { part: number }) {
 /** One attachment in the row: its menu, a right click or a long press away, offers 复制图片
  *  (for images) and 移除 in one popup (a picture's own press opens it, and its top-right ×
  *  removes it directly). */
-function AttachmentItem({ image, remove, children }: { image?: string; remove: () => void; children: ReactNode }) {
+function AttachmentItem({ image, shown, remove, children }: { image?: string; shown: boolean; remove: () => void; children: ReactNode }) {
   const [at, setAt] = useMenuAt();
   const lp = useLongPress(setAt, { suppressTouchClick: true });
   const anchor = usePointAnchor(at);
@@ -1455,7 +1457,7 @@ function AttachmentItem({ image, remove, children }: { image?: string; remove: (
         e.preventDefault();
         setAt({ x: e.clientX, y: e.clientY });
       }}
-      className={cn("g-pop relative shrink-0 pt-1.5 select-none [-webkit-touch-callout:none]", image && "pr-1.5")}
+      className={cn("g-pop relative shrink-0 pt-1.5 select-none [-webkit-touch-callout:none]", shown && "pr-1.5")}
     >
       {children}
       {ever && (

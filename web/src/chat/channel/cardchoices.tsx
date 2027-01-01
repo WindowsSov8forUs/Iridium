@@ -1,13 +1,14 @@
 // A template and an appearance each carry their own library address.
 import { Choose } from "../../choose";
 import { useEffect, useRef, useState } from "react";
-import { Check, ChevronLeft, FileText, Folder, Palette, Server } from "lucide-react";
+import { ArrowUpDown, Check, ChevronLeft, FileText, Folder, History, Palette, Server } from "lucide-react";
 import type { Template, Appearance, NewMember } from "../../api/types.gen";
 import type { ScopedCard } from "../../libraries";
 import { NodeBadge, NodeChip } from "../../nodebadge";
 import { allFolders, within } from "../../rolefolders";
 import { t } from "../../i18n";
-import { cn } from "../../ui";
+import { ago, cn, useMinute } from "../../ui";
+import { cardSortMode, setCardSortMode, type CardSort } from "./adding";
 
 export type Selection = Pick<NewMember, "template" | "templateNode" | "appearance" | "appearanceNode">;
 type Item = ScopedCard<Template | Appearance>;
@@ -33,6 +34,7 @@ export function SingleCardChoice({
   items,
   selected,
   source = "",
+  usedAt,
   onBack,
   pick,
 }: {
@@ -40,23 +42,35 @@ export function SingleCardChoice({
   items: Item[];
   selected?: string;
   source?: string;
+  usedAt?: (item: Item) => number;
   onBack: () => void;
   pick: (id?: string, node?: string) => void;
 }) {
   const { nodes, node, setNode, folders, folder, setFolder, choices } = useCardFilter(items);
+  const [sort, setSort] = useState<CardSort>(cardSortMode);
+  const now = useMinute();
   const backRef = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     backRef.current?.focus({ preventScroll: true });
   }, []);
+  const toggleSort = () => {
+    const next: CardSort = sort === "recent" ? "default" : "recent";
+    setSort(next);
+    setCardSortMode(next);
+  };
+  const usedOf = (item: Item) => (usedAt ? usedAt(item) : (item.used ?? 0));
+  const ordered = sort === "recent" ? [...choices].sort((a, b) => usedOf(b) - usedOf(a)) : choices;
   const template = kind === "template";
   const Icon = template ? FileText : Palette;
   const label = t(template ? "role.roles" : "role.decors");
   const empty = t(template ? "invite.pickCard" : "invite.pickDecor");
+  const sortText = t(sort === "recent" ? "invite.sortRecent" : "invite.sortDefault");
   const option = (item?: Item) => {
     const on = selected === item?.id && (!item || source === item.origin.source);
     const avatar = item?.avatar;
     const title = item?.name ?? empty;
     const details = item && "persona" in item ? item.persona : item?.folder;
+    const used = item ? usedOf(item) : 0;
     const face = avatar ? <img src={avatar} alt="" draggable={false} className="size-full object-cover" /> : <Icon size={15} className="shrink-0 text-ink-3" />;
     return (
       <button
@@ -93,13 +107,14 @@ export function SingleCardChoice({
             </span>
           )}
         </span>
+        {sort === "recent" && used > 0 && !on && <span className="shrink-0 text-[11px] tabular-nums text-ink-4">{ago(used, now, true)}</span>}
         {on && <Check size={15} strokeWidth={2.6} className="ml-auto shrink-0 text-ink" />}
       </button>
     );
   };
   return (
     <section data-library={kind} className="flex min-h-0 min-w-0 flex-col">
-      <div className="flex shrink-0 items-center gap-2 pb-1 pr-1 text-xs text-ink-3">
+      <div className="flex shrink-0 items-center gap-1.5 pb-1 pr-1 text-xs text-ink-3">
         <button
           ref={backRef}
           type="button"
@@ -109,6 +124,21 @@ export function SingleCardChoice({
         >
           <ChevronLeft size={15} className="shrink-0" />
           <span className="truncate">{label}</span>
+        </button>
+        <button
+          type="button"
+          aria-pressed={sort === "recent"}
+          aria-label={`${t("invite.sortLabel")} · ${sortText}`}
+          title={`${t("invite.sortLabel")} · ${sortText}`}
+          data-card-sort={sort}
+          onClick={toggleSort}
+          className={cn(
+            "g-press flex h-6 shrink-0 cursor-pointer items-center gap-1 rounded-md px-1.5 text-xs outline-none transition-colors hover:g-picked hover:text-ink pointer-coarse:h-7",
+            sort === "recent" ? "g-picked font-medium text-ink" : "text-ink-3",
+          )}
+        >
+          {sort === "recent" ? <History size={12} className="shrink-0" /> : <ArrowUpDown size={12} className="shrink-0" />}
+          <span>{sortText}</span>
         </button>
         {nodes.size > 1 && (
           <Choose
@@ -135,7 +165,7 @@ export function SingleCardChoice({
       </div>
       <div className="no-bar flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto overscroll-contain px-1">
         {option()}
-        {choices.map(option)}
+        {ordered.map(option)}
       </div>
     </section>
   );

@@ -241,10 +241,13 @@ func escapeWords(text string) string {
 }
 
 // logContent is m's words as content, without its files.
-func (s *Service) logContent(m channel.Message) string {
+func (s *Service) logContent(m channel.Message) string { return s.asContent(m, s.b.Mask(m.Text)) }
+
+// asContent is m as content with words for its text.
+func (s *Service) asContent(m channel.Message, words string) string {
 	// Its words escaped; an <at> written in them (kept as it was sent: docs/inputs.md "@") an
 	// element again.
-	out := escapeWords(s.b.Mask(m.Text))
+	out := escapeWords(words)
 	if m.D.Choice > 0 {
 		out = `<choice of="` + strconv.FormatInt(m.D.Choice, 10) + `"/>` + out
 	} else if m.D.Quote > 0 {
@@ -286,11 +289,16 @@ func (s *Service) withVisualizations(m channel.Message) channel.Message {
 	return m
 }
 
-// logMessage is m as c reads it: its files as c's login may fetch them.
-func (s *Service) logMessage(c Caller, m channel.Message, ch *Channel, guild *Guild, seen map[string]*User) Message {
+// logMessage is m as c reads it: its files as c's login may fetch them. part: what of its words
+// is told (a list's: excerpt); nil, all.
+func (s *Service) logMessage(c Caller, m channel.Message, ch *Channel, guild *Guild, seen map[string]*User, part func(string) string) Message {
 	m = s.withVisualizations(s.log.WithDraft(m))
-	out := Message{ID: strconv.FormatInt(m.Seq, 10), Content: s.forApp(c.App, m.Channel, s.logContent(m), eventOf(m)), Channel: ch, Guild: guild,
-		User: s.authorOf(m, seen), Member: s.memberOf(m), CreatedAt: m.At, UpdatedAt: m.Edited, Data: logData(m)}
+	words, d := s.b.Mask(m.Text), logData(m)
+	if part != nil {
+		d.Links, words = links(words), part(words)
+	}
+	out := Message{ID: strconv.FormatInt(m.Seq, 10), Content: s.forApp(c.App, m.Channel, s.asContent(m, words), eventOf(m)), Channel: ch, Guild: guild,
+		User: s.authorOf(m, seen), Member: s.memberOf(m), CreatedAt: m.At, UpdatedAt: m.Edited, Data: d}
 	out.Content += fileElements(c.App, c.Login, fileOwner(m), s.logFiles(m))
 	// The files' paths only for the pages (a person's, the host's): an app gets the counts.
 	out.Content += activityElement(s.placed(m), c.Only) + s.unthought(c, workElement(m.D.Work))
@@ -392,6 +400,12 @@ type LogData struct {
 	Script string `json:"script,omitempty"`
 	// Reactions: the emoji put on it, each with who put it on (docs/channels.md "表情").
 	Reactions []ReactionSum `json:"reactions,omitempty"`
+	// Links: the pages' addresses in its words, each once; in a page asked with _data.brief alone.
+	Links []string `json:"links,omitempty"`
+	// Marked: the caller marked it (docs/channels.md "书签").
+	Marked bool `json:"marked,omitempty"`
+	// Chosen: what was picked of its options, in words; in a page asked with _data.is alone.
+	Chosen string `json:"chosen,omitempty"`
 	// Writing: the agent is writing it now (channel.Data.Writing).
 	Writing bool `json:"writing,omitempty"`
 	// Ask: an ask's message while the ask is open: the ask itself (api.Ask, its words masked),
@@ -531,7 +545,7 @@ func (s *Service) messageGet(_ context.Context, c Caller, body []byte) (any, err
 	if !ok || isEvent(m) && !s.own(c) {
 		return nil, errNoMessage(req.MessageID)
 	}
-	out := []Message{s.logMessage(c, m, s.channelMasked(st.Session), s.guildOf(st.Session), nil)}
+	out := []Message{s.logMessage(c, m, s.channelMasked(st.Session), s.guildOf(st.Session), nil, nil)}
 	s.withReactions(c, st.ID, out)
 	return out[0], nil
 }
@@ -548,46 +562,6 @@ const (
 	ListLimit = 50
 	ListMax   = 500
 )
-
-// lister is the channels' log's List (channel, before, after, limit) of the messages that have
-// the words q and are said by by (SaidBy); "" any.
-func (s *Service) lister(q, by string) func(ch string, before, after int64, limit int) ([]channel.Message, error) {
-	list := s.log.List
-	if q != "" {
-		list = func(ch string, before, after int64, limit int) ([]channel.Message, error) {
-			return s.log.Search(ch, q, before, after, limit)
-		}
-	}
-	if by == "" {
-		return list
-	}
-	is := s.SaidBy(by)
-	return func(ch string, before, after int64, limit int) ([]channel.Message, error) {
-		out := []channel.Message{}
-		for {
-			page, err := list(ch, before, after, ListMax)
-			if err != nil {
-				return nil, err
-			}
-			kept := slices.DeleteFunc(slices.Clone(page), func(m channel.Message) bool { return !is(m) })
-			if after >= 0 {
-				out = append(out, kept...)
-				out = out[:min(len(out), limit)]
-			} else {
-				out = append(kept, out...)
-				out = out[max(0, len(out)-limit):]
-			}
-			if len(out) == limit || len(page) < ListMax {
-				return out, nil
-			}
-			if after >= 0 {
-				after = page[len(page)-1].Seq
-			} else {
-				before = page[0].Seq
-			}
-		}
-	}
-}
 
 // SaidBy tells whether a message is by's own words: by a member's name (an @ before it or not)
 // or its whole ID. An agent's by the name it has in the channel, or its own.
@@ -641,20 +615,17 @@ func (s *Service) readTo(c Caller, ch string, page []channel.Message) {
 }
 
 // messageList pages a channel's log: BidiList, tokens the numbers of messages. Iridium's own
-// _data: asked, q the words they have and by who said them (lister); answered, start and end, the
-// numbers of the page's first and last; more, whether there are earlier ones. An agent that reads
+// _data: asked, what narrows it (listFilter); answered, start and end, the numbers of the page's
+// first and last; more, whether there are earlier ones; count, how many in all, if asked. An agent that reads
 // the newest page has read the channel (readTo).
 func (s *Service) messageList(_ context.Context, c Caller, body []byte) (any, error) {
 	var req struct {
-		ChannelID string `json:"channel_id"`
-		Next      Token  `json:"next"`
-		Direction string `json:"direction"`
-		Limit     Num    `json:"limit"`
-		Order     string `json:"order"`
-		Data      struct {
-			Q  string `json:"q"`
-			By string `json:"by"`
-		} `json:"_data"`
+		ChannelID string     `json:"channel_id"`
+		Next      Token      `json:"next"`
+		Direction string     `json:"direction"`
+		Limit     Num        `json:"limit"`
+		Order     string     `json:"order"`
+		Data      listFilter `json:"_data"`
 	}
 	if err := decode(body, &req); err != nil {
 		return nil, err
@@ -664,7 +635,10 @@ func (s *Service) messageList(_ context.Context, c Caller, body []byte) (any, er
 		return nil, err
 	}
 	s.settled()
-	q, by := strings.TrimSpace(req.Data.Q), strings.TrimSpace(req.Data.By)
+	f := req.Data
+	if err := f.check(); err != nil {
+		return nil, err
+	}
 	dir := cmp.Or(req.Direction, "before")
 	if !slices.Contains([]string{"before", "after", "around"}, dir) {
 		return nil, bad("direction: before, after or around")
@@ -689,7 +663,10 @@ func (s *Service) messageList(_ context.Context, c Caller, body []byte) (any, er
 	limit = min(limit, ListMax)
 	var before, after []channel.Message
 	moreBefore, moreAfter := false, false
-	list := s.lister(q, by)
+	list, count, chosen, err := s.filtered(c, st.ID, f)
+	if err != nil {
+		return nil, err
+	}
 	if dir == "before" || dir == "around" {
 		// One more than asked: whether there are earlier ones.
 		before, err = list(st.ID, max(at, 0), -1, limit+1)
@@ -716,14 +693,18 @@ func (s *Service) messageList(_ context.Context, c Caller, body []byte) (any, er
 	out := BidiList[Message]{Data: []Message{}, XData: &PageData{}}
 	ch, guild := s.channelMasked(st.Session), s.guildOf(st.Session)
 	seen, own := map[string]*User{}, s.own(c)
+	var part func(string) string
+	if f.Brief {
+		part = func(text string) string { return excerpt(text, f.Q) }
+	}
 	all := append(before, after...)
-	if at < 0 && q == "" && by == "" {
+	if at < 0 && f.none() {
 		s.readTo(c, st.ID, all)
 	}
 	for _, m := range all {
 		// An app not Iridium's own: the channel's words alone, no events (own).
 		if own || !isEvent(m) {
-			out.Data = append(out.Data, s.logMessage(c, m, ch, guild, seen))
+			out.Data = append(out.Data, s.logMessage(c, m, ch, guild, seen, part))
 		}
 	}
 	if len(all) > 0 {
@@ -749,6 +730,16 @@ func (s *Service) messageList(_ context.Context, c Caller, body []byte) (any, er
 	}
 	if req.Order == "desc" {
 		slices.Reverse(out.Data)
+	}
+	if f.Count {
+		out.XData.Count = &count
+	}
+	for i, m := range out.Data {
+		n, _ := strconv.ParseInt(m.ID, 10, 64)
+		if d, ok := m.Data.(LogData); ok && chosen[n] != "" {
+			d.Chosen = s.b.Mask(chosen[n])
+			out.Data[i].Data = d
+		}
 	}
 	s.withReactions(c, st.ID, out.Data)
 	return out, nil

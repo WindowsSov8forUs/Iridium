@@ -27,6 +27,8 @@ import (
 	"github.com/kumoSleeping/iridium/internal/remote"
 )
 
+var errCUStopped = errors.New("cu stream stopped") // internal: signals a relay loop to stop cleanly after cu_stopped
+
 const (
 	cuRelayMaxHeaderBytes = 1 << 20
 	cuRelayMaxBodyBytes   = 16 << 20
@@ -40,14 +42,15 @@ const (
 )
 
 type cuRelayKey struct {
-	nodeID    string
-	loginKey  string
-	computer  string
-	channel   string
-	windowID  uint32
-	displayID uint32
-	tier      string
-	video     string
+	nodeID      string
+	loginKey    string
+	computer    string
+	channel     string
+	byChannelID string
+	windowID    uint32
+	displayID   uint32
+	tier        string
+	video       string
 }
 
 type cuRemoteRelayKey struct {
@@ -62,12 +65,13 @@ func cuByKey(by *api.CUBy) string {
 	if by == nil {
 		return ""
 	}
-	return by.Node + "\x00" + by.Name + "\x00" + string(by.Agent)
+	return by.Node + "\x00" + by.Name + "\x00" + string(by.Agent) + "\x00" + by.ChannelID
 }
 
 type cuRelayPacket struct {
-	kind string
-	wire []byte
+	kind      string
+	errorCode string
+	wire      []byte
 }
 
 func parseCUPacket(wire []byte) (api.CUStreamHeader, [][]byte, error) {
@@ -838,6 +842,9 @@ func (r *cuRemoteRelay) run(ctx context.Context) {
 			}
 			for _, pkt := range pkts {
 				r.hub.broadcast(pkt)
+				if pkt.kind == "error" && pkt.errorCode == fault.CUStopped.Code {
+					return errCUStopped
+				}
 			}
 			return nil
 		},
@@ -852,7 +859,7 @@ func (r *cuRemoteRelay) run(ctx context.Context) {
 		}
 		return
 	}
-	if err != nil && ctx.Err() == nil {
+	if err != nil && !errors.Is(err, errCUStopped) && ctx.Err() == nil {
 		r.hub.broadcastError(err.Error())
 	}
 }
@@ -1047,8 +1054,17 @@ func (r *cuRelay) run(ctx context.Context) {
 					r.hub.broadcastError(perr.Error())
 					break
 				}
+				stopped := false
 				for _, pkt := range pkts {
 					r.hub.broadcast(pkt)
+					if pkt.kind == "error" && pkt.errorCode == fault.CUStopped.Code {
+						stopped = true
+					}
+				}
+				if stopped {
+					_ = resp.Body.Close()
+					attemptCancel()
+					return
 				}
 			}
 			if rerr != nil {
@@ -1123,13 +1139,14 @@ func (s *Server) serveLinkedCUStream(
 		return
 	}
 	key := cuRelayKey{
-		nodeID:    appID,
-		loginKey:  cuLoginKey(as),
-		computer:  query.Get("computer"),
-		channel:   query.Get("channel"),
-		windowID:  winID,
-		displayID: dispID,
-		tier:      query.Get("tier"),
+		nodeID:      appID,
+		loginKey:    cuLoginKey(as),
+		computer:    query.Get("computer"),
+		channel:     query.Get("channel"),
+		byChannelID: query.Get("byChannelId"),
+		windowID:    winID,
+		displayID:   dispID,
+		tier:        query.Get("tier"),
 	}
 
 	relay, sub := s.cu.live.subscribeRelay(s, key, linkID, as, query)
@@ -1297,8 +1314,9 @@ func (p *cuPacketParser) push(chunk []byte) ([]cuRelayPacket, error) {
 			break
 		}
 		var meta struct {
-			Kind    string `json:"kind"`
-			Patches []struct {
+			Kind      string `json:"kind"`
+			ErrorCode string `json:"errorCode"`
+			Patches   []struct {
 				Len int `json:"len"`
 			} `json:"patches"`
 		}
@@ -1320,7 +1338,7 @@ func (p *cuPacketParser) push(chunk []byte) ([]cuRelayPacket, error) {
 			break
 		}
 		wireBytes := bytes.Clone(p.buf[off : off+packetLen])
-		out = append(out, cuRelayPacket{kind: meta.Kind, wire: wireBytes})
+		out = append(out, cuRelayPacket{kind: meta.Kind, errorCode: meta.ErrorCode, wire: wireBytes})
 		off += packetLen
 	}
 	if off > 0 {

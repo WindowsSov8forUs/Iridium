@@ -45,7 +45,7 @@ import { back as stepBack, go, onTurn, needTab, openChat, openSettings, openUsag
 import { glideSheet, GRIP, Sheet } from "./sheet";
 import { LinkDot } from "./link";
 import { PhoneIrKey } from "./irkey";
-import { allReadItem, InboxKey, InboxList, MenuItems, SideKey, Sidebar, useKeepLoose } from "./sidebar";
+import { allReadItem, askedIds, hasKids, InboxKey, InboxList, MenuItems, SideKey, Sidebar, useKeepLoose } from "./sidebar";
 import { keepShut, settingsFold, shutKept } from "./sideshut";
 import { rowIn, setCarried, useCarried, useConfirms, useList } from "./store";
 import { follow, opened } from "./stream";
@@ -62,7 +62,7 @@ import { onChunkLoadFailure, shouldHoldChunkReload, useUpgrading } from "./upgra
 import { useOffer, useOffered } from "./menukey";
 import { centred } from "../../internal/webapp/web/planet.js";
 import { PlanetDots, PlanetWait, usePlanet } from "./planet";
-import { cn, IrMark, kept, keep, params, PHONE, Tip, useEver, useMedia, useMinute, usePresence, DialogPortal, MenuPortal } from "./ui";
+import { cn, IrMark, kept, keep, params, PHONE, Tip, useEver, useMedia, useMinute, DialogPortal, MenuPortal } from "./ui";
 import TermWindow from "./tty/frame";
 import { loadTermWindow, termsQ, useTermOpen } from "./tty/open";
 import { loadProcsWindow, procsAhead, registerProcsLoader, useProcsOpen } from "./procsopen";
@@ -169,8 +169,8 @@ const loadPanels = () => {
     void import("./actors").then((m) => void queryClient.prefetchQuery(m.actorsQ()));
     void import("./machineroster").then((m) => m.membersAhead(queryClient, true));
   }
+  if (me?.master || me?.local) void queryClient.prefetchQuery(programsQ);
   if (adminBash(me)) {
-    void queryClient.prefetchQuery(programsQ);
     void import("./storage").then(({ storageQ }) => queryClient.prefetchQuery(storageQ));
   }
   if (me?.local && me?.admin) void queryClient.prefetchQuery(publicQ);
@@ -338,6 +338,7 @@ export function App() {
   const tree = usePaced(treeNow, order);
   // What the sidebar draws, and Alt+↑↓ goes by: one's own rows alone, if so chosen (onlymine.ts).
   const drawn = useMineTree(tree, open);
+  const asked = useMemo(() => askedIds(confirms, tree), [confirms, tree]);
   useKeepLoose(confirms, tree);
 
   useEffect(() => follow(open), [open]);
@@ -650,7 +651,7 @@ export function App() {
         <Pane under={under} phone={phone}>
           {(at) =>
             at.name === "chat" ? (
-              <ChatPage id={at.id} record={at.record} sheet={below} onSheet={phone ? onSheet : undefined} onSide={shut ? onUnshut : undefined} onInbox={phone ? onInboxSheet : undefined} />
+              <ChatPage id={at.id} record={at.record} sheet={below} asked={asked.has(at.id)} kidsAt={hasKids(tree, at.id)} onSheet={phone ? onSheet : undefined} onSide={shut ? onUnshut : undefined} onInbox={phone ? onInboxSheet : undefined} />
             ) : (
               <Empty onSheet={phone ? onSheet : undefined} listOut={phone && sheetIsOut} onMe={phone || shut ? onMe : undefined} onSide={shut ? onUnshut : undefined} dockExtras={dockExtras} />
             )
@@ -978,9 +979,7 @@ function SettingsSurface({
   setTheme: (v: ThemePref) => void;
   onClose: () => void;
 }) {
-  const presence = usePresence(open);
   const folded = settingsFold.use();
-  useEffect(() => () => settingsFold.set(false), [open]);
   const closeRef = useRef(onClose);
   closeRef.current = onClose;
   const [round, setRound] = useState(0);
@@ -990,11 +989,16 @@ function SettingsSurface({
     if (open) setRound((n) => n + 1);
   }
 
-  const wasShown = useRef(presence.shown);
   useEffect(() => {
-    if (wasShown.current && !presence.shown && !open) showRole("");
-    wasShown.current = presence.shown;
-  }, [presence.shown, open]);
+    if (open) {
+      return () => {
+        settingsFold.set(false);
+        showRole("");
+      };
+    }
+    settingsFold.set(false);
+    showRole("");
+  }, [open]);
 
   useEffect(() => {
     if (!open) return;
@@ -1009,14 +1013,11 @@ function SettingsSurface({
     return () => removeEventListener("keydown", onKey);
   }, [open]);
 
-  if (!presence.shown) return null;
+  if (!open) return null;
 
   return (
     <div
-      ref={presence.ref}
-      {...presence.attrs}
       data-settings-surface=""
-      inert={!open || undefined}
       className="settings-backdrop absolute inset-0 z-46 flex bg-paper text-ink outline-none"
     >
       <Suspense fallback={<Waiting />}>

@@ -26,12 +26,15 @@ type CURun struct {
 // CUBy is who uses a host's Computer Use: named on its screen where macOS has not given Iridium a
 // right the call needs.
 type CUBy struct {
-	Name  string `json:"name,omitempty"`
-	Agent Agent  `json:"agent,omitempty"`
-	Color Color  `json:"color,omitempty"`
-	Face  string `json:"face,omitempty"` // where its face is had
-	Node  string `json:"node,omitempty"` // its Iridium's name
-	At    string `json:"at,omitempty"`   // the address Face is had at; "": this computer's own Iridium
+	Name      string `json:"name,omitempty"`
+	Agent     Agent  `json:"agent,omitempty"`
+	Color     Color  `json:"color,omitempty"`
+	Face      string `json:"face,omitempty"` // where its face is had
+	Node      string `json:"node,omitempty"` // its Iridium's name
+	At        string `json:"at,omitempty"`   // the address Face is had at; "": this computer's own Iridium
+	Session   string `json:"session,omitempty"`
+	ChannelID string `json:"channelId,omitempty"`
+	Channel   string `json:"channel,omitempty"`
 }
 
 // CUResult includes the last frame even if an action was intercepted.
@@ -212,4 +215,25 @@ type InjectImagesResult struct {
 type CUStreamAck struct {
 	Stream string `json:"stream"`
 	Bytes  int64  `json:"bytes"`
+}
+
+// CUCapture describes one active local screen capture.
+type CUCapture struct {
+	ID     string `json:"id"`
+	Kind   string `json:"kind"` // "stream", "script", or "record"
+	By     *CUBy  `json:"by,omitempty"`
+	Target string `json:"target,omitempty"` // captured window or display label
+	Tier   string `json:"tier,omitempty"`   // stream tier: "mini", "large", "high"
+	Since  int64  `json:"since"`
+}
+
+// CUCaptures lists active local screen captures.
+type CUCaptures struct {
+	Active []CUCapture `json:"active"`
+}
+
+// CUCaptureStop stops one local capture by ID, or all active captures when All is true.
+type CUCaptureStop struct {
+	ID  string `json:"id,omitempty"`
+	All bool   `json:"all,omitempty"`
 }

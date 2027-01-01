@@ -26,6 +26,7 @@ const (
 	atspiIfaceAction       = "org.a11y.atspi.Action"
 	atspiIfaceEditableText = "org.a11y.atspi.EditableText"
 	atspiIfaceText         = "org.a11y.atspi.Text"
+	atspiIfaceValue        = "org.a11y.atspi.Value"
 
 	atspiCoordScreen uint32 = 0
 	atspiCoordWindow uint32 = 1
@@ -534,10 +535,11 @@ const atspiAnywhere = uint32(6)
 
 // The states of AT-SPI used here, by their bit.
 const (
-	atspiChecked  = 4
-	atspiFocused  = 12
-	atspiPressed  = 20
-	atspiSelected = 23
+	atspiChecked    = 4
+	atspiFocused    = 12
+	atspiHorizontal = 14
+	atspiPressed    = 20
+	atspiSelected   = 23
 )
 
 func (a *atspiClient) has(ref atspiRef, state int) bool {
@@ -671,4 +673,85 @@ func (a *atspiClient) saying(win Window, text string, near FloatPoint) (best ats
 		}
 	}
 	return best, best.Bus != ""
+}
+
+// Scroll moves what is under pt by ticks without the pointer: by the scroll bar of what holds it
+// (GTK), or else by asking the thing there to be elsewhere (a page in Firefox). It reports
+// whether anything moved.
+func (a *atspiClient) Scroll(win Window, pt FloatPoint, dx, dy int) bool {
+	el, ok := a.at(win, pt)
+	if !ok {
+		return false
+	}
+	return a.turnBars(el, dx, dy) || a.carry(el, dx, dy)
+}
+
+// turnBars turns the scroll bars of the nearest thing around ref that has one to turn.
+func (a *atspiClient) turnBars(ref atspiRef, dx, dy int) (moved bool) {
+	for range 12 {
+		kids, _ := a.getChildren(ref)
+		if len(kids) > 16 {
+			kids = nil // a list's rows: bars are beside one or two things, and asking each takes too long
+		}
+		for _, k := range kids {
+			if a.getRoleName(k) != "scroll bar" {
+				continue
+			}
+			ticks := dy
+			if a.has(k, atspiHorizontal) {
+				ticks = dx
+			}
+			if ticks != 0 && a.turnBar(k, ticks) {
+				moved = true
+			}
+		}
+		parent, ok := a.getParent(ref)
+		if moved || !ok {
+			break
+		}
+		ref = parent
+	}
+	return moved
+}
+
+func (a *atspiClient) turnBar(bar atspiRef, ticks int) bool {
+	number := func(name string) float64 {
+		v, err := a.property(bar, atspiIfaceValue+"."+name)
+		n, ok := v.Value().(float64)
+		if err != nil || !ok {
+			return math.NaN()
+		}
+		return n
+	}
+	at, lo, hi := number("CurrentValue"), number("MinimumValue"), number("MaximumValue")
+	// A tick of the wheel is three steps, of lines or of pixels as the bar counts.
+	step := 3 * number("MinimumIncrement")
+	if !(step > 0) {
+		step = 50
+	}
+	to := max(lo, min(hi, at-float64(ticks)*step)) // ticks below zero go down, where values grow
+	if math.IsNaN(to) || to == at {
+		return false
+	}
+	return a.call(bar, "org.freedesktop.DBus.Properties.Set", atspiIfaceValue, "CurrentValue", dbus.MakeVariant(to)).Err == nil
+}
+
+// carry asks the thing at ref to be so many ticks from where it is: a page scrolls to have it there.
+func (a *atspiClient) carry(ref atspiRef, dx, dy int) bool {
+	const tick = 50
+	was, ok := a.getExtents(ref, atspiCoordScreen)
+	if !ok {
+		return false
+	}
+	var done bool
+	if a.call(ref, atspiIfaceComponent+".ScrollToPoint", atspiCoordScreen, was.X+int32(dx*tick), was.Y+int32(dy*tick)).Store(&done) != nil || !done {
+		return false
+	}
+	for range 5 { // the page's own process moves it a moment later
+		time.Sleep(40 * time.Millisecond)
+		if now, ok := a.getExtents(ref, atspiCoordScreen); ok && now != was {
+			return true
+		}
+	}
+	return false
 }

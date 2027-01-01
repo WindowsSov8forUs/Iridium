@@ -129,6 +129,8 @@ var accessTable = map[string]accessRow{
 	"GET internal/channels/{id}/reads":               {who: "HMSGAPLKRVU"},
 	"GET internal/channels/{id}/work":                {who: "HMSGAPLKRVU"},
 	"POST internal/channels/{id}/read":               {who: "HMSGPLKR", body: `{"seq":1}`},
+	"PUT internal/channels/{id}/marks/{seq}":         {who: "HMSGPLKR"},
+	"DELETE internal/channels/{id}/marks/{seq}":      {who: "HMSGPLKR"},
 	"POST internal/channels/{id}/continue":           {who: "HMSGPLK", body: `{"seq":1}`},
 	"GET internal/ats":                               {who: "HMSGNAPLKRVU"},
 	"GET internal/unread":                            {who: "HMSGNAPLKRVU"},
@@ -347,6 +349,7 @@ var accessTable = map[string]accessRow{
 	"GET internal/sessions/{id}/quota":             {who: "HMSGALKU", nf: true, agents: "GALKVU"},
 	"POST internal/invites":                        {who: "HMS"}, // a new login; {login}: the Master alone (TestIssueForLogin)
 	"PATCH internal/invites/{id}":                  {who: "HMS", nf: true},
+	"DELETE internal/peer-grants/{node}/{login}":   {who: "HMS"},
 	"GET internal/needs":                           {who: "HMSGNPLKR"},
 	"GET internal/needs/{id}":                      {who: "HMSAVU"},
 	"POST internal/needs/{id}":                     {who: "HMS", body: `{"allow":false}`},
@@ -359,6 +362,7 @@ var accessTable = map[string]accessRow{
 	"GET internal/procs":                  {who: "HMSLV"},
 	"POST internal/procs":                 {who: "HMSLV"},
 	"POST internal/procs/clear-agents":    {who: "HMSLV"},
+	"POST internal/procs/clear-services":  {who: "HMSLV"},
 	"POST internal/procs/detect":          {who: "HMSLV"},
 	"PATCH internal/procs/{id}":           {who: "HMSLV", nf: true},
 	"POST internal/procs/{id}/start":      {who: "HMSLV", nf: true},
@@ -374,8 +378,8 @@ var accessTable = map[string]accessRow{
 	"POST internal/webpages":                            {who: "HMSLV"},
 	"PATCH internal/webpages/{id}":                      {who: "HMSLV", nf: true},
 	"DELETE internal/webpages/{id}":                     {who: "HMSLV", nf: true},
-	"GET internal/harness":                              {who: "HMS", skip: true},
-	"POST internal/harness":                             {who: "HMS"},
+	"GET internal/harness":                              {who: "HM", skip: true},
+	"POST internal/harness":                             {who: "HM"},
 	"GET internal/settings":                             {who: "HMS"},
 	"PUT internal/settings":                             {who: "HMS", skip: true},
 	"GET internal/utils/names":                          {who: "HMSLKVU"}, // K can start an offered agent and see occupied names.
@@ -399,6 +403,8 @@ var accessTable = map[string]accessRow{
 	"POST internal/update/check":                        {who: "HMS", skip: true},
 	"POST internal/update":                              {who: "HMS", skip: true},
 	"POST internal/update/runtime":                      {who: "H", skip: true},         // Host socket without a login, covered by TestRuntimeUpdate.
+	"GET internal/cu/captures":                          {who: "H", skip: true},         // Host socket without a login, covered by TestCUCapturesAuthNonSpoofableChannelAndStop.
+	"POST internal/cu/captures/stop":                    {who: "H", skip: true},         // Host socket without a login, covered by TestCUCapturesAuthNonSpoofableChannelAndStop.
 	"POST internal/link/update":                         {body: `{"version":"v1.2.3"}`}, // L names a login; the bare Link token is tested by TestSyncUpdateNotice
 	"GET internal/face":                                 {who: "HMSGNAPLKRVU", nf: true},
 	"GET internal/nodes/{node}/avatar":                  {who: "HMSLKRPVU", nf: true}, // no such node: a 422 of its own; another Iridium's person too, and a Bot whose owner reads what that node shares
@@ -832,6 +838,8 @@ func (w *accessWorld) fill(k byte, method, p string, t target, r accessRow) stri
 			return w.task
 		case "{place}":
 			return "claude.ultracode"
+		case "{seq}":
+			return "1"
 		}
 		return "nosuch"
 	})

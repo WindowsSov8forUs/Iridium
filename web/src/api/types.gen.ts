@@ -1060,6 +1060,14 @@ export const HostID = "local";
  * channel, its words to an agent (relays, reminders, a turn resumed); shown as Iridium.
  */
 export const SystemID = "system";
+export const PeerUsageAll = "all";
+export const PeerUsageOwn = "own";
+/**
+ * A linked Iridium's usage as a login here reads it (App.Usage): PeerUsageAll, its own usage page, as
+ * a Member there (GET internal/nodes/{node}/settings/usage); PeerUsageOwn, this node's there alone
+ * (GET internal/usage?peer=).
+ */
+export type PeerUsage = typeof PeerUsageAll | typeof PeerUsageOwn;
 /**
  * App is an app as listed, or the host (Host) or this node's app (Web) beside them. No secrets.
  */
@@ -1106,6 +1114,10 @@ export interface App {
    */
   why?: string;
   shares?: string[];
+  /**
+   * Usage: a linked Iridium's as this login reads it: PeerUsageAll, PeerUsageOwn, or "" nothing.
+   */
+  usage?: string;
   /**
    * Version: another Iridium's (a Link's app), its release as it last said (sessions.Hello);
    * Old: its connection refused as of another version, "peer" (it is older) or "here" (this one
@@ -1322,6 +1334,15 @@ export interface Computer {
    */
   cu?: boolean;
   /**
+   * Link: Desktop App's own Link (Agent) module is enabled for this server (nil from an older client).
+   */
+  link?: boolean;
+  /**
+   * ShellModOff / CUModOff: the desktop app's global 终端与文件 or Computer Use module is explicitly off.
+   */
+  shellModOff?: boolean;
+  cuModOff?: boolean;
+  /**
    * Roots: the folders it serves files under (its own paths); none: all but its keys and logins,
    * or not known (Grant false).
    */
@@ -1331,6 +1352,10 @@ export interface Computer {
    * here, confirmed at its terminal.
    */
   grant?: boolean;
+  /**
+   * GrantFiles: it advertises CapGrantFiles (files: true/false toggle preserving saved roots).
+   */
+  grantFiles?: boolean;
   /**
    * Latency: the connection's last round trip (ms), by its heartbeat; 0 not known.
    */
@@ -1508,6 +1533,19 @@ export interface PasskeyDevice {
   device: Device;
 }
 /**
+ * PeerGrant is a pending Link-roster grant on a remote node (Node = peer node ID here), queued
+ * with an invite and written to that peer's incoming Link roster for this server once the invitee
+ * joins.
+ */
+export interface PeerGrant {
+  node: string;
+  admin?: boolean;
+  bash?: boolean;
+  all?: boolean;
+  guilds?: number /* int64 */[];
+  harness?: string[];
+}
+/**
  * PendingInvite is a slot for a login of this node not taken yet.
  */
 export interface PendingInvite {
@@ -1521,6 +1559,22 @@ export interface PendingInvite {
    * changes it till then).
    */
   grant?: MachineGrant;
+  /**
+   * Peers: pending Link-roster grants on linked nodes, dispatched when this invite is taken.
+   */
+  peers?: PeerGrant[];
+}
+/**
+ * PendingPeerGrant is a cross-node member grant from an accepted invite waiting to sync
+ * to a peer node, or kept visible after failure so an admin can inspect or dismiss it.
+ */
+export interface PendingPeerGrant {
+  who: string;
+  node: string;
+  grant: PeerGrant;
+  state: string; // pending | failed
+  error?: string;
+  createdAt: number /* int64 */;
 }
 /**
  * Apps is GET /v1/internal/apps (ir apps): the host first, this node's app (with a public origin),
@@ -1545,6 +1599,10 @@ export interface Apps {
    * OwnName: this Iridium's own name, which a Link asks by at another unless given one; to the same.
    */
   ownName?: string;
+  /**
+   * PendingPeerGrants: cross-node invite grants waiting to sync or failed on peer delivery (managers only).
+   */
+  pendingPeerGrants?: PendingPeerGrant[];
 }
 /**
  * Me is GET /v1/internal/me: who calls. App: the app (Node for a browser and for this machine's
@@ -1607,7 +1665,21 @@ export interface NewInvite {
   all?: boolean;
   guilds?: number /* int64 */[];
   harness?: string[];
+  peers?: PeerGrant[];
   login?: string;
+}
+/**
+ * EditInvite is PATCH /v1/internal/invites/{id}: updates the host grant and optionally replaces
+ * pending cross-node grants (Peers == nil preserves existing peer grants).
+ */
+export interface EditInvite {
+  admin?: boolean;
+  bash?: boolean;
+  icu?: boolean;
+  all?: boolean;
+  guilds?: number /* int64 */[];
+  harness?: string[];
+  peers?: PeerGrant[];
 }
 /**
  * Invite is a new invite of this node. URL holds the secret: only a login of this node (or a person's
@@ -1960,6 +2032,7 @@ export interface Needs {
  */
 export interface ComputerGrant {
   shell?: boolean;
+  files?: boolean;
   cu?: boolean;
   roots?: string[];
   only?: boolean;
@@ -3095,8 +3168,8 @@ export interface Model {
 }
 /**
  * KindUse is a person's last-used launch configuration for an agent (local or at a
- * linked node) and model, used to restore exact model, thinking effort, preset, start key and
- * avatar in the empty channel's hand (kumo, 2026-12-13).
+ * linked node), model, and optional template/appearance cards, used by the + menu
+ * history tab and the empty channel's hand.
  */
 export interface KindUse {
   node?: string;
@@ -3105,7 +3178,12 @@ export interface KindUse {
   effort?: string;
   preset?: string;
   attach?: string;
+  template?: string;
+  templateNode?: string;
+  appearance?: string;
+  appearanceNode?: string;
   avatar?: string;
+  by?: string;
   hidden?: boolean;
   used: number /* int64 */;
 }
@@ -3244,6 +3322,9 @@ export interface CUBy {
   face?: string; // where its face is had
   node?: string; // its Iridium's name
   at?: string; // the address Face is had at; "": this computer's own Iridium
+  session?: string;
+  channelId?: string;
+  channel?: string;
 }
 /**
  * CUResult includes the last frame even if an action was intercepted.
@@ -3436,6 +3517,30 @@ export interface InjectImagesResult {
 export interface CUStreamAck {
   stream: string;
   bytes: number /* int64 */;
+}
+/**
+ * CUCapture describes one active local screen capture.
+ */
+export interface CUCapture {
+  id: string;
+  kind: string; // "stream", "script", or "record"
+  by?: CUBy;
+  target?: string; // captured window or display label
+  tier?: string; // stream tier: "mini", "large", "high"
+  since: number /* int64 */;
+}
+/**
+ * CUCaptures lists active local screen captures.
+ */
+export interface CUCaptures {
+  active: CUCapture[];
+}
+/**
+ * CUCaptureStop stops one local capture by ID, or all active captures when All is true.
+ */
+export interface CUCaptureStop {
+  id?: string;
+  all?: boolean;
 }
 
 //////////
@@ -4392,6 +4497,7 @@ export interface ManagedProc {
   healthState?: string; // "" | "healthy" | "unhealthy"
   stopCmd?: string;
   restart?: string; // "no" | "on-failure" | "always"
+  persistent?: boolean; // true: kept across one-click cleanup
   port?: number /* int */;
   web?: boolean; // the port answers / with a page
   restartRequired?: boolean;
@@ -4444,6 +4550,7 @@ export interface ProcSpec {
   health?: string; // "" | "port" | "http:/path"
   stop_cmd?: string;
   restart?: string; // "no" | "on-failure" | "always"
+  persistent?: boolean; // false (default): temporary; true: persistent
   port?: number /* int */;
   start?: boolean;
   /**
@@ -4467,6 +4574,7 @@ export interface ProcPatch {
   health?: string;
   stop_cmd?: string;
   restart?: string;
+  persistent?: boolean;
   port?: number /* int */;
   start_timeout?: number /* int */;
   confirm?: string;
@@ -4522,6 +4630,13 @@ export interface ClearAgentsRequest {
 export interface ClearAgentsReply {
   ok: boolean;
   stopped: number /* int */;
+}
+/**
+ * ClearServicesReply is the reply of POST /v1/internal/procs/clear-services.
+ */
+export interface ClearServicesReply {
+  ok: boolean;
+  removed: number /* int */;
 }
 
 //////////

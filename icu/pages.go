@@ -261,6 +261,9 @@ func (e *Engine) ScrollPages(ctx context.Context, target string, dy int, all boo
 		out.Changed = &moved
 	}
 	out.Note = note
+	if d, ok := in.(Doubter); ok && r.method == "x11_sendevent" {
+		addNote(&out.Note, d.Unheard())
+	}
 	return out, nil
 }
 

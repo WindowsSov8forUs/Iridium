@@ -370,11 +370,6 @@
     opacity: 0;
   }
 }
-.settings-backdrop[data-ending-style] {
-  opacity: 0;
-  pointer-events: none;
-  transition-duration: var(--dur-1);
-}
 /* Smoothly lower and fade the mobile chat composer into the anchored bottom bar slot when a
    full-pane mobile floating overlay is open, preserving multi-line drafts underneath. */
 :root:has([data-settings-mobile-open]) [data-chat-composer-stack] {

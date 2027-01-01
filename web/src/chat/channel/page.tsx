@@ -71,7 +71,8 @@ import { fromOf, wakesFor } from "./scripts";
 import { betweenAgents, linesOf, oldRead } from "./folds";
 import { Foldable } from "../longwords";
 import { foldOf, foldsOnce, useReadTo } from "../foldstate";
-import { around, goTo, seqEl } from "./jump";
+import { NEAR, around, goTo, seqEl } from "./jump";
+import { LogBack } from "./chatlogback";
 import { onSeek, takeSeek } from "./seek";
 import { LazyRows } from "./lazyrows";
 import { PickPlates } from "./pickplates";
@@ -580,7 +581,7 @@ export function ChannelPage({ id, sheet = 0, record }: { id: string; sheet?: num
     return m ? quoteOf(m) : undefined;
   };
   // A quote pressed: the message it answers, brought if the page has not got it (channel/jump.ts).
-  const jump = (n: number) => void goTo(scroller.current, () => seqEl(scroller.current, n), () => around(log, n), changed);
+  const jump = (n: number) => void goTo(scroller.current, () => (log.msgs.some((m) => m.n === n) ? seqEl(scroller.current, n) : null), () => around(log, n), changed);
   // "#n" in the words, a key to message n (nick.tsx SeqLink): one object, its fields kept current.
   const seqs = useRef<Seqs>({ end: 0, jump }).current;
   seqs.jump = jump;
@@ -829,7 +830,7 @@ export function ChannelPage({ id, sheet = 0, record }: { id: string; sheet?: num
        {/* A forward pressed opens as a page over all of it (forwardcard.tsx). */}
         {(mayDeal || emptyHand) && <Hand channel={id} show={emptyHand} bottom={stackH} />}
         {overlays}
-        <Scroll key={hold ? "hold" : "whole"} scroller={scroller} tail={grew} older={() => log.older()} ahead={log.behind ? () => log.ahead() : undefined} latest={log.behind ? toLatest : undefined} draw={changed} snapshot={log.snapshot} busy={agents.some((a, i) => inTurn(a, states[i])) || farAgents.some((a, i) => inTurn(a, farStates[i]))} onFollow={setAtEnd} bottom={stackH + trimRoom} quiet={asking} top={padTop}>
+        <Scroll key={hold ? "hold" : "whole"} scroller={scroller} tail={grew} older={() => log.older()} ahead={log.behind ? () => log.ahead(NEAR) : undefined} latest={log.behind ? toLatest : undefined} draw={changed} snapshot={log.snapshot} busy={agents.some((a, i) => inTurn(a, states[i])) || farAgents.some((a, i) => inTurn(a, farStates[i]))} onFollow={setAtEnd} bottom={stackH + trimRoom} quiet={asking} top={padTop} aside={<LogBack channel={id} />}>
           <div data-column className="chat-scope relative isolate mx-auto flex max-w-(--chat-w) flex-col gap-5 px-4 [--depart-gap:1.25rem] sm:px-6 phone:px-3.5">
             {/* What is picked: a plate under each run of it (pickplates.tsx). */}
             {picked && <PickPlates picked={picked} />}

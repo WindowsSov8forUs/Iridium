@@ -32,7 +32,8 @@ Iridium 的持久化元数据保存在单个 SQLite 数据库中。对话原文�
 - **`channel_members`**（主键 `(channel, member)`）：成员关系、Agent 唤醒规则（`triggers` JSON 数组）、已读位点（`seen`）、频道称呼（`nick`）与审批转发名单（`approvers` JSON 数组）。
 - **`channel_messages`**（主键 `(channel, seq)`）：频道消息流水、来源（`origin`）、跨节点跳数（`hop`）、撤回标记（`gone`）、引用（`ref`）与改写标记。
 - **`channel_fts`**：FTS5 虚表（`unicode61`），为 `POST /v1/internal/recall` 提供跨频道消息全文检索。
-- **`channel_reads`** / **`channel_ats`** / **`channel_reactions`** / **`channel_recalls`**：成员已读位点、未读 `@` 提醒、表情回应与撤回记录。
+- **`channel_kinds`**（主键 `(channel, seq)`）：“聊天记录”的索引，每条消息是什么、带什么（位）与作者；由消息算出，消息一改触发器就删掉它那行，用时补算（`docs/channels.md`“聊天记录”）。
+- **`channel_reads`** / **`channel_ats`** / **`channel_reactions`** / **`channel_recalls`** / **`channel_marks`**：成员已读位点、未读 `@` 提醒、表情回应、撤回记录与各人的书签。
 - **`channel_scripts`** / **`script_runs`**：频道脚本定义、触发器、色标与历史执行输出。
 
 ### 3. 会话、工作区与执行追踪
@@ -88,9 +89,9 @@ Iridium 把结构变更与数据迁移明确分为两层：
 - **正式版直升与 Beta 渐进升级等价**：从上一正式版一步升级到新版，与按序经过所有 Beta 升级，最终库表状态与 `iridium.access.txt` 清点结果必须完全一致。
 - **测试不逆序清空全量升级标记**：编写升级测试时，只清除被测步骤自身的 `upgrade:<名称>` 标记；若批量清空早于删表步骤的旧标记，会违背真实执行顺序并触发对已删表的查询失败。
 
-## Agent 归属表与同步键（迁移 126）
+## Agent 归属表与同步键（迁移 128）
 
-- 架构迁移 126 新增 `session_ownership` 表（列：`session`、`for_channel`、`home`、`created_by`、`remote_runs_in`、`remote_recoverable_in`、`rev`），升级前仅留自动生成的 `<db>.v125.bak`（不再另存 `.pre-agent-id.bak`）。
+- 架构迁移 128 新增 `session_ownership` 表（列：`session`、`for_channel`、`home`、`created_by`、`remote_runs_in`、`remote_recoverable_in`、`rev`），升级前仅留自动生成的 `<db>.v127.bak`（不再另存 `.pre-agent-id.bak`）。
 - 频道节点 `meta` 中保留的按会话同步键：`far-seq:<sid>`（单调递增序号）、`far-dirty:<peer>`（待确认会话集合）、`far-ownership:<sid>`（裁剪后的对端归属快照与版本基准）。
 - 运行节点 `meta` 中的 `arch-released:<sid>/<peer>` 键记录本节点已自行归档该会话（仅对支持归属同步的对端写入，不删 `held:`）：迟到的 `Close` 消费该标记后仅放手而不再次归档（重启不丢）；会话被重新 `Open` 成功、或对端报告仍有活跃频道且运行节点当前未归档时清除。
 - 频道的 `archived:<ch>/<member>` 名单长期保留（存储昵称与唤醒规则，用于带回），不属于旧版兼容记录。

@@ -7,7 +7,7 @@ import { ArrowLeft, Ellipsis, Inbox, Monitor, VenetianMask } from "lucide-react"
 import { memo, useLayoutEffect, useMemo, useRef, useState, type ComponentProps } from "react";
 import { AppKey, AppLead, WinKeys } from "../appkey";
 import { chatOf } from "../chats";
-import type { Session } from "../api/types.gen";
+import type { Session, Status } from "../api/types.gen";
 import { useCUAccess, useHostAccess } from "../data";
 import { t, useLang } from "../i18n";
 import { LinkDot, useLinkStatus } from "../link";
@@ -24,30 +24,33 @@ import { useListed, useListRow, useSession } from "../store";
 import { isFar } from "../node";
 import { useNodeRow } from "../noderows";
 import { jeb } from "../fun";
-import { agentName, cn, lampOf, LogoLamp, MenuPortal, PopSurface, sessionStatusText, Tip, titleOf, untitled } from "../ui";
+import { agentName, cn, LogoLamp, MenuPortal, PopSurface, Tip, titleOf, untitled } from "../ui";
 import { VoiceDock } from "../voice/dock";
 import { ChannelCard } from "./channel/channelcard";
 import { profileQ } from "./channel/gate";
 import { useAhead } from "../prefetch";
 import { useQueryClient } from "@tanstack/react-query";
 import { Face, FaceStack, type StackMember } from "./channel/face";
-import { isMulti } from "./channel/lib";
+import { isMulti, useRowLamp } from "./channel/lib";
 import { ChannelPage } from "./channel/page";
 import { CARD_POP } from "./channel/profilecard";
+import { LogPanel } from "./channel/chatlogpanel";
 import { TopRight } from "./channel/top";
 import { RecordBody, useRecord } from "./record";
 import { showRecord } from "./recordopen";
 export { StageLayer } from "./channel/stage";
+import { barLink } from "../topbar";
 import { usePx } from "./size";
 
 /** sheet: on a phone, the sidebar's sheet is out this tall (sheet.tsx): the bottom stack sinks out
  *  under it. record: true opens the read-only TranscriptView for this session (its address,
  *  ?record=1; its keys in the chat open the record's window, recordwindow.tsx). */
-export function ChatPage({ id, record, sheet = 0, onSheet, onSide, onInbox }: { id: string; record?: boolean; sheet?: number; onSheet?: () => void; onSide?: () => void; onInbox?: () => void }) {
+export function ChatPage({ id, record, sheet = 0, asked, kidsAt, onSheet, onSide, onInbox }: { id: string; record?: boolean; sheet?: number; asked: boolean; kidsAt: boolean; onSheet?: () => void; onSide?: () => void; onInbox?: () => void }) {
   const farRow = useNodeRow(id);
   const row = useListRow(id) ?? farRow;
   const real = useSession(id);
-  const s = real ?? row;
+  // A channel's live row (needs, agents, title) comes from the list/node stream; session:<id> is only a snapshot.
+  const s = row?.channel ? row : (real ?? row);
   // Only a channel is a chat (kumo, 2026-12-06): a session's address (one kept from before,
   // ir:session/<id>), a subagent's, one running elsewhere is its record, read-only.
   // Keep Bar mounted across chat-to-chat switches so its frosted glass layer and top-right controls
@@ -60,7 +63,7 @@ export function ChatPage({ id, record, sheet = 0, onSheet, onSide, onInbox }: { 
       ) : (
         <ChannelPage key={`channel:${id}`} id={id} sheet={sheet} record={showRecord} />
       )}
-      <Bar s={s} onSheet={onSheet} onSide={onSide} onBack={record ? goBack : undefined} recordOnly={recordOnly} onInbox={onInbox} />
+      <Bar s={s} asked={asked} kidsAt={kidsAt} onSheet={onSheet} onSide={onSide} onBack={record ? goBack : undefined} recordOnly={recordOnly} onInbox={onInbox} />
     </div>
   );
 }
@@ -115,11 +118,12 @@ function TranscriptView({ id, sheet = 0 }: { id: string; sheet?: number }) {
 
 /** The top bar: optional back button (TranscriptView), the channel/agent face, the name, members
  *  and more. */
-export const Bar = memo(function Bar({ s, onSheet, onSide, onBack, recordOnly, onInbox }: { s?: Session; onSheet?: () => void; onSide?: () => void; onBack?: () => void; recordOnly?: boolean; onInbox?: () => void }) {
+export const Bar = memo(function Bar({ s, asked, kidsAt, onSheet, onSide, onBack, recordOnly, onInbox }: { s?: Session; asked: boolean; kidsAt: boolean; onSheet?: () => void; onSide?: () => void; onBack?: () => void; recordOnly?: boolean; onInbox?: () => void }) {
   const far = !!s && isFar(s.id);
   // A node's channel: its agents' faces come from its row (ChannelAgent.avatar), never local list IDs.
   const row = useListRow(far ? undefined : s?.id);
-  const of = s && (row ?? s);
+  const of = s && (s.channel && row ? row : s);
+  const lamp = useRowLamp(of, { live: true, asked, kidsAt });
   const listed = useListed(useMemo(() => (far ? undefined : of?.agents?.map((a) => a.session)), [of?.agents, far]));
   const faceOf = (a: NonNullable<Session["agents"]>[number], i: number): StackMember & { nick?: string } => ({
     id: a.session,
@@ -147,6 +151,9 @@ export const Bar = memo(function Bar({ s, onSheet, onSide, onBack, recordOnly, o
   // ... 加个那个右上角的角标就行"), then 小电脑, 模板与外观 and 全部已读 above them.
   const { n: needN, doneN } = useInboxData();
   const linkStatus = useLinkStatus();
+  // The phone's: its words out where the link is not well, or always by 外观 (topbar.ts).
+  const linkLong = barLink.use();
+  const linkOut = !!onSheet && (linkLong || linkStatus.abnormal);
   const mark = onInbox ? needN || doneN : 0;
   const lead = [
     ...(onInbox ? [{ icon: <Inbox size={15} />, label: needN ? `${t("nav.inbox")} ${badge(needN)}` : t("nav.inbox"), run: onInbox }] : []),
@@ -178,7 +185,7 @@ export const Bar = memo(function Bar({ s, onSheet, onSide, onBack, recordOnly, o
               status collapses into a 6px corner dot on [Ir] to save ~40px for the channel title. */}
           {onSheet && !onBack && (
             <PhoneIrKey home={false} className="relative ml-0.5 grid shrink-0 place-items-center p-1.5">
-              {!linkStatus.abnormal && (
+              {!linkOut && (
                 <span
                   aria-label={linkStatus.label}
                   title={linkStatus.label}
@@ -193,8 +200,8 @@ export const Bar = memo(function Bar({ s, onSheet, onSide, onBack, recordOnly, o
               {/* A computer's with the sidebar shut (kumo, 2026-11-26): [Ir] as on a phone, where the
                   sidebar's head has it (both 16px in, a 48px strip), so it stays put as it is pressed. */}
               {!onSheet && !onBack && onSide && <SideKey label={t("nav.unshut")} onClick={onSide} />}
-              <Tip label={stack ? stack.map((a) => a.nick).join(" · ") : `${agentName(one?.agent ?? s.agent)} · ${sessionStatusText(s)}`} side="bottom">
-                <FaceKey s={s} stack={stack} one={one} compact={!!onSheet} className={late} />
+              <Tip label={stack ? stack.map((a) => a.nick).join(" · ") : `${agentName(one?.agent ?? s.agent)} · ${lamp.told}`} side="bottom">
+                <FaceKey s={of!} status={lamp.status} asked={asked} kidsAt={kidsAt} stack={stack} one={one} compact={!!onSheet} className={late} />
               </Tip>
               {renaming ? (
                 <span className="min-w-0 flex-1">
@@ -207,8 +214,8 @@ export const Bar = memo(function Bar({ s, onSheet, onSide, onBack, recordOnly, o
               )}
             </>
           )}
-          {/* On a phone, healthy link status sits as a corner dot on [Ir]; expand the label only when abnormal. */}
-          {onSheet && linkStatus.abnormal && <LinkDot className="shrink-0" />}
+          {/* On a phone, healthy link status sits as a corner dot on [Ir]; expand the label when abnormal or asked to (topbar.ts). */}
+          {linkOut && <LinkDot className="shrink-0" />}
           {onSide && (
             <span className="flex shrink-0">
               <LinkDot className="shrink-0" />
@@ -245,6 +252,7 @@ export const Bar = memo(function Bar({ s, onSheet, onSide, onBack, recordOnly, o
             </Menu.Root>
           </span>
         )}
+        {s && !recordOnly && <LogPanel channel={s.id} more={more} />}
         <AppKey />
         <WinKeys />
       </div>
@@ -254,7 +262,7 @@ export const Bar = memo(function Bar({ s, onSheet, onSide, onBack, recordOnly, o
 
 /** The channel's face before the title, pressed: its card in a popover out of the face. Without
  *  a face of its own, its agents' (one's, or several stacked). */
-export function FaceKey({ s, stack, one, compact, className, ...rest }: { s: Session; stack?: StackMember[]; one?: StackMember; compact?: boolean } & ComponentProps<"button">) {
+export function FaceKey({ s, status, asked, kidsAt, stack, one, compact, className, ...rest }: { s: Session; status: Status; asked: boolean; kidsAt: boolean; stack?: StackMember[]; one?: StackMember; compact?: boolean } & ComponentProps<"button">) {
   const px = usePx("ui");
   const [openId, setOpenId] = useState<string | null>(null);
   const open = openId === s.id;
@@ -268,7 +276,7 @@ export function FaceKey({ s, stack, one, compact, className, ...rest }: { s: Ses
   const get = () => void qc.prefetchQuery({ ...profileQ(s.id), staleTime: 5_000 });
   useAhead(get, [s.id]);
   const fallback = stack ? <FaceStack members={stack} size={px(18)} /> : one ? <Face id={one.id} agent={one.agent} src={one.src} size={px(18)} /> : undefined;
-  const face = <LogoLamp agent={one?.agent ?? s.agent} status={lampOf(s)} size={px(18)} still={switched} mark={<Face key={s.id} id={s.id} agent={one?.agent ?? s.agent} size={px(18)} channel none={fallback} />} />;
+  const face = <LogoLamp agent={one?.agent ?? s.agent} status={status} size={px(18)} still={switched} mark={<Face key={s.id} id={s.id} agent={one?.agent ?? s.agent} size={px(18)} channel none={fallback} />} />;
   return (
     <Popover.Root open={open} onOpenChange={(o) => setOpenId(o ? s.id : null)}>
       <Popover.Trigger
@@ -286,7 +294,7 @@ export function FaceKey({ s, stack, one, compact, className, ...rest }: { s: Ses
         }
       />
       <PopSurface className={CARD_POP}>
-        <ChannelCard id={s.id} agent={one?.agent ?? s.agent} done={() => setOpenId(null)} />
+        <ChannelCard id={s.id} agent={one?.agent ?? s.agent} asked={asked} kidsAt={kidsAt} done={() => setOpenId(null)} />
       </PopSurface>
     </Popover.Root>
   );

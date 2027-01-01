@@ -924,3 +924,41 @@ func TestSiblingWindowOpenedNoteAndToastFilter(t *testing.T) {
 		t.Fatalf("unexpected note: %q", res.Note)
 	}
 }
+
+type reachingBackend struct {
+	fakeWindowBackend
+	past Size
+}
+
+func (f *reachingBackend) Reach(Window) Size { return f.past }
+
+func (f *reachingBackend) CaptureWindow(_ context.Context, w Window) (image.Image, error) {
+	return makeUIImage(200+w.Beyond.W, 100+w.Beyond.H, color.RGBA{245, 245, 245, 255}, []image.Rectangle{image.Rect(20, 20, 90, 50)}), nil
+}
+
+// A picture that reaches past its window keeps its pixels where the screen has them.
+func TestPictureBeyondWindow(t *testing.T) {
+	fb := &reachingBackend{past: Size{W: 100, H: 60}}
+	fb.display = Display{Main: true, LogicalW: 900, LogicalH: 600, PixelW: 900, PixelH: 600, Scale: 1}
+	fb.wins = []Window{{ID: 7, PID: 1, App: "Menu", OriginX: 300, OriginY: 200, LogicalW: 200, LogicalH: 100}}
+	eng, err := NewEngine(fb, Options{Memory: &MemorySession{}, Format: "png", MaxWidth: 900})
+	if err != nil {
+		t.Fatal(err)
+	}
+	shot, err := eng.ShotWindow(context.Background(), "Menu")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if shot.Out != (Size{W: 300, H: 160}) {
+		t.Fatalf("picture is %+v, want 300x160", shot.Out)
+	}
+	for range 2 { // again from the picture stored
+		at, err := eng.Resolve("@250,130")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if at.Screen != (FloatPoint{X: 550.5, Y: 330.5}) {
+			t.Fatalf("screen point = %+v, want the middle of pixel 550,330", at.Screen)
+		}
+	}
+}

@@ -19,6 +19,14 @@ const HostID = "local"
 // channel, its words to an agent (relays, reminders, a turn resumed); shown as Iridium.
 const SystemID = "system"
 
+// A linked Iridium's usage as a login here reads it (App.Usage): PeerUsageAll, its own usage page, as
+// a Member there (GET internal/nodes/{node}/settings/usage); PeerUsageOwn, this node's there alone
+// (GET internal/usage?peer=).
+const (
+	PeerUsageAll = "all"
+	PeerUsageOwn = "own"
+)
+
 // App is an app as listed, or the host (Host) or this node's app (Web) beside them. No secrets.
 type App struct {
 	Received     *LinkAccess    `json:"received,omitempty"`     // the incoming grant visible to this login
@@ -53,6 +61,8 @@ type App struct {
 	// node_sessions_down, peer_old, not_shared…
 	Why    string   `json:"why,omitempty"`
 	Shares []string `json:"shares,omitempty"`
+	// Usage: a linked Iridium's as this login reads it: PeerUsageAll, PeerUsageOwn, or "" nothing.
+	Usage string `json:"usage,omitempty"`
 	// Version: another Iridium's (a Link's app), its release as it last said (sessions.Hello);
 	// Old: its connection refused as of another version, "peer" (it is older) or "here" (this one
 	// is), till one is made (docs/link.md "版本").
@@ -236,12 +246,19 @@ type Computer struct {
 	Shell bool `json:"shell,omitempty"`
 	// CU: Computer Use (CapCU) is enabled on this computer connection.
 	CU bool `json:"cu,omitempty"`
+	// Link: Desktop App's own Link (Agent) module is enabled for this server (nil from an older client).
+	Link *bool `json:"link,omitempty"`
+	// ShellModOff / CUModOff: the desktop app's global 终端与文件 or Computer Use module is explicitly off.
+	ShellModOff bool `json:"shellModOff,omitempty"`
+	CUModOff    bool `json:"cuModOff,omitempty"`
 	// Roots: the folders it serves files under (its own paths); none: all but its keys and logins,
 	// or not known (Grant false).
 	Roots []string `json:"roots,omitempty"`
 	// Grant: it takes a grant (POST /v1/internal/machines/{id}/grant): Shell and Roots widened from
 	// here, confirmed at its terminal.
 	Grant bool `json:"grant,omitempty"`
+	// GrantFiles: it advertises CapGrantFiles (files: true/false toggle preserving saved roots).
+	GrantFiles bool `json:"grantFiles,omitempty"`
 	// Latency: the connection's last round trip (ms), by its heartbeat; 0 not known.
 	Latency int64 `json:"latency,omitempty"`
 	// Program: what connects it, as its hello says (Lite Bash and its version).
@@ -405,6 +422,18 @@ type PasskeyDevice struct {
 	Device Device `json:"device"`
 }
 
+// PeerGrant is a pending Link-roster grant on a remote node (Node = peer node ID here), queued
+// with an invite and written to that peer's incoming Link roster for this server once the invitee
+// joins.
+type PeerGrant struct {
+	Node    string   `json:"node"`
+	Admin   bool     `json:"admin,omitempty"`
+	Bash    bool     `json:"bash,omitempty"`
+	All     bool     `json:"all,omitempty"`
+	Guilds  []int64  `json:"guilds,omitempty"`
+	Harness []string `json:"harness,omitempty"`
+}
+
 // PendingInvite is a slot for a login of this node not taken yet.
 type PendingInvite struct {
 	ID        string `json:"id"`
@@ -415,6 +444,19 @@ type PendingInvite struct {
 	// Grant: what the login that takes it gets, the row it will have (PATCH internal/invites/{id}
 	// changes it till then).
 	Grant *MachineGrant `json:"grant,omitempty"`
+	// Peers: pending Link-roster grants on linked nodes, dispatched when this invite is taken.
+	Peers []PeerGrant `json:"peers,omitempty"`
+}
+
+// PendingPeerGrant is a cross-node member grant from an accepted invite waiting to sync
+// to a peer node, or kept visible after failure so an admin can inspect or dismiss it.
+type PendingPeerGrant struct {
+	Who       string    `json:"who"`
+	Node      string    `json:"node"`
+	Grant     PeerGrant `json:"grant"`
+	State     string    `json:"state"` // pending | failed
+	Error     string    `json:"error,omitempty"`
+	CreatedAt int64     `json:"createdAt"`
 }
 
 // Apps is GET /v1/internal/apps (ir apps): the host first, this node's app (with a public origin),
@@ -432,6 +474,8 @@ type Apps struct {
 	Joined []Joined `json:"joined,omitempty"`
 	// OwnName: this Iridium's own name, which a Link asks by at another unless given one; to the same.
 	OwnName string `json:"ownName,omitempty"`
+	// PendingPeerGrants: cross-node invite grants waiting to sync or failed on peer delivery (managers only).
+	PendingPeerGrants []PendingPeerGrant `json:"pendingPeerGrants,omitempty"`
 }
 
 // Me is GET /v1/internal/me: who calls. App: the app (Node for a browser and for this machine's
@@ -476,13 +520,26 @@ type Me struct {
 // NewInvite grants a new login access, or issues another device for Login. What is not said is not
 // given (Admin or Bash alone: every Harness).
 type NewInvite struct {
-	Name    string   `json:"name,omitempty"`
-	Admin   bool     `json:"admin,omitempty"`
-	Bash    bool     `json:"bash,omitempty"`
-	All     bool     `json:"all,omitempty"`
-	Guilds  []int64  `json:"guilds,omitempty"`
-	Harness []string `json:"harness,omitempty"`
-	Login   string   `json:"login,omitempty"`
+	Name    string      `json:"name,omitempty"`
+	Admin   bool        `json:"admin,omitempty"`
+	Bash    bool        `json:"bash,omitempty"`
+	All     bool        `json:"all,omitempty"`
+	Guilds  []int64     `json:"guilds,omitempty"`
+	Harness []string    `json:"harness,omitempty"`
+	Peers   []PeerGrant `json:"peers,omitempty"`
+	Login   string      `json:"login,omitempty"`
+}
+
+// EditInvite is PATCH /v1/internal/invites/{id}: updates the host grant and optionally replaces
+// pending cross-node grants (Peers == nil preserves existing peer grants).
+type EditInvite struct {
+	Admin   bool         `json:"admin,omitempty"`
+	Bash    bool         `json:"bash,omitempty"`
+	ICU     bool         `json:"icu,omitempty"`
+	All     bool         `json:"all,omitempty"`
+	Guilds  []int64      `json:"guilds,omitempty"`
+	Harness []string     `json:"harness,omitempty"`
+	Peers   *[]PeerGrant `json:"peers,omitempty"`
 }
 
 // Invite is a new invite of this node. URL holds the secret: only a login of this node (or a person's
@@ -764,6 +821,7 @@ type Needs struct {
 // is wider asked there, what is narrower not.
 type ComputerGrant struct {
 	Shell *bool    `json:"shell,omitempty"`
+	Files *bool    `json:"files,omitempty"`
 	CU    *bool    `json:"cu,omitempty"`
 	Roots []string `json:"roots,omitempty"`
 	Only  bool     `json:"only,omitempty"`

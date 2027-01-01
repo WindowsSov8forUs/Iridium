@@ -235,11 +235,78 @@ func (s *Server) cuBy(c caller, got *api.CUBy) *api.CUBy {
 		}
 		return by
 	}
-	by := &api.CUBy{Name: s.ch.Shown(c.session), Node: s.ownName()}
+	chID := s.cuChannelOf(c.session)
+	name := s.ch.Shown(c.session)
+	if chID != "" {
+		if nick := s.ch.ShownIn(chID, c.session); nick != "" {
+			name = nick
+		}
+	}
+	by := &api.CUBy{Name: name, Node: s.ownName(), Session: c.session}
 	if st, err := s.ss.State(c.session); err == nil {
 		by.Agent, by.Color, by.Face = st.Agent, st.Color, sessionFaceURL(st)
 	}
+	if chID != "" {
+		by.ChannelID = chID
+		if ch, ok := s.ch.Channel(chID); ok {
+			by.Channel = ch.Name
+		}
+	}
 	return by
+}
+
+// cuByForStream builds trusted caller attribution for GET /v1/internal/cu/stream.
+// Non-Link callers cannot spoof channel names; only an authenticated Link peer may
+// supply forwarded origin channel metadata (byChannelId/byChannel).
+func (s *Server) cuByForStream(c caller, channelID, linkChannelID, linkChannelName string) *api.CUBy {
+	by := s.cuBy(c, nil)
+	if by == nil {
+		by = &api.CUBy{}
+	}
+	if _, isLink := s.linkOf(c); isLink {
+		if linkChannelID != "" && by.ChannelID == "" {
+			by.ChannelID = linkChannelID
+		}
+		if linkChannelName != "" && by.Channel == "" {
+			by.Channel = linkChannelName
+		}
+	}
+	if channelID != "" && by.ChannelID == "" {
+		by.ChannelID = channelID
+	}
+	if by.ChannelID != "" && by.Channel == "" && (s.nonGuest(c) || s.seesID(c, by.ChannelID)) {
+		if ch, ok := s.ch.Channel(by.ChannelID); ok {
+			by.Channel = ch.Name
+		}
+	}
+	return by
+}
+
+func (s *Server) cuCaptures(w http.ResponseWriter, r *http.Request) {
+	c := callerOf(r)
+	if !c.machine() || !c.bare() {
+		refuse(w, fault.NoPermission, "local host only")
+		return
+	}
+	reply(w, http.StatusOK, s.cu.host.Captures())
+}
+
+func (s *Server) cuCapturesStop(w http.ResponseWriter, r *http.Request) {
+	c := callerOf(r)
+	if !c.machine() || !c.bare() {
+		refuse(w, fault.NoPermission, "local host only")
+		return
+	}
+	var req api.CUCaptureStop
+	if !readJSON(w, r, &req) {
+		return
+	}
+	if req.All {
+		s.cu.host.StopAllCaptures()
+	} else if strings.TrimSpace(req.ID) != "" {
+		s.cu.host.StopCapture(strings.TrimSpace(req.ID))
+	}
+	reply(w, http.StatusOK, s.cu.host.Captures())
 }
 
 // cuSession is the caller's own session by that name: its last picture and marks, never another

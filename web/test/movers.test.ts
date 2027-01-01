@@ -23,7 +23,6 @@ const using = (re: RegExp) =>
 test("an animation made by script only where it is listed", () => {
   expect(using(/\.animate\(/)).toEqual([
     "chat/channel/jump.ts", // the message a quote went to, lit for a moment (colour only)
-    "chat/longwords.tsx", // long words opened or folded: their own height
     "chat/scroll/send.ts", // a message sent: its words, its pictures, on their way over the page
     "chat/scroll/slide.ts", // the conversation meanwhile: what is seen of it, to where it already is
     "lamp.ts", // a lamp breathing in place (its opacity, its halo's size)
@@ -35,6 +34,7 @@ test("an animation made by script only where it is listed", () => {
 
 test("a conversation's scroll place written only by its follow, and where a thing goes to something", () => {
   expect(using(/\bscrollTop\s*[+-]?=[^=]|scrollIntoView\(|\.scrollTo\(/).filter((f) => f.startsWith("chat/"))).toEqual([
+    "chat/channel/chatlogpanel.tsx", // 聊天记录's own list: back where it was left, narrowed anew at its top
     "chat/channel/hand.tsx", // the phone's deck: its own strip, to the card in front or back to rest
     "chat/channel/jump.ts", // to the message a quote answers
     "chat/channel/wakelist.tsx", // 唤醒's own list: a Bot's logins, unfolded, into sight

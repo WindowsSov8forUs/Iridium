@@ -369,7 +369,7 @@ func (u *ui) startNotices() {
 	app := osnotice.App{ID: macapp.ID, Name: "Iridium", Icon: macapp.Icon, Dir: filepath.Join(filepath.Dir(p), "notices")}
 	if isPhone {
 		app.Icon, _ = assets.ReadFile("assets/tray.png")
-		app.Asks, app.Told, app.Kept, app.KeptText = say("审批"), say("提醒"), say("后台运行"), say("后台运行中，接收通知")
+		app.Asks, app.Told, app.Kept, app.KeptText, app.Voice = say("审批"), say("提醒"), say("后台运行"), say("后台运行中，接收通知"), say("语音中")
 	}
 	center, err := osnotice.Open(app, u.noticePressed, u.notices.again)
 	if err != nil {

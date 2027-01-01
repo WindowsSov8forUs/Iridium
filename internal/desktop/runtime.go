@@ -69,10 +69,7 @@ func Runtime(ctx context.Context, o RuntimeOptions) int {
 	j.WidenedCU = func(server string, shell, cu bool, roots []string) {
 		_, _ = updateConfig(func(c *Config) {
 			if s := c.server(server); s != nil {
-				if shell {
-					s.Off = false
-				}
-				s.NoShell, s.CU, s.Roots = !shell, cu, roots
+				applyWidenedCU(s, shell, cu, roots)
 			}
 		})
 	}
@@ -87,6 +84,8 @@ func Runtime(ctx context.Context, o RuntimeOptions) int {
 		srv.next = filepath.Join(d, "server.next")
 	}
 	endRuntimes(logf)
+	stopCapSock := serveRuntimeCaptures(ctx, cuh, logf)
+	defer stopCapSock()
 	handoverFor := func(pid int) func() bool {
 		if !c.serverOn() || !version.Tagged() {
 			return nil
@@ -746,4 +745,28 @@ func withoutEnv(env []string, name string) []string {
 		}
 	}
 	return out
+}
+
+// applyWidenedCU updates Server config after an executor grant. When roots is the empty no-fs
+// sentinel (files/shell disabled), s.Roots and s.NoShell are preserved intact so re-enabling
+// restores the previous folder restriction instead of widening to all folders.
+func applyWidenedCU(s *Server, shell, cu bool, roots []string) {
+	if executor.IsNoFSRoots(roots) {
+		if shell {
+			s.Off = false
+			s.NoShell = false
+			s.CU = cu
+			s.StandbyOff = false
+			return
+		}
+		s.Off = true
+		s.CU = cu
+		s.Standby = true
+		s.KeepAlive = true
+		s.StandbyOff = false
+		return
+	}
+	s.Off = false
+	s.StandbyOff = false
+	s.NoShell, s.CU, s.Roots = !shell, cu, roots
 }

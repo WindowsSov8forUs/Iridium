@@ -194,10 +194,47 @@ func TestUsedUsage(t *testing.T) {
 	if got := models(byChan); !slices.Equal(got, wantByChan) {
 		t.Fatalf("scope=used&by=channel: got %v, want %v", got, wantByChan)
 	}
-	b.want(200, "web", "GET", "/v1/internal/usage?peer="+A, nil, &u)
-	if got := models(u); !slices.Equal(got, []string{"b-at-a", "bot-at-a", "me-at-a", "zoned"}) {
-		t.Fatalf("peer A: %v", got)
+	// A's usage at B (App.Usage): a Member there reads A's own page, both scopes; another B's there
+	// alone; given nothing there, none, and the list of apps says so.
+	peer := func(want, path string, code int, ms ...string) {
+		t.Helper()
+		var l api.Apps
+		b.want(200, "web", "GET", "/v1/internal/apps", nil, &l)
+		i := slices.IndexFunc(l.Apps, func(x api.App) bool { return x.ID == A })
+		if i < 0 || l.Apps[i].Usage != want {
+			t.Fatalf("A's usage as the apps say it: want %q, %+v", want, l.Apps)
+		}
+		if code != 200 {
+			b.want(code, "web", "GET", path, nil, nil)
+			return
+		}
+		var u api.Usage
+		b.want(200, "web", "GET", path, nil, &u)
+		if got := models(u); !slices.Equal(got, ms) {
+			t.Fatalf("%s: %v, want %v", path, got, ms)
+		}
 	}
+	page, own := "/v1/internal/nodes/"+A+"/settings/usage?days=7", "/v1/internal/usage?peer="+A
+	peer(api.PeerUsageAll, page, 200, "a-own", "b-at-a", "bot-at-a", "me-at-a", "third", "zoned")
+	peer(api.PeerUsageAll, page+"&scope=used", 200, "a-at-b", "a-itself-at-b", "a-own")
+	peer(api.PeerUsageAll, page+"&scope=used&by=channel", 200, "a-at-b", "a-itself-at-b", "a-own")
+	given, _ := b.s.receivedAccess.Load(A)
+	give := func(g api.MachineMember) {
+		la := given.(api.LinkAccess)
+		g.Who = me
+		la.Users = []api.MachineMember{g}
+		b.s.receivedAccess.Store(A, la)
+	}
+	give(api.MachineMember{All: true, Harness: []string{"*"}})
+	peer(api.PeerUsageOwn, own, 200, "b-at-a", "bot-at-a", "me-at-a", "zoned")
+	off := b.s.links.List()[0]
+	no := false
+	if err := b.s.links.SetScope(off.ID, api.ServerLinkPatch{On: &no}); err != nil {
+		t.Fatal(err)
+	}
+	give(api.MachineMember{})
+	peer("", own, 403)
+	b.s.receivedAccess.Store(A, given)
 	b.want(403, bot.Token, "GET", "/v1/internal/usage?peer="+A, nil, nil)
 	b.want(422, "web", "GET", "/v1/internal/usage?peer=nope", nil, nil)
 	a.s.links.Close()

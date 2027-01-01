@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { ROOM, SIZE, STEP, drag, find, grab, letGo, makeWorld, release, step, unwear, walls, wear, type Scene, type Who, type World } from "../src/home/balls";
+import { ROOM, SIZE, STEP, drag, find, grab, lasts, letGo, makeWorld, release, step, unwear, walls, waveStrength, wear, type Scene, type Who, type World } from "../src/home/balls";
 import { lineOf } from "../src/home/line";
 import { TAP, TIER, WHOLE, strength } from "../src/home/stage-engine";
 
@@ -71,6 +71,21 @@ describe("the faces on the home page's line", () => {
     expect(tier1).toBeGreaterThan(0);
     expect(tier2).toBeGreaterThan(tier1);
     expect(tier3).toBeGreaterThan(tier2);
+  });
+
+  test("a short wave after a long wave expires on time without leaving NaN amplitude", () => {
+    const wd = makeWorld(mulberry32(23)), sc = { ...hilly(POOL.slice(0, 2), 1000), calm: true };
+    const big = strength(WHOLE), small = strength(TAP + 0.08);
+    letGo(wd, 500, 140, big);
+    go(wd, sc, 0.2);
+    letGo(wd, 500, 140, small);
+    expect(wd.swells).toHaveLength(2);
+    go(wd, sc, lasts(small) + 0.05, () => {
+      for (const s of wd.swells) expect(Number.isFinite(waveStrength(s))).toBe(true);
+    });
+    expect(wd.swells).toHaveLength(1);
+    expect(wd.swells[0]!.c).toBe(big);
+    expect(waveStrength({ x: 500, y: 140, c: small, age: lasts(small) + 0.2, had: new Set() })).toBe(0);
   });
 
   test("a crowd in one heap comes apart", () => {

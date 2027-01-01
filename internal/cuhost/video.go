@@ -60,6 +60,7 @@ type videoSizeSample struct {
 }
 
 type videoSubState struct {
+	kicked          bool
 	queue           []*EncodedPacket
 	waitingKey      bool
 	lastEnqueuedSeq int64
@@ -137,6 +138,9 @@ func (v *videoSubState) ackSuppressedLocked(now time.Time) bool {
 }
 
 func (v *videoSubState) enqueueLocked(pkt *EncodedPacket) bool {
+	if v.kicked {
+		return false
+	}
 	if pkt.DeltaErr {
 		v.waitingKey = true
 		v.queue = append(v.queue, pkt)

@@ -3,6 +3,7 @@ package sessions
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -177,6 +178,54 @@ func TestRemoteAbsentAcrossTTL(t *testing.T) {
 		<-oldDone
 		if r.Absent("s1") {
 			t.Fatal("expected Absent=false after reconnect")
+		}
+	})
+}
+
+// What an agent of another Iridium writes and thinks is told as it comes, joined, and always
+// before what it does next: its channel showed none of it till its message was whole.
+func TestPiecesInOrder(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		a, b := pipes()
+		local := &fake{}
+		feed := NewFeed(local)
+		go Serve(ctx, a, local, feed, hub.New(), peer{owns: map[string]bool{"s1": true}}, nodeA, t.Logf)
+		<-b.in
+		b.out <- Msg{Hello: &Hello{Node: nodeB, Wire: WireNow}}
+		b.out <- Msg{Sub: &[]string{"s1"}}
+		synctest.Wait()
+		told := func() (out []string) {
+			for len(b.in) > 0 {
+				if m := <-b.in; m.Notice != nil {
+					out = append(out, string(m.Notice.Kind)+":"+m.Notice.Text+m.Notice.Tool)
+				}
+			}
+			return out
+		}
+		told()
+		note := func(k session.NoticeKind, text string) {
+			for _, w := range local.watch {
+				w(session.Notice{Session: "s1", Turn: "t1", Kind: k, Text: text})
+			}
+		}
+		note(session.NoticeThinking, "a")
+		note(session.NoticeThinking, "b")
+		note(session.NoticeWriting, "c")
+		note(session.NoticeWriting, "d")
+		time.Sleep(hub.DraftEvery)
+		synctest.Wait()
+		// Written, and its agent at a long call: nothing more comes of it for a while.
+		if got, want := told(), []string{"thinking:ab", "writing:cd"}; !slices.Equal(got, want) {
+			t.Fatalf("as it writes: %q, want %q", got, want)
+		}
+		note(session.NoticeWriting, "e")
+		note(session.NoticeMessage, "cde")
+		time.Sleep(hub.DraftEvery)
+		synctest.Wait()
+		if got, want := told(), []string{"writing:e", "message:cde"}; !slices.Equal(got, want) {
+			t.Fatalf("as it is whole: %q, want %q", got, want)
 		}
 	})
 }

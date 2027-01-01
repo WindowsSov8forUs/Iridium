@@ -18,10 +18,13 @@ import { ahead as cacheAhead } from "./device/state";
 import { GitHubMark } from "./github";
 import { inApp, tellFun } from "./irapp";
 import { SizeRows } from "./looks";
+import { joinCodeAhead } from "./apps";
 import { NO_ME, phonesAhead, useApps, useMe } from "./data";
+import { isDesktopAppComputer } from "./machines";
 import { t, useLang } from "./i18n";
 import { LangSwitch, ThemeSwitch, type ThemePref } from "./me";
 import { membersAhead } from "./machineroster";
+import { peerMembersAhead } from "./peermembers";
 import { NODE_TYPE } from "./node";
 import { NodeChip, useNodeByID } from "./nodebadge";
 import { openRoles } from "./rolesopen";
@@ -43,7 +46,9 @@ export function SettingsPanel({ theme, setTheme, done }: { theme: ThemePref; set
   const fun = useFun();
   const saveMe = useSaveMe();
   const sight = useSettingsSight();
-  const linked = !!useApps().data?.apps?.some((a) => a.type === NODE_TYPE);
+  const peerNodes = useApps().data?.apps?.filter((a) => a.type === NODE_TYPE) ?? [];
+  const linked = peerNodes.length > 0;
+  const liteComputers = sight.remoteComputers.filter((a) => !isDesktopAppComputer(a));
   const binds = useBinds().filter((b) => b.here === me.id && b.state === "bound");
   const nodeOf = useNodeByID();
   const showDownload = !inApp();
@@ -54,8 +59,9 @@ export function SettingsPanel({ theme, setTheme, done }: { theme: ThemePref; set
     <div className="flex flex-col">
       <Rule />
       {sight.seesRoles && <Go icon={<VenetianMask size={16} />} label={t("settings.roles")} value={count(sight.roles.length)} go={() => (done(), openRoles())} />}
-      {sight.manages && <Go icon={<Users size={16} />} label={t("settings.members")} value={count(sight.logins.length)} go={to("members")} ahead={() => membersAhead(qc)} />}
-      {got && <Go icon={<Monitor size={16} />} label={t("manage.computers")} value={count(sight.remoteComputers.length)} go={to("computers")} ahead={() => phonesAhead(qc)} />}
+      {sight.manages && <Go icon={<Users size={16} />} label={t("settings.members")} value={count(sight.logins.length)} go={to("members")} ahead={() => { membersAhead(qc); peerMembersAhead(qc); }} />}
+      {(peerNodes.length > 0 || sight.manages) && <Go icon={<Link2 size={16} />} label="Link" value={count(peerNodes.length)} go={to("links")} />}
+      {got && <Go icon={<Monitor size={16} />} label={t("manage.computers")} value={count(liteComputers.length)} go={to("computers")} ahead={() => (joinCodeAhead(qc), phonesAhead(qc))} />}
       {sight.seesSecrets && <Go icon={<KeyRound size={16} />} label={t("manage.secrets")} value={count(sight.secrets?.length)} go={to("secrets")} />}
       {linked && (me.web || binds.length > 0) && (
         <Go

@@ -69,7 +69,7 @@ export function madeFor(kind: PreviewKind): "media" | "document" | undefined {
 /** url asking for that preview, unless it asks for a download or a preview already. */
 export function previewURL(url: string, kind: PreviewKind): string {
   const made = madeFor(kind);
-  if (!made) return url;
+  if (!made || url.startsWith("blob:")) return url; // one of this page's own: no server makes any
   const [base, query = ""] = url.split("?");
   const params = new URLSearchParams(query);
   if (!params.has("download") && !params.has("preview")) params.set("preview", made);

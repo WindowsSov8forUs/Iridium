@@ -8,7 +8,7 @@ type Center struct{}
 // Open readies them; press is told each key pressed. One pressed itself is told as mygo's own
 // (App.OnNotificationClick), which also starts the app for it.
 func Open(app App, press func(id, key string), _ func()) (*Center, error) {
-	return &Center{}, phone.OpenNotices(phone.NoticeWords{Asks: app.Asks, Told: app.Told, Kept: app.Kept, KeptText: app.KeptText, Icon: app.Icon}, press)
+	return &Center{}, phone.OpenNotices(phone.NoticeWords{Asks: app.Asks, Told: app.Told, Kept: app.Kept, KeptText: app.KeptText, Voice: app.Voice, Icon: app.Icon}, press)
 }
 
 // Allowed: the person lets the app notify.

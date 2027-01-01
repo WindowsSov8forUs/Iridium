@@ -115,6 +115,8 @@ export const FAULTS = {
   cu_denied: { told: false },
   /** no computer use on that computer */
   cu_not_supported: { told: true },
+  /** screen capture stopped on that computer */
+  cu_stopped: { told: false },
   /** declined at that computer, or no one answered there */
   declined: { told: false },
   /** the computer refuses that path or act */

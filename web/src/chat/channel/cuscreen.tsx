@@ -163,6 +163,27 @@ interface StreamSlot {
 }
 
 const slotPool = new Map<string, StreamSlot>();
+// Computers that stopped screen capture for this viewer; keyed by computer ref/host so
+// neither window/display changes nor switching channels to the same computer auto-reconnects.
+const stoppedComputers = new Map<string, string>();
+
+function stopKeysOf(...refs: Array<string | undefined>): string[] {
+  const out: string[] = [];
+  for (const r of refs) {
+    const k = r?.trim();
+    if (k && !out.includes(k)) out.push(k);
+  }
+  if (out.length === 0) out.push("__local__");
+  return out;
+}
+
+function stoppedMessageOf(...refs: Array<string | undefined>): string | undefined {
+  for (const k of stopKeysOf(...refs)) {
+    const msg = stoppedComputers.get(k);
+    if (msg !== undefined) return msg;
+  }
+  return undefined;
+}
 
 // Computer VP8 capability probe and failure tracking stay strictly separate from phoneVideoFailed.
 let vp8Supported: boolean | null = null;
@@ -589,6 +610,31 @@ function startSlotStream(slot: StreamSlot, url: string) {
         if (h.os === "android") slot.isPhone = true;
         if (h.kind === "error") {
           closeSlotVideo(slot);
+          if (h.errorCode === "cu_stopped") {
+            clearTimeout(slot.retryTimer);
+            clearTimeout(slot.idleTimer);
+            clearTimeout(slot.warmTimer);
+            slot.retryTimer = undefined;
+            slot.idleTimer = undefined;
+            slot.warmTimer = undefined;
+            slot.ac = null;
+            slot.runningUrl = "";
+            const name = hostShort(h.host || slot.stats.host);
+            const msg = name ? t("cu.stoppedOn", { host: name }) : t("code.cu_stopped");
+            for (const k of stopKeysOf(streamComputerKey(url), h.host, slot.stats.host)) {
+              stoppedComputers.set(k, msg);
+            }
+            publishSlotStats(slot, {
+              ...slot.stats,
+              status: "paused",
+              error: msg,
+              errorCode: "cu_stopped",
+              fps: 0,
+              ...(h.os ? { os: h.os } : {}),
+              revoked: false,
+            });
+            return "abort";
+          }
           const clearFrame = !!h.clear || slot.isPhone || slot.stats.os === "android" || h.os === "android";
           if (clearFrame) clearTargetFrames(slot);
           publishSlotStats(slot, {
@@ -767,20 +813,26 @@ onCUScreenResetForTest(() => {
     sl.subs.clear();
   }
   slotPool.clear();
+  stoppedComputers.clear();
 });
 
 function useCUStream(
   canvasRef: React.RefObject<HTMLCanvasElement | null>,
   opts: StreamOpts,
-): StreamStats {
+): { stats: StreamStats; resume: () => void } {
   const docVisible = useDocVisible();
   const hasTarget = !!(opts.computer || opts.channel);
   const active = opts.visible && !opts.paused && docVisible && hasTarget;
   const slotKey = makeSlotKey(opts);
+  const [resumeSeq, setResumeSeq] = useState(0);
 
   const computeInitialStats = (): StreamStats => {
     if (!hasTarget) return { ...EMPTY_STATS, status: "error" };
     const slot = getOrCreateSlot(slotKey, opts, active, hasTarget);
+    const stoppedMsg = stoppedMessageOf(opts.computer, slot.stats.host);
+    if (stoppedMsg !== undefined) {
+      return { ...slot.stats, status: "paused", error: stoppedMsg, errorCode: "cu_stopped", fps: 0, revoked: false };
+    }
     if (opts.paused) return { ...slot.stats, status: "paused", fps: 0 };
     if (slot.stats.hasFrame) return slot.stats;
     return {
@@ -802,6 +854,17 @@ function useCUStream(
     };
   }, [opts.usePhoneStream, opts.isPhone, opts.tier]);
   const [stats, setStats] = useState<StreamStats>(computeInitialStats);
+  const resume = useCallback(() => {
+    const slot = slotPool.get(slotKey);
+    for (const k of stopKeysOf(opts.computer, slot?.stats.host)) {
+      stoppedComputers.delete(k);
+    }
+    if (slot) {
+      slot.stats = { ...slot.stats, status: "connecting", error: "", errorCode: "" };
+      setStats(slot.stats);
+    }
+    setResumeSeq((n) => n + 1);
+  }, [slotKey, opts.computer]);
 
   // Synchronously adopt cached slot stats during render on session/host switches so "连接中" never flashes.
   if (boundKey !== slotKey) {
@@ -880,7 +943,21 @@ function useCUStream(
       ? api.phoneStreamURL({ phone: opts.computer, video: video === true })
       : api.cuStreamURL({ computer: opts.computer, channel: opts.channel, window: opts.windowId, display: opts.displayId, tier: opts.tier, video });
 
-    if (slot.runningUrl !== wantUrl || (slot.ac === null && slot.retryTimer === undefined)) {
+    const stoppedMsg = stoppedMessageOf(opts.computer, slot.stats.host);
+    if (stoppedMsg !== undefined) {
+      stopSlotStream(slot, "paused");
+      publishSlotStats(slot, {
+        ...slot.stats,
+        status: "paused",
+        error: stoppedMsg,
+        errorCode: "cu_stopped",
+        fps: 0,
+        revoked: false,
+      });
+      if (slot.stats.hasFrame && canvasRef.current) {
+        blitCanvas(slot.buffer, canvasRef.current);
+      }
+    } else if (slot.runningUrl !== wantUrl || (slot.ac === null && slot.retryTimer === undefined)) {
       startSlotStream(slot, wantUrl);
     } else {
       setStats(slot.stats);
@@ -903,9 +980,9 @@ function useCUStream(
         }
       }
     };
-  }, [active, docVisible, hasTarget, slotKey, opts.visible, opts.paused, opts.isPhone, opts.usePhoneStream, opts.computer, opts.channel, opts.windowId, opts.displayId, opts.tier, canvasRef, vp8Supported]);
+  }, [active, docVisible, hasTarget, slotKey, opts.visible, opts.paused, opts.isPhone, opts.usePhoneStream, opts.computer, opts.channel, opts.windowId, opts.displayId, opts.tier, canvasRef, vp8Supported, resumeSeq]);
 
-  return stats;
+  return { stats, resume };
 }
 
 function hostShort(host?: string): string {
@@ -1301,7 +1378,7 @@ export function CUScreenOverlay({
   const selectedInfo = allHosts.find((h) => h.host === effectiveHost);
   const knownPhone = selectedInfo?.kind === "phone" || (followChannelTarget && live?.kind === "phone");
   const tier: StreamTier = !expanded ? "mini" : !knownPhone && (controlling || highFps) ? "high" : "large";
-  const stats = useCUStream(canvasRef, {
+  const { stats, resume: resumeStream } = useCUStream(canvasRef, {
     visible,
     paused,
     isPhone: knownPhone,
@@ -1312,11 +1389,16 @@ export function CUScreenOverlay({
     displayId: effectiveDisplay,
     tier,
   });
+  const hostStopped = stats.errorCode === "cu_stopped";
   const isPhone = knownPhone || stats.os === "android";
-  const activeControl = controlling && !isPhone;
+  const activeControl = controlling && !isPhone && !hostStopped;
   useEffect(() => {
-    if (isPhone && controlling) setControlling(false);
-  }, [isPhone, controlling]);
+    if ((isPhone || hostStopped) && controlling) {
+      setControlling(false);
+      setZoom2x(false);
+      setRightArmed(false);
+    }
+  }, [isPhone, hostStopped, controlling]);
 
   const [phoneInputRevoked, setPhoneInputRevoked] = useState(false);
   const [phoneWaking, setPhoneWaking] = useState(false);
@@ -1503,6 +1585,7 @@ export function CUScreenOverlay({
       if (on) {
         setExpanded(true);
         setPaused(false);
+        if (stats.errorCode === "cu_stopped") resumeStream();
         requestAnimationFrame(focusStage);
       } else {
         setZoom2x(false);
@@ -2116,7 +2199,7 @@ export function CUScreenOverlay({
             </Tip>
           ))}
 
-          {expanded && (
+          {expanded && stats.errorCode !== "cu_stopped" && (
             <Tip label={paused ? t("cu.resume") : t("cu.pause")} side="bottom">
               <button
                 type="button"
@@ -2255,7 +2338,28 @@ export function CUScreenOverlay({
           )}
         </div>
 
-        {!stats.hasFrame && (
+        {stats.errorCode === "cu_stopped" && (
+          <div
+            role="status"
+            aria-live="polite"
+            className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-black/55 px-3 text-center text-xs"
+            style={{ color: "oklch(0.92 0 0)" }}
+          >
+            <span>{stats.error || t("code.cu_stopped")}</span>
+            <button
+              type="button"
+              onClick={() => {
+                setPaused(false);
+                resumeStream();
+              }}
+              className={cn(KEY, "h-7 border border-edge bg-paper px-2.5 text-xs font-medium text-ink pointer-coarse:h-9")}
+            >
+              {t("cu.resume")}
+            </button>
+          </div>
+        )}
+
+        {!stats.hasFrame && stats.errorCode !== "cu_stopped" && (
           stats.status === "error" ? (
             isPhone && stats.errorCode === "screen_off" && !phoneRevoked && !paused ? (
               <div

@@ -10,9 +10,9 @@ import { fencedAt, inlineCodeSpans, type InlineCodeSpan } from "../codeparts";
 import { seeMath } from "../mathload";
 import { onOf, recvOf } from "./scripts";
 import { agentID, appPrefix, isAgent, loginID, pairOf, who } from "../../who";
-import { agentName, lampOf } from "../../ui";
-import type { LiveLamps } from "../../store";
-import { nodeOf } from "../../node";
+import { agentName, lampOf, sessionStatusText, statusText } from "../../ui";
+import { useCarriedPick, type LiveLamps } from "../../store";
+import { isFar, nodeOf } from "../../node";
 
 /** Who said a message, or did what an event tells of (who.ts): an agent of the channel (its
  *  session, the nick it is called by, what it ran as), a person (their tag), a script of the
@@ -290,13 +290,13 @@ export const isSystem = (id: string) => id === SystemID;
  *  the middle by its kind, whoever did it. */
 export const isEvent = (m: Pick<Msg, "kind">) => m.kind === "event";
 
-/** m of the log as the page draws it; none for one without a number. */
-export function msgOf(m: ChannelMessage): Msg | undefined {
+/** m of the log as the page draws it; none for one without a number. math: its math is drawn there. */
+export function msgOf(m: ChannelMessage, math = true): Msg | undefined {
   const n = Number(m.id);
   if (!Number.isInteger(n) || n <= 0) return undefined;
   const b = blockOf({ id: m.id, content: m.content, created_at: m.created_at });
   // The math renderer fetched as math comes, before its row is drawn (mathload.ts).
-  if (b.text) seeMath(b.text);
+  if (math && b.text) seeMath(b.text);
   const u = m.user;
   // Who it is (who.ts, by its ID), of this Iridium or of another: an agent of another is one as
   // this one's are.
@@ -720,6 +720,26 @@ export function channelLamp(own: Status, members: Status[]): Status {
   if (members.includes("waiting")) return "waiting";
   if (WORKING.has(own)) return own;
   return members.some((s) => WORKING.has(s)) ? "running" : own;
+}
+
+/** Live status lamp and matching label for a session/channel row, shared by sidebar rows and the chat top bar. */
+export function useRowLamp(
+  s: Pick<Session, "id" | "status" | "needs" | "needsFor" | "needsMore" | "channel" | "background" | "agents"> | undefined,
+  { live: watchLive = false, asked = false, kidsAt = false, viewer }: { live?: boolean; asked?: boolean; kidsAt?: boolean; viewer?: string } = {},
+): { status: Status; told: string } {
+  const far = !!s && isFar(s.id);
+  const ags = s?.agents;
+  const ownLamp: Status = s ? lampOf(s, viewer) : "idle";
+  const base = useCarriedPick<LiveLamps, Status>(s && watchLive && !far && ags?.length ? "liveLamps" : null, (live) => {
+    if (!s) return "idle";
+    const lamps = memberLamps(s.id, ags ?? [], live);
+    if (kidsAt) lamps.push("running");
+    return channelLamp(ownLamp, lamps);
+  });
+  if (!s) return { status: "idle", told: "" };
+  const status = asked && !WORKING.has(base) ? "waiting" : base;
+  const told = status !== base ? statusText("waiting") : base !== ownLamp ? statusText(base) : sessionStatusText(s, viewer);
+  return { status, told };
 }
 
 /** The states the stream is asked for besides the channel's own: its other agents' sessions

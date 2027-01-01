@@ -6,7 +6,7 @@ import { QueryClientProvider } from "@tanstack/react-query";
 import { act, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
-import { api, clientAt, queryClient } from "../src/api/client";
+import { api, queryClient } from "../src/api/client";
 import type { App, Login, Me, ServerLink } from "../src/api/types.gen";
 import { setLang, t } from "../src/i18n";
 import { accessQ, linkAccessQ, membersAhead, peerLoginsQ } from "../src/machineroster";
@@ -281,7 +281,7 @@ describe("Settings v3 (S2)", () => {
 
     const el = await draw(<SettingsWindow theme="auto" setTheme={() => {}} />);
 
-    // 1. Delete personal computer in two immediate clicks.
+    // 1. Delete personal computer in two immediate clicks (no ir-app program -> listed under Lite Bash page).
     await click(el.querySelector<HTMLElement>('[data-flip="settings:computers"]')!);
     await click(el.querySelector<HTMLElement>('[data-flip="item:computer:mac"]')!);
     const delBtn = [...el.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent?.trim() === t("apps.deleteComputer"))!;
@@ -322,22 +322,22 @@ describe("Settings v3 (S2)", () => {
     expect(el.querySelector('[data-flip="item:actor:home/script:cron:nightly"]')!.textContent).toContain(t("actors.disabled"));
   });
 
-  test("a linked server's settings have no row of one's own page, which is this Iridium's", async () => {
+  test("top-bar server perspective switcher is removed; top row opens local server directly", async () => {
     const node = "bezws27lqpb3rnkp";
-    const there = { ownName: "StarFX", apps: [HOST], logins: LOGINS, invites: [], links: [] };
     const peer = { ...PEER, id: node, linkGrant: { admin: true, bash: true } } as App;
     const here = { ownName: "Kumo-2", apps: [HOST, peer], logins: LOGINS, invites: [], links: [OUT_LINK] };
     queryClient.setQueryData(["apps"], here);
     vi.spyOn(api, "apps").mockResolvedValue(here as never);
-    clientAt(node).setQueryData(["me"], ME);
-    clientAt(node).setQueryData(["apps"], there);
     const el = await draw(<SettingsWindow fullPage theme="auto" setTheme={() => {}} />);
-    expect(el.querySelector('[data-flip="settings:me"]')).toBeTruthy();
-    await click(el.querySelector("[data-server-pick]"));
-    await click([...document.querySelectorAll('[role="menuitem"]')].find((x) => x.textContent!.includes("StarFX-GServ")));
-    expect(el.querySelector('[data-flip="settings:ir"]')?.textContent).toContain("StarFX");
-    expect(el.querySelector('[data-flip="settings:harness"]')).toBeTruthy();
-    expect(el.querySelector('[data-flip="settings:me"]')).toBeNull();
+    const meRow = el.querySelector('[data-flip="settings:me"]');
+    expect(meRow).toBeTruthy();
+    expect(meRow?.textContent).not.toContain("Kumo-2");
+    expect(meRow?.textContent).not.toContain("Admin");
+    expect(el.querySelector("[data-server-pick]")).toBeNull();
+    expect(el.querySelector('[data-flip="settings:ir"]')?.textContent).toContain("Kumo-2");
+    await click(el.querySelector('[data-flip="settings:ir"]'));
+    // Duplicate idleReap removed from IrPage (kept only in HarnessOverviewPage).
+    expect(el.textContent).not.toContain(t("manage.idle"));
   });
 
   test("on a computer: each page opened from the list at its side, and the key back closes the settings", async () => {

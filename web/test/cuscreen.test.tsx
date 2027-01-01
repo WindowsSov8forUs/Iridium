@@ -1010,4 +1010,89 @@ describe("CUScreenOverlay", () => {
       el.remove();
     }
   });
+
+  test("cu_stopped exits control mode, stays paused across window/channel switches, and reconnects only on explicit resume", async () => {
+    const urls: string[] = [];
+    const inputs: string[] = [];
+    const controllers: ReadableStreamDefaultController<Uint8Array>[] = [];
+    vi.stubGlobal("fetch", async (input: string | URL | Request) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      if (url.includes("/v1/internal/cu/stream")) {
+        urls.push(url);
+        return new Response(new ReadableStream({ start(c) { controllers.push(c); } }), { status: 200 });
+      }
+      if (url.includes("/v1/internal/cu/input")) {
+        inputs.push(url);
+        return Response.json({ ok: true });
+      }
+      return Response.json({});
+    });
+    const el = document.createElement("div");
+    document.body.append(el);
+    const root = createRoot(el);
+    const qc = makeClient();
+    qc.setQueryData(["cuHosts"], [{ host: "host@kumodeMac", name: "kumodeMac", os: "darwin", supported: true }]);
+    setCarried("cu:ch-stop-a", { active: true, liveCap: true, host: "host@kumodeMac", seq: 1, actions: [] });
+    setCarried("cu:ch-stop-b", { active: false, liveCap: false, seq: 0, actions: [] });
+    try {
+      await act(async () => { root.render(<QueryClientProvider client={qc}><CUScreenOverlay id="ch-stop-a" /></QueryClientProvider>); });
+      await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+      // Enter expanded control mode before cu_stopped arrives.
+      const expandBtn = el.querySelector(`button[aria-label="${t("cu.expand")}"]`) as HTMLButtonElement;
+      await act(async () => { expandBtn.click(); });
+      const ctrlBtn = Array.from(el.querySelectorAll("button")).find((b) => b.textContent?.includes(t("cu.control"))) as HTMLButtonElement;
+      await act(async () => { ctrlBtn.click(); });
+      await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+      const beforeStopCount = urls.length;
+      expect(beforeStopCount).toBeGreaterThanOrEqual(1);
+
+      // Host sends terminal cu_stopped packet and closes the active stream.
+      const stopPkt = encodeWirePacket({ seq: 0, kind: "error", host: "host@kumodeMac", os: "darwin", errorCode: "cu_stopped", error: "screen capture stopped on that computer" }, new Uint8Array(0));
+      await act(async () => {
+        controllers.at(-1)!.enqueue(stopPkt);
+        controllers.at(-1)!.close();
+        for (let i = 0; i < 8; i++) await Promise.resolve();
+      });
+      // Keyboard input and pointerdown on the overlay must NOT be forwarded to the stopped computer.
+      const stage = el.querySelector("[tabindex]") as HTMLElement | null;
+      await act(async () => {
+        stage?.dispatchEvent(new KeyboardEvent("keydown", { key: "a", bubbles: true }));
+      });
+      expect(inputs.length).toBe(0);
+      expect(el.textContent).toContain(t("cu.stoppedOn", { host: "kumodeMac" }));
+      expect(urls.length).toBe(beforeStopCount);
+
+      // Agent switching to a different window on the same computer must NOT auto-reconnect.
+      setCarried("cu:ch-stop-a", { active: true, liveCap: true, host: "host@kumodeMac", windowId: 202, seq: 2, actions: [] });
+      await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+      expect(urls.length).toBe(beforeStopCount);
+
+      // Switching to another channel watching the SAME computer must NOT auto-reconnect either.
+      setCarried("cu:ch-stop-c", { active: true, liveCap: true, host: "host@kumodeMac", windowId: 303, seq: 1, actions: [] });
+      await act(async () => { root.render(<QueryClientProvider client={qc}><CUScreenOverlay id="ch-stop-c" /></QueryClientProvider>); });
+      await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+      expect(urls.length).toBe(beforeStopCount);
+      expect(el.textContent).toContain(t("cu.stoppedOn", { host: "kumodeMac" }));
+
+      // Returning to the original channel still stays paused.
+      await act(async () => { root.render(<QueryClientProvider client={qc}><CUScreenOverlay id="ch-stop-a" /></QueryClientProvider>); });
+      await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+      expect(urls.length).toBe(beforeStopCount);
+      expect(el.textContent).toContain(t("cu.stoppedOn", { host: "kumodeMac" }));
+
+      // Clicking Resume explicitly reconnects.
+      const resumeBtn = Array.from(el.querySelectorAll("button")).find((b) => b.textContent === t("cu.resume")) as HTMLButtonElement;
+      expect(resumeBtn).toBeTruthy();
+      await act(async () => {
+        resumeBtn.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0 }));
+        resumeBtn.click();
+      });
+      await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+      expect(inputs.length).toBe(0);
+      expect(urls.length).toBe(beforeStopCount + 1);
+    } finally {
+      try { await act(async () => root.unmount()); } catch {}
+      el.remove();
+    }
+  });
 });

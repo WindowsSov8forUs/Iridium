@@ -345,7 +345,7 @@ describe("far channel + invite tabs", () => {
         </QueryClientProvider>,
       ),
     );
-    const tabBtn = (label: string) => [...document.body.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent?.includes(label));
+    const tabBtn = (label: string) => [...document.body.querySelectorAll<HTMLButtonElement>("button[data-invite-tab]")].find((b) => b.textContent?.includes(label));
     expect(tabBtn(t("term.local"))).toBeTruthy();
     expect(tabBtn("Bot")).toBeUndefined();
     expect(tabBtn("starfx")).toBeTruthy();
@@ -400,6 +400,7 @@ describe("far channel + invite tabs", () => {
         </QueryClientProvider>,
       ),
     );
+    await act(async () => document.body.querySelector<HTMLButtonElement>("[data-bot-toggle]")!.click());
     const scout = [...document.body.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((el) => el.textContent?.includes("Scout"));
     expect(scout).toBeTruthy();
     // Flat direct toggle: clicking adds otae/bot:k1 while keeping "*".
@@ -432,9 +433,9 @@ describe("SessionFace on a far channel (#885)", () => {
     const a2 = "/v1/internal/nodes/otae/avatar?src=%2Fv1%2Finternal%2Fchannels%2Fk2%2Favatar&v=2";
     const single = { id: FAR, node: "otae", agent: "", cwd: "", status: "idle", hosted: false, live: false, updatedAt: 1, channel: true, agents: [{ session: "k1", agent: "claude", avatar: a1 }] } as unknown as Session;
     const multi = { ...single, agents: [{ session: "k1", agent: "claude", avatar: a1 }, { session: "k2", agent: "codex", avatar: a2 }] } as unknown as Session;
-    const bar1 = await draw(<Tooltip.Provider><Bar s={single} /></Tooltip.Provider>);
+    const bar1 = await draw(<Tooltip.Provider><Bar s={single} asked={false} kidsAt={false} /></Tooltip.Provider>);
     expect([...bar1.querySelectorAll("img")].map((i) => i.getAttribute("src"))).toContain(a1);
-    const bar2 = await draw(<Tooltip.Provider><Bar s={multi} /></Tooltip.Provider>);
+    const bar2 = await draw(<Tooltip.Provider><Bar s={multi} asked={false} kidsAt={false} /></Tooltip.Provider>);
     const bar2Srcs = [...bar2.querySelectorAll("img")].map((i) => i.getAttribute("src"));
     expect(bar2Srcs).toContain(a1);
     expect(bar2Srcs).toContain(a2);
@@ -446,7 +447,7 @@ describe("SessionFace on a far channel (#885)", () => {
         { member: "otae/agent:k2", name: "Ren", node: "otae", agent: "codex", avatar: a2 },
       ],
     });
-    const card = await draw(<ChannelCard id={FAR} agent={"" as never} />);
+    const card = await draw(<ChannelCard id={FAR} agent={"" as never} asked={false} kidsAt={false} />);
     const cardSrcs = [...card.querySelectorAll("img")].map((i) => i.getAttribute("src"));
     expect(cardSrcs).toContain(a1);
     expect(cardSrcs).toContain(a2);

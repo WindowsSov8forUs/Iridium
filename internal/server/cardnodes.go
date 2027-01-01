@@ -120,6 +120,18 @@ func (s *Server) prepareAgent(ctx context.Context, c caller, ch string, req *api
 	if err := s.memberNode(req); err != nil {
 		return err
 	}
+	if req.Template != "" {
+		req.UsedTemplate = req.Template
+		if req.TemplateNode != "" && !s.isSelf(req.TemplateNode) {
+			req.UsedTemplateNode = req.TemplateNode
+		}
+	}
+	if req.Appearance != "" {
+		req.UsedAppearance = req.Appearance
+		if req.AppearanceNode != "" && !s.isSelf(req.AppearanceNode) {
+			req.UsedAppearanceNode = req.AppearanceNode
+		}
+	}
 	return s.prepareMemberCards(ctx, c, "", ch, req)
 }
 

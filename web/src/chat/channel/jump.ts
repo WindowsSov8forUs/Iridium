@@ -12,8 +12,11 @@ type Get = (id: string, q: { around?: number; after?: number; limit?: number }) 
 
 /** Farther back than this before those held, a message gone to is held alone, the page around it
  *  (ChannelLog.hold), not with all between: thousands read and drawn at once froze the page
- *  (StarFreedomX, 2026-12-15). */
-export const FAR = 500;
+ *  (StarFreedomX, 2026-12-15); some hundreds, a second of it on a phone (kumo, 2027-01-02). */
+export const FAR = 120;
+/** How many on each side of a message gone to are brought with it: a screen or two; the rest come
+ *  as they are scrolled to. */
+export const NEAR = 20;
 
 /** Message n of log and those around it, when it is before those held (Satori's message.list
  *  around), or after them while the newer are left out (ChannelLog.behind), and all between it and
@@ -25,7 +28,7 @@ export async function around(log: ChannelLog, n: number, get: Get = (id, q) => a
   if (log.behind && n > log.end) return forward(log, n, get);
   if (n >= first || !log.more) return false;
   const since = log.mark();
-  const p = await get(log.id, { around: n });
+  const p = await get(log.id, { around: n, limit: NEAR });
   const num = (m: ChannelMessage) => Number(m.id);
   const got = p.data.filter((m) => num(m) < first);
   if (!got.length) return false;
@@ -53,7 +56,7 @@ async function forward(log: ChannelLog, n: number, get: Get): Promise<boolean> {
   const end = log.end;
   if (n - end > FAR) {
     const since = log.mark();
-    const p = await get(log.id, { around: n });
+    const p = await get(log.id, { around: n, limit: NEAR });
     if (!p.data.length) return false;
     // Moved meanwhile (scrolled on, gone back to the newest): what is held now stays.
     if (log.behind && log.end === end) log.hold(p, since);

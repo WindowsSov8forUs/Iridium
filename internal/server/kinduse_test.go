@@ -10,6 +10,9 @@ import (
 	"testing"
 
 	"github.com/kumoSleeping/iridium/internal/api"
+	"github.com/kumoSleeping/iridium/internal/satori"
+	"github.com/kumoSleeping/iridium/internal/store"
+	"github.com/kumoSleeping/iridium/internal/webapp"
 )
 
 func testPNG(t *testing.T) []byte {
@@ -152,4 +155,163 @@ func TestKindUseRecentAndModelAvatar(t *testing.T) {
 	if !foundCarbon {
 		t.Fatalf("expected restored carbon entry in %+v", afterRestore)
 	}
+}
+
+func TestKindUseCardsAndGlobalScope(t *testing.T) {
+	l := start(t)
+	who := l.s.personID(l.s.meID())
+
+	// Same model with and without template/appearance stay independent slots.
+	if !l.s.noteKindUse(who, api.KindUse{
+		Agent:  api.AgentClaude,
+		Model:  "opus",
+		Effort: "high",
+		Used:   1000,
+	}) {
+		t.Fatal("noteKindUse bare failed")
+	}
+	if !l.s.noteKindUse(who, api.KindUse{
+		Agent:        api.AgentClaude,
+		Model:        "opus",
+		Effort:       "max",
+		Template:     "tpl-1",
+		TemplateNode: "otae",
+		Used:         2000,
+	}) {
+		t.Fatal("noteKindUse templated failed")
+	}
+
+	// Another user's local entry (allowed for caller) and unlinked remote entry (filtered out).
+	other := l.s.personID("alice")
+	if !l.s.noteKindUse(other, api.KindUse{
+		Agent:    api.AgentDsh,
+		Model:    "v4",
+		Template: "tpl-2",
+		Used:     2500,
+	}) {
+		t.Fatal("noteKindUse other local failed")
+	}
+	if !l.s.noteKindUse(other, api.KindUse{
+		Node:  "ghost-node",
+		Agent: api.AgentClaude,
+		Model: "opus",
+		Used:  3000,
+	}) {
+		t.Fatal("noteKindUse other remote failed")
+	}
+	// Duplicate of caller's bare slot from another user should not shadow caller's own entry.
+	if !l.s.noteKindUse(other, api.KindUse{
+		Agent:  api.AgentClaude,
+		Model:  "opus",
+		Effort: "low",
+		Used:   4000,
+	}) {
+		t.Fatal("noteKindUse other dup failed")
+	}
+
+	// Default scope=me returns only caller's two entries (templated + bare).
+	var mine []api.KindUse
+	l.want(200, "web", "GET", "/v1/internal/model-uses?used=recent", nil, &mine)
+	if len(mine) != 2 || mine[0].Template != "tpl-1" || mine[0].TemplateNode != "otae" || mine[1].Template != "" {
+		t.Fatalf("unexpected personal uses: %+v", mine)
+	}
+
+	// scope=all merges allowed entries from other users with By, filters ghost-node, and keeps caller's own slot.
+	var all []api.KindUse
+	l.want(200, "web", "GET", "/v1/internal/model-uses?used=recent&scope=all", nil, &all)
+	if len(all) != 3 {
+		t.Fatalf("expected 3 visible global uses, got %+v", all)
+	}
+	if all[0].Agent != api.AgentDsh || all[0].Template != "tpl-2" || all[0].By == "" {
+		t.Fatalf("expected alice's dsh/tpl-2 first with By, got %+v", all[0])
+	}
+	if all[1].Template != "tpl-1" || all[1].By != "" {
+		t.Fatalf("expected caller's templated entry second, got %+v", all[1])
+	}
+	if all[2].Agent != api.AgentClaude || all[2].Template != "" || all[2].Effort != "high" || all[2].By != "" {
+		t.Fatalf("expected caller's own bare claude/opus preserved, got %+v", all[2])
+	}
+
+	// Deleting only the templated combo leaves the bare model entry untouched.
+	l.want(200, "web", "DELETE", "/v1/internal/model-uses?agent=claude&model=opus&template=tpl-1&templateNode=otae", nil, nil)
+	var afterDel []api.KindUse
+	l.want(200, "web", "GET", "/v1/internal/model-uses?used=recent", nil, &afterDel)
+	var active []api.KindUse
+	for _, u := range afterDel {
+		if !u.Hidden {
+			active = append(active, u)
+		}
+	}
+	if len(active) != 1 || active[0].Template != "" || active[0].Model != "opus" {
+		t.Fatalf("expected bare claude/opus to remain after deleting templated combo, got %+v", active)
+	}
+}
+
+func TestKindUseTemplateNoPhantomAndGuestScopeBlocked(t *testing.T) {
+	l := start(t)
+
+	// 1. Launching once with a template and no model fills in the session's resolved model into the single templated entry.
+	var tpl api.Template
+	l.want(200, "web", "POST", "/v1/internal/templates", api.NewTemplate{Name: "Supervisor", Persona: "watch"}, &tpl)
+	ch := l.create(200, "web", api.NewSession{Agent: api.AgentClaude, Cwd: atHost(l.work), Text: "first", Template: tpl.ID})
+	l.waitReply("web", ch, "ok: first")
+
+	var recent []api.KindUse
+	l.want(200, "web", "GET", "/v1/internal/model-uses?used=recent", nil, &recent)
+	if len(recent) != 1 || recent[0].Template != tpl.ID || recent[0].Model == "" {
+		t.Fatalf("expected 1 templated entry with resolved model filled in, got %+v", recent)
+	}
+
+	// 1b. Launching once without naming a model records only 1 bare entry with the actual model,
+	// and switching models in that session updates it to the switched model.
+	ch2 := l.create(200, "web", api.NewSession{Agent: api.AgentClaude, Cwd: atHost(l.work), Text: "second"})
+	l.waitReply("web", ch2, "ok: second")
+	var recent2 []api.KindUse
+	l.want(200, "web", "GET", "/v1/internal/model-uses?used=recent", nil, &recent2)
+	if len(recent2) != 2 || recent2[0].Template != "" || recent2[0].Model == "" {
+		t.Fatalf("expected 2 entries (bare with resolved model + templated), got %+v", recent2)
+	}
+	for _, a := range l.memberIDs(ch2) {
+		l.want(200, "web", "PUT", "/v1/internal/sessions/"+a+"/model", api.SetModel{Model: "haiku"}, nil)
+	}
+	l.send("web", ch2, api.Send{Text: "third"})
+	l.waitReply("web", ch2, "ok: third")
+	var afterSwitch []api.KindUse
+	l.want(200, "web", "GET", "/v1/internal/model-uses?used=recent", nil, &afterSwitch)
+	if len(afterSwitch) != 2 || afterSwitch[0].Model != "haiku" || afterSwitch[0].Template != "" {
+		t.Fatalf("expected switched model haiku recorded without empty-model duplicate, got %+v", afterSwitch)
+	}
+
+	// 2. A guest (no host grant, or guild-only grant) calling scope=all never sees other users' history.
+	other := l.s.personID("alice")
+	l.s.noteKindUse(other, api.KindUse{Agent: api.AgentClaude, Model: "opus", Used: 1000})
+	l.s.noteKindUse(other, api.KindUse{Agent: api.AgentDsh, Model: "pro", Template: "tpl-9", Used: 2000})
+
+	info, err := l.s.gate().CreateWebLogin("guest")
+	if err != nil {
+		t.Fatal(err)
+	}
+	l.s.joined(webapp.Joined{Endpoint: info})
+	hdr := http.Header{HeaderLogin: {info.ID}, satori.HeaderPlatform: {l.s.self}}
+
+	checkGuest := func(label string) {
+		t.Helper()
+		var got []api.KindUse
+		if code := l.doWith(l.s.webToken, "GET", "/v1/internal/model-uses?used=recent&scope=all", nil, &got, hdr); code != http.StatusOK {
+			t.Fatalf("%s: status = %d, want 200", label, code)
+		}
+		if len(got) != 0 {
+			t.Fatalf("%s: guest must not read other users' history, got %+v", label, got)
+		}
+	}
+	checkGuest("guest without grants")
+
+	g, err := l.s.st.AddWorkspace("g", l.work+"/g")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := l.s.setHostAccess(info.ID, store.Access{Guilds: []int64{g}}); err != nil {
+		t.Fatal(err)
+	}
+	checkGuest("guest with guild-only grant")
 }

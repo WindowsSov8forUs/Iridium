@@ -9,7 +9,7 @@ import (
 	"strings"
 )
 
-// ownershipSchema is schema migration 126 (docs/schema.md): running-node
+// ownershipSchema is schema migration 128 (docs/schema.md): running-node
 // authoritative ownership rows. Intentionally has no legacy_orphan column
 // (#3365, #3390).
 const ownershipSchema = `CREATE TABLE IF NOT EXISTS session_ownership (

@@ -16,19 +16,21 @@ import (
 	"github.com/kumoSleeping/iridium/internal/update"
 )
 
-// Host package installation and permanent storage cleanup belong to a Member (or the local
-// host) in person, or an agent in a turn of theirs (inPerson).
+// Host Harness installation and maintenance belong to this host's Master (or the local host)
+// in person; non-Master admins and cross-Link callers are refused.
 func (s *Server) maintenance(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		c := callerOf(r)
-		if !s.adminBash(c) {
-			s.forbid(w, r, errAdminBashOnly)
+		if !s.inPerson(c) || !s.isMasterCaller(c) {
+			s.forbid(w, r, errHarnessMasterOnly)
 			return
 		}
 		w.Header().Set("Cache-Control", "no-store")
 		next(w, r)
 	}
 }
+
+var errHarnessMasterOnly = fault.New(fault.Forbidden, "only Master may manage Harness")
 
 type addonKey struct {
 	agent api.Agent

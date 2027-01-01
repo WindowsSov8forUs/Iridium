@@ -183,11 +183,16 @@ export const reaches = (c: number) => 140 + 480 * c;
 export const waveLen = (c: number) => 46 + 38 * c;
 export const waveAmp = (c: number) => 0.42 + 0.58 * c ** 0.85;
 export const front = (s: Swell) => reaches(s.c) * (1 - (1 - Math.min(1, s.age / lasts(s.c))) ** 2.2);
+/** Its amplitude at its current age: 0 once it has run its course, never NaN. */
+export function waveStrength(s: Swell): number {
+  const u = Math.min(1, s.age / lasts(s.c));
+  return u >= 1 ? 0 : (1 - u) ** 1.3 * Math.min(1, s.age / 0.12) * waveAmp(s.c);
+}
 /** How high it stands l px from its middle, and how that leans: a few soft swells behind its front, dying. */
 export function swell(s: Swell, l: number, out: [number, number] = [0, 0]): [number, number] {
-  const L = waveLen(s.c), q = (front(s) - l) / L, u = s.age / lasts(s.c);
-  if (q < -1 || q > 2.6 || u >= 1) return ((out[0] = out[1] = 0), out);
-  const e = q < 0 ? (1 + q) ** 2 * (1 - 2 * q) : (1 - q / 2.6) ** 2, k = e * (1 - u) ** 1.3 * Math.min(1, s.age / 0.12) * waveAmp(s.c), p = Math.PI * 1.7 * (q + 0.25);
+  const L = waveLen(s.c), q = (front(s) - l) / L, a = waveStrength(s);
+  if (q < -1 || q > 2.6 || !a) return ((out[0] = out[1] = 0), out);
+  const e = q < 0 ? (1 + q) ** 2 * (1 - 2 * q) : (1 - q / 2.6) ** 2, k = e * a, p = Math.PI * 1.7 * (q + 0.25);
   return ((out[0] = Math.sin(p) * k), (out[1] = -Math.cos(p) * k), out);
 }
 /** Lets one go at (x, y), c strong. */
@@ -220,8 +225,11 @@ function swept(wd: World) {
 /** One step on. `sc.y` as the line lies now, `rise(x)`: how fast it moves there (px/s, + down). */
 export function step(wd: World, sc: Scene, rise: (x: number) => number = () => 0) {
   wd.t += STEP;
-  for (const s of wd.swells) s.age += STEP;
-  if (wd.swells.length && wd.swells[0]!.age >= lasts(wd.swells[0]!.c)) wd.swells.shift();
+  for (let i = wd.swells.length - 1; i >= 0; i--) {
+    const s = wd.swells[i]!;
+    s.age += STEP;
+    if (s.age >= lasts(s.c)) wd.swells.splice(i, 1);
+  }
   direct(wd, sc);
   if (wd.swells.length) swept(wd);
   wd.balls.sort((p, q) => p.x - q.x);

@@ -62,6 +62,8 @@ const (
 
 type darwinCG struct {
 	windowImage              func(cgRect, uint32, uint32, uint32) uintptr
+	windowsImage             func(cgRect, uintptr, uint32) uintptr
+	cfArrayCreate            func(alloc uintptr, values *uintptr, count int64, callbacks uintptr) uintptr
 	imageWidth               func(uintptr) uintptr
 	imageHeight              func(uintptr) uintptr
 	createRGB                func() uintptr
@@ -128,6 +130,10 @@ func loadCG() (*darwinCG, error) {
 			purego.RegisterLibFunc(&api.imageRelease, cg, "CGImageRelease")
 			purego.RegisterLibFunc(&api.colorSpaceRelease, cg, "CGColorSpaceRelease")
 			purego.RegisterLibFunc(&api.contextRelease, cg, "CGContextRelease")
+		}
+		if sym, err := purego.Dlsym(cg, "CGWindowListCreateImageFromArray"); err == nil && sym != 0 {
+			purego.RegisterFunc(&api.windowsImage, sym)
+			purego.RegisterLibFunc(&api.cfArrayCreate, cf, "CFArrayCreate")
 		}
 		purego.RegisterLibFunc(&api.mainDisplayID, cg, "CGMainDisplayID")
 		purego.RegisterLibFunc(&api.getActiveDisplayList, cg, "CGGetActiveDisplayList")
@@ -267,11 +273,34 @@ func (b *darwinBackend) captureImage(ctx context.Context, bounds cgRect, options
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	cg := b.cg
-	img := cg.windowImage(bounds, options, id, flags)
+	img := b.cg.windowImage(bounds, options, id, flags)
 	if img == 0 {
 		return nil, fmt.Errorf("CGWindowListCreateImage failed (window %d)", id)
 	}
+	return b.pixels(ctx, img)
+}
+
+// captureWindows pictures the windows of ids as they lie over each other, within bounds.
+func (b *darwinBackend) captureWindows(ctx context.Context, bounds cgRect, ids []uintptr) (image.Image, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	// Without callbacks the array holds the window numbers themselves.
+	list := b.cg.cfArrayCreate(0, &ids[0], int64(len(ids)), 0)
+	if list == 0 {
+		return nil, fmt.Errorf("CFArrayCreate failed")
+	}
+	defer b.cg.cfRelease(list)
+	img := b.cg.windowsImage(bounds, list, 0)
+	if img == 0 {
+		return nil, fmt.Errorf("CGWindowListCreateImageFromArray failed (%d windows)", len(ids))
+	}
+	return b.pixels(ctx, img)
+}
+
+// pixels is img as Go pixels; it releases img.
+func (b *darwinBackend) pixels(ctx context.Context, img uintptr) (image.Image, error) {
+	cg := b.cg
 	defer cg.imageRelease(img)
 	w, h := cg.imageWidth(img), cg.imageHeight(img)
 	if w == 0 || h == 0 || w > math.MaxInt/4/h {
@@ -350,23 +379,24 @@ func (b *darwinBackend) requireAccessibility() error {
 // through a drag, its mouse-up must never be sent to the user's desktop.
 type darwinInput struct {
 	*darwinBackend
-	window     Window
-	group      int64
-	cursor     *Cursor
-	flags      uint64
-	last       FloatPoint
-	origFront  int32
-	lastMethod string
-	primed     bool // the gesture's activation primer is out
-	keyed      bool // keyWithoutRaise made the window key; Done undoes it
-	dragging   bool
-	flutter    bool     // see flutterApp
-	gecko      bool     // see geckoApp
-	opened     bool     // key-window primer click is out
-	raises     int      // how often KeepOrder had to
-	above      []Window // in front of the window as the action began, front first
-	pressedCmd bool     // PressKey sent a Command shortcut on this gesture
-	clickedTop bool     // MouseButton clicked inside the top titlebar band
+	window       Window
+	cursor       *Cursor
+	flags        uint64
+	last         FloatPoint
+	origFront    int32
+	lastMethod   string
+	primed       bool // the gesture's activation primer is out
+	keyed        bool // keyWithoutRaise made the window key; Done undoes it
+	dragging     bool
+	flutter      bool // see flutterApp
+	gecko        bool // see geckoApp
+	opened       bool // key-window primer click is out
+	keeping      bool // menus are held until Shut
+	rightPressed bool
+	raises       int      // how often KeepOrder had to
+	above        []Window // in front of the window as the action began, front first
+	pressedCmd   bool     // PressKey sent a Command shortcut on this gesture
+	clickedTop   bool     // MouseButton clicked inside the top titlebar band
 
 	allSelected  bool // the session's last action selected all, unread (SelectAllKeeper)
 	leftSelected bool // this one did
@@ -391,7 +421,7 @@ func (b *darwinBackend) Input(w Window, cursor *Cursor) (Input, error) {
 			if live.Offscreen || b.isVirtualDisplayWindow(live) {
 				cursor = nil
 			}
-			return &darwinInput{darwinBackend: b, window: live, cursor: cursor, group: time.Now().UnixNano(), origFront: frontBefore(live.PID), flutter: flutterApp(live.PID), gecko: geckoApp(live.PID), above: b.windowsAbove(live.ID)}, nil
+			return &darwinInput{darwinBackend: b, window: live, cursor: cursor, origFront: frontBefore(live.PID), flutter: flutterApp(live.PID), gecko: geckoApp(live.PID), above: b.windowsAbove(live.ID)}, nil
 		}
 	}
 	return nil, fmt.Errorf("window %d moved or closed; take a fresh screenshot", w.ID)
@@ -437,7 +467,6 @@ func (b *darwinBackend) isVirtualDisplayWindow(w Window) bool {
 // stolen by a background target process is immediately returned.
 func (b *darwinInput) Done() {
 	if b.keyed {
-		b.keyed = false
 		if b.flutter {
 			// It hands each key to Dart and back; one still on its way as the app is
 			// deactivated is lost.
@@ -447,6 +476,15 @@ func (b *darwinInput) Done() {
 			// synthesizing click/shortcut responses before applicationDidResignActive.
 			time.Sleep(60 * time.Millisecond)
 		}
+		if b.keeping && b.rightPressed {
+			b.awaitMenu()
+		}
+	}
+	if b.menusKept() {
+		return // Shut lets the window go
+	}
+	if b.keyed {
+		b.keyed = false
 		b.postActivation(false)
 	}
 	b.KeepOrder()
@@ -487,7 +525,6 @@ func (b *darwinInput) openWindow() {
 			for _, field := range []uint32{51, 91, 92} {
 				b.cg.eventSetIntField(ev, field, int64(b.window.ID))
 			}
-			b.cg.eventSetIntField(ev, 58, b.group)
 			b.post(ev)
 			b.cg.cfRelease(ev)
 		}
@@ -512,7 +549,6 @@ func (b *darwinInput) openWindow() {
 		for _, field := range []uint32{51, 91, 92} {
 			b.cg.eventSetIntField(ev, field, int64(b.window.ID))
 		}
-		b.cg.eventSetIntField(ev, 58, b.group)
 		b.post(ev)
 		b.cg.cfRelease(ev)
 	}
@@ -592,7 +628,6 @@ func (b *darwinInput) pointer(ev uintptr, pt FloatPoint) error {
 	for _, field := range []uint32{51, 91, 92} {
 		b.cg.eventSetIntField(ev, field, int64(w.ID))
 	}
-	b.cg.eventSetIntField(ev, 58, b.group)
 	b.post(ev)
 	b.last = pt
 	return nil
@@ -606,7 +641,6 @@ func (b *darwinInput) post(ev uintptr) {
 func (b *darwinInput) postKey(ev uintptr) {
 	if b.window.ID != 0 {
 		b.cg.eventSetIntField(ev, 51, int64(b.window.ID))
-		b.cg.eventSetIntField(ev, 58, b.group)
 	}
 	b.post(ev)
 }
@@ -675,6 +709,7 @@ func (b *darwinInput) MouseButton(pt FloatPoint, btn Button, down bool, clickSta
 	switch btn {
 	case ButtonRight:
 		kind, button = cgEventRightMouseDown, cgMouseButtonRight
+		b.rightPressed = true
 	case ButtonMiddle:
 		kind, button = cgEventOtherMouseDown, cgMouseButtonCenter
 	}
@@ -725,6 +760,8 @@ func (b *darwinInput) Scroll(pt FloatPoint, dx, dy int) error {
 	}
 	return nil
 }
+
+func (b *darwinInput) ZoomKeys() string { return "cmd" }
 
 func (b *darwinInput) PinchZoom(_ FloatPoint, delta int) error {
 	key := KeyCode("=")

@@ -39,7 +39,7 @@
 
 ## 词
 
-- **机器**按接入记录区分，本机、单向 Link、个人电脑（Computer）和凭据共用一套名单（kumo，2026-12-15）。本机有唯一的 Master 和名单（本机订阅额度上限 `quotaLimits` / `quotaLimit` 仅 Master 可读写，非 Master 管理员回 403）；每条单向 Link 不设 Master，由提供方管理员直接维护名单；每台 Computer 的 Master 是配对它的登录，每个凭据的 Master 是第一个存它的登录，二者都按名单共享。
+- **机器**按接入记录区分，本机、单向 Link、个人电脑（Computer）和凭据共用一套名单（kumo，2026-12-15）。本机有唯一的 Master 和名单（本机 Harness 安装/升级/卸载、`idleReap`、`modes` 与订阅额度上限 `quotaLimits` / `quotaLimit` 仅本机 Master 本人可配，非 Master 及经 Link 转发的请求均回 403）；每条单向 Link 不设 Master，由提供方管理员直接维护名单；每台 Computer 的 Master 是配对它的登录，每个凭据的 Master 是第一个存它的登录，二者都按名单共享。
 - **单向 Link** 由 A 把本机的部分能力给 B。记录和名单保存在 A，由 A 判权。拨号方向取决于哪一方有公网地址。
 - **轻量 Bash 连接（Lite Bash）**是原生轻量连接脚本（Linux/macOS 由服务端下发 `/connect.sh` + `/connect.py`，Windows 下发 `/connect.ps1`；连接时自动停止同机遗留的 `iridium computer` 进程/服务）。不运行 Agent，给 Master 和名单上的登录提供交互式终端（PTY/ConPTY）、shell 和文件访问。
 - **凭据**（`secret:<NAME>`）的名单决定谁能看见和使用它。
@@ -113,7 +113,7 @@ Link 的 `on` 关闭时保留记录，停止提供全部能力；不再保存 Li
 - `GET /v1/internal/machines/{m}/access` 读取名单。Master 和 `admin` 可读全部，其他成员只读自己的一行。
 - `PUT /v1/internal/machines/{m}/access/{who} {admin?, bash?, all?, harness?, shareLink?, icu?, guilds?}` 修改权限（参数详单见 `ir api help access`），`DELETE …/{who}` 撤权。
 - `PUT /v1/internal/machines/{m}/master {who}` 指定 `host` 的 Master，或由 Computer、凭据的 Master 本人转让给本机另一个登录，名单清空（对 `link:*` 返回 400）。Computer 沿用原主人身份，原 `PUT internal/apps/{id}/users` 的共享操作改走机器名单。
-- 邀请和成员是同一行权限（`admin`、`all`、`guilds`、`harness`）：`POST internal/invites` 指定（只传 `admin` 会给全部 Harness 和全部群组，传非空 `guilds` 则只给所选组，显式传 `harness:[]` 不再推断全部，单传 `bash` 给全部 Harness 且不自动给群组，其余没写的不给）；接受前用 `PATCH internal/invites/{id}` 修改，接受时原样写入 `host` 名单，之后用 `PUT …/access/{who}` 修改。网页都用 `Rights` 组件，新邀请默认不设管理员、不选群组，Harness 为这台设备上次邀请所选。移除 `PUT …/logins/{login}/guest`。`GET internal/me` 的 `guest` 换成 `admin`、`bash`。
+- 邀请和成员是同一行权限（`admin`、`all`、`guilds`、`harness`），另可由管理员本人附跨节点待生效授权 `peers`（`[]PeerGrant`，Agent 请求一律拒收）：`POST internal/invites` 指定（只传 `admin` 会给全部 Harness 和全部群组，传非空 `guilds` 则只给所选组，显式传 `harness:[]` 不再推断全部，单传 `bash` 给全部 Harness 且不自动给群组，其余没写的不给）；接受前用 `PATCH internal/invites/{id}` 修改（网页按对端默认配置起步增量编辑），接受时原样写入 `host` 名单，并以邀请人身份自动下发各 `peers` 的对端 Link 入站名单；对端离线时落盘 `pending-peer-grants` 队列并在 `GET internal/apps`（`pendingPeerGrants`）及成员卡中可见，可经 `DELETE internal/peer-grants/{node}/{login}` 取消/忽略；账号删除自动作废，补发前若对端已存在手改个人行则跳过不覆盖，永久失败记为 `failed` 并展示失败原因，之后用 `PUT …/access/{who}` 修改。网页都用 `Rights` 组件，新邀请默认不设管理员、不选群组，Harness 为这台设备上次邀请所选。移除 `PUT …/logins/{login}/guest`。`GET internal/me` 的 `guest` 换成 `admin`、`bash`。
 - `GET /v1/internal/actors[?node=<节点>]` 严格只读列出已批准的 Bot、频道脚本和定时唤醒（不含令牌与脚本源码）；支持跨节点查看，不提供跨节点写操作。
 - `DELETE /v1/internal/sessions/{id}/turn/permission` 由本人（含已绑定登录；Agent 与 Bot 返回 403）从当前运行回合撤销**自己的**权限，不停止回合；仅剩 0 个持有方时标记 `turnRevoked=true`，后续 `ir` 机器调用立即 403。
 

@@ -1,14 +1,14 @@
 // The usage window's node switcher & local scope Pills (usage.tsx): absent with no linked nodes;
 // with one or more, top-left Choose switches only between this node and linked nodes (peer=),
-// offline nodes disabled unless currently open; 本机使用 | 本机 Agent renders as matching Pills
-// only on local views; missing nodes render as dimmed rows in the 节点 list (never above the chart).
+// those whose usage is not read left out, offline nodes disabled unless currently open; 本机使用 |
+// 本机 Agent renders as matching Pills, at a linked node too where all of its usage is read; missing nodes render as dimmed rows in the 节点 list (never above the chart).
 import { Dialog } from "@base-ui/react/dialog";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { Apps, Usage } from "../src/api/types.gen";
-import { api, queryClient } from "../src/api/client";
+import { api, apiAt, queryClient } from "../src/api/client";
 import { setLang, t } from "../src/i18n";
 import { NODE_TYPE } from "../src/node";
 import { setUsageAt } from "../src/route";
@@ -27,8 +27,9 @@ const linkedApps: Apps = {
   ownName: "Kumo-2",
   apps: [
     { id: "host", name: "Iridium", host: true, online: true },
-    { id: "node-on", name: "otae", type: NODE_TYPE, online: true },
-    { id: "node-off", name: "Winsov8-2", type: NODE_TYPE, online: false },
+    { id: "node-on", name: "otae", type: NODE_TYPE, online: true, usage: "all" },
+    { id: "node-off", name: "Winsov8-2", type: NODE_TYPE, online: false, usage: "own" },
+    { id: "node-none", name: "DESKTOP-5UQ", type: NODE_TYPE, online: true },
   ],
   logins: [],
 } as unknown as Apps;
@@ -41,6 +42,7 @@ const localOnlyApps: Apps = {
 
 const roots: ReturnType<typeof createRoot>[] = [];
 let usageSpy: ReturnType<typeof vi.spyOn>;
+let farSpy: ReturnType<typeof vi.spyOn>;
 
 beforeEach(() => {
   setLang("zh");
@@ -57,6 +59,7 @@ beforeEach(() => {
     if (session) return emptyUsage(`session:${session}`);
     return emptyUsage(`scope:${scope}`, scope === "used" ? ["node-off"] : undefined);
   });
+  farSpy = vi.spyOn(apiAt("node-on"), "usage").mockImplementation(async (_days, _term, _by, _node, _session, scope) => emptyUsage(`far:${scope}`));
   vi.spyOn(api, "quota").mockResolvedValue({ agents: [] });
   vi.spyOn(api, "me").mockResolvedValue({ id: "kumo", name: "Kumo", host: false, trusted: true } as never);
 });
@@ -142,12 +145,12 @@ test("node dropdown switches only nodes; scope Pills sit separately on local vie
   for (const [i, name] of ["Kumo-2", "otae", "Winsov8-2"].entries()) expect(options[i]!.textContent).toContain(name);
   expect(options[2]!.getAttribute("aria-disabled")).toBe("true");
 
-  // Select online peer node: calls peer= and hides local scope Pills.
+  // Select a peer all of whose usage is read: its own page, both scopes there too.
   act(() => options[1]!.click());
   await flush();
-  expect(usageSpy).toHaveBeenCalledWith(7, undefined, undefined, undefined, undefined, "agents", "node-on");
+  expect(farSpy).toHaveBeenCalledWith(7, undefined, undefined, undefined, undefined, "agents");
   expect(trigger!.textContent).toContain("otae");
-  expect(document.querySelector(`[aria-label="${t("usage.scope")}"]`)).toBeNull();
+  expect(document.querySelector(`[aria-label="${t("usage.scope")}"]`)).not.toBeNull();
 
   // Switch back to local node: restores local scope Pills.
   act(() => trigger!.click());

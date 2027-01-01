@@ -553,6 +553,53 @@ func (s *Server) receivedHasShares(grant store.Access, app string) bool {
 	return len(s.receivedSharesAt(grant, app)) > 0
 }
 
+// grantOf is what app gives peers (peerActors) on its Link, together.
+func (s *Server) grantOf(peers []caller, app string) api.MachineGrant {
+	var grant api.MachineGrant
+	for _, p := range peers {
+		g, _, _ := s.peerGrant(p, app)
+		grant = access.Higher(grant, api.MachineGrant(g))
+	}
+	return grant
+}
+
+// peerUsageOf is what c reads of Iridium app's usage (api.App.Usage), for the page to list it or
+// not: that Iridium (settingsMember), or GET internal/usage here, decides as it is asked.
+func (s *Server) peerUsageOf(c caller, app string) string {
+	if g := s.grantOf(s.peerActors(c), app); g.Admin && g.Bash && s.asksNode(app) {
+		return api.PeerUsageAll
+	}
+	if s.nonGuest(c) && s.readsShared(c, app) == nil {
+		return api.PeerUsageOwn
+	}
+	return ""
+}
+
+// canUsePeerAgent reports whether caller c may launch agent on linked node app.
+func (s *Server) canUsePeerAgent(c caller, app, agent string) bool {
+	if !s.nonGuest(c) || app == "" || agent == "" {
+		return false
+	}
+	info, ok := s.gate().Endpoint(app)
+	if !ok || !isNode(info) || !slices.Contains(s.offeredLogins(app), agent) {
+		return false
+	}
+	if err := s.readsShared(c, app); err != nil {
+		return false
+	}
+	if v, ok := s.receivedAccess.Load(app); ok {
+		la := v.(api.LinkAccess)
+		if !la.On {
+			return false
+		}
+		if peers := s.peerActors(c); len(peers) > 0 {
+			grant := s.grantOf(peers, app)
+			return slices.Contains(receivedShares(store.Access(grant), la.Offered), agent)
+		}
+	}
+	return true
+}
+
 // receivedSharesAt are the agents app offers of those grant, given there, has.
 func (s *Server) receivedSharesAt(grant store.Access, app string) []string {
 	v, ok := s.receivedAccess.Load(app)
@@ -828,11 +875,7 @@ func (s *Server) receivedView(c caller, a *api.App) {
 		return
 	}
 	la := v.(api.LinkAccess)
-	var grant api.MachineGrant
-	for _, p := range peers {
-		g, _, _ := s.peerGrant(p, a.ID)
-		grant = access.Higher(grant, api.MachineGrant(g))
-	}
+	grant := s.grantOf(peers, a.ID)
 	g := api.MachineGrant{Admin: grant.Admin, Bash: grant.Bash, All: grant.All && la.All, Harness: grant.Harness}
 	if la.All {
 		g.Guilds = grant.Guilds

@@ -12,6 +12,8 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.graphics.BitmapFactory
 import android.graphics.drawable.Icon
+import android.media.AudioManager
+import android.media.AudioRecordingConfiguration
 import android.net.Uri
 import android.os.Build
 import android.os.IBinder
@@ -29,6 +31,10 @@ object Notices {
     private var open = false
     private var asked = false
     private var keptText = ""
+    private var voiceText = ""
+    private var kept = false // the app is to go on out of sight, to notify
+    var talking = false // a page records (Voice)
+        private set
     private lateinit var icon: Icon
 
     private val app: Context get() = PluginHost.context
@@ -39,6 +45,7 @@ object Notices {
         val png = Base64.decode(args.getString("icon"), Base64.DEFAULT)
         icon = Icon.createWithBitmap(BitmapFactory.decodeByteArray(png, 0, png.size))
         keptText = args.getString("keptText")
+        voiceText = args.getString("voiceText")
         manager.createNotificationChannels(
             listOf(
                 NotificationChannel(ASKS, args.getString("asks"), NotificationManager.IMPORTANCE_HIGH),
@@ -101,12 +108,24 @@ object Notices {
             PluginHost.requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS)) { keep(on) }
             return
         }
+        kept = on && allowed()
+        stand()
+    }
+
+    /** A page records, or no more. */
+    fun talk(on: Boolean) {
+        if (!open || talking == on) return
+        talking = on
+        stand()
+    }
+
+    private fun stand() {
         val i = Intent(app, KeepService::class.java)
-        if (!on || !allowed()) {
+        if (!kept && !talking) {
             app.stopService(i)
             return
         }
-        if (KeepService.up) return
+        KeepService.up?.let { return it.show(talking) }
         try {
             app.startForegroundService(i)
         } catch (e: IllegalStateException) {
@@ -114,9 +133,9 @@ object Notices {
         }
     }
 
-    fun kept(): Notification = Notification.Builder(app, KEPT)
+    fun standing(): Notification = Notification.Builder(app, KEPT)
         .setSmallIcon(icon)
-        .setContentTitle(keptText)
+        .setContentTitle(if (talking) voiceText else keptText)
         .setContentIntent(openApp(null))
         .setOngoing(true)
         .build()
@@ -129,23 +148,65 @@ class NoticeKeys : BroadcastReceiver() {
     }
 }
 
+/**
+ * Android silences the microphone of an app out of sight, unless it has a service of the kind
+ * that records, started in front. From a page asking for the microphone until nothing records,
+ * the service kept is one.
+ */
+object Voice {
+    private var hears: AudioManager.AudioRecordingCallback? = null
+
+    fun asked() {
+        if (hears != null) return
+        val audio = PluginHost.context.getSystemService(AudioManager::class.java)
+        val h = object : AudioManager.AudioRecordingCallback() {
+            override fun onRecordingConfigChanged(all: List<AudioRecordingConfiguration>) {
+                Notices.talk(all.isNotEmpty())
+                if (all.isEmpty()) {
+                    audio.unregisterAudioRecordingCallback(this)
+                    hears = null
+                }
+            }
+        }
+        hears = h
+        audio.registerAudioRecordingCallback(h, null)
+    }
+}
+
 /** While it is up, the app runs out of sight and hears its Iridiums. */
 class KeepService : Service() {
+    private var mic: Boolean? = null
+
     override fun onBind(i: Intent?): IBinder? = null
 
     override fun onStartCommand(i: Intent?, flags: Int, id: Int): Int {
-        if (Build.VERSION.SDK_INT >= 34) startForeground(1, Notices.kept(), ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
-        else startForeground(1, Notices.kept())
-        up = true
+        up = this
+        show(Notices.talking)
         return START_NOT_STICKY // the process gone, so is Go: started again there would be nothing to run
     }
 
+    fun show(talking: Boolean) {
+        if (mic == talking) return
+        mic = talking
+        val keep = if (Build.VERSION.SDK_INT >= 34) ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE else 0
+        try {
+            stand(if (talking && Build.VERSION.SDK_INT >= 30) keep or ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE else keep)
+        } catch (e: SecurityException) {
+            Log.w("iridium", "not heard out of sight", e) // the recording began there: not let to
+            stand(keep)
+        }
+    }
+
+    private fun stand(types: Int) {
+        if (Build.VERSION.SDK_INT >= 29) startForeground(1, Notices.standing(), types) else startForeground(1, Notices.standing())
+    }
+
     override fun onDestroy() {
-        up = false
+        up = null
         super.onDestroy()
     }
 
     companion object {
-        var up = false
+        var up: KeepService? = null
     }
 }

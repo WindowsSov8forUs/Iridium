@@ -247,9 +247,13 @@ func TestLinkDirectSettingsAuthAndValidation(t *testing.T) {
 	}, nil); code != 403 {
 		t.Fatalf("worker PUT linkDirect: %d, want 403", code)
 	}
-	reap := "30m"
-	if code := l.asLogin(l.s.webToken, worker, "PUT", "/v1/internal/settings", api.SettingsPatch{IdleReap: &reap}, nil); code != 200 {
+	lang := "en"
+	if code := l.asLogin(l.s.webToken, worker, "PUT", "/v1/internal/settings", api.SettingsPatch{Lang: &lang}, nil); code != 200 {
 		t.Fatalf("worker PUT non-linkDirect settings: %d, want 200", code)
+	}
+	reap := "30m"
+	if code := l.asLogin(l.s.webToken, worker, "PUT", "/v1/internal/settings", api.SettingsPatch{IdleReap: &reap}, nil); code != 403 {
+		t.Fatalf("worker PUT idleReap (Master-only Harness setting): %d, want 403", code)
 	}
 
 	// Admin sending invalid gateway IDs gets 400.

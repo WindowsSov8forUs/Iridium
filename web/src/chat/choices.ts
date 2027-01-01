@@ -141,6 +141,16 @@ export function modelName(m: Model): string {
   return knownModel(name) ? name : knownModel(m.value) ? m.value : "";
 }
 
+/** What an agent runs as (satori.SessionName: "Codex GPT-6.3-Astra Low"), its model alone where there
+ *  is little room: no harness, no maker, no effort ("6.3-Astra"; "Gemini Helium Xhigh": "Helium";
+ *  kumo, 2027-01-02). harness: its harness's name; a name of nothing else stays as it is. */
+export function bareModel(runs: string, harness: string, effort = ""): string {
+  const ends = effort ? ` ${effort.toLowerCase()}` : /\s(minimal|low|medium|high|xhigh)$/i.exec(runs)?.[0].toLowerCase() ?? "";
+  const model = ends && runs.toLowerCase().endsWith(ends) ? runs.slice(0, -ends.length) : runs;
+  const own = harness && model.toLowerCase().startsWith(`${harness.toLowerCase()} `) ? model.slice(harness.length + 1) : model;
+  return own.replace(/^(claude|gemini|gpt)[\s-]+(?=\S)/i, "");
+}
+
 /** asked with every model named as it is shown (modelName). */
 const named = (asked: AgentChoices): AgentChoices => ({ ...asked, models: asked.models.map((m) => (modelName(m) === m.name ? m : { ...m, name: modelName(m) })) });
 

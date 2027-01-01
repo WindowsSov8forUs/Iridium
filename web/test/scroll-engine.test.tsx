@@ -5,7 +5,7 @@
 import { act, Fragment, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
-import { expandDown, toEnd } from "../src/chat/scroll/engine";
+import { engineOf, expandDown, toEnd } from "../src/chat/scroll/engine";
 import { Row, Scroll } from "../src/chat/scroll/scroll";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -608,6 +608,73 @@ describe("a chat at its end", () => {
         c.draw(<Fragment key="again">{old}</Fragment>, 2);
         await Promise.resolve();
         expect(c.y("words")).toBeCloseTo(was, 0);
+      });
+
+      test("an upward fold commits layout once, keeps bottom text at 0px, and reverses midway without a jump", () => {
+        const foldDoc = (stepH: number) => (
+          <div data-box="" data-parts="">
+            <div data-parts="">
+              <div data-at="1780 16" id="head" />
+              <div data-parts="" data-seq="1">
+                <div data-parts="" data-said="a" data-at="1800 100" id="box">
+                  <div data-at="1800 100" id="words" />
+                </div>
+                <div data-parts="" id="work">
+                  <div data-at="1904 28" id="work-head" />
+                  <div data-at={`1932 ${stepH}`} data-open={stepH ? "" : undefined} id="steps">
+                    <div data-at="1932 84">steps</div>
+                  </div>
+                </div>
+              </div>
+              <div data-seq="2" data-at={`${1940 + stepH} 40`} id="last">
+                <div data-said="b" data-at={`${1940 + stepH} 40`}>last</div>
+              </div>
+            </div>
+          </div>
+        );
+        const c = open(foldDoc(0));
+        c.draw(foldDoc(0), 2);
+        grew(0);
+        const y = at(c), was = ["head", "words", "work-head", "last"].map(y);
+        const steps = () => c.el.querySelector<HTMLElement>("#steps")!;
+        const eng = engineOf(steps())!;
+
+        eng.startFold(steps(), true);
+        expect(steps().hasAttribute("data-up")).toBe(true);
+        high += 84;
+        c.draw(foldDoc(84), 2);
+        eng.commitFold(steps(), true, () => {});
+        expect(["head", "words", "work-head", "last"].map(y)).toEqual(was);
+
+        const still = new Set<number>([y("last")]);
+        const headPath = [y("work-head")];
+        for (let i = 0; i < 3; i++) {
+          on(16);
+          headPath.push(y("work-head"));
+          still.add(y("last"));
+        }
+        const mid = y("work-head");
+        expect(mid).toBeLessThan(was[2]! - 10);
+        expect(mid).toBeGreaterThan(was[2]! - 80);
+
+        // Reverse midway: no jump on the reversal frame, bottom text still 0px across every frame.
+        eng.startFold(steps(), false);
+        high -= 84;
+        c.draw(foldDoc(0), 2);
+        eng.commitFold(steps(), false, () => {});
+        expect(y("work-head")).toBeCloseTo(mid, 0);
+        still.add(y("last"));
+
+        const backPath = [y("work-head")];
+        for (let i = 0; i < 16; i++) {
+          on(16);
+          backPath.push(y("work-head"));
+          still.add(y("last"));
+        }
+        expect([...headPath].sort((a, b) => b - a)).toEqual(headPath);
+        expect([...backPath].sort((a, b) => a - b)).toEqual(backPath);
+        expect(backPath.at(-1)).toBe(was[2]);
+        expect([...still]).toEqual([was[3]]);
       });
     });
   });

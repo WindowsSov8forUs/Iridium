@@ -88,9 +88,12 @@ func Tier(raw string) TierSpec {
 }
 
 type sessionEntry struct {
-	key   [sha256.Size]byte
-	mem   cu.MemorySession
-	bytes uint64 // counted in Host.activeBytes
+	key      [sha256.Size]byte
+	mem      *cu.MemorySession
+	bytes    uint64 // counted in Host.activeBytes
+	recID    string
+	recBy    *api.CUBy
+	recSince time.Time
 }
 
 type streamKey struct {
@@ -108,13 +111,19 @@ type EncodedPacket struct {
 	IsVideo  bool
 	Wire     []byte
 	DeltaErr bool
+	Stopped  bool
 }
 
 const streamMinRest = 25 * time.Millisecond
 
 // StreamSub receives encoded preview frames for one live viewer.
 type StreamSub struct {
+	id       string
+	by       *api.CUBy
+	since    time.Time
+	tier     string
 	mu       sync.Mutex
+	kicked   bool
 	pending  *EncodedPacket
 	needFull bool
 	lastSeq  int64
@@ -268,6 +277,10 @@ func (sub *StreamSub) deliver(pkt *EncodedPacket) {
 func (sub *StreamSub) deliverWithTier(pkt *EncodedPacket, qTier int) {
 	now := time.Now()
 	sub.mu.Lock()
+	if sub.kicked {
+		sub.mu.Unlock()
+		return
+	}
 	if sub.vid != nil {
 		ok := sub.vid.enqueueLocked(pkt)
 		if ok && pkt.Seq > sub.lastSeq {
@@ -315,6 +328,10 @@ func (sub *StreamSub) deliverWithTier(pkt *EncodedPacket, qTier int) {
 
 func (sub *StreamSub) deliverRecovered(sharpPkt *EncodedPacket) {
 	sub.mu.Lock()
+	if sub.kicked {
+		sub.mu.Unlock()
+		return
+	}
 	sub.pending = sharpPkt
 	sub.lastSeq = sharpPkt.Seq
 	sub.needFull = false
@@ -347,6 +364,7 @@ type streamProducer struct {
 	host         string
 	by           *api.CUBy // who opened it
 	mu           sync.Mutex
+	target       string
 	subs         map[*StreamSub]struct{}
 	wake         chan struct{}
 	stop         chan struct{}
@@ -379,6 +397,7 @@ type Host struct {
 	producers   map[streamKey]*streamProducer
 	winPixels   map[uint32]cu.Size
 	running     map[[sha256.Size]byte]bool // the sessions with a script at work
+	activeRuns  map[string]*runCapture
 	lastTarget  string
 	idleTimer   *time.Timer
 
@@ -552,7 +571,9 @@ func (h *Host) armIdleLocked() {
 // dropLocked forgets the sessions kept, and ends their recordings.
 func (h *Host) dropLocked() {
 	for i := range h.recent {
-		h.recent[i].mem.Close()
+		if h.recent[i].mem != nil {
+			h.recent[i].mem.Close()
+		}
 	}
 	h.recent = nil
 	cu.ReleaseIdle()
@@ -560,7 +581,7 @@ func (h *Host) dropLocked() {
 
 // recordingLocked reports whether a session between two scripts is being recorded.
 func (h *Host) recordingLocked() bool {
-	return slices.ContainsFunc(h.recent, func(s sessionEntry) bool { return s.mem.Recording() })
+	return slices.ContainsFunc(h.recent, func(s sessionEntry) bool { return s.mem != nil && s.mem.Recording() })
 }
 
 func (h *Host) takeSession(key [sha256.Size]byte) sessionEntry {
@@ -570,7 +591,7 @@ func (h *Host) takeSession(key [sha256.Size]byte) sessionEntry {
 		h.idleTimer.Stop()
 		h.idleTimer = nil
 	}
-	s := sessionEntry{key: key}
+	s := sessionEntry{key: key, mem: &cu.MemorySession{}}
 	for i, prev := range h.recent {
 		if prev.key == key {
 			s = prev
@@ -578,12 +599,22 @@ func (h *Host) takeSession(key [sha256.Size]byte) sessionEntry {
 			break
 		}
 	}
-	s.bytes = uint64(max(s.mem.ImageBytes(), 0))
+	if s.mem == nil {
+		s.mem = &cu.MemorySession{}
+	}
+	s.bytes = uint64(max(memImageBytes(s.mem), 0))
 	h.activeBytes += s.bytes
 	return s
 }
 
-func (h *Host) finishSession(session sessionEntry, target string) {
+func memImageBytes(m *cu.MemorySession) int {
+	if m == nil {
+		return 0
+	}
+	return m.ImageBytes()
+}
+
+func (h *Host) finishSession(session sessionEntry, by *api.CUBy, target string) {
 	const maxBytes = 128 << 20
 	const maxSessions = 8
 	h.stateMu.Lock()
@@ -592,24 +623,38 @@ func (h *Host) finishSession(session sessionEntry, target string) {
 	if target != "" {
 		h.lastTarget = target
 	}
+	if session.mem != nil && session.mem.Recording() {
+		if session.recID == "" {
+			session.recID = newCaptureID("rec")
+			session.recSince = time.Now()
+		}
+		session.recBy = cloneCUBy(by)
+	} else {
+		session.recID = ""
+		session.recSince = time.Time{}
+	}
 	if h.enabled.Load() {
-		if size := session.mem.ImageBytes(); size > 0 {
+		if size := memImageBytes(session.mem); size > 0 || (session.mem != nil && session.mem.Recording()) {
 			h.recent = slices.Insert(h.recent, 0, session)
 			// The latest stay, and those being recorded.
 			n := 1
 			older := slices.DeleteFunc(h.recent[1:], func(s sessionEntry) bool {
-				b := s.mem.ImageBytes()
-				if s.mem.Recording() || n < maxSessions && size+b <= maxBytes {
+				b := memImageBytes(s.mem)
+				if (s.mem != nil && s.mem.Recording()) || n < maxSessions && size+b <= maxBytes {
 					n, size = n+1, size+b
 					return false
 				}
-				s.mem.Close()
+				if s.mem != nil {
+					s.mem.Close()
+				}
 				return true
 			})
 			h.recent = h.recent[:1+len(older)]
 		}
 	} else {
-		session.mem.Close()
+		if session.mem != nil {
+			session.mem.Close()
+		}
 		h.dropLocked()
 	}
 	h.armIdleLocked()
@@ -699,18 +744,57 @@ func (h *Host) Run(ctx context.Context, key [sha256.Size]byte, dir string, req a
 	}
 	session := h.takeSession(key)
 	var target string
-	defer func() { h.finishSession(session, target) }()
+	seedTarget := ""
+	if snap, ok := session.mem.Snapshot(); ok {
+		seedTarget = TargetLabel(snap.Window, snap.Display)
+	}
+	rctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	runID := newCaptureID("run")
+	runRec := &runCapture{
+		id:     runID,
+		key:    key,
+		by:     cloneCUBy(req.By),
+		since:  time.Now(),
+		target: seedTarget,
+		mem:    session.mem,
+		recID:  &session.recID,
+		recAt:  &session.recSince,
+		cancel: cancel,
+	}
+	h.stateMu.Lock()
+	if h.activeRuns == nil {
+		h.activeRuns = map[string]*runCapture{}
+	}
+	h.activeRuns[runID] = runRec
+	h.stateMu.Unlock()
+
+	defer func() {
+		h.stateMu.Lock()
+		delete(h.activeRuns, runID)
+		h.stateMu.Unlock()
+		h.finishSession(session, req.By, target)
+	}()
 
 	eng, err := cu.NewEngine(backend, cu.Options{
-		Memory: &session.mem, SessionDir: dir, Format: req.Format,
+		Memory: session.mem, SessionDir: dir, Format: req.Format,
 		MaxWidth: req.MaxWidth, Quality: req.Quality, KeepRaw: req.Raw,
 		NoZones: req.NoZones, NoOverlay: req.NoOverlay, Force: req.Force,
 		Cursor: cursor(key, req.By), Turns: &h.turns, Open: h.open,
+		OnTarget: func(win *cu.Window, disp cu.Display) {
+			lbl := TargetLabel(win, disp)
+			h.stateMu.Lock()
+			runRec.target = lbl
+			h.stateMu.Unlock()
+		},
 	})
 	if err != nil {
 		return api.CUResult{}, err
 	}
-	run, err := cucli.RunScript(ctx, eng, strings.NewReader(req.Script), false, false)
+	run, err := cucli.RunScript(rctx, eng, strings.NewReader(req.Script), false, false)
+	if runRec.stopped.Load() {
+		return api.CUResult{OK: false, Error: fault.CUStopped.Means, HostOS: runtime.GOOS}, nil
+	}
 	if err != nil {
 		return api.CUResult{}, err
 	}
@@ -803,6 +887,10 @@ func (h *Host) Subscribe(hostName string, windowID, displayID uint32, spec TierS
 		spec.Video = ""
 	}
 	sub := &StreamSub{
+		id:       newCaptureID("sub"),
+		by:       cloneCUBy(by),
+		since:    time.Now(),
+		tier:     spec.Name,
 		needFull: true,
 		notify:   make(chan struct{}, 1),
 	}
@@ -981,6 +1069,9 @@ func (h *Host) runProducerLoop(prod *streamProducer, hooks producerHooks) {
 		}
 
 		if targetName != "" {
+			prod.mu.Lock()
+			prod.target = targetName
+			prod.mu.Unlock()
 			h.stateMu.Lock()
 			h.lastTarget = targetName
 			if actualWinID != 0 && rawImg != nil {

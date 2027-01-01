@@ -13,8 +13,9 @@ type App struct {
 	Icon []byte // PNG; Windows alone has none of the app's own to show; Android's status bar takes its alpha
 	Dir  string // a directory of the app's for the pictures (Windows)
 	// Android's: its kinds of notifications as the system's settings list them (what waits for an
-	// answer, what is told, the app kept running), and what the one of the last kind says.
-	Asks, Told, Kept, KeptText string
+	// answer, what is told, the app kept running), and what the one of the last kind says,
+	// in voice too.
+	Asks, Told, Kept, KeptText, Voice string
 }
 
 // Notice is one notification.

@@ -76,6 +76,7 @@ func (s *Server) appRoutes(mux *http.ServeMux) {
 	// manages' (invite).
 	mux.HandleFunc("POST /v1/internal/invites", s.invite)
 	mux.HandleFunc("PATCH /v1/internal/invites/{id}", s.editInvite)
+	mux.HandleFunc("DELETE /v1/internal/peer-grants/{node}/{login}", s.cancelPeerGrant)
 	mux.HandleFunc("GET /v1/internal/needs", s.listNeeds) // needs_more.go
 	mux.HandleFunc("POST /v1/internal/needs/{id}", s.answerNeed)
 	mux.HandleFunc("GET /v1/internal/needs/{id}", s.needState)
@@ -399,6 +400,7 @@ func (s *Server) apps(w http.ResponseWriter, r *http.Request) {
 			if len(s.peerActors(c)) > 0 {
 				s.receivedView(c, &a)
 			}
+			a.Usage = s.peerUsageOf(c, a.ID)
 			if c.Web() || c.Host() {
 				a.PendingAsk = s.pendingLinkAskOf(c, a.ID)
 				if manages {
@@ -557,11 +559,16 @@ func (s *Server) appList(full bool) (api.Apps, error) {
 		for _, i := range s.web().Invites() {
 			p := api.PendingInvite{ID: i.ID, Name: i.Name, Setup: i.Setup, CreatedAt: ms(i.CreatedAt), ExpiresAt: ms(i.ExpiresAt)}
 			if !i.Setup {
-				g := api.MachineGrant(readSlot(i.Perms).Access)
+				slot := readSlot(i.Perms)
+				g := api.MachineGrant(slot.Access)
 				p.Grant = &g
+				if len(slot.Peers) > 0 {
+					p.Peers = slot.Peers
+				}
 			}
 			out.Invites = append(out.Invites, p)
 		}
+		out.PendingPeerGrants = s.pendingPeerGrantsView()
 	}
 	// A bound pair's two logins by the name and face it chose (docs/link.md "账号绑定").
 	for i := range out.Logins {
@@ -678,7 +685,7 @@ func publicApps(in api.Apps) api.Apps {
 		out.Apps = append(out.Apps, api.App{ID: a.ID, Name: a.Name, Type: a.Type, Avatar: a.Avatar, Color: a.Color, Host: a.Host, Web: a.Web,
 			Online: a.Online, Updating: a.Updating, Connections: a.Connections, CreatedAt: a.CreatedAt, LastSeenAt: a.LastSeenAt, Device: a.Device, Computer: a.Computer, Owner: a.Owner, Users: a.Users, Node: a.Node, InOnly: a.InOnly,
 			HasToken: a.HasToken, RunAs: a.RunAs,
-			Version: a.Version, Old: a.Old, Received: a.Received, LinkGrant: a.LinkGrant, PendingAsk: a.PendingAsk, PendingOffer: a.PendingOffer})
+			Version: a.Version, Old: a.Old, Received: a.Received, LinkGrant: a.LinkGrant, PendingAsk: a.PendingAsk, PendingOffer: a.PendingOffer, Usage: a.Usage})
 	}
 	for _, l := range in.Logins {
 		out.Logins = append(out.Logins, api.Login{App: l.App, ID: l.ID, Name: l.Name, Avatar: l.Avatar, OwnName: l.OwnName, OwnAvatar: l.OwnAvatar, Online: l.Online, Connections: l.Connections,
@@ -749,6 +756,9 @@ func (s *Server) removeRef(c caller, ref string) error {
 	}
 	if err := s.gate().Revoke(info.ID); err != nil {
 		return err
+	}
+	if info.Kind == gate.KindPanel {
+		s.dropPeerGrantsForWho(s.personID(info.ID))
 	}
 	for _, ph := range droppedPhones {
 		s.ipo.DropPhone(ph.ID)
@@ -852,6 +862,10 @@ func (s *Server) invite(w http.ResponseWriter, r *http.Request) {
 		s.gateDone(w, r, err)
 		return
 	}
+	if len(req.Peers) > 0 && c.byAgent() {
+		s.forbid(w, r, errApprove)
+		return
+	}
 	if c.agent && !s.panel(c) {
 		cf := s.asks.addNeed(api.Need{Kind: api.NeedInvite, Name: req.Name, Asker: c.Name, Session: c.session, Channels: s.inviteChannels(c.session)})
 		s.logf("server: %s asks a person for an invite (%s), need %s", c.Name, req.Name, cf.ID)
@@ -866,6 +880,15 @@ func (s *Server) invite(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		s.error(w, r, err)
 		return
+	}
+	if len(req.Peers) > 0 {
+		peers, err := s.cleanPeerGrants(req.Peers)
+		if err != nil {
+			s.error(w, r, err)
+			return
+		}
+		slot.Peers = peers
+		slot.By = s.loginFor(c)
 	}
 	inv, err := s.makeInvite(req.Name, slot)
 	if err != nil {
@@ -892,7 +915,7 @@ func inviteGrant(a store.Access) store.Access {
 // editInvite is PATCH internal/invites/{id}: what the login that takes it gets, by who may make
 // one. The channels an agent's invite names stay.
 func (s *Server) editInvite(w http.ResponseWriter, r *http.Request) {
-	var req api.MachineGrant
+	var req api.EditInvite
 	if !readJSON(w, r, &req) {
 		return
 	}
@@ -905,13 +928,33 @@ func (s *Server) editInvite(w http.ResponseWriter, r *http.Request) {
 		s.forbid(w, r, errApprove)
 		return
 	}
-	slot, err := s.slotOf(c, inviteGrant(store.Access(req)), nil)
+	if req.Peers != nil && c.byAgent() {
+		s.forbid(w, r, errApprove)
+		return
+	}
+	slot, err := s.slotOf(c, inviteGrant(store.Access{Admin: req.Admin, Bash: req.Bash, ICU: req.ICU, All: req.All, Guilds: req.Guilds, Harness: req.Harness}), nil)
 	if err != nil {
 		s.error(w, r, err)
 		return
 	}
+	var nextPeers []api.PeerGrant
+	if req.Peers != nil {
+		nextPeers, err = s.cleanPeerGrants(*req.Peers)
+		if err != nil {
+			s.error(w, r, err)
+			return
+		}
+	}
 	err = s.web().SetInvitePerms(r.PathValue("id"), func(old []byte) ([]byte, error) {
-		slot.Channels = readSlot(old).Channels
+		prev := readSlot(old)
+		slot.Channels = prev.Channels
+		if req.Peers != nil {
+			slot.Peers = nextPeers
+			slot.By = s.loginFor(c)
+		} else {
+			slot.Peers = prev.Peers
+			slot.By = prev.By
+		}
 		return json.Marshal(slot)
 	})
 	if errors.Is(err, webapp.ErrNotFound) {
@@ -990,6 +1033,9 @@ func (s *Server) joined(j webapp.Joined) {
 				s.logf("server: name %s in %s: %v", who, ch, err)
 			}
 		}
+	}
+	if len(slot.Peers) > 0 {
+		s.queuePeerGrants(s.personID(j.Endpoint.ID), slot.By, slot.Peers)
 	}
 }
 

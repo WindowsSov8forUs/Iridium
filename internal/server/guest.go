@@ -278,8 +278,10 @@ func (s *Server) coveredBy(people []string, p string) bool {
 // omitted nil slice on legacy invites when the slot round-trips through JSON.
 type inviteSlot struct {
 	store.Access
-	HarnessSet bool     `json:"harnessSet,omitempty"`
-	Channels   []string `json:"channels,omitempty"`
+	HarnessSet bool            `json:"harnessSet,omitempty"`
+	Channels   []string        `json:"channels,omitempty"`
+	By         string          `json:"by,omitempty"`
+	Peers      []api.PeerGrant `json:"peers,omitempty"`
 }
 
 func (s *Server) slotOf(c caller, a store.Access, channels []string) (inviteSlot, error) {

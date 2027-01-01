@@ -6,11 +6,13 @@ import { useQueryClient } from "@tanstack/react-query";
 import {
   ArrowLeft,
   ArrowUpRight,
+  ChevronDown,
   ChevronRight,
   CornerDownLeft,
   FolderOpen,
   GripVertical,
   Lock,
+  Pin,
   Play,
   Plus,
   RefreshCw,
@@ -241,6 +243,8 @@ function useSorted(procs: ManagedProc[], by: SortKind, held: () => boolean): Man
   return was.current.ids.map((id) => byID.get(id)!);
 }
 
+const isActiveProc = (p: ManagedProc) => p.state === "running" || p.state === "starting";
+
 /** What a process is found by: its name, port, PID, agent and channels. */
 const found = (p: ManagedProc, needle: string) =>
   [procName(p), p.port && `:${p.port}`, p.pid && `#${p.pid}`, p.agent && agentName(p.agent as Agent), ...(p.channels ?? []).map((c) => c.name)].some((x) => x && x.toLowerCase().includes(needle));
@@ -278,6 +282,7 @@ export default function ProcsWindow() {
   const [query, setQuery] = useState("");
   const needle = useDeferredValue(query).trim().toLowerCase();
   const [view, setView] = useState<PanelView>({ kind: "grid" });
+  const [showInactive, setShowInactive] = useState(false);
   const [busyID, setBusyID] = useState<string | null>(null);
   const panelRef = useRef<HTMLElement>(null);
 
@@ -291,6 +296,7 @@ export default function ProcsWindow() {
     if (!open) {
       setProcDragging(null);
       setQuery("");
+      setShowInactive(false);
     }
     return () => setProcDragging(null);
   }, [open]);
@@ -333,6 +339,10 @@ export default function ProcsWindow() {
   const agents = useMemo(() => procs.filter((p) => p.kind === "agent"), [procs]);
   const system = useMemo(() => procs.filter((p) => p.kind === "self" || p.kind === "tunnel"), [procs]);
   const idleAgents = useMemo(() => agents.filter(agentIdle).length, [agents]);
+  const cleanableServices = useMemo(
+    () => services.filter((p) => p.canManage && !p.persistent && !isActiveProc(p)).length,
+    [services],
+  );
 
   const visibleProcs = useMemo(() => {
     switch (filter) {
@@ -348,6 +358,19 @@ export default function ProcsWindow() {
     }
   }, [filter, system, services, agents]);
   const shown = needle ? visibleProcs.filter((p) => found(p, needle)) : visibleProcs;
+  const activeShown = useMemo(() => shown.filter(isActiveProc), [shown]);
+  const inactiveShown = useMemo(
+    () =>
+      shown
+        .filter((p) => !isActiveProc(p))
+        .sort((a, b) => {
+          const rank = (p: ManagedProc) => (p.state === "failed" ? 0 : p.persistent ? 1 : 2);
+          return rank(a) - rank(b);
+        }),
+    [shown],
+  );
+  const failedInactive = useMemo(() => inactiveShown.filter((p) => p.state === "failed").length, [inactiveShown]);
+  const inactiveOpen = showInactive || Boolean(needle) || activeShown.length === 0;
 
   const refresh = () => void qc.invalidateQueries({ queryKey: ["procs"] });
 
@@ -368,6 +391,19 @@ export default function ProcsWindow() {
     try {
       const res = await api.stopIdleAgents();
       toast(t("procs.stoppedAgents", { n: res.stopped }));
+      await qc.invalidateQueries({ queryKey: ["procs"] });
+    } catch (e) {
+      toast(t("err.action"), { error: true, description: errText(e) });
+    } finally {
+      setBusyID(null);
+    }
+  };
+
+  const onClearTemp = async () => {
+    setBusyID("__clear_services__");
+    try {
+      const res = await api.clearTempServices();
+      toast(t("procs.clearedServices", { n: res.removed }));
       await qc.invalidateQueries({ queryKey: ["procs"] });
     } catch (e) {
       toast(t("err.action"), { error: true, description: errText(e) });
@@ -477,6 +513,12 @@ export default function ProcsWindow() {
               <div className="flex shrink-0 items-center gap-3 px-4 pt-3 pb-1">
                 <span className="shrink-0 text-sm font-semibold text-ink whitespace-nowrap">{t("procs.title")}</span>
                 <div className="ml-auto flex shrink-0 items-center gap-1">
+                  {cleanableServices > 0 && (
+                    <button type="button" disabled={busyID !== null} onClick={() => void onClearTemp()} className={TEXT_KEY}>
+                      <span>{phone ? t("procs.clearTempShort") : t("procs.clearTemp")}</span>
+                      <span className="text-ink-3 tabular-nums">{cleanableServices}</span>
+                    </button>
+                  )}
                   {idleAgents > 0 && (
                     <button type="button" disabled={busyID !== null} onClick={() => void onStopIdle()} className={TEXT_KEY}>
                       <span>{phone ? t("procs.stopIdleShort") : t("procs.stopIdle")}</span>
@@ -582,10 +624,8 @@ export default function ProcsWindow() {
               {shown.length === 0 ? (
                 <p className="m-0 py-14 text-center text-sm text-ink-4">{needle ? t("managed.noMatch") : t("procs.empty")}</p>
               ) : (
-                <ProcGrid
-                  procs={shown}
-                  by={sort}
-                  draw={(p) => {
+                (() => {
+                  const drawCard = (p: ManagedProc) => {
                     const canManage = p.kind !== "service" || p.canManage;
                     return (
                       <ContainerCard
@@ -595,6 +635,16 @@ export default function ProcsWindow() {
                         onStart={p.kind === "service" && canManage ? () => void runAction(p.id, () => api.startProc(p.id)) : undefined}
                         onStop={(p.kind === "service" && canManage) || p.kind === "agent" ? () => void runAction(p.id, () => api.stopProc(p.id)) : undefined}
                         onRestart={p.kind === "service" && canManage ? () => void runAction(p.id, () => api.restartProc(p.id)) : undefined}
+                        onTogglePersistent={
+                          p.kind === "service" && canManage
+                            ? () => void runAction(p.id, () => api.patchProc(p.id, { persistent: !p.persistent }))
+                            : undefined
+                        }
+                        onDelete={
+                          p.kind === "service" && canManage && !isActiveProc(p)
+                            ? () => void runAction(p.id, () => api.deleteProc(p.id))
+                            : undefined
+                        }
                         onOpenWeb={p.kind === "service" && canManage && p.web ? () => void openServiceWeb(p) : undefined}
                         onHandToChat={currentChannel && canManage ? () => handToChat(p) : undefined}
                         onOpenChannel={(chID) => {
@@ -603,8 +653,36 @@ export default function ProcsWindow() {
                         }}
                       />
                     );
-                  }}
-                />
+                  };
+                  return (
+                    <div className="flex flex-col gap-3">
+                      {activeShown.length > 0 && <ProcGrid procs={activeShown} by={sort} draw={drawCard} />}
+                      {inactiveShown.length > 0 && (
+                        <div data-procs-inactive="" className="flex flex-col gap-2">
+                          <button
+                            type="button"
+                            aria-expanded={inactiveOpen}
+                            onClick={() => setShowInactive((v) => !v)}
+                            className="g-press flex h-7 w-fit items-center gap-1.5 rounded-md px-2 text-xs text-ink-3 hover:g-picked hover:text-ink"
+                          >
+                            {inactiveOpen ? <ChevronDown size={13} aria-hidden /> : <ChevronRight size={13} aria-hidden />}
+                            <span>{t("procs.inactive")}</span>
+                            <span className="tabular-nums">{inactiveShown.length}</span>
+                            {failedInactive > 0 && (
+                              <span className="ml-1 inline-flex items-center gap-1 text-err tabular-nums">
+                                <span aria-hidden className="size-1.5 rounded-full bg-err" />
+                                <span>
+                                  {t("procs.failed")} {failedInactive}
+                                </span>
+                              </span>
+                            )}
+                          </button>
+                          {inactiveOpen && <ProcGrid procs={inactiveShown} by="default" draw={drawCard} />}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })()
               )}
             </div>
           </>
@@ -654,8 +732,9 @@ function ProcFacts({ p }: { p: ManagedProc }) {
     p.kind === "service"
       ? [
           owner && t("procs.ownerTag", { owner }),
+          p.persistent ? t("procs.persistent") : !running ? t("procs.temporary") : "",
           p.mode === "console" ? t("procs.preset.console") : p.web ? t("procs.preset.web") : p.port ? "" : t("procs.preset.script"),
-          restartLabel(p.restart),
+          running ? restartLabel(p.restart) : "",
         ]
       : [p.version, p.agent && agentName(p.agent as Agent), p.pid && `#${p.pid}`];
   return (
@@ -707,6 +786,8 @@ function ContainerCard({
   onStart,
   onStop,
   onRestart,
+  onTogglePersistent,
+  onDelete,
   onOpenWeb,
   onHandToChat,
   onOpenChannel,
@@ -717,11 +798,17 @@ function ContainerCard({
   onStart?: () => void;
   onStop?: () => void;
   onRestart?: () => void;
+  onTogglePersistent?: () => void;
+  onDelete?: () => void;
   onOpenWeb?: () => void;
   onHandToChat?: () => void;
   onOpenChannel: (id: string) => void;
 }) {
   const running = p.state === "running" || p.state === "starting";
+  const [armedDelete, setArmedDelete] = useState(false);
+  useEffect(() => {
+    if (running) setArmedDelete(false);
+  }, [running]);
   const name = procName(p);
   const canManage = p.kind !== "service" || p.canManage;
   const ch = p.channels?.[0];
@@ -801,6 +888,16 @@ function ContainerCard({
           <button type="button" onClick={onInspect} className={cn(CARD_TEXT, "text-ink-2")}>
             {p.kind === "service" ? (canManage ? t("procs.console") : t("procs.readOnly")) : t("procs.logs")}
           </button>
+          {onTogglePersistent && (
+            <IconKey
+              label={p.persistent ? t("procs.markTemporary") : t("procs.markPersistent")}
+              disabled={busy}
+              onClick={onTogglePersistent}
+              className={cn(CARD_KEY, p.persistent && "text-ink")}
+            >
+              <Pin size={12} fill={p.persistent ? "currentColor" : "none"} />
+            </IconKey>
+          )}
           {onHandToChat && (
             <IconKey label={t("procs.sendToChat")} onClick={onHandToChat} className={CARD_KEY}>
               <SendHorizontal size={12} />
@@ -816,6 +913,24 @@ function ContainerCard({
               <Square size={9} fill="currentColor" />
             </IconKey>
           )}
+          {!running && onDelete && (armedDelete ? (
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => {
+                setArmedDelete(false);
+                onDelete();
+              }}
+              onBlur={() => setArmedDelete(false)}
+              className="g-press ml-0.5 inline-flex h-7 items-center gap-1 rounded-md bg-err px-2 text-xs text-[oklch(1_0_0)] whitespace-nowrap disabled:opacity-45"
+            >
+              {t("procs.confirmDelete")}
+            </button>
+          ) : (
+            <IconKey label={t("procs.delete")} disabled={busy} onClick={() => setArmedDelete(true)} className={cn(CARD_KEY, "hover:text-err")}>
+              <Trash2 size={12} />
+            </IconKey>
+          ))}
         </span>
       </div>
     </div>
@@ -939,6 +1054,7 @@ function InstanceWorkbench({
   const [health, setHealth] = useState(p.health ?? "");
   const [stopCmd, setStopCmd] = useState(p.stopCmd ?? "");
   const [restart, setRestart] = useState<"no" | "on-failure" | "always">((p.restart as "no" | "on-failure" | "always") || "no");
+  const [persistent, setPersistent] = useState(Boolean(p.persistent));
   const [envText, setEnvText] = useState(formatEnvLines(p.env));
   const [secretsText, setSecretsText] = useState((p.secrets ?? []).join(", "));
   const [saving, setSaving] = useState(false);
@@ -965,6 +1081,7 @@ function InstanceWorkbench({
         health: health.trim(),
         stop_cmd: stopCmd.trim(),
         restart,
+        persistent,
         env: parseEnvLines(envText),
         secrets: parseSecretsList(secretsText),
         ...(pendingConfirm ? { confirm: pendingConfirm } : {}),
@@ -1348,6 +1465,16 @@ function InstanceWorkbench({
             />
           </label>
 
+          <label className="flex items-center gap-2 text-xs text-ink-2 select-none">
+            <input
+              type="checkbox"
+              checked={persistent}
+              onChange={(e) => setPersistent(e.target.checked)}
+              className="rounded border-edge"
+            />
+            <span>{t("procs.keepPersistent")}</span>
+          </label>
+
           <div className="mt-auto flex items-center justify-between pt-2.5">
             <button
               type="button"
@@ -1397,6 +1524,7 @@ function CreateContainerView({
   const [health, setHealth] = useState("port");
   const [stopCmd, setStopCmd] = useState("");
   const [restart, setRestart] = useState<"no" | "on-failure" | "always">("on-failure");
+  const [persistent, setPersistent] = useState(false);
   const [secretsText, setSecretsText] = useState("");
   const [mountToChannel, setMountToChannel] = useState(!!currentChannel);
   const [detecting, setDetecting] = useState(false);
@@ -1463,6 +1591,7 @@ function CreateContainerView({
         health: health || undefined,
         stop_cmd: stopCmd.trim() || undefined,
         restart,
+        persistent,
         secrets: parseSecretsList(secretsText),
         start: true,
         ...(pendingConfirm ? { confirm: pendingConfirm } : {}),
@@ -1623,6 +1752,16 @@ function CreateContainerView({
           placeholder={t("procs.secrets")}
           className="h-8 rounded-md border border-edge bg-paper px-2.5 font-mono text-xs text-ink outline-none focus:border-ink-3"
         />
+
+        <label className="flex items-center gap-2 text-xs text-ink-2 select-none">
+          <input
+            type="checkbox"
+            checked={persistent}
+            onChange={(e) => setPersistent(e.target.checked)}
+            className="rounded border-edge"
+          />
+          <span>{t("procs.keepPersistent")}</span>
+        </label>
 
         {currentChannel && port.trim() !== "" && (
           <label className="flex items-center gap-2 text-xs text-ink-2 select-none">

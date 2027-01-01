@@ -68,6 +68,7 @@ type Server struct {
 	receivedAccess sync.Map                        // app ID to api.LinkAccess
 	peerActs       sync.Map                        // "<peer>\x00<self>/<login>" -> time.Time expiry when a local person writes to peer
 	accessMu       sync.Mutex                      // serialize roster authorization and writes on this node
+	peerGrantsMu   sync.Mutex                      // serialize pending cross-node invite grants in store.Kept
 	adbExecFor     func(machine string) adbExec    // test hook for phone adb commands (phones.go)
 	phoneRunnerFor func(machine string) ipo.Runner // test hook for phone ipo commands (phones.go)
 	connects       connects                        // applications for a connection (connectask.go)
@@ -688,6 +689,8 @@ func (s *Server) Handler(local bool) http.Handler {
 	s.updateRoutes(mux)
 	if local {
 		mux.HandleFunc("POST /v1/internal/update/runtime", s.runtimeUpdate)
+		mux.HandleFunc("GET /v1/internal/cu/captures", s.cuCaptures)
+		mux.HandleFunc("POST /v1/internal/cu/captures/stop", s.cuCapturesStop)
 		s.pprofRoutes(mux)
 	}
 	s.settingsRoutes(mux)
@@ -794,6 +797,7 @@ func (s *Server) ServeOn(ctx context.Context, f *Front) error {
 		}
 	}
 	go s.files.Janitor(ctx)
+	go s.sat.SortAll(ctx)
 	if f.h[0].Load() == nil {
 		f.Use(s.Handler(false), s.Handler(true))
 	}
@@ -998,12 +1002,16 @@ func (s *Server) create(ctx context.Context, c caller, req api.NewSession) (stri
 		if err == nil && req.Agent != "" {
 			if who, ok := s.userOf(c, req.Caller); ok && who != "" {
 				s.noteCards(who, req)
-				if s.noteKindUse(who, api.KindUse{
-					Agent:  req.Agent,
-					Model:  req.Model,
-					Effort: req.Effort,
-					Preset: req.Preset,
-					Attach: req.Attach,
+				if s.noteKindUseAt(who, id, api.KindUse{
+					Agent:          req.Agent,
+					Model:          req.Model,
+					Effort:         req.Effort,
+					Preset:         req.Preset,
+					Attach:         req.Attach,
+					Template:       cmp.Or(req.UsedTemplate, req.Template),
+					TemplateNode:   req.UsedTemplateNode,
+					Appearance:     cmp.Or(req.UsedAppearance, req.Appearance),
+					AppearanceNode: req.UsedAppearanceNode,
 				}) {
 					s.hub.Set("modeluses", s.modelUsesSeq.Add(1))
 				}

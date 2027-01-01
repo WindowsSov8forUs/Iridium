@@ -568,6 +568,8 @@ func (b satoriBackend) Mask(text string) string { return b.s.MaskText(text) }
 
 func (b satoriBackend) LinkFiles(text string) []api.FileRef { return b.s.files.LinkFiles(text) }
 
+func (b satoriBackend) LinkKinds(text string) []api.FileKind { return b.s.files.LinkKinds(text) }
+
 func (b satoriBackend) VisualizationText(id, text string) string {
 	return b.s.files.VisualizationText(id, text)
 }

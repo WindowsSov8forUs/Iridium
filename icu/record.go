@@ -65,14 +65,15 @@ type recorder struct {
 	drawn  pointerLook
 	arts   map[artKey]*image.NRGBA
 
-	mu      sync.Mutex
-	disp    Display
-	win     *Window // nil: the display
-	at      *FloatPoint
-	down    bool
-	pressed time.Time
-	moved   time.Time
-	steps   []string
+	mu          sync.Mutex
+	stoppedNote string
+	disp        Display
+	win         *Window // nil: the display
+	at          *FloatPoint
+	down        bool
+	pressed     time.Time
+	moved       time.Time
+	steps       []string
 }
 
 // pointerLook is all that the pointer's drawing depends on.
@@ -89,17 +90,29 @@ type artKey struct {
 	down bool
 }
 
-func (e *Engine) recording() **recorder {
+func (e *Engine) getRec() *recorder {
 	if m := e.opts.Memory; m != nil {
-		return &m.rec
+		m.mu.Lock()
+		r := m.rec
+		m.mu.Unlock()
+		return r
 	}
-	return &e.rec
+	return e.rec
+}
+
+func (e *Engine) setRec(r *recorder) {
+	if m := e.opts.Memory; m != nil {
+		m.mu.Lock()
+		m.rec = r
+		m.mu.Unlock()
+		return
+	}
+	e.rec = r
 }
 
 // RecordStart films the window or display last shot; the film follows the session to others.
 func (e *Engine) RecordStart() (string, error) {
-	slot := e.recording()
-	if *slot != nil {
+	if e.getRec() != nil {
 		return "", errors.New("already recording; record stop ends it")
 	}
 	st, err := e.loadState()
@@ -129,7 +142,7 @@ func (e *Engine) RecordStart() (string, error) {
 		r.close()
 		return "", err
 	}
-	*slot = r
+	e.setRec(r)
 	go r.run(ctx)
 	what := "the display"
 	if w := st.Window; w != nil {
@@ -140,14 +153,18 @@ func (e *Engine) RecordStart() (string, error) {
 
 // RecordStop ends the film, which Recording then returns.
 func (e *Engine) RecordStop() (string, error) {
-	slot := e.recording()
-	r := *slot
+	r := e.getRec()
 	if r == nil {
 		return "", errors.New("nothing is being recorded; record start begins it")
 	}
-	*slot = nil
+	e.setRec(nil)
+	r.mu.Lock()
+	note := r.stoppedNote
+	r.mu.Unlock()
 	text := ""
-	if r.finished() {
+	if note != "" {
+		text = " (" + note + ")"
+	} else if r.finished() {
 		text = " (it ended by itself: no film is longer)"
 	}
 	r.cancel()
@@ -172,19 +189,64 @@ func SaveRecording(video []byte) (path string, err error) {
 }
 
 // Recording reports whether a film is being made.
-func (m *MemorySession) Recording() bool { return m.rec != nil && !m.rec.finished() }
+func (m *MemorySession) Recording() bool {
+	m.mu.Lock()
+	r := m.rec
+	m.mu.Unlock()
+	return r != nil && !r.finished()
+}
+
+// RecordingTarget returns the window or display currently being filmed, if recording.
+func (m *MemorySession) RecordingTarget() (Display, *Window, bool) {
+	m.mu.Lock()
+	r := m.rec
+	m.mu.Unlock()
+	if r == nil || r.finished() {
+		return Display{}, nil, false
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	var win *Window
+	if r.win != nil {
+		c := *r.win
+		win = &c
+	}
+	return r.disp, win, true
+}
+
+// StopRecording ends an active recording immediately while keeping the recorded video
+// intact so a subsequent record stop still retrieves what was filmed with note.
+func (m *MemorySession) StopRecording(note string) bool {
+	m.mu.Lock()
+	r := m.rec
+	m.mu.Unlock()
+	if r == nil || r.finished() {
+		return false
+	}
+	r.mu.Lock()
+	if r.stoppedNote == "" {
+		r.stoppedNote = note
+	}
+	r.mu.Unlock()
+	r.cancel()
+	<-r.done
+	return true
+}
 
 // Close ends what of the session goes on between scripts.
 func (m *MemorySession) Close() {
-	if m.rec != nil {
-		m.rec.cancel()
-		m.rec = nil
+	m.mu.Lock()
+	r := m.rec
+	m.rec = nil
+	m.mu.Unlock()
+	if r != nil {
+		r.cancel()
 	}
 }
 
 // NoteStep lists in the film what the session does from now on.
 func (e *Engine) NoteStep(line string) {
-	r := *e.recording()
+	r := e.getRec()
 	if r == nil || r.finished() {
 		return
 	}
@@ -196,7 +258,7 @@ func (e *Engine) NoteStep(line string) {
 
 // showPointer has the film show the session's pointer at pt.
 func (e *Engine) showPointer(pt FloatPoint, down bool) {
-	r := *e.recording()
+	r := e.getRec()
 	if r == nil || e.opts.NoOverlay {
 		return
 	}
@@ -213,7 +275,7 @@ func (e *Engine) showPointer(pt FloatPoint, down bool) {
 
 // liftPointer: no button is down once a script has ended, however it did.
 func (e *Engine) liftPointer() {
-	if r := *e.recording(); r != nil {
+	if r := e.getRec(); r != nil {
 		r.mu.Lock()
 		r.down = false
 		r.mu.Unlock()
@@ -223,7 +285,7 @@ func (e *Engine) liftPointer() {
 
 // filmFollows points the film at what the session has just seen.
 func (e *Engine) filmFollows(d Display, w *Window, pointer *FloatPoint) {
-	if r := *e.recording(); r != nil {
+	if r := e.getRec(); r != nil {
 		if e.opts.NoOverlay {
 			pointer = nil
 		}

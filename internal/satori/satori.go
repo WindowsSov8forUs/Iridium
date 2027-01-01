@@ -259,6 +259,8 @@ type Backend interface {
 	Mask(text string) string
 	// LinkFiles is the files text links (ir:<id>) that are still given.
 	LinkFiles(text string) []api.FileRef
+	// LinkKinds is what the files text links are, by their names, still given or not.
+	LinkKinds(text string) []api.FileKind
 	// Fault is how an error from the above goes out: its status and code.
 	Fault(err error) *fault.Kind
 	// Tell is err, of c's call of method, as it goes out: a refusal told for c (why, and who
@@ -303,6 +305,8 @@ type Service struct {
 	ch  channels
 	gs  guilds
 	log *channel.Service // what was said in the channels (Channels)
+	// sorting: one page of the channels' messages is put in the index at a time (kinds.go).
+	sorting sync.Mutex
 
 	mu    sync.Mutex
 	picks map[string]map[int][]string // an ask's card: the options pressed so far, by group

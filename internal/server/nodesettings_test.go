@@ -69,9 +69,19 @@ func TestNodeSettings(t *testing.T) {
 	}
 
 	// What a Member changes in B's own page is changed from here, by this login.
-	a.want(200, "web", "PUT", at+"settings", map[string]string{"idleReap": "5m"}, nil)
-	if got := b.s.settingsFor(caller{Identity: b.s.webWho(b.s.meID(), "")}).IdleReap; got != "5m" {
-		t.Errorf("idleReap there: %q", got)
+	a.want(200, "web", "PUT", at+"settings", map[string]string{"lang": "en"}, nil)
+	if got := b.s.settingsFor(caller{Identity: b.s.webWho(b.s.meID(), "")}).Lang; got != "en" {
+		t.Errorf("lang there: %q", got)
+	}
+	// Harness settings and maintenance are local Master-only and never proxied over Link.
+	if code := a.do("web", "GET", at+"harness", nil, nil); code != 404 {
+		t.Errorf("harness over Link: %d, want 404", code)
+	}
+	if code := a.do("web", "PUT", at+"settings", map[string]string{"idleReap": "5m"}, nil); code != 403 {
+		t.Errorf("idleReap over Link: %d, want 403", code)
+	}
+	if code := a.do("web", "PUT", at+"settings", map[string]any{"modes": map[string]string{"claude": "default"}}, nil); code != 403 {
+		t.Errorf("modes over Link: %d, want 403", code)
 	}
 	other := b.s.self + "/" + silent
 	a.want(200, "web", "PUT", at+"machines/host/access/"+url.PathEscape(other), map[string]any{"admin": true, "bash": true}, nil)
@@ -94,12 +104,12 @@ func TestNodeSettings(t *testing.T) {
 		t.Errorf("the Master from here: %d, want 403", code)
 	}
 	// Its own ID is what they are by; the same login's other calls there are a Link person's still.
-	if code := b.asLogin(link.Token, a.s.meID(), "PUT", "/v1/internal/settings", map[string]string{"idleReap": "6m"}, nil); code != 403 {
+	if code := b.asLogin(link.Token, a.s.meID(), "PUT", "/v1/internal/settings", map[string]string{"lang": "zh"}, nil); code != 403 {
 		t.Errorf("not by the settings: %d, want 403", code)
 	}
 
 	// Only the settings' routes.
-	for _, p := range []string{"sessions", "folders", "github/../sessions", "apps/x/logins/y/avatar"} {
+	for _, p := range []string{"sessions", "folders", "harness", "github/../sessions", "apps/x/logins/y/avatar"} {
 		if code := a.do("web", "GET", at+p, nil, nil); code != 404 && code != 307 {
 			t.Errorf("%s: %d, want 404", p, code)
 		}
@@ -107,7 +117,7 @@ func TestNodeSettings(t *testing.T) {
 
 	// The row taken away, nothing more is.
 	grant(store.Access{Harness: []string{"claude"}})
-	if code := a.do("web", "PUT", at+"settings", map[string]string{"idleReap": "7m"}, nil); code != 403 {
+	if code := a.do("web", "PUT", at+"settings", map[string]string{"lang": "zh"}, nil); code != 403 {
 		t.Errorf("no Member any more: %d, want 403", code)
 	}
 }
@@ -148,9 +158,9 @@ func TestNodeSettingsAgent(t *testing.T) {
 	if !me.Admin || !me.Bash || me.ID != b.s.personID(b.s.meID()) {
 		t.Errorf("me of the agent: %+v", me)
 	}
-	b.want(200, as, "PUT", at+"settings", map[string]string{"idleReap": "5m"}, nil)
-	if got := a.s.settingsFor(caller{Identity: a.s.webWho(a.s.meID(), "")}).IdleReap; got != "5m" {
-		t.Errorf("idleReap there: %q", got)
+	b.want(200, as, "PUT", at+"settings", map[string]string{"lang": "en"}, nil)
+	if got := a.s.settingsFor(caller{Identity: a.s.webWho(a.s.meID(), "")}).Lang; got != "en" {
+		t.Errorf("lang there: %q", got)
 	}
 	row := at + "machines/host/access/" + url.PathEscape(a.s.personID(a.addGuest("Gina")))
 	if code := b.do(as, "PUT", row, map[string]any{"bash": true}, nil); code != 403 {

@@ -6,20 +6,20 @@
 import { Menu } from "@base-ui/react/menu";
 import { useQueryClient } from "@tanstack/react-query";
 import { useQuery } from "../../api/query";
-import { Archive, Bot, Check, Plus, Users } from "lucide-react";
+import { Archive, Bot, Check, ChevronDown, History, Plus, TextSearch, Users } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { api, farPeopleOf, rawPeople, setFarPeople } from "../../api/client";
 import { TypeBot, type Agent, type AgentChoices, type App, type ChannelBot, type ChannelMember, type ChannelMembers, type Script, type Viewer } from "../../api/types.gen";
 import { agentsAt, appsAt, useApps, useAppsAt, useMe, useHostAccess } from "../../data";
 import { t, useLang } from "../../i18n";
-import { prefetchChannelCards } from "../../libraries";
+import { prefetchChannelCards, recentKindsQ } from "../../libraries";
 import { getCarried, rowIn, useCarried, useList, useSession } from "../../store";
 import type { SessionState as LiveSession } from "../../api/types.gen";
 import { choicesQ, HERE, type At } from "../choices";
 import { isAway } from "../../stream";
 import { errText, toast } from "../../toast";
 import { change } from "../../pending";
-import { agentName, Avatar, cn, PeerFace, Tip, MenuPortal } from "../../ui";
+import { agentName, Avatar, cn, IconKey, PeerFace, Tip, MenuPortal } from "../../ui";
 import { useAgentColor } from "../../agentcolor";
 import { Marked } from "../../marked";
 import { Face, MemberFace, MemberPic } from "./face";
@@ -29,8 +29,9 @@ import { ContextMark } from "../meters";
 import { mayAct, useMembers, useStates } from "./gate";
 import { availableAgents, invitePeers, sharedKinds } from "../../agentkinds";
 import { AddAgents, farAt, FarRows, intendFarChoices, ITEM, POPUP, type Wake } from "./invite";
+import { HistoryRows } from "./invitehistory";
 import { Deeper, PageOf, Paged, SUB, usePaged, usePages } from "./pages";
-import { onAskAdd, onPressAdd, takeAdd } from "./adding";
+import { HISTORY_TAB, inviteBotOpen, inviteHistoryScope, onAskAdd, onPressAdd, setInviteBotOpen, takeAdd } from "./adding";
 import { intendChoices } from "./pick";
 import { ahead as prefetchAhead, lately, useAhead } from "../../prefetch";
 import { agentRow, farAgentRow, type AgentRow } from "./lib";
@@ -41,6 +42,8 @@ import { ruleLine } from "./scripts";
 import { triggerWords, useRecvName } from "./recv";
 import { useChannelWork, WorkFaces, WorkGroups, WorkKey } from "./workkey";
 import { CUScreenKey } from "./cuscreen";
+import { barLog, usePortraitBar } from "../../topbar";
+import { hideLog, logAhead, showLog, useLog } from "./chatlog";
 import { StageKey } from "./stage";
 import { actsOf } from "./menu";
 import { peopleOf } from "./setup";
@@ -148,6 +151,7 @@ export function TopRight({ id }: { id: string }) {
       else ask(q);
     };
     prefetchChannelCards(id, qc, open);
+    if (far ? full : !members?.limited) ask(recentKindsQ(far ? id : undefined, undefined, full ? inviteHistoryScope() : "me"));
     if (far) ask(agentsAt(id));
     for (const k of kinds) choices(k, { channel: id });
     for (const m of members?.members ?? []) if (isAgent(m.member) && m.agent) choices(m.agent as Agent, far ? { channel: id } : HERE);
@@ -208,6 +212,11 @@ export function TopRight({ id }: { id: string }) {
   // In the phone's layout no + of its own (kumo + Neon, 2026-11-26): the members' list has it at
   // its first row's end, pushing 邀请 as its next page; opened by itself, the list opens on it.
   const phone = usePaged();
+  const bar = usePortraitBar();
+  const logKey = barLog.use();
+  const logOpen = useLog((l) => !!l?.open && l.channel === id);
+  const showPlusKey = !phone || bar.invite;
+  const mergeWorkOnPhone = phone && !bar.splitFaces;
   const [listOpen, setListOpen] = useState(false);
   const [inviteFirst, setInviteFirst] = useState(false);
   // TopRight stays mounted inside the persistent top bar across channel switches: clear open
@@ -222,25 +231,30 @@ export function TopRight({ id }: { id: string }) {
     if (inviteFirst) setInviteFirst(false);
   }
   useEffect(() => {
-    const take = () => canInvite && takeAdd(id) && (ahead(), intend(), phone ? (setInviteFirst(true), setListOpen(true)) : setAdding(true));
+    const take = () => canInvite && takeAdd(id) && (ahead(), intend(), !showPlusKey ? (setInviteFirst(true), setListOpen(true)) : setAdding(true));
     take();
     return onAskAdd(take);
-  }, [id, canInvite, phone]);
+  }, [id, canInvite, showPlusKey]);
   // ⋯'s 添加 Agent on a phone: the computer's + panel, under the members' key.
   useEffect(() => onPressAdd((at) => at === id && canInvite && (ahead(), intend(), setAdding(true))));
   // Asked for as the bar is drawn: the list and each card open whole (a non-guest's).
   useScripts(id);
   // Phone 3A merge: single right-side Activity/Members capsule shows live working agents when active
   // (falling back to viewers when idle), opening a combined popup with Working above Members.
-  const phoneWork = useChannelWork(id, members, phone && listOpen);
-  const showPhoneWork = phone && phoneWork.on;
+  const phoneWork = useChannelWork(id, members, mergeWorkOnPhone && listOpen);
+  const showPhoneWork = mergeWorkOnPhone && phoneWork.on;
   const maxViewers = phone ? 2 : 3;
   return (
     <span className={cn("flex shrink-0 items-center", phone ? "gap-0" : "gap-0.5")}>
       {/* Independent channel pages key (shown only when pages exist) side-by-side with Desktop key. */}
       <StageKey id={id} />
-      <CUScreenKey id={id} hideIdleOnPhone />
-      {!phone && <WorkKey id={id} members={members} />}
+      {logKey && (
+        <IconKey label={t("log.title")} tipSide="bottom" data-log-key={id} {...prefetchAhead(() => logAhead(id))} aria-expanded={logOpen} onClick={() => (logOpen ? hideLog() : showLog(id))} className={cn("aria-expanded:g-picked", phone && "h-9 w-8 pointer-coarse:h-9 pointer-coarse:w-8")}>
+          <TextSearch size={16} />
+        </IconKey>
+      )}
+      <CUScreenKey id={id} hideIdleOnPhone={!bar.cu} />
+      {(!phone || bar.splitFaces) && <WorkKey id={id} members={members} />}
       {/* Each kind's models asked for once idle and as the key is pointed at, pressed or opened,
           for 邀请's menus to pop at once (pick.tsx). */}
       <Menu.Root open={listOpen} onOpenChange={(open) => (setListOpen(open), open ? ahead() : setInviteFirst(false))}>
@@ -304,7 +318,7 @@ export function TopRight({ id }: { id: string }) {
       </Menu.Root>
       {canInvite && (
         <Menu.Root open={adding} onOpenChange={(open) => (setAdding(open), open && ahead())}>
-          {!phone && (
+          {showPlusKey && (
             <Tip label={t("channel.invite")} side="bottom">
               <Menu.Trigger
                 render={
@@ -312,7 +326,10 @@ export function TopRight({ id }: { id: string }) {
                     type="button"
                     aria-label={t("channel.invite")}
                     {...plusAhead}
-                    className="g-press grid size-8 place-items-center rounded-md text-ink-2 hover:g-picked hover:text-ink data-popup-open:g-picked pointer-coarse:size-10"
+                    className={cn(
+                      "g-press grid shrink-0 place-items-center rounded-md text-ink-2 hover:g-picked hover:text-ink data-popup-open:g-picked",
+                      phone ? "h-9 w-8" : "size-8 pointer-coarse:size-10",
+                    )}
                   >
                     <Plus size={16} />
                   </button>
@@ -321,7 +338,7 @@ export function TopRight({ id }: { id: string }) {
             </Tip>
           )}
           <MenuPortal>
-            <Menu.Positioner anchor={phone ? key : undefined} side="bottom" align="end" sideOffset={6} collisionPadding={8} className="z-50">
+            <Menu.Positioner anchor={showPlusKey ? undefined : key} side="bottom" align="end" sideOffset={6} collisionPadding={8} className="z-50">
               <Menu.Popup finalFocus={false} className={cn(POPUP, SUB, "w-[min(calc(344px*var(--s)),calc(100vw-16px))]")}>
                 <Invite id={id} done={() => setAdding(false)} />
               </Menu.Popup>
@@ -584,10 +601,12 @@ const botEntriesOf = (apps: App[], node: string | undefined, group: string): Bot
     .sort((a, b) => (b.createdAt ?? 0) - (a.createdAt ?? 0) || a.id.localeCompare(b.id))
     .map((a) => ({ id: appPrefixAt(a, node), name: a.name, avatar: a.avatar, online: a.online, hasOwner: !!a.owner, group }));
 
-/** Fixed Bot section at the foot of the + panel (visible across node tabs): flat direct toggle rows,
- *  sorted newest→oldest, no search box, capped at 5 inline before "全部 Bot ›". */
+/** Collapsible Bot section at the foot of the + panel (visible across node tabs): collapsed by
+ *  default, remembers its last expanded/collapsed state, sorted newest→oldest, capped at 5 inline
+ *  before "全部 Bot ›". */
 export function BotList({ id }: { id: string }) {
   const qc = useQueryClient();
+  const [open, setOpen] = useState(inviteBotOpen);
   const members = useMembers(id);
   const far = isFar(id);
   const node = farNode(id);
@@ -610,9 +629,17 @@ export function BotList({ id }: { id: string }) {
   if (!entries.length) return null;
 
   const isJoined = (e: BotEntry) => (members?.bots ?? []).some((b) => b.member === e.id);
+  const toggleOpen = () => {
+    const next = !open;
+    setOpen(next);
+    setInviteBotOpen(next);
+  };
 
   // Everyone else stays as they are, "*" too: it brings no Bot in.
-  const toggle = (e: BotEntry) => run(() => api.setPeople(id, isJoined(e) ? people.filter((p) => p !== e.id) : [...people, e.id]));
+  const toggle = (e: BotEntry) => {
+    setInviteBotOpen(true);
+    run(() => api.setPeople(id, isJoined(e) ? people.filter((p) => p !== e.id) : [...people, e.id]));
+  };
 
   const renderRow = (e: BotEntry) => {
     const joined = isJoined(e);
@@ -643,24 +670,39 @@ export function BotList({ id }: { id: string }) {
 
   return (
     <div className="mt-1 border-t border-(--edge) pt-1">
-      <div className={HEAD}>Bot</div>
-      {renderGrouped(entries.slice(0, 5))}
-      {entries.length > 5 && (
-        <Deeper
-          title={t("bot.all")}
-          i={0}
-          popup={cn(POPUP, SUB)}
-          row={
-            <>
-              <Bot size={15} className="shrink-0 text-ink-2" />
-              <span className="min-w-0 flex-1 truncate">{t("bot.all")}</span>
-            </>
-          }
-        >
-          <div className="g-stagger flex max-h-[min(calc(320px*var(--s)),55vh)] flex-col overflow-y-auto">
-            {renderGrouped(entries)}
-          </div>
-        </Deeper>
+      <button
+        type="button"
+        data-bot-toggle=""
+        aria-expanded={open}
+        onClick={toggleOpen}
+        className="g-press flex h-7 w-full cursor-pointer items-center gap-1.5 rounded-md px-2 text-xs text-ink-2 outline-none select-none hover:g-picked hover:text-ink pointer-coarse:h-9"
+      >
+        <Bot size={13} className="shrink-0 text-ink-3" />
+        <span className="font-medium">Bot</span>
+        <span className="text-[11px] tabular-nums text-ink-3">{entries.length}</span>
+        <ChevronDown size={13} className={cn("ml-auto shrink-0 text-ink-3 transition-transform duration-(--dur-2)", !open && "-rotate-90")} />
+      </button>
+      {open && (
+        <div className="mt-0.5 flex flex-col">
+          {renderGrouped(entries.slice(0, 5))}
+          {entries.length > 5 && (
+            <Deeper
+              title={t("bot.all")}
+              i={0}
+              popup={cn(POPUP, SUB)}
+              row={
+                <>
+                  <Bot size={15} className="shrink-0 text-ink-2" />
+                  <span className="min-w-0 flex-1 truncate">{t("bot.all")}</span>
+                </>
+              }
+            >
+              <div className="g-stagger flex max-h-[min(calc(320px*var(--s)),55vh)] flex-col overflow-y-auto">
+                {renderGrouped(entries)}
+              </div>
+            </Deeper>
+          )}
+        </div>
       )}
     </div>
   );
@@ -671,18 +713,32 @@ export function InviteBody({ id, done }: { id: string; done: () => void }) {
   const qc = useQueryClient();
   const members = useMembers(id);
   const full = useHostAccess();
+  const far = isFar(id);
   const d = useAppsAt(id).data;
+  const info = useQuery(agentsAt(id)).data;
+  const { kinds } = availableAgents(info);
   // What wakes the one added (kumo, 2026-11-25): the channel's first agent, only the one adding
   // it; one added after, only its @. As the panel opens; a press changes it.
   const [picked, setWake] = useState<Wake | null>(null);
   const wake: Wake = picked ?? ((members?.members ?? []).some((m) => m.session || isAgent(m.member)) ? "at" : "self");
-  const peers = invitePeers(d, full, isFar(id));
+  const peers = invitePeers(d, full, far);
+  const showHistory = far ? full : !members?.limited;
+  const historyTab = showHistory
+    ? {
+        id: HISTORY_TAB,
+        face: <History size={14} className="shrink-0" />,
+        name: t("invite.history"),
+        intend: () => void qc.prefetchQuery(recentKindsQ(far ? id : undefined, undefined, full ? inviteHistoryScope() : "me")),
+        body: <HistoryRows id={id} kinds={kinds} peers={peers} logins={d?.logins ?? []} apps={d ?? undefined} wake={wake} setWake={setWake} done={done} />,
+      }
+    : undefined;
   return (
     <AddAgents
       id={id}
       wake={wake}
       setWake={setWake}
       done={done}
+      history={historyTab}
       tabs={peers.map((a) => {
         const logins = (d?.logins ?? []).filter((l) => l.app === a.id);
         return {

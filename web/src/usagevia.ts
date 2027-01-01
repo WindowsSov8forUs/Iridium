@@ -47,22 +47,23 @@ export const loginOf = (key: string) => key.slice(key.indexOf(VIA) + 1);
 
 /** The group source key is in: the app it came by; an app's own (its TOKEN, no login said), its
  *  own; Iridium's (IRIDIUM) for this node's people (UsageWho.app its node's ID), Iridium's own
- *  (SystemID), and one no longer known. In the used scope an unprefixed row always ran here. */
-export function groupOf(u: Usage | undefined, key: string, scope: UsageScope = "agents"): string {
+ *  (SystemID), and one no longer known. In the used scope an unprefixed row always ran here.
+ *  home: the node whose usage it is, this one or the linked one looked at. */
+export function groupOf(u: Usage | undefined, key: string, scope: UsageScope = "agents", home = selfNode()): string {
   const i = key.indexOf(VIA);
   if (i >= 0) return key.slice(0, i);
   if (scope === "used") return IRIDIUM;
   const w = u?.terminals[key];
-  if (!key || !w || w.app === SystemID || w.app === selfNode()) return IRIDIUM;
+  if (!key || !w || w.app === SystemID || w.app === home) return IRIDIUM;
   return key;
 }
 
 /** Iridium first. Source groups follow their first login; execution nodes rank by the sum of
  *  their logins' full-range values, even while their displayed figures are for a single day. */
-export function grouped<T extends { id: string; rangeValue: number }>(u: Usage | undefined, xs: readonly T[], scope: UsageScope): { id: string; xs: T[] }[] {
+export function grouped<T extends { id: string; rangeValue: number }>(u: Usage | undefined, xs: readonly T[], scope: UsageScope, home = selfNode()): { id: string; xs: T[] }[] {
   const out = new Map<string, { id: string; xs: T[]; total: number }>();
   for (const x of xs) {
-    const id = groupOf(u, x.id, scope);
+    const id = groupOf(u, x.id, scope, home);
     const g = out.get(id) ?? { id, xs: [], total: 0 };
     g.xs.push(x);
     if (scope === "used") g.total += x.rangeValue;

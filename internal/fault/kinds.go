@@ -56,6 +56,7 @@ var (
 	CUBusy                 = register(Kind{Code: "cu_busy", Status: http.StatusConflict, Means: "another script is at work in that app, or for that session"})
 	CUDenied               = register(Kind{Code: "cu_denied", Status: http.StatusForbidden, Means: "computer use is off there"})
 	CUNotSupported         = register(Kind{Code: "cu_not_supported", Status: http.StatusNotImplemented, Means: "no computer use on that computer", Told: true})
+	CUStopped              = register(Kind{Code: "cu_stopped", Status: http.StatusConflict, Means: "screen capture stopped on that computer"})
 	NotJoined              = register(Kind{Code: "not_joined", Status: http.StatusUnprocessableEntity, Means: "this computer is not joined to it", Told: true})
 	NoRuntime              = register(Kind{Code: "no_runtime", Status: http.StatusUnprocessableEntity, Means: "this Iridium joins no other", Told: true})
 	NoSuchProc             = register(Kind{Code: "no_such_proc", Status: http.StatusNotFound, Means: "no such process"})

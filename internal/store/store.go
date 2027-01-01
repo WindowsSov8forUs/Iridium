@@ -843,7 +843,11 @@ var schema = []string{
 	splitCards,
 	// 125: optional default avatars on templates split from the same original card.
 	templateAvatars,
-	// 126: authoritative running-node agent ownership records (no legacy_orphan column).
+	// 126: the messages each person marked (marks.go; docs/channels.md "书签").
+	marksSchema,
+	// 127: what each message is and carries, 聊天记录's index (kinds.go).
+	kindsSchema,
+	// 128: authoritative running-node agent ownership records (no legacy_orphan column).
 	ownershipSchema,
 }
 

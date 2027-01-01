@@ -134,8 +134,9 @@ type ServiceSpec struct {
 	Mode    string            `json:"mode,omitempty"`   // "service" | "console"
 	Health  string            `json:"health,omitempty"` // "" | "port" | "http:/path"
 	StopCmd string            `json:"stopCmd,omitempty"`
-	Restart RestartPolicy     `json:"restart,omitempty"`
-	Port    int               `json:"port,omitempty"`
+	Restart    RestartPolicy     `json:"restart,omitempty"`
+	Persistent *bool             `json:"persistent,omitempty"`
+	Port       int               `json:"port,omitempty"`
 	Start   *bool             `json:"start,omitempty"`
 	// StartTimeout is how many seconds it may take to answer its health check before it counts as
 	// not started; 0 is the default.
@@ -152,8 +153,9 @@ type ServicePatch struct {
 	Mode    *string           `json:"mode,omitempty"`
 	Health  *string           `json:"health,omitempty"`
 	StopCmd *string           `json:"stopCmd,omitempty"`
-	Restart *RestartPolicy    `json:"restart,omitempty"`
-	Port    *int              `json:"port,omitempty"`
+	Restart    *RestartPolicy    `json:"restart,omitempty"`
+	Persistent *bool             `json:"persistent,omitempty"`
+	Port       *int              `json:"port,omitempty"`
 
 	StartTimeout *int `json:"startTimeout,omitempty"`
 }
@@ -195,6 +197,7 @@ type Entry struct {
 	HealthState     string            `json:"healthState,omitempty"`
 	StopCmd         string            `json:"stopCmd,omitempty"`
 	Restart         RestartPolicy     `json:"restart,omitempty"`
+	Persistent      bool              `json:"persistent,omitempty"`
 	Port            int               `json:"port,omitempty"`
 	Web             bool              `json:"web,omitempty"` // the port answers / with a page
 	RestartRequired bool              `json:"restartRequired,omitempty"`
@@ -232,6 +235,7 @@ type serviceMeta struct {
 	Health      string            `json:"health,omitempty"`
 	StopCmd     string            `json:"stopCmd,omitempty"`
 	Restart     RestartPolicy     `json:"restart"`
+	Persistent  bool              `json:"persistent,omitempty"`
 	Port        int               `json:"port,omitempty"`
 	WantRunning bool              `json:"wantRunning"`
 	CreatedAt   int64             `json:"createdAt"`
@@ -609,6 +613,9 @@ func (m *Manager) UpsertService(ctx context.Context, spec ServiceSpec) (Entry, e
 	ss.meta.Health = health
 	ss.meta.StopCmd = stopCmd
 	ss.meta.Restart = restart
+	if spec.Persistent != nil {
+		ss.meta.Persistent = *spec.Persistent
+	}
 	ss.meta.Port = spec.Port
 	ss.meta.StartTimeout = spec.StartTimeout
 	ss.meta.LastError = ""
@@ -697,6 +704,9 @@ func (m *Manager) PatchService(ctx context.Context, id string, patch ServicePatc
 			return Entry{}, err
 		}
 		meta.Restart = r
+	}
+	if patch.Persistent != nil {
+		meta.Persistent = *patch.Persistent
 	}
 	if patch.Port != nil {
 		if *patch.Port < 0 || *patch.Port > 65535 {
@@ -817,6 +827,40 @@ func (m *Manager) DeleteService(ctx context.Context, id string) error {
 	m.reg.RemoveTarget(id)
 
 	return os.RemoveAll(ss.dir)
+}
+
+// ClearStoppedTemporary removes every non-running temporary service permitted by allow
+// and returns their IDs.
+func (m *Manager) ClearStoppedTemporary(ctx context.Context, allow func(Entry) bool) []string {
+	m.mu.Lock()
+	candidates := make([]*serviceState, 0, len(m.services))
+	for _, ss := range m.services {
+		candidates = append(candidates, ss)
+	}
+	m.mu.Unlock()
+
+	var removed []string
+	for _, ss := range candidates {
+		ss.opMu.Lock()
+		e := m.entryOfService(ss)
+		if e.Persistent || e.State == "running" || e.State == "starting" || (allow != nil && !allow(e)) {
+			ss.opMu.Unlock()
+			continue
+		}
+		m.mu.Lock()
+		stillPresent := m.services[e.ID] == ss
+		if stillPresent {
+			delete(m.services, e.ID)
+		}
+		m.mu.Unlock()
+		if stillPresent {
+			m.reg.RemoveTarget(e.ID)
+			_ = os.RemoveAll(ss.dir)
+			removed = append(removed, e.ID)
+		}
+		ss.opMu.Unlock()
+	}
+	return removed
 }
 
 // Logs returns the tail of stdout and/or stderr logs for any registered process.
@@ -1605,6 +1649,7 @@ func (m *Manager) entryOfService(ss *serviceState) Entry {
 		HealthState:     hs,
 		StopCmd:         meta.StopCmd,
 		Restart:         meta.Restart,
+		Persistent:      meta.Persistent,
 		Port:            meta.Port,
 		Web:             web && meta.Port > 0,
 		RestartRequired: dirty && st == "running",

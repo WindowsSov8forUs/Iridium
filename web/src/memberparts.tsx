@@ -1,12 +1,14 @@
 // A member's card and its parts, drawn from what they are given: the members' pages (members.tsx)
 // and the desktop app's 权限配置 (appwin/roster.tsx), each giving its own words (memberKit).
-import { useId, useState, type ReactNode } from "react";
-import { ChevronRight, Link2, LoaderCircle, ShieldCheck, Users } from "lucide-react";
+import { Popover } from "@base-ui/react/popover";
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
+import { Check, ChevronDown, ChevronRight, Link2, LoaderCircle, ShieldCheck, Users } from "lucide-react";
 import type { Agent, MachineMember } from "./api/types.gen";
 import { GroupChip } from "./groupchip";
 import type { Shown } from "./guest";
 import { KIND_HUES } from "./hues";
 import type { t as Say } from "./i18n";
+import { PickList, PickPop, PickRow, type PickItem } from "./pickpop";
 import { Unfold } from "./rows";
 import { colorVar } from "./tagcolor";
 import { agentName, cn, Logo, Switch, useSure } from "./ui";
@@ -367,6 +369,7 @@ export function MemberCard({
   summary,
   admin,
   noRights,
+  extra,
 }: {
   who: string;
   face: ReactNode;
@@ -391,6 +394,8 @@ export function MemberCard({
   tag?: ReactNode;
   /** Under its rights: the accounts bound. */
   bound?: ReactNode;
+  /** Under local rights: cross-node peer rights for this member. */
+  extra?: ReactNode;
   /** Over its rights: what it has of another machine (the desktop app's 电脑). */
   first?: ReactNode;
   /** The line folded, for one with more to say than its row. */
@@ -424,6 +429,7 @@ export function MemberCard({
     >
       {first}
       {noRights === undefined ? rights : <Unfold open={!noRights}>{rights}</Unfold>}
+      {extra}
       {bound}
       {own && (
         <>
@@ -465,7 +471,136 @@ export function MemberCard({
   );
 }
 
-/** A row's rights: 设为管理员 switch (ShareLink merged into admin, kumo #975/#994), then Harness and groups. */
+type StripOption = {
+  key: string;
+  label: string;
+  face?: ReactNode;
+  on: boolean;
+  onToggle?: () => void;
+};
+
+/** Same left check column as GrantPicker (guest.tsx). */
+const pickCheck = (on: boolean) => <span className="grid size-3.5 shrink-0 place-items-center text-ink">{on && <Check size={14} />}</span>;
+
+/** Single-line horizontally scrollable chip strip (both horizontal and vertical mouse wheel scroll
+ *  horizontally) with a pinned right-side PickPop/PickList multi-select dropdown (kumo #238, #240). */
+function ChipStrip({
+  label,
+  search,
+  all,
+  onToggleAll,
+  options,
+  children,
+}: {
+  label: string;
+  search: string;
+  all: boolean;
+  onToggleAll?: () => void;
+  options: StripOption[];
+  children: ReactNode;
+}) {
+  const trackRef = useRef<HTMLDivElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const [open, setOpen] = useState(false);
+  const [fadeEnd, setFadeEnd] = useState(false);
+  const pickItems = useMemo<PickItem<StripOption>[]>(
+    () => options.map((o) => ({ key: o.key, find: o.label, it: o })),
+    [options],
+  );
+
+  useEffect(() => {
+    const el = trackRef.current;
+    if (!el) return;
+    const syncFade = () => setFadeEnd(el.scrollWidth - el.clientWidth - el.scrollLeft > 2);
+    syncFade();
+    const onWheel = (e: WheelEvent) => {
+      if (el.scrollWidth <= el.clientWidth) return;
+      if (Math.abs(e.deltaY) > Math.abs(e.deltaX) && e.deltaY !== 0) {
+        const atStart = el.scrollLeft <= 0 && e.deltaY < 0;
+        const atEnd = el.scrollLeft + el.clientWidth >= el.scrollWidth - 1 && e.deltaY > 0;
+        if (!atStart && !atEnd) {
+          e.preventDefault();
+          el.scrollLeft += e.deltaY;
+        }
+      }
+    };
+    el.addEventListener("wheel", onWheel, { passive: false });
+    el.addEventListener("scroll", syncFade, { passive: true });
+    let ro: ResizeObserver | undefined;
+    if (typeof ResizeObserver !== "undefined") {
+      ro = new ResizeObserver(syncFade);
+      ro.observe(el);
+    }
+    return () => {
+      el.removeEventListener("wheel", onWheel);
+      el.removeEventListener("scroll", syncFade);
+      ro?.disconnect();
+    };
+  }, [options.length]);
+
+  const fadeMask = fadeEnd
+    ? {
+        WebkitMaskImage: "linear-gradient(to right, #000 calc(100% - 18px), transparent)",
+        maskImage: "linear-gradient(to right, #000 calc(100% - 18px), transparent)",
+      }
+    : undefined;
+
+  return (
+    <div className="flex min-w-0 items-center gap-1.5">
+      <div
+        ref={trackRef}
+        role="group"
+        aria-label={label}
+        style={fadeMask}
+        className="no-bar flex min-w-0 flex-1 flex-nowrap items-center gap-1.5 overflow-x-auto py-0.5 [&>*]:shrink-0"
+      >
+        {children}
+      </div>
+      {options.length > 0 && (
+        <Popover.Root open={open} onOpenChange={setOpen}>
+          <Popover.Trigger
+            render={
+              <button
+                ref={triggerRef}
+                type="button"
+                aria-label={`${label} ${t("top.more")}`}
+                className="g-press g-tag relative grid size-7 shrink-0 place-items-center rounded-md text-ink-2 hover:text-ink data-popup-open:g-picked-row pointer-coarse:size-8"
+              >
+                <ChevronDown size={14} aria-hidden />
+              </button>
+            }
+          />
+          <PickPop anchor={triggerRef.current} align="end">
+            <PickList
+              label={label}
+              search={search}
+              clearLabel={t("nav.close")}
+              emptyLabel={t("managed.noMatch")}
+              items={pickItems}
+              lead={
+                <PickRow role="checkbox" aria-checked={all} disabled={!onToggleAll} onPick={() => onToggleAll?.()}>
+                  {pickCheck(all)}
+                  <span className="min-w-0 flex-1 truncate font-medium">{t("members.all")}</span>
+                </PickRow>
+              }
+            >
+              {(o) => (
+                <PickRow key={o.key} role="checkbox" aria-checked={o.on} disabled={!o.onToggle} onPick={() => o.onToggle?.()}>
+                  {pickCheck(o.on)}
+                  {o.face}
+                  <span className="min-w-0 flex-1 truncate">{o.label}</span>
+                </PickRow>
+              )}
+            </PickList>
+          </PickPop>
+        </Popover.Root>
+      )}
+    </div>
+  );
+}
+
+/** A row's rights: 设为管理员 switch (ShareLink merged into admin, kumo #975/#994), then single-row
+ *  scrollable Harness and groups strips with right-side multi-select dropdowns (kumo #238). */
 export function Rights({
   kind,
   row,
@@ -501,27 +636,42 @@ export function Rights({
     put({ all: false, guilds: everyG ? groupIds.filter((x) => x !== id) : row.guilds.includes(id) ? row.guilds.filter((x) => x !== id) : [...row.guilds, id] });
   };
 
+  const harnessOpts: StripOption[] = kinds.map((k) => ({
+    key: k,
+    label: agentName(k as Agent),
+    face: <Logo agent={k as Agent} size={14} />,
+    on: row.harness.includes(ALL) || row.harness.includes(k),
+    ...(put ? { onToggle: () => toggleHarness(k) } : {}),
+  }));
+  const groupOpts: StripOption[] = groups.map((w) => ({
+    key: String(w.id),
+    label: w.name,
+    face: kit.mark(w),
+    on: row.all || row.guilds.includes(w.id),
+    ...(put ? { onToggle: () => toggleGroup(w.id) } : {}),
+  }));
+
   return (
     <>
       {kind !== "actor" && <SwitchLine icon={<ShieldCheck size={15} />} label={t("members.manage")} on={row.admin} {...(put ? { set: (admin: boolean) => put({ admin }) } : {})} />}
       {kind !== "actor" && <div className="mt-1.5 h-px bg-edge" />}
       <Part title="Harness">
-        <div role="group" aria-label="Harness" className="flex flex-wrap gap-1.5">
+        <ChipStrip label="Harness" search={t("members.search")} all={everyH} {...(put ? { onToggleAll: toggleAllHarness } : {})} options={harnessOpts}>
           <KindChip kind={ALL} on={everyH} {...(put ? { onClick: toggleAllHarness } : { disabled: true })} />
           {kinds.map((k) => {
             const on = row.harness.includes(ALL) || row.harness.includes(k);
             return <KindChip key={k} kind={k} on={on} {...(put ? { onClick: () => toggleHarness(k) } : { disabled: true })} />;
           })}
-        </div>
+        </ChipStrip>
       </Part>
       <Part title={t("members.groups")}>
-        <div role="group" aria-label={t("members.groups")} className="flex flex-wrap gap-1.5">
+        <ChipStrip label={t("members.groups")} search={t("group.search")} all={everyG} {...(put ? { onToggleAll: toggleAllGroups } : {})} options={groupOpts}>
           <GroupChip on={everyG} name={t("members.all")} {...(put ? { onClick: toggleAllGroups } : { disabled: true })} />
           {groups.map((w) => {
             const on = row.all || row.guilds.includes(w.id);
             return <GroupChip key={w.id} on={on} face={kit.mark(w)} {...(w.color ? { hue: colorVar(w.color) } : {})} name={w.name} {...(put ? { onClick: () => toggleGroup(w.id) } : { disabled: true })} />;
           })}
-        </div>
+        </ChipStrip>
       </Part>
     </>
   );

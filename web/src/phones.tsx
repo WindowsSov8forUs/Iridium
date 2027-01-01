@@ -5,7 +5,6 @@ import { type FormEvent, type ReactNode, useEffect, useId, useRef, useState } fr
 import { useQueries, useQuery } from "./api/query";
 import { useApi } from "./api/useapi";
 import type { App, AttachedPhone, CUHostInfo, Phone, PhonePatch, Phones } from "./api/types.gen";
-import { useFar } from "./at";
 import { MainKey } from "./card";
 import { useMasterOf } from "./credentials";
 import { cuHostsQ, isTransientPhoneListError, phonesEntryQ, phonesQ, useHostAccess, useMe } from "./data";
@@ -344,10 +343,12 @@ export function AddPhonePage({
   Head,
   choices,
   onCreated,
+  embedded = false,
 }: {
   Head: PhoneHeadFn;
   choices: PhoneComputerChoice[];
   onCreated: (id: string) => void;
+  embedded?: boolean;
 }) {
   const api = useApi();
   const qc = useQueryClient();
@@ -523,7 +524,7 @@ export function AddPhonePage({
 
   return (
     <div className="flex flex-col">
-      <Head name={<span id={formHeadingId}>{t("phones.add")}</span>} title={t("phones.add")} />
+      {!embedded && <Head name={<span id={formHeadingId}>{t("phones.add")}</span>} title={t("phones.add")} />}
       {choices.length === 0 ? (
         <p className="m-0 px-2.5 py-3 text-sm text-ink-3">{t("phones.noComputer")}</p>
       ) : (
@@ -705,7 +706,6 @@ export function PhoneDetail({
 }) {
   const api = useApi();
   const qc = useQueryClient();
-  const far = useFar();
   const under = useUnder();
   const me = useMe().data;
   const full = useHostAccess();
@@ -858,7 +858,7 @@ export function PhoneDetail({
         }
       />
 
-      {!far && p.use && (
+      {p.use && (
         <div className="px-1 pb-2">
           <button type="button" disabled={!ready} onClick={viewScreen} className={KEY}>
             <Monitor size={14} aria-hidden="true" />

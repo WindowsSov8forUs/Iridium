@@ -508,6 +508,8 @@ func (s *Server) cuStream(w http.ResponseWriter, r *http.Request) {
 		displayID = cachedState.DisplayID
 	}
 
+	by := s.cuByForStream(c, channelID, strings.TrimSpace(q.Get("byChannelId")), strings.TrimSpace(q.Get("byChannel")))
+
 	switch at.Kind {
 	case placePhone:
 		s.servePhoneStream(w, r, c, at.ID)
@@ -526,6 +528,12 @@ func (s *Server) cuStream(w http.ResponseWriter, r *http.Request) {
 		}
 		if isFarCh && !explicitRef && farApp == at.ID && at.Computer == "" && farCh != "" {
 			fq.Set("channel", farCh)
+		}
+		if by.ChannelID != "" {
+			fq.Set("byChannelId", by.ChannelID)
+		}
+		if by.Channel != "" {
+			fq.Set("byChannel", by.Channel)
 		}
 		fq.Set("tier", tier.Name)
 		if windowID != 0 {
@@ -558,10 +566,10 @@ func (s *Server) cuStream(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if tier.Name == "high" && q.Get("video") == "vp8" {
-			s.serveRemoteCUVideoStream(w, r, c, at.ID, mc, windowID, displayID, tier.Name, s.cuBy(c, nil))
+			s.serveRemoteCUVideoStream(w, r, c, at.ID, mc, windowID, displayID, tier.Name, by)
 			return
 		}
-		s.serveRemoteCUStream(w, r, c, at.ID, mc, windowID, displayID, tier.Name, s.cuBy(c, nil))
+		s.serveRemoteCUStream(w, r, c, at.ID, mc, windowID, displayID, tier.Name, by)
 
 	case placeHere:
 		ctx, cancel := context.WithCancel(r.Context())
@@ -582,7 +590,7 @@ func (s *Server) cuStream(w http.ResponseWriter, r *http.Request) {
 		if tier.Name == "high" && q.Get("video") == "vp8" {
 			spec.Video = "vp8"
 		}
-		s.serveLocalCUStream(w, r, c, place.At(place.Host, s.ownName()), windowID, displayID, spec, s.cuBy(c, nil))
+		s.serveLocalCUStream(w, r, c, place.At(place.Host, s.ownName()), windowID, displayID, spec, by)
 
 	default:
 		s.cuUnsupportedComputer(w, c)
@@ -670,6 +678,9 @@ func (s *Server) serveLocalCUStream(w http.ResponseWriter, r *http.Request, c ca
 			}
 			writeFast = time.Since(t0) <= cuhost.FastWriteDur
 			sub.EndWrite(len(pkt.Wire))
+			if pkt.Stopped {
+				return false
+			}
 			if flow != nil && !isVideo {
 				flow.recordSent(len(pkt.Wire), !pkt.DeltaErr, t0)
 				if active, hold, ackTier, _ := flow.eval(time.Now(), writeFast, sub.ShownLowQ(), sub.HasPending(), sub.PendingBytes()); hold {

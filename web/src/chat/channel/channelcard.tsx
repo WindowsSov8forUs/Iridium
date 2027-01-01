@@ -25,13 +25,13 @@ import { Crop } from "../../profile";
 import { rowIn, useList } from "../../store";
 import { errText, toast } from "../../toast";
 import { folderSessions, machineOf, type WsNode } from "../../tree";
-import { agentName, ago, Avatar, cn, Lamp, lampOf, sessionStatusText, tilde, titleOf, untitled, useMinute } from "../../ui";
+import { agentName, ago, Avatar, cn, Lamp, lampOf, tilde, titleOf, untitled, useMinute } from "../../ui";
 import { badge, useAt, useQuiet, useUnread } from "../../unread";
 import { isAgent, who } from "../../who";
 import { Face, FaceStack, type StackMember } from "./face";
 import { agentOfRecord } from "../../who";
 import { mayAct, profileQ, useMembers } from "./gate";
-import { channelLamp, memberLamps } from "./lib";
+import { channelLamp, memberLamps, useRowLamp } from "./lib";
 import { InlineName, ProfileCard, type CardKey } from "./profilecard";
 
 type ResolvedGroup = {
@@ -112,6 +112,8 @@ export function ChannelCard({
   agent,
   session,
   groupOf,
+  asked,
+  kidsAt,
   selected = true,
   onOpen,
   done,
@@ -122,6 +124,8 @@ export function ChannelCard({
   session?: Session;
   /** Its group as the sidebar has it now; otherwise resolved from carried guilds/lists. */
   groupOf?: (s: Session) => WsNode | undefined;
+  asked: boolean;
+  kidsAt: boolean;
   selected?: boolean;
   onOpen?: () => void;
   done?: () => void;
@@ -194,12 +198,12 @@ export function ChannelCard({
   const displayName = p?.name || (row ? titleOf(row) : "");
   const hasAvatar = Boolean(p?.avatar);
 
-  // Live channel status (same calculation as sidebar SessionRow).
-  const status = row ? channelLamp(lampOf(row), memberLamps(row.id, row.agents ?? [])) : "idle";
+  // Live channel status (same calculation as sidebar SessionRow and chat top bar).
+  const { status, told } = useRowLamp(row, { live: true, asked, kidsAt });
   const channelAway = useAway(row ? machineOf(row.cwd) || undefined : undefined, !!row?.offline && !row?.node);
   const channelNodeId = far ? (row?.node ?? farNode(id)) : undefined;
   const channelUpdating = !!(channelNodeId && nodeIn(channelNodeId, apps, nodeRows).updating);
-  const statusLabel = row ? (channelUpdating ? t("top.updating") : channelAway ? t("status.offline") : sessionStatusText(row, status)) : "";
+  const statusLabel = row ? (channelUpdating ? t("top.updating") : channelAway ? t("status.offline") : told) : "";
   const whenAt = row ? (row.updatedAt ?? row.createdAt ?? 0) : 0;
 
   // Group status and CardGroup target for in-place g-slide to GroupCard.

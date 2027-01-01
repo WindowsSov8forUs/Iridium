@@ -24,13 +24,16 @@ import { reduced } from "../motion";
 import { HomeOnlineMax, type Agent, type HomeLogin, type HomeWindow, type Appearance, type Session } from "../api/types.gen";
 import { t, useLang, type Lang } from "../i18n";
 import { createAt } from "../places";
-import { providerName, useQuota } from "../quota";
+import { useApps } from "../data";
+import { NodeChip, useNodeByID } from "../nodebadge";
+import { useHorizontalWheel } from "../wheel";
+import { providerName, shortWindowTag, useQuota } from "../quota";
 import { openSettings, openUsage } from "../route";
 import { BookOpen } from "lucide-react";
 import { useCarried, useList } from "../store";
 import { personPattern } from "../who";
 import { useAppearances } from "../libraries";
-import { agentName, cn, keep, kept, Logo, PHONE, TerminalIcon, tokens, useMedia } from "../ui";
+import { agentName, cn, keep, kept, Logo, PeerFace, PHONE, TerminalIcon, Tip, tokens, useMedia } from "../ui";
 import { CompactQuota, DockFolderIcon, DockPadIcon, MobileDockBar, pagesOf, quotaByAgent, useHomeDock, type DockExtras } from "../mobiledock";
 import { usageAhead, usageQ } from "../usage";
 import { Face } from "../chat/channel/face";
@@ -206,13 +209,13 @@ const who = (w: Walker): Who => ({ key: w.key, pic: w.pic, custom: w.custom, per
 /** A segment's look: a key in the capsule, a hairline between it and the one before. */
 // No grey pill under a key pointed at (kumo, 2026-12-08: a frame round a frame, 外面这一圈好丑): its
 // name and picture go from faint to ink instead; a focus ring for the keyboard alone.
-const SEG_LOOK = "group g-press relative flex shrink-0 items-center rounded-full py-2 text-[13px] whitespace-nowrap outline-none focus-visible:ring-2 focus-visible:ring-ink/20 [&+&]:before:absolute [&+&]:before:inset-y-[25%] [&+&]:before:-left-px [&+&]:before:w-px [&+&]:before:bg-edge [&+&]:before:content-['']";
+const SEG_LOOK = "group g-press relative flex items-center rounded-full py-2 text-[13px] whitespace-nowrap outline-none focus-visible:ring-2 focus-visible:ring-ink/20 [&+&]:before:absolute [&+&]:before:inset-y-[25%] [&+&]:before:-left-px [&+&]:before:w-px [&+&]:before:bg-edge [&+&]:before:content-['']";
 
-function Seg({ open, pic, n, nw, name, phone, bare, ahead, big }: { open: () => void; pic: React.ReactNode; n?: string; nw?: string; name: string; phone?: boolean; bare?: boolean; ahead?: () => void; big?: boolean }) {
+function Seg({ open, pic, n, nw, name, phone, bare, ahead, big, flex, noTitle }: { open: () => void; pic: React.ReactNode; n?: string; nw?: string; name: string; phone?: boolean; bare?: boolean; ahead?: () => void; big?: boolean; flex?: boolean; noTitle?: boolean }) {
   const num = n !== undefined && <b className={cn("text-center font-semibold tabular-nums", nw)}>{n}</b>;
-  const keys = { type: "button" as const, onClick: open, onPointerEnter: ahead, onFocus: ahead, onPointerDown: ahead, title: name };
+  const keys = { type: "button" as const, onClick: open, onPointerEnter: ahead, onFocus: ahead, onPointerDown: ahead, title: noTitle ? undefined : name };
   // big: the computer's floating capsule, a size up (kumo, 2026-12-08: it looked too small).
-  const look = cn(SEG_LOOK, big && "py-2.5 text-[14px]");
+  const look = cn(SEG_LOOK, big && "py-2.5 text-[14px]", flex ? "min-w-0 shrink overflow-hidden" : "shrink-0");
   if (phone || bare)
     return (
       <button {...keys} aria-label={n === undefined ? name : `${n} ${name}`} className={cn(look, phone ? "gap-1 px-1.5" : big ? "gap-3 px-3" : "gap-2.5 px-2.5")}>
@@ -224,7 +227,7 @@ function Seg({ open, pic, n, nw, name, phone, bare, ahead, big }: { open: () => 
     <button {...keys} className={cn(look, big ? "gap-3 pr-5 pl-3" : "gap-2.5 pr-4 pl-2.5")}>
       {pic}
       {num}
-      <span className="text-ink-3 transition-colors duration-(--dur-1) group-hover:text-ink">{name}</span>
+      <span className="shrink-0 text-ink-3 transition-colors duration-(--dur-1) group-hover:text-ink">{name}</span>
     </button>
   );
 }
@@ -232,28 +235,161 @@ function Seg({ open, pic, n, nw, name, phone, bare, ahead, big }: { open: () => 
 /** When the home last asked for a newer release (this browser), and how often it may. */
 const UPDATE_AT = "ir:homeUpdateAt", UPDATE_EVERY = 10 * 60_000;
 
-const quotaSize = (small?: boolean, big?: boolean) => ({ logo: small ? 13 : big ? 17 : 15, width: small ? 22 : big ? 46 : 40, bar: small ? 3 : 4 });
+const quotaSize = (small?: boolean, big?: boolean, compact?: boolean) =>
+  compact
+    ? { logo: 15, width: 24, bar: 3.5 }
+    : { logo: small ? 13 : big ? 17 : 15, width: small ? 22 : big ? 46 : 40, bar: small ? 3 : 4 };
 
-/** One agent's group: its logo and its bars. */
-function QuotaGroup({ agent, provider, wins, small, big }: { agent: Agent; provider?: string; wins: HomeWindow[]; small?: boolean; big?: boolean }) {
-  const { logo, width, bar } = quotaSize(small, big);
+/** One agent/provider's quota item: logo + compact bars, with a crisp provider caption for
+ *  multi-provider harnesses (pi, dsh, opencode) and a hover tooltip with server & window breakdown. */
+function QuotaGroup({
+  agent,
+  provider,
+  nodeName,
+  wins,
+  small,
+  big,
+  compact,
+}: {
+  agent: Agent;
+  provider?: string;
+  nodeName?: string;
+  wins: HomeWindow[];
+  small?: boolean;
+  big?: boolean;
+  compact?: boolean;
+}) {
+  const { logo, width, bar } = quotaSize(small, big, compact);
+  const prov = providerName(provider);
+  const detail = wins.map((w) => `${shortWindowTag(w, wins)} ${Math.round(w.percent)}%`).join(" · ");
+  const tip = [nodeName, prov || agentName(agent), detail].filter(Boolean).join(" · ");
   return (
-    <span className="flex items-center gap-1.5" title={providerName(provider)}>
-      <Logo agent={agent} size={logo} />
-      <MiniBars q={{ agent, provider }} windows={wins} stale={false} width={width} bar={bar} className="shrink-0" />
-    </span>
+    <Tip label={tip}>
+      <span data-quota-item="" data-quota-provider={provider || undefined} className={cn("flex shrink-0 items-center", compact ? "gap-1" : "gap-1.5")}>
+        <Logo agent={agent} size={logo} />
+        {prov ? (
+          <span className="flex flex-col justify-center gap-[3px]">
+            <span
+              className={cn(
+                "truncate leading-none font-medium text-ink-3 transition-colors duration-(--dur-1) group-hover:text-ink-2",
+                compact ? "max-w-12 text-[8.5px]" : small ? "max-w-12 text-[8.5px]" : "max-w-18 text-[9.5px]",
+              )}
+            >
+              {prov}
+            </span>
+            <MiniBars q={{ agent, provider }} windows={wins} stale={false} width={width} bar={bar} className="shrink-0" />
+          </span>
+        ) : (
+          <MiniBars q={{ agent, provider }} windows={wins} stale={false} width={width} bar={bar} className="shrink-0" />
+        )}
+      </span>
+    </Tip>
   );
 }
 
-function QuotaGroups({ wins, small, big }: { wins: HomeWindow[] | undefined; small?: boolean; big?: boolean }) {
+/** Home floating capsule quota strip: groups by server (local unlabelled per spec; remote servers
+ *  carry NodeChip in full mode or circular PeerFace avatar with hover name in compact mode; kumo #249).
+ *  Scrolls horizontally inside itself when still wider than the capsule rather than collapsing into
+ *  a single rotating icon. */
+export function QuotaGroups({
+  wins,
+  small,
+  big,
+  compact,
+}: {
+  wins: HomeWindow[] | undefined;
+  small?: boolean;
+  big?: boolean;
+  compact?: boolean;
+}) {
   const groups = quotaByAgent(wins);
-  const { logo, width } = quotaSize(small, big);
+  const apps = useApps().data;
+  const nodeById = useNodeByID();
+  const stripRef = useRef<HTMLSpanElement>(null);
+  const { logo, width } = quotaSize(small, big, compact);
+
+  const syncMask = useCallback(() => {
+    const s = stripRef.current;
+    if (!s) return;
+    const sl = s.scrollLeft;
+    const max = Math.max(0, s.scrollWidth - s.clientWidth);
+    const fadeL = sl > 2;
+    const fadeR = max - sl > 2;
+    const mask =
+      fadeL || fadeR
+        ? `linear-gradient(to right, ${fadeL ? "transparent 0, #000 14px" : "#000 0"}, ${fadeR ? "#000 calc(100% - 14px), transparent 100%" : "#000 100%"})`
+        : "";
+    if (s.dataset.mask !== mask) {
+      s.dataset.mask = mask;
+      s.style.maskImage = mask;
+      s.style.webkitMaskImage = mask;
+    }
+  }, []);
+
+  useHorizontalWheel(stripRef, groups.length > 0, syncMask);
+  useLayoutEffect(() => {
+    const s = stripRef.current;
+    if (!s) return;
+    syncMask();
+    const ro = new ResizeObserver(syncMask);
+    ro.observe(s);
+    return () => ro.disconnect();
+  }, [groups.length, compact, syncMask]);
+
   if (!groups.length) return <span className="text-center font-semibold text-ink-3" style={{ minWidth: logo + width + 6 }}>—</span>;
+
+  const byNode = new Map<string, typeof groups>();
+  for (const g of groups) {
+    const list = byNode.get(g.node);
+    if (list) list.push(g);
+    else byNode.set(g.node, [g]);
+  }
+  const appRank = new Map<string, number>([["", -1]]);
+  (apps?.apps ?? []).forEach((a, i) => {
+    if (!a.host) appRank.set(a.id, i);
+  });
+  const localName = apps?.ownName || apps?.apps.find((a) => a.host)?.name || t("term.local");
+  const nodeLabel = (id: string) => (id ? nodeById(id).name : localName);
+  const nodeIds = [...byNode.keys()].sort(
+    (a, b) => (appRank.get(a) ?? appRank.size) - (appRank.get(b) ?? appRank.size) || nodeLabel(a).localeCompare(nodeLabel(b)) || a.localeCompare(b),
+  );
+  const hasRemote = nodeIds.some((id) => id !== "");
+
   return (
-    <span className={cn("flex items-center", small ? "gap-1.5" : "gap-3")}>
-      {groups.map(({ key, agent, provider, wins }) => (
-        <QuotaGroup key={key} agent={agent} provider={provider} wins={wins} small={small} big={big} />
-      ))}
+    <span
+      ref={stripRef}
+      data-quota-strip=""
+      data-quota-compact={compact ? "" : undefined}
+      onScroll={syncMask}
+      className={cn("no-bar flex min-w-0 items-center overflow-x-auto overscroll-none", compact ? "gap-2" : small ? "gap-1.5" : "gap-3")}
+    >
+      {nodeIds.map((id, idx) => {
+        const list = byNode.get(id)!;
+        const remote = id ? nodeById(id) : undefined;
+        const tipNode = hasRemote ? (remote ? remote.name : localName) : undefined;
+        return (
+          <span key={id || "local"} data-quota-node={id || "local"} className={cn("flex shrink-0 items-center", compact ? "gap-1.5" : small ? "gap-1.5" : "gap-2.5")}>
+            {idx > 0 && <span aria-hidden className={cn("w-px shrink-0 bg-edge", compact || small ? "h-3.5" : "h-4")} />}
+            {remote &&
+              (compact ? (
+                <Tip label={remote.name}>
+                  <span
+                    data-quota-node-badge={remote.id}
+                    aria-label={remote.name}
+                    className={cn("inline-flex shrink-0 items-center", !remote.online && "opacity-50 grayscale")}
+                  >
+                    <PeerFace src={remote.face} id={remote.id} name={remote.name} size={15} />
+                  </span>
+                </Tip>
+              ) : (
+                <NodeChip node={remote} compact />
+              ))}
+            {list.map(({ key, agent, provider, wins: ws }) => (
+              <QuotaGroup key={key} agent={agent} provider={provider} nodeName={tipNode} wins={ws} small={small} big={big} compact={compact} />
+            ))}
+          </span>
+        );
+      })}
     </span>
   );
 }
@@ -432,23 +568,49 @@ export function Home({ onList, dockExtras }: { onList?: () => void; dockExtras?:
   // keys' width is taken while they are drawn, kept while the short ones are.
   const cap = useRef<HTMLDivElement>(null);
   const [narrow, setNarrow] = useState(false);
-  const fullW = useRef(0), isNarrow = useRef(false), upright = useRef(portrait);
+  const [quotaCompact, setQuotaCompact] = useState(false);
+  const fullW = useRef(0), isCompact = useRef(false), isNarrow = useRef(false), upright = useRef(portrait);
   upright.current = portrait;
+  const quotaCount = sums?.quota?.length ?? 0;
+  useLayoutEffect(() => {
+    // Re-measure full capsule width whenever the quota count changes.
+    fullW.current = 0;
+    if (isCompact.current) {
+      isCompact.current = false;
+      setQuotaCompact(false);
+    }
+  }, [quotaCount]);
   useLayoutEffect(() => {
     const p = root.current, c = cap.current;
     if (!p || !c) return;
     const check = () => {
-      if (!isNarrow.current) fullW.current = [...c.children].reduce((n, e) => n + (e as HTMLElement).offsetWidth, 0) + 16;
-      // Portrait: the bar's own width; a computer's floating capsule: the pane's, less its margins.
-      const n = fullW.current > (upright.current ? c.clientWidth : p.clientWidth - 32);
-      if (n !== isNarrow.current) ((isNarrow.current = n), setNarrow(n));
+      const avail = upright.current ? c.clientWidth : p.clientWidth - 32;
+      if (avail <= 0) return;
+      // Only collapse the whole capsule to single-icon CompactQuota on truly narrow panes (<580px).
+      const n = avail < 580;
+      if (n !== isNarrow.current) {
+        isNarrow.current = n;
+        setNarrow(n);
+      }
+      if (n || upright.current) return;
+      // Measure natural full width while in full mode (sum of non-scrolling natural widths + padding).
+      if (!isCompact.current) {
+        const strip = c.querySelector<HTMLElement>("[data-quota-strip]");
+        const stripExtra = strip ? Math.max(0, strip.scrollWidth - strip.clientWidth) : 0;
+        fullW.current = [...c.children].reduce((sum, e) => sum + (e as HTMLElement).offsetWidth, 0) + stripExtra + 16;
+      }
+      const needCompact = fullW.current > avail;
+      if (needCompact !== isCompact.current) {
+        isCompact.current = needCompact;
+        setQuotaCompact(needCompact);
+      }
     };
     const ro = new ResizeObserver(check);
     ro.observe(p);
     ro.observe(c);
     check();
     return () => ro.disconnect();
-  }, []);
+  }, [quotaCount]);
   // Its colours turn with the line's (its keys pointed at).
   const bars = useCallback((el: HTMLDivElement | null) => {
     cap.current = el;
@@ -479,8 +641,8 @@ export function Home({ onList, dockExtras }: { onList?: () => void; dockExtras?:
   ) : (
     // A computer: a capsule floating under the line (kumo, 2026-12-08: the composer's place there
     // 完全不行).
-    <div ref={bars} data-tint-surface="" data-home-bar className={cn("no-bar flex max-w-full items-center overflow-x-auto rounded-full bg-paper shadow-[0_1px_2px_rgba(0,0,0,0.04),0_12px_36px_rgba(0,0,0,0.09),0_0_0_0.5px_var(--edge)]", tight ? "p-1" : "p-2")}>
-      <Seg phone={tight} big={big} open={toUsage} ahead={() => usageAhead()} name={t("home.quota")} pic={tight ? <CompactQuota wins={sums?.quota} small /> : <QuotaGroups wins={sums?.quota} small={tight} big={big} />} />
+    <div ref={bars} data-tint-surface="" data-home-bar className={cn("no-bar flex max-w-full items-center rounded-full bg-paper shadow-[0_1px_2px_rgba(0,0,0,0.04),0_12px_36px_rgba(0,0,0,0.09),0_0_0_0.5px_var(--edge)]", tight ? "overflow-x-auto p-1" : "overflow-hidden p-2")}>
+      <Seg phone={tight} big={big} flex={!tight} noTitle={!tight} open={toUsage} ahead={() => usageAhead()} name={t("home.quota")} pic={tight ? <CompactQuota wins={sums?.quota} small /> : <QuotaGroups wins={sums?.quota} small={tight} big={big} compact={quotaCompact} />} />
       {shell && <Seg phone={tight} big={big} bare open={() => void openTermAt("")} ahead={termAhead} name={t("tty.title")} pic={<TerminalIcon size={big ? 21 : 18} strokeWidth={1.6} className="text-ink-2 transition-colors duration-(--dur-1) group-hover:text-ink" />} />}
       {!shut && <Seg phone={tight} big={big} open={() => createAt({ path: "" })} name={t("home.files")} pic={<DockFolderIcon big={big} />} />}
       {/* 导览 (kumo #554): the settings' guide page. */}

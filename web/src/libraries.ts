@@ -161,8 +161,8 @@ async function saveCard(kind: Library, session: string, over?: string) {
 export const saveAsTemplate = (session: string, over?: string) => saveCard("templates", session, over);
 export const saveAsAppearance = (session: string, over?: string) => saveCard("appearances", session, over);
 
-export const recentKindsQ = (channel?: string, v = getCarried<number>("modeluses") ?? 0) => ({
-  queryKey: ["modeluses", v, channel ?? ""],
+export const recentKindsQ = (channel?: string, v = getCarried<number>("modeluses") ?? 0, scope: "me" | "all" = "me") => ({
+  queryKey: scope === "all" ? ["modeluses", v, channel ?? "", "all"] : ["modeluses", v, channel ?? ""],
   staleTime: 30_000,
-  ...keptQuery("modeluses:" + (channel ?? ""), (client) => client.recentKindsUsed(channel)),
+  ...keptQuery(scope === "all" ? `modeluses:${channel ?? ""}:all` : "modeluses:" + (channel ?? ""), (client) => client.recentKindsUsed(channel, scope)),
 });

@@ -1,4 +1,6 @@
-// The lower fan offers models or cards for the selected agent. The upper deck keeps the invitation order.
+// Single continuous rainbow-arc hand: picked agents sit on the left, model/craft cards on the
+// right, separated by an arc-aligned divider. Clicking a model card spawns an independent picked
+// copy on the left while anchoring the clicked card in place and nudging cards to its right.
 import { Popover } from "@base-ui/react/popover";
 import { ColorDots } from "../../colors";
 import { Menu } from "@base-ui/react/menu";
@@ -6,7 +8,7 @@ import { Choose } from "../../choose";
 import { MenuItems } from "../../sidebar";
 import { useQueryClient } from "@tanstack/react-query";
 import { useQueries, useQuery } from "../../api/query";
-import { Check, ChevronLeft, EyeOff, FileText, Folder, Layers, Minus, Palette, Pencil, Plus, RefreshCw, Server } from "lucide-react";
+import { Check, ChevronLeft, EyeOff, FileText, Folder, Layers, Palette, Pencil, Plus, RefreshCw, Server, X } from "lucide-react";
 import {
   useCallback,
   useEffect,
@@ -20,7 +22,7 @@ import {
   type ReactNode,
 } from "react";
 import { api, queryClient } from "../../api/client";
-import type { Agent, AgentChoices, Appearance, ChannelMembers, Model, NewMember, Template } from "../../api/types.gen";
+import type { Agent, AgentChoices, Appearance, ChannelMembers, KindUse, Model, NewMember, Template } from "../../api/types.gen";
 import { agentsAt, canUseHost, manages, useAppsAt, useMe } from "../../data";
 import { isAgent } from "../../who";
 import { isFar } from "../../node";
@@ -36,7 +38,8 @@ import { openRoles } from "../../rolesopen";
 import { errText, toast } from "../../toast";
 import { reduced } from "../../motion";
 import { useCarried } from "../../store";
-import { agentName, cn, Logo, fine, PeerFace, PopSurface, MenuPortal, useLongPress, useMenuAt, usePointAnchor } from "../../ui";
+import { AGENTS, agentName, cn, Logo, fine, PeerFace, PopSurface, MenuPortal, useLongPress, useMenuAt, usePhone, usePointAnchor } from "../../ui";
+import { Harnesses } from "../../harnesses";
 import { autoIntendChoices, choicesQ, draftDefault, draftEffort, knownModel, notePicked, pickedEffort, rememberedModel } from "../choices";
 import { levelName } from "../effort";
 import { CardEffortLine, CardQuotaBars, presetName, startKeys, nextPick, featKeys } from "../meters";
@@ -47,6 +50,7 @@ import { joining } from "./joining";
 import { patchPick, setFocusPick, placeCard, removeCard, moveCard, undeal, useDealt, useFocusPick, usePicks } from "./picks";
 import { validNick } from "./lib";
 import { nodeArg, placePath } from "../../places";
+import { useHorizontalWheel } from "../../wheel";
 
 export type Card = { key: string; name: string; agent: Agent; avatar?: string; nodeName?: string; model?: Model; levels: string[]; body: NewMember };
 type Source = Card & { choices?: AgentChoices; used: number };
@@ -136,85 +140,113 @@ export function wheelArc(cx: number, vx: number, radius: number, maxDeg = 12) {
   return { r, y };
 }
 
-/** The fan-wheel layout of all cards (the + card last), cw wide each, in a viewport w wide
- *  (kumo, 2026-12-13): keeps at least 86% of each card uncovered (> 80% visible area even with
- *  tilt). When all cards fit in w, centers the fan; when they overflow, starts from the left
- *  (rest = 0) so the extra cards curve off the right edge and rotate upright into center as the
- *  user scrolls horizontally. */
-export function fanOf(all: number, w: number, cw: number) {
-  const narrow = w < 520;
-  const pad = narrow ? 20 : 32;
-  const n = Math.max(1, all - 1);
-  const minPitch = cw * 0.86;
-  const maxPitch = cw * 0.94;
-  const pitch = all > 1 ? Math.min(maxPitch, Math.max(minPitch, (w - 2 * pad - cw) / n)) : 0;
-  const span = pitch * (all - 1) + cw;
-  const overflow = span + 2 * pad > w;
-  const track = Math.max(w, span + 2 * pad);
-  const x0 = overflow ? pad : (track - span) / 2;
-  const radius = Math.max(narrow ? 1100 : 1800, narrow ? w * 2.8 : w * 2.4);
-  const maxDeg = narrow ? 11 : 12;
-  const slot = (i: number, scrollLeft = 0) => {
-    const x = x0 + i * pitch;
-    const vx = overflow ? scrollLeft + w / 2 : track / 2;
-    const { r, y } = wheelArc(x + cw / 2, vx, radius, maxDeg);
-    return { x, r, y };
-  };
-  return { track, rest: 0, pitch, radius, maxDeg, overflow, slot };
-}
+/** Single unbroken rainbow-arc stage shared between picked cards (left) and source/craft cards
+ *  (right), using the pre-redesign wheelArc curvature centered at area / 2.
+ *  Picked cards hug the left side of the divider by divGap and candidate cards hug the right
+ *  side by divGap so both sides read as one continuous unbroken fan. */
+export function stageOf(leftCount: number, rightCount: number, area: number, cw: number, small = false, splitW?: number) {
+  const narrow = area < 520 || small;
+  const leftPad = narrow ? 10 : 20;
+  const rightPad = narrow ? 10 : 20;
+  const divGap = narrow ? 12 : 16;
+  const pitch = Math.round(cw * (narrow ? 0.9 : 0.92));
 
-/** Overlap more as the available width shrinks, then scroll. Move the neighbours
- *  apart to keep the selected card clear of the next card in painting order. */
-export function deckOf(count: number, area: number, width: number, small: boolean, activeSlot = -1) {
-  const sidePad = small ? 16 : 24;
-  const avail = Math.max(width + 16, area - sidePad * 2);
-  const maxStep = Math.round(width * 0.85);
-  const minStep = Math.max(small ? 58 : 74, Math.round(width * 0.45));
-  let step = maxStep;
-  if (count > 1) {
-    const pressure = ((count - 1) * width) / avail;
-    const progressive = minStep + (maxStep - minStep) / (1 + 0.42 * pressure);
-    const fit = (avail - width) / (count - 1);
-    step = Math.max(minStep, Math.min(progressive, fit));
+  const leftSpan = leftCount > 0 ? (leftCount - 1) * pitch + cw : 0;
+  const rightSpan = rightCount > 0 ? (rightCount - 1) * pitch + cw : 0;
+
+  const minLeftW = area > 0 ? Math.min(Math.floor(area * 0.44), Math.max(cw + divGap + leftPad, narrow ? 132 : 196)) : 0;
+  const minRightW = area > 0 ? Math.min(Math.floor(area * 0.48), cw + divGap + rightPad) : 0;
+  const maxLeftW = Math.max(minLeftW, Math.min(Math.floor(area * 0.56), Math.max(minLeftW, area - minRightW)));
+
+  // Balanced default split: center the combined fan when both sides fit; otherwise give picked
+  // cards their natural unclipped width up to maxLeftW so desktop picks never clip at the divider.
+  let defaultLeftW = 0;
+  if (leftCount > 0) {
+    const naturalLeft = leftSpan + divGap;
+    const naturalRight = divGap + rightSpan;
+    const totalFan = naturalLeft + naturalRight;
+    if (totalFan + leftPad + rightPad <= area) {
+      const fanLeft = Math.round((area - totalFan) / 2);
+      defaultLeftW = Math.max(minLeftW, Math.min(maxLeftW, fanLeft + naturalLeft));
+    } else {
+      defaultLeftW = Math.min(maxLeftW, Math.max(minLeftW, leftPad + naturalLeft));
+    }
   }
-  const overlap = Math.max(0, width - step);
-  const gap = small ? 10 : 14;
-  const leftExtra = count > 1 && activeSlot > 0 ? Math.min(34, Math.round(overlap * 0.38) + 12) : 0;
-  const rightExtra = count > 1 && activeSlot >= 0 && activeSlot < count - 1 ? overlap + gap : 0;
-  const relX = (slot: number) =>
-    slot * step + (activeSlot >= 0 && slot >= activeSlot ? leftExtra : 0) + (activeSlot >= 0 && slot > activeSlot ? rightExtra : 0);
-  const span = count > 0 ? relX(count - 1) + width : 0;
-  const overflow = span + sidePad * 2 > area;
-  const offsetLeft = overflow ? sidePad : Math.round((area - span) / 2);
-  const track = overflow ? span + sidePad * 2 : area;
-  const slotX = (slot: number) => offsetLeft + relX(slot);
-  return { step, overflow, track, slotX };
+  const leftW = leftCount > 0 ? Math.max(minLeftW, Math.min(maxLeftW, Math.round(splitW ?? defaultLeftW))) : 0;
+  const rightW = Math.max(0, area - leftW);
+
+  // Right-align picked cards inside the left pane so the newest picked card hugs the divider cleanly.
+  const leftStart = leftCount > 0 ? Math.max(leftPad, leftW - divGap - leftSpan) : leftPad;
+  const leftOverflow = leftW > 0 && leftCount > 0 && leftSpan + leftPad + divGap > leftW;
+  const leftTrack = Math.max(leftW, leftSpan + leftPad + divGap);
+
+  const rightBaseX =
+    leftCount > 0
+      ? divGap
+      : rightSpan + 2 * rightPad > area
+        ? rightPad
+        : Math.round((area - rightSpan) / 2);
+  const rightOverflow = rightW > 0 && rightCount > 0 && rightBaseX + rightSpan + rightPad > rightW;
+  const rightTrack = Math.max(rightW, rightBaseX + rightSpan + rightPad);
+
+  // Exact same continuous arc geometry as fanOf/a5165963: one unbroken rainbow arc centered at area / 2.
+  const radius = Math.max(narrow ? 1100 : 1800, narrow ? area * 2.8 : area * 2.4);
+  const maxDeg = narrow ? 11 : 12;
+  const arcCenter = area / 2;
+
+  const leftSlot = (i: number, slL = 0) => {
+    const x = leftStart + i * pitch;
+    const screenCx = x - slL + cw / 2;
+    const { r, y } = wheelArc(screenCx, arcCenter, radius, maxDeg);
+    return { x, y, r };
+  };
+  const rightSlot = (j: number, slR = 0) => {
+    const x = rightBaseX + j * pitch;
+    const screenCx = leftW + (x - slR) + cw / 2;
+    const { r, y } = wheelArc(screenCx, arcCenter, radius, maxDeg);
+    return { x, y, r };
+  };
+  const dividerRot = leftCount > 0 ? wheelArc(leftW, arcCenter, radius, maxDeg).r : 0;
+
+  return {
+    leftW,
+    rightW,
+    minLeftW,
+    maxLeftW,
+    leftPad,
+    rightPad,
+    divGap,
+    pitch,
+    radius,
+    maxDeg,
+    arcCenter,
+    leftStart,
+    rightBaseX,
+    leftSpan,
+    rightSpan,
+    leftTrack,
+    rightTrack,
+    leftOverflow,
+    rightOverflow,
+    leftSlot,
+    rightSlot,
+    dividerRot,
+  };
 }
 
-/** Direct horizontal scroll on vertical mouse wheel or horizontal trackpad swipe, without React state. */
-function useHorizontalWheel(ref: RefObject<HTMLElement | null>, active = true, onMove?: () => void) {
-  useEffect(() => {
-    const el = ref.current;
-    if (!el || !active) return;
-    const onWheel = (e: WheelEvent) => {
-      if (e.ctrlKey) return;
-      const max = el.scrollWidth - el.clientWidth;
-      if (max <= 0) return;
-      const scale = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? Math.max(el.clientWidth, 1) : 1;
-      const dx = e.deltaX * scale;
-      const dy = e.deltaY * scale;
-      const delta = Math.abs(dx) > 0 && Math.abs(dx) * 1.5 >= Math.abs(dy) ? dx : dy;
-      if (delta === 0) return;
-      e.preventDefault();
-      const next = Math.max(0, Math.min(max, el.scrollLeft + delta));
-      if (next !== el.scrollLeft) {
-        el.scrollLeft = next;
-        onMove?.();
-      }
-    };
-    el.addEventListener("wheel", onWheel, { passive: false });
-    return () => el.removeEventListener("wheel", onWheel);
-  }, [ref, active, onMove]);
+/** Aggregate all launches (bare or with template/appearance) for one model: a bare hide
+ *  tombstone suppresses uses at or before it, while any newer launch restores the model. */
+export function modelRecentUse(saved: readonly KindUse[], model: Pick<Model, "value" | "resolved">) {
+  const matches = saved.filter((x) => (x.model || "") === model.value || (!!model.resolved && x.model === model.resolved));
+  let hiddenAt = 0;
+  for (const x of matches) {
+    if (x.hidden && !x.template && !x.appearance && x.used > hiddenAt) hiddenAt = x.used;
+  }
+  let latest: KindUse | undefined;
+  for (const x of matches) {
+    if (!x.hidden && x.used > hiddenAt && (!latest || x.used > latest.used)) latest = x;
+  }
+  return { use: latest, hidden: !latest && hiddenAt > 0 };
 }
 
 function useSources(channel: string) {
@@ -252,7 +284,7 @@ function useSources(channel: string) {
         models.push({ value: x.model, name: x.model });
     if (!models.length) models.push({ ...preferred, value: "", name: preferred?.name || agentName(agent) });
     for (const model of models) {
-      const use = saved.find((x) => (x.model || "") === model.value || (!!model.resolved && x.model === model.resolved));
+      const { use, hidden } = modelRecentUse(saved, model);
       const levels = model.noEffort ? [] : (model.efforts ?? choices?.efforts ?? []);
       const effort = pickedEffort(choices, model.value) || draftEffort(choices, model.value, use?.effort ?? "");
       const key = JSON.stringify([h.id, agent, model.value]);
@@ -265,7 +297,7 @@ function useSources(channel: string) {
         avatar: model.avatar || use?.avatar,
         nodeName: h.name,
         name: model.name || agentName(agent),
-        used: use?.hidden ? -1 : (use?.used ?? (model === preferred || model.value === preferred?.resolved || model.default ? 1 : 0)),
+        used: hidden ? -1 : (use?.used ?? (model === preferred || model.value === preferred?.resolved || model.default ? 1 : 0)),
         body: {
           agent,
           ...(h.id ? { node: h.id } : {}),
@@ -306,7 +338,6 @@ function useBox(hidden: boolean) {
       const hold = !fine() && (typing() || closing !== 0);
       const room = hold && lastRoom?.w === w && lastRoom.h > h ? lastRoom : { w, h };
       if (!hold) lastRoom = room;
-      // Freeze card dimensions during typing only. The tray still ends at the visible composer.
       set((prev) => (prev.w === w && prev.h === h && prev.cardRoom === room.h ? prev : { w, h, cardRoom: room.h }));
     };
     const blur = () => {
@@ -331,15 +362,14 @@ function useBox(hidden: boolean) {
 
 const CARD_SURFACE =
   "flex shrink-0 flex-col overflow-hidden rounded-[16px] bg-paper text-left text-ink select-none shadow-[0_3px_10px_rgba(0,0,0,0.12),0_0_0_0.5px_var(--edge)]";
-const CARD_BAND = "pointer-events-none absolute inset-x-0 top-0 h-[31%]";
 const FACE_RING = "relative grid shrink-0 place-items-center overflow-hidden rounded-face border-paper bg-paper text-ink shadow-[0_0_0_0.5px_var(--edge)]";
 const WHEEL_SLOT = "pointer-events-auto will-change-transform [contain:layout_style]";
 
 const chipStyle = (room: string, look: string) =>
-  `g-press flex h-8 shrink-0 cursor-pointer items-center rounded-full border text-[12.5px] font-medium outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ink/25 pointer-coarse:h-9 ${room} ${look}`;
-const CHIP_PAPER = "border-edge bg-paper/90 shadow-[0_1px_4px_rgba(0,0,0,0.06)] hover:border-ink/20 hover:bg-paper hover:text-ink";
+  `g-press flex h-8 shrink-0 cursor-pointer items-center rounded-full border text-[12.5px] font-medium outline-none transition-[background-color,box-shadow,border-color,color] duration-(--dur-1) focus-visible:ring-2 focus-visible:ring-ink/25 pointer-coarse:h-9 ${room} ${look}`;
+const CHIP_PAPER = "border-edge bg-paper/90 shadow-[0_1px_3px_rgba(0,0,0,0.05)] hover:g-picked hover:text-ink";
 const DRILL_CHIP = chipStyle("gap-1.5 px-3", `${CHIP_PAPER} text-ink-2`);
-const DRILL_ON = chipStyle("gap-1.5 px-3", "border-ink bg-ink text-paper shadow-[0_1px_5px_rgba(0,0,0,0.18)]");
+const DRILL_ON = chipStyle("gap-1.5 px-3", "border-ink/15 bg-paper g-picked font-semibold text-ink");
 const DRILL_BACK = chipStyle("gap-1 pr-3 pl-2.5", `${CHIP_PAPER} text-ink`);
 
 function cardFace(card: Card, faceClass: string, logoSize: number, avatar?: string) {
@@ -373,6 +403,102 @@ function Strength({ card, set, small, extra }: { card: Card; set: (level: string
   );
 }
 
+/** Subtle arc-aligned vertical divider separating picked cards (left) from the deck (right). */
+function StageDivider({
+  dividerRef,
+  leftW,
+  minLeftW,
+  maxLeftW,
+  rot,
+  onResize,
+  onReset,
+}: {
+  dividerRef?: RefObject<HTMLDivElement | null>;
+  leftW: number;
+  minLeftW: number;
+  maxLeftW: number;
+  rot: number;
+  onResize: (nextW: number, done: boolean) => void;
+  onReset: () => void;
+}) {
+  const [dragging, setDragging] = useState(false);
+  const from = useRef({ x: 0, w: 0 });
+  const set = (nextW: number, done: boolean) => {
+    onResize(Math.max(minLeftW, Math.min(maxLeftW, Math.round(nextW))), done);
+  };
+  return (
+    <div
+      ref={dividerRef}
+      role="separator"
+      aria-orientation="vertical"
+      aria-label={t("hand.resize")}
+      aria-valuemin={minLeftW}
+      aria-valuemax={maxLeftW}
+      aria-valuenow={leftW}
+      tabIndex={0}
+      data-stage-divider=""
+      data-dragging={dragging ? "" : undefined}
+      style={{
+        left: leftW,
+        transform: `translateX(-50%) rotate(${rot.toFixed(2)}deg)`,
+        transformOrigin: "center 70%",
+      }}
+      onPointerDown={(e) => {
+        if (e.pointerType === "mouse" && e.button !== 0) return;
+        e.preventDefault();
+        e.stopPropagation();
+        e.currentTarget.setPointerCapture?.(e.pointerId);
+        from.current = { x: e.clientX, w: leftW };
+        setDragging(true);
+      }}
+      onPointerMove={(e) => {
+        if (!dragging) return;
+        e.preventDefault();
+        set(from.current.w + e.clientX - from.current.x, false);
+      }}
+      onPointerUp={(e) => {
+        if (!dragging) return;
+        setDragging(false);
+        set(from.current.w + e.clientX - from.current.x, true);
+      }}
+      onPointerCancel={() => setDragging(false)}
+      onDoubleClick={onReset}
+      onKeyDown={(e) => {
+        if (e.key === "Home") {
+          e.preventDefault();
+          onReset();
+          return;
+        }
+        const by = { ArrowLeft: -16, ArrowRight: 16 }[e.key];
+        if (by) {
+          e.preventDefault();
+          set(leftW + by, true);
+        }
+      }}
+      className={cn(
+        "group pointer-events-auto absolute top-3 bottom-5 z-30 w-5 cursor-col-resize touch-none outline-none pointer-coarse:w-7",
+        !dragging && "transition-[left,transform] duration-[320ms] ease-(--ease-out)",
+      )}
+    >
+      <span
+        aria-hidden
+        className={cn(
+          "pointer-events-none absolute inset-y-0 left-1/2 -translate-x-1/2 transition-[background,width] duration-(--dur-1)",
+          dragging
+            ? "w-[1.5px] bg-[linear-gradient(to_bottom,transparent,var(--ink-3)_10%,var(--ink-3)_90%,transparent)]"
+            : "w-px bg-[linear-gradient(to_bottom,transparent,var(--ink-4)_10%,var(--ink-4)_90%,transparent)] group-hover:bg-[linear-gradient(to_bottom,transparent,var(--ink-3)_10%,var(--ink-3)_90%,transparent)] group-focus-visible:bg-[linear-gradient(to_bottom,transparent,var(--ink-3)_10%,var(--ink-3)_90%,transparent)]",
+        )}
+      />
+      <span
+        aria-hidden
+        className="pointer-events-none absolute top-1/2 left-1/2 flex h-6 w-1.5 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full bg-paper shadow-[0_0_0_0.5px_var(--edge),0_1px_3px_rgba(0,0,0,0.08)]"
+      >
+        <span className="h-2.5 w-[1.5px] rounded-full bg-ink-4" />
+      </span>
+    </div>
+  );
+}
+
 type Drag = {
   key: string;
   origin: number;
@@ -385,13 +511,24 @@ type Drag = {
   mode: "place" | "remove" | "sort" | "pan" | "pending";
   target: number;
 };
-type Flight = { cx: number; cy: number; deg: number };
+
+type StageTransition = {
+  prevLeftW: number;
+  prevLeftPos: Map<string, { screenX: number; y: number; r: number }>;
+  prevRightPos: Map<string, { screenX: number; y: number; r: number }>;
+  deal?: {
+    newKey: string;
+    fromKey: string;
+    fromX: number;
+    fromY: number;
+    fromR: number;
+  };
+};
+
 const tinyBase = "g-press grid shrink-0 place-items-center rounded-full pointer-coarse:size-6";
 const tiny = `${tinyBase} text-ink-3 hover:g-picked hover:text-ink`;
 let serial = 0;
 
-// Snapshot the visible card before removing it from the hand. A copy can
-// fade across both rows even when the last removal unmounts the upper deck.
 function fadeCard(card: HTMLElement, stage: HTMLElement) {
   const r = card.getBoundingClientRect();
   const area = stage.getBoundingClientRect();
@@ -403,6 +540,7 @@ function fadeCard(card: HTMLElement, stage: HTMLElement) {
   copy.querySelector("[data-agent-pick]")?.removeAttribute("data-agent-pick");
   for (const child of copy.querySelectorAll("[id]")) child.removeAttribute("id");
   Object.assign(copy.style, {
+    position: "absolute",
     left: `${r.left - area.left}px`,
     top: `${r.top - area.top}px`,
     transform: "translateY(0) scale(1)",
@@ -414,45 +552,48 @@ function fadeCard(card: HTMLElement, stage: HTMLElement) {
   void copy.offsetHeight;
   copy.style.transition = "transform 190ms var(--ease-out), opacity 170ms var(--ease-out)";
   copy.style.opacity = "0";
-  copy.style.transform = "translateY(22px) scale(0.96)";
+  copy.style.transform = "translateY(20px) scale(0.94)";
   window.setTimeout(() => copy.remove(), 210);
 }
 
-function HandColor({ channel, card, cards, small, active = false }: { channel: string; card: Card; cards: readonly Card[]; small: boolean; active?: boolean }) {
+/** Compact colour-tag picker sitting on the white card body beside the name (never clashing on the top band). */
+function HandColor({ channel, card, cards, small }: { channel: string; card: Card; cards: readonly Card[]; small: boolean }) {
   const [open, setOpen] = useState(false);
   const color = handColor(card);
   return (
-    <Popover.Root open={open} onOpenChange={setOpen}>
-      <Popover.Trigger
-        type="button"
-        onPointerDown={(e) => e.stopPropagation()}
-        className={cn(active ? `${tinyBase} hover:bg-white/20` : tiny, small ? "size-5.5" : "size-6")}
-        aria-label={t("color.tags")}
-        title={t("color.tags")}
-      >
-        <span
-          className={cn(
-            "size-3 rounded-full",
-            active ? "shadow-[0_0_0_1.5px_#fff,0_1px_2.5px_rgba(0,0,0,0.22)]" : "shadow-[0_0_0_1.5px_var(--paper),0_1px_2.5px_rgba(0,0,0,0.2)]",
-          )}
-          style={{ background: color ? colorVar(color) : cardTint(BRAND[card.agent] ?? 240) }}
-        />
-      </Popover.Trigger>
-      <PopSurface side="top" align="end" sideOffset={6} className="w-[min(280px,calc(100vw-16px))] p-2">
-        <ColorDots
-          value={color}
-          used={handColors(cards, card.key)}
-          onChange={(next) => {
-            setHandColor(channel, card, next);
-            setOpen(false);
-          }}
-          reroll={() => {
-            enqueueColorPreview(channel, card.key, true);
-            setOpen(false);
-          }}
-        />
-      </PopSurface>
-    </Popover.Root>
+    <span
+      className="inline-flex shrink-0"
+      onPointerDown={(e) => e.stopPropagation()}
+      onClick={(e) => e.stopPropagation()}
+    >
+      <Popover.Root open={open} onOpenChange={setOpen}>
+        <Popover.Trigger
+          type="button"
+          className={cn(tiny, small ? "-ml-1 size-4.5" : "-ml-0.5 size-5")}
+          aria-label={t("color.tags")}
+          title={t("color.tags")}
+        >
+          <span
+            className={cn("rounded-full shadow-[0_0_0_0.5px_var(--edge)]", small ? "size-2.5" : "size-3")}
+            style={{ background: color ? colorVar(color) : cardTint(BRAND[card.agent] ?? 240) }}
+          />
+        </Popover.Trigger>
+        <PopSurface side="top" align="start" sideOffset={6} className="w-[min(280px,calc(100vw-16px))] p-2">
+          <ColorDots
+            value={color}
+            used={handColors(cards, card.key)}
+            onChange={(next) => {
+              setHandColor(channel, card, next);
+              setOpen(false);
+            }}
+            reroll={() => {
+              enqueueColorPreview(channel, card.key, true);
+              setOpen(false);
+            }}
+          />
+        </PopSurface>
+      </Popover.Root>
+    </span>
   );
 }
 
@@ -461,7 +602,7 @@ export function LeadCard({ channel, card }: { channel: string; card: Card }) {
   const appearance = findCard(useChannelAppearances(channel, true), card.body.appearance, card.body.appearanceNode);
   const avatar = appearance?.avatar || template?.avatar || card.avatar;
   return (
-    <div className="mx-3 mb-1 flex items-center gap-1.5 text-xs text-ink-3">
+    <div className="pointer-events-none absolute inset-x-3 bottom-full mb-1.5 flex items-center gap-1.5 text-xs text-ink-3">
       <span aria-hidden>→</span>
       {avatar ? <img alt="" src={avatar} className="size-4 rounded-face object-cover" /> : <Logo size={14} agent={card.agent} />}
       <Marked key={card.key} color={handColor(card)}>
@@ -477,7 +618,7 @@ export function Hand({ channel, show, bottom = 0 }: { channel: string; show: boo
   return <Table key={channel} channel={channel} bottom={bottom} />;
 }
 
-function MoreCard({ small, cardW, cardH, channel, rolesOnly = false }: { small: boolean; cardW: number; cardH: number; channel: string; rolesOnly?: boolean }) {
+function MoreCard({ phone, small, cardW, cardH, channel, rolesOnly = false }: { phone: boolean; small: boolean; cardW: number; cardH: number; channel: string; rolesOnly?: boolean }) {
   return (
     <div
       style={{ width: cardW, height: cardH }}
@@ -492,21 +633,23 @@ function MoreCard({ small, cardW, cardH, channel, rolesOnly = false }: { small: 
       >
         <Plus size={small ? 34 : 52} strokeWidth={1.25} />
       </button>
-      <button
-        type="button"
-        aria-label={t("settings.roles")}
-        onPointerEnter={rolesBoardAhead}
-        onPointerDown={rolesBoardAhead}
-        onFocus={rolesBoardAhead}
-        onClick={() => openRoles()}
-        className={cn(
-          "g-press relative flex shrink-0 cursor-pointer items-center justify-center gap-1.5 border-t border-edge px-2 text-ink-3 whitespace-nowrap outline-none hover:g-picked-in hover:text-ink",
-          small ? "h-9 text-[10.5px]" : "h-11 text-[12px]",
-        )}
-      >
-        <Layers size={small ? 12 : 13} className="shrink-0" />
-        <span className="truncate">{t("settings.roles")}</span>
-      </button>
+      {!phone && (
+        <button
+          type="button"
+          aria-label={t("settings.roles")}
+          onPointerEnter={rolesBoardAhead}
+          onPointerDown={rolesBoardAhead}
+          onFocus={rolesBoardAhead}
+          onClick={() => openRoles()}
+          className={cn(
+            "g-press relative flex shrink-0 cursor-pointer items-center justify-center gap-1.5 border-t border-edge px-2 text-ink-3 whitespace-nowrap outline-none hover:g-picked-in hover:text-ink",
+            small ? "h-9 text-[10.5px]" : "h-11 text-[12px]",
+          )}
+        >
+          <Layers size={small ? 12 : 13} className="shrink-0" />
+          <span className="truncate">{t("settings.roles")}</span>
+        </button>
+      )}
     </div>
   );
 }
@@ -522,12 +665,13 @@ function Table({ channel, bottom }: { channel: string; bottom: number }) {
   const [menuCard, setMenuCard] = useState<Source>();
   const hideModel = async (c: Source) => {
     try {
-      await api.deleteKindUse({ node: c.body.node, agent: c.agent, model: c.body.model });
+      await api.deleteKindUse({ channel: isFar(channel) ? channel : undefined, node: c.body.node, agent: c.agent, model: c.body.model });
       await qc.invalidateQueries({ queryKey: ["modeluses"] });
     } catch (e) {
       toast(errText(e), { error: true });
     }
   };
+
   const cards = usePicks(channel);
   const selected = useFocusPick(channel);
   const current = cards.find((c) => c.key === selected);
@@ -535,46 +679,86 @@ function Table({ channel, bottom }: { channel: string; bottom: number }) {
   const appearances = useChannelAppearances(channel, true);
   const hidden = noAgents && !cards.length;
   const { el, w, h, cardRoom } = useBox(hidden);
+
+  // Use app-wide phone media query (with <520 fallback for narrow test containers) so 900x800 & 1200x520 desktop windows keep Roles.
+  const isPhone = usePhone();
+  const phone = isPhone || w < 520;
   const compact = cardRoom < 342;
-  const small = w < 640 || cardRoom < 448;
-  const medium = !small && cardRoom < 576;
+  const small = phone || w < 640 || cardRoom < 448;
+  const medium = !small && cardRoom < 520;
   const width = compact ? 120 : small ? 132 : medium ? 150 : 164;
-  const cardH = compact ? 156 : small ? 178 : medium ? 206 : 226;
+  const cardH = compact ? 156 : small ? 172 : medium ? 196 : 212;
+  const bandH = compact ? 30 : small ? 36 : medium ? 44 : 52;
   const padClass = compact ? "p-2" : small ? "p-2.5" : medium ? "p-3" : "p-3.5";
   const faceClass = compact
-    ? "mt-0.5 size-8 border-2"
+    ? "mt-0.5 size-10 border-2"
     : small
-      ? "mt-0.5 size-10 border-2"
+      ? "mt-1 size-11 border-2"
       : medium
-        ? "mt-0.5 size-13 border-2"
-        : "mt-0.5 size-14 border-[2.5px]";
-  const logoPx = compact ? 18 : small ? 22 : medium ? 26 : 29;
+        ? "mt-1 size-14 border-2"
+        : "mt-1.5 size-16 border-[2.5px]";
+  const logoPx = compact ? 18 : small ? 22 : medium ? 26 : 30;
   const area = Math.max(260, w);
 
   const stageCanvas = useRef<HTMLDivElement>(null);
-  const stack = useRef<HTMLDivElement>(null);
-  const strip = useRef<HTMLDivElement>(null);
+  const arcBox = useRef<HTMLDivElement>(null);
+  const dividerRef = useRef<HTMLDivElement>(null);
+  const leftPane = useRef<HTMLDivElement>(null);
+  const rightPane = useRef<HTMLDivElement>(null);
   const drillRow = useRef<HTMLDivElement>(null);
-  const slots = useRef(new Map<string, HTMLDivElement>());
-  const placedNodes = useRef(new Map<string, HTMLDivElement>());
-  const prevPlacedPos = useRef(new Map<string, { x: number; y: number }>());
-  const prevStackScroll = useRef(0);
-  const prevCountRef = useRef(0);
-  const flights = useRef(new Map<string, Flight>());
-  const flightTimers = useRef(new Map<string, number>());
-  const [flyingCount, setFlyingCount] = useState(0);
-  const [stackFade, setStackFade] = useState({ left: false, right: false });
-  const wheelRaf = useRef(0);
-  const glideTimer = useRef(0);
+  const leftSlots = useRef(new Map<string, HTMLDivElement>());
+  const rightSlots = useRef(new Map<string, HTMLDivElement>());
+  const stageTransRef = useRef<StageTransition | null>(null);
+  const flyTimers = useRef<number[]>([]);
+  const glideTimerL = useRef(0);
+  const glideTimerR = useRef(0);
 
   const [node, setNode] = useState("*");
-  const [kind, setKind] = useState<Agent>();
+  const [hiddenHarnesses, setHiddenHarnesses] = useState<ReadonlySet<Agent>>(() => new Set());
   const [craftTab, setCraftTab] = useState<"template" | "appearance">("template");
   const [overrides, override] = useState<Record<string, Partial<NewMember>>>({});
   const [drag, move] = useState<Drag>();
   const held = useRef<Drag | undefined>(undefined);
   const swiped = useRef(false);
   const [editing, edit] = useState("");
+  const [splitW, setSplitW] = useState<number | undefined>(undefined);
+
+  // All available Harnesses across hosts (in canonical AGENTS order), for the far-left joint Harness filter.
+  const allKinds = useMemo(() => {
+    const present = new Set<Agent>();
+    for (const h of hosts) for (const k of h.kinds) present.add(k);
+    return AGENTS.filter((k) => present.has(k));
+  }, [hosts]);
+
+  const host = hosts.find((x) => x.id === node);
+  const scopeKinds = useMemo(() => (host ? host.kinds : allKinds), [host, allKinds]);
+  const scopeKindSet = useMemo(() => new Set<Agent>(scopeKinds), [scopeKinds]);
+
+  // Every scope (all hosts or one host, any Harness filter) excludes hidden models (used < 0)
+  // and applies the same recent-cards filter & cap; full model selection lives in the + menu.
+  const hostSources = useMemo(
+    () => sources.filter((c) => c.used >= 0 && (!host || (c.body.node ?? "") === node)),
+    [sources, host, node],
+  );
+  const eligible = useMemo(
+    () => (hiddenHarnesses.size === 0 ? hostSources : hostSources.filter((c) => !hiddenHarnesses.has(c.agent))),
+    [hostSources, hiddenHarnesses],
+  );
+  const shown = eligible
+    .filter((c, i) => c.used > 1 || eligible.findIndex((x) => x.agent === c.agent && x.body.node === c.body.node) === i)
+    .slice(0, small ? 6 : 9);
+  const display = shown.length ? shown : eligible.slice(0, small ? 6 : 9);
+
+  const crafting = !!current;
+  const currentTemplate = current ? findCard(templates, current.body.template, current.body.templateNode) : undefined;
+  const currentAppearance = current ? findCard(appearances, current.body.appearance, current.body.appearanceNode) : undefined;
+  const craft = useCardFilter(craftTab === "template" ? templates : appearances);
+  const craftSlotKey = (item: ScopedCard<Template | Appearance>) => `craft:${craftTab}:${item.origin.source}:${item.id}`;
+
+  const rightKeys = useMemo(
+    () => (crafting ? [...craft.choices.map(craftSlotKey), "__roles__"] : [...display.map((c) => c.key), "__more__"]),
+    [crafting, craft.choices, craftTab, display],
+  );
 
   const slotOf = (i: number) => {
     if (drag?.mode !== "sort") return i;
@@ -583,258 +767,338 @@ function Table({ channel, bottom }: { channel: string; bottom: number }) {
     if (i < drag.origin && i >= drag.target) return i + 1;
     return i;
   };
-  const activeIndex = current ? cards.indexOf(current) : -1;
-  const activeSlot = activeIndex >= 0 ? slotOf(activeIndex) : -1;
-  const deck = useMemo(() => deckOf(cards.length, area, width, small, activeSlot), [cards.length, area, width, small, activeSlot]);
-  const host = hosts.find((x) => x.id === node);
-  const eligible = sources.filter((c) => (!host ? c.used >= 0 : (c.body.node ?? "") === node && (!kind || kind === c.agent)));
-  const shown = host
-    ? eligible
-    : eligible.filter((c, i) => c.used > 1 || eligible.findIndex((x) => x.agent === c.agent && x.body.node === c.body.node) === i).slice(0, small ? 6 : 9);
-  const display = shown.length ? shown : eligible.slice(0, 6);
-
-  const crafting = !!current;
-  const currentTemplate = current ? findCard(templates, current.body.template, current.body.templateNode) : undefined;
-  const currentAppearance = current ? findCard(appearances, current.body.appearance, current.body.appearanceNode) : undefined;
-  const craft = useCardFilter(craftTab === "template" ? templates : appearances);
-  const craftSlotKey = (item: ScopedCard<Template | Appearance>) => `craft:${craftTab}:${item.origin.source}:${item.id}`;
-
-  const orderedKeys = crafting ? [...craft.choices.map(craftSlotKey), "__roles__"] : [...display.map((c) => c.key), "__more__"];
-  const fan = fanOf(Math.max(1, orderedKeys.length), area, width);
-
-  // Compute exact vertical room for the wheel arc + outer tilted corners so neither top crown nor bottom corners clip.
-  const edgeArc = wheelArc(area, area / 2, fan.radius, fan.maxDeg);
-  const arcLow = edgeArc.y + (width / 2) * Math.sin((Math.abs(edgeArc.r) * Math.PI) / 180);
-  const foot = (small ? 8 : 10) + Math.min(Math.max(Math.ceil(arcLow), small ? 16 : 20), small ? 36 : 44);
-  const stripH = cardH + foot + 6;
 
   const hasCards = cards.length > 0;
-  const baseTop = small ? 8 : medium ? 10 : 12;
-  const placedH = cardH + baseTop + (small ? 10 : 12);
-  const drillH = small ? 36 : 40;
-  const taglineH = compact ? 0 : small ? 32 : 38;
-  const total0 = taglineH + stripH + drillH;
-  const total1 = placedH + stripH + drillH;
-  const top0 = Math.max(small ? 2 : 6, Math.round((h - total0) / 2));
-  const top1 = Math.max(small ? 2 : 4, Math.round((h - total1) / 2));
-  const taglineY = hasCards ? Math.max(0, top1 - 12) : top0;
-  const placedY = top1;
-  const rawFanY = hasCards ? top1 + placedH : top0 + taglineH;
-  const rawDrillY = rawFanY + stripH;
-  const maxDrillY = Math.max(0, h - drillH - 2);
-  const drillY = Math.min(rawDrillY, maxDrillY);
-  // On very short screens leave enough of the upper row to select a card.
-  // The rows may scroll vertically, but the category bar stays outside that scrollport.
-  const minFanY = hasCards ? baseTop + Math.round(cardH * 0.42) : 0;
-  const fanY = Math.max(minFanY, Math.min(rawFanY, drillY - stripH));
-  const canvasH = Math.max(maxDrillY, fanY + stripH);
+  const stage = useMemo(
+    () => stageOf(cards.length, Math.max(1, rightKeys.length), area, width, small, splitW),
+    [cards.length, rightKeys.length, area, width, small, splitW],
+  );
 
-  const mountedRef = useRef(false);
-  const prevSizeRef = useRef({ w, h });
-  // A new lead line moves the rows smoothly. A resize tracks the viewport immediately.
-  const sizeChanged = Math.abs(prevSizeRef.current.w - w) > 4 || Math.abs(prevSizeRef.current.h - h) > 80;
-  const stageAnimate = mountedRef.current && !sizeChanged && !reduced();
-  useLayoutEffect(() => {
-    mountedRef.current = true;
-    prevSizeRef.current = { w, h };
-  }, [w, h]);
+  // Exact arc vertical room so neither top crown nor outer tilted corners ever clip.
+  const edgeArc = wheelArc(area, area / 2, stage.radius, stage.maxDeg);
+  const arcLow = edgeArc.y + (width / 2) * Math.sin((Math.abs(edgeArc.r) * Math.PI) / 180);
+  const foot = (small ? 10 : 14) + Math.min(Math.max(Math.ceil(arcLow), small ? 18 : 24), small ? 38 : 48);
+  const stripH = cardH + foot + (small ? 14 : 20);
+  const drillH = phone ? 44 : 46;
+  const taglineH = compact ? 0 : small ? 36 : 48;
+  const totalH = taglineH + stripH + drillH;
 
-  const orderedSig = orderedKeys.join("\0");
-  const prevAreaRef = useRef(area);
-  const prevSigRef = useRef(orderedSig);
+  // Reserve a constant 24px floor for the floating LeadCard so picking the 1st card shifts nothing vertically.
+  const freeH = Math.max(0, h - 24 - totalH);
+  const stageTop = freeH <= 0
+    ? 0
+    : phone
+      ? Math.max(8, Math.min(freeH - Math.min(78, Math.round(h * 0.11)), Math.round(freeH * 0.68)))
+      : Math.max(8, Math.round(freeH * 0.44));
 
-  const clearGlide = useCallback(() => {
-    if (glideTimer.current) {
-      clearTimeout(glideTimer.current);
-      glideTimer.current = 0;
+  const clearLeftGlide = useCallback(() => {
+    if (glideTimerL.current) {
+      clearTimeout(glideTimerL.current);
+      glideTimerL.current = 0;
     }
-    for (const node of slots.current.values()) {
-      if (node.style.transition) node.style.transition = "";
+    for (const elNode of leftSlots.current.values()) {
+      if (elNode.style.transition) elNode.style.transition = "";
+      if (elNode.dataset.flying) {
+        delete elNode.dataset.flying;
+        elNode.style.zIndex = "";
+        elNode.style.pointerEvents = "";
+      }
     }
   }, []);
 
-  const syncWheel = useCallback(
-    (animate = false, ignoreDrag = false) => {
-      const s = strip.current;
-      if (!s) return;
+  const clearRightGlide = useCallback(() => {
+    if (glideTimerR.current) {
+      clearTimeout(glideTimerR.current);
+      glideTimerR.current = 0;
+    }
+    for (const elNode of rightSlots.current.values()) {
+      if (elNode.style.transition) elNode.style.transition = "";
+    }
+  }, []);
+
+  const syncLeftWheel = useCallback(
+    (animate = false, trans?: StageTransition) => {
+      const s = leftPane.current;
+      if (!s || !hasCards) return;
       const sl = s.scrollLeft;
+      lastSlL.current = sl;
       const max = Math.max(0, s.scrollWidth - s.clientWidth);
-      if (animate) clearGlide();
+      if (animate || trans) clearLeftGlide();
       let moved = false;
-      for (let i = 0; i < orderedKeys.length; i++) {
-        const k = orderedKeys[i]!;
-        const node = slots.current.get(k);
-        if (!node) continue;
-        const p = fan.slot(i, sl);
-        const dy = !ignoreDrag && drag?.mode === "place" && drag.key === k ? drag.dy : 0;
-        const next = `translate3d(${p.x.toFixed(1)}px, ${(p.y + dy).toFixed(1)}px, 0) rotate(${p.r.toFixed(2)}deg)`;
-        if (animate && !dy && node.style.transform && node.style.transform !== next && !reduced()) {
-          node.style.transition = "transform 280ms cubic-bezier(0.2, 0.9, 0.3, 1)";
+      const flipItems: Array<{ el: HTMLDivElement; rest: string }> = [];
+      for (let i = 0; i < cards.length; i++) {
+        const c = cards[i]!;
+        const slotEl = leftSlots.current.get(c.key);
+        if (!slotEl || slotEl.dataset.flying) continue;
+        const d = drag?.key === c.key ? drag : undefined;
+        const slot = slotOf(i);
+        const p = stage.leftSlot(slot, sl);
+        const x = d?.mode === "sort" ? d.startBaseX + d.dx : p.x;
+        const y = p.y + (d?.mode === "remove" ? d.dy : 0);
+        const r = d?.mode === "sort" ? wheelArc(x - sl + width / 2, stage.arcCenter, stage.radius, stage.maxDeg).r : p.r;
+        const next = `translate3d(${x.toFixed(1)}px, ${y.toFixed(1)}px, 0) rotate(${r.toFixed(2)}deg)`;
+        if (trans && !d && !reduced()) {
+          if (trans.deal && c.key === trans.deal.newKey && !stage.leftOverflow) {
+            // Direct GPU FLIP of the real card itself when leftPane has nothing scrolled off (zero clone/swap stutter!).
+            slotEl.dataset.flying = "1";
+            slotEl.style.zIndex = "45";
+            slotEl.style.pointerEvents = "none";
+            slotEl.style.transition = "none";
+            slotEl.style.transform = `translate3d(${(trans.deal.fromX + sl).toFixed(1)}px, ${trans.deal.fromY.toFixed(1)}px, 0) rotate(${trans.deal.fromR.toFixed(2)}deg)`;
+            flipItems.push({ el: slotEl, rest: next });
+            continue;
+          }
+          const old = trans.prevLeftPos.get(c.key);
+          if (old) {
+            const startX = old.screenX + sl;
+            if (Math.abs(startX - x) > 0.5 || Math.abs(old.y - y) > 0.5 || Math.abs(old.r - r) > 0.15) {
+              slotEl.style.transition = "none";
+              slotEl.style.transform = `translate3d(${startX.toFixed(1)}px, ${old.y.toFixed(1)}px, 0) rotate(${old.r.toFixed(2)}deg)`;
+              flipItems.push({ el: slotEl, rest: next });
+              continue;
+            }
+          }
+        }
+        if (animate && !d && slotEl.style.transform && slotEl.style.transform !== next && !reduced()) {
+          slotEl.style.transition = "transform 320ms cubic-bezier(0.22, 1, 0.36, 1)";
           moved = true;
         }
-        node.style.transform = next;
+        slotEl.style.transform = next;
       }
-      // Fade the edge only when more cards lie beyond it.
+      if (flipItems.length) {
+        void s.offsetWidth;
+        for (const item of flipItems) {
+          item.el.style.transition = "transform 320ms cubic-bezier(0.22, 1, 0.36, 1)";
+          item.el.style.transform = item.rest;
+        }
+        moved = true;
+      }
       const fadeL = sl > 3;
       const fadeR = max - sl > 3;
       const mask =
         fadeL || fadeR
-          ? `linear-gradient(to right, ${fadeL ? "transparent 0, #000 22px" : "#000 0"}, ${fadeR ? "#000 calc(100% - 22px), transparent 100%" : "#000 100%"})`
+          ? `linear-gradient(to right, ${fadeL ? "transparent 0, #000 18px" : "#000 0"}, ${fadeR ? "#000 calc(100% - 14px), transparent 100%" : "#000 100%"})`
           : "";
-      s.style.maskImage = mask;
-      s.style.webkitMaskImage = mask;
-      if (moved) glideTimer.current = window.setTimeout(clearGlide, 310);
+      if (s.dataset.mask !== mask) {
+        s.dataset.mask = mask;
+        s.style.maskImage = mask;
+        s.style.webkitMaskImage = mask;
+      }
+      if (moved) glideTimerL.current = window.setTimeout(clearLeftGlide, 340);
     },
-    [fan, orderedKeys, drag, clearGlide],
+    [cards, drag, hasCards, stage, width, clearLeftGlide],
   );
 
-  const onStripScroll = useCallback(() => {
-    clearGlide();
-    if (wheelRaf.current) return;
-    wheelRaf.current = requestAnimationFrame(() => {
-      wheelRaf.current = 0;
-      syncWheel(false);
-    });
-  }, [syncWheel, clearGlide]);
+  const syncRightWheel = useCallback(
+    (animate = false, ignoreDrag = false, trans?: StageTransition) => {
+      const s = rightPane.current;
+      if (!s) return;
+      const sl = s.scrollLeft;
+      lastSlR.current = sl;
+      const max = Math.max(0, s.scrollWidth - s.clientWidth);
+      if (animate || trans) clearRightGlide();
+      let moved = false;
+      const flipItems: Array<{ el: HTMLDivElement; rest: string }> = [];
+      for (let j = 0; j < rightKeys.length; j++) {
+        const k = rightKeys[j]!;
+        const slotEl = rightSlots.current.get(k);
+        if (!slotEl) continue;
+        const p = stage.rightSlot(j, sl);
+        const dy = !ignoreDrag && drag?.mode === "place" && drag.key === k ? drag.dy : 0;
+        const rest = `translate3d(${p.x.toFixed(1)}px, ${(p.y + dy).toFixed(1)}px, 0) rotate(${p.r.toFixed(2)}deg)`;
+        if (trans && !dy && !reduced()) {
+          const old = trans.prevRightPos.get(k);
+          if (old) {
+            const rawStartX = old.screenX - stage.leftW + sl;
+            const startX = stage.rightOverflow ? Math.max(-width * 0.45, rawStartX) : rawStartX;
+            if (Math.abs(startX - p.x) > 0.5 || Math.abs(old.y - p.y) > 0.5 || Math.abs(old.r - p.r) > 0.15) {
+              slotEl.style.transition = "none";
+              slotEl.style.transform = `translate3d(${startX.toFixed(1)}px, ${old.y.toFixed(1)}px, 0) rotate(${old.r.toFixed(2)}deg)`;
+              flipItems.push({ el: slotEl, rest });
+              continue;
+            }
+          }
+        }
+        if (animate && !dy && slotEl.style.transform && slotEl.style.transform !== rest && !reduced()) {
+          slotEl.style.transition = "transform 320ms cubic-bezier(0.22, 1, 0.36, 1)";
+          moved = true;
+        }
+        slotEl.style.transform = rest;
+      }
+      if (flipItems.length) {
+        void s.offsetWidth;
+        for (const item of flipItems) {
+          item.el.style.transition = "transform 320ms cubic-bezier(0.22, 1, 0.36, 1)";
+          item.el.style.transform = item.rest;
+        }
+        moved = true;
+      }
+      const fadeL = sl > 3;
+      const fadeR = max - sl > 3;
+      const mask =
+        fadeL || fadeR
+          ? `linear-gradient(to right, ${fadeL ? "transparent 0, #000 16px" : "#000 0"}, ${fadeR ? "#000 calc(100% - 20px), transparent 100%" : "#000 100%"})`
+          : "";
+      if (s.dataset.mask !== mask) {
+        s.dataset.mask = mask;
+        s.style.maskImage = mask;
+        s.style.webkitMaskImage = mask;
+      }
+      if (moved) glideTimerR.current = window.setTimeout(clearRightGlide, 340);
+    },
+    [rightKeys, drag, stage, width, clearRightGlide],
+  );
 
-  // Keep the upper scroller out of its own stacking context so only the active
-  // card can sit above the lower fan. Edge fades are siblings of the scroller.
-  const syncStackMask = useCallback(() => {
-    const s = stack.current;
-    if (!s) return;
-    const sl = s.scrollLeft;
-    const max = Math.max(0, s.scrollWidth - s.clientWidth);
-    const left = sl > 3;
-    const right = max - sl > 3;
-    setStackFade((prev) => (prev.left === left && prev.right === right ? prev : { left, right }));
-  }, []);
+  // Sync arc transforms synchronously inside wheel/scroll with scrollLeft dedup so 60Hz/120Hz scrolling stays frame-locked.
+  const lastSlL = useRef(-1);
+  const lastSlR = useRef(-1);
+  const onLeftScroll = useCallback(() => {
+    const sl = leftPane.current?.scrollLeft ?? 0;
+    if (sl === lastSlL.current) return;
+    lastSlL.current = sl;
+    clearLeftGlide();
+    syncLeftWheel(false);
+  }, [syncLeftWheel, clearLeftGlide]);
 
-  useHorizontalWheel(stack, hasCards, () => {
-    if (stack.current) prevStackScroll.current = stack.current.scrollLeft;
-    syncStackMask();
-  });
-  useHorizontalWheel(strip, !hidden, onStripScroll);
+  const onRightScroll = useCallback(() => {
+    const sl = rightPane.current?.scrollLeft ?? 0;
+    if (sl === lastSlR.current) return;
+    lastSlR.current = sl;
+    clearRightGlide();
+    syncRightWheel(false);
+  }, [syncRightWheel, clearRightGlide]);
+
+  useHorizontalWheel(leftPane, hasCards, onLeftScroll);
+  useHorizontalWheel(rightPane, !hidden, onRightScroll);
   useHorizontalWheel(drillRow, !hidden);
 
   useEffect(
     () => () => {
-      if (wheelRaf.current) cancelAnimationFrame(wheelRaf.current);
-      clearGlide();
-      for (const timer of flightTimers.current.values()) clearTimeout(timer);
-      flightTimers.current.clear();
+      clearLeftGlide();
+      clearRightGlide();
+      for (const id of flyTimers.current) clearTimeout(id);
+      flyTimers.current = [];
     },
-    [clearGlide],
+    [clearLeftGlide, clearRightGlide],
   );
 
-  // Compensate for auto-scroll when animating the deal and neighbouring cards.
+  // Reset scroll when switching host / Harness filter or craft tab.
+  const rightScope = crafting ? `craft:${craftTab}:${craft.node}:${craft.folder}` : `model:${node}:${[...hiddenHarnesses].sort().join(",")}`;
   useLayoutEffect(() => {
-    const stackEl = stack.current;
-    const maxScroll = Math.max(0, deck.track - area);
-    let targetScroll = Math.min(maxScroll, stackEl?.scrollLeft ?? 0);
-    if (activeIndex >= 0 && deck.overflow) {
-      const xCard = deck.slotX(activeSlot);
-      const peek = Math.min(72, Math.max(32, Math.round((area - width) / 2)));
-      if (width + peek * 2 >= area) {
-        targetScroll = Math.max(0, Math.min(maxScroll, Math.round(xCard + width / 2 - area / 2)));
-      } else if (xCard - peek < targetScroll) {
-        targetScroll = Math.max(0, Math.round(xCard - peek));
-      } else if (xCard + width + peek > targetScroll + area) {
-        targetScroll = Math.min(maxScroll, Math.round(xCard + width + peek - area));
-      }
-    } else if (cards.length > prevCountRef.current && deck.overflow) {
-      targetScroll = maxScroll;
-    }
+    if (rightPane.current?.scrollTo) rightPane.current.scrollTo(0, 0);
+  }, [rightScope]);
 
-    let newScroll = 0;
-    if (stackEl) {
-      if (Math.abs(stackEl.scrollLeft - targetScroll) > 0.5) stackEl.scrollLeft = targetScroll;
-      newScroll = stackEl.scrollLeft;
-    }
-    const dScroll = newScroll - prevStackScroll.current;
-    syncStackMask();
-
-    const stageEl = stageCanvas.current;
-    const sr = stageEl?.getBoundingClientRect();
-    const staged: Array<{ node: HTMLDivElement; finalTransform: string }> = [];
-    const nextPos = new Map<string, { x: number; y: number }>();
-
-    for (let i = 0; i < cards.length; i++) {
-      const c = cards[i]!;
-      const d = drag?.key === c.key ? drag : undefined;
-      const slot = slotOf(i);
-      const baseX = d?.mode === "sort" ? d.startBaseX + d.dx : deck.slotX(slot);
-      const baseY = baseTop + (d?.dy ?? 0);
-      nextPos.set(c.key, { x: baseX, y: baseY });
-
-      const node = placedNodes.current.get(c.key);
-      const flight = flights.current.get(c.key);
-      if (flight) {
-        flights.current.delete(c.key);
-        if (!node || !sr || reduced()) continue;
-        const targetCx = sr.left + baseX - newScroll + width / 2;
-        const targetCy = sr.top + placedY + baseY + cardH / 2;
-        const dx = flight.cx - targetCx;
-        const dy = flight.cy - targetCy;
-        if (Math.abs(dx) < 1 && Math.abs(dy) < 1 && Math.abs(flight.deg) < 0.2) continue;
-
-        setFlyingCount((n) => n + 1);
-        node.style.transition = "none";
-        node.dataset.flying = "";
-        node.style.transform = `translate3d(${(baseX + dx).toFixed(1)}px, ${(baseY + dy).toFixed(1)}px, 0) rotate(${flight.deg.toFixed(2)}deg)`;
-        staged.push({ node, finalTransform: `translate3d(${baseX.toFixed(1)}px, ${baseY.toFixed(1)}px, 0) rotate(0deg)` });
-
-        const prevT = flightTimers.current.get(c.key);
-        if (prevT) clearTimeout(prevT);
-        const timer = window.setTimeout(() => {
-          flightTimers.current.delete(c.key);
-          const curNode = placedNodes.current.get(c.key);
-          if (curNode) delete curNode.dataset.flying;
-          setFlyingCount((n) => Math.max(0, n - 1));
-        }, 320);
-        flightTimers.current.set(c.key, timer);
-        continue;
-      }
-
-      const prev = prevPlacedPos.current.get(c.key);
-      if (node && prev && !drag && !reduced() && Math.abs(dScroll) > 0.5) {
-        node.style.transition = "none";
-        node.style.transform = `translate3d(${(prev.x + dScroll).toFixed(1)}px, ${prev.y.toFixed(1)}px, 0) rotate(0deg)`;
-        staged.push({ node, finalTransform: `translate3d(${baseX.toFixed(1)}px, ${baseY.toFixed(1)}px, 0) rotate(0deg)` });
-      }
-    }
-
-    if (staged.length && stageEl) {
-      void stageEl.offsetHeight;
-      for (const item of staged) {
-        item.node.style.transition = "";
-        item.node.style.transform = item.finalTransform;
-      }
-    }
-    flights.current.clear();
-    prevPlacedPos.current = nextPos;
-    prevStackScroll.current = newScroll;
-    prevCountRef.current = cards.length;
-  }, [cards, selected, activeIndex, activeSlot, deck, drag, width, cardH, placedY, baseTop, area, syncStackMask]);
-
-  const stripScope = crafting ? `craft:${craftTab}:${craft.node}:${craft.folder}` : `model:${node}:${kind ?? ""}`;
+  // Reset manual split width when all picked cards are cleared.
   useLayoutEffect(() => {
-    if (strip.current?.scrollTo) strip.current.scrollTo(0, 0);
-  }, [stripScope]);
+    if (!hasCards) {
+      setSplitW(undefined);
+    }
+  }, [hasCards]);
 
+  const rightSig = rightKeys.join("\0");
+  const prevAreaRef = useRef(area);
+  const prevSigRef = useRef(rightSig);
+
+  // Synchronize left & right rainbow arcs and run smooth FLIP + parabolic arc flight on deal/remove.
   useLayoutEffect(() => {
-    const animate = prevAreaRef.current !== area || prevSigRef.current !== orderedSig;
+    const trans = stageTransRef.current;
+    if (trans) {
+      stageTransRef.current = null;
+      const lPane = leftPane.current;
+      if (lPane) {
+        const maxL = Math.max(0, stage.leftTrack - stage.leftW);
+        lPane.scrollLeft = trans.deal ? maxL : Math.min(lPane.scrollLeft, maxL);
+      }
+      syncLeftWheel(false, trans);
+      syncRightWheel(false, true, trans);
+
+      // Gentle entrance for the divider when transitioning from 0 -> 1 picked card.
+      if (trans.prevLeftW === 0 && stage.leftW > 0 && dividerRef.current && !reduced()) {
+        const divEl = dividerRef.current;
+        const rot = stage.dividerRot.toFixed(2);
+        divEl.style.transition = "none";
+        divEl.style.opacity = "0";
+        divEl.style.transform = `translateX(-50%) rotate(${rot}deg) scaleY(0.55)`;
+        void divEl.offsetWidth;
+        divEl.style.transition = "opacity 260ms var(--ease-out), transform 280ms var(--ease-out)";
+        divEl.style.opacity = "1";
+        divEl.style.transform = `translateX(-50%) rotate(${rot}deg) scaleY(1)`;
+        const dTimer = window.setTimeout(() => {
+          divEl.style.transition = "";
+          divEl.style.opacity = "";
+          flyTimers.current = flyTimers.current.filter((x) => x !== dTimer);
+        }, 300);
+        flyTimers.current.push(dTimer);
+      }
+
+      if (trans.deal && stage.leftOverflow && !reduced()) {
+        // Only when leftPane overflows and clips its edges: fly a single-curve unclipped clone directly along the arc
+        // (no upward hop) and hand off on transitionend + rAF so landing never drops a frame or flashes.
+        const { newKey, fromX, fromY, fromR } = trans.deal;
+        const newSlot = leftSlots.current.get(newKey);
+        const container = arcBox.current;
+        const newCardEl = newSlot?.firstElementChild as HTMLElement | null;
+        const canFly = !!newSlot && !!newCardEl && !!container && !!lPane && newCardEl.getBoundingClientRect().width > 0;
+        if (canFly) {
+          const destIdx = cards.findIndex((c) => c.key === newKey);
+          if (destIdx >= 0) {
+            const dest = stage.leftSlot(destIdx, lPane.scrollLeft);
+            const destX = dest.x - lPane.scrollLeft;
+            const clone = newCardEl.cloneNode(true) as HTMLElement;
+            clone.inert = true;
+            clone.setAttribute("aria-hidden", "true");
+            delete clone.dataset.placedCard;
+            clone.querySelector("[data-agent-pick]")?.removeAttribute("data-agent-pick");
+            for (const child of clone.querySelectorAll("[id]")) child.removeAttribute("id");
+            Object.assign(clone.style, {
+              position: "absolute",
+              left: "0",
+              bottom: `${foot}px`,
+              zIndex: "45",
+              pointerEvents: "none",
+              willChange: "transform",
+              transition: "none",
+              transform: `translate3d(${fromX.toFixed(1)}px, ${fromY.toFixed(1)}px, 0) rotate(${fromR.toFixed(2)}deg)`,
+            });
+            newSlot.style.opacity = "0";
+            container.append(clone);
+            void clone.offsetWidth;
+            let settled = false;
+            const finish = () => {
+              if (settled) return;
+              settled = true;
+              clearTimeout(endTimer);
+              flyTimers.current = flyTimers.current.filter((x) => x !== endTimer);
+              newSlot.style.opacity = "";
+              requestAnimationFrame(() => clone.remove());
+            };
+            clone.addEventListener("transitionend", finish, { once: true });
+            clone.style.transition = "transform 320ms cubic-bezier(0.22, 1, 0.36, 1)";
+            clone.style.transform = `translate3d(${destX.toFixed(1)}px, ${dest.y.toFixed(1)}px, 0) rotate(${dest.r.toFixed(2)}deg)`;
+            const endTimer = window.setTimeout(finish, 360);
+            flyTimers.current.push(endTimer);
+          }
+        }
+      }
+      prevAreaRef.current = area;
+      prevSigRef.current = rightSig;
+      return;
+    }
+
+    const animate = prevAreaRef.current !== area || prevSigRef.current !== rightSig;
     prevAreaRef.current = area;
-    prevSigRef.current = orderedSig;
-    syncWheel(animate && !drag);
-  }, [area, orderedSig, syncWheel, drag]);
+    prevSigRef.current = rightSig;
+    syncLeftWheel(animate && !drag);
+    syncRightWheel(animate && !drag);
+  }, [area, rightSig, cards, stage, drag, foot, small, syncLeftWheel, syncRightWheel]);
 
-  const setSlotRef = (key: string, el: HTMLDivElement | null) => {
-    if (el) slots.current.set(key, el);
-    else slots.current.delete(key);
+  const setLeftSlotRef = (key: string, nodeEl: HTMLDivElement | null) => {
+    if (nodeEl) leftSlots.current.set(key, nodeEl);
+    else leftSlots.current.delete(key);
   };
-  const setPlacedRef = (key: string, el: HTMLDivElement | null) => {
-    if (el) placedNodes.current.set(key, el);
-    else placedNodes.current.delete(key);
+  const setRightSlotRef = (key: string, nodeEl: HTMLDivElement | null) => {
+    if (nodeEl) rightSlots.current.set(key, nodeEl);
+    else rightSlots.current.delete(key);
   };
 
   const focus = (key: string) => {
@@ -858,9 +1122,27 @@ function Table({ channel, bottom }: { channel: string; bottom: number }) {
     keysToComposer(channel);
   };
 
+  const captureStage = (deal?: StageTransition["deal"]): StageTransition => {
+    const lScroll = leftPane.current?.scrollLeft ?? 0;
+    const rScroll = rightPane.current?.scrollLeft ?? 0;
+    const prevLeftPos = new Map<string, { screenX: number; y: number; r: number }>();
+    for (let i = 0; i < cards.length; i++) {
+      const p = stage.leftSlot(i, lScroll);
+      prevLeftPos.set(cards[i]!.key, { screenX: p.x - lScroll, y: p.y, r: p.r });
+    }
+    const prevRightPos = new Map<string, { screenX: number; y: number; r: number }>();
+    for (let j = 0; j < rightKeys.length; j++) {
+      const p = stage.rightSlot(j, rScroll);
+      prevRightPos.set(rightKeys[j]!, { screenX: stage.leftW + p.x - rScroll, y: p.y, r: p.r });
+    }
+    return { prevLeftW: stage.leftW, prevLeftPos, prevRightPos, deal };
+  };
+
   const dismissPlaced = (card: Card) => {
-    const node = placedNodes.current.get(card.key);
-    if (node && stageCanvas.current && !reduced()) fadeCard(node, stageCanvas.current);
+    const slotNode = leftSlots.current.get(card.key);
+    const cardNode = (slotNode?.firstElementChild as HTMLElement | null) ?? slotNode;
+    if (cardNode && stageCanvas.current && !reduced()) fadeCard(cardNode, stageCanvas.current);
+    stageTransRef.current = captureStage();
     removeCard(channel, card.key);
   };
 
@@ -869,81 +1151,81 @@ function Table({ channel, bottom }: { channel: string; bottom: number }) {
     const cwd = dirs[source.key]?.place ?? (source.body.node && at?.node === source.body.node ? nodeArg(source.body.node, at.cwd) : undefined);
     const { choices: _, used: __, ...c } = source;
     const key = "placed-" + ++serial;
-    if (!reduced() && w > 0) {
-      const slotNode = slots.current.get(source.key);
-      const cardNode = slotNode?.firstElementChild as HTMLElement | null;
-      const s = strip.current;
-      const idx = display.findIndex((x) => x.key === source.key);
-      if (cardNode && s && idx >= 0) {
-        const r = cardNode.getBoundingClientRect();
-        if (r.width > 0 && r.height > 0) {
-          const p = fan.slot(idx, s.scrollLeft);
-          flights.current.set(key, {
-            cx: r.left + r.width / 2,
-            cy: r.top + r.height / 2,
-            deg: p.r,
-          });
-        }
-      }
+
+    const idx = display.findIndex((x) => x.key === source.key);
+    if (idx >= 0) {
+      const rScroll = rightPane.current?.scrollLeft ?? 0;
+      const fromX = stage.leftW + (stage.rightBaseX + idx * stage.pitch - rScroll);
+      const { r: fromR, y: fromY } = wheelArc(fromX + width / 2, stage.arcCenter, stage.radius, stage.maxDeg);
+      stageTransRef.current = captureStage({ newKey: key, fromKey: source.key, fromX, fromY, fromR });
+    } else {
+      stageTransRef.current = captureStage();
     }
+
     placeCard(channel, { ...c, key, body: { ...source.body, ...(cwd ? { cwd } : {}) } });
     enqueueNamePreview(channel, key);
     enqueueColorPreview(channel, key);
-    focus("");
     keysToComposer(channel);
   };
-  const down = (e: PointerEvent<HTMLElement>, key: string, index: number) => {
+
+  // Drag interactions: placed cards sort horizontally or drag down to remove; source/craft cards drag up to apply.
+  const down = (e: PointerEvent<HTMLElement>, key: string, origin: number) => {
     if (e.button !== 0) return;
-    e.currentTarget.setPointerCapture?.(e.pointerId);
-    held.current = {
-      key,
-      origin: index,
-      x: e.clientX,
-      y: e.clientY,
-      dx: 0,
-      dy: 0,
-      startBaseX: index >= 0 ? deck.slotX(index) : 0,
-      startScroll: stack.current?.scrollLeft ?? 0,
-      mode: "pending",
-      target: index,
-    };
+    const sl = leftPane.current?.scrollLeft ?? 0;
+    const startBaseX = origin >= 0 ? stage.leftSlot(origin, sl).x : 0;
+    const d: Drag = { key, origin, x: e.clientX, y: e.clientY, dx: 0, dy: 0, startBaseX, startScroll: sl, mode: "pending", target: origin };
+    held.current = d;
+    if (origin >= 0) e.currentTarget.setPointerCapture?.(e.pointerId);
   };
   const dragTo = (e: PointerEvent<HTMLElement>) => {
     const d = held.current;
     if (!d) return;
-    const x = e.clientX - d.x,
-      y = e.clientY - d.y;
+    const dx = e.clientX - d.x,
+      dy = e.clientY - d.y;
     if (d.mode === "pending") {
-      if (d.origin < 0 && y < -10 && -y > Math.abs(x)) d.mode = "place";
-      if (d.origin >= 0 && y > 10 && y > Math.abs(x)) d.mode = "remove";
-      if (d.origin >= 0 && Math.abs(x) > 8 && Math.abs(x) >= Math.abs(y)) {
-        d.mode = deck.overflow && selected !== d.key ? "pan" : "sort";
+      if (Math.hypot(dx, dy) < 10) return;
+      if (d.origin >= 0) {
+        if (Math.abs(dx) > Math.abs(dy)) d.mode = e.pointerType === "touch" && stage.leftOverflow && selected !== d.key ? "pan" : "sort";
+        else if (dy > 0) d.mode = "remove";
+        else {
+          held.current = undefined;
+          return;
+        }
+      } else if (dy < 0 && Math.abs(dy) > Math.abs(dx)) {
+        d.mode = "place";
+        e.currentTarget.setPointerCapture?.(e.pointerId);
+      } else {
+        d.mode = "pan";
+        return;
       }
+      swiped.current = true;
     }
-    if (d.mode === "pending") return;
-    swiped.current = true;
     if (d.mode === "pan") {
-      if (stack.current) {
-        stack.current.scrollLeft = d.startScroll - x;
-        prevStackScroll.current = stack.current.scrollLeft;
-        syncStackMask();
+      if (d.origin >= 0 && leftPane.current) {
+        leftPane.current.scrollLeft = d.startScroll - dx;
+        syncLeftWheel(false);
       }
       return;
     }
-    d.dx = d.mode === "sort" ? x : 0;
-    d.dy = d.mode === "remove" ? Math.max(0, y) : d.mode === "place" ? Math.min(0, y) : 0;
-    if (d.mode === "sort") d.target = Math.max(0, Math.min(cards.length - 1, d.origin + Math.round(d.dx / deck.step)));
+    if (d.mode === "sort") {
+      d.dx = dx;
+      d.target = Math.max(0, Math.min(cards.length - 1, d.origin + Math.round(dx / Math.max(1, stage.pitch))));
+    } else if (d.mode === "remove") {
+      d.dy = Math.max(0, Math.min(96, dy));
+    } else if (d.mode === "place") {
+      d.dy = Math.max(-72, Math.min(0, dy));
+    }
     move({ ...d });
   };
-  const cancel = (glideBack = false) => {
+  const cancel = (snapRight = false) => {
     held.current = undefined;
     move(undefined);
-    if (glideBack) syncWheel(true, true);
+    if (snapRight) syncRightWheel(true, true);
   };
   const up = (e: PointerEvent<HTMLElement>, source?: Source) => {
     dragTo(e);
     const d = held.current;
-    if (d?.mode === "sort") moveCard(channel, d.key, d.target);
+    if (d?.mode === "sort" && d.target !== d.origin) moveCard(channel, d.key, d.target);
     if (d?.mode === "remove" && d.dy > 42) {
       const target = cards[d.origin];
       if (target) dismissPlaced(target);
@@ -953,7 +1235,8 @@ function Table({ channel, bottom }: { channel: string; bottom: number }) {
     if (placedFromDrag && source) place(source);
     cancel(d?.mode === "place");
   };
-  const canHide = !host && !isFar(channel) && canUseHost(me);
+
+  const canHide = !isFar(channel) && canUseHost(me);
   const openMenu = (card: Source, point: { x: number; y: number }) => {
     cancel();
     setMenuCard(card);
@@ -966,6 +1249,7 @@ function Table({ channel, bottom }: { channel: string; bottom: number }) {
     },
     { suppressTouchClick: true },
   );
+
   const gesture = (c: Card, index: number, source?: Source) => ({
     onPointerDown: (e: PointerEvent<HTMLElement>) => down(e, c.key, index),
     onPointerMove: dragTo,
@@ -980,6 +1264,7 @@ function Table({ channel, bottom }: { channel: string; bottom: number }) {
       else focus(selected === c.key ? "" : c.key);
     },
   });
+
   const craftGesture = (item: ScopedCard<Template | Appearance>) => {
     const k = craftSlotKey(item);
     return {
@@ -1001,6 +1286,7 @@ function Table({ channel, bottom }: { channel: string; bottom: number }) {
       },
     };
   };
+
   const dismissBackground = (e: React.MouseEvent) => {
     if (e.target !== e.currentTarget || !selected) return;
     if (swiped.current) {
@@ -1009,73 +1295,111 @@ function Table({ channel, bottom }: { channel: string; bottom: number }) {
     }
     focus("");
   };
+
+  const toggleHarness = (agent: Agent) => {
+    setHiddenHarnesses((prev) => {
+      const next = new Set(prev);
+      if (next.has(agent)) {
+        next.delete(agent);
+      } else {
+        next.add(agent);
+        if (scopeKinds.every((k) => next.has(k))) next.clear();
+      }
+      return next;
+    });
+  };
+  const onlyHarness = (agent: Agent) => {
+    setHiddenHarnesses((prev) => {
+      const active = scopeKinds.filter((k) => !prev.has(k));
+      if (active.length === 1 && active[0] === agent) return new Set();
+      return new Set(scopeKinds.filter((k) => k !== agent));
+    });
+  };
+
+  // Count how many copies of each source card are currently picked on the left.
+  const placedCounts = useMemo(() => {
+    const m = new Map<string, number>();
+    for (const c of cards) {
+      const k = JSON.stringify([c.body.node ?? "", c.agent, c.body.model ?? ""]);
+      m.set(k, (m.get(k) ?? 0) + 1);
+    }
+    return m;
+  }, [cards]);
+
   if (hidden) return null;
 
   const lift = drag?.mode === "place" ? -drag.dy : 0;
-  const flyPad = flyingCount > 0 ? stripH + 24 : 0;
+  const dropPad = drag?.mode === "remove" ? drag.dy : 0;
   const dock = "calc(var(--phone-dock-bottom,0px) + var(--phone-dock-h,70px))";
-  const onlyHost = hosts.length === 1 ? hosts[0] : undefined;
-  const stageTransition = stageAnimate ? "transform var(--dur-4) var(--ease-spring), opacity var(--dur-2) var(--ease-out)" : "none";
 
   return (
     <div
       ref={el}
       data-hand-mode="compose"
-      className="absolute inset-x-0 top-12 z-1 flex overflow-hidden text-ink"
+      className="absolute inset-x-0 top-12 z-1 flex flex-col overflow-hidden text-ink"
       style={{ bottom: bottom ? `max(${bottom}px, ${dock})` : dock }}
     >
-      <div className="no-bar relative min-w-0 flex-1 overflow-x-hidden overflow-y-auto" style={{ height: maxDrillY }}>
+      <div
+        ref={stageCanvas}
+        onPointerDownCapture={() => {
+          swiped.current = false;
+        }}
+        onClick={dismissBackground}
+        className="relative flex min-h-0 w-full flex-1 flex-col items-center pb-6"
+      >
         <div
-          ref={stageCanvas}
-          // Touch drags can end without a click. Never suppress a new press on empty space.
-          onPointerDownCapture={() => {
-            swiped.current = false;
-          }}
-          onClick={dismissBackground}
-          className="relative w-full"
-          style={{ height: canvasH }}
+          aria-hidden
+          className="w-full shrink transition-[height] duration-300 ease-(--ease-out) motion-reduce:transition-none"
+          style={{ height: stageTop }}
+        />
+
+        <div
+          className={cn(
+            "no-bar flex min-h-0 w-full flex-initial flex-col items-center",
+            lift > 0 || dropPad > 0
+              ? "overflow-visible"
+              : freeH > 0
+                ? "overflow-hidden"
+                : "overflow-x-hidden overflow-y-auto overscroll-y-none",
+          )}
         >
           {!compact && (
-            <div
-              aria-hidden={hasCards || undefined}
-              style={{
-                transform: `translate3d(0, ${taglineY}px, 0)`,
-                opacity: hasCards ? 0 : 1,
-                transition: stageTransition,
-              }}
+            <p
               className={cn(
-                "absolute inset-x-0 top-0 px-4 text-center text-xl font-medium tracking-[0.01em] text-ink-4 sm:text-2xl",
-                hasCards && "pointer-events-none select-none",
+                "m-0 shrink-0 px-4 text-center font-medium tracking-[0.01em] text-ink-4 select-none",
+                small ? "mb-3 text-[19px]" : "mb-5 text-[24px]",
               )}
             >
-              <b className="font-semibold text-ink">I</b>nvite any harness, <b className="font-semibold text-ink">r</b>un anywhere.
-            </div>
+              <b className="font-bold text-ink">I</b>nvite any harness, <b className="font-bold text-ink">r</b>un anywhere.
+            </p>
           )}
 
+          {/* Single unbroken continuous rainbow arc: Left picked pane | Arc-aligned StageDivider | Right deck pane */}
+          <div
+            ref={arcBox}
+            data-lower-fan=""
+            data-fan-mode={crafting ? craftTab : "model"}
+            className="relative w-full shrink-0"
+            style={{ height: stripH, width: area }}
+          >
           {hasCards && (
             <>
               <div
-                ref={stack}
+                ref={leftPane}
                 data-placed=""
                 onClick={dismissBackground}
-                onScroll={() => {
-                  if (stack.current) prevStackScroll.current = stack.current.scrollLeft;
-                  syncStackMask();
-                }}
+                onScroll={onLeftScroll}
                 className={cn(
-                  "no-bar absolute left-0 isolation-auto touch-pan-x overflow-x-auto overflow-y-hidden overscroll-x-contain",
-                  flyPad > 0 && "pointer-events-none",
+                  "no-bar absolute top-0 left-0 touch-pan-x overscroll-none",
+                  stage.leftOverflow ? "overflow-x-auto overflow-y-hidden" : "overflow-visible",
+                  dropPad > 0 || !stage.leftOverflow ? "z-30" : "z-10",
                 )}
-                style={{
-                  top: placedY,
-                  width: area,
-                  height: placedH + flyPad,
-                }}
+                style={{ width: stage.leftW, height: stripH + dropPad, marginBottom: -dropPad }}
               >
-                <div onClick={dismissBackground} className="relative h-full" style={{ width: deck.track }}>
+                <div onClick={dismissBackground} className="relative h-full" style={{ width: stage.leftTrack }}>
                   {cards.map((c, i) => {
-                    const active = selected === c.key,
-                      d = drag?.key === c.key ? drag : undefined;
+                    const active = selected === c.key;
+                    const d = drag?.key === c.key ? drag : undefined;
                     const slot = slotOf(i);
                     const template = findCard(templates, c.body.template, c.body.templateNode);
                     const pickedApp = findCard(appearances, c.body.appearance, c.body.appearanceNode);
@@ -1084,695 +1408,690 @@ function Table({ channel, bottom }: { channel: string; bottom: number }) {
                     const color = handColor(c);
                     const tint = color ? colorVar(color) : cardTint(BRAND[c.agent] ?? 240);
                     const app = c.body.node ? apps?.apps.find((a) => a.id === c.body.node) : undefined;
-                    const baseX = d?.mode === "sort" ? d.startBaseX + d.dx : deck.slotX(slot);
-                    const baseY = baseTop + (d?.dy ?? 0);
                     return (
                       <div
-                        ref={(node) => setPlacedRef(c.key, node)}
+                        ref={(nodeEl) => setLeftSlotRef(c.key, nodeEl)}
                         key={c.key}
-                        data-placed-card={c.key}
-                        style={
-                          {
-                            "--tint": tint,
-                            width,
-                            height: cardH,
-                            left: 0,
-                            top: 0,
-                            transform: `translate3d(${baseX.toFixed(1)}px, ${baseY.toFixed(1)}px, 0) rotate(0deg)`,
-                            zIndex: d ? (active || d.mode === "sort" ? 1260 : 960) : active ? 1200 : slot + 1,
-                            opacity: d?.mode === "remove" ? Math.max(0.18, 1 - d.dy / 88) : 1,
-                          } as CSSProperties
-                        }
-                        className={cn(
-                          "group/pc pointer-events-auto absolute will-change-transform data-[flying]:z-[1350]!",
-                          CARD_SURFACE,
-                          padClass,
-                          !d && "transition-[transform,box-shadow,opacity] duration-(--dur-4) ease-(--ease-spring) motion-reduce:transition-none",
-                          active && "shadow-[0_10px_24px_-6px_rgba(0,0,0,0.16),0_0_0_0.5px_var(--edge)]",
-                        )}
+                        style={{
+                          position: "absolute",
+                          left: 0,
+                          bottom: foot + dropPad,
+                          zIndex: d ? 40 : active ? 30 : slot + 10,
+                          opacity: d?.mode === "remove" ? Math.max(0.18, 1 - d.dy / 88) : 1,
+                        }}
+                        className={WHEEL_SLOT}
                       >
-                        <span
-                          aria-hidden
+                        <div
+                          data-placed-card={c.key}
+                          style={{ "--tint": tint, width, height: cardH } as CSSProperties}
                           className={cn(
-                            CARD_BAND,
-                            "transition-[background-color] duration-(--dur-2) ease-(--ease-out)",
-                            active
-                              ? "bg-(--tint)"
-                              : "bg-[color-mix(in_srgb,var(--tint)_22%,var(--paper))] group-hover/pc:bg-[color-mix(in_srgb,var(--tint)_36%,var(--paper))]",
+                            "group/pc relative",
+                            CARD_SURFACE,
+                            padClass,
                           )}
-                        />
-                        <div className={cn("absolute z-10 flex items-center gap-0.5", small ? "top-1.5 right-1.5" : "top-2 right-2")}>
-                          <button
-                            data-tool=""
-                            type="button"
-                            onPointerDown={(e) => e.stopPropagation()}
-                            className={cn(
-                              active ? `${tinyBase} text-[#fff] opacity-90 hover:bg-white/20` : `${tiny} opacity-70 group-hover/pc:opacity-100`,
-                              small ? "size-5.5" : "size-6",
-                            )}
-                            aria-label={t("cards.remove")}
-                            onClick={() => dismissPlaced(c)}
-                          >
-                            <Minus size={13} />
-                          </button>
-                          <HandColor channel={channel} card={c} cards={cards} small={small} active={active} />
-                        </div>
-
-                        <div
-                          role="button"
-                          tabIndex={0}
-                          data-agent-pick=""
-                          aria-label={handName(c)}
-                          aria-pressed={active}
-                          {...gesture(c, i)}
-                          onKeyDown={(e) => {
-                            if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) {
-                              e.preventDefault();
-                              focus(selected === c.key ? "" : c.key);
-                            }
-                          }}
-                          className="relative flex min-h-0 w-full flex-1 cursor-pointer touch-none flex-col items-start outline-none"
                         >
-                          {cardFace(c, faceClass, logoPx, avatar)}
-
-                          <div className={cn("relative flex w-full min-w-0 items-center gap-0.5", small ? "mt-1.5" : "mt-2")}>
-                            {editing === c.key ? (
-                              <input
-                                autoFocus
-                                aria-label={t("local.name")}
-                                placeholder={c.body.previewNick || t("cards.autoName")}
-                                defaultValue={c.body.nick ?? ""}
-                                onPointerDown={(e) => e.stopPropagation()}
-                                onClick={(e) => e.stopPropagation()}
-                                className={cn(
-                                  "g-field min-w-0 flex-1 rounded-md px-1.5 py-0.5 font-semibold outline-none",
-                                  small ? "text-[12px] leading-4" : "text-[13.5px] leading-5",
-                                )}
-                                onBlur={(e) => {
-                                  const v = e.target.value.trim();
-                                  if (!v || validNick(v)) setHandNick(channel, c.key, v);
-                                  else toast(t("channel.nickBad"), { error: true });
-                                  edit("");
-                                }}
-                                onKeyDown={(e) => {
-                                  if (e.key === "Enter") e.currentTarget.blur();
-                                  if (e.key === "Escape") {
-                                    e.currentTarget.value = c.body.nick ?? "";
-                                    e.currentTarget.blur();
-                                  }
-                                  e.stopPropagation();
-                                }}
-                              />
-                            ) : (
-                              <>
-                                <span
-                                  onPointerDown={active ? (e) => e.stopPropagation() : undefined}
-                                  onClick={
-                                    active
-                                      ? (e) => {
-                                          e.stopPropagation();
-                                          edit(c.key);
-                                        }
-                                      : undefined
-                                  }
-                                  className={cn(
-                                    "min-w-0 truncate rounded-md",
-                                    active && "-mx-1 px-1 hover:g-picked",
-                                    nick
-                                      ? cn("font-semibold", small ? "text-[12px] leading-4.5" : "text-[14px] leading-5")
-                                      : cn("text-ink-3", small ? "text-[11.5px] leading-4.5" : "text-[13px] leading-5"),
-                                  )}
-                                >
-                                  {nick ? (
-                                    <Marked color={color} inline>
-                                      {nick}
-                                    </Marked>
-                                  ) : (
-                                    t("cards.autoName")
-                                  )}
-                                </span>
-                                <span className={cn("ml-auto flex shrink-0 items-center", compact && "-mr-1")}>
-                                  <button
-                                    type="button"
-                                    onPointerDown={(e) => e.stopPropagation()}
-                                    className={cn(tiny, "size-4.5 opacity-60 group-hover/pc:opacity-100")}
-                                    title={t("hand.rename")}
-                                    aria-label={t("hand.rename")}
-                                    onClick={(e) => {
-                                      e.stopPropagation();
-                                      edit(c.key);
-                                    }}
-                                  >
-                                    <Pencil size={10} />
-                                  </button>
-                                  <button
-                                    type="button"
-                                    onPointerDown={(e) => e.stopPropagation()}
-                                    className={cn(tiny, "size-4.5 opacity-60 group-hover/pc:opacity-100")}
-                                    title={t("hand.reroll")}
-                                    aria-label={t("hand.reroll")}
-                                    onClick={(e) => {
-                                      e.stopPropagation();
-                                      enqueueNamePreview(channel, c.key, true);
-                                    }}
-                                  >
-                                    <RefreshCw size={10} />
-                                  </button>
-                                </span>
-                              </>
-                            )}
-                          </div>
-
-                          <small
-                            title={c.name}
+                          {/* Top colour band (exact 50% avatar seam): deepens to solid tint when active; never tints or glows the card border (kumo, 2026-12-13, #213). */}
+                          <span
+                            aria-hidden
+                            style={{ height: bandH }}
                             className={cn(
-                              "relative mt-0.5 flex w-full min-w-0 items-center gap-1 text-ink-3",
-                              small ? "text-[10px] leading-3.5" : "text-[11.5px] leading-4",
+                              "pointer-events-none absolute inset-x-0 top-0 transition-[background-color] duration-(--dur-2) ease-(--ease-out)",
+                              active
+                                ? "bg-(--tint)"
+                                : "bg-[color-mix(in_srgb,var(--tint)_28%,var(--paper))] group-hover/pc:bg-[color-mix(in_srgb,var(--tint)_42%,var(--paper))]",
                             )}
-                          >
-                            <Logo agent={c.agent} size={small ? 10 : 11} className="shrink-0" />
-                            <span className="min-w-0 truncate">{c.name}</span>
-                          </small>
-                        </div>
+                          />
 
-                        <div
-                          onClick={() => focus(selected === c.key ? "" : c.key)}
-                          className="relative mt-auto flex w-full min-w-0 shrink-0 cursor-pointer flex-col gap-0.5 pt-0.5"
-                        >
-                          {(template || pickedApp) && (
-                            <small
+                          {/* Top-band action cluster: rename/reroll (hidden & unclickable until hover/active) beside the white check/× badge. */}
+                          <div className={cn("absolute z-10 flex items-center", compact ? "top-1 right-1 gap-0" : "top-1.5 right-1.5 gap-0.5")}>
+                            <span
                               className={cn(
-                                "flex w-full min-w-0 items-center gap-1.5 font-medium text-ink",
-                                small ? "text-[10px] leading-3.5" : "text-[11px] leading-4",
+                                "flex shrink-0 items-center transition-opacity duration-(--dur-1)",
+                                active
+                                  ? "pointer-events-auto opacity-100"
+                                  : "pointer-events-none opacity-0 group-hover/pc:pointer-events-auto group-hover/pc:opacity-100",
                               )}
                             >
-                              {template && (
-                                <span
-                                  title={template.persona}
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    setCraftTab("template");
-                                    setFocusPick(channel, c.key);
-                                  }}
-                                  className="flex min-w-0 items-center gap-0.5 truncate hover:underline"
-                                >
-                                  <FileText size={small ? 9.5 : 10.5} className="shrink-0 text-ink-3" />
-                                  <b className="min-w-0 truncate font-semibold">{template.name}</b>
-                                </span>
-                              )}
-                              {pickedApp && (
-                                <span
-                                  title={pickedApp.name}
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    setCraftTab("appearance");
-                                    setFocusPick(channel, c.key);
-                                  }}
-                                  className="flex min-w-0 items-center gap-0.5 truncate text-ink-2 hover:underline"
-                                >
-                                  <Palette size={small ? 9.5 : 10.5} className="shrink-0 text-ink-3" />
-                                  <span className="min-w-0 truncate">{pickedApp.name}</span>
-                                </span>
-                              )}
-                            </small>
-                          )}
-                          <Strength card={c} set={(effort) => update(c, { effort })} small={small} />
-                          {!compact && (
-                            <AgentLocationRow
-                              channel={channel}
-                              app={app}
-                              card={{
-                                dir: c.body.cwd ? { display: placePath(c.body.cwd), place: c.body.cwd } : undefined,
-                                set: (dir) => update(c, { cwd: dir.place }),
+                              <button
+                                data-tool=""
+                                type="button"
+                                onPointerDown={(e) => e.stopPropagation()}
+                                className={cn(
+                                  active ? `${tinyBase} text-[#fff]/85 hover:text-[#fff]` : `${tinyBase} text-ink-2 hover:text-ink`,
+                                  "size-5",
+                                )}
+                                title={t("hand.rename")}
+                                aria-label={t("hand.rename")}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  edit(c.key);
+                                }}
+                              >
+                                <Pencil size={small ? 11 : 11.5} />
+                              </button>
+                              <button
+                                data-tool=""
+                                type="button"
+                                onPointerDown={(e) => e.stopPropagation()}
+                                className={cn(
+                                  active ? `${tinyBase} text-[#fff]/85 hover:text-[#fff]` : `${tinyBase} text-ink-2 hover:text-ink`,
+                                  "size-5",
+                                )}
+                                title={t("hand.reroll")}
+                                aria-label={t("hand.reroll")}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  enqueueNamePreview(channel, c.key, true);
+                                }}
+                              >
+                                <RefreshCw size={small ? 11 : 11.5} />
+                              </button>
+                            </span>
+                            <button
+                              data-tool=""
+                              type="button"
+                              onPointerDown={(e) => e.stopPropagation()}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                dismissPlaced(c);
                               }}
-                            />
-                          )}
+                              aria-label={t("cards.remove")}
+                              title={t("cards.remove")}
+                              className={cn(
+                                "g-press grid shrink-0 cursor-pointer place-items-center rounded-full focus-visible:ring-2 focus-visible:ring-ink/30 pointer-coarse:size-6",
+                                small ? "size-5" : "size-5.5",
+                              )}
+                            >
+                              <span
+                                className={cn(
+                                  "grid place-items-center rounded-full bg-[#fff] text-[#111] shadow-sm transition-transform duration-(--dur-1) hover:scale-105",
+                                  small ? "size-4.5" : "size-5.5",
+                                )}
+                              >
+                                <Check size={small ? 10 : 12} strokeWidth={3} className="group-hover/pc:hidden" />
+                                <X size={small ? 10 : 12} strokeWidth={2.8} className="hidden group-hover/pc:block" />
+                              </span>
+                            </button>
+                          </div>
+
+                          <div
+                            role="button"
+                            tabIndex={0}
+                            data-agent-pick=""
+                            aria-label={handName(c)}
+                            aria-pressed={active}
+                            {...gesture(c, i)}
+                            onKeyDown={(e) => {
+                              if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) {
+                                e.preventDefault();
+                                focus(selected === c.key ? "" : c.key);
+                              }
+                            }}
+                            className="relative flex w-full min-w-0 cursor-pointer touch-none flex-col items-start outline-none"
+                          >
+                            <span className="relative shrink-0">
+                              {cardFace(c, faceClass, logoPx, avatar)}
+                              {app && <NodeBadge node={app} size={small ? 12 : 14} />}
+                            </span>
+
+                            <div className={cn("relative flex w-full min-w-0 items-center", small ? "mt-1.5 gap-0.5" : "mt-2 gap-1")}>
+                              {editing === c.key ? (
+                                <input
+                                  autoFocus
+                                  aria-label={t("local.name")}
+                                  placeholder={c.body.previewNick || t("cards.autoName")}
+                                  defaultValue={c.body.nick ?? ""}
+                                  onPointerDown={(e) => e.stopPropagation()}
+                                  onClick={(e) => e.stopPropagation()}
+                                  className={cn(
+                                    "g-field min-w-0 flex-1 rounded-md px-1.5 py-0.5 font-semibold outline-none",
+                                    small ? "text-[12px] leading-4" : "text-[13.5px] leading-5",
+                                  )}
+                                  onBlur={(e) => {
+                                    const v = e.target.value.trim();
+                                    if (!v || validNick(v)) setHandNick(channel, c.key, v);
+                                    else toast(t("channel.nickBad"), { error: true });
+                                    edit("");
+                                  }}
+                                  onKeyDown={(e) => {
+                                    if (e.key === "Enter") e.currentTarget.blur();
+                                    if (e.key === "Escape") {
+                                      e.currentTarget.value = c.body.nick ?? "";
+                                      e.currentTarget.blur();
+                                    }
+                                    e.stopPropagation();
+                                  }}
+                                />
+                              ) : (
+                                <>
+                                  <HandColor channel={channel} card={c} cards={cards} small={small} />
+                                  <span
+                                    onPointerDown={active ? (e) => e.stopPropagation() : undefined}
+                                    onClick={
+                                      active
+                                        ? (e) => {
+                                            e.stopPropagation();
+                                            edit(c.key);
+                                          }
+                                        : undefined
+                                    }
+                                    className={cn(
+                                      "min-w-0 flex-1 truncate rounded-md",
+                                      active && "-mx-0.5 px-0.5 hover:g-picked",
+                                      nick
+                                        ? cn("font-semibold", small ? "text-[12.5px] leading-4.5" : "text-[14.5px] leading-5")
+                                        : cn("text-ink-3", small ? "text-[11.5px] leading-4.5" : "text-[13px] leading-5"),
+                                    )}
+                                  >
+                                    {nick ? (
+                                      <Marked color={color} inline>
+                                        {nick}
+                                      </Marked>
+                                    ) : (
+                                      t("cards.autoName")
+                                    )}
+                                  </span>
+                                </>
+                              )}
+                            </div>
+
+                            <small
+                              title={c.name}
+                              className={cn(
+                                "relative mt-0.5 flex w-full min-w-0 items-center gap-1 text-ink-3",
+                                small ? "text-[10px] leading-3.5" : "text-[11.5px] leading-4",
+                              )}
+                            >
+                              <Logo agent={c.agent} size={small ? 10 : 11} className="shrink-0" />
+                              <span className="min-w-0 truncate">{c.name}</span>
+                            </small>
+                          </div>
+
+                          {/* Tight natural flow right under kind line — zero empty belly! */}
+                          <div
+                            onClick={() => focus(selected === c.key ? "" : c.key)}
+                            className="relative mt-1 flex w-full min-w-0 shrink-0 cursor-pointer flex-col gap-0.5"
+                          >
+                            {(template || pickedApp) && (
+                              <small
+                                className={cn(
+                                  "flex w-full min-w-0 items-center gap-1.5 font-medium text-ink",
+                                  small ? "text-[10px] leading-3.5" : "text-[11px] leading-4",
+                                )}
+                              >
+                                {template && (
+                                  <span
+                                    title={template.persona}
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      setCraftTab("template");
+                                      setFocusPick(channel, c.key);
+                                    }}
+                                    className="flex min-w-0 items-center gap-0.5 truncate hover:underline"
+                                  >
+                                    <FileText size={small ? 9.5 : 10.5} className="shrink-0 text-ink-3" />
+                                    <b className="min-w-0 truncate font-semibold">{template.name}</b>
+                                  </span>
+                                )}
+                                {pickedApp && (
+                                  <span
+                                    title={pickedApp.name}
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      setCraftTab("appearance");
+                                      setFocusPick(channel, c.key);
+                                    }}
+                                    className="flex min-w-0 items-center gap-0.5 truncate text-ink-2 hover:underline"
+                                  >
+                                    <Palette size={small ? 9.5 : 10.5} className="shrink-0 text-ink-3" />
+                                    <span className="min-w-0 truncate">{pickedApp.name}</span>
+                                  </span>
+                                )}
+                              </small>
+                            )}
+                            <Strength card={c} set={(effort) => update(c, { effort })} small={small} />
+                            {!compact && (
+                              <AgentLocationRow
+                                channel={channel}
+                                app={app}
+                                card={{
+                                  dir: c.body.cwd ? { display: placePath(c.body.cwd), place: c.body.cwd } : undefined,
+                                  set: (dir) => update(c, { cwd: dir.place }),
+                                }}
+                              />
+                            )}
+                          </div>
                         </div>
                       </div>
                     );
                   })}
                 </div>
               </div>
-              {stackFade.left && (
-                <div
-                  aria-hidden
-                  className="pointer-events-none absolute left-0 bg-linear-to-r from-(--ground,var(--paper)) to-transparent"
-                  style={{ top: placedY, width: 22, height: placedH, zIndex: 950 }}
-                />
-              )}
-              {stackFade.right && (
-                <div
-                  aria-hidden
-                  className="pointer-events-none absolute bg-linear-to-l from-(--ground,var(--paper)) to-transparent"
-                  style={{ top: placedY, left: Math.max(0, area - 22), width: 22, height: placedH, zIndex: 950 }}
-                />
-              )}
+
+              <StageDivider
+                dividerRef={dividerRef}
+                leftW={stage.leftW}
+                minLeftW={stage.minLeftW}
+                maxLeftW={stage.maxLeftW}
+                rot={stage.dividerRot}
+                onResize={(nextW) => setSplitW(nextW)}
+                onReset={() => setSplitW(undefined)}
+              />
             </>
           )}
 
+          {/* Right candidate / craft pane continuing the EXACT same unbroken rainbow arc */}
           <div
-            data-lower-fan=""
-            data-fan-mode={crafting ? craftTab : "model"}
-            className="pointer-events-none absolute inset-x-0 top-0 will-change-transform"
+            ref={rightPane}
+            data-model-strip=""
+            onScroll={onRightScroll}
+            className={cn(
+              "no-bar absolute inset-y-0 z-10 touch-pan-x overscroll-none",
+              stage.rightOverflow ? "overflow-x-auto overflow-y-hidden" : "overflow-visible",
+            )}
             style={{
-              zIndex: lift ? 1400 : 1000,
-              transform: `translate3d(0, ${fanY}px, 0)`,
-              transition: stageTransition,
+              left: stage.leftW,
+              width: stage.rightW,
+              height: stripH + lift,
+              paddingTop: lift,
+              marginTop: -lift,
             }}
           >
-            <div
-              ref={strip}
-              data-model-strip=""
-              onScroll={onStripScroll}
-              className={cn(
-                "no-bar relative isolate min-h-0 shrink-0 touch-pan-x overflow-x-auto overflow-y-hidden overscroll-x-contain",
-                fan.overflow ? "pointer-events-auto" : "pointer-events-none",
-              )}
-              style={{ width: area, height: stripH + lift, paddingTop: lift, marginTop: -lift }}
-            >
-              <div key={crafting ? `craft:${craftTab}` : "models"} onClick={dismissBackground} className="g-fade relative h-full" style={{ width: fan.track }}>
-                {crafting ? (
-                  <>
-                    {craft.choices.map((item, i) => {
-                      const k = craftSlotKey(item);
-                      const isTpl = craftTab === "template";
-                      const Icon = isTpl ? FileText : Palette;
-                      const on = isTpl
-                        ? current.body.template === item.id && (current.body.templateNode ?? "") === item.origin.source
-                        : current.body.appearance === item.id && (current.body.appearanceNode ?? "") === item.origin.source;
-                      const lifting = drag?.mode === "place" && drag.key === k && drag.dy < 0;
-                      const tint = cardTint(isTpl ? 226 : 328);
-                      const details = "persona" in item ? item.persona : undefined;
-                      const footMeta = item.folder || (item.origin.source ? item.origin.name : "");
-                      return (
-                        <div
-                          key={k}
-                          ref={(node) => setSlotRef(k, node)}
-                          style={{
-                            position: "absolute",
-                            left: 0,
-                            bottom: foot,
-                            zIndex: lifting ? craft.choices.length + 10 : on ? craft.choices.length + 3 : i + 1,
-                          }}
-                          className={WHEEL_SLOT}
+            <div key={crafting ? `craft:${craftTab}` : "models"} onClick={dismissBackground} className="g-fade relative h-full" style={{ width: stage.rightTrack }}>
+              {crafting ? (
+                <>
+                  {craft.choices.map((item, i) => {
+                    const k = craftSlotKey(item);
+                    const isTpl = craftTab === "template";
+                    const Icon = isTpl ? FileText : Palette;
+                    const on = isTpl
+                      ? current.body.template === item.id && (current.body.templateNode ?? "") === item.origin.source
+                      : current.body.appearance === item.id && (current.body.appearanceNode ?? "") === item.origin.source;
+                    const lifting = drag?.mode === "place" && drag.key === k && drag.dy < 0;
+                    const tint = cardTint(isTpl ? 226 : 328);
+                    const details = "persona" in item ? item.persona : undefined;
+                    const footMeta = item.folder || (item.origin.source ? item.origin.name : "");
+                    return (
+                      <div
+                        key={k}
+                        ref={(nodeEl) => setRightSlotRef(k, nodeEl)}
+                        style={{
+                          position: "absolute",
+                          left: 0,
+                          bottom: foot,
+                          zIndex: lifting ? craft.choices.length + 10 : on ? craft.choices.length + 3 : i + 1,
+                        }}
+                        className={WHEEL_SLOT}
+                      >
+                        <button
+                          type="button"
+                          data-card-option={item.id}
+                          data-source={item.origin.source}
+                          aria-pressed={on}
+                          title={details ? `${item.name}\n${details}` : item.name}
+                          {...craftGesture(item)}
+                          style={{ "--tint": tint, width, height: cardH } as CSSProperties}
+                          className={cn(
+                            "group/mc relative cursor-pointer touch-pan-x outline-none focus-visible:ring-2 focus-visible:ring-ink/30",
+                            CARD_SURFACE,
+                            padClass,
+                            "transition-[box-shadow] duration-(--dur-2) ease-(--ease-out)",
+                            lifting && "shadow-[0_14px_30px_rgba(0,0,0,0.2),0_0_0_0.5px_var(--edge)]",
+                          )}
                         >
-                          <button
-                            type="button"
-                            data-card-option={item.id}
-                            data-source={item.origin.source}
-                            aria-pressed={on}
-                            title={details ? `${item.name}\n${details}` : item.name}
-                            {...craftGesture(item)}
-                            style={{ "--tint": tint, width, height: cardH } as CSSProperties}
+                          <span
+                            aria-hidden
+                            style={{ height: bandH }}
                             className={cn(
-                              "group/mc relative cursor-pointer touch-pan-x outline-none focus-visible:ring-2 focus-visible:ring-ink/30",
-                              CARD_SURFACE,
-                              padClass,
-                              "transition-[box-shadow] duration-(--dur-2) ease-(--ease-out)",
-                              lifting && "shadow-[0_14px_30px_rgba(0,0,0,0.2),0_0_0_1px_var(--edge)]",
+                              "pointer-events-none absolute inset-x-0 top-0 transition-[background-color] duration-(--dur-2) ease-(--ease-out)",
+                              on
+                                ? "bg-(--tint)"
+                                : "bg-[color-mix(in_srgb,var(--tint)_22%,var(--paper))] group-hover/mc:bg-[color-mix(in_srgb,var(--tint)_36%,var(--paper))]",
+                            )}
+                          />
+                          <span
+                            aria-hidden
+                            className={cn(
+                              "pointer-events-none absolute grid place-items-center rounded-full bg-[#fff] text-[#111] shadow-sm transition-[opacity,transform] duration-(--dur-2) ease-(--ease-out)",
+                              small ? "top-2 right-2 size-4.5" : "top-2.5 right-2.5 size-5",
+                              on ? "scale-100 opacity-100" : "scale-75 opacity-0",
                             )}
                           >
-                            <span
-                              aria-hidden
-                              className={cn(
-                                CARD_BAND,
-                                "transition-[background-color] duration-(--dur-2) ease-(--ease-out)",
-                                on
-                                  ? "bg-(--tint)"
-                                  : "bg-[color-mix(in_srgb,var(--tint)_22%,var(--paper))] group-hover/mc:bg-[color-mix(in_srgb,var(--tint)_36%,var(--paper))]",
-                              )}
-                            />
-                            <span
-                              aria-hidden
-                              className={cn(
-                                "pointer-events-none absolute grid place-items-center rounded-full bg-[#fff] text-[#111] shadow-sm transition-[opacity,transform] duration-(--dur-2) ease-(--ease-out)",
-                                small ? "top-1.5 right-1.5 size-4.5" : "top-2.5 right-2.5 size-5",
-                                on ? "scale-100 opacity-100" : "scale-75 opacity-0",
-                              )}
-                            >
-                              <Check size={small ? 10 : 12} strokeWidth={3} />
-                            </span>
+                            <Check size={small ? 10 : 12} strokeWidth={3} />
+                          </span>
 
-                            <span className="relative shrink-0 self-start">
-                              <span className={cn(FACE_RING, faceClass)}>
-                                {item.avatar ? (
-                                  <img alt="" draggable={false} className="size-full object-cover" src={item.avatar} />
-                                ) : (
-                                  <Icon size={Math.round(logoPx * 0.82)} className="text-ink-3" />
-                                )}
-                              </span>
-                              {item.origin.info && <NodeBadge node={item.origin.info} size={small ? 12 : 14} />}
+                          <span className="relative shrink-0 self-start">
+                            <span className={cn(FACE_RING, faceClass)}>
+                              {item.avatar ? (
+                                <img alt="" draggable={false} className="size-full object-cover" src={item.avatar} />
+                              ) : (
+                                <Icon size={Math.round(logoPx * 0.82)} className="text-ink-3" />
+                              )}
                             </span>
+                            {item.origin.info && <NodeBadge node={item.origin.info} size={small ? 12 : 14} />}
+                          </span>
 
-                            <span
+                          <span
+                            dir="auto"
+                            className={cn(
+                              "relative line-clamp-2 w-full shrink-0 overflow-hidden font-semibold break-words text-ink",
+                              small ? "mt-1.5 text-[12.5px] leading-[1.2]" : "mt-2 text-[14.5px] leading-[1.22]",
+                            )}
+                          >
+                            {item.name}
+                          </span>
+
+                          {details ? (
+                            <small
                               dir="auto"
                               className={cn(
-                                "relative line-clamp-2 w-full shrink-0 overflow-hidden font-semibold break-words text-ink",
-                                small ? "mt-1.5 text-[12px] leading-[1.2]" : medium ? "mt-1.5 text-[13px] leading-[1.2]" : "mt-2 text-[14.25px] leading-[1.22]",
+                                "relative mt-1 line-clamp-3 w-full text-ink-3",
+                                small ? "text-[10px] leading-3.5" : "text-[11px] leading-4",
                               )}
                             >
-                              {item.name}
-                            </span>
+                              {details}
+                            </small>
+                          ) : null}
 
-                            {details ? (
-                              <span
-                                dir="auto"
-                                className={cn(
-                                  "relative mt-1 w-full overflow-hidden break-words text-ink-3",
-                                  compact
-                                    ? "line-clamp-2 text-[9.5px] leading-3.25"
-                                    : small
-                                      ? "line-clamp-2 text-[10px] leading-3.5"
-                                      : "line-clamp-3 text-[11px] leading-[1.36]",
-                                )}
-                              >
-                                {details}
+                          {footMeta && (
+                            <small className="relative mt-auto flex w-full min-w-0 items-center gap-1 pt-1 text-[10.5px] text-ink-3">
+                              <Folder size={10} className="shrink-0 opacity-75" />
+                              <span dir="auto" className="min-w-0 truncate">
+                                {footMeta}
                               </span>
-                            ) : (
-                              <small
-                                className={cn(
-                                  "relative mt-0.5 flex w-full min-w-0 items-center gap-1 text-ink-3",
-                                  small ? "text-[10px] leading-3.5" : "text-[11.5px] leading-4",
-                                )}
-                              >
-                                <Icon size={small ? 10 : 11} className="shrink-0" />
-                                <span className="min-w-0 truncate">{t(isTpl ? "role.roles" : "role.decors")}</span>
-                              </small>
-                            )}
-
-                            {!compact && footMeta && (
-                              <small
-                                className={cn(
-                                  "relative mt-auto flex w-full min-w-0 items-center gap-1 pt-0.5 text-ink-3",
-                                  small ? "text-[10px] leading-3.5" : "text-[11px] leading-4",
-                                )}
-                              >
-                                {item.folder ? <Folder size={small ? 10 : 11} className="shrink-0" /> : <Server size={small ? 10 : 11} className="shrink-0" />}
-                                <span dir="auto" className="min-w-0 truncate">
-                                  {footMeta}
-                                </span>
-                              </small>
-                            )}
-                          </button>
-                        </div>
-                      );
-                    })}
-                    <div
-                      ref={(node) => setSlotRef("__roles__", node)}
-                      style={{ position: "absolute", left: 0, bottom: foot, zIndex: craft.choices.length + 1 }}
-                      className={WHEEL_SLOT}
-                    >
-                      <MoreCard small={small} cardW={width} cardH={cardH} channel={channel} rolesOnly />
-                    </div>
-                  </>
-                ) : (
-                  <>
-                    {display.map((s, i) => {
-                      const c = { ...s, body: { ...s.body, ...overrides[s.key] } };
-                      const preset = c.body.preset || c.choices?.presets?.default || "";
-                      const app = c.body.node ? apps?.apps.find((a) => a.id === c.body.node) : undefined;
-                      const keysFor = (p: string) => startKeys(c.choices?.attached, "effort", lang, c.body.attach ?? "", p, (id) => id);
-                      const { keys } = keysFor(preset);
-                      const { featKey } = featKeys(keys, () => set({ attach: nextPick(keys) }));
-                      const lifting = drag?.mode === "place" && drag.key === c.key && drag.dy < 0;
-                      const set = (part: Partial<NewMember>) => override((prev) => ({ ...prev, [c.key]: { ...prev[c.key], ...part } }));
-                      const tint = cardTint(BRAND[c.agent] ?? 220);
-                      return (
+                            </small>
+                          )}
+                        </button>
+                      </div>
+                    );
+                  })}
+                  <div
+                    ref={(nodeEl) => setRightSlotRef("__roles__", nodeEl)}
+                    style={{ position: "absolute", left: 0, bottom: foot, zIndex: craft.choices.length + 1 }}
+                    className={WHEEL_SLOT}
+                  >
+                    <MoreCard phone={phone} small={small} cardW={width} cardH={cardH} channel={channel} rolesOnly />
+                  </div>
+                </>
+              ) : (
+                <>
+                  {display.map((raw, i) => {
+                    const patch = overrides[raw.key];
+                    const c = patch ? { ...raw, body: { ...raw.body, ...patch } } : raw;
+                    const set = (next: Partial<NewMember>) => override((all) => ({ ...all, [c.key]: { ...all[c.key], ...next } }));
+                    const preset = c.body.preset || c.choices?.presets?.default || "";
+                    const keysFor = (p: string) => startKeys(c.choices?.attached, "effort", lang, c.body.attach ?? "", p, (id) => id);
+                    const { keys } = keysFor(preset);
+                    const { featKey } = featKeys(keys, () => set({ attach: nextPick(keys) }));
+                    const app = c.body.node ? apps?.apps.find((a) => a.id === c.body.node) : undefined;
+                    const lifting = drag?.mode === "place" && drag.key === c.key && drag.dy < 0;
+                    const tint = cardTint(BRAND[c.agent] ?? 220);
+                    const count = placedCounts.get(c.key) ?? 0;
+                    const farChannel = isFar(channel);
+                    return (
+                      <div
+                        key={c.key}
+                        ref={(nodeEl) => setRightSlotRef(c.key, nodeEl)}
+                        style={{ position: "absolute", left: 0, bottom: foot, zIndex: lifting ? display.length + 10 : i + 1 }}
+                        className={WHEEL_SLOT}
+                      >
                         <div
-                          key={c.key}
-                          ref={(node) => setSlotRef(c.key, node)}
-                          style={{ position: "absolute", left: 0, bottom: foot, zIndex: lifting ? 40 : i + 1 }}
-                          className={WHEEL_SLOT}
+                          data-model-source=""
+                          {...(canHide ? press : {})}
+                          onContextMenu={
+                            canHide
+                              ? (e) => {
+                                  e.preventDefault();
+                                  openMenu(c, { x: e.clientX, y: e.clientY });
+                                }
+                              : undefined
+                          }
+                          style={{ "--tint": tint, width, height: cardH } as CSSProperties}
+                          className={cn(
+                            "group/mc relative",
+                            CARD_SURFACE,
+                            padClass,
+                            "transition-[box-shadow,transform] duration-(--dur-2) ease-(--ease-out)",
+                            lifting && "shadow-[0_14px_30px_rgba(0,0,0,0.2),0_0_0_0.5px_var(--edge)]",
+                          )}
                         >
-                          <div
-                            data-model-source=""
-                            {...(canHide ? press : {})}
-                            onContextMenu={
-                              canHide
-                                ? (e) => {
-                                    if (press.onContextMenu(e)) return;
-                                    e.preventDefault();
-                                    openMenu(c, { x: e.clientX, y: e.clientY });
-                                  }
-                                : undefined
-                            }
-                            style={{ "--tint": tint, width, height: cardH } as CSSProperties}
-                            className={cn(
-                              "group/mc relative",
-                              CARD_SURFACE,
-                              padClass,
-                              "transition-[box-shadow] duration-(--dur-2) ease-(--ease-out)",
-                              lifting && "shadow-[0_12px_28px_rgba(0,0,0,0.18),0_0_0_0.5px_var(--edge)]",
-                            )}
-                          >
-                            <span
-                              aria-hidden
-                              className={cn(
-                                CARD_BAND,
-                                "bg-[color-mix(in_srgb,var(--tint)_22%,var(--paper))] transition-[background-color] duration-(--dur-2) ease-(--ease-out) group-hover/mc:bg-[color-mix(in_srgb,var(--tint)_36%,var(--paper))]",
-                              )}
-                            />
-                            <CardQuotaBars
-                              agent={c.agent}
-                              using={[c.body.model, c.model?.resolved, c.model?.name]}
-                              local={!isFar(channel)}
-                              node={c.body.node}
-                              picked={false}
-                              phone={small}
-                            />
-                            <button
-                              type="button"
-                              aria-label={`${c.name} · ${c.nodeName}`}
-                              data-card-pick=""
-                              {...gesture(c, -1, c)}
-                              className="relative flex min-h-0 w-full flex-1 cursor-pointer touch-pan-x flex-col items-start text-left outline-none select-none"
-                            >
-                              {cardFace(c, faceClass, logoPx)}
-                              <span
-                                title={c.name}
-                                className={cn(
-                                  "relative line-clamp-2 w-full shrink-0 overflow-hidden font-semibold break-words text-ink",
-                                  small
-                                    ? "mt-1.5 text-[12px] leading-[1.2]"
-                                    : medium
-                                      ? "mt-1.5 text-[13px] leading-[1.2]"
-                                      : "mt-2 text-[14.25px] leading-[1.22]",
-                                )}
-                              >
-                                {c.name}
-                              </span>
-                              <small
-                                className={cn(
-                                  "relative mt-0.5 flex w-full min-w-0 items-center gap-1 text-ink-3",
-                                  small ? "text-[10px] leading-3.5" : "text-[11.5px] leading-4",
-                                )}
-                              >
-                                <Logo agent={c.agent} size={small ? 10 : 11} className="shrink-0" />
-                                <span className="min-w-0 truncate">{agentName(c.agent)}</span>
-                              </small>
-                            </button>
+                          {/* Top coloured band bisecting the avatar at exact 50% */}
+                          <span
+                            aria-hidden
+                            style={{ height: bandH }}
+                            className="pointer-events-none absolute inset-x-0 top-0 bg-[color-mix(in_srgb,var(--tint)_22%,var(--paper))] transition-[background-color] duration-(--dur-2) ease-(--ease-out) group-hover/mc:bg-[color-mix(in_srgb,var(--tint)_34%,var(--paper))]"
+                          />
 
-                            <div className="relative mt-auto flex w-full min-w-0 shrink-0 flex-col gap-0.5 pt-0.5">
-                              {!compact && c.choices?.presets?.presets?.length && c.choices.presets.presets.length > 1 ? (
-                                <Choose
-                                  compact
-                                  className="-mx-1 max-w-[calc(100%+0.5rem)]"
-                                  label={t("composer.preset")}
-                                  value={preset}
-                                  onChange={(v) => set({ preset: v, ...(!keysFor(v).fits ? { attach: undefined } : {}) })}
-                                  options={c.choices.presets.presets.map((x) => ({ value: x.id, label: presetName(x.id, x) }))}
-                                />
-                              ) : null}
-                              <Strength
-                                card={c}
-                                small={small}
-                                extra={featKey ? <span className="-my-1 -mr-1 origin-right scale-85">{featKey}</span> : undefined}
-                                set={(effort) => {
-                                  set({ effort });
-                                  notePicked(qc, c.agent, c.model?.value ?? "", effort, c.choices);
-                                }}
-                              />
-                              {!compact && (
-                                <AgentLocationRow
-                                  channel={channel}
-                                  app={app}
-                                  card={{ dir: dirs[c.key], set: (dir) => setDirs((prev) => ({ ...prev, [c.key]: dir })) }}
-                                />
+                          <CardQuotaBars
+                            agent={c.agent}
+                            using={[c.body.model, c.model?.value, c.model?.resolved, c.model?.name]}
+                            local={!farChannel}
+                            node={c.body.node}
+                            picked={false}
+                            phone={small}
+                          />
+
+                          <button
+                            type="button"
+                            data-card-pick=""
+                            aria-label={c.nodeName ? `${c.name} · ${c.nodeName}` : c.name}
+                            {...gesture(c, -1, c)}
+                            className="relative flex w-full min-w-0 cursor-pointer touch-pan-x flex-col items-start text-left outline-none select-none"
+                          >
+                            <span className="relative shrink-0">
+                              {cardFace(c, faceClass, logoPx)}
+                              {app && <NodeBadge node={app} size={small ? 12 : 14} />}
+                            </span>
+                            <span
+                              title={c.name}
+                              className={cn(
+                                "relative line-clamp-2 w-full shrink-0 overflow-hidden font-semibold break-words text-ink",
+                                small ? "mt-1.5 text-[12.5px] leading-[1.2]" : "mt-2 text-[15px] leading-[1.22]",
                               )}
-                            </div>
+                            >
+                              {c.name}
+                            </span>
+                            <small
+                              className={cn(
+                                "relative mt-0.5 flex w-full min-w-0 items-center gap-1 text-ink-3",
+                                small ? "text-[10px] leading-3.5" : "text-[11.5px] leading-4",
+                              )}
+                            >
+                              <Logo agent={c.agent} size={small ? 10 : 11} className="shrink-0" />
+                              <span className="min-w-0 flex-1 truncate">{agentName(c.agent)}</span>
+                              {count > 0 && (
+                                <span
+                                  data-picked-count={count}
+                                  className="shrink-0 rounded-full bg-[color-mix(in_srgb,var(--tint)_16%,var(--paper))] px-1.5 text-[10px] font-semibold text-ink-2 tabular-nums"
+                                >
+                                  ×{count}
+                                </span>
+                              )}
+                            </small>
+                          </button>
+
+                          {/* Tight natural flow right under kind line — zero empty belly! */}
+                          <div className="relative mt-1 flex w-full min-w-0 shrink-0 flex-col gap-0.5">
+                            {!compact && c.choices?.presets?.presets?.length && c.choices.presets.presets.length > 1 ? (
+                              <Choose
+                                compact
+                                className="-mx-1 max-w-[calc(100%+0.5rem)]"
+                                label={t("composer.preset")}
+                                value={preset}
+                                onChange={(v) => set({ preset: v, ...(!keysFor(v).fits ? { attach: undefined } : {}) })}
+                                options={c.choices.presets.presets.map((x) => ({ value: x.id, label: presetName(x.id, x) }))}
+                              />
+                            ) : null}
+                            <Strength
+                              card={c}
+                              small={small}
+                              extra={featKey ? <span className="-my-1 -mr-1 origin-right scale-85">{featKey}</span> : undefined}
+                              set={(effort) => {
+                                set({ effort });
+                                notePicked(qc, c.agent, c.model?.value ?? "", effort, c.choices);
+                              }}
+                            />
+                            {!compact && (
+                              <AgentLocationRow
+                                channel={channel}
+                                app={app}
+                                card={{ dir: dirs[c.key], set: (dir) => setDirs((prev) => ({ ...prev, [c.key]: dir })) }}
+                              />
+                            )}
                           </div>
                         </div>
-                      );
-                    })}
-                    <div
-                      ref={(node) => setSlotRef("__more__", node)}
-                      style={{ position: "absolute", left: 0, bottom: foot, zIndex: display.length + 1 }}
-                      className={WHEEL_SLOT}
-                    >
-                      <MoreCard small={small} cardW={width} cardH={cardH} channel={channel} />
-                    </div>
-                  </>
-                )}
-              </div>
+                      </div>
+                    );
+                  })}
+                  <div
+                    ref={(nodeEl) => setRightSlotRef("__more__", nodeEl)}
+                    style={{ position: "absolute", left: 0, bottom: foot, zIndex: display.length + 1 }}
+                    className={WHEEL_SLOT}
+                  >
+                    <MoreCard phone={phone} small={small} cardW={width} cardH={cardH} channel={channel} />
+                  </div>
+                </>
+              )}
             </div>
           </div>
         </div>
-      </div>
-
-      <nav
-        aria-label={t("settings.roles")}
-        className="absolute inset-x-0 top-0 z-[1500] flex items-center justify-center px-3 will-change-transform"
-        style={{
-          width: area,
-          height: drillH,
-          transform: `translate3d(0, ${drillY}px, 0)`,
-          transition: stageTransition,
-        }}
-      >
-        <div ref={drillRow} className="no-bar flex max-w-full items-center gap-1.5 overflow-x-auto overscroll-x-contain px-1 py-1">
-          {crafting ? (
-            <>
-              <button type="button" data-craft-back="" aria-label={t("cards.back")} onClick={() => focus("")} className={DRILL_BACK}>
-                <ChevronLeft size={14} className="shrink-0 text-ink-3" />
-                <span className="truncate">{t("composer.model")}</span>
-              </button>
-              <button
-                type="button"
-                data-craft-tab="template"
-                aria-pressed={craftTab === "template"}
-                onClick={() => setCraftTab("template")}
-                className={craftTab === "template" ? DRILL_ON : DRILL_CHIP}
-              >
-                {currentTemplate?.avatar ? (
-                  <img alt="" src={currentTemplate.avatar} className="size-4 shrink-0 rounded-face object-cover" />
-                ) : (
-                  <FileText size={13.5} className="shrink-0" />
-                )}
-                <span className="truncate">{t("role.roles")}</span>
-                {currentTemplate && <Check size={12} strokeWidth={2.6} className="shrink-0" />}
-              </button>
-              <button
-                type="button"
-                data-craft-tab="appearance"
-                aria-pressed={craftTab === "appearance"}
-                onClick={() => setCraftTab("appearance")}
-                className={craftTab === "appearance" ? DRILL_ON : DRILL_CHIP}
-              >
-                {currentAppearance?.avatar ? (
-                  <img alt="" src={currentAppearance.avatar} className="size-4 shrink-0 rounded-face object-cover" />
-                ) : (
-                  <Palette size={13.5} className="shrink-0" />
-                )}
-                <span className="truncate">{t("role.decors")}</span>
-                {currentAppearance && <Check size={12} strokeWidth={2.6} className="shrink-0" />}
-              </button>
-              {craft.nodes.size > 1 && (
-                <>
-                  <span aria-hidden className="mx-0.5 h-4 w-px shrink-0 bg-edge" />
-                  {Array.from(craft.nodes, ([src, label]) => (
-                    <button
-                      type="button"
-                      key={src || "local"}
-                      aria-pressed={craft.node === src}
-                      onClick={() => craft.setNode(craft.node === src ? "*" : src)}
-                      className={craft.node === src ? DRILL_ON : DRILL_CHIP}
-                    >
-                      <Server size={12.5} className="shrink-0 opacity-75" />
-                      <span className="max-w-28 truncate">{label}</span>
-                    </button>
-                  ))}
-                </>
-              )}
-              {craft.folders.length > 0 && (
-                <>
-                  <span aria-hidden className="mx-0.5 h-4 w-px shrink-0 bg-edge" />
-                  {craft.folders.map((f) => (
-                    <button
-                      type="button"
-                      key={f}
-                      aria-pressed={craft.folder === f}
-                      onClick={() => craft.setFolder(craft.folder === f ? "" : f)}
-                      className={craft.folder === f ? DRILL_ON : DRILL_CHIP}
-                    >
-                      <Folder size={12.5} className="shrink-0 opacity-75" />
-                      <span dir="auto" className="max-w-28 truncate">
-                        {f}
-                      </span>
-                    </button>
-                  ))}
-                </>
-              )}
-            </>
-          ) : (
-            <>
-              <button
-                type="button"
-                aria-label={t("settings.roles")}
-                title={t("settings.roles")}
-                onPointerEnter={rolesBoardAhead}
-                onClick={() => openRoles()}
-                className={cn(DRILL_CHIP, "px-2.5")}
-              >
-                <Layers size={14} className="shrink-0 text-ink-3" />
-              </button>
-              {host ? (
-                <>
-                  <button
-                    type="button"
-                    aria-label={t("cards.back")}
-                    onClick={() => {
-                      setNode("*");
-                      setKind(undefined);
-                    }}
-                    className={DRILL_BACK}
-                  >
-                    <ChevronLeft size={14} className="shrink-0 text-ink-3" />
-                    {host.id ? <PeerFace src={host.avatar} size={16} id={host.id} name={host.name} /> : <Server size={13} className="shrink-0 text-ink-3" />}
-                    <span className="max-w-28 truncate">{host.name}</span>
-                  </button>
-                  {host.kinds.length > 0 && <span aria-hidden className="mx-0.5 h-4 w-px shrink-0 bg-edge" />}
-                  {host.kinds.map((k) => (
-                    <button
-                      type="button"
-                      key={k}
-                      className={kind === k ? DRILL_ON : DRILL_CHIP}
-                      aria-label={agentName(k)}
-                      aria-pressed={kind === k}
-                      onClick={() => setKind(kind === k ? undefined : k)}
-                    >
-                      <Logo agent={k} size={14} className="shrink-0" />
-                      <span className="truncate">{agentName(k)}</span>
-                    </button>
-                  ))}
-                </>
-              ) : onlyHost ? (
-                onlyHost.kinds.map((k) => (
-                  <button
-                    type="button"
-                    key={k}
-                    className={kind === k ? DRILL_ON : DRILL_CHIP}
-                    aria-pressed={kind === k}
-                    onClick={() => {
-                      setNode(onlyHost.id);
-                      setKind(kind === k ? undefined : k);
-                    }}
-                  >
-                    <Logo agent={k} size={14} className="shrink-0" />
-                    <span className="truncate">{agentName(k)}</span>
-                  </button>
-                ))
-              ) : (
-                hosts.map((x) => (
-                  <button type="button" key={x.id || "local"} className={DRILL_CHIP} onClick={() => setNode(x.id)}>
-                    {x.id ? <PeerFace src={x.avatar} size={16} id={x.id} name={x.name} /> : <Server size={13} className="shrink-0 text-ink-3" />}
-                    <span className="max-w-32 truncate">{x.name}</span>
-                  </button>
-                ))
-              )}
-            </>
-          )}
         </div>
-      </nav>
+
+        {/* Single bottom row (always pinned & clickable even when mobile keyboard shrinks height):
+            [Bare usage.tsx Harnesses on far left] + [Machine pills] + [Desktop-only Roles icon] */}
+        <nav
+          aria-label={t("settings.roles")}
+          className="relative z-20 mt-1 flex w-full shrink-0 items-center justify-center px-3"
+          style={{ height: drillH }}
+        >
+          <div
+            ref={drillRow}
+            className="no-bar flex max-w-full items-center gap-1.5 overflow-x-auto overscroll-x-contain px-1 py-1"
+          >
+            {crafting ? (
+              <>
+                <button type="button" data-craft-back="" aria-label={t("cards.back")} onClick={() => focus("")} className={DRILL_BACK}>
+                  <ChevronLeft size={14} className="shrink-0 text-ink-3" />
+                  <span className="truncate">{t("composer.model")}</span>
+                </button>
+                <button
+                  type="button"
+                  data-craft-tab="template"
+                  aria-pressed={craftTab === "template"}
+                  onClick={() => setCraftTab("template")}
+                  className={craftTab === "template" ? DRILL_ON : DRILL_CHIP}
+                >
+                  {currentTemplate?.avatar ? (
+                    <img alt="" src={currentTemplate.avatar} className="size-4 shrink-0 rounded-face object-cover" />
+                  ) : (
+                    <FileText size={13.5} className="shrink-0" />
+                  )}
+                  <span className="truncate">{t("role.roles")}</span>
+                  {currentTemplate && <Check size={12} strokeWidth={2.6} className="shrink-0" />}
+                </button>
+                <button
+                  type="button"
+                  data-craft-tab="appearance"
+                  aria-pressed={craftTab === "appearance"}
+                  onClick={() => setCraftTab("appearance")}
+                  className={craftTab === "appearance" ? DRILL_ON : DRILL_CHIP}
+                >
+                  {currentAppearance?.avatar ? (
+                    <img alt="" src={currentAppearance.avatar} className="size-4 shrink-0 rounded-face object-cover" />
+                  ) : (
+                    <Palette size={13.5} className="shrink-0" />
+                  )}
+                  <span className="truncate">{t("role.decors")}</span>
+                  {currentAppearance && <Check size={12} strokeWidth={2.6} className="shrink-0" />}
+                </button>
+                {craft.nodes.size > 1 && (
+                  <>
+                    <span aria-hidden className="mx-0.5 h-4 w-px shrink-0 bg-edge" />
+                    {Array.from(craft.nodes, ([src, label]) => (
+                      <button
+                        type="button"
+                        key={src || "local"}
+                        aria-pressed={craft.node === src}
+                        onClick={() => craft.setNode(craft.node === src ? "*" : src)}
+                        className={craft.node === src ? DRILL_ON : DRILL_CHIP}
+                      >
+                        <Server size={12.5} className="shrink-0 opacity-75" />
+                        <span className="max-w-28 truncate">{label}</span>
+                      </button>
+                    ))}
+                  </>
+                )}
+                {craft.folders.length > 0 && (
+                  <>
+                    <span aria-hidden className="mx-0.5 h-4 w-px shrink-0 bg-edge" />
+                    {craft.folders.map((f) => (
+                      <button
+                        type="button"
+                        key={f}
+                        aria-pressed={craft.folder === f}
+                        onClick={() => craft.setFolder(craft.folder === f ? "" : f)}
+                        className={craft.folder === f ? DRILL_ON : DRILL_CHIP}
+                      >
+                        <Folder size={12.5} className="shrink-0 opacity-75" />
+                        <span dir="auto" className="max-w-28 truncate">
+                          {f}
+                        </span>
+                      </button>
+                    ))}
+                  </>
+                )}
+              </>
+            ) : (
+              <>
+                {allKinds.length > 1 && (
+                  <Harnesses
+                    agents={allKinds}
+                    available={(k) => scopeKindSet.has(k)}
+                    on={(k) => !hiddenHarnesses.has(k)}
+                    onToggle={toggleHarness}
+                    onOnly={onlyHarness}
+                    className="mr-0.5"
+                  />
+                )}
+                {hosts.length > 1 &&
+                  hosts.map((x) => {
+                    const active = node === x.id;
+                    return (
+                      <button
+                        type="button"
+                        key={x.id || "local"}
+                        data-host-chip={x.id || "local"}
+                        aria-pressed={active}
+                        className={active ? DRILL_ON : DRILL_CHIP}
+                        onClick={() => {
+                          setNode(active ? "*" : x.id);
+                          setHiddenHarnesses(new Set());
+                        }}
+                      >
+                        {x.id ? <PeerFace src={x.avatar} size={16} id={x.id} name={x.name} /> : <Server size={13} className="shrink-0 text-ink-3" />}
+                        <span className="max-w-32 truncate">{x.name}</span>
+                      </button>
+                    );
+                  })}
+                {!phone && (
+                  <button
+                    type="button"
+                    aria-label={t("settings.roles")}
+                    title={t("settings.roles")}
+                    onPointerEnter={rolesBoardAhead}
+                    onClick={() => openRoles()}
+                    className={cn(DRILL_CHIP, "px-2.5")}
+                  >
+                    <Layers size={14} className="shrink-0 text-ink-3" />
+                  </button>
+                )}
+              </>
+            )}
+          </div>
+        </nav>
+
+        <div aria-hidden className="min-h-0 w-full flex-1" />
+      </div>
 
       {menuCard && (
         <Menu.Root open={!!menuAt} onOpenChange={(open) => !open && setMenuAt(null)}>

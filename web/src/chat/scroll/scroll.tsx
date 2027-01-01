@@ -5,6 +5,7 @@ import { ArrowDown } from "lucide-react";
 import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from "react";
 import { flushSync } from "react-dom";
 import { t } from "../../i18n";
+import { useGlide } from "../../motion";
 import { cn } from "../../ui";
 import { Engine } from "./engine";
 
@@ -36,10 +37,12 @@ type Place = { top: number | null };
  *  ahead: what is held ends short of the newest (a channel gone far back, channel/log.ts hold): it
  *  brings the page after, read near the end, which is not followed; latest goes back to the newest,
  *  its key always shown meanwhile. snapshot: the server's rows took the kept ones' place. busy: an
- *  agent works in it. bottom: how high the composer stands. */
-export function Scroll({ tail, older, ahead, latest, draw, place, top = 0, bottom, foot = 20, children, scroller, quiet, snapshot, busy = false, onFollow }: { tail: unknown; older: () => Promise<boolean>; ahead?: () => Promise<boolean>; latest?: () => void; draw: () => void; place?: Place; snapshot?: number; busy?: boolean; onFollow?: (on: boolean) => void; top?: CSSProperties["paddingTop"]; bottom: number; foot?: number; children: ReactNode; scroller?: RefObject<HTMLDivElement | null>; quiet?: boolean }) {
+ *  agent works in it. bottom: how high the composer stands. aside: a key of the page's beside the
+ *  key down. */
+export function Scroll({ tail, older, ahead, latest, draw, place, top = 0, bottom, foot = 20, children, aside, scroller, quiet, snapshot, busy = false, onFollow }: { tail: unknown; older: () => Promise<boolean>; ahead?: () => Promise<boolean>; latest?: () => void; draw: () => void; place?: Place; snapshot?: number; busy?: boolean; onFollow?: (on: boolean) => void; top?: CSSProperties["paddingTop"]; bottom: number; foot?: number; children: ReactNode; aside?: ReactNode; scroller?: RefObject<HTMLDivElement | null>; quiet?: boolean }) {
   const own = useRef<HTMLDivElement>(null);
-  const list = scroller ?? own, under = useRef<HTMLDivElement>(null);
+  const list = scroller ?? own, under = useRef<HTMLDivElement>(null), keys = useRef<HTMLDivElement>(null);
+  useGlide(keys);
   const [fresh, setFresh] = useState(false);
   const [away, setAway] = useState(false);
   const [, redraw] = useState(0);
@@ -110,21 +113,24 @@ export function Scroll({ tail, older, ahead, latest, draw, place, top = 0, botto
             pseudo-element takes from the scroller: WebKit does not draw that one anew. */}
         <div ref={under} data-room="" />
       </div>
-      {(fresh || away || !!latest) && !quiet && (
-        <button
-          type="button"
-          onClick={() => (latest ? latest() : engine.toEnd("key"))}
-          aria-label={latest ? t("chat.latest") : fresh ? t("chat.newer") : t("chat.bottom")}
-          className={cn(
-            "g-pop g-press glass thick float absolute left-1/2 z-10 flex h-8 -translate-x-1/2 items-center justify-center rounded-full text-xs font-medium text-ink",
-            fresh || latest ? "gap-1.5 px-3" : "w-8 pointer-coarse:size-9",
-          )}
-          style={{ bottom: bottom + 10 }}
-        >
-          {latest ? t("chat.latest") : fresh && t("chat.newer")}
-          <ArrowDown size={fresh || latest ? 13 : 15} />
-        </button>
-      )}
+      {/* The keys over the foot, in the middle together: one come or gone, the other slides. */}
+      <div ref={keys} className="pointer-events-none absolute inset-x-0 z-10 flex items-center justify-center gap-2 *:pointer-events-auto" style={{ bottom: bottom + 10 }}>
+        {!quiet && aside}
+        {(fresh || away || !!latest) && !quiet && (
+          <button
+            type="button"
+            onClick={() => (latest ? latest() : engine.toEnd("key"))}
+            aria-label={latest ? t("chat.latest") : fresh ? t("chat.newer") : t("chat.bottom")}
+            className={cn(
+              "g-pop g-press glass thick float flex h-8 shrink-0 items-center justify-center rounded-full text-xs font-medium text-ink pointer-coarse:h-9",
+              fresh || latest ? "gap-1.5 px-3" : "w-8 pointer-coarse:w-9",
+            )}
+          >
+            {latest ? t("chat.latest") : fresh && t("chat.newer")}
+            <ArrowDown size={fresh || latest ? 13 : 15} />
+          </button>
+        )}
+      </div>
     </InScroll.Provider>
   );
 }

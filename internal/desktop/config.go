@@ -27,6 +27,14 @@ type Server struct {
 	CU      bool     `json:"cu,omitempty"`
 	Link    bool     `json:"link,omitempty"`
 	Roots   []string `json:"roots,omitempty"`
+	// Standby: keep a 0-privilege keepalive connection while LoggedIn so this computer appears
+	// in the server's Link list and can receive local-confirmed capability requests. StandbyOff
+	// records explicit disconnect/removal so future logins do not silently reconnect.
+	Standby    bool `json:"standby,omitempty"`
+	// KeepAlive: entered 0-privilege standby after disabling files via the web UI on a paired server
+	// (distinct from Standby so pre-upgrade signed-out servers with Standby=true, LoggedIn=false stay off).
+	KeepAlive  bool `json:"keepAlive,omitempty"`
+	StandbyOff bool `json:"standbyOff,omitempty"`
 	// LoggedIn: the window was logged in to it (its cookie there); till its page says otherwise,
 	// it is opened at once, not the app's login page.
 	LoggedIn bool `json:"loggedIn,omitempty"`

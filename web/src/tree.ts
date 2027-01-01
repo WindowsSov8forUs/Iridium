@@ -458,15 +458,16 @@ export function commonDir(paths: string[]): string {
   return n ? (paths[0]!.startsWith("/") ? "/" : "") + first.slice(0, n).join("/") : "";
 }
 
-/** How many sessions a folder, or a group's root, shows while the rest are folded (the user,
- *  2026-11-09): with more, the first so many as listed (the latest, pinned first) and a row for the
- *  rest, opened by hand. One kept (pinned or the currently open session) is shown wherever it is.
- *  Not one folded alone: a row for one would hide nothing. */
+/** How many sessions a folder, a group's root, or favorites shows while the rest are folded (the
+ *  user, 2026-11-09): with more than n + 1, the first n and a row for the rest, opened by hand;
+ *  kept items (pinned or the currently open session) stay shown wherever they are. Above n + 1,
+ *  even a single remaining item folds so "收起" stays available regardless of which item is open
+ *  (kumo, 2027-01-02). */
 export const FOLD_SHOW = 5;
-export function foldRest(ss: Session[], kept: (s: Session) => boolean, n = FOLD_SHOW): { shown: Session[]; rest: number } {
+export function foldRest<T>(ss: T[], kept: (s: T) => boolean, n = FOLD_SHOW): { shown: T[]; rest: number } {
   if (ss.length <= n + 1) return { shown: ss, rest: 0 };
   const shown = ss.filter((s, i) => i < n || kept(s));
-  return shown.length >= ss.length - 1 ? { shown: ss, rest: 0 } : { shown, rest: ss.length - shown.length };
+  return shown.length >= ss.length ? { shown: ss, rest: 0 } : { shown, rest: ss.length - shown.length };
 }
 
 /** How many more "还有 N 个" opens a press (the user, 2026-11-22: a few at a time, not all). */
@@ -474,7 +475,7 @@ export const FOLD_STEP = 5;
 
 /** foldRest with extra more opened by hand (FOLD_STEP a press). less: all are shown only because
  *  of those, so the row at their foot folds them again. */
-export function foldMore(ss: Session[], kept: (s: Session) => boolean, extra: number): { shown: Session[]; rest: number; less: boolean } {
+export function foldMore<T>(ss: T[], kept: (s: T) => boolean, extra: number): { shown: T[]; rest: number; less: boolean } {
   const f = foldRest(ss, kept, FOLD_SHOW + extra);
   return { ...f, less: f.rest === 0 && extra > 0 && foldRest(ss, kept).rest > 0 };
 }

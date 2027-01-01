@@ -48,6 +48,7 @@ type ManagedProc struct {
 	HealthState     string            `json:"healthState,omitempty"` // "" | "healthy" | "unhealthy"
 	StopCmd         string            `json:"stopCmd,omitempty"`
 	Restart         string            `json:"restart,omitempty"` // "no" | "on-failure" | "always"
+	Persistent      bool              `json:"persistent,omitempty"` // true: kept across one-click cleanup
 	Port            int               `json:"port,omitempty"`
 	Web             bool              `json:"web,omitempty"` // the port answers / with a page
 	RestartRequired bool              `json:"restartRequired,omitempty"`
@@ -96,8 +97,9 @@ type ProcSpec struct {
 	Mode    string            `json:"mode,omitempty"`   // "service" | "console"
 	Health  string            `json:"health,omitempty"` // "" | "port" | "http:/path"
 	StopCmd string            `json:"stop_cmd,omitempty"`
-	Restart string            `json:"restart,omitempty"` // "no" | "on-failure" | "always"
-	Port    int               `json:"port,omitempty"`
+	Restart    string            `json:"restart,omitempty"` // "no" | "on-failure" | "always"
+	Persistent *bool             `json:"persistent,omitempty"` // false (default): temporary; true: persistent
+	Port       int               `json:"port,omitempty"`
 	Start   *bool             `json:"start,omitempty"`
 	// StartTimeout is how many seconds a start may take before its health check counts.
 	StartTimeout int        `json:"start_timeout,omitempty"`
@@ -116,8 +118,9 @@ type ProcPatch struct {
 	Mode    *string           `json:"mode,omitempty"`
 	Health  *string           `json:"health,omitempty"`
 	StopCmd *string           `json:"stop_cmd,omitempty"`
-	Restart *string           `json:"restart,omitempty"`
-	Port    *int              `json:"port,omitempty"`
+	Restart    *string           `json:"restart,omitempty"`
+	Persistent *bool             `json:"persistent,omitempty"`
+	Port       *int              `json:"port,omitempty"`
 
 	StartTimeout *int `json:"start_timeout,omitempty"`
 
@@ -167,4 +170,10 @@ type ClearAgentsRequest struct {
 type ClearAgentsReply struct {
 	OK      bool `json:"ok"`
 	Stopped int  `json:"stopped"`
+}
+
+// ClearServicesReply is the reply of POST /v1/internal/procs/clear-services.
+type ClearServicesReply struct {
+	OK      bool `json:"ok"`
+	Removed int  `json:"removed"`
 }

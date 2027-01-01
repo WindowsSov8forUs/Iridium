@@ -314,8 +314,8 @@ export function WorkKey({ id, members }: { id: string; members?: ChannelMembers 
             aria-label={`${work.label} ${work.ws.length}`}
             className={cn(
               !work.switched && "g-fade",
-              "g-press flex h-8 items-center rounded-md text-ink-2 hover:g-picked hover:text-ink data-popup-open:g-picked pointer-coarse:h-10",
-              phone ? "gap-0.5 px-1" : "gap-1 px-2",
+              "g-press flex items-center rounded-md text-ink-2 hover:g-picked hover:text-ink data-popup-open:g-picked",
+              phone ? "h-9 gap-0.5 px-1" : "h-8 gap-1 px-2 pointer-coarse:h-10",
             )}
           >
             <WorkFaces work={work} phone={phone} />

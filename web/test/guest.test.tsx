@@ -84,7 +84,7 @@ describe("the channels a guest may be given", () => {
 
 
 for (const bash of [false, true]) {
-  test(`settings merge admin and admin[bash] (bash=${bash})`, async () => {
+  test(`settings merge admin and admin[bash] (bash=${bash}); Harness is Master-only`, async () => {
     as({ ...FULL, admin: true, bash, all: true });
     await draw(
       <Dialog.Root open>
@@ -95,11 +95,22 @@ for (const bash of [false, true]) {
     expect(label(t("settings.bots"))(document.body)).toBe(true);
     expect(label(t("settings.scripts"))(document.body)).toBe(true);
     expect(label(t("settings.roles"))(document.body)).toBe(true);
-    expect(label("Harness")(document.body)).toBe(true);
+    // Harness install/upgrade/config is local Master-only (kumo, #114).
+    expect(label("Harness")(document.body)).toBe(false);
     // 凭据: every login in person (its own and those shared with it).
     expect(label(t("manage.secrets"))(document.body)).toBe(true);
   });
 }
+
+test("Master sees Harness in settings", async () => {
+  as(MASTER);
+  await draw(
+    <Dialog.Root open>
+      <SettingsWindow theme="auto" setTheme={() => {}} />
+    </Dialog.Root>,
+  );
+  expect(label("Harness")(document.body)).toBe(true);
+});
 
 const chipIn = (el: HTMLElement, group: string, label: string) =>
   [...(el.querySelector(`[role="group"][aria-label="${group}"]`)?.querySelectorAll<HTMLButtonElement>("button") ?? [])].find((b) => b.textContent?.trim() === label);
@@ -249,7 +260,7 @@ const ENTRIES: Entry[] = [
   },
 ];
 
-test("anyone logged in, a guest too, may add a computer of their own", async () => {
+test("anyone logged in, a guest too, may add a computer of their own via Link", async () => {
   const login = (m: Me): Login => ({ app: m.app, id: m.login!, name: m.name, online: true, usedToday: 0 });
   for (const me of [GUEST, { ...FULL, admin: false }, { ...FULL, bash: false }]) {
     as(me);
@@ -261,6 +272,7 @@ test("anyone logged in, a guest too, may add a computer of their own", async () 
     );
     expect(el.querySelector('[data-flip="settings:computers"]')).not.toBeNull();
     expect(el.querySelector('[data-flip="item:computer-add"]')).not.toBeNull();
+    if (!me.admin) expect(el.querySelector('[data-flip="settings:links"]')).toBeNull();
   }
 });
 

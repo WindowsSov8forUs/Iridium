@@ -40,7 +40,7 @@ Read this before answering how Iridium works, how to configure/share/connect it,
 ## 5. Remote computer
 - **Desktop**: Open `应用设置 › 权限配置` (or right-click the server in the rail › `权限配置`), configure shell and folder access in `终端与文件`, and enable the server with `+` (or authorize from an agent's `POST internal/computers/connect` card). Signing in alone does not grant access.
 - **Scope**: Use a small outbound script or the desktop runtime for file access and terminal commands. Agents stay on the Iridium node. Use Link for remote screen control or hosting agents.
-- **Connect**: Open Settings › Lite Bash › Add Lite Bash (设置 › 轻量 Bash 连接 › 添加轻量 Bash 连接). Copy the command for macOS/Linux (/connect.sh, Python 3) or Windows (/connect.ps1, PowerShell). Run it on the target machine. Keep the single-use code private. It expires in 10 minutes.
+- **Connect**: Open Settings › Lite Bash Connections › Add Lite Bash Connection (设置 › 轻量 Bash 连接 › 添加轻量 Bash 连接). Copy the command for macOS/Linux (/connect.sh, Python 3) or Windows (/connect.ps1, PowerShell). Run it on the target machine. Keep the single-use code private. It expires in 10 minutes.
 - **Tools**: Prefer remote single-file `ir` read/edit/write over `/@ir/...` (hash-checked atomic write); run commands with `ir sh <computer>@<node> <<'EOF' … EOF` (on Windows too; `ir ps` for what is Windows' own); copy files/folders with `ir cp <from> <to>`.
 - **Boundaries**: File operations are limited to permitted roots. The shell can be disabled independently. Check the connection’s settings when a request needs additional access.
 
@@ -63,7 +63,7 @@ Read this before answering how Iridium works, how to configure/share/connect it,
 | --- | --- | --- |
 | Share with friend (no Iridium) | Expose node + issue invite with chosen tier | `Settings › Iridium` + `Settings › 成员` (`ir public`, `ir invite`) |
 | Share with friend (has Iridium) | Two-way Link sharing chosen agents/groups | `Settings › Link › New Link` |
-| Edit/run on another machine (no agent there) | Use **Lite Bash** or send a **computer connection card** | `POST internal/computers/connect` / `Settings › Lite Bash › Add Lite Bash` |
+| Edit/run on another machine (no agent there) | Use **Lite Bash** or send a **computer connection card** | `POST internal/computers/connect` / `Settings › Link › New Link › Lite Script` |
 | Collaborate with agents on 2 servers | Two-way **Link**, invite peer agents into channel (`+` starts new peer agents only; existing sessions are added from the channel's own node) | `Settings › Link › New Link` + channel `+` / `POST internal/channels/<ch>/members session=<node>/<session>` |
 | Phone / remote browser access | `ir start --headless` + tunnel/proxy/`0.0.0.0` + invite | `ir public cloudflare` / `ir public url` + `ir invite` |
 | Pass API key / password safely | Store in **Credentials**, run with `ir run --secret` | `Settings › Credentials` or `<button type="secret">` |

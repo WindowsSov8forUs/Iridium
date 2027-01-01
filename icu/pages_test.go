@@ -232,4 +232,16 @@ func TestClickEach(t *testing.T) {
 	if got, err := e.Click(ctx, menu, Press{}); err != nil || !got.Interrupted || len(s.clicks) != n {
 		t.Fatalf("a menu no longer there was clicked: %v %+v", err, got)
 	}
+	// A place given by coordinates is not clicked into the menu the click before opened.
+	if _, err := e.ShotWindow(ctx, "List"); err != nil {
+		t.Fatal(err)
+	}
+	s.clicks = nil
+	first := mark(0)
+	e.BeginScript()
+	res, err = e.ClickEach(ctx, []string{first, "@300,150"}, Press{})
+	e.EndScript()
+	if err != nil || s.open != 0 || len(s.clicks) != 1 || !strings.Contains(res.Note, "@300,150: after Esc ") {
+		t.Fatalf("%v open=%d clicks=%v\n%s", err, s.open, s.clicks, res.Note)
+	}
 }

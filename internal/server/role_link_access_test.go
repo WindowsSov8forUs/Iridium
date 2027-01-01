@@ -138,8 +138,16 @@ func TestRoleLinkChainAndAccess(t *testing.T) {
 	if code := provider.asLogin(provider.s.webToken, providerAdmin, "GET", "/v1/internal/settings", nil, nil); code != 200 {
 		t.Fatalf("admin GET settings: %d, want 200", code)
 	}
-	if code := provider.asLogin(provider.s.webToken, providerAdmin, "PUT", "/v1/internal/settings", api.SettingsPatch{Modes: map[string]string{"claude": "bypassPermissions"}}, nil); code != 200 {
-		t.Fatalf("admin PUT settings: %d, want 200", code)
+	lang := "en"
+	if code := provider.asLogin(provider.s.webToken, providerAdmin, "PUT", "/v1/internal/settings", api.SettingsPatch{Lang: &lang}, nil); code != 200 {
+		t.Fatalf("admin PUT general settings: %d, want 200", code)
+	}
+	// Harness settings (Modes, IdleReap) are local Master-only (kumo #114).
+	if code := provider.asLogin(provider.s.webToken, providerAdmin, "PUT", "/v1/internal/settings", api.SettingsPatch{Modes: map[string]string{"claude": "bypassPermissions"}}, nil); code != 403 {
+		t.Fatalf("non-master admin PUT settings Modes: %d, want 403", code)
+	}
+	if code := provider.asLogin(provider.s.webToken, providerMaster, "PUT", "/v1/internal/settings", api.SettingsPatch{Modes: map[string]string{"claude": "bypassPermissions"}}, nil); code != 200 {
+		t.Fatalf("master PUT settings Modes: %d, want 200", code)
 	}
 	providerUser := provider.addGuest("hostuser")
 	if err := provider.s.setHostAccess(providerUser, store.Access{All: true}); err != nil {

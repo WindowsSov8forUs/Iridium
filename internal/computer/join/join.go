@@ -33,15 +33,20 @@ import (
 
 // Options are one join.
 type Options struct {
-	URL   string // the Iridium: https://host[:port]
-	Name  string
-	Roots []string
+	URL        string // the Iridium: https://host[:port]
+	Name       string
+	Roots      []string
+	SavedScope func() (roots []string, shell bool, ok bool)
+	HoldFiles  func() bool
 	// Shell: command lines run here, a person's on that Iridium's page and agents' (ir sh); else
 	// none (docs/exec.md). The command line's default (kumo,
 	// 2026-11-18): off with --no-shell.
-	Shell  bool
-	CU     bool
-	CUHost *cuhost.Host
+	Shell       bool
+	CU          bool
+	Link        *bool
+	ShellModOff bool
+	CUModOff    bool
+	CUHost      *cuhost.Host
 	// Code: a join code of that Iridium (its page's line, or the desktop app's login there): it
 	// pairs with it and is the code's maker's computer, nobody asked. Used once: CodeDone is told
 	// when the Iridium answered it, taken or not. Card: with no code it pairs by a card a person
@@ -233,8 +238,8 @@ func (o *Options) Run(ctx context.Context) error {
 		var restarting atomic.Bool
 		var ex *executor.Executor
 		ex, err = executor.New(executor.Options{
-			URL: wsURL(o.URL), At: o.URL, Token: tok, State: o.stateDir(), Roots: o.Roots, Deny: []string{o.tokenDir()},
-			Shell: o.Shell, CU: o.CU, CUHost: o.CUHost, Program: o.program(), HTTPClient: o.HTTP, Logf: o.logf, IR: selfExe(),
+			URL: wsURL(o.URL), At: o.URL, Token: tok, State: o.stateDir(), Roots: o.Roots, SavedScope: o.SavedScope, HoldFiles: o.HoldFiles, Deny: []string{o.tokenDir()},
+			Shell: o.Shell, CU: o.CU, Link: o.Link, ShellModOff: o.ShellModOff, CUModOff: o.CUModOff, CUHost: o.CUHost, Program: o.program(), HTTPClient: o.HTTP, Logf: o.logf, IR: selfExe(),
 			Connected: func(name string) {
 				up = true
 				if o.Named != nil {

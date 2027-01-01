@@ -4,10 +4,10 @@
     "android": {
       "sources": ["android/*.kt"],
       "class": "IridiumPlugin",
-      "permissions": ["FOREGROUND_SERVICE", "FOREGROUND_SERVICE_SPECIAL_USE"],
+      "permissions": ["FOREGROUND_SERVICE", "FOREGROUND_SERVICE_SPECIAL_USE", "FOREGROUND_SERVICE_MICROPHONE", "MODIFY_AUDIO_SETTINGS"],
       "application": [
         "        <receiver android:name=\"dev.mygo.NoticeKeys\" android:exported=\"false\" />",
-        "        <service android:name=\"dev.mygo.KeepService\" android:exported=\"false\" android:foregroundServiceType=\"specialUse\"><property android:name=\"android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE\" android:value=\"Hears the person's own servers, to notify of what waits on them\" /></service>"
+        "        <service android:name=\"dev.mygo.KeepService\" android:exported=\"false\" android:foregroundServiceType=\"specialUse|microphone\"><property android:name=\"android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE\" android:value=\"Hears the person's own servers, to notify of what waits on them\" /></service>"
       ]
     }
   }

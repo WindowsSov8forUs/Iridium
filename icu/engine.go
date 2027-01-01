@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/kumoSleeping/iridium/icu/uimark"
@@ -38,13 +39,15 @@ type Options struct {
 	NoOverlay  bool // Skip drawing cursor/last-action markers (uimark boxes still drawn).
 	Force      bool // Skip visual drift checks, never change the input destination.
 	Cursor     Cursor
-	Turns      *Turns                  // Set where scripts of other sessions run beside this one.
-	Open       func() (Backend, error) // For what outlives a script, a recording; nil: NewNativeBackend.
+	Turns      *Turns                          // Set where scripts of other sessions run beside this one.
+	Open       func() (Backend, error)         // For what outlives a script, a recording; nil: NewNativeBackend.
+	OnTarget   func(win *Window, disp Display) // Called when the session captures a window or display.
 }
 
 // MemorySession holds only the current full-resolution capture and the coordinates
 // used to act on it. Its owner serializes scripts that use the same screen.
 type MemorySession struct {
+	mu    sync.Mutex
 	state *FrameState
 	full  image.Image
 	rec   *recorder // the film being made
@@ -195,7 +198,11 @@ func (e *Engine) markShown(st *FrameState, target string) (px Point, img image.I
 
 // follow finds in cur what was at px in the picture the script's author saw.
 func (e *Engine) follow(st *FrameState, seen image.Image, px Point, cur image.Image) TrackResult {
-	tr := TrackTarget(seen, cur, px)
+	was, now := seen, cur
+	if st.Window != nil {
+		was, now = evened(seen, cur)
+	}
+	tr := TrackTarget(was, now, px)
 	if tr.Found || seen != e.shownImg {
 		return tr
 	}
@@ -613,6 +620,7 @@ func (e *Engine) ShotWindow(ctx context.Context, query string) (StepResult, erro
 		return StepResult{}, err
 	}
 	prev, _ := e.loadState()
+	e.spread(&win)
 	reason := ""
 	var img image.Image
 	callCtx := withCaptureNotBefore(ctx, time.Now())
@@ -927,6 +935,11 @@ func (e *Engine) keyboard(ctx context.Context, act *ActionRecord, keys []keyPres
 	if intercepted != nil {
 		return *intercepted, nil
 	}
+	if st != nil && st.Menu != nil && len(keys) == 1 && keys[0].key == "esc" && len(keys[0].mods) == 0 {
+		// The menu is closed already, and Esc would close something else: only the picture loses it.
+		changed := true
+		return e.commitFrame(disp, win, win != nil, baseImg, image.Rectangle{}, "", st, act, "key", &changed, "settled", false, "", 0)
+	}
 	in, err := e.inputFor(st, win, nil)
 	if err != nil {
 		return StepResult{}, err
@@ -955,9 +968,9 @@ func (e *Engine) keyboard(ctx context.Context, act *ActionRecord, keys []keyPres
 	typed := act.Text // saving the frame drops it
 	out, err := e.waitAndCommit(ctx, disp, win, win != nil, st, before{img: baseImg, thumb: baseThumb, typed: true}, act, method)
 	if err == nil {
-		if out.Changed != nil && !*out.Changed && out.Note == "" {
+		if out.Changed != nil && !*out.Changed && !strings.Contains(out.Note, openedNote) {
 			if d, ok := in.(Doubter); ok {
-				out.Note = d.Unheard()
+				addNote(&out.Note, d.Unheard())
 			}
 		}
 		if typed != "" {
@@ -1043,6 +1056,9 @@ func (e *Engine) prepareTargetAction(ctx context.Context, target string, checkGu
 			var tr TrackResult
 			if shown {
 				tr = e.follow(st, seen, px, baseImg)
+			} else if win != nil {
+				was, now := evened(prevImg, baseImg)
+				tr = TrackTarget(was, now, res.PixelPt)
 			} else {
 				tr = TrackTarget(prevImg, baseImg, res.PixelPt)
 			}
@@ -1197,7 +1213,7 @@ func (e *Engine) resolveContextSpace(ctx context.Context, st *FrameState) (Displ
 			} else if waited {
 				return e.resolveContextSpace(ctx, st) // the app may have changed under the others
 			}
-			w.PixelW, w.PixelH, w.Scale = st.Window.PixelW, st.Window.PixelH, st.Window.Scale
+			w.PixelW, w.PixelH, w.Scale, w.Beyond = st.Window.PixelW, st.Window.PixelH, st.Window.Scale, st.Window.Beyond
 			return e.displayForWindow(w), &w, nil
 		}
 		return Display{}, nil, fmt.Errorf("bound window %d (%s) unavailable; take a fresh shot --window ID", st.Window.ID, st.Window.App)
@@ -1238,6 +1254,7 @@ func (st *FrameState) restlessFor(w *Window) image.Rectangle {
 
 func (e *Engine) captureActive(ctx context.Context, disp Display, win *Window, bg bool) (image.Image, error) {
 	if bg && win != nil {
+		win.Beyond = Size{}
 		if img, ok, err := cdpCaptureWindow(ctx, *win); err == nil && ok && img != nil {
 			return img, nil
 		}
@@ -1245,6 +1262,7 @@ func (e *Engine) captureActive(ctx context.Context, disp Display, win *Window, b
 		if !ok {
 			return nil, fmt.Errorf("background window mode unsupported")
 		}
+		e.spread(win)
 		return wb.CaptureWindow(ctx, *win)
 	}
 	return e.backend.Capture(ctx, disp)
@@ -1493,6 +1511,10 @@ func (e *Engine) commitFrame(
 		Clean:      clean,
 	}
 	e.restless = Rect{}
+	// A zoom, and a picture rendered late, leave a menu as it was.
+	if prev != nil && (settledReason == "flushed" || act != nil && act.Op == "zoom") {
+		st.Menu = prev.Menu
+	}
 	if act == nil || act.Op == "zoom" {
 		st.FocusMoved = prev != nil && prev.FocusMoved
 	}
@@ -1557,6 +1579,9 @@ func (e *Engine) commitFrame(
 		e.shown, e.shownImg, e.touched = st, fullImg, nil
 	}
 
+	note := movedNote(prev, act)
+	addNote(&note, newSiblingWindowsNote(prev, st.WindowsSnap, winCopy, act))
+
 	return StepResult{
 		Seq:             seq,
 		Display:         disp.Index,
@@ -1577,11 +1602,34 @@ func (e *Engine) commitFrame(
 		SettledReason:   settledReason,
 		Interrupted:     interrupted,
 		InterruptReason: interruptReason,
-		Note:            newSiblingWindowsNote(prev, st.WindowsSnap, winCopy, act),
+		Note:            note,
 		ElapsedMS:       elapsedMS,
 		DetectMS:        detectMS,
 	}, nil
 }
+
+// addNote puts another line to a reply's notes.
+func addNote(note *string, more string) {
+	if *note != "" && more != "" {
+		*note += "\n"
+	}
+	*note += more
+}
+
+// movedNote says that the target was not where the picture acted on had it.
+func movedNote(prev *FrameState, act *ActionRecord) string {
+	if prev == nil || act == nil || !act.Retargeted || act.RetargetDelta == nil {
+		return ""
+	}
+	d := *act.RetargetDelta // in the pixels of the raw picture, told in those of the one seen
+	if w := prev.CropPx.width(); w > 0 && prev.OutSize.W > 0 {
+		d.X, d.Y = d.X*prev.OutSize.W/w, d.Y*prev.OutSize.W/w
+	}
+	return fmt.Sprintf("note: %s had moved by %d,%d since your picture; the %s went to where it is now", act.Target, d.X, d.Y, act.Op)
+}
+
+// openedNote begins the note of a window an action opened.
+const openedNote = "note: opened window"
 
 // isTransientToastWindow identifies small untitled notification/toast strips that should neither
 // be reported as interactive popup dialogs nor block background keyboard delivery.
@@ -1608,7 +1656,7 @@ func newSiblingWindowsNote(prev *FrameState, live []Window, bound *Window, act *
 		if title == "" {
 			title = "no title"
 		}
-		notes = append(notes, fmt.Sprintf("note: opened window %d (%s, %.0fx%.0f); shot --window %d shows it",
+		notes = append(notes, fmt.Sprintf(openedNote+" %d (%s, %.0fx%.0f); shot --window %d shows it",
 			w.ID, title, w.LogicalW, w.LogicalH, w.ID))
 	}
 	return strings.Join(notes, "\n")
@@ -1634,6 +1682,9 @@ func (e *Engine) saveFrame(st *FrameState, full image.Image, raw, marked *image.
 			st.LastAction.Text = ""
 		}
 		mem.state, mem.full = st, full
+		if e.opts.OnTarget != nil {
+			e.opts.OnTarget(st.Window, st.Display)
+		}
 		return nil
 	}
 
@@ -1701,13 +1752,21 @@ func resolveWindowQuery(wins []Window, query string) (Window, error) {
 	return Window{}, fmt.Errorf("no visible window matching %q (use windows --all and select by ID)", query)
 }
 
+// spread sets how far past w the picture about to be taken of it reaches.
+func (e *Engine) spread(w *Window) {
+	w.Beyond = Size{}
+	if r, ok := e.backend.(Reacher); ok {
+		w.Beyond = r.Reach(*w)
+	}
+}
+
 func refreshWindowMetrics(w Window, img image.Image) Window {
 	b := img.Bounds()
 	if b.Dx() > 0 && b.Dy() > 0 {
 		w.PixelW = b.Dx()
 		w.PixelH = b.Dy()
 		if w.LogicalW > 0 {
-			w.Scale = math.Round(float64(w.PixelW)/w.LogicalW*100) / 100
+			w.Scale = math.Round(float64(w.PixelW)/(w.LogicalW+float64(w.Beyond.W))*100) / 100
 		}
 	}
 	return w

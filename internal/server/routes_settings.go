@@ -113,6 +113,11 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 	}
 	var reap time.Duration
 	if p.IdleReap != nil {
+		c := callerOf(r)
+		if !s.inPerson(c) || !s.isMasterCaller(c) {
+			s.forbid(w, r, errHarnessMasterOnly)
+			return
+		}
 		d, err := parseDuration(*p.IdleReap)
 		if err != nil {
 			refuse(w, fault.BadRequest, "idleReap: "+err.Error())
@@ -158,6 +163,13 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 		}
 		if v := p.Reserve.CPUCores; v != nil && (*v < -1 || *v > most.CPUCores) {
 			refuse(w, fault.BadRequest, fmt.Sprintf("reserve.cpuCores: 0 to %d, or -1 for automatic", most.CPUCores))
+			return
+		}
+	}
+	if len(p.Modes) > 0 {
+		c := callerOf(r)
+		if !s.inPerson(c) || !s.isMasterCaller(c) {
+			s.forbid(w, r, errHarnessMasterOnly)
 			return
 		}
 	}

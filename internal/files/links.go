@@ -594,6 +594,17 @@ func (s *Service) LinkFiles(text string) []api.FileRef {
 	return out
 }
 
+// LinkKinds are what the files text links are, by their names: none of them looked at.
+func (s *Service) LinkKinds(text string) []api.FileKind {
+	var out []api.FileKind
+	for _, id := range Links(text) {
+		if l, err := s.linkOf(id); err == nil {
+			out = append(out, kind(typeByName(l.Name)))
+		}
+	}
+	return out
+}
+
 // LinkInfo is file link id as a block's Files have it, if it is still given.
 func (s *Service) LinkInfo(id string) (api.FileRef, error) {
 	l, err := s.linkOf(id)

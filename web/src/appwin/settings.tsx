@@ -7,6 +7,7 @@
 import { Popover } from "@base-ui/react/popover";
 import { Activity, Bell, BellOff, Boxes, ChevronLeft, ChevronRight, CircleArrowUp, FolderPlus, Globe, Keyboard, Laptop, Link2, LoaderCircle, Monitor, Palette, RefreshCw, ScreenShare, ShieldCheck, Smartphone } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
+import { LinkTag as SharedLinkTag, ModBar } from "../modbar";
 import { NavGroup, NavRow, SettingsBar, UNDER_BAR } from "../setnav";
 import { IconKey, IrMark, PopSurface, Switch, TerminalIcon, Tip, cn, usePhone } from "../ui";
 import { WinKeyPair } from "../winkey";
@@ -55,7 +56,7 @@ const pageOf = (r: Route) => PAGES.find((n) => n.k === r);
 const isPage = (r: Route): r is Page => r !== "srvs";
 const titleOf = (r: Route, mac: boolean) => w(r === "srvs" ? "权限配置" : r === "note" && !mac ? "通知" : pageOf(r)!.name);
 
-const LinkTag = () => <span className="ml-1.5 inline-block rounded-[6px] px-1.5 align-[1px] text-[11px] leading-[18px] font-normal text-ink-3 shadow-[inset_0_0_0_1px_var(--edge)]">{w("Agent 驱动")}</span>;
+const LinkTag = () => <SharedLinkTag label={w("Agent 驱动")} />;
 
 type App = OptionCtx & {
   roster: Roster;
@@ -81,7 +82,7 @@ function modState(m: ConsoleMods, k: ModKey, st: ConsoleState): [LampTone, strin
   if (st.runtimeUp === false) return ["off", w("ir 未运行")];
   if (k === "shell") return ["on", m.shell.allRoots ? w("全部文件夹") : w("{n} 个文件夹", { n: m.shell.roots.length })];
   const lacks = missing(m.icu);
-  if (k === "icu") return lacks ? ["need", w("缺 {n} 项授权", { n: lacks })] : m.icu.activeWindow ? ["on", w("运行中")] : ["sleep", w("休眠")];
+  if (k === "icu") return lacks ? ["need", w("缺 {n} 项授权", { n: lacks })] : m.icu.captures?.length ? ["on", w("捕捉中 ({n})", { n: m.icu.captures.length })] : m.icu.activeWindow ? ["on", w("运行中")] : ["sleep", w("休眠")];
   return ["on", w("{n} 台", { n: st.peers.filter((p) => p.given && p.online).length })];
 }
 
@@ -129,37 +130,33 @@ function ModSwitch({ a, k }: { a: App; k: ModKey }) {
 
 function Mods({ a }: { a: App }) {
   return (
-    <section className="grid grid-cols-4 rounded-[18px] p-1.5 shadow-(--shadow-rest) @max-[600px]:grid-cols-2">
-      {MODS.map((m) => {
-        const on = a.st.mod[m.k].on;
+    <ModBar
+      cols={4}
+      items={MODS.map((m) => {
+        const held = heldBy(a.st.mod, m.k);
         const [tone, text] = modState(a.st.mod, m.k, a.st);
-        return (
-          <div key={m.k} className={cn("relative flex min-w-0 flex-col rounded-[13px] px-3 py-2.5 transition-colors duration-(--dur-1)", on ? "text-ink" : "text-ink-3")}>
-            <button type="button" aria-label={titleOf(`mod:${m.k}`, a.mac)} onClick={() => a.go(`mod:${m.k}`)} className="g-press absolute inset-0 rounded-[13px] hover:g-picked" />
-            <span className="pointer-events-none relative flex h-5 items-center justify-between *:data-key:pointer-events-auto">
-              {m.icon(18)}
-              <span data-key="" className="inline-flex">
-                <ModSwitch a={a} k={m.k} />
-              </span>
-            </span>
-            <span className="pointer-events-none relative mt-2 truncate text-[13.5px] leading-5 font-medium">
-              {w(m.name)}
-              {m.k === "agent" && <LinkTag />}
-            </span>
-            <span className="pointer-events-none relative flex h-[18px] items-center gap-1.5 text-xs whitespace-nowrap text-ink-3 tabular-nums">
-              <Lamp tone={tone} />
-              <span className="truncate">{text}</span>
-            </span>
-          </div>
-        );
+        return {
+          key: m.k,
+          label: w(m.name),
+          ariaLabel: titleOf(`mod:${m.k}`, a.mac),
+          badge: m.k === "agent" ? <LinkTag /> : undefined,
+          icon: m.icon(18),
+          on: a.st.mod[m.k].on,
+          tone,
+          status: text,
+          disabled: !!held,
+          tip: held ? w("随 {name} 开启", { name: held }) : undefined,
+          onClick: () => a.go(`mod:${m.k}`),
+          onToggle: (on) => a.mod(m.k, on),
+        };
       })}
-    </section>
+    />
   );
 }
 
 const alert = (text: string) => (text ? <p role="alert" className="m-0 px-2.5 pb-1 text-xs text-err">{w(text)}</p> : null);
 
-const PlaceList = ({ a }: { a: App }) => <Places st={a.st} roster={a.roster} grant={a.grant} open={a.card} error={alert(a.rosterError)} />;
+const PlaceList = ({ a }: { a: App }) => <Places st={a.st} roster={a.roster} grant={a.grant} give={a.give} open={a.card} error={alert(a.rosterError)} />;
 
 function Section({ title, end, children }: { title: string; end?: ReactNode; children: ReactNode }) {
   return (
@@ -299,6 +296,9 @@ function ModPage({ a, k }: { a: App; k: ModKey }) {
           </>
         )}
       </section>
+      {k === "icu" && (mod.icu.on || !!mod.icu.captures?.length) && (
+        <CapturesSection captures={mod.icu.captures ?? []} />
+      )}
       {k === "icu" && !!mod.icu.rights?.length && (
         <Section title={w("系统授权")}>
           {mod.icu.rights.map((x) => (
@@ -312,6 +312,63 @@ function ModPage({ a, k }: { a: App; k: ModKey }) {
         </Section>
       )}
     </>
+  );
+}
+
+function captureKindText(kind: string): string {
+  if (kind === "stream") return w("实时预览");
+  if (kind === "script") return w("脚本");
+  if (kind === "record") return w("录屏");
+  return kind;
+}
+
+function captureTierText(tier?: string): string {
+  if (tier === "mini") return w("小窗");
+  if (tier === "large") return w("大图");
+  if (tier === "high") return w("高帧");
+  return "";
+}
+
+function captureHead(c: NonNullable<ConsoleMods["icu"]["captures"]>[number]): string {
+  const parts: string[] = [];
+  if (c.by?.name) parts.push(c.by.name);
+  if (c.by?.node) parts.push(c.by.node);
+  if (c.by?.channel) parts.push(c.by.channel);
+  return parts.join(" · ") || captureKindText(c.kind);
+}
+
+function captureSub(c: NonNullable<ConsoleMods["icu"]["captures"]>[number]): string {
+  const parts: string[] = [captureKindText(c.kind)];
+  if (c.target) parts.push(c.target);
+  const tier = captureTierText(c.tier);
+  if (tier) parts.push(tier);
+  return parts.join(" · ");
+}
+
+function CapturesSection({ captures }: { captures: NonNullable<ConsoleMods["icu"]["captures"]> }) {
+  return (
+    <Section
+      title={w("当前捕捉")}
+      end={
+        captures.length > 0 ? (
+          <WordKey label={w("全部断开")} run={() => ask("ir:console:cu-stop:" + JSON.stringify({ all: true }))} />
+        ) : undefined
+      }
+    >
+      {captures.length === 0 ? (
+        <p className="m-0 px-2.5 py-2.5 text-[13px] text-ink-3">{w("当前无活跃捕捉")}</p>
+      ) : (
+        captures.map((cap) => (
+          <Line
+            key={cap.id}
+            label={<><Lamp tone="on" /><span className="truncate">{captureHead(cap)}</span></>}
+            sub={captureSub(cap)}
+          >
+            <WordKey label={w("断开")} run={() => ask("ir:console:cu-stop:" + JSON.stringify({ id: cap.id }))} />
+          </Line>
+        ))
+      )}
+    </Section>
   );
 }
 
@@ -537,7 +594,7 @@ export function SettingsPage({ st: told, setSt, roster, setRoster, rosterError, 
       sendMod("shell", p);
     },
     give: (url, given) => {
-      setSt((x) => ({ ...x, peers: x.peers.map((y) => (y.url === url ? { ...y, given } : y)) }));
+      setSt((x) => ({ ...x, peers: x.peers.map((y) => (y.url === url ? { ...y, given, ...(given ? {} : { standby: false }) } : y)) }));
       ask("ir:console:give:" + JSON.stringify({ url, on: given }));
     },
     grant: (url, pc, rows) => {
