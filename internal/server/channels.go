@@ -310,9 +310,14 @@ func (s *Server) membersOf(c caller, ch string) (api.ChannelMembers, error) {
 	var snap *ownership.Snapshot
 	var vis store.Visibility
 	if s.own != nil {
-		snap, _ = s.own.Snapshot()
+		var err error
+		if snap, err = s.own.Snapshot(); err != nil {
+			s.logf("ownership: snapshot for members of %s: %v", ch, err)
+		}
 		if s.st != nil {
-			vis, _ = s.st.Visibility()
+			if vis, err = s.st.Visibility(); err != nil {
+				s.logf("ownership: visibility for members of %s: %v", ch, err)
+			}
 		}
 	}
 	out := api.ChannelMembers{Limited: s.isLinkCaller(c) && !s.nonGuestAt(c, ch), Channel: ch, Members: []api.ChannelMember{}, Joined: s.inChannel(c, ch) == nil, Me: s.memberOf(c)}
@@ -1325,8 +1330,15 @@ func (s *Server) markSpawned(list []api.Session) {
 	var snap *ownership.Snapshot
 	var vis store.Visibility
 	if s.own != nil {
-		snap, _ = s.own.Snapshot()
-		vis, _ = s.st.Visibility()
+		var err error
+		if snap, err = s.own.Snapshot(); err != nil {
+			s.logf("ownership: snapshot for session list: %v", err)
+		}
+		if s.st != nil {
+			if vis, err = s.st.Visibility(); err != nil {
+				s.logf("ownership: visibility for session list: %v", err)
+			}
+		}
 	}
 	for i := range list {
 		list[i].Spawned = parseSpawned(kept[spawnedKey(list[i].ID)])
