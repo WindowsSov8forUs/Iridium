@@ -578,7 +578,7 @@ func (s *Server) ownFullChannel(ch string) string {
 }
 
 func (s *Server) peerOwnership(app string) bool {
-	if app == "" || s.noOwnership.Load() {
+	if app == "" {
 		return false
 	}
 	if s.far != nil {
@@ -668,9 +668,6 @@ func (s *Server) initOwnership() {
 		s.logf("ownership: startup reconcile: %v", err)
 	}
 }
-
-// SupportsOwnership reports whether this node runs the ownership sync service.
-func (p linkPeer) SupportsOwnership() bool { return p.s.own != nil && !p.s.noOwnership.Load() }
 
 // SyncOwnership implements sessions.OwnershipPeer (opaque passthrough).
 func (p linkPeer) SyncOwnership(ctx context.Context, raw json.RawMessage) (json.RawMessage, error) {
@@ -1465,10 +1462,6 @@ func (s *Server) archiveRemoteFromHome(ctx context.Context, c caller, ch, id str
 	default:
 		return fmt.Errorf("ownership: ArchiveFromHome failed (%d): %s", resp.Status, resp.Error)
 	}
-}
-
-func (s *Server) ownershipViewFor(c caller, ch, sid string) *api.Ownership {
-	return s.ownershipViewWith(nil, nil, c, ch, sid)
 }
 
 func (s *Server) ownershipViewWith(snap *ownership.Snapshot, vis store.Visibility, c caller, ch, sid string) *api.Ownership {

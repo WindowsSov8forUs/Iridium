@@ -56,7 +56,7 @@ func (s *Server) wireSessions() {
 		}
 		rm.OnPacks = func(p api.Packs) { s.receivePacks(rm.App, p) } // packs.go
 		rm.OnOwnership = func(raw json.RawMessage) {
-			if s.own != nil && !s.noOwnership.Load() {
+			if s.own != nil {
 				if err := s.own.HandleOwnershipPush(context.Background(), rm.App, raw); err != nil {
 					s.logf("ownership: push from %s: %v", rm.App, err)
 				}
@@ -68,7 +68,7 @@ func (s *Server) wireSessions() {
 		rm.SetArchived = s.farArchived
 		rm.Linked = func() bool { return s.nodeOnline(rm.App) }
 		rm.Takes = []string{sessions.TakesIr, sessions.TakesLinks, sessions.GivesAgentID} // withAgent, linkAgent; linkThere
-		if s.own != nil && !s.noOwnership.Load() {
+		if s.own != nil {
 			rm.Takes = append(rm.Takes, sessions.GivesOwnership)
 		}
 		rm.Name = s.ownName
@@ -87,7 +87,7 @@ func (s *Server) wireSessions() {
 			go s.pushFarHoldersFor(rm.App)
 			s.tellPlacesAt(rm.App)
 			s.edgesSoon()
-			if s.own != nil && !s.noOwnership.Load() {
+			if s.own != nil {
 				go func() {
 					if err := s.own.OnPeerConnected(context.Background(), rm.App); err != nil {
 						s.logf("ownership: connect sync with %s: %v", rm.App, err)

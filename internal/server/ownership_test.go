@@ -1,14 +1,18 @@
 package server
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"io"
 	"maps"
 	"net"
 	"net/http"
+	"net/http/httptest"
+	"net/http/httputil"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -22,12 +26,16 @@ import (
 	"testing"
 	"time"
 
+	"github.com/coder/websocket"
+	"github.com/hashicorp/yamux"
+
 	"github.com/kumoSleeping/iridium/internal/api"
 	"github.com/kumoSleeping/iridium/internal/config"
 	"github.com/kumoSleeping/iridium/internal/gate"
 	serverlink "github.com/kumoSleeping/iridium/internal/link"
 	"github.com/kumoSleeping/iridium/internal/ownership"
 	"github.com/kumoSleeping/iridium/internal/platform"
+	"github.com/kumoSleeping/iridium/internal/revive"
 	"github.com/kumoSleeping/iridium/internal/satori"
 	"github.com/kumoSleeping/iridium/internal/session"
 	"github.com/kumoSleeping/iridium/internal/sessions"
@@ -1450,13 +1458,13 @@ func TestOwnershipPhase3Acceptance(t *testing.T) {
 	if _, err := r.s.own.CheckArchiveFromHome(gSID, r.s.self+"/"+chG1, 0, true, r.s.self+"/agent:other", false); !errors.Is(err, ownership.ErrNotCreator) {
 		t.Fatalf("expected ErrNotCreator, got %v", err)
 	}
-	// Redacted hidden count via ownershipViewFor for a channel-less caller (no access to chH1).
-	if ov := r.s.ownershipViewFor(caller{}, chG1, gSID); ov == nil || ov.OtherChannelsCount != 1 {
+	// Redacted hidden count via ownershipViewWith for a channel-less caller (no access to chH1).
+	if ov := r.s.ownershipViewWith(nil, nil, caller{}, chG1, gSID); ov == nil || ov.OtherChannelsCount != 1 {
 		t.Fatalf("expected otherChannelsCount=1 for caller without chH1 access, got %+v", ov)
 	}
 	// Archiving chH1 keeps it counted in otherChannelsCount while allowing !allowShared.
 	r.want(200, "web", "POST", "/v1/internal/channels/archive", api.ArchiveChannels{Channels: []string{chH1}, Archived: &archOn}, nil)
-	if ov := r.s.ownershipViewFor(caller{}, chG1, gSID); ov == nil || ov.OtherChannelsCount != 1 {
+	if ov := r.s.ownershipViewWith(nil, nil, caller{}, chG1, gSID); ov == nil || ov.OtherChannelsCount != 1 {
 		t.Fatalf("expected archived-but-seated chH1 still counted in otherChannelsCount=1, got %+v", ov)
 	}
 	if _, err := r.s.own.CheckArchiveFromHome(gSID, r.s.self+"/"+chG1, 0, false, "", false); err != nil {
@@ -1662,8 +1670,7 @@ func TestOwnershipPhase3Regressions(t *testing.T) {
 		}
 		// Part 2.5: old peer lets go via Close -> immediate archive.
 		a2, r2 := start(t), start(t)
-		a2.s.noOwnership.Store(true)
-		app2 := pairLink(t, r2, a2).App
+		app2 := pairLegacyLink(t, r2, a2).App
 		ca, cr := makeChannel(t, a2, "ca"), makeChannel(t, r2, "cr")
 		s := addLocalAgent(t, r2, cr, "L")
 		a2.want(200, "web", "POST", "/v1/internal/channels/"+ca+"/members", api.NewMember{Session: s, Node: app2}, nil)
@@ -2116,10 +2123,26 @@ func TestOwnershipStage3cRegressions(t *testing.T) {
 			})
 		}
 		// Old peer (no ownership sync): plain leave after bring-back still archives immediately.
-		a.s.noOwnership.Store(true)
-		a.want(200, "web", "DELETE", "/v1/internal/channels/"+ca+"/members/"+url.PathEscape(mem), nil, nil)
+		a2, r2 := start(t), start(t)
+		app2 := pairLegacyLink(t, r2, a2).App
+		ca2 := makeChannel(t, a2, "ca2")
+		var ms2 api.ChannelMembers
+		a2.want(200, "web", "POST", "/v1/internal/channels/"+ca2+"/members", api.NewMember{Agent: api.AgentClaude, Node: app2, Nick: "H2"}, &ms2)
+		c2 := ms2.Members[slices.IndexFunc(ms2.Members, func(m api.ChannelMember) bool { return m.Nick == "H2" })].Session
+		mem2 := r2.s.self + "/agent:" + c2
+		a2.want(200, "web", "DELETE", "/v1/internal/channels/"+ca2+"/members/"+url.PathEscape(mem2)+"?archive=1", nil, nil)
+		waitCond(t, "old-peer archived", func() bool {
+			st, err := r2.s.m.State(c2)
+			return err == nil && st.Archived && len(a2.s.archivedOf(ca2)) == 1
+		})
+		a2.want(200, "web", "POST", "/v1/internal/channels/"+ca2+"/archived/"+url.PathEscape(mem2), nil, nil)
+		waitCond(t, "old-peer brought back", func() bool {
+			st, err := r2.s.m.State(c2)
+			return err == nil && !st.Archived && a2.s.ch.In(ca2, c2)
+		})
+		a2.want(200, "web", "DELETE", "/v1/internal/channels/"+ca2+"/members/"+url.PathEscape(mem2), nil, nil)
 		waitCond(t, "old-peer re-archived", func() bool {
-			st, err := r.s.m.State(c)
+			st, err := r2.s.m.State(c2)
 			return err == nil && st.Archived
 		})
 	})
@@ -2285,7 +2308,7 @@ func TestOwnershipStage3cRegressions(t *testing.T) {
 		if !l.s.holderNonGuest(pc) {
 			t.Fatal("expected parent with second non-guest holder to qualify")
 		}
-		if view := l.s.ownershipViewFor(pc, c1, child); view == nil || !view.CanArchive {
+		if view := l.s.ownershipViewWith(nil, nil, pc, c1, child); view == nil || !view.CanArchive {
 			t.Fatalf("expected CanArchive=true with active non-guest holder, got %+v", view)
 		}
 		// Revoking the non-guest holder immediately removes multi-channel archive privilege.
@@ -2295,7 +2318,7 @@ func TestOwnershipStage3cRegressions(t *testing.T) {
 		if l.s.holderNonGuest(pc) {
 			t.Fatal("expected parent after staff revocation to lose non-guest qualification")
 		}
-		if view := l.s.ownershipViewFor(pc, c1, child); view == nil || view.CanArchive {
+		if view := l.s.ownershipViewWith(nil, nil, pc, c1, child); view == nil || view.CanArchive {
 			t.Fatalf("expected CanArchive=false after revocation, got %+v", view)
 		}
 		if _, err := l.s.own.CheckArchiveFromHome(child, l.s.self+"/"+c1, 0, false, l.s.agentID(parent), l.s.holderNonGuest(pc)); !errors.Is(err, ownership.ErrGuestMultiChannel) {
@@ -2334,8 +2357,7 @@ func TestOwnershipStage3cRegressions(t *testing.T) {
 		}
 		// Real old peer omitting ChannelID still restores via drove:/peer recoverable check.
 		a2, r2 := start(t), start(t)
-		a2.s.noOwnership.Store(true)
-		app2 := pairLink(t, r2, a2).App
+		app2 := pairLegacyLink(t, r2, a2).App
 		caOld := makeChannel(t, a2, "ca-old")
 		cOld := addFar(t, a2, app2, caOld, "OldR")
 		memOld := r2.s.self + "/agent:" + cOld
@@ -2393,14 +2415,14 @@ func TestOwnershipStage3cRegressions(t *testing.T) {
 			t.Fatal(err)
 		}
 		// guestA sees AlphaCh (not home BetaCh); BetaCh is counted only.
-		vA := a.s.ownershipViewFor(caller{Identity: a.s.webWho(gA, "guestA")}, ca, sid)
+		vA := a.s.ownershipViewWith(nil, nil, caller{Identity: a.s.webWho(gA, "guestA")}, ca, sid)
 		if vA == nil || !vA.HomeHidden || vA.Home != "" || vA.OtherChannelsCount != 1 ||
 			!slices.ContainsFunc(vA.RunsIn, func(s api.OwnershipSeat) bool { return s.Channel == full1 && s.Name == "AlphaCh" }) ||
 			slices.ContainsFunc(vA.RunsIn, func(s api.OwnershipSeat) bool { return s.Channel == full2 }) {
 			t.Fatalf("guestA view wrong: %+v", vA)
 		}
 		// guestB sees BetaCh (home); AlphaCh is counted only.
-		vB := a.s.ownershipViewFor(caller{Identity: a.s.webWho(gB, "guestB")}, ca, sid)
+		vB := a.s.ownershipViewWith(nil, nil, caller{Identity: a.s.webWho(gB, "guestB")}, ca, sid)
 		if vB == nil || vB.HomeHidden || vB.Home != full2 || vB.OtherChannelsCount != 1 ||
 			!slices.ContainsFunc(vB.RunsIn, func(s api.OwnershipSeat) bool { return s.Channel == full2 && s.Name == "BetaCh" }) ||
 			slices.ContainsFunc(vB.RunsIn, func(s api.OwnershipSeat) bool { return s.Channel == full1 }) {
@@ -2506,8 +2528,7 @@ func TestOwnershipStage3cRegressions(t *testing.T) {
 		for _, kind := range []string{"forChannel", "standalone"} {
 			t.Run(kind, func(t *testing.T) {
 				a, r := start(t), start(t)
-				a.s.noOwnership.Store(true)
-				app := pairLink(t, r, a).App
+				app := pairLegacyLink(t, r, a).App
 				ca := makeChannel(t, a, "ca")
 				var c string
 				if kind == "forChannel" {
@@ -2547,10 +2568,12 @@ func TestOwnershipStage3cRegressions(t *testing.T) {
 			}
 			t.Run(name, func(t *testing.T) {
 				a, r := start(t), start(t)
+				var app string
 				if old {
-					a.s.noOwnership.Store(true)
+					app = pairLegacyLink(t, r, a).App
+				} else {
+					app = pairLink(t, r, a).App
 				}
-				app := pairLink(t, r, a).App
 				ca, cr := makeChannel(t, a, "ca"), makeChannel(t, r, "cr")
 				c := addLocalAgent(t, r, cr, "L")
 				a.want(200, "web", "POST", "/v1/internal/channels/"+ca+"/members", api.NewMember{Session: c, Node: app, Nick: "H"}, nil)
@@ -2937,10 +2960,10 @@ func TestSnapshotParityFolderGone(t *testing.T) {
 		if v1.Archived != v2.Archived {
 			t.Fatalf("agent %s Inspect.Archived=%v vs snap=%v", ag.Nick, v1.Archived, v2.Archived)
 		}
-		o1 := a.s.ownershipViewFor(caller{}, ch, ag.Session)
+		o1 := a.s.ownershipViewWith(nil, nil, caller{}, ch, ag.Session)
 		o2 := a.s.ownershipViewWith(snap, nil, caller{}, ch, ag.Session)
 		if !reflect.DeepEqual(o1, o2) {
-			t.Fatalf("agent %s ownershipViewFor=%+v vs ownershipViewWith=%+v", ag.Nick, o1, o2)
+			t.Fatalf("agent %s ownershipViewWith(nil)=%+v vs ownershipViewWith(snap)=%+v", ag.Nick, o1, o2)
 		}
 	}
 	on := true
@@ -3051,7 +3074,7 @@ func TestSharedArchiveUsesNonGuestAt(t *testing.T) {
 			if !a.s.nonGuest(cOther) || a.s.nonGuestAt(cOther, ca) {
 				t.Fatalf("expected nonGuest=true and nonGuestAt(ca)=false for local user scoped to gOther")
 			}
-			if ov := a.s.ownershipViewFor(cOther, ca, sid); ov == nil || ov.CanArchive {
+			if ov := a.s.ownershipViewWith(nil, nil, cOther, ca, sid); ov == nil || ov.CanArchive {
 				t.Fatalf("local user with Bash only in another guild got canArchive=true: %+v", ov)
 			}
 			var rawLocal string
@@ -3075,4 +3098,193 @@ func TestSharedArchiveUsesNonGuestAt(t *testing.T) {
 			})
 		})
 	}
+}
+
+type peekConn struct {
+	net.Conn
+	r *bufio.Reader
+}
+
+func (c *peekConn) Read(p []byte) (int, error) { return c.r.Read(p) }
+
+type onceListener struct {
+	conn net.Conn
+	done bool
+	addr net.Addr
+}
+
+func (l *onceListener) Accept() (net.Conn, error) {
+	if l.done {
+		return nil, net.ErrClosed
+	}
+	l.done = true
+	return l.conn, nil
+}
+func (l *onceListener) Close() error   { return nil }
+func (l *onceListener) Addr() net.Addr { return l.addr }
+
+// pairLegacyLink pairs r (running node) and a (channel node) through a test-only
+// proxy over /v1/internal/link/peer that intercepts /v1/internal/link/sessions
+// inside yamux and strips GivesOwnership from Hello.Gives and Hello.Takes so both
+// sides treat each other as legacy nodes without modifying production code.
+func pairLegacyLink(t *testing.T, r, a *live) *sessions.Remote {
+	t.Helper()
+	target, err := url.Parse(a.base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rp := httputil.NewSingleHostReverseProxy(target)
+	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		if req.URL.Path != "/v1/internal/link/peer" {
+			rp.ServeHTTP(w, req)
+			return
+		}
+		upWS, err := websocket.Accept(w, req, nil)
+		if err != nil {
+			return
+		}
+		upWS.SetReadLimit(-1)
+		dialHdr := http.Header{}
+		for _, k := range []string{"Authorization", serverlink.PeerDialerHeader} {
+			if vs := req.Header.Values(k); len(vs) > 0 {
+				dialHdr[k] = vs
+			}
+		}
+		downWS, _, err := websocket.Dial(req.Context(), "ws"+strings.TrimPrefix(a.base, "http")+"/v1/internal/link/peer", &websocket.DialOptions{HTTPHeader: dialHdr})
+		if err != nil {
+			_ = upWS.CloseNow()
+			return
+		}
+		downWS.SetReadLimit(-1)
+		ctx, cancel := context.WithCancel(req.Context())
+		defer cancel()
+		yCfg := func() *yamux.Config {
+			c := yamux.DefaultConfig()
+			c.MaxStreamWindowSize = 2 << 20
+			c.LogOutput = io.Discard
+			return c
+		}
+		yUp, err := yamux.Server(websocket.NetConn(ctx, upWS, websocket.MessageBinary), yCfg())
+		if err != nil {
+			return
+		}
+		defer yUp.Close()
+		yDown, err := yamux.Client(websocket.NetConn(ctx, downWS, websocket.MessageBinary), yCfg())
+		if err != nil {
+			return
+		}
+		defer yDown.Close()
+		pipe := func(c1, c2 net.Conn) {
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				_, _ = io.Copy(c2, c1)
+				_ = c2.Close()
+			}()
+			_, _ = io.Copy(c1, c2)
+			_ = c1.Close()
+			<-done
+		}
+		forward := func(in net.Conn, dstY *yamux.Session) {
+			br := bufio.NewReader(in)
+			line, _ := br.ReadString('\n')
+			pc := &peekConn{Conn: in, r: bufio.NewReader(io.MultiReader(strings.NewReader(line), br))}
+			if !strings.HasPrefix(line, "GET "+sessions.Path+" ") {
+				out, err := dstY.Open()
+				if err != nil {
+					_ = in.Close()
+					return
+				}
+				pipe(pc, out)
+				return
+			}
+			// Intercept sessions WebSocket and strip GivesOwnership from Hello both ways.
+			srv := &http.Server{Handler: http.HandlerFunc(func(sw http.ResponseWriter, sr *http.Request) {
+				cu, err := websocket.Accept(sw, sr, &websocket.AcceptOptions{Subprotocols: []string{sessions.BinaryProtocol}})
+				if err != nil {
+					return
+				}
+				defer cu.CloseNow()
+				cu.SetReadLimit(64 << 20)
+				hdr := http.Header{}
+				for _, k := range []string{"Authorization", revive.MachineHeader} {
+					if vs := sr.Header.Values(k); len(vs) > 0 {
+						hdr[k] = vs
+					}
+				}
+				var sub []string
+				if sp := cu.Subprotocol(); sp != "" {
+					sub = []string{sp}
+				}
+				hc := &http.Client{Transport: &http.Transport{
+					DialContext: func(context.Context, string, string) (net.Conn, error) { return dstY.Open() },
+				}}
+				cd, _, err := websocket.Dial(sr.Context(), "ws://peer"+sessions.Path, &websocket.DialOptions{
+					HTTPClient:   hc,
+					HTTPHeader:   hdr,
+					Subprotocols: sub,
+				})
+				if err != nil {
+					return
+				}
+				defer cd.CloseNow()
+				cd.SetReadLimit(64 << 20)
+				sctx, scancel := context.WithCancel(sr.Context())
+				defer scancel()
+				upW, downW := sessions.NewWS(cu), sessions.NewWS(cd)
+				pump := func(src, dst *sessions.WS) {
+					defer scancel()
+					for {
+						msg, err := src.Read(sctx)
+						if err != nil {
+							return
+						}
+						if msg.Hello != nil {
+							msg.Hello.Gives = slices.DeleteFunc(slices.Clone(msg.Hello.Gives), func(s string) bool { return s == sessions.GivesOwnership })
+							msg.Hello.Takes = slices.DeleteFunc(slices.Clone(msg.Hello.Takes), func(s string) bool { return s == sessions.GivesOwnership })
+						}
+						if msg.M == "Open" && len(msg.A) > 0 {
+							var open map[string]any
+							if json.Unmarshal(msg.A[0], &open) == nil {
+								// A real legacy peer never sends Open.ChannelID.
+								delete(open, "channel_id")
+								delete(open, "channelId")
+								if b, err := json.Marshal(open); err == nil {
+									msg.A[0] = b
+								}
+							}
+						}
+						if err := dst.Write(sctx, msg); err != nil {
+							return
+						}
+					}
+				}
+				go pump(upW, downW)
+				pump(downW, upW)
+			})}
+			_ = srv.Serve(&onceListener{conn: pc, addr: in.LocalAddr()})
+		}
+		go func() {
+			for {
+				sDown, err := yDown.Accept()
+				if err != nil {
+					return
+				}
+				go forward(sDown, yUp)
+			}
+		}()
+		for {
+			sUp, err := yUp.Accept()
+			if err != nil {
+				return
+			}
+			go forward(sUp, yDown)
+		}
+	}))
+	t.Cleanup(proxy.Close)
+	rm := pairLinkTo(t, r, a, proxy.URL)
+	if r.s.peerOwnership(a.s.self) || a.s.peerOwnership(rm.App) {
+		t.Fatalf("pairLegacyLink did not strip GivesOwnership: r=%v a=%v", r.s.peerOwnership(a.s.self), a.s.peerOwnership(rm.App))
+	}
+	return rm
 }

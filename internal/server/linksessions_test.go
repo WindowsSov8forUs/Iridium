@@ -37,8 +37,13 @@ import (
 // sessions connection.
 func pairLink(t *testing.T, a, b *live) *sessions.Remote {
 	t.Helper()
+	return pairLinkTo(t, a, b, b.base)
+}
+
+func pairLinkTo(t *testing.T, a, b *live, targetURL string) *sessions.Remote {
+	t.Helper()
 	var made serverlink.View
-	a.want(200, "socket", "POST", "/v1/internal/serverlinks", serverlink.NewLink{Name: "Bee", URL: b.base, As: "east",
+	a.want(200, "socket", "POST", "/v1/internal/serverlinks", serverlink.NewLink{Name: "Bee", URL: targetURL, As: "east",
 		Users: []api.MachineMember{{Who: b.s.self + "/*", All: true, Harness: []string{"*"}}}}, &made)
 	deadline := time.Now().Add(10 * time.Second)
 	for {
