@@ -21,8 +21,9 @@ import { useChangelog, useHomeSums } from "./home/data";
 import { VersionKey } from "./home/version";
 import { t, useLang } from "./i18n";
 import { reduced } from "./motion";
+import { NodeBadge, useNodeByID } from "./nodebadge";
 import { mayShell, termAhead } from "./tty/open";
-import { AGENTS, Bars, cn, Logo, MENU_ITEM, MenuPortal, TerminalIcon } from "./ui";
+import { agentName, AGENTS, Bars, cn, Logo, MENU_ITEM, MenuPortal, TerminalIcon } from "./ui";
 import { usageAhead } from "./usage";
 
 /** Shared data hook for the Home capsule and MobileCapsule so shell/guest/version/quota state is
@@ -41,21 +42,30 @@ export function useHomeDock() {
   return { full, me, shut, shell, sums, logs, up, version, newer: adminBash(me) && !!up?.available };
 }
 
-/** Keep each provider's windows together, in agent order. */
-export function quotaByAgent(wins: readonly HomeWindow[] | undefined) {
-  const by = new Map<string, { key: string; agent: Agent; provider?: string; wins: HomeWindow[] }>();
+export type QuotaEntry = { key: string; agent: Agent; provider?: string; node: string; wins: HomeWindow[] };
+
+/** Keep each node + provider's windows together, local node first, then agent & provider order. */
+export function quotaByAgent(wins: readonly HomeWindow[] | undefined): QuotaEntry[] {
+  const by = new Map<string, QuotaEntry>();
   for (const w of wins ?? []) {
-    const key = quotaAccountKey(w);
+    const node = w.node ?? "";
+    const key = `${node}\u0000${quotaAccountKey(w)}`;
     const group = by.get(key);
     if (!group) {
-      by.set(key, { key, agent: w.agent, provider: w.provider, wins: [w] });
+      by.set(key, { key, agent: w.agent, provider: w.provider, node, wins: [w] });
     } else {
       const idx = group.wins.findIndex((x) => x.group === w.group && (x.model ?? "") === (w.model ?? ""));
       if (idx < 0) group.wins.push(w);
       else if (w.percent > group.wins[idx]!.percent) group.wins[idx] = w;
     }
   }
-  return [...by.values()].sort((a, b) => AGENTS.indexOf(a.agent) - AGENTS.indexOf(b.agent));
+  return [...by.values()].sort(
+    (a, b) =>
+      (a.node ? 1 : 0) - (b.node ? 1 : 0) ||
+      a.node.localeCompare(b.node) ||
+      AGENTS.indexOf(a.agent) - AGENTS.indexOf(b.agent) ||
+      (a.provider ?? "").localeCompare(b.provider ?? ""),
+  );
 }
 
 /** Merges every logged-in agent's windows into two rows via meters.tsx barRows (short-term row 0,
@@ -107,6 +117,8 @@ const getQuotaStep = () => quotaStep;
  *  agent's Logo + its own two-row quota tracks in lockstep across Home and MobileCapsule. */
 export function CompactQuota({ wins, small = true }: { wins: readonly HomeWindow[] | undefined; small?: boolean }) {
   const groups = quotaByAgent(wins);
+  const nodeById = useNodeByID();
+  const apps = useApps().data;
   const step = useSyncExternalStore(subscribeQuotaStep, getQuotaStep, getQuotaStep);
   const count = groups.length;
 
@@ -118,6 +130,12 @@ export function CompactQuota({ wins, small = true }: { wins: readonly HomeWindow
     prevKey.current = agentKey;
     fade.current = true;
   }
+  const remoteNode = current?.node ? nodeById(current.node) : undefined;
+  const localName = apps?.ownName || apps?.apps.find((a) => a.host)?.name || t("term.local");
+  const hasNodes = groups.some((g) => !!g.node);
+  const currentTitle = current
+    ? [hasNodes ? (remoteNode?.name ?? localName) : "", providerName(current.provider) || agentName(current.agent)].filter(Boolean).join(" · ")
+    : undefined;
   const items: Array<{ pct: number | null; limit?: HomeWindow["limit"] }> = current
     ? agentQuotaWindows(current.wins)
         .filter((w): w is HomeWindow => w !== null)
@@ -129,12 +147,16 @@ export function CompactQuota({ wins, small = true }: { wins: readonly HomeWindow
       <span
         key={agentKey}
         data-quota-agent={current?.agent}
-        title={providerName(current?.provider)}
-        className={cn(fade.current && "g-fade", "grid shrink-0 place-items-center")}
+        data-quota-node={current?.node || undefined}
+        title={currentTitle}
+        className={cn(fade.current && "g-fade", "relative grid shrink-0 place-items-center")}
         style={{ width: small ? 16 : 18, height: small ? 16 : 18 }}
       >
         {current ? (
-          <Logo agent={current.agent} size={small ? 15 : 17} />
+          <>
+            <Logo agent={current.agent} size={small ? 15 : 17} />
+            {remoteNode && <NodeBadge node={remoteNode} size={9} />}
+          </>
         ) : (
           <Gauge size={small ? 16 : 18} strokeWidth={1.6} aria-hidden className="text-ink-2 transition-colors duration-(--dur-1) group-hover:text-ink" />
         )}
