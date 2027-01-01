@@ -268,17 +268,13 @@ export function TimelineView({
     scrollRef.current = autoTop;
   }, [id, buckets.length, activeIdx, autoTop]);
 
-  const markUserIntent = () => {
-    expectScroll.current = null;
-  };
-
   const onScroll = (e: UIEvent<HTMLDivElement>) => {
     const el = e.currentTarget;
     const next = el.scrollTop;
     const h = el.clientHeight || win.height;
     const maxScroll = Math.max(0, el.scrollHeight - el.clientHeight);
     if (expectScroll.current !== null) {
-      const expected = el.scrollHeight > 0 ? Math.max(0, Math.min(expectScroll.current, maxScroll)) : expectScroll.current;
+      const expected = Math.max(0, Math.min(expectScroll.current, maxScroll));
       expectScroll.current = null;
       if (Math.abs(next - expected) <= 4) {
         scrollRef.current = next;
@@ -307,9 +303,15 @@ export function TimelineView({
     <div
       ref={listRef}
       data-timeline-view=""
-      onWheel={markUserIntent}
-      onTouchStart={markUserIntent}
-      onPointerDown={markUserIntent}
+      onWheel={(e) => {
+        if (!e.ctrlKey || e.metaKey) expectScroll.current = null;
+      }}
+      onTouchStart={(e) => {
+        if (e.touches.length < 2) expectScroll.current = null;
+      }}
+      onPointerDown={() => {
+        expectScroll.current = null;
+      }}
       onScroll={onScroll}
       className="g-fade no-bar absolute inset-0 z-[9] overflow-y-auto [contain:strict]"
       style={{ paddingTop: top, paddingBottom: bottom }}

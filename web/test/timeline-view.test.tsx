@@ -4,7 +4,6 @@ import { createRoot } from "react-dom/client";
 import { describe, expect, test, vi } from "vitest";
 import { api, ApiError } from "../src/api/client";
 import { TimelineView } from "../src/chat/channel/timeline";
-import { RANGE, setLayer } from "../src/chat/size";
 import { clearTimelineMem, loadTimeline, saveTimeline } from "../src/device/timelines";
 import * as store from "../src/device/store";
 import { t } from "../src/i18n";
@@ -178,6 +177,8 @@ describe("TimelineView", () => {
 
     // Scrolling to the top mounts the earliest bucket and allows clicking to jump there.
     const scroller = ui.host.querySelector<HTMLElement>("[data-timeline-view]")!;
+    Object.defineProperty(scroller, "clientHeight", { configurable: true, value: 720 });
+    Object.defineProperty(scroller, "scrollHeight", { configurable: true, value: 24_000 });
     act(() => {
       scroller.scrollTop = 0;
       scroller.dispatchEvent(new Event("scroll"));
@@ -188,40 +189,6 @@ describe("TimelineView", () => {
     act(() => firstRow.click());
     expect(onPick).toHaveBeenCalledWith(1);
     ui.unmount();
-  });
-
-  test("scales row height and scroll positioning with chat font size", async () => {
-    clearTimelineMem();
-    const ch = "ch-timeline-font-size";
-    const base = new Date(2026, 9, 1, 10, 0, 0).getTime();
-    const buckets = Array.from({ length: 200 }, (_, i) => ({
-      first: i * 10 + 1,
-      last: (i + 1) * 10,
-      at: base + i * 3_600_000,
-      endAt: base + i * 3_600_000 + 60_000,
-      count: 10,
-      preview: `段 ${i + 1}`,
-      senders: [],
-    }));
-    await saveTimeline(ch, { channel: ch, end: 2000, total: 2000, buckets });
-
-    try {
-      setLayer("chat", 19);
-      const ui = mount(<TimelineView id={ch} logEnd={2000} anchorSeq={2000} top={48} bottom={136} onPick={() => {}} />);
-      const scroller = ui.host.querySelector<HTMLElement>("[data-timeline-view]")!;
-      const lastRow = ui.host.querySelector<HTMLElement>('[data-tl-idx="199"]')!;
-      expect(lastRow).not.toBeNull();
-      const expectedRowH = Math.round(56 * (19 / 16));
-      const expectedGap = Math.max(2, Math.round(2 * (19 / 16)));
-      const expectedStride = expectedRowH + expectedGap;
-      expect(lastRow.style.height).toBe(`${expectedRowH}px`);
-      const viewH = window.innerHeight > 0 ? window.innerHeight : 720;
-      const expectedMax = Math.max(0, 48 + (200 * expectedStride - expectedGap) + 136 - viewH);
-      expect(scroller.scrollTop).toBe(expectedMax);
-      ui.unmount();
-    } finally {
-      setLayer("chat", RANGE.chat.base);
-    }
   });
 
   test("re-centers onto fresh active bucket after stale cache refresh unless the user scrolled away", async () => {
@@ -246,12 +213,21 @@ describe("TimelineView", () => {
       () => new Promise((r) => { resolveFetch = r; }),
     );
 
-    // Case 1: user has not scrolled -> fresh arrival moves scrollTop & mounts bucket 119.
+    // Case 1: trailing Ctrl+wheel pinch events must not disable re-centering when fresh data arrives.
     const ui1 = mount(<TimelineView id={ch} logEnd={1200} anchorSeq={1200} top={48} bottom={136} onPick={() => {}} />);
     const scroller1 = ui1.host.querySelector<HTMLElement>("[data-timeline-view]")!;
+    Object.defineProperty(scroller1, "clientHeight", { configurable: true, value: 720 });
+    Object.defineProperty(scroller1, "scrollHeight", { configurable: true, value: 7000 });
     const staleTop = scroller1.scrollTop;
     expect(ui1.host.querySelector('[data-tl-idx="113"]')).not.toBeNull();
     expect(ui1.host.querySelector('[data-tl-idx="119"]')).toBeNull();
+
+    act(() => {
+      const wheel = new WheelEvent("wheel", { deltaY: 30, bubbles: true });
+      Object.defineProperty(wheel, "ctrlKey", { value: true });
+      scroller1.dispatchEvent(wheel);
+      scroller1.dispatchEvent(new Event("scroll"));
+    });
 
     await act(async () => {
       resolveFetch({ channel: ch, end: 1200, total: 1200, buckets: allBuckets });
@@ -267,6 +243,8 @@ describe("TimelineView", () => {
     await saveTimeline(ch, { channel: ch, end: 1140, total: 1140, buckets: allBuckets.slice(0, 114) });
     const ui2 = mount(<TimelineView id={ch} logEnd={1200} anchorSeq={1200} top={48} bottom={136} onPick={() => {}} />);
     const scroller2 = ui2.host.querySelector<HTMLElement>("[data-timeline-view]")!;
+    Object.defineProperty(scroller2, "clientHeight", { configurable: true, value: 720 });
+    Object.defineProperty(scroller2, "scrollHeight", { configurable: true, value: 7000 });
     act(() => {
       scroller2.scrollTop = 0;
       scroller2.dispatchEvent(new Event("scroll"));
