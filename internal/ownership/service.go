@@ -367,14 +367,50 @@ func (s *Service) SeatPeers(sid string) []string {
 	return NormalizeStrings(peers)
 }
 
+func isRemoteOnly(rec Record, local []Seat) bool {
+	return rec.ForChannel && len(rec.RemoteRunsIn) > 0 && len(local) == 0
+}
+
 // IsRemoteOnly reports whether sid is channel-owned with remote seats and zero local seats.
 func (s *Service) IsRemoteOnly(sid string) bool {
 	rec, ok, err := s.st.Get(sid)
-	if err != nil || !ok || !rec.ForChannel || len(rec.RemoteRunsIn) == 0 {
+	if err != nil || !ok {
 		return false
 	}
 	local, err := s.host.LocalChannels(sid)
-	return err == nil && len(local) == 0
+	return err == nil && isRemoteOnly(rec, local)
+}
+
+// RemoteOnlySet returns sessions that are channel-owned with remote seats and
+// zero local seats, reading ownership records and local seats at most once.
+func (s *Service) RemoteOnlySet() map[string]bool {
+	recs, err := s.st.List()
+	if err != nil {
+		s.host.Logf("ownership: remote-only list records: %v", err)
+		return nil
+	}
+	hasPeer := false
+	for _, rec := range recs {
+		if rec.ForChannel && len(rec.RemoteRunsIn) > 0 {
+			hasPeer = true
+			break
+		}
+	}
+	if !hasPeer {
+		return nil
+	}
+	local, _, err := s.host.AllLocalSeats()
+	if err != nil {
+		s.host.Logf("ownership: remote-only list seats: %v", err)
+		return nil
+	}
+	out := make(map[string]bool)
+	for _, rec := range recs {
+		if isRemoteOnly(rec, local[rec.Session]) {
+			out[rec.Session] = true
+		}
+	}
+	return out
 }
 
 // CheckLeave reports whether removing sid from local channel ch leaves a

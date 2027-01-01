@@ -595,7 +595,7 @@ func (s *Server) initOwnership() {
 	}
 	s.own = ownership.New(ownershipStore{st: s.st, s: s}, ownershipHost{s: s})
 	if s.m != nil {
-		s.m.SetRemoteHeld(s.own.IsRemoteOnly)
+		s.m.SetRemoteHeld(s.own.RemoteOnlySet)
 	}
 	s.ch.OnAgentJoined = func(ch, sid string) {
 		if s.own != nil {

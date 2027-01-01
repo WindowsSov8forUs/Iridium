@@ -2773,3 +2773,101 @@ func TestOwnershipStage3cRegressions(t *testing.T) {
 		}
 	})
 }
+
+type countOwnStore struct {
+	ownershipStore
+	list, listFar, get int
+}
+
+func (c *countOwnStore) List() ([]ownership.Record, error) {
+	c.list++
+	return c.ownershipStore.List()
+}
+func (c *countOwnStore) ListFarOwnership() (map[string]ownership.FarSnapshot, error) {
+	c.listFar++
+	return c.ownershipStore.ListFarOwnership()
+}
+func (c *countOwnStore) Get(sid string) (ownership.Record, bool, error) {
+	c.get++
+	return c.ownershipStore.Get(sid)
+}
+
+type countOwnHost struct {
+	ownershipHost
+	allSeats, localCh int
+}
+
+func (c *countOwnHost) AllLocalSeats() (map[string][]ownership.Seat, map[string]bool, error) {
+	c.allSeats++
+	return c.ownershipHost.AllLocalSeats()
+}
+func (c *countOwnHost) LocalChannels(sid string) ([]ownership.Seat, error) {
+	c.localCh++
+	return c.ownershipHost.LocalChannels(sid)
+}
+
+func TestWholeListRemoteHeldConstantReads(t *testing.T) {
+	measure := func(n int) (list, listFar, allSeats, get, localCh int) {
+		a, r := start(t), start(t)
+		app := pairLink(t, r, a).App
+		ca := makeChannel(t, a, "ca")
+		cr := makeChannel(t, r, "cr")
+		var roMS api.ChannelMembers
+		a.want(200, "web", "POST", "/v1/internal/channels/"+ca+"/members", api.NewMember{Agent: api.AgentClaude, Node: app, Nick: "RO"}, &roMS)
+		remoteOnly := roMS.Members[slices.IndexFunc(roMS.Members, func(m api.ChannelMember) bool { return m.Nick == "RO" })].Session
+		waitCond(t, "remote-only synced", func() bool {
+			v, ok := r.s.own.Inspect(remoteOnly)
+			return ok && v.Home == a.s.self+"/"+ca
+		})
+		dual := make([]string, 0, n)
+		for i := range n {
+			sid := addLocalAgent(t, r, cr, "D"+strconv.Itoa(i))
+			_ = r.s.m.Stop(context.Background(), sid)
+			a.want(200, "web", "POST", "/v1/internal/channels/"+ca+"/members", api.NewMember{Session: sid, Node: app, Nick: "P" + strconv.Itoa(i)}, nil)
+			dual = append(dual, sid)
+		}
+		waitCond(t, "dual seats synced", func() bool {
+			for _, sid := range dual {
+				v, ok := r.s.own.Inspect(sid)
+				if !ok || !slices.ContainsFunc(v.RunsIn, func(s ownership.Seat) bool { return s.Channel == a.s.self+"/"+ca }) {
+					return false
+				}
+			}
+			return true
+		})
+		cs := &countOwnStore{ownershipStore: ownershipStore{st: r.s.st, s: r.s}}
+		ch := &countOwnHost{ownershipHost: ownershipHost{s: r.s}}
+		oldOwn := r.s.own
+		r.s.own = ownership.New(cs, ch)
+		r.s.m.SetRemoteHeld(r.s.own.RemoteOnlySet)
+		defer func() {
+			r.s.own.Close()
+			r.s.own = oldOwn
+			r.s.m.SetRemoteHeld(oldOwn.RemoteOnlySet)
+		}()
+
+		rows, err := r.s.m.List(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		have := make(map[string]bool, len(rows))
+		for _, row := range rows {
+			have[row.ID] = true
+		}
+		if have[remoteOnly] {
+			t.Fatalf("n=%d: remote-only session %s leaked into list", n, remoteOnly)
+		}
+		for _, sid := range dual {
+			if !have[sid] {
+				t.Fatalf("n=%d: dual-seated session %s missing from list", n, sid)
+			}
+		}
+		return cs.list, cs.listFar, ch.allSeats, cs.get, ch.localCh
+	}
+	l2, lf2, as2, g2, lc2 := measure(2)
+	l20, lf20, as20, g20, lc20 := measure(20)
+	if l2 != l20 || lf2 != lf20 || as2 != as20 || g2 != 0 || g20 != 0 || lc2 != 0 || lc20 != 0 {
+		t.Fatalf("expected constant reads with zero per-session lookups, got n=2:(%d,%d,%d,%d,%d) n=20:(%d,%d,%d,%d,%d)",
+			l2, lf2, as2, g2, lc2, l20, lf20, as20, g20, lc20)
+	}
+}
