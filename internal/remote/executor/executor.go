@@ -131,6 +131,7 @@ type Executor struct {
 	mu    sync.Mutex
 	conn  *wire.Conn
 	up    *wire.Conn // conn, once its hello is answered
+	anew  bool       // conn is ended to say a new hello (SetWithState), not lost
 	holds map[string]*holder
 	runs  map[string]*running  // run's, by their ID
 	terms     map[string]*terminal // terminals, by their ID
@@ -192,7 +193,12 @@ func (e *Executor) Run(ctx context.Context) error {
 		if errors.Is(err, ErrRefused) {
 			return err
 		}
-		if time.Since(start) > time.Minute || errors.Is(err, handoff.ErrStarting) {
+		// Ended by its owner changing what it allows: no failure to wait longer after.
+		e.mu.Lock()
+		anew := e.anew
+		e.anew = false
+		e.mu.Unlock()
+		if anew || time.Since(start) > time.Minute || errors.Is(err, handoff.ErrStarting) {
 			wait = time.Second
 		}
 		e.o.Logf("executor: connection ended: %v; again in %v", err, wait)
@@ -507,6 +513,7 @@ func (e *Executor) SetWithState(shell, cu, link, shellModOff, cuModOff bool, roo
 	e.mu.Lock()
 	same := e.shell == shell && e.cu == cu && e.link == link && e.shellModOff == shellModOff && e.cuModOff == cuModOff && slices.Equal(e.roots, roots)
 	e.shell, e.cu, e.link, e.shellModOff, e.cuModOff, e.roots = shell, cu, link, shellModOff, cuModOff, slices.Clone(roots)
+	e.anew = e.anew || !same && e.conn != nil
 	e.mu.Unlock()
 	if !same {
 		e.o.Logf("executor: set: shell %v, cu %v, link %v, modOff(%v,%v), roots %s", shell, cu, link, shellModOff, cuModOff, strings.Join(roots, ", "))
