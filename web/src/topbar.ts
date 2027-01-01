@@ -10,6 +10,8 @@ const onOff = (key: string) => {
 
 /** 聊天记录's key. */
 export const barLog = onOff("ir.bar.log");
+/** 终端's key (default off in every layout; kumo #266). */
+export const barTerm = onOff("ir.bar.term");
 /** The link's delay written out, not a dot on [Ir]. */
 export const barLink = onOff("ir.bar.link");
 /** 小电脑's key there while nothing of it goes on too. */

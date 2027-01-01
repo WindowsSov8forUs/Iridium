@@ -8,7 +8,7 @@ import { api, queryClient } from "../src/api/client";
 import type { App, Me, Term } from "../src/api/types.gen";
 import { t } from "../src/i18n";
 import * as ttyOpen from "../src/tty/open";
-import { hideTerm, pickTerm } from "../src/tty/open";
+import { channelTermTarget, hideTerm, pickTerm, termName } from "../src/tty/open";
 import TermWindow from "../src/tty/frame";
 
 let mockMe: Partial<Me> | undefined;
@@ -135,5 +135,51 @@ test("a terminal opened on another machine from the window's head", async () => 
     queryClient.removeQueries({ queryKey: ["terms"] });
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
+  }
+});
+
+test("remote Link terminal tab strips node prefix and channelTermTarget resolves group bound folder", () => {
+  expect(termName({ id: "t-58f8", cols: 80, rows: 24, started: 1 })).toBe(`${t("tty.shell")} 58f8`);
+  expect(termName({ id: "qcucng4ctbuimkpy/t-6f2a", computer: "qcucng4ctbuimkpy", cols: 80, rows: 24, started: 1 })).toBe(`${t("tty.shell")} 6f2a`);
+
+  const targets: App[] = [
+    { id: "host", name: "Kumo-2", host: true, online: true, usedToday: 0 },
+    { id: "otae", name: "otae", type: "iridium", online: true, usedToday: 0, linkGrant: { bash: true } },
+    { id: "mac-1", name: "kumodeMac", online: true, usedToday: 0, computer: { os: "darwin", home: "/Users/kumo", sep: "/", agents: [], shell: true, seenAt: 1 } },
+  ];
+  const guilds = [
+    { id: 1, name: "Iridium", path: "/home/iridium/kumo/Iridium" },
+    { id: 2, name: "MacProj", path: "mac-1:/Users/kumo/proj", computer: "mac-1", folder: "/Users/kumo/proj" },
+    { id: 3, name: "Unbound", path: "" },
+    { id: 4, name: "Gone", path: "/tmp/gone", gone: true },
+  ];
+  const list = [
+    { id: "ch-local", workspace: 1, agent: "claude", status: "idle", cwd: "", name: "c1", updatedAt: 1 },
+    { id: "ch-mac", workspace: 2, agent: "claude", status: "idle", cwd: "", name: "c2", updatedAt: 1 },
+    { id: "ch-unbound", workspace: 3, agent: "claude", status: "idle", cwd: "", name: "c3", updatedAt: 1 },
+    { id: "ch-gone", workspace: 4, agent: "claude", status: "idle", cwd: "", name: "c4", updatedAt: 1 },
+  ] as never;
+  const farGuilds = [{ id: 9, node: "otae", name: "RemoteRepo", path: "/home/otae/repo" }];
+  const farChannels = [{ id: "otae/ch-far", node: "otae", workspace: 9, agent: "claude", status: "idle", cwd: "", name: "cf", updatedAt: 1 }] as never;
+
+  expect(channelTermTarget({ id: "ch-local", targets, list, guilds })).toEqual({ computer: "", cwd: "/home/iridium/kumo/Iridium" });
+  expect(channelTermTarget({ id: "ch-mac", targets, list, guilds })).toEqual({ computer: "mac-1", cwd: "/Users/kumo/proj" });
+  expect(channelTermTarget({ id: "ch-unbound", targets, list, guilds })).toEqual({ computer: "" });
+  expect(channelTermTarget({ id: "ch-gone", targets, list, guilds })).toEqual({ computer: "" });
+  expect(channelTermTarget({ id: "otae/ch-far", targets, list, guilds, farChannels, farGuilds })).toEqual({ computer: "otae", cwd: "/home/otae/repo" });
+});
+
+test("openAnyTerm passes channel group folder cwd when no shell is running yet", async () => {
+  vi.spyOn(api, "terms").mockResolvedValue([]);
+  const made: Term = { id: "t-9abc", cols: 100, rows: 30, started: 10, pinned: true, cwd: "/home/iridium/kumo/Iridium" };
+  const termNewSpy = vi.spyOn(api, "termNew").mockResolvedValue(made);
+  try {
+    queryClient.removeQueries({ queryKey: ["terms"] });
+    await ttyOpen.openAnyTerm("", "/home/iridium/kumo/Iridium");
+    expect(termNewSpy).toHaveBeenCalledWith(expect.objectContaining({ cwd: "/home/iridium/kumo/Iridium" }));
+  } finally {
+    hideTerm();
+    queryClient.removeQueries({ queryKey: ["terms"] });
+    vi.restoreAllMocks();
   }
 });

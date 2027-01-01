@@ -9,7 +9,7 @@ import { useQuery } from "../../api/query";
 import { Archive, Bot, Check, ChevronDown, History, Plus, TextSearch, Users } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { api, farPeopleOf, rawPeople, setFarPeople } from "../../api/client";
-import { TypeBot, type Agent, type AgentChoices, type App, type ChannelBot, type ChannelMember, type ChannelMembers, type Script, type Viewer } from "../../api/types.gen";
+import { TypeBot, type Agent, type AgentChoices, type App, type ChannelBot, type ChannelMember, type ChannelMembers, type Guilds, type NodeRows, type Script, type Session, type Viewer } from "../../api/types.gen";
 import { agentsAt, appsAt, useApps, useAppsAt, useMe, useHostAccess } from "../../data";
 import { t, useLang } from "../../i18n";
 import { prefetchChannelCards, recentKindsQ } from "../../libraries";
@@ -19,7 +19,7 @@ import { choicesQ, HERE, type At } from "../choices";
 import { isAway } from "../../stream";
 import { errText, toast } from "../../toast";
 import { change } from "../../pending";
-import { agentName, Avatar, cn, IconKey, PeerFace, Tip, MenuPortal } from "../../ui";
+import { agentName, Avatar, cn, IconKey, PeerFace, TerminalIcon, Tip, MenuPortal } from "../../ui";
 import { useAgentColor } from "../../agentcolor";
 import { Marked } from "../../marked";
 import { Face, MemberFace, MemberPic } from "./face";
@@ -42,8 +42,9 @@ import { ruleLine } from "./scripts";
 import { triggerWords, useRecvName } from "./recv";
 import { useChannelWork, WorkFaces, WorkGroups, WorkKey } from "./workkey";
 import { CUScreenKey } from "./cuscreen";
-import { barLog, usePortraitBar } from "../../topbar";
+import { barLog, barTerm, usePortraitBar } from "../../topbar";
 import { hideLog, logAhead, showLog, useLog } from "./chatlog";
+import { channelTermTarget, mayShell, openAnyTerm, termAhead } from "../../tty/open";
 import { StageKey } from "./stage";
 import { actsOf } from "./menu";
 import { peopleOf } from "./setup";
@@ -215,6 +216,8 @@ export function TopRight({ id }: { id: string }) {
   const bar = usePortraitBar();
   const logKey = barLog.use();
   const logOpen = useLog((l) => !!l?.open && l.channel === id);
+  const termKey = barTerm.use();
+  const shellTargets = (apps?.apps ?? []).filter((a) => mayShell(a, meRow));
   const showPlusKey = !phone || bar.invite;
   const mergeWorkOnPhone = phone && !bar.splitFaces;
   const [listOpen, setListOpen] = useState(false);
@@ -251,6 +254,29 @@ export function TopRight({ id }: { id: string }) {
       {logKey && (
         <IconKey label={t("log.title")} tipSide="bottom" data-log-key={id} {...prefetchAhead(() => logAhead(id))} aria-expanded={logOpen} onClick={() => (logOpen ? hideLog() : showLog(id))} className={cn("aria-expanded:g-picked", phone && "h-9 w-8 pointer-coarse:h-9 pointer-coarse:w-8")}>
           <TextSearch size={16} />
+        </IconKey>
+      )}
+      {termKey && shellTargets.length > 0 && (
+        <IconKey
+          data-top-term=""
+          label={t("tty.title")}
+          tipSide="bottom"
+          {...prefetchAhead(termAhead)}
+          onClick={() => {
+            const nr = getCarried<NodeRows>("noderows") ?? qc.getQueryData<NodeRows>(["noderows"]);
+            const target = channelTermTarget({
+              id,
+              targets: shellTargets,
+              list: getCarried<Session[]>("list"),
+              guilds: getCarried<Guilds>("guilds")?.guilds,
+              farChannels: nr?.channels,
+              farGuilds: nr?.guilds,
+            });
+            void openAnyTerm(target.computer, target.cwd);
+          }}
+          className={phone ? "h-9 w-8 pointer-coarse:h-9 pointer-coarse:w-8" : undefined}
+        >
+          <TerminalIcon size={16} />
         </IconKey>
       )}
       <CUScreenKey id={id} hideIdleOnPhone={!bar.cu} />

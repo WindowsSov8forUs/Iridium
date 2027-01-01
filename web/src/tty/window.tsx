@@ -121,7 +121,7 @@ export default function TermPage({ tabs, x, active, phone, down, onDown }: { tab
   const seen = drawn.some((v) => v.id === face) ? face : x.id;
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <header className={cn("flex h-12 shrink-0 items-center gap-1 pr-12 pointer-coarse:h-13 pointer-coarse:pr-13", phone ? "pl-1" : "pl-2")}>
+      <header className={cn("flex h-12 shrink-0 items-center gap-1 pointer-coarse:h-13", phone ? "pr-2 pl-1" : "px-2")}>
         <Dialog.Title className="sr-only">{termName(x)}</Dialog.Title>
         <TermTabs tabs={tabs} at={x.id} phone={phone} />
         <IconKey label={t("tty.new")} disabled={!may} onClick={() => void openShell(x.computer ?? "", x.cwd || undefined)} className="size-7 pointer-coarse:size-8">
@@ -193,7 +193,7 @@ function TermTabs({ tabs, at, phone }: { tabs: Term[]; at: string; phone: boolea
   const first = useRef(true);
   useLayoutEffect(() => {
     const r = row.current;
-    const el = r?.querySelector<HTMLElement>(`[data-tab="${at}"]`);
+    const el = r?.querySelector<HTMLElement>(`[data-tab="${CSS.escape(at)}"]`);
     if (!r || !el) return;
     let to = r.scrollLeft;
     if (el.offsetLeft < to) to = el.offsetLeft;

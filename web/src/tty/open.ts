@@ -8,11 +8,12 @@ import { faultOf } from "../faults";
 import { useEffect, useSyncExternalStore } from "react";
 import { api, queryClient } from "../api/client";
 import { useQuery } from "../api/query";
-import type { App, Me, Term } from "../api/types.gen";
+import type { App, Me, Session, Term, Workspace } from "../api/types.gen";
 import { t } from "../i18n";
-import { NODE_TYPE } from "../node";
+import { isFar, NODE_TYPE } from "../node";
 import { useCarried } from "../store";
 import { errText, toast } from "../toast";
+import { machineOf } from "../tree";
 
 const NONE: Term[] = [];
 // A daemon from before terminals answers no list: none.
@@ -232,8 +233,8 @@ export async function openTermAt(computer: string): Promise<void> {
 }
 
 /** Opens the latest running pinned human shell across any machine, or starts a new one at
- *  fallbackComputer ("": main node) if none is running. */
-export async function openAnyTerm(fallbackComputer: string): Promise<void> {
+ *  fallbackComputer ("": main node) and optional fallbackCwd if none is running. */
+export async function openAnyTerm(fallbackComputer: string, fallbackCwd?: string): Promise<void> {
   const cached = queryClient
     .getQueryData<Term[]>(["terms"])
     ?.filter((x) => !x.ended && !x.line && !x.session && x.pinned)
@@ -257,13 +258,60 @@ export async function openAnyTerm(fallbackComputer: string): Promise<void> {
     /* said as the new one does not open, if it does not */
   }
   if (n !== asked) return;
-  return openShell(fallbackComputer);
+  return openShell(fallbackComputer, fallbackCwd);
+}
+
+/** Resolves the computer and bound folder of the current channel's group for opening a new
+ *  terminal from the channel top bar when no shell is running yet (kumo #266). */
+export function channelTermTarget({
+  id,
+  targets,
+  list,
+  guilds,
+  farChannels,
+  farGuilds,
+}: {
+  id: string;
+  targets: readonly App[];
+  list?: readonly Session[];
+  guilds?: readonly Workspace[];
+  farChannels?: readonly Session[];
+  farGuilds?: readonly Workspace[];
+}): { computer: string; cwd?: string } {
+  const defaultComputer = targets.find((a) => a.host) ? "" : (targets[0]?.id ?? "");
+  const canHost = targets.some((a) => a.host);
+  const canTarget = (appId: string) => targets.some((a) => a.id === appId);
+  const far = isFar(id);
+  const row = far ? farChannels?.find((c) => c.id === id) : list?.find((c) => c.id === id);
+  const wid = row?.workspace ?? 0;
+  if (!row || !wid) return { computer: defaultComputer };
+  if (row.node) {
+    if (!canTarget(row.node)) return { computer: defaultComputer };
+    const g = farGuilds?.find((x) => x.node === row.node && x.id === wid);
+    if (g && !g.gone && !g.computer && g.path && !machineOf(g.path)) {
+      return { computer: row.node, cwd: g.path };
+    }
+    return { computer: row.node };
+  }
+  const g = guilds?.find((x) => x.id === wid);
+  if (!g || g.gone) return { computer: defaultComputer };
+  const mId = g.computer || machineOf(g.path);
+  if (mId) {
+    if (!canTarget(mId)) return { computer: defaultComputer };
+    const folder = g.folder || (g.path.includes(":") ? g.path.slice(g.path.indexOf(":") + 1) : g.path);
+    return { computer: mId, ...(folder ? { cwd: folder } : {}) };
+  }
+  if (g.path && canHost) {
+    return { computer: "", cwd: g.path };
+  }
+  return { computer: defaultComputer };
 }
 
 /** A terminal's name: a command line by its line; a shell as Shell and the four hex digits of its
- *  id, which tell two shells apart (kumo, 2026-12-05). */
+ *  id (stripping any remote node prefix), which tell two shells apart (kumo, 2026-12-05, #266). */
 export function termName(x: Term): string {
-  return x.line || t("tty.shell") + " " + x.id.replace(/^t-/, "");
+  const local = x.id.slice(x.id.lastIndexOf("/") + 1);
+  return x.line || t("tty.shell") + " " + local.replace(/^t-/, "");
 }
 
 /** How a terminal stands, in a word. */

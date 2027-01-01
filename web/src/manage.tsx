@@ -100,7 +100,7 @@ import { FlavorSettings } from "./flavor-settings";
 import { packsAhead } from "./packshelf";
 import { MyScene, useGround } from "./packs";
 import { setMenuKey, useMenuKey } from "./menukey";
-import { barCU, barInvite, barLink, barLog, barSplitFaces } from "./topbar";
+import { barCU, barInvite, barLink, barLog, barSplitFaces, barTerm } from "./topbar";
 import { setQuickQuote, useQuickQuote } from "./quickquote";
 import { setCUScreenAuto, useCUScreenAuto } from "./chat/channel/custream";
 import { sidebarMode, type SidebarMode } from "./sidebarmode";
@@ -936,6 +936,9 @@ function LooksPage({ theme, setTheme }: { theme: ThemePref; setTheme: (v: ThemeP
   const pull = useMenuKey();
   const full = useCUAccess();
   const cuAuto = useCUScreenAuto();
+  const me = useMe().data;
+  const apps = useApps().data?.apps;
+  const shell = apps ? apps.some((a) => mayShell(a, me)) : !!me?.shell;
   return (
     <div className="flex flex-col">
       <Head name={t("settings.looks")} />
@@ -989,18 +992,19 @@ function LooksPage({ theme, setTheme }: { theme: ThemePref; setTheme: (v: ThemeP
           </Field>
         )}
       </Block>
-      <TopBarBlock cu={full} />
+      <TopBarBlock cu={full} shell={shell} />
     </div>
   );
 }
 
-/** 顶栏: the keys it may have besides (topbar.ts), all off at first; but for 聊天记录's, the phone's
- *  layout's alone. cu: whether 小电脑 is theirs to use. */
-function TopBarBlock({ cu }: { cu: boolean }) {
+/** 顶栏: the keys it may have besides (topbar.ts), all off at first; but for 聊天记录 and 终端,
+ *  the phone's layout's alone. cu/shell: whether 小电脑 / 终端 is theirs to use. */
+function TopBarBlock({ cu, shell }: { cu: boolean; shell: boolean }) {
   const phone = usePhone();
   return (
     <Block title={t("looks.bar")}>
       <BarRow label={t("log.title")} of={barLog} />
+      {shell && <BarRow label={t("tty.title")} of={barTerm} />}
       {phone && (
         <>
           <BarRow label={t("looks.barLink")} of={barLink} />
