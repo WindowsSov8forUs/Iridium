@@ -631,6 +631,120 @@ describe("a node's agent's menu (docs/link.md \"谁\"; kumo, 2026-12-08: 远端�
     }
   });
 
+  test("RemoveAsk offers remove-only after non-409 archive failure and resets on reopen or member switch", async () => {
+    setLang("zh");
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const makeRow = (sid: string, nick: string) =>
+      agentRow(sid, {
+        member: `otae/agent:${sid}`,
+        session: sid,
+        nick,
+        agent: "claude",
+        on: [],
+        ownership: { forChannel: true, home: "otae/c1", canArchive: true, mustArchive: true, rev: 1, runsIn: [{ channel: "otae/c1", name: "One" }], otherChannelsCount: 0 },
+      });
+    const row1 = makeRow("s1", "Mio");
+    const row2 = makeRow("s2", "Rin");
+    const deletes: string[] = [];
+    let deleteStatus = 503;
+    let deleteBody: Record<string, string> = { code: "node_offline", message: "offline" };
+    let getCount = 0;
+    const prevFetch = globalThis.fetch;
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = (init?.method ?? "GET").toUpperCase();
+      if (method === "DELETE") {
+        deletes.push(url);
+        if (deleteStatus >= 400) {
+          return new Response(JSON.stringify(deleteBody), { status: deleteStatus, headers: { "content-type": "application/json" } });
+        }
+        return new Response(JSON.stringify({ channel: "c1", joined: true, members: [], apps: [], logins: [] }), { status: 200, headers: { "content-type": "application/json" } });
+      }
+      if (url.endsWith("/v1/guild.member.list")) {
+        return new Response(JSON.stringify({ data: [] }), { status: 200, headers: { "content-type": "application/json" } });
+      }
+      if (url.includes("/members") && method === "GET") {
+        getCount++;
+        return new Response(JSON.stringify({ channel: "c1", joined: true, members: [], apps: [], logins: [] }), { status: 200, headers: { "content-type": "application/json" } });
+      }
+      return new Response("{}", { status: 404 });
+    }) as typeof fetch;
+
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const root = createRoot(host);
+    const closed: boolean[] = [];
+    const render = async (open: boolean, a: ReturnType<typeof makeRow>) => {
+      await act(async () => {
+        root.render(
+          <QueryClientProvider client={qc}>
+            <Tooltip.Provider>
+              <RemoveAsk channel="otae/c1" a={a} anchor={{ current: document.body }} open={open} onOpenChange={(o) => closed.push(o)} />
+            </Tooltip.Provider>
+          </QueryClientProvider>,
+        );
+      });
+    };
+    const buttonLabels = () => [...document.querySelectorAll<HTMLButtonElement>('[role="alertdialog"] button')].map((b) => b.textContent?.trim());
+    const clickButton = async (label: string) => {
+      const btn = [...document.querySelectorAll<HTMLButtonElement>('[role="alertdialog"] button')].find((b) => b.textContent?.trim() === label);
+      expect(btn, label).toBeDefined();
+      await act(async () => {
+        btn!.click();
+      });
+    };
+
+    try {
+      // 1. Normally only 取消 and 移出并归档 are shown for a single-channel agent.
+      qc.setQueryData<ChannelMembers>(["members", "otae/c1"], { channel: "c1", joined: true, members: [{ member: row1.member, session: "s1", nick: "Mio", agent: "claude", on: [], ownership: row1.ownership }], apps: [], logins: [] });
+      await render(true, row1);
+      expect(buttonLabels()).toEqual([t("me.cancel"), t("channel.removeArchive")]);
+
+      // 2. 409 conflict refreshes members and does NOT reveal 仅移出.
+      deleteStatus = 409;
+      deleteBody = { code: "conflict", message: "ownership changed" };
+      const getsBefore = getCount;
+      await clickButton(t("channel.removeArchive"));
+      await until(() => deletes.length === 1 && getCount > getsBefore);
+      expect(buttonLabels()).toEqual([t("me.cancel"), t("channel.removeArchive")]);
+      expect(closed).toEqual([]);
+
+      // 3. Non-409 archive failure (e.g. 503 offline) keeps dialog open and reveals 仅移出.
+      deleteStatus = 503;
+      deleteBody = { code: "node_offline", message: "offline" };
+      await clickButton(t("channel.removeArchive"));
+      await until(() => buttonLabels().includes(t("channel.removeOnly")));
+      expect(closed).toEqual([]);
+
+      // 4. Closing and reopening resets 仅移出.
+      await render(false, row1);
+      await render(true, row1);
+      expect(buttonLabels()).toEqual([t("me.cancel"), t("channel.removeArchive")]);
+
+      // 5. Switching to another agent resets 仅移出 too.
+      await clickButton(t("channel.removeArchive"));
+      await until(() => buttonLabels().includes(t("channel.removeOnly")));
+      await render(true, row2);
+      expect(buttonLabels()).toEqual([t("me.cancel"), t("channel.removeArchive")]);
+
+      // 6. Clicking 仅移出 after failure sends a plain remove (no archive=1, no expectedRev).
+      await clickButton(t("channel.removeArchive"));
+      await until(() => buttonLabels().includes(t("channel.removeOnly")));
+      deleteStatus = 200;
+      const beforePlain = deletes.length;
+      await clickButton(t("channel.removeOnly"));
+      await until(() => deletes.length === beforePlain + 1);
+      expect(deletes[beforePlain]).not.toContain("archive=1");
+      expect(deletes[beforePlain]).not.toContain("expectedRev=");
+      await until(() => closed.includes(false));
+    } finally {
+      globalThis.fetch = prevFetch;
+      await act(async () => root.unmount());
+      host.remove();
+      qc.clear();
+    }
+  });
+
   test("RemoveAsk follows fresh member ownership updates and uses locale-specific separators", async () => {
     const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     const row = agentRow("s1", {

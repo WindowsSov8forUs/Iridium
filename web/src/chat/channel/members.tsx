@@ -783,6 +783,10 @@ export function RemoveAsk({ channel, a, anchor, open, onOpenChange }: { channel:
   const qc = useQueryClient();
   const list = useList();
   const [busy, setBusy] = useState<"" | "out" | "archive">("");
+  const [archiveFailed, setArchiveFailed] = useState(false);
+  useEffect(() => {
+    setArchiveFailed(false);
+  }, [open, member, channel]);
   const done = () => onOpenChange(false);
   const lang = useLang();
   const fresh = useMembers(channel)?.members.find((m) => m.member === a.member);
@@ -814,6 +818,7 @@ export function RemoveAsk({ channel, a, anchor, open, onOpenChange }: { channel:
       done();
     } catch (e) {
       if ((e as { body?: { code?: string } })?.body?.code === "conflict") void qc.invalidateQueries({ queryKey: ["members", channel] });
+      else if (archive) setArchiveFailed(true);
       toast(t("err.action"), { error: true, description: errText(e) });
     } finally {
       setBusy("");
@@ -832,7 +837,7 @@ export function RemoveAsk({ channel, a, anchor, open, onOpenChange }: { channel:
             canArchive ? (
               <>
                 <SecondKey onClick={done}>{t("me.cancel")}</SecondKey>
-                {!mustArchive && (
+                {(!mustArchive || archiveFailed) && (
                   <SecondKey disabled={!!busy} onClick={() => void out(false)}>
                     {t("channel.removeOnly")}
                   </SecondKey>
