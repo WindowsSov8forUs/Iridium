@@ -66,7 +66,7 @@ func (h *autoMemHost) SendSyncSession(context.Context, string, []byte) ([]byte, 
 	return nil, nil
 }
 func (h *autoMemHost) PushOwnership(context.Context, string, []byte) error { return nil }
-func (h *autoMemHost) ArchiveOwned(context.Context, []string) error {
+func (h *autoMemHost) ArchiveOwned(context.Context, []string, func(string) bool) error {
 	h.calls++
 	h.archived = true
 	return nil

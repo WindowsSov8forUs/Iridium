@@ -67,7 +67,10 @@ func (s *Server) wireSessions() {
 		rm.Login = func(id string) string { r, _ := s.farOf(id); return r.Login }
 		rm.SetArchived = s.farArchived
 		rm.Linked = func() bool { return s.nodeOnline(rm.App) }
-		rm.Takes = []string{sessions.TakesIr, sessions.TakesLinks, sessions.GivesAgentID, sessions.GivesOwnership} // withAgent, linkAgent; linkThere
+		rm.Takes = []string{sessions.TakesIr, sessions.TakesLinks, sessions.GivesAgentID} // withAgent, linkAgent; linkThere
+		if s.own != nil {
+			rm.Takes = append(rm.Takes, sessions.GivesOwnership)
+		}
 		rm.Name = s.ownName
 		// Its hello says its node ID, and this one's this one's: its app here renamed to it
 		// where it is not yet (linkrename.go).
@@ -858,6 +861,7 @@ func (p linkPeer) Open(ctx context.Context, o sessions.Open) (string, error) {
 	}
 	here := ""
 	if o.Resume != "" {
+		defer s.bringingLocks.lock(o.Resume)()
 		switch h := s.st.Kept(drivesKey(app, o.Resume)); {
 		case p.Drives(o.Resume):
 			here = o.Resume
@@ -1059,6 +1063,7 @@ func (p linkPeer) Close(ctx context.Context, id string) error {
 	if err := p.s.st.Keep(droveKey(id, whose), "1"); err != nil {
 		return err
 	}
+	defer p.s.bringingLocks.lock(id)()
 	if rem, _ := p.s.holdersOf(id); !released && len(rem) == 0 && (p.s.ch == nil || len(p.s.ch.Of(id)) == 0) {
 		// /clear leaves a busy old session to finish its turn (session/clear.go);
 		// MoveAgent already moved its ownership row to next, so Close must not cut it off (#3819).

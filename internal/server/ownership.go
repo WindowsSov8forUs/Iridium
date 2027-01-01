@@ -437,8 +437,8 @@ func (h ownershipHost) LegacyFacts(sid string) (ownership.LegacyFacts, error) {
 	return h.s.legacyFactsOf(sid)
 }
 
-func (h ownershipHost) ArchiveOwned(ctx context.Context, sids []string) error {
-	return h.s.archiveOwned(ctx, sids)
+func (h ownershipHost) ArchiveOwned(ctx context.Context, sids []string, owed func(string) bool) error {
+	return h.s.archiveOwned(ctx, sids, owed)
 }
 
 func (s *Server) isWorking(sid string) bool {
@@ -615,6 +615,9 @@ func (s *Server) initOwnership() {
 		s.logf("ownership: startup reconcile: %v", err)
 	}
 }
+
+// SupportsOwnership reports whether this node runs the ownership sync service.
+func (p linkPeer) SupportsOwnership() bool { return p.s.own != nil }
 
 // SyncOwnership implements sessions.OwnershipPeer (opaque passthrough).
 func (p linkPeer) SyncOwnership(ctx context.Context, raw json.RawMessage) (json.RawMessage, error) {
@@ -813,7 +816,61 @@ func channelArchived(vis store.Visibility, ch string) bool {
 // archiveOwned stops & archives local sessions (plus unseated subagents) and removes
 // them from all local channels into each channel's archived list, announcing only in
 // unarchived channels (design.md 8.1-8.2). Does NOT auto-archive emptied channels.
-func (s *Server) archiveOwned(ctx context.Context, sids []string) error {
+type keyLocks struct {
+	mu sync.Mutex
+	m  map[string]*keyLock
+}
+
+type keyLock struct {
+	mu   sync.Mutex
+	refs int
+}
+
+func (k *keyLocks) lock(id string) func() {
+	k.mu.Lock()
+	if k.m == nil {
+		k.m = make(map[string]*keyLock)
+	}
+	e := k.m[id]
+	if e == nil {
+		e = &keyLock{}
+		k.m[id] = e
+	}
+	e.refs++
+	k.mu.Unlock()
+	e.mu.Lock()
+	return func() {
+		e.mu.Unlock()
+		k.mu.Lock()
+		e.refs--
+		if e.refs == 0 {
+			delete(k.m, id)
+		}
+		k.mu.Unlock()
+	}
+}
+
+func (k *keyLocks) lockAll(ids []string) func() {
+	if len(ids) == 0 {
+		return func() {}
+	}
+	sorted := slices.Clone(ids)
+	slices.Sort(sorted)
+	sorted = slices.Compact(sorted)
+	unlocks := make([]func(), 0, len(sorted))
+	for _, id := range sorted {
+		if id != "" {
+			unlocks = append(unlocks, k.lock(id))
+		}
+	}
+	return func() {
+		for i := len(unlocks) - 1; i >= 0; i-- {
+			unlocks[i]()
+		}
+	}
+}
+
+func (s *Server) archiveOwned(ctx context.Context, sids []string, owed func(string) bool) error {
 	var local []string
 	seen := map[string]bool{}
 	for _, id := range sids {
@@ -822,6 +879,10 @@ func (s *Server) archiveOwned(ctx context.Context, sids []string) error {
 		}
 		seen[id] = true
 		local = append(local, id)
+	}
+	defer s.bringingLocks.lockAll(local)()
+	if owed != nil {
+		local = slices.DeleteFunc(local, func(id string) bool { return !owed(id) })
 	}
 	if len(local) == 0 {
 		return nil
@@ -909,6 +970,7 @@ func (s *Server) drainPendingUnseats(_ context.Context) {
 	clear(s.pendingUnseat)
 	s.unseatMu.Unlock()
 	slices.Sort(sids)
+	defer s.bringingLocks.lockAll(sids)()
 	var active []string
 	for _, id := range sids {
 		if s.ch == nil || len(s.ch.Of(id)) == 0 {
@@ -1098,10 +1160,7 @@ func (s *Server) onOwnerCleared(oldSID, nextSID string) {
 	if oldSID == "" || nextSID == "" || oldSID == nextSID || s.far == nil {
 		return
 	}
-	v, _ := s.ownArchMu.LoadOrStore(oldSID, &sync.Mutex{})
-	mu := v.(*sync.Mutex)
-	mu.Lock()
-	defer mu.Unlock()
+	defer s.ownArchMu.lock(oldSID)()
 	app := s.far.Far(oldSID)
 	if app == "" {
 		return
@@ -1216,13 +1275,16 @@ func (s *Server) onOwnerArchived(sid string, force bool, who *caller) {
 	if sid == "" || s.far == nil || s.far.Far(sid) == "" {
 		return
 	}
-	v, _ := s.ownArchMu.LoadOrStore(sid, &sync.Mutex{})
-	mu := v.(*sync.Mutex)
-	mu.Lock()
-	defer mu.Unlock()
-	if !force && s.own != nil {
-		if snap, ok := s.own.FarSnapshot(sid); ok && !snap.View.Archived {
-			return
+	defer s.ownArchMu.lock(sid)()
+	if s.own != nil {
+		// Clean up each archiving revision at most once so a late duplicate push
+		// cannot unseat an agent that has already been brought back (#4173).
+		if snap, ok := s.own.FarSnapshot(sid); ok {
+			done, _ := s.ownArchRev.Load(sid)
+			if !force && (!snap.View.Archived || done == snap.Rev) {
+				return
+			}
+			s.ownArchRev.Store(sid, snap.Rev)
 		}
 	}
 	ctx := context.Background()

@@ -710,6 +710,9 @@ func (s *Server) addPreparedAgent(ctx context.Context, c caller, ch string, st *
 	id := req.Session
 	var started, restored, attachedFar bool
 	if id != "" {
+		if _, far := s.farOf(id); far || req.App != "" {
+			defer s.ownArchMu.lock(id)()
+		}
 		if req.App != "" {
 			var err error
 			id, attachedFar, err = s.farAttach(ctx, c, req.App, id, ch)
@@ -741,14 +744,17 @@ func (s *Server) addPreparedAgent(ctx context.Context, c caller, ch string, st *
 			rollbackFar()
 			return "", fmt.Errorf("%w: %s is a channel, not an agent's session", session.ErrBadRequest, id)
 		}
-		if agent.Archived {
+		_, far := s.farOf(id)
+		inArchived := far && s.st.Kept(archivedKey(ch, s.agentID(id))) != ""
+		if agent.Archived || inArchived {
 			var err error
-			if s.far != nil {
-				if app := s.far.Far(id); app != "" {
-					err = s.far.Remote(app).ArchiveIn(ctx, id, ch, false)
-				} else {
-					err = s.ss.Archive(ctx, id, false)
+			if app := s.far.Far(id); app != "" {
+				if inArchived && s.own != nil && s.peerOwnership(app) {
+					if err := s.own.SyncPeerNow(ctx, app, id); err != nil {
+						s.logf("ownership: sync recoverable before restore %s/%s: %v", app, id, err)
+					}
 				}
+				err = s.far.Remote(app).ArchiveIn(ctx, id, ch, false)
 			} else {
 				err = s.ss.Archive(ctx, id, false)
 			}

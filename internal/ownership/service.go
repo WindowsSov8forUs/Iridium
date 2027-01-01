@@ -60,7 +60,7 @@ type Host interface {
 	SendSyncOwnership(ctx context.Context, peer string, raw []byte) ([]byte, error)
 	SendSyncSession(ctx context.Context, peer string, raw []byte) ([]byte, error)
 	PushOwnership(ctx context.Context, peer string, raw []byte) error
-	ArchiveOwned(ctx context.Context, sids []string) error
+	ArchiveOwned(ctx context.Context, sids []string, owed func(sid string) bool) error
 	IsWorking(session string) bool
 	PeerJoining(session, peer string) bool
 	OnOwnerArchived(sid string)
@@ -359,6 +359,9 @@ func (s *Service) CanRestoreForPeer(sid, peer, chID string, hasDrove bool) error
 	if sid == "" || peer == "" {
 		return ErrNotRecoverable
 	}
+	if chID == "" && s.host.PeerSupportsOwnership(peer) {
+		return ErrNotRecoverable
+	}
 	rec, ok, err := s.st.Get(sid)
 	if err != nil {
 		return err
@@ -505,7 +508,7 @@ func (s *Service) DrainPendingArchives(ctx context.Context) {
 	clear(s.pendingArch)
 	s.retryMu.Unlock()
 	slices.Sort(sids)
-	if err := s.host.ArchiveOwned(ctx, sids); err != nil {
+	if err := s.host.ArchiveOwned(ctx, sids, s.owes); err != nil {
 		s.host.Logf("ownership: archive owned %v: %v", sids, err)
 	}
 }
@@ -562,7 +565,7 @@ func (s *Service) tryAutoArchive(ctx context.Context, sid string) {
 		return
 	}
 	mu.Unlock()
-	if err := s.host.ArchiveOwned(ctx, []string{sid}); err != nil {
+	if err := s.host.ArchiveOwned(ctx, []string{sid}, s.owes); err != nil {
 		s.host.Logf("ownership: auto archive %s: %v", sid, err)
 	}
 }
@@ -922,4 +925,22 @@ func (s *Service) waitLeaving(sid string) {
 		v.(*sync.Mutex).Lock()
 		v.(*sync.Mutex).Unlock()
 	}
+}
+
+// owes re-checks under sid's lock right as archiving starts so a session restored
+// or re-seated after being queued is left untouched (#4173).
+func (s *Service) owes(sid string) bool {
+	mu := s.sessionLock(sid)
+	mu.Lock()
+	defer mu.Unlock()
+	rec, ok, err := s.st.Get(sid)
+	if err != nil || !ok {
+		return false
+	}
+	_, archived, err := s.host.SessionExists(sid)
+	if err != nil {
+		return false
+	}
+	local, err := s.host.LocalChannels(sid)
+	return err == nil && NeedsArchive(rec, local, archived)
 }

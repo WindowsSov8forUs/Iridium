@@ -1315,13 +1315,13 @@ func (h *slowTestHost) PushOwnership(ctx context.Context, _ string, raw []byte) 
 func (h *slowTestHost) LegacyFacts(string) (ownership.LegacyFacts, error) {
 	return ownership.LegacyFacts{}, nil
 }
-func (h *slowTestHost) ArchiveOwned(context.Context, []string) error { return nil }
-func (h *slowTestHost) IsWorking(string) bool                        { return false }
-func (h *slowTestHost) PeerJoining(string, string) bool              { return false }
-func (h *slowTestHost) OnOwnerCleared(string, string)                {}
-func (h *slowTestHost) ClearedTo(string) string                      { return "" }
-func (h *slowTestHost) OnOwnerArchived(string)                       {}
-func (h *slowTestHost) Logf(string, ...any)                          {}
+func (h *slowTestHost) ArchiveOwned(context.Context, []string, func(string) bool) error { return nil }
+func (h *slowTestHost) IsWorking(string) bool                                           { return false }
+func (h *slowTestHost) PeerJoining(string, string) bool                                 { return false }
+func (h *slowTestHost) OnOwnerCleared(string, string)                                   {}
+func (h *slowTestHost) ClearedTo(string) string                                         { return "" }
+func (h *slowTestHost) OnOwnerArchived(string)                                          {}
+func (h *slowTestHost) Logf(string, ...any)                                             {}
 
 // Phase 3 acceptance: A->B->C chained archive, non-home restore, plain leave vs
 // whole-archive (?archive=1, 403/409, otherChannelsCount, leave announcements),
@@ -2080,7 +2080,7 @@ func TestOwnershipStage3cRegressions(t *testing.T) {
 			return err == nil && st.Archived && len(a.s.archivedOf(ca)) == 1
 		})
 		rm := a.s.far.Remote(app)
-		if _, err := rm.Open(context.Background(), sessions.Open{Resume: c, Only: true}); err != nil {
+		if _, err := rm.Open(context.Background(), sessions.Open{Resume: c, Only: true, ChannelID: ca}); err != nil {
 			t.Fatal(err)
 		}
 		if err := rm.Close(context.Background(), c); err != nil {
@@ -2319,14 +2319,28 @@ func TestOwnershipStage3cRegressions(t *testing.T) {
 		// Immediate restore from ca (syncing recoverable before Open) succeeds.
 		a.want(200, "web", "POST", "/v1/internal/channels/"+ca+"/archived/"+url.PathEscape(mem), nil, nil)
 		waitCond(t, "restored in ca", func() bool { st, err := r.s.m.State(c); return err == nil && !st.Archived && a.s.ch.In(ca, c) })
-		// Old peer omitting ChannelID still restores via drove:/peer recoverable check.
+		// New peer omitting ChannelID must be refused (#4173 item 7).
 		a.want(200, "web", "DELETE", "/v1/internal/channels/"+ca+"/members/"+url.PathEscape(mem)+"?archive=1", nil, nil)
-		waitCond(t, "re-archived for old peer check", func() bool { st, err := r.s.m.State(c); return err == nil && st.Archived })
+		waitCond(t, "re-archived for empty ChannelID check", func() bool { st, err := r.s.m.State(c); return err == nil && st.Archived })
 		rm := a.s.far.Remote(app)
-		if _, err := rm.Open(context.Background(), sessions.Open{Resume: c, Only: true}); err != nil {
+		if _, err := rm.Open(context.Background(), sessions.Open{Resume: c, Only: true}); err == nil {
+			t.Fatal("expected new-peer Open without ChannelID to be refused")
+		}
+		// Real old peer omitting ChannelID still restores via drove:/peer recoverable check.
+		a2, r2 := start(t), start(t)
+		a2.s.own.Close()
+		a2.s.own = nil
+		app2 := pairLink(t, r2, a2).App
+		caOld := makeChannel(t, a2, "ca-old")
+		cOld := addFar(t, a2, app2, caOld, "OldR")
+		memOld := r2.s.self + "/agent:" + cOld
+		a2.want(200, "web", "DELETE", "/v1/internal/channels/"+caOld+"/members/"+url.PathEscape(memOld), nil, nil)
+		waitCond(t, "old-peer agent archived", func() bool { st, err := r2.s.m.State(cOld); return err == nil && st.Archived })
+		rm2 := a2.s.far.Remote(app2)
+		if _, err := rm2.Open(context.Background(), sessions.Open{Resume: cOld, Only: true}); err != nil {
 			t.Fatalf("expected old-peer Open without ChannelID to succeed, got %v", err)
 		}
-		_ = rm.Close(context.Background(), c)
+		_ = rm2.Close(context.Background(), cOld)
 	})
 
 	t.Run("OwnershipViewPerChannelVisibility", func(t *testing.T) {
@@ -2622,5 +2636,88 @@ func TestOwnershipStage3cRegressions(t *testing.T) {
 		// Bringing it back in the listed channel ca still succeeds.
 		a.want(200, "web", "POST", "/v1/internal/channels/"+ca+"/archived/"+url.PathEscape(mem), nil, nil)
 		waitCond(t, "restored in ca", func() bool { st, err := r.s.m.State(c); return err == nil && !st.Archived && a.s.ch.In(ca, c) })
+	})
+
+	t.Run("PatchBackWithoutChannelRefused", func(t *testing.T) {
+		a, r := start(t), start(t)
+		app := pairLink(t, r, a).App
+		ca, other := makeChannel(t, a, "ca"), makeChannel(t, a, "other")
+		c := addFar(t, a, app, ca, "H")
+		waitCond(t, "home synced", func() bool { v, ok := r.s.own.Inspect(c); return ok && v.Home == a.s.self+"/"+ca })
+		mem := r.s.self + "/agent:" + c
+		a.want(200, "web", "DELETE", "/v1/internal/channels/"+ca+"/members/"+url.PathEscape(mem)+"?archive=1", nil, nil)
+		waitCond(t, "archived and listed", func() bool {
+			st, err := r.s.m.State(c)
+			return err == nil && st.Archived && len(a.s.archivedOf(ca)) == 1
+		})
+		off := false
+		if code := a.do("web", "PATCH", "/v1/internal/sessions/"+c, api.SessionPatch{Archived: &off}, nil); code < 400 {
+			t.Fatalf("expected direct unarchive without channel refused, got %d", code)
+		}
+		if st, err := r.s.m.State(c); err != nil || !st.Archived {
+			t.Fatalf("expected session to stay archived on R, st=%+v err=%v", st, err)
+		}
+		if code := a.do("web", "POST", "/v1/internal/channels/"+other+"/members", api.NewMember{Session: c}, nil); code < 400 {
+			t.Fatalf("expected join into unlisted channel refused, got %d", code)
+		}
+		if st, err := r.s.m.State(c); err != nil || !st.Archived || a.s.ch.In(other, c) {
+			t.Fatalf("expected session archived and absent from other, archived=%v inOther=%v err=%v", st.Archived, a.s.ch.In(other, c), err)
+		}
+	})
+
+	t.Run("BackWhileStopping", func(t *testing.T) {
+		a, r := start(t), start(t)
+		app := pairLink(t, r, a).App
+		for i := range 6 {
+			ca := makeChannel(t, a, "bs"+strconv.Itoa(i))
+			nick := "H" + strconv.Itoa(i)
+			c := addFar(t, a, app, ca, nick)
+			waitCond(t, "home", func() bool { v, ok := r.s.own.Inspect(c); return ok && v.Home == a.s.self+"/"+ca })
+			a.send("web", ca, api.Send{Text: "@" + nick + " hello" + strconv.Itoa(i)})
+			waitCond(t, "agent runs", func() bool { st, err := r.s.m.State(c); return err == nil && st.Live })
+			a.want(200, "web", "DELETE", "/v1/internal/channels/"+ca+"/members/"+url.PathEscape(r.s.self+"/agent:"+c), nil, nil)
+			a.want(200, "web", "POST", "/v1/internal/channels/"+ca+"/members", api.NewMember{Session: c, Node: app, Nick: nick}, nil)
+			time.Sleep(500 * time.Millisecond)
+			if st, err := r.s.m.State(c); err != nil || (st.Archived && a.s.ch.In(ca, c)) {
+				t.Fatalf("round %d: seated in ca yet archived on R (archived=%v err=%v)", i, st.Archived, err)
+			}
+		}
+	})
+
+	t.Run("LocalBackAtOnce", func(t *testing.T) {
+		a := start(t)
+		for i := range 15 {
+			ca := makeChannel(t, a, "lb"+strconv.Itoa(i))
+			sid := addLocalAgent(t, a, ca, "L"+strconv.Itoa(i))
+			a.want(200, "web", "PATCH", "/v1/internal/sessions/"+sid, map[string]any{"archived": true}, nil)
+			a.want(200, "web", "PATCH", "/v1/internal/sessions/"+sid, map[string]any{"archived": false}, nil)
+			time.Sleep(150 * time.Millisecond)
+			st, err := a.s.m.State(sid)
+			v, _ := a.s.own.Inspect(sid)
+			if err != nil || st.Archived || (v.Home != "" && !a.s.ch.In(ca, sid)) {
+				t.Fatalf("round %d: archived=%v home=%q inCh=%v err=%v", i, st.Archived, v.Home, a.s.ch.In(ca, sid), err)
+			}
+		}
+	})
+
+	t.Run("BackFromListAtOnce", func(t *testing.T) {
+		a, r := start(t), start(t)
+		app := pairLink(t, r, a).App
+		for i := range 6 {
+			ca, cr := makeChannel(t, a, "blA"+strconv.Itoa(i)), makeChannel(t, r, "blR"+strconv.Itoa(i))
+			c := addLocalAgent(t, r, cr, "L"+strconv.Itoa(i))
+			nick := "H" + strconv.Itoa(i)
+			a.want(200, "web", "POST", "/v1/internal/channels/"+ca+"/members", api.NewMember{Session: c, Node: app, Nick: nick}, nil)
+			waitCond(t, "seat synced", func() bool { v, ok := r.s.own.Inspect(c); return ok && len(v.RunsIn) >= 1 })
+			on := true
+			r.want(200, "web", "PATCH", "/v1/internal/sessions/"+c, api.SessionPatch{Archived: &on}, nil)
+			waitCond(t, "listed at A", func() bool { return len(a.s.archivedOf(ca)) == 1 })
+			a.want(200, "web", "POST", "/v1/internal/channels/"+ca+"/archived/"+url.PathEscape(a.s.archivedOf(ca)[0].Member), nil, nil)
+			a.send("web", ca, api.Send{Text: "@" + nick + " word"})
+			waitCond(t, "heard at R", func() bool { st, err := r.s.m.State(c); return err == nil && st.Live })
+			if st, err := r.s.m.State(c); err != nil || st.Archived || !a.s.ch.In(ca, c) {
+				t.Fatalf("round %d: archived=%v inCh=%v err=%v", i, st.Archived, a.s.ch.In(ca, c), err)
+			}
+		}
 	})
 }

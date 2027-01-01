@@ -148,7 +148,7 @@ func (s *Service) HandleArchiveFromHome(ctx context.Context, peer string, raw js
 		}
 		return json.Marshal(ArchiveFromHomeResp{Session: req.Session, Status: status, Error: err.Error()})
 	}
-	if err := s.host.ArchiveOwned(ctx, []string{req.Session}); err != nil {
+	if err := s.host.ArchiveOwned(ctx, []string{req.Session}, nil); err != nil {
 		return json.Marshal(ArchiveFromHomeResp{Session: req.Session, Status: 500, Error: err.Error()})
 	}
 	rec, _, _ := s.st.Get(req.Session)

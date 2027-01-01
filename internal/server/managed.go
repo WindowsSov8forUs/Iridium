@@ -357,6 +357,13 @@ func (s *Server) removeAgents(ctx context.Context, c caller, ids []string, only 
 	alreadyRefreshed := map[string]bool{}
 	var agentIDs []string
 	if archive {
+		var localIDs []string
+		for _, id := range uniq {
+			if s.far.Far(id) == "" {
+				localIDs = append(localIDs, id)
+			}
+		}
+		defer s.bringingLocks.lockAll(localIDs)()
 		agentIDs = uniq
 		if only != "" {
 			// Also archive channel-less, unshared sessions hung under the removed agent.

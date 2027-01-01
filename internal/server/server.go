@@ -101,7 +101,9 @@ type Server struct {
 	own             *ownership.Service
 	ownConns        sync.Map // peer app -> active sessions.Conn for ownership pushes
 	inArchiveBatch  atomic.Int32
-	ownArchMu       sync.Map // sid -> *sync.Mutex serializing onOwnerArchived
+	bringingLocks   keyLocks // sid -> refcounted mutex serializing local archive and bring-back (#4173)
+	ownArchMu       keyLocks // sid -> refcounted mutex serializing onOwnerArchived, onOwnerCleared, and far bring-back (#4173)
+	ownArchRev      sync.Map // sid -> int64 rev already cleaned up by onOwnerArchived
 	archBy          sync.Map // sid -> caller for in-flight ArchiveFromHome attribution (#3964)
 	peerJoining     sync.Map // peer+"\x00"+sid -> peerJoinEntry (Open before first SyncSession)
 	unseatMu        sync.Mutex

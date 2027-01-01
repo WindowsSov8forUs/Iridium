@@ -240,7 +240,11 @@ func (f *Feed) inFlightInput(id, input string) bool {
 func Serve(ctx context.Context, c Conn, local Sessions, feed *Feed, h *hub.Hub, p Peer, node string, logf func(string, ...any)) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	if err := c.Write(ctx, Msg{Hello: &Hello{Node: node, Methods: Methods(), Gives: []string{TakesIr, GivesChannelUsage, GivesHTTPFiles, GivesAgentID, GivesOwnership}, OwnIDs: true, Wire: WireNow, Version: version.Version}}); err != nil {
+	gives := []string{TakesIr, GivesChannelUsage, GivesHTTPFiles, GivesAgentID}
+	if ot, ok := p.(interface{ SupportsOwnership() bool }); !ok || ot.SupportsOwnership() {
+		gives = append(gives, GivesOwnership)
+	}
+	if err := c.Write(ctx, Msg{Hello: &Hello{Node: node, Methods: Methods(), Gives: gives, OwnIDs: true, Wire: WireNow, Version: version.Version}}); err != nil {
 		return err
 	}
 	var mu sync.Mutex

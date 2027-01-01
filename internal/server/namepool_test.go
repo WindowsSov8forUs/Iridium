@@ -595,7 +595,7 @@ func TestPeerCloseReleasesNameForReuse(t *testing.T) {
 		t.Fatalf("pool after far1 closed: active=%d free=%d", pool.Active, pool.Free)
 	}
 	b.want(200, "web", "POST", "/v1/internal/channels/"+ch+"/members", api.NewMember{Agent: api.AgentClaude, Node: rm.App, Nick: "solepeername"}, nil)
-	resumed, err := rm.Open(t.Context(), sessions.Open{Resume: far1, Login: string(api.AgentClaude)})
+	resumed, err := rm.Open(t.Context(), sessions.Open{Resume: far1, Login: string(api.AgentClaude), ChannelID: ch})
 	if err != nil || resumed != far1 {
 		t.Fatalf("resume far1: resumed=%q err=%v", resumed, err)
 	}
