@@ -267,11 +267,12 @@ test("anyone logged in, a guest too, may add a computer of their own via Link", 
     queryClient.setQueryData(["apps"], { apps: [{ id: "host", host: true, name: "home" }], logins: [login(me)], invites: [] });
     const el = await draw(
       <Dialog.Root open>
-        <SettingsWindow tab="links" theme="auto" setTheme={() => {}} />
+        <SettingsWindow tab="computers" theme="auto" setTheme={() => {}} />
       </Dialog.Root>,
     );
-    expect(el.querySelector('[data-flip="settings:links"]')).not.toBeNull();
-    expect(el.querySelector('[data-flip="item:link-add"]')).not.toBeNull();
+    expect(el.querySelector('[data-flip="settings:computers"]')).not.toBeNull();
+    expect(el.querySelector('[data-flip="item:computer-add"]')).not.toBeNull();
+    if (!me.admin) expect(el.querySelector('[data-flip="settings:links"]')).toBeNull();
   }
 });
 

@@ -748,6 +748,8 @@ export function LinkGroupPicker({
             <PickList
               label={t("link.groups")}
               search={t("group.search")}
+              clearLabel={t("nav.close")}
+              emptyLabel={t("managed.noMatch")}
               items={items}
               lead={
                 <PickRow role="checkbox" aria-checked={all} disabled={!onChange} onPick={toggleAll}>
@@ -836,7 +838,7 @@ export function LinkGroupStrip({
             }
           />
           <PickPop anchor={moreKey.current} align="end">
-            <PickList label={t("link.groups")} search={t("group.search")} items={items}>
+            <PickList label={t("link.groups")} search={t("group.search")} clearLabel={t("nav.close")} emptyLabel={t("managed.noMatch")} items={items}>
               {(g) => (
                 <div key={g.id} className={PICK_ROW}>
                   <GroupMark w={{ name: g.name, ...(g.avatar ? { avatar: g.avatar } : {}), ...(g.color ? { color: g.color } : {}) }} />

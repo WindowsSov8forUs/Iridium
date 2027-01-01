@@ -29,6 +29,11 @@ const WORDS: Record<string, string> = {
   "members.default": "默认",
   "members.reset": "恢复默认",
   "members.defaultAccess": "默认配置",
+  "top.more": "更多",
+  "group.search": "搜索群组",
+  "members.search": "搜索",
+  "managed.noMatch": "无匹配项",
+  "nav.close": "关闭",
 };
 memberKit({
   say: (key, vars) => w(WORDS[key] ?? key, vars),

@@ -138,7 +138,8 @@ describe("isStandbyComputer", () => {
     expect(isStandbyComputer(basePC({ cu: true, roots: ["/x/no-fs"] }))).toBe(false);
     expect(isStandbyComputer(basePC({ program: "ir-script 1", roots: ["/x/no-fs"] }))).toBe(false);
     expect(isStandbyComputer(basePC({ roots: ["/x/no-fs"] }, { online: false }))).toBe(false);
-    expect(isStandbyComputer(basePC({ roots: ["/x/no-fs"] }, { node: PEER }))).toBe(false);
+    expect(isStandbyComputer(basePC({ roots: ["/x/no-fs"], link: true }))).toBe(false);
+    expect(isStandbyComputer(basePC({ roots: ["/x/no-fs"], link: false }, { node: PEER }))).toBe(true);
   });
 });
 
@@ -251,65 +252,168 @@ describe("cross-node member rights & invites", () => {
   });
 });
 
-describe("unified Link page deduplication", () => {
-  test("multiple computers on the same linked machine all appear inside that single Link card, never dropped or duplicated", async () => {
-    const linkedPC1: App = {
-      id: "pc_same_1",
-      name: "StarFX-PC-1",
-      type: "computer",
-      online: true,
+describe("pure Link vs Account desktop direct-connect vs Lite Bash separation", () => {
+  test("Account hosts ir-app devices (desktop app & ir computer join); Lite Bash hosts ir-script; Link hosts servers only", async () => {
+    const deskStandby: App = {
+      id: "pc_desk_1",
+      type: "app",
+      name: "kumodeMacBoo",
       node: PEER,
-      usedToday: 0,
-      owner: { id: "kumo", name: "kumo" },
-      computer: { os: "darwin", arch: "arm64", home: "/Users/kumo", sep: "/", agents: [], seenAt: 1, shell: true, grant: true, program: "iridium 0.3" },
-    };
-    const linkedPC2: App = {
-      id: "pc_same_2",
-      name: "StarFX-PC-2",
-      type: "computer",
-      online: true,
-      node: PEER,
-      usedToday: 0,
-      owner: { id: "alice", name: "alice" },
-      computer: { os: "darwin", arch: "arm64", home: "/Users/alice", sep: "/", agents: [], seenAt: 1, shell: true, grant: true, program: "iridium 0.3" },
-    };
-    const standalonePC: App = {
-      id: "pc_only",
-      name: "LinuxBox",
-      type: "computer",
       online: true,
       usedToday: 0,
       owner: { id: "kumo", name: "kumo" },
-      computer: { os: "linux", arch: "amd64", home: "/home/kumo", sep: "/", agents: [], seenAt: 1, shell: true, grant: true, program: "ir-script 1" },
+      computer: { os: "darwin", arch: "arm64", home: "/Users/kumo", sep: "/", agents: [], seenAt: 1, shell: false, cu: false, link: false, roots: ["/tmp/no-fs"], grant: true, grantFiles: true, program: "ir-app 0.4.0" },
+    };
+    const deskOpen: App = {
+      id: "pc_desk_2",
+      type: "app",
+      name: "luomansideMa",
+      online: true,
+      usedToday: 0,
+      owner: { id: "kumo", name: "kumo" },
+      computer: { os: "darwin", arch: "arm64", home: "/Users/kumo", sep: "/", agents: [], seenAt: 1, shell: true, cu: false, link: false, roots: [], grant: true, grantFiles: true, program: "ir-app 0.4.0" },
+    };
+    const deskOld: App = {
+      id: "pc_desk_old",
+      type: "app",
+      name: "oldMac",
+      online: true,
+      usedToday: 0,
+      owner: { id: "kumo", name: "kumo" },
+      computer: { os: "darwin", arch: "arm64", home: "/Users/kumo", sep: "/", agents: [], seenAt: 1, shell: true, cu: false, roots: ["/Users/kumo/work"], grant: true, grantFiles: false, program: "ir-app 0.3.9" },
+    };
+    const deskCU: App = {
+      id: "pc_desk_cu",
+      type: "app",
+      name: "cuMac",
+      online: true,
+      usedToday: 0,
+      owner: { id: "kumo", name: "kumo" },
+      computer: { os: "darwin", arch: "arm64", home: "/Users/kumo", sep: "/", agents: [], seenAt: 1, shell: true, cu: true, link: false, roots: [], grant: true, grantFiles: true, program: "ir-app 0.4.0" },
+    };
+    // Joined with `ir computer join --cu --no-shell`: CU is on while shell is off.
+    const deskCUNoShell: App = {
+      id: "pc_desk_cu_noshell",
+      type: "app",
+      name: "cuFilesOnly",
+      online: true,
+      usedToday: 0,
+      owner: { id: "kumo", name: "kumo" },
+      computer: { os: "linux", arch: "amd64", home: "/home/kumo", sep: "/", agents: [], seenAt: 1, shell: false, cu: true, link: false, roots: [], grant: true, grantFiles: true, program: "ir-app 0.4.0" },
+    };
+    // Remote device whose global 终端与文件 module is off in its desktop app.
+    const deskModOff: App = {
+      id: "pc_desk_modoff",
+      type: "app",
+      name: "modOffMac",
+      online: true,
+      usedToday: 0,
+      owner: { id: "kumo", name: "kumo" },
+      computer: { os: "darwin", arch: "arm64", home: "/Users/kumo", sep: "/", agents: [], seenAt: 1, shell: false, cu: false, link: false, shellModOff: true, roots: ["/tmp/no-fs"], grant: true, grantFiles: true, program: "ir-app 0.4.0" },
+    };
+    const scriptPC: App = {
+      id: "pc_script_1",
+      type: "app",
+      name: "BBBUNNY",
+      online: true,
+      usedToday: 0,
+      owner: { id: "kumo", name: "kumo" },
+      computer: { os: "windows", arch: "amd64", home: "C:\\Users\\kumo", sep: "\\", agents: [], seenAt: 1, shell: true, grant: true, program: "ir-script 1" },
     };
     const srvLink: ServerLink = { on: true, id: "lk1", name: "StarFX", url: "https://fx.example", app: PEER, connected: true, offered: [] };
+    const grantSpy = vi.spyOn(api, "grantMachine").mockResolvedValue({ ...deskStandby.computer!, shell: true });
+    const patchLinkSpy = vi.spyOn(api, "patchLink").mockResolvedValue({ ...srvLink, on: false });
 
-    queryClient.setQueryData(["apps"], {
+    const payload = {
       ownName: "Kumo-2",
-      apps: [linkedPC1, linkedPC2, standalonePC, PEER_ONLINE],
+      apps: [deskStandby, deskOpen, deskOld, deskCU, deskCUNoShell, deskModOff, scriptPC, PEER_ONLINE],
       logins: [{ app: HERE, id: "kumo", name: "kumo", online: true, usedToday: 0 } as Login],
       invites: [],
       links: [srvLink],
-    } as unknown as Apps);
+    } as unknown as Apps;
+    queryClient.setQueryData(["apps"], payload);
+    vi.spyOn(api, "apps").mockResolvedValue(payload);
 
     const el = await draw(
       <Dialog.Root open>
-        <SettingsWindow tab="links" theme="auto" setTheme={() => {}} />
+        <SettingsWindow tab="me" theme="auto" setTheme={() => {}} />
       </Dialog.Root>,
     );
     await flush();
 
-    // Standalone computer is listed in the computers section; neither linked PC is duplicated there.
-    expect(el.querySelector('[data-flip="item:computer:pc_only"]')).not.toBeNull();
-    expect(el.querySelector('[data-flip="item:computer:pc_same_1"]')).toBeNull();
-    expect(el.querySelector('[data-flip="item:computer:pc_same_2"]')).toBeNull();
+    // Account page shows ir-app devices (not ir-script).
+    const standbyCard = el.querySelector<HTMLElement>('[data-direct-computer="pc_desk_1"]')!;
+    const openCard = el.querySelector<HTMLElement>('[data-direct-computer="pc_desk_2"]')!;
+    expect(standbyCard).not.toBeNull();
+    expect(openCard).not.toBeNull();
+    expect(el.querySelector('[data-flip="item:computer:pc_script_1"]')).toBeNull();
 
-    // Unfolding the StarFX Link card reveals BOTH attached computer rows, and clicking opens ComputerDetail.
-    const starCard = el.querySelector<HTMLElement>('section[aria-label="Link"] [aria-label="StarFX"]')!;
-    await click(starCard.querySelector('[role="button"]'));
-    expect(starCard.querySelector('[data-flip="item:computer:pc_same_1"]')).not.toBeNull();
-    expect(starCard.querySelector('[data-flip="item:computer:pc_same_2"]')).not.toBeNull();
-    await click(starCard.querySelector('[data-flip="item:computer:pc_same_2"]'));
-    expect(el.textContent).toContain("StarFX-PC-2");
+    // Even when a.node is set (another Iridium runs on the machine), m.link=false means Link is OFF
+    // and neither 终端与文件 nor Computer Use is grayed out.
+    const standbyShellSw = standbyCard.querySelector<HTMLButtonElement>(`button[role="switch"][aria-label="${t("computers.shellMod")}"]`)!;
+    const standbyCUSw = standbyCard.querySelector<HTMLButtonElement>(`button[role="switch"][aria-label="${t("computers.cuMod")}"]`)!;
+    const remoteLinkSw = standbyCard.querySelector<HTMLButtonElement>('button[role="switch"][aria-label="Link"]')!;
+    expect(remoteLinkSw.getAttribute("aria-checked")).toBe("false");
+    expect(remoteLinkSw.disabled).toBe(true);
+    expect(standbyShellSw.disabled).toBe(false);
+    expect(standbyCUSw.disabled).toBe(false);
+
+    // Toggling 终端与文件 ON from standby calls { files: true }; toggling OFF calls { files: false }.
+    await click(standbyShellSw);
+    expect(grantSpy).toHaveBeenCalledWith("pc_desk_1", { files: true });
+    await click(openCard.querySelector<HTMLButtonElement>(`button[role="switch"][aria-label="${t("computers.shellMod")}"]`)!);
+    expect(grantSpy).toHaveBeenCalledWith("pc_desk_2", { files: false });
+    await click(remoteLinkSw);
+    expect(patchLinkSpy).not.toHaveBeenCalled();
+
+    // Older desktop app (grantFiles=false, link=undefined) disables 终端与文件 switch and does NOT claim Link is "关".
+    const oldCard = el.querySelector<HTMLElement>('[data-direct-computer="pc_desk_old"]')!;
+    expect(oldCard.querySelector<HTMLButtonElement>(`button[role="switch"][aria-label="${t("computers.shellMod")}"]`)!.disabled).toBe(true);
+    expect(oldCard.textContent).toContain(t("computers.oldUnknown"));
+
+    // Remote device with ShellModOff=true disables 终端与文件 switch and shows 应用未开启.
+    const modOffCard = el.querySelector<HTMLElement>('[data-direct-computer="pc_desk_modoff"]')!;
+    expect(modOffCard.querySelector<HTMLButtonElement>(`button[role="switch"][aria-label="${t("computers.shellMod")}"]`)!.disabled).toBe(true);
+    expect(modOffCard.textContent).toContain(t("computers.modAppOff"));
+
+    // When CU is on and shell is on, inner 命令行 switch is disabled (interlocked).
+    const cuCard = el.querySelector<HTMLElement>('[data-direct-computer="pc_desk_cu"]')!;
+    expect(cuCard.querySelector<HTMLButtonElement>(`button[role="switch"][aria-label="${t("computers.shellMod")}"]`)!.disabled).toBe(true);
+    await click(cuCard.querySelector<HTMLElement>(`button[aria-label="${t("computers.shellMod")}"]`)!);
+    const cuShellInner = cuCard.querySelector<HTMLButtonElement>(`button[role="switch"][aria-label="${t("apps.shell")}"]`)!;
+    expect(cuShellInner.getAttribute("aria-checked")).toBe("true");
+    expect(cuShellInner.disabled).toBe(true);
+
+    // When CU is on and shell is OFF (--cu --no-shell), inner 命令行 switch truthfully shows OFF and can be turned ON.
+    const cuNoShellCard = el.querySelector<HTMLElement>('[data-direct-computer="pc_desk_cu_noshell"]')!;
+    await click(cuNoShellCard.querySelector<HTMLElement>(`button[aria-label="${t("computers.shellMod")}"]`)!);
+    const cuNoShellInner = cuNoShellCard.querySelector<HTMLButtonElement>(`button[role="switch"][aria-label="${t("apps.shell")}"]`)!;
+    expect(cuNoShellInner.getAttribute("aria-checked")).toBe("false");
+    expect(cuNoShellInner.disabled).toBe(false);
+
+    // Clicking 终端与文件 tile when files are off opens device detail (never a dead click),
+    // never leaks internal no-fs placeholder path, keeps no unasked-for 终端与文件 switch, and
+    // allows toggling 命令行 directly.
+    grantSpy.mockClear();
+    await click(standbyCard.querySelector<HTMLElement>(`button[aria-label="${t("computers.shellMod")}"]`)!);
+    expect(el.textContent).not.toContain("no-fs");
+    expect(el.querySelector(`button[role="switch"][aria-label="${t("computers.shellMod")}"]`)).toBeNull();
+    expect(el.querySelector(`button[role="switch"][aria-label="${t("computers.cuMod")}"]`)).not.toBeNull();
+    const detailShellSw = el.querySelector<HTMLButtonElement>(`button[role="switch"][aria-label="${t("apps.shell")}"]`)!;
+    expect(detailShellSw.disabled).toBe(false);
+    await click(detailShellSw);
+    expect(grantSpy).toHaveBeenCalledWith("pc_desk_1", { shell: true });
+
+    // Link page shows ONLY StarFX server Link.
+    await click(el.querySelector<HTMLElement>('[data-flip="settings:links"]'));
+    expect(el.querySelector('[data-flip="item:computer:pc_desk_1"]')).toBeNull();
+    expect(el.querySelector('[data-flip="item:computer:pc_script_1"]')).toBeNull();
+    expect(el.querySelector('section[aria-label="Link"] [aria-label="StarFX"]')).not.toBeNull();
+
+    // Lite Bash page shows ir-script (BBBUNNY), NOT ir-app.
+    await click(el.querySelector<HTMLElement>('[data-flip="settings:computers"]'));
+    expect(el.querySelector('[data-flip="item:computer:pc_script_1"]')).not.toBeNull();
+    expect(el.querySelector('[data-flip="item:computer-add"]')).not.toBeNull();
+    expect(el.querySelector('[data-flip="item:computer:pc_desk_1"]')).toBeNull();
   });
 });

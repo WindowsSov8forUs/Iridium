@@ -48,6 +48,11 @@ type Options struct {
 	Home string
 	// Roots are the directories files may be read and written under; none: all but the denied.
 	Roots []string
+	// SavedScope, when set, reads the live configured folder scope and shell preference from the
+	// owner's config (e.g. desktop app.json) so re-enabling Files restores the latest settings.
+	SavedScope func() (roots []string, shell bool, ok bool)
+	// HoldFiles, when returning true, blocks disabling files/shell (e.g. while Link is active).
+	HoldFiles func() bool
 	// Deny are paths never served, besides its own TOKEN's, ~/.ssh and the agents' logins (denied).
 	Deny []string
 	// Shell: command lines run here, a person's on its page and agents' (ir sh); else it starts
@@ -55,8 +60,11 @@ type Options struct {
 	// widens them while it runs.
 	Shell bool
 	// CU: Computer Use (icu) scripts and live preview streams run here over this connection.
-	CU     bool
-	CUHost *cuhost.Host
+	CU          bool
+	Link        *bool
+	ShellModOff bool
+	CUModOff    bool
+	CUHost      *cuhost.Host
 	// Ask asks the person at its terminal question, a grant from the Iridium's page: true, they
 	// allowed it. nil: no one to ask, and grants of more are declined.
 	// It gives up as ctx ends (no answer in time: no).
@@ -76,9 +84,10 @@ type Options struct {
 	MachineID string
 	// NoRun: it says no run in its caps, as an older executor (tests). NoWritePart: no
 	// fs.write.part, as one from before it (tests). NoIdle: no holds.idle (tests).
-	NoRun       bool
-	NoWritePart bool
-	NoIdle      bool
+	NoRun        bool
+	NoWritePart  bool
+	NoIdle       bool
+	NoGrantFiles bool
 	// NoTerm: it says no term in its caps, as one from before terminals (tests).
 	NoTerm bool
 	// NoRunPS: it says no run.ps in its caps, as one from before ir ps; NoRunSh: no run.sh (tests).
@@ -127,10 +136,14 @@ type Executor struct {
 	terms     map[string]*terminal // terminals, by their ID
 	cuStreams map[string]*cuStream
 	cuh       *cuhost.Host
-	// shell, cu and roots are what it has now: Options' widened by grants.
-	shell bool
-	cu    bool
-	roots []string
+	// shell, cu, link, module-off flags and roots are what it has now: Options' widened by grants.
+	shell       bool
+	cu          bool
+	reportLink  bool
+	link        bool
+	shellModOff bool
+	cuModOff    bool
+	roots       []string
 	told  map[Denial]time.Time // Denied, by when it was last told
 	asked sync.Mutex           // one question at its terminal at a time
 	// idle: the holds the Iridium says idle between turns (holds.idle), on this connection;
@@ -154,7 +167,9 @@ func New(o Options) (*Executor, error) {
 	if o.MachineID == "" {
 		o.MachineID = machineid.Hash()
 	}
-	e := &Executor{o: o, holds: map[string]*holder{}, runs: map[string]*running{}, terms: map[string]*terminal{}, cuh: o.CUHost, shell: o.Shell, cu: o.CU, roots: slices.Clone(o.Roots), told: map[Denial]time.Time{}}
+	reportLink := o.Link != nil
+	linkOn := o.Link != nil && *o.Link
+	e := &Executor{o: o, holds: map[string]*holder{}, runs: map[string]*running{}, terms: map[string]*terminal{}, cuh: o.CUHost, shell: o.Shell, cu: o.CU, reportLink: reportLink, link: linkOn, shellModOff: o.ShellModOff, cuModOff: o.CUModOff, roots: slices.Clone(o.Roots), told: map[Denial]time.Time{}}
 	if err := e.load(); err != nil {
 		return nil, err
 	}
@@ -382,22 +397,30 @@ func (e *Executor) hello() wire.Hello {
 	if !e.o.NoIdle {
 		caps = append(caps, wire.CapIdle)
 	}
+	if e.o.State != "" && e.o.SavedScope != nil && !e.o.NoGrantFiles {
+		caps = append(caps, wire.CapGrantFiles)
+	}
 	caps = append(caps, wire.CapWriteScope)
 	if e.cuUsable() {
 		caps = append(caps, wire.CapCU)
 	}
 	e.mu.Lock()
-	shell, roots := e.shell, slices.Clone(e.roots)
+	shell, reportLink, linkOn, shellModOff, cuModOff, roots := e.shell, e.reportLink, e.link, e.shellModOff, e.cuModOff, slices.Clone(e.roots)
 	var holds []wire.HoldState
 	for _, h := range e.holds {
 		holds = append(holds, h.state())
 	}
 	e.mu.Unlock()
+	var linkPtr *bool
+	if reportLink {
+		v := linkOn
+		linkPtr = &v
+	}
 	return wire.Hello{
 		Protocol: wire.Protocol, Program: e.o.Program, OS: e.goos(), Arch: runtime.GOARCH,
 		Home: home, Sep: string(filepath.Separator), Scratch: filepath.Join(e.o.State, "scratch"),
 		Env: helloEnv(e.o.Env), Holds: holds, IRClient: e.o.IR != "",
-		Shell: &shell, Roots: roots,
+		Shell: &shell, Roots: roots, Link: linkPtr, ShellModOff: shellModOff, CUModOff: cuModOff,
 		MachineID: e.o.MachineID, Caps: caps,
 	}
 }
@@ -473,11 +496,20 @@ func (e *Executor) Set(shell bool, roots []string) {
 // receives an updated hello.
 func (e *Executor) SetWithCU(shell, cu bool, roots []string) {
 	e.mu.Lock()
-	same := e.shell == shell && e.cu == cu && slices.Equal(e.roots, roots)
-	e.shell, e.cu, e.roots = shell, cu, slices.Clone(roots)
+	link, shellModOff, cuModOff := e.link, e.shellModOff, e.cuModOff
+	e.mu.Unlock()
+	e.SetWithState(shell, cu, link, shellModOff, cuModOff, roots)
+}
+
+// SetWithState updates shell, Computer Use, Link agent status, module-off flags, and allowed roots
+// at once and reconnects so the server receives an updated hello.
+func (e *Executor) SetWithState(shell, cu, link, shellModOff, cuModOff bool, roots []string) {
+	e.mu.Lock()
+	same := e.shell == shell && e.cu == cu && e.link == link && e.shellModOff == shellModOff && e.cuModOff == cuModOff && slices.Equal(e.roots, roots)
+	e.shell, e.cu, e.link, e.shellModOff, e.cuModOff, e.roots = shell, cu, link, shellModOff, cuModOff, slices.Clone(roots)
 	e.mu.Unlock()
 	if !same {
-		e.o.Logf("executor: set: shell %v, cu %v, roots %s", shell, cu, strings.Join(roots, ", "))
+		e.o.Logf("executor: set: shell %v, cu %v, link %v, modOff(%v,%v), roots %s", shell, cu, link, shellModOff, cuModOff, strings.Join(roots, ", "))
 		if !shell {
 			e.endTerms() // a terminal is a command line that goes on
 		}

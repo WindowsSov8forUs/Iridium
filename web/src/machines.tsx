@@ -78,12 +78,15 @@ function WindowsMark({ size }: { size: number }) {
   );
 }
 
+/** Desktop App computer (internal/desktop/joins.go): reports program "ir-app …". */
+export const isDesktopAppComputer = (a: App) => !a.host && /^ir-app\b/i.test(a.computer?.program ?? "");
+
 /** Lite script computer (connect.sh / connect.ps1): reports program "ir-script …". */
 export const isLiteScriptComputer = (a: App) => !a.host && /^ir-script\b/i.test(a.computer?.program ?? "");
 
-const isNoFSRoots = (roots?: string[]) => roots?.length === 1 && /(^|[\\/])no-fs$/.test(roots[0] ?? "");
+export const isNoFSRoots = (roots?: string[]) => roots?.length === 1 && /(^|[\\/])no-fs$/.test(roots[0] ?? "");
 
-/** Desktop App computer connected in 0-privilege keepalive standby (no shell, no CU, no-fs sentinel root, no linked node). */
+/** Desktop App computer connected in 0-privilege keepalive standby (no shell, no CU, no-fs sentinel root, Link off). */
 export const isStandbyComputer = (a: App) =>
   !a.host &&
   !!a.online &&
@@ -92,7 +95,36 @@ export const isStandbyComputer = (a: App) =>
   !a.computer.shell &&
   !a.computer.cu &&
   isNoFSRoots(a.computer.roots) &&
-  !a.node;
+  !a.computer.link;
+
+export type ComputerModLocks = {
+  shellModOff: boolean;
+  cuModOff: boolean;
+  canToggleFiles: boolean;
+  linkKnown: boolean;
+  linkOn: boolean;
+  shellHeldBy: string;
+  cuHeldBy: string;
+};
+
+/** Shared module interlock & capability rules for Account direct-connect cards and ComputerDetail. */
+export function computerModLocks(
+  m: Computer | undefined,
+  opts?: { isThis?: boolean; curSrv?: { modShell?: boolean; modCU?: boolean; agent?: boolean }; cuOn?: boolean; linkOn?: boolean },
+): ComputerModLocks {
+  const isThis = !!opts?.isThis;
+  const shellModOff = (isThis && opts?.curSrv?.modShell === false) || !!m?.shellModOff;
+  const cuModOff = (isThis && opts?.curSrv?.modCU === false) || !!m?.cuModOff;
+  const canToggleFiles = !!m?.grantFiles;
+  const linkKnown = isThis || m?.link !== undefined;
+  const linkLive = isThis ? !!opts?.curSrv?.agent : !!m?.link;
+  const linkOn = opts?.linkOn ?? linkLive;
+  const cuOn = !cuModOff && (opts?.cuOn ?? !!m?.cu);
+  // Match Desktop App's heldBy rules (web/src/appwin/state.ts): Link holds CU & Shell/Files; CU holds Shell/Files.
+  const shellHeldBy = linkOn ? "Link" : cuOn ? "Computer Use" : "";
+  const cuHeldBy = linkOn ? "Link" : "";
+  return { shellModOff, cuModOff, canToggleFiles, linkKnown, linkOn, shellHeldBy, cuHeldBy };
+}
 
 export function ComputerFace({ a, size }: { a: App; size: number }) {
   if (a.host) return <ServerFace size={size} />;

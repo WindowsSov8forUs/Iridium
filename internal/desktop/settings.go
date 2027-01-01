@@ -146,7 +146,7 @@ func (c *Config) give(s *Server) {
 }
 
 // takeBack gives s nothing more; it stays in the window's list and does not auto-reconnect.
-func (s *Server) takeBack() { s.Off, s.CU, s.Link, s.Standby, s.StandbyOff = true, false, false, false, true }
+func (s *Server) takeBack() { s.Off, s.CU, s.Link, s.Standby, s.KeepAlive, s.StandbyOff = true, false, false, false, false, true }
 
 // enableLoggedInStandby turns on 0-privilege keepalive standby for remote servers already signed in
 // unless they were explicitly disconnected before (StandbyOff, or pre-upgrade servers that already
@@ -215,11 +215,19 @@ func (c Config) effectiveServerMode() string {
 	return "off"
 }
 
+func (c Config) standbyWanted(s Server) bool {
+	return !s.Local && !s.StandbyOff && ((s.Standby && s.LoggedIn) || (s.KeepAlive && hasToken(s.URL)))
+}
+
+func (c Config) isStandby(s Server) bool {
+	return c.standbyWanted(s) && !s.given()
+}
+
 func (c Config) joinWanted(s Server) bool {
 	if s.Local {
 		return false
 	}
-	return (!s.Off && !c.ShellModOff) || (c.icuEnabled() && s.CU) || c.offersAgents(s) || (s.Standby && s.LoggedIn)
+	return (!s.Off && !c.ShellModOff) || (c.icuEnabled() && s.CU) || c.offersAgents(s) || c.standbyWanted(s)
 }
 
 // ServerOn: is this computer's own Iridium on in the settings?
@@ -335,7 +343,7 @@ func Leave(address string) error {
 	}
 	found := false
 	_, err = updateConfig(func(c *Config) {
-		if s := c.server(a); s != nil && s.given() {
+		if s := c.server(a); s != nil && (s.given() || c.joinWanted(*s)) {
 			s.takeBack()
 			found = true
 		}

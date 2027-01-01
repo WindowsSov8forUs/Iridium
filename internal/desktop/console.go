@@ -307,7 +307,7 @@ func (u *ui) consoleState(c Config) ConsoleState {
 			ApprovalReminder: cmp.Or(s.ApprovalReminder, "notification"),
 			MentionReminder:  cmp.Or(s.MentionReminder, "notification"),
 			Given:            s.given(),
-			Standby:          s.Standby && s.LoggedIn && !s.given(),
+			Standby:          c.isStandby(s),
 			Shell:            !s.Off && !c.ShellModOff,
 			Exec:             !s.NoShell,
 			ICU:              c.icuEnabled() && s.CU,

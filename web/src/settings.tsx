@@ -9,7 +9,7 @@
 // page in the window opens the window there. A computer's alone: a phone's me key opens the window
 // itself. A line a setting, no line explaining it; changed is saved at once.
 import { useQueryClient } from "@tanstack/react-query";
-import { CheckCheck, ChevronRight, CircleArrowUp, Compass, Database, Download, KeyRound, Languages, Link2, MonitorSmartphone, Sparkles, SunMoon, Users, VenetianMask } from "lucide-react";
+import { CheckCheck, ChevronRight, CircleArrowUp, Compass, Database, Download, KeyRound, Languages, Link2, Monitor, MonitorSmartphone, Sparkles, SunMoon, Users, VenetianMask } from "lucide-react";
 import type { ReactNode } from "react";
 import { appDownload, RELEASES_URL } from "./appdownload";
 import { EditCard, editsSelf, ProfileCard, selfNameError, useSaveMe } from "./chat/channel/profilecard";
@@ -18,7 +18,9 @@ import { ahead as cacheAhead } from "./device/state";
 import { GitHubMark } from "./github";
 import { inApp, tellFun } from "./irapp";
 import { SizeRows } from "./looks";
+import { joinCodeAhead } from "./apps";
 import { NO_ME, phonesAhead, useApps, useMe } from "./data";
+import { isDesktopAppComputer } from "./machines";
 import { t, useLang } from "./i18n";
 import { LangSwitch, ThemeSwitch, type ThemePref } from "./me";
 import { membersAhead } from "./machineroster";
@@ -46,8 +48,7 @@ export function SettingsPanel({ theme, setTheme, done }: { theme: ThemePref; set
   const sight = useSettingsSight();
   const peerNodes = useApps().data?.apps?.filter((a) => a.type === NODE_TYPE) ?? [];
   const linked = peerNodes.length > 0;
-  const linkedIds = new Set(peerNodes.map((a) => a.id));
-  const standaloneComputers = sight.remoteComputers.filter((c) => !(c.node && linkedIds.has(c.node)));
+  const liteComputers = sight.remoteComputers.filter((a) => !isDesktopAppComputer(a));
   const binds = useBinds().filter((b) => b.here === me.id && b.state === "bound");
   const nodeOf = useNodeByID();
   const showDownload = !inApp();
@@ -59,7 +60,8 @@ export function SettingsPanel({ theme, setTheme, done }: { theme: ThemePref; set
       <Rule />
       {sight.seesRoles && <Go icon={<VenetianMask size={16} />} label={t("settings.roles")} value={count(sight.roles.length)} go={() => (done(), openRoles())} />}
       {sight.manages && <Go icon={<Users size={16} />} label={t("settings.members")} value={count(sight.logins.length)} go={to("members")} ahead={() => { membersAhead(qc); peerMembersAhead(qc); }} />}
-      {got && <Go icon={<Link2 size={16} />} label="Link" value={count(standaloneComputers.length + peerNodes.length)} go={to("links")} ahead={() => phonesAhead(qc)} />}
+      {(peerNodes.length > 0 || sight.manages) && <Go icon={<Link2 size={16} />} label="Link" value={count(peerNodes.length)} go={to("links")} />}
+      {got && <Go icon={<Monitor size={16} />} label={t("manage.computers")} value={count(liteComputers.length)} go={to("computers")} ahead={() => (joinCodeAhead(qc), phonesAhead(qc))} />}
       {sight.seesSecrets && <Go icon={<KeyRound size={16} />} label={t("manage.secrets")} value={count(sight.secrets?.length)} go={to("secrets")} />}
       {linked && (me.web || binds.length > 0) && (
         <Go

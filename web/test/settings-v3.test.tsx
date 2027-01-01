@@ -281,8 +281,8 @@ describe("Settings v3 (S2)", () => {
 
     const el = await draw(<SettingsWindow theme="auto" setTheme={() => {}} />);
 
-    // 1. Delete personal computer in two immediate clicks (merged under Link).
-    await click(el.querySelector<HTMLElement>('[data-flip="settings:links"]')!);
+    // 1. Delete personal computer in two immediate clicks (no ir-app program -> listed under Lite Bash page).
+    await click(el.querySelector<HTMLElement>('[data-flip="settings:computers"]')!);
     await click(el.querySelector<HTMLElement>('[data-flip="item:computer:mac"]')!);
     const delBtn = [...el.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent?.trim() === t("apps.deleteComputer"))!;
     await click(delBtn);
@@ -329,7 +329,10 @@ describe("Settings v3 (S2)", () => {
     queryClient.setQueryData(["apps"], here);
     vi.spyOn(api, "apps").mockResolvedValue(here as never);
     const el = await draw(<SettingsWindow fullPage theme="auto" setTheme={() => {}} />);
-    expect(el.querySelector('[data-flip="settings:me"]')).toBeTruthy();
+    const meRow = el.querySelector('[data-flip="settings:me"]');
+    expect(meRow).toBeTruthy();
+    expect(meRow?.textContent).not.toContain("Kumo-2");
+    expect(meRow?.textContent).not.toContain("Admin");
     expect(el.querySelector("[data-server-pick]")).toBeNull();
     expect(el.querySelector('[data-flip="settings:ir"]')?.textContent).toContain("Kumo-2");
     await click(el.querySelector('[data-flip="settings:ir"]'));

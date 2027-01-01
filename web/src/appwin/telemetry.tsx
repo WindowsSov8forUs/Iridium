@@ -8,12 +8,8 @@ type MetricKey = "cpu" | "mem" | "read" | "write";
 
 const ZERO: ProcSample = { at: 0, cpuPercent: 0, memBytes: 0, readBps: 0, writeBps: 0, procs: 0 };
 
-export type LampTone = "on" | "sleep" | "need" | "err" | "off";
-const LAMP: Record<LampTone, string> = { on: "bg-(--run)", sleep: "bg-(--run) opacity-50", need: "bg-(--need)", err: "bg-err", off: "bg-ink-4 opacity-45" };
-
-export function Lamp({ tone }: { tone: LampTone }) {
-  return <span aria-hidden className={cn("inline-block size-1.5 shrink-0 rounded-full", LAMP[tone])} />;
-}
+import { Lamp, type LampTone } from "../modbar";
+export { Lamp, type LampTone };
 
 function metricValue(s: ProcSample, m: MetricKey): number {
   switch (m) {

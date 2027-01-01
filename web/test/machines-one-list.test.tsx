@@ -68,9 +68,9 @@ afterEach(() => {
 
 test("personal computer opens from Link page without a top-bar server switcher", async () => {
   give([mac()]);
-  const el = await draw(<Dialog.Root open><SettingsWindow tab="links" theme="auto" setTheme={() => {}} /></Dialog.Root>);
+  const el = await draw(<Dialog.Root open><SettingsWindow tab="computers" theme="auto" setTheme={() => {}} /></Dialog.Root>);
   expect(el.querySelector("[data-server-pick]")).toBeNull();
-  expect(el.querySelector('[data-flip="settings:computers"]')).toBeNull();
+  expect(el.querySelector('[data-flip="settings:computers"]')).not.toBeNull();
   await press(el.querySelector('[data-flip="item:computer:neo"]'));
   await until(() => expect(row(el, `${HERE}/win`)).toBeTruthy());
   expect(el.textContent).toContain("删除连接");

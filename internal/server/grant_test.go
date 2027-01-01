@@ -425,3 +425,108 @@ func TestComputerGrantContinuation(t *testing.T) {
 		})
 	}
 }
+
+func TestGrantFilesRoundTripAndOldExecutorRejected(t *testing.T) {
+	// 1. Live desktop-style executor with SavedScope (CapGrantFiles): close files -> no-fs, reopen -> saved scope restored.
+	hub := &remote.Hub{}
+	s, cfg, work := setupWith(t, func(o *session.Options) { o.Remote = hub })
+	l := serveLive(t, s, cfg, work, func(s *Server, _ config.Config, _ string) { s.Remote = hub; s.WatchMachines() })
+	rootA, rootB := t.TempDir(), t.TempDir()
+	savedRoots := []string{rootA}
+	savedShell := true
+	tokNew := l.newComputer("deskbox")
+	l.mine(tokNew.App.ID)
+	newExe, err := executor.New(executor.Options{
+		URL: "ws" + strings.TrimPrefix(l.base, "http") + "/v1/internal/exec", Token: tokNew.Token,
+		State: filepath.Join(t.TempDir(), "state-new"), Logf: t.Logf,
+		Roots: []string{rootA}, Shell: true,
+		SavedScope: func() ([]string, bool, bool) { return savedRoots, savedShell, true },
+		Ask:        func(context.Context, string) bool { return true },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctxNew, cancelNew := context.WithCancel(context.Background())
+	defer cancelNew()
+	go newExe.Run(ctxNew)
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		if mc := hub.Find(tokNew.App.ID); mc != nil {
+			if _, ok := mc.Hello(); ok {
+				break
+			}
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("waiting for deskbox hello")
+		}
+	}
+
+	no, yes := false, true
+	var m api.Computer
+	l.want(200, "web", "POST", "/v1/internal/computers/"+tokNew.App.ID+"/grant", api.ComputerGrant{Files: &no}, &m)
+	if m.Shell || len(m.Roots) != 1 || filepath.Base(m.Roots[0]) != "no-fs" {
+		t.Fatalf("expected no-fs after files=false, got %+v", m)
+	}
+	if !m.GrantFiles {
+		t.Fatalf("expected GrantFiles=true on current desktop executor")
+	}
+	// Change saved config while closed and verify reopen picks up the live change.
+	savedRoots = []string{rootB}
+	savedShell = false
+	l.want(200, "web", "POST", "/v1/internal/computers/"+tokNew.App.ID+"/grant", api.ComputerGrant{Files: &yes}, &m)
+	if m.Shell || len(m.Roots) != 1 || m.Roots[0] != rootB {
+		t.Fatalf("expected live saved root [%s] shell=false after reopen, got %+v", rootB, m)
+	}
+
+	// 2. Older executor lacking CapGrantFiles: POST grant {files: false} returns fault.NoGrant (422) without mutating shell.
+	tok := l.newComputer("oldbox")
+	l.mine(tok.App.ID)
+	exe, err := executor.New(executor.Options{
+		URL: "ws" + strings.TrimPrefix(l.base, "http") + "/v1/internal/exec", Token: tok.Token,
+		State: filepath.Join(t.TempDir(), "state-old"), Logf: t.Logf,
+		Roots: []string{rootA}, Shell: true, NoGrantFiles: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go exe.Run(ctx)
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		if mc := hub.Find(tok.App.ID); mc != nil {
+			if _, ok := mc.Hello(); ok {
+				break
+			}
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("waiting for oldbox hello")
+		}
+	}
+	var errBody map[string]any
+	l.want(http.StatusUnprocessableEntity, "web", "POST", "/v1/internal/computers/"+tok.App.ID+"/grant", api.ComputerGrant{Files: &no}, &errBody)
+	if code, _ := errBody["code"].(string); code != "no_grant" {
+		t.Fatalf("expected fault code no_grant, got %+v", errBody)
+	}
+	if !exe.Shell() {
+		t.Fatal("oldbox shell must remain untouched when CapGrantFiles is absent")
+	}
+
+	// 3. Offline computer receiving {files: false} returns 409 offline (never 422 no_grant).
+	cancelNew()
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		mc := hub.Find(tokNew.App.ID)
+		if mc == nil {
+			break
+		}
+		if _, ok := mc.Hello(); !ok {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("waiting for deskbox disconnect")
+		}
+	}
+	var offBody map[string]any
+	l.want(http.StatusConflict, "web", "POST", "/v1/internal/computers/"+tokNew.App.ID+"/grant", api.ComputerGrant{Files: &no}, &offBody)
+	if code, _ := offBody["code"].(string); code != "offline" {
+		t.Fatalf("expected fault code offline for disconnected computer, got %+v", offBody)
+	}
+}

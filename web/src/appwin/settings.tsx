@@ -7,6 +7,7 @@
 import { Popover } from "@base-ui/react/popover";
 import { Activity, Bell, BellOff, Boxes, ChevronLeft, ChevronRight, CircleArrowUp, FolderPlus, Globe, Keyboard, Laptop, Link2, LoaderCircle, Monitor, Palette, RefreshCw, ScreenShare, ShieldCheck, Smartphone } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
+import { LinkTag as SharedLinkTag, ModBar } from "../modbar";
 import { NavGroup, NavRow, SettingsBar, UNDER_BAR } from "../setnav";
 import { IconKey, IrMark, PopSurface, Switch, TerminalIcon, Tip, cn, usePhone } from "../ui";
 import { WinKeyPair } from "../winkey";
@@ -55,7 +56,7 @@ const pageOf = (r: Route) => PAGES.find((n) => n.k === r);
 const isPage = (r: Route): r is Page => r !== "srvs";
 const titleOf = (r: Route, mac: boolean) => w(r === "srvs" ? "权限配置" : r === "note" && !mac ? "通知" : pageOf(r)!.name);
 
-const LinkTag = () => <span className="ml-1.5 inline-block rounded-[6px] px-1.5 align-[1px] text-[11px] leading-[18px] font-normal text-ink-3 shadow-[inset_0_0_0_1px_var(--edge)]">{w("Agent 驱动")}</span>;
+const LinkTag = () => <SharedLinkTag label={w("Agent 驱动")} />;
 
 type App = OptionCtx & {
   roster: Roster;
@@ -129,31 +130,27 @@ function ModSwitch({ a, k }: { a: App; k: ModKey }) {
 
 function Mods({ a }: { a: App }) {
   return (
-    <section className="grid grid-cols-4 rounded-[18px] p-1.5 shadow-(--shadow-rest) @max-[600px]:grid-cols-2">
-      {MODS.map((m) => {
-        const on = a.st.mod[m.k].on;
+    <ModBar
+      cols={4}
+      items={MODS.map((m) => {
+        const held = heldBy(a.st.mod, m.k);
         const [tone, text] = modState(a.st.mod, m.k, a.st);
-        return (
-          <div key={m.k} className={cn("relative flex min-w-0 flex-col rounded-[13px] px-3 py-2.5 transition-colors duration-(--dur-1)", on ? "text-ink" : "text-ink-3")}>
-            <button type="button" aria-label={titleOf(`mod:${m.k}`, a.mac)} onClick={() => a.go(`mod:${m.k}`)} className="g-press absolute inset-0 rounded-[13px] hover:g-picked" />
-            <span className="pointer-events-none relative flex h-5 items-center justify-between *:data-key:pointer-events-auto">
-              {m.icon(18)}
-              <span data-key="" className="inline-flex">
-                <ModSwitch a={a} k={m.k} />
-              </span>
-            </span>
-            <span className="pointer-events-none relative mt-2 truncate text-[13.5px] leading-5 font-medium">
-              {w(m.name)}
-              {m.k === "agent" && <LinkTag />}
-            </span>
-            <span className="pointer-events-none relative flex h-[18px] items-center gap-1.5 text-xs whitespace-nowrap text-ink-3 tabular-nums">
-              <Lamp tone={tone} />
-              <span className="truncate">{text}</span>
-            </span>
-          </div>
-        );
+        return {
+          key: m.k,
+          label: w(m.name),
+          ariaLabel: titleOf(`mod:${m.k}`, a.mac),
+          badge: m.k === "agent" ? <LinkTag /> : undefined,
+          icon: m.icon(18),
+          on: a.st.mod[m.k].on,
+          tone,
+          status: text,
+          disabled: !!held,
+          tip: held ? w("随 {name} 开启", { name: held }) : undefined,
+          onClick: () => a.go(`mod:${m.k}`),
+          onToggle: (on) => a.mod(m.k, on),
+        };
       })}
-    </section>
+    />
   );
 }
 

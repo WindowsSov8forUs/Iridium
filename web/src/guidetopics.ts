@@ -141,7 +141,7 @@ const zh: GuideContent = {
       summary: "桌面端可按服务器设置命令行和目录权限，也可用轻量 Bash 连接脚本。",
       lead: "要控制屏幕，请在目标 Mac 或 Linux 桌面上建立 Link。只登录服务器不会开放本机。",
       related: "computer",
-      actions: [{ target: "computers", label: "打开 Link" }, { target: "new:link", label: "新建 Link" }],
+      actions: [{ target: "computers", label: "打开轻量 Bash 连接" }, { target: "new:link", label: "新建 Link" }],
       sections: [
         {
           title: "桌面应用",
@@ -502,7 +502,7 @@ const zh: GuideContent = {
       summary: "在另一台机器上读写文件、运行命令或打开终端。",
       highlights: ["文件读写", "远程终端"],
       lead: "目标机只需运行脚本，Agent 在当前节点运行。需要屏幕控制或共享 Agent 时，请使用 Link。",
-      actions: [{ target: "computers", label: "打开 Link" }],
+      actions: [{ target: "computers", label: "打开轻量 Bash 连接" }],
       sections: [
         {
           title: "连接机器",
@@ -748,7 +748,7 @@ const en: GuideContent = {
       summary: "Set shell and folder access per server in the desktop app, or use a Lite Bash script.",
       lead: "For screen control, create a Link from the Mac or Linux desktop you want to control. Signing in alone keeps your machine private.",
       related: "computer",
-      actions: [{ target: "computers", label: "Open Link" }, { target: "new:link", label: "New Link" }],
+      actions: [{ target: "computers", label: "Open Lite Bash Connections" }, { target: "new:link", label: "New Link" }],
       sections: [
         {
           title: "Desktop app",
@@ -760,7 +760,7 @@ const en: GuideContent = {
         },
         {
           title: "Lite Script",
-          text: ["Open Settings › Link › New Link › Lite Script. Copy the command for the target system and run it in a terminal there. The script supports files and shell commands only, including PowerShell and CMD on Windows."],
+          text: ["Open Settings › Lite Bash Connections › Add Lite Bash Connection. Copy the command for the target system and run it in a terminal there. The script supports files and shell commands only, including PowerShell and CMD on Windows."],
         },
       ],
     },
@@ -773,7 +773,7 @@ const en: GuideContent = {
       related: "link",
       actions: [
         { target: "new:link", label: "New Link to another node" },
-        { target: "computers", label: "Open Link for files and commands only" },
+        { target: "computers", label: "Open Lite Bash Connections for files and commands only" },
       ],
       sections: [
         {
@@ -1108,12 +1108,12 @@ const en: GuideContent = {
       summary: "Edit files, run commands or open a terminal on another machine.",
       highlights: ["File access", "Remote terminals"],
       lead: "The target machine runs a script. Agents run on the current node. For screen control or sharing agents, use Link.",
-      actions: [{ target: "computers", label: "Open Link" }],
+      actions: [{ target: "computers", label: "Open Lite Bash Connections" }],
       sections: [
         {
           title: "Connect a machine",
           points: [
-            { title: "Generate a command", detail: "Open Settings › Link › New Link › Lite Script. Turn off the shell or background service if needed. The script belongs to the current account. Keep the command private. Its single-use code expires in 10 minutes." },
+            { title: "Generate a command", detail: "Open Settings › Lite Bash Connections › Add Lite Bash Connection. Turn off the shell or background service if needed. The script belongs to the current account. Keep the command private. Its single-use code expires in 10 minutes." },
             { title: "Run it on the target", detail: "Copy the command for the target system. macOS and Linux require Python 3. Windows uses PowerShell. The script connects outbound, so the machine needs no public address." },
             { title: "Manage access", detail: "Open the connection details to adjust folder and shell access. File access still works with the shell disabled." },
           ],

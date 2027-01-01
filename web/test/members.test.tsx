@@ -256,3 +256,41 @@ test("LinkMembers keeps accurate group counts (excluding stale guilds) and Bound
   setCarried("list", null);
   setCarried("binds", null);
 });
+
+test("Rights chip strips scroll horizontally on vertical wheel and support multi-select via the right dropdown", async () => {
+  const set = vi.spyOn(api, "setAccess").mockResolvedValue({ who: "home/oc", admin: false, bash: true });
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  await act(async () =>
+    root.render(
+      <QueryClientProvider client={queryClient}>
+        <Tooltip.Provider>
+          <LocalMembers logins={[OC]} />
+        </Tooltip.Provider>
+      </QueryClientProvider>,
+    ),
+  );
+  await act(async () => host.querySelector<HTMLElement>('[role="button"]')!.click());
+
+  // Simulate overflowing horizontal strip receiving vertical mouse wheel -> scrolls scrollLeft.
+  const strip = host.querySelector<HTMLElement>('[role="group"][aria-label="Harness"]')!;
+  Object.defineProperty(strip, "scrollWidth", { value: 600, configurable: true });
+  Object.defineProperty(strip, "clientWidth", { value: 200, configurable: true });
+  strip.scrollLeft = 10;
+  const wheelEv = new WheelEvent("wheel", { deltaY: 60, cancelable: true });
+  await act(async () => void strip.dispatchEvent(wheelEv));
+  expect(strip.scrollLeft).toBe(70);
+  expect(wheelEv.defaultPrevented).toBe(true);
+
+  // Open the right-side multi-select dropdown for Harness and toggle Claude inside it.
+  const trigger = host.querySelector<HTMLButtonElement>(`button[aria-label="Harness ${t("top.more")}"]`)!;
+  await act(async () => trigger.click());
+  const dialog = document.querySelector<HTMLElement>('[role="dialog"][aria-label="Harness"]')!;
+  expect(dialog).not.toBeNull();
+  const claudeOpt = [...dialog.querySelectorAll<HTMLButtonElement>('[role="checkbox"]')].find((b) => b.textContent?.includes("Claude"))!;
+  await act(async () => claudeOpt.click());
+  expect(set).toHaveBeenLastCalledWith("host", "home/oc", expect.objectContaining({ harness: expect.not.arrayContaining(["claude"]) }));
+
+  await act(async () => root.unmount());
+});

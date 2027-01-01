@@ -56,7 +56,7 @@ import { mayShell } from "./tty/open";
 import { TermRows } from "./tty/rows";
 import { DevicesCount, DevicesFold, devicesQ } from "./devices";
 import { AddItemRow, Disc, ItemRow, Seen } from "./itemrow";
-import { AddPhonePage, PhoneDetail, PhonesBlock, useManageablePhoneComputers, usePhonesList, type PhoneComputerChoice } from "./phones";
+import { AddPhonePage, PhoneDetail, PhonesBlock, useManageablePhoneComputers, usePhonesList } from "./phones";
 import { BetaSwitch, SyncSwitch, SignOut, UpdateItem } from "./system";
 import { bindGitHubsQ, GitHubChoice, GitHubFold, githubsDiffer, GitHubWho, githubQ, useOwn } from "./github";
 import { GuidePage, GuideTopicPage } from "./guide";
@@ -65,7 +65,7 @@ import { t, useLang } from "./i18n";
 import { PublicAccessView, publicQ, seesPublic, usePublic } from "./publicaccess";
 import { MemberGrant } from "./linkgrant";
 import { Block, Field, KEY, PartLabel, SureFoot, Unfold } from "./rows";
-import { SEG_ON, Segmented } from "./segmented";
+import { SEG_ON } from "./segmented";
 import { ProgramRow, programNewer, programSource, useAddonCheck, usePrograms } from "./programrow";
 import type { Program } from "./programs";
 import { planName, useQuota, windowName } from "./quota";
@@ -83,12 +83,13 @@ import { useComputers, useSettingsSight } from "./settingssight";
 import { getCarried, setCarried, useApplied, useConfirms } from "./store";
 import { errText, failed, nameError, toast } from "./toast";
 import { writeText } from "./clipboard";
-import { AGENTS, agentName, ago, Avatar, AvatarKey, Bars, cn, CopyKey, FaceChangeOver, fine, IconKey, Logo, PeerFace, PHONE, ServerFace, SureKey, Switch, Tip, useMedia, usePhone, useSure } from "./ui";
+import { AGENTS, Avatar, AvatarKey, Bars, CopyKey, FaceChangeOver, IconKey, Logo, PHONE, PeerFace, ServerFace, SureKey, Switch, TerminalIcon, Tip, agentName, ago, cn, fine, useMedia, usePhone, useSure } from "./ui";
 import { useQuery } from "./api/query";
 import { BindPicker, type BindTo, canEditAccess, ChannelPicker, GroupChip, useShownGroups } from "./guest";
 import { actorsQ } from "./actors";
 import { AccessRights, FoldCard, grantOfRow, inviteRow, keepInviteRow, KindChip, LinkMembers, LocalMembers, Rights, RunPill, useLinkPeople, type Row } from "./members";
-import { ComputerFace, isStandbyComputer, LINK_COLOR } from "./machines";
+import { ComputerFace, LINK_COLOR, computerModLocks, isDesktopAppComputer, isLiteScriptComputer, isNoFSRoots, isStandbyComputer } from "./machines";
+import { LinkTag, ModBar } from "./modbar";
 import { CacheTotal } from "./device/total";
 import { CacheRows } from "./device/page";
 import { ahead as cacheAhead } from "./device/state";
@@ -319,10 +320,13 @@ export function SettingsView({
     });
   }
   const linkRows = orderByLink(rawLinkRows, linkOrder, (r) => r.peerId);
-  const linkedPeerIds = new Set(linkRows.map((r) => r.peerId));
-  const standaloneComputersCount = remoteComputers.filter((c) => !(c.node && linkedPeerIds.has(c.node))).length;
+  const curAppSrv = appState?.servers.find((s) => s.current);
+  const curAppName = curAppSrv && !curAppSrv.local ? (curAppSrv.computer || appState?.name || "") : "";
+  const isDesktopEntry = (a: App) => isDesktopAppComputer(a) || (!!curAppName && a.name === curAppName);
+  const desktopComputers = remoteComputers.filter(isDesktopEntry);
+  const liteComputers = remoteComputers.filter((a) => !isDesktopEntry(a));
   const canReorderLinks = bash && linkRows.length > 1;
-  const showLinks = linkRows.length > 0 || remoteComputers.length > 0 || manages || !!me;
+  const showLinks = linkRows.length > 0 || manages;
   const canManageHarness = !!(me?.master || me?.local);
 
   const tops: string[] = ["me", "looks", "fun", "cache", "guide"];
@@ -338,6 +342,7 @@ export function SettingsView({
     if (requestNeeds.length || held) tops.push("requests");
   }
   if (showLinks) tops.push("links");
+  if (me) tops.push("computers");
   if (seesSecrets) tops.push("secrets");
 
   const resolvePath = (x: string): string[] => {
@@ -356,12 +361,17 @@ export function SettingsView({
       if (targetApp?.type === "iridium") return showLinks ? ["links"] : [];
       return bash || manages ? ["bots"] : [];
     }
-    if (x === NEW_LINK) return showLinks ? ["links", NEW_LINK] : [];
+    if (x === NEW_LINK) return manages ? ["links", NEW_LINK] : [];
     if (x === NEW_BOT) return manages ? ["bots", NEW_BOT] : [];
-    if (x === "machines" || x === "computers") return showLinks ? ["links"] : ["me"];
-    if (x === NEW_COMPUTER) return showLinks ? ["links", NEW_COMPUTER] : [];
-    if (x === NEW_PHONE) return showLinks ? ["links", NEW_PHONE] : [];
-    if (x.startsWith("c:") || x.startsWith("o:")) return showLinks ? ["links", x] : [];
+    if (x === "machines" || x === "computers") return me ? ["computers"] : ["me"];
+    if (x === NEW_COMPUTER) return me ? ["computers", NEW_COMPUTER] : [];
+    if (x === NEW_PHONE) return me ? ["computers", NEW_PHONE] : [];
+    if (x.startsWith("o:")) return me ? ["computers", x] : [];
+    if (x.startsWith("c:")) {
+      const target = computers.find((c) => c.id === x.slice(2));
+      const root = target && isDesktopEntry(target) ? "me" : "computers";
+      return me ? [root, x] : [];
+    }
     return tops.includes(x) ? [x] : [];
   };
   const pathOf = (x?: SettingsTab): string[] => (x ? resolvePath(x) : []);
@@ -394,7 +404,7 @@ export function SettingsView({
   // the bottom panel and pushes/flips into the selected page in place.
   const at = wide ? (asked.length ? asked : ["me"]) : asked;
   const cur = at[at.length - 1] ?? "";
-  const phoneTabActive = at.includes("links") || cur === NEW_LINK || cur === NEW_PHONE || cur.startsWith("o:") || cur.startsWith("c:");
+  const phoneTabActive = at.includes("computers") || cur === NEW_PHONE || cur.startsWith("o:") || cur.startsWith("c:");
   const phoneChoices = useManageablePhoneComputers(computers, me, data?.ownName || "Iridium", !!me && phoneTabActive);
   const phonesList = usePhonesList(!!me && phoneTabActive);
   const phones = phonesList.phones;
@@ -464,7 +474,7 @@ export function SettingsView({
   const made = (x?: string) => {
     setBack(false);
     if (x?.startsWith("o:")) {
-      setPath(["links", x]);
+      setPath(["computers", x]);
       return;
     }
     if (x?.startsWith("k:")) {
@@ -509,55 +519,35 @@ export function SettingsView({
     );
   };
 
-  const hasFooterMe = wide && fullPage && !!onClose && !appState;
   const hasWorkGroup = canManageHarness || seesRoles || manages;
   const hasCollabGroup = manages || bash || showLinks || !!me;
-  const hasNodeGroup = seesSecrets || manages;
+  const hasNodeGroup = seesIr || seesSecrets || manages;
   const ownName = data?.ownName;
+  const meRole = isMaster(me) ? "Master" : me?.admin ? "Member" : "Restricted";
 
-  // Single-line flat navigation sidebar (kumo #971, #981, #994, #995, #1008, #1420): 4 balanced groups
-  // (工作台, 协作与互联, 节点, 本设备) with zero expandable child trees in the left rail. In desktop
-  // full-page browser mode the personal entry lives solely in the bottom-left return bar.
-  // Top server switcher removed (kumo #114): top row opens this Iridium's own page directly.
+  // Apple Settings order (kumo #241): prominent signed-in account card at top (default page),
+  // followed by guide/requests, Work, Collab, Node (server/secrets/storage), and Device.
   const list = (
     <div className="flex flex-col pb-4">
       <NavGroup first>
-        {seesIr && (
-          <button
-            type="button"
-            role="treeitem"
-            data-flip="settings:ir"
-            aria-selected={lit === "ir"}
-            aria-label={ownName || t("settings.local")}
-            onClick={() => pick("ir")}
-            className={cn(
-              "mb-0.5 flex h-9.5 w-full min-w-0 cursor-default items-center gap-2 rounded-md px-2 text-left transition-colors select-none pointer-coarse:h-11",
-              lit === "ir" ? "g-picked-row [--row-bg:var(--picked)]" : "hover:g-picked-row hover:[--row-bg:var(--picked)]",
-            )}
-            {...(seesPublic(me) ? ahead(() => void qc.prefetchQuery(publicQ)) : {})}
-          >
-            <ServerFace here size={24} />
-            <span className="min-w-0 flex-1 truncate text-md leading-5 font-medium text-ink">{ownName || t("settings.local")}</span>
-            {manages && !!update?.available && <span className="size-1.5 shrink-0 rounded-full bg-err" aria-label={t("settings.updateReady")} />}
-          </button>
-        )}
-        {!hasFooterMe && (
-          <button
-            type="button"
-            role="treeitem"
-            data-flip="settings:me"
-            aria-selected={lit === "me"}
-            aria-label={me?.name || t("nav.me")}
-            onClick={() => pick("me")}
-            className={cn(
-              "group relative mb-0.5 flex h-9.5 w-full cursor-default items-center gap-2 rounded-md px-2 text-left transition-colors select-none pointer-coarse:h-11",
-              lit === "me" ? "g-picked-row [--row-bg:var(--picked)]" : "hover:g-picked-row hover:[--row-bg:var(--picked)]",
-            )}
-          >
-            <Avatar src={me?.avatar} name={me?.name ?? ""} size={24} pattern={me?.id} />
-            <span className="min-w-0 flex-1 truncate text-md leading-5 font-medium text-ink">{me?.name}</span>
-          </button>
-        )}
+        <button
+          type="button"
+          role="treeitem"
+          data-flip="settings:me"
+          aria-selected={lit === "me"}
+          aria-label={me?.name || t("nav.me")}
+          onClick={() => pick("me")}
+          className={cn(
+            "group relative mb-1.5 flex min-h-[56px] w-full min-w-0 cursor-default items-center gap-3 rounded-xl px-2.5 py-2 text-left transition-colors select-none",
+            lit === "me" ? "g-picked-row [--row-bg:var(--picked)]" : "hover:g-picked-row hover:[--row-bg:var(--picked)]",
+          )}
+        >
+          <Avatar src={me?.avatar} name={me?.name ?? ""} size={38} pattern={me?.id} />
+          <span className="flex min-w-0 flex-1 flex-col">
+            <span className="truncate text-[15px] leading-5 font-semibold text-ink">{me?.name}</span>
+            <span className="truncate text-xs leading-4 text-ink-3">{meRole}</span>
+          </span>
+        </button>
         {row("guide")}
         {(bash || manages) &&
           (requestNeeds.length > 0 || held) &&
@@ -588,17 +578,26 @@ export function SettingsView({
           {showLinks &&
             row(
               "links",
-              n(linkRows.length + standaloneComputersCount),
-              () => {
-                linkRows.forEach((m) => m.prefetch?.());
-                joinCodeAhead(qc);
-                phonesAhead(qc);
-              },
+              n(linkRows.length),
+              () => linkRows.forEach((m) => m.prefetch?.()),
             )}
+          {me && row("computers", n(liteComputers.length), () => (joinCodeAhead(qc), phonesAhead(qc)))}
         </NavGroup>
       )}
       {hasNodeGroup && (
         <NavGroup title={t("settings.group.node")}>
+          {seesIr && (
+            <NavRow
+              flip="settings:ir"
+              icon={<ServerFace here size={18} />}
+              label={ownName || t("settings.local")}
+              aria={ownName || t("settings.local")}
+              selected={lit === "ir"}
+              end={manages && !!update?.available ? <span className="size-1.5 shrink-0 rounded-full bg-err" aria-label={t("settings.updateReady")} /> : undefined}
+              onClick={() => pick("ir")}
+              extra={seesPublic(me) ? ahead(() => void qc.prefetchQuery(publicQ)) : undefined}
+            />
+          )}
           {seesSecrets && row("secrets", n(secrets?.length ?? 0))}
           {manages && row("storage", undefined, () => storageAhead(qc))}
         </NavGroup>
@@ -627,9 +626,15 @@ export function SettingsView({
     setPath(["guide", "g:" + id]);
   };
 
+  const ownId = own?.id || me?.login;
+  const ownDesktopComputers = ownId ? desktopComputers.filter((a) => a.owner?.id === ownId) : [];
+  const sharedDesktopComputers = desktopComputers.filter((a) => a.owner?.id !== ownId);
+  const ownLiteComputers = ownId ? liteComputers.filter((a) => a.owner?.id === ownId) : [];
+  const sharedLiteComputers = liteComputers.filter((a) => a.owner?.id !== ownId);
+
   const page =
     cur === "me" ? (
-      <MeDetail own={own} boundPeers={boundPeers} />
+      <MeDetail own={own} boundPeers={boundPeers} ownComputers={ownDesktopComputers} sharedComputers={sharedDesktopComputers} />
     ) : cur === "guide" ? (
       <GuidePage Head={Head} onOpen={open} onJump={pick} access={guideAccess} />
     ) : cur === "looks" ? (
@@ -671,8 +676,12 @@ export function SettingsView({
         linkOrder={linkOrder}
         canReorder={canReorderLinks}
         focusKey={focusLink}
-        ownComputers={own ? ownedBy(own.id) : []}
-        sharedComputers={computers.filter((a) => !a.host && a.owner?.id !== own?.id)}
+      />
+    ) : cur === "computers" ? (
+      <ComputersPage
+        own={ownLiteComputers}
+        shared={sharedLiteComputers}
+        canAdd={!!me}
         phones={phonesList.phones}
         phonesLoaded={phonesList.loaded}
         phonesLoading={phonesList.loading}
@@ -683,13 +692,13 @@ export function SettingsView({
     ) : cur === NEW_BOT ? (
       <NewBot done={(id) => made(`p:${id}`)} />
     ) : cur === NEW_LINK ? (
-      <NewLinkPage done={made} initialTab={bash ? "server" : appState ? "desktop" : "script"} phoneChoices={phoneChoices} />
+      <NewLink done={made} />
     ) : cur === NEW_INVITE ? (
       <NewInvite done={(x) => made(x ? `i:${x}` : undefined)} />
     ) : cur === NEW_COMPUTER ? (
-      <NewLinkPage done={made} initialTab="script" phoneChoices={phoneChoices} />
+      <AddComputerPage />
     ) : cur === NEW_PHONE ? (
-      <NewLinkPage done={made} initialTab="phone" phoneChoices={phoneChoices} />
+      <AddPhonePage Head={Head} choices={phoneChoices} onCreated={(pid) => made(`o:${pid}`)} />
     ) : login ? (
       <LoginDetail key={login.id} l={login} computers={ownedBy(login.id)} add={login.id === me?.login} />
     ) : invite ? (
@@ -761,21 +770,15 @@ export function SettingsView({
               <MyScene at="side" />
               <div className="no-bar flex min-h-0 flex-1 flex-col overflow-y-auto px-2 pt-1.5">{list}</div>
               {/* Never remove this bottom-left avatar/return bar (kumo #1420; restored twice after 3da031ee and 1642130c).
-                  It matches the main sidebar's bottom-left account button so clicking enters Settings and clicking again
-                  returns home. Keep browser mode free of a duplicate top profile row and keep no top-left back arrow. */}
+                  In desktop app clicking returns home; in browser clicking the avatar opens account and the chevron closes Settings. */}
               {onClose && (
                 <div data-settings-footer="" className="flex h-14 shrink-0 items-center px-2 pointer-coarse:h-16">
                   <div className="relative flex w-full min-w-0">
                     <button
                       type="button"
-                      {...(hasFooterMe
-                        ? { role: "treeitem", "data-flip": "settings:me", "aria-selected": lit === "me" }
-                        : { "aria-label": t("nav.home"), "data-settings-return": "" })}
+                      {...(appState ? { "aria-label": t("nav.home"), "data-settings-return": "" } : { "aria-label": me?.name || t("nav.me") })}
                       onClick={appState ? openHome : () => pick("me")}
-                      className={cn(
-                        "g-press flex h-11 w-full min-w-0 items-center gap-2.5 rounded-full pr-11 pl-1.5 text-left pointer-coarse:h-12 pointer-coarse:pl-2",
-                        !appState && lit === "me" ? "g-picked" : "hover:g-picked",
-                      )}
+                      className="g-press flex h-11 w-full min-w-0 items-center gap-2.5 rounded-full pr-11 pl-1.5 text-left hover:g-picked pointer-coarse:h-12 pointer-coarse:pl-2"
                     >
                       <Avatar src={me?.avatar} name={me?.name ?? ""} size={32} pattern={me?.id} />
                       <span className="min-w-0 flex-1 truncate text-md text-ink">{me?.name}</span>
@@ -1714,14 +1717,33 @@ function BarHead({ bar, name, title, figures, avatar }: HeadOf & { bar: BarAt })
 
 // --- the rows' details ---
 
-/** 你: one's own login as a member's detail draws it (its face and name changed there, its
- *  devices, passkeys, authenticator, GitHub); script connections live under Settings › Lite Bash. */
-function MeDetail({ own, boundPeers }: { own?: Login; boundPeers: { peer: App; url?: string; people: Login[] }[] }) {
+/** 你: one's own account page (top Apple Settings item, kumo #241, #243): profile, desktop
+ *  direct-connect computers (auto-detecting the current desktop app device, highlighting off
+ *  capabilities / missing OS permissions, toggling in place via useGrant), bound accounts, sign out. */
+function MeDetail({
+  own,
+  boundPeers,
+  ownComputers,
+  sharedComputers,
+}: {
+  own?: Login;
+  boundPeers: { peer: App; url?: string; people: Login[] }[];
+  ownComputers: App[];
+  sharedComputers: App[];
+}) {
   const got = useMe().data;
   const me = got ?? NO_ME;
+  const devicesBlock = <DesktopComputersBlock ownComputers={ownComputers} sharedComputers={sharedComputers} />;
   return (
     <div className="flex flex-col">
-      {own ? <LoginDetail key={own.id} l={own} /> : <Head name={me.name} title={t("manage.accounts")} />}
+      {own ? (
+        <LoginDetail key={own.id} l={own} top={devicesBlock} />
+      ) : (
+        <>
+          <Head name={me.name} title={t("manage.accounts")} />
+          {devicesBlock}
+        </>
+      )}
       <MyAccounts peers={boundPeers} />
       {/* Keep SignOut out of the bottom-right foot danger zone so rapid clicks never hit it by accident. */}
       {got && (!got.local || !!got.login) && (
@@ -1729,6 +1751,356 @@ function MeDetail({ own, boundPeers }: { own?: Login; boundPeers: { peer: App; u
           <SignOut local={got.local} />
         </div>
       )}
+    </div>
+  );
+}
+
+/** Connected desktop devices on the Account page (kumo #36, #241, #317, #319): placed at the top
+ *  under the profile head, reusing the shared ModBar component (web/src/modbar.tsx) for 终端与文件,
+ *  Computer Use, and Link (Agent 驱动). Widening goes through useGrant / desktop native confirmation;
+ *  remote devices' Link tile is strictly read-only (never touches server-to-server Link switches). */
+function DesktopComputersBlock({
+  ownComputers,
+  sharedComputers,
+}: {
+  ownComputers: App[];
+  sharedComputers: App[];
+}) {
+  const appState = useApp();
+  const curSrv = appState?.servers.find((s) => s.current);
+  const selfName = curSrv?.computer || appState?.name || "";
+  const [joinBusy, setJoinBusy] = useState(false);
+
+  const isThisDevice = (a: App) => !!appState && !!curSrv && !curSrv.local && !!selfName && a.name === selfName;
+  const ordered = [...ownComputers].sort((a, b) => Number(isThisDevice(b)) - Number(isThisDevice(a)));
+  const hasThisEntry = ordered.some(isThisDevice);
+  const showCurrentUnjoined = !!appState && !!curSrv && !curSrv.local && !hasThisEntry;
+  const showCurrentLocal = !!appState && !!curSrv?.local;
+
+  if (!showCurrentUnjoined && !showCurrentLocal && ordered.length === 0 && sharedComputers.length === 0) {
+    return null;
+  }
+
+  return (
+    <>
+      {(showCurrentUnjoined || showCurrentLocal || ordered.length > 0) && (
+        <Block title={t("computers.devices")}>
+          {showCurrentLocal && (
+            <div className="flex items-center gap-3 px-2.5 py-2">
+              <ServerFace here size={FACE} />
+              <div className="flex min-w-0 flex-1 flex-col">
+                <span className="flex min-w-0 items-center gap-1.5">
+                  <span className="truncate text-md font-medium text-ink">{appState?.name || t("computers.thisHost")}</span>
+                  <span className="g-tag shrink-0 rounded-sm px-1.5 text-[11px] leading-4.5 text-ink-2">{t("link.desktopHere")}</span>
+                </span>
+                <span className="truncate text-xs text-ink-3">{t("computers.localRunning")}</span>
+              </div>
+            </div>
+          )}
+          {showCurrentUnjoined && curSrv && (
+            <div className="flex items-center gap-3 px-2.5 py-2">
+              <Avatar name={selfName} size={FACE} icon={Monitor} />
+              <div className="flex min-w-0 flex-1 flex-col">
+                <span className="flex min-w-0 items-center gap-1.5">
+                  <span className="truncate text-md font-medium text-ink">{selfName}</span>
+                  <span className="g-tag shrink-0 rounded-sm px-1.5 text-[11px] leading-4.5 text-ink-2">{t("link.desktopHere")}</span>
+                </span>
+                <span className="truncate text-xs text-ink-3">
+                  {curSrv.standby ? t("link.standby") : t("computers.notJoined")}
+                </span>
+              </div>
+              <MainKey
+                busy={joinBusy}
+                onClick={() => {
+                  setJoinBusy(true);
+                  ask("join-server", curSrv.url);
+                  setTimeout(() => setJoinBusy(false), 1200);
+                }}
+              >
+                {t("link.desktopJoin")}
+              </MainKey>
+            </div>
+          )}
+          <div className="flex flex-col gap-3">
+            {ordered.map((a) => (
+              <DirectComputerCard
+                key={a.id}
+                a={a}
+                isThis={isThisDevice(a)}
+                curSrv={isThisDevice(a) ? curSrv : undefined}
+                rights={isThisDevice(a) ? appState?.rights : undefined}
+              />
+            ))}
+          </div>
+        </Block>
+      )}
+      {sharedComputers.length > 0 && (
+        <Block title={t("computers.shared")}>
+          <ComputerRows computers={sharedComputers} />
+        </Block>
+      )}
+    </>
+  );
+}
+
+function DirectComputerCard({
+  a,
+  isThis,
+  curSrv,
+  rights,
+}: {
+  a: App;
+  isThis: boolean;
+  curSrv?: { modShell?: boolean; modCU?: boolean; agent?: boolean; modAgent?: boolean };
+  rights?: { key: string; name: string; ok: boolean }[];
+}) {
+  const nav = useContext(Nav);
+  const qc = useQueryClient();
+  const grant = useGrant(a);
+  const m = a.computer;
+  const standby = isStandbyComputer(a);
+  const filesOn = !!m && !isNoFSRoots(m.roots);
+  const [shellOpen, setShellOpen] = useState(false);
+  const [shellAsked, setShellAsked] = useState<boolean | null>(null);
+  const [cmdAsked, setCmdAsked] = useState<boolean | null>(null);
+  const [cuAsked, setCUAsked] = useState<boolean | null>(null);
+  const [linkAsked, setLinkAsked] = useState<boolean | null>(null);
+  const missingRights = (rights ?? []).filter((r) => !r.ok);
+  const { shellModOff, cuModOff, canToggleFiles, linkKnown, linkOn: linkTileOn, shellHeldBy, cuHeldBy } = computerModLocks(m, {
+    isThis,
+    curSrv,
+    cuOn: cuAsked ?? undefined,
+    linkOn: isThis ? (linkAsked ?? undefined) : undefined,
+  });
+
+  const shellTileOn = !shellModOff && (shellAsked ?? (filesOn || !!m?.shell));
+  const cuTileOn = !cuModOff && (cuAsked ?? !!m?.cu);
+
+  const shellTone: "on" | "need" | "off" = shellModOff ? "need" : shellTileOn ? "on" : "off";
+  const shellText = shellModOff
+    ? t("computers.modAppOff")
+    : !shellTileOn
+      ? t("computers.modOffState")
+      : m?.roots?.length && !isNoFSRoots(m.roots)
+        ? t("computers.foldersCount", { n: m.roots.length })
+        : m?.shell
+          ? t("grant.allFolders")
+          : t("computers.filesOnly");
+
+  const cuTone: "on" | "need" | "off" = cuModOff || (isThis && missingRights.length > 0) ? "need" : cuTileOn ? "on" : "off";
+  const cuText = cuModOff
+    ? t("computers.modAppOff")
+    : isThis && missingRights.length > 0
+      ? t("computers.rightsMissingCount", { n: missingRights.length })
+      : cuTileOn
+        ? t("computers.modOn")
+        : t("computers.modOffState");
+
+  const linkTone: "on" | "off" = linkTileOn ? "on" : "off";
+  const linkText = !linkKnown ? t("computers.oldUnknown") : linkTileOn ? t("link.connected") : t("computers.modOffState");
+
+  const toggleShellTile = async (on: boolean) => {
+    if (shellModOff) {
+      if (isThis) ask("console");
+      return;
+    }
+    if (!canToggleFiles) return;
+    if (!on && shellHeldBy) return;
+    setShellAsked(on);
+    // Toggle via Files: true/false so saved folder restrictions are preserved intact (CapGrantFiles).
+    await grant({ files: on });
+    setShellAsked(null);
+  };
+
+  const toggleCmd = async (on: boolean) => {
+    if (!on && shellHeldBy) return;
+    setCmdAsked(on);
+    await grant({ shell: on });
+    setCmdAsked(null);
+  };
+
+  const toggleCUTile = async (on: boolean) => {
+    if (cuModOff) {
+      if (isThis) ask("console");
+      return;
+    }
+    if (!on && cuHeldBy) return;
+    setCUAsked(on);
+    await grant({ cu: on });
+    setCUAsked(null);
+  };
+
+  const toggleLinkTile = (on: boolean) => {
+    // Only the current Desktop App device can toggle its own Link; remote devices stay read-only.
+    if (!isThis) return;
+    setLinkAsked(on);
+    ask("set", JSON.stringify({ link: on }));
+    setTimeout(() => setLinkAsked(null), 1500);
+  };
+
+  return (
+    <div data-direct-computer={a.id} className="@container flex flex-col gap-1.5">
+      <ItemRow
+        id={`computer:${a.id}`}
+        face={<ComputerFace a={a} size={FACE} />}
+        name={
+          <span className="flex min-w-0 items-center gap-1.5">
+            <span className={cn("truncate", !a.online && "text-ink-3")}>{a.name}</span>
+            {isThis && <span className="g-tag shrink-0 rounded-sm px-1.5 text-[11px] leading-4.5 text-ink-2">{t("link.desktopHere")}</span>}
+          </span>
+        }
+        line={
+          <>
+            {standby ? <span>{t("link.standby")}</span> : <Seen online={a.online} at={Math.max(m?.seenAt ?? 0, a.lastSeenAt ?? 0) || a.createdAt || 0} />}
+            <span>{osName(m)}</span>
+            {!!a.users?.length && <span>{t("share.count", { n: a.users.length })}</span>}
+          </>
+        }
+        end={<ChevronRight size={15} className="shrink-0 text-ink-4" />}
+        onClick={() => nav.open(`c:${a.id}`)}
+        extra={ahead(() => rosterAhead(qc, a.id))}
+      />
+      {a.online && m && (
+        <div className="flex flex-col gap-1.5 px-1">
+          <ModBar
+            cols={3}
+            className="bg-paper"
+            items={[
+              {
+                key: "shell",
+                label: t("computers.shellMod"),
+                icon: <TerminalIcon size={18} strokeWidth={1.8} />,
+                on: shellTileOn,
+                tone: shellTone,
+                status: shellText,
+                disabled: (!!shellHeldBy && shellTileOn) || (shellModOff && !isThis) || (!shellModOff && !canToggleFiles),
+                tip: shellModOff && !isThis
+                  ? t("computers.modOffRemote")
+                  : shellHeldBy && shellTileOn
+                    ? t("computers.heldBy", { name: shellHeldBy })
+                    : !shellModOff && !canToggleFiles
+                      ? t("computers.upgradeNeeded")
+                      : undefined,
+                onClick: () => (isThis && shellModOff ? ask("console") : filesOn && !shellModOff ? setShellOpen((o) => !o) : nav.open(`c:${a.id}`)),
+                onToggle: (on) => void toggleShellTile(on),
+              },
+              {
+                key: "cu",
+                label: t("computers.cuMod"),
+                icon: <Monitor size={18} strokeWidth={1.8} />,
+                on: cuTileOn,
+                tone: cuTone,
+                status: cuText,
+                disabled: (!!cuHeldBy && cuTileOn) || (cuModOff && !isThis),
+                tip: cuModOff && !isThis
+                  ? t("computers.modOffRemote")
+                  : cuHeldBy && cuTileOn
+                    ? t("computers.heldBy", { name: cuHeldBy })
+                    : undefined,
+                onClick: () => (isThis && cuModOff ? ask("console") : isThis && missingRights.length > 0 ? ask("right", missingRights[0]!.key) : nav.open(`c:${a.id}`)),
+                onToggle: (on) => void toggleCUTile(on),
+              },
+              {
+                key: "link",
+                label: "Link",
+                badge: <LinkTag label={t("computers.agentTag")} />,
+                icon: <Link2 size={18} strokeWidth={1.8} />,
+                on: linkTileOn,
+                tone: linkTone,
+                status: linkText,
+                disabled: !isThis,
+                tip: !isThis && !linkKnown ? t("computers.upgradeNeeded") : undefined,
+                onClick: () => (linkTileOn && a.node ? nav.jump?.(`p:${a.node}`) : isThis ? ask("console") : nav.jump?.("links")),
+                onToggle: toggleLinkTile,
+              },
+            ]}
+          />
+
+          {isThis && missingRights.length > 0 && (
+            <div className="flex flex-col px-1.5">
+              {missingRights.map((r) => (
+                <Field key={r.key} label={r.name}>
+                  <span className="flex items-center gap-2">
+                    <span className="text-xs text-need">{t("computers.rightMissing")}</span>
+                    <button type="button" onClick={() => ask("right", r.key)} className={cn(KEY, "h-7 px-2.5 text-xs")}>
+                      {t("computers.grantRight")}
+                    </button>
+                  </span>
+                </Field>
+              ))}
+            </div>
+          )}
+
+          {!shellModOff && (
+            <Unfold open={shellOpen && filesOn}>
+              <div className="flex flex-col px-1.5">
+                <Field label={t("apps.shell")}>
+                  {(() => {
+                    const cmdOn = cmdAsked ?? !!m.shell;
+                    const cmdLocked = !!shellHeldBy && cmdOn;
+                    const sw = <Switch label={t("apps.shell")} on={cmdOn} disabled={cmdLocked} onChange={(on) => void toggleCmd(on)} />;
+                    return cmdLocked ? <Tip label={t("computers.heldBy", { name: shellHeldBy })}><span className="inline-flex">{sw}</span></Tip> : sw;
+                  })()}
+                </Field>
+                {filesOn && <ComputerFolders a={a} m={m} grant={grant} />}
+              </div>
+            </Unfold>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** The Lite Bash script connections and attached phones visible to this login (restored from 63309a85). */
+function ComputersPage({
+  own,
+  shared,
+  canAdd,
+  phones,
+  phonesLoaded,
+  phonesLoading,
+  phonesError,
+  onPhonesRetry,
+  canAddPhone,
+}: {
+  own: App[];
+  shared: App[];
+  canAdd: boolean;
+  phones: Phone[];
+  phonesLoaded: boolean;
+  phonesLoading: boolean;
+  phonesError: string;
+  onPhonesRetry: () => void;
+  canAddPhone: boolean;
+}) {
+  const nav = useContext(Nav);
+  return (
+    <div className="flex flex-col">
+      <Head name={t("manage.computers")} />
+      <Block title={t("computers.mine")}>
+        {own.length > 0 ? (
+          <ComputerRows computers={own} />
+        ) : (
+          <p className="m-0 px-2.5 py-2 text-xs leading-5 text-ink-3">{t("computers.empty")}</p>
+        )}
+        {canAdd && <AddComputerRow id="computer-add" />}
+      </Block>
+      {shared.length > 0 && (
+        <Block title={t("computers.shared")}>
+          <ComputerRows computers={shared} />
+        </Block>
+      )}
+      <PhonesBlock phones={phones} loaded={phonesLoaded} loading={phonesLoading} error={phonesError} onRetry={onPhonesRetry} canAdd={canAddPhone} open={(id) => nav.open(`o:${id}`)} add={() => nav.open(NEW_PHONE)} />
+    </div>
+  );
+}
+
+function AddComputerPage() {
+  return (
+    <div className="flex flex-col">
+      <Head name={t("manage.addComputer")} />
+      <AddComputer />
     </div>
   );
 }
@@ -2589,7 +2961,7 @@ function LoginRows({ l }: { l: Login }) {
 }
 
 /** add: one's own, Lite Bash at the foot of its computers. */
-export function LoginDetail({ l, computers = [], add }: { l: Login; computers?: App[]; add?: boolean }) {
+export function LoginDetail({ l, computers = [], add, top }: { l: Login; computers?: App[]; add?: boolean; top?: ReactNode }) {
   const api = useApi();
   const qc = useQueryClient();
   const me = useMe().data;
@@ -2647,6 +3019,7 @@ export function LoginDetail({ l, computers = [], add }: { l: Login; computers?: 
           </div>
         </Block>
       )}
+      {top}
       <Block>
         <Field label={t("machines.login")}>
           <span className="min-w-0 truncate font-mono text-xs text-ink-2 select-all">{member}</span>
@@ -2779,66 +3152,7 @@ function NewBot({ done }: { done: (id: string) => void }) {
 /** A box typed in on a field's line (新建's address and name). */
 const FIELD_BOX = "no-ring h-9 w-full min-w-0 rounded-md g-field px-2.5 text-sm placeholder:text-ink-3";
 
-type NewLinkKind = "server" | "desktop" | "script" | "phone";
 type NewLinkProps = { done: (row?: string) => void };
-
-function NewLinkPage({ done, initialTab = "server", phoneChoices = [] }: NewLinkProps & { initialTab?: NewLinkKind; phoneChoices?: PhoneComputerChoice[] }) {
-  const me = useMe().data;
-  const appState = useApp();
-  const canServer = adminBash(me);
-  const tabs: NewLinkKind[] = [...(canServer ? (["server"] as const) : []), "desktop", "script", "phone"];
-  const [kind, setKind] = useState<NewLinkKind>(tabs.includes(initialTab) ? initialTab : tabs[0]!);
-  return (
-    <div className="flex flex-col">
-      <Head name={t("link.add")} />
-      <div className="mx-2.5 my-1">
-        <Segmented
-          label={t("link.add")}
-          value={kind}
-          onChange={(v) => setKind(v as NewLinkKind)}
-          items={tabs.map((k) => ({ v: k, label: t(`link.tab.${k}`), icon: <span className="px-1.5 text-xs whitespace-nowrap sm:text-sm">{t(`link.tab.${k}`)}</span> }))}
-        />
-      </div>
-      {kind === "server" ? (
-        <NewLink done={done} />
-      ) : kind === "desktop" ? (
-        <NewDesktopLink appState={appState} />
-      ) : kind === "script" ? (
-        <AddComputer />
-      ) : (
-        <AddPhonePage Head={Head} choices={phoneChoices} onCreated={(pid) => done(`o:${pid}`)} embedded />
-      )}
-    </div>
-  );
-}
-
-function NewDesktopLink({ appState }: { appState: ReturnType<typeof useApp> }) {
-  const [busy, setBusy] = useState(false);
-  if (appState) {
-    return (
-      <Block>
-        <Field label={t("link.desktopHere")}>
-          <MainKey
-            busy={busy}
-            onClick={() => {
-              setBusy(true);
-              ask("join-server", location.origin);
-              setTimeout(() => setBusy(false), 1200);
-            }}
-          >
-            {t("link.desktopJoin")}
-          </MainKey>
-        </Field>
-      </Block>
-    );
-  }
-  return (
-    <Block>
-      <p className="m-0 px-2.5 py-2 text-xs leading-5 text-ink-3">{t("link.desktopHint")}</p>
-      <AppDownloadPage Head={() => null} Block={Block} app={appState} />
-    </Block>
-  );
-}
 
 function NewLink({ done }: NewLinkProps) {
   const api = useApi();
@@ -2873,6 +3187,7 @@ function NewLink({ done }: NewLinkProps) {
         void make();
       }}
     >
+      <Head name={t("link.add")} />
       <Block title={t("link.connection")}>
         <Field label={t("manage.endpoint")}>
           <input autoFocus={fine()} value={url} onChange={(e) => setUrl(e.target.value)} aria-label={t("manage.endpoint")} placeholder="https://" inputMode="url" autoCapitalize="none" autoCorrect="off" spellCheck={false} className={FIELD_BOX} />
@@ -3098,33 +3413,17 @@ function CopyConfirmKey({ text }: { text: string }) {
   );
 }
 
-/** 统一 Link 页：个人接入（桌面端与轻量脚本）、手机（IPO）与服务器 Link，末尾一行「新建 Link」（kumo #55, #61, #114）。 */
+/** 服务器 Link 列表页（kumo #243）：仅服务器间 Link 与局域网直连。 */
 function LinksPage({
   linkRows,
   linkOrder,
   canReorder,
   focusKey,
-  ownComputers,
-  sharedComputers,
-  phones,
-  phonesLoaded,
-  phonesLoading,
-  phonesError,
-  onPhonesRetry,
-  canAddPhone,
 }: {
   linkRows: LinkRowEntry[];
   linkOrder?: string[];
   canReorder: boolean;
   focusKey?: string;
-  ownComputers: App[];
-  sharedComputers: App[];
-  phones: Phone[];
-  phonesLoaded: boolean;
-  phonesLoading: boolean;
-  phonesError: string;
-  onPhonesRetry: () => void;
-  canAddPhone: boolean;
 }) {
   const nav = useContext(Nav);
   const qc = useQueryClient();
@@ -3141,62 +3440,25 @@ function LinksPage({
     moves(next.join(","));
     void saveLinkOrder(qc, next);
   };
-  const linkedPeerIds = new Set(linkRows.map((r) => r.peerId));
-  const computersByNode = new Map<string, App[]>();
-  for (const c of [...ownComputers, ...sharedComputers]) {
-    if (c.node && linkedPeerIds.has(c.node)) {
-      const list = computersByNode.get(c.node) ?? [];
-      list.push(c);
-      computersByNode.set(c.node, list);
-    }
-  }
-  const standaloneOwn = ownComputers.filter((c) => !(c.node && linkedPeerIds.has(c.node)));
-  const standaloneShared = sharedComputers.filter((c) => !(c.node && linkedPeerIds.has(c.node)));
   return (
     <div className="flex flex-col">
       <Head name="Link" />
-      {(standaloneOwn.length > 0 || standaloneShared.length > 0) && (
-        <>
-          {standaloneOwn.length > 0 && (
-            <Block title={t("computers.mine")}>
-              <ComputerRows computers={standaloneOwn} />
-            </Block>
-          )}
-          {standaloneShared.length > 0 && (
-            <Block title={t("computers.shared")}>
-              <ComputerRows computers={standaloneShared} />
-            </Block>
-          )}
-        </>
-      )}
-      <PhonesBlock
-        phones={phones}
-        loaded={phonesLoaded}
-        loading={phonesLoading}
-        error={phonesError}
-        onRetry={onPhonesRetry}
-        canAdd={canAddPhone}
-        open={(id) => nav.open(`o:${id}`)}
-        add={() => nav.open(NEW_PHONE)}
-      />
       <section aria-label="Link">
         {linkRows.length === 0 ? (
-          standaloneOwn.length === 0 && standaloneShared.length === 0 ? (
-            <Block>
-              <p className="m-0 px-2.5 py-2 text-xs text-ink-3">{t("manage.none")}</p>
-            </Block>
-          ) : null
+          <Block>
+            <p className="m-0 px-2.5 py-2 text-xs text-ink-3">{t("manage.none")}</p>
+          </Block>
         ) : (
-          <Block title={standaloneOwn.length > 0 || standaloneShared.length > 0 || phones.length > 0 ? t("link.servers") : undefined}>
+          <Block>
             <div ref={listRef} className="relative flex flex-col gap-1 py-1" {...(canReorder ? listDrop() : undefined)}>
               {canReorder && <DropLine list={listRef} />}
               {linkRows.map((m) => (
-                <LinkFoldCard key={m.key} entry={m} computers={computersByNode.get(m.peerId) ?? []} movable={canReorder} onReorder={reorderLink} autoOpen={focusKey === m.key || !!m.link?.pairing} />
+                <LinkFoldCard key={m.key} entry={m} movable={canReorder} onReorder={reorderLink} autoOpen={focusKey === m.key || !!m.link?.pairing} />
               ))}
             </div>
           </Block>
         )}
-        {me && <AddItemRow id="link-add" label={t("link.add")} onClick={() => nav.open(NEW_LINK)} />}
+        {bash && <AddItemRow id="link-add" label={t("link.add")} onClick={() => nav.open(NEW_LINK)} />}
       </section>
       {bash && ld && <LinkDirectBlock ld={ld} />}
     </div>
@@ -3205,18 +3467,15 @@ function LinksPage({
 
 function LinkFoldCard({
   entry,
-  computers,
   movable,
   onReorder,
   autoOpen,
 }: {
   entry: LinkRowEntry;
-  computers: App[];
   movable: boolean;
   onReorder: (fromId: string, toId: string, edge: Edge) => void;
   autoOpen?: boolean;
 }) {
-  const nav = useContext(Nav);
   const api = useApi();
   const me = useMe().data;
   const bash = adminBash(me);
@@ -3431,18 +3690,6 @@ function LinkFoldCard({
           <span className="text-sm text-ink-2 tabular-nums">{routeText}</span>
         ) : null}
       </Field>
-
-      {computers.map((c) => (
-        <ItemRow
-          key={c.id}
-          id={`computer:${c.id}`}
-          face={<ComputerFace a={c} size={22} />}
-          name={c.name}
-          line={isStandbyComputer(c) ? t("link.standby") : <PeerSeen a={c} />}
-          end={<ChevronRight size={15} className="shrink-0 text-ink-4" />}
-          onClick={() => nav.open(`c:${c.id}`)}
-        />
-      ))}
 
       {l && (
         <Unfold open={ended}>
@@ -3980,8 +4227,9 @@ export function ComputerDetail({ a, head = true, roster: listed = true, phones =
   const { joined } = useApps().data ?? {};
   const grant = useGrant(a);
   const [folders, setFolders] = useState(false);
-  // Command lines as asked, till what the computer says comes back (a yes there takes a while).
+  // Command lines / CU as asked, till what the computer says comes back (a yes there takes a while).
   const [shellAsked, setShellAsked] = useState<boolean | null>(null);
+  const [cuAsked, setCUAsked] = useState<boolean | null>(null);
   const face = useFacePick((b) => api.profile({ avatar: b }, a.id).then(() => qc.invalidateQueries({ queryKey: ["apps"] })));
   const hostFace = useFacePick((b) => api.serverFace(b), t("apps.serverFace"));
   const m = a.computer;
@@ -3990,11 +4238,23 @@ export function ComputerDetail({ a, head = true, roster: listed = true, phones =
   // Roster editing follows backend rosterRole/canManageAccess: owner or granted 管理 (out.master is populated iff either).
   const canManage = owns || !!roster?.master;
   const may = !a.host && owns;
-  const roots = m?.roots?.length ? m.roots.join("、") : t("grant.allFolders");
+  const filesOff = isNoFSRoots(m?.roots);
+  const roots = m?.shellModOff
+    ? t("computers.modAppOff")
+    : filesOff
+      ? t("computers.modOffState")
+      : m?.roots?.length
+        ? m.roots.join("、")
+        : t("grant.allFolders");
   const setShell = async (on: boolean) => {
     setShellAsked(on);
     await grant({ shell: on });
     setShellAsked(null);
+  };
+  const setCU = async (on: boolean) => {
+    setCUAsked(on);
+    await grant({ cu: on });
+    setCUAsked(null);
   };
   return (
     <div className="flex flex-1 flex-col">
@@ -4048,15 +4308,42 @@ export function ComputerDetail({ a, head = true, roster: listed = true, phones =
         )}
         {!a.host && m && owns && (
           <>
-            <Field label={t("apps.shell")}>
-              <Switch label={t("apps.shell")} on={shellAsked ?? !!m.shell} onChange={(on) => void setShell(on)} />
-            </Field>
-            <Field label={t("manage.folders")} onClick={() => setFolders((o) => !o)} open={folders}>
-              <span className="min-w-0 truncate">{roots}</span>
-            </Field>
-            <Unfold open={folders}>
-              <ComputerFolders a={a} m={m} grant={grant} />
-            </Unfold>
+            {(() => {
+              const { shellModOff, cuModOff, shellHeldBy, cuHeldBy } = computerModLocks(m);
+              const cmdOn = shellAsked ?? !!m.shell;
+              const cmdLocked = (!!shellHeldBy && cmdOn) || (shellModOff && !cmdOn);
+              const cmdTip = shellModOff && !cmdOn ? t("computers.modOffRemote") : shellHeldBy && cmdOn ? t("computers.heldBy", { name: shellHeldBy }) : "";
+              const cuOn = cuAsked ?? !!m.cu;
+              const cuLocked = (!!cuHeldBy && cuOn) || (cuModOff && !cuOn);
+              const cuTip = cuModOff && !cuOn ? t("computers.modOffRemote") : cuHeldBy && cuOn ? t("computers.heldBy", { name: cuHeldBy }) : "";
+              const shellSw = <Switch label={t("apps.shell")} on={cmdOn} disabled={cmdLocked} onChange={(on) => void setShell(on)} />;
+              const cuSw = <Switch label={t("computers.cuMod")} on={cuOn} disabled={cuLocked} onChange={(on) => void setCU(on)} />;
+              const canEditFolders = !filesOff && !shellModOff;
+              return (
+                <>
+                  <Field label={t("apps.shell")}>
+                    {cmdTip ? <Tip label={cmdTip}><span className="inline-flex">{shellSw}</span></Tip> : shellSw}
+                  </Field>
+                  {!isLiteScriptComputer(a) && (
+                    <Field label={t("computers.cuMod")}>
+                      {cuTip ? <Tip label={cuTip}><span className="inline-flex">{cuSw}</span></Tip> : cuSw}
+                    </Field>
+                  )}
+                  <Field
+                    label={t("manage.folders")}
+                    onClick={canEditFolders ? () => setFolders((o) => !o) : undefined}
+                    open={canEditFolders ? folders : undefined}
+                  >
+                    <span className="min-w-0 truncate">{roots}</span>
+                  </Field>
+                  {canEditFolders && (
+                    <Unfold open={folders}>
+                      <ComputerFolders a={a} m={m} grant={grant} />
+                    </Unfold>
+                  )}
+                </>
+              );
+            })()}
           </>
         )}
       </Block>

@@ -12,6 +12,8 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/kumoSleeping/iridium/internal/remote/executor"
+
 	"github.com/kumoSleeping/iridium/internal/api"
 	"github.com/kumoSleeping/iridium/internal/computer/join"
 	"github.com/kumoSleeping/iridium/internal/cuhost"
@@ -129,7 +131,7 @@ func TestDesktopAgentLinkUpgrade(t *testing.T) {
 	if !c.wantsCode(s) {
 		t.Fatal("Agent-only join did not request a code")
 	}
-	if out := effectiveJoinServer(dir, c, s); !out.NoShell || out.CU || !isNoFSRoots(out.Roots) {
+	if out := effectiveJoinServer(dir, c, s); !out.NoShell || out.CU || !executor.IsNoFSRoots(out.Roots) {
 		t.Fatal("Agent-only pairing enabled another capability")
 	}
 	if err := syncPeerLinks(t.Context(), cfg, c, t.Logf); err == nil || upgrades.Load() != 0 {

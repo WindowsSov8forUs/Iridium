@@ -211,3 +211,138 @@ func TestGrantNoOne(t *testing.T) {
 		t.Fatalf("no answer: %v", err)
 	}
 }
+
+func TestGrantDisableAndReopenPreservesSavedRoots(t *testing.T) {
+	state := t.TempDir()
+	onlyDir := filepath.Join(t.TempDir(), "work")
+	secondDir := t.TempDir()
+	savedRoots := []string{onlyDir}
+	savedShell := true
+	var askedItems []Item
+	e, err := New(Options{
+		State: state,
+		Shell: true,
+		Roots: []string{onlyDir},
+		SavedScope: func() ([]string, bool, bool) {
+			return slices.Clone(savedRoots), savedShell, true
+		},
+		AskEach: func(_ context.Context, _ string, items []Item) []bool {
+			askedItems = append(askedItems, items...)
+			yes := make([]bool, len(items))
+			for i := range yes {
+				yes[i] = true
+			}
+			return yes
+		},
+	})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	no, yes := false, true
+	res, err := e.grant(context.Background(), wire.GrantParams{Files: &no})
+	if err != nil {
+		t.Fatalf("grant files=false: %v", err)
+	}
+	if len(askedItems) != 0 {
+		t.Fatalf("narrowing files=false must not prompt, asked %+v", askedItems)
+	}
+	g := res.(wire.Grant)
+	wantNoFS := filepath.Join(state, "no-fs")
+	if g.Shell || len(g.Roots) != 1 || g.Roots[0] != wantNoFS {
+		t.Fatalf("expected shell=false roots=[%s], got %+v", wantNoFS, g)
+	}
+
+	// While files are closed (no-fs), full-replace (Only=true) and submitting no-fs must be
+	// rejected without prompting, whereas additive grants (Only=false, used by computer_connect /
+	// grantNeed) must prompt cleanly and never mix no-fs into roots.
+	if _, err := e.grant(context.Background(), wire.GrantParams{Roots: []string{secondDir}, Only: true}); !wire.IsCode(err, wire.CodeDenied) {
+		t.Fatalf("expected denied Only=true folder edit while files closed, got %v", err)
+	}
+	if _, err := e.grant(context.Background(), wire.GrantParams{Roots: []string{wantNoFS, secondDir}, Only: true}); !wire.IsCode(err, wire.CodeDenied) {
+		t.Fatalf("expected denied mixed no-fs edit while files closed, got %v", err)
+	}
+	if _, err := e.grant(context.Background(), wire.GrantParams{Roots: []string{wantNoFS, secondDir}}); !wire.IsCode(err, wire.CodeBadRequest) {
+		t.Fatalf("expected bad request for no-fs in additive roots, got %v", err)
+	}
+	if len(askedItems) != 0 {
+		t.Fatalf("rejected edits while files closed must not prompt, asked %+v", askedItems)
+	}
+
+	// Editing the live saved config while closed (new folder, files-only without shell) must be
+	// respected when re-opening — never restoring a stale copy or enabling shell unexpectedly.
+	savedRoots = []string{secondDir}
+	savedShell = false
+	res2, err := e.grant(context.Background(), wire.GrantParams{Files: &yes})
+	if err != nil {
+		t.Fatalf("grant files=true: %v", err)
+	}
+	for _, it := range askedItems {
+		if it.Kind == ItemAll || it.Kind == ItemShell {
+			t.Fatalf("re-opening files-only saved folder must never ask ItemAll or ItemShell: %+v", askedItems)
+		}
+	}
+	g2 := res2.(wire.Grant)
+	if g2.Shell || len(g2.Roots) != 1 || g2.Roots[0] != secondDir {
+		t.Fatalf("expected restored shell=false roots=[%s], got %+v", secondDir, g2)
+	}
+}
+
+func TestGrantDisableFilesBlockedByCUOrLink(t *testing.T) {
+	state := t.TempDir()
+	no := false
+	eCU, err := New(Options{State: state, Shell: true, CU: true})
+	if err != nil {
+		t.Fatalf("New CU: %v", err)
+	}
+	if _, err := eCU.grant(context.Background(), wire.GrantParams{Files: &no}); !wire.IsCode(err, wire.CodeDenied) {
+		t.Fatalf("expected denied files=false when CU is on, got %v", err)
+	}
+	if _, err := eCU.grant(context.Background(), wire.GrantParams{Shell: &no}); !wire.IsCode(err, wire.CodeDenied) {
+		t.Fatalf("expected denied shell=false when CU is on, got %v", err)
+	}
+	eLink, err := New(Options{State: state, Shell: true, HoldFiles: func() bool { return true }})
+	if err != nil {
+		t.Fatalf("New Link: %v", err)
+	}
+	if _, err := eLink.grant(context.Background(), wire.GrantParams{Files: &no}); !wire.IsCode(err, wire.CodeDenied) {
+		t.Fatalf("expected denied files=false when Link holds files, got %v", err)
+	}
+	if _, err := eLink.grant(context.Background(), wire.GrantParams{Shell: &no}); !wire.IsCode(err, wire.CodeDenied) {
+		t.Fatalf("expected denied shell=false when Link holds files, got %v", err)
+	}
+}
+
+
+func TestGrantRejectedWhenGlobalModuleOff(t *testing.T) {
+	state := t.TempDir()
+	noFS := filepath.Join(state, "no-fs")
+	yes := true
+	prompted := false
+	eShellOff, err := New(Options{
+		State: state, Shell: false, Roots: []string{noFS}, ShellModOff: true,
+		SavedScope: func() ([]string, bool, bool) { return nil, true, true },
+		Ask:        func(context.Context, string) bool { prompted = true; return true },
+	})
+	if err != nil {
+		t.Fatalf("New ShellModOff: %v", err)
+	}
+	if _, err := eShellOff.grant(context.Background(), wire.GrantParams{Files: &yes}); !wire.IsCode(err, wire.CodeDenied) {
+		t.Fatalf("expected denied files=true when ShellModOff, got %v", err)
+	}
+	if _, err := eShellOff.grant(context.Background(), wire.GrantParams{Shell: &yes}); !wire.IsCode(err, wire.CodeDenied) {
+		t.Fatalf("expected denied shell=true when ShellModOff, got %v", err)
+	}
+	eCUOff, err := New(Options{
+		State: state, Shell: true, CU: false, CUModOff: true,
+		Ask: func(context.Context, string) bool { prompted = true; return true },
+	})
+	if err != nil {
+		t.Fatalf("New CUModOff: %v", err)
+	}
+	if _, err := eCUOff.grant(context.Background(), wire.GrantParams{CU: &yes}); !wire.IsCode(err, wire.CodeDenied) {
+		t.Fatalf("expected denied cu=true when CUModOff, got %v", err)
+	}
+	if prompted {
+		t.Fatal("module-off rejection must happen before prompting")
+	}
+}

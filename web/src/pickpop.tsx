@@ -4,7 +4,6 @@
 // row holds.
 import { Search, X } from "lucide-react";
 import { useDeferredValue, useMemo, useState, type ComponentProps, type CSSProperties, type ReactNode } from "react";
-import { t } from "./i18n";
 import { cn, MENU_ITEM, PopSurface, Scrolled } from "./ui";
 
 /** find: the words it is found by. */
@@ -19,7 +18,25 @@ export function PickRow({ onPick, className, ...rest }: Omit<ComponentProps<"but
 /** The list, within a popover. Its height is its rows' (total, whatever is searched: it does not
  *  shrink under the words typed), as far as LIST and the window let it; past that it scrolls. The
  *  rows keep their height always: the box gives way, never they. */
-export function PickList<T>({ title, label, search, items, lead, children }: { title?: string; label: string; search: string; items: readonly PickItem<T>[]; lead?: ReactNode; children: (it: T) => ReactNode }) {
+export function PickList<T>({
+  title,
+  label,
+  search,
+  items,
+  lead,
+  clearLabel = "关闭",
+  emptyLabel = "无匹配项",
+  children,
+}: {
+  title?: string;
+  label: string;
+  search: string;
+  items: readonly PickItem<T>[];
+  lead?: ReactNode;
+  clearLabel?: string;
+  emptyLabel?: string;
+  children: (it: T) => ReactNode;
+}) {
   const [query, setQuery] = useState("");
   const needle = useDeferredValue(query).trim().toLowerCase();
   const shown = useMemo(() => (needle ? items.filter((x) => x.find.toLowerCase().includes(needle)) : items), [items, needle]);
@@ -40,7 +57,7 @@ export function PickList<T>({ title, label, search, items, lead, children }: { t
           className="no-ring min-w-0 flex-1 bg-transparent text-base text-ink outline-none placeholder:text-ink-3"
         />
         {query && (
-          <button type="button" onClick={() => setQuery("")} aria-label={t("nav.close")} className="grid size-5 shrink-0 place-items-center rounded-sm text-ink-3 hover:text-ink">
+          <button type="button" onClick={() => setQuery("")} aria-label={clearLabel} className="grid size-5 shrink-0 place-items-center rounded-sm text-ink-3 hover:text-ink">
             <X size={13} aria-hidden />
           </button>
         )}
@@ -49,7 +66,7 @@ export function PickList<T>({ title, label, search, items, lead, children }: { t
         <Scrolled className="min-h-0 flex-1 px-1.5 pb-1.5">
           {!needle && lead}
           {shown.map((x) => children(x.it))}
-          {!shown.length && <p className="m-0 flex h-16 items-center justify-center text-sm text-ink-3">{t("managed.noMatch")}</p>}
+          {!shown.length && <p className="m-0 flex h-16 items-center justify-center text-sm text-ink-3">{emptyLabel}</p>}
         </Scrolled>
       </div>
     </div>

@@ -152,7 +152,7 @@ Link 共享的除了 agent 种类，还有文件夹组（kumo，2026-12-06，`do
 
 ## 跨节点配权与设置转发（2026-12-22；顶部视角切换废除，收口为成员卡内跨节点编辑）
 
-- **前端入口**：废除设置页顶部的服务器视角切换器；设置页始终对应当前服务器。跨节点成员权限收口进「设置 › 成员」的个人卡片与「新建邀请」表单（`web/src/peermembers.tsx`），直接按节点展开编辑自己有 `Admin+Bash` 权限的在线对端（离线只读，无权限隐藏）；个人电脑（含桌面端 0 权限待命保活与轻量脚本 `>_`）、IPO 手机与服务器 Link 统一收口到「设置 › Link」，底部「新建 Link」分四页（服务器 / 桌面端 / 轻量脚本 / 手机）。
+- **前端入口**：废除设置页顶部的服务器视角切换器；设置页始终对应当前服务器。设置侧栏顶部为当前账号页（默认打开），内含桌面端电脑直连状态与原地放权（`useGrant`）；本机服务器项移至「节点」分组。跨节点成员权限收口进「设置 › 成员」的个人卡片与「新建邀请」表单（`web/src/peermembers.tsx`），直接按节点展开编辑自己有 `Admin+Bash` 权限的在线对端（离线只读，无权限隐藏）。「设置 › Link」仅管理服务器 Link；轻量脚本连接与安卓手机归「设置 › 轻量 Bash 连接」。
 - **权限**：跨节点设置转发仍走 `/v1/internal/nodes/{node}/settings/{path}`，对端按 Link 名单中的 Member（管理员加 Bash）判权（`settingsMember`、`caller.member`，`server/nodesettings.go`）。Harness 安装/升级/卸载（`harness` 不再纳入 `settingsRoots`）及 `idleReap`、`modes` 改为仅本机 Master 本人可配，不再经 Link 代理；频道、会话仍按 Link 群组判权。
 - **怎么走**：`/v1/internal/nodes/{node}/settings/{path}`（GET、POST、PUT、PATCH、DELETE）经 Link 以本人的身份转成对方的 `/v1/internal/{path}`，带 `X-Iridium-Settings`。对方只对设置用到的路径（`settingsRoots`）、且 Link 行是 Member 的人，把请求当作 Member 的。
 - **记在谁名下**：操作人是他自己的 `<节点>/<登录>`。要归在本机登录名下的（Bot、电脑和凭据的拥有者、Link 的发起人），归与他绑定的那个账号，没有绑定的归 Master（`loginFor`）。那个账号名下的电脑和凭据，在这里也是他自己的：转让、答电脑的请求、移除允许过的节点（`loginHere`）。

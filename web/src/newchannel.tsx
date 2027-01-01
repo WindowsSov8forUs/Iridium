@@ -150,7 +150,7 @@ export function NewChannelPick({ groups, done, opened = (id) => openChat(id) }: 
     [done, allMachines, opened],
   );
   return (
-    <PickList title={t("channel.new")} label={t("channel.new")} search={t("group.search")} items={items}>
+    <PickList title={t("channel.new")} label={t("channel.new")} search={t("group.search")} clearLabel={t("nav.close")} emptyLabel={t("managed.noMatch")} items={items}>
       {(w) => <GroupPickRow key={w.key} w={w} machine={w.machine ? machineMap.get(w.machine) : undefined} allMachines={allMachines} apps={apps} folderColor={w.root ? folderColors[w.root] : undefined} onPick={pick} />}
     </PickList>
   );

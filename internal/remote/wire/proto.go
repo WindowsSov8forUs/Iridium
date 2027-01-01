@@ -95,6 +95,13 @@ type Hello struct {
 	// Roots: the folders it reads and writes files under (as given, its own paths); none: all but
 	// those it never serves. Said by one that has CapGrant; nil from an older one: not known.
 	Roots []string `json:"roots,omitempty"`
+	// Link: whether this desktop app offers local Agents to this server (nil from an older client
+	// that does not report it).
+	Link *bool `json:"link,omitempty"`
+	// ShellModOff / CUModOff: the desktop app's global 终端与文件 or Computer Use module is
+	// explicitly turned off, so web-side grants cannot enable it.
+	ShellModOff bool `json:"shellModOff,omitempty"`
+	CUModOff    bool `json:"cuModOff,omitempty"`
 	// MachineID is a hash of the computer's own ID (MachineHash): one equal to the Iridium's own
 	// is an app on the host, whose agents are not offered (they are the host's).
 	MachineID string `json:"machineId,omitempty"`
@@ -126,6 +133,8 @@ const (
 	CapGrant  = "grant"
 	// CapGrantOnly: grant takes Only (GrantParams): its folders set whole, narrower too.
 	CapGrantOnly = "grant.only"
+	// CapGrantFiles: grant takes Files (GrantParams): toggles file/shell sharing while preserving saved roots.
+	CapGrantFiles = "grant.files"
 	CapPersonas  = "agent.personas"
 	CapPersona   = "session.persona"
 	// CapTerm: terminals (docs/term.md): term.open, term.in, term.resize, term.close, term.list,
@@ -477,6 +486,7 @@ type ButtonUser struct {
 // ask.
 type GrantParams struct {
 	Shell *bool    `json:"shell,omitempty"`
+	Files *bool    `json:"files,omitempty"`
 	CU    *bool    `json:"cu,omitempty"`
 	Roots []string `json:"roots,omitempty"`
 	Only  bool     `json:"only,omitempty"`

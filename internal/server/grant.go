@@ -252,8 +252,15 @@ func (s *Server) postGrant(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	c := callerOf(r)
-	p := wire.GrantParams{Shell: req.Shell, CU: req.CU, Roots: req.Roots, Only: req.Only, By: c.Name}
-	if p.Only && s.Remote != nil {
+	p := wire.GrantParams{Shell: req.Shell, Files: req.Files, CU: req.CU, Roots: req.Roots, Only: req.Only, By: c.Name}
+	if p.Files != nil && s.Remote != nil {
+		if mc := s.Remote.Find(id); mc != nil {
+			if _, online := mc.Hello(); online && !mc.Has(wire.CapGrantFiles) {
+				err = remote.ErrNoGrant
+			}
+		}
+	}
+	if err == nil && p.Only && s.Remote != nil {
 		p, err = onlyAsAdded(s.Remote.Find(id), p)
 	}
 	if err == nil {

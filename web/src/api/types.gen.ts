@@ -1333,6 +1333,15 @@ export interface Computer {
    */
   cu?: boolean;
   /**
+   * Link: Desktop App's own Link (Agent) module is enabled for this server (nil from an older client).
+   */
+  link?: boolean;
+  /**
+   * ShellModOff / CUModOff: the desktop app's global 终端与文件 or Computer Use module is explicitly off.
+   */
+  shellModOff?: boolean;
+  cuModOff?: boolean;
+  /**
    * Roots: the folders it serves files under (its own paths); none: all but its keys and logins,
    * or not known (Grant false).
    */
@@ -1342,6 +1351,10 @@ export interface Computer {
    * here, confirmed at its terminal.
    */
   grant?: boolean;
+  /**
+   * GrantFiles: it advertises CapGrantFiles (files: true/false toggle preserving saved roots).
+   */
+  grantFiles?: boolean;
   /**
    * Latency: the connection's last round trip (ms), by its heartbeat; 0 not known.
    */
@@ -2018,6 +2031,7 @@ export interface Needs {
  */
 export interface ComputerGrant {
   shell?: boolean;
+  files?: boolean;
   cu?: boolean;
   roots?: string[];
   only?: boolean;

@@ -31,6 +31,7 @@ import (
 	"github.com/kumoSleeping/iridium/internal/remote/executor"
 	"github.com/kumoSleeping/iridium/internal/store"
 	"github.com/kumoSleeping/iridium/internal/update"
+	"github.com/kumoSleeping/iridium/internal/macright"
 	"github.com/kumoSleeping/iridium/internal/version"
 	"github.com/kumoSleeping/iridium/internal/webapp"
 )
@@ -651,20 +652,27 @@ func (u *ui) message(p *mygo.Page, msg, origin string, logf func(string, ...any)
 	case "confirm-link":
 		go confirmDesktopLink(c, server, arg, u.cookies)
 	case "join-server":
-		// Re-enable 0-privilege keepalive standby for this server from Settings › New Link › Desktop.
+		// Re-enable 0-privilege keepalive standby for this server from Settings › Account direct-connect.
 		target := server
 		if target == "" {
 			target = arg
 		}
 		if target != "" {
-			_, _ = updateConfig(func(c *Config) {
+			if c2, err := updateConfig(func(c *Config) {
 				if s := c.server(target); s != nil && !s.Local {
 					s.Standby = true
 					s.StandbyOff = false
 					s.Asked = time.Now().UnixMilli()
 				}
-			})
+			}); err == nil {
+				u.joins.Sync(c2)
+				u.tellAppState(c2)
+			}
 			go u.codeWanted()
+		}
+	case "right":
+		if arg == "" || slices.Contains(macright.Keys, macright.Key(arg)) {
+			u.giveRight(macright.Key(arg))
 		}
 	case "cancel-download":
 		// Stop an active download started from this page (bridge.go cancelDownload).
@@ -791,7 +799,14 @@ func (u *ui) message(p *mygo.Page, msg, origin string, logf func(string, ...any)
 		// Its window is given up (a window shows an Iridium's page only); the picker logs in, at
 		// once: the window gone and nothing more looked like a crash, the login only at the next
 		// press (QGI, 2026-11-23, an Iridium first opened in a new app).
-		if _, err := updateConfig(func(c *Config) { c.Current = server; c.server(server).LoggedIn = false }); err == nil {
+		if _, err := updateConfig(func(c *Config) {
+			c.Current = server
+			if s := c.server(server); s != nil {
+				s.LoggedIn = false
+				s.Standby = false
+				s.KeepAlive = false
+			}
+		}); err == nil {
 			go func() {
 				u.gone(server)
 				u.showHome("add")
@@ -1475,7 +1490,9 @@ func (u *ui) hello(c Config, server string) map[string]any {
 		e := map[string]any{
 			"url": s.URL, "host": hostOf(s.URL), "current": s.URL == server, "local": s.Local,
 			"loggedIn": loggedIn, "title": s.Title, "name": s.Name, "avatar": s.Avatar, "face": s.Face,
-			"joined": !s.Off && !s.Local, "status": status, "shell": !s.NoShell, "roots": roots,
+			"joined": !s.Off && !s.Local, "given": s.given(), "standby": c.isStandby(s),
+			"status": status, "shell": !s.NoShell, "cu": c.icuEnabled() && s.CU, "agent": c.AgentOn && s.Link, "roots": roots,
+			"modShell": !c.ShellModOff, "modCU": c.icuEnabled(), "modAgent": c.AgentOn,
 			"said": rec.Joins[s.URL], "computer": s.computerName(), "nameNote": notes[s.URL],
 			"alwaysAllow": s.AlwaysAllow, "approvalReminder": s.ApprovalReminder, "mentionReminder": s.MentionReminder,
 			// wants: its join is on with nothing to come in by; its page gets it a join code.
@@ -1502,6 +1519,9 @@ func (u *ui) hello(c Config, server string) map[string]any {
 		// The app's own key is the rail's (mainwin.go): the page draws none (web/src/appkey.tsx).
 		// On a phone it has the servers itself; one from before has not, and its key opens them.
 		"rail": !isPhone || u.isCrowned(server),
+	}
+	if rights := consoleRights(); len(rights) > 0 {
+		out["rights"] = rights
 	}
 	if version.Tagged() {
 		out["beta"] = c.betaOn()
@@ -1639,6 +1659,8 @@ type terms struct {
 	Shell  *bool    `json:"shell"`
 	Roots  []string `json:"roots"` // the folders kept: only fewer (a folder more is pickroot's)
 	All    bool     `json:"all"`   // every folder again
+	// Link: enable/disable Agent Link for this server (widening requires native confirmation).
+	Link *bool `json:"link"`
 	// AlwaysAllow: automatically approve requests from this server.
 	AlwaysAllow *bool `json:"alwaysAllow"`
 }
@@ -1666,6 +1688,9 @@ func (u *ui) set(p *mygo.Page, server, arg string) {
 	}
 	if t.All && len(s.Roots) > 0 {
 		wider = append(wider, fmt.Sprintf(say("允许 %s 访问这台电脑的全部文件夹"), hostOf(server)))
+	}
+	if t.Link != nil && *t.Link && !(c.AgentOn && s.Link) {
+		wider = append(wider, fmt.Sprintf(say("允许 %s 使用这台设备的 Agent（Link）"), hostOf(server)))
 	}
 	if t.AlwaysAllow != nil && *t.AlwaysAllow && !s.AlwaysAllow {
 		wider = append(wider, fmt.Sprintf(say("以后自动允许 %s 的全部请求"), hostOf(server)))
@@ -1710,6 +1735,13 @@ func (u *ui) set(p *mygo.Page, server, arg string) {
 		}
 		if t.All {
 			s.Roots = nil
+		}
+		if t.Link != nil {
+			s.Link = *t.Link
+			if *t.Link {
+				c.AgentOn = true
+				s.StandbyOff = false
+			}
 		}
 		if t.AlwaysAllow != nil {
 			s.AlwaysAllow = *t.AlwaysAllow

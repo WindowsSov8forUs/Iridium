@@ -246,12 +246,19 @@ type Computer struct {
 	Shell bool `json:"shell,omitempty"`
 	// CU: Computer Use (CapCU) is enabled on this computer connection.
 	CU bool `json:"cu,omitempty"`
+	// Link: Desktop App's own Link (Agent) module is enabled for this server (nil from an older client).
+	Link *bool `json:"link,omitempty"`
+	// ShellModOff / CUModOff: the desktop app's global 终端与文件 or Computer Use module is explicitly off.
+	ShellModOff bool `json:"shellModOff,omitempty"`
+	CUModOff    bool `json:"cuModOff,omitempty"`
 	// Roots: the folders it serves files under (its own paths); none: all but its keys and logins,
 	// or not known (Grant false).
 	Roots []string `json:"roots,omitempty"`
 	// Grant: it takes a grant (POST /v1/internal/machines/{id}/grant): Shell and Roots widened from
 	// here, confirmed at its terminal.
 	Grant bool `json:"grant,omitempty"`
+	// GrantFiles: it advertises CapGrantFiles (files: true/false toggle preserving saved roots).
+	GrantFiles bool `json:"grantFiles,omitempty"`
 	// Latency: the connection's last round trip (ms), by its heartbeat; 0 not known.
 	Latency int64 `json:"latency,omitempty"`
 	// Program: what connects it, as its hello says (Lite Bash and its version).
@@ -814,6 +821,7 @@ type Needs struct {
 // is wider asked there, what is narrower not.
 type ComputerGrant struct {
 	Shell *bool    `json:"shell,omitempty"`
+	Files *bool    `json:"files,omitempty"`
 	CU    *bool    `json:"cu,omitempty"`
 	Roots []string `json:"roots,omitempty"`
 	Only  bool     `json:"only,omitempty"`

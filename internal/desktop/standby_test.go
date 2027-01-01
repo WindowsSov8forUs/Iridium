@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/kumoSleeping/iridium/internal/computer/join"
+	"github.com/kumoSleeping/iridium/internal/remote/executor"
 )
 
 func TestStandbyZeroPrivilegeKeepalive(t *testing.T) {
@@ -24,7 +25,7 @@ func TestStandbyZeroPrivilegeKeepalive(t *testing.T) {
 		t.Fatal("Standby + LoggedIn should want a keepalive join")
 	}
 	eff := effectiveJoinServer(base, cfg, s)
-	if !eff.NoShell || eff.CU || !isNoFSRoots(eff.Roots) {
+	if !eff.NoShell || eff.CU || !executor.IsNoFSRoots(eff.Roots) {
 		t.Fatalf("Standby join must remain 0-privilege: NoShell=%v CU=%v Roots=%v", eff.NoShell, eff.CU, eff.Roots)
 	}
 

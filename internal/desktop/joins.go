@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -54,7 +55,7 @@ type Joins struct {
 	running map[string]context.CancelFunc
 	name    map[string]string // the computer's name each runs with: another, it starts again (none paired yet)
 	code    map[string]string // what each was started with to come in by (comeBy): another, it starts again
-	terms   map[string]Server // what each may do here now
+	terms   map[string]joinState // what each may do here now
 	live    map[string]*executor.Executor
 	status  map[string]string
 
@@ -87,23 +88,26 @@ func (j *Joins) Sync(c Config) {
 	j.mu.Lock()
 	defer j.mu.Unlock()
 	if j.running == nil {
-		j.running, j.name, j.terms, j.live, j.status = map[string]context.CancelFunc{}, map[string]string{}, map[string]Server{}, map[string]*executor.Executor{}, map[string]string{}
+		j.running, j.name, j.terms, j.live, j.status = map[string]context.CancelFunc{}, map[string]string{}, map[string]joinState{}, map[string]*executor.Executor{}, map[string]string{}
 		j.code = map[string]string{}
 	}
 	if j.CUHost != nil {
 		j.CUHost.SetEnabled(c.icuEnabled())
 	}
 	base, _ := join.BaseDir()
-	want := map[string]Server{}
+	shellModOff := c.ShellModOff
+	cuModOff := c.ICUOn != nil && !*c.ICUOn
+	want := map[string]joinState{}
 	for _, s := range c.Servers {
 		if c.joinWanted(s) {
-			want[s.URL] = effectiveJoinServer(base, c, s)
+			want[s.URL] = joinState{Server: effectiveJoinServer(base, c, s), shellModOff: shellModOff, cuModOff: cuModOff}
 		}
 	}
 	for u, stop := range j.running {
 		// A join code that came since (the page's line run again, the app's login there), or a
 		// card to ask for: the join starts again with it.
-		s, ok := want[u]
+		st, ok := want[u]
+		s := st.Server
 		// Another name matters only to one that pairs yet (with a TOKEN, the Iridium names it).
 		renamed := ok && j.name[u] != s.computerName() && !hasToken(u)
 		if !ok || renamed || ((s.Code != "" || s.Card) && comeBy(s) != j.code[u]) {
@@ -113,17 +117,24 @@ func (j *Joins) Sync(c Config) {
 			j.status[u] = "已断开"
 		}
 	}
-	for u, s := range want {
-		j.terms[u] = s
+	for u, st := range want {
+		j.terms[u] = st
+		s := st.Server
 		if j.running[u] == nil {
 			ctx, stop := context.WithCancel(context.Background())
 			j.running[u], j.name[u], j.code[u] = stop, s.computerName(), comeBy(s)
 			j.status[u] = "连接中"
-			go j.run(ctx, s)
+			go j.run(ctx, st)
 		} else if ex := j.live[u]; ex != nil {
-			ex.SetWithCU(!s.NoShell, s.CU, s.Roots)
+			ex.SetWithState(!s.NoShell, s.CU, s.Link, st.shellModOff, st.cuModOff, s.Roots)
 		}
 	}
+}
+
+type joinState struct {
+	Server
+	shellModOff bool
+	cuModOff    bool
 }
 
 const noFSDirName = "no-fs"
@@ -131,6 +142,7 @@ const noFSDirName = "no-fs"
 func effectiveJoinServer(base string, c Config, s Server) Server {
 	out := s
 	out.CU = c.icuEnabled() && s.CU
+	out.Link = c.offersAgents(s)
 	if s.Off || c.ShellModOff {
 		out.NoShell = true
 		if base != "" {
@@ -140,10 +152,6 @@ func effectiveJoinServer(base string, c Config, s Server) Server {
 		}
 	}
 	return out
-}
-
-func isNoFSRoots(roots []string) bool {
-	return len(roots) == 1 && filepath.Base(roots[0]) == noFSDirName
 }
 
 // hasToken: a TOKEN for the Iridium at address is kept here (it is paired).
@@ -196,7 +204,8 @@ func (j *Joins) Stop() {
 	}
 }
 
-func (j *Joins) run(ctx context.Context, s Server) {
+func (j *Joins) run(ctx context.Context, st joinState) {
+	s := st.Server
 	address := s.URL
 	base, err := join.BaseDir()
 	if err != nil {
@@ -204,7 +213,29 @@ func (j *Joins) run(ctx context.Context, s Server) {
 		return
 	}
 	o := join.Options{
-		URL: address, Name: s.computerName(), Roots: s.Roots, Shell: !s.NoShell, CU: s.CU, CUHost: j.CUHost, Base: base, Prog: j.prog(), Proxy: s.Proxy,
+		URL: address, Name: s.computerName(), Roots: s.Roots,
+		SavedScope: func() ([]string, bool, bool) {
+			c, err := loadConfig()
+			if err != nil {
+				return nil, false, false
+			}
+			orig := c.server(address)
+			if orig == nil {
+				return nil, false, false
+			}
+			return slices.Clone(orig.Roots), !orig.NoShell, true
+		},
+		HoldFiles: func() bool {
+			c, err := loadConfig()
+			if err != nil {
+				return false
+			}
+			if cur := c.server(address); cur != nil {
+				return c.offersAgents(*cur)
+			}
+			return false
+		},
+		Shell: !s.NoShell, CU: s.CU, Link: &s.Link, ShellModOff: st.shellModOff, CUModOff: st.cuModOff, CUHost: j.CUHost, Base: base, Prog: j.prog(), Proxy: s.Proxy,
 		Code: s.Code, Card: s.Card,
 		// The code answered (taken or not): out of the settings, never tried twice.
 		CodeDone: func() {
@@ -249,13 +280,13 @@ func (j *Joins) run(ctx context.Context, s Server) {
 			t.NoShell, t.CU, t.Roots = !shell, cu, roots
 			j.terms[address] = t
 			j.mu.Unlock()
-			cleanRoots := roots
-			if isNoFSRoots(cleanRoots) {
-				cleanRoots = nil
-			}
 			if j.WidenedCU != nil {
-				j.WidenedCU(address, shell, cu, cleanRoots)
+				j.WidenedCU(address, shell, cu, roots)
 			} else if j.Widened != nil {
+				cleanRoots := roots
+				if executor.IsNoFSRoots(cleanRoots) {
+					cleanRoots = nil
+				}
 				j.Widened(address, shell, cleanRoots)
 			}
 		},
@@ -267,7 +298,7 @@ func (j *Joins) run(ctx context.Context, s Server) {
 			}
 			t := j.terms[address]
 			j.mu.Unlock()
-			ex.SetWithCU(!t.NoShell, t.CU, t.Roots)
+			ex.SetWithState(!t.NoShell, t.CU, t.Link, t.shellModOff, t.cuModOff, t.Roots)
 		},
 	}
 	if j.AskEach != nil {

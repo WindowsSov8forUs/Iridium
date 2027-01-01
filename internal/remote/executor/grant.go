@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -148,22 +149,75 @@ func (e *Executor) event(name string, params json.RawMessage) {
 // askFor is how long a grant waits for the person at its terminal: less than the Iridium waits.
 var askFor = 80 * time.Second
 
+// IsNoFSRoots reports whether roots is the empty no-fs sentinel directory used when file sharing
+// is disabled on a keepalive/standby connection.
+func IsNoFSRoots(roots []string) bool {
+	return len(roots) == 1 && filepath.Base(roots[0]) == "no-fs"
+}
+
 // grant widens or narrows what it has as p asks: wider only if the person at its terminal says so.
 // p.Only: p.Roots are all its folders after (none: all of them); else they are added.
 func (e *Executor) grant(ctx context.Context, p wire.GrantParams) (any, error) {
 	e.mu.Lock()
-	shell, cu, roots := e.shell, e.cu, slices.Clone(e.roots)
+	shell, cu, shellModOff, cuModOff, roots := e.shell, e.cu, e.shellModOff, e.cuModOff, slices.Clone(e.roots)
 	e.mu.Unlock()
-	wantShell := p.Shell != nil && *p.Shell && !shell
+
+	dropFiles := p.Files != nil && !*p.Files
+	dropShell := p.Shell != nil && !*p.Shell
+	filesOff := IsNoFSRoots(roots)
+	reopenFiles := p.Files != nil && *p.Files && filesOff
+
+	if dropFiles || dropShell {
+		cuAfter := cu
+		if p.CU != nil && !*p.CU {
+			cuAfter = false
+		}
+		if cuAfter || (e.o.HoldFiles != nil && e.o.HoldFiles()) {
+			return nil, &wire.Error{Code: wire.CodeDenied, Message: "Computer Use or Link requires shell and files"}
+		}
+	}
+	if dropFiles && e.o.State == "" {
+		return nil, bad("cannot disable files without state dir")
+	}
+
+	if filesOff && !dropFiles && !reopenFiles && p.Only {
+		return nil, &wire.Error{Code: wire.CodeDenied, Message: "终端与文件已关闭，请先开启"}
+	}
+
+	// When re-opening files from no-fs via Files: true without explicit Roots, read the live saved
+	// folder restriction and shell preference from the owner's config (SavedScope).
+	if reopenFiles && len(p.Roots) == 0 && !p.Only {
+		if e.o.SavedScope == nil {
+			return nil, &wire.Error{Code: wire.CodeDenied, Message: "saved scope unavailable"}
+		}
+		savedRoots, savedShell, ok := e.o.SavedScope()
+		if !ok {
+			return nil, &wire.Error{Code: wire.CodeDenied, Message: "saved scope unavailable"}
+		}
+		p.Only = true
+		p.Roots = slices.Clone(savedRoots)
+		if p.Shell == nil {
+			p.Shell = &savedShell
+		}
+	}
+
+	wantShell := !dropFiles && p.Shell != nil && *p.Shell && !shell
 	wantCU := p.CU != nil && *p.CU && !cu
 	// want: its folders after, as asked; more: those of them wider than it has, asked there
 	// (all of them: ItemAll).
+	noFSPath := ""
+	if e.o.State != "" {
+		noFSPath = filepath.Clean(filepath.Join(e.o.State, "no-fs"))
+	}
 	var want, more []string
 	for _, r := range p.Roots {
 		if r == "" || !filepath.IsAbs(r) {
 			return nil, bad("not absolute: %s", r)
 		}
 		r = filepath.Clean(r)
+		if (noFSPath != "" && r == noFSPath) || filepath.Base(r) == "no-fs" {
+			return nil, bad("reserved placeholder path: %s", r)
+		}
 		if !slices.Contains(want, r) {
 			want = append(want, r)
 		}
@@ -171,9 +225,23 @@ func (e *Executor) grant(ctx context.Context, p wire.GrantParams) (any, error) {
 			more = append(more, r)
 		}
 	}
-	all := p.Only && len(want) == 0 && len(roots) > 0
+	all := !dropFiles && p.Only && len(want) == 0 && len(roots) > 0
 	if !p.Only {
-		want = append(roots, more...)
+		if filesOff {
+			if len(more) > 0 {
+				want = slices.Clone(more)
+			} else {
+				want = roots
+			}
+		} else {
+			want = append(roots, more...)
+		}
+	}
+	if shellModOff && !dropFiles && (reopenFiles || wantShell || len(more) > 0 || all) {
+		return nil, &wire.Error{Code: wire.CodeDenied, Message: "终端与文件模块在桌面端已关闭"}
+	}
+	if cuModOff && wantCU {
+		return nil, &wire.Error{Code: wire.CodeDenied, Message: "Computer Use 模块在桌面端已关闭"}
 	}
 	if wantShell || wantCU || len(more) > 0 || all {
 		var items []Item
@@ -213,6 +281,9 @@ func (e *Executor) grant(ctx context.Context, p wire.GrantParams) (any, error) {
 		if p.Only && len(p.Roots) > 0 && len(want) == 0 {
 			want = roots // none of them allowed: none is not all of them
 		}
+		if !p.Only && filesOff && len(want) == 0 {
+			want = roots // declined folder while files closed must not widen to all folders
+		}
 	}
 	e.mu.Lock()
 	if wantShell {
@@ -230,11 +301,21 @@ func (e *Executor) grant(ctx context.Context, p wire.GrantParams) (any, error) {
 	if p.Only && all {
 		want = nil
 	}
+	if dropFiles {
+		e.shell = false
+		noFS := filepath.Join(e.o.State, "no-fs")
+		_ = os.MkdirAll(noFS, 0o700)
+		want = []string{noFS}
+	}
 	changed := e.shell != shell || e.cu != cu || !slices.Equal(want, roots)
 	cuOff := cu && !e.cu
+	shellOff := shell && !e.shell
 	e.roots = want
 	out := wire.Grant{Shell: e.shell, CU: e.cu, Roots: slices.Clone(e.roots)}
 	e.mu.Unlock()
+	if shellOff {
+		e.endTerms()
+	}
 	if cuOff {
 		e.dropCUStreams(nil)
 	}

@@ -29,10 +29,17 @@ export type AppServer = {
   avatar?: string; // signed-in account avatar data URL
   face?: string; // the Iridium's own avatar data URL
   joined: boolean;
+  given?: boolean; // any desktop capability (files/shell, CU, link) granted to this server
+  standby?: boolean; // 0-privilege keepalive standby active
   wants?: boolean; // its join is on with nothing to come in by: its page gets it a join code
   status: string; // the join's state, short
   said?: string;
   shell: boolean;
+  cu?: boolean; // Computer Use enabled for this server
+  agent?: boolean; // Link (Agent) enabled for this server
+  modShell?: boolean; // global Shell/Files module on in Desktop App
+  modCU?: boolean; // global Computer Use module on in Desktop App
+  modAgent?: boolean; // global Link (Agent) module on in Desktop App
   roots: string[]; // none: all
   agents?: { name: string; on: boolean }[];
   computer?: string; // this computer's name there
@@ -69,6 +76,7 @@ export type AppState = {
   shortcuts?: AppShortcuts;
   title?: string; // this Iridium's name in the app (its windows' titles); "": Iridium
   os?: string; // the app's system: darwin, windows, linux, android
+  rights?: { key: string; name: string; ok: boolean }[]; // macOS system permissions (Screen Recording, Accessibility)
   rail?: boolean; // the app's own key is its window's rail (internal/desktop/rail.go): none here
   error?: string; // what the last ask came to
   notice?: string;
