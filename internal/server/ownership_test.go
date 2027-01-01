@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -2869,5 +2870,78 @@ func TestWholeListRemoteHeldConstantReads(t *testing.T) {
 	if l2 != l20 || lf2 != lf20 || as2 != as20 || g2 != 0 || g20 != 0 || lc2 != 0 || lc20 != 0 {
 		t.Fatalf("expected constant reads with zero per-session lookups, got n=2:(%d,%d,%d,%d,%d) n=20:(%d,%d,%d,%d,%d)",
 			l2, lf2, as2, g2, lc2, l20, lf20, as20, g20, lc20)
+	}
+}
+
+func TestSnapshotParityFolderGone(t *testing.T) {
+	a := start(t)
+	ch := makeChannel(t, a, "gone-ch")
+	normal := addLocalAgent(t, a, ch, "Alive")
+	dir := filepath.Join(t.TempDir(), "vanished")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	var ms api.ChannelMembers
+	a.want(200, "web", "POST", "/v1/internal/channels/"+ch+"/members", api.NewMember{Agent: api.AgentClaude, Nick: "Gone", Cwd: atHost(dir)}, &ms)
+	goneSID := ms.Members[slices.IndexFunc(ms.Members, func(m api.ChannelMember) bool { return m.Nick == "Gone" })].Session
+	_ = a.s.m.Stop(context.Background(), goneSID)
+	if err := os.RemoveAll(dir); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.s.m.Recheck(context.Background(), goneSID); err != nil {
+		t.Fatal(err)
+	}
+	waitCond(t, "folder marked gone", func() bool {
+		st, err := a.s.m.State(goneSID)
+		return err == nil && st.Gone
+	})
+
+	snap, err := a.s.own.Snapshot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows, err := a.s.m.List(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var chRow api.Session
+	for _, r := range rows {
+		if r.ID == ch {
+			chRow = r
+		}
+	}
+	for _, ag := range chRow.Agents {
+		sole, _ := a.s.own.CheckLeave(ag.Session, ch)
+		want := sole && a.s.own.HomeOf(ag.Session) == a.s.ownFullChannel(ch)
+		if ag.ArchiveWith != want {
+			t.Fatalf("agent %s list ArchiveWith=%v, want %v", ag.Nick, ag.ArchiveWith, want)
+		}
+		v1, _ := a.s.own.Inspect(ag.Session)
+		v2, _ := snap.Inspect(ag.Session)
+		if v1.Archived != v2.Archived {
+			t.Fatalf("agent %s Inspect.Archived=%v vs snap=%v", ag.Nick, v1.Archived, v2.Archived)
+		}
+		o1 := a.s.ownershipViewFor(caller{}, ch, ag.Session)
+		o2 := a.s.ownershipViewWith(snap, nil, caller{}, ch, ag.Session)
+		if !reflect.DeepEqual(o1, o2) {
+			t.Fatalf("agent %s ownershipViewFor=%+v vs ownershipViewWith=%+v", ag.Nick, o1, o2)
+		}
+	}
+	on := true
+	a.want(200, "web", "POST", "/v1/internal/channels/archive", api.ArchiveChannels{Channels: []string{ch}, Archived: &on}, nil)
+	waitCond(t, "normal agent archived", func() bool {
+		vis, _ := a.s.st.Visibility()
+		for k, row := range vis {
+			if k[1] == normal && !row.Shown {
+				return true
+			}
+		}
+		return false
+	})
+	vis, _ := a.s.st.Visibility()
+	for k, row := range vis {
+		if k[1] == goneSID && !row.Shown {
+			t.Fatalf("expected folder-gone agent %s not to be manually archived when channel archived", goneSID)
+		}
 	}
 }

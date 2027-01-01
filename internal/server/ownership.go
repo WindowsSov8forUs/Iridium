@@ -239,6 +239,11 @@ func (h ownershipHost) AllLocalSeats() (map[string][]ownership.Seat, map[string]
 			archived[vk[1]] = true
 		}
 	}
+	if h.s.m != nil {
+		for id := range h.s.m.GoneSessions(vis) {
+			archived[id] = true
+		}
+	}
 	return seats, archived, nil
 }
 
