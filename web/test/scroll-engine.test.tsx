@@ -57,6 +57,11 @@ function open(rows: ReactNode, tail = 1) {
   return { el, draw, max: () => high - PANE };
 }
 const grew = (by: number) => act(() => ((high += by), resized.forEach((f) => f())));
+/** el scrolled to top, from now on as a browser has it: never past the end. */
+const held = (el: HTMLElement, top: number) => {
+  const in_ = (to: number) => Math.max(0, Math.min(to, el.scrollHeight - PANE));
+  Object.defineProperty(el, "scrollTop", { configurable: true, get: () => (top = in_(top)), set: (to: number) => void (top = in_(to)) });
+};
 
 describe("a chat at its end", () => {
   test("opens at its end", () => {
@@ -320,6 +325,17 @@ describe("a chat at its end", () => {
       expect(c.el.scrollTop).toBe(at - 200);
     });
 
+    test("read a little over the end: what gets shorter under it moves nothing either, by more than a quarter of the pane it does", () => {
+      const c = busy(), at = c.el.scrollTop - 20;
+      act(() => void c.el.dispatchEvent(new WheelEvent("wheel", { deltaY: -20 })));
+      held(c.el, at);
+      act(() => void c.el.dispatchEvent(new Event("scroll")));
+      c.by(-100);
+      expect(c.el.scrollTop).toBe(at);
+      c.by(-300);
+      expect(c.el.scrollTop).toBe(at - 300);
+    });
+
     test("the turn over, the room is given up", async () => {
       const c = busy(), at = c.el.scrollTop;
       c.by(-39);
@@ -477,6 +493,19 @@ describe("a chat at its end", () => {
       }
       expect(at[0]).toBe(0);
       expect(at.at(-1)).toBeLessThan(-80);
+    });
+
+    test("a line gone and one come before the browser's scroll to the nearer end is told: no jump by the first", () => {
+      const c = watched();
+      c.draw(<Row><p>one</p></Row>, 2);
+      held(c.el, c.el.scrollTop);
+      high -= 45;
+      expect(c.el.scrollTop).toBe(c.max());
+      high += 48;
+      act(() => void c.el.dispatchEvent(new Event("scroll")));
+      grew(0);
+      expect([c.el.scrollTop, c.seen()]).toEqual([c.max(), 0]);
+      onlyUp(c.drawn());
     });
 
     test("shorter midway: it goes less far, never back down", () => {

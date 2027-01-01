@@ -214,6 +214,7 @@ export class Engine {
   private put(top: number) {
     this.pos = Math.max(0, top);
     this.pane.scrollTop = this.pos;
+    if (!this.following) this.pos = Math.min(this.pos, this.max);
   }
   private setRoom(px: number) {
     const was = this.room;
@@ -239,9 +240,10 @@ export class Engine {
     return Math.max(this.room, this.spare?.px ?? 0);
   }
   /** The end has gone up past where the scroll was put: the browser has brought it to the new end, or
-   *  will. */
+   *  will. Read further up, it was the reader's own scroll unless it is at that end: taken for theirs, a long
+   *  message shut from its foot near the end went up twice, out of sight (2027-01-02). */
   private cut() {
-    return this.following && this.pos > this.max + PX;
+    return this.pos > this.max + PX && (this.following || this.atEnd());
   }
   /** Where the scroll is: where it was put, unless the reader has moved it, or something else, which
    *  the page was told of (scrolled). Not told: the browser took it to an end that was nearer for a
@@ -393,13 +395,17 @@ export class Engine {
 
   /** Read further up: the row at the top stays. */
   private toRow(resized: boolean): How {
-    const d = this.moved(), top = this.pane.scrollTop + d;
+    const d = this.moved(), top = (this.cut() ? this.pos : this.pane.scrollTop) + d;
     if (Math.abs(d) >= PX) moveLog("scroll.keep", "over", { dy: 0, note: `${Math.round(d)}px over the top row` });
     if (resized) this.setRoom(0);
-    const most = this.limit();
-    if (most) this.setRoom(Math.min(most, Math.max(0, top - this.end(top))));
+    const most = resized ? 0 : this.limit();
+    if (most) {
+      const miss = top - this.end(top);
+      this.setRoom(Math.min(miss > this.tall * HOLE ? Math.max(this.room, this.spare?.px ?? 0) : most, Math.max(0, miss)));
+    }
     if (Math.abs(d) >= PX || Math.abs(this.pane.scrollTop - top) > PX) this.put(top);
-    else this.pos = this.pane.scrollTop;
+    // Past the end, it is the browser's own bounce.
+    else this.pos = Math.min(this.pane.scrollTop, this.max);
     this.keep();
     if (this.folded && this.atEnd()) this.follow();
     else this.tell();
@@ -847,8 +853,8 @@ export class Engine {
     // Cut short before its change of height is told: kept where it was, not taken for the reader.
     if (this.following && this.busy && this.cut() && !this.running.size) this.place("");
     else if (!this.following) {
-      const how = this.toRow(false);
-      if (this.slide || el.scrollTop !== top || Math.abs(top - this.looked) > this.tall / 2) this.ease(top, how);
+      const from = this.cut() ? was : top, how = this.toRow(false);
+      if (this.slide || el.scrollTop !== top || Math.abs(top - this.looked) > this.tall / 2) this.ease(from, how);
     }
     // Gone down by hand while it follows: that is where it is kept. Not where it was before its rows were
     // measured: one shorter since had it gone down again by as much, and back (441px; kumo, 2026-12-24).
@@ -863,8 +869,9 @@ export class Engine {
     // resize to pin it again. Restore only the end placed on opening.
     else if (up && !this.live && !this.slide && !this.hands() && Math.abs(this.pos - this.max) < 1 && document.getSelection()?.isCollapsed !== false) this.put(this.max);
     else {
-      // By something else (a word searched for).
-      if (up && !this.cut()) this.pos = el.scrollTop;
+      // By something else (a word searched for). Of another height than it was settled at, by the browser: one line
+      // gone and one come before this was told, all that is seen jumped by the first (45px at each message taken back).
+      if (up && !this.cut() && Math.abs(this.max - this.goal) < 1) this.pos = el.scrollTop;
       // Let go by a wheel that has not moved it yet: told of the last line's own scroll to the end, it
       // followed again, and took the reader back down.
       if (!this.following && this.atEnd() && !(this.hands() && top <= was)) this.follow();
