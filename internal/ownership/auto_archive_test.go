@@ -63,16 +63,15 @@ func (h *autoMemHost) AllLocalSeatedAgents() ([]string, error)        { return [
 func (h *autoMemHost) LocalSessions() ([]LocalSessionInfo, error) {
 	return []LocalSessionInfo{{Session: "s1", Archived: h.archived}}, nil
 }
-func (h *autoMemHost) ChannelAgents(string) []string                  { return []string{"s1"} }
-func (h *autoMemHost) FarApp(string) string                           { return "" }
-func (h *autoMemHost) FarSessionsOf(string) ([]string, error)         { return nil, nil }
-func (h *autoMemHost) SessionExists(string) (bool, bool, error)       { return true, h.archived, nil }
-func (h *autoMemHost) PeerSessionExists(s string) (bool, bool, error) { return h.SessionExists(s) }
-func (h *autoMemHost) PeerOnline(string) bool                         { return false }
-func (h *autoMemHost) PeerSupportsOwnership(string) bool              { return true }
-func (h *autoMemHost) PeerHolds(string, string) (bool, bool)          { return false, false }
-func (h *autoMemHost) PeersHolding(string) ([]string, error)          { return nil, nil }
-func (h *autoMemHost) ChannelSharedWithPeer(string, string) bool      { return false }
+func (h *autoMemHost) ChannelAgents(string) []string             { return []string{"s1"} }
+func (h *autoMemHost) FarApp(string) string                      { return "" }
+func (h *autoMemHost) FarSessionsOf(string) ([]string, error)    { return nil, nil }
+func (h *autoMemHost) SessionExists(string) (bool, bool, error)  { return true, h.archived, nil }
+func (h *autoMemHost) PeerOnline(string) bool                    { return false }
+func (h *autoMemHost) PeerSupportsOwnership(string) bool         { return true }
+func (h *autoMemHost) PeerHolds(string, string) (bool, bool)     { return false, false }
+func (h *autoMemHost) PeersHolding(string) ([]string, error)     { return nil, nil }
+func (h *autoMemHost) ChannelSharedWithPeer(string, string) bool { return false }
 func (h *autoMemHost) SendSyncOwnership(context.Context, string, []byte) ([]byte, error) {
 	return nil, nil
 }
@@ -599,9 +598,6 @@ func (h *countingSnapHost) LocalChannels(sid string) ([]Seat, error) { return h.
 func (h *countingSnapHost) SessionExists(sid string) (bool, bool, error) {
 	return true, h.archByID[sid], nil
 }
-func (h *countingSnapHost) PeerSessionExists(sid string) (bool, bool, error) {
-	return h.SessionExists(sid)
-}
 func (h *countingSnapHost) AllLocalSeats() (map[string][]Seat, map[string]bool, error) {
 	h.allSeatsCalls++
 	return h.seatsByID, h.archByID, nil
@@ -675,9 +671,6 @@ type authTestHost struct {
 func (h *authTestHost) ClearedTo(old string) string { return h.cleared[old] }
 func (h *authTestHost) SessionExists(sid string) (bool, bool, error) {
 	return h.exists[sid], h.arch[sid], nil
-}
-func (h *authTestHost) PeerSessionExists(sid string) (bool, bool, error) {
-	return h.SessionExists(sid)
 }
 func (h *authTestHost) LocalChannels(string) ([]Seat, error) { return nil, nil }
 func (h *authTestHost) PeerHolds(peer, sid string) (bool, bool) {

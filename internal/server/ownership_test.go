@@ -1281,7 +1281,6 @@ func (h *slowTestHost) ChannelAgents(string) []string                        { r
 func (h *slowTestHost) FarApp(string) string                                 { return h.Far }
 func (h *slowTestHost) FarSessionsOf(string) ([]string, error)               { return h.Agents, nil }
 func (h *slowTestHost) SessionExists(string) (bool, bool, error)             { return false, false, nil }
-func (h *slowTestHost) PeerSessionExists(string) (bool, bool, error)         { return false, false, nil }
 func (h *slowTestHost) PeerOnline(string) bool                               { return true }
 func (h *slowTestHost) PeerSupportsOwnership(string) bool                    { return true }
 func (h *slowTestHost) PeerHolds(string, string) (bool, bool)                { return true, true }
@@ -2978,12 +2977,15 @@ func TestSnapshotParityFolderGone(t *testing.T) {
 		}
 		return false
 	})
-	vis, _ := a.s.st.Visibility()
-	for k, row := range vis {
-		if k[1] == goneSID && !row.Shown {
-			t.Fatalf("expected folder-gone agent %s not to be manually archived when channel archived", goneSID)
+	waitCond(t, "folder-gone agent archived", func() bool {
+		vis, _ := a.s.st.Visibility()
+		for k, row := range vis {
+			if k[1] == goneSID && !row.Shown {
+				return true
+			}
 		}
-	}
+		return false
+	})
 }
 
 func TestSharedArchiveUsesNonGuestAt(t *testing.T) {
@@ -3950,6 +3952,126 @@ func TestFolderGoneKeepsSeats(t *testing.T) {
 			})
 		})
 	}
+
+	for _, where := range []string{"local", "far"} {
+		t.Run("SoleChannelArchiveAndLeave_"+where, func(t *testing.T) {
+			a, r := start(t), start(t)
+			app := ""
+			owner := a
+			if where == "far" {
+				app = pairLink(t, r, a).App
+				owner = r
+			}
+			for _, act := range []string{"archive", "leave"} {
+				ch := makeChannel(t, a, "sole-"+where+"-"+act)
+				var ms api.ChannelMembers
+				var req api.NewMember
+				nick := "SA"
+				if act == "leave" {
+					nick = "SL"
+				}
+				if where == "far" {
+					req = api.NewMember{Agent: api.AgentClaude, Node: app, Nick: nick}
+				} else {
+					dir := filepath.Join(t.TempDir(), "own-"+act)
+					if err := os.MkdirAll(dir, 0o755); err != nil {
+						t.Fatal(err)
+					}
+					req = api.NewMember{Agent: api.AgentClaude, Nick: nick, Cwd: atHost(dir)}
+				}
+				a.want(200, "web", "POST", "/v1/internal/channels/"+ch+"/members", req, &ms)
+				sid := ms.Members[slices.IndexFunc(ms.Members, func(y api.ChannelMember) bool { return y.Nick == nick })].Session
+				waitCond(t, "sole home synced", func() bool {
+					v, ok := owner.s.own.Inspect(sid)
+					return ok && v.Home == a.s.self+"/"+ch
+				})
+				orig, bak := hideDir(t, owner, sid)
+				mem := owner.s.self + "/agent:" + sid
+				if act == "archive" {
+					a.want(200, "web", "POST", "/v1/internal/channels/archive", map[string]any{"channels": []string{ch}, "archived": true}, nil)
+				} else {
+					a.want(200, "web", "DELETE", "/v1/internal/channels/"+ch+"/members/"+url.PathEscape(mem), nil, nil)
+				}
+				waitCond(t, where+" "+act+" filed", func() bool {
+					if a.s.ch.In(ch, sid) {
+						return false
+					}
+					for _, am := range a.s.archivedOf(ch) {
+						if am.Member == mem {
+							return true
+						}
+					}
+					return false
+				})
+				if err := os.Rename(bak, orig); err != nil {
+					t.Fatalf("restore: %v", err)
+				}
+				if _, err := owner.s.m.Recheck(t.Context(), sid); err != nil {
+					t.Fatalf("recheck: %v", err)
+				}
+				waitCond(t, where+" "+act+" stays archived after folder back", func() bool {
+					st, err := owner.s.m.State(sid)
+					return err == nil && !st.Gone && st.Archived
+				})
+				if act == "archive" {
+					a.want(200, "web", "POST", "/v1/internal/channels/archive", map[string]any{"channels": []string{ch}, "archived": false}, nil)
+				}
+				a.want(200, "web", "POST", "/v1/internal/channels/"+ch+"/archived/"+url.PathEscape(mem), nil, nil)
+				waitCond(t, where+" "+act+" brought back", func() bool {
+					st, err := owner.s.m.State(sid)
+					return err == nil && !st.Archived && !st.Gone && a.s.ch.In(ch, sid)
+				})
+			}
+		})
+	}
+
+	t.Run("TwoChannelsLeaveOneTransfersHome", func(t *testing.T) {
+		a := start(t)
+		ca, cb := makeChannel(t, a, "t1"), makeChannel(t, a, "t2")
+		dir := filepath.Join(t.TempDir(), "own-two")
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		var ms api.ChannelMembers
+		a.want(200, "web", "POST", "/v1/internal/channels/"+ca+"/members", api.NewMember{Agent: api.AgentClaude, Nick: "T", Cwd: atHost(dir)}, &ms)
+		sid := ms.Members[slices.IndexFunc(ms.Members, func(y api.ChannelMember) bool { return y.Nick == "T" })].Session
+		a.want(200, "web", "POST", "/v1/internal/channels/"+cb+"/members", api.NewMember{Session: sid, Nick: "T2"}, nil)
+		orig, bak := hideDir(t, a, sid)
+		a.want(200, "web", "DELETE", "/v1/internal/channels/"+ca+"/members/"+url.PathEscape(a.s.self+"/agent:"+sid), nil, nil)
+		waitCond(t, "home transferred while gone", func() bool {
+			v, ok := a.s.own.Inspect(sid)
+			return ok && v.Home == a.s.self+"/"+cb
+		})
+		restoreDir(t, a, sid, orig, bak)
+		v, ok := a.s.own.Inspect(sid)
+		if !ok || v.Home != a.s.self+"/"+cb || !a.s.ch.In(cb, sid) {
+			t.Fatalf("expected home=%s/%s after restore, got ok=%v v=%+v in=%v", a.s.self, cb, ok, v, a.s.ch.In(cb, sid))
+		}
+	})
+
+	t.Run("UpgradeBackfillWhileGone", func(t *testing.T) {
+		a := start(t)
+		ch := makeChannel(t, a, "up")
+		dir := filepath.Join(t.TempDir(), "own-up")
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		var ms api.ChannelMembers
+		a.want(200, "web", "POST", "/v1/internal/channels/"+ch+"/members", api.NewMember{Agent: api.AgentClaude, Nick: "U", Cwd: atHost(dir)}, &ms)
+		sid := ms.Members[slices.IndexFunc(ms.Members, func(y api.ChannelMember) bool { return y.Nick == "U" })].Session
+		orig, bak := hideDir(t, a, sid)
+		if err := a.s.st.DeleteOwnership(sid); err != nil {
+			t.Fatal(err)
+		}
+		if err := a.s.upgradeOwnershipBackfill(); err != nil {
+			t.Fatal(err)
+		}
+		v, ok := a.s.own.Inspect(sid)
+		if !ok || !v.ForChannel || v.Home != a.s.self+"/"+ch {
+			t.Fatalf("upgrade backfill while gone lost home: ok=%v v=%+v want %s/%s", ok, v, a.s.self, ch)
+		}
+		restoreDir(t, a, sid, orig, bak)
+	})
 
 	t.Run("AddToSecondAndRemove", func(t *testing.T) {
 		a, r := start(t), start(t)

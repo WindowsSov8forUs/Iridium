@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"io/fs"
-	"maps"
 	"os"
 	"slices"
 	"sync"
@@ -407,43 +406,4 @@ func (m *Manager) goneAtStart(cwd string) error {
 	}
 	m.lookFolders(m.ctx, []store.GoneFolder{{Path: cwd}})
 	return &FolderGoneError{Path: cwd}
-}
-
-// GoneSessions returns hosted session IDs that markGone treats as archived
-// because their working folder is known gone (without triggering disk lookups).
-func (m *Manager) GoneSessions(vis store.Visibility) map[string]bool {
-	m.gone.mu.Lock()
-	m.goneLoadLocked()
-	if len(m.gone.folders) == 0 {
-		m.gone.mu.Unlock()
-		return nil
-	}
-	folders := maps.Clone(m.gone.folders)
-	m.gone.mu.Unlock()
-
-	m.mu.Lock()
-	hosted := make([]*Hosted, 0, len(m.hosted))
-	for _, h := range m.hosted {
-		hosted = append(hosted, h)
-	}
-	m.mu.Unlock()
-
-	var out map[string]bool
-	for _, h := range hosted {
-		if !h.shownIn(vis) {
-			continue
-		}
-		h.mu.Lock()
-		f, ok := folderOf(api.Session{Cwd: h.meta.Cwd, Computer: h.meta.Machine, Offline: h.offline()})
-		busy := working(h.status())
-		h.mu.Unlock()
-		if !ok || busy || folders[f] == 0 {
-			continue
-		}
-		if out == nil {
-			out = make(map[string]bool)
-		}
-		out[h.id] = true
-	}
-	return out
 }

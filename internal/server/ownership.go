@@ -239,11 +239,6 @@ func (h ownershipHost) AllLocalSeats() (map[string][]ownership.Seat, map[string]
 			archived[vk[1]] = true
 		}
 	}
-	if h.s.m != nil {
-		for id := range h.s.m.GoneSessions(vis) {
-			archived[id] = true
-		}
-	}
 	return seats, archived, nil
 }
 
@@ -301,6 +296,14 @@ func (h ownershipHost) AllLocalSeatedAgents() ([]string, error) {
 
 func (h ownershipHost) LocalSessions() ([]ownership.LocalSessionInfo, error) {
 	seen := make(map[string]ownership.LocalSessionInfo)
+	var vis store.Visibility
+	if h.s.st != nil {
+		var err error
+		vis, err = h.s.st.Visibility()
+		if err != nil {
+			return nil, err
+		}
+	}
 	if h.s.m != nil {
 		list, err := h.s.m.List(context.Background())
 		if err != nil {
@@ -313,14 +316,11 @@ func (h ownershipHost) LocalSessions() ([]ownership.LocalSessionInfo, error) {
 			if h.s.far != nil && h.s.far.Far(row.ID) != "" {
 				continue
 			}
-			seen[row.ID] = ownership.LocalSessionInfo{Session: row.ID, Archived: row.Archived}
+			archived := row.Archived && !(row.Gone && vis != nil && vis.Shown(string(row.Agent), row.ID))
+			seen[row.ID] = ownership.LocalSessionInfo{Session: row.ID, Archived: archived}
 		}
 	}
 	if h.s.st != nil {
-		vis, err := h.s.st.Visibility()
-		if err != nil {
-			return nil, err
-		}
 		for vk, row := range vis {
 			agent, sid := vk[0], vk[1]
 			if agent == "" || sid == "" {
@@ -384,22 +384,12 @@ func (h ownershipHost) FarSessionsOf(peer string) ([]string, error) {
 }
 
 func (h ownershipHost) SessionExists(sid string) (exists, archived bool, err error) {
-	return h.sessionExists(sid, true)
-}
-
-// PeerSessionExists reports archived=false for auto-archived missing-folder sessions
-// so peers do not unseat or permanently archive them while the folder is away.
-func (h ownershipHost) PeerSessionExists(sid string) (exists, archived bool, err error) {
-	return h.sessionExists(sid, false)
-}
-
-func (h ownershipHost) sessionExists(sid string, includeGone bool) (exists, archived bool, err error) {
 	if sid == "" {
 		return false, false, nil
 	}
 	if h.s.m != nil {
 		if st, merr := h.s.m.State(sid); merr == nil {
-			return true, st.Archived && (includeGone || !h.s.onlyFolderGone(st)), nil
+			return true, st.Archived && !h.s.onlyFolderGone(st), nil
 		}
 	}
 	if h.s.st != nil {
@@ -653,7 +643,7 @@ func (s *Server) initOwnership() {
 			if !shown && s.ch != nil && len(s.ch.Of(id)) > 0 {
 				skipGone := false
 				if s.m != nil {
-					if st, err := s.m.State(id); err == nil && st.Gone {
+					if st, err := s.m.State(id); err == nil && s.onlyFolderGone(st) {
 						skipGone = true
 					}
 				}
@@ -1037,7 +1027,7 @@ func (s *Server) drainPendingUnseats(_ context.Context) {
 			continue
 		}
 		if s.m != nil {
-			if st, err := s.m.State(id); err == nil && (!st.Archived || st.Gone) {
+			if st, err := s.m.State(id); err == nil && (!st.Archived || s.onlyFolderGone(st)) {
 				continue
 			}
 		}

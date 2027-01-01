@@ -309,7 +309,7 @@ func (s *Service) clearPeer(sid, peer string, clearRecov bool, skipPeer string, 
 	if err != nil {
 		return fmt.Errorf("read local channels: %w", err)
 	}
-	_, archived, err := s.host.PeerSessionExists(sid)
+	_, archived, err := s.host.SessionExists(sid)
 	if err != nil {
 		return fmt.Errorf("read session state: %w", err)
 	}
@@ -522,7 +522,7 @@ func (s *Service) applyPeerItem(peer string, item SyncSessionItem, auto bool) Sy
 	if err != nil {
 		return SyncSessionResp{Session: item.Session, Retryable: true, Rejected: err.Error()}
 	}
-	exists, archived, err := s.host.PeerSessionExists(item.Session)
+	exists, archived, err := s.host.SessionExists(item.Session)
 	if err != nil {
 		return SyncSessionResp{Session: item.Session, Retryable: true, Rejected: err.Error()}
 	}
@@ -854,7 +854,7 @@ func (s *Service) resolveCleared(sid string) string {
 		// Once a cleared session is restored/reused it gets an active/non-empty ownership row
 		// again (MoveAgent moved the old row to next); stop following session_before from it (#3819).
 		if rec, hasRec, err := s.st.Get(cur); err == nil && hasRec {
-			_, archived, exErr := s.host.PeerSessionExists(cur)
+			_, archived, exErr := s.host.SessionExists(cur)
 			if (exErr == nil && !archived) || rec.Home != "" || len(rec.RemoteRunsIn) > 0 || len(rec.RemoteRecoverableIn) > 0 {
 				break
 			}
@@ -1240,7 +1240,7 @@ func (s *Service) flushPushPeer(peer string) bool {
 			allOK = false
 			continue
 		}
-		_, archived, err := s.host.PeerSessionExists(id)
+		_, archived, err := s.host.SessionExists(id)
 		if err != nil {
 			allOK = false
 			continue
@@ -1303,7 +1303,7 @@ func (s *Service) peerViewOf(sid, peer string) (PeerView, bool) {
 	if err != nil {
 		return PeerView{}, false
 	}
-	_, archived, err := s.host.PeerSessionExists(sid)
+	_, archived, err := s.host.SessionExists(sid)
 	if err != nil {
 		return PeerView{}, false
 	}
