@@ -518,7 +518,7 @@ func (h ownershipHost) PeerJoining(sid, peer string) bool {
 }
 
 func (h ownershipHost) OnOwnerArchived(sid string) {
-	go h.s.onOwnerArchived(sid, false, nil)
+	go h.s.onOwnerArchived(context.Background(), sid, false, nil)
 }
 
 func (h ownershipHost) OnOwnerCleared(oldSID, nextSID string) {
@@ -1201,7 +1201,7 @@ func (s *Server) farIsSoleChannel(sid, ch string) bool {
 	return s.spawnedOf(sid) != nil && !s.hasOtherUnarchivedLocal(sid, ch)
 }
 
-func (s *Server) archiveLegacyFarAfterChannels(ctx context.Context, channels []string) {
+func (s *Server) archiveLegacyFarAfterChannels(ctx context.Context, c caller, channels []string) {
 	if s.far == nil || s.ch == nil {
 		return
 	}
@@ -1221,7 +1221,7 @@ func (s *Server) archiveLegacyFarAfterChannels(ctx context.Context, channels []s
 					s.logf("ownership: legacy far archive %s: %v", sid, err)
 					continue
 				}
-				s.onOwnerArchived(sid, true, nil)
+				s.onOwnerArchived(ctx, sid, true, &c)
 			}
 		}
 	}
@@ -1276,7 +1276,7 @@ func (s *Server) onOwnerCleared(oldSID, nextSID string) {
 				_ = s.st.ClearFarSnapshot(oldSID)
 			}
 			s.farLeft(ctx, oldSID)
-			s.onOwnerArchived(nextSID, true, nil)
+			s.onOwnerArchived(ctx, nextSID, true, nil)
 			return
 		}
 	}
@@ -1342,7 +1342,7 @@ func (s *Server) clearFarSession(ctx context.Context, c caller, from, ch, to, vi
 // onOwnerArchived runs on channel node A when running node R archives sid globally.
 // Moves sid out of every local channel into archived: (announcing only in unarchived
 // channels) and marks its far record archived while preserving state for archivedOf.
-func (s *Server) onOwnerArchived(sid string, force bool, who *caller) {
+func (s *Server) onOwnerArchived(ctx context.Context, sid string, force bool, who *caller) {
 	if sid == "" || s.far == nil || s.far.Far(sid) == "" {
 		return
 	}
@@ -1358,7 +1358,7 @@ func (s *Server) onOwnerArchived(sid string, force bool, who *caller) {
 			s.ownArchRev.Store(sid, snap.Rev)
 		}
 	}
-	ctx := context.Background()
+	ctx = context.WithoutCancel(ctx)
 	if st, _ := s.far.FarLast(sid); st != nil {
 		if err := s.st.Hide(string(st.Agent), sid, 0, 0); err != nil {
 			s.logf("ownership: owner archived hide %s: %v", sid, err)
@@ -1475,7 +1475,7 @@ func (s *Server) archiveRemoteFromHome(ctx context.Context, c caller, ch, id str
 	case http.StatusBadRequest:
 		return fault.New(fault.BadRequest, resp.Error)
 	case 0, http.StatusOK:
-		s.onOwnerArchived(id, true, &c)
+		s.onOwnerArchived(ctx, id, true, &c)
 		return nil
 	default:
 		return fmt.Errorf("ownership: ArchiveFromHome failed (%d): %s", resp.Status, resp.Error)

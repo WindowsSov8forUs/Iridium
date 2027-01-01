@@ -3505,3 +3505,67 @@ func TestLegacyFarArchiveErrors(t *testing.T) {
 		}
 	})
 }
+
+func grantPersonOnly(t *testing.T, a, r *live) (linkID, person string) {
+	t.Helper()
+	l, ok := r.s.links.ByApp(a.s.self)
+	if !ok {
+		t.Fatal("missing link from R to A")
+	}
+	r.want(200, "socket", "DELETE", grantPath("link:"+l.ID, a.s.self+"/*"), nil, nil)
+	person = a.s.personID(a.s.meID())
+	r.want(200, "socket", "PUT", grantPath("link:"+l.ID, person), api.MachineGrant{All: true, Bash: true, Admin: true, Harness: []string{"*"}}, nil)
+	return l.ID, person
+}
+
+func TestPersonOnlyLegacyChannelArchive(t *testing.T) {
+	setup := func(t *testing.T) (a, r *live, linkID, person, ca, sid string) {
+		t.Helper()
+		a, r = start(t), start(t)
+		rm := pairLegacyLink(t, r, a)
+		linkID, person = grantPersonOnly(t, a, r)
+		ca = makeChannel(t, a, "home")
+		var ms api.ChannelMembers
+		a.want(200, "web", "POST", "/v1/internal/channels/"+ca+"/members", api.NewMember{Agent: api.AgentClaude, Node: rm.App, Nick: "LegP"}, &ms)
+		sid = ms.Members[slices.IndexFunc(ms.Members, func(m api.ChannelMember) bool { return m.Nick == "LegP" })].Session
+		return
+	}
+	for _, tc := range []struct {
+		name string
+		arch func(a *live, ca string)
+	}{
+		{"SingleChannelArchive", func(a *live, ca string) {
+			a.wantSat(200, "web", "channel.update", map[string]any{"channel_id": ca, "_data": map[string]any{"archived": true}}, nil)
+		}},
+		{"BatchChannelArchive", func(a *live, ca string) {
+			a.want(200, "web", "POST", "/v1/internal/channels/archive", map[string]any{"channels": []string{ca}, "archived": true}, nil)
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a, r, _, _, ca, sid := setup(t)
+			tc.arch(a, ca)
+			waitCond(t, "legacy running node archived", func() bool {
+				st, err := r.s.m.State(sid)
+				return err == nil && st.Archived
+			})
+			if st, err := a.s.m.State(ca); err != nil || !st.Archived {
+				t.Fatalf("channel %s not archived: archived=%v err=%v", ca, st.Archived, err)
+			}
+			if a.s.ch.In(ca, sid) {
+				t.Fatalf("agent %s still seated in archived channel %s", sid, ca)
+			}
+		})
+		t.Run(tc.name+"_NoPermissionKeepsChannelArchived", func(t *testing.T) {
+			a, r, linkID, person, ca, sid := setup(t)
+			r.want(200, "socket", "DELETE", grantPath("link:"+linkID, person), nil, nil)
+			tc.arch(a, ca)
+			if st, err := a.s.m.State(ca); err != nil || !st.Archived {
+				t.Fatalf("channel %s should stay archived when operator lacks peer permission: archived=%v err=%v", ca, st.Archived, err)
+			}
+			time.Sleep(150 * time.Millisecond)
+			if st, err := r.s.m.State(sid); err != nil || st.Archived {
+				t.Fatalf("running node should stay active without permission: archived=%v err=%v", st.Archived, err)
+			}
+		})
+	}
+}

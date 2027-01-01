@@ -197,7 +197,7 @@ func (s *Server) archiveChannels(w http.ResponseWriter, r *http.Request) {
 // Ownership updates happen inside store.OnShown (after the shown cache refreshes),
 // and any local agents that lost their last unarchived home channel are queued
 // and drained strictly after ArchiveBatch releases session locks (#3535/#3557).
-func (s *Server) archiveChannelSet(ctx context.Context, _ caller, channels []string, on bool) error {
+func (s *Server) archiveChannelSet(ctx context.Context, c caller, channels []string, on bool) error {
 	defer s.membersChanged(channels...)
 	if !on {
 		return s.m.ArchiveBatch(ctx, channels, false)
@@ -213,7 +213,7 @@ func (s *Server) archiveChannelSet(ctx context.Context, _ caller, channels []str
 	}
 	// Old running nodes do not support ownership pushes:
 	// archive any channel-owned far agent whose local channels are now all archived.
-	s.archiveLegacyFarAfterChannels(ctx, channels)
+	s.archiveLegacyFarAfterChannels(ctx, c, channels)
 	return nil
 }
 
