@@ -5,7 +5,7 @@
 // named, and that exist, show; it serves them by the session.
 import { type FaultCode, faultIn, faultText } from "../faults";
 import { Dialog } from "@base-ui/react/dialog";
-import { Download, ExternalLink, FileCode2, FileText, FileX2, Film, Music, X } from "lucide-react";
+import { Download, ExternalLink, FileCode2, FileText, FileX2, Film, Music, Play, X } from "lucide-react";
 import { createContext, Suspense, useCallback, useContext, useState, type CSSProperties, type ReactElement, type ReactNode } from "react";
 import { api } from "../api/client";
 import { Copyable } from "./copyable";
@@ -284,6 +284,31 @@ export function Preview({ kind, name, view, href, className, label, tip, childre
         </div>
       </FileWindow>
     </Dialog.Root>
+  );
+}
+
+/** A video as a picture is: a frame of it in its own shape (poster, the server's; else one this
+ *  browser draws of src), a play mark over it; pressed, it plays in its window. onLost: this browser
+ *  draws none. */
+export function Clip({ name, view, href, poster, src, w, h, small, onLost }: { name: string; view: string; href: string; poster?: string; src?: string; w?: number; h?: number; small?: boolean; onLost?: () => void }) {
+  const box = small ? undefined : pictureBox(w, h);
+  const shape = small ? "h-14 w-auto max-w-40 min-w-10 object-cover" : box ? "size-full object-cover" : "h-auto max-h-105 min-h-14 w-auto max-w-85 min-w-20 object-cover";
+  return (
+    <Preview kind="video" name={name} view={view} href={href} label={`${name} · ${t("msg.preview")}`} className={cn("g-press relative block max-w-full overflow-hidden", !small && "rounded-lg shadow-[0_0_0_0.5px_var(--edge)]")}>
+      <span data-clip="" className="block" style={box && { width: box.w, maxWidth: "100%", aspectRatio: `${box.w} / ${box.h}` }}>
+        {src ? (
+          // The time asked for: without one, an iPhone draws no frame till it plays.
+          <video src={`${src}#t=0.001`} muted playsInline preload="metadata" tabIndex={-1} aria-hidden onError={onLost} onLoadedMetadata={(e) => !e.currentTarget.videoWidth && onLost?.()} className={cn("pointer-events-none block", shape)} />
+        ) : (
+          <img src={poster} alt="" decoding="async" onError={onLost} className={cn("block", shape)} />
+        )}
+      </span>
+      <span aria-hidden className="pointer-events-none absolute inset-0 grid place-items-center">
+        <span className={cn("glass thick grid place-items-center rounded-full text-ink", small ? "size-6" : "size-11")}>
+          <Play size={small ? 12 : 20} fill="currentColor" className="translate-x-[6%]" />
+        </span>
+      </span>
+    </Preview>
   );
 }
 

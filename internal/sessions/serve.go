@@ -11,6 +11,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/kumoSleeping/iridium/internal/api"
 	"github.com/kumoSleeping/iridium/internal/hub"
@@ -223,6 +224,50 @@ func (f *Feed) inFlightInput(id, input string) bool {
 	return n > 0
 }
 
+// pieces tells the notices of the sessions a peer watches in order, what an agent writes and thinks
+// (many pieces a second) joined, at most one a hub.DraftEvery: what its agent does next goes only
+// after all it wrote before.
+type pieces struct {
+	tell func(session.Notice)
+	mu   sync.Mutex
+	of   map[string]*session.Notice // by session: what is joined, not told yet
+}
+
+func (p *pieces) add(n session.Notice) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	was := p.of[n.Session]
+	piece := n.Kind == session.NoticeWriting || n.Kind == session.NoticeThinking
+	if was != nil && piece && was.Kind == n.Kind && was.Turn == n.Turn {
+		was.Text += n.Text
+		return
+	}
+	p.flush(n.Session, was)
+	if !piece {
+		p.tell(n)
+		return
+	}
+	if p.of == nil {
+		p.of = map[string]*session.Notice{}
+	}
+	now := &n
+	p.of[n.Session] = now
+	time.AfterFunc(hub.DraftEvery, func() {
+		p.mu.Lock()
+		defer p.mu.Unlock()
+		p.flush(now.Session, now)
+	})
+}
+
+// flush tells n of session id, if it is still what waits there. Caller holds mu.
+func (p *pieces) flush(id string, n *session.Notice) {
+	if n == nil || p.of[id] != n {
+		return
+	}
+	delete(p.of, id)
+	p.tell(*n)
+}
+
 // Serve is A's side of the connection c to peer p till it or ctx ends: its calls answered by
 // local, what happens in the sessions it watches told it (notices from feed; states and drafts
 // from h, as A's own pages get them). This one's hello says node, its node ID. Its hello, of this
@@ -236,30 +281,31 @@ func Serve(ctx context.Context, c Conn, local Sessions, feed *Feed, h *hub.Hub, 
 	}
 	var mu sync.Mutex
 	watched := map[string]bool{}
+	tell := func(n session.Notice) {
+		if err := c.Write(ctx, Msg{S: n.Session, Notice: &n}); err != nil {
+			cancel()
+		}
+	}
+	said := pieces{tell: tell}
 	stopTap := feed.tap(func(n session.Notice) {
 		mu.Lock()
 		w := watched[n.Session]
 		mu.Unlock()
-		if w && p.Drives(n.Session) && n.Kind != session.NoticeWriting && n.Kind != session.NoticeThinking && n.Kind != session.NoticeUnwritten { // the words and thoughts as they come go as drafts
-			if !tells(p, n) {
-				return
-			}
-			n := n
-			if n.Ask != nil {
-				a := *n.Ask
-				a.For = p.AskFor(n.Session, a.RequestID)
-				n.Ask = &a
-			}
-			if n.Kind == session.NoticeTurnStart && n.Input == "" {
-				n.Reports = p.Reports(n.Session, n.Turn)
-			}
-			if n.Kind == session.NoticeMessage || n.Kind == session.NoticeTurnEnd {
-				n.Text = p.Embed(n.Session, n.Text)
-			}
-			if err := c.Write(ctx, Msg{S: n.Session, Notice: &n}); err != nil {
-				cancel()
-			}
+		if !w || !p.Drives(n.Session) || !tells(p, n) {
+			return
 		}
+		if n.Ask != nil {
+			a := *n.Ask
+			a.For = p.AskFor(n.Session, a.RequestID)
+			n.Ask = &a
+		}
+		if n.Kind == session.NoticeTurnStart && n.Input == "" {
+			n.Reports = p.Reports(n.Session, n.Turn)
+		}
+		if n.Kind == session.NoticeMessage || n.Kind == session.NoticeTurnEnd {
+			n.Text = p.Embed(n.Session, n.Text)
+		}
+		said.add(n)
 	})
 	defer stopTap()
 	// Stop senders between batches, keeping pending deltas for retained sessions.

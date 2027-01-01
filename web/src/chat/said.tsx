@@ -13,7 +13,7 @@ import { Archive, ArchiveRestore, ArrowUpRight, BookOpen, Bot, BotMessageSquare,
 import { Copyable } from "./copyable";
 import { Dispatch, Sent as SentTo, TaskBack } from "./dispatched";
 import { handBack, toldOf } from "./dispatch";
-import { Children, createContext, forwardRef, memo, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentType, type CSSProperties, type ReactNode } from "react";
+import { Children, createContext, forwardRef, memo, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type ComponentType, type CSSProperties, type ReactNode } from "react";
 import { givenTurn, iridiumLines, linkNicks, nickMarkdown } from "./channel/lib";
 import { sizeRows, type GivenRec } from "./given";
 import { reactionLine } from "./react";
@@ -37,7 +37,8 @@ import { agentName, Avatar, Badge, cn, IconKey, Logo, PHONE, PopSurface, Termina
 import { useHome, useMachines } from "../data";
 import { SystemMark } from "../me";
 import { openSettings } from "../route";
-import { Files, isLink, Picture, previews, SentFile, shownAs } from "./files";
+import { thumbSide } from "./picdims";
+import { Clip, Files, isLink, Picture, previews, SentFile, shownAs } from "./files";
 import { Pictures, PictureToggle } from "./pictures";
 import { cmdOfCall, cpOfCall, isShell, newOfCall, remotePreview, type Cmd, type CpSide } from "./cmd";
 import { argOf, bgLaunch, diffSum, foldLine, foldSaid, foldSpan, hasScript, inputOf, kindOf, kindOfCall, runCmds, sideText, toolLabel, unifiedDiff, type Diff, type Kind, type Shown, type Step, type Tool } from "./fold";
@@ -495,7 +496,15 @@ function Sent({ left, going, withdraw, children }: { left?: boolean; going?: Goi
 export function Attached({ session, f }: { session: string; f: FileRef }) {
   const url = api.fileURL(session, f.ref, false, f.mtime);
   if (f.kind === "image") return <Picture src={shownAs(session, f, url)} full={url} name={f.name} under={previews.get(f.path)} w={f.w} h={f.h} />;
-  return <SentFile name={f.name} bytes={f.size} href={api.fileURL(session, f.ref, true, f.mtime)} view={url} mime={f.mime} />;
+  const href = api.fileURL(session, f.ref, true, f.mtime);
+  const own = previews.get(f.path);
+  return <ClipOr file={<SentFile name={f.name} bytes={f.size} href={href} view={url} mime={f.mime} />} on={f.kind === "video" && (!!own || !!f.thumb)} name={f.name} view={url} href={href} src={own} poster={f.thumb ? api.thumbURL(session, f.ref, thumbSide(f.w, f.h), f.mtime) : undefined} w={f.w} h={f.h} />;
+}
+
+/** A video sent, a frame of it shown (on); none to show, or none that comes: its card (file). */
+function ClipOr({ file, on, ...clip }: ComponentProps<typeof Clip> & { file: ReactNode; on: boolean }) {
+  const [lost, setLost] = useState(false);
+  return on && !lost ? <Clip {...clip} onLost={() => setLost(true)} /> : file;
 }
 
 /** A message sent from here the log has yet to bring: its mark says where it is; not taken, red
@@ -515,7 +524,7 @@ export function Pending({ s, who, retry, drop, withdraw, words, bare, quote }: {
     <div className="flex flex-col gap-0.5">
       <YouBubble text={w.words} who={who} words={words} bare={bare} quote={quote} choice={s.choice !== undefined} failed={s.failed !== undefined} going={s.failed !== undefined ? undefined : s.queued ? (withdraw ? undefined : "queued") : s.at !== undefined || s.left !== undefined ? undefined : "sending"} withdraw={s.failed === undefined ? withdraw : undefined}>
         {s.files.map((f) =>
-          f.url ? <Picture key={f.ref} src={f.url} full={f.url} name={f.name} w={f.w} h={f.h} /> : <SentFile key={f.ref} name={f.name} bytes={f.size} />,
+          f.url && f.type.startsWith("video/") ? <Clip key={f.ref} name={f.name} view={f.url} href={f.url} src={f.url} w={f.w} h={f.h} /> : f.url ? <Picture key={f.ref} src={f.url} full={f.url} name={f.name} w={f.w} h={f.h} /> : <SentFile key={f.ref} name={f.name} bytes={f.size} />,
         )}
         {w.procs.length > 0 && <ProcCards procs={w.procs} />}
         {w.forwards.length > 0 && <Forwards fs={w.forwards} right />}

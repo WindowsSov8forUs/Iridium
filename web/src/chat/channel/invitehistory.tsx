@@ -378,38 +378,41 @@ function HistoryRow({
 
   return (
     <Menu.SubmenuRoot open={open} onOpenChange={setOpen}>
-      <div
+      {/* The whole row, its remove key too: outside it, the key under the pointer as the card opened
+          was out of the trigger, which shut the card, which opened again (kumo, 2027-01-02). */}
+      <Menu.SubmenuTrigger
         ref={rowRef}
+        disabled={off}
         data-history-row=""
+        data-history-trigger=""
+        onClick={(e) => {
+          e.preventBaseUIHandler();
+          setOpen(true);
+        }}
+        {...lp}
+        onContextMenu={(e) => {
+          if (lp.onContextMenu(e)) return;
+          e.preventDefault();
+          setOpen(true);
+        }}
         className={cn(
-          "group/hist relative flex min-h-11 w-full items-center gap-1 rounded-lg px-2 py-1.5 text-left outline-none transition-[transform,background] hover:g-picked-in focus-within:g-picked-in",
+          "group/hist relative flex min-h-11 w-full cursor-default items-center gap-1 rounded-lg px-2 py-1.5 text-left outline-none transition-[transform,background] hover:g-picked-in focus-within:g-picked-in",
           open && "g-picked-in",
           off && "pointer-events-none opacity-40",
         )}
       >
-        <Menu.SubmenuTrigger
-          disabled={off}
-          data-history-trigger=""
-          onClick={(e) => {
-            e.preventBaseUIHandler();
-            setOpen(true);
-          }}
-          {...lp}
-          onContextMenu={(e) => {
-            if (lp.onContextMenu(e)) return;
-            e.preventDefault();
-            setOpen(true);
-          }}
-          className="flex min-w-0 flex-1 cursor-default items-center gap-2 text-left outline-none"
-        >
-          {rowContent}
-        </Menu.SubmenuTrigger>
+        <span className="flex min-w-0 flex-1 items-center gap-2">{rowContent}</span>
         {removeButton && (
-          <span className={cn("hidden shrink-0 items-center group-hover/hist:flex pointer-coarse:flex", open && "flex")}>
+          <span
+            onPointerDown={(e) => e.stopPropagation()}
+            onMouseDown={(e) => e.stopPropagation()}
+            onKeyDown={(e) => (e.key === "Enter" || e.key === " ") && e.stopPropagation()}
+            className={cn("hidden shrink-0 items-center group-hover/hist:flex pointer-coarse:flex", open && "flex")}
+          >
             {removeButton}
           </span>
         )}
-      </div>
+      </Menu.SubmenuTrigger>
       <MenuPortal>
         <Menu.Positioner anchor={rowRef} className="z-50" sideOffset={4} collisionPadding={8}>
           <Menu.Popup
