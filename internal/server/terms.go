@@ -513,7 +513,7 @@ func (s *Server) termNew(w http.ResponseWriter, r *http.Request) {
 		s.nodeTermSend(w, r, at.ID, "/v1/internal/terms")
 		return
 	}
-	if chRef := strings.TrimSpace(r.URL.Query().Get("channel")); chRef != "" && req.Cwd == "" && computer == "" {
+	if chRef := strings.TrimSpace(r.URL.Query().Get("channel")); chRef != "" && req.Cwd == "" {
 		if targetComp, targetCwd, ok := s.channelTermPlace(c, chRef); ok {
 			computer, req.Cwd = targetComp, targetCwd
 		}
@@ -580,7 +580,7 @@ func (s *Server) channelTermPlace(c caller, chRef string) (string, string, bool)
 		}
 		return p.App, p.Path, true
 	}
-	if p.Path == "" {
+	if p.Path == "" || s.termsAt(c, "") != nil {
 		return "", "", false
 	}
 	return "", p.Path, true

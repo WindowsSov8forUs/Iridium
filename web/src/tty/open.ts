@@ -8,10 +8,9 @@ import { faultOf } from "../faults";
 import { useEffect, useSyncExternalStore } from "react";
 import { api, queryClient } from "../api/client";
 import { useQuery } from "../api/query";
-import type { App, Me, Session, Term, Workspace } from "../api/types.gen";
+import type { App, Me, Term } from "../api/types.gen";
 import { t } from "../i18n";
 import { farNode, NODE_TYPE } from "../node";
-import { placeFromKey } from "../places";
 import { useCarried } from "../store";
 import { errText, toast } from "../toast";
 
@@ -234,8 +233,9 @@ export async function openTermAt(computer: string): Promise<void> {
 }
 
 /** Opens the latest running pinned human shell across any machine, or starts a new one at
- *  fallbackComputer ("": main node) and optional fallbackCwd / fallbackChannel if none is running. */
-export async function openAnyTerm(fallbackComputer: string, fallbackCwd?: string, fallbackChannel?: string): Promise<void> {
+ *  fallbackComputer ("": main node) if none is running. Optional fallbackChannel lets the owning
+ *  server resolve that channel's bound workspace computer/folder on its own side (kumo #266). */
+export async function openAnyTerm(fallbackComputer: string, fallbackChannel?: string): Promise<void> {
   const cached = queryClient
     .getQueryData<Term[]>(["terms"])
     ?.filter((x) => !x.ended && !x.line && !x.session && x.pinned)
@@ -259,48 +259,22 @@ export async function openAnyTerm(fallbackComputer: string, fallbackCwd?: string
     /* said as the new one does not open, if it does not */
   }
   if (n !== asked) return;
-  return openShell(fallbackComputer, fallbackCwd, fallbackChannel);
+  return openShell(fallbackComputer, undefined, fallbackChannel);
 }
 
-/** Resolves the computer and bound folder (or remote channel ID for peer-side resolution) of the
- *  current channel's group for opening a new terminal from the channel top bar when no shell is
- *  running yet (kumo #266). */
-export function channelTermTarget({
-  id,
-  targets,
-  list,
-  guilds,
-}: {
-  id: string;
-  targets: readonly App[];
-  list?: readonly Session[];
-  guilds?: readonly Workspace[];
-}): { computer: string; cwd?: string; channel?: string } {
-  const defaultComputer = targets.find((a) => a.host) ? "" : (targets[0]?.id ?? "");
-  const canHost = targets.some((a) => a.host);
-  const canTarget = (appId: string) => targets.some((a) => a.id === appId);
+/** Resolves the target node for opening a terminal from channel id's top bar (kumo #266).
+ *  The owning server resolves the channel's bound group computer/folder via ?channel=.
+ *  Returns null when the channel's owning side cannot host a shell (never falling back to local
+ *  for a remote channel whose peer is offline or lacks bash grant). */
+export function channelTermTarget(id: string, targets: readonly App[]): { computer: string; channel: string } | null {
   const node = farNode(id);
   if (node) {
-    // Remote guild folders are intentionally omitted from noderows (linkremote.go:1085);
-    // pass the channel ID so the peer resolves its group's bound computer and folder locally.
-    return canTarget(node) ? { computer: node, channel: id } : { computer: defaultComputer };
+    return targets.some((a) => a.id === node) ? { computer: node, channel: id } : null;
   }
-  const row = list?.find((c) => c.id === id);
-  const wid = row?.workspace ?? 0;
-  if (!row || !wid) return { computer: defaultComputer };
-  const g = guilds?.find((x) => x.id === wid);
-  if (!g || g.gone) return { computer: defaultComputer };
-  const parsed = placeFromKey(g.path);
-  const mId = g.computer || parsed.machine;
-  const folder = g.folder || parsed.path;
-  if (mId) {
-    if (!canTarget(mId)) return { computer: defaultComputer };
-    return { computer: mId, ...(folder ? { cwd: folder } : {}) };
-  }
-  if (folder && canHost) {
-    return { computer: "", cwd: folder };
-  }
-  return { computer: defaultComputer };
+  const local = targets.filter((a) => a.type !== NODE_TYPE);
+  if (!local.length) return null;
+  const computer = local.find((a) => a.host) ? "" : local[0]!.id;
+  return { computer, channel: id };
 }
 
 /** A terminal's name: a command line by its line; a shell as Shell and the four hex digits of its

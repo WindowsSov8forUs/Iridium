@@ -79,13 +79,43 @@ func TestPeerRouteMissing(t *testing.T) {
 	}
 }
 
-// POST /v1/internal/terms?channel=<peer>/<ch> opens the shell on the peer node in that channel's
-// bound workspace folder (without exposing the remote folder path in noderows, kumo #266).
-func TestRemoteChannelTermBoundFolder(t *testing.T) {
+// POST /v1/internal/terms?channel=<ch> resolves both local and remote channels' bound workspace
+// folder on the owning server (single path; never exposes remote paths in noderows, kumo #266).
+func TestChannelTermBoundFolder(t *testing.T) {
 	t.Parallel()
 	a := start(t)
 	b := start(t)
 	pairBoth(t, a, b)
+
+	localDir := filepath.Join(a.work, "localproj")
+	if err := os.MkdirAll(localDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	var lg api.Workspace
+	a.want(200, "web", "POST", "/v1/internal/guilds", map[string]any{
+		"name": "LocalProj",
+		"path": atHost(localDir),
+	}, &lg)
+	var lch struct{ ID string }
+	a.wantSat(200, "web", "channel.create", map[string]any{
+		"guild_id": strconv.FormatInt(lg.ID, 10),
+		"data":     map[string]any{"name": "local-ch"},
+		"_data":    map[string]any{"cwd": atHost(localDir)},
+	}, &lch)
+
+	var localTerm api.Term
+	a.want(200, "web", "POST", "/v1/internal/terms?channel="+url.QueryEscape(lch.ID), api.NewTerm{
+		Cols: 80,
+		Rows: 24,
+	}, &localTerm)
+	if at := a.s.terms.Get(localTerm.ID); at != nil {
+		t.Cleanup(at.Stop)
+	} else {
+		t.Fatalf("expected local terminal %q running on A", localTerm.ID)
+	}
+	if localTerm.Cwd != localDir {
+		t.Fatalf("local cwd = %q, want %q", localTerm.Cwd, localDir)
+	}
 
 	projDir := filepath.Join(b.work, "remoteproj")
 	if err := os.MkdirAll(projDir, 0o755); err != nil {
@@ -125,7 +155,7 @@ func TestRemoteChannelTermBoundFolder(t *testing.T) {
 	if made.Cwd != projDir {
 		t.Fatalf("cwd = %q, want %q", made.Cwd, projDir)
 	}
-	if got := a.s.terms.List(); len(got) != 0 {
-		t.Fatalf("expected no local terminal on A, got %+v", got)
+	if got := a.s.terms.List(); len(got) != 1 || got[0].ID != localTerm.ID {
+		t.Fatalf("expected only the prior local terminal on A, got %+v", got)
 	}
 }
