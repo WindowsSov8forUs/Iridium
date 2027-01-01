@@ -466,6 +466,22 @@ func (s *Store) PutFarOwnershipRaw(sid string, raw json.RawMessage) error {
 	return s.Keep(farOwnershipPrefix+sid, string(raw))
 }
 
+// ListFarOwnershipRaw returns all far-ownership:<sid> entries keyed by session ID.
+func (s *Store) ListFarOwnershipRaw() (map[string]json.RawMessage, error) {
+	rows, err := s.KeptUnder(farOwnershipPrefix)
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[string]json.RawMessage, len(rows))
+	for k, v := range rows {
+		sid := strings.TrimPrefix(k, farOwnershipPrefix)
+		if sid != "" && v != "" {
+			out[sid] = json.RawMessage(v)
+		}
+	}
+	return out, nil
+}
+
 // DeleteFarSyncState removes far-seq:, far-detached:, far-ownership:, and any
 // far-dirty:* entries referencing sid.
 func (s *Store) DeleteFarSyncState(sid string) error {

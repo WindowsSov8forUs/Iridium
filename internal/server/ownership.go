@@ -131,6 +131,21 @@ func (o ownershipStore) GetFarOwnership(sid string) (ownership.FarSnapshot, bool
 	}
 	return snap, true, nil
 }
+func (o ownershipStore) ListFarOwnership() (map[string]ownership.FarSnapshot, error) {
+	raws, err := o.st.ListFarOwnershipRaw()
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[string]ownership.FarSnapshot, len(raws))
+	for sid, raw := range raws {
+		var snap ownership.FarSnapshot
+		if err := json.Unmarshal(raw, &snap); err != nil {
+			continue
+		}
+		out[sid] = snap
+	}
+	return out, nil
+}
 func (o ownershipStore) PutFarOwnership(sid string, snap ownership.FarSnapshot) error {
 	b, err := json.Marshal(snap)
 	if err != nil {
@@ -160,6 +175,21 @@ type ownershipHost struct {
 func (h ownershipHost) Node() string { return h.s.self }
 func (h ownershipHost) Now() int64   { return time.Now().UnixMilli() }
 
+func (h ownershipHost) makeSeat(vis store.Visibility, m store.ChannelMember) ownership.Seat {
+	name := ""
+	if h.s.ch != nil {
+		if info, ok := h.s.ch.Channel(m.Channel); ok {
+			name = info.Name
+		}
+	}
+	return ownership.Seat{
+		Channel:  ownership.FullChannel(h.s.self, m.Channel),
+		Name:     name,
+		Archived: channelArchived(vis, m.Channel),
+		JoinedAt: m.Joined,
+	}
+}
+
 func (h ownershipHost) LocalChannels(sid string) ([]ownership.Seat, error) {
 	if h.s.st == nil || sid == "" {
 		return nil, nil
@@ -178,20 +208,38 @@ func (h ownershipHost) LocalChannels(sid string) ([]ownership.Seat, error) {
 		if !ok || msid != sid {
 			continue
 		}
-		name := ""
-		if h.s.ch != nil {
-			if info, ok := h.s.ch.Channel(m.Channel); ok {
-				name = info.Name
-			}
-		}
-		out = append(out, ownership.Seat{
-			Channel:  ownership.FullChannel(h.s.self, m.Channel),
-			Name:     name,
-			Archived: channelArchived(vis, m.Channel),
-			JoinedAt: m.Joined,
-		})
+		out = append(out, h.makeSeat(vis, m))
 	}
 	return out, nil
+}
+
+func (h ownershipHost) AllLocalSeats() (map[string][]ownership.Seat, map[string]bool, error) {
+	if h.s.st == nil {
+		return nil, nil, nil
+	}
+	vis, err := h.s.st.Visibility()
+	if err != nil {
+		return nil, nil, err
+	}
+	rows, err := h.s.st.AllChannelMembers()
+	if err != nil {
+		return nil, nil, err
+	}
+	seats := make(map[string][]ownership.Seat)
+	for _, m := range rows {
+		msid, ok := h.s.sessionOf(m.Member)
+		if !ok || msid == "" {
+			continue
+		}
+		seats[msid] = append(seats[msid], h.makeSeat(vis, m))
+	}
+	archived := make(map[string]bool)
+	for vk, row := range vis {
+		if vk[0] != "" && vk[1] != "" && !row.Shown {
+			archived[vk[1]] = true
+		}
+	}
+	return seats, archived, nil
 }
 
 func (h ownershipHost) LocalArchivedChannels(sid string) ([]string, error) {
@@ -1072,6 +1120,13 @@ func (s *Server) hasOtherUnarchivedLocal(sid, excludeCh string) bool {
 		return false
 	}
 	vis, _ := s.st.Visibility()
+	return s.hasOtherUnarchivedLocalWith(vis, sid, excludeCh)
+}
+
+func (s *Server) hasOtherUnarchivedLocalWith(vis store.Visibility, sid, excludeCh string) bool {
+	if s.ch == nil {
+		return false
+	}
 	for _, ch := range s.ch.Of(sid) {
 		if ch != excludeCh && !channelArchived(vis, ch) {
 			return true
@@ -1081,11 +1136,17 @@ func (s *Server) hasOtherUnarchivedLocal(sid, excludeCh string) bool {
 }
 
 func (s *Server) legacyFarHome(sid string) string {
-	sp := s.spawnedOf(sid)
-	if sp == nil {
+	if s.st == nil {
 		return ""
 	}
 	vis, _ := s.st.Visibility()
+	return s.legacyFarHomeWith(vis, s.spawnedOf(sid), sid)
+}
+
+func (s *Server) legacyFarHomeWith(vis store.Visibility, sp *api.Spawned, sid string) string {
+	if sp == nil {
+		return ""
+	}
 	chs := s.ch.Of(sid)
 	if sp.Channel != "" && slices.Contains(chs, sp.Channel) && !channelArchived(vis, sp.Channel) {
 		return sp.Channel
@@ -1104,17 +1165,25 @@ func (s *Server) legacyFarHome(sid string) string {
 	return home
 }
 
-func (s *Server) farWillArchiveWith(sid, ch string) bool {
+func (s *Server) farWillArchiveWithIn(snap *ownership.Snapshot, vis store.Visibility, kept map[string]string, sid, ch string) bool {
 	app := s.far.Far(sid)
 	if app == "" {
 		return false
 	}
 	if s.own != nil && s.peerOwnership(app) {
-		if snap, ok := s.own.FarSnapshot(sid); ok {
-			return snap.View.ForChannel && snap.View.Home == s.ownFullChannel(ch) && !snap.View.HasOtherActive && !s.hasOtherUnarchivedLocal(sid, ch)
+		var fs ownership.FarSnapshot
+		var ok bool
+		if snap != nil {
+			fs, ok = snap.FarSnapshot(sid)
+		} else {
+			fs, ok = s.own.FarSnapshot(sid)
+		}
+		if ok {
+			return fs.View.ForChannel && fs.View.Home == s.ownFullChannel(ch) && !fs.View.HasOtherActive && !s.hasOtherUnarchivedLocalWith(vis, sid, ch)
 		}
 	}
-	return s.spawnedOf(sid) != nil && s.legacyFarHome(sid) == ch && !s.hasOtherUnarchivedLocal(sid, ch)
+	sp := parseSpawned(kept[spawnedKey(sid)])
+	return sp != nil && s.legacyFarHomeWith(vis, sp, sid) == ch && !s.hasOtherUnarchivedLocalWith(vis, sid, ch)
 }
 
 func (s *Server) farIsSoleChannel(sid, ch string) bool {
@@ -1394,6 +1463,10 @@ func (s *Server) archiveRemoteFromHome(ctx context.Context, c caller, ch, id str
 }
 
 func (s *Server) ownershipViewFor(c caller, ch, sid string) *api.Ownership {
+	return s.ownershipViewWith(nil, nil, c, ch, sid)
+}
+
+func (s *Server) ownershipViewWith(snap *ownership.Snapshot, vis store.Visibility, c caller, ch, sid string) *api.Ownership {
 	if s.own == nil || sid == "" {
 		return nil
 	}
@@ -1410,30 +1483,49 @@ func (s *Server) ownershipViewFor(c caller, ch, sid string) *api.Ownership {
 	if s.far != nil && s.far.Far(sid) != "" {
 		app := s.far.Far(sid)
 		if s.peerOwnership(app) {
-			snap, ok := s.own.FarSnapshot(sid)
+			var fs ownership.FarSnapshot
+			var ok bool
+			if snap != nil {
+				fs, ok = snap.FarSnapshot(sid)
+			} else {
+				fs, ok = s.own.FarSnapshot(sid)
+			}
 			if !ok {
 				return nil
 			}
-			forChannel = snap.View.ForChannel
-			home = snap.View.Home
-			allSeats = snap.View.RunsIn
-			remoteHidden = snap.View.OtherChannelsCount
-			hasOtherAct = snap.View.HasOtherActive
-			rev = snap.Rev
+			forChannel = fs.View.ForChannel
+			home = fs.View.Home
+			allSeats = fs.View.RunsIn
+			remoteHidden = fs.View.OtherChannelsCount
+			hasOtherAct = fs.View.HasOtherActive
+			rev = fs.Rev
 		} else {
 			// Old running node: compute from A-local seats/spawned.
 			sp := s.spawnedOf(sid)
 			forChannel = sp != nil
 			if sp != nil {
-				if lh := s.legacyFarHome(sid); lh != "" {
+				if vis == nil && s.st != nil {
+					vis, _ = s.st.Visibility()
+				}
+				if lh := s.legacyFarHomeWith(vis, sp, sid); lh != "" {
 					home = s.ownFullChannel(lh)
 				}
 				createdBy = sp.By
 			}
-			allSeats, _ = (ownershipHost{s: s}).LocalChannels(sid)
+			if snap != nil {
+				allSeats = snap.LocalSeats(sid)
+			} else {
+				allSeats, _ = (ownershipHost{s: s}).LocalChannels(sid)
+			}
 		}
 	} else {
-		v, ok := s.own.Inspect(sid)
+		var v ownership.View
+		var ok bool
+		if snap != nil {
+			v, ok = snap.Inspect(sid)
+		} else {
+			v, ok = s.own.Inspect(sid)
+		}
 		if !ok {
 			return nil
 		}

@@ -34,6 +34,13 @@ func (m *autoMemStore) GetFarOwnership(sid string) (FarSnapshot, bool, error) {
 	s, ok := m.far[sid]
 	return s, ok, nil
 }
+func (m *autoMemStore) ListFarOwnership() (map[string]FarSnapshot, error) {
+	out := make(map[string]FarSnapshot, len(m.far))
+	for k, v := range m.far {
+		out[k] = v
+	}
+	return out, nil
+}
 func (m *autoMemStore) PutFarOwnership(sid string, s FarSnapshot) error { m.far[sid] = s; return nil }
 func (m *autoMemStore) DeleteFarSyncState(string) error                 { return nil }
 
@@ -45,9 +52,12 @@ type autoMemHost struct {
 	joining  bool
 }
 
-func (h *autoMemHost) Node() string                                   { return "R" }
-func (h *autoMemHost) Now() int64                                     { return 100 }
-func (h *autoMemHost) LocalChannels(string) ([]Seat, error)           { return h.seats, nil }
+func (h *autoMemHost) Node() string                         { return "R" }
+func (h *autoMemHost) Now() int64                           { return 100 }
+func (h *autoMemHost) LocalChannels(string) ([]Seat, error) { return h.seats, nil }
+func (h *autoMemHost) AllLocalSeats() (map[string][]Seat, map[string]bool, error) {
+	return map[string][]Seat{"s1": h.seats}, map[string]bool{"s1": h.archived}, nil
+}
 func (h *autoMemHost) LocalArchivedChannels(string) ([]string, error) { return nil, nil }
 func (h *autoMemHost) AllLocalSeatedAgents() ([]string, error)        { return []string{"s1"}, nil }
 func (h *autoMemHost) LocalSessions() ([]LocalSessionInfo, error) {
@@ -554,5 +564,97 @@ func TestPushDuringFirstPacket(t *testing.T) {
 	}
 	if len(h.archived) != 0 {
 		t.Fatalf("stale first-packet result triggered OnOwnerArchived: %v", h.archived)
+	}
+}
+
+type countingSnapStore struct {
+	*autoMemStore
+	listCalls    int
+	listFarCalls int
+	getCalls     int
+}
+
+func (c *countingSnapStore) List() ([]Record, error) {
+	c.listCalls++
+	return c.autoMemStore.List()
+}
+func (c *countingSnapStore) ListFarOwnership() (map[string]FarSnapshot, error) {
+	c.listFarCalls++
+	return c.autoMemStore.ListFarOwnership()
+}
+func (c *countingSnapStore) Get(sid string) (Record, bool, error) {
+	c.getCalls++
+	return c.autoMemStore.Get(sid)
+}
+
+type countingSnapHost struct {
+	*autoMemHost
+	allSeatsCalls int
+	seatsByID     map[string][]Seat
+	archByID      map[string]bool
+}
+
+func (h *countingSnapHost) LocalChannels(sid string) ([]Seat, error) { return h.seatsByID[sid], nil }
+func (h *countingSnapHost) SessionExists(sid string) (bool, bool, error) {
+	return true, h.archByID[sid], nil
+}
+func (h *countingSnapHost) AllLocalSeats() (map[string][]Seat, map[string]bool, error) {
+	h.allSeatsCalls++
+	return h.seatsByID, h.archByID, nil
+}
+
+func TestSnapshotConstantReadsAndParity(t *testing.T) {
+	check := func(n int) (listCalls, listFarCalls, allSeatsCalls, getCalls int) {
+		st := &countingSnapStore{autoMemStore: &autoMemStore{recs: map[string]Record{}, far: map[string]FarSnapshot{}}}
+		h := &countingSnapHost{autoMemHost: &autoMemHost{}, seatsByID: map[string][]Seat{}, archByID: map[string]bool{}}
+		for i := range n {
+			sid := "s" + string(rune('a'+i))
+			ch := "ch" + string(rune('a'+i))
+			arch := i%3 == 0
+			st.recs[sid] = Record{
+				Session:    sid,
+				ForChannel: true,
+				Home:       FullChannel("R", ch),
+				Rev:        int64(i + 1),
+			}
+			h.seatsByID[sid] = []Seat{{Channel: FullChannel("R", ch), Archived: arch, JoinedAt: int64(i)}}
+			h.archByID[sid] = i%5 == 0
+			st.far["far-"+sid] = FarSnapshot{Epoch: 1, Rev: int64(i + 1), View: PeerView{Session: "far-" + sid, Node: "P"}}
+		}
+		svc := New(st, h)
+		defer svc.Close()
+		snap, err := svc.Snapshot()
+		if err != nil {
+			t.Fatal(err)
+		}
+		listCalls, listFarCalls, allSeatsCalls, getCalls = st.listCalls, st.listFarCalls, h.allSeatsCalls, st.getCalls
+		for i := range n {
+			sid := "s" + string(rune('a'+i))
+			ch := "ch" + string(rune('a'+i))
+			v1, ok1 := svc.Inspect(sid)
+			v2, ok2 := snap.Inspect(sid)
+			if ok1 != ok2 || v1.Home != v2.Home || v1.Archived != v2.Archived || v1.Rev != v2.Rev || len(v1.RunsIn) != len(v2.RunsIn) {
+				t.Fatalf("Inspect mismatch for %s: svc=(%v,%+v) snap=(%v,%+v)", sid, ok1, v1, ok2, v2)
+			}
+			if svc.HomeOf(sid) != snap.HomeOf(sid) {
+				t.Fatalf("HomeOf mismatch for %s", sid)
+			}
+			leave1, _ := svc.CheckLeave(sid, ch)
+			leave2 := snap.CheckLeave(sid, ch)
+			if leave1 != leave2 {
+				t.Fatalf("CheckLeave mismatch for %s: svc=%v snap=%v", sid, leave1, leave2)
+			}
+			f1, fok1 := svc.FarSnapshot("far-" + sid)
+			f2, fok2 := snap.FarSnapshot("far-" + sid)
+			if fok1 != fok2 || f1.Rev != f2.Rev {
+				t.Fatalf("FarSnapshot mismatch for %s", sid)
+			}
+		}
+		return listCalls, listFarCalls, allSeatsCalls, getCalls
+	}
+	l2, lf2, as2, g2 := check(2)
+	l20, lf20, as20, g20 := check(20)
+	if l2 != 1 || lf2 != 1 || as2 != 1 || g2 != 0 || l20 != 1 || lf20 != 1 || as20 != 1 || g20 != 0 {
+		t.Fatalf("expected constant (1,1,1,0) reads, got n=2:(%d,%d,%d,%d) n=20:(%d,%d,%d,%d)", l2, lf2, as2, g2, l20, lf20, as20, g20)
 	}
 }

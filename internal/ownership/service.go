@@ -34,6 +34,7 @@ type Store interface {
 	ClearFarDirty(peer, session string, seq int64) error
 	FarDirty(peer string) ([]string, error)
 	GetFarOwnership(session string) (FarSnapshot, bool, error)
+	ListFarOwnership() (map[string]FarSnapshot, error)
 	PutFarOwnership(session string, snap FarSnapshot) error
 	DeleteFarSyncState(session string) error
 }
@@ -45,6 +46,7 @@ type Host interface {
 	Node() string
 	Now() int64
 	LocalChannels(session string) ([]Seat, error)
+	AllLocalSeats() (seats map[string][]Seat, archived map[string]bool, err error)
 	LocalArchivedChannels(session string) ([]string, error)
 	AllLocalSeatedAgents() ([]string, error)
 	LocalSessions() ([]LocalSessionInfo, error)
@@ -166,6 +168,109 @@ func (s *Service) peerSyncLock(peer string) *sync.Mutex {
 }
 
 // Inspect returns the unredacted ownership view for session, if known.
+func viewFromRecord(node string, rec Record, local []Seat, archived bool) View {
+	return View{
+		Session:       rec.Session,
+		Node:          node,
+		ForChannel:    rec.ForChannel,
+		Home:          rec.Home,
+		CreatedBy:     rec.CreatedBy,
+		RunsIn:        CombineSeats(local, rec.RemoteRunsIn),
+		RecoverableIn: NormalizeStrings(rec.RemoteRecoverableIn),
+		Archived:      archived,
+		Rev:           rec.Rev,
+	}
+}
+
+func checkLeaveFromRecord(node string, rec Record, local []Seat, archived bool, ch string) bool {
+	if !rec.ForChannel || archived {
+		return false
+	}
+	return !HasUnarchivedSeat(CombineSeats(local, rec.RemoteRunsIn), FullChannel(node, ch))
+}
+
+// Snapshot is a single-rebuild point-in-time read of all ownership records,
+// local seats/archive markers, and far ownership snapshots. Callers must not
+// retain it across requests.
+type Snapshot struct {
+	node     string
+	recs     map[string]Record
+	local    map[string][]Seat
+	archived map[string]bool
+	far      map[string]FarSnapshot
+}
+
+// Snapshot reads all ownership data once for building a session or member list.
+func (s *Service) Snapshot() (*Snapshot, error) {
+	recs, err := s.st.List()
+	if err != nil {
+		return nil, err
+	}
+	far, err := s.st.ListFarOwnership()
+	if err != nil {
+		return nil, err
+	}
+	local, archived, err := s.host.AllLocalSeats()
+	if err != nil {
+		return nil, err
+	}
+	byID := make(map[string]Record, len(recs))
+	for _, r := range recs {
+		byID[r.Session] = r
+	}
+	return &Snapshot{
+		node:     s.host.Node(),
+		recs:     byID,
+		local:    local,
+		archived: archived,
+		far:      far,
+	}, nil
+}
+
+func (snap *Snapshot) HomeOf(sid string) string {
+	if snap == nil {
+		return ""
+	}
+	return snap.recs[sid].Home
+}
+
+func (snap *Snapshot) Inspect(sid string) (View, bool) {
+	if snap == nil {
+		return View{}, false
+	}
+	rec, ok := snap.recs[sid]
+	if !ok {
+		return View{}, false
+	}
+	return viewFromRecord(snap.node, rec, snap.local[sid], snap.archived[sid]), true
+}
+
+func (snap *Snapshot) CheckLeave(sid, ch string) bool {
+	if snap == nil || sid == "" || ch == "" {
+		return false
+	}
+	rec, ok := snap.recs[sid]
+	if !ok {
+		return false
+	}
+	return checkLeaveFromRecord(snap.node, rec, snap.local[sid], snap.archived[sid], ch)
+}
+
+func (snap *Snapshot) FarSnapshot(sid string) (FarSnapshot, bool) {
+	if snap == nil {
+		return FarSnapshot{}, false
+	}
+	f, ok := snap.far[sid]
+	return f, ok
+}
+
+func (snap *Snapshot) LocalSeats(sid string) []Seat {
+	if snap == nil {
+		return nil
+	}
+	return snap.local[sid]
+}
+
 func (s *Service) Inspect(sid string) (View, bool) {
 	rec, ok, err := s.st.Get(sid)
 	if err != nil || !ok {
@@ -179,17 +284,7 @@ func (s *Service) Inspect(sid string) (View, bool) {
 	if err != nil {
 		return View{}, false
 	}
-	return View{
-		Session:       rec.Session,
-		Node:          s.host.Node(),
-		ForChannel:    rec.ForChannel,
-		Home:          rec.Home,
-		CreatedBy:     rec.CreatedBy,
-		RunsIn:        CombineSeats(local, rec.RemoteRunsIn),
-		RecoverableIn: NormalizeStrings(rec.RemoteRecoverableIn),
-		Archived:      archived,
-		Rev:           rec.Rev,
-	}, true
+	return viewFromRecord(s.host.Node(), rec, local, archived), true
 }
 
 // FarSnapshot returns the cached redacted PeerView for a remote session on A.
@@ -300,8 +395,7 @@ func (s *Service) CheckLeave(sid, ch string) (shouldArchive bool, err error) {
 	if err != nil {
 		return false, err
 	}
-	full := FullChannel(s.host.Node(), ch)
-	return !HasUnarchivedSeat(CombineSeats(local, rec.RemoteRunsIn), full), nil
+	return checkLeaveFromRecord(s.host.Node(), rec, local, archived, ch), nil
 }
 
 // OtherActiveCount counts unarchived seats of sid other than excludeCh (full "<node>/<ch>").

@@ -311,6 +311,14 @@ func (s *Server) membersOf(c caller, ch string) (api.ChannelMembers, error) {
 	if err != nil {
 		return api.ChannelMembers{}, err
 	}
+	var snap *ownership.Snapshot
+	var vis store.Visibility
+	if s.own != nil {
+		snap, _ = s.own.Snapshot()
+		if s.st != nil {
+			vis, _ = s.st.Visibility()
+		}
+	}
 	out := api.ChannelMembers{Limited: s.isLinkCaller(c) && !s.nonGuestAt(c, ch), Channel: ch, Members: []api.ChannelMember{}, Joined: s.inChannel(c, ch) == nil, Me: s.memberOf(c)}
 	for _, m := range ms {
 		am := api.ChannelMember{Member: m.Member, Session: m.Session, Nick: m.Called(), Seen: m.Seen}
@@ -332,7 +340,7 @@ func (s *Server) membersOf(c caller, ch string) (api.ChannelMembers, error) {
 					}
 				}
 			}
-			am.Ownership = s.ownershipViewFor(c, ch, m.Session)
+			am.Ownership = s.ownershipViewWith(snap, vis, c, ch, m.Session)
 		}
 		out.Members = append(out.Members, am)
 	}
@@ -1318,10 +1326,16 @@ func (s *Server) markSpawned(list []api.Session) {
 		s.logf("server: reading session origins: %v", err)
 		return
 	}
+	var snap *ownership.Snapshot
+	var vis store.Visibility
+	if s.own != nil {
+		snap, _ = s.own.Snapshot()
+		vis, _ = s.st.Visibility()
+	}
 	for i := range list {
 		list[i].Spawned = parseSpawned(kept[spawnedKey(list[i].ID)])
-		if s.own != nil {
-			home := s.own.HomeOf(list[i].ID)
+		if snap != nil {
+			home := snap.HomeOf(list[i].ID)
 			if home != "" {
 				if node, bare, ok := ownership.SplitChannel(home); ok && node == s.self && slices.Contains(list[i].In, bare) {
 					list[i].Ownership = &api.Ownership{ForChannel: true, Home: home}
@@ -1333,10 +1347,9 @@ func (s *Server) markSpawned(list []api.Session) {
 		fullCh := s.ownFullChannel(row.ID)
 		for j, a := range row.Agents {
 			if s.far != nil && s.far.Far(a.Session) != "" {
-				row.Agents[j].ArchiveWith = s.farWillArchiveWith(a.Session, row.ID)
-			} else if s.own != nil {
-				sole, _ := s.own.CheckLeave(a.Session, row.ID)
-				row.Agents[j].ArchiveWith = sole && s.own.HomeOf(a.Session) == fullCh
+				row.Agents[j].ArchiveWith = s.farWillArchiveWithIn(snap, vis, kept, a.Session, row.ID)
+			} else if snap != nil {
+				row.Agents[j].ArchiveWith = snap.CheckLeave(a.Session, row.ID) && snap.HomeOf(a.Session) == fullCh
 			}
 		}
 	}

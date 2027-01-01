@@ -1258,6 +1258,9 @@ func (h *slowTestHost) LocalChannels(sid string) ([]ownership.Seat, error) {
 	defer h.mu.Unlock()
 	return slices.Clone(h.Seats[sid]), nil
 }
+func (h *slowTestHost) AllLocalSeats() (map[string][]ownership.Seat, map[string]bool, error) {
+	return nil, nil, nil
+}
 func (h *slowTestHost) LocalArchivedChannels(string) ([]string, error)       { return nil, nil }
 func (h *slowTestHost) AllLocalSeatedAgents() ([]string, error)              { return h.Agents, nil }
 func (h *slowTestHost) LocalSessions() ([]ownership.LocalSessionInfo, error) { return nil, nil }
