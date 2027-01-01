@@ -11,7 +11,6 @@ import (
 	"github.com/kumoSleeping/iridium/internal/api"
 	"github.com/kumoSleeping/iridium/internal/channel"
 	"github.com/kumoSleeping/iridium/internal/deliver"
-	"github.com/kumoSleeping/iridium/internal/ident"
 	"github.com/kumoSleeping/iridium/internal/satori"
 	"github.com/kumoSleeping/iridium/internal/session"
 	"github.com/kumoSleeping/iridium/internal/sessions"
@@ -499,7 +498,7 @@ func (r *Relay) prestart(id string, st *saying, shown string) {
 	ch := st.ch
 	list, _ := r.Agents(ch)
 	// As passOn will wake them: none past the limit of turns of words alone.
-	wake, _, _, _ := r.wakes(shown, deliver.From{Member: ident.AgentOf(r.st.Node(), id), Session: id}, r.Chain.Of(ch, id), list, nil)
+	wake, _, _, _ := r.wakes(shown, deliver.From{Member: r.agentID(id), Session: id}, r.Chain.Of(ch, id), list, nil)
 	for _, to := range wake {
 		if st.early[to] {
 			continue

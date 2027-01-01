@@ -55,12 +55,22 @@ func (s *Server) wireSessions() {
 			s.terminalsChanged()
 		}
 		rm.OnPacks = func(p api.Packs) { s.receivePacks(rm.App, p) } // packs.go
-		rm.Caller = s.farCaller                                      // usagewho.go
+		rm.OnOwnership = func(raw json.RawMessage) {
+			if s.own != nil {
+				if err := s.own.HandleOwnershipPush(context.Background(), rm.App, raw); err != nil {
+					s.logf("ownership: push from %s: %v", rm.App, err)
+				}
+			}
+		}
+		rm.Caller = s.farCaller // usagewho.go
 		rm.UsageHere = func(u *api.Usage) { s.farUsage(rm.App, u) }
 		rm.Login = func(id string) string { r, _ := s.farOf(id); return r.Login }
 		rm.SetArchived = s.farArchived
 		rm.Linked = func() bool { return s.nodeOnline(rm.App) }
-		rm.Takes = []string{sessions.TakesIr, sessions.TakesLinks} // withAgent, linkAgent; linkThere
+		rm.Takes = []string{sessions.TakesIr, sessions.TakesLinks, sessions.GivesAgentID} // withAgent, linkAgent; linkThere
+		if s.own != nil {
+			rm.Takes = append(rm.Takes, sessions.GivesOwnership)
+		}
 		rm.Name = s.ownName
 		// Its hello says its node ID, and this one's this one's: its app here renamed to it
 		// where it is not yet (linkrename.go).
@@ -78,6 +88,13 @@ func (s *Server) wireSessions() {
 			go s.flushPeerGrantsFor(rm.App)
 			s.tellPlacesAt(rm.App)
 			s.edgesSoon()
+			if s.own != nil {
+				go func() {
+					if err := s.own.OnPeerConnected(context.Background(), rm.App); err != nil {
+						s.logf("ownership: connect sync with %s: %v", rm.App, err)
+					}
+				}()
+			}
 		}
 		rm.OnState = func(key string, v json.RawMessage) {
 			kind, id, _ := strings.Cut(key, ":")
@@ -511,6 +528,24 @@ func (s *Server) stood(app string, h *sessions.Hello, err error) {
 	}
 }
 
+// peerAgentID reports whether peer node app speaks unified <running-node>/agent:<session> IDs.
+func (s *Server) peerAgentID(app string) bool {
+	if app == "" {
+		return false
+	}
+	if s.far != nil {
+		if rm := s.far.Remote(app); rm.Online() {
+			return rm.Gives(sessions.GivesAgentID)
+		}
+	}
+	if s.links != nil {
+		if l, ok := s.links.ByApp(app); ok {
+			return s.ir.Takes(l.ID, sessions.GivesAgentID)
+		}
+	}
+	return false
+}
+
 // standOf is how app's sessions connections with this one stand (stood).
 func (s *Server) standOf(app string) linkStand {
 	v, _ := s.linkStood.Load(app)
@@ -609,6 +644,14 @@ func (s *Server) wasPeerDriven(id string) bool {
 // joinHeldValue is the held value for session id when it joins or is attached to another linked
 // Iridium's channel: peer-started if id is (or was) peer-started, else HeldOwn.
 func (s *Server) joinHeldValue(id string) string {
+	if s.own != nil {
+		if v, ok := s.own.Inspect(id); ok {
+			if v.ForChannel && len(s.own.SeatPeers(id)) > 0 {
+				return session.HeldPeer
+			}
+			return session.HeldOwn
+		}
+	}
 	if _, forPeer := s.holdersOf(id); forPeer || s.wasPeerDriven(id) {
 		return session.HeldPeer
 	}
@@ -819,14 +862,33 @@ func (p linkPeer) Open(ctx context.Context, o sessions.Open) (string, error) {
 	}
 	here := ""
 	if o.Resume != "" {
+		defer s.bringingLocks.lock(o.Resume)()
 		switch h := s.st.Kept(drivesKey(app, o.Resume)); {
 		case p.Drives(o.Resume):
 			here = o.Resume
+			// Archived with B's hold still on it (B's Close never came or was refused): brought back.
+			if st, err := s.m.State(here); err == nil && !st.Channel && st.Archived && !s.onlyFolderGone(st) && o.ChannelID != "" && s.own != nil {
+				if !p.allowsKind(st.Session.Agent) {
+					return "", p.denyKind(st.Session.Agent)
+				}
+				if err := s.own.CanRestoreForPeer(here, app, o.ChannelID, true); err != nil {
+					return "", err
+				}
+				if err := s.m.ArchiveTree(ctx, here, false); err != nil {
+					return "", err
+				}
+				s.markPeerJoining(here, app, true)
+			}
 		case s.st.Kept(droveKey(o.Resume, app)) != "":
 			// One B was done with (Close), back: B's again, if it is still here and shared.
 			st, err := s.m.State(o.Resume)
 			if err != nil || !p.canAttach(st.Session, o.Login) {
 				break
+			}
+			if st.Archived && s.own != nil {
+				if err := s.own.CanRestoreForPeer(o.Resume, app, o.ChannelID, true); err != nil {
+					return "", err
+				}
 			}
 			here = o.Resume
 			if st.Archived {
@@ -839,6 +901,12 @@ func (p linkPeer) Open(ctx context.Context, o sessions.Open) (string, error) {
 			}
 			if err := s.st.ForgetKept(droveKey(here, app)); err != nil {
 				return "", err
+			}
+			s.markPeerJoining(here, app, st.Archived)
+			if s.own != nil {
+				if err := s.own.RecordPeerHold(here, app, true); err != nil {
+					s.logf("ownership: record peer hold %s for %s: %v", here, app, err)
+				}
 			}
 			s.m.Refresh([]string{here})
 			s.logf("server: session %s here runs for app %s again", here, app)
@@ -887,16 +955,30 @@ func (p linkPeer) Open(ctx context.Context, o sessions.Open) (string, error) {
 			return "", p.denyKind(st.Session.Agent)
 		}
 		if st.Archived {
+			if s.own != nil {
+				hasDrove := s.st.Kept(droveKey(resume, app)) != ""
+				if err := s.own.CanRestoreForPeer(resume, app, o.ChannelID, hasDrove); err != nil {
+					return "", err
+				}
+			}
 			if err := s.m.ArchiveTree(ctx, resume, false); err != nil {
 				return "", err
 			}
 		}
-		if err := s.st.Keep(heldKey(resume, app), s.joinHeldValue(resume)); err != nil {
+		hv := s.joinHeldValue(resume)
+		if err := s.st.Keep(heldKey(resume, app), hv); err != nil {
 			return "", err
+		}
+		s.markPeerJoining(resume, app, st.Archived)
+		if s.own != nil {
+			if err := s.own.RecordPeerHold(resume, app, hv == session.HeldPeer); err != nil {
+				s.logf("ownership: record peer hold %s for %s: %v", resume, app, err)
+			}
 		}
 		if err := s.st.ForgetKept(droveKey(resume, app)); err != nil {
 			return "", err
 		}
+		_ = s.st.ForgetKept(archReleasedKey(resume, app))
 		s.m.Refresh([]string{resume})
 		s.logf("server: existing session %s attached for app %s", resume, app)
 		return resume, nil
@@ -938,6 +1020,12 @@ func (p linkPeer) Open(ctx context.Context, o sessions.Open) (string, error) {
 			return "", err
 		}
 		s.m.Refresh([]string{here})
+		s.notePeerJoining(here, app, false)
+		if s.own != nil {
+			if err := s.own.RecordPeerHold(here, app, true); err != nil {
+				s.logf("ownership: record peer hold %s for %s: %v", here, app, err)
+			}
+		}
 		if name := o.Channel; name != "" {
 			if err := s.patch(ctx, here, api.SessionPatch{Name: &name}); err != nil {
 				s.logf("server: session %s run for app %s: its name: %v", here, app, err)
@@ -945,6 +1033,7 @@ func (p linkPeer) Open(ctx context.Context, o sessions.Open) (string, error) {
 		}
 		s.logf("server: session %s here runs for app %s", here, app)
 	}
+	_ = s.st.ForgetKept(archReleasedKey(here, app))
 	return here, nil
 }
 
@@ -962,20 +1051,51 @@ func (p linkPeer) Close(ctx context.Context, id string) error {
 	if err := p.s.st.ForgetKept(heldKey(id, whose)); err != nil {
 		return err
 	}
-	if !forPeer {
+	emptyBefore := p.s.clearPeerJoining(id, whose)
+	released := p.s.st.Kept(archReleasedKey(id, whose)) != ""
+	if released {
+		_ = p.s.st.ForgetKept(archReleasedKey(id, whose))
+	}
+	if p.s.own != nil {
+		var err error
+		if emptyBefore {
+			err = p.s.own.CancelPeerHold(id, whose)
+		} else {
+			err = p.s.own.DropPeerHold(id, whose)
+		}
+		if err != nil {
+			p.s.logf("ownership: drop peer hold %s for %s: %v", id, whose, err)
+		}
+		p.s.own.DrainPendingArchives(ctx)
+	}
+	if !forPeer || emptyBefore {
+		if emptyBefore && p.s.m != nil {
+			p.s.m.Refresh([]string{id})
+		}
 		return nil
 	}
 	if err := p.s.st.Keep(droveKey(id, whose), "1"); err != nil {
 		return err
 	}
-	if rem, _ := p.s.holdersOf(id); len(rem) == 0 && (p.s.ch == nil || len(p.s.ch.Of(id)) == 0) {
-		if p.s.m != nil {
-			if err := p.s.m.ArchiveTree(ctx, id, true); err != nil && !errors.Is(err, session.ErrNotFound) {
+	defer p.s.bringingLocks.lock(id)()
+	if rem, _ := p.s.holdersOf(id); !released && len(rem) == 0 && (p.s.ch == nil || len(p.s.ch.Of(id)) == 0) {
+		// /clear leaves a busy old session to finish its turn (session/clear.go);
+		// MoveAgent already moved its ownership row to next, so Close must not cut it off (#3819).
+		clearedBusy := false
+		if p.s.st != nil && p.s.st.NextCleared(id) != "" && p.s.isWorking(id) {
+			if _, hasRec, err := p.s.st.GetOwnership(id); err == nil && !hasRec {
+				clearedBusy = true
+			}
+		}
+		if !clearedBusy {
+			if p.s.m != nil {
+				if err := p.s.m.ArchiveTree(ctx, id, true); err != nil && !errors.Is(err, session.ErrNotFound) {
+					return err
+				}
+				p.s.forgetFarSession(id)
+			} else if err := p.s.ss.Stop(ctx, id); err != nil && !errors.Is(err, session.ErrNotLive) {
 				return err
 			}
-			p.s.forgetFarSession(id)
-		} else if err := p.s.ss.Stop(ctx, id); err != nil && !errors.Is(err, session.ErrNotLive) {
-			return err
 		}
 	}
 	p.s.m.Refresh([]string{id})

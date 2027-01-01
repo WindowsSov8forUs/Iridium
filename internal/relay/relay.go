@@ -20,6 +20,7 @@ import (
 	"github.com/kumoSleeping/iridium/internal/api"
 	"github.com/kumoSleeping/iridium/internal/channel"
 	"github.com/kumoSleeping/iridium/internal/ctx/ledger"
+	"github.com/kumoSleeping/iridium/internal/deliver"
 	"github.com/kumoSleeping/iridium/internal/gate"
 	"github.com/kumoSleeping/iridium/internal/ident"
 	"github.com/kumoSleeping/iridium/internal/route"
@@ -107,8 +108,23 @@ type Store interface {
 	Node() string
 }
 
-// sessionOf is the session of this node id is the agent of, if it is one.
-func (r *Relay) sessionOf(id string) (string, bool) { return ident.LocalSession(r.st.Node(), id) }
+func (r *Relay) farNode(id string) string {
+	if r.host == nil {
+		return ""
+	}
+	app, _ := r.host.Far(id)
+	return app
+}
+
+// agentID returns the canonical <running-node>/agent:<session> ID for session.
+func (r *Relay) agentID(id string) string {
+	return ident.RoutedAgentOf(r.st.Node(), id, r.farNode)
+}
+
+// sessionOf resolves id when it is a local agent or a far agent routed to its running node.
+func (r *Relay) sessionOf(id string) (string, bool) {
+	return ident.RoutedSession(r.st.Node(), id, r.farNode)
+}
 
 // Host is the rest of Iridium the relay asks (the server): an agent's own (its ir, hints, the
 // title's turn), names and faces, terminals, profiles, recalls, whose turn is whose, the @-marks,
@@ -131,6 +147,8 @@ type Host interface {
 	Far(session string) (app string, ok bool)
 	FarCounts(session string) (counts, far bool)
 	FarGone(session string) (cwd string, gone, far bool)
+	// ArchivedAgents returns channel ch's agents confirmed archived (in its archived list or still seated, excluding gone/unknown).
+	ArchivedAgents(ch string) []deliver.Agent
 	OwnName() string
 	IrNode(ir string) string
 	Drives(session string) string
@@ -516,7 +534,7 @@ func (r *Relay) waitSaid(ch, id string) *channel.WaitNote {
 	if err != nil {
 		return nil
 	}
-	me := ident.AgentOf(r.st.Node(), id)
+	me := r.agentID(id)
 	var spoke []string
 	var choices []int64
 	for _, m := range slices.Backward(rows) {

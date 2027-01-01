@@ -200,6 +200,7 @@ export interface Session {
   agents?: ChannelAgent[];
   in?: string[];
   spawned?: Spawned;
+  ownership?: Ownership;
   /**
    * Done: a subagent that has finished (Claude: its transcript ends with its final answer, or it was stopped); the
    * sidebar shows a subagent only while it works.
@@ -2670,6 +2671,7 @@ export interface ChannelMember {
    * Its card (Profile): Avatar where it is an emoji or a colour.
    */
   avatar?: string;
+  ownership?: Ownership;
 }
 /**
  * ChannelMembers are a channel's members: Channel, its id.
@@ -2846,6 +2848,28 @@ export interface ChannelAgent {
 export interface Spawned {
   by?: string;
   channel: string;
+}
+/**
+ * OwnershipSeat is one caller-visible channel seat in Ownership.
+ */
+export interface OwnershipSeat {
+  channel: string;
+  name?: string;
+  archived?: boolean;
+}
+/**
+ * Ownership is the caller-visible home-channel summary of a session.
+ */
+export interface Ownership {
+  forChannel: boolean;
+  home?: string;
+  homeHidden?: boolean;
+  createdBy?: string;
+  runsIn?: OwnershipSeat[];
+  otherChannelsCount?: number /* int */;
+  canArchive?: boolean;
+  mustArchive?: boolean;
+  rev?: number /* int64 */;
 }
 /**
  * ChannelSetup is who a new channel has beside the agent it is made with. Agents: more agents,

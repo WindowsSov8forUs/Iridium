@@ -138,6 +138,34 @@ func LocalSession(self, id string) (string, bool) {
 	return s, true
 }
 
+// RoutedAgentOf returns the canonical <running-node>/agent:<session> ID for session,
+// using farNode(session) when non-empty and falling back to self.
+func RoutedAgentOf(self, session string, farNode func(string) string) string {
+	if farNode != nil {
+		if app := farNode(session); app != "" {
+			return AgentOf(app, session)
+		}
+	}
+	return AgentOf(self, session)
+}
+
+// RoutedSession resolves id when it is either a local agent of self or a far agent whose
+// running node from farNode(sid) matches id's node prefix.
+func RoutedSession(self, id string, farNode func(string) string) (string, bool) {
+	node, sid, ok := Session(id)
+	if !ok {
+		return "", false
+	}
+	if node == self {
+		return sid, true
+	}
+	if farNode == nil {
+		return "", false
+	}
+	app := farNode(sid)
+	return sid, app != "" && app == node
+}
+
 // ScriptName is the command id names and its node, if id is a command's.
 func ScriptName(id string) (node, name string, ok bool) {
 	if KindOf(id) != Script {

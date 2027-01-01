@@ -256,7 +256,7 @@ func (s *Server) linkNonGuest(c caller, r *http.Request) bool {
 // usesAgent returns the session c may use in ch. A guest acting there may
 // also use an agent in that channel or one the channel archived.
 func (s *Server) usesAgent(c caller, ch, id string) (*api.SessionState, error) {
-	if s.guestActs(c, ch) && (s.ch.In(ch, id) || s.st.Kept(archivedKey(ch, ident.AgentOf(s.self, id))) != "") {
+	if s.guestActs(c, ch) && (s.ch.In(ch, id) || s.st.Kept(archivedKey(ch, s.agentID(id))) != "") {
 		return s.usingState(id)
 	}
 	return s.using(c, id)
@@ -291,7 +291,7 @@ func (s *Server) linkNamedSession(ctx context.Context, c caller, ch string, req 
 		return refused
 	}
 	if !slices.ContainsFunc(s.ch.Of(s.st.Now(id)), func(inCh string) bool { return s.entersHere(c, inCh) }) &&
-		s.st.Kept(archivedKey(ch, ident.AgentOf(s.self, id))) == "" {
+		s.st.Kept(archivedKey(ch, s.agentID(id))) == "" {
 		return refused
 	}
 	agentSt, err := s.usesAgent(c, ch, id)

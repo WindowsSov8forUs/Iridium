@@ -339,7 +339,7 @@ func (s *Server) applyOneQueueItem(ctx context.Context, row spaceReport, id stri
 	case queueTmpOrphans:
 		return row.Clean(ctx, "tmp_orphans", s.files.Unlinked)
 	case queueTransientLegacyDB:
-		_, err := s.st.CleanTransientAndLegacy(ctx, row.beforeMs)
+		_, err := s.st.CleanTransientAndLegacy(ctx)
 		return err
 	case queueHoldOutLogs:
 		_, err := s.m.CleanOutLogs(ctx, row.ArchiveSpace)
@@ -709,19 +709,14 @@ func (s *Server) residuals(ctx context.Context, c caller) ([]string, map[string]
 	if err != nil {
 		return nil, nil, err
 	}
-	holds, err := s.st.KeptUnder(session.HeldKey)
-	if err != nil {
-		return nil, nil, err
-	}
 	protect := map[string]bool{}
-	for k := range holds {
-		if id, _, ok := session.ParseHeldKey(k); ok {
-			protect[id] = true
-		}
-	}
 	var ids []string
 	for _, row := range list.rows {
 		id := row.ID
+		if s.own != nil && len(s.own.SeatPeers(id)) > 0 {
+			protect[id] = true
+			continue
+		}
 		chs := s.ch.Of(id)
 		if protect[id] || len(chs) == 0 {
 			continue
@@ -730,8 +725,15 @@ func (s *Server) residuals(ctx context.Context, c caller) ([]string, map[string]
 		if row.Live || row.Archived || row.Gone || row.Offline || row.Subagent || row.Status != api.StatusIdle || !list.allowed[id] || !vis.Shown(string(row.Agent), id) {
 			continue
 		}
-		sp := s.spawnedOf(id)
-		if sp == nil || !slices.Contains(chs, sp.Channel) {
+		if s.own == nil {
+			continue
+		}
+		v, ok := s.own.Inspect(id)
+		if !ok || !v.ForChannel {
+			continue
+		}
+		archOnly, _ := s.own.IsArchivedOnly(id)
+		if !archOnly {
 			continue
 		}
 		if slices.ContainsFunc(chs, func(ch string) bool {

@@ -124,3 +124,92 @@ func TestAutoMaintain(t *testing.T) {
 		t.Error("vacuumed, the old database gives no room back")
 	}
 }
+
+func TestCleanupKeepsActiveSessions(t *testing.T) {
+	t.Parallel()
+	st, err := Open(filepath.Join(t.TempDir(), "iridium.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	ctx := t.Context()
+	now := time.Now().UnixMilli()
+	before := now - 24*time.Hour.Milliseconds()
+	oldAt := before - 1000
+
+	exec := func(q string, args ...any) {
+		t.Helper()
+		if _, err := st.db.ExecContext(ctx, q, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec(`INSERT INTO shown (agent, session, shown, size, at) VALUES ('claude', 'local-active', 1, 0, ?), ('claude', 'local-arch', 0, 0, ?), ('codex', 'remote-arch', 0, 0, ?)`, now, now, now)
+	exec(`INSERT INTO meta (key, value) VALUES ('far:remote-far', '{"app":"peer"}'), ('far:remote-arch', '{"app":"peer"}')`)
+	exec(`INSERT INTO channel_members (channel, member, joined_at) VALUES ('ch1', 'peerA/agent:remote-ch-pref', ?), ('ch1', 'agent:remote-ch-bare', ?), ('ch1', 'peerA/agent:remote-arch', ?)`, now, now, now)
+	exec(`INSERT INTO injections (session, input, record, at) VALUES
+		('local-active', 'i1', 'keep-local', ?),
+		('local-active', 'i2', 'drop-expired', ?),
+		('local-arch', 'i3', 'drop-local-arch', ?),
+		('remote-far', 'i4', 'keep-far', ?),
+		('remote-far', 'i5', 'drop-far-expired', ?),
+		('remote-ch-pref', 'i6', 'keep-ch-pref', ?),
+		('remote-ch-bare', 'i7', 'keep-ch-bare', ?),
+		('remote-arch', 'i8', 'drop-remote-arch', ?),
+		('absent', 'i9', 'drop-absent', ?)`,
+		now, oldAt, now, now, oldAt, now, now, now, now)
+	exec(`INSERT INTO inputs (id, session, terminal, text, state, created_at) VALUES
+		('in-local-active-old', 'local-active', 'web', 'keep-local', 'sent', ?),
+		('in-local-arch', 'local-arch', 'web', 'drop-local-arch', 'sent', ?),
+		('in-local-arch-q', 'local-arch', 'web', 'keep-queued', 'queued', ?),
+		('in-remote-far-old', 'remote-far', 'web', 'keep-far', 'sent', ?),
+		('in-remote-ch-pref-old', 'remote-ch-pref', 'web', 'keep-ch-pref', 'sent', ?),
+		('in-remote-ch-bare-old', 'remote-ch-bare', 'web', 'keep-ch-bare', 'sent', ?),
+		('in-remote-arch', 'remote-arch', 'web', 'drop-remote-arch', 'sent', ?),
+		('in-absent', 'absent', 'web', 'drop-absent', 'sent', ?)`,
+		oldAt, now, oldAt, oldAt, oldAt, oldAt, now, now)
+
+	scan, err := st.ScanMaintenance(ctx, before)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if scan.InjectionsCount != 5 || scan.SentInputsCount != 3 {
+		t.Fatalf("scan = (inj:%d, inputs:%d), want (5, 3)", scan.InjectionsCount, scan.SentInputsCount)
+	}
+	delInj, err := st.CleanArchivedInjections(ctx, before)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if delInj != scan.InjectionsCount {
+		t.Fatalf("CleanArchivedInjections deleted %d, scan reported %d", delInj, scan.InjectionsCount)
+	}
+	delInp, err := st.CleanTransientAndLegacy(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if delInp != scan.SentInputsCount {
+		t.Fatalf("CleanTransientAndLegacy deleted %d, scan reported %d", delInp, scan.SentInputsCount)
+	}
+	listIDs := func(q string) string {
+		t.Helper()
+		rows, err := st.db.QueryContext(ctx, q)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer rows.Close()
+		var got []string
+		for rows.Next() {
+			var id string
+			if err := rows.Scan(&id); err != nil {
+				t.Fatal(err)
+			}
+			got = append(got, id)
+		}
+		return strings.Join(got, ",")
+	}
+	if got := listIDs(`SELECT input FROM injections ORDER BY input`); got != "i1,i4,i6,i7" {
+		t.Fatalf("remaining injections = %s, want i1,i4,i6,i7", got)
+	}
+	if got := listIDs(`SELECT id FROM inputs ORDER BY id`); got != "in-local-active-old,in-local-arch-q,in-remote-ch-bare-old,in-remote-ch-pref-old,in-remote-far-old" {
+		t.Fatalf("remaining inputs = %s", got)
+	}
+}

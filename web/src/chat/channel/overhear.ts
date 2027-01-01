@@ -7,6 +7,7 @@ import type { Me } from "../../api/types.gen";
 import { mayWarm } from "../../chats";
 import { canUseHost } from "../../data";
 import { events } from "../../stream";
+import { farNode } from "../../node";
 import { recordID } from "../../who";
 import { readSteps, seedSpans, spanBlocks, spanKey, spanWhole, stepsOf } from "../spans";
 import type { Msg } from "./lib";
@@ -54,7 +55,7 @@ export function overheard(id: string) {
   putIn(id);
   const log = heldLog(id);
   if (!log || log.shown) return;
-  for (const s of lineSpans(log.msgs)) if (s.to === undefined) notBefore.delete(waitKey(s));
+  for (const s of lineSpans(log.msgs, farNode(id))) if (s.to === undefined) notBefore.delete(waitKey(s));
   want(id);
 }
 
@@ -62,11 +63,11 @@ type LineSpan = { session: string; from: number; to?: number; steps?: number };
 
 /** Where in its agent's record the lines of the newest of msgs have their steps, as each line reads
  *  them (page.tsx AgentLine, work.tsx WorkLine): up to where, or how many so far while it goes on. */
-export function lineSpans(msgs: readonly Msg[]): LineSpan[] {
+export function lineSpans(msgs: readonly Msg[], chNode?: string): LineSpan[] {
   const runs = workRuns(msgs), before = wordsBefore(msgs), done = doneBefore(msgs);
   return msgs.slice(-LAST).flatMap((m): LineSpan[] => {
     if (m.author.kind !== "agent") return [];
-    const session = recordID(m.src?.session ?? m.author.session, m.author.node);
+    const session = recordID(m.src?.session ?? m.author.session, chNode || m.author.node);
     const { src } = m, run = runs.get(m.n), first = before.get(m.n);
     const to = run && !run.running && run.to !== undefined && run.to > run.from ? run.to : undefined;
     return [
@@ -102,7 +103,7 @@ async function read() {
       due.delete(id);
       const log = heldLog(id);
       if (!log || log.shown) continue;
-      const need = lineSpans(log.msgs).reverse().filter((s) => !spanWhole(s.session, s.from, s.to) && (notBefore.get(waitKey(s)) ?? 0) <= Date.now());
+      const need = lineSpans(log.msgs, farNode(id)).reverse().filter((s) => !spanWhole(s.session, s.from, s.to) && (notBefore.get(waitKey(s)) ?? 0) <= Date.now());
       if (!need.length) continue;
       for (const s of need) if (s.to === undefined) notBefore.set(waitKey(s), Date.now() + AGAIN);
       const work = await api.channelWork(id, { limit: LAST }, { priority: "low" } as RequestInit).catch(() => undefined);

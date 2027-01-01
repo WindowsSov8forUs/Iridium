@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"cmp"
 	"context"
+	"database/sql"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -29,6 +30,7 @@ import (
 	"github.com/kumoSleeping/iridium/internal/gate"
 	"github.com/kumoSleeping/iridium/internal/ident"
 	"github.com/kumoSleeping/iridium/internal/namepool"
+	"github.com/kumoSleeping/iridium/internal/ownership"
 	"github.com/kumoSleeping/iridium/internal/place"
 	"github.com/kumoSleeping/iridium/internal/relay"
 	"github.com/kumoSleeping/iridium/internal/satori"
@@ -49,14 +51,18 @@ import (
 // in: where what it writes in a turn it began itself is written when no call is open for it (a
 // wake-up it set itself, a task's end told late; route.Router.Home). "" for any other.
 func (s *Server) homeOf(id string) string {
-	sp := s.spawnedOf(id)
-	if sp == nil || sp.Channel == "" {
+	if s.own == nil {
 		return ""
 	}
-	if in := s.ch.Of(id); len(in) != 1 || in[0] != sp.Channel {
+	in := s.ch.Of(id)
+	if len(in) != 1 {
 		return ""
 	}
-	return sp.Channel
+	node, bare, ok := ownership.SplitChannel(s.own.HomeOf(id))
+	if ok && node == s.self && bare == in[0] {
+		return bare
+	}
+	return ""
 }
 
 func (s *Server) channelRoutes(mux *http.ServeMux) {
@@ -305,6 +311,19 @@ func (s *Server) membersOf(c caller, ch string) (api.ChannelMembers, error) {
 	if err != nil {
 		return api.ChannelMembers{}, err
 	}
+	var snap *ownership.Snapshot
+	var vis store.Visibility
+	if s.own != nil {
+		var err error
+		if snap, err = s.own.Snapshot(); err != nil {
+			s.logf("ownership: snapshot for members of %s: %v", ch, err)
+		}
+		if s.st != nil {
+			if vis, err = s.st.Visibility(); err != nil {
+				s.logf("ownership: visibility for members of %s: %v", ch, err)
+			}
+		}
+	}
 	out := api.ChannelMembers{Limited: s.isLinkCaller(c) && !s.nonGuestAt(c, ch), Channel: ch, Members: []api.ChannelMember{}, Joined: s.inChannel(c, ch) == nil, Me: s.memberOf(c)}
 	for _, m := range ms {
 		am := api.ChannelMember{Member: m.Member, Session: m.Session, Nick: m.Called(), Seen: m.Seen}
@@ -326,6 +345,7 @@ func (s *Server) membersOf(c caller, ch string) (api.ChannelMembers, error) {
 					}
 				}
 			}
+			am.Ownership = s.ownershipViewWith(snap, vis, c, ch, m.Session)
 		}
 		out.Members = append(out.Members, am)
 	}
@@ -631,7 +651,7 @@ func (s *Server) inviteAgent(ctx context.Context, c caller, ch string, st *api.S
 	if err != nil {
 		return "", 0, err
 	}
-	m, ok := s.memberRow(ch, ident.AgentOf(s.self, id))
+	m, ok := s.memberRow(ch, s.agentID(id))
 	if !ok {
 		return id, -1, nil
 	}
@@ -703,9 +723,12 @@ func (s *Server) addPreparedAgent(ctx context.Context, c caller, ch string, st *
 	id := req.Session
 	var started, restored, attachedFar bool
 	if id != "" {
+		if _, far := s.farOf(id); far || req.App != "" {
+			defer s.ownArchMu.lock(id)()
+		}
 		if req.App != "" {
 			var err error
-			id, attachedFar, err = s.farAttach(ctx, c, req.App, id)
+			id, attachedFar, err = s.farAttach(ctx, c, req.App, id, ch)
 			if err != nil {
 				return "", err
 			}
@@ -734,8 +757,21 @@ func (s *Server) addPreparedAgent(ctx context.Context, c caller, ch string, st *
 			rollbackFar()
 			return "", fmt.Errorf("%w: %s is a channel, not an agent's session", session.ErrBadRequest, id)
 		}
-		if agent.Archived {
-			if err := s.ss.Archive(ctx, id, false); err != nil {
+		_, far := s.farOf(id)
+		inArchived := far && s.st.Kept(archivedKey(ch, s.agentID(id))) != ""
+		if agent.Archived || inArchived {
+			var err error
+			if app := s.far.Far(id); app != "" {
+				if inArchived && req.App == "" && s.own != nil && s.peerOwnership(app) {
+					if err := s.own.SyncPeerNow(ctx, app, id); err != nil {
+						s.logf("ownership: sync recoverable before restore %s/%s: %v", app, id, err)
+					}
+				}
+				err = s.far.Remote(app).ArchiveIn(ctx, id, ch, false)
+			} else {
+				err = s.ss.Archive(ctx, id, false)
+			}
+			if err != nil {
 				rollbackFar()
 				return "", err
 			}
@@ -806,7 +842,18 @@ func (s *Server) addPreparedAgent(ctx context.Context, c caller, ch string, st *
 		req.On = s.makerOn(c, id)
 	}
 	s.ownCron(c, req.On, nil)
-	m, err := s.ch.Join(ch, id, req.On, nick, req.FromArchive)
+	var inTx func(*sql.Tx) error
+	if started && !far {
+		createdBy := ""
+		if c.session != "" {
+			createdBy = s.agentID(c.session)
+		}
+		home := s.ownFullChannel(ch)
+		inTx = func(tx *sql.Tx) error {
+			return s.st.InsertNewOwnershipTx(tx, id, home, createdBy)
+		}
+	}
+	m, err := s.ch.JoinWith(ch, id, req.On, nick, req.FromArchive, inTx)
 	if err != nil {
 		if started {
 			// Not in the channel after all: not started for it either.
@@ -835,6 +882,19 @@ func (s *Server) addPreparedAgent(ctx context.Context, c caller, ch string, st *
 // cleared: session next goes on in session old's place (/clear). It is in the channels old was
 // in, under old's nick and face; what old started for a channel, next started. Old, in the archive, is in none of them any more.
 func (s *Server) cleared(old, next string) {
+	// Running node R: copy held: entries before Moved fires OnAgentMoved/OnCleared so
+	// peers can immediately attach next. Offline peers resolve session_before (#3819).
+	if old != "" && next != "" && old != next && (s.far == nil || s.far.Far(next) == "") && s.st != nil {
+		prefix := session.HeldPrefix(old)
+		if rows, err := s.st.KeptUnder(prefix); err == nil {
+			for k, v := range rows {
+				holder := strings.TrimPrefix(k, prefix)
+				if holder != "" && v != "" {
+					_ = s.st.Keep(heldKey(next, holder), v)
+				}
+			}
+		}
+	}
 	if err := s.ch.Moved(old, next); err != nil {
 		s.logf("server: %s going on as %s: its channels: %v", old, next, err)
 		return
@@ -1147,6 +1207,13 @@ func (s *Server) needNamesOf(ch string, members []string) []string {
 		name := ""
 		if app, ok := strings.CutSuffix(m, "/*"); ok {
 			name = s.Tag(app)
+		} else if ident.IsAgent(m) {
+			if sid, ok := s.sessionOf(m); ok {
+				name = s.ch.ShownIn(ch, sid)
+			}
+			if name == "" {
+				name = m
+			}
 		} else {
 			if s.gate() != nil {
 				if p, ok := s.personProfile(m); ok && p.Name != "" {
@@ -1266,23 +1333,38 @@ func (s *Server) markSpawned(list []api.Session) {
 		s.logf("server: reading session origins: %v", err)
 		return
 	}
-	archived := make(map[string]bool)
-	for i := range list {
-		list[i].Spawned = parseSpawned(kept[spawnedKey(list[i].ID)])
-		if list[i].Archived {
-			archived[list[i].ID] = true
+	var snap *ownership.Snapshot
+	var vis store.Visibility
+	if s.own != nil {
+		var err error
+		if snap, err = s.own.Snapshot(); err != nil {
+			s.logf("ownership: snapshot for session list: %v", err)
+		}
+		if s.st != nil {
+			if vis, err = s.st.Visibility(); err != nil {
+				s.logf("ownership: visibility for session list: %v", err)
+			}
 		}
 	}
-	shared, err := s.sharedAgents()
-	if err != nil {
-		s.logf("server: reading shared agents: %v", err)
-		return
+	for i := range list {
+		list[i].Spawned = parseSpawned(kept[spawnedKey(list[i].ID)])
+		if snap != nil {
+			home := snap.HomeOf(list[i].ID)
+			if home != "" {
+				if node, bare, ok := ownership.SplitChannel(home); ok && node == s.self && slices.Contains(list[i].In, bare) {
+					list[i].Ownership = &api.Ownership{ForChannel: true, Home: home}
+				}
+			}
+		}
 	}
-	shown := func(id string) bool { return !archived[id] }
 	for _, row := range list {
+		fullCh := s.ownFullChannel(row.ID)
 		for j, a := range row.Agents {
-			sp := parseSpawned(kept[spawnedKey(a.Session)])
-			row.Agents[j].ArchiveWith = followsArchive(sp, row.ID, shared[a.Session], s.ch.Of(a.Session), nil, shown)
+			if s.far != nil && s.far.Far(a.Session) != "" {
+				row.Agents[j].ArchiveWith = s.farWillArchiveWithIn(snap, vis, kept, a.Session, row.ID)
+			} else if snap != nil {
+				row.Agents[j].ArchiveWith = snap.CheckLeave(a.Session, row.ID) && snap.HomeOf(a.Session) == fullCh
+			}
 		}
 	}
 }
@@ -2012,7 +2094,7 @@ func (s *Server) tellMembers(c caller, ch, text string, ev channel.Event) int64 
 func (s *Server) actorOf(c caller) satori.User {
 	switch {
 	case c.session != "":
-		return satori.User{ID: ident.AgentOf(s.self, c.session), Name: s.ch.Shown(c.session)}
+		return satori.User{ID: s.agentID(c.session), Name: s.ch.Shown(c.session)}
 	case c.script != "":
 		_, name, _ := strings.Cut(c.script, "/")
 		return satori.User{ID: s.scriptMember(name), Name: name}
@@ -2081,7 +2163,7 @@ func (s *Server) setNewPeople(c caller, ch string, people []string) error {
 func (s *Server) memberArg(w http.ResponseWriter, c caller, r *http.Request) (string, bool) {
 	m := r.PathValue("member")
 	if m == "self" && c.session != "" {
-		return ident.AgentOf(s.self, c.session), true
+		return s.agentID(c.session), true
 	}
 	m, err := s.parseID(m)
 	if err != nil {
@@ -2736,54 +2818,67 @@ func (s *Server) memberRemove(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	archive := r.URL.Query().Get("archive") == "1"
-	sp := s.spawnedOf(id)
-	sole := false
-	if sp != nil {
-		vis, err := s.st.Visibility()
-		if err != nil {
-			s.error(w, r, err)
-			return
+	var expectedRev int64
+	if rawRev := r.URL.Query().Get("expectedRev"); rawRev != "" {
+		if v, err := strconv.ParseInt(rawRev, 10, 64); err == nil {
+			expectedRev = v
 		}
-		shared, err := s.sharedAgents()
-		if err != nil {
-			s.error(w, r, err)
-			return
-		}
-		sole = followsArchive(sp, ch, shared[id], s.ch.Of(id), nil, func(other string) bool {
-			row, ok := vis.Row("", other)
-			return !ok || row.Shown
-		})
 	}
-	// ?archive=1: its session archived with it, in the one step (移出并归档, kumo, 2026-11-26):
-	// archived first, so the list never has it out of the channel and not yet archived (shown in
-	// its folder a moment, then gone). Channel-owned agents cannot survive outside channels
-	// (kumo #871, #881): removing from their last unarchived channel always archives them.
+	// ?archive=1: whole-archive from the agent's home channel.
+	// Removing a channel-owned agent from its last unarchived channel also archives it.
 	if archive {
-		// One not started for a channel here (brought in from elsewhere: by an ir, or another
-		// Iridium's own agent putting itself in) is only taken out (docs/channels.md "移出").
-		if c.byAgent() && (c.session == "" || sp == nil || sp.By != c.session) {
-			s.forbid(w, r, &access.Denied{What: "archiving this agent", Rule: "an agent's ir archives only a session it started itself; without archive it is only taken out"})
-			return
-		}
-		if sp == nil || (sp.Channel != ch && !sole) {
-			s.forbid(w, r, &access.Denied{What: "archiving this agent", Rule: "an agent not started for this channel is only taken out"})
-			return
-		}
 		if _, err := s.usesAgent(c, ch, id); err != nil {
 			s.error(w, r, err)
 			return
 		}
-		// A guest archives an agent in no other unarchived channel.
-		if !s.nonGuest(c) && !c.byAgent() && !sole {
-			s.forbid(w, r, &access.Denied{What: "archiving this agent", Need: access.NeedBash, Rule: "without it, only an agent in no other channel is archived; without archive it is only taken out"})
+		if s.far != nil && s.far.Far(id) != "" {
+			if err := s.archiveRemoteFromHome(r.Context(), c, ch, id, expectedRev); err != nil {
+				s.error(w, r, err)
+				return
+			}
+		} else {
+			byAgent := ""
+			holderNonGuest := false
+			if c.byAgent() {
+				byAgent = s.agentID(c.session)
+				holderNonGuest = s.holderNonGuest(c)
+			}
+			allowShared := s.nonGuestAt(c, ch) && !c.byAgent()
+			if s.own != nil {
+				if _, err := s.own.CheckArchiveFromHome(id, s.ownFullChannel(ch), expectedRev, allowShared, byAgent, holderNonGuest); err != nil {
+					if fault.Of(err).Is(fault.Conflict) {
+						refuse(w, fault.Conflict, err.Error())
+						return
+					}
+					s.forbid(w, r, &access.Denied{What: "archiving this agent", Rule: err.Error()})
+					return
+				}
+			}
+			if _, err := s.removeAgents(r.Context(), c, []string{id}, ch, true); err != nil {
+				s.error(w, r, err)
+				return
+			}
+		}
+	} else {
+		if s.far != nil && s.far.Far(id) != "" {
+			if s.ch.In(ch, id) && s.farIsSoleChannel(id, ch) {
+				archive = true
+				if app := s.far.Far(id); !s.peerOwnership(app) {
+					if err := s.closeLegacyFarBeforeArchive(r.Context(), app, id); err != nil {
+						s.logf("server: channel %s: legacy peer refused stopping %s on leave: %v", ch, id, err)
+						archive = false
+					}
+				}
+			}
+		} else if s.own != nil {
+			if sole, err := s.own.CheckLeave(id, ch); err == nil && sole {
+				archive = true
+			}
+		}
+		if _, err := s.removeAgents(r.Context(), c, []string{id}, ch, archive); err != nil {
+			s.error(w, r, err)
 			return
 		}
-	} else if sole && s.far.Far(id) == "" {
-		archive = true
-	}
-	if _, err := s.removeAgents(r.Context(), c, []string{id}, ch, archive); err != nil {
-		s.error(w, r, err)
-		return
 	}
 	out, err := s.membersOf(c, ch)
 	if err != nil {
@@ -3153,7 +3248,7 @@ func (s *Server) archivedOf(ch string) []api.ChannelMember {
 			continue
 		}
 		st, ok := s.knownState(id)
-		if !ok || !st.Archived {
+		if !ok {
 			continue
 		}
 		am := api.ChannelMember{Member: member, Session: id, Nick: a.Nick, On: a.On, Agent: st.Agent, Status: st.Status, Cwd: st.Cwd, Computer: st.Computer, Node: st.Node, Name: s.sessionName(st)}
@@ -3200,12 +3295,23 @@ func (s *Server) memberRestore(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 60*time.Second)
 	defer cancel()
+	if s.far != nil && s.own != nil {
+		if app := s.far.Far(id); app != "" && s.peerOwnership(app) {
+			if err := s.own.SyncPeerNow(ctx, app, id); err != nil {
+				s.logf("ownership: sync recoverable before restore %s/%s: %v", app, id, err)
+			}
+		}
+	}
 	if _, err := s.addAgent(ctx, c, ch, st, api.NewMember{Session: id, On: a.On, Nick: a.Own, FromArchive: true}); err != nil {
 		s.error(w, r, err)
 		return
 	}
 	if err := s.st.Keep(archivedKey(ch, member), ""); err != nil {
 		s.logf("server: channel %s: forgetting %s as archived: %v", ch, member, err)
+	} else if s.far.Far(id) != "" && s.own != nil {
+		if err := s.own.OnFarRecoverableChanged(ctx, id); err != nil {
+			s.logf("ownership: recoverable cleared %s in %s: %v", id, ch, err)
+		}
 	}
 	if m, ok := s.memberRow(ch, member); ok {
 		s.tellMembers(c, ch, fmt.Sprintf("@%s 加入了频道", m.Shown()), channel.Event{Type: "join", Member: m.Member, Nick: m.Shown(), Name: s.agentName(id)})
@@ -3223,7 +3329,7 @@ func (s *Server) memberRestore(w http.ResponseWriter, r *http.Request) {
 // id="agent:<session>" name/> (its name there), which calls whoever says it (an agent's plain
 // "@name" calls no one; docs/inputs.md "@").
 func (s *Server) callWords(ch, session string) string {
-	return satori.String([]satori.Element{satori.Tag("at", []string{"id", ident.AgentOf(s.self, session), "name", s.ch.ShownIn(ch, session)})})
+	return satori.String([]satori.Element{satori.Tag("at", []string{"id", s.agentID(session), "name", s.ch.ShownIn(ch, session)})})
 }
 
 // handWords are an agent's words text handed to the agent of session in channel ch: text, then
@@ -3236,7 +3342,7 @@ func (s *Server) handWords(ch, session, text string) string {
 	}
 	return text + "\n" + satori.String([]satori.Element{{
 		Type:     "iridium:next",
-		Attrs:    []satori.Attr{{Key: "id", Value: ident.AgentOf(s.self, session)}, {Key: "name", Value: s.ch.ShownIn(ch, session)}},
+		Attrs:    []satori.Attr{{Key: "id", Value: s.agentID(session)}, {Key: "name", Value: s.ch.ShownIn(ch, session)}},
 		Children: []satori.Element{satori.Text(wait)},
 	}})
 }

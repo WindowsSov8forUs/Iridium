@@ -170,6 +170,7 @@ type Manager struct {
 	uploads       atomic.Pointer[func(string, int64) string]
 	chanOf        atomic.Pointer[func(string) ([]api.ChannelAgent, []string)]
 	spawned       atomic.Pointer[func([]api.Session)]
+	remoteHeld    atomic.Pointer[func() map[string]bool]
 	named         atomic.Pointer[func(string) string]                    // SetNamed
 	faced         atomic.Pointer[func(string, *api.SessionState) string] // SetFaced
 	working       atomic.Pointer[func(string) string]                    // SetWorking
@@ -1023,8 +1024,13 @@ func (m *Manager) list(ctx context.Context, agentsOnly bool) ([]api.Session, err
 	// One started for another Iridium's channel (HeldPeer) and in no channel here is no row
 	// here: the channel it works in is that Iridium's (docs/link.md "会话接口"). A session of this
 	// node's own (HeldOwn) stays listed here even when it joins a peer's channel.
+	remoteHeld := m.remoteHeld.Load()
+	var remoteOnly map[string]bool
+	if !agentsOnly && remoteHeld != nil {
+		remoteOnly = (*remoteHeld)()
+	}
 	held := map[string]bool{}
-	if !agentsOnly {
+	if !agentsOnly && remoteHeld == nil {
 		heldRows, _ := m.o.Store.KeptUnder(HeldKey)
 		for k, v := range heldRows {
 			if id, _, ok := ParseHeldKey(k); ok {
@@ -1037,6 +1043,9 @@ func (m *Manager) list(ctx context.Context, agentsOnly bool) ([]api.Session, err
 	chanOf := m.chanOf.Load()
 	for _, h := range hosted {
 		as := h.discoveredAs()
+		if !agentsOnly && remoteOnly[h.id] {
+			continue
+		}
 		if held[h.id] {
 			var in []string
 			if chanOf != nil {

@@ -32,7 +32,7 @@ func (b satoriBackend) Actor(c satori.Caller, ch string) (satori.User, error) {
 		_, name, _ := strings.Cut(cl.script, "/")
 		u = satori.User{ID: s.scriptMember(name), Name: name}
 	case id != "":
-		u = satori.User{ID: ident.AgentOf(s.self, id), Name: s.ch.Shown(id)}
+		u = satori.User{ID: s.agentID(id), Name: s.ch.Shown(id)}
 	default:
 		u = s.satoriUser(cl)
 		if c.LoginName != "" && !cl.Host() {

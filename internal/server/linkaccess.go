@@ -702,6 +702,9 @@ func (p linkPeer) CheckCall(m sessions.Msg) (sessions.Peer, error) {
 	if !l.On {
 		return nil, &access.Denied{What: what, Rule: "the Link is off"}
 	}
+	if m.M == "SyncOwnership" || m.M == "SyncSession" || m.M == "ArchiveFromHome" || m.M == "ClearSession" {
+		return p, nil
+	}
 	// What that Iridium's people do to an agent this one runs for it (sessions.PeerMay, Drives
 	// checked in answer before any runs; in EmbedSaid itself): that Iridium judges by its own rules,
 	// this one does it (docs/link.md "会话接口" :219, :220; "记录和停", #4276). The record's calls
@@ -790,7 +793,7 @@ func (s *Server) seesAgentFace(c caller, id string) bool {
 			return found && s.sharedChannel(c, l, g) || s.returnChannel(c, ch)
 		})
 	}
-	return s.seesUser(c, ident.AgentOf(s.self, id))
+	return s.seesUser(c, s.agentID(id))
 }
 
 func (s *Server) sharedChannel(c caller, l serverlink.Link, g int64) bool {

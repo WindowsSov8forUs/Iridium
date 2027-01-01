@@ -10,9 +10,29 @@ import (
 // "<self>/bot:<id>", its agents "<self>/agent:<session>", its channels' commands
 // "<self>/script:<name>"; another Iridium's by its node ID, its app's here.
 
-// sessionOf is the session of this node id is the agent of, if it is one (another node's agent,
-// "<node>/agent:<s>", is none of this one's sessions).
-func (s *Server) sessionOf(id string) (string, bool) { return ident.LocalSession(s.self, id) }
+// sessionOf resolves id when it is a local agent or a far agent routed to its running node.
+func (s *Server) sessionOf(id string) (string, bool) {
+	return ident.RoutedSession(s.self, id, s.farNode)
+}
+
+// agentID returns the canonical <running-node>/agent:<session> ID for session.
+func (s *Server) agentID(sid string) string {
+	return ident.RoutedAgentOf(s.self, sid, s.farNode)
+}
+
+// farNode returns the running node ID for a mounted remote session ("" if local or unknown).
+func (s *Server) farNode(sid string) string {
+	if sid == "" {
+		return ""
+	}
+	if s.far != nil {
+		return s.far.Far(sid)
+	}
+	if s.st != nil {
+		return s.st.FarApp(sid)
+	}
+	return ""
+}
 
 // sessionOfMember is sessionOf's session alone ("" none).
 func (s *Server) sessionOfMember(m string) string {
@@ -109,7 +129,18 @@ func (s *Server) known() ident.Known {
 // parseID reads id taken as input (a member, a sender of an on's from, an <at id>, a user_id): a
 // whole ID or a wildcard; a short form an *ident.ShortError naming the whole form (badID: 422
 // bad_id).
-func (s *Server) parseID(id string) (string, error) { return s.known().Parse(id) }
+func (s *Server) parseID(id string) (string, error) {
+	got, err := s.known().Parse(id)
+	if err != nil {
+		return "", err
+	}
+	if node, sid, ok := ident.Session(got); ok && node == s.self {
+		if app := s.farNode(sid); app != "" {
+			return ident.AgentOf(app, sid), nil
+		}
+	}
+	return got, nil
+}
 
 // identityOf is the identity user id is here: a person of this node or of an Iridium linked here,
 // a bot's login; "local" the host. None: an agent, a command, a wildcard, Iridium's own.
@@ -152,7 +183,7 @@ func (b satoriBackend) ParseID(id string) (string, error) { return b.s.parseID(i
 // given its name (satori.AtWords, WithNames): an agent by its nick, a person by their name (this
 // Iridium's, a bound pair's, another Iridium's login known here); "": none known.
 func (s *Server) nameOfID(id string) string {
-	if _, sid, ok := ident.Session(id); ok {
+	if sid, ok := s.sessionOf(id); ok {
 		return s.ch.Shown(sid)
 	}
 	if ident.IsPerson(id) {

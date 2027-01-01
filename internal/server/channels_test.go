@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"image"
 	pngpkg "image/png"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -1160,6 +1161,10 @@ func TestContinueArchived(t *testing.T) {
 	if st, err := l.s.ss.State(id); err != nil || st.Archived || !l.s.ch.In(next, id) || st.AgentName != own || l.s.ch.ShownIn(next, id) != own {
 		t.Fatalf("continued: %+v, %v", st, err)
 	}
+	// Archiving unseats id into each channel's archived list; bringing back restores nicks.
+	member := url.PathEscape(ident.AgentOf(l.s.self, id))
+	l.want(200, "web", "POST", "/v1/internal/channels/"+ch+"/archived/"+member, nil, nil)
+	l.want(200, "web", "POST", "/v1/internal/channels/"+keep+"/archived/"+member, nil, nil)
 	if m, ok := l.s.memberRow(ch, ident.AgentOf(l.s.self, id)); !ok || m.Nick != "Kai" || l.s.ch.ShownIn(keep, id) != "Kiri" {
 		t.Fatalf("restored member: %+v, kept %q", m, l.s.ch.ShownIn(keep, id))
 	}
@@ -1323,4 +1328,99 @@ func TestChangeWorkingDirectory(t *testing.T) {
 	move(id, other)
 	l.want(200, "web", "PATCH", "/v1/internal/channels/"+ch, api.ChannelPatch{Cwd: new(atHost(l.work))}, nil)
 	check("override", other, true)
+}
+
+func TestArchivedMentionNotice(t *testing.T) {
+	t.Parallel()
+	l := start(t)
+	ch := l.create(200, "web", api.NewSession{Cwd: atHost(l.work)})
+	l.want(200, "socket", "POST", "/v1/internal/channels/"+ch+"/members", api.NewMember{Agent: api.AgentClaude, Nick: "GoneOne"}, nil)
+	ag := l.agentOf(ch)
+	l.want(200, "socket", "POST", "/v1/internal/channels/"+ch+"/members", api.NewMember{Agent: api.AgentClaude, Nick: "StayMem"}, nil)
+	var stay string
+	for _, id := range l.s.ch.Agents(ch) {
+		if id != ag {
+			stay = id
+		}
+	}
+	// Unrelated archived agent in another channel.
+	chOther := l.create(200, "web", api.NewSession{Cwd: atHost(l.work)})
+	l.want(200, "socket", "POST", "/v1/internal/channels/"+chOther+"/members", api.NewMember{Agent: api.AgentClaude, Nick: "Foreign"}, nil)
+	foreign := l.agentOf(chOther)
+	l.want(200, "web", "DELETE", "/v1/internal/channels/"+chOther+"/members/"+url.PathEscape(l.s.self+"/agent:"+foreign)+"?archive=1", nil, nil)
+	// Absent/unknown session seated in ch must NOT be reported as archived.
+	const missing = "00000000-0000-4000-8000-000000000099"
+	if _, err := l.s.ch.Join(ch, missing, nil, "Missing", false); err != nil {
+		t.Fatal(err)
+	}
+
+	// Remove GoneOne into ch's archived list, and archive StayMem while keeping it seated.
+	l.want(200, "web", "DELETE", "/v1/internal/channels/"+ch+"/members/"+url.PathEscape(l.s.self+"/agent:"+ag)+"?archive=1", nil, nil)
+	arch := true
+	l.want(200, "web", "PATCH", "/v1/internal/sessions/"+stay, api.SessionPatch{Archived: &arch}, nil)
+
+	archivedEvents := func() []channel.Message {
+		msgs, _ := l.s.ch.List(ch, 0, 0, 100)
+		var out []channel.Message
+		for _, m := range msgs {
+			if m.Kind == channel.KindEvent && m.D.Event != nil && m.D.Event.Type == "undelivered" && m.D.Event.Reason == "agent_archived" {
+				out = append(out, m)
+			}
+		}
+		return out
+	}
+
+	// 1. In channel's archived list, mentioned twice -> one undelivered event with agent_archived.
+	l.wantSat(200, "web", "message.create", map[string]string{"channel_id": ch, "content": "@GoneOne @GoneOne hi"}, nil)
+	got := archivedEvents()
+	if len(got) != 1 || got[0].D.Event.Nick != "GoneOne" || !strings.Contains(got[0].Text, "已归档") {
+		t.Fatalf("archived-list events = %+v", got)
+	}
+	// 2. Still seated, session archived -> one undelivered event with agent_archived.
+	l.wantSat(200, "web", "message.create", map[string]string{"channel_id": ch, "content": "@StayMem hi"}, nil)
+	got = archivedEvents()
+	if len(got) != 2 || got[1].D.Event.Nick != "StayMem" || !strings.Contains(got[1].Text, "已归档") {
+		t.Fatalf("archived-member events = %+v", got)
+	}
+	// 3. Absent/unknown session seated in ch -> no archived event.
+	l.wantSat(200, "web", "message.create", map[string]string{"channel_id": ch, "content": "@Missing hi"}, nil)
+	if got = archivedEvents(); len(got) != 2 {
+		t.Fatalf("absent session added unexpected archived event: %+v", got)
+	}
+	// 4. Never in ch -> no archived event.
+	l.wantSat(200, "web", "message.create", map[string]string{"channel_id": ch, "content": `<at id="` + l.s.self + `/agent:` + foreign + `" name="Foreign"/> hi`}, nil)
+	if got = archivedEvents(); len(got) != 2 {
+		t.Fatalf("foreign archived agent added unexpected archived event: %+v", got)
+	}
+	// 5. Real agent turn reply (passOnWith, len(list) == 1) echoing <at name="GoneOne"/> -> its own undelivered event.
+	l.want(200, "socket", "POST", "/v1/internal/channels/"+ch+"/members", api.NewMember{Agent: api.AgentClaude, Nick: "Speaker"}, nil)
+	var sent []satori.Message
+	l.wantSat(200, "web", "message.create", map[string]string{"channel_id": ch, "content": `<at name="Speaker"/> <at name="GoneOne"/> ping`}, &sent)
+	if len(sent) == 0 {
+		t.Fatal("message.create returned no message")
+	}
+	personSeq, _ := strconv.ParseInt(sent[0].ID, 10, 64)
+	dl := time.Now().Add(10 * time.Second)
+	var fromPerson, fromAgent bool
+	for time.Now().Before(dl) {
+		got = archivedEvents()
+		fromPerson, fromAgent = false, false
+		for _, ev := range got {
+			if ev.D.Event.Nick != "GoneOne" {
+				continue
+			}
+			if ev.D.Event.Seq == personSeq {
+				fromPerson = true
+			} else if ev.D.Event.Seq > personSeq {
+				fromAgent = true
+			}
+		}
+		if fromPerson && fromAgent {
+			break
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	if !fromPerson || !fromAgent {
+		t.Fatalf("expected agent_archived events for both person seq %d and agent reply seq > %d, got %+v", personSeq, personSeq, got)
+	}
 }

@@ -14,6 +14,7 @@ import (
 	"github.com/kumoSleeping/iridium/internal/ctx/assemble"
 	"github.com/kumoSleeping/iridium/internal/ctx/ledger"
 	"github.com/kumoSleeping/iridium/internal/deliver"
+	"github.com/kumoSleeping/iridium/internal/fault"
 	"github.com/kumoSleeping/iridium/internal/gate"
 	"github.com/kumoSleeping/iridium/internal/ident"
 	"github.com/kumoSleeping/iridium/internal/satori"
@@ -89,7 +90,7 @@ func (r *Relay) agentMembers(ch string) []assemble.Member {
 	var out []assemble.Member
 	for _, m := range ms {
 		if m.Agent() {
-			out = append(out, assemble.Member{Name: m.Shown(), ID: ident.AgentOf(r.st.Node(), m.Session)})
+			out = append(out, assemble.Member{Name: m.Shown(), ID: r.agentID(m.Session)})
 		}
 	}
 	return out
@@ -253,6 +254,10 @@ func agentMentions(list []deliver.Agent) []satori.Mention {
 // plain "@name" too (person: not an agent's words; the composers write a mention so). Each once,
 // in the order named. A forward's words name no one: only an <at> put in it does.
 func (r *Relay) named(text string, person bool, list []deliver.Agent) []string {
+	return r.namedWith(text, person, list, true)
+}
+
+func (r *Relay) namedWith(text string, person bool, list []deliver.Agent, includeAll bool) []string {
 	text = satori.ForwardCalls(text)
 	var out []string
 	all := false
@@ -283,7 +288,7 @@ func (r *Relay) named(text string, person bool, list []deliver.Agent) []string {
 		}
 		all = all || len(deliver.Mentions(text, []string{deliver.AllMembers, deliver.AllAgents})) > 0
 	}
-	if all {
+	if includeAll && all {
 		for _, a := range list {
 			add(a.Session)
 		}
@@ -1035,4 +1040,36 @@ func (r *Relay) LinkedRecord(id string, call session.Call, text string, person *
 	}
 	rec := &assemble.Record{Kind: kind, Parts: parts, Chars: assemble.Chars(full), Text: full}
 	return full, rec, keep
+}
+
+var errAgentArchived = fault.New(fault.AgentArchived, "已归档，恢复后才能叫醒")
+
+// noteArchived posts one undelivered notice per archived agent explicitly
+// mentioned in text, reusing namedWith (excluding @all broadcasts) and undelivered.
+func (r *Relay) noteArchived(ch string, seq int64, text, sender string, who deliver.From, origin string, active []deliver.Agent) {
+	archived := r.host.ArchivedAgents(ch)
+	if len(archived) == 0 {
+		return
+	}
+	bySession := make(map[string]deliver.Agent, len(archived))
+	combined := slices.Clone(active)
+	for _, a := range archived {
+		if a.Session == "" || slices.ContainsFunc(active, func(x deliver.Agent) bool { return x.Session == a.Session }) {
+			continue
+		}
+		if _, dup := bySession[a.Session]; dup {
+			continue
+		}
+		bySession[a.Session] = a
+		combined = append(combined, a)
+	}
+	if len(bySession) == 0 {
+		return
+	}
+	person := sender == "" && !ident.IsAgent(who.Member)
+	for _, id := range r.namedWith(text, person, combined, false) {
+		if a, ok := bySession[id]; ok {
+			r.undelivered(ch, seq, cmp.Or(a.Call, deliver.IDCall(a)), errAgentArchived, origin)
+		}
+	}
 }

@@ -15,7 +15,7 @@ export type NodeInfo = { id: string; name: string; face?: string; online: boolea
 
 /** What may say where it is: an ID (an identity's "<node>/…", a resource's "<node>/<id>"), or a row with its node
  *  (a session, a channel's member, a Satori user, channel or guild) or with its ID. */
-export type Placed = string | { node?: string | null; _data?: { node?: string } | null; member?: string; id?: string | number } | null | undefined;
+export type Placed = string | { node?: string | null; _data?: { node?: string } | null; member?: string; id?: string | number; local?: boolean; via?: string } | null | undefined;
 
 /** What says which node an ID with no word of its own is of: the apps here (an ID "<app>/…" whose
  *  app is a node's), or one node (in a node's channel, "<it>/…" is its: the ids in its words). */

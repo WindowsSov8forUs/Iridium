@@ -90,9 +90,10 @@ export function copyOf(id: string, it?: Chat, now = Date.now()): Copy | null {
     const reads = getCarried<ChannelReads>(`reads:${id}`);
     if (reads) c.reads = reads;
     const sessions: Record<string, SessionState> = {};
+    const chNode = farNode(id);
     for (const m of members?.members ?? []) {
       const w = !m.session && m.node ? who(m) : undefined;
-      const rec = m.session || (w?.kind === "agent" && w.node && w.session ? recordID(w.session, w.node) : undefined);
+      const rec = m.session || (w?.kind === "agent" && w.node && w.session ? recordID(w.session, chNode || w.node) : undefined);
       if (!rec || rec === id) continue;
       const s = getCarried<SessionState>(`session:${rec}`);
       if (s) sessions[rec] = s;

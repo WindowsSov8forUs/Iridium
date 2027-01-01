@@ -326,7 +326,7 @@ func (s *Server) escalateAsk(c caller, id, request, reason string) error {
 		}
 	}
 	esc := api.AskEscalated{
-		By:     ident.AgentOf(s.self, c.session),
+		By:     s.agentID(c.session),
 		Name:   "@" + shown,
 		Reason: reason,
 		At:     time.Now().UnixMilli(),
@@ -372,6 +372,9 @@ func (s *Server) eligibleApprover(entry string) bool {
 // IDs, no self, no agent:*, every agent entry present in ch, individual logins with tool approval, and no
 // agent-to-agent approval cycle (A↔B or multi-hop).
 func (s *Server) validateApprovers(ch, member string, list []string) error {
+	if norm, err := s.parseID(member); err == nil {
+		member = norm
+	}
 	clean, err := s.ch.CleanApprovers(list, member)
 	if err != nil {
 		return err
@@ -413,8 +416,24 @@ func (s *Server) approverRing(ms []channel.Member, member string, approvers []st
 		if !m.Agent() {
 			continue
 		}
-		n := node{member: m.Member, nick: m.Shown(), approvers: m.Approvers()}
-		if m.Member == member {
+		mid := m.Member
+		if norm, err := s.parseID(mid); err == nil {
+			mid = norm
+		}
+		list := m.Approvers()
+		if len(list) > 0 {
+			normList := make([]string, len(list))
+			for i, a := range list {
+				if norm, err := s.parseID(a); err == nil {
+					normList[i] = norm
+				} else {
+					normList[i] = a
+				}
+			}
+			list = normList
+		}
+		n := node{member: mid, nick: m.Shown(), approvers: list}
+		if mid == member {
 			n.approvers, first = approvers, len(nodes)
 		}
 		nodes = append(nodes, n)

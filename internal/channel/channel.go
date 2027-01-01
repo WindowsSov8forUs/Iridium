@@ -107,31 +107,43 @@ func OnKinds(self string) string {
 	return `a command's on: {message: {from, words}}, {command}, {cron}, {event: ["join"]}`
 }
 
-// CleanOn is the package's CleanOn, the senders of each message subscription read first
-// (ParseID): one written short refuses it.
+// CleanOn is the package's CleanOn, the senders of each message subscription read and
+// normalized first (ParseID): one written short refuses it.
 func (s *Service) CleanOn(on []api.Trigger, self string) ([]api.Trigger, error) {
-	if err := s.parseFrom(on); err != nil {
+	norm, err := s.parseFrom(on)
+	if err != nil {
 		return nil, err
 	}
-	return CleanOn(on, self)
+	return CleanOn(norm, self)
 }
 
-// parseFrom reads the senders of on's message subscriptions (ParseID).
-func (s *Service) parseFrom(on []api.Trigger) error {
+// parseFrom reads and normalizes the senders of on's message subscriptions (ParseID)
+// without mutating the caller's slice.
+func (s *Service) parseFrom(on []api.Trigger) ([]api.Trigger, error) {
 	if s.ParseID == nil {
-		return nil
+		return on, nil
 	}
-	for _, t := range on {
+	out := make([]api.Trigger, len(on))
+	for i, t := range on {
+		out[i] = t
 		if t.Message == nil {
 			continue
 		}
-		for _, e := range t.Message.From {
-			if _, err := s.ParseID(e); err != nil {
-				return err
+		m := *t.Message
+		if len(m.From) > 0 {
+			from := make([]string, len(m.From))
+			for j, e := range m.From {
+				got, err := s.ParseID(e)
+				if err != nil {
+					return nil, err
+				}
+				from[j] = got
 			}
+			m.From = from
 		}
+		out[i].Message = &m
 	}
-	return nil
+	return out, nil
 }
 
 // CleanOn checks the subscriptions of self (an agent's member, a script's: what it may not
@@ -476,6 +488,10 @@ type Service struct {
 	// OnPeople, if set, is told channel's people as they were and as they are, after SetPeople
 	// changed them.
 	OnPeople func(channel string, before, after []string)
+	// OnAgentJoined, OnAgentLeft, and OnAgentMoved notify ownership after membership commits.
+	OnAgentJoined func(channel, session string)
+	OnAgentLeft   func(channel, session string)
+	OnAgentMoved  func(old, next string)
 
 	// GiveName supplies deterministic names in tests. NameOnJoin gives an
 	// unnamed standalone session its initial name when it first joins.
@@ -486,6 +502,8 @@ type Service struct {
 	// Far, if set, is session's last state as the other Iridium that runs it said it (nil: none
 	// yet), ok if one does: its name is that Iridium's (docs/link.md).
 	Far func(session string) (st *api.SessionState, ok bool)
+	// FarNode returns the running node ID for a mounted remote session ("" if local or unknown).
+	FarNode func(session string) string
 	// ParseID, if set, reads an id taken as input (a person of people, a sender of an on's from):
 	// whole, or a wildcard; one written short an error that is ident.ErrShort, naming the whole
 	// form (docs/node.md "身份").
@@ -567,7 +585,7 @@ func (s *Service) members() *index {
 			continue
 		}
 		ix.rows[r.Channel] = append(ix.rows[r.Channel], r)
-		if id, ok := s.st.SessionOfMember(r.Member); ok {
+		if id, ok := s.sessionOf(r.Member); ok {
 			ix.of[id] = append(ix.of[id], r.Channel)
 		}
 	}
@@ -586,7 +604,7 @@ func (s *Service) Subscribers() []Member {
 	var out []Member
 	for _, rows := range ix.rows {
 		for _, r := range rows {
-			id, ok := s.st.SessionOfMember(r.Member)
+			id, ok := s.sessionOf(r.Member)
 			if !ok || r.Triggers == "" || r.Triggers == "[]" {
 				continue
 			}
@@ -663,6 +681,21 @@ func (s *Service) In(channel, session string) bool {
 	return session != "" && slices.Contains(s.Of(session), channel)
 }
 
+func (s *Service) farNode(session string) string {
+	if s.FarNode != nil {
+		return s.FarNode(session)
+	}
+	return s.st.FarApp(session)
+}
+
+func (s *Service) agentID(session string) string {
+	return ident.RoutedAgentOf(s.st.Node(), session, s.farNode)
+}
+
+func (s *Service) sessionOf(member string) (string, bool) {
+	return ident.RoutedSession(s.st.Node(), member, s.farNode)
+}
+
 // far is session's last state as the other Iridium that runs it said it, ok if one does.
 func (s *Service) far(session string) (*api.SessionState, bool) {
 	if s.Far == nil {
@@ -685,7 +718,7 @@ func (s *Service) Members(channel string) ([]Member, error) {
 	out := make([]Member, len(rows))
 	for i, r := range rows {
 		out[i] = Member{ChannelMember: r}
-		if id, ok := s.st.SessionOfMember(r.Member); ok {
+		if id, ok := s.sessionOf(r.Member); ok {
 			out[i].Session, out[i].Name = id, s.Name(id)
 		}
 	}
@@ -940,7 +973,7 @@ func (s *Service) Begin(ch, session, text string, writing bool, pre int64) (Mess
 			return m, nil
 		}
 	}
-	m, _, err := s.add(Message{ChannelMessage: store.ChannelMessage{Channel: ch, Author: ident.AgentOf(s.st.Node(), session), Kind: KindSaid, Text: text},
+	m, _, err := s.add(Message{ChannelMessage: store.ChannelMessage{Channel: ch, Author: s.agentID(session), Kind: KindSaid, Text: text},
 		D: Data{Session: session, Writing: writing}})
 	return m, err
 }
@@ -1045,7 +1078,7 @@ func (s *Service) Wrote(ch string, seq int64, text string) (Message, bool) {
 // BeginWork: session's agent is at work in its turn, called in channel ch, and has said nothing
 // in it: a message of no words there that carries the work.
 func (s *Service) BeginWork(ch, session string, w Work) (Message, error) {
-	m, _, err := s.add(Message{ChannelMessage: store.ChannelMessage{Channel: ch, Author: ident.AgentOf(s.st.Node(), session), Kind: KindWork,
+	m, _, err := s.add(Message{ChannelMessage: store.ChannelMessage{Channel: ch, Author: s.agentID(session), Kind: KindWork,
 		Ref: fmt.Sprintf("w:%s:%d", session, time.Now().UnixNano())}, D: Data{Session: session, Work: &w}})
 	return m, err
 }

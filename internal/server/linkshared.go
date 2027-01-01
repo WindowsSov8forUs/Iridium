@@ -52,7 +52,7 @@ func (s *Server) unseenShared(ch, author, who string, seen int64) (missed []shar
 	rows = slices.DeleteFunc(rows, func(m channel.Message) bool { return !sharedShown(m) || m.Author == author })
 	// A member here by this one's ID for it, its words by its own Iridium's (docs/link.md "加入").
 	_, sid, _ := ident.Session(author)
-	me, _ := s.memberRow(ch, ident.AgentOf(s.self, sid))
+	me, _ := s.memberRow(ch, s.agentID(sid))
 	call := "@" + strings.ToLower(who)
 	named := slices.ContainsFunc(rows, func(m channel.Message) bool {
 		return m.At >= me.Joined && strings.Contains(strings.ToLower(satori.AtWords(m.Text, s.nameOfID)), call)

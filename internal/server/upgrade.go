@@ -65,6 +65,8 @@ var upgrades = []upgradeStep{
 	{"0.2.124-wake-gone", (*Server).upgradeWakeGone},
 	{"0.3.0-drop-web-token", (*Server).upgradeDropWebToken},
 	{"0.3.0-agent-avatar-layers", (*Server).upgradeAgentAvatarLayers},
+	{"0.3.0-far-agent-ids", (*Server).upgradeFarAgentIDs},
+	{"0.3.0-ownership-backfill", (*Server).upgradeOwnershipBackfill},
 }
 
 // gatedUpgrades run once the gate is open: they need the people (persons, Tag). 0.2.113's names
@@ -1634,7 +1636,7 @@ func (s *Server) upgradeArchiveOrphanChannelAgents() error {
 	if err != nil {
 		return err
 	}
-	shared, err := s.sharedAgents()
+	shared, err := s.upgradeSharedAgents()
 	if err != nil {
 		return err
 	}
@@ -1916,4 +1918,36 @@ func (s *Server) upgradeAgentAvatarLayers() error {
 		s.m.Refresh(changed)
 	}
 	return nil
+}
+
+// upgradeFarAgentIDs rewrites legacy <self>/agent:<farSid> IDs to <running-node>/agent:<farSid>
+// across all tables in one transaction.
+func (s *Server) upgradeFarAgentIDs() error {
+	rep, err := s.st.UpgradeFarAgentIDs()
+	if err != nil {
+		return err
+	}
+	if rep.Changed == 0 {
+		return nil
+	}
+	s.ch.Reread()
+	s.facesChanged()
+	s.logf("server: upgrade: %d legacy far agent IDs rewritten in %dms", rep.Changed, rep.Ms)
+	return nil
+}
+
+func (s *Server) upgradeSharedAgents() (map[string]bool, error) {
+	held, err := s.st.KeptUnder(session.HeldKey)
+	if err != nil {
+		return nil, err
+	}
+	shared := make(map[string]bool)
+	for key, value := range held {
+		if id, _, ok := session.ParseHeldKey(key); ok {
+			if _, valid := session.ParseHeldValue(value); valid {
+				shared[id] = true
+			}
+		}
+	}
+	return shared, nil
 }

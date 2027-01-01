@@ -203,7 +203,7 @@ func (s *Server) needsFor(c caller, l []api.Need) []api.Need {
 // 2026-12-08: never the host's for another's turn).
 func (s *Server) theirsThere(n api.Need) bool {
 	o, ok := s.askOriginOf(n.Session, strings.TrimPrefix(n.ID, "ask:"+n.Session+":"))
-	return ok && s.heldBy(o.App, n.Session)
+	return ok && s.peerDrives(o.App, n.Session)
 }
 
 // streamFilter is an event stream's hub.Filter: "needs" as the caller sees it (needsFor), the

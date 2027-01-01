@@ -57,11 +57,12 @@ var bg = context.Background()
 // made there over the connection it dialed (Attach). Its sessions' states carry App as their
 // Iridium: where they are, and not here.
 type Remote struct {
-	OnAccess func(api.LinkAccess)
-	OnPacks  func(api.Packs)
-	Linked   func() bool // the link with that Iridium is up (offErr)
-	Holders  func(context.Context) (string, bool, *[]string)
-	App      string // that Iridium, as an app here
+	OnAccess    func(api.LinkAccess)
+	OnPacks     func(api.Packs)
+	OnOwnership func(json.RawMessage)
+	Linked      func() bool // the link with that Iridium is up (offErr)
+	Holders     func(context.Context) (string, bool, *[]string)
+	App         string // that Iridium, as an app here
 	// Notify is told each notice of its sessions; OnState, each state of one ({key, value}, the
 	// value's Iridium made App); OnDraft, each piece of what one's agent writes. Set before Attach.
 	Notify  func(session.Notice)
@@ -249,6 +250,10 @@ func (r *Remote) Attach(ctx context.Context, c Conn) (err error) {
 		case m.Draft != nil:
 			if r.OnDraft != nil {
 				r.OnDraft(*m.Draft)
+			}
+		case m.Ownership != nil:
+			if r.OnOwnership != nil {
+				r.OnOwnership(m.Ownership)
 			}
 		}
 	}
@@ -743,12 +748,18 @@ func (r *Remote) Face(ctx context.Context, id string, size ...string) (img []byt
 // that Iridium is done with it (Close, the server's, once it is in no channel). Back: that
 // Iridium asked to carry it on (Open with it as Resume, by the login it was asked of as: Login).
 func (r *Remote) Archive(ctx context.Context, id string, on bool) error {
+	return r.ArchiveIn(ctx, id, "", on)
+}
+
+// ArchiveIn is Archive scoped to channel ch when unarchiving so the running node
+// can verify per-channel recovery eligibility (#4131, #4135).
+func (r *Remote) ArchiveIn(ctx context.Context, id, ch string, on bool) error {
 	if !on {
 		login := ""
 		if r.Login != nil {
 			login = r.Login(id)
 		}
-		got, err := r.Open(ctx, Open{Login: login, Resume: id, Only: true})
+		got, err := r.Open(ctx, Open{Login: login, Resume: id, Only: true, ChannelID: ch})
 		if err != nil {
 			return err
 		}
@@ -1254,3 +1265,31 @@ func cutRun(run string) (id, there string, ok bool) {
 }
 
 var _ Sessions = (*Remote)(nil)
+
+// SyncOwnership sends an opaque ownership handshake payload to running node R.
+func (r *Remote) SyncOwnership(ctx context.Context, raw json.RawMessage) (json.RawMessage, error) {
+	var out json.RawMessage
+	err := r.call(ctx, "SyncOwnership", []any{&out}, raw)
+	return out, err
+}
+
+// SyncSession sends an opaque single-session ownership snapshot to running node R.
+func (r *Remote) SyncSession(ctx context.Context, raw json.RawMessage) (json.RawMessage, error) {
+	var out json.RawMessage
+	err := r.call(ctx, "SyncSession", []any{&out}, raw)
+	return out, err
+}
+
+// ArchiveFromHome asks running node R to whole-archive a session from its home channel.
+func (r *Remote) ArchiveFromHome(ctx context.Context, raw json.RawMessage) (json.RawMessage, error) {
+	var out json.RawMessage
+	err := r.call(ctx, "ArchiveFromHome", []any{&out}, raw)
+	return out, err
+}
+
+// ClearSession asks running node R to /clear a session held by this node.
+func (r *Remote) ClearSession(ctx context.Context, raw json.RawMessage) (json.RawMessage, error) {
+	var out json.RawMessage
+	err := r.call(ctx, "ClearSession", []any{&out}, raw)
+	return out, err
+}

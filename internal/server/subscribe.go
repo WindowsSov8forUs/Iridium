@@ -140,7 +140,7 @@ func (s *Server) makerOn(c caller, id string) []api.Trigger {
 			from = append(from, ident.PersonOf(p.App, p.Login))
 		}
 		if callerSID != id {
-			from = append(from, ident.AgentOf(s.self, callerSID))
+			from = append(from, s.agentID(callerSID))
 		}
 	} else {
 		if c.Login == "" && (c.Host() || c.App == s.self || c.App == "") {
@@ -151,7 +151,7 @@ func (s *Server) makerOn(c caller, id string) []api.Trigger {
 			from = append(from, s.readerOf(c))
 		}
 		if c.session != "" && c.session != id {
-			from = append(from, ident.AgentOf(s.self, c.session))
+			from = append(from, s.agentID(c.session))
 		}
 	}
 	if len(from) == 0 {
@@ -207,7 +207,7 @@ func (s *Server) eventWakes(ch string, seq int64, ev *channel.Event, text string
 		who, lk = deliver.From{Member: ev.Member, Session: id}, s.relay.Chain.Of(ch, id)
 	}
 	for _, a := range list {
-		if ident.AgentOf(s.self, a.Session) == ev.Member {
+		if s.agentID(a.Session) == ev.Member {
 			continue
 		}
 		texts, ok := eventFires(a.On, kinds)

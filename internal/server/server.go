@@ -39,6 +39,7 @@ import (
 	"github.com/kumoSleeping/iridium/internal/laps"
 	serverlink "github.com/kumoSleeping/iridium/internal/link"
 	"github.com/kumoSleeping/iridium/internal/namepool"
+	"github.com/kumoSleeping/iridium/internal/ownership"
 	"github.com/kumoSleeping/iridium/internal/packs"
 	"github.com/kumoSleeping/iridium/internal/place"
 	"github.com/kumoSleeping/iridium/internal/pricing"
@@ -98,6 +99,16 @@ type Server struct {
 	far             *sessions.Router
 	feed            *sessions.Feed
 	farSaved        farSaved
+	own             *ownership.Service
+	ownConns        sync.Map // peer app -> active sessions.Conn for ownership pushes
+	inArchiveBatch  atomic.Int32
+	bringingLocks   keyLocks // sid -> refcounted mutex serializing local archive and bring-back (#4173)
+	ownArchMu       keyLocks // sid -> refcounted mutex serializing onOwnerArchived, onOwnerCleared, and far bring-back (#4173)
+	ownArchRev      sync.Map // sid -> int64 rev already cleaned up by onOwnerArchived
+	archBy          sync.Map // sid -> caller for in-flight ArchiveFromHome attribution (#3964)
+	peerJoining     sync.Map // peer+"\x00"+sid -> peerJoinEntry (Open before first SyncSession)
+	unseatMu        sync.Mutex
+	pendingUnseat   map[string]bool
 	farPage         sync.Mutex // what the pages are told of a far session, with whether its work goes on as it is then (sayFar)
 	toldAway        sync.Map   // a session's id → the turn ranAway last told it in (profile.go)
 	farListed       sync.Map   // a far session's id → what the list showed of it last (linksessions.go)
@@ -365,6 +376,7 @@ func NewAfter(cfg config.Config, m *session.Manager, h *hub.Hub, logf func(strin
 	s.ch.OnePerson = func(id string) string { return s.oneID(s.needMemberNorm(id)) }
 	// One another Iridium runs: its name is that one's, as its last state said it (docs/link.md).
 	s.ch.Far = s.far.FarLast
+	s.ch.FarNode = s.far.Far
 	m.SetNamed(s.ch.Name)
 	// Its face's version, the face it is drawn with (avatarOf), its image not read.
 	m.SetFaced(func(id string, st *api.SessionState) string {
@@ -391,6 +403,7 @@ func NewAfter(cfg config.Config, m *session.Manager, h *hub.Hub, logf func(strin
 	parts.End("far")
 	s.upgrade(upgrades) // upgrade.go
 	parts.End("upgrades")
+	s.initOwnership()
 	// Known to have a message taken back before it is written: an agent given something between
 	// the two was told of none, then never (recalledFor; TestReactionsAndRecall, one run in twenty).
 	s.ch.OnRecall = s.recalls.add
@@ -497,6 +510,9 @@ func NewAfter(cfg config.Config, m *session.Manager, h *hub.Hub, logf func(strin
 		if n.Kind == session.NoticeTaken {
 			s.m.PublishList()
 		}
+		if s.own != nil && (n.Kind == session.NoticeTurnEnd || n.Kind == session.NoticeEnded || (n.Kind == session.NoticeStatus && n.Status == api.StatusIdle)) {
+			go s.own.OnTurnEnded(context.Background(), n.Session)
+		}
 	})
 	lctx, lstop := context.WithCancel(context.Background())
 	s.lctx = lctx
@@ -569,6 +585,9 @@ func NewAfter(cfg config.Config, m *session.Manager, h *hub.Hub, logf func(strin
 	m.PublishHosted()
 	parts.End("sessions")
 	s.applyDirect(cfg.LinkDirect)
+	if s.own != nil {
+		s.own.DrainPendingAutoArchives(context.Background())
+	}
 	s.links.Start()
 	parts.End("connect")
 	logf("server: made in %s", parts)
@@ -610,6 +629,9 @@ func (s *Server) Close() {
 	s.termMu.Unlock()
 	s.remotes.close()
 	s.links.Close()
+	if s.own != nil {
+		s.own.Close()
+	}
 	s.relay.Close()
 	s.sat.Close()
 	if s.Procs != nil {
@@ -1128,6 +1150,14 @@ func (s *Server) command(ctx context.Context, c caller, from, ch, to string, req
 		via = req.Caller
 	}
 	if session.IsClear(req.Text) {
+		if s.own != nil {
+			if archOnly, _ := s.own.IsArchivedOnly(to); archOnly {
+				return api.SendReply{}, &access.Denied{What: "clearing this agent", Rule: "all channels this agent is in are archived"}
+			}
+		}
+		if s.far != nil && s.far.Far(to) != "" {
+			return s.clearFarSession(ctx, c, from, ch, to, via)
+		}
 		nid, err := s.m.Clear(ctx, to, from)
 		if nid != "" && nid != to {
 			if err := s.st.SetOpener(nid, c.ID()); err != nil {

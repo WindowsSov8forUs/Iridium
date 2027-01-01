@@ -13,6 +13,7 @@ import (
 	"github.com/kumoSleeping/iridium/internal/api"
 	"github.com/kumoSleeping/iridium/internal/fault"
 	"github.com/kumoSleeping/iridium/internal/gate"
+	"github.com/kumoSleeping/iridium/internal/ident"
 	serverlink "github.com/kumoSleeping/iridium/internal/link"
 	"github.com/kumoSleeping/iridium/internal/satori"
 	"github.com/kumoSleeping/iridium/internal/session"
@@ -393,7 +394,10 @@ func (s *Server) revoked(id string) {
 	s.notifyBotsOfOwner(id)
 	s.watching.again(id)
 	// A login of this node ("<self>/<id>"), a node's logins all together and each of them.
-	s.leaveAll(func(m string) bool { return m == s.personID(id) || m == id || strings.HasPrefix(m, id+"/") })
+	// Never kick remote agents (<peer>/agent:<sid>) when deleting a Link or app; peer people still leave.
+	s.leaveAll(func(m string) bool {
+		return !ident.IsAgent(m) && (m == s.personID(id) || m == id || strings.HasPrefix(m, id+"/"))
+	})
 	if w := s.web(); w != nil {
 		w.Forget(id)
 	}

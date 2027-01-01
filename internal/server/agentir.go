@@ -97,7 +97,7 @@ func (x linkIr) Serve(w http.ResponseWriter, r *http.Request, ir, id string) boo
 			return !ended && x.s.usesWhole(c, store.Host)
 		})
 	}
-	if !x.s.heldBy(linkWhose(l), id) {
+	if !x.s.peerDrives(linkWhose(l), id) {
 		return false
 	}
 	turn := x.s.route.Now(id)
@@ -108,7 +108,7 @@ func (x linkIr) Serve(w http.ResponseWriter, r *http.Request, ir, id string) boo
 		r2.Header.Set(serverlink.HopsHeader, hops)
 	}
 	return x.s.links.Forward(w, r2, ir, id, func() bool {
-		return turn != "" && x.s.route.Now(id) == turn && x.s.calledIr(id) == ir && x.s.heldBy(linkWhose(l), id)
+		return turn != "" && x.s.route.Now(id) == turn && x.s.calledIr(id) == ir && x.s.peerDrives(linkWhose(l), id)
 	})
 }
 

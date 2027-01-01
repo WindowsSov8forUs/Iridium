@@ -99,6 +99,9 @@ func (m *Manager) tellCleared(old, next string) {
 // SetSpawned has f mark where each listed session was started.
 func (m *Manager) SetSpawned(f func([]api.Session)) { m.spawned.Store(&f) }
 
+// SetRemoteHeld has f return the set of sessions channel-owned solely by remote peers.
+func (m *Manager) SetRemoteHeld(f func() map[string]bool) { m.remoteHeld.Store(&f) }
+
 // markChannels writes each session's agents, the channels it is in and where it was started
 // into list.
 func (m *Manager) markChannels(list []api.Session) {

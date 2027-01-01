@@ -481,6 +481,10 @@ func (s *Server) nodeSession(w http.ResponseWriter, r *http.Request, sub string)
 	if !ok {
 		return false
 	}
+	if s.far != nil && s.far.Far(sid) == app {
+		r.SetPathValue("id", sid)
+		return false
+	}
 	if err := s.readsShared(callerOf(r), app); err != nil {
 		s.forbid(w, r, err)
 		return true
@@ -957,6 +961,9 @@ func (s *Server) nodeMember(w http.ResponseWriter, r *http.Request) bool {
 	if !ok || !strings.HasPrefix(rest, ident.AgentPrefix) {
 		return false
 	}
+	if _, mounted := s.sessionOf(who); mounted {
+		return false
+	}
 	if r.Method == http.MethodPatch {
 		var p api.ProfilePatch
 		if !readJSON(w, r, &p) {
@@ -1009,12 +1016,7 @@ func (s *Server) nodeMembersAt(w http.ResponseWriter, r *http.Request, sub strin
 	}
 	path := "/v1/internal/channels/" + url.PathEscape(ch) + "/" + sub
 	if m := r.PathValue("member"); m != "" {
-		// "self", an agent's own (docs/channels.md "称呼"): its member there, by that one's ID
-		// ("<that node>/agent:<session>", docs/node.md "身份").
-		if c := callerOf(r); m == "self" && c.session != "" {
-			m = ident.AgentOf(app, c.session)
-		}
-		path += "/" + url.PathEscape(m)
+		path += "/" + url.PathEscape(s.memberPathID(app, m, callerOf(r)))
 	}
 	// An agent here putting itself or a same-node teammate of its active channel into app's channel
 	// (docs/link.md "加入"): app may drive it before it is asked (it reads its state as it lets it
@@ -1055,9 +1057,16 @@ func (s *Server) nodeMembersAt(w http.ResponseWriter, r *http.Request, sub strin
 	}
 	had := sid == "" || s.heldBy(app, sid)
 	if !had {
-		if err := s.st.Keep(heldKey(sid, app), s.joinHeldValue(sid)); err != nil {
+		hv := s.joinHeldValue(sid)
+		if err := s.st.Keep(heldKey(sid, app), hv); err != nil {
 			s.error(w, r, err)
 			return true
+		}
+		s.markPeerJoining(sid, app, false)
+		if s.own != nil {
+			if err := s.own.RecordPeerHold(sid, app, hv == session.HeldPeer); err != nil {
+				s.logf("ownership: record peer hold %s for %s: %v", sid, app, err)
+			}
 		}
 	}
 	in := false
@@ -1085,8 +1094,19 @@ func (s *Server) nodeMembersAt(w http.ResponseWriter, r *http.Request, sub strin
 	})
 	if !had {
 		if !in {
+			emptyBefore := s.clearPeerJoining(sid, app)
 			if err := s.st.ForgetKept(heldKey(sid, app)); err != nil {
 				s.logf("server: %s, not let in at %s: %v", sid, app, err)
+			} else if s.own != nil {
+				var err error
+				if emptyBefore {
+					err = s.own.CancelPeerHold(sid, app)
+				} else {
+					err = s.own.DropPeerHold(sid, app)
+				}
+				if err != nil {
+					s.logf("ownership: drop peer hold %s for %s: %v", sid, app, err)
+				}
 			}
 		} else {
 			s.m.Refresh([]string{sid})
@@ -1118,8 +1138,8 @@ func (s *Server) canBringThere(ctx context.Context, c caller, target string) (ok
 		return false, false
 	}
 	whose := linkWhose(l)
-	callerPeer, ok1 := s.heldValue(whose, c.session)
-	targetPeer, ok2 := s.heldValue(whose, target)
+	callerPeer, ok1 := s.peerHoldValue(whose, c.session)
+	targetPeer, ok2 := s.peerHoldValue(whose, target)
 	if !ok1 || !ok2 || !callerPeer || !targetPeer {
 		return false, false
 	}
@@ -1145,6 +1165,25 @@ func (s *Server) callerChannelHas(ctx context.Context, callerSession, ir, target
 	return slices.ContainsFunc(ms.Members, func(m api.ChannelMember) bool { return m.Session == target })
 }
 
+// memberPathID translates a member path segment for peer node app: "self" becomes
+// <running-node>/agent:<session> for peers announcing "agent-id", or legacy
+// <app>/agent:<session> for older peers; explicit local agent IDs also translate
+// back to <app>/agent:<session> for older peers.
+func (s *Server) memberPathID(app, m string, c caller) string {
+	if m == "self" && c.session != "" {
+		if s.peerAgentID(app) {
+			return s.agentID(c.session)
+		}
+		return ident.AgentOf(app, c.session)
+	}
+	if !s.peerAgentID(app) {
+		if node, sid, ok := ident.Session(m); ok && node == s.self {
+			return ident.AgentOf(app, sid)
+		}
+	}
+	return m
+}
+
 // leavesThere is the session hosted here that r's agent caller takes out of app's channel.
 func (s *Server) leavesThere(r *http.Request, c caller, app, sub string) (string, bool) {
 	if r.Method != http.MethodDelete || sub != "members" || c.session == "" {
@@ -1156,6 +1195,8 @@ func (s *Server) leavesThere(r *http.Request, c caller, app, sub string) (string
 		target = c.session
 	case strings.HasPrefix(m, app+"/"+ident.AgentPrefix):
 		target = strings.TrimPrefix(m, app+"/"+ident.AgentPrefix)
+	case strings.HasPrefix(m, s.self+"/"+ident.AgentPrefix):
+		target = strings.TrimPrefix(m, s.self+"/"+ident.AgentPrefix)
 	case strings.HasPrefix(m, ident.AgentPrefix):
 		target = strings.TrimPrefix(m, ident.AgentPrefix)
 	default:

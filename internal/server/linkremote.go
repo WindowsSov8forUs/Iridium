@@ -2390,7 +2390,7 @@ func (s *Server) remoteRead(session, app, ch string) int64 {
 	if s.st == nil || session == "" || ch == "" {
 		return 0
 	}
-	seq, err := s.st.ChannelReadOf(app+"/"+ch, ident.AgentOf(s.self, session))
+	seq, err := s.st.ChannelReadOf(app+"/"+ch, s.agentID(session))
 	if err != nil {
 		s.logf("server: how far %s read %s/%s: %v", session, app, ch, err)
 	}
@@ -2402,7 +2402,7 @@ func (s *Server) noteRemoteRead(session, app, ch string, seq int64) {
 	if s.st == nil || seq <= 0 || session == "" || ch == "" {
 		return
 	}
-	if _, err := s.st.SetChannelRead(app+"/"+ch, ident.AgentOf(s.self, session), cmp.Or(s.ch.Name(session), session), seq); err != nil {
+	if _, err := s.st.SetChannelRead(app+"/"+ch, s.agentID(session), cmp.Or(s.ch.Name(session), session), seq); err != nil {
 		s.logf("server: how far %s read %s/%s: %v", session, app, ch, err)
 	}
 }

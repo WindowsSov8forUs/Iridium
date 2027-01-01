@@ -94,6 +94,7 @@ var (
 	AgentSignedOut  = register(Kind{Code: "agent_signed_out", Status: http.StatusConflict, Means: "the agent's program is not signed in there", Told: true})
 	Unsupported     = register(Kind{Code: "unsupported", Status: http.StatusConflict, Means: "the agent cannot do it"})
 	AgentEnding     = register(Kind{Code: "agent_ending", Status: http.StatusConflict, Means: "the agent's process stops after an interrupt"})
+	AgentArchived   = register(Kind{Code: "agent_archived", Status: http.StatusConflict, Means: "the agent is archived; restore it to wake"})
 	NoDesktop       = register(Kind{Code: "no_desktop", Status: http.StatusConflict, Means: "no DSH Desktop is connected here", Told: true})
 	NotRecallable   = register(Kind{Code: "not_recallable", Status: http.StatusUnprocessableEntity, Means: "only what a member said is taken back"})
 	NoDefaultModel  = register(Kind{Code: "no_default_model", Status: http.StatusBadRequest, Means: "the agent said no default model"})

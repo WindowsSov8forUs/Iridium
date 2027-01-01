@@ -5,6 +5,8 @@
 export const FAULTS = {
   /** a device added by another lets none in */
   added_device: { told: false },
+  /** the agent is archived; restore it to wake */
+  agent_archived: { told: false },
   /** the agent's process stops after an interrupt */
   agent_ending: { told: false },
   /** the agent's program is not signed in there */

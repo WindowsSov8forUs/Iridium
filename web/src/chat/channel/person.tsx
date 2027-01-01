@@ -15,16 +15,16 @@ import { ALL } from "../../memberparts";
 import { AccessRights } from "../../members";
 import { useAhead } from "../../prefetch";
 import { agentName, Avatar, cn, usePointAnchor, ROOM_SIDE, MenuPortal } from "../../ui";
-import { appPrefix, isBotID, oneID, pairOf, personPattern, useBinds, who } from "../../who";
+import { appPrefix, isAgent, isBotID, oneID, pairOf, personPattern, useBinds, who } from "../../who";
 import { ITEM, POPUP } from "./invite";
 import { AgentCard } from "./members";
-import { userOf, type AgentRow } from "./lib";
+import { farAgentRow, userOf, type AgentRow } from "./lib";
 import { lendActs } from "./menu";
 import { namesOf, type Named } from "./nick";
 import { Paged, PageOf, usePages } from "./pages";
 import { EditCard, editsSelf, ProfileCard, selfNameError, useCard, useSaveMe, type CardKey } from "./profilecard";
 import { hasApp, hasLogin, isLinkPerson, peopleOf } from "./setup";
-import { isFar, NODE_TYPE } from "../../node";
+import { farNode, NODE_TYPE } from "../../node";
 import { NodeChip, stripNodePrefix, useNode, useNodeByID } from "../../nodebadge";
 
 /** user: their Satori user id (a login's); app: the app they came by. The one card (profilecard.tsx): their
@@ -249,11 +249,16 @@ export function usePeople(members?: ChannelMembers): AgentRow[] {
     if (!members) return [];
     // A node's channel (api.ts farMembers): its members and logins as its node gave them.
     const out: AgentRow[] = [];
-    if (isFar(members.channel)) {
+    const chNode = farNode(members.channel);
+    if (chNode) {
       const seenMembers = new Set<string>();
       for (const m of members.members) {
         seenMembers.add(m.member);
-        out.push(rowOf({ member: m.member, agent: m.agent, nick: m.name || m.member, call: m.nick, name: "", avatar: m.avatar, node: m.node }));
+        out.push(
+          isAgent(m.member)
+            ? farAgentRow(m, undefined, chNode)
+            : rowOf({ member: m.member, agent: m.agent, nick: m.name || m.member, call: m.nick, name: "", avatar: m.avatar, node: m.node }),
+        );
       }
       const links = new Set((members.apps ?? []).filter((a) => a.type === NODE_TYPE).map((a) => a.id));
       for (const l of members.logins ?? []) {

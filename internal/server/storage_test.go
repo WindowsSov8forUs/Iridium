@@ -34,7 +34,11 @@ func TestStorageRepair(t *testing.T) {
 			break
 		}
 	}
-	if err := s.m.ArchiveBatch(t.Context(), []string{ch}, true); err != nil {
+	// Simulate a pre-Phase-3 residual agent still active inside an archived channel.
+	s.inArchiveBatch.Add(1)
+	err := s.m.ArchiveBatch(t.Context(), []string{ch}, true)
+	s.inArchiveBatch.Add(-1)
+	if err != nil {
 		t.Fatal(err)
 	}
 	path := "/v1/internal/storage"

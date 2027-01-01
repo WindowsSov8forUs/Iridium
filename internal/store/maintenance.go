@@ -8,8 +8,6 @@ import (
 	"os"
 	"regexp"
 	"time"
-
-	"github.com/kumoSleeping/iridium/internal/ident"
 )
 
 // DBStats reports SQLite page allocation and reclaimable freelist bytes.
@@ -40,6 +38,27 @@ type MaintenanceScan struct {
 
 var msgLinkRef = regexp.MustCompile(`ir:([a-z2-7]{10})|"(?:id|ref)":"([a-z2-7]{10})"|/(?:links|files(?:/[^/"'\s<>]+)?)/([a-z2-7]{10})`)
 
+// activeSessionSQL reports whether the session identified by SQL expression col is active:
+// explicitly shown (shown=1), or lacking any shown marker while still tracked by far:<id> or
+// present in channel_members (matched by session ID regardless of any <node>/ prefix).
+// Sessions explicitly marked archived (shown=0, local or remote) are not active.
+func activeSessionSQL(col string) string {
+	return `(
+		EXISTS (SELECT 1 FROM shown s WHERE s.session = ` + col + ` AND s.shown = 1)
+		OR (
+			NOT EXISTS (SELECT 1 FROM shown s WHERE s.session = ` + col + `)
+			AND (
+				EXISTS (SELECT 1 FROM meta m WHERE m.key = 'far:' || ` + col + ` AND m.value <> '')
+				OR EXISTS (
+					SELECT 1 FROM channel_members cm
+					WHERE cm.member = 'agent:' || ` + col + `
+					   OR (INSTR(cm.member, '/agent:') > 0 AND SUBSTR(cm.member, INSTR(cm.member, '/agent:') + 7) = ` + col + `)
+				)
+			)
+		)
+	)`
+}
+
 // DBStats reads SQLite page_count, page_size, and freelist_count without modifying the database.
 func (s *Store) DBStats(ctx context.Context) (DBStats, error) {
 	var st DBStats
@@ -68,8 +87,7 @@ func (s *Store) ScanMaintenance(ctx context.Context, beforeMs int64) (Maintenanc
 		SELECT COUNT(*), COALESCE(SUM(LENGTH(CAST(text AS BLOB))), 0)
 		FROM inputs i
 		WHERE i.state = 'sent'
-		  AND (i.created_at < ? OR NOT EXISTS (SELECT 1 FROM shown s WHERE s.session = i.session AND s.shown = 1))`,
-		beforeMs).Scan(&out.SentInputsCount, &out.SentInputsBytes); err != nil {
+		  AND NOT `+activeSessionSQL("i.session")).Scan(&out.SentInputsCount, &out.SentInputsBytes); err != nil {
 		return out, err
 	}
 	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*), COALESCE(SUM(LENGTH(CAST(tasks AS BLOB)) + 160), 0) FROM calls WHERE open = 0`).Scan(&out.ClosedCallsCount, &out.ClosedCallsBytes); err != nil {
@@ -84,7 +102,7 @@ func (s *Store) ScanMaintenance(ctx context.Context, beforeMs int64) (Maintenanc
 	if err := s.db.QueryRowContext(ctx, `
 		SELECT COUNT(*), COALESCE(SUM(LENGTH(CAST(record AS BLOB))), 0)
 		FROM injections i
-		WHERE i.at < ? OR NOT EXISTS (SELECT 1 FROM shown s WHERE s.session = i.session AND s.shown = 1)`,
+		WHERE i.at < ? OR NOT `+activeSessionSQL("i.session"),
 		beforeMs).Scan(&out.InjectionsCount, &out.InjectionsBytes); err != nil {
 		return out, err
 	}
@@ -184,9 +202,9 @@ func firstNonEmpty(vals ...string) string {
 	return ""
 }
 
-// CleanTransientAndLegacy deletes outbox rows, expired/inactive sent inputs, closed calls,
+// CleanTransientAndLegacy deletes outbox rows, inactive sent inputs, closed calls,
 // and rows from retired legacy tables (permissions, session_at) in a single transaction.
-func (s *Store) CleanTransientAndLegacy(ctx context.Context, beforeMs int64) (int64, error) {
+func (s *Store) CleanTransientAndLegacy(ctx context.Context) (int64, error) {
 	var total int64
 	err := s.Tx(func(tx *sql.Tx) error {
 		stmts := []struct {
@@ -195,7 +213,7 @@ func (s *Store) CleanTransientAndLegacy(ctx context.Context, beforeMs int64) (in
 			optional bool
 		}{
 			{`DELETE FROM outbox`, nil, false},
-			{`DELETE FROM inputs WHERE state = 'sent' AND (created_at < ? OR NOT EXISTS (SELECT 1 FROM shown s WHERE s.session = inputs.session AND s.shown = 1))`, []any{beforeMs}, false},
+			{`DELETE FROM inputs WHERE state = 'sent' AND NOT ` + activeSessionSQL("inputs.session"), nil, false},
 			{`DELETE FROM calls WHERE open = 0`, nil, false},
 			{`DELETE FROM permissions`, nil, true},
 			{`DELETE FROM session_at`, nil, true},
@@ -223,7 +241,7 @@ func (s *Store) CleanArchivedInjections(ctx context.Context, beforeMs int64) (in
 	err := s.Tx(func(tx *sql.Tx) error {
 		res, err := tx.ExecContext(ctx, `
 			DELETE FROM injections
-			WHERE at < ? OR NOT EXISTS (SELECT 1 FROM shown s WHERE s.session = injections.session AND s.shown = 1)`,
+			WHERE at < ? OR NOT `+activeSessionSQL("injections.session"),
 			beforeMs)
 		if err != nil {
 			return err
@@ -261,6 +279,10 @@ func (s *Store) DropArchive(agent string, ids map[string]int64, heldPrefix strin
 	if len(ids) == 0 {
 		return errors.New("missing archive")
 	}
+	agentIDs := make(map[string]string, len(ids))
+	for id := range ids {
+		agentIDs[id] = s.AgentID(id)
+	}
 	defer s.shownChanged()
 	return s.Tx(func(tx *sql.Tx) error {
 		for id, at := range ids {
@@ -273,7 +295,7 @@ func (s *Store) DropArchive(agent string, ids map[string]int64, heldPrefix strin
 				return errors.New("archive changed")
 			}
 			var used bool
-			err = tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM channel_members WHERE member=?) OR EXISTS(SELECT 1 FROM meta WHERE key GLOB ? AND value!='') OR EXISTS(SELECT 1 FROM shown WHERE session=? AND shown=1)`, ident.AgentOf(s.Node(), id), heldPrefix+id+"/*", id).Scan(&used)
+			err = tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM channel_members WHERE member=?) OR EXISTS(SELECT 1 FROM meta WHERE key GLOB ? AND value!='') OR EXISTS(SELECT 1 FROM shown WHERE session=? AND shown=1)`, agentIDs[id], heldPrefix+id+"/*", id).Scan(&used)
 			if err != nil {
 				return err
 			}
@@ -284,6 +306,9 @@ func (s *Store) DropArchive(agent string, ids map[string]int64, heldPrefix strin
 				if _, err := tx.Exec("DELETE FROM shown WHERE agent=? AND session=? AND shown=0", agent, id); err != nil {
 					return err
 				}
+			}
+			if err := deleteOwnershipTx(tx, id); err != nil {
+				return err
 			}
 		}
 		return stage()

@@ -141,6 +141,8 @@ func (m *Manager) clearedInside(h *Hosted, proc int, nid string) {
 		workspace, byHand = o.Workspace, mt.Launcher == "" || o.Manual
 	}
 	opener := m.o.Store.Opener(h.id)
+	m.o.Store.BeginClear(h.id)
+	defer m.o.Store.EndClear(h.id)
 	if err := m.SetArchived(ctx, h.id, true); err != nil {
 		h.logf("archiving it after its agent cleared itself: %v", err)
 	}

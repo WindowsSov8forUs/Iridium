@@ -22,8 +22,26 @@ func (s *Service) peer(app string) bool {
 	return ok && app != "" && p.Peer(app)
 }
 
-// sessionOf is the session of this node id is the agent of, if it is one.
-func (s *Service) sessionOf(id string) (string, bool) { return ident.LocalSession(s.node(), id) }
+type farNodes interface {
+	FarNode(session string) string
+}
+
+func (s *Service) farNode(session string) string {
+	if fn, ok := s.b.(farNodes); ok {
+		return fn.FarNode(session)
+	}
+	return ""
+}
+
+// agentID returns the canonical <running-node>/agent:<session> ID for session.
+func (s *Service) agentID(session string) string {
+	return ident.RoutedAgentOf(s.node(), session, s.farNode)
+}
+
+// sessionOf resolves id when it is a local agent or a far agent routed to its running node.
+func (s *Service) sessionOf(id string) (string, bool) {
+	return ident.RoutedSession(s.node(), id, s.farNode)
+}
 
 // loginID is the user id of login of app: a node's "<app>/<login>", a Bot's (its own app)
 // "<node>/bot:<id>".

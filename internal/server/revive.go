@@ -88,7 +88,11 @@ func (s *Server) reviveDrive(app, id string, o serverlink.Offer, resume string) 
 	if err != nil || (o.Agent != "" && st.Agent != api.Agent(o.Agent)) {
 		return "", false
 	}
-	if hs, _ := s.holdersOf(here); len(hs) > 0 && (len(hs) != 1 || hs[0] != app || here != id) {
+	var hs []string
+	if s.own != nil {
+		hs = s.own.SeatPeers(here)
+	}
+	if len(hs) > 0 && (len(hs) != 1 || hs[0] != app || here != id) {
 		return "", false
 	}
 	if err := s.st.Keep(drivesKey(app, id), here); err != nil {
@@ -96,6 +100,11 @@ func (s *Server) reviveDrive(app, id string, o serverlink.Offer, resume string) 
 	}
 	if err := s.st.Keep(heldKey(here, app), session.HeldPeer); err != nil {
 		return "", false
+	}
+	if s.own != nil {
+		if err := s.own.RecordPeerHold(here, app, true); err != nil {
+			s.logf("ownership: record peer hold %s for %s: %v", here, app, err)
+		}
 	}
 	s.m.Refresh([]string{here})
 	s.logf("server: revive: session %s here carried on for %s of app %s", here, id, app)

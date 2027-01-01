@@ -235,7 +235,7 @@ func (r *Relay) closeCalls(id string, over []route.Call, busyAfter bool) {
 			}
 			done[c.Channel] = true
 			nick := r.log.ShownIn(c.Channel, id)
-			ev := channel.Event{Type: "silent", Member: ident.AgentOf(r.st.Node(), id), Nick: nick, Seq: c.Seq, Reason: why}
+			ev := channel.Event{Type: "silent", Member: r.agentID(id), Nick: nick, Seq: c.Seq, Reason: why}
 			words := silentWords(why, qMark, c.Seq, &ev)
 			r.out.Happened(c.Channel, satori.User{}, "@"+nick+" "+words, "", &ev)
 			continue
@@ -268,7 +268,7 @@ func (r *Relay) closeCalls(id string, over []route.Call, busyAfter bool) {
 		if !stopped && why == "" && (c.React || r.agentSaid(c.Channel, c.Seq)) {
 			continue
 		}
-		ev := channel.Event{Type: "silent", Member: ident.AgentOf(r.st.Node(), id), Nick: nick, Seq: c.Seq, Reason: why}
+		ev := channel.Event{Type: "silent", Member: r.agentID(id), Nick: nick, Seq: c.Seq, Reason: why}
 		var stopper satori.User
 		switch {
 		case stopped:
@@ -282,7 +282,7 @@ func (r *Relay) closeCalls(id string, over []route.Call, busyAfter bool) {
 		}
 		r.out.Happened(c.Channel, stopper, "@"+nick+" "+words, "", &ev)
 		// Started by another agent for this channel: that one is told too, unless it stopped it.
-		if sp := r.host.Spawned(id); sp != nil && sp.By != "" && sp.By != id && sp.Channel == c.Channel && !(stopped && stopper.ID == ident.AgentOf(r.st.Node(), sp.By)) {
+		if sp := r.host.Spawned(id); sp != nil && sp.By != "" && sp.By != id && slices.Contains(r.log.Agents(c.Channel), sp.By) && !(stopped && stopper.ID == r.agentID(sp.By)) {
 			r.tellSilent(sp.By, id, nick, c)
 		}
 	}
@@ -996,7 +996,7 @@ func (r *Relay) saidThere(c route.Call, text string, status satori.TurnStatus, b
 	if err != nil {
 		return true // not known: not said twice
 	}
-	me := ident.AgentOf(r.st.Node(), c.Session)
+	me := r.agentID(c.Session)
 	for _, m := range rows {
 		if m.Seq <= c.Seq || m.Gone || m.Kind != channel.KindSaid || m.Author != me || m.D.Sent || m.D.Writing {
 			continue

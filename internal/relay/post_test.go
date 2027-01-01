@@ -726,3 +726,46 @@ func TestCloseWaitsForPassOn(t *testing.T) {
 		t.Fatal("c not given it, and no one told")
 	}
 }
+
+func TestPostMentionsArchivedAgentFilters(t *testing.T) {
+	t.Parallel()
+	g := newRig(t)
+	const ch = "c1"
+	g.channel(ch, 0, "Act")
+	g.h.archived = map[string][]deliver.Agent{
+		ch: {{Session: "list-arch", Member: "n1/agent:list-arch", Call: "ListArch"}},
+	}
+	notesSince := func(from int) []string {
+		var out []string
+		for _, e := range g.ev.since(from) {
+			if e.what == "note" {
+				out = append(out, e.m.Text)
+			}
+		}
+		return out
+	}
+	eventLen := func() int {
+		g.ev.mu.Lock()
+		defer g.ev.mu.Unlock()
+		return len(g.ev.all)
+	}
+
+	// @all / <at type="all"/> must not produce archived notices.
+	n := eventLen()
+	if _, err := g.r.Post(t.Context(), person(ch, `<at type="all"/> hi`)); err != nil {
+		t.Fatal(err)
+	}
+	if notes := notesSince(n); len(notes) != 0 {
+		t.Fatalf("@all produced unexpected archived notes: %v", notes)
+	}
+
+	// Same name as an active agent must not produce a false archived notice.
+	g.h.archived[ch] = append(g.h.archived[ch], deliver.Agent{Session: "dup-arch", Member: "n1/agent:dup-arch", Call: "Act"})
+	n = eventLen()
+	if _, err := g.r.Post(t.Context(), person(ch, "@Act hi")); err != nil {
+		t.Fatal(err)
+	}
+	if notes := notesSince(n); len(notes) != 0 {
+		t.Fatalf("active nick clash produced unexpected archived notes: %v", notes)
+	}
+}

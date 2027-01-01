@@ -10,9 +10,9 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
-import { knowMe } from "../src/api/client";
+import { api, knowMe } from "../src/api/client";
 import type { App, ChannelMembers, Login } from "../src/api/types.gen";
-import { agentRow, msgOf, type AgentRow } from "../src/chat/channel/lib";
+import { agentRow, farAgentRow, msgOf, type AgentRow } from "../src/chat/channel/lib";
 import { AgentBars, GroupView, personWho } from "../src/chat/channel/page";
 import { sessionQuotaQ } from "../src/chats";
 import { channelLog } from "../src/chat/channel/log";
@@ -21,13 +21,13 @@ import { go, route, useUsageAt } from "../src/route";
 import { usePlaceName } from "../src/usage";
 import { grouped, ordered } from "../src/chat/channel/rows";
 import { MemberPic } from "../src/chat/channel/face";
-import { AgentFace } from "../src/chat/channel/members";
+import { AgentFace, RemoveAsk } from "../src/chat/channel/members";
 import { useNamed, usePeople } from "../src/chat/channel/person";
 import { useRecvGroups, type RecvGroups } from "../src/chat/channel/recv";
 import { WorkLine } from "../src/chat/work";
 import { collectSpans, resetSpans } from "../src/chat/spans";
-import { t } from "../src/i18n";
-import { agentOfRecord, CAN_ALL, CAN_NODE, CAN_NONE, canOf, localSession } from "../src/who";
+import { setLang, t } from "../src/i18n";
+import { agentOfRecord, CAN_ALL, CAN_NODE, CAN_NONE, canOf, localSession, noteMounted, recordOf, resetMounted } from "../src/who";
 import { setCarried, useCarried } from "../src/store";
 import { events, opened } from "../src/stream";
 import { Dialog } from "@base-ui/react/dialog";
@@ -40,7 +40,10 @@ import { farNode } from "../src/node";
 import { ChannelCard } from "../src/chat/channel/channelcard";
 import { TopRight } from "../src/chat/channel/top";
 import { sessionTags } from "../src/colors";
+import { useChannelWork } from "../src/chat/channel/workkey";
+import { writingOf } from "../src/chat/channel/workstate";
 import { SessionRow, sessionActions } from "../src/sidebar";
+import { sessionStatusText } from "../src/ui";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -105,9 +108,19 @@ const byK1 = () => [...asked, ...[...document.querySelectorAll("img")].map((i) =
 describe("what may be done with an agent here", () => {
   test("all of it for one of this Iridium's, one a node runs for it too; a node's own its line opened alone", () => {
     expect(canOf("home/agent:s1")).toEqual(CAN_ALL);
-    // Run by otae for this one: its id is this one's.
-    expect(localSession({ member: "home/agent:s1", node: "otae" })).toBe("s1");
-    expect(canOf({ member: "home/agent:s1", node: "otae" })).toEqual(CAN_ALL);
+    // Run by otae for this one: member ID uses its running node; bare session when mounted.
+    expect(localSession("otae/agent:s1")).toBeUndefined();
+    expect(canOf("otae/agent:s1")).toEqual(CAN_NODE);
+    expect(localSession({ member: "otae/agent:s1", node: "otae", local: true })).toBe("s1");
+    expect(canOf({ member: "otae/agent:s1", node: "otae", local: true })).toEqual(CAN_ALL);
+    noteMounted([{ member: "otae/agent:s1", session: "s1" }]);
+    try {
+      expect(localSession("otae/agent:s1")).toBe("s1");
+      expect(canOf("otae/agent:s1")).toEqual(CAN_ALL);
+      expect(agentOfRecord("s1")).toBe("otae/agent:s1");
+    } finally {
+      resetMounted();
+    }
     expect(canOf(kaede)).toEqual(CAN_NODE);
     expect(canOf({ id: "otae/agent:k1", _data: { node: "otae" } })).toEqual(CAN_NODE);
     expect(agentOfRecord("otae/k1")).toBe("otae/agent:k1");
@@ -230,7 +243,7 @@ describe("a node's channel's members", () => {
       joined: true,
       me: "home/win",
       members: [
-        { member: "home/agent:s1", session: "s1", nick: "Maki", agent: "claude", node: "kumo", model: "Opus 5.5 High" },
+        { member: "kumo/agent:s1", session: "s1", nick: "Maki", agent: "claude", node: "kumo", model: "Opus 5.5 High" },
         { member: "*" },
       ],
       apps: [],
@@ -238,13 +251,14 @@ describe("a node's channel's members", () => {
     };
     const channelAgent: AgentRow = {
       session: "s1",
-      member: "home/agent:s1",
+      member: "kumo/agent:s1",
       agent: "claude",
       nick: "Maki",
       name: "Opus 5.5 High",
       status: "idle",
       on: [],
       node: "kumo",
+      local: true,
     };
     let people: AgentRow[] = [];
     let others: AgentRow[] = [];
@@ -403,6 +417,8 @@ describe("a node's agent's menu (docs/link.md \"谁\"; kumo, 2026-12-08: 远端�
       sent.push({ method: init?.method ?? "GET", url, ...(init?.body ? { body: JSON.parse(String(init.body)) } : {}) });
       if (/\/templates$/.test(url) && (init?.method ?? "GET") === "GET") return new Response("[]", { headers: { "content-type": "application/json" } });
       if (url.endsWith("/v1/internal/sessions/otae%2Fk1")) return new Response(JSON.stringify(state("otae/k1", { node: "otae" })), { headers: { "content-type": "application/json" } });
+      if (url.endsWith("/v1/internal/sessions/otae%2Fs1")) return new Response(JSON.stringify(state("otae/s1", { node: "home", status: "running" })), { headers: { "content-type": "application/json" } });
+      if (url.endsWith("/v1/internal/sessions/otae%2Fk2")) return new Response(JSON.stringify(state("otae/k2", { node: "kumo", status: "running" })), { headers: { "content-type": "application/json" } });
       if (/\/members(\/|$)/.test(url)) return new Response(JSON.stringify({ channel: "otae/c1", joined: true, members: [] }), { headers: { "content-type": "application/json" } });
       return new Response("{}", { headers: { "content-type": "application/json" } });
     }) as typeof fetch;
@@ -415,7 +431,7 @@ describe("a node's agent's menu (docs/link.md \"谁\"; kumo, 2026-12-08: 远端�
       apps: [{ id: "otae", name: "otae", web: true, member: "otae/*", whole: true }],
       logins: [{ app: "otae", id: "u1", name: "otae", member: "otae/u1", node: "otae" }],
     });
-    client.setQueryData(["members", "c1"], { channel: "c1", joined: true, members: [{ member: "home/agent:s1", session: "s1", agent: "claude", nick: "Mio", on: [] }] });
+    client.setQueryData(["members", "c1"], { channel: "c1", joined: true, members: [{ member: "otae/agent:s1", session: "s1", agent: "claude", node: "otae", nick: "Mio", on: [] }] });
     client.setQueryData(["agents"], []);
     client.setQueryData(["templates", 0, "", ""], []);
     client.setQueryData(["appearances", 0, "", ""], []);
@@ -423,17 +439,411 @@ describe("a node's agent's menu (docs/link.md \"谁\"; kumo, 2026-12-08: 远端�
     client.setQueryData(["profile", "otae/c1", "otae/k1"], { name: "Kaede", persona: "Check the draft" });
   });
   afterEach(() => {
+    resetMounted();
     setCarried("session:otae/k1", undefined);
     setCarried("session:s1", undefined);
   });
   const item = (items: HTMLElement[], label: string) => items.find((i) => (i.textContent ?? "").startsWith(label))!;
 
+  test("a Link agent in this channel shows offline when its node disconnects", async () => {
+    client.setQueryData(["apps"], { apps: [app("otae", { type: "iridium", name: "otae", online: false }), app("home", { web: true })], logins: [] as Login[], invites: [] });
+    const row = { ...kaede, session: "s1", member: "otae/agent:s1", nick: "Mio", local: true };
+    setCarried("session:s1", state("s1", { node: "otae", live: false, status: "idle" }));
+    const host = await draw(<AgentFace channel="c1" a={row} call={() => {}} may />);
+    await act(async () => host.querySelector("button")!.click());
+    const card = document.body.querySelector('[role="dialog"]') ?? document.body;
+    const chip = card.querySelector('[data-node-chip="otae"]');
+    expect(chip).not.toBeNull();
+    expect(chip!.className).toContain("grayscale");
+  });
+
+  test("a three-node peer channel routes card, state, quota, and interrupt via the channel node without ?channel=", async () => {
+    const row = farAgentRow({ member: "kumo/agent:k1", node: "kumo", nick: "Kaede", agent: "claude", on: [] }, undefined, "otae");
+    expect(recordOf(row)).toBe("otae/k1");
+    expect(row.node).toBe("kumo");
+    expect(row.member).toBe("kumo/agent:k1");
+    setCarried("session:otae/k1", state("otae/k1", { node: "kumo", status: "running" }));
+    const host = await draw(<AgentFace channel="otae/c1" a={row} call={() => {}} may />);
+    const face = host.querySelector("button")!;
+    await act(async () => {
+      face.dispatchEvent(new PointerEvent("pointerover", { bubbles: true }));
+      face.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, clientX: 10, clientY: 10 }));
+    });
+    await until(() => document.querySelector("[role=menu][data-open] [role=menuitem]"));
+    await act(async () => item([...document.querySelectorAll<HTMLElement>("[role=menuitem]")], t("channel.stop")).click());
+    await until(() => sent.some((x) => x.url.endsWith("/interrupt")));
+    expect(asked.some((u) => u.includes("/v1/internal/members/otae%2Fagent%3Ak1"))).toBe(true);
+    expect(asked.some((u) => u.includes("/v1/internal/sessions/otae%2Fk1/quota"))).toBe(true);
+    expect(sent.filter((x) => x.url.endsWith("/interrupt")).map((x) => x.url)).toEqual(["/v1/internal/sessions/otae%2Fk1/interrupt"]);
+    expect(asked.filter((u) => u.includes("kumo%2F") || (/\/(members|sessions)\//.test(u) && u.includes("?channel=")))).toEqual([]);
+
+    // Same far channel otae/c1 when the agent is C's own session, or a 3rd-node session also mounted locally on C.
+    noteMounted([{ member: "kumo/agent:k2", session: "k2" }]);
+    expect(localSession("kumo/agent:k2")).toBe("k2");
+    const pwho = personWho({ id: "o1", name: "kumo" } as never, [], [], []);
+    for (const tc of [
+      { member: "home/agent:s1", session: "s1", nick: "Sora", node: undefined as string | undefined, userNode: undefined as string | undefined },
+      { member: "kumo/agent:k2", session: "k2", nick: "Rin", node: "kumo", userNode: "kumo" },
+    ]) {
+      const rec = `otae/${tc.session}`;
+      const r = farAgentRow({ member: tc.member, session: tc.session, nick: tc.nick, agent: "claude", node: tc.node, on: [] }, undefined, "otae");
+      expect(localSession(r)).toBeUndefined();
+      expect(recordOf(r)).toBe(rec);
+      expect(canOf(r)).toEqual(CAN_NODE);
+      setCarried(`session:${rec}`, state(rec, { node: tc.node ?? "home", status: "running" }));
+      const user = { id: tc.member, name: tc.nick, is_bot: true, _data: { agent: "claude", runs: "Claude Opus", ...(tc.userNode ? { node: tc.userNode } : {}) } };
+      const writing = msgOf({ id: "90", content: "Working...", user, created_at: 10, _data: { kind: "progress", session: tc.session, writing: true } } as never)!;
+      expect(writingOf([writing], rec, "otae")?.n).toBe(writing.n);
+      const grp = grouped(ordered([writing], new Map(), []), () => false)[0]!;
+      const gbox = await draw(<GroupView g={grp} channel="otae/c1" agents={[]} who={pwho} record={() => {}} call={() => {}} may quoted={() => undefined} bars={() => null} />);
+      const gface = gbox.querySelector<HTMLButtonElement>(`button[aria-label^="${tc.nick}"]`);
+      expect(gface, `avatar missing for ${tc.member} in otae/c1`).toBeTruthy();
+      sent.length = 0;
+      await act(async () => gface!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, clientX: 10, clientY: 10 })));
+      await until(() => document.querySelector("[role=menu][data-open] [role=menuitem]"));
+      await act(async () => item([...document.querySelectorAll<HTMLElement>("[role=menuitem]")], t("channel.stop")).click());
+      await until(() => sent.some((x) => x.url.endsWith("/interrupt")));
+      expect(sent.filter((x) => x.url.endsWith("/interrupt")).map((x) => x.url)).toEqual([`/v1/internal/sessions/otae%2F${tc.session}/interrupt`]);
+      await act(async () => void document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
+
+      let workRecs: string[] = [];
+      let pRows: AgentRow[] = [];
+      const fMembers: ChannelMembers = { channel: "otae/c1", joined: true, members: [{ member: tc.member, session: tc.session, nick: tc.nick, name: tc.nick, agent: "claude", node: tc.node, on: [] }], apps: [], logins: [] };
+      function WorkProbe() {
+        workRecs = useChannelWork("otae/c1", fMembers, true).ws.map((w) => recordOf(w.a));
+        pRows = usePeople(fMembers);
+        return null;
+      }
+      await draw(<WorkProbe />);
+      // Wait for async fetch responses so stale empty responses cannot hide regressions.
+      await act(async () => { await new Promise((res) => setTimeout(res, 50)); });
+      expect(workRecs).toEqual([rec]);
+      expect(pRows).toHaveLength(1);
+      expect(pRows[0]!.via).toBe("otae");
+      expect(localSession(pRows[0]!)).toBeUndefined();
+      expect(recordOf(pRows[0]!)).toBe(rec);
+      expect(canOf(pRows[0]!)).toEqual(CAN_NODE);
+      let unnamedRows: AgentRow[] = [];
+      const unnamedMembers: ChannelMembers = { channel: "otae/c1", joined: true, members: [{ member: tc.member, session: tc.session, name: "Gemini Neon", agent: "claude", node: tc.node, on: [] }], apps: [], logins: [] };
+      function UnnamedProbe() {
+        unnamedRows = usePeople(unnamedMembers);
+        return null;
+      }
+      await draw(<UnnamedProbe />);
+      expect(unnamedRows[0]!.call).toBe(tc.member);
+      setCarried(`session:${rec}`, undefined);
+    }
+    // RemoveAsk on C's own agent in A's channel must keep 取消 / 仅移出 / 移出并归档 (not treat it as a local single-channel agent).
+    const prevList = undefined;
+    setCarried("list", [{ id: "s1", agent: "claude", status: "idle", cwd: "/w", createdAt: 1, updatedAt: 2, in: ["otae/c1"], spawned: { channel: "otae/c1" } } as Session]);
+    try {
+      const ownInFar = farAgentRow({ member: "home/agent:s1", session: "s1", nick: "Sora", agent: "claude", on: [], ownership: { forChannel: true, home: "otae/c1", canArchive: true, mustArchive: false, runsIn: [{ channel: "home/c2", name: "Local2", archived: false }] } }, undefined, "otae");
+      await draw(<RemoveAsk channel="otae/c1" a={ownInFar} anchor={{ current: document.body }} open onOpenChange={() => {}} />);
+      const buttons = [...document.querySelectorAll<HTMLButtonElement>('[role="alertdialog"] button')].map((b) => b.textContent?.trim());
+      expect(buttons).toEqual([t("me.cancel"), t("channel.removeOnly"), t("channel.removeArchive")]);
+    } finally {
+      setCarried("list", prevList);
+    }
+  });
+
+  test("farMembers preserves ownership through RemoveAsk and sends expectedRev on far channels", async () => {
+    const cases: { name: string; ownership?: import("../src/api/types.gen").Ownership; buttons: string[]; expectRev?: number }[] = [
+      {
+        name: "home channel",
+        ownership: { forChannel: true, home: "otae/c1", canArchive: true, mustArchive: false, rev: 7, runsIn: [{ channel: "otae/c1", name: "One" }, { channel: "otae/c2", name: "Two" }] },
+        buttons: [t("me.cancel"), t("channel.removeOnly"), t("channel.removeArchive")],
+        expectRev: 7,
+      },
+      {
+        name: "non-home channel",
+        ownership: { forChannel: true, home: "otae/c2", canArchive: false, mustArchive: false, rev: 3, runsIn: [{ channel: "otae/c1", name: "One" }, { channel: "otae/c2", name: "Two" }] },
+        buttons: [t("me.cancel"), t("channel.remove")],
+      },
+      {
+        name: "last channel",
+        ownership: { forChannel: true, home: "otae/c1", canArchive: true, mustArchive: true, rev: 9, runsIn: [{ channel: "otae/c1", name: "One" }] },
+        buttons: [t("me.cancel"), t("channel.removeArchive")],
+        expectRev: 9,
+      },
+      {
+        name: "old node without ownership",
+        ownership: undefined,
+        buttons: [t("me.cancel"), t("channel.removeOnly"), t("channel.removeArchive")],
+      },
+    ];
+    for (const tc of cases) {
+      const calls: { method: string; url: string }[] = [];
+      globalThis.fetch = (async (u: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(u);
+        const method = init?.method ?? "GET";
+        calls.push({ method, url });
+        if (url.endsWith("/v1/guild.member.list")) {
+          return new Response(JSON.stringify({ data: [{ user: { id: "otae/agent:k1", name: "Kaede", _data: { node: "otae", agent: "claude" } }, nick: "Kaede" }] }), { status: 200, headers: { "content-type": "application/json" } });
+        }
+        if (url.includes("/v1/internal/channels/otae%2Fc1/members") && method === "GET") {
+          const member = { member: "otae/agent:k1", session: "k1", nick: "Kaede", agent: "claude", on: [], ...(tc.ownership ? { ownership: tc.ownership } : {}) };
+          return new Response(JSON.stringify({ channel: "c1", joined: true, members: [member], apps: [], logins: [] }), { status: 200, headers: { "content-type": "application/json" } });
+        }
+        if (method === "DELETE") {
+          return new Response(JSON.stringify({ channel: "c1", joined: true, members: [], apps: [], logins: [] }), { status: 200, headers: { "content-type": "application/json" } });
+        }
+        return new Response("{}", { status: 404 });
+      }) as typeof fetch;
+      const merged = await api.members("otae/c1");
+      expect(merged.members[0]?.ownership, tc.name).toEqual(tc.ownership);
+      const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      qc.setQueryData<ChannelMembers>(["members", "otae/c1"], merged);
+      const row = farAgentRow(merged.members[0]!, undefined, "otae");
+      const host = document.createElement("div");
+      document.body.appendChild(host);
+      const root = createRoot(host);
+      try {
+        await act(async () => {
+          root.render(
+            <QueryClientProvider client={qc}>
+              <Tooltip.Provider>
+                <RemoveAsk channel="otae/c1" a={row} anchor={{ current: document.body }} open onOpenChange={() => {}} />
+              </Tooltip.Provider>
+            </QueryClientProvider>,
+          );
+        });
+        const buttons = [...document.querySelectorAll<HTMLButtonElement>('[role="alertdialog"] button')];
+        expect(buttons.map((b) => b.textContent?.trim()), tc.name).toEqual(tc.buttons);
+        const archBtn = buttons.find((b) => b.textContent?.trim() === t("channel.removeArchive"));
+        if (archBtn) {
+          await act(async () => {
+            archBtn.click();
+          });
+          await until(() => calls.some((c) => c.method === "DELETE"));
+          const del = calls.find((c) => c.method === "DELETE")!;
+          expect(del.url, tc.name).toContain("?archive=1");
+          if (tc.expectRev !== undefined) {
+            expect(del.url, tc.name).toContain(`expectedRev=${tc.expectRev}`);
+          } else {
+            expect(del.url, tc.name).not.toContain("expectedRev=");
+          }
+        }
+      } finally {
+        await act(async () => root.unmount());
+        host.remove();
+        qc.clear();
+      }
+    }
+  });
+
+  test("RemoveAsk offers remove-only after non-409 archive failure and resets on reopen or member switch", async () => {
+    setLang("zh");
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const makeRow = (sid: string, nick: string) =>
+      agentRow(sid, {
+        member: `otae/agent:${sid}`,
+        session: sid,
+        nick,
+        agent: "claude",
+        on: [],
+        ownership: { forChannel: true, home: "otae/c1", canArchive: true, mustArchive: true, rev: 1, runsIn: [{ channel: "otae/c1", name: "One" }], otherChannelsCount: 0 },
+      });
+    const row1 = makeRow("s1", "Mio");
+    const row2 = makeRow("s2", "Rin");
+    const deletes: string[] = [];
+    let deleteStatus = 503;
+    let deleteBody: Record<string, string> = { code: "node_offline", message: "offline" };
+    let getCount = 0;
+    const prevFetch = globalThis.fetch;
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = (init?.method ?? "GET").toUpperCase();
+      if (method === "DELETE") {
+        deletes.push(url);
+        if (deleteStatus >= 400) {
+          return new Response(JSON.stringify(deleteBody), { status: deleteStatus, headers: { "content-type": "application/json" } });
+        }
+        return new Response(JSON.stringify({ channel: "c1", joined: true, members: [], apps: [], logins: [] }), { status: 200, headers: { "content-type": "application/json" } });
+      }
+      if (url.endsWith("/v1/guild.member.list")) {
+        return new Response(JSON.stringify({ data: [] }), { status: 200, headers: { "content-type": "application/json" } });
+      }
+      if (url.includes("/members") && method === "GET") {
+        getCount++;
+        return new Response(JSON.stringify({ channel: "c1", joined: true, members: [], apps: [], logins: [] }), { status: 200, headers: { "content-type": "application/json" } });
+      }
+      return new Response("{}", { status: 404 });
+    }) as typeof fetch;
+
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const root = createRoot(host);
+    const closed: boolean[] = [];
+    const render = async (open: boolean, a: ReturnType<typeof makeRow>) => {
+      await act(async () => {
+        root.render(
+          <QueryClientProvider client={qc}>
+            <Tooltip.Provider>
+              <RemoveAsk channel="otae/c1" a={a} anchor={{ current: document.body }} open={open} onOpenChange={(o) => closed.push(o)} />
+            </Tooltip.Provider>
+          </QueryClientProvider>,
+        );
+      });
+    };
+    const buttonLabels = () => [...document.querySelectorAll<HTMLButtonElement>('[role="alertdialog"] button')].map((b) => b.textContent?.trim());
+    const clickButton = async (label: string) => {
+      const btn = [...document.querySelectorAll<HTMLButtonElement>('[role="alertdialog"] button')].find((b) => b.textContent?.trim() === label);
+      expect(btn, label).toBeDefined();
+      await act(async () => {
+        btn!.click();
+      });
+    };
+
+    try {
+      // 1. Normally only 取消 and 移出并归档 are shown for a single-channel agent.
+      qc.setQueryData<ChannelMembers>(["members", "otae/c1"], { channel: "c1", joined: true, members: [{ member: row1.member, session: "s1", nick: "Mio", agent: "claude", on: [], ownership: row1.ownership }], apps: [], logins: [] });
+      await render(true, row1);
+      expect(buttonLabels()).toEqual([t("me.cancel"), t("channel.removeArchive")]);
+
+      // 2. 409 conflict refreshes members and does NOT reveal 仅移出.
+      deleteStatus = 409;
+      deleteBody = { code: "conflict", message: "ownership changed" };
+      const getsBefore = getCount;
+      await clickButton(t("channel.removeArchive"));
+      await until(() => deletes.length === 1 && getCount > getsBefore);
+      expect(buttonLabels()).toEqual([t("me.cancel"), t("channel.removeArchive")]);
+      expect(closed).toEqual([]);
+
+      // 3. Non-409 archive failure (e.g. 503 offline) keeps dialog open and reveals 仅移出.
+      deleteStatus = 503;
+      deleteBody = { code: "node_offline", message: "offline" };
+      await clickButton(t("channel.removeArchive"));
+      await until(() => buttonLabels().includes(t("channel.removeOnly")));
+      expect(closed).toEqual([]);
+
+      // 4. Closing and reopening resets 仅移出.
+      await render(false, row1);
+      await render(true, row1);
+      expect(buttonLabels()).toEqual([t("me.cancel"), t("channel.removeArchive")]);
+
+      // 5. Switching to another agent resets 仅移出 too.
+      await clickButton(t("channel.removeArchive"));
+      await until(() => buttonLabels().includes(t("channel.removeOnly")));
+      await render(true, row2);
+      expect(buttonLabels()).toEqual([t("me.cancel"), t("channel.removeArchive")]);
+
+      // 6. Clicking 仅移出 after failure sends a plain remove (no archive=1, no expectedRev).
+      await clickButton(t("channel.removeArchive"));
+      await until(() => buttonLabels().includes(t("channel.removeOnly")));
+      deleteStatus = 200;
+      const beforePlain = deletes.length;
+      await clickButton(t("channel.removeOnly"));
+      await until(() => deletes.length === beforePlain + 1);
+      expect(deletes[beforePlain]).not.toContain("archive=1");
+      expect(deletes[beforePlain]).not.toContain("expectedRev=");
+      await until(() => closed.includes(false));
+    } finally {
+      globalThis.fetch = prevFetch;
+      await act(async () => root.unmount());
+      host.remove();
+      qc.clear();
+    }
+  });
+
+  test("RemoveAsk follows fresh member ownership updates and uses locale-specific separators", async () => {
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const row = agentRow("s1", {
+      member: "home/agent:s1",
+      session: "s1",
+      nick: "Mio",
+      agent: "claude",
+      on: [],
+      ownership: { forChannel: true, home: "c1", canArchive: true, mustArchive: false, rev: 1, runsIn: [{ channel: "c1", name: "One" }, { channel: "c2", name: "Two" }, { channel: "c3", name: "Three" }], otherChannelsCount: 1 },
+    });
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const root = createRoot(host);
+    const render = async () => {
+      await act(async () => {
+        root.render(
+          <QueryClientProvider client={qc}>
+            <Tooltip.Provider>
+              <RemoveAsk channel="c1" a={row} anchor={{ current: document.body }} open onOpenChange={() => {}} />
+            </Tooltip.Provider>
+          </QueryClientProvider>,
+        );
+      });
+    };
+    try {
+      setLang("zh");
+      qc.setQueryData<ChannelMembers>(["members", "c1"], { channel: "c1", joined: true, members: [{ member: row.member, session: "s1", nick: "Mio", agent: "claude", on: [], ownership: row.ownership }], apps: [], logins: [] });
+      await render();
+      expect(document.querySelector('[role="alertdialog"]')?.textContent).toContain("“Two、Three”及另外 1 个频道");
+      expect(document.querySelector('[role="alertdialog"]')?.textContent).not.toContain("个其他频道");
+      // Simulate post-409 refetch updating cached ownership inside the open dialog.
+      await act(async () => {
+        qc.setQueryData<ChannelMembers>(["members", "c1"], {
+          channel: "c1",
+          joined: true,
+          members: [{ member: row.member, session: "s1", nick: "Mio", agent: "claude", on: [], ownership: { forChannel: true, home: "c1", canArchive: true, mustArchive: false, rev: 2, runsIn: [{ channel: "c1", name: "One" }, { channel: "c2", name: "Two" }, { channel: "c4", name: "Four" }], otherChannelsCount: 2 } }],
+          apps: [],
+          logins: [],
+        });
+      });
+      await until(() => document.querySelector('[role="alertdialog"]')?.textContent?.includes("“Two、Four”及另外 2 个频道"));
+      const summaryEl = [...(document.querySelector('[role="alertdialog"]')?.querySelectorAll("span") ?? [])].find((el) => el.children.length === 0 && el.textContent?.includes("“Two、Four”及另外 2 个频道"));
+      expect(summaryEl?.className).not.toContain("truncate");
+      expect(summaryEl?.className).toContain("whitespace-normal");
+      await act(async () => setLang("en"));
+      expect(document.querySelector('[role="alertdialog"]')?.textContent).toContain("“Two, Four” and 2 other channels");
+      // Four long channel names stay full and unwrapped-truncated in both zh and en.
+      await act(async () => {
+        setLang("zh");
+        qc.setQueryData<ChannelMembers>(["members", "c1"], {
+          channel: "c1",
+          joined: true,
+          members: [{
+            member: row.member,
+            session: "s1",
+            nick: "Mio",
+            agent: "claude",
+            on: [],
+            ownership: {
+              forChannel: true,
+              home: "c1",
+              canArchive: true,
+              mustArchive: false,
+              rev: 3,
+              runsIn: [
+                { channel: "c1", name: "HomeChannel" },
+                { channel: "c2", name: "VeryLongChannelAlphaName" },
+                { channel: "c3", name: "VeryLongChannelBetaName" },
+                { channel: "c4", name: "VeryLongChannelGammaName" },
+                { channel: "c5", name: "VeryLongChannelDeltaName" },
+              ],
+            },
+          }],
+          apps: [],
+          logins: [],
+        });
+      });
+      await until(() => document.querySelector('[role="alertdialog"]')?.textContent?.includes("VeryLongChannelAlphaName、VeryLongChannelBetaName、VeryLongChannelGammaName、VeryLongChannelDeltaName"));
+      await act(async () => setLang("en"));
+      expect(document.querySelector('[role="alertdialog"]')?.textContent).toContain("VeryLongChannelAlphaName, VeryLongChannelBetaName, VeryLongChannelGammaName, VeryLongChannelDeltaName");
+    } finally {
+      await act(async () => root.unmount());
+      host.remove();
+      setLang("zh");
+      qc.clear();
+    }
+  });
+
   test("a Link agent in this channel saves a template here by its local session ID", async () => {
-    const row = { ...kaede, session: "s1", member: "home/agent:s1", nick: "Mio" };
-    setCarried("session:s1", state("s1", { node: "otae" }));
-    const host = await draw(<AgentFace channel="c1" a={row} may />);
+    const row = { ...kaede, session: "s1", member: "otae/agent:s1", nick: "Mio", local: true };
+    setCarried("session:s1", state("s1", { node: "otae", status: "running" }));
+    const host = await draw(<AgentFace channel="c1" a={row} call={() => {}} may />);
+    expect(host.querySelector("button")!.getAttribute("aria-label")).toContain(sessionStatusText({ status: "running" }));
     const face = host.querySelector("button")!;
     await act(async () => face.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, clientX: 10, clientY: 10 })));
+    const items = [...document.querySelectorAll<HTMLElement>("[role=menuitem]")].map((x) => x.textContent ?? "");
+    for (const label of [t("channel.call"), t("channel.compact"), t("composer.model"), t("channel.stop"), t("channel.recv"), t("channel.approve"), t("channel.remove")]) {
+      expect(items.some((text) => text.startsWith(label)), `${label} missing in ${JSON.stringify(items)}`).toBe(true);
+    }
     const save = item([...document.querySelectorAll<HTMLElement>("[role=menuitem]")], t("profile.roleSave"));
     expect(save).toBeDefined();
     await act(async () => save.click());
@@ -441,7 +851,7 @@ describe("a node's agent's menu (docs/link.md \"谁\"; kumo, 2026-12-08: 远端�
   });
 
   test("each done there, by otae/k1, otae/agent:k1, otae/c1; nothing asked by k1 as this one's", async () => {
-    const box = await draw(<AgentFace channel="otae/c1" a={kaede} call={() => {}} record={() => {}} may size={28} />);
+    const box = await draw(<AgentFace channel="otae/c1" a={{ ...kaede, ownership: { forChannel: true, home: "otae/c1", canArchive: true, mustArchive: false } }} call={() => {}} record={() => {}} may size={28} />);
     const face = box.querySelector<HTMLButtonElement>("button[aria-label^='Kaede']")!;
     const open = async () => {
       await act(async () => face.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, clientX: 10, clientY: 10 })));
@@ -683,7 +1093,7 @@ test("a node's agent quota bars: right-click opens usage for its node session, p
   go({ name: "home" }, true);
 });
 
-const held: AgentRow = { ...kaede, member: "home/agent:h1", session: "h1", avatar: "/v1/internal/channels/h1/avatar?v=3" };
+const held: AgentRow = { ...kaede, member: "otae/agent:h1", session: "h1", avatar: "/v1/internal/channels/h1/avatar?v=3", local: true };
 const remoteQuota = { agent: "claude", at: Date.now(), windows: [{ group: "session", percent: 33 }] };
 
 test("a hosted Link agent keeps its own quota target before live state arrives", async () => {
@@ -749,7 +1159,7 @@ test("the members menu names a remote agent's node, none for local agents", asyn
     joined: true,
     members: [
       { member: "home/agent:s1", session: "s1", nick: "Sora", agent: "claude", on: [] },
-      { member: "home/agent:h1", session: "h1", nick: "Kaede", node: "otae", agent: "claude", on: [] },
+      { member: "otae/agent:h1", session: "h1", nick: "Kaede", node: "otae", agent: "claude", on: [] },
     ],
   });
   client.setQueryData(["scripts", "c1"], []);

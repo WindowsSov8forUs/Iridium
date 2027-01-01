@@ -217,7 +217,7 @@ func (f relayFacts) Session(id string) (relay.SessionFacts, bool) {
 func (f relayFacts) Computers(id string, o gate.Identity) (string, []assemble.Computer, bool) {
 	s := f.s
 	// A turn another Iridium called: the hosts and its person's computers there (farcomputers.go).
-	if s.heldBy(o.App, id) {
+	if s.peerDrives(o.App, id) {
 		if l, ok := s.linkOfWhose(o.App); ok {
 			return s.farComputersFor(id, l.ID, o)
 		}
@@ -277,7 +277,7 @@ var hostName = func() string {
 // role's words. The session adds its folder, language and mode.
 func (s *Server) selfText(id string) assemble.Self {
 	p := s.st.Profile(store.ChannelProfileKey(id))
-	out := assemble.Self{Session: id, ID: ident.AgentOf(s.self, id), Name: s.ch.Name(id), Ir: s.ownName(),
+	out := assemble.Self{Session: id, ID: s.agentID(id), Name: s.ch.Name(id), Ir: s.ownName(),
 		Machine: hostName, Color: string(s.agentColors.Get(id)), Role: p.Role, Persona: p.Persona, IR: s.m.HasIR(id)}
 	if st, err := s.m.State(id); err == nil {
 		out.Dir, out.Agent = st.Cwd, string(st.Agent)

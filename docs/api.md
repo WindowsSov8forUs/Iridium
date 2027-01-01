@@ -321,7 +321,7 @@ agent 在频道里（`docs/channels.md`）。`{id}` 是频道的 ID；给会话�
 | `GET /v1/internal/harness` | 本机 CLI 的安装来源、版本、可用操作、运行数、任务阶段和错误。pi 和 dsh 的 `addons` 列出额度插件，`installed` 表示已登记，`version` 为读到的实际版本，`newer` 为查到的 npm 更新版本（无更新、未查、未装或 `other` 非空时省略），`other` 为另行管理的来源。限 Member 或代其执行的 Agent。 |
 | `POST /v1/internal/harness` | 同上权限。管理 CLI 传 `{agent, action, stopIdle?}`，操作为 `check/install/upgrade/reinstall/uninstall`，`check` 同时查 CLI 与从 npm 安装的额度插件。操作程序时不可有回合或审批，停空闲进程须明确 `stopIdle:true`。额度插件操作传 `{"agent":"pi","action":"...","addon":"usage"}`（`agent` 也可为 `dsh`）：`addon-check` 只查插件（返回 200 与该行，不占任务位；任务运行中回 409 `busy`），`addon-install` 安装，`addon-upgrade` 由服务端重查 npm 最新版并升级，`addon-remove` 移除。pi 管理用户级 `pi-usage-for-iridium`，`dsh` 管理 `sdk` 配置下的 `dsh-usage-for-iridium`。插件变更在新会话生效，已有会话继续运行。`other` 非空时在原安装位置管理。除 `addon-check` 外所有操作返回 202 后轮询 GET，同一 Agent 同时只能执行一项。 |
 | `GET /v1/internal/agents/managed` | 管理员列出本节点的全部 Agent，其他登录只列自己开启的。每行的 `in` 只含可见频道。 |
-| `POST /v1/internal/agents/archive` | 传 `{sessions: [会话 ID], archived: true}` 归档并移出本节点全部频道。传 `false` 恢复会话，重新入群请在相应频道找回。仍挂在所选会话下的子会话一同处理。管理员指定不存在的会话时整批返回 404。普通登录指定未知或他人的会话时整批返回 403。 |
+| `POST /v1/internal/agents/archive` | 传 `{sessions: [会话 ID], archived: true}` 归档并移出本节点及已连接节点上的全部频道（清空无剩余 agent 的频道会直接归档而不发离开事件）。传 `false` 恢复会话，恢复后不属于任何频道、仍留在原频道的“归档”名单里，重新入群请在相应频道带回。仍挂在所选会话下的子会话一同处理。管理员指定不存在的会话时整批返回 404。普通登录指定未知或他人的会话时整批返回 403。 |
 | `GET`、`POST /v1/internal/templates`、`PATCH`、`DELETE /v1/internal/templates/{id}` | 模板含 `name`、`persona`、`avatar?`、`folder?`、`sort?`。省略头像保留原图，`PATCH` 传 `{"avatar":""}` 清除默认头像。见 `docs/channels.md`“模板与外观” |
 | `GET /v1/internal/templates/{id}/avatar` | 模板默认头像。默认返回 128px，`?size=large` 返回 512px，无头像时返回 404 |
 | `GET`、`POST /v1/internal/appearances`、`PATCH`、`DELETE /v1/internal/appearances/{id}` | 外观含 `name`、`avatar?`、`folder?`、`sort?`。两类卡均可在创建时给 `session` 从会话复制，给 `over` 覆盖指定 ID |
@@ -335,7 +335,7 @@ agent 在频道里（`docs/channels.md`）。`{id}` 是频道的 ID；给会话�
 | `PUT /v1/internal/channels/{id}/people` | `People {people}`：谁能在频道里说话，`["*"]` 或不给是所有人；人，或他回合里在这个频道的 agent，要在群里 |
 | `PUT`、`DELETE /v1/internal/channels/{id}/people/{person}` | → `ChannelMembers`：加一个、去一个，全写的 ID（Bot 是 `<节点>/bot:<ID>`）；同上 |
 | `PATCH /v1/internal/channels/{id}/members/{member}` | `MemberPatch {nick?, on?}`；`nick` 由真人或 Agent 设置，仅当前频道查重。`""` 回退到只读本名 `agentName`。Agent 改自己可用 `self`。重名返回 `409 nick_taken`。`on` 是唤醒（整份替换，`docs/channels.md`“唤醒”），频道里任何成员都能改任何 agent 的；回答的 `warn` 是订阅连成的圈 |
-| `DELETE /v1/internal/channels/{id}/members/{member}` | 移出（退订）一个 agent（`<节点>/agent:<会话>`；写得不全 422 `bad_id`，别的 400），它的会话照旧；频道自己的 agent 移不出（422 `no_such_member`）；只给人 |
+| `DELETE /v1/internal/channels/{id}/members/{member}` | 移出一个 agent（`<节点>/agent:<会话>`；写得不全 422 `bad_id`，别的 400）。普通移出时，若它仍在其他未归档频道里，会话继续工作（移出所属频道时归属转给最早加入的未归档频道）；从最后一个未归档频道移出也会归档。传 `?archive=1` 仅限所属频道执行（其他频道 403；传 `?expectedRev=` 且归属已变返回 409），归档并从本节点及已连接节点的全部频道移出。真人归档仍在其他未归档频道里的 agent 时，须在该频道是非访客（含共享了该频道的 Link 上的管理成员）。频道里的 agent 也能移出 agent（含自身），但只能归档它启动的会话；若该会话仍在其他未归档频道里，其持有人也须是非访客。 |
 | `GET /v1/internal/sessions/{id}/injections` | 频道给过这个 agent 什么，新的在前：`Injection {id, seq, input, at, record}`；`record` 是 `{kind, parts: [{kind, sections: [{name, chars}], chars}], chars, text}`（`docs/inputs.md`“记账”） |
 
 - 携带状态 `channels`：一个只增的数，任何频道的成员变了就加一；页面据此重读成员。

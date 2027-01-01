@@ -37,8 +37,13 @@ import (
 // sessions connection.
 func pairLink(t *testing.T, a, b *live) *sessions.Remote {
 	t.Helper()
+	return pairLinkTo(t, a, b, b.base)
+}
+
+func pairLinkTo(t *testing.T, a, b *live, targetURL string) *sessions.Remote {
+	t.Helper()
 	var made serverlink.View
-	a.want(200, "socket", "POST", "/v1/internal/serverlinks", serverlink.NewLink{Name: "Bee", URL: b.base, As: "east",
+	a.want(200, "socket", "POST", "/v1/internal/serverlinks", serverlink.NewLink{Name: "Bee", URL: targetURL, As: "east",
 		Users: []api.MachineMember{{Who: b.s.self + "/*", All: true, Harness: []string{"*"}}}}, &made)
 	deadline := time.Now().Add(10 * time.Second)
 	for {
@@ -282,14 +287,28 @@ func TestFarMember(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitUntil(t, 10*time.Second, "started ahead at A", live(true))
-	// Out of the channel: A is told, and it is forgotten here.
+	// Out of its sole channel: channel-owned far agent archives at A and stays
+	// in ch's archived list on B; a standalone session leaving is detached completely.
 	b.want(200, "web", "DELETE", "/v1/internal/channels/"+ch+"/members/"+ident.AgentOf(b.s.self, far), nil, nil)
-	if b.s.far.Far(far) != "" {
-		t.Fatal("still routed there")
+	waitUntil(t, 5*time.Second, "archived at A", func() bool {
+		st, err := a.s.m.State(far)
+		return err == nil && st.Archived
+	})
+	if len(b.s.archivedOf(ch)) != 1 {
+		t.Fatalf("expected far agent in archived list, got %+v", b.s.archivedOf(ch))
+	}
+	ownSID, err := a.s.m.Create(context.Background(), api.NewSession{Agent: api.AgentClaude, Cwd: a.work}, "网页")
+	if err != nil {
+		t.Fatal(err)
+	}
+	b.want(200, "web", "POST", "/v1/internal/channels/"+ch+"/members", api.NewMember{Session: ownSID, Node: rm.App}, nil)
+	b.want(200, "web", "DELETE", "/v1/internal/channels/"+ch+"/members/"+ident.AgentOf(b.s.self, ownSID), nil, nil)
+	if b.s.far.Far(ownSID) != "" {
+		t.Fatal("standalone session still routed there")
 	}
 	// A late snapshot from the old stream cannot restore detached state.
-	rm.OnState("context:"+far, []byte(`{"used":17}`))
-	for _, key := range []string{"session:" + far, "context:" + far} {
+	rm.OnState("context:"+ownSID, []byte(`{"used":17}`))
+	for _, key := range []string{"session:" + ownSID, "context:" + ownSID} {
 		if got := b.s.hub.Get(key); string(got) != "null" {
 			t.Fatalf("still carrying %s", key)
 		}
@@ -919,10 +938,12 @@ func TestFarAgentCard(t *testing.T) {
 	for _, node := range []*live{a, b} {
 		var rows []api.ManagedAgent
 		node.want(200, "web", "GET", "/v1/internal/agents/managed", nil, &rows)
-		if !slices.ContainsFunc(rows, func(row api.ManagedAgent) bool {
-			return row.ID == far && (node == a || len(row.In) == 1 && row.In[0].ID == ch)
-		}) {
-			t.Fatalf("managed at %s: %+v", node.s.self, rows)
+		hasFar := slices.ContainsFunc(rows, func(row api.ManagedAgent) bool { return row.ID == far })
+		if node == a && !hasFar {
+			t.Fatalf("managed at running node %s missing %s: %+v", node.s.self, far, rows)
+		}
+		if node == b && hasFar {
+			t.Fatalf("managed at channel node %s leaked remote %s: %+v", node.s.self, far, rows)
 		}
 	}
 
@@ -982,13 +1003,10 @@ func TestFarAgentCard(t *testing.T) {
 	for _, id := range []string{old, ch} {
 		b.want(200, "web", "POST", "/v1/internal/channels/archive", api.ArchiveChannels{Channels: []string{id}, Archived: &on}, nil)
 	}
-	if b.s.ch.In(old, far) || len(b.s.archivedOf(old)) != 1 {
-		t.Fatal("archived subscription not moved to recoverable members")
-	}
+	waitCond(t, "channel archive releases peer and archives both memberships", func() bool {
+		return !b.s.ch.In(old, far) && len(b.s.archivedOf(old)) == 1 && !b.s.ch.In(ch, far) && a.s.remoteHolder(far) == ""
+	})
 	checkSnapshot()
-	if a.s.remoteHolder(far) != "" || b.s.ch.In(ch, far) {
-		t.Fatal("channel archive did not release the peer")
-	}
 }
 
 // An agent of A puts itself in a channel of B's (docs/link.md "加入"): a member there as one A

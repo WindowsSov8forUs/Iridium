@@ -19,7 +19,7 @@ export function CardFrame({ label, leaving, children, className }: { label: stri
  *  card), the summary under it, cut to one line till the details open; the keys at the end, under
  *  it on a narrow card. extra: rows that change the answer (switches), under the head; on a
  *  narrow card above the keys, so the keys come last. */
-export function CardHead({ icon, title, tag, summary, mono, open, setOpen, keys, extra }: { icon: ReactNode; title: string; tag?: string; summary?: ReactNode; mono?: boolean; open?: boolean; setOpen?: (o: boolean) => void; keys: ReactNode; extra?: ReactNode }) {
+export function CardHead({ icon, title, tag, summary, wrapSummary, mono, open, setOpen, keys, extra }: { icon: ReactNode; title: string; tag?: string; summary?: ReactNode; wrapSummary?: boolean; mono?: boolean; open?: boolean; setOpen?: (o: boolean) => void; keys: ReactNode; extra?: ReactNode }) {
   const body = (
     <>
       <span className="mt-0.5 shrink-0 text-ink-2">{icon}</span>
@@ -30,7 +30,7 @@ export function CardHead({ icon, title, tag, summary, mono, open, setOpen, keys,
           {setOpen && <ChevronDown size={13} className="shrink-0 text-ink-4 transition-transform duration-(--dur-2) ease-(--ease-out)" style={{ transform: open ? "rotate(180deg)" : undefined }} aria-hidden />}
         </span>
         {tag && <span className="block truncate text-xs leading-5 text-ink-3 @[34rem]:hidden">{tag}</span>}
-        {summary && <span className={cn("block text-xs leading-5 text-ink-2", mono && "font-mono", open ? "break-all whitespace-pre-wrap" : "truncate")}>{summary}</span>}
+        {summary && <span className={cn("block text-xs leading-5 text-ink-2", mono && "font-mono", open ? "break-all whitespace-pre-wrap" : wrapSummary ? "wrap-break-word whitespace-normal" : "truncate")}>{summary}</span>}
       </span>
     </>
   );

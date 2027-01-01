@@ -171,36 +171,40 @@ describe("SettingsWindow with Link drag-to-reorder", () => {
 });
 
 describe("RemoveAsk single-channel archive enforcement", () => {
-  function Harness({ channel, member }: { channel: string; member: string }) {
+  function Harness({ channel, member, ownership }: { channel: string; member: string; ownership: import("../src/api/types.gen").Ownership }) {
     const anchor = useRef<HTMLButtonElement>(null);
     return (
       <>
         <button ref={anchor} type="button">anchor</button>
-        <RemoveAsk channel={channel} member={member} nick="Mika" anchor={anchor} open onOpenChange={() => {}} />
+        <RemoveAsk channel={channel} a={{ session: "ag1", member, agent: "claude", nick: "Mika", name: "", status: "idle", on: [], ownership }} anchor={anchor} open onOpenChange={() => {}} />
       </>
     );
   }
 
-  test("hides 仅移出 when channel-owned agent is only in this unarchived channel", async () => {
+  test("hides 仅移出 when server says mustArchive (including archived other channels)", async () => {
     const list: Session[] = [
       { id: "ch1", agent: "claude", status: "idle", channel: true, cwd: "/w", createdAt: 1, updatedAt: 2 } as Session,
-      { id: "ag1", agent: "claude", status: "idle", cwd: "/w", createdAt: 1, updatedAt: 2, in: ["ch1"], spawned: { channel: "ch1" } } as Session,
+      { id: "ag1", agent: "claude", status: "idle", cwd: "/w", createdAt: 1, updatedAt: 2, in: ["ch1"] } as Session,
+      { id: "kid1", agent: "claude", status: "idle", cwd: "/w", createdAt: 1, updatedAt: 2, launcher: "ag1" } as Session,
     ];
     setCarried("list", list);
-    await draw(<Harness channel="ch1" member="home/agent:ag1" />);
+    await draw(<Harness channel="ch1" member="home/agent:ag1" ownership={{ forChannel: true, home: "home/ch1", canArchive: true, mustArchive: true, runsIn: [{ channel: "peer/ch2", name: "PeerTwo", archived: true }] }} />);
     const buttons = [...document.querySelectorAll<HTMLButtonElement>('[role="alertdialog"] button')].map((b) => b.textContent?.trim());
     expect(buttons).toContain(t("channel.removeArchive"));
     expect(buttons).not.toContain(t("channel.removeOnly"));
+    const text = document.querySelector('[role="alertdialog"]')?.textContent ?? "";
+    expect(text).toContain("PeerTwo");
+    expect(text).toContain(t("channel.removeArchiveHungSuffix", { n: 1 }));
   });
 
   test("keeps 仅移出 when channel-owned agent is also in another unarchived channel", async () => {
     const list: Session[] = [
       { id: "ch1", agent: "claude", status: "idle", channel: true, cwd: "/w", createdAt: 1, updatedAt: 2 } as Session,
       { id: "ch2", agent: "claude", status: "idle", channel: true, cwd: "/w", createdAt: 1, updatedAt: 2 } as Session,
-      { id: "ag1", agent: "claude", status: "idle", cwd: "/w", createdAt: 1, updatedAt: 2, in: ["ch1", "ch2"], spawned: { channel: "ch1" } } as Session,
+      { id: "ag1", agent: "claude", status: "idle", cwd: "/w", createdAt: 1, updatedAt: 2, in: ["ch1", "ch2"] } as Session,
     ];
     setCarried("list", list);
-    await draw(<Harness channel="ch1" member="home/agent:ag1" />);
+    await draw(<Harness channel="ch1" member="home/agent:ag1" ownership={{ forChannel: true, home: "home/ch1", canArchive: true, mustArchive: false, runsIn: [{ channel: "home/ch2", name: "Two", archived: false }] }} />);
     const buttons = [...document.querySelectorAll<HTMLButtonElement>('[role="alertdialog"] button')].map((b) => b.textContent?.trim());
     expect(buttons).toContain(t("channel.removeArchive"));
     expect(buttons).toContain(t("channel.removeOnly"));

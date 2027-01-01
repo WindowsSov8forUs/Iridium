@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/kumoSleeping/iridium/internal/ident"
 	"github.com/kumoSleeping/iridium/internal/search"
 )
 
@@ -565,6 +564,12 @@ func (s *Store) PutChannelMember(m ChannelMember) error {
 // JoinChannelMember checks the nickname and writes the membership in one transaction.
 // A restore can assign a free channel nickname without changing the agent’s base name.
 func (s *Store) JoinChannelMember(m *ChannelMember, fromArchive bool, scope NickScope) error {
+	return s.JoinChannelMemberWith(m, fromArchive, scope, nil)
+}
+
+// JoinChannelMemberWith runs inTx (if non-nil) inside the same SQLite
+// transaction as inserting the channel membership row.
+func (s *Store) JoinChannelMemberWith(m *ChannelMember, fromArchive bool, scope NickScope, inTx func(*sql.Tx) error) error {
 	if m.Joined == 0 {
 		m.Joined = now()
 	}
@@ -577,7 +582,13 @@ func (s *Store) JoinChannelMember(m *ChannelMember, fromArchive bool, scope Nick
 		_, err = tx.Exec(`INSERT INTO channel_members (channel, member, triggers, seen, joined_at, nick, approvers) VALUES (?, ?, ?, ?, ?, ?, ?)
           ON CONFLICT (channel, member) DO UPDATE SET triggers = excluded.triggers, approvers = excluded.approvers`,
 			m.Channel, m.Member, m.Triggers, m.Seen, m.Joined, m.Nick, m.Approvers)
-		return err
+		if err != nil {
+			return err
+		}
+		if inTx != nil {
+			return inTx(tx)
+		}
+		return nil
 	})
 	if err == nil && m.Nick != "" {
 		s.nameRevision.Add(1)
@@ -607,6 +618,7 @@ func (s *Store) SetChannelSeen(channel, member string, seq int64) error {
 // old (session_before).
 func (s *Store) MoveAgent(old, next string) error {
 	defer s.facesChanged()
+	oldID, nextID := s.AgentID(old), s.AgentID(next)
 	tx, err := s.db.Begin()
 	if err != nil {
 		return err
@@ -616,15 +628,15 @@ func (s *Store) MoveAgent(old, next string) error {
 		q    string
 		args []any
 	}{
-		{`UPDATE OR REPLACE channel_members SET member = ? WHERE member = ?`, []any{ident.AgentOf(s.Node(), next), ident.AgentOf(s.Node(), old)}},
-		{`UPDATE channel_members SET approvers = replace(approvers, ?, ?) WHERE instr(approvers, ?) > 0`, []any{`"` + ident.AgentOf(s.Node(), old) + `"`, `"` + ident.AgentOf(s.Node(), next) + `"`, `"` + ident.AgentOf(s.Node(), old) + `"`}},
+		{`UPDATE OR REPLACE channel_members SET member = ? WHERE member = ?`, []any{nextID, oldID}},
+		{`UPDATE channel_members SET approvers = replace(approvers, ?, ?) WHERE instr(approvers, ?) > 0`, []any{`"` + oldID + `"`, `"` + nextID + `"`, `"` + oldID + `"`}},
 		{`UPDATE OR REPLACE agent_names SET session = ? WHERE session = ?`, []any{next, old}},
 		{`UPDATE OR REPLACE avatars SET key = ? WHERE key = ?`, []any{"c:" + next, "c:" + old}},
 		{`UPDATE OR REPLACE avatars SET key = ? WHERE key = ?`, []any{SessionTemplateProfileKey(next), SessionTemplateProfileKey(old)}},
 		{`UPDATE OR REPLACE meta SET key = ? WHERE key = ?`, []any{"spawned:" + next, "spawned:" + old}},
 		{`UPDATE OR REPLACE profiles SET key = ? WHERE key = ?`, []any{"c:" + next, "c:" + old}},
 		{`UPDATE OR REPLACE profiles SET key = ? WHERE key = ?`, []any{SessionTemplateProfileKey(next), SessionTemplateProfileKey(old)}},
-		{`UPDATE OR REPLACE packs_worn SET who = ? WHERE who = ?`, []any{ident.AgentOf(s.Node(), next), ident.AgentOf(s.Node(), old)}},
+		{`UPDATE OR REPLACE packs_worn SET who = ? WHERE who = ?`, []any{nextID, oldID}},
 		{`UPDATE OR REPLACE avatars SET key = ? WHERE key = ?`, []any{"b:c:" + next, "b:c:" + old}},
 		{`UPDATE OR REPLACE profile_told SET session = ? WHERE session = ?`, []any{next, old}},
 		{`INSERT OR REPLACE INTO session_before (session, before, at) VALUES (?, ?, ?)`, []any{next, old, now()}},
@@ -633,7 +645,14 @@ func (s *Store) MoveAgent(old, next string) error {
 			return err
 		}
 	}
-	return tx.Commit()
+	if err := moveOwnershipTx(tx, old, next, oldID, nextID); err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	s.clearing.Delete(old)
+	return nil
 }
 
 // RenameSession names session old next everywhere this database names it, in one transaction:

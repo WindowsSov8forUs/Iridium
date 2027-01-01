@@ -19,7 +19,7 @@ import { CardHead, MainKey, SecondKey } from "../../card";
 import { WorkingDirectory } from "../../directory";
 import { t, useLang } from "../../i18n";
 import { ModeMark, modeName } from "../../modes";
-import { getCarried, setCarried, rowIn, useCarried, useContextState, useList, useListRow, useSession, useRowField, useCarriedPick } from "../../store";
+import { getCarried, setCarried, useCarried, useContextState, useList, useListRow, useSession, useRowField, useCarriedPick } from "../../store";
 import { errText, toast } from "../../toast";
 import { useHostAccess } from "../../data";
 import { TagDots } from "../../colors";
@@ -38,8 +38,8 @@ import { useFacePop } from "../facepop";
 import { cardAhead, cardQ, patchChannelMember, prefetchEdit, profileQ, saveNickname, useMembers } from "./gate";
 import { useAhead } from "../../prefetch";
 import { recordAhead, showRecord } from "../recordopen";
-import { callOf, validNick, type AgentRow } from "./lib";
-import { agentOfRecord, canOf, isAgent, localSession, othersOf, recordOf, who, type Can } from "../../who";
+import { callOf, removeAskView, validNick, type AgentRow } from "./lib";
+import { agentOfRecord, canOf, isAgent, localSession, noteMounted, othersOf, recordOf, who, type Can } from "../../who";
 import { nodeStateAhead, sessionQuotaQ } from "../../chats";
 import { openUsage, type UsageAt } from "../../route";
 import { memberMenu, type MenuKey } from "./menu";
@@ -84,7 +84,7 @@ function Pic({ a, size, logo }: { a: AgentRow; size: number; logo: number }) {
 
 /** A node's agent (who.ts): its state as its node gave it (chats.ts nodeStateAhead), by
  *  "<node>/<session>" (recordOf); none for one of this Iridium's. */
-const nodeRec = (a: AgentRow) => (who(a.member).node && isAgent(a.member) ? recordOf(a) : null);
+const nodeRec = (a: AgentRow) => (isAgent(a.member) && !localSession(a) && (a.via || who(a.member).node) ? recordOf(a) : null);
 
 /** A local member's lamp comes with its row. For another node's member
  *  the card waits for its state. The face can use the row meanwhile. */
@@ -112,7 +112,8 @@ export function AgentFace({ channel, a, can = canOf(a), call, record, may, size 
   const rec = nodeRec(a);
   const seen = useAhead(
     () => {
-      cardAhead(qc, a.member);
+      if (!isFar(channel) && localSession(a)) noteMounted([a]);
+      cardAhead(qc, rec ? agentOfRecord(rec) : a.member, !!rec);
       if (may && channel) {
         void qc.prefetchQuery({ queryKey: ["members", channel], queryFn: () => api.members(channel), staleTime: 5_000 });
       }
@@ -542,7 +543,7 @@ export function MemberAsks({ channel, anchor, asked, done }: { channel: string; 
   if (!x) return null;
   const open = (kind: AskKind) => asked?.kind === kind;
   const set = (o: boolean) => !o && done();
-  return <RemoveAsk channel={channel} member={x.a.member} nick={x.a.nick} anchor={anchor} open={open("remove")} onOpenChange={set} />;
+  return <RemoveAsk channel={channel} a={x.a} anchor={anchor} open={open("remove")} onOpenChange={set} />;
 }
 
 /** A member's menu, at a point: its items (MemberItems) in a menu of their own. */
@@ -777,40 +778,47 @@ const hungUnder = (id: string, list: Session[]): number => {
  *  一个实现"). A session started for this channel (spawned here) is archived with it, the main
  *  key, those it started too, how many said; 仅移出 keeps it (it shows in its folder then). One
  *  that was not (brought in by an ir) only leaves: its session stays (otae, 2026-11-23). */
-export function RemoveAsk({ channel, member, nick, anchor, open, onOpenChange }: { channel: string; member: string; nick: string; anchor: RefObject<HTMLElement | null>; open: boolean; onOpenChange: (o: boolean) => void }) {
+export function RemoveAsk({ channel, a, anchor, open, onOpenChange }: { channel: string; a: AgentRow; anchor: RefObject<HTMLElement | null>; open: boolean; onOpenChange: (o: boolean) => void }) {
+  const { member, nick } = a;
   const qc = useQueryClient();
   const list = useList();
   const [busy, setBusy] = useState<"" | "out" | "archive">("");
+  const [archiveFailed, setArchiveFailed] = useState(false);
+  useEffect(() => {
+    setArchiveFailed(false);
+  }, [open, member, channel]);
   const done = () => onOpenChange(false);
-  const id = localSession(member) ?? "";
-  const s = id ? rowIn(list, id) : undefined;
-  // One another Iridium runs for this one: no row in the list, its state (the channel's agents',
-  // carried) says where it was started.
-  const st = useSession(id && !s ? id : null);
-  const spawned = s?.spawned ?? st?.spawned;
-  // Whether this agent also belongs to another unarchived channel (so plain 移出 keeps it alive there).
-  const inOtherChannel = (() => {
-    if (!id) return false;
-    const channels = s?.in ?? st?.in ?? [];
-    if (channels.some((c) => c !== channel && !(rowIn(list, c)?.archived))) return true;
-    return !!list?.some((c) => c.channel && !c.archived && c.id !== channel && c.agents?.some((a) => a.session === id));
-  })();
-  // Channel-owned agents cannot survive outside channels (kumo #871, #881):
-  // when this is its only unarchived channel, only offer 移出并归档 (no 仅移出).
-  const mustArchive = !!spawned && !inOtherChannel && (!isFar(channel) || (st?.in?.length ?? 0) <= 1);
-  const canArchive = isFar(channel) || mustArchive || (!!spawned && spawned.channel === channel);
+  const lang = useLang();
+  const fresh = useMembers(channel)?.members.find((m) => m.member === a.member);
+  const id = localSession(a) ?? "";
+  const ownership = fresh ? fresh.ownership : a.ownership;
+  const { otherVisible, otherHidden, canArchive, mustArchive, rev } = isFar(channel) && !ownership
+    ? { otherVisible: [], otherHidden: 0, canArchive: true, mustArchive: false, rev: undefined }
+    : removeAskView(ownership, channel);
+  const bare = (full?: string) => (!full ? "" : full.includes("/") ? full.slice(full.indexOf("/") + 1) : full);
   const hung = canArchive && list ? hungUnder(id, list) : 0;
+  const summary = (() => {
+    if (!canArchive) return t("channel.removeHint");
+    const names = otherVisible.map((r) => r.name || bare(r.channel)).join(lang === "zh" ? "、" : ", ");
+    const hungSuffix = hung ? t("channel.removeArchiveHungSuffix", { n: hung }) : "";
+    if (names && otherHidden > 0) return t("channel.removeArchiveOtherBoth", { names, n: otherHidden }) + hungSuffix;
+    if (names) return t("channel.removeArchiveOtherNames", { names }) + hungSuffix;
+    if (otherHidden > 0) return t("channel.removeArchiveOtherCount", { n: otherHidden }) + hungSuffix;
+    return hung ? t("channel.removeArchiveHintN", { n: hung }) : t("channel.removeArchiveHint");
+  })();
   const out = async (archive: boolean) => {
     setBusy(archive ? "archive" : "out");
     try {
       // 移出并归档 in the one request (the server archives it first, then takes it out): the list
       // never has it out and not yet archived, shown in its folder a moment (kumo, 2026-11-26).
-      const ms = archive && id ? await change(id, { archived: true }, () => api.removeMember(channel, member, true)) : await api.removeMember(channel, member, archive);
+      const ms = archive && id ? await change(id, { archived: true }, () => api.removeMember(channel, member, true, rev)) : await api.removeMember(channel, member, archive, archive ? rev : undefined);
       // A node's channel's asked again (its rows are its node's: api.ts farMembers).
       if (isFar(channel)) void qc.invalidateQueries({ queryKey: ["members", channel] });
       else qc.setQueryData<ChannelMembers>(["members", channel], ms);
       done();
     } catch (e) {
+      if ((e as { body?: { code?: string } })?.body?.code === "conflict") void qc.invalidateQueries({ queryKey: ["members", channel] });
+      else if (archive) setArchiveFailed(true);
       toast(t("err.action"), { error: true, description: errText(e) });
     } finally {
       setBusy("");
@@ -823,12 +831,13 @@ export function RemoveAsk({ channel, member, nick, anchor, open, onOpenChange }:
         <CardHead
           icon={<UserMinus size={16} />}
           title={title}
-          summary={canArchive ? (hung ? t("channel.removeArchiveHintN", { n: hung }) : t("channel.removeArchiveHint")) : t("channel.removeHint")}
+          summary={summary}
+          wrapSummary
           keys={
             canArchive ? (
               <>
                 <SecondKey onClick={done}>{t("me.cancel")}</SecondKey>
-                {!mustArchive && (
+                {(!mustArchive || archiveFailed) && (
                   <SecondKey disabled={!!busy} onClick={() => void out(false)}>
                     {t("channel.removeOnly")}
                   </SecondKey>

@@ -447,12 +447,22 @@ func (s *Server) sessionGuard(next http.Handler) http.Handler {
 		// Another Iridium's channel or agent: what a member does to it done there (linknode.go
 		// nodeSessionAct); the rest its routes answer for who reads what it shares.
 		if app, sid, remote := s.remoteID(id); remote {
-			if _, escSub, _ := strings.Cut(rest, "/"); nodeSessionAct(r.Method, sub) {
-				s.nodeSessionSend(w, r, app, sid, escSub)
+			if s.far != nil && s.far.Far(sid) == app {
+				tail := ""
+				if i := strings.IndexByte(rest, '/'); i >= 0 {
+					tail = rest[i:]
+				}
+				id = sid
+				r.URL.Path = "/v1/internal/sessions/" + sid + tail
+				r.URL.RawPath = "/v1/internal/sessions/" + url.PathEscape(sid) + tail
+			} else {
+				if _, escSub, _ := strings.Cut(rest, "/"); nodeSessionAct(r.Method, sub) {
+					s.nodeSessionSend(w, r, app, sid, escSub)
+					return
+				}
+				next.ServeHTTP(w, r)
 				return
 			}
-			next.ServeHTTP(w, r)
-			return
 		}
 		c := callerOf(r)
 		// A guest at an agent of a channel it is in: what a member does (guestcan.go).

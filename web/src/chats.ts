@@ -11,7 +11,7 @@ import { overheard } from "./chat/channel/overhear";
 import { thumbSide } from "./chat/picdims";
 import { seedSpans, waitWork } from "./chat/spans";
 import { getCarried, setCarried } from "./store";
-import { isFar } from "./node";
+import { farNode, isFar } from "./node";
 import type { Copy } from "./device/chats";
 import { recordID, who } from "./who";
 
@@ -555,12 +555,12 @@ export const sessionQuotaQ = (session: string, _model?: string) => ({
 });
 
 /** A node's channel's agents (its members, who.ts), their states and quotas asked ahead. */
-const nodeAgentsAhead = (members: { member: string; node?: string }[]) =>
+const nodeAgentsAhead = (members: { member: string; node?: string }[], chNode?: string) =>
   Promise.all(
     members.flatMap((m) => {
       const w = who(m);
       if (w.kind !== "agent" || !w.node || !w.session) return [];
-      const id = recordID(w.session, w.node);
+      const id = recordID(w.session, chNode || w.node);
       return [nodeStateAhead(id), queryClient.prefetchQuery(sessionQuotaQ(id)).catch(() => {})];
     }),
   ).then(() => {});
@@ -771,7 +771,7 @@ function refreshLinked(id: string, init?: RequestInit) {
       (m) => {
         if (init?.signal?.aborted) return;
         queryClient.setQueryData(["members", id], m);
-        return nodeAgentsAhead(m.members);
+        return nodeAgentsAhead(m.members, farNode(id));
       },
       () => {},
     ),

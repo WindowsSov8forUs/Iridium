@@ -131,17 +131,23 @@ type ShowKey struct{ Agent, Session string }
 
 // ShowAll restores a tree and reassigns only names taken while archived.
 func (s *Store) ShowAll(keys []ShowKey) (bool, error) {
-	defer s.shownChanged()
 	var changed bool
 	var redraw []string
+	var flipped []string
+	seenFlip := map[string]bool{}
 	err := s.Tx(func(tx *sql.Tx) error {
 		for _, key := range keys {
 			var on bool
 			err := tx.QueryRow(`SELECT shown FROM shown WHERE agent = ? AND session = ?`, key.Agent, key.Session).Scan(&on)
+			hadRow := err == nil
 			if err != nil && !errors.Is(err, sql.ErrNoRows) {
 				return err
 			}
 			if !on {
+				if hadRow && !seenFlip[key.Session] {
+					seenFlip[key.Session] = true
+					flipped = append(flipped, key.Session)
+				}
 				if key.Agent != "" {
 					taken, err := s.needsNewName(tx, key.Session)
 					if err != nil {
@@ -163,8 +169,14 @@ func (s *Store) ShowAll(keys []ShowKey) (bool, error) {
 		}
 		return nil
 	})
-	if err == nil && len(redraw) > 0 {
-		s.nameRevision.Add(1)
+	if err == nil {
+		s.shownChanged()
+		if len(redraw) > 0 {
+			s.nameRevision.Add(1)
+		}
+		if len(flipped) > 0 && s.OnShown != nil {
+			s.OnShown(flipped, true)
+		}
 	}
 	return changed && err == nil, err
 }
@@ -182,9 +194,10 @@ func (s *Store) HideAll(items []HideItem) error {
 	if len(items) == 0 {
 		return nil
 	}
-	defer s.shownChanged()
 	at := now()
-	return s.Tx(func(tx *sql.Tx) error {
+	var flipped []string
+	seenFlip := map[string]bool{}
+	err := s.Tx(func(tx *sql.Tx) error {
 		stmt, err := tx.Prepare(`INSERT INTO shown (agent, session, shown, size, quiet_until, at) VALUES (?, ?, 0, ?, ?, ?)
 			ON CONFLICT (agent, session) DO UPDATE SET shown = 0, size = excluded.size, quiet_until = excluded.quiet_until, at = excluded.at`)
 		if err != nil {
@@ -192,12 +205,36 @@ func (s *Store) HideAll(items []HideItem) error {
 		}
 		defer stmt.Close()
 		for _, it := range items {
+			var on bool
+			qerr := tx.QueryRow(`SELECT shown FROM shown WHERE agent = ? AND session = ?`, it.Agent, it.Session).Scan(&on)
+			if qerr != nil && !errors.Is(qerr, sql.ErrNoRows) {
+				return qerr
+			}
+			if (errors.Is(qerr, sql.ErrNoRows) || on) && !seenFlip[it.Session] {
+				seenFlip[it.Session] = true
+				flipped = append(flipped, it.Session)
+			}
 			if _, err := stmt.Exec(it.Agent, it.Session, it.Size, it.QuietUntil, at); err != nil {
 				return err
 			}
 		}
 		return nil
 	})
+	if err == nil {
+		s.shownChanged()
+		if len(flipped) > 0 && s.OnShown != nil {
+			out := flipped[:0]
+			for _, id := range flipped {
+				if _, ok := s.clearing.Load(id); !ok {
+					out = append(out, id)
+				}
+			}
+			if len(out) > 0 {
+				s.OnShown(out, false)
+			}
+		}
+	}
+	return err
 }
 
 // Hide takes the marker of agent's session off, noting the transcript's size; growth past it
@@ -225,4 +262,23 @@ func (s *Store) WatchingSince() (int64, error) {
 		return err
 	})
 	return at, err
+}
+
+// BeginClear marks sid as undergoing /clear so the intermediate archive step
+// does not clear its ownership home before MoveAgent transfers it.
+func (s *Store) BeginClear(sid string) {
+	if sid != "" {
+		s.clearing.Store(sid, true)
+	}
+}
+
+// EndClear finishes /clear for sid. If MoveAgent did not run (clear aborted),
+// it emits the deferred archive notification so ownership stays consistent.
+func (s *Store) EndClear(sid string) {
+	if sid == "" {
+		return
+	}
+	if _, pending := s.clearing.LoadAndDelete(sid); pending && s.OnShown != nil {
+		s.OnShown([]string{sid}, false)
+	}
 }

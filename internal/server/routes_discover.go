@@ -13,10 +13,10 @@ import (
 	"strings"
 	"time"
 
+	"github.com/kumoSleeping/iridium/internal/access"
 	"github.com/kumoSleeping/iridium/internal/api"
 	"github.com/kumoSleeping/iridium/internal/fault"
 	"github.com/kumoSleeping/iridium/internal/folder"
-	"github.com/kumoSleeping/iridium/internal/ident"
 	"github.com/kumoSleeping/iridium/internal/place"
 	"github.com/kumoSleeping/iridium/internal/session"
 	"github.com/kumoSleeping/iridium/internal/store"
@@ -438,7 +438,7 @@ func (s *Server) patchAs(ctx context.Context, cl caller, id string, p api.Sessio
 	}
 	p.By = cl.ID()
 	if cl.session != "" {
-		p.By = ident.AgentOf(s.self, cl.session)
+		p.By = s.agentID(cl.session)
 	}
 	if isChannel && p.Archived != nil {
 		if err := s.archiveChannelSet(ctx, cl, []string{id}, *p.Archived); err != nil {
@@ -479,6 +479,9 @@ func (s *Server) patch(ctx context.Context, id string, req api.SessionPatch) err
 		if err := s.ss.Archive(ctx, id, *req.Archived); err != nil {
 			return managerErr{err}
 		}
+		if *req.Archived {
+			s.drainPendingUnseats(ctx)
+		}
 		if !*req.Archived && s.st.NameRevision() != before {
 			s.membersChanged()
 		}
@@ -503,7 +506,7 @@ func (s *Server) patch(ctx context.Context, id string, req api.SessionPatch) err
 			// Only agents started here that still follow this channel's directory
 			// move with it. Attached sessions and explicit overrides stay put.
 			for _, sid := range s.ch.Agents(id) {
-				if sp := s.spawnedOf(sid); sp == nil || sp.Channel != id {
+				if s.own == nil || s.own.HomeOf(sid) != s.ownFullChannel(id) {
 					continue
 				}
 				st, ok := s.m.Where(sid)
@@ -516,12 +519,21 @@ func (s *Server) patch(ctx context.Context, id string, req api.SessionPatch) err
 				ids = append(ids, sid)
 			}
 		}
+		renamed := req.Name != nil
 		if err := s.ch.Update(id, req.Name, req.By, req.Cwd); err != nil {
 			return managerErr{err}
+		}
+		if renamed && s.own != nil {
+			s.own.OnChannelRenamed(ctx, id)
 		}
 		req.Name, req.Cwd = nil, nil
 		s.m.Refresh(ids)
 	} else if req.Cwd != nil {
+		if s.own != nil {
+			if archOnly, _ := s.own.IsArchivedOnly(id); archOnly {
+				return &access.Denied{What: "changing this agent's folder", Rule: "all channels this agent is in are archived"}
+			}
+		}
 		if err := s.m.SetCwd(ctx, id, *req.Cwd); err != nil {
 			return managerErr{err}
 		}

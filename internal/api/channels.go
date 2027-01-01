@@ -35,7 +35,8 @@ type ChannelMember struct {
 	Computer string `json:"computer,omitempty"`
 	Node     string `json:"node,omitempty"`
 	// Its card (Profile): Avatar where it is an emoji or a colour.
-	Avatar string `json:"avatar,omitempty"`
+	Avatar    string     `json:"avatar,omitempty"`
+	Ownership *Ownership `json:"ownership,omitempty"`
 }
 
 // ChannelMembers are a channel's members: Channel, its id.
@@ -213,6 +214,26 @@ func (a *ChannelAgent) ShowSession(s Session, channel string) {
 type Spawned struct {
 	By      string `json:"by,omitempty"`
 	Channel string `json:"channel"`
+}
+
+// OwnershipSeat is one caller-visible channel seat in Ownership.
+type OwnershipSeat struct {
+	Channel  string `json:"channel"`
+	Name     string `json:"name,omitempty"`
+	Archived bool   `json:"archived,omitempty"`
+}
+
+// Ownership is the caller-visible home-channel summary of a session.
+type Ownership struct {
+	ForChannel         bool            `json:"forChannel"`
+	Home               string          `json:"home,omitempty"`
+	HomeHidden         bool            `json:"homeHidden,omitempty"`
+	CreatedBy          string          `json:"createdBy,omitempty"`
+	RunsIn             []OwnershipSeat `json:"runsIn,omitempty"`
+	OtherChannelsCount int             `json:"otherChannelsCount,omitempty"`
+	CanArchive         bool            `json:"canArchive,omitempty"`
+	MustArchive        bool            `json:"mustArchive,omitempty"`
+	Rev                int64           `json:"rev,omitempty"`
 }
 
 // ChannelSetup is who a new channel has beside the agent it is made with. Agents: more agents,

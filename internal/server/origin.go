@@ -825,11 +825,11 @@ func (s *Server) openerOf(id string) (gate.Identity, bool) {
 			info, ok := s.gate().Endpoint(op)
 			return s.gate().IdentityOf(info), ok
 		}
-		sp := s.spawnedOf(id)
-		if sp == nil || sp.By == "" || sp.By == id {
+		by := s.createdBySession(id)
+		if by == "" || by == id {
 			break
 		}
-		id = sp.By
+		id = by
 	}
 	return gate.Identity{}, false
 }
@@ -993,8 +993,8 @@ func (s *Server) turnInitiators(id string) []gate.Identity {
 			}
 		}
 		if next == "" {
-			if sp := s.spawnedOf(cur); sp != nil && sp.By != "" {
-				next = sp.By
+			if by := s.createdBySession(cur); by != "" {
+				next = by
 			}
 		}
 		if next == "" || next == cur {

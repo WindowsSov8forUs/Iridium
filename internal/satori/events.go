@@ -18,7 +18,6 @@ import (
 
 	"github.com/kumoSleeping/iridium/internal/api"
 	"github.com/kumoSleeping/iridium/internal/channel"
-	"github.com/kumoSleeping/iridium/internal/ident"
 )
 
 // Events (decisions 26, 30): what the agents say goes out as message-created (_data.kind
@@ -227,7 +226,7 @@ func (s *Service) AskEscalated(session, request, agentSession, reason string) {
 			continue
 		}
 		esc := api.AskEscalated{
-			By:     ident.AgentOf(s.node(), agentSession),
+			By:     s.agentID(agentSession),
 			Name:   "@" + s.log.ShownIn(ch, agentSession),
 			Reason: reason,
 			At:     now,

@@ -293,7 +293,7 @@ func (s *Server) farStateKept(st api.SessionState) ([]byte, error) {
 }
 
 // farAttach mounts an existing session running on app's Iridium for caller c here.
-func (s *Server) farAttach(ctx context.Context, c caller, app, id string) (string, bool, error) {
+func (s *Server) farAttach(ctx context.Context, c caller, app, id, ch string) (string, bool, error) {
 	if err := s.readsShared(c, app); err != nil {
 		return "", false, err
 	}
@@ -301,7 +301,12 @@ func (s *Server) farAttach(ctx context.Context, c caller, app, id string) (strin
 	if !rm.Online() {
 		return "", false, s.nodeDown(app)
 	}
-	got, err := rm.Open(ctx, sessions.Open{Resume: id, Only: true})
+	if s.own != nil && s.peerOwnership(app) && ch != "" && s.st.Kept(archivedKey(ch, app+"/agent:"+id)) != "" {
+		if err := s.own.SyncPeerNow(ctx, app, id); err != nil {
+			s.logf("ownership: sync recoverable before attaching %s/%s: %v", app, id, err)
+		}
+	}
+	got, err := rm.Open(ctx, sessions.Open{Resume: id, Only: true, ChannelID: ch})
 	if errors.Is(err, sessions.ErrOlder) {
 		return "", false, fmt.Errorf("%w: %s", errPeerOld, s.nodeName(app))
 	}
@@ -513,11 +518,13 @@ func (s *Server) farLeft(ctx context.Context, id string) {
 	if len(s.ch.Of(id)) > 0 {
 		return
 	}
-	if err := s.far.Remote(r.App).Close(ctx, id); err != nil {
+	if err := s.far.Remote(r.App).Close(ctx, id); err != nil && !errors.Is(err, session.ErrNotFound) {
 		s.logf("server: session %s elsewhere: telling it done with: %v", id, err)
 	}
-	if st, err := s.ss.State(id); err == nil && st.Archived {
-		return
+	if chs, err := (ownershipHost{s: s}).LocalArchivedChannels(id); err == nil && len(chs) > 0 {
+		if st, err := s.ss.State(id); err == nil && st.Archived {
+			return
+		}
 	}
 	s.dropFar(id)
 }
@@ -538,6 +545,7 @@ func (s *Server) dropFar(id string) {
 	s.farNamed.Delete(id)
 	s.farFaced.Delete(id)
 	s.farWarm.Delete(id)
+	s.ownArchRev.Delete(id)
 	s.farPage.Lock() // not told again by a farGoesOn that found it before
 	s.hub.Delete("session:" + id)
 	s.farPage.Unlock()
