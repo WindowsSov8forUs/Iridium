@@ -30,6 +30,9 @@ const (
 	trackOffMost     = 3    // and so many such pixels are allowed to the same thing.
 	trackLead        = 0.03 // A changed place is still the one when nothing comes this close to it.
 	trackPlaces      = 16   // The most places alike that are looked at.
+	trackEdge        = 32   // A step in the gray between neighbours that makes an outline.
+	trackFaint       = 4    // A difference in the gray that still says something was drawn there.
+	trackRim         = 3    // The rim of a changed patch, where a highlight draws its own edge.
 )
 
 // TrackResult describes whether a target stayed put, shifted (scrolled), or disappeared.
@@ -179,38 +182,119 @@ func evened(a, b image.Image) (image.Image, image.Image) {
 	return pad(a), pad(b)
 }
 
-// sameAround reports that the pixels around pt in cur are those of seen, but for the shade, or
-// a thin line such as a caret.
+// sameAround reports that what seen had at pt is what cur has there. A highlight or a selection
+// keeps the outlines of what it shows; another thing does not. Nor does a panel laid over it,
+// which may be as blank at pt as the ground was: a change all round pt with mostly other
+// outlines in it.
 func sameAround(seen, cur image.Image, pt Point) bool {
 	step := 1
 	if max(seen.Bounds().Dx(), seen.Bounds().Dy()) > 1920 {
 		step = 2
 	}
 	a, b := toGrayPlane(seen, step), toGrayPlane(cur, step)
-	x, y := pt.X/step, pt.Y/step
-	area := image.Rect(x-trackHalfW, y-trackHalfH, x+trackHalfW, y+trackHalfH).
-		Intersect(image.Rect(0, 0, min(a.w, b.w), min(a.h, b.h)))
-	if area.Empty() {
+	at := image.Pt(pt.X/step, pt.Y/step)
+	all := image.Rect(0, 0, min(a.w, b.w), min(a.h, b.h))
+	if !at.In(all) {
 		return false
 	}
-	shade := 0
-	for y := area.Min.Y; y < area.Max.Y; y++ {
-		for x := area.Min.X; x < area.Max.X; x++ {
-			shade += int(b.pix[y*b.w+x]) - int(a.pix[y*a.w+x])
+	// Less high than the template: the edges of a low button are not what is in it.
+	near := image.Rect(-trackHalfW, -trackHalfH+2, trackHalfW, trackHalfH-2).Add(at)
+	if other, _ := outlines(a, b, near.Intersect(all)); other > trackOffMost {
+		return false
+	}
+	for _, r := range changedRound(a, b, all, at) {
+		if other, kept := outlines(a, b, r.Inset(trackRim)); other > trackOffMost && 2*other > kept {
+			return false
 		}
 	}
-	shade /= area.Dx() * area.Dy()
-	off := image.Rectangle{}
-	n := 0
-	for y := area.Min.Y; y < area.Max.Y; y++ {
-		for x := area.Min.X; x < area.Max.X; x++ {
-			if absInt(int(b.pix[y*b.w+x])-int(a.pix[y*a.w+x])-shade) > trackOff {
+	return true
+}
+
+// outlines counts the outline pixels of r that one of a and b alone has, and those both have.
+// Others no more than a few pixels wide or high, as a caret or an underline are, are none.
+func outlines(a, b grayPlane, r image.Rectangle) (other, kept int) {
+	var off image.Rectangle
+	for y := r.Min.Y; y < r.Max.Y; y++ {
+		for x := r.Min.X; x < r.Max.X; x++ {
+			p, q := a.edge(x, y), b.edge(x, y)
+			switch {
+			case p && !b.edgeBy(x, y) || q && !a.edgeBy(x, y):
 				off = off.Union(image.Rect(x, y, x+1, y+1))
-				n++
+				other++
+			case p || q:
+				kept++
 			}
 		}
 	}
-	return n <= trackOffMost || off.Dx() <= 2 || off.Dy() <= 2
+	if off.Dx() <= 3 || off.Dy() <= 3 {
+		other = 0
+	}
+	return other, kept
+}
+
+// edge reports an outline at (x, y): a step in the gray to the right or below.
+func (g grayPlane) edge(x, y int) bool {
+	v := int(g.pix[y*g.w+x])
+	return x+1 < g.w && absInt(int(g.pix[y*g.w+x+1])-v) > trackEdge ||
+		y+1 < g.h && absInt(int(g.pix[(y+1)*g.w+x])-v) > trackEdge
+}
+
+// edgeBy reports an outline at (x, y) or next to it.
+func (g grayPlane) edgeBy(x, y int) bool {
+	for ny := max(0, y-1); ny <= min(g.h-1, y+1); ny++ {
+		for nx := max(0, x-1); nx <= min(g.w-1, x+1); nx++ {
+			if g.edge(nx, ny) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// changedRound is the bounds of the patches where a and b differ, within all, that lie all round
+// at: left of it, right, above and below.
+func changedRound(a, b grayPlane, all image.Rectangle, at image.Point) []image.Rectangle {
+	w, h := all.Dx(), all.Dy()
+	done := make([]bool, w*h)
+	differs := func(x, y int) bool {
+		return absInt(int(b.pix[y*b.w+x])-int(a.pix[y*a.w+x])) > trackFaint
+	}
+	var out []image.Rectangle
+	var stack []image.Point
+	for i := range done {
+		from := image.Pt(i%w, i/w)
+		if done[i] || !differs(from.X, from.Y) {
+			continue
+		}
+		done[i] = true
+		stack = append(stack[:0], from)
+		box := image.Rectangle{Min: from, Max: from}
+		var left, right, up, down bool
+		for len(stack) > 0 {
+			p := stack[len(stack)-1]
+			stack = stack[:len(stack)-1]
+			box.Min.X, box.Min.Y = min(box.Min.X, p.X), min(box.Min.Y, p.Y)
+			box.Max.X, box.Max.Y = max(box.Max.X, p.X+1), max(box.Max.Y, p.Y+1)
+			if p.Y == at.Y {
+				left, right = left || p.X <= at.X, right || p.X >= at.X
+			}
+			if p.X == at.X {
+				up, down = up || p.Y <= at.Y, down || p.Y >= at.Y
+			}
+			for y := max(0, p.Y-1); y <= min(h-1, p.Y+1); y++ {
+				for x := max(0, p.X-1); x <= min(w-1, p.X+1); x++ {
+					if !done[y*w+x] && differs(x, y) {
+						done[y*w+x] = true
+						stack = append(stack, image.Pt(x, y))
+					}
+				}
+			}
+		}
+		if left && right && up && down {
+			out = append(out, box)
+		}
+	}
+	return out
 }
 
 // patch is a piece of a gray plane, with what NCC needs of it.

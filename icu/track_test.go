@@ -73,3 +73,68 @@ func TestTrackTakesACaret(t *testing.T) {
 		t.Fatalf("a caret: %+v", tr)
 	}
 }
+
+// A panel over a place is another thing there, blank as it may be; the place lit, selected or
+// with a caret in it is the same.
+func TestSameAround(t *testing.T) {
+	white, ink := color.RGBA{255, 255, 255, 255}, color.RGBA{30, 30, 30, 255}
+	fill := func(img *image.RGBA, r image.Rectangle, c color.RGBA) {
+		draw.Draw(img, r, image.NewUniform(c), image.Point{}, draw.Src)
+	}
+	word := func(img *image.RGBA, x, y int, c color.RGBA) {
+		for i := range 8 {
+			fill(img, image.Rect(x+i*7, y, x+i*7+3, y+12), c)
+		}
+	}
+	// Eight rows of a word each, some drawn under and over them.
+	page := func(under, over func(*image.RGBA)) *image.RGBA {
+		img := makeUIImage(600, 400, white, nil)
+		if under != nil {
+			under(img)
+		}
+		for i := range 8 {
+			word(img, 30, 30+i*40, ink)
+		}
+		if over != nil {
+			over(img)
+		}
+		return img
+	}
+	panel := image.Rect(150, 40, 450, 300)
+	row, onRow := image.Rect(20, 142, 200, 170), Point{X: 60, Y: 156}
+	for _, c := range []struct {
+		name      string
+		seen, cur *image.RGBA
+		pt        Point
+		same      bool
+	}{
+		{"a light panel, blank there", page(nil, nil), page(nil, func(img *image.RGBA) {
+			fill(img, panel, color.RGBA{239, 239, 239, 255})
+			word(img, 170, 60, ink)
+		}), Point{X: 400, Y: 200}, false},
+		{"a white menu with a hairline round it", page(nil, nil), page(nil, func(img *image.RGBA) {
+			fill(img, panel, color.RGBA{210, 210, 210, 255})
+			fill(img, panel.Inset(1), white)
+			word(img, 170, 60, ink)
+		}), Point{X: 400, Y: 200}, false},
+		{"other words there", page(nil, nil), page(nil, func(img *image.RGBA) {
+			fill(img, row, white)
+			word(img, 35, 150, ink)
+		}), onRow, false},
+		{"lit", page(nil, nil), page(func(img *image.RGBA) { fill(img, row, color.RGBA{220, 232, 252, 255}) }, nil), onRow, true},
+		{"no longer selected", page(nil, func(img *image.RGBA) {
+			fill(img, row, color.RGBA{40, 90, 200, 255})
+			word(img, 30, 150, white)
+		}), page(nil, nil), onRow, true},
+		{"a caret", page(nil, nil), page(nil, func(img *image.RGBA) { fill(img, image.Rect(86, 148, 87, 164), ink) }), onRow, true},
+		{"a ring round the list, a dot gone in it", page(nil, func(img *image.RGBA) { fill(img, image.Rect(100, 232, 108, 240), ink) }),
+			page(func(img *image.RGBA) {
+				fill(img, image.Rect(10, 10, 260, 360), color.RGBA{40, 90, 200, 255})
+				fill(img, image.Rect(12, 12, 258, 358), white)
+			}, nil), onRow, true},
+	} {
+		if got := sameAround(c.seen, c.cur, c.pt); got != c.same {
+			t.Errorf("%s: same=%v", c.name, got)
+		}
+	}
+}
