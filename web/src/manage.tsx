@@ -34,7 +34,7 @@ import {
   VenetianMask,
   Paperclip,
 } from "lucide-react";
-import { createContext, Fragment, use, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
+import { createContext, Fragment, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { AppDownloadPage } from "./appsettings";
 import { accessQ, HostRoster, isPersonLogin, linkAccessQ, MachineMembers, membersAhead, peerLoginsQ, rosterAhead } from "./machineroster";
@@ -65,7 +65,7 @@ import { t, useLang } from "./i18n";
 import { PublicAccessView, publicQ, seesPublic, usePublic } from "./publicaccess";
 import { MemberGrant } from "./linkgrant";
 import { Block, Field, KEY, PartLabel, SureFoot, Unfold } from "./rows";
-import { SEG_ON } from "./segmented";
+import { SEG_ON, Segmented } from "./segmented";
 import { ProgramRow, programNewer, programSource, useAddonCheck, usePrograms } from "./programrow";
 import type { Program } from "./programs";
 import { planName, useQuota, windowName } from "./quota";
@@ -105,9 +105,9 @@ import { sidebarMode, type SidebarMode } from "./sidebarmode";
 import { oldText } from "./nodebadge";
 import { waveLeaf } from "./wavehue";
 import { orderByLink, placeLink, saveLinkOrder } from "./linkorder";
-import { ComputerCtx, useFar, useServer } from "./at";
+import { useFar, useServer } from "./at";
 import { ServerScope } from "./server";
-import { InvitePeerRights } from "./peermembers";
+import { InvitePeerRights, peerMembersAhead } from "./peermembers";
 import { useMoves } from "./motion";
 import { listDrop, type Edge } from "./reorder";
 import { DropLine, useRowDrag } from "./rowdrag";
@@ -215,7 +215,6 @@ export function SettingsView({
 }) {
   useLang();
   const server = useServer();
-  const far = server !== "";
   const [root, wide] = useWide();
   const q = useApps();
   const data = q.data;
@@ -224,11 +223,7 @@ export function SettingsView({
   const sight = useSettingsSight();
   const sideGround = useGround("side");
   const paneGround = useGround("settings");
-  const { computers, remoteComputers, logins, secrets, roles } = sight;
-  // One's own computer with no Link: its members and its own page, all of it told by this Iridium.
-  const picked = use(ComputerCtx);
-  const lite = picked ? computers.find((a) => a.id === picked) : undefined;
-  const [manages, bash, seesSecrets, seesRoles] = lite ? [false, false, false, false] : [sight.manages, sight.bash, sight.seesSecrets, sight.seesRoles];
+  const { computers, remoteComputers, logins, secrets, roles, manages, bash, seesSecrets, seesRoles } = sight;
   const needs = useConfirms();
   const requestNeeds = useHeldConfirms(needs, NEED_HERE);
   const update = useUpdate().data;
@@ -280,7 +275,7 @@ export function SettingsView({
     ...(url ? { url } : {}),
   }));
 
-  const seesIr = manages || bash || !!lite;
+  const seesIr = manages || bash;
 
   // Merge outgoing and incoming Links for the same peer node into a single entry showing the peer's
   // circular PeerFace avatar, name, and a bottom-right corner badge for one-way links.
@@ -324,9 +319,11 @@ export function SettingsView({
     });
   }
   const linkRows = orderByLink(rawLinkRows, linkOrder, (r) => r.peerId);
+  const linkedPeerIds = new Set(linkRows.map((r) => r.peerId));
+  const standaloneComputersCount = remoteComputers.filter((c) => !(c.node && linkedPeerIds.has(c.node))).length;
   const canReorderLinks = bash && linkRows.length > 1;
-  const showLinks = !lite && (linkRows.length > 0 || remoteComputers.length > 0 || manages || !!me);
-  const canManageHarness = !far && !!(me?.master || me?.local);
+  const showLinks = linkRows.length > 0 || remoteComputers.length > 0 || manages || !!me;
+  const canManageHarness = !!(me?.master || me?.local);
 
   const tops: string[] = ["me", "looks", "fun", "cache", "guide"];
   if (!appState || needsAppUpgrade()) tops.push("app");
@@ -335,7 +332,7 @@ export function SettingsView({
   if (manages) tops.push("storage");
   if (seesRoles) tops.push("roles");
   if (manages) tops.push("scripts");
-  if (manages || lite) tops.push("members");
+  if (manages) tops.push("members");
   if (bash || manages) {
     tops.push("bots");
     if (requestNeeds.length || held) tops.push("requests");
@@ -349,7 +346,7 @@ export function SettingsView({
     if (x === "roles") return seesRoles ? ["roles"] : [];
     if (x.startsWith("r:")) return seesRoles ? ["roles"] : [];
     if (x === "scripts") return manages ? ["scripts"] : [];
-    if (x === "members") return manages || lite ? ["members"] : bash ? ["bots"] : [];
+    if (x === "members") return manages ? ["members"] : bash ? ["bots"] : [];
     if (x === "m:local") return manages ? ["members"] : [];
     if (x === "m:bot" || x === "apps" || x === "bots") return bash || manages ? ["bots"] : [];
     if (x.startsWith("m:")) return manages ? ["members"] : [];
@@ -361,10 +358,10 @@ export function SettingsView({
     }
     if (x === NEW_LINK) return showLinks ? ["links", NEW_LINK] : [];
     if (x === NEW_BOT) return manages ? ["bots", NEW_BOT] : [];
-    if (x === "machines" || x === "computers") return lite ? [] : showLinks ? ["links"] : ["me"];
-    if (x === NEW_COMPUTER) return lite ? [] : showLinks ? ["links", NEW_COMPUTER] : [];
-    if (x === NEW_PHONE) return lite ? [] : showLinks ? ["links", NEW_PHONE] : [];
-    if (x.startsWith("c:") || x.startsWith("o:")) return lite ? [] : showLinks ? ["links", x] : [];
+    if (x === "machines" || x === "computers") return showLinks ? ["links"] : ["me"];
+    if (x === NEW_COMPUTER) return showLinks ? ["links", NEW_COMPUTER] : [];
+    if (x === NEW_PHONE) return showLinks ? ["links", NEW_PHONE] : [];
+    if (x.startsWith("c:") || x.startsWith("o:")) return showLinks ? ["links", x] : [];
     return tops.includes(x) ? [x] : [];
   };
   const pathOf = (x?: SettingsTab): string[] => (x ? resolvePath(x) : []);
@@ -395,11 +392,11 @@ export function SettingsView({
   const asked = path ?? pathOf(tab);
   // Desktop shows a default page beside the sidebar; mobile starts at the overview list inside
   // the bottom panel and pushes/flips into the selected page in place.
-  const at = wide ? (asked.length ? asked : [lite ? "members" : far ? "ir" : "me"]) : asked;
+  const at = wide ? (asked.length ? asked : ["me"]) : asked;
   const cur = at[at.length - 1] ?? "";
-  const phoneTabActive = at.includes("links") || at.includes("computers") || cur === NEW_LINK || cur === NEW_PHONE || cur.startsWith("o:") || cur.startsWith("c:");
-  const phoneChoices = useManageablePhoneComputers(computers, me, data?.ownName || "Iridium", !!me && !lite && phoneTabActive);
-  const phonesList = usePhonesList(!!me && !lite && phoneTabActive);
+  const phoneTabActive = at.includes("links") || cur === NEW_LINK || cur === NEW_PHONE || cur.startsWith("o:") || cur.startsWith("c:");
+  const phoneChoices = useManageablePhoneComputers(computers, me, data?.ownName || "Iridium", !!me && phoneTabActive);
+  const phonesList = usePhonesList(!!me && phoneTabActive);
   const phones = phonesList.phones;
   const lit = at[0] ?? "";
   const [k, id] = /^[a-z]:/.test(cur) ? [cur.slice(0, 1), cur.slice(2)] : [cur, ""];
@@ -514,7 +511,7 @@ export function SettingsView({
 
   const hasFooterMe = wide && fullPage && !!onClose && !appState;
   const hasWorkGroup = canManageHarness || seesRoles || manages;
-  const hasCollabGroup = !lite && (manages || bash || showLinks || !!me);
+  const hasCollabGroup = manages || bash || showLinks || !!me;
   const hasNodeGroup = seesSecrets || manages;
   const ownName = data?.ownName;
 
@@ -544,8 +541,7 @@ export function SettingsView({
             {manages && !!update?.available && <span className="size-1.5 shrink-0 rounded-full bg-err" aria-label={t("settings.updateReady")} />}
           </button>
         )}
-        {/* One's own page is this Iridium's: no row of it in a linked one's settings, which it would leave (kumo, 2026-12-23). */}
-        {!hasFooterMe && !far && !lite && (
+        {!hasFooterMe && (
           <button
             type="button"
             role="treeitem"
@@ -562,7 +558,7 @@ export function SettingsView({
             <span className="min-w-0 flex-1 truncate text-md leading-5 font-medium text-ink">{me?.name}</span>
           </button>
         )}
-        {lite ? row("members") : row("guide")}
+        {row("guide")}
         {(bash || manages) &&
           (requestNeeds.length > 0 || held) &&
           row(
@@ -583,13 +579,16 @@ export function SettingsView({
             row(
               "members",
               n(1 + pairedLinks.length),
-              () => membersAhead(qc),
+              () => {
+                membersAhead(qc);
+                peerMembersAhead(qc);
+              },
             )}
           {(manages || bash) && row("bots", n(bots.length))}
           {showLinks &&
             row(
               "links",
-              n(linkRows.length + remoteComputers.length),
+              n(linkRows.length + standaloneComputersCount),
               () => {
                 linkRows.forEach((m) => m.prefetch?.());
                 joinCodeAhead(qc);
@@ -631,8 +630,6 @@ export function SettingsView({
   const page =
     cur === "me" ? (
       <MeDetail own={own} boundPeers={boundPeers} />
-    ) : cur === "computers" ? (
-      <ComputersPage own={own ? ownedBy(own.id) : []} shared={computers.filter((a) => !a.host && a.owner?.id !== own?.id)} canAdd={!!own} phones={phonesList.phones} phonesLoaded={phonesList.loaded} phonesLoading={phonesList.loading} phonesError={phonesList.error} onPhonesRetry={phonesList.onRetry} canAddPhone={phoneChoices.length > 0} />
     ) : cur === "guide" ? (
       <GuidePage Head={Head} onOpen={open} onJump={pick} access={guideAccess} />
     ) : cur === "looks" ? (
@@ -646,11 +643,7 @@ export function SettingsView({
     ) : cur === "app" ? (
       <AppDownloadPage Head={Head} Block={Block} app={appState} pwa={!appState && installHow && <Block><InstallField /></Block>} />
     ) : cur === "ir" ? (
-      lite ? (
-        <ComputerDetail key={lite.id} a={lite} roster={false} />
-      ) : (
-        <IrPage host={computers.find((a) => a.host)} />
-      )
+      <IrPage host={computers.find((a) => a.host)} />
     ) : cur === "harness" ? (
       <HarnessOverviewPage kinds={kinds} computers={all} focusKey={focusHarness} />
     ) : cur === "roles" ? (
@@ -661,8 +654,6 @@ export function SettingsView({
       <RequestsList needs={needs} shown={requestNeeds} />
     ) : cur === "secrets" ? (
       <SecretsList />
-    ) : cur === "members" && lite ? (
-      <ComputerMembersPage a={lite} />
     ) : cur === "members" ? (
       <MembersOverviewPage
         logins={logins}
@@ -726,8 +717,8 @@ export function SettingsView({
   useEffect(() => void (k !== "j" && secretNow()?.at === BOT_HERE && showSecret(null)), [k]);
 
   const part = PARTS[lit];
-  const partMark = lit === "me" ? <Avatar src={me?.avatar} name={me?.name ?? ""} size={18} pattern={me?.id} /> : lit === "ir" ? lite ? <ComputerFace a={lite} size={18} /> : <ServerFace size={18} /> : part && icon(part[0], false, 17);
-  const partName = lit === "me" ? t("manage.accounts") : lit === "ir" ? (lite?.name ?? t("app.servers")) : part?.[1];
+  const partMark = lit === "me" ? <Avatar src={me?.avatar} name={me?.name ?? ""} size={18} pattern={me?.id} /> : lit === "ir" ? <ServerFace size={18} /> : part && icon(part[0], false, 17);
+  const partName = lit === "me" ? t("manage.accounts") : lit === "ir" ? t("app.servers") : part?.[1];
   const canBack = wide ? at.length > 1 : at.length > 0;
   const [bar] = useState(barAt);
   const nav = {
@@ -861,9 +852,7 @@ type LinkRowEntry = {
 export function SettingsWindow(props: Parameters<typeof SettingsView>[0]) {
   return (
     <ServerScope node="">
-      <ComputerCtx value="">
-        <SettingsView {...props} />
-      </ComputerCtx>
+      <SettingsView {...props} />
     </ServerScope>
   );
 }
@@ -1721,50 +1710,6 @@ function MeDetail({ own, boundPeers }: { own?: Login; boundPeers: { peer: App; u
   );
 }
 
-/** The script connections visible to this login. The host lives under Iridium. */
-function ComputersPage({
-  own,
-  shared,
-  canAdd,
-  phones,
-  phonesLoaded,
-  phonesLoading,
-  phonesError,
-  onPhonesRetry,
-  canAddPhone,
-}: {
-  own: App[];
-  shared: App[];
-  canAdd: boolean;
-  phones: Phone[];
-  phonesLoaded: boolean;
-  phonesLoading: boolean;
-  phonesError: string;
-  onPhonesRetry: () => void;
-  canAddPhone: boolean;
-}) {
-  const nav = useContext(Nav);
-  return (
-    <div className="flex flex-col">
-      <Head name={t("manage.computers")} />
-      <Block title={t("computers.mine")}>
-        {own.length > 0 ? (
-          <ComputerRows computers={own} />
-        ) : (
-          <p className="m-0 px-2.5 py-2 text-xs leading-5 text-ink-3">{t("computers.empty")}</p>
-        )}
-        {canAdd && <AddComputerRow id="computer-add" />}
-      </Block>
-      {shared.length > 0 && (
-        <Block title={t("computers.shared")}>
-          <ComputerRows computers={shared} />
-        </Block>
-      )}
-      <PhonesBlock phones={phones} loaded={phonesLoaded} loading={phonesLoading} error={phonesError} onRetry={onPhonesRetry} canAdd={canAddPhone} open={(id) => nav.open(`o:${id}`)} add={() => nav.open(NEW_PHONE)} />
-    </div>
-  );
-}
-
 /** 请求: what waits on a person, each its card as the chat and the sidebar's 需要你 draw it (kumo,
  *  2026-12-08: one family, an app asking to join too: icon, title, what it waits on, 拒绝 and 允许,
  *  its details folded the same way). */
@@ -1906,21 +1851,8 @@ function ScriptActorRow({ a, kind }: { a: ActorInfo; kind: "script" | "cron" }) 
   );
 }
 
-/** The members of a computer with no Link. */
-function ComputerMembersPage({ a }: { a: App }) {
-  return (
-    <div className="flex flex-col">
-      <Head name={t("settings.members")} />
-      <Block>
-        <MachineMembers machine={a.id} manage />
-      </Block>
-    </div>
-  );
-}
-
 /** 成员页：本机默认展开（kumo，2026-12-23），已配对的出站 Link 对端收起，点击原地展开（kumo #1435–#1440），不再跳二级页。 */
 function MembersOverviewPage({
-  computer,
   logins,
   invites,
   invite,
@@ -1928,9 +1860,6 @@ function MembersOverviewPage({
   apps,
   appLogins,
 }: {
-  /** One's own computer at this machine: who may use its terminal and screen, told by this
-   *  Iridium, over who may use the agents there. */
-  computer?: App;
   logins: Login[];
   invites: PendingInvite[];
   invite: boolean;
@@ -1942,6 +1871,9 @@ function MembersOverviewPage({
   const manage = isMaster(me) || !!me?.admin;
   const nav = useContext(Nav);
   const qc = useQueryClient();
+  useEffect(() => {
+    peerMembersAhead(qc);
+  }, [qc, apps]);
   const pending = invites.map((i) => ({
     key: `i:${i.id}`,
     node: (
@@ -1958,20 +1890,19 @@ function MembersOverviewPage({
   return (
     <div className="flex flex-col">
       <Head name={t("settings.members")} />
-      {computer && (
-        <ServerScope node="">
-          <Block title={t("roster.pc")}>
-            <MachineMembers machine={computer.id} manage />
-          </Block>
-        </ServerScope>
-      )}
-      <Block {...(computer ? { title: t("roster.node") } : {})}>
+      <Block>
         <div className="flex flex-col gap-1">
           <FoldCard
             who="m:local"
             defaultOpen
             bodyClass="pr-3 pb-3 pl-3 sm:pl-[52px]"
-            extra={{ "data-flip": "item:m:local", ...ahead(() => void qc.prefetchQuery(accessQ("host"))) }}
+            extra={{
+              "data-flip": "item:m:local",
+              ...ahead(() => {
+                void qc.prefetchQuery(accessQ("host"));
+                peerMembersAhead(qc);
+              }),
+            }}
             head={
               <>
                 <ServerFace size={FACE} />
@@ -2837,19 +2768,13 @@ function NewLinkPage({ done, initialTab = "server", phoneChoices = [] }: NewLink
   return (
     <div className="flex flex-col">
       <Head name={t("link.add")} />
-      <div role="tablist" aria-label={t("link.add")} className={cn("mx-2.5 my-1 grid gap-0.5 rounded-lg bg-fill p-0.5", tabs.length === 4 ? "grid-cols-4" : "grid-cols-3")}>
-        {tabs.map((k) => (
-          <button
-            key={k}
-            type="button"
-            role="tab"
-            aria-selected={kind === k}
-            onClick={() => setKind(k)}
-            className={cn("g-press h-8 rounded-md text-xs pointer-coarse:h-10 sm:text-sm", kind === k ? SEG_ON : "text-ink-2 hover:text-ink")}
-          >
-            {t(`link.tab.${k}`)}
-          </button>
-        ))}
+      <div className="mx-2.5 my-1">
+        <Segmented
+          label={t("link.add")}
+          value={kind}
+          onChange={(v) => setKind(v as NewLinkKind)}
+          items={tabs.map((k) => ({ v: k, label: t(`link.tab.${k}`), icon: <span className="px-1.5 text-xs whitespace-nowrap sm:text-sm">{t(`link.tab.${k}`)}</span> }))}
+        />
       </div>
       {kind === "server" ? (
         <NewLink done={done} />
@@ -3193,19 +3118,26 @@ function LinksPage({
     moves(next.join(","));
     void saveLinkOrder(qc, next);
   };
+  const linkedPeerIds = new Set(linkRows.map((r) => r.peerId));
+  const computerByNode = new Map<string, App>();
+  for (const c of [...ownComputers, ...sharedComputers]) {
+    if (c.node && linkedPeerIds.has(c.node) && !computerByNode.has(c.node)) computerByNode.set(c.node, c);
+  }
+  const standaloneOwn = ownComputers.filter((c) => !(c.node && linkedPeerIds.has(c.node)));
+  const standaloneShared = sharedComputers.filter((c) => !(c.node && linkedPeerIds.has(c.node)));
   return (
     <div className="flex flex-col">
       <Head name="Link" />
-      {(ownComputers.length > 0 || sharedComputers.length > 0) && (
+      {(standaloneOwn.length > 0 || standaloneShared.length > 0) && (
         <>
-          {ownComputers.length > 0 && (
+          {standaloneOwn.length > 0 && (
             <Block title={t("computers.mine")}>
-              <ComputerRows computers={ownComputers} />
+              <ComputerRows computers={standaloneOwn} />
             </Block>
           )}
-          {sharedComputers.length > 0 && (
+          {standaloneShared.length > 0 && (
             <Block title={t("computers.shared")}>
-              <ComputerRows computers={sharedComputers} />
+              <ComputerRows computers={standaloneShared} />
             </Block>
           )}
         </>
@@ -3222,17 +3154,17 @@ function LinksPage({
       />
       <section aria-label="Link">
         {linkRows.length === 0 ? (
-          ownComputers.length === 0 && sharedComputers.length === 0 ? (
+          standaloneOwn.length === 0 && standaloneShared.length === 0 ? (
             <Block>
               <p className="m-0 px-2.5 py-2 text-xs text-ink-3">{t("manage.none")}</p>
             </Block>
           ) : null
         ) : (
-          <Block title={ownComputers.length > 0 || sharedComputers.length > 0 || phones.length > 0 ? t("link.servers") : undefined}>
+          <Block title={standaloneOwn.length > 0 || standaloneShared.length > 0 || phones.length > 0 ? t("link.servers") : undefined}>
             <div ref={listRef} className="relative flex flex-col gap-1 py-1" {...(canReorder ? listDrop() : undefined)}>
               {canReorder && <DropLine list={listRef} />}
               {linkRows.map((m) => (
-                <LinkFoldCard key={m.key} entry={m} movable={canReorder} onReorder={reorderLink} autoOpen={focusKey === m.key || !!m.link?.pairing} />
+                <LinkFoldCard key={m.key} entry={m} computer={computerByNode.get(m.peerId)} movable={canReorder} onReorder={reorderLink} autoOpen={focusKey === m.key || !!m.link?.pairing} />
               ))}
             </div>
           </Block>
@@ -3246,15 +3178,18 @@ function LinksPage({
 
 function LinkFoldCard({
   entry,
+  computer,
   movable,
   onReorder,
   autoOpen,
 }: {
   entry: LinkRowEntry;
+  computer?: App;
   movable: boolean;
   onReorder: (fromId: string, toId: string, edge: Edge) => void;
   autoOpen?: boolean;
 }) {
+  const nav = useContext(Nav);
   const api = useApi();
   const me = useMe().data;
   const bash = adminBash(me);
@@ -3469,6 +3404,17 @@ function LinkFoldCard({
           <span className="text-sm text-ink-2 tabular-nums">{routeText}</span>
         ) : null}
       </Field>
+
+      {computer && (
+        <ItemRow
+          id={`computer:${computer.id}`}
+          face={<ComputerFace a={computer} size={22} />}
+          name={computer.name}
+          line={isStandbyComputer(computer) ? t("link.standby") : <PeerSeen a={computer} />}
+          end={<ChevronRight size={15} className="shrink-0 text-ink-4" />}
+          onClick={() => nav.open(`c:${computer.id}`)}
+        />
+      )}
 
       {l && (
         <Unfold open={ended}>

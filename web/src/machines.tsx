@@ -81,9 +81,18 @@ function WindowsMark({ size }: { size: number }) {
 /** Lite script computer (connect.sh / connect.ps1): reports program "ir-script …". */
 export const isLiteScriptComputer = (a: App) => !a.host && /^ir-script\b/i.test(a.computer?.program ?? "");
 
-/** Desktop App computer connected in 0-privilege keepalive standby (no shell, CU, or linked node). */
+const isNoFSRoots = (roots?: string[]) => roots?.length === 1 && /(^|[\\/])no-fs$/.test(roots[0] ?? "");
+
+/** Desktop App computer connected in 0-privilege keepalive standby (no shell, no CU, no-fs sentinel root, no linked node). */
 export const isStandbyComputer = (a: App) =>
-  !a.host && !!a.online && !isLiteScriptComputer(a) && !!a.computer && !a.computer.shell && !a.computer.cu && !a.node;
+  !a.host &&
+  !!a.online &&
+  !isLiteScriptComputer(a) &&
+  !!a.computer &&
+  !a.computer.shell &&
+  !a.computer.cu &&
+  isNoFSRoots(a.computer.roots) &&
+  !a.node;
 
 export function ComputerFace({ a, size }: { a: App; size: number }) {
   if (a.host) return <ServerFace size={size} />;

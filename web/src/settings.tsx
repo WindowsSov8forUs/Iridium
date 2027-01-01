@@ -22,6 +22,7 @@ import { NO_ME, phonesAhead, useApps, useMe } from "./data";
 import { t, useLang } from "./i18n";
 import { LangSwitch, ThemeSwitch, type ThemePref } from "./me";
 import { membersAhead } from "./machineroster";
+import { peerMembersAhead } from "./peermembers";
 import { NODE_TYPE } from "./node";
 import { NodeChip, useNodeByID } from "./nodebadge";
 import { openRoles } from "./rolesopen";
@@ -43,8 +44,10 @@ export function SettingsPanel({ theme, setTheme, done }: { theme: ThemePref; set
   const fun = useFun();
   const saveMe = useSaveMe();
   const sight = useSettingsSight();
-  const peerCount = useApps().data?.apps?.filter((a) => a.type === NODE_TYPE).length ?? 0;
-  const linked = peerCount > 0;
+  const peerNodes = useApps().data?.apps?.filter((a) => a.type === NODE_TYPE) ?? [];
+  const linked = peerNodes.length > 0;
+  const linkedIds = new Set(peerNodes.map((a) => a.id));
+  const standaloneComputers = sight.remoteComputers.filter((c) => !(c.node && linkedIds.has(c.node)));
   const binds = useBinds().filter((b) => b.here === me.id && b.state === "bound");
   const nodeOf = useNodeByID();
   const showDownload = !inApp();
@@ -55,8 +58,8 @@ export function SettingsPanel({ theme, setTheme, done }: { theme: ThemePref; set
     <div className="flex flex-col">
       <Rule />
       {sight.seesRoles && <Go icon={<VenetianMask size={16} />} label={t("settings.roles")} value={count(sight.roles.length)} go={() => (done(), openRoles())} />}
-      {sight.manages && <Go icon={<Users size={16} />} label={t("settings.members")} value={count(sight.logins.length)} go={to("members")} ahead={() => membersAhead(qc)} />}
-      {got && <Go icon={<Link2 size={16} />} label="Link" value={count(sight.remoteComputers.length + peerCount)} go={to("links")} ahead={() => phonesAhead(qc)} />}
+      {sight.manages && <Go icon={<Users size={16} />} label={t("settings.members")} value={count(sight.logins.length)} go={to("members")} ahead={() => { membersAhead(qc); peerMembersAhead(qc); }} />}
+      {got && <Go icon={<Link2 size={16} />} label="Link" value={count(standaloneComputers.length + peerNodes.length)} go={to("links")} ahead={() => phonesAhead(qc)} />}
       {sight.seesSecrets && <Go icon={<KeyRound size={16} />} label={t("manage.secrets")} value={count(sight.secrets?.length)} go={to("secrets")} />}
       {linked && (me.web || binds.length > 0) && (
         <Go

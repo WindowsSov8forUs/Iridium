@@ -2,11 +2,11 @@
 // each linked Iridium where the caller is a Member (Admin+Bash) is edited in place, writing to
 // that peer's incoming Link roster for this node while keeping each node autonomous.
 import { useEffect, useMemo, useState } from "react";
-import { ChevronDown } from "lucide-react";
+import type { QueryClient } from "@tanstack/react-query";
 import { apiAt, clientAt } from "./api/client";
 import { useQuery } from "./api/query";
-import type { AgentInfo, App, Guilds, PeerGrant } from "./api/types.gen";
-import { agentsQ, appsQ, farGuildsQ, useApps, useMe, useSettings } from "./data";
+import type { AgentInfo, App, Apps, Guilds, MachineAccess, Me, PeerGrant } from "./api/types.gen";
+import { agentsQ, appsQ, farGuildsQ, meQ, settingsQ, useApps, useMe, useSettings } from "./data";
 import { shownGroup, type Shown } from "./guest";
 import { t } from "./i18n";
 import { orderByLink } from "./linkorder";
@@ -25,20 +25,49 @@ export type ManageablePeer = {
   app: App;
 };
 
+function manageablePeersFrom(apps: App[], order?: string[]): ManageablePeer[] {
+  const raw = apps.filter((a) => a.type === NODE_TYPE && isMember(a) && !a.inOnly);
+  const ordered = orderByLink(raw, order, (a) => a.id).map((a) => ({
+    id: a.id,
+    name: a.name,
+    ...(a.avatar ? { avatar: a.avatar } : {}),
+    online: !!a.online,
+    app: a,
+  }));
+  // Online peers first, offline peers second (preserving linkOrder within each group).
+  return [...ordered.filter((p) => p.online), ...ordered.filter((p) => !p.online)];
+}
+
 /** Linked nodes where the current login has Member (Admin+Bash) rights and can edit Link rosters. */
 export function useManageablePeers(): ManageablePeer[] {
   const apps = useApps().data?.apps ?? [];
   const order = useSettings().data?.linkOrder;
-  return useMemo(() => {
-    const raw = apps.filter((a) => a.type === NODE_TYPE && isMember(a) && !a.inOnly);
-    return orderByLink(raw, order, (a) => a.id).map((a) => ({
-      id: a.id,
-      name: a.name,
-      ...(a.avatar ? { avatar: a.avatar } : {}),
-      online: !!a.online,
-      app: a,
-    }));
-  }, [apps, order]);
+  return useMemo(() => manageablePeersFrom(apps, order), [apps, order]);
+}
+
+/** Prefetch manageable peers' Link metadata and incoming Link rosters ahead of opening a member card
+ *  (AGENTS.md UI rule: data warm before unfolding, never flashing empty then jumping). */
+export function peerMembersAhead(qc: QueryClient): void {
+  const me = qc.getQueryData<Me | null>(meQ.queryKey);
+  const selfNode = me?.node;
+  const apps = qc.getQueryData<Apps | null>(appsQ.queryKey)?.apps ?? [];
+  const order = qc.getQueryData<{ linkOrder?: string[] }>(settingsQ.queryKey)?.linkOrder;
+  if (!selfNode) return;
+  for (const p of manageablePeersFrom(apps, order)) {
+    if (!p.online) continue;
+    void serverAhead(p.id);
+    const peerClient = clientAt(p.id);
+    const cached = peerClient.getQueryData<Apps | null>(appsQ.queryKey);
+    const prefetchRoster = (peerApps: Apps | null | undefined) => {
+      const peerLink = peerApps?.links?.find((l) => l.app === selfNode);
+      if (peerLink) void peerClient.prefetchQuery(accessQ(`link:${peerLink.id}`));
+    };
+    if (cached) {
+      prefetchRoster(cached);
+    } else {
+      void peerClient.fetchQuery(appsQ).then(prefetchRoster, () => {});
+    }
+  }
 }
 
 function peerShownGroups(g: Guilds | undefined): Shown[] {
@@ -97,18 +126,26 @@ function PeerMemberBlock({ peer, who, selfNode }: { peer: ManageablePeer; who: s
   const save = (patch: Partial<Row>) => {
     const next: Row = { ...shown, ...patch };
     setDraft(next);
+    const body = {
+      admin: next.admin,
+      bash: next.admin,
+      all: next.all,
+      guilds: next.all ? [] : next.guilds,
+      harness: next.harness,
+    };
     void peerApi
-      .setAccess(machine, who, {
-        admin: next.admin,
-        bash: next.admin,
-        all: next.all,
-        guilds: next.all ? [] : next.guilds,
-        harness: next.harness,
-      })
+      .setAccess(machine, who, body)
       .then(
-        () => {
-          void peerClient.invalidateQueries({ queryKey: accessQ(machine).queryKey });
+        async (saved) => {
+          // Update peer cache immediately so clearing draft never flashes back to stale values.
+          peerClient.setQueryData<MachineAccess>(accessQ(machine).queryKey, (prev) => {
+            if (!prev) return prev;
+            const entry = { ...body, ...saved, who };
+            const exists = prev.users.some((u) => u.who === who);
+            return { ...prev, users: exists ? prev.users.map((u) => (u.who === who ? entry : u)) : [...prev.users, entry] };
+          });
           setDraft(undefined);
+          await peerClient.invalidateQueries({ queryKey: accessQ(machine).queryKey });
         },
         (e) => {
           setDraft(undefined);
@@ -120,9 +157,12 @@ function PeerMemberBlock({ peer, who, selfNode }: { peer: ManageablePeer; who: s
   const reset = () => {
     setDraft(null);
     void peerApi.revokeAccess(machine, who).then(
-      () => {
-        void peerClient.invalidateQueries({ queryKey: accessQ(machine).queryKey });
+      async () => {
+        peerClient.setQueryData<MachineAccess>(accessQ(machine).queryKey, (prev) =>
+          prev ? { ...prev, users: prev.users.filter((u) => u.who !== who) } : prev,
+        );
         setDraft(undefined);
+        await peerClient.invalidateQueries({ queryKey: accessQ(machine).queryKey });
       },
       (e) => {
         setDraft(undefined);
@@ -136,16 +176,18 @@ function PeerMemberBlock({ peer, who, selfNode }: { peer: ManageablePeer; who: s
       <div className="mb-1 flex items-center gap-2">
         <PeerFace src={peer.avatar} id={peer.id} name={peer.name} size={18} />
         <span className="min-w-0 flex-1 truncate text-xs font-medium text-ink">{peer.name}</span>
-        {own ? <ResetKey onClick={reset} /> : <span className="shrink-0 text-[11px] text-ink-3">{t("members.default")}</span>}
+        {access.data !== undefined && (own ? <ResetKey onClick={reset} /> : <span className="shrink-0 text-[11px] text-ink-3">{t("members.default")}</span>)}
       </div>
-      <Rights
-        kind="peer"
-        row={shown}
-        {...(access.isSuccess ? { put: save } : {})}
-        kinds={kinds}
-        groups={groups}
-        groupIds={groups.map((g) => g.id)}
-      />
+      {access.data !== undefined && (
+        <Rights
+          kind="peer"
+          row={shown}
+          put={save}
+          kinds={kinds}
+          groups={groups}
+          groupIds={groups.map((g) => g.id)}
+        />
+      )}
     </div>
   );
 }
@@ -155,29 +197,14 @@ export function PeerMemberRights({ who }: { who: string }) {
   const me = useMe().data;
   const selfNode = me?.node ?? "";
   const peers = useManageablePeers();
-  const [showMore, setShowMore] = useState(false);
 
   if (!selfNode || peers.length === 0) return null;
 
-  // Keep up to 2 peers expanded inline; collapse extras behind a compact toggle so cards stay light.
-  const primary = peers.length <= 2 || showMore ? peers : peers.slice(0, 2);
-  const rest = peers.length > 2 && !showMore ? peers.length - 2 : 0;
-
   return (
     <div data-peer-member-rights="">
-      {primary.map((p) => (
+      {peers.map((p) => (
         <PeerMemberBlock key={p.id} peer={p} who={who} selfNode={selfNode} />
       ))}
-      {rest > 0 && (
-        <button
-          type="button"
-          onClick={() => setShowMore(true)}
-          className="g-press mt-2.5 flex h-7 items-center gap-1 rounded-md px-2 text-xs text-ink-3 hover:g-picked hover:text-ink"
-        >
-          <ChevronDown size={13} aria-hidden />
-          <span>{t("members.moreNodes", { n: rest })}</span>
-        </button>
-      )}
     </div>
   );
 }

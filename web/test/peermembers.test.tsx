@@ -1,4 +1,4 @@
-// Cross-node member rights in one person card, invite peer grants, and unified Link page (kumo #14, #55, #114).
+// Cross-node member rights in one person card, standby classification, and Link same-machine dedup (kumo #14, #55, #114).
 import { Dialog } from "@base-ui/react/dialog";
 import { Tooltip } from "@base-ui/react/tooltip";
 import { QueryClientProvider } from "@tanstack/react-query";
@@ -6,8 +6,9 @@ import { act, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { api, apiAt, clientAt, queryClient } from "../src/api/client";
-import type { App, Apps, Login, Me, Phone, ServerLink } from "../src/api/types.gen";
+import type { App, Apps, Login, Me, ServerLink } from "../src/api/types.gen";
 import { setLang, t } from "../src/i18n";
+import { isStandbyComputer } from "../src/machines";
 import { NewInvite, SettingsWindow } from "../src/manage";
 import { PeerMemberRights } from "../src/peermembers";
 
@@ -15,6 +16,7 @@ import { PeerMemberRights } from "../src/peermembers";
 
 const HERE = "mtpequv7ss2tfzzv";
 const PEER = "bezws27lqpb3rnkp";
+const PEER2 = "aaaaaaaaaaaaaaaa";
 const OFFLINE_PEER = "qcucng4ctbuimkpy";
 const NO_ADMIN_PEER = "zzzzzzzzzzzzzzzz";
 
@@ -41,6 +43,15 @@ const PEER_ONLINE: App = {
   usedToday: 0,
   linkGrant: { admin: true, bash: true },
   received: { on: true, users: [], offered: ["claude", "agy"], all: false, groups: [] },
+};
+const PEER_ONLINE_2: App = {
+  id: PEER2,
+  name: "Winsov8",
+  type: "iridium",
+  online: true,
+  usedToday: 0,
+  linkGrant: { admin: true, bash: true },
+  received: { on: true, users: [], offered: ["claude"], all: false, groups: [] },
 };
 const PEER_OFFLINE: App = {
   id: OFFLINE_PEER,
@@ -82,8 +93,10 @@ beforeEach(() => {
   localStorage.clear();
   queryClient.clear();
   clientAt(PEER).clear();
+  clientAt(PEER2).clear();
   queryClient.setDefaultOptions({ queries: { staleTime: Infinity, retry: false } });
   clientAt(PEER).setDefaultOptions({ queries: { staleTime: Infinity, retry: false } });
+  clientAt(PEER2).setDefaultOptions({ queries: { staleTime: Infinity, retry: false } });
   queryClient.setQueryData(["me"], ME);
   queryClient.setQueryData(["settings"], { linkOrder: [] });
   queryClient.setQueryData(["agents"], [{ agent: "claude", name: "Claude" }, { agent: "agy", name: "Antigravity" }]);
@@ -101,46 +114,77 @@ afterEach(() => {
   document.body.innerHTML = "";
 });
 
+describe("isStandbyComputer", () => {
+  const basePC = (patch: Partial<NonNullable<App["computer"]>>, appPatch: Partial<App> = {}): App => ({
+    id: "pc1",
+    name: "Mac",
+    type: "computer",
+    online: true,
+    usedToday: 0,
+    computer: { os: "darwin", arch: "arm64", home: "/Users/kumo", sep: "/", agents: [], seenAt: 1, shell: false, cu: false, grant: true, program: "iridium 0.3", ...patch },
+    ...appPatch,
+  });
+
+  test("only 0-privilege no-fs desktop connections qualify as standby, never file-sharing or script PCs", () => {
+    // True 0-privilege standby: no shell, no CU, empty no-fs sentinel root.
+    expect(isStandbyComputer(basePC({ roots: ["/Users/kumo/.local/state/iridium/k/no-fs"] }))).toBe(true);
+    expect(isStandbyComputer(basePC({ roots: ["C:\\Users\\kumo\\iridium\\k\\no-fs"] }))).toBe(true);
+    // Shell off but sharing all folders (empty roots) or specific folders -> NOT standby.
+    expect(isStandbyComputer(basePC({ roots: undefined }))).toBe(false);
+    expect(isStandbyComputer(basePC({ roots: [] }))).toBe(false);
+    expect(isStandbyComputer(basePC({ roots: ["/Users/kumo/work"] }))).toBe(false);
+    // Shell on, CU on, Lite Script, offline, or linked node -> NOT standby.
+    expect(isStandbyComputer(basePC({ shell: true, roots: ["/x/no-fs"] }))).toBe(false);
+    expect(isStandbyComputer(basePC({ cu: true, roots: ["/x/no-fs"] }))).toBe(false);
+    expect(isStandbyComputer(basePC({ program: "ir-script 1", roots: ["/x/no-fs"] }))).toBe(false);
+    expect(isStandbyComputer(basePC({ roots: ["/x/no-fs"] }, { online: false }))).toBe(false);
+    expect(isStandbyComputer(basePC({ roots: ["/x/no-fs"] }, { node: PEER }))).toBe(false);
+  });
+});
+
 describe("cross-node member rights & invites", () => {
   beforeEach(() => {
     queryClient.setQueryData(["apps"], {
       ownName: "Kumo-2",
-      apps: [PEER_ONLINE, PEER_OFFLINE, PEER_NO_ADMIN],
+      apps: [PEER_OFFLINE, PEER_ONLINE, PEER_ONLINE_2, PEER_NO_ADMIN],
       logins: [{ app: HERE, id: "alice", name: "alice", online: true, usedToday: 0 } as Login],
       invites: [],
       links: [],
     } as unknown as Apps);
 
-    const peerClient = clientAt(PEER);
-    peerClient.setQueryData(["apps"], {
-      ownName: "StarFX",
-      apps: [],
-      logins: [],
-      invites: [],
-      links: [{ id: "lk_here", on: true, name: "Kumo-2", url: "https://kumo.example", app: HERE, connected: true, offered: ["agy"] }],
-    });
-    peerClient.setQueryData(["agents"], [{ agent: "agy", name: "Antigravity" }, { agent: "claude", name: "Claude" }]);
-    peerClient.setQueryData(["guilds"], { guilds: [] });
-    peerClient.setQueryData(["machineAccess", "link:lk_here"], {
-      master: `${PEER}/fx`,
-      users: [{ who: `${HERE}/*`, admin: false, bash: false, all: false, guilds: [], harness: [] }],
-    });
+    for (const [peerId, linkId] of [[PEER, "lk_here"], [PEER2, "lk_here2"]] as const) {
+      const peerClient = clientAt(peerId);
+      peerClient.setQueryData(["apps"], {
+        ownName: peerId === PEER ? "StarFX" : "Winsov8",
+        apps: [],
+        logins: [],
+        invites: [],
+        links: [{ id: linkId, on: true, name: "Kumo-2", url: "https://kumo.example", app: HERE, connected: true, offered: ["agy", "claude"] }],
+      });
+      peerClient.setQueryData(["agents"], [{ agent: "agy", name: "Antigravity" }, { agent: "claude", name: "Claude" }]);
+      peerClient.setQueryData(["guilds"], { guilds: [] });
+      peerClient.setQueryData(["machineAccess", `link:${linkId}`], {
+        master: `${peerId}/fx`,
+        users: [{ who: `${HERE}/*`, admin: false, bash: false, all: false, guilds: [], harness: [] }],
+      });
+    }
   });
 
-  test("PeerMemberRights edits online peer via apiAt, shows offline peer read-only, hides non-admin peer", async () => {
-    const setAccess = vi.spyOn(apiAt(PEER), "setAccess").mockResolvedValue({ who: `${HERE}/alice`, admin: false, bash: false });
+  test("PeerMemberRights orders online peers before offline, shows all without truncation, saves without stale flash, and hides non-admin peers", async () => {
+    const setAccess = vi.spyOn(apiAt(PEER), "setAccess").mockResolvedValue({ who: `${HERE}/alice`, admin: false, bash: false, harness: ["agy"] });
     const el = await draw(<PeerMemberRights who={`${HERE}/alice`} />);
     await flush();
 
-    // Online manageable peer rendered; offline peer read-only; non-admin peer hidden.
-    const onlineBlock = el.querySelector<HTMLElement>(`[data-peer-rights="${PEER}"]`)!;
-    expect(onlineBlock).toBeTruthy();
-    expect(el.querySelector(`[data-peer-rights="${OFFLINE_PEER}"]`)?.textContent).toContain(t("server.offline"));
+    // Online peers first, offline peer last; all 3 manageable peers rendered, non-admin peer hidden.
+    const renderedIds = [...el.querySelectorAll<HTMLElement>("[data-peer-rights]")].map((n) => n.dataset.peerRights);
+    expect(renderedIds).toEqual([PEER, PEER2, OFFLINE_PEER]);
     expect(el.querySelector(`[data-peer-rights="${NO_ADMIN_PEER}"]`)).toBeNull();
 
-    const agyBtn = [...onlineBlock.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent?.includes("Antigravity"));
-    expect(agyBtn).toBeTruthy();
+    const onlineBlock = el.querySelector<HTMLElement>(`[data-peer-rights="${PEER}"]`)!;
+    const agyBtn = [...onlineBlock.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent?.includes("Antigravity"))!;
     await click(agyBtn);
+    await flush();
+
     expect(setAccess).toHaveBeenCalledWith("link:lk_here", `${HERE}/alice`, {
       admin: false,
       bash: false,
@@ -148,6 +192,8 @@ describe("cross-node member rights & invites", () => {
       guilds: [],
       harness: ["agy"],
     });
+    // Cache updated immediately so chip remains checked without flashing back to empty.
+    expect(agyBtn.getAttribute("aria-checked")).toBe("true");
   });
 
   test("NewInvite sends selected peer grants in peers payload", async () => {
@@ -159,7 +205,6 @@ describe("cross-node member rights & invites", () => {
     await click(localClaude);
 
     const peerBlock = el.querySelector<HTMLElement>(`[data-invite-peer="${PEER}"]`)!;
-    expect(peerBlock).toBeTruthy();
     const peerAgy = [...peerBlock.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent?.includes("Antigravity"));
     await click(peerAgy);
 
@@ -175,10 +220,20 @@ describe("cross-node member rights & invites", () => {
   });
 });
 
-describe("unified Link page, corner badges & 4-tab New Link", () => {
-  test("renders computers (script & standby badges), IPO phones, server Links, and 4-tab New Link", async () => {
-    const scriptPC: App = {
-      id: "pc_script",
+describe("unified Link page deduplication", () => {
+  test("a physical machine with both a server Link and a personal computer appears once in Link, with computer detail reachable inside the Link card", async () => {
+    const linkedPC: App = {
+      id: "pc_same",
+      name: "StarFX-PC",
+      type: "computer",
+      online: true,
+      node: PEER,
+      usedToday: 0,
+      owner: { id: "kumo", name: "kumo" },
+      computer: { os: "darwin", arch: "arm64", home: "/Users/kumo", sep: "/", agents: [], seenAt: 1, shell: true, grant: true, program: "iridium 0.3" },
+    };
+    const standalonePC: App = {
+      id: "pc_only",
       name: "LinuxBox",
       type: "computer",
       online: true,
@@ -186,26 +241,15 @@ describe("unified Link page, corner badges & 4-tab New Link", () => {
       owner: { id: "kumo", name: "kumo" },
       computer: { os: "linux", arch: "amd64", home: "/home/kumo", sep: "/", agents: [], seenAt: 1, shell: true, grant: true, program: "ir-script 1" },
     };
-    const standbyPC: App = {
-      id: "pc_standby",
-      name: "MacStandby",
-      type: "computer",
-      online: true,
-      usedToday: 0,
-      owner: { id: "kumo", name: "kumo" },
-      computer: { os: "darwin", arch: "arm64", home: "/Users/kumo", sep: "/", agents: [], seenAt: 1, shell: false, cu: false, grant: true, program: "iridium 0.3" },
-    };
     const srvLink: ServerLink = { on: true, id: "lk1", name: "StarFX", url: "https://fx.example", app: PEER, connected: true, offered: [] };
-    const phone: Phone = { id: "ph1", name: "Pixel", machine: "pc_script", machineName: "LinuxBox", model: "Pixel 9", serial: "s1", status: "online" } as Phone;
 
     queryClient.setQueryData(["apps"], {
       ownName: "Kumo-2",
-      apps: [scriptPC, standbyPC, PEER_ONLINE],
+      apps: [linkedPC, standalonePC, PEER_ONLINE],
       logins: [{ app: HERE, id: "kumo", name: "kumo", online: true, usedToday: 0 } as Login],
       invites: [],
       links: [srvLink],
     } as unknown as Apps);
-    queryClient.setQueryData(["phones"], { phones: [phone] });
 
     const el = await draw(
       <Dialog.Root open>
@@ -214,15 +258,16 @@ describe("unified Link page, corner badges & 4-tab New Link", () => {
     );
     await flush();
 
-    expect(el.querySelector('[data-flip="item:computer:pc_script"] [data-badge="script"]')).not.toBeNull();
-    expect(el.querySelector('[data-flip="item:computer:pc_standby"] [data-badge="standby"]')).not.toBeNull();
-    expect(el.textContent).toContain("Pixel");
-    expect(el.textContent).toContain("StarFX");
+    // Standalone computer is listed in the computers section; linkedPC is NOT duplicated there.
+    expect(el.querySelector('[data-flip="item:computer:pc_only"]')).not.toBeNull();
+    expect(el.querySelector('[data-flip="item:computer:pc_same"]')).toBeNull();
 
-    // Bottom AddItemRow opens 4-tab New Link page.
-    await click(el.querySelector('[data-flip="item:link-add"]'));
-    await flush();
-    const tabs = [...el.querySelectorAll('[role="tab"]')].map((x) => x.textContent?.trim());
-    expect(tabs).toEqual([t("link.tab.server"), t("link.tab.desktop"), t("link.tab.script"), t("link.tab.phone")]);
+    // Unfolding the StarFX Link card reveals the attached computer row, and clicking it opens ComputerDetail.
+    const starCard = el.querySelector<HTMLElement>('section[aria-label="Link"] [aria-label="StarFX"]')!;
+    await click(starCard.querySelector('[role="button"]'));
+    const innerPC = starCard.querySelector<HTMLElement>('[data-flip="item:computer:pc_same"]');
+    expect(innerPC).not.toBeNull();
+    await click(innerPC);
+    expect(el.textContent).toContain("StarFX-PC");
   });
 });

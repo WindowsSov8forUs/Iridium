@@ -251,7 +251,11 @@ func gui(o Options) int {
 		// own): a login item left from before is taken away, once, there being no switch for it.
 		go dropLoginItem()
 	})
+	if updated, uerr := updateConfig(func(cfg *Config) { enableLoggedInStandby(cfg) }); uerr == nil {
+		c = updated
+	}
 	u.joins.Sync(c)
+	go u.codeWanted()
 	if err == nil && (c.serverOn() || (wantLocal && runtime.GOOS == "darwin")) {
 		addr := ""
 		if l := c.local(); l != nil {

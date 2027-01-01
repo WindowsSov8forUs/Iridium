@@ -309,7 +309,7 @@ func granting(c caller, need access.Need, at rightsOf) string {
 			return "ask " + at.person + " to do it in person"
 		}
 	case access.NeedOwner:
-		return "ask the computer's owner on " + at.node + " to act from their login, or to share it with " + at.person + " on its roster (Settings › 轻量 Bash 连接 › the computer › 允许谁用)"
+		return "ask the computer's owner on " + at.node + " to act from their login, or to share it with " + at.person + " on its roster (Settings › Link › the computer › 允许谁用)"
 	case access.NeedHost:
 		return "do it at " + at.node + "'s own machine"
 	case access.NeedGroups:

@@ -147,6 +147,20 @@ func (c *Config) give(s *Server) {
 // takeBack gives s nothing more; it stays in the window's list and does not auto-reconnect.
 func (s *Server) takeBack() { s.Off, s.CU, s.Link, s.Standby, s.StandbyOff = true, false, false, false, true }
 
+// enableLoggedInStandby turns on 0-privilege keepalive standby for remote servers already signed in
+// unless the user explicitly disconnected them (StandbyOff).
+func enableLoggedInStandby(c *Config) bool {
+	changed := false
+	for i := range c.Servers {
+		s := &c.Servers[i]
+		if !s.Local && s.LoggedIn && !s.StandbyOff && !s.Standby {
+			s.Standby = true
+			changed = true
+		}
+	}
+	return changed
+}
+
 // SetICU turns the Computer Use module on or off in app.json.
 func SetICU(on bool) error {
 	held := false

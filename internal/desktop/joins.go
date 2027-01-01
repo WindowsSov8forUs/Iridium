@@ -295,7 +295,8 @@ func (j *Joins) run(ctx context.Context, s Server) {
 			}
 			_, _ = updateConfig(func(c *Config) {
 				if e := c.server(address); e != nil {
-					e.Off, e.CU, e.Link, e.Code, e.Card = true, false, false, "", false
+					e.takeBack()
+					e.Code, e.Card = "", false
 				}
 			})
 			<-ctx.Done()

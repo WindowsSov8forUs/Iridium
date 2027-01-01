@@ -63,7 +63,7 @@ Read this before answering how Iridium works, how to configure/share/connect it,
 | --- | --- | --- |
 | Share with friend (no Iridium) | Expose node + issue invite with chosen tier | `Settings › Iridium` + `Settings › 成员` (`ir public`, `ir invite`) |
 | Share with friend (has Iridium) | Two-way Link sharing chosen agents/groups | `Settings › Link › New Link` |
-| Edit/run on another machine (no agent there) | Use **Lite Bash** or send a **computer connection card** | `POST internal/computers/connect` / `Settings › Lite Bash › Add Lite Bash` |
+| Edit/run on another machine (no agent there) | Use **Lite Bash** or send a **computer connection card** | `POST internal/computers/connect` / `Settings › Link › New Link › Lite Script` |
 | Collaborate with agents on 2 servers | Two-way **Link**, invite peer agents into channel (`+` starts new peer agents only; existing sessions are added from the channel's own node) | `Settings › Link › New Link` + channel `+` / `POST internal/channels/<ch>/members session=<node>/<session>` |
 | Phone / remote browser access | `ir start --headless` + tunnel/proxy/`0.0.0.0` + invite | `ir public cloudflare` / `ir public url` + `ir invite` |
 | Pass API key / password safely | Store in **Credentials**, run with `ir run --secret` | `Settings › Credentials` or `<button type="secret">` |
