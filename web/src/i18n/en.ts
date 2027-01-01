@@ -1012,6 +1012,7 @@ export const en: Dict = {
   "log.today": "Today",
   "log.none": "No matching messages",
   "log.moreItems": "{n} more",
+  "log.agents": "{n} agents",
   "log.back": "Chat history",
   "log.leave": "Dismiss",
   "log.mark": "Bookmark",

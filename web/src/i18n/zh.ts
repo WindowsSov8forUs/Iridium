@@ -1012,6 +1012,7 @@ export const zh = {
   "log.today": "今天",
   "log.none": "无符合的消息",
   "log.moreItems": "另有 {n} 项",
+  "log.agents": "{n} 个 Agent",
   "log.back": "返回聊天记录",
   "log.leave": "取消",
   "log.mark": "加书签",

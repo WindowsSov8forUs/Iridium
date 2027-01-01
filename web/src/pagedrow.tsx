@@ -78,12 +78,14 @@ const spanOf = (el: HTMLElement): Span => ({ left: el.offsetLeft, right: el.offs
 /** The row: children, its keys (each a direct child; the one picked aria-pressed). className: its
  *  place (the wrapper's size and margins); row: the scroller's own (its padding, its gap). picked:
  *  what is picked, brought into view as the row is first drawn (not as it changes). */
-export function PagedRow({ className, row, picked, labels, whole, children }: {
+export function PagedRow({ className, row, picked, labels, whole, tall, children }: {
   className?: string;
   row?: string;
   picked?: string;
   labels: { back: string; on: string };
   whole?: boolean;
+  /** Its keys have two lines: the paging keys stand at their middle. */
+  tall?: boolean;
   children: ReactNode;
 }) {
   const ref = useRef<HTMLDivElement>(null);
@@ -159,7 +161,7 @@ export function PagedRow({ className, row, picked, labels, whole, children }: {
   const fade = (more: boolean) => (more ? "transparent 24px, #000 36px" : "#000 0px");
   const mask = `linear-gradient(to right, ${fade(edge.back)}, #000 calc(100% - 36px), ${edge.on ? "transparent calc(100% - 24px)" : "#000 100%"})`;
   const style: CSSProperties = whole ? { scrollPaddingLeft: KEY_ROOM } : { maskImage: mask, WebkitMaskImage: mask };
-  const key = "g-press absolute top-1 grid size-7 place-items-center rounded-md text-ink-2 outline-none transition-opacity duration-(--dur-1) hover:g-picked hover:text-ink focus-visible:g-picked pointer-coarse:size-9";
+  const key = cn("g-press absolute grid size-7 place-items-center rounded-md text-ink-2 outline-none transition-opacity duration-(--dur-1) hover:g-picked hover:text-ink focus-visible:g-picked pointer-coarse:size-9", tall ? "inset-y-0 my-auto" : "top-1");
   return (
     <div className={cn("relative", className)}>
       <div ref={ref} onScroll={look} style={style} className={cn("no-bar relative flex overflow-x-auto scroll-smooth [[data-ir-switching]_&]:scroll-auto", whole && "snap-x snap-mandatory [&>button]:snap-start", row)}>

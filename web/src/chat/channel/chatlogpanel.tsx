@@ -15,7 +15,7 @@ import { t, useLang } from "../../i18n";
 import { Marked, useRested } from "../../jump";
 import { PagedRow } from "../../pagedrow";
 import { errText } from "../../toast";
-import { agentName, cn, PopoverPortal, Spinner, usePhone } from "../../ui";
+import { agentName, cn, Logo, PopoverPortal, Spinner, usePhone } from "../../ui";
 import { agentID, isAgent, pairOf, recordID } from "../../who";
 import { size } from "../files";
 import { argOf, kindOf, plus, type Diff } from "../fold";
@@ -54,7 +54,7 @@ export function LogPanel({ channel, more }: { channel: string; more: RefObject<H
             initialFocus={(type) => type === "keyboard"}
             finalFocus={false}
             aria-label={t("log.title")}
-            className={cn(POPUP, "flex flex-col overflow-hidden", phone ? "h-[min(72dvh,var(--available-height))] w-[calc(100vw-16px)]" : "h-[min(calc(620px*var(--s)),var(--available-height))] w-[min(calc(430px*var(--s)),calc(100vw-16px))]")}
+            className={cn(POPUP, "flex flex-col overflow-hidden", phone ? "h-[min(72dvh,var(--available-height))] w-[calc(100vw-16px)]" : "h-[min(calc(620px*var(--s)),var(--available-height))] w-[min(calc(560px*var(--s)),calc(100vw-16px))]")}
           >
             {log && <Body log={log} phone={phone} />}
           </Popover.Popup>
@@ -99,6 +99,7 @@ function Body({ log, phone }: { log: Log; phone: boolean }) {
   const [typed, setTyped] = useState(n.q);
   const q = useRested(typed);
   useEffect(() => void (q !== n.q && narrow({ q })), [q]);
+  const done = useCallback(() => setTyped(""), []);
   const asked = useInfiniteQuery(logQ(channel, n));
   const { data, error, isPlaceholderData: old } = asked;
   const count = old ? undefined : data?.pages[0]?.count;
@@ -112,7 +113,7 @@ function Body({ log, phone }: { log: Log; phone: boolean }) {
   const mine = me?.id ? pairOf(me.id)?.here ?? me.id : undefined;
   const own = useMemo<Person[]>(
     () => [
-      ...(members?.members ?? []).flatMap((m) => (m.agent ? [{ id: m.member, name: m.nick || m.shown || m.name || agentName(m.agent), agent: m.agent, runs: [m.model, m.effort].filter(Boolean).join(" "), ...(m.avatar ? { avatar: m.avatar } : {}), ...(m.node ? { node: m.node } : {}) }] : [])),
+      ...(members?.members ?? []).flatMap((m) => (m.agent ? [{ id: m.member, name: m.nick || m.shown || m.name || agentName(m.agent), agent: m.agent, ...runsOf(m), ...(m.avatar ? { avatar: m.avatar } : {}), ...(m.node ? { node: m.node } : {}) }] : [])),
       ...(mine && me ? [{ id: mine, name: me.name }] : []),
     ],
     [members, mine, me?.name],
@@ -156,7 +157,7 @@ function Body({ log, phone }: { log: Log; phone: boolean }) {
         )}
       </label>
       <Kinds has={n.has} is={n.is} />
-      <People people={people} by={n.by} phone={phone} />
+      <People people={people} by={n.by} typed={typed} done={done} />
       <div
         ref={box}
         onScroll={more}
@@ -219,20 +220,52 @@ const Kinds = memo(function Kinds({ has, is }: { has: Has[]; is: Is[] }) {
   );
 });
 
-type Person = Who & { runs?: string };
-const People = memo(function People({ people, by, phone }: { people: Person[]; by: string[]; phone: boolean }) {
+/** runs: what an agent runs as, in words (Opus 5.6 High); model: that without its effort; ids: its
+ *  model's own name, which it may be looked for by too. */
+type Person = Who & { runs?: string; model?: string; ids?: string };
+const runsOf = (m: { name?: string; model?: string; effort?: string }) => {
+  const runs = m.name || [m.model, m.effort].filter(Boolean).join(" ");
+  return { runs, model: m.effort && runs.toLowerCase().endsWith(` ${m.effort.toLowerCase()}`) ? runs.slice(0, -m.effort.length - 1) : runs, ids: m.model ?? "" };
+};
+const TWO = "g-press flex h-10 max-w-[calc(184px*var(--s))] shrink-0 items-center gap-2 rounded-md pr-2.5 pl-1.5 text-left outline-none select-none hover:g-picked focus-visible:g-picked aria-pressed:g-picked pointer-coarse:h-11";
+
+/** Who may be picked, each a face with a name over what it runs as. While words are typed that name
+ *  some of them or a model, those alone, models first (kumo, 2027-01-02): one pressed is picked,
+ *  the words, used up, go (done). Those picked stay to be let go. */
+const People = memo(function People({ people, by, typed, done }: { people: Person[]; by: string[]; typed: string; done: () => void }) {
+  const words = typed.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  const named = (s: string) => words.length > 0 && words.every((w) => s.toLowerCase().includes(w));
+  const models = new Map<string, Person[]>();
+  for (const p of people) if (p.model && named(`${p.model} ${p.ids}`)) models.set(p.model, [...(models.get(p.model) ?? []), p]);
+  const hits = new Set(people.filter((p) => named(`${p.name} ${p.runs ?? ""} ${p.ids ?? ""}`)).map((p) => p.id));
+  const found = hits.size > 0;
+  const shown = found ? [...people.filter((p) => hits.has(p.id)), ...people.filter((p) => !hits.has(p.id) && by.includes(p.id))] : people;
   return (
-    <PagedRow {...ROW} labels={{ back: t("row.back"), on: t("row.on") }}>
-      {people.map((p) => (
-        <button key={p.id} type="button" aria-pressed={by.includes(p.id)} onClick={() => narrow({ by: flip(by, p.id) })} className={cn(KEY, "pl-1.5")}>
-          <WhoFace w={p} size={18} />
-          <span>{p.name}</span>
-          {!phone && p.runs && <span className="text-xs text-ink-3">{p.runs}</span>}
+    <PagedRow key={found ? "found" : "all"} tall {...ROW} labels={{ back: t("row.back"), on: t("row.on") }}>
+      {[...models].map(([model, of]) => {
+        const ids = of.map((p) => p.id), on = ids.every((id) => by.includes(id));
+        return (
+          <button key={`model ${model}`} type="button" aria-pressed={on} onClick={() => (narrow({ by: on ? by.filter((id) => !ids.includes(id)) : [...new Set([...by, ...ids])] }), done())} className={TWO}>
+            <span className="grid size-6 shrink-0 place-items-center"><Logo agent={of[0]!.agent!} size={18} /></span>
+            <Lines name={model} under={t("log.agents", { n: of.length })} />
+          </button>
+        );
+      })}
+      {shown.map((p) => (
+        <button key={p.id} type="button" aria-pressed={by.includes(p.id)} onClick={() => (narrow({ by: flip(by, p.id) }), hits.has(p.id) && done())} className={TWO}>
+          <WhoFace w={p} size={24} />
+          <Lines name={p.name} under={p.runs} />
         </button>
       ))}
     </PagedRow>
   );
 });
+const Lines = ({ name, under }: { name: string; under?: string }) => (
+  <span className="block min-w-0 leading-tight">
+    <span className="block truncate text-sm text-ink">{name}</span>
+    {under && <span className="block truncate text-xs text-ink-3">{under}</span>}
+  </span>
+);
 
 /** One no longer of the channel: its face by its session, its kind not told (said.tsx Face, the same). */
 const WhoFace = ({ w, size }: { w: Who; size: number }) => <MemberFace member={w.id} name={w.name} agent={w.agent ?? (isAgent(w.id) ? "claude" : undefined)} node={w.node} avatar={w.avatar} size={size} />;
@@ -265,7 +298,7 @@ const Rows = memo(function Rows({ channel, shown: { rows, pages, by }, named, go
     <section key={d.day}>
       <h3 className="m-0 px-2 pt-2 pb-1 text-xs font-normal text-ink-3">{d.day}</h3>
       {wall ? (
-        <div className="grid grid-cols-4 gap-1 px-2">
+        <div className="grid grid-cols-5 gap-1 px-2 phone:grid-cols-4">
           {d.rows.flatMap(({ m }) => m.files.filter((f) => by.has.includes(f.kind as Has)).map((f) => <Still key={`${m.n} ${f.ref}`} channel={channel} f={f} label={`${nameIn(m, named)} · ${clock(m.time)}`} n={m.n} go={go} className="aspect-square" side={320} />))}
         </div>
       ) : list ? (
