@@ -40,7 +40,7 @@ import { useTimelineCtl, useTimelineOpen } from "./channel/timeline-ctl";
 import { RecordBody, useRecord } from "./record";
 import { showRecord } from "./recordopen";
 export { StageLayer } from "./channel/stage";
-import { barLink } from "../topbar";
+import { barLink, barTimeline } from "../topbar";
 import { usePx } from "./size";
 
 /** sheet: on a phone, the sidebar's sheet is out this tall (sheet.tsx): the bottom stack sinks out
@@ -154,6 +154,7 @@ export const Bar = memo(function Bar({ s, asked, kidsAt, onSheet, onSide, onBack
   const linkStatus = useLinkStatus();
   // The phone's: its words out where the link is not well, or always by 外观 (topbar.ts).
   const linkLong = barLink.use();
+  const timelineKey = barTimeline.use();
   const linkOut = !!onSheet && (linkLong || linkStatus.abnormal);
   const mark = onInbox ? needN || doneN : 0;
   const qc = useQueryClient();
@@ -215,7 +216,7 @@ export const Bar = memo(function Bar({ s, asked, kidsAt, onSheet, onSide, onBack
         </div>
         {onSheet && <VoiceDock side="bottom" />}
         {s && !recordOnly && <TopRight id={s.id} />}
-        {!onSheet && s && !recordOnly && <TimelineBarKey channel={s.id} late={late} />}
+        {s && !recordOnly && (!onSheet || timelineKey) && <TimelineBarKey channel={s.id} late={late} phone={!!onSheet} />}
         {!s && !onSheet && <span aria-hidden className="size-8 shrink-0 pointer-coarse:size-10" />}
         {s && (!onSheet || onInbox) && (
           <span className="relative grid">
@@ -260,7 +261,7 @@ export const Bar = memo(function Bar({ s, asked, kidsAt, onSheet, onSide, onBack
   );
 });
 
-const TimelineBarKey = memo(function TimelineBarKey({ channel, late }: { channel: string; late: string }) {
+const TimelineBarKey = memo(function TimelineBarKey({ channel, late, phone }: { channel: string; late: string; phone: boolean }) {
   useLang();
   const ctl = useTimelineCtl(channel);
   const open = useTimelineOpen(channel);
@@ -276,7 +277,8 @@ const TimelineBarKey = memo(function TimelineBarKey({ channel, late }: { channel
         onFocus={ctl.prefetch}
         onClick={ctl.toggle}
         className={cn(
-          "g-press grid size-8 shrink-0 place-items-center rounded-md text-ink-2 hover:g-picked hover:text-ink pointer-coarse:size-10",
+          "g-press grid shrink-0 place-items-center rounded-md text-ink-2 hover:g-picked hover:text-ink",
+          phone ? "h-9 w-8" : "size-8 pointer-coarse:size-10",
           open && "g-picked text-ink",
           late,
         )}
