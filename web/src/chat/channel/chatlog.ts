@@ -24,6 +24,9 @@ export const WHOLE: Narrow = { q: "", by: [], has: [], is: [] };
 export type LogRow = { m: Msg; links?: string[]; chosen?: string };
 export type LogPage = { rows: LogRow[]; count?: number; next?: number };
 
+/** x put among a, or taken out of it. */
+export const flip = <T,>(a: T[], x: T) => (a.includes(x) ? a.filter((y) => y !== x) : [...a, x]);
+
 export const PAGE = 24;
 const askOf = (n: Narrow): LogAsk => ({ ...(n.q ? { q: n.q } : {}), ...(n.by.length ? { by: n.by } : {}), ...(n.has.length ? { has: n.has } : {}), is: ["said", ...n.is] });
 /** What was found stays (gcTime): shown at once the next time it is asked for, and asked again
@@ -85,6 +88,8 @@ const put = (l: Log | null) => {
 const hear = (f: () => void) => (subs.add(f), () => void subs.delete(f));
 /** What f reads of it, drawn again as that changes alone. */
 export const useLog = <T,>(f: (l: Log | null) => T): T => useSyncExternalStore(hear, () => f(log));
+
+export const now = () => log;
 
 /** What the panel draws first, asked for as its key is pointed at, pressed or focused. */
 export function logAhead(channel: string) {

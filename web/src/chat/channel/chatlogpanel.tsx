@@ -9,23 +9,23 @@ import { Check, FileText, Film, GitCompareArrows, Image as Picture, Link2, Searc
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type MouseEvent, type ReactNode, type RefObject } from "react";
 import { api } from "../../api/client";
 import { useInfiniteQuery, useQueries } from "../../api/query";
-import type { Agent, FileRef } from "../../api/types.gen";
+import type { FileRef } from "../../api/types.gen";
 import { useMe } from "../../data";
 import { t, useLang } from "../../i18n";
 import { Marked, useRested } from "../../jump";
+import { motion } from "../../motion";
 import { PagedRow } from "../../pagedrow";
 import { errText } from "../../toast";
-import { agentName, cn, Logo, PopoverPortal, Spinner, usePhone } from "../../ui";
-import { agentID, isAgent, pairOf, recordID } from "../../who";
-import { bareModel } from "../choices";
+import { agentName, cn, PopoverPortal, Spinner, usePhone } from "../../ui";
+import { agentID, pairOf, recordID } from "../../who";
 import { size } from "../files";
 import { argOf, kindOf, plus, type Diff } from "../fold";
 import { quoteText } from "../forwardcard";
 import { fromSatori } from "../refs";
 import { clock, dayOf, DiffStat } from "../said";
 import { spanBlocks, spansVersion, spanSub, stepsOf } from "../spans";
-import { changesQ, goLog, HAS, hideLog, IS, leaveLog, logQ, narrow, PAGE, useLog, WHOLE, type Has, type Is, type Log, type LogRow, type Narrow, type Who } from "./chatlog";
-import { MemberFace } from "./face";
+import { changesQ, flip, goLog, HAS, hideLog, IS, leaveLog, logQ, narrow, now, PAGE, useLog, WHOLE, type Has, type Is, type Log, type LogRow, type Narrow, type Who } from "./chatlog";
+import { People, PeoplePage, runsOf, WhoFace, type Person } from "./chatlogpeople";
 import { useMembers } from "./gate";
 import { plain, type Msg } from "./lib";
 import { POPUP } from "./pages";
@@ -68,7 +68,6 @@ const keyOf = (channel: string) => document.querySelector<HTMLElement>(`[data-lo
 
 const SEEN: readonly Has[] = ["image", "video"];
 const KEY = "g-press flex h-7 shrink-0 items-center gap-1.5 rounded-md px-2 text-sm whitespace-nowrap text-ink-2 outline-none select-none hover:g-picked focus-visible:g-picked aria-pressed:g-picked aria-pressed:text-ink pointer-coarse:h-8.5";
-const flip = <T,>(a: T[], x: T) => (a.includes(x) ? a.filter((y) => y !== x) : [...a, x]);
 /** 待定 and 已决定 are never both so. */
 const flipIs = (a: Is[], x: Is) => flip(x === "wait" ? a.filter((y) => y !== "chosen") : x === "chosen" ? a.filter((y) => y !== "wait") : a, x);
 
@@ -129,6 +128,18 @@ function Body({ log, phone }: { log: Log; phone: boolean }) {
   }, [shown, log.who]);
   const people = useMemo(() => [...own, ...[...log.who.values()].filter((w) => !named.has(w.id))], [own, others, log.who]);
 
+  // All of them on the panel's next page; gone back from it, those picked lead the row.
+  const [page, setPage] = useState<"in" | "out">();
+  const [lead, setLead] = useState<string[]>([]);
+  const words = useRef("");
+  const all = useCallback((q: string) => ((words.current = q), q && setTyped(""), setPage("in")), []);
+  const back = useCallback(() => (setLead(now()?.n.by ?? []), setPage("out")), []);
+  useEffect(() => {
+    if (page !== "out") return;
+    const id = setTimeout(() => setPage(undefined), motion.dur(3) + 40);
+    return () => clearTimeout(id);
+  }, [page]);
+
   const box = useRef<HTMLDivElement>(null);
   const at = log.at;
   // Narrowed anew, from its top; come back to, where it was left: at the message pressed.
@@ -146,43 +157,46 @@ function Body({ log, phone }: { log: Log; phone: boolean }) {
   const go = useCallback((n: number, k: string, el: Element) => goLog(n, k, el.getBoundingClientRect().top - (box.current?.getBoundingClientRect().top ?? 0), stay), [stay]);
 
   return (
-    <div data-chatlog="" className="flex min-h-0 flex-1 flex-col">
-      <label className="g-field mx-2 mt-2 mb-1 flex h-8 shrink-0 items-center gap-2 rounded-md px-2.5 text-ink-3 pointer-coarse:h-9">
-        <Search size={15} aria-hidden className="shrink-0" />
-        <input type="text" value={typed} onChange={(e) => setTyped(e.target.value)} placeholder={t("log.title")} aria-label={t("log.search")} autoCapitalize="none" autoCorrect="off" spellCheck={false} className="no-ring min-w-0 flex-1 bg-transparent text-base text-ink outline-none placeholder:text-ink-3" />
-        {count !== undefined && <span className="shrink-0 text-xs tabular-nums">{t("log.count", { n: count })}</span>}
-        {typed && (
-          <button type="button" aria-label={t("log.clear")} onClick={() => setTyped("")} className="g-press -mr-1 grid size-6 shrink-0 place-items-center rounded-sm hover:text-ink">
-            <X size={14} />
-          </button>
-        )}
-      </label>
-      <Kinds has={n.has} is={n.is} />
-      <People people={people} by={n.by} typed={typed} done={done} />
-      <div
-        ref={box}
-        onScroll={more}
-        className="no-bar relative min-h-0 flex-1 overflow-y-auto overscroll-contain px-1.5 pb-2"
-      >
-        {error && !data ? (
-          <p className="m-0 py-20 text-center text-sm text-ink-3">{errText(error)}</p>
-        ) : wait ? (
-          <Spinner className="py-20" />
-        ) : !shown.rows.length ? (
-          <p className="g-fade m-0 py-20 text-center text-sm text-ink-3">{t("log.none")}</p>
-        ) : (
-          <>
-            <Rows channel={channel} shown={shown} named={named} go={go} />
-            {asked.isFetchNextPageError ? (
-              <button type="button" onClick={() => void asked.fetchNextPage()} className="g-press block w-full rounded-lg py-3.5 text-center text-xs text-ink-3 hover:text-ink">
-                {errText(error)}
-              </button>
-            ) : (
-              asked.hasNextPage && !old && <Spinner className="h-12" />
-            )}
-          </>
-        )}
+    <div data-chatlog="" className="relative min-h-0 flex-1 overflow-hidden">
+      <div data-page={page === "in" ? "under" : "top"} inert={page === "in" || undefined} className="g-page g-page-first absolute inset-0 flex flex-col">
+        <label className="g-field mx-2 mt-2 mb-1 flex h-8 shrink-0 items-center gap-2 rounded-md px-2.5 text-ink-3 pointer-coarse:h-9">
+          <Search size={15} aria-hidden className="shrink-0" />
+          <input type="text" value={typed} onChange={(e) => setTyped(e.target.value)} placeholder={t("log.title")} aria-label={t("log.search")} autoCapitalize="none" autoCorrect="off" spellCheck={false} className="no-ring min-w-0 flex-1 bg-transparent text-base text-ink outline-none placeholder:text-ink-3" />
+          {count !== undefined && <span className="shrink-0 text-xs tabular-nums">{t("log.count", { n: count })}</span>}
+          {typed && (
+            <button type="button" aria-label={t("log.clear")} onClick={() => setTyped("")} className="g-press -mr-1 grid size-6 shrink-0 place-items-center rounded-sm hover:text-ink">
+              <X size={14} />
+            </button>
+          )}
+        </label>
+        <Kinds has={n.has} is={n.is} />
+        <People people={people} by={n.by} lead={lead} typed={typed} done={done} all={all} />
+        <div
+          ref={box}
+          onScroll={more}
+          className="no-bar relative min-h-0 flex-1 overflow-y-auto overscroll-contain px-1.5 pb-2"
+        >
+          {error && !data ? (
+            <p className="m-0 py-20 text-center text-sm text-ink-3">{errText(error)}</p>
+          ) : wait ? (
+            <Spinner className="py-20" />
+          ) : !shown.rows.length ? (
+            <p className="g-fade m-0 py-20 text-center text-sm text-ink-3">{t("log.none")}</p>
+          ) : (
+            <>
+              <Rows channel={channel} shown={shown} named={named} go={go} />
+              {asked.isFetchNextPageError ? (
+                <button type="button" onClick={() => void asked.fetchNextPage()} className="g-press block w-full rounded-lg py-3.5 text-center text-xs text-ink-3 hover:text-ink">
+                  {errText(error)}
+                </button>
+              ) : (
+                asked.hasNextPage && !old && <Spinner className="h-12" />
+              )}
+            </>
+          )}
+        </div>
       </div>
+      {page && <PeoplePage people={people} by={n.by} count={count} first={words.current} out={page === "out"} back={back} />}
     </div>
   );
 }
@@ -220,52 +234,6 @@ const Kinds = memo(function Kinds({ has, is }: { has: Has[]; is: Is[] }) {
     </PagedRow>
   );
 });
-
-/** model: an agent's, in short; runs: what it runs as in full, which it may be looked for by too. */
-type Person = Who & { model?: string; runs?: string };
-const runsOf = (m: { agent?: Agent; name?: string; model?: string; effort?: string }) => ({ model: bareModel(m.name || m.model || "", agentName(m.agent!), m.effort), runs: [m.name, m.model].filter(Boolean).join(" ") });
-const TWO = "g-press flex h-9 max-w-[calc(136px*var(--s))] shrink-0 items-center gap-1.5 rounded-md pr-2 pl-1.5 text-left outline-none select-none hover:g-picked focus-visible:g-picked aria-pressed:g-picked pointer-coarse:h-10";
-
-/** Who may be picked, each a face with a name over its model. While words are typed that name
- *  some of them or a model, those alone, models first (kumo, 2027-01-02): one pressed is picked,
- *  the words, used up, go (done). Those picked stay to be let go. */
-const People = memo(function People({ people, by, typed, done }: { people: Person[]; by: string[]; typed: string; done: () => void }) {
-  const words = typed.trim().toLowerCase().split(/\s+/).filter(Boolean);
-  const named = (s: string) => words.length > 0 && words.every((w) => s.toLowerCase().includes(w));
-  const models = new Map<string, Person[]>();
-  for (const p of people) if (p.model && named(p.runs ?? "")) models.set(p.model, [...(models.get(p.model) ?? []), p]);
-  const hits = new Set(people.filter((p) => named(`${p.name} ${p.runs ?? ""}`)).map((p) => p.id));
-  const found = hits.size > 0;
-  const shown = found ? [...people.filter((p) => hits.has(p.id)), ...people.filter((p) => !hits.has(p.id) && by.includes(p.id))] : people;
-  return (
-    <PagedRow key={found ? "found" : "all"} tall {...ROW} labels={{ back: t("row.back"), on: t("row.on") }}>
-      {[...models].map(([model, of]) => {
-        const ids = of.map((p) => p.id), on = ids.every((id) => by.includes(id));
-        return (
-          <button key={`model ${model}`} type="button" aria-pressed={on} onClick={() => (narrow({ by: on ? by.filter((id) => !ids.includes(id)) : [...new Set([...by, ...ids])] }), done())} className={TWO}>
-            <span className="grid size-5.5 shrink-0 place-items-center"><Logo agent={of[0]!.agent!} size={18} /></span>
-            <Lines name={model} under={t("log.agents", { n: of.length })} />
-          </button>
-        );
-      })}
-      {shown.map((p) => (
-        <button key={p.id} type="button" aria-pressed={by.includes(p.id)} onClick={() => (narrow({ by: flip(by, p.id) }), hits.has(p.id) && done())} className={TWO}>
-          <WhoFace w={p} size={22} />
-          <Lines name={p.name} under={p.model} />
-        </button>
-      ))}
-    </PagedRow>
-  );
-});
-const Lines = ({ name, under }: { name: string; under?: string }) => (
-  <span className="block min-w-0 leading-tight">
-    <span className="block truncate text-sm text-ink">{name}</span>
-    {under && <span className="block truncate text-xs text-ink-3">{under}</span>}
-  </span>
-);
-
-/** One no longer of the channel: its face by its session, its kind not told (said.tsx Face, the same). */
-const WhoFace = ({ w, size }: { w: Who; size: number }) => <MemberFace member={w.id} name={w.name} agent={w.agent ?? (isAgent(w.id) ? "claude" : undefined)} node={w.node} avatar={w.avatar} size={size} />;
 
 /** What was looked for, on a highlighter's stroke. */
 const Lit = (p: { text: string; q: string }) => <Marked {...p} className="rounded-[3px] bg-[oklch(0.86_0.13_85/0.5)] font-normal" />;
