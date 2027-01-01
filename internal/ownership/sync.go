@@ -616,24 +616,26 @@ func (s *Service) OnPeerConnected(ctx context.Context, peer string) error {
 					Epoch: resp.Epoch,
 					Rev:   res.Rev,
 					View:  res.View,
-				}, true); err != nil {
+				}, false); err != nil {
 					s.host.Logf("ownership: save cleared far snapshot %s: %v", res.ClearedTo, err)
 				}
 			}
 			s.host.OnOwnerCleared(res.Session, res.ClearedTo)
 			continue
 		}
-		// Unconditional baseline reset on first-packet handshake (handles R's .bak rollback).
-		if _, err := s.putFarSnapshot(res.Session, FarSnapshot{
+		// Each handshake uses a fresh epoch so peer .bak rollbacks still reset old-epoch
+		// snapshots, while newer pushes already received on this epoch are never overwritten.
+		saved, err := s.putFarSnapshot(res.Session, FarSnapshot{
 			Epoch: resp.Epoch,
 			Rev:   res.Rev,
 			View:  res.View,
-		}, true); err != nil {
+		}, false)
+		if err != nil {
 			s.host.Logf("ownership: save far snapshot %s: %v", res.Session, err)
 		}
 		_ = s.st.ClearFarDirty(peer, res.Session, res.AckSeq)
 		s.clearSyncAutoIfClean(peer, res.Session, res.AckSeq)
-		if res.View.Archived {
+		if err == nil && saved && res.View.Archived {
 			s.host.OnOwnerArchived(res.Session)
 		}
 	}
@@ -695,26 +697,24 @@ func (s *Service) applyOwnershipPush(peer string, curEpoch int64, msg OwnershipP
 		Epoch: msg.Epoch,
 		Rev:   msg.Rev,
 		View:  msg.View,
-	}, false)
+	}, true)
 	if err == nil && saved && (msg.OwnerArchived || msg.View.Archived) {
 		s.host.OnOwnerArchived(msg.Session)
 	}
 	return err
 }
 
-// putFarSnapshot serializes far-ownership updates per session so a stale
-// SyncSession reply or push from the same epoch cannot overwrite a newer push.
-// reset is true only for the first-packet SyncOwnership baseline handshake,
-// which must overwrite unconditionally to reflect peer .bak rollbacks (#4209).
-func (s *Service) putFarSnapshot(sid string, snap FarSnapshot, reset bool) (bool, error) {
+// putFarSnapshot serializes far-ownership writes per session. Within the same
+// connection epoch, only a strictly newer rev is written; the sole exception is
+// a push (push=true), which may update channel names at the same rev. Different
+// epochs always overwrite so peer .bak rollbacks reset stale baselines (#4228).
+func (s *Service) putFarSnapshot(sid string, snap FarSnapshot, push bool) (bool, error) {
 	mu := s.sessionLock(sid)
 	mu.Lock()
 	defer mu.Unlock()
-	if !reset {
-		if prev, ok, err := s.st.GetFarOwnership(sid); err == nil && ok && prev.Epoch == snap.Epoch {
-			if snap.Rev < prev.Rev || (snap.Rev == prev.Rev && !seatsNamesChanged(prev.View.RunsIn, snap.View.RunsIn)) {
-				return false, nil
-			}
+	if prev, ok, err := s.st.GetFarOwnership(sid); err == nil && ok && prev.Epoch == snap.Epoch {
+		if snap.Rev < prev.Rev || snap.Rev == prev.Rev && !(push && seatsNamesChanged(prev.View.RunsIn, snap.View.RunsIn)) {
+			return false, nil
 		}
 	}
 	if err := s.st.PutFarOwnership(sid, snap); err != nil {

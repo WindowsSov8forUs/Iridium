@@ -373,7 +373,6 @@ func (h *staleReplyHost) SendSyncSession(context.Context, string, []byte) ([]byt
 func TestSyncReplyDoesNotOverwriteNewerPush(t *testing.T) {
 	inGet := make(chan struct{}, 1)
 	releaseGet := make(chan struct{})
-	var once sync.Once
 	st := &hookFarStore{
 		autoMemStore: &autoMemStore{
 			recs: map[string]Record{},
@@ -409,11 +408,9 @@ func TestSyncReplyDoesNotOverwriteNewerPush(t *testing.T) {
 	var armed atomic.Bool
 	armed.Store(true)
 	st.onGet = func(sid string) {
-		if sid == "s1" && armed.Load() {
-			once.Do(func() {
-				inGet <- struct{}{}
-				<-releaseGet
-			})
+		if sid == "s1" && armed.CompareAndSwap(true, false) {
+			inGet <- struct{}{}
+			<-releaseGet
 		}
 	}
 
@@ -450,5 +447,112 @@ func TestSyncReplyDoesNotOverwriteNewerPush(t *testing.T) {
 	got, ok, err := st.autoMemStore.GetFarOwnership("s1")
 	if err != nil || !ok || got.Rev != 3 || len(got.View.RunsIn) != 2 {
 		t.Fatalf("expected rev=3 with 2 seats preserved, got ok=%v err=%v snap=%+v", ok, err, got)
+	}
+}
+
+type snapRaceHost struct {
+	*autoMemHost
+	sess     func() []byte
+	first    func() []byte
+	archived []string
+}
+
+func (h *snapRaceHost) Node() string                           { return "A" }
+func (h *snapRaceHost) PeerOnline(string) bool                 { return true }
+func (h *snapRaceHost) FarApp(string) string                   { return "R" }
+func (h *snapRaceHost) FarSessionsOf(string) ([]string, error) { return []string{"s1", "s2"}, nil }
+func (h *snapRaceHost) OnOwnerArchived(sid string)             { h.archived = append(h.archived, sid) }
+func (h *snapRaceHost) SendSyncSession(context.Context, string, []byte) ([]byte, error) {
+	return h.sess(), nil
+}
+func (h *snapRaceHost) SendSyncOwnership(context.Context, string, []byte) ([]byte, error) {
+	return h.first(), nil
+}
+
+type snapRaceStore struct {
+	*hookFarStore
+	onPut func(string)
+}
+
+func (s *snapRaceStore) PutFarOwnership(sid string, f FarSnapshot) error {
+	err := s.hookFarStore.PutFarOwnership(sid, f)
+	if g := s.onPut; g != nil {
+		g(sid)
+	}
+	return err
+}
+
+func testPeerView(sid, cr string, rev int64, archived bool) PeerView {
+	v := PeerView{Session: sid, Node: "R", Rev: rev, Archived: archived, RunsIn: []Seat{{Channel: "A/ca", Name: "ca"}}}
+	if cr != "" {
+		v.RunsIn = append(v.RunsIn, Seat{Channel: "R/cr", Name: cr})
+	}
+	return v
+}
+
+func testPeerPush(epoch int64, sid, cr string, rev int64) json.RawMessage {
+	b, _ := json.Marshal(OwnershipPush{Epoch: epoch, Session: sid, Rev: rev, View: testPeerView(sid, cr, rev, false)})
+	return b
+}
+
+// A same-rev rename push arriving ahead of a SyncSession reply must not be overwritten (#4228).
+func TestRenameOvertakesReply(t *testing.T) {
+	st := &snapRaceStore{hookFarStore: &hookFarStore{autoMemStore: &autoMemStore{
+		recs: map[string]Record{},
+		far:  map[string]FarSnapshot{"s1": {Epoch: 10, Rev: 2, View: testPeerView("s1", "", 2, false)}},
+	}, dirty: []string{"s1"}}}
+	h := &snapRaceHost{autoMemHost: &autoMemHost{}}
+	svc := New(st, h)
+	defer svc.Close()
+	svc.peerSendEpoch["R"] = 10
+	h.sess = func() []byte {
+		b, _ := json.Marshal(SyncSessionResp{Session: "s1", AckSeq: 1, Rev: 3, View: testPeerView("s1", "OLD", 3, false)})
+		if err := svc.HandleOwnershipPush(context.Background(), "R", testPeerPush(10, "s1", "NEW", 3)); err != nil {
+			t.Error(err)
+		}
+		return b
+	}
+	svc.flushDirtyPeer(context.Background(), "R")
+	got, _, _ := st.autoMemStore.GetFarOwnership("s1")
+	if n := got.View.RunsIn[len(got.View.RunsIn)-1].Name; n != "NEW" {
+		t.Fatalf("name at A is %q, want NEW (rev %d)", n, got.Rev)
+	}
+}
+
+// A newer push on the same handshake epoch arriving while earlier first-packet results
+// are written must neither be overwritten nor trigger OnOwnerArchived from the stale result (#4228).
+func TestPushDuringFirstPacket(t *testing.T) {
+	st := &snapRaceStore{hookFarStore: &hookFarStore{autoMemStore: &autoMemStore{
+		recs: map[string]Record{},
+		far:  map[string]FarSnapshot{},
+	}}}
+	h := &snapRaceHost{autoMemHost: &autoMemHost{}}
+	svc := New(st, h)
+	defer svc.Close()
+	h.first = func() []byte {
+		b, _ := json.Marshal(SyncOwnershipResp{Epoch: 20, Results: []SyncSessionResult{
+			{Session: "s1", Rev: 2, View: testPeerView("s1", "", 2, false)},
+			{Session: "s2", Rev: 2, View: testPeerView("s2", "", 2, true)},
+		}})
+		return b
+	}
+	done := false
+	st.onPut = func(sid string) {
+		if sid == "s1" && !done {
+			done = true
+			if err := svc.HandleOwnershipPush(context.Background(), "R", testPeerPush(20, "s2", "cr", 3)); err != nil {
+				t.Error(err)
+			}
+		}
+	}
+	if err := svc.OnPeerConnected(context.Background(), "R"); err != nil {
+		t.Fatal(err)
+	}
+	got, _, _ := st.autoMemStore.GetFarOwnership("s2")
+	if got.Rev != 3 || got.View.Archived {
+		t.Fatalf("s2 at A is rev=%d archived=%v, want rev=3 archived=false", got.Rev, got.View.Archived)
+	}
+	if len(h.archived) != 0 {
+		t.Fatalf("stale first-packet result triggered OnOwnerArchived: %v", h.archived)
 	}
 }
