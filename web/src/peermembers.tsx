@@ -15,7 +15,7 @@ import { EMPTY_LINK_DEFAULT, ResetKey, Rights, rowOf, type Row } from "./memberp
 import { NODE_TYPE } from "./node";
 import { isMember, serverAhead } from "./server";
 import { errText, toast } from "./toast";
-import { AGENTS, cn, PeerFace } from "./ui";
+import { AGENTS, cn, PeerFace, ServerFace } from "./ui";
 
 export type ManageablePeer = {
   id: string;
@@ -188,6 +188,19 @@ function PeerMemberBlock({ peer, who, selfNode }: { peer: ManageablePeer; who: s
           groupIds={groups.map((g) => g.id)}
         />
       )}
+    </div>
+  );
+}
+
+/** Local node label rendered above the local Rights section whenever cross-node peers are also shown. */
+export function LocalNodeHead() {
+  const peers = useManageablePeers();
+  const ownName = useApps().data?.ownName || t("settings.local");
+  if (peers.length === 0) return null;
+  return (
+    <div data-local-rights-head="" className="mb-1 flex items-center gap-2">
+      <ServerFace here size={18} />
+      <span className="min-w-0 flex-1 truncate text-xs font-medium text-ink">{ownName}</span>
     </div>
   );
 }

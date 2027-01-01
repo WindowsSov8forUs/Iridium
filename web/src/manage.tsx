@@ -107,7 +107,7 @@ import { waveLeaf } from "./wavehue";
 import { orderByLink, placeLink, saveLinkOrder } from "./linkorder";
 import { useFar, useServer } from "./at";
 import { ServerScope } from "./server";
-import { InvitePeerRights, peerMembersAhead } from "./peermembers";
+import { InvitePeerRights, LocalNodeHead, peerMembersAhead } from "./peermembers";
 import { useMoves } from "./motion";
 import { listDrop, type Edge } from "./reorder";
 import { DropLine, useRowDrag } from "./rowdrag";
@@ -2429,6 +2429,7 @@ function InviteRights({ row, put, peers, setPeers }: { row: Row; put: (p: Partia
   return (
     <Block>
       <div className="px-2.5 pb-1">
+        <LocalNodeHead />
         <Rights kind="person" row={row} put={put} kinds={AGENTS} groups={groups} groupIds={groups.map((g) => g.id)} />
         <InvitePeerRights peers={peers} setPeers={setPeers} />
       </div>
