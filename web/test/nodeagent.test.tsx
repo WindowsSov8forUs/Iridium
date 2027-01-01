@@ -10,7 +10,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
-import { knowMe } from "../src/api/client";
+import { api, knowMe } from "../src/api/client";
 import type { App, ChannelMembers, Login } from "../src/api/types.gen";
 import { agentRow, farAgentRow, msgOf, type AgentRow } from "../src/chat/channel/lib";
 import { AgentBars, GroupView, personWho } from "../src/chat/channel/page";
@@ -543,6 +543,91 @@ describe("a node's agent's menu (docs/link.md \"谁\"; kumo, 2026-12-08: 远端�
       expect(buttons).toEqual([t("me.cancel"), t("channel.removeOnly"), t("channel.removeArchive")]);
     } finally {
       setCarried("list", prevList);
+    }
+  });
+
+  test("farMembers preserves ownership through RemoveAsk and sends expectedRev on far channels", async () => {
+    const cases: { name: string; ownership?: import("../src/api/types.gen").Ownership; buttons: string[]; expectRev?: number }[] = [
+      {
+        name: "home channel",
+        ownership: { forChannel: true, home: "otae/c1", canArchive: true, mustArchive: false, rev: 7, runsIn: [{ channel: "otae/c1", name: "One" }, { channel: "otae/c2", name: "Two" }] },
+        buttons: [t("me.cancel"), t("channel.removeOnly"), t("channel.removeArchive")],
+        expectRev: 7,
+      },
+      {
+        name: "non-home channel",
+        ownership: { forChannel: true, home: "otae/c2", canArchive: false, mustArchive: false, rev: 3, runsIn: [{ channel: "otae/c1", name: "One" }, { channel: "otae/c2", name: "Two" }] },
+        buttons: [t("me.cancel"), t("channel.remove")],
+      },
+      {
+        name: "last channel",
+        ownership: { forChannel: true, home: "otae/c1", canArchive: true, mustArchive: true, rev: 9, runsIn: [{ channel: "otae/c1", name: "One" }] },
+        buttons: [t("me.cancel"), t("channel.removeArchive")],
+        expectRev: 9,
+      },
+      {
+        name: "old node without ownership",
+        ownership: undefined,
+        buttons: [t("me.cancel"), t("channel.removeOnly"), t("channel.removeArchive")],
+      },
+    ];
+    for (const tc of cases) {
+      const calls: { method: string; url: string }[] = [];
+      globalThis.fetch = (async (u: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(u);
+        const method = init?.method ?? "GET";
+        calls.push({ method, url });
+        if (url.endsWith("/v1/guild.member.list")) {
+          return new Response(JSON.stringify({ data: [{ user: { id: "otae/agent:k1", name: "Kaede", _data: { node: "otae", agent: "claude" } }, nick: "Kaede" }] }), { status: 200, headers: { "content-type": "application/json" } });
+        }
+        if (url.includes("/v1/internal/channels/otae%2Fc1/members") && method === "GET") {
+          const member = { member: "otae/agent:k1", session: "k1", nick: "Kaede", agent: "claude", on: [], ...(tc.ownership ? { ownership: tc.ownership } : {}) };
+          return new Response(JSON.stringify({ channel: "c1", joined: true, members: [member], apps: [], logins: [] }), { status: 200, headers: { "content-type": "application/json" } });
+        }
+        if (method === "DELETE") {
+          return new Response(JSON.stringify({ channel: "c1", joined: true, members: [], apps: [], logins: [] }), { status: 200, headers: { "content-type": "application/json" } });
+        }
+        return new Response("{}", { status: 404 });
+      }) as typeof fetch;
+      const merged = await api.members("otae/c1");
+      expect(merged.members[0]?.ownership, tc.name).toEqual(tc.ownership);
+      const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      qc.setQueryData<ChannelMembers>(["members", "otae/c1"], merged);
+      const row = farAgentRow(merged.members[0]!, undefined, "otae");
+      const host = document.createElement("div");
+      document.body.appendChild(host);
+      const root = createRoot(host);
+      try {
+        await act(async () => {
+          root.render(
+            <QueryClientProvider client={qc}>
+              <Tooltip.Provider>
+                <RemoveAsk channel="otae/c1" a={row} anchor={{ current: document.body }} open onOpenChange={() => {}} />
+              </Tooltip.Provider>
+            </QueryClientProvider>,
+          );
+        });
+        const buttons = [...document.querySelectorAll<HTMLButtonElement>('[role="alertdialog"] button')];
+        expect(buttons.map((b) => b.textContent?.trim()), tc.name).toEqual(tc.buttons);
+        const archBtn = buttons.find((b) => b.textContent?.trim() === t("channel.removeArchive"));
+        if (archBtn) {
+          await act(async () => {
+            archBtn.click();
+          });
+          await until(() => calls.some((c) => c.method === "DELETE"));
+          const del = calls.find((c) => c.method === "DELETE")!;
+          expect(del.url, tc.name).toContain("?archive=1");
+          if (tc.expectRev !== undefined) {
+            expect(del.url, tc.name).toContain(`expectedRev=${tc.expectRev}`);
+          } else {
+            expect(del.url, tc.name).not.toContain("expectedRev=");
+          }
+        }
+      } finally {
+        await act(async () => root.unmount());
+        host.remove();
+        qc.clear();
+      }
     }
   });
 

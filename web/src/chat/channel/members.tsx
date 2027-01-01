@@ -787,7 +787,10 @@ export function RemoveAsk({ channel, a, anchor, open, onOpenChange }: { channel:
   const lang = useLang();
   const fresh = useMembers(channel)?.members.find((m) => m.member === a.member);
   const id = localSession(a) ?? "";
-  const { otherVisible, otherHidden, canArchive, mustArchive, rev } = removeAskView(fresh ? fresh.ownership : a.ownership, channel);
+  const ownership = fresh ? fresh.ownership : a.ownership;
+  const { otherVisible, otherHidden, canArchive, mustArchive, rev } = isFar(channel) && !ownership
+    ? { otherVisible: [], otherHidden: 0, canArchive: true, mustArchive: false, rev: undefined }
+    : removeAskView(ownership, channel);
   const bare = (full?: string) => (!full ? "" : full.includes("/") ? full.slice(full.indexOf("/") + 1) : full);
   const hung = canArchive && list ? hungUnder(id, list) : 0;
   const summary = (() => {
@@ -804,7 +807,7 @@ export function RemoveAsk({ channel, a, anchor, open, onOpenChange }: { channel:
     try {
       // 移出并归档 in the one request (the server archives it first, then takes it out): the list
       // never has it out and not yet archived, shown in its folder a moment (kumo, 2026-11-26).
-      const ms = archive && id ? await change(id, { archived: true }, () => api.removeMember(channel, member, true, rev)) : await api.removeMember(channel, member, archive);
+      const ms = archive && id ? await change(id, { archived: true }, () => api.removeMember(channel, member, true, rev)) : await api.removeMember(channel, member, archive, archive ? rev : undefined);
       // A node's channel's asked again (its rows are its node's: api.ts farMembers).
       if (isFar(channel)) void qc.invalidateQueries({ queryKey: ["members", channel] });
       else qc.setQueryData<ChannelMembers>(["members", channel], ms);

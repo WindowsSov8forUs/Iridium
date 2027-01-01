@@ -396,6 +396,7 @@ async function farMembers(id: string): Promise<ChannelMembers> {
     if (x?.color) m.color = x.color;
     if (x?.on?.length) m.on = x.on;
     if (x?.approvers?.length) m.approvers = x.approvers;
+    if (x?.ownership) m.ownership = x.ownership;
     // An agent that has chosen no name: what its node shows it as (its model's), else what it runs as.
     if (!m.nick && x?.shown && isAgent(m.member)) m.name = x.shown;
   }

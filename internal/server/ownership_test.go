@@ -2751,4 +2751,30 @@ func TestOwnershipStage3cRegressions(t *testing.T) {
 			}
 		}
 	})
+
+	t.Run("FarArchiveStaleRevConflict", func(t *testing.T) {
+		a, c := start(t), start(t)
+		pairLink(t, a, c)
+		ca := makeChannel(t, a, "home")
+		sid := addLocalAgent(t, a, ca, "H")
+		v, ok := a.s.own.Inspect(sid)
+		if !ok || v.Rev < 1 {
+			t.Fatalf("expected initial rev >= 1, got ok=%v v=%+v", ok, v)
+		}
+		staleRev := v.Rev
+		ca2 := makeChannel(t, a, "second")
+		a.want(200, "web", "POST", "/v1/internal/channels/"+ca2+"/members", api.NewMember{Session: sid, Nick: "H2"}, nil)
+		waitCond(t, "rev bumped after second join", func() bool {
+			v2, ok := a.s.own.Inspect(sid)
+			return ok && v2.Rev > staleRev
+		})
+		mem := url.PathEscape(a.s.self + "/agent:" + sid)
+		code := c.do("web", "DELETE", "/v1/internal/channels/"+url.PathEscape(a.s.self+"/"+ca)+"/members/"+mem+"?archive=1&expectedRev="+strconv.FormatInt(staleRev, 10), nil, nil)
+		if code != http.StatusConflict {
+			t.Fatalf("expected 409 for stale expectedRev via peer node, got %d", code)
+		}
+		if st, err := a.s.m.State(sid); err != nil || st.Archived || !a.s.ch.In(ca, sid) || !a.s.ch.In(ca2, sid) {
+			t.Fatalf("stale rev conflict mutated state: archived=%v inCa=%v inCa2=%v err=%v", st.Archived, a.s.ch.In(ca, sid), a.s.ch.In(ca2, sid), err)
+		}
+	})
 }
