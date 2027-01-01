@@ -50,6 +50,7 @@ import { joining } from "./joining";
 import { patchPick, setFocusPick, placeCard, removeCard, moveCard, undeal, useDealt, useFocusPick, usePicks } from "./picks";
 import { validNick } from "./lib";
 import { nodeArg, placePath } from "../../places";
+import { useHorizontalWheel } from "../../wheel";
 
 export type Card = { key: string; name: string; agent: Agent; avatar?: string; nodeName?: string; model?: Model; levels: string[]; body: NewMember };
 type Source = Card & { choices?: AgentChoices; used: number };
@@ -231,39 +232,6 @@ export function stageOf(leftCount: number, rightCount: number, area: number, cw:
     rightSlot,
     dividerRot,
   };
-}
-
-/** Convert pure vertical mouse-wheel scrolling into horizontal strip scrolling while leaving
- *  native macOS/trackpad horizontal & diagonal two-finger swipes completely untouched so they
- *  never oscillate between dx and dy. */
-function useHorizontalWheel(ref: RefObject<HTMLElement | null>, active = true, onMove?: () => void) {
-  useEffect(() => {
-    const el = ref.current;
-    if (!el || !active) return;
-    let lastHorizAt = 0;
-    const onWheel = (e: WheelEvent) => {
-      if (e.ctrlKey) return;
-      const scale = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? Math.max(el.clientWidth, 1) : 1;
-      const dx = e.deltaX * scale;
-      const dy = e.deltaY * scale;
-      // Trackpad horizontal/diagonal swipe: let native smooth horizontal scroll handle it directly.
-      if (dx !== 0) {
-        lastHorizAt = performance.now();
-        return;
-      }
-      if (dy === 0 || performance.now() - lastHorizAt < 300) return;
-      const max = el.scrollWidth - el.clientWidth;
-      if (max <= 0) return;
-      e.preventDefault();
-      const next = Math.max(0, Math.min(max, el.scrollLeft + dy));
-      if (next !== el.scrollLeft) {
-        el.scrollLeft = next;
-        onMove?.();
-      }
-    };
-    el.addEventListener("wheel", onWheel, { passive: false });
-    return () => el.removeEventListener("wheel", onWheel);
-  }, [ref, active, onMove]);
 }
 
 /** Aggregate all launches (bare or with template/appearance) for one model: a bare hide
@@ -509,7 +477,7 @@ function StageDivider({
       }}
       className={cn(
         "group pointer-events-auto absolute top-3 bottom-5 z-30 w-5 cursor-col-resize touch-none outline-none pointer-coarse:w-7",
-        !dragging && "transition-[left,transform] duration-350 ease-(--ease-out)",
+        !dragging && "transition-[left,transform] duration-[320ms] ease-(--ease-out)",
       )}
     >
       <span
@@ -830,6 +798,11 @@ function Table({ channel, bottom }: { channel: string; bottom: number }) {
     }
     for (const elNode of leftSlots.current.values()) {
       if (elNode.style.transition) elNode.style.transition = "";
+      if (elNode.dataset.flying) {
+        delete elNode.dataset.flying;
+        elNode.style.zIndex = "";
+        elNode.style.pointerEvents = "";
+      }
     }
   }, []);
 
@@ -848,6 +821,7 @@ function Table({ channel, bottom }: { channel: string; bottom: number }) {
       const s = leftPane.current;
       if (!s || !hasCards) return;
       const sl = s.scrollLeft;
+      lastSlL.current = sl;
       const max = Math.max(0, s.scrollWidth - s.clientWidth);
       if (animate || trans) clearLeftGlide();
       let moved = false;
@@ -863,7 +837,17 @@ function Table({ channel, bottom }: { channel: string; bottom: number }) {
         const y = p.y + (d?.mode === "remove" ? d.dy : 0);
         const r = d?.mode === "sort" ? wheelArc(x - sl + width / 2, stage.arcCenter, stage.radius, stage.maxDeg).r : p.r;
         const next = `translate3d(${x.toFixed(1)}px, ${y.toFixed(1)}px, 0) rotate(${r.toFixed(2)}deg)`;
-        if (trans && !d && !reduced() && c.key !== trans.deal?.newKey) {
+        if (trans && !d && !reduced()) {
+          if (trans.deal && c.key === trans.deal.newKey && !stage.leftOverflow) {
+            // Direct GPU FLIP of the real card itself when leftPane has nothing scrolled off (zero clone/swap stutter!).
+            slotEl.dataset.flying = "1";
+            slotEl.style.zIndex = "45";
+            slotEl.style.pointerEvents = "none";
+            slotEl.style.transition = "none";
+            slotEl.style.transform = `translate3d(${(trans.deal.fromX + sl).toFixed(1)}px, ${trans.deal.fromY.toFixed(1)}px, 0) rotate(${trans.deal.fromR.toFixed(2)}deg)`;
+            flipItems.push({ el: slotEl, rest: next });
+            continue;
+          }
           const old = trans.prevLeftPos.get(c.key);
           if (old) {
             const startX = old.screenX + sl;
@@ -876,7 +860,7 @@ function Table({ channel, bottom }: { channel: string; bottom: number }) {
           }
         }
         if (animate && !d && slotEl.style.transform && slotEl.style.transform !== next && !reduced()) {
-          slotEl.style.transition = "transform 340ms cubic-bezier(0.22, 1, 0.36, 1)";
+          slotEl.style.transition = "transform 320ms cubic-bezier(0.22, 1, 0.36, 1)";
           moved = true;
         }
         slotEl.style.transform = next;
@@ -884,7 +868,7 @@ function Table({ channel, bottom }: { channel: string; bottom: number }) {
       if (flipItems.length) {
         void s.offsetWidth;
         for (const item of flipItems) {
-          item.el.style.transition = "transform 360ms cubic-bezier(0.22, 1, 0.36, 1)";
+          item.el.style.transition = "transform 320ms cubic-bezier(0.22, 1, 0.36, 1)";
           item.el.style.transform = item.rest;
         }
         moved = true;
@@ -895,9 +879,12 @@ function Table({ channel, bottom }: { channel: string; bottom: number }) {
         fadeL || fadeR
           ? `linear-gradient(to right, ${fadeL ? "transparent 0, #000 18px" : "#000 0"}, ${fadeR ? "#000 calc(100% - 14px), transparent 100%" : "#000 100%"})`
           : "";
-      s.style.maskImage = mask;
-      s.style.webkitMaskImage = mask;
-      if (moved) glideTimerL.current = window.setTimeout(clearLeftGlide, 380);
+      if (s.dataset.mask !== mask) {
+        s.dataset.mask = mask;
+        s.style.maskImage = mask;
+        s.style.webkitMaskImage = mask;
+      }
+      if (moved) glideTimerL.current = window.setTimeout(clearLeftGlide, 340);
     },
     [cards, drag, hasCards, stage, width, clearLeftGlide],
   );
@@ -907,6 +894,7 @@ function Table({ channel, bottom }: { channel: string; bottom: number }) {
       const s = rightPane.current;
       if (!s) return;
       const sl = s.scrollLeft;
+      lastSlR.current = sl;
       const max = Math.max(0, s.scrollWidth - s.clientWidth);
       if (animate || trans) clearRightGlide();
       let moved = false;
@@ -922,7 +910,7 @@ function Table({ channel, bottom }: { channel: string; bottom: number }) {
           const old = trans.prevRightPos.get(k);
           if (old) {
             const rawStartX = old.screenX - stage.leftW + sl;
-            const startX = Math.max(-width * 0.45, rawStartX);
+            const startX = stage.rightOverflow ? Math.max(-width * 0.45, rawStartX) : rawStartX;
             if (Math.abs(startX - p.x) > 0.5 || Math.abs(old.y - p.y) > 0.5 || Math.abs(old.r - p.r) > 0.15) {
               slotEl.style.transition = "none";
               slotEl.style.transform = `translate3d(${startX.toFixed(1)}px, ${old.y.toFixed(1)}px, 0) rotate(${old.r.toFixed(2)}deg)`;
@@ -932,7 +920,7 @@ function Table({ channel, bottom }: { channel: string; bottom: number }) {
           }
         }
         if (animate && !dy && slotEl.style.transform && slotEl.style.transform !== rest && !reduced()) {
-          slotEl.style.transition = "transform 340ms cubic-bezier(0.22, 1, 0.36, 1)";
+          slotEl.style.transition = "transform 320ms cubic-bezier(0.22, 1, 0.36, 1)";
           moved = true;
         }
         slotEl.style.transform = rest;
@@ -940,7 +928,7 @@ function Table({ channel, bottom }: { channel: string; bottom: number }) {
       if (flipItems.length) {
         void s.offsetWidth;
         for (const item of flipItems) {
-          item.el.style.transition = "transform 360ms cubic-bezier(0.22, 1, 0.36, 1)";
+          item.el.style.transition = "transform 320ms cubic-bezier(0.22, 1, 0.36, 1)";
           item.el.style.transform = item.rest;
         }
         moved = true;
@@ -951,20 +939,31 @@ function Table({ channel, bottom }: { channel: string; bottom: number }) {
         fadeL || fadeR
           ? `linear-gradient(to right, ${fadeL ? "transparent 0, #000 16px" : "#000 0"}, ${fadeR ? "#000 calc(100% - 20px), transparent 100%" : "#000 100%"})`
           : "";
-      s.style.maskImage = mask;
-      s.style.webkitMaskImage = mask;
-      if (moved) glideTimerR.current = window.setTimeout(clearRightGlide, 380);
+      if (s.dataset.mask !== mask) {
+        s.dataset.mask = mask;
+        s.style.maskImage = mask;
+        s.style.webkitMaskImage = mask;
+      }
+      if (moved) glideTimerR.current = window.setTimeout(clearRightGlide, 340);
     },
     [rightKeys, drag, stage, width, clearRightGlide],
   );
 
-  // Sync arc transforms synchronously inside onScroll so 60Hz/120Hz trackpad scrolls never lag by a frame.
+  // Sync arc transforms synchronously inside wheel/scroll with scrollLeft dedup so 60Hz/120Hz scrolling stays frame-locked.
+  const lastSlL = useRef(-1);
+  const lastSlR = useRef(-1);
   const onLeftScroll = useCallback(() => {
+    const sl = leftPane.current?.scrollLeft ?? 0;
+    if (sl === lastSlL.current) return;
+    lastSlL.current = sl;
     clearLeftGlide();
     syncLeftWheel(false);
   }, [syncLeftWheel, clearLeftGlide]);
 
   const onRightScroll = useCallback(() => {
+    const sl = rightPane.current?.scrollLeft ?? 0;
+    if (sl === lastSlR.current) return;
+    lastSlR.current = sl;
     clearRightGlide();
     syncRightWheel(false);
   }, [syncRightWheel, clearRightGlide]);
@@ -1032,9 +1031,10 @@ function Table({ channel, bottom }: { channel: string; bottom: number }) {
         flyTimers.current.push(dTimer);
       }
 
-      if (trans.deal && !reduced()) {
+      if (trans.deal && stage.leftOverflow && !reduced()) {
+        // Only when leftPane overflows and clips its edges: fly a single-curve unclipped clone directly along the arc
+        // (no upward hop) and hand off on transitionend + rAF so landing never drops a frame or flashes.
         const { newKey, fromX, fromY, fromR } = trans.deal;
-        // Fly an unclipped clone in a smooth parabolic arc over the divider into its new left slot.
         const newSlot = leftSlots.current.get(newKey);
         const container = arcBox.current;
         const newCardEl = newSlot?.firstElementChild as HTMLElement | null;
@@ -1044,14 +1044,13 @@ function Table({ channel, bottom }: { channel: string; bottom: number }) {
           if (destIdx >= 0) {
             const dest = stage.leftSlot(destIdx, lPane.scrollLeft);
             const destX = dest.x - lPane.scrollLeft;
-            const wrap = document.createElement("div");
             const clone = newCardEl.cloneNode(true) as HTMLElement;
             clone.inert = true;
             clone.setAttribute("aria-hidden", "true");
             delete clone.dataset.placedCard;
             clone.querySelector("[data-agent-pick]")?.removeAttribute("data-agent-pick");
             for (const child of clone.querySelectorAll("[id]")) child.removeAttribute("id");
-            Object.assign(wrap.style, {
+            Object.assign(clone.style, {
               position: "absolute",
               left: "0",
               bottom: `${foot}px`,
@@ -1061,29 +1060,23 @@ function Table({ channel, bottom }: { channel: string; bottom: number }) {
               transition: "none",
               transform: `translate3d(${fromX.toFixed(1)}px, ${fromY.toFixed(1)}px, 0) rotate(${fromR.toFixed(2)}deg)`,
             });
-            Object.assign(clone.style, {
-              willChange: "transform",
-              transition: "transform 165ms cubic-bezier(0.22, 1, 0.36, 1)",
-              transform: "translateY(0px) scale(1)",
-            });
-            wrap.append(clone);
             newSlot.style.opacity = "0";
-            container.append(wrap);
-            void wrap.offsetWidth;
-            wrap.style.transition = "transform 370ms cubic-bezier(0.22, 1, 0.36, 1)";
-            wrap.style.transform = `translate3d(${destX.toFixed(1)}px, ${dest.y.toFixed(1)}px, 0) rotate(${dest.r.toFixed(2)}deg)`;
-            clone.style.transform = `translateY(${small ? -12 : -18}px) scale(1.032)`;
-            const apexTimer = window.setTimeout(() => {
-              clone.style.transition = "transform 205ms cubic-bezier(0.22, 1, 0.36, 1)";
-              clone.style.transform = "translateY(0px) scale(1)";
-              flyTimers.current = flyTimers.current.filter((x) => x !== apexTimer);
-            }, 165);
-            const endTimer = window.setTimeout(() => {
-              wrap.remove();
-              newSlot.style.opacity = "";
+            container.append(clone);
+            void clone.offsetWidth;
+            let settled = false;
+            const finish = () => {
+              if (settled) return;
+              settled = true;
+              clearTimeout(endTimer);
               flyTimers.current = flyTimers.current.filter((x) => x !== endTimer);
-            }, 390);
-            flyTimers.current.push(apexTimer, endTimer);
+              newSlot.style.opacity = "";
+              requestAnimationFrame(() => clone.remove());
+            };
+            clone.addEventListener("transitionend", finish, { once: true });
+            clone.style.transition = "transform 320ms cubic-bezier(0.22, 1, 0.36, 1)";
+            clone.style.transform = `translate3d(${destX.toFixed(1)}px, ${dest.y.toFixed(1)}px, 0) rotate(${dest.r.toFixed(2)}deg)`;
+            const endTimer = window.setTimeout(finish, 360);
+            flyTimers.current.push(endTimer);
           }
         }
       }
@@ -1397,8 +1390,9 @@ function Table({ channel, bottom }: { channel: string; bottom: number }) {
                 onClick={dismissBackground}
                 onScroll={onLeftScroll}
                 className={cn(
-                  "no-bar absolute top-0 left-0 touch-pan-x overflow-x-auto overflow-y-hidden overscroll-none",
-                  dropPad > 0 ? "z-30" : "z-10",
+                  "no-bar absolute top-0 left-0 touch-pan-x overscroll-none",
+                  stage.leftOverflow ? "overflow-x-auto overflow-y-hidden" : "overflow-visible",
+                  dropPad > 0 || !stage.leftOverflow ? "z-30" : "z-10",
                 )}
                 style={{ width: stage.leftW, height: stripH + dropPad, marginBottom: -dropPad }}
               >
@@ -1691,7 +1685,10 @@ function Table({ channel, bottom }: { channel: string; bottom: number }) {
             ref={rightPane}
             data-model-strip=""
             onScroll={onRightScroll}
-            className="no-bar absolute inset-y-0 z-10 touch-pan-x overflow-x-auto overflow-y-hidden overscroll-none"
+            className={cn(
+              "no-bar absolute inset-y-0 z-10 touch-pan-x overscroll-none",
+              stage.rightOverflow ? "overflow-x-auto overflow-y-hidden" : "overflow-visible",
+            )}
             style={{
               left: stage.leftW,
               width: stage.rightW,

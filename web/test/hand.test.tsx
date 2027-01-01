@@ -595,7 +595,7 @@ test("stageOf balances combined fan and keeps 3 picked cards unclipped on deskto
   expect(Math.abs(fanLeft - (1200 - fanRight))).toBeLessThanOrEqual(2);
 });
 
-test("diagonal trackpad wheel events are not hijacked into vertical/horizontal oscillation", async () => {
+test("axis-locked wheel accumulates past 1px start-of-gesture jitter for both horizontal and vertical swipes", async () => {
   qc.clear();
   qc.setQueryData(["me"], { id: "u1", name: "u", role: "member", admin: true });
   qc.setQueryData(["agents"], ["claude", "pi", "dsh", "antigravity"].map((agent) => ({ agent, name: agent })));
@@ -609,6 +609,7 @@ test("diagonal trackpad wheel events are not hijacked into vertical/horizontal o
     undeal("ch-trackpad");
     host.remove();
     qc.clear();
+    vi.restoreAllMocks();
   });
 
   await act(async () =>
@@ -626,15 +627,32 @@ test("diagonal trackpad wheel events are not hijacked into vertical/horizontal o
   Object.defineProperty(strip, "clientWidth", { value: 600, configurable: true });
   strip.scrollLeft = 100;
 
-  // Diagonal Mac trackpad event (both dx and opposite-sign dy) must NOT be prevented or flipped by dy.
-  const diag = new WheelEvent("wheel", { deltaX: 8, deltaY: -12, cancelable: true, bubbles: true });
-  strip.dispatchEvent(diag);
-  expect(diag.defaultPrevented).toBe(false);
+  let now = 1000;
+  vi.spyOn(performance, "now").mockImplementation(() => now);
+
+  // 1. Asuka repro: horizontal swipe starts with 1px vertical jitter, then sends 180px horizontal (+12px vertical drift).
+  strip.dispatchEvent(new WheelEvent("wheel", { deltaX: 0, deltaY: 1, cancelable: true, bubbles: true }));
+  expect(strip.scrollLeft).toBe(100);
+  for (let i = 0; i < 18; i++) {
+    now += 16;
+    strip.dispatchEvent(new WheelEvent("wheel", { deltaX: 10, deltaY: i % 2 === 0 ? 1 : 0, cancelable: true, bubbles: true }));
+  }
+  expect(strip.scrollLeft).toBe(280);
+
+  // 2. Asuka repro: vertical swipe after >140ms pause starts with 1px horizontal jitter, then sends 180px vertical (+6px horizontal drift).
+  now += 200;
+  strip.dispatchEvent(new WheelEvent("wheel", { deltaX: 1, deltaY: 0, cancelable: true, bubbles: true }));
+  expect(strip.scrollLeft).toBe(280);
+  for (let i = 0; i < 18; i++) {
+    now += 16;
+    strip.dispatchEvent(new WheelEvent("wheel", { deltaX: i % 3 === 0 ? 1 : 0, deltaY: -10, cancelable: true, bubbles: true }));
+  }
   expect(strip.scrollLeft).toBe(100);
 
-  // Stray dy-only frame right after a horizontal gesture (<300ms) is ignored too.
-  const tail = new WheelEvent("wheel", { deltaX: 0, deltaY: -10, cancelable: true, bubbles: true });
-  strip.dispatchEvent(tail);
-  expect(tail.defaultPrevented).toBe(false);
-  expect(strip.scrollLeft).toBe(100);
+  // 3. Mouse wheel (dx=0, dy=60) locks immediately on frame 1.
+  now += 200;
+  const m = new WheelEvent("wheel", { deltaX: 0, deltaY: 60, cancelable: true, bubbles: true });
+  strip.dispatchEvent(m);
+  expect(m.defaultPrevented).toBe(true);
+  expect(strip.scrollLeft).toBe(160);
 });
