@@ -280,8 +280,8 @@ func activeSpace(st *FrameState) (scaleX, scaleY, originX, originY float64) {
 	if st.Window != nil && st.Window.LogicalW > 0 && st.Window.LogicalH > 0 {
 		pw := max(1, st.Window.PixelW)
 		ph := max(1, st.Window.PixelH)
-		sx := float64(pw) / st.Window.LogicalW
-		sy := float64(ph) / st.Window.LogicalH
+		sx := float64(pw) / (st.Window.LogicalW + float64(st.Window.Beyond.W))
+		sy := float64(ph) / (st.Window.LogicalH + float64(st.Window.Beyond.H))
 		ox, oy := st.Window.OriginX, st.Window.OriginY
 		// When a macOS context menu or fullscreen unified toolbar expands one axis of the
 		// captured bitmap while kCGWindowBounds LogicalW/LogicalH stays at the content rect,
@@ -340,7 +340,7 @@ func WindowCaptureBounds(w Window, disp Display, pixelW, pixelH int) (originX, o
 		Window: &Window{
 			OriginX: w.OriginX, OriginY: w.OriginY,
 			LogicalW: w.LogicalW, LogicalH: w.LogicalH,
-			PixelW: pixelW, PixelH: pixelH,
+			PixelW: pixelW, PixelH: pixelH, Beyond: w.Beyond,
 		},
 	}
 	sx, sy, ox, oy := activeSpace(st)

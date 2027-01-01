@@ -407,6 +407,11 @@ func (b *xDesktop) CaptureWindow(ctx context.Context, w Window) (image.Image, er
 	}
 	// Overlay any viewable override-redirect popups (context menus, dropdowns) owned
 	// by the bound client so single-window screenshots see menu reactions and labels.
+	if w.Beyond != (Size{}) {
+		wide := image.NewRGBA(image.Rect(0, 0, rgba.Rect.Dx()+w.Beyond.W, rgba.Rect.Dy()+w.Beyond.H))
+		draw.Draw(wide, rgba.Rect, rgba, image.Point{}, draw.Src)
+		rgba = wide
+	}
 	wx, wy := int(math.Round(w.OriginX)), int(math.Round(w.OriginY))
 	winRect := image.Rect(wx, wy, wx+rgba.Bounds().Dx(), wy+rgba.Bounds().Dy())
 	for _, p := range b.clientPopups(w) {
@@ -418,6 +423,21 @@ func (b *xDesktop) CaptureWindow(ctx context.Context, w Window) (image.Image, er
 		}
 	}
 	return rgba, nil
+}
+
+// Reach is how far past its right and bottom edges the menus and lists of w go, as far as the
+// screen does.
+func (b *xDesktop) Reach(w Window) Size {
+	wx, wy := int(math.Round(w.OriginX)), int(math.Round(w.OriginY))
+	own := image.Rect(wx, wy, wx+int(w.LogicalW), wy+int(w.LogicalH))
+	all := own
+	for _, p := range b.clientPopups(w) { // bottom to top: a submenu after its menu
+		if r := image.Rect(p.x, p.y, p.x+p.w, p.y+p.h); r.Overlaps(all) {
+			all = all.Union(r)
+		}
+	}
+	all.Max.X, all.Max.Y = min(all.Max.X, int(b.screen.WidthInPixels)), min(all.Max.Y, int(b.screen.HeightInPixels))
+	return Size{W: max(0, all.Max.X-own.Max.X), H: max(0, all.Max.Y-own.Max.Y)}
 }
 
 func (b *xDesktop) capture(ctx context.Context, src x.Drawable, width, height int, visual x.Visualid) (image.Image, error) {

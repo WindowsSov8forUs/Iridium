@@ -35,7 +35,6 @@ func (b *darwinInput) postActivation(active bool) bool {
 	b.cg.eventSetLocation(ev, cgPoint{Y: b.cg.displayBounds(b.cg.mainDisplayID()).H})
 	b.cg.eventSetIntField(ev, 83, subtype)
 	b.cg.eventSetIntField(ev, 51, int64(b.window.ID))
-	b.cg.eventSetIntField(ev, 58, b.group)
 	b.post(ev)
 	return true
 }

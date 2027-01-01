@@ -351,7 +351,6 @@ func (b *darwinBackend) requireAccessibility() error {
 type darwinInput struct {
 	*darwinBackend
 	window     Window
-	group      int64
 	cursor     *Cursor
 	flags      uint64
 	last       FloatPoint
@@ -391,7 +390,7 @@ func (b *darwinBackend) Input(w Window, cursor *Cursor) (Input, error) {
 			if live.Offscreen || b.isVirtualDisplayWindow(live) {
 				cursor = nil
 			}
-			return &darwinInput{darwinBackend: b, window: live, cursor: cursor, group: time.Now().UnixNano(), origFront: frontBefore(live.PID), flutter: flutterApp(live.PID), gecko: geckoApp(live.PID), above: b.windowsAbove(live.ID)}, nil
+			return &darwinInput{darwinBackend: b, window: live, cursor: cursor, origFront: frontBefore(live.PID), flutter: flutterApp(live.PID), gecko: geckoApp(live.PID), above: b.windowsAbove(live.ID)}, nil
 		}
 	}
 	return nil, fmt.Errorf("window %d moved or closed; take a fresh screenshot", w.ID)
@@ -487,7 +486,6 @@ func (b *darwinInput) openWindow() {
 			for _, field := range []uint32{51, 91, 92} {
 				b.cg.eventSetIntField(ev, field, int64(b.window.ID))
 			}
-			b.cg.eventSetIntField(ev, 58, b.group)
 			b.post(ev)
 			b.cg.cfRelease(ev)
 		}
@@ -512,7 +510,6 @@ func (b *darwinInput) openWindow() {
 		for _, field := range []uint32{51, 91, 92} {
 			b.cg.eventSetIntField(ev, field, int64(b.window.ID))
 		}
-		b.cg.eventSetIntField(ev, 58, b.group)
 		b.post(ev)
 		b.cg.cfRelease(ev)
 	}
@@ -592,7 +589,6 @@ func (b *darwinInput) pointer(ev uintptr, pt FloatPoint) error {
 	for _, field := range []uint32{51, 91, 92} {
 		b.cg.eventSetIntField(ev, field, int64(w.ID))
 	}
-	b.cg.eventSetIntField(ev, 58, b.group)
 	b.post(ev)
 	b.last = pt
 	return nil
@@ -606,7 +602,6 @@ func (b *darwinInput) post(ev uintptr) {
 func (b *darwinInput) postKey(ev uintptr) {
 	if b.window.ID != 0 {
 		b.cg.eventSetIntField(ev, 51, int64(b.window.ID))
-		b.cg.eventSetIntField(ev, 58, b.group)
 	}
 	b.post(ev)
 }
@@ -725,6 +720,8 @@ func (b *darwinInput) Scroll(pt FloatPoint, dx, dy int) error {
 	}
 	return nil
 }
+
+func (b *darwinInput) ZoomKeys() string { return "cmd" }
 
 func (b *darwinInput) PinchZoom(_ FloatPoint, delta int) error {
 	key := KeyCode("=")

@@ -423,6 +423,13 @@ func (c *cdpInput) PressKey(mods []Modifier, key KeyCode) error {
 	return err
 }
 
+func (c *cdpInput) ZoomKeys() string {
+	if runtime.GOOS == "darwin" {
+		return "cmd"
+	}
+	return "ctrl"
+}
+
 func (c *cdpInput) PinchZoom(_ FloatPoint, delta int) error {
 	mod := ModCtrl
 	if runtime.GOOS == "darwin" {

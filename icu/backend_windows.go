@@ -534,6 +534,11 @@ func (b *winBackend) CaptureWindow(ctx context.Context, w Window) (image.Image, 
 			cloned = true
 		}
 
+		if w.Beyond != (Size{}) {
+			wide := image.NewRGBA(image.Rect(0, 0, img.Bounds().Dx()+w.Beyond.W, img.Bounds().Dy()+w.Beyond.H))
+			draw.Draw(wide, img.Bounds(), img, image.Point{}, draw.Src)
+			img, cloned = wide, true
+		}
 		winRectPx := image.Rect(int(vis.Left), int(vis.Top), int(vis.Left)+img.Bounds().Dx(), int(vis.Top)+img.Bounds().Dy())
 		popups := winClientPopups(h, w.PID)
 		// Composite in back-to-front order (EnumWindows returned front-to-back).
@@ -553,6 +558,29 @@ func (b *winBackend) CaptureWindow(ctx context.Context, w Window) (image.Image, 
 		}
 	})
 	return img, err
+}
+
+// Reach is how far past its right and bottom edges the menus, lists and dialogs of w go.
+func (b *winBackend) Reach(w Window) (past Size) {
+	physical(func() {
+		h := windows.HWND(uintptr(w.ID))
+		vis, ok := frame(h)
+		if !ok {
+			return
+		}
+		own := image.Rect(int(vis.Left), int(vis.Top), int(vis.Right), int(vis.Bottom))
+		all := own
+		popups := winClientPopups(h, w.PID)
+		for i := len(popups) - 1; i >= 0; i-- { // back to front: a submenu after its menu
+			p := popups[i].rect
+			if r := image.Rect(int(p.Left), int(p.Top), int(p.Right), int(p.Bottom)); r.Overlaps(all) {
+				all = all.Union(r)
+			}
+		}
+		const most = 4096 // a popup parked far off is no reason for a huge picture
+		past = Size{W: min(most, max(0, all.Max.X-own.Max.X)), H: min(most, max(0, all.Max.Y-own.Max.Y))}
+	})
+	return past
 }
 
 // windowScale converts screen pixels to what the window's own coordinates

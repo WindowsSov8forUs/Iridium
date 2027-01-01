@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"math"
+	"strings"
 	"time"
 )
 
@@ -244,9 +245,9 @@ func (e *Engine) Click(ctx context.Context, target string, p Press) (StepResult,
 	in.Done()
 	e.showPointer(res.Screen, false)
 	out, err := e.waitAndCommit(ctx, disp, win, win != nil, st, before{thumb: baseThumb, roi: roi, at: &res.PixelPt}, act, method)
-	if err == nil && out.Changed != nil && !*out.Changed && out.Note == "" {
+	if err == nil && out.Changed != nil && !*out.Changed && !strings.Contains(out.Note, openedNote) {
 		if d, ok := in.(Doubter); ok {
-			out.Note = d.Unheard()
+			addNote(&out.Note, d.Unheard())
 		}
 	}
 	if err == nil && p.Button == ButtonLeft {
@@ -525,7 +526,12 @@ func (e *Engine) Scroll(ctx context.Context, target string, dx, dy int) (StepRes
 	}
 	in.Done()
 	act := buildTargetAction("scroll", target, res, nil)
-	return e.waitAndCommit(ctx, disp, win, win != nil, st, before{thumb: baseThumb}, act, method)
+	out, err := e.waitAndCommit(ctx, disp, win, win != nil, st, before{thumb: baseThumb}, act, method)
+	// A wheel that was only sent is told whatever changed: it may not have been what scrolled.
+	if d, ok := in.(Doubter); ok && err == nil && method == "x11_sendevent" {
+		addNote(&out.Note, d.Unheard())
+	}
+	return out, err
 }
 
 func (e *Engine) Pinch(ctx context.Context, target string, delta int) (StepResult, error) {
@@ -545,5 +551,15 @@ func (e *Engine) Pinch(ctx context.Context, target string, delta int) (StepResul
 	}
 	in.Done()
 	act := buildTargetAction("pinch", target, res, nil)
-	return e.waitAndCommit(ctx, disp, win, win != nil, st, before{thumb: baseThumb}, act, "pinch")
+	out, err := e.waitAndCommit(ctx, disp, win, win != nil, st, before{thumb: baseThumb}, act, "pinch")
+	if z, ok := in.(KeyZoomer); ok && err == nil {
+		if mod := z.ZoomKeys(); mod != "" {
+			key := "="
+			if delta < 0 {
+				key = "-"
+			}
+			addNote(&out.Note, fmt.Sprintf("note: sent as %s+%s, which zooms the whole app or page, not the place; a browser keeps that for the site until %s+0", mod, key, mod))
+		}
+	}
+	return out, err
 }

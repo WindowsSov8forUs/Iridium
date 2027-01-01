@@ -134,6 +134,9 @@ type Window struct {
 	PixelW    int     `json:"pixel_w,omitempty"`
 	PixelH    int     `json:"pixel_h,omitempty"`
 	Scale     float64 `json:"scale,omitempty"`
+	// Beyond is how far the picture reaches past the window's right and bottom edges, where a
+	// menu or a list of its own does.
+	Beyond Size `json:"beyond,omitzero"`
 }
 
 // FrameState is persisted in session state.json so subsequent commands can
@@ -292,6 +295,10 @@ type SelectAllKeeper interface {
 	AllSelected() bool
 }
 
+// KeyZoomer is an input whose pinch may have been the zoom keys, which zoom the whole app or
+// page and not the place: ZoomKeys says the modifier of those sent, "" where a wheel zoomed.
+type KeyZoomer interface{ ZoomKeys() string }
+
 // DirectScroller is optionally implemented by inputs that can scroll through
 // accessibility or a framework channel (e.g. UIA ScrollPattern or CDP).
 type DirectScroller interface {
@@ -346,6 +353,11 @@ type WindowBackend interface {
 	Windows() ([]Window, error)
 	CaptureWindow(ctx context.Context, win Window) (image.Image, error)
 }
+
+// Reacher is a window backend whose menus and lists may go past their window: Reach says how
+// far past its right and bottom edges they do, and CaptureWindow pictures as far as
+// Window.Beyond says.
+type Reacher interface{ Reach(win Window) Size }
 
 // VirtualDisplayBackend is implemented by the macOS backend: a virtual display of its own
 // (CGVirtualDisplay) that windows can be moved onto.
