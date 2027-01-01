@@ -61,7 +61,7 @@ function pointer(target: EventTarget, type: string, clientX: number, clientY: nu
     clientX,
     clientY,
     pointerId,
-    pointerType: "touch",
+    pointerType: "mouse",
     button: 0,
   });
   act(() => {
@@ -197,7 +197,8 @@ describe("the phone's dock", () => {
     expect(document.querySelector("[data-mobile-capsule]")).not.toBeNull();
 
     act(() => toggle(false));
-    await until(() => expect(document.querySelector("[data-mobile-capsule]")).toBeNull());
+    await until(() => expect(document.querySelector("[data-mobile-capsule][data-in-window]")).toBeNull());
+    expect(document.querySelector<HTMLElement>("[data-mobile-capsule]")!.inert).toBe(true);
     expect(document.querySelector("[data-kept-body]")?.textContent).toBe("ready");
   });
 

@@ -68,7 +68,6 @@
   --phone-dock-gap: 8px;
   --phone-dock-radius: calc(20px * var(--s));
   --phone-stage-foot: calc(var(--phone-dock-bottom) + var(--phone-dock-h) + var(--phone-dock-gap));
-  --phone-panel-h: max(320px, 65dvh);
   --paper: oklch(0.993 0 0);
   --ink: oklch(0.22 0 0);
   --ink-2: oklch(0.46 0 0);
@@ -122,6 +121,8 @@
   /* what stays on the page (the composer and its cards): a hairline and a soft shadow, half way
      back to the float's, so the composer stands clear of the page around it (user 2026-11-06) */
   --shadow-rest: 0 0 0 0.5px oklch(0 0 0 / 0.09), 0 1px 3px oklch(0 0 0 / 0.05), 0 6px 18px oklch(0 0 0 / 0.055);
+  /* a phone's bottom panel's, over what it comes up in front of */
+  --shadow-up: 0 -2px 6px oklch(0 0 0 / 0.05), 0 -6px 24px oklch(0 0 0 / 0.09);
   --on-ink: oklch(0.99 0 0);
 
   /* status */
@@ -215,6 +216,7 @@
   --glass-thick-a: 84%;
   --shadow-float: 0 0 0 0.5px oklch(0 0 0 / 0.4), 0 2px 6px oklch(0 0 0 / 0.25), 0 12px 32px oklch(0 0 0 / 0.35);
   --shadow-rest: 0 0 0 0.5px oklch(1 0 0 / 0.11), 0 1px 3px oklch(0 0 0 / 0.25), 0 6px 18px oklch(0 0 0 / 0.25);
+  --shadow-up: 0 -2px 6px oklch(0 0 0 / 0.25), 0 -6px 24px oklch(0 0 0 / 0.4);
   --on-ink: oklch(0.18 0 0);
   --run: oklch(0.72 0.17 150);
   --need: oklch(0.8 0.14 72);
@@ -343,51 +345,12 @@
 .page-head {
   background: linear-gradient(var(--ground, var(--paper)) calc(100% - 1.25rem), transparent);
 }
-/* Mobile full-screen floating settings stage: rises out from behind the anchored z-55 bottom
-   capsule bar, animating only transform and opacity on the compositor. */
-.settings-stage {
-  transition:
-    transform var(--dur-2) var(--ease-spring),
-    opacity var(--dur-2) var(--ease-out);
-}
-@starting-style {
-  .settings-stage {
-    opacity: 0;
-    transform: translateY(24px) scale(0.985);
-  }
-}
-.settings-stage[data-ending-style] {
-  opacity: 0;
-  transform: translateY(20px) scale(0.985);
-  pointer-events: none;
-  transition-duration: var(--dur-1);
-}
 .settings-backdrop {
   transition: opacity var(--dur-2) var(--ease-out);
 }
 @starting-style {
   .settings-backdrop {
     opacity: 0;
-  }
-}
-/* Smoothly lower and fade the mobile chat composer into the anchored bottom bar slot when a
-   full-pane mobile floating overlay is open, preserving multi-line drafts underneath. */
-:root:has([data-settings-mobile-open]) [data-chat-composer-stack] {
-  opacity: 0;
-  transform: translateY(10px) scale(0.98);
-  pointer-events: none;
-}
-@media (prefers-reduced-motion: reduce) {
-  .settings-stage {
-    transition: opacity var(--dur-1) var(--ease-out);
-  }
-  @starting-style {
-    .settings-stage {
-      transform: none;
-    }
-  }
-  .settings-stage[data-ending-style] {
-    transform: none;
   }
 }
 /* The page's own size again within another (the appearances in the settings' 角色: a card's
@@ -570,35 +533,71 @@ body {
   .win[data-win="fit"] {
     height: auto;
   }
-  /* The phone's layout (ui.tsx PHONE): flush edge-to-edge bottom sheet geometry sharing the
-     exact unified --phone-panel-h height (min 50dvh, draggable up to top bar) with .phone-sheet
-     so Sessions, Inbox, Usage, Terminal, and File Manager never jump height when switching. */
+  /* The phone's layout (ui.tsx PHONE): at the window's foot, edge to edge; as tall as what is in it
+     (fit), else one of the bottom panels below. */
   @media (max-width: 519px), (max-width: 767px) and (max-aspect-ratio: 4/5) {
     .win {
-      --win-top: max(12px, calc(env(safe-area-inset-top) + 8px));
-      left: 0;
-      right: 0;
-      top: auto;
-      bottom: 0;
+      inset: auto 0 0;
       translate: none;
       width: auto;
       max-width: none;
-      min-height: max(320px, 50dvh);
-      height: min(var(--phone-panel-h), calc(var(--win-vh) - var(--win-top)));
-      max-height: calc(var(--win-vh) - var(--win-top));
+      height: auto;
+      max-height: calc(var(--win-vh) - max(12px, calc(env(safe-area-inset-top) + 8px)));
       overscroll-behavior: contain;
     }
-    .win[data-win="fit"] {
-      height: auto;
-      min-height: 0;
-    }
-    .win[data-maximized] {
-      --win-top: 0px;
-      height: 100dvh;
-      max-height: 100dvh;
+  }
+  /* A phone's bottom panel: the sessions' sheet and the large windows, one height between them
+     (--phone-panel-h, sheet.tsx). Its box is as tall as the window at every height and put down by the part
+     not seen, under the window's foot; what it holds (.panel-in) is as tall as what is seen. How it
+     moves: panel.ts, docs/动画.md 手机面板. */
+  .panel {
+    --panel-most: calc(var(--win-vh, 100dvh) - env(safe-area-inset-top) - 10.5 * var(--spacing)); /* up to the chat's top bar */
+    --panel-down: calc(100dvh - min(var(--phone-panel-h), var(--panel-most)));
+    --panel-under: var(--panel-down);
+    position: fixed;
+    inset: auto 0 0;
+    display: flex;
+    flex-direction: column;
+    height: 100dvh;
+    max-height: none;
+    padding-bottom: var(--panel-under);
+    translate: 0 var(--panel-under);
+    /* A layer of its own, painted before it first moves. */
+    will-change: translate;
+  }
+  /* On whole pixels of the screen, else its words are drawn between them. */
+  @supports (height: round(1px, 1px)) {
+    .panel {
+      --panel-under: round(var(--panel-down), var(--panel-px, 1px));
     }
   }
+  .panel[data-maximized] {
+    --panel-under: 0px;
+  }
+  .phone-sheet:not([data-out]) {
+    translate: 0 calc(100% + 32px);
+  }
+  /* --under: how far its top is under the window's, where that matters: near it, its corners go square
+     and what it holds stays clear of the status bar. */
+  .panel-in {
+    padding-top: max(0px, env(safe-area-inset-top) - var(--under));
+    border-top: 0.5px solid var(--edge);
+    border-radius: min(var(--radius-xl), var(--under)) min(var(--radius-xl), var(--under)) 0 0;
+    box-shadow: var(--shadow-up);
+    overscroll-behavior: contain;
+  }
+  .panel[data-maximized] > .panel-in {
+    --under: 0px;
+  }
 }
+
+/* Each panel's own, not passed on: what is in one is not styled again as it is sized (kumo, 2026-12-23). */
+@property --phone-panel-h { syntax: "*"; inherits: false; }
+@property --panel-px { syntax: "*"; inherits: false; }
+@property --panel-most { syntax: "<length>"; inherits: false; initial-value: 0px; }
+@property --panel-down { syntax: "*"; inherits: false; }
+@property --panel-under { syntax: "*"; inherits: false; }
+@property --under { syntax: "<length>"; inherits: false; initial-value: 999px; }
 
 @media (pointer: coarse) {
   :root {
@@ -617,47 +616,6 @@ body {
   }
 }
 
-/* Subtle paper stage veil behind the phone bottom dock under an open FileWindow, synced with
-   dock presence so it never bleaches out the home dock during Sheet open/close. */
-.phone-stage-veil {
-  position: fixed;
-  inset-inline: 0;
-  bottom: 0;
-  height: calc(var(--phone-stage-foot) + 6px);
-  pointer-events: none;
-  background: linear-gradient(
-    to bottom,
-    transparent 0%,
-    color-mix(in srgb, var(--paper) 88%, transparent) 14px,
-    var(--paper) 28px
-  );
-  transition: opacity var(--dur-1) var(--ease-out);
-}
-.phone-stage-veil[data-dock-steady] {
-  transition: none;
-}
-@starting-style {
-  .phone-stage-veil:not([data-dock-steady]) {
-    opacity: 0;
-  }
-}
-.phone-stage-veil[data-ending-style]:not([data-dock-steady]) {
-  opacity: 0;
-}
-
-/* Phone bottom sheet (sessions & settings): flush against left, right, and bottom edges with
-   only a crisp top hairline; reserves room inside for the floating bottom bar. */
-.phone-sheet {
-  /* A layer of its own, painted before it is first pulled: a drag only moves it. */
-  will-change: transform;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  border-top: 0.5px solid var(--edge);
-  border-radius: var(--radius-xl) var(--radius-xl) 0 0;
-  max-height: 100dvh;
-  overscroll-behavior: contain;
-}
 /* Under the dock floating over its foot: solid there, what scrolls fading out above it. */
 .sheet-veil {
   position: absolute;
@@ -667,9 +625,18 @@ body {
   pointer-events: none;
   background: linear-gradient(to top, var(--paper) calc(var(--phone-dock-bottom) + var(--phone-dock-h) / 2), transparent);
 }
-/* A scroller in it: its last row clear of the dock and of the fade over it. */
+/* The sessions' sheet's: the window's foot's, there as the sheet comes up (panel.ts veils). */
+.phone-sheet + .sheet-veil {
+  position: fixed;
+  will-change: opacity;
+}
+/* A scroller in it: its last row clear of the dock and of the fade over it. Each part of it a layer by
+   itself: made taller or shorter, none is painted again. */
 .sheet-foot {
   padding-bottom: calc(var(--phone-stage-foot) + 24px);
+}
+.sheet-foot > * {
+  isolation: isolate;
 }
 /* The same in a phone's large window (file-window.tsx), which keeps its foot for the dock.
    win-reach: a box down to the window's foot, under the dock; win-foot: a scroller's last row
@@ -683,11 +650,14 @@ body {
 [data-dock-foot] .win-foot {
   padding-bottom: calc(var(--phone-stage-foot) + 24px);
 }
-.phone-sheet[data-maximized] {
-  height: 100dvh;
-  max-height: 100dvh;
-  border-top: 0;
-  border-radius: 0;
+/* A window unfolds out of the middle of what is seen of it; let go on its way down, it goes as it is. */
+.panel.g-unfold {
+  transform-origin: 50% calc((100% - var(--panel-under)) / 2);
+}
+.win.g-unfold[data-thrown] {
+  opacity: 1;
+  transform: none;
+  transition: none !important;
 }
 
 /* Seamless cross-overlay switching on PHONE: disable Sheet slide-up/down, disable FileWindow
@@ -697,9 +667,6 @@ body {
   :root[data-dock-swap] [data-window-shade]:not([data-ending-style]) {
     opacity: 1;
     transition: none;
-  }
-  :root[data-dock-swap] .phone-sheet.g-sheet {
-    transition: none !important;
   }
   :root[data-dock-swap] .win.g-unfold {
     transform: none !important;
@@ -712,30 +679,34 @@ body {
     transform: none !important;
     transition: none !important;
   }
-  :is(.phone-sheet, .win)[data-sizing] {
-    transition: none !important;
-  }
 }
 
-/* Mobile permanent bottom dock (mobilecapsule.tsx): shares the exact geometry tokens of the chat
-   composer and home bar so opening a sheet or window never shifts its width, height, or edges.
-   The opaque bg-paper shell stays at opacity:1 from frame 0 so sliding Sheet rows/avatars never
-   bleed through and the dock never blinks out; only its inner content crossfades when entering
-   from a chat composer. */
+/* The phone's dock (mobilecapsule.tsx): where the composer and the home bar stand, as large, its corners
+   theirs. In the page it comes and goes with the sheet (panel.ts comes), held through a panel put in
+   another's place (data-held); in a window, with that. */
 .mobile-capsule {
   left: var(--phone-dock-x);
   right: var(--phone-dock-r-x);
   bottom: var(--phone-dock-bottom);
   min-height: var(--phone-dock-h);
   border-radius: var(--phone-dock-radius);
+  will-change: opacity;
 }
-.mobile-capsule:not([data-dock-steady]) > [data-capsule-state] {
-  transition: opacity 110ms var(--ease-out);
+.mobile-capsule[data-held] {
+  opacity: 1 !important;
+}
+.mobile-capsule[data-in-window] {
+  transition: opacity var(--popup-in) var(--ease-out);
 }
 @starting-style {
-  .mobile-capsule:not([data-dock-steady]) > [data-capsule-state] {
+  .mobile-capsule[data-in-window]:not([data-dock-steady]) {
     opacity: 0;
   }
+}
+.mobile-capsule[data-in-window][data-ending-style] {
+  opacity: 0;
+  pointer-events: none;
+  transition-duration: var(--popup-out);
 }
 /* Over a file (data-fold="away") it goes down and out, whole, and comes back as the file is left. */
 .mobile-capsule > :is(.dock-ground, [data-capsule-state]) {
@@ -778,14 +749,6 @@ body {
 }
 .mobile-capsule[data-fold="shut"] [data-dock-key="fold"] {
   pointer-events: auto;
-}
-.mobile-capsule[data-ending-style] {
-  pointer-events: none;
-}
-@media (prefers-reduced-motion: reduce) {
-  .mobile-capsule .g-pop {
-    animation: none;
-  }
 }
 @media (forced-colors: active) {
   .download-ring {
@@ -1829,24 +1792,6 @@ html[data-slicing="1"] * {
 @media (forced-colors: active) {
   .swipe-reveal-panel button {
     border: 1px solid ButtonBorder;
-  }
-}
-
-/* The collapsed phone window: the cards a size smaller, their rows closer. */
-@media (max-width: 519px), (max-width: 767px) and (max-aspect-ratio: 4/5) {
-  .win:not([data-maximized]) .role-decks {
-    --card-h: clamp(132px, calc((var(--phone-panel-h) - var(--phone-stage-foot) - 196px) / 2), 154px);
-    padding-block: 0;
-  }
-  .win:not([data-maximized]) .role-grid { padding-block: 4px 8px; gap: 10px; }
-  .win:not([data-maximized]) .role-heading { min-height: 26px; font-size: 14px; }
-  @media (max-height: 810px) {
-    .win:not([data-maximized]) .role-decks {
-      --card-h: clamp(108px, calc((var(--phone-panel-h) - var(--phone-stage-foot) - 190px) / 2), 132px);
-    }
-    .win:not([data-maximized]) .role-grid { padding-block: 3px 5px; }
-    .win:not([data-maximized]) .role-grid .role-card { padding-block: 5px; }
-    .win:not([data-maximized]) .role-grid .role-face { width: 28px; height: 28px; }
   }
 }
 

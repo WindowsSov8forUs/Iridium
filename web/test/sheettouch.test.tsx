@@ -3,6 +3,7 @@
 import { act, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { Panel } from "../src/panel";
 import { glideSheet, PULL, Sheet } from "../src/sheet";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -14,15 +15,14 @@ function Page() {
   return (
     <>
       <div {...{ [PULL]: "" }} />
-      <Sheet open={open} setOpen={(o) => keep && setOpen(o)} size="half" name="phone" from={() => true} label="s" onHeight={() => {}}>
+      <Sheet open={open} setOpen={(o) => keep && setOpen(o)} from={() => true} label="s">
         <div />
       </Sheet>
     </>
   );
 }
-const sheet = () => box.querySelector<HTMLElement>("[role=region]")!;
-/** Where it stands. */
-const at = () => sheet().style.transform;
+/** Whether it is out, or on its way there; whether the page has it so. */
+const out = () => [Panel.sheet!.heads, !Panel.sheet!.box.hasAttribute("aria-hidden")];
 const until = (so: () => void) => vi.waitFor(async () => (await act(async () => {}), so()), { timeout: 10_000 });
 const touch = (el: Element, type: string, y?: number) =>
   act(() => {
@@ -52,14 +52,12 @@ test("what the finger went down on is taken away: its moves and its end are hear
   row.remove();
   touch(row, "touchmove", 200);
   touch(row, "touchend");
-  await until(() => expect(sheet().inert).toBe(false));
+  await until(() => expect(out()).toEqual([true, true]));
 });
 
 test("told, and the page keeps it shut: it goes back down", async () => {
   keep = false;
-  const shut = at();
-  act(() => glideSheet("phone", true, () => {}));
-  expect(at()).not.toBe(shut);
-  await until(() => expect(at()).toBe(shut));
-  expect(sheet().inert).toBe(true);
+  act(() => glideSheet(true, () => {}));
+  expect(out()).toEqual([true, false]);
+  await until(() => expect(out()).toEqual([false, false]));
 });

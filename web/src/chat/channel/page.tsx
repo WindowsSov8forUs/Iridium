@@ -25,6 +25,7 @@ import { openUsage, type UsageAt } from "../../route";
 import { useAhead } from "../../prefetch";
 import { useQueryClient } from "@tanstack/react-query";
 import { recordAhead, showRecord } from "../recordopen";
+import { stands } from "../../panel";
 import { PULL } from "../../sheet";
 import { getCarried, rowIn, setCarried, useCarried, useConfirms, useList, useListed, useRowField, useSession, useCarriedPick, useItems } from "../../store";
 import { also, carries, events, opened, type SatoriEvent } from "../../stream";
@@ -119,7 +120,7 @@ let lastStackH = 120;
 const ghostOf = (row: Session): LiveSession => ({ ...row, asks: [], tasks: [], queue: [], end: 0, proc: -1 });
 
 /** record: opens a session's read-only TranscriptView. */
-export function ChannelPage({ id, sheet = 0, record }: { id: string; sheet?: number; record: (session: string, name?: string) => void }) {
+export function ChannelPage({ id, record }: { id: string; record: (session: string, name?: string) => void }) {
   useLang();
   const phone = useMedia(PHONE);
   const [whole, setWhole] = useState(() => isWhole(id));
@@ -343,6 +344,14 @@ export function ChannelPage({ id, sheet = 0, record }: { id: string; sheet?: num
 
   // The bottom stack's height pads the conversation's end.
   const stack = useRef<HTMLDivElement>(null);
+  const foot = useCallback(
+    (el: HTMLDivElement | null) => {
+      stack.current = el;
+      const off = phone ? stands(el) : undefined;
+      return () => ((stack.current = null), off?.());
+    },
+    [phone],
+  );
   const [stackH, setStackH] = useState(lastStackH);
   // The composer's stack sits on the window's foot as the window is, in the frame it is: the
   // keyboard gone, it is down with it, not held up and let down after (kumo, 2026-11-25).
@@ -1000,7 +1009,8 @@ export function ChannelPage({ id, sheet = 0, record }: { id: string; sheet?: num
           onPick={pickTimelineSeq}
           onClose={closeTimeline}
         />
-        <div ref={stack} data-chat-composer-stack="" data-read-back={(trimRoom > 0 && !atEnd) || undefined} {...{ [PULL]: "" }} data-asking={asking || undefined} data-covered={sheet > 0 || undefined} data-sunk={(sheet > 0 && stackH > sheet - 16) || undefined} inert={sheet > 0} className={cn("g-sink phone-dock-inset absolute inset-x-0 bottom-0 px-2.5 sm:px-5", phone && sheet === 0 ? "z-41" : "z-10")}>
+        {/* On a phone over the sheet (z-40), which comes up from behind it (panel.ts). */}
+        <div ref={foot} data-chat-composer-stack="" data-read-back={(trimRoom > 0 && !atEnd) || undefined} {...{ [PULL]: "" }} data-asking={asking || undefined} className={cn("phone-dock-inset absolute inset-x-0 bottom-0 px-2.5 sm:px-5", phone ? "z-41" : "z-10")}>
           <div aria-hidden className="pointer-events-none absolute inset-x-0 bottom-0 h-[calc(44px+var(--phone-dock-bottom))] bg-[linear-gradient(to_bottom,transparent,var(--ground,var(--paper))_14px)]" />
           {/* data-pick-host: its rows give way to 选择文字's bar while words are picked (chat/picktext.tsx). */}
           <div data-pick-host className="chat-scope relative mx-auto max-w-(--chat-w)">

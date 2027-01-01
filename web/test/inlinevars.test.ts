@@ -6,9 +6,9 @@ import { join } from "node:path";
 import { expect, test } from "vitest";
 
 const PASSED_ON = {
-  root: ["--tint", "--tint-on", "--phone-panel-h"],
+  root: ["--tint", "--tint-on"],
   // One card, menu, window or message on its way at a time.
-  one: ["--transform-origin", "--rows", "--download-progress", "--wheel-color", "--eh", "--frac", "--flash", "--unfold-from", "--wave-h", "--flown"],
+  one: ["--transform-origin", "--rows", "--download-progress", "--wheel-color", "--eh", "--frac", "--flash", "--wave-h", "--flown"],
   // A name's stroke, a letter in a disc: words alone in them.
   bare: ["--mark", "--peer"],
 };

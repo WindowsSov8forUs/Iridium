@@ -859,7 +859,7 @@ export function Avatar({ src, name, size = 20, type, badge, badgeSize, badgeLabe
   const mark = isBotMark && size < 28 ? undefined : (badge ?? typed?.[0]);
   const label = badgeLabel ?? (typed && t(typed[1]));
   return (
-    <span className={cn("relative inline-block shrink-0", className)} style={{ width: size, height: size }}>
+    <span className={cn("face-box relative inline-block shrink-0", className)} style={{ width: size, height: size }}>
       {host ? (
         // The host is Iridium itself: its mark, never a letter (the owner, 2026-11-15).
         <IrMark size={size} className="text-ink" />

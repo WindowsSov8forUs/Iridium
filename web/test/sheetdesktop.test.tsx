@@ -21,7 +21,7 @@ function mount() {
           <textarea className="words" defaultValue="hi" />
         </div>
         <div className="chat">chat</div>
-        <Sheet open={false} setOpen={setOpen} size="half" name="t" from={() => true} label="s" onHeight={() => {}}>
+        <Sheet open={false} setOpen={setOpen} from={() => true} label="s">
           <div />
         </Sheet>
       </>,
@@ -121,7 +121,7 @@ test("out, two fingers pulled down over its head put it away; pushed up, or over
   spin(document.body, 30, 600, 1000);
   act(() =>
     root.render(
-      <Sheet open setOpen={setOpen} size="half" name="t" from={() => true} label="s" onHeight={() => {}}>
+      <Sheet open setOpen={setOpen} from={() => true} label="s">
         <div className="list">list</div>
       </Sheet>,
     ),

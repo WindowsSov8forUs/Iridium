@@ -565,7 +565,7 @@ export function StageOverlay({ id }: { id: string }) {
         isOpen ? "g-fade pointer-events-auto flex" : "hidden invisible",
         "absolute flex-col overflow-hidden bg-paper shadow-[0_0_0_0.5px_var(--edge),var(--shadow-float)] select-none",
         phone
-          ? "inset-x-2 top-11.5 bottom-[var(--phone-stage-foot)] z-45 rounded-xl"
+          ? "inset-x-2 top-11.5 bottom-[var(--phone-stage-foot)] z-30 rounded-xl"
           : cn(
               // One top right corner at both sizes: it grows left and down from where it is.
               "top-12 right-3 z-30 max-h-[calc(100%-3.75rem)] min-h-80 min-w-96 max-w-[calc(100%-1.5rem)] rounded-xl",

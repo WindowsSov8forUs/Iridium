@@ -6,6 +6,7 @@
 // agent's words as it writes them, go to the open chat alone.
 import { api, clearNoChannelWork, type ReplyButton, type SatoriUser, type WaitNote } from "./api/client";
 import { MaxWatch, type DraftEvent, type NodeRows, type RowsChange, type Session, type Side, type StateEvent } from "./api/types.gen";
+import { whenStill } from "./inhand";
 import { isFar } from "./node";
 import { fromServer, fromServerNodeRows, fromServerSide } from "./pending";
 import { getCarried, setCarried, sharedRows, type Link, type LiveLamps } from "./store";
@@ -240,7 +241,9 @@ function connect() {
     }
     // Something came: the link carries; a PONG behind it is given its time again.
     if (pingAt !== null && sig.op !== OP.pong) arm(sock);
-    if (sig.op === OP.event && sig.body) events.forEach((f) => f(sig.body as SatoriEvent));
+    // What came is drawn once the phone's panel in hand or on its way is still: its frames come first.
+    const then = (f: () => void) => whenStill(() => void (ws === sock && f()));
+    if (sig.op === OP.event && sig.body) then(() => events.forEach((f) => f(sig.body as SatoriEvent)));
     else if (sig.op === OP.pong && pingAt !== null) {
       const rtt = Math.round(performance.now() - pingAt);
       pingAt = null;
@@ -255,8 +258,8 @@ function connect() {
       opened.forEach((f) => f());
       ping();
     } else if (sig.op === OP.state && sig.body) {
-      if (sig.body.type === "state") onState(sig.body.data as StateEvent, raw);
-      else if (sig.body.type === "draft") drafts.forEach((f) => f(sig.body!.data as DraftEvent));
+      if (sig.body.type === "state") then(() => onState(sig.body!.data as StateEvent, raw));
+      else if (sig.body.type === "draft") then(() => drafts.forEach((f) => f(sig.body!.data as DraftEvent)));
     }
   };
   sock.onclose = () => {

@@ -30,6 +30,7 @@ import type { DockExtras } from "./mobiledock";
 import type { JumpBridge } from "./jump";
 import { FileBrowserHandle, loadFileBrowser, warmFileBrowser } from "./filebrowser-trigger";
 import { t, useLang } from "./i18n";
+import { whenStill } from "./inhand";
 import { onAppTheme, painted } from "./irapp";
 import { PageMenu } from "./pagemenu";
 import { applyTheme, initialTheme, keepTheme, keepThemeHere, MeKey, useTellLang, type ThemePref } from "./me";
@@ -42,7 +43,7 @@ import { openRoles, roleShown, showRole } from "./rolesopen";
 import { quotaQ } from "./quota";
 import { publicQ } from "./publicaccess";
 import { back as stepBack, go, onTurn, needTab, openChat, openSettings, openUsage, over, quietDialog, route, useRoute, useUnder, type SettingsTab } from "./route";
-import { glideSheet, GRIP, Sheet } from "./sheet";
+import { glideSheet, Sheet } from "./sheet";
 import { LinkDot } from "./link";
 import { PhoneIrKey } from "./irkey";
 import { allReadItem, askedIds, hasKids, InboxKey, InboxList, MenuItems, SideKey, Sidebar, useKeepLoose } from "./sidebar";
@@ -270,11 +271,9 @@ export function App() {
   const phone = useMedia(PHONE);
   // The settings' steps out of the address with the sidebar shown (route.ts quietDialog).
   quietDialog(!phone);
-  // On a phone, whether the sidebar's sheet is out, and how tall it is: the chat keeps its newest
-  // above it while it is out.
-  // Come to with nothing open, a phone shows the home pane first, the sheet down (kumo, 2026-11-25).
+  // On a phone, whether the sidebar's sheet is out. Come to with nothing open, it shows the home pane
+  // first, the sheet down (kumo, 2026-11-25).
   const [sheetOut, setSheetOut] = useState(false);
-  const [sheetH, setSheetH] = useState(0);
   const systemDark = useMedia("(prefers-color-scheme: dark)");
   const [theme, setTheme] = useState<ThemePref>(initialTheme);
   useEffect(() => applyTheme(theme, systemDark), [theme, systemDark]);
@@ -286,7 +285,6 @@ export function App() {
   const under = useUnder();
   const open = under.name === "chat" ? under.id : null;
   const sheetIsOut = sheetOut;
-  const below = phone && sheetIsOut ? sheetH : 0;
   const list = useList();
   const ws = useWorkspaces();
   const update = useUpdate();
@@ -371,7 +369,7 @@ export function App() {
     if (phone) setSheetOut(false);
   }
   const setSheet = (o: boolean) =>
-    glideSheet("phone", o, () => {
+    glideSheet(o, () => {
       setSheetOut(o);
       if (!o) setJumping(false);
     });
@@ -430,6 +428,10 @@ export function App() {
   const [sheetView, setSheetView] = useState<"sessions" | "inbox">("sessions");
   const sheetViewNow = useRef(sheetView);
   sheetViewNow.current = sheetView;
+  // Away, it is the list again: a swipe up finds it drawn.
+  useEffect(() => {
+    if (!sheetOut) whenStill(() => sheetNow.current || setSheetView("sessions"));
+  }, [sheetOut]);
   const setThemeKept = useCallback((v: ThemePref) => (setTheme(v), keepTheme(v)), []);
   // The chat's keys to the phone's sheet, the same each draw (the chat is drawn again only as its
   // props change).
@@ -470,7 +472,7 @@ export function App() {
   // The rows' own, the same each draw: a row is drawn again only as it changes (sidebar.tsx).
   const phoneNow = useRef(phone);
   phoneNow.current = phone;
-  const onSelect = useCallback((id: string) => (phoneNow.current ? glideSheet("phone", false, () => (openChat(id), setSheetOut(false))) : openChat(id)), []);
+  const onSelect = useCallback((id: string) => (phoneNow.current ? glideSheet(false, () => (openChat(id), setSheetOut(false))) : openChat(id)), []);
   const chatCode = useCallback(() => void loadChat().catch(() => {}), []);
 
   // The me key: on a computer the small panel rising from it; a phone has none, the window at once
@@ -645,14 +647,18 @@ export function App() {
   const main = (
     // On a phone a tap on the chat/home puts the sheet away (the user, 2026-11-06);
     // not one on its top bar.
-    <main style={ground.style} className={cn("relative isolate min-w-0 flex-1 bg-paper", ground.className, phone ? "min-h-0" : "h-full", !phone && "g-turn")} onClickCapture={phone && sheetOut ? (e) => !(e.target as Element).closest?.("header") && setSheet(false) : undefined}>
-      <MyScene at="channel" />
+    <main style={ground.style} className={cn("relative min-w-0 flex-1 bg-paper", ground.className, phone ? "min-h-0" : "h-full", !phone && "g-turn")} onClickCapture={phone && sheetOut ? (e) => !(e.target as Element).closest?.("header") && setSheet(false) : undefined}>
+      {/* The scene alone in a layer (isolate), never the page: what stands at its foot is over the phone's
+          sheet, which is beside it (z-41, z-40; kumo, 2027-01-02). */}
+      <div className="pointer-events-none absolute inset-0 isolate">
+        <MyScene at="channel" />
+      </div>
       <PackAccent />
       <Suspense fallback={<Waiting />}>
         <Pane under={under} phone={phone}>
           {(at) =>
             at.name === "chat" ? (
-              <ChatPage id={at.id} record={at.record} sheet={below} asked={asked.has(at.id)} kidsAt={hasKids(tree, at.id)} onSheet={phone ? onSheet : undefined} onSide={shut ? onUnshut : undefined} onInbox={phone ? onInboxSheet : undefined} />
+              <ChatPage id={at.id} record={at.record} asked={asked.has(at.id)} kidsAt={hasKids(tree, at.id)} onSheet={phone ? onSheet : undefined} onSide={shut ? onUnshut : undefined} onInbox={phone ? onInboxSheet : undefined} />
             ) : (
               <Empty onSheet={phone ? onSheet : undefined} listOut={phone && sheetIsOut} onMe={phone || shut ? onMe : undefined} onSide={shut ? onUnshut : undefined} dockExtras={dockExtras} />
             )
@@ -706,15 +712,10 @@ export function App() {
             <Sheet
               open={sheetIsOut}
               setOpen={setSheet}
-              size="half"
-              raised={jumping}
-              name="phone"
-              head={GRIP + SHEET_HEAD + (serversOut ? SERVERS_H : 0)}
+              head={SHEET_HEAD + (serversOut ? SERVERS_H : 0)}
               crown={<ServerHead />}
               from={() => true}
-              onPull={() => setSheetView("sessions")}
               label={sheetView === "inbox" ? t("nav.inbox") : t("nav.sessions")}
-              onHeight={setSheetH}
             >
               {/* Top drag handle is rendered by Sheet itself; body holds Inbox or Sidebar directly. */}
               <div className="absolute inset-0 flex flex-col">

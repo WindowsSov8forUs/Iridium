@@ -170,7 +170,7 @@ export function Face({ id, agent, size, logo, className, none: instead, low, cha
       </span>
     );
   return (
-    <span className={cn("relative grid shrink-0 place-items-center", className)} style={{ width: size, height: size }}>
+    <span className={cn("face-box relative grid shrink-0 place-items-center", className)} style={{ width: size, height: size }}>
       {!instead && !was && hideNext && <Logo agent={agent} size={logo ?? size} />}
       {was}
       {!gaveUp && next}

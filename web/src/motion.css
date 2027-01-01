@@ -8,7 +8,6 @@
      g-slide    a panel's content arrives from the side (popover pages)
      g-page     a menu's pages pushed: the next in from the right, the one under it out to the left,
                 both seen as they move (chat/channel/pages.tsx)
-     g-sheet    on a phone, the sidebar rises from the foot over the composer (sheet.tsx, g-sink)
      g-dialog   the settings rise out of their key at the sidebar's foot (app.tsx)
      g-fade     plain cross-fade
      g-arrive   a row comes in under the last (an agent called, taking over): it rises in, the
@@ -161,33 +160,6 @@
   .g-page:not(.g-page-first) {
     translate: 100% 0;
   }
-}
-
-/* --- sheet: the phone's sidebar from the foot (sheet.tsx), out or in by its inline transform; made
-   another size out (the jump box), its top glides there by translate (sheet.tsx), never its height;
-   the composer under it stays, covered, hidden once it is up, and sinks only when taller than it
-   (.g-sink) --- */
-.g-sheet {
-  transition:
-    transform var(--dur-3) var(--ease-out),
-    translate var(--dur-3) var(--ease-out),
-    box-shadow var(--dur-3) var(--ease-out);
-}
-.g-sink {
-  transition:
-    transform var(--dur-3) var(--ease-out),
-    opacity var(--dur-2) var(--ease-out);
-}
-.g-sink[data-covered] {
-  visibility: hidden;
-  transition-property: transform, opacity, visibility;
-  transition-duration: var(--dur-3), var(--dur-2), 0s;
-  transition-delay: 0s, 0s, var(--dur-3);
-}
-.g-sink[data-sunk] {
-  transform: translateY(calc(100% + 12px));
-  opacity: 0;
-  pointer-events: none;
 }
 
 /* --- dialog: Base UI Dialog's popup and backdrop (data-starting-style / data-ending-style) --- */

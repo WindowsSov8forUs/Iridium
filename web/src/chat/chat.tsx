@@ -24,7 +24,8 @@ import { useListed, useListRow, useSession } from "../store";
 import { isFar } from "../node";
 import { useNodeRow } from "../noderows";
 import { jeb } from "../fun";
-import { agentName, cn, LogoLamp, MenuPortal, PopSurface, Tip, titleOf, untitled } from "../ui";
+import { stands } from "../panel";
+import { agentName, cn, LogoLamp, MenuPortal, PHONE, PopSurface, Tip, titleOf, untitled, useMedia } from "../ui";
 import { VoiceDock } from "../voice/dock";
 import { ChannelCard } from "./channel/channelcard";
 import { profileQ } from "./channel/gate";
@@ -43,10 +44,9 @@ export { StageLayer } from "./channel/stage";
 import { barLink, barTimeline } from "../topbar";
 import { usePx } from "./size";
 
-/** sheet: on a phone, the sidebar's sheet is out this tall (sheet.tsx): the bottom stack sinks out
- *  under it. record: true opens the read-only TranscriptView for this session (its address,
- *  ?record=1; its keys in the chat open the record's window, recordwindow.tsx). */
-export function ChatPage({ id, record, sheet = 0, asked, kidsAt, onSheet, onSide, onInbox }: { id: string; record?: boolean; sheet?: number; asked: boolean; kidsAt: boolean; onSheet?: () => void; onSide?: () => void; onInbox?: () => void }) {
+/** record: true opens the read-only TranscriptView for this session (its address, ?record=1; its keys
+ *  in the chat open the record's window, recordwindow.tsx). */
+export function ChatPage({ id, record, asked, kidsAt, onSheet, onSide, onInbox }: { id: string; record?: boolean; asked: boolean; kidsAt: boolean; onSheet?: () => void; onSide?: () => void; onInbox?: () => void }) {
   const farRow = useNodeRow(id);
   const row = useListRow(id) ?? farRow;
   const real = useSession(id);
@@ -60,9 +60,9 @@ export function ChatPage({ id, record, sheet = 0, asked, kidsAt, onSheet, onSide
   return (
     <div className="relative h-full overflow-clip">
       {recordOnly ? (
-        <TranscriptView key={`record:${id}`} id={id} sheet={sheet} />
+        <TranscriptView key={`record:${id}`} id={id} />
       ) : (
-        <ChannelPage key={`channel:${id}`} id={id} sheet={sheet} record={showRecord} />
+        <ChannelPage key={`channel:${id}`} id={id} record={showRecord} />
       )}
       <Bar s={s} asked={asked} kidsAt={kidsAt} onSheet={onSheet} onSide={onSide} onBack={record ? goBack : undefined} recordOnly={recordOnly} onInbox={onInbox} />
     </div>
@@ -72,8 +72,9 @@ export function ChatPage({ id, record, sheet = 0, asked, kidsAt, onSheet, onSide
 /** Minimal read-only transcript viewer for subagents, external (elsewhere) sessions, and inspecting
  *  an agent's raw session record (?record=1). Never touches channelLog or merging. Its record as
  *  the record's window draws it (record.tsx). */
-function TranscriptView({ id, sheet = 0 }: { id: string; sheet?: number }) {
+function TranscriptView({ id }: { id: string }) {
   useLang();
+  const phone = useMedia(PHONE);
   const [chat] = useState(() => chatOf(id));
   const r = useRecord(id, chat);
   const { s, row, list, lost } = r;
@@ -95,7 +96,7 @@ function TranscriptView({ id, sheet = 0 }: { id: string; sheet?: number }) {
     <div className="relative h-full">
       <RecordBody id={id} r={{ ...r, s }} top={64} bottom={bottomH} onJump={openChat} />
       {hasFooter && (
-        <div inert={sheet > 0} className="g-sink absolute inset-x-0 bottom-0 z-10 px-2.5 pb-[max(14px,calc(env(safe-area-inset-bottom)+6px))] sm:px-5">
+        <div ref={phone ? stands : undefined} className={cn("absolute inset-x-0 bottom-0 px-2.5 pb-[max(14px,calc(env(safe-area-inset-bottom)+6px))] sm:px-5", phone ? "z-41" : "z-10")}>
           <div data-pick-host className="chat-scope relative mx-auto max-w-(--chat-w)">
             {s.subagent ? (
               <div className="glass float rest flex h-12 items-center justify-center gap-1 rounded-[calc(20px*var(--s))] text-sm text-ink-3">

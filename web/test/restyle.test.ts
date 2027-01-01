@@ -28,3 +28,10 @@ test("no selector that ends in the last child of anything", () => {
 test("no class that has the whole page gone over as the focus moves", () => {
   expect(using(/[\s"'`:](group|in|peer)-(focus-within|has-\[[^\]\s]*focus)[^\s"'`]*:/)).toEqual([]);
 });
+
+// A :has() asked of every element (":has(> .pack-frame)"): each change anywhere has all it is under, and
+// all in that, worked out again. 2400 elements twice as the phone's sheet was let go, 160 ms on a slow
+// phone (kumo, 2027-01-02). It is asked of a class, or within one.
+test("no selector that asks every element what it has", () => {
+  expect(using(/^\s*\*?:has\(/m)).toEqual([]);
+});

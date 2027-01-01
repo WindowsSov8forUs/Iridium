@@ -3,8 +3,9 @@
 // brings the sheet (sheet.tsx PULL), one from the joystick or the bar it is in does not.
 import { act } from "react";
 import { createRoot } from "react-dom/client";
-import { expect, test, vi } from "vitest";
+import { expect, test } from "vitest";
 import { LAYER } from "../src/chat/joystick";
+import { Panel } from "../src/panel";
 import { PULL, Sheet } from "../src/sheet";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -13,7 +14,6 @@ test("a swipe up from the joystick is its own, not the sheet's", () => {
   const box = document.createElement("div");
   document.body.append(box);
   const root = createRoot(box);
-  const onPull = vi.fn();
   act(() =>
     root.render(
       <>
@@ -29,13 +29,15 @@ test("a swipe up from the joystick is its own, not the sheet's", () => {
             <button type="button" className="copy">copy</button>
           </div>
         </div>
-        <Sheet open={false} setOpen={() => {}} onPull={onPull} size="half" name="t" from={() => true} label="s" onHeight={() => {}}>
+        <Sheet open={false} setOpen={() => {}} from={() => true} label="s">
           <div />
         </Sheet>
       </>,
     ),
   );
-  const swipe = (el: Element) =>
+  /** Whether a swipe up on it brings the sheet. */
+  const brings = (sel: string) => {
+    const el = box.querySelector(sel)!;
     act(() => {
       const touch = (type: string, y: number) => {
         const e = new Event(type, { bubbles: true, cancelable: true });
@@ -47,15 +49,11 @@ test("a swipe up from the joystick is its own, not the sheet's", () => {
       touch("touchmove", 520);
       touch("touchend", 520);
     });
-  swipe(box.querySelector(".stick")!);
-  swipe(box.querySelector(".copy")!);
-  expect(onPull).not.toHaveBeenCalled();
-  swipe(box.querySelector(".composer")!);
-  expect(onPull).toHaveBeenCalledTimes(1);
-  swipe(box.querySelector(".page")!);
-  expect(onPull).toHaveBeenCalledTimes(1);
-  swipe(box.querySelector(".foot")!);
-  expect(onPull).toHaveBeenCalledTimes(2);
+    const { heads } = Panel.sheet!;
+    act(() => Panel.sheet!.stand(false));
+    return heads;
+  };
+  expect([".stick", ".copy", ".composer", ".page", ".foot"].filter(brings)).toEqual([".composer", ".foot"]);
   act(() => root.unmount());
   box.remove();
 });

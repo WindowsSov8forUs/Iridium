@@ -28,6 +28,7 @@ test("an animation made by script only where it is listed", () => {
     "lamp.ts", // a lamp breathing in place (its opacity, its halo's size)
     "motion.ts", // sliding keys and message arrival
     "moves.ts", // rows that change places
+    "panel.ts", // the phone's bottom panels: where each stands, and what goes at the window's foot with it
     "usage.tsx", // the usage panel's numbers
   ]);
 });

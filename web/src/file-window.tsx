@@ -2,14 +2,12 @@
 // 管理, a forward, a session's record and a terminal: one backdrop, centering and unfold animation.
 //
 // On a computer, a press beside the window (the backdrop, Base UI's; the window's gap at each
-// side, styles.css .win) or Esc (where the window lets it) shuts it, with no close key. In the
-// phone's layout (ui.tsx PHONE), every FileWindow renders an explicit top-right Dialog.Close ×
-// IconKey (replacing the old invisible data-window-top band), while child pages keep their own
-// top-left ‹ back keys and MobileCapsule (mobilecapsule.tsx) provides bottom status/actions and
-// damped swipe-up dismissal.
+// side, styles.css .win) or Esc (where the window lets it) shuts it, with no close key. On a phone it
+// is one of the bottom panels (panel.ts): sized by its handle, thrown down by it or shut from the
+// dock (mobilecapsule.tsx), its own pages keeping their ‹ back keys.
 import { Dialog } from "@base-ui/react/dialog";
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEventHandler, type ReactNode } from "react";
-import { PhoneDragHandle, sizedAsPanel, usePhonePanelDrag, usePhonePanelMaximized } from "./sheet";
+import { PhoneDragHandle, sizedAsPanel, standing, usePhonePanelDrag } from "./sheet";
 import { cn, DialogPortal, PHONE, useMedia } from "./ui";
 
 /** Mounted FileWindow portal instance tracked for MobileCapsule hosting and swipe-up dismissal. */
@@ -70,78 +68,6 @@ export function beginDockSwap(ms = 260) {
   }, ms);
 }
 
-/** Registers a non-Dialog floating overlay (such as the mobile three-piece Settings stage) into
- *  the ActiveWindow stack so MobileCapsule hosts above it and provides 1:1 upward swipe dismissal. */
-export function useFloatingWindow(active: boolean, onClose: () => void) {
-  const closeRef = useRef(onClose);
-  closeRef.current = onClose;
-  const entryRef = useRef<ActiveWindow | null>(null);
-  if (!entryRef.current) {
-    entryRef.current = {
-      id: nextWinId++,
-      host: null,
-      popup: null,
-      backdrop: null,
-      closing: false,
-      close: () => {
-        const cur = entryRef.current;
-        if (!cur || cur.closing) return;
-        cur.closing = true;
-        bumpWindows();
-        closeRef.current();
-      },
-    };
-  }
-
-  useEffect(() => {
-    const cur = entryRef.current!;
-    cur.closing = !active;
-    if (active) {
-      if (!windows.includes(cur)) windows = [...windows, cur];
-      bumpWindows();
-    } else if (windows.includes(cur)) {
-      bumpWindows();
-    }
-  }, [active]);
-
-  const setHost = useCallback((el: HTMLDivElement | null) => {
-    const cur = entryRef.current!;
-    if (cur.host === el) return;
-    cur.host = el;
-    if (windows.includes(cur)) bumpWindows();
-  }, []);
-
-  const setPopup = useCallback((el: HTMLDivElement | null) => {
-    const cur = entryRef.current!;
-    if (cur.popup === el) return;
-    cur.popup = el;
-    if (el) {
-      if (!windows.includes(cur)) windows = [...windows, cur];
-      bumpWindows();
-    } else if (windows.includes(cur)) {
-      windows = windows.filter((w) => w !== cur);
-      winSubs.forEach((f) => f());
-    }
-  }, []);
-
-  const setBackdrop = useCallback((el: HTMLDivElement | null) => {
-    entryRef.current!.backdrop = el;
-  }, []);
-
-  useEffect(
-    () => () => {
-      const cur = entryRef.current;
-      if (cur && windows.includes(cur)) {
-        windows = windows.filter((w) => w !== cur);
-        winSubs.forEach((f) => f());
-      }
-    },
-    [],
-  );
-
-  return { setHost, setPopup, setBackdrop };
-}
-
 const Fold = createContext<((fold: DockFold | undefined) => void) | null>(null);
 /** The phone's dock (mobilecapsule.tsx) folded over the window this is in, while fold is given:
  *  what is shown there needs the window's foot. */
@@ -179,9 +105,8 @@ export type WindowSize = "s" | "m" | "l" | "n" | "fit";
  *  its kind and layout. keepMounted preserves rendered panel DOM while hidden for instant switching. */
 export function FileWindow({ size = "m", keepMounted, above, className, children, onKeyDown }: { size?: WindowSize; keepMounted?: boolean; above?: boolean; className?: string; children: ReactNode; onKeyDown?: KeyboardEventHandler<HTMLDivElement> }) {
   const phone = useMedia(PHONE);
-  const phoneMax = usePhonePanelMaximized();
-  const canMax = phone && size !== "fit";
-  const maximized = canMax && phoneMax;
+  // On a phone, one of the bottom panels (panel.ts), but for one as tall as what is in it.
+  const panel = phone && size !== "fit";
   const closeBtn = useRef<HTMLButtonElement | null>(null);
   const popupEl = useRef<HTMLDivElement | null>(null);
   const moRef = useRef<MutationObserver | null>(null);
@@ -208,7 +133,7 @@ export function FileWindow({ size = "m", keepMounted, above, className, children
       },
     };
   }
-  usePhonePanelDrag(popupEl, canMax, () => entryRef.current?.close());
+  usePhonePanelDrag(popupEl, panel, () => entryRef.current?.close());
   const [fold, putFold] = useState<DockFold>();
   const setFold = useCallback((to: DockFold | undefined) => {
     const cur = entryRef.current!;
@@ -240,7 +165,7 @@ export function FileWindow({ size = "m", keepMounted, above, className, children
         const hidden = el.hidden;
         const shut = el.hasAttribute("data-closed") || el.hasAttribute("data-ending-style");
         if (hidden || !shut) {
-          el.style.removeProperty("--unfold-from");
+          standing(el);
           el.style.removeProperty("z-index");
         }
         if (hidden) {
@@ -305,18 +230,9 @@ export function FileWindow({ size = "m", keepMounted, above, className, children
       />
       {/* Opened on a phone, the focus is the window's own: on its first key, the handle, it drew the
           handle's ring, cut to a dark line under it (kumo, 2026-12-23). */}
-      <Dialog.Popup ref={setPopup} initialFocus={phone ? popupEl : undefined} onKeyDown={onKeyDown} data-win={size} data-maximized={maximized || undefined} className={cn("win g-unfold group/win flex flex-col text-ink outline-none data-closed:pointer-events-none data-closed:z-39 data-ending-style:z-39 [&[hidden]]:hidden!", above ? "z-70" : "z-50", className)}>
-        <div
-          className={cn(
-            "relative flex min-h-0 flex-1 flex-col overflow-hidden bg-paper",
-            phone
-              ? maximized
-                ? "rounded-none border-t-0 pt-[env(safe-area-inset-top)]"
-                : "rounded-t-(--radius-xl) border-t-[0.5px] border-edge"
-              : "rounded-xl shadow-(--shadow-float)",
-          )}
-        >
-          {canMax && <PhoneDragHandle />}
+      <Dialog.Popup ref={setPopup} initialFocus={phone ? popupEl : undefined} onKeyDown={onKeyDown} data-win={size} className={cn("win g-unfold group/win flex flex-col text-ink outline-none data-closed:pointer-events-none data-closed:z-39 data-ending-style:z-39 [&[hidden]]:hidden!", panel && "panel", above ? "z-70" : "z-50", className)}>
+        <div className={cn("relative flex min-h-0 flex-1 flex-col overflow-hidden bg-paper", phone ? "panel-in" : "rounded-xl shadow-(--shadow-float)")}>
+          {panel && <PhoneDragHandle />}
           {/* A phone's keeps its foot for the dock; what scrolls goes on under it (styles.css
               .win-reach), fading out there. */}
           <div data-dock-foot={phone ? (fold ?? "") : undefined} className={cn("relative flex min-h-0 flex-1 flex-col overflow-hidden", phone && "pb-(--phone-stage-foot)")}>

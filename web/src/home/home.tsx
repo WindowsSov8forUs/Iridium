@@ -44,7 +44,8 @@ import { openGame } from "../game/open";
 import { useChoices, useFun } from "../fun";
 import { PLANETS, REACH, placed, type Layout } from "../../../internal/webapp/web/planet.js";
 import { PlanetDots, usePlanet } from "../planet";
-import { useInHand } from "../inhand";
+import { isInHand, onHand } from "../inhand";
+import { stands } from "../panel";
 import { useUpgrading } from "../upgrade";
 import { arrived } from "../arrive";
 import { worn } from "./worn";
@@ -556,11 +557,16 @@ export function Home({ onList, dockExtras }: { onList?: () => void; dockExtras?:
     if (open || (sums && !waveShown)) arrived();
   }, [open, waveShown, !!sums]);
   const upgrading = useUpgrading();
-  const still = useInHand() || upgrading;
+  // Still while a panel moves over it, nothing of the page drawn for that.
   useEffect(() => {
-    planet?.pause(still);
-    stage.current?.tell({ on: !still });
-  }, [planet, still]);
+    const tell = () => {
+      const still = isInHand() || upgrading;
+      planet?.pause(still);
+      stage.current?.tell({ on: !still });
+    };
+    tell();
+    return onHand(tell);
+  }, [planet, upgrading]);
 
   // The bar's form by the room it has, not the screen's (kumo, 2026-12-07: a narrow pane cut it
   // at both ends): the full one when its keys fit the bar, else pictures and numbers alone, as on
@@ -709,7 +715,7 @@ export function Home({ onList, dockExtras }: { onList?: () => void; dockExtras?:
           it: the stage is a layer by itself (isolate), and in there it was under the sheet whatever
           its z (kumo, 2026-12-23). */}
       {portrait && (
-        <div {...{ [PULL]: "" }} className="phone-dock-inset absolute inset-x-0 bottom-0 z-41 px-2.5 sm:px-5">
+        <div ref={stands} {...{ [PULL]: "" }} className="phone-dock-inset absolute inset-x-0 bottom-0 z-41 px-2.5 sm:px-5">
           <div className="chat-scope mx-auto max-w-(--chat-w)">{bar}</div>
         </div>
       )}

@@ -7,22 +7,23 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { Need, Status } from "./api/types.gen";
 import { beginDockSwap, closeAllWindows, closeWindows, openWindows, useActiveWindows, type ActiveWindow } from "./file-window";
+import { byHand, comes, Panel } from "./panel";
 import { warmFileBrowser } from "./filebrowser-trigger";
 import { openGame } from "./game/open";
 import { t, useLang } from "./i18n";
 import { MobileDockBar, useHomeDock, type DockActive, type DockExtras } from "./mobiledock";
 import { createAt } from "./places";
 import { openUsage, useRoute, type Route } from "./route";
+import { throwDown } from "./sheet";
 import { rowIn, useList } from "./store";
 import { hideTerm, openTermAt, useTermOpen } from "./tty/open";
-import { cn, IconKey, PHONE, useMedia, usePresence } from "./ui";
+import { cn, IconKey, PHONE, useMedia } from "./ui";
 import { fingersUp, wheelBegan } from "./wheelway";
 
-export const SWIPE_CLOSE_PX = 36;
-const DRAG_SLOP_PX = 6;
-
-/** Damped 1:1 upward travel: exact 1:1 up to the 36px threshold, rubber-band damped past it. */
-export const dampedUp = (up: number) => (up <= SWIPE_CLOSE_PX ? up : SWIPE_CLOSE_PX + (up - SWIPE_CLOSE_PX) * 0.45);
+/** px a swipe over it, or two fingers' push, goes to do anything. */
+const SWIPE = 36;
+/** px a ms: let go faster than this, a swipe down puts what is out away however far it went. */
+const FLICK = 0.4;
 
 export type CapsulePulse = {
   asks?: { count: number; who: string; label?: string; jump?: () => void };
@@ -32,8 +33,6 @@ export type CapsulePulse = {
 /** No-op compatibility export: the mobile bottom dock stays fixed and never gets hijacked by
  *  channel pulses or approval banners (kumo, 2026-12-13). */
 export function setCapsulePulse(_channel: string, _pulse: CapsulePulse | null) {}
-
-const prefersReducedMotion = () => typeof matchMedia !== "undefined" && matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 export type MobileCapsuleProps = {
   under: Route;
@@ -76,13 +75,15 @@ export function MobileCapsule({ under, onConfirm: _onConfirm, sheetOpen = false,
   }, []);
   useEffect(() => () => clearTimeout(swapHoldTimer.current), []);
 
-  const wantOpen = !!topOpen || (phone && (sheetOpen || swapHold));
-  const presence = usePresence(wantOpen);
-  const wasShownRef = useRef(false);
+  // In the page it is there always, seen as the sheet comes up (panel.ts comes); in a window, with that, over
+  // the sheet's or the home page's own in the same place without a fade.
+  const wantOpen = !!topOpen || sheetOpen || swapHold;
+  const inWindow = !!hostWin;
+  const was = useRef(false);
+  const steady = onHome || was.current;
   useEffect(() => {
-    wasShownRef.current = presence.shown;
-  }, [presence.shown]);
-  const steady = onHome || swapHold || (wantOpen && wasShownRef.current);
+    was.current = wantOpen;
+  });
 
   const r = useRoute();
   const list = useList();
@@ -93,12 +94,14 @@ export function MobileCapsule({ under, onConfirm: _onConfirm, sheetOpen = false,
   const session = openId ? rowIn(list, openId) : undefined;
 
   const capsuleEl = useRef<HTMLDivElement | null>(null);
-  const setRefs = useCallback(
+  const setEl = useCallback(
     (el: HTMLDivElement | null) => {
       capsuleEl.current = el;
-      presence.ref(el);
+      if (inWindow) return;
+      const off = comes(el);
+      return () => ((capsuleEl.current = null), off?.());
     },
-    [presence],
+    [inWindow],
   );
 
   const winRef = useRef<ActiveWindow | undefined>(topOpen);
@@ -122,187 +125,43 @@ export function MobileCapsule({ under, onConfirm: _onConfirm, sheetOpen = false,
     if (s.began !== wheelBegan()) Object.assign(s, { began: wheelBegan(), up: 0, done: false });
     if (s.done) return;
     s.up += fingersUp(n);
-    if (Math.abs(s.up) < SWIPE_CLOSE_PX) return;
+    if (Math.abs(s.up) < SWIPE) return;
     s.done = true;
     // Up: from Inbox to the Sessions list, from the list away; down: away.
     if (s.up > 0) sheet.toggle();
     else (sheet.close ?? sheet.toggle)();
   };
 
-  // Clean up any active drag listeners and post-drag timers if the capsule unmounts.
-  const dragCleanup = useRef<(() => void) | null>(null);
-  const postCleanups = useRef(new Set<() => void>());
-  useEffect(() => () => {
-    dragCleanup.current?.();
-    for (const fn of postCleanups.current) fn();
-    postCleanups.current.clear();
-  }, []);
+  // A swipe over it. Down, what is out goes with the finger: a window back to what is under it, the sheet to
+  // the chat or the home page. Up: from a window to the list of conversations, from the inbox to it, from it away.
+  const upFrom = useRef(() => {});
+  useEffect(
+    () =>
+      byHand((_x, _y, on) => {
+        const win = winRef.current, sheet = sheetRef.current;
+        if (!capsuleEl.current?.contains(on) || !(win || (sheet.open && sheet.toggle))) return null;
+        const box = win ? win.popup : Panel.sheet?.box, p = box ? Panel.of(box) : undefined;
+        let from = 0;
+        return {
+          slop: 6,
+          is: (dx, dy) => Math.abs(dy) >= Math.abs(dx),
+          start: () => void (from = p?.take() ?? 0),
+          move: (up) => p?.put(from + Math.min(0, up), !!win),
+          end(up) {
+            if (up < 0 && (up <= -SWIPE || (p?.speed ?? 0) < -FLICK)) {
+              if (!win) (sheet.close ?? sheet.toggle)?.();
+              else if (box) throwDown(box, win.close);
+              return;
+            }
+            p?.go(from, { sized: !!win, done: () => p.stand(true) });
+            if (up >= SWIPE) upFrom.current();
+          },
+        };
+      }),
+    [],
+  );
 
-  const onPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (e.pointerType === "mouse" && e.button !== 0) return;
-    const win = winRef.current;
-    const sheetDismiss = !win && sheetRef.current.open && !!sheetRef.current.toggle;
-    if (!win && !sheetDismiss) return;
-    dragCleanup.current?.();
-
-    const startX = e.clientX;
-    const startY = e.clientY;
-    const pointerId = e.pointerId;
-    let moved = false;
-    let up = 0;
-    let down = 0;
-
-    const resetInline = (clearTransform: boolean) => {
-      const popup = win?.popup;
-      const backdrop = win?.backdrop;
-      popup?.style.removeProperty("transition");
-      if (backdrop) backdrop.style.transition = "";
-      if (clearTransform) {
-        if (popup) {
-          popup.style.transform = "";
-          popup.style.opacity = "";
-        }
-        if (backdrop) backdrop.style.opacity = "";
-      }
-    };
-
-    let dir: "up" | "down" | null = null;
-    const onMove = (ev: PointerEvent) => {
-      if (ev.pointerId !== pointerId) return;
-      const dx = ev.clientX - startX;
-      const dy = ev.clientY - startY;
-      if (!moved) {
-        if (Math.hypot(dx, dy) < DRAG_SLOP_PX) return;
-        // Both vertical directions work on the mobile bottom capsule:
-        // - Over a FileWindow: swipe-up returns to the Sessions list (or dismisses if no Sheet);
-        //   swipe-down dismisses back to Chat/Home.
-        // - Over a Sheet: swipe-up returns Inbox -> Sessions or toggles Sessions closed;
-        //   swipe-down closes Sheet back to Chat/Home.
-        if (Math.abs(dx) > Math.abs(dy)) {
-          off();
-          return;
-        }
-        dir = dy < 0 ? "up" : "down";
-        moved = true;
-      }
-      if (ev.cancelable) ev.preventDefault();
-
-      const calm = prefersReducedMotion();
-      // The bottom dock itself stays strictly stationary during vertical swipes; only the
-      // overlying FileWindow (when applicable) tracks gesture feedback.
-      if (dir === "up") {
-        up = Math.max(0, -dy);
-        down = 0;
-        const lift = dampedUp(up);
-        if (win && !sheetRef.current.toggle) {
-          const popup = win.popup;
-          const backdrop = win.backdrop;
-          if (popup) {
-            popup.style.setProperty("transition", "none", "important");
-            popup.style.opacity = String(Math.max(0.35, 1 - up / 220));
-            if (!calm) popup.style.transform = `translateY(${-lift}px) scale(${Math.max(0.95, 1 - up / 1400)})`;
-          }
-          if (backdrop) {
-            backdrop.style.transition = "none";
-            backdrop.style.opacity = String(Math.max(0.15, 1 - up / 180));
-          }
-        }
-      } else {
-        down = Math.max(0, dy);
-        up = 0;
-        const drop = dampedUp(down);
-        if (win?.popup && !calm) {
-          win.popup.style.setProperty("transition", "none", "important");
-          win.popup.style.transform = `translateY(${drop}px)`;
-        }
-      }
-    };
-
-    const finish = (ev: PointerEvent) => {
-      if (ev.pointerId !== pointerId) return;
-      off();
-      if (!moved) return;
-
-      const cap = capsuleEl.current;
-      const ok = ev.type !== "pointercancel";
-      if (!win) {
-        resetInline(true);
-        if (ok && dir === "up" && up >= SWIPE_CLOSE_PX) {
-          // From Inbox: switches to Sessions list; from Sessions list: closes back to Chat/Home.
-          sheetRef.current.toggle?.();
-        } else if (ok && dir === "down" && down >= SWIPE_CLOSE_PX) {
-          (sheetRef.current.close ?? sheetRef.current.toggle)?.();
-        }
-      } else if (dir === "up") {
-        const shouldAct = ok && up >= SWIPE_CLOSE_PX;
-        if (!shouldAct) {
-          resetInline(true);
-        } else if (sheetRef.current.toggle) {
-          // Swipe-up from any FileWindow (Settings / Usage / Terminal / Files / New Group)
-          // seamlessly switches back to the Sessions list sheet in place.
-          resetInline(true);
-          const prev = openWindows();
-          startSwap();
-          if (!sheetRef.current.open || sheetRef.current.view !== "sessions") sheetRef.current.toggle();
-          closeWindows(prev);
-        } else {
-          const calm = prefersReducedMotion();
-          const lift = dampedUp(up);
-          resetInline(false);
-          if (win.popup) {
-            if (!calm) win.popup.style.transform = `translateY(${-Math.max(lift + 16, SWIPE_CLOSE_PX)}px) scale(0.96)`;
-            win.popup.style.opacity = "0";
-          }
-          if (win.backdrop) win.backdrop.style.opacity = "0";
-          win.close();
-          // Safety reset if the dialog's onOpenChange canceled dismissal.
-          const clearSafety = () => {
-            clearTimeout(safetyId);
-            postCleanups.current.delete(clearSafety);
-          };
-          const safetyId = setTimeout(() => {
-            postCleanups.current.delete(clearSafety);
-            if (win.popup?.isConnected && !win.closing) resetInline(true);
-          }, 260);
-          postCleanups.current.add(clearSafety);
-        }
-      } else {
-        const shouldClose = ok && down >= SWIPE_CLOSE_PX;
-        resetInline(true);
-        if (shouldClose) win.close();
-      }
-
-      // Swallow any trailing synthetic click originating inside the capsule after a drag.
-      const swallow = (ce: MouseEvent) => {
-        if (cap && !cap.contains(ce.target as Node)) return;
-        ce.preventDefault();
-        ce.stopPropagation();
-      };
-      addEventListener("click", swallow, { capture: true });
-      const clearSwallow = () => {
-        clearTimeout(swallowId);
-        postCleanups.current.delete(clearSwallow);
-        if (typeof removeEventListener !== "undefined") removeEventListener("click", swallow, true);
-      };
-      const swallowId = setTimeout(clearSwallow, 80);
-      postCleanups.current.add(clearSwallow);
-    };
-
-    const off = () => {
-      removeEventListener("pointermove", onMove);
-      removeEventListener("pointerup", finish);
-      removeEventListener("pointercancel", finish);
-      if (dragCleanup.current === off) dragCleanup.current = null;
-    };
-    dragCleanup.current = off;
-    addEventListener("pointermove", onMove, { passive: false });
-    addEventListener("pointerup", finish);
-    addEventListener("pointercancel", finish);
-  };
-
-  const portalTarget = hostWin?.host ?? (presence.shown ? document.body : null);
-  const inWindow = !!hostWin?.host;
-  if (!phone || !presence.shown || !portalTarget) return null;
+  if (!phone) return null;
 
   const over = topOpen ?? (sheetOpen ? undefined : hostWin);
   const away = over?.fold === "away";
@@ -320,6 +179,7 @@ export function MobileCapsule({ under, onConfirm: _onConfirm, sheetOpen = false,
     if (!sheetOpen || sheetView !== "sessions") onSheet();
     closeWindows(prev);
   };
+  upFrom.current = () => (topOpen ? returnToList(closeTop) : onSheet?.());
   const activeDock: DockActive = filesOpen
     ? "files"
     : dockExtras?.newGroupOpen
@@ -508,22 +368,20 @@ export function MobileCapsule({ under, onConfirm: _onConfirm, sheetOpen = false,
 
   return createPortal(
     <div
-      ref={setRefs}
-      {...presence.attrs}
+      ref={setEl}
       data-mobile-capsule=""
-      data-dock-steady={steady ? "" : undefined}
+      data-in-window={inWindow || undefined}
+      data-dock-steady={steady || undefined}
+      data-held={swapHold || undefined}
+      data-ending-style={inWindow && !wantOpen ? "" : undefined}
       data-fold={away ? "away" : foldable ? (folded ? "shut" : "out") : undefined}
       inert={!wantOpen || away || undefined}
-      onPointerDown={onPointerDown}
       onWheel={onWheel}
-      className={cn(
-        "mobile-capsule fixed flex items-stretch text-sm text-ink select-none touch-pan-x [-webkit-touch-callout:none]",
-        inWindow ? "z-55" : "z-45",
-      )}
+      className={cn("mobile-capsule fixed flex items-stretch text-sm text-ink select-none touch-pan-x [-webkit-touch-callout:none]", inWindow ? "z-55" : "z-45")}
     >
       <span aria-hidden className="dock-ground float" />
       {searchBar ?? dock}
     </div>,
-    portalTarget,
+    hostWin?.host ?? document.body,
   );
 }

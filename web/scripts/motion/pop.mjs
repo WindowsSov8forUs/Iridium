@@ -76,7 +76,7 @@ if (!ids) {
 // --- in the page: presses and frames ---
 function probe() {
   window.__popcheck = true;
-  const SURF = ".g-unfold:is([role=menu],[role=dialog],[role=listbox],[role=alertdialog]), .g-dialog, .g-sheet";
+  const SURF = ".g-unfold:is([role=menu],[role=dialog],[role=listbox],[role=alertdialog]), .g-dialog, .phone-sheet";
   const P = (window.__pop = { presses: [], F: [], on: false, before: new Set(), el: null, mode: "new", text: "" });
   addEventListener("pointerdown", () => P.presses.push(performance.now()), { capture: true });
   addEventListener("keydown", () => P.presses.push(performance.now()), { capture: true });
@@ -85,7 +85,7 @@ function probe() {
     P.before = new Set(all());
     P.mode = mode;
     P.text = text;
-    P.el = mode === "same" ? all().filter((e) => !e.hasAttribute("data-ending-style")).at(-1) : mode === "sheet" ? document.querySelector(".g-sheet") : null;
+    P.el = mode === "same" ? all().filter((e) => !e.hasAttribute("data-ending-style")).at(-1) : mode === "sheet" ? document.querySelector(".phone-sheet") : null;
     P.presses = [];
   };
   P.find = () => {
@@ -110,7 +110,8 @@ function probe() {
       y: par.top + e.offsetTop,
       op: +cs.opacity,
       sc: m ? m.a : 1,
-      ty: m ? m.f : 0,
+      // A phone's panel: how far its top is from the window's foot (src/panel.ts).
+      ty: P.mode === "sheet" ? e.getBoundingClientRect().top - innerHeight : m ? m.f : 0,
       ending: e.hasAttribute("data-ending-style"),
     });
   };
@@ -398,7 +399,7 @@ async function p2(s) {
     const resp = turnJudge(got.F, presses, [1, -1, 1]);
     if (process.env.TRACE) console.log(JSON.stringify({ presses: got.presses.map((p) => r1(p - presses[0])), F: got.F.map((x) => [r1(x.t - presses[0]), x.on ? r1(x.op) : "-", x.on ? r1(x.sc * 100) / 100 : "", x.ending ? "E" : ""]) }));
     const last = got.F.at(-1);
-    const isOpen = s.watch === "sheet" ? last?.ty < 1 : last?.on && last.op > 0.98 && !last.ending;
+    const isOpen = s.watch === "sheet" ? last?.ty < -100 : last?.on && last.op > 0.98 && !last.ending;
     return { at: presses.map((p) => r1(p - presses[0])), frames: resp, end: isOpen ? "open" : "NOT open", late: got.late };
   } finally {
     await ctx.close();

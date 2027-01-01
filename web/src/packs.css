@@ -16,7 +16,8 @@
 /* 1.6 times the face, whose middle it leaves open. A framed face is a little smaller, so its frame
    stays off the name beside it; the face's own marks come after the frame, over it. */
 .pack-frame { inset: -20.4%; }
-:has(> .pack-frame) > :not(.pack-frame, .pack-frame ~ *) { scale: 0.88; }
+/* Of a face's own box alone: asked of every element, each change of the page had all of it styled again. */
+.face-box:has(> .pack-frame) > :not(.pack-frame, .pack-frame ~ *) { scale: 0.88; }
 
 .pack-bubble { background: oklch(from var(--pack-c) 0.935 0.045 h); }
 [data-theme="dark"] .pack-bubble { background: oklch(from var(--pack-c) 0.36 0.065 h); }
