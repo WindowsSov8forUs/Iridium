@@ -1,7 +1,7 @@
 // Inviting an agent edits a draft until the user confirms it.
 import { t } from "../src/i18n";
 import { QueryClientProvider } from "@tanstack/react-query";
-import { act } from "react";
+import { act, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { api, queryClient } from "../src/api/client";
@@ -13,7 +13,7 @@ import { Menu } from "@base-ui/react/menu";
 import { FileBrowserHandle } from "../src/filebrowser-trigger";
 import type { BrowseAt } from "../src/places";
 import { clearInviteDirs, HISTORY_TAB } from "../src/chat/channel/adding";
-import { AddAgents, AgentLocationRow, Kind, useAdd } from "../src/chat/channel/invite";
+import { AddAgents, AgentLocationRow, Kind, KindConfirm, useAdd, type InviteSubpage } from "../src/chat/channel/invite";
 import { HistoryRows } from "../src/chat/channel/invitehistory";
 import { modelRecentUse } from "../src/chat/channel/hand";
 import { SingleCardChoice } from "../src/chat/channel/cardchoices";
@@ -618,5 +618,61 @@ describe("invite history tab, tab memory, and card sorting", () => {
       use: expect.objectContaining({ effort: "high", template: "tpl-2", used: 4000 }),
       hidden: false,
     });
+  });
+
+  test("KindConfirm allows inviting directly from template and appearance subpages", async () => {
+    const channel = "c-subpage-add";
+    const choices: AgentChoices = {
+      models: [{ value: "sonnet-5-6", name: "Sonnet 5.6", default: true, efforts: ["low", "medium", "high", "max"] }],
+      efforts: ["low", "medium", "high", "max"],
+    };
+    queryClient.setQueryData(choicesQ("claude", { channel }).queryKey, choices);
+    queryClient.setQueryData(["templates", 0, "", ""], [{ id: "tpl-1", name: "Supervisor", persona: "watch" }]);
+    queryClient.setQueryData(["appearances", 0, "", ""], [{ id: "app-1", name: "Fable" }]);
+
+    const add = vi.fn();
+    function Harness() {
+      const [subpage, setSubpage] = useState<InviteSubpage>("");
+      return (
+        <QueryClientProvider client={queryClient}>
+          <Tooltip.Provider>
+            <Menu.Root open>
+              <Menu.Portal>
+                <Menu.Positioner>
+                  <Menu.Popup>
+                    <KindConfirm
+                      subpage={subpage}
+                      setSubpage={setSubpage}
+                      k="claude"
+                      at={{ channel }}
+                      channel={channel}
+                      asked={choices}
+                      remember={false}
+                      initialDraft={{ model: "sonnet-5-6", effort: "max" }}
+                      initialCards={{ template: "tpl-1" }}
+                      add={add}
+                      off={false}
+                      wake="self"
+                      setWake={() => {}}
+                    />
+                  </Menu.Popup>
+                </Menu.Positioner>
+              </Menu.Portal>
+            </Menu.Root>
+          </Tooltip.Provider>
+        </QueryClientProvider>
+      );
+    }
+
+    await act(async () => root.render(<Harness />));
+    for (const kind of ["appearance", "template"] as const) {
+      await act(async () => document.body.querySelector<HTMLButtonElement>(`[data-invite-card="${kind}"]`)!.click());
+      const inviteBtn = [...document.body.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((el) => el.textContent === t("channel.invite"))!;
+      await act(async () => inviteBtn.click());
+      await act(async () => document.body.querySelector<HTMLButtonElement>(`button[aria-label="${t("row.back")}"]`)!.click());
+    }
+    expect(add).toHaveBeenCalledTimes(2);
+    expect(add).toHaveBeenNthCalledWith(1, { model: "sonnet-5-6", effort: "max" }, { template: "tpl-1" });
+    expect(add).toHaveBeenNthCalledWith(2, { model: "sonnet-5-6", effort: "max" }, { template: "tpl-1" });
   });
 });

@@ -1,6 +1,6 @@
 // A template and an appearance each carry their own library address.
 import { Choose } from "../../choose";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { ArrowUpDown, Check, ChevronLeft, FileText, Folder, History, Palette, Server } from "lucide-react";
 import type { Template, Appearance, NewMember } from "../../api/types.gen";
 import type { ScopedCard } from "../../libraries";
@@ -35,6 +35,7 @@ export function SingleCardChoice({
   selected,
   source = "",
   usedAt,
+  summary,
   onBack,
   pick,
 }: {
@@ -43,6 +44,7 @@ export function SingleCardChoice({
   selected?: string;
   source?: string;
   usedAt?: (item: Item) => number;
+  summary?: ReactNode;
   onBack: () => void;
   pick: (id?: string, node?: string) => void;
 }) {
@@ -113,7 +115,7 @@ export function SingleCardChoice({
     );
   };
   return (
-    <section data-library={kind} className="flex min-h-0 min-w-0 flex-col">
+    <section data-library={kind} className="flex min-h-0 min-w-0 flex-col overflow-hidden">
       <div className="flex shrink-0 items-center gap-1.5 pb-1 pr-1 text-xs text-ink-3">
         <button
           ref={backRef}
@@ -163,6 +165,12 @@ export function SingleCardChoice({
           />
         )}
       </div>
+      {summary && (
+        <>
+          {summary}
+          <div role="separator" className="mx-2.5 mb-1 shrink-0 border-t border-(--edge)" />
+        </>
+      )}
       <div className="no-bar flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto overscroll-contain px-1">
         {option()}
         {ordered.map(option)}

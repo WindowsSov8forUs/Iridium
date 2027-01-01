@@ -41,6 +41,8 @@ import {
 import { ahead } from "../../prefetch";
 import { PagedRow } from "../../pagedrow";
 import { DraftModels, type Draft } from "./pick";
+import { levelName } from "../effort";
+import { CardRunsLine, modelView, pickedKey, presetName } from "../meters";
 import { panelGone, point, unpoint, type Fig } from "../../splash/figure";
 import { dropPicks } from "./picks";
 
@@ -488,6 +490,8 @@ export function Kind({
         at={at}
         asked={asked}
         remember={!far || !!farKind(far.login)}
+        harnessName={base}
+        harnessFace={far ? farFace(far.login, 13) : <Logo agent={k} size={13} />}
         add={submit}
         channel={id}
         off={off || busy || (isFetching && !asked?.models.length)}
@@ -553,6 +557,8 @@ export function KindConfirm({
   channel,
   asked,
   remember,
+  harnessName,
+  harnessFace,
   initialDraft,
   initialCards,
   add,
@@ -567,11 +573,14 @@ export function KindConfirm({
   channel: string;
   asked?: AgentChoices;
   remember: boolean;
+  harnessName?: string;
+  harnessFace?: ReactNode;
   initialDraft?: Draft;
   initialCards?: Selection;
   add: (draft: Draft, cards: Selection) => void;
   off: boolean;
 } & Waking) {
+  const lang = useLang();
   // Keep the current subpage visible through the exit animation. Reset when the panel unmounts.
   useEffect(() => () => setSubpage(""), [setSubpage]);
   const [cards, setCards] = useState<Selection>(() => initialCards ?? {});
@@ -596,6 +605,7 @@ export function KindConfirm({
       cards,
     );
   };
+  let subpageBody: ReactNode = null;
   if (subpage) {
     const isTpl = subpage === "template";
     const cardSource = (node?: string) => (farHost ? (node ? `${farHost}/${node}` : farHost) : (node ?? ""));
@@ -609,33 +619,70 @@ export function KindConfirm({
       }
       return latest;
     };
-    return (
-      <div className="flex max-h-[min(28rem,62dvh)] min-h-0 flex-col" data-invite-step={subpage}>
-        <SingleCardChoice
-          kind={subpage}
-          items={isTpl ? templates : appearances}
-          selected={isTpl ? cards.template : cards.appearance}
-          source={isTpl ? cards.templateNode : cards.appearanceNode}
-          usedAt={recentCardUsed}
-          onBack={() => setSubpage("")}
-          pick={(id, node) => {
-            setCards(isTpl ? { ...cards, template: id, templateNode: node } : { ...cards, appearance: id, appearanceNode: node });
-            setSubpage("");
-          }}
+    const known = asked?.models.length ? asked.models : undefined;
+    const effective = model || preferred || "";
+    const v = modelView({ agent: k, models: known, efforts: asked?.efforts, pick: effective, model: effective, effort, ran: asked?.ran });
+    const presets = asked?.presets?.presets ?? [];
+    const activePresetId = p.preset || asked?.presets?.default || presets[0]?.id || "";
+    const activePreset = presets.length > 1 ? presets.find((x) => x.id === activePresetId) : undefined;
+    const presetText = activePreset ? presetName(activePreset.id, activePreset) : "";
+    const modelLabel = v.name || harnessName || agentName(k);
+    const effortText = v.level ? levelName(v.level) : v.levels.length ? t("effort.default") : "";
+    const attachKey = pickedKey(asked?.attached, lang, p.attach ?? "", activePresetId);
+    const summaryFace = harnessFace ?? <Logo agent={k} size={13} />;
+    const summaryTitle = [modelLabel, presetText, effortText, attachKey?.name].filter(Boolean).join(" ");
+    const summary = (
+      <div
+        data-invite-summary=""
+        title={summaryTitle}
+        className="flex shrink-0 items-center justify-between gap-2 px-2.5 pb-1 text-xs select-none"
+      >
+        <CardRunsLine
+          lead={<span className="grid size-4 shrink-0 place-items-center">{summaryFace}</span>}
+          text={modelLabel}
+          more={presetText || undefined}
+          mark={!effortText ? attachKey : undefined}
+          className="min-w-0 font-medium text-ink-2"
         />
+        {effortText && (
+          <CardRunsLine
+            text={effortText}
+            mark={attachKey}
+            className="shrink-0 whitespace-nowrap text-ink-3"
+          />
+        )}
       </div>
+    );
+    subpageBody = (
+      <SingleCardChoice
+        kind={subpage}
+        items={isTpl ? templates : appearances}
+        selected={isTpl ? cards.template : cards.appearance}
+        source={isTpl ? cards.templateNode : cards.appearanceNode}
+        usedAt={recentCardUsed}
+        summary={summary}
+        onBack={() => setSubpage("")}
+        pick={(id, node) => {
+          setCards(isTpl ? { ...cards, template: id, templateNode: node } : { ...cards, appearance: id, appearanceNode: node });
+          setSubpage("");
+        }}
+      />
     );
   }
   return (
-    <div className="flex max-h-[min(28rem,62dvh)] min-h-0 flex-col" data-invite-step="model">
-      <div className="flex min-h-0 flex-col overflow-hidden">
-        <DraftModels agent={k} at={at} model={model} preferred={preferred} effort={effort} preset={p.preset} attach={p.attach ?? ""} set={pick} />
-      </div>
-      <div role="separator" className="mx-2.5 my-1 shrink-0 border-t border-(--edge)" />
-      <div className="grid shrink-0 grid-cols-2 gap-1.5 px-1">
-        <CardEntryButton kind="template" item={pickedTemplate} onClick={() => setSubpage("template")} />
-        <CardEntryButton kind="appearance" item={pickedAppearance} onClick={() => setSubpage("appearance")} />
-      </div>
+    <div className="flex max-h-[min(28rem,62dvh)] min-h-0 flex-col" data-invite-step={subpage || "model"}>
+      {subpageBody ?? (
+        <>
+          <div className="flex min-h-0 flex-col overflow-hidden">
+            <DraftModels agent={k} at={at} model={model} preferred={preferred} effort={effort} preset={p.preset} attach={p.attach ?? ""} set={pick} />
+          </div>
+          <div role="separator" className="mx-2.5 my-1 shrink-0 border-t border-(--edge)" />
+          <div className="grid shrink-0 grid-cols-2 gap-1.5 px-1">
+            <CardEntryButton kind="template" item={pickedTemplate} onClick={() => setSubpage("template")} />
+            <CardEntryButton kind="appearance" item={pickedAppearance} onClick={() => setSubpage("appearance")} />
+          </div>
+        </>
+      )}
       <AddFoot add={confirm} off={off} wake={wake} setWake={setWake} />
     </div>
   );

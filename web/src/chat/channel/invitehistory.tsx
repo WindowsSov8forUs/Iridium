@@ -287,6 +287,8 @@ function HistoryRow({
       at={at}
       asked={asked}
       remember={!far || !!kind}
+      harnessName={harnessLabel}
+      harnessFace={far && !kind ? <Avatar src={far.login.avatar} name={far.login.name} size={14} /> : <Logo agent={kind || u.agent} size={13} />}
       initialDraft={initialDraft}
       initialCards={initialCards}
       add={submit}
