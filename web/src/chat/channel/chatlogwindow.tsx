@@ -254,7 +254,7 @@ function Said({ channel, r: { m, chosen }, by, named }: { channel: string; r: Lo
           {stills.slice(0, 4).map((f, i) => (
             <span key={f.ref} className="relative block size-14">
               <Still channel={channel} f={f} className="size-full" side={160} />
-              {i === 3 && stills.length > 4 && <span className="absolute inset-0 grid place-items-center rounded-sm bg-black/45 text-sm text-white">+{stills.length - 4}</span>}
+              {i === 3 && stills.length > 4 && <span className="absolute inset-0 grid place-items-center rounded-sm bg-[oklch(0_0_0/0.45)] text-sm text-[oklch(1_0_0)]">+{stills.length - 4}</span>}
             </span>
           ))}
         </span>
@@ -296,7 +296,7 @@ function Still({ channel, f, label, className, side, onClick }: { channel: strin
   return (
     <C {...(onClick ? { type: "button" as const, onClick } : {})} title={label ?? f.name} aria-label={label ? `${f.name} · ${label}` : f.name} className={cn("g-tag relative block overflow-hidden rounded-sm", onClick && "g-press", className)}>
       {src && !lost ? <img src={src} alt="" loading="lazy" decoding="async" draggable={false} onError={() => setLost(true)} className="size-full object-cover" /> : <span className="grid size-full place-items-center text-ink-3"><Kind size={18} /></span>}
-      {video && src && !lost && <span className="absolute right-1 bottom-1 grid size-5 place-items-center rounded-full bg-black/45 text-white"><Film size={11} /></span>}
+      {video && src && !lost && <span className="absolute right-1 bottom-1 grid size-5 place-items-center rounded-full bg-[oklch(0_0_0/0.45)] text-[oklch(1_0_0)]"><Film size={11} /></span>}
     </C>
   );
 }
