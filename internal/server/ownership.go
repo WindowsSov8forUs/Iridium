@@ -522,7 +522,7 @@ func (h ownershipHost) OnOwnerArchived(sid string) {
 }
 
 func (h ownershipHost) OnOwnerCleared(oldSID, nextSID string) {
-	go h.s.onOwnerCleared(oldSID, nextSID)
+	go h.s.onOwnerCleared(context.Background(), caller{Identity: gate.HostIdentity}, oldSID, nextSID)
 }
 
 func (h ownershipHost) ClearedTo(oldSID string) string {
@@ -1227,7 +1227,7 @@ func (s *Server) archiveLegacyFarAfterChannels(ctx context.Context, c caller, ch
 	}
 }
 
-func (s *Server) onOwnerCleared(oldSID, nextSID string) {
+func (s *Server) onOwnerCleared(ctx context.Context, c caller, oldSID, nextSID string) {
 	if oldSID == "" || nextSID == "" || oldSID == nextSID || s.far == nil {
 		return
 	}
@@ -1237,7 +1237,7 @@ func (s *Server) onOwnerCleared(oldSID, nextSID string) {
 		return
 	}
 	oldChs := s.ch.Of(oldSID)
-	ctx := context.Background()
+	ctx = context.WithoutCancel(ctx)
 	if s.own != nil {
 		if snap, ok := s.own.FarSnapshot(nextSID); ok && snap.View.Archived {
 			// nextSID is already archived on its running node (e.g. cleared then archived while offline).
@@ -1280,13 +1280,21 @@ func (s *Server) onOwnerCleared(oldSID, nextSID string) {
 			return
 		}
 	}
-	oldCh := ""
-	if len(oldChs) > 0 {
-		oldCh = oldChs[0]
+	// The running node moved this node's hold to nextSID as it cleared (cleared): nothing to ask for.
+	row, ok := s.farOf(oldSID)
+	if !ok {
+		row = farRow{App: app}
 	}
-	if _, _, err := s.farAttach(ctx, caller{Identity: gate.HostIdentity}, app, nextSID, oldCh); err != nil {
-		s.logf("ownership: owner cleared attach %s -> %s: %v", oldSID, nextSID, err)
+	row.Pending = false
+	if err := s.keepFar(nextSID, row); err != nil {
+		s.logf("ownership: owner cleared keepFar %s -> %s: %v", oldSID, nextSID, err)
 		return
+	}
+	if _, err := s.far.Remote(app).State(nextSID); err != nil {
+		s.logf("ownership: owner cleared state %s: %v", nextSID, err)
+	}
+	if err := s.st.SetOpener(nextSID, c.ID()); err != nil {
+		s.logf("server: opener of %s: %v", nextSID, err)
 	}
 	s.cleared(oldSID, nextSID)
 	if s.st != nil {
@@ -1330,7 +1338,7 @@ func (s *Server) clearFarSession(ctx context.Context, c caller, from, ch, to, vi
 	}
 	nid := resp.Session
 	if nid != "" && nid != to {
-		s.onOwnerCleared(to, nid)
+		s.onOwnerCleared(ctx, c, to, nid)
 		if err := s.st.SetOpener(nid, c.ID()); err != nil {
 			s.logf("server: opener of %s: %v", nid, err)
 		}

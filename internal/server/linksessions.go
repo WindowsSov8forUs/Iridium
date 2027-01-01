@@ -865,6 +865,19 @@ func (p linkPeer) Open(ctx context.Context, o sessions.Open) (string, error) {
 		switch h := s.st.Kept(drivesKey(app, o.Resume)); {
 		case p.Drives(o.Resume):
 			here = o.Resume
+			// Archived with B's hold still on it (B's Close never came or was refused): brought back.
+			if st, err := s.m.State(here); err == nil && !st.Channel && st.Archived && o.ChannelID != "" && s.own != nil {
+				if !p.allowsKind(st.Session.Agent) {
+					return "", p.denyKind(st.Session.Agent)
+				}
+				if err := s.own.CanRestoreForPeer(here, app, o.ChannelID, true); err != nil {
+					return "", err
+				}
+				if err := s.m.ArchiveTree(ctx, here, false); err != nil {
+					return "", err
+				}
+				s.markPeerJoining(here, app, true)
+			}
 		case s.st.Kept(droveKey(o.Resume, app)) != "":
 			// One B was done with (Close), back: B's again, if it is still here and shared.
 			st, err := s.m.State(o.Resume)

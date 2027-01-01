@@ -3569,3 +3569,208 @@ func TestPersonOnlyLegacyChannelArchive(t *testing.T) {
 		})
 	}
 }
+
+func TestPersonOnlyBringBackAndClear(t *testing.T) {
+	setup := func(t *testing.T) (a, r *live, app, ca, sid, mem string) {
+		t.Helper()
+		a, r = start(t), start(t)
+		rm, _ := pairProxiedLink(t, r, a, true)
+		grantPersonOnly(t, a, r)
+		app = rm.App
+		ca = makeChannel(t, a, "home")
+		var ms api.ChannelMembers
+		a.want(200, "web", "POST", "/v1/internal/channels/"+ca+"/members", api.NewMember{Agent: api.AgentClaude, Node: app, Nick: "V"}, &ms)
+		sid = ms.Members[slices.IndexFunc(ms.Members, func(m api.ChannelMember) bool { return m.Nick == "V" })].Session
+		mem = r.s.self + "/agent:" + sid
+		waitCond(t, "ownership synced to R", func() bool {
+			v, ok := r.s.own.Inspect(sid)
+			return ok && v.Home == a.s.self+"/"+ca
+		})
+		return
+	}
+	assertReplies := func(t *testing.T, a *live, ca, nick, tag string) {
+		t.Helper()
+		code, sr := a.send("web", ca, api.Send{Text: "@" + nick + " " + tag})
+		if code != 200 {
+			t.Fatalf("send %s: %d", tag, code)
+		}
+		a.waitSaid("web", ca, " @"+nick+" ", "ok: #"+strconv.FormatInt(sr.Seq, 10)+":")
+	}
+	waitArchived := func(t *testing.T, a, r *live, ca, sid string) {
+		t.Helper()
+		waitCond(t, "archived on R and listed on A", func() bool {
+			st, err := r.s.m.State(sid)
+			if err != nil || !st.Archived || a.s.ch.In(ca, sid) {
+				return false
+			}
+			for _, am := range a.s.archivedOf(ca) {
+				if am.Member == r.s.self+"/agent:"+sid {
+					return true
+				}
+			}
+			return false
+		})
+	}
+	waitBroughtBack := func(t *testing.T, a, r *live, ca, sid string) {
+		t.Helper()
+		waitCond(t, "unarchived on R and seated on A", func() bool {
+			st, err := r.s.m.State(sid)
+			return err == nil && !st.Archived && a.s.ch.In(ca, sid)
+		})
+		if st, err := r.s.m.State(sid); err != nil || st.Archived {
+			t.Fatalf("expected running on R after bring-back: archived=%v err=%v", st.Archived, err)
+		}
+	}
+
+	t.Run("ArchiveAgentThenBringBack", func(t *testing.T) {
+		a, r, _, ca, sid, mem := setup(t)
+		a.want(200, "web", "DELETE", "/v1/internal/channels/"+ca+"/members/"+url.PathEscape(mem)+"?archive=1", nil, nil)
+		waitArchived(t, a, r, ca, sid)
+		a.want(200, "web", "POST", "/v1/internal/channels/"+ca+"/archived/"+url.PathEscape(mem), nil, nil)
+		waitBroughtBack(t, a, r, ca, sid)
+		assertReplies(t, a, ca, "V", "after-bring-back")
+		a.idle(sid)
+		a.want(200, "web", "DELETE", "/v1/internal/channels/"+ca+"/members/"+url.PathEscape(mem)+"?archive=1", nil, nil)
+		waitArchived(t, a, r, ca, sid)
+	})
+
+	t.Run("ArchiveChannelRestoreThenBringBack", func(t *testing.T) {
+		a, r, _, ca, sid, mem := setup(t)
+		a.want(200, "web", "POST", "/v1/internal/channels/archive", map[string]any{"channels": []string{ca}, "archived": true}, nil)
+		waitArchived(t, a, r, ca, sid)
+		a.want(200, "web", "POST", "/v1/internal/channels/archive", map[string]any{"channels": []string{ca}, "archived": false}, nil)
+		a.want(200, "web", "POST", "/v1/internal/channels/"+ca+"/archived/"+url.PathEscape(mem), nil, nil)
+		waitBroughtBack(t, a, r, ca, sid)
+		assertReplies(t, a, ca, "V", "after-ch-restore")
+		a.idle(sid)
+		a.want(200, "web", "POST", "/v1/internal/channels/archive", map[string]any{"channels": []string{ca}, "archived": true}, nil)
+		waitArchived(t, a, r, ca, sid)
+	})
+
+	t.Run("ArchiveInRunningNodeChannelThenBringBackFromChannelNode", func(t *testing.T) {
+		a, r := start(t), start(t)
+		rm, _ := pairProxiedLink(t, r, a, true)
+		grantPersonOnly(t, a, r)
+		cr := makeChannel(t, r, "rhome")
+		ca := makeChannel(t, a, "ahome")
+		var ms api.ChannelMembers
+		r.want(200, "web", "POST", "/v1/internal/channels/"+cr+"/members", api.NewMember{Agent: api.AgentClaude, Nick: "VR"}, &ms)
+		sid := ms.Members[slices.IndexFunc(ms.Members, func(m api.ChannelMember) bool { return m.Nick == "VR" })].Session
+		a.want(200, "web", "POST", "/v1/internal/channels/"+ca+"/members", api.NewMember{Session: sid, Node: rm.App, Nick: "VA"}, nil)
+		waitCond(t, "both seats synced", func() bool {
+			v, ok := r.s.own.Inspect(sid)
+			return ok && v.Home == r.s.self+"/"+cr && len(v.RunsIn) >= 2
+		})
+		memR := r.s.self + "/agent:" + sid
+		r.want(200, "web", "DELETE", "/v1/internal/channels/"+cr+"/members/"+url.PathEscape(memR)+"?archive=1", nil, nil)
+		waitArchived(t, a, r, ca, sid)
+		a.want(200, "web", "POST", "/v1/internal/channels/"+ca+"/archived/"+url.PathEscape(memR), nil, nil)
+		waitBroughtBack(t, a, r, ca, sid)
+		assertReplies(t, a, ca, "VA", "after-r-archive-bring-back")
+	})
+
+	t.Run("ClearFromChannelNode", func(t *testing.T) {
+		a, r, app, ca, sid, _ := setup(t)
+		assertReplies(t, a, ca, "V", "before")
+		a.idle(sid)
+		code, cr := a.send("web", ca, api.Send{Text: "@V /clear"})
+		if code != 200 || !cr.Command {
+			t.Fatalf("@V /clear: %d %+v", code, cr)
+		}
+		var nid string
+		waitCond(t, "channel switched to cleared session", func() bool {
+			if a.s.ch.In(ca, sid) {
+				return false
+			}
+			for _, x := range a.s.ch.Agents(ca) {
+				if x != sid {
+					nid = x
+					return true
+				}
+			}
+			return false
+		})
+		if got := a.s.far.Far(nid); got != app {
+			t.Fatalf("cleared far app=%q want %q", got, app)
+		}
+		if st, err := r.s.m.State(sid); err != nil || !st.Archived {
+			t.Fatalf("old session %s should be archived on R: archived=%v err=%v", sid, st.Archived, err)
+		}
+		if st, err := r.s.m.State(nid); err != nil || st.Archived {
+			t.Fatalf("new session %s should be active on R: archived=%v err=%v", nid, st.Archived, err)
+		}
+		assertReplies(t, a, ca, "V", "after-clear-a")
+	})
+
+	t.Run("ClearFromRunningNode", func(t *testing.T) {
+		a, r, app, ca, sid, _ := setup(t)
+		cr := makeChannel(t, r, "rside")
+		r.want(200, "web", "POST", "/v1/internal/channels/"+cr+"/members", api.NewMember{Session: sid, Nick: "VR"}, nil)
+		waitCond(t, "two seats synced", func() bool {
+			v, ok := r.s.own.Inspect(sid)
+			return ok && len(v.RunsIn) >= 2
+		})
+		assertReplies(t, a, ca, "V", "before-r")
+		a.idle(sid)
+		code, crResp := r.send("web", cr, api.Send{Text: "@VR /clear"})
+		if code != 200 || !crResp.Command {
+			t.Fatalf("@VR /clear: %d %+v", code, crResp)
+		}
+		var nid string
+		waitCond(t, "A switched to cleared session from R", func() bool {
+			if a.s.ch.In(ca, sid) {
+				return false
+			}
+			for _, x := range a.s.ch.Agents(ca) {
+				if x != sid {
+					nid = x
+					return true
+				}
+			}
+			return false
+		})
+		if got := a.s.far.Far(nid); got != app {
+			t.Fatalf("cleared far app=%q want %q", got, app)
+		}
+		if st, err := r.s.m.State(sid); err != nil || !st.Archived {
+			t.Fatalf("old session %s should be archived on R: archived=%v err=%v", sid, st.Archived, err)
+		}
+		if st, err := r.s.m.State(nid); err != nil || st.Archived {
+			t.Fatalf("new session %s should be active on R: archived=%v err=%v", nid, st.Archived, err)
+		}
+		assertReplies(t, a, ca, "V", "after-clear-r")
+	})
+
+	t.Run("NotInRecoverableListRefused", func(t *testing.T) {
+		a, r, app, ca, sid, mem := setup(t)
+		// Case 1: peer still holds sid (archived via channel archive where Close had no caller).
+		a.want(200, "web", "POST", "/v1/internal/channels/archive", map[string]any{"channels": []string{ca}, "archived": true}, nil)
+		waitArchived(t, a, r, ca, sid)
+		cb := makeChannel(t, a, "unrelated")
+		if code := a.do("web", "POST", "/v1/internal/channels/"+cb+"/members", api.NewMember{Session: sid, Node: app, Nick: "Bad"}, nil); code != http.StatusForbidden {
+			t.Fatalf("held archived session joined unrelated channel: got %d want 403", code)
+		}
+		if code := a.do("web", "POST", "/v1/internal/channels/"+cb+"/archived/"+url.PathEscape(mem), nil, nil); code != http.StatusUnprocessableEntity {
+			t.Fatalf("held archived session restored from unrelated archived list: got %d want 422", code)
+		}
+		if st, err := r.s.m.State(sid); err != nil || !st.Archived {
+			t.Fatalf("held archived session should remain archived after refusal: archived=%v err=%v", st.Archived, err)
+		}
+		// Case 2: R-local session never in ca's archived list.
+		cr := makeChannel(t, r, "rlocal")
+		var ms api.ChannelMembers
+		r.want(200, "web", "POST", "/v1/internal/channels/"+cr+"/members", api.NewMember{Agent: api.AgentClaude, Nick: "OnlyR"}, &ms)
+		rid := ms.Members[slices.IndexFunc(ms.Members, func(m api.ChannelMember) bool { return m.Nick == "OnlyR" })].Session
+		r.want(200, "web", "DELETE", "/v1/internal/channels/"+cr+"/members/"+url.PathEscape(r.s.self+"/agent:"+rid)+"?archive=1", nil, nil)
+		waitCond(t, "rid archived on R", func() bool {
+			st, err := r.s.m.State(rid)
+			return err == nil && st.Archived
+		})
+		if code := a.do("web", "POST", "/v1/internal/channels/"+cb+"/members", api.NewMember{Session: rid, Node: app, Nick: "BadR"}, nil); code != http.StatusForbidden {
+			t.Fatalf("unseated archived session joined unrelated channel: got %d want 403", code)
+		}
+		if st, err := r.s.m.State(rid); err != nil || !st.Archived {
+			t.Fatalf("unseated archived session should remain archived after refusal: archived=%v err=%v", st.Archived, err)
+		}
+	})
+}
