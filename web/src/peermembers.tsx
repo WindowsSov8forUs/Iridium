@@ -136,11 +136,11 @@ function PendingPeerGrantBanner({ pending, onCancel }: { pending: PendingPeerGra
       data-pending-peer-grant={pending.node}
       data-pending-state={pending.state}
       className={cn(
-        "mt-1.5 flex items-center gap-2 rounded-md px-2 py-1 text-xs",
+        "mt-1.5 flex items-start gap-2 rounded-md px-2 py-1 text-xs",
         failed ? "bg-err/10 text-err" : "bg-need/10 text-need",
       )}
     >
-      <span className="min-w-0 flex-1 truncate">
+      <span className="min-w-0 flex-1 break-words leading-4">
         {failed ? t("members.peerSyncFailed") : t("members.peerSyncPending")}
         {reason ? ` · ${reason}` : ""}
         {summary ? ` · ${summary}` : ""}
