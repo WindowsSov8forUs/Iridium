@@ -658,3 +658,134 @@ func TestSnapshotConstantReadsAndParity(t *testing.T) {
 		t.Fatalf("expected constant (1,1,1,0) reads, got n=2:(%d,%d,%d,%d) n=20:(%d,%d,%d,%d)", l2, lf2, as2, g2, l20, lf20, as20, g20)
 	}
 }
+
+type authTestHost struct {
+	autoMemHost
+	cleared map[string]string
+	exists  map[string]bool
+	arch    map[string]bool
+	held    map[string]map[string]bool
+	drove   map[string][]string
+}
+
+func (h *authTestHost) ClearedTo(old string) string { return h.cleared[old] }
+func (h *authTestHost) SessionExists(sid string) (bool, bool, error) {
+	return h.exists[sid], h.arch[sid], nil
+}
+func (h *authTestHost) LocalChannels(string) ([]Seat, error) { return nil, nil }
+func (h *authTestHost) PeerHolds(peer, sid string) (bool, bool) {
+	if m := h.held[sid]; m != nil && m[peer] {
+		return true, true
+	}
+	return false, false
+}
+func (h *authTestHost) LegacyFacts(sid string) (LegacyFacts, error) {
+	return LegacyFacts{DrovePeers: h.drove[sid]}, nil
+}
+
+func TestSyncAuthBeforeReply(t *testing.T) {
+	ctx := context.Background()
+	st := &autoMemStore{
+		recs: map[string]Record{
+			// /clear moved the record from "old" to "new" (peer "A" holds "new").
+			"new": {
+				Session:      "new",
+				ForChannel:   true,
+				Home:         "A/ch1",
+				Rev:          3,
+				RemoteRunsIn: []Seat{{Channel: "A/ch1", Name: "alpha", JoinedAt: 10}},
+			},
+		},
+		far: map[string]FarSnapshot{},
+	}
+	h := &authTestHost{
+		cleared: map[string]string{"old": "new"},
+		exists:  map[string]bool{"old": true, "new": true},
+		arch:    map[string]bool{"old": true, "new": false},
+		held:    map[string]map[string]bool{"new": {"A": true}},
+		drove:   map[string][]string{"old": {"B"}},
+	}
+	svc := New(st, h)
+	defer svc.Close()
+
+	syncOne := func(peer, sid string, seq int64) SyncSessionResult {
+		raw, err := json.Marshal(SyncOwnershipReq{Sessions: []SyncSessionItem{{
+			Session:  sid,
+			Seq:      seq,
+			Channels: []Seat{{Channel: peer + "/ch1", JoinedAt: 10}},
+		}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		reply, err := svc.HandleSyncOwnership(ctx, peer, raw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var resp SyncOwnershipResp
+		if err := json.Unmarshal(reply, &resp); err != nil {
+			t.Fatal(err)
+		}
+		if len(resp.Results) != 1 {
+			t.Fatalf("expected 1 result, got %d", len(resp.Results))
+		}
+		return resp.Results[0]
+	}
+
+	// 1. Authorized peer A (record moved to "new") follows ClearedTo.
+	resA := syncOne("A", "old", 5)
+	if resA.Rejected != "" || resA.ClearedTo != "new" || resA.View.Session != "new" || resA.Rev != 3 {
+		t.Fatalf("authorized peer A failed to follow clear: %+v", resA)
+	}
+
+	// 2. Peer B with drove: on "old" also follows ClearedTo.
+	resB := syncOne("B", "old", 2)
+	if resB.Rejected != "" || resB.ClearedTo != "new" || resB.View.Session != "new" {
+		t.Fatalf("drove peer B failed to follow clear: %+v", resB)
+	}
+
+	// 3. Unrelated peer D reporting cleared "old" gets rejected without ClearedTo/View,
+	// matching fabricated "missing-sid".
+	resD := syncOne("D", "old", 7)
+	resFake := syncOne("D", "missing-sid", 7)
+	if resD.Rejected == "" || resD.ClearedTo != "" || resD.Rev != 0 || resD.AckSeq != 0 || resD.View.Session != "" || resD.View.Home != "" || resD.Ignored || resD.Retryable {
+		t.Fatalf("unrelated peer D leaked cleared session info: %+v", resD)
+	}
+	if resFake.Rejected == "" {
+		t.Fatalf("expected fabricated sid to be rejected: %+v", resFake)
+	}
+	if (resD.ClearedTo != resFake.ClearedTo) || (resD.Rev != resFake.Rev) || (resD.AckSeq != resFake.AckSeq) || (resD.Ignored != resFake.Ignored) || (resD.Retryable != resFake.Retryable) || (resD.View.Session != resFake.View.Session) {
+		t.Fatalf("cleared vs fabricated response differed: cleared=%+v fake=%+v", resD, resFake)
+	}
+
+	// 4. Unrelated peer D sending SyncSession with Seq=0 (<= prevSeq 0) must NOT receive PeerView.
+	// Initialize D's epoch first via empty handshake.
+	hsRaw, _ := json.Marshal(SyncOwnershipReq{})
+	hsReply, err := svc.HandleSyncOwnership(ctx, "D", hsRaw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var hsResp SyncOwnershipResp
+	if err := json.Unmarshal(hsReply, &hsResp); err != nil {
+		t.Fatal(err)
+	}
+	sendZero := func(sid string) SyncSessionResp {
+		raw, _ := json.Marshal(SyncSessionReq{Epoch: hsResp.Epoch, Session: sid, Seq: 0})
+		reply, err := svc.HandleSyncSession(ctx, "D", raw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var resp SyncSessionResp
+		if err := json.Unmarshal(reply, &resp); err != nil {
+			t.Fatal(err)
+		}
+		return resp
+	}
+	zReal := sendZero("new")
+	zFake := sendZero("missing-sid")
+	if zReal.Rejected == "" || zReal.Rev != 0 || zReal.Ignored || zReal.View.Session != "" || zReal.View.Rev != 0 {
+		t.Fatalf("unrelated peer D leaked view via Seq=0 SyncSession: %+v", zReal)
+	}
+	if zFake.Rejected == "" || zReal.Ignored != zFake.Ignored || zReal.Rev != zFake.Rev || zReal.AckSeq != zFake.AckSeq {
+		t.Fatalf("real vs fabricated Seq=0 SyncSession differed: real=%+v fake=%+v", zReal, zFake)
+	}
+}

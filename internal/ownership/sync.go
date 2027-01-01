@@ -182,7 +182,46 @@ func (s *Service) HandleSyncOwnership(ctx context.Context, peer string, raw json
 	}
 	for _, item := range req.Sessions {
 		reported[item.Session] = true
+		if err := ValidatePeerChannels(peer, item.Channels, item.Recoverable); err != nil {
+			s.host.Logf("ownership: rejected SyncSession from %s for %s: %v", peer, item.Session, err)
+			resp.Results = append(resp.Results, SyncSessionResult{
+				Session:  item.Session,
+				Rejected: err.Error(),
+			})
+			continue
+		}
 		if to := s.resolveCleared(item.Session); to != "" {
+			// Check authorization across both the cleared session and its successor
+			// (MoveAgent moved the record to `to`) before revealing ClearedTo or View.
+			access, err := s.classifyPeerSession(peer, item.Session)
+			if err != nil {
+				resp.Results = append(resp.Results, SyncSessionResult{
+					Session:   item.Session,
+					Retryable: true,
+					Rejected:  err.Error(),
+				})
+				continue
+			}
+			if access == PeerDenied {
+				access, err = s.classifyPeerSession(peer, to)
+				if err != nil {
+					resp.Results = append(resp.Results, SyncSessionResult{
+						Session:   item.Session,
+						Retryable: true,
+						Rejected:  err.Error(),
+					})
+					continue
+				}
+			}
+			if access == PeerDenied {
+				msg := peerDeniedMsg(peer, item.Session)
+				s.host.Logf("ownership: rejected SyncSession: %s", msg)
+				resp.Results = append(resp.Results, SyncSessionResult{
+					Session:  item.Session,
+					Rejected: msg,
+				})
+				continue
+			}
 			reported[to] = true
 			pv, _ := s.peerViewOf(to, peer)
 			resp.Results = append(resp.Results, SyncSessionResult{
@@ -350,6 +389,22 @@ func (s *Service) HandleSyncSession(ctx context.Context, peer string, raw json.R
 		})
 	}
 	if req.Seq <= prevSeq {
+		access, err := s.classifyPeerSession(peer, req.Session)
+		if err != nil {
+			return json.Marshal(SyncSessionResp{
+				Session:   req.Session,
+				Retryable: true,
+				Rejected:  err.Error(),
+			})
+		}
+		if access == PeerDenied {
+			msg := peerDeniedMsg(peer, req.Session)
+			s.host.Logf("ownership: rejected SyncSession: %s", msg)
+			return json.Marshal(SyncSessionResp{
+				Session:  req.Session,
+				Rejected: msg,
+			})
+		}
 		pv, _ := s.peerViewOf(req.Session, peer)
 		return json.Marshal(SyncSessionResp{
 			Session: req.Session,
@@ -379,6 +434,30 @@ func (s *Service) HandleSyncSession(ctx context.Context, peer string, raw json.R
 	return json.Marshal(res)
 }
 
+func peerDeniedMsg(peer, sid string) string {
+	return fmt.Sprintf("peer %s does not hold session %s", peer, sid)
+}
+
+func (s *Service) classifyPeerSession(peer, sid string) (PeerAccess, error) {
+	if peer == "" || sid == "" {
+		return PeerDenied, nil
+	}
+	mu := s.sessionLock(sid)
+	mu.Lock()
+	defer mu.Unlock()
+	rec, hasRec, err := s.st.Get(sid)
+	if err != nil {
+		return PeerDenied, err
+	}
+	leg, err := s.host.LegacyFacts(sid)
+	if err != nil {
+		return PeerDenied, err
+	}
+	_, peerHolds := s.host.PeerHolds(peer, sid)
+	peerDrove := slices.Contains(leg.DrovePeers, peer)
+	return ClassifyPeerSession(peer, sid, rec, hasRec, peerHolds, peerDrove), nil
+}
+
 func (s *Service) applyPeerItem(peer string, item SyncSessionItem, auto bool) SyncSessionResp {
 	if item.Session == "" {
 		return SyncSessionResp{Rejected: "empty session"}
@@ -403,7 +482,7 @@ func (s *Service) applyPeerItem(peer string, item SyncSessionItem, auto bool) Sy
 	peerDrove := slices.Contains(leg.DrovePeers, peer)
 	access := ClassifyPeerSession(peer, item.Session, rec, hasRec, peerHolds, peerDrove)
 	if access == PeerDenied {
-		msg := fmt.Sprintf("peer %s does not hold session %s", peer, item.Session)
+		msg := peerDeniedMsg(peer, item.Session)
 		s.host.Logf("ownership: rejected SyncSession: %s", msg)
 		return SyncSessionResp{Session: item.Session, Rejected: msg}
 	}
