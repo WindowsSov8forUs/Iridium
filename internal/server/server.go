@@ -100,7 +100,7 @@ type Server struct {
 	farSaved        farSaved
 	own             *ownership.Service
 	noOwnership     atomic.Bool // tests only: omit GivesOwnership and skip ownership sync
-	ownConns        sync.Map // peer app -> active sessions.Conn for ownership pushes
+	ownConns        sync.Map    // peer app -> active sessions.Conn for ownership pushes
 	inArchiveBatch  atomic.Int32
 	bringingLocks   keyLocks // sid -> refcounted mutex serializing local archive and bring-back (#4173)
 	ownArchMu       keyLocks // sid -> refcounted mutex serializing onOwnerArchived, onOwnerCleared, and far bring-back (#4173)
