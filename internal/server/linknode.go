@@ -552,15 +552,39 @@ func (s *Server) nodeSession(w http.ResponseWriter, r *http.Request, sub string)
 // guest of the channels the link shares) and to refuse, its refusal the answer.
 
 // nodeSend makes r (its method, its query with this one's ids of app's made app's own, and its
-// body) at path of Iridium app as the login there of r's caller, one
-// here who reads what it shares (manager): app's answer, its status and its body, a 2xx JSON body
-// made as named here by fix (nil: as it is). Not linked, not connected: as placeError has them.
+// peerRouteMissing reports whether a peer HTTP response indicates an unregistered route on an
+// older Iridium (plain-text 404 without a known Iridium fault code, or 405/501). When appCodes is
+// non-empty, only JSON faults carrying one of those codes count as real application 404s; when
+// empty, any JSON fault with a non-empty Code counts as an application error.
+func peerRouteMissing(status int, body []byte, appCodes ...string) bool {
+	if status == http.StatusMethodNotAllowed || status == http.StatusNotImplemented {
+		return true
+	}
+	if status != http.StatusNotFound {
+		return false
+	}
+	var e api.Error
+	if json.Unmarshal(body, &e) == nil && e.Code != "" {
+		if len(appCodes) == 0 || slices.Contains(appCodes, e.Code) {
+			return false
+		}
+	}
+	return true
+}
+
+// nodeSend forwards r to path of Iridium app as the login there of r's caller, one here who reads
+// what it shares (manager): app's answer, its status and its body, a 2xx JSON body made as named
+// here by fix (nil: as it is). Not linked, not connected: as placeError has them.
 func (s *Server) nodeSend(w http.ResponseWriter, r *http.Request, app, path string, fix func(n nodeIDs, raw []byte) []byte) {
+	s.nodeSendWith(w, r, app, path, fix, "")
+}
+
+func (s *Server) nodeSendWith(w http.ResponseWriter, r *http.Request, app, path string, fix func(n nodeIDs, raw []byte) []byte, oldFeature string) {
 	if err := s.readsShared(callerOf(r), app); err != nil {
 		s.forbid(w, r, err)
 		return
 	}
-	s.nodeSent(w, r, app, path, fix)
+	s.nodeSentWith(w, r, app, path, fix, oldFeature)
 }
 
 // asksNode is whether requests go from here to Iridium app: a link of this side's to it, connected or
@@ -647,6 +671,10 @@ func (s *Server) nodeResponse(w http.ResponseWriter, r *http.Request, app, path 
 
 // nodeSent is nodeSend, r's caller let already.
 func (s *Server) nodeSent(w http.ResponseWriter, r *http.Request, app, path string, fix func(n nodeIDs, raw []byte) []byte) {
+	s.nodeSentWith(w, r, app, path, fix, "")
+}
+
+func (s *Server) nodeSentWith(w http.ResponseWriter, r *http.Request, app, path string, fix func(n nodeIDs, raw []byte) []byte, oldFeature string) {
 	resp := s.nodeResponse(w, r, app, path)
 	if resp == nil {
 		return
@@ -655,6 +683,10 @@ func (s *Server) nodeSent(w http.ResponseWriter, r *http.Request, app, path stri
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
 	if err != nil {
 		placeError(w, s.nodeDown(app))
+		return
+	}
+	if oldFeature != "" && peerRouteMissing(resp.StatusCode, raw) {
+		refuse(w, fault.PeerOld, s.nodeName(app)+" does not support "+oldFeature+" yet")
 		return
 	}
 	ok := resp.StatusCode >= 200 && resp.StatusCode < 300
@@ -684,7 +716,11 @@ func (s *Server) nodeChannel(w http.ResponseWriter, r *http.Request, sub string)
 	if sub != "" {
 		path += "/" + sub
 	}
-	s.nodeSend(w, r, app, path, func(n nodeIDs, raw []byte) []byte {
+	oldFeature := ""
+	if sub == "timeline" {
+		oldFeature = "timeline"
+	}
+	s.nodeSendWith(w, r, app, path, func(n nodeIDs, raw []byte) []byte {
 		if sub == "people" || strings.HasPrefix(sub, "people/") {
 			var ms api.ChannelMembers
 			if json.Unmarshal(raw, &ms) == nil && ms.Channel != "" {
@@ -742,7 +778,7 @@ func (s *Server) nodeChannel(w http.ResponseWriter, r *http.Request, sub string)
 			}
 		}
 		return raw
-	})
+	}, oldFeature)
 	return true
 }
 

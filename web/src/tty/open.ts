@@ -11,9 +11,9 @@ import { useQuery } from "../api/query";
 import type { App, Me, Session, Term, Workspace } from "../api/types.gen";
 import { t } from "../i18n";
 import { isFar, NODE_TYPE } from "../node";
+import { atNode, placeFromKey } from "../places";
 import { useCarried } from "../store";
 import { errText, toast } from "../toast";
-import { machineOf } from "../tree";
 
 const NONE: Term[] = [];
 // A daemon from before terminals answers no list: none.
@@ -288,21 +288,26 @@ export function channelTermTarget({
   if (row.node) {
     if (!canTarget(row.node)) return { computer: defaultComputer };
     const g = farGuilds?.find((x) => x.node === row.node && x.id === wid);
-    if (g && !g.gone && !g.computer && g.path && !machineOf(g.path)) {
-      return { computer: row.node, cwd: g.path };
+    if (!g || g.gone) return { computer: row.node };
+    const parsed = placeFromKey(g.path);
+    const mId = g.computer || parsed.machine;
+    const folder = g.folder || parsed.path;
+    if (mId) {
+      return { computer: atNode(mId, row.node), ...(folder ? { cwd: folder } : {}) };
     }
-    return { computer: row.node };
+    return { computer: row.node, ...(folder ? { cwd: folder } : {}) };
   }
   const g = guilds?.find((x) => x.id === wid);
   if (!g || g.gone) return { computer: defaultComputer };
-  const mId = g.computer || machineOf(g.path);
+  const parsed = placeFromKey(g.path);
+  const mId = g.computer || parsed.machine;
+  const folder = g.folder || parsed.path;
   if (mId) {
     if (!canTarget(mId)) return { computer: defaultComputer };
-    const folder = g.folder || (g.path.includes(":") ? g.path.slice(g.path.indexOf(":") + 1) : g.path);
     return { computer: mId, ...(folder ? { cwd: folder } : {}) };
   }
-  if (g.path && canHost) {
-    return { computer: "", cwd: g.path };
+  if (folder && canHost) {
+    return { computer: "", cwd: folder };
   }
   return { computer: defaultComputer };
 }

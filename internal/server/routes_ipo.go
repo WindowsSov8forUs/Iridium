@@ -46,19 +46,7 @@ func (s *Server) ipoPeerOldMsg(nodeID string) string {
 }
 
 func isIPOPeerOldResponse(status int, body []byte) bool {
-	if status == http.StatusMethodNotAllowed || status == http.StatusNotImplemented {
-		return true
-	}
-	if status != http.StatusNotFound {
-		return false
-	}
-	var e api.Error
-	if json.Unmarshal(body, &e) == nil && e.Code != "" {
-		if e.Code == fault.NoSuchPhone.Code || e.Code == fault.NoSuchComputer.Code {
-			return false
-		}
-	}
-	return true
+	return peerRouteMissing(status, body, fault.NoSuchPhone.Code, fault.NoSuchComputer.Code)
 }
 
 func (s *Server) localUsablePhones(c caller) []string {

@@ -53,18 +53,24 @@ func TestChannelTimelineGet(t *testing.T) {
 	}
 }
 
-func TestIsMissingPeerRoute(t *testing.T) {
+func TestPeerRouteMissing(t *testing.T) {
 	t.Parallel()
-	if !isMissingPeerRoute(404, []byte("404 page not found\n")) {
+	if !peerRouteMissing(404, []byte("404 page not found\n")) {
 		t.Fatal("plain-text 404 from older ServeMux should report peer_old")
 	}
-	if !isMissingPeerRoute(405, nil) || !isMissingPeerRoute(501, nil) {
+	if !peerRouteMissing(405, nil) || !peerRouteMissing(501, nil) {
 		t.Fatal("405/501 should report peer_old")
 	}
-	if isMissingPeerRoute(404, []byte(`{"code":"not_found","message":"gone"}`)) {
+	if peerRouteMissing(404, []byte(`{"code":"not_found","message":"gone"}`)) {
 		t.Fatal("JSON fault 404 must not be misclassified as peer_old")
 	}
-	if isMissingPeerRoute(422, []byte(`{"code":"no_such_channel","message":"no channel"}`)) {
+	if peerRouteMissing(422, []byte(`{"code":"no_such_channel","message":"no channel"}`)) {
 		t.Fatal("422 no_such_channel must not be misclassified as peer_old")
+	}
+	if isIPOPeerOldResponse(404, []byte(`{"code":"no_such_phone","message":"gone"}`)) {
+		t.Fatal("IPO known fault 404 must not be misclassified as peer_old")
+	}
+	if !isIPOPeerOldResponse(404, []byte(`{"code":"other_404","message":"unknown"}`)) {
+		t.Fatal("IPO unknown 404 code should still report peer_old")
 	}
 }

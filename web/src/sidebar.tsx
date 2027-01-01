@@ -241,6 +241,8 @@ export function Sidebar(p: Props) {
   const [recentShown, setRecentShown] = useState(RECENT_STEP);
   useEffect(() => void (!recent && setRecentShown(RECENT_STEP)), [recent]);
   const overview = useSidebarOverview();
+  const foldAll = overview && !recent;
+  const isExpanded = (key: string) => !foldAll && p.expanded(key);
   useEffect(() => {
     if (p.searching && overview) setSidebarOverview(false);
   }, [p.searching, overview]);
@@ -259,16 +261,22 @@ export function Sidebar(p: Props) {
       const anchor = overviewAnchor.current;
       overviewAnchor.current = null;
       overviewSavedScroll.current = null;
-      const target = el.querySelector<HTMLElement>(`[data-flip="${CSS.escape(anchor.flip)}"]`);
-      if (target) {
-        if (anchor.offset !== null) {
-          const desired = Math.max(0, Math.min(anchor.offset, Math.max(0, el.clientHeight - 72)));
-          const delta = target.getBoundingClientRect().top - el.getBoundingClientRect().top - desired;
-          el.scrollTop = Math.max(0, el.scrollTop + delta);
-          scrolled.current = el.scrollTop;
-          if (!recent) groupsScroll.current = el.scrollTop;
-        } else {
-          target.scrollIntoView({ block: "nearest", behavior: "auto" });
+      if (anchor.flip === "fav") {
+        el.scrollTop = 0;
+        scrolled.current = 0;
+        if (!recent) groupsScroll.current = 0;
+      } else {
+        const target = el.querySelector<HTMLElement>(`[data-flip="${CSS.escape(anchor.flip)}"]`);
+        if (target) {
+          if (anchor.offset !== null) {
+            const desired = Math.max(0, Math.min(anchor.offset, Math.max(0, el.clientHeight - 72)));
+            const delta = target.getBoundingClientRect().top - el.getBoundingClientRect().top - desired;
+            el.scrollTop = Math.max(0, el.scrollTop + delta);
+            scrolled.current = el.scrollTop;
+            if (!recent) groupsScroll.current = el.scrollTop;
+          } else {
+            target.scrollIntoView({ block: "nearest", behavior: "auto" });
+          }
         }
       }
     } else if (!recent && overviewSavedScroll.current !== null) {
@@ -287,7 +295,7 @@ export function Sidebar(p: Props) {
   for (const w of p.tree.top) if (isSub(w) && !isHidden(w)) subsOf.set(parentKey(w), [...(subsOf.get(parentKey(w)) ?? []), w]);
   const mainTop = p.tree.top.filter((w) => !isHidden(w) && !isSub(w));
   const hiddenTop = p.tree.top.filter(isHidden);
-  const hiddenOpen = hiddenTop.length > 0 && p.expanded(HIDDEN);
+  const hiddenOpen = hiddenTop.length > 0 && isExpanded(HIDDEN);
   const drawnTop = hiddenOpen ? [...mainTop, ...hiddenTop] : mainTop;
   const last = drawnTop.at(-1);
   // A folder, or a group's root, with many sessions: the first few and a row for the rest (tree.ts
@@ -305,7 +313,7 @@ export function Sidebar(p: Props) {
   // 归档 drawn ARCHIVE_STEP at a time, more as asked: all of it at once (some hundreds) held the
   // page for most of a second as it opened (kumo, 2026-11-23). Folded, it starts again from the first.
   const [archShown, setArchShown] = useState(ARCHIVE_STEP);
-  const archOpen = p.expanded("archive");
+  const archOpen = isExpanded("archive");
   useEffect(() => void (!archOpen && setArchShown(ARCHIVE_STEP)), [archOpen]);
   // My favorites (favorites.ts): those listed, not archived, in my order; none, no block.
   const favIds = useFavorites();
@@ -331,7 +339,7 @@ export function Sidebar(p: Props) {
     });
     if (snap.length || (liveLocal && (!favIds.some(isFar) || liveFar))) keepFavoriteRows(snap);
   }, [favIds, everyone, farRows, liveLocal, liveFar]);
-  const favOpen = p.expanded(FAV);
+  const favOpen = isExpanded(FAV);
   // In recent view, favorites sit at the top without the 收藏 header row (always shown, deduplicated
   // from the time-ordered list below the divider).
   const favShownOpen = recent || favOpen;
@@ -419,7 +427,7 @@ export function Sidebar(p: Props) {
   const favRows = favs.map((s) => ({ k: `fav:${s.id}`, stays: peeksFav(s), peeks: peeksFav(s), s }));
   const favMore = p.more(FAV);
   const favFold = foldMore(favRows, (x) => x.stays, favMore);
-  const shownFavs = favShownOpen ? favFold.shown : favRows.filter((x) => x.peeks);
+  const shownFavs = favShownOpen ? favFold.shown : foldAll ? [] : favRows.filter((x) => x.peeks);
   const favRest = favShownOpen ? favFold.rest : shownFavs.length > 0 ? favRows.length - shownFavs.length : 0;
   const favShape = favRows.length ? `${favShownOpen}:${shownFavs.map((x) => x.k).join(",")}${favRest ? `+${favRest}` : ""}${favShownOpen && favFold.less ? "-" : ""}` : "";
 
@@ -433,12 +441,12 @@ export function Sidebar(p: Props) {
   const slice = (g: Section, extra = 0) => foldMore("rows" in g ? roots(g) : g.sessions, stays, p.more(g.key) + extra);
   const collect = (g: Section) => {
     const flat = !full && "rows" in g && g.id === 0;
-    if (flat || !p.expanded(g.key)) {
+    if (flat || !isExpanded(g.key)) {
       // A group's own, its folders' and, as a folder's are, its subgroups' (kumo #477): the one
       // open here shown under it folded.
       const own = (w: WsNode) => w.rows.flatMap((r) => (r.kind === "session" ? [r.s] : folderSessions(r.f)));
       const all = "rows" in g ? [...own(g), ...(subsOf.get(g.key) ?? []).flatMap(own)] : folderSessions(g);
-      const shown = flat ? all : all.filter(peeks);
+      const shown = flat ? all : foldAll ? [] : all.filter(peeks);
       const rest = !flat && shown.length > 0 ? all.length - shown.length : 0;
       sections.set(g.key, { shown, rest, less: false });
       return;
@@ -446,14 +454,14 @@ export function Sidebar(p: Props) {
     sections.set(g.key, slice(g));
     children(g).forEach(collect);
   };
-  if (!recent) drawnTop.flatMap((w) => [w, ...(p.expanded(w.key) ? (subsOf.get(w.key) ?? []) : [])]).forEach(collect);
+  if (!recent) drawnTop.flatMap((w) => [w, ...(isExpanded(w.key) ? (subsOf.get(w.key) ?? []) : [])]).forEach(collect);
   // Rows drawn under it: open, a guest's rows given one by one, or folded with the session open
   // here (or a "还有 N 个") left showing. The gap after it goes by this, so folding a group whose
   // one session is open changes nothing (kumo #428).
   const shown = (w: WsNode) => {
-    const subs = p.expanded(w.key) && !!subsOf.get(w.key)?.length;
+    const subs = isExpanded(w.key) && !!subsOf.get(w.key)?.length;
     if (w.rows.length === 0 && !subs) return false;
-    if (p.expanded(w.key) || (!full && w.id === 0)) return true;
+    if (isExpanded(w.key) || (!full && w.id === 0)) return true;
     const f = sections.get(w.key);
     return !!f && (f.shown.length > 0 || f.rest > 0);
   };
@@ -467,7 +475,7 @@ export function Sidebar(p: Props) {
         : false;
   const bodyShape = recent
     ? `recent:${recentVisible.map((s) => s.id).join(",")}`
-    : Array.from(sections, ([key, f]) => `${key}:${p.expanded(key)}:${f.shown.map((s) => s.id)}${f.rest ? `+${f.rest}` : f.less ? "-" : ""}`).join("|");
+    : Array.from(sections, ([key, f]) => `${key}:${isExpanded(key)}:${f.shown.map((s) => s.id)}${f.rest ? `+${f.rest}` : f.less ? "-" : ""}`).join("|");
   const shape = [
     favShape,
     mode,
@@ -513,7 +521,7 @@ export function Sidebar(p: Props) {
   };
   // Scope FLIP moves by sidebar mode so switching between groups and recent never runs a cross-view
   // reflow/flight storm over dozens of rows (kumo, 2026-12-17).
-  useMoves(list, true)(shape, mode);
+  useMoves(list, true)(shape, `${mode}:${overview ? 1 : 0}`);
   // Dragged to a new place (reorder.ts): the sessions beside each other, by the key of their
   // group's root or folder, and the groups, as last drawn. The page shows the new order at once.
   const lanes = useRef(new Map<string, Session[]>());
@@ -630,6 +638,7 @@ export function Sidebar(p: Props) {
         // A folder in another one: those it is in opened too.
         const fs = foldersHolding(w, path);
         const f = fs.at(-1);
+        setSidebarOverview(false);
         if (!expanded(w.key)) toggle(w.key);
         for (const x of fs) if (!expanded(x.key)) toggle(x.key);
         reveal?.();
@@ -684,10 +693,14 @@ export function Sidebar(p: Props) {
     const offset = el && row ? row.getBoundingClientRect().top - el.getBoundingClientRect().top : null;
     overviewAnchor.current = { flip: targetFlip, offset };
   };
-  const pickOverviewGroup = (w: WsNode, parent?: WsNode) => {
-    captureOverviewAnchor(`ov:w:${w.key}`, `w:${w.key}`);
-    if (parent && !p.expanded(parent.key)) p.toggle(parent.key);
-    if (!p.expanded(w.key)) p.toggle(w.key);
+  const toggleFromFoldAll = (key: string, flipKey: string) => {
+    if (flipKey === "fav") {
+      overviewAnchor.current = { flip: "fav", offset: 0 };
+      overviewSavedScroll.current = null;
+    } else {
+      captureOverviewAnchor(flipKey, flipKey);
+    }
+    if (!p.expanded(key)) p.toggle(key);
     setSidebarOverview(false);
   };
   const pickOverviewBucket = (b: RecentTimeBucket) => {
@@ -697,17 +710,8 @@ export function Sidebar(p: Props) {
     setSidebarOverview(false);
   };
   const pickOverviewFavorites = () => {
-    overviewAnchor.current = null;
+    overviewAnchor.current = { flip: "fav", offset: 0 };
     overviewSavedScroll.current = null;
-    if (!recent && !p.expanded(FAV)) p.toggle(FAV);
-    setSidebarOverview(false);
-    requestAnimationFrame(() => {
-      if (list.current) list.current.scrollTop = 0;
-    });
-  };
-  const pickOverviewHidden = () => {
-    captureOverviewAnchor("ov:hidden", HIDDEN);
-    if (!p.expanded(HIDDEN)) p.toggle(HIDDEN);
     setSidebarOverview(false);
   };
   const canPick = useCallback(
@@ -861,7 +865,7 @@ export function Sidebar(p: Props) {
   // FOLD_STEP more a press, "收起" at its right once some are open; all open, "收起" in its place.
   const folded = (g: Section, depth: number, draw: (s: Session) => ReactNode) => {
     const key = g.key;
-    const isOpen = p.expanded(key);
+    const isOpen = isExpanded(key);
     const f = sections.get(key)!;
     const allCount = ("rows" in g ? roots(g) : g.sessions).length;
     return (
@@ -925,7 +929,7 @@ export function Sidebar(p: Props) {
   // A group's row and what is in it: every group at the top (kumo, 2026-12-01: none in another).
   // away: its computer not connected (GroupAway).
   const groupBody = (w: WsNode, away: boolean, sub = false) => {
-    const open = p.expanded(w.key);
+    const open = isExpanded(w.key);
     // Its node as the live noderows/apps have it; the group read as last known (offline) greyed all the same.
     const known = w.node ? nodeIn(w.node, apps, nodeRows) : undefined;
     const node = known && w.offline ? { ...known, online: false } : known;
@@ -968,7 +972,7 @@ export function Sidebar(p: Props) {
     const folderEl = (f: FolderNode, lane: string, level: number): ReactNode => {
       const at = Math.min(level, MAX_IN);
       const first = f.sessions[0];
-      const fOpen = p.expanded(f.key);
+      const fOpen = isExpanded(f.key);
       const fKeys = folderKeys([f]);
       return (
         <div key={f.key} role="group">
@@ -1018,7 +1022,7 @@ export function Sidebar(p: Props) {
           root={w.root}
           open={open}
           prepare={() => prepare(nextRow(w))}
-          onToggle={() => (open && p.foldBack(wKeys), p.toggle(w.key))}
+          onToggle={() => (foldAll ? toggleFromFoldAll(w.key, `w:${w.key}`) : (open && p.foldBack(wKeys), p.toggle(w.key)))}
           foldBack={foldBackOf(wKeys)}
           newSub={full && w.root && w.id !== 0 && !w.node && !gone(w.root) && !off ? () => setPlusOpen(w.key) : undefined}
           wkey={w.key}
@@ -1055,7 +1059,7 @@ export function Sidebar(p: Props) {
   // third of what a press on a row took).
   const lang = useLang();
   const askedNow = [...asked].sort().join(" ");
-  const groupsBy = [lang, p.expanded, p.toggle, p.more, p.showMore, p.foldBack, p.wsPlus, p.chatCode, p.phone, selectGroup, machines, full, apps, nodeRows, hiddenKeys, mode, plusOpen, picked, pickArchived, askedNow];
+  const groupsBy = [lang, p.expanded, p.toggle, p.more, p.showMore, p.foldBack, p.wsPlus, p.chatCode, p.phone, selectGroup, machines, full, apps, nodeRows, hiddenKeys, mode, foldAll, plusOpen, picked, pickArchived, askedNow];
   const rowsOf = (w: WsNode): string => {
     const keys = [...groupKeysOf(w), ...(subsOf.get(w.key) ?? []).flatMap(groupKeysOf)];
     return keys.map((k) => {
@@ -1082,39 +1086,6 @@ export function Sidebar(p: Props) {
         {/* A guest's channels given one by one: rows alone, no group's (tree.ts guestTree). */}
         {!full && w.id === 0 ? sections.get(w.key)!.shown.map((s) => row(s, 0)) : <GroupAway w={w}>{(away) => groupBody(w, away, sub)}</GroupAway>}
       </div>
-    );
-  };
-  const overviewGroupRow = (w: WsNode, away: boolean, sub: boolean, parent?: WsNode) => {
-    const known = w.node ? nodeIn(w.node, apps, nodeRows) : undefined;
-    const node = known && w.offline ? { ...known, online: false } : known;
-    const wSessions = w.rows.flatMap((r) => (r.kind === "session" ? [r.s] : folderSessions(r.f)));
-    const syncing = !!known?.online && (!!w.offline || wSessions.some((s) => !!s.offline));
-    return (
-      <WsRow
-        flip={`ov:w:${w.key}`}
-        machine={machines.find((m) => m.id === w.machine)}
-        remote={!!w.machine}
-        node={node}
-        away={away}
-        syncing={syncing}
-        scratch={!!w.scratch}
-        avatar={w.avatar}
-        groupColor={w.color}
-        folderGone={!!w.root && !!w.gone}
-        makes={makes(w)}
-        id={w.id}
-        name={w.name}
-        sessions={wSessions}
-        hung={hungOf(wSessions)}
-        root={w.root}
-        open={false}
-        prepare={() => prepare(nextRow(w))}
-        onToggle={() => pickOverviewGroup(w, parent)}
-        wkey={w.key}
-        depth={sub ? 1 : 0}
-        mode={mode}
-        end={<Count n={wSessions.length} faint />}
-      />
     );
   };
   const RECENT_BUCKET_KEYS: Record<RecentBucketKey, Parameters<typeof t>[0]> = {
@@ -1178,7 +1149,7 @@ export function Sidebar(p: Props) {
       <div ref={favBlock} data-held={(favPinned && favFits) || undefined} className={cn("-mx-2 flex flex-col px-2", favPinned && favFits && "sticky top-0 z-[5] bg-[var(--row-bg,var(--paper))]")}>
         {!recent && (
           <div className="shrink-0 pt-1">
-            <FavHead open={favOpen} prepare={nextFav} onToggle={() => p.toggle(FAV)} first={favs[0]?.id ?? ""} pinned={favPinned} onPin={p.phone ? undefined : pinFavs} />
+            <FavHead open={favOpen} prepare={nextFav} onToggle={() => (foldAll ? toggleFromFoldAll(FAV, "fav") : p.toggle(FAV))} first={favs[0]?.id ?? ""} pinned={favPinned} onPin={p.phone ? undefined : pinFavs} />
           </div>
         )}
         {(shownFavs.length > 0 || favMoreShown) && (
@@ -1258,8 +1229,8 @@ export function Sidebar(p: Props) {
         aria-label={t("nav.sessions")}
       >
         <DropLine list={list} />
-        {overview ? (
-          <div key={`ov:${mode}`} data-sidebar-overview-list="" className="g-fade flex flex-col pt-1">
+        {overview && recent ? (
+          <div key="ov:recent" data-sidebar-overview-list="" className="g-fade flex flex-col pt-1">
             {favs.length > 0 && (
               <Row
                 depth={0}
@@ -1271,64 +1242,40 @@ export function Sidebar(p: Props) {
                 end={<Count n={favs.length} faint />}
               />
             )}
-            {recent ? (
-              recentBuckets.map((b) => {
-                let lamp: Status | undefined;
-                for (const s of b.sessions) {
-                  const l = asked.has(s.id) ? "waiting" : lampOf(s, viewer);
-                  if (l === "waiting") {
-                    lamp = "waiting";
-                    break;
-                  }
-                  if (l === "running") lamp = "running";
+            {recentBuckets.map((b) => {
+              let lamp: Status | undefined;
+              for (const s of b.sessions) {
+                const l = asked.has(s.id) ? "waiting" : lampOf(s, viewer);
+                if (l === "waiting") {
+                  lamp = "waiting";
+                  break;
                 }
-                const sample = b.sessions[0];
-                return (
-                  <Row
-                    key={b.key}
-                    depth={0}
-                    flip={`ov:r:${b.key}`}
-                    head
-                    onClick={() => pickOverviewBucket(b)}
-                    icon={<Mine><Clock size={15} className="text-ink-2" /></Mine>}
-                    label={
-                      <span className="flex min-w-0 items-center gap-2">
-                        <span className="shrink-0 font-medium">{t(RECENT_BUCKET_KEYS[b.key])}</span>
-                        {sample && <span className="min-w-0 truncate text-xs font-normal text-ink-3">{titleOf(sample)}</span>}
-                      </span>
-                    }
-                    end={
-                      <span className="flex shrink-0 items-center gap-1.5">
-                        {lamp && <Lamp status={lamp} />}
-                        <Count n={b.sessions.length} faint />
-                      </span>
-                    }
-                  />
-                );
-              })
-            ) : (
-              <>
-                {mainTop.map((w) => (
-                  <Fragment key={w.key}>
-                    <GroupAway w={w}>{(away) => overviewGroupRow(w, away, false)}</GroupAway>
-                    {(subsOf.get(w.key) ?? []).map((sub) => (
-                      <GroupAway key={sub.key} w={sub}>{(away) => overviewGroupRow(sub, away, true, w)}</GroupAway>
-                    ))}
-                  </Fragment>
-                ))}
-                {hiddenTop.length > 0 && (
-                  <Row
-                    depth={0}
-                    flip="ov:hidden"
-                    head
-                    onClick={pickOverviewHidden}
-                    icon={<Mine><EyeOff size={15} className="text-ink-2" /></Mine>}
-                    label={<span className="text-ink-2">{t("nav.hidden")}</span>}
-                    end={<Count n={hiddenTop.length} faint />}
-                  />
-                )}
-              </>
-            )}
+                if (l === "running") lamp = "running";
+              }
+              const sample = b.sessions[0];
+              return (
+                <Row
+                  key={b.key}
+                  depth={0}
+                  flip={`ov:r:${b.key}`}
+                  head
+                  onClick={() => pickOverviewBucket(b)}
+                  icon={<Mine><Clock size={15} className="text-ink-2" /></Mine>}
+                  label={
+                    <span className="flex min-w-0 items-center gap-2">
+                      <span className="shrink-0 font-medium">{t(RECENT_BUCKET_KEYS[b.key])}</span>
+                      {sample && <span className="min-w-0 truncate text-xs font-normal text-ink-3">{titleOf(sample)}</span>}
+                    </span>
+                  }
+                  end={
+                    <span className="flex shrink-0 items-center gap-1.5">
+                      {lamp && <Lamp status={lamp} />}
+                      <Count n={b.sessions.length} faint />
+                    </span>
+                  }
+                />
+              );
+            })}
           </div>
         ) : (
         <>
@@ -1346,7 +1293,7 @@ export function Sidebar(p: Props) {
               {mainTop.map(groupAt)}
               {hiddenTop.length > 0 && (
                 <div className={mainTop.length && shown(mainTop.at(-1)!) ? "pt-4" : "pt-1"} role="group" aria-label={t("nav.hidden")}>
-                  <Row depth={0} flip={HIDDEN} head expanded={hiddenOpen} onClick={() => p.toggle(HIDDEN)} icon={<Mine><EyeOff size={15} className="text-ink-2" /></Mine>} label={<span className="text-ink-2">{t("nav.hidden")}</span>} end={<Count n={hiddenTop.length} faint />} />
+                  <Row depth={0} flip={HIDDEN} head expanded={hiddenOpen} onClick={() => (foldAll ? toggleFromFoldAll(HIDDEN, HIDDEN) : p.toggle(HIDDEN))} icon={<Mine><EyeOff size={15} className="text-ink-2" /></Mine>} label={<span className="text-ink-2">{t("nav.hidden")}</span>} end={<Count n={hiddenTop.length} faint />} />
                   {hiddenOpen && hiddenTop.map(groupAt)}
                 </div>
               )}
@@ -1355,7 +1302,7 @@ export function Sidebar(p: Props) {
         </div>
         {p.tree.archived.length > 0 && (
           <div className={lastOpen ? "mt-4" : "mt-1"} role="group">
-            <Row depth={0} flip="archive" head expanded={p.expanded("archive")} onClick={() => p.toggle("archive")} icon={<TrashLid open={p.expanded("archive")} />} label={<span className="text-ink-2">{t("nav.archive")}</span>} end={<Count n={p.tree.archived.length} faint />} />
+            <Row depth={0} flip="archive" head expanded={archOpen} onClick={() => (foldAll ? toggleFromFoldAll("archive", "archive") : p.toggle("archive"))} icon={<TrashLid open={archOpen} />} label={<span className="text-ink-2">{t("nav.archive")}</span>} end={<Count n={p.tree.archived.length} faint />} />
             {archOpen && p.tree.archived.slice(0, archShown).map((s) => row(s, 0))}
             {archOpen && p.tree.archived.length > archShown && (
               <MoreRow

@@ -389,23 +389,28 @@ describe("recent view (time-ordered, local-only, lazy loaded)", () => {
     await act(async () => root.unmount());
   });
 
-  test("folding all groups preserves remembered expansions and picking a group restores memory plus opens it", async () => {
+  test("folding all groups reuses the real sidebar list (keeping +, new-subfolder, archive, subgroup hiding) and picking a group restores memory plus opens it", async () => {
+    queryClient.setQueryData(["me"], { id: "me", name: "kumo", local: true, admin: true, bash: true, all: true });
+    vi.spyOn(api, "me").mockResolvedValue({ id: "me", name: "kumo", local: true, admin: true, bash: true, all: true } as never);
     const tree = buildTree(
       [
         S("a1", "/a", 1, { updatedAt: 300, title: "Alpha Chat" }),
+        S("sub1", "/a/sub", 4, { updatedAt: 250, title: "Sub Chat" }),
         S("b1", "/b", 2, { updatedAt: 200, title: "Beta Chat" }),
         S("c1", "/c", 3, { updatedAt: 100, title: "Gamma Chat" }),
+        S("arch1", "/a", 1, { updatedAt: 50, title: "Old Archived", archived: true }),
       ],
       [
         { id: 1, name: "Alpha", path: "/a" },
         { id: 2, name: "Beta", path: "/b" },
         { id: 3, name: "Gamma", path: "/c" },
+        { id: 4, name: "AlphaSub", path: "/a/sub", parent: 1 },
       ],
       "未归类",
       0,
     );
-    const alphaKey = tree.top[0]!.key;
-    const gammaKey = tree.top[2]!.key;
+    const alphaKey = tree.top.find((w) => w.id === 1)!.key;
+    const gammaKey = tree.top.find((w) => w.id === 3)!.key;
     const open = new Set<string>([alphaKey]);
     const host = document.createElement("div");
     document.body.append(host);
@@ -442,25 +447,38 @@ describe("recent view (time-ordered, local-only, lazy loaded)", () => {
         </QueryClientProvider>,
       );
 
-    await act(async () => render());
-    expect(host.textContent).toContain("Alpha Chat");
-    expect(host.textContent).not.toContain("Gamma Chat");
+    try {
+      await act(async () => render());
+      expect(host.textContent).toContain("Alpha Chat");
+      expect(host.textContent).toContain("AlphaSub");
+      expect(host.textContent).not.toContain("Gamma Chat");
 
-    // Cycle to folded: all children collapse, remembered set untouched.
-    await act(async () => cycleSidebarView());
-    expect(sidebarViewNow()).toBe("folded");
-    expect(host.textContent).not.toContain("Alpha Chat");
-    expect([...open]).toEqual([alphaKey]);
+      // Cycle to folded: all children and subgroups collapse, remembered set untouched, real rows stay.
+      await act(async () => cycleSidebarView());
+      expect(sidebarViewNow()).toBe("folded");
+      expect(host.textContent).not.toContain("Alpha Chat");
+      expect(host.textContent).not.toContain("AlphaSub");
+      expect(host.querySelector('[data-flip="archive"]')).not.toBeNull();
+      expect([...open]).toEqual([alphaKey]);
 
-    // Clicking Gamma exits folded, restores Alpha (remembered), and opens Gamma.
-    const gammaRow = host.querySelector<HTMLElement>(`[data-flip="ov:w:${gammaKey}"]`)!;
-    expect(gammaRow).not.toBeNull();
-    await act(async () => gammaRow.click());
-    expect(sidebarViewNow()).toBe("groups");
-    expect(host.textContent).toContain("Alpha Chat");
-    expect(host.textContent).toContain("Gamma Chat");
-    expect(host.textContent).not.toContain("Beta Chat");
-    await act(async () => root.unmount());
+      const gammaRow = host.querySelector<HTMLElement>(`[data-flip="w:${gammaKey}"]`)!;
+      expect(gammaRow).not.toBeNull();
+      // Real WsRow keeps the new-channel "+" button and the "新建子文件夹" context-menu item.
+      expect(gammaRow.querySelector(`button[aria-label="${t("nav.newHere", { ws: "Gamma" })}"]`)).not.toBeNull();
+      await act(async () => void gammaRow.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 10, clientY: 10 })));
+      expect(menuText()).toContain(t("new.subFolder"));
+      await act(async () => void document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
+
+      // Clicking Gamma exits folded, restores Alpha (remembered, including subgroup), and opens Gamma.
+      await act(async () => gammaRow.click());
+      expect(sidebarViewNow()).toBe("groups");
+      expect(host.textContent).toContain("Alpha Chat");
+      expect(host.textContent).toContain("AlphaSub");
+      expect(host.textContent).toContain("Gamma Chat");
+      expect(host.textContent).not.toContain("Beta Chat");
+    } finally {
+      await act(async () => root.unmount());
+    }
   });
 
   test("recent view: the rest comes as it is scrolled to, and the one open is there however far down", async () => {

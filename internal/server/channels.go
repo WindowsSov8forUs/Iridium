@@ -2558,46 +2558,8 @@ func (s *Server) readsGet(w http.ResponseWriter, r *http.Request) {
 
 var reTimelineControl = regexp.MustCompile(`<choice\b[^>]*?/?>`)
 
-// isMissingPeerRoute distinguishes an older peer's unregistered HTTP route (Go's plain-text
-// 404/405/501 with no Iridium JSON fault code) from a real application error such as a deleted
-// or inaccessible channel.
-func isMissingPeerRoute(status int, body []byte) bool {
-	if status == http.StatusMethodNotAllowed || status == http.StatusNotImplemented {
-		return true
-	}
-	if status != http.StatusNotFound {
-		return false
-	}
-	var e api.Error
-	return json.Unmarshal(body, &e) != nil || e.Code == ""
-}
-
 func (s *Server) timelineGet(w http.ResponseWriter, r *http.Request) {
-	if app, rch, ok := s.remoteID(r.PathValue("id")); ok {
-		if err := s.readsShared(callerOf(r), app); err != nil {
-			s.forbid(w, r, err)
-			return
-		}
-		resp := s.nodeResponse(w, r, app, "/v1/internal/channels/"+url.PathEscape(rch)+"/timeline")
-		if resp == nil {
-			return
-		}
-		defer resp.Body.Close()
-		raw, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
-		if err != nil {
-			placeError(w, s.nodeDown(app))
-			return
-		}
-		if isMissingPeerRoute(resp.StatusCode, raw) {
-			refuse(w, fault.PeerOld, s.nodeName(app)+" does not support timeline yet")
-			return
-		}
-		if resp.StatusCode >= 200 && resp.StatusCode < 300 && json.Valid(raw) {
-			raw = nodeJSON(s.nodeIDs(app), raw)
-		}
-		w.Header().Set("Content-Type", cmp.Or(resp.Header.Get("Content-Type"), "application/json"))
-		w.WriteHeader(resp.StatusCode)
-		_, _ = w.Write(raw)
+	if s.nodeChannel(w, r, "timeline") {
 		return
 	}
 	ch, _, err := s.seeingChannel(callerOf(r), r.PathValue("id"))

@@ -152,21 +152,31 @@ test("remote Link terminal tab strips node prefix and channelTermTarget resolves
     { id: 2, name: "MacProj", path: "mac-1:/Users/kumo/proj", computer: "mac-1", folder: "/Users/kumo/proj" },
     { id: 3, name: "Unbound", path: "" },
     { id: 4, name: "Gone", path: "/tmp/gone", gone: true },
+    { id: 5, name: "WinProj", path: "C:/proj" },
   ];
   const list = [
     { id: "ch-local", workspace: 1, agent: "claude", status: "idle", cwd: "", name: "c1", updatedAt: 1 },
     { id: "ch-mac", workspace: 2, agent: "claude", status: "idle", cwd: "", name: "c2", updatedAt: 1 },
     { id: "ch-unbound", workspace: 3, agent: "claude", status: "idle", cwd: "", name: "c3", updatedAt: 1 },
     { id: "ch-gone", workspace: 4, agent: "claude", status: "idle", cwd: "", name: "c4", updatedAt: 1 },
+    { id: "ch-win", workspace: 5, agent: "claude", status: "idle", cwd: "", name: "c5", updatedAt: 1 },
   ] as never;
-  const farGuilds = [{ id: 9, node: "otae", name: "RemoteRepo", path: "/home/otae/repo" }];
-  const farChannels = [{ id: "otae/ch-far", node: "otae", workspace: 9, agent: "claude", status: "idle", cwd: "", name: "cf", updatedAt: 1 }] as never;
+  const farGuilds = [
+    { id: 9, node: "otae", name: "RemoteRepo", path: "/home/otae/repo" },
+    { id: 10, node: "otae", name: "RemoteMac", path: "rmac:/Users/kumo/app", computer: "rmac", folder: "/Users/kumo/app" },
+  ];
+  const farChannels = [
+    { id: "otae/ch-far", node: "otae", workspace: 9, agent: "claude", status: "idle", cwd: "", name: "cf", updatedAt: 1 },
+    { id: "otae/ch-far-mac", node: "otae", workspace: 10, agent: "claude", status: "idle", cwd: "", name: "cfm", updatedAt: 1 },
+  ] as never;
 
   expect(channelTermTarget({ id: "ch-local", targets, list, guilds })).toEqual({ computer: "", cwd: "/home/iridium/kumo/Iridium" });
   expect(channelTermTarget({ id: "ch-mac", targets, list, guilds })).toEqual({ computer: "mac-1", cwd: "/Users/kumo/proj" });
   expect(channelTermTarget({ id: "ch-unbound", targets, list, guilds })).toEqual({ computer: "" });
   expect(channelTermTarget({ id: "ch-gone", targets, list, guilds })).toEqual({ computer: "" });
+  expect(channelTermTarget({ id: "ch-win", targets, list, guilds })).toEqual({ computer: "", cwd: "C:/proj" });
   expect(channelTermTarget({ id: "otae/ch-far", targets, list, guilds, farChannels, farGuilds })).toEqual({ computer: "otae", cwd: "/home/otae/repo" });
+  expect(channelTermTarget({ id: "otae/ch-far-mac", targets, list, guilds, farChannels, farGuilds })).toEqual({ computer: "rmac@otae", cwd: "/Users/kumo/app" });
 });
 
 test("openAnyTerm passes channel group folder cwd when no shell is running yet", async () => {
