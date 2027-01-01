@@ -3129,12 +3129,28 @@ func (l *onceListener) Addr() net.Addr { return l.addr }
 // sides treat each other as legacy nodes without modifying production code.
 func pairLegacyLink(t *testing.T, r, a *live) *sessions.Remote {
 	t.Helper()
+	rm, _ := pairLegacyLinkClose(t, r, a)
+	return rm
+}
+
+func pairLegacyLinkClose(t *testing.T, r, a *live) (*sessions.Remote, func()) {
+	t.Helper()
+	return pairProxiedLink(t, r, a, false)
+}
+
+func pairProxiedLink(t *testing.T, r, a *live, keepOwnership bool) (*sessions.Remote, func()) {
+	t.Helper()
 	target, err := url.Parse(a.base)
 	if err != nil {
 		t.Fatal(err)
 	}
+	pctx, pcancel := context.WithCancel(context.Background())
 	rp := httputil.NewSingleHostReverseProxy(target)
 	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		if pctx.Err() != nil {
+			http.Error(w, "proxy closed", http.StatusBadGateway)
+			return
+		}
 		if req.URL.Path != "/v1/internal/link/peer" {
 			rp.ServeHTTP(w, req)
 			return
@@ -3144,20 +3160,27 @@ func pairLegacyLink(t *testing.T, r, a *live) *sessions.Remote {
 			return
 		}
 		upWS.SetReadLimit(-1)
+		ctx, cancel := context.WithCancel(req.Context())
+		defer cancel()
+		go func() {
+			select {
+			case <-pctx.Done():
+				cancel()
+			case <-ctx.Done():
+			}
+		}()
 		dialHdr := http.Header{}
 		for _, k := range []string{"Authorization", serverlink.PeerDialerHeader} {
 			if vs := req.Header.Values(k); len(vs) > 0 {
 				dialHdr[k] = vs
 			}
 		}
-		downWS, _, err := websocket.Dial(req.Context(), "ws"+strings.TrimPrefix(a.base, "http")+"/v1/internal/link/peer", &websocket.DialOptions{HTTPHeader: dialHdr})
+		downWS, _, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(a.base, "http")+"/v1/internal/link/peer", &websocket.DialOptions{HTTPHeader: dialHdr})
 		if err != nil {
 			_ = upWS.CloseNow()
 			return
 		}
 		downWS.SetReadLimit(-1)
-		ctx, cancel := context.WithCancel(req.Context())
-		defer cancel()
 		yCfg := func() *yamux.Config {
 			c := yamux.DefaultConfig()
 			c.MaxStreamWindowSize = 2 << 20
@@ -3166,14 +3189,25 @@ func pairLegacyLink(t *testing.T, r, a *live) *sessions.Remote {
 		}
 		yUp, err := yamux.Server(websocket.NetConn(ctx, upWS, websocket.MessageBinary), yCfg())
 		if err != nil {
+			_ = upWS.CloseNow()
+			_ = downWS.CloseNow()
 			return
 		}
 		defer yUp.Close()
 		yDown, err := yamux.Client(websocket.NetConn(ctx, downWS, websocket.MessageBinary), yCfg())
 		if err != nil {
+			_ = upWS.CloseNow()
+			_ = downWS.CloseNow()
 			return
 		}
 		defer yDown.Close()
+		go func() {
+			<-ctx.Done()
+			_ = upWS.CloseNow()
+			_ = downWS.CloseNow()
+			_ = yUp.Close()
+			_ = yDown.Close()
+		}()
 		pipe := func(c1, c2 net.Conn) {
 			done := make(chan struct{})
 			go func() {
@@ -3239,11 +3273,11 @@ func pairLegacyLink(t *testing.T, r, a *live) *sessions.Remote {
 						if err != nil {
 							return
 						}
-						if msg.Hello != nil {
+						if msg.Hello != nil && !keepOwnership {
 							msg.Hello.Gives = slices.DeleteFunc(slices.Clone(msg.Hello.Gives), func(s string) bool { return s == sessions.GivesOwnership })
 							msg.Hello.Takes = slices.DeleteFunc(slices.Clone(msg.Hello.Takes), func(s string) bool { return s == sessions.GivesOwnership })
 						}
-						if msg.M == "Open" && len(msg.A) > 0 {
+						if !keepOwnership && msg.M == "Open" && len(msg.A) > 0 {
 							var open map[string]any
 							if json.Unmarshal(msg.A[0], &open) == nil {
 								// A real legacy peer never sends Open.ChannelID.
@@ -3281,10 +3315,193 @@ func pairLegacyLink(t *testing.T, r, a *live) *sessions.Remote {
 			go forward(sUp, yDown)
 		}
 	}))
-	t.Cleanup(proxy.Close)
+	t.Cleanup(func() { pcancel(); proxy.CloseClientConnections(); proxy.Close() })
 	rm := pairLinkTo(t, r, a, proxy.URL)
-	if r.s.peerOwnership(a.s.self) || a.s.peerOwnership(rm.App) {
+	if !keepOwnership && (r.s.peerOwnership(a.s.self) || a.s.peerOwnership(rm.App)) {
 		t.Fatalf("pairLegacyLink did not strip GivesOwnership: r=%v a=%v", r.s.peerOwnership(a.s.self), a.s.peerOwnership(rm.App))
 	}
-	return rm
+	closeProxy := func() {
+		pcancel()
+		proxy.CloseClientConnections()
+		proxy.Close()
+	}
+	return rm, closeProxy
+}
+
+func TestLegacyFarArchiveErrors(t *testing.T) {
+	// Helper creates a proxied link pair with a far agent in ca (and optionally cb).
+	setup := func(t *testing.T, keepOwnership, multi bool) (a, r *live, app, ca, cb, sid, mem string, closeProxy func()) {
+		t.Helper()
+		a, r = start(t), start(t)
+		var rm *sessions.Remote
+		rm, closeProxy = pairProxiedLink(t, r, a, keepOwnership)
+		app = rm.App
+		ca = makeChannel(t, a, "home")
+		var ms api.ChannelMembers
+		a.want(200, "web", "POST", "/v1/internal/channels/"+ca+"/members", api.NewMember{Agent: api.AgentClaude, Node: app, Nick: "Leg"}, &ms)
+		sid = ms.Members[slices.IndexFunc(ms.Members, func(m api.ChannelMember) bool { return m.Nick == "Leg" })].Session
+		mem = r.s.self + "/agent:" + sid
+		if multi {
+			cb = makeChannel(t, a, "other")
+			a.want(200, "web", "POST", "/v1/internal/channels/"+cb+"/members", api.NewMember{Session: sid, Node: app, Nick: "Leg2"}, nil)
+		}
+		return
+	}
+	revokeOnR := func(t *testing.T, a, r *live) {
+		t.Helper()
+		l, ok := r.s.links.ByApp(a.s.self)
+		if !ok {
+			t.Fatal("missing link from R to A")
+		}
+		r.want(200, "socket", "DELETE", grantPath("link:"+l.ID, a.s.self+"/*"), nil, nil)
+	}
+	checkArchiveRefused := func(t *testing.T, a, r *live, ca, cb, sid, mem string) {
+		t.Helper()
+		var body string
+		code := a.do("web", "DELETE", "/v1/internal/channels/"+ca+"/members/"+url.PathEscape(mem)+"?archive=1", nil, &body)
+		if code != http.StatusForbidden || !strings.Contains(body, "message") {
+			t.Fatalf("expected 403 refusal with reason, got %d: %s", code, body)
+		}
+		if !a.s.ch.In(ca, sid) {
+			t.Fatalf("agent left home channel %s after refusal", ca)
+		}
+		if cb != "" && !a.s.ch.In(cb, sid) {
+			t.Fatalf("agent left other channel %s after refusal", cb)
+		}
+		if len(a.s.archivedOf(ca)) != 0 || (cb != "" && len(a.s.archivedOf(cb)) != 0) {
+			t.Fatalf("agent wrongly added to archived list after refusal")
+		}
+		if st, err := r.s.m.State(sid); err != nil || st.Archived {
+			t.Fatalf("running node state changed after refusal: archived=%v err=%v", st.Archived, err)
+		}
+	}
+	checkPlainLeaveOnRefusal := func(t *testing.T, a, r *live, ca, sid, mem string) {
+		t.Helper()
+		var body string
+		code := a.do("web", "DELETE", "/v1/internal/channels/"+ca+"/members/"+url.PathEscape(mem), nil, &body)
+		if code != http.StatusOK {
+			t.Fatalf("plain leave when legacy peer refuses expected 200, got %d: %s", code, body)
+		}
+		if a.s.ch.In(ca, sid) {
+			t.Fatalf("agent stayed in channel %s after plain leave", ca)
+		}
+		if len(a.s.archivedOf(ca)) != 0 {
+			t.Fatalf("agent wrongly added to archived list when peer refused stopping")
+		}
+		if st, err := r.s.m.State(sid); err != nil || st.Archived {
+			t.Fatalf("running node unexpectedly archived after refusal: archived=%v err=%v", st.Archived, err)
+		}
+	}
+
+	t.Run("RefusedArchiveFlagSingle", func(t *testing.T) {
+		a, r, _, ca, cb, sid, mem, _ := setup(t, false, false)
+		revokeOnR(t, a, r)
+		checkArchiveRefused(t, a, r, ca, cb, sid, mem)
+	})
+	t.Run("RefusedArchiveFlagMulti", func(t *testing.T) {
+		a, r, _, ca, cb, sid, mem, _ := setup(t, false, true)
+		revokeOnR(t, a, r)
+		checkArchiveRefused(t, a, r, ca, cb, sid, mem)
+	})
+	t.Run("RefusedPlainLeaveSole", func(t *testing.T) {
+		a, r, _, ca, _, sid, mem, _ := setup(t, false, false)
+		revokeOnR(t, a, r)
+		checkPlainLeaveOnRefusal(t, a, r, ca, sid, mem)
+	})
+	t.Run("RefusedPlainLeaveLastUnarchived", func(t *testing.T) {
+		a, r, _, ca, cb, sid, mem, _ := setup(t, false, true)
+		on := true
+		a.want(200, "web", "POST", "/v1/internal/channels/archive", api.ArchiveChannels{Channels: []string{cb}, Archived: &on}, nil)
+		revokeOnR(t, a, r)
+		checkPlainLeaveOnRefusal(t, a, r, ca, sid, mem)
+	})
+	t.Run("AcceptedArchive", func(t *testing.T) {
+		for _, tc := range []struct{ name, q string }{{"archive-flag", "?archive=1"}, {"plain-leave", ""}} {
+			q := tc.q
+			t.Run(tc.name, func(t *testing.T) {
+				a, r, _, ca, _, sid, mem, _ := setup(t, false, false)
+				a.want(200, "web", "DELETE", "/v1/internal/channels/"+ca+"/members/"+url.PathEscape(mem)+q, nil, nil)
+				waitCond(t, "legacy accepted archive", func() bool {
+					st, err := r.s.m.State(sid)
+					return err == nil && st.Archived && !a.s.ch.In(ca, sid) && len(a.s.archivedOf(ca)) == 1
+				})
+			})
+		}
+	})
+	t.Run("UnreachableStillRemoves", func(t *testing.T) {
+		for _, peer := range []struct {
+			name string
+			keep bool
+			how  string
+		}{
+			{"legacy-offline", false, "offline"},
+			{"legacy-deleted", false, "deleted"},
+			{"new-deleted", true, "deleted"},
+		} {
+			for _, tc := range []struct{ name, q string }{{"plain-leave", ""}, {"archive-flag", "?archive=1"}} {
+				t.Run(peer.name+"/"+tc.name, func(t *testing.T) {
+					a, r, app, ca, _, sid, mem, closeProxy := setup(t, peer.keep, false)
+					if peer.keep {
+						waitCond(t, "new peer ownership synced", func() bool {
+							v, ok := r.s.own.Inspect(sid)
+							return ok && v.Home == a.s.self+"/"+ca
+						})
+					}
+					if peer.how == "deleted" {
+						l, ok := a.s.links.ByApp(app)
+						if !ok {
+							t.Fatal("missing link on A")
+						}
+						a.want(200, "socket", "DELETE", "/v1/internal/serverlinks/"+l.ID, nil, nil)
+					} else {
+						closeProxy()
+					}
+					waitCond(t, "running node offline", func() bool {
+						return !a.s.far.Remote(app).Online()
+					})
+					if !a.s.ch.In(ca, sid) {
+						t.Fatalf("agent unexpectedly removed when link went %s", peer.how)
+					}
+					a.want(200, "web", "DELETE", "/v1/internal/channels/"+ca+"/members/"+url.PathEscape(mem)+tc.q, nil, nil)
+					if a.s.ch.In(ca, sid) {
+						t.Fatalf("agent stayed in channel %s after unreachable %s", ca, tc.name)
+					}
+				})
+			}
+		}
+	})
+	t.Run("NewPeerOfflineKeeps503ForArchiveOnly", func(t *testing.T) {
+		a, r, app, ca, _, sid, mem, closeProxy := setup(t, true, false)
+		waitCond(t, "new peer ownership synced", func() bool {
+			v, ok := r.s.own.Inspect(sid)
+			return ok && v.Home == a.s.self+"/"+ca
+		})
+		closeProxy()
+		waitCond(t, "running node offline", func() bool {
+			return !a.s.far.Remote(app).Online()
+		})
+		var body string
+		code := a.do("web", "DELETE", "/v1/internal/channels/"+ca+"/members/"+url.PathEscape(mem)+"?archive=1", nil, &body)
+		if code != http.StatusServiceUnavailable || !strings.Contains(body, "running node is offline; use remove only to leave this channel") {
+			t.Fatalf("new peer offline ?archive=1 expected 503, got %d: %s", code, body)
+		}
+		a.want(200, "web", "DELETE", "/v1/internal/channels/"+ca+"/members/"+url.PathEscape(mem), nil, nil)
+		if a.s.ch.In(ca, sid) {
+			t.Fatalf("agent stayed in channel %s after plain leave", ca)
+		}
+	})
+	t.Run("PlainLeaveNotMemberDoesNotClose", func(t *testing.T) {
+		a, r, _, ca, _, sid, mem, _ := setup(t, false, false)
+		cx := makeChannel(t, a, "not-in")
+		var body string
+		if code := a.do("web", "DELETE", "/v1/internal/channels/"+cx+"/members/"+url.PathEscape(mem), nil, &body); code == http.StatusOK {
+			t.Fatalf("expected error removing non-member, got 200: %s", body)
+		}
+		if !a.s.ch.In(ca, sid) {
+			t.Fatalf("agent left %s when removed from unrelated channel", ca)
+		}
+		if st, err := r.s.m.State(sid); err != nil || st.Archived {
+			t.Fatalf("running node stopped agent for unrelated channel removal: archived=%v err=%v", st.Archived, err)
+		}
+	})
 }

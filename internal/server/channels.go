@@ -2748,8 +2748,14 @@ func (s *Server) memberRemove(w http.ResponseWriter, r *http.Request) {
 		}
 	} else {
 		if s.far != nil && s.far.Far(id) != "" {
-			if s.farIsSoleChannel(id, ch) {
+			if s.ch.In(ch, id) && s.farIsSoleChannel(id, ch) {
 				archive = true
+				if app := s.far.Far(id); !s.peerOwnership(app) {
+					if err := s.closeLegacyFarBeforeArchive(r.Context(), app, id); err != nil {
+						s.logf("server: channel %s: legacy peer refused stopping %s on leave: %v", ch, id, err)
+						archive = false
+					}
+				}
 			}
 		} else if s.own != nil {
 			if sole, err := s.own.CheckLeave(id, ch); err == nil && sole {

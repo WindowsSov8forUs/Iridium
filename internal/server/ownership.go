@@ -1401,16 +1401,34 @@ func (s *Server) holderNonGuest(c caller) bool {
 	return s.may(c, store.Host, access.NeedBash) == nil
 }
 
+// closeLegacyFarBeforeArchive asks a legacy running node (or one whose link was deleted)
+// to stop id before archiving locally. Offline, deleted-link, absent, and unanswered calls
+// return nil so agents left in a channel can still be removed.
+func (s *Server) closeLegacyFarBeforeArchive(ctx context.Context, app, id string) error {
+	rm := s.far.Remote(app)
+	if !rm.Online() {
+		return nil
+	}
+	if err := rm.Close(ctx, id); err != nil && !errors.Is(err, session.ErrNotFound) && !errors.Is(err, sessions.ErrOffline) && !errors.Is(err, sessions.ErrUnanswered) {
+		return err
+	}
+	return nil
+}
+
 func (s *Server) archiveRemoteFromHome(ctx context.Context, c caller, ch, id string, expectedRev int64) (retErr error) {
 	app := s.far.Far(id)
 	if !s.peerOwnership(app) {
-		// Old running node: apply local home rules and remove/archive via legacy RPCs.
+		// Old running node: stop on the peer first when reachable so explicit refusals
+		// leave local channels and archive state unchanged.
 		sp := s.spawnedOf(id)
 		if sp == nil || s.legacyFarHome(id) != ch {
 			return fault.New(fault.Forbidden, "not the agent's home channel")
 		}
 		if s.hasOtherUnarchivedLocal(id, ch) && (!s.nonGuestAt(c, ch) || c.byAgent()) {
 			return fault.New(fault.Forbidden, "agent is still active in another channel")
+		}
+		if err := s.closeLegacyFarBeforeArchive(ctx, app, id); err != nil {
+			return err
 		}
 		_, err := s.removeAgents(ctx, c, []string{id}, ch, true)
 		return err
