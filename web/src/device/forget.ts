@@ -3,10 +3,12 @@
 // after it whatever.
 import { forgetFavorites } from "../favorites";
 import { forgetFirst } from "./first";
+import { clearTimelineMem } from "./timelines";
 
 export async function forget() {
   forgetFirst();
   forgetFavorites();
+  clearTimelineMem();
   try {
     navigator.serviceWorker?.controller?.postMessage({ type: "clear" });
   } catch {}

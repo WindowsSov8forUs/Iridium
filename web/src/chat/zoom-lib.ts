@@ -25,3 +25,64 @@ export function zoomAt(offset: Pt, from: number, to: number, at: Pt): Pt {
   const k = to / from;
   return { x: at.x - (at.x - offset.x) * k, y: at.y - (at.y - offset.y) * k };
 }
+
+export const SWIPE_THRESHOLD = 60;
+export const SWIPE_QUIET_MS = 180;
+export const SWIPE_COOLDOWN_MS = 380;
+
+export type WheelSwipeState = {
+  acc: number;
+  lastAt: number;
+  locked: boolean;
+  lockedDir: -1 | 0 | 1;
+  firedAt: number;
+  tail: number;
+};
+
+export function createWheelSwipeState(): WheelSwipeState {
+  return { acc: 0, lastAt: 0, locked: false, lockedDir: 0, firedAt: 0, tail: Infinity };
+}
+
+/** Handles horizontal wheel events (macOS trackpad two-finger swipe) at scale <= 1.
+ *  Returns -1 (previous image), 1 (next image), or 0 (no step). Stays latched through
+ *  macOS inertia decay so a single flick switches strictly one image even when Viewer remounts. */
+export function stepWheelSwipe(st: WheelSwipeState, dx: number, dy: number, now: number): -1 | 0 | 1 {
+  const ax = Math.abs(dx);
+  const ay = Math.abs(dy);
+  if (ax === 0 || ax <= ay * 1.25) return 0;
+
+  if (now - st.lastAt > SWIPE_QUIET_MS) {
+    st.acc = 0;
+    st.locked = false;
+    st.lockedDir = 0;
+    st.tail = Infinity;
+  }
+  st.lastAt = now;
+
+  const dir: -1 | 1 = dx > 0 ? 1 : -1;
+  if (st.locked) {
+    const reversed = dir !== st.lockedDir && ax >= 14;
+    const freshBurst = now - st.firedAt >= SWIPE_COOLDOWN_MS && ax > st.tail * 2 + 8;
+    if (!reversed && !freshBurst) {
+      if (ax < st.tail) st.tail = ax;
+      return 0;
+    }
+    st.locked = false;
+    st.lockedDir = 0;
+    st.acc = 0;
+    st.tail = Infinity;
+  }
+
+  // If direction flips mid-accumulation before firing, start fresh in the new direction.
+  if (st.acc !== 0 && Math.sign(st.acc) !== dir) st.acc = 0;
+  st.acc += dx;
+  if (Math.abs(st.acc) >= SWIPE_THRESHOLD) {
+    st.acc = 0;
+    st.locked = true;
+    st.lockedDir = dir;
+    st.firedAt = now;
+    st.tail = ax;
+    return dir;
+  }
+  return 0;
+}

@@ -2,6 +2,7 @@
 // start, after the sweep; as its row is pointed at or pressed) so the page is whole as it opens.
 import { useSyncExternalStore } from "react";
 import { keepChats } from "./first";
+import { clearTimelineMem } from "./timelines";
 import { clear, entries, getConf, setConf, sweep, usageOf, type Cat, type Conf, type Usage } from "./store";
 
 export interface DeviceState {
@@ -35,6 +36,7 @@ export function useDevice(): DeviceState | null {
 
 /** Lets go of kind cat, the page's numbers after. */
 export async function clearCat(cat: Cat) {
+  if (cat === "timeline") clearTimelineMem();
   await clear(cat).catch(() => {});
   await refresh();
 }
@@ -47,7 +49,11 @@ export async function changeConf(c: Conf) {
   }
   await setConf(c).catch(() => {});
   keepChats(c.chats);
-  if (!c.chats) await clear("chat").catch(() => {});
+  if (!c.chats) {
+    clearTimelineMem();
+    await clear("chat").catch(() => {});
+    await clear("timeline").catch(() => {});
+  }
   await sweep().catch(() => {});
   await refresh();
 }

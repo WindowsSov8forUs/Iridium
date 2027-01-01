@@ -41,6 +41,7 @@ PUT internal/face {avatar} -> {}  give it one: a PNG, JPEG or WebP image in base
 DELETE internal/face - -> {}  take it away; a manager only
 PUT internal/name {name} -> {name}  this Iridium's own name as a node (GET internal/apps ownName; host@<name> in places): one no other node here has; the old one still found as it till another node takes it; a manager only
 GET internal/channels/{id}/reads - -> ChannelReads  how far each member has read the channel: a person as they said, an agent as far as it was given; who read message n: those with seq >= n  view=readers.member,readers.name,readers.nick,readers.seq
+GET internal/channels/{id}/timeline?tz - -> ChannelTimeline  lightweight chronological buckets of the channel's messages (60-minute gaps or calendar day changes; tz: JS getTimezoneOffset minutes), cached until the channel changes
 GET internal/channels/{id}/work?before&after&limit&by&has&is&q - -> {work}  brief work step spans under a page of the channel's messages (narrowed as message.list's _data), as each agent's record gives them to the caller
 POST internal/channels/{id}/read {seq} -> ChannelReads  you have read the channel up to message seq (never back); person only
 PUT internal/channels/{id}/marks/{seq} - -> {}  mark a message to find it again (_data.marked, _data.is=marked); yours alone; person only

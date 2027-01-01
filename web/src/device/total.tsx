@@ -6,6 +6,6 @@ import { bytes, useDevice } from "./state";
 export function CacheTotal() {
   const d = useDevice();
   if (!d) return null;
-  const total = d.usage.image.bytes + d.usage.face.bytes + d.usage.chat.bytes;
+  const total = d.usage.image.bytes + d.usage.face.bytes + d.usage.chat.bytes + d.usage.timeline.bytes;
   return <span className="g-fade text-xs text-ink-3 tabular-nums">{bytes(total)}</span>;
 }

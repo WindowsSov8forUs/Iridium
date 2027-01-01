@@ -16,6 +16,7 @@ const NAMES: Record<Cat, { label: Parameters<typeof t>[0]; n: Parameters<typeof 
   image: { label: "cache.images", n: "cache.nImages" },
   face: { label: "cache.faces", n: "cache.nFaces" },
   chat: { label: "cache.chats", n: "cache.nChats" },
+  timeline: { label: "cache.timelines", n: "cache.nTimelines" },
 };
 
 /** The cache's rows (by kind, how long, how much, the chats), for its page and 管理's Ir. */
@@ -48,6 +49,7 @@ export function CacheRows() {
       {kind("image")}
       {kind("face")}
       {kind("chat")}
+      {kind("timeline")}
       <Item label={t("cache.days")} below>
         <Pills label={t("cache.days")} value={String(conf.days)} onChange={(v) => void changeConf({ ...conf, days: Number(v) })} options={DAYS.map((n) => ({ value: String(n), label: t("usage.days", { n }) }))} />
       </Item>

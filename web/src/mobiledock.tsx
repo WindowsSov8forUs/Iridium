@@ -6,8 +6,9 @@
 import { Menu } from "@base-ui/react/menu";
 import { Popover } from "@base-ui/react/popover";
 import { waveTint } from "./wavehue";
-import { BookOpen, ChevronDown, ChevronLeft, Clock, FileUp, FolderPlus, FolderTree, Gauge, MessageSquarePlus, Plus, Search, Settings, UserRound } from "lucide-react";
+import { BookOpen, ChevronDown, ChevronLeft, Clock, FileUp, FolderPlus, FolderTree, Gauge, Layers, MessageSquarePlus, Plus, Search, Settings, UserRound } from "lucide-react";
 import { toggleMine, useOnlyMine } from "./onlymine";
+import { toggleSidebarOverview, useSidebarOverview } from "./sidebarzoom";
 import { sidebarMode } from "./sidebarmode";
 import { openChat, openSettings } from "./route";
 import { NewChannelPop, type PickableGroups } from "./newchannel";
@@ -406,6 +407,7 @@ export function MobileDockBar({
   useLang();
   const recent = sidebarMode.use() === "recent";
   const mine = useOnlyMine();
+  const overview = useSidebarOverview();
   const items: PagerItem[] = [];
   if (onSettings) {
     items.push({
@@ -532,6 +534,24 @@ export function MobileDockBar({
           className={cn(DOCK_KEY, mine.on && "g-picked text-ink")}
         >
           <UserRound size={17} strokeWidth={1.8} aria-hidden="true" />
+        </button>
+      ),
+    });
+  }
+  if (onSidebarMode) {
+    items.push({
+      k: "sidebar-overview",
+      el: (
+        <button
+          type="button"
+          data-dock-key="sidebar-overview"
+          aria-label={t(overview ? "sidebar.overviewExit" : "sidebar.overview")}
+          aria-pressed={overview}
+          title={t(overview ? "sidebar.overviewExit" : "sidebar.overview")}
+          onClick={toggleSidebarOverview}
+          className={cn(DOCK_KEY, overview && "g-picked text-ink")}
+        >
+          <Layers size={17} strokeWidth={1.8} aria-hidden="true" />
         </button>
       ),
     });

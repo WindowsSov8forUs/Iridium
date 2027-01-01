@@ -10,7 +10,7 @@
 // on a row fetches its chat ahead.
 import { Menu } from "@base-ui/react/menu";
 import { Popover } from "@base-ui/react/popover";
-import { Archive, ArchiveRestore, RotateCw, Bookmark, BookmarkMinus, BookmarkX, Bot, Check, CheckCheck, CornerDownRight, Inbox, ChevronRight, Copy, Ellipsis, ListChecks, ListCollapse, MessageSquarePlus, Moon, Pencil, Pin, PinOff, Plus, Search, Square, FolderPlus, TextSearch, Trash2, UnfoldVertical, Link2Off, Eye, EyeOff } from "lucide-react";
+import { Archive, ArchiveRestore, RotateCw, Bookmark, Clock, Layers, BookmarkMinus, BookmarkX, Bot, Check, CheckCheck, CornerDownRight, Inbox, ChevronRight, Copy, Ellipsis, ListChecks, ListCollapse, MessageSquarePlus, Moon, Pencil, Pin, PinOff, Plus, Search, Square, FolderPlus, TextSearch, Trash2, UnfoldVertical, Link2Off, Eye, EyeOff } from "lucide-react";
 import { ConfirmIcon, confirmName, confirmTitle } from "./confirmname";
 import { Fragment, lazy, memo, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactElement, type ReactNode, type RefObject } from "react";
 import { tellSidebarW } from "./irapp";
@@ -18,7 +18,7 @@ import { api } from "./api/client";
 import { openChat, useRoute } from "./route";
 import { settingsFold, settingsSlot } from "./sideshut";
 import { recordAhead, showRecord } from "./chat/recordopen";
-import type { Agent, Color, Guilds, Need, Session, Side } from "./api/types.gen";
+import type { Agent, Color, Guilds, Need, Session, Side, Status } from "./api/types.gen";
 import { freshTaken, NO_GUILDS, placesOf, useFresh, withGroupOrder, withMark, type Places } from "./guilds";
 import { colorName, colorVar, Marked, sessionTags, TagDots, useFolderColors, type Tags } from "./colors";
 import { ahead, behind, mayWarm } from "./chats";
@@ -29,6 +29,8 @@ import { t, useLang } from "./i18n";
 import { motion, useMoves } from "./motion";
 import { allFolders, parentKey, folderSessions, foldersHolding, FOLD_STEP, foldMore, groupHolding, machineOf, recentList, remotePath, type Folder as FolderNode, type Tree, type WsNode } from "./tree";
 import { sidebarMode, type SidebarMode } from "./sidebarmode";
+import { recentTimeBuckets, setSidebarOverview, toggleSidebarOverview, useSidebarOverview, type RecentBucketKey, type RecentTimeBucket } from "./sidebarzoom";
+import { useZoomGesture } from "./zoomgesture";
 import { createAt, onOpenPlace, type Place } from "./places";
 import { openWindows } from "./file-window";
 import { newChannelAt } from "./create";
@@ -238,6 +240,30 @@ export function Sidebar(p: Props) {
   const recentData = useMemo(() => (recent ? recentList(p.tree, isHidden) : null), [recent, p.tree, hiddenKeys]);
   const [recentShown, setRecentShown] = useState(RECENT_STEP);
   useEffect(() => void (!recent && setRecentShown(RECENT_STEP)), [recent]);
+  const overview = useSidebarOverview();
+  useEffect(() => {
+    if (p.searching && overview) setSidebarOverview(false);
+  }, [p.searching, overview]);
+  const overviewSavedScroll = useRef<number | null>(null);
+  const overviewPicked = useRef(false);
+  const prevOverview = useRef(overview);
+  useLayoutEffect(() => {
+    const el = list.current;
+    if (!el || prevOverview.current === overview) return;
+    prevOverview.current = overview;
+    if (overview) {
+      overviewSavedScroll.current = el.scrollTop;
+      overviewPicked.current = false;
+      el.scrollTop = 0;
+    } else if (!overviewPicked.current && overviewSavedScroll.current !== null) {
+      el.scrollTop = overviewSavedScroll.current;
+      scrolled.current = overviewSavedScroll.current;
+      overviewSavedScroll.current = null;
+    } else {
+      overviewSavedScroll.current = null;
+      overviewPicked.current = false;
+    }
+  }, [overview]);
   // A group in another (kumo #428, #477: one level): drawn in it, under its rows, while it is
   // open; one hidden goes under 已隐藏 itself.
   const topKeys = new Set(p.tree.top.map((w) => w.key));
@@ -268,6 +294,7 @@ export function Sidebar(p: Props) {
   useEffect(() => void (!archOpen && setArchShown(ARCHIVE_STEP)), [archOpen]);
   // My favorites (favorites.ts): those listed, not archived, in my order; none, no block.
   const favIds = useFavorites();
+  const favName = useFavoritesName();
   // A node's channel too (noderows.ts), as last read.
   const farRows = useNodeRows().channels;
   const liveLocal = everyone !== undefined && !listFromDevice();
@@ -626,6 +653,49 @@ export function Sidebar(p: Props) {
   const [archiving, setArchiving] = useState(false);
   const pickAnchor = useRef<string | undefined>(undefined);
   const picking = picked !== null;
+  useZoomGesture(list, {
+    zoomedOut: overview,
+    onZoomOut: () => setSidebarOverview(true),
+    onZoomIn: () => setSidebarOverview(false),
+    disabled: p.searching || picking,
+  });
+  const recentBuckets = useMemo(
+    () => (overview && recent ? recentTimeBuckets(recentAll) : []),
+    [overview, recent, recentAll],
+  );
+  const scrollOverviewTarget = (flipKey: string) => {
+    requestAnimationFrame(() => {
+      list.current?.querySelector<HTMLElement>(`[data-flip="${CSS.escape(flipKey)}"]`)?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+    });
+  };
+  const pickOverviewGroup = (w: WsNode, parent?: WsNode) => {
+    overviewPicked.current = true;
+    if (parent && !p.expanded(parent.key)) p.toggle(parent.key);
+    if (!p.expanded(w.key)) p.toggle(w.key);
+    setSidebarOverview(false);
+    scrollOverviewTarget(`w:${w.key}`);
+  };
+  const pickOverviewBucket = (b: RecentTimeBucket) => {
+    overviewPicked.current = true;
+    setRecentShown((n) => Math.max(n, b.firstIndex + RECENT_STEP));
+    setSidebarOverview(false);
+    const first = b.sessions[0];
+    if (first) scrollOverviewTarget(`s:${first.id}`);
+  };
+  const pickOverviewFavorites = () => {
+    overviewPicked.current = true;
+    if (!recent && !p.expanded(FAV)) p.toggle(FAV);
+    setSidebarOverview(false);
+    requestAnimationFrame(() => {
+      if (list.current) list.current.scrollTop = 0;
+    });
+  };
+  const pickOverviewHidden = () => {
+    overviewPicked.current = true;
+    if (!p.expanded(HIDDEN)) p.toggle(HIDDEN);
+    setSidebarOverview(false);
+    scrollOverviewTarget(HIDDEN);
+  };
   const canPick = useCallback(
     (s: Session, archived: boolean) =>
       !s.id.startsWith(MAKING) && !s.gone && !!s.archived === archived && (archived ? full && !isFar(s.id) : full || isFar(s.id)),
@@ -1000,6 +1070,46 @@ export function Sidebar(p: Props) {
       </div>
     );
   };
+  const overviewGroupRow = (w: WsNode, away: boolean, sub: boolean, parent?: WsNode) => {
+    const known = w.node ? nodeIn(w.node, apps, nodeRows) : undefined;
+    const node = known && w.offline ? { ...known, online: false } : known;
+    const wSessions = w.rows.flatMap((r) => (r.kind === "session" ? [r.s] : folderSessions(r.f)));
+    const syncing = !!known?.online && (!!w.offline || wSessions.some((s) => !!s.offline));
+    return (
+      <WsRow
+        flip={`ov:w:${w.key}`}
+        machine={machines.find((m) => m.id === w.machine)}
+        remote={!!w.machine}
+        node={node}
+        away={away}
+        syncing={syncing}
+        scratch={!!w.scratch}
+        avatar={w.avatar}
+        groupColor={w.color}
+        folderGone={!!w.root && !!w.gone}
+        makes={makes(w)}
+        id={w.id}
+        name={w.name}
+        sessions={wSessions}
+        hung={hungOf(wSessions)}
+        root={w.root}
+        open={false}
+        prepare={() => prepare(nextRow(w))}
+        onToggle={() => pickOverviewGroup(w, parent)}
+        wkey={w.key}
+        depth={sub ? 1 : 0}
+        mode={mode}
+        end={<Count n={wSessions.length} faint />}
+      />
+    );
+  };
+  const RECENT_BUCKET_KEYS: Record<RecentBucketKey, Parameters<typeof t>[0]> = {
+    today: "sidebar.bucketToday",
+    yesterday: "sidebar.bucketYesterday",
+    week: "sidebar.bucketWeek",
+    month: "sidebar.bucketMonth",
+    earlier: "sidebar.bucketEarlier",
+  };
 
 
   // On a phone no head of its own: its keys stand by the sheet's tabs (app.tsx, pager.tsx).
@@ -1134,6 +1244,80 @@ export function Sidebar(p: Props) {
         aria-label={t("nav.sessions")}
       >
         <DropLine list={list} />
+        {overview ? (
+          <div key={`ov:${mode}`} data-sidebar-overview-list="" className="g-fade flex flex-col pt-1">
+            {favs.length > 0 && (
+              <Row
+                depth={0}
+                flip="ov:fav"
+                head
+                onClick={pickOverviewFavorites}
+                icon={<Mine><Bookmark size={15} className="text-ink-2" /></Mine>}
+                label={<span className="font-medium">{favName || t("nav.favorites")}</span>}
+                end={<Count n={favs.length} faint />}
+              />
+            )}
+            {recent ? (
+              recentBuckets.map((b) => {
+                let lamp: Status | undefined;
+                for (const s of b.sessions) {
+                  const l = asked.has(s.id) ? "waiting" : lampOf(s, viewer);
+                  if (l === "waiting") {
+                    lamp = "waiting";
+                    break;
+                  }
+                  if (l === "running") lamp = "running";
+                }
+                const sample = b.sessions[0];
+                return (
+                  <Row
+                    key={b.key}
+                    depth={0}
+                    flip={`ov:r:${b.key}`}
+                    head
+                    onClick={() => pickOverviewBucket(b)}
+                    icon={<Mine><Clock size={15} className="text-ink-2" /></Mine>}
+                    label={
+                      <span className="flex min-w-0 items-center gap-2">
+                        <span className="shrink-0 font-medium">{t(RECENT_BUCKET_KEYS[b.key])}</span>
+                        {sample && <span className="min-w-0 truncate text-xs font-normal text-ink-3">{titleOf(sample)}</span>}
+                      </span>
+                    }
+                    end={
+                      <span className="flex shrink-0 items-center gap-1.5">
+                        {lamp && <Lamp status={lamp} />}
+                        <Count n={b.sessions.length} faint />
+                      </span>
+                    }
+                  />
+                );
+              })
+            ) : (
+              <>
+                {mainTop.map((w) => (
+                  <Fragment key={w.key}>
+                    <GroupAway w={w}>{(away) => overviewGroupRow(w, away, false)}</GroupAway>
+                    {(subsOf.get(w.key) ?? []).map((sub) => (
+                      <GroupAway key={sub.key} w={sub}>{(away) => overviewGroupRow(sub, away, true, w)}</GroupAway>
+                    ))}
+                  </Fragment>
+                ))}
+                {hiddenTop.length > 0 && (
+                  <Row
+                    depth={0}
+                    flip="ov:hidden"
+                    head
+                    onClick={pickOverviewHidden}
+                    icon={<Mine><EyeOff size={15} className="text-ink-2" /></Mine>}
+                    label={<span className="text-ink-2">{t("nav.hidden")}</span>}
+                    end={<Count n={hiddenTop.length} faint />}
+                  />
+                )}
+              </>
+            )}
+          </div>
+        ) : (
+        <>
         {favPart}
         <div key={mode} className="g-fade">
           {recent ? (
@@ -1170,6 +1354,8 @@ export function Sidebar(p: Props) {
               />
             )}
           </div>
+        )}
+        </>
         )}
         {!(recent ? recentAll.length : p.tree.top.length) && !favs.length && <Empty tree={whole} />}
         {listMenuEver && (
@@ -1390,9 +1576,33 @@ export function PlusKey(p: Pick<Props, "panelsCode"> & { dock?: boolean; searchi
   );
 }
 
+function OverviewKey() {
+  useLang();
+  const overview = useSidebarOverview();
+  const label = t(overview ? "sidebar.overviewExit" : "sidebar.overview");
+  return (
+    <Tip label={label} side="bottom">
+      <button
+        type="button"
+        data-sidebar-overview=""
+        aria-label={label}
+        aria-pressed={overview}
+        onClick={toggleSidebarOverview}
+        className={cn(
+          "g-press grid size-8 place-items-center rounded-md text-ink-2 hover:g-picked hover:text-ink pointer-coarse:size-10",
+          overview && "g-picked text-ink",
+        )}
+      >
+        <Layers size={16} />
+      </button>
+    </Tip>
+  );
+}
+
 export function HeadKeys(p: Pick<Props, "searching" | "onSearch" | "panelsCode" | "selected" | "onSelect" | "onConfirm" | "chatCode"> & { tree?: Tree }) {
   return (
     <span className="flex shrink-0 items-center gap-0.5">
+      <OverviewKey />
       <InboxKey selected={p.selected} onSelect={p.onSelect} onConfirm={p.onConfirm} chatCode={p.chatCode} />
       <PlusKey searching={p.searching} onSearch={p.onSearch} panelsCode={p.panelsCode} tree={p.tree} />
     </span>

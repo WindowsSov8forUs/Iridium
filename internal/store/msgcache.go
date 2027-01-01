@@ -14,11 +14,12 @@ import (
 // what it read only if nothing was written meanwhile: a write is told after it is committed, so
 // a read that began before it does not keep the older rows.
 type msgCache struct {
-	mu   sync.Mutex
-	all  uint64            // changedAll's
-	gen  map[string]uint64 // changed's, by channel
-	tail map[string]tailEntry
-	at   map[string]atEntry
+	mu       sync.Mutex
+	all      uint64            // changedAll's
+	gen      map[string]uint64 // changed's, by channel
+	tail     map[string]tailEntry
+	at       map[string]atEntry
+	timeline map[string]map[int]timelineEntry
 }
 
 type tailEntry struct {
@@ -32,6 +33,11 @@ type atEntry struct {
 	at       int64
 }
 
+type timelineEntry struct {
+	all, gen uint64
+	data     ChannelTimeline
+}
+
 // changed: something in channel was written.
 func (c *msgCache) changed(channel string) {
 	c.mu.Lock()
@@ -42,6 +48,7 @@ func (c *msgCache) changed(channel string) {
 	c.gen[channel]++
 	delete(c.tail, channel)
 	delete(c.at, channel)
+	delete(c.timeline, channel)
 }
 
 // changedAll: something was written in channels not known.
@@ -49,7 +56,7 @@ func (c *msgCache) changedAll() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.all++
-	c.tail, c.at = nil, nil
+	c.tail, c.at, c.timeline = nil, nil, nil
 }
 
 // version is channel's as a read begins.
@@ -122,4 +129,48 @@ func (c *msgCache) putAt(channel string, all, gen uint64, at int64) {
 		c.at = map[string]atEntry{}
 	}
 	c.at[channel] = atEntry{all: all, gen: gen, at: at}
+}
+
+func cloneTimeline(tl ChannelTimeline) ChannelTimeline {
+	out := ChannelTimeline{
+		End:     tl.End,
+		Total:   tl.Total,
+		Buckets: make([]TimelineBucket, len(tl.Buckets)),
+	}
+	for i, b := range tl.Buckets {
+		b.Senders = slices.Clone(b.Senders)
+		out.Buckets[i] = b
+	}
+	return out
+}
+
+func (c *msgCache) getTimeline(channel string, tzOffsetMin int) (ChannelTimeline, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	byTZ, ok := c.timeline[channel]
+	if !ok {
+		return ChannelTimeline{}, false
+	}
+	e, ok := byTZ[tzOffsetMin]
+	if !ok || e.all != c.all || e.gen != c.gen[channel] {
+		return ChannelTimeline{}, false
+	}
+	return cloneTimeline(e.data), true
+}
+
+func (c *msgCache) putTimeline(channel string, tzOffsetMin int, all, gen uint64, tl ChannelTimeline) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if all != c.all || gen != c.gen[channel] {
+		return
+	}
+	if c.timeline == nil {
+		c.timeline = map[string]map[int]timelineEntry{}
+	}
+	byTZ := c.timeline[channel]
+	if byTZ == nil {
+		byTZ = map[int]timelineEntry{}
+		c.timeline[channel] = byTZ
+	}
+	byTZ[tzOffsetMin] = timelineEntry{all: all, gen: gen, data: cloneTimeline(tl)}
 }

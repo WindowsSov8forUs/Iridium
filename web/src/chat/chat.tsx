@@ -3,7 +3,7 @@
 // is its record, read-only (TranscriptView).
 import { Menu } from "@base-ui/react/menu";
 import { Popover } from "@base-ui/react/popover";
-import { ArrowLeft, Ellipsis, Inbox, Monitor, VenetianMask } from "lucide-react";
+import { ArrowLeft, Ellipsis, History, Inbox, Monitor, VenetianMask } from "lucide-react";
 import { memo, useLayoutEffect, useMemo, useRef, useState, type ComponentProps } from "react";
 import { AppKey, AppLead, WinKeys } from "../appkey";
 import { chatOf } from "../chats";
@@ -36,6 +36,7 @@ import { ChannelPage } from "./channel/page";
 import { CARD_POP } from "./channel/profilecard";
 import { LogPanel } from "./channel/chatlogpanel";
 import { TopRight } from "./channel/top";
+import { useTimelineCtl } from "./channel/timeline-ctl";
 import { RecordBody, useRecord } from "./record";
 import { showRecord } from "./recordopen";
 export { StageLayer } from "./channel/stage";
@@ -154,11 +155,13 @@ export const Bar = memo(function Bar({ s, asked, kidsAt, onSheet, onSide, onBack
   // The phone's: its words out where the link is not well, or always by 外观 (topbar.ts).
   const linkLong = barLink.use();
   const linkOut = !!onSheet && (linkLong || linkStatus.abnormal);
+  const timelineCtl = useTimelineCtl(s && !recordOnly ? s.id : undefined);
   const mark = onInbox ? needN || doneN : 0;
   const lead = [
     ...(onInbox ? [{ icon: <Inbox size={15} />, label: needN ? `${t("nav.inbox")} ${badge(needN)}` : t("nav.inbox"), run: onInbox }] : []),
     ...(onSheet
       ? [
+          ...(timelineCtl ? [{ icon: <History size={15} />, label: t(timelineCtl.open ? "timeline.close" : "timeline.open"), ahead: timelineCtl.prefetch, run: timelineCtl.toggle }] : []),
           ...(canCU && s && !far ? [{ icon: <Monitor size={15} />, label: t("stage.cu"), run: () => setCUScreenMode(s.id, "open") }] : []),
           ...(full ? [{ icon: <VenetianMask size={15} />, label: t("settings.roles"), ahead: rolesBoardAhead, run: () => openRoles() }] : []),
           allReadItem(),
@@ -224,6 +227,26 @@ export const Bar = memo(function Bar({ s, asked, kidsAt, onSheet, onSide, onBack
         </div>
         {onSheet && <VoiceDock side="bottom" />}
         {s && !recordOnly && <TopRight id={s.id} />}
+        {!onSheet && timelineCtl && (
+          <Tip label={t(timelineCtl.open ? "timeline.close" : "timeline.open")} side="bottom">
+            <button
+              type="button"
+              data-timeline-key=""
+              aria-label={t(timelineCtl.open ? "timeline.close" : "timeline.open")}
+              aria-pressed={timelineCtl.open}
+              onPointerEnter={timelineCtl.prefetch}
+              onFocus={timelineCtl.prefetch}
+              onClick={timelineCtl.toggle}
+              className={cn(
+                "g-press grid size-8 shrink-0 place-items-center rounded-md text-ink-2 hover:g-picked hover:text-ink pointer-coarse:size-10",
+                timelineCtl.open && "g-picked text-ink",
+                late,
+              )}
+            >
+              <History size={16} />
+            </button>
+          </Tip>
+        )}
         {!s && !onSheet && <span aria-hidden className="size-8 shrink-0 pointer-coarse:size-10" />}
         {s && (!onSheet || onInbox) && (
           <span className="relative grid">

@@ -15,9 +15,10 @@
 import { useCallback, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { cn, own, Spinner } from "../ui";
 import { Copyable } from "./copyable";
-import { bound, maxScale, ORIGIN, zoomAt, type Pt } from "./zoom-lib";
+import { bound, createWheelSwipeState, maxScale, ORIGIN, stepWheelSwipe, zoomAt, type Pt } from "./zoom-lib";
 
 type Pointer = { x: number; y: number };
+const sharedWheelSwipe = createWheelSwipeState();
 
 /** The share of its own pixels a picture w × h is fit at in a window vw × vh: the window less the
  *  margins its classes below keep, never past its own pixels. */
@@ -50,6 +51,8 @@ export function Viewer({ src, name, close, corner, under, size, step, foot }: { 
   const [drawn, setDrawn] = useState(1);
   const now = useRef({ scale: 1, offset: ORIGIN });
   now.current = { scale, offset };
+  const stepNow = useRef(step);
+  stepNow.current = step;
   const pointers = useRef(new Map<number, Pointer>());
   // on: it began on the picture (once captured, the stage is every event's target); two: two
   // fingers had it.
@@ -118,7 +121,18 @@ export function Viewer({ src, name, close, corner, under, size, step, foot }: { 
         zoomTo(now.current.scale * Math.exp(-0.01 * d), fromMiddle(e.clientX, e.clientY));
         return;
       }
-      if (now.current.scale <= 1) return;
+      if (now.current.scale <= 1) {
+        const s = stepNow.current;
+        if (!s || e.metaKey) return;
+        const dx = e.deltaX * unit;
+        const dy = e.deltaY * unit;
+        if (Math.abs(dx) > Math.abs(dy) * 1.25 && Math.abs(dx) > 0) {
+          e.preventDefault();
+          const dir = stepWheelSwipe(sharedWheelSwipe, dx, dy, e.timeStamp || Date.now());
+          if (dir !== 0) s(dir);
+        }
+        return;
+      }
       e.preventDefault();
       busy();
       const o = now.current.offset;
@@ -250,7 +264,7 @@ export function Viewer({ src, name, close, corner, under, size, step, foot }: { 
       onPointerMove={move}
       onPointerUp={up}
       onPointerCancel={up}
-      className={cn("absolute inset-0 grid touch-none place-items-center overflow-hidden select-none", zoomed && (live ? "cursor-grabbing" : "cursor-grab"))}
+      className={cn("absolute inset-0 grid touch-none place-items-center overflow-hidden overscroll-x-none select-none", zoomed && (live ? "cursor-grabbing" : "cursor-grab"))}
     >
       {k > 0 && <img src={under} alt="" aria-hidden draggable={false} style={{ width: size!.w * k, height: size!.h * k }} className="pointer-events-none block object-contain shadow-(--shadow-float) [grid-area:1/1]" />}
       <Copyable copy={{ image: src }} touch={false} className="contents">

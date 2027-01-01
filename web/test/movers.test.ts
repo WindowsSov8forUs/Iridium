@@ -37,6 +37,7 @@ test("a conversation's scroll place written only by its follow, and where a thin
     "chat/channel/chatlogpanel.tsx", // 聊天记录's own list: back where it was left, narrowed anew at its top
     "chat/channel/hand.tsx", // the phone's deck: its own strip, to the card in front or back to rest
     "chat/channel/jump.ts", // to the message a quote answers
+    "chat/channel/timeline.tsx", // timeline overview's own list: centers the active bucket on open
     "chat/channel/wakelist.tsx", // 唤醒's own list: a Bot's logins, unfolded, into sight
     "chat/composer.tsx", // the row picked in its own lists, @ and /
     "chat/mention.tsx", // the composer's backdrop with its text

@@ -3044,6 +3044,37 @@ export interface ArchiveChannels {
   channels: string[];
   archived?: boolean;
 }
+/**
+ * TimelineSender is a distinct message sender inside a TimelineBucket.
+ */
+export interface TimelineSender {
+  member: string;
+  name?: string;
+  agent?: Agent;
+  avatar?: string;
+}
+/**
+ * TimelineBucket is one contiguous time window of a channel's history, split on 60-minute gaps
+ * or calendar day changes (matching the conversation's TimeMark breaks).
+ */
+export interface TimelineBucket {
+  first: number /* int64 */;
+  last: number /* int64 */;
+  at: number /* int64 */;
+  endAt: number /* int64 */;
+  count: number /* int */;
+  preview?: string;
+  senders?: TimelineSender[];
+}
+/**
+ * ChannelTimeline is a channel's lightweight chronological index, ordered oldest to newest.
+ */
+export interface ChannelTimeline {
+  channel: string;
+  end: number /* int64 */;
+  total: number /* int */;
+  buckets: TimelineBucket[];
+}
 
 //////////
 // source: color.go

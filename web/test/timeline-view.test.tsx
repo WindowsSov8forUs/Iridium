@@ -1,0 +1,153 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { act, type ReactNode } from "react";
+import { createRoot } from "react-dom/client";
+import { describe, expect, test, vi } from "vitest";
+import { api, ApiError } from "../src/api/client";
+import { TimelineView } from "../src/chat/channel/timeline";
+import { clearTimelineMem, loadTimeline, saveTimeline } from "../src/device/timelines";
+import * as store from "../src/device/store";
+import { t } from "../src/i18n";
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+function mount(node: ReactNode) {
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  act(() => root.render(<QueryClientProvider client={qc}>{node}</QueryClientProvider>));
+  return {
+    host,
+    rerender: (next: ReactNode) => act(() => root.render(<QueryClientProvider client={qc}>{next}</QueryClientProvider>)),
+    unmount: () => {
+      act(() => root.unmount());
+      host.remove();
+      qc.clear();
+    },
+  };
+}
+
+const flush = () => act(async () => { await Promise.resolve(); await Promise.resolve(); await new Promise((r) => setTimeout(r, 0)); });
+
+describe("TimelineView", () => {
+  test("renders prefetched timeline with full date+time and jumps to bucket first seq", async () => {
+    const ch = "ch-ui-timeline-test";
+    const past = new Date(2026, 11, 30, 14, 35, 0).getTime();
+    await saveTimeline(ch, {
+      channel: ch,
+      end: 12,
+      total: 12,
+      buckets: [
+        { first: 1, last: 5, at: past, endAt: past + 60_000, count: 5, preview: "第一段讨论", senders: [] },
+        { first: 6, last: 12, at: Date.now() - 60_000, endAt: Date.now(), count: 7, preview: "最新讨论", senders: [] },
+      ],
+    });
+    const onPick = vi.fn();
+    const ui = mount(
+      <TimelineView
+        id={ch}
+        logEnd={12}
+        anchorSeq={10}
+        top={48}
+        bottom={64}
+        onPick={onPick}
+      />,
+    );
+    const rows = ui.host.querySelectorAll<HTMLButtonElement>("[data-tl-first]");
+    expect(rows.length).toBe(2);
+    const firstTime = rows[0]!.querySelector("[data-tl-time]")!.textContent ?? "";
+    expect(firstTime).toMatch(/2026/);
+    expect(firstTime).toMatch(/14:35|02:35 PM/);
+    expect(rows[0]!.textContent).toContain("第一段讨论");
+    act(() => rows[0]!.click());
+    expect(onPick).toHaveBeenCalledWith(1);
+    ui.unmount();
+  });
+
+  test("shows error with retry instead of empty state when fetch fails, and recovers on retry", async () => {
+    clearTimelineMem();
+    const ch = "ch-timeline-fail";
+    const confSpy = vi.spyOn(store, "getConf").mockResolvedValue({ ...store.DEFAULTS, chats: false });
+    const fetchSpy = vi
+      .spyOn(api, "channelTimeline")
+      .mockRejectedValueOnce(new ApiError(500, "boom"))
+      .mockResolvedValueOnce({
+        channel: ch,
+        end: 3,
+        total: 3,
+        buckets: [{ first: 1, last: 3, at: Date.now(), endAt: Date.now(), count: 3, preview: "恢复成功", senders: [] }],
+      });
+
+    const ui = mount(<TimelineView id={ch} logEnd={3} top={48} bottom={64} onPick={() => {}} />);
+    await flush();
+    expect(ui.host.querySelector("[data-timeline-error]")).not.toBeNull();
+    expect(ui.host.textContent).toContain(t("timeline.failed"));
+    expect(ui.host.textContent).not.toContain(t("timeline.empty"));
+
+    const retryBtn = ui.host.querySelector<HTMLButtonElement>("[data-timeline-retry]")!;
+    expect(retryBtn).not.toBeNull();
+    act(() => retryBtn.click());
+    await flush();
+    expect(ui.host.querySelector("[data-timeline-error]")).toBeNull();
+    expect(ui.host.textContent).toContain("恢复成功");
+
+    ui.unmount();
+    fetchSpy.mockRestore();
+    confSpy.mockRestore();
+  });
+
+  test("refreshes when logEnd advances while open and preserves cached buckets if refresh fails", async () => {
+    clearTimelineMem();
+    const ch = "ch-timeline-live-refresh";
+    const confSpy = vi.spyOn(store, "getConf").mockResolvedValue({ ...store.DEFAULTS, chats: false });
+    await saveTimeline(ch, {
+      channel: ch,
+      end: 26,
+      total: 26,
+      buckets: [{ first: 1, last: 26, at: Date.now(), endAt: Date.now(), count: 26, preview: "前 26 条", senders: [] }],
+    });
+    const fetchSpy = vi
+      .spyOn(api, "channelTimeline")
+      .mockResolvedValueOnce({
+        channel: ch,
+        end: 31,
+        total: 31,
+        buckets: [{ first: 1, last: 31, at: Date.now(), endAt: Date.now(), count: 31, preview: "更新到 31 条", senders: [] }],
+      })
+      .mockRejectedValueOnce(new ApiError(503, "503"));
+
+    const ui = mount(<TimelineView id={ch} logEnd={26} top={48} bottom={64} onPick={() => {}} />);
+    await flush();
+    expect(fetchSpy).toHaveBeenCalledTimes(0);
+    expect(ui.host.textContent).toContain("前 26 条");
+
+    // New messages arrive while open -> refreshes to 31.
+    ui.rerender(<TimelineView id={ch} logEnd={31} top={48} bottom={64} onPick={() => {}} />);
+    await flush();
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    expect(ui.host.textContent).toContain("更新到 31 条");
+
+    // Refresh failure keeps existing cached buckets visible instead of replacing with error state.
+    ui.rerender(<TimelineView id={ch} logEnd={33} top={48} bottom={64} onPick={() => {}} />);
+    await flush();
+    expect(ui.host.querySelector("[data-timeline-error]")).toBeNull();
+    expect(ui.host.textContent).toContain("更新到 31 条");
+
+    ui.unmount();
+    fetchSpy.mockRestore();
+    confSpy.mockRestore();
+  });
+
+  test("skips IndexedDB reads and writes when conf.chats is disabled", async () => {
+    const confSpy = vi.spyOn(store, "getConf").mockResolvedValue({ ...store.DEFAULTS, chats: false });
+    const dbSpy = vi.spyOn(store, "db");
+    clearTimelineMem();
+    await saveTimeline("ch-no-persist", { channel: "ch-no-persist", end: 1, total: 1, buckets: [] });
+    clearTimelineMem();
+    const loaded = await loadTimeline("ch-no-persist");
+    expect(loaded).toBeUndefined();
+    expect(dbSpy).not.toHaveBeenCalled();
+    confSpy.mockRestore();
+    dbSpy.mockRestore();
+  });
+});

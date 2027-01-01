@@ -13,8 +13,8 @@ export const STORES = ["entries", "conf", "chats"] as const;
 /** The worker's cache of pictures. */
 export const IMAGES = "ir-images-1";
 
-export type Cat = "image" | "face" | "chat";
-export const CATS: Cat[] = ["image", "face", "chat"];
+export type Cat = "image" | "face" | "chat" | "timeline";
+export const CATS: Cat[] = ["image", "face", "chat", "timeline"];
 /** One thing kept: a picture's address, or "chat:<id>"; its size in bytes; when last used (ms). */
 export interface Entry {
   key: string;
@@ -82,7 +82,7 @@ export async function entries(): Promise<Entry[]> {
 export type Usage = Record<Cat, { n: number; bytes: number }>;
 /** How many of each kind are kept, and their bytes. */
 export function usageOf(es: Entry[]): Usage {
-  const u = { image: { n: 0, bytes: 0 }, face: { n: 0, bytes: 0 }, chat: { n: 0, bytes: 0 } };
+  const u = { image: { n: 0, bytes: 0 }, face: { n: 0, bytes: 0 }, chat: { n: 0, bytes: 0 }, timeline: { n: 0, bytes: 0 } };
   for (const e of es) {
     const c = u[e.cat];
     if (!c) continue;
@@ -155,7 +155,8 @@ export async function setConf(c: Conf) {
 export async function drop(keys: string[]) {
   if (!keys.length) return;
   const d = await db();
-  const pics = keys.filter((k) => !k.startsWith("chat:"));
+  const isIdb = (k: string) => k.startsWith("chat:") || k.startsWith("timeline:");
+  const pics = keys.filter((k) => !isIdb(k));
   if (pics.length && typeof caches !== "undefined") {
     const c = await caches.open(IMAGES).catch(() => null);
     if (c) await Promise.all(pics.map((k) => c.delete(k).catch(() => false)));
@@ -164,7 +165,7 @@ export async function drop(keys: string[]) {
   const t = d.transaction(["entries", "chats"], "readwrite");
   for (const k of keys) {
     t.objectStore("entries").delete(k);
-    if (k.startsWith("chat:")) t.objectStore("chats").delete(k);
+    if (isIdb(k)) t.objectStore("chats").delete(k);
   }
   await done(t).catch(() => {});
 }
