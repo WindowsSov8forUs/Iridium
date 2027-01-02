@@ -25,7 +25,7 @@ for (const g of guilds) had.push(...(await call("channel.list", { guild_id: g.id
 while (had.length < 30) had.push(await call("channel.create", { data: { name: `panel ${had.length}` } }));
 const ch = had[0].id;
 
-const browser = await puppeteer.launch({ executablePath: chrome(), headless: "shell", args: ["--no-sandbox", "--hide-scrollbars", "--touch-events=enabled"] });
+const browser = await puppeteer.launch({ executablePath: chrome(), headless: "shell", args: ["--no-sandbox", "--hide-scrollbars", "--touch-events=enabled", "--disable-features=LocalNetworkAccessChecks"] });
 const page = await browser.newPage(), cdp = await page.createCDPSession(), errors = [];
 page.on("pageerror", (e) => errors.push(String(e.message ?? e)));
 await page.setViewport({ width: 390, height: 844, deviceScaleFactor: 3, isMobile: true, hasTouch: true });
@@ -34,6 +34,9 @@ await swap(page, BASE, me.app);
 await page.goto(`${BASE}/?lang=en${home ? "" : `#/s/${ch}`}`, { waitUntil: "load" });
 await page.waitForSelector(home ? "[data-home-bar]" : "[data-chat-composer-stack]", { timeout: 20_000 });
 await wait(3500);
+// Nothing in it (the page cut off from its server): there is nothing to measure.
+const rows = await page.evaluate(() => document.querySelectorAll(".phone-sheet [role=treeitem]").length);
+if (rows < 20) throw new Error(`the panel lists ${rows} rows`);
 
 /** Where things are, each frame as it is drawn. */
 await page.evaluate(() => {
@@ -96,9 +99,9 @@ for (let i = 0; i < marks.length - 1; i++) {
 const F = await page.evaluate(() => window.__f);
 for (const [name, t] of cuts) {
   const held = F.filter((f) => f.t <= t).at(-1), next = F.filter((f) => f.t > t)[0];
-  // The list of a panel pulled out lies as it will; its top is on its way, a little each frame.
+  // The list of a panel pulled out lies as it will; its top is on its way, 6px a frame at most.
   const jump = { top: name === "pulled out" ? 0 : next.top - held.top, list: next.row - held.row, fade: held.veil };
-  const over = Object.entries(jump).filter(([k, v]) => Math.abs(v) > (k === "top" ? 6 : 1));
+  const over = Object.entries(jump).filter(([k, v]) => Math.abs(v) > (k === "top" ? 6 * Math.max(1, (next.t - held.t) / 16.7) : 1));
   if (over.length) bad++;
   console.log(`${name.padEnd(20)} as it is let go: ${Object.entries(jump).map(([k, v]) => `${k} ${v.toFixed(1)}`).join(", ")} px${over.length ? " OVER" : ""}`);
 }
