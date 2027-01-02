@@ -11,8 +11,10 @@ export function probe() {
   // its end WebKit tells the page a transform from midway, till the page's thread has seen it end, while
   // what it draws is at its place (its layers looked at, a Mac, 2026-12-24). stale: how much of what a
   // rect says is that. A rect may be of another moment than the style: at its place, the style midway
-  // still (107px told that nobody saw, 2027-01-02). So what it has is told by where el is laid out.
+  // still (107px told that nobody saw, 2027-01-02). So what it has is told by where el is laid out; and laid
+  // out where it was, it is there still: read one after the other, the two are of two moments as well (2px).
   let ways = new Map();
+  const places = new WeakMap();
   const laid = (el) => {
     let y = 0;
     for (let x = el; x instanceof HTMLElement; x = x.offsetParent) y += x.offsetTop + (x.offsetParent?.clientTop ?? 0);
@@ -33,7 +35,9 @@ export function probe() {
       told += m;
     }
     // Laid out to a whole px for each box it is in: 3 at the most.
-    const col = top.firstElementChild, has = r.top - col.getBoundingClientRect().top - laid(el) + laid(col), stale = ([told, y].find((px) => Math.abs(has - px) < 3) ?? has) - y;
+    const col = top.firstElementChild, at = laid(el) - laid(col), has = r.top - col.getBoundingClientRect().top, was = places.get(el);
+    const stale = (y || told) && was?.at === at ? has - was.y - y : ([told, y].find((px) => Math.abs(has - at - px) < 3) ?? has - at) - y;
+    places.set(el, { at, y: has - stale - y });
     return [r1(y), Math.abs(stale) < 1 ? 0 : stale];
   };
   const P = (w.__lab = { on: false, F: [], marks: [] });
@@ -51,12 +55,15 @@ export function probe() {
       f.G.push([g.dataset.group ?? "row" + idOf(g), r1(b.top - shift(g, e, b)[1]), r1(b.height), r1(ih), g.className.includes("g-depart") ? 1 : 0]);
       if (!inner) continue;
       // Each thing with a place of its own: a message's words, what is over and under them, a head.
-      // Down to where el is drawn, by its own clip and those of the boxes it is in (slide.ts masks).
+      // Down to where el is drawn, by its own clip and those of the boxes it is in (slide.ts masks), each of
+      // them where it is now: beside a rect of another moment, a cut that was right was 4 to 28px off.
       const edgeOf = (el) => {
         let y = Infinity;
         for (let x = el; x && x !== e; x = x.parentElement) {
           const c = getComputedStyle(x).clipPath.match(/^inset\(\S+ \S+ (-?[\d.]+)px/);
-          if (c) y = Math.min(y, x.getBoundingClientRect().bottom - c[1]);
+          if (!c) continue;
+          const b = x.getBoundingClientRect();
+          y = Math.min(y, b.bottom - shift(x, e, b)[1] - c[1]);
         }
         return y;
       };
@@ -66,7 +73,7 @@ export function probe() {
         if ((el.hasAttribute("data-parts") || q.height > p.height * 2) && el.firstElementChild) return void [...el.children].forEach((x, i) => put(i ? k + "." + i : k, x));
         if (!q.height || !q.width || q.bottom < p.top - 200 || q.top > p.bottom + 200 || getComputedStyle(el).position === "absolute") return;
         const [on, stale] = shift(el, e, q);
-        f.M.push([k, r1(q.top - stale), r1(q.height), on, Math.max(0, r1(q.bottom - edgeOf(el)))]);
+        f.M.push([k, r1(q.top - stale), r1(q.height), on, Math.max(0, r1(q.bottom - stale - edgeOf(el)))]);
       };
       for (const m of inner.querySelectorAll("[data-seq], [data-bubble-bg], .msg-head")) {
         if (m.matches(".msg-head")) put("h" + idOf(m), m);
