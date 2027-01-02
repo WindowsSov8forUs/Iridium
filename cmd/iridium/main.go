@@ -277,6 +277,9 @@ func serveOnce(cfgPath string, linkOnly bool) (code int, socks []handoff.Socket)
 	defer st.Close()
 	schema, _ := st.Version()
 	before := takeLeft(state, schema)
+	// Mark this daemon before launching any child process so unattributed socket callers
+	// cannot impersonate the host when agents share its scope/service (docs/node.md).
+	peerMarked := markStarted(launcher(state))
 	// The upgrade steps of what an older Iridium left on disk, before anything reads it; what one of
 	// them changed is not as the daemon before knew it.
 	if server.BeforeLoad(cfg, st, launcher(state), log.Printf) {
@@ -330,6 +333,7 @@ func serveOnce(cfgPath string, linkOnly bool) (code int, socks []handoff.Socket)
 		}
 	}()
 	srv = server.NewAfter(cfg, m, h, nil, before.Server)
+	srv.PeerMarked = peerMarked
 	close(wired)
 	parts.End("server")
 	defer srv.Close()

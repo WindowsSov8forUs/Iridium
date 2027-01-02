@@ -42,6 +42,7 @@ import (
 	"github.com/kumoSleeping/iridium/internal/ownership"
 	"github.com/kumoSleeping/iridium/internal/packs"
 	"github.com/kumoSleeping/iridium/internal/place"
+	"github.com/kumoSleeping/iridium/internal/platform"
 	"github.com/kumoSleeping/iridium/internal/pricing"
 	"github.com/kumoSleeping/iridium/internal/prochost"
 	"github.com/kumoSleeping/iridium/internal/public"
@@ -91,6 +92,8 @@ type Server struct {
 	probeWait time.Duration
 
 	cfg         config.Config
+	PeerMarked  bool              // set by the daemon before ServeOn when RLIMIT_LOCKS mark is verified
+	detached    bool              // agents are launched by this Iridium itself, not by systemd
 	syncTargets map[string]string // latest update notice by app, under cmu with cfg
 	m           *session.Manager  // this Iridium's own: its list, its agents, what is no one session's
 	// ss: every operation on one session, wherever it is (internal/sessions): far, which says
@@ -517,6 +520,10 @@ func NewAfter(cfg config.Config, m *session.Manager, h *hub.Hub, logf func(strin
 	lctx, lstop := context.WithCancel(context.Background())
 	s.lctx = lctx
 	s.stopList = lstop
+	{
+		l, _, _ := m.UnitConfig()
+		_, s.detached = l.(*platform.Detached)
+	}
 	if stDir := cfg.StatePath(); stDir != "" {
 		l, exe, up := m.UnitConfig()
 		prefix := prochost.DefaultUnitPrefix

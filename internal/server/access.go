@@ -179,6 +179,10 @@ func (s *Server) socketHandler(mux http.Handler) http.Handler {
 			refuse(w, fault.NoPermission, "managed background processes cannot act in person on "+s.ownName())
 			return
 		}
+		if peer.uncertain {
+			refuse(w, fault.NoPermission, "this process may be an agent's: it cannot act in person on "+s.ownName())
+			return
+		}
 		// A script's ir: no agent's session, whatever the environment it was run in said.
 		if peer.script != "" {
 			if sc := r.Header.Get(HeaderScript); sc != "" && sc != peer.script {
