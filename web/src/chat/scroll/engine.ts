@@ -25,7 +25,7 @@ import { motion, reduced } from "../../motion";
 import { moveLog } from "../../motionlog";
 import { fingersLeft, fingersUp, WHEEL_PAUSE } from "../../wheelway";
 import { onlyABox } from "../../seen";
-import { folding, rising, sending, Slide, type Move, type Spot, type Way } from "./slide";
+import { folding, rising, ROUNDED, sending, Slide, type Move, type Spot, type Way } from "./slide";
 
 /** More than the pane's own height left to the end is not a line written: a page come at once (a
  *  tab back in front with all that was said while it was behind, a first screen filled late, a
@@ -401,7 +401,11 @@ export class Engine {
     // Taken apart since: its parts were where they were in it, and go on as it did.
     const take = (x: Element, moved?: number, moves?: readonly Move[], deep = 0, box?: Spot["box"]) => {
       if (!(x instanceof HTMLElement)) return;
-      const r = x.getBoundingClientRect(), bare = !r.width && !r.height, off = bare ? 0 : (this.slide?.own(x, r.top) ?? 0);
+      const r = x.getBoundingClientRect(), bare = !r.width && !r.height, last = bare ? undefined : was.get(x);
+      let off = bare ? 0 : (this.slide?.own(x, r.top) ?? 0);
+      // On its way, its rect and its transform are read one after the other, each of its own moment in WebKit: told by the
+      // difference, all that went was sent 1 to 3px up and down while agents wrote (2027-01-02).
+      if (off && last && Math.abs(r.top + down - off - last.y) < ROUNDED) off = r.top + down - last.y;
       if (!bare && (r.bottom - off < top || r.top - off > bottom)) return;
       const y = r.top + down - off, it = bare ? undefined : before(x);
       if (it) moved = was.get(it)!.y - y;
@@ -803,17 +807,17 @@ export class Engine {
     this.follow();
     return false;
   }
-  /** What is held may be gone for one as tall (正在邀请 for 已加入): no change of height is told, and
-   *  what comes over the new one next would push it down. Read only then, not at each draw. Once for
-   *  all that is drawn in a task. */
+  /** What is held, or seen, may be gone for one as tall (正在邀请 for 已加入, words for 思考中): no change
+   *  of height is told, and what comes over the new one next would push it down. Read only then, not at
+   *  each draw. Once for all that is drawn in a task. */
   drawn() {
     if (this.spare && !this.spare.row.isConnected) this.spare = null;
-    const gone = this.following && !!this.hold && !this.hold.el.isConnected;
+    const gone = (this.following && !!this.hold && !this.hold.el.isConnected) || [...this.was.keys()].some((x) => !x.isConnected);
     if (this.drew || !(gone || this.slide)) return;
     this.drew = true;
     queueMicrotask(() => (this.drew = false));
     // One for another midway goes on as that did.
-    this.after(() => (this.slide ? this.settle("drawn") : gone && (this.measure(), this.keep())));
+    this.after(() => this.settle("drawn"));
   }
   private drew = false;
   /** f once all of a draw is done, before it is painted. In the draw itself a row may be measured shut,

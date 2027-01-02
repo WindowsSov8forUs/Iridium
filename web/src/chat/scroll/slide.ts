@@ -31,7 +31,7 @@ export const folding = (ms: number): Way => ({ ms, at: out });
  *  added up are one spring still, its speed going on into what comes next. */
 export const rising = (ms: number): Way => {
   const k = 6.2 * 1.5, end = (1 + k) * Math.exp(-k);
-  return { ms: ms * 1.5, at: (x) => (x >= 1 ? 1 : (1 - (1 + k * x) * Math.exp(-k * x)) / (1 - end)) };
+  return { ms: ms * 1.5, at: (x) => (x <= 0 ? 0 : x >= 1 ? 1 : (1 - (1 + k * x) * Math.exp(-k * x)) / (1 - end)) };
 };
 /** ms between two looks at a sum; and how far from it, px, what is played may be. */
 const FRAME = 1000 / 60;
@@ -46,7 +46,7 @@ const laid = (el: HTMLElement) => {
   for (let x: Element | null = el; x instanceof HTMLElement; x = x.offsetParent) y += x.offsetTop + (x.offsetParent?.clientTop ?? 0);
   return y;
 };
-const ROUNDED = 3;
+export const ROUNDED = 3;
 
 /** px off its place, from at (ms on the slide's clock) on less and less. */
 export type Move = { px: number; at: number; way: Way };
@@ -70,7 +70,7 @@ const frames = (at: readonly number[], px: readonly number[], k: "transform" | "
   return out;
 };
 const moved = (y: number) => (y ? `translateY(${y}px)` : "none");
-/** The page's own clock: the last frame's time. */
+/** The page's own clock: the last frame's time; WebKit's goes on till the next. */
 const time = () => (document.timeline?.currentTime as number | null | undefined) ?? performance.now();
 const over = (m: Move) => m.at + m.way.ms;
 const sum = (moves: readonly Move[], t: number) => moves.reduce((s, m) => s + m.px * (1 - m.way.at((t - m.at) / m.way.ms)), 0);
@@ -114,19 +114,31 @@ export class Slide {
     col.style.contain = "layout";
   }
 
-  /** ms since it began: 0 till its first frame is drawn. By the page's own clock, the last frame's
-   *  time: by the time it is now, a piece told late in a long frame was ahead of those that go on. */
+  /** The page's clock as first read since the last frame; the time as first read in this task. */
+  private frame: number | undefined;
+  private task: number | undefined;
+  /** now: ms since it began, 0 till its first frame is drawn. By the page's own clock, the last frame's
+   *  time: by the time it is, a piece told late in a long frame was ahead of those that go on. from: the
+   *  time it is, when what is told now begins. Begun with the frame, a phone's long one had most of the way
+   *  behind it as it was first seen; and turned round in it (a message sent, its composer one line again; a
+   *  line of work under words, then over them), a piece went past its place by what nobody saw, and back
+   *  (12 to 32px, 2027-01-02). One for all that is told together: read again for each, what shut midway and
+   *  the line under it were begun some ms apart, and came apart by 26px. */
   private clock() {
     if (this.began === null) {
       for (const { play } of this.on.values()) if (typeof play?.startTime === "number") this.began ??= play.startTime;
       for (const { plays } of this.folds.values()) if (typeof plays[0]!.startTime === "number") this.began ??= plays[0]!.startTime;
     }
     const { began } = this;
-    return { began, now: began === null ? 0 : Math.max(0, time() - began) };
+    if (began === null) return { began, now: 0, from: 0 };
+    if (this.frame === undefined) (this.frame = time()), requestAnimationFrame(() => (this.frame = undefined));
+    if (this.task === undefined) (this.task = performance.now()), queueMicrotask(() => (this.task = undefined));
+    const now = Math.max(0, this.frame - began);
+    return { began, now, from: Math.max(now, this.task - began) };
   }
   /** A message leaves now: all that moves from here on goes as it does, till it has landed. */
   open(way: Way) {
-    this.sent = { way, until: this.clock().now + way.ms };
+    this.sent = { way, until: this.clock().from + way.ms };
   }
   /** A message is on its way. */
   get sending() {
@@ -144,13 +156,13 @@ export class Slide {
    *  row, with the row.
    *  seen: whether a piece drawn px off its place is seen on the way. */
   step(spots: readonly Spot[], by: number[], way: Way, seen: (s: Spot, px: number) => boolean) {
-    const { began, now } = this.clock(), w = this.sending ? this.sent!.way : way, went = new Set<HTMLElement>();
+    const { began, now, from } = this.clock(), w = this.sending ? this.sent!.way : way, went = new Set<HTMLElement>();
     for (const [el, x] of this.on) {
       if (x.guest) continue;
       x.moves = x.moves.filter((m) => over(m) > now);
       if (!el.isConnected || (!x.moves.length && !x.play && !x.mask)) this.drop(el);
     }
-    for (const [i, s] of spots.entries()) if (Math.abs(by[i]!) >= 0.5) (this.move(s.el, by[i]!, w, now), went.add(s.el));
+    for (const [i, s] of spots.entries()) if (Math.abs(by[i]!) >= 0.5) (this.move(s.el, by[i]!, w, now, from), went.add(s.el));
     for (const [i, s] of spots.entries()) {
       if (!Number.isNaN(by[i])) continue;
       let j = i - 1;
@@ -164,13 +176,15 @@ export class Slide {
     }
     if (!went.size && !spots.some((s) => this.on.get(s.el)?.moves.length && !this.on.get(s.el)!.play)) return;
     const { at, offs } = this.grid(now);
+    // One drawn anew goes on from the one before it, by no change of its own: it is cut anew too.
+    let told = went.size > 0;
     for (const s of spots) {
       const x = this.on.get(s.el);
       if (!x?.moves.length || (x.play && !went.has(s.el))) continue;
-      if (seen(s, sum(x.moves, now))) this.play(s.el, x, offs(x.moves));
+      if (seen(s, sum(x.moves, now))) (this.play(s.el, x, offs(x.moves)), (told = true));
       else (x.play?.cancel(), (x.play = undefined));
     }
-    if (!went.size) return;
+    if (!told) return;
     // None has begun: they all begin together, those under way without a change too.
     if (began === null) for (const [el, x] of this.on) if (x.play && !went.has(el)) this.play(el, x, offs(x.moves));
     this.masks(spots, at, offs);
@@ -211,11 +225,11 @@ export class Slide {
   }
   /** el is px higher than it was, all of it at once. The other way than it still has to go: it goes
    *  that much less far, slower by as much, and turns back only past its place. */
-  private move(el: HTMLElement, px: number, way: Way, now: number) {
+  private move(el: HTMLElement, px: number, way: Way, now: number, from: number) {
     const x = this.on.get(el) ?? { moves: [] }, left = sum(x.moves, now);
-    if (left * px >= 0) x.moves = [...x.moves, { px, at: now, way }];
+    if (left * px >= 0) x.moves = [...x.moves, { px, at: from, way }];
     else if (Math.abs(px) < Math.abs(left)) x.moves = x.moves.map((m) => ({ ...m, px: m.px * (1 + px / left) }));
-    else x.moves = [{ px: px + left, at: now, way }];
+    else x.moves = [{ px: px + left, at: from, way }];
     this.on.set(el, x);
   }
   /** A piece drawn further down than one after it is (words written on over others that stay): cut at
@@ -227,7 +241,7 @@ export class Slide {
       if (x) this.uncut(x);
       if (even || this.folding(s.el)) continue;
       // Those after it, not beside it (a face, a name).
-      const bottom = s.y + s.h, after = spots.flatMap((n, j) => (j > i && !this.folding(n.el) && n.y >= bottom - 1 && all[j] !== all[i] ? [[n.y - bottom, all[j]!] as const] : []));
+      const bottom = s.y + s.h, after = spots.flatMap((n, j) => (j > i && !this.folding(n.el) && n.y >= bottom - ROUNDED && all[j] !== all[i] ? [[n.y - bottom, all[j]!] as const] : []));
       if (!after.length) continue;
       const cut = at.map((_, k) => all[i]![k]! - Math.min(...after.map(([gap, o]) => gap + o[k]!)));
       const till = cut.findLastIndex((px) => px > LEAD) + 1;
@@ -280,7 +294,7 @@ export class Slide {
     const most = Math.max(from, to), edge = (px: number) => (up ? most - px : px - most), held = win.firstElementChild as HTMLElement;
     const plays = [win, ...grounds.map(([, drawn]) => drawn)].map((el) => this.along(el, edge(from), edge(to), way));
     plays.push(this.along(held, -edge(from), -edge(to), way));
-    const f: Fold = { from, to, up, at: this.clock().now, way, ground: grounds.map(([el]) => el), plays, clean, done };
+    const f: Fold = { from, to, up, at: this.clock().from, way, ground: grounds.map(([el]) => el), plays, clean, done };
     this.folds.set(key, f);
     if (this.clock().began === null) this.together();
     plays[0]!.addEventListener("finish", () => {
@@ -293,10 +307,10 @@ export class Slide {
   /** A piece whose place is out of sight now (past look()'s range), px further than it was: seen off over the edge of
    *  the pane, by px on from where it is drawn. */
   fly(el: HTMLElement, px: number, by: number, way: Way) {
-    const { now } = this.clock(), off = this.aways.get(el), from = px + (off ? off.to + sum([off.move], now) : this.left(el)), to = from + by;
+    const { now, from: at } = this.clock(), off = this.aways.get(el), from = px + (off ? off.to + sum([off.move], now) : this.left(el)), to = from + by;
     this.drop(el);
     const play = this.along(el, from, to, way);
-    this.aways.set(el, { play, to, move: { px: -by, at: now, way } });
+    this.aways.set(el, { play, to, move: { px: -by, at, way } });
     if (this.clock().began === null) this.together();
     play.addEventListener("finish", () => {
       if (this.aways.get(el)?.play !== play) return;
@@ -306,16 +320,16 @@ export class Slide {
   }
   /** el drawn from from to to, px off its place, from now on. */
   private along(el: HTMLElement, from: number, to: number, way: Way) {
-    const { began, now } = this.clock(), end = now + way.ms, at: number[] = [];
+    const { began, now, from: begin } = this.clock(), end = begin + way.ms, at: number[] = [];
     for (let t = now; t < end; t += FRAME) at.push(t);
     at.push(end);
-    const anim = el.animate(frames(at, at.map((t) => from + (to - from) * way.at((t - now) / way.ms)), "transform", moved), { duration: end, fill: "backwards" });
+    const anim = el.animate(frames(at, at.map((t) => from + (to - from) * way.at((t - begin) / way.ms)), "transform", moved), { duration: end, fill: "backwards" });
     if (began !== null) anim.startTime = began;
     return anim;
   }
   /** A guest, drawn at its place, px off it now. */
   put(el: HTMLElement, px: number, guest: Guest) {
-    const x: Thing = { moves: [{ px, at: this.clock().now, way: this.sent!.way }], guest, y: parseFloat(el.style.top) };
+    const x: Thing = { moves: [{ px, at: this.clock().from, way: this.sent!.way }], guest, y: parseFloat(el.style.top) };
     this.on.set(el, x);
     this.play(el, x, this.grid(this.clock().now).offs(x.moves));
   }
@@ -340,7 +354,7 @@ export class Slide {
   /** Guests at the places the page has for them now: on their way there from where they are drawn, or,
    *  the page scrolled by the reader, with it (by). */
   aim(by = false) {
-    const { now } = this.clock();
+    const { now, from } = this.clock();
     for (const [el, x] of [...this.on]) {
       if (!x.guest) continue;
       const y = x.guest.place();
@@ -353,7 +367,7 @@ export class Slide {
       x.y = y;
       el.style.top = y + "px";
       if (by || Math.abs(px) < 0.5) continue;
-      this.move(el, px, this.sent!.way, now);
+      this.move(el, px, this.sent!.way, now, from);
       this.play(el, x, this.grid(now).offs(x.moves));
     }
   }

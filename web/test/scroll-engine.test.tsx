@@ -383,13 +383,16 @@ describe("a chat at its end", () => {
   // kept here as it was made, on a clock of its own, and read as the browser would draw it.
   describe("on the way to its place", () => {
     type Play = { el: Element; frames: { offset: number; transform?: string; clipPath?: string }[]; ms: number; startTime: number | null; over: boolean; end?: () => void };
-    let plays: Play[] = [];
+    let plays: Play[] = [], ready: (() => void)[] = [];
     const px = (t: string) => (t === "none" ? 0 : parseFloat(t.slice("translateY(".length)));
+    /** When the last frame was drawn, in a long one: what is on its way is where it was then. */
+    let frame: number | undefined;
+    const drawnAt = () => frame ?? performance.now();
     /** px el's k is off by now, as the animation under way of it has it; undefined: there is none. */
     const played = (el: Element, k: "transform" | "clipPath", px: (css: string) => number) => {
-      const a = plays.findLast((a) => a.el === el && !a.over && a.frames[0]![k] && (a.startTime === null || performance.now() - a.startTime < a.ms));
+      const a = plays.findLast((a) => a.el === el && !a.over && a.frames[0]![k] && (a.startTime === null || drawnAt() - a.startTime < a.ms));
       if (!a) return undefined;
-      const at = a.startTime === null ? 0 : (performance.now() - a.startTime) / a.ms, j = Math.max(1, a.frames.findIndex((f) => f.offset >= at));
+      const at = a.startTime === null ? 0 : (drawnAt() - a.startTime) / a.ms, j = Math.max(1, a.frames.findIndex((f) => f.offset >= at));
       const [f, g] = [a.frames[j - 1]!, a.frames[j]!], [from, to] = [px(f[k]!), px(g[k]!)];
       return from + ((to - from) * (at - f.offset)) / (g.offset - f.offset || 1);
     };
@@ -407,16 +410,20 @@ describe("a chat at its end", () => {
       }
       return to;
     };
-    /** ms on, the first frame drawn. */
+    /** ms on, the first frame drawn, and one at the end of them. */
     const on = (ms: number) => {
       for (const a of plays) a.startTime ??= performance.now();
+      ready.splice(0).forEach((f) => f());
       vi.advanceTimersByTime(ms);
+      act(() => frames.splice(0).forEach((f) => f(performance.now())));
       for (const a of plays) if (!a.over && performance.now() - a.startTime! >= a.ms) act(() => a.end?.());
     };
     const proto = HTMLElement.prototype, rect = proto.getBoundingClientRect;
     beforeEach(() => {
       plays = [];
+      ready = [];
       vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+      Object.defineProperty(document, "timeline", { configurable: true, value: { get currentTime() { return drawnAt(); } } });
       vi.stubGlobal("DOMMatrixReadOnly", class { m42: number; constructor(t: string) { this.m42 = px(t); } });
       const styles = getComputedStyle;
       vi.stubGlobal("getComputedStyle", (el: Element) => new Proxy(styles(el), { get: (s, k) => (k === "transform" ? `translateY(${off(el)}px)` : Reflect.get(s, k)) }));
@@ -432,14 +439,15 @@ describe("a chat at its end", () => {
       proto.animate = function (frames: Keyframe[], o: KeyframeAnimationOptions) {
         const a: Play = { el: this, frames: frames as Play["frames"], ms: o.duration as number, startTime: null, over: false };
         plays.push(a);
-        return Object.assign(a, { cancel: () => void (a.over = true), addEventListener: (_: string, f: () => void) => void (a.end = f) }) as unknown as Animation;
+        return Object.assign(a, { cancel: () => void (a.over = true), addEventListener: (_: string, f: () => void) => void (a.end = f), ready: { then: (f: () => void) => void ready.push(() => a.over || f()) } }) as unknown as Animation;
       };
     });
     afterEach(() => {
       vi.useRealTimers();
       proto.getBoundingClientRect = rect;
       for (const k of ["animate", "offsetTop", "offsetParent", "offsetHeight"]) delete (proto as unknown as Record<string, unknown>)[k];
-      stale = undefined;
+      delete (document as { timeline?: unknown }).timeline;
+      stale = frame = undefined;
     });
 
     /** The chat at its end, its row followed on the screen: seen() is where it is, from where it stood. */
@@ -520,6 +528,29 @@ describe("a chat at its end", () => {
       expect(at.at(-1)).toBe(-40);
     });
 
+    // A phone at work: begun with the frame before, the way was behind it as it was first drawn, and the composer a line
+    // again took all of it past its place by that, and back (32px, 2027-01-02).
+    test("told in a long frame, and turned round before that is drawn: from where it stood, never past its place", () => {
+      const c = watched();
+      c.draw(<Row><p>one, and</p></Row>, 2);
+      grew(23);
+      on(16);
+      const was = c.seen();
+      frame = performance.now();
+      vi.advanceTimersByTime(200);
+      grew(100);
+      painted();
+      frame += 190;
+      vi.advanceTimersByTime(20);
+      grew(-60);
+      frame = undefined;
+      // The first 23px nearly all, a few of the 40 told since.
+      expect(was - c.seen()).toBeLessThan(30);
+      const at = c.drawn();
+      onlyUp(at);
+      expect(at.at(-1)).toBe(-63);
+    });
+
     test("a message sent: up from where it stood, the composer a line again on the way joining with no jump", async () => {
       const c = watched();
       // What the draw left for after it is done.
@@ -591,14 +622,15 @@ describe("a chat at its end", () => {
         expect(c.y("last")).toBe(was);
       });
 
-      // WebKit, a way begun midway and no frame drawn since: 80px down and up again (kumo, 2026-12-24).
-      test("a rect told as of another moment than the transform: nothing has moved by the difference", () => {
+      // WebKit, a way begun midway and no frame drawn since: 80px down and up again (kumo, 2026-12-24); only read
+      // one after the other, 1 to 3px of it (2027-01-02).
+      test.each([11, 2])("a rect told as of another moment than the transform, %ipx apart: nothing has moved by the difference", (px) => {
         const c = begin();
         c.draw(two(23), 2);
         grew(23);
         on(64);
         const was = c.y("words"), ways = plays.length;
-        stale = 23;
+        stale = off(c.el.querySelector("#words")!) + px;
         grew(0);
         stale = undefined;
         grew(0);
@@ -639,6 +671,61 @@ describe("a chat at its end", () => {
         expect(c.y("words")).toBeCloseTo(was, 0);
       });
 
+      // Nothing else changes with it: it went on, and lay on the words under it (23px of it, 2027-01-02).
+      test("a line in another form midway is cut where it was", () => {
+        const c = begin(), line = (key: string) => two(0, <div key={key} data-at="1660 34" id="new" />), el = () => c.el.querySelector<HTMLElement>("#new")!;
+        c.draw(line("a"), 2);
+        grew(40);
+        on(32);
+        const was = c.y("new");
+        expect(off(el())).toBeGreaterThan(12);
+        c.draw(line("b"), 2);
+        grew(0);
+        expect(c.y("new")).toBeCloseTo(was, 0);
+        for (let i = 0; i < 40; i++) (expect(drawnTo(el())).toBeLessThanOrEqual(c.y("last") + 3), on(16));
+      });
+
+      describe("a line of work come over words", () => {
+        /** The third message in its lines, before the last one; grown: px the first is longer by. */
+        const third = (lines: ReactNode, last: number, grown = 0) => two(grown, <div data-parts="" data-seq="3">{lines}</div>, last);
+        const words = (top: number) => <div key="words" data-parts="" data-said="a"><div data-at={`${top} 23`} id="said" /></div>;
+        const work = (key: string, top: number) => <div key={key} data-parts=""><div data-at={`${top} 28`} /></div>;
+        const said = async (first: ReactNode) => {
+          const c = open(third(first, 1689));
+          // What a draw left for after it is done.
+          await act(async () => {});
+          return { ...c, y: () => at(c)("said"), off: () => off(c.el.querySelector("#said")!) };
+        };
+
+        // No height changed by it, nobody looked: taken for just come, they were 28px further down at once and came up
+        // again (2027-01-02).
+        test("they have just taken the place of a line as tall: up from where they were", async () => {
+          const c = await said(<div key="thinks" data-parts=""><div data-at="1660 23" /></div>);
+          c.draw(third(words(1660), 1689), 2);
+          await act(async () => {});
+          const was = c.y();
+          c.draw(third([work("over", 1660), words(1688), work("under", 1711)], 1745), 2);
+          grew(56);
+          expect([c.y(), c.off()]).toEqual([was, 28]);
+        });
+
+        // WebKit's clock goes on between two frames: by the second they had gone half the way of the first, and went
+        // that far past their place and back (2027-01-02).
+        test("it was under them a moment before, and no frame drawn since: they have not moved", async () => {
+          const c = await said(words(1660)), was = c.y();
+          c.draw(third(words(1683), 1712, 23), 2);
+          grew(23);
+          on(32);
+          c.draw(third([words(1683), work("under", 1706)], 1740, 23), 2);
+          grew(28);
+          expect([c.y(), c.off()]).toEqual([was, 28]);
+          vi.advanceTimersByTime(57);
+          c.draw(third([work("over", 1683), words(1711)], 1740, 23), 2);
+          grew(0);
+          expect([c.y(), c.off()].map(Math.round)).toEqual([was, 0]);
+        });
+      });
+
       // kumo, 2027-01-02: what opens and shuts was cut by a clip-path, frames behind the lines beside it, which lay
       // on each other as long. What is seen of it ends where they go, in every frame, turned back midway too.
       describe("what opens and shuts", () => {
@@ -659,15 +746,21 @@ describe("a chat at its end", () => {
           </>
         );
         const read = (el: HTMLElement) => act(() => void el.dispatchEvent(new WheelEvent("wheel", { deltaY: -10 })));
-        /** Its steps pressed: look, as they are laid out and in each of frames after. */
+        /** Its steps pressed, on a page slow to be read (a ms at each look at the time): look, as they are laid out and
+         *  in each of frames after. */
         const press = (c: ReturnType<typeof open>, top: number, tall: number, look: () => void) => {
           const steps = c.el.querySelector<HTMLElement>("#steps")!, engine = engineOf(steps)!;
           return (opening: boolean, frames: number) => {
             engine.startFold(steps, opening);
             high += opening ? tall : -tall;
             c.draw(page(top, tall, opening ? tall : 0), 2);
+            const at = (frame = performance.now()), slow = vi.spyOn(performance, "now").mockImplementation(() => at + late++);
+            let late = 0;
             engine.commitFold(steps, opening, () => {});
-            for (look(); frames--; look()) on(16);
+            slow.mockRestore();
+            look();
+            frame = undefined;
+            for (vi.advanceTimersByTime(late); frames--; look()) on(16);
           };
         };
 
