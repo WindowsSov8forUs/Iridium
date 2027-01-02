@@ -175,8 +175,8 @@ func loginCmd(args []string, stdout, stderr io.Writer) int {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 11*time.Minute)
 	defer cancel()
-	k, err := askLogin(ctx, address, func(at, number string) {
-		fmt.Fprintf(stdout, "在已登录的设备上打开 %s\n选择 %s\n", at, number)
+	k, err := askLogin(ctx, address, func(at, what string) {
+		fmt.Fprintf(stdout, "在已登录的设备上打开 %s\n%s\n", at, what)
 	})
 	if err != nil {
 		return failed(stderr, "login", err)
@@ -189,9 +189,9 @@ func loginCmd(args []string, stdout, stderr io.Writer) int {
 }
 
 // askLogin asks the Iridium at address for a login of this terminal's and waits for a device
-// there to allow it; said is told where and the number to pick there (an Iridium from before: its
-// code to check).
-func askLogin(ctx context.Context, address string, said func(at, number string)) (keptLogin, error) {
+// there to allow it; said is told where, and what to do there: its code typed (an Iridium from
+// before 2027-01-02: its number picked).
+func askLogin(ctx context.Context, address string, said func(at, what string)) (keptLogin, error) {
 	secret := make([]byte, 32)
 	_, _ = rand.Read(secret)
 	sec := base64.RawURLEncoding.EncodeToString(secret)
@@ -217,9 +217,9 @@ func askLogin(ctx context.Context, address string, said func(at, number string))
 		return keptLogin{}, fmt.Errorf("%s 的地址是 %s：ir login %s", address, origin, origin)
 	}
 	if asked.Number > 0 {
-		said(asked.URL, strconv.Itoa(asked.Number))
+		said(asked.URL, "选择 "+strconv.Itoa(asked.Number))
 	} else {
-		said(asked.URL, asked.Code)
+		said(asked.URL, "输入代码 "+asked.Code)
 	}
 	ticket, name := "", ""
 	for ticket == "" {

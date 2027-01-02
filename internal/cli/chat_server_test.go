@@ -57,7 +57,7 @@ func TestChatServer(t *testing.T) {
 		switch r.URL.Path {
 		case "/_ir/api/app/start":
 			asked = body
-			reply(map[string]any{"id": "req1", "code": "ABC-DEF", "number": 47, "url": ts.URL + "/_ir/app?id=req1"})
+			reply(map[string]any{"id": "req1", "code": "ABC-DEF", "url": ts.URL + "/_ir/app"})
 		case "/_ir/api/app/poll":
 			if sum := sha256.Sum256([]byte(str("secret"))); str("id") != "req1" || base64.RawURLEncoding.EncodeToString(sum[:]) != asked["verifier"] {
 				w.WriteHeader(http.StatusNotFound)
@@ -135,7 +135,7 @@ func TestChatServer(t *testing.T) {
 	defer cancel()
 	at, code := "", ""
 	k, err := askLogin(ctx, ts.URL, func(a, c string) { at, code = a, c })
-	if err != nil || k.Device != "dev1" || k.Name != "kumo" || k.URL != ts.URL || code != "47" || at != ts.URL+"/_ir/app?id=req1" {
+	if err != nil || k.Device != "dev1" || k.Name != "kumo" || k.URL != ts.URL || code != "输入代码 ABC-DEF" || at != ts.URL+"/_ir/app" {
 		t.Fatalf("login: %v %+v (%s %s)", err, k, at, code)
 	}
 	if asked["cli"] != true || asked["name"] == "" {

@@ -18,42 +18,45 @@ import (
 
 type appStartReply struct {
 	ID, Code, URL string
-	Number        int
-	OneKey        bool
 }
 
 type appPollReply struct {
 	Status, Ticket, Name string
-	Seen                 bool
-}
-
-// number is what request id's new device shows (0: no such request).
-func (h *harness) number(id string) int {
-	h.w.apps.mu.Lock()
-	defer h.w.apps.mu.Unlock()
-	if l, ok := h.w.apps.m[id]; ok {
-		return l.number
-	}
-	return 0
 }
 
 // startApp is the app's first step: no cookie, no Origin (not a page); from the browser's network.
-func (h *harness) startApp(name, secret string) appStartReply { return h.startAppAt("", name, secret) }
+func (h *harness) startApp(name, secret string) appStartReply {
+	return h.startAppAt("", name, secret, 0)
+}
 
-// startAppAt is startApp from remote ("": the browser's network).
-func (h *harness) startAppAt(remote, name, secret string) appStartReply {
+// startAppAt is startApp from remote ("": the browser's network), the app listening at port.
+func (h *harness) startAppAt(remote, name, secret string, port int) appStartReply {
 	h.t.Helper()
 	v := sha256.Sum256([]byte(secret))
 	w := h.do(req{method: "POST", path: "/_ir/api/app/start", noCookie: true, header: map[string]string{"Origin": "", "Sec-Fetch-Site": ""}, remote: remote,
-		body: appStartRequest{Name: name, Verifier: base64.RawURLEncoding.EncodeToString(v[:])}})
+		body: appStartRequest{Name: name, Port: port, Verifier: base64.RawURLEncoding.EncodeToString(v[:])}})
 	wantStatus(h.t, w, http.StatusOK)
 	return decode[appStartReply](h.t, w)
 }
 
 func (h *harness) pollApp(id, secret string) (appPollReply, int) {
 	h.t.Helper()
+	return h.pollAppWith(id, secret, "")
+}
+
+// typeCode types code on the logged-in device the harness is: its request's id.
+func (h *harness) typeCode(code string) string {
+	h.t.Helper()
+	w := h.do(req{method: "POST", path: "/_ir/api/app/code", body: map[string]string{"code": code}})
+	wantStatus(h.t, w, http.StatusOK)
+	return decode[map[string]string](h.t, w)["id"]
+}
+
+// pollAppWith is pollApp with the code a browser brought the app.
+func (h *harness) pollAppWith(id, secret, code string) (appPollReply, int) {
+	h.t.Helper()
 	w := h.do(req{method: "POST", path: "/_ir/api/app/poll", noCookie: true, header: map[string]string{"Origin": "", "Sec-Fetch-Site": ""},
-		body: appPollRequest{ID: id, Secret: secret}})
+		body: appPollRequest{ID: id, Secret: secret, Code: code}})
 	if w.Code != http.StatusOK {
 		return appPollReply{}, w.Code
 	}
@@ -83,11 +86,10 @@ func TestAppLogin(t *testing.T) {
 	h.cookie = ""
 	wantStatus(t, h.do(req{method: "POST", path: "/_ir/api/app/info", body: appIDRequest{ID: s.ID}}), http.StatusUnauthorized)
 	h.cookie = browser
-	wantStatus(t, h.do(req{method: "POST", path: "/_ir/api/app/answer", body: appIDRequest{ID: s.ID, Allow: true, Pick: h.number(s.ID)},
+	wantStatus(t, h.do(req{method: "POST", path: "/_ir/api/app/answer", body: appIDRequest{ID: s.ID, Allow: true},
 		header: map[string]string{"Origin": "https://evil.test", "Sec-Fetch-Site": "cross-site"}}), http.StatusForbidden)
-	// The app's, from the browser's network: 允许 alone, no numbers.
 	info := decode[map[string]any](t, h.do(req{method: "POST", path: "/_ir/api/app/info", body: appIDRequest{ID: s.ID}}))
-	if info["name"] != "kumo-mac" || info["code"] != nil || info["choices"] != nil {
+	if info["name"] != "kumo-mac" || info["code"] != nil || info["old"] != false {
 		t.Fatalf("info: %v", info)
 	}
 	wantStatus(t, h.do(req{method: "POST", path: "/_ir/api/app/answer", body: appIDRequest{ID: s.ID, Allow: true}}), http.StatusOK)
@@ -163,13 +165,12 @@ func TestAddDevice(t *testing.T) {
 	// The logged-in browser types the code it shows (as typed: lower case, a space for the dash),
 	// and has its id; a code that names none is a failure.
 	h.cookie, h.ua = issued, uaWindows
+	// Who was handed its id alone cannot allow it: its code was not typed here.
+	wantStatus(t, h.do(req{method: "POST", path: "/_ir/api/app/info", body: appIDRequest{ID: id}}), http.StatusNotFound)
+	wantStatus(t, h.do(req{method: "POST", path: "/_ir/api/app/answer", body: appIDRequest{ID: id, Allow: true}}), http.StatusNotFound)
 	typed := strings.ToLower(strings.Replace(st["code"].(string), "-", " ", 1))
 	if got := decode[map[string]string](t, h.do(req{method: "POST", path: "/_ir/api/app/code", body: map[string]string{"code": typed}})); got["id"] != id {
 		t.Fatalf("by its code: %v", got)
-	}
-	// Typed: the new device's page is told so (it shows its number then).
-	if p, _ := h.pollApp(id, "page secret"); p.Status != "pending" || !p.Seen {
-		t.Fatalf("poll once its code is typed: %+v", p)
 	}
 	wantStatus(t, h.do(req{method: "POST", path: "/_ir/api/app/code", body: map[string]string{"code": "000-000"}}), http.StatusNotFound)
 	// Not logged in, nothing.
@@ -177,10 +178,10 @@ func TestAddDevice(t *testing.T) {
 	wantStatus(t, h.do(req{method: "POST", path: "/_ir/api/app/code", body: map[string]string{"code": typed}}), http.StatusUnauthorized)
 	h.cookie = issued
 	info := decode[map[string]any](t, h.do(req{method: "POST", path: "/_ir/api/app/info", body: appIDRequest{ID: id}}))
-	if info["platform"] != "iPhone · Safari" || info["app"] != false || info["code"] != nil || len(info["choices"].([]any)) != 3 {
+	if info["platform"] != "iPhone · Safari" || info["app"] != false || info["code"] != nil {
 		t.Fatalf("info: %v", info)
 	}
-	wantStatus(t, h.do(req{method: "POST", path: "/_ir/api/app/answer", body: appIDRequest{ID: id, Allow: true, Pick: h.number(id)}}), http.StatusOK)
+	wantStatus(t, h.do(req{method: "POST", path: "/_ir/api/app/answer", body: appIDRequest{ID: id, Allow: true}}), http.StatusOK)
 
 	h.cookie, h.ua = "", uaIPhone
 	p, _ := h.pollApp(id, "page secret")
@@ -204,16 +205,18 @@ func TestAddDevice(t *testing.T) {
 	// The phone, come in so, allows no other device.
 	h.cookie, h.ua = "", uaWindows
 	w = h.do(req{method: "POST", path: "/_ir/api/app/start", body: appStartRequest{Device: true, Verifier: base64.RawURLEncoding.EncodeToString(v[:])}})
-	other := decode[map[string]any](t, w)["id"].(string)
+	asked := decode[appStartReply](t, w)
+	other := asked.ID
 	h.cookie = added
 	wantStatus(t, h.do(req{method: "POST", path: "/_ir/api/app/info", body: appIDRequest{ID: other}}), http.StatusForbidden)
-	wantStatus(t, h.do(req{method: "POST", path: "/_ir/api/app/answer", body: appIDRequest{ID: other, Allow: true, Pick: h.number(other)}}), http.StatusForbidden)
+	wantStatus(t, h.do(req{method: "POST", path: "/_ir/api/app/answer", body: appIDRequest{ID: other, Allow: true}}), http.StatusForbidden)
 	if p, _ := h.pollApp(other, "page secret"); p.Status != "pending" {
 		t.Fatalf("allowed by an added device: %+v", p)
 	}
 	// The one issued may.
 	h.cookie = issued
-	wantStatus(t, h.do(req{method: "POST", path: "/_ir/api/app/answer", body: appIDRequest{ID: other, Allow: true, Pick: h.number(other)}}), http.StatusOK)
+	h.typeCode(asked.Code)
+	wantStatus(t, h.do(req{method: "POST", path: "/_ir/api/app/answer", body: appIDRequest{ID: other, Allow: true}}), http.StatusOK)
 
 	// One client holds a few at once at most: asking past that drops its oldest, never refused
 	// (a login page shown again and again; kumo, 2026-12-02), and never counted a failure.
@@ -264,11 +267,11 @@ func TestAppLoginDeniedAndExpired(t *testing.T) {
 	if _, code := h.pollApp(s.ID, "s2"); code != http.StatusNotFound {
 		t.Fatalf("expired: %d", code)
 	}
-	wantStatus(t, h.do(req{method: "POST", path: "/_ir/api/app/answer", body: appIDRequest{ID: s.ID, Allow: true, Pick: h.number(s.ID)}}), http.StatusNotFound)
+	wantStatus(t, h.do(req{method: "POST", path: "/_ir/api/app/answer", body: appIDRequest{ID: s.ID, Allow: true}}), http.StatusNotFound)
 
 	// A ticket not used in time is gone.
 	s = h.startApp("slow", "s3")
-	wantStatus(t, h.do(req{method: "POST", path: "/_ir/api/app/answer", body: appIDRequest{ID: s.ID, Allow: true, Pick: h.number(s.ID)}}), http.StatusOK)
+	wantStatus(t, h.do(req{method: "POST", path: "/_ir/api/app/answer", body: appIDRequest{ID: s.ID, Allow: true}}), http.StatusOK)
 	p, _ := h.pollApp(s.ID, "s3")
 	h.clock.Advance(AppTicketTTL)
 	h.cookie = ""
@@ -301,10 +304,13 @@ func TestCLILogin(t *testing.T) {
 		s := decode[appStartReply](t, w)
 		h.secrets = append(h.secrets, s.ID)
 		h.cookie = browser
+		if s.URL != testOrigin+"/_ir/app" || h.typeCode(s.Code) != s.ID {
+			t.Fatalf("start: %+v", s)
+		}
 		if info := decode[map[string]any](t, h.do(req{method: "POST", path: "/_ir/api/app/info", body: appIDRequest{ID: s.ID}})); info["cli"] != true || info["app"] != false || info["name"] != "box" {
 			t.Fatalf("info: %v", info)
 		}
-		wantStatus(t, h.do(req{method: "POST", path: "/_ir/api/app/answer", body: appIDRequest{ID: s.ID, Allow: true, Pick: h.number(s.ID)}}), http.StatusOK)
+		wantStatus(t, h.do(req{method: "POST", path: "/_ir/api/app/answer", body: appIDRequest{ID: s.ID, Allow: true}}), http.StatusOK)
 		p, _ := h.pollApp(s.ID, secret)
 		if p.Status != "allowed" || p.Ticket == "" {
 			t.Fatalf("poll: %+v", p)
@@ -339,7 +345,7 @@ func TestCLILogin(t *testing.T) {
 	v := sha256.Sum256([]byte("three"))
 	s := decode[appStartReply](t, h.do(req{method: "POST", path: "/_ir/api/app/start", noCookie: true, header: map[string]string{"Origin": "", "Sec-Fetch-Site": ""},
 		body: appStartRequest{Name: "other", CLI: true, Verifier: base64.RawURLEncoding.EncodeToString(v[:])}}))
-	wantStatus(t, h.do(req{method: "POST", path: "/_ir/api/app/answer", body: appIDRequest{ID: s.ID, Allow: true, Pick: h.number(s.ID)}}), http.StatusForbidden)
+	wantStatus(t, h.do(req{method: "POST", path: "/_ir/api/app/answer", body: appIDRequest{ID: s.ID, Allow: true}}), http.StatusForbidden)
 	// Its key gets it the next cookie.
 	h.clock.Advance(time.Hour)
 	if _, code := h.whoami(); code != http.StatusUnauthorized {
@@ -352,149 +358,68 @@ func TestCLILogin(t *testing.T) {
 	h.noSecretsLogged()
 }
 
-// Number matching: the logged-in device is offered three different numbers, the new device's
-// among them; the right one picked allows, a wrong one (or none) turns the request down.
-func TestAppLoginNumber(t *testing.T) {
-	for range 2000 {
-		n, c := newNumbers()
-		if !slices.Contains(c[:], n) || c[0] == c[1] || c[1] == c[2] || c[0] == c[2] {
-			t.Fatalf("numbers: %d %v", n, c)
-		}
-		for _, x := range c {
-			if x < 10 || x > 99 {
-				t.Fatalf("out of range: %v", c)
-			}
-		}
-	}
-
+// The desktop app's login allowed in a browser on another network than the app's: the browser is
+// sent to the app on its own computer with a code, and only the app that got it is let in. One
+// asking as an app from another computer, allowed by mistake, gets nothing.
+func TestAppLoginElsewhere(t *testing.T) {
 	h := newHarness(t, testOrigin)
 	a := &authenticator{t: t, origin: testOrigin}
 	wantStatus(t, h.join(a, h.setupToken(), ptr("Kumo")), http.StatusOK)
-	browser := h.cookie
-	info := func(id string) []int {
-		return decode[struct{ Choices []int }](t, h.do(req{method: "POST", path: "/_ir/api/app/info", body: appIDRequest{ID: id}})).Choices
-	}
-
-	// The app's from another network than the browser's: matched as any other.
 	const elsewhere = "203.0.113.9:5000"
-	// The right one: allowed.
-	s := h.startAppAt(elsewhere, "right", "s1")
-	h.secrets = append(h.secrets, s.ID)
-	if s.Number < 10 || s.Number > 99 || !slices.Contains(info(s.ID), s.Number) {
-		t.Fatalf("start %+v, offered %v", s, info(s.ID))
+	old := func(id string) any {
+		return decode[map[string]any](t, h.do(req{method: "POST", path: "/_ir/api/app/info", body: appIDRequest{ID: id}}))["old"]
 	}
-	h.cookie = browser
-	wantStatus(t, h.do(req{method: "POST", path: "/_ir/api/app/answer", body: appIDRequest{ID: s.ID, Allow: true, Pick: s.Number}}), http.StatusOK)
-	if p, _ := h.pollApp(s.ID, "s1"); p.Status != "allowed" || p.Ticket == "" {
-		t.Fatalf("right pick: %+v", p)
+	allow := func(id string) *httptest.ResponseRecorder {
+		return h.do(req{method: "POST", path: "/_ir/api/app/answer", body: appIDRequest{ID: id, Allow: true}})
 	}
 
-	// A wrong one of those offered: turned down, and gone; no second try.
-	s = h.startAppAt(elsewhere, "wrong", "s2")
+	s := h.startAppAt(elsewhere, "kumo-mac", "s1", 40123)
 	h.secrets = append(h.secrets, s.ID)
-	wrong := 0
-	for _, x := range info(s.ID) {
-		if x != s.Number {
-			wrong = x
+	if old(s.ID) != false {
+		t.Fatal("an app that listens said old")
+	}
+	w := allow(s.ID)
+	wantStatus(t, w, http.StatusOK)
+	to, _ := decode[map[string]any](t, w)["to"].(string)
+	code, ok := strings.CutPrefix(to, "http://127.0.0.1:40123/?code=")
+	if !ok || code == "" {
+		t.Fatalf("to %q", to)
+	}
+	h.secrets = append(h.secrets, code)
+	for _, c := range []string{"", "a guess"} {
+		if p, _ := h.pollAppWith(s.ID, "s1", c); p.Status != "pending" || p.Ticket != "" {
+			t.Fatalf("with the code %q: %+v", c, p)
 		}
 	}
-	w := h.do(req{method: "POST", path: "/_ir/api/app/answer", body: appIDRequest{ID: s.ID, Allow: true, Pick: wrong}})
-	wantStatus(t, w, http.StatusForbidden)
-	if e := decode[apiError](t, w); e.Code != "wrong_number" {
-		t.Fatalf("wrong pick: %+v", e)
-	}
-	wantStatus(t, h.do(req{method: "POST", path: "/_ir/api/app/answer", body: appIDRequest{ID: s.ID, Allow: true, Pick: s.Number}}), http.StatusConflict)
-	if p, _ := h.pollApp(s.ID, "s2"); p.Status != "denied" || p.Ticket != "" {
-		t.Fatalf("after a wrong pick: %+v", p)
-	}
-	if _, code := h.pollApp(s.ID, "s2"); code != http.StatusNotFound {
-		t.Fatalf("a wrong pick's request kept: %d", code)
-	}
-
-	// Allowed with no number picked (a page from before): turned down too.
-	s = h.startAppAt(elsewhere, "none", "s3")
-	h.secrets = append(h.secrets, s.ID)
-	wantStatus(t, h.do(req{method: "POST", path: "/_ir/api/app/answer", body: appIDRequest{ID: s.ID, Allow: true}}), http.StatusForbidden)
-	if p, _ := h.pollApp(s.ID, "s3"); p.Status != "denied" {
-		t.Fatalf("no pick: %+v", p)
-	}
-}
-
-// The desktop app's login is one key from a browser on its network (kumo, 2026-12-08: the app is
-// at hand); from elsewhere its number is to be picked, and the app is told to show it (seen). The
-// others (ir at a terminal, a browser's) are matched from anywhere.
-func TestAppLoginOneKey(t *testing.T) {
-	h := newHarness(t, testOrigin)
-	a := &authenticator{t: t, origin: testOrigin}
-	wantStatus(t, h.join(a, h.setupToken(), ptr("Kumo")), http.StatusOK)
-	info := func(id, remote string) map[string]any {
-		return decode[map[string]any](t, h.do(req{method: "POST", path: "/_ir/api/app/info", body: appIDRequest{ID: id}, remote: remote}))
-	}
-	answer := func(id string, pick int, remote string) int {
-		return h.do(req{method: "POST", path: "/_ir/api/app/answer", body: appIDRequest{ID: id, Allow: true, Pick: pick}, remote: remote}).Code
-	}
-
-	// From the app's network: no numbers, 允许 alone; the app shows none.
-	s := h.startApp("kumo-mac", "s1")
-	h.secrets = append(h.secrets, s.ID)
-	if !s.OneKey || s.Number == 0 {
-		t.Fatalf("start: %+v", s)
-	}
-	if i := info(s.ID, ""); i["choices"] != nil || i["app"] != true {
-		t.Fatalf("info: %v", i)
-	}
-	if p, _ := h.pollApp(s.ID, "s1"); p.Status != "pending" || p.Seen {
-		t.Fatalf("poll: %+v", p)
-	}
-	if code := answer(s.ID, 0, ""); code != http.StatusOK {
-		t.Fatalf("one key: %d", code)
-	}
-	p, _ := h.pollApp(s.ID, "s1")
-	if p.Status != "allowed" || p.Ticket == "" {
-		t.Fatalf("after one key: %+v", p)
+	p, _ := h.pollAppWith(s.ID, "s1", code)
+	if p.Status != "allowed" || p.Ticket == "" || p.Name != "Kumo" {
+		t.Fatalf("with its code: %+v", p)
 	}
 	h.secrets = append(h.secrets, p.Ticket)
 
-	// From another network than the app's: three numbers, the app told (seen); no pick, or a
-	// wrong one, turns it down.
-	for _, pick := range []string{"none", "wrong", "right"} {
-		s := h.startAppAt("203.0.113.9:5000", "kumo-mac", "s-"+pick)
-		h.secrets = append(h.secrets, s.ID)
-		c := info(s.ID, "")["choices"]
-		if c == nil || !slices.Contains(c.([]any), any(float64(s.Number))) {
-			t.Fatalf("%s: choices %v", pick, c)
-		}
-		if p, _ := h.pollApp(s.ID, "s-"+pick); p.Status != "pending" || !p.Seen {
-			t.Fatalf("%s: poll %+v: the app not told to show its number", pick, p)
-		}
-		n, want := 0, http.StatusForbidden
-		switch pick {
-		case "wrong":
-			n = s.Number%89 + 10 // another two-digit number
-			if n == s.Number {
-				n++
-			}
-		case "right":
-			n, want = s.Number, http.StatusOK
-		}
-		if code := answer(s.ID, n, ""); code != want {
-			t.Fatalf("%s: answer %d, want %d", pick, code, want)
-		}
+	// Turned down after: no code helps.
+	s = h.startAppAt(elsewhere, "kumo-mac", "s2", 40123)
+	to, _ = decode[map[string]any](t, allow(s.ID))["to"].(string)
+	wantStatus(t, h.do(req{method: "POST", path: "/_ir/api/app/answer", body: appIDRequest{ID: s.ID}}), http.StatusOK)
+	_, code, _ = strings.Cut(to, "code=")
+	if p, _ := h.pollAppWith(s.ID, "s2", code); p.Status != "denied" {
+		t.Fatalf("turned down: %+v", p)
 	}
 
-	// ir at a terminal, from the browser's own network: still its number.
-	v := sha256.Sum256([]byte("s-cli"))
-	w := h.do(req{method: "POST", path: "/_ir/api/app/start", noCookie: true, header: map[string]string{"Origin": "", "Sec-Fetch-Site": ""},
-		body: appStartRequest{Name: "kumo-mac", CLI: true, Verifier: base64.RawURLEncoding.EncodeToString(v[:])}})
-	cli := decode[map[string]any](t, w)
-	id := cli["id"].(string)
-	h.secrets = append(h.secrets, id)
-	if cli["oneKey"] != false || info(id, "")["choices"] == nil {
-		t.Fatalf("cli: start %v", cli)
+	// An app from before listens nowhere: it is to be updated, never allowed from elsewhere.
+	s = h.startAppAt(elsewhere, "kumo-mac", "s3", 0)
+	if old(s.ID) != true {
+		t.Fatal("an app from before not said old")
 	}
-	if code := answer(id, 0, ""); code != http.StatusForbidden {
-		t.Fatalf("cli allowed with no number: %d", code)
+	wantStatus(t, allow(s.ID), http.StatusNotFound)
+	if p, _ := h.pollApp(s.ID, "s3"); p.Status != "pending" {
+		t.Fatalf("an app from before: %+v", p)
 	}
+	v := base64.RawURLEncoding.EncodeToString(make([]byte, 32))
+	for _, port := range []int{80, -1, 70000} {
+		wantStatus(t, h.do(req{method: "POST", path: "/_ir/api/app/start", noCookie: true, body: appStartRequest{Name: "x", Port: port, Verifier: v}}), http.StatusBadRequest)
+	}
+	h.noSecretsLogged()
 }
 
 func TestAppStartRequestOrigin(t *testing.T) {

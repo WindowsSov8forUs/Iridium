@@ -20,6 +20,7 @@ const EN: Record<string, string> = {
   更新中: "Updating",
   "在浏览器中核对代码 {code} 后允许": "Check code {code} in the browser, then allow",
   "在浏览器中选择 {n}": "Pick {n} in the browser",
+  打开浏览器: "Open browser",
   在浏览器中允许: "Allow in the browser",
   "无法连接应用": "Can't reach the app",
   添加服务器: "Add server",

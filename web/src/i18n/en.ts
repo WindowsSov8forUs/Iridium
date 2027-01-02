@@ -2135,7 +2135,6 @@ export const en: Dict = {
   "code.bad_proof": "Device check failed",
   "code.bad_key": "Not a valid device key",
   "code.bad_origin": "The address is not this Iridium's",
-  "code.wrong_number": "The numbers do not match",
   "code.no_such_code": "The pairing code is invalid or expired",
   "code.invalid_invite": "The invite is invalid, used or expired",
   "code.app_expired": "The app's sign-in request expired",

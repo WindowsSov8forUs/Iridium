@@ -413,6 +413,4 @@ export const FAULTS = {
   use_cmd_or_ps: { told: true },
   /** cmd and ps are for Windows */
   use_sh: { told: true },
-  /** not the number shown on the other device */
-  wrong_number: { told: false },
 } as const;

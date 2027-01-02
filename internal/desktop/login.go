@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -24,6 +25,8 @@ import (
 // The app's login (docs/app.md "登录", internal/webapp/applogin.go): its web view has no passkey,
 // so the person allows it from the system's browser, where theirs is. The app holds a secret the
 // browser never sees; only with it does the Iridium hand over the ticket that logs the web view in.
+// A browser that reaches the Iridium from another network than the app brings its yes here itself,
+// at 127.0.0.1 (listenBrowser).
 // An issued link needs no passkey: the app's own window opens it (joinInApp), no browser.
 
 var httpc = &http.Client{Timeout: 15 * time.Second}
@@ -34,15 +37,14 @@ var pollEvery = 2 * time.Second
 type loginStart struct {
 	ID   string `json:"id"`
 	Code string `json:"code"`
-	// Number: the one to pick in the browser (number matching, 2026-12-08); 0 from an Iridium
-	// from before, which shows its code instead.
+	// Number: the one to pick in the browser, of an Iridium from before 2027-01-02.
 	Number int    `json:"number"`
 	URL    string `json:"url"`
 	// Join: an issued link the app's own window opens logs in by this request too (joinInApp);
 	// an Iridium from before 2026-12-07 says nothing: the browser's way.
 	Join bool `json:"join"`
-	// OneKey: allowed by one key in a browser on this network (kumo, 2026-12-08): no number shown
-	// till the poll says seen (the page offers numbers: a browser elsewhere), then Number.
+	// OneKey: allowed by one key. An Iridium from before with a Number has it picked once the poll
+	// says seen (a browser on another network).
 	OneKey bool `json:"oneKey"`
 }
 
@@ -52,6 +54,7 @@ var logins = struct {
 	mu   sync.Mutex
 	at   string
 	stop context.CancelFunc
+	page func() error // opens its page in the browser again
 }{}
 
 // stopLogins ends the wait for any login (one at a time: another is begun).
@@ -60,7 +63,7 @@ func stopLogins() {
 	defer logins.mu.Unlock()
 	if logins.stop != nil {
 		logins.stop()
-		logins.at, logins.stop = "", nil
+		logins.at, logins.stop, logins.page = "", nil, nil
 	}
 }
 
@@ -70,7 +73,7 @@ func stopLogin(server string) {
 	defer logins.mu.Unlock()
 	if logins.at == server && logins.stop != nil {
 		logins.stop()
-		logins.at, logins.stop = "", nil
+		logins.at, logins.stop, logins.page = "", nil, nil
 	}
 }
 
@@ -82,11 +85,19 @@ func browserLogin(server, name string, open func(string) error, said func(map[st
 	if logins.stop != nil {
 		logins.stop()
 	}
-	logins.at, logins.stop = server, cancel
+	logins.at, logins.stop, logins.page = server, cancel, nil
 	logins.mu.Unlock()
+	opened := func(page string) error {
+		logins.mu.Lock()
+		if ctx.Err() == nil {
+			logins.page = func() error { return open(page) }
+		}
+		logins.mu.Unlock()
+		return open(page)
+	}
 	go func() {
 		defer cancel()
-		ticket, who, err := loginFlow(ctx, server, name, open, said)
+		ticket, who, err := loginFlow(ctx, server, name, opened, said)
 		switch {
 		case errors.Is(err, context.Canceled):
 		case err != nil:
@@ -95,6 +106,17 @@ func browserLogin(server, name string, open func(string) error, said func(map[st
 			done(finishLink(server, ticket), who)
 		}
 	}()
+}
+
+// reopenLogin opens the page of the login that waits again: the same request.
+func reopenLogin() error {
+	logins.mu.Lock()
+	page := logins.page
+	logins.mu.Unlock()
+	if page == nil {
+		return nil
+	}
+	return page()
 }
 
 // openLogin opens a login's page in the person's browser; a phone's over the app, which puts it
@@ -109,15 +131,54 @@ func openLogin(page string) error {
 // finishLink is where the window logs in to server with ticket.
 func finishLink(server, ticket string) string { return server + "/_ir/app/finish?ticket=" + ticket }
 
+// listenBrowser listens on this computer for the browser that allowed the app's login from another
+// network than the app's (applogin.go apiAppAnswer): the code it brings is told, and it is led
+// back to server's page. port 0: no listening here; a browser on this network needs none.
+func listenBrowser(server string) (port int, code <-chan string, stop func()) {
+	got := make(chan string, 1)
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		appLog()("login: %v", err)
+		return 0, got, func() {}
+	}
+	srv := &http.Server{ReadHeaderTimeout: 10 * time.Second, Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		c := r.URL.Query().Get("code")
+		if r.Method != http.MethodGet || r.URL.Path != "/" || c == "" {
+			http.NotFound(w, r)
+			return
+		}
+		select { // the last one brought counts
+		case <-got:
+		default:
+		}
+		select {
+		case got <- c:
+		default:
+		}
+		w.Header().Set("Referrer-Policy", "no-referrer")
+		http.Redirect(w, r, server+"/_ir/app?done", http.StatusSeeOther)
+	})}
+	go func() { _ = srv.Serve(ln) }()
+	return ln.Addr().(*net.TCPAddr).Port, got, func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		_ = srv.Shutdown(ctx)
+		_ = srv.Close()
+	}
+}
+
 // startLogin asks server for the app's login (app/start) as the computer name: the request, and
-// the secret only the app holds.
-func startLogin(ctx context.Context, server, name string) (loginStart, string, error) {
+// the secret only the app holds. port: where the app listens for its browser (0: nowhere).
+func startLogin(ctx context.Context, server, name string, port int) (loginStart, string, error) {
 	raw := make([]byte, 32)
 	_, _ = rand.Read(raw)
 	secret := base64.RawURLEncoding.EncodeToString(raw)
 	sum := sha256.Sum256([]byte(secret))
 	var st loginStart
-	start := map[string]string{"name": name, "verifier": base64.RawURLEncoding.EncodeToString(sum[:])}
+	start := map[string]any{"name": name, "verifier": base64.RawURLEncoding.EncodeToString(sum[:])}
+	if port != 0 {
+		start["port"] = port
+	}
 	if err := post(ctx, server+"/_ir/api/app/start", start, &st); err != nil {
 		return st, "", fmt.Errorf("无法登录：%v", err)
 	}
@@ -137,7 +198,7 @@ func joinInApp(ctx context.Context, server, invite, name, asked string) (link st
 	if _, tok, _ := strings.Cut(invite, "#"); tok == "" {
 		return "", false, nil
 	}
-	st, secret, err := startLogin(ctx, server, name)
+	st, secret, err := startLogin(ctx, server, name, 0)
 	if err != nil || !st.Join {
 		return "", false, err
 	}
@@ -164,7 +225,9 @@ func appJoinLink(server, invite, id, secret, asked string) (string, bool) {
 
 // loginFlow is the ticket, and the name of the login that allowed it.
 func loginFlow(ctx context.Context, server, name string, open func(string) error, said func(map[string]string)) (string, string, error) {
-	st, secret, err := startLogin(ctx, server, name)
+	port, brought, stop := listenBrowser(server)
+	defer stop()
+	st, secret, err := startLogin(ctx, server, name, port)
 	if err != nil {
 		return "", "", err
 	}
@@ -181,22 +244,24 @@ func loginFlow(ctx context.Context, server, name string, open func(string) error
 		return "", "", fmt.Errorf("无法打开浏览器：%v", err)
 	}
 	told := !st.OneKey || st.Number == 0
+	code := ""
 	for {
 		select {
 		case <-ctx.Done():
 			return "", "", ctx.Err()
+		case code = <-brought:
 		case <-time.After(pollEvery):
 		}
 		var p struct {
 			Status, Ticket, Name string
 			Seen                 bool
 		}
-		err := post(ctx, server+"/_ir/api/app/poll", map[string]string{"id": st.ID, "secret": secret}, &p)
+		err := post(ctx, server+"/_ir/api/app/poll", map[string]string{"id": st.ID, "secret": secret, "code": code}, &p)
 		var se statusError
 		switch {
 		case err == nil && p.Status == "pending" && p.Seen && !told:
 			told = true
-			number() // a browser elsewhere offers numbers: this one to pick
+			number()
 		case errors.As(err, &se) && se == http.StatusNotFound:
 			return "", "", errors.New("已过期，请重新登录")
 		case err != nil:

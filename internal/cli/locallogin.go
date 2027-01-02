@@ -15,7 +15,6 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"time"
 
@@ -140,11 +139,7 @@ func localLoginCmd(stdout, stderr io.Writer) int {
 		return failed(stderr, "login", err)
 	}
 	if got.Pending {
-		pick := got.Code
-		if got.Number > 0 {
-			pick = strconv.Itoa(got.Number)
-		}
-		fmt.Fprintf(stdout, "在已登录的设备上打开 %s\n选择 %s\n", got.URL, pick)
+		fmt.Fprintf(stdout, "在已登录的设备上打开 %s\n输入代码 %s\n", got.URL, got.Code)
 		ctx, cancel := context.WithTimeout(context.Background(), 11*time.Minute)
 		defer cancel()
 		id := got.ID

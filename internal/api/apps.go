@@ -211,7 +211,6 @@ type LocalLoginReply struct {
 	Pending bool   `json:"pending,omitempty"`
 	ID      string `json:"id,omitempty"`
 	Code    string `json:"code,omitempty"`
-	Number  int    `json:"number,omitempty"`
 	URL     string `json:"url,omitempty"`
 }
 

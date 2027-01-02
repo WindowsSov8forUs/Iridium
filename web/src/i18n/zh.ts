@@ -2135,7 +2135,6 @@ export const zh = {
   "code.bad_proof": "设备验证失败",
   "code.bad_key": "设备密钥无效",
   "code.bad_origin": "访问地址与本机不符",
-  "code.wrong_number": "数字不匹配",
   "code.no_such_code": "配对码无效或已过期",
   "code.invalid_invite": "邀请无效、已使用或已过期",
   "code.app_expired": "应用登录请求已过期",

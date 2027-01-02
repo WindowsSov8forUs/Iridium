@@ -64,15 +64,13 @@ const S = {
   back: ['返回', 'Back'],
   asks: ['请求登录', 'Asks to sign in'],
   newDevice: ['新设备', 'New device'],
-  pickLabel: ['选择对方显示的数字', 'The number it shows'],
-  addPick: ['在已登录的设备上选择这个数字', 'Pick this number on the signed-in device'],
-  wrongNumber: ['数字不对，已拒绝', 'Wrong number. Denied.'],
   addedDevice: ['这个浏览器由其他设备添加，不能再添加设备', 'This browser was added by another device and cannot add one'],
   allow: ['允许', 'Allow'],
   deny: ['拒绝', 'Deny'],
   appAllowed: ['已登录', 'Signed in'],
   appBack: ['回到 Iridium 应用', 'Back to the Iridium app'],
   deviceAllowed: ['已添加', 'Added'],
+  appOld: ['请先更新 Iridium 应用', 'Update the Iridium app first'],
   appDenied: ['已拒绝', 'Denied'],
   appExpired: ['请求无效或已过期', 'This request is invalid or expired'],
   passkey: ['通行密钥', 'Passkey'],
@@ -561,7 +559,7 @@ async function askAdd() {
   const verifier = bufToB64u(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(secret)));
   const s = await api('/_ir/api/app/start', { device: true, verifier });
   if (s.status !== 200) return { error: requestError(s) };
-  const a = { id: s.data.id, code: s.data.code, number: s.data.number, secret, at: Date.now() };
+  const a = { id: s.data.id, code: s.data.code, secret, at: Date.now() };
   try { sessionStorage.setItem(ADD_KEY, JSON.stringify(a)); } catch { /* storage unavailable */ }
   return a;
 }
@@ -572,14 +570,10 @@ function dropAdd() {
   try { sessionStorage.removeItem(ADD_KEY); } catch { /* storage unavailable */ }
 }
 
-/** Its code, typed on a signed-in device; once typed there (seen), its number in its place, the
- *  one to pick there (number matching). */
-function drawAdd(a, seen) {
-  const pick = seen && a.number;
-  $('add-code').textContent = pick ? String(a.number) : a.code;
-  $('add-code').classList.toggle('number', !!pick);
-  // Where the signed-in device types it: the identity page has no 添加设备 (kumo, 2026-12-07).
-  document.querySelector('#add .note').textContent = pick ? t('addPick') : t('addHint').replace('{url}', location.host + '/_ir/app');
+/** Its code, and where a signed-in device types it: the identity page has no 添加设备 (kumo, 2026-12-07). */
+function drawAdd(a) {
+  $('add-code').textContent = a.code;
+  document.querySelector('#add .note').textContent = t('addHint').replace('{url}', location.host + '/_ir/app');
 }
 
 /** One state of the login view's cell: the two ways, or 添加设备. */
@@ -606,7 +600,7 @@ async function startAdd(then) {
     let p;
     try { p = await api('/_ir/api/app/poll', { id: a.id, secret: a.secret }); } catch { addTimer = setTimeout(poll, 4000); return; }
     if (p.status === 404 || p.data.status === 'denied') return dropAdd(), startAdd(then); // over: a new one
-    if (p.data.status !== 'allowed') { drawAdd(a, p.data.seen); addTimer = setTimeout(poll, 2000); return; }
+    if (p.data.status !== 'allowed') { addTimer = setTimeout(poll, 2000); return; }
     const k = await newKey();
     const f = await api('/_ir/api/app/finish', { ticket: p.data.ticket, key: k ? k.pub : undefined });
     dropAdd();
@@ -922,7 +916,9 @@ async function initLogin() {
 
 /** The page as it is on a logged-in device: another asks to log in as this login. */
 async function initApp() {
-  const id = new URLSearchParams(location.search).get('id') || '';
+  const q = new URLSearchParams(location.search);
+  if (q.has('done')) return allowed(true, true); // led back by the app, which has its yes
+  const id = q.get('id') || '';
   // With no id the logged-in device is entering another device's code.
   const then = () => (id ? showApp(id) : showCode());
   const s = await loginSession(then, initApp);
@@ -979,6 +975,7 @@ async function showApp(id) {
   const r = await api('/_ir/api/app/info', { id });
   if (r.status === 403 && r.data.code === 'added_device') return done(t('addedDevice'));
   if (r.status !== 200 || r.data.answered) return done(t('appExpired'));
+  if (r.data.old) return done(t('appOld'));
   view('app');
   const named = r.data.app || r.data.cli;
   // What asks at the top left: its face (a computer, or a phone), its badge, its name; 请求登录 · where.
@@ -989,26 +986,18 @@ async function showApp(id) {
   $('ask-phone').toggleAttribute('hidden', !phone);
   $('ask-badge').textContent = r.data.app ? 'Ir' : '>_';
   $('ask-badge').hidden = !named;
-  // Number matching: the one the asking device shows allows it; another turns it down (server-side).
-  // None offered (the desktop app's, from this network: applogin.go matched): 允许 alone.
-  const answer = (allow, pick) => async () => {
-    const a = await api('/_ir/api/app/answer', allow ? { id, allow, pick } : { id, allow });
-    if (a.status === 200 && allow) allowed(!!r.data.app, r.data.phone);
+  const answer = (allow) => async () => {
+    const a = await api('/_ir/api/app/answer', { id, allow });
+    // The app's, from another network: this browser takes its yes to the app on this computer,
+    // which leads it back here (?done).
+    if (a.status === 200 && a.data.to) location.replace(a.data.to);
+    else if (a.status === 200 && allow) allowed(!!r.data.app, r.data.phone);
     else if (a.status === 200) done(t('appDenied'));
-    else if (a.status === 403 && a.data.code === 'wrong_number') done(t('wrongNumber'));
     else if (a.status === 404 || a.status === 409) done(t('appExpired'));
     else if (a.status === 403 && a.data.code === 'added_device') done(t('addedDevice'));
     else status(requestError(a), true);
   };
-  const choices = r.data.choices || [];
-  const key = (text, cls, allow, pick) => {
-    const b = Object.assign(document.createElement('button'), { type: 'button', textContent: text, className: cls });
-    b.onclick = () => busy(b, answer(allow, pick));
-    return b;
-  };
-  if (choices.length) $('app-choices').setAttribute('aria-label', t('pickLabel'));
-  else $('app-choices').removeAttribute('aria-label');
-  $('app-choices').replaceChildren(...(choices.length ? choices.map((n) => key(String(n), '', true, n)) : [key(t('allow'), 'one', true)]));
+  $('app-allow').onclick = () => busy($('app-allow'), answer(true));
   $('app-deny').onclick = () => busy($('app-deny'), answer(false));
 }
 

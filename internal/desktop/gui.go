@@ -1225,6 +1225,12 @@ func (u *ui) local(p *mygo.Page, verb, arg string) {
 		}
 		c, _ := loadConfig()
 		reply(p, state(c))
+	case "login-page":
+		go func() {
+			if err := reopenLogin(); err != nil {
+				appLog()("login: %v", err)
+			}
+		}()
 	case "login":
 		go u.login(p, arg)
 	case "reach":
@@ -1314,15 +1320,23 @@ func (u *ui) login(p *mygo.Page, arg string) {
 		}
 		open = func(appURL string) error { return openLogin(inviteFor(invite, appURL, me)) }
 	}
-	browserLogin(a, name, open, func(m map[string]string) {
-		m["server"] = a
-		reply(p, m)
-	}, func(link, who string) {
+	// The browser's page stands over a phone's app: put away once it is allowed, and as an Iridium
+	// from before offers numbers there, the one to pick being on the page under it.
+	front := func() {
 		if isPhone {
 			if err := phone.Front(); err != nil {
 				appLog()("front: %v", err)
 			}
 		}
+	}
+	browserLogin(a, name, open, func(m map[string]string) {
+		m["server"] = a
+		reply(p, m)
+		if m["number"] != "" {
+			front()
+		}
+	}, func(link, who string) {
+		front()
 		u.entered(p, a, link, who)
 	})
 }
@@ -1393,7 +1407,6 @@ func (u *ui) entered(p *mygo.Page, a, link, who string) {
 		}
 		c.Current = a
 	})
-	go u.codeWanted()
 	invalidatePageCookies(a)
 	go u.syncFaces() // its face in the rail now, not at the next start (otae-c #577)
 	// The page's wait is over: its spinner and its code go (kumo, 2026-11-22: it spun
@@ -1402,7 +1415,12 @@ func (u *ui) entered(p *mygo.Page, a, link, who string) {
 	st := u.pageState(c)
 	st["done"] = a
 	reply(p, st)
-	u.openIn(a, link)
+	go func() {
+		u.showServer(a, link)
+		// Once its page is there: else a second one was made out of sight at its first page, not
+		// logged in yet, and asked for a login again.
+		u.codeWanted()
+	}()
 }
 
 // pageState is what the app's own page shows: the Iridiums in the list, with who the window is at

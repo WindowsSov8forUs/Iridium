@@ -70,7 +70,13 @@ function UpdateKey({ st }: { st: State }) {
   return null;
 }
 
-type Note = { text: string; error?: boolean; server?: string };
+export type Note = {
+  text: string;
+  error?: boolean;
+  server?: string;
+  /** A login waiting on its page in the browser. */
+  browser?: boolean;
+};
 type Part = "who" | "add";
 
 function partOf(v: string): Part | null {
@@ -132,7 +138,7 @@ export function Login({ initialView }: { initialView?: Part }) {
             : typeof d.allow === "string"
               ? w("在浏览器中允许")
               : w("在浏览器中核对代码 {code} 后允许", { code: String(d.code) });
-        setNote({ text, server });
+        setNote({ text, server, browser: true });
         if (server) setBusy((b) => (b === "+" || b === "" ? server : b));
         setStage("code");
       }
@@ -162,7 +168,9 @@ export function Login({ initialView }: { initialView?: Part }) {
   };
 
   const login = go2("login");
-  const server = st?.servers.find((s) => s.url === picked && !s.loggedIn);
+  // A login waiting on the browser has the page to itself, with the way back there.
+  const at = note?.browser ? note.server : picked;
+  const server = st?.servers.find((s) => s.url === at && !s.loggedIn);
 
   // The window's keys at the top bar's right end, as the app has them (keys: right, close alone,
   // "" none: a Mac's own, at its top left).

@@ -180,7 +180,7 @@ func TestLocalLoginGatedRequiresApproval(t *testing.T) {
 		}
 	}
 
-	// Start number-matching approval and complete it from kumo's signed-in browser.
+	// Asked for, its code typed and allowed in kumo's signed-in browser.
 	const sec = "local-cli-secret-for-test-approval"
 	sum := sha256.Sum256([]byte(sec))
 	verifier := base64.RawURLEncoding.EncodeToString(sum[:])
@@ -189,7 +189,7 @@ func TestLocalLoginGatedRequiresApproval(t *testing.T) {
 	if code := l.do("bare", "POST", "/v1/internal/local/login", api.LocalLogin{Verifier: verifier}, &asked); code != http.StatusAccepted {
 		t.Fatalf("start gated local login: %d %+v", code, asked)
 	}
-	if !asked.Pending || asked.ID == "" || asked.Number <= 0 || !strings.HasPrefix(asked.URL, "https://ir.example.com/_ir/app?id=") {
+	if !asked.Pending || asked.ID == "" || asked.Code == "" || asked.URL != "https://ir.example.com/_ir/app" {
 		t.Fatalf("unexpected pending reply: %+v", asked)
 	}
 
@@ -198,7 +198,10 @@ func TestLocalLoginGatedRequiresApproval(t *testing.T) {
 		t.Fatalf("poll before approval: %d %+v", code, still)
 	}
 
-	if code := kumoBrowser.do("POST", "/_ir/api/app/answer", map[string]any{"id": asked.ID, "allow": true, "pick": asked.Number}, nil); code != http.StatusOK {
+	if code := kumoBrowser.do("POST", "/_ir/api/app/code", map[string]any{"code": asked.Code}, nil); code != http.StatusOK {
+		t.Fatalf("type its code: %d", code)
+	}
+	if code := kumoBrowser.do("POST", "/_ir/api/app/answer", map[string]any{"id": asked.ID, "allow": true}, nil); code != http.StatusOK {
 		t.Fatalf("approve local login: %d", code)
 	}
 

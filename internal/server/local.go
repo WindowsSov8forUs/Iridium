@@ -221,7 +221,7 @@ func (s *Server) localPerson(req api.LocalLogin) (gate.EndpointInfo, error) {
 
 // localLogin is POST /v1/internal/local/login: this machine's own window or ir, in person, logs in
 // as a person (api.LocalLogin). On a gated instance with existing logins, ir on the socket gets a
-// login only after a signed-in device picks its number (StartLocalCLI / PollLocalCLI).
+// login only once its code is typed on a signed-in device and allowed there (StartLocalCLI / PollLocalCLI).
 func (s *Server) localLogin(w http.ResponseWriter, r *http.Request) {
 	c := callerOf(r)
 	if !c.Host() || c.byAgent() || c.script != "" {
@@ -320,19 +320,18 @@ func (s *Server) localSocketGatedLogin(w http.ResponseWriter, r *http.Request, w
 		refuse(w, fault.BadRequest, "invalid verifier")
 		return
 	}
-	id, code, number, appURL, err := web.StartLocalCLI(hostName, v)
+	id, code, appURL, err := web.StartLocalCLI(hostName, v)
 	if err != nil {
 		s.error(w, r, err)
 		return
 	}
 	if appURL == "" {
-		appURL = s.localBase() + "/_ir/app?id=" + id
+		appURL = s.localBase() + "/_ir/app"
 	}
 	reply(w, http.StatusAccepted, api.LocalLoginReply{
 		Pending: true,
 		ID:      id,
 		Code:    code,
-		Number:  number,
 		URL:     appURL,
 	})
 }

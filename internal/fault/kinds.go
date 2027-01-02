@@ -173,7 +173,6 @@ var (
 	BadProof           = register(Kind{Code: "bad_proof", Status: http.StatusForbidden, Means: "the device's key is not right"})
 	BadKey             = register(Kind{Code: "bad_key", Status: http.StatusBadRequest, Means: "not a device's key"})
 	BadOrigin          = register(Kind{Code: "bad_origin", Status: http.StatusForbidden, Means: "the page is not at this Iridium's own address"})
-	WrongNumber        = register(Kind{Code: "wrong_number", Status: http.StatusForbidden, Means: "not the number shown on the other device"})
 	NoSuchCode         = register(Kind{Code: "no_such_code", Status: http.StatusNotFound, Means: "no one waits by that code"})
 	InvalidInvite      = register(Kind{Code: "invalid_invite", Status: http.StatusForbidden, Means: "the invite is used, ran out, or is none"})
 	AppExpired         = register(Kind{Code: "app_expired", Status: http.StatusForbidden, Means: "the app's ask to log in ran out"})

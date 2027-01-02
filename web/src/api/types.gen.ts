@@ -1292,7 +1292,6 @@ export interface LocalLoginReply {
   pending?: boolean;
   id?: string;
   code?: string;
-  number?: number /* int */;
   url?: string;
 }
 /**

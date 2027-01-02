@@ -8,6 +8,7 @@ import { PLANET_FIELD, PlanetHead, PlanetWords } from "../planet";
 import { cn, Switch } from "../ui";
 import { ask, clipboardKeys } from "./bridge";
 import { Fold } from "./fold";
+import type { Note } from "./login";
 import { Face, type Server } from "./serverface";
 import { w } from "./words";
 
@@ -23,7 +24,7 @@ export function ServerPage({ s, phone, me, note, busy, login, back }: {
   phone: boolean;
   /** The name to apply by at first. */
   me: string;
-  note?: { text: string; error?: boolean } | null;
+  note?: Note | null;
   busy: boolean;
   login: () => void;
   back: () => void;
@@ -37,6 +38,15 @@ export function ServerPage({ s, phone, me, note, busy, login, back }: {
     </Fold>
   );
   const a = s.ask;
+  if (note?.browser)
+    return (
+      <>
+        <PlanetHead title={name} line={s.title ? s.host : undefined} face={face} />
+        <p className="m-0 mb-5 text-md text-ink-3">{w(note.text)}</p>
+        <Choice go={{ children: w("打开浏览器"), onClick: () => ask("ir:login-page") }} />
+        <PlanetWords onClick={back}>{w("返回")}</PlanetWords>
+      </>
+    );
   if (form)
     return <Form s={s} phone={phone} first={a?.name ?? me} way={a?.way ?? "use"} face={face} title={w("申请连接 {name}", { name })} said={said} failed={!!note?.error} back={() => setForm(false)} sent={!!a && a.state === ""} />;
   if (!a)

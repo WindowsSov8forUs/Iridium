@@ -115,8 +115,7 @@
 
       <!-- A device asking to be added (添加设备), or the desktop app, or ir at a terminal (kumo,
            2026-12-08): what asks at the top left (its face, its badge: Ir the app, >_ ir; its name,
-           请求登录 · where), then three numbers, one of them the one it shows (number matching):
-           the right one pressed allows it, a wrong one turns it down; 拒绝 under them. -->
+           请求登录 · where), then 允许, 拒绝 under it. -->
       <section id="v-app" class="view ask" hidden>
         <div class="ask-head">
           <span class="ask-face" aria-hidden="true">
@@ -129,7 +128,7 @@
             <p id="app-from" class="ask-from"></p>
           </div>
         </div>
-        <div id="app-choices" class="choices" role="group" data-ta="pickLabel"></div>
+        <button id="app-allow" class="allow" type="button" data-t="allow"></button>
         <button id="app-deny" class="deny" type="button" data-t="deny"></button>
       </section>
 
