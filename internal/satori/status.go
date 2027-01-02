@@ -52,9 +52,11 @@ var reIridiumTag = regexp.MustCompile(`^<iridium:(done|working)(?:\s*/>|\s*>\s*<
 // <at ... wait="..."/>, and <button ...>Label</button>.
 //
 //   - <iridium:done/> is stripped and sets Has=true; <iridium:working/> too, and Working.
+//     Between <iridium:done/> and <iridium:working/> the last one wins.
 //   - <iridium:next ...>summary</iridium:next> (and legacy <at ... wait="..."/>) sets Has=true
-//     and records a WaitTarget; handoff/wait takes precedence over <iridium:done/> (last non-empty
-//     summary wins for Need). <iridium:next> is always stripped from the displayed body. When a
+//     and records a WaitTarget; handoff/wait takes precedence over both <iridium:done/> and
+//     <iridium:working/> regardless of order (last non-empty summary wins for Need).
+//     <iridium:next> is always stripped from the displayed body. When a
 //     legacy <at ... wait="..."/> stands alone on its own line (or omits both name and id), it is
 //     stripped from the displayed body; when it appears inline inside prose, a clean <at .../>
 //     without the wait attribute stays in the sentence so prose reads naturally while the wait
@@ -140,7 +142,7 @@ func ExtractStatus(text string) (string, TurnStatus) {
 			if strings.HasPrefix(text[i:], "<iridium:") {
 				if m := reIridiumTag.FindStringSubmatchIndex(text[i:]); m != nil {
 					st.Has = true
-					st.Working = st.Working || text[i+m[2]:i+m[3]] == "working"
+					st.Working = len(st.Waits) == 0 && text[i+m[2]:i+m[3]] == "working"
 					changed = true
 					i += m[1]
 					i = skipTrailingTagSpace(&out, text, i, atLineStart)
@@ -153,6 +155,7 @@ func ExtractStatus(text string) (string, TurnStatus) {
 					if wt.Wait != "" {
 						st.Need = wt.Wait
 					}
+					st.Working = false
 					st.Waits = append(st.Waits, wt)
 					lineStart := onlySpacesSinceNewline(out.String())
 					i += tagLen
@@ -172,6 +175,7 @@ func ExtractStatus(text string) (string, TurnStatus) {
 					ID:          strings.TrimSpace(el.Attr("id")),
 					Wait:        wait,
 				}
+				st.Working = false
 				st.Waits = append(st.Waits, wt)
 				after := i + tagLen
 				lineStart := onlySpacesSinceNewline(out.String())

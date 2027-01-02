@@ -38,6 +38,40 @@ func TestExtractStatus(t *testing.T) {
 			want:      TurnStatus{Has: true, Working: true},
 		},
 		{
+			name:      "working followed by done ends done",
+			in:        "Status update.\n<iridium:working/>\n<iridium:done/>",
+			wantClean: "Status update.",
+			want:      TurnStatus{Has: true, Working: false},
+		},
+		{
+			name:      "done followed by working stays working",
+			in:        "Status update.\n<iridium:done/>\n<iridium:working/>",
+			wantClean: "Status update.",
+			want:      TurnStatus{Has: true, Working: true},
+		},
+		{
+			name:      "working followed by next clears working",
+			in:        "Handing off.\n<iridium:working/>\n<iridium:next name=\"Beta\">review</iridium:next>",
+			wantClean: "Handing off.",
+			want: TurnStatus{
+				Has:     true,
+				Working: false,
+				Need:    "review",
+				Waits:   []WaitTarget{{Name: "Beta", Wait: "review"}},
+			},
+		},
+		{
+			name:      "next followed by working keeps handoff",
+			in:        "Handing off.\n<iridium:next name=\"Beta\">review</iridium:next>\n<iridium:working/>",
+			wantClean: "Handing off.",
+			want: TurnStatus{
+				Has:     true,
+				Working: false,
+				Need:    "review",
+				Waits:   []WaitTarget{{Name: "Beta", Wait: "review"}},
+			},
+		},
+		{
 			name:      "standalone at wait stripped",
 			in:        "Please pick A or B.\n<at name=\"kumo\" wait=\"确认方案 A 还是 B\"/>",
 			wantClean: "Please pick A or B.",
