@@ -1280,7 +1280,18 @@ func (s *Server) termOpen(ctx context.Context, c caller, computer, line, cwd str
 		}
 		t := s.terms.Add(in, cols, rows)
 		t.Pin(pin)
-		if err := term.Local(t, s.termScope(in, term.Argv(env, line)), env, cwd); err != nil {
+		argv := s.termScope(in, term.Argv(env, line))
+		err = errors.ErrUnsupported
+		// A person's own shell here, not an agent's, a script's or a Link's command.
+		if s.detached && s.PeerMarked && in.Session == "" && !in.Agent && in.LinkCommand == nil && in.Line == "" && c.script == "" {
+			if err = term.LocalWeb(t, argv, env, cwd); err != nil {
+				s.logf("term: %s: not by the web terminals' starter, what leaves it is refused: %v", in.ID, err)
+			}
+		}
+		if err != nil {
+			err = term.Local(t, argv, env, cwd)
+		}
+		if err != nil {
 			done()
 			s.terms.Drop(in.ID)
 			if errors.Is(err, pty.ErrUnsupported) {

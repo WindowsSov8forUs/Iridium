@@ -36,6 +36,33 @@ func Start(argv, env []string, dir string, cols, rows int) (*PTY, error) {
 	return &PTY{f: f, cmd: cmd}, nil
 }
 
+// StartBy is Start, the program started by start (package webterm) in place of this process.
+func StartBy(start func(argv, env []string, dir string, tty *os.File) (int, func() (code, sig int, err error), error), argv, env []string, dir string, cols, rows int) (*PTY, error) {
+	f, name, err := open()
+	if err != nil {
+		return nil, err
+	}
+	tty, err := os.OpenFile(name, os.O_RDWR|syscall.O_NOCTTY, 0)
+	if err != nil {
+		f.Close()
+		return nil, err
+	}
+	defer tty.Close()
+	_ = resize(f, cols, rows)
+	pid, wait, err := start(argv, env, dir, tty)
+	if err != nil {
+		f.Close()
+		return nil, err
+	}
+	return &PTY{f: f, pid: pid, waitExit: func() (*os.ProcessState, *ExitStatus, error) {
+		code, sig, err := wait()
+		if err != nil {
+			return nil, nil, err
+		}
+		return nil, &ExitStatus{Code: code, Signal: sig}, nil
+	}}, nil
+}
+
 // Resize says the terminal is cols by rows now; the program in front hears of it (SIGWINCH).
 func (p *PTY) Resize(cols, rows int) error {
 	return resize(p.f, cols, rows)
@@ -63,8 +90,8 @@ func resize(f *os.File, cols, rows int) error {
 
 // Hangup tells the terminal's first group it is closing (SIGHUP), as a closed window does.
 func (p *PTY) Hangup() {
-	if p.cmd.Process != nil {
-		_ = syscall.Kill(-p.cmd.Process.Pid, syscall.SIGHUP)
+	if pid := p.Pid(); pid > 0 {
+		_ = syscall.Kill(-pid, syscall.SIGHUP)
 	}
 }
 
@@ -72,10 +99,10 @@ func (p *PTY) Hangup() {
 // (timeout, a shell's job, has a group of its own there: a git clone under timeout 20 ran on for
 // hours, 2026-12-24).
 func (p *PTY) Kill(all bool) {
-	if p.cmd.Process == nil {
+	sid := p.Pid()
+	if sid <= 0 {
 		return
 	}
-	sid := p.cmd.Process.Pid
 	_ = syscall.Kill(-sid, syscall.SIGKILL)
 	if !all {
 		return

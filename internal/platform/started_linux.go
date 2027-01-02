@@ -10,59 +10,85 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-const locksLimit = 1 << 30 // 1073741824 (2^30); unenforced on Linux >= 2.4.25
+// Two hard limits of RLIMIT_LOCKS, which Linux enforces no more (since 2.4.25): a hard limit is
+// inherited, and no process without privileges raises it again. What this Iridium starts has
+// startedLimit; what its web terminals' starter starts, which is a person's, webTerminalLimit.
+const (
+	startedLimit     = 1 << 30
+	webTerminalLimit = startedLimit + 1
+)
 
-func readLocksLimit() (cur unix.Rlimit, finite bool, err error) {
+func lowerLocks(to uint64) error {
+	var cur unix.Rlimit
 	if err := unix.Getrlimit(unix.RLIMIT_LOCKS, &cur); err != nil {
-		return unix.Rlimit{}, false, err
-	}
-	return cur, cur.Max != unix.RLIM_INFINITY, nil
-}
-
-// MarkStarted marks this process and all descendants irreversibly by lowering RLIMIT_LOCKS
-// (unless its hard limit is already finite) and verifying the finite limit via getrlimit(2).
-func MarkStarted() error {
-	cur, finite, err := readLocksLimit()
-	if err != nil {
 		return fmt.Errorf("read RLIMIT_LOCKS: %w", err)
 	}
-	if finite {
-		return nil
+	if cur.Max > to { // RLIM_INFINITY is the greatest
+		if err := unix.Setrlimit(unix.RLIMIT_LOCKS, &unix.Rlimit{Cur: min(cur.Cur, to), Max: to}); err != nil {
+			return fmt.Errorf("set RLIMIT_LOCKS: %w", err)
+		}
+		if err := unix.Getrlimit(unix.RLIMIT_LOCKS, &cur); err != nil {
+			return fmt.Errorf("verify RLIMIT_LOCKS: %w", err)
+		}
 	}
-	next := unix.Rlimit{Cur: locksLimit, Max: locksLimit}
-	if cur.Cur != unix.RLIM_INFINITY && cur.Cur < next.Cur {
-		next.Cur = cur.Cur
-	}
-	if err := unix.Setrlimit(unix.RLIMIT_LOCKS, &next); err != nil {
-		return fmt.Errorf("set RLIMIT_LOCKS: %w", err)
-	}
-	if _, finite, err = readLocksLimit(); err != nil {
-		return fmt.Errorf("verify RLIMIT_LOCKS: %w", err)
-	}
-	if !finite {
-		return errors.New("RLIMIT_LOCKS hard limit remained unlimited")
+	if cur.Max > to {
+		return errors.New("RLIMIT_LOCKS hard limit was not lowered")
 	}
 	return nil
 }
 
-// parseLocksMayBeStarted returns false only when the "Max file locks" line is present
-// and its hard limit field equals "unlimited".
-func parseLocksMayBeStarted(limits string) bool {
-	for line := range strings.SplitSeq(limits, "\n") {
-		if rest, ok := strings.CutPrefix(line, "Max file locks"); ok {
-			f := strings.Fields(rest)
-			return len(f) < 2 || f[1] != "unlimited"
-		}
+// MarkStarted marks this process, and all it starts from now on, as this Iridium's.
+func MarkStarted() error { return lowerLocks(startedLimit) }
+
+// MarkWebTerminal marks this process, and all it starts, as a person's web terminal's. An error
+// where it is marked as started by Iridium already (or lowered below webTerminalLimit).
+func MarkWebTerminal() error {
+	if err := lowerLocks(webTerminalLimit); err != nil {
+		return err
 	}
-	return true
+	var cur unix.Rlimit
+	if err := unix.Getrlimit(unix.RLIMIT_LOCKS, &cur); err != nil {
+		return err
+	}
+	if cur.Max != webTerminalLimit {
+		return fmt.Errorf("RLIMIT_LOCKS is %d already", cur.Max)
+	}
+	return nil
 }
 
-// MayBeStarted reports whether pid may have been launched after MarkStarted: false only when
-// /proc/<pid>/limits is read and its RLIMIT_LOCKS hard limit is still unlimited.
-func MayBeStarted(pid int) bool {
+// Origin is where a process comes from, as its mark says.
+type Origin int
+
+const (
+	OriginUnknown     Origin = iota // an agent's, maybe
+	OriginOutside                   // not started by an Iridium
+	OriginWebTerminal               // from a person's web terminal
+)
+
+func parseOrigin(limits string) Origin {
+	for line := range strings.SplitSeq(limits, "\n") {
+		rest, ok := strings.CutPrefix(line, "Max file locks")
+		if !ok {
+			continue
+		}
+		if f := strings.Fields(rest); len(f) >= 2 {
+			switch f[1] {
+			case "unlimited":
+				return OriginOutside
+			case strconv.Itoa(webTerminalLimit):
+				return OriginWebTerminal
+			}
+		}
+		break
+	}
+	return OriginUnknown
+}
+
+// OriginOf reads pid's mark.
+func OriginOf(pid int) Origin {
 	raw, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/limits")
 	if err != nil {
-		return true
+		return OriginUnknown
 	}
-	return parseLocksMayBeStarted(string(raw))
+	return parseOrigin(string(raw))
 }

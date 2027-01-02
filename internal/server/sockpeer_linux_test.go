@@ -10,16 +10,24 @@ import (
 	"testing"
 
 	"golang.org/x/sys/unix"
+
+	"github.com/kumoSleeping/iridium/internal/term"
 )
 
-// Helper keeps a child alive until stdin closes, optionally lowering RLIMIT_LOCKS first.
+// Helper keeps a child alive until stdin closes, optionally setting RLIMIT_LOCKS to a test tier.
 // The test process itself never lowers its own RLIMIT_LOCKS.
 func TestDetachedPeerHelperProcess(t *testing.T) {
 	if os.Getenv("IRIDIUM_DETACHED_HELPER") != "1" {
 		return
 	}
-	if os.Getenv("IRIDIUM_DETACHED_LOWER") == "1" {
+	switch os.Getenv("IRIDIUM_DETACHED_TIER") {
+	case "daemon":
 		l := unix.Rlimit{Cur: 1 << 30, Max: 1 << 30}
+		if err := unix.Setrlimit(unix.RLIMIT_LOCKS, &l); err != nil {
+			t.Fatalf("setrlimit: %v", err)
+		}
+	case "webterm":
+		l := unix.Rlimit{Cur: (1 << 30) + 1, Max: (1 << 30) + 1}
 		if err := unix.Setrlimit(unix.RLIMIT_LOCKS, &l); err != nil {
 			t.Fatalf("setrlimit: %v", err)
 		}
@@ -31,20 +39,16 @@ func TestDetachedPeerHelperProcess(t *testing.T) {
 	_, _ = os.Stdin.Read(b[:])
 }
 
-func TestDetachedSocketPeerUncertain(t *testing.T) {
+func TestDetachedSocketPeerOrigins(t *testing.T) {
 	t.Parallel()
 	var cur unix.Rlimit
 	if err := unix.Getrlimit(unix.RLIMIT_LOCKS, &cur); err != nil || cur.Max != unix.RLIM_INFINITY {
 		t.Skipf("test process RLIMIT_LOCKS is not unlimited (max=%d err=%v)", cur.Max, err)
 	}
-	spawn := func(t *testing.T, lower bool) int {
+	spawn := func(t *testing.T, tier string) int {
 		t.Helper()
 		cmd := exec.Command(os.Args[0], "-test.run=^TestDetachedPeerHelperProcess$")
-		lv := "0"
-		if lower {
-			lv = "1"
-		}
-		cmd.Env = append(os.Environ(), "IRIDIUM_DETACHED_HELPER=1", "IRIDIUM_DETACHED_LOWER="+lv)
+		cmd.Env = append(os.Environ(), "IRIDIUM_DETACHED_HELPER=1", "IRIDIUM_DETACHED_TIER="+tier)
 		stdin, err := cmd.StdinPipe()
 		if err != nil {
 			t.Fatal(err)
@@ -67,16 +71,26 @@ func TestDetachedSocketPeerUncertain(t *testing.T) {
 		return cmd.Process.Pid
 	}
 
-	unloweredPID := spawn(t, false)
-	loweredPID := spawn(t, true)
+	outsidePID := spawn(t, "outside")
+	webTermPID := spawn(t, "webterm")
+	daemonPID := spawn(t, "daemon")
 
 	srv := start(t).s
 	srv.detached = true
-	h := srv.socketHandler(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	ended := srv.terms.Add(term.Info{ID: "t-ended"}, 80, 24)
+	ended.End(term.Exit{})
+
+	var gotOwnTerm bool
+	h := srv.socketHandler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotOwnTerm = callerOf(r).ownTerm
 		w.WriteHeader(http.StatusOK)
 	}))
-	call := func(pid int) *httptest.ResponseRecorder {
+	call := func(pid int, hdr http.Header) *httptest.ResponseRecorder {
+		gotOwnTerm = false
 		req := httptest.NewRequest(http.MethodPost, "/v1/message.create", nil)
+		for k, vs := range hdr {
+			req.Header[k] = vs
+		}
 		req = req.WithContext(context.WithValue(req.Context(), socketPeerKey{}, pid))
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, req)
@@ -84,14 +98,26 @@ func TestDetachedSocketPeerUncertain(t *testing.T) {
 	}
 
 	srv.PeerMarked = true
-	if rec := call(unloweredPID); rec.Code != http.StatusOK {
-		t.Fatalf("marked+unlowered got %d: %s", rec.Code, rec.Body.String())
+	if rec := call(outsidePID, nil); rec.Code != http.StatusOK || gotOwnTerm {
+		t.Fatalf("unlimited got code=%d ownTerm=%v body=%s", rec.Code, gotOwnTerm, rec.Body.String())
 	}
-	if rec := call(loweredPID); rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), "this process may be an agent's: it cannot act in person on") {
-		t.Fatalf("marked+lowered got %d: %s", rec.Code, rec.Body.String())
+	if rec := call(webTermPID, nil); rec.Code != http.StatusOK || !gotOwnTerm {
+		t.Fatalf("webterm got code=%d ownTerm=%v body=%s", rec.Code, gotOwnTerm, rec.Body.String())
 	}
+	if rec := call(webTermPID, http.Header{HeaderTerm: {ended.ID}}); rec.Code != http.StatusOK || !gotOwnTerm {
+		t.Fatalf("webterm with ended term header got code=%d ownTerm=%v body=%s", rec.Code, gotOwnTerm, rec.Body.String())
+	}
+	if rec := call(webTermPID, http.Header{HeaderScript: {"ch/sc"}}); rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), "cannot claim a script from a session or terminal") {
+		t.Fatalf("webterm claiming script got code=%d body=%s", rec.Code, rec.Body.String())
+	}
+	if rec := call(daemonPID, nil); rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), "terminal outside Iridium") {
+		t.Fatalf("daemon/agent got code=%d body=%s", rec.Code, rec.Body.String())
+	}
+
 	srv.PeerMarked = false
-	if rec := call(unloweredPID); rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), "this process may be an agent's: it cannot act in person on") {
-		t.Fatalf("unmarked+unlowered got %d: %s", rec.Code, rec.Body.String())
+	for name, pid := range map[string]int{"outside": outsidePID, "webterm": webTermPID, "daemon": daemonPID} {
+		if rec := call(pid, nil); rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), "terminal outside Iridium") {
+			t.Fatalf("unmarked %s got code=%d body=%s", name, rec.Code, rec.Body.String())
+		}
 	}
 }

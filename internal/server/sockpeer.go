@@ -44,6 +44,7 @@ type socketPeerOwner struct {
 	term    *term.Terminal
 	script  string
 	session string
+	webTerm bool // from a person's web terminal, which one is not known
 	// uncertain: caller cannot be proved not to come from a hosted agent.
 	uncertain bool
 	other     bool

@@ -11,11 +11,19 @@ import (
 // ErrUnsupported: no pseudo-terminals on this system.
 var ErrUnsupported = errors.New("no pseudo-terminal on this system")
 
+// ExitStatus reports how a shell started through a starter process ended.
+type ExitStatus struct {
+	Code   int
+	Signal int // >0 if ended by a signal
+}
+
 // PTY is a program running in a pseudo-terminal: what it writes is read from it, what is written
 // to it is typed to the program.
 type PTY struct {
-	f   *os.File // the terminal's own end
-	cmd *exec.Cmd
+	f        *os.File // the terminal's own end
+	cmd      *exec.Cmd
+	pid      int
+	waitExit func() (*os.ProcessState, *ExitStatus, error)
 }
 
 // Read reads what the program wrote; an error once it and what it started are gone.
@@ -30,8 +38,25 @@ func (p *PTY) Wait() (*os.ProcessState, error) {
 	return p.cmd.ProcessState, err
 }
 
+// WaitExit waits for the shell's end, returning ExitStatus when started via StartBy.
+func (p *PTY) WaitExit() (*os.ProcessState, *ExitStatus, error) {
+	if p.waitExit != nil {
+		return p.waitExit()
+	}
+	ps, err := p.Wait()
+	return ps, nil, err
+}
+
 // Pid is the program's process, which leads the terminal's session.
-func (p *PTY) Pid() int { return p.cmd.Process.Pid }
+func (p *PTY) Pid() int {
+	if p.pid > 0 {
+		return p.pid
+	}
+	if p.cmd != nil && p.cmd.Process != nil {
+		return p.cmd.Process.Pid
+	}
+	return 0
+}
 
 // Close ends the terminal: the programs in it hear a hangup, as when a window is closed.
 func (p *PTY) Close() error { return p.f.Close() }

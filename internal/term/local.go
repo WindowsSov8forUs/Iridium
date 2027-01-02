@@ -9,6 +9,7 @@ import (
 
 	"github.com/kumoSleeping/iridium/internal/axnotice"
 	"github.com/kumoSleeping/iridium/internal/pty"
+	"github.com/kumoSleeping/iridium/internal/webterm"
 )
 
 // linger: how long after its program ends a terminal is still read, for what that left running
@@ -77,10 +78,28 @@ func Local(t *Terminal, argv, env []string, dir string) error {
 	if err != nil {
 		return err
 	}
+	startLocal(t, p)
+	return nil
+}
+
+// LocalWeb is Local for a person's own shell in a web terminal, started via package webterm.
+func LocalWeb(t *Terminal, argv, env []string, dir string) error {
+	if dir == "" {
+		dir, _ = os.UserHomeDir()
+	}
+	cols, rows := t.Size()
+	p, err := pty.StartBy(webterm.Start, argv, env, dir, cols, rows)
+	if err != nil {
+		return err
+	}
+	startLocal(t, p)
+	return nil
+}
+
+func startLocal(t *Terminal, p *pty.PTY) {
 	l := &local{p: p, line: t.Line != "", done: make(chan struct{})}
 	t.Start(l)
 	go l.run(t)
-	return nil
 }
 
 func (l *local) run(t *Terminal) {
@@ -102,7 +121,7 @@ func (l *local) run(t *Terminal) {
 			}
 		}
 	}()
-	ps, err := l.p.Wait()
+	ps, st, err := l.p.WaitExit()
 	close(l.done)
 	select {
 	case <-read:
@@ -112,6 +131,15 @@ func (l *local) run(t *Terminal) {
 	select {
 	case <-read:
 	case <-time.After(time.Second):
+	}
+	if st != nil {
+		if st.Signal > 0 {
+			t.End(Exit{Signal: strings.TrimPrefix(SignalName(syscall.Signal(st.Signal)), "SIG")})
+			return
+		}
+		code := st.Code
+		t.End(Exit{Code: &code})
+		return
 	}
 	t.End(ExitOf(ps, err))
 }

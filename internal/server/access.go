@@ -180,7 +180,7 @@ func (s *Server) socketHandler(mux http.Handler) http.Handler {
 			return
 		}
 		if peer.uncertain {
-			refuse(w, fault.NoPermission, "this process may be an agent's: it cannot act in person on "+s.ownName())
+			refuse(w, fault.NoPermission, "this process may be an agent's: it cannot act in person on "+s.ownName()+"; run it in a terminal outside Iridium (ssh or this machine's own terminal), not inside tmux or screen started by an agent")
 			return
 		}
 		// A script's ir: no agent's session, whatever the environment it was run in said.
@@ -197,7 +197,7 @@ func (s *Server) socketHandler(mux http.Handler) http.Handler {
 			scCaller := s.activeScriptCaller(x)
 			c = caller{Identity: scCaller.Identity, socket: true, agent: true, script: x.Channel + "/" + x.Name}
 		} else if sc := r.Header.Get(HeaderScript); sc != "" {
-			if peer.term != nil || peer.session != "" {
+			if peer.term != nil || peer.session != "" || peer.webTerm {
 				refuse(w, fault.NoPermission, "cannot claim a script from a session or terminal on "+s.ownName())
 				return
 			}
@@ -217,6 +217,8 @@ func (s *Server) socketHandler(mux http.Handler) http.Handler {
 			if peer.term.Turn != "" || peer.term.Session != "" {
 				c.peerBound = true
 			}
+		} else if peer.webTerm {
+			c.ownTerm = true
 		} else if tid := r.Header.Get(HeaderTerm); tid != "" && s.terms != nil {
 			t = s.terms.Get(tid)
 			c.ownTerm = t != nil

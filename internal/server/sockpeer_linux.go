@@ -93,8 +93,12 @@ func userManagerPrefix(cg string) string {
 func (s *Server) resolveSocketPeerOS(pid int, sessByUnit map[string]string, otherByUnit map[string]bool) socketPeerOwner {
 	cg := linuxCgroupPath(pid)
 	if s.detached {
-		// Check before returning on empty cg so cgroup-v1-only systems are guarded too.
-		return socketPeerOwner{uncertain: !s.PeerMarked || platform.MayBeStarted(pid)}
+		// Before an empty cg: cgroup v1 alone has none.
+		if !s.PeerMarked {
+			return socketPeerOwner{uncertain: true}
+		}
+		o := platform.OriginOf(pid)
+		return socketPeerOwner{webTerm: o == platform.OriginWebTerminal, uncertain: o == platform.OriginUnknown}
 	}
 	if cg == "" {
 		return socketPeerOwner{}

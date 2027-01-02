@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/kumoSleeping/iridium/internal/handoff"
+	"github.com/kumoSleeping/iridium/internal/webterm"
 )
 
 // handover runs the binary now on disk in place of this process, its sockets kept open for it
@@ -32,7 +33,7 @@ func handover(socks []handoff.Socket) int {
 	}
 	exe, err := os.Executable()
 	if err == nil {
-		err = handoff.Exec(socks, append([]string{exe}, os.Args[1:]...), os.Environ())
+		err = handoff.Exec(socks, append([]string{exe}, os.Args[1:]...), webterm.Keep(os.Environ()))
 	}
 	log.Printf("update: exec the new binary: %v", err)
 	release(socks)

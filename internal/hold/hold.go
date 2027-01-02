@@ -24,6 +24,7 @@ import (
 	"time"
 
 	"github.com/kumoSleeping/iridium/internal/platform"
+	"github.com/kumoSleeping/iridium/internal/webterm"
 )
 
 // Files of a hold directory.
@@ -100,8 +101,10 @@ func Main(args []string) int {
 		return Run(args[0])
 	case len(args) == 2 && args[0] == "--stop-post":
 		return StopPost(args[1])
+	case len(args) == 1 && args[0] == webterm.Arg:
+		return webterm.Main()
 	}
-	fmt.Fprintln(os.Stderr, "usage: iridium hold <dir> | iridium hold --stop-post <dir>")
+	fmt.Fprintln(os.Stderr, "usage: iridium hold <dir> | iridium hold --stop-post <dir> | iridium hold --web-terminals")
 	return 2
 }
 
