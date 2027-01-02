@@ -630,13 +630,9 @@ body {
   position: fixed;
   will-change: opacity;
 }
-/* A scroller in it: its last row clear of the dock and of the fade over it. Each part of it a layer by
-   itself: made taller or shorter, none is painted again. */
+/* A scroller down to its foot: its last row clear of the dock and of the fade over it (sized: panel.ts hold). */
 .sheet-foot {
   padding-bottom: calc(var(--phone-stage-foot) + 24px);
-}
-.sheet-foot > * {
-  isolation: isolate;
 }
 /* The same in a phone's large window (file-window.tsx), which keeps its foot for the dock.
    win-reach: a box down to the window's foot, under the dock; win-foot: a scroller's last row

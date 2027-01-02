@@ -92,6 +92,7 @@ function size(p: Panel, tall: number, to: { share?: number; full: boolean }) {
 function sizes(p: Panel, away: () => void): Hold {
   const was = full;
   let from = 0, top = 0, low = 0;
+  p.ready();
   return {
     slop: 6,
     quiet: true,

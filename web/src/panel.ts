@@ -9,8 +9,8 @@
 // The engine. A finger puts the number (put); all else glides to one (go), on one spring, from where it
 // is and as fast as it was going, and may be taken in hand on the way. Brought out or put away, nothing
 // in it is laid out: its frames are given ahead and the compositor plays them, whatever the page is
-// doing. Sized, what it holds is laid out with each.
-import { moving } from "./inhand";
+// doing. Sized, what it holds is laid out with each; lists down to its foot are not (hold).
+import { moving, whenStill } from "./inhand";
 import { motion, reduced } from "./motion";
 
 /** px of it seen, away: under the window's foot, its shadow too (styles.css .phone-sheet). */
@@ -75,6 +75,9 @@ function slides(el: HTMLElement): Animation {
 }
 
 type Run = { at(): number; speed(): number; stop(): void };
+/** A list in it, down to its foot (styles.css .sheet-foot), as it began to be sized: top, how far it was scrolled; end,
+ *  how far it would go were all of the panel seen; at, how far it is now. */
+type List = { el: HTMLElement; top: number; end: number; at: number };
 
 export class Panel {
   /** The sessions' sheet, what the foot goes with. */
@@ -95,6 +98,7 @@ export class Panel {
   private trail: { out: number; t: number }[] = [];
   private run: Run | null = null;
   private slide: Animation | undefined;
+  private lists: List[] | undefined;
 
   private constructor(box: HTMLElement) {
     this.box = box;
@@ -126,6 +130,13 @@ export class Panel {
     return a && b && b.t > a.t ? (b.out - a.out) / (b.t - a.t) : 0;
   }
 
+  /** A finger on its head, not moved yet: what sizing it begins with is done by then. */
+  ready() {
+    this.hold();
+    if (this.run) return;
+    moving();
+    whenStill(() => this.trail.length || this.free());
+  }
   /** Taken in hand where it is. */
   take(): number {
     const out = this.out;
@@ -148,11 +159,36 @@ export class Panel {
     const under = this.under(out);
     (this.slide ??= slides(this.box)).currentTime = under;
     if (sized) {
+      const lists = this.hold();
       this.box.setAttribute("data-sizing", "");
-      this.box.style.paddingBottom = `${under}px`;
+      if (!lists.length) this.box.style.paddingBottom = `${under}px`;
+      for (const l of lists) {
+        const at = Math.min(l.top, Math.max(0, l.end + under));
+        if (at === l.at) continue;
+        l.el.scrollTop = l.at = at;
+        // WebKit scrolls by whole px, the rest left out: to the nearest, not to shake by it.
+        if (at - l.el.scrollTop > 0.5) l.el.scrollTop = Math.ceil(at);
+      }
       this.column?.style.setProperty("--under", `${under}px`);
     }
     this.feet(out);
+  }
+  /** With lists down to its foot, what it holds is as tall as the window while it is sized, the part unseen added to
+   *  what each list ends with: put up and down as it is, nothing is laid out or painted. As tall as what is seen, the
+   *  whole of a list was painted again at each px of it (2027-01-02). Made taller near its end, a list comes down with
+   *  that, and goes back with it. A px more than that, or one at its end is moved by what heights are rounded to. */
+  private hold(): List[] {
+    if (this.lists) return this.lists;
+    const pad = (el: HTMLElement) => Number.parseFloat(getComputedStyle(el).paddingBottom) || 0, under = pad(this.box);
+    const all = [...this.box.querySelectorAll<HTMLElement>(".sheet-foot")].filter((el) => el.offsetHeight).map((el) => ({ el, top: el.scrollTop, at: el.scrollTop, end: el.scrollHeight - el.clientHeight - under, pad: pad(el) + under + 1 }));
+    for (const { el, pad } of all) el.style.paddingBottom = `${pad}px`;
+    if (all.length) this.box.style.paddingBottom = "0px";
+    return (this.lists = all);
+  }
+  private free() {
+    for (const { el } of this.lists ?? []) el.style.paddingBottom = "";
+    this.lists = undefined;
+    this.box.style.paddingBottom = "";
   }
   /** Left there, no more in hand. */
   private leave(out: number, style = `0 ${this.under(out)}px`, still = false) {
@@ -228,7 +264,7 @@ export class Panel {
     this.trail = [];
     this.heads = out;
     const { box } = this;
-    box.style.paddingBottom = "";
+    this.free();
     this.column?.style.removeProperty("--under");
     box.removeAttribute("data-sizing");
     box.toggleAttribute("data-out", out);
