@@ -19,12 +19,17 @@ export const runsOf = (m: { agent?: Agent; name?: string; model?: string; effort
 /** One no longer of the channel: its face by its session, its kind not told (said.tsx Face, the same). */
 export const WhoFace = ({ w, size }: { w: Who; size: number }) => <MemberFace member={w.id} name={w.name} agent={w.agent ?? (isAgent(w.id) ? "claude" : undefined)} node={w.node} avatar={w.avatar} size={size} />;
 
-const PRESS = "g-press flex items-center rounded-md text-left outline-none select-none hover:g-picked focus-visible:g-picked aria-pressed:g-picked";
+/** A key that picks: picked, ink with paper's words on it, told at a glance from those that are
+ *  not (kumo, 2027-01-02: the white card was not seen on the panel's white). */
+export const PICK = "group g-press flex items-center rounded-md outline-none select-none not-aria-pressed:hover:g-picked not-aria-pressed:focus-visible:g-picked aria-pressed:bg-ink aria-pressed:text-on-ink aria-pressed:focus-visible:opacity-85";
+const PRESS = cn(PICK, "text-left");
+/** An agent's mark on such a key: one drawn in ink turns with it. */
+const MARK = "group-aria-pressed:text-on-ink";
 const TWO = cn(PRESS, "h-9 max-w-[calc(136px*var(--s))] shrink-0 gap-1.5 pr-2 pl-1.5 pointer-coarse:h-10");
 const Lines = ({ name, under }: { name: string; under?: string }) => (
   <span className="block min-w-0 flex-1 leading-tight">
-    <span className="block truncate text-sm text-ink">{name}</span>
-    {under && <span className="block truncate text-xs text-ink-3">{under}</span>}
+    <span className="block truncate text-sm text-ink group-aria-pressed:text-on-ink">{name}</span>
+    {under && <span className="block truncate text-xs text-ink-3 group-aria-pressed:text-on-ink/65">{under}</span>}
   </span>
 );
 
@@ -59,7 +64,7 @@ export const People = memo(function People({ people, by, lead, typed, done, all 
       <PagedRow key={found ? "found" : lead.join()} tall className="min-w-0 flex-1" row="gap-1 px-1.5 py-1" labels={{ back: t("row.back"), on: t("row.on") }}>
         {found && models.map(([model, of]) => (
           <button key={`model ${model}`} type="button" aria-pressed={allOn(by, of)} onClick={() => (narrow({ by: flipAll(by, of) }), done())} className={TWO}>
-            <span className="grid size-5.5 shrink-0 place-items-center"><Logo agent={of[0]!.agent!} size={18} /></span>
+            <span className="grid size-5.5 shrink-0 place-items-center"><Logo agent={of[0]!.agent!} size={18} className={MARK} /></span>
             <Lines name={model} under={t("log.agents", { n: of.length })} />
           </button>
         ))}
@@ -125,10 +130,10 @@ export function PeoplePage({ people, by, count, first, out, back }: { people: Pe
         {models.length > 0 && (
           <div className="mb-2 flex flex-wrap gap-1">
             {models.map(([model, of]) => (
-              <button key={model} type="button" aria-pressed={allOn(by, of)} title={t("log.agents", { n: of.length })} onClick={() => narrow({ by: flipAll(by, of) })} className={cn(PRESS, "h-7 max-w-full gap-1.5 px-2 text-sm text-ink-2 aria-pressed:text-ink pointer-coarse:h-8.5")}>
-                <Logo agent={of[0]!.agent!} size={14} />
+              <button key={model} type="button" aria-pressed={allOn(by, of)} title={t("log.agents", { n: of.length })} onClick={() => narrow({ by: flipAll(by, of) })} className={cn(PRESS, "h-7 max-w-full gap-1.5 px-2 text-sm not-aria-pressed:text-ink-2 pointer-coarse:h-8.5")}>
+                <Logo agent={of[0]!.agent!} size={14} className={MARK} />
                 <span className="truncate">{model}</span>
-                <span className="text-xs text-ink-3 tabular-nums">{of.length}</span>
+                <span className="text-xs text-ink-3 tabular-nums group-aria-pressed:text-on-ink/65">{of.length}</span>
               </button>
             ))}
           </div>
@@ -140,7 +145,7 @@ export function PeoplePage({ people, by, count, first, out, back }: { people: Pe
               <button key={p.id} type="button" aria-pressed={on} onClick={() => narrow({ by: flip(by, p.id) })} className={cn(PRESS, "h-10 min-w-0 gap-2 px-2 pointer-coarse:h-11")}>
                 <WhoFace w={p} size={24} />
                 <Lines name={p.name} under={p.model} />
-                {on && <Check size={14} aria-hidden className="shrink-0 text-ink-2" />}
+                {on && <Check size={14} aria-hidden className="shrink-0" />}
               </button>
             );
           })}

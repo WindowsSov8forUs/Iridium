@@ -6,7 +6,7 @@
 // at once, a spinner where its rows are to come; rows out of view cost nothing (Row).
 import { Popover } from "@base-ui/react/popover";
 import { Check, FileText, Film, GitCompareArrows, Image as Picture, Link2, Search, X } from "lucide-react";
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type MouseEvent, type ReactNode, type RefObject } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type MouseEvent, type ReactNode, type RefObject } from "react";
 import { api } from "../../api/client";
 import { useInfiniteQuery, useQueries } from "../../api/query";
 import type { FileRef } from "../../api/types.gen";
@@ -19,13 +19,14 @@ import { errText } from "../../toast";
 import { agentName, cn, PopoverPortal, Spinner, usePhone } from "../../ui";
 import { agentID, pairOf, recordID } from "../../who";
 import { size } from "../files";
+import { sideFor } from "../picdims";
 import { argOf, kindOf, plus, type Diff } from "../fold";
 import { quoteText } from "../forwardcard";
 import { fromSatori } from "../refs";
 import { clock, dayOf, DiffStat } from "../said";
 import { spanBlocks, spansVersion, spanSub, stepsOf } from "../spans";
 import { changesQ, flip, goLog, HAS, hideLog, IS, leaveLog, logQ, narrow, now, PAGE, useLog, WHOLE, type Has, type Is, type Log, type LogRow, type Narrow, type Who } from "./chatlog";
-import { People, PeoplePage, runsOf, WhoFace, type Person } from "./chatlogpeople";
+import { People, PeoplePage, PICK, runsOf, WhoFace, type Person } from "./chatlogpeople";
 import { useMembers } from "./gate";
 import { plain, type Msg } from "./lib";
 import { POPUP } from "./pages";
@@ -67,7 +68,7 @@ export function LogPanel({ channel, more }: { channel: string; more: RefObject<H
 const keyOf = (channel: string) => document.querySelector<HTMLElement>(`[data-log-key="${CSS.escape(channel)}"]`);
 
 const SEEN: readonly Has[] = ["image", "video"];
-const KEY = "g-press flex h-7 shrink-0 items-center gap-1.5 rounded-md px-2 text-sm whitespace-nowrap text-ink-2 outline-none select-none hover:g-picked focus-visible:g-picked aria-pressed:g-picked aria-pressed:text-ink pointer-coarse:h-8.5";
+const KEY = cn(PICK, "h-7 shrink-0 px-2 text-sm whitespace-nowrap not-aria-pressed:text-ink-2 pointer-coarse:h-8.5");
 /** 待定 and 已决定 are never both so. */
 const flipIs = (a: Is[], x: Is) => flip(x === "wait" ? a.filter((y) => y !== "chosen") : x === "chosen" ? a.filter((y) => y !== "wait") : a, x);
 
@@ -263,8 +264,10 @@ const Rows = memo(function Rows({ channel, shown: { rows, pages, by }, named, go
     <section key={d.day}>
       <h3 className="m-0 px-2 pt-2 pb-1 text-xs font-normal text-ink-3">{d.day}</h3>
       {wall ? (
-        <div className="grid grid-cols-5 gap-1 px-2 phone:grid-cols-4">
-          {d.rows.flatMap(({ m }) => m.files.filter((f) => by.has.includes(f.kind as Has)).map((f) => <Still key={`${m.n} ${f.ref}`} channel={channel} f={f} label={`${nameIn(m, named)} · ${clock(m.time)}`} n={m.n} go={go} className="aspect-square" side={320} />))}
+        // Rows as wide as the list, each picture whole in its own shape: its share of its row by
+        // it; the last row is not stretched.
+        <div className="flex flex-wrap gap-1.5 px-2 after:grow-[1000] after:content-['']">
+          {d.rows.flatMap(({ m }) => m.files.filter((f) => by.has.includes(f.kind as Has)).map((f) => <Still key={`${m.n} ${f.ref}`} channel={channel} f={f} label={`${nameIn(m, named)} · ${clock(m.time)}`} n={m.n} go={go} tall={WALL} style={{ aspectRatio: shapeOf(f), flex: `${shapeOf(f)} 1 calc(${Math.round(shapeOf(f) * WALL)}px * var(--s))` }} />))}
         </div>
       ) : list ? (
         d.rows.flatMap((r) => {
@@ -322,8 +325,8 @@ const Said = memo(function Said({ channel, r, by, named, go }: { channel: string
       {stills.length > 0 && (
         <span className="mt-1.5 flex gap-1">
           {stills.slice(0, 4).map((f, i) => (
-            <span key={f.ref} className="relative block size-14">
-              <Still channel={channel} f={f} className="size-full" side={160} />
+            <span key={f.ref} className="relative block h-14 min-w-0" style={{ width: `calc(${Math.round(shapeOf(f) * 56)}px * var(--s))` }}>
+              <Still channel={channel} f={f} className="size-full" tall={56} />
               {i === 3 && stills.length > 4 && <span className="absolute inset-0 grid place-items-center rounded-sm bg-[oklch(0_0_0/0.45)] text-sm text-[oklch(1_0_0)]">+{stills.length - 4}</span>}
             </span>
           ))}
@@ -356,16 +359,23 @@ function round(words: string, q: string) {
   return at > 40 ? `…${words.slice(at - 20)}` : words;
 }
 
-/** A picture, or a video's frame; with none, what it is. */
-function Still({ channel, f, label, className, side, n, go }: { channel: string; f: FileRef; label?: string; className?: string; side: number; n?: number; go?: Go }) {
+/** How high the wall's rows are at least, in px. */
+const WALL = 88;
+/** A picture's width to its height, as it is drawn: a long strip cut to what can be made out. */
+const shapeOf = (f: FileRef) => (f.w && f.h ? Math.min(2.6, Math.max(0.62, f.w / f.h)) : f.kind === "video" ? 16 / 9 : 1);
+
+/** A picture, or a video's frame, tall px high or so, its edge drawn over it (a white one's would
+ *  not be seen); with none, what it is. */
+function Still({ channel, f, label, className, style, tall, n, go }: { channel: string; f: FileRef; label?: string; className?: string; style?: CSSProperties; tall: number; n?: number; go?: Go }) {
   const [lost, setLost] = useState(false);
   const video = f.kind === "video";
-  const src = f.thumb ? api.thumbURL(channel, f.ref, side, f.mtime) : video ? undefined : api.fileURL(channel, f.ref, false, f.mtime);
+  const side = f.w && f.h ? sideFor(f.w, f.h, tall * shapeOf(f) * 1.3, tall * 1.3, true) : 512;
+  const src = f.thumb && side ? api.thumbURL(channel, f.ref, side, f.mtime) : video ? undefined : api.fileURL(channel, f.ref, false, f.mtime);
   const C = go ? "button" : "span";
   const Kind = video ? Film : Picture;
   return (
-    <C {...(go ? { type: "button" as const, "data-k": `${n} ${f.ref}`, onClick: (e: MouseEvent) => go(n!, `${n} ${f.ref}`, e.currentTarget as Element) } : {})} title={label ?? f.name} aria-label={label ? `${f.name} · ${label}` : f.name} className={cn("g-tag relative block overflow-hidden rounded-sm", go && "g-press", className)}>
-      {src && !lost ? <img src={src} alt="" loading="lazy" decoding="async" draggable={false} onError={() => setLost(true)} className="size-full object-cover" /> : <span className="grid size-full place-items-center text-ink-3"><Kind size={18} /></span>}
+    <C {...(go ? { type: "button" as const, "data-k": `${n} ${f.ref}`, onClick: (e: MouseEvent) => go(n!, `${n} ${f.ref}`, e.currentTarget as Element) } : {})} title={label ?? f.name} aria-label={label ? `${f.name} · ${label}` : f.name} style={style} className={cn("relative block overflow-hidden rounded-md after:pointer-events-none after:absolute after:inset-0 after:rounded-[inherit] after:shadow-[inset_0_0_0_1px_var(--edge)] after:content-['']", go && "g-press", className)}>
+      {src && !lost ? <img src={src} alt="" loading="lazy" decoding="async" draggable={false} onError={() => setLost(true)} className="size-full object-cover object-top" /> : <span className="grid size-full place-items-center text-ink-3"><Kind size={18} /></span>}
       {video && src && !lost && <span className="absolute right-1 bottom-1 grid size-5 place-items-center rounded-full bg-[oklch(0_0_0/0.45)] text-[oklch(1_0_0)]"><Film size={11} /></span>}
     </C>
   );
