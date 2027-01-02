@@ -143,6 +143,7 @@ func TestDesktopJoinsGrantFilesEndToEnd(t *testing.T) {
 
 	var mu sync.Mutex
 	var asked [][]executor.Item
+	var watching sync.WaitGroup
 	makeJoins := func() *Joins {
 		j := &Joins{Settings: true}
 		j.AskEach = func(_ context.Context, _ string, _ string, items []executor.Item) []bool {
@@ -163,12 +164,12 @@ func TestDesktopJoinsGrantFilesEndToEnd(t *testing.T) {
 			})
 			if err == nil {
 				// Mirror runtime.go's async config watcher: read latest app.json after RPC finishes.
-				go func() {
+				watching.Go(func() {
 					time.Sleep(25 * time.Millisecond)
 					if latest, err := loadConfig(); err == nil {
 						j.Sync(latest)
 					}
-				}()
+				})
 			}
 		}
 		return j
@@ -300,6 +301,9 @@ func TestDesktopJoinsGrantFilesEndToEnd(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// The watcher is the loop that stops them (runtime.go): one of its rounds after Stop had j1 run again and come as
+	// pc1 before j2, which then told nothing.
+	watching.Wait()
 	j1.Stop()
 	// Wait for old connection to drop before starting j2.
 	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
@@ -330,6 +334,7 @@ func TestDesktopJoinsGrantFilesEndToEnd(t *testing.T) {
 	mu.Unlock()
 
 	// 3. Hello.Link tracks offersAgents(s) accurately.
+	watching.Wait()
 	cfg3, err := updateConfig(func(c *Config) {
 		c.AgentOn = true
 		c.server(srv.URL).Link = true
