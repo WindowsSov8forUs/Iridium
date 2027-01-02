@@ -193,16 +193,16 @@ export function MemberFace({ size, ...m }: MemberOf & { size: number }) {
 
 type MemberOf = { member: string; name?: string; agent?: Agent; node?: string; avatar?: string };
 
-type AppsSnap = ReturnType<typeof useApps>["data"];
-
-/** MemberFace with no badge, using pre-fetched apps data so virtualized lists do not create a
- *  React Query observer per avatar cell. */
-export function MemberPicView({ member, name, agent, avatar, size, apps }: MemberOf & { size: number; apps?: AppsSnap }) {
+/** MemberFace with no badge, by its ID (who.ts): an agent's (this Iridium's, its Face; another
+ *  Iridium's, its face as that one gave it, AgentPic), a login's avatar ("<node>/<login>",
+ *  "<node>/bot:<id>"), an app's for one that names no login (its all, "<prefix>/*"). */
+export function MemberPic({ member, name, agent, avatar, size }: MemberOf & { size: number }) {
+  const d = useApps().data;
   const w = who(member);
   if (w.kind === "agent" && w.node)
     return (
       <span className="g-disc grid shrink-0 place-items-center rounded-face" style={{ width: size, height: size }}>
-        <AgentPicView member={w.id} avatar={avatar} agent={agent} size={size} logo={Math.round(size * 0.64)} apps={apps} />
+        <AgentPic member={w.id} avatar={avatar} agent={agent} size={size} logo={Math.round(size * 0.64)} />
       </span>
     );
   if (w.kind === "agent" && agent)
@@ -211,29 +211,19 @@ export function MemberPicView({ member, name, agent, avatar, size, apps }: Membe
         <Face id={w.session!} agent={agent} src={avatar} size={size} logo={Math.round(size * 0.64)} />
       </span>
     );
-  const login = apps?.logins.find((l) => loginID(l) === member);
+  const login = d?.logins.find((l) => loginID(l) === member);
   const of = member.slice(0, Math.max(0, member.lastIndexOf("/")));
-  const app = apps?.apps.find((a) => appPrefix(a) === member) ?? apps?.apps.find((a) => appPrefix(a) === of);
+  const app = d?.apps.find((a) => appPrefix(a) === member) ?? d?.apps.find((a) => appPrefix(a) === of);
   return <Avatar src={avatar ?? (login ? login.avatar : app?.avatar)} name={name || login?.name || app?.name || member} size={size} host={!!app?.host} pattern={personPattern(member)} />;
-}
-
-/** MemberFace with no badge, by its ID (who.ts): an agent's (this Iridium's, its Face; another
- *  Iridium's, its face as that one gave it, AgentPic), a login's avatar ("<node>/<login>",
- *  "<node>/bot:<id>"), an app's for one that names no login (its all, "<prefix>/*"). */
-export function MemberPic(props: MemberOf & { size: number }) {
-  return <MemberPicView {...props} apps={useApps().data} />;
-}
-
-function AgentPicView({ member, avatar, agent, size, logo, apps }: { member: string; avatar?: string; agent?: Agent; size: number; logo?: number; apps?: AppsSnap }) {
-  const src = avatar ?? apps?.logins.find((l) => loginID(l) === member)?.avatar ?? "";
-  return <Face id={member} agent={agent ?? ("link" as Agent)} size={size} logo={logo} src={src} />;
 }
 
 /** The face of an agent of another Iridium's (who.ts), member its id here: as that Iridium gave
  *  it (avatar, the user's; else its login's here, a node's app's login), none: its kind's logo
  *  (agent; not said, an Iridium's mark). Nothing of it is asked of this Iridium's own faces. */
-export function AgentPic(props: { member: string; avatar?: string; agent?: Agent; size: number; logo?: number }) {
-  return <AgentPicView {...props} apps={useApps().data} />;
+export function AgentPic({ member, avatar, agent, size, logo }: { member: string; avatar?: string; agent?: Agent; size: number; logo?: number }) {
+  const d = useApps().data;
+  const src = avatar ?? d?.logins.find((l) => loginID(l) === member)?.avatar ?? "";
+  return <Face id={member} agent={agent ?? ("link" as Agent)} size={size} logo={logo} src={src} />;
 }
 
 /** A channel's agent as FaceStack draws it: its session, its harness, and where its face is when

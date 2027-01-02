@@ -410,31 +410,3 @@ type ArchiveChannels struct {
 	Channels []string `json:"channels"`
 	Archived *bool    `json:"archived"`
 }
-
-// TimelineSender is a distinct message sender inside a TimelineBucket.
-type TimelineSender struct {
-	Member string `json:"member"`
-	Name   string `json:"name,omitempty"`
-	Agent  Agent  `json:"agent,omitempty"`
-	Avatar string `json:"avatar,omitempty"`
-}
-
-// TimelineBucket is one contiguous time window of a channel's history, split on 60-minute gaps
-// or calendar day changes (matching the conversation's TimeMark breaks).
-type TimelineBucket struct {
-	First   int64            `json:"first"`
-	Last    int64            `json:"last"`
-	At      int64            `json:"at"`
-	EndAt   int64            `json:"endAt"`
-	Count   int              `json:"count"`
-	Preview string           `json:"preview,omitempty"`
-	Senders []TimelineSender `json:"senders,omitempty"`
-}
-
-// ChannelTimeline is a channel's lightweight chronological index, ordered oldest to newest.
-type ChannelTimeline struct {
-	Channel string           `json:"channel"`
-	End     int64            `json:"end"`
-	Total   int              `json:"total"`
-	Buckets []TimelineBucket `json:"buckets"`
-}

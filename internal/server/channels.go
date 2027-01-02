@@ -13,7 +13,6 @@ import (
 	"maps"
 	"net/http"
 	"net/url"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -84,7 +83,6 @@ func (s *Server) channelRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("PUT /v1/internal/channels/{id}/avatar", s.nonGuestOr(s.guestHere, s.avatarPut))
 	mux.HandleFunc("DELETE /v1/internal/channels/{id}/avatar", s.nonGuestOr(s.guestHere, s.avatarPut))
 	mux.HandleFunc("GET /v1/internal/channels/{id}/reads", s.readsGet)
-	mux.HandleFunc("GET /v1/internal/channels/{id}/timeline", s.timelineGet)
 	mux.HandleFunc("GET /v1/internal/channels/{id}/work", s.channelWorkGet)
 	mux.HandleFunc("POST /v1/internal/channels/{id}/read", s.readPost)
 	mux.HandleFunc("PUT /v1/internal/channels/{id}/marks/{seq}", s.markSet)
@@ -2636,83 +2634,6 @@ func (s *Server) readsGet(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	reply(w, http.StatusOK, s.readsOf(ch))
-}
-
-var reTimelineControl = regexp.MustCompile(`<choice\b[^>]*?/?>`)
-
-func (s *Server) timelineGet(w http.ResponseWriter, r *http.Request) {
-	if s.nodeChannel(w, r, "timeline") {
-		return
-	}
-	ch, _, err := s.seeingChannel(callerOf(r), r.PathValue("id"))
-	if err != nil {
-		s.error(w, r, err)
-		return
-	}
-	_, localOffSec := time.Now().Zone()
-	tzOffsetMin := -localOffSec / 60
-	if rawTZ := r.URL.Query().Get("tz"); rawTZ != "" {
-		if parsed, err := strconv.Atoi(rawTZ); err == nil {
-			tzOffsetMin = store.ClampTZOffset(parsed)
-		}
-	}
-	clean := func(raw string) string {
-		// Reuse the exact channel preview pipeline (lastSaid:914) so markdown bold, backticks,
-		// image links, forwards, and @mentions render as clean one-line text.
-		if strings.Contains(raw, "<choice") {
-			raw = reTimelineControl.ReplaceAllString(raw, " ")
-		}
-		return transcript.Line(satori.AtWords(satori.ForwardWords(raw), s.nameOfID))
-	}
-	tl, err := s.st.ChannelTimeline(ch, tzOffsetMin, clean)
-	if err != nil {
-		s.error(w, r, err)
-		return
-	}
-	faces := s.facesNow()
-	faceTable, _ := s.st.Faces()
-	out := api.ChannelTimeline{
-		Channel: ch,
-		End:     max(tl.End, s.ch.End(ch)),
-		Total:   tl.Total,
-		Buckets: make([]api.TimelineBucket, len(tl.Buckets)),
-	}
-	for i, b := range tl.Buckets {
-		senders := make([]api.TimelineSender, 0, len(b.Senders))
-		for _, snd := range b.Senders {
-			ts := api.TimelineSender{Member: snd.Member, Name: snd.Name}
-			if sid, ok := ident.LocalSession(s.self, snd.Member); ok {
-				if st, ok := s.knownState(sid); ok {
-					ts.Agent = st.Agent
-					if ts.Name == "" {
-						ts.Name = s.sessionName(st)
-					}
-				} else if s.far != nil {
-					if r, ok := s.farOf(sid); ok && r.Kind != "" {
-						ts.Agent = r.Kind
-					}
-				}
-				if v := faces[sid]; v != "" {
-					ts.Avatar = "/v1/internal/channels/" + url.PathEscape(sid) + "/avatar?v=" + v
-				}
-			} else if app, login, ok := ident.AppLogin(s.self, snd.Member); ok && faceTable.Versions != nil {
-				if v, ok := faceTable.Versions[s.loginAvatarKey(app, login)]; ok && v != "" {
-					ts.Avatar = "/v1/internal/apps/" + url.PathEscape(app) + "/logins/" + url.PathEscape(login) + "/avatar?v=" + v
-				}
-			}
-			senders = append(senders, ts)
-		}
-		out.Buckets[i] = api.TimelineBucket{
-			First:   b.First,
-			Last:    b.Last,
-			At:      b.At,
-			EndAt:   b.EndAt,
-			Count:   b.Count,
-			Preview: b.Preview,
-			Senders: senders,
-		}
-	}
-	reply(w, http.StatusOK, out)
 }
 
 // readPost: the person who calls has read the channel up to a message. A login's own; an

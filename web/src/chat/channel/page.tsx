@@ -58,12 +58,8 @@ import { EntryJump, useEntryUnread } from "./entryjump";
 import { justMade } from "./adding";
 import { Hand } from "./hand";
 import { CUScreenOverlay } from "./cuscreen";
-import { closeTimelineState, isTimelineOpen, lendTimeline, openTimelineState, unlendTimeline } from "./timeline-ctl";
-import { prefetchTimeline, TimelineLayer } from "./timeline";
-import { useZoomGesture } from "../../zoomgesture";
 import { StageSeat } from "./stage";
-import { hideStage, StageHost, useResolvedStage } from "./stagestate";
-import { setCUScreenMode, useCUScreenMode } from "./custream";
+import { StageHost } from "./stagestate";
 import { isOpen, WorkLine } from "../work";
 import { agentRow, farAgentRow, askQueue, atWords, plain, quoteAt, waitingSeqs, watchExtra, type AgentRow, type Author, type Did, type Msg, type Work, eventParts, eventBy, eventSelf, isEvent, personName, type EventWords } from "./lib";
 import { channelLog } from "./log";
@@ -303,7 +299,6 @@ export function ChannelPage({ id, record }: { id: string; record: (session: stri
   // Back from far back to the newest (log.ts hold), at its end.
   const toLatest = () => void log.latest().then(() => (changed(), toEnd(scroller.current)), () => {});
   const onSent = (x: Sent) => {
-    closeTimelineState(id);
     if (log.behind) toLatest();
     x.mid = agents.some((a, i) => inTurn(a, states[i]));
     log.send(x);
@@ -605,10 +600,7 @@ export function ChannelPage({ id, record }: { id: string; record: (session: stri
     if (hold || !log.loaded) return;
     const go = () => {
       const n = takeSeek(id);
-      if (n !== undefined) {
-        closeTimelineState(id);
-        requestAnimationFrame(() => seqs.jump(n));
-      }
+      if (n !== undefined) requestAnimationFrame(() => seqs.jump(n));
     };
     go();
     return onSeek(go);
@@ -619,113 +611,6 @@ export function ChannelPage({ id, record }: { id: string; record: (session: stri
   const workers = isFar(id) ? farAgents : agents;
   useLayoutEffect(() => void lendWork(id, { agents: workers, stateAt, msgs: log.msgs, jump: fx.jump, may, solo: workers.length === 1 }));
   useLayoutEffect(() => () => unlendWork(id), [id]);
-
-  // Semantic zoom timeline overview (kumo #1, #144, #146, #148): open/anchor state lives in
-  // timeline-ctl.ts so toggling the overlay only re-renders TimelineLayer + the bar button, never
-  // ChannelPage or the conversation tree.
-  const chatWrapRef = useRef<HTMLDivElement>(null);
-  const atEndRef = useRef(true);
-  const logEndRef = useRef(log.end);
-  logEndRef.current = log.end;
-  const visibleCenterSeq = useCallback((): number | undefined => {
-    if (atEndRef.current) return logEndRef.current || undefined;
-    const el = scroller.current;
-    if (!el) return logEndRef.current || undefined;
-    const nodes = el.querySelectorAll<HTMLElement>("[data-seq]");
-    if (!nodes.length) return logEndRef.current || undefined;
-    const mid = el.getBoundingClientRect().top + el.clientHeight / 2;
-    let lo = 0;
-    let hi = nodes.length - 1;
-    while (lo < hi) {
-      const m = (lo + hi) >> 1;
-      const r = nodes[m]!.getBoundingClientRect();
-      if (r.top + r.height / 2 < mid) lo = m + 1;
-      else hi = m;
-    }
-    let bestIdx = lo;
-    const rLo = nodes[lo]!.getBoundingClientRect();
-    const bestDist = Math.abs(rLo.top + rLo.height / 2 - mid);
-    if (lo > 0) {
-      const rPrev = nodes[lo - 1]!.getBoundingClientRect();
-      if (Math.abs(rPrev.top + rPrev.height / 2 - mid) < bestDist) bestIdx = lo - 1;
-    }
-    const n = Number(nodes[bestIdx]!.dataset.seq);
-    return Number.isFinite(n) ? n : (logEndRef.current || undefined);
-  }, []);
-  const stage = useResolvedStage(id);
-  const cuMode = useCUScreenMode(id);
-  const overlayBlocks = phone && (stage.shown || cuMode === "open");
-  const dismissOverlays = useCallback(() => {
-    if (!phone) return;
-    if (stage.shown) hideStage(id, stage.latestAt, stage.guildPages);
-    if (cuMode === "open") setCUScreenMode(id, "hidden");
-  }, [phone, id, stage.shown, stage.latestAt, stage.guildPages, cuMode]);
-  // On phone, webpage/CU panels cover the chat viewport so keep them mutually exclusive with the
-  // timeline; on desktop, they float alongside the chat column and remain open independently.
-  const prevOverlayBlocks = useRef(overlayBlocks);
-  useLayoutEffect(() => {
-    if (overlayBlocks && !prevOverlayBlocks.current && isTimelineOpen(id)) closeTimelineState(id);
-    prevOverlayBlocks.current = overlayBlocks;
-  }, [overlayBlocks, id]);
-  const timelineOpsRef = useRef({ overlayBlocks, dismissOverlays, visibleCenterSeq });
-  timelineOpsRef.current = { overlayBlocks, dismissOverlays, visibleCenterSeq };
-  const openTimeline = useCallback(() => {
-    timelineOpsRef.current.dismissOverlays();
-    if (isTimelineOpen(id)) return;
-    openTimelineState(id, timelineOpsRef.current.visibleCenterSeq());
-  }, [id]);
-  const closeTimeline = useCallback(() => {
-    closeTimelineState(id);
-  }, [id]);
-  const toggleTimeline = useCallback(() => {
-    if (timelineOpsRef.current.overlayBlocks || !isTimelineOpen(id)) openTimeline();
-    else closeTimeline();
-  }, [id, openTimeline, closeTimeline]);
-  const prefetchChannelTimeline = useCallback(() => {
-    prefetchTimeline(id, logEndRef.current);
-  }, [id]);
-  // Prefetch the lightweight timeline once per channel visit on idle (not on every incoming message)
-  // so opening the timeline draws immediately without hammering the server while it stays closed.
-  const prefetchedTimelineId = useRef<string | null>(null);
-  const hasLog = log.loaded && log.end > 0;
-  useEffect(() => {
-    if (hold || !hasLog || prefetchedTimelineId.current === id) return;
-    let alive = true;
-    const run = () => {
-      if (!alive) return;
-      prefetchedTimelineId.current = id;
-      prefetchTimeline(id, logEndRef.current);
-    };
-    if (typeof requestIdleCallback === "function") {
-      const h = requestIdleCallback(run, { timeout: 1200 });
-      return () => {
-        alive = false;
-        cancelIdleCallback(h);
-      };
-    }
-    const h = setTimeout(run, 200);
-    return () => {
-      alive = false;
-      clearTimeout(h);
-    };
-  }, [id, hold, hasLog]);
-  const pickTimelineSeq = useCallback((seq: number) => {
-    closeTimelineState(id);
-    requestAnimationFrame(() => latest.current.jump(seq));
-  }, [id]);
-  useLayoutEffect(() => void lendTimeline(id, { toggle: toggleTimeline, prefetch: prefetchChannelTimeline }), [id, toggleTimeline, prefetchChannelTimeline]);
-  useLayoutEffect(() => () => unlendTimeline(id), [id]);
-  const [paneEl, setPaneEl] = useState<HTMLDivElement | null>(null);
-  const paneRef = useCallback((el: HTMLDivElement | null) => {
-    setPaneEl(el);
-    return pane(el);
-  }, [pane]);
-  useZoomGesture(paneEl, {
-    zoomedOut: () => isTimelineOpen(id),
-    onZoomOut: openTimeline,
-    onZoomIn: closeTimeline,
-    disabled: hold || !!picked,
-  });
   // A bubble of what was sent from here, not yet its message. A command ("@nick /compact": no
   // message of the channel) its agent keeps for the turn's end may be taken back while it waits.
   const pending = (x: Sent, bare: boolean) => (
@@ -775,7 +660,6 @@ export function ChannelPage({ id, record }: { id: string; record: (session: stri
   // Read as far as it has been gone down to: what came under a view not at its end (scrolled up,
   // or come all at once as the page opened) is not read by being there (kumo, 2026-11-26).
   const [atEnd, setAtEnd] = useState(true);
-  atEndRef.current = atEnd;
   const trim = useMyLook("trim");
   const fall = useMyLook("fall");
   const festival = useActiveFestival();
@@ -938,7 +822,7 @@ export function ChannelPage({ id, record }: { id: string; record: (session: stri
      <Picking.Provider value={pickValue}>
      <SeqRefs.Provider value={seqs}>
      <Gallery shots={() => shotsOf(log.msgs.flatMap((m) => saidOf(m, id)), (session, f) => api.fileURL(session, f.ref, false, f.mtime), shownAs)}>
-      <div ref={paneRef} data-chat-pane="" className="relative h-full" onDragOver={dragOver} onDragLeave={dragLeave} onDrop={drop}>
+      <div ref={pane} data-chat-pane="" className="relative h-full" onDragOver={dragOver} onDragLeave={dragLeave} onDrop={drop}>
         {may && draggingProc && (
           <div
             aria-hidden
@@ -955,7 +839,6 @@ export function ChannelPage({ id, record }: { id: string; record: (session: stri
        {/* A forward pressed opens as a page over all of it (forwardcard.tsx). */}
         {(mayDeal || emptyHand) && <Hand channel={id} show={emptyHand} bottom={stackH} />}
         {overlays}
-        <div ref={chatWrapRef} className="relative h-full data-[tl-open]:opacity-0 data-[tl-open]:[content-visibility:hidden]">
         <Scroll key={hold ? "hold" : "whole"} scroller={scroller} tail={grew} older={() => log.older()} ahead={log.behind ? () => log.ahead(NEAR) : undefined} latest={log.behind ? toLatest : undefined} draw={changed} snapshot={log.snapshot} busy={agents.some((a, i) => inTurn(a, states[i])) || farAgents.some((a, i) => inTurn(a, farStates[i]))} onFollow={setAtEnd} bottom={stackH + trimRoom} quiet={asking} top={padTop} aside={<LogBack channel={id} />}>
           <div data-column className="chat-scope relative isolate mx-auto flex max-w-(--chat-w) flex-col gap-5 px-4 [--depart-gap:1.25rem] sm:px-6 phone:px-3.5">
             {/* What is picked: a plate under each run of it (pickplates.tsx). */}
@@ -999,16 +882,6 @@ export function ChannelPage({ id, record }: { id: string; record: (session: stri
             preview={(m) => plain(fromSatori(quoteText(m), (member) => nickBy(nicks, member)))}
           />
         )}
-        </div>
-        <TimelineLayer
-          id={id}
-          logEnd={log.end}
-          top={padTop}
-          bottom={stackH + 16}
-          chatWrap={chatWrapRef}
-          onPick={pickTimelineSeq}
-          onClose={closeTimeline}
-        />
         {/* On a phone over the sheet (z-40), which comes up from behind it (panel.ts). */}
         <div ref={foot} data-chat-composer-stack="" data-read-back={(trimRoom > 0 && !atEnd) || undefined} {...{ [PULL]: "" }} data-asking={asking || undefined} className={cn("phone-dock-inset absolute inset-x-0 bottom-0 px-2.5 sm:px-5", phone ? "z-41" : "z-10")}>
           <div aria-hidden className="pointer-events-none absolute inset-x-0 bottom-0 h-[calc(44px+var(--phone-dock-bottom))] bg-[linear-gradient(to_bottom,transparent,var(--ground,var(--paper))_14px)]" />

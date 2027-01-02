@@ -18,8 +18,6 @@ export const barLink = onOff("ir.bar.link");
 export const barCU = onOff("ir.bar.cu");
 /** Who works and the members, a key each. */
 export const barSplitFaces = onOff("ir.bar.splitFaces");
-/** 时间线's key (a computer's bar has it always; the phone's ⋯ too). */
-export const barTimeline = onOff("ir.bar.timeline");
 /** + of its own (the members' list keeps its own). */
 export const barInvite = onOff("ir.bar.invite");
 

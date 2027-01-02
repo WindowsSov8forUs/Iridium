@@ -485,52 +485,6 @@ describe("recent view (time-ordered, local-only, lazy loaded)", () => {
     }
   });
 
-  test("zoom gesture fold-out and zoom-in preserves sidebar scroll position", async () => {
-    const list = Array.from({ length: 12 }, (_, i) => S(`s${i}`, "/w", 1, { updatedAt: 1000 - i }));
-    const tree = buildTree(list, [{ id: 1, name: "proj", path: "/w" }], "未归类", 0);
-    const host = document.createElement("div");
-    document.body.append(host);
-    const root = createRoot(host);
-    try {
-      await act(async () =>
-        root.render(
-          <QueryClientProvider client={queryClient}>
-            <Tooltip.Provider>
-              <Sidebar tree={tree} expanded={() => true} toggle={() => {}} more={() => 0} showMore={() => {}} foldBack={() => {}} selected="" onSelect={() => {}} phone={false} searching={false} search={null} onSearch={() => {}} confirms={[]} onConfirm={() => {}} wsPlus={(_w, el) => el} me={null} chatCode={() => {}} panelsCode={() => {}} />
-            </Tooltip.Provider>
-          </QueryClientProvider>,
-        ),
-      );
-      const listEl = host.querySelector<HTMLElement>('[role="tree"]')!;
-      listEl.scrollTop = 600;
-      await act(async () => void listEl.dispatchEvent(new Event("scroll")));
-
-      const wheelZoom = (deltaY: number, timeStamp: number) => {
-        const ev = new WheelEvent("wheel", { bubbles: true, cancelable: true, deltaY });
-        Object.defineProperty(ev, "ctrlKey", { value: true });
-        Object.defineProperty(ev, "timeStamp", { value: timeStamp });
-        listEl.dispatchEvent(ev);
-      };
-
-      // Simulate zoom-out via Ctrl+wheel; browser clamps scrollTop to 0 as folded list shrinks.
-      await act(async () => {
-        wheelZoom(120, 1000);
-        listEl.scrollTop = 0;
-      });
-      expect(sidebarViewNow()).toBe("folded");
-      expect(listEl.scrollTop).toBe(0);
-
-      // Zoom back in via Ctrl+wheel after quiet window -> restores 600.
-      await act(async () => {
-        wheelZoom(-120, 1500);
-      });
-      expect(sidebarViewNow()).toBe("groups");
-      expect(listEl.scrollTop).toBe(600);
-    } finally {
-      await act(async () => root.unmount());
-    }
-  });
-
   test("recent view: the rest comes as it is scrolled to, and the one open is there however far down", async () => {
     sidebarMode.set("recent");
     const total = RECENT_STEP * 2 + 5;

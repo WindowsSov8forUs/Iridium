@@ -19,7 +19,6 @@ import { byIdOf, getCarried, rowIn, onCarried, setCarried } from "../store";
 import { recordID, who } from "../who";
 import { listFromDevice, nodeRowsFromDevice } from "./first";
 import { asked, db, done, drop, entries, getConf } from "./store";
-import { clearTimelineMem } from "./timelines";
 
 /** The copy's format: one that is not this is dropped whole (5: minimal brief step spans kept
  *  with each channel's copy so reload draws tool rows from cache without storing heavy outputs). */
@@ -237,12 +236,9 @@ export async function unload(list: Session[]) {
     : undefined;
   const far = nr ? { read: nrRead, onlineNodes, channels: new Map(nr.channels.map((c) => [c.id, c])) } : undefined;
   const all = await entries();
-  const gone = all.filter((e) => (e.cat === "chat" && shouldUnload(e.key.slice(5), live, far)) || (e.cat === "timeline" && shouldUnload(e.key.slice(9), live, far)));
+  const gone = all.filter((e) => e.cat === "chat" && shouldUnload(e.key.slice(5), live, far));
   await drop(gone.map((e) => e.key));
-  for (const e of gone) {
-    if (e.cat === "chat") written.delete(e.key.slice(5));
-    else if (e.cat === "timeline") clearTimelineMem(e.key.slice(9));
-  }
+  for (const e of gone) written.delete(e.key.slice(5));
 }
 
 const IDLE_EVERY = 30_000;

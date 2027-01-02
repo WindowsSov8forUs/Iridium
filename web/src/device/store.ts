@@ -13,8 +13,8 @@ export const STORES = ["entries", "conf", "chats"] as const;
 /** The worker's cache of pictures. */
 export const IMAGES = "ir-images-1";
 
-export type Cat = "image" | "face" | "chat" | "timeline";
-export const CATS: Cat[] = ["image", "face", "chat", "timeline"];
+export type Cat = "image" | "face" | "chat";
+export const CATS: Cat[] = ["image", "face", "chat"];
 /** One thing kept: a picture's address, or "chat:<id>"; its size in bytes; when last used (ms). */
 export interface Entry {
   key: string;
@@ -82,7 +82,7 @@ export async function entries(): Promise<Entry[]> {
 export type Usage = Record<Cat, { n: number; bytes: number }>;
 /** How many of each kind are kept, and their bytes. */
 export function usageOf(es: Entry[]): Usage {
-  const u = { image: { n: 0, bytes: 0 }, face: { n: 0, bytes: 0 }, chat: { n: 0, bytes: 0 }, timeline: { n: 0, bytes: 0 } };
+  const u = { image: { n: 0, bytes: 0 }, face: { n: 0, bytes: 0 }, chat: { n: 0, bytes: 0 } };
   for (const e of es) {
     const c = u[e.cat];
     if (!c) continue;
@@ -185,10 +185,12 @@ export async function clear(cat?: Cat) {
 }
 
 const SWEPT = "ir.device.swept";
-/** Sweeps by the rules (plan) now. */
+/** Sweeps by the rules (plan) now, dropping any legacy entries from removed categories too. */
 export async function sweep(now = Date.now()) {
   const [es, conf] = await Promise.all([entries(), getConf()]);
-  await drop(plan(es, now, conf));
+  const legacy = es.filter((e) => !CATS.includes(e.cat)).map((e) => e.key);
+  const active = es.filter((e) => CATS.includes(e.cat));
+  await drop([...legacy, ...plan(active, now, conf)]);
   try {
     localStorage.setItem(SWEPT, String(now));
   } catch {}

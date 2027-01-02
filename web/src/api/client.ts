@@ -108,8 +108,7 @@ import type { Bind, BindGitHub, BindLooks, JoinCode, JoinCodeAsk, NeedState, New
 import { farNode, isFar } from "../node";
 import { isAgent, selfNode } from "../who";
 import type { NewTerm, Release, Term, TermPin, TermScreen } from "./types.gen";
-import type { AgentChoices, Block, ChannelMembers, ChannelReads,
-  ChannelTimeline, Injection, ReadsDone, MemberPatch, NewMember } from "./types.gen";
+import type { AgentChoices, Block, ChannelMembers, ChannelReads, Injection, ReadsDone, MemberPatch, NewMember } from "./types.gen";
 import type { PackImport, PackList } from "./types.gen";
 import type { Favorites, FavoritesPatch, MemberCard, Profile as Card, ProfilePatch, Recall, RecallHit, Self } from "./types.gen";
 import type { NewScript, Script, ScriptPatch, ScriptRun } from "./types.gen";
@@ -670,7 +669,6 @@ function makeApi(node: string) {
   /** How far each member has read the channel; read: this login has read it up to message seq. */
   // A node's channel: none told here (how far each has read is the node's).
   reads: (id: string) => (isFar(id) ? Promise.resolve<ChannelReads>({ channel: id, end: 0, readers: [] }) : get<ChannelReads>(`/v1/internal/channels/${enc(id)}/reads`)),
-  channelTimeline: (id: string, init?: RequestInit) => get<ChannelTimeline>(`/v1/internal/channels/${enc(id)}/timeline?tz=${new Date().getTimezoneOffset()}`, init),
   read: (id: string, seq: number) => write<ChannelReads>("POST", `/v1/internal/channels/${enc(id)}/read`, { seq }),
   /** 全部已读: every channel the caller sees read to its end (POST /v1/internal/reads). */
   readAll: () => write<ReadsDone>("POST", "/v1/internal/reads", {}),

@@ -579,15 +579,11 @@ func peerRouteMissing(status int, body []byte, appCodes ...string) bool {
 // what it shares (manager): app's answer, its status and its body, a 2xx JSON body made as named
 // here by fix (nil: as it is). Not linked, not connected: as placeError has them.
 func (s *Server) nodeSend(w http.ResponseWriter, r *http.Request, app, path string, fix func(n nodeIDs, raw []byte) []byte) {
-	s.nodeSendWith(w, r, app, path, fix, "")
-}
-
-func (s *Server) nodeSendWith(w http.ResponseWriter, r *http.Request, app, path string, fix func(n nodeIDs, raw []byte) []byte, oldFeature string) {
 	if err := s.readsShared(callerOf(r), app); err != nil {
 		s.forbid(w, r, err)
 		return
 	}
-	s.nodeSentWith(w, r, app, path, fix, oldFeature)
+	s.nodeSent(w, r, app, path, fix)
 }
 
 // asksNode is whether requests go from here to Iridium app: a link of this side's to it, connected or
@@ -674,10 +670,6 @@ func (s *Server) nodeResponse(w http.ResponseWriter, r *http.Request, app, path 
 
 // nodeSent is nodeSend, r's caller let already.
 func (s *Server) nodeSent(w http.ResponseWriter, r *http.Request, app, path string, fix func(n nodeIDs, raw []byte) []byte) {
-	s.nodeSentWith(w, r, app, path, fix, "")
-}
-
-func (s *Server) nodeSentWith(w http.ResponseWriter, r *http.Request, app, path string, fix func(n nodeIDs, raw []byte) []byte, oldFeature string) {
 	resp := s.nodeResponse(w, r, app, path)
 	if resp == nil {
 		return
@@ -686,10 +678,6 @@ func (s *Server) nodeSentWith(w http.ResponseWriter, r *http.Request, app, path 
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
 	if err != nil {
 		placeError(w, s.nodeDown(app))
-		return
-	}
-	if oldFeature != "" && peerRouteMissing(resp.StatusCode, raw) {
-		refuse(w, fault.PeerOld, s.nodeName(app)+" does not support "+oldFeature+" yet")
 		return
 	}
 	ok := resp.StatusCode >= 200 && resp.StatusCode < 300
@@ -719,11 +707,7 @@ func (s *Server) nodeChannel(w http.ResponseWriter, r *http.Request, sub string)
 	if sub != "" {
 		path += "/" + sub
 	}
-	oldFeature := ""
-	if sub == "timeline" {
-		oldFeature = "timeline"
-	}
-	s.nodeSendWith(w, r, app, path, func(n nodeIDs, raw []byte) []byte {
+	s.nodeSend(w, r, app, path, func(n nodeIDs, raw []byte) []byte {
 		if sub == "people" || strings.HasPrefix(sub, "people/") {
 			var ms api.ChannelMembers
 			if json.Unmarshal(raw, &ms) == nil && ms.Channel != "" {
@@ -781,7 +765,7 @@ func (s *Server) nodeChannel(w http.ResponseWriter, r *http.Request, sub string)
 			}
 		}
 		return raw
-	}, oldFeature)
+	})
 	return true
 }
 

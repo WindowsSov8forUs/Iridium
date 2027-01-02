@@ -100,7 +100,7 @@ import { FlavorSettings } from "./flavor-settings";
 import { packsAhead } from "./packshelf";
 import { MyScene, useGround } from "./packs";
 import { setMenuKey, useMenuKey } from "./menukey";
-import { barCU, barInvite, barLink, barLog, barSplitFaces, barTerm, barTimeline } from "./topbar";
+import { barCU, barInvite, barLink, barLog, barSplitFaces, barTerm } from "./topbar";
 import { setQuickQuote, useQuickQuote } from "./quickquote";
 import { setCUScreenAuto, useCUScreenAuto } from "./chat/channel/custream";
 import { sidebarMode, type SidebarMode } from "./sidebarmode";
@@ -1009,7 +1009,6 @@ function TopBarBlock({ cu, shell }: { cu: boolean; shell: boolean }) {
         <>
           <BarRow label={t("looks.barLink")} of={barLink} />
           {cu && <BarRow label={t("looks.barCU")} of={barCU} />}
-          <BarRow label={t("timeline.open")} of={barTimeline} />
           <BarRow label={t("looks.barSplitFaces")} of={barSplitFaces} />
           <BarRow label={t("looks.barInvite")} of={barInvite} />
         </>
