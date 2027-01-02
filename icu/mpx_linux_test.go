@@ -3,11 +3,41 @@
 package icu
 
 import (
+	"errors"
 	"strings"
 	"testing"
 
 	x "github.com/jezek/xgb/xproto"
 )
+
+// Removing a pointer crashes the person's Qt 6 programs, so none is made while one is open.
+func TestX11NoMPXWhileQt6(t *testing.T) {
+	c := startXvfb(t)
+	root := x.Setup(c).DefaultScreen(c).Root
+	mpx, err := openXMPX(c, root)
+	if err != nil {
+		t.Skipf("MPX unavailable on this X server: %v", err)
+	}
+	mpx.Close()
+
+	// The window a Qt program keeps; this process has no Qt 5.
+	w, err := x.NewWindowId(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := x.CreateWindowChecked(c, 0, w, root, 0, 0, 1, 1, 0, x.WindowClassInputOnly, 0, 0, nil).Check(); err != nil {
+		t.Fatal(err)
+	}
+	name := qtWindow + "demo"
+	if err := x.ChangePropertyChecked(c, x.PropModeReplace, w, x.AtomWmName, x.AtomString, 8, uint32(len(name)), []byte(name)).Check(); err != nil {
+		t.Fatal(err)
+	}
+	var qt errQt6
+	if mpx, err := openXMPX(c, root); !errors.As(err, &qt) || qt != "demo" {
+		mpx.Close()
+		t.Fatalf("openXMPX with a Qt program open: %v, want it refused for demo", err)
+	}
+}
 
 func TestX11MPXCreateAndCleanup(t *testing.T) {
 	c := startXvfb(t)

@@ -91,6 +91,7 @@
   - Linux 没有安装 `at-spi2-core` 时，被完全盖住的 Firefox 收不到点击，结果里会写明。
 - **WPF / UWP / WinUI3（Windows）**：原生 UIA3 + WGC 双栈完整覆盖，不再受 MSAA 限制。
 - **GTK3/4、Qt5/6（Linux）**：点击与填字走 AT-SPI2；未遮挡的拖动/右键/组合键走 X11 免 root MPX 或 Wayland `ext-transient-seat-v1`。
+  - X11 上开着 Qt 6 程序时不建 MPX：用完删除它会让 Qt 6 段错误退出（Qt 5 不会，实测 2027-01-02）。输入改走 `XSendEvent`，回复写明。
 - **经典 Win32 / 传统 X11 / 终端**：保持 `PostMessage` + MSAA / `XSendEvent`（遮挡下仍可用）。
 
 ---

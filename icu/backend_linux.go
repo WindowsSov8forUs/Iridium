@@ -40,6 +40,7 @@ type xDesktop struct {
 	overlayTried               bool
 	mpx                        *xMPX
 	mpxTried                   bool
+	noMPX                      string // why none was made, when it is the desktop's doing
 }
 
 type xPopup struct {
@@ -99,8 +100,11 @@ func NewNativeBackend() (Backend, error) {
 func (b *xDesktop) ensureMPX() *xMPX {
 	if !b.mpxTried {
 		b.mpxTried = true
+		var qt errQt6
 		if m, err := openXMPX(b.c, b.root); err == nil {
 			b.mpx = m
+		} else if errors.As(err, &qt) {
+			b.noMPX = qt.Error()
 		}
 	}
 	return b.mpx

@@ -3,13 +3,16 @@
 package icu
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
+	"os"
 	"slices"
 	"strings"
 	"sync"
 
 	"github.com/jezek/xgb"
+	"github.com/jezek/xgb/res"
 	x "github.com/jezek/xgb/xproto"
 	"github.com/jezek/xgb/xtest"
 )
@@ -43,6 +46,53 @@ const (
 
 	mpxMasterName = "ir-cu"
 )
+
+// errQt6 is why no pointer is made, naming a Qt 6 program that is open: removing the pointer,
+// as a script does at its end, crashes every such program on the display.
+type errQt6 string
+
+func (app errQt6) Error() string {
+	return "no second pointer is made while a Qt 6 program is open (" + string(app) + ")"
+}
+
+// qtWindow starts the name of a window every Qt program keeps, named for the program.
+const qtWindow = "Qt Selection Owner for "
+
+// qt6Open names a Qt 6 program on the display. Qt 5 is told by its library; one that shows
+// neither, Qt linked into the program, counts.
+func qt6Open(c *xgb.Conn, root x.Window) (app string, open bool) {
+	tree, err := x.QueryTree(c, root).Reply()
+	if err != nil {
+		return "", false
+	}
+	names := make([]x.GetPropertyCookie, len(tree.Children))
+	for i, w := range tree.Children {
+		names[i] = x.GetProperty(c, false, w, x.AtomWmName, x.GetPropertyTypeAny, 0, 64)
+	}
+	for i, w := range tree.Children {
+		v, err := names[i].Reply()
+		if err != nil {
+			continue
+		}
+		if app, ok := strings.CutPrefix(string(v.Value), qtWindow); ok && !runsQt5(c, w) {
+			return app, true
+		}
+	}
+	return "", false
+}
+
+// runsQt5 reports whether the process that made w is seen to have Qt 5's X11 library.
+func runsQt5(c *xgb.Conn, w x.Window) bool {
+	if res.Init(c) != nil {
+		return false
+	}
+	r, err := res.QueryClientIds(c, 1, []res.ClientIdSpec{{Client: uint32(w), Mask: res.ClientIdMaskLocalClientPID}}).Reply()
+	if err != nil || len(r.Ids) == 0 || len(r.Ids[0].Value) == 0 {
+		return false
+	}
+	maps, err := os.ReadFile(fmt.Sprintf("/proc/%d/maps", r.Ids[0].Value[0]))
+	return err == nil && bytes.Contains(maps, []byte("/libQt5XcbQpa."))
+}
 
 // mpxTaken are the pairs in use by scripts running in this process, by number.
 var mpxTaken struct {
@@ -265,6 +315,9 @@ func (m *xMPX) ensureMaster() error {
 	if mptr, xptr, xkbd, ok := find(); ok {
 		m.masterPtr, m.xtestPtr, m.xtestKbd = mptr, xptr, xkbd
 		return nil
+	}
+	if app, open := qt6Open(m.c, m.root); open {
+		return errQt6(app)
 	}
 	if err := m.addMaster(m.name); err != nil {
 		return err

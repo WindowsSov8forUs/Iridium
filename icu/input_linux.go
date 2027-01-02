@@ -3,6 +3,7 @@
 package icu
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -466,7 +467,7 @@ func (in *xInput) pointer(pt FloatPoint, kind, button byte) error {
 		case in.mods != 0:
 			in.lost = "a modifier is held"
 		default:
-			in.lost = "there is no second pointer here"
+			in.lost = cmp.Or(in.noMPX, "there is no second pointer here")
 		}
 		in.pressed = w
 		if button <= 5 {
