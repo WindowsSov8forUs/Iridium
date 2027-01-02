@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"slices"
+	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -228,4 +229,155 @@ func TestPiecesInOrder(t *testing.T) {
 			t.Fatalf("as it is whole: %q, want %q", got, want)
 		}
 	})
+}
+
+type holdPeer struct {
+	peer
+	mu     sync.Mutex
+	holds  bool
+	theirs bool
+}
+
+func (p *holdPeer) set(holds, theirs bool) {
+	p.mu.Lock()
+	p.holds = holds
+	p.theirs = theirs
+	p.mu.Unlock()
+}
+
+func (p *holdPeer) Drives(id string) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return id == "s1" && p.holds
+}
+
+func (p *holdPeer) Theirs(id string, _, _ string) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return id == "s1" && p.theirs
+}
+
+// Subscribing before holding a session keeps watching it: notices, states, and drafts are
+// gated by Drives at push time, so losing and regaining hold requires no re-subscribe.
+func TestWatchChecksHoldOnPush(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		a, b := pipes()
+		local := &fake{}
+		h := hub.New()
+		hp := &holdPeer{theirs: true}
+		go Serve(ctx, a, local, NewFeed(local), h, hp, nodeA, t.Logf)
+		<-b.in
+		b.out <- Msg{Hello: &Hello{Node: nodeB, Wire: WireNow}}
+		b.out <- Msg{Sub: &[]string{"s1"}}
+		synctest.Wait()
+
+		drain := func() (notices, states, drafts int) {
+			for len(b.in) > 0 {
+				m := <-b.in
+				if m.Notice != nil {
+					notices++
+				}
+				if m.State != nil {
+					states++
+				}
+				if m.Draft != nil {
+					drafts++
+				}
+			}
+			return
+		}
+		emit := func(seq int, text string) {
+			for _, w := range local.watch {
+				w(session.Notice{Session: "s1", Turn: "t1", Kind: session.NoticeMessage, Text: text})
+			}
+			h.Set("session:s1", api.SessionState{Session: api.Session{ID: "s1"}, AgentName: text})
+			h.Draft("s1", 1, seq, text)
+			time.Sleep(max(hub.DraftEvery, hub.Coalesce))
+			synctest.Wait()
+		}
+
+		// 1. Not held at subscribe time (even with Theirs=true): nothing pushed.
+		emit(1, "drop-before")
+		if n, st, d := drain(); n != 0 || st != 0 || d != 0 {
+			t.Fatalf("while not held (initial): got notices=%d states=%d drafts=%d, want 0/0/0", n, st, d)
+		}
+
+		// 2. Becomes holder without re-subscribing: all three push kinds arrive.
+		hp.set(true, true)
+		emit(2, "deliver")
+		if n, st, d := drain(); n != 1 || st != 1 || d != 1 {
+			t.Fatalf("after regaining hold: got notices=%d states=%d drafts=%d, want 1/1/1", n, st, d)
+		}
+
+		// 3. Loses hold again (even with Theirs=true): nothing pushed.
+		hp.set(false, true)
+		emit(3, "drop-after")
+		if n, st, d := drain(); n != 0 || st != 0 || d != 0 {
+			t.Fatalf("after losing hold: got notices=%d states=%d drafts=%d, want 0/0/0", n, st, d)
+		}
+	})
+}
+
+// Writing and thinking notices wait up to hub.DraftEvery to coalesce. Recheck watch, hold,
+// and turn ownership right before sending so losing any of them during the delay drops the notice.
+func TestDelayedNoticeRechecksHoldAndTurn(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		kind      session.NoticeKind
+		dropWatch bool
+		dropHold  bool
+		dropTurn  bool
+		want      int
+	}{
+		{"writing kept", session.NoticeWriting, false, false, false, 1},
+		{"writing loses hold", session.NoticeWriting, false, true, false, 0},
+		{"thinking loses hold", session.NoticeThinking, false, true, false, 0},
+		{"writing loses turn", session.NoticeWriting, false, false, true, 0},
+		{"thinking loses turn", session.NoticeThinking, false, false, true, 0},
+		{"writing unwatched", session.NoticeWriting, true, false, false, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				a, b := pipes()
+				local := &fake{}
+				hp := &holdPeer{holds: true, theirs: true}
+				go Serve(ctx, a, local, NewFeed(local), hub.New(), hp, nodeA, t.Logf)
+				<-b.in
+				b.out <- Msg{Hello: &Hello{Node: nodeB, Wire: WireNow}}
+				b.out <- Msg{Sub: &[]string{"s1"}}
+				synctest.Wait()
+
+				for _, w := range local.watch {
+					w(session.Notice{Session: "s1", Turn: "t1", Kind: tc.kind, Text: "part"})
+				}
+				synctest.Wait()
+				if tc.dropWatch {
+					b.out <- Msg{Sub: &[]string{}}
+					synctest.Wait()
+				}
+				if tc.dropHold {
+					hp.set(false, true)
+				}
+				if tc.dropTurn {
+					hp.set(true, false)
+				}
+				time.Sleep(hub.DraftEvery)
+				synctest.Wait()
+
+				got := 0
+				for len(b.in) > 0 {
+					if m := <-b.in; m.Notice != nil {
+						got++
+					}
+				}
+				if got != tc.want {
+					t.Fatalf("got %d delayed notices, want %d", got, tc.want)
+				}
+			})
+		})
+	}
 }
