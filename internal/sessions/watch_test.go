@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"slices"
+	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -226,6 +227,95 @@ func TestPiecesInOrder(t *testing.T) {
 		synctest.Wait()
 		if got, want := told(), []string{"writing:e", "message:cde"}; !slices.Equal(got, want) {
 			t.Fatalf("as it is whole: %q, want %q", got, want)
+		}
+	})
+}
+
+type holdPeer struct {
+	peer
+	mu     sync.Mutex
+	holds  bool
+	theirs bool
+}
+
+func (p *holdPeer) set(holds, theirs bool) {
+	p.mu.Lock()
+	p.holds = holds
+	p.theirs = theirs
+	p.mu.Unlock()
+}
+
+func (p *holdPeer) Drives(id string) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return id == "s1" && p.holds
+}
+
+func (p *holdPeer) Theirs(id string, _, _ string) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return id == "s1" && p.theirs
+}
+
+// Subscribing before holding a session keeps watching it: notices, states, and drafts are
+// gated by Drives at push time, so losing and regaining hold requires no re-subscribe.
+func TestWatchChecksHoldOnPush(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		a, b := pipes()
+		local := &fake{}
+		h := hub.New()
+		hp := &holdPeer{theirs: true}
+		go Serve(ctx, a, local, NewFeed(local), h, hp, nodeA, t.Logf)
+		<-b.in
+		b.out <- Msg{Hello: &Hello{Node: nodeB, Wire: WireNow}}
+		b.out <- Msg{Sub: &[]string{"s1"}}
+		synctest.Wait()
+
+		drain := func() (notices, states, drafts int) {
+			for len(b.in) > 0 {
+				m := <-b.in
+				if m.Notice != nil {
+					notices++
+				}
+				if m.State != nil {
+					states++
+				}
+				if m.Draft != nil {
+					drafts++
+				}
+			}
+			return
+		}
+		emit := func(seq int, text string) {
+			for _, w := range local.watch {
+				w(session.Notice{Session: "s1", Turn: "t1", Kind: session.NoticeMessage, Text: text})
+			}
+			h.Set("session:s1", api.SessionState{Session: api.Session{ID: "s1"}, AgentName: text})
+			h.Draft("s1", 1, seq, text)
+			time.Sleep(max(hub.DraftEvery, hub.Coalesce))
+			synctest.Wait()
+		}
+
+		// 1. Not held at subscribe time (even with Theirs=true): nothing pushed.
+		emit(1, "drop-before")
+		if n, st, d := drain(); n != 0 || st != 0 || d != 0 {
+			t.Fatalf("while not held (initial): got notices=%d states=%d drafts=%d, want 0/0/0", n, st, d)
+		}
+
+		// 2. Becomes holder without re-subscribing: all three push kinds arrive.
+		hp.set(true, true)
+		emit(2, "deliver")
+		if n, st, d := drain(); n != 1 || st != 1 || d != 1 {
+			t.Fatalf("after regaining hold: got notices=%d states=%d drafts=%d, want 1/1/1", n, st, d)
+		}
+
+		// 3. Loses hold again (even with Theirs=true): nothing pushed.
+		hp.set(false, true)
+		emit(3, "drop-after")
+		if n, st, d := drain(); n != 0 || st != 0 || d != 0 {
+			t.Fatalf("after losing hold: got notices=%d states=%d drafts=%d, want 0/0/0", n, st, d)
 		}
 	})
 }

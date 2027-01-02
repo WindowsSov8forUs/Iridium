@@ -330,10 +330,8 @@ func Serve(ctx context.Context, c Conn, local Sessions, feed *Feed, h *hub.Hub, 
 		var keys []string
 		w := map[string]bool{}
 		for _, id := range ids {
-			if p.Drives(id) {
-				w[id] = true
-				keys = append(keys, "session:"+id, "context:"+id)
-			}
+			w[id] = true
+			keys = append(keys, "session:"+id, "context:"+id)
 		}
 		mu.Lock()
 		watched = w
@@ -370,7 +368,7 @@ func Serve(ctx context.Context, c Conn, local Sessions, feed *Feed, h *hub.Hub, 
 					return c.Write(ctx, Msg{S: id, State: data})
 				case "draft":
 					var d api.DraftEvent
-					if json.Unmarshal(data, &d) != nil || !p.Theirs(d.Session, "", "") {
+					if json.Unmarshal(data, &d) != nil || !p.Drives(d.Session) || !p.Theirs(d.Session, "", "") {
 						return nil
 					}
 					return c.Write(ctx, Msg{S: d.Session, Draft: &d})
