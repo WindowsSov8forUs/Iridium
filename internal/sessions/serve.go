@@ -291,17 +291,25 @@ func Serve(ctx context.Context, c Conn, local Sessions, feed *Feed, h *hub.Hub, 
 	}
 	var mu sync.Mutex
 	watched := map[string]bool{}
+	allows := func(n session.Notice) bool {
+		mu.Lock()
+		w := watched[n.Session]
+		mu.Unlock()
+		return w && p.Drives(n.Session) && tells(p, n)
+	}
 	tell := func(n session.Notice) {
+		// Recheck watch, hold, and turn ownership right before writing so delayed
+		// coalesced writing/thinking notices cannot slip out after revocation.
+		if !allows(n) {
+			return
+		}
 		if err := c.Write(ctx, Msg{S: n.Session, Notice: &n}); err != nil {
 			cancel()
 		}
 	}
 	said := pieces{tell: tell}
 	stopTap := feed.tap(func(n session.Notice) {
-		mu.Lock()
-		w := watched[n.Session]
-		mu.Unlock()
-		if !w || !p.Drives(n.Session) || !tells(p, n) {
+		if !allows(n) {
 			return
 		}
 		if n.Ask != nil {
